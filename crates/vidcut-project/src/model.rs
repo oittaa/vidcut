@@ -49,7 +49,8 @@ pub use titles::*;
 pub use track::*;
 pub use track_transitions::Transitions;
 pub use tracks::{
-    ClipAt, Clips, Edited, Head, Order, RowAt, RowMut, Spot, TrackMut, TrackView, Tracks,
+    ClipAt, Clips, Edited, Head, Order, RowAt, RowDiff, RowMut, ShiftedRun, Spot, TrackMut,
+    TrackView, Tracks, TracksDiff,
 };
 pub use transitions::*;
 

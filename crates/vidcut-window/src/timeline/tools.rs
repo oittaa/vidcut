@@ -424,7 +424,7 @@ pub(crate) fn faster(speed: f64, dir: f64, step: f64) -> f64 {
 pub(crate) fn first_clip<'a>(
     p: &'a Project,
     ids: &[String],
-) -> Option<&'a vidcut_project::model::Clip> {
+) -> Option<vidcut_project::model::ClipRef<'a>> {
     ids.iter()
         .filter_map(|id| p.clip(id))
         .min_by_key(|c| c.start)
@@ -477,7 +477,7 @@ pub(crate) fn heard(
             if mode.0 == DynamicMode::Slip {
                 return slip_heard(&now, c, end_edge, speed);
             }
-            let t = now.tracks.at(now.find_clip(&c.id)?.0);
+            let t = now.tracks.at(now.find_clip(c.id)?.0);
             let beside = match end_edge {
                 true => t.clips.starting(c.end()),
                 false => t.clips.ending(c.start),
@@ -504,7 +504,7 @@ pub(crate) fn heard(
     })
 }
 
-fn frame_hearing(c: &vidcut_project::model::Clip, heard: f64) -> Option<i64> {
+fn frame_hearing(c: vidcut_project::model::ClipRef<'_>, heard: f64) -> Option<i64> {
     let (mut lo, mut hi) = (c.start, c.end().checked_sub(1)?);
     let h = c.heard();
     let at = |x: i64| h.sound_at(x as f64);
@@ -533,7 +533,7 @@ pub(super) fn slip_room(media_frames: i64, speed: f64, duration: i64) -> i64 {
 
 fn slip_heard(
     p: &Project,
-    c: &vidcut_project::model::Clip,
+    c: vidcut_project::model::ClipRef<'_>,
     end_edge: bool,
     speed: f64,
 ) -> Option<Audition> {
@@ -546,9 +546,9 @@ fn slip_heard(
         q.tracks.clips_mut(ti).retain(|x| x.id == c.id);
         q.tracks.head_mut(ti).transitions.clear();
     }
-    let media = q.media(&c.media).map_or(0, |m| q.media_frames(m));
+    let media = q.media(c.media).map_or(0, |m| q.media_frames(m));
     let room = slip_room(media, c.speed_at(edge_frame), c.duration);
-    if let Some((ti, ci)) = q.find_clip(&c.id) {
+    if let Some((ti, ci)) = q.find_clip(c.id) {
         q.tracks.clip_mut(ti, ci).start += room;
     }
     let (edge, dir) = match speed > 0.0 {
@@ -625,7 +625,7 @@ pub(crate) fn dynamic_preview(
 
 fn silence_reads(p: &Project, clips: &[String]) -> Value {
     let read = clips.iter().filter_map(|id| p.clip(id)).map(|c| {
-        let media = p.media(&c.media).map(|m| (&m.path, &m.info));
+        let media = p.media(c.media).map(|m| (&m.path, &m.info));
         json!([c.start, c.duration, c.source_in, c.speed, c.audio, media])
     });
     json!([p.fps(), read.collect::<Vec<_>>()])

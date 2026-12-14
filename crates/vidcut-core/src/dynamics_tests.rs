@@ -147,7 +147,15 @@ fn a_compound_clip_on_the_source_track_keys_the_compressor() {
     f.ok(req("track.add", json!({ "kind": "audio", "count": 2 })));
     f.append_on("m1", "A1", 0, 100);
     f.append_on("m2", "A2", 0, 100);
-    let inner = f.editor.project().track("A2").unwrap().clips[0].id.clone();
+    let inner = f
+        .editor
+        .project()
+        .track("A2")
+        .unwrap()
+        .clips
+        .at(0)
+        .id
+        .clone();
     f.ok(req("edit.compound", json!({ "clips": [inner] })));
     let sidechain = json!({ "on": true, "source": "A2" });
     let dynamics = json!({ "compressor": { "on": true }, "sidechain": sidechain });

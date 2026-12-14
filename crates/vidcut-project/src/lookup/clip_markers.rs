@@ -1,11 +1,11 @@
 use std::ops::Range;
 
-use crate::model::{Clip, Marker, Project};
+use crate::model::{ClipRef, Marker, Project};
 use crate::pace::{Pace, per_frame, shown_frame};
 use crate::time::Rational;
 
 struct Sheet<'a> {
-    clip: &'a Clip,
+    clip: ClipRef<'a>,
     markers: &'a [Marker],
     per: Rational,
     phase: f64,
@@ -13,18 +13,18 @@ struct Sheet<'a> {
 }
 
 impl<'a> Sheet<'a> {
-    fn own(clip: &'a Clip) -> Self {
+    fn own(clip: ClipRef<'a>) -> Self {
         Self {
             clip,
-            markers: &clip.markers,
+            markers: clip.markers,
             per: Rational::ONE,
             phase: 0.0,
             pace: clip.pace(),
         }
     }
 
-    fn of_media(p: &'a Project, clip: &'a Clip) -> Option<Self> {
-        let m = p.media(&clip.media)?;
+    fn of_media(p: &'a Project, clip: ClipRef<'a>) -> Option<Self> {
+        let m = p.media(clip.media)?;
         Some(Self {
             markers: &m.markers,
             per: per_frame(m, p.settings.fps, p.fps()),
@@ -102,23 +102,26 @@ impl<'a> Sheet<'a> {
     }
 }
 
-fn sheets<'a>(p: &'a Project, c: &'a Clip) -> impl Iterator<Item = Sheet<'a>> {
+fn sheets<'a>(p: &'a Project, c: ClipRef<'a>) -> impl Iterator<Item = Sheet<'a>> {
     let copied = p.open_compound().is_some_and(|k| k.multicam);
     let of_media = (!copied).then(|| Sheet::of_media(p, c)).flatten();
     of_media.into_iter().chain([Sheet::own(c)])
 }
 
-pub fn shown<'a>(p: &'a Project, c: &'a Clip) -> impl Iterator<Item = &'a Marker> {
+pub fn shown<'a>(p: &'a Project, c: ClipRef<'a>) -> impl Iterator<Item = &'a Marker> {
     sheets(p, c).flat_map(|s| s.shown())
 }
 
-pub fn placed<'a>(p: &'a Project, c: &'a Clip) -> impl Iterator<Item = (&'a Marker, Range<i64>)> {
+pub fn placed<'a>(
+    p: &'a Project,
+    c: ClipRef<'a>,
+) -> impl Iterator<Item = (&'a Marker, Range<i64>)> {
     sheets(p, c).flat_map(|s| {
         let place = |k| (k, s.place(k));
         s.shown().map(place).collect::<Vec<_>>()
     })
 }
 
-pub(crate) fn media_frame(p: &Project, c: &Clip, t: i64) -> Option<i64> {
+pub(crate) fn media_frame(p: &Project, c: ClipRef<'_>, t: i64) -> Option<i64> {
     Sheet::of_media(p, c).map(|s| s.at(t))
 }

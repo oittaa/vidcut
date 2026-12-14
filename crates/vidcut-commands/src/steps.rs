@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use crate::{Client, ClientKind};
 use vidcut_project::model::{
-    Clip, Cue, Marks, Project, Sheet, Spot, SubtitleTrack, TimelineSettings, Track, TrackView,
+    ClipRef, Cue, Marks, Project, Sheet, Spot, SubtitleTrack, TimelineSettings, Track, TrackView,
     Tracks, Transition, Transitions,
 };
 use vidcut_project::shared::SharedVec;
@@ -374,7 +374,7 @@ pub fn places(before: &Project, after: &Project) -> (Vec<String>, Vec<Span>) {
         .map(|t| t.head.id.as_str())
         .collect();
     let mut seen = Vec::new();
-    let edited = after.tracks.edited(&before.tracks);
+    let diff = after.tracks.diff(&before.tracks);
     for id in tracks {
         if seen.contains(&id) {
             continue;
@@ -386,7 +386,7 @@ pub fn places(before: &Project, after: &Project) -> (Vec<String>, Vec<Span>) {
             from,
             to,
         };
-        let mut here: Vec<(Option<&Clip>, Option<&Clip>)> = (edited.iter())
+        let mut here: Vec<_> = (diff.clips.iter())
             .map(|e| {
                 (
                     e.was.and_then(|x| clip_on(x, id)),
@@ -445,6 +445,20 @@ pub fn places(before: &Project, after: &Project) -> (Vec<String>, Vec<Span>) {
                 clips.push(id);
             }
             spans.push(span);
+        }
+        for run in &diff.shifted {
+            let on = |from: i64, to: i64| Span {
+                track: Some(run.track.to_string()),
+                from,
+                to,
+            };
+            for c in run.iter() {
+                if named.insert(c.id.clone()) {
+                    clips.push(c.id.clone());
+                }
+                spans.push(on(c.start - run.delta, c.end() - run.delta));
+                spans.push(on(c.start, c.end()));
+            }
         }
     }
     if before.markers != after.markers {
@@ -949,7 +963,7 @@ fn branch_json(b: &Branch<Step>) -> Value {
     })
 }
 
-fn clip_on<'a>(x: Spot<'a>, track: &str) -> Option<&'a Clip> {
+fn clip_on<'a>(x: Spot<'a>, track: &str) -> Option<ClipRef<'a>> {
     (x.track == track).then_some(x.clip)
 }
 

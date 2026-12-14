@@ -9,9 +9,7 @@ use vidcut_edit::ops::{self};
 use vidcut_edit::validate;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::folder::Folder;
-use vidcut_project::model::{
-    Clip, ImageSequence, Media, MediaInfo, MediaNo, Project, Proxy, VideoInfo,
-};
+use vidcut_project::model::{ImageSequence, Media, MediaInfo, MediaNo, Project, Proxy, VideoInfo};
 use vidcut_project::time::{Rational, TimeContext};
 
 use super::import::groups_to_rate;
@@ -741,7 +739,11 @@ pub(super) fn raw_targets(
 pub(super) fn clip_raw_media<'a>(
     p: &'a Project,
     id: &str,
-) -> Result<(&'a Clip, &'a Media, &'a vidcut_project::camera_raw::RawInfo)> {
+) -> Result<(
+    vidcut_project::model::ClipRef<'a>,
+    &'a Media,
+    &'a vidcut_project::camera_raw::RawInfo,
+)> {
     let clip = p
         .clip(id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
@@ -751,7 +753,7 @@ pub(super) fn clip_raw_media<'a>(
         )));
     }
     let media = p
-        .media(&clip.media)
+        .media(clip.media)
         .ok_or_else(|| Error::not_found(format!("no media {}", clip.media)))?;
     let info = media
         .info

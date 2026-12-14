@@ -13,8 +13,8 @@ use vidcut_project::lookup::multicam::{
     one_hour, origin, row_camera, settle, shift_clip,
 };
 use vidcut_project::model::{
-    ADAPTIVE_MOST, AngleChoice, AngleStep, AngleSync, AngleTracks, Clip, ClipAudio, Compound,
-    GroupClip, GroupRow, Marker, Marks, Media, MulticamAudio, Project, SyncGroup, Track,
+    ADAPTIVE_MOST, AngleChoice, AngleStep, AngleSync, AngleTracks, Clip, ClipAudio, ClipRef,
+    Compound, GroupClip, GroupRow, Marker, Marks, Media, MulticamAudio, Project, SyncGroup, Track,
     TrackFormat, TrackKind, TrackView,
 };
 use vidcut_project::pace::per_frame;
@@ -620,7 +620,7 @@ fn angle_tracks(p: &mut Project, n: usize, row: &GroupRow, link: &mut u32) -> [T
 fn angle_source_tracks(p: &Project, track: TrackView<'_>) -> Vec<(TrackFormat, Vec<u32>)> {
     let mut layouts: Vec<Vec<(TrackFormat, Vec<u32>)>> = Vec::new();
     for c in &track.clips {
-        let one = match p.media(&c.media) {
+        let one = match p.media(c.media) {
             Some(m) => embedded_tracks(m),
             None => vec![(track.format, (0..track.format.channels() as u32).collect())],
         };
@@ -808,7 +808,7 @@ fn takes(tracks: AngleTracks, kind: TrackKind) -> bool {
     }
 }
 
-fn switches_part(p: &Project, c: &Clip, kind: TrackKind, tracks: AngleTracks) -> bool {
+fn switches_part(p: &Project, c: ClipRef<'_>, kind: TrackKind, tracks: AngleTracks) -> bool {
     if !takes(tracks, kind) || angle_count(p, c).is_none() {
         return false;
     }
@@ -821,7 +821,7 @@ pub fn parts_at(p: &Project, at: i64, tracks: AngleTracks) -> Vec<String> {
     p.tracks
         .iter()
         .filter(|t| !t.locked && takes(tracks, t.kind))
-        .filter_map(|t| (t.clips.under(at)).filter(|c| switches_part(p, c, t.kind, tracks)))
+        .filter_map(|t| (t.clips.under(at)).filter(|&c| switches_part(p, c, t.kind, tracks)))
         .map(|c| c.id.clone())
         .collect()
 }
@@ -865,7 +865,7 @@ pub fn switch(
     ids: Vec<String>,
     tracks: AngleTracks,
 ) -> Result<Vec<String>> {
-    let open = |p: &Project, c: &Clip, id: &str| {
+    let open = |p: &Project, c: ClipRef<'_>, id: &str| {
         p.tracks
             .iter()
             .find(|t| t.clip(id).is_some())
@@ -1079,7 +1079,7 @@ fn sync_row(
 }
 
 fn group_at_playhead(p: &Project, at: i64) -> Option<&SyncGroup> {
-    p.shown_clip(at).and_then(|c| p.group_of(&c.media))
+    p.shown_clip(at).and_then(|c| p.group_of(c.media))
 }
 
 fn group_of_bin<'a>(p: &'a Project, files: &[&Media], at: i64) -> Option<&'a SyncGroup> {

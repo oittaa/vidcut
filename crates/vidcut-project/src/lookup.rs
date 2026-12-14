@@ -36,8 +36,8 @@ pub mod transition;
 
 use crate::error::{Error, Result};
 use crate::model::{
-    Clip, Edge, MAIN, MediaUpscaler, Project, Sharpness, TrackClip, TrackKind, TrackView, Tracks,
-    Upscaler,
+    Clip, ClipRef, Edge, MAIN, MediaUpscaler, Project, Sharpness, TrackClip, TrackKind, TrackView,
+    Tracks, Upscaler,
 };
 
 pub fn main_index(p: &Project) -> usize {
@@ -68,7 +68,7 @@ pub const AUDIO_TRACKS: u32 = 999;
 
 pub fn nearest_edit(p: &Project, playhead: i64) -> i64 {
     let main = p.track(MAIN);
-    let end = main.and_then(|t| t.clips.last()).map_or(0, Clip::end);
+    let end = main.and_then(|t| t.clips.last()).map_or(0, ClipRef::end);
     let points = main.map_or(vec![0], |t| t.edits_beside(playhead));
     points
         .into_iter()
@@ -80,7 +80,7 @@ pub fn edit_has_handles(p: &Project, e: i64) -> bool {
     let Some(t) = p.track(MAIN) else {
         return true;
     };
-    let stuck = |c: Option<&Clip>, tail| {
+    let stuck = |c: Option<ClipRef<'_>>, tail| {
         c.filter(|c| !c.is_generator())
             .and_then(|c| Some(c.room(tail, p.source_range(c)?) == 0))
             .unwrap_or(false)
@@ -95,7 +95,7 @@ pub fn first_start(p: &Project, ids: &[String], alone: bool) -> i64 {
     };
     gone.iter()
         .filter_map(|id| p.find_clip(id))
-        .map(|(ti, ci)| p.tracks.at(ti).clips[ci].start)
+        .map(|(ti, ci)| p.tracks.at(ti).clips.at(ci).start)
         .min()
         .unwrap_or(0)
 }
@@ -117,7 +117,7 @@ pub fn merged(mut spans: Vec<(i64, i64)>) -> Vec<(i64, i64)> {
 pub fn gap_at(t: TrackView<'_>, f: i64) -> Option<(i64, i64)> {
     let beside = t.rows().map(|row| {
         let next = row.partition_point(|c| c.start <= f);
-        let prev = next.checked_sub(1).map_or(0, |i| row[i].end());
+        let prev = next.checked_sub(1).map_or(0, |i| row.at(i).end());
         (prev, row.get(next).map(|c| c.start))
     });
     let (prev, next): (Vec<i64>, Vec<Option<i64>>) = beside.unzip();
@@ -181,9 +181,8 @@ pub fn move_room(p: &Project, ids: &[String], stays: bool, gap: bool) -> i64 {
     least_move(p, &parts, stays, gap)
 }
 
-pub fn check_source(p: &Project, c: &Clip) -> Result<()> {
-    let heard = c.heard();
-    let c: &Clip = &heard;
+pub fn check_source<'a>(p: &Project, c: impl Into<ClipRef<'a>>) -> Result<()> {
+    let c = c.into().heard();
     if c.duration < 1 {
         return Err(Error::invalid(format!(
             "{} would be shorter than one frame",
@@ -208,7 +207,7 @@ pub fn check_source(p: &Project, c: &Clip) -> Result<()> {
         return Ok(());
     }
     let m = p
-        .media(&c.media)
+        .media(c.media)
         .ok_or_else(|| Error::not_found(format!("no media {}", c.media)))?;
     let frames = p.media_limit(m);
     let have = p.media_range(m, c);
@@ -245,7 +244,7 @@ pub fn edit_pair(t: TrackView<'_>, ci: usize, edge: Edge) -> Option<(usize, usiz
         Edge::Tail => (ci, ci + 1),
         Edge::Head => (ci.wrapping_sub(1), ci),
     };
-    (a < t.clips.len() && b < t.clips.len() && t.clips[a].end() == t.clips[b].start)
+    (a < t.clips.len() && b < t.clips.len() && t.clips.at(a).end() == t.clips.at(b).start)
         .then_some((a, b))
 }
 
@@ -281,7 +280,7 @@ pub fn audio_edit(p: &Project, id: &str, edge: Edge) -> Result<AudioEdit> {
         (None, Edge::Tail) => (Some(ci), None),
         (None, Edge::Head) => (None, Some(ci)),
     };
-    let c = |i: usize| &t.clips[i];
+    let c = |i: usize| t.clips.at(i);
     let (least, most) = match (out, inc) {
         (Some(a), Some(b)) => (1 - c(a).duration, c(b).duration - 1),
         (Some(i), _) => (
@@ -291,7 +290,7 @@ pub fn audio_edit(p: &Project, id: &str, edge: Edge) -> Result<AudioEdit> {
                 .map_or(i64::MAX, |n| n.start - c(i).end()),
         ),
         (_, Some(i)) => (
-            i.checked_sub(1).map_or(0, |k| t.clips[k].end()) - c(i).start,
+            i.checked_sub(1).map_or(0, |k| t.clips.at(k).end()) - c(i).start,
             c(i).duration - 1,
         ),
         (None, None) => (0, 0),
@@ -311,7 +310,7 @@ pub fn audio_moved(p: &Project, e: &AudioEdit, by: i64) -> Result<Vec<(usize, Cl
         let Some(i) = i else {
             continue;
         };
-        let mut c = p.tracks.at(e.ti).clips[i].clone();
+        let mut c = p.tracks.at(e.ti).clips.at(i).to_clip();
         if tail {
             c.duration += by;
         } else {
@@ -457,8 +456,8 @@ pub fn copy_clips(p: &Project, ids: &[String]) -> Result<Vec<TrackClip>> {
             p.find_clip(id)
                 .map(|(ti, ci)| TrackClip {
                     track: p.tracks.at(ti).id.clone(),
-                    clip: p.tracks.at(ti).clips[ci].clone(),
-                    automation: automation::of_clip(p.tracks.at(ti), &p.tracks.at(ti).clips[ci]),
+                    clip: p.tracks.at(ti).clips.at(ci).to_clip(),
+                    automation: automation::of_clip(p.tracks.at(ti), p.tracks.at(ti).clips.at(ci)),
                 })
                 .ok_or_else(|| Error::not_found(format!("no clip {id}")))
         })

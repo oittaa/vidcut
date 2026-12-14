@@ -3,7 +3,9 @@ use std::time::Instant;
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Stroke, Vec2, vec2};
 use serde_json::json;
 use vidcut_project::effect_keys::Keyed;
-use vidcut_project::model::{Clip, Effect, EffectValue, Picture, Project, TrackKind};
+#[cfg(test)]
+use vidcut_project::model::Clip;
+use vidcut_project::model::{Effect, EffectValue, Picture, Project, TrackKind};
 use vidcut_project::place::OnFrame;
 
 use crate::bridge::ask;
@@ -45,7 +47,11 @@ struct Spot {
     zoom: Vec2,
 }
 
-fn inspected<'a>(p: &'a Project, selected: &[String], at: i64) -> Option<&'a Clip> {
+fn inspected<'a>(
+    p: &'a Project,
+    selected: &[String],
+    at: i64,
+) -> Option<vidcut_project::model::ClipRef<'a>> {
     let mut shown = selected.iter().filter_map(|id| {
         let (ti, ci) = p.find_clip(id)?;
         let c = p.tracks.at(ti).clips.at(ci);
@@ -171,11 +177,11 @@ impl Workspace {
         let shown_of = |ws: &Self| {
             ws.picture_wanted()
                 .into_iter()
-                .find(|(id, _)| *id == c.id)
+                .find(|(id, _)| id == c.id)
                 .map_or_else(|| stored.clone(), |(_, x)| x)
         };
         let shown = shown_of(self);
-        let picked = self.inspector.effect_in_view(&c.id, shown.effects.len());
+        let picked = self.inspector.effect_in_view(c.id, shown.effects.len());
         let on = ask().effect_frame(p, c, shown.clone(), at);
         let mark = picked.and_then(|k| Some((k, spot(&on, shown.effects.get(k)?, frame, screen)?)));
         let near = |q: Pos2| mark.filter(|(_, s)| (q - s.at).abs().max_elem() <= reach(s));
@@ -284,7 +290,7 @@ mod tests {
         };
         let on = ask().effect_frame(
             &Project::new(Settings::default()),
-            &clip(),
+            clip().as_ref(),
             start.clone(),
             0,
         );
@@ -354,7 +360,12 @@ mod tests {
             effects: vec![e],
             ..Picture::default()
         };
-        let on = ask().effect_frame(&Project::new(Settings::default()), &c, shown.clone(), 0);
+        let on = ask().effect_frame(
+            &Project::new(Settings::default()),
+            c.as_ref(),
+            shown.clone(),
+            0,
+        );
         assert_eq!(
             on.point_of(&shown.effects[0].kind),
             Some((EffectValue::Position, [1440.0, 540.0]))
@@ -366,7 +377,7 @@ mod tests {
         let mut e = advanced();
         e.on = false;
         let p = Project::new(Settings::default());
-        let on = ask().effect_frame(&p, &clip(), Picture::default(), 0);
+        let on = ask().effect_frame(&p, clip().as_ref(), Picture::default(), 0);
         assert!(spot(&on, &e, 0, |_| Pos2::ZERO).is_none());
     }
 

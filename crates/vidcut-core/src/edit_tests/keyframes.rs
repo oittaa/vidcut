@@ -163,7 +163,7 @@ fn a_retime_keeps_an_effect_key_at_its_place_in_the_clip() {
         "keyframes.add",
         json!({"clips": "c1", "param": strength(), "at": 10}),
     ));
-    let old = f.editor.project().clip("c1").expect("a clip").clone();
+    let old = f.editor.project().clip("c1").expect("a clip").to_clip();
     let mut new = old.clone();
     new.source_in = 30;
     let mut e = effect(&f);

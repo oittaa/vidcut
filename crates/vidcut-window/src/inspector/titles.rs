@@ -5,7 +5,7 @@ use vidcut_project::effect_keys::Keyed;
 use vidcut_project::keyframes::{PictureValue, ease_of, eases};
 use vidcut_project::looks::{LookKind, Styled, TitleLook};
 use vidcut_project::model::{
-    Clip, Ease, EffectValue, KeyParam, Keyframe, LowerThirdLine, Title, TitleAlign, TitleAnchor,
+    Ease, EffectValue, KeyParam, Keyframe, LowerThirdLine, Title, TitleAlign, TitleAnchor,
     TitleCase, TitleKind, TitleLine, TitlePart,
 };
 
@@ -249,22 +249,33 @@ fn unstyled(text: &str, (a, b): (usize, usize)) -> String {
     format!("{}{middle}{}", &text[..a], &text[b..])
 }
 
-fn sampled_at(c: &Clip, t: &Title, at: i64) -> Title {
-    t.sampled(c.content_at(at) as f64)
+fn sampled_at<'a>(c: impl Into<vidcut_project::model::ClipRef<'a>>, t: &Title, at: i64) -> Title {
+    t.sampled(c.into().content_at(at) as f64)
 }
 
-fn key_times(c: &Clip, keys: &[Keyframe]) -> Vec<i64> {
+fn key_times<'a>(c: impl Into<vidcut_project::model::ClipRef<'a>>, keys: &[Keyframe]) -> Vec<i64> {
+    let c = c.into();
     keys.iter()
         .map(|k| c.key_time(k.frame).round() as i64)
         .collect()
 }
 
-fn key_at(c: &Clip, keys: &[Keyframe], at: i64) -> Option<usize> {
+fn key_at<'a>(
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
+    keys: &[Keyframe],
+    at: i64,
+) -> Option<usize> {
+    let c = c.into();
     keys.iter()
         .position(|k| c.key_time(k.frame).round() as i64 == at)
 }
 
-fn key_eases(c: &Clip, t: &Title, v: PictureValue, at: i64) -> (Vec<Ease>, Option<Ease>) {
+fn key_eases<'a>(
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
+    t: &Title,
+    v: PictureValue,
+    at: i64,
+) -> (Vec<Ease>, Option<Ease>) {
     let keys = t.keys_of(v);
     let path = v == PictureValue::Position;
     match key_at(c, keys, at).filter(|_| !(path && t.moves())) {
@@ -274,7 +285,11 @@ fn key_eases(c: &Clip, t: &Title, v: PictureValue, at: i64) -> (Vec<Ease>, Optio
     }
 }
 
-fn style_eases(c: &Clip, keys: &[Keyframe], at: i64) -> (Vec<Ease>, Option<Ease>) {
+fn style_eases<'a>(
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
+    keys: &[Keyframe],
+    at: i64,
+) -> (Vec<Ease>, Option<Ease>) {
     key_at(c, keys, at).map_or((Vec::new(), None), |i| (eases(keys, i), ease_of(keys, i)))
 }
 
@@ -480,14 +495,15 @@ impl Workspace {
         (!sends.is_empty()).then(|| (d.clip.clone(), sends, t))
     }
 
-    fn title_key(
+    fn title_key<'a>(
         &mut self,
-        c: &Clip,
+        c: impl Into<vidcut_project::model::ClipRef<'a>>,
         t: &Title,
         (v, line): (PictureValue, Option<LowerThirdLine>),
         click: KeyClick,
         at: i64,
     ) {
+        let c = c.into();
         let high = t.upper_view();
         let view = if line == Some(LowerThirdLine::Upper) {
             &high
@@ -506,7 +522,15 @@ impl Workspace {
         self.key_click(times, body, click, at);
     }
 
-    fn title_style_key(&mut self, c: &Clip, t: &Title, v: EffectValue, click: KeyClick, at: i64) {
+    fn title_style_key<'a>(
+        &mut self,
+        c: impl Into<vidcut_project::model::ClipRef<'a>>,
+        t: &Title,
+        v: EffectValue,
+        click: KeyClick,
+        at: i64,
+    ) {
+        let c = c.into();
         let Some(param) = KeyParam::of_style(v) else {
             return;
         };
@@ -517,14 +541,15 @@ impl Workspace {
         self.key_click(times, body, click, at);
     }
 
-    fn title_group_key(
+    fn title_group_key<'a>(
         &mut self,
-        c: &Clip,
+        c: impl Into<vidcut_project::model::ClipRef<'a>>,
         t: &Title,
         (vs, line): (&[PictureValue], Option<LowerThirdLine>),
         click: KeyClick,
         at: i64,
     ) {
+        let c = c.into();
         let high = t.upper_view();
         let view = if line == Some(LowerThirdLine::Upper) {
             &high
@@ -542,14 +567,15 @@ impl Workspace {
         self.group_click(c, items, click, at);
     }
 
-    fn title_style_group(
+    fn title_style_group<'a>(
         &mut self,
-        c: &Clip,
+        c: impl Into<vidcut_project::model::ClipRef<'a>>,
         t: &Title,
         vs: &[EffectValue],
         click: KeyClick,
         at: i64,
     ) {
+        let c = c.into();
         let items = vs
             .iter()
             .filter_map(|v| Some((KeyParam::of_style(*v)?, key_times(c, Keyed::keys_of(t, *v)))))
@@ -557,13 +583,14 @@ impl Workspace {
         self.group_click(c, items, click, at);
     }
 
-    fn group_click(
+    fn group_click<'a>(
         &mut self,
-        c: &Clip,
+        c: impl Into<vidcut_project::model::ClipRef<'a>>,
         items: Vec<(KeyParam, Vec<i64>)>,
         click: KeyClick,
         at: i64,
     ) {
+        let c = c.into();
         let body = |p: &KeyParam| json!({ "clips": [c.id], "param": p, "at": at });
         let keyed: Vec<&KeyParam> = items
             .iter()

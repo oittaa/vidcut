@@ -5,7 +5,7 @@ use serde::Serialize;
 use super::transition;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::{linked, locate};
-use vidcut_project::model::{Clip, Project, SoundFade, USUAL_X_LEVEL, USUAL_X_POINT};
+use vidcut_project::model::{ClipRef, Project, SoundFade, USUAL_X_LEVEL, USUAL_X_POINT};
 use vidcut_project::sound_sets::{BatchCrossFade, BatchFade, CrossFadeKind, FadeEnd};
 
 pub fn to_playhead(p: &mut Project, ids: &[String], fade: FadeEnd, at: i64) -> Result<Vec<String>> {
@@ -102,7 +102,7 @@ pub fn batch(
     let mut joined: HashSet<(String, FadeEnd)> = HashSet::new();
     if let Some(x) = cross {
         let heard: HashSet<&String> = heard.iter().collect();
-        let hears = |w: &[&Clip; 2]| w.iter().all(|c| heard.contains(&c.id));
+        let hears = |w: &[ClipRef<'_>; 2]| w.iter().all(|c| heard.contains(c.id));
         let edits: Vec<(usize, i64, String, String)> = p
             .tracks
             .iter()

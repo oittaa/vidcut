@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use vidcut_project::error::{Error, Result};
 use vidcut_project::grade::GroupGrade;
-use vidcut_project::model::{Clip, ColorGroup, Grade, Project, Tracks};
+use vidcut_project::model::{ClipRef, ColorGroup, Grade, Project, Tracks};
 
 use super::grade;
 use vidcut_project::lookup;
@@ -160,7 +160,7 @@ pub fn collapse(p: &mut Project, clips: &[String]) -> Result<()> {
 }
 
 pub fn get(p: &Project) -> Value {
-    let mut clips: Vec<&Clip> = (p.tracks.every_clip())
+    let mut clips: Vec<ClipRef<'_>> = (p.tracks.every_clip())
         .filter(|c| c.color_group.is_some())
         .collect();
     clips.sort_by_key(|c| c.start);

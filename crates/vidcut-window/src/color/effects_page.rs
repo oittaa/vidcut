@@ -780,8 +780,11 @@ fn linked(comp: &Composition, clip: &str, l: &Link<String>) -> Vec<Value> {
     out
 }
 
-pub(crate) fn stored_composition(c: &Clip) -> Composition {
-    c.picture
+pub(crate) fn stored_composition<'a>(
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
+) -> Composition {
+    c.into()
+        .picture
         .as_ref()
         .and_then(|p| p.composition.clone())
         .unwrap_or_else(Composition::plain)
@@ -1233,7 +1236,7 @@ fn draw_grips(painter: &egui::Painter, f: &Figure, spots: &[(Grip, Pos2)], turni
 impl Workspace {
     pub(crate) fn effects_clip(&self) -> Option<String> {
         let p = self.project()?;
-        crate::viewer::placing::topmost_by(p, self.snap.timeline.position, takes_effects)
+        crate::viewer::placing::topmost_by(p, self.snap.timeline.position, |c| takes_effects(c))
     }
 
     pub(crate) fn set_page(&mut self, page: Page) {
@@ -1488,7 +1491,7 @@ impl Workspace {
 
     pub(crate) fn page_clip(&self) -> Option<(Clip, Composition)> {
         let p = self.project()?;
-        let c = p.clip(&self.effects_clip()?)?.clone();
+        let c = p.clip(&self.effects_clip()?)?.to_clip();
         let comp = stored_composition(&c);
         Some((c, comp))
     }
@@ -1886,9 +1889,11 @@ impl Workspace {
 
     fn effects_viewer(&mut self, ui: &mut egui::Ui) {
         let p = self.project_shared();
-        let clip = self
-            .effects_clip()
-            .and_then(|id| p.as_ref().and_then(|p| p.clip(&id)).cloned());
+        let clip = self.effects_clip().and_then(|id| {
+            p.as_ref()
+                .and_then(|p| p.clip(&id))
+                .map(vidcut_project::model::ClipRef::to_clip)
+        });
         if let (Some(p), Some(c)) = (&p, &clip) {
             self.page_tick(ui.ctx(), p, c);
         }
@@ -2729,7 +2734,7 @@ impl Workspace {
 
     fn page_source(&self) -> Option<(Arc<Project>, Clip)> {
         let p = self.project_shared()?;
-        let c = p.clip(&self.effects_clip()?)?.clone();
+        let c = p.clip(&self.effects_clip()?)?.to_clip();
         Some((p, c))
     }
 
@@ -3180,9 +3185,11 @@ impl Workspace {
             ui.disable();
         }
         let p = self.project_shared();
-        let clip = self
-            .effects_clip()
-            .and_then(|id| p.as_ref().and_then(|p| p.clip(&id)).cloned());
+        let clip = self.effects_clip().and_then(|id| {
+            p.as_ref()
+                .and_then(|p| p.clip(&id))
+                .map(vidcut_project::model::ClipRef::to_clip)
+        });
         let Some(clip) = clip else {
             node_editor::empty(ui, "No clip at the playhead");
             return;

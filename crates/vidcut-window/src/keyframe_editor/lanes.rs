@@ -16,7 +16,11 @@ use super::model::{
 };
 use vidcut_project::lookup::picture::has_picture;
 
-pub(super) fn retime_frame_at(clip: &Clip, source: f64) -> f64 {
+pub(super) fn retime_frame_at<'a>(
+    clip: impl Into<vidcut_project::model::ClipRef<'a>>,
+    source: f64,
+) -> f64 {
+    let clip = clip.into();
     let pace = clip.pace();
     let k = clip.time_of(source) - clip.start as f64;
     let x = pace.skip as f64 + k;
@@ -39,7 +43,10 @@ pub(super) fn retime_speed_at(clip: &Clip, source: f64, legacy: bool) -> f64 {
     }
 }
 
-pub(super) fn retime_frame_keys(clip: &Clip) -> Vec<Keyframe> {
+pub(super) fn retime_frame_keys<'a>(
+    clip: impl Into<vidcut_project::model::ClipRef<'a>>,
+) -> Vec<Keyframe> {
+    let clip = clip.into();
     speed_keys(clip)
         .into_iter()
         .map(|k| Keyframe {
@@ -194,7 +201,12 @@ pub(super) fn clip_band(map: TimeMap, clip: &Clip, rect: Rect) -> Rect {
     Rect::from_x_y_ranges(a..=b.max(a), rect.y_range())
 }
 
-pub(super) fn lanes_of(p: Option<&Project>, clip: &Clip, keyed_only: bool) -> Vec<Lane> {
+pub(super) fn lanes_of<'a>(
+    p: Option<&Project>,
+    clip: impl Into<vidcut_project::model::ClipRef<'a>>,
+    keyed_only: bool,
+) -> Vec<Lane> {
+    let clip = clip.into();
     let mut out = Vec::new();
     if let Some(Generator::FourColorGradient(g)) = &clip.generator {
         for (param, axis) in [
@@ -212,7 +224,7 @@ pub(super) fn lanes_of(p: Option<&Project>, clip: &Clip, keyed_only: bool) -> Ve
         }
     }
     if has_picture(clip) {
-        let picture = clip.picture.clone().unwrap_or_default();
+        let picture = clip.picture.as_deref().cloned().unwrap_or_default();
         for v in PictureValue::TRACKS {
             if v == PictureValue::Anchor && is_cue(clip) {
                 continue;
@@ -300,12 +312,13 @@ pub(super) fn lanes_of(p: Option<&Project>, clip: &Clip, keyed_only: bool) -> Ve
     out
 }
 
-pub(super) fn filter_lanes(
+pub(super) fn filter_lanes<'a>(
     p: Option<&Project>,
-    clip: &Clip,
+    clip: impl Into<vidcut_project::model::ClipRef<'a>>,
     filter: KeyframeFilter,
     picked: &[KeyParam],
 ) -> Vec<Lane> {
+    let clip = clip.into();
     match filter {
         KeyframeFilter::All => lanes_of(p, clip, false),
         KeyframeFilter::Keyed => lanes_of(p, clip, true),

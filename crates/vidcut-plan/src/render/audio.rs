@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -9,8 +8,8 @@ use vidcut_project::duck::Dip;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::fades::Curve;
 use vidcut_project::model::{
-    BusSend, Clip, ClipAudio, Clips, CompoundTarget, DuckDetect, Keyframe, Media, MediaFile,
-    OpenCompound, Project, TrackFormat, TrackKind, TrackView,
+    BusSend, Clip, ClipAudio, ClipRef, Clips, CompoundTarget, DuckDetect, Keyframe, Media,
+    MediaFile, OpenCompound, Project, TrackFormat, TrackKind, TrackView,
 };
 use vidcut_project::time::Rational;
 use vidcut_project::transitions;
@@ -501,7 +500,12 @@ pub struct Fade {
     pub curve: Curve,
 }
 
-fn clip_fades(c: &Clip, fps: Rational, rate: u32) -> Vec<(i64, i64, bool, Curve)> {
+fn clip_fades<'a>(
+    c: impl Into<ClipRef<'a>>,
+    fps: Rational,
+    rate: u32,
+) -> Vec<(i64, i64, bool, Curve)> {
+    let c = c.into();
     let Some(a) = c.audio.as_ref() else {
         return Vec::new();
     };
@@ -731,7 +735,12 @@ impl AudioPiece {
     }
 }
 
-fn project_inside(p: &Project, t: TrackView<'_>, c: &Clip) -> Result<Option<Project>> {
+fn project_inside<'a>(
+    p: &Project,
+    t: TrackView<'_>,
+    c: impl Into<ClipRef<'a>>,
+) -> Result<Option<Project>> {
+    let c = c.into();
     let Some(k) = p.clip_compound(c) else {
         return Ok(None);
     };
@@ -744,7 +753,7 @@ fn project_inside(p: &Project, t: TrackView<'_>, c: &Clip) -> Result<Option<Proj
                 tracks
                     .track_mut(ti)
                     .clips()
-                    .each(|_| true, |x| x.sound_channels.clone_from(&c.sound_channels));
+                    .each(|_| true, |x| x.sound_channels.clone_from(c.sound_channels));
             }
         }
         inner.compound_path = vec![OpenCompound {
@@ -770,12 +779,13 @@ fn project_inside(p: &Project, t: TrackView<'_>, c: &Clip) -> Result<Option<Proj
     Ok(Some(inner))
 }
 
-fn mix_inside(
+fn mix_inside<'a>(
     p: &Project,
     t: TrackView<'_>,
-    c: &Clip,
+    c: impl Into<ClipRef<'a>>,
     (from, to): (i64, i64),
 ) -> Result<Option<(SoundSource, i64)>> {
+    let c = c.into();
     let s = p.flat_settings();
     let sample = |f: i64| s.fps.frame_to_sample(f, s.sample_rate);
     let reach = (c.runs(from, to).into_iter())
@@ -892,12 +902,13 @@ pub(super) fn push_audio(out: &mut Vec<AudioPiece>, piece: AudioPiece) {
     }
 }
 
-fn under_fades(
+fn under_fades<'a>(
     over: Option<Clips<'_>>,
-    c: &Clip,
+    c: impl Into<ClipRef<'a>>,
     fps: Rational,
     rate: u32,
 ) -> Vec<(i64, i64, bool, Curve)> {
+    let c = c.into();
     let Some(over) = over else {
         return Vec::new();
     };
@@ -934,24 +945,40 @@ fn track_lanes(
     Ok(out)
 }
 
-fn mapped_streams(p: &Project, c: &Clip) -> Option<Vec<vidcut_project::model::Stream>> {
+#[allow(clippy::large_enum_variant)]
+enum HeldClip<'a> {
+    Ref(ClipRef<'a>),
+    Owned(Box<Clip>),
+}
+
+impl HeldClip<'_> {
+    fn as_ref(&self) -> ClipRef<'_> {
+        match self {
+            Self::Ref(c) => *c,
+            Self::Owned(c) => (**c).as_ref(),
+        }
+    }
+}
+
+fn mapped_streams<'a>(
+    p: &Project,
+    c: impl Into<ClipRef<'a>>,
+) -> Option<Vec<vidcut_project::model::Stream>> {
+    let c = c.into();
     if c.sound_channels.is_empty() {
         return None;
     }
-    let m = p.media(&c.media)?;
-    Some(vidcut_project::model::streams_of(
-        &m.info,
-        &c.sound_channels,
-    ))
+    let m = p.media(c.media)?;
+    Some(vidcut_project::model::streams_of(&m.info, c.sound_channels))
 }
 
-fn pass_of<'a>(p: &Project, c: &'a Clip, pass: usize) -> Option<Cow<'a, Clip>> {
+fn pass_of<'a>(p: &Project, c: ClipRef<'a>, pass: usize) -> Option<HeldClip<'a>> {
     let Some(streams) = mapped_streams(p, c) else {
-        return (pass == 0).then_some(Cow::Borrowed(c));
+        return (pass == 0).then_some(HeldClip::Ref(c));
     };
     let several = streams.len() > 1;
     let (stream, channels, slots) = streams.into_iter().nth(pass)?;
-    let mut c = c.clone();
+    let mut c = c.to_clip();
     if let Some(a) = c.audio.as_mut() {
         (a.stream, a.channels) = (stream, channels);
     }
@@ -960,11 +987,11 @@ fn pass_of<'a>(p: &Project, c: &'a Clip, pass: usize) -> Option<Cow<'a, Clip>> {
         true => slots,
         false => Vec::new(),
     };
-    Some(Cow::Owned(c))
+    Some(HeldClip::Owned(Box::new(c)))
 }
 
 struct ClipSound<'a> {
-    clip: Cow<'a, Clip>,
+    clip: HeldClip<'a>,
     from: SoundSource,
     zero: i64,
     keys_from: i64,
@@ -974,33 +1001,44 @@ struct ClipSound<'a> {
 fn clip_sound<'a>(
     p: &Project,
     t: TrackView<'_>,
-    c: &'a Clip,
+    c: HeldClip<'a>,
     (from, to): (i64, i64),
 ) -> Result<Option<ClipSound<'a>>> {
-    let Some(audio) = c.audio.as_ref() else {
+    let cr = c.as_ref();
+    let Some(audio) = cr.audio else {
         return Ok(None);
     };
-    let clip = c.heard();
-    let file = match c.compound.is_some() {
+    let unretimed = cr.unretimed();
+    let h = cr.heard();
+    let file = match cr.compound.is_some() {
         true => None,
-        false => Some(found(p.media(&c.media), &c.media)?),
+        false => Some(found(p.media(cr.media), cr.media)?),
     };
-    let end = match (&clip, file) {
-        (Cow::Borrowed(_), _) => i64::MAX,
-        (Cow::Owned(h), Some(m)) => h.start + p.media_limit(m) - h.source_in,
-        (Cow::Owned(h), None) => {
-            let frames = p.clip_compound(c).map_or(0, |k| p.compound_frames(k));
+    let end = match (unretimed, file) {
+        (false, _) => i64::MAX,
+        (true, Some(m)) => h.start + p.media_limit(m) - h.source_in,
+        (true, None) => {
+            let frames = p.clip_compound(cr).map_or(0, |k| p.compound_frames(k));
             h.start + frames - h.source_in
         }
     };
+    let keys_from = cr.content_at(cr.start);
     let source = match file {
-        Some(m) => Some((file_of(m, &clip, audio, t.format), 0)),
-        None => mix_inside(p, t, &clip, (from, to.min(end)))?,
+        Some(m) => Some((file_of(m, h, audio, t.format), 0)),
+        None => mix_inside(p, t, h, (from, to.min(end)))?,
+    };
+    let clip = match (unretimed, c) {
+        (_, HeldClip::Ref(r)) => HeldClip::Ref(r.heard()),
+        (true, HeldClip::Owned(mut owned)) => {
+            owned.speed = None;
+            HeldClip::Owned(owned)
+        }
+        (false, owned) => owned,
     };
     Ok(source.map(|(from, zero)| ClipSound {
         from,
         zero,
-        keys_from: c.content_at(c.start),
+        keys_from,
         end,
         clip,
     }))
@@ -1016,10 +1054,11 @@ pub fn sound_of_clip(p: &Project, id: &str) -> Result<SoundMix> {
         let Some(c) = pass_of(p, c, pass) else {
             continue;
         };
-        let Some(sound) = clip_sound(p, track, &c, (c.start, c.end()))? else {
+        let (start, end) = (c.as_ref().start, c.as_ref().end());
+        let Some(sound) = clip_sound(p, track, c, (start, end))? else {
             continue;
         };
-        let runs = sound.clip.runs(c.start, c.end().min(sound.end));
+        let runs = sound.clip.as_ref().runs(start, end.min(sound.end));
         let pieces = runs.into_iter();
         lanes.push(
             pieces
@@ -1050,10 +1089,15 @@ fn row_lanes(
         let Some(c) = pass_of(p, c, pass) else {
             continue;
         };
-        let Some(audio) = c.heard_audio() else {
+        let cr = c.as_ref();
+        let Some(audio) = cr.heard_audio() else {
             continue;
         };
-        let (ra, rb) = (c.start, c.end());
+        let isolation = audio
+            .voice_isolation
+            .or(track.voice_isolation)
+            .and_then(|v| v.heard());
+        let (ra, rb) = (cr.start, cr.end());
         if into.is_some_and(|f| f.before.is_some()) {
             on = 1 - on;
         }
@@ -1077,9 +1121,9 @@ fn row_lanes(
                 }
             })
         };
-        let mut own = clip_fades(&c, s.fps, s.sample_rate);
-        own.extend(under_fades(over, &c, s.fps, s.sample_rate));
-        let Some(sound) = clip_sound(p, track, &c, (start.max(a), end.min(b)))? else {
+        let mut own = clip_fades(cr, s.fps, s.sample_rate);
+        own.extend(under_fades(over, cr, s.fps, s.sample_rate));
+        let Some(sound) = clip_sound(p, track, c, (start.max(a), end.min(b)))? else {
             continue;
         };
         let mut opening = true;
@@ -1099,7 +1143,7 @@ fn row_lanes(
                     samples: sample(x) - sample(*t),
                 },
             );
-            let heard = &sound.clip;
+            let heard = sound.clip.as_ref();
             for (x, y) in heard.runs(x, y) {
                 let mut piece = sound.piece(p, x, sample(y) - sample(x));
                 if let AudioPiece::Source {
@@ -1108,12 +1152,12 @@ fn row_lanes(
                     opens,
                     fade: cross,
                     edges,
-                    isolation,
+                    isolation: piece_iso,
                     ..
                 } = &mut piece
                 {
                     *silent = silent_fader;
-                    *joined = x > start.max(a) && heard.pace().steady(x - 1 - c.start) == Some(1);
+                    *joined = x > start.max(a) && heard.pace().steady(x - 1 - ra) == Some(1);
                     *opens = opening;
                     *cross = fade(f, x, falling).map(Box::new);
                     *edges = (own.iter())
@@ -1124,10 +1168,7 @@ fn row_lanes(
                             curve,
                         })
                         .collect();
-                    *isolation = audio
-                        .voice_isolation
-                        .or(track.voice_isolation)
-                        .and_then(|v| v.heard());
+                    *piece_iso = isolation;
                 }
                 opening &= piece.samples() <= 0;
                 push_audio(lane, piece);
@@ -1496,7 +1537,13 @@ fn strip_for(p: &Project, t: TrackView<'_>) -> Strip {
     }
 }
 
-fn played(m: &Media, c: &Clip, audio: &ClipAudio, format: TrackFormat) -> Option<Heard> {
+fn played<'a>(
+    m: &Media,
+    c: impl Into<ClipRef<'a>>,
+    audio: &ClipAudio,
+    format: TrackFormat,
+) -> Option<Heard> {
+    let c = c.into();
     let mut channels = m.info.heard(audio);
     if !c.sound_channels.is_empty() {
         let cap = format.channels() as u32;
@@ -1521,7 +1568,12 @@ fn played(m: &Media, c: &Clip, audio: &ClipAudio, format: TrackFormat) -> Option
     })
 }
 
-fn file_of(m: &Media, c: &Clip, audio: &ClipAudio, format: TrackFormat) -> SoundSource {
+fn file_of<'a>(
+    m: &Media,
+    c: impl Into<ClipRef<'a>>,
+    audio: &ClipAudio,
+    format: TrackFormat,
+) -> SoundSource {
     let (path, origin) = origin_of(m);
     SoundSource::File(Box::new(SoundFile {
         media: m.id.clone(),
@@ -1532,7 +1584,8 @@ fn file_of(m: &Media, c: &Clip, audio: &ClipAudio, format: TrackFormat) -> Sound
     }))
 }
 
-fn source_sample(p: &Project, c: &Clip, x: i64) -> i64 {
+fn source_sample<'a>(p: &Project, c: impl Into<ClipRef<'a>>, x: i64) -> i64 {
+    let c = c.into();
     let (fps, rate) = (p.fps(), p.settings.sample_rate);
     let per_frame = f64::from(rate) / fps.as_f64();
     let since = fps.frame_to_sample(x, rate) - fps.frame_to_sample(c.start, rate);
@@ -1550,7 +1603,7 @@ fn source_sample(p: &Project, c: &Clip, x: i64) -> i64 {
 
 impl ClipSound<'_> {
     fn piece(&self, p: &Project, x: i64, samples: i64) -> AudioPiece {
-        let c = &*self.clip;
+        let c = self.clip.as_ref();
         if c.speed_at(x) == 0.0 {
             return AudioPiece::Silence { samples };
         }

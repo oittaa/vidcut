@@ -552,7 +552,7 @@ fn split_retargets_self_following_mask_on_right_half() {
         }
     }));
     f.ok(serde_json::json!({"method": "edit.split", "params": {"at": "20f"}}));
-    let right = &f.editor.project().track("V1").unwrap().clips[1];
+    let right = &f.editor.project().track("V1").unwrap().clips.at(1);
     let target = right.picture.as_ref().unwrap().effects[0]
         .mask
         .as_ref()

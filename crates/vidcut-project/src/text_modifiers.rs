@@ -1,6 +1,6 @@
 use crate::effect_keys::Keyed;
 use crate::model::{
-    CharacterLevelStyling, CharacterShading, CharacterStyle, Clip, Composition, EffectKeys,
+    CharacterLevelStyling, CharacterShading, CharacterStyle, ClipRef, Composition, EffectKeys,
     EffectValue, FollowerDelayType, FollowerModifier, FollowerOrder, FollowerRange, Mask, Project,
     ResolvedChar, RotationOrder, ShadingElement, TextModifier, TextPlus, TextScrambleModifier,
     TextTimerMode, TextTimerModifier, TextTransform, TimeCodeModifier,
@@ -1304,7 +1304,8 @@ impl TextPlus {
     }
 }
 
-pub fn tag_clip_context(comp: &mut Composition, p: &Project, c: &Clip) {
+pub fn tag_clip_context<'a>(comp: &mut Composition, p: &Project, c: impl Into<ClipRef<'a>>) {
+    let c = c.into();
     let name = p.clip_name(c).unwrap_or_else(|| c.id.clone());
     let fps = FileClock::of(p, c).rate(p.fps().as_f64());
     comp.tag_text_context(Some(&name), fps);

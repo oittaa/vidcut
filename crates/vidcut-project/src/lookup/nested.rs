@@ -1,5 +1,7 @@
 use crate::error::{Error, Result};
-use crate::model::{Clip, Compound, Cue, Project, SubtitleStyle, SubtitleTrack, TrackKind, Tracks};
+use crate::model::{
+    ClipRef, Compound, Cue, Project, SubtitleStyle, SubtitleTrack, TrackKind, Tracks,
+};
 use crate::nesting::{end_of, is_nested};
 use crate::time::Rational;
 
@@ -50,7 +52,8 @@ pub fn span(p: &Project, k: &Compound) -> (i64, i64) {
     )
 }
 
-pub fn map_cue(cue: &Cue, c: &Clip) -> Option<Cue> {
+pub fn map_cue<'a>(cue: &Cue, c: impl Into<ClipRef<'a>>) -> Option<Cue> {
+    let c = c.into();
     let (lo, hi) = (cue.start, cue.end());
     if hi <= lo {
         return None;
@@ -130,10 +133,6 @@ fn collect_subtitles(
             };
             let rates = crate::conform::Rates::new(k.fps, fps);
             let cut = crate::nesting::stretches(c, TrackKind::Audio);
-            let parts = match cut.is_empty() {
-                true => std::slice::from_ref(c),
-                false => cut.as_slice(),
-            };
             let mut inner = Vec::new();
             if is_nested(p, cid)
                 && let Some(tl) = p.whole_timeline(cid)
@@ -150,9 +149,15 @@ fn collect_subtitles(
                 if let Some(r) = rates {
                     crate::conform::cue(&mut q, r);
                 }
-                for part in parts {
-                    if let Some(mapped) = map_cue(&q, part) {
+                if cut.is_empty() {
+                    if let Some(mapped) = map_cue(&q, c) {
                         out.push(mapped);
+                    }
+                } else {
+                    for part in &cut {
+                        if let Some(mapped) = map_cue(&q, part.as_ref()) {
+                            out.push(mapped);
+                        }
                     }
                 }
             }

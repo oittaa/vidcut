@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use vidcut_project::model::{
-    Clip, ClipAt, ClipScaling, Grade, GradeWindow, PathFollow, Picture, Project, WindowTrack,
+    ClipAt, ClipRef, ClipScaling, Grade, GradeWindow, PathFollow, Picture, Project, WindowTrack,
 };
 use vidcut_project::motion::{FollowPose, FollowedPath};
 use vidcut_project::nesting::Run;
@@ -23,7 +23,7 @@ impl<'a> Mates<'a> {
         Self { p, within: None }
     }
 
-    fn clip(self, id: &str) -> Option<&'a Clip> {
+    fn clip(self, id: &str) -> Option<ClipRef<'a>> {
         let Some((within, own)) = self.within else {
             return self.p.clip(id);
         };
@@ -178,11 +178,11 @@ fn resolve_follow_inner(
     out
 }
 
-fn clip_geometry(p: &Project, c: &Clip) -> ([f64; 4], (f64, f64), Option<[f64; 2]>) {
+fn clip_geometry(p: &Project, c: ClipRef<'_>) -> ([f64; 4], (f64, f64), Option<[f64; 2]>) {
     let (pw, ph) = (p.width().max(1), p.height().max(1));
     let (fw, fh) = (f64::from(pw), f64::from(ph));
     match p
-        .media(&c.media)
+        .media(c.media)
         .and_then(|m| m.info.video.as_ref())
         .filter(|v| v.width > 0 && v.height > 0)
     {
@@ -205,7 +205,7 @@ fn clip_geometry(p: &Project, c: &Clip) -> ([f64; 4], (f64, f64), Option<[f64; 2
     }
 }
 
-fn bare_picture(c: &Clip) -> Picture {
+fn bare_picture(c: ClipRef<'_>) -> Picture {
     c.picture
         .as_deref()
         .cloned()
@@ -221,7 +221,7 @@ fn bare_picture(c: &Clip) -> Picture {
 
 fn clip_window_back(
     p: &Project,
-    c: &Clip,
+    c: ClipRef<'_>,
     follow: Option<&FollowedPath>,
     at: i64,
     (fw, fh): (f64, f64),
@@ -282,7 +282,7 @@ struct WindowRef {
 fn window_ref(
     m: Mates,
     fp: &FollowedPath,
-    (c, c_follow): (&Clip, Option<&FollowedPath>),
+    (c, c_follow): (ClipRef<'_>, Option<&FollowedPath>),
     ref_t: i64,
     (fw, fh): (f64, f64),
 ) -> WindowRef {
@@ -291,7 +291,7 @@ fn window_ref(
         _ => follow_at(
             m,
             c,
-            c.picture.as_ref().and_then(|pic| pic.follow.as_ref()),
+            c.picture.as_deref().and_then(|pic| pic.follow.as_ref()),
             ref_t,
         ),
     };
@@ -304,7 +304,7 @@ fn window_ref(
 fn follow_matrix_in_window(
     p: &Project,
     fp: &FollowedPath,
-    target: Option<(&Clip, Option<&FollowedPath>, &WindowRef)>,
+    target: Option<(ClipRef<'_>, Option<&FollowedPath>, &WindowRef)>,
     pinned_from: [f64; 2],
     (at, ref_t): (i64, i64),
     (fw, fh): (f64, f64),
@@ -346,16 +346,21 @@ fn follow_matrix_in_window(
     Some(vidcut_project::window_key::on_middle(&mat, [fw, fh]))
 }
 
-pub fn follow_for(
+pub fn follow_for<'a>(
     p: &Project,
-    c: &Clip,
+    c: impl Into<ClipRef<'a>>,
     follow: Option<&PathFollow>,
     at: i64,
 ) -> Option<FollowedPath> {
-    follow_at(Mates::open(p), c, follow, at)
+    follow_at(Mates::open(p), c.into(), follow, at)
 }
 
-fn follow_at(m: Mates, c: &Clip, follow: Option<&PathFollow>, at: i64) -> Option<FollowedPath> {
+fn follow_at(
+    m: Mates,
+    c: ClipRef<'_>,
+    follow: Option<&PathFollow>,
+    at: i64,
+) -> Option<FollowedPath> {
     let follow = follow.filter(|f| f.active())?;
     let mut visited = HashSet::from([c.id.clone()]);
     resolve_follow_inner(m, follow, (at, at + 1), c.start, true, &mut visited)
@@ -363,7 +368,7 @@ fn follow_at(m: Mates, c: &Clip, follow: Option<&PathFollow>, at: i64) -> Option
 
 pub fn window_follow_matrix(
     p: &Project,
-    clip: Option<&Clip>,
+    clip: Option<ClipRef<'_>>,
     w: &GradeWindow,
     at: i64,
 ) -> Option<[f64; 9]> {
@@ -381,7 +386,7 @@ pub fn window_follow_matrix(
         follow_for(
             p,
             c,
-            c.picture.as_ref().and_then(|pic| pic.follow.as_ref()),
+            c.picture.as_deref().and_then(|pic| pic.follow.as_ref()),
             at,
         )
     });
@@ -397,7 +402,7 @@ pub fn resolve_grade_follows(
     grade: &mut Grade,
     span: (i64, i64),
     key_first: i64,
-    target: Option<(&Clip, Option<&FollowedPath>)>,
+    target: Option<(ClipRef<'_>, Option<&FollowedPath>)>,
 ) {
     grade_follows(Mates::open(p), grade, span, key_first, target);
 }
@@ -407,7 +412,7 @@ fn grade_follows(
     grade: &mut Grade,
     span: (i64, i64),
     key_first: i64,
-    target: Option<(&Clip, Option<&FollowedPath>)>,
+    target: Option<(ClipRef<'_>, Option<&FollowedPath>)>,
 ) {
     if span.1 <= span.0 {
         return;
@@ -447,11 +452,22 @@ fn grade_follows(
     });
 }
 
-pub fn attach_follows(p: &Project, c: &Clip, own: &mut Placed, span: (i64, i64)) {
+pub fn attach_follows<'a>(
+    p: &Project,
+    c: impl Into<ClipRef<'a>>,
+    own: &mut Placed,
+    span: (i64, i64),
+) {
     attach_beside(Mates::open(p), c, own, span);
 }
 
-pub(super) fn attach_beside(m: Mates, c: &Clip, own: &mut Placed, span: (i64, i64)) {
+pub(super) fn attach_beside<'a>(
+    m: Mates,
+    c: impl Into<ClipRef<'a>>,
+    own: &mut Placed,
+    span: (i64, i64),
+) {
+    let c = c.into();
     let p = m.p;
     own.clock = FileClock::of(p, c);
     if span.1 <= span.0 {

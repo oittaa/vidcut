@@ -74,9 +74,20 @@ impl<T> Pages<T> {
         other: &'a Self,
         mut each: impl FnMut(u32, Option<&'a T>, Option<&'a T>),
     ) {
+        self.any_apart(other, |no, a, b| {
+            each(no, a, b);
+            false
+        });
+    }
+
+    pub(crate) fn any_apart<'a>(
+        &'a self,
+        other: &'a Self,
+        mut pred: impl FnMut(u32, Option<&'a T>, Option<&'a T>) -> bool,
+    ) -> bool {
         let levels = self.levels.max(other.levels);
         let (a, b) = (self.top.as_ref(), other.top.as_ref());
-        apart((a, self.levels), (b, other.levels), levels, 0, &mut each);
+        any_apart_rec((a, self.levels), (b, other.levels), levels, 0, &mut pred)
     }
 }
 
@@ -106,32 +117,29 @@ fn item<T>(tree: Tree<'_, T>, at: usize) -> Option<&T> {
     }
 }
 
-fn apart<'a, T>(
+fn any_apart_rec<'a, T>(
     a: Tree<'a, T>,
     b: Tree<'a, T>,
     level: u32,
     first: u32,
-    each: &mut impl FnMut(u32, Option<&'a T>, Option<&'a T>),
-) {
+    pred: &mut impl FnMut(u32, Option<&'a T>, Option<&'a T>) -> bool,
+) -> bool {
     if same(a.0, b.0) {
-        return;
+        return false;
     }
     let at = |k: usize| first | (k as u32) << (BITS * level);
     if level > 0 {
-        for k in 0..WIDE {
-            apart(
+        return (0..WIDE).any(|k| {
+            any_apart_rec(
                 below(a, level, k),
                 below(b, level, k),
                 level - 1,
                 at(k),
-                each,
-            );
-        }
-        return;
+                pred,
+            )
+        });
     }
-    for k in 0..WIDE {
-        each(at(k), item(a, k), item(b, k));
-    }
+    (0..WIDE).any(|k| pred(at(k), item(a, k), item(b, k)))
 }
 
 impl<T: Clone> Pages<T> {

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::model::{Clip, CompoundTarget, Edited, OpenCompound, Project, Sheet, Tracks};
+use crate::model::{ClipRef, CompoundTarget, Edited, OpenCompound, Project, Sheet, Tracks};
 use crate::time::Rational;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,8 +13,8 @@ pub enum Held {
 #[derive(Debug, Clone, Copy)]
 pub struct EditedClip<'a> {
     pub held: Held,
-    pub was: Option<&'a Clip>,
-    pub now: &'a Clip,
+    pub was: Option<ClipRef<'a>>,
+    pub now: ClipRef<'a>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -92,7 +92,7 @@ pub fn tracks_mut(p: &mut Project, held: Held) -> &mut Tracks {
     }
 }
 
-pub fn clip<'a>(p: &'a Project, id: &str) -> Option<&'a Clip> {
+pub fn clip<'a>(p: &'a Project, id: &str) -> Option<ClipRef<'a>> {
     tracks(p).find_map(|(_, t)| t.clip(id))
 }
 
@@ -105,13 +105,13 @@ pub fn clips<'a>(before: &'a Project, after: &'a Project) -> Vec<EditedClip<'a>>
         if was.is_some_and(|was| was.same(tracks)) {
             continue;
         }
-        let one = |now: &'a Clip, was: Option<&'a Clip>| {
-            let was = was.or_else(|| clip(before, &now.id));
+        let one = |now: ClipRef<'a>, was: Option<ClipRef<'a>>| {
+            let was = was.or_else(|| clip(before, now.id));
             EditedClip { held, was, now }
         };
         let edit = |e: Edited<'a>| Some(one(e.now?.clip, e.was.map(|x| x.clip)));
         match was {
-            Some(was) => out.extend(tracks.edited(was).into_iter().filter_map(edit)),
+            Some(was) => out.extend(tracks.body_edited(was).into_iter().filter_map(edit)),
             None => out.extend(tracks.every_clip().map(|now| one(now, None))),
         }
     }

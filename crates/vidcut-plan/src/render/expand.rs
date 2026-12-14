@@ -6,8 +6,8 @@ use vidcut_project::error::Result;
 use vidcut_project::model::TrackView;
 use vidcut_project::model::Tracks;
 use vidcut_project::model::{
-    Clip, CompositeMode, Compound, Picture, PictureTransition, Project, Section, Track, TrackKind,
-    Transition, Transitions,
+    Clip, ClipRef, CompositeMode, Compound, Picture, PictureTransition, Project, Section, Track,
+    TrackKind, Transition, Transitions,
 };
 use vidcut_project::nesting::{NESTED, Run, inside, seen, stretches};
 use vidcut_project::shared::Shared;
@@ -33,7 +33,7 @@ impl Edge {
         p: &Project,
         d: &transitions::Playing,
         falling: bool,
-        (side, over, inside): (Option<&Clip>, (i64, i64), bool),
+        (side, over, inside): (Option<ClipRef<'_>>, (i64, i64), bool),
     ) -> Self {
         let modes = (over.0..over.1)
             .map(|t| side.map_or(CompositeMode::Normal, |c| mode_at(p, c, t)))
@@ -115,7 +115,8 @@ pub(super) struct Nest {
     pub(super) height: Option<u32>,
 }
 
-pub(super) fn run_of(c: &Clip, run: Option<Run>) -> Run {
+pub(super) fn run_of<'a>(c: impl Into<ClipRef<'a>>, run: Option<Run>) -> Run {
+    let c = c.into();
     run.unwrap_or(Run {
         at: -c.start,
         of: c.duration,
@@ -153,7 +154,8 @@ pub(super) type Within = Vec<Inner>;
 
 pub(super) type Nesting<'a> = (Option<&'a Nest>, &'a [Placed]);
 
-pub(super) fn graded_nested(p: &Project, c: &Clip) -> bool {
+pub(super) fn graded_nested<'a>(p: &Project, c: impl Into<ClipRef<'a>>) -> bool {
+    let c = c.into();
     c.video
         && c.compound
             .as_deref()
@@ -162,14 +164,21 @@ pub(super) fn graded_nested(p: &Project, c: &Clip) -> bool {
             .is_some_and(|k| !k.tracks.is_empty() && k.has_picture())
 }
 
-pub(super) fn visible(p: &Project, t: TrackView<'_>, c: &Clip) -> bool {
+pub(super) fn visible<'a>(p: &Project, t: TrackView<'_>, c: impl Into<ClipRef<'a>>) -> bool {
+    let c = c.into();
     t.video_enabled
         && c.enabled
         && c.video
         && (!c.is_block() || c.generates() || c.adjustment || graded_nested(p, c))
 }
 
-pub(super) fn pictures_at<'a>(p: &'a Project, c: &Clip, t: i64, depth: usize) -> Vec<&'a Clip> {
+pub(super) fn pictures_at<'a>(
+    p: &'a Project,
+    c: impl Into<ClipRef<'a>>,
+    t: i64,
+    depth: usize,
+) -> Vec<ClipRef<'a>> {
+    let c = c.into();
     if depth == 0 {
         return Vec::new();
     }
@@ -188,13 +197,21 @@ pub(super) fn pictures_at<'a>(p: &'a Project, c: &Clip, t: i64, depth: usize) ->
         .collect()
 }
 
-pub(super) fn shown_inside(p: &Project, n: TrackView<'_>, x: &Clip, t: i64, depth: usize) -> bool {
+pub(super) fn shown_inside<'a>(
+    p: &Project,
+    n: TrackView<'_>,
+    x: impl Into<ClipRef<'a>>,
+    t: i64,
+    depth: usize,
+) -> bool {
+    let x = x.into();
     let holds =
         n.video_enabled && x.enabled && !pictures_at(p, x, x.source_at(t), depth - 1).is_empty();
     visible(p, n, x) || holds
 }
 
-pub(super) fn crosses_inside(p: &Project, c: &Clip, t: i64) -> bool {
+pub(super) fn crosses_inside<'a>(p: &Project, c: impl Into<ClipRef<'a>>, t: i64) -> bool {
+    let c = c.into();
     p.clip_compound(c)
         .into_iter()
         .flat_map(|k| {
@@ -207,14 +224,16 @@ pub(super) fn crosses_inside(p: &Project, c: &Clip, t: i64) -> bool {
             transitions::playing(p, n, transitions::mixes)
                 .iter()
                 .any(|d| {
-                    let side =
-                        |x: &Option<&Clip>| x.is_some_and(|x| shown_inside(p, n, x, t, NESTED));
+                    let side = |x: &Option<ClipRef<'_>>| {
+                        x.is_some_and(|x| shown_inside(p, n, x, t, NESTED))
+                    };
                     d.frames.0 <= t && t < d.frames.1 && (side(&d.before) || side(&d.after))
                 })
         })
 }
 
-pub(super) fn mode_at(p: &Project, c: &Clip, t: i64) -> CompositeMode {
+pub(super) fn mode_at<'a>(p: &Project, c: impl Into<ClipRef<'a>>, t: i64) -> CompositeMode {
+    let c = c.into();
     let own = c
         .picture
         .as_ref()
@@ -222,23 +241,25 @@ pub(super) fn mode_at(p: &Project, c: &Clip, t: i64) -> CompositeMode {
     let inner = c.source_at(t);
     match pictures_at(p, c, inner, NESTED).as_slice() {
         [only] if own == CompositeMode::Normal && !crosses_inside(p, c, inner) => {
-            mode_at(p, only, inner)
+            mode_at(p, *only, inner)
         }
         _ => own,
     }
 }
 
-pub(super) fn widened(c: &Clip, (from, to): (i64, i64)) -> Clip {
-    let mut wide = c.clone();
+pub(super) fn widened<'a>(c: impl Into<ClipRef<'a>>, (from, to): (i64, i64)) -> Clip {
+    let c = c.into();
+    let mut wide = c.to_clip();
     wide.move_head(-(c.start - from).max(0));
     wide.duration += (to - c.end()).max(0);
     wide
 }
 
-pub(super) fn without_mode(c: &Clip) -> Option<Clip> {
+pub(super) fn without_mode<'a>(c: impl Into<ClipRef<'a>>) -> Option<Clip> {
+    let c = c.into();
     let moded = c.picture.as_ref()?.composite_mode.is_some();
     moded.then(|| {
-        let mut bare = c.clone();
+        let mut bare = c.to_clip();
         if let Some(p) = &mut bare.picture {
             p.composite_mode = None;
         }
@@ -273,7 +294,7 @@ pub(super) fn span_of(d: &transitions::Playing, falling: bool) -> (i64, i64) {
 pub(super) fn sides_at<'a>(
     d: &transitions::Playing<'a>,
     now: i64,
-) -> Vec<(Option<&'a Clip>, bool)> {
+) -> Vec<(Option<ClipRef<'a>>, bool)> {
     [(d.before, true), (d.after, false)]
         .into_iter()
         .filter(|(_, falling)| {
@@ -290,7 +311,7 @@ pub(super) fn edges_on(p: &Project, t: TrackView<'_>) -> HashMap<String, Vec<Edg
     }
     for d in transitions::playing(p, t, joins_compound) {
         for (side, falling) in [(d.before, true), (d.after, false)] {
-            let Some(c) = side.filter(|c| plays_inside(p, c)) else {
+            let Some(c) = side.filter(|&c| plays_inside(p, c)) else {
                 continue;
             };
             edges.entry(c.id.clone()).or_default().push(Edge::of(
@@ -315,20 +336,26 @@ pub(super) fn touches_compound(p: &Project, t: TrackView<'_>, x: &Transition) ->
         .any(|id| t.clip(id).is_some_and(|c| plays_inside(p, c)))
 }
 
-pub(super) fn nest_in<'a>(
+pub(super) fn nest_in<'a, 'b>(
     inner: Option<&'a Inner>,
     t: TrackView<'_>,
-    c: &Clip,
+    c: impl Into<ClipRef<'b>>,
 ) -> Option<&'a Nest> {
-    inner?.nests.get(t.clips.position_of(c)?)
+    inner?.nests.get(t.clips.position_of(c.into())?)
 }
 
-pub(super) fn whole<'a>(nest: Option<&'a Nest>, c: &'a Clip) -> &'a Clip {
-    nest.and_then(|n| n.flat.as_deref()).unwrap_or(c)
+pub(super) fn whole<'a>(nest: Option<&'a Nest>, c: ClipRef<'a>) -> ClipRef<'a> {
+    nest.and_then(|n| n.flat.as_deref().map(Clip::as_ref))
+        .unwrap_or(c)
 }
 
-pub(super) fn hollow(p: &Project, c: &Clip, hollows: &HashMap<String, String>) -> Clip {
-    let mut hollow = c.clone();
+pub(super) fn hollow<'a>(
+    p: &Project,
+    c: impl Into<ClipRef<'a>>,
+    hollows: &HashMap<String, String>,
+) -> Clip {
+    let c = c.into();
+    let mut hollow = c.to_clip();
     hollow.compound = c
         .compound
         .as_deref()
@@ -341,7 +368,11 @@ pub(super) fn hollow(p: &Project, c: &Clip, hollows: &HashMap<String, String>) -
     hollow
 }
 
-pub(super) fn reached(c: &Clip, sides: impl Iterator<Item = ((i64, i64), bool)>) -> (i64, i64) {
+pub(super) fn reached<'a>(
+    c: impl Into<ClipRef<'a>>,
+    sides: impl Iterator<Item = ((i64, i64), bool)>,
+) -> (i64, i64) {
+    let c = c.into();
     sides.fold(
         (c.start, c.end()),
         |(from, to), ((a, b), falling)| match falling {
@@ -386,7 +417,7 @@ pub(super) fn joined(p: &Project, tracks: &mut Tracks, fps: Rational) {
     tracks.each_clip(
         |c| vidcut_project::grade::acting(p, c).is_some(),
         |c| {
-            let Some((pre, grade)) = vidcut_project::grade::graded(p, c, fps) else {
+            let Some((pre, grade)) = vidcut_project::grade::graded(p, c.as_ref(), fps) else {
                 return;
             };
             c.color_group = None;
@@ -488,7 +519,7 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
             let mut inner = Vec::new();
             for (c, nest) in t.clips.iter().zip(&w.nests) {
                 if !plays_inside(&out, c) {
-                    kept.push(c.clone());
+                    kept.push(c.to_clip());
                     host_within.push(nest.clone());
                     continue;
                 }
@@ -498,7 +529,7 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
                 kept.push(hollow(&out, c, &hollows));
                 opened += 1;
                 let own = c.picture.as_deref().cloned().unwrap_or_default();
-                let edges = edges.get(&c.id).cloned().unwrap_or_default();
+                let edges = edges.get(c.id.as_str()).cloned().unwrap_or_default();
                 let smooth = edges.iter().any(|e| e.smooth);
                 let crossed = !edges.is_empty();
                 let (from, to) = reached(c, edges.iter().map(|e| (e.frames, e.falling)));
@@ -749,11 +780,12 @@ fn held_on(n: TrackView<'_>, c: &Clip, t: &Transition, cut: i64) -> Layout {
     }
 }
 
-pub(super) fn nested_flat_pieces(
+pub(super) fn nested_flat_pieces<'b>(
     p: &Project,
-    whole: &Clip,
+    whole: impl Into<ClipRef<'b>>,
     frames: (i64, i64),
 ) -> Result<(Arc<[VideoPiece]>, vidcut_project::model::Grade, i64, Pace)> {
+    let whole = whole.into();
     let cid = whole.compound.as_deref().expect("nested timeline clip");
     let (mut grade, inner_fps) =
         vidcut_project::nesting::active_grade(p, cid).expect("active timeline grade");
@@ -794,14 +826,14 @@ pub(super) fn nested_flat_pieces(
     Ok((pieces.into(), grade, grade_from, grade_pace))
 }
 
-pub(super) fn flat_pieces(
+pub(super) fn flat_pieces<'b>(
     p: &Project,
     t: TrackView<'_>,
-    whole: &Clip,
+    whole: impl Into<ClipRef<'b>>,
     frames: (i64, i64),
     height: u32,
 ) -> Result<Arc<[VideoPiece]>> {
-    let mut clip = whole.clone();
+    let mut clip = whole.into().to_clip();
     clip.audio = None;
     let mut track = t.bare();
     track.clips = vec![clip].into();
@@ -822,20 +854,26 @@ pub(super) fn outer_at(nest: Option<&Nest>, x: i64) -> Vec<Placed> {
         .collect()
 }
 
-pub(super) fn placed_of(
-    c: &Clip,
+pub(super) fn placed_of<'a>(
+    c: impl Into<ClipRef<'a>>,
     nest: Option<&Nest>,
     fills: bool,
     crossed: &[Placed],
     x: i64,
 ) -> Vec<Placed> {
+    let c = c.into();
     let outer = outer_at(nest, x);
-    let own = c.picture.clone().filter(|x| !x.is_usual());
+    let own = c.picture.as_ref().filter(|x| !x.is_usual());
     if own.is_none() && outer.is_empty() && fills && crossed.is_empty() {
         return Vec::new();
     }
     let run = run_of(c, nest.and_then(|n| n.run)).after(x);
-    let own = Placed::at(c, own.map(Shared::into_inner).unwrap_or_default(), run, x);
+    let own = Placed::at(
+        c,
+        own.map(|p| Picture::clone(p)).unwrap_or_default(),
+        run,
+        x,
+    );
     std::iter::once(own)
         .chain(crossed.iter().cloned())
         .chain(outer)

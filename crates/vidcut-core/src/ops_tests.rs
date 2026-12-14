@@ -787,7 +787,10 @@ fn an_anchor_in_the_middle_leaves_the_picture_usual() {
         "picture.set",
         json!({"clips": "c1", "anchor": [0.5, 0.5]}),
     ));
-    assert_eq!(f.editor.project().clip("c1").unwrap().picture, None);
+    assert_eq!(
+        f.editor.project().clip("c1").unwrap().picture.as_ref(),
+        None
+    );
 }
 
 #[test]
@@ -839,7 +842,10 @@ fn a_pitch_past_one_and_a_half_is_refused() {
 fn a_pitch_of_zero_leaves_the_picture_usual() {
     let mut f = three_clips();
     f.ok(req("picture.set", json!({"clips": "c1", "pitch": 0.0})));
-    assert_eq!(f.editor.project().clip("c1").unwrap().picture, None);
+    assert_eq!(
+        f.editor.project().clip("c1").unwrap().picture.as_ref(),
+        None
+    );
 }
 
 fn tracked_pattern(f: &Fixture, clip: &str, k: usize) -> vidcut_project::model::Pattern {

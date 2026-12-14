@@ -2,7 +2,7 @@ use eframe::egui::{self, Align2, FontId, Rect, Sense, Stroke, StrokeKind, pos2, 
 use egui_phosphor::regular::{ARROWS_LEFT_RIGHT, TRASH, X};
 use serde_json::json;
 use vidcut_commands::Page;
-use vidcut_project::model::{Clip, Project, TakeSource, Takes};
+use vidcut_project::model::{ClipRef, Project, TakeSource, Takes};
 
 use super::Layout;
 use crate::theme;
@@ -38,7 +38,7 @@ fn stacked(current: usize, n: usize) -> Vec<usize> {
         .collect()
 }
 
-fn sources(c: &Clip, takes: &Takes) -> Vec<TakeSource> {
+fn sources(c: ClipRef<'_>, takes: &Takes) -> Vec<TakeSource> {
     (takes.list.iter().enumerate())
         .map(|(i, t)| match (i + 1 == takes.current, &t.source) {
             (false, Some(s)) => s.clone(),
@@ -48,7 +48,7 @@ fn sources(c: &Clip, takes: &Takes) -> Vec<TakeSource> {
 }
 
 impl Workspace {
-    pub(super) fn open_takes(&mut self, c: &Clip) {
+    pub(super) fn open_takes(&mut self, c: ClipRef<'_>) {
         if c.takes.is_none() {
             self.send("take.create", json!({ "clip": c.id }));
         }
@@ -78,18 +78,19 @@ impl Workspace {
     pub(crate) fn take_clip_menu(&mut self, ui: &mut egui::Ui) {
         let edit = self.desk.page == Page::Edit;
         let one = match &self.snap.selection.clips[..] {
-            [id] => self.project().and_then(|p| p.clip(id).cloned()),
+            [id] => self.project().and_then(|p| p.clip(id).map(|c| c.to_clip())),
             _ => None,
         };
         let one = one.filter(|_| edit);
-        let able = (one.as_ref())
-            .is_some_and(|c| (self.project()).is_some_and(|p| lookup::takes::able(p, c).is_ok()));
+        let able = (one.as_ref()).is_some_and(|c| {
+            (self.project()).is_some_and(|p| lookup::takes::able(p, c.as_ref()).is_ok())
+        });
         if ui
             .add_enabled(able, egui::Button::new("Take Selector"))
             .clicked()
             && let Some(c) = &one
         {
-            self.open_takes(c);
+            self.open_takes(c.as_ref());
             ui.close();
         }
         let selector = (one.as_ref())
@@ -119,7 +120,7 @@ impl Workspace {
         };
         panel.seen = true;
         let Some(row) =
-            (p.find_clip(&c.id)).and_then(|(ti, _)| layout.lower.get(&p.tracks.at(ti).id))
+            (p.find_clip(c.id)).and_then(|(ti, _)| layout.lower.get(&p.tracks.at(ti).id))
         else {
             self.timeline.takes = Some(panel);
             if escape {

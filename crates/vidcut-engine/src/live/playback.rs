@@ -497,7 +497,7 @@ impl Live {
                     })
                     .find_map(|t| {
                         t.clip_at(at)
-                            .map(|i| (t.clips[i].end() - t.clips[i].start).max(0))
+                            .map(|i| (t.clips.at(i).end() - t.clips.at(i).start).max(0))
                     })
                     .unwrap_or(0)
             }
@@ -754,6 +754,7 @@ impl Live {
                 || self.sound_planning.is_some()
                 || self.sound_next.is_some())
         {
+            self.sound_source = Some((p.clone(), tail));
             return;
         }
         self.sound_gen += 1;
@@ -879,7 +880,7 @@ impl Live {
             }
             if let Some((id, title)) = &self.title_preview
                 && let Some((t, c)) = p.find_clip(id)
-                && p.tracks.at(t).clips[c].title.is_some()
+                && p.tracks.at(t).clips.at(c).title.is_some()
             {
                 p.tracks.clip_mut(t, c).title = Some(title.clone());
             }

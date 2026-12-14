@@ -1,7 +1,7 @@
 use eframe::egui;
 use egui_phosphor::regular::CHECK;
 use serde_json::json;
-use vidcut_project::model::{Clip, GradeVersion, Project, VersionKind};
+use vidcut_project::model::{GradeVersion, Project, VersionKind};
 
 use crate::dialog;
 use crate::workspace::Workspace;
@@ -44,9 +44,10 @@ struct Listed<'a> {
     pooled: bool,
 }
 
-fn listed<'a>(p: &'a Project, c: &Clip) -> Listed<'a> {
+fn listed<'a>(p: &'a Project, c: impl Into<vidcut_project::model::ClipRef<'a>>) -> Listed<'a> {
+    let c = c.into();
     let remote = remote(p, c).collect();
-    let pooled = p.media(&c.media).is_some();
+    let pooled = p.media(c.media).is_some();
     match &c.versions {
         Some(v) => Listed {
             local: v.local.clone(),
@@ -85,7 +86,10 @@ impl Listed<'_> {
     }
 }
 
-pub(crate) fn version_label(p: &Project, c: &Clip) -> String {
+pub(crate) fn version_label<'a>(
+    p: &'a Project,
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
+) -> String {
     let l = listed(p, c);
     let shown = (l.of(l.kind()).get(l.current - 1))
         .map_or_else(|| format!("Version {}", l.current), |v| v.shown(l.current));
@@ -95,8 +99,12 @@ pub(crate) fn version_label(p: &Project, c: &Clip) -> String {
     }
 }
 
-pub(crate) fn remote_in_use(c: &Clip) -> Option<usize> {
-    c.versions.as_ref().filter(|v| v.remote).map(|v| v.current)
+pub(crate) fn remote_in_use<'a>(c: impl Into<vidcut_project::model::ClipRef<'a>>) -> Option<usize> {
+    c.into()
+        .versions
+        .as_ref()
+        .filter(|v| v.remote)
+        .map(|v| v.current)
 }
 
 fn item(ui: &mut egui::Ui, on: bool, text: &str, a: VersionAct, act: &mut Option<VersionAct>) {

@@ -146,7 +146,7 @@ pub(super) fn track_start(
         Error::usage("motion.track needs `frame` (--frame): there is no playhead")
     })?;
     let start = ops::motion::start(p, id, (tracker, k), (frame, length))?;
-    let media = p.clip(id).and_then(|c| p.media(&c.media)).cloned();
+    let media = p.clip(id).and_then(|c| p.media(c.media)).cloned();
     let media = media.ok_or_else(|| Error::not_found(format!("{id} has no media")))?;
     let plan = vidcut_plan::render::node_input(p, id, tracker)?;
     let (lo, hi) = start.reach.unwrap_or(start.frames);
@@ -435,7 +435,7 @@ pub(super) fn find_plan(p: &Project, request: &Request, playhead: Option<i64>) -
     finder_checked(model, subject, values.size)?;
     ops::motion::findable(p, &id, node, subject, *replace)?;
     let c = p.clip(&id);
-    let media = c.and_then(|c| Some((p.media(&c.media).cloned()?, c)));
+    let media = c.and_then(|c| Some((p.media(c.media).cloned()?, c)));
     let (media, c) = media.ok_or_else(|| Error::not_found(format!("{id} has no media")))?;
     let (frames, rate) = ops::motion::file_frames(p, c);
     let look = Look {
@@ -736,7 +736,7 @@ pub(super) fn window_run(
         )));
     }
     let plan = ungraded_plan(p, id, (t0, t1))?;
-    let media = p.media(&c.media).cloned().into_iter().collect();
+    let media = p.media(c.media).cloned().into_iter().collect();
     let look = vidcut_project::analysis::WindowLook {
         at: t - t0,
         frames: (0, t1 - t0),
@@ -889,13 +889,14 @@ pub(super) fn reframe_rules(request: &Request) -> Result<vidcut_plan::reframe::R
     })
 }
 
-pub(super) fn reframe_frames(
+pub(super) fn reframe_frames<'a>(
     p: &Project,
-    c: &Clip,
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
 ) -> (Vec<i64>, Vec<vidcut_plan::reframe::Frame>) {
+    let c = c.into();
     let f = vidcut_project::composition::Frames::of(p, c);
     let (fps, pace) = (p.fps().as_f64(), c.pace());
-    let picture = c.picture.clone().unwrap_or_default();
+    let picture = c.picture.as_deref().cloned().unwrap_or_default();
     let mut files = Vec::new();
     let mut frames = Vec::new();
     let whole = vidcut_project::model::ZoomBox {
@@ -929,9 +930,14 @@ pub(super) fn reframe_frames(
     (files, frames)
 }
 
-pub(super) fn reframe_shape(p: &Project, c: &Clip, media: &Media) -> vidcut_plan::reframe::Shape {
+pub(super) fn reframe_shape<'a>(
+    p: &Project,
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
+    media: &Media,
+) -> vidcut_plan::reframe::Shape {
+    let c = c.into();
     let (w, h) = (p.width(), p.height());
-    let picture = c.picture.clone().unwrap_or_default();
+    let picture = c.picture.as_deref().cloned().unwrap_or_default();
     let size = media.info.video.as_ref().map_or([1.0; 2], |v| {
         let scaling = picture.scaling.or(p.scaling());
         let sar = (v.sar[0], v.sar[1]);
@@ -947,13 +953,14 @@ pub(super) fn reframe_shape(p: &Project, c: &Clip, media: &Media) -> vidcut_plan
     }
 }
 
-pub(super) fn reframe_reference(
+pub(super) fn reframe_reference<'a>(
     p: &Project,
-    c: &Clip,
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
     (shape, frames): (&vidcut_plan::reframe::Shape, &[vidcut_plan::reframe::Frame]),
     area: &vidcut_project::speech::ReframeBox,
     at: i64,
 ) -> Result<Follows> {
+    let c = c.into();
     let inside = |v: f64| v.is_finite() && v > 0.0 && v <= 1.0;
     if !area.center.iter().all(|v| v.is_finite()) || !area.size.iter().all(|&v| inside(v)) {
         return Err(Error::usage(
@@ -989,7 +996,7 @@ pub(super) fn reframe_reference(
         point: None,
         from: None,
     };
-    let plan = Box::new(vidcut_plan::render::own_picture(p, &c.id)?);
+    let plan = Box::new(vidcut_plan::render::own_picture(p, c.id)?);
     Ok(Follows::Reference { plan, follow, base })
 }
 

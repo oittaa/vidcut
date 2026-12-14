@@ -571,7 +571,7 @@ fn viewer_loads_nested_timeline_clip_for_trimming_and_matches_frame() {
         .unwrap()
         .clip("c20")
         .unwrap()
-        .clone();
+        .to_clip();
     assert_eq!((trimmed.source_in, trimmed.duration), (16, 34));
 
     call(&handle, "viewer.set", json!({ "mode": "timeline" }));
@@ -729,8 +729,8 @@ fn registers_roundtrip_paste_with_undo_and_inspector_pin_dry_run() {
     let (handle, thread, _, _) = start_nested_live(&dir);
     call(&handle, "edit.split", json!({ "at": "30f" }));
     let p0 = handle.snapshot().project.as_ref().unwrap().project.clone();
-    let c1 = p0.tracks.at(0).clips[0].id.clone();
-    let c2 = p0.tracks.at(0).clips[1].id.clone();
+    let c1 = p0.tracks.at(0).clips.at(0).id.clone();
+    let c2 = p0.tracks.at(0).clips.at(1).id.clone();
     call(
         &handle,
         "clip.set",
@@ -806,7 +806,8 @@ fn registers_list_omitted_scope_and_global_clear_sync_live_snapshot() {
         .project
         .tracks
         .at(0)
-        .clips[0]
+        .clips
+        .at(0)
         .id
         .clone();
     call(

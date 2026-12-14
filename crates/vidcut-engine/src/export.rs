@@ -28,7 +28,7 @@ use vidcut_project::export::{
 };
 use vidcut_project::fingerprint::short_digest;
 use vidcut_project::looks::checked_name;
-use vidcut_project::model::{Clip, Cue, Generator, TrackView, padded_frame};
+use vidcut_project::model::{Cue, Generator, TrackView, padded_frame};
 use vidcut_project::time::{TimeContext, TimeSpec};
 use vidcut_project::{Error, ErrorCode, Project, Result};
 
@@ -405,7 +405,7 @@ pub(crate) fn timeline(
     let clips = p
         .tracks
         .every_clip()
-        .filter(|c| otio::exported(c, a, b))
+        .filter(|&c| otio::exported(c, a, b))
         .count();
     let mut summary = json!({
         "path": params.output, "format": format.name(), "range": [a, b], "frames": b - a,
@@ -1660,7 +1660,7 @@ pub(crate) fn prepare(
             .iter()
             .flat_map(|t| t.every_clip().enumerate().map(move |(k, c)| (t, k, c)))
             .filter(|(_, _, c)| c.start < b && c.end() > a && !c.is_block())
-            .filter(|(_, _, c)| only.as_ref().is_none_or(|ids| ids.contains(&c.id)))
+            .filter(|(_, _, c)| only.as_ref().is_none_or(|ids| ids.contains(c.id)))
             .map(|(t, k, c)| {
                 let at = padded_frame(k as u64 + 1, 4);
                 let place = format!("{}-{at}", t.id);
@@ -1681,7 +1681,7 @@ pub(crate) fn prepare(
             let clip = p
                 .any_clip(&id)
                 .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-            let media = p.media(&clip.media);
+            let media = p.media(clip.media);
             let per = media.map(|m| render::per_frame(m, p.settings.fps, p.fps()));
             let tc = media.map_or(0, |m| m.timecode_at(m.rate(p.settings.fps)).round() as i64);
             let source = |x: f64| per.map_or(0, |per| tc + render::shown_frame(per, x));
@@ -1760,11 +1760,11 @@ pub(crate) fn prepare(
                     index: i + 1,
                     name: &plan.name,
                     clip: &id,
-                    media: &clip.media,
+                    media: clip.media,
                     source: source_path,
                     place: place.clone(),
                     reel: (params.commercial && params.reel_folders).then(|| {
-                        p.media(&clip.media)
+                        p.media(clip.media)
                             .and_then(|m| m.reel.as_deref())
                             .map(sanitize_reel)
                             .unwrap_or_else(|| DEFAULT_REEL.to_string())
@@ -1803,8 +1803,9 @@ pub(crate) fn prepare(
     } else {
         let plan = render::flatten_led(&proj, a, b)?;
         let from = a - plan.lead;
-        let heard =
-            |c: &&Clip| c.start < b && (c.end() > a || (c.audio.is_some() && c.end() > from));
+        let heard = |c: &vidcut_project::model::ClipRef<'_>| {
+            c.start < b && (c.end() > a || (c.audio.is_some() && c.end() > from))
+        };
         offline = p.offline_in(p.tracks.iter().flat_map(TrackView::playing).filter(heard));
         let origin = match &params.start_tc {
             Some(tc) => p.flat_settings().start_frames(tc)?,
@@ -3288,7 +3289,7 @@ mod tests {
     fn completed_clips_marks_only_finished_per_clip_outputs_and_not_single_clip() {
         let dir = TempDir::new("completed-clips");
         let mut p = proxy_project(false, false, false);
-        let mut c2 = p.tracks.at(0).clips[0].clone();
+        let mut c2 = p.tracks.at(0).clips.at(0).to_clip();
         c2.id = "c2".into();
         c2.start = 24;
         p.tracks.clips_mut(0).push(c2);
@@ -3953,7 +3954,7 @@ mod tests {
     #[test]
     fn primary_shots_splits_by_video_cuts_and_ignores_titles() {
         let mut p = named_24fps_project("Shots");
-        let base = p.tracks.at(0).clips[0].clone();
+        let base = p.tracks.at(0).clips.at(0).to_clip();
         p.tracks.clips_mut(0).retain(|_| false);
         let clip_a = Clip {
             id: "c1".into(),

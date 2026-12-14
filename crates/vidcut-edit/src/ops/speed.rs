@@ -98,7 +98,8 @@ fn with(c: &Clip, mut map: Vec<Section>, skip: i64) -> Clip {
     n
 }
 
-pub(super) fn has_keys(c: &Clip) -> bool {
+pub(super) fn has_keys<'a>(c: impl Into<vidcut_project::model::ClipRef<'a>>) -> bool {
+    let c = c.into();
     c.speed.as_ref().is_some_and(|s| s.sections.len() > 1)
 }
 
@@ -397,7 +398,11 @@ fn sides(ease: Ease) -> (bool, bool) {
     }
 }
 
-pub fn section_eases(c: &Clip, t: i64) -> Option<(Ease, Vec<Ease>)> {
+pub fn section_eases<'a>(
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
+    t: i64,
+) -> Option<(Ease, Vec<Ease>)> {
+    let c = c.into();
     let speed = c.speed.as_ref().filter(|s| s.sections.len() > 1)?;
     let map = &speed.sections;
     let i = index(map, speed.skip + t - c.start);
@@ -850,7 +855,7 @@ pub fn clear(p: &mut Project, ids: &[String]) -> Result<()> {
         let Some(c) = all.iter().find(|id| keyed(p, id)).and_then(|id| p.clip(id)) else {
             continue;
         };
-        let c = c.clone();
+        let c = c.to_clip();
         let new = flattened(&c);
         let range = |new: &Clip, x: &Clip| edges(&c, new, x);
         for form in forms(p, (&c, new), range, |_, _| {}, "at 100%")? {
@@ -884,7 +889,7 @@ pub(super) fn paste(
 ) -> Result<()> {
     let takers: Vec<String> = ids
         .iter()
-        .filter(|id| p.clip(id).is_some_and(Clip::takes_speed))
+        .filter(|id| p.clip(id).is_some_and(|c| c.takes_speed()))
         .cloned()
         .collect();
     let fit = match ripple {

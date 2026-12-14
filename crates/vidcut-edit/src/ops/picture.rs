@@ -8,7 +8,7 @@ use vidcut_project::keyframes::PictureValue;
 use vidcut_project::model::{
     AdaptiveMode, ApplyMode, Background, BackgroundFill, BitmapMask, BlendMode, Blur, BlurClipping,
     BlurFilter, Border, BrushImage, CellShape, CharacterLevelStyling, CharacterShading,
-    CharacterStyle, CharacterStyleKey, Clip, ClipExtend, ClipResizeFilter, ClipScaling,
+    CharacterStyle, CharacterStyleKey, ClipExtend, ClipResizeFilter, ClipScaling,
     ColorSpaceTransform, ColorType, CompositeMode, Composition, Connect, DaySky, DynamicZoom,
     Effect, EffectKeys, EffectKind, EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod,
     FindValues, FitCharacters, FollowerDelayType, FollowerModifier, FollowerOrder, FollowerRange,
@@ -2290,7 +2290,7 @@ pub fn stabilizable(
     set: &StabilizationSet,
 ) -> Result<(Vec<vidcut_project::model::Media>, Stabilization)> {
     let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks.at(ti).clips[ci];
+    let c = p.tracks.at(ti).clips.at(ci);
     let media = steadies(p, ti, c)?;
     let old = c.picture.as_ref().and_then(|x| x.stabilization.clone());
     let next = set.on(&old.unwrap_or_default());
@@ -2507,7 +2507,7 @@ pub fn set(p: &mut Project, ids: &[String], change: &PictureChange, at: Option<i
     let mut missed = false;
     for id in ids {
         let (ti, ci) = locate(p, id)?;
-        let c = &p.tracks.at(ti).clips[ci];
+        let c = p.tracks.at(ti).clips.at(ci);
         takes(p, ti, c)?;
         if change.stabilization.is_some() {
             steadies(p, ti, c)?;
@@ -2657,7 +2657,7 @@ pub fn get(p: &Project, id: &str) -> Result<Value> {
     let (ti, ci) = p
         .find_clip(id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-    let c = &p.tracks.at(ti).clips[ci];
+    let c = p.tracks.at(ti).clips.at(ci);
     takes(p, ti, c)?;
     Ok(shown(c))
 }
@@ -2682,7 +2682,12 @@ pub fn zoom(raw: &[f64], what: &str) -> Result<[f64; 2]> {
     }
 }
 
-pub(crate) fn violation(p: &Project, ti: usize, c: &Clip) -> Option<String> {
+pub(crate) fn violation<'a>(
+    p: &Project,
+    ti: usize,
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
+) -> Option<String> {
+    let c = c.into();
     let picture = c.picture.as_ref()?;
     if let Err(e) = takes(p, ti, c) {
         return Some(e.message);

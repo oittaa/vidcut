@@ -247,11 +247,18 @@ fn written(m: &Media, locations: Locations) -> Media {
     }
 }
 
-pub fn exported(c: &Clip, a: i64, b: i64) -> bool {
+pub fn exported<'a>(c: impl Into<vidcut_project::model::ClipRef<'a>>, a: i64, b: i64) -> bool {
+    let c = c.into();
     c.start.max(a) < c.end().min(b)
 }
 
-fn with_picture(c: &Clip, effects: Vec<Value>, g: i64, source: i64) -> Vec<Value> {
+fn with_picture<'a>(
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
+    effects: Vec<Value>,
+    g: i64,
+    source: i64,
+) -> Vec<Value> {
+    let c = c.into();
     let out = match &c.picture {
         None if lookup::picture::has_picture(c) => picture::with_link(effects, g, source),
         None => effects,
@@ -360,7 +367,7 @@ fn collect_picture_fonts(pic: &vidcut_project::model::Picture, out: &mut HashSet
 
 fn collect_clip_fonts<'a>(
     p: &'a Project,
-    c: &'a Clip,
+    c: vidcut_project::model::ClipRef<'a>,
     files: Files,
     out: &mut HashSet<String>,
     seen: &mut HashSet<&'a str>,
@@ -380,7 +387,7 @@ fn collect_clip_fonts<'a>(
     }
 }
 
-fn clips_for(files: Files, tracks: &Tracks) -> Vec<&Clip> {
+fn clips_for(files: Files, tracks: &Tracks) -> Vec<vidcut_project::model::ClipRef<'_>> {
     match files {
         Files::Held => tracks.iter().flat_map(TrackView::every_clip).collect(),
         Files::Played => tracks.iter().flat_map(TrackView::playing).collect(),
@@ -398,19 +405,19 @@ pub fn played_media(p: &Project, span: Option<(i64, i64)>) -> Vec<String> {
 fn media_for(p: &Project, files: Files, span: Option<(i64, i64)>) -> Vec<String> {
     let (a, b) = span.unwrap_or((0, p.end()));
     let mut clips = clips_for(files, &p.tracks);
-    clips.retain(|c| exported(c, a, b));
+    clips.retain(|&c| exported(c, a, b));
     files_of(p, files, &clips, span)
 }
 
 fn files_of<'a>(
     p: &'a Project,
     files: Files,
-    clips: &[&'a Clip],
+    clips: &[vidcut_project::model::ClipRef<'a>],
     span: Option<(i64, i64)>,
 ) -> Vec<String> {
     let mut families = HashSet::new();
     let mut seen = HashSet::new();
-    for c in clips {
+    for &c in clips {
         collect_clip_fonts(p, c, files, &mut families, &mut seen);
     }
     for st in p.subtitles.iter() {
@@ -440,7 +447,7 @@ fn files_of<'a>(
 
 pub(crate) fn pool_of<'a>(
     p: &'a Project,
-    clips: &[&'a Clip],
+    clips: &[vidcut_project::model::ClipRef<'a>],
     span: Option<(i64, i64)>,
 ) -> HashSet<String> {
     let mut pool: HashSet<String> = files_of(p, Files::Held, clips, span).into_iter().collect();
@@ -629,12 +636,22 @@ fn exact_start(item: &Value, fps: Rational) -> Option<f64> {
     Some((v / r - bv / br) * fps.as_f64())
 }
 
-fn kept_ramp(c: &Clip, effect: &Value, fps: f64) -> bool {
+fn kept_ramp<'a>(
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
+    effect: &Value,
+    fps: f64,
+) -> bool {
+    let c = c.into();
     let pace = c.pace();
     c.source_in == pace.shown() && ramp(effect, fps).is_some_and(|s| s[..] == pace.map[..])
 }
 
-fn ramp_effect(c: &Clip, end: Option<i64>, fps: f64) -> Value {
+fn ramp_effect<'a>(
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
+    end: Option<i64>,
+    fps: f64,
+) -> Value {
+    let c = c.into();
     let pace = c.pace();
     let map = &pace.map;
     let d = (c.source_in - pace.shown()) as f64;
@@ -711,7 +728,8 @@ fn first_shown(start: i64, len: i64, speed: Option<&Speed>) -> (i64, i64) {
     (first, skip)
 }
 
-fn written_start(c: &Clip, s: i64, len: i64) -> f64 {
+fn written_start<'a>(c: impl Into<vidcut_project::model::ClipRef<'a>>, s: i64, len: i64) -> f64 {
+    let c = c.into();
     if c.unretimed() {
         return c.source_in as f64 + c.phase + (s - c.start) as f64;
     }
@@ -726,7 +744,13 @@ fn written_start(c: &Clip, s: i64, len: i64) -> f64 {
     }
 }
 
-fn media_in(p: &Project, c: &Clip, m: Option<&Media>, s: i64) -> Option<f64> {
+fn media_in<'a>(
+    p: &Project,
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
+    m: Option<&Media>,
+    s: i64,
+) -> Option<f64> {
+    let c = c.into();
     let x = c.constant_speed()?;
     if x >= 0.0 {
         return None;
@@ -736,7 +760,13 @@ fn media_in(p: &Project, c: &Clip, m: Option<&Media>, s: i64) -> Option<f64> {
     Some((frames - top) / -x / p.fps().as_f64())
 }
 
-fn with_speed(c: &Clip, end: Option<i64>, fps: f64, mut effects: Vec<Value>) -> Vec<Value> {
+fn with_speed<'a>(
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
+    end: Option<i64>,
+    fps: f64,
+    mut effects: Vec<Value>,
+) -> Vec<Value> {
+    let c = c.into();
     if let Some(speed) = &c.speed {
         let effect = match (speed.scalar(), &speed.effect) {
             (Some(_), Some(e)) => (**e).clone(),
@@ -821,9 +851,9 @@ fn whole(p: &Project, locations: Locations) -> Project {
 }
 
 fn part(p: &Project, name: &str, (a, b): (i64, i64), locations: Locations) -> Result<Project> {
-    let clips: Vec<&Clip> = (p.tracks.iter())
+    let clips: Vec<vidcut_project::model::ClipRef<'_>> = (p.tracks.iter())
         .flat_map(TrackView::every_clip)
-        .filter(|c| exported(c, a, b))
+        .filter(|&c| exported(c, a, b))
         .collect();
     let compounds = p.compounds_held(clips.iter().copied());
     let pool = pool_of(p, &clips, Some((a, b)));
@@ -934,7 +964,7 @@ fn tracks_of(
         Locations::Bundle(names) => {
             let clips = (whole.tracks.iter())
                 .flat_map(TrackView::every_clip)
-                .filter(|c| c.compound.is_some() && exported(c, a, b));
+                .filter(|&c| c.compound.is_some() && exported(c, a, b));
             (p.files_held(clips).into_iter())
                 .filter(|id| names.contains_key(*id))
                 .filter_map(|id| p.media(id))
@@ -1248,12 +1278,12 @@ fn plain_reference(item: &Value) -> Option<Value> {
 }
 
 fn ties(p: &Project, a: i64, b: i64) -> HashMap<&str, i64> {
-    let mut by_link: HashMap<u32, Vec<&Clip>> = HashMap::new();
+    let mut by_link: HashMap<u32, Vec<vidcut_project::model::ClipRef<'_>>> = HashMap::new();
     for c in p
         .tracks
         .iter()
         .flat_map(|t| t.clips)
-        .filter(|c| exported(c, a, b))
+        .filter(|&c| exported(c, a, b))
     {
         if let Some(l) = c.link {
             by_link.entry(l).or_default().push(c);
@@ -2097,7 +2127,7 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
             isolated.extend(
                 t.clips
                     .iter()
-                    .filter(|c| {
+                    .filter(|&c| {
                         c.audio.as_ref().is_some_and(|au| {
                             au.voice_isolation.is_some_and(|v| v.heard().is_some())
                         }) && exported(c, a, b)
@@ -2137,7 +2167,7 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
             .tracks
             .iter()
             .flat_map(|t| t.clips)
-            .filter(|c| c.audio.as_ref().is_some_and(heard) && exported(c, a, b))
+            .filter(|&c| c.audio.as_ref().is_some_and(heard) && exported(c, a, b))
             .map(|c| c.id.as_str())
             .collect();
         if let Some(message) = metadata_note(what, &named) {

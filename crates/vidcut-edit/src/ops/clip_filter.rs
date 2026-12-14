@@ -5,7 +5,7 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::clip_filter::{
     MODIFIED_HOURS, admits_at, source_of, strip, strip_at, top_at,
 };
-use vidcut_project::model::{Clip, ClipFilter, Grade, Project, Tracks};
+use vidcut_project::model::{ClipFilter, ClipRef, Grade, Project, Tracks};
 
 pub(crate) fn check(p: &Project, f: &ClipFilter) -> Result<()> {
     match f {
@@ -92,7 +92,7 @@ fn span_at(p: &Project, f: &ClipFilter, now_ms: u64) -> Result<(i64, i64)> {
         .ok_or_else(|| Error::invalid("no clip meets the clip filter"))
 }
 
-pub fn admits(p: &Project, c: &Clip, f: &ClipFilter) -> bool {
+pub fn admits<'a>(p: &Project, c: impl Into<ClipRef<'a>>, f: &ClipFilter) -> bool {
     admits_at(p, c, f, vidcut_project::time::now_ms())
 }
 
@@ -161,7 +161,7 @@ pub fn copy_rendered(from: &Project, to: &mut Project) {
     }
     let apply = |tracks: &mut Tracks| {
         tracks.each_clip(
-            |c| c.rendered != rendered.contains(&c.id),
+            |c| c.rendered != rendered.contains(c.id.as_str()),
             |c| c.rendered = !c.rendered,
         );
     };
@@ -180,7 +180,7 @@ pub fn copy_rendered(from: &Project, to: &mut Project) {
     }
 }
 
-fn own_grades(c: &Clip) -> (Option<&Grade>, Option<&Grade>) {
+fn own_grades(c: ClipRef<'_>) -> (Option<&Grade>, Option<&Grade>) {
     let picture = c.picture.as_ref();
     let grade = picture.and_then(|x| x.grade.as_ref());
     (grade, picture.and_then(|x| x.pre_clip_grade.as_ref()))
@@ -206,7 +206,7 @@ pub fn after_edit(before: &Project, after: &mut Project, now_ms: u64) {
         id.and_then(|gid| before.color_group(gid))
             .is_some_and(|g| g.pre.is_some() || g.post.is_some())
     };
-    let regraded = |was: &Clip, now: &Clip| {
+    let regraded = |was: ClipRef<'_>, now: ClipRef<'_>| {
         let (old_group, new_group) = (was.color_group.as_deref(), now.color_group.as_deref());
         let switched = new_group != old_group
             && (before_graded(old_group)
@@ -224,7 +224,7 @@ pub fn after_edit(before: &Project, after: &mut Project, now_ms: u64) {
             let grouped = clips.filter(|c| {
                 let group = c.color_group.as_ref();
                 group.is_some_and(|g| changed_groups.contains(g))
-                    && edited::clip(before, &c.id).is_some()
+                    && edited::clip(before, c.id).is_some()
             });
             stale.extend(grouped.map(|c| (held, c.id.clone())));
         }

@@ -2276,7 +2276,7 @@ impl Workspace {
                 .map(|p| {
                     p.tracks
                         .iter()
-                        .filter_map(|t| t.clip_at(at).map(|i| t.clips[i].id.clone()))
+                        .filter_map(|t| t.clip_at(at).map(|i| t.clips.at(i).id.clone()))
                         .collect()
                 })
                 .unwrap_or_default();
@@ -2287,7 +2287,7 @@ impl Workspace {
             let clip = self.project().and_then(|p| {
                 p.tracks
                     .iter()
-                    .find_map(|t| t.clip_at(at).map(|i| t.clips[i].id.clone()))
+                    .find_map(|t| t.clip_at(at).map(|i| t.clips.at(i).id.clone()))
             });
             let clips: Vec<String> = clip.into_iter().collect();
             self.send("selection.set", json!({ "clips": clips }));

@@ -5,8 +5,8 @@ use vidcut_project::composition::composition_size;
 use vidcut_project::conform::{self, Rates};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
-    Clip, Generator, Media, Node, Picture, Project, Retime, TimelineSettings, TimelineSpace, Tool,
-    TrackKind, upscale_of,
+    ClipRef, Generator, Media, Node, Picture, Project, Retime, TimelineSettings, TimelineSpace,
+    Tool, TrackKind, upscale_of,
 };
 use vidcut_project::shared::Shared;
 use vidcut_project::tape::TapeEntry;
@@ -73,7 +73,7 @@ fn alone(
     let c = p
         .clip(clip)
         .ok_or_else(|| Error::not_found(format!("no clip {clip}")))?
-        .clone();
+        .to_clip();
     let frames = vidcut_project::composition::Frames::of(p, &c);
     let clock = &frames.clock;
     let mut alone = p.clone();
@@ -97,7 +97,7 @@ fn alone(
         if owner.is_some_and(|at| ti < at && t.kind == TrackKind::Video) {
             continue;
         }
-        t.retain_clips(|x| x.id == c.id);
+        t.retain_clips(|x| *x.id == c.id);
         t.transitions.clear();
         t.video_enabled = true;
         t.each_clip(
@@ -160,18 +160,16 @@ pub fn flatten_clip(p: &Project, clip: &str) -> Result<RenderPlan> {
 pub fn flatten_clip_with(p: &Project, clip: &str, opts: ClipExport) -> Result<RenderPlan> {
     let c = p
         .any_clip(clip)
-        .ok_or_else(|| Error::not_found(format!("no clip {clip}")))?
-        .clone();
+        .ok_or_else(|| Error::not_found(format!("no clip {clip}")))?;
     let linked = c.link.into_iter().flat_map(|link| p.tracks.linked(link));
     let linked = linked.map(|(_, x)| x.id.clone());
     let parts: HashSet<String> = std::iter::once(c.id.clone()).chain(linked).collect();
-    let owner = p
-        .tracks
-        .iter()
-        .position(|t| t.kind == TrackKind::Video && t.clips.iter().any(|x| parts.contains(&x.id)));
+    let owner = p.tracks.iter().position(|t| {
+        t.kind == TrackKind::Video && t.clips.iter().any(|x| parts.contains(x.id.as_str()))
+    });
     let mut alone = p.clone();
     if opts.source_resolution
-        && let Some(v) = p.media(&c.media).and_then(|m| m.info.video.as_ref())
+        && let Some(v) = p.media(c.media).and_then(|m| m.info.video.as_ref())
     {
         alone.set_open_size(v.display_size());
     }
@@ -182,7 +180,7 @@ pub fn flatten_clip_with(p: &Project, clip: &str, opts: ClipExport) -> Result<Re
             && t.video_enabled
             && owner.is_some_and(|at| ti > at);
         t.retain_clips(|x| {
-            parts.contains(&x.id)
+            parts.contains(x.id.as_str())
                 || (upper_video
                     && (x.adjustment || x.title.is_some() || x.generates())
                     && x.start < c.end()
@@ -200,12 +198,12 @@ pub fn flatten_clip_with(p: &Project, clip: &str, opts: ClipExport) -> Result<Re
             t.transitions.clear();
         }
     }
-    let (rates, fields) = own_rates(p, &c).unwrap_or_default();
+    let (rates, fields) = own_rates(p, c).unwrap_or_default();
     if let Some(r) = rates {
-        at_own_rate(p, &mut alone, &c, r);
+        at_own_rate(p, &mut alone, c, r);
     }
     let (a, b) = alone
-        .any_clip(&c.id)
+        .any_clip(c.id)
         .map_or((c.start, c.end()), |x| (x.start, x.end()));
     let (mut plan, _) = super::plan::colored(&alone, (a, b), p.height(), false)?;
     if let (Some(r), Some(g)) = (rates, plan.timeline_grade.as_mut()) {
@@ -219,13 +217,14 @@ pub fn flatten_clip_with(p: &Project, clip: &str, opts: ClipExport) -> Result<Re
     plan.name = c
         .name
         .clone()
-        .or_else(|| p.media(&c.media).map(|m| stem(&m.name)))
+        .or_else(|| p.media(c.media).map(|m| stem(&m.name)))
         .unwrap_or_else(|| c.id.clone());
     Ok(plan)
 }
 
-fn own_rates(p: &Project, c: &Clip) -> Option<(Option<Rates>, bool)> {
-    let m = p.media(&c.media).filter(|m| !m.is_still())?;
+fn own_rates<'a>(p: &Project, c: impl Into<ClipRef<'a>>) -> Option<(Option<Rates>, bool)> {
+    let c = c.into();
+    let m = p.media(c.media).filter(|m| !m.is_still())?;
     let fields = m.info.video.as_ref()?.fields.is_some();
     let rate = m.rate(p.settings.fps);
     let rate = match fields {
@@ -235,7 +234,8 @@ fn own_rates(p: &Project, c: &Clip) -> Option<(Option<Rates>, bool)> {
     Some((Rates::new(p.fps(), rate), fields))
 }
 
-fn at_own_rate(p: &Project, alone: &mut Project, c: &Clip, r: Rates) {
+fn at_own_rate<'a>(p: &Project, alone: &mut Project, c: impl Into<ClipRef<'a>>, r: Rates) {
+    let c = c.into();
     let per = r.to.over(r.from);
     let x = c.source_in as f64 + c.phase;
     let lead = x - shown_frame(per, x) as f64 / per.as_f64();
@@ -293,8 +293,8 @@ pub fn sound_alone(p: &Project, clip: &str) -> Result<RenderPlan> {
     let c = p
         .clip(clip)
         .ok_or_else(|| Error::not_found(format!("no clip {clip}")))?
-        .clone();
-    let parts: Vec<&Clip> = std::iter::once(c.id.clone())
+        .to_clip();
+    let parts: Vec<ClipRef<'_>> = std::iter::once(c.id.clone())
         .chain(p.tied(&c.id))
         .filter_map(|id| p.clip(&id))
         .filter(|x| x.audio.is_some())
@@ -308,7 +308,7 @@ pub fn sound_alone(p: &Project, clip: &str) -> Result<RenderPlan> {
     let mut alone = p.clone();
     for ti in 0..alone.tracks.len() {
         let mut t = alone.tracks.track_mut(ti);
-        t.retain_clips(|x| ids.contains(&x.id));
+        t.retain_clips(|x| ids.contains(x.id.as_str()));
         t.transitions.clear();
         t.muted = false;
         t.solo = false;

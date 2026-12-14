@@ -6,7 +6,7 @@ pub fn color_clip(p: &Project, at: i64) -> Option<String> {
         .rev()
         .filter(|t| t.kind == TrackKind::Video && t.video_enabled)
         .flat_map(TrackView::every_clip)
-        .find(|c| c.enabled && c.start <= at && at < c.end() && super::picture::takes_effects(c))
+        .find(|c| c.enabled && c.start <= at && at < c.end() && super::picture::takes_effects(*c))
         .map(|c| c.id.clone())
 }
 

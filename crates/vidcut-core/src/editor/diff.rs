@@ -3,11 +3,11 @@ use std::collections::{HashMap, HashSet};
 use serde_json::Value;
 
 use vidcut_commands::{Changes, EditCommand, Request, SubtitlesCommand};
-use vidcut_project::change::{Change, ItemList};
+use vidcut_project::change::{Change, EditPiece, ItemList};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
-    Clip, Clips, Compound, Edited, Marker, Media, MediaPool, Project, RowMut, Spot, SubtitleTrack,
-    Timeline, TrackMut, TrackView, Tracks,
+    Clip, Clips, Compound, Edited, Marker, Media, MediaPool, Project, RowMut, ShiftedRun, Spot,
+    SubtitleTrack, Timeline, TrackMut, TrackView, Tracks,
 };
 use vidcut_project::shared::{Shared, SharedVec};
 
@@ -52,7 +52,7 @@ pub fn moved_to(request: &Request, result: &Value, p: &Project) -> Option<i64> {
     placed
         .into_iter()
         .filter_map(|id| p.any_clip(id))
-        .map(vidcut_project::model::Clip::end)
+        .map(vidcut_project::model::ClipRef::end)
         .max()
 }
 
@@ -309,21 +309,29 @@ fn tracks_change(a: &Tracks, b: &Tracks, skip_empty: bool) -> Option<Change> {
     }
     let ids = |t: &Tracks| t.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
     let (ia, ib) = (ids(a), ids(b));
-    let edited = b.edited(a);
+    let diff = b.diff(a);
     let mut on: HashMap<&str, Vec<Edited<'_>>> = HashMap::new();
-    for e in edited {
+    for e in diff.clips {
         let (was, now) = (e.was.map(|x| x.track), e.now.map(|x| x.track));
         for track in was.into_iter().chain(now.filter(|_| was != now)) {
             on.entry(track).or_default().push(e);
         }
     }
+    let mut shifted_on: HashMap<&str, Vec<ShiftedRun<'_>>> = HashMap::new();
+    for r in diff.shifted {
+        shifted_on.entry(r.track).or_default().push(r);
+    }
     let on = |track: &str| on.get(track).map_or(&[][..], Vec::as_slice);
+    let shifted = |track: &str| shifted_on.get(track).map_or(&[][..], Vec::as_slice);
     Change::of_lists(
         &ia.iter().map(String::as_str).collect::<Vec<_>>(),
         &ib.iter().map(String::as_str).collect::<Vec<_>>(),
         |i| to_value(&a.at(i).to_track()),
         |i| to_value(&b.at(i).to_track()),
-        |i, j| track_change(a.at(i), b.at(j), on(&b.at(j).id)),
+        |i, j| {
+            let id = &b.at(j).id;
+            track_change(a.at(i), b.at(j), on(id), shifted(id))
+        },
     )
 }
 
@@ -331,10 +339,12 @@ pub(super) fn track_change(
     a: TrackView<'_>,
     b: TrackView<'_>,
     edited: &[Edited<'_>],
+    shifted: &[ShiftedRun<'_>],
 ) -> Option<Change> {
     let over = |x: Option<Spot<'_>>| x.is_some_and(|x| x.layer > 0 && x.track == b.id);
-    let layered =
-        a.layers.len() != b.layers.len() || edited.iter().any(|e| over(e.was) || over(e.now));
+    let layered = a.layers.len() != b.layers.len()
+        || edited.iter().any(|e| over(e.was) || over(e.now))
+        || shifted.iter().any(|r| r.layer > 0);
     let rest = |t: TrackView<'_>| {
         let mut head = match layered {
             true => t.without_clips(),
@@ -353,31 +363,58 @@ pub(super) fn track_change(
         })
         .flatten();
     let lists = [
-        ("clips", clips_change(&b.id, a.clips, b.clips, edited)),
+        (
+            "clips",
+            clips_change(&b.id, a.clips, b.clips, edited, shifted),
+        ),
         ("transitions", transitions_change),
     ];
     joined(leaf(&mut ha, &mut hb), lists)
 }
 
-fn clips_change(track: &str, a: Clips<'_>, b: Clips<'_>, edited: &[Edited<'_>]) -> Option<Change> {
+fn clips_change(
+    track: &str,
+    a: Clips<'_>,
+    b: Clips<'_>,
+    edited: &[Edited<'_>],
+    shifted_runs: &[ShiftedRun<'_>],
+) -> Option<Change> {
     let here = |x: &Spot<'_>| x.layer == 0 && x.track == track;
-    let at = |row: Clips<'_>, c: &Clip| row.position_of(c).expect("a clip of the row");
+    let at = |row: Clips<'_>, s: Spot<'_>| {
+        if s.track == track && s.layer == 0 {
+            s.at
+        } else {
+            row.position_of(s.clip).expect("a clip of the row")
+        }
+    };
     let (mut removed, mut added, mut kept) = (Vec::new(), Vec::new(), Vec::new());
-    for e in edited {
+    for &e in edited {
         match (e.was.filter(here), e.now.filter(here)) {
-            (Some(x), Some(y)) => kept.push((at(a, x.clip), at(b, y.clip), x.clip, y.clip)),
-            (Some(x), None) => removed.push((at(a, x.clip), x.clip)),
-            (None, Some(y)) => added.push((at(b, y.clip), y.clip)),
+            (Some(x), Some(y)) => kept.push((at(a, x), at(b, y), x.clip, y.clip)),
+            (Some(x), None) => removed.push((at(a, x), x.clip)),
+            (None, Some(y)) => added.push((at(b, y), y.clip)),
             (None, None) => {}
         }
     }
     removed.sort_unstable_by_key(|x| x.0);
     added.sort_unstable_by_key(|x| x.0);
     kept.sort_unstable_by_key(|x| x.1);
-    let rank = |at: usize, other: &[(usize, &Clip)]| at - other.partition_point(|x| x.0 < at);
-    let swapped = (kept.iter()).any(|&(i, j, ..)| rank(i, &removed) != rank(j, &added));
+    let rank = |at: usize, other: &[(usize, vidcut_project::model::ClipRef<'_>)]| {
+        at - other.partition_point(|x| x.0 < at)
+    };
+    let mut swapped = (kept.iter()).any(|&(i, j, ..)| rank(i, &removed) != rank(j, &added));
+    for r in shifted_runs.iter().filter(|r| r.layer == 0) {
+        let rem_in = removed.partition_point(|x| x.0 < r.was_from + r.count)
+            > removed.partition_point(|x| x.0 < r.was_from);
+        let add_in = added.partition_point(|x| x.0 < r.now_from + r.count)
+            > added.partition_point(|x| x.0 < r.now_from);
+        if rem_in || add_in || rank(r.was_from, &removed) != rank(r.now_from, &added) {
+            swapped = true;
+            break;
+        }
+    }
     let order = swapped.then(|| {
-        let left = |row: Clips<'_>, gone: &[(usize, &Clip)]| {
+        let left = |row: Clips<'_>, gone: &[(usize, vidcut_project::model::ClipRef<'_>)]| {
             let mut gone = gone.iter().map(|x| x.0).peekable();
             let clips = row.iter().enumerate();
             let clips = clips.filter(|(i, _)| gone.next_if_eq(i).is_none());
@@ -385,16 +422,61 @@ fn clips_change(track: &str, a: Clips<'_>, b: Clips<'_>, edited: &[Edited<'_>]) 
         };
         (left(a, &removed), left(b, &added))
     });
-    let changed = (kept.iter())
+    let json = |list: Vec<(usize, vidcut_project::model::ClipRef<'_>)>| -> Vec<(usize, Value)> {
+        list.into_iter().map(|(at, c)| (at, to_value(&c))).collect()
+    };
+    if swapped {
+        let mut changed: Vec<(usize, &str, Change)> = (kept.iter())
+            .filter_map(|&(_, j, x, y)| {
+                let change = clip_change(x, y)?;
+                Some((rank(j, &added), y.id.as_str(), change))
+            })
+            .collect();
+        let mut owned_ids: Vec<(usize, &str, Change)> = Vec::new();
+        for r in shifted_runs.iter().filter(|r| r.layer == 0) {
+            for (k, c) in r.iter().enumerate() {
+                let j = r.now_from + k;
+                owned_ids.push((
+                    rank(j, &added),
+                    c.id.as_str(),
+                    shifted("start", c.start - r.delta, c.start),
+                ));
+            }
+        }
+        changed.extend(owned_ids);
+        changed.sort_unstable_by_key(|x| x.0);
+        return Change::of_edits(json(removed), json(added), order, changed);
+    }
+    let mut pieces: Vec<EditPiece<'_>> = (kept.iter())
         .filter_map(|&(_, j, x, y)| {
             let change = clip_change(x, y)?;
-            Some((rank(j, &added), y.id.as_str(), change))
+            Some(EditPiece::One(rank(j, &added), y.id.as_str(), change))
         })
         .collect();
-    let json = |list: Vec<(usize, &Clip)>| -> Vec<(usize, Value)> {
-        list.into_iter().map(|(at, c)| (at, to_value(c))).collect()
-    };
-    Change::of_edits(json(removed), json(added), order, changed)
+    for r in shifted_runs.iter().filter(|r| r.layer == 0) {
+        let at_rank = rank(r.now_from, &added);
+        if r.count == 1 {
+            let c = r.clips.at(r.now_from);
+            pieces.push(EditPiece::One(
+                at_rank,
+                c.id.as_str(),
+                shifted("start", c.start - r.delta, c.start),
+            ));
+        } else {
+            pieces.push(EditPiece::Run {
+                at: at_rank,
+                count: r.count,
+                first: r.clips.at(r.now_from).id.clone(),
+                last: r.clips.at(r.now_from + r.count - 1).id.clone(),
+                field: "start".to_string(),
+                by: r.delta,
+            });
+        }
+    }
+    pieces.sort_unstable_by_key(|p| match p {
+        EditPiece::One(at, ..) | EditPiece::Run { at, .. } => *at,
+    });
+    Change::of_edits_folded(json(removed), json(added), order, pieces)
 }
 
 fn media_change(a: &MediaPool, b: &MediaPool) -> Option<Change> {
@@ -792,6 +874,18 @@ impl ItemList for ClipList<'_> {
         self.0.view().iter().map(|c| c.id.clone()).collect()
     }
 
+    fn has_index(&self) -> bool {
+        true
+    }
+
+    fn len(&self) -> usize {
+        self.0.view().len()
+    }
+
+    fn find(&self, id: &str) -> Option<usize> {
+        self.0.position_of_id(id)
+    }
+
     fn set(&mut self, all: Value) -> std::result::Result<(), String> {
         self.0.replace(read::<Vec<Clip>>(all)?);
         Ok(())
@@ -816,8 +910,27 @@ impl ItemList for ClipList<'_> {
         Ok(())
     }
 
+    fn shift_range(
+        &mut self,
+        range: std::ops::Range<usize>,
+        field: &str,
+        by: i64,
+    ) -> std::result::Result<(), String> {
+        if field == "start" {
+            return self.0.shift_range_checked(range, by);
+        }
+        for at in range {
+            self.shift(at, field, by)?;
+        }
+        Ok(())
+    }
+
     fn keep(&mut self, keep: impl Fn(&str) -> bool) {
-        self.0.retain(|c| keep(&c.id));
+        self.0.retain(|c| keep(c.id));
+    }
+
+    fn remove_ids(&mut self, gone: &HashSet<&str>) {
+        self.0.take_ids(gone.iter().copied());
     }
 
     fn arrange(&mut self, from: &[usize]) {
@@ -889,11 +1002,15 @@ pub(super) fn split_fields<'a>(
     (named, rest)
 }
 
-pub(super) fn clip_change(a: &Clip, b: &Clip) -> Option<Change> {
+pub(super) fn clip_change<'a>(
+    a: impl Into<vidcut_project::model::ClipRef<'a>>,
+    b: impl Into<vidcut_project::model::ClipRef<'a>>,
+) -> Option<Change> {
+    let (a, b) = (a.into(), b.into());
     if a.same_but_start(b) {
         return (a.start != b.start).then(|| shifted("start", a.start, b.start));
     }
-    let (a, b) = (&mut a.clone(), &mut b.clone());
+    let (a, b) = (&mut a.to_clip(), &mut b.to_clip());
     let same_pic = match (&a.picture, &b.picture) {
         (None, None) => true,
         (Some(pa), Some(pb)) => Shared::ptr_eq(pa, pb) || pa == pb,
@@ -987,7 +1104,7 @@ pub(super) fn diff(before: &Project, after: &Project) -> Changes {
     #[derive(PartialEq)]
     enum Named<'a> {
         Media(&'a Media),
-        Clip(&'a str, usize, &'a Clip),
+        Clip(&'a str, usize, vidcut_project::model::ClipRef<'a>),
         Marker(&'a vidcut_project::model::Marker),
         Cue(&'a str, &'a vidcut_project::model::Cue),
         Group(&'a vidcut_project::model::SyncGroup),
@@ -1078,10 +1195,7 @@ pub(super) fn diff(before: &Project, after: &Project) -> Changes {
         m
     }
     let same = before.sheet_key() == after.sheet_key();
-    let edited = match same {
-        true => after.tracks.edited(&before.tracks),
-        false => Vec::new(),
-    };
+    let tracks_diff = same.then(|| after.tracks.diff(&before.tracks));
     let mut skip_subs = HashSet::new();
     if same {
         if SharedVec::ptr_eq(&before.subtitles, &after.subtitles) {
@@ -1111,8 +1225,22 @@ pub(super) fn diff(before: &Project, after: &Project) -> Changes {
         markers: before.markers == after.markers,
         subs: skip_subs,
     };
-    let a = index(before, &skip, edited.iter().filter_map(|e| e.was));
-    let b = index(after, &skip, edited.iter().filter_map(|e| e.now));
+    let a = index(
+        before,
+        &skip,
+        tracks_diff
+            .iter()
+            .flat_map(|d| d.clips.iter())
+            .filter_map(|e| e.was),
+    );
+    let b = index(
+        after,
+        &skip,
+        tracks_diff
+            .iter()
+            .flat_map(|d| d.clips.iter())
+            .filter_map(|e| e.now),
+    );
     let mut c = Changes::default();
     for (id, v) in &b {
         match a.get(id) {
@@ -1126,9 +1254,19 @@ pub(super) fn diff(before: &Project, after: &Project) -> Changes {
             c.deleted.push(id.to_string());
         }
     }
+    if let Some(td) = tracks_diff {
+        for run in &td.shifted {
+            for clip in run.iter() {
+                let id = clip.id.as_str();
+                if !a.contains_key(id) && !b.contains_key(id) {
+                    c.modified.push(clip.id.clone());
+                }
+            }
+        }
+    }
     let key = |s: &String| (s.chars().next(), s[1..].parse::<u64>().unwrap_or(0));
-    c.created.sort_by_key(key);
-    c.modified.sort_by_key(key);
-    c.deleted.sort_by_key(key);
+    c.created.sort_by_cached_key(key);
+    c.modified.sort_by_cached_key(key);
+    c.deleted.sort_by_cached_key(key);
     c
 }

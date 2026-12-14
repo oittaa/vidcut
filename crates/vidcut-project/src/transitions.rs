@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 use serde_json::{Value, json};
@@ -6,11 +6,12 @@ use serde_json::{Value, json};
 use crate::fades::Curve;
 use crate::model::TrackView;
 use crate::model::{
-    AudioTransition, Clip, Course, EdgeWipe, FadeGain, Handle, Keyframe, MAX_ANGLE, MAX_BORDER,
+    AudioTransition, ClipRef, Course, EdgeWipe, FadeGain, Handle, Keyframe, MAX_ANGLE, MAX_BORDER,
     Motion, MotionEase, PictureTransition, Project, PushPreset, SlidePreset, SmoothMode,
     SmoothProcess, TrackKind, Transition, WHITE,
 };
 use crate::otio_json::{EDITOR, VIDCUT, gap, rt, schema};
+use crate::shared::SharedVec;
 
 pub fn name(t: &Transition) -> String {
     otio_name(&t.otio)
@@ -748,8 +749,8 @@ fn cross_fade_in(o: &Value) -> Option<Curve> {
 pub struct Playing<'a> {
     pub transition: &'a Transition,
     pub frames: (i64, i64),
-    pub before: Option<&'a Clip>,
-    pub after: Option<&'a Clip>,
+    pub before: Option<ClipRef<'a>>,
+    pub after: Option<ClipRef<'a>>,
 }
 
 pub fn playing<'a>(
@@ -763,14 +764,14 @@ pub fn playing<'a>(
 
 type Side<'f, 'a> = Option<&'f Playing<'a>>;
 
-pub fn beside<'f, 'a>(playing: &'f [Playing<'a>], c: &Clip) -> (Side<'f, 'a>, Side<'f, 'a>) {
+pub fn beside<'f, 'a>(playing: &'f [Playing<'a>], c: ClipRef<'_>) -> (Side<'f, 'a>, Side<'f, 'a>) {
     let touching = |cut: i64| {
         let from = playing.partition_point(|x| x.frames.1 < cut);
         playing[from..]
             .iter()
             .take_while(move |x| x.frames.0 <= cut)
     };
-    let is = |x: Option<&Clip>| x.is_some_and(|x| std::ptr::eq(x, c));
+    let is = |x: Option<ClipRef<'_>>| x.is_some_and(|x| x.id == c.id);
     (
         touching(c.start).find(|x| is(x.after)),
         touching(c.end()).find(|x| is(x.before)),
@@ -796,7 +797,7 @@ pub fn playing_in<'a>(
             b.saturating_add(reach).saturating_add(1),
         );
         let on: BTreeSet<usize> = (near.iter())
-            .flat_map(|c| list.places(&c.id))
+            .flat_map(|c| list.places(c.id))
             .copied()
             .filter(|&at| plays(at))
             .collect();
@@ -831,9 +832,9 @@ fn fitting<'a>(
         let (a, b) = (cut - t.before, cut + t.after);
         let (before, after) = (find(&t.from), find(&t.to));
         let covers =
-            |c: Option<&Clip>, x: i64, y: i64| c.is_none_or(|c| c.start <= x && c.end() >= y);
+            |c: Option<ClipRef<'_>>, x: i64, y: i64| c.is_none_or(|c| c.start <= x && c.end() >= y);
         let others_clear = track.clips.within(a, b).iter().all(|c| {
-            let side = |o: Option<&Clip>| o.is_some_and(|o| std::ptr::eq(o, c));
+            let side = |o: Option<ClipRef<'_>>| o.is_some_and(|o| o.id == c.id);
             side(before) || side(after)
         });
         if b > a && covers(before, a, cut) && covers(after, cut, b) && others_clear {
@@ -879,7 +880,7 @@ pub fn placed_in<'a>(
         return list.iter().filter_map(placed).collect();
     }
     let on: BTreeSet<usize> = (near.iter())
-        .flat_map(|c| list.places(&c.id))
+        .flat_map(|c| list.places(c.id))
         .copied()
         .collect();
     on.into_iter().filter_map(|k| placed(&list[k])).collect()
@@ -900,13 +901,14 @@ pub fn cross_fades<'a>(p: &'a Project, track: TrackView<'a>) -> Vec<Playing<'a>>
     playing(p, track, |t| cross_fade(t).is_some())
 }
 
-pub fn heard_at(fades: &[Playing], c: &Clip, at: i64) -> Option<f64> {
+pub fn heard_at<'a>(fades: &[Playing], c: impl Into<ClipRef<'a>>, at: i64) -> Option<f64> {
+    let c = c.into();
     c.audio.as_ref()?;
     let (a, b) = (c.start, c.end());
     let side = |into: bool| {
         fades.iter().find(|f| {
             let s = if into { f.after } else { f.before };
-            s.is_some_and(|x| std::ptr::eq(x, c))
+            s.is_some_and(|x| std::ptr::eq(x.id, c.id) || (x.id == c.id && x.start == c.start))
         })
     };
     let (into, out_of) = (side(true), side(false));
@@ -930,11 +932,11 @@ pub fn heard_at(fades: &[Playing], c: &Clip, at: i64) -> Option<f64> {
     })
 }
 
-fn source_range(p: &Project, c: &Clip) -> Option<Range<i64>> {
+fn source_range(p: &Project, c: ClipRef<'_>) -> Option<Range<i64>> {
     if c.is_block() {
         return p.source_range(c);
     }
-    p.media(&c.media).map(|m| p.media_range(m, c))
+    p.media(c.media).map(|m| p.media_range(m, c))
 }
 
 pub fn place(p: &Project, track: TrackView<'_>, t: &Transition) -> Option<i64> {
@@ -969,10 +971,161 @@ pub fn place(p: &Project, track: TrackView<'_>, t: &Transition) -> Option<i64> {
     Some(cut)
 }
 
-fn shows_media(c: &Clip, have: Range<i64>, a: i64, b: i64) -> bool {
+fn shows_media(c: ClipRef<'_>, have: Range<i64>, a: i64, b: i64) -> bool {
     [a, b - 1]
         .into_iter()
         .all(|t| have.contains(&c.source_at(t)))
+}
+
+fn transition_clip_same(a: ClipRef<'_>, b: ClipRef<'_>) -> bool {
+    a.id == b.id
+        && a.media == b.media
+        && a.start == b.start
+        && a.duration == b.duration
+        && a.source_in == b.source_in
+        && a.phase == b.phase
+        && a.video == b.video
+        && a.audio.as_ref().map(|x| x.stream) == b.audio.as_ref().map(|x| x.stream)
+        && a.compound == b.compound
+        && a.generator.is_some() == b.generator.is_some()
+        && a.title.is_some() == b.title.is_some()
+        && a.adjustment == b.adjustment
+        && a.speed == b.speed
+}
+
+pub fn prune_since(before: &Project, after: &mut Project) -> usize {
+    let same_timelines = before.timelines.len() == after.timelines.len()
+        && (before.timelines.iter().zip(&after.timelines))
+            .all(|(a, b)| a.id == b.id && a.own == b.own);
+    if before.sheet_key() != after.sheet_key()
+        || !before.media.same(&after.media)
+        || !SharedVec::ptr_eq(&before.compounds, &after.compounds)
+        || !SharedVec::ptr_eq(&before.nested, &after.nested)
+        || before.settings.fps != after.settings.fps
+        || !same_timelines
+    {
+        return prune(after);
+    }
+    if after.tracks.same(&before.tracks) {
+        return 0;
+    }
+    let removals: Vec<(usize, HashSet<usize>)> = {
+        let diff = after.tracks.diff(&before.tracks);
+        let mut touched: HashMap<&str, HashSet<&str>> = HashMap::new();
+        for e in &diff.clips {
+            if let (Some(was), Some(now)) = (e.was, e.now)
+                && was.track == now.track
+                && was.layer == 0
+                && now.layer == 0
+                && was.at == now.at
+                && transition_clip_same(was.clip, now.clip)
+            {
+                continue;
+            }
+            if let Some(was) = e.was.filter(|s| s.layer == 0) {
+                add_neighbors(&mut touched, before, was.track, was.at);
+            }
+            if let Some(now) = e.now.filter(|s| s.layer == 0) {
+                add_neighbors(&mut touched, after, now.track, now.at);
+            }
+        }
+        for run in &diff.shifted {
+            if run.layer != 0 || run.count == 0 {
+                continue;
+            }
+            let len = run.clips.len();
+            let entry = touched.entry(run.track).or_default();
+            let idxs = [
+                run.now_from.checked_sub(1),
+                Some(run.now_from),
+                Some(run.now_from + run.count - 1),
+                (run.now_from + run.count < len).then_some(run.now_from + run.count),
+            ];
+            for idx in idxs.into_iter().flatten() {
+                entry.insert(run.clips.at(idx).id.as_str());
+            }
+        }
+        let mut out = Vec::new();
+        for ti in 0..after.tracks.len() {
+            let track = after.tracks.at(ti);
+            if track.transitions.is_empty() {
+                continue;
+            }
+            let was_t = before.track(&track.id);
+            let mut bad = HashSet::new();
+            match was_t {
+                None => {
+                    for (idx, t) in track.transitions.iter().enumerate() {
+                        if place(after, track, t).is_none() {
+                            bad.insert(idx);
+                        }
+                    }
+                }
+                Some(was_t) => {
+                    let mut candidates = HashSet::new();
+                    if was_t.transitions != track.transitions {
+                        let wl: &[Transition] = &was_t.transitions;
+                        let nl: &[Transition] = &track.transitions;
+                        let pre = wl.iter().zip(nl).take_while(|(a, b)| a == b).count();
+                        let suf = wl[pre..]
+                            .iter()
+                            .rev()
+                            .zip(nl[pre..].iter().rev())
+                            .take_while(|(a, b)| a == b)
+                            .count();
+                        candidates.extend(pre..nl.len() - suf);
+                    }
+                    if let Some(ids) = touched.get(track.head.id.as_str()) {
+                        for id in ids {
+                            candidates.extend(track.transitions.places(id).iter().copied());
+                        }
+                    }
+                    for idx in candidates {
+                        if place(after, track, &track.transitions[idx]).is_none() {
+                            bad.insert(idx);
+                        }
+                    }
+                }
+            }
+            if !bad.is_empty() {
+                out.push((ti, bad));
+            }
+        }
+        out
+    };
+    let mut dropped = 0;
+    for (ti, bad) in removals {
+        let before_len = after.tracks.at(ti).transitions.len();
+        let mut idx = 0usize;
+        after.tracks.head_mut(ti).transitions.retain(|_| {
+            let keep = !bad.contains(&idx);
+            idx += 1;
+            keep
+        });
+        dropped += before_len - after.tracks.at(ti).transitions.len();
+    }
+    dropped
+}
+
+fn add_neighbors<'a>(
+    touched: &mut HashMap<&'a str, HashSet<&'a str>>,
+    proj: &'a Project,
+    track: &str,
+    at: usize,
+) {
+    let Some(t) = proj.track(track) else {
+        return;
+    };
+    let entry = touched.entry(t.head.id.as_str()).or_default();
+    if let Some(prev) = at.checked_sub(1).and_then(|k| t.clips.get(k)) {
+        entry.insert(prev.id.as_str());
+    }
+    if let Some(cur) = t.clips.get(at) {
+        entry.insert(cur.id.as_str());
+    }
+    if let Some(next) = t.clips.get(at + 1) {
+        entry.insert(next.id.as_str());
+    }
 }
 
 pub fn prune(p: &mut Project) -> usize {
@@ -1041,14 +1194,15 @@ impl<'a> Edits<'a> {
     }
 }
 
-pub fn head(
+pub fn head<'a>(
     p: &Project,
     edits: &Edits,
-    c: &Clip,
+    c: impl Into<ClipRef<'a>>,
     s: i64,
     items: &[Value],
     rate: f64,
 ) -> Option<Value> {
+    let c = c.into();
     let t = *edits.into.get(c.id.as_str())?;
     if place(p, edits.track, t)? != s {
         return None;
@@ -1062,7 +1216,14 @@ pub fn head(
     follows.then(|| written(t, rate))
 }
 
-pub fn tail(p: &Project, edits: &Edits, c: &Clip, e: i64, rate: f64) -> Option<Value> {
+pub fn tail<'a>(
+    p: &Project,
+    edits: &Edits,
+    c: impl Into<ClipRef<'a>>,
+    e: i64,
+    rate: f64,
+) -> Option<Value> {
+    let c = c.into();
     let t = *edits.out_of.get(c.id.as_str())?;
     (place(p, edits.track, t)? == e).then(|| written(t, rate))
 }
@@ -1143,5 +1304,134 @@ mod tests {
         let t0 = make(both_zero);
         assert_eq!(audio_kind_of(&t0), Some(both_zero));
         assert_eq!(cross_fade_curves(&t0), Some((Curve::ZeroDb, Curve::ZeroDb)));
+    }
+
+    fn test_video_media() -> crate::model::Media {
+        use crate::model::{Media, MediaInfo, VideoInfo};
+        use crate::time::Rational;
+
+        Media {
+            id: "m1".into(),
+            info: MediaInfo {
+                duration: 100.0,
+                video: Some(VideoInfo {
+                    codec: "h264".into(),
+                    profile: None,
+                    level: None,
+                    width: 1920,
+                    height: 1080,
+                    sar: [1, 1],
+                    pix_fmt: "yuv420p".into(),
+                    fps: Rational::new(24, 1).unwrap(),
+                    vfr: false,
+                    first_pts: 0.0,
+                    duration: 100.0,
+                    rotation: 0,
+                    fields: None,
+                    hdr: None,
+                    still: false,
+                    mastering: None,
+                    light: None,
+                    hdr10plus: false,
+                    alpha: false,
+                    dolby_vision: None,
+                    raw: None,
+                }),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn prune_since_matches_full_prune() {
+        use super::{prune, prune_since};
+        use crate::model::{Clip, Project, Settings, Track, TrackKind};
+
+        let make = |id: &str, start: i64, source_in: i64| Clip {
+            id: id.into(),
+            media: "m1".into(),
+            start,
+            duration: 50,
+            source_in,
+            video: true,
+            enabled: true,
+            ..Clip::default()
+        };
+        let tr = |id: &str, from: Option<&str>, to: Option<&str>| Transition {
+            id: id.into(),
+            from: from.map(String::from),
+            to: to.map(String::from),
+            before: 10,
+            after: 10,
+            otio: Default::default(),
+        };
+        let mut before = Project::new(Settings::default());
+        before.media.put(test_video_media()).unwrap();
+        let mut t = Track::new("V1", TrackKind::Video);
+        t.clips = vec![
+            make("c1", 0, 20),
+            make("c2", 50, 20),
+            make("c3", 100, 20),
+            make("c4", 200, 20),
+            make("c5", 250, 20),
+        ]
+        .into();
+        t.transitions = vec![
+            tr("x1", Some("c1"), Some("c2")),
+            tr("x2", Some("c3"), None),
+            tr("x3", Some("c4"), Some("c5")),
+        ]
+        .into();
+        let tl = before.new_timeline("TL".into(), String::new());
+        before.add_timeline(tl);
+        before.tracks = vec![t].into();
+        crate::nesting::synced(&mut before);
+
+        let mut no_timing = before.clone();
+        no_timing.tracks.clip_mut(0, 0).enabled = false;
+        let mut no_timing_full = no_timing.clone();
+        assert_eq!(
+            prune_since(&before, &mut no_timing),
+            prune(&mut no_timing_full)
+        );
+        assert_eq!(
+            no_timing.tracks.at(0).transitions,
+            no_timing_full.tracks.at(0).transitions
+        );
+
+        let mut after = before.clone();
+        after.tracks.clip_mut(0, 1).source_in = 0;
+        after.tracks.clips_mut(0).shift_range(3..5, -50);
+        let mut after_full = after.clone();
+        assert_eq!(prune_since(&before, &mut after), prune(&mut after_full));
+        assert_eq!(
+            after.tracks.at(0).transitions,
+            after_full.tracks.at(0).transitions
+        );
+        let track = after.tracks.at(0);
+        let kept: Vec<&str> = track.transitions.iter().map(|x| x.id.as_str()).collect();
+        assert_eq!(kept, ["x3"]);
+
+        let mut bad_add = before.clone();
+        bad_add
+            .tracks
+            .head_mut(0)
+            .transitions
+            .push(tr("x4", Some("c1"), Some("c5")));
+        let mut bad_add_full = bad_add.clone();
+        assert_eq!(prune_since(&before, &mut bad_add), 1);
+        assert_eq!(prune(&mut bad_add_full), 1);
+        assert_eq!(
+            bad_add.tracks.at(0).transitions,
+            bad_add_full.tracks.at(0).transitions
+        );
+        let track_add = bad_add.tracks.at(0);
+        let kept_add: Vec<&str> = track_add
+            .transitions
+            .iter()
+            .map(|x| x.id.as_str())
+            .collect();
+        assert_eq!(kept_add, ["x1", "x2", "x3"]);
     }
 }

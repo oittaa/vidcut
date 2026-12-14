@@ -1,27 +1,27 @@
 use std::borrow::Cow;
-use std::collections::HashMap;
-use std::ops::{Deref, DerefMut, Index, Range};
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::ops::{Deref, DerefMut, Range};
 
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::shared::SharedVec;
 
-use super::clip_table::{Changed, ClipNo, ClipTable, OnRow, RowNo};
-use super::sequence::{self, Sequence};
-use super::{Clip, ClipMut, Inside, Marker, Placed, Track};
+use super::clip_table::{BodyChanged, Changed, ClipNo, ClipTable, OnRow, Placed, RowNo};
+use super::sequence::{self, RawShift, Sequence};
+use super::{Clip, ClipMut, ClipRef, Inside, Marker, Track};
 
 #[derive(Debug, Clone)]
 pub struct Order {
     row: RowNo,
-    clips: Sequence<Placed>,
+    clips: Sequence,
 }
 
 impl Order {
     fn filled(table: &mut ClipTable, clips: impl IntoIterator<Item = Clip>) -> Self {
         let row = table.new_row();
-        let clips = clips.into_iter().map(|c| table.put(c, row)).collect();
+        let entries: Vec<_> = clips.into_iter().map(|c| table.put(c, row)).collect();
+        let clips = Sequence::from_entries(entries, |no, ord| table.set_ord(no, ord));
         Self { row, clips }
     }
 
@@ -33,18 +33,17 @@ impl Order {
         self.row
     }
 
-    fn all(&self) -> sequence::Iter<'_, Placed> {
+    fn all(&self) -> sequence::Iter<'_> {
         self.clips.iter(0..self.clips.len())
     }
 
     fn taken(&self, table: &mut ClipTable) -> Vec<Clip> {
-        let clips = self.all().map(|c| table.take(c.no));
-        clips.map(Arc::unwrap_or_clone).collect()
+        self.all().map(|c| table.take(c.no, c.start)).collect()
     }
 
     fn dropped(&self, table: &mut ClipTable) {
         for c in self.all() {
-            table.take(c.no);
+            table.drop_clip(c.no);
         }
     }
 
@@ -78,17 +77,67 @@ pub struct RowAt {
     pub layer: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy)]
 pub struct Spot<'a> {
     pub track: &'a str,
     pub layer: usize,
-    pub clip: &'a Clip,
+    pub clip: ClipRef<'a>,
+    pub at: usize,
+}
+
+impl PartialEq for Spot<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.track == other.track && self.layer == other.layer && self.clip == other.clip
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct Edited<'a> {
     pub was: Option<Spot<'a>>,
     pub now: Option<Spot<'a>>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ShiftedRun<'a> {
+    pub track: &'a str,
+    pub layer: usize,
+    pub row: RowNo,
+    pub clips: Clips<'a>,
+    pub was_from: usize,
+    pub now_from: usize,
+    pub count: usize,
+    pub delta: i64,
+    pub old_span: (i64, i64),
+    pub new_span: (i64, i64),
+    pub first_no: ClipNo,
+    pub last_no: ClipNo,
+    pub has_audio: bool,
+}
+
+impl<'a> ShiftedRun<'a> {
+    pub fn placed(&self) -> impl DoubleEndedIterator<Item = Placed> + ExactSizeIterator + use<'a> {
+        self.clips
+            .part(self.now_from..self.now_from + self.count)
+            .placed()
+    }
+
+    pub fn iter(&self) -> ClipIter<'a> {
+        self.clips
+            .part(self.now_from..self.now_from + self.count)
+            .iter()
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct TracksDiff<'a> {
+    pub clips: Vec<Edited<'a>>,
+    pub shifted: Vec<ShiftedRun<'a>>,
+}
+
+#[derive(Debug, Default)]
+pub struct RowDiff<'a> {
+    pub changed: Vec<Changed<'a>>,
+    pub shifted: Vec<ShiftedRun<'a>>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -102,7 +151,7 @@ pub struct Clips<'a> {
 #[derive(Debug, Clone)]
 pub struct ClipIter<'a> {
     table: &'a ClipTable,
-    placed: sequence::Iter<'a, Placed>,
+    placed: sequence::Iter<'a>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -134,6 +183,29 @@ impl<'a> Clips<'a> {
         self.from == self.to
     }
 
+    pub fn is_disjoint(&self) -> bool {
+        self.from == 0 && self.to == self.order.clips.len() && self.order.clips.is_disjoint()
+    }
+
+    pub fn is_sorted(&self) -> bool {
+        self.from == 0 && self.to == self.order.clips.len() && self.order.clips.is_sorted()
+    }
+
+    pub fn min_start(&self) -> Option<i64> {
+        if self.from == 0 && self.to == self.order.clips.len() {
+            self.order.clips.min_start()
+        } else {
+            self.placed().map(|p| p.start).min()
+        }
+    }
+
+    pub fn overlapping_indices(&self) -> Vec<usize> {
+        if self.from == 0 && self.to == self.order.clips.len() {
+            return self.order.clips.overlapping_indices();
+        }
+        Vec::new()
+    }
+
     pub fn placed_at(&self, at: usize) -> Option<Placed> {
         let at = self.from + at;
         self.order.clips.get(at).filter(|_| at < self.to)
@@ -145,19 +217,20 @@ impl<'a> Clips<'a> {
         self.order.clips.iter(self.from..self.to)
     }
 
-    pub fn get(&self, at: usize) -> Option<&'a Clip> {
-        self.placed_at(at).map(|c| self.table.get(c.no))
+    pub fn get(&self, at: usize) -> Option<ClipRef<'a>> {
+        self.placed_at(at)
+            .map(|c| self.table.body(c.no).view(c.start))
     }
 
-    pub fn at(&self, at: usize) -> &'a Clip {
+    pub fn at(&self, at: usize) -> ClipRef<'a> {
         self.get(at).expect("a clip of the row")
     }
 
-    pub fn first(&self) -> Option<&'a Clip> {
+    pub fn first(&self) -> Option<ClipRef<'a>> {
         self.get(0)
     }
 
-    pub fn last(&self) -> Option<&'a Clip> {
+    pub fn last(&self) -> Option<ClipRef<'a>> {
         self.get(self.len().checked_sub(1)?)
     }
 
@@ -192,20 +265,20 @@ impl<'a> Clips<'a> {
         self.placed_at(at).filter(|c| t < c.end()).map(|_| at)
     }
 
-    pub fn under(&self, t: i64) -> Option<&'a Clip> {
+    pub fn under(&self, t: i64) -> Option<ClipRef<'a>> {
         self.covering(t).map(|i| self.at(i))
     }
 
-    pub fn starting(&self, t: i64) -> Option<&'a Clip> {
+    pub fn starting(&self, t: i64) -> Option<ClipRef<'a>> {
         let at = self.partition_point(|c| c.start < t);
         let placed = self.placed_at(at).filter(|c| c.start == t)?;
-        Some(self.table.get(placed.no))
+        Some(self.table.body(placed.no).view(placed.start))
     }
 
-    pub fn ending(&self, t: i64) -> Option<&'a Clip> {
+    pub fn ending(&self, t: i64) -> Option<ClipRef<'a>> {
         let at = self.partition_point(|c| c.end() < t);
         let placed = self.placed_at(at).filter(|c| c.end() == t)?;
-        Some(self.table.get(placed.no))
+        Some(self.table.body(placed.no).view(placed.start))
     }
 
     pub fn any_within(&self, a: i64, b: i64) -> bool {
@@ -213,16 +286,19 @@ impl<'a> Clips<'a> {
     }
 
     pub(crate) fn end(&self) -> Option<i64> {
+        if self.from == 0 && self.to == self.order.clips.len() {
+            return self.order.clips.max_end();
+        }
         let last = self.placed_at(self.len().checked_sub(1)?)?;
         Some(last.end())
     }
 
-    pub fn pairs(&self) -> impl Iterator<Item = [&'a Clip; 2]> + use<'a> {
+    pub fn pairs(&self) -> impl Iterator<Item = [ClipRef<'a>; 2]> + use<'a> {
         self.iter().zip(self.iter().skip(1)).map(|(a, b)| [a, b])
     }
 
     pub fn to_vec(&self) -> Vec<Clip> {
-        self.iter().cloned().collect()
+        self.iter().map(ClipRef::to_clip).collect()
     }
 
     pub fn partition_point(&self, before: impl FnMut(&Placed) -> bool) -> usize {
@@ -230,29 +306,25 @@ impl<'a> Clips<'a> {
         at.clamp(self.from, self.to) - self.from
     }
 
-    fn position(&self, start: i64, is: impl Fn(Placed) -> bool) -> Option<usize> {
-        let from = self.partition_point(|c| c.start < start);
+    pub fn position_of(&self, clip: ClipRef<'_>) -> Option<usize> {
+        let from = self.partition_point(|c| c.start < clip.start);
         let beside = self.part(from..self.len()).placed();
-        (beside.take_while(|c| c.start == start))
-            .position(&is)
+        (beside.take_while(|c| c.start == clip.start))
+            .position(|c| std::ptr::eq(self.table.body(c.no).id.as_str(), clip.id.as_str()))
             .map(|at| from + at)
-            .or_else(|| self.placed().position(is))
+            .or_else(|| {
+                self.placed()
+                    .position(|c| std::ptr::eq(self.table.body(c.no).id.as_str(), clip.id.as_str()))
+            })
     }
 
-    pub fn position_of(&self, clip: &Clip) -> Option<usize> {
-        self.position(clip.start, |c| std::ptr::eq(self.table.get(c.no), clip))
+    pub fn index_of(&self, id: &str) -> Option<usize> {
+        self.place_of(self.table.find_on(id, self.order.row)?)
     }
 
     fn place_of(&self, no: ClipNo) -> Option<usize> {
-        self.position(self.table.get(no).start, |c| c.no == no)
-    }
-}
-
-impl Index<usize> for Clips<'_> {
-    type Output = Clip;
-
-    fn index(&self, at: usize) -> &Clip {
-        self.at(at)
+        let (at, _) = self.order.clips.find_ord(self.table.ord_of(no))?;
+        (self.from..self.to).contains(&at).then_some(at - self.from)
     }
 }
 
@@ -266,10 +338,12 @@ impl<'a> IntoIterator for &'a Tracks {
 }
 
 impl<'a> Iterator for ClipIter<'a> {
-    type Item = &'a Clip;
+    type Item = ClipRef<'a>;
 
-    fn next(&mut self) -> Option<&'a Clip> {
-        self.placed.next().map(|c| self.table.get(c.no))
+    fn next(&mut self) -> Option<ClipRef<'a>> {
+        self.placed
+            .next()
+            .map(|c| self.table.body(c.no).view(c.start))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -279,14 +353,16 @@ impl<'a> Iterator for ClipIter<'a> {
 
 impl DoubleEndedIterator for ClipIter<'_> {
     fn next_back(&mut self) -> Option<Self::Item> {
-        self.placed.next_back().map(|c| self.table.get(c.no))
+        self.placed
+            .next_back()
+            .map(|c| self.table.body(c.no).view(c.start))
     }
 }
 
 impl ExactSizeIterator for ClipIter<'_> {}
 
 impl<'a> IntoIterator for Clips<'a> {
-    type Item = &'a Clip;
+    type Item = ClipRef<'a>;
     type IntoIter = ClipIter<'a>;
 
     fn into_iter(self) -> ClipIter<'a> {
@@ -295,7 +371,7 @@ impl<'a> IntoIterator for Clips<'a> {
 }
 
 impl<'a> IntoIterator for &Clips<'a> {
-    type Item = &'a Clip;
+    type Item = ClipRef<'a>;
     type IntoIter = ClipIter<'a>;
 
     fn into_iter(self) -> ClipIter<'a> {
@@ -339,7 +415,7 @@ impl<'a> TrackView<'a> {
         (self.head.clone()).with_rows(SharedVec::new(), layers).0
     }
 
-    pub fn every_clip(self) -> impl Iterator<Item = &'a Clip> {
+    pub fn every_clip(self) -> impl Iterator<Item = ClipRef<'a>> {
         self.rows().flatten()
     }
 
@@ -351,7 +427,7 @@ impl<'a> TrackView<'a> {
         self.rows().any(|r| !r.is_empty())
     }
 
-    pub fn playing(self) -> impl Iterator<Item = &'a Clip> {
+    pub fn playing(self) -> impl Iterator<Item = ClipRef<'a>> {
         let on = self.kind == super::TrackKind::Audio || self.video_enabled;
         self.every_clip().filter(move |c| on && c.enabled)
     }
@@ -364,13 +440,14 @@ impl<'a> TrackView<'a> {
         self.clips.covering(t)
     }
 
-    pub fn top_at(self, t: i64) -> Option<&'a Clip> {
+    pub fn top_at(self, t: i64) -> Option<ClipRef<'a>> {
         self.rows().rev().find_map(|row| row.under(t))
     }
 
-    pub fn clip(&self, id: &str) -> Option<&'a Clip> {
+    pub fn clip(&self, id: &str) -> Option<ClipRef<'a>> {
         let no = self.table.find_on(id, self.head.clips.row)?;
-        Some(self.table.get(no))
+        let (_, placed) = self.head.clips.clips.find_ord(self.table.ord_of(no))?;
+        Some(self.table.body(no).view(placed.start))
     }
 
     pub fn index_of(&self, id: &str) -> Option<usize> {
@@ -434,6 +511,10 @@ impl Tracks {
         }
     }
 
+    fn order_of(&self, row: RowNo) -> Option<&Order> {
+        self.heads.iter().flat_map(orders).find(|o| o.row == row)
+    }
+
     pub fn get(&self, track: usize) -> Option<TrackView<'_>> {
         self.heads.get(track).map(|h| self.view(h))
     }
@@ -448,11 +529,11 @@ impl Tracks {
         self.heads.iter().map(|h| self.view(h))
     }
 
-    pub fn every_clip(&self) -> impl Iterator<Item = &Clip> {
+    pub fn every_clip(&self) -> impl Iterator<Item = ClipRef<'_>> {
         self.iter().flat_map(TrackView::every_clip)
     }
 
-    pub fn low_clips(&self) -> impl Iterator<Item = &Clip> {
+    pub fn low_clips(&self) -> impl Iterator<Item = ClipRef<'_>> {
         self.iter().flat_map(|t| t.clips.iter())
     }
 
@@ -460,7 +541,7 @@ impl Tracks {
         self.iter().any(TrackView::has_clips)
     }
 
-    pub fn clip(&self, id: &str) -> Option<&Clip> {
+    pub fn clip(&self, id: &str) -> Option<ClipRef<'_>> {
         let at = self.find(id)?;
         self.at(at.track).row(at.layer)?.get(at.clip)
     }
@@ -473,67 +554,486 @@ impl Tracks {
         self.table.slots()
     }
 
-    pub fn changed<'a>(&'a self, was: &'a Self) -> Vec<Changed<'a>> {
-        self.table.changed(&was.table)
+    fn row_orders(&self) -> HashMap<RowNo, (&str, usize, &Order)> {
+        self.heads
+            .iter()
+            .flat_map(|h| {
+                orders(h)
+                    .enumerate()
+                    .map(move |(layer, o)| (o.row, (h.id.as_str(), layer, o)))
+            })
+            .collect()
     }
 
-    fn named_rows(&self) -> HashMap<RowNo, (&str, usize)> {
-        let rows = self.heads.iter().flat_map(|h| {
-            let named = move |(layer, o): (usize, &Order)| (o.row, (h.id.as_str(), layer));
-            orders(h).enumerate().map(named)
-        });
-        rows.collect()
+    fn resolved_positions<'a>(
+        &'a self,
+        was: &'a Self,
+        body_changes: &[BodyChanged<'a>],
+        now_rows: &HashMap<RowNo, (&'a str, usize, &'a Order)>,
+        was_rows: &HashMap<RowNo, (&'a str, usize, &'a Order)>,
+    ) -> BatchPositions {
+        BatchPositions::build(
+            self.table.slots(),
+            was.table.slots(),
+            body_changes,
+            now_rows,
+            was_rows,
+        )
     }
 
-    pub fn may_be_masked(&self) -> bool {
-        self.table.may_be_masked()
+    fn push_split_raw<'a>(
+        out: &mut Vec<ShiftedRun<'a>>,
+        track: &'a str,
+        layer: usize,
+        order: &'a Order,
+        table: &'a ClipTable,
+        raw: RawShift,
+        splits: &[usize],
+    ) {
+        let end = raw.now_from + raw.count;
+        let lo = splits.partition_point(|&k| k < raw.now_from);
+        let hi = splits.partition_point(|&k| k < end);
+        if lo == hi {
+            out.push(ShiftedRun {
+                track,
+                layer,
+                row: order.row,
+                clips: Clips::of(table, order),
+                was_from: raw.was_from,
+                now_from: raw.now_from,
+                count: raw.count,
+                delta: raw.delta,
+                old_span: (raw.old_min, raw.old_max),
+                new_span: (raw.new_min, raw.new_max),
+                first_no: raw.first_no,
+                last_no: raw.last_no,
+                has_audio: raw.has_audio,
+            });
+            return;
+        }
+        let mut cur = raw.now_from;
+        for &sp in &splits[lo..hi] {
+            if cur < sp
+                && let Some((n_lo, _, n_hi, first_no, last_no, has_audio)) =
+                    order.clips.span_of(cur..sp)
+            {
+                let count = sp - cur;
+                let off = cur - raw.now_from;
+                out.push(ShiftedRun {
+                    track,
+                    layer,
+                    row: order.row,
+                    clips: Clips::of(table, order),
+                    was_from: raw.was_from + off,
+                    now_from: cur,
+                    count,
+                    delta: raw.delta,
+                    old_span: (n_lo - raw.delta, n_hi - raw.delta),
+                    new_span: (n_lo, n_hi),
+                    first_no,
+                    last_no,
+                    has_audio,
+                });
+            }
+            cur = sp + 1;
+        }
+        if cur < end
+            && let Some((n_lo, _, n_hi, first_no, last_no, has_audio)) =
+                order.clips.span_of(cur..end)
+        {
+            let count = end - cur;
+            let off = cur - raw.now_from;
+            out.push(ShiftedRun {
+                track,
+                layer,
+                row: order.row,
+                clips: Clips::of(table, order),
+                was_from: raw.was_from + off,
+                now_from: cur,
+                count,
+                delta: raw.delta,
+                old_span: (n_lo - raw.delta, n_hi - raw.delta),
+                new_span: (n_lo, n_hi),
+                first_no,
+                last_no,
+                has_audio,
+            });
+        }
     }
 
-    pub fn edited<'a>(&'a self, was: &'a Self) -> Vec<Edited<'a>> {
-        let (rows, old_rows) = (self.named_rows(), was.named_rows());
-        let spot = |rows: &HashMap<RowNo, (&'a str, usize)>, x: Option<OnRow<'a>>| {
-            let x = x?;
-            let &(track, layer) = rows.get(&x.row)?;
-            let clip = x.clip;
-            Some(Spot { track, layer, clip })
-        };
-        let mut out = Vec::new();
-        let (mut gone, mut come) = (HashMap::new(), Vec::new());
-        for c in self.changed(was) {
-            let (was, now) = (spot(&old_rows, c.was), spot(&rows, c.now));
-            match (was, now) {
+    pub fn row_diff<'a>(&'a self, was: &'a Self) -> RowDiff<'a> {
+        if self.same(was) {
+            return RowDiff::default();
+        }
+        let now_rows = self.row_orders();
+        let was_rows = was.row_orders();
+        let changed_rows = changed_order_rows(&now_rows, &was_rows);
+        let body_changes = self.table.body_changed(&was.table);
+        let pos = self.resolved_positions(was, &body_changes, &now_rows, &was_rows);
+        let mut changed = Vec::with_capacity(body_changes.len());
+        let mut split_map: HashMap<RowNo, Vec<usize>> = HashMap::new();
+        let mut seen_nos: HashSet<u32> = HashSet::new();
+        for bc in &body_changes {
+            let (was_at, now_at) = pos.resolve(bc, &was_rows, &now_rows);
+            let on_row = |info: Option<(u128, &'a super::ClipBody, RowNo)>,
+                          at_pos: Option<(usize, i64)>| {
+                let (_, body, row) = info?;
+                let (at, start) = at_pos?;
+                Some(OnRow {
+                    clip: body.view(start),
+                    row,
+                    at,
+                })
+            };
+            let was_on = on_row(bc.was, was_at);
+            let now_on = on_row(bc.now, now_at);
+            if !changed_rows.is_empty() {
+                let was_ord_changed = bc.was.is_some_and(|(_, _, r)| changed_rows.contains(&r));
+                let now_ord_changed = bc.now.is_some_and(|(_, _, r)| changed_rows.contains(&r));
+                if was_ord_changed || now_ord_changed {
+                    seen_nos.insert(bc.no.0);
+                }
+                if let Some(n) = now_on
+                    && now_ord_changed
+                {
+                    split_map.entry(n.row).or_default().push(n.at);
+                }
+            }
+            changed.push(Changed {
+                no: bc.no,
+                was: was_on,
+                now: now_on,
+            });
+        }
+        for v in split_map.values_mut() {
+            v.sort_unstable();
+        }
+        let mut shifted = Vec::new();
+        if !changed_rows.is_empty() {
+            for (&row, &(track, layer, order)) in &now_rows {
+                let Some(&(_, _, was_order)) = was_rows.get(&row) else {
+                    continue;
+                };
+                if order.same(was_order) {
+                    continue;
+                }
+                let od = order.clips.diff_against(&was_order.clips);
+                let splits = split_map.get(&row).map_or(&[][..], Vec::as_slice);
+                for raw in od.shifted {
+                    Self::push_split_raw(
+                        &mut shifted,
+                        track,
+                        layer,
+                        order,
+                        &self.table,
+                        raw,
+                        splits,
+                    );
+                }
+                for (no, was_p, now_p) in od.moved {
+                    if seen_nos.contains(&no.0) {
+                        continue;
+                    }
+                    let mk = |placed: Option<(usize, Placed)>, table: &'a ClipTable| {
+                        placed.map(|(at, p)| OnRow {
+                            clip: table.body(no).view(p.start),
+                            row,
+                            at,
+                        })
+                    };
+                    changed.push(Changed {
+                        no,
+                        was: mk(was_p, &was.table),
+                        now: mk(now_p, &self.table),
+                    });
+                }
+            }
+        }
+        RowDiff { changed, shifted }
+    }
+
+    pub fn diff<'a>(&'a self, was: &'a Self) -> TracksDiff<'a> {
+        if self.same(was) {
+            return TracksDiff::default();
+        }
+        let now_rows = self.row_orders();
+        let was_rows = was.row_orders();
+        let changed_rows = changed_order_rows(&now_rows, &was_rows);
+        let body_changes = self.table.body_changed(&was.table);
+        let pos = self.resolved_positions(was, &body_changes, &now_rows, &was_rows);
+        let mut clips = Vec::new();
+        let mut gone: HashMap<&str, Spot<'a>> = HashMap::new();
+        let mut come: Vec<Spot<'a>> = Vec::new();
+        let mut split_map: HashMap<RowNo, Vec<usize>> = HashMap::new();
+        let mut seen_nos: HashSet<u32> = HashSet::new();
+        for bc in &body_changes {
+            let (was_at, now_at) = pos.resolve(bc, &was_rows, &now_rows);
+            let spot = |info: Option<(u128, &'a super::ClipBody, RowNo)>,
+                        at_pos: Option<(usize, i64)>,
+                        rows: &HashMap<RowNo, (&'a str, usize, &'a Order)>|
+             -> Option<(Spot<'a>, RowNo)> {
+                let (_, body, row) = info?;
+                let &(track, layer, _) = rows.get(&row)?;
+                let (at, start) = at_pos?;
+                Some((
+                    Spot {
+                        track,
+                        layer,
+                        clip: body.view(start),
+                        at,
+                    },
+                    row,
+                ))
+            };
+            let was_s = spot(bc.was, was_at, &was_rows).map(|(s, _)| s);
+            let now_pair = spot(bc.now, now_at, &now_rows);
+            if !changed_rows.is_empty() {
+                let was_ord_changed = bc.was.is_some_and(|(_, _, r)| changed_rows.contains(&r));
+                let now_ord_changed = bc.now.is_some_and(|(_, _, r)| changed_rows.contains(&r));
+                if was_ord_changed || now_ord_changed {
+                    seen_nos.insert(bc.no.0);
+                }
+                if let Some((ref s, r)) = now_pair
+                    && now_ord_changed
+                {
+                    split_map.entry(r).or_default().push(s.at);
+                }
+            }
+            let now_s = now_pair.map(|(s, _)| s);
+            match (was_s, now_s) {
                 (Some(a), Some(b)) if a.clip.id == b.clip.id => {
-                    out.extend((a != b).then_some(Edited { was, now }));
+                    if a != b {
+                        clips.push(Edited {
+                            was: Some(a),
+                            now: Some(b),
+                        });
+                    }
                 }
                 (a, b) => {
-                    gone.extend(a.map(|a| (a.clip.id.as_str(), a)));
-                    come.extend(b);
+                    if let Some(a) = a {
+                        gone.insert(a.clip.id.as_str(), a);
+                    }
+                    if let Some(b) = b {
+                        come.push(b);
+                    }
+                }
+            }
+        }
+        for v in split_map.values_mut() {
+            v.sort_unstable();
+        }
+        for now in come {
+            let was = gone.remove(now.clip.id.as_str());
+            let now = Some(now);
+            if was != now {
+                clips.push(Edited { was, now });
+            }
+        }
+        clips.extend(gone.into_values().map(|was| Edited {
+            was: Some(was),
+            now: None,
+        }));
+        let mut shifted = Vec::new();
+        for h in self.heads.iter() {
+            for (layer, order) in orders(h).enumerate() {
+                let track = h.id.as_str();
+                let Some(&(was_track, was_layer, was_order)) = was_rows.get(&order.row) else {
+                    continue;
+                };
+                if (track, layer) != (was_track, was_layer) {
+                    for (at, c) in order.all().enumerate() {
+                        if let Some(body) = self.table.kept_body(&was.table, c.no) {
+                            let clip = body.view(c.start);
+                            let (was_at, was_clip) =
+                                match was_order.clips.find_ord(was.table.ord_of(c.no)) {
+                                    Some((i, p)) => (i, body.view(p.start)),
+                                    None => (at, clip),
+                                };
+                            clips.push(Edited {
+                                was: Some(Spot {
+                                    track: was_track,
+                                    layer: was_layer,
+                                    clip: was_clip,
+                                    at: was_at,
+                                }),
+                                now: Some(Spot {
+                                    track,
+                                    layer,
+                                    clip,
+                                    at,
+                                }),
+                            });
+                        }
+                    }
+                    continue;
+                }
+                if order.same(was_order) {
+                    continue;
+                }
+                let od = order.clips.diff_against(&was_order.clips);
+                let splits = split_map.get(&order.row).map_or(&[][..], Vec::as_slice);
+                for raw in od.shifted {
+                    Self::push_split_raw(
+                        &mut shifted,
+                        track,
+                        layer,
+                        order,
+                        &self.table,
+                        raw,
+                        splits,
+                    );
+                }
+                for (no, was_p, now_p) in od.moved {
+                    if seen_nos.contains(&no.0) {
+                        continue;
+                    }
+                    let mk = |placed: Option<(usize, Placed)>, table: &'a ClipTable, t, l| {
+                        placed.map(|(at, p)| Spot {
+                            track: t,
+                            layer: l,
+                            clip: table.body(no).view(p.start),
+                            at,
+                        })
+                    };
+                    let was_s = mk(was_p, &was.table, was_track, was_layer);
+                    let now_s = mk(now_p, &self.table, track, layer);
+                    if was_s != now_s
+                        || matches!((was_p, now_p), (Some((wa, _)), Some((na, _))) if wa != na)
+                    {
+                        clips.push(Edited {
+                            was: was_s,
+                            now: now_s,
+                        });
+                    }
+                }
+            }
+        }
+        TracksDiff { clips, shifted }
+    }
+
+    pub fn body_edited<'a>(&'a self, was: &'a Self) -> Vec<Edited<'a>> {
+        if self.same(was) {
+            return Vec::new();
+        }
+        let now_rows = self.row_orders();
+        let was_rows = was.row_orders();
+        let body_changes = self.table.body_changed(&was.table);
+        let pos = self.resolved_positions(was, &body_changes, &now_rows, &was_rows);
+        let mut out = Vec::new();
+        let (mut gone, mut come) = (HashMap::new(), Vec::new());
+        for bc in &body_changes {
+            let (was_at, now_at) = pos.resolve(bc, &was_rows, &now_rows);
+            let spot = |info: Option<(u128, &'a super::ClipBody, RowNo)>,
+                        at_pos: Option<(usize, i64)>,
+                        rows: &HashMap<RowNo, (&'a str, usize, &'a Order)>|
+             -> Option<Spot<'a>> {
+                let (_, body, row) = info?;
+                let &(track, layer, _) = rows.get(&row)?;
+                let (at, start) = at_pos?;
+                Some(Spot {
+                    track,
+                    layer,
+                    clip: body.view(start),
+                    at,
+                })
+            };
+            let (was_s, now_s) = (
+                spot(bc.was, was_at, &was_rows),
+                spot(bc.now, now_at, &now_rows),
+            );
+            match (was_s, now_s) {
+                (Some(a), Some(b)) if a.clip.id == b.clip.id => {
+                    if a != b {
+                        out.push(Edited {
+                            was: Some(a),
+                            now: Some(b),
+                        });
+                    }
+                }
+                (a, b) => {
+                    if let Some(a) = a {
+                        gone.insert(a.clip.id.as_str(), a);
+                    }
+                    if let Some(b) = b {
+                        come.push(b);
+                    }
                 }
             }
         }
         for now in come {
-            let (was, now) = (gone.remove(now.clip.id.as_str()), Some(now));
-            out.extend((was != now).then_some(Edited { was, now }));
+            let was = gone.remove(now.clip.id.as_str());
+            let now = Some(now);
+            if was != now {
+                out.push(Edited { was, now });
+            }
         }
-        out.extend((gone.into_values()).map(|was| Edited {
+        out.extend(gone.into_values().map(|was| Edited {
             was: Some(was),
             now: None,
         }));
-        for order in self.heads.iter().flat_map(orders) {
-            let (now, was_named) = (rows[&order.row], old_rows.get(&order.row));
-            let Some(&named) = was_named.filter(|&&named| named != now) else {
+        for h in self.heads.iter() {
+            for (layer, order) in orders(h).enumerate() {
+                let now_named = (h.id.as_str(), layer);
+                let Some(&(wt, wl, was_order)) = was_rows.get(&order.row) else {
+                    continue;
+                };
+                if (wt, wl) == now_named {
+                    continue;
+                }
+                for (at, c) in order.all().enumerate() {
+                    if let Some(body) = self.table.kept_body(&was.table, c.no) {
+                        let clip = body.view(c.start);
+                        let (was_at, was_clip) =
+                            match was_order.clips.find_ord(was.table.ord_of(c.no)) {
+                                Some((i, p)) => (i, body.view(p.start)),
+                                None => (at, clip),
+                            };
+                        out.push(Edited {
+                            was: Some(Spot {
+                                track: wt,
+                                layer: wl,
+                                clip: was_clip,
+                                at: was_at,
+                            }),
+                            now: Some(Spot {
+                                track: h.id.as_str(),
+                                layer,
+                                clip,
+                                at,
+                            }),
+                        });
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    pub fn edited<'a>(&'a self, was: &'a Self) -> Vec<Edited<'a>> {
+        let diff = self.diff(was);
+        let mut out = diff.clips;
+        for run in diff.shifted {
+            let Some(was_order) = was.order_of(run.row) else {
                 continue;
             };
-            let kept = order
-                .all()
-                .filter_map(|c| self.table.kept(&was.table, c.no));
-            out.extend(kept.map(|clip| {
-                let at = |(track, layer)| Some(Spot { track, layer, clip });
-                Edited {
-                    was: at(named),
-                    now: at(now),
-                }
-            }));
+            let was_clips =
+                Clips::of(&was.table, was_order).part(run.was_from..run.was_from + run.count);
+            for (i, (w, n)) in was_clips.iter().zip(run.iter()).enumerate() {
+                out.push(Edited {
+                    was: Some(Spot {
+                        track: run.track,
+                        layer: run.layer,
+                        clip: w,
+                        at: run.was_from + i,
+                    }),
+                    now: Some(Spot {
+                        track: run.track,
+                        layer: run.layer,
+                        clip: n,
+                        at: run.now_from + i,
+                    }),
+                });
+            }
         }
         out
     }
@@ -542,12 +1042,25 @@ impl Tracks {
         self.table.all(id)
     }
 
-    pub fn by_no(&self, no: ClipNo) -> &Clip {
-        self.table.get(no)
+    pub fn by_no(&self, no: ClipNo) -> ClipRef<'_> {
+        let held = self.table.held(no);
+        let order = self.order_of(held.row).expect("row in tracks");
+        let (_, placed) = order.clips.find_ord(held.ord).expect("ord in row");
+        held.body.view(placed.start)
     }
 
-    pub fn numbered(&self, at: usize) -> Option<&Clip> {
-        self.table.at(at)
+    pub fn placed_by_no(&self, no: ClipNo) -> Placed {
+        let held = self.table.held(no);
+        let order = self.order_of(held.row).expect("row in tracks");
+        let (_, placed) = order.clips.find_ord(held.ord).expect("ord in row");
+        placed
+    }
+
+    pub fn numbered(&self, at: usize) -> Option<ClipRef<'_>> {
+        let (row, ord, body) = self.table.body_at(at)?;
+        let order = self.order_of(row)?;
+        let (_, placed) = order.clips.find_ord(ord)?;
+        Some(body.view(placed.start))
     }
 
     pub fn row_of(&self, no: ClipNo) -> RowNo {
@@ -558,6 +1071,92 @@ impl Tracks {
         self.table.linked(link)
     }
 
+    pub fn refresh_link_spread(&mut self) {
+        let dirty = std::mem::take(&mut self.table.dirty_links);
+        for link in dirty {
+            let (mut lo, mut hi) = (i64::MAX, i64::MIN);
+            for &no in self.table.linked(link) {
+                let held = self.table.held(no);
+                if let Some(order) = self.order_of(held.row)
+                    && let Some((_, placed)) = order.clips.find_ord(held.ord)
+                {
+                    lo = lo.min(placed.start);
+                    hi = hi.max(placed.start);
+                }
+            }
+            if lo <= hi {
+                self.table.note_link_spread(hi - lo);
+            }
+        }
+        self.table.clear_dirty_links();
+    }
+
+    pub fn link_spread(&self) -> i64 {
+        let mut spread = self.table.link_spread_bound();
+        for &link in self.table.dirty_links() {
+            let (mut lo, mut hi) = (i64::MAX, i64::MIN);
+            for &no in self.table.linked(link) {
+                let held = self.table.held(no);
+                if let Some(order) = self.order_of(held.row)
+                    && let Some((_, placed)) = order.clips.find_ord(held.ord)
+                {
+                    lo = lo.min(placed.start);
+                    hi = hi.max(placed.start);
+                }
+            }
+            if lo <= hi {
+                spread = spread.max(hi - lo);
+            }
+        }
+        spread
+    }
+
+    pub fn any_locked_shares_links(&self) -> bool {
+        let locked_rows: Vec<RowNo> = self
+            .heads
+            .iter()
+            .filter(|h| h.locked)
+            .flat_map(orders)
+            .map(|o| o.row)
+            .collect();
+        if locked_rows.is_empty() {
+            return false;
+        }
+        self.heads
+            .iter()
+            .filter(|h| !h.locked)
+            .flat_map(orders)
+            .any(|o| {
+                locked_rows
+                    .iter()
+                    .any(|&lr| self.table.share_links(o.row, lr))
+            })
+    }
+
+    pub fn shift_rows(
+        &mut self,
+        rows: &[(usize, usize, Range<usize>, i64)],
+        uniform_all_unlocked: bool,
+    ) {
+        let locked_links = self.any_locked_shares_links();
+        let mut max_delta = 0i64;
+        for &(ti, layer, ref range, by) in rows {
+            if by == 0 || range.is_empty() {
+                continue;
+            }
+            max_delta = max_delta.max(by.abs());
+            let head = &mut self.heads[ti];
+            let order = match layer {
+                0 => &mut head.clips,
+                k => &mut head.layers[k - 1],
+            };
+            order.clips.shift_range(range.clone(), by);
+        }
+        if locked_links || !uniform_all_unlocked {
+            self.table.bump_link_slack(max_delta);
+        }
+    }
+
     pub fn unmoved(&self, other: &Self) -> bool {
         let same = |(a, b): (&Head, &Head)| {
             a.id == b.id
@@ -565,6 +1164,10 @@ impl Tracks {
                 && orders(a).zip(orders(b)).all(|(x, y)| x.same(y))
         };
         self.len() == other.len() && self.heads.iter().zip(other.heads.iter()).all(same)
+    }
+
+    pub fn may_be_masked(&self) -> bool {
+        self.table.may_be_masked()
     }
 
     pub(crate) fn compound_ends(&self) -> Vec<(&str, i64)> {
@@ -591,9 +1194,15 @@ impl Tracks {
         self.table.all(id).filter_map(|no| self.place(no))
     }
 
-    pub fn linked(&self, link: u32) -> impl Iterator<Item = (RowAt, &Clip)> {
+    pub fn linked(&self, link: u32) -> impl Iterator<Item = (RowAt, ClipRef<'_>)> {
         let linked = self.table.linked(link).iter();
-        linked.filter_map(|&no| Some((self.row_at(self.table.row_of(no))?, self.table.get(no))))
+        linked.filter_map(|&no| {
+            let held = self.table.held(no);
+            let row_at = self.row_at(held.row)?;
+            let order = self.order_of(held.row)?;
+            let (_, placed) = order.clips.find_ord(held.ord)?;
+            Some((row_at, held.body.view(placed.start)))
+        })
     }
 
     pub fn linked_at(&self, link: u32) -> impl Iterator<Item = ClipAt> {
@@ -658,7 +1267,7 @@ impl Tracks {
             let mut clips = std::iter::once(&h.clips)
                 .chain(&h.layers)
                 .flat_map(Order::all);
-            let has = |c: &Placed| self.table.get(c.no).markers.iter().any(|k| k.id == marker);
+            let has = |c: &Placed| self.table.body(c.no).markers.iter().any(|k| k.id == marker);
             clips.find(has).map(|c| c.no)
         })?;
         Some(self.table.inside(no).markers)
@@ -713,7 +1322,7 @@ impl Tracks {
 
     pub fn each_clip(
         &mut self,
-        mut pick: impl FnMut(&Clip) -> bool,
+        mut pick: impl FnMut(ClipRef<'_>) -> bool,
         mut change: impl FnMut(&mut Clip),
     ) {
         for track in 0..self.len() {
@@ -795,7 +1404,7 @@ impl TrackMut<'_> {
 
     pub fn each_clip(
         &mut self,
-        mut pick: impl FnMut(&Clip) -> bool,
+        mut pick: impl FnMut(ClipRef<'_>) -> bool,
         mut change: impl FnMut(&mut Clip),
     ) {
         for layer in 0..=self.head.layers.len() {
@@ -803,7 +1412,7 @@ impl TrackMut<'_> {
         }
     }
 
-    pub fn retain_clips(&mut self, mut keep: impl FnMut(&Clip) -> bool) {
+    pub fn retain_clips(&mut self, mut keep: impl FnMut(ClipRef<'_>) -> bool) {
         for layer in 0..=self.head.layers.len() {
             self.row(layer).retain(&mut keep);
         }
@@ -864,12 +1473,48 @@ impl RowMut<'_> {
         self.table.edit(&mut self.order.clips, at)
     }
 
-    pub fn each(&mut self, mut pick: impl FnMut(&Clip) -> bool, mut change: impl FnMut(&mut Clip)) {
+    pub fn each(
+        &mut self,
+        mut pick: impl FnMut(ClipRef<'_>) -> bool,
+        mut change: impl FnMut(&mut Clip),
+    ) {
         for at in 0..self.len() {
             if pick(self.view().at(at)) {
                 change(&mut self.edit(at));
             }
         }
+    }
+
+    pub fn shift_range(&mut self, range: Range<usize>, by: i64) {
+        if by == 0 || range.is_empty() {
+            return;
+        }
+        self.order.clips.shift_range(range, by);
+        if self.table.has_cross_row_links(self.order.row) {
+            self.table.bump_link_slack(by.abs());
+        }
+    }
+
+    pub fn shift_range_checked(&mut self, range: Range<usize>, by: i64) -> Result<(), String> {
+        if by == 0 || range.is_empty() {
+            return Ok(());
+        }
+        if let Some((min_s, max_s, _, first_no, last_no, _)) =
+            self.order.clips.span_of(range.clone())
+            && (min_s.checked_add(by).is_none() || max_s.checked_add(by).is_none())
+        {
+            let bad = if min_s.checked_add(by).is_none() {
+                first_no
+            } else {
+                last_no
+            };
+            return Err(format!(
+                "start of {} goes out of range",
+                self.table.body(bad).id
+            ));
+        }
+        self.shift_range(range, by);
+        Ok(())
     }
 
     pub fn shift_from(&mut self, start: i64, by: i64) {
@@ -879,23 +1524,51 @@ impl RowMut<'_> {
     }
 
     pub fn shift_after(&mut self, edits: &[(i64, i64)]) {
-        let Some(&(first, _)) = edits.first() else {
+        if edits.is_empty() || self.order.clips.is_empty() {
             return;
-        };
-        let from = self.view().partition_point(|c| c.start < first);
-        let (table, clips) = (&mut *self.table, &mut self.order.clips);
-        let (mut moved, mut left) = (0, edits.iter().peekable());
-        clips.change(from..clips.len(), |c| {
-            while let Some((_, by)) = left.next_if(|(at, _)| *at <= c.start) {
-                moved += by;
+        }
+        let len = self.len();
+        if !self.view().is_sorted() {
+            let plan: Vec<(usize, i64)> = (self.order.all().enumerate())
+                .filter_map(|(i, c)| {
+                    let by: i64 = edits
+                        .iter()
+                        .filter(|&&(at, _)| c.start >= at)
+                        .map(|&(_, by)| by)
+                        .sum();
+                    (by != 0).then_some((i, by))
+                })
+                .collect();
+            for (i, by) in plan.iter().rev() {
+                let mut c = self.table.edit(&mut self.order.clips, *i);
+                c.start += *by;
+                if c.start < 0 {
+                    let cut = -c.start;
+                    c.move_head(cut);
+                    c.start = 0;
+                }
             }
-            table.slide(c, moved);
-        });
-        while self.view().first().is_some_and(|c| c.start < 0) {
-            if let Some(c) = self.remove(0).from_zero() {
-                self.insert(0, c);
+            return;
+        }
+        let plan: Vec<(usize, i64)> = edits
+            .iter()
+            .filter(|&&(_, by)| by != 0)
+            .map(|&(at, by)| (self.view().partition_point(|c| c.start < at), by))
+            .filter(|&(from, _)| from < len)
+            .collect();
+        for (from, by) in plan {
+            self.shift_range(from..len, by);
+        }
+        while let Some(i) = self.order.clips.first_negative() {
+            if let Some(c) = self.remove(i).from_zero() {
+                self.insert(i, c);
             }
         }
+    }
+
+    pub fn position_of_id(&self, id: &str) -> Option<usize> {
+        let no = self.table.find_on(id, self.order.row)?;
+        self.view().place_of(no)
     }
 
     pub fn resettle(&mut self, at: usize) {
@@ -909,8 +1582,13 @@ impl RowMut<'_> {
     }
 
     pub fn insert(&mut self, at: usize, clip: Clip) {
-        let placed = self.table.put(clip, self.order.row);
-        self.order.clips.insert(at, placed);
+        let (no, start, duration, has_audio) = self.table.put(clip, self.order.row);
+        let table = &mut *self.table;
+        self.order
+            .clips
+            .insert(at, no, start, duration, has_audio, |n, ord| {
+                table.set_ord(n, ord);
+            });
     }
 
     pub fn push(&mut self, clip: Clip) {
@@ -925,13 +1603,14 @@ impl RowMut<'_> {
 
     pub fn remove(&mut self, at: usize) -> Clip {
         let placed = self.order.clips.remove(at);
-        Arc::unwrap_or_clone(self.table.take(placed.no))
+        self.table.take(placed.no, placed.start)
     }
 
     pub fn drain(&mut self, range: Range<usize>) -> Vec<Clip> {
-        let gone = self.order.clips.drain(range).into_iter();
-        let clips = gone.map(|c| self.table.take(c.no));
-        clips.map(Arc::unwrap_or_clone).collect()
+        let gone = self.order.clips.drain(range);
+        gone.into_iter()
+            .map(|c| self.table.take(c.no, c.start))
+            .collect()
     }
 
     pub(crate) fn take(&mut self) -> Vec<Clip> {
@@ -941,8 +1620,9 @@ impl RowMut<'_> {
     pub fn replace(&mut self, clips: impl IntoIterator<Item = Clip>) -> Vec<Clip> {
         let was = self.take();
         let row = self.order.row;
-        let clips = clips.into_iter().map(|c| self.table.put(c, row));
-        self.order.clips = clips.collect();
+        let table = &mut *self.table;
+        let entries: Vec<_> = clips.into_iter().map(|c| table.put(c, row)).collect();
+        self.order.clips = Sequence::from_entries(entries, |no, ord| table.set_ord(no, ord));
         was
     }
 
@@ -957,21 +1637,31 @@ impl RowMut<'_> {
 
     pub fn arrange(&mut self, from: &[usize]) {
         let was: Vec<Placed> = self.order.all().collect();
-        self.order.clips = from.iter().map(|&i| was[i]).collect();
+        let entries: Vec<_> = from
+            .iter()
+            .map(|&i| {
+                let p = was[i];
+                let has_audio = self.table.body(p.no).audio.is_some();
+                (p.no, p.start, p.end() - p.start, has_audio)
+            })
+            .collect();
+        let table = &mut *self.table;
+        self.order.clips = Sequence::from_entries(entries, |no, ord| table.set_ord(no, ord));
     }
 
-    fn split(&mut self, mut keep: impl FnMut(&Clip) -> bool) -> Vec<Placed> {
-        let (stay, gone): (Vec<Placed>, Vec<Placed>) =
-            self.order.all().partition(|c| keep(self.table.get(c.no)));
-        if !gone.is_empty() {
-            self.order.clips = stay.into_iter().collect();
+    fn split(&mut self, mut keep: impl FnMut(ClipRef<'_>) -> bool) -> Vec<Placed> {
+        let gone: Vec<usize> = (self.order.all().enumerate())
+            .filter_map(|(at, c)| (!keep(self.table.body(c.no).view(c.start))).then_some(at))
+            .collect();
+        if gone.is_empty() {
+            return Vec::new();
         }
-        gone
+        self.order.clips.take(&gone)
     }
 
-    pub fn retain(&mut self, keep: impl FnMut(&Clip) -> bool) {
+    pub fn retain(&mut self, keep: impl FnMut(ClipRef<'_>) -> bool) {
         for c in self.split(keep) {
-            self.table.take(c.no);
+            self.table.drop_clip(c.no);
         }
     }
 
@@ -982,22 +1672,32 @@ impl RowMut<'_> {
             .collect();
         at.sort_unstable();
         at.dedup();
-        let gone = self.order.clips.take(&at).into_iter();
-        let clips = gone.map(|c| self.table.take(c.no));
-        clips.map(Arc::unwrap_or_clone).collect()
+        let gone = self.order.clips.take(&at);
+        gone.into_iter()
+            .map(|c| self.table.take(c.no, c.start))
+            .collect()
     }
 
-    pub fn take_if(&mut self, mut pick: impl FnMut(&Clip) -> bool) -> Vec<Clip> {
-        let gone = self.split(|c| !pick(c)).into_iter();
-        let clips = gone.map(|c| self.table.take(c.no));
-        clips.map(Arc::unwrap_or_clone).collect()
+    pub fn take_if(&mut self, mut pick: impl FnMut(ClipRef<'_>) -> bool) -> Vec<Clip> {
+        let gone = self.split(|c| !pick(c));
+        gone.into_iter()
+            .map(|c| self.table.take(c.no, c.start))
+            .collect()
     }
 
     pub fn sort(&mut self) {
-        if !self.order.all().is_sorted_by_key(|c| c.start) {
+        if !self.order.clips.is_sorted() {
             let mut clips: Vec<Placed> = self.order.all().collect();
             clips.sort_by_key(|c| c.start);
-            self.order.clips = clips.into_iter().collect();
+            let entries: Vec<_> = clips
+                .into_iter()
+                .map(|p| {
+                    let has_audio = self.table.body(p.no).audio.is_some();
+                    (p.no, p.start, p.end() - p.start, has_audio)
+                })
+                .collect();
+            let table = &mut *self.table;
+            self.order.clips = Sequence::from_entries(entries, |no, ord| table.set_ord(no, ord));
         }
     }
 }
@@ -1014,8 +1714,7 @@ impl From<Vec<Track>> for Tracks {
 
 impl PartialEq for Clips<'_> {
     fn eq(&self, other: &Self) -> bool {
-        self.len() == other.len()
-            && (self.iter().zip(other.iter())).all(|(a, b)| std::ptr::eq(a, b) || a == b)
+        self.len() == other.len() && (self.iter().zip(other.iter())).all(|(a, b)| a == b)
     }
 }
 
@@ -1036,7 +1735,148 @@ impl PartialEq for Tracks {
         }
         let plain = |h: &Head| h.clone().with_rows((), Vec::new()).0;
         let heads = self.heads.iter().zip(other.heads.iter());
-        heads.into_iter().all(|(a, b)| plain(a) == plain(b)) && self.edited(other).is_empty()
+        heads.into_iter().all(|(a, b)| plain(a) == plain(b))
+            && self.table.bodies_equal(&other.table)
+    }
+}
+
+const BATCH_FIND: usize = 64;
+
+fn changed_order_rows(
+    now_rows: &HashMap<RowNo, (&str, usize, &Order)>,
+    was_rows: &HashMap<RowNo, (&str, usize, &Order)>,
+) -> HashSet<RowNo> {
+    now_rows
+        .iter()
+        .filter_map(|(&row, &(_, _, order))| {
+            was_rows
+                .get(&row)
+                .is_some_and(|&(_, _, was_o)| !order.same(was_o))
+                .then_some(row)
+        })
+        .collect()
+}
+
+enum BatchPositions {
+    Direct,
+    Table {
+        now: Vec<Option<(RowNo, usize, i64)>>,
+        was: Vec<Option<(RowNo, usize, i64)>>,
+        shared: HashSet<RowNo>,
+    },
+}
+
+type RowPlace = Option<(usize, i64)>;
+
+impl BatchPositions {
+    fn build(
+        now_slots: usize,
+        was_slots: usize,
+        body_changes: &[BodyChanged<'_>],
+        now_rows: &HashMap<RowNo, (&str, usize, &Order)>,
+        was_rows: &HashMap<RowNo, (&str, usize, &Order)>,
+    ) -> Self {
+        if body_changes.len() < BATCH_FIND {
+            return Self::Direct;
+        }
+        let mut now_touched = HashSet::new();
+        let mut was_touched = HashSet::new();
+        for bc in body_changes {
+            if let Some((_, _, r)) = bc.now {
+                now_touched.insert(r);
+            }
+            if let Some((_, _, r)) = bc.was {
+                was_touched.insert(r);
+            }
+        }
+        let mut now = vec![None; now_slots];
+        for &row in &now_touched {
+            if let Some(&(_, _, order)) = now_rows.get(&row) {
+                for (at, p) in order.all().enumerate() {
+                    if let Some(slot) = now.get_mut(p.no.index()) {
+                        *slot = Some((row, at, p.start));
+                    }
+                }
+            }
+        }
+        let mut shared = HashSet::new();
+        let mut diff_was = Vec::new();
+        for &row in &was_touched {
+            let is_same = match (now_rows.get(&row), was_rows.get(&row)) {
+                (Some(&(_, _, no)), Some(&(_, _, wo))) => no.same(wo),
+                _ => false,
+            };
+            if is_same && now_touched.contains(&row) {
+                shared.insert(row);
+            } else {
+                diff_was.push(row);
+            }
+        }
+        let mut was = if diff_was.is_empty() {
+            Vec::new()
+        } else {
+            vec![None; was_slots]
+        };
+        for row in diff_was {
+            if let Some(&(_, _, order)) = was_rows.get(&row) {
+                for (at, p) in order.all().enumerate() {
+                    if let Some(slot) = was.get_mut(p.no.index()) {
+                        *slot = Some((row, at, p.start));
+                    }
+                }
+            }
+        }
+        Self::Table { now, was, shared }
+    }
+
+    fn resolve(
+        &self,
+        bc: &BodyChanged<'_>,
+        was_rows: &HashMap<RowNo, (&str, usize, &Order)>,
+        now_rows: &HashMap<RowNo, (&str, usize, &Order)>,
+    ) -> (RowPlace, RowPlace) {
+        match self {
+            Self::Direct => {
+                if let (Some((w_ord, _, w_row)), Some((n_ord, _, n_row))) = (bc.was, bc.now)
+                    && w_row == n_row
+                    && let (Some(&(_, _, wo)), Some(&(_, _, no))) =
+                        (was_rows.get(&w_row), now_rows.get(&n_row))
+                    && wo.same(no)
+                    && w_ord == n_ord
+                {
+                    let pos = no.clips.find_ord(n_ord).map(|(at, p)| (at, p.start));
+                    return (pos, pos);
+                }
+                let find =
+                    |info: Option<(u128, &super::ClipBody, RowNo)>,
+                     rows: &HashMap<RowNo, (&str, usize, &Order)>| {
+                        let (ord, _, row) = info?;
+                        let &(_, _, order) = rows.get(&row)?;
+                        let (at, p) = order.clips.find_ord(ord)?;
+                        Some((at, p.start))
+                    };
+                (find(bc.was, was_rows), find(bc.now, now_rows))
+            }
+            Self::Table { now, was, shared } => {
+                let get = |table: &[Option<(RowNo, usize, i64)>], row: RowNo| {
+                    table
+                        .get(bc.no.index())
+                        .copied()
+                        .flatten()
+                        .filter(|&(r, _, _)| r == row)
+                        .map(|(_, at, s)| (at, s))
+                };
+                let now_pos = bc.now.and_then(|(_, _, r)| get(now, r));
+                let was_pos = bc.was.and_then(|(_, _, r)| {
+                    if shared.contains(&r) {
+                        get(now, r)
+                    } else {
+                        get(was, r)
+                    }
+                });
+                (was_pos, now_pos)
+            }
+        }
     }
 }
 
@@ -1067,5 +1907,60 @@ impl JsonSchema for Tracks {
 
     fn json_schema(generator: &mut SchemaGenerator) -> Schema {
         Vec::<Track>::json_schema(generator)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Track, TrackKind, block_clip};
+
+    #[test]
+    fn tracks_eq_and_batch_diff_match_small_diff() {
+        let clip = |id: &str, start: i64| block_clip(id.into(), (start, 50), None, None, true);
+        let v1_clips: Vec<Clip> = (0..80).map(|i| clip(&format!("v{i}"), i * 50)).collect();
+        let a1_clips: Vec<Clip> = (0..40).map(|i| clip(&format!("a{i}"), i * 100)).collect();
+        let tracks = Tracks::from(vec![
+            Track {
+                clips: v1_clips.into(),
+                ..Track::new("V1", TrackKind::Video)
+            },
+            Track {
+                clips: a1_clips.into(),
+                ..Track::new("A1", TrackKind::Audio)
+            },
+        ]);
+
+        let mut same = tracks.clone();
+        same.clip_mut(0, 0).enabled = false;
+        same.clip_mut(0, 0).enabled = true;
+        assert_eq!(tracks, same);
+
+        let mut one_off = tracks.clone();
+        one_off.clip_mut(0, 0).enabled = false;
+        assert_ne!(tracks, one_off);
+
+        let mut mass = tracks.clone();
+        for i in 0..50 {
+            mass.clip_mut(0, i).enabled = false;
+        }
+        for i in 0..20 {
+            mass.clip_mut(1, i).enabled = false;
+        }
+        assert_ne!(tracks, mass);
+        let mass_diff = mass.diff(&tracks);
+        assert_eq!(mass_diff.clips.len(), 70);
+        assert!(mass_diff.shifted.is_empty());
+        assert_eq!(mass.body_edited(&tracks).len(), 70);
+        assert_eq!(mass.row_diff(&tracks).changed.len(), 70);
+
+        let mut shifted = mass.clone();
+        shifted.clips_mut(0).shift_range(10..80, 25);
+        let s_diff = shifted.diff(&tracks);
+        assert_eq!(s_diff.clips.len(), 70);
+        let shifted_count: usize = s_diff.shifted.iter().map(|r| r.count).sum();
+        assert_eq!(shifted_count, 30);
+        assert!(s_diff.shifted.iter().all(|r| r.delta == 25));
+        assert_eq!(shifted.edited(&tracks).len(), 100);
     }
 }

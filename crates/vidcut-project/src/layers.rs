@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 
-use crate::model::{Clip, Clips, Placed, Project, Track, TrackView, Tracks, Transitions};
+use crate::model::{Clip, ClipRef, Clips, Placed, Project, Track, TrackView, Tracks, Transitions};
 
-pub fn overlaps(c: &Clip, a: i64, b: i64) -> bool {
+pub fn overlaps<'a>(c: impl Into<ClipRef<'a>>, a: i64, b: i64) -> bool {
+    let c = c.into();
     c.start < b && a < c.end()
 }
 
@@ -62,7 +63,8 @@ pub fn raised(t: TrackView<'_>, a: i64, b: i64) -> Vec<(Placed, i64, i64)> {
         .collect()
 }
 
-pub fn covered(t: TrackView<'_>, c: &Clip) -> bool {
+pub fn covered<'a>(t: TrackView<'_>, c: impl Into<ClipRef<'a>>) -> bool {
+    let c = c.into();
     t.over().any(|row| row.any_within(c.start, c.end()))
 }
 
@@ -82,8 +84,9 @@ fn cut_sides(c: &mut Clip, head: bool, tail: bool) {
     crate::clip_effects::cut(&mut c.effects, head, tail);
 }
 
-pub fn piece(c: &Clip, x: i64, y: i64) -> Clip {
-    let mut out = c.clone();
+pub fn piece<'a>(c: impl Into<ClipRef<'a>>, x: i64, y: i64) -> Clip {
+    let c = c.into();
+    let mut out = c.to_clip();
     if x > c.start {
         out.move_head(x - c.start);
     }
@@ -126,14 +129,14 @@ fn flat(p: &mut Project, ti: usize, under: bool) -> (Vec<Clip>, Vec<Clip>) {
     let t = p.tracks.at(ti);
     let mut todo: Vec<(Part, Vec<Part>)> = Vec::new();
     for (k, ci, x, y) in showing(t) {
-        let c = row(t, k)[ci].clone();
+        let c = row(t, k).at(ci).to_clip();
         let mut below = Vec::new();
         if under && k > 0 {
             for (a, b) in fade_spans(&piece(&c, x, y)) {
                 for (k2, ci2, x2, y2) in parts(t, 0..k, (a, b)) {
-                    let low = &row(t, k2)[ci2];
+                    let low = row(t, k2).at(ci2);
                     if low.audio.is_some() {
-                        below.push((low.clone(), x2, y2));
+                        below.push((low.to_clip(), x2, y2));
                     }
                 }
             }

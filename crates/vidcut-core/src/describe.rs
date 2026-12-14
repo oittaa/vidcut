@@ -1558,7 +1558,7 @@ impl Words<'_> {
         let Some((t, c)) = p.find_clip(id) else {
             return String::new();
         };
-        let clip = &p.tracks.at(t).clips[c];
+        let clip = p.tracks.at(t).clips.at(c);
         let at = match edge {
             Some("tail") => clip.end(),
             _ => clip.start,
@@ -1646,8 +1646,8 @@ impl Words<'_> {
             .filter(|t| !only.is_empty() || !t.locked)
             .flat_map(|t| t.every_clip().map(move |c| (c, t)))
             .filter(|(c, t)| match only.is_empty() {
-                true => t.clip(&c.id).is_some(),
-                false => only.contains(&c.id),
+                true => t.clip(c.id).is_some(),
+                false => only.contains(c.id),
             })
             .filter(|(c, _)| frames.iter().any(|&f| c.start < f && f < c.end()))
             .filter(|(c, _)| c.link.is_none_or(|l| groups.insert(l)))

@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use vidcut_project::model::{Clip, MAIN, Project, TrackKind};
+use vidcut_project::model::{Clip, ClipRef, MAIN, Project, TrackKind};
 
 use super::{linked, split_one, subtitles, tracks};
 use vidcut_project::lookup::main_index;
@@ -64,11 +64,269 @@ pub(super) fn over<T: Copy>(spans: &[((i64, i64), T)], x: i64) -> Option<T> {
 pub(super) fn ripple(p: &mut Project, edits: &[(i64, i64)]) {
     let main = main_index(p);
     let steps = Steps::new(edits, p.tracks.at(main).end());
-    follow(p, |rider, x| {
+    follow_steps(p, &steps, Some(edits), |rider, x| {
         let gone = rider == Rider::Cue && steps.cut(x).is_some();
         (!gone).then(|| steps.place(x))
     });
-    p.tracks.clips_mut(main).shift_after(edits);
+}
+
+pub(super) fn follow_steps(
+    p: &mut Project,
+    steps: &Steps,
+    main_edits: Option<&[(i64, i64)]>,
+    place: impl Fn(Rider, i64) -> Option<i64>,
+) {
+    p.tracks.refresh_link_spread();
+    let spread = p.tracks.link_spread();
+    let main = main_index(p);
+    let mut unlocked = vec![main];
+    let mut sound = Vec::new();
+    for kind in [TrackKind::Video, TrackKind::Audio] {
+        for ti in p.tracks_of(kind) {
+            if ti != main && !p.tracks.at(ti).locked {
+                unlocked.push(ti);
+                if kind == TrackKind::Audio {
+                    sound.push(ti);
+                }
+            }
+        }
+    }
+    let all_sorted = unlocked.iter().enumerate().all(|(idx, &ti)| {
+        let t = p.tracks.at(ti);
+        idx == 0 && main_edits.is_none() || t.clips.is_sorted()
+    }) && sound.iter().all(|&ti| {
+        let t = p.tracks.at(ti);
+        (1..=t.layers.len()).all(|k| t.row(k).is_none_or(|r| r.is_sorted()))
+    });
+    if !all_sorted {
+        follow(p, place);
+        if let Some(edits) = main_edits {
+            p.tracks.clips_mut(main).shift_after(edits);
+        }
+        return;
+    }
+    let zones = boundary_zones(steps, main_edits.unwrap_or(&[]), spread);
+    let mut bulk_batch: Vec<(usize, usize, std::ops::Range<usize>, i64)> = Vec::new();
+    let mut bulk_layer0: HashMap<usize, Vec<std::ops::Range<usize>>> = HashMap::new();
+    let mut uniform = main_edits.is_some();
+    for (idx, &ti) in unlocked.iter().enumerate() {
+        if idx == 0 && main_edits.is_none() {
+            continue;
+        }
+        let clips = p.tracks.at(ti).clips;
+        let len = clips.len();
+        let mut cursor = 0usize;
+        for &(zlo, zhi) in &zones {
+            let a = clips.partition_point(|c| c.start < zlo);
+            if cursor < a {
+                let sample = zlo.saturating_sub(1);
+                let step_d = steps.shift(sample);
+                let delta = if idx == 0 {
+                    let md = main_shift(main_edits.unwrap_or(&[]), sample);
+                    uniform &= md == step_d;
+                    md
+                } else {
+                    if let Some(me) = main_edits {
+                        uniform &= main_shift(me, sample) == step_d;
+                    }
+                    step_d
+                };
+                if delta != 0 {
+                    bulk_batch.push((ti, 0, cursor..a, delta));
+                    if idx > 0 {
+                        bulk_layer0.entry(ti).or_default().push(cursor..a);
+                    }
+                }
+            }
+            let b = clips.partition_point(|c| c.start <= zhi);
+            cursor = b.max(a);
+        }
+        if cursor < len {
+            let sample = zones.last().map_or(0, |&(_, zhi)| zhi.saturating_add(1));
+            let step_d = steps.shift(sample);
+            let delta = if idx == 0 {
+                let md = main_shift(main_edits.unwrap_or(&[]), sample);
+                uniform &= md == step_d;
+                md
+            } else {
+                if let Some(me) = main_edits {
+                    uniform &= main_shift(me, sample) == step_d;
+                }
+                step_d
+            };
+            if delta != 0 {
+                bulk_batch.push((ti, 0, cursor..len, delta));
+                if idx > 0 {
+                    bulk_layer0.entry(ti).or_default().push(cursor..len);
+                }
+            }
+        }
+    }
+    for &ti in &sound {
+        for k in 1..=p.tracks.at(ti).layers.len() {
+            let Some(clips) = p.tracks.at(ti).row(k) else {
+                continue;
+            };
+            let len = clips.len();
+            let mut cursor = 0usize;
+            for &(zlo, zhi) in &zones {
+                let a = clips.partition_point(|c| c.start < zlo);
+                if cursor < a {
+                    let delta = steps.shift(zlo.saturating_sub(1));
+                    if delta != 0 {
+                        bulk_batch.push((ti, k, cursor..a, delta));
+                    }
+                }
+                let b = clips.partition_point(|c| c.start <= zhi);
+                cursor = b.max(a);
+            }
+            if cursor < len {
+                let sample = zones.last().map_or(0, |&(_, zhi)| zhi.saturating_add(1));
+                let delta = steps.shift(sample);
+                if delta != 0 {
+                    bulk_batch.push((ti, k, cursor..len, delta));
+                }
+            }
+        }
+    }
+    let sound_set: HashSet<usize> = sound.iter().copied().collect();
+    let homes = Homes::boundary(p, &zones, spread);
+    let mut changes: Vec<(usize, usize, usize, Option<i64>)> = Vec::new();
+    for &ti in &homes.rows[1..] {
+        let rider = match sound_set.contains(&ti) {
+            true => Rider::Sound,
+            false => Rider::Picture,
+        };
+        let clips = p.tracks.at(ti).clips;
+        for &(zlo, zhi) in &zones {
+            let a = clips.partition_point(|c| c.start < zlo);
+            let b = clips.partition_point(|c| c.start <= zhi);
+            let part = clips.part(a..b);
+            for (k, (pl, c)) in part.placed().zip(part.iter()).enumerate() {
+                let (home, under) = homes.of(ti, c);
+                let _ = home;
+                let start = place(rider, under).map(|x| c.start + x - under);
+                let start = start.filter(|start| start + c.duration > 0);
+                if start != Some(c.start) {
+                    changes.push((ti, a + k, pl.no().index(), start));
+                }
+            }
+        }
+    }
+    let mut layer_changes: Vec<(usize, usize, usize, Option<i64>)> = Vec::new();
+    for &ti in &sound {
+        for k in 1..=p.tracks.at(ti).layers.len() {
+            let Some(clips) = p.tracks.at(ti).row(k) else {
+                continue;
+            };
+            for &(zlo, zhi) in &zones {
+                let a = clips.partition_point(|c| c.start < zlo);
+                let b = clips.partition_point(|c| c.start <= zhi);
+                for (off, c) in clips.part(a..b).iter().enumerate() {
+                    let next = place(Rider::Sound, c.start);
+                    if next != Some(c.start) {
+                        layer_changes.push((ti, k, a + off, next));
+                    }
+                }
+            }
+        }
+    }
+    let mut main_changes: Vec<(usize, Option<i64>)> = Vec::new();
+    if let Some(edits) = main_edits {
+        let clips = p.tracks.at(main).clips;
+        for &(zlo, zhi) in &zones {
+            let a = clips.partition_point(|c| c.start < zlo);
+            let b = clips.partition_point(|c| c.start <= zhi);
+            for (off, pl) in clips.part(a..b).placed().enumerate() {
+                let by = main_shift(edits, pl.start);
+                if by != 0 {
+                    let next = pl.start + by;
+                    let start = (next >= 0 || next + (pl.end() - pl.start) > 0).then_some(next);
+                    main_changes.push((a + off, start));
+                }
+            }
+        }
+    }
+    p.tracks.shift_rows(&bulk_batch, uniform);
+    let mut boundary_moved: HashSet<usize> = HashSet::new();
+    let mut removed_on: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (ti, ci, no, start) in changes.into_iter().rev() {
+        match start {
+            Some(start) => {
+                let mut c = p.tracks.clip_mut(ti, ci);
+                c.start = start;
+                c.move_head((-start).max(0));
+                boundary_moved.insert(no);
+            }
+            None => {
+                p.tracks.clips_mut(ti).remove(ci);
+                removed_on.entry(ti).or_default().push(ci);
+            }
+        }
+    }
+    for v in removed_on.values_mut() {
+        v.sort_unstable();
+    }
+    for (ti, k, ci, next) in layer_changes.into_iter().rev() {
+        let mut layer = p.tracks.row_mut(ti, k);
+        match next {
+            Some(start) => layer.edit(ci).start = start,
+            None => drop(layer.remove(ci)),
+        }
+    }
+    for &ti in &sound {
+        p.tracks.track_mut(ti).drop_empty_layers();
+    }
+    for (ci, start) in main_changes.into_iter().rev() {
+        match start {
+            Some(s) if s >= 0 => p.tracks.clip_mut(main, ci).start = s,
+            Some(s) => {
+                let mut row = p.tracks.clips_mut(main);
+                let mut clip = row.remove(ci);
+                clip.start = s;
+                if let Some(c) = clip.from_zero() {
+                    row.insert(ci, c);
+                }
+            }
+            None => drop(p.tracks.clips_mut(main).remove(ci)),
+        }
+    }
+    subtitles::remap(p, |x| place(Rider::Cue, x));
+    settle_fast(p, &boundary_moved, &bulk_layer0, &removed_on);
+}
+
+fn main_shift(edits: &[(i64, i64)], x: i64) -> i64 {
+    edits
+        .iter()
+        .filter(|&&(at, _)| x >= at)
+        .map(|&(_, by)| by)
+        .sum()
+}
+
+fn boundary_zones(steps: &Steps, main_edits: &[(i64, i64)], spread: i64) -> Vec<(i64, i64)> {
+    let mut raw: Vec<(i64, i64)> = Vec::new();
+    let mut min_neg = 0i64;
+    for s in &steps.0 {
+        raw.push((s.from.saturating_sub(spread), s.at.saturating_add(spread)));
+        min_neg = min_neg.min(s.by);
+    }
+    for &(at, by) in main_edits {
+        let from = at + by.min(0);
+        raw.push((from.saturating_sub(spread), at.saturating_add(spread)));
+        min_neg = min_neg.min(by);
+    }
+    if min_neg < 0 {
+        raw.push((i64::MIN, (-min_neg).saturating_add(spread)));
+    }
+    raw.sort_unstable();
+    let mut merged: Vec<(i64, i64)> = Vec::new();
+    for (lo, hi) in raw {
+        match merged.last_mut() {
+            Some(last) if lo <= last.1.saturating_add(1) => last.1 = last.1.max(hi),
+            _ => merged.push((lo, hi)),
+        }
+    }
+    merged
 }
 
 pub(super) fn follow(p: &mut Project, place: impl Fn(Rider, i64) -> Option<i64>) {
@@ -77,6 +335,9 @@ pub(super) fn follow(p: &mut Project, place: impl Fn(Rider, i64) -> Option<i64>)
 }
 
 pub(super) fn rows(p: &mut Project, edits: &BTreeMap<usize, Vec<(i64, i64)>>) {
+    if edits.is_empty() {
+        return;
+    }
     let steps = |(&ti, edits): (&usize, &Vec<(i64, i64)>)| (ti, Steps::new(edits, i64::MAX));
     let all: BTreeMap<usize, Steps> = edits.iter().map(steps).collect();
     let homes = Homes::new(p);
@@ -100,7 +361,7 @@ pub(super) fn rows(p: &mut Project, edits: &BTreeMap<usize, Vec<(i64, i64)>>) {
 
 struct Homes<'a> {
     rows: Vec<usize>,
-    leads: HashMap<u32, (usize, Vec<&'a Clip>)>,
+    leads: HashMap<u32, (usize, Vec<ClipRef<'a>>)>,
 }
 
 impl<'a> Homes<'a> {
@@ -111,7 +372,7 @@ impl<'a> Homes<'a> {
             let others = p.tracks_of(kind).into_iter();
             rows.extend(others.filter(|&ti| ti != main && !p.tracks.at(ti).locked));
         }
-        let mut leads: HashMap<u32, (usize, Vec<&Clip>)> = HashMap::new();
+        let mut leads: HashMap<u32, (usize, Vec<ClipRef<'a>>)> = HashMap::new();
         for &ti in &rows {
             for c in p.tracks.at(ti).clips {
                 let Some(link) = c.link else {
@@ -126,7 +387,36 @@ impl<'a> Homes<'a> {
         Self { rows, leads }
     }
 
-    fn of(&self, ti: usize, c: &Clip) -> (usize, i64) {
+    fn boundary(p: &'a Project, zones: &[(i64, i64)], spread: i64) -> Self {
+        let main = main_index(p);
+        let mut rows = vec![main];
+        for kind in [TrackKind::Video, TrackKind::Audio] {
+            let others = p.tracks_of(kind).into_iter();
+            rows.extend(others.filter(|&ti| ti != main && !p.tracks.at(ti).locked));
+        }
+        let mut leads: HashMap<u32, (usize, Vec<ClipRef<'a>>)> = HashMap::new();
+        let mut seen: HashMap<u32, HashSet<usize>> = HashMap::new();
+        for &ti in &rows {
+            let clips = p.tracks.at(ti).clips;
+            for &(zlo, zhi) in zones {
+                let a = zlo.saturating_sub(spread).saturating_sub(1);
+                let b = zhi.saturating_add(spread).saturating_add(1);
+                let sub = clips.within(a, b);
+                for (pl, c) in sub.placed().zip(sub.iter()) {
+                    let Some(link) = c.link else {
+                        continue;
+                    };
+                    let (home, group) = leads.entry(link).or_insert((ti, Vec::new()));
+                    if *home == ti && seen.entry(link).or_default().insert(pl.no().index()) {
+                        group.push(c);
+                    }
+                }
+            }
+        }
+        Self { rows, leads }
+    }
+
+    fn of(&self, ti: usize, c: ClipRef<'_>) -> (usize, i64) {
         let lead = || {
             let (home, clips) = self.leads.get(&c.link?)?;
             let clips = (*home != ti).then_some(std::slice::from_ref(clips))?;
@@ -175,8 +465,8 @@ pub(super) fn carry(p: &mut Project, place: impl Fn(Rider, i64) -> Option<i64>) 
         for k in 1..=p.tracks.at(ti).layers.len() {
             let mut layer = p.tracks.row_mut(ti, k);
             layer.retain(|c| place(Rider::Sound, c.start).is_some());
-            let now = |c: &Clip| place(Rider::Sound, c.start).unwrap_or(c.start);
-            layer.each(|c| now(c) != c.start, |c| c.start = now(c));
+            let now = |c: ClipRef<'_>| place(Rider::Sound, c.start).unwrap_or(c.start);
+            layer.each(|c| now(c) != c.start, |c| c.start = now(c.as_ref()));
         }
         p.tracks.track_mut(ti).drop_empty_layers();
     }
@@ -210,7 +500,7 @@ pub(super) fn replace_to(p: &mut Project, old_end: i64, by: i64) {
         }
         p.tracks
             .clips_mut(ti)
-            .retain(|c| c.start < at || moved.contains(&c.id));
+            .retain(|c| c.start < at || moved.contains(c.id.as_str()));
     }
     settle(p, &moved);
     move_later_markers(p, old_end, by);
@@ -230,7 +520,23 @@ fn move_later_markers(p: &mut Project, old_end: i64, by: i64) {
     p.markers = stayed.into();
 }
 
-pub(crate) fn settle(p: &mut Project, moved: &HashSet<String>) {
+fn place_bumped(p: &mut Project, to: usize, bumped: Vec<Clip>) {
+    let mut dst = p.tracks.clips_mut(to);
+    if !dst.view().is_sorted() {
+        dst.sort();
+    }
+    for c in bumped {
+        dst.place(c);
+    }
+}
+
+fn settle_fast(
+    p: &mut Project,
+    boundary_moved: &HashSet<usize>,
+    bulk_layer0: &HashMap<usize, Vec<std::ops::Range<usize>>>,
+    removed_on: &HashMap<usize, Vec<usize>>,
+) {
+    let mut bumped_ids: HashMap<usize, HashSet<String>> = HashMap::new();
     for kind in [TrackKind::Video, TrackKind::Audio] {
         let mut k = 0;
         while k < p.tracks_of(kind).len() {
@@ -239,10 +545,70 @@ pub(crate) fn settle(p: &mut Project, moved: &HashSet<String>) {
                 k += 1;
                 continue;
             }
+            let bumped_here = bumped_ids.remove(&ti).unwrap_or_default();
+            if p.tracks.at(ti).clips.is_disjoint() && bumped_here.is_empty() {
+                k += 1;
+                continue;
+            }
+            let shifted_ranges: Vec<std::ops::Range<usize>> = bulk_layer0
+                .get(&ti)
+                .map(|ranges| {
+                    let rem = removed_on.get(&ti).map_or(&[][..], Vec::as_slice);
+                    ranges
+                        .iter()
+                        .map(|r| {
+                            let lo = r.start - rem.partition_point(|&i| i < r.start);
+                            let hi = r.end - rem.partition_point(|&i| i < r.end);
+                            lo..hi
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let was_sorted = p.tracks.at(ti).clips.is_sorted();
+            let moved_nos = if was_sorted {
+                None
+            } else {
+                let mut nos = boundary_moved.clone();
+                let row = p.tracks.at(ti).clips;
+                for r in &shifted_ranges {
+                    for pl in row.part(r.clone()).placed() {
+                        nos.insert(pl.no().index());
+                    }
+                }
+                Some(nos)
+            };
             let mut keep = p.tracks.clips_mut(ti);
             keep.sort();
+            if keep.view().is_disjoint() {
+                k += 1;
+                continue;
+            }
+            let mut take_at: Vec<usize> = {
+                let view = keep.view();
+                let mut idxs = view.overlapping_indices();
+                idxs.sort_unstable();
+                idxs.dedup();
+                idxs.into_iter()
+                    .filter(|&at| {
+                        let pl = view.placed_at(at).expect("valid overlap index");
+                        let bulk_hit = match &moved_nos {
+                            Some(nos) => nos.contains(&pl.no().index()),
+                            None => {
+                                boundary_moved.contains(&pl.no().index())
+                                    || shifted_ranges.iter().any(|r| r.contains(&at))
+                            }
+                        };
+                        bulk_hit || bumped_here.contains(view.at(at).id.as_str())
+                    })
+                    .collect()
+            };
+            take_at.sort_unstable();
+            let mut taken = Vec::with_capacity(take_at.len());
+            for at in take_at.into_iter().rev() {
+                taken.push(keep.remove(at));
+            }
             let mut bumped = Vec::new();
-            for c in keep.take_if(|c| moved.contains(&c.id)) {
+            for c in taken.into_iter().rev() {
                 match keep.view().any_within(c.start, c.end()) {
                     true => bumped.push(c),
                     false => keep.place(c),
@@ -253,8 +619,11 @@ pub(crate) fn settle(p: &mut Project, moved: &HashSet<String>) {
                 loop {
                     let to = tracks::nth(p, kind, n);
                     if !p.tracks.at(to).locked {
-                        p.tracks.clips_mut(to).extend(bumped);
-                        p.tracks.clips_mut(to).sort();
+                        let entry = bumped_ids.entry(to).or_default();
+                        for c in &bumped {
+                            entry.insert(c.id.clone());
+                        }
+                        place_bumped(p, to, bumped);
                         break;
                     }
                     n += 1;
@@ -262,5 +631,178 @@ pub(crate) fn settle(p: &mut Project, moved: &HashSet<String>) {
             }
             k += 1;
         }
+    }
+}
+
+pub(crate) fn settle(p: &mut Project, moved: &HashSet<String>) {
+    if moved.is_empty() {
+        return;
+    }
+    let mut bumped_ids: HashSet<String> = HashSet::new();
+    for kind in [TrackKind::Video, TrackKind::Audio] {
+        let mut k = 0;
+        while k < p.tracks_of(kind).len() {
+            let ti = p.tracks_of(kind)[k];
+            if p.tracks.at(ti).id == MAIN {
+                k += 1;
+                continue;
+            }
+            if p.tracks.at(ti).clips.is_disjoint() {
+                k += 1;
+                continue;
+            }
+            let mut keep = p.tracks.clips_mut(ti);
+            keep.sort();
+            if keep.view().is_disjoint() {
+                k += 1;
+                continue;
+            }
+            let take_at: Vec<usize> = {
+                let view = keep.view();
+                let mut idxs = view.overlapping_indices();
+                idxs.sort_unstable();
+                idxs.dedup();
+                idxs.into_iter()
+                    .filter(|&at| {
+                        let id = view.at(at).id.as_str();
+                        moved.contains(id) || bumped_ids.contains(id)
+                    })
+                    .collect()
+            };
+            let mut taken = Vec::with_capacity(take_at.len());
+            for at in take_at.into_iter().rev() {
+                taken.push(keep.remove(at));
+            }
+            let mut bumped = Vec::new();
+            for c in taken.into_iter().rev() {
+                match keep.view().any_within(c.start, c.end()) {
+                    true => bumped.push(c),
+                    false => keep.place(c),
+                }
+            }
+            if !bumped.is_empty() {
+                for c in &bumped {
+                    bumped_ids.insert(c.id.clone());
+                }
+                let mut n = k + 1;
+                loop {
+                    let to = tracks::nth(p, kind, n);
+                    if !p.tracks.at(to).locked {
+                        place_bumped(p, to, bumped);
+                        break;
+                    }
+                    n += 1;
+                }
+            }
+            k += 1;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vidcut_project::model::{Clip, ClipAudio, Cue, Settings, SubtitleTrack, Track};
+
+    fn clip(id: &str, start: i64, duration: i64, audio: bool, link: Option<u32>) -> Clip {
+        Clip {
+            id: id.into(),
+            media: "m1".into(),
+            start,
+            duration,
+            source_in: 100,
+            video: !audio,
+            audio: audio.then(ClipAudio::default),
+            enabled: true,
+            link,
+            ..Clip::default()
+        }
+    }
+
+    #[test]
+    fn follow_steps_matches_naive_follow_and_shift_after() {
+        let mut p = Project::new(Settings::default());
+        p.tracks = vec![
+            Track {
+                clips: vec![
+                    clip("v1a", 0, 40, false, None),
+                    clip("v1b", 80, 30, false, Some(1)),
+                    clip("v1c", 200, 40, false, Some(2)),
+                    clip("v1d", 400, 50, false, Some(3)),
+                ]
+                .into(),
+                ..Track::new("V1", TrackKind::Video)
+            },
+            Track {
+                clips: vec![
+                    clip("v2a", 10, 30, false, None),
+                    clip("v2b", 100, 30, false, Some(1)),
+                    clip("v2_overlap", 175, 40, false, None),
+                    clip("v2c", 420, 40, false, Some(3)),
+                ]
+                .into(),
+                ..Track::new("V2", TrackKind::Video)
+            },
+            Track {
+                locked: true,
+                clips: vec![clip("v3_locked", 0, 500, false, Some(2))].into(),
+                ..Track::new("V3", TrackKind::Video)
+            },
+            Track::new("V4", TrackKind::Video),
+            Track {
+                clips: vec![
+                    clip("a1_clamp", 15, 30, true, None),
+                    clip("a1_del", 70, 20, true, None),
+                    clip("a1b", 120, 25, true, Some(1)),
+                    clip("a1c", 410, 40, true, Some(3)),
+                ]
+                .into(),
+                layers: vec![
+                    vec![
+                        clip("a1_l1_del", 70, 10, true, None),
+                        clip("a1_l1_bulk", 300, 20, true, None),
+                    ]
+                    .into(),
+                ],
+                ..Track::new("A1", TrackKind::Audio)
+            },
+        ]
+        .into();
+        p.subtitles = vec![SubtitleTrack {
+            id: "S1".into(),
+            cues: vec![
+                Cue {
+                    id: "q1".into(),
+                    start: 70,
+                    duration: 10,
+                    ..Cue::default()
+                },
+                Cue {
+                    id: "q2".into(),
+                    start: 350,
+                    duration: 20,
+                    ..Cue::default()
+                },
+            ]
+            .into(),
+            ..SubtitleTrack::default()
+        }]
+        .into();
+
+        let edits = [(80, -30), (160, 50)];
+        let mut naive = p.clone();
+        let main = main_index(&naive);
+        let steps_n = Steps::new(&edits, naive.tracks.at(main).end());
+        follow(&mut naive, |rider, x| {
+            let gone = rider == Rider::Cue && steps_n.cut(x).is_some();
+            (!gone).then(|| steps_n.place(x))
+        });
+        naive.tracks.clips_mut(main).shift_after(&edits);
+
+        let mut fast = p;
+        ripple(&mut fast, &edits);
+
+        assert_eq!(fast.tracks, naive.tracks);
+        assert_eq!(fast.subtitles, naive.subtitles);
     }
 }

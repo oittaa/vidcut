@@ -874,7 +874,7 @@ pub(super) fn place_imported(
             .iter()
             .filter(|id| {
                 p.find_clip(id).is_some_and(|(ti, ci)| {
-                    let c = &p.tracks.at(ti).clips[ci];
+                    let c = p.tracks.at(ti).clips.at(ci);
                     c.video && !c.is_block()
                 })
             })
@@ -1181,7 +1181,11 @@ pub(super) fn decompose(
             p.tracks.at(ti).id
         )));
     }
-    let cid = p.tracks.at(ti).clips[ci]
+    let cid = p
+        .tracks
+        .at(ti)
+        .clips
+        .at(ci)
         .compound
         .clone()
         .ok_or_else(|| Error::invalid(format!("{id} isn't a compound clip")))?;
@@ -1503,7 +1507,7 @@ fn wanted_media<'a>(from: &'a Project, t: &otio::Imported, all: bool) -> HashSet
         }
         clips.push(clip);
     }
-    let clips: Vec<&Clip> = clips.iter().collect();
+    let clips: Vec<vidcut_project::model::ClipRef<'_>> = clips.iter().map(Clip::as_ref).collect();
     let held = otio::pool_of(from, &clips, None);
     (from.media.iter().map(|m| m.id.as_str()))
         .filter(|id| held.contains(*id) || all && !moved.contains(id))

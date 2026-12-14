@@ -1,7 +1,7 @@
 use crate::automation::{Automation, Param, Point};
 use crate::error::{Error, Result};
 use crate::fader::{FADER_TRAVEL, fader_db, fader_px};
-use crate::model::{Clip, Head, Project, TrackView, Vca};
+use crate::model::{Head, Project, TrackView, Vca};
 
 const VCA_PARAMS: [Param; 2] = [Param::Fader, Param::Mute];
 
@@ -266,10 +266,12 @@ pub fn keep_point(points: &mut Vec<Point>, k: Point) {
     }
 }
 
-pub fn span(c: &Clip) -> (i64, i64) {
+pub fn span<'a>(c: impl Into<crate::model::ClipRef<'a>>) -> (i64, i64) {
+    let c = c.into();
     (c.start, c.end())
 }
 
-pub fn of_clip(t: TrackView<'_>, c: &Clip) -> Automation {
+pub fn of_clip<'a>(t: TrackView<'_>, c: impl Into<crate::model::ClipRef<'a>>) -> Automation {
+    let c = c.into();
     t.automation.cut((c.start, c.end() - 1))
 }

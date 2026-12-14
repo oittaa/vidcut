@@ -12,7 +12,7 @@ use vidcut_commands::{
 use vidcut_edit::ops::{self};
 use vidcut_project::analysis::{self, SilenceSettings};
 use vidcut_project::error::{Error, Result};
-use vidcut_project::model::{Clip, Clips, Marks, Media, Project, TrackKind};
+use vidcut_project::model::{Clips, Marks, Media, Project, TrackKind};
 use vidcut_project::speech::Detect;
 use vidcut_project::time::{RangeSpec, TimeSpec, format_timecode, now_ms};
 use vidcut_project::transcript::{self};
@@ -29,7 +29,7 @@ fn own_pictures(
     track: Option<&str>,
     range: Option<&RangeSpec>,
     playhead: Option<i64>,
-    shown: impl Fn(&Clip) -> Option<(&'static str, Value)>,
+    shown: impl Fn(vidcut_project::model::ClipRef<'_>) -> Option<(&'static str, Value)>,
 ) -> Result<Value> {
     let (a, b) = match range {
         Some(r) => ctx(p, playhead).range(r)?,
@@ -173,7 +173,7 @@ pub(crate) fn query(
             let pooled = p
                 .pool_compounds()
                 .filter(|k| p.compound_files(k).contains(&media.as_str()));
-            let users = p.clips_using(media).map(|c| &c.id);
+            let users = p.clips_using(media).map(|c| c.id);
             let timelines = p.timelines_using(media).map(|t| &t.id);
             v["used_by"] = json!(
                 users
@@ -202,7 +202,7 @@ pub(crate) fn query(
                 .flat_map(|t| t.rows().map(move |row| (t, row)))
                 .filter_map(|(t, row)| Some((t, row.under(at)?)))
                 .map(|(t, c)| {
-                    let mut v = clip_json(p, c, p.media(&c.media), &t.id);
+                    let mut v = clip_json(p, c, p.media(c.media), &t.id);
                     v["source_frame"] = json!(c.source_at(at));
                     if lookup::motion::takes(c) {
                         let clock = vidcut_project::pace::FileClock::of(p, c);
@@ -412,11 +412,12 @@ pub(crate) fn query(
             ops::motion::list(p, ids.as_deref(), at, *samples)?
         }
         Request::Picture(PictureCommand::TitlesList { track, range }) => {
-            let title = |c: &Clip| Some(("title", json!(c.title.as_ref()?)));
+            let title =
+                |c: vidcut_project::model::ClipRef<'_>| Some(("title", json!(c.title.as_ref()?)));
             own_pictures(p, track.as_deref(), range.as_ref(), playhead, title)?
         }
         Request::Picture(PictureCommand::GeneratorsList { track, range }) => {
-            let made = |c: &Clip| {
+            let made = |c: vidcut_project::model::ClipRef<'_>| {
                 let g = c.generator.as_ref()?;
                 Some(("generator", json!(vidcut_project::generators::shown(g))))
             };
@@ -725,7 +726,7 @@ pub(crate) fn query(
                 .tracks
                 .iter()
                 .flat_map(|t| t.every_clip())
-                .find(|c| c.id == *clip_id)
+                .find(|c| c.id == clip_id)
                 .ok_or_else(|| Error::not_found(format!("no clip {clip_id}")))?;
             let rows: Vec<Value> = lookup::clip_markers::placed(p, c)
                 .filter(|(k, _)| color.as_deref().is_none_or(|want| k.color == want))
@@ -913,7 +914,7 @@ pub(crate) fn query(
         }
         Request::Timeline(TimelineCommand::TimelineBoring { boring, jump }) => {
             let (long, short) = analysis::boring(p, length(p, boring)?, length(p, jump)?);
-            let item = |c: &Clip| {
+            let item = |c: vidcut_project::model::ClipRef<'_>| {
                 json!({
                     "clip": c.id, "start": c.start, "duration": c.duration,
                     "start_tc": tc(c.start), "duration_tc": p.length_timecode(c.duration),
@@ -1515,7 +1516,13 @@ pub(super) fn media_json(p: &Project, m: &Media, env: &dyn Env, proxies: &Path) 
     v
 }
 
-pub(crate) fn clip_json(p: &Project, c: &Clip, media: Option<&Media>, track: &str) -> Value {
+pub(crate) fn clip_json<'a>(
+    p: &Project,
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
+    media: Option<&Media>,
+    track: &str,
+) -> Value {
+    let c = c.into();
     let mut v = json!({
         "type": "clip",
         "id": c.id,
@@ -1612,17 +1619,17 @@ pub(super) fn timeline_json(p: &Project, a: i64, b: i64) -> Value {
                         "start_tc": p.timecode(gs), "end_tc": p.timecode(ge) }));
                 }
                 if c.end() > a && c.start < b {
-                    items.push(clip_json(p, c, p.media(&c.media), &t.id));
+                    items.push(clip_json(p, c, p.media(c.media), &t.id));
                 }
                 at = c.end();
             }
             let mut v = json!({ "id": t.id, "kind": t.kind, "locked": t.locked, "muted": t.muted });
             v["items"] = Value::Array(items);
             if !t.layers.is_empty() {
-                let shown = |c: &&Clip| c.end() > a && c.start < b;
+                let shown = |c: &vidcut_project::model::ClipRef<'_>| c.end() > a && c.start < b;
                 let layer = |row: Clips<'_>| -> Vec<Value> {
                     (row.iter().filter(shown))
-                        .map(|c| clip_json(p, c, p.media(&c.media), &t.id))
+                        .map(|c| clip_json(p, c, p.media(c.media), &t.id))
                         .collect()
                 };
                 v["layers"] = json!(t.over().map(layer).collect::<Vec<_>>());

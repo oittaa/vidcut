@@ -285,7 +285,7 @@ impl Workspace {
                 .iter()
                 .flat_map(|t| t.clips.within(span_a, span_b))
                 .filter(|c| !c.is_block())
-                .find_map(|c| p.media(&c.media).map(|m| m.path.clone()))
+                .find_map(|c| p.media(c.media).map(|m| m.path.clone()))
                 .or_else(|| p.media.iter().next().map(|m| m.path.clone()))
         });
         d.output_tab = d.output_tab.min(d.more.len());

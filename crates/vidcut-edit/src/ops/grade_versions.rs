@@ -5,7 +5,7 @@ use vidcut_project::edited::{self, EditedClip};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::export::FlatPass;
 use vidcut_project::model::{
-    Clip, Copied, Grade, GradeVersion, GradeVersions, Media, MediaNo, Project, VersionKind,
+    Clip, ClipRef, Copied, Grade, GradeVersion, GradeVersions, Media, MediaNo, Project, VersionKind,
 };
 use vidcut_project::time::Rational;
 
@@ -47,7 +47,10 @@ fn word(kind: VersionKind) -> &'static str {
 fn listed(p: &Project, id: &str) -> Result<GradeVersions> {
     whole(p, id)?;
     let (ti, ci) = locate(p, id)?;
-    Ok(p.tracks.at(ti).clips[ci]
+    Ok(p.tracks
+        .at(ti)
+        .clips
+        .at(ci)
         .versions
         .clone()
         .unwrap_or_else(lone))
@@ -64,7 +67,7 @@ fn put(p: &mut Project, id: &str, v: GradeVersions) -> Result<()> {
 
 fn source(p: &Project, id: &str) -> Result<MediaNo> {
     let (ti, ci) = locate(p, id)?;
-    let media = &p.tracks.at(ti).clips[ci].media;
+    let media = &p.tracks.at(ti).clips.at(ci).media;
     match p.media.no(media) {
         Some(i) => Ok(i),
         None => Err(Error::invalid(format!(
@@ -315,16 +318,17 @@ pub fn flag(
     Ok(())
 }
 
-pub fn in_use<'a>(p: &'a Project, c: &'a Clip) -> Option<&'a GradeVersion> {
+pub fn in_use<'a>(p: &'a Project, c: impl Into<ClipRef<'a>>) -> Option<&'a GradeVersion> {
+    let c = c.into();
     let v = c.versions.as_ref()?;
     let i = v.current.wrapping_sub(1);
     match v.remote {
         false => v.local.get(i),
-        true => (p.media(&c.media)?.remote_versions.get(i)).map(Copied::raw),
+        true => (p.media(c.media)?.remote_versions.get(i)).map(Copied::raw),
     }
 }
 
-pub fn is_flat(p: &Project, c: &Clip, how: FlatPass) -> bool {
+pub fn is_flat<'a>(p: &'a Project, c: impl Into<ClipRef<'a>>, how: FlatPass) -> bool {
     match how {
         FlatPass::Off => false,
         FlatPass::Clip => in_use(p, c).is_some_and(|v| v.flat_pass),
@@ -332,7 +336,8 @@ pub fn is_flat(p: &Project, c: &Clip, how: FlatPass) -> bool {
     }
 }
 
-pub fn passes(p: &Project, c: &Clip) -> Vec<(VersionKind, usize, String)> {
+pub fn passes<'a>(p: &Project, c: impl Into<ClipRef<'a>>) -> Vec<(VersionKind, usize, String)> {
+    let c = c.into();
     let v = c.versions.clone().unwrap_or_else(lone);
     let kind = kind_of(&v);
     let list: Vec<&GradeVersion> = match kind {
@@ -375,7 +380,7 @@ pub fn flat_passed(p: &mut Project, how: FlatPass) {
         return;
     }
     p.change_clips(
-        |c, _| flat.contains(&c.id),
+        |c, _| flat.contains(c.id.as_str()),
         |c, _| {
             c.color_group = None;
             if let Some(mut picture) = c.picture.take() {
@@ -512,15 +517,18 @@ impl Shared {
         if self.moved.is_empty() {
             return;
         }
-        let to = |c: &Clip| {
+        let to = |c: ClipRef<'_>| {
             let v = c.versions.as_ref().filter(|v| v.remote)?;
-            let to = *self.moved.get(&c.media)?.get(v.current.checked_sub(1)?)?;
+            let to = *self
+                .moved
+                .get(c.media.as_str())?
+                .get(v.current.checked_sub(1)?)?;
             (to != v.current).then_some(to)
         };
         p.change_clips(
             |c, _| to(c).is_some(),
             |c, _| {
-                if let (Some(n), Some(v)) = (to(c), c.versions.as_mut()) {
+                if let (Some(n), Some(v)) = (to(c.as_ref()), c.versions.as_mut()) {
                     v.current = n;
                 }
             },
@@ -530,7 +538,7 @@ impl Shared {
 
 fn remote_kept(p: &mut Project, id: &str, m: MediaNo, shared: &mut Shared) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
-    let own = (p.tracks.at(ti).clips[ci].versions.as_ref())
+    let own = (p.tracks.at(ti).clips.at(ci).versions.as_ref())
         .filter(|v| v.remote)
         .map(|v| v.current - 1);
     let mut gone = vec![true; p.media[m].remote_versions.len()];
@@ -647,7 +655,7 @@ fn graded(p: &Project, remote: bool) -> Vec<String> {
     let mut out: Vec<(i64, usize, String)> = Vec::new();
     for (ti, t) in p.tracks.iter().enumerate() {
         for c in &t.clips {
-            let fits = whole(p, &c.id).is_ok() && (!remote || p.media(&c.media).is_some());
+            let fits = whole(p, c.id).is_ok() && (!remote || p.media(c.media).is_some());
             if fits {
                 out.push((c.start, ti, c.id.clone()));
             }
@@ -773,7 +781,7 @@ pub fn imported(
 }
 
 pub(super) fn kept(p: &Project, c: &mut Clip) {
-    c.versions = (c.versions.take()).map(|v| imported(p, &c.media, v, live(c)));
+    c.versions = (c.versions.take()).map(|v| imported(p, &c.media, v, live(c.as_ref())));
 }
 
 pub fn stores_filled(p: &mut Project) {
@@ -796,7 +804,7 @@ pub fn stores_filled(p: &mut Project) {
     }
 }
 
-fn same(p: &Project, (a, from): (&Clip, Rational), (b, to): (&Clip, Rational)) -> bool {
+fn same(p: &Project, (a, from): (ClipRef<'_>, Rational), (b, to): (ClipRef<'_>, Rational)) -> bool {
     match from == to {
         true => live(a) == live(b),
         false => {
@@ -807,11 +815,11 @@ fn same(p: &Project, (a, from): (&Clip, Rational), (b, to): (&Clip, Rational)) -
     }
 }
 
-fn live(c: &Clip) -> Option<&Grade> {
+fn live(c: ClipRef<'_>) -> Option<&Grade> {
     c.picture.as_ref().and_then(|x| x.grade.as_ref())
 }
 
-fn key(c: &Clip) -> Option<(&str, usize)> {
+fn key(c: ClipRef<'_>) -> Option<(&str, usize)> {
     let v = c.versions.as_ref().filter(|v| v.remote)?;
     Some((c.media.as_str(), v.current))
 }
@@ -821,7 +829,7 @@ pub fn linked(before: &Project, p: &mut Project) {
     if p.media.same(&before.media) && !edited::clips(before, p).iter().any(remote) {
         return;
     }
-    let mut old: HashMap<&str, ((&str, usize), &Clip, Rational)> = HashMap::new();
+    let mut old: HashMap<&str, ((&str, usize), ClipRef<'_>, Rational)> = HashMap::new();
     for (tracks, fps) in before.sets() {
         for c in tracks.every_clip() {
             if let Some(k) = key(c) {
@@ -837,7 +845,7 @@ pub fn linked(before: &Project, p: &mut Project) {
             };
             if let Some((k, was, rate)) = old.get(c.id.as_str())
                 && *k == (m, n)
-                && !same(p, (was, *rate), (c, fps))
+                && !same(p, (*was, *rate), (c, fps))
             {
                 edits.push((m.to_string(), n, Copied::new(live(c).cloned(), fps)));
             }
@@ -867,7 +875,7 @@ pub fn linked(before: &Project, p: &mut Project) {
             }
         }
     }
-    let want = |c: &Clip, fps: Rational| -> Option<&Option<Grade>> {
+    let want = |c: ClipRef<'_>, fps: Rational| -> Option<&Option<Grade>> {
         let (m, n) = key(c)?;
         let (_, _, g) = (store.get(m)?.iter()).find(|(k, r, _)| (*k, *r) == (n, fps))?;
         (live(c) != g.as_ref()).then_some(g)
@@ -875,7 +883,7 @@ pub fn linked(before: &Project, p: &mut Project) {
     p.change_clips(
         |c, fps| want(c, fps).is_some(),
         |c, fps| {
-            if let Some(g) = want(c, fps) {
+            if let Some(g) = want(c.as_ref(), fps) {
                 let mut picture = c.picture.take().unwrap_or_default();
                 picture.grade = g.clone();
                 c.picture = picture.into_inner().stored();
@@ -884,13 +892,14 @@ pub fn linked(before: &Project, p: &mut Project) {
     );
 }
 
-pub(crate) fn problem(
+pub(crate) fn problem<'a>(
     p: &Project,
-    (c, fps): (&Clip, Rational),
+    (c, fps): (impl Into<ClipRef<'a>>, Rational),
     v: &GradeVersions,
 ) -> Option<String> {
+    let c = c.into();
     if v.remote {
-        let Some(m) = p.media(&c.media) else {
+        let Some(m) = p.media(c.media) else {
             return Some("it uses a remote version but has no media".into());
         };
         let Some(r) = m.remote_versions.get(v.current.wrapping_sub(1)) else {

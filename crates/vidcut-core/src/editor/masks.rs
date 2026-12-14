@@ -145,12 +145,12 @@ pub(super) fn mask_input(p: &Project, of: &lookup::grade::GradeOf, n: u32) -> Re
     picture.composite_mode = None;
     picture.grade = None;
     picture.pre_clip_grade = None;
-    let mut clip = c.clone();
+    let mut clip = c.to_clip();
     (clip.id, clip.start, clip.enabled, clip.picture) = (String::new(), 0, true, None);
     (clip.name, clip.color, clip.color_group) = (None, None, None);
     (clip.link, clip.linked_at, clip.audio) = (None, None, None);
     (clip.render_cache, clip.versions) = (Default::default(), None);
-    let media = p.media(&c.media).map(|m| {
+    let media = p.media(c.media).map(|m| {
         let mut m = media_seen(m);
         m.id = String::new();
         m
@@ -191,7 +191,11 @@ pub(super) fn media_seen(m: &vidcut_project::model::Media) -> vidcut_project::mo
     m
 }
 
-pub(super) fn compounds_seen(p: &Project, c: &vidcut_project::model::Clip) -> Value {
+pub(super) fn compounds_seen<'a>(
+    p: &Project,
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
+) -> Value {
+    let c = c.into();
     let mut found: Vec<&vidcut_project::model::Compound> = Vec::new();
     let mut media: Vec<vidcut_project::model::Media> = Vec::new();
     let mut groups: Vec<&vidcut_project::model::ColorGroup> = Vec::new();
@@ -204,7 +208,7 @@ pub(super) fn compounds_seen(p: &Project, c: &vidcut_project::model::Clip) -> Va
         for x in p.compound_tracks(k).every_clip() {
             next.extend(p.clip_compound(x));
             if let Some(m) = p
-                .media(&x.media)
+                .media(x.media)
                 .filter(|m| !media.iter().any(|v| v.id == m.id))
             {
                 media.push(media_seen(m));
@@ -249,7 +253,9 @@ pub(super) fn mask_names(
     Some(names.collect())
 }
 
-pub(super) fn graded(c: &vidcut_project::model::Clip) -> Option<&vidcut_project::model::Grade> {
+pub(super) fn graded<'a>(
+    c: vidcut_project::model::ClipRef<'a>,
+) -> Option<&'a vidcut_project::model::Grade> {
     c.picture.as_ref().and_then(|v| v.grade.as_ref())
 }
 
@@ -277,15 +283,16 @@ pub fn masks_refreshed(p: &mut Project) -> bool {
             {
                 continue;
             }
-            let fresh: HashMap<&str, &vidcut_project::model::Clip> = (inside.tracks.every_clip())
-                .map(|f| (f.id.as_str(), f))
-                .collect();
+            let fresh: HashMap<&str, vidcut_project::model::ClipRef<'_>> =
+                (inside.tracks.every_clip())
+                    .map(|f| (f.id.as_str(), f))
+                    .collect();
             if let Some(k) = p.compound_mut(&id) {
                 k.tracks.each_clip(
                     |c| fresh.contains_key(c.id.as_str()),
                     |c| {
                         if let Some(f) = fresh.get(c.id.as_str()) {
-                            c.picture = f.picture.clone();
+                            c.picture = (*f.picture).clone();
                         }
                     },
                 );
@@ -758,7 +765,7 @@ pub(super) fn mask_track(
         true => t.saturating_add(reach).min(c.end() - 1) + 1,
         false => t + 1,
     };
-    let source = (p.media(&c.media).map(|m| m.path.clone())).unwrap_or_default();
+    let source = (p.media(c.media).map(|m| m.path.clone())).unwrap_or_default();
     let plan = mask_track_plan(p, &of, n, (t0, t1))?;
     let input = mask_input(p, &of, n)?;
     let mut seen = std::collections::BTreeSet::from([frame]);
@@ -1025,7 +1032,7 @@ pub(super) fn track_remake(
             }
         }
     }
-    let source = (p.media(&c.media).map(|m| m.path.clone())).unwrap_or_default();
+    let source = (p.media(c.media).map(|m| m.path.clone())).unwrap_or_default();
     Some(TrackNeed {
         plan,
         size: vidcut_project::masks::Size::of(mask.quality),

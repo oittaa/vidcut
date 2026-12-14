@@ -5,7 +5,7 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::clip_markers;
 use vidcut_project::lookup::index::{IndexRow, keywords, notes, source_timecode};
 use vidcut_project::model::{
-    Clip, ClipFilter, Media, PictureTool, Project, TrackKind, TrackView, Transition,
+    ClipFilter, ClipRef, Media, PictureTool, Project, TrackKind, TrackView, Transition,
 };
 use vidcut_project::preferences::IndexColumn;
 
@@ -34,7 +34,8 @@ pub fn rows(
             .collect(),
         _ => Vec::new(),
     };
-    let mut events: Vec<(TrackView<'_>, Option<&Clip>, Option<&Transition>, i64)> = Vec::new();
+    let mut events: Vec<(TrackView<'_>, Option<ClipRef<'_>>, Option<&Transition>, i64)> =
+        Vec::new();
     for t in &p.tracks {
         for c in t.every_clip() {
             events.push((t, Some(c), None, c.start));
@@ -82,9 +83,9 @@ fn keeps_transitions(t: TrackView<'_>, f: &IndexFilter) -> bool {
     }
 }
 
-fn admits(p: &Project, t: TrackView<'_>, c: &Clip, f: &IndexFilter, gone: &[&str]) -> bool {
-    let picture = c.picture.as_ref();
-    let media = p.media(&c.media);
+fn admits(p: &Project, t: TrackView<'_>, c: ClipRef<'_>, f: &IndexFilter, gone: &[&str]) -> bool {
+    let picture = c.picture.as_deref();
+    let media = p.media(c.media);
     let filtered = |x: ClipFilter| super::clip_filter::admits(p, c, &x);
     match f {
         IndexFilter::All => true,
@@ -111,34 +112,35 @@ fn admits(p: &Project, t: TrackView<'_>, c: &Clip, f: &IndexFilter, gone: &[&str
         }
         IndexFilter::Composite => picture
             .is_some_and(|x| !x.mode().is_normal() || (x.opaque() - 1.0).abs() > f64::EPSILON),
-        IndexFilter::Transform => picture
-            .is_some_and(|x| vidcut_project::model::cleared(x, PictureTool::Transform) != **x),
+        IndexFilter::Transform => {
+            picture.is_some_and(|x| vidcut_project::model::cleared(x, PictureTool::Transform) != *x)
+        }
         IndexFilter::Filters => filtered(ClipFilter::Effects),
         IndexFilter::Stills => c.is_frozen() || media.is_some_and(|m| m.is_still()),
         IndexFilter::Compounds => c.compound.is_some(),
     }
 }
 
-fn through(t: TrackView<'_>, c: &Clip) -> bool {
-    let Some(i) = t.index_of(&c.id) else {
+fn through(t: TrackView<'_>, c: ClipRef<'_>) -> bool {
+    let Some(i) = t.index_of(c.id) else {
         return false;
     };
     let before = i
         .checked_sub(1)
-        .is_some_and(|b| super::joined(t, &t.clips[b], c).is_some());
+        .is_some_and(|b| super::joined(t, t.clips.at(b), c).is_some());
     let after = (t.clips.get(i + 1)).is_some_and(|n| super::joined(t, c, n).is_some());
     before || after
 }
 
 fn transition_span(t: TrackView<'_>, x: &Transition) -> Option<(i64, i64)> {
-    let end_of = |id: &String| t.clip(id).map(Clip::end);
+    let end_of = |id: &String| t.clip(id).map(ClipRef::end);
     let start_of = |id: &String| t.clip(id).map(|c| c.start);
     let cut = (x.from.as_ref().and_then(end_of)).or_else(|| x.to.as_ref().and_then(start_of))?;
     Some((cut - x.before, cut + x.after))
 }
 
-fn clip_row(p: &Project, t: TrackView<'_>, c: &Clip) -> IndexRow {
-    let m = p.media(&c.media);
+fn clip_row(p: &Project, t: TrackView<'_>, c: ClipRef<'_>) -> IndexRow {
+    let m = p.media(c.media);
     let record_in = p.timecode(c.start);
     let record_out = p.timecode(c.end());
     let record_duration = p.length_timecode(c.duration);
@@ -232,8 +234,8 @@ fn clip_row(p: &Project, t: TrackView<'_>, c: &Clip) -> IndexRow {
     }
 }
 
-fn colors(p: &Project, c: &Clip) -> String {
-    let flags = (p.media(&c.media).into_iter()).flat_map(|m| m.flags.iter());
+fn colors(p: &Project, c: ClipRef<'_>) -> String {
+    let flags = (p.media(c.media).into_iter()).flat_map(|m| m.flags.iter());
     let mut out: Vec<&str> = Vec::new();
     for color in flags.chain(clip_markers::shown(p, c).map(|k| &k.color)) {
         if !out.contains(&color.as_str()) {

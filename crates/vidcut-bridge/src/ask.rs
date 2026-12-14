@@ -21,9 +21,9 @@ use vidcut_project::lookup::multicam::{SyncOpen, SyncRow};
 use vidcut_project::lookup::transition::Shape;
 use vidcut_project::masks::Size;
 use vidcut_project::model::{
-    AudioPlugin, Clip, Compound, Ease, Effect, FindModel, GeneratorKind, Grade, GradeWindow, Media,
-    Picture, Project, ProjectFont, Retime, Subject, SubtitleStyle, TextPlus, TimelineSpace, Title,
-    TrackClip, Upscaler,
+    AudioPlugin, ClipRef, Compound, Ease, Effect, FindModel, GeneratorKind, Grade, GradeWindow,
+    Media, Picture, Project, ProjectFont, Retime, Subject, SubtitleStyle, TextPlus, TimelineSpace,
+    Title, TrackClip, Upscaler,
 };
 use vidcut_project::place::{Level, OnFrame};
 use vidcut_project::playback::OutputDevice;
@@ -162,7 +162,7 @@ pub trait Edits {
     -> Option<(i64, i64)>;
     fn sound_paired(&self, p: &Project, from: Option<&str>, to: Option<&str>) -> bool;
     fn timecode_target(&self, p: &Project, selected: &[String], at: i64) -> Option<String>;
-    fn section_eases(&self, c: &Clip, at: i64) -> Option<(Ease, Vec<Ease>)>;
+    fn section_eases(&self, c: ClipRef<'_>, at: i64) -> Option<(Ease, Vec<Ease>)>;
     fn generator_pattern(&self, kind: GeneratorKind, set: &GeneratorSettings) -> Option<Pattern>;
     fn title_checked(&self, title: &Title) -> Result<Title>;
     fn effect_checked(&self, effect: &Effect) -> Result<Effect>;
@@ -194,17 +194,17 @@ pub trait AiModels {
 }
 
 pub trait Places {
-    fn effect_frame(&self, p: &Project, c: &Clip, shown: Picture, at: i64) -> OnFrame;
-    fn place(&self, p: &Project, c: &Clip, shown: &Picture, at: i64) -> Place;
-    fn grade_windows(&self, p: &Project, clip: Option<&Clip>, at: i64) -> [f64; 8];
+    fn effect_frame(&self, p: &Project, c: ClipRef<'_>, shown: Picture, at: i64) -> OnFrame;
+    fn place(&self, p: &Project, c: ClipRef<'_>, shown: &Picture, at: i64) -> Place;
+    fn grade_windows(&self, p: &Project, clip: Option<ClipRef<'_>>, at: i64) -> [f64; 8];
     fn window_follow(
         &self,
         p: &Project,
-        clip: Option<&Clip>,
+        clip: Option<ClipRef<'_>>,
         w: &GradeWindow,
         at: i64,
     ) -> Option<[f64; 9]>;
-    fn settle_picture(&self, p: &Project, clip: &Clip, pic: &mut Picture, at: i64);
+    fn settle_picture(&self, p: &Project, clip: ClipRef<'_>, pic: &mut Picture, at: i64);
     fn settle_grade(&self, p: &Project, g: &mut Grade, at: i64);
 }
 

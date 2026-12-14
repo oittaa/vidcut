@@ -6,9 +6,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
-    BlendMode, Clip, ColorGroup, Corrector, FULL_INTENSITY, Grade, GradeLink, GradeNode, GradeTool,
-    HslCurve, KeyOutput, MATTE_KEYS, MatteTiming, MatteTransform, NEUTRAL_CURVE, Project,
-    Qualifier, SPLIT_OUTPUTS, SoftClip, custom_handles_empty,
+    BlendMode, ClipRef, ColorGroup, Corrector, FULL_INTENSITY, Grade, GradeLink, GradeNode,
+    GradeTool, HslCurve, KeyOutput, MATTE_KEYS, MatteTiming, MatteTransform, NEUTRAL_CURVE,
+    Project, Qualifier, SPLIT_OUTPUTS, SoftClip, custom_handles_empty,
 };
 use crate::tone_tables::{HIGHLIGHTS, SHADOWS, SHADOWS_END, TONE_AMOUNTS};
 use crate::window_key::Keying;
@@ -1910,7 +1910,8 @@ pub fn around(
     })
 }
 
-pub fn acting<'a>(p: &'a Project, c: &Clip) -> Option<&'a ColorGroup> {
+pub fn acting<'a, 'b>(p: &'a Project, c: impl Into<ClipRef<'b>>) -> Option<&'a ColorGroup> {
+    let c = c.into();
     p.color_group(c.color_group.as_deref()?)
         .filter(|g| g.acts())
 }
@@ -1950,7 +1951,12 @@ pub fn side_shown<'a>(
     Some(copied_shown(p, g.grade(side)?, fps))
 }
 
-pub fn graded(p: &Project, c: &Clip, fps: Rational) -> Option<(Option<Grade>, Option<Grade>)> {
+pub fn graded<'a>(
+    p: &Project,
+    c: impl Into<ClipRef<'a>>,
+    fps: Rational,
+) -> Option<(Option<Grade>, Option<Grade>)> {
+    let c = c.into();
     let g = acting(p, c)?;
     let own = c.picture.as_ref().and_then(|pic| pic.grade.as_ref());
     let post = side_shown(p, g, GroupGrade::Post, fps);

@@ -1,5 +1,5 @@
 use vidcut_project::error::{Error, Result};
-use vidcut_project::model::{Clip, Grade, GradeTool, MatteNode, Media, Project, has_alpha};
+use vidcut_project::model::{ClipRef, Grade, GradeTool, MatteNode, Media, Project, has_alpha};
 
 use vidcut_project::lookup::grade::GradeOf;
 use vidcut_project::lookup::locate;
@@ -8,18 +8,18 @@ pub(crate) fn no_matte(n: u32) -> Error {
     Error::invalid(format!("node {n} is not a matte node"))
 }
 
-fn belongs(c: &Clip, m: &Media) -> bool {
+fn belongs(c: ClipRef<'_>, m: &Media) -> bool {
     let of = m.matte.as_ref().map(|x| x.of.as_deref());
-    m.id == c.media || of.is_some_and(|o| o.is_none_or(|o| o == c.media))
+    m.id == *c.media || of.is_some_and(|o| o.is_none_or(|o| o == *c.media))
 }
 
-pub(crate) fn takes(c: &Clip, m: &Media) -> bool {
-    !m.removed && belongs(c, m)
+pub(crate) fn takes<'a>(c: impl Into<ClipRef<'a>>, m: &Media) -> bool {
+    !m.removed && belongs(c.into(), m)
 }
 
-fn moved<'a>(p: &'a Project, c: &'a Clip, from: &Media) -> Option<&'a Media> {
+fn moved<'a>(p: &'a Project, c: ClipRef<'a>, from: &Media) -> Option<&'a Media> {
     let pictured = |m: &&Media| m.info.video.is_some();
-    let clip: Vec<&Media> = p.clip_mattes(&c.media).filter(pictured).collect();
+    let clip: Vec<&Media> = p.clip_mattes(c.media).filter(pictured).collect();
     let timeline = (p.pool_media().filter(pictured))
         .find(|m| m.matte.as_ref().is_some_and(|x| x.of.is_none()));
     (clip.iter().find(|m| m.path == from.path))
@@ -28,7 +28,8 @@ fn moved<'a>(p: &'a Project, c: &'a Clip, from: &Media) -> Option<&'a Media> {
         .or(timeline)
 }
 
-pub(crate) fn fit(p: &Project, c: &Clip, g: &mut Grade) {
+pub(crate) fn fit<'a>(p: &'a Project, c: impl Into<ClipRef<'a>>, g: &mut Grade) {
+    let c = c.into();
     g.visit_nodes_mut(&mut |d| {
         let GradeTool::Matte(m) = &mut d.tool else {
             return;
@@ -46,7 +47,7 @@ pub fn node_of(p: &Project, of: &GradeOf, media: &str) -> Result<(MatteNode, Str
         return Err(Error::invalid("only a clip grade has a matte node"));
     };
     let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks.at(ti).clips[ci];
+    let c = p.tracks.at(ti).clips.at(ci);
     if c.compound.is_some() || c.generator.is_some() {
         return Err(Error::invalid("only a clip of a file has a matte node"));
     }

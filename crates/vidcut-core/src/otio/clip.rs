@@ -96,13 +96,13 @@ pub(super) struct Items<'a> {
 impl Items<'_> {
     pub(super) fn item(
         &self,
-        c: &Clip,
+        c: vidcut_project::model::ClipRef<'_>,
         (s, e): (i64, i64),
         stacks: &mut HashMap<String, Value>,
     ) -> Result<Value> {
         let (p, rate) = (self.project, self.rate);
         let fps = p.fps();
-        let m = p.media(&c.media);
+        let m = p.media(c.media);
         if m.is_none() && !c.is_block() {
             return Err(Error::internal(format!("no media {}", c.media)));
         }
@@ -177,7 +177,12 @@ impl Items<'_> {
         Ok(it)
     }
 
-    fn reference(&self, c: &Clip, m: Option<&Media>, source: i64) -> Value {
+    fn reference(
+        &self,
+        c: vidcut_project::model::ClipRef<'_>,
+        m: Option<&Media>,
+        source: i64,
+    ) -> Value {
         let p = self.project;
         match (m, &c.title, &c.generator) {
             (Some(m), ..) => media_reference(p, m, self.locations, self.rate),
@@ -188,7 +193,7 @@ impl Items<'_> {
         }
     }
 
-    fn label(&self, c: &Clip, m: Option<&Media>) -> String {
+    fn label(&self, c: vidcut_project::model::ClipRef<'_>, m: Option<&Media>) -> String {
         (c.name.clone())
             .filter(|n| !n.is_empty())
             .or_else(|| c.adjustment.then(|| Clip::ADJUSTMENT_CLIP.to_string()))
@@ -205,7 +210,12 @@ impl Items<'_> {
             .unwrap_or_default()
     }
 
-    fn effects(&self, c: &Clip, m: Option<&Media>, (s, e): (i64, i64)) -> Vec<Value> {
+    fn effects(
+        &self,
+        c: vidcut_project::model::ClipRef<'_>,
+        m: Option<&Media>,
+        (s, e): (i64, i64),
+    ) -> Vec<Value> {
         let p = self.project;
         let (cut, origin) = ((s > c.start, e < c.end()), c.content_at(s));
         let kept = match &c.audio {
@@ -219,7 +229,13 @@ impl Items<'_> {
         }
     }
 
-    fn editor_fields(&self, metadata: &mut Value, c: &Clip, m: Option<&Media>, s: i64) {
+    fn editor_fields(
+        &self,
+        metadata: &mut Value,
+        c: vidcut_project::model::ClipRef<'_>,
+        m: Option<&Media>,
+        s: i64,
+    ) {
         let channels = match &c.audio {
             Some(au) if c.compound.is_none() => {
                 let held = m.map_or_else(|| vec![0, 1], |m| m.info.heard(au));
@@ -447,7 +463,7 @@ impl Reader<'_> {
         } else {
             c.retime = picture::take_retime(&mut effects);
         }
-        if lookup::picture::has_picture(c) {
+        if lookup::picture::has_picture(c.as_ref()) {
             c.picture = picture::take(&mut effects, origin);
         }
         c.effects = carried(effects, origin);

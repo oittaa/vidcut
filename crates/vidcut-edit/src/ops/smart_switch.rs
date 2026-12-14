@@ -13,7 +13,8 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup;
 use vidcut_project::lookup::multicam::{angle_count, angle_names, multicam_at};
 use vidcut_project::model::{
-    Clip, Compound, FindModel, Media, MulticamAudio, Project, Subject, TrackKind, TrackView, Tracks,
+    Clip, ClipRef, Compound, FindModel, Media, MulticamAudio, Project, Subject, TrackKind,
+    TrackView, Tracks,
 };
 use vidcut_project::sources::Sources;
 
@@ -540,7 +541,7 @@ fn resolve_wide_angle(p: &Project, c: &Clip, name: &str) -> Result<Option<usize>
                 .iter()
                 .filter(|t| t.number() == n)
                 .flat_map(TrackView::every_clip)
-                .filter_map(|ac| p.media(&ac.media))
+                .filter_map(|ac| p.media(ac.media))
                 .any(|m| {
                     let stem = Path::new(&m.name)
                         .file_stem()
@@ -601,7 +602,8 @@ fn envelope_peak(env: &SoundEnvelope, from_secs: f64, to_secs: f64) -> f32 {
     env.rms[lo..hi].iter().copied().fold(0.0f32, f32::max)
 }
 
-fn clip_linear_gain(track: TrackView<'_>, ac: &Clip, inner: i64) -> f32 {
+fn clip_linear_gain<'a>(track: TrackView<'_>, ac: impl Into<ClipRef<'a>>, inner: i64) -> f32 {
+    let ac = ac.into();
     let Some(au) = &ac.audio else {
         return 10f64.powf(track.volume_db / 20.0) as f32;
     };
@@ -627,14 +629,15 @@ fn covering_clip(clips: &[Clip], frame: i64) -> Option<&Clip> {
         .or_else(|| clips.iter().find(|c| c.start <= frame && frame < c.end()))
 }
 
-fn face_look_for(
+fn face_look_for<'a>(
     media: &Media,
-    vc: &Clip,
+    vc: impl Into<ClipRef<'a>>,
     inner_lo: i64,
     inner_hi: i64,
     k_fps: f64,
     every: f64,
 ) -> Option<Look> {
+    let vc = vc.into();
     media.info.video.as_ref()?;
     let a = inner_lo.max(vc.start);
     let b = inner_hi.min(vc.end());
@@ -686,7 +689,7 @@ fn sample_angles(
             if !ac.enabled || ac.audio.as_ref().is_some_and(|a| a.muted) {
                 continue;
             }
-            let Some(media) = p.media(&ac.media) else {
+            let Some(media) = p.media(ac.media) else {
                 continue;
             };
             if media.info.audio.is_empty() {
@@ -710,7 +713,7 @@ fn sample_angles(
             if !ac.enabled || ac.audio.as_ref().is_some_and(|a| a.muted) {
                 continue;
             }
-            let Some(media) = p.media(&ac.media) else {
+            let Some(media) = p.media(ac.media) else {
                 continue;
             };
             let stream = ac.audio.as_ref().map_or(0, |a| a.stream);
@@ -774,7 +777,7 @@ fn sample_faces(
             if !vc.enabled {
                 continue;
             }
-            let Some(media) = p.media(&vc.media) else {
+            let Some(media) = p.media(vc.media) else {
                 continue;
             };
             let Some(look) = face_look_for(media, vc, inner_lo, inner_hi, k_fps, every) else {
@@ -803,8 +806,8 @@ fn sample_faces(
             let Some((_, det)) = clip_dets.iter().find(|&&(i, _)| i == ci) else {
                 continue;
             };
-            let vc = &track.clips[ci];
-            let Some(media) = p.media(&vc.media) else {
+            let vc = track.clips.at(ci);
+            let Some(media) = p.media(vc.media) else {
                 continue;
             };
             af.frames_checked += 1;
@@ -833,7 +836,7 @@ fn sample_faces(
     Ok(results)
 }
 
-fn switches_part(p: &Project, c: &Clip, kind: TrackKind, switch: SmartSwitchTracks) -> bool {
+fn switches_part(p: &Project, c: ClipRef<'_>, kind: TrackKind, switch: SmartSwitchTracks) -> bool {
     if !switch.takes(kind) || angle_count(p, c).is_none() {
         return false;
     }
@@ -842,11 +845,16 @@ fn switches_part(p: &Project, c: &Clip, kind: TrackKind, switch: SmartSwitchTrac
             .is_some_and(|k| k.multicam && k.multicam_audio == MulticamAudio::All))
 }
 
-fn joined_multicam(t: TrackView<'_>, a: &Clip, b: &Clip) -> Option<Clip> {
+fn joined_multicam<'a, 'b>(
+    t: TrackView<'_>,
+    a: impl Into<ClipRef<'a>>,
+    b: impl Into<ClipRef<'b>>,
+) -> Option<Clip> {
+    let (a, b) = (a.into(), b.into());
     if a.compound.is_none() || a.compound != b.compound {
         return None;
     }
-    let mut b_norm = b.clone();
+    let mut b_norm = b.to_clip();
     b_norm.angle = a.angle;
     ops::joined(t, a, &b_norm)
 }
@@ -860,7 +868,12 @@ fn expand_through_edits(p: &Project, seed: &[String], switch: SmartSwitchTracks)
         for id in lookup::linked::with_ties(p, &snapshot) {
             if let Some((ti, ci)) = p.find_clip(&id)
                 && !p.tracks.at(ti).locked
-                && switches_part(p, &p.tracks.at(ti).clips[ci], p.tracks.at(ti).kind, switch)
+                && switches_part(
+                    p,
+                    p.tracks.at(ti).clips.at(ci),
+                    p.tracks.at(ti).kind,
+                    switch,
+                )
                 && wanted.insert(id)
             {
                 changed = true;
@@ -877,10 +890,10 @@ fn expand_through_edits(p: &Project, seed: &[String], switch: SmartSwitchTracks)
                 {
                     continue;
                 }
-                if wanted.contains(&w[0].id) && wanted.insert(w[1].id.clone()) {
+                if wanted.contains(w[0].id.as_str()) && wanted.insert(w[1].id.clone()) {
                     changed = true;
                 }
-                if wanted.contains(&w[1].id) && wanted.insert(w[0].id.clone()) {
+                if wanted.contains(w[1].id.as_str()) && wanted.insert(w[0].id.clone()) {
                     changed = true;
                 }
             }
@@ -891,7 +904,12 @@ fn expand_through_edits(p: &Project, seed: &[String], switch: SmartSwitchTracks)
         .filter(|id| {
             p.find_clip(id).is_some_and(|(ti, ci)| {
                 !p.tracks.at(ti).locked
-                    && switches_part(p, &p.tracks.at(ti).clips[ci], p.tracks.at(ti).kind, switch)
+                    && switches_part(
+                        p,
+                        p.tracks.at(ti).clips.at(ci),
+                        p.tracks.at(ti).kind,
+                        switch,
+                    )
             })
         })
         .collect()
@@ -909,7 +927,7 @@ pub fn target_groups(
         let frame = at.ok_or_else(|| Error::usage("give `clips` or `at`"))?;
         let lead =
             multicam_at(p, frame).ok_or_else(|| Error::invalid("no multicam clip to switch"))?;
-        expand_through_edits(p, std::slice::from_ref(&lead.id), switch)
+        expand_through_edits(p, std::slice::from_ref(lead.id), switch)
     };
     let mut eligible: Vec<String> = Vec::new();
     let mut seen = HashSet::new();
@@ -920,7 +938,7 @@ pub fn target_groups(
         if p.tracks.at(ti).locked {
             continue;
         }
-        let c = &p.tracks.at(ti).clips[ci];
+        let c = p.tracks.at(ti).clips.at(ci);
         if switches_part(p, c, p.tracks.at(ti).kind, switch) && seen.insert(id.clone()) {
             eligible.push(id);
         }
@@ -930,7 +948,7 @@ pub fn target_groups(
     }
     eligible.sort_by_key(|id| {
         p.find_clip(id).map_or((2usize, 0i64), |(ti, ci)| {
-            let c = &p.tracks.at(ti).clips[ci];
+            let c = p.tracks.at(ti).clips.at(ci);
             let kind = match p.tracks.at(ti).kind {
                 TrackKind::Video => 0,
                 TrackKind::Audio => 1,
@@ -964,18 +982,18 @@ pub fn target_groups(
             if let Some((ti, ci)) = p.find_clip(&cur) {
                 let t = &p.tracks.at(ti);
                 if ci > 0
-                    && joined_multicam(*t, &t.clips[ci - 1], &t.clips[ci]).is_some()
-                    && eligible_set.contains(&t.clips[ci - 1].id)
-                    && visited.insert(t.clips[ci - 1].id.clone())
+                    && joined_multicam(*t, t.clips.at(ci - 1), t.clips.at(ci)).is_some()
+                    && eligible_set.contains(t.clips.at(ci - 1).id.as_str())
+                    && visited.insert(t.clips.at(ci - 1).id.clone())
                 {
-                    queue.push_back(t.clips[ci - 1].id.clone());
+                    queue.push_back(t.clips.at(ci - 1).id.clone());
                 }
                 if ci + 1 < t.clips.len()
-                    && joined_multicam(*t, &t.clips[ci], &t.clips[ci + 1]).is_some()
-                    && eligible_set.contains(&t.clips[ci + 1].id)
-                    && visited.insert(t.clips[ci + 1].id.clone())
+                    && joined_multicam(*t, t.clips.at(ci), t.clips.at(ci + 1)).is_some()
+                    && eligible_set.contains(t.clips.at(ci + 1).id.as_str())
+                    && visited.insert(t.clips.at(ci + 1).id.clone())
                 {
-                    queue.push_back(t.clips[ci + 1].id.clone());
+                    queue.push_back(t.clips.at(ci + 1).id.clone());
                 }
             }
         }
@@ -985,7 +1003,7 @@ pub fn target_groups(
                     TrackKind::Video => 0,
                     TrackKind::Audio => 1,
                 };
-                (kind, p.tracks.at(ti).clips[ci].start)
+                (kind, p.tracks.at(ti).clips.at(ci).start)
             })
         });
         let earliest = component
@@ -1010,19 +1028,19 @@ pub fn heal_group(p: &mut Project, ids: &[String]) -> Vec<String> {
     for ti in 0..p.tracks.len() {
         let mut ci = 0;
         while ci + 1 < p.tracks.at(ti).clips.len() {
-            let whole = if wanted.contains(&p.tracks.at(ti).clips[ci].id)
-                && wanted.contains(&p.tracks.at(ti).clips[ci + 1].id)
+            let whole = if wanted.contains(p.tracks.at(ti).clips.at(ci).id.as_str())
+                && wanted.contains(p.tracks.at(ti).clips.at(ci + 1).id.as_str())
             {
                 joined_multicam(
                     p.tracks.at(ti),
-                    &p.tracks.at(ti).clips[ci],
-                    &p.tracks.at(ti).clips[ci + 1],
+                    p.tracks.at(ti).clips.at(ci),
+                    p.tracks.at(ti).clips.at(ci + 1),
                 )
             } else {
                 None
             };
             if let Some(whole) = whole {
-                let left_id = p.tracks.at(ti).clips[ci].id.clone();
+                let left_id = p.tracks.at(ti).clips.at(ci).id.clone();
                 let right = p.tracks.clips_mut(ti).remove(ci + 1);
                 wanted.remove(&right.id);
                 *p.tracks.clip_mut(ti, ci) = whole;
@@ -1044,7 +1062,7 @@ pub fn heal_group(p: &mut Project, ids: &[String]) -> Vec<String> {
                 TrackKind::Video => 0,
                 TrackKind::Audio => 1,
             };
-            (kind, p.tracks.at(ti).clips[ci].start)
+            (kind, p.tracks.at(ti).clips.at(ci).start)
         })
     });
     kept
@@ -1060,10 +1078,15 @@ fn set_piece_angles(
         let Some((ti, ci)) = p.find_clip(id) else {
             continue;
         };
-        if !switches_part(p, &p.tracks.at(ti).clips[ci], p.tracks.at(ti).kind, switch) {
+        if !switches_part(
+            p,
+            p.tracks.at(ti).clips.at(ci),
+            p.tracks.at(ti).kind,
+            switch,
+        ) {
             continue;
         }
-        let start = p.tracks.at(ti).clips[ci].start;
+        let start = p.tracks.at(ti).clips.at(ci).start;
         let seg = segments.partition_point(|s| s.end <= start);
         if let Some(seg) = segments.get(seg).filter(|s| s.start <= start) {
             p.tracks.clip_mut(ti, ci).angle = Some(seg.angle);
@@ -1096,7 +1119,7 @@ pub fn looks(
         let piece_clips: Vec<Clip> = g
             .clips
             .iter()
-            .filter_map(|id| p.clip(id).cloned())
+            .filter_map(|id| p.clip(id).map(ClipRef::to_clip))
             .collect();
         let Some(lead) = piece_clips.first() else {
             continue;
@@ -1118,7 +1141,7 @@ pub fn looks(
                 if !ac.enabled || ac.audio.as_ref().is_some_and(|a| a.muted) {
                     continue;
                 }
-                let Some(media) = p.media(&ac.media) else {
+                let Some(media) = p.media(ac.media) else {
                     continue;
                 };
                 if media.info.audio.is_empty() {
@@ -1168,7 +1191,7 @@ pub fn looks(
                 if !vc.enabled {
                     continue;
                 }
-                let Some(media) = p.media(&vc.media) else {
+                let Some(media) = p.media(vc.media) else {
                     continue;
                 };
                 let Some(look) = face_look_for(media, vc, inner_lo, inner_hi, k_fps, every) else {
@@ -1200,7 +1223,10 @@ pub fn apply(
     for group in groups {
         let healed = heal_group(p, &group.clips);
         ops::linked::end_lone(p);
-        let piece_clips: Vec<Clip> = healed.iter().filter_map(|id| p.clip(id).cloned()).collect();
+        let piece_clips: Vec<Clip> = healed
+            .iter()
+            .filter_map(|id| p.clip(id).map(ClipRef::to_clip))
+            .collect();
         let lead = piece_clips
             .first()
             .ok_or_else(|| Error::invalid("no multicam clip to switch"))?
@@ -1281,7 +1307,7 @@ pub fn apply(
             let Some((ti, ci)) = p.find_clip(id) else {
                 continue;
             };
-            let c = &p.tracks.at(ti).clips[ci];
+            let c = p.tracks.at(ti).clips.at(ci);
             if !switches_part(p, c, p.tracks.at(ti).kind, settings.switch) {
                 continue;
             }

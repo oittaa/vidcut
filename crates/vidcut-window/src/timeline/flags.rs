@@ -25,7 +25,7 @@ impl Workspace {
     fn clips_to_flag(&self) -> impl Iterator<Item = &String> + Clone {
         let p = self.project();
         let pooled = move |id: &&String| {
-            p.is_some_and(|p| p.clip(id).is_some_and(|c| p.pooled(&c.media).is_some()))
+            p.is_some_and(|p| p.clip(id).is_some_and(|c| p.pooled(c.media).is_some()))
         };
         self.snap.selection.clips.iter().filter(pooled)
     }
@@ -117,9 +117,7 @@ impl Workspace {
         for c in MARKER_COLORS {
             if ui.button(theme::color_title(c)).clicked() {
                 let clips: Vec<&str> = (p.tracks.low_clips())
-                    .filter(|k| {
-                        (p.pooled(&k.media)).is_some_and(|m| m.flags.iter().any(|f| f == c))
-                    })
+                    .filter(|k| (p.pooled(k.media)).is_some_and(|m| m.flags.iter().any(|f| f == c)))
                     .map(|k| k.id.as_str())
                     .collect();
                 self.send("selection.set", json!({ "clips": clips }));

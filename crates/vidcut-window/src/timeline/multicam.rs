@@ -7,7 +7,7 @@ use vidcut_commands::{
     SmartSwitchQuality, SmartSwitchSettings, SmartSwitchTracks, ViewerMode,
 };
 use vidcut_project::model::{
-    AngleStep, AngleTracks, Clip, FindModel, MulticamGrid, Project, Subject, TrackKind,
+    AngleStep, AngleTracks, ClipRef, FindModel, MulticamGrid, Project, Subject, TrackKind,
 };
 use vidcut_project::shortcuts::Action;
 use vidcut_project::time::format_timecode;
@@ -83,7 +83,7 @@ const SWITCHES: [Action; 9] = [
     Action::SwitchToAngle9,
 ];
 
-fn angle_cells(p: &Project, c: &Clip, at: i64) -> Vec<GridCell> {
+fn angle_cells(p: &Project, c: ClipRef<'_>, at: i64) -> Vec<GridCell> {
     let Some(k) = p.clip_compound(c) else {
         return Vec::new();
     };
@@ -457,7 +457,7 @@ impl Workspace {
         });
     }
 
-    pub(super) fn clip_angle_menu(&mut self, ui: &mut egui::Ui, c: &Clip) {
+    pub(super) fn clip_angle_menu(&mut self, ui: &mut egui::Ui, c: ClipRef<'_>) {
         let Some(p) = self.project_shared() else {
             return;
         };

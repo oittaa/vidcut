@@ -7,7 +7,7 @@ use vidcut_commands::{EditCommand, GeneratorSettings, OneOrMany, Request};
 use vidcut_project::fader::GAIN;
 use vidcut_project::fades::{X_LEVEL, X_POINT};
 use vidcut_project::model::{
-    AudioTransition, Clip, EffectType, GeneratorKind, Handle, Keyframe, MAIN, MarkPart, Marks,
+    AudioTransition, ClipRef, EffectType, GeneratorKind, Handle, Keyframe, MAIN, MarkPart, Marks,
     Media, PictureTransition, Project, SoundFade, Speed, TrackKind, TrackView,
 };
 use vidcut_project::time::TimeSpec;
@@ -417,7 +417,7 @@ impl Ctx<'_> {
         self.project.track(MAIN)
     }
 
-    fn clip(&self, id: &str) -> Option<&Clip> {
+    fn clip(&self, id: &str) -> Option<ClipRef<'_>> {
         self.project.clip(id)
     }
 
@@ -825,7 +825,7 @@ impl Drag {
         let mut delta = (target - from).clamp(lo, hi);
         let mut blocked = false;
         if !ripple && ctx.safe_edit {
-            let i = t.index_of(&c.id).unwrap_or(0);
+            let i = t.index_of(c.id).unwrap_or(0);
             let limit = match edge {
                 Edge::Tail => t
                     .clips
@@ -834,7 +834,7 @@ impl Drag {
                     .filter(|&room| delta > room),
                 Edge::Head => i
                     .checked_sub(1)
-                    .map(|p| t.clips[p].end() - c.start)
+                    .map(|p| t.clips.at(p).end() - c.start)
                     .filter(|&room| delta < room),
             };
             match limit {
@@ -903,7 +903,7 @@ impl Drag {
         };
         let mut blocked = false;
         if !ripple && ctx.safe_edit {
-            let i = t.index_of(&c.id).unwrap_or(0);
+            let i = t.index_of(c.id).unwrap_or(0);
             let limit = match edge {
                 Edge::Tail => t
                     .clips
@@ -912,7 +912,7 @@ impl Drag {
                     .filter(|&room| raw_target > room),
                 Edge::Head => i
                     .checked_sub(1)
-                    .map(|p| t.clips[p].end())
+                    .map(|p| t.clips.at(p).end())
                     .filter(|&room| raw_target < room),
             };
             match limit {
@@ -926,7 +926,7 @@ impl Drag {
                 None => self.blocked_since = None,
             }
         }
-        let lead = &stretch.lead;
+        let lead = stretch.lead.as_ref();
         let (least, most) = rate_stretch_bounds(lead);
         let most = match edge {
             Edge::Head if !ripple => most.min(lead.end()).max(1),
@@ -977,7 +977,7 @@ impl Drag {
     }
 }
 
-fn rate_stretch_bounds(c: &Clip) -> (i64, i64) {
+fn rate_stretch_bounds(c: ClipRef<'_>) -> (i64, i64) {
     let mut min_s = f64::INFINITY;
     let mut max_s = 0.0_f64;
     if let Some(speed) = &c.speed {
@@ -1440,8 +1440,8 @@ fn effect_preview(ctx: &Ctx, pos: Pos2, kind: EffectType) -> Preview {
     };
     let Some(c) = track
         .clip_at(ctx.scale.under(pos.x))
-        .map(|i| &track.clips[i])
-        .filter(|c| lookup::picture::takes_effects(c))
+        .map(|i| track.clips.at(i))
+        .filter(|c| lookup::picture::takes_effects(*c))
     else {
         return Preview::default();
     };
@@ -1471,7 +1471,7 @@ fn audio_plugin_preview(
     };
     let Some(c) = track
         .clip_at(ctx.scale.under(pos.x))
-        .map(|i| &track.clips[i])
+        .map(|i| track.clips.at(i))
         .filter(|c| c.audio.is_some())
     else {
         return Preview::default();
@@ -1825,7 +1825,7 @@ fn source_preview(
             ..Preview::default()
         };
     }
-    let first = t.clips[0].start;
+    let first = t.clips.at(0).start;
     if pos.x < ctx.scale.xf(first) - DROP_EDIT_PX {
         return Preview {
             request: request("edit.insert", with(source, json!({ "at": first }))),
@@ -1919,7 +1919,7 @@ fn one_or_all(commands: Vec<Value>) -> Option<Value> {
     }
 }
 
-fn segment(c: &Clip, at: f64) -> Vec<i64> {
+fn segment(c: ClipRef<'_>, at: f64) -> Vec<i64> {
     let keys = c.audio.as_ref().map_or(&[][..], |a| &a.gain_keys[..]);
     let mut timed: Vec<(f64, i64)> = keys
         .iter()
@@ -2035,12 +2035,12 @@ fn key_preview(
         .filter(|&g| g != tenth(k.value))
         .unwrap_or(k.value);
     let dv = to - k.value;
-    let mut per: Vec<(&Clip, Vec<i64>)> = Vec::new();
+    let mut per: Vec<(ClipRef<'_>, Vec<i64>)> = Vec::new();
     for (id, f) in keys {
         let Some(c) = ctx.clip(id) else {
             continue;
         };
-        match per.iter_mut().find(|(x, _)| x.id == *id) {
+        match per.iter_mut().find(|(x, _)| x.id == id) {
             Some((_, v)) => v.push(*f),
             None => per.push((c, vec![*f])),
         }
@@ -2157,7 +2157,7 @@ fn new_key_preview(
     }
 }
 
-fn fade_set(c: &Clip, falling: bool, fade: Option<SoundFade>, set: Value) -> Preview {
+fn fade_set(c: ClipRef<'_>, falling: bool, fade: Option<SoundFade>, set: Value) -> Preview {
     let Some(a) = c.audio.as_ref() else {
         return Preview::default();
     };
@@ -2565,7 +2565,7 @@ fn marquee_preview(ctx: &Ctx, press: Pos2, pos: Pos2, additive: bool) -> Preview
         }
         for c in t.clips.within(a, b) {
             let (x0, x1) = (ctx.scale.xf(c.start), ctx.scale.xf(c.end()));
-            if x0 < rect.right() && rect.left() < x1 && !kept.contains(&c.id) {
+            if x0 < rect.right() && rect.left() < x1 && !kept.contains(c.id) {
                 clips.push(c.id.clone());
             }
         }
@@ -2615,7 +2615,7 @@ fn edits_marquee(ctx: &Ctx, press: Pos2, pos: Pos2) -> Preview {
 mod tests {
     use eframe::egui::{pos2, vec2};
     use vidcut_project::model::{
-        AudioInfo, Marks, Media, MediaInfo, Settings, Track, TrackKind, VideoInfo,
+        AudioInfo, Clip, Marks, Media, MediaInfo, Settings, Track, TrackKind, VideoInfo,
     };
     use vidcut_project::time::Rational;
 

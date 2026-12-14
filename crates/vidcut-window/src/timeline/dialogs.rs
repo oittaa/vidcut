@@ -655,7 +655,7 @@ impl Workspace {
                 if !pictured.is_empty() {
                     let project = self.project().and_then(|p| {
                         let c = p.clip(&pictured[0])?;
-                        let m = p.media(&c.media)?;
+                        let m = p.media(c.media)?;
                         let chosen = ClipRetime::Project;
                         Some(vidcut_project::pace::retime_at(
                             chosen,

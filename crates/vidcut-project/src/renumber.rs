@@ -4,9 +4,9 @@ use std::sync::Arc;
 use crate::keyframes::scale_channel;
 use crate::masks::MOST_STROKES;
 use crate::model::{
-    Clip, ClipAudio, Cue, Effect, EffectKeys, EffectMask, Effects, Generator, Grade, GradeNode,
-    GradeTool, GradeWindow, Gradient, InputSizing, Keyframe, MagicMask, MaskMap, MaskStroke,
-    PathFollow, Picture, PositionHandles, Title, TitleLine, WindowTrack,
+    Clip, ClipAudio, ClipRef, Cue, Effect, EffectKeys, EffectMask, Effects, Generator, Grade,
+    GradeNode, GradeTool, GradeWindow, Gradient, InputSizing, Keyframe, MagicMask, MaskMap,
+    MaskStroke, PathFollow, Picture, PositionHandles, Title, TitleLine, WindowTrack,
 };
 use crate::model::{CopiedKey, CopiedNode};
 use crate::pace::source_frame;
@@ -46,7 +46,8 @@ pub trait Renumber {
 pub struct Moved(pub i64);
 
 impl Moved {
-    pub fn between(old: &Clip, new: &Clip) -> Self {
+    pub fn between<'a, 'b>(old: impl Into<ClipRef<'a>>, new: impl Into<ClipRef<'b>>) -> Self {
+        let (old, new) = (old.into(), new.into());
         Self(new.key_at(old.key_time(0)).round() as i64)
     }
 }

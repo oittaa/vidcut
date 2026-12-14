@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use crate::lookup::main_index;
-use crate::model::{Clip, Project, TrackKind};
+use crate::model::{ClipRef, Project, TrackKind};
 
 #[derive(Debug, Default)]
 pub struct Parts {
@@ -65,7 +65,7 @@ pub fn sounds(p: &Project, ids: &[String]) -> Vec<String> {
     heard.filter(|id| seen.insert(id.clone())).collect()
 }
 
-pub fn beside<'a, 'b>(c: &Clip, there: &'b [&'a Clip]) -> &'b [&'a Clip] {
+pub fn beside<'a, 'b>(c: ClipRef<'_>, there: &'b [ClipRef<'a>]) -> &'b [ClipRef<'a>] {
     let from = there.partition_point(|x| x.end() <= c.start);
     let to = there.partition_point(|x| x.start < c.end());
     &there[from..to.max(from)]
@@ -86,16 +86,16 @@ pub fn touching(p: &Project, id: &str) -> Vec<String> {
     ids
 }
 
-fn same_source(a: &Clip, b: &Clip) -> bool {
-    let heard = |c: &Clip| !c.media.is_empty() || c.compound.is_some();
+fn same_source(a: ClipRef<'_>, b: ClipRef<'_>) -> bool {
+    let heard = |c: ClipRef<'_>| !c.media.is_empty() || c.compound.is_some();
     heard(a) && a.media == b.media && a.compound == b.compound
 }
 
-fn lag(c: &Clip, of: &Clip) -> Option<i64> {
+fn lag(c: ClipRef<'_>, of: ClipRef<'_>) -> Option<i64> {
     if c.speed.is_some() || of.speed.is_some() {
         return None;
     }
-    let at = |x: &Clip| x.start - x.source_in;
+    let at = |x: ClipRef<'_>| x.start - x.source_in;
     match (c.linked_at, of.linked_at) {
         (Some(a), Some(b)) => Some((at(c) - a) - (at(of) - b)),
         (None, None) if same_source(c, of) => Some(at(c) - at(of)),
@@ -103,7 +103,7 @@ fn lag(c: &Clip, of: &Clip) -> Option<i64> {
     }
 }
 
-pub fn offset(p: &Project, c: &Clip) -> Option<i64> {
+pub fn offset(p: &Project, c: ClipRef<'_>) -> Option<i64> {
     let kin = (p.tracks.linked(c.link?))
         .filter(|(at, o)| at.layer == 0 && o.video != c.video && o.id != c.id)
         .filter_map(|(at, o)| {
@@ -117,7 +117,7 @@ pub fn offset(p: &Project, c: &Clip) -> Option<i64> {
 }
 
 pub fn others(p: &Project, id: &str) -> Vec<(String, i64)> {
-    let Some(c) = p.clip(id).filter(|c| offset(p, c).is_some()) else {
+    let Some(c) = p.clip(id).filter(|&c| offset(p, c).is_some()) else {
         return Vec::new();
     };
     p.tied(id)

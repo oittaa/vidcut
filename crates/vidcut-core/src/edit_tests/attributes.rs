@@ -11,14 +11,14 @@ fn flags_attribute_picked_pasted_and_removed() {
     let c1 = f.append("m1", 0, 60);
     let c2 = f.append("m2", 0, 60);
     let p = f.editor.project();
-    let before = picked_at_open(p, &[p.clip(&c1).unwrap().clone()]);
+    let before = picked_at_open(p, &[p.clip(&c1).unwrap().to_clip()]);
     assert!(!before.contains(&ClipAttribute::Flags));
 
     f.ok(json!({ "method": "media.flags.add", "params": { "media": ["m1"], "color": "blue" } }));
     f.ok(json!({ "method": "media.flags.add", "params": { "media": ["m1"], "color": "red" } }));
     f.ok(json!({ "method": "media.flags.add", "params": { "media": ["m2"], "color": "green" } }));
     let p = f.editor.project();
-    let after = picked_at_open(p, &[p.clip(&c1).unwrap().clone()]);
+    let after = picked_at_open(p, &[p.clip(&c1).unwrap().to_clip()]);
     assert!(after.contains(&ClipAttribute::Flags));
 
     f.ok(json!({
@@ -164,7 +164,7 @@ fn paste_keyed_speed_updates_linked_audio_and_elastic_wave() {
     }));
     let p = f.editor.project();
     assert!(vidcut_edit::validate::violations(p).is_empty());
-    let a2 = &p.track("A1").unwrap().clips[1];
+    let a2 = &p.track("A1").unwrap().clips.at(1);
     assert_eq!(a2.duration, 70);
     assert_eq!(a2.audio.as_ref().unwrap().elastic_wave, ElasticWave::Voice);
 }
@@ -215,8 +215,24 @@ fn paste_keyed_speed_with_linked_audio_starting_before_video_keeps_sync() {
         "method": "edit.overwrite",
         "params": { "media": "m2", "at": "120f", "range": "20f..120f" }
     }));
-    let v2 = f.editor.project().track("V1").unwrap().clips[1].id.clone();
-    let a2 = f.editor.project().track("A1").unwrap().clips[1].id.clone();
+    let v2 = f
+        .editor
+        .project()
+        .track("V1")
+        .unwrap()
+        .clips
+        .at(1)
+        .id
+        .clone();
+    let a2 = f
+        .editor
+        .project()
+        .track("A1")
+        .unwrap()
+        .clips
+        .at(1)
+        .id
+        .clone();
     f.ok(json!({
         "method": "edit.move",
         "params": { "clips": [a2], "to": "100f", "alone": true }
@@ -255,7 +271,15 @@ fn paste_keyed_speed_with_linked_audio_starting_before_video_keeps_sync() {
 fn paste_with_key_timing_none_bakes_static_values_without_keyframes() {
     let mut f = Fixture::new(&[(10.0, true), (10.0, true)]);
     let a = f.append("m1", 0, 100);
-    let a1 = f.editor.project().track("A1").unwrap().clips[0].id.clone();
+    let a1 = f
+        .editor
+        .project()
+        .track("A1")
+        .unwrap()
+        .clips
+        .at(0)
+        .id
+        .clone();
     let b = f.append("m2", 0, 100);
     f.ok(json!({
         "method": "clip.set",
@@ -314,7 +338,15 @@ fn paste_none_bakes_split_clip_comp_at_source_in_and_unshares_grade() {
     let mut f = Fixture::new(&[(10.0, false), (10.0, false)]);
     let _first = f.append("m1", 0, 100);
     f.ok(json!({ "method": "edit.split", "params": { "at": "30f" } }));
-    let a = f.editor.project().track("V1").unwrap().clips[1].id.clone();
+    let a = f
+        .editor
+        .project()
+        .track("V1")
+        .unwrap()
+        .clips
+        .at(1)
+        .id
+        .clone();
     let b = f.append("m2", 0, 60);
 
     let added = f.ok(json!({

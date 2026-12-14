@@ -1,5 +1,5 @@
 use vidcut_project::error::{Error, Result};
-use vidcut_project::model::{Clip, Project};
+use vidcut_project::model::{ClipRef, Project};
 
 pub fn check(before: &Project, after: &Project) -> Result<()> {
     if before.open_id() != after.open_id()
@@ -19,8 +19,8 @@ pub fn check(before: &Project, after: &Project) -> Result<()> {
     Ok(())
 }
 
-fn moved(o: &Clip, track: &str, before: &Project, after: &Project) -> bool {
-    let Some((at, n)) = after.tracks.find(&o.id).zip(after.any_clip(&o.id)) else {
+fn moved(o: ClipRef<'_>, track: &str, before: &Project, after: &Project) -> bool {
+    let Some((at, n)) = after.tracks.find(o.id).zip(after.any_clip(o.id)) else {
         return false;
     };
     if after.tracks.at(at.track).id != track || (n.start != o.start && n.end() != o.end()) {
@@ -29,10 +29,10 @@ fn moved(o: &Clip, track: &str, before: &Project, after: &Project) -> bool {
     if n.start != o.start || n.end() >= o.end() {
         return false;
     }
-    let mut rest = o.clone();
+    let mut rest = o.to_clip();
     rest.move_head(n.duration);
     after.tracks.every_clip().any(|c| {
-        before.any_clip(&c.id).is_none()
+        before.any_clip(c.id).is_none()
             && c.media == o.media
             && c.source_in == rest.source_in
             && c.start != n.end()

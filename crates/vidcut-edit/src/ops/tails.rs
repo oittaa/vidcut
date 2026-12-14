@@ -9,7 +9,7 @@ use super::{
 use vidcut_project::error::Result;
 use vidcut_project::lookup;
 use vidcut_project::lookup::{check_source, locate, main_index};
-use vidcut_project::model::{Clip, Edge, Project};
+use vidcut_project::model::{Clip, ClipRef, Edge, Project};
 
 pub(super) struct Tail {
     pub id: String,
@@ -23,9 +23,9 @@ impl Tail {
         let mut own = Vec::new();
         for id in p.tied(id) {
             if let Some(c) = p.clip(&id).filter(|_| by > 0) {
-                let mut form = c.clone();
+                let mut form = c.to_clip();
                 form.duration += by;
-                form = in_media(p, form, "at this length").unwrap_or_else(|_| c.clone());
+                form = in_media(p, form, "at this length").unwrap_or_else(|_| c.to_clip());
                 own.extend((form.duration < c.duration + by).then_some(form));
             }
         }
@@ -44,7 +44,7 @@ struct Grown {
 }
 
 fn longer(p: &Project, (ti, ci): (usize, usize), by: i64) -> Result<i64> {
-    let mut c = p.tracks.at(ti).clips[ci].clone();
+    let mut c = p.tracks.at(ti).clips.at(ci).to_clip();
     c.duration += by;
     check_source(p, &c)?;
     Ok(c.duration)
@@ -120,7 +120,7 @@ fn room(p: &Project, ti: usize, part: &Taken, later: &Later) -> (i64, i64) {
         Some(_) => 0,
         None => row.clips.len(),
     });
-    let moved = |c: &Clip, t: i64| t + later.shift(ti, c.start);
+    let moved = |c: ClipRef<'_>, t: i64| t + later.shift(ti, c.start);
     let before = next.checked_sub(1).map(|k| row.clips.at(k));
     let from = before.map_or(0, |c| moved(c, c.end()));
     let until = (row.clips.get(next)).map_or(i64::MAX, |c| moved(c, c.start));
@@ -199,11 +199,10 @@ fn trim_main(p: &mut Project, main: usize, mut tails: Vec<Tail>) -> Result<()> {
     }
     moves.sort_unstable();
     let steps = follow::Steps::new(&moves, i64::MAX);
-    follow::follow(p, |_, x| {
+    follow::follow_steps(p, &steps, Some(&moves), |_, x| {
         let gone = steps.cut(x).is_some();
         (!gone).then(|| steps.place(x))
     });
-    p.tracks.clips_mut(main).shift_after(&moves);
     grow(p, grown);
     fit_beside(p, own);
     Ok(())
@@ -454,7 +453,7 @@ pub(super) fn gaps_across(
         let lead = parts.leads.first().unwrap_or(id);
         for id in std::iter::once(lead).chain(parts.rest.iter().map(|(id, _)| id)) {
             let (ti, ci) = locate(p, id)?;
-            let end = p.tracks.at(ti).clips[ci].end();
+            let end = p.tracks.at(ti).clips.at(ci).end();
             first.get_or_insert(end);
             homes.entry(ti).or_insert((end, frames));
         }

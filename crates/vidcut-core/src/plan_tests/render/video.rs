@@ -28,7 +28,7 @@ fn sections_of_an_inner_clip_end_with_the_run_of_the_compound_clip() {
     };
     let mut f = fixture();
     let id = f.append("m1", 0, 70);
-    let mut c = f.editor.project().clip(&id).unwrap().clone();
+    let mut c = f.editor.project().clip(&id).unwrap().to_clip();
     c.speed = Some(speed(&[(0, 0.0, 2.0), (10, 20.0, 1.0)]));
     let own = speed(&[(0, 0.0, 1.0), (20, 20.0, 2.0), (40, 60.0, 1.0)]);
     let made = composed_over(&own, &c, 0);
@@ -301,14 +301,14 @@ fn edge_dissolve_on_compound_clip_applies_ramps_to_both_sides() {
     let mut f = fixture();
     let a = f.append("m1", 0, 60);
     req(&mut f, "edit.compound", json!({"clips": [a]}));
-    let comp = f.editor.project().tracks.at(0).clips[0].id.clone();
+    let comp = f.editor.project().tracks.at(0).clips.at(0).id.clone();
     req(
         &mut f,
         "edit.trim",
         json!({"clip": comp, "edge": "tail", "to": "50f", "ripple": true}),
     );
     f.append("m2", 10, 60);
-    let right = f.editor.project().tracks.at(0).clips[1].id.clone();
+    let right = f.editor.project().tracks.at(0).clips.at(1).id.clone();
     let p = dissolve(&f, Some(&comp), Some(&right), 5, 5);
     let plan = flatten(&p, 0, 100).unwrap();
     assert_eq!(plan.video.len(), 3);
@@ -335,7 +335,7 @@ fn smooth_cut_on_compound_clip_keeps_smooth_transition() {
     let mut f = fixture();
     let a = f.append("m1", 0, 60);
     req(&mut f, "edit.compound", json!({"clips": [a]}));
-    let comp = f.editor.project().tracks.at(0).clips[0].id.clone();
+    let comp = f.editor.project().tracks.at(0).clips.at(0).id.clone();
     req(
         &mut f,
         "edit.trim",
@@ -393,7 +393,15 @@ fn composition_alone_keeps_below_for_adjustment() {
         "adjustment.add",
         json!({"at": "20f", "duration": "30f", "track": "V2"}),
     );
-    let id = f.editor.project().track("V2").unwrap().clips[0].id.clone();
+    let id = f
+        .editor
+        .project()
+        .track("V2")
+        .unwrap()
+        .clips
+        .at(0)
+        .id
+        .clone();
     let alone = composition_alone(f.editor.project(), &id).unwrap();
     assert_eq!(alone.range, (20, 50));
     assert_eq!(shown(&alone), vec!["adjustment+30 over m1@20+30"]);
@@ -623,7 +631,15 @@ fn flatten_clip_with_timeline_effects_toggles_upper_overlays_and_keeps_timeline_
         "adjustment.add",
         json!({"track": "V2", "at": "12f", "duration": "24f"}),
     );
-    let adj = f.editor.project().track("V2").unwrap().clips[0].id.clone();
+    let adj = f
+        .editor
+        .project()
+        .track("V2")
+        .unwrap()
+        .clips
+        .at(0)
+        .id
+        .clone();
     req(
         &mut f,
         "grade.set",
@@ -666,7 +682,15 @@ fn flatten_clip_with_timeline_effects_toggles_upper_overlays_and_keeps_timeline_
 fn flatten_clip_with_timeline_effects_keeps_upper_transitions_from_linked_audio() {
     let mut f = Fixture::new(&[(10.0, true)]);
     let _v = f.append("m1", 0, 48);
-    let a = f.editor.project().track("A1").unwrap().clips[0].id.clone();
+    let a = f
+        .editor
+        .project()
+        .track("A1")
+        .unwrap()
+        .clips
+        .at(0)
+        .id
+        .clone();
     req(&mut f, "track.add", json!({"kind": "video"}));
     req(
         &mut f,
@@ -764,7 +788,15 @@ fn nested_timeline_of_other_frame_size_fills_uhd_without_bars() {
         json!({"name": "UHD", "own": {"width": 3840, "height": 2160}}),
     );
     req(&mut f, "edit.append", json!({"timeline": vert}));
-    let clip = f.editor.project().track("V1").unwrap().clips[0].id.clone();
+    let clip = f
+        .editor
+        .project()
+        .track("V1")
+        .unwrap()
+        .clips
+        .at(0)
+        .id
+        .clone();
 
     let unmapped_of = |plan: &RenderPlan| -> Vec<bool> {
         let src = match &plan.video[0] {
@@ -1011,7 +1043,15 @@ fn nested_timeline_grade_retimed_tracks_pace_and_inner_follows() {
         "edit.append",
         json!({"timeline": t1, "range": "0f..40f"}),
     );
-    let host_c = f.editor.project().track("V1").unwrap().clips[0].id.clone();
+    let host_c = f
+        .editor
+        .project()
+        .track("V1")
+        .unwrap()
+        .clips
+        .at(0)
+        .id
+        .clone();
 
     let inspect = |p: &Project| -> (Vec<i64>, i64, usize, [f64; 9], [f64; 9]) {
         let plan = flatten_video(p, 0, 10).unwrap();

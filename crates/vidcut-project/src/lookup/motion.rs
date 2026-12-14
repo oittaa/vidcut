@@ -1,4 +1,4 @@
-use crate::model::{Clip, Project, Tracker};
+use crate::model::{ClipRef, Project, Tracker};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PathOption {
@@ -10,11 +10,13 @@ pub struct PathOption {
     pub has_path: bool,
 }
 
-pub fn takes(c: &Clip) -> bool {
+pub fn takes<'a>(c: impl Into<ClipRef<'a>>) -> bool {
+    let c = c.into();
     c.video && !c.is_block()
 }
 
-pub fn trackers(c: &Clip) -> impl Iterator<Item = (&str, &Tracker)> {
+pub fn trackers<'a>(c: impl Into<ClipRef<'a>>) -> impl Iterator<Item = (&'a str, &'a Tracker)> {
+    let c = c.into();
     let comp = c.picture.iter().flat_map(|x| x.composition.iter());
     let nodes = comp.flat_map(|k| &k.nodes);
     nodes.filter_map(|n| Some((n.name.as_str(), n.tool.tracker()?)))

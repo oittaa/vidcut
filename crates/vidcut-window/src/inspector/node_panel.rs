@@ -767,7 +767,9 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let clip = self.effects_clip().and_then(|id| p.clip(&id).cloned());
+        let clip = self
+            .effects_clip()
+            .and_then(|id| p.clip(&id).map(vidcut_project::model::ClipRef::to_clip));
         let Some(clip) = clip else {
             ui.label(dim("No clip at the playhead"));
             return;

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::effect_keys::Keyed;
 use crate::model::{
     AdaptiveMode, Appearance, ApplyMode, Background, BackgroundFill, BitmapMask, Blur,
-    BlurClipping, BlurFilter, BorderLevel, BrushImage, CircleShape, Clip, ClipExtend, ColorType,
+    BlurClipping, BlurFilter, BorderLevel, BrushImage, CircleShape, ClipExtend, ClipRef, ColorType,
     Composition, Connect, DaySky, EffectKind, EffectType, EffectValue, FastNoise, FilterMethod,
     FitCharacters, GradientKey, GradientRepeat, GradientStop, GradientType, ImageColorSpace,
     ImageDepth, ImageEdges, ImageFormat, ImageSampling, ImageSource, InterpolationSpace, JoinStyle,
@@ -3076,7 +3076,8 @@ pub struct Frames {
 }
 
 impl Frames {
-    pub fn of(p: &Project, c: &Clip) -> Self {
+    pub fn of<'a>(p: &Project, c: impl Into<ClipRef<'a>>) -> Self {
+        let c = c.into();
         let clock = FileClock::of(p, c);
         let content = c.content_at(c.start);
         let opening = clock.frame(content);
@@ -3584,8 +3585,9 @@ pub enum NodeInput {
     ColorImage8,
 }
 
-pub fn composition_size(p: &Project, c: &Clip) -> (u32, u32) {
-    let own = p.media(&c.media).and_then(|m| m.info.video.as_ref());
+pub fn composition_size<'a>(p: &Project, c: impl Into<ClipRef<'a>>) -> (u32, u32) {
+    let c = c.into();
+    let own = p.media(c.media).and_then(|m| m.info.video.as_ref());
     own.map_or_else(
         || {
             let f = p.format();

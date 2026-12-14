@@ -2,7 +2,7 @@ use crate::bridge::{self, Fonts};
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Stroke, Vec2, pos2, vec2};
 use serde_json::{Value, json};
 use vidcut_project::lru::Lru;
-use vidcut_project::model::{Clip, Project, Title, TitleKind, TitlePart, TrackKind};
+use vidcut_project::model::{Project, Title, TitleKind, TitlePart, TrackKind};
 use vidcut_project::nesting::Run;
 
 use crate::inspector::title_text::{Laid, Typing};
@@ -128,7 +128,7 @@ impl Shown {
     }
 }
 
-fn showing(p: &Project, at: i64) -> Vec<(&Clip, Title)> {
+fn showing(p: &Project, at: i64) -> Vec<(vidcut_project::model::ClipRef<'_>, Title)> {
     p.tracks
         .iter()
         .rev()
@@ -348,7 +348,7 @@ impl Workspace {
         let mut out = Vec::new();
         for (c, stored) in showing(&p, at) {
             let title = match &wanted {
-                Some((id, t)) if *id == c.id => t.clone(),
+                Some((id, t)) if id == c.id => t.clone(),
                 _ => stored,
             };
             let base = Title {

@@ -31,7 +31,7 @@ impl Clock {
             GradeOf::Timeline => Self::Timeline,
             GradeOf::Clip(id, _) | GradeOf::Group(id, _) => {
                 let (ti, ci) = locate(p, id)?;
-                Self::Clip(Box::new(p.tracks.at(ti).clips[ci].clone()))
+                Self::Clip(Box::new(p.tracks.at(ti).clips.at(ci).to_clip()))
             }
         })
     }

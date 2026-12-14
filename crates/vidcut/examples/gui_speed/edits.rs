@@ -10,7 +10,7 @@ use vidcut_commands::Envelope;
 use vidcut_core::Store;
 use vidcut_engine::live;
 use vidcut_media::card::device;
-use vidcut_project::model::{Clip, TrackView};
+use vidcut_project::model::{ClipRef, TrackView};
 
 const ROUNDS: usize = 9;
 const STEP: i64 = 12;
@@ -71,7 +71,7 @@ pub fn time(project: &Path) -> Result<()> {
     let tracks = p.tracks.iter();
     let all: Vec<String> = tracks.flat_map(|t| t.clips).map(|c| c.id.clone()).collect();
     let cut = |t: TrackView<'_>| {
-        let bare = |c: &Clip| {
+        let bare = |c: ClipRef<'_>| {
             let held = |end: &Option<String>| end.as_deref() == Some(c.id.as_str());
             let joined = t.transitions.iter().any(|x| held(&x.from) || held(&x.to));
             let graded = c.picture.as_ref().is_some_and(|p| p.grade.is_some());
@@ -79,7 +79,7 @@ pub fn time(project: &Path) -> Result<()> {
         };
         (t.clips.pairs().zip(t.clips.iter().skip(2)))
             .skip(t.clips.len() / 2)
-            .find(|([a, b], c)| a.end() == b.start && c.start > b.end() + STEP && bare(b))
+            .find(|([a, b], c)| a.end() == b.start && c.start > b.end() + STEP && bare(*b))
             .map(|([_, b], _)| (b.id.clone(), b.start, b.duration))
     };
     let (one, start, length) = cut(p.tracks.at(0)).context("no clip on V1 fits the edits")?;

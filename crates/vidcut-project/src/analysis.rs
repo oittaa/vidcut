@@ -1,7 +1,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Clip, Project, TrackKind, TrackView};
+use crate::model::{ClipRef, Project, TrackKind, TrackView};
 use crate::pace::Pace;
 use crate::time::Rational;
 
@@ -528,7 +528,8 @@ pub struct Span {
 }
 
 impl Span {
-    pub fn of_clip(c: &Clip, origin: f64, fps: Rational) -> Vec<Self> {
+    pub fn of_clip<'a>(c: impl Into<ClipRef<'a>>, origin: f64, fps: Rational) -> Vec<Self> {
+        let c = c.into();
         c.runs(c.start, c.end())
             .into_iter()
             .map(|(a, b)| Self {
@@ -889,7 +890,7 @@ pub fn black_parts(span: &Span, stats: &PictureStats, share: f64, min: i64) -> V
     out
 }
 
-pub fn boring(p: &Project, boring: i64, jump: i64) -> (Vec<&Clip>, Vec<&Clip>) {
+pub fn boring(p: &Project, boring: i64, jump: i64) -> (Vec<ClipRef<'_>>, Vec<ClipRef<'_>>) {
     let clips = p
         .tracks
         .iter()
@@ -912,7 +913,7 @@ pub enum Shot {
     Short,
 }
 
-pub fn shot(c: &Clip, boring: i64, jump: i64) -> Option<Shot> {
+pub fn shot(c: ClipRef<'_>, boring: i64, jump: i64) -> Option<Shot> {
     if c.duration > boring {
         return Some(Shot::Long);
     }

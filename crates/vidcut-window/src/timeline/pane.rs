@@ -1199,7 +1199,7 @@ impl crate::timeline::TimelineView {
             Some(Gesture::Roll { outgoing, .. }) => {
                 let incoming = p.find_clip(outgoing).and_then(|(ti, ci)| {
                     let t = p.tracks.at(ti);
-                    t.clips.starting(t.clips[ci].end())
+                    t.clips.starting(t.clips.at(ci).end())
                 });
                 std::iter::once(outgoing.clone())
                     .chain(incoming.map(|c| c.id.clone()))

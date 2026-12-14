@@ -312,8 +312,9 @@ pub fn checksum(p: &Project) -> Result<String> {
 pub fn parts(p: &Project) -> String {
     let clips = || p.tracks.iter().flat_map(|t| t.every_clip());
     let transitions: usize = p.tracks.iter().map(|t| t.transitions.len()).sum();
-    let count =
-        |of: &dyn Fn(&vidcut_project::model::Clip) -> bool| clips().filter(|c| of(c)).count();
+    let count = |of: &dyn Fn(vidcut_project::model::ClipRef<'_>) -> bool| {
+        clips().filter(|c| of(*c)).count()
+    };
     let sound = |of: &dyn Fn(&vidcut_project::model::ClipAudio) -> bool| {
         count(&|c| c.audio.as_ref().is_some_and(of))
     };

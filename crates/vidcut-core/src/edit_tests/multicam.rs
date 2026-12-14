@@ -222,7 +222,7 @@ fn multicam_reference_audio_copies_angle_one() {
         .tracks
         .iter()
         .filter(|t| t.kind == TrackKind::Audio)
-        .map(|t| (t.format, t.clips[0].media.clone()))
+        .map(|t| (t.format, t.clips.at(0).media.clone()))
         .collect();
     assert_eq!(
         ref_audio_tracks,
@@ -551,10 +551,10 @@ fn multicam_direct_audio_track_placement_populates_angle_and_channels() {
         "edit.append",
         json!({ "compound": &cid, "track": "A1" }),
     );
-    let c = &ed.project().track("A1").unwrap().clips[0];
+    let c = ed.project().track("A1").unwrap().clips.at(0);
     assert!(!c.video);
     assert_eq!(c.angle, Some(2));
-    assert_eq!(c.sound_channels, vec![0, 1]);
+    assert_eq!(*c.sound_channels, vec![0, 1]);
 }
 
 #[test]
@@ -614,16 +614,16 @@ fn multicam_all_mode_cut_and_switch_preserve_per_angle_audio_tracks() {
     assert_eq!(v1, vec![Some(1), Some(2)]);
     assert_eq!(a1, vec![Some(1)]);
     assert_eq!(a2, vec![Some(2)]);
-    let first_v1 = ed.project().track("V1").unwrap().clips[0].id.clone();
+    let first_v1 = ed.project().track("V1").unwrap().clips.at(0).id.clone();
     ok(
         &mut ed,
         &env,
         "multicam.switch",
         json!({ "angle": 2, "clips": [first_v1] }),
     );
-    assert_eq!(ed.project().track("V1").unwrap().clips[0].angle, Some(2));
-    assert_eq!(ed.project().track("A1").unwrap().clips[0].angle, Some(1));
-    assert_eq!(ed.project().track("A2").unwrap().clips[0].angle, Some(2));
+    assert_eq!(ed.project().track("V1").unwrap().clips.at(0).angle, Some(2));
+    assert_eq!(ed.project().track("A1").unwrap().clips.at(0).angle, Some(1));
+    assert_eq!(ed.project().track("A2").unwrap().clips.at(0).angle, Some(2));
 }
 
 #[test]
@@ -668,15 +668,19 @@ fn multicam_otio_unpack_restores_clip_markers_and_decompose_preserves_channels()
     ok(&mut ed2, &env, "timeline.import", json!({ "otio": doc }));
     let k2 = &ed2.project().compounds[0];
     assert!(k2.markers.is_empty());
-    assert_eq!(k2.tracks.at(0).clips[0].markers.len(), 1);
-    assert_eq!(k2.tracks.at(0).clips[0].markers[0].at, 15);
-    assert_eq!(k2.tracks.at(0).clips[0].markers[0].name, "Cue");
-    assert_eq!(k2.tracks.at(2).clips[0].markers.len(), 1);
-    assert_eq!(k2.tracks.at(2).clips[0].markers[0].at, 15);
-    let v1_id = ed.project().track("V1").unwrap().clips[0].id.clone();
+    assert_eq!(k2.tracks.at(0).clips.at(0).markers.len(), 1);
+    assert_eq!(k2.tracks.at(0).clips.at(0).markers[0].at, 15);
+    assert_eq!(k2.tracks.at(0).clips.at(0).markers[0].name, "Cue");
+    assert_eq!(k2.tracks.at(2).clips.at(0).markers.len(), 1);
+    assert_eq!(k2.tracks.at(2).clips.at(0).markers[0].at, 15);
+    let v1_id = ed.project().track("V1").unwrap().clips.at(0).id.clone();
     ok(&mut ed, &env, "edit.decompose", json!({ "clips": [v1_id] }));
     assert_eq!(
-        ed.project().track("A1").unwrap().clips[0]
+        ed.project()
+            .track("A1")
+            .unwrap()
+            .clips
+            .at(0)
             .audio
             .as_ref()
             .unwrap()
@@ -684,7 +688,11 @@ fn multicam_otio_unpack_restores_clip_markers_and_decompose_preserves_channels()
         vec![0]
     );
     assert_eq!(
-        ed.project().track("A2").unwrap().clips[0]
+        ed.project()
+            .track("A2")
+            .unwrap()
+            .clips
+            .at(0)
             .audio
             .as_ref()
             .unwrap()
@@ -774,10 +782,10 @@ fn multicam_source_tracks_patching_respects_audio_layout_and_lead_sound() {
         }),
     );
     assert!(ed.project().track("V1").unwrap().clips.is_empty());
-    let a1 = &ed.project().track("A1").unwrap().clips[0];
+    let a1 = ed.project().track("A1").unwrap().clips.at(0);
     assert!(!a1.video);
     assert_eq!(a1.angle, Some(2));
-    assert_eq!(a1.sound_channels, vec![0]);
+    assert_eq!(*a1.sound_channels, vec![0]);
 }
 
 #[test]
@@ -805,7 +813,15 @@ fn multicam_copied_markers_rescale_duration_across_fps_and_conform() {
         .as_str()
         .unwrap()
         .to_string();
-    let mut clip = ed.project().compound(&cid).unwrap().tracks.at(0).clips[0].clone();
+    let mut clip = ed
+        .project()
+        .compound(&cid)
+        .unwrap()
+        .tracks
+        .at(0)
+        .clips
+        .at(0)
+        .to_clip();
     assert_eq!((clip.markers[0].at, clip.markers[0].duration), (2, 2));
     let r = vidcut_project::conform::Rates::new(
         Rational::new(24, 1).unwrap(),

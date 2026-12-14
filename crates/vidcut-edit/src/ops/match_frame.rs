@@ -1,7 +1,7 @@
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::TrackView;
 use vidcut_project::model::Tracks;
-use vidcut_project::model::{Clip, Compound, Marks, Media, Project, TrackKind};
+use vidcut_project::model::{ClipRef, Compound, Marks, Media, Project, TrackKind};
 use vidcut_project::pace::{per_frame, shown_frame};
 use vidcut_project::time::{Rational, rescale};
 
@@ -14,10 +14,10 @@ pub struct Source {
     pub marks: Marks,
 }
 
-fn matchable(p: &Project, c: &Clip) -> bool {
+fn matchable(p: &Project, c: ClipRef<'_>) -> bool {
     match &c.compound {
         Some(_) => p.clip_compound(c).is_some(),
-        None => !c.is_generator() && p.media(&c.media).is_some(),
+        None => !c.is_generator() && p.media(c.media).is_some(),
     }
 }
 
@@ -38,23 +38,23 @@ fn under<'a>(
     p: &Project,
     tracks: Vec<TrackView<'a>>,
     at: i64,
-    take: impl Fn(&Clip) -> bool,
-) -> Option<&'a Clip> {
+    take: impl Fn(ClipRef<'_>) -> bool,
+) -> Option<ClipRef<'a>> {
     tracks
         .into_iter()
-        .find_map(|t| (t.clips.under(at)).filter(|c| matchable(p, c) && take(c)))
+        .find_map(|t| (t.clips.under(at)).filter(|&c| matchable(p, c) && take(c)))
 }
 
 fn pick<'a>(
     p: &Project,
     tracks: impl IntoIterator<Item = TrackView<'a>>,
     at: i64,
-) -> Option<&'a Clip> {
+) -> Option<ClipRef<'a>> {
     under(p, ranked(tracks), at, |_| true)
 }
 
 pub fn target(p: &Project, selected: &[String], at: i64) -> Option<String> {
-    under(p, ordered(&p.tracks), at, |c| selected.contains(&c.id))
+    under(p, ordered(&p.tracks), at, |c| selected.contains(c.id))
         .or_else(|| pick(p, &p.tracks, at))
         .map(|c| c.id.clone())
 }
@@ -63,7 +63,7 @@ fn media_frame(p: &Project, m: &Media, fps: Rational, source: i64) -> i64 {
     shown_frame(per_frame(m, p.settings.fps, fps), source as f64)
 }
 
-fn file_source(p: &Project, c: &Clip, m: &Media, fps: Rational, at: i64) -> Source {
+fn file_source(p: &Project, c: ClipRef<'_>, m: &Media, fps: Rational, at: i64) -> Source {
     let end = p.clip_frames(m).max(1);
     let (lo, hi) = c.shown();
     let mark_in = media_frame(p, m, fps, lo).clamp(0, end - 1);
@@ -81,7 +81,7 @@ fn file_source(p: &Project, c: &Clip, m: &Media, fps: Rational, at: i64) -> Sour
     }
 }
 
-fn compound_source(p: &Project, c: &Clip, k: &Compound, at: i64) -> Source {
+fn compound_source(p: &Project, c: ClipRef<'_>, k: &Compound, at: i64) -> Source {
     let to = |x: i64| rescale(x, p.fps(), k.fps);
     let end = k.frames.max(1);
     let (lo, hi) = c.shown();
@@ -104,9 +104,9 @@ fn compound_source(p: &Project, c: &Clip, k: &Compound, at: i64) -> Source {
     }
 }
 
-fn source_in(p: &Project, c: &Clip, fps: Rational, at: i64, depth: usize) -> Result<Source> {
+fn source_in(p: &Project, c: ClipRef<'_>, fps: Rational, at: i64, depth: usize) -> Result<Source> {
     let Some(k) = p.clip_compound(c) else {
-        let m = (p.media(&c.media))
+        let m = (p.media(c.media))
             .filter(|_| !c.is_generator())
             .ok_or_else(|| Error::invalid(format!("{} plays no file", c.id)))?;
         return Ok(file_source(p, c, m, fps, at));
@@ -142,7 +142,7 @@ pub fn inside(p: &Project, k: &Compound, at: i64) -> Result<Source> {
     source_in(p, under, k.fps, at, 0)
 }
 
-fn first_at(c: &Clip, hit: impl Fn(i64) -> bool) -> Option<i64> {
+fn first_at(c: ClipRef<'_>, hit: impl Fn(i64) -> bool) -> Option<i64> {
     let pace = c.pace();
     (c.start..c.end()).find(|&t| {
         hit(match &c.speed {
@@ -169,7 +169,7 @@ fn showing(p: &Project, tracks: &Tracks, fps: Rational, s: &Source) -> Vec<i64> 
     };
     (ranked(tracks).into_iter())
         .flat_map(TrackView::every_clip)
-        .filter(|c| c.media == s.media && c.compound.is_none() && !c.is_generator())
+        .filter(|c| *c.media == s.media && c.compound.is_none() && !c.is_generator())
         .filter_map(|c| first_at(c, |x| media_frame(p, m, fps, x) == s.frame))
         .collect()
 }

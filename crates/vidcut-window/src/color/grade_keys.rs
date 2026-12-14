@@ -152,7 +152,7 @@ impl Span {
                 Some(Self {
                     lo: c.start as f64,
                     hi: c.end() as f64,
-                    clip: Some(c.clone()),
+                    clip: Some(c.to_clip()),
                     sizing,
                 })
             }

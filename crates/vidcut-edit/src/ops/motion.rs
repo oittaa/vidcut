@@ -7,9 +7,9 @@ use vidcut_project::composition::Frames;
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
-    Clip, Connect, EffectMask, EffectMaskShape, EffectValue, FindValues, Grade, MotionPath,
-    NumberOutput, PathBend, PathCenter, PathFollow, PathSample, Pattern, PatternKind, PointOutput,
-    Project, Subject, Tracker, Tracks,
+    Clip, ClipRef, Connect, EffectMask, EffectMaskShape, EffectValue, FindValues, Grade,
+    MotionPath, NumberOutput, PathBend, PathCenter, PathFollow, PathSample, Pattern, PatternKind,
+    PointOutput, Project, Subject, Tracker, Tracks,
 };
 use vidcut_project::motion::{self, Area};
 use vidcut_project::pace::FileClock;
@@ -58,7 +58,7 @@ fn no_picture(id: &str) -> Error {
     ))
 }
 
-fn clip_of<'a>(p: &'a Project, id: &str) -> Result<&'a Clip> {
+fn clip_of<'a>(p: &'a Project, id: &str) -> Result<ClipRef<'a>> {
     let (ti, ci) = locate(p, id)?;
     let c = p.tracks.at(ti).clips.at(ci);
     match takes(c) {
@@ -74,13 +74,15 @@ fn no_tracker(id: &str, tracker: &str) -> Error {
     ))
 }
 
-fn tracker_of<'a>(c: &'a Clip, tracker: &str) -> Result<&'a Tracker> {
+fn tracker_of<'a>(c: impl Into<ClipRef<'a>>, tracker: &str) -> Result<&'a Tracker> {
+    let c = c.into();
     let comp = c.picture.as_ref().and_then(|x| x.composition.as_ref());
     let t = comp.and_then(|x| x.node(tracker)?.tool.tracker());
-    t.ok_or_else(|| no_tracker(&c.id, tracker))
+    t.ok_or_else(|| no_tracker(c.id, tracker))
 }
 
-fn unlocked(c: &Clip, tracker: &str) -> Result<()> {
+fn unlocked<'a>(c: impl Into<ClipRef<'a>>, tracker: &str) -> Result<()> {
+    let c = c.into();
     let comp = c.picture.as_ref().and_then(|x| x.composition.as_ref());
     match comp.and_then(|x| x.node(tracker)).is_some_and(|n| n.locked) {
         true => Err(super::comp::locked(tracker)),
@@ -113,7 +115,12 @@ pub(super) fn no_pattern(tracker: &str, k: u32, count: usize) -> Error {
     Error::invalid(format!("{tracker} has no pattern {k}: {have}"))
 }
 
-pub(super) fn pattern_of<'a>(c: &'a Clip, tracker: &str, k: u32) -> Result<&'a Pattern> {
+pub(super) fn pattern_of<'a>(
+    c: impl Into<ClipRef<'a>>,
+    tracker: &str,
+    k: u32,
+) -> Result<&'a Pattern> {
+    let c = c.into();
     let t = tracker_of(c, tracker)?;
     Ok(&t.patterns[index(t, tracker, k)?])
 }
@@ -133,7 +140,7 @@ fn named(name: &str) -> Option<String> {
     Some(name.trim().to_string()).filter(|n| !n.is_empty())
 }
 
-fn paths(c: &Clip) -> impl Iterator<Item = &MotionPath> {
+fn paths<'a>(c: impl Into<ClipRef<'a>>) -> impl Iterator<Item = &'a MotionPath> {
     let patterns = trackers(c).flat_map(|(_, t)| &t.patterns);
     patterns.filter_map(|x| x.path.as_ref())
 }
@@ -408,7 +415,8 @@ pub fn list(p: &Project, ids: Option<&[String]>, at: Option<i64>, samples: bool)
     Ok(json!({ "clips": clips }))
 }
 
-pub(crate) fn violation(c: &Clip) -> Option<String> {
+pub(crate) fn violation<'a>(c: impl Into<ClipRef<'a>>) -> Option<String> {
+    let c = c.into();
     if paths(c).next().is_some() && !takes(c) {
         return Some(format!(
             "{}: motion paths on a clip with no source picture",
@@ -436,7 +444,7 @@ pub fn findable(
     replace: bool,
 ) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks.at(ti).clips[ci];
+    let c = p.tracks.at(ti).clips.at(ci);
     if !takes(c) {
         return Err(no_picture(id));
     }
@@ -455,10 +463,14 @@ pub fn findable(
 
 pub fn find_values(p: &Project, id: &str, tracker: &str) -> Option<FindValues> {
     let (ti, ci) = locate(p, id).ok()?;
-    tracker_of(&p.tracks.at(ti).clips[ci], tracker).ok()?.find
+    tracker_of(p.tracks.at(ti).clips.at(ci), tracker).ok()?.find
 }
 
-pub fn file_frames(p: &Project, c: &Clip) -> ((i64, i64), f64) {
+pub fn file_frames<'a>(
+    p: &Project,
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
+) -> ((i64, i64), f64) {
+    let c = c.into();
     let clock = FileClock::of(p, c);
     let (lo, hi) = c.shown();
     let rate = clock.rate(p.fps().as_f64());
@@ -515,8 +527,8 @@ pub fn start(
     (frame, length): (i64, Option<u32>),
 ) -> Result<Start> {
     let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks.at(ti).clips[ci];
-    let media = p.media(&c.media).filter(|m| takes(c) && !m.is_still());
+    let c = p.tracks.at(ti).clips.at(ci);
+    let media = p.media(c.media).filter(|m| takes(c) && !m.is_still());
     if media.is_none() {
         return Err(Error::invalid(format!(
             "{id} has no moving source picture: a track follows a thing in footage or an image \
@@ -703,7 +715,7 @@ pub fn found(
     Ok(json!({ "clip": id, "node": tracker, "patterns": patterns }))
 }
 
-fn first_tracker(c: &Clip) -> Option<String> {
+fn first_tracker(c: ClipRef<'_>) -> Option<String> {
     trackers(c).next().map(|(name, _)| name.to_string())
 }
 

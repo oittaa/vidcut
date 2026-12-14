@@ -1,11 +1,12 @@
 use crate::error::{Error, Result};
-use crate::model::{Clip, Project};
+use crate::model::{ClipRef, Project};
 
-fn pictured(p: &Project, c: &Clip) -> bool {
-    !c.video && (p.tied(&c.id).iter()).any(|x| p.clip(x).is_some_and(|y| y.video))
+fn pictured(p: &Project, c: ClipRef<'_>) -> bool {
+    !c.video && (p.tied(c.id).iter()).any(|x| p.clip(x).is_some_and(|y| y.video))
 }
 
-pub fn able(p: &Project, c: &Clip) -> Result<()> {
+pub fn able<'a>(p: &Project, c: impl Into<ClipRef<'a>>) -> Result<()> {
+    let c = c.into();
     if c.generator.is_some() || c.title.is_some() {
         return Err(Error::invalid(format!(
             "{} is a title or a generator: it takes no takes",

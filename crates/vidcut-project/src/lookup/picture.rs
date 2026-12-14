@@ -3,10 +3,11 @@ use serde_json::{Value, json};
 use crate::error::{Error, Result};
 use crate::lookup::locate;
 use crate::model::{
-    Clip, DynamicZoom, Effect, EffectKind, GaussianBlur, Project, Stabilization, TrackKind, ZoomBox,
+    ClipRef, DynamicZoom, Effect, EffectKind, GaussianBlur, Project, Stabilization, TrackKind,
+    ZoomBox,
 };
 
-pub fn steadies(p: &Project, ti: usize, c: &Clip) -> Result<Vec<crate::model::Media>> {
+pub fn steadies(p: &Project, ti: usize, c: ClipRef<'_>) -> Result<Vec<crate::model::Media>> {
     takes(p, ti, c)?;
     let shown = match p.clip_compound(c) {
         Some(_) if !c.is_generator() => {
@@ -15,7 +16,7 @@ pub fn steadies(p: &Project, ti: usize, c: &Clip) -> Result<Vec<crate::model::Me
             Some(all)
         }
         _ => p
-            .media(&c.media)
+            .media(c.media)
             .filter(|m| !c.is_block() && m.info.video.is_some())
             .map(|m| vec![m.clone()]),
     };
@@ -27,7 +28,7 @@ pub fn steadies(p: &Project, ti: usize, c: &Clip) -> Result<Vec<crate::model::Me
     })
 }
 
-fn inside(p: &Project, c: &Clip, all: &mut Vec<crate::model::Media>) {
+fn inside(p: &Project, c: ClipRef<'_>, all: &mut Vec<crate::model::Media>) {
     match p.clip_compound(c) {
         Some(k) => {
             for inner in p.compound_tracks(k).every_clip() {
@@ -35,7 +36,7 @@ fn inside(p: &Project, c: &Clip, all: &mut Vec<crate::model::Media>) {
             }
         }
         None => {
-            if let Some(m) = p.media(&c.media)
+            if let Some(m) = p.media(c.media)
                 && !all.iter().any(|a| a.id == m.id)
             {
                 all.push(m.clone());
@@ -46,10 +47,10 @@ fn inside(p: &Project, c: &Clip, all: &mut Vec<crate::model::Media>) {
 
 pub fn reframable(p: &Project, id: &str) -> Result<crate::model::Media> {
     let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks.at(ti).clips[ci];
+    let c = p.tracks.at(ti).clips.at(ci);
     takes(p, ti, c)?;
     let media = p
-        .media(&c.media)
+        .media(c.media)
         .filter(|m| !c.is_block() && m.info.video.is_some() && !m.is_still());
     media.cloned().ok_or_else(|| {
         Error::invalid(format!(
@@ -59,15 +60,18 @@ pub fn reframable(p: &Project, id: &str) -> Result<crate::model::Media> {
     })
 }
 
-pub fn has_picture(c: &Clip) -> bool {
+pub fn has_picture<'a>(c: impl Into<ClipRef<'a>>) -> bool {
+    let c = c.into();
     c.video && (c.generator.is_none() || c.draws())
 }
 
-pub fn takes_effects(c: &Clip) -> bool {
+pub fn takes_effects<'a>(c: impl Into<ClipRef<'a>>) -> bool {
+    let c = c.into();
     has_picture(c) && !c.generates()
 }
 
-pub fn takes(p: &Project, ti: usize, c: &Clip) -> Result<()> {
+pub fn takes<'a>(p: &Project, ti: usize, c: impl Into<ClipRef<'a>>) -> Result<()> {
+    let c = c.into();
     if c.generator.is_some() && !c.draws() {
         return Err(Error::invalid(format!(
             "{} is a block from another editor's file, which plays as a gap",
@@ -80,7 +84,8 @@ pub fn takes(p: &Project, ti: usize, c: &Clip) -> Result<()> {
     Ok(())
 }
 
-pub fn shown(c: &Clip) -> Value {
+pub fn shown<'a>(c: impl Into<ClipRef<'a>>) -> Value {
+    let c = c.into();
     let p = c.picture.clone().unwrap_or_default();
     let crop = p.crop;
     json!({
@@ -116,7 +121,7 @@ pub fn shown(c: &Clip) -> Value {
 
 pub fn lens_analyzable(p: &Project, id: &str) -> Result<Vec<crate::model::Media>> {
     let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks.at(ti).clips[ci];
+    let c = p.tracks.at(ti).clips.at(ci);
     steadies(p, ti, c).map_err(|_| {
         Error::invalid(format!(
             "{id} takes no Lens Correction analysis: only a clip of a file or a compound clip does"

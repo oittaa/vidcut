@@ -6,7 +6,9 @@ use vidcut_plan::render::ducking::{self, Measured, Unmeasured};
 use vidcut_plan::render::{self, AudioPiece, RenderPlan, Sound, VideoPiece};
 use vidcut_play::player;
 use vidcut_project::lru::Uncapped;
-use vidcut_project::model::{Clip, Media, Title, TrackKind, TrackView, Transition};
+#[cfg(test)]
+use vidcut_project::model::Clip;
+use vidcut_project::model::{ClipRef, Media, Title, TrackKind, TrackView, Transition};
 #[cfg(test)]
 use vidcut_project::shared::Shared;
 use vidcut_project::shared::SharedVec;
@@ -147,7 +149,7 @@ pub(super) fn build_sound(
     )
 }
 
-fn clip_audio_same(w: &Clip, n: &Clip) -> bool {
+fn clip_audio_same(w: ClipRef<'_>, n: ClipRef<'_>) -> bool {
     w.start == n.start
         && w.duration == n.duration
         && w.source_in == n.source_in
@@ -248,7 +250,15 @@ pub(super) fn audio_unchanged(prev: &Project, now: &Project) -> bool {
     if !(SharedVec::ptr_eq(&prev.compounds, &now.compounds) || prev.compounds == now.compounds) {
         return false;
     }
-    if !(SharedVec::ptr_eq(&prev.nested, &now.nested) || prev.nested == now.nested) {
+    let open = now.checked_out_timeline();
+    let nested_same = SharedVec::ptr_eq(&prev.nested, &now.nested)
+        || (prev.checked_out_timeline() == open
+            && prev.nested.len() == now.nested.len()
+            && prev.nested.iter().zip(&now.nested).all(|(a, b)| {
+                (open.is_some() && Some(a.id.as_str()) == open && Some(b.id.as_str()) == open)
+                    || a == b
+            }));
+    if !nested_same {
         return false;
     }
     if prev.media != now.media {
@@ -265,7 +275,11 @@ pub(super) fn audio_unchanged(prev: &Project, now: &Project) -> bool {
             return false;
         }
     }
-    for change in now.tracks.changed(&prev.tracks) {
+    let diff = now.tracks.row_diff(&prev.tracks);
+    if diff.shifted.iter().any(|r| r.has_audio) {
+        return false;
+    }
+    for change in diff.changed {
         let same = match (change.was, change.now) {
             (Some(w), Some(n)) => {
                 (w.clip.audio.is_none() && n.clip.audio.is_none())
@@ -438,5 +452,26 @@ mod tests {
             })
             .sum();
         assert_eq!(sum, plan.samples());
+    }
+
+    #[test]
+    fn audio_unchanged_ignores_open_timeline_nested_mirror() {
+        let mut before = Project::new(Settings::default());
+        let tl1 = before.new_timeline("TL1".into(), String::new());
+        before.add_timeline(tl1);
+        let tl2 = before.new_timeline("TL2".into(), String::new());
+        before.timelines.push(tl2);
+        before.tracks = sample_project().tracks;
+        vidcut_project::nesting::synced(&mut before);
+
+        let mut video_only = before.clone();
+        video_only.tracks.clip_mut(0, 0).enabled = false;
+        vidcut_project::nesting::synced(&mut video_only);
+        assert!(audio_unchanged(&before, &video_only));
+
+        let mut audio_off = before.clone();
+        audio_off.tracks.clip_mut(1, 0).enabled = false;
+        vidcut_project::nesting::synced(&mut audio_off);
+        assert!(!audio_unchanged(&before, &audio_off));
     }
 }

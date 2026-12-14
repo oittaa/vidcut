@@ -29,7 +29,7 @@ pub(super) fn repace(
             let (start, end) = range(&forms[0], &forms[at]);
             let by = forms[at].start - start;
             forms[at].duration = end - start;
-            for c in forms.iter_mut().filter(|c| paced(p, c)) {
+            for c in forms.iter_mut().filter(|c| paced(p, c.as_ref())) {
                 c.start += by;
             }
         }
@@ -97,15 +97,15 @@ pub(super) fn forms(
     let new = in_media(p, new, how)?;
     let mut forms = Vec::new();
     for id in p.tied(&old.id) {
-        let Some(c) = p.clip(&id) else {
+        let Some(c) = p.clip(&id).map(vidcut_project::model::ClipRef::to_clip) else {
             continue;
         };
-        forms.push(match paced(p, c) {
+        forms.push(match paced(p, &c) {
             true => {
-                let n = beside((old, &new), c, range(&new, c));
-                around(p, keyed(c, n, &keys), new.start, how)?
+                let n = beside((old, &new), &c, range(&new, &c));
+                around(p, keyed(&c, n, &keys), new.start, how)?
             }
-            false => c.clone(),
+            false => c,
         });
     }
     forms.insert(0, keyed(old, new, &keys));
@@ -137,7 +137,7 @@ fn beside((old, new): (&Clip, &Clip), c: &Clip, (start, end): (i64, i64)) -> Cli
 }
 
 pub(super) fn voiced(c: &Clip, n: &mut Clip) {
-    if has_keys(n)
+    if has_keys(n.as_ref())
         && !has_keys(c)
         && let Some(a) = n.audio.as_mut()
         && a.elastic_wave.is_off()

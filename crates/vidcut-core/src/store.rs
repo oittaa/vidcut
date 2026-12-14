@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
-use rusqlite::{Connection, OpenFlags, Transaction, params};
+use rusqlite::types::Value as SqlValue;
+use rusqlite::{Connection, OpenFlags, Transaction, params, params_from_iter};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -1782,6 +1783,48 @@ fn row_id(track: &str, layer: usize) -> Cow<'_, str> {
     }
 }
 
+struct BulkRun<'a> {
+    row: String,
+    lo: i64,
+    hi: i64,
+    delta: i64,
+    run: vidcut_project::model::ShiftedRun<'a>,
+}
+
+fn exec_row_runs<'a>(
+    tx: &Transaction<'_>,
+    owner: &str,
+    row_group: Vec<BulkRun<'a>>,
+) -> Result<Vec<vidcut_project::model::ShiftedRun<'a>>> {
+    let mut pos_runs = Vec::new();
+    let mut neg_runs = Vec::new();
+    for item in row_group {
+        if item.delta > 0 {
+            pos_runs.push(item);
+        } else {
+            neg_runs.push(item);
+        }
+    }
+    pos_runs.sort_unstable_by_key(|a| std::cmp::Reverse(a.lo));
+    neg_runs.sort_unstable_by_key(|a| a.lo);
+    let mut written: Vec<(i64, i64)> = Vec::new();
+    let mut fallback = Vec::new();
+    for item in pos_runs.into_iter().chain(neg_runs) {
+        if written.iter().any(|&(a, b)| item.lo <= b && a <= item.hi) {
+            fallback.push(item.run);
+            continue;
+        }
+        tx.prepare_cached(
+            "UPDATE clips SET start = start + ?1 WHERE owner = ?2 AND track_id = ?3 AND start >= ?4 AND start <= ?5",
+        )
+        .map_err(|e| Error::internal(e.to_string()))?
+        .execute(params![item.delta, owner, item.row, item.lo, item.hi])
+        .map_err(|e| Error::internal(e.to_string()))?;
+        written.push((item.lo + item.delta, item.hi + item.delta));
+    }
+    Ok(fallback)
+}
+
 fn sync_tracks(
     tx: &Transaction<'_>,
     owner: &str,
@@ -1824,8 +1867,148 @@ fn sync_tracks(
             upsert_track(tx, owner, ord, t)?;
         }
     }
-    for e in new.edited(old) {
+    let diff = new.diff(old);
+    let mut upserts = Vec::with_capacity(diff.clips.len());
+    for e in diff.clips {
         match (e.was, e.now) {
+            (Some(was), None) => {
+                tx.prepare_cached("DELETE FROM clips WHERE owner = ?1 AND id = ?2")
+                    .map_err(|e| Error::internal(e.to_string()))?
+                    .execute(params![owner, was.clip.id])
+                    .map_err(|e| Error::internal(e.to_string()))?;
+            }
+            pair => upserts.push(pair),
+        }
+    }
+    let mut by_row: HashMap<(&str, usize), Vec<vidcut_project::model::ShiftedRun<'_>>> =
+        HashMap::new();
+    for run in diff.shifted {
+        by_row.entry((run.track, run.layer)).or_default().push(run);
+    }
+    const BULK_CHUNK: usize = 64;
+    let mut fallback = Vec::new();
+    let mut groups: Vec<Vec<BulkRun<'_>>> = Vec::new();
+    for ((track, layer), runs) in by_row {
+        let row = row_id(track, layer).into_owned();
+        let old_row = old_map.get(track).and_then(|(_, t)| t.row(layer));
+        let sorted = old_row.is_some_and(|r| r.is_sorted());
+        let mut valid = Vec::new();
+        for run in runs {
+            let Some(old_r) = old_row.filter(|_| sorted && run.count > 0) else {
+                fallback.push(run);
+                continue;
+            };
+            let (Some(lo), Some(hi)) = (
+                old_r.placed_at(run.was_from),
+                old_r.placed_at(run.was_from + run.count - 1),
+            ) else {
+                fallback.push(run);
+                continue;
+            };
+            let left_ok = run.was_from == 0
+                || old_r
+                    .placed_at(run.was_from - 1)
+                    .is_some_and(|p| p.start < lo.start);
+            let right_ok = run.was_from + run.count == old_r.len()
+                || old_r
+                    .placed_at(run.was_from + run.count)
+                    .is_some_and(|n| hi.start < n.start);
+            if !left_ok || !right_ok {
+                fallback.push(run);
+            } else {
+                valid.push(BulkRun {
+                    row: row.clone(),
+                    lo: lo.start,
+                    hi: hi.start,
+                    delta: run.delta,
+                    run,
+                });
+            }
+        }
+        valid.sort_unstable_by_key(|r| r.lo);
+        let mut prev_hi: Option<i64> = None;
+        let mut disjoint = Vec::with_capacity(valid.len());
+        for item in valid {
+            if prev_hi.is_some_and(|hi| item.lo <= hi) {
+                fallback.push(item.run);
+            } else {
+                prev_hi = Some(item.hi);
+                disjoint.push(item);
+            }
+        }
+        if !disjoint.is_empty() {
+            groups.push(disjoint);
+        }
+    }
+    let mut chunks: Vec<Vec<BulkRun<'_>>> = Vec::new();
+    let mut cur: Vec<BulkRun<'_>> = Vec::new();
+    for group in groups {
+        if group.len() > BULK_CHUNK {
+            if !cur.is_empty() {
+                chunks.push(std::mem::take(&mut cur));
+            }
+            for item in exec_row_runs(tx, owner, group)? {
+                fallback.push(item);
+            }
+            continue;
+        }
+        if !cur.is_empty() && cur.len() + group.len() > BULK_CHUNK {
+            chunks.push(std::mem::take(&mut cur));
+        }
+        cur.extend(group);
+    }
+    if !cur.is_empty() {
+        chunks.push(cur);
+    }
+    for chunk in chunks {
+        if chunk.len() == 1 {
+            let r = &chunk[0];
+            tx.prepare_cached(
+                "UPDATE clips SET start = start + ?1 WHERE owner = ?2 AND track_id = ?3 AND start >= ?4 AND start <= ?5",
+            )
+            .map_err(|e| Error::internal(e.to_string()))?
+            .execute(params![r.delta, owner, r.row, r.lo, r.hi])
+            .map_err(|e| Error::internal(e.to_string()))?;
+            continue;
+        }
+        let min_lo = chunk.iter().map(|r| r.lo).min().unwrap_or(0);
+        let max_hi = chunk.iter().map(|r| r.hi).max().unwrap_or(0);
+        let mut sql = String::from("UPDATE clips SET start = CASE");
+        let mut args: Vec<SqlValue> = Vec::with_capacity(3 + chunk.len() * 7);
+        for r in &chunk {
+            sql.push_str(" WHEN track_id = ? AND start >= ? AND start <= ? THEN start + ?");
+            args.push(SqlValue::Text(r.row.clone()));
+            args.push(SqlValue::Integer(r.lo));
+            args.push(SqlValue::Integer(r.hi));
+            args.push(SqlValue::Integer(r.delta));
+        }
+        sql.push_str(" ELSE start END WHERE owner = ? AND start >= ? AND start <= ? AND (");
+        args.push(SqlValue::Text(owner.to_string()));
+        args.push(SqlValue::Integer(min_lo));
+        args.push(SqlValue::Integer(max_hi));
+        for (idx, r) in chunk.iter().enumerate() {
+            if idx > 0 {
+                sql.push_str(" OR ");
+            }
+            sql.push_str("(track_id = ? AND start >= ? AND start <= ?)");
+            args.push(SqlValue::Text(r.row.clone()));
+            args.push(SqlValue::Integer(r.lo));
+            args.push(SqlValue::Integer(r.hi));
+        }
+        sql.push(')');
+        tx.execute(&sql, params_from_iter(args))
+            .map_err(|e| Error::internal(e.to_string()))?;
+    }
+    for run in fallback {
+        for c in run.iter() {
+            tx.prepare_cached("UPDATE clips SET start = ?1 WHERE owner = ?2 AND id = ?3")
+                .map_err(|e| Error::internal(e.to_string()))?
+                .execute(params![c.start, owner, c.id])
+                .map_err(|e| Error::internal(e.to_string()))?;
+        }
+    }
+    for (was, now) in upserts {
+        match (was, now) {
             (Some(was), Some(now)) if was.clip.same_but_start(now.clip) => {
                 tx.prepare_cached(
                     "UPDATE clips SET track_id = ?1, start = ?2 WHERE owner = ?3 AND id = ?4",
@@ -1839,7 +2022,16 @@ fn sync_tracks(
                 ])
                 .map_err(|e| Error::internal(e.to_string()))?;
             }
-            (_, Some(now)) => {
+            (Some(_), Some(now)) => {
+                update_clip(
+                    tx,
+                    owner,
+                    &row_id(now.track, now.layer),
+                    now.clip,
+                    blob_hashes,
+                )?;
+            }
+            (None, Some(now)) => {
                 put_clip(
                     tx,
                     owner,
@@ -1848,25 +2040,65 @@ fn sync_tracks(
                     blob_hashes,
                 )?;
             }
-            (Some(was), None) => {
-                tx.prepare_cached("DELETE FROM clips WHERE owner = ?1 AND id = ?2")
-                    .map_err(|e| Error::internal(e.to_string()))?
-                    .execute(params![owner, was.clip.id])
-                    .map_err(|e| Error::internal(e.to_string()))?;
-            }
-            (None, None) => {}
+            _ => {}
         }
     }
     Ok(())
 }
 
-fn put_clip(
+fn update_clip<'a>(
     tx: &Transaction<'_>,
     owner: &str,
     row: &str,
-    clip: &Clip,
+    clip: impl Into<vidcut_project::model::ClipRef<'a>>,
     blob_hashes: Option<&BlobHashCache>,
 ) -> Result<()> {
+    let clip = clip.into();
+    let data = encode_clip(tx, clip, blob_hashes)?;
+    let updated = tx
+        .prepare_cached(
+            "UPDATE clips SET track_id = ?1, start = ?2, duration = ?3, media_id = ?4, data = ?5 \
+             WHERE owner = ?6 AND id = ?7",
+        )
+        .map_err(|e| Error::internal(e.to_string()))?
+        .execute(params![
+            row,
+            clip.start,
+            clip.duration,
+            clip.media,
+            data,
+            owner,
+            clip.id,
+        ])
+        .map_err(|e| Error::internal(e.to_string()))?;
+    if updated == 0 {
+        tx.prepare_cached(
+            "INSERT OR REPLACE INTO clips (owner, id, track_id, start, duration, media_id, data) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        )
+        .map_err(|e| Error::internal(e.to_string()))?
+        .execute(params![
+            owner,
+            clip.id,
+            row,
+            clip.start,
+            clip.duration,
+            clip.media,
+            data,
+        ])
+        .map_err(|e| Error::internal(e.to_string()))?;
+    }
+    Ok(())
+}
+
+fn put_clip<'a>(
+    tx: &Transaction<'_>,
+    owner: &str,
+    row: &str,
+    clip: impl Into<vidcut_project::model::ClipRef<'a>>,
+    blob_hashes: Option<&BlobHashCache>,
+) -> Result<()> {
+    let clip = clip.into();
     let data = encode_clip(tx, clip, blob_hashes)?;
     tx.prepare_cached(
         "INSERT OR REPLACE INTO clips (owner, id, track_id, start, duration, media_id, data) \
@@ -2041,7 +2273,8 @@ fn sync_cues(
     Ok(())
 }
 
-fn clip_has_heavy_blobs(clip: &Clip) -> bool {
+fn clip_has_heavy_blobs<'a>(clip: impl Into<vidcut_project::model::ClipRef<'a>>) -> bool {
+    let clip = clip.into();
     let Some(pic) = clip.picture.as_deref() else {
         return false;
     };
@@ -2145,18 +2378,20 @@ fn store_frames_blob(
     )
 }
 
-fn encode_clip(
+fn encode_clip<'a>(
     tx: &Transaction<'_>,
-    clip: &Clip,
+    clip: impl Into<vidcut_project::model::ClipRef<'a>>,
     blob_hashes: Option<&BlobHashCache>,
 ) -> Result<String> {
-    let mut light = Clip {
-        start: 0,
-        ..clip.clone()
-    };
+    let clip = clip.into();
     if !clip_has_heavy_blobs(clip) {
+        let light = vidcut_project::model::ClipRef { start: 0, ..clip };
         return serde_json::to_string(&light).map_err(json_err);
     }
+    let mut light = Clip {
+        start: 0,
+        ..clip.to_clip()
+    };
     let mut stab_hash = None;
     let mut sample_hashes = Vec::new();
     if let Some(pic) = light.picture.as_deref_mut() {
@@ -3475,5 +3710,112 @@ mod tests {
         let cleared = store.set_register(2, None).unwrap();
         assert_eq!(cleared[0], Slot::Filled(reg));
         assert_eq!(cleared[1], Slot::Empty);
+    }
+
+    #[test]
+    fn sync_tracks_bulk_shifts_round_trip_without_media() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p.vidcut");
+        let clip = |id: &str, start: i64, duration: i64| {
+            vidcut_project::model::block_clip(id.into(), (start, duration), None, None, true)
+        };
+        let mut proj = Project::new(Settings::default());
+        let tl = proj.new_timeline("Timeline 1".into(), String::new());
+        proj.add_timeline(tl);
+        proj.tracks.clips_mut(0).replace(vec![
+            clip("c0", 0, 100),
+            clip("c1", 100, 100),
+            clip("c2", 200, 100),
+            clip("c3", 300, 100),
+            clip("c4", 400, 100),
+        ]);
+        let store = Store::create(&path, &proj).unwrap();
+        let owner = format!("t:{}", proj.timelines[0].id);
+
+        let sync = |old: &Tracks, new: &Tracks| {
+            store
+                .with_conn(|conn| {
+                    let tx = conn
+                        .unchecked_transaction()
+                        .map_err(|e| sqlite_err(&path, e))?;
+                    sync_tracks(&tx, &owner, Some(old), new, None)?;
+                    tx.commit().map_err(|e| sqlite_err(&path, e))?;
+                    Ok(())
+                })
+                .unwrap();
+            assert_eq!(store.load().unwrap().project().tracks, *new);
+        };
+
+        let was = proj.tracks.clone();
+        proj.tracks.clips_mut(0).remove(1);
+        proj.tracks.clips_mut(0).shift_range(1..4, 50);
+        sync(&was, &proj.tracks);
+
+        let was = proj.tracks.clone();
+        proj.tracks.clips_mut(0).shift_range(1..4, -50);
+        sync(&was, &proj.tracks);
+
+        let was = proj.tracks.clone();
+        proj.tracks.clips_mut(0).shift_range(2..4, 25);
+        proj.tracks.clips_mut(0).shift_range(0..2, 10);
+        proj.tracks.clip_mut(0, 0).enabled = false;
+        sync(&was, &proj.tracks);
+    }
+
+    #[test]
+    fn sync_tracks_multi_track_batched_shifts_and_updates() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p.vidcut");
+        let clip = |id: &str, start: i64| {
+            vidcut_project::model::block_clip(id.into(), (start, 50), None, None, true)
+        };
+        let mut proj = Project::new(Settings::default());
+        let tl = proj.new_timeline("Timeline 1".into(), String::new());
+        proj.add_timeline(tl);
+        proj.tracks = Tracks::from(vec![
+            Track {
+                clips: (0..6)
+                    .map(|i| clip(&format!("v{i}"), (i + 1) * 50))
+                    .collect::<Vec<_>>()
+                    .into(),
+                ..Track::new("V1", TrackKind::Video)
+            },
+            Track {
+                clips: (0..6)
+                    .map(|i| clip(&format!("w{i}"), (i + 1) * 50))
+                    .collect::<Vec<_>>()
+                    .into(),
+                ..Track::new("V2", TrackKind::Video)
+            },
+            Track {
+                clips: (0..6)
+                    .map(|i| clip(&format!("u{i}"), (i + 1) * 50))
+                    .collect::<Vec<_>>()
+                    .into(),
+                ..Track::new("V3", TrackKind::Video)
+            },
+        ]);
+        let store = Store::create(&path, &proj).unwrap();
+        let owner = format!("t:{}", proj.timelines[0].id);
+
+        let was = proj.tracks.clone();
+        proj.tracks.clips_mut(0).remove(1);
+        proj.tracks.clips_mut(0).shift_range(1..5, -20);
+        proj.tracks.clips_mut(1).shift_range(2..6, 30);
+        proj.tracks.clips_mut(2).shift_range(0..3, -10);
+        proj.tracks.clips_mut(2).shift_range(3..6, 15);
+        proj.tracks.clip_mut(0, 0).enabled = false;
+        proj.tracks.clips_mut(1).push(clip("w_new", 600));
+        store
+            .with_conn(|conn| {
+                let tx = conn
+                    .unchecked_transaction()
+                    .map_err(|e| sqlite_err(&path, e))?;
+                sync_tracks(&tx, &owner, Some(&was), &proj.tracks, None)?;
+                tx.commit().map_err(|e| sqlite_err(&path, e))?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(store.load().unwrap().project().tracks, proj.tracks);
     }
 }

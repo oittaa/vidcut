@@ -5,7 +5,7 @@ use eframe::egui::Pos2;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::Duration;
-use vidcut_project::model::{Clip, MAIN, Project, TrackKind, TrackView};
+use vidcut_project::model::{ClipRef, MAIN, Project, TrackKind, TrackView};
 
 use super::{TrackRef, geometry};
 use vidcut_project::lookup;
@@ -117,7 +117,7 @@ pub(super) fn gap_grab(p: &Project, rows: &Rows, scale: &Scale, pos: Pos2) -> Op
 
 pub(super) fn ripples(p: &Project, clip: &str) -> bool {
     p.find_clip(clip).is_some_and(|(ti, ci)| {
-        let start = p.tracks.at(ti).clips[ci].start;
+        let start = p.tracks.at(ti).clips.at(ci).start;
         p.tracks.at(ti).id == MAIN
             || p.track(MAIN)
                 .and_then(|v1| v1.clips.last())
@@ -151,7 +151,7 @@ pub(super) fn linked_edits(p: &Project, found: Vec<EditSel>) -> Vec<EditSel> {
             .filter(|c| c.start == e.at || c.end() == e.at)
         {
             let head = c.start == e.at;
-            for id in p.tied(&c.id) {
+            for id in p.tied(c.id) {
                 let (Some(x), Some(track)) = (p.clip(&id), TrackRef::of_clip(p, &id)) else {
                     continue;
                 };
@@ -197,14 +197,14 @@ pub(super) fn audio_edge(p: &Project, id: &str, edge: Edge) -> Option<i64> {
 }
 
 pub(super) fn audio_edit_at(p: &Project, t: TrackView<'_>, at: i64) -> Option<(String, Edge)> {
-    let edges: Vec<(&Clip, i64, i64)> = if t.kind == TrackKind::Video {
+    let edges: Vec<(ClipRef<'_>, i64, i64)> = if t.kind == TrackKind::Video {
         geometry::band(p, t, (at - 1, at + 1))
             .into_iter()
             .map(|b| (b.picture, b.sound.start, b.sound.end()))
             .collect()
     } else {
         (t.clips.within(at - 1, at + 1).iter())
-            .filter(|c| geometry::sounds(c))
+            .filter(|c| geometry::sounds(*c))
             .map(|c| (c, c.start, c.end()))
             .collect()
     };
@@ -258,7 +258,7 @@ pub(super) fn audio_points(p: &Project, t: TrackView<'_>) -> Vec<(i64, i64)> {
 pub(super) fn audio_edits(t: TrackView<'_>) -> impl Iterator<Item = (i64, i64)> + '_ {
     t.clips
         .iter()
-        .filter(|c| geometry::sounds(c))
+        .filter(|c| geometry::sounds(*c))
         .flat_map(|c| [(c.start, c.start), (c.end(), c.end())])
 }
 

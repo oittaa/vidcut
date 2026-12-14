@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::generators::{Axis, Pattern};
 use vidcut_project::model::{
-    AlphaMode, Chart, Clip, ClipCache, ClipScaling, ColorSpace, CompositeMode, Generator, Grade,
+    AlphaMode, Chart, ClipCache, ClipRef, ClipScaling, ColorSpace, CompositeMode, Generator, Grade,
     Gradient, Keyframe, MatteTiming, Media, MediaFile, Picture, PictureTransition, Project,
     PushPreset, Retime, SlidePreset, SmoothMode, Title, Upscale,
 };
@@ -551,7 +551,8 @@ pub(super) fn unscaled(picture: Picture) -> Picture {
 }
 
 impl Placed {
-    pub(crate) fn of(clip: &Clip, picture: Picture, run: Run) -> Self {
+    pub(crate) fn of<'a>(clip: impl Into<ClipRef<'a>>, picture: Picture, run: Run) -> Self {
+        let clip = clip.into();
         let picture = unscaled(vidcut_project::model::working(picture));
         Self {
             clip: clip.id.clone(),
@@ -564,7 +565,8 @@ impl Placed {
         }
     }
 
-    pub fn at(clip: &Clip, picture: Picture, run: Run, time: i64) -> Self {
+    pub fn at<'a>(clip: impl Into<ClipRef<'a>>, picture: Picture, run: Run, time: i64) -> Self {
+        let clip = clip.into();
         let picture = unscaled(vidcut_project::model::working(picture));
         let run = picture.dynamic_zoom.map(|_| run);
         Self {
@@ -1564,7 +1566,8 @@ pub fn image_of(m: &Media) -> Option<Image> {
     }
 }
 
-pub(crate) fn plays_inside(p: &Project, c: &Clip) -> bool {
+pub(crate) fn plays_inside<'a>(p: &Project, c: impl Into<ClipRef<'a>>) -> bool {
+    let c = c.into();
     c.video
         && p.clip_compound(c).is_some_and(|k| {
             !k.tracks.is_empty()

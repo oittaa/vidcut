@@ -5,7 +5,7 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::layers::{flatten_track, overlaps, row};
 use vidcut_project::lookup;
 use vidcut_project::model::{
-    Clip, Order, Project, RowNo, TrackKind, TrackView, Tracks, Transitions,
+    Clip, ClipRef, Order, Project, RowNo, TrackKind, TrackView, Tracks, Transitions,
 };
 
 fn free_row(t: TrackView<'_>, a: i64, b: i64) -> usize {
@@ -41,7 +41,7 @@ pub fn lift(p: &mut Project, before: Before, ids: &[String]) {
         };
         let came: Vec<Clip> = (p.tracks.at(ti).every_clip())
             .filter(|c| new.contains(c.id.as_str()))
-            .cloned()
+            .map(ClipRef::to_clip)
             .collect();
         if came.is_empty() {
             continue;
@@ -63,22 +63,23 @@ pub fn trimmed(p: &mut Project, before: Before) {
         let Some(ti) = p.track_index(&was.id) else {
             continue;
         };
-        let old: HashMap<&str, &Clip> = clips.iter().map(|c| (c.id.as_str(), c)).collect();
+        let old: HashMap<&str, ClipRef<'_>> = clips.iter().map(|c| (c.id.as_str(), c)).collect();
         let t = p.tracks.at(ti);
-        let now: HashMap<&str, &Clip> = t.clips.iter().map(|c| (c.id.as_str(), c)).collect();
-        let grew = |c: &Clip| (old.get(c.id.as_str())).is_some_and(|o| c.duration > o.duration);
-        let grown: Vec<(i64, i64)> = (t.clips.iter().filter(|c| grew(c)))
+        let now: HashMap<&str, ClipRef<'_>> = t.clips.iter().map(|c| (c.id.as_str(), c)).collect();
+        let grew =
+            |c: ClipRef<'_>| (old.get(c.id.as_str())).is_some_and(|o| c.duration > o.duration);
+        let grown: Vec<(i64, i64)> = (t.clips.iter().filter(|&c| grew(c)))
             .map(|c| (c.start, c.end()))
             .collect();
-        let covered = |o: &Clip| {
+        let covered = |o: ClipRef<'_>| {
             let next = grown.partition_point(|&(_, end)| end <= o.start);
             grown.get(next).is_some_and(|&(start, _)| start < o.end())
         };
         let met: Vec<Clip> = (clips.iter())
-            .filter(|o| covered(o))
-            .filter(|o| (now.get(o.id.as_str())).is_none_or(|n| n.duration != o.duration))
-            .filter(|o| !now.get(o.id.as_str()).is_some_and(|n| grew(n)))
-            .cloned()
+            .filter(|&o| covered(o))
+            .filter(|&o| (now.get(o.id.as_str())).is_none_or(|n| n.duration != o.duration))
+            .filter(|&o| !now.get(o.id.as_str()).is_some_and(|&n| grew(n)))
+            .map(ClipRef::to_clip)
             .collect();
         if met.is_empty() {
             continue;
@@ -103,10 +104,10 @@ pub(crate) fn shift(p: &mut Project, ti: usize, from: i64, d: i64) {
     }
 }
 
-fn moved(p: &mut Project, ti: usize, by: impl Fn(&Clip) -> i64) -> Result<()> {
+fn moved(p: &mut Project, ti: usize, by: impl Fn(ClipRef<'_>) -> i64) -> Result<()> {
     for k in 1..=p.tracks.at(ti).layers.len() {
         let mut layer = p.tracks.row_mut(ti, k);
-        layer.each(|c| by(c) != 0, |c| c.start += by(c));
+        layer.each(|c| by(c) != 0, |c| c.start += by(c.as_ref()));
         if let Some(c) = layer.view().iter().find(|c| c.start < 0) {
             return Err(Error::invalid(format!("{} would start before 0", c.id)));
         }
@@ -124,7 +125,7 @@ pub(crate) fn close(p: &mut Project, ti: usize, spans: &[(i64, i64)]) -> Result<
         closed
     });
     let sums: Vec<i64> = sums.collect();
-    let by = |c: &Clip| {
+    let by = |c: ClipRef<'_>| {
         let (mut start, mut left) = (c.start, spans.len());
         loop {
             left = spans[..left].partition_point(|&(a, _)| a <= start);
@@ -142,7 +143,7 @@ pub(crate) fn close(p: &mut Project, ti: usize, spans: &[(i64, i64)]) -> Result<
 }
 
 pub(crate) fn spanning(p: &mut Project, ti: usize, at: i64, from: i64, d: i64) -> Result<()> {
-    let over = |c: &Clip| c.end() > at && c.start < from;
+    let over = |c: ClipRef<'_>| c.end() > at && c.start < from;
     moved(p, ti, |c| if over(c) { d } else { 0 })
 }
 

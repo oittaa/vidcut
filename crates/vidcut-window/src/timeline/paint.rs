@@ -8,7 +8,7 @@ use eframe::egui::{
 };
 use vidcut_commands::ClipView;
 use vidcut_project::model::{
-    Clip, ClipNo, Clips, Marker, Media, MediaPool, Order, Project, RowNo, TrackKind, TrackView,
+    ClipNo, ClipRef, Clips, Marker, Media, MediaPool, Order, Project, RowNo, TrackKind, TrackView,
     Transition, Transitions,
 };
 use vidcut_project::render_cache::Part;
@@ -82,8 +82,8 @@ pub(super) struct Assets<'a> {
 }
 
 impl Assets<'_> {
-    fn trims_sound(&self, c: &Clip) -> bool {
-        self.audio_trim.is_some_and(|ids| ids.contains(&c.id))
+    fn trims_sound(&self, c: ClipRef<'_>) -> bool {
+        self.audio_trim.is_some_and(|ids| ids.contains(c.id))
     }
 }
 
@@ -585,7 +585,7 @@ fn sound_cuts(drawn: &Drawn<'_>, under: Option<&str>, stage: &mut Stage<'_>) {
 }
 
 struct Laid<'a> {
-    c: &'a Clip,
+    c: ClipRef<'a>,
     detail: Rc<Detail>,
     tr: TrackRect,
     video: Rect,
@@ -611,7 +611,7 @@ impl<'a> Drawn<'a> {
         clips.map(|(no, c)| self.laid(stage, no, c)).collect()
     }
 
-    fn detail(&self, stage: &mut Stage<'_>, no: usize, c: &Clip) -> Rc<Detail> {
+    fn detail(&self, stage: &mut Stage<'_>, no: usize, c: ClipRef<'_>) -> Rc<Detail> {
         stage.detail(no, |texts| Detail::of(self.p, c, self.assets, texts))
     }
 
@@ -677,7 +677,7 @@ impl<'a> Drawn<'a> {
             .collect();
         stage.written(self.painter, |pen| {
             for (detail, silent, c) in &sounds {
-                detail.heard(&self.placed(self.tr, None, *silent), c, pen);
+                detail.heard(&self.placed(self.tr, None, *silent), *c, pen);
             }
         });
     }
@@ -753,7 +753,7 @@ impl<'a> Drawn<'a> {
         }
         let least = (LEAST_NARROW / scale.ppf).ceil() as i32;
         for x in places.into_iter().filter(|x| x.end - x.start >= least) {
-            let keyed = |c: &&Clip| c.audio.as_ref().is_some_and(|a| a.is_keyed());
+            let keyed = |c: &ClipRef<'_>| c.audio.as_ref().is_some_and(|a| a.is_keyed());
             let Some(c) = self.p.tracks.numbered(x.clip()).filter(keyed) else {
                 continue;
             };
@@ -768,7 +768,7 @@ impl<'a> Drawn<'a> {
         }
     }
 
-    fn room(&self, c: &Clip) -> TrackRect {
+    fn room(&self, c: ClipRef<'_>) -> TrackRect {
         let rect = self.tr.rect;
         let heard = || c.audio.is_some() || self.heard && sound_of(self.p, c).is_some();
         let sound_only = self.assets.trims_sound(c) && heard();
@@ -779,7 +779,7 @@ impl<'a> Drawn<'a> {
         TrackRect { rect, audio_top }
     }
 
-    fn laid(&self, stage: &mut Stage<'_>, no: usize, c: &'a Clip) -> Laid<'a> {
+    fn laid(&self, stage: &mut Stage<'_>, no: usize, c: ClipRef<'a>) -> Laid<'a> {
         let (tr, scale) = (self.room(c), self.scale);
         let TrackRect { rect, audio_top } = tr;
         let x0 = scale.xf(c.start);
@@ -840,7 +840,7 @@ fn parted(r: Rect) -> Rect {
 }
 
 fn key_items<'a>(
-    c: &'a Clip,
+    c: ClipRef<'a>,
     no: ClipNo,
     span: (i64, i64),
     bent: Option<&str>,
@@ -857,7 +857,13 @@ fn key_items<'a>(
     clip.into_iter().chain(keys)
 }
 
-fn chosen_keys(painter: &Painter, band: Rect, scale: &Scale, c: &Clip, chosen: &[(String, i64)]) {
+fn chosen_keys(
+    painter: &Painter,
+    band: Rect,
+    scale: &Scale,
+    c: ClipRef<'_>,
+    chosen: &[(String, i64)],
+) {
     let Some(a) = c.audio.as_ref().filter(|a| a.is_keyed()) else {
         return;
     };
@@ -895,7 +901,7 @@ struct Strip<'a> {
 }
 
 impl<'a> Strip<'a> {
-    fn of(ppp: f32, rect: Rect, c: &Clip, assets: &Assets<'a>) -> Option<Self> {
+    fn of(ppp: f32, rect: Rect, c: ClipRef<'_>, assets: &Assets<'a>) -> Option<Self> {
         let media = assets.pool.get(c.media.as_str())?;
         let aspect = media.aspect().unwrap_or(16.0 / 9.0);
         let height = tiles::tile_height(rect.height() * ppp);
@@ -910,13 +916,13 @@ impl<'a> Strip<'a> {
     fn picture(
         &self,
         p: &Project,
-        c: &Clip,
+        c: ClipRef<'_>,
         assets: &Assets,
         frame: i64,
         span: i64,
     ) -> Option<Picture> {
         let (tiles, height) = (assets.tiles?, self.height);
-        tiles.held(&c.media, height, frame).or_else(|| {
+        tiles.held(c.media, height, frame).or_else(|| {
             let key = TileKey {
                 media: c.media.clone(),
                 frame,
@@ -924,13 +930,20 @@ impl<'a> Strip<'a> {
             };
             tiles
                 .want(p, self.media, &key, self.width)
-                .or_else(|| tiles.nearest(&c.media, height, frame, span))
-                .or_else(|| tiles.nearest_any_height(&c.media, frame))
+                .or_else(|| tiles.nearest(c.media, height, frame, span))
+                .or_else(|| tiles.nearest_any_height(c.media, frame))
         })
     }
 }
 
-fn thumbnails(pen: &mut Pen<'_>, own: Rect, rect: Rect, p: &Project, c: &Clip, assets: &Assets) {
+fn thumbnails(
+    pen: &mut Pen<'_>,
+    own: Rect,
+    rect: Rect,
+    p: &Project,
+    c: ClipRef<'_>,
+    assets: &Assets,
+) {
     let Some(s) = Strip::of(pen.ppp, rect, c, assets) else {
         return;
     };
@@ -955,7 +968,7 @@ fn color_strip(
     rect: Rect,
     scale: &Scale,
     p: &Project,
-    c: &Clip,
+    c: ClipRef<'_>,
     assets: &Assets,
 ) {
     if let Some(tiles) = assets.tiles
@@ -987,7 +1000,7 @@ fn marker_pips(
     rect: Rect,
     scale: &Scale,
     p: &Project,
-    c: &Clip,
+    c: ClipRef<'_>,
     markers: &[&Marker],
 ) {
     let marker_h = (rect.height() * 0.25).clamp(2.0, 4.0);
@@ -1014,7 +1027,7 @@ fn filmstrip(
     rect: Rect,
     scale: &Scale,
     p: &Project,
-    c: &Clip,
+    c: ClipRef<'_>,
     assets: &Assets,
 ) {
     let Some(s) = Strip::of(pen.ppp, rect, c, assets) else {
@@ -1365,7 +1378,7 @@ pub(super) fn marks(
             continue;
         };
         let shown = t.clips.within(a - 1, b + 1);
-        for c in shown.iter().filter(|c| m.lit.clips.contains(&c.id)) {
+        for c in shown.iter().filter(|c| m.lit.clips.contains(c.id)) {
             let clip = Rect::from_x_y_ranges(scale.xf(c.start)..=scale.xf(c.end()), r.y_range());
             painter.rect_stroke(
                 clip.shrink(1.0),

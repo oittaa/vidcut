@@ -554,7 +554,7 @@ impl Editor {
             ..Step::default()
         };
         let mut warnings = Vec::new();
-        let dropped = vidcut_project::transitions::prune(&mut working);
+        let dropped = vidcut_project::transitions::prune_since(&self.project, &mut working);
         if dropped > 0 {
             warnings.push(vidcut_project::transitions::dropped(dropped));
         }
@@ -864,7 +864,7 @@ impl Editor {
         }
         working.next_id = self.project.next_id.clone();
         let mut warnings = Vec::new();
-        let dropped = vidcut_project::transitions::prune(&mut working);
+        let dropped = vidcut_project::transitions::prune_since(&self.project, &mut working);
         if dropped > 0 {
             warnings.push(vidcut_project::transitions::dropped(dropped));
         }

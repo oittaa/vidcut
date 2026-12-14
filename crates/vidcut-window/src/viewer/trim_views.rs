@@ -1,6 +1,6 @@
 use eframe::egui::{self, CursorIcon, Key, Rect, RichText, Sense, pos2, vec2};
 use vidcut_commands::{Page, Request};
-use vidcut_project::model::{Clip, Project};
+use vidcut_project::model::Project;
 
 use crate::bridge;
 use crate::bridge::PlayerId;
@@ -30,7 +30,8 @@ fn two(at: i64) -> Vec<(i64, &'static str)> {
     vec![(at - 1, OUT), (at, IN)]
 }
 
-fn four(c: &Clip) -> Vec<(i64, &'static str)> {
+fn four<'a>(c: impl Into<vidcut_project::model::ClipRef<'a>>) -> Vec<(i64, &'static str)> {
+    let c = c.into();
     vec![
         (c.start, "First frame"),
         (c.end() - 1, "Last frame"),
@@ -137,7 +138,7 @@ impl Workspace {
             }
             Gesture::Slip { clips } => {
                 let c = first_clip(&q, clips)?;
-                View::Cells(picture_track(&q, &c.id)?, four(c))
+                View::Cells(picture_track(&q, c.id)?, four(c))
             }
             Gesture::Slide { clip, .. } => {
                 View::Cells(picture_track(&q, clip)?, four(q.clip(clip)?))

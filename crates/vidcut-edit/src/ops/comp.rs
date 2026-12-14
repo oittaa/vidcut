@@ -20,9 +20,9 @@ use vidcut_project::lookup::picture::takes;
 
 fn comp_of<'a>(p: &'a mut Project, id: &str) -> Result<&'a mut Composition> {
     let (ti, ci) = locate(p, id)?;
-    takes(p, ti, &p.tracks.at(ti).clips[ci])?;
-    let start = Frames::of(p, &p.tracks.at(ti).clips[ci]).zero;
-    if p.tracks.at(ti).clips[ci].generates() {
+    takes(p, ti, p.tracks.at(ti).clips.at(ci))?;
+    let start = Frames::of(p, p.tracks.at(ti).clips.at(ci)).zero;
+    if p.tracks.at(ti).clips.at(ci).generates() {
         return Err(Error::invalid(format!(
             "{id} is a generator, which takes no composition"
         )));

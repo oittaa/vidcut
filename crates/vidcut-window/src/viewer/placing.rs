@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 use vidcut_commands::GuiPanel;
 use vidcut_project::keyframes::PictureValue;
 use vidcut_project::model::{
-    AutoColor, Clip, CompositeMode, DynamicZoom, Ease, Handle, Keyframe, Picture, PictureTool,
-    Project, TrackKind, ZoomBox,
+    AutoColor, CompositeMode, DynamicZoom, Ease, Handle, Keyframe, Picture, PictureTool, Project,
+    TrackKind, ZoomBox,
 };
 use vidcut_project::place::{Level, anchored, apply};
 use vidcut_project::shortcuts::Action;
@@ -582,7 +582,14 @@ impl Shown {
     }
 }
 
-fn shape_of(p: &Project, c: &Clip, shown: Picture, picture: Rect, at: i64) -> Shown {
+fn shape_of<'a>(
+    p: &Project,
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
+    shown: Picture,
+    picture: Rect,
+    at: i64,
+) -> Shown {
+    let c = c.into();
     let place = bridge::ask().place(p, c, &shown, at);
     let (w, h) = place.size;
     Shown {
@@ -682,8 +689,12 @@ fn stepped(r: f64, up: bool) -> f64 {
     wrapped(n * STEP)
 }
 
-pub(crate) fn target<'a>(p: &'a Project, selected: &[String], at: i64) -> Option<&'a Clip> {
-    let shows = |ti: usize, c: &Clip| {
+pub(crate) fn target<'a>(
+    p: &'a Project,
+    selected: &[String],
+    at: i64,
+) -> Option<vidcut_project::model::ClipRef<'a>> {
+    let shows = |ti: usize, c: vidcut_project::model::ClipRef<'_>| {
         let t = p.tracks.at(ti);
         t.kind == TrackKind::Video
             && t.video_enabled
@@ -700,16 +711,20 @@ pub(crate) fn target<'a>(p: &'a Project, selected: &[String], at: i64) -> Option
 }
 
 pub(super) fn topmost(p: &Project, at: i64) -> Option<String> {
-    topmost_by(p, at, has_picture)
+    topmost_by(p, at, |c| has_picture(c))
 }
 
-pub(crate) fn topmost_by(p: &Project, at: i64, keep: fn(&Clip) -> bool) -> Option<String> {
+pub(crate) fn topmost_by(
+    p: &Project,
+    at: i64,
+    keep: impl Fn(vidcut_project::model::ClipRef<'_>) -> bool,
+) -> Option<String> {
     p.tracks
         .iter()
         .rev()
         .filter(|t| t.kind == TrackKind::Video && t.video_enabled)
         .filter_map(|t| t.clips.under(at))
-        .find(|c| c.enabled && keep(c))
+        .find(|&c| c.enabled && keep(c))
         .map(|c| c.id.clone())
 }
 
@@ -1375,11 +1390,7 @@ impl Workspace {
         let at = self.snap.player(crate::bridge::PlayerId::Timeline).position;
         let c = target(&p, &self.snap.selection.clips, at)?;
         self.viewer.picture_grab.tool?;
-        let shown = match self
-            .picture_wanted()
-            .into_iter()
-            .find(|(id, _)| *id == c.id)
-        {
+        let shown = match self.picture_wanted().into_iter().find(|(id, _)| id == c.id) {
             Some((_, x)) => x,
             None => c.picture.as_deref().cloned().unwrap_or_default(),
         };
@@ -2216,7 +2227,7 @@ impl crate::viewer::ViewerUi {
 
 #[cfg(test)]
 mod tests {
-    use vidcut_project::model::{ClipCache, ClipRetime, Settings};
+    use vidcut_project::model::{Clip, ClipCache, ClipRetime, Settings};
 
     use super::*;
 

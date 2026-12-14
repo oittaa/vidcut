@@ -3,7 +3,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use vidcut_project::conform::{self, Rates};
 use vidcut_project::layers;
 use vidcut_project::model::{
-    Clip, ClipAt, Clips, Compound, Grade, Project, Track, TrackKind, TrackView, Tracks,
+    Clip, ClipAt, ClipRef, Clips, Compound, Grade, Project, Track, TrackKind, TrackView, Tracks,
 };
 use vidcut_project::nesting::{self, NESTED};
 use vidcut_project::time::Rational;
@@ -124,9 +124,9 @@ impl<'a> Near<'a> {
         let mut open = vec![ends(t.clips.within(seen.0, seen.1), seen)];
         while let Some((a, b)) = open.pop().filter(|_| !list.is_empty()) {
             let near = t.clips.within(a - list.reach() - 1, b + list.reach() + 1);
-            for &at in near.iter().flat_map(|c| list.places(&c.id)) {
+            for &at in near.iter().flat_map(|c| list.places(c.id)) {
                 let sides = [&list[at].from, &list[at].to].map(|id| t.clip(id.as_ref()?));
-                let cut = sides[0].map(Clip::end).or(sides[1].map(|c| c.start));
+                let cut = sides[0].map(|c| c.end()).or(sides[1].map(|c| c.start));
                 let Some(cut) = cut.filter(|_| !done.contains(&at)) else {
                     continue;
                 };
@@ -177,7 +177,7 @@ impl<'a> Near<'a> {
         }
     }
 
-    fn covers(&mut self, sheet: Sheet<'a>, ClipAt { track, layer, .. }: ClipAt, c: &Clip) {
+    fn covers(&mut self, sheet: Sheet<'a>, ClipAt { track, layer, .. }: ClipAt, c: ClipRef<'_>) {
         let t = sheet.tracks.at(track);
         for layer in layer + 1..=t.layers.len() {
             for clip in layers::row(t, layer).range(c.start, c.end()) {
@@ -205,13 +205,13 @@ impl<'a> Near<'a> {
         self.followed(sheet, &ids);
     }
 
-    fn inside(&mut self, sheet: Sheet<'a>, c: &Clip, k: &'a Compound, (a, b): Frames) {
+    fn inside(&mut self, sheet: Sheet<'a>, c: ClipRef<'_>, k: &'a Compound, (a, b): Frames) {
         let mut own;
         let mut c = c;
         if let Some(rates) = Rates::new(sheet.fps, sheet.host) {
-            own = c.clone();
+            own = c.to_clip();
             conform::clip(self.p, &mut own, rates);
-            c = &own;
+            c = own.as_ref();
         }
         let ends = [(c.start, c.start + 1), (c.end() - 1, c.end())];
         let parts = match c.constant_speed() {
@@ -296,7 +296,7 @@ fn cropped_track(t: TrackView<'_>, track: usize, kept: &Kept) -> Track {
     let row = |layer: usize| {
         let clips = layers::row(t, layer);
         let at = kept.rows.get(&(track, layer)).into_iter().flatten();
-        at.map(|&at| clips.at(at).clone()).collect::<Vec<Clip>>()
+        at.map(|&at| clips.at(at).to_clip()).collect::<Vec<Clip>>()
     };
     let mut out = t.bare();
     out.clips = row(0).into();

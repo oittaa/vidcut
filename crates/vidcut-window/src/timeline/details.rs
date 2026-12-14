@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use eframe::egui::{Align2, Color32, CornerRadius, Painter, Rect, Stroke, StrokeKind, pos2, vec2};
-use vidcut_project::model::{Clip, Media, Project, Speed, Title};
+use vidcut_project::model::{ClipRef, Media, Project, Speed, Title};
 use vidcut_project::time::Rational;
 
 use super::board::{Font, Pen, Run, Text, Texts};
@@ -46,7 +46,7 @@ pub(super) struct Placed<'a> {
 }
 
 impl Detail {
-    pub(super) fn of(p: &Project, c: &Clip, assets: &Assets<'_>, texts: &mut Texts) -> Self {
+    pub(super) fn of(p: &Project, c: ClipRef<'_>, assets: &Assets<'_>, texts: &mut Texts) -> Self {
         use egui_phosphor::regular::{CHAT_TEXT, FILM_STRIP, SQUARES_FOUR, STACK};
         let media = assets.pool.get(c.media.as_str());
         let compound = p.clip_compound(c);
@@ -62,7 +62,7 @@ impl Detail {
         let badges = [
             (c.takes.is_some(), STACK),
             (
-                c.audio.is_some() && assets.transcribed.contains(&c.media),
+                c.audio.is_some() && assets.transcribed.contains(c.media),
                 CHAT_TEXT,
             ),
             (c.compound.as_deref().is_some_and(nested), FILM_STRIP),
@@ -90,7 +90,7 @@ impl Detail {
             speed: c.speed.as_ref().map(|s| texts.of(BADGE, &s.label())),
             flags: flags_of(media),
             keyed: is_keyed(c),
-            offline: assets.missing.contains(&c.media)
+            offline: assets.missing.contains(c.media)
                 || media.is_some_and(|m| m.removed)
                 || c.is_offline(),
         }
@@ -99,7 +99,7 @@ impl Detail {
     pub(super) fn written(
         &self,
         at: &Placed<'_>,
-        c: &Clip,
+        c: ClipRef<'_>,
         video: Rect,
         own: Rect,
         pen: &mut Pen<'_>,
@@ -208,7 +208,7 @@ impl Detail {
         }
     }
 
-    pub(super) fn heard(&self, at: &Placed<'_>, c: &Clip, pen: &mut Pen<'_>) {
+    pub(super) fn heard(&self, at: &Placed<'_>, c: ClipRef<'_>, pen: &mut Pen<'_>) {
         let Placed {
             tr,
             scale,
@@ -258,7 +258,7 @@ fn middle(within: Rect, run: Run) -> eframe::egui::Pos2 {
     placed.min
 }
 
-pub(super) fn is_keyed(c: &Clip) -> bool {
+pub(super) fn is_keyed(c: ClipRef<'_>) -> bool {
     let sound = c.audio.as_ref();
     sound.is_some_and(|a| a.is_keyed() || a.is_pan_keyed())
         || c.picture.as_ref().is_some_and(|p| p.is_keyed())
@@ -313,7 +313,7 @@ fn late_text(d: i64, fps: Rational) -> String {
     )
 }
 
-fn fade_handles(painter: &Painter, band: Rect, scale: &Scale, c: &Clip) {
+fn fade_handles(painter: &Painter, band: Rect, scale: &Scale, c: ClipRef<'_>) {
     if band.width() < 4.0 * FADE_HANDLE {
         return;
     }
@@ -329,7 +329,7 @@ fn fade_handles(painter: &Painter, band: Rect, scale: &Scale, c: &Clip) {
     }
 }
 
-fn picture_effects(c: &Clip) -> Vec<String> {
+fn picture_effects(c: ClipRef<'_>) -> Vec<String> {
     let own = c.picture.iter().flat_map(|p| &p.effects);
     let kept = c.effects.iter().flat_map(|e| e.names());
     let mut names: Vec<String> = Vec::new();
@@ -341,7 +341,7 @@ fn picture_effects(c: &Clip) -> Vec<String> {
     names
 }
 
-fn sound_effects(c: &Clip) -> Vec<String> {
+fn sound_effects(c: ClipRef<'_>) -> Vec<String> {
     let Some(a) = &c.audio else {
         return Vec::new();
     };
@@ -391,7 +391,7 @@ fn speed_marks(
     own: Rect,
     tr: &TrackRect,
     scale: &Scale,
-    c: &Clip,
+    c: ClipRef<'_>,
     strip: Rect,
     bottom: f32,
 ) {

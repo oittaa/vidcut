@@ -9,7 +9,7 @@ use eframe::egui::{Align2, Color32, FontId, Pos2, Rect, pos2, vec2};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use vidcut_commands::{Page, Request};
-use vidcut_project::model::{ClipCache, ElasticWave, PictureTool, Project};
+use vidcut_project::model::{ClipCache, ClipRef, ElasticWave, PictureTool, Project};
 use vidcut_project::shortcuts::Action;
 
 use super::edit_points::{EditSel, Side, gap_at};
@@ -221,12 +221,12 @@ impl Workspace {
         }
     }
 
-    pub(super) fn clip_menu(&mut self, ui: &mut egui::Ui, c: &vidcut_project::model::Clip) {
+    pub(super) fn clip_menu(&mut self, ui: &mut egui::Ui, c: ClipRef<'_>) {
         if !self.snap.selection.ranges.is_empty() {
             self.range_menu(ui);
             ui.separator();
         }
-        let clips = if self.snap.selection.clips.contains(&c.id) {
+        let clips = if self.snap.selection.clips.contains(c.id) {
             self.snap.selection.clips.to_vec()
         } else {
             vec![c.id.clone()]
@@ -245,15 +245,15 @@ impl Workspace {
             first.audio.as_ref().map(|a| a.muted)
         });
         if c.title.is_some() && ui.button("Edit Title…").clicked() {
-            self.open_title(&c.id);
+            self.open_title(c.id);
             ui.close();
         }
         let subclip = self
             .project()
-            .and_then(|p| p.media(&c.media))
+            .and_then(|p| p.media(c.media))
             .is_some_and(|m| m.subclip.is_some());
         if subclip && ui.button("Edit Subclip…").clicked() {
-            self.open_edit_subclip(&c.media);
+            self.open_edit_subclip(c.media);
             ui.close();
         }
         let bindings = self.snap.bindings.clone();
@@ -330,7 +330,7 @@ impl Workspace {
         );
         let linkable = self.project().filter(|_| self.desk.page != Page::Cut);
         let linking = linkable.and_then(|p| self.link_action(p, &clips));
-        let fixes = linkable.and_then(|p| lookup::linked::fixes(p, &c.id));
+        let fixes = linkable.and_then(|p| lookup::linked::fixes(p, c.id));
         if linking.is_some() || fixes.is_some() {
             ui.separator();
         }
@@ -612,7 +612,7 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let pictured: Vec<&vidcut_project::model::Clip> = clips
+        let pictured: Vec<ClipRef<'_>> = clips
             .iter()
             .filter_map(|id| p.clip(id))
             .filter(|c| c.video && !c.media.is_empty())
@@ -638,11 +638,7 @@ impl Workspace {
         });
     }
 
-    pub(super) fn cached_effects_menu(
-        &mut self,
-        ui: &mut egui::Ui,
-        c: &vidcut_project::model::Clip,
-    ) {
+    pub(super) fn cached_effects_menu(&mut self, ui: &mut egui::Ui, c: ClipRef<'_>) {
         let effects = c.picture.as_ref().map_or(&[][..], |x| &x.effects);
         if effects.is_empty() {
             return;

@@ -17,9 +17,9 @@ use vidcut_project::generators::Axis;
 use vidcut_project::keyframes::PictureValue;
 use vidcut_project::looks::LookKind;
 use vidcut_project::model::{
-    Clip, ClipResizeFilter, ClipRetime, ClipScaling, CompositeMode, DynamicZoom, Ease, EbuLevel,
-    Effect, EffectMask, EffectValue, Generator, Gradient, Keyframe, PathFollow, Picture,
-    PictureTool, Project, Retime, Speed, cleared,
+    ClipResizeFilter, ClipRetime, ClipScaling, CompositeMode, DynamicZoom, Ease, EbuLevel, Effect,
+    EffectMask, EffectValue, Generator, Gradient, Keyframe, PathFollow, Picture, PictureTool,
+    Project, Retime, Speed, cleared,
 };
 use vidcut_project::place::{crop_unit, mapped};
 use vidcut_project::time::TimeSpec;
@@ -54,19 +54,20 @@ pub(super) fn frames(p: &Project, text: &str, shown: &str, dropped: i64) -> Opti
     Some(n as f64)
 }
 
-pub(super) fn rate(p: &Project, c: &Clip) -> f64 {
-    p.media(&c.media)
+pub(super) fn rate<'a>(p: &Project, c: impl Into<vidcut_project::model::ClipRef<'a>>) -> f64 {
+    p.media(c.into().media)
         .and_then(|m| m.info.video.as_ref())
         .filter(|v| !v.still)
         .map_or(p.fps(), |v| v.fps)
         .as_f64()
 }
 
-pub(crate) fn shape(p: &Project, c: &Clip) -> Shape {
+pub(crate) fn shape<'a>(p: &Project, c: impl Into<vidcut_project::model::ClipRef<'a>>) -> Shape {
+    let c = c.into();
     let (w, h) = (p.width().max(1), p.height().max(1));
     let frame = [f64::from(w), f64::from(h)];
     let (mapped, crop) = p
-        .media(&c.media)
+        .media(c.media)
         .and_then(|m| m.info.video.as_ref())
         .filter(|v| v.width > 0 && v.height > 0)
         .map_or((frame, frame), |v| {
@@ -87,8 +88,9 @@ pub(crate) fn shape(p: &Project, c: &Clip) -> Shape {
     }
 }
 
-pub(super) fn name(p: &Project, c: &Clip) -> String {
-    match (&c.name, &c.generator) {
+pub(super) fn name<'a>(p: &Project, c: impl Into<vidcut_project::model::ClipRef<'a>>) -> String {
+    let c = c.into();
+    match (c.name, c.generator) {
         (Some(n), _) if !n.is_empty() => n.clone(),
         (_, Some(g)) => vidcut_project::generators::name(g).to_string(),
         _ => p.clip_name(c).unwrap_or_else(|| c.id.clone()),
@@ -368,7 +370,8 @@ pub(super) struct ColorRow {
     pub(super) usual: [u8; 3],
 }
 
-pub(super) fn color_rows(c: &Clip) -> Vec<ColorRow> {
+pub(super) fn color_rows<'a>(c: impl Into<vidcut_project::model::ClipRef<'a>>) -> Vec<ColorRow> {
+    let c = c.into();
     let row = |label, param, stored, usual| ColorRow {
         label,
         param,
@@ -477,15 +480,19 @@ pub(super) fn key_clips(key: Key, (chosen, sounds, paced): Lists<'_>) -> Vec<Str
     }
 }
 
-pub(super) fn gradient_of(c: &Clip) -> Option<&Gradient> {
-    match &c.generator {
+pub(super) fn gradient_of<'a>(
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
+) -> Option<&'a Gradient> {
+    match &c.into().generator {
         Some(Generator::FourColorGradient(g)) => Some(g),
         _ => None,
     }
 }
 
-pub(super) fn ebu_level_of(c: &Clip) -> Option<EbuLevel> {
-    match &c.generator {
+pub(super) fn ebu_level_of<'a>(
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
+) -> Option<EbuLevel> {
+    match &c.into().generator {
         Some(Generator::EbuColorBar { level }) => Some(*level),
         _ => None,
     }
@@ -498,7 +505,11 @@ pub(super) fn ebu_level_label(level: EbuLevel) -> &'static str {
     }
 }
 
-pub(super) fn key_times(c: &Clip, key: Key) -> Vec<i64> {
+pub(super) fn key_times<'a>(
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
+    key: Key,
+) -> Vec<i64> {
+    let c = c.into();
     let keys = match key {
         Key::Volume => c.audio.as_ref().map(|a| a.gain_keys.clone()),
         Key::Pan => c.audio.as_ref().map(|a| a.pan_keys.clone()),
@@ -562,7 +573,7 @@ pub(super) fn number(
 pub(super) fn key_mark(f: Field, p: &Project, at: i64, chosen: &[Chosen]) -> Option<KeyMark> {
     f.channel().filter(|_| chosen.len() == 1).and_then(|v| {
         let c = p.clip(&chosen[0].id)?;
-        let picture = c.picture.clone().unwrap_or_default();
+        let picture = c.picture.as_deref().cloned().unwrap_or_default();
         Some(mark(c, &picture.keys_of(v), at))
     })
 }
@@ -707,7 +718,12 @@ pub(super) fn frame_mark(keys: &[Keyframe], at: i64) -> KeyMark {
     }
 }
 
-pub(super) fn mark(c: &Clip, keys: &[Keyframe], at: i64) -> KeyMark {
+pub(super) fn mark<'a>(
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
+    keys: &[Keyframe],
+    at: i64,
+) -> KeyMark {
+    let c = c.into();
     let time = |k: &Keyframe| c.key_time(k.frame).round() as i64;
     KeyMark {
         on: keys.iter().any(|k| time(k) == at),
@@ -716,7 +732,11 @@ pub(super) fn mark(c: &Clip, keys: &[Keyframe], at: i64) -> KeyMark {
     }
 }
 
-pub(super) fn effect_marks(c: &Clip, at: i64) -> Vec<KeyMark> {
+pub(super) fn effect_marks<'a>(
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
+    at: i64,
+) -> Vec<KeyMark> {
+    let c = c.into();
     let effects = c.picture.as_ref().map_or(&[][..], |p| &p.effects);
     effects
         .iter()
@@ -727,7 +747,12 @@ pub(super) fn effect_marks(c: &Clip, at: i64) -> Vec<KeyMark> {
         .collect()
 }
 
-pub(super) fn speed_mark(c: &Clip, keys: &[Keyframe], at: i64) -> KeyMark {
+pub(super) fn speed_mark<'a>(
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
+    keys: &[Keyframe],
+    at: i64,
+) -> KeyMark {
+    let c = c.into();
     let inside: Vec<Keyframe> = keys
         .iter()
         .copied()
@@ -971,7 +996,11 @@ pub(super) fn group_values(tool: PictureTool) -> &'static [PictureValue] {
     }
 }
 
-pub(super) fn value_times(c: &Clip, v: PictureValue) -> Vec<i64> {
+pub(super) fn value_times<'a>(
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
+    v: PictureValue,
+) -> Vec<i64> {
+    let c = c.into();
     let keys = (c.picture.as_ref()).map_or_else(Vec::new, |pic| pic.keys_of(v).into_owned());
     keys.iter()
         .map(|k| c.key_time(k.frame).round() as i64)

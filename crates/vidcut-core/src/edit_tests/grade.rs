@@ -553,7 +553,7 @@ fn grade_effect_keys_copy_paste_swap_and_otio() {
         "method": "timeline.import",
         "params": { "otio": doc, "mode": "replace" }
     }));
-    let imported = &f2.editor.project().tracks.at(0).clips[0];
+    let imported = &f2.editor.project().tracks.at(0).clips.at(0);
     assert_eq!(
         imported.picture.as_ref().unwrap().grade.as_ref().unwrap(),
         &swapped

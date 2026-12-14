@@ -281,7 +281,7 @@ impl Workspace {
             .iter()
             .filter(|id| {
                 p.find_clip(id)
-                    .is_some_and(|(ti, ci)| p.tracks.at(ti).clips[ci].audio.is_some())
+                    .is_some_and(|(ti, ci)| p.tracks.at(ti).clips.at(ci).audio.is_some())
             })
             .cloned()
             .collect()

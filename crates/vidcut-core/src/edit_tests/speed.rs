@@ -6,7 +6,12 @@ fn req(f: &mut Fixture, method: &str, params: Value) {
 }
 
 fn audio_id(f: &Fixture, index: usize) -> String {
-    f.editor.project().track("A1").unwrap().clips[index]
+    f.editor
+        .project()
+        .track("A1")
+        .unwrap()
+        .clips
+        .at(index)
         .id
         .clone()
 }
@@ -64,7 +69,15 @@ fn head_trim_left_at_elastic_wave_off_keeps_bounds_and_restores_mode() {
         "edit.overwrite",
         json!({"media": "m1", "at": "100f", "range": "100f..250f"}),
     );
-    let v = f.editor.project().track("V1").unwrap().clips[0].id.clone();
+    let v = f
+        .editor
+        .project()
+        .track("V1")
+        .unwrap()
+        .clips
+        .at(0)
+        .id
+        .clone();
     req(
         &mut f,
         "keyframes.add",
@@ -126,7 +139,15 @@ fn speed_move_on_linked_split_clip_at_off_keeps_audio_source() {
         json!({"clips": [a], "elastic_wave": "off"}),
     );
     req(&mut f, "edit.split", json!({"clips": [v, a], "at": "100f"}));
-    let v_right = f.editor.project().track("V1").unwrap().clips[1].id.clone();
+    let v_right = f
+        .editor
+        .project()
+        .track("V1")
+        .unwrap()
+        .clips
+        .at(1)
+        .id
+        .clone();
     let a_right = audio_id(&f, 1);
     let r = f.editor.project().clip(&a_right).unwrap();
     assert_eq!(r.source_in, 100);
@@ -163,7 +184,15 @@ fn rate_stretch_head_overwrite_shifts_start_and_keeps_end() {
         "edit.overwrite",
         json!({"media": "m1", "at": "100f", "range": "0f..100f"}),
     );
-    let v = f.editor.project().track("V1").unwrap().clips[0].id.clone();
+    let v = f
+        .editor
+        .project()
+        .track("V1")
+        .unwrap()
+        .clips
+        .at(0)
+        .id
+        .clone();
     req(
         &mut f,
         "edit.rate_stretch",
@@ -207,7 +236,13 @@ fn rate_stretch_rejects_still_and_locked_track() {
     );
     still.ok(json!({"method": "media.add", "params": {"paths": ["/media/still.png"]}}));
     still.ok(json!({"method": "edit.overwrite", "params": {"media": "m1", "at": "0f"}}));
-    let sid = still.editor.project().track("V1").unwrap().clips[0]
+    let sid = still
+        .editor
+        .project()
+        .track("V1")
+        .unwrap()
+        .clips
+        .at(0)
         .id
         .clone();
     still.err(json!({
@@ -414,7 +449,15 @@ fn rate_stretch_linked_title_and_audio_keeps_title_and_stretches_audio() {
         "titles.add",
         json!({"text": "Title", "at": "0f", "duration": "100f", "track": "V2"}),
     );
-    let t = f.editor.project().track("V2").unwrap().clips[0].id.clone();
+    let t = f
+        .editor
+        .project()
+        .track("V2")
+        .unwrap()
+        .clips
+        .at(0)
+        .id
+        .clone();
     req(&mut f, "clip.link", json!({"clips": [a1, t]}));
     req(
         &mut f,

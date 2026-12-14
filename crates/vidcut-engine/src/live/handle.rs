@@ -441,11 +441,12 @@ pub(super) fn start_previews(
     Some(tx)
 }
 
-pub(super) fn timeline_marks(
+pub(super) fn timeline_marks<'a>(
     p: &Project,
-    c: &vidcut_project::model::Clip,
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
     m: &vidcut_project::model::Media,
 ) -> Marks {
+    let c = c.into();
     let end = p.clip_frames(m).max(1);
     let (lo, hi) = p.clip_span(m, c.shown());
     let mark_in = lo.clamp(0, end - 1);
@@ -456,11 +457,12 @@ pub(super) fn timeline_marks(
     }
 }
 
-pub(super) fn nested_timeline_marks(
+pub(super) fn nested_timeline_marks<'a>(
     p: &Project,
-    c: &vidcut_project::model::Clip,
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
     k: &vidcut_project::model::Compound,
 ) -> Marks {
+    let c = c.into();
     let end = k.frames.max(1);
     let to = |x: i64| vidcut_project::time::rescale(x, p.fps(), k.fps);
     let (lo, hi) = c.shown();

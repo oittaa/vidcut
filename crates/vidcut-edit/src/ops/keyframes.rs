@@ -16,7 +16,7 @@ use vidcut_project::lookup;
 use vidcut_project::lookup::keyframes::{skew_handle, skew_point, takes_shape};
 use vidcut_project::lookup::locate;
 use vidcut_project::model::{
-    Clip, ClipAudio, Copied, CopiedKey, Ease, Effect, EffectParam, EffectValue, Generator,
+    Clip, ClipAudio, ClipRef, Copied, CopiedKey, Ease, Effect, EffectParam, EffectValue, Generator,
     Gradient, Handle, Inside, KeyParam, KeyRepeat, KeySkew, KeyStep, KeyValue, Keyframe,
     LowerThirdLine, Picture, Project, Title, TitleKind,
 };
@@ -52,7 +52,7 @@ fn check_keyed_audio(
     name: &str,
     has: impl Fn(&ClipAudio) -> bool,
 ) -> Result<()> {
-    let clips: Vec<&Clip> = ids.iter().filter_map(|id| p.clip(id)).collect();
+    let clips: Vec<ClipRef<'_>> = ids.iter().filter_map(|id| p.clip(id)).collect();
     let all_keyed = clips.iter().all(|c| c.audio.as_ref().is_some_and(&has));
     if clips.is_empty() || !all_keyed {
         return Ok(());
@@ -108,7 +108,8 @@ impl Number {
         }
     }
 
-    fn takes(self, c: &Clip) -> bool {
+    fn takes<'a>(self, c: impl Into<ClipRef<'a>>) -> bool {
+        let c = c.into();
         match self {
             Self::Volume | Self::Pan => c.audio.is_some(),
             Self::Center(_) => gradient(c).is_some(),
@@ -140,7 +141,8 @@ impl Number {
         }
     }
 
-    fn ys(self, c: &Clip) -> &[f64] {
+    fn ys<'a>(self, c: impl Into<ClipRef<'a>>) -> &'a [f64] {
+        let c = c.into();
         match self {
             Self::Effect(q) => effect_of(c, q).map_or(&[], |e| e.y_of(q.value)),
             Self::Title(v) => c.title.as_ref().map_or(&[], |t| t.y_of(v)),
@@ -148,7 +150,8 @@ impl Number {
         }
     }
 
-    fn point_at(self, c: &Clip, frame: f64) -> [f64; 2] {
+    fn point_at<'a>(self, c: impl Into<ClipRef<'a>>, frame: f64) -> [f64; 2] {
+        let c = c.into();
         match self {
             Self::Effect(q) => effect_of(c, q).map_or([0.0; 2], |e| e.point_at(q.value, frame)),
             Self::Title(v) => c
@@ -164,7 +167,8 @@ impl Number {
         Ok([self.checked(x)?, y])
     }
 
-    fn keys(self, c: &Clip) -> &[Keyframe] {
+    fn keys<'a>(self, c: impl Into<ClipRef<'a>>) -> &'a [Keyframe] {
+        let c = c.into();
         match self {
             Self::Volume => c.audio.as_ref().map_or(&[], |a| a.gain_keys.as_slice()),
             Self::Pan => c.audio.as_ref().map_or(&[], |a| a.pan_keys.as_slice()),
@@ -192,7 +196,8 @@ impl Number {
         }
     }
 
-    fn value_at(self, c: &Clip, frame: f64) -> f64 {
+    fn value_at<'a>(self, c: impl Into<ClipRef<'a>>, frame: f64) -> f64 {
+        let c = c.into();
         match self {
             Self::Volume => c.audio.as_ref().map_or(0.0, |a| a.db_at(frame)),
             Self::Pan => c.audio.as_ref().map_or(0.0, |a| a.pan_at(frame)),
@@ -214,7 +219,8 @@ impl Number {
         }
     }
 
-    fn limited(self, c: &Clip, value: f64) -> f64 {
+    fn limited<'a>(self, c: impl Into<ClipRef<'a>>, value: f64) -> f64 {
+        let c = c.into();
         let (low, high) = match self {
             Self::Volume => (*GAIN.start(), *GAIN.end()),
             Self::Pan => (*PAN.start(), *PAN.end()),
@@ -264,8 +270,8 @@ fn number_value(
     }
 }
 
-fn effect_of(c: &Clip, q: EffectParam) -> Option<&Effect> {
-    c.picture.as_ref()?.effects.get(q.effect)
+fn effect_of<'a>(c: impl Into<ClipRef<'a>>, q: EffectParam) -> Option<&'a Effect> {
+    c.into().picture.as_ref()?.effects.get(q.effect)
 }
 
 fn settled(p: &mut Project, ids: &[String], number: Number) -> Result<()> {
@@ -291,8 +297,8 @@ fn settled(p: &mut Project, ids: &[String], number: Number) -> Result<()> {
     Ok(())
 }
 
-fn gradient(c: &Clip) -> Option<&Gradient> {
-    match &c.generator {
+fn gradient<'a>(c: impl Into<ClipRef<'a>>) -> Option<&'a Gradient> {
+    match &c.into().generator {
         Some(Generator::FourColorGradient(g)) => Some(g),
         _ => None,
     }
@@ -300,7 +306,7 @@ fn gradient(c: &Clip) -> Option<&Gradient> {
 
 fn number_mut<'a>(p: &'a mut Project, id: &str, number: Number) -> Result<(Channel<'a>, Clip)> {
     let (ti, ci) = locate(p, id)?;
-    let shape = p.tracks.at(ti).clips[ci].clone();
+    let shape = p.tracks.at(ti).clips.at(ci).to_clip();
     let channel = number
         .channel_mut(p.tracks.content_mut(ti, ci))
         .ok_or_else(|| Error::invalid(format!("{id} {}", number.missing())))?;
@@ -341,7 +347,7 @@ fn add_number(
     ease: Option<Ease>,
 ) -> Result<Vec<(String, i64)>> {
     let value = value.map(|v| number.checked_point(v)).transpose()?;
-    let takes = |c: &Clip| number.takes(c);
+    let takes = |c: ClipRef<'_>| number.takes(c);
     let targets: Vec<String> = ids
         .iter()
         .filter(|id| p.clip(id).is_some_and(takes))
@@ -698,7 +704,7 @@ pub fn list(p: &Project, ids: Option<&[String]>) -> Result<Value> {
     let wants = |id: &String| named.as_ref().is_none_or(|ids| ids.contains(id));
     for t in &p.tracks {
         for c in t.every_clip() {
-            let wanted = wants(&c.id);
+            let wanted = wants(c.id);
             if !wanted {
                 continue;
             }
@@ -840,13 +846,14 @@ fn of_line(c: &Clip, line: Option<LowerThirdLine>) -> Clip {
     c
 }
 
-fn listed_values(
+fn listed_values<'a>(
     p: &Project,
-    c: &Clip,
+    c: impl Into<ClipRef<'a>>,
     track: &str,
     picture: &Picture,
     (values, named): (&[PictureValue], impl Fn(PictureValue) -> Option<Named>),
 ) -> Vec<Value> {
+    let c = c.into();
     values
         .iter()
         .copied()
@@ -912,14 +919,14 @@ fn param_name(param: KeyParam) -> String {
     }
 }
 
-fn style_params(c: &Clip) -> impl Iterator<Item = (KeyParam, EffectValue)> + '_ {
+fn style_params(c: ClipRef<'_>) -> impl Iterator<Item = (KeyParam, EffectValue)> + '_ {
     c.title
         .iter()
         .flat_map(|t| t.keys.iter().filter(|k| !k.keys.is_empty()))
         .filter_map(|k| Some((KeyParam::of_style(k.value)?, k.value)))
 }
 
-fn effect_params(c: &Clip) -> impl Iterator<Item = EffectParam> + '_ {
+fn effect_params(c: ClipRef<'_>) -> impl Iterator<Item = EffectParam> + '_ {
     c.picture
         .iter()
         .flat_map(|x| x.effects.iter().enumerate())
@@ -933,7 +940,8 @@ fn effect_params(c: &Clip) -> impl Iterator<Item = EffectParam> + '_ {
 
 type ChosenKeys = (KeyParam, Vec<i64>);
 
-fn listed_params(c: &Clip) -> Vec<KeyParam> {
+fn listed_params<'a>(c: impl Into<ClipRef<'a>>) -> Vec<KeyParam> {
+    let c = c.into();
     let apart = c.title.as_ref().is_some_and(|t| t.upper.is_some());
     let plain = KeyParam::ALL.into_iter().filter(move |&param| {
         if param.on_line().1.is_some() {
@@ -1561,7 +1569,7 @@ fn owned_picture(p: &Project, id: &str, (v, text): Held) -> Result<(Picture, Cli
         ));
     }
     let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks.at(ti).clips[ci];
+    let c = p.tracks.at(ti).clips.at(ci);
     if text {
         let Some(t) = c.title.as_ref() else {
             return Err(Error::invalid(format!("{id} is not a title")));
@@ -1573,7 +1581,7 @@ fn owned_picture(p: &Project, id: &str, (v, text): Held) -> Result<(Picture, Cli
                 named((v, text))
             )));
         }
-        return Ok((t.as_picture(), c.clone()));
+        return Ok((t.as_picture(), c.to_clip()));
     }
     if !lookup::picture::has_picture(c) {
         return Err(Error::invalid(format!("{id} has no picture")));
@@ -1582,7 +1590,7 @@ fn owned_picture(p: &Project, id: &str, (v, text): Held) -> Result<(Picture, Cli
         c.picture.as_deref().cloned().unwrap_or_default(),
         Clip {
             picture: None,
-            ..c.clone()
+            ..c.to_clip()
         },
     ))
 }
@@ -1845,7 +1853,13 @@ fn shown_shape(row: &mut Value, k: &Keyframe) {
     }
 }
 
-fn listed(p: &Project, c: &Clip, picture: &Picture, (v, text): Held) -> Vec<Value> {
+fn listed<'a>(
+    p: &Project,
+    c: impl Into<ClipRef<'a>>,
+    picture: &Picture,
+    (v, text): Held,
+) -> Vec<Value> {
+    let c = c.into();
     let keys = picture.keys_of(v);
     keys.iter()
         .enumerate()

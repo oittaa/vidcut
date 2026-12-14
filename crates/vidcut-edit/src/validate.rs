@@ -7,7 +7,7 @@ use vidcut_project::edited::{self, Held, Of};
 use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::lookup;
 use vidcut_project::model::{
-    Clip, ClipAudio, Clips, Copied, Grab, Grade, Media, Project, SharedNode, Sheet,
+    ClipAudio, ClipRef, Clips, Copied, Grab, Grade, Media, Project, SharedNode, Sheet,
     TimelineSettings, TrackKind, TrackView,
 };
 use vidcut_project::time::Rational;
@@ -43,7 +43,7 @@ fn sound_on_video(t: TrackView<'_>, v: &mut Vec<String>) {
     }
 }
 
-fn sound_of_video(t: TrackView<'_>, c: &Clip, v: &mut Vec<String>) {
+fn sound_of_video(t: TrackView<'_>, c: ClipRef<'_>, v: &mut Vec<String>) {
     if t.kind == TrackKind::Video && (c.audio.is_some() || !c.video) {
         v.push(format!(
             "{}: a clip on video track {} has sound or no picture",
@@ -52,7 +52,8 @@ fn sound_of_video(t: TrackView<'_>, c: &Clip, v: &mut Vec<String>) {
     }
 }
 
-pub(crate) fn sound_problems(c: &Clip, a: &ClipAudio) -> Vec<String> {
+pub(crate) fn sound_problems<'a>(c: impl Into<ClipRef<'a>>, a: &ClipAudio) -> Vec<String> {
+    let c = c.into();
     let mut v = Vec::new();
     if !GAIN.contains(&a.gain_db) {
         v.push(format!(
@@ -183,8 +184,8 @@ impl<'a, 'k> Names<'a, 'k> {
         }
     }
 
-    fn clip(&mut self, c: &'a Clip, v: &mut Vec<String>) {
-        for id in std::iter::once(&c.id).chain(c.markers.iter().map(|k| &k.id)) {
+    fn clip(&mut self, c: ClipRef<'a>, v: &mut Vec<String>) {
+        for id in std::iter::once(c.id.as_str()).chain(c.markers.iter().map(|k| k.id.as_str())) {
             self.add(id, v);
         }
     }
@@ -296,22 +297,23 @@ fn edits_fit(before: &Project, p: &Project) -> bool {
         .map(|(i, t)| (t.head.id.as_str(), i))
         .collect();
     let mut new_markers = HashSet::new();
-    for e in p.tracks.edited(was.tracks) {
+    let diff = p.tracks.diff(was.tracks);
+    for e in diff.clips {
         let Some(now) = e.now else {
             continue;
         };
         let c = now.clip;
-        let Some((i, row, at)) = places.get(now.track).and_then(|&i| {
+        let Some((i, row)) = places.get(now.track).and_then(|&i| {
             let row = p.tracks.at(i).row(now.layer)?;
-            Some((i, row, row.position_of(c)?))
+            (now.at < row.len()).then_some((i, row))
         }) else {
             return false;
         };
-        if !apart(row, at) || p.tracks.nos(&c.id).count() != 1 {
+        if !(row.is_disjoint() || apart(row, now.at)) || p.tracks.nos(c.id).count() != 1 {
             return false;
         }
         names.clip(c, &mut v);
-        let old = e.was.map_or(&[][..], |was| &was.clip.markers);
+        let old = e.was.map_or(&[][..], |was| was.clip.markers);
         let new = (c.markers.iter()).filter(|k| !old.iter().any(|o| o.id == k.id));
         new_markers.extend(new.map(|k| k.id.as_str()));
         clip(p, (i, c), &known, &mut v);
@@ -322,7 +324,21 @@ fn edits_fit(before: &Project, p: &Project) -> bool {
             return false;
         }
     }
-    let held = |c: &Clip| {
+    for run in diff.shifted {
+        if run.new_span.0 < 0 {
+            return false;
+        }
+        let Some(&i) = places.get(run.track) else {
+            return false;
+        };
+        let Some(row) = p.tracks.at(i).row(run.layer) else {
+            return false;
+        };
+        if !row.is_disjoint() {
+            return false;
+        }
+    }
+    let held = |c: ClipRef<'_>| {
         let markers = c.markers.iter();
         markers
             .filter(|k| new_markers.contains(k.id.as_str()))
@@ -337,7 +353,7 @@ fn apart(row: Clips<'_>, at: usize) -> bool {
     last.is_none_or(|l| l.end() <= c.start) && row.get(at + 1).is_none_or(|n| c.end() <= n.start)
 }
 
-fn clip(p: &Project, (i, c): (usize, &Clip), known: &Known<'_>, v: &mut Vec<String>) {
+fn clip(p: &Project, (i, c): (usize, ClipRef<'_>), known: &Known<'_>, v: &mut Vec<String>) {
     let t = p.tracks.at(i);
     sound_of_video(t, c, v);
     graded(p, &known.groups, (c, p.fps()), v);
@@ -349,7 +365,7 @@ fn clip(p: &Project, (i, c): (usize, &Clip), known: &Known<'_>, v: &mut Vec<Stri
     if c.start < 0 {
         v.push(format!("{}: starts before 0 ({})", c.id, c.start));
     }
-    copies(p, ("clip", &c.id), c.grades().map(|g| (g, p.fps())), v);
+    copies(p, ("clip", c.id), c.grades().map(|g| (g, p.fps())), v);
     if let Some(e) = crate::ops::picture::violation(p, i, c) {
         v.push(e);
     }
@@ -384,7 +400,7 @@ fn clip(p: &Project, (i, c): (usize, &Clip), known: &Known<'_>, v: &mut Vec<Stri
         }
         return;
     }
-    match p.media(&c.media) {
+    match p.media(c.media) {
         None => v.push(format!("{}: unknown media {}", c.id, c.media)),
         Some(m) => {
             let lacks = lacks(p, m, c);
@@ -399,7 +415,7 @@ fn clip(p: &Project, (i, c): (usize, &Clip), known: &Known<'_>, v: &mut Vec<Stri
     }
 }
 
-fn lacks(p: &Project, m: &Media, c: &Clip) -> Option<String> {
+fn lacks(p: &Project, m: &Media, c: ClipRef<'_>) -> Option<String> {
     let outside = |(lo, hi): (i64, i64), have: std::ops::Range<i64>| {
         (lo < have.start || hi > have.end)
             .then(|| format!("has frames {}..{}, not {lo}..{hi}", have.start, have.end))
@@ -712,7 +728,12 @@ fn color_groups(p: &Project, v: &mut Vec<String>) {
     }
 }
 
-fn graded(p: &Project, groups: &HashSet<&str>, (c, fps): (&Clip, Rational), v: &mut Vec<String>) {
+fn graded(
+    p: &Project,
+    groups: &HashSet<&str>,
+    (c, fps): (ClipRef<'_>, Rational),
+    v: &mut Vec<String>,
+) {
     let group = c.color_group.as_deref();
     if let Some(g) = group.filter(|g| !groups.contains(g)) {
         v.push(format!("{} is in unknown color group {g}", c.id));
@@ -1016,7 +1037,7 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
                     p.compound(&p.compound_path[i - 1].compound)
                         .map(|pk| &pk.tracks)
                 };
-                let opens = |x: &Clip| x.compound.as_deref() == Some(oc.compound.as_str());
+                let opens = |x: ClipRef<'_>| x.compound.as_deref() == Some(oc.compound.as_str());
                 let ok = tracks.and_then(|ts| ts.clip(clip)).is_some_and(opens);
                 if !ok {
                     v.push(format!("open compound targets missing clip {clip}"));

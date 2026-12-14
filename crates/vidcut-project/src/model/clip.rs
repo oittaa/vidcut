@@ -9,6 +9,251 @@ use crate::shared::Shared;
 
 use super::*;
 
+static NO_SPEED: Option<Speed> = None;
+
+fn is_none_ref<T>(v: &&Option<T>) -> bool {
+    v.is_none()
+}
+
+fn is_empty_vec<T>(v: &&Vec<T>) -> bool {
+    v.is_empty()
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) struct ClipBody {
+    pub id: String,
+    pub media: String,
+    pub duration: i64,
+    pub source_in: i64,
+    pub phase: f64,
+    pub video: bool,
+    pub audio: Option<ClipAudio>,
+    pub enabled: bool,
+    pub name: Option<String>,
+    pub effects: Option<Effects>,
+    pub generator: Option<Generator>,
+    pub title: Option<Title>,
+    pub adjustment: bool,
+    pub picture: Option<Shared<Picture>>,
+    pub compound: Option<String>,
+    pub speed: Option<Speed>,
+    pub retime: ClipRetime,
+    pub color: Option<String>,
+    pub render_cache: ClipCache,
+    pub link: Option<u32>,
+    pub linked_at: Option<i64>,
+    pub color_group: Option<String>,
+    pub angle: Option<u32>,
+    pub versions: Option<GradeVersions>,
+    pub takes: Option<Takes>,
+    pub camera_raw: Option<crate::camera_raw::ClipCameraRaw>,
+    pub rendered: bool,
+    pub grade_modified: Option<u64>,
+    pub sound_channels: Vec<u32>,
+    pub markers: Vec<Marker>,
+}
+
+impl ClipBody {
+    pub(super) fn from_clip(c: Clip) -> (i64, Self) {
+        (
+            c.start,
+            Self {
+                id: c.id,
+                media: c.media,
+                duration: c.duration,
+                source_in: c.source_in,
+                phase: c.phase,
+                video: c.video,
+                audio: c.audio,
+                enabled: c.enabled,
+                name: c.name,
+                effects: c.effects,
+                generator: c.generator,
+                title: c.title,
+                adjustment: c.adjustment,
+                picture: c.picture,
+                compound: c.compound,
+                speed: c.speed,
+                retime: c.retime,
+                color: c.color,
+                render_cache: c.render_cache,
+                link: c.link,
+                linked_at: c.linked_at,
+                color_group: c.color_group,
+                angle: c.angle,
+                versions: c.versions,
+                takes: c.takes,
+                camera_raw: c.camera_raw,
+                rendered: c.rendered,
+                grade_modified: c.grade_modified,
+                sound_channels: c.sound_channels,
+                markers: c.markers,
+            },
+        )
+    }
+
+    pub(super) fn into_clip(self, start: i64) -> Clip {
+        Clip {
+            id: self.id,
+            media: self.media,
+            start,
+            duration: self.duration,
+            source_in: self.source_in,
+            phase: self.phase,
+            video: self.video,
+            audio: self.audio,
+            enabled: self.enabled,
+            name: self.name,
+            effects: self.effects,
+            generator: self.generator,
+            title: self.title,
+            adjustment: self.adjustment,
+            picture: self.picture,
+            compound: self.compound,
+            speed: self.speed,
+            retime: self.retime,
+            color: self.color,
+            render_cache: self.render_cache,
+            link: self.link,
+            linked_at: self.linked_at,
+            color_group: self.color_group,
+            angle: self.angle,
+            versions: self.versions,
+            takes: self.takes,
+            camera_raw: self.camera_raw,
+            rendered: self.rendered,
+            grade_modified: self.grade_modified,
+            sound_channels: self.sound_channels,
+            markers: self.markers,
+        }
+    }
+
+    pub(super) fn view(&self, start: i64) -> ClipRef<'_> {
+        ClipRef {
+            id: &self.id,
+            media: &self.media,
+            start,
+            duration: self.duration,
+            source_in: self.source_in,
+            phase: self.phase,
+            video: self.video,
+            audio: &self.audio,
+            enabled: self.enabled,
+            name: &self.name,
+            effects: &self.effects,
+            generator: &self.generator,
+            title: &self.title,
+            adjustment: self.adjustment,
+            picture: &self.picture,
+            compound: &self.compound,
+            speed: &self.speed,
+            retime: self.retime,
+            color: &self.color,
+            render_cache: self.render_cache,
+            link: self.link,
+            linked_at: self.linked_at,
+            color_group: &self.color_group,
+            angle: self.angle,
+            versions: &self.versions,
+            takes: &self.takes,
+            camera_raw: &self.camera_raw,
+            rendered: self.rendered,
+            grade_modified: self.grade_modified,
+            sound_channels: &self.sound_channels,
+            markers: &self.markers,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct ClipRef<'a> {
+    pub id: &'a String,
+    pub media: &'a String,
+    pub start: i64,
+    pub duration: i64,
+    pub source_in: i64,
+    #[serde(skip_serializing_if = "is_zero_f64")]
+    pub phase: f64,
+    pub video: bool,
+    #[serde(skip_serializing_if = "is_none_ref")]
+    pub audio: &'a Option<ClipAudio>,
+    pub enabled: bool,
+    #[serde(skip_serializing_if = "is_none_ref")]
+    pub name: &'a Option<String>,
+    #[serde(skip_serializing_if = "is_none_ref")]
+    pub effects: &'a Option<Effects>,
+    #[serde(skip_serializing_if = "is_none_ref")]
+    pub generator: &'a Option<Generator>,
+    #[serde(skip_serializing_if = "is_none_ref")]
+    pub title: &'a Option<Title>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub adjustment: bool,
+    #[serde(skip_serializing_if = "is_none_ref")]
+    pub picture: &'a Option<Shared<Picture>>,
+    #[serde(skip_serializing_if = "is_none_ref")]
+    pub compound: &'a Option<String>,
+    #[serde(skip_serializing_if = "is_none_ref")]
+    pub speed: &'a Option<Speed>,
+    #[serde(skip_serializing_if = "ClipRetime::is_project")]
+    pub retime: ClipRetime,
+    #[serde(skip_serializing_if = "is_none_ref")]
+    pub color: &'a Option<String>,
+    #[serde(skip_serializing_if = "ClipCache::is_auto")]
+    pub render_cache: ClipCache,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linked_at: Option<i64>,
+    #[serde(skip_serializing_if = "is_none_ref")]
+    pub color_group: &'a Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub angle: Option<u32>,
+    #[serde(skip_serializing_if = "is_none_ref")]
+    pub versions: &'a Option<GradeVersions>,
+    #[serde(skip_serializing_if = "is_none_ref")]
+    pub takes: &'a Option<Takes>,
+    #[serde(skip_serializing_if = "is_none_ref")]
+    pub camera_raw: &'a Option<crate::camera_raw::ClipCameraRaw>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub rendered: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grade_modified: Option<u64>,
+    #[serde(skip_serializing_if = "is_empty_vec")]
+    pub sound_channels: &'a Vec<u32>,
+    #[serde(skip_serializing_if = "is_empty_vec")]
+    pub markers: &'a Vec<Marker>,
+}
+
+impl<'a> From<&'a Clip> for ClipRef<'a> {
+    fn from(c: &'a Clip) -> Self {
+        c.as_ref()
+    }
+}
+
+impl<'a> From<&'a mut Clip> for ClipRef<'a> {
+    fn from(c: &'a mut Clip) -> Self {
+        c.as_ref()
+    }
+}
+
+impl PartialEq for ClipRef<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.start == other.start && self.same_but_start(*other)
+    }
+}
+
+impl PartialEq<Clip> for ClipRef<'_> {
+    fn eq(&self, other: &Clip) -> bool {
+        *self == other.as_ref()
+    }
+}
+
+impl PartialEq<ClipRef<'_>> for Clip {
+    fn eq(&self, other: &ClipRef<'_>) -> bool {
+        self.as_ref() == *other
+    }
+}
+
 /// A clip on the timeline.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Clip {
@@ -165,7 +410,8 @@ pub struct Takes {
 }
 
 impl Takes {
-    pub fn frames(&self, c: &Clip) -> i64 {
+    pub fn frames<'a>(&self, c: impl Into<ClipRef<'a>>) -> i64 {
+        let c = c.into();
         self.out.max(c.source_in + c.duration) - c.source_in
     }
 }
@@ -205,7 +451,8 @@ pub struct TakeSource {
 }
 
 impl TakeSource {
-    pub fn of(c: &Clip, duration: i64) -> Self {
+    pub fn of<'a>(c: impl Into<ClipRef<'a>>, duration: i64) -> Self {
+        let c = c.into();
         Self {
             media: c.media.clone(),
             compound: c.compound.clone(),
@@ -1139,136 +1386,126 @@ impl Speed {
     }
 }
 
-impl Clip {
-    pub fn heard_audio(&self) -> Option<&ClipAudio> {
+impl<'a> ClipRef<'a> {
+    pub fn to_clip(self) -> Clip {
+        Clip {
+            id: self.id.clone(),
+            media: self.media.clone(),
+            start: self.start,
+            duration: self.duration,
+            source_in: self.source_in,
+            phase: self.phase,
+            video: self.video,
+            audio: self.audio.clone(),
+            enabled: self.enabled,
+            name: self.name.clone(),
+            effects: self.effects.clone(),
+            generator: self.generator.clone(),
+            title: self.title.clone(),
+            adjustment: self.adjustment,
+            picture: self.picture.clone(),
+            compound: self.compound.clone(),
+            speed: self.speed.clone(),
+            retime: self.retime,
+            color: self.color.clone(),
+            render_cache: self.render_cache,
+            link: self.link,
+            linked_at: self.linked_at,
+            color_group: self.color_group.clone(),
+            angle: self.angle,
+            versions: self.versions.clone(),
+            takes: self.takes.clone(),
+            camera_raw: self.camera_raw.clone(),
+            rendered: self.rendered,
+            grade_modified: self.grade_modified,
+            sound_channels: self.sound_channels.clone(),
+            markers: self.markers.clone(),
+        }
+    }
+
+    pub fn heard_audio(self) -> Option<&'a ClipAudio> {
         (self.audio.as_ref()).filter(|a| !a.muted && (self.enabled || self.compound.is_none()))
     }
 
-    pub fn same_but_start(&self, other: &Self) -> bool {
-        let Self {
-            start: _,
-            id,
-            media,
-            duration,
-            source_in,
-            phase,
-            video,
-            audio,
-            enabled,
-            name,
-            effects,
-            generator,
-            title,
-            adjustment,
-            picture,
-            compound,
-            speed,
-            retime,
-            color,
-            render_cache,
-            link,
-            linked_at,
-            color_group,
-            angle,
-            versions,
-            takes,
-            camera_raw,
-            rendered,
-            grade_modified,
-            sound_channels,
-            markers,
-        } = self;
-        *id == other.id
-            && *media == other.media
-            && *duration == other.duration
-            && *source_in == other.source_in
-            && *phase == other.phase
-            && *video == other.video
-            && *audio == other.audio
-            && *enabled == other.enabled
-            && *name == other.name
-            && *effects == other.effects
-            && *generator == other.generator
-            && *title == other.title
-            && *adjustment == other.adjustment
-            && *picture == other.picture
-            && *compound == other.compound
-            && *speed == other.speed
-            && *retime == other.retime
-            && *color == other.color
-            && *render_cache == other.render_cache
-            && *link == other.link
-            && *linked_at == other.linked_at
-            && *color_group == other.color_group
-            && *angle == other.angle
-            && *versions == other.versions
-            && *takes == other.takes
-            && *camera_raw == other.camera_raw
-            && *rendered == other.rendered
-            && *grade_modified == other.grade_modified
-            && *sound_channels == other.sound_channels
-            && *markers == other.markers
+    pub fn same_but_start<'b>(self, other: impl Into<ClipRef<'b>>) -> bool {
+        let other = other.into();
+        fn same_opt<T: PartialEq>(a: &T, b: &T) -> bool {
+            std::ptr::eq(a, b) || a == b
+        }
+        self.duration == other.duration
+            && self.source_in == other.source_in
+            && self.phase == other.phase
+            && self.video == other.video
+            && self.enabled == other.enabled
+            && self.adjustment == other.adjustment
+            && self.retime == other.retime
+            && self.render_cache == other.render_cache
+            && self.link == other.link
+            && self.linked_at == other.linked_at
+            && self.angle == other.angle
+            && self.rendered == other.rendered
+            && self.grade_modified == other.grade_modified
+            && same_opt(self.id, other.id)
+            && same_opt(self.media, other.media)
+            && same_opt(self.name, other.name)
+            && same_opt(self.color, other.color)
+            && same_opt(self.color_group, other.color_group)
+            && same_opt(self.compound, other.compound)
+            && same_opt(self.audio, other.audio)
+            && same_opt(self.effects, other.effects)
+            && same_opt(self.generator, other.generator)
+            && same_opt(self.title, other.title)
+            && same_opt(self.picture, other.picture)
+            && same_opt(self.speed, other.speed)
+            && same_opt(self.versions, other.versions)
+            && same_opt(self.takes, other.takes)
+            && same_opt(self.camera_raw, other.camera_raw)
+            && same_opt(self.sound_channels, other.sound_channels)
+            && same_opt(self.markers, other.markers)
     }
 
-    pub(crate) fn has_mask(&self) -> bool {
+    pub(crate) fn has_mask(self) -> bool {
         let grade = self.picture.as_ref().and_then(|x| x.grade.as_ref());
         grade.is_some_and(|g| g.every_node().any(|d| d.magic_mask.is_some()))
     }
 
-    pub fn grades(&self) -> impl Iterator<Item = &Grade> {
+    pub fn grades(self) -> impl Iterator<Item = &'a Grade> {
         let live = self.picture.as_ref().and_then(|x| x.grade.as_ref());
         let kept = (self.versions.iter()).flat_map(|v| v.local.iter());
         live.into_iter()
             .chain(kept.filter_map(|v| v.grade.as_ref()))
     }
 
-    pub fn grades_mut(&mut self) -> impl Iterator<Item = &mut Grade> {
-        let live = self.picture.as_mut().and_then(|x| x.grade.as_mut());
-        let kept = (self.versions.iter_mut()).flat_map(|v| v.local.iter_mut());
-        live.into_iter()
-            .chain(kept.filter_map(|v| v.grade.as_mut()))
-    }
-
-    pub(crate) fn shares_grade(&self) -> bool {
+    pub(crate) fn shares_grade(self) -> bool {
         self.versions.as_ref().is_some_and(|v| v.remote)
     }
 
-    pub const ADJUSTMENT_CLIP: &str = "Adjustment Clip";
-
-    pub fn shown_color<'a>(&'a self, media: Option<&'a Media>) -> Option<&'a str> {
+    pub fn shown_color(self, media: Option<&'a Media>) -> Option<&'a str> {
         self.color
             .as_deref()
             .or_else(|| media.and_then(|m| m.color.as_deref()))
     }
 
-    pub fn is_generator(&self) -> bool {
+    pub fn is_generator(self) -> bool {
         self.generator.is_some() || self.title.is_some() || self.adjustment
     }
 
-    pub(crate) fn take_sources(&self) -> impl Iterator<Item = &TakeSource> {
+    pub(crate) fn take_sources(self) -> impl Iterator<Item = &'a TakeSource> {
         (self.takes.iter())
             .flat_map(|t| &t.list)
             .filter_map(|t| t.source.as_ref())
     }
 
-    pub fn compound_refs(&self) -> impl Iterator<Item = &str> {
+    pub fn compound_refs(self) -> impl Iterator<Item = &'a str> {
         (self.compound.as_deref().into_iter())
             .chain(self.take_sources().filter_map(|s| s.compound.as_deref()))
     }
 
-    pub fn compound_refs_mut(&mut self) -> impl Iterator<Item = &mut String> {
-        let takes = (self.takes.iter_mut())
-            .flat_map(|t| &mut t.list)
-            .filter_map(|t| t.source.as_mut())
-            .filter_map(|s| s.compound.as_mut());
-        self.compound.as_mut().into_iter().chain(takes)
-    }
-
-    pub fn takes_speed(&self) -> bool {
+    pub fn takes_speed(self) -> bool {
         !self.is_generator() || self.is_offline()
     }
 
-    pub(crate) fn compound_ends(&self) -> Vec<(&str, i64)> {
+    pub(crate) fn compound_ends(self) -> Vec<(&'a str, i64)> {
         let own = self.compound.iter().map(|id| (id.as_str(), self.shown().1));
         let takes = self.take_sources().filter_map(|s| {
             let id = s.compound.as_deref()?;
@@ -1277,7 +1514,7 @@ impl Clip {
         own.chain(takes).collect()
     }
 
-    pub fn followed(&self) -> Vec<&str> {
+    pub fn followed(self) -> Vec<&'a str> {
         let Some(x) = &self.picture else {
             return Vec::new();
         };
@@ -1295,45 +1532,45 @@ impl Clip {
         all
     }
 
-    pub fn generates(&self) -> bool {
+    pub fn generates(self) -> bool {
         self.draws() || self.title.is_some()
     }
 
-    pub fn is_block(&self) -> bool {
+    pub fn is_block(self) -> bool {
         self.is_generator() || self.compound.is_some()
     }
 
-    pub fn is_sound_block(&self) -> bool {
+    pub fn is_sound_block(self) -> bool {
         self.is_block() && !self.video
     }
 
-    pub fn draws(&self) -> bool {
+    pub fn draws(self) -> bool {
         self.generator.as_ref().is_some_and(Generator::draws)
     }
 
-    pub fn is_offline(&self) -> bool {
+    pub fn is_offline(self) -> bool {
         self.generator.as_ref().is_some_and(Generator::is_offline)
     }
 
-    pub fn end(&self) -> i64 {
+    pub fn end(self) -> i64 {
         self.start + self.duration
     }
 
-    pub fn pace(&self) -> crate::pace::Pace {
+    pub fn pace(self) -> crate::pace::Pace {
         match &self.speed {
             None => crate::pace::Pace::default(),
             Some(s) => crate::pace::Pace::mapped(s.sections.clone(), s.skip),
         }
     }
 
-    pub fn source_at(&self, t: i64) -> i64 {
+    pub fn source_at(self, t: i64) -> i64 {
         match &self.speed {
             None => self.source_in + t - self.start,
             Some(_) => self.source_in + self.pace().offset(t - self.start),
         }
     }
 
-    pub fn runs(&self, a: i64, b: i64) -> Vec<(i64, i64)> {
+    pub fn runs(self, a: i64, b: i64) -> Vec<(i64, i64)> {
         let pace = self.pace();
         let mut out = Vec::new();
         let mut x = a;
@@ -1345,32 +1582,11 @@ impl Clip {
         out
     }
 
-    pub fn sound_at(&self, t: f64) -> f64 {
+    pub fn sound_at(self, t: f64) -> f64 {
         self.source_in as f64 + self.phase + self.pace().sound(t - self.start as f64)
     }
 
-    pub fn walk(&mut self, k: i64) {
-        self.source_in += match self.unretimed() {
-            true => k,
-            false => self.pace().offset(k),
-        };
-        if let Some(s) = self.speed.as_mut() {
-            s.skip += k;
-        }
-    }
-
-    pub fn from_zero(mut self) -> Option<Self> {
-        self.move_head((-self.start).max(0));
-        (self.duration > 0).then_some(self)
-    }
-
-    pub fn move_head(&mut self, k: i64) {
-        self.start += k;
-        self.duration -= k;
-        self.walk(k);
-    }
-
-    pub fn shown(&self) -> (i64, i64) {
+    pub fn shown(self) -> (i64, i64) {
         let (mut lo, mut hi) = (i64::MAX, i64::MIN);
         for (a, b) in self.runs(self.start, self.end()) {
             for s in [self.source_at(a), self.source_at(b - 1)] {
@@ -1380,22 +1596,23 @@ impl Clip {
         (lo, hi + 1)
     }
 
-    pub fn unretimed(&self) -> bool {
+    pub fn unretimed(self) -> bool {
         !self.video
             && self.audio.as_ref().is_some_and(|a| a.elastic_wave.is_off())
             && self.speed.as_ref().is_some_and(|s| s.sections.len() > 1)
     }
 
-    pub fn heard(&self) -> std::borrow::Cow<'_, Clip> {
+    pub fn heard(self) -> Self {
         if !self.unretimed() {
-            return std::borrow::Cow::Borrowed(self);
+            return self;
         }
-        let mut n = self.clone();
-        n.speed = None;
-        std::borrow::Cow::Owned(n)
+        Self {
+            speed: &NO_SPEED,
+            ..self
+        }
     }
 
-    pub fn sound_span(&self) -> Option<(f64, f64)> {
+    pub fn sound_span(self) -> Option<(f64, f64)> {
         self.audio.as_ref()?;
         let (a, b) = (self.start, self.end());
         if self.constant_speed().is_some() {
@@ -1421,7 +1638,7 @@ impl Clip {
         span
     }
 
-    pub fn room(&self, tail: bool, have: Range<i64>) -> i64 {
+    pub fn room(self, tail: bool, have: Range<i64>) -> i64 {
         if self.unretimed() {
             return self.heard().room(tail, have);
         }
@@ -1467,14 +1684,15 @@ impl Clip {
         lo
     }
 
-    pub fn content_at(&self, t: i64) -> i64 {
+    pub fn content_at(self, t: i64) -> i64 {
         match &self.speed {
             None => self.source_in + t - self.start,
             Some(s) => s.skip + t - self.start,
         }
     }
 
-    pub fn in_step(&self, other: &Clip) -> bool {
+    pub fn in_step<'b>(self, other: impl Into<ClipRef<'b>>) -> bool {
+        let other = other.into();
         if self.phase != other.phase || self.unretimed() != other.unretimed() {
             return false;
         }
@@ -1491,14 +1709,14 @@ impl Clip {
         }
     }
 
-    pub fn constant_speed(&self) -> Option<f64> {
+    pub fn constant_speed(self) -> Option<f64> {
         match &self.speed {
             None => Some(1.0),
             Some(s) => s.scalar(),
         }
     }
 
-    pub fn speed_at(&self, t: i64) -> f64 {
+    pub fn speed_at(self, t: i64) -> f64 {
         match &self.speed {
             None => 1.0,
             Some(s) => match s.scalar() {
@@ -1508,8 +1726,200 @@ impl Clip {
         }
     }
 
-    pub fn is_frozen(&self) -> bool {
+    pub fn is_frozen(self) -> bool {
         self.constant_speed() == Some(0.0)
+    }
+}
+
+impl Clip {
+    pub fn as_ref(&self) -> ClipRef<'_> {
+        ClipRef {
+            id: &self.id,
+            media: &self.media,
+            start: self.start,
+            duration: self.duration,
+            source_in: self.source_in,
+            phase: self.phase,
+            video: self.video,
+            audio: &self.audio,
+            enabled: self.enabled,
+            name: &self.name,
+            effects: &self.effects,
+            generator: &self.generator,
+            title: &self.title,
+            adjustment: self.adjustment,
+            picture: &self.picture,
+            compound: &self.compound,
+            speed: &self.speed,
+            retime: self.retime,
+            color: &self.color,
+            render_cache: self.render_cache,
+            link: self.link,
+            linked_at: self.linked_at,
+            color_group: &self.color_group,
+            angle: self.angle,
+            versions: &self.versions,
+            takes: &self.takes,
+            camera_raw: &self.camera_raw,
+            rendered: self.rendered,
+            grade_modified: self.grade_modified,
+            sound_channels: &self.sound_channels,
+            markers: &self.markers,
+        }
+    }
+
+    pub fn heard_audio(&self) -> Option<&ClipAudio> {
+        self.as_ref().heard_audio()
+    }
+
+    pub fn same_but_start<'a>(&self, other: impl Into<ClipRef<'a>>) -> bool {
+        self.as_ref().same_but_start(other)
+    }
+
+    pub fn grades(&self) -> impl Iterator<Item = &Grade> {
+        self.as_ref().grades()
+    }
+
+    pub fn grades_mut(&mut self) -> impl Iterator<Item = &mut Grade> {
+        let live = self.picture.as_mut().and_then(|x| x.grade.as_mut());
+        let kept = (self.versions.iter_mut()).flat_map(|v| v.local.iter_mut());
+        live.into_iter()
+            .chain(kept.filter_map(|v| v.grade.as_mut()))
+    }
+
+    pub(crate) fn shares_grade(&self) -> bool {
+        self.as_ref().shares_grade()
+    }
+
+    pub const ADJUSTMENT_CLIP: &str = "Adjustment Clip";
+
+    pub fn shown_color<'a>(&'a self, media: Option<&'a Media>) -> Option<&'a str> {
+        self.as_ref().shown_color(media)
+    }
+
+    pub fn is_generator(&self) -> bool {
+        self.as_ref().is_generator()
+    }
+
+    pub fn compound_refs(&self) -> impl Iterator<Item = &str> {
+        self.as_ref().compound_refs()
+    }
+
+    pub fn compound_refs_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        let takes = (self.takes.iter_mut())
+            .flat_map(|t| &mut t.list)
+            .filter_map(|t| t.source.as_mut())
+            .filter_map(|s| s.compound.as_mut());
+        self.compound.as_mut().into_iter().chain(takes)
+    }
+
+    pub fn takes_speed(&self) -> bool {
+        self.as_ref().takes_speed()
+    }
+
+    pub fn followed(&self) -> Vec<&str> {
+        self.as_ref().followed()
+    }
+
+    pub fn generates(&self) -> bool {
+        self.as_ref().generates()
+    }
+
+    pub fn is_block(&self) -> bool {
+        self.as_ref().is_block()
+    }
+
+    pub fn is_sound_block(&self) -> bool {
+        self.as_ref().is_sound_block()
+    }
+
+    pub fn draws(&self) -> bool {
+        self.as_ref().draws()
+    }
+
+    pub fn is_offline(&self) -> bool {
+        self.as_ref().is_offline()
+    }
+
+    pub fn end(&self) -> i64 {
+        self.as_ref().end()
+    }
+
+    pub fn pace(&self) -> crate::pace::Pace {
+        self.as_ref().pace()
+    }
+
+    pub fn source_at(&self, t: i64) -> i64 {
+        self.as_ref().source_at(t)
+    }
+
+    pub fn runs(&self, a: i64, b: i64) -> Vec<(i64, i64)> {
+        self.as_ref().runs(a, b)
+    }
+
+    pub fn sound_at(&self, t: f64) -> f64 {
+        self.as_ref().sound_at(t)
+    }
+
+    pub fn walk(&mut self, k: i64) {
+        self.source_in += match self.unretimed() {
+            true => k,
+            false => self.pace().offset(k),
+        };
+        if let Some(s) = self.speed.as_mut() {
+            s.skip += k;
+        }
+    }
+
+    pub fn from_zero(mut self) -> Option<Self> {
+        self.move_head((-self.start).max(0));
+        (self.duration > 0).then_some(self)
+    }
+
+    pub fn move_head(&mut self, k: i64) {
+        self.start += k;
+        self.duration -= k;
+        self.walk(k);
+    }
+
+    pub fn shown(&self) -> (i64, i64) {
+        self.as_ref().shown()
+    }
+
+    pub fn unretimed(&self) -> bool {
+        self.as_ref().unretimed()
+    }
+
+    pub fn heard(&self) -> ClipRef<'_> {
+        self.as_ref().heard()
+    }
+
+    pub fn sound_span(&self) -> Option<(f64, f64)> {
+        self.as_ref().sound_span()
+    }
+
+    pub fn room(&self, tail: bool, have: Range<i64>) -> i64 {
+        self.as_ref().room(tail, have)
+    }
+
+    pub fn content_at(&self, t: i64) -> i64 {
+        self.as_ref().content_at(t)
+    }
+
+    pub fn in_step<'a>(&self, other: impl Into<ClipRef<'a>>) -> bool {
+        self.as_ref().in_step(other)
+    }
+
+    pub fn constant_speed(&self) -> Option<f64> {
+        self.as_ref().constant_speed()
+    }
+
+    pub fn speed_at(&self, t: i64) -> f64 {
+        self.as_ref().speed_at(t)
+    }
+
+    pub fn is_frozen(&self) -> bool {
+        self.as_ref().is_frozen()
     }
 }
 
@@ -1534,5 +1944,74 @@ pub fn block_clip(
         retime: crate::model::ClipRetime::Project,
         render_cache: crate::model::ClipCache::Auto,
         ..Clip::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{ClipAudio, Keyframe, Marker, Section, Speed};
+
+    #[test]
+    fn clip_ref_serializes_identically_to_clip() {
+        let bare = Clip::default();
+        assert_eq!(
+            serde_json::to_string(&bare).unwrap(),
+            serde_json::to_string(&bare.as_ref()).unwrap()
+        );
+        let populated = Clip {
+            id: "c1".into(),
+            media: "m1".into(),
+            start: 120,
+            duration: 90,
+            source_in: 15,
+            phase: 0.25,
+            video: true,
+            audio: Some(ClipAudio {
+                gain_db: -3.5,
+                muted: true,
+                gain_keys: vec![Keyframe {
+                    frame: 10,
+                    value: -1.0,
+                    ..Keyframe::default()
+                }],
+                ..ClipAudio::default()
+            }),
+            enabled: false,
+            name: Some("Named".into()),
+            adjustment: true,
+            speed: Some(Speed {
+                skip: 0,
+                effect: None,
+                sections: std::sync::Arc::from([Section {
+                    at: 0,
+                    from: 0.0,
+                    speed: 1.5,
+                    ease: None,
+                }]),
+            }),
+            color: Some("blue".into()),
+            link: Some(7),
+            linked_at: Some(50),
+            color_group: Some("g1".into()),
+            angle: Some(2),
+            rendered: true,
+            grade_modified: Some(99),
+            sound_channels: vec![0, 1],
+            markers: vec![Marker {
+                id: "k1".into(),
+                at: 5,
+                duration: 1,
+                name: "M".into(),
+                color: "red".into(),
+                note: String::new(),
+                keywords: Vec::new(),
+            }],
+            ..Clip::default()
+        };
+        assert_eq!(
+            serde_json::to_string(&populated).unwrap(),
+            serde_json::to_string(&populated.as_ref()).unwrap()
+        );
     }
 }

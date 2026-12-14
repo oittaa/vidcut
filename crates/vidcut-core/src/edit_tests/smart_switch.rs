@@ -133,7 +133,15 @@ fn multicam_smart_switch_audio_only_works_without_faces() {
 #[test]
 fn multicam_smart_switch_video_only_leaves_audio_track_uncut() {
     let mut f = multicam_fixture(true);
-    let a1_id = f.editor.project().track("A1").unwrap().clips[0].id.clone();
+    let a1_id = f
+        .editor
+        .project()
+        .track("A1")
+        .unwrap()
+        .clips
+        .at(0)
+        .id
+        .clone();
     f.ok(json!({
         "method": "multicam.smart_switch",
         "params": {
@@ -171,7 +179,15 @@ fn multicam_smart_switch_handles_gap_between_two_clips_without_bridging() {
         "method": "edit.split",
         "params": { "at": ["100f", "175f"] }
     }));
-    let mid_id = f.editor.project().track("V1").unwrap().clips[1].id.clone();
+    let mid_id = f
+        .editor
+        .project()
+        .track("V1")
+        .unwrap()
+        .clips
+        .at(1)
+        .id
+        .clone();
     f.ok(json!({
         "method": "edit.delete",
         "params": { "clips": [mid_id], "lift": true }
@@ -210,7 +226,7 @@ fn multicam_smart_switch_respects_inner_track_solo() {
     }));
     assert_eq!(res.result["cuts"], json!(0));
     assert_eq!(
-        f.editor.project().track("V1").unwrap().clips[0].angle,
+        f.editor.project().track("V1").unwrap().clips.at(0).angle,
         Some(1)
     );
 }
@@ -246,9 +262,25 @@ fn multicam_smart_switch_rejects_unknown_wide_angle() {
 fn abutting_jump_cut_clips_form_separate_target_groups() {
     let mut f = multicam_fixture(false);
     let cid = f.editor.project().compounds[0].id.clone();
-    let v1_id = f.editor.project().track("V1").unwrap().clips[0].id.clone();
+    let v1_id = f
+        .editor
+        .project()
+        .track("V1")
+        .unwrap()
+        .clips
+        .at(0)
+        .id
+        .clone();
     f.ok(json!({ "method": "edit.split", "params": { "at": "72f" } }));
-    let second_v1 = f.editor.project().track("V1").unwrap().clips[1].id.clone();
+    let second_v1 = f
+        .editor
+        .project()
+        .track("V1")
+        .unwrap()
+        .clips
+        .at(1)
+        .id
+        .clone();
     f.ok(json!({ "method": "edit.delete", "params": { "clips": [second_v1], "lift": true } }));
     f.ok(json!({
         "method": "edit.append",
@@ -278,7 +310,7 @@ fn heal_group_rewrites_outgoing_transition_across_angle_cut() {
     let mut p = f.editor.project().clone();
     let (left_v, right_v) = {
         let v1 = p.track("V1").unwrap();
-        (v1.clips[0].id.clone(), v1.clips[1].id.clone())
+        (v1.clips.at(0).id.clone(), v1.clips.at(1).id.clone())
     };
     p.tracks.clip_mut(0, 1).angle = Some(2);
     let v1 = p.track_mut("V1").unwrap();
@@ -294,7 +326,7 @@ fn heal_group_rewrites_outgoing_transition_across_angle_cut() {
     assert_eq!(kept, vec![left_v.clone()]);
     let v1 = p.track("V1").unwrap();
     assert_eq!(v1.clips.len(), 1);
-    assert_eq!(v1.clips[0].duration, 250);
+    assert_eq!(v1.clips.at(0).duration, 250);
     assert_eq!(v1.transitions[0].from.as_deref(), Some(left_v.as_str()));
 }
 
@@ -347,7 +379,7 @@ fn multicam_smart_switch_preserves_all_mode_audio_tracks() {
     for (track_id, expected_angle) in [("A1", 1), ("A2", 2), ("A3", 3)] {
         let tr = f.editor.project().track(track_id).unwrap();
         assert_eq!(tr.clips.len(), 1);
-        assert_eq!(tr.clips[0].angle, Some(expected_angle));
+        assert_eq!(tr.clips.at(0).angle, Some(expected_angle));
     }
     let explicit: Vec<String> = ["V1", "A1", "A2", "A3"]
         .into_iter()
@@ -375,6 +407,6 @@ fn multicam_smart_switch_preserves_all_mode_audio_tracks() {
     for (track_id, expected_angle) in [("A1", 1), ("A2", 2), ("A3", 3)] {
         let tr = f.editor.project().track(track_id).unwrap();
         assert_eq!(tr.clips.len(), 1);
-        assert_eq!(tr.clips[0].angle, Some(expected_angle));
+        assert_eq!(tr.clips.at(0).angle, Some(expected_angle));
     }
 }

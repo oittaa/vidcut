@@ -507,7 +507,12 @@ impl crate::color::effects_page::EffectsPage {
         (self.path_pick.clone()).filter(|p| p.clip == clip)
     }
 
-    fn shown_paths(&self, clip: &Clip, comp: &Composition) -> Vec<(PathPick, MotionPath)> {
+    fn shown_paths<'a>(
+        &self,
+        clip: impl Into<vidcut_project::model::ClipRef<'a>>,
+        comp: &Composition,
+    ) -> Vec<(PathPick, MotionPath)> {
+        let clip = clip.into();
         let mut out = Vec::new();
         for name in &self.nodes {
             let Some(t) = comp.node(name).and_then(|n| n.tool.tracker()) else {

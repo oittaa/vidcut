@@ -6,7 +6,7 @@ use super::{Words, db};
 use vidcut_project::duck::{AMOUNT_DB, HOLD_MS, LOOKAHEAD_MS, RECOVERY_MS, RISE_MS, THRESHOLD_DB};
 use vidcut_project::lookup;
 use vidcut_project::model::{
-    Clip, DynamicZoom, Marks, Media, Picture, Project, SubtitleStyle, Title, TitleKind,
+    DynamicZoom, Marks, Media, Picture, Project, SubtitleStyle, Title, TitleKind,
 };
 use vidcut_project::time::{Rational, TimeSpec};
 
@@ -543,7 +543,7 @@ impl Words<'_> {
         }
     }
 
-    fn clip_list(&self, key: &str) -> Vec<&Clip> {
+    fn clip_list(&self, key: &str) -> Vec<vidcut_project::model::ClipRef<'_>> {
         let Some(p) = self.project else {
             return Vec::new();
         };
@@ -967,8 +967,13 @@ impl Words<'_> {
         let clips = self.clip_list("clips");
         let named =
             matches!(clips.as_slice(), [c] if c.name.as_deref().is_some_and(|n| !n.is_empty()));
-        let mut s = Set::new(Fields::new(self.clips("clips"), "Clip"), clips, self.params);
-        let audio = |c: &Clip, get: fn(&vidcut_project::model::ClipAudio) -> Value| {
+        let mut s = Set::new(
+            Fields::new(self.clips("clips"), "Clip"),
+            clips.iter().collect(),
+            self.params,
+        );
+        let audio = |c: &vidcut_project::model::ClipRef<'_>,
+                     get: fn(&vidcut_project::model::ClipAudio) -> Value| {
             c.audio.as_ref().map_or(Value::Null, get)
         };
         s.put("enabled", "Enabled", &raw, |c| json!(c.enabled));
@@ -1021,7 +1026,7 @@ impl Words<'_> {
         });
         let project = self.project;
         s.put("channel", "Audio Channel", &number, |c| {
-            let m = project.and_then(|p| p.media(&c.media));
+            let m = project.and_then(|p| p.media(c.media));
             match (m, &c.audio) {
                 (Some(m), Some(a)) => match m.info.heard(a).as_slice() {
                     [ch] => json!(m.info.embedded(a.stream, *ch)),

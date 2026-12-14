@@ -1222,20 +1222,22 @@ impl Project {
         self.compound(id).filter(|k| !k.removed)
     }
 
-    pub fn clip_compound(&self, c: &Clip) -> Option<&Compound> {
+    pub fn clip_compound<'a>(&self, c: impl Into<ClipRef<'a>>) -> Option<&Compound> {
+        let c = c.into();
         c.compound.as_deref().and_then(|id| self.compound(id))
     }
 
-    pub fn clip_name(&self, c: &Clip) -> Option<String> {
+    pub fn clip_name<'a>(&self, c: impl Into<ClipRef<'a>>) -> Option<String> {
+        let c = c.into();
         c.name
             .clone()
             .filter(|n| !n.is_empty())
             .or_else(|| c.adjustment.then(|| Clip::ADJUSTMENT_CLIP.to_string()))
             .or_else(|| self.clip_compound(c).map(|k| self.compound_clip_name(k, c)))
-            .or_else(|| self.media(&c.media).map(|m| m.name.clone()))
+            .or_else(|| self.media(c.media).map(|m| m.name.clone()))
     }
 
-    fn compound_clip_name(&self, k: &Compound, c: &Clip) -> String {
+    fn compound_clip_name(&self, k: &Compound, c: ClipRef<'_>) -> String {
         if k.multicam
             && !c.video
             && matches!(
@@ -1573,7 +1575,7 @@ impl Project {
 
     pub fn change_clips(
         &mut self,
-        pick: impl Fn(&Clip, Rational) -> bool,
+        pick: impl Fn(ClipRef<'_>, Rational) -> bool,
         mut change: impl FnMut(&mut Clip, Rational),
     ) {
         let picked: Vec<(Held, Rational)> = (edited::tracks(self))
@@ -1723,7 +1725,7 @@ impl Project {
             .find(|g| g.clips().any(|c| c.media == media))
     }
 
-    pub fn shown_clip(&self, playhead: i64) -> Option<&Clip> {
+    pub fn shown_clip(&self, playhead: i64) -> Option<ClipRef<'_>> {
         for ti in self.tracks_of(TrackKind::Video).into_iter().rev() {
             let track = &self.tracks.at(ti);
             if !track.video_enabled {
@@ -1924,12 +1926,12 @@ impl Project {
         (at.layer == 0).then_some((at.track, at.clip))
     }
 
-    pub fn clip(&self, id: &str) -> Option<&Clip> {
+    pub fn clip(&self, id: &str) -> Option<ClipRef<'_>> {
         let (ti, ci) = self.find_clip(id)?;
         self.tracks.at(ti).clips.get(ci)
     }
 
-    pub fn any_clip(&self, id: &str) -> Option<&Clip> {
+    pub fn any_clip(&self, id: &str) -> Option<ClipRef<'_>> {
         self.tracks.clip(id)
     }
 
@@ -1940,7 +1942,7 @@ impl Project {
         let Some(link) = c.link else {
             return Vec::new();
         };
-        let mut tied: Vec<(RowAt, &Clip)> = (self.tracks.linked(link))
+        let mut tied: Vec<(RowAt, ClipRef<'_>)> = (self.tracks.linked(link))
             .filter(|(at, o)| at.layer == 0 && o.id != id)
             .collect();
         tied.sort_by_key(|(at, o)| (at.track, o.start));
@@ -1951,8 +1953,9 @@ impl Project {
         self.tracks.last_link() + 1
     }
 
-    pub fn clip_color<'a>(&'a self, c: &'a Clip) -> Option<&'a str> {
-        c.shown_color(self.media(&c.media))
+    pub fn clip_color<'a>(&'a self, c: impl Into<ClipRef<'a>>) -> Option<&'a str> {
+        let c = c.into();
+        c.shown_color(self.media(c.media))
     }
 
     pub fn end(&self) -> i64 {
@@ -2059,7 +2062,7 @@ impl Project {
         self.markers
             .iter()
             .chain(self.media.iter().flat_map(|m| &m.markers))
-            .chain((self.tracks.every_clip()).flat_map(|c| &c.markers))
+            .chain((self.tracks.every_clip()).flat_map(|c| c.markers.iter()))
             .find(|k| k.id == id)
     }
 
@@ -2079,7 +2082,8 @@ impl Project {
         }
     }
 
-    pub fn media_range(&self, media: &Media, c: &Clip) -> Range<i64> {
+    pub fn media_range<'a>(&self, media: &Media, c: impl Into<ClipRef<'a>>) -> Range<i64> {
+        let c = c.into();
         let frames = self.media_limit(media);
         if !media.is_still() {
             return 0..frames;
@@ -2089,17 +2093,19 @@ impl Project {
         lo - slack..hi + slack
     }
 
-    pub fn source_range(&self, c: &Clip) -> Option<Range<i64>> {
+    pub fn source_range<'a>(&self, c: impl Into<ClipRef<'a>>) -> Option<Range<i64>> {
+        let c = c.into();
         if let Some(cid) = &c.compound {
             return self.compound(cid).map(|k| 0..self.compound_frames(k));
         }
         if c.is_generator() {
             return None;
         }
-        self.media(&c.media).map(|m| self.media_range(m, c))
+        self.media(c.media).map(|m| self.media_range(m, c))
     }
 
-    pub fn handles(&self, c: &Clip) -> (i64, i64) {
+    pub fn handles<'a>(&self, c: impl Into<ClipRef<'a>>) -> (i64, i64) {
+        let c = c.into();
         let Some(have) = self.source_range(c) else {
             return (0, 0);
         };
@@ -2227,7 +2233,7 @@ impl Project {
 
     pub fn key_holder(&self, id: &str) -> Option<Clip> {
         self.clip(id)
-            .cloned()
+            .map(ClipRef::to_clip)
             .or_else(|| self.cue(id).map(Cue::as_clip))
     }
 }

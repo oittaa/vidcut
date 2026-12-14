@@ -22,7 +22,7 @@ fn a_compound_clip_of_unknown_media_makes_a_project_inconsistent() {
     let a = f.append("m1", 0, 50);
     f.ok(json!({"method": "edit.compound", "params": {"clips": [a]}}));
     let mut p = f.editor.project().clone();
-    let cid = p.tracks.at(0).clips[0].compound.clone().unwrap();
+    let cid = p.tracks.at(0).clips.at(0).compound.clone().unwrap();
     let mut inner = p.compound_mut(&cid).unwrap().tracks.clip_mut(0, 0);
     inner.media = "gone".into();
     let want = format!("{cid}: {}: unknown media gone", inner.id);

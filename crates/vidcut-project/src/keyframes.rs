@@ -4,8 +4,8 @@ use crate::clip_effects::rounded;
 use crate::effect_keys::Keyed;
 use crate::fader::{GAIN, PAN};
 use crate::model::{
-    Clip, ClipAudio, Composition, Crop, Ease, Effect, Grade, Handle, KeyRepeat, KeyStep, Keyframe,
-    Node, Picture, PositionHandles, Title, TitleKind,
+    Clip, ClipAudio, ClipRef, Composition, Crop, Ease, Effect, Grade, Handle, KeyRepeat, KeyStep,
+    Keyframe, Node, Picture, PositionHandles, Title, TitleKind,
 };
 use crate::shared::Shared;
 use crate::time::Rational;
@@ -564,29 +564,55 @@ impl ClipAudio {
     }
 }
 
-impl Clip {
-    pub fn key_at(&self, t: f64) -> f64 {
+impl ClipRef<'_> {
+    pub fn key_at(self, t: f64) -> f64 {
         self.content_at(self.start) as f64 + t - self.start as f64
     }
 
-    pub fn time_of(&self, frame: f64) -> f64 {
+    pub fn time_of(self, frame: f64) -> f64 {
         self.start as f64 + frame - self.content_at(self.start) as f64
     }
 
-    pub fn key_time(&self, frame: i64) -> f64 {
+    pub fn key_time(self, frame: i64) -> f64 {
         self.time_of(frame as f64)
     }
 
-    pub fn gain_at(&self, t: f64) -> Option<f64> {
+    pub fn gain_at(self, t: f64) -> Option<f64> {
         self.audio.as_ref().map(|a| a.db_at(self.key_at(t)))
     }
 
-    pub fn pan_at(&self, t: f64) -> Option<f64> {
+    pub fn pan_at(self, t: f64) -> Option<f64> {
         self.audio.as_ref().map(|a| a.pan_at(self.key_at(t)))
     }
 
-    pub fn sounds_at(&self, t: i64) -> bool {
+    pub fn sounds_at(self, t: i64) -> bool {
         self.audio.is_some() && self.start <= t && t < self.end()
+    }
+}
+
+impl Clip {
+    pub fn key_at(&self, t: f64) -> f64 {
+        self.as_ref().key_at(t)
+    }
+
+    pub fn time_of(&self, frame: f64) -> f64 {
+        self.as_ref().time_of(frame)
+    }
+
+    pub fn key_time(&self, frame: i64) -> f64 {
+        self.as_ref().key_time(frame)
+    }
+
+    pub fn gain_at(&self, t: f64) -> Option<f64> {
+        self.as_ref().gain_at(t)
+    }
+
+    pub fn pan_at(&self, t: f64) -> Option<f64> {
+        self.as_ref().pan_at(t)
+    }
+
+    pub fn sounds_at(&self, t: i64) -> bool {
+        self.as_ref().sounds_at(t)
     }
 }
 

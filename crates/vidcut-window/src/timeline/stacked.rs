@@ -1922,7 +1922,7 @@ impl Workspace {
                     let end = clips
                         .iter()
                         .filter_map(|x| view.clip(x))
-                        .map(vidcut_project::model::Clip::end)
+                        .map(|x| x.end())
                         .max()
                         .unwrap_or(c.end());
                     out.started_drag = Some(CrossDrag {

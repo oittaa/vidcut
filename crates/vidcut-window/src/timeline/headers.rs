@@ -10,7 +10,7 @@ use vidcut_commands::GuiPanel;
 use vidcut_commands::{EditTool, Page};
 use vidcut_project::automation::Param;
 use vidcut_project::model::{
-    ADAPTIVE_MOST, Clip, MAIN, Project, TrackFormat, TrackKind, TrackView,
+    ADAPTIVE_MOST, ClipRef, MAIN, Project, TrackFormat, TrackKind, TrackView,
 };
 use vidcut_project::shortcuts::Action;
 
@@ -720,9 +720,8 @@ impl Workspace {
 
     pub(crate) fn timeline_actions_menu(&mut self, ui: &mut egui::Ui, p: &Project, speech: bool) {
         let selected = self.snap.selection.clips.clone();
-        let with = |want: fn(&vidcut_project::model::Clip) -> bool| {
-            selected.iter().any(|id| p.clip(id).is_some_and(want))
-        };
+        let with =
+            |want: fn(ClipRef<'_>) -> bool| selected.iter().any(|id| p.clip(id).is_some_and(want));
         if speech {
             self.speech_item(ui);
         }
@@ -1533,11 +1532,11 @@ impl Workspace {
         }
     }
 
-    pub(super) fn audio_channel_menu(&mut self, ui: &mut egui::Ui, c: &Clip) {
+    pub(super) fn audio_channel_menu(&mut self, ui: &mut egui::Ui, c: ClipRef<'_>) {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let (Some(a), Some(m)) = (c.audio.as_ref(), p.media(&c.media)) else {
+        let (Some(a), Some(m)) = (c.audio.as_ref(), p.media(c.media)) else {
             return;
         };
         let [ch] = m.info.heard(a)[..] else {

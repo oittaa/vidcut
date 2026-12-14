@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 
 use serde::Serialize;
 
-use crate::model::{Clip, GroupClip, GroupRow, Marks, Media, Project, SyncGroup, TrackKind};
+use crate::model::{ClipRef, GroupClip, GroupRow, Marks, Media, Project, SyncGroup, TrackKind};
 use crate::tape::{GridCamera, GridFile, visible};
 use crate::time::{Rational, timecode_frames};
 
@@ -162,19 +162,20 @@ pub fn angle_name(n: usize) -> String {
     format!("Angle {n}")
 }
 
-pub fn multicam_at(p: &Project, at: i64) -> Option<&Clip> {
+pub fn multicam_at(p: &Project, at: i64) -> Option<ClipRef<'_>> {
     let under = |kind: TrackKind| {
         p.tracks
             .iter()
             .rev()
             .filter(move |t| t.kind == kind)
             .filter_map(move |t| t.clips.get(t.clip_at(at)?))
-            .find(|c| angle_count(p, c).is_some())
+            .find(|&c| angle_count(p, c).is_some())
     };
     under(TrackKind::Video).or_else(|| under(TrackKind::Audio))
 }
 
-pub fn angle_count(p: &Project, c: &Clip) -> Option<u32> {
+pub fn angle_count<'a>(p: &Project, c: impl Into<ClipRef<'a>>) -> Option<u32> {
+    let c = c.into();
     let k = p
         .clip_compound(c)
         .filter(|k| k.multicam && c.angle.is_some())?;
@@ -184,7 +185,8 @@ pub fn angle_count(p: &Project, c: &Clip) -> Option<u32> {
     u32::try_from(most).ok().filter(|n| *n > 0)
 }
 
-pub fn angle_names(p: &Project, c: &Clip) -> Vec<String> {
+pub fn angle_names<'a>(p: &Project, c: impl Into<ClipRef<'a>>) -> Vec<String> {
+    let c = c.into();
     let Some(k) = p.clip_compound(c).filter(|k| k.multicam) else {
         return Vec::new();
     };

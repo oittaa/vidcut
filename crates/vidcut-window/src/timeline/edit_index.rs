@@ -6,7 +6,7 @@ use eframe::egui::{self, Align2, Color32, CursorIcon, Rect, Sense, Stroke, pos2,
 use serde_json::{Value, json};
 use vidcut_commands::IndexFilter;
 use vidcut_project::lru::Lru;
-use vidcut_project::model::{Clip, Project, TrackFormat, TrackKind, TrackView};
+use vidcut_project::model::{ClipRef, Project, TrackFormat, TrackKind, TrackView};
 use vidcut_project::preferences::{IndexColumn, IndexColumnLayout};
 
 use crate::bridge;
@@ -384,10 +384,10 @@ impl EditRows {
         }
     }
 
-    fn of_clip(&self, c: &Clip) -> Option<usize> {
+    fn of_clip(&self, c: ClipRef<'_>) -> Option<usize> {
         let from = self.rows.partition_point(|r| r.start < c.start);
         let mut same = self.rows[from..].iter().take_while(|r| r.start == c.start);
-        let at = same.position(|r| r.clip.as_ref() == Some(&c.id))?;
+        let at = same.position(|r| r.clip.as_ref() == Some(c.id))?;
         Some(from + at)
     }
 

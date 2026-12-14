@@ -342,23 +342,35 @@ pub(super) struct Deleting {
     pub(super) fresh: bool,
 }
 
-pub(crate) fn takes_speed(p: Option<&Project>, c: &Clip) -> bool {
+pub(crate) fn takes_speed<'a>(
+    p: Option<&Project>,
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
+) -> bool {
+    let c = c.into();
     c.takes_speed()
         && !is_cue(c)
         && !p
-            .and_then(|p| p.media(&c.media))
+            .and_then(|p| p.media(c.media))
             .is_some_and(Media::is_still)
 }
 
-pub(super) fn is_cue(c: &Clip) -> bool {
-    c.id.starts_with('q')
+pub(super) fn is_cue<'a>(c: impl Into<vidcut_project::model::ClipRef<'a>>) -> bool {
+    c.into().id.starts_with('q')
 }
 
-pub(super) fn speed_keys(c: &Clip) -> Vec<Keyframe> {
-    c.speed.as_ref().map(Speed::keyframes).unwrap_or_default()
+pub(super) fn speed_keys<'a>(c: impl Into<vidcut_project::model::ClipRef<'a>>) -> Vec<Keyframe> {
+    c.into()
+        .speed
+        .as_ref()
+        .map(Speed::keyframes)
+        .unwrap_or_default()
 }
 
-pub(super) fn speed_key_upto(c: &Clip, play: i64) -> Option<i64> {
+pub(super) fn speed_key_upto<'a>(
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
+    play: i64,
+) -> Option<i64> {
+    let c = c.into();
     let u = c.content_at(play);
     speed_keys(c)
         .into_iter()
@@ -367,18 +379,26 @@ pub(super) fn speed_key_upto(c: &Clip, play: i64) -> Option<i64> {
         .max()
 }
 
-pub(super) fn speed_key_at(c: &Clip, play: i64) -> bool {
+pub(super) fn speed_key_at<'a>(
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
+    play: i64,
+) -> bool {
+    let c = c.into();
     let u = c.content_at(play);
     speed_keys(c).iter().any(|k| k.frame == u)
 }
 
-pub(super) fn speed_key_count(c: &Clip) -> usize {
+pub(super) fn speed_key_count<'a>(c: impl Into<vidcut_project::model::ClipRef<'a>>) -> usize {
     speed_keys(c).len()
 }
 
-pub(crate) fn add_speed_key_why(clips: &[&Clip], play: i64) -> Option<&'static str> {
-    let under: Vec<&&Clip> = clips
+pub(crate) fn add_speed_key_why(
+    clips: &[vidcut_project::model::ClipRef<'_>],
+    play: i64,
+) -> Option<&'static str> {
+    let under: Vec<vidcut_project::model::ClipRef<'_>> = clips
         .iter()
+        .copied()
         .filter(|c| (c.start..c.end()).contains(&play))
         .collect();
     if under.is_empty() {
@@ -389,14 +409,19 @@ pub(crate) fn add_speed_key_why(clips: &[&Clip], play: i64) -> Option<&'static s
     }
     if under
         .iter()
-        .all(|c| c.start == play || speed_key_at(c, play))
+        .all(|c| c.start == play || speed_key_at(*c, play))
     {
         return Some("Already a speed keyframe here. Move the playhead.");
     }
     None
 }
 
-pub(super) fn adds_speed_key(p: Option<&Project>, c: &Clip, play: i64) -> bool {
+pub(super) fn adds_speed_key<'a>(
+    p: Option<&Project>,
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
+    play: i64,
+) -> bool {
+    let c = c.into();
     takes_speed(p, c) && c.start < play && play < c.end() && !speed_key_at(c, play)
 }
 
@@ -404,11 +429,15 @@ pub(super) fn fixed(param: KeyParam) -> bool {
     param.is_speed()
 }
 
-pub(super) fn key_eases(clip: &Clip, lane: &Lane, i: usize) -> (Option<Ease>, Vec<Ease>) {
+pub(super) fn key_eases<'a>(
+    clip: impl Into<vidcut_project::model::ClipRef<'a>>,
+    lane: &Lane,
+    i: usize,
+) -> (Option<Ease>, Vec<Ease>) {
     if !fixed(lane.param) {
         return (ease_of(&lane.keys, i), eases(&lane.keys, i));
     }
-    match lookup::speed::key_ease(clip, lane.keys[i].frame) {
+    match lookup::speed::key_ease(clip.into(), lane.keys[i].frame) {
         Some(now) => (Some(now), vec![Ease::Linear, Ease::EaseInOut]),
         None => (None, Vec::new()),
     }

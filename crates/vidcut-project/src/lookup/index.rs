@@ -1,7 +1,7 @@
 use serde::Serialize;
 
 use crate::lookup::clip_markers;
-use crate::model::{Clip, Marker, Project, TrackKind};
+use crate::model::{ClipRef, Marker, Project, TrackKind};
 use crate::preferences::IndexColumn;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -165,8 +165,9 @@ pub fn marker_rows(p: &Project, color: Option<&str>, include_clips: bool) -> Vec
         .collect()
 }
 
-pub fn source_timecode(p: &Project, c: &Clip, frame: i64) -> String {
-    let Some(m) = p.media(&c.media) else {
+pub fn source_timecode<'a>(p: &Project, c: impl Into<ClipRef<'a>>, frame: i64) -> String {
+    let c = c.into();
+    let Some(m) = p.media(c.media) else {
         return crate::time::format_timecode(frame, p.fps(), 0, false);
     };
     let source_rate = p.settings.fps;
@@ -178,23 +179,23 @@ pub fn source_timecode(p: &Project, c: &Clip, frame: i64) -> String {
     crate::time::format_timecode(first, rate, start, drop)
 }
 
-fn markers_over<'a>(p: &'a Project, c: &'a Clip) -> impl Iterator<Item = &'a Marker> {
+fn markers_over<'a>(p: &'a Project, c: ClipRef<'a>) -> impl Iterator<Item = &'a Marker> {
     let of_timeline =
-        (p.markers.iter()).filter(|k| k.at < c.end() && k.at + k.duration.max(1) > c.start);
+        (p.markers.iter()).filter(move |k| k.at < c.end() && k.at + k.duration.max(1) > c.start);
     clip_markers::shown(p, c).chain(of_timeline)
 }
 
-pub fn notes(p: &Project, c: &Clip) -> String {
-    markers_over(p, c)
+pub fn notes<'a>(p: &Project, c: impl Into<ClipRef<'a>>) -> String {
+    markers_over(p, c.into())
         .map(|k| k.note.trim())
         .filter(|n| !n.is_empty())
         .collect::<Vec<_>>()
         .join("; ")
 }
 
-pub fn keywords(p: &Project, c: &Clip) -> String {
+pub fn keywords<'a>(p: &Project, c: impl Into<ClipRef<'a>>) -> String {
     let mut out: Vec<&str> = Vec::new();
-    for kw in markers_over(p, c).flat_map(|k| k.keywords.iter()) {
+    for kw in markers_over(p, c.into()).flat_map(|k| k.keywords.iter()) {
         if !out.contains(&kw.as_str()) {
             out.push(kw);
         }

@@ -168,6 +168,22 @@ impl Change {
         (items != Items::default()).then(|| Self::Items(Box::new(items)))
     }
 
+    pub fn of_edits_folded(
+        removed: Vec<(usize, Value)>,
+        added: Vec<(usize, Value)>,
+        order: Option<(Vec<String>, Vec<String>)>,
+        pieces: Vec<EditPiece<'_>>,
+    ) -> Option<Self> {
+        let mut items = Items {
+            removed,
+            added,
+            order,
+            ..Items::default()
+        };
+        items.fold_pieces(pieces);
+        (items != Items::default()).then(|| Self::Items(Box::new(items)))
+    }
+
     pub fn apply_to_items<T: Serialize + DeserializeOwned>(
         &self,
         list: &mut Vec<T>,
@@ -203,6 +219,49 @@ impl Change {
             .order
             .as_ref()
             .map(|(a, b)| if forward { b } else { a });
+        if order.is_none() && list.has_index() {
+            for (k, change) in &items.changed {
+                let i = list.find(k).ok_or(format!("no {k}"))?;
+                list.change(i, change, forward)?;
+            }
+            let mut skip_idx: Vec<usize> = gone
+                .iter()
+                .chain(come)
+                .filter_map(|(_, v)| list.find(id(v)))
+                .collect();
+            skip_idx.sort_unstable();
+            skip_idx.dedup();
+            for run in &items.runs {
+                let first = list.find(&run.first).ok_or(format!("no {}", run.first))?;
+                let last = list.find(&run.last).ok_or(format!("no {}", run.last))?;
+                let (span, by) = run.span(first, last, forward)?;
+                let lo = *span.start();
+                let hi = *span.end() + 1;
+                let mut cur = lo;
+                let p0 = skip_idx.partition_point(|&i| i < lo);
+                let p1 = skip_idx.partition_point(|&i| i < hi);
+                for &sk in &skip_idx[p0..p1] {
+                    if cur < sk {
+                        list.shift_range(cur..sk, &run.field, by)?;
+                    }
+                    cur = sk + 1;
+                }
+                if cur < hi {
+                    list.shift_range(cur..hi, &run.field, by)?;
+                }
+            }
+            if !gone.is_empty() {
+                let going: HashSet<&str> = gone.iter().map(|(_, v)| id(v)).collect();
+                list.remove_ids(&going);
+            }
+            let list_len = list.len();
+            for (len, (i, v)) in (list_len..).zip(come) {
+                if *i > len {
+                    return Err(format!("no place {i} for {}", id(v)));
+                }
+            }
+            return list.insert(come.clone());
+        }
         let mut ids = list.ids();
         let at: HashMap<&str, usize> = ids.iter().map(String::as_str).zip(0..).collect();
         let place = |k: &str| at.get(k).copied().ok_or(format!("no {k}"));
@@ -319,12 +378,50 @@ pub fn overlap<'a>(a: &'a [Vec<String>], b: &'a [Vec<String>]) -> Option<&'a [St
     None
 }
 
+pub enum EditPiece<'a> {
+    One(usize, &'a str, Change),
+    Run {
+        at: usize,
+        count: usize,
+        first: String,
+        last: String,
+        field: String,
+        by: i64,
+    },
+}
+
 pub trait ItemList {
     fn ids(&self) -> Vec<String>;
+    fn has_index(&self) -> bool {
+        false
+    }
+    fn len(&self) -> usize {
+        self.ids().len()
+    }
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    fn find(&self, _id: &str) -> Option<usize> {
+        None
+    }
     fn set(&mut self, all: Value) -> Result<(), String>;
     fn change(&mut self, at: usize, change: &Change, forward: bool) -> Result<(), String>;
     fn shift(&mut self, at: usize, field: &str, by: i64) -> Result<(), String>;
+    fn shift_range(
+        &mut self,
+        range: std::ops::Range<usize>,
+        field: &str,
+        by: i64,
+    ) -> Result<(), String> {
+        for i in range {
+            self.shift(i, field, by)?;
+        }
+        Ok(())
+    }
     fn keep(&mut self, keep: impl Fn(&str) -> bool);
+    fn remove_ids(&mut self, gone: &HashSet<&str>) {
+        self.keep(|id| !gone.contains(id));
+    }
     fn arrange(&mut self, from: &[usize]);
     fn insert(&mut self, items: Vec<(usize, Value)>) -> Result<(), String>;
 }
@@ -498,6 +595,82 @@ impl Items {
             }
         }
         self.close(run);
+    }
+
+    fn fold_pieces(&mut self, pieces: Vec<EditPiece<'_>>) {
+        let in_order = self.order.is_none();
+        let mut run: Option<(Run, Option<Change>, usize, usize)> = None;
+        for piece in pieces {
+            match piece {
+                EditPiece::One(at, id, change) => {
+                    let shift = moved(&change).filter(|_| in_order);
+                    if let (Some((field, by)), Some((r, _, n, last))) = (&shift, run.as_mut())
+                        && *last + 1 == at
+                        && r.field == *field
+                        && r.by == *by
+                    {
+                        r.last = id.to_string();
+                        (*n, *last) = (*n + 1, at);
+                        continue;
+                    }
+                    self.close_piece(run.take());
+                    match shift {
+                        Some((field, by)) => {
+                            let first = Run {
+                                first: id.to_string(),
+                                last: id.to_string(),
+                                field,
+                                by,
+                            };
+                            run = Some((first, Some(change), 1, at));
+                        }
+                        None => {
+                            self.changed.insert(id.to_string(), change);
+                        }
+                    }
+                }
+                EditPiece::Run {
+                    at,
+                    count,
+                    first,
+                    last,
+                    field,
+                    by,
+                } => {
+                    if let Some((r, _, n, prev_last)) = run.as_mut()
+                        && in_order
+                        && *prev_last + 1 == at
+                        && r.field == field
+                        && r.by == by
+                    {
+                        r.last = last;
+                        *n += count;
+                        *prev_last = at + count - 1;
+                        continue;
+                    }
+                    self.close_piece(run.take());
+                    let r = Run {
+                        first,
+                        last,
+                        field,
+                        by,
+                    };
+                    run = Some((r, None, count, at + count - 1));
+                }
+            }
+        }
+        self.close_piece(run);
+    }
+
+    fn close_piece(&mut self, run: Option<(Run, Option<Change>, usize, usize)>) {
+        match run {
+            Some((run, _, n, _)) if n > 1 => self.runs.push(run),
+            Some((run, Some(change), ..)) => {
+                self.changed.insert(run.first, change);
+            }
+            Some((run, None, ..)) => self.runs.push(run),
+            None => {}
+        }
     }
 
     fn close(&mut self, run: Option<(Run, Change, usize, usize)>) {

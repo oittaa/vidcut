@@ -3,12 +3,12 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup;
 use vidcut_project::lookup::takes::able;
 use vidcut_project::lookup::{check_source, locate};
-use vidcut_project::model::{Clip, ClipAudio, Edge, Project, Take, TakeSource, Takes};
+use vidcut_project::model::{Clip, ClipAudio, ClipRef, Edge, Project, Take, TakeSource, Takes};
 use vidcut_project::renumber::Moved;
 
 fn selector(p: &Project, id: &str) -> Result<(usize, usize, Takes)> {
     let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks.at(ti).clips[ci];
+    let c = p.tracks.at(ti).clips.at(ci);
     let takes =
         (c.takes.clone()).ok_or_else(|| Error::invalid(format!("{id} is not a take selector")))?;
     if c.speed.is_some() {
@@ -37,7 +37,7 @@ fn sounds(p: &Project, id: &str) -> Vec<String> {
 
 pub fn create(p: &mut Project, id: &str) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
-    able(p, &p.tracks.at(ti).clips[ci])?;
+    able(p, p.tracks.at(ti).clips.at(ci))?;
     let mut c = p.tracks.clip_mut(ti, ci);
     if c.takes.is_some() {
         return Err(Error::invalid(format!("{id} is a take selector already")));
@@ -53,7 +53,12 @@ pub fn create(p: &mut Project, id: &str) -> Result<()> {
     Ok(())
 }
 
-fn sound_of(p: &Project, x: &Clip, kept: Option<ClipAudio>) -> Option<ClipAudio> {
+fn sound_of<'a>(
+    p: &Project,
+    x: impl Into<ClipRef<'a>>,
+    kept: Option<ClipAudio>,
+) -> Option<ClipAudio> {
+    let x = x.into();
     match (&x.compound, kept) {
         (Some(_), kept) => Some(ClipAudio {
             stream: 0,
@@ -61,12 +66,13 @@ fn sound_of(p: &Project, x: &Clip, kept: Option<ClipAudio>) -> Option<ClipAudio>
             ..kept.unwrap_or_else(|| ClipAudio::of(0))
         }),
         (None, Some(a)) => Some(a),
-        (None, None) => p.media(&x.media).map(|m| lead_sound(m, 0)),
+        (None, None) => p.media(x.media).map(|m| lead_sound(m, 0)),
     }
 }
 
-pub(super) fn streamed(p: &Project, x: &Clip) -> Result<()> {
-    let (Some(a), Some(m)) = (&x.audio, p.media(&x.media)) else {
+pub(super) fn streamed<'a>(p: &Project, x: impl Into<ClipRef<'a>>) -> Result<()> {
+    let x = x.into();
+    let (Some(a), Some(m)) = (&x.audio, p.media(x.media)) else {
         return Ok(());
     };
     if a.stream as usize >= m.info.audio.len() {
@@ -85,8 +91,9 @@ pub(super) fn streamed(p: &Project, x: &Clip) -> Result<()> {
     }
 }
 
-fn tried(p: &Project, c: &Clip, s: &TakeSource) -> Clip {
-    let mut t = c.clone();
+fn tried<'a>(p: &Project, c: impl Into<ClipRef<'a>>, s: &TakeSource) -> Clip {
+    let c = c.into();
+    let mut t = c.to_clip();
     s.clone().put(&mut t);
     t.duration = s.duration;
     t.speed = None;
@@ -96,10 +103,15 @@ fn tried(p: &Project, c: &Clip, s: &TakeSource) -> Clip {
     t
 }
 
-fn heard(p: &Project, sound: &Clip, picture: &Clip) -> Clip {
-    let mut x = sound.clone();
-    x.media.clone_from(&picture.media);
-    x.compound.clone_from(&picture.compound);
+fn heard<'a, 'b>(
+    p: &Project,
+    sound: impl Into<ClipRef<'a>>,
+    picture: impl Into<ClipRef<'b>>,
+) -> Clip {
+    let (sound, picture) = (sound.into(), picture.into());
+    let mut x = sound.to_clip();
+    x.media.clone_from(picture.media);
+    x.compound.clone_from(picture.compound);
     x.angle = picture.angle;
     x.phase = picture.phase;
     x.source_in = picture.source_in;
@@ -108,7 +120,8 @@ fn heard(p: &Project, sound: &Clip, picture: &Clip) -> Clip {
     x
 }
 
-fn fits(p: &Project, c: &Clip, s: &TakeSource) -> Result<bool> {
+fn fits<'a>(p: &Project, c: impl Into<ClipRef<'a>>, s: &TakeSource) -> Result<bool> {
+    let c = c.into();
     let t = tried(p, c, s);
     let (picture, sound) = match (&s.compound, s.adjustment) {
         (_, true) => (true, false),
@@ -153,9 +166,10 @@ fn fits(p: &Project, c: &Clip, s: &TakeSource) -> Result<bool> {
     Ok(sound)
 }
 
-fn fits_all(p: &Project, c: &Clip, s: &TakeSource) -> Result<()> {
+fn fits_all<'a>(p: &Project, c: impl Into<ClipRef<'a>>, s: &TakeSource) -> Result<()> {
+    let c = c.into();
     let sound = fits(p, c, s)?;
-    let heard_by = sounds(p, &c.id);
+    let heard_by = sounds(p, c.id);
     if c.video && !heard_by.is_empty() && !sound && s.compound.is_none() {
         return Err(Error::invalid(
             "the take has no sound for the linked sound clip",
@@ -204,7 +218,7 @@ pub fn add(p: &mut Project, id: &str, src: &Source) -> Result<usize> {
         adjustment: false,
         angle: multicam.then_some(1),
     };
-    fits_all(p, &p.tracks.at(ti).clips[ci], &new)?;
+    fits_all(p, p.tracks.at(ti).clips.at(ci), &new)?;
     takes.list.push(Take { source: Some(new) });
     let n = takes.list.len();
     p.tracks.clip_mut(ti, ci).takes = Some(takes);
@@ -212,7 +226,8 @@ pub fn add(p: &mut Project, id: &str, src: &Source) -> Result<usize> {
     Ok(n)
 }
 
-fn settled(c: &Clip, mut t: Takes) -> Takes {
+fn settled<'a>(c: impl Into<ClipRef<'a>>, mut t: Takes) -> Takes {
+    let c = c.into();
     t.out = t.frames(c) + c.source_in;
     if c.duration != t.shown {
         t.out = c.source_in + c.duration;
@@ -227,13 +242,13 @@ fn settled(c: &Clip, mut t: Takes) -> Takes {
 fn follow(p: &mut Project, id: &str, offsets: &[(String, i64)]) -> Result<()> {
     let c = p
         .clip(id)
-        .cloned()
+        .map(ClipRef::to_clip)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
     for (s, offset) in offsets {
         let (ti, ci) = locate(p, s)?;
-        let mut x = heard(p, &p.tracks.at(ti).clips[ci], &c);
+        let mut x = heard(p, p.tracks.at(ti).clips.at(ci), &c);
         x.source_in += offset;
-        x.duration = p.tracks.at(ti).clips[ci].duration;
+        x.duration = p.tracks.at(ti).clips.at(ci).duration;
         *p.tracks.clip_mut(ti, ci) = x;
     }
     Ok(())
@@ -281,7 +296,7 @@ pub fn select(p: &mut Project, id: &str, n: usize) -> Result<()> {
     if n == takes.current {
         return Ok(());
     }
-    let mut c = p.tracks.at(ti).clips[ci].clone();
+    let mut c = p.tracks.at(ti).clips.at(ci).to_clip();
     let mut takes = settled(&c, takes);
     let new = takes.list[n - 1]
         .source
@@ -338,7 +353,7 @@ pub fn remove(p: &mut Project, id: &str, n: usize) -> Result<()> {
 pub fn slip(p: &mut Project, id: &str, n: usize, by: i64) -> Result<()> {
     let (ti, ci, takes) = selector(p, id)?;
     numbered(&takes, n)?;
-    let mut c = p.tracks.at(ti).clips[ci].clone();
+    let mut c = p.tracks.at(ti).clips.at(ci).to_clip();
     let mut takes = settled(&c, takes);
     if n == takes.current {
         let offsets = offsets(p, id);
@@ -367,7 +382,7 @@ pub fn slip(p: &mut Project, id: &str, n: usize, by: i64) -> Result<()> {
 
 pub fn set_ripple(p: &mut Project, id: &str, on: bool) -> Result<()> {
     let (ti, ci, takes) = selector(p, id)?;
-    let c = p.tracks.at(ti).clips[ci].clone();
+    let c = p.tracks.at(ti).clips.at(ci).to_clip();
     let mut takes = settled(&c, takes);
     if takes.ripple == on {
         return store(p, id, takes);
@@ -391,7 +406,7 @@ fn closed(p: &mut Project, id: &str, gap: i64) -> Result<i64> {
     if gap < 1 {
         return Ok(0);
     }
-    let end = p.clip(id).map_or(0, Clip::end);
+    let end = p.clip(id).map_or(0, ClipRef::end);
     let homes: Vec<String> = (std::iter::once(id.to_string()).chain(sounds(p, id)))
         .filter_map(|x| p.find_clip(&x).map(|(ti, _)| p.tracks.at(ti).id.clone()))
         .collect();
@@ -426,7 +441,8 @@ pub fn finalize(p: &mut Project, id: &str) -> Result<()> {
     }
 }
 
-pub(crate) fn list_problem(c: &Clip) -> Option<String> {
+pub(crate) fn list_problem<'a>(c: impl Into<ClipRef<'a>>) -> Option<String> {
+    let c = c.into();
     let takes = c.takes.as_ref()?;
     if !(1..=takes.list.len()).contains(&takes.current) {
         return Some(format!(
@@ -450,7 +466,8 @@ pub(crate) fn list_problem(c: &Clip) -> Option<String> {
     None
 }
 
-pub(crate) fn problem(p: &Project, c: &Clip) -> Option<String> {
+pub(crate) fn problem<'a>(p: &Project, c: impl Into<ClipRef<'a>>) -> Option<String> {
+    let c = c.into();
     list_problem(c).or_else(|| {
         let list = c.takes.iter().flat_map(|t| &t.list).enumerate();
         let sources = list.filter_map(|(i, t)| Some((i + 1, t.source.as_ref()?)));

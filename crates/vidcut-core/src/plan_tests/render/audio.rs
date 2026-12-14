@@ -55,7 +55,7 @@ fn a_clip_after_a_cross_fades_cut_is_heard_at_its_share_through_it() {
     let p = cross_fade(&f, Some("c2"), Some("c4"), 2, 2);
     let t = p.track("A1").unwrap();
     let fades = transitions::cross_fades(&p, t);
-    assert_eq!(transitions::heard_at(&fades, &t.clips[1], 49), Some(0.5));
+    assert_eq!(transitions::heard_at(&fades, t.clips.at(1), 49), Some(0.5));
 }
 
 #[test]
@@ -362,9 +362,25 @@ fn gain_keys_at_elastic_wave_off_use_clip_content_origin() {
         "speed.move",
         json!({"clips": [v], "at": "60f", "to": "80f"}),
     );
-    let a = f.editor.project().track("A1").unwrap().clips[0].id.clone();
+    let a = f
+        .editor
+        .project()
+        .track("A1")
+        .unwrap()
+        .clips
+        .at(0)
+        .id
+        .clone();
     req(&mut f, "edit.split", json!({"clips": [v, a], "at": "80f"}));
-    let r_id = f.editor.project().track("A1").unwrap().clips[1].id.clone();
+    let r_id = f
+        .editor
+        .project()
+        .track("A1")
+        .unwrap()
+        .clips
+        .at(1)
+        .id
+        .clone();
     req(
         &mut f,
         "keyframes.add",

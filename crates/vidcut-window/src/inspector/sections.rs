@@ -16,8 +16,8 @@ use vidcut_commands::GuiPanel;
 use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::generators::{Axis, CENTER};
 use vidcut_project::model::{
-    Clip, ClipResizeFilter, ClipScaling, CompositeMode, DynamicZoom, Ease, EbuLevel, EffectKind,
-    Picture, PictureTool, Project, Upscaler,
+    ClipResizeFilter, ClipScaling, CompositeMode, DynamicZoom, Ease, EbuLevel, EffectKind, Picture,
+    PictureTool, Project, Upscaler,
 };
 
 use super::controls::{
@@ -52,7 +52,13 @@ pub(super) fn next_audio_track(
 }
 
 impl Workspace {
-    pub(super) fn generator_section(&mut self, ui: &mut egui::Ui, c: &Clip, acts: &mut Vec<Act>) {
+    pub(super) fn generator_section<'a>(
+        &mut self,
+        ui: &mut egui::Ui,
+        c: impl Into<vidcut_project::model::ClipRef<'a>>,
+        acts: &mut Vec<Act>,
+    ) {
+        let c = c.into();
         let rows = color_rows(c);
         let gradient = gradient_of(c);
         let level = ebu_level_of(c);
@@ -62,7 +68,7 @@ impl Workspace {
         let mut new_level = None;
         let stored_of = |param: &str| rows.iter().find(|r| r.param == param).map(|r| r.stored);
         let mut held = self.inspector.recolored.take().filter(|r| {
-            r.clip == c.id
+            r.clip == *c.id
                 && stored_of(r.param).is_some_and(|stored| {
                     r.since
                         .is_none_or(|s| landing(r.to, s.elapsed(), r.from, stored).is_some())
@@ -1284,7 +1290,7 @@ impl Workspace {
             return;
         };
         let Some(info) = p
-            .media(&clip.media)
+            .media(clip.media)
             .and_then(|m| m.info.video.as_ref())
             .and_then(|v| v.raw.as_ref())
         else {

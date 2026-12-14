@@ -4,7 +4,7 @@ use eframe::egui::{
     vec2,
 };
 use vidcut_commands::{Page, ScrollbarMode};
-use vidcut_project::model::{Clip, Project, TrackKind};
+use vidcut_project::model::{ClipRef, Project, TrackKind};
 
 use super::edit_points::ZOOM;
 use super::geometry::Scale;
@@ -111,10 +111,10 @@ fn bar_frame_at(bar: Rect, total_frames: f64, x: f32) -> f64 {
     u * total_frames
 }
 
-fn clip_bar_color(c: &Clip, assets: &Assets) -> Color32 {
+fn clip_bar_color(c: ClipRef<'_>, assets: &Assets) -> Color32 {
     let media = assets.pool.get(c.media.as_str());
     let offline =
-        assets.missing.contains(&c.media) || media.is_some_and(|m| m.removed) || c.is_offline();
+        assets.missing.contains(c.media) || media.is_some_and(|m| m.removed) || c.is_offline();
     if offline {
         return theme::colors().offline;
     }
@@ -129,7 +129,7 @@ fn clip_bar_color(c: &Clip, assets: &Assets) -> Color32 {
 fn fetch_tile(
     painter: &Painter,
     p: &Project,
-    c: &Clip,
+    c: ClipRef<'_>,
     assets: &Assets,
     frame: i64,
     span: i64,
@@ -146,8 +146,8 @@ fn fetch_tile(
     };
     assets.tiles.and_then(|t| {
         t.want(p, media, &key, width)
-            .or_else(|| t.nearest(&c.media, height, frame, span))
-            .or_else(|| t.nearest_any_height(&c.media, frame))
+            .or_else(|| t.nearest(c.media, height, frame, span))
+            .or_else(|| t.nearest_any_height(c.media, frame))
     })
 }
 
@@ -213,7 +213,7 @@ fn paint_thumbnails(painter: &Painter, bar: Rect, p: &Project, total_frames: f64
             let rect = Rect::from_min_max(pos2(x0, inner.top()), pos2(x1, inner.bottom()));
             let color = clip_bar_color(c, assets);
             painter.rect_filled(rect, CornerRadius::same(1), color);
-            let offline = assets.missing.contains(&c.media)
+            let offline = assets.missing.contains(c.media)
                 || assets.pool.get(c.media.as_str()).is_some_and(|m| m.removed)
                 || c.is_offline();
             if !offline && c.enabled && rect.width() >= 6.0 {
@@ -238,7 +238,7 @@ fn paint_thumbnails(painter: &Painter, bar: Rect, p: &Project, total_frames: f64
     }
 }
 
-fn topmost_video_at(p: &Project, frame: i64) -> Option<&Clip> {
+fn topmost_video_at(p: &Project, frame: i64) -> Option<ClipRef<'_>> {
     for ti in p.tracks_of(TrackKind::Video).into_iter().rev() {
         let track = p.tracks.at(ti);
         let c = track.clips.under(frame).filter(|c| c.video && c.enabled);
@@ -271,7 +271,7 @@ fn paint_filmstrip(painter: &Painter, bar: Rect, p: &Project, total_frames: f64,
         if let Some(c) = topmost_video_at(p, frame) {
             let color = clip_bar_color(c, assets);
             painter.rect_filled(cell, CornerRadius::ZERO, color);
-            let offline = assets.missing.contains(&c.media)
+            let offline = assets.missing.contains(c.media)
                 || assets.pool.get(c.media.as_str()).is_some_and(|m| m.removed)
                 || c.is_offline();
             if !offline {

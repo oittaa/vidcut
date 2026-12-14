@@ -6,7 +6,7 @@ use vidcut_project::effect_keys::Keyed;
 use vidcut_project::generators::Axis;
 use vidcut_project::keyframes::PictureValue;
 use vidcut_project::model::{
-    Border, Clip, DynamicZoom, Effect, EffectKind, EffectValue, Glow, Picture, ZoomBox,
+    Border, DynamicZoom, Effect, EffectKind, EffectValue, Glow, Picture, ZoomBox,
 };
 
 use super::controls::Chosen;
@@ -242,7 +242,11 @@ pub(super) fn knob_picture(
     Some(p)
 }
 
-pub(super) fn effect_key_times(c: &Clip, n: usize) -> Vec<i64> {
+pub(super) fn effect_key_times<'a>(
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
+    n: usize,
+) -> Vec<i64> {
+    let c = c.into();
     let effects = c.picture.as_ref().map_or(&[][..], |p| &p.effects);
     effects.get(n).map_or_else(Vec::new, |e| {
         e.keys

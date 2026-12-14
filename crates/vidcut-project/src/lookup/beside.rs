@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use crate::model::{Clip, Project, TrackKind};
+use crate::model::{ClipRef, Project, TrackKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Toward {
@@ -33,11 +33,17 @@ fn numbered(p: &Project) -> Vec<usize> {
         .collect()
 }
 
-fn gap(c: &Clip, at: i64) -> i64 {
+fn gap(c: ClipRef<'_>, at: i64) -> i64 {
     (c.start - at).max(at - c.end()).max(0)
 }
 
-fn over<'a>(p: &'a Project, rows: &[usize], ti: usize, from: &Clip, up: bool) -> Option<&'a Clip> {
+fn over<'a>(
+    p: &'a Project,
+    rows: &[usize],
+    ti: usize,
+    from: ClipRef<'_>,
+    up: bool,
+) -> Option<ClipRef<'a>> {
     let kind = p.tracks.at(ti).kind;
     let kin: Vec<usize> = rows
         .iter()
@@ -66,7 +72,7 @@ pub fn clip_at_playhead(p: &Project, at: i64) -> Option<String> {
         if t.locked || !t.auto_select {
             return None;
         }
-        t.clip_at(at).map(|i| t.clips[i].id.clone())
+        t.clip_at(at).map(|i| t.clips.at(i).id.clone())
     })
 }
 
@@ -79,7 +85,7 @@ pub fn clip_beside(
     linked: bool,
 ) -> Option<String> {
     let (rows, numbered) = (rows(p), numbered(p));
-    let all: Vec<(i64, usize, &Clip)> = numbered
+    let all: Vec<(i64, usize, ClipRef<'_>)> = numbered
         .iter()
         .enumerate()
         .flat_map(|(n, &t)| p.tracks.at(t).clips.iter().map(move |c| (c.start, n, c)))
@@ -87,7 +93,7 @@ pub fn clip_beside(
     if chosen.is_empty() {
         let under = rows.iter().find_map(|&r| {
             let t = &p.tracks.at(r);
-            t.clip_at(at).map(|i| t.clips[i].id.clone())
+            t.clip_at(at).map(|i| t.clips.at(i).id.clone())
         });
         return under.or_else(|| {
             (all.iter())
@@ -97,7 +103,7 @@ pub fn clip_beside(
     }
     let row_of = |n: usize| rows.iter().position(|&r| r == numbered[n]);
     let chosen: HashSet<&str> = chosen.iter().map(String::as_str).collect();
-    let picked: Vec<&(i64, usize, &Clip)> = all
+    let picked: Vec<&(i64, usize, ClipRef<'_>)> = all
         .iter()
         .filter(|(_, _, c)| chosen.contains(c.id.as_str()))
         .collect();
@@ -117,7 +123,8 @@ pub fn clip_beside(
             false => [TrackKind::Video, TrackKind::Audio],
         };
         let mut froms = kinds.into_iter().filter_map(first_of);
-        let step = |&&(_, n, from): &&(i64, usize, &Clip)| over(p, &rows, numbered[n], from, up);
+        let step =
+            |&&(_, n, from): &&(i64, usize, ClipRef<'_>)| over(p, &rows, numbered[n], from, up);
         let found = match across {
             true => froms.find_map(step),
             false => froms.next().and_then(step),
@@ -129,9 +136,9 @@ pub fn clip_beside(
         _ => picked.iter().max_by_key(|&&&(s, n, _)| (s, n)),
     }?;
     let track = &p.tracks.at(numbered[n]);
-    let ci = track.index_of(&from.id)?;
+    let ci = track.index_of(from.id)?;
     let found = match toward {
-        Toward::Previous => ci.checked_sub(1).map(|i| &track.clips[i]).or_else(|| {
+        Toward::Previous => ci.checked_sub(1).map(|i| track.clips.at(i)).or_else(|| {
             across
                 .then_some(&all)?
                 .iter()

@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 
 use crate::model::{
-    Clip, Cue, Marker, Marks, Project, Section, SoundFade, Speed, Takes, TrackClip, TrackCue,
-    TrackMut, Tracks, Transition,
+    Clip, ClipRef, Cue, Marker, Marks, Project, Section, SoundFade, Speed, Takes, TrackClip,
+    TrackCue, TrackMut, Tracks, Transition,
 };
 use crate::pace::source_frame;
 use crate::renumber::Renumber;
@@ -92,8 +92,9 @@ impl Renumber for OnFile {
     }
 }
 
-pub fn file_of(p: &Project, c: &Clip) -> Option<Rational> {
-    p.media(&c.media).map(|m| m.rate(p.settings.fps))
+pub fn file_of<'a>(p: &Project, c: impl Into<ClipRef<'a>>) -> Option<Rational> {
+    let c = c.into();
+    p.media(c.media).map(|m| m.rate(p.settings.fps))
 }
 
 pub(crate) fn clips(p: &Project, list: &mut [TrackClip], r: Rates) {
@@ -209,7 +210,7 @@ pub fn clip(p: &Project, c: &mut Clip, r: Rates) {
     let (was_start, was_end) = (c.start, c.end());
     let (start, end) = (conv(was_start), conv(was_end));
     let drift = c.linked_at.map(|at| was_start - c.source_in - at);
-    let file = file_of(p, c);
+    let file = file_of(p, c.as_ref());
     c.renumber(&r.on(file));
     if c.shares_grade()
         && let Some(g) = c.picture.as_mut().and_then(|x| x.grade.as_mut())
@@ -240,7 +241,7 @@ pub fn clip(p: &Project, c: &mut Clip, r: Rates) {
         k.duration = (marker_end - k.at).max(1);
     }
     c.linked_at = drift.map(|d| c.start - c.source_in - conv(d));
-    if let Some(k) = p.clip_compound(c) {
+    if let Some(k) = p.clip_compound(c.as_ref()) {
         fit_compound(c, rescale(k.frames, k.fps, r.to));
     }
 }

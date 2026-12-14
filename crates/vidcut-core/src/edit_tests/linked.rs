@@ -10,7 +10,7 @@ fn linked_project() -> Project {
         "params": { "media": "m1" }
     }));
     let mut p = f.editor.project().clone();
-    let mut a = p.tracks.at(0).clips[0].clone();
+    let mut a = p.tracks.at(0).clips.at(0).to_clip();
     a.id = "c2".into();
     a.video = false;
     a.link = Some(1);
@@ -55,7 +55,7 @@ fn offsets_ignores_unlinked_clips() {
 #[test]
 fn offsets_picks_first_out_of_sync_audio_partner_in_track_order() {
     let mut p = linked_project();
-    let mut a2 = p.tracks.at(1).clips[0].clone();
+    let mut a2 = p.tracks.at(1).clips.at(0).to_clip();
     a2.id = "c3".into();
     a2.start += 7;
     p.tracks.push(vidcut_project::model::Track {

@@ -6,7 +6,7 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::linked::{beside, fixes, offset, others};
 use vidcut_project::lookup::{locate, main_index, unlocked};
 use vidcut_project::model::{
-    Clip, ClipAudio, ClipCache, ClipRetime, Project, TrackFormat, TrackKind, TrackView,
+    Clip, ClipAudio, ClipCache, ClipRef, ClipRetime, Project, TrackFormat, TrackKind, TrackView,
 };
 
 const MOST_LINK: u32 = 1 << 20;
@@ -61,12 +61,12 @@ pub fn link_blocks(p: &mut Project, ids: &[String]) {
         ids.iter()
             .filter_map(|id| p.find_clip(id))
             .filter(|&(ti, ci)| {
-                let c = &p.tracks.at(ti).clips[ci];
+                let c = p.tracks.at(ti).clips.at(ci);
                 c.link.is_none() && c.compound.is_some() && c.video == picture
             })
             .collect()
     };
-    let place = |c: &Clip| (c.start, c.duration, c.source_in);
+    let place = |c: ClipRef<'_>| (c.start, c.duration, c.source_in);
     let mut sounds: HashMap<_, Vec<(usize, usize)>> = HashMap::new();
     for (si, sj) in loose(p, false) {
         let s = p.tracks.at(si).clips.at(sj);
@@ -97,8 +97,8 @@ pub(super) fn tied_to(p: &Project, id: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-fn linked_on(p: &Project, link: u32, ti: usize) -> Vec<&Clip> {
-    let mut there: Vec<&Clip> = (p.tracks.linked(link))
+fn linked_on(p: &Project, link: u32, ti: usize) -> Vec<ClipRef<'_>> {
+    let mut there: Vec<ClipRef<'_>> = (p.tracks.linked(link))
         .filter(|(at, _)| at.layer == 0 && at.track == ti)
         .map(|(_, c)| c)
         .collect();
@@ -122,18 +122,18 @@ fn home_of(p: &Project, link: u32, own: usize) -> usize {
     }
 }
 
-fn most_under<'a>(c: &Clip, near: &[&'a Clip]) -> Option<&'a Clip> {
-    let shared = |x: &&Clip| c.end().min(x.end()) - c.start.max(x.start);
+fn most_under<'a>(c: ClipRef<'_>, near: &[ClipRef<'a>]) -> Option<ClipRef<'a>> {
+    let shared = |x: &ClipRef<'_>| c.end().min(x.end()) - c.start.max(x.start);
     near.iter().copied().max_by_key(shared)
 }
 
 pub(super) fn anchors(p: &Project, ids: &[String]) -> Vec<String> {
     let main = main_index(p);
-    let mut homes: HashMap<u32, (usize, Vec<&Clip>)> = HashMap::new();
+    let mut homes: HashMap<u32, (usize, Vec<ClipRef<'_>>)> = HashMap::new();
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for id in ids {
-        let mut anchor = id;
+        let mut anchor = id.as_str();
         if let (Some((ti, _)), Some(c)) = (p.find_clip(id), p.clip(id))
             && let Some(link) = c.link.filter(|_| ti != main)
         {
@@ -142,11 +142,14 @@ pub(super) fn anchors(p: &Project, ids: &[String]) -> Vec<String> {
                 (home, linked_on(p, link, home))
             });
             if ti != *home {
-                anchor = &most_under(c, beside(c, there)).unwrap_or(there[0]).id;
+                anchor = most_under(c, beside(c, there))
+                    .unwrap_or(there[0])
+                    .id
+                    .as_str();
             }
         }
         if seen.insert(anchor) {
-            out.push(anchor.clone());
+            out.push(anchor.to_string());
         }
     }
     out
@@ -163,13 +166,14 @@ pub(super) fn tied_to_run(p: &Project, run: &[String]) -> Vec<(String, String)> 
             }
         }
     }
-    let inside: HashSet<&String> = run.iter().collect();
+    let inside: HashSet<&str> = run.iter().map(String::as_str).collect();
     let mut parts = Vec::new();
     for id in run {
         let Some((link, tracks)) = link_of(id).and_then(|l| homes.remove_entry(&l)) else {
             continue;
         };
-        let leads: Vec<Vec<&Clip>> = tracks.iter().map(|&ti| linked_on(p, link, ti)).collect();
+        let leads: Vec<Vec<ClipRef<'_>>> =
+            tracks.iter().map(|&ti| linked_on(p, link, ti)).collect();
         for x in p.tied(id) {
             let (Some((ti, _)), Some(c)) = (p.find_clip(&x), p.clip(&x)) else {
                 continue;
@@ -177,7 +181,7 @@ pub(super) fn tied_to_run(p: &Project, run: &[String]) -> Vec<(String, String)> 
             if tracks.contains(&ti) {
                 continue;
             }
-            if let Some(lead) = lead_of(c, &leads).filter(|l| inside.contains(&l.id)) {
+            if let Some(lead) = lead_of(c, &leads).filter(|l| inside.contains(l.id.as_str())) {
                 parts.push((x, lead.id.clone()));
             }
         }
@@ -185,14 +189,14 @@ pub(super) fn tied_to_run(p: &Project, run: &[String]) -> Vec<(String, String)> 
     parts
 }
 
-pub(super) fn lead_of<'a>(c: &Clip, leads: &[Vec<&'a Clip>]) -> Option<&'a Clip> {
+pub(super) fn lead_of<'a>(c: ClipRef<'_>, leads: &[Vec<ClipRef<'a>>]) -> Option<ClipRef<'a>> {
     if let [one] = leads
         && let [one] = one.as_slice()
     {
-        return Some(one);
+        return Some(*one);
     }
-    let near: Vec<&Clip> = (leads.iter()).flat_map(|t| beside(c, t)).copied().collect();
-    let covers = |x: &&&Clip| (c.start..c.end()).contains(&(x.start + x.duration / 2));
+    let near: Vec<ClipRef<'a>> = (leads.iter()).flat_map(|t| beside(c, t)).copied().collect();
+    let covers = |x: &&ClipRef<'a>| (c.start..c.end()).contains(&(x.start + x.duration / 2));
     match near.iter().filter(covers).count() {
         0 | 1 => most_under(c, &near),
         _ => None,
@@ -220,11 +224,11 @@ pub(super) fn take(p: &mut Project, rest: &[(String, String)]) -> Result<Vec<Tak
 pub(super) fn split_main(p: &mut Project, t: i64, moving: &[String]) {
     let main = main_index(p);
     let Some(c) =
-        (p.tracks.at(main).clips.under(t)).filter(|c| c.start < t && !moving.contains(&c.id))
+        (p.tracks.at(main).clips.under(t)).filter(|c| c.start < t && !moving.contains(c.id))
     else {
         return;
     };
-    let others = p.tied(&c.id);
+    let others = p.tied(c.id);
     if others.is_empty() {
         return;
     }
@@ -247,7 +251,7 @@ pub(super) fn put(p: &mut Project, track: &str, c: Clip) {
     place(p, ti, c);
 }
 
-fn sound_of(c: &Clip, audio: ClipAudio) -> Clip {
+fn sound_of(c: ClipRef<'_>, audio: ClipAudio) -> Clip {
     Clip {
         video: false,
         audio: Some(audio),
@@ -256,7 +260,7 @@ fn sound_of(c: &Clip, audio: ClipAudio) -> Clip {
         retime: ClipRetime::Project,
         render_cache: ClipCache::Auto,
         camera_raw: None,
-        ..c.clone()
+        ..c.to_clip()
     }
 }
 
@@ -266,7 +270,7 @@ struct Part {
     format: TrackFormat,
 }
 
-fn sound_parts(p: &Project, c: &Clip, src: &Source) -> (usize, Vec<Part>) {
+fn sound_parts(p: &Project, c: ClipRef<'_>, src: &Source) -> (usize, Vec<Part>) {
     if src.video_only {
         return (0, Vec::new());
     }
@@ -306,7 +310,7 @@ fn sound_parts(p: &Project, c: &Clip, src: &Source) -> (usize, Vec<Part>) {
         });
         return (0, parts.into_iter().collect());
     }
-    let Some(m) = p.media(&c.media) else {
+    let Some(m) = p.media(c.media) else {
         return (0, Vec::new());
     };
     let own = c.audio.as_ref().map(|a| (a.stream, &a.channels));
@@ -373,7 +377,7 @@ fn rows(
 
 fn fit_around(t: TrackView<'_>, s: &mut Clip) -> Result<()> {
     let (at, end) = (s.start, s.end());
-    let from = t.clip_at(at).map_or(at, |i| t.clips[i].end());
+    let from = t.clip_at(at).map_or(at, |i| t.clips.at(i).end());
     let next = t.clips.partition_point(|c| c.start < from);
     let to = t.clips.placed_at(next).map_or(end, |c| c.start).min(end);
     if to <= from || (from == at && to < end) {
@@ -409,7 +413,7 @@ fn place_sounds(
     for id in &ids {
         let (mut ti, ci) = locate(p, id)?;
         let n = p.tracks.at(ti).number();
-        if p.tracks.at(ti).kind == TrackKind::Video && !p.tracks.at(ti).clips[ci].video {
+        if p.tracks.at(ti).kind == TrackKind::Video && !p.tracks.at(ti).clips.at(ci).video {
             let c = p.tracks.clips_mut(ti).remove(ci);
             let format = super::sound_format(p, &c);
             ti = ensure_sound_track(p, &format!("A{n}"), format)?;
@@ -418,7 +422,7 @@ fn place_sounds(
             place(p, ti, c);
         }
         let (ti, ci) = locate(p, id)?;
-        let c = &p.tracks.at(ti).clips[ci];
+        let c = p.tracks.at(ti).clips.at(ci);
         let (lead, parts) = sound_parts(p, c, src);
         let base = match c.video {
             true => n as i64,
@@ -509,7 +513,7 @@ pub(crate) fn alone<T>(
             .tracks
             .linked(l)
             .filter(|(at, _)| at.track != main && at.layer == 0);
-        partners.extend(beside.filter_map(|(_, c)| p.find_clip(&c.id)));
+        partners.extend(beside.filter_map(|(_, c)| p.find_clip(c.id)));
     }
     partners.sort_unstable();
     let mut aside = Vec::new();
@@ -563,20 +567,20 @@ fn into_place(p: &mut Project, id: &str, d: i64, (slip, gap): (bool, bool)) -> R
             super::slip(p, id, d)
         } else {
             let (ti, ci) = locate(p, id)?;
-            let to = p.tracks.at(ti).clips[ci].start - d;
+            let to = p.tracks.at(ti).clips.at(ci).start - d;
             super::move_clips(p, &one, to, MoveMode::Overwrite, None, gap)
         }
     })
 }
 
-fn source_timecode(p: &Project, c: &Clip) -> Result<i64> {
+fn source_timecode(p: &Project, c: ClipRef<'_>) -> Result<i64> {
     if c.speed.is_some() {
         return Err(Error::invalid(format!("{} has a speed change", c.id)));
     }
     let fps = p.fps();
     let first = match p.clip_compound(c) {
         Some(k) => Some(k.timecode_at(fps)),
-        None => (p.media(&c.media))
+        None => (p.media(c.media))
             .filter(|m| m.info.timecode.is_some())
             .map(|m| m.timecode_at(fps)),
     };
@@ -584,13 +588,13 @@ fn source_timecode(p: &Project, c: &Clip) -> Result<i64> {
     Ok(first.round() as i64 + c.source_in)
 }
 
-fn timecode_offset(p: &Project, c: &Clip) -> Option<i64> {
+fn timecode_offset(p: &Project, c: ClipRef<'_>) -> Option<i64> {
     let d = source_timecode(p, c).ok()? - (p.start_tc() + c.start);
     (d != 0).then_some(d)
 }
 
 pub fn timecode_target(p: &Project, selected: &[String], at: i64) -> Result<String> {
-    let (clips, place): (Vec<&Clip>, String) = match selected.is_empty() {
+    let (clips, place): (Vec<ClipRef<'_>>, String) = match selected.is_empty() {
         false => (
             selected.iter().filter_map(|id| p.clip(id)).collect(),
             "in the selection".into(),
@@ -602,13 +606,13 @@ pub fn timecode_target(p: &Project, selected: &[String], at: i64) -> Result<Stri
             format!("at frame {at} on unlocked tracks"),
         ),
     };
-    let off: Vec<&Clip> = (clips.into_iter())
-        .filter(|c| timecode_offset(p, c).is_some())
+    let off: Vec<ClipRef<'_>> = (clips.into_iter())
+        .filter(|&c| timecode_offset(p, c).is_some())
         .collect();
-    let group = |c: &Clip| (c.link, c.link.is_none().then(|| c.id.clone()));
+    let group = |c: ClipRef<'_>| (c.link, c.link.is_none().then(|| c.id.clone()));
     let first = (off.first())
         .ok_or_else(|| Error::invalid(format!("no clip {place} is off its source timecode")))?;
-    match off.iter().all(|c| group(c) == group(first)) {
+    match off.iter().all(|&c| group(c) == group(*first)) {
         true => Ok(off.iter().find(|c| c.video).unwrap_or(first).id.clone()),
         false => Err(Error::invalid(format!(
             "clips of two or more link groups {place} are off their source timecode"
@@ -618,7 +622,7 @@ pub fn timecode_target(p: &Project, selected: &[String], at: i64) -> Result<Stri
 
 fn in_time(p: &mut Project, id: &str, gap: bool) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks.at(ti).clips[ci];
+    let c = p.tracks.at(ti).clips.at(ci);
     let to = source_timecode(p, c)? - p.start_tc();
     if to == c.start {
         return Err(Error::invalid(format!(
@@ -643,7 +647,7 @@ pub fn resync(p: &mut Project, id: &str, how: vidcut_commands::Resync, gap: bool
         Resync::MoveOthers => 3,
     };
     let (ti, ci) = locate(p, id)?;
-    let d = offset(p, &p.tracks.at(ti).clips[ci])
+    let d = offset(p, p.tracks.at(ti).clips.at(ci))
         .ok_or_else(|| Error::invalid(format!("{id} is in sync")))?;
     if !fixes(p, id).is_some_and(|on| on[n]) {
         return Err(Error::invalid(format!("{id} does not take this fix")));

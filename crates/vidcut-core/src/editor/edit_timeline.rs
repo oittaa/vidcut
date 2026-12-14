@@ -639,7 +639,7 @@ pub(super) fn try_edit(
                     ));
                 }
                 let id = resolve_clip(p, clip, playhead)?;
-                let c = p.clip(&id).expect("resolved").clone();
+                let c = p.clip(&id).expect("resolved");
                 let edge_at = match edge {
                     Edge::Head => c.start,
                     Edge::Tail => c.end(),
@@ -976,7 +976,7 @@ pub(super) fn try_edit(
                 alone,
             }) => {
                 let id = resolve_clip(p, clip, playhead)?;
-                let c = p.clip(&id).expect("resolved").clone();
+                let c = p.clip(&id).expect("resolved");
                 let edge_at = match edge {
                     Edge::Head => c.start,
                     Edge::Tail => c.end(),
@@ -1170,7 +1170,7 @@ pub(super) fn try_edit(
                         let id = resolve_clip(p, r, playhead)?;
                         std::iter::once(id.clone())
                             .chain(p.tied(&id))
-                            .filter_map(|x| p.clip(&x).cloned())
+                            .filter_map(|x| p.clip(&x).map(vidcut_project::model::ClipRef::to_clip))
                             .collect()
                     }
                     (None, Some(t)) => {

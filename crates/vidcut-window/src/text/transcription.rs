@@ -780,12 +780,12 @@ impl Workspace {
             let mut clips: Vec<(i64, String)> = Vec::new();
             let mut missing: Vec<String> = Vec::new();
             for c in p.tracks.low_clips() {
-                if c.audio.is_none() || c.is_block() || p.pooled(&c.media).is_none() {
+                if c.audio.is_none() || c.is_block() || p.pooled(c.media).is_none() {
                     continue;
                 }
-                if self.snap.transcribed.contains(&c.media) {
+                if self.snap.transcribed.contains(c.media.as_str()) {
                     clips.push((c.start, c.id.clone()));
-                } else if !missing.contains(&c.media) {
+                } else if !missing.contains(c.media) {
                     missing.push(c.media.clone());
                 }
             }

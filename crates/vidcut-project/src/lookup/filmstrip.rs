@@ -1,5 +1,5 @@
 use crate::lookup::linked;
-use crate::model::{Clip, Edge, Project, TrackView};
+use crate::model::{ClipRef, Edge, Project, TrackView};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StripFrame {
@@ -10,7 +10,7 @@ pub struct StripFrame {
 
 pub fn strip(
     p: &Project,
-    c: &Clip,
+    c: ClipRef<'_>,
     outgoing: bool,
     numbers: impl IntoIterator<Item = i64>,
 ) -> Vec<StripFrame> {
@@ -33,7 +33,7 @@ pub fn strip(
         .collect()
 }
 
-fn room(p: &Project, c: &Clip, tail: bool) -> i64 {
+fn room(p: &Project, c: ClipRef<'_>, tail: bool) -> i64 {
     p.source_range(c)
         .map_or(i64::MAX / 4, |have| c.room(tail, have))
 }
@@ -48,7 +48,7 @@ pub fn extends(p: &Project, t: TrackView<'_>, at: i64) -> (bool, bool) {
     (side(true), side(false))
 }
 
-pub fn side_reach(p: &Project, c: &Clip, edge: Edge, ripple: bool) -> (i64, i64) {
+pub fn side_reach(p: &Project, c: ClipRef<'_>, edge: Edge, ripple: bool) -> (i64, i64) {
     match edge {
         Edge::Tail => (1 - c.duration, room(p, c, true)),
         Edge::Head => {
@@ -68,7 +68,7 @@ fn least_of(
     p: &Project,
     ids: &[String],
     alone: bool,
-    reach: impl Fn(&Clip) -> (i64, i64),
+    reach: impl Fn(ClipRef<'_>) -> (i64, i64),
 ) -> (i64, i64) {
     let ids = match alone {
         true => ids.to_vec(),

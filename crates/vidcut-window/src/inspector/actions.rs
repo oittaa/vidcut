@@ -13,8 +13,8 @@ use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::generators::Axis;
 use vidcut_project::keyframes::PictureValue;
 use vidcut_project::model::{
-    Clip, ClipRetime, Ease, Effect, EffectValue, Picture, PictureTool, Project, Retime, Speed,
-    TrackKind, cleared,
+    ClipRetime, Ease, Effect, EffectValue, Picture, PictureTool, Project, Retime, Speed, TrackKind,
+    cleared,
 };
 
 use super::controls::{
@@ -30,9 +30,12 @@ use super::fields::{
 use vidcut_project::lookup;
 use vidcut_project::lookup::picture::has_picture;
 
-pub(super) fn paced_clip<'a>(p: &'a Project, id: &str) -> Option<&'a Clip> {
+pub(super) fn paced_clip<'a>(
+    p: &'a Project,
+    id: &str,
+) -> Option<vidcut_project::model::ClipRef<'a>> {
     p.clip(id)
-        .filter(|c| crate::keyframe_editor::takes_speed(Some(p), c))
+        .filter(|&c| crate::keyframe_editor::takes_speed(Some(p), c))
 }
 
 impl Workspace {
@@ -78,7 +81,7 @@ impl Workspace {
                     let stored = c.picture.as_deref().cloned().unwrap_or_default();
                     let shown = wanted
                         .iter()
-                        .find(|(w, _)| *w == c.id)
+                        .find(|(w, _)| *w == *c.id)
                         .map_or_else(|| stored.clone(), |(_, x)| x.clone());
                     Chosen {
                         id: c.id.clone(),
@@ -172,7 +175,7 @@ impl Workspace {
                     shown,
                     rate: rate(p, c),
                     retime: c.retime,
-                    project: p.media(&c.media).map_or(Retime::Nearest, |m| {
+                    project: p.media(c.media).map_or(Retime::Nearest, |m| {
                         vidcut_project::pace::retime_at(
                             ClipRetime::Project,
                             c.speed_at(at),

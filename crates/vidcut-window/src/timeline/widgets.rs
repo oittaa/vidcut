@@ -4,7 +4,7 @@ use crate::theme;
 use eframe::egui;
 use eframe::egui::{Align2, Pos2, Rect, RichText, Sense, pos2, vec2};
 use serde_json::{Value, json};
-use vidcut_project::model::{Clip, MarkPart, Project, TrackKind, TrackView};
+use vidcut_project::model::{ClipRef, MarkPart, Project, TrackKind, TrackView};
 
 use super::{
     BADGE, BOX_CONTROL, LOWER_ROWS, LOWER_RULER, RING, SWATCH, SWATCH_GAP, UPPER_OTHER,
@@ -228,7 +228,7 @@ pub(super) fn color_button(ui: &mut egui::Ui, name: &str, on: bool) -> egui::Res
     }
     r.on_hover_text(title)
 }
-pub(super) fn on_badge(c: &Clip, r: &geometry::TrackRect, pos: Pos2, x0: f32) -> bool {
+pub(super) fn on_badge(c: ClipRef<'_>, r: &geometry::TrackRect, pos: Pos2, x0: f32) -> bool {
     let dy = match c.video && r.audio_top - r.rect.top() > 3.0 {
         true => r.audio_top - pos.y,
         false => pos.y - r.rect.top(),

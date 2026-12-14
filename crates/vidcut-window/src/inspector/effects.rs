@@ -1704,7 +1704,7 @@ pub(super) fn speed_section(
     let back = paced.iter().any(|c| c.ramped && c.shown.0 < 0.0);
     let keys = p
         .clip(&paced[0].id)
-        .filter(|c| count == 1 && crate::keyframe_editor::takes_speed(Some(p), c))
+        .filter(|&c| count == 1 && crate::keyframe_editor::takes_speed(Some(p), c))
         .map(|c| {
             let keys = c.speed.as_ref().map(Speed::keyframes).unwrap_or_default();
             (speed_mark(c, &keys, at), c.start < at && at < c.end())

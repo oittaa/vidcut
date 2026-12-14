@@ -222,7 +222,7 @@ fn put(
         _ => from.0.picture.as_deref().cloned().unwrap_or_default(),
     };
     moved.renumber(&Pasted::between(from.0, to, timing));
-    let shows = takes(p, ti, to).is_ok();
+    let shows = takes(p, ti, to.as_ref()).is_ok();
     let made = shows && !to.generates();
     let rate = (to.media.is_empty())
         .then(|| FileClock::of(p, from.0).rates.map(|[_, file]| file))
@@ -315,7 +315,7 @@ fn put(
 
 fn cleared(p: &Project, ti: usize, to: &mut Clip, attributes: &[A]) {
     let usual = Picture::default();
-    let shows = takes(p, ti, to).is_ok();
+    let shows = takes(p, ti, to.as_ref()).is_ok();
     let both_zooms = attributes.contains(&A::ZoomX) && attributes.contains(&A::ZoomY);
     for &attribute in attributes {
         if picture_only(attribute) && !shows {
@@ -362,7 +362,7 @@ fn cleared(p: &Project, ti: usize, to: &mut Clip, attributes: &[A]) {
 
 fn speeds(p: &mut Project, ids: &[String], speed: f64, ripple: bool) -> Result<()> {
     let takers: Vec<String> = (ids.iter())
-        .filter(|id| p.clip(id).is_some_and(Clip::takes_speed))
+        .filter(|id| p.clip(id).is_some_and(|c| c.takes_speed()))
         .cloned()
         .collect();
     match takers.is_empty() {
@@ -443,7 +443,7 @@ pub fn paste_with_flags(
     let targets = with_sounds(p, ids);
     for id in &targets {
         let (ti, ci) = locate(p, id)?;
-        let mut c = p.tracks.at(ti).clips[ci].clone();
+        let mut c = p.tracks.at(ti).clips.at(ci).to_clip();
         put(p, ti, from, &mut c, attributes, timing);
         save(p, ti, ci, c)?;
     }
@@ -465,7 +465,7 @@ pub fn remove(
     let targets = with_sounds(p, ids);
     for id in &targets {
         let (ti, ci) = locate(p, id)?;
-        let mut c = p.tracks.at(ti).clips[ci].clone();
+        let mut c = p.tracks.at(ti).clips.at(ci).to_clip();
         cleared(p, ti, &mut c, attributes);
         save(p, ti, ci, c)?;
     }

@@ -170,7 +170,7 @@ impl Workspace {
                 let stretch = match &hit {
                     Hit::Edge(clip, edge) => p
                         .clip(clip)
-                        .filter(|c| lookup::speed::paced(p, c))
+                        .filter(|c| lookup::speed::paced(p, *c))
                         .map(|c| {
                             let from = if *edge == Edge::Head {
                                 c.start
@@ -181,7 +181,7 @@ impl Workspace {
                         }),
                     Hit::Roll { outgoing, .. } => p
                         .clip(outgoing)
-                        .filter(|c| lookup::speed::paced(p, c))
+                        .filter(|c| lookup::speed::paced(p, *c))
                         .map(|c| (outgoing.clone(), Edge::Tail, c.end())),
                     _ => None,
                 };
@@ -309,7 +309,7 @@ impl Workspace {
     ) -> Gesture {
         let sounding = |id: &String| {
             p.find_clip(id).is_some_and(|(ti, ci)| {
-                !p.tracks.at(ti).locked && p.tracks.at(ti).clips[ci].audio.is_some()
+                !p.tracks.at(ti).locked && p.tracks.at(ti).clips.at(ci).audio.is_some()
             })
         };
         let clips = if self.snap.selection.clips.contains(&clip) {
@@ -922,8 +922,8 @@ impl Workspace {
         {
             let shown = p
                 .clip(&id)
-                .cloned()
-                .and_then(|c| resp.context_menu(|ui| self.clip_menu(ui, &c)));
+                .map(|c| c.to_clip())
+                .and_then(|c| resp.context_menu(|ui| self.clip_menu(ui, c.as_ref())));
             if shown.is_none() {
                 self.timeline.clip_menu = None;
             }
@@ -1032,8 +1032,8 @@ impl Workspace {
                 && let Some(row) = rows.at(pos.y)
                 && on_badge(c, &row.rect, pos, scale.xf(c.start))
             {
-                let c = c.clone();
-                self.open_takes(&c);
+                let c = c.to_clip();
+                self.open_takes(c.as_ref());
             } else if let Hit::Clip(id) | Hit::Slip(id) = &what
                 && self.desk.page == Page::Edit
                 && ui.input(|i| i.modifiers.alt)
@@ -1050,7 +1050,7 @@ impl Workspace {
                             .compound
                             .as_deref()
                             .is_some_and(|cid| vidcut_project::nesting::is_nested(p, cid))
-                            || (c.compound.is_none() && p.pooled(&c.media).is_some()))
+                            || (c.compound.is_none() && p.pooled(c.media).is_some()))
                 })
             {
                 self.send("viewer.load", json!({ "clip": id }));

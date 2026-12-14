@@ -241,8 +241,14 @@ fn track_move_reorders_video_tracks_while_keeping_fixed_ids() {
         json!({ "media": "m2", "range": "0f..25f", "at": "0f", "track": "V2" }),
     ));
     f.ok(req("track.move", json!({ "track": "V1", "to": "V2" })));
-    assert_eq!(f.editor.project().track("V1").unwrap().clips[0].media, "m2");
-    assert_eq!(f.editor.project().track("V2").unwrap().clips[0].media, "m1");
+    assert_eq!(
+        f.editor.project().track("V1").unwrap().clips.at(0).media,
+        "m2"
+    );
+    assert_eq!(
+        f.editor.project().track("V2").unwrap().clips.at(0).media,
+        "m1"
+    );
 }
 
 #[test]
@@ -264,8 +270,14 @@ fn track_move_reorders_audio_tracks_and_remaps_duck_and_monitor() {
     ));
     f.ok(req("timeline.set", json!({ "monitor": "A1" })));
     f.ok(req("track.move", json!({ "track": "A1", "to": "A2" })));
-    assert_eq!(f.editor.project().track("A1").unwrap().clips[0].media, "m2");
-    assert_eq!(f.editor.project().track("A2").unwrap().clips[0].media, "m1");
+    assert_eq!(
+        f.editor.project().track("A1").unwrap().clips.at(0).media,
+        "m2"
+    );
+    assert_eq!(
+        f.editor.project().track("A2").unwrap().clips.at(0).media,
+        "m1"
+    );
     assert_eq!(
         f.editor
             .project()
@@ -376,11 +388,11 @@ fn clip_marker_add_list_filter_and_split_partition() {
     assert_eq!(rows[0]["clip"], "c1");
     assert_eq!(rows[0]["keywords"], json!(["music", "beat"]));
     f.ok(req("edit.split", json!({ "at": "20f" })));
-    let clips = &f.editor.project().track("V1").unwrap().clips;
-    assert_eq!(clips[0].markers.len(), 1);
-    assert_eq!(clips[0].markers[0].name, "Beat");
-    assert_eq!(clips[1].markers.len(), 1);
-    assert_eq!(clips[1].markers[0].name, "End");
+    let clips = f.editor.project().track("V1").unwrap().clips;
+    assert_eq!(clips.at(0).markers.len(), 1);
+    assert_eq!(clips.at(0).markers[0].name, "Beat");
+    assert_eq!(clips.at(1).markers.len(), 1);
+    assert_eq!(clips.at(1).markers[0].name, "End");
 }
 
 #[test]
@@ -714,7 +726,7 @@ fn otio_round_trip_preserves_clip_markers_without_flattening() {
     ));
     assert_eq!(f.editor.project().markers.len(), 1);
     assert_eq!(f.editor.project().markers[0].name, "Timeline");
-    let vclip = &f.editor.project().tracks.at(0).clips[0];
+    let vclip = &f.editor.project().tracks.at(0).clips.at(0);
     assert_eq!(vclip.markers.len(), 1);
     let cm = &vclip.markers[0];
     assert_eq!(cm.at, 30);
@@ -733,7 +745,7 @@ fn layered_clip_markers_add_list_and_validate_duplicate_ids() {
         json!({ "media": "m1", "range": "0f..40f" }),
     ));
     let mut p = f.editor.project().clone();
-    let mut layered = p.tracks.at(1).clips[0].clone();
+    let mut layered = p.tracks.at(1).clips.at(0).to_clip();
     layered.id = "c99".into();
     p.tracks.track_mut(1).insert_layer(0, vec![layered]);
     let mut ed = crate::Editor::new(p, Default::default());
@@ -761,7 +773,7 @@ fn layered_clip_markers_add_list_and_validate_duplicate_ids() {
     assert_eq!(listed[0]["name"], "LayerMark");
     assert!(vidcut_edit::validate::violations(ed.project()).is_empty());
     let mut bad = ed.project().clone();
-    let dup = bad.tracks.at(1).row(1).unwrap()[0].markers[0].clone();
+    let dup = bad.tracks.at(1).row(1).unwrap().at(0).markers[0].clone();
     bad.markers.push(dup);
     assert!(
         vidcut_edit::validate::violations(&bad)

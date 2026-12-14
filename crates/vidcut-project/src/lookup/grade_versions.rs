@@ -1,4 +1,4 @@
-use crate::model::{Clip, Copied, GradeVersion, Project};
+use crate::model::{ClipRef, Copied, GradeVersion, Project};
 
 pub const VERSION_NAMES: usize = 10;
 
@@ -12,7 +12,11 @@ pub fn fresh_name<'a>(list: impl Iterator<Item = &'a GradeVersion>) -> String {
     format!("Version {n}")
 }
 
-pub fn remote<'a>(p: &'a Project, c: &Clip) -> impl Iterator<Item = &'a GradeVersion> {
-    let list = p.media(&c.media).map(|m| m.remote_versions.iter());
+pub fn remote<'a, 'b>(
+    p: &'a Project,
+    c: impl Into<ClipRef<'b>>,
+) -> impl Iterator<Item = &'a GradeVersion> {
+    let c = c.into();
+    let list = p.media(c.media).map(|m| m.remote_versions.iter());
     list.into_iter().flatten().map(Copied::raw)
 }

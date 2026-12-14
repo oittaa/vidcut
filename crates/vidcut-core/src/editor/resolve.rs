@@ -90,7 +90,7 @@ pub fn resolve_clip(p: &Project, r: &ClipRef, playhead: Option<i64>) -> Result<S
         let ci = t
             .clip_at(frame)
             .ok_or_else(|| Error::not_found(format!("no clip on {track} at frame {frame}")))?;
-        return Ok(t.clips[ci].id.clone());
+        return Ok(t.clips.at(ci).id.clone());
     }
     p.clip(r)
         .map(|c| c.id.clone())
@@ -174,7 +174,7 @@ pub fn resolve_any_clip(p: &Project, r: &ClipRef, playhead: Option<i64>) -> Resu
             && k > 0
         {
             let layer = t.row(k).expect("a layer of the track");
-            return Ok(layer[ci].id.clone());
+            return Ok(layer.at(ci).id.clone());
         }
     }
     resolve_clip(p, r, playhead)
@@ -201,7 +201,7 @@ pub(super) fn flag_targets(
     let refs = clips.map(OneOrMany::to_vec).unwrap_or_default();
     for id in resolve_clips(p, &refs, playhead)? {
         let c = p.clip(&id).expect("resolved");
-        let m = (p.pooled(&c.media))
+        let m = (p.pooled(c.media))
             .ok_or_else(|| Error::invalid(format!("{id} has no media to flag")))?;
         ids.push(m.id.clone());
     }

@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::transition::Shape;
 use vidcut_project::model::{
-    Align, AudioTransition, Clip, FadeGain, Handle, Keyframe, MAX_ANGLE, MAX_BORDER, MotionEase,
+    Align, AudioTransition, ClipRef, FadeGain, Handle, Keyframe, MAX_ANGLE, MAX_BORDER, MotionEase,
     PictureTransition, Project, TrackKind, Transition,
 };
 use vidcut_project::transitions::{self, place};
@@ -191,7 +191,7 @@ impl Replaced {
 
 fn sides(p: &Project, ti: usize, e: i64) -> (Option<String>, Option<String>) {
     let clips = p.tracks.at(ti).clips;
-    let id = |c: Option<&Clip>| c.map(|c| c.id.clone());
+    let id = |c: Option<ClipRef<'_>>| c.map(|c| c.id.clone());
     (id(clips.ending(e)), id(clips.starting(e)))
 }
 
@@ -200,7 +200,7 @@ fn standing(p: &Project, ti: usize, e: i64, replaced: &Replaced) -> Vec<usize> {
     let (from, to) = (t.clips.ending(e), t.clips.starting(e));
     let on = from.into_iter().chain(to);
     let mut all: Vec<usize> = on
-        .flat_map(|c| t.head.transitions.places(&c.id))
+        .flat_map(|c| t.head.transitions.places(c.id))
         .copied()
         .filter(|&at| !replaced.holds(ti, at))
         .filter(|&at| place(p, t, &t.head.transitions[at]) == Some(e))
@@ -224,7 +224,7 @@ fn room(
     let free_before = e - ended.map_or(0, |i| clips.at(i).end());
     let later = clips.get(clips.partition_point(|c| c.start < e));
     let free_after = later.map_or(i64::MAX / 4, |c| c.start - e);
-    let media = |c: &Clip, tail: bool| match p.source_range(c) {
+    let media = |c: ClipRef<'_>, tail: bool| match p.source_range(c) {
         _ if c.is_generator() => i64::MAX / 4,
         Some(have) => c.room(tail, have),
         None => 0,
@@ -463,7 +463,8 @@ pub fn dissolve_clips(
 ) -> Result<Vec<Made>> {
     checked(kind)?;
     let clips: HashSet<&String> = clips.iter().collect();
-    let beside_picture = |c: &Clip| !c.video && p.tied(&c.id).iter().any(|x| clips.contains(x));
+    let beside_picture =
+        |c: ClipRef<'_>| !c.video && p.tied(c.id).iter().any(|x| clips.contains(x));
     let mut locked = Vec::new();
     let mut points: Vec<(usize, i64)> = Vec::new();
     for (ti, t) in p.tracks.iter().enumerate() {

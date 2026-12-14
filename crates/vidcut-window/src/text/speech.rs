@@ -643,11 +643,11 @@ fn heard_files(
             if c.enabled
                 && !sound.muted
                 && !c.is_block()
-                && p.pooled(&c.media).is_some()
+                && p.pooled(c.media).is_some()
                 && to > a
                 && from < b
-                && !skip.contains(&c.media)
-                && !out.contains(&c.media)
+                && !skip.contains(c.media.as_str())
+                && !out.contains(c.media)
             {
                 out.push(c.media.clone());
             }

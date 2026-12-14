@@ -865,7 +865,7 @@ impl Live {
             return Ok(motion);
         }
         let m = p
-            .pooled(&c.media)
+            .pooled(c.media)
             .filter(|_| c.compound.is_none() && !c.is_generator() && c.title.is_none())
             .ok_or_else(|| Error::invalid(format!("{id} plays no file")))?;
         let marks = timeline_marks(p, c, m);

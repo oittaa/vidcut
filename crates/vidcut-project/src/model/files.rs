@@ -17,7 +17,11 @@ struct Walk<'a> {
 }
 
 impl<'a> Walk<'a> {
-    fn over(project: &'a Project, files: Files, clips: impl IntoIterator<Item = &'a Clip>) -> Self {
+    fn over(
+        project: &'a Project,
+        files: Files,
+        clips: impl IntoIterator<Item = ClipRef<'a>>,
+    ) -> Self {
         let mut walk = Self {
             project,
             files,
@@ -47,14 +51,14 @@ impl<'a> Walk<'a> {
         }
     }
 
-    fn clip(&mut self, c: &'a Clip) {
+    fn clip(&mut self, c: ClipRef<'a>) {
         let p = self.project;
-        self.add(&c.media);
+        self.add(c.media);
         let group = (c.color_group.as_deref()).and_then(|id| p.color_group(id));
         match self.files {
             Files::Held => {
                 c.take_sources().for_each(|s| self.add(&s.media));
-                let stored = (p.media(&c.media).into_iter()).flat_map(|m| &m.remote_versions);
+                let stored = (p.media(c.media).into_iter()).flat_map(|m| &m.remote_versions);
                 (c.grades())
                     .chain(
                         group
@@ -103,23 +107,26 @@ impl Project {
     pub fn files_for<'a>(
         &'a self,
         files: Files,
-        clips: impl IntoIterator<Item = &'a Clip>,
+        clips: impl IntoIterator<Item = ClipRef<'a>>,
     ) -> Vec<&'a str> {
         Walk::over(self, files, clips).found
     }
 
-    pub fn files_held<'a>(&'a self, clips: impl IntoIterator<Item = &'a Clip>) -> Vec<&'a str> {
+    pub fn files_held<'a>(&'a self, clips: impl IntoIterator<Item = ClipRef<'a>>) -> Vec<&'a str> {
         self.files_for(Files::Held, clips)
     }
 
     pub fn compounds_held<'a>(
         &'a self,
-        clips: impl IntoIterator<Item = &'a Clip>,
+        clips: impl IntoIterator<Item = ClipRef<'a>>,
     ) -> HashSet<&'a str> {
         Walk::over(self, Files::Held, clips).inside
     }
 
-    pub fn files_played<'a>(&'a self, clips: impl IntoIterator<Item = &'a Clip>) -> Vec<&'a str> {
+    pub fn files_played<'a>(
+        &'a self,
+        clips: impl IntoIterator<Item = ClipRef<'a>>,
+    ) -> Vec<&'a str> {
         self.files_for(Files::Played, clips)
     }
 
@@ -127,14 +134,17 @@ impl Project {
         self.files_held(sheet_clips(self.compound_tracks(k)))
     }
 
-    pub fn offline_in<'a>(&'a self, clips: impl IntoIterator<Item = &'a Clip>) -> Vec<&'a Media> {
+    pub fn offline_in<'a>(
+        &'a self,
+        clips: impl IntoIterator<Item = ClipRef<'a>>,
+    ) -> Vec<&'a Media> {
         (self.files_played(clips).into_iter())
             .filter_map(|id| self.media(id).filter(|m| m.removed))
             .collect()
     }
 
-    pub fn clips_using<'a>(&'a self, media: &'a str) -> impl Iterator<Item = &'a Clip> {
-        sheet_clips(&self.tracks).filter(move |c| self.files_held([*c]).contains(&media))
+    pub fn clips_using<'a>(&'a self, media: &'a str) -> impl Iterator<Item = ClipRef<'a>> {
+        sheet_clips(&self.tracks).filter(move |&c| self.files_held([c]).contains(&media))
     }
 
     pub fn timelines_using<'a>(&'a self, media: &'a str) -> impl Iterator<Item = &'a Timeline> {
@@ -160,6 +170,6 @@ impl Project {
     }
 }
 
-fn sheet_clips(tracks: &Tracks) -> impl Iterator<Item = &Clip> {
+fn sheet_clips(tracks: &Tracks) -> impl Iterator<Item = ClipRef<'_>> {
     tracks.iter().flat_map(TrackView::every_clip)
 }

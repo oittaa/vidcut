@@ -13,7 +13,7 @@ use vidcut_plan::render::{
 };
 use vidcut_project::analysis::{self, SilenceSettings, Span, SpeechSettings};
 use vidcut_project::error::{Error, Result};
-use vidcut_project::model::{Clip, Media, Project};
+use vidcut_project::model::{Media, Project};
 use vidcut_project::retime;
 use vidcut_project::speech::{Detect, FindSpeech, HearFrom};
 use vidcut_project::time::TimeSpec;
@@ -221,7 +221,7 @@ pub(super) fn clip_speech(
                 continue;
             }
             let m = p
-                .media(&c.media)
+                .media(c.media)
                 .ok_or_else(|| Error::not_found(format!("no media {}", c.media)))?;
             clips.push((track, c, m, sound.stream, (from, to)));
         }
@@ -348,7 +348,7 @@ pub(super) fn clip_speech(
             continue;
         };
         let timed = transcript::spoken(said).map_err(Error::invalid)?;
-        let (_, origin) = vidcut_plan::render::media_origin(p, &c.media)?;
+        let (_, origin) = vidcut_plan::render::media_origin(p, c.media)?;
         let spans = Span::of_clip(c, origin, fps);
         let words = spans
             .iter()
@@ -648,16 +648,17 @@ pub(super) fn differences_json(
         .collect()
 }
 
+#[allow(clippy::large_enum_variant)]
 pub(super) enum Target<'a> {
     Media(&'a Media),
-    Clip(&'a Clip),
+    Clip(vidcut_project::model::ClipRef<'a>),
 }
 
 impl Target<'_> {
     pub(super) fn media<'p>(&self, p: &'p Project) -> Result<&'p Media> {
         let id = match self {
             Target::Media(m) => &m.id,
-            Target::Clip(c) => &c.media,
+            Target::Clip(c) => c.media,
         };
         p.media(id)
             .ok_or_else(|| Error::not_found(format!("no media {id}")))
@@ -678,8 +679,8 @@ impl Target<'_> {
                 }]
             }
             Target::Clip(c) => {
-                let (_, origin) = vidcut_plan::render::media_origin(p, &c.media)?;
-                Span::of_clip(c, origin, fps)
+                let (_, origin) = vidcut_plan::render::media_origin(p, c.media)?;
+                Span::of_clip(*c, origin, fps)
             }
         })
     }
@@ -715,7 +716,7 @@ impl Target<'_> {
             Target::Media(m) => extra["media"] = json!(m.id),
             Target::Clip(c) => {
                 extra["clip"] = json!(c.id);
-                let track = p.tracks.iter().find(|t| t.clip(&c.id).is_some());
+                let track = p.tracks.iter().find(|t| t.clip(c.id).is_some());
                 extra["track"] = json!(track.map(|t| t.id.clone()));
             }
         }
@@ -737,7 +738,9 @@ pub(super) fn targets<'a>(
     playhead: Option<i64>,
     needs: Needs,
 ) -> Result<Vec<Target<'a>>> {
-    let takes = |c: &Clip| !c.is_block() || (needs == Needs::Sound && c.audio.is_some());
+    let takes = |c: vidcut_project::model::ClipRef<'_>| {
+        !c.is_block() || (needs == Needs::Sound && c.audio.is_some())
+    };
     match (media, clips) {
         (Some(_), Some(_)) => Err(Error::usage("give `media` or `clips`, not both")),
         (Some(id), None) => {
@@ -765,7 +768,7 @@ pub(super) fn targets<'a>(
         (None, None) => Ok(p
             .tracks
             .every_clip()
-            .filter(|c| takes(c))
+            .filter(|&c| takes(c))
             .filter(|c| match needs {
                 Needs::Picture => c.video,
                 Needs::Words | Needs::Sound => c.audio.is_some(),
@@ -921,7 +924,7 @@ pub(super) fn silent_parts(
             let heard = runs
                 .filter(|(a, _)| c.pace().speed_at(a - c.start) != 0.0)
                 .map(|(a, b)| (a - c.start, b - c.start));
-            (sound_of_clip(p, &c.id)?, p.fps(), c.start, heard.collect())
+            (sound_of_clip(p, c.id)?, p.fps(), c.start, heard.collect())
         }
     };
     let mut heard = Vec::new();

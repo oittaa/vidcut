@@ -8,7 +8,15 @@ fn at_the_end_of_its_track_the_next_clip_is_the_one_that_starts_next() {
     let mut f = Fixture::new(&[(20.0, true)]);
     f.append("m1", 0, 10);
     let mut p = f.editor.project().clone();
-    let of = |k: TrackKind| p.tracks.iter().find(|t| t.kind == k).unwrap().clips[0].clone();
+    let of = |k: TrackKind| {
+        p.tracks
+            .iter()
+            .find(|t| t.kind == k)
+            .unwrap()
+            .clips
+            .at(0)
+            .to_clip()
+    };
     let (v, a) = (of(TrackKind::Video), of(TrackKind::Audio));
     let make = |name: &str, first: i64, kind: TrackKind, from: &Clip, spans: &[(i64, i64)]| {
         let mut t = Track::new(name, kind);
@@ -39,7 +47,15 @@ fn clip_at_playhead_picks_highest_unlocked_auto_select_track() {
     let mut f = Fixture::new(&[(20.0, true)]);
     f.append("m1", 0, 10);
     let mut p = f.editor.project().clone();
-    let of = |k: TrackKind| p.tracks.iter().find(|t| t.kind == k).unwrap().clips[0].clone();
+    let of = |k: TrackKind| {
+        p.tracks
+            .iter()
+            .find(|t| t.kind == k)
+            .unwrap()
+            .clips
+            .at(0)
+            .to_clip()
+    };
     let (v, a) = (of(TrackKind::Video), of(TrackKind::Audio));
     let make = |name: &str, kind: TrackKind, from: &Clip, spans: &[(i64, i64)]| {
         let mut t = Track::new(name, kind);

@@ -1,17 +1,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::BuildHasher;
 use std::ops::{Deref, DerefMut};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use hashbrown::{DefaultHashBuilder, HashTable};
 
 use super::pages::Pages;
 use super::sequence::Sequence;
-use super::{Clip, ClipAudio, Generator, Marker, Picture, Title};
+use super::{Clip, ClipAudio, ClipBody, ClipRef, Generator, Marker, Picture, Title};
 use crate::shared::Shared;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ClipNo(u32);
+pub struct ClipNo(pub(super) u32);
 
 impl ClipNo {
     pub fn index(self) -> usize {
@@ -20,12 +20,13 @@ impl ClipNo {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct RowNo(u32);
+pub struct RowNo(pub(super) u32);
 
 #[derive(Debug, Clone, Copy)]
 pub struct OnRow<'a> {
-    pub clip: &'a Clip,
+    pub clip: ClipRef<'a>,
     pub row: RowNo,
+    pub at: usize,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -33,6 +34,13 @@ pub struct Changed<'a> {
     pub no: ClipNo,
     pub was: Option<OnRow<'a>>,
     pub now: Option<OnRow<'a>>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct BodyChanged<'a> {
+    pub(super) no: ClipNo,
+    pub(super) was: Option<(u128, &'a ClipBody, RowNo)>,
+    pub(super) now: Option<(u128, &'a ClipBody, RowNo)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,11 +51,11 @@ pub struct Placed {
 }
 
 impl Placed {
-    fn of(no: ClipNo, clip: &Clip) -> Self {
+    pub(super) fn new(no: ClipNo, start: i64, duration: i64) -> Self {
         Self {
             no,
-            start: clip.start,
-            end: clip.end(),
+            start,
+            end: start + duration,
         }
     }
 
@@ -59,6 +67,8 @@ impl Placed {
         self.end
     }
 }
+
+static EMPTY_BODY: LazyLock<Arc<ClipBody>> = LazyLock::new(|| Arc::new(ClipBody::default()));
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct ClipTable {
@@ -76,6 +86,9 @@ pub(super) struct ClipTable {
     ends: Shared<BTreeSet<(String, i64, u32)>>,
     opened: Shared<BTreeSet<u32>>,
     masks: Shared<BTreeSet<u32>>,
+    link_spread_base: i64,
+    link_spread_slack: i64,
+    pub(super) dirty_links: Vec<u32>,
 }
 
 #[derive(Debug, Clone)]
@@ -85,9 +98,10 @@ enum Slot {
 }
 
 #[derive(Debug, Clone)]
-struct Held {
-    clip: Arc<Clip>,
-    row: RowNo,
+pub(super) struct Held {
+    pub(super) body: Arc<ClipBody>,
+    pub(super) row: RowNo,
+    pub(super) ord: u128,
     hash: u64,
     link: Option<(u32, u32)>,
     follows: Vec<String>,
@@ -103,7 +117,7 @@ struct Group {
 const HELD: &str = "a track holds only clips of its table";
 
 impl ClipTable {
-    fn held(&self, no: ClipNo) -> &Held {
+    pub(super) fn held(&self, no: ClipNo) -> &Held {
         match self.clips.get(no.0) {
             Some(Slot::Held(held)) => held,
             _ => panic!("{HELD}"),
@@ -130,55 +144,77 @@ impl ClipTable {
         self.slots as usize
     }
 
-    pub(crate) fn changed<'a>(&'a self, was: &'a Self) -> Vec<Changed<'a>> {
+    pub(super) fn bodies_equal(&self, other: &Self) -> bool {
+        !self
+            .clips
+            .any_apart(&other.clips, |_, now, was| match (now, was) {
+                (Some(Slot::Held(a)), Some(Slot::Held(b))) => {
+                    a.row != b.row || (!Arc::ptr_eq(&a.body, &b.body) && *a.body != *b.body)
+                }
+                (Some(Slot::Held(_)), _) | (_, Some(Slot::Held(_))) => true,
+                _ => false,
+            })
+    }
+
+    pub(super) fn body_changed<'a>(&'a self, was: &'a Self) -> Vec<BodyChanged<'a>> {
         let mut out = Vec::new();
         self.clips.each_apart(&was.clips, |no, now, was| {
             let held = |slot: Option<&'a Slot>| match slot {
-                Some(Slot::Held(held)) => Some(OnRow {
-                    clip: &held.clip,
-                    row: held.row,
-                }),
+                Some(Slot::Held(held)) => Some((held.ord, &*held.body, held.row)),
                 _ => None,
             };
             let (was, now) = (held(was), held(now));
-            let key = |x: Option<OnRow<'_>>| x.map(|x| (std::ptr::from_ref(x.clip), x.row));
+            let key = |x: Option<(u128, &'a ClipBody, RowNo)>| {
+                x.map(|(_, b, r)| (std::ptr::from_ref(b), r))
+            };
             if key(was) != key(now) {
-                let no = ClipNo(no);
-                out.push(Changed { no, was, now });
+                out.push(BodyChanged {
+                    no: ClipNo(no),
+                    was,
+                    now,
+                });
             }
         });
         out
     }
 
-    pub(crate) fn kept(&self, was: &Self, no: ClipNo) -> Option<&Clip> {
+    pub(crate) fn kept_body(&self, was: &Self, no: ClipNo) -> Option<&ClipBody> {
         let (now, Some(Slot::Held(was))) = (self.held(no), was.clips.get(no.0)) else {
             return None;
         };
-        (Arc::ptr_eq(&now.clip, &was.clip) && now.row == was.row).then_some(&*now.clip)
+        (Arc::ptr_eq(&now.body, &was.body) && now.row == was.row).then_some(&*now.body)
     }
 
     pub(crate) fn all<'a>(&'a self, id: &'a str) -> impl Iterator<Item = ClipNo> + 'a {
         let same = self.ids.iter_hash(self.hasher.hash_one(id));
-        same.copied().filter(move |&no| self.get(no).id == id)
+        same.copied().filter(move |&no| self.body(no).id == id)
     }
 
     pub(crate) fn find_on(&self, id: &str, row: RowNo) -> Option<ClipNo> {
         self.all(id).find(|&no| self.row_of(no) == row)
     }
 
-    pub(crate) fn get(&self, no: ClipNo) -> &Clip {
-        &self.held(no).clip
+    pub(super) fn body(&self, no: ClipNo) -> &ClipBody {
+        &self.held(no).body
     }
 
-    pub(crate) fn at(&self, at: usize) -> Option<&Clip> {
+    pub(super) fn body_at(&self, at: usize) -> Option<(RowNo, u128, &ClipBody)> {
         match self.clips.get(u32::try_from(at).ok()?)? {
-            Slot::Held(held) => Some(&held.clip),
+            Slot::Held(held) => Some((held.row, held.ord, &held.body)),
             Slot::Free(_) => None,
         }
     }
 
     pub(crate) fn row_of(&self, no: ClipNo) -> RowNo {
         self.held(no).row
+    }
+
+    pub(super) fn ord_of(&self, no: ClipNo) -> u128 {
+        self.held(no).ord
+    }
+
+    pub(super) fn set_ord(&mut self, no: ClipNo, ord: u128) {
+        self.held_mut(no).ord = ord;
     }
 
     pub(crate) fn linked(&self, link: u32) -> &[ClipNo] {
@@ -193,18 +229,46 @@ impl ClipTable {
         self.shared.contains_key(&pair(a, b))
     }
 
-    pub(crate) fn put(&mut self, clip: Clip, row: RowNo) -> Placed {
+    pub(super) fn has_cross_row_links(&self, row: RowNo) -> bool {
+        self.shared.keys().any(|&(a, b)| a == row || b == row)
+    }
+
+    pub(super) fn bump_link_slack(&mut self, by: i64) {
+        self.link_spread_slack = self.link_spread_slack.saturating_add(by);
+    }
+
+    pub(super) fn dirty_links(&self) -> &[u32] {
+        &self.dirty_links
+    }
+
+    pub(super) fn link_spread_bound(&self) -> i64 {
+        self.link_spread_base.saturating_add(self.link_spread_slack)
+    }
+
+    pub(super) fn note_link_spread(&mut self, spread: i64) {
+        self.link_spread_base = self.link_spread_base.max(spread);
+    }
+
+    pub(super) fn clear_dirty_links(&mut self) {
+        self.dirty_links.clear();
+    }
+
+    pub(crate) fn put(&mut self, clip: Clip, row: RowNo) -> (ClipNo, i64, i64, bool) {
         let no = self.free.unwrap_or(self.slots);
         match self.clips.get(no) {
             Some(Slot::Free(next)) => self.free = *next,
             _ => self.slots += 1,
         }
         let no = ClipNo(no);
-        let placed = Placed::of(no, &clip);
-        let hash = self.hasher.hash_one(clip.id.as_str());
+        let (start, body) = ClipBody::from_clip(clip);
+        let duration = body.duration;
+        let has_audio = body.audio.is_some();
+        let hash = self.hasher.hash_one(body.id.as_str());
+        let link = body.link;
         let held = Held {
-            clip: Arc::new(clip),
+            body: Arc::new(body),
             row,
+            ord: 0,
             hash,
             link: None,
             follows: Vec::new(),
@@ -216,10 +280,15 @@ impl ClipTable {
         self.follow(no);
         self.hold(no);
         self.mask(no);
-        placed
+        if let Some(l) = link
+            && self.dirty_links.last() != Some(&l)
+        {
+            self.dirty_links.push(l);
+        }
+        (no, start, duration, has_audio)
     }
 
-    pub(crate) fn take(&mut self, no: ClipNo) -> Arc<Clip> {
+    pub(crate) fn take(&mut self, no: ClipNo, start: i64) -> Clip {
         self.leave(no);
         self.unname(no);
         self.unfollow(no);
@@ -232,27 +301,53 @@ impl ClipTable {
             panic!("{HELD}");
         };
         self.free = Some(no.0);
-        held.clip
+        Arc::unwrap_or_clone(held.body).into_clip(start)
     }
 
-    pub(crate) fn edit<'a>(
-        &'a mut self,
-        clips: &'a mut Sequence<Placed>,
-        at: usize,
-    ) -> ClipMut<'a> {
-        let no = clips.get(at).expect(HELD).no;
+    pub(crate) fn drop_clip(&mut self, no: ClipNo) {
+        self.leave(no);
+        self.unname(no);
+        self.unfollow(no);
+        self.set_masked(no, false);
+        for (id, end) in std::mem::take(&mut self.held_mut(no).ends) {
+            self.ends.remove(&(id, end, no.0));
+        }
+        let slot = self.clips.get_mut(no.0).expect(HELD);
+        if let Slot::Held(_) = slot {
+            *slot = Slot::Free(self.free);
+            self.free = Some(no.0);
+        } else {
+            panic!("{HELD}");
+        }
+    }
+
+    pub(crate) fn edit<'a>(&'a mut self, clips: &'a mut Sequence, at: usize) -> ClipMut<'a> {
+        let placed = clips.get(at).expect(HELD);
+        let no = placed.no;
+        let held = self.held_mut(no);
+        let clip = if Arc::strong_count(&held.body) > 1 {
+            (*held.body).clone().into_clip(placed.start)
+        } else {
+            let arc = std::mem::replace(&mut held.body, Arc::clone(&EMPTY_BODY));
+            Arc::unwrap_or_clone(arc).into_clip(placed.start)
+        };
+        let had_unique = Arc::ptr_eq(&held.body, &EMPTY_BODY);
+        let old_duration = clip.duration;
+        let old_has_audio = clip.audio.is_some();
+        let old_link = clip.link;
         ClipMut {
             table: self,
             clips,
             at,
             no,
+            old_start: placed.start,
+            old_duration,
+            old_has_audio,
+            old_link,
+            clip: Some(clip),
+            dirty: false,
+            took_unique: had_unique,
         }
-    }
-
-    pub(crate) fn slide(&mut self, placed: &mut Placed, by: i64) {
-        Arc::make_mut(&mut self.held_mut(placed.no).clip).start += by;
-        placed.start += by;
-        placed.end += by;
     }
 
     pub(crate) fn lone(&self) -> Vec<ClipNo> {
@@ -284,7 +379,7 @@ impl ClipTable {
 
     fn follow(&mut self, no: ClipNo) {
         let held = self.held(no);
-        let now = held.clip.followed();
+        let now = held.body.view(0).followed();
         if held.follows == now {
             return;
         }
@@ -309,7 +404,7 @@ impl ClipTable {
 
     fn hold(&mut self, no: ClipNo) {
         let held = self.held(no);
-        let now = held.clip.compound_ends();
+        let now = held.body.view(0).compound_ends();
         if (held.ends.iter().map(|(id, end)| (id.as_str(), *end))).eq(now.iter().copied()) {
             return;
         }
@@ -335,13 +430,13 @@ impl ClipTable {
         if !self.opened.contains(&no.0) {
             self.opened.insert(no.0);
         }
-        let clip = Arc::make_mut(&mut self.held_mut(no).clip);
+        let body = Arc::make_mut(&mut self.held_mut(no).body);
         Inside {
-            audio: &mut clip.audio,
-            generator: &mut clip.generator,
-            markers: &mut clip.markers,
-            picture: &mut clip.picture,
-            title: &mut clip.title,
+            audio: &mut body.audio,
+            generator: &mut body.generator,
+            markers: &mut body.markers,
+            picture: &mut body.picture,
+            title: &mut body.title,
         }
     }
 
@@ -363,10 +458,10 @@ impl ClipTable {
 
     fn settled(&mut self, no: ClipNo) {
         let held = self.held(no);
-        let hash = self.hasher.hash_one(held.clip.id.as_str());
+        let hash = self.hasher.hash_one(held.body.id.as_str());
         let (renamed, relinked) = (
             hash != held.hash,
-            held.clip.link != held.link.map(|(link, _)| link),
+            held.body.link != held.link.map(|(link, _)| link),
         );
         if renamed {
             self.unname(no);
@@ -383,7 +478,7 @@ impl ClipTable {
     }
 
     fn mask(&mut self, no: ClipNo) {
-        self.set_masked(no, self.get(no).has_mask());
+        self.set_masked(no, self.body(no).view(0).has_mask());
     }
 
     fn set_masked(&mut self, no: ClipNo, on: bool) {
@@ -395,13 +490,13 @@ impl ClipTable {
     }
 
     pub(crate) fn may_be_masked(&self) -> bool {
-        let opened = |&no: &u32| self.get(ClipNo(no)).has_mask();
+        let opened = |&no: &u32| self.body(ClipNo(no)).view(0).has_mask();
         !self.masks.is_empty() || self.opened.iter().any(opened)
     }
 
     fn join(&mut self, no: ClipNo) {
         let held = self.held(no);
-        let (Some(link), row) = (held.clip.link, held.row) else {
+        let (Some(link), row) = (held.body.link, held.row) else {
             return;
         };
         if self.links.get(link).is_none() {
@@ -484,30 +579,61 @@ pub struct Inside<'a> {
 #[derive(Debug)]
 pub struct ClipMut<'a> {
     table: &'a mut ClipTable,
-    clips: &'a mut Sequence<Placed>,
+    clips: &'a mut Sequence,
     at: usize,
     no: ClipNo,
+    old_start: i64,
+    old_duration: i64,
+    old_has_audio: bool,
+    old_link: Option<u32>,
+    clip: Option<Clip>,
+    dirty: bool,
+    took_unique: bool,
 }
 
 impl Deref for ClipMut<'_> {
     type Target = Clip;
 
     fn deref(&self) -> &Clip {
-        self.table.get(self.no)
+        self.clip.as_ref().expect("clip present until drop")
     }
 }
 
 impl DerefMut for ClipMut<'_> {
     fn deref_mut(&mut self) -> &mut Clip {
-        Arc::make_mut(&mut self.table.held_mut(self.no).clip)
+        self.dirty = true;
+        self.clip.as_mut().expect("clip present until drop")
     }
 }
 
 impl Drop for ClipMut<'_> {
     fn drop(&mut self) {
-        let now = Placed::of(self.no, self.table.get(self.no));
-        if self.clips.get(self.at) != Some(now) {
-            self.clips.set(self.at, now);
+        let Some(clip) = self.clip.take() else {
+            return;
+        };
+        if !self.dirty {
+            if self.took_unique {
+                let (_, body) = ClipBody::from_clip(clip);
+                self.table.held_mut(self.no).body = Arc::new(body);
+            }
+            return;
+        }
+        let (new_start, body) = ClipBody::from_clip(clip);
+        let new_duration = body.duration;
+        let new_has_audio = body.audio.is_some();
+        let new_link = body.link;
+        if let Some(l) = new_link.or(self.old_link)
+            && (new_start != self.old_start || new_link != self.old_link)
+            && self.table.dirty_links.last() != Some(&l)
+        {
+            self.table.dirty_links.push(l);
+        }
+        self.table.held_mut(self.no).body = Arc::new(body);
+        if (new_start, new_duration, new_has_audio)
+            != (self.old_start, self.old_duration, self.old_has_audio)
+        {
+            self.clips
+                .set_span(self.at, new_start, new_duration, new_has_audio);
         }
         self.table.settled(self.no);
     }

@@ -1,15 +1,15 @@
 use std::collections::HashSet;
 
 use crate::model::{
-    Clip, ClipFilter, Grade, GradeNode, GradeTool, Picture, PictureTool, Project, Tool, TrackKind,
-    TrackView,
+    ClipFilter, ClipRef, Grade, GradeNode, GradeTool, Picture, PictureTool, Project, Tool,
+    TrackKind, TrackView,
 };
 
 pub const MODIFIED_HOURS: [u32; 5] = [1, 2, 3, 6, 24];
 
 const HOUR_MS: u64 = 3_600_000;
 
-pub fn source_of(c: Option<&Clip>) -> Option<ClipFilter> {
+pub fn source_of(c: Option<ClipRef<'_>>) -> Option<ClipFilter> {
     let c = c?;
     if let Some(cid) = &c.compound {
         Some(ClipFilter::CommonSource {
@@ -26,7 +26,7 @@ pub fn source_of(c: Option<&Clip>) -> Option<ClipFilter> {
     }
 }
 
-pub fn strip<'a>(p: &'a Project, f: Option<&ClipFilter>) -> Vec<(TrackView<'a>, &'a Clip)> {
+pub fn strip<'a>(p: &'a Project, f: Option<&ClipFilter>) -> Vec<(TrackView<'a>, ClipRef<'a>)> {
     strip_at(p, f, crate::time::now_ms())
 }
 
@@ -34,19 +34,19 @@ pub fn strip_at<'a>(
     p: &'a Project,
     f: Option<&ClipFilter>,
     now_ms: u64,
-) -> Vec<(TrackView<'a>, &'a Clip)> {
+) -> Vec<(TrackView<'a>, ClipRef<'a>)> {
     let picked: Option<HashSet<&str>> = match f {
         Some(ClipFilter::Selected { clips }) => Some(clips.iter().map(String::as_str).collect()),
         _ => None,
     };
-    let meets = |c: &Clip| match (&picked, f) {
+    let meets = |c: ClipRef<'_>| match (&picked, f) {
         (Some(ids), _) => ids.contains(c.id.as_str()),
         (None, f) => f.is_none_or(|f| admits_at(p, c, f, now_ms)),
     };
     let mut clips: Vec<_> = (p.tracks.iter())
         .filter(|t| t.kind == TrackKind::Video && t.video_enabled)
         .flat_map(|t| t.every_clip().map(move |c| (t, c)))
-        .filter(|(_, c)| !c.is_generator() && meets(c))
+        .filter(|&(_, c)| !c.is_generator() && meets(c))
         .collect();
     clips.sort_by_key(|(t, c)| (c.start, c.end(), t.number()));
     clips
@@ -66,13 +66,15 @@ pub fn next_expiry(p: &Project, f: &ClipFilter, now_ms: u64) -> Option<u64> {
         .min()
 }
 
-pub fn is_graded(c: &Clip) -> bool {
+pub fn is_graded<'a>(c: impl Into<ClipRef<'a>>) -> bool {
+    let c = c.into();
     clip_grades(c.picture.as_deref()).any(|g| g.is_active())
 }
 
-pub fn admits_at(p: &Project, c: &Clip, f: &ClipFilter, now_ms: u64) -> bool {
+pub fn admits_at<'a>(p: &Project, c: impl Into<ClipRef<'a>>, f: &ClipFilter, now_ms: u64) -> bool {
+    let c = c.into();
     let picture = c.picture.as_deref();
-    let media = p.media(&c.media);
+    let media = p.media(c.media);
     let graded = || is_graded(c);
     let flagged = |color: Option<&str>| {
         media.is_some_and(|m| match color {
@@ -94,7 +96,7 @@ pub fn admits_at(p: &Project, c: &Clip, f: &ClipFilter, now_ms: u64) -> bool {
     };
     match f {
         ClipFilter::All => true,
-        ClipFilter::Selected { clips } => clips.iter().any(|id| id == &c.id),
+        ClipFilter::Selected { clips } => clips.iter().any(|id| id == c.id),
         ClipFilter::Graded => graded(),
         ClipFilter::Ungraded => !graded(),
         ClipFilter::Composition => {
@@ -155,7 +157,7 @@ pub fn admits_at(p: &Project, c: &Clip, f: &ClipFilter, now_ms: u64) -> bool {
         ClipFilter::MatteNodes => clip_grades(picture)
             .any(|g| active_nodes(g).any(|d| matches!(d.tool, GradeTool::Matte(_)))),
         ClipFilter::MattesAvailable => {
-            !c.media.is_empty() && p.clip_mattes(&c.media).next().is_some()
+            !c.media.is_empty() && p.clip_mattes(c.media).next().is_some()
         }
     }
 }
@@ -183,7 +185,7 @@ fn active_nodes(g: &Grade) -> impl Iterator<Item = &GradeNode> {
     out.into_iter()
 }
 
-fn clip_bin<'a>(p: &'a Project, c: &'a Clip) -> Option<&'a str> {
+fn clip_bin<'a>(p: &'a Project, c: ClipRef<'_>) -> Option<&'a str> {
     if let Some(cid) = &c.compound {
         p.compound(cid).map(|k| k.bin.as_str()).or_else(|| {
             p.timelines
@@ -192,11 +194,11 @@ fn clip_bin<'a>(p: &'a Project, c: &'a Clip) -> Option<&'a str> {
                 .map(|t| t.bin.as_str())
         })
     } else {
-        p.media(&c.media).map(|m| m.bin.as_str())
+        p.media(c.media).map(|m| m.bin.as_str())
     }
 }
 
-pub fn top_at(clips: &[(TrackView<'_>, &Clip)], at: i64) -> Option<usize> {
+pub fn top_at(clips: &[(TrackView<'_>, ClipRef<'_>)], at: i64) -> Option<usize> {
     (clips.iter().enumerate())
         .filter(|(_, (_, c))| c.start <= at && at < c.end())
         .max_by_key(|(_, (t, _))| t.number())

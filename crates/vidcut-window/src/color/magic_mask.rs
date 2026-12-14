@@ -8,7 +8,7 @@ use egui_phosphor::regular as icon;
 use serde_json::{Map, Value, json};
 use vidcut_commands::{Envelope, GradePalette, Page};
 use vidcut_project::model::{
-    Clip, Grade, MagicMask, MaskClick, MaskFinesse, MaskQuality, MorphMode, MorphShape, Project,
+    ClipRef, Grade, MagicMask, MaskClick, MaskFinesse, MaskQuality, MorphMode, MorphShape, Project,
 };
 
 use crate::bridge;
@@ -129,7 +129,7 @@ enum Go {
 
 struct Rows<'a> {
     p: &'a Project,
-    clip: &'a Clip,
+    clip: ClipRef<'a>,
     hidden: bool,
     of: &'a GradeOf,
     n: u32,
@@ -236,7 +236,7 @@ fn dot(painter: &egui::Painter, at: Pos2, c: &MaskClick, picked: bool) {
     painter.circle_filled(at, radius, color_of(c));
 }
 
-pub(super) fn clip_frames(c: &Clip) -> (i64, i64) {
+pub(super) fn clip_frames(c: ClipRef<'_>) -> (i64, i64) {
     (c.content_at(c.start), c.content_at(c.end() - 1))
 }
 
@@ -275,7 +275,7 @@ fn label_step(frames: i64, parts: i64) -> i64 {
 pub(super) fn ruler(
     ui: &mut Ui,
     width: f32,
-    (p, clip): (&Project, &Clip),
+    (p, clip): (&Project, ClipRef<'_>),
     (lo, hi): (i64, i64),
     (frame, parts, inset): (i64, i64, f32),
 ) -> (Rect, Option<i64>) {

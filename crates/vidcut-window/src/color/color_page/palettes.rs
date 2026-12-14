@@ -361,7 +361,7 @@ impl Workspace {
         let shown = (self.project()).zip(id.as_deref()).and_then(|(p, id)| {
             let c = p.clip(id)?;
             let info = p
-                .media(&c.media)
+                .media(c.media)
                 .and_then(|m| m.info.video.as_ref())
                 .and_then(|v| v.raw.as_ref())?
                 .clone();

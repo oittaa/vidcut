@@ -6,7 +6,8 @@ use serde_json::json;
 
 use crate::effect_keys::Keyed as _;
 use crate::model::{
-    Clip, ClipRetime, Keyframe, Media, Picture, Project, Retime, Section, Settings, Speed, Title,
+    Clip, ClipRef, ClipRetime, Keyframe, Media, Picture, Project, Retime, Section, Settings, Speed,
+    Title,
 };
 use crate::renumber::Renumber;
 use crate::time::Rational;
@@ -288,7 +289,7 @@ struct PaceStep {
 }
 
 struct Paced<'a> {
-    host: &'a Clip,
+    host: ClipRef<'a>,
     steps: Vec<PaceStep>,
     moving: Vec<PaceStep>,
     from: i64,
@@ -374,7 +375,7 @@ fn each_list(
     }
 }
 
-pub(crate) fn paced_keys(y: &mut Clip, c: &Clip, k0: i64, first_key: i64) {
+pub(crate) fn paced_keys(y: &mut Clip, c: ClipRef<'_>, k0: i64, first_key: i64) {
     let pace = c.pace();
     let steps: Vec<PaceStep> = c
         .runs(c.start, c.end())
@@ -425,7 +426,8 @@ pub(crate) fn paced_keys(y: &mut Clip, c: &Clip, k0: i64, first_key: i64) {
     }
 }
 
-pub(crate) fn shown_between(c: &Clip, a: i64, b: i64) -> Option<(i64, i64)> {
+pub(crate) fn shown_between<'a>(c: impl Into<ClipRef<'a>>, a: i64, b: i64) -> Option<(i64, i64)> {
+    let c = c.into();
     let shows = |k: i64| (a..b).contains(&c.source_at(c.start + k));
     let k0 = (0..c.duration).find(|&k| shows(k))?;
     let k1 = (k0..c.duration).find(|&k| !shows(k)).unwrap_or(c.duration);
@@ -433,7 +435,7 @@ pub(crate) fn shown_between(c: &Clip, a: i64, b: i64) -> Option<(i64, i64)> {
 }
 
 pub(crate) fn paced(
-    c: &Clip,
+    c: ClipRef<'_>,
     own: Option<&crate::model::Speed>,
     k: i64,
 ) -> Option<crate::model::Speed> {
@@ -471,7 +473,12 @@ fn composed(own: &crate::model::Speed, v: f64) -> crate::model::Speed {
     }
 }
 
-pub fn composed_over(own: &crate::model::Speed, c: &Clip, k: i64) -> crate::model::Speed {
+pub fn composed_over<'a>(
+    own: &crate::model::Speed,
+    c: impl Into<ClipRef<'a>>,
+    k: i64,
+) -> crate::model::Speed {
+    let c = c.into();
     let pace = c.pace();
     let on = |at: i64| own.skip as f64 + pace.exact(at) - pace.exact(k);
     let origin = position_in(&own.sections, on(k));
@@ -569,10 +576,11 @@ pub struct FileClock {
 }
 
 impl FileClock {
-    pub fn of(p: &Project, c: &Clip) -> Self {
+    pub fn of<'a>(p: &Project, c: impl Into<ClipRef<'a>>) -> Self {
+        let c = c.into();
         let fps = p.fps();
         let file = p
-            .media(&c.media)
+            .media(c.media)
             .map(|m| m.rate(p.settings.fps))
             .or_else(|| c.picture.as_ref()?.rate)
             .filter(|f| f.num() > 0 && *f != fps);
@@ -585,7 +593,8 @@ impl FileClock {
         }
     }
 
-    pub fn plain(c: &Clip) -> Self {
+    pub fn plain<'a>(c: impl Into<ClipRef<'a>>) -> Self {
+        let c = c.into();
         Self {
             pace: c.pace(),
             from: c.source_in,
@@ -650,7 +659,8 @@ pub fn time_effect(old: Option<&Speed>, speed: f64) -> serde_json::Value {
     }
 }
 
-pub fn retime_of(c: &Clip, t: i64, m: &Media, s: &Settings) -> Retime {
+pub fn retime_of<'a>(c: impl Into<ClipRef<'a>>, t: i64, m: &Media, s: &Settings) -> Retime {
+    let c = c.into();
     retime_at(c.retime, c.speed_at(t), m, s)
 }
 

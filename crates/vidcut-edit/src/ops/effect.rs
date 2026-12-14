@@ -14,8 +14,8 @@ pub fn add(p: &mut Project, ids: &[String], kind: EffectType) -> Result<Value> {
     let mut out = Vec::new();
     for id in ids {
         let (ti, ci) = locate(p, id)?;
-        takes(p, ti, &p.tracks.at(ti).clips[ci])?;
-        if p.tracks.at(ti).clips[ci].generates() {
+        takes(p, ti, p.tracks.at(ti).clips.at(ci))?;
+        if p.tracks.at(ti).clips.at(ci).generates() {
             return Err(Error::invalid(format!(
                 "{id} is a generator, which takes no effects"
             )));
@@ -33,7 +33,7 @@ pub fn add(p: &mut Project, ids: &[String], kind: EffectType) -> Result<Value> {
 
 fn effects_of<'a>(p: &'a mut Project, id: &str, n: usize) -> Result<&'a mut Vec<Effect>> {
     let (ti, ci) = locate(p, id)?;
-    takes(p, ti, &p.tracks.at(ti).clips[ci])?;
+    takes(p, ti, p.tracks.at(ti).clips.at(ci))?;
     let effects = p
         .tracks
         .content_mut(ti, ci)
@@ -283,7 +283,7 @@ fn named_values(
 
 pub(super) fn source_frame(p: &Project, id: &str, at: i64) -> Result<i64> {
     let (ti, ci) = locate(p, id)?;
-    Ok(p.tracks.at(ti).clips[ci].content_at(at))
+    Ok(p.tracks.at(ti).clips.at(ci).content_at(at))
 }
 
 pub(super) fn apply_change(

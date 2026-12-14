@@ -4,10 +4,11 @@ use vidcut_commands::{EditCommand, Request};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::fader::{FADER, PAN, TRIM_DB};
 use vidcut_project::lookup;
-use vidcut_project::model::{Clip, Compound, Cue, Generator, Project, TrackClip, TrackView};
+use vidcut_project::model::{ClipRef, Compound, Cue, Generator, Project, TrackClip, TrackView};
 use vidcut_project::time::{MOST_FRAMES, near};
 
-pub(crate) fn clip(c: &Clip) -> Vec<String> {
+pub(crate) fn clip<'a>(c: impl Into<ClipRef<'a>>) -> Vec<String> {
+    let c = c.into();
     let mut v = Vec::new();
     if c.duration < 1 {
         v.push(format!("duration {} < 1", c.duration));
@@ -156,7 +157,8 @@ fn within(k: &Compound) -> Option<String> {
         .or_else(|| clips.find_map(alone))
 }
 
-pub fn alone(c: &Clip) -> Option<String> {
+pub fn alone<'a>(c: impl Into<ClipRef<'a>>) -> Option<String> {
+    let c = c.into();
     let named = |why: String| format!("{}: {why}", c.id);
     let versions = || {
         c.versions
@@ -168,7 +170,7 @@ pub fn alone(c: &Clip) -> Option<String> {
         .or_else(|| versions().map(named))
 }
 
-fn frames(c: &Clip) -> Vec<i64> {
+fn frames(c: ClipRef<'_>) -> Vec<i64> {
     let mut v = vec![c.start, c.duration, c.source_in];
     if let Some(s) = &c.speed {
         v.push(s.skip);

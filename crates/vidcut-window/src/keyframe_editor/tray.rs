@@ -95,7 +95,7 @@ impl Workspace {
         if let Some(kept) = kept {
             return kept.clone();
         }
-        let count = |clip: &Clip| {
+        let count = |clip: vidcut_project::model::ClipRef<'_>| {
             let mut groups: Vec<(Group, usize)> = Vec::new();
             for lane in filter_lanes(Some(p), clip, e.tray_filter, &e.picked_params) {
                 let group = group_of(lane.param);
@@ -112,7 +112,7 @@ impl Workspace {
             let groups = match p.clip(id) {
                 Some(clip) => count(clip),
                 None => match p.cue(id).map(Cue::as_clip) {
-                    Some(clip) => count(&clip),
+                    Some(clip) => count(clip.as_ref()),
                     None => continue,
                 },
             };

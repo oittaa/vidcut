@@ -545,7 +545,7 @@ pub fn set(p: &mut Project, id: &str, change: &TitleChange, at: Option<i64>) -> 
 
 fn set_values(p: &mut Project, id: &str, change: &TitleChange, at: Option<i64>) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks.at(ti).clips[ci];
+    let c = p.tracks.at(ti).clips.at(ci);
     let Some(old) = c.title.as_ref() else {
         return Err(Error::invalid(format!("{id} is not a title")));
     };

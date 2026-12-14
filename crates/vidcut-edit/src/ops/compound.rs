@@ -10,8 +10,9 @@ use vidcut_project::lookup::compound::{
 };
 use vidcut_project::lookup::{locate, unlocked};
 use vidcut_project::model::{
-    Clip, ClipAudio, Clips, Compound, CompoundTarget, ElasticWave, MarkPart, Marker, Marks,
-    OpenCompound, Project, Settings, Track, TrackClip, TrackKind, TrackView, Tracks, block_clip,
+    Clip, ClipAudio, ClipRef, Clips, Compound, CompoundTarget, ElasticWave, MarkPart, Marker,
+    Marks, OpenCompound, Project, Settings, Track, TrackClip, TrackKind, TrackView, Tracks,
+    block_clip,
 };
 use vidcut_project::nesting::{end_of, kept, length, plays_track};
 use vidcut_project::shared::SharedVec;
@@ -24,17 +25,17 @@ pub struct Nested {
 }
 
 fn holds(t: TrackView<'_>, ids: &HashSet<String>) -> bool {
-    t.every_clip().any(|c| ids.contains(&c.id))
+    t.every_clip().any(|c| ids.contains(c.id.as_str()))
 }
 
-fn extent(c: &Clip) -> (i64, i64) {
+fn extent(c: ClipRef<'_>) -> (i64, i64) {
     (c.start, c.end())
 }
 
 fn span_of(p: &Project, ids: &HashSet<String>) -> (i64, i64) {
     p.tracks
         .every_clip()
-        .filter(|c| ids.contains(&c.id))
+        .filter(|c| ids.contains(c.id.as_str()))
         .map(extent)
         .fold((i64::MAX, i64::MIN), |(lo, hi), (a, b)| {
             (lo.min(a), hi.max(b))
@@ -65,7 +66,7 @@ fn lift(p: &mut Project, ids: &HashSet<String>, kind: TrackKind, first: i64) -> 
         let mut inner = Track::new(id, kind);
         inner.format = track.format;
         for layer in 0..=track.layers.len() {
-            let mut moved = track.row(layer).take_if(|c| ids.contains(&c.id));
+            let mut moved = track.row(layer).take_if(|c| ids.contains(c.id.as_str()));
             for c in &mut moved {
                 c.start -= first;
             }
@@ -323,7 +324,7 @@ pub fn nest_range(
     if a >= b {
         return Err(Error::usage(format!("empty range {a}..{b}")));
     }
-    let within = |c: &Clip| c.start < b && c.end() > a;
+    let within = |c: ClipRef<'_>| c.start < b && c.end() > a;
     let locked = |t: TrackView<'_>| t.locked && t.every_clip().any(within);
     if !p
         .tracks
@@ -444,14 +445,14 @@ pub fn block_of(p: &Project, id: &str) -> Vec<String> {
     let Some(c) = p.clip(id).filter(|c| c.compound.is_some()) else {
         return block;
     };
-    let mut kin: Vec<(usize, &Clip)> = (p.tied(id).iter().chain(&block))
+    let mut kin: Vec<(usize, ClipRef<'_>)> = (p.tied(id).iter().chain(&block))
         .filter_map(|x| Some((p.find_clip(x)?.0, p.clip(x)?)))
         .filter(|(_, x)| x.compound == c.compound)
         .collect();
     kin.sort_by_key(|(ti, x)| (*ti, x.start));
     let pictured = kin.iter().any(|(_, x)| x.video);
     let first = kin[0].0;
-    let leads: Vec<Vec<&Clip>> = kin
+    let leads: Vec<Vec<ClipRef<'_>>> = kin
         .chunk_by(|a, b| a.0 == b.0)
         .map(|t| {
             let leads = t.iter().filter(|(ti, x)| match pictured {
@@ -460,14 +461,14 @@ pub fn block_of(p: &Project, id: &str) -> Vec<String> {
             });
             leads.map(|(_, x)| *x).collect()
         })
-        .filter(|t: &Vec<&Clip>| !t.is_empty())
+        .filter(|t: &Vec<ClipRef<'_>>| !t.is_empty())
         .collect();
-    let lead = |x: &Clip| match leads.iter().flatten().find(|l| l.id == x.id) {
-        Some(own) => Some(&own.id),
-        None => linked::lead_of(x, &leads).map(|l| &l.id),
+    let lead = |x: ClipRef<'_>| match leads.iter().flatten().find(|l| l.id == x.id) {
+        Some(own) => Some(own.id.as_str()),
+        None => linked::lead_of(x, &leads).map(|l| l.id.as_str()),
     };
     let own = lead(c);
-    let same = |x: &&Clip| x.id != id && own.is_some() && lead(x) == own;
+    let same = |x: &ClipRef<'_>| x.id != id && own.is_some() && lead(*x) == own;
     block.extend((kin.iter().map(|(_, x)| *x).filter(same)).map(|x| x.id.clone()));
     block
 }
@@ -511,10 +512,11 @@ fn target(
     Ok(ti)
 }
 
-fn pieces(block: &Clip) -> Vec<Clip> {
+fn pieces<'a>(block: impl Into<ClipRef<'a>>) -> Vec<Clip> {
+    let block = block.into();
     let cut = vidcut_project::nesting::stretches(block, TrackKind::Audio);
     match cut.is_empty() {
-        true => vec![block.clone()],
+        true => vec![block.to_clip()],
         false => cut,
     }
 }
@@ -658,15 +660,15 @@ fn remap_multicam_audio(p: &Project, inner: TrackView<'_>, sound_channels: &[u32
             let chs: &[u32] = if !sound_channels.is_empty() {
                 sound_channels
             } else {
-                &y.sound_channels
+                y.sound_channels
             };
-            let Some(m) = p.media(&y.media).filter(|_| !chs.is_empty()) else {
-                put(0, inner.format.channels(), row, y.clone());
+            let Some(m) = p.media(y.media).filter(|_| !chs.is_empty()) else {
+                put(0, inner.format.channels(), row, y.to_clip());
                 continue;
             };
             let streams = vidcut_project::model::streams_of(&m.info, chs);
             for (pass, (stream, chs, _)) in streams.into_iter().enumerate() {
-                let mut cp = y.clone();
+                let mut cp = y.to_clip();
                 cp.sound_channels.clear();
                 let width = chs.len();
                 if let Some(au) = cp.audio.as_mut() {
@@ -727,7 +729,7 @@ fn spread(
             }
         }
         for &(base, host) in audio_hosts {
-            let played = pieces(&host.heard());
+            let played = pieces(host.heard());
             let own = slot(base);
             let mut next_slot = own;
             for inner in k
@@ -766,7 +768,7 @@ fn spread(
                 t.id = format!("{}1", &t.id[..1]);
             }
         }
-        let (shown, played) = (pieces(block), pieces(&heard.heard()));
+        let (shown, played) = (pieces(block), pieces(heard.heard()));
         for inner in &source {
             let (base, host, parts) = match inner.kind {
                 TrackKind::Video => (picture, block, &shown),
@@ -935,7 +937,12 @@ pub fn check_clips_no_cycle(p: &Project, clip_ids: &[String]) -> Result<()> {
         return Ok(());
     }
     let clips = clip_ids.iter().filter_map(|id| p.any_clip(id));
-    if any_holds(p, clips.flat_map(Clip::compound_refs), &open_ids, &open_seq) {
+    if any_holds(
+        p,
+        clips.flat_map(ClipRef::compound_refs),
+        &open_ids,
+        &open_seq,
+    ) {
         return Err(Error::invalid("a compound clip cannot hold itself"));
     }
     Ok(())
@@ -1030,7 +1037,7 @@ pub fn restore_copied(
                         c.id
                     )));
                 }
-            } else if !c.is_block() && p.media(&c.media).is_none() {
+            } else if !c.is_block() && p.media(c.media).is_none() {
                 return Err(Error::not_found(format!(
                     "no media {} in this project",
                     c.media
@@ -1391,7 +1398,10 @@ pub fn set(
         SetTarget::Pooled(query) => pooled_id(p, query)?,
         SetTarget::Clip(query_id) => {
             let (ti, ci) = locate(p, query_id)?;
-            p.tracks.at(ti).clips[ci]
+            p.tracks
+                .at(ti)
+                .clips
+                .at(ci)
                 .compound
                 .clone()
                 .ok_or_else(|| Error::invalid(format!("{query_id} isn't a compound clip")))?

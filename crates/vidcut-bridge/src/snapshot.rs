@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use vidcut_commands::steps::{Span, Steps};
 use vidcut_commands::{GeneratorSettings, TimecodeDisplay, ViewerFrame, ViewerMode};
 use vidcut_project::lookup::multicam::camera_order;
-use vidcut_project::model::{Clip, Compound, Generator, GeneratorKind, Marks};
+use vidcut_project::model::{ClipRef, Compound, Generator, GeneratorKind, Marks};
 use vidcut_project::pace::FileClock;
 use vidcut_project::tape::TapeEntry;
 use vidcut_project::time::{Rational, format_timecode, parse_counter, parse_frame_number};
@@ -782,7 +782,7 @@ pub struct TimecodeView<'a> {
     pub(crate) tape_start: i64,
     pub(crate) tape_frames: Option<i64>,
     pub(crate) tape_per: Rational,
-    pub clip: Option<&'a Clip>,
+    pub clip: Option<ClipRef<'a>>,
     pub clock: Option<FileClock>,
 }
 
@@ -963,6 +963,7 @@ fn source_playhead(n: i64, view: &TimecodeView<'_>) -> Result<i64, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vidcut_project::model::Clip;
 
     fn rate(num: i64, den: i64) -> Rational {
         Rational::new(num, den).unwrap()
@@ -1096,7 +1097,7 @@ mod tests {
     fn a_timeline_source_frame_seeks_that_clip() {
         let clip = placed(10, 5);
         let mut view = view(TimecodeDisplay::SourceFrame, ViewerMode::Timeline);
-        view.clip = Some(&clip);
+        view.clip = Some(clip.as_ref());
         assert_eq!(seek_frame("8", &view).unwrap(), 13);
     }
 }

@@ -655,8 +655,7 @@ impl Workspace {
             .selection
             .clips
             .iter()
-            .filter_map(|id| p.clip(id))
-            .cloned()
+            .filter_map(|id| p.clip(id).map(vidcut_project::model::ClipRef::to_clip))
             .collect();
         if picked.is_empty() {
             return Err("Select a clip first");
@@ -690,7 +689,9 @@ impl Workspace {
         let play = self.snap.timeline.position;
         let under = |c: &&Clip| (c.start..c.end()).contains(&play);
         match cmd {
-            KeyCmd::Add => add_speed_key_why(&clips.iter().collect::<Vec<_>>(), play),
+            KeyCmd::Add => {
+                add_speed_key_why(&clips.iter().map(Clip::as_ref).collect::<Vec<_>>(), play)
+            }
             KeyCmd::Delete if !clips.iter().any(|c| under(&c)) => {
                 Some("Move the playhead over the clip")
             }
@@ -733,7 +734,7 @@ impl Workspace {
                 let p = self.project_shared();
                 let ids: Vec<&str> = clips
                     .iter()
-                    .filter(|c| adds_speed_key(p.as_deref(), c, play))
+                    .filter(|c| adds_speed_key(p.as_deref(), c.as_ref(), play))
                     .map(|c| c.id.as_str())
                     .collect();
                 self.send(
@@ -753,12 +754,16 @@ impl Workspace {
                 self.send_each("keyframes.remove", parts);
             }
             KeyCmd::DeleteAll => {
-                let held: Vec<&Clip> = clips.iter().filter(|c| speed_key_count(c) > 0).collect();
-                let count: usize = held.iter().map(|c| speed_key_count(c)).sum();
+                let held: Vec<vidcut_project::model::ClipRef<'_>> = clips
+                    .iter()
+                    .map(Clip::as_ref)
+                    .filter(|c| speed_key_count(*c) > 0)
+                    .collect();
+                let count: usize = held.iter().map(|c| speed_key_count(*c)).sum();
                 let whose = match held.as_slice() {
                     [one] => self
                         .project_shared()
-                        .and_then(|p| p.clip_name(one))
+                        .and_then(|p| p.clip_name(*one))
                         .unwrap_or_default(),
                     many => format!("{} clips", many.len()),
                 };

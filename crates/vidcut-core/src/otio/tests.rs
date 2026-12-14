@@ -76,8 +76,8 @@ fn a_clip_color_comes_back_from_the_file() {
         json!({"otio": doc, "mode": "replace"}),
     ));
     let p = f.editor.project();
-    let c = &p.tracks.at(0).clips[0];
-    assert_eq!(c.shown_color(p.media(&c.media)), Some("teal"));
+    let c = &p.tracks.at(0).clips.at(0);
+    assert_eq!(c.shown_color(p.media(c.media)), Some("teal"));
 }
 
 #[test]
@@ -1000,7 +1000,7 @@ fn an_effect_keyframe_comes_back_from_the_file() {
     ));
     let mut other = Fixture::new(&[]);
     other.ok(req("timeline.import", json!({"otio": written(&f)})));
-    let clip = &other.editor.project().tracks.at(0).clips[0];
+    let clip = &other.editor.project().tracks.at(0).clips.at(0);
     let effects = &clip.picture.as_ref().expect("a picture").effects;
     assert_eq!(effects[0].keys_of(EffectValue::Strength).len(), 1);
 }
@@ -1042,9 +1042,13 @@ fn a_timeline_imports_as_one_compound_clip() {
         "timeline.import",
         json!({"otio": written(&f), "mode": "compound"}),
     ));
-    let clips = &other.editor.project().tracks.at(0).clips;
+    let clips = other.editor.project().tracks.at(0).clips;
     assert_eq!(
-        (clips.len(), clips[0].duration, clips[0].compound.is_some()),
+        (
+            clips.len(),
+            clips.at(0).duration,
+            clips.at(0).compound.is_some()
+        ),
         (1, 80, true)
     );
 }
@@ -1162,7 +1166,7 @@ fn a_compound_clip_opened_from_a_bundle_plays_the_bundles_media() {
     let (p, _) = crate::editor::open_otio(&doc, Some(Path::new("/away")), &env)
         .unwrap()
         .unwrap();
-    let k = p.clip_compound(&p.tracks.at(0).clips[0]).unwrap();
+    let k = p.clip_compound(p.tracks.at(0).clips.at(0)).unwrap();
     let played: Vec<&str> = k
         .tracks
         .iter()
@@ -1190,11 +1194,11 @@ fn opened_bundle(f: &Fixture) -> Fixture {
 #[test]
 fn a_compound_clip_opened_from_a_bundle_decomposes_into_the_pools_media() {
     let mut f = opened_bundle(&compound_alone());
-    let id = f.editor.project().tracks.at(0).clips[0].id.clone();
+    let id = f.editor.project().tracks.at(0).clips.at(0).id.clone();
     f.ok(req("edit.decompose", json!({"clips": [id]})));
     let p = f.editor.project();
     assert_eq!(
-        (p.media.len(), p.tracks.at(0).clips[0].media.as_str()),
+        (p.media.len(), p.tracks.at(0).clips.at(0).media.as_str()),
         (1, "m1")
     );
 }
@@ -1211,10 +1215,10 @@ fn a_compound_clip_decomposed_out_of_one_from_a_bundle_still_plays() {
         json!({"otio": written(&compound_alone()), "mode": "compound"}),
     ));
     let mut f = opened_bundle(&outer);
-    let id = f.editor.project().tracks.at(0).clips[0].id.clone();
+    let id = f.editor.project().tracks.at(0).clips.at(0).id.clone();
     f.ok(req("edit.decompose", json!({"clips": [id]})));
     let p = f.editor.project();
-    let k = p.clip_compound(&p.tracks.at(0).clips[0]).unwrap();
+    let k = p.clip_compound(p.tracks.at(0).clips.at(0)).unwrap();
     assert_eq!(p.compound_files(k), ["m1"]);
 }
 
@@ -1241,7 +1245,7 @@ fn a_clip_relinked_in_the_file_takes_the_files_media() {
     other.ok(req("timeline.import", json!({"otio": doc})));
     let p = other.editor.project();
     assert_eq!(
-        (p.media.len(), p.tracks.at(0).clips[0].media.as_str()),
+        (p.media.len(), p.tracks.at(0).clips.at(0).media.as_str()),
         (2, "m2")
     );
 }
@@ -1349,7 +1353,7 @@ fn imported_otio_compound_opens_edits_closes_and_keeps_sequence_id() {
         media_info(4.0, Rational::new(25, 1).unwrap(), true),
     );
     f.ok(req("timeline.import", json!({"otio": written(&src)})));
-    let id = f.editor.project().tracks.at(0).clips[0].id.clone();
+    let id = f.editor.project().tracks.at(0).clips.at(0).id.clone();
     let seq_id = {
         let p = f.editor.project();
         let k = p.clip_compound(p.clip(&id).unwrap()).unwrap();
@@ -1394,7 +1398,7 @@ fn compound_markers_roundtrip_through_otio_without_becoming_outer_markers() {
     );
     f2.ok(req("timeline.import", json!({"otio": doc})));
     assert!(f2.editor.project().markers.is_empty());
-    let imported_id = f2.editor.project().tracks.at(0).clips[0].id.clone();
+    let imported_id = f2.editor.project().tracks.at(0).clips.at(0).id.clone();
     let p2 = f2.editor.project();
     let k = p2.clip_compound(p2.clip(&imported_id).unwrap()).unwrap();
     assert_eq!(k.markers.len(), 1);
@@ -1431,7 +1435,7 @@ fn compound_start_tc_round_trips_in_otio_with_zero_based_source_range() {
         media_info(4.0, Rational::new(25, 1).unwrap(), true),
     );
     f2.ok(req("timeline.import", json!({"otio": doc})));
-    let imported_id = f2.editor.project().tracks.at(0).clips[0].id.clone();
+    let imported_id = f2.editor.project().tracks.at(0).clips.at(0).id.clone();
     assert_eq!(
         f2.editor
             .project()
@@ -1503,10 +1507,10 @@ fn nested_cross_rate_compounds_round_trip_through_otio() {
     let mut f3 = Fixture::new(&[]);
     f3.env = FakeEnv::default().with("/media/p25.mp4", media_info(4.0, r25, true));
     f3.ok(req("timeline.import", json!({"otio": foreign})));
-    let outer_id = f3.editor.project().tracks.at(0).clips[0].id.clone();
+    let outer_id = f3.editor.project().tracks.at(0).clips.at(0).id.clone();
     f3.ok(req("compound.open", json!({"clip": outer_id})));
     assert_eq!(f3.editor.project().fps(), r24);
-    let inner_id = f3.editor.project().tracks.at(0).clips[0].id.clone();
+    let inner_id = f3.editor.project().tracks.at(0).clips.at(0).id.clone();
     f3.ok(req("compound.open", json!({"clip": inner_id})));
     assert_eq!(f3.editor.project().fps(), r25);
     f3.ok(req("compound.close", json!({"to": 0})));
@@ -1548,8 +1552,8 @@ fn adjustment_clip_round_trips_through_otio() {
         "timeline.import",
         json!({"otio": doc, "mode": "replace"}),
     ));
-    let imported = &f2.editor.project().tracks.at(1).clips[0];
-    assert_eq!((imported.adjustment, &imported.picture), (true, &picture));
+    let imported = f2.editor.project().tracks.at(1).clips.at(0);
+    assert_eq!((imported.adjustment, imported.picture), (true, &picture));
 }
 
 #[test]

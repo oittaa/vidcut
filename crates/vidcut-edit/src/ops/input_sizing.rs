@@ -106,7 +106,7 @@ fn edited<T>(
     edit: impl FnOnce(&Clip, &mut InputSizing) -> Result<T>,
 ) -> Result<T> {
     let (ti, ci) = locate(p, id)?;
-    let c = p.tracks.at(ti).clips[ci].clone();
+    let c = p.tracks.at(ti).clips.at(ci).to_clip();
     lookup::picture::takes(p, ti, &c)?;
     let mut picture = c
         .picture

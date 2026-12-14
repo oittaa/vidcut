@@ -4,7 +4,7 @@ use std::sync::Arc;
 use eframe::egui::{self, Rect, RichText, Sense, pos2, vec2};
 use serde_json::json;
 use vidcut_commands::{ClipLabel, Page};
-use vidcut_project::model::{Clip, Media, Project, RenderRange};
+use vidcut_project::model::{Media, Project, RenderRange};
 
 use crate::bridge::PlayerId;
 use crate::color::color_groups::group_items;
@@ -65,10 +65,14 @@ fn number_outline(graded: bool, versions: usize) -> NumberOutline {
     }
 }
 
-fn active_version_count(p: &Project, c: &Clip) -> usize {
+fn active_version_count<'a>(
+    p: &Project,
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
+) -> usize {
+    let c = c.into();
     match &c.versions {
         Some(v) if v.remote => p
-            .media(&c.media)
+            .media(c.media)
             .map_or(1, |m| m.remote_versions.len().max(1)),
         Some(v) => v.local.len().max(1),
         None => 1,
@@ -153,7 +157,12 @@ fn draw_clip_number(ui: &mut egui::Ui, number: usize, outline: NumberOutline) {
     painter.galley(front.center() - galley.size() * 0.5, galley, colors.text);
 }
 
-fn look(p: &Project, settings: &[u8], c: &Clip, m: Option<&Media>) -> String {
+fn look(
+    p: &Project,
+    settings: &[u8],
+    c: vidcut_project::model::ClipRef<'_>,
+    m: Option<&Media>,
+) -> String {
     let mut bytes = settings.to_vec();
     let group = c.color_group.as_deref().and_then(|g| p.color_group(g));
     bytes.extend(serde_json::to_vec(&(c, m, group)).unwrap_or_default());
@@ -164,7 +173,11 @@ fn look(p: &Project, settings: &[u8], c: &Clip, m: Option<&Media>) -> String {
     vidcut_project::fingerprint::short_digest(&bytes)
 }
 
-pub(crate) fn source_timecode(p: &Project, c: &Clip, frame: i64) -> String {
+pub(crate) fn source_timecode<'a>(
+    p: &Project,
+    c: impl Into<vidcut_project::model::ClipRef<'a>>,
+    frame: i64,
+) -> String {
     lookup::index::source_timecode(p, c, frame)
 }
 
@@ -175,7 +188,7 @@ fn thumbs(p: &Project, filtered: bool, now: u64) -> (Vec<Thumb>, Option<u64>) {
     let settings = serde_json::to_vec(&p.settings).unwrap_or_default();
     let list = (clips.into_iter().enumerate())
         .map(|(i, (t, c))| {
-            let media = p.media(&c.media);
+            let media = p.media(c.media);
             let timecode = source_timecode(p, c, c.source_in);
             let codec = match &c.compound {
                 Some(_) => Some(COMPOUND.to_string()),
@@ -478,12 +491,15 @@ impl Workspace {
         let current = clip_filter::top_at(&clips, self.snap.timeline.position);
         let selected = &self.snap.selection.thumbnails;
         (clips.iter().enumerate())
-            .filter(|(i, (_, c))| current == Some(*i) || selected.contains(&c.id))
+            .filter(|(i, (_, c))| current == Some(*i) || selected.contains(c.id))
             .map(|(_, (_, c))| c.id.clone())
             .collect()
     }
 
-    pub(crate) fn current_strip_clip<'a>(&self, p: &'a Project) -> Option<&'a Clip> {
+    pub(crate) fn current_strip_clip<'a>(
+        &self,
+        p: &'a Project,
+    ) -> Option<vidcut_project::model::ClipRef<'a>> {
         let filter = (p.timeline().map(|t| &t.clip_filter)).filter(|f| !f.is_all());
         let clips = clip_filter::strip(p, filter);
         if let Some(i) = clip_filter::top_at(&clips, self.snap.timeline.position) {
@@ -585,7 +601,7 @@ enum Mark {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vidcut_project::model::{GradeVersion, GradeVersions, MediaInfo, Settings};
+    use vidcut_project::model::{Clip, GradeVersion, GradeVersions, MediaInfo, Settings};
 
     #[test]
     fn number_outline_distinguishes_ungraded_single_and_multi_version() {

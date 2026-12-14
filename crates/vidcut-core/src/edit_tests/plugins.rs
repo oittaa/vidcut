@@ -16,7 +16,7 @@ fn audio_fixture() -> (Project, String) {
     let mut f = Fixture::new(&[(4.0, true)]);
     let _ = f.append("m1", 0, 48);
     let p = f.editor.project().clone();
-    let id = p.track("A1").unwrap().clips[0].id.clone();
+    let id = p.track("A1").unwrap().clips.at(0).id.clone();
     (p, id)
 }
 

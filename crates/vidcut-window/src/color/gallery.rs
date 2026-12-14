@@ -1535,10 +1535,10 @@ impl Workspace {
         frame: i64,
         active_clip: Option<&str>,
     ) -> Vec<SplitCell> {
-        let clip_label = |c: &vidcut_project::model::Clip| -> String {
+        let clip_label = |c: vidcut_project::model::ClipRef<'_>| -> String {
             c.name
                 .clone()
-                .or_else(|| p.media(&c.media).map(|m| m.name.clone()))
+                .or_else(|| p.media(c.media).map(|m| m.name.clone()))
                 .unwrap_or_else(|| c.id.clone())
         };
         match mode {
@@ -1560,7 +1560,7 @@ impl Workspace {
                             t.kind == vidcut_project::model::TrackKind::Video && t.video_enabled
                         })
                         .flat_map(vidcut_project::model::TrackView::every_clip)
-                        .filter(|c| c.enabled && lookup::picture::takes_effects(c))
+                        .filter(|&c| c.enabled && lookup::picture::takes_effects(c))
                         .take(16)
                         .map(|c| c.id.clone())
                         .collect();
@@ -1586,16 +1586,16 @@ impl Workspace {
                 let Some(cur) = active_clip else {
                     return Vec::new();
                 };
-                let all: Vec<&vidcut_project::model::Clip> = p
+                let all: Vec<vidcut_project::model::ClipRef<'_>> = p
                     .tracks
                     .iter()
                     .filter(|t| {
                         t.kind == vidcut_project::model::TrackKind::Video && t.video_enabled
                     })
                     .flat_map(vidcut_project::model::TrackView::every_clip)
-                    .filter(|c| c.enabled && lookup::picture::takes_effects(c))
+                    .filter(|&c| c.enabled && lookup::picture::takes_effects(c))
                     .collect();
-                let Some(pos) = all.iter().position(|c| c.id == cur) else {
+                let Some(pos) = all.iter().position(|c| c.id.as_str() == cur) else {
                     return Vec::new();
                 };
                 let pick = [
