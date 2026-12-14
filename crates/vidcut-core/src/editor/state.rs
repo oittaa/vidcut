@@ -185,15 +185,24 @@ impl Editor {
         base_counts: (usize, usize),
         db_generation: u64,
         saved: Option<Project>,
+        last_seq: Option<i64>,
     ) -> Self {
         let mut snapshots = Lru::new();
         snapshots.insert(base_counts.0, Arc::new(project.clone()));
+        let last_saved_steps = last_seq.map(|seq| SavedSteps {
+            path: db.path().to_path_buf(),
+            generation: db_generation,
+            prev_seq: seq,
+            last_seq: seq,
+            events: Vec::new(),
+        });
         Self {
             db: Some(db),
             base_counts,
             db_generation,
             saved,
             snapshots,
+            last_saved_steps,
             ..Self::new(project, History::default())
         }
     }
@@ -264,6 +273,51 @@ impl Editor {
         {
             apply_step_events(Arc::make_mut(&mut cache.steps), &saved.events);
             cache.last_seq = saved.last_seq;
+        }
+    }
+
+    pub fn can_steps_from_cache(&self, cache: &StepsCache) -> bool {
+        if self.db.is_none() {
+            return true;
+        }
+        let Some(saved) = &self.last_saved_steps else {
+            return false;
+        };
+        cache.path == saved.path
+            && cache.generation == saved.generation
+            && (cache.last_seq == saved.last_seq || cache.last_seq == saved.prev_seq)
+    }
+
+    pub fn can_step_from_snapshots(&self, steps: u32, undo: bool) -> bool {
+        if self.db.is_none() || steps == 0 {
+            return true;
+        }
+        let (u, r) = self.history_counts();
+        let available = if undo { u } else { r };
+        if available < steps as usize {
+            return true;
+        }
+        let at = if undo {
+            u - steps as usize
+        } else {
+            u + steps as usize
+        };
+        let (lo, hi) = (u.min(at), u.max(at));
+        self.snapshots.peek(&at).is_some()
+            && (lo + 1..=hi).all(|k| self.step_metas.peek(&k).is_some())
+    }
+
+    pub fn can_go_from_snapshots(&self, step: usize) -> bool {
+        let (u, r) = self.history_counts();
+        if step > u + r {
+            return true;
+        }
+        if step < u {
+            self.can_step_from_snapshots((u - step) as u32, true)
+        } else if step > u {
+            self.can_step_from_snapshots((step - u) as u32, false)
+        } else {
+            true
         }
     }
 

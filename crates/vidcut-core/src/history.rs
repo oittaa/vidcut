@@ -687,39 +687,65 @@ impl HistoryDb {
         Ok(chain)
     }
 
+    pub(crate) fn max_seq_in(conn: &Connection) -> Result<i64> {
+        conn.query_row(
+            "SELECT COALESCE(MAX(seq), 0) FROM history_events",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| Error::internal(e.to_string()))
+    }
+
     pub(crate) fn compact(&self) -> Result<()> {
-        {
-            let mut running = COMPACTING.lock().unwrap_or_else(|e| e.into_inner());
-            if !running
-                .get_or_insert_with(HashSet::new)
-                .insert(self.path.clone())
-            {
-                return Ok(());
-            }
-        }
-        let result = self.compact_to(HISTORY_CAP, || Ok(()));
-        if let Some(running) = COMPACTING
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_mut()
-        {
-            running.remove(&self.path);
-        }
-        result
+        with_compacting(&self.path, || self.compact_to(HISTORY_CAP, || Ok(())))
+    }
+
+    pub(crate) fn compact_on_conn(
+        conn: &mut Connection,
+        path: &Path,
+        limit: usize,
+        expected_dv: Option<i64>,
+    ) -> Result<Option<HistoryMeta>> {
+        with_compacting_opt(path, || {
+            let prep = {
+                let tx = conn.transaction().map_err(|e| db_err(path, e))?;
+                if let Some(want_dv) = expected_dv {
+                    let dv: i64 = tx
+                        .query_row("PRAGMA data_version", [], |r| r.get(0))
+                        .map_err(|e| db_err(path, e))?;
+                    if dv != want_dv {
+                        return Ok(None);
+                    }
+                }
+                let prep = Self::prepare_compaction(&tx, limit)?;
+                tx.commit().map_err(|e| db_err(path, e))?;
+                prep
+            };
+            let Some(prep) = prep else {
+                return Ok(None);
+            };
+            Self::commit_compaction(conn, path, prep, expected_dv)
+        })
     }
 
     fn compact_to(&self, limit: usize, hook: impl FnOnce() -> Result<()>) -> Result<()> {
-        let (meta, mut base, mut h, snap_max_seq) = self.read(|conn| {
-            let meta = Self::read_meta_in(conn)?;
-            if meta.external_dirty || meta.steps <= limit {
-                return Ok((meta, Value::Null, History::default(), 0));
-            }
-            let (base, h, max_seq) = Self::read_all_in(conn)?;
-            Ok((meta, base, h, max_seq))
-        })?;
-        if meta.external_dirty || meta.steps <= limit {
+        let prep = self.read(|conn| Self::prepare_compaction(conn, limit))?;
+        let Some(prep) = prep else {
             return Ok(());
+        };
+        hook()?;
+        self.with_conn_mut(|conn| {
+            let _ = Self::commit_compaction(conn, &self.path, prep, None)?;
+            Ok(())
+        })
+    }
+
+    fn prepare_compaction(conn: &Connection, limit: usize) -> Result<Option<PreparedCompaction>> {
+        let meta = Self::read_meta_in(conn)?;
+        if meta.external_dirty || meta.steps <= limit {
+            return Ok(None);
         }
+        let (mut base, mut h, snap_max_seq) = Self::read_all_in(conn)?;
         let keep = limit - limit / 10;
         let next = meta
             .next
@@ -756,128 +782,187 @@ impl HistoryDb {
             0 => gone == 0,
             id => ids.contains(&id),
         });
-        hook()?;
-        self.with_conn_mut(|conn| {
-            let tx = conn
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                .map_err(|e| db_err(&self.path, e))?;
-            let now_meta = Self::read_meta_in(&tx)?;
-            if now_meta.generation != meta.generation || now_meta.external_dirty {
-                return Ok(());
-            }
-            type RawEventRow = (
-                i64,
-                Option<usize>,
-                Option<i64>,
-                Option<String>,
-                Option<String>,
-                Option<Vec<u8>>,
-            );
-            let more: Vec<RawEventRow> = {
-                let mut stmt = tx
-                    .prepare_cached(
-                        "SELECT kind, at_pos, step_id, label, step_meta, change_delta \
-                         FROM history_events WHERE seq > ?1 ORDER BY seq ASC",
-                    )
-                    .map_err(|e| db_err(&self.path, e))?;
-                let rows = stmt
-                    .query_map(params![snap_max_seq], |r| {
-                        Ok((
-                            r.get(0)?,
-                            r.get(1)?,
-                            r.get(2)?,
-                            r.get(3)?,
-                            r.get(4)?,
-                            r.get(5)?,
-                        ))
-                    })
-                    .map_err(|e| db_err(&self.path, e))?;
-                rows.collect::<std::result::Result<Vec<_>, _>>()
-                    .map_err(|e| db_err(&self.path, e))?
-            };
-            if now_meta.undo < gone {
-                return Ok(());
-            }
-            let (mut pos, mut redo) = (meta.undo, meta.redo);
-            for (kind, at_pos, _, _, _, _) in &more {
-                match *kind {
-                    KIND_STEP => {
-                        let at = place(*at_pos)?;
-                        if at <= gone {
-                            return Ok(());
-                        }
-                        pos = at;
-                        redo = 0;
-                    }
-                    KIND_UNDO => {
-                        let step = place(*at_pos)?.min(pos);
-                        pos -= step;
-                        redo += step;
-                        if pos < gone {
-                            return Ok(());
-                        }
-                    }
-                    KIND_REDO => {
-                        let step = place(*at_pos)?.min(redo);
-                        redo -= step;
-                        pos += step;
-                    }
-                    _ => {}
-                }
-            }
-            let mut written = Self::write_whole_in(
-                &tx,
-                &base,
-                &h,
-                now_meta.generation + 1,
-                Some(next.max(now_meta.next)),
-                false,
-            )?;
-            if !more.is_empty() {
-                let mut stmt = tx
-                    .prepare_cached(
-                        "INSERT INTO history_events \
-                         (kind, at_pos, step_id, label, step_meta, change_delta) \
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    )
-                    .map_err(|e| db_err(&self.path, e))?;
-                for (kind, at_pos, step_id, label, step_meta, change_delta) in more {
-                    let at_pos = match kind {
-                        KIND_STEP => {
-                            written.steps += 1;
-                            at_pos.map(|p| p.saturating_sub(gone))
-                        }
-                        _ => at_pos,
-                    };
-                    stmt.execute(params![
-                        kind,
-                        at_pos,
-                        step_id,
-                        label,
-                        step_meta,
-                        change_delta
-                    ])
-                    .map_err(|e| db_err(&self.path, e))?;
-                }
-                written.undo = now_meta.undo.saturating_sub(gone);
-                written.redo = now_meta.redo;
-                tx.execute(
-                    "UPDATE history_meta SET undo_count = ?1, redo_count = ?2, total_steps = ?3 \
-                     WHERE id = 1",
-                    params![
-                        written.undo as i64,
-                        written.redo as i64,
-                        written.steps as i64
-                    ],
-                )
-                .map_err(|e| db_err(&self.path, e))?;
-            }
-            crate::store::gc_blobs(&tx)?;
-            tx.commit().map_err(|e| db_err(&self.path, e))?;
-            crate::store::settle(conn);
-            Ok(())
-        })
+        Ok(Some(PreparedCompaction {
+            meta,
+            base,
+            history: h,
+            gone,
+            next,
+            snap_max_seq,
+        }))
     }
+
+    fn commit_compaction(
+        conn: &mut Connection,
+        path: &Path,
+        prep: PreparedCompaction,
+        expected_dv: Option<i64>,
+    ) -> Result<Option<HistoryMeta>> {
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| db_err(path, e))?;
+        if let Some(want_dv) = expected_dv {
+            let dv: i64 = tx
+                .query_row("PRAGMA data_version", [], |r| r.get(0))
+                .map_err(|e| db_err(path, e))?;
+            if dv != want_dv {
+                return Ok(None);
+            }
+        }
+        let now_meta = Self::read_meta_in(&tx)?;
+        if now_meta.generation != prep.meta.generation || now_meta.external_dirty {
+            return Ok(None);
+        }
+        type RawEventRow = (
+            i64,
+            Option<usize>,
+            Option<i64>,
+            Option<String>,
+            Option<String>,
+            Option<Vec<u8>>,
+        );
+        let more: Vec<RawEventRow> = {
+            let mut stmt = tx
+                .prepare_cached(
+                    "SELECT kind, at_pos, step_id, label, step_meta, change_delta \
+                     FROM history_events WHERE seq > ?1 ORDER BY seq ASC",
+                )
+                .map_err(|e| db_err(path, e))?;
+            let rows = stmt
+                .query_map(params![prep.snap_max_seq], |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                    ))
+                })
+                .map_err(|e| db_err(path, e))?;
+            rows.collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(|e| db_err(path, e))?
+        };
+        if now_meta.undo < prep.gone {
+            return Ok(None);
+        }
+        let (mut pos, mut redo) = (prep.meta.undo, prep.meta.redo);
+        for (kind, at_pos, _, _, _, _) in &more {
+            match *kind {
+                KIND_STEP => {
+                    let at = place(*at_pos)?;
+                    if at <= prep.gone {
+                        return Ok(None);
+                    }
+                    pos = at;
+                    redo = 0;
+                }
+                KIND_UNDO => {
+                    let step = place(*at_pos)?.min(pos);
+                    pos -= step;
+                    redo += step;
+                    if pos < prep.gone {
+                        return Ok(None);
+                    }
+                }
+                KIND_REDO => {
+                    let step = place(*at_pos)?.min(redo);
+                    redo -= step;
+                    pos += step;
+                }
+                _ => {}
+            }
+        }
+        let mut written = Self::write_whole_in(
+            &tx,
+            &prep.base,
+            &prep.history,
+            now_meta.generation + 1,
+            Some(prep.next.max(now_meta.next)),
+            false,
+        )?;
+        if !more.is_empty() {
+            let mut stmt = tx
+                .prepare_cached(
+                    "INSERT INTO history_events \
+                     (kind, at_pos, step_id, label, step_meta, change_delta) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                )
+                .map_err(|e| db_err(path, e))?;
+            for (kind, at_pos, step_id, label, step_meta, change_delta) in more {
+                let at_pos = match kind {
+                    KIND_STEP => {
+                        written.steps += 1;
+                        at_pos.map(|p| p.saturating_sub(prep.gone))
+                    }
+                    _ => at_pos,
+                };
+                stmt.execute(params![
+                    kind,
+                    at_pos,
+                    step_id,
+                    label,
+                    step_meta,
+                    change_delta
+                ])
+                .map_err(|e| db_err(path, e))?;
+            }
+            written.undo = now_meta.undo.saturating_sub(prep.gone);
+            written.redo = now_meta.redo;
+            tx.execute(
+                "UPDATE history_meta SET undo_count = ?1, redo_count = ?2, total_steps = ?3 \
+                 WHERE id = 1",
+                params![
+                    written.undo as i64,
+                    written.redo as i64,
+                    written.steps as i64
+                ],
+            )
+            .map_err(|e| db_err(path, e))?;
+        }
+        crate::store::gc_blobs(&tx)?;
+        tx.commit().map_err(|e| db_err(path, e))?;
+        crate::store::settle(conn);
+        Ok(Some(written))
+    }
+}
+
+struct PreparedCompaction {
+    meta: HistoryMeta,
+    base: Value,
+    history: History,
+    gone: usize,
+    next: u64,
+    snap_max_seq: i64,
+}
+
+fn with_compacting(path: &Path, f: impl FnOnce() -> Result<()>) -> Result<()> {
+    let _ = with_compacting_opt(path, || {
+        f()?;
+        Ok(Some(()))
+    })?;
+    Ok(())
+}
+
+fn with_compacting_opt<T>(path: &Path, f: impl FnOnce() -> Result<Option<T>>) -> Result<Option<T>> {
+    {
+        let mut running = COMPACTING.lock().unwrap_or_else(|e| e.into_inner());
+        if !running
+            .get_or_insert_with(HashSet::new)
+            .insert(path.to_path_buf())
+        {
+            return Ok(None);
+        }
+    }
+    let result = f();
+    if let Some(running) = COMPACTING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_mut()
+    {
+        running.remove(path);
+    }
+    result
 }
 
 fn place(at_pos: Option<usize>) -> Result<usize> {

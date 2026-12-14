@@ -1289,7 +1289,17 @@ impl Live {
     }
 
     pub(super) fn preview_step(&mut self, at: Option<PreviewAt>) -> bool {
-        let (Some(open), Some(at)) = (&self.project, at) else {
+        let Some(at) = at else {
+            self.preview_wanted = None;
+            return self.history_preview.take().is_some();
+        };
+        if let Some(open) = self.project.as_mut()
+            && open.has_in_flight()
+        {
+            let drain = open.flush_saves();
+            let _ = self.apply_save_drain(drain);
+        }
+        let Some(open) = &self.project else {
             self.preview_wanted = None;
             return self.history_preview.take().is_some();
         };

@@ -28,10 +28,31 @@ impl Live {
     }
 
     pub(super) fn open_project(&mut self, path: &Path, create: Option<project::New>) -> Result<()> {
-        if let Some(old) = self.project.as_mut() {
-            old.close();
-        }
-        let open = OpenProject::open(path, create, self.tx.clone())?;
+        let target = vidcut_project::dirs::canonical(path).unwrap_or_else(|_| path.to_path_buf());
+        let replacing_same = self
+            .project
+            .as_ref()
+            .is_some_and(|old| old.store.path() == target);
+        let open = if replacing_same {
+            if let Some(old) = self.project.as_mut() {
+                old.close();
+            }
+            match OpenProject::open(path, create, self.tx.clone()) {
+                Ok(open) => open,
+                Err(err) => {
+                    if let Some(old) = self.project.as_mut() {
+                        let _ = old.reopen_writer(self.tx.clone());
+                    }
+                    return Err(err);
+                }
+            }
+        } else {
+            let open = OpenProject::open(path, create, self.tx.clone())?;
+            if let Some(old) = self.project.as_mut() {
+                old.close();
+            }
+            open
+        };
         self.render.open(open.store.path());
         let proxies = AvEnv::for_project(open.store.path()).proxy_dir();
         for m in &open.project().media {
@@ -104,11 +125,21 @@ impl Live {
     }
 
     pub(super) fn project_changed(&mut self, response: Option<&Response>) {
-        let Some(open) = &self.project else {
+        let Some(open) = self.project.as_mut() else {
             self.project_snap = None;
             self.missing_watch.watch(Vec::new(), Vec::new());
             self.playheads.clear();
             self.open_timeline = None;
+            return;
+        };
+        let (steps_res, drain) = open.steps_drained();
+        if let Some(w) = drain.warning {
+            self.notice(w, true);
+        }
+        if drain.external_reloaded {
+            self.refresh_registers();
+        }
+        let Some(open) = &self.project else {
             return;
         };
         let env = AvEnv::for_project(open.store.path());
@@ -162,16 +193,15 @@ impl Live {
         if let Some(msg) = pg_err {
             self.notice(msg, true);
         }
-        let history = match self.project.as_mut().map(OpenProject::steps) {
-            Some(Ok(steps)) => steps,
-            Some(Err(e)) => {
+        let history = match steps_res {
+            Ok(steps) => steps,
+            Err(e) => {
                 self.notice(e.message, true);
                 self.project_snap
                     .as_ref()
                     .map(|s| s.history.clone())
                     .unwrap_or_default()
             }
-            None => Default::default(),
         };
         let was = self.project_snap.as_ref().filter(|s| s.path == path);
         let prev_colors = was.map(|s| s.colors);

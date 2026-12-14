@@ -672,28 +672,12 @@ impl Live {
             }
             Msg::Previewed { at, rev, result } => changed = self.previewed(at, rev, result),
             Msg::FileChanged => {
-                if let Some(open) = self.project.as_mut() {
-                    open.check_external();
-                }
-                changed = false;
+                let drain = self.project.as_mut().map(OpenProject::check_external);
+                changed = drain.is_some_and(|d| self.apply_save_drain(d));
             }
             Msg::SaveEvents => {
-                let outcome = self.project.as_mut().map(OpenProject::drain_save_events);
-                if let Some(outcome) = outcome {
-                    if let Some(w) = outcome.warning {
-                        self.notice(w, true);
-                        changed = true;
-                    } else {
-                        changed = false;
-                    }
-                    if outcome.external_reloaded {
-                        self.refresh_registers();
-                        self.project_changed(None);
-                        changed = true;
-                    }
-                } else {
-                    changed = false;
-                }
+                let drain = self.project.as_mut().map(OpenProject::drain_save_events);
+                changed = drain.is_some_and(|d| self.apply_save_drain(d));
             }
             Msg::Thumbs { media, wanted, .. }
                 if self.thumbs_wanted.get(&media) != Some(&wanted) =>
@@ -1363,6 +1347,20 @@ impl Live {
             }
         }
     }
+
+    pub(super) fn apply_save_drain(&mut self, drain: project::SaveDrain) -> bool {
+        let mut changed = false;
+        if let Some(w) = drain.warning {
+            self.notice(w, true);
+            changed = true;
+        }
+        if drain.external_reloaded {
+            self.refresh_registers();
+            self.project_changed(None);
+            changed = true;
+        }
+        changed
+    }
 }
 
 #[cfg(test)]
@@ -1399,5 +1397,43 @@ mod shutdown_tests {
         file.write_all(b"ok").unwrap();
         drop(file);
         assert_eq!(std::fs::read(temp.path()).unwrap(), b"ok");
+    }
+
+    #[test]
+    fn failed_open_project_keeps_previous_project_saving() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.vidcut");
+        let bad = dir.path().join("bad.vidcut");
+        std::fs::write(&bad, "not a sqlite project").unwrap();
+        let (handle, thread) = start(Config {
+            project: Some(a.clone()),
+            create: true,
+            viewer: None,
+            preview_error: None,
+            renderer: Arc::new(NoRenderer),
+            notify: Arc::new(|| {}),
+            socket: None,
+            registers_dir: None,
+        });
+        let call = |json| {
+            let env = Envelope::from_json(json).unwrap();
+            handle.call(env, Origin::Gui { drag: false }, None, &mut |_| true)
+        };
+        assert!(
+            call(serde_json::json!({
+                "method": "project.open",
+                "params": { "path": bad }
+            }))
+            .is_err()
+        );
+        call(serde_json::json!({
+            "method": "bins.add",
+            "params": { "path": "kept" }
+        }))
+        .unwrap();
+        handle.shutdown();
+        thread.join().unwrap();
+        let loaded = vidcut_core::Store::open(&a).unwrap().load().unwrap();
+        assert_eq!(loaded.project().bins, vec!["kept"]);
     }
 }

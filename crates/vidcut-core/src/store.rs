@@ -185,6 +185,13 @@ impl SaveAck {
     pub fn db_generation(&self) -> u64 {
         self.db_generation
     }
+
+    pub(crate) fn apply_compacted(&mut self, meta: history::HistoryMeta) {
+        self.base_counts = (meta.undo, meta.redo);
+        self.db_generation = meta.generation;
+        self.saved_steps = None;
+        self.added.clear();
+    }
 }
 
 pub enum BatchOutcome {
@@ -829,6 +836,31 @@ impl Store {
         }))
     }
 
+    pub fn has_external_change(
+        &self,
+        last_id: &Option<FileId>,
+        last_dv: Option<i64>,
+    ) -> Result<bool> {
+        if file_id_of(&self.path) != *last_id {
+            return Ok(true);
+        }
+        let mut guard = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(conn) = guard.as_mut() else {
+            return Ok(true);
+        };
+        let dv = read_tx(conn, &self.path, |tx| query_data_version(tx, &self.path))?;
+        Ok(last_dv != Some(dv))
+    }
+
+    pub fn open_live_version(&self) -> Result<(Option<FileId>, Option<i64>)> {
+        let mut guard = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut fid = None;
+        let mut dv = None;
+        let conn = self.live_conn(&mut guard, &mut fid, &mut dv)?;
+        let cur = read_tx(conn, &self.path, |tx| query_data_version(tx, &self.path))?;
+        Ok((fid, Some(cur)))
+    }
+
     pub fn load_live(
         &self,
         last_id: &mut Option<FileId>,
@@ -900,6 +932,7 @@ impl Store {
         let project =
             load_project_from_conn(conn, &self.path, self.dir(), Some(&self.blob_hashes))?;
         let meta = HistoryDb::read_meta_in(conn)?;
+        let last_seq = HistoryDb::max_seq_in(conn)?;
         if !meta.external_dirty {
             return Ok(Editor::on_db(
                 project.clone(),
@@ -907,6 +940,7 @@ impl Store {
                 (meta.undo, meta.redo),
                 meta.generation,
                 Some(project),
+                Some(last_seq),
             ));
         }
         let Some(mut last) = HistoryDb::last_saved_in(conn, self.dir()) else {
@@ -916,6 +950,7 @@ impl Store {
                 (meta.undo, meta.redo),
                 meta.generation,
                 None,
+                Some(last_seq),
             ));
         };
         for job in &mut last.queue {
@@ -930,6 +965,7 @@ impl Store {
             (meta.undo, meta.redo),
             meta.generation,
             None,
+            Some(last_seq),
         );
         editor.record_external(project);
         Ok(editor)
@@ -957,10 +993,14 @@ impl Store {
 
     pub fn load_project(&self) -> Result<Editor> {
         let mut conn = open_ro_or_rw(&self.path)?;
-        let (project, meta) = read_tx(&mut conn, &self.path, |tx| {
+        let (project, meta, last_seq) = read_tx(&mut conn, &self.path, |tx| {
             let project =
                 load_project_from_conn(tx, &self.path, self.dir(), Some(&self.blob_hashes))?;
-            Ok((project, HistoryDb::read_meta_in(tx)?))
+            Ok((
+                project,
+                HistoryDb::read_meta_in(tx)?,
+                HistoryDb::max_seq_in(tx)?,
+            ))
         })?;
         Ok(Editor::on_db(
             project.clone(),
@@ -968,6 +1008,7 @@ impl Store {
             (meta.undo, meta.redo),
             meta.generation,
             Some(project),
+            Some(last_seq),
         ))
     }
 
@@ -980,7 +1021,14 @@ impl Store {
         let db = self.history_db();
         let meta = db.meta()?;
         past.project_at(
-            &Editor::on_db(current, db, (meta.undo, meta.redo), meta.generation, None),
+            &Editor::on_db(
+                current,
+                db,
+                (meta.undo, meta.redo),
+                meta.generation,
+                None,
+                None,
+            ),
             step,
         )
     }
@@ -995,7 +1043,14 @@ impl Store {
         let db = self.history_db();
         let meta = db.meta()?;
         past.version_at(
-            &Editor::on_db(current, db, (meta.undo, meta.redo), meta.generation, None),
+            &Editor::on_db(
+                current,
+                db,
+                (meta.undo, meta.redo),
+                meta.generation,
+                None,
+                None,
+            ),
             id,
             k,
         )
@@ -1240,6 +1295,37 @@ impl Store {
 
     pub fn compact(&self) -> Result<()> {
         self.history_db().compact()
+    }
+
+    pub fn compact_live(
+        &self,
+        last_id: &mut Option<FileId>,
+        last_dv: &mut Option<i64>,
+        ack: &mut SaveAck,
+    ) -> Result<Option<u64>> {
+        let Some(meta) = self.compact_live_to(last_id, last_dv, crate::editor::HISTORY_CAP)? else {
+            return Ok(None);
+        };
+        ack.apply_compacted(meta);
+        Ok(Some(ack.db_generation()))
+    }
+
+    fn compact_live_to(
+        &self,
+        last_id: &mut Option<FileId>,
+        last_dv: &mut Option<i64>,
+        limit: usize,
+    ) -> Result<Option<history::HistoryMeta>> {
+        let mut guard = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let conn = self.live_conn(&mut guard, last_id, last_dv)?;
+        if last_dv.is_none() {
+            return Ok(None);
+        }
+        let Some(meta) = HistoryDb::compact_on_conn(conn, &self.path, limit, *last_dv)? else {
+            return Ok(None);
+        };
+        *last_dv = Some(query_data_version(conn, &self.path)?);
+        Ok(Some(meta))
     }
 
     pub fn registers(&self) -> Result<vidcut_edit::registers::Slots> {
@@ -4016,6 +4102,108 @@ mod tests {
                     &third.project,
                     &third.moved,
                     third.moved_count,
+                )
+                .unwrap(),
+            BatchOutcome::ExternalChanged
+        ));
+    }
+
+    #[test]
+    fn compact_live_preserves_data_version_and_detects_external_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p.vidcut");
+        let store = Store::create(&path, &Project::new(Settings::default())).unwrap();
+        let (mut fid, mut dv) = (None, None);
+        let mut ed = store.load_live(&mut fid, &mut dv).unwrap();
+        let env = crate::test_support::FakeEnv::default();
+        for i in 0..12 {
+            let req =
+                serde_json::json!({"method": "bins.add", "params": {"path": format!("b{i}")}});
+            ed.apply(
+                vidcut_commands::Envelope::from_json(req).unwrap(),
+                &env,
+                None,
+            )
+            .unwrap();
+            let pending = ed.take_unsent().unwrap();
+            let BatchOutcome::Saved(ack) = store
+                .save_batch(
+                    &mut fid,
+                    &mut dv,
+                    ed.saved_state(),
+                    ed.db_generation(),
+                    &pending.project,
+                    &pending.moved,
+                    pending.moved_count,
+                )
+                .unwrap()
+            else {
+                panic!("expected save");
+            };
+            ed.ack_saved(*ack);
+        }
+        let meta = store
+            .compact_live_to(&mut fid, &mut dv, 10)
+            .unwrap()
+            .unwrap();
+        assert_eq!(meta.generation, 2);
+        let req = serde_json::json!({"method": "bins.add", "params": {"path": "after"}});
+        ed.apply(
+            vidcut_commands::Envelope::from_json(req).unwrap(),
+            &env,
+            None,
+        )
+        .unwrap();
+        let pending = ed.take_unsent().unwrap();
+        let BatchOutcome::Saved(ack) = store
+            .save_batch(
+                &mut fid,
+                &mut dv,
+                ed.saved_state(),
+                meta.generation,
+                &pending.project,
+                &pending.moved,
+                pending.moved_count,
+            )
+            .unwrap()
+        else {
+            panic!("compaction must keep save_batch working");
+        };
+        ed.ack_saved(*ack);
+        let ext = Store::open(&path).unwrap();
+        let ext_req = serde_json::json!({"method": "bins.add", "params": {"path": "ext"}});
+        ext.transact(|e| {
+            e.apply(
+                vidcut_commands::Envelope::from_json(ext_req).unwrap(),
+                &env,
+                None,
+            )
+        })
+        .unwrap();
+        assert!(
+            store
+                .compact_live_to(&mut fid, &mut dv, 5)
+                .unwrap()
+                .is_none()
+        );
+        let req2 = serde_json::json!({"method": "bins.add", "params": {"path": "after2"}});
+        ed.apply(
+            vidcut_commands::Envelope::from_json(req2).unwrap(),
+            &env,
+            None,
+        )
+        .unwrap();
+        let pending2 = ed.take_unsent().unwrap();
+        assert!(matches!(
+            store
+                .save_batch(
+                    &mut fid,
+                    &mut dv,
+                    ed.saved_state(),
+                    ed.db_generation(),
+                    &pending2.project,
+                    &pending2.moved,
+                    pending2.moved_count,
                 )
                 .unwrap(),
             BatchOutcome::ExternalChanged
