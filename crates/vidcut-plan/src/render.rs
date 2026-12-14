@@ -1,5 +1,6 @@
 mod audio;
 mod clip;
+mod clock;
 pub mod ducking;
 mod expand;
 mod follow;
@@ -21,6 +22,7 @@ pub use clip::{
     media_frame_at, node_input, node_output, own_picture, places_sound, sound_alone,
     sound_of_media, tape,
 };
+pub use clock::Clock;
 pub use follow::{
     attach_follows, follow_for, resolve_follow, resolve_grade_follows, window_follow_matrix,
 };

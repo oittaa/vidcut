@@ -4,6 +4,8 @@ use vidcut_plan::render::VideoPiece;
 use vidcut_project::time::Rational;
 
 use super::video::Sizes;
+use crate::buffers::encoded;
+use crate::decode::exr_floats;
 use crate::error::{Context, Error, Result};
 use crate::ffmpeg::{self, codec, encoder, format};
 
@@ -89,44 +91,6 @@ pub fn rgba(
     super::renderer::FrameReader::default().rgba(piece, fps, sizes, finish)
 }
 
-pub fn png_rgba(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>> {
-    crate::init();
-    if rgba.len() != width as usize * height as usize * 4 || width == 0 || height == 0 {
-        return Err(Error::Invalid(format!(
-            "{width}x{height} RGBA needs {} bytes, got {}",
-            width as usize * height as usize * 4,
-            rgba.len()
-        )));
-    }
-    encoded(crate::buffers::unpacked(
-        format::Pixel::RGBA,
-        (width, height),
-        4,
-        rgba,
-    ))
-}
-
-fn encoded(mut frame: ffmpeg::frame::Video) -> Result<Vec<u8>> {
-    frame.set_pts(Some(0));
-    let codec = encoder::find_by_name("png")
-        .ok_or_else(|| Error::Invalid("this FFmpeg has no PNG encoder".into()))?;
-    let mut ctx = codec::context::Context::new_with_codec(codec)
-        .encoder()
-        .video()
-        .ctx(|| "creating PNG encoder".into())?;
-    ctx.set_width(frame.width());
-    ctx.set_height(frame.height());
-    ctx.set_format(frame.format());
-    ctx.set_time_base(ffmpeg::Rational(1, 25));
-    let mut enc = ctx.open_as(codec).ctx(|| "opening PNG encoder".into())?;
-    enc.send_frame(&frame).ctx(|| "encoding PNG".into())?;
-    enc.send_eof().ctx(|| "encoding PNG".into())?;
-    let mut packet = ffmpeg::Packet::empty();
-    enc.receive_packet(&mut packet)
-        .ctx(|| "encoding PNG".into())?;
-    Ok(packet.data().unwrap_or_default().to_vec())
-}
-
 pub fn write_exr(
     piece: &VideoPiece,
     fps: Rational,
@@ -195,42 +159,6 @@ pub fn exr_rgba(path: &Path, height: u32) -> Result<vidcut_project::image::Image
         height: s.size.1 as u32,
         rgba,
     })
-}
-
-struct FloatImage {
-    width: usize,
-    height: usize,
-    rgba: Vec<f32>,
-}
-
-pub fn exr_floats(path: &Path) -> Result<(u32, u32, Vec<f32>)> {
-    use ::exr::prelude::{RgbaChannels, Vec2, read_first_rgba_layer_from_file};
-    let image = read_first_rgba_layer_from_file(
-        path,
-        |from: Vec2<usize>, _: &RgbaChannels| {
-            let w = from.0.max(1);
-            let h = from.1.max(1);
-            FloatImage {
-                width: w,
-                height: h,
-                rgba: vec![0.0; w * h * 4],
-            }
-        },
-        |img: &mut FloatImage, at: Vec2<usize>, (r, g, b, a): (f32, f32, f32, f32)| {
-            if at.0 >= img.width || at.1 >= img.height {
-                return;
-            }
-            let base = (at.1 * img.width + at.0) * 4;
-            let clean = |v: f32| if v.is_finite() { v } else { 0.0 };
-            img.rgba[base] = clean(r);
-            img.rgba[base + 1] = clean(g);
-            img.rgba[base + 2] = clean(b);
-            img.rgba[base + 3] = if a.is_finite() { a } else { 1.0 };
-        },
-    )
-    .map_err(|e| Error::Invalid(format!("reading {}: {e}", path.display())))?;
-    let out = image.layer_data.channel_data.pixels;
-    Ok((out.width as u32, out.height as u32, out.rgba))
 }
 
 pub fn write_png(

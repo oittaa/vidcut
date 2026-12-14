@@ -7,8 +7,8 @@ use std::sync::{Mutex, PoisonError};
 
 pub(super) use memory::{Bank, Work};
 
-use super::kernels::{self, Axis, Grid, Heads, Kernels, Rows};
 use super::{Click, Config, Found};
+use crate::compute::kernels::{self, Axis, Grid, Heads, Kernels, Rows};
 use crate::compute::ops::{
     self, Act, Conv, Deconv, Kernels as Basic, Ops, Res, Shape, View, tensor, tensor_half,
 };
@@ -874,7 +874,7 @@ impl Net {
                     gpu.clear_groups();
                 }
                 let axis = |input: u32| {
-                    let t = crate::bicubic::taps(input, SIDE);
+                    let t = crate::compute::taps::taps(input, SIDE);
                     let taps: Vec<f32> = t.weights.iter().map(|&v| v as f32).collect();
                     Axis {
                         bounds: gpu.upload(&words(

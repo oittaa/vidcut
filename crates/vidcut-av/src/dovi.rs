@@ -5,7 +5,7 @@ use vidcut_project::model::{DolbyVision, Hdr, MasteringDisplay};
 
 use crate::error::{Error, Result};
 use crate::ffmpeg::{self, codec, ffi, format, frame};
-use crate::light::FrameLight;
+use crate::hdr::FrameLight;
 
 use ffi::AVFrameSideDataType as Sd;
 
@@ -888,7 +888,7 @@ fn sample_yuv_norm(f: &frame::Video) -> Option<YuvNorm> {
     let mut y_out = Vec::with_capacity(w * h);
     let mut u_out = Vec::with_capacity(w * h);
     let mut v_out = Vec::with_capacity(w * h);
-    let [site_x, site_y] = crate::screen::chroma_site(f, (x_sub as u32, y_sub as u32));
+    let [site_x, site_y] = crate::card::chroma_site(f, (x_sub as u32, y_sub as u32));
     let between = |at: usize, sub: usize, site: f64, count: usize| {
         let last = count - 1;
         let c = ((at as f64 + 0.5) / sub as f64 + site - 0.5).clamp(0.0, last as f64);
@@ -1076,8 +1076,8 @@ fn reshaping_floats(
 }
 
 type OnGpu = (
-    std::sync::Arc<crate::screen::Offscreen>,
-    crate::screen::reshape::Reshaper,
+    std::sync::Arc<crate::card::Offscreen>,
+    crate::card::reshape::Reshaper,
 );
 
 #[derive(Default)]
@@ -1114,15 +1114,15 @@ impl Reshaper {
                 &*dovi_color(meta),
             )
         };
-        let on = crate::screen::offscreen().ok()?;
-        if !crate::screen::reshape::Reshaper::takes(&on.gpu, f) {
+        let on = crate::card::offscreen().ok()?;
+        if !crate::card::reshape::Reshaper::takes(&on.card, f) {
             return None;
         }
         if (self.on.as_ref()).is_some_and(|(was, _)| !std::sync::Arc::ptr_eq(was, &on)) {
             self.on = None;
         }
         let (_, reshaper) = (self.on).get_or_insert_with(|| (on.clone(), Default::default()));
-        match reshaper.reshaped(&on.gpu, f, &floats) {
+        match reshaper.reshaped(&on.card, f, &floats) {
             Ok(made) => Some(made),
             Err(e) => {
                 eprintln!("vidcut: Dolby Vision pictures are reshaped on the CPU: {e}");

@@ -2,9 +2,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use vidcut_project::lru::Lru;
 
-use super::{Gpu, Slot};
+use super::Gpu;
+use crate::card::{Layout, Pixels, Upload, checked};
 use crate::ffmpeg::{format, frame};
-use crate::player::{Layout, Picture};
 
 pub(crate) const STRIDE: usize = 1024;
 
@@ -83,7 +83,7 @@ struct Buffers {
 
 #[derive(Default)]
 pub(crate) struct Meter {
-    slot: Slot,
+    slot: Upload,
     takes: Option<crate::hw::GpuPictures>,
     rank: Option<(Arc<[u32]>, wgpu::Buffer)>,
     buffers: Option<Buffers>,
@@ -119,8 +119,8 @@ impl Meter {
     ) -> Result<Readout, String> {
         let (_, bits) = bits_of(f).ok_or("pictures of this layout")?;
         crate::cuda::share::wait_for(f).map_err(|e| e.to_string())?;
-        let frame = crate::export::video::frame_ref(f).map_err(|e| e.to_string())?;
-        let picture = Arc::new(Picture::new(frame, 0, None, None));
+        let frame = crate::buffers::frame_ref(f).map_err(|e| e.to_string())?;
+        let picture = Arc::new(Pixels::new(frame, None));
         let (w, h) = (f.width(), f.height());
         let sites = (w.div_ceil(2), h.div_ceil(2));
         let grid = (w.div_ceil(step), h.div_ceil(step));
@@ -131,7 +131,7 @@ impl Meter {
             .as_ref()
             .is_none_or(|(r, _)| !Arc::ptr_eq(r, rank))
         {
-            let buffer = super::checked(device, || {
+            let buffer = checked(device, || {
                 crate::compute::buffer(
                     device,
                     "vidcut light ranks",
@@ -145,7 +145,7 @@ impl Meter {
         }
         if self.buffers.as_ref().is_none_or(|b| b.count != count) {
             let made = |label, size, usage| crate::compute::buffer(device, label, size, usage);
-            self.buffers = Some(super::checked(device, || Buffers {
+            self.buffers = Some(checked(device, || Buffers {
                 params: made(
                     "vidcut light",
                     PARAMS as usize,
@@ -201,7 +201,7 @@ impl Meter {
         {
             self.slot.computes = true;
         }
-        self.slot.upload(gpu, &picture, &mut encoder);
+        self.slot.bring(gpu, (&picture, None), &mut encoder);
         if !self.slot.last_shared {
             return Err("the picture came down from the GPU".into());
         }
@@ -248,7 +248,7 @@ impl Meter {
                 cache.insert(key, group.clone());
                 group
             };
-        super::checked(device, || {
+        checked(device, || {
             let peaking = bind(
                 LightBindKey::Peak(
                     y.clone(),
@@ -292,7 +292,7 @@ impl Meter {
                 .chain([encoder.finish()])
                 .chain(released),
         );
-        self.slot.submitted(gpu);
+        self.slot.submitted(&gpu.queue);
         let slice = b.staging.slice(..);
         let (tx, rx) = std::sync::mpsc::channel();
         slice.map_async(wgpu::MapMode::Read, move |r| {

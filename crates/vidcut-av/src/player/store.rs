@@ -4,10 +4,11 @@ use std::time::Instant;
 
 use vidcut_project::lru::{ByBytes, Uncapped};
 
-use super::frame::{Picture, TitlePicture};
 use super::plan::Id;
 use super::{subtitles, titles};
 use crate::error::Result;
+use crate::memory::{self, GB, Keeper};
+use crate::screen::{Picture, TitlePicture};
 
 const TITLES_PART: usize = 2;
 
@@ -104,78 +105,9 @@ struct Inner {
     held: HashMap<u64, Id>,
     owners: usize,
     coming_down: Vec<(Id, Arc<Picture>)>,
-    lent: HashMap<u64, Loan>,
-    loans: u64,
     cap: Option<usize>,
-    lent_need: usize,
     memory_lent: usize,
     titles: ByBytes<TitleKey, TitlePictures>,
-}
-
-struct Loan {
-    need: usize,
-    cap: usize,
-}
-
-pub(crate) struct Lent(u64);
-
-impl Drop for Lent {
-    fn drop(&mut self) {
-        let mut inner = GLOBAL.lock();
-        if let Some(loan) = inner.lent.remove(&self.0) {
-            inner.lent_need -= loan.need;
-            inner.cap = inner.lent.values().map(|l| l.cap).min();
-        }
-    }
-}
-
-pub(crate) fn room(spare: Option<usize>, card: Option<usize>, cache: bool) -> Option<usize> {
-    let inner = GLOBAL.lock();
-    let kept = if cache {
-        inner.bytes[Kind::Video.index()]
-    } else {
-        0
-    };
-    let viewer = if inner.owners > 0 { super::GB } else { 0 };
-    match spare {
-        Some(spare) => Some((spare + kept).saturating_sub(viewer)),
-        None => card.map(|c| c.saturating_sub(super::GB + inner.lent_need)),
-    }
-}
-
-pub(crate) fn lend(need: usize, room: usize) -> Lent {
-    let mut inner = GLOBAL.lock();
-    inner.loans += 1;
-    let id = inner.loans;
-    let cap = room.saturating_sub(need);
-    inner.lent.insert(id, Loan { need, cap });
-    inner.lent_need += need;
-    inner.cap = Some(inner.cap.map_or(cap, |c| c.min(cap)));
-    let down = inner.evict(Kind::Video, None);
-    drop(inner);
-    GLOBAL.bring_down(down, None);
-    Lent(id)
-}
-
-pub(crate) fn lent_cap() -> Option<usize> {
-    GLOBAL.lock().cap
-}
-
-pub(crate) struct LentMemory(usize);
-
-impl Drop for LentMemory {
-    fn drop(&mut self) {
-        GLOBAL.lock().memory_lent -= self.0;
-    }
-}
-
-pub(crate) fn lend_memory(bytes: usize) -> LentMemory {
-    let mut inner = GLOBAL.lock();
-    inner.memory_lent += bytes;
-    let down = inner.evict(Kind::Memory, None);
-    drop(inner);
-    GLOBAL.bring_down(down, None);
-    LentMemory(bytes)
 }
 
 pub(crate) fn memory_cap() -> Option<usize> {
@@ -183,7 +115,30 @@ pub(crate) fn memory_cap() -> Option<usize> {
     (inner.memory_lent > 0).then(|| inner.whole(Kind::Memory))
 }
 
-static GLOBAL: LazyLock<Store> = LazyLock::new(|| Store::new(super::GB, super::GB));
+static GLOBAL: LazyLock<Store> = LazyLock::new(|| {
+    memory::kept_by(|| &*GLOBAL);
+    let store = Store::new(GB, GB);
+    store.lock().lend();
+    store
+});
+
+impl Keeper for Store {
+    fn taken(&self) -> (usize, bool) {
+        let inner = self.lock();
+        (inner.bytes[Kind::Video.index()], inner.owners > 0)
+    }
+
+    fn shrink(&self) {
+        let down = {
+            let mut inner = self.lock();
+            inner.lend();
+            let mut down = inner.evict(Kind::Video, None);
+            down.extend(inner.evict(Kind::Memory, None));
+            down
+        };
+        self.bring_down(down, None);
+    }
+}
 
 pub(crate) fn global() -> &'static Store {
     &GLOBAL
@@ -259,10 +214,7 @@ impl Store {
                 held: HashMap::new(),
                 owners: 0,
                 coming_down: Vec::new(),
-                lent: HashMap::new(),
-                loans: 0,
                 cap: None,
-                lent_need: 0,
                 memory_lent: 0,
                 titles: ByBytes::new(),
             }),
@@ -520,6 +472,10 @@ impl Inner {
         if self.shared { Kind::Memory } else { kind }
     }
 
+    fn lend(&mut self) {
+        (self.cap, self.memory_lent) = (memory::video_cap(), memory::memory_lent());
+    }
+
     fn whole(&self, pool: Kind) -> usize {
         let mut budget = self.budget[pool.index()];
         if pool == Kind::Memory {
@@ -645,8 +601,8 @@ mod tests {
 
     use super::{Kind, Store};
     use crate::ffmpeg::{format::Pixel, frame};
-    use crate::player::frame::{Over, Picture};
     use crate::player::plan::Id;
+    use crate::screen::{Over, Picture};
 
     fn on_gpu() -> Picture {
         let mut f = frame::Video::empty();

@@ -124,7 +124,7 @@ fn main() {
         &settings,
         &out,
         &available,
-        &export::RenderControl::default(),
+        &vidcut_av::control::RenderControl::default(),
         &mut |_| {},
     )
     .expect("export");

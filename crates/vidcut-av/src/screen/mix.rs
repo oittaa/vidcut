@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use crate::player::{TitleOver, TitlePicture};
 use vidcut_plan::place::{Mix, MixPart, Placing, Working};
 use vidcut_plan::render::{Moving, Placed, Shift};
 use vidcut_project::generators::timeline_code;
@@ -10,7 +9,7 @@ use vidcut_project::place::{chain, lettered};
 
 use super::gpu::{Drawing, Gpu, PictureBind};
 use super::params::{KEEP_ALL, bared, lettering_of, transfer_of};
-use super::{MIXING, TARGET, blur};
+use super::{MIXING, TARGET, TitleOver, TitlePicture, blur};
 
 pub(super) struct Target {
     pub(super) texture: wgpu::Texture,
@@ -890,7 +889,7 @@ pub fn wipe_still_from_floats(gpu: &Gpu, width: u32, height: u32, rgba: &[f32]) 
 }
 
 pub fn load_wipe_still(gpu: &Gpu, path: &std::path::Path) -> Result<Arc<WipeStill>, String> {
-    let (w, h, rgba) = crate::export::still::exr_floats(path).map_err(|e| e.to_string())?;
+    let (w, h, rgba) = crate::decode::exr_floats(path).map_err(|e| e.to_string())?;
     Ok(wipe_still_from_floats(gpu, w, h, &rgba))
 }
 

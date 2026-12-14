@@ -1,12 +1,6 @@
-use std::path::Path;
-use std::time::Instant;
-
-use vidcut_plan::render::RenderPlan;
 use vidcut_project::lens;
 
-use crate::error::{Error, Result};
 use crate::ffmpeg::frame;
-use crate::tracking::{Reader, Shown, going};
 
 const SIDE: f64 = 640.0;
 const CAUCHY_SIGMA: f64 = 1.0;
@@ -20,61 +14,14 @@ pub fn name() -> &'static str {
     "lens1"
 }
 
-pub fn measure(
-    plan: &RenderPlan,
-    frame: i64,
-    gpu: Option<&crate::hw::GpuDecoder>,
-    source: &Path,
-) -> Result<f64> {
-    crate::cancel::stop()?;
-    let _turn = crate::turns::cpu_analysis()?;
-    let size = working(plan.width, plan.height);
-    let reader = Reader {
-        plan,
-        size,
-        gpu,
-        pixel: crate::ffmpeg::format::Pixel::RGB24,
-    };
-    let at = frame.clamp(0, plan.frames.saturating_sub(1));
-    if plan.frames <= 0 {
-        return Err(Error::Invalid("the clip has no frame to analyze".into()));
-    }
-    let shown = Shown {
-        path: source,
-        started: Instant::now(),
-        all: 1.0,
-    };
-    let Some(mut run) = going(reader.run(at, at + 1))? else {
-        return Err(stopped());
-    };
-    let video = match going(run.next_frame())? {
-        None => return Err(stopped()),
-        Some(None) => {
-            return Err(Error::Invalid(format!(
-                "the picture of the clip ends before frame {at}"
-            )));
-        }
-        Some(Some(f)) => f,
-    };
-    crate::cancel::stop()?;
-    let (w, h, luma) = luma_of(&video);
-    let d = estimate_luma(&luma, w, h);
-    shown.report(1);
-    Ok(d)
-}
-
-fn stopped() -> Error {
-    Error::Invalid(crate::export::CANCELLED.into())
-}
-
-fn working(w: u32, h: u32) -> (u32, u32) {
+pub(crate) fn working(w: u32, h: u32) -> (u32, u32) {
     let (w, h) = (f64::from(w.max(1)), f64::from(h.max(1)));
     let scale = (SIDE / w.max(h)).min(1.0);
     let side = |v: f64| ((v * scale).round() as u32).max(16);
     (side(w), side(h))
 }
 
-fn luma_of(frame: &frame::Video) -> (usize, usize, Vec<f32>) {
+pub(crate) fn luma_of(frame: &frame::Video) -> (usize, usize, Vec<f32>) {
     let (w, h) = (frame.width() as usize, frame.height() as usize);
     let (stride, data) = (frame.stride(0), frame.data(0));
     let mut px = Vec::with_capacity(w * h);

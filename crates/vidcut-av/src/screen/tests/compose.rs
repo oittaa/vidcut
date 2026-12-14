@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
 use super::{assert_rgba, exr_split, offscreen_test_lock, placed_with_grade, read_rgba};
+use crate::card::offscreen;
+use crate::screen::drawing;
 
 fn render_comp_16(
     comp: vidcut_project::model::Composition,
@@ -9,9 +11,9 @@ fn render_comp_16(
     use crate::ffmpeg::format::Pixel;
     use vidcut_project::model::{AlphaMode, Picture, TimelineSpace};
 
-    let on = super::super::offscreen().expect("offscreen");
+    let on = offscreen().expect("offscreen");
     let pic = Arc::new(
-        crate::player::Picture::new(
+        crate::screen::Picture::new(
             exr_split([0.8, 0.2, 0.1, 1.0], [0.2, 0.7, 0.9, 1.0]),
             0,
             None,
@@ -45,7 +47,7 @@ fn render_comp_16(
     screen.keep_alpha(true);
     screen.premultiply(true);
     screen.draw(
-        &on.gpu,
+        drawing(&on),
         Some(&pic),
         &[],
         (&placed, &[], TimelineSpace::Sdr),
@@ -54,7 +56,7 @@ fn render_comp_16(
     );
     screen
         .encoded(
-            &on.gpu,
+            drawing(&on),
             Pixel::RGBAF32LE,
             (TimelineSpace::Sdr, TimelineSpace::Sdr),
             super::super::Sink::Memory,
@@ -66,7 +68,7 @@ fn render_comp_16(
 #[ignore]
 fn flatten_transform_merge_preserves_out_of_frame_pixels_on_gpu() {
     let _guard = offscreen_test_lock();
-    if super::super::offscreen().is_err() {
+    if offscreen().is_err() {
         return;
     }
     let comp: vidcut_project::model::Composition = serde_json::from_value(serde_json::json!({
@@ -105,7 +107,7 @@ fn flatten_transform_merge_preserves_out_of_frame_pixels_on_gpu() {
 #[ignore]
 fn flatten_transform_tracker_preserves_out_of_frame_pixels_on_gpu() {
     let _guard = offscreen_test_lock();
-    if super::super::offscreen().is_err() {
+    if offscreen().is_err() {
         return;
     }
     let comp: vidcut_project::model::Composition = serde_json::from_value(serde_json::json!({
@@ -155,7 +157,7 @@ fn flatten_transform_tracker_preserves_out_of_frame_pixels_on_gpu() {
 #[ignore]
 fn flatten_transform_still_breaks_concatenation_for_scale_round_trip_on_gpu() {
     let _guard = offscreen_test_lock();
-    if super::super::offscreen().is_err() {
+    if offscreen().is_err() {
         return;
     }
     let build = |flatten: bool| {
@@ -224,7 +226,7 @@ fn render_text_plus_split(
         ShadingElement, TextPlus, TimelineSpace, Tool,
     };
 
-    let pic = Arc::new(crate::player::Picture::new(
+    let pic = Arc::new(crate::screen::Picture::new(
         split_rgba_frame(128, 64, [1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]),
         0,
         None,
@@ -292,11 +294,11 @@ fn text_plus_image_fill_softness_on_fill_off_keeps_sharp_seam_with_identical_alp
     use vidcut_project::model::ColorType;
 
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
-    let off_frame = render_text_plus_split(&on.gpu, ColorType::Image, false);
-    let on_frame = render_text_plus_split(&on.gpu, ColorType::Image, true);
+    let off_frame = render_text_plus_split(drawing(&on), ColorType::Image, false);
+    let on_frame = render_text_plus_split(drawing(&on), ColorType::Image, true);
     let mut max_a_diff = 0.0_f32;
     let mut halo_checked = 0usize;
     for y in 0..64 {
@@ -337,12 +339,12 @@ fn text_plus_solid_and_gradient_are_invariant_to_softness_on_fill() {
     use vidcut_project::model::ColorType;
 
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     for kind in [ColorType::Solid, ColorType::Gradient] {
-        let a = render_text_plus_split(&on.gpu, kind, false);
-        let b = render_text_plus_split(&on.gpu, kind, true);
+        let a = render_text_plus_split(drawing(&on), kind, false);
+        let b = render_text_plus_split(drawing(&on), kind, true);
         let mut max_diff = 0.0_f32;
         for y in 0..64 {
             for x in 0..128 {
@@ -368,7 +370,7 @@ fn render_comp_frame(
     use vidcut_project::model::{AlphaMode, Picture, TimelineSpace};
 
     let pic = Arc::new(
-        crate::player::Picture::new(frame, 0, None, None).with_alpha_mode(AlphaMode::Straight),
+        crate::screen::Picture::new(frame, 0, None, None).with_alpha_mode(AlphaMode::Straight),
     );
     let mut placed = placed_with_grade(None);
     placed.picture = Picture {
@@ -417,7 +419,7 @@ fn x_ramp_frame(width: u32, height: u32) -> crate::ffmpeg::frame::Video {
 #[ignore]
 fn merge_two_and_three_edges_chains_match_composed_coordinates_on_gpu() {
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let chain_comp = |edges: &[&str]| -> vidcut_project::model::Composition {
@@ -444,7 +446,13 @@ fn merge_two_and_three_edges_chains_match_composed_coordinates_on_gpu() {
         serde_json::from_value(serde_json::json!({"nodes": nodes})).unwrap()
     };
     let check = |edges: &[&str], probes: &[(usize, Option<u32>)]| {
-        let out = render_comp_frame(&on.gpu, x_ramp_frame(512, 256), chain_comp(edges), 512, 256);
+        let out = render_comp_frame(
+            drawing(&on),
+            x_ramp_frame(512, 256),
+            chain_comp(edges),
+            512,
+            256,
+        );
         for &(x, want) in probes {
             let got = read_rgba(&out, x, 128);
             match want {
@@ -520,7 +528,7 @@ fn stripe_impulse_frame(width: u32, height: u32, xs: [usize; 3]) -> crate::ffmpe
 #[ignore]
 fn merge_sinc_size_0_05_evaluates_full_160px_kernel_across_all_edges_on_gpu() {
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let cases: [(&str, [f32; 4]); 4] = [
@@ -550,7 +558,7 @@ fn merge_sinc_size_0_05_evaluates_full_160px_kernel_across_all_edges_on_gpu() {
         }))
         .unwrap();
         let src = stripe_impulse_frame(512, 256, [71, 0, 492]);
-        let out = render_comp_frame(&on.gpu, src, comp, 512, 256);
+        let out = render_comp_frame(drawing(&on), src, comp, 512, 256);
         let got = read_rgba(&out, 244, 128);
         for c in 0..4 {
             assert!(
@@ -590,7 +598,7 @@ fn merge_sinc_size_0_05_evaluates_full_160px_kernel_across_all_edges_on_gpu() {
     }))
     .unwrap();
     let out = render_comp_frame(
-        &on.gpu,
+        drawing(&on),
         stripe_impulse_frame(512, 256, [71, 0, 492]),
         folded_comp,
         512,
@@ -612,7 +620,7 @@ fn merge_sinc_size_0_05_evaluates_full_160px_kernel_across_all_edges_on_gpu() {
 #[ignore]
 fn merge_sinc_size_0_05_non_separable_2d_path_evaluates_full_160px_kernel_on_gpu() {
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let comp: vidcut_project::model::Composition = serde_json::from_value(serde_json::json!({
@@ -645,7 +653,7 @@ fn merge_sinc_size_0_05_non_separable_2d_path_evaluates_full_160px_kernel_on_gpu
     }))
     .unwrap();
     let out = render_comp_frame(
-        &on.gpu,
+        drawing(&on),
         stripe_impulse_frame(128, 64, [79, 999, 116]),
         comp,
         128,
@@ -667,13 +675,13 @@ fn merge_sinc_size_0_05_non_separable_2d_path_evaluates_full_160px_kernel_on_gpu
 #[ignore]
 fn merge_separable_upscale_and_turned_kaiser_match_2d_reference_on_gpu() {
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let pattern = || {
         let mut f =
             crate::ffmpeg::frame::Video::new(crate::ffmpeg::format::Pixel::GBRAPF32LE, 32, 32);
-        crate::screen::held::tag(&mut f, vidcut_project::model::TimelineSpace::Sdr);
+        crate::card::held::tag(&mut f, vidcut_project::model::TimelineSpace::Sdr);
         for (plane, ch) in [(0, 1), (1, 2), (2, 0), (3, 3)] {
             let stride = f.stride(plane);
             let data = f.data_mut(plane);
@@ -725,7 +733,7 @@ fn merge_separable_upscale_and_turned_kaiser_match_2d_reference_on_gpu() {
             ]
         }))
         .unwrap();
-        render_comp_frame(&on.gpu, pattern(), comp, 32, 32)
+        render_comp_frame(drawing(&on), pattern(), comp, 32, 32)
     };
     let sinc = run_merge(0.0, "sinc", "hanning");
     let lanczos = run_merge(0.0, "lanczos", "hanning");
@@ -772,7 +780,7 @@ fn render_comp_at(
     use vidcut_project::model::{AlphaMode, Picture, TimelineSpace};
 
     let pic = Arc::new(
-        crate::player::Picture::new(
+        crate::screen::Picture::new(
             split_rgba_frame(width, height, [0.8, 0.2, 0.4, 0.6], [0.0, 0.0, 0.0, 1.0]),
             0,
             None,
@@ -812,7 +820,7 @@ fn render_comp_at(
 #[ignore]
 fn fast_noise_perlin_symmetry_detail_discontinuous_seethe_and_maps_on_gpu() {
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let make = |extra: serde_json::Value| -> crate::ffmpeg::frame::Video {
@@ -830,7 +838,7 @@ fn fast_noise_perlin_symmetry_detail_discontinuous_seethe_and_maps_on_gpu() {
             "nodes": [node, {"name": "Out", "tool": "media_out", "place": [1.0, 0.0], "input": "N"}]
         }))
         .unwrap();
-        render_comp_at(&on.gpu, comp, (64, 64), 0)
+        render_comp_at(drawing(&on), comp, (64, 64), 0)
     };
     let d1 = make(serde_json::json!({"detail": 1.0}));
     let d15 = make(serde_json::json!({"detail": 1.5}));
@@ -885,7 +893,7 @@ fn fast_noise_perlin_symmetry_detail_discontinuous_seethe_and_maps_on_gpu() {
 #[ignore]
 fn fast_noise_detail_and_brightness_maps_from_bitmap_mask_on_gpu() {
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let map_comp: vidcut_project::model::Composition = serde_json::from_value(serde_json::json!({
@@ -905,7 +913,7 @@ fn fast_noise_detail_and_brightness_maps_from_bitmap_mask_on_gpu() {
         ]
     }))
     .unwrap();
-    let mapped = render_comp_at(&on.gpu, map_comp, (64, 64), 0);
+    let mapped = render_comp_at(drawing(&on), map_comp, (64, 64), 0);
     assert!((read_rgba(&mapped, 50, 20)[0] - 0.5).abs() < 1e-5);
     let bright_comp: vidcut_project::model::Composition = serde_json::from_value(serde_json::json!({
         "nodes": [
@@ -924,7 +932,7 @@ fn fast_noise_detail_and_brightness_maps_from_bitmap_mask_on_gpu() {
         ]
     }))
     .unwrap();
-    let bright = render_comp_at(&on.gpu, bright_comp, (64, 64), 0);
+    let bright = render_comp_at(drawing(&on), bright_comp, (64, 64), 0);
     assert!((read_rgba(&bright, 10, 20)[0] - 0.4).abs() < 1e-4);
     assert!(read_rgba(&bright, 50, 20)[0].abs() < 1e-5);
 }
@@ -933,7 +941,7 @@ fn fast_noise_detail_and_brightness_maps_from_bitmap_mask_on_gpu() {
 #[ignore]
 fn bitmap_mask_channels_reverse_range_invert_level_and_soft_on_gpu() {
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let eval = |src: [f64; 4], bm: serde_json::Value| -> f32 {
@@ -950,7 +958,7 @@ fn bitmap_mask_channels_reverse_range_invert_level_and_soft_on_gpu() {
             ]
         }))
         .unwrap();
-        let out = render_comp_at(&on.gpu, comp, (16, 16), 0);
+        let out = render_comp_at(drawing(&on), comp, (16, 16), 0);
         read_rgba(&out, 8, 8)[0]
     };
     let c = [0.8, 0.2, 0.4, 0.6];
@@ -989,7 +997,7 @@ fn bitmap_mask_channels_reverse_range_invert_level_and_soft_on_gpu() {
         ]
     }))
     .unwrap();
-    let soft = render_comp_at(&on.gpu, soft_comp, (64, 16), 0);
+    let soft = render_comp_at(drawing(&on), soft_comp, (64, 16), 0);
     let edge = read_rgba(&soft, 32, 8)[0];
     assert!(edge > 0.1 && edge < 0.7, "expected softened seam: {edge}");
 }
@@ -998,7 +1006,7 @@ fn bitmap_mask_channels_reverse_range_invert_level_and_soft_on_gpu() {
 #[ignore]
 fn background_gradient_stop_keyframes_render_interpolated_colors_on_gpu() {
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let comp: vidcut_project::model::Composition = serde_json::from_value(serde_json::json!({
@@ -1030,7 +1038,7 @@ fn background_gradient_stop_keyframes_render_interpolated_colors_on_gpu() {
         ]
     }))
     .unwrap();
-    let mid = render_comp_at(&on.gpu, comp, (101, 8), 5);
+    let mid = render_comp_at(drawing(&on), comp, (101, 8), 5);
     assert_rgba(
         read_rgba(&mid, 50, 4),
         [2.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0, 1.0],
@@ -1044,7 +1052,7 @@ fn background_gradient_stop_keyframes_render_interpolated_colors_on_gpu() {
 #[ignore]
 fn generator_image_tab_custom_size_aspect_depth_range_and_gamut_on_gpu() {
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let sized: vidcut_project::model::Composition = serde_json::from_value(serde_json::json!({
@@ -1062,7 +1070,7 @@ fn generator_image_tab_custom_size_aspect_depth_range_and_gamut_on_gpu() {
         ]
     }))
     .unwrap();
-    let out = render_comp_at(&on.gpu, sized, (32, 16), 0);
+    let out = render_comp_at(drawing(&on), sized, (32, 16), 0);
     assert_rgba(read_rgba(&out, 7, 8), [1.0, 0.0, 0.0, 1.0]);
     assert_rgba(read_rgba(&out, 8, 8), [0.0, 1.0, 0.0, 1.0]);
     assert_rgba(read_rgba(&out, 23, 8), [0.0, 1.0, 0.0, 1.0]);
@@ -1083,7 +1091,7 @@ fn generator_image_tab_custom_size_aspect_depth_range_and_gamut_on_gpu() {
         ]
     }))
     .unwrap();
-    let par = render_comp_at(&on.gpu, par_comp, (64, 64), 0);
+    let par = render_comp_at(drawing(&on), par_comp, (64, 64), 0);
     let rx = read_rgba(&par, 32 + 10, 32)[0];
     let ry = read_rgba(&par, 32, 32 + 20)[0];
     assert!((rx - ry).abs() < 0.02, "par radial rx={rx} ry={ry}");
@@ -1095,7 +1103,7 @@ fn generator_image_tab_custom_size_aspect_depth_range_and_gamut_on_gpu() {
             ]
         }))
         .unwrap();
-        let f = render_comp_at(&on.gpu, comp, (8, 8), frame);
+        let f = render_comp_at(drawing(&on), comp, (8, 8), frame);
         read_rgba(&f, 4, 4)
     };
     let i8 = one(

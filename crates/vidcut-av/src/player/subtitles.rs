@@ -6,11 +6,11 @@ use vidcut_plan::render::Placed;
 use vidcut_project::model::{Picture, Place, SubtitleStyle};
 use vidcut_project::subtitles::Shown as Words;
 
-use super::frame::{TitleOver, TitlePicture};
 use super::lock;
 use super::plan::Plan;
 use super::store::{self, HeldTitles, TitleKey, TitlePictures};
 use crate::burn::FontSet;
+use crate::screen::{TitleOver, TitlePicture};
 
 #[derive(Clone, PartialEq)]
 pub(crate) struct Canvas {
@@ -662,7 +662,7 @@ mod tests {
 
     use super::{BURN_AHEAD, Canvas, Subtitles, lock};
     use crate::export::subtitles::Cue;
-    use crate::player::frame::TitleOver;
+    use crate::screen::TitleOver;
 
     fn canvas() -> Canvas {
         Canvas {

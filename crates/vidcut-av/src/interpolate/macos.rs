@@ -4,8 +4,8 @@ use std::path::PathBuf;
 #[cfg(feature = "dev-tools")]
 use std::time::Duration;
 
+use crate::card::held::Held;
 use crate::error::Result;
-use crate::screen::held::Held;
 
 type Key = (PathBuf, u64, i64, i64);
 
@@ -48,8 +48,8 @@ mod imp {
     #[cfg(feature = "dev-tools")]
     use super::Region;
     use super::{Key, NEEDS};
+    use crate::card::held::Held;
     use crate::error::{Error, Result};
-    use crate::screen::held::Held;
 
     pub(super) fn ready() -> Result<()> {
         Err(Error::Invalid(NEEDS.into()))
@@ -116,12 +116,12 @@ mod imp {
     #[cfg(feature = "dev-tools")]
     use super::Region;
     use super::{Key, NEEDS};
+    use crate::card::held::Held;
     use crate::color::Matrix;
     use crate::error::{Error, Result};
     use crate::frame_processor::{
         HALF_FIRST, RGHA, Transfer, buffer, failed, format_in, fourcc, frame, numbers, pool,
     };
-    use crate::screen::held::Held;
     use crate::surface::{Use, fill, imported, imported_as};
 
     const WHAT: &str = "the frame rate conversion of macOS";
@@ -559,7 +559,7 @@ mod imp {
             let views = [&made, &forward, &backward].map(|t| t.create_view(&Default::default()));
             let (w, h) = self.size;
             let count = w * h;
-            let out = gpu.buffer(count as usize * crate::screen::held::RGBAF32);
+            let out = gpu.buffer(count as usize * crate::card::held::RGBAF32);
             let pipe = gpu.pipe("retime rest", || include_str!("rest.wgsl").into());
             let mut encoder = gpu.device.create_command_encoder(&Default::default());
             {

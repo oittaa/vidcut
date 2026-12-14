@@ -57,12 +57,12 @@ impl Run {
 
 impl super::Run for Run {
     fn push(&mut self, index: i64, pts: Option<i64>, rgb: &Video) -> Result<Vec<super::Out>> {
-        if !crate::screen::held::is_float(rgb) {
+        if !crate::card::held::is_float(rgb) {
             return Err(Error::Invalid(
                 "the AI upscaler of macOS takes float pictures".into(),
             ));
         }
-        let made = self.scaler.scale(index, crate::screen::held::held(rgb)?)?;
+        let made = self.scaler.scale(index, crate::card::held::held(rgb)?)?;
         Ok(vec![super::Out {
             index,
             pts,
@@ -106,8 +106,8 @@ mod imp {
         pub(super) fn scale(
             &mut self,
             _index: i64,
-            _from: &crate::screen::held::Held,
-        ) -> Result<crate::screen::held::Held> {
+            _from: &crate::card::held::Held,
+        ) -> Result<crate::card::held::Held> {
             match self.0 {}
         }
     }
@@ -135,9 +135,9 @@ mod imp {
     use vidcut_project::model::Upscaler;
 
     use super::NEEDS;
+    use crate::card::held::Held;
     use crate::error::{Error, Result};
     use crate::frame_processor::{HALF, buffer, format_in, fourcc, frame, numbers, pool};
-    use crate::screen::held::Held;
 
     const MISSING: &str = "macOS's super-resolution models aren't on this Mac yet: pass \
                            download (--download) to let macOS download them. macOS doesn't give \

@@ -4,6 +4,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use vidcut_av::burn::FontSet;
+use vidcut_av::export::audio::mixed;
 use vidcut_av::export::renderer::Finish;
 use vidcut_av::export::video::Sizes;
 use vidcut_core::editor::GeneratedProxy;
@@ -174,7 +175,7 @@ impl AvEnv {
     ) -> Result<(MeasureKey, Arc<Tracked>)> {
         let dir = dirs::models();
         if follow.point.is_none() {
-            vidcut_av::tracking::get_ready(&dir, download).map_err(av_error)?;
+            vidcut_av::vittrack::get_ready(&dir, download).map_err(av_error)?;
         }
         let area = follow.area.map(|v| (v * 1e5).round() as i64);
         let from = follow.from.map(|f| format!("-from{f}")).unwrap_or_default();
@@ -527,7 +528,15 @@ impl Sources for AvEnv {
         measured(
             &self.memos.voices,
             measure_key(media, stream, DuckDetect::Speech),
-            || vidcut_av::transcribe::voice_activity(media, stream, &dirs::models(), download),
+            || {
+                vidcut_av::transcribe::voice_activity(
+                    media,
+                    stream,
+                    &dirs::models(),
+                    download,
+                    mixed,
+                )
+            },
             VoiceActivity::to_bytes,
             VoiceActivity::from_bytes,
         )
@@ -962,7 +971,7 @@ impl Env for AvEnv {
             analysis_of(media, &key),
             || {
                 let decoder = crate::preferences::gpu_decoding().own_decoder();
-                vidcut_av::lens::measure(plan, frame, decoder.as_ref(), &source)
+                vidcut_av::tracking::lens::measure(plan, frame, decoder.as_ref(), &source)
             },
             |d| d.to_le_bytes().to_vec(),
             |b| b.try_into().ok().map(f64::from_le_bytes),
@@ -1081,7 +1090,7 @@ impl Env for AvEnv {
         {
             return Ok(*l);
         }
-        let l = vidcut_av::analysis::loudness(plan).map_err(av_error)?;
+        let l = vidcut_av::export::loudness::loudness(plan).map_err(av_error)?;
         lock().insert(key, l);
         Ok(l)
     }
@@ -1303,7 +1312,7 @@ impl Env for AvEnv {
             return Ok(cached);
         }
         let extracted =
-            vidcut_av::voices::extract_from_plan(&dirs::models(), plan, speech, download)
+            vidcut_av::voices::extract_from_plan(&dirs::models(), plan, speech, mixed, download)
                 .map_err(av_error)?;
         if let Ok(raw) = serde_json::to_vec(&extracted) {
             let _ = disk_cache::write(&key.0, &key.1.stamp(&raw));
@@ -1324,8 +1333,15 @@ impl Env for AvEnv {
         end: f64,
         download: bool,
     ) -> Result<vidcut_project::voices::Signature> {
-        vidcut_av::voices::extract_span_from_plan(&dirs::models(), plan, start, end, download)
-            .map_err(av_error)
+        vidcut_av::voices::extract_span_from_plan(
+            &dirs::models(),
+            plan,
+            start,
+            end,
+            mixed,
+            download,
+        )
+        .map_err(av_error)
     }
 
     fn fillers(&self, language: &str) -> Option<Vec<String>> {
@@ -1559,7 +1575,7 @@ pub fn cache_encoders(
 }
 
 fn av_error(e: vidcut_av::error::Error) -> Error {
-    if vidcut_av::export::is_cancelled(&e) {
+    if vidcut_av::cancel::is_cancelled(&e) {
         Error::new(vidcut_project::ErrorCode::Cancelled, "cancelled")
     } else {
         crate::export::av_error(&e, vidcut_project::ErrorCode::Media, String::new())
@@ -1718,6 +1734,7 @@ fn speech_options(asked: &Asked) -> Result<vidcut_av::transcribe::Options<'stati
         models: &MODELS,
         gpu: crate::preferences::gpu_acceleration(),
         key,
+        mix: mixed,
     })
 }
 

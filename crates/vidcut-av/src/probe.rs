@@ -717,7 +717,7 @@ fn probe_input(source: &Input, decoder: Option<&crate::hw::GpuDecoder>) -> Resul
                     top_field_first,
                     transfer,
                     still,
-                    alpha: raw_info.is_none() && crate::export::normalize::has_alpha(pix_fmt),
+                    alpha: raw_info.is_none() && crate::color::has_alpha(pix_fmt),
                     hdr: crate::hdr::Metadata {
                         dolby_vision,
                         ..first.map(|f| f.hdr).unwrap_or_default()

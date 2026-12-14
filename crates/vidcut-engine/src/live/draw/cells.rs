@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::time::Instant;
 use vidcut_bridge::{CellFrame, CellLook, Counts, Target, Wake};
 
-use vidcut_av::player::{Config, ManualOutput, Player, Shown};
-use vidcut_av::screen::{Drawn, Screen};
+use vidcut_av::player::{Config, ManualOutput, Player};
+use vidcut_av::screen::{Drawn, Screen, Shown};
 use vidcut_plan::render::{Placed, RenderPlan, VideoPiece};
 use vidcut_project::model::{Media, Project, TimelineSpace};
 

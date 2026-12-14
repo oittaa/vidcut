@@ -172,14 +172,14 @@ pub(crate) struct PendingPair {
 
 impl Gpu {
     pub(crate) fn start(what: &'static str, shared: u32) -> std::result::Result<Self, String> {
-        let on = crate::screen::offscreen().map_err(|e| format!("no GPU for {what}: {e}"))?;
-        let (device, queue) = on.gpu.handles();
+        let on = crate::card::offscreen().map_err(|e| format!("no GPU for {what}: {e}"))?;
+        let (device, queue) = on.card.handles();
         let listed = crate::gpus::of(on.adapter.vendor, on.adapter.device);
         let name = on.adapter.name.clone();
         let subgroups = (on.adapter.subgroup_min_size, on.adapter.subgroup_max_size);
         Self::made(
             (device, queue),
-            (on.gpu.id(), listed, name, subgroups, on.coop_tile),
+            (on.card.id(), listed, name, subgroups, on.coop_tile),
             what,
             shared,
         )

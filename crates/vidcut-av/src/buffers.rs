@@ -2,10 +2,22 @@ use std::collections::{HashSet, VecDeque};
 use std::ffi::{c_int, c_void};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use crate::error::{Error, Result};
-use crate::ffmpeg::{self, codec, ffi, format, frame};
+use crate::error::{Context, Error, Result};
+use crate::ffmpeg::{self, codec, encoder, ffi, format, frame};
 
 const SPARE: usize = 64 << 20;
+
+pub(crate) fn frame_ref(src: &frame::Video) -> Result<frame::Video> {
+    let mut dst = frame::Video::empty();
+    let ret = unsafe { ffmpeg::ffi::av_frame_ref(dst.as_mut_ptr(), src.as_ptr()) };
+    if ret < 0 {
+        return Err(Error::Ffmpeg {
+            context: "referencing a frame".into(),
+            source: ffmpeg::Error::from(ret),
+        });
+    }
+    Ok(dst)
+}
 
 pub(crate) fn packed(f: &frame::Video, bytes: usize) -> Vec<u8> {
     let (row, h) = (f.width() as usize * bytes, f.height() as usize);
@@ -94,7 +106,7 @@ pub(crate) fn pixel_format(n: c_int) -> Option<ffi::AVPixelFormat> {
 
 pub(crate) fn owned(f: &frame::Video) -> Result<frame::Video> {
     if freed_with(f) {
-        return crate::export::video::frame_ref(f);
+        return frame_ref(f);
     }
     let failed = |what: &str, ret: c_int| Error::Ffmpeg {
         context: what.into(),
@@ -344,6 +356,39 @@ impl Spares {
         self.bytes += size;
         gone
     }
+}
+
+pub fn png_rgba(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>> {
+    crate::init();
+    if rgba.len() != width as usize * height as usize * 4 || width == 0 || height == 0 {
+        return Err(Error::Invalid(format!(
+            "{width}x{height} RGBA needs {} bytes, got {}",
+            width as usize * height as usize * 4,
+            rgba.len()
+        )));
+    }
+    encoded(unpacked(format::Pixel::RGBA, (width, height), 4, rgba))
+}
+
+pub(crate) fn encoded(mut frame: ffmpeg::frame::Video) -> Result<Vec<u8>> {
+    frame.set_pts(Some(0));
+    let codec = encoder::find_by_name("png")
+        .ok_or_else(|| Error::Invalid("this FFmpeg has no PNG encoder".into()))?;
+    let mut ctx = codec::context::Context::new_with_codec(codec)
+        .encoder()
+        .video()
+        .ctx(|| "creating PNG encoder".into())?;
+    ctx.set_width(frame.width());
+    ctx.set_height(frame.height());
+    ctx.set_format(frame.format());
+    ctx.set_time_base(ffmpeg::Rational(1, 25));
+    let mut enc = ctx.open_as(codec).ctx(|| "opening PNG encoder".into())?;
+    enc.send_frame(&frame).ctx(|| "encoding PNG".into())?;
+    enc.send_eof().ctx(|| "encoding PNG".into())?;
+    let mut packet = ffmpeg::Packet::empty();
+    enc.receive_packet(&mut packet)
+        .ctx(|| "encoding PNG".into())?;
+    Ok(packet.data().unwrap_or_default().to_vec())
 }
 
 #[cfg(test)]

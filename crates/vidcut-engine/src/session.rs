@@ -5,7 +5,8 @@ use vidcut_project::dirs;
 use vidcut_project::threads::Work;
 
 use serde_json::{Value, json};
-use vidcut_av::export::{Ran, RenderControl};
+use vidcut_av::control::RenderControl;
+use vidcut_av::export::Ran;
 use vidcut_commands::{
     ColorCommand, EditCommand, Envelope, ExportCommand, MediaCommand, PictureCommand,
     ProjectCommand, RegisterScope, Request, Response, SoundCommand, SubtitlesCommand,

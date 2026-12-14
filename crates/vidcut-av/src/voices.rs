@@ -14,6 +14,7 @@ use vidcut_project::voices::{MODEL, Signature, centroid, normalize, speaker_span
 
 use crate::error::{Error, Result};
 use crate::models::{self, Fetch, Need};
+use crate::sound::Mix;
 
 pub use vidcut_project::catalog::WESPEAKER_ONNX as WESPEAKER;
 
@@ -372,6 +373,7 @@ pub fn extract_from_plan(
     dir: &Path,
     plan: &RenderPlan,
     speech: &Speech,
+    mix: Mix,
     download: bool,
 ) -> Result<BTreeMap<u32, Signature>> {
     let spans = speaker_spans(&speech.said);
@@ -380,7 +382,7 @@ pub fn extract_from_plan(
     }
     get_ready(dir, download)?;
     let path = dir.join(WESPEAKER.name);
-    let pcm = crate::transcribe::heard_plan(plan, &path, std::time::Instant::now())?;
+    let pcm = crate::transcribe::heard_plan(plan, mix, &path, std::time::Instant::now())?;
     extract_from_pcm(dir, &pcm, &spans, download)
 }
 
@@ -389,6 +391,7 @@ pub fn extract_span_from_plan(
     plan: &RenderPlan,
     start: f64,
     end: f64,
+    mix: Mix,
     download: bool,
 ) -> Result<Signature> {
     if !(start.is_finite() && end.is_finite() && end - start >= MIN_SPEECH_SECS) {
@@ -398,7 +401,7 @@ pub fn extract_span_from_plan(
     }
     get_ready(dir, download)?;
     let path = dir.join(WESPEAKER.name);
-    let pcm = crate::transcribe::heard_plan(plan, &path, std::time::Instant::now())?;
+    let pcm = crate::transcribe::heard_plan(plan, mix, &path, std::time::Instant::now())?;
     let model = cached(dir, download)?;
     model.embed_chunks(&pcm, &[(start, end)])?.ok_or_else(|| {
         Error::Invalid("not enough audio in that range for a voice signature".into())

@@ -35,7 +35,7 @@ This file lists the FFmpeg, driver, OS, library and Resolve behavior that vidcut
   - Thus `CONV`, `CONV4` and `WINO_GEMM` write whole vectors into workgroup memory. Then they match onnxruntime on the M4.
   - `scripts/face-check.py` finds the first wrong step of the slow face model ([tools](tools.md)).
 - **Windows stops the computer after more than five GPU resets in one minute** (bug check 0x116, `TdrLimitCount` and `TdrLimitTime`).
-  - Thus vidcut makes a new device after a loss only on an action of the user, and only a few times in a minute (`screen::retry_lost`).
+  - Thus vidcut makes a new device after a loss only on an action of the user, and only a few times in a minute (`card::retry_lost`).
 - **egui-wgpu shows an `Rgba8Unorm` native texture's values as they are**, with no sRGB conversion.
   - The target of the viewer (`TARGET` in `screen/mod.rs`) holds gamma-encoded BT.709 RGB.
 - **egui does not give the native handles of its viewports.** eframe gives only the handle of the main window (`Frame`).

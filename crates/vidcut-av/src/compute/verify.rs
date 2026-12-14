@@ -1,10 +1,10 @@
+use crate::compute::kernels as mk;
 use crate::compute::ops::{
     self, Act, Deconv, Grid, Kernels, Ops, Res, Shape, View, conv, conv_f16, deconv_f16, layer_f16,
     tensor, tensor_half,
 };
 use crate::compute::{self, Gpu, bytes, from_halves, words};
 use crate::error::{Error, Result};
-use crate::mask::kernels as mk;
 
 const GUARD: usize = 64;
 
@@ -868,7 +868,7 @@ fn check_attend_half_with(
 
 fn check_scale_stride(gpu: &Gpu, basic: &Kernels, own: &mk::Kernels, rng: &mut Rng) -> Result<()> {
     let (w, h, out_w) = (193u32, 117u32, 64u32);
-    let taps = crate::bicubic::taps(w, out_w);
+    let taps = crate::compute::taps::taps(w, out_w);
     let weights: Vec<f32> = taps.weights.iter().map(|&v| v as f32).collect();
     let bounds: Vec<u32> = taps.bounds.iter().map(|&b| b as u32).collect();
     let axis = mk::Axis {

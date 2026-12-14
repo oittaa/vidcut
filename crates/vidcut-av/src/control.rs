@@ -126,7 +126,7 @@ impl RenderControl {
                 .0;
         }
         if self.cancel.load(Ordering::Relaxed) {
-            return Err(Error::Invalid(super::CANCELLED.into()));
+            return Err(Error::Invalid(crate::cancel::CANCELLED.into()));
         }
         Ok(())
     }
@@ -182,7 +182,7 @@ mod tests {
         cancel.store(true, Ordering::Relaxed);
         let res = h.join().unwrap();
         assert!(res.is_err());
-        assert!(super::super::is_cancelled(&res.unwrap_err()));
+        assert!(crate::cancel::is_cancelled(&res.unwrap_err()));
     }
 
     #[test]

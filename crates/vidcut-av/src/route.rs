@@ -13,7 +13,7 @@ pub enum Place {
 
 impl Place {
     pub fn of(f: &frame::Video) -> Self {
-        if crate::screen::held::of(f).is_some() {
+        if crate::card::held::of(f).is_some() {
             return Self::Held;
         }
         match f.format() {
@@ -40,7 +40,7 @@ impl Facts {
         Self {
             place: Place::of(f),
             keep,
-            displayable: crate::export::normalize::displayable(crate::hw::sw_format(f)),
+            displayable: displayable(crate::hw::sw_format(f)),
             keep_failed: false,
         }
     }
@@ -90,6 +90,34 @@ impl Went {
             Went::Cpu => None,
         }
     }
+}
+
+pub(crate) fn displayable(p: crate::ffmpeg::format::Pixel) -> bool {
+    use crate::ffmpeg::format::Pixel as P;
+    matches!(
+        p,
+        P::YUV420P
+            | P::YUVJ420P
+            | P::NV12
+            | P::P010LE
+            | P::YUV420P10LE
+            | P::YUV422P
+            | P::YUVJ422P
+            | P::YUV422P10LE
+            | P::P210LE
+            | P::YUV444P12LE
+            | P::YUVA444P12LE
+            | P::P416LE
+            | P::AYUV64LE
+            | P::RGB24
+            | P::GBRP16LE
+            | P::GBRAP16LE
+            | P::GBRPF16LE
+            | P::GBRAPF16LE
+            | P::GBRPF32LE
+            | P::GBRAPF32LE
+            | P::RGBAF32LE
+    )
 }
 
 #[cfg(test)]

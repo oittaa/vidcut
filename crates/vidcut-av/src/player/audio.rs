@@ -7,8 +7,8 @@ use super::plan::Plan;
 use super::scrub::{Waiting, snippet};
 use super::{AudioSnap, Mode, Shared};
 use crate::error::Result;
-use crate::export::DECLICK_MS;
 use crate::export::audio::{AudioMix, Metered};
+use crate::sound::DECLICK_MS;
 use crate::stretch::Stretch;
 use vidcut_project::playback::StripMeter;
 
@@ -96,7 +96,7 @@ pub(crate) fn run(shared: Arc<Shared>) {
         waiting: Waiting::default(),
         measured: VecDeque::new(),
         fresh: false,
-        weights: crate::export::audio::loudness_weights(plan.channels),
+        weights: crate::sound::loudness_weights(plan.channels),
         shared,
     };
     while let Some(snap) = p.shared.audio_snap() {

@@ -11,8 +11,8 @@ use vidcut_project::catalog::{self, Measure};
 use vidcut_project::speech::{FindSpeech, SpeechModel};
 use vidcut_project::transcript::{Asked, RATE, Said, Speech, Timing, Word};
 
+use crate::cancel::CANCELLED;
 use crate::error::{Context, Error, Result};
-use crate::export::CANCELLED;
 use crate::ffmpeg::{self, codec, encoder, format, frame};
 use crate::transcribe::{self, Options};
 use vidcut_project::export::notes::{Progress, Stage};
@@ -164,7 +164,7 @@ pub fn transcribe(plans: &[&RenderPlan], asked: &Asked, options: &Options) -> Re
     let upload = upload_folder();
     std::fs::create_dir_all(&upload)?;
     for (i, plan) in plans.iter().enumerate() {
-        let pcm = transcribe::heard_plan(plan, &upload, started)?;
+        let pcm = transcribe::heard_plan(plan, options.mix, &upload, started)?;
         let total = (pcm.len() / channels) as i64;
         let stretches = match channels {
             1 => {

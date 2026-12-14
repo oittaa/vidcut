@@ -1,9 +1,11 @@
 use std::sync::Arc;
 
 use super::{offscreen_test_lock, placed_with_grade, read_rgba, uv_ramp};
+use crate::card::{Offscreen, offscreen};
+use crate::screen::drawing;
 
 fn render_lens(
-    on: &super::super::Offscreen,
+    on: &Offscreen,
     w: u32,
     h: u32,
     distortion: f64,
@@ -12,14 +14,14 @@ fn render_lens(
     use crate::ffmpeg::format::Pixel;
     use vidcut_project::model::TimelineSpace;
 
-    let pic = Arc::new(crate::player::Picture::new(uv_ramp(w, h), 0, None, None));
+    let pic = Arc::new(crate::screen::Picture::new(uv_ramp(w, h), 0, None, None));
     let mut item = placed_with_grade(None);
     item.picture.distortion = Some(distortion);
     item.picture.lens_correction_off = off;
     let placed = [vec![item]];
     let mut screen = super::super::Screen::for_export();
     screen.draw(
-        &on.gpu,
+        drawing(on),
         Some(&pic),
         &[],
         (&placed, &[], TimelineSpace::Sdr),
@@ -28,7 +30,7 @@ fn render_lens(
     );
     screen
         .encoded(
-            &on.gpu,
+            drawing(on),
             Pixel::RGBAF32LE,
             (TimelineSpace::Sdr, TimelineSpace::Sdr),
             super::super::Sink::Memory,
@@ -40,7 +42,7 @@ fn render_lens(
 #[ignore]
 fn lens_correction_off_matches_identity() {
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let (w, h) = (64, 36);
@@ -57,7 +59,7 @@ fn lens_correction_off_matches_identity() {
 #[ignore]
 fn lens_correction_positive_matches_fitzgibbon_uv() {
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let (w, h) = (64, 36);
@@ -85,7 +87,7 @@ fn lens_correction_positive_matches_fitzgibbon_uv() {
 #[ignore]
 fn lens_correction_negative_matches_fitzgibbon_uv() {
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let (w, h) = (64, 36);
@@ -118,11 +120,11 @@ fn lens_correction_compound_clip_matches_fitzgibbon_uv() {
     use vidcut_project::model::TimelineSpace;
 
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let (w, h) = (64, 36);
-    let pic = Arc::new(crate::player::Picture::new(uv_ramp(w, h), 0, None, None));
+    let pic = Arc::new(crate::screen::Picture::new(uv_ramp(w, h), 0, None, None));
     let inner = placed_with_grade(None);
     let mut outer = placed_with_grade(None);
     outer.clip = "compound".into();
@@ -130,7 +132,7 @@ fn lens_correction_compound_clip_matches_fitzgibbon_uv() {
     let placed = [vec![inner, outer]];
     let mut screen = super::super::Screen::for_export();
     screen.draw(
-        &on.gpu,
+        drawing(&on),
         Some(&pic),
         &[],
         (&placed, &[], TimelineSpace::Sdr),
@@ -139,7 +141,7 @@ fn lens_correction_compound_clip_matches_fitzgibbon_uv() {
     );
     let out = screen
         .encoded(
-            &on.gpu,
+            drawing(&on),
             Pixel::RGBAF32LE,
             (TimelineSpace::Sdr, TimelineSpace::Sdr),
             super::super::Sink::Memory,
@@ -171,7 +173,7 @@ fn lens_correction_non_square_par_uses_display_aspect() {
     use vidcut_project::model::TimelineSpace;
 
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let mut f = uv_ramp(32, 36);
@@ -179,13 +181,13 @@ fn lens_correction_non_square_par_uses_display_aspect() {
     unsafe {
         (*f.as_mut_ptr()).sample_aspect_ratio = crate::ffmpeg::ffi::AVRational { num: 2, den: 1 };
     }
-    let pic = Arc::new(crate::player::Picture::new(f, 0, None, None));
+    let pic = Arc::new(crate::screen::Picture::new(f, 0, None, None));
     let mut item = placed_with_grade(None);
     item.picture.distortion = Some(0.5);
     let placed = [vec![item]];
     let mut screen = super::super::Screen::for_export();
     screen.draw(
-        &on.gpu,
+        drawing(&on),
         Some(&pic),
         &[],
         (&placed, &[], TimelineSpace::Sdr),
@@ -194,7 +196,7 @@ fn lens_correction_non_square_par_uses_display_aspect() {
     );
     let out = screen
         .encoded(
-            &on.gpu,
+            drawing(&on),
             Pixel::RGBAF32LE,
             (TimelineSpace::Sdr, TimelineSpace::Sdr),
             super::super::Sink::Memory,
@@ -238,7 +240,7 @@ fn solid_rgba(w: u32, h: u32, color: [f32; 4]) -> crate::ffmpeg::frame::Video {
 }
 
 fn render_effect(
-    on: &super::super::Offscreen,
+    on: &Offscreen,
     frame: crate::ffmpeg::frame::Video,
     effect: vidcut_project::model::Effect,
     zoom: f64,
@@ -247,14 +249,14 @@ fn render_effect(
     use crate::ffmpeg::format::Pixel;
     use vidcut_project::model::TimelineSpace;
 
-    let pic = Arc::new(crate::player::Picture::new(frame, 0, None, None));
+    let pic = Arc::new(crate::screen::Picture::new(frame, 0, None, None));
     let mut item = placed_with_grade(None);
     item.picture.zoom = Some([zoom, zoom]);
     item.picture.effects.push(effect);
     let placed = [vec![item]];
     let mut screen = super::super::Screen::for_export();
     screen.draw(
-        &on.gpu,
+        drawing(on),
         Some(&pic),
         &[],
         (&placed, &[], TimelineSpace::Sdr),
@@ -263,7 +265,7 @@ fn render_effect(
     );
     screen
         .encoded(
-            &on.gpu,
+            drawing(on),
             Pixel::RGBAF32LE,
             (TimelineSpace::Sdr, TimelineSpace::Sdr),
             super::super::Sink::Memory,
@@ -291,7 +293,7 @@ fn film_grain_saturation_blends_linearly_after_curve_and_symmetry() {
     use vidcut_project::model::FilmGrain;
 
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let (w, h) = (128, 128);
@@ -364,7 +366,7 @@ fn film_grain_colored_offset_shift_and_unclamped_layer() {
     use vidcut_project::model::{FilmGrain, GrainComposite};
 
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let (w, h) = (128, 128);
@@ -445,7 +447,7 @@ fn glow_reflect_in_camera_wraps_periodically() {
     use vidcut_project::model::{Effect, EffectKind, Glow, GlowFraming, GlowOutput};
 
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let (w, h) = (256, 144);
@@ -485,7 +487,7 @@ fn glow_zoomed_stripes_stay_flat_across_grid_step() {
     use vidcut_project::model::{Effect, EffectKind, Glow, GlowFraming, GlowOutput};
 
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let (w, h) = (1920, 1080);
@@ -549,11 +551,11 @@ fn enabled_effect(kind: vidcut_project::model::EffectKind) -> vidcut_project::mo
 #[ignore]
 fn gpu_dynamic_uniform_ring_renders_sharpen_vignette_and_titles_across_wraps() {
     use crate::ffmpeg::format::Pixel;
-    use crate::player::{Picture, TitleOver, TitlePicture};
+    use crate::screen::{Picture, TitleOver, TitlePicture};
     use vidcut_project::model::{EffectKind, Sharpen, TimelineSpace, Vignette};
 
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let (w, h) = (32u32, 32u32);
@@ -607,7 +609,7 @@ fn gpu_dynamic_uniform_ring_renders_sharpen_vignette_and_titles_across_wraps() {
     let mut screen = super::super::Screen::for_export();
     let render = |screen: &mut super::super::Screen, it: &vidcut_plan::render::Placed| {
         screen.draw(
-            &on.gpu,
+            drawing(&on),
             Some(&pic),
             std::slice::from_ref(&title),
             (&[vec![it.clone()]], &[], TimelineSpace::Sdr),
@@ -616,7 +618,7 @@ fn gpu_dynamic_uniform_ring_renders_sharpen_vignette_and_titles_across_wraps() {
         );
         screen
             .encoded(
-                &on.gpu,
+                drawing(&on),
                 Pixel::RGBAF32LE,
                 (TimelineSpace::Sdr, TimelineSpace::Sdr),
                 super::super::Sink::Memory,
@@ -626,8 +628,8 @@ fn gpu_dynamic_uniform_ring_renders_sharpen_vignette_and_titles_across_wraps() {
     let first = render(&mut screen, &item);
     let dummy = vec![0u8; super::super::PARAMS];
     for _ in 0..800 {
-        let _ = on.gpu.picture_bind(&dummy, (&on.gpu.blank, &on.gpu.blank));
-        on.gpu.flush_uniforms();
+        let _ = drawing(&on).picture_bind(&dummy, (&drawing(&on).blank, &drawing(&on).blank));
+        drawing(&on).flush_uniforms();
     }
     let mut moved = item.clone();
     moved.picture.opacity = Some(0.99);

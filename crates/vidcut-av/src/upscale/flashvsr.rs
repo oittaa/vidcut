@@ -2,10 +2,10 @@ use std::path::Path;
 
 use vidcut_project::model::{TimelineSpace, Upscaler};
 
+use crate::card::held::Held;
 use crate::compute::Gpu;
 use crate::error::{Error, Result};
 use crate::models::{self, Fetch, Need};
-use crate::screen::held::Held;
 use vidcut_project::catalog::{self, FLASHVSR_FILES as FILES};
 
 mod gemm;
@@ -83,7 +83,7 @@ pub fn inspect(dir: &Path, download: bool) -> Result<u64> {
 struct Engine {
     gpu: Gpu,
     model: Option<model::Model>,
-    lent: Option<crate::player::Lent>,
+    lent: Option<crate::memory::Lent>,
 }
 
 static ENGINE: super::Slot<Engine> = super::Slot::new();
@@ -122,12 +122,12 @@ fn with_engine<T>(run: impl FnOnce(&Gpu, &model::Model) -> Result<T>) -> Result<
             };
             let gpu = &e.gpu;
             let listed = gpu.listed.as_ref();
-            let room = listed.and_then(crate::player::room_on);
+            let room = listed.and_then(crate::memory::room_on);
             let loaded = crate::compute::checked(&gpu.device, WHAT, || model::load(gpu, &paths))?;
             let need = loaded.bytes + gpu.ring_bytes();
             e.lent = listed
                 .zip(room)
-                .and_then(|(on, room)| crate::player::lend_on(on, need, room));
+                .and_then(|(on, room)| crate::memory::lend_on(on, need, room));
             e.model = Some(loaded);
         }
         let model = e.model.as_ref().expect("loaded");
@@ -141,7 +141,7 @@ pub fn release() {
 
 pub struct Stream {
     inner: run::Stream,
-    _lent: Option<crate::player::Lent>,
+    _lent: Option<crate::memory::Lent>,
 }
 
 pub(crate) struct Run {
@@ -178,12 +178,12 @@ impl super::Run for Run {
         pts: Option<i64>,
         rgb: &crate::ffmpeg::frame::Video,
     ) -> Result<Vec<super::Out>> {
-        if !crate::screen::held::is_float(rgb) {
+        if !crate::card::held::is_float(rgb) {
             return Err(Error::Invalid(
                 "the AI Slow upscaler takes float pictures".into(),
             ));
         }
-        let held = crate::screen::held::held(rgb)?;
+        let held = crate::card::held::held(rgb)?;
         let outs = self.stream.push(held.buffer())?;
         self.fed.push_back((index, pts));
         Ok(self.outs(outs))
@@ -214,7 +214,7 @@ impl Stream {
                 .listed
                 .as_ref()
                 .zip(plan.room)
-                .and_then(|(on, room)| crate::player::lend_on(on, plan.need, room));
+                .and_then(|(on, room)| crate::memory::lend_on(on, plan.need, room));
             Ok((run::Stream::new(gpu, geometry, space, &plan, dump)?, lent))
         })?;
         Ok(Self { inner, _lent: lent })

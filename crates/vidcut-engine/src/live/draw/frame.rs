@@ -3,9 +3,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use vidcut_av::player::{Config, ManualOutput, Player, Shown};
+use vidcut_av::card::Offscreen;
+use vidcut_av::player::{Config, ManualOutput, Player};
 use vidcut_av::screen::scope::{LARGEST, SMALLEST, marks};
-use vidcut_av::screen::{Offscreen, Screen};
+use vidcut_av::screen::{Screen, Shown, drawing};
 use vidcut_project::playback::SubtitleView;
 use vidcut_project::preferences::Scope;
 use vidcut_project::time::TimeSpec;
@@ -33,10 +34,10 @@ impl Frame {
                 p.end()
             )));
         }
-        vidcut_av::screen::retry_lost();
-        let offscreen = vidcut_av::screen::offscreen().map_err(|e| failed(&e))?;
-        let (info, gpu) = (&offscreen.adapter, &offscreen.gpu);
-        vidcut_av::player::set_viewer_gpu(vidcut_av::gpus::adapter_id(
+        vidcut_av::card::retry_lost();
+        let offscreen = vidcut_av::card::offscreen().map_err(|e| failed(&e))?;
+        let (info, gpu) = (&offscreen.adapter, drawing(&offscreen));
+        vidcut_av::gpus::set_viewer_gpu(vidcut_av::gpus::adapter_id(
             info.vendor,
             info.device,
             &info.device_pci_bus_id,
@@ -92,7 +93,7 @@ impl Frame {
         };
         screen.set_shown(Some(shown));
         screen.draw(
-            &self.offscreen.gpu,
+            drawing(&self.offscreen),
             Some(&shown.picture),
             &shown.titles,
             (&shown.placed, &kernels, shown.colors),
@@ -108,7 +109,7 @@ impl Frame {
 }
 
 fn write_png(out: &Path, image: &vidcut_project::image::Image) -> Result<()> {
-    let png = vidcut_av::export::still::png_rgba(image.width, image.height, &image.rgba)
+    let png = vidcut_av::buffers::png_rgba(image.width, image.height, &image.rgba)
         .map_err(|e| failed(&e.to_string()))?;
     vidcut_project::temp::write(out, &png).map_err(|e| failed(&e.to_string()))
 }
@@ -127,7 +128,7 @@ pub fn render(
     let mut screen = Screen::new();
     frame.draw(&mut screen, w, h);
     let image = screen
-        .read(&frame.offscreen.gpu)
+        .read(drawing(&frame.offscreen))
         .ok_or_else(|| failed("the GPU gave no picture back"))?;
     write_png(out, &image)?;
     let picture = &frame.shown.picture;
@@ -174,7 +175,7 @@ pub fn scope(
 ) -> Result<Value> {
     let size = scope_size(scope, size)?;
     let frame = Frame::of(p, at, None)?;
-    let gpu = &frame.offscreen.gpu;
+    let gpu = drawing(&frame.offscreen);
     let lut = p
         .settings
         .scopes_lut_file()
@@ -209,7 +210,7 @@ pub fn scope(
     }))
 }
 
-fn layer(picture: &vidcut_av::player::Picture) -> Value {
+fn layer(picture: &vidcut_av::screen::Picture) -> Value {
     json!({
         "layout": format!("{:?}", picture.layout()),
         "held_in": picture.gpu().map_or("memory".into(), |k| format!("{k:?}")),

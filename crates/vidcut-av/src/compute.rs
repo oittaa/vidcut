@@ -3,7 +3,9 @@ use std::sync::{Mutex, PoisonError};
 use crate::error::{Error, Result};
 
 mod gpu;
+pub(crate) mod kernels;
 pub(crate) mod ops;
+pub(crate) mod taps;
 #[cfg(feature = "dev-tools")]
 pub(crate) mod verify;
 

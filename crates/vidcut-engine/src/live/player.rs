@@ -1,7 +1,8 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use vidcut_av::player::{self as engine, AudioOutput, Decoder, PacedOutput, PlaysOn};
+use vidcut_av::player::{self as engine, AudioOutput, PacedOutput, PlaysOn};
+use vidcut_av::screen::Decoder;
 use vidcut_plan::render::{AudioPiece, LaneTrack, RenderPlan, VideoPiece};
 
 use super::draw::ViewerHandle;

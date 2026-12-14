@@ -1,5 +1,5 @@
 use super::Answers;
-use vidcut_av::{interpolate, isolate, mask, salience, subjects, tracking, transcribe, upscale};
+use vidcut_av::{interpolate, isolate, mask, salience, subjects, transcribe, upscale, vittrack};
 use vidcut_bridge::{AiModels, Model};
 use vidcut_project::catalog::{File, Need, WESPEAKER_ONNX, needs};
 use vidcut_project::dirs;
@@ -10,7 +10,7 @@ impl AiModels for Answers {
         let dir = dirs::models();
         match model {
             Model::Finder(subject, model) => subjects::needed(&dir, subject, model),
-            Model::Tracker => tracking::needed(&dir),
+            Model::Tracker => vittrack::needed(&dir),
             Model::Salience => salience::needed(&dir),
             Model::Mask(size) => mask::needed(&dir, crate::env::mask_size(size)),
             Model::Isolation => isolate::needed(&dir),

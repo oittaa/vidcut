@@ -252,18 +252,20 @@ cargo run --release -p vidcut --features profile --example gui_speed
 
 **A smaller FFmpeg:** `VIDCUT_FFMPEG_WITHOUT=libx264,libopus` makes vidcut operate as if those parts are missing.
 
+**The player under load:** `cargo run --release -p vidcut --example player_load -- PROJECT [SECONDS] [gpu]`:
+
+- It plays the timeline with the real player and a paced device, which presents 60 times a second.
+- It measures three runs: the player alone, the player beside four filmstrip workers and a job, and that load alone.
+- The workers and the job yield to players, at the lowest priority.
+- One worker at a time decodes beside the player, as timeline tiles do.
+- It prints the presents that showed the previous picture, the tiles and job frames each second, the maximum thread count and the peak memory.
+
 **Media inspection** (`crates/vidcut-av/examples/`):
 
 - `read_barcode FILE...`: the barcode index in images or video.
 - `packets FILE [FROM TO]`: video packets in decode order, with pts, dts and keyframe flags.
 - `tiles FILE [HEIGHT] [gpu]`: timeline tiles, timed at spacings from 0.25 to 30 s. `gpu` decodes on the GPU in use.
 - `seek_check FILE...`: seeks to each frame of barcode fixtures, on the CPU and on each GPU decoder. It lists the seeks that show other frames.
-- `player_load PROJECT [SECONDS] [gpu]` (release build):
-  - It plays the timeline with the real player and a paced device, which presents 60 times a second.
-  - It measures three runs: the player alone, the player beside four filmstrip workers and a job, and that load alone.
-  - The workers and the job yield to players, at the lowest priority.
-  - One worker at a time decodes beside the player, as timeline tiles do.
-  - It prints the presents that showed the previous picture, the tiles and job frames each second, the maximum thread count and the peak memory.
 - `field_check SOURCE|REFERENCE FOLDER`: compares the frames in `FOLDER` with a reference, frame by frame in name order.
   - With `SOURCE`, the reference is FFmpeg's `bwdif` in field mode on that interlaced file. With a folder, it is the frames in that folder.
   - It prints the largest and the mean difference in each frame, with the place of the largest.

@@ -11,7 +11,9 @@ use vidcut_project::time::Rational;
 
 pub mod braw;
 pub mod dng;
+mod exr;
 mod openexr;
+pub use exr::exr_floats;
 pub(crate) mod standalone;
 
 pub(crate) trait Decoder {
@@ -1027,7 +1029,7 @@ fn keyframes_not_idr(source: &Input) -> Result<Option<bool>> {
             .then(|| usize::from(*p.extradata.add(4) & 3) + 1)
     };
     let open = |p: &ffmpeg::Packet| not_idr(p.data().unwrap_or_default(), lengths);
-    crate::export::audio::discard_others(&input, index);
+    crate::sound::discard_others(&input, index);
     let mut packet = ffmpeg::Packet::empty();
     if !matches!(next_keyframe(&mut input, index, &mut packet)?, Next::Key) {
         return Ok(None);
@@ -1193,7 +1195,7 @@ pub(crate) fn in_memory(f: frame::Video) -> Result<frame::Video> {
 }
 
 pub(crate) fn decoder_of(f: &frame::Video) -> Option<crate::hw::Kind> {
-    match crate::screen::held::of(f) {
+    match crate::card::held::of(f) {
         Some(held) => held.decoder(),
         None => crate::hw::Kind::of_frame(f),
     }
@@ -1533,7 +1535,7 @@ impl VideoReader {
         };
         let decoder = crate::parts::decoder_opened(decoder, codec_id, "video")?;
         let open = Opened::new(path.to_path_buf());
-        crate::export::audio::discard_others(&input, index);
+        crate::sound::discard_others(&input, index);
         Ok(Self {
             source: source.clone(),
             reading,
@@ -1866,7 +1868,7 @@ impl VideoReader {
 
     fn reopen(&mut self) -> Result<()> {
         let input = self.source.open()?;
-        crate::export::audio::discard_others(&input, self.stream);
+        crate::sound::discard_others(&input, self.stream);
         self.input = Some(input);
         self.packet = None;
         self.flush();
@@ -2176,7 +2178,7 @@ mod tests {
         for k in 0..5u32 {
             crate::barcode::paint(k, &mut luma, w as usize, h as usize, w as usize);
             let rgba: Vec<u8> = luma.iter().flat_map(|&y| [y, y, y, 255]).collect();
-            let png = crate::export::still::png_rgba(w, h, &rgba).unwrap();
+            let png = crate::buffers::png_rgba(w, h, &rgba).unwrap();
             std::fs::write(dir.path().join(format!("img_{:04}.png", 10 + k)), png).unwrap();
         }
         let seq = Input::Sequence {

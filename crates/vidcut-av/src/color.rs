@@ -259,6 +259,14 @@ pub(crate) fn is_rgb(p: format::Pixel) -> bool {
         .is_some_and(|d| unsafe { (*d.as_ptr()).flags } & ffi::AV_PIX_FMT_FLAG_RGB as u64 != 0)
 }
 
+pub(crate) fn has_alpha(p: format::Pixel) -> bool {
+    p.descriptor().is_some_and(|d| {
+        // SAFETY: FFmpeg's static descriptor of the format.
+        let flags = unsafe { (*d.as_ptr()).flags };
+        flags & ffi::AV_PIX_FMT_FLAG_ALPHA as u64 != 0
+    })
+}
+
 pub(crate) fn is_gray(p: format::Pixel) -> bool {
     p.descriptor().is_some_and(|d| {
         // SAFETY: FFmpeg's static descriptor of the format.
@@ -696,7 +704,7 @@ mod tests {
             Source::of(&f).timeline_space(),
             TimelineSpace::DaVinciWideGamut
         );
-        let cloned = crate::export::video::frame_ref(&f).unwrap();
+        let cloned = crate::buffers::frame_ref(&f).unwrap();
         assert!(is_wide_gamut(&cloned));
         mark_wide_gamut(&mut f, false);
         assert!(!is_wide_gamut(&f));

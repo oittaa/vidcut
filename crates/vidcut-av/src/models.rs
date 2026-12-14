@@ -7,8 +7,8 @@ use std::time::Instant;
 
 use sha2::{Digest, Sha256};
 
+use crate::cancel::CANCELLED;
 use crate::error::{Error, Result};
-use crate::export::CANCELLED;
 use crate::ffmpeg::ffi;
 use vidcut_project::export::notes::{Progress, Stage};
 
@@ -108,7 +108,7 @@ pub fn inspect(
         });
     }
     if model.id == vidcut_project::catalog::VITTRACK.id {
-        crate::tracking::inspect(dir, download)?;
+        crate::vittrack::inspect(dir, download)?;
         return Ok(Inspected {
             found,
             loaded: Some("tract"),

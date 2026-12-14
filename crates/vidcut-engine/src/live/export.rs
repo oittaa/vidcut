@@ -548,7 +548,7 @@ impl Live {
         info.project_path = Some(project_path.clone());
         let title = info.title.clone();
         let export_ctrl = jobs::ExportControl {
-            render: vidcut_av::export::RenderControl::new(cancel.clone()),
+            render: vidcut_av::control::RenderControl::new(cancel.clone()),
             latest_project: Arc::new(std::sync::Mutex::new(None)),
             project_path: project_path.clone(),
             timeline,
@@ -694,7 +694,7 @@ impl Live {
             info.project_path = Some(project_path.clone());
             let title = info.title.clone();
             let export_ctrl = jobs::ExportControl {
-                render: vidcut_av::export::RenderControl::new(cancel.clone()),
+                render: vidcut_av::control::RenderControl::new(cancel.clone()),
                 latest_project: Arc::new(std::sync::Mutex::new(None)),
                 project_path: project_path.clone(),
                 timeline,

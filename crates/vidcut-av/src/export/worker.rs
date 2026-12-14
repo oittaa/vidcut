@@ -39,7 +39,7 @@ impl<T> Inbox<T> {
 const ABORTED: &str = "export aborted";
 
 fn stopped() -> Error {
-    Error::Invalid(super::CANCELLED.into())
+    Error::Invalid(crate::cancel::CANCELLED.into())
 }
 
 fn aborted() -> Error {
@@ -115,13 +115,13 @@ impl<T: Send + 'static, R: Send + 'static> Worker<T, R> {
     }
 
     pub(crate) fn abandon(mut self, why: Error) -> Error {
-        if super::is_cancelled(&why) {
+        if crate::cancel::is_cancelled(&why) {
             self.stop.store(true, Ordering::Release);
         } else if let Some(to) = &self.to {
             let _ = to.send(Message::Abort);
         }
         match self.join() {
-            Some(Err(e)) if !super::is_cancelled(&e) && !is_aborted(&e) => e,
+            Some(Err(e)) if !crate::cancel::is_cancelled(&e) && !is_aborted(&e) => e,
             _ => why,
         }
     }
@@ -252,7 +252,7 @@ mod tests {
             work.send(item).unwrap();
         }
         let stop = work.stop.clone();
-        let cancelled = Error::Invalid(super::super::CANCELLED.into());
+        let cancelled = Error::Invalid(crate::cancel::CANCELLED.into());
         let job = std::thread::spawn(move || work.abandon(cancelled));
         while !stop.load(Ordering::Acquire) {
             std::thread::yield_now();

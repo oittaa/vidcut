@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
-use super::{Kind, Takes, numbered, shown_from_gpu};
-use crate::player::{TitleOver, TitlePicture};
+use super::{TitleOver, TitlePicture, numbered};
 
 mod alpha;
 mod compose;
@@ -41,52 +40,6 @@ fn titles_with_one_drawing_each_get_their_own_number() {
     let titles = [over(&a), over(&b), over(&a)];
     let got: Vec<usize> = numbered(&titles).iter().map(|t| t.nth).collect();
     assert_eq!(got, [0, 0, 1]);
-}
-
-#[test]
-fn a_busy_picture_buffer_stays_when_the_next_picture_is_larger() {
-    assert!(super::shared_kept(1_000, 4_000, false));
-}
-
-#[test]
-fn a_free_picture_buffer_that_is_too_small_is_dropped() {
-    assert!(!super::shared_kept(1_000, 4_000, true));
-}
-
-#[test]
-fn a_free_picture_buffer_that_is_too_small_is_not_reused() {
-    assert!(!super::shared_usable(1_000, 4_000, true));
-}
-
-#[test]
-fn planes_left_out_of_the_display_are_reclaimed() {
-    let mut left = vec!["y", "uv"];
-    let mut freed = Vec::new();
-    super::reclaim(&mut left, |plane| freed.push(plane));
-    assert_eq!(freed, ["y", "uv"]);
-    assert!(left.is_empty());
-}
-
-#[test]
-fn a_display_on_cudas_gpu_shows_vulkans_pictures_from_gpu_memory() {
-    let takes = Takes {
-        shares: true,
-        wide: true,
-        on_cudas_gpu: true,
-        ..Takes::default()
-    };
-    assert_eq!(shown_from_gpu(&takes), [Kind::Nvdec, Kind::Vulkan]);
-}
-
-#[test]
-fn a_display_on_another_gpu_than_cudas_doesnt_take_vulkans_pictures() {
-    let takes = Takes {
-        shares: true,
-        wide: true,
-        on_cudas_gpu: false,
-        ..Takes::default()
-    };
-    assert!(!shown_from_gpu(&takes).contains(&Kind::Vulkan));
 }
 
 #[test]
@@ -309,7 +262,7 @@ fn layer_kernel_leaves_alpha_out_clear_when_disabled() {
 fn slot_converted_matches_when_alpha_out_is_unchanged() {
     use vidcut_project::model::TimelineSpace;
 
-    let pic = Arc::new(crate::player::Picture::new(
+    let pic = Arc::new(crate::screen::Picture::new(
         exr_split([0.8, 0.2, 0.1, 1.0], [0.8, 0.2, 0.1, 0.0]),
         0,
         None,
@@ -340,7 +293,7 @@ fn slot_converted_matches_when_alpha_out_is_unchanged() {
 fn slot_converted_misses_when_alpha_out_changes() {
     use vidcut_project::model::TimelineSpace;
 
-    let pic = Arc::new(crate::player::Picture::new(
+    let pic = Arc::new(crate::screen::Picture::new(
         exr_split([0.8, 0.2, 0.1, 1.0], [0.8, 0.2, 0.1, 0.0]),
         0,
         None,
@@ -495,7 +448,7 @@ fn params_of_same_requires_matching_gamma26() {
             raw.color_trc = trc;
             raw.color_range = R::AVCOL_RANGE_MPEG;
         }
-        let pic = crate::player::Picture::new(f, 0, None, None);
+        let pic = crate::screen::Picture::new(f, 0, None, None);
         let bytes = super::params_of(
             &pic,
             (16, 16),

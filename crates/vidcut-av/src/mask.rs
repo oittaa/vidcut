@@ -1,4 +1,3 @@
-pub(crate) mod kernels;
 mod net;
 
 use std::path::{Path, PathBuf};
@@ -121,7 +120,7 @@ pub fn gpu_checked(acceleration: bool) -> Result<()> {
             "the Magic Mask needs a GPU: turn on gpu.acceleration".into(),
         ));
     }
-    let on = crate::screen::offscreen()
+    let on = crate::card::offscreen()
         .map_err(|e| Error::Invalid(format!("the Magic Mask needs a GPU: {e}")))?;
     match on.adapter.device_type {
         wgpu::DeviceType::Cpu => Err(Error::Invalid(format!(
@@ -298,14 +297,14 @@ fn ended(frame: i64) -> Error {
 }
 
 enum Frame {
-    Held(u32, u32, crate::screen::held::Held),
+    Held(u32, u32, crate::card::held::Held),
     Cpu(u32, u32, Vec<[f32; 3]>),
 }
 
 impl Frame {
     fn byte_size(&self) -> usize {
         match self {
-            Self::Held(w, h, _) => *w as usize * *h as usize * crate::screen::held::RGBAF32,
+            Self::Held(w, h, _) => *w as usize * *h as usize * crate::card::held::RGBAF32,
             Self::Cpu(w, h, _) => *w as usize * *h as usize * 12,
         }
     }
@@ -325,7 +324,7 @@ impl Frame {
 }
 
 fn rgba_triples(row: &[u8]) -> impl Iterator<Item = [f32; 3]> + '_ {
-    row.as_chunks::<{ crate::screen::held::RGBAF32 }>()
+    row.as_chunks::<{ crate::card::held::RGBAF32 }>()
         .0
         .iter()
         .map(|px| {
@@ -339,14 +338,14 @@ fn rgba_floats_of(frame: &crate::ffmpeg::frame::Video) -> (u32, u32, Vec<[f32; 3
     let (stride, data) = (frame.stride(0), frame.data(0));
     let mut out = Vec::with_capacity(w * h);
     for y in 0..h {
-        let row = &data[y * stride..y * stride + w * crate::screen::held::RGBAF32];
+        let row = &data[y * stride..y * stride + w * crate::card::held::RGBAF32];
         out.extend(rgba_triples(row));
     }
     (frame.width(), frame.height(), out)
 }
 
-fn held_to_pixels(w: u32, h: u32, held: &crate::screen::held::Held) -> Result<Vec<[f32; 3]>> {
-    let raw = held.read(w as usize * h as usize * crate::screen::held::RGBAF32)?;
+fn held_to_pixels(w: u32, h: u32, held: &crate::card::held::Held) -> Result<Vec<[f32; 3]>> {
+    let raw = held.read(w as usize * h as usize * crate::card::held::RGBAF32)?;
     Ok(rgba_triples(&raw).collect())
 }
 
@@ -521,7 +520,7 @@ impl Pictures {
         let Some(f) = self.frames.next_frame()? else {
             return Ok(None);
         };
-        if let Some(held) = crate::screen::held::of(&f) {
+        if let Some(held) = crate::card::held::of(&f) {
             return Ok(Some(Frame::Held(f.width(), f.height(), held.clone())));
         }
         let (w, h, pixels) = rgba_floats_of(&f);

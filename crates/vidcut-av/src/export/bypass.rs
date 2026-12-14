@@ -9,13 +9,13 @@ use vidcut_project::export::AlphaOut;
 use vidcut_project::model::{AlphaMode, Picture, TimelineSpace};
 use vidcut_project::time::Rational;
 
-use super::RenderControl;
 use super::subtitles::Cue;
-use super::video::Clock;
+use crate::control::RenderControl;
 use crate::decode::ffmpeg_rate;
 use crate::error::{Error, Result};
 use crate::ffmpeg::packet::{Mut, Ref};
 use crate::ffmpeg::{self, Rescale, codec, ffi, format};
+use vidcut_plan::render::Clock;
 
 const MOST_HELD: usize = 512;
 const LOOKAHEAD_MARGIN: usize = 2;
@@ -568,7 +568,7 @@ struct Reader {
 impl Reader {
     fn open(file: usize, f: &File) -> Result<Self> {
         let input = crate::decode::open_file(&f.path)?;
-        super::audio::discard_others(&input, f.stream);
+        crate::sound::discard_others(&input, f.stream);
         Ok(Self {
             file,
             input,

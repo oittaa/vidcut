@@ -16,7 +16,7 @@ pub(crate) fn keep(f: &frame::Video) -> Result<frame::Video> {
         crate::cuda::wait_signalled(dev, &[vkf.cast_const()], DECODED)
     }
     .map_err(|e| Error::Invalid(format!("decoding on Vulkan: {e}")))?;
-    crate::export::video::frame_ref(f)
+    crate::buffers::frame_ref(f)
 }
 
 pub(crate) fn image_bytes(f: &frame::Video) -> Option<usize> {

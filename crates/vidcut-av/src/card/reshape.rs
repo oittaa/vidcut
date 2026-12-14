@@ -1,13 +1,11 @@
 use std::sync::Arc;
 
 use super::held::{self, Depth, Held, RGB48};
-use super::params::chroma_site;
-use super::{Gpu, Slot};
+use super::{Card, Layout, Pixels, Upload, chroma_site};
 use crate::ffmpeg::{format, frame};
-use crate::player::{Layout, Picture};
 use vidcut_project::model::TimelineSpace;
 
-pub(super) fn pipeline(device: &wgpu::Device) -> wgpu::ComputePipeline {
+pub(crate) fn pipeline(device: &wgpu::Device) -> wgpu::ComputePipeline {
     crate::compute::pipeline(
         device,
         "vidcut reshape",
@@ -17,7 +15,7 @@ pub(super) fn pipeline(device: &wgpu::Device) -> wgpu::ComputePipeline {
 
 #[derive(Default)]
 pub(crate) struct Reshaper {
-    slot: Slot,
+    slot: Upload,
 }
 
 fn source_of(f: &frame::Video) -> Option<(Layout, f32)> {
@@ -29,20 +27,20 @@ fn source_of(f: &frame::Video) -> Option<(Layout, f32)> {
 }
 
 impl Reshaper {
-    pub(crate) fn takes(gpu: &Gpu, f: &frame::Video) -> bool {
+    pub(crate) fn takes(gpu: &Card, f: &frame::Video) -> bool {
         gpu.can.wide && source_of(f).is_some()
     }
 
     pub(crate) fn reshaped(
         &mut self,
-        gpu: &Gpu,
+        gpu: &Card,
         f: &frame::Video,
         reshaping: &[f32],
     ) -> Result<frame::Video, String> {
         let (layout, scale) = source_of(f).ok_or("pictures of this layout")?;
         crate::cuda::share::wait_for(f).map_err(|e| e.to_string())?;
-        let frame = crate::export::video::frame_ref(f).map_err(|e| e.to_string())?;
-        let picture = Arc::new(Picture::new(frame, 0, None, None));
+        let frame = crate::buffers::frame_ref(f).map_err(|e| e.to_string())?;
+        let picture = Arc::new(Pixels::new(frame, None));
         let (w, h) = (f.width(), f.height());
         let device = &gpu.device;
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -52,7 +50,7 @@ impl Reshaper {
         {
             self.slot.computes = true;
         }
-        self.slot.upload(gpu, &picture, &mut encoder);
+        self.slot.bring(gpu, (&picture, None), &mut encoder);
         if !self.slot.last_shared && self.slot.written.is_none() {
             return Err("the picture didn't come to the GPU".into());
         }
@@ -144,7 +142,7 @@ impl Reshaper {
                 .chain([encoder.finish()])
                 .chain(released),
         );
-        self.slot.submitted(gpu);
+        self.slot.submitted(&gpu.queue);
         let held = Held::new(rgb, (&gpu.device, &gpu.queue), gpu.id);
         held::picture_like(held, f, (Depth::Sixteen, TimelineSpace::Pq)).map_err(|e| e.to_string())
     }

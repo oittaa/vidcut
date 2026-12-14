@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
 use super::{offscreen_test_lock, placed_with_grade, read_rgba};
+use crate::card::{Offscreen, offscreen};
+use crate::screen::drawing;
 
 fn rgba32_frame(
     w: u32,
@@ -31,7 +33,7 @@ fn rgba32_frame(
 }
 
 fn render_matte(
-    on: &super::super::Offscreen,
+    on: &Offscreen,
     (w, h): (u32, u32),
     matte: vidcut_project::model::MatteNode,
     matte_frame: Option<crate::ffmpeg::frame::Video>,
@@ -61,16 +63,16 @@ fn render_matte(
     let mut item = placed_with_grade(Some(g));
     item.picture.position = (edit_pan_px != 0.0).then_some([0.5 + edit_pan_px / f64::from(w), 0.5]);
     let placed = [vec![item]];
-    let mattes: Vec<crate::export::video::MatteFrame> = matte_frame
+    let mattes: Vec<crate::screen::Matted> = matte_frame
         .into_iter()
-        .map(|frame| crate::export::video::MatteFrame {
+        .map(|frame| crate::screen::Matted {
             media: "m1".into(),
             timing,
             alpha,
-            frame,
+            picture: Arc::new(crate::screen::Picture::new(frame, 0, None, None)),
         })
         .collect();
-    let src = crate::player::Picture::new(
+    let src = crate::screen::Picture::new(
         rgba32_frame(w, h, |_, _| [1.0, 1.0, 1.0, 1.0]),
         0,
         None,
@@ -82,7 +84,7 @@ fn render_matte(
     screen.keep_alpha(true);
     screen.premultiply(true);
     screen.draw(
-        &on.gpu,
+        drawing(on),
         Some(&pic),
         &[],
         (&placed, &[], TimelineSpace::Sdr),
@@ -91,7 +93,7 @@ fn render_matte(
     );
     screen
         .encoded(
-            &on.gpu,
+            drawing(on),
             Pixel::RGBAF32LE,
             (TimelineSpace::Sdr, TimelineSpace::Sdr),
             super::super::Sink::Memory,
@@ -105,7 +107,7 @@ fn matte_key_lock_on_follows_edit_and_off_ignores_edit_transform() {
     use vidcut_project::model::{MatteNode, MatteTransform};
 
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let (w, h) = (64, 36);
@@ -147,7 +149,7 @@ fn matte_key_unlocked_pan_tilt_zoom_and_clockwise_rotate() {
     use vidcut_project::model::{MatteNode, MatteTransform};
 
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let (w, h) = (64, 36);
@@ -210,7 +212,7 @@ fn matte_key_fractional_pan_resamples_with_ringing() {
     use vidcut_project::model::{MatteNode, MatteTransform};
 
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let (w, h) = (64, 36);
@@ -290,7 +292,7 @@ fn matte_key_tapped_renders_grayscale_alpha_and_black_when_missing() {
     use vidcut_project::model::{Grade, GradeNode, GradeTool, MatteNode, TimelineSpace};
 
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let (w, h) = (64, 36);
@@ -307,18 +309,18 @@ fn matte_key_tapped_renders_grayscale_alpha_and_black_when_missing() {
         ));
     }
     let graded = vidcut_project::grade::Graded::tapped(&g).unwrap();
-    let own = super::super::blur::Texture::new(&on.gpu, (w, h));
+    let own = super::super::blur::Texture::new(drawing(&on), (w, h));
     let scratch = [
-        super::super::blur::Texture::new(&on.gpu, (w, h)),
-        super::super::blur::Texture::new(&on.gpu, (w, h)),
+        super::super::blur::Texture::new(drawing(&on), (w, h)),
+        super::super::blur::Texture::new(drawing(&on), (w, h)),
     ];
     let mut worked = super::super::blur::Worked::default();
     worked.set_frame([1.0, 1.0], [f64::from(w), f64::from(h)]);
     let mut blurred = super::super::blur::Blurred::default();
-    blurred.sized(&on.gpu, (w, h), (w, h), 1, &Default::default());
+    blurred.sized(drawing(&on), (w, h), (w, h), 1, &Default::default());
     let timing = vidcut_project::model::MatteTiming::default();
     let mk = |c: [f32; 4]| {
-        Arc::new(crate::player::Picture::new(
+        Arc::new(crate::screen::Picture::new(
             rgba32_frame(w, h, move |_, _| c),
             0,
             None,
@@ -326,25 +328,25 @@ fn matte_key_tapped_renders_grayscale_alpha_and_black_when_missing() {
         ))
     };
     let mattes = [
-        crate::player::Matted {
+        crate::screen::Matted {
             media: "lum_red".into(),
             timing,
             alpha: false,
             picture: mk([1.0, 0.0, 0.0, 1.0]),
         },
-        crate::player::Matted {
+        crate::screen::Matted {
             media: "alpha_only".into(),
             timing,
             alpha: true,
             picture: mk([1.0, 0.0, 0.0, 0.6]),
         },
     ];
-    let atlas = super::super::Wide::new(&on.gpu, (w * 4, h), TimelineSpace::Sdr);
+    let atlas = super::super::Wide::new(drawing(&on), (w * 4, h), TimelineSpace::Sdr);
     let places = [(0, 0), (w, 0), (w * 2, 0), (w * 3, 0)];
     let back = vidcut_project::place::frame_back((f64::from(w), f64::from(h)));
     let on_frame = vidcut_project::place::OnFrame::plain((f64::from(w), f64::from(h)), 0);
-    let mut enc = on.gpu.device.create_command_encoder(&Default::default());
-    blurred.mattes(&on.gpu, 0, &mattes, &mut enc);
+    let mut enc = on.card.device.create_command_encoder(&Default::default());
+    blurred.mattes(drawing(&on), 0, &mattes, &mut enc);
     let room = (&scratch, &mut worked, blurred.layer_mattes(0));
     let how = (
         &graded,
@@ -354,7 +356,7 @@ fn matte_key_tapped_renders_grayscale_alpha_and_black_when_missing() {
         &on_frame,
     );
     super::super::blur::tapped_into(
-        &on.gpu,
+        drawing(&on),
         &own,
         room,
         how,
@@ -362,8 +364,8 @@ fn matte_key_tapped_renders_grayscale_alpha_and_black_when_missing() {
         None,
         &mut enc,
     );
-    on.gpu.submit([enc.finish()]);
-    let read = |cell: u32| read_atlas_pixel(&on.gpu, &atlas.texture, cell * w + w / 2, h / 2);
+    drawing(&on).submit([enc.finish()]);
+    let read = |cell: u32| read_atlas_pixel(drawing(&on), &atlas.texture, cell * w + w / 2, h / 2);
     let lum = read(1);
     assert!(
         (lum[0] - 0.2126).abs() < 1e-3
@@ -391,7 +393,7 @@ fn matte_key_unlinked_matte_thumbnail_renders_via_screen_draw() {
     };
 
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let (w, h) = (64, 36);
@@ -404,14 +406,19 @@ fn matte_key_unlinked_matte_thumbnail_renders_via_screen_draw() {
     let mut item = placed_with_grade(Some(g));
     item.clip = "c1".into();
     let placed = [vec![item]];
-    let mattes = vec![crate::export::video::MatteFrame {
+    let mattes = vec![crate::screen::Matted {
         media: "m1".into(),
         timing: MatteTiming::default(),
         alpha: false,
-        frame: rgba32_frame(w, h, |_, _| [1.0, 0.0, 0.0, 1.0]),
+        picture: Arc::new(crate::screen::Picture::new(
+            rgba32_frame(w, h, |_, _| [1.0, 0.0, 0.0, 1.0]),
+            0,
+            None,
+            None,
+        )),
     }];
     let pic = Arc::new(
-        crate::player::Picture::new(
+        crate::screen::Picture::new(
             rgba32_frame(w, h, |_, _| [0.0, 0.0, 1.0, 1.0]),
             0,
             None,
@@ -426,7 +433,7 @@ fn matte_key_unlinked_matte_thumbnail_renders_via_screen_draw() {
         refresh: true,
     }));
     screen.draw(
-        &on.gpu,
+        drawing(&on),
         Some(&pic),
         &[],
         (&placed, &[], TimelineSpace::Sdr),
@@ -441,7 +448,7 @@ fn matte_key_unlinked_matte_thumbnail_renders_via_screen_draw() {
         .find(|(n, _)| *n == 2)
         .expect("matte cell");
     let wide = screen.shots.wide_texture().expect("wide atlas");
-    let px = read_atlas_pixel(&on.gpu, wide, x + cw / 2, y + ch / 2);
+    let px = read_atlas_pixel(drawing(&on), wide, x + cw / 2, y + ch / 2);
     assert!(
         (px[0] - 0.2126).abs() < 1e-3
             && (px[0] - px[1]).abs() < 1e-5
@@ -464,7 +471,7 @@ fn run_cst_gpu(
     let w = (pixels.len() * tile) as u32;
     let h = tile as u32;
     let mut f = crate::ffmpeg::frame::Video::new(Pixel::GBRAPF32LE, w, h);
-    crate::screen::held::tag(&mut f, TimelineSpace::Sdr);
+    crate::card::held::tag(&mut f, TimelineSpace::Sdr);
     for (plane, ch) in [(0, 1), (1, 2), (2, 0), (3, 3)] {
         let stride = f.stride(plane);
         let data = f.data_mut(plane);
@@ -479,7 +486,7 @@ fn run_cst_gpu(
             }
         }
     }
-    let pic = Arc::new(crate::player::Picture::new(f, 0, None, None).with_alpha_mode(alpha));
+    let pic = Arc::new(crate::screen::Picture::new(f, 0, None, None).with_alpha_mode(alpha));
     let placed = [vec![item]];
     let mut screen = super::super::Screen::for_export();
     screen.keep_alpha(true);
@@ -546,10 +553,10 @@ fn gpu_cst_new_gammas_match_rec709a_cineon_redlogfilm_and_stops() {
     use vidcut_project::model::{ColorSpaceTransform, TransformGamma as G, TransformToneMapping};
 
     let _guard = offscreen_test_lock();
-    let on = super::super::offscreen().expect("offscreen GPU");
+    let on = offscreen().expect("offscreen GPU");
     let run = |in_g, out_g, vals: &[f32]| -> Vec<f32> {
         run_cst_gray(
-            &on.gpu,
+            drawing(&on),
             ColorSpaceTransform {
                 input_gamma: Some(in_g),
                 output_gamma: Some(out_g),
@@ -602,10 +609,10 @@ fn gpu_cst_dci_decode_and_clip() {
     };
 
     let _guard = offscreen_test_lock();
-    let on = super::super::offscreen().expect("offscreen GPU");
+    let on = offscreen().expect("offscreen GPU");
     assert_close_slice(
         &run_cst_gray(
-            &on.gpu,
+            drawing(&on),
             ColorSpaceTransform {
                 input_gamma: Some(G::Dci),
                 output_gamma: Some(G::Linear),
@@ -619,7 +626,7 @@ fn gpu_cst_dci_decode_and_clip() {
     );
     assert_close_slice(
         &run_cst_gray(
-            &on.gpu,
+            drawing(&on),
             ColorSpaceTransform {
                 input_gamma: Some(G::Dci),
                 output_gamma: Some(G::Linear),
@@ -633,7 +640,7 @@ fn gpu_cst_dci_decode_and_clip() {
     );
     assert_close_slice(
         &run_cst_gray(
-            &on.gpu,
+            drawing(&on),
             ColorSpaceTransform {
                 input_gamma: Some(G::Linear),
                 output_gamma: Some(G::Dci),
@@ -648,7 +655,7 @@ fn gpu_cst_dci_decode_and_clip() {
     for fwd in [false, true] {
         assert_close_slice(
             &run_cst_gray(
-                &on.gpu,
+                drawing(&on),
                 ColorSpaceTransform {
                     input_gamma: Some(G::SonySLog3),
                     output_gamma: Some(G::Dci),
@@ -666,7 +673,7 @@ fn gpu_cst_dci_decode_and_clip() {
     }
     assert_close_slice(
         &run_cst_gray(
-            &on.gpu,
+            drawing(&on),
             ColorSpaceTransform {
                 input_gamma: Some(G::Dci),
                 output_gamma: Some(G::Rec2100St2084),
@@ -688,7 +695,7 @@ fn gpu_cst_both_ootf_matches_forward_only() {
     };
 
     let _guard = offscreen_test_lock();
-    let on = super::super::offscreen().expect("offscreen GPU");
+    let on = offscreen().expect("offscreen GPU");
     let fwd_only = ColorSpaceTransform {
         input_gamma: Some(G::Rec2100Hlg),
         output_gamma: Some(G::Rec2100St2084),
@@ -702,8 +709,8 @@ fn gpu_cst_both_ootf_matches_forward_only() {
         ..fwd_only.clone()
     };
     assert_eq!(
-        run_cst_gray(&on.gpu, both, &[0.2, 0.5, 0.8]),
-        run_cst_gray(&on.gpu, fwd_only, &[0.2, 0.5, 0.8])
+        run_cst_gray(drawing(&on), both, &[0.2, 0.5, 0.8]),
+        run_cst_gray(drawing(&on), fwd_only, &[0.2, 0.5, 0.8])
     );
 }
 
@@ -716,7 +723,7 @@ fn gpu_cst_comp_pre_divide_post_multiply_and_clip_use_alpha() {
     };
 
     let _guard = offscreen_test_lock();
-    let on = super::super::offscreen().expect("offscreen GPU");
+    let on = offscreen().expect("offscreen GPU");
     let px = [[0.4f32, 0.1, 0.05, 0.5]];
     let cst = ColorSpaceTransform {
         input_gamma: Some(G::Linear),
@@ -737,18 +744,18 @@ fn gpu_cst_comp_pre_divide_post_multiply_and_clip_use_alpha() {
         comp.nodes[1].input = Some("ColorSpaceTransform1".into());
         let mut item = placed_with_grade(None);
         item.picture.composition = Some(comp);
-        run_cst_gpu(&on.gpu, &px, AlphaMode::Premultiplied, item)[0]
+        run_cst_gpu(drawing(&on), &px, AlphaMode::Premultiplied, item)[0]
     };
     let pre_on = run_node(true);
     let pre_off = run_node(false);
     let clip_on = run_cst_gpu(
-        &on.gpu,
+        drawing(&on),
         &px,
         AlphaMode::Premultiplied,
         cst_effect_item(cst.clone(), true),
     )[0];
     let clip_off = run_cst_gpu(
-        &on.gpu,
+        drawing(&on),
         &px,
         AlphaMode::Premultiplied,
         cst_effect_item(cst, false),
@@ -796,7 +803,7 @@ fn render_qualifier_key(
         link: Some(GradeLink::key(1)),
     });
     let placed = [vec![placed_with_grade(Some(g))]];
-    let pic = Arc::new(crate::player::Picture::new(src, 0, None, None));
+    let pic = Arc::new(crate::screen::Picture::new(src, 0, None, None));
     let mut screen = super::super::Screen::for_export();
     screen.keep_alpha(true);
     screen.premultiply(true);
@@ -824,7 +831,7 @@ fn gpu_qualifier_hard_rgb_edges_match_f32_threshold_and_complement() {
     use vidcut_project::model::{Qualifier, QualifierMode};
 
     let _guard = offscreen_test_lock();
-    let on = super::super::offscreen().expect("offscreen GPU");
+    let on = offscreen().expect("offscreen GPU");
     let vals: [f32; 11] = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0];
     let sliders: [f64; 11] = [
         50.0, 52.5, 55.0, 57.5, 60.0, 62.5, 65.0, 67.5, 70.0, 72.5, 75.0,
@@ -848,12 +855,12 @@ fn gpu_qualifier_hard_rgb_edges_match_f32_threshold_and_complement() {
             ..Qualifier::default()
         };
         let hi = read_rgba(
-            &render_qualifier_key(&on.gpu, (44, 4), strip(), q_hi),
+            &render_qualifier_key(drawing(&on), (44, 4), strip(), q_hi),
             i * 4 + 2,
             2,
         )[3];
         let lo = read_rgba(
-            &render_qualifier_key(&on.gpu, (44, 4), strip(), q_lo),
+            &render_qualifier_key(drawing(&on), (44, 4), strip(), q_lo),
             i * 4 + 2,
             2,
         )[3];
@@ -868,7 +875,7 @@ fn gpu_qualifier_rgb_switch_off_soft_edges_never_apply_phi() {
     use vidcut_project::model::{Qualifier, QualifierMode};
 
     let _guard = offscreen_test_lock();
-    let on = super::super::offscreen().expect("offscreen GPU");
+    let on = offscreen().expect("offscreen GPU");
     let vals: [f32; 7] = [0.1, 0.2, 0.3, 0.5, 0.7, 0.8, 0.9];
     let want: [f32; 7] = [0.15625, 0.5, 0.84375, 1.0, 0.84375, 0.5, 0.15625];
     let strip = || {
@@ -889,7 +896,7 @@ fn gpu_qualifier_rgb_switch_off_soft_edges_never_apply_phi() {
             blue: b_on,
             ..Qualifier::default()
         };
-        let out = render_qualifier_key(&on.gpu, (28, 4), strip(), q);
+        let out = render_qualifier_key(drawing(&on), (28, 4), strip(), q);
         let row: Vec<f32> = (0..7).map(|i| read_rgba(&out, i * 4 + 2, 2)[3]).collect();
         assert_close_slice(&row, &want, "rgb_soft");
         results.push(row);
@@ -904,7 +911,7 @@ fn gpu_qualifier_rgb_switch_off_soft_edges_never_apply_phi() {
         blue: false,
         ..Qualifier::default()
     };
-    let out_off = render_qualifier_key(&on.gpu, (28, 4), strip(), all_off);
+    let out_off = render_qualifier_key(drawing(&on), (28, 4), strip(), all_off);
     assert_eq!(read_rgba(&out_off, 2, 2)[3], 1.0);
 }
 
@@ -914,7 +921,7 @@ fn gpu_qualifier_blur_radius_scales_with_height_and_runs_before_phi() {
     use vidcut_project::model::{Qualifier, QualifierMode};
 
     let _guard = offscreen_test_lock();
-    let on = super::super::offscreen().expect("offscreen GPU");
+    let on = offscreen().expect("offscreen GPU");
     let step = |w, h| {
         rgba32_frame(w, h, move |x, _| {
             let v = if x < w / 2 { 0.0 } else { 1.0 };
@@ -927,8 +934,8 @@ fn gpu_qualifier_blur_radius_scales_with_height_and_runs_before_phi() {
         blur_radius: blur,
         ..Qualifier::default()
     };
-    let out_1080 = render_qualifier_key(&on.gpu, (128, 1080), step(128, 1080), rgb_q(20.0));
-    let out_720 = render_qualifier_key(&on.gpu, (128, 720), step(128, 720), rgb_q(20.0));
+    let out_1080 = render_qualifier_key(drawing(&on), (128, 1080), step(128, 1080), rgb_q(20.0));
+    let out_720 = render_qualifier_key(drawing(&on), (128, 720), step(128, 720), rgb_q(20.0));
     let a1080 = |x| read_rgba(&out_1080, x, 540)[3];
     let a720 = |x| read_rgba(&out_720, x, 360)[3];
     assert!((a1080(63) + a1080(64) - 1.0).abs() < 1e-4);
@@ -947,7 +954,7 @@ fn gpu_qualifier_blur_radius_scales_with_height_and_runs_before_phi() {
         "720 r=20 x=64 {}",
         a720(64)
     );
-    let out_wide = render_qualifier_key(&on.gpu, (128, 1080), step(128, 1080), rgb_q(100.0));
+    let out_wide = render_qualifier_key(drawing(&on), (128, 1080), step(128, 1080), rgb_q(100.0));
     let a_wide = |x| read_rgba(&out_wide, x, 540)[3];
     assert!(
         (a_wide(64) - 0.518_657).abs() < 2e-4,
@@ -965,7 +972,7 @@ fn gpu_qualifier_blur_radius_scales_with_height_and_runs_before_phi() {
         blur_radius: 20.0,
         ..Qualifier::default()
     };
-    let out_lum = render_qualifier_key(&on.gpu, (128, 1080), step(128, 1080), lum_q);
+    let out_lum = render_qualifier_key(drawing(&on), (128, 1080), step(128, 1080), lum_q);
     let mid = 0.5 * (read_rgba(&out_lum, 63, 540)[3] + read_rgba(&out_lum, 64, 540)[3]);
     assert!((mid - 3.0 / 7.0).abs() < 0.015, "lum blurred mid={mid}");
 }
@@ -976,11 +983,11 @@ fn gpu_qualifier_clean_black_and_white_post_phi_and_order() {
     use vidcut_project::model::{Qualifier, QualifierMode};
 
     let _guard = offscreen_test_lock();
-    let on = super::super::offscreen().expect("offscreen GPU");
+    let on = offscreen().expect("offscreen GPU");
     let flat_half = || rgba32_frame(64, 36, |_, _| [0.5, 0.5, 0.5, 1.0]);
     let sample = |q| {
         read_rgba(
-            &render_qualifier_key(&on.gpu, (64, 36), flat_half(), q),
+            &render_qualifier_key(drawing(&on), (64, 36), flat_half(), q),
             32,
             18,
         )[3]
@@ -1029,7 +1036,7 @@ fn gpu_qualifier_clean_black_and_white_speckles_and_duals() {
     use vidcut_project::model::{Qualifier, QualifierMode};
 
     let _guard = offscreen_test_lock();
-    let on = super::super::offscreen().expect("offscreen GPU");
+    let on = offscreen().expect("offscreen GPU");
     let (w, h) = (1920, 1080);
     let speckles = |invert: bool| {
         rgba32_frame(w, h, move |x, y| {
@@ -1042,7 +1049,7 @@ fn gpu_qualifier_clean_black_and_white_speckles_and_duals() {
         })
     };
     let cb20 = render_qualifier_key(
-        &on.gpu,
+        drawing(&on),
         (w, h),
         speckles(false),
         Qualifier {
@@ -1053,7 +1060,7 @@ fn gpu_qualifier_clean_black_and_white_speckles_and_duals() {
         },
     );
     let cw20 = render_qualifier_key(
-        &on.gpu,
+        drawing(&on),
         (w, h),
         speckles(true),
         Qualifier {
@@ -1073,7 +1080,7 @@ fn gpu_qualifier_clean_black_and_white_speckles_and_duals() {
         assert!((b - (1.0 - a)).abs() < 1e-5, "dual x={x} cb={a} cw={b}");
     }
     let cb100 = render_qualifier_key(
-        &on.gpu,
+        drawing(&on),
         (w, h),
         speckles(false),
         Qualifier {
@@ -1093,7 +1100,7 @@ fn gpu_qualifier_morph_circular_disk_radius_and_ops() {
     use vidcut_project::model::{MorphMode, Qualifier, QualifierMode};
 
     let _guard = offscreen_test_lock();
-    let on = super::super::offscreen().expect("offscreen GPU");
+    let on = offscreen().expect("offscreen GPU");
     let (w, h) = (128, 1080);
     let disk = || {
         rgba32_frame(w, h, |x, y| {
@@ -1108,7 +1115,7 @@ fn gpu_qualifier_morph_circular_disk_radius_and_ops() {
     };
     let run = |mode, radius| {
         render_qualifier_key(
-            &on.gpu,
+            drawing(&on),
             (w, h),
             disk(),
             Qualifier {
@@ -1142,7 +1149,7 @@ fn gpu_qualifier_morph_circular_disk_radius_and_ops() {
         })
     };
     let shrunk = render_qualifier_key(
-        &on.gpu,
+        drawing(&on),
         (w, h),
         pure_disk(),
         Qualifier {
@@ -1158,7 +1165,7 @@ fn gpu_qualifier_morph_circular_disk_radius_and_ops() {
     assert_eq!(read_rgba(&shrunk, 76, 552)[3], 1.0);
     assert_eq!(read_rgba(&shrunk, 77, 553)[3], 0.0);
     let grown = render_qualifier_key(
-        &on.gpu,
+        drawing(&on),
         (w, h),
         pure_disk(),
         Qualifier {
@@ -1174,7 +1181,7 @@ fn gpu_qualifier_morph_circular_disk_radius_and_ops() {
 }
 
 fn run_grade_strip(
-    on: &super::super::Offscreen,
+    on: &Offscreen,
     pixels: &[[f32; 4]],
     grade: vidcut_project::model::Grade,
 ) -> Vec<[f32; 4]> {
@@ -1183,7 +1190,7 @@ fn run_grade_strip(
 
     let w = pixels.len() as u32;
     let h = 2;
-    let pic = Arc::new(crate::player::Picture::new(
+    let pic = Arc::new(crate::screen::Picture::new(
         rgba32_frame(w, h, |x, _| pixels[x as usize]),
         0,
         None,
@@ -1192,7 +1199,7 @@ fn run_grade_strip(
     let placed = [vec![placed_with_grade(Some(grade))]];
     let mut screen = super::super::Screen::for_export();
     screen.draw(
-        &on.gpu,
+        drawing(on),
         Some(&pic),
         &[],
         (&placed, &[], TimelineSpace::Sdr),
@@ -1201,7 +1208,7 @@ fn run_grade_strip(
     );
     let out = screen
         .encoded(
-            &on.gpu,
+            drawing(on),
             Pixel::RGBAF32LE,
             (TimelineSpace::Sdr, TimelineSpace::Sdr),
             super::super::Sink::Memory,
@@ -1246,7 +1253,7 @@ fn gpu_soft_clip_hdr_passthrough_hermite_and_channel_independence() {
     use vidcut_project::model::{Grade, GradeTool, SoftClip};
 
     let _guard = offscreen_test_lock();
-    let on = super::super::offscreen().expect("offscreen GPU");
+    let on = offscreen().expect("offscreen GPU");
     let xs = [-0.5f32, 0.0, 0.075, 0.5, 0.925, 1.0, 1.25, 1.5];
     let strip: Vec<[f32; 4]> = xs.iter().map(|&x| [x, x, x, 1.0]).collect();
 
@@ -1299,7 +1306,7 @@ fn gpu_editable_splines_and_post_primaries_soft_clip() {
     use vidcut_project::model::{Grade, GradeTool, SoftClip};
 
     let _guard = offscreen_test_lock();
-    let on = super::super::offscreen().expect("offscreen GPU");
+    let on = offscreen().expect("offscreen GPU");
     let strip = [[0.5f32, 0.5, 0.5, 1.0], [0.5, 0.5, 0.5, 1.0]];
 
     let mut g_spline = Grade::usual([2.0, 2.0]);
@@ -1334,7 +1341,7 @@ fn gpu_curve_histogram_taps_node_input_and_output() {
     use vidcut_project::model::{Grade, GradeLink, GradeNode, GradeTool, TimelineSpace};
 
     let _guard = offscreen_test_lock();
-    let on = super::super::offscreen().expect("offscreen GPU");
+    let on = offscreen().expect("offscreen GPU");
     let mut g = Grade::usual([64.0, 36.0]);
     if let GradeTool::Corrector(c) = &mut g.nodes[0].tool {
         c.gain = [2.5, 2.5, 2.5, 2.5];
@@ -1345,7 +1352,7 @@ fn gpu_curve_histogram_taps_node_input_and_output() {
     }
     g.nodes.push(n2);
     g.output = Some(GradeLink::picture(2));
-    let pic = Arc::new(crate::player::Picture::new(
+    let pic = Arc::new(crate::screen::Picture::new(
         rgba32_frame(64, 36, |_, _| [0.2, 0.2, 0.2, 1.0]),
         0,
         None,
@@ -1359,7 +1366,7 @@ fn gpu_curve_histogram_taps_node_input_and_output() {
         output: false,
     }));
     screen.draw(
-        &on.gpu,
+        drawing(&on),
         Some(&pic),
         &[],
         (&placed, &[], TimelineSpace::Sdr),
@@ -1381,7 +1388,7 @@ fn gpu_curve_histogram_taps_node_input_and_output() {
         output: true,
     }));
     screen.draw(
-        &on.gpu,
+        drawing(&on),
         Some(&pic),
         &[],
         (&placed, &[], TimelineSpace::Sdr),
@@ -1407,7 +1414,7 @@ fn gpu_color_node_effect_runs_before_primaries_and_blends_once_with_key() {
     };
 
     let _guard = offscreen_test_lock();
-    let on = super::super::offscreen().expect("offscreen GPU");
+    let on = offscreen().expect("offscreen GPU");
     let strip = [[0.5f32, 0.5, 0.5, 1.0], [0.5, 0.5, 0.5, 1.0]];
     let mut g = Grade::usual([2.0, 2.0]);
     g.nodes[0].effect = Some(Effect {
@@ -1438,7 +1445,7 @@ fn gpu_color_node_effect_bypass_and_thumbnail_tap() {
     };
 
     let _guard = offscreen_test_lock();
-    let on = super::super::offscreen().expect("offscreen GPU");
+    let on = offscreen().expect("offscreen GPU");
     let strip = [[0.5f32, 0.5, 0.5, 1.0], [0.5, 0.5, 0.5, 1.0]];
     let mut bypassed = Grade::usual([2.0, 2.0]);
     let mut cst = Effect {
@@ -1467,19 +1474,19 @@ fn gpu_color_node_effect_bypass_and_thumbnail_tap() {
         ..EffectType::GaussianBlur.made()
     });
     let graded = vidcut_project::grade::Graded::tapped(&g).unwrap();
-    let own = super::super::blur::Texture::new(&on.gpu, (w, h));
+    let own = super::super::blur::Texture::new(drawing(&on), (w, h));
     let src = rgba32_frame(w, h, |x, _| {
         let v = if x < w / 2 { 0.0 } else { 1.0 };
         [v, v, v, 1.0]
     });
-    let mut enc = on.gpu.device.create_command_encoder(&Default::default());
+    let mut enc = on.card.device.create_command_encoder(&Default::default());
     let row = vec![0u8; (w * 16) as usize];
     let mut bytes = Vec::with_capacity((w * h * 16) as usize);
     for y in 0..h {
         let start = y as usize * src.stride(0);
         bytes.extend_from_slice(&src.data(0)[start..start + row.len()]);
     }
-    on.gpu.queue.write_texture(
+    on.card.queue.write_texture(
         own.texture.as_image_copy(),
         &bytes,
         wgpu::TexelCopyBufferLayout {
@@ -1490,16 +1497,16 @@ fn gpu_color_node_effect_bypass_and_thumbnail_tap() {
         own.texture.size(),
     );
     let scratch = [
-        super::super::blur::Texture::new(&on.gpu, (w, h)),
-        super::super::blur::Texture::new(&on.gpu, (w, h)),
+        super::super::blur::Texture::new(drawing(&on), (w, h)),
+        super::super::blur::Texture::new(drawing(&on), (w, h)),
     ];
     let mut worked = super::super::blur::Worked::default();
     worked.set_frame([1.0, 1.0], [f64::from(w), f64::from(h)]);
-    let atlas = super::super::Wide::new(&on.gpu, (w, h), TimelineSpace::Sdr);
+    let atlas = super::super::Wide::new(drawing(&on), (w, h), TimelineSpace::Sdr);
     let back = vidcut_project::place::frame_back((f64::from(w), f64::from(h)));
     let on_frame = vidcut_project::place::OnFrame::plain((f64::from(w), f64::from(h)), 0);
     super::super::blur::tapped_into(
-        &on.gpu,
+        drawing(&on),
         &own,
         (&scratch, &mut worked, &[]),
         (
@@ -1513,8 +1520,8 @@ fn gpu_color_node_effect_bypass_and_thumbnail_tap() {
         None,
         &mut enc,
     );
-    on.gpu.submit([enc.finish()]);
-    let seam = read_atlas_pixel(&on.gpu, &atlas.texture, w / 2 - 2, h / 2);
+    drawing(&on).submit([enc.finish()]);
+    let seam = read_atlas_pixel(drawing(&on), &atlas.texture, w / 2 - 2, h / 2);
     assert!(seam[0] > 0.15 && seam[0] < 0.85, "seam={seam:?}");
 }
 
@@ -1527,11 +1534,11 @@ fn timeline_grade_cst_use_timeline_resolves_pq_timeline_space() {
     };
 
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let (w, h) = (32, 32);
-    let pic = Arc::new(crate::player::Picture::new(
+    let pic = Arc::new(crate::screen::Picture::new(
         rgba32_frame(w, h, |_, _| [0.5, 0.5, 0.5, 1.0]),
         0,
         None,
@@ -1556,14 +1563,14 @@ fn timeline_grade_cst_use_timeline_resolves_pq_timeline_space() {
         let mut screen = super::super::Screen::new();
         screen.set_timeline_grade(Some(g));
         screen.draw(
-            &on.gpu,
+            drawing(&on),
             Some(&pic),
             &[],
             (&placed, &[], TimelineSpace::Pq),
             w,
             h,
         );
-        let img = screen.read(&on.gpu).expect("viewer read");
+        let img = screen.read(drawing(&on)).expect("viewer read");
         img.rgba[((h / 2 * img.width + w / 2) * 4) as usize]
     };
     let use_tl = run(&make(
@@ -1594,12 +1601,12 @@ fn float_pipeline_preserves_f32_precision_through_grade_and_blur() {
     };
 
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let (w, h) = (32, 32);
     let want = [2.5f32, -0.25f32, 0.500_01f32, 1.0f32];
-    let pic = Arc::new(crate::player::Picture::new(
+    let pic = Arc::new(crate::screen::Picture::new(
         rgba32_frame(w, h, |_, _| want),
         0,
         None,
@@ -1616,7 +1623,7 @@ fn float_pipeline_preserves_f32_precision_through_grade_and_blur() {
     let placed = [vec![placed_with_grade(Some(g))]];
     let mut screen = super::super::Screen::for_export();
     screen.draw(
-        &on.gpu,
+        drawing(&on),
         Some(&pic),
         &[],
         (&placed, &[], TimelineSpace::Sdr),
@@ -1625,7 +1632,7 @@ fn float_pipeline_preserves_f32_precision_through_grade_and_blur() {
     );
     let out = screen
         .encoded(
-            &on.gpu,
+            drawing(&on),
             Pixel::RGBAF32LE,
             (TimelineSpace::Sdr, TimelineSpace::Sdr),
             super::super::Sink::Memory,
@@ -1641,21 +1648,21 @@ fn float_pipeline_preserves_f32_precision_through_grade_and_blur() {
 #[ignore]
 fn float_pipeline_preserves_f32_precision_through_composite_blend() {
     use crate::ffmpeg::format::Pixel;
-    use crate::player::Over;
+    use crate::screen::Over;
     use vidcut_project::model::{CompositeMode, TimelineSpace};
 
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let (w, h) = (32, 32);
-    let bg = crate::player::Picture::new(
+    let bg = crate::screen::Picture::new(
         rgba32_frame(w, h, |_, _| [1.25f32, -0.125f32, 0.250_01f32, 1.0f32]),
         0,
         None,
         None,
     );
-    let fg = Arc::new(crate::player::Picture::new(
+    let fg = Arc::new(crate::screen::Picture::new(
         rgba32_frame(w, h, |_, _| [1.25f32, -0.125f32, 0.25f32, 1.0f32]),
         0,
         None,
@@ -1670,7 +1677,7 @@ fn float_pipeline_preserves_f32_precision_through_composite_blend() {
     let placed = [vec![placed_with_grade(None)], vec![top]];
     let mut screen = super::super::Screen::for_export();
     screen.draw(
-        &on.gpu,
+        drawing(&on),
         Some(&base),
         &[],
         (&placed, &[], TimelineSpace::Sdr),
@@ -1679,7 +1686,7 @@ fn float_pipeline_preserves_f32_precision_through_composite_blend() {
     );
     let out = screen
         .encoded(
-            &on.gpu,
+            drawing(&on),
             Pixel::RGBAF32LE,
             (TimelineSpace::Sdr, TimelineSpace::Sdr),
             super::super::Sink::Memory,

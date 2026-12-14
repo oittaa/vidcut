@@ -7,12 +7,12 @@ use vidcut_plan::render::{RenderPlan, VideoPiece};
 use vidcut_project::catalog;
 use vidcut_project::model::{Project, Retime};
 
+use crate::card::held;
 use crate::compute::Gpu;
 use crate::compute::ops::{Kernels, Ops, SHARED, View, tensor};
 use crate::error::{Error, Result};
 use crate::ffmpeg::frame;
 use crate::models::{self, Fetch, Need};
-use crate::screen::held;
 use crate::upscale::Picture;
 
 mod ema;
@@ -206,7 +206,7 @@ struct Engine {
 const COLORS: usize = 0;
 const MATTE: usize = 1;
 
-static ENGINE: Mutex<Option<crate::screen::Started<Engine>>> = Mutex::new(None);
+static ENGINE: Mutex<Option<crate::card::Started<Engine>>> = Mutex::new(None);
 static USERS: Mutex<usize> = Mutex::new(0);
 static DUMPED: AtomicU64 = AtomicU64::new(0);
 
@@ -250,13 +250,13 @@ pub(crate) fn kept_at_cut(retime: Retime, size: (u32, u32), at: f64) {
     });
 }
 
-fn engine() -> MutexGuard<'static, Option<crate::screen::Started<Engine>>> {
+fn engine() -> MutexGuard<'static, Option<crate::card::Started<Engine>>> {
     ENGINE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn with_engine<T>(run: impl FnOnce(&mut Engine) -> Result<T>) -> Result<T> {
     let mut slot = engine();
-    let e = match crate::screen::start_on_offscreen(&mut slot, Engine::start) {
+    let e = match crate::card::start_on_offscreen(&mut slot, Engine::start) {
         Ok(e) => e,
         Err(why) => return Err(Error::Invalid(why.clone())),
     };
@@ -272,7 +272,7 @@ impl User {
             return None;
         }
         *USERS.lock().unwrap_or_else(PoisonError::into_inner) += 1;
-        crate::screen::held::share_again();
+        crate::card::held::share_again();
         Some(Self)
     }
 }

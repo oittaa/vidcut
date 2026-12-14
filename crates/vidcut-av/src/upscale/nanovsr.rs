@@ -8,10 +8,10 @@ use std::time::Instant;
 use vidcut_project::lru::Lru;
 use vidcut_project::model::Upscaler;
 
+use crate::card::held::Held;
 use crate::compute::{self, bytes, group, halves, words};
 use crate::error::{Error, Result};
 use crate::models::{self, Fetch, Need};
-use crate::screen::held::Held;
 use vidcut_project::catalog::{self, NANOVSR_WEIGHTS as WEIGHTS};
 
 pub const SCALE: u32 = catalog::NANOVSR_SCALE;
@@ -19,7 +19,7 @@ pub const FRAMES: usize = catalog::NANOVSR_FRAMES;
 const FEATURES: usize = 96;
 const BLOCKS: usize = 30;
 const PADDED: usize = 8;
-const RGB: usize = crate::screen::held::RGBAF32;
+const RGB: usize = crate::card::held::RGBAF32;
 const EPS: f32 = 1e-5;
 const LEAK: f32 = 0.1;
 const TILE: usize = 256;
@@ -1483,13 +1483,13 @@ struct Engine {
     pipelines: Pipelines,
     none: wgpu::Buffer,
     net: Option<Gpu>,
-    net_lent: Option<crate::player::Lent>,
+    net_lent: Option<crate::memory::Lent>,
     frame: Option<Frame>,
     tiles: Option<Tiles>,
     pending: Option<Pending>,
     groups: RefCell<Groups>,
     listed: Option<crate::gpus::Gpu>,
-    lent: Option<crate::player::Lent>,
+    lent: Option<crate::memory::Lent>,
 }
 
 type Rest = Box<dyn FnOnce(Result<Vec<Held>>) + Send>;
@@ -1519,9 +1519,9 @@ fn blocks(n: usize) -> u32 {
 
 impl Engine {
     fn open() -> std::result::Result<Self, String> {
-        let on = crate::screen::offscreen()
+        let on = crate::card::offscreen()
             .map_err(|e| format!("no GPU for the AI Fast upscaler: {e}"))?;
-        let (device, queue) = on.gpu.handles();
+        let (device, queue) = on.card.handles();
         let (device, queue) = (device.clone(), queue.clone());
         let limits = device.limits();
         if limits.max_compute_workgroup_storage_size < SHARED
@@ -1606,7 +1606,7 @@ impl Engine {
         Ok(Self {
             device,
             queue,
-            id: on.gpu.id(),
+            id: on.card.id(),
             wino_coop,
             fusion_coop,
             pipelines,
@@ -1649,19 +1649,19 @@ impl Engine {
                 self.fusion_coop.is_some(),
             )
         };
-        let room = self.listed.as_ref().and_then(crate::player::room_on);
+        let room = self.listed.as_ref().and_then(crate::memory::room_on);
         check_fit_for(size, need, self.max_buf(), room).map(drop)
     }
 
     fn lend(&mut self, size: (usize, usize), count: usize) -> Result<()> {
         self.lent = None;
-        let room = self.listed.as_ref().and_then(crate::player::room_on);
+        let room = self.listed.as_ref().and_then(crate::memory::room_on);
         let need = check_fit_for(size, work_bytes(size, count), self.max_buf(), room)?;
         self.lent = self
             .listed
             .as_ref()
             .zip(room)
-            .and_then(|(on, room)| crate::player::lend_on(on, need, room));
+            .and_then(|(on, room)| crate::memory::lend_on(on, need, room));
         Ok(())
     }
 
@@ -1715,7 +1715,7 @@ impl Engine {
 
     fn load_net(&mut self, net: &Net) {
         let listed = self.listed.as_ref();
-        let room = listed.and_then(crate::player::room_on);
+        let room = listed.and_then(crate::memory::room_on);
         let gpu = Gpu {
             extract: self.layer(&net.extract, Some(LEAK), false),
             forward: net
@@ -1743,7 +1743,7 @@ impl Engine {
         let bytes = gpu.gpu_bytes() + self.none.size();
         self.net_lent = listed
             .zip(room)
-            .and_then(|(on, room)| crate::player::lend_on(on, bytes, room));
+            .and_then(|(on, room)| crate::memory::lend_on(on, bytes, room));
         self.net = Some(gpu);
     }
 
@@ -2120,7 +2120,7 @@ impl Engine {
         let earlier = (0..wanted).rev().map(|i| (i, false));
         for (i, forward) in later.chain(earlier) {
             if cancelled.load(Ordering::Relaxed) {
-                return Err(Error::Invalid(crate::export::CANCELLED.into()));
+                return Err(Error::Invalid(crate::cancel::CANCELLED.into()));
             }
             let mut enc = self.device.create_command_encoder(&Default::default());
             let mut save_src = None;
@@ -2315,12 +2315,12 @@ impl super::Run for Run {
         pts: Option<i64>,
         rgb: &crate::ffmpeg::frame::Video,
     ) -> Result<Vec<super::Out>> {
-        if !crate::screen::held::is_float(rgb) {
+        if !crate::card::held::is_float(rgb) {
             return Err(Error::Invalid(
                 "the AI Fast upscaler takes float pictures".into(),
             ));
         }
-        let held = crate::screen::held::held(rgb)?;
+        let held = crate::card::held::held(rgb)?;
         self.frames.push((index, pts, held.buffer().clone()));
         if self.frames.len() == FRAMES {
             self.run()
@@ -2386,8 +2386,8 @@ mod tests {
         frame_bytes, fusion_coop_shader, last_shader, max_buffer_bytes, plan_bytes, tiles_bytes,
         weights_bytes, wino_shader, work_bytes,
     };
+    use crate::card::held::Held;
     use crate::compute;
-    use crate::screen::held::Held;
     use std::sync::atomic::AtomicBool;
     use std::sync::{Arc, Mutex};
 

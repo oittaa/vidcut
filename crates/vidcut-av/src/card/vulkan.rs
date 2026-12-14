@@ -3,23 +3,23 @@ use std::collections::HashMap;
 use crate::hw::vulkan::{HANDLE, Identity, Plane};
 use ash::vk;
 
-pub(super) struct Import {
-    pub(super) images: Vec<vk::Image>,
-    pub(super) views: [wgpu::TextureView; 3],
-    pub(super) alpha: Option<wgpu::TextureView>,
-    pub(super) size: (u32, u32),
-    pub(super) concurrent: bool,
-    pub(super) _textures: Vec<wgpu::Texture>,
+pub(crate) struct Import {
+    pub(crate) images: Vec<vk::Image>,
+    pub(crate) views: [wgpu::TextureView; 3],
+    pub(crate) alpha: Option<wgpu::TextureView>,
+    pub(crate) size: (u32, u32),
+    pub(crate) concurrent: bool,
+    pub(crate) _textures: Vec<wgpu::Texture>,
 }
 
 #[derive(Default)]
-pub(super) struct Imports {
+pub(crate) struct Imports {
     frames: Option<usize>,
     kept: HashMap<Identity, Import>,
 }
 
 impl Imports {
-    pub(super) fn get_or_import(
+    pub(crate) fn get_or_import(
         &mut self,
         identity: Identity,
         import: impl FnOnce() -> Result<Import, String>,
@@ -35,7 +35,7 @@ impl Imports {
         Ok((&self.kept[&identity], new))
     }
 
-    pub(super) fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.frames = None;
         let old = std::mem::take(&mut self.kept);
         if old.is_empty() {
@@ -47,7 +47,7 @@ impl Imports {
     }
 }
 
-pub(super) unsafe fn uuids(hal: &wgpu::hal::vulkan::Device) -> ([u8; 16], [u8; 16]) {
+pub(crate) unsafe fn uuids(hal: &wgpu::hal::vulkan::Device) -> ([u8; 16], [u8; 16]) {
     let mut id = vk::PhysicalDeviceIDProperties::default();
     let mut props = vk::PhysicalDeviceProperties2::default().push_next(&mut id);
     // SAFETY: as the caller says; reads the physical device's properties.
@@ -59,7 +59,7 @@ pub(super) unsafe fn uuids(hal: &wgpu::hal::vulkan::Device) -> ([u8; 16], [u8; 1
     (id.device_uuid, id.driver_uuid)
 }
 
-pub(super) struct Imported<'a> {
+pub(crate) struct Imported<'a> {
     device: &'a ash::Device,
     image: vk::Image,
     memory: vk::DeviceMemory,
@@ -68,7 +68,7 @@ pub(super) struct Imported<'a> {
 }
 
 impl Imported<'_> {
-    pub(super) unsafe fn into_hal(
+    pub(crate) unsafe fn into_hal(
         self,
         hal: &wgpu::hal::vulkan::Device,
         label: wgpu::Label,
@@ -112,7 +112,7 @@ impl Drop for Imported<'_> {
     }
 }
 
-pub(super) unsafe fn import(
+pub(crate) unsafe fn import(
     hal: &wgpu::hal::vulkan::Device,
     plane: Plane,
 ) -> Result<Imported<'_>, String> {

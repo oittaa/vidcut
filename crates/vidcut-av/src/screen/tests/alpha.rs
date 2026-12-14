@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
 use super::{assert_rgba, exr_split, offscreen_test_lock, placed_with_grade, read_rgba, uv_ramp};
+use crate::card::offscreen;
+use crate::screen::drawing;
 
 #[test]
 #[ignore]
@@ -9,11 +11,11 @@ fn alpha_output_preserves_straight_rgb_where_media_alpha_is_zero() {
     use vidcut_project::model::{AlphaMode, AlphaOutput, Grade, GradeLink, TimelineSpace};
 
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let pic = Arc::new(
-        crate::player::Picture::new(
+        crate::screen::Picture::new(
             exr_split([0.8, 0.2, 0.1, 1.0], [0.8, 0.2, 0.1, 0.0]),
             0,
             None,
@@ -31,7 +33,7 @@ fn alpha_output_preserves_straight_rgb_where_media_alpha_is_zero() {
     screen.keep_alpha(true);
     screen.premultiply(true);
     screen.draw(
-        &on.gpu,
+        drawing(&on),
         Some(&pic),
         &[],
         (&placed, &[], TimelineSpace::Sdr),
@@ -40,7 +42,7 @@ fn alpha_output_preserves_straight_rgb_where_media_alpha_is_zero() {
     );
     let out = screen
         .encoded(
-            &on.gpu,
+            drawing(&on),
             Pixel::RGBAF32LE,
             (TimelineSpace::Sdr, TimelineSpace::Sdr),
             super::super::Sink::Memory,
@@ -54,21 +56,21 @@ fn alpha_output_preserves_straight_rgb_where_media_alpha_is_zero() {
 #[ignore]
 fn alpha_output_composites_zero_alpha_rgb_over_background() {
     use crate::ffmpeg::format::Pixel;
-    use crate::player::Over;
+    use crate::screen::Over;
     use vidcut_project::model::{AlphaMode, AlphaOutput, Grade, GradeLink, TimelineSpace};
 
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
-    let bg = crate::player::Picture::new(
+    let bg = crate::screen::Picture::new(
         exr_split([0.2, 0.4, 0.6, 1.0], [0.2, 0.4, 0.6, 1.0]),
         0,
         None,
         None,
     );
     let fg = Arc::new(
-        crate::player::Picture::new(
+        crate::screen::Picture::new(
             exr_split([0.8, 0.2, 0.1, 1.0], [0.8, 0.2, 0.1, 0.0]),
             0,
             None,
@@ -91,7 +93,7 @@ fn alpha_output_composites_zero_alpha_rgb_over_background() {
     ];
     let mut screen = super::super::Screen::for_export();
     screen.draw(
-        &on.gpu,
+        drawing(&on),
         Some(&base),
         &[],
         (&placed, &[], TimelineSpace::Sdr),
@@ -100,7 +102,7 @@ fn alpha_output_composites_zero_alpha_rgb_over_background() {
     );
     let out = screen
         .encoded(
-            &on.gpu,
+            drawing(&on),
             Pixel::RGBAF32LE,
             (TimelineSpace::Sdr, TimelineSpace::Sdr),
             super::super::Sink::Memory,
@@ -116,11 +118,11 @@ fn alpha_output_preserves_premultiplied_rgb_where_media_alpha_is_zero() {
     use vidcut_project::model::{AlphaMode, AlphaOutput, Grade, TimelineSpace};
 
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let pic = Arc::new(
-        crate::player::Picture::new(
+        crate::screen::Picture::new(
             exr_split([0.4, 0.1, 0.05, 0.5], [0.8, 0.2, 0.1, 0.0]),
             0,
             None,
@@ -135,7 +137,7 @@ fn alpha_output_preserves_premultiplied_rgb_where_media_alpha_is_zero() {
     screen.keep_alpha(true);
     screen.premultiply(true);
     screen.draw(
-        &on.gpu,
+        drawing(&on),
         Some(&pic),
         &[],
         (&placed, &[], TimelineSpace::Sdr),
@@ -144,7 +146,7 @@ fn alpha_output_preserves_premultiplied_rgb_where_media_alpha_is_zero() {
     );
     let out = screen
         .encoded(
-            &on.gpu,
+            drawing(&on),
             Pixel::RGBAF32LE,
             (TimelineSpace::Sdr, TimelineSpace::Sdr),
             super::super::Sink::Memory,
@@ -161,11 +163,11 @@ fn without_alpha_output_straight_alpha_still_zeroes_transparent_rgb() {
     use vidcut_project::model::{AlphaMode, Grade, GradeTool, TimelineSpace};
 
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let pic = Arc::new(
-        crate::player::Picture::new(
+        crate::screen::Picture::new(
             exr_split([0.8, 0.2, 0.1, 1.0], [0.8, 0.2, 0.1, 0.0]),
             0,
             None,
@@ -182,7 +184,7 @@ fn without_alpha_output_straight_alpha_still_zeroes_transparent_rgb() {
     screen.keep_alpha(true);
     screen.premultiply(true);
     screen.draw(
-        &on.gpu,
+        drawing(&on),
         Some(&pic),
         &[],
         (&placed, &[], TimelineSpace::Sdr),
@@ -191,7 +193,7 @@ fn without_alpha_output_straight_alpha_still_zeroes_transparent_rgb() {
     );
     let out = screen
         .encoded(
-            &on.gpu,
+            drawing(&on),
             Pixel::RGBAF32LE,
             (TimelineSpace::Sdr, TimelineSpace::Sdr),
             super::super::Sink::Memory,
@@ -208,11 +210,11 @@ fn alpha_output_grades_zero_alpha_rgb() {
     use vidcut_project::model::{AlphaMode, AlphaOutput, Grade, GradeTool, TimelineSpace};
 
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let pic = Arc::new(
-        crate::player::Picture::new(
+        crate::screen::Picture::new(
             exr_split([0.8, 0.4, 0.2, 0.0], [0.8, 0.4, 0.2, 1.0]),
             0,
             None,
@@ -230,7 +232,7 @@ fn alpha_output_grades_zero_alpha_rgb() {
     screen.keep_alpha(true);
     screen.premultiply(true);
     screen.draw(
-        &on.gpu,
+        drawing(&on),
         Some(&pic),
         &[],
         (&placed, &[], TimelineSpace::Sdr),
@@ -239,7 +241,7 @@ fn alpha_output_grades_zero_alpha_rgb() {
     );
     let out = screen
         .encoded(
-            &on.gpu,
+            drawing(&on),
             Pixel::RGBAF32LE,
             (TimelineSpace::Sdr, TimelineSpace::Sdr),
             super::super::Sink::Memory,
@@ -255,11 +257,11 @@ fn alpha_output_keeps_cropped_region_black() {
     use vidcut_project::model::{AlphaMode, AlphaOutput, Crop, Grade, TimelineSpace};
 
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let pic = Arc::new(
-        crate::player::Picture::new(
+        crate::screen::Picture::new(
             exr_split([0.8, 0.4, 0.2, 0.0], [0.8, 0.4, 0.2, 1.0]),
             0,
             None,
@@ -279,7 +281,7 @@ fn alpha_output_keeps_cropped_region_black() {
     screen.keep_alpha(true);
     screen.premultiply(true);
     screen.draw(
-        &on.gpu,
+        drawing(&on),
         Some(&pic),
         &[],
         (&placed, &[], TimelineSpace::Sdr),
@@ -288,7 +290,7 @@ fn alpha_output_keeps_cropped_region_black() {
     );
     let out = screen
         .encoded(
-            &on.gpu,
+            drawing(&on),
             Pixel::RGBAF32LE,
             (TimelineSpace::Sdr, TimelineSpace::Sdr),
             super::super::Sink::Memory,
@@ -304,11 +306,11 @@ fn without_alpha_output_graded_premultiplied_still_zeroes_zero_alpha() {
     use vidcut_project::model::{AlphaMode, Grade, GradeTool, TimelineSpace};
 
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let pic = Arc::new(
-        crate::player::Picture::new(
+        crate::screen::Picture::new(
             exr_split([0.4, 0.1, 0.05, 0.5], [0.8, 0.2, 0.1, 0.0]),
             0,
             None,
@@ -325,7 +327,7 @@ fn without_alpha_output_graded_premultiplied_still_zeroes_zero_alpha() {
     screen.keep_alpha(true);
     screen.premultiply(true);
     screen.draw(
-        &on.gpu,
+        drawing(&on),
         Some(&pic),
         &[],
         (&placed, &[], TimelineSpace::Sdr),
@@ -334,7 +336,7 @@ fn without_alpha_output_graded_premultiplied_still_zeroes_zero_alpha() {
     );
     let out = screen
         .encoded(
-            &on.gpu,
+            drawing(&on),
             Pixel::RGBAF32LE,
             (TimelineSpace::Sdr, TimelineSpace::Sdr),
             super::super::Sink::Memory,
@@ -351,11 +353,11 @@ fn alpha_output_on_last_node_stack_layer_keeps_zero_alpha_rgb() {
     use vidcut_project::model::{AlphaMode, AlphaOutput, Grade, GradeLink, TimelineSpace};
 
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let pic = Arc::new(
-        crate::player::Picture::new(
+        crate::screen::Picture::new(
             exr_split([0.8, 0.2, 0.1, 1.0], [0.0, 0.6, 0.9, 0.0]),
             0,
             None,
@@ -376,7 +378,7 @@ fn alpha_output_on_last_node_stack_layer_keeps_zero_alpha_rgb() {
     screen.keep_alpha(true);
     screen.premultiply(true);
     screen.draw(
-        &on.gpu,
+        drawing(&on),
         Some(&pic),
         &[],
         (&placed, &[], TimelineSpace::Sdr),
@@ -385,7 +387,7 @@ fn alpha_output_on_last_node_stack_layer_keeps_zero_alpha_rgb() {
     );
     let out = screen
         .encoded(
-            &on.gpu,
+            drawing(&on),
             Pixel::RGBAF32LE,
             (TimelineSpace::Sdr, TimelineSpace::Sdr),
             super::super::Sink::Memory,
@@ -400,11 +402,11 @@ fn screen_viewer_alpha_keeps_clear_areas_and_opaque_clip() {
     use vidcut_project::model::TimelineSpace;
 
     let _guard = offscreen_test_lock();
-    let Ok(on) = super::super::offscreen() else {
+    let Ok(on) = offscreen() else {
         return;
     };
     let (w, h) = (64, 36);
-    let pic = Arc::new(crate::player::Picture::new(uv_ramp(w, h), 0, None, None));
+    let pic = Arc::new(crate::screen::Picture::new(uv_ramp(w, h), 0, None, None));
     let mut item = placed_with_grade(None);
     item.picture.zoom = Some([0.5, 0.5]);
     let placed = [vec![item]];
@@ -421,53 +423,53 @@ fn screen_viewer_alpha_keeps_clear_areas_and_opaque_clip() {
     let mut screen = super::super::Screen::new();
     screen.set_alpha(true);
     screen.draw(
-        &on.gpu,
+        drawing(&on),
         Some(&pic),
         &[],
         (&placed, &[], TimelineSpace::Sdr),
         w,
         h,
     );
-    let direct = screen.read(&on.gpu).expect("direct viewer read");
+    let direct = screen.read(drawing(&on)).expect("direct viewer read");
     assert_eq!(at(&direct, 2, 2), [0, 0, 0, 0]);
     assert_eq!(at(&direct, 32, 18)[3], 255);
 
     screen.scoping(true);
     screen.draw(
-        &on.gpu,
+        drawing(&on),
         Some(&pic),
         &[],
         (&placed, &[], TimelineSpace::Sdr),
         w,
         h,
     );
-    let wide_sdr = screen.read(&on.gpu).expect("wide sdr viewer read");
+    let wide_sdr = screen.read(drawing(&on)).expect("wide sdr viewer read");
     assert_eq!(at(&wide_sdr, 2, 2), [0, 0, 0, 0]);
     assert_eq!(at(&wide_sdr, 32, 18)[3], 255);
 
     screen.draw(
-        &on.gpu,
+        drawing(&on),
         Some(&pic),
         &[],
         (&placed, &[], TimelineSpace::Pq),
         w,
         h,
     );
-    let wide_pq = screen.read(&on.gpu).expect("wide pq viewer read");
+    let wide_pq = screen.read(drawing(&on)).expect("wide pq viewer read");
     assert_eq!(at(&wide_pq, 2, 2), [0, 0, 0, 0]);
     assert_eq!(at(&wide_pq, 32, 18)[3], 255);
 
     screen.set_alpha(false);
     screen.scoping(false);
     screen.draw(
-        &on.gpu,
+        drawing(&on),
         Some(&pic),
         &[],
         (&placed, &[], TimelineSpace::Sdr),
         w,
         h,
     );
-    let opaque = screen.read(&on.gpu).expect("opaque viewer read");
+    let opaque = screen.read(drawing(&on)).expect("opaque viewer read");
     assert_eq!(at(&opaque, 2, 2), [0, 0, 0, 255]);
     assert_eq!(at(&opaque, 32, 18)[3], 255);
 }

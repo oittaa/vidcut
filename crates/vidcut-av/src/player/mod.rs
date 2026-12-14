@@ -1,6 +1,5 @@
 mod audio;
 mod clock;
-mod frame;
 mod output;
 mod plan;
 mod ring;
@@ -18,11 +17,6 @@ use vidcut_project::playback::{Glide, Levels, LoudnessMeter, StripMeter, Subtitl
 
 use vidcut_plan::render::RenderPlan;
 
-pub(crate) use frame::{AlphaUse, Matted};
-pub use frame::{
-    Cached, Fit, Layout, Made, Making, Origin, Over, Picture, Sampling, Shown, TitleOver,
-    TitlePicture, Upscaled, Woven,
-};
 pub use output::{
     AudioOutput, AudioSource, CpalOutput, ManualOutput, PacedOutput, PlaysOn, Recording,
     output_device, output_devices,
@@ -32,6 +26,8 @@ pub(crate) use subtitles::{Canvas, Subtitles};
 pub(crate) use video::picture;
 
 use crate::error::{Error, Result};
+use crate::memory::{GB, system_memory};
+use crate::screen::{Decoder, Made, Picture, Sampling, Shown};
 use clock::{Heard, Markers};
 use plan::Plan;
 use ring::Ring;
@@ -44,8 +40,6 @@ pub struct Budget {
 }
 
 pub const SHARED_MEMORY: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
-
-const GB: usize = 1 << 30;
 
 impl Budget {
     pub const fn both(bytes: usize) -> Self {
@@ -64,33 +58,6 @@ impl Budget {
 
     pub fn gpu_video(memory_mb: Option<u64>) -> usize {
         memory_mb.map_or(GB, |mb| ((mb as usize) << 19).max(GB))
-    }
-}
-
-pub fn system_memory() -> Option<usize> {
-    #[cfg(unix)]
-    {
-        // SAFETY: sysconf reads system constants.
-        let (pages, size) = unsafe {
-            (
-                libc::sysconf(libc::_SC_PHYS_PAGES),
-                libc::sysconf(libc::_SC_PAGESIZE),
-            )
-        };
-        (pages > 0 && size > 0).then(|| (pages as usize).saturating_mul(size as usize))
-    }
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-        // SAFETY: fills the struct it is given, its length set first.
-        let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
-        status.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
-        (unsafe { GlobalMemoryStatusEx(&mut status) } != 0)
-            .then(|| usize::try_from(status.ullTotalPhys).unwrap_or(usize::MAX))
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        None
     }
 }
 
@@ -159,21 +126,6 @@ pub struct Status {
     pub failed: Option<i64>,
     pub error: Option<String>,
     pub glide: Option<Glide>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Decoder {
-    Cpu,
-    Gpu(crate::hw::Kind),
-}
-
-impl Decoder {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Cpu => "cpu",
-            Self::Gpu(kind) => kind.name(),
-        }
-    }
 }
 
 pub(crate) struct Control {
@@ -341,22 +293,6 @@ static PLAYERS: AtomicU64 = AtomicU64::new(0);
 
 static VIDEO_AUTO: AtomicBool = AtomicBool::new(false);
 
-static VIEWER_GPU: Mutex<Option<String>> = Mutex::new(None);
-
-pub fn set_viewer_gpu(adapter: String) {
-    *lock(&VIEWER_GPU) = Some(adapter);
-}
-
-pub(crate) fn viewer_on(adapter: &str) -> bool {
-    lock(&VIEWER_GPU).as_deref() == Some(adapter)
-}
-
-pub(crate) fn on_viewers_gpu(gpu: Option<&crate::gpus::Gpu>) -> bool {
-    let viewer = lock(&VIEWER_GPU);
-    gpu.zip(viewer.as_deref())
-        .is_some_and(|(gpu, viewer)| gpu.is_adapter(viewer))
-}
-
 pub struct Kept(plan::Plan, Option<plan::Plan>);
 
 impl Kept {
@@ -438,40 +374,6 @@ fn apply_video_budget() {
         store::Kind::Video,
         Budget::gpu_video(GPU_MEMORY.get().copied()),
     );
-}
-
-pub(crate) use store::{Lent, LentMemory};
-
-fn cache_on(gpu: &crate::gpus::Gpu) -> bool {
-    crate::gpus::in_use().is_some_and(|g| g.id == gpu.id)
-}
-
-pub(crate) fn room_on(gpu: &crate::gpus::Gpu) -> Option<u64> {
-    let spare = crate::gpus::spare(gpu).map(|b| b as usize);
-    let card = gpu.memory_mb.map(|mb| (mb as usize) << 20);
-    store::room(spare, card, cache_on(gpu)).map(|b| b as u64)
-}
-
-pub(crate) fn lend_on(gpu: &crate::gpus::Gpu, need: u64, room: u64) -> Option<Lent> {
-    if !cache_on(gpu) {
-        return None;
-    }
-    vidcut_project::debug!(
-        "ai",
-        "{} MB of the GPU lent for AI work, {} MB left for the kept pictures",
-        need >> 20,
-        room.saturating_sub(need) >> 20
-    );
-    Some(store::lend(need as usize, room as usize))
-}
-
-pub fn video_lent() -> Option<usize> {
-    store::lent_cap()
-}
-
-pub(crate) fn lend_memory(bytes: u64) -> LentMemory {
-    vidcut_project::debug!("ai", "{} MB of main memory lent for AI work", bytes >> 20);
-    store::lend_memory(bytes as usize)
 }
 
 pub fn memory_lent() -> Option<usize> {
@@ -842,7 +744,7 @@ impl Player {
                 prepared: None,
                 closed: false,
                 error: None,
-                gpu_losses: crate::screen::losses(),
+                gpu_losses: crate::card::losses(),
             }),
             changed: Condvar::new(),
             store: Share::join(id, config.part),
@@ -975,8 +877,8 @@ impl Player {
     }
 
     fn retry_lost_gpu(&self) {
-        let retried = crate::screen::retry_lost();
-        let losses = crate::screen::losses();
+        let retried = crate::card::retry_lost();
+        let losses = crate::card::losses();
         let mut ctl = self.shared.control();
         if ctl.gpu_losses == losses && !retried {
             return;
@@ -1555,10 +1457,10 @@ mod tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    use super::frame::Picture;
     use super::plan::Plan;
-    use super::{Config, Kept, Made, ManualOutput, Origin, Player, Presenter, Sampling, store};
+    use super::{Config, Kept, Made, ManualOutput, Picture, Player, Presenter, Sampling, store};
     use crate::ffmpeg::{format::Pixel, frame};
+    use crate::screen::Origin;
     use vidcut_plan::render::{RenderPlan, VideoPiece};
     use vidcut_project::export::Copied;
     use vidcut_project::model::Retime;

@@ -1965,7 +1965,7 @@ pub fn fill_hdr_metadata(p: &mut Project, ids: &[String]) {
 
 pub struct Measuring<'a> {
     pub decoder: Option<&'a vidcut_av::hw::GpuDecoder>,
-    pub control: &'a engine::RenderControl,
+    pub control: &'a vidcut_av::control::RenderControl,
     pub progress: &'a mut dyn FnMut(f64),
 }
 
@@ -2090,7 +2090,7 @@ fn measure_outputs(
                     m.control,
                     &mut |share| (m.progress)((done as f64 + share) / count),
                 )
-                .map_err(|e| match engine::is_cancelled(&e) {
+                .map_err(|e| match vidcut_av::cancel::is_cancelled(&e) {
                     true => Error::new(ErrorCode::Cancelled, "export cancelled"),
                     false => av_error(&e, ErrorCode::Export, format!("{}: ", path.display())),
                 })?;
@@ -2115,7 +2115,7 @@ fn measure_outputs(
                     m.control,
                     &mut |share| (m.progress)((done as f64 + share) / count),
                 )
-                .map_err(|e| match engine::is_cancelled(&e) {
+                .map_err(|e| match vidcut_av::cancel::is_cancelled(&e) {
                     true => Error::new(ErrorCode::Cancelled, "export cancelled"),
                     false => av_error(&e, ErrorCode::Export, format!("{}: ", path.display())),
                 })?;
@@ -2375,7 +2375,7 @@ fn measure_spans(todo: &[Span], lights: &Lights, m: &mut Measuring<'_>) -> Resul
             (m.progress)((done + share * w) / total)
         });
         if let Err(e) = measured
-            && engine::is_cancelled(&e)
+            && vidcut_av::cancel::is_cancelled(&e)
         {
             return Err(Error::new(ErrorCode::Cancelled, "export cancelled"));
         }
@@ -2838,7 +2838,7 @@ pub fn run(
     prepared: &Prepared,
     available: &Availability,
     decoder: Option<&vidcut_av::hw::GpuDecoder>,
-    control: &engine::RenderControl,
+    control: &vidcut_av::control::RenderControl,
     mut unfinished: Option<Box<engine::Unfinished>>,
     completed: &mut Vec<String>,
     progress: &mut dyn FnMut(usize, &Path, Progress),
@@ -2882,7 +2882,7 @@ pub fn run(
             Ok(back) => return Ok(back),
             Err(e) => {
                 *completed = completed_clips(prepared, done);
-                return Err(if engine::is_cancelled(&e) {
+                return Err(if vidcut_av::cancel::is_cancelled(&e) {
                     Error::new(ErrorCode::Cancelled, "export cancelled")
                 } else {
                     av_error(&e, ErrorCode::Export, format!("{}: ", o.path.display()))
@@ -2919,7 +2919,7 @@ fn check(prepared: &Prepared, available: &Availability) -> Result<()> {
 }
 
 pub fn from_av(e: vidcut_av::error::Error) -> Error {
-    if vidcut_av::export::is_cancelled(&e) {
+    if vidcut_av::cancel::is_cancelled(&e) {
         Error::new(ErrorCode::Cancelled, "cancelled")
     } else {
         av_error(&e, ErrorCode::Export, String::new())
@@ -3064,7 +3064,7 @@ pub fn still(plan: &RenderPlan, out: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vidcut_av::export::encode::EncoderStatus;
+    use vidcut_av::gpus::EncoderStatus;
     use vidcut_project::model::{Clip, Media, Settings};
 
     struct TempDir(PathBuf);

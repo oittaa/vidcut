@@ -1,7 +1,7 @@
 use ash::vk;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Source {
+pub(crate) enum Source {
     Api,
     Vulkan {
         concurrent: bool,
@@ -9,14 +9,14 @@ pub(super) enum Source {
     },
 }
 
-pub(super) struct Acquirer {
+pub(crate) struct Acquirer {
     device: ash::Device,
     family: u32,
     foreign: u32,
 }
 
 impl Acquirer {
-    pub(super) fn new(hal: &wgpu::hal::vulkan::Device) -> Self {
+    pub(crate) fn new(hal: &wgpu::hal::vulkan::Device) -> Self {
         let foreign = if hal
             .enabled_device_extensions()
             .contains(&ash::ext::queue_family_foreign::NAME)
@@ -32,7 +32,7 @@ impl Acquirer {
         }
     }
 
-    pub(super) unsafe fn record(
+    pub(crate) unsafe fn record(
         &self,
         cmd: vk::CommandBuffer,
         images: &[vk::Image],
@@ -86,7 +86,7 @@ impl Acquirer {
     }
 
     #[cfg(windows)]
-    pub(super) unsafe fn release(
+    pub(crate) unsafe fn release(
         &self,
         cmd: vk::CommandBuffer,
         images: &[vk::Image],

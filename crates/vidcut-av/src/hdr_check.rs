@@ -51,10 +51,10 @@ pub fn coding_name(coding: Option<Hdr>) -> &'static str {
     }
 }
 
-fn upscale_depth(u: Upscaler) -> crate::screen::held::Depth {
+fn upscale_depth(u: Upscaler) -> crate::card::held::Depth {
     match u {
-        Upscaler::AiFast | Upscaler::AiSlow | Upscaler::Macos => crate::screen::held::Depth::Float,
-        _ => crate::screen::held::Depth::Sixteen,
+        Upscaler::AiFast | Upscaler::AiSlow | Upscaler::Macos => crate::card::held::Depth::Float,
+        _ => crate::card::held::Depth::Sixteen,
     }
 }
 
@@ -64,7 +64,7 @@ pub fn run(
     (upscalers, retimes): (&[Upscaler], &[Retime]),
     dir: &Path,
 ) -> Result<Vec<Row>> {
-    use crate::screen::held::Depth;
+    use crate::card::held::Depth;
     let source = decoded(clip, count)?;
     let hdr = crate::color::Source::of(&source[0]).hdr;
     let mut drawn = None;
@@ -168,7 +168,7 @@ pub fn pictures(
     let source = decoded(clip, count)?;
     let hdr = crate::color::Source::of(&source[0]).hdr;
     let form = (
-        crate::screen::held::Depth::Sixteen,
+        crate::card::held::Depth::Sixteen,
         vidcut_project::model::TimelineSpace::from_hdr(Some(hdr.unwrap_or(Hdr::Pq))),
     );
     let mut drawn = None;
@@ -180,7 +180,7 @@ pub fn pictures(
         .collect::<Result<Vec<_>>>()?;
     let small_float = match upscalers
         .iter()
-        .any(|&u| upscale_depth(u) == crate::screen::held::Depth::Float)
+        .any(|&u| upscale_depth(u) == crate::card::held::Depth::Float)
     {
         true => source
             .iter()
@@ -190,7 +190,7 @@ pub fn pictures(
                     f,
                     path,
                     SMALL,
-                    (0, (crate::screen::held::Depth::Float, form.1)),
+                    (0, (crate::card::held::Depth::Float, form.1)),
                 )
             })
             .collect::<Result<Vec<_>>>()?,
@@ -208,8 +208,8 @@ pub fn pictures(
     for &u in upscalers {
         crate::upscale::get_ready(dir, u, false)?;
         let mut made = match upscale_depth(u) {
-            crate::screen::held::Depth::Float => {
-                upscaled(u, &small_float, crate::screen::held::Depth::Float)?
+            crate::card::held::Depth::Float => {
+                upscaled(u, &small_float, crate::card::held::Depth::Float)?
             }
             d => upscaled(u, &small, d)?,
         };
@@ -242,7 +242,7 @@ fn decoded(clip: &Clip, count: usize) -> Result<Vec<frame::Video>> {
 }
 
 fn draw_all(
-    drawn: &mut Option<crate::export::video::Single>,
+    drawn: &mut Option<crate::make::Single>,
     frames: &[frame::Video],
     path: &Path,
     size: (u32, u32),
@@ -270,16 +270,16 @@ fn rgb48_of_floats(rgba: &[u8]) -> Vec<u8> {
 }
 
 fn bytes(f: &frame::Video) -> Result<Vec<u8>> {
-    use crate::screen::held::Depth;
+    use crate::card::held::Depth;
     match Depth::of(f) {
         Depth::Eight => Err(Error::Invalid("an 8-bit picture in a 16-bit pipe".into())),
-        Depth::Sixteen => crate::screen::held::rgb(f),
-        Depth::Float => Ok(rgb48_of_floats(&crate::screen::held::rgb(f)?)),
+        Depth::Sixteen => crate::card::held::rgb(f),
+        Depth::Float => Ok(rgb48_of_floats(&crate::card::held::rgb(f)?)),
     }
 }
 
-fn read(picture: Picture, depth: crate::screen::held::Depth) -> Result<Vec<u8>> {
-    use crate::screen::held::{Depth, RGB48, RGBAF32};
+fn read(picture: Picture, depth: crate::card::held::Depth) -> Result<Vec<u8>> {
+    use crate::card::held::{Depth, RGB48, RGBAF32};
     let Picture::Held(h) = picture;
     match depth {
         Depth::Eight => Err(Error::Invalid("an 8-bit picture in a 16-bit pipe".into())),
@@ -302,7 +302,7 @@ fn put(out: &mut [Option<Picture>], outs: Vec<Out>) {
 fn upscaled(
     u: Upscaler,
     small: &[frame::Video],
-    depth: crate::screen::held::Depth,
+    depth: crate::card::held::Depth,
 ) -> Result<Vec<Vec<u8>>> {
     upscaled_pictures(u, small)?
         .into_iter()
@@ -383,16 +383,16 @@ pub struct Speed {
 }
 
 fn allocated() -> Option<u64> {
-    let on = crate::screen::offscreen().ok()?;
-    on.gpu
+    let on = crate::card::offscreen().ok()?;
+    on.card
         .device
         .generate_allocator_report()
         .map(|r| r.total_allocated_bytes)
 }
 
 fn idle() -> Result<()> {
-    let on = crate::screen::offscreen().map_err(Error::Invalid)?;
-    on.gpu
+    let on = crate::card::offscreen().map_err(Error::Invalid)?;
+    on.card
         .device
         .poll(wgpu::PollType::Wait {
             submission_index: None,
@@ -413,7 +413,7 @@ pub fn speed(
     let form = (
         match model {
             Model::Upscaler(u) => upscale_depth(u),
-            Model::Retime(_) => crate::screen::held::Depth::Float,
+            Model::Retime(_) => crate::card::held::Depth::Float,
         },
         vidcut_project::model::TimelineSpace::from_hdr(coding),
     );
@@ -634,7 +634,7 @@ fn float_frame_from(size: (u32, u32), pixel_at: impl Fn(u32, u32) -> f32) -> fra
 fn rgb_float_frame_from(size: (u32, u32), pixel_at: impl Fn(u32, u32) -> [f32; 3]) -> frame::Video {
     let (w, h) = size;
     let mut f = frame::Video::new(crate::ffmpeg::format::Pixel::GBRPF32LE, w, h);
-    crate::screen::held::tag(&mut f, vidcut_project::model::TimelineSpace::Sdr);
+    crate::card::held::tag(&mut f, vidcut_project::model::TimelineSpace::Sdr);
     for (plane, channel) in [1, 2, 0].into_iter().enumerate() {
         let stride = f.stride(plane);
         let data = f.data_mut(plane);
@@ -655,7 +655,7 @@ fn speckle(x: u32, y: u32, seed: u32) -> f32 {
 
 fn read_floats(picture: Picture, (w, h): (u32, u32)) -> Result<Vec<[f32; 4]>> {
     let Picture::Held(held) = picture;
-    let raw = held.read(w as usize * h as usize * crate::screen::held::RGBAF32)?;
+    let raw = held.read(w as usize * h as usize * crate::card::held::RGBAF32)?;
     Ok(rgba_floats(&raw))
 }
 
@@ -725,7 +725,7 @@ fn round_trip_exr(
     levels: &[f32; 4],
     name: &str,
 ) -> Result<[f32; 4]> {
-    use crate::screen::held::{Depth, rgb};
+    use crate::card::held::{Depth, rgb};
     let mut drawn = None;
     let key_path = PathBuf::from(name);
     let round_trip = rgb_picture(
@@ -797,23 +797,23 @@ fn ms(d: Duration) -> f64 {
 }
 
 pub fn check_sharing() -> Result<()> {
-    use crate::screen::held::{self, Depth, Held, RGBAF32};
+    use crate::card::held::{self, Depth, Held, RGBAF32};
     use wgpu::util::DeviceExt;
     const SIZE: (u32, u32) = (3840, 2160);
     const LEVELS: [f32; 4] = [-0.25, 0.5, 4.0, 16.0];
     const RUNS: usize = 3;
-    let on = crate::screen::offscreen().map_err(Error::Invalid)?;
-    let (device, queue) = on.gpu.handles();
+    let on = crate::card::offscreen().map_err(Error::Invalid)?;
+    let (device, queue) = on.card.handles();
     let info = &on.adapter;
     println!(
         "share: one {}x{} float picture, values {} to {}",
         SIZE.0, SIZE.1, -LEVELS[3], LEVELS[3]
     );
     println!("drawing device: {:?} on {}", info.backend, info.name);
-    if !crate::screen::shared::possible(device) {
+    if !crate::card::shared::possible(device) {
         return Err(failed("the drawing device can't share memory"));
     }
-    crate::player::set_viewer_gpu(crate::gpus::adapter_id(
+    crate::gpus::set_viewer_gpu(crate::gpus::adapter_id(
         info.vendor,
         info.device,
         &info.device_pci_bus_id,
@@ -835,13 +835,13 @@ pub fn check_sharing() -> Result<()> {
             | wgpu::BufferUsages::COPY_DST,
     });
     let f = held::picture(
-        Held::new(buffer, (device, queue), on.gpu.id()),
+        Held::new(buffer, (device, queue), on.card.id()),
         SIZE,
         Some(0),
         (Depth::Float, vidcut_project::model::TimelineSpace::Sdr),
     )?;
     let (adapter, viewer, viewer_queue) =
-        crate::screen::device("vidcut share check", crate::gpus::in_use().as_ref())
+        crate::card::device("vidcut share check", crate::gpus::in_use().as_ref())
             .map_err(Error::Invalid)?;
     let viewer_info = adapter.get_info();
     println!(
@@ -937,7 +937,7 @@ pub fn check_sharing() -> Result<()> {
 }
 
 pub fn check_macos(dir: &Path, clip: &Clip) -> Result<()> {
-    use crate::screen::held::Depth;
+    use crate::card::held::Depth;
     const LEVELS: [f32; 4] = [-0.25, 0.5, 4.0, 16.0];
     const SIDES: (f32, f32) = (0.2, 0.8);
     const FRAMES: usize = 30;
@@ -965,7 +965,7 @@ pub fn check_macos(dir: &Path, clip: &Clip) -> Result<()> {
             (0, (Depth::Float, vidcut_project::model::TimelineSpace::Sdr)),
         )?;
         let frames = (0..FRAMES)
-            .map(|_| crate::export::video::frame_ref(&picture))
+            .map(|_| crate::buffers::frame_ref(&picture))
             .collect::<Result<Vec<_>>>()?;
         let clock = Instant::now();
         let made = upscaled_pictures_at(Upscaler::Macos, small, big, &frames)?;
@@ -1019,7 +1019,7 @@ pub fn check_macos(dir: &Path, clip: &Clip) -> Result<()> {
 }
 
 fn check_macos_clip(clip: &Clip) -> Result<()> {
-    use crate::screen::held::{Depth, rgb};
+    use crate::card::held::{Depth, rgb};
     const FRAMES: usize = 15;
     const GAIN: f32 = 2.0;
     let name = Retime::Macos.model_name();
@@ -1156,10 +1156,10 @@ fn check_macos_clip(clip: &Clip) -> Result<()> {
 
 fn check_macos_retime(
     dir: &Path,
-    drawn: &mut Option<crate::export::video::Single>,
+    drawn: &mut Option<crate::make::Single>,
     path: &Path,
 ) -> Result<()> {
-    use crate::screen::held::Depth;
+    use crate::card::held::Depth;
     const LEVELS: [f32; 4] = [-0.25, 0.5, 4.0, 16.0];
     const BARS: [(u32, f32); 2] = [(480, 4.0), (1200, 16.0)];
     const WIDE: u32 = 240;
@@ -1246,7 +1246,7 @@ fn check_macos_retime(
 }
 
 pub fn check_float(dir: &Path) -> Result<()> {
-    use crate::screen::held::{Depth, is_float, picture};
+    use crate::card::held::{Depth, is_float, picture};
     const LEVELS: [f32; 4] = [-0.25, 0.5, 4.0, 16.0];
     let size = (256_u32, 256_u32);
     let mut drawn = None;
@@ -1565,7 +1565,7 @@ fn score_linear_hdr(
 }
 
 fn check_float_clips(dir: &Path) -> Result<()> {
-    use crate::screen::held::Depth;
+    use crate::card::held::Depth;
     let (w, h) = (1280_u32, 720_u32);
     let size = (w, h);
     let n_pix = (w * h) as usize;
@@ -1587,7 +1587,7 @@ fn check_float_clips(dir: &Path) -> Result<()> {
     };
     let to_float_frame = |pixels: &[[f32; 3]]| -> frame::Video {
         let mut f = frame::Video::new(crate::ffmpeg::format::Pixel::GBRPF32LE, w, h);
-        crate::screen::held::tag(&mut f, vidcut_project::model::TimelineSpace::Sdr);
+        crate::card::held::tag(&mut f, vidcut_project::model::TimelineSpace::Sdr);
         for (plane, src_ch) in [(0usize, 1usize), (1, 2), (2, 0)] {
             let stride = f.stride(plane);
             let data = f.data_mut(plane);
@@ -1678,7 +1678,7 @@ fn check_float_clips(dir: &Path) -> Result<()> {
         );
         let mut seq = Vec::with_capacity(count);
         for f in &rgbs {
-            let b = crate::screen::held::rgb(f)?;
+            let b = crate::card::held::rgb(f)?;
             let mut pix = Vec::with_capacity(n_pix);
             for p in 0..n_pix {
                 let c = sample(&b, p);
@@ -1815,7 +1815,7 @@ fn check_float_clips(dir: &Path) -> Result<()> {
             .iter()
             .enumerate()
             .map(|(idx, f)| {
-                let px = rgba_floats(&crate::screen::held::rgb(f)?);
+                let px = rgba_floats(&crate::card::held::rgb(f)?);
                 check_finite(&px, &format!("{name} Classic frame {idx}"))?;
                 Ok(px)
             })
