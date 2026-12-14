@@ -122,7 +122,7 @@ pub fn ending(stage: &'static str) {
     crate::debug!("gui", "ending: {stage}");
 }
 
-pub fn ending_at() -> &'static str {
+fn ending_at() -> &'static str {
     *ENDING.lock().unwrap_or_else(|e| e.into_inner())
 }
 

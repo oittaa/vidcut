@@ -31,7 +31,7 @@ pub fn find(path: &Path) -> Result<ImageSequence> {
     find_among(path, &names)
 }
 
-pub fn find_among(path: &Path, names: &HashSet<String>) -> Result<ImageSequence> {
+pub(crate) fn find_among(path: &Path, names: &HashSet<String>) -> Result<ImageSequence> {
     let name = path
         .file_name()
         .and_then(|n| n.to_str())

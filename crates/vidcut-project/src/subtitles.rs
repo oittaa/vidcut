@@ -13,12 +13,11 @@ use crate::speech::SubtitleFormat;
 use crate::cue_text as text;
 pub use crate::cue_text::{Encoding, Tag, Token, color, plain, rgb, tokens};
 pub use languages::three_letter;
-pub use spoken::{
-    HIGHLIGHT, POP_SECS, Piece, Shown, cased, cased_markup, marked, parts, pieces, shown,
-};
+pub(crate) use spoken::cased_markup;
+pub use spoken::{Piece, Shown, cased, marked, parts, pieces, shown};
 pub use vtt::settings as vtt_settings;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Timed {
     pub start: f64,
     pub end: f64,
@@ -63,7 +62,7 @@ pub fn format_of(path: &Path) -> Option<SubtitleFormat> {
     }
 }
 
-pub fn read_format(path: &Path) -> Option<SubtitleFileFormat> {
+fn read_format(path: &Path) -> Option<SubtitleFileFormat> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     match ext.as_str() {
         "srt" => Some(SubtitleFileFormat::Srt),
@@ -74,7 +73,7 @@ pub fn read_format(path: &Path) -> Option<SubtitleFileFormat> {
     }
 }
 
-pub fn extension(format: SubtitleFormat) -> &'static str {
+pub(crate) fn extension(format: SubtitleFormat) -> &'static str {
     read_extension(match format {
         SubtitleFormat::Srt => SubtitleFileFormat::Srt,
         SubtitleFormat::Vtt => SubtitleFileFormat::Vtt,
@@ -82,7 +81,7 @@ pub fn extension(format: SubtitleFormat) -> &'static str {
     })
 }
 
-pub fn read_extension(format: SubtitleFileFormat) -> &'static str {
+fn read_extension(format: SubtitleFileFormat) -> &'static str {
     match format {
         SubtitleFileFormat::Srt => "srt",
         SubtitleFileFormat::Srtx => "srtx",
@@ -91,7 +90,7 @@ pub fn read_extension(format: SubtitleFileFormat) -> &'static str {
     }
 }
 
-pub fn sniff(source: &str) -> Option<SubtitleFileFormat> {
+fn sniff(source: &str) -> Option<SubtitleFileFormat> {
     let head = source.trim_start();
     if head.starts_with("WEBVTT") {
         Some(SubtitleFileFormat::Vtt)
@@ -123,9 +122,7 @@ pub fn pool_item(
         format: read_extension(format).to_string(),
         duration: end,
         start_time: first.start,
-        video: None,
-        audio: Vec::new(),
-        timecode: None,
+        ..crate::model::MediaInfo::default()
     };
     let file = crate::model::SubtitleFile {
         format,
@@ -261,7 +258,7 @@ pub fn fill_times(known: &[Option<f64>], weights: &[f64], start: f64, end: f64) 
     out
 }
 
-pub fn origin(p: &crate::model::Project) -> f64 {
+pub(crate) fn origin(p: &crate::model::Project) -> f64 {
     p.start_tc() as f64 / p.fps().as_f64()
 }
 

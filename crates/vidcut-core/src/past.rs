@@ -62,7 +62,8 @@ impl Past {
         Ok(project)
     }
 
-    pub fn applied(&self) -> usize {
+    #[cfg(test)]
+    fn applied(&self) -> usize {
         self.applied
     }
 }

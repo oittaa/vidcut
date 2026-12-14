@@ -15,7 +15,7 @@ use super::draw::ViewerHandle;
 use super::render_cache;
 use crate::env::Handed;
 
-pub type Presented = Box<dyn FnOnce(Option<i64>) + Send>;
+pub(crate) type Presented = Box<dyn FnOnce(Option<i64>) + Send>;
 
 pub struct Config {
     pub project: Option<PathBuf>,

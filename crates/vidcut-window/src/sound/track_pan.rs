@@ -19,6 +19,7 @@ pub(super) struct TrackPanUi {
     dragging: Option<(String, f64)>,
 }
 
+#[derive(Default)]
 pub(super) struct PanOf {
     id: String,
     name: String,
@@ -36,9 +37,7 @@ impl PanOf {
             name: t.name.clone().unwrap_or_else(|| t.id.clone()),
             pan: t.pan,
             on: Some(t.pan_on),
-            automated: false,
-            records: false,
-            look: None,
+            ..Self::default()
         }
     }
 
@@ -61,10 +60,7 @@ impl PanOf {
             id: b.id(),
             name: b.name.clone(),
             pan: b.pan,
-            on: None,
-            automated: false,
-            records: false,
-            look: None,
+            ..Self::default()
         }
     }
 

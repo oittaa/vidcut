@@ -656,7 +656,7 @@ fn transform_checked(t: &ColorSpaceTransform) -> Result<ColorSpaceTransform> {
     })
 }
 
-pub fn node_checked(n: &Node) -> Result<Node> {
+pub(crate) fn node_checked(n: &Node) -> Result<Node> {
     let keys = keys_checked(n, n.tool.label(), plain_node_checked)?;
     Ok(Node {
         keys,
@@ -2186,7 +2186,7 @@ fn mask_checked(m: &Mask, tool: &str) -> Result<Mask> {
     })
 }
 
-pub fn composition_checked(c: &Composition) -> Result<Composition> {
+fn composition_checked(c: &Composition) -> Result<Composition> {
     for (i, n) in c.nodes.iter().enumerate() {
         if !named_well(&n.name) {
             return Err(Error::invalid(format!(
@@ -2395,7 +2395,7 @@ pub struct PictureChange {
 }
 
 impl PictureChange {
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         *self == Self::default()
     }
 
@@ -2420,7 +2420,7 @@ impl PictureChange {
     }
 }
 
-pub fn changed(old: &Picture, change: &PictureChange) -> Picture {
+pub(crate) fn changed(old: &Picture, change: &PictureChange) -> Picture {
     let mut p = old.clone();
     if let Some(at) = change.position {
         p.position = at;
@@ -2682,7 +2682,7 @@ pub fn zoom(raw: &[f64], what: &str) -> Result<[f64; 2]> {
     }
 }
 
-pub fn violation(p: &Project, ti: usize, c: &Clip) -> Option<String> {
+pub(crate) fn violation(p: &Project, ti: usize, c: &Clip) -> Option<String> {
     let picture = c.picture.as_ref()?;
     if let Err(e) = takes(p, ti, c) {
         return Some(e.message);

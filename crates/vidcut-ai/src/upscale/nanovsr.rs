@@ -14,7 +14,7 @@ use vidcut_media::compute::{self, bytes, group, halves, words};
 use vidcut_media::error::{Error, Result};
 use vidcut_project::catalog::{self, NANOVSR_WEIGHTS as WEIGHTS};
 
-pub const SCALE: u32 = catalog::NANOVSR_SCALE;
+pub(crate) const SCALE: u32 = catalog::NANOVSR_SCALE;
 pub const FRAMES: usize = catalog::NANOVSR_FRAMES;
 const FEATURES: usize = 96;
 const BLOCKS: usize = 30;
@@ -32,7 +32,7 @@ const CONV3X3_COOP8_SHARED: u32 = 9_152;
 const FUSION_COOP16_SHARED: u32 = 25_088;
 const FUSION_COOP8_SHARED: u32 = 8_448;
 
-pub fn needed(dir: &Path) -> Vec<Need> {
+pub(crate) fn needed(dir: &Path) -> Vec<Need> {
     [WEIGHTS]
         .iter()
         .filter(|f| !models::present(dir, f))
@@ -44,7 +44,7 @@ pub fn needed(dir: &Path) -> Vec<Need> {
         .collect()
 }
 
-pub fn get_ready(dir: &Path, download: bool) -> Result<()> {
+pub(crate) fn get_ready(dir: &Path, download: bool) -> Result<()> {
     if models::present(dir, &WEIGHTS) {
         return Ok(());
     }
@@ -61,7 +61,7 @@ pub fn get_ready(dir: &Path, download: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn check(sizes: &[(u32, u32)], dir: &Path, download: bool) -> Result<()> {
+pub(crate) fn check(sizes: &[(u32, u32)], dir: &Path, download: bool) -> Result<()> {
     get_ready(dir, download)?;
     with_engine(|e| {
         for &size in sizes {
@@ -209,7 +209,7 @@ impl Tensors {
     }
 }
 
-pub fn inspect(dir: &Path, download: bool) -> Result<()> {
+pub(crate) fn inspect(dir: &Path, download: bool) -> Result<()> {
     get_ready(dir, download)?;
     models::verify(dir, &[WEIGHTS])?;
     read(&dir.join(WEIGHTS.name)).map(drop)
@@ -497,6 +497,43 @@ fn conv3x3_coop_bn(tile: u32, cout: usize) -> u32 {
     }
 }
 
+fn puts(act: bool) -> String {
+    let activate = if act {
+        "v = select(v * vec4<f32>(alpha[co], alpha[co + 1u], alpha[co + 2u], alpha[co + 3u]), v, v >= vec4<f32>(0.0));"
+    } else {
+        "_ = alpha[0];"
+    };
+    format!(
+        r#"fn act4(y: vec4<f32>, co: u32) -> vec4<f32> {{
+    var v = y + vec4<f32>(bias[co], bias[co + 1u], bias[co + 2u], bias[co + 3u]);
+    {activate}
+    return v;
+}}
+
+fn put(px: u32, py: u32, co: u32, y: vec4<f32>) {{
+    if (px < size.w && py < size.h) {{
+        let v = act4(y, co);
+        let o = (py * size.w + px) * (COUT / 2u) + co / 2u;
+        dst[o] = pack2x16float(v.xy);
+        dst[o + 1u] = pack2x16float(v.zw);
+    }}
+}}
+
+fn place(px: u32, py: u32, co: u32, y0: vec4<f32>, y1: vec4<f32>) {{
+    if (px < size.w && py < size.h) {{
+        let a = act4(y0, co);
+        let b = act4(y1, co + 4u);
+        let ow = size.w * 2u;
+        let o = (py * 2u * ow + px * 2u) * (COUT / 8u) + co / 8u;
+        dst[o] = pack2x16float(vec2<f32>(a.x, b.x));
+        dst[o + COUT / 8u] = pack2x16float(vec2<f32>(a.y, b.y));
+        dst[o + ow * (COUT / 8u)] = pack2x16float(vec2<f32>(a.z, b.z));
+        dst[o + (ow + 1u) * (COUT / 8u)] = pack2x16float(vec2<f32>(a.w, b.w));
+    }}
+}}"#
+    )
+}
+
 fn conv3x3_coop_shader(tile: u32, cout: usize, act: bool, sum: bool, shuffle: bool) -> String {
     let raw_w = tile + 2;
     let raw_h = 10u32;
@@ -523,11 +560,7 @@ fn conv3x3_coop_shader(tile: u32, cout: usize, act: bool, sum: bool, shuffle: bo
     } else {
         "fn fetch4(i: u32) -> vec4<f16> {\n    return src[i];\n}"
     };
-    let activate = if act {
-        "v = select(v * vec4<f32>(alpha[co], alpha[co + 1u], alpha[co + 2u], alpha[co + 3u]), v, v >= vec4<f32>(0.0));"
-    } else {
-        "_ = alpha[0];"
-    };
+    let puts = puts(act);
     let mut decl_c = String::new();
     for tm in 0..2u32 {
         for tn in 0..n_tiles {
@@ -647,33 +680,7 @@ var<workgroup> sa: array<f16, {sa_elems}>;
 var<workgroup> sb: array<f16, {sb_elems}>;
 var<workgroup> sc: array<f32, {sc_elems}>;
 
-fn act4(y: vec4<f32>, co: u32) -> vec4<f32> {{
-    var v = y + vec4<f32>(bias[co], bias[co + 1u], bias[co + 2u], bias[co + 3u]);
-    {activate}
-    return v;
-}}
-
-fn put(px: u32, py: u32, co: u32, y: vec4<f32>) {{
-    if (px < size.w && py < size.h) {{
-        let v = act4(y, co);
-        let o = (py * size.w + px) * (COUT / 2u) + co / 2u;
-        dst[o] = pack2x16float(v.xy);
-        dst[o + 1u] = pack2x16float(v.zw);
-    }}
-}}
-
-fn place(px: u32, py: u32, co: u32, y0: vec4<f32>, y1: vec4<f32>) {{
-    if (px < size.w && py < size.h) {{
-        let a = act4(y0, co);
-        let b = act4(y1, co + 4u);
-        let ow = size.w * 2u;
-        let o = (py * 2u * ow + px * 2u) * (COUT / 8u) + co / 8u;
-        dst[o] = pack2x16float(vec2<f32>(a.x, b.x));
-        dst[o + COUT / 8u] = pack2x16float(vec2<f32>(a.y, b.y));
-        dst[o + ow * (COUT / 8u)] = pack2x16float(vec2<f32>(a.z, b.z));
-        dst[o + (ow + 1u) * (COUT / 8u)] = pack2x16float(vec2<f32>(a.w, b.w));
-    }}
-}}
+{puts}
 
 @compute @workgroup_size(256)
 fn main(
@@ -934,11 +941,7 @@ fn wino_shader(cout: usize, act: bool, sum: bool, shuffle: bool) -> String {
         }
         epilogue += "    }\n    workgroupBarrier();\n";
     }
-    let activate = if act {
-        "v = select(v * vec4<f32>(alpha[co], alpha[co + 1u], alpha[co + 2u], alpha[co + 3u]), v, v >= vec4<f32>(0.0));"
-    } else {
-        "_ = alpha[0];"
-    };
+    let puts = puts(act);
     let fetch = if sum {
         "@group(0) @binding(6) var<storage, read> src2: array<vec4<u32>>;
 
@@ -971,33 +974,7 @@ struct Size {{ w: u32, h: u32, sw: u32, ox: u32, oy: u32, p0: u32, p1: u32, p2: 
 var<workgroup> sm: array<vec4<u32>, 1024>;
 var<workgroup> raw: array<vec2<f32>, 960>;
 
-fn act4(y: vec4<f32>, co: u32) -> vec4<f32> {{
-    var v = y + vec4<f32>(bias[co], bias[co + 1u], bias[co + 2u], bias[co + 3u]);
-    {activate}
-    return v;
-}}
-
-fn put(px: u32, py: u32, co: u32, y: vec4<f32>) {{
-    if (px < size.w && py < size.h) {{
-        let v = act4(y, co);
-        let o = (py * size.w + px) * (COUT / 2u) + co / 2u;
-        dst[o] = pack2x16float(v.xy);
-        dst[o + 1u] = pack2x16float(v.zw);
-    }}
-}}
-
-fn place(px: u32, py: u32, co: u32, y0: vec4<f32>, y1: vec4<f32>) {{
-    if (px < size.w && py < size.h) {{
-        let a = act4(y0, co);
-        let b = act4(y1, co + 4u);
-        let ow = size.w * 2u;
-        let o = (py * 2u * ow + px * 2u) * (COUT / 8u) + co / 8u;
-        dst[o] = pack2x16float(vec2<f32>(a.x, b.x));
-        dst[o + COUT / 8u] = pack2x16float(vec2<f32>(a.y, b.y));
-        dst[o + ow * (COUT / 8u)] = pack2x16float(vec2<f32>(a.z, b.z));
-        dst[o + (ow + 1u) * (COUT / 8u)] = pack2x16float(vec2<f32>(a.w, b.w));
-    }}
-}}
+{puts}
 
 fn down(a: vec4<f32>, b: vec4<f32>, d: vec4<f32>, p: u32) -> vec4<f32> {{
     return select(a + b + d, a - b - d, p == 1u);

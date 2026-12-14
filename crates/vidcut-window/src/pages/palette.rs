@@ -93,7 +93,7 @@ impl SubPicker {
 
 #[derive(Debug, Default)]
 pub(crate) struct PaletteState {
-    pub(crate) open: bool,
+    pub(super) open: bool,
     pub(super) query: String,
     pub(super) focus: bool,
     pub(super) selected: usize,
@@ -102,9 +102,9 @@ pub(crate) struct PaletteState {
     pub(super) recent: VecDeque<String>,
     pub(super) prefs_ask: Option<Ask>,
     pub(super) prefs_state: Option<Value>,
-    pub(crate) rebind_ask: Option<Ask>,
-    pub(crate) capturing: Option<Action>,
-    pub(crate) capture_error: Option<String>,
+    pub(super) rebind_ask: Option<Ask>,
+    pub(super) capturing: Option<Action>,
+    pub(super) capture_error: Option<String>,
     pub(super) scroll_to_selected: bool,
     pub(super) themes_cache: Vec<(String, String)>,
 }
@@ -329,8 +329,7 @@ impl Workspace {
         self.pages.palette.query.clear();
         self.pages.palette.selected = 0;
         self.pages.palette.picker = None;
-        self.pages.palette.capturing = None;
-        self.pages.palette.capture_error = None;
+        self.pages.end_capture(None);
         self.pages.saved_layouts = bridge::ask().saved_layouts();
         self.pages.palette.themes_cache = crate::bridge::ask()
             .themes()
@@ -1358,8 +1357,7 @@ impl crate::pages::PagesUi {
     pub(crate) fn close_palette(&mut self) {
         self.palette.open = false;
         self.palette.picker = None;
-        self.palette.capturing = None;
-        self.palette.capture_error = None;
+        self.end_capture(None);
     }
 }
 

@@ -29,24 +29,7 @@ pub(super) struct Wide {
 
 impl Wide {
     pub(super) fn new(gpu: &Gpu, size: (u32, u32), space: TimelineSpace) -> Self {
-        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("vidcut timeline"),
-            size: wgpu::Extent3d {
-                width: size.0,
-                height: size.1,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: MIXING,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                | wgpu::TextureUsages::TEXTURE_BINDING
-                | wgpu::TextureUsages::COPY_SRC
-                | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let view = texture.create_view(&Default::default());
+        let blur::Texture { texture, view } = blur::Texture::new(gpu, size);
         let colors = vidcut_media::color::timeline_shader(space);
         let g = colors.gamut;
         let floats: [[f64; 4]; 5] = [
@@ -886,11 +869,6 @@ pub fn wipe_still_from_floats(gpu: &Gpu, width: u32, height: u32, rgba: &[f32]) 
         view,
         size,
     })
-}
-
-pub fn load_wipe_still(gpu: &Gpu, path: &std::path::Path) -> Result<Arc<WipeStill>, String> {
-    let (w, h, rgba) = vidcut_media::decode::exr_floats(path).map_err(|e| e.to_string())?;
-    Ok(wipe_still_from_floats(gpu, w, h, &rgba))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

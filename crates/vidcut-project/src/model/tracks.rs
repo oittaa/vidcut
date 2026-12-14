@@ -48,7 +48,7 @@ impl Order {
         }
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.clips.is_empty()
     }
 }
@@ -212,7 +212,7 @@ impl<'a> Clips<'a> {
         !self.range(a, b).is_empty()
     }
 
-    pub fn end(&self) -> Option<i64> {
+    pub(crate) fn end(&self) -> Option<i64> {
         let last = self.placed_at(self.len().checked_sub(1)?)?;
         Some(last.end())
     }
@@ -223,11 +223,6 @@ impl<'a> Clips<'a> {
 
     pub fn to_vec(&self) -> Vec<Clip> {
         self.iter().cloned().collect()
-    }
-
-    pub fn same(&self, other: &Self) -> bool {
-        self.len() == other.len()
-            && (self.iter().zip(other.iter())).all(|(a, b)| std::ptr::eq(a, b))
     }
 
     pub fn partition_point(&self, before: impl FnMut(&Placed) -> bool) -> usize {
@@ -383,7 +378,7 @@ impl<'a> TrackView<'a> {
         self.clips.place_of(no)
     }
 
-    pub fn edits_beside(&self, t: i64) -> Vec<i64> {
+    pub(crate) fn edits_beside(&self, t: i64) -> Vec<i64> {
         let at = self.clips.partition_point(|c| c.start <= t);
         let last = self.clips.len().checked_sub(1);
         let ends = [at.checked_sub(1), Some(at), last];
@@ -628,12 +623,7 @@ impl Tracks {
         self.places(self.table.lone())
     }
 
-    pub fn low_clip(&self, id: &str) -> Option<&Clip> {
-        let at = self.find(id).filter(|at| at.layer == 0)?;
-        self.at(at.track).clips.get(at.clip)
-    }
-
-    pub fn last_link(&self) -> u32 {
+    pub(crate) fn last_link(&self) -> u32 {
         self.table.last_link()
     }
 
@@ -944,7 +934,7 @@ impl RowMut<'_> {
         clips.map(Arc::unwrap_or_clone).collect()
     }
 
-    pub fn take(&mut self) -> Vec<Clip> {
+    pub(crate) fn take(&mut self) -> Vec<Clip> {
         self.drain(0..self.len())
     }
 
@@ -956,12 +946,8 @@ impl RowMut<'_> {
         was
     }
 
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.order.clips.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.order.is_empty()
     }
 
     pub fn place(&mut self, clip: Clip) {

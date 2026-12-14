@@ -3,7 +3,8 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use vidcut_project::model::{Place, SubtitleStyle};
+pub use vidcut_project::model::Place;
+pub(crate) use vidcut_project::model::SubtitleStyle;
 use vidcut_project::speech::{
     FindSpeech, HearFrom, SpeechParams, SubtitleFormat, SubtitleTimeBase,
 };

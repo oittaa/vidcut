@@ -2,9 +2,10 @@
 pub mod d3d11;
 pub(crate) mod deinterlace;
 mod gpu_graph;
-pub mod vaapi;
+pub(crate) mod vaapi;
 pub(crate) mod vt;
-pub mod vulkan;
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) mod vulkan;
 
 pub(crate) use gpu_graph::GpuGraph;
 
@@ -14,7 +15,6 @@ use std::sync::{Arc, Mutex};
 use crate::cuda::CudaDevice;
 use crate::error::{Error, Result};
 use crate::ffmpeg::{self, ffi, format, frame};
-use crate::route::Place;
 
 pub type GpuPictures = Vec<(Kind, crate::card::Layout)>;
 
@@ -85,16 +85,6 @@ impl Kind {
             Kind::D3d11va => T::AV_HWDEVICE_TYPE_D3D11VA,
             Kind::VideoToolbox => T::AV_HWDEVICE_TYPE_VIDEOTOOLBOX,
             Kind::Vulkan => T::AV_HWDEVICE_TYPE_VULKAN,
-        }
-    }
-
-    pub fn place(self) -> Place {
-        match self {
-            Kind::Nvdec => Place::Cuda,
-            Kind::Vaapi => Place::Vaapi,
-            Kind::D3d11va => Place::D3d11,
-            Kind::VideoToolbox => Place::VideoToolbox,
-            Kind::Vulkan => Place::Vulkan,
         }
     }
 
@@ -344,7 +334,7 @@ pub struct GpuDecoder {
 }
 
 impl GpuDecoder {
-    pub fn nvdec(cuda: CudaDevice) -> Result<Self> {
+    fn nvdec(cuda: CudaDevice) -> Result<Self> {
         let device = unsafe { ffi::av_buffer_ref(cuda.as_ptr()) };
         if device.is_null() {
             return Err(Error::Invalid("no memory for a GPU device".into()));
@@ -359,7 +349,7 @@ impl GpuDecoder {
         })
     }
 
-    pub fn open(kind: Kind, on: &str) -> Result<Self> {
+    pub(crate) fn open(kind: Kind, on: &str) -> Result<Self> {
         if kind == Kind::Nvdec {
             return CudaDevice::on(on.parse().unwrap_or(0)).and_then(Self::nvdec);
         }
@@ -397,7 +387,7 @@ impl GpuDecoder {
         self.kind
     }
 
-    pub fn why_not(
+    pub(crate) fn why_not(
         &self,
         codec: ffmpeg::codec::Id,
         open_gop: impl FnOnce() -> bool,
@@ -405,7 +395,7 @@ impl GpuDecoder {
         why_not(self.kind_for(codec)?, self.vendor, codec, open_gop)
     }
 
-    pub fn kind_for(&self, codec: ffmpeg::codec::Id) -> Option<Kind> {
+    pub(crate) fn kind_for(&self, codec: ffmpeg::codec::Id) -> Option<Kind> {
         if crate::decode::gpu_decoder(codec, self.kind).is_some() {
             return Some(self.kind);
         }
@@ -427,10 +417,6 @@ impl GpuDecoder {
 
     pub fn on(&self) -> &str {
         &self.on
-    }
-
-    pub fn cuda(&self) -> Option<&CudaDevice> {
-        self.cuda.as_ref()
     }
 
     pub fn gpu(&self) -> Option<&crate::gpus::Gpu> {

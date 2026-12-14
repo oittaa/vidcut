@@ -1,8 +1,8 @@
 pub use ffmpeg_next as ffmpeg;
 
 pub mod analysis;
-pub mod barcode;
-pub mod beep;
+pub(crate) mod barcode;
+pub(crate) mod beep;
 pub mod buffers;
 pub mod cancel;
 pub mod card;
@@ -21,7 +21,7 @@ pub mod frame_processor;
 pub mod gpus;
 pub mod hdr;
 pub mod hw;
-pub mod media_tags;
+pub(crate) mod media_tags;
 pub mod memory;
 #[cfg(target_os = "macos")]
 pub mod metal;

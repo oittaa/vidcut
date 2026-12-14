@@ -33,7 +33,7 @@ pub struct GeneratorPost {
 }
 
 impl GeneratorPost {
-    pub fn of(image: &ImageFormat) -> Self {
+    pub(crate) fn of(image: &ImageFormat) -> Self {
         Self {
             depth: image.depth(),
             space: image.space(),
@@ -108,10 +108,10 @@ impl Skying {
         [0.15346, -0.26756, 0.06670, 0.26688],
     ];
     const MONTH_DAYS: [u32; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-    pub const HAZE_LEAST: f64 = 2.0;
-    pub const HAZE_SPAN: f64 = 4.0;
+    const HAZE_LEAST: f64 = 2.0;
+    const HAZE_SPAN: f64 = 4.0;
 
-    pub fn of(s: &DaySky) -> Self {
+    pub(crate) fn of(s: &DaySky) -> Self {
         let t = Self::HAZE_LEAST + Self::HAZE_SPAN * s.turbidity.unwrap_or(DaySky::TURBIDITY);
         let sun = Self::sun_of(s);
         let gains = [
@@ -188,10 +188,10 @@ pub struct Escaping {
 }
 
 impl Escaping {
-    pub const ACROSS: f64 = 5.0;
-    pub const ZOOM_STEP: f64 = 1.25;
+    const ACROSS: f64 = 5.0;
+    const ZOOM_STEP: f64 = 1.25;
 
-    pub fn of(m: &Mandelbrot, (w, h): (f64, f64)) -> Self {
+    pub(crate) fn of(m: &Mandelbrot, (w, h): (f64, f64)) -> Self {
         let magnified = Self::ZOOM_STEP.powf(m.magnified() - 1.0);
         Self {
             middle: [w / 2.0 + 0.5, h / 2.0 - 0.5],
@@ -225,7 +225,7 @@ pub struct Ring {
 }
 
 impl Rippling {
-    pub fn of(p: &Plasma, (w, h): (f64, f64)) -> Self {
+    pub(crate) fn of(p: &Plasma, (w, h): (f64, f64)) -> Self {
         let rings = std::array::from_fn(|i| {
             let [x, y] = p.middle(i);
             let scale = (p.size() * p.circle_size(i)).max(Plasma::LEAST_SIZE);
@@ -268,7 +268,7 @@ pub struct Noising {
 }
 
 impl Noising {
-    pub fn of(f: &FastNoise, (w, h): (f64, f64), frame: i64, maps: [bool; 2]) -> Self {
+    pub(crate) fn of(f: &FastNoise, (w, h): (f64, f64), frame: i64, maps: [bool; 2]) -> Self {
         let [cx, cy] = f.middle();
         let [sx, sy] = f.scales();
         Self {
@@ -309,7 +309,7 @@ pub struct Painting {
 }
 
 impl Painting {
-    pub fn of(b: &Background, (w, h): (f64, f64)) -> Self {
+    pub(crate) fn of(b: &Background, (w, h): (f64, f64)) -> Self {
         let pixel = |[x, y]: [f64; 2]| [x * w, (1.0 - y) * h];
         Self {
             fill: b.filled(),
@@ -344,7 +344,7 @@ pub enum Lookup {
 }
 
 impl Lookup {
-    pub fn affine(m: [f64; 6]) -> Self {
+    pub(crate) fn affine(m: [f64; 6]) -> Self {
         Lookup::Plane(rows(m))
     }
 
@@ -375,7 +375,7 @@ pub struct Fold {
     pub frame: [f64; 2],
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Merging {
     pub back: Option<Lookup>,
     pub edges: MergeEdges,
@@ -401,7 +401,7 @@ impl Merging {
         Self::of_sized(m, blend, size, size, masks)
     }
 
-    pub fn of_sized(
+    pub(crate) fn of_sized(
         m: &Merge,
         blend: f64,
         back: (f64, f64),
@@ -417,10 +417,7 @@ impl Merging {
         };
         let lookup = m.lookup_sized(back, fore);
         let made = Self {
-            replaces: false,
             turn,
-            mask_map: None,
-            fold: None,
             widens: true,
             back: lookup.map(Lookup::affine),
             edges: m.edges(),
@@ -434,6 +431,7 @@ impl Merging {
             blend,
             clamp: m.clamps(),
             masks,
+            ..Self::default()
         };
         match m.invert_transform {
             true => made.read_through(lookup, (filter, true), fore),

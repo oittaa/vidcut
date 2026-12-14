@@ -13,7 +13,7 @@ pub const KELVIN_RANGE: RangeInclusive<f64> = 2000.0..=50_000.0;
 pub const TINT_RANGE: RangeInclusive<f64> = -150.0..=150.0;
 pub const DNG_SHARPNESS_RANGE: RangeInclusive<f64> = 0.0..=100.0;
 pub const DNG_SLIDER_RANGE: RangeInclusive<f64> = -100.0..=100.0;
-pub const DNG_DEFAULT_SHARPNESS: f64 = 20.0;
+const DNG_DEFAULT_SHARPNESS: f64 = 20.0;
 pub const DNG_DEFAULT_KELVIN: f64 = 6500.0;
 pub const BRAW_DEFAULT_KELVIN: f64 = 5500.0;
 pub const BRAW_SATURATION_RANGE: RangeInclusive<f64> = 0.0..=4.0;
@@ -22,7 +22,7 @@ pub const BRAW_MIDPOINT_RANGE: RangeInclusive<f64> = 0.0..=1.0;
 pub const BRAW_ROLLOFF_RANGE: RangeInclusive<f64> = 0.0..=2.0;
 pub const BRAW_WHITE_LEVEL_RANGE: RangeInclusive<f64> = 0.0..=2.0;
 pub const BRAW_BLACK_LEVEL_RANGE: RangeInclusive<f64> = -1.0..=1.0;
-pub const BRAW_DEFAULT_MIDPOINT: f64 = 0.38;
+const BRAW_DEFAULT_MIDPOINT: f64 = 0.38;
 
 /// The Camera Raw format of a media file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -44,7 +44,7 @@ impl RawFormat {
         }
     }
 
-    pub fn default_title(self) -> &'static str {
+    fn default_title(self) -> &'static str {
         match self {
             Self::CinemaDng => "CinemaDNG Default",
             Self::BlackmagicRaw => "Blackmagic RAW Default",
@@ -71,7 +71,7 @@ impl RawDecodeQuality {
     pub const DNG_ALL: [Self; 3] = [Self::Full, Self::Half, Self::Quarter];
     pub const BRAW_ALL: [Self; 4] = [Self::Full, Self::Half, Self::Quarter, Self::Eighth];
 
-    pub fn is_full(&self) -> bool {
+    fn is_full(&self) -> bool {
         *self == Self::Full
     }
 
@@ -128,11 +128,11 @@ impl ClipDecodeQuality {
         Self::Eighth,
     ];
 
-    pub fn is_project(&self) -> bool {
+    pub(crate) fn is_project(&self) -> bool {
         *self == Self::Project
     }
 
-    pub fn explicit(self) -> Option<RawDecodeQuality> {
+    fn explicit(self) -> Option<RawDecodeQuality> {
         match self {
             Self::Project => None,
             Self::Full => Some(RawDecodeQuality::Full),
@@ -169,7 +169,7 @@ pub enum ProjectDecodeUsing {
 impl ProjectDecodeUsing {
     pub const ALL: [Self; 3] = [Self::CameraMetadata, Self::Project, Self::FormatDefault];
 
-    pub fn is_camera_metadata(&self) -> bool {
+    fn is_camera_metadata(&self) -> bool {
         *self == Self::CameraMetadata
     }
 
@@ -205,7 +205,7 @@ impl ClipDecodeUsing {
         Self::FormatDefault,
     ];
 
-    pub fn is_project(&self) -> bool {
+    pub(crate) fn is_project(&self) -> bool {
         *self == Self::Project
     }
 
@@ -236,7 +236,7 @@ impl RawColorScience {
     pub const DNG_ALL: [Self; 2] = [Self::CameraMetadata, Self::Gen4];
     pub const BRAW_ALL: [Self; 3] = [Self::CameraMetadata, Self::Gen4, Self::Gen5];
 
-    pub fn is_camera_metadata(&self) -> bool {
+    fn is_camera_metadata(&self) -> bool {
         *self == Self::CameraMetadata
     }
 
@@ -300,7 +300,7 @@ impl WhiteBalancePreset {
         Self::Custom,
     ];
 
-    pub fn is_as_shot(&self) -> bool {
+    fn is_as_shot(&self) -> bool {
         *self == Self::AsShot
     }
 
@@ -317,7 +317,7 @@ impl WhiteBalancePreset {
         }
     }
 
-    pub fn kelvin_tint(self, format: RawFormat) -> Option<(f64, f64)> {
+    fn kelvin_tint(self, format: RawFormat) -> Option<(f64, f64)> {
         match (self, format) {
             (Self::AsShot | Self::Custom, _) => None,
             (Self::Daylight, RawFormat::CinemaDng) => Some((5500.0, 10.0)),
@@ -349,7 +349,7 @@ pub enum DngColorSpace {
 impl DngColorSpace {
     pub const ALL: [Self; 3] = [Self::Rec709, Self::P3D60, Self::BlackmagicDesign];
 
-    pub fn is_rec709(&self) -> bool {
+    fn is_rec709(&self) -> bool {
         *self == Self::Rec709
     }
 
@@ -396,7 +396,7 @@ impl DngGamma {
         Self::BlackmagicDesignVideo,
     ];
 
-    pub fn is_rec709(&self) -> bool {
+    fn is_rec709(&self) -> bool {
         *self == Self::Rec709
     }
 
@@ -445,7 +445,7 @@ impl BrawColorSpace {
         Self::CieXyzD50,
     ];
 
-    pub fn is_bmd(&self) -> bool {
+    fn is_bmd(&self) -> bool {
         *self == Self::BlackmagicDesign
     }
 
@@ -519,7 +519,7 @@ impl BrawGamma {
         Self::Rec2100Pq,
     ];
 
-    pub fn is_film(&self) -> bool {
+    fn is_film(&self) -> bool {
         *self == Self::BlackmagicDesignFilm
     }
 
@@ -587,7 +587,7 @@ pub enum BrawLutSource {
 impl BrawLutSource {
     pub const ALL: [Self; 2] = [Self::Sidecar, Self::Embedded];
 
-    pub fn is_sidecar(&self) -> bool {
+    fn is_sidecar(&self) -> bool {
         *self == Self::Sidecar
     }
 
@@ -648,7 +648,7 @@ macro_rules! development {
         }
 
         impl $settings {
-            pub fn is_default(&self) -> bool {
+            pub(crate) fn is_default(&self) -> bool {
                 *self == Self::default()
             }
 
@@ -681,7 +681,7 @@ macro_rules! development {
                 self
             }
 
-            pub fn change(&mut self, edits: &$change, as_shot: Option<(f64, f64)>) -> Result<()> {
+            pub(crate) fn change(&mut self, edits: &$change, as_shot: Option<(f64, f64)>) -> Result<()> {
                 let own = edits.color_temp.is_some() || edits.tint.is_some();
                 let kept = if own {
                     WhiteBalancePreset::Custom
@@ -807,7 +807,7 @@ impl Default for CinemaDngSettings {
 }
 
 impl CinemaDngSettings {
-    pub fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         if self.color_science == RawColorScience::Gen5 {
             return Err(Error::usage(
                 "CinemaDNG does not support Gen 5 color science",
@@ -929,7 +929,7 @@ impl Default for BrawSettings {
 }
 
 impl BrawSettings {
-    pub fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         if let Some(iso) = self.iso
             && iso == 0
         {
@@ -978,11 +978,11 @@ pub struct ProjectCinemaDng {
 }
 
 impl ProjectCinemaDng {
-    pub fn is_default(&self) -> bool {
+    pub(crate) fn is_default(&self) -> bool {
         *self == Self::default()
     }
 
-    pub fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         if self.decode_quality == RawDecodeQuality::Eighth {
             return Err(Error::usage("CinemaDNG does not support eighth resolution"));
         }
@@ -1015,11 +1015,11 @@ pub struct ProjectBraw {
 }
 
 impl ProjectBraw {
-    pub fn is_default(&self) -> bool {
+    pub(crate) fn is_default(&self) -> bool {
         *self == Self::default()
     }
 
-    pub fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         self.settings.validate()
     }
 }
@@ -1060,7 +1060,7 @@ pub struct ProjectRawChange<S> {
 macro_rules! project_development {
     ($project:ident, $change:ident) => {
         impl $project {
-            pub fn whole(&self) -> ProjectRawChange<$change> {
+            pub(crate) fn whole(&self) -> ProjectRawChange<$change> {
                 ProjectRawChange {
                     decode_quality: Some(self.decode_quality),
                     decode_using: Some(self.decode_using),
@@ -1128,7 +1128,7 @@ pub struct ProjectCameraRaw {
 }
 
 impl ProjectCameraRaw {
-    pub fn is_default(&self) -> bool {
+    pub(crate) fn is_default(&self) -> bool {
         *self == Self::default()
     }
 
@@ -1265,7 +1265,7 @@ impl ClipCameraRaw {
         *self == Self::default()
     }
 
-    pub fn validate(&self, format: RawFormat) -> Result<()> {
+    pub(crate) fn validate(&self, format: RawFormat) -> Result<()> {
         if format == RawFormat::CinemaDng && self.decode_quality == ClipDecodeQuality::Eighth {
             return Err(Error::usage("CinemaDNG does not support eighth resolution"));
         }
@@ -1419,13 +1419,6 @@ impl ResolvedCameraRaw {
         Self {
             decode_quality,
             params,
-        }
-    }
-
-    pub fn format(&self) -> RawFormat {
-        match &self.params {
-            ResolvedRawParams::CinemaDng(_) => RawFormat::CinemaDng,
-            ResolvedRawParams::BlackmagicRaw(_) => RawFormat::BlackmagicRaw,
         }
     }
 

@@ -25,7 +25,7 @@ pub fn graded_clip(p: &Project, at: i64) -> Result<String> {
         .ok_or_else(|| Error::not_found(format!("no clip at frame {at} takes a grade")))
 }
 
-pub fn keyed(g: &Grade) -> bool {
+pub(crate) fn keyed(g: &Grade) -> bool {
     g.is_keyed() || g.kept_layers.iter().any(Grade::is_keyed)
 }
 
@@ -167,7 +167,7 @@ pub fn remove_album(p: &mut Project, pg: &mut PowerGrades, id: &str) -> Result<(
     Ok(())
 }
 
-pub type MovedStills = (
+type MovedStills = (
     Vec<(bool, String)>,
     std::collections::BTreeMap<String, String>,
 );
@@ -339,14 +339,6 @@ fn remember(p: &mut Project, m: Memory) {
     p.memories.retain(|o| o.slot != m.slot);
     p.memories.push(m);
     p.memories.sort_by_key(|o| o.slot);
-}
-
-pub fn number(p: &Project, s: &Still) -> String {
-    number_in(&p.stills, s)
-}
-
-pub fn numbered<'a>(p: &'a Project, album: &str) -> Vec<(&'a Still, String)> {
-    numbered_in(&p.stills, album)
 }
 
 pub fn label(p: &mut Project, pg: &mut PowerGrades, id: &str, text: &str) -> Result<()> {
@@ -1184,7 +1176,6 @@ pub fn import_stills(
 
 #[cfg(test)]
 mod tests {
-
     use vidcut_project::model::{Album, AlbumSort, SortOrder, sorted_albums};
 
     #[test]

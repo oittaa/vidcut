@@ -5,7 +5,7 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup;
 use vidcut_project::lookup::timelines::find;
 use vidcut_project::model::{
-    Marks, Project, RenderRange, Settings, TimelineSettings, Track, TrackKind,
+    Compound, Marks, Project, RenderRange, Settings, TimelineSettings, Track, TrackKind,
 };
 
 fn chosen(p: &Project, timeline: Option<&str>) -> Result<String> {
@@ -174,6 +174,40 @@ pub fn new(p: &mut Project, n: &TimelineNew) -> Result<String> {
     Ok(id)
 }
 
+fn placed_whole(p: &Project, k: &Compound, span: (i64, i64), id: String) -> Result<super::Source> {
+    if span.0 >= span.1 {
+        return Err(Error::invalid(format!(
+            "the In of {} is past its end",
+            k.name
+        )));
+    }
+    let range = lookup::compound::host_span(p, k, span);
+    if range.1 <= range.0 {
+        return Err(Error::invalid(format!(
+            "{} is shorter than one timeline frame",
+            k.name
+        )));
+    }
+    Ok(super::Source {
+        media: String::new(),
+        range,
+        phase: 0.0,
+        video_only: false,
+        audio_only: false,
+        track: None,
+        generator: None,
+        compound: Some(id),
+        decompose: false,
+        inner_tracks: std::collections::BTreeMap::new(),
+        adjustment: false,
+        sound_rows: std::collections::BTreeMap::new(),
+        lead_sound: 0,
+        fixed_tracks: false,
+        backtime: false,
+        parts: None,
+    })
+}
+
 fn source_for_new(
     p: &Project,
     item: &vidcut_commands::TimelineSource,
@@ -215,37 +249,7 @@ fn source_for_new(
             true => lookup::nested::span(p, k),
             false => (0, end),
         };
-        if span.0 >= span.1 {
-            return Err(Error::invalid(format!(
-                "the In of {} is past its end",
-                k.name
-            )));
-        }
-        let range = lookup::compound::host_span(p, k, span);
-        if range.1 <= range.0 {
-            return Err(Error::invalid(format!(
-                "{} is shorter than one timeline frame",
-                k.name
-            )));
-        }
-        return Ok(super::Source {
-            media: String::new(),
-            range,
-            phase: 0.0,
-            video_only: false,
-            audio_only: false,
-            track: None,
-            generator: None,
-            compound: Some(tid),
-            decompose: false,
-            inner_tracks: std::collections::BTreeMap::new(),
-            adjustment: false,
-            sound_rows: std::collections::BTreeMap::new(),
-            lead_sound: 0,
-            fixed_tracks: false,
-            backtime: false,
-            parts: None,
-        });
+        return placed_whole(p, k, span, tid);
     }
     if let Some(query) = &item.compound {
         let cid = super::compound::pooled_id(p, query)?;
@@ -255,37 +259,7 @@ fn source_for_new(
             true => lookup::compound::marked(p, k),
             false => (0, vidcut_project::nesting::length(p, k)),
         };
-        if span.0 >= span.1 {
-            return Err(Error::invalid(format!(
-                "the In of {} is past its end",
-                k.name
-            )));
-        }
-        let range = lookup::compound::host_span(p, k, span);
-        if range.1 <= range.0 {
-            return Err(Error::invalid(format!(
-                "{} is shorter than one timeline frame",
-                k.name
-            )));
-        }
-        return Ok(super::Source {
-            media: String::new(),
-            range,
-            phase: 0.0,
-            video_only: false,
-            audio_only: false,
-            track: None,
-            generator: None,
-            compound: Some(cid),
-            decompose: false,
-            inner_tracks: std::collections::BTreeMap::new(),
-            adjustment: false,
-            sound_rows: std::collections::BTreeMap::new(),
-            lead_sound: 0,
-            fixed_tracks: false,
-            backtime: false,
-            parts: None,
-        });
+        return placed_whole(p, k, span, cid);
     }
     let m = p
         .pooled(&item.media)
@@ -363,7 +337,7 @@ pub fn rename(p: &mut Project, timeline: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn copy_name(p: &Project, name: &str) -> String {
+pub(crate) fn copy_name(p: &Project, name: &str) -> String {
     let used = |n: &str| p.timelines.iter().any(|t| t.name == n);
     let first = format!("{name} copy");
     if !used(&first) {

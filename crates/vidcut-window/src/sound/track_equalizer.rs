@@ -206,13 +206,9 @@ impl Workspace {
                     });
                 });
                 dialog::row(ui, "Type", |ui| {
-                    egui::ComboBox::from_id_salt("track-equalizer-type")
-                        .selected_text(label_of(eq.r#type))
-                        .show_ui(ui, |ui| {
-                            for kind in TYPES {
-                                ui.selectable_value(&mut eq.r#type, kind, label_of(kind));
-                            }
-                        });
+                    dialog::pick(ui, "track-equalizer-type", &mut eq.r#type, TYPES, |kind| {
+                        label_of(kind)
+                    });
                 });
                 let on = eq.on;
                 held |= value_row_if(ui, on, "Gain", &mut eq.gain_db, GAIN, 1, " dB");

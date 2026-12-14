@@ -97,7 +97,7 @@ fn read_preset_file(path: &Path) -> Result<Preset> {
     read_preset_file_as(path, None)
 }
 
-pub fn presets() -> Result<Vec<Preset>> {
+pub(crate) fn presets() -> Result<Vec<Preset>> {
     let mut all = builtin_presets();
     let dir = dirs::config().join("presets");
     let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -138,11 +138,11 @@ fn user_preset_path(name: &str) -> PathBuf {
     preset_file_in(&dirs::config().join("presets"), name)
 }
 
-pub fn is_user_preset(name: &str) -> bool {
+pub(crate) fn is_user_preset(name: &str) -> bool {
     user_preset_path(name).exists()
 }
 
-pub struct PresetSave<'a> {
+pub(crate) struct PresetSave<'a> {
     pub name: &'a str,
     pub title: Option<&'a str>,
     pub description: Option<&'a str>,
@@ -154,7 +154,7 @@ pub struct PresetSave<'a> {
     pub dry_run: bool,
 }
 
-pub fn save_preset(s: &PresetSave<'_>) -> Result<Value> {
+pub(crate) fn save_preset(s: &PresetSave<'_>) -> Result<Value> {
     if s.name.is_empty() {
         return Err(Error::usage("a preset needs a name"));
     }
@@ -198,7 +198,7 @@ pub fn save_preset(s: &PresetSave<'_>) -> Result<Value> {
     Ok(json!({ "preset": preset, "path": path }))
 }
 
-pub fn delete_preset(name: &str, dry_run: bool) -> Result<Value> {
+pub(crate) fn delete_preset(name: &str, dry_run: bool) -> Result<Value> {
     let path = user_preset_path(name);
     if !path.exists() {
         return Err(if builtin_presets().iter().any(|p| p.name == name) {
@@ -233,7 +233,12 @@ fn export_preset_from(p: &Preset, path: &Path, overwrite: bool, dry_run: bool) -
     Ok(json!({ "preset": p, "path": path }))
 }
 
-pub fn export_preset(name: &str, path: &Path, overwrite: bool, dry_run: bool) -> Result<Value> {
+pub(crate) fn export_preset(
+    name: &str,
+    path: &Path,
+    overwrite: bool,
+    dry_run: bool,
+) -> Result<Value> {
     let p = preset(name)?;
     export_preset_from(&p, path, overwrite, dry_run)
 }
@@ -265,7 +270,7 @@ fn import_preset_into(
     Ok(json!({ "preset": p, "path": dest }))
 }
 
-pub fn import_preset(
+pub(crate) fn import_preset(
     path: &Path,
     name: Option<&str>,
     overwrite: bool,
@@ -281,13 +286,13 @@ pub fn import_preset(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TimelineFormat {
+pub(crate) enum TimelineFormat {
     Otio,
     Bundle(bundle::Kind),
 }
 
 impl TimelineFormat {
-    pub fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Otio => "otio",
             Self::Bundle(kind) => kind.name(),
@@ -295,14 +300,14 @@ impl TimelineFormat {
     }
 }
 
-pub fn timeline_format(output: &Path) -> Option<TimelineFormat> {
+pub(crate) fn timeline_format(output: &Path) -> Option<TimelineFormat> {
     match bundle::Kind::of(output) {
         Some(kind) => Some(TimelineFormat::Bundle(kind)),
         None => is_otio(output).then_some(TimelineFormat::Otio),
     }
 }
 
-pub fn timeline_name(p: &Project, project_path: &Path) -> String {
+pub(crate) fn timeline_name(p: &Project, project_path: &Path) -> String {
     if let Some(c) = p.open_compound() {
         return c.name.clone();
     }
@@ -315,12 +320,12 @@ pub fn timeline_name(p: &Project, project_path: &Path) -> String {
     }
 }
 
-pub struct Writing<'a> {
+pub(crate) struct Writing<'a> {
     pub cancel: &'a AtomicBool,
     pub progress: &'a mut dyn FnMut(u64, u64),
 }
 
-pub fn timeline(
+pub(crate) fn timeline(
     p: &Project,
     name: &str,
     params: &ExportParams,
@@ -477,7 +482,10 @@ pub fn timeline(
     Ok(json!({ "outputs": [summary], "notes": notes }))
 }
 
-pub fn refuse_existing(files: &[vidcut_project::subtitles::Beside], overwrite: bool) -> Result<()> {
+pub(crate) fn refuse_existing(
+    files: &[vidcut_project::subtitles::Beside],
+    overwrite: bool,
+) -> Result<()> {
     match files.iter().find(|f| f.path.exists()) {
         Some(f) if !overwrite => Err(Error::invalid(format!(
             "{} exists; pass overwrite to replace it",
@@ -487,7 +495,7 @@ pub fn refuse_existing(files: &[vidcut_project::subtitles::Beside], overwrite: b
     }
 }
 
-pub fn subtitle_files(files: &[vidcut_project::subtitles::Beside]) -> Value {
+pub(crate) fn subtitle_files(files: &[vidcut_project::subtitles::Beside]) -> Value {
     json!(
         files
             .iter()
@@ -502,7 +510,7 @@ pub fn subtitle_files(files: &[vidcut_project::subtitles::Beside]) -> Value {
     )
 }
 
-pub fn subtitle_notes(files: &[vidcut_project::subtitles::Beside]) -> Vec<Value> {
+pub(crate) fn subtitle_notes(files: &[vidcut_project::subtitles::Beside]) -> Vec<Value> {
     files
         .iter()
         .flat_map(|f| {
@@ -517,7 +525,7 @@ pub fn subtitle_notes(files: &[vidcut_project::subtitles::Beside]) -> Vec<Value>
         .collect()
 }
 
-pub fn write_subtitles(files: &[vidcut_project::subtitles::Beside]) -> Result<()> {
+pub(crate) fn write_subtitles(files: &[vidcut_project::subtitles::Beside]) -> Result<()> {
     for f in files {
         vidcut_project::temp::write(&f.path, f.text.as_bytes())
             .map_err(|e| Error::usage(format!("{}: {e}", f.path.display())))?;
@@ -525,7 +533,7 @@ pub fn write_subtitles(files: &[vidcut_project::subtitles::Beside]) -> Result<()
     Ok(())
 }
 
-pub fn subtitles_beside(
+pub(crate) fn subtitles_beside(
     p: &Project,
     prepared: &Prepared,
     params: &ExportParams,
@@ -557,7 +565,7 @@ fn preset(name: &str) -> Result<Preset> {
         .ok_or_else(|| Error::not_found(format!("no preset {name:?}; see `vidcut presets list`")))
 }
 
-pub struct Output {
+pub(crate) struct Output {
     pub clip: Option<String>,
     pub plan: RenderPlan,
     pub range: (i64, i64),
@@ -571,7 +579,7 @@ pub struct Output {
     pub more: Vec<More>,
 }
 
-pub struct More {
+pub(crate) struct More {
     pub path: PathBuf,
     pub numbering: Numbering,
     pub asked: ExportSettings,
@@ -583,7 +591,7 @@ pub struct More {
 }
 
 impl More {
-    pub fn written(&self) -> PathBuf {
+    pub(crate) fn written(&self) -> PathBuf {
         self.settings.first_file(&self.path, &self.numbering)
     }
 }
@@ -699,12 +707,10 @@ fn burn_track(
             })
         }
         None if !nested.is_empty() => Some(engine::subtitles::Track {
-            id: String::new(),
-            name: String::new(),
-            language: None,
             shown: true,
             style: vidcut_project::model::SubtitleStyle::default(),
             cues: export_cues(p, &nested, range, rates),
+            ..engine::subtitles::Track::default()
         }),
         None => None,
     }
@@ -825,7 +831,7 @@ impl Files<'_> {
 }
 
 impl Output {
-    pub fn written(&self) -> PathBuf {
+    pub(crate) fn written(&self) -> PathBuf {
         self.settings.first_file(&self.path, &self.numbering)
     }
 
@@ -854,14 +860,14 @@ impl Output {
     }
 }
 
-pub struct Prepared {
+pub(crate) struct Prepared {
     pub settings: ExportSettings,
     pub preset: Option<String>,
     pub outputs: Vec<Output>,
-    pub encoder_changed: Option<String>,
+    pub(crate) encoder_changed: Option<String>,
     pub offline: Vec<String>,
-    pub proxies_used: Vec<String>,
-    pub unheard_reverb: Vec<String>,
+    pub(crate) proxies_used: Vec<String>,
+    pub(crate) unheard_reverb: Vec<String>,
 }
 
 struct NameTags<'a> {
@@ -1182,7 +1188,7 @@ fn single_paths(
     }
 }
 
-pub fn resolved_job_target(
+pub(crate) fn resolved_job_target(
     params: &ExportParams,
     timeline_id: &str,
     timeline_name: Option<&str>,
@@ -1334,7 +1340,7 @@ fn check_clip_names(params: &ExportParams) -> Result<()> {
     Ok(())
 }
 
-pub fn refuse_written_twice(params: &ExportParams) -> Result<()> {
+pub(crate) fn refuse_written_twice(params: &ExportParams) -> Result<()> {
     if params.more_outputs.is_empty() {
         return Ok(());
     }
@@ -1388,7 +1394,7 @@ pub fn refuse_written_twice(params: &ExportParams) -> Result<()> {
     }
 }
 
-pub fn more_refused(per_clip: bool, settings: &ExportSettings) -> Option<MoreRefused> {
+pub(crate) fn more_refused(per_clip: bool, settings: &ExportSettings) -> Option<MoreRefused> {
     use vidcut_project::export::EncoderChoice;
     if per_clip {
         return Some(MoreRefused::PerClip);
@@ -1502,7 +1508,7 @@ fn chosen_clips(
     Ok((!params.clips.is_empty()).then(|| params.clips.clone()))
 }
 
-pub fn prepare(
+pub(crate) fn prepare(
     p: &Project,
     params: &ExportParams,
     playhead: Option<i64>,
@@ -1631,6 +1637,22 @@ pub fn prepare(
     let tl_title = p.open_name();
     let codec_title = settings.video.as_ref().map_or("", |v| v.codec.title());
     let format_name = settings.container.extension().to_ascii_uppercase();
+    let plan_tags = |plan: &RenderPlan| {
+        let size = (plan.width, plan.height);
+        let (width, height) = (settings.video.as_ref()).map_or(size, |v| v.written_size(size));
+        NameTags {
+            timeline: tl_title,
+            width,
+            height,
+            fps: plan.fps,
+            codec: codec_title,
+            format: &format_name,
+            source: None,
+            clip: None,
+            version: None,
+            index: None,
+        }
+    };
     let mut single_info = None;
     if params.per_clip {
         let mut clips: Vec<_> = proj
@@ -1727,23 +1749,12 @@ pub fn prepare(
                         grade_versions::in_use(p, clip).map(|v| v.shown(cur))
                     })
                     .unwrap_or_else(|| "Version 1".to_string());
-                let (out_w, out_h) = settings
-                    .video
-                    .as_ref()
-                    .map_or((plan.width, plan.height), |v| {
-                        v.written_size((plan.width, plan.height))
-                    });
                 let tags = NameTags {
-                    timeline: tl_title,
-                    width: out_w,
-                    height: out_h,
-                    fps: plan.fps,
-                    codec: codec_title,
-                    format: &format_name,
                     source: Some(&source_stem),
                     clip: Some(&plan.name),
                     version: Some(&version_name),
                     index: Some(i + 1),
+                    ..plan_tags(&plan)
                 };
                 let name = ClipName {
                     index: i + 1,
@@ -1800,24 +1811,7 @@ pub fn prepare(
             None => p.start_tc(),
         };
         let record = origin + a;
-        let (out_w, out_h) = settings
-            .video
-            .as_ref()
-            .map_or((plan.width, plan.height), |v| {
-                v.written_size((plan.width, plan.height))
-            });
-        let tags = NameTags {
-            timeline: tl_title,
-            width: out_w,
-            height: out_h,
-            fps: plan.fps,
-            codec: codec_title,
-            format: &format_name,
-            source: None,
-            clip: None,
-            version: None,
-            index: None,
-        };
+        let tags = plan_tags(&plan);
         let single = single_paths(params, &settings, &tags);
         let mut numbering = settings.numbering(record, drop_frame);
         numbering.timecode = !params.no_timecode;
@@ -1932,7 +1926,7 @@ fn piece_meta(p: &Project, piece: &render::VideoPiece) -> PieceMeta {
         })
 }
 
-pub fn fill_hdr_metadata(p: &mut Project, ids: &[String]) {
+fn fill_hdr_metadata(p: &mut Project, ids: &[String]) {
     let mut decoder = None;
     for id in ids {
         let Some(m) = p.media.get_mut(id) else {
@@ -1963,13 +1957,13 @@ pub fn fill_hdr_metadata(p: &mut Project, ids: &[String]) {
     }
 }
 
-pub struct Measuring<'a> {
+pub(crate) struct Measuring<'a> {
     pub decoder: Option<&'a vidcut_media::hw::GpuDecoder>,
     pub control: &'a vidcut_media::control::RenderControl,
     pub progress: &'a mut dyn FnMut(f64),
 }
 
-pub fn choose_colors(
+pub(crate) fn choose_colors(
     prepared: &mut Prepared,
     p: &Project,
     available: &Availability,
@@ -2227,7 +2221,12 @@ fn choose_output(
     }
 }
 
-pub fn auto_picks(prepared: &Prepared, p: &Project, available: &Availability, gpu: bool) -> Value {
+pub(crate) fn auto_picks(
+    prepared: &Prepared,
+    p: &Project,
+    available: &Availability,
+    gpu: bool,
+) -> Value {
     if prepared.settings.video.is_none() {
         return Value::Null;
     }
@@ -2385,7 +2384,7 @@ fn measure_spans(todo: &[Span], lights: &Lights, m: &mut Measuring<'_>) -> Resul
     Ok(())
 }
 
-pub fn notes(prepared: &Prepared, available: &Availability) -> Vec<Value> {
+pub(crate) fn notes(prepared: &Prepared, available: &Availability) -> Vec<Value> {
     let mut notes: Vec<Value> = prepared
         .encoder_changed
         .iter()
@@ -2536,7 +2535,7 @@ fn describe_more(m: &More, o: &Output, available: &Availability) -> (Value, u64)
     (out, est)
 }
 
-pub fn describe(prepared: &Prepared, available: &Availability) -> Value {
+pub(crate) fn describe(prepared: &Prepared, available: &Availability) -> Value {
     let video = prepared
         .outputs
         .first()
@@ -2624,7 +2623,7 @@ pub fn describe(prepared: &Prepared, available: &Availability) -> Value {
     })
 }
 
-pub fn availability(refresh: bool) -> Availability {
+pub(crate) fn availability(refresh: bool) -> Availability {
     detected(refresh).in_use()
 }
 
@@ -2637,7 +2636,7 @@ fn tested_with() -> String {
     )
 }
 
-pub fn detected(refresh: bool) -> Availability {
+pub(crate) fn detected(refresh: bool) -> Availability {
     let key = tested_with();
     let path = dirs::cache().join("encoders.json");
     if !refresh
@@ -2667,7 +2666,7 @@ pub fn detected(refresh: bool) -> Availability {
     a
 }
 
-pub fn plays(decoding: bool) -> Option<Vec<(String, String)>> {
+pub(crate) fn plays(decoding: bool) -> Option<Vec<(String, String)>> {
     if !decoding {
         return None;
     }
@@ -2705,7 +2704,7 @@ pub fn plays(decoding: bool) -> Option<Vec<(String, String)>> {
     found
 }
 
-pub fn as_preferred(prepared: &mut Prepared, gpu: bool) {
+pub(crate) fn as_preferred(prepared: &mut Prepared, gpu: bool) {
     if let Some(v) = prepared.settings.video.as_mut()
         && let Some(why) = preferred(v, gpu)
     {
@@ -2735,7 +2734,7 @@ fn preferred(v: &mut VideoSettings, gpu: bool) -> Option<String> {
     Some(why)
 }
 
-pub fn unavailable(
+pub(crate) fn unavailable(
     settings: &ExportSettings,
     available: &Availability,
     gpu: bool,
@@ -2766,7 +2765,7 @@ fn video_unavailable(
         .map(|e| e.to_string())
 }
 
-pub fn encodable(available: &Availability, gpu: bool) -> Value {
+pub(crate) fn encodable(available: &Availability, gpu: bool) -> Value {
     use vidcut_project::export::{AudioCodec, AudioSettings, VideoCodec, VideoSettings};
     let key = |v: Value| v.as_str().unwrap_or_default().to_string();
     let video: serde_json::Map<String, Value> = VideoCodec::ALL
@@ -2805,7 +2804,7 @@ pub fn encodable(available: &Availability, gpu: bool) -> Value {
     json!({ "video": video, "audio": audio })
 }
 
-pub fn needs_gpu_info(prepared: &Prepared) -> bool {
+pub(crate) fn needs_gpu_info(prepared: &Prepared) -> bool {
     let more = prepared.outputs.iter().flat_map(|o| &o.more);
     std::iter::once(&prepared.settings)
         .chain(more.map(|m| &m.settings))
@@ -2813,7 +2812,7 @@ pub fn needs_gpu_info(prepared: &Prepared) -> bool {
         .any(|v| v.encoder != EncoderChoice::Cpu)
 }
 
-pub fn completed_clips(prepared: &Prepared, done_outputs: usize) -> Vec<String> {
+fn completed_clips(prepared: &Prepared, done_outputs: usize) -> Vec<String> {
     let mut pending: HashMap<&str, usize> = HashMap::new();
     for o in &prepared.outputs {
         if let Some(id) = o.clip.as_deref() {
@@ -2834,7 +2833,7 @@ pub fn completed_clips(prepared: &Prepared, done_outputs: usize) -> Vec<String> 
     out
 }
 
-pub fn run(
+pub(crate) fn run(
     prepared: &Prepared,
     available: &Availability,
     decoder: Option<&vidcut_media::hw::GpuDecoder>,
@@ -2918,7 +2917,7 @@ fn check(prepared: &Prepared, available: &Availability) -> Result<()> {
     Ok(())
 }
 
-pub fn from_av(e: vidcut_media::error::Error) -> Error {
+pub(crate) fn from_av(e: vidcut_media::error::Error) -> Error {
     if vidcut_media::cancel::is_cancelled(&e) {
         Error::new(ErrorCode::Cancelled, "cancelled")
     } else {
@@ -2926,7 +2925,7 @@ pub fn from_av(e: vidcut_media::error::Error) -> Error {
     }
 }
 
-pub fn av_error(e: &vidcut_media::error::Error, code: ErrorCode, prefix: String) -> Error {
+pub(crate) fn av_error(e: &vidcut_media::error::Error, code: ErrorCode, prefix: String) -> Error {
     let code = match e {
         vidcut_media::error::Error::Missing(_) => ErrorCode::Dependency,
         _ => code,
@@ -2934,7 +2933,7 @@ pub fn av_error(e: &vidcut_media::error::Error, code: ErrorCode, prefix: String)
     Error::new(code, format!("{prefix}{e}"))
 }
 
-pub fn frame(
+pub(crate) fn frame(
     p: &Project,
     at: &TimeSpec,
     out: &Path,
@@ -3045,7 +3044,7 @@ pub fn frame(
     Ok(json!({ "path": out, "frame": frame, "width": w, "height": h }))
 }
 
-pub fn still(plan: &RenderPlan, out: &Path) -> Result<()> {
+pub(crate) fn still(plan: &RenderPlan, out: &Path) -> Result<()> {
     let piece =
         (plan.video.first()).ok_or_else(|| Error::invalid("there is no picture at the frame"))?;
     let frame = plan.range.0;

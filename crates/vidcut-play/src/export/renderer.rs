@@ -48,10 +48,6 @@ impl FrameReader {
         }
     }
 
-    pub fn decoded_on(&self) -> Option<vidcut_media::hw::Kind> {
-        self.frames.as_ref().and_then(|(.., f)| f.decoded_on())
-    }
-
     pub fn rgba(
         &mut self,
         piece: &VideoPiece,

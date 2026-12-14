@@ -1423,7 +1423,7 @@ impl Workspace {
             let vca = p.vca_level_at(t.vca.as_deref(), now);
             let auto = |param: Param| {
                 (!p.followed(t).points(param).is_empty())
-                    .then(|| lookup::automation::value_at(t.head, param, now))
+                    .then(|| lookup::automation::Strip::from(t).value_at(param, now))
             };
             let muted = auto(Param::Mute).map_or(t.muted, |v| v == 1.0);
             let buttons = [
@@ -1470,7 +1470,8 @@ impl Workspace {
                 self.audio_header_outputs(&mut child, at, p, t);
             }
             if let Some(line) = parts.automation {
-                self.timeline.automation_menu(&mut child, line, t);
+                let mut at = child.new_child(egui::UiBuilder::new().max_rect(line));
+                (self.timeline.automation).row_menu(&mut at, t.into(), line.width());
             }
             self.track_meter(child.painter(), parts.meter, &t.id, &meters.of(&t.id));
         }
@@ -1563,7 +1564,7 @@ impl Workspace {
             self.send("track.add", json!({ "kind": "audio" }));
             ui.close();
         }
-        self.timeline.clear_automation_item(ui, t);
+        self.timeline.automation.clear_item(ui, t.into());
         self.audio_header_bus_menu(ui, p, t);
         self.track_type_menu(ui, t);
         let text = match t.clip_count() {

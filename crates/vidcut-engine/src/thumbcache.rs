@@ -6,15 +6,15 @@ use vidcut_project::fingerprint::Origin;
 use vidcut_project::image::Image;
 use vidcut_project::model::Media;
 
-pub const THUMBS: usize = 24;
+pub(crate) const THUMBS: usize = 24;
 
-pub const THUMB_SIZE: (u32, u32) = (192, 108);
+pub(crate) const THUMB_SIZE: (u32, u32) = (192, 108);
 
-pub fn dir() -> PathBuf {
+pub(crate) fn dir() -> PathBuf {
     Kind::Thumbs.dir()
 }
 
-pub fn thumbs_file(media: &Media, origin: &Origin, look: &str) -> PathBuf {
+pub(crate) fn thumbs_file(media: &Media, origin: &Origin, look: &str) -> PathBuf {
     let pictures = media
         .sequence
         .as_ref()
@@ -24,11 +24,11 @@ pub fn thumbs_file(media: &Media, origin: &Origin, look: &str) -> PathBuf {
     Kind::Thumbs.file(origin, &format!("s{THUMBS}-{w}x{h}{pictures}{look}.thumbs"))
 }
 
-pub fn load_thumbs(path: &Path, origin: &Origin) -> Option<(Vec<Image>, Vec<f64>)> {
+pub(crate) fn load_thumbs(path: &Path, origin: &Origin) -> Option<(Vec<Image>, Vec<f64>)> {
     vidcut_draw::thumbs::from_bytes(origin.check(&disk_cache::read(path)?)?)
 }
 
-pub fn has_thumbs(path: &Path) -> bool {
+pub(crate) fn has_thumbs(path: &Path) -> bool {
     let there = path.is_file();
     if there {
         disk_cache::used(path);
@@ -36,24 +36,24 @@ pub fn has_thumbs(path: &Path) -> bool {
     there
 }
 
-pub fn store_thumbs(path: &Path, origin: &Origin, images: &[Image], times: &[f64]) -> bool {
+pub(crate) fn store_thumbs(path: &Path, origin: &Origin, images: &[Image], times: &[f64]) -> bool {
     vidcut_draw::thumbs::to_bytes(images, times)
         .is_ok_and(|bytes| disk_cache::write(path, &origin.stamp(&bytes)).is_ok())
 }
 
-pub const TILE_BLOCK: i64 = 64;
+pub(crate) const TILE_BLOCK: i64 = 64;
 
-pub fn tile_block(origin: &Origin, height: u32, block: i64, look: &str) -> PathBuf {
+pub(crate) fn tile_block(origin: &Origin, height: u32, block: i64, look: &str) -> PathBuf {
     Kind::Thumbs.file(origin, &format!("t{height}-b{block}{look}.thumbs"))
 }
 
-pub fn load_tiles(path: &Path, origin: &Origin) -> Option<Vec<(i64, Image)>> {
+pub(crate) fn load_tiles(path: &Path, origin: &Origin) -> Option<Vec<(i64, Image)>> {
     let (images, frames) =
         vidcut_draw::thumbs::from_bytes(origin.check(&disk_cache::read(path)?)?)?;
     Some(frames.into_iter().map(|f| f as i64).zip(images).collect())
 }
 
-pub fn store_tiles(path: &Path, origin: &Origin, tiles: &[(i64, Image)]) {
+pub(crate) fn store_tiles(path: &Path, origin: &Origin, tiles: &[(i64, Image)]) {
     static WRITING: Mutex<()> = Mutex::new(());
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let mut all = load_tiles(path, origin).unwrap_or_default();
@@ -73,7 +73,7 @@ pub fn store_tiles(path: &Path, origin: &Origin, tiles: &[(i64, Image)]) {
     }
 }
 
-pub fn clear() -> std::io::Result<()> {
+pub(crate) fn clear() -> std::io::Result<()> {
     match std::fs::remove_dir_all(dir()) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),

@@ -306,7 +306,7 @@ impl Stabilizing {
         }
     }
 
-    pub fn is_usual(&self) -> bool {
+    pub(crate) fn is_usual(&self) -> bool {
         self.normal() == Self::default()
     }
 }
@@ -492,11 +492,11 @@ impl Sizing {
         *v == 1.0
     }
 
-    pub fn is_usual(&self) -> bool {
+    pub(crate) fn is_usual(&self) -> bool {
         *self == Self::default()
     }
 
-    pub fn largest_scale(&self) -> f64 {
+    fn largest_scale(&self) -> f64 {
         self.zoom * self.width.max(self.height)
     }
 }
@@ -524,7 +524,7 @@ impl InputSizing {
         self.values.is_usual() && self.keys.is_empty()
     }
 
-    pub fn changes(&self) -> bool {
+    pub(crate) fn changes(&self) -> bool {
         !self.values.is_usual() || self.keys.iter().any(|k| !k.values.is_usual())
     }
 
@@ -776,7 +776,7 @@ impl BlendMode {
         Self::ALL.iter().position(|m| *m == self).unwrap_or(0) as u32
     }
 
-    pub fn is_normal(&self) -> bool {
+    pub(crate) fn is_normal(&self) -> bool {
         *self == Self::Normal
     }
 }

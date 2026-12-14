@@ -1,6 +1,7 @@
 #![warn(clippy::undocumented_unsafe_blocks)]
 
 pub(crate) mod keep;
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub mod share;
 
 pub(crate) use share::{Listed, listed};

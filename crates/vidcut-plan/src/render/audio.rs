@@ -184,7 +184,7 @@ pub struct StripSend {
 
 /// A bus of the timeline: it mixes the strips and the buses that go to
 /// it. Its inserts and Dynamics run on the mix before its fader.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct BusMix {
     /// Its id, as `B2`.
     pub id: String,
@@ -248,7 +248,7 @@ pub(super) fn no_lead(lead: &i64) -> bool {
 
 /// A mix of its own inside the plan: the sound of a compound clip or of a
 /// nested timeline, or the sound that a Sidechain or a ducking reads.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct SoundMix {
     /// The lanes of its tracks.
     pub audio: Vec<Vec<AudioPiece>>,
@@ -464,7 +464,7 @@ pub struct Keyed {
 }
 
 impl Keyed {
-    pub fn db_at(&self, sample: f64) -> f64 {
+    pub(crate) fn db_at(&self, sample: f64) -> f64 {
         vidcut_project::keyframes::value_at(&self.keys, sample / self.per_frame).map_or(0.0, |v| {
             v.clamp(
                 *vidcut_project::fader::GAIN.start(),
@@ -638,7 +638,7 @@ impl PanLaw {
         }
     }
 
-    pub fn is_stereo(&self) -> bool {
+    fn is_stereo(&self) -> bool {
         *self == Self::Stereo
     }
 
@@ -720,7 +720,7 @@ impl AudioPiece {
         }
     }
 
-    pub fn mix_mut(&mut self) -> Option<&mut Arc<SoundMix>> {
+    pub(crate) fn mix_mut(&mut self) -> Option<&mut Arc<SoundMix>> {
         match self {
             Self::Source {
                 from: SoundSource::Mix(m),
@@ -1462,13 +1462,7 @@ fn sidechain_of(p: &Project, source: &str, span: (i64, i64)) -> Result<SoundMix>
 
 pub fn levelled_tracks(p: &Project, ids: &[String], (a, b): (i64, i64)) -> Result<SoundMix> {
     let any_solo = p.any_solo();
-    let mut mix = SoundMix {
-        audio: Vec::new(),
-        strips: Vec::new(),
-        buses: Vec::new(),
-        ducking: Vec::new(),
-        lead: 0,
-    };
+    let mut mix = SoundMix::default();
     for (ti, t) in p.tracks.iter().enumerate() {
         if !ids.contains(&t.id) || !p.audible(t, any_solo) {
             continue;

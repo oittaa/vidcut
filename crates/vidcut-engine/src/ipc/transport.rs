@@ -1,4 +1,5 @@
-pub use imp::{Listener, Stream, exists};
+pub(crate) use imp::Listener;
+pub use imp::{Stream, exists};
 
 #[cfg(any(windows, test))]
 const PIPE_PREFIX: &str = r"\\.\pipe\";
@@ -17,15 +18,15 @@ mod imp {
     use std::path::Path;
     use std::time::Duration;
 
-    pub struct Listener(UnixListener);
+    pub(crate) struct Listener(UnixListener);
 
     impl Listener {
-        pub fn bind(path: &Path) -> io::Result<Self> {
+        pub(crate) fn bind(path: &Path) -> io::Result<Self> {
             let _ = std::fs::remove_file(path);
             UnixListener::bind(path).map(Self)
         }
 
-        pub fn accept(&self) -> io::Result<Stream> {
+        pub(crate) fn accept(&self) -> io::Result<Stream> {
             self.0.accept().map(|(s, _)| Stream(s))
         }
     }
@@ -33,23 +34,23 @@ mod imp {
     pub struct Stream(UnixStream);
 
     impl Stream {
-        pub fn connect(path: &Path) -> io::Result<Self> {
+        pub(crate) fn connect(path: &Path) -> io::Result<Self> {
             UnixStream::connect(path).map(Self)
         }
 
-        pub fn try_clone(&self) -> io::Result<Self> {
+        pub(crate) fn try_clone(&self) -> io::Result<Self> {
             self.0.try_clone().map(Self)
         }
 
-        pub fn shutdown(&self) -> io::Result<()> {
+        pub(crate) fn shutdown(&self) -> io::Result<()> {
             self.0.shutdown(Shutdown::Both)
         }
 
-        pub fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        pub(crate) fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
             self.0.set_read_timeout(timeout)
         }
 
-        pub fn peer_gone(&self) -> bool {
+        pub(crate) fn peer_gone(&self) -> bool {
             use std::os::fd::AsRawFd;
             let mut pfd = libc::pollfd {
                 fd: self.0.as_raw_fd(),
@@ -272,7 +273,7 @@ mod imp {
         Ok(Handle(h))
     }
 
-    pub struct Listener {
+    pub(crate) struct Listener {
         name: Vec<u16>,
         security: Security,
         next: Mutex<Option<Handle>>,
@@ -280,7 +281,7 @@ mod imp {
     }
 
     impl Listener {
-        pub fn bind(path: &Path) -> io::Result<Self> {
+        pub(crate) fn bind(path: &Path) -> io::Result<Self> {
             let name = pipe_name(path);
             let security = Security::this_user()?;
             let first = instance(&name, &security, true)?;
@@ -292,7 +293,7 @@ mod imp {
             })
         }
 
-        pub fn accept(&self) -> io::Result<Stream> {
+        pub(crate) fn accept(&self) -> io::Result<Stream> {
             loop {
                 let waiting = self.next.lock().unwrap_or_else(|e| e.into_inner()).take();
                 let pipe = match waiting {
@@ -354,7 +355,7 @@ mod imp {
             })
         }
 
-        pub fn connect(path: &Path) -> io::Result<Self> {
+        pub(crate) fn connect(path: &Path) -> io::Result<Self> {
             let name = pipe_name(path);
             let until = Instant::now() + Duration::from_secs(5);
             loop {
@@ -383,27 +384,27 @@ mod imp {
             }
         }
 
-        pub fn try_clone(&self) -> io::Result<Self> {
+        pub(crate) fn try_clone(&self) -> io::Result<Self> {
             Ok(Self {
                 end: self.end.clone(),
                 event: event()?,
             })
         }
 
-        pub fn shutdown(&self) -> io::Result<()> {
+        pub(crate) fn shutdown(&self) -> io::Result<()> {
             self.end.down.store(true, Ordering::Release);
             // SAFETY: an open pipe; `transfer` waits out each cancelled call before its buffers go.
             unsafe { CancelIoEx(self.end.pipe.0, null()) };
             Ok(())
         }
 
-        pub fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        pub(crate) fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
             let ms = timeout.map_or(0, |t| t.as_millis().clamp(1, u128::from(u64::MAX)) as u64);
             self.end.timeout_ms.store(ms, Ordering::Release);
             Ok(())
         }
 
-        pub fn peer_gone(&self) -> bool {
+        pub(crate) fn peer_gone(&self) -> bool {
             let mut available = 0u32;
             // SAFETY: peeks at nothing, only asks how much is there.
             let ok = unsafe {

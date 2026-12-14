@@ -60,7 +60,7 @@ impl IndexRow {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct MarkerRow {
     pub number: usize,
     pub id: String,
@@ -100,7 +100,6 @@ pub fn marker_rows(p: &Project, color: Option<&str>, include_clips: bool) -> Vec
             0,
             0,
             MarkerRow {
-                number: 0,
                 id: k.id.clone(),
                 name: k.name.clone(),
                 color: k.color.clone(),
@@ -112,10 +111,9 @@ pub fn marker_rows(p: &Project, color: Option<&str>, include_clips: bool) -> Vec
                 start_tc: p.timecode(k.at),
                 end_tc: p.timecode(end),
                 duration_tc: p.length_timecode(dur),
-                track: None,
-                clip: None,
                 media: media_at.as_ref().map(|(m, _)| m.clone()),
                 source_frame: media_at.as_ref().map(|(_, f)| *f),
+                ..MarkerRow::default()
             },
         ));
     }

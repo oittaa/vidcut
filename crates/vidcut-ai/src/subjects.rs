@@ -13,10 +13,10 @@ use vidcut_media::ffmpeg::{format, frame, software::scaling};
 use vidcut_project::export::notes::Progress;
 
 mod net;
-pub mod ppocr;
-pub mod retinaface;
-pub mod yolox;
-pub mod yunet;
+pub(crate) mod ppocr;
+pub(crate) mod retinaface;
+pub(crate) mod yolox;
+pub(crate) mod yunet;
 
 const STEP: u32 = 32;
 
@@ -173,7 +173,7 @@ impl Net {
     }
 }
 
-pub fn of(id: &str) -> Option<(Subject, FindModel)> {
+pub(crate) fn of(id: &str) -> Option<(Subject, FindModel)> {
     let pairs = Subject::ALL
         .into_iter()
         .flat_map(|s| FindModel::ALL.map(|m| (s, m)));
@@ -196,7 +196,7 @@ pub fn get_ready(dir: &Path, subject: Subject, model: FindModel, download: bool)
     models::ready(dir, &file(subject, model), download)
 }
 
-pub fn inspect(
+pub(crate) fn inspect(
     dir: &Path,
     (subject, model): (Subject, FindModel),
     download: bool,
@@ -210,7 +210,7 @@ pub fn inspect(
     Net::load((subject, model), &path, (side, side), on_gpu).map(drop)
 }
 
-pub fn uses_gpu(subject: Subject, model: FindModel, gpu: bool) -> bool {
+pub(crate) fn uses_gpu(subject: Subject, model: FindModel, gpu: bool) -> bool {
     slow(subject, model) || (gpu && matches!(subject, Subject::Person | Subject::Vehicle))
 }
 

@@ -594,7 +594,7 @@ impl Workspace {
             .project()
             .and_then(|p| p.subtitle_track(track))
             .map(|t| t.style.clone());
-        let looks = self.inspector.looks().of(LookKind::Subtitles).to_vec();
+        let looks = self.inspector.looks(LookKind::Subtitles).to_vec();
         ui.menu_button("Apply Look", |ui| {
             for (i, l) in looks.iter().enumerate() {
                 let Styled::Subtitles(s) = &l.styled else {

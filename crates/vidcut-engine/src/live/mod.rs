@@ -1,6 +1,6 @@
 mod clipboard;
 mod dispatch;
-pub mod draw;
+pub(crate) mod draw;
 mod drops;
 mod export;
 mod handle;

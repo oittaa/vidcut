@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use vidcut_project::model::TrackKind;
 
-pub const SMART_SWITCH_MIN_DURATION: f64 = 1.0;
-pub const SMART_SWITCH_DELAY: f64 = 0.3;
+pub(crate) const SMART_SWITCH_MIN_DURATION: f64 = 1.0;
+pub(crate) const SMART_SWITCH_DELAY: f64 = 0.3;
 
 pub type ClipRef = String;
 
@@ -60,7 +60,7 @@ pub enum RegisterScope {
     Global,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RegisterSummary {
     pub slot: u8,
     pub scope: RegisterScope,

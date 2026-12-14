@@ -555,7 +555,7 @@ impl Workspace {
     }
 
     pub(crate) fn capture_key(&mut self, ctx: &egui::Context) -> bool {
-        if let Some(action) = self.pages.palette().capturing {
+        if let Some(action) = self.pages.capturing() {
             let mut canceled = false;
             ctx.input_mut(|i| {
                 i.events.retain(|e| {
@@ -574,8 +574,7 @@ impl Workspace {
                 });
             });
             if canceled {
-                self.pages.palette().capturing = None;
-                self.pages.palette().capture_error = None;
+                self.pages.end_capture(None);
                 return true;
             }
             let in_force = self.snap.bindings.clone();
@@ -608,8 +607,8 @@ impl Workspace {
                     .find(|o| *o != action)
             };
             if let Some(other) = owner.or_else(shared).filter(|o| *o != action && !had) {
-                self.pages.palette().capture_error =
-                    Some(format!("{} is used by {}", combo.shown(), other.title()));
+                let why = format!("{} is used by {}", combo.shown(), other.title());
+                self.pages.capture_failed(why);
                 return true;
             }
             let mut keys: Vec<String> = in_force.keys(action).iter().map(Combo::shown).collect();
@@ -620,14 +619,9 @@ impl Workspace {
                 keys[0] = shown;
             }
             keys.dedup();
-            self.pages.palette().capturing = None;
-            self.pages.palette().capture_error = None;
-            self.pages.palette().rebind_ask = Some(Ask::send(
-                &self.live,
-                ctx,
-                "keys.set",
-                json!({ "action": action, "keys": keys }),
-            ));
+            let set = json!({ "action": action, "keys": keys });
+            self.pages
+                .end_capture(Some(Ask::send(&self.live, ctx, "keys.set", set)));
             return true;
         }
         if self.dialogs.preferences.capture.is_none() {
@@ -746,7 +740,7 @@ impl Workspace {
                     ) {
                         tiles.set_prefs(&t);
                     }
-                    self.sound.plugins().reload_prefs();
+                    self.sound.reread_plugins();
                     ui_state.larger_w = n(&p["proxies"]["larger_than"][0]);
                     ui_state.larger_h = n(&p["proxies"]["larger_than"][1]);
                     ui_state.mbps = n(&p["proxies"]["above_mbps"]);
@@ -827,7 +821,7 @@ impl Workspace {
                 patch = Some(json!({ "audio_plugins": { "folders": folders } }));
             }
         }
-        let plugins_ui = self.sound.plugins();
+        let sound_ui = &mut self.sound;
         if let Some(listed) = ui_state.listing.as_ref().and_then(|r| r.try_recv().ok()) {
             ui_state.audio_outputs = Some(listed);
             ui_state.listing = None;
@@ -905,8 +899,7 @@ impl Workspace {
                                     Page::Memory => memory(ui, &state, busy, ui_state, &mut patch),
                                     Page::Sound => sound(ui, &state, busy, ui_state, &mut patch),
                                     Page::AudioPlugins => audio_plugins(
-                                        ui, &state, busy, ui_state, plugins_ui, &dialogs,
-                                        &mut patch,
+                                        ui, &state, busy, ui_state, sound_ui, &dialogs, &mut patch,
                                     ),
                                     Page::Cache => cache(ui, &state, busy, ui_state, &mut patch),
                                     Page::Services => {
@@ -1773,7 +1766,7 @@ fn audio_plugins(
     state: &Value,
     busy: bool,
     ui_state: &mut PreferencesUi,
-    plugins_ui: &mut crate::sound::plugin_window::PluginsUi,
+    sound: &mut crate::sound::SoundUi,
     dialogs: &std::sync::Arc<dyn crate::export::Dialogs>,
     patch: &mut Option<Value>,
 ) {
@@ -1855,30 +1848,26 @@ fn audio_plugins(
         });
 
         ui.horizontal(|ui| {
-            let scanning = plugins_ui.scanning.is_some();
+            let scanning = sound.scanning_plugins();
             if ui
                 .add_enabled(!scanning, egui::Button::new("Rescan"))
                 .clicked()
             {
-                plugins_ui.start_scan(ui.ctx(), false);
+                sound.scan_plugins(ui.ctx(), false);
             }
-            let has_failed = plugins_ui
-                .catalog
-                .as_ref()
-                .is_some_and(|c| !c.failed.is_empty());
+            let has_failed = sound.plugin_catalog().is_some_and(|c| !c.failed.is_empty());
             if has_failed
                 && ui
                     .add_enabled(!scanning, egui::Button::new("Retry Failed"))
                     .clicked()
             {
-                plugins_ui.start_scan(ui.ctx(), true);
+                sound.scan_plugins(ui.ctx(), true);
             }
             if scanning {
                 ui.spinner();
             }
-            let all_ids: Vec<String> = plugins_ui
-                .catalog
-                .as_ref()
+            let all_ids: Vec<String> = sound
+                .plugin_catalog()
                 .map(|c| c.plugins.iter().map(|p| p.id.clone()).collect())
                 .unwrap_or_default();
             if ui
@@ -1902,7 +1891,7 @@ fn audio_plugins(
         });
 
         ui.label(RichText::new("Available Plugins").strong());
-        let Some(cat) = plugins_ui.catalog.clone() else {
+        let Some(cat) = sound.plugin_catalog().cloned() else {
             ui.label(dim("Scanning Audio Plugins"));
             return;
         };

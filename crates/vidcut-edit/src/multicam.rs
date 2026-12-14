@@ -45,7 +45,7 @@ pub struct Layout {
     pub pairs: Vec<SoundPair>,
 }
 
-pub const SOUND_MATCH_SCORE: f32 = 12.0;
+const SOUND_MATCH_SCORE: f32 = 12.0;
 
 const SAME_LEVEL_DB: f32 = 0.01;
 
@@ -78,7 +78,7 @@ const PICK_SECONDS: f64 = 5.0;
 
 type Placed<'a> = (&'a Media, i64, Range<i64>);
 
-pub fn timeline_frames(p: &Project, frames: i64) -> i64 {
+fn timeline_frames(p: &Project, frames: i64) -> i64 {
     rescale(frames, p.settings.fps, p.fps())
 }
 

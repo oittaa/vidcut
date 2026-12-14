@@ -31,7 +31,7 @@ const SPLITTER_H: f32 = 5.0;
 const MIN_PANE_H: f32 = 90.0;
 const WHEEL_ZOOM_POINTS: f32 = 200.0;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct StackedPane {
     pub(super) tabs: Vec<Option<String>>,
     pub(super) active_tab: usize,
@@ -44,10 +44,8 @@ impl StackedPane {
     pub(super) fn new(timeline: Option<String>, ppf: f64) -> Self {
         Self {
             tabs: vec![timeline],
-            active_tab: 0,
-            scroll: 0.0,
             ppf,
-            rows_lift: 0.0,
+            ..Self::default()
         }
     }
 
@@ -1857,10 +1855,7 @@ impl Workspace {
             scroll,
             ppf,
             lift,
-            ruler_seek: None,
-            clicked_clip: None,
-            clicked_empty: false,
-            started_drag: None,
+            ..SecondaryOut::default()
         };
 
         if resp.hovered() {
@@ -2193,6 +2188,7 @@ enum BarClick {
     OpenSource(String),
 }
 
+#[derive(Default)]
 struct SecondaryOut {
     scroll: f64,
     ppf: f64,

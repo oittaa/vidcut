@@ -11,17 +11,17 @@ use eframe::egui::{
 
 use vidcut_project::lookup;
 
-pub const KEY_ON: Color32 = Color32::from_rgb(240, 140, 0);
-pub const SPEED_KEY_ON: Color32 = Color32::from_rgb(230, 50, 50);
-pub const LANE_LINE: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 60);
-pub const WINDOW_ON: Color32 = Color32::from_rgb(220, 50, 50);
-pub const SOLO_SAFE: Color32 = Color32::from_rgb(70, 130, 230);
-pub const AUTOMATION: Color32 = Color32::from_rgb(90, 220, 120);
-pub const RECORDING: Color32 = Color32::from_rgb(235, 70, 60);
-pub const TRIM: Color32 = Color32::from_rgb(235, 200, 60);
-pub const REMOTE_LINK: Color32 = Color32::from_rgb(235, 110, 170);
+pub(crate) const KEY_ON: Color32 = Color32::from_rgb(240, 140, 0);
+pub(crate) const SPEED_KEY_ON: Color32 = Color32::from_rgb(230, 50, 50);
+pub(crate) const LANE_LINE: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 60);
+pub(crate) const WINDOW_ON: Color32 = Color32::from_rgb(220, 50, 50);
+pub(crate) const SOLO_SAFE: Color32 = Color32::from_rgb(70, 130, 230);
+pub(crate) const AUTOMATION: Color32 = Color32::from_rgb(90, 220, 120);
+pub(crate) const RECORDING: Color32 = Color32::from_rgb(235, 70, 60);
+pub(crate) const TRIM: Color32 = Color32::from_rgb(235, 200, 60);
+pub(crate) const REMOTE_LINK: Color32 = Color32::from_rgb(235, 110, 170);
 
-pub type Colors = themes::Colors<Color32>;
+pub(crate) type Colors = themes::Colors<Color32>;
 
 thread_local! {
     static CURRENT: RefCell<(Rc<Theme>, Colors)> = RefCell::new(dressed(themes::default_theme()));
@@ -37,15 +37,18 @@ fn dressed(theme: &Theme) -> (Rc<Theme>, Colors) {
     (Rc::new(theme.clone()), theme.colors.map(egui_color))
 }
 
-pub fn current() -> Rc<Theme> {
+pub(crate) fn current() -> Rc<Theme> {
     CURRENT.with(|t| t.borrow().0.clone())
 }
 
-pub fn colors() -> Colors {
+pub(crate) fn colors() -> Colors {
     CURRENT.with(|t| t.borrow().1)
 }
 
-pub fn waveform_bands(style: vidcut_commands::WaveformStyle, bg: Color32) -> Option<[Color32; 3]> {
+pub(crate) fn waveform_bands(
+    style: vidcut_commands::WaveformStyle,
+    bg: Color32,
+) -> Option<[Color32; 3]> {
     let c = colors();
     match style {
         vidcut_commands::WaveformStyle::Classic => None,
@@ -75,11 +78,11 @@ fn tonal_bands(bg: Color32) -> [Color32; 3] {
     }
 }
 
-pub fn clip_corners() -> CornerRadius {
+pub(crate) fn clip_corners() -> CornerRadius {
     CornerRadius::same(current().shape.clips)
 }
 
-pub fn apply(ctx: &egui::Context, theme: &Theme) {
+pub(crate) fn apply(ctx: &egui::Context, theme: &Theme) {
     CURRENT.with(|t| *t.borrow_mut() = dressed(theme));
     if FONTS.with(|f| f.borrow().as_ref() != Some(&theme.fonts)) {
         ctx.set_fonts(font_definitions(&theme.fonts));
@@ -333,7 +336,7 @@ fn capitals_down(ascent: f32, descent: f32, gap: f32, cap: f32, em: f32) -> f32 
     (line_middle - capitals_middle) / em
 }
 
-pub fn bar() -> egui::Frame {
+pub(crate) fn bar() -> egui::Frame {
     let t = current();
     let [x, y] = t.shape.bar_padding;
     egui::Frame::new()
@@ -341,7 +344,7 @@ pub fn bar() -> egui::Frame {
         .inner_margin(egui::Margin::symmetric(x, y))
 }
 
-pub fn card(fill: Color32) -> egui::Frame {
+pub(crate) fn card(fill: Color32) -> egui::Frame {
     let t = current();
     let s = &t.shape;
     let fill = match t.decoration.style {
@@ -361,14 +364,18 @@ pub fn card(fill: Color32) -> egui::Frame {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Deco {
+pub(crate) enum Deco {
     Bar,
     Status,
     Card,
     Viewer,
 }
 
-pub fn decorated<R>(ui: &mut egui::Ui, deco: Deco, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+pub(crate) fn decorated<R>(
+    ui: &mut egui::Ui,
+    deco: Deco,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
     let t = current();
     if t.decoration.style == Style::None {
         return add(ui);
@@ -389,7 +396,7 @@ pub fn decorated<R>(ui: &mut egui::Ui, deco: Deco, add: impl FnOnce(&mut egui::U
     r
 }
 
-pub fn playhead_glow(painter: &egui::Painter, line: [Pos2; 2], color: Color32) {
+pub(crate) fn playhead_glow(painter: &egui::Painter, line: [Pos2; 2], color: Color32) {
     if current().decoration.style == Style::None {
         return;
     }
@@ -684,14 +691,14 @@ fn marks(r: Rect, color: Color32, out: &mut Vec<Shape>) {
     }
 }
 
-pub fn clip_color(name: &str) -> Option<Color32> {
+pub(crate) fn clip_color(name: &str) -> Option<Color32> {
     lookup::CLIP_COLORS
         .iter()
         .find(|(n, _)| *n == name)
         .map(|(_, [r, g, b])| Color32::from_rgb(*r, *g, *b))
 }
 
-pub fn color_title(name: &str) -> String {
+pub(crate) fn color_title(name: &str) -> String {
     let mut title = name.to_string();
     if let Some(first) = title.get_mut(..1) {
         first.make_ascii_uppercase();
@@ -699,12 +706,12 @@ pub fn color_title(name: &str) -> String {
     title
 }
 
-pub fn same_color<'a>(mut colors: impl Iterator<Item = Option<&'a str>>) -> Option<&'a str> {
+pub(crate) fn same_color<'a>(mut colors: impl Iterator<Item = Option<&'a str>>) -> Option<&'a str> {
     let first = colors.next()??;
     colors.all(|c| c == Some(first)).then_some(first)
 }
 
-pub fn clip_color_menu(ui: &mut egui::Ui, current: Option<&str>) -> Option<String> {
+pub(crate) fn clip_color_menu(ui: &mut egui::Ui, current: Option<&str>) -> Option<String> {
     let mut picked = None;
     for (name, [r, g, b]) in lookup::CLIP_COLORS {
         let title = color_title(name);
@@ -732,7 +739,7 @@ pub fn clip_color_menu(ui: &mut egui::Ui, current: Option<&str>) -> Option<Strin
     picked
 }
 
-pub fn track_color_menu(ui: &mut egui::Ui, current: Option<&str>) -> Option<String> {
+pub(crate) fn track_color_menu(ui: &mut egui::Ui, current: Option<&str>) -> Option<String> {
     let mut picked = None;
     if ui
         .add(egui::Button::selectable(current.is_none(), "Default Color"))

@@ -7,6 +7,7 @@ pub(crate) mod screens;
 
 use crate::bridge::{GuiChange, GuiState};
 use vidcut_commands::{GuiPanel, LayoutPreset, Page};
+use vidcut_project::shortcuts::Action;
 
 #[derive(Default)]
 pub(crate) struct PagesUi {
@@ -194,7 +195,23 @@ impl PagesUi {
         self.edit.key_window = on;
     }
 
-    pub(crate) fn palette(&mut self) -> &mut palette::PaletteState {
-        &mut self.palette
+    pub(crate) fn palette_open(&self) -> bool {
+        self.palette.open
+    }
+
+    pub(crate) fn capturing(&self) -> Option<Action> {
+        self.palette.capturing
+    }
+
+    pub(crate) fn capture_failed(&mut self, why: String) {
+        self.palette.capture_error = Some(why);
+    }
+
+    pub(crate) fn end_capture(&mut self, rebind: Option<crate::export::Ask>) {
+        self.palette.capturing = None;
+        self.palette.capture_error = None;
+        if rebind.is_some() {
+            self.palette.rebind_ask = rebind;
+        }
     }
 }

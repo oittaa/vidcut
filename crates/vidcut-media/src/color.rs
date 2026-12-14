@@ -78,7 +78,7 @@ pub fn hdr_of(f: &frame::Video) -> Option<Hdr> {
     hdr_of_transfer(unsafe { (*f.as_ptr()).color_trc })
 }
 
-pub fn hdr_of_transfer(trc: ffi::AVColorTransferCharacteristic) -> Option<Hdr> {
+fn hdr_of_transfer(trc: ffi::AVColorTransferCharacteristic) -> Option<Hdr> {
     use ffi::AVColorTransferCharacteristic as T;
     match trc {
         T::AVCOL_TRC_SMPTE2084 => Some(Hdr::Pq),
@@ -168,7 +168,7 @@ pub fn shader_colors(colors: Colors) -> ShaderColors {
     }
 }
 
-pub fn timeline_matrix(space: TimelineSpace) -> Matrix {
+fn timeline_matrix(space: TimelineSpace) -> Matrix {
     match space {
         TimelineSpace::Rec2020 | TimelineSpace::Pq | TimelineSpace::Hlg => Matrix::Bt2020,
         TimelineSpace::Sdr
@@ -201,6 +201,7 @@ fn source_primaries(colors: Colors) -> Primaries {
     colors.primaries
 }
 
+#[cfg(feature = "dev-tools")]
 pub fn to_bt2020(colors: Colors) -> [[f64; 3]; 3] {
     gamut(source_primaries(colors), Primaries::Bt2020)
 }

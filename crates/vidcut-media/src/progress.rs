@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use vidcut_project::export::notes::{Note, Progress};
 
-pub type Report = Box<dyn FnMut(&Path, Progress)>;
+type Report = Box<dyn FnMut(&Path, Progress)>;
 
 thread_local! {
     static REPORT: RefCell<Option<Report>> = const { RefCell::new(None) };
@@ -42,7 +42,7 @@ pub fn report(path: &Path, progress: Progress) {
     });
 }
 
-pub type Notes = Arc<dyn Fn(Note) + Send + Sync>;
+type Notes = Arc<dyn Fn(Note) + Send + Sync>;
 
 thread_local! {
     static NOTES: RefCell<Option<Notes>> = const { RefCell::new(None) };

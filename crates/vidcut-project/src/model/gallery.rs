@@ -56,7 +56,7 @@ pub struct PowerGrades {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stills: Vec<Still>,
     pub next_album: u64,
-    pub next_still: u64,
+    pub(crate) next_still: u64,
 }
 
 impl Default for PowerGrades {
@@ -366,7 +366,7 @@ impl SplitScreenMode {
 /// Post-Clip grade. The picture of each clip in the group goes through the
 /// Pre-Clip grade, then each node stack layer of its clip grade, then the
 /// Post-Clip grade.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ColorGroup {
     /// `cg<N>`, never reused.
     pub id: String,
@@ -429,7 +429,7 @@ impl ColorGroup {
             .flatten()
     }
 
-    pub fn grade(&self, side: crate::grade::GroupGrade) -> Option<&Copied<Grade>> {
+    pub(crate) fn grade(&self, side: crate::grade::GroupGrade) -> Option<&Copied<Grade>> {
         match side {
             crate::grade::GroupGrade::Pre => self.pre.as_ref(),
             crate::grade::GroupGrade::Post => self.post.as_ref(),
@@ -443,7 +443,7 @@ impl ColorGroup {
         }
     }
 
-    pub fn acts(&self) -> bool {
+    pub(crate) fn acts(&self) -> bool {
         self.pre.is_some() || self.post.is_some()
     }
 }
@@ -586,7 +586,7 @@ impl StillFormat {
         !matches!(self, Self::Drx)
     }
 
-    pub fn from_extension(ext: &str) -> Option<Self> {
+    pub(crate) fn from_extension(ext: &str) -> Option<Self> {
         match ext.to_ascii_lowercase().as_str() {
             "dpx" => Some(Self::Dpx),
             "cin" => Some(Self::Cin),

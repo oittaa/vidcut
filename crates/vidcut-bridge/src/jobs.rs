@@ -261,7 +261,7 @@ impl JobInfo {
         self.active_elapsed_at(Instant::now())
     }
 
-    pub fn active_elapsed_at(&self, now: Instant) -> f64 {
+    fn active_elapsed_at(&self, now: Instant) -> f64 {
         let since = self
             .paused_since
             .map_or(Duration::ZERO, |s| now.saturating_duration_since(s));

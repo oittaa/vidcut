@@ -12,7 +12,7 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{Project, TrackClip};
 use vidcut_project::time::Rational;
 
-pub const SLOTS: usize = 5;
+const SLOTS: usize = 5;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Register {
@@ -93,7 +93,7 @@ pub fn check_slot(slot: u8) -> Result<usize> {
     Ok(usize::from(slot - 1))
 }
 
-pub fn global_path(config_dir: &Path) -> PathBuf {
+fn global_path(config_dir: &Path) -> PathBuf {
     config_dir.join("registers.json")
 }
 
@@ -259,13 +259,8 @@ pub fn summaries(scope: RegisterScope, slots: &Slots) -> Vec<RegisterSummary> {
             let blank = RegisterSummary {
                 slot: (i + 1) as u8,
                 scope,
-                filled: false,
-                name: String::new(),
-                attributes: Vec::new(),
                 keyframes: PasteKeyTiming::Maintain,
-                ripple: false,
-                saved_at: None,
-                error: None,
+                ..RegisterSummary::default()
             };
             match slot {
                 Slot::Filled(r) => RegisterSummary {

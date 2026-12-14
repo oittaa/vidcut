@@ -5,8 +5,9 @@ use vidcut_plan::place::{Placing, Program, Work, Working};
 use vidcut_project::lru::Lru;
 use vidcut_project::place::Level;
 
-use super::{Gpu, MIXING, PRE_RESAMPLED, PictureBind, begin, sharpen, vignette};
+use super::{Gpu, MIXING, PRE_RESAMPLED, PictureBind, begin, pipes, sharpen, vignette};
 use crate::burn::FontSet;
+use vidcut_media::compute;
 
 mod compose;
 mod effects;
@@ -417,90 +418,21 @@ pub(super) struct Pipes {
 
 impl Pipes {
     pub(super) fn new(device: &wgpu::Device, shader: &wgpu::ShaderModule) -> Self {
-        let texture = |binding| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
-            count: None,
-        };
-        let buffer = |binding, ty, dynamic| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty,
-                has_dynamic_offset: dynamic,
-                min_binding_size: None,
-            },
-            count: None,
-        };
-        let params = buffer(0, wgpu::BufferBindingType::Uniform, true);
+        let stage = wgpu::ShaderStages::FRAGMENT;
+        let texture = |binding| pipes::texture(stage, true, binding);
+        let params = pipes::uniform(stage, true, 0);
         let views = [texture(1), texture(2), texture(14), texture(15)];
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("vidcut blur"),
-            entries: &[params, views[0], views[1], views[2], views[3]],
-        });
-        let read = wgpu::BufferBindingType::Storage { read_only: true };
-        let reading = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("vidcut blur"),
-            entries: &[
-                params,
-                views[0],
-                views[1],
-                views[2],
-                views[3],
-                buffer(3, read, false),
-            ],
-        });
-        let of = |layout: &wgpu::BindGroupLayout| {
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("vidcut blur"),
-                bind_group_layouts: &[Some(layout)],
-                immediate_size: 0,
-            })
-        };
+        let [a, b, c, d] = views;
+        let layout = pipes::group(device, "vidcut blur", &[params, a, b, c, d]);
+        let lists = pipes::storage(stage, true, 3);
+        let reading = pipes::group(device, "vidcut blur", &[params, a, b, c, d, lists]);
+        let of = |layout| pipes::layout(device, "vidcut blur", &[layout]);
         let pipeline = |layout: &wgpu::PipelineLayout, entry: &str| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(entry),
-                layout: Some(layout),
-                vertex: wgpu::VertexState {
-                    module: shader,
-                    entry_point: Some("vs"),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: shader,
-                    entry_point: Some(entry),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: MIXING,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
+            pipes::drawing(device, entry, Some(layout), (shader, entry), (MIXING, None))
         };
         let plain = of(&layout);
         let read_pipe = of(&reading);
-        let computing = |entry: &str| {
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some(entry),
-                layout: None,
-                module: shader,
-                entry_point: Some(entry),
-                compilation_options: Default::default(),
-                cache: None,
-            })
-        };
+        let computing = |entry: &str| compute::entry(device, entry, None, (shader, entry));
         let empty_strokes = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("vidcut empty qualifier strokes"),
             size: 4,

@@ -99,7 +99,7 @@ impl Container {
         }
     }
 
-    pub fn takes_audio(self, codec: AudioCodec) -> bool {
+    fn takes_audio(self, codec: AudioCodec) -> bool {
         use AudioCodec as A;
         match self {
             Self::Mp4 => matches!(codec, A::Aac | A::Mp3 | A::Opus | A::Flac),
@@ -174,7 +174,7 @@ pub const EXR_PROFILES: [&str; 14] = [
 ];
 
 pub const DWA_LEVEL: u32 = 45;
-pub const DWA_LEVELS: std::ops::RangeInclusive<u32> = 0..=300;
+const DWA_LEVELS: std::ops::RangeInclusive<u32> = 0..=300;
 pub const EXR_ZIP_LEVEL: u32 = 4;
 pub const TIFF_ZIP_LEVEL: u32 = 5;
 pub const ZIP_LEVELS: std::ops::RangeInclusive<u32> = 0..=9;
@@ -411,14 +411,14 @@ impl DolbyVisionDisplay {
         }
     }
 
-    pub fn primaries(self) -> MasteringPrimaries {
+    pub(crate) fn primaries(self) -> MasteringPrimaries {
         match self {
             Self::P3_4000 | Self::P3_2000 | Self::P3_1000 => MasteringPrimaries::P3,
             Self::Bt2020_4000 | Self::Bt2020_2000 | Self::Bt2020_1000 => MasteringPrimaries::Output,
         }
     }
 
-    pub fn max_nits(self) -> u32 {
+    pub(crate) fn max_nits(self) -> u32 {
         match self {
             Self::P3_4000 | Self::Bt2020_4000 => 4000,
             Self::P3_2000 | Self::Bt2020_2000 => 2000,
@@ -426,7 +426,7 @@ impl DolbyVisionDisplay {
         }
     }
 
-    pub fn min_nits(self) -> f64 {
+    pub(crate) fn min_nits(self) -> f64 {
         match self {
             Self::P3_4000 | Self::Bt2020_4000 => 0.005,
             Self::P3_2000 | Self::Bt2020_2000 | Self::P3_1000 | Self::Bt2020_1000 => 0.0001,
@@ -528,12 +528,12 @@ fn typed_light<'de, D: serde::Deserializer<'de>>(
 }
 
 impl ManualHdr {
-    pub const MAX_NITS: u32 = 4000;
-    pub const MIN_NITS: f64 = 0.0001;
-    pub const MAX_CLL: u32 = 1000;
-    pub const MAX_FALL: u32 = 400;
+    const MAX_NITS: u32 = 4000;
+    const MIN_NITS: f64 = 0.0001;
+    const MAX_CLL: u32 = 1000;
+    const MAX_FALL: u32 = 400;
 
-    pub fn is_default(&self) -> bool {
+    pub(crate) fn is_default(&self) -> bool {
         *self == Self::default()
     }
 
@@ -812,7 +812,7 @@ impl VideoSettings {
             .unwrap_or_default()
     }
 
-    pub fn dwa(&self) -> bool {
+    fn dwa(&self) -> bool {
         self.codec == VideoCodec::Exr
             && self
                 .profile
@@ -954,7 +954,7 @@ pub enum AlphaOut {
 }
 
 impl AlphaOut {
-    pub const ALL: [Self; 2] = [Self::Premultiplied, Self::Straight];
+    pub(crate) const ALL: [Self; 2] = [Self::Premultiplied, Self::Straight];
 
     fn is_default(&self) -> bool {
         *self == Self::default()
@@ -1089,7 +1089,7 @@ pub const FILENAME_DIGITS: u8 = 8;
 pub const FILENAME_DIGIT_COUNTS: std::ops::RangeInclusive<u8> = 1..=18;
 
 impl ExportSettings {
-    pub fn frame_file_with(
+    fn frame_file_with(
         &self,
         output: &Path,
         number: i64,
@@ -1105,10 +1105,6 @@ impl ExportSettings {
             None => name.push(self.container.extension()),
         }
         output.with_file_name(name)
-    }
-
-    pub fn frame_file(&self, output: &Path, number: i64) -> PathBuf {
-        self.frame_file_with(output, number, "", "")
     }
 
     pub fn numbered_file(&self, output: &Path, numbering: &Numbering, number: i64) -> PathBuf {
@@ -1161,7 +1157,7 @@ pub enum DataBurnIn {
 }
 
 impl DataBurnIn {
-    pub fn is_default(&self) -> bool {
+    pub(crate) fn is_default(&self) -> bool {
         *self == Self::SameAsProject
     }
 }
@@ -1317,10 +1313,6 @@ pub fn written_twice_in(
         seen.push(key(&path));
     }
     None
-}
-
-pub fn written_twice(output: &Path, more: &[MoreOutput]) -> Option<PathBuf> {
-    written_twice_in(output, None, more)
 }
 
 pub fn estimated_size_bytes(

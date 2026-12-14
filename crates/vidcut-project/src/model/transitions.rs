@@ -234,7 +234,7 @@ pub enum SmoothMode {
 impl SmoothMode {
     pub const ALL: [SmoothMode; 2] = [Self::Faster, Self::Better];
 
-    pub fn is_better(&self) -> bool {
+    pub(crate) fn is_better(&self) -> bool {
         *self == Self::Better
     }
 
@@ -263,7 +263,7 @@ pub enum SmoothProcess {
 }
 
 impl SmoothProcess {
-    pub fn is_ai(&self) -> bool {
+    fn is_ai(&self) -> bool {
         *self == Self::Ai
     }
 
@@ -294,7 +294,7 @@ impl Default for Motion {
     }
 }
 
-pub const WHITE: [u8; 3] = [255, 255, 255];
+pub(crate) const WHITE: [u8; 3] = [255, 255, 255];
 
 pub const MAX_BORDER: f64 = 0.25;
 
@@ -475,7 +475,7 @@ pub enum MotionEase {
 impl MotionEase {
     pub const ALL: [MotionEase; 5] = [Self::None, Self::In, Self::Out, Self::InOut, Self::Custom];
 
-    pub fn is_none(&self) -> bool {
+    pub(crate) fn is_none(&self) -> bool {
         *self == Self::None
     }
 }

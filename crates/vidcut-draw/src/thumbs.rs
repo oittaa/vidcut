@@ -221,7 +221,7 @@ fn keep(
     Ok(())
 }
 
-pub type Look<'a> = (ColorSpace, AlphaMode, Option<&'a Path>);
+pub(crate) type Look<'a> = (ColorSpace, AlphaMode, Option<&'a Path>);
 
 struct Fit {
     drawn: Option<crate::make::Single>,

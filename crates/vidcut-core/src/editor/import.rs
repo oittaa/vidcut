@@ -24,6 +24,7 @@ use super::resolve::{ctx, resolve};
 use super::*;
 use vidcut_project::lookup;
 
+#[derive(Default)]
 pub(super) struct Import<'a> {
     pub(super) path: Option<&'a Path>,
     pub(super) doc: Option<&'a Value>,
@@ -1612,7 +1613,7 @@ pub(super) fn add_tracks(
     Ok(())
 }
 
-pub fn open_otio(
+pub(crate) fn open_otio(
     doc: &Value,
     base: Option<&Path>,
     env: &dyn Env,
@@ -1698,15 +1699,12 @@ pub fn project_from_otio(
     let mut p = Project::new(first.settings()?);
     let import = Import {
         path: Some(path),
-        doc: None,
         mode: ImportMode::New,
         bin: "",
-        name: None,
         search: &[],
-        unpack: None,
         write,
-        flatten: false,
         adopt_rate: format.fps.is_none(),
+        ..Import::default()
     };
     let result = import_timeline(&mut p, &import, env)?;
     if let Some(d) = format.drop_frame {

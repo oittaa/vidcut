@@ -169,28 +169,7 @@ pub fn of_frame(f: &frame::Video) -> Metadata {
     }
 }
 
-pub fn of_stream(params: &codec::Parameters) -> Static {
-    use ffi::AVPacketSideDataType as Pd;
-    unsafe {
-        let p = &*params.as_ptr();
-        let get = |t| {
-            let sd = ffi::av_packet_side_data_get(p.coded_side_data, p.nb_coded_side_data, t);
-            if sd.is_null() {
-                (std::ptr::null(), 0)
-            } else {
-                ((*sd).data as *const u8, (*sd).size)
-            }
-        };
-        let (m, ms) = get(Pd::AV_PKT_DATA_MASTERING_DISPLAY_METADATA);
-        let (l, ls) = get(Pd::AV_PKT_DATA_CONTENT_LIGHT_LEVEL);
-        Static {
-            mastering: mastering_at(m, ms),
-            light: light_at(l, ls),
-        }
-    }
-}
-
-pub fn dolby_vision(params: &codec::Parameters) -> Option<DolbyVision> {
+pub(crate) fn dolby_vision(params: &codec::Parameters) -> Option<DolbyVision> {
     unsafe {
         let p = &*params.as_ptr();
         let sd = ffi::av_packet_side_data_get(
@@ -361,7 +340,7 @@ pub fn hdr10plus_t35(f: &frame::Video) -> Option<Vec<u8>> {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Hdr10Plus {
-    pub targeted_max_luminance: u32,
+    pub(crate) targeted_max_luminance: u32,
     pub maxscl: [f64; 3],
     pub average_maxrgb: f64,
     pub percentiles: Vec<(u8, f64)>,
@@ -590,7 +569,7 @@ fn sei_types(rbsp: &[u8]) -> Vec<usize> {
     sei_messages(rbsp).into_iter().map(|(t, _, _)| t).collect()
 }
 
-pub fn hevc_nal_length_size(extradata: &[u8]) -> Option<usize> {
+pub(crate) fn hevc_nal_length_size(extradata: &[u8]) -> Option<usize> {
     if extradata.len() < 23 || extradata[0] != 1 {
         return None;
     }
@@ -620,7 +599,7 @@ fn length_prefixed_nals(data: &[u8], len_size: usize) -> Option<Vec<Unit>> {
     Some(units)
 }
 
-pub fn hevc_packet_has_hdr10plus(data: &[u8], nal_length_size: Option<usize>) -> bool {
+pub(crate) fn hevc_packet_has_hdr10plus(data: &[u8], nal_length_size: Option<usize>) -> bool {
     let units = nal_length_size
         .and_then(|n| length_prefixed_nals(data, n))
         .or_else(|| nal_units(data).map(|(_, u)| u));

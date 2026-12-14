@@ -127,9 +127,9 @@ pub enum TitleCase {
 }
 
 impl TitleCase {
-    pub const SMALL_CAPS: f64 = 0.7;
+    pub(crate) const SMALL_CAPS: f64 = 0.7;
 
-    pub fn word(self) -> &'static str {
+    pub(crate) fn word(self) -> &'static str {
         match self {
             Self::Mixed => "mixed",
             Self::Upper => "upper",
@@ -139,7 +139,7 @@ impl TitleCase {
         }
     }
 
-    pub fn from_word(word: &str) -> Option<Self> {
+    pub(crate) fn from_word(word: &str) -> Option<Self> {
         [
             Self::Mixed,
             Self::Upper,
@@ -254,7 +254,7 @@ pub struct TextStroke {
 impl TextStroke {
     pub const MOST: f64 = 16.0;
 
-    pub fn past_letter(&self) -> f64 {
+    pub(crate) fn past_letter(&self) -> f64 {
         self.width / 2.0
     }
 }
@@ -280,14 +280,14 @@ impl SubtitleBackground {
 }
 
 impl SubtitleStyle {
-    pub const MOST_SIZE: u32 = 400;
+    pub(crate) const MOST_SIZE: u32 = 400;
     pub const SIZE: f64 = 58.0 / 1080.0;
     pub const LINE: f64 = 1.362;
     pub const STROKE: f64 = 1.0;
     pub const BOX_ACROSS: f64 = 0.3 * 1080.0;
     pub const BOX_DOWN: f64 = 5.0;
     pub const BOX_CORNER: f64 = 0.010;
-    pub const BOX_OPACITY: f64 = 0.5;
+    pub(crate) const BOX_OPACITY: f64 = 0.5;
 
     pub fn is_empty(&self) -> bool {
         self.font.is_none()
@@ -371,7 +371,7 @@ impl SubtitleStyle {
         (opacity > 0.0).then_some((ink, opacity))
     }
 
-    pub fn inset(&self) -> f64 {
+    pub(crate) fn inset(&self) -> f64 {
         self.margin.unwrap_or(0.05)
     }
 
@@ -379,7 +379,7 @@ impl SubtitleStyle {
         (picture_width * (1.0 - 2.0 * self.inset())).max(self.text_fraction() * picture_height)
     }
 
-    pub fn anchor(&self, place: Place) -> (f64, f64) {
+    pub(crate) fn anchor(&self, place: Place) -> (f64, f64) {
         let (at, above) = match (self.margin, place) {
             (Some(m), Place::Top) => (m, 0.0),
             (Some(m), Place::Bottom) => (1.0 - m, 1.0),
@@ -390,7 +390,7 @@ impl SubtitleStyle {
         (at, self.anchor.map_or(above, |a| a.fractions()[1]))
     }
 
-    pub fn anchor_across(&self) -> f64 {
+    pub(crate) fn anchor_across(&self) -> f64 {
         self.anchor.map_or(0.5, |a| a.fractions()[0])
     }
 
@@ -452,7 +452,7 @@ pub(super) fn backing_of(b: Option<&SubtitleBackground>) -> Option<([u8; 3], f64
 }
 
 /// A subtitle track: cues shown over the picture, one language or use.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct SubtitleTrack {
     /// `S<N>`, by place: S1 is the one nearest the video.
     pub id: String,
@@ -491,7 +491,7 @@ pub struct CueWord {
 }
 
 impl CueWord {
-    pub fn at(frame: i64) -> Self {
+    pub(crate) fn at(frame: i64) -> Self {
         Self {
             at: Some(frame),
             style: None,
@@ -513,7 +513,7 @@ pub struct TrackCue {
 }
 
 /// One subtitle: its text over a span of the timeline.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Cue {
     /// `q<N>`, never reused.
     pub id: String,
@@ -563,7 +563,7 @@ pub enum Place {
 }
 
 impl Place {
-    pub fn is_bottom(&self) -> bool {
+    fn is_bottom(&self) -> bool {
         *self == Self::Bottom
     }
 }
@@ -630,13 +630,9 @@ impl SubtitleTrack {
     pub fn new(id: impl Into<String>) -> Self {
         Self {
             id: id.into(),
-            name: None,
-            language: None,
-            shown: false,
             destination: true,
-            locked: false,
-            style: SubtitleStyle::default(),
             cues: SharedVec::new(),
+            ..Self::default()
         }
     }
 

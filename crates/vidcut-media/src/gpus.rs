@@ -121,7 +121,7 @@ pub fn chosen_id() -> String {
     CHOSEN.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-pub fn chosen() -> Option<Gpu> {
+pub(crate) fn chosen() -> Option<Gpu> {
     let id = chosen_id();
     if id.is_empty() {
         return None;
@@ -153,7 +153,7 @@ pub fn in_use() -> Option<Gpu> {
 }
 
 impl Gpu {
-    pub fn uuid(&self) -> Option<[u8; 16]> {
+    pub(crate) fn uuid(&self) -> Option<[u8; 16]> {
         self.uuid
     }
 
@@ -533,6 +533,7 @@ fn pci_device(_slot: Slot) -> Option<u32> {
     None
 }
 
+#[cfg(target_os = "linux")]
 pub fn render_nodes() -> Vec<(String, String)> {
     let mut nodes: Vec<(String, String)> = std::fs::read_dir("/sys/class/drm")
         .into_iter()

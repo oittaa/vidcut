@@ -56,7 +56,7 @@ pub struct Setup<'a> {
     pub look: &'a Look,
 }
 
-pub type Upscaled = dyn Fn(Shape, (u32, u32), &[Placed], Upscale) -> Option<(u32, u32)>;
+type Upscaled = dyn Fn(Shape, (u32, u32), &[Placed], Upscale) -> Option<(u32, u32)>;
 
 impl Setup<'_> {
     fn kept(&self, r: &Reason) -> bool {
@@ -67,7 +67,7 @@ impl Setup<'_> {
         }
     }
 
-    pub fn reasons(&self, piece: &VideoPiece) -> Vec<Reason> {
+    fn reasons(&self, piece: &VideoPiece) -> Vec<Reason> {
         let mut out = reasons(piece, self.slow, self.mode == RenderCache::User);
         out.retain(|r| self.kept(r));
         out
@@ -332,7 +332,7 @@ fn checked_on_own(placed: &[Placed]) -> bool {
     checked(placed.get(..1).unwrap_or_default())
 }
 
-pub fn reasons(piece: &VideoPiece, slow: &dyn Fn(&str) -> bool, user: bool) -> Vec<Reason> {
+fn reasons(piece: &VideoPiece, slow: &dyn Fn(&str) -> bool, user: bool) -> Vec<Reason> {
     let mut out: Vec<Reason> = layered(piece, slow, user).into_iter().flatten().collect();
     out.sort_unstable();
     out.dedup();
@@ -565,7 +565,7 @@ fn digest(parts: &[&[u8]]) -> Key {
     key
 }
 
-pub fn hex(key: &Key) -> String {
+fn hex(key: &Key) -> String {
     key.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -616,7 +616,12 @@ impl Cache {
         !self.index.has(key) && !self.blocked.contains(key)
     }
 
-    pub fn keys(&mut self, piece: &VideoPiece, setup: &Setup, plan: &RenderPlan) -> Arc<[Key]> {
+    pub(crate) fn keys(
+        &mut self,
+        piece: &VideoPiece,
+        setup: &Setup,
+        plan: &RenderPlan,
+    ) -> Arc<[Key]> {
         let stem = setup.stem(plan);
         let name = |m: &str, p: &Path| setup.name(m, p);
         let memo = setup.piece_name(piece, plan);
@@ -635,7 +640,7 @@ impl Cache {
         keys
     }
 
-    pub fn clip_keys(
+    fn clip_keys(
         &mut self,
         layer: &VideoPiece,
         setup: &Setup,
@@ -1055,7 +1060,7 @@ fn clip_plan(plan: &RenderPlan, layer: VideoPiece, (width, height): (u32, u32)) 
     }
 }
 
-pub fn segment(plan: &RenderPlan, look: &Look, start: i64, frames: i64) -> RenderPlan {
+fn segment(plan: &RenderPlan, look: &Look, start: i64, frames: i64) -> RenderPlan {
     let mut video = Vec::new();
     let mut t = plan.range.0;
     for piece in &plan.video {
@@ -1146,11 +1151,11 @@ impl Index {
         self.files.insert(file, keys.into());
     }
 
-    pub fn has(&self, key: &Key) -> bool {
+    pub(crate) fn has(&self, key: &Key) -> bool {
         self.frames.contains_key(key)
     }
 
-    pub fn run(&self, file: &Path, at: u32, keys: &[Key]) -> usize {
+    pub(crate) fn run(&self, file: &Path, at: u32, keys: &[Key]) -> usize {
         self.files.get(file).map_or(0, |held| {
             held.iter()
                 .skip(at as usize)
@@ -1160,11 +1165,11 @@ impl Index {
         })
     }
 
-    pub fn find(&self, key: &Key) -> Option<(Arc<Path>, u32)> {
+    pub(crate) fn find(&self, key: &Key) -> Option<(Arc<Path>, u32)> {
         self.frames.get(key).cloned()
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.files.is_empty()
     }
 
@@ -1201,7 +1206,7 @@ impl Index {
         }
     }
 
-    pub fn mark(&mut self, mark: Key) -> bool {
+    pub(crate) fn mark(&mut self, mark: Key) -> bool {
         if !self.marks.insert(mark) {
             return false;
         }
@@ -1217,11 +1222,11 @@ impl Index {
         self.dir.as_deref()
     }
 
-    pub fn marked(&self, mark: &Key) -> bool {
+    fn marked(&self, mark: &Key) -> bool {
         self.marks.contains(mark)
     }
 
-    pub fn has_marks(&self) -> bool {
+    fn has_marks(&self) -> bool {
         !self.marks.is_empty()
     }
 

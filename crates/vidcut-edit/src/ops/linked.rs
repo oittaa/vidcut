@@ -51,7 +51,7 @@ impl Relink {
         l
     }
 
-    pub fn clip(&mut self, c: &mut Clip) {
+    pub(crate) fn clip(&mut self, c: &mut Clip) {
         c.link = c.link.map(|l| self.of(i64::from(l)));
     }
 }
@@ -489,7 +489,7 @@ pub fn unlink(p: &mut Project, ids: &[String]) -> Result<()> {
     Ok(())
 }
 
-pub fn alone<T>(
+pub(crate) fn alone<T>(
     p: &mut Project,
     ids: &[String],
     edit: impl FnOnce(&mut Project) -> Result<T>,
@@ -584,7 +584,7 @@ fn source_timecode(p: &Project, c: &Clip) -> Result<i64> {
     Ok(first.round() as i64 + c.source_in)
 }
 
-pub fn timecode_offset(p: &Project, c: &Clip) -> Option<i64> {
+fn timecode_offset(p: &Project, c: &Clip) -> Option<i64> {
     let d = source_timecode(p, c).ok()? - (p.start_tc() + c.start);
     (d != 0).then_some(d)
 }

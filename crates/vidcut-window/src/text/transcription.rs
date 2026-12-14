@@ -59,7 +59,7 @@ struct Who {
     speaker: u32,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 struct Item {
     start: i64,
     end: i64,
@@ -382,13 +382,8 @@ fn silence(start: i64, end: i64) -> Item {
         start,
         end,
         text: "(...)".into(),
-        lower: String::new(),
-        joined: false,
         silence: true,
-        filler: false,
-        heard: None,
-        who: None,
-        differs: None,
+        ..Item::default()
     }
 }
 

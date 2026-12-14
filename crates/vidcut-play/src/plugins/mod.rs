@@ -16,7 +16,7 @@ mod clap;
 mod instance;
 mod native_ui;
 mod vst3;
-pub mod worker;
+pub(crate) mod worker;
 
 use instance::{Facts, Instance, Settings, Setup};
 pub use worker::{HOST_FLAG, SCAN_FLAG, run_host_worker, run_scan_command};
@@ -31,7 +31,7 @@ pub struct ScanConfig {
 }
 
 impl ScanConfig {
-    pub fn format_enabled(&self, format: PluginFormat) -> bool {
+    fn format_enabled(&self, format: PluginFormat) -> bool {
         match format {
             PluginFormat::Vst3 => self.vst3,
             PluginFormat::Au => self.au,
@@ -39,7 +39,7 @@ impl ScanConfig {
         }
     }
 
-    pub fn disabled_reason(&self, spec: &AudioPlugin) -> Option<String> {
+    fn disabled_reason(&self, spec: &AudioPlugin) -> Option<String> {
         if !self.format_enabled(spec.format) {
             return Some(format!(
                 "Audio plugin '{}' ({}) is disabled in Preferences.",
@@ -109,7 +109,7 @@ pub fn set_config(config: ScanConfig) {
     }
 }
 
-pub fn current_config() -> ScanConfig {
+fn current_config() -> ScanConfig {
     PREFS.lock().map(|g| g.clone()).unwrap_or_default()
 }
 
@@ -137,7 +137,7 @@ pub fn refresh_catalog(config: &ScanConfig, force_rescan: bool) -> PluginCatalog
     scan_catalog(config, force_rescan)
 }
 
-pub fn discover_modules(config: &ScanConfig) -> Vec<(PluginFormat, PathBuf)> {
+fn discover_modules(config: &ScanConfig) -> Vec<(PluginFormat, PathBuf)> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     if config.vst3 {
@@ -198,7 +198,7 @@ fn walk_plugins(
     }
 }
 
-pub fn scan_catalog(config: &ScanConfig, force_rescan: bool) -> PluginCatalog {
+fn scan_catalog(config: &ScanConfig, force_rescan: bool) -> PluginCatalog {
     let previous = if force_rescan {
         PluginCatalog::default()
     } else {
@@ -362,7 +362,12 @@ fn settings_of(spec: &AudioPlugin) -> Settings {
 }
 
 impl HostedPlugin {
-    pub fn open(spec: &AudioPlugin, sample_rate: u32, channels: u16, max_block: usize) -> Self {
+    pub(crate) fn open(
+        spec: &AudioPlugin,
+        sample_rate: u32,
+        channels: u16,
+        max_block: usize,
+    ) -> Self {
         let cfg = current_config();
         if let Some(reason) = cfg.disabled_reason(spec) {
             return Self::bypassed(
@@ -377,7 +382,7 @@ impl HostedPlugin {
         Self::open_with_catalog(spec, &cat, &cfg, sample_rate, channels, max_block)
     }
 
-    pub fn open_with_catalog(
+    fn open_with_catalog(
         spec: &AudioPlugin,
         catalog: &PluginCatalog,
         config: &ScanConfig,
@@ -525,7 +530,7 @@ impl HostedPlugin {
         )
     }
 
-    pub fn can_update(&self, next: &AudioPlugin) -> bool {
+    pub(crate) fn can_update(&self, next: &AudioPlugin) -> bool {
         if self.backend.is_none() {
             return self.spec.format == next.format && self.spec.id.eq_ignore_ascii_case(&next.id);
         }
@@ -585,11 +590,11 @@ impl HostedPlugin {
             .map_or(0, |f| f.latency_samples as usize)
     }
 
-    pub fn reads_ahead(&self) -> bool {
+    pub(crate) fn reads_ahead(&self) -> bool {
         self.lead() > 0 || !self.ahead.is_empty()
     }
 
-    pub fn set_adc(&mut self, on: bool) {
+    pub(crate) fn set_adc(&mut self, on: bool) {
         self.adc = on;
         self.ahead.clear();
         self.fed = 0;
@@ -599,7 +604,7 @@ impl HostedPlugin {
         matches!(&self.backend, Some(Backend::Remote(r)) if r.facts().has_editor)
     }
 
-    pub fn take_warning(&mut self) -> Option<String> {
+    pub(crate) fn take_warning(&mut self) -> Option<String> {
         let refused = self.facts().is_some_and(|f| f.refused);
         let refused =
             refused.then(|| format!("Audio plugin '{}' refused a part of the sound", self.name));
@@ -639,7 +644,7 @@ impl HostedPlugin {
         self.spec.state.clone()
     }
 
-    pub fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         self.ahead.clear();
         self.fed = 0;
         let Some(backend) = self.backend.as_mut() else {
@@ -662,7 +667,7 @@ impl HostedPlugin {
         self.answered(cleared);
     }
 
-    pub fn read(
+    pub(crate) fn read(
         &mut self,
         n: usize,
         out: &mut Vec<f32>,
@@ -715,7 +720,7 @@ impl HostedPlugin {
         Ok(())
     }
 
-    pub fn process(&mut self, interleaved: &mut [f32]) {
+    pub(crate) fn process(&mut self, interleaved: &mut [f32]) {
         if self.backend.is_none() || interleaved.is_empty() {
             return;
         }

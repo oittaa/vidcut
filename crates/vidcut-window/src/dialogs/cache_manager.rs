@@ -37,6 +37,7 @@ impl Column {
 
 const LOCATIONS: [(&str, &str); 2] = [("local", "Local"), ("network", "Network")];
 
+#[derive(Default)]
 struct Row {
     folder: PathBuf,
     projects: Vec<PathBuf>,

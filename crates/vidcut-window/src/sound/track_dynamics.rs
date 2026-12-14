@@ -520,10 +520,8 @@ impl Workspace {
         let users = dynamics::list_user_presets(&dynamics::presets_dir());
         self.sound.track_dynamics = TrackDynamicsUi {
             open: Some(id.to_string()),
-            draft: None,
             users,
-            save_prompt: None,
-            confirm_replace: None,
+            ..TrackDynamicsUi::default()
         };
         Ok(())
     }

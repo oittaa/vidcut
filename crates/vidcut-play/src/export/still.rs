@@ -9,7 +9,7 @@ use vidcut_media::decode::exr_floats;
 use vidcut_media::error::{Context, Error, Result};
 use vidcut_media::ffmpeg::{self, codec, encoder, format};
 
-pub fn png(
+fn png(
     piece: &VideoPiece,
     fps: Rational,
     sizes: Sizes,
@@ -25,16 +25,6 @@ pub fn png(
         .next_frame()?
         .ok_or_else(|| Error::Invalid("no frame to render".into()))?;
     encoded(frame)
-}
-
-pub fn floats(
-    piece: &VideoPiece,
-    fps: Rational,
-    size: (u32, u32),
-    finish: super::renderer::Finish<'_>,
-    decoder: Option<&vidcut_media::hw::GpuDecoder>,
-) -> Result<Vec<[f32; 3]>> {
-    Ok(floats_sized(piece, fps, size, finish, decoder)?.2)
 }
 
 fn float_frame(
@@ -80,15 +70,6 @@ pub(crate) fn floats_of(frame: &vidcut_media::ffmpeg::frame::Video) -> (u32, u32
         }
     }
     (frame.width(), frame.height(), out)
-}
-
-pub fn rgba(
-    piece: &VideoPiece,
-    fps: Rational,
-    sizes: Sizes,
-    finish: super::renderer::Finish<'_>,
-) -> Result<vidcut_project::image::Image> {
-    super::renderer::FrameReader::default().rgba(piece, fps, sizes, finish)
 }
 
 pub fn write_exr(

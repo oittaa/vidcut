@@ -5,8 +5,7 @@ use serde_json::{Value, json};
 use vidcut_project::automation::{Automation, CopiedControl, CopiedLine, Param, Point};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::automation::{
-    Lift, VCA_PARAMS, keep_point, moving, nudged, own_value, shift_range, span, trimmed_points,
-    value_at, vca_own_value, vca_value_at, with_drawn_points,
+    Lift, Strip, keep_point, moving, nudged, shift_range, span, trimmed, with_drawn,
 };
 use vidcut_project::model::{
     Clip, Copied, Head, Project, TrackClip, TrackKind, TrackView, Tracks, Vca,
@@ -18,67 +17,16 @@ pub enum Clear {
     Hold(i64),
 }
 
-enum Target<'a> {
-    Track(&'a Head),
-    Vca(&'a Vca),
-}
-
 enum TargetMut<'a> {
     Track(&'a mut Head),
     Vca(&'a mut Vca),
 }
 
-impl Target<'_> {
-    fn id(&self) -> String {
-        match self {
-            Self::Track(t) => t.id.clone(),
-            Self::Vca(v) => v.id(),
-        }
-    }
-
-    fn automation(&self) -> &Automation {
-        match self {
-            Self::Track(t) => &t.automation,
-            Self::Vca(v) => &v.automation,
-        }
-    }
-
-    fn own(&self, param: Param) -> f64 {
-        match self {
-            Self::Track(t) => own_value(t, param),
-            Self::Vca(v) => vca_own_value(v, param),
-        }
-    }
-
-    fn value_at(&self, param: Param, frame: f64) -> f64 {
-        self.automation()
-            .at(param, frame)
-            .unwrap_or_else(|| self.own(param))
-    }
-
-    fn params(&self) -> &'static [Param] {
-        match self {
-            Self::Track(_) => &Param::ALL,
-            Self::Vca(_) => &VCA_PARAMS,
-        }
-    }
-
-    fn check_param(&self, param: Param) -> Result<()> {
-        if matches!(self, Self::Vca(_)) && param == Param::Pan {
-            return Err(Error::invalid(format!(
-                "{} has no pan: a VCA automates fader and mute",
-                self.id()
-            )));
-        }
-        Ok(())
-    }
-}
-
 impl TargetMut<'_> {
-    fn as_ref(&self) -> Target<'_> {
+    fn as_ref(&self) -> Strip<'_> {
         match self {
-            Self::Track(t) => Target::Track(t),
-            Self::Vca(v) => Target::Vca(v),
+            Self::Track(t) => Strip::Track(t),
+            Self::Vca(v) => Strip::Vca(v),
         }
     }
 
@@ -88,17 +36,37 @@ impl TargetMut<'_> {
             Self::Vca(v) => &mut v.automation,
         }
     }
+
+    fn keep(&mut self, how: Clear) {
+        for &param in self.as_ref().params() {
+            if self.as_ref().automation().points(param).is_empty() {
+                continue;
+            }
+            let kept = match how {
+                Clear::Reset => 0.0,
+                Clear::Hold(at) => self.as_ref().value_at(param, at as f64),
+            };
+            match (param, &mut *self) {
+                (Param::Fader, Self::Track(t)) => t.volume_db = kept,
+                (Param::Fader, Self::Vca(v)) => v.volume_db = kept,
+                (Param::Pan, Self::Track(t)) => t.pan = kept,
+                (Param::Pan, Self::Vca(_)) => {}
+                (Param::Mute, Self::Track(t)) => t.muted = kept == 1.0,
+                (Param::Mute, Self::Vca(v)) => v.muted = kept == 1.0,
+            }
+        }
+    }
 }
 
 pub fn list(p: &Project, track: Option<&str>) -> Result<Value> {
-    let targets: Vec<Target<'_>> = match track {
+    let targets: Vec<Strip<'_>> = match track {
         Some(id) => vec![target(p, id)?],
         None => p
             .tracks
             .iter()
             .filter(|t| t.kind == TrackKind::Audio)
-            .map(|t| Target::Track(t.head))
-            .chain(p.vcas().iter().map(Target::Vca))
+            .map(Strip::from)
+            .chain(p.vcas().iter().map(Strip::Vca))
             .collect(),
     };
     let rows: Vec<Value> = (targets.into_iter())
@@ -137,47 +105,13 @@ pub fn button(p: &mut Project, on: bool, at: i64) -> Result<()> {
     open.automation = on;
     if was && !on {
         for v in &mut open.vcas {
-            keep_vca(v, Clear::Hold(at));
+            TargetMut::Vca(v).keep(Clear::Hold(at));
         }
         for t in p.tracks.heads_mut().filter(|t| t.kind == TrackKind::Audio) {
-            keep(t, Clear::Hold(at));
+            TargetMut::Track(t).keep(Clear::Hold(at));
         }
     }
     Ok(())
-}
-
-fn keep(t: &mut Head, how: Clear) {
-    for param in Param::ALL {
-        if t.automation.points(param).is_empty() {
-            continue;
-        }
-        let kept = match how {
-            Clear::Reset => 0.0,
-            Clear::Hold(at) => value_at(t, param, at as f64),
-        };
-        match param {
-            Param::Fader => t.volume_db = kept,
-            Param::Pan => t.pan = kept,
-            Param::Mute => t.muted = kept == 1.0,
-        }
-    }
-}
-
-fn keep_vca(v: &mut Vca, how: Clear) {
-    for param in VCA_PARAMS {
-        if v.automation.points(param).is_empty() {
-            continue;
-        }
-        let kept = match how {
-            Clear::Reset => 0.0,
-            Clear::Hold(at) => vca_value_at(v, param, at as f64),
-        };
-        match param {
-            Param::Fader => v.volume_db = kept,
-            Param::Mute => v.muted = kept == 1.0,
-            Param::Pan => {}
-        }
-    }
 }
 
 pub fn add(
@@ -252,7 +186,7 @@ pub fn set(p: &mut Project, track: &str, param: Param, at: &[i64], change: &Chan
     Ok(())
 }
 
-pub fn shifted(points: &[Point], frames: &[i64], by: i64) -> Result<Vec<Point>> {
+pub(crate) fn shifted(points: &[Point], frames: &[i64], by: i64) -> Result<Vec<Point>> {
     let (low, high) = shift_range(points, frames);
     if by < low || by > high {
         return Err(Error::invalid(format!(
@@ -442,7 +376,7 @@ pub fn trim(
     let mut t = shown_target_mut(p, track)?;
     t.as_ref().check_param(param)?;
     let own = t.as_ref().own(param);
-    let next = trimmed_points(
+    let next = trimmed(
         t.as_ref().automation().points(param),
         own,
         param,
@@ -494,7 +428,7 @@ pub fn erase(p: &mut Project, track: &str, param: Param, (a, b): (i64, i64)) -> 
 pub fn draw(p: &mut Project, track: &str, param: Param, drawn: &[Point]) -> Result<()> {
     let mut t = shown_target_mut(p, track)?;
     t.as_ref().check_param(param)?;
-    let next = with_drawn_points(t.as_ref().automation().points(param), param, drawn)?;
+    let next = with_drawn(t.as_ref().automation().points(param), param, drawn)?;
     *t.automation_mut().points_mut(param) = next;
     Ok(())
 }
@@ -502,26 +436,17 @@ pub fn draw(p: &mut Project, track: &str, param: Param, drawn: &[Point]) -> Resu
 fn line(t: &Head, param: Param, frame: i64) -> Point {
     Point {
         frame,
-        value: value_at(t, param, frame as f64),
+        value: Strip::Track(t).value_at(param, frame as f64),
     }
 }
 
 pub fn clear(p: &mut Project, track: &str, how: Clear) -> Result<()> {
     let on = p.automation_on();
-    match target_mut(p, track)? {
-        TargetMut::Track(t) => {
-            if on || how == Clear::Reset {
-                keep(t, how);
-            }
-            t.automation = Automation::default();
-        }
-        TargetMut::Vca(v) => {
-            if on || how == Clear::Reset {
-                keep_vca(v, how);
-            }
-            v.automation = Automation::default();
-        }
+    let mut t = target_mut(p, track)?;
+    if on || how == Clear::Reset {
+        t.keep(how);
     }
+    *t.automation_mut() = Automation::default();
     Ok(())
 }
 
@@ -969,14 +894,14 @@ fn audio<'a>(p: &'a Project, track: &str) -> Result<TrackView<'a>> {
     }
 }
 
-fn target<'a>(p: &'a Project, id: &str) -> Result<Target<'a>> {
+fn target<'a>(p: &'a Project, id: &str) -> Result<Strip<'a>> {
     if Vca::number_of(id).is_some() {
         let v = p
             .vca(id)
             .ok_or_else(|| Error::not_found(format!("no VCA {id}: put a strip on it first")))?;
-        return Ok(Target::Vca(v));
+        return Ok(Strip::Vca(v));
     }
-    Ok(Target::Track(audio(p, id)?.head))
+    Ok(audio(p, id)?.into())
 }
 
 fn target_mut<'a>(p: &'a mut Project, id: &str) -> Result<TargetMut<'a>> {
@@ -995,7 +920,7 @@ fn target_mut<'a>(p: &'a mut Project, id: &str) -> Result<TargetMut<'a>> {
     Ok(TargetMut::Track(p.track_mut(id).expect("found")))
 }
 
-fn shown_target<'a>(p: &'a Project, id: &str) -> Result<Target<'a>> {
+fn shown_target<'a>(p: &'a Project, id: &str) -> Result<Strip<'a>> {
     if !p.compound_path.is_empty() {
         return Err(Error::invalid(
             "close the open compound clip first: automation is on the tracks of a timeline",

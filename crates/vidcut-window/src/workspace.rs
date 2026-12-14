@@ -88,7 +88,7 @@ const PANELS: [vidcut_commands::GuiPanel; 57] = {
     ]
 };
 
-pub struct Workspace {
+pub(crate) struct Workspace {
     pub(crate) live: bridge::Bridge,
     pub(crate) snap: Arc<Snapshot>,
     pub(crate) desk: crate::desk::Desk,
@@ -178,7 +178,7 @@ fn decoding(hwdec: &str) -> Option<String> {
 }
 
 impl Workspace {
-    pub fn new(live: bridge::Bridge) -> Self {
+    pub(crate) fn new(live: bridge::Bridge) -> Self {
         let options = super::timeline::Options::load();
         let offline_compare = options.offline_compare;
         let prefs = crate::bridge::ask().preferences().unwrap_or_default();
@@ -216,7 +216,7 @@ impl Workspace {
             .filter(|d| !d.as_os_str().is_empty())
     }
 
-    pub fn show_panel(&mut self, panel: vidcut_commands::GuiPanel, ctx: &egui::Context) {
+    pub(crate) fn show_panel(&mut self, panel: vidcut_commands::GuiPanel, ctx: &egui::Context) {
         use vidcut_commands::GuiPanel;
         if self.project().is_none()
             && matches!(
@@ -244,7 +244,7 @@ impl Workspace {
             }
             GuiPanel::Preferences => self.open_preferences(ctx),
             GuiPanel::CommandPalette => self.open_palette(ctx),
-            GuiPanel::Transcription => *self.text.transcription_open() = true,
+            GuiPanel::Transcription => self.text.open_transcription(),
             GuiPanel::Voices => self.text.open_voices(&self.live, ctx),
             GuiPanel::Media => self.desk.left = LeftTab::Pool,
             GuiPanel::SyncBin => {
@@ -292,7 +292,7 @@ impl Workspace {
         }
     }
 
-    pub fn gui_change(
+    pub(crate) fn gui_change(
         &mut self,
         changes: Vec<bridge::GuiChange>,
         ctx: &egui::Context,
@@ -388,7 +388,7 @@ impl Workspace {
                 bridge::GuiChange::Close(panel) => self.close_panel(panel),
                 bridge::GuiChange::ViewerOverlay(on) => self.viewer_overlay(on),
                 bridge::GuiChange::Automation(tracks, pencil) => {
-                    self.set_vca_and_track_automation(tracks, pencil)?
+                    self.set_automation(tracks, pencil)?
                 }
                 bridge::GuiChange::ElasticView(clip) => self.show_elastic(clip)?,
                 bridge::GuiChange::Page(
@@ -564,7 +564,7 @@ impl Workspace {
         }
     }
 
-    pub fn close_panel(&mut self, panel: vidcut_commands::GuiPanel) {
+    fn close_panel(&mut self, panel: vidcut_commands::GuiPanel) {
         use vidcut_commands::GuiPanel;
         self.viewer.forget_hidden(panel);
         if self.pages.set_open(self.desk.page, panel, false)
@@ -633,7 +633,7 @@ impl Workspace {
         }
     }
 
-    pub fn gui_state(&self) -> bridge::GuiState {
+    pub(crate) fn gui_state(&self) -> bridge::GuiState {
         profiling::function_scope!();
         use vidcut_commands::GuiPanel;
         let page = self.desk.page;
@@ -1210,47 +1210,27 @@ impl Workspace {
                         (p.history.undo().map(label), p.history.redo().map(label))
                     })
                     .unwrap_or_default();
-                let named = |verb: &str, label: &Option<String>| match label {
-                    Some(l) => format!("{verb} {l}"),
-                    None => verb.to_string(),
-                };
-                let stripes = self
-                    .timeline
-                    .silence()
-                    .map(|d| (d.can_undo(), d.can_redo()));
-                let (undo, redo) = match stripes {
+                let (undo, redo) = match self.timeline.stripe_steps() {
                     Some((u, r)) => (
                         u.then(|| "Stripe Change".to_string()),
                         r.then(|| "Stripe Change".to_string()),
                     ),
                     None => (undo, redo),
                 };
-                if ui
-                    .add_enabled(
-                        undo.is_some(),
-                        egui::Button::new(named("Undo", &undo)).shortcut_text(
-                            self.snap.bindings.first(Action::Undo).unwrap_or_default(),
-                        ),
-                    )
-                    .clicked()
-                {
-                    match self.timeline.silence() {
-                        Some(d) => d.undo(),
-                        None => self.send("history.undo", json!({})),
-                    }
-                }
-                if ui
-                    .add_enabled(
-                        redo.is_some(),
-                        egui::Button::new(named("Redo", &redo)).shortcut_text(
-                            self.snap.bindings.first(Action::Redo).unwrap_or_default(),
-                        ),
-                    )
-                    .clicked()
-                {
-                    match self.timeline.silence() {
-                        Some(d) => d.redo(),
-                        None => self.send("history.redo", json!({})),
+                for (verb, label, action, method) in [
+                    ("Undo", undo, Action::Undo, "history.undo"),
+                    ("Redo", redo, Action::Redo, "history.redo"),
+                ] {
+                    let text = match &label {
+                        Some(l) => format!("{verb} {l}"),
+                        None => verb.to_string(),
+                    };
+                    let button = egui::Button::new(text)
+                        .shortcut_text(self.snap.bindings.first(action).unwrap_or_default());
+                    if ui.add_enabled(label.is_some(), button).clicked()
+                        && !self.timeline.step_stripes(action == Action::Redo)
+                    {
+                        self.send(method, json!({}));
                     }
                 }
                 ui.add_enabled_ui(self.snap.project.is_some(), |ui| {
@@ -1654,7 +1634,7 @@ impl Workspace {
         )
     }
 
-    pub fn asking(&self) -> bool {
+    pub(crate) fn asking(&self) -> bool {
         self.pool.asking()
             || self.export.asking(&self.snap.jobs)
             || self.keys.asking()
@@ -1695,7 +1675,7 @@ impl Workspace {
         }
         let bindings = self.snap.bindings.clone();
         let allow_plain = !ctx.egui_wants_keyboard_input();
-        if self.pages.palette().open
+        if self.pages.palette_open()
             && ctx.input_mut(|i| {
                 super::shortcuts::take_struck(&bindings, i, Action::CommandPalette, allow_plain)
             })
@@ -1718,7 +1698,7 @@ impl Workspace {
         if self.asking() {
             self.cancel_shuttle_ramp();
             self.timeline.release_tool_holds();
-            if !self.pages.palette().open {
+            if !self.pages.palette_open() {
                 ctx.input_mut(|i| {
                     i.events.retain(|e| match e {
                         egui::Event::Key {
@@ -1744,10 +1724,10 @@ impl Workspace {
             self.open_palette(ctx);
             return;
         }
-        if *self.dialogs.help_open()
+        if self.dialogs.help_open()
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
         {
-            *self.dialogs.help_open() = false;
+            self.dialogs.show_help(false);
         }
         self.history_keys(ctx);
         self.sync_numbers(ctx);
@@ -1775,7 +1755,7 @@ impl Workspace {
                 return;
             }
             Action::Help => {
-                *self.dialogs.help_open() ^= true;
+                self.dialogs.show_help(!self.dialogs.help_open());
                 return;
             }
             Action::Preferences => {
@@ -1841,7 +1821,7 @@ impl Workspace {
     fn dispatch_fired(&mut self, ctx: &egui::Context, fired: &Fired, input: &egui::InputState) {
         let bindings = self.snap.bindings.clone();
         if fired.pressed(Action::Help) {
-            *self.dialogs.help_open() ^= true;
+            self.dialogs.show_help(!self.dialogs.help_open());
         }
         if fired.pressed(Action::Preferences) {
             self.open_preferences(ctx);
@@ -1928,14 +1908,8 @@ impl Workspace {
             player.speed
         };
         let shuttle_step = self.snap.shuttle_step;
-        for jkl in self.viewer.shuttle().input_with(
-            fired,
-            &bindings,
-            input,
-            shuttle_ramp,
-            shuttle_speed,
-            shuttle_step,
-        ) {
+        let pace = (shuttle_speed, shuttle_step);
+        for jkl in (self.viewer).jkl((fired, &bindings), input, shuttle_ramp, pace) {
             if trimming {
                 self.dynamic_jkl(jkl, input.time);
                 continue;
@@ -1953,9 +1927,7 @@ impl Workspace {
                 Jkl::Stop => self.send("player.pause", json!({})),
             }
         }
-        if let Some(wait) = self.viewer.shuttle().due(input.time) {
-            super::timeline::repaint_in(ctx, std::time::Duration::from_secs_f64(wait));
-        }
+        self.viewer.repaint_for_jkl(ctx, input.time);
         for (action, frames) in [
             (Action::FrameBack, -1),
             (Action::FrameForward, 1),
@@ -2085,7 +2057,7 @@ impl Workspace {
                 self.go_to_mark(is_in);
             }
         }
-        if self.timeline.silence().is_none() && fired.pressed(Action::MarkClip) {
+        if self.timeline.stripe_steps().is_none() && fired.pressed(Action::MarkClip) {
             self.mark_clip();
         }
         if fired.pressed(Action::ClearMarks) {
@@ -2627,7 +2599,7 @@ impl Workspace {
         }
     }
 
-    pub fn flush(&mut self) {
+    pub(crate) fn flush(&mut self) {
         self.timeline.flush_zoom();
         self.text.flush();
         self.export.flush();
@@ -2641,7 +2613,7 @@ impl Workspace {
         }
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn ui(&mut self, ui: &mut egui::Ui) {
         self.sync_snapshot();
         self.desk.kept.begin(ui.ctx(), &self.snap);
         self.draw(ui);
@@ -2677,12 +2649,11 @@ impl Workspace {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.desk.title = title;
         }
-        if let Some(tiles) = &mut self.desk.tiles {
-            let board = self.timeline.board();
-            if let Some(drawer) = &self.desk.drawer {
-                let (p, thumbs) = (self.snap.project(), &self.snap.thumbs);
-                super::tiles::begin_frame(&mut **tiles, (&drawer.render, board), p, thumbs);
-            }
+        if let Some(tiles) = &mut self.desk.tiles
+            && let Some(drawer) = &self.desk.drawer
+        {
+            let (p, thumbs) = (self.snap.project(), &self.snap.thumbs);
+            (self.timeline).begin_tiles((&mut **tiles, &drawer.render), p, thumbs);
         }
         self.desk.asked = self.asking();
         self.keys(&ctx);
@@ -2710,7 +2681,6 @@ impl Workspace {
         self.bus_assign_window(&ctx);
         self.vca_assign_window(&ctx);
         self.bus_sends_window(&ctx);
-        self.vca_clear_window(&ctx);
         self.track_equalizer_window(&ctx);
         self.track_pan_window(&ctx);
         self.track_leveler_window(&ctx);

@@ -8,22 +8,7 @@ pub struct Parts {
 }
 
 impl Parts {
-    pub fn span(self) -> (i64, i64) {
-        (
-            self.video.0.min(self.audio.0),
-            self.video.1.max(self.audio.1),
-        )
-    }
-
-    pub fn lead(self, part: MarkPart) -> i64 {
-        let start = match part {
-            MarkPart::Video => self.video.0,
-            MarkPart::Audio => self.audio.0,
-        };
-        start - self.span().0
-    }
-
-    pub fn filled(self) -> Parts {
+    pub(crate) fn filled(self) -> Parts {
         let a = self.audio.0.max(self.video.0);
         Parts {
             video: self.video,

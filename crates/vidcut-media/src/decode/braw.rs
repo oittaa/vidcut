@@ -87,7 +87,7 @@ pub fn set_sdk_path(path: &Path) {
     }
 }
 
-pub fn is_braw_path(path: &Path) -> bool {
+pub(crate) fn is_braw_path(path: &Path) -> bool {
     path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("braw"))
 }
@@ -132,7 +132,7 @@ fn resolve_candidate(p: &Path) -> Option<PathBuf> {
     None
 }
 
-pub fn sdk_search_candidates(configured: &Path, env_val: Option<&str>) -> Vec<PathBuf> {
+fn sdk_search_candidates(configured: &Path, env_val: Option<&str>) -> Vec<PathBuf> {
     let mut out = Vec::new();
     if let Some(p) = resolve_candidate(configured) {
         out.push(p);
@@ -168,7 +168,7 @@ pub fn sdk_search_candidates(configured: &Path, env_val: Option<&str>) -> Vec<Pa
     out
 }
 
-pub fn resolution_scale_fourcc(q: RawDecodeQuality) -> u32 {
+fn resolution_scale_fourcc(q: RawDecodeQuality) -> u32 {
     match q {
         RawDecodeQuality::Full => RES_FULL,
         RawDecodeQuality::Half => RES_HALF,
@@ -293,6 +293,7 @@ const fn null_raw_str() -> RawStr {
 
 #[cfg(windows)]
 #[repr(C)]
+#[derive(Default)]
 struct RawVariant {
     vt: u16,
     _r1: u16,
@@ -467,11 +468,8 @@ impl RawVariant {
         #[cfg(windows)]
         {
             let mut v = Self {
-                vt: 0,
-                _r1: 0,
-                _r2: 0,
-                _r3: 0,
                 data: [0; 2],
+                ..Self::default()
             };
             // SAFETY: initializes a stack-allocated Windows VARIANT.
             unsafe { VariantInit(&mut v) };
@@ -1087,6 +1085,7 @@ fn apply_braw_frame_attrs(attrs: &ComPtr, s: &BrawSettings) {
     }
 }
 
+#[derive(Default)]
 struct DecodeState {
     clip: *mut c_void,
     quality: RawDecodeQuality,
@@ -1431,7 +1430,7 @@ fn run_read_job(codec: &ComPtr, clip: &ComPtr, index: u64, state: &mut DecodeSta
     Ok(())
 }
 
-pub fn probe_braw(path: &Path) -> Result<(MediaInfo, Option<String>)> {
+pub(crate) fn probe_braw(path: &Path) -> Result<(MediaInfo, Option<String>)> {
     let sdk = load_sdk()?;
     let factory = sdk.create_factory()?;
     let mut cb = Box::new(SyncCallback {
@@ -1546,14 +1545,8 @@ pub fn probe_braw(path: &Path) -> Result<(MediaInfo, Option<String>)> {
     let mut state = DecodeState {
         clip: clip.as_ptr(),
         quality: RawDecodeQuality::Full,
-        settings: None,
         probe_only: true,
-        probed_iso: None,
-        probed_kelvin: None,
-        probed_tint: None,
-        probed_exposure: None,
-        frame: None,
-        error: None,
+        ..DecodeState::default()
     };
     if frames > 0 {
         let _ = run_read_job(&codec, &clip, 0, &mut state);
@@ -1636,10 +1629,8 @@ pub fn probe_braw(path: &Path) -> Result<(MediaInfo, Option<String>)> {
     let info = MediaInfo {
         format: "braw".into(),
         duration,
-        start_time: 0.0,
         video: Some(video),
-        audio: Vec::new(),
-        timecode: None,
+        ..MediaInfo::default()
     };
     // SAFETY: clears callback pointer before COM interfaces drop.
     unsafe {
@@ -1677,14 +1668,12 @@ fn snap_braw_fps(rate: f64) -> Rational {
     Rational::new(scaled, 1000).unwrap_or_else(|_| Rational::new(24, 1).expect("valid"))
 }
 
-pub struct BrawReader {
+pub(crate) struct BrawReader {
     clip: ComPtr,
     codec: ComPtr,
     _cb: Box<SyncCallback>,
     _factory: ComPtr,
     _sdk: SdkHandle,
-    width: u32,
-    height: u32,
     fps: Rational,
     frame_count: u64,
     next_index: u64,
@@ -1707,7 +1696,7 @@ impl Drop for BrawReader {
 unsafe impl Send for BrawReader {}
 
 impl BrawReader {
-    pub fn open(path: &Path, raw: Option<&ResolvedCameraRaw>) -> Result<Self> {
+    pub(crate) fn open(path: &Path, raw: Option<&ResolvedCameraRaw>) -> Result<Self> {
         let sdk = load_sdk()?;
         let factory = sdk.create_factory()?;
         let codec = create_codec(&factory)?;
@@ -1720,15 +1709,11 @@ impl BrawReader {
             let _ = f(codec.as_ptr(), (cb.as_mut() as *mut SyncCallback).cast());
         }
         let clip = open_clip(&codec, path)?;
-        let (mut width, mut height, mut fps_f, mut frame_count) = (0u32, 0u32, 0.0f32, 0u64);
+        let (mut fps_f, mut frame_count) = (0.0f32, 0u64);
         // SAFETY: calls verified metadata getters on IBlackmagicRawClip.
         unsafe {
-            let gw: extern "system" fn(*mut c_void, *mut u32) -> i32 = vslot(clip.as_ptr(), 3);
-            let gh: extern "system" fn(*mut c_void, *mut u32) -> i32 = vslot(clip.as_ptr(), 4);
             let gf: extern "system" fn(*mut c_void, *mut f32) -> i32 = vslot(clip.as_ptr(), 5);
             let gc: extern "system" fn(*mut c_void, *mut u64) -> i32 = vslot(clip.as_ptr(), 6);
-            let _ = gw(clip.as_ptr(), &mut width);
-            let _ = gh(clip.as_ptr(), &mut height);
             let _ = gf(clip.as_ptr(), &mut fps_f);
             let _ = gc(clip.as_ptr(), &mut frame_count);
         }
@@ -1748,8 +1733,6 @@ impl BrawReader {
             _cb: cb,
             _factory: factory,
             _sdk: sdk,
-            width,
-            height,
             fps: snap_braw_fps(f64::from(fps_f)),
             frame_count,
             next_index: 0,
@@ -1758,21 +1741,16 @@ impl BrawReader {
         })
     }
 
-    pub fn size(&self) -> (u32, u32) {
-        let d = self.quality.divisor().max(1);
-        ((self.width / d).max(1), (self.height / d).max(1))
-    }
-
-    pub fn fps(&self) -> Rational {
+    pub(crate) fn fps(&self) -> Rational {
         self.fps
     }
 
-    pub fn seek(&mut self, seconds: f64) {
+    pub(crate) fn seek(&mut self, seconds: f64) {
         let idx = (seconds.max(0.0) * self.fps.as_f64()).round() as u64;
         self.next_index = idx.min(self.frame_count);
     }
 
-    pub fn next_frame(&mut self) -> Result<Option<(f64, frame::Video)>> {
+    pub(crate) fn next_frame(&mut self) -> Result<Option<(f64, frame::Video)>> {
         if self.next_index >= self.frame_count {
             return Ok(None);
         }
@@ -1782,13 +1760,7 @@ impl BrawReader {
             clip: self.clip.as_ptr(),
             quality: self.quality,
             settings: self.settings.clone(),
-            probe_only: false,
-            probed_iso: None,
-            probed_kelvin: None,
-            probed_tint: None,
-            probed_exposure: None,
-            frame: None,
-            error: None,
+            ..DecodeState::default()
         };
         run_read_job(&self.codec, &self.clip, idx, &mut state)?;
         let Some(mut frame) = state.frame else {

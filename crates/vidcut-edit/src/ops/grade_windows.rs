@@ -16,7 +16,7 @@ use super::grade::{edited, frame_of, key_frame, unlocked};
 use vidcut_project::lookup::grade::{GradeOf, no_node, stored};
 use vidcut_project::lookup::locate;
 
-pub const MOVES_KEPT: usize = 10_000;
+const MOVES_KEPT: usize = 10_000;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WindowChange {

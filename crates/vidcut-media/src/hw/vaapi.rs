@@ -493,11 +493,11 @@ pub(super) fn surface_bytes(f: &frame::Video) -> Option<usize> {
 }
 
 #[cfg(target_os = "linux")]
-pub struct DrmFrame(frame::Video);
+pub(crate) struct DrmFrame(frame::Video);
 
 #[cfg(target_os = "linux")]
 #[derive(Debug, Clone, Copy)]
-pub struct DrmPlane<'a> {
+pub(crate) struct DrmPlane<'a> {
     pub fd: std::os::fd::BorrowedFd<'a>,
     pub offset: u64,
     pub pitch: u64,
@@ -540,7 +540,7 @@ mod drm {
 
 #[cfg(target_os = "linux")]
 impl DrmFrame {
-    pub fn export(f: &frame::Video) -> Result<Self> {
+    pub(crate) fn export(f: &frame::Video) -> Result<Self> {
         let mut map = frame::Video::empty();
         // SAFETY: a fresh frame, mapped as DRM PRIME; unmapped when it drops.
         let ret = unsafe {
@@ -560,7 +560,7 @@ impl DrmFrame {
         Ok(Self(map))
     }
 
-    pub fn planes(&self) -> Vec<DrmPlane<'_>> {
+    pub(crate) fn planes(&self) -> Vec<DrmPlane<'_>> {
         // SAFETY: `data[0]` is the mapping's DRM descriptor; its files stay open as long as `self`.
         unsafe {
             let d = &*((*self.0.as_ptr()).data[0] as *const drm::Frame);

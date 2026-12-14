@@ -20,7 +20,7 @@ pub fn get_ready(dir: &Path, download: bool) -> Result<()> {
     models::ready(dir, &FILE, download)
 }
 
-pub fn inspect(dir: &Path, download: bool) -> Result<()> {
+pub(crate) fn inspect(dir: &Path, download: bool) -> Result<()> {
     get_ready(dir, download)?;
     models::verify(dir, &[FILE])?;
     Model::load(&dir.join(FILE.name)).map(drop)

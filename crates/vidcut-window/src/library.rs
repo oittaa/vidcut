@@ -33,7 +33,7 @@ pub(super) const AUDIO_REVERB_KEY: &str = "audio:reverb";
 
 const FAVORITE_GOLD: Color32 = Color32::from_rgb(240, 190, 50);
 
-pub(super) fn effect_key(kind: EffectType) -> &'static str {
+pub(crate) fn effect_key(kind: EffectType) -> &'static str {
     match kind {
         EffectType::GaussianBlur => "effect:gaussian_blur",
         EffectType::MosaicBlur => "effect:mosaic_blur",
@@ -45,7 +45,7 @@ pub(super) fn effect_key(kind: EffectType) -> &'static str {
     }
 }
 
-pub(super) fn generator_key(kind: GeneratorKind) -> &'static str {
+fn generator_key(kind: GeneratorKind) -> &'static str {
     match kind {
         GeneratorKind::SolidColor => "generator:solid_color",
         GeneratorKind::FourColorGradient => "generator:four_color_gradient",
@@ -62,7 +62,7 @@ pub(super) fn generator_key(kind: GeneratorKind) -> &'static str {
     }
 }
 
-pub(super) fn transition_key(kind: &PictureTransition) -> &'static str {
+fn transition_key(kind: &PictureTransition) -> &'static str {
     match kind {
         PictureTransition::Dissolve => "transition:dissolve",
         PictureTransition::DipToColor { .. } => "transition:dip_to_color",
@@ -73,7 +73,7 @@ pub(super) fn transition_key(kind: &PictureTransition) -> &'static str {
     }
 }
 
-pub(super) fn audio_transition_key(kind: AudioTransition) -> &'static str {
+fn audio_transition_key(kind: AudioTransition) -> &'static str {
     match kind.curve() {
         FadeGain::Plus3Db => "audio_transition:cross_fade_plus_3db",
         FadeGain::Minus3Db => "audio_transition:cross_fade_minus_3db",
@@ -81,15 +81,15 @@ pub(super) fn audio_transition_key(kind: AudioTransition) -> &'static str {
     }
 }
 
-pub(super) fn title_key(label: &str) -> String {
+fn title_key(label: &str) -> String {
     format!("title:{label}")
 }
 
-pub(super) fn plugin_key(format: PluginFormat, id: &str) -> String {
+fn plugin_key(format: PluginFormat, id: &str) -> String {
     format!("plugin:{}:{id}", format.label().to_lowercase())
 }
 
-pub(super) fn favorite_star(
+pub(crate) fn favorite_star(
     ui: &mut egui::Ui,
     rect: Rect,
     card_hovered: bool,
@@ -173,7 +173,7 @@ impl Bin {
     }
 }
 
-pub(super) fn cards_area(ui: &mut egui::Ui, flat: bool, add: impl FnOnce(&mut egui::Ui)) {
+fn cards_area(ui: &mut egui::Ui, flat: bool, add: impl FnOnce(&mut egui::Ui)) {
     match flat {
         true => add(ui),
         false => {
@@ -185,22 +185,22 @@ pub(super) fn cards_area(ui: &mut egui::Ui, flat: bool, add: impl FnOnce(&mut eg
 }
 
 impl Workspace {
-    pub(super) fn is_favorite_effect(&self, key: &str) -> bool {
+    pub(crate) fn is_favorite_effect(&self, key: &str) -> bool {
         self.snap.favorite_effects.iter().any(|k| k == key)
     }
 
-    pub(super) fn toggle_favorite_effect(&self, key: &str) {
+    pub(crate) fn toggle_favorite_effect(&self, key: &str) {
         self.send("effects.favorites", json!({ "toggle": key }));
     }
 
-    pub(super) fn library_titles_shown(&self) -> bool {
+    pub(crate) fn library_titles_shown(&self) -> bool {
         let e = self.pages.edit();
         self.desk.page == vidcut_commands::Page::Edit
             && e.visible(EditLeft::Effects)
             && (e.bin.parts().contains(&Bin::Titles) || e.bin == Bin::Favorites)
     }
 
-    pub(super) fn library_panel(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn library_panel(&mut self, ui: &mut egui::Ui) {
         self.pool.unfocus();
         if self.project_shared().is_none() {
             ui.label(dim("Open a project to add effects"));
@@ -286,7 +286,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn favorites_cards(&mut self, ui: &mut egui::Ui, flat: bool) {
+    fn favorites_cards(&mut self, ui: &mut egui::Ui, flat: bool) {
         let mut any = false;
         cards_area(ui, flat, |ui| {
             any |= self.transitions_cards_filtered(ui, true, true);

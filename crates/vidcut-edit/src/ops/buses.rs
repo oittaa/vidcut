@@ -338,7 +338,7 @@ pub fn sends_problem(buses: &[Bus], t: &Head) -> Option<String> {
     sends_problem_of(buses, &t.outputs, &t.sends, None)
 }
 
-pub fn sends_problem_of(
+fn sends_problem_of(
     buses: &[Bus],
     outputs: &[String],
     sends: &[BusSend],
@@ -421,7 +421,11 @@ fn checked_name(name: &str) -> Result<String> {
     }
 }
 
-pub fn outputs_problem(buses: &[Bus], outputs: &[String], own: Option<usize>) -> Option<String> {
+pub(crate) fn outputs_problem(
+    buses: &[Bus],
+    outputs: &[String],
+    own: Option<usize>,
+) -> Option<String> {
     if outputs.len() > OUTPUTS_MOST {
         return Some(format!(
             "{} outputs, more than {OUTPUTS_MOST}",
@@ -442,7 +446,11 @@ pub fn outputs_problem(buses: &[Bus], outputs: &[String], own: Option<usize>) ->
     None
 }
 
-pub fn monitor_problem(buses: &[Bus], tracks: &Tracks, monitor: Option<&str>) -> Option<String> {
+pub(crate) fn monitor_problem(
+    buses: &[Bus],
+    tracks: &Tracks,
+    monitor: Option<&str>,
+) -> Option<String> {
     match monitor {
         Some(FIRST_BUS) => Some(format!("the monitor {FIRST_BUS} is left out")),
         Some(id)

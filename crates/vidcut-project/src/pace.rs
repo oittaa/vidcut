@@ -136,7 +136,7 @@ impl Pace {
             .unwrap_or_else(|| self.linear(i, x))
     }
 
-    pub fn bent_rate(&self, i: usize, x: f64) -> Option<f64> {
+    fn bent_rate(&self, i: usize, x: f64) -> Option<f64> {
         let [a, c] = self.bend(i)?;
         let s = &self.map[i];
         let k = s.at as f64;
@@ -425,7 +425,7 @@ pub(crate) fn paced_keys(y: &mut Clip, c: &Clip, k0: i64, first_key: i64) {
     }
 }
 
-pub fn shown_between(c: &Clip, a: i64, b: i64) -> Option<(i64, i64)> {
+pub(crate) fn shown_between(c: &Clip, a: i64, b: i64) -> Option<(i64, i64)> {
     let shows = |k: i64| (a..b).contains(&c.source_at(c.start + k));
     let k0 = (0..c.duration).find(|&k| shows(k))?;
     let k1 = (k0..c.duration).find(|&k| !shows(k)).unwrap_or(c.duration);
@@ -606,10 +606,6 @@ impl FileClock {
         self.rates.map_or(fps, |[_, file]| file.as_f64())
     }
 
-    pub fn source(&self, key: i64) -> i64 {
-        self.from + self.pace.offset(key - self.key)
-    }
-
     pub fn file(&self, source: i64) -> i64 {
         self.shown(source as f64)
     }
@@ -621,17 +617,10 @@ impl FileClock {
         }
     }
 
-    pub fn file_end(&self, end: i64) -> i64 {
+    pub(crate) fn file_end(&self, end: i64) -> i64 {
         match self.rates {
             None => end,
             Some([fps, file]) => (end as f64 * file.over(fps).as_f64() - 1e-6).ceil() as i64,
-        }
-    }
-
-    pub fn source_of(&self, file: f64) -> f64 {
-        match self.rates {
-            None => file,
-            Some([fps, rate]) => file * fps.over(rate).as_f64(),
         }
     }
 

@@ -304,7 +304,7 @@ impl Compound {
         .frames_at(fps)
     }
 
-    pub fn sheet(&self) -> Sheet<'_> {
+    pub(crate) fn sheet(&self) -> Sheet<'_> {
         Sheet {
             tracks: &self.tracks,
             marks: &self.marks,
@@ -372,7 +372,7 @@ pub struct Effects {
 /// through the first, its Out handle, the second's In handle and the
 /// second. A missing handle is on its keyframe, so without handles the
 /// change is a straight line.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Keyframe {
     /// The source frame, counted as a clip's `source_in` is, or on a clip
     /// with a speed, its frame on the retimed source, counted as the speed's
@@ -572,7 +572,7 @@ impl TapeMarks {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Marker {
     /// `k<N>`, never reused.
     pub id: String,
@@ -701,30 +701,13 @@ impl Track {
         }
     }
 
-    pub fn end(&self) -> i64 {
-        self.every_clip().map(Clip::end).max().unwrap_or(0)
-    }
-
-    pub fn clip_at(&self, t: i64) -> Option<usize> {
-        self.clips.iter().position(|c| c.start <= t && t < c.end())
-    }
-
-    pub fn edit_points(&self) -> Vec<i64> {
-        let mut points: Vec<i64> = std::iter::once(0)
-            .chain(self.clips.iter().flat_map(|c| [c.start, c.end()]))
-            .collect();
-        points.sort_unstable();
-        points.dedup();
-        points
-    }
-
     pub fn sort(&mut self) {
         for row in std::iter::once(&mut self.clips).chain(&mut self.layers) {
             row.sort_by_key(|c| c.start);
         }
     }
 
-    pub fn every_clip(&self) -> impl Iterator<Item = &Clip> {
+    pub(crate) fn every_clip(&self) -> impl Iterator<Item = &Clip> {
         self.clips
             .iter()
             .chain(self.layers.iter().flat_map(|l| l.iter()))
@@ -738,12 +721,5 @@ impl Track {
 
     pub fn has_clips(&self) -> bool {
         self.every_clip().next().is_some()
-    }
-
-    pub fn layer_of(&self, id: &str) -> Option<(usize, usize)> {
-        self.layers
-            .iter()
-            .enumerate()
-            .find_map(|(k, l)| l.iter().position(|c| c.id == id).map(|ci| (k, ci)))
     }
 }

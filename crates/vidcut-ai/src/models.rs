@@ -45,7 +45,7 @@ pub(crate) fn ready(dir: &Path, f: &File, download: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn sha256_of(path: &Path) -> Result<String> {
+fn sha256_of(path: &Path) -> Result<String> {
     let mut file = std::fs::File::open(path)?;
     let mut hash = Sha256::new();
     let mut buf = vec![0u8; 1 << 20];
@@ -59,7 +59,7 @@ pub fn sha256_of(path: &Path) -> Result<String> {
     Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
-pub fn verify(dir: &Path, files: &[File]) -> Result<()> {
+pub(crate) fn verify(dir: &Path, files: &[File]) -> Result<()> {
     for f in files {
         let have = sha256_of(&dir.join(f.name))?;
         if have != f.sha256 {

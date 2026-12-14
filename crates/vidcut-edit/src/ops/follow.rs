@@ -21,7 +21,7 @@ struct Step {
 pub(super) struct Steps(Vec<Step>);
 
 impl Steps {
-    pub fn new(edits: &[(i64, i64)], end: i64) -> Self {
+    pub(crate) fn new(edits: &[(i64, i64)], end: i64) -> Self {
         let mut edits = edits.to_vec();
         edits.sort_unstable();
         let mut sum = 0;
@@ -45,11 +45,11 @@ impl Steps {
         last.map_or(0, |k| self.0[k].by)
     }
 
-    pub fn place(&self, x: i64) -> i64 {
+    pub(crate) fn place(&self, x: i64) -> i64 {
         x + self.shift(x)
     }
 
-    pub fn cut(&self, x: i64) -> Option<i64> {
+    pub(crate) fn cut(&self, x: i64) -> Option<i64> {
         let next = self.0.get(self.passed(x)).filter(|s| s.from <= x)?;
         Some(next.from + self.shift(x))
     }

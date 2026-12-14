@@ -89,7 +89,7 @@ pub fn remove(p: &mut Project, jobs: &[String]) -> Result<Vec<String>> {
     Ok(gone)
 }
 
-pub fn move_to(p: &mut Project, job: &str, to: usize) -> Result<()> {
+fn move_to(p: &mut Project, job: &str, to: usize) -> Result<()> {
     let from = find(p, job)?;
     if to == 0 || to > p.queue.len() {
         return Err(Error::invalid(format!(
@@ -102,7 +102,7 @@ pub fn move_to(p: &mut Project, job: &str, to: usize) -> Result<()> {
     Ok(())
 }
 
-pub fn rename(p: &mut Project, job: &str, name: &str) -> Result<()> {
+pub(crate) fn rename(p: &mut Project, job: &str, name: &str) -> Result<()> {
     let name = name.trim();
     if name.is_empty() {
         return Err(Error::usage("name: the new name of the job"));
@@ -112,7 +112,7 @@ pub fn rename(p: &mut Project, job: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn clear(p: &mut Project, all: bool) -> Vec<String> {
+pub(crate) fn clear(p: &mut Project, all: bool) -> Vec<String> {
     let gone: Vec<String> = (p.queue.iter())
         .filter(|j| all || matches!(j.status, Some(RenderStatus::Completed { .. })))
         .map(|j| j.id.clone())
@@ -121,7 +121,7 @@ pub fn clear(p: &mut Project, all: bool) -> Vec<String> {
     gone
 }
 
-pub fn clear_status(p: &mut Project, jobs: Option<&[String]>) -> Result<()> {
+fn clear_status(p: &mut Project, jobs: Option<&[String]>) -> Result<()> {
     let ids = chosen(p, jobs)?;
     for j in p.queue.iter_mut().filter(|j| ids.contains(&j.id)) {
         j.status = None;
@@ -129,7 +129,7 @@ pub fn clear_status(p: &mut Project, jobs: Option<&[String]>) -> Result<()> {
     Ok(())
 }
 
-pub fn ended(
+pub(crate) fn ended(
     p: &mut Project,
     job: &str,
     status: RenderStatus,

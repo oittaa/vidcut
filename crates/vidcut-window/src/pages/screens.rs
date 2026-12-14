@@ -384,11 +384,11 @@ impl Workspace {
         if viewers {
             self.viewer.map_areas(|r| map.rect(r));
         }
-        let Some(d) = self.timeline.drag_mut() else {
+        if self.timeline.drag().is_none() {
             return;
-        };
+        }
         if idle {
-            d.drag.press = map.pos(d.drag.press);
+            self.timeline.move_press(|p| map.pos(p));
         }
         let events: Vec<egui::Event> = ctx.input(|i| {
             i.events

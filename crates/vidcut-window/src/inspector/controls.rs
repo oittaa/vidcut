@@ -15,6 +15,7 @@ use std::ops::RangeInclusive;
 use std::time::Instant;
 use vidcut_project::generators::Axis;
 use vidcut_project::keyframes::PictureValue;
+use vidcut_project::looks::LookKind;
 use vidcut_project::model::{
     Clip, ClipResizeFilter, ClipRetime, ClipScaling, CompositeMode, DynamicZoom, Ease, EbuLevel,
     Effect, EffectMask, EffectValue, Generator, Gradient, Keyframe, PathFollow, Picture,
@@ -152,7 +153,7 @@ pub(super) type Lists<'a> = (&'a [Chosen], &'a [Sound], &'a [Paced]);
 
 pub(super) type Pace = (f64, i64);
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub(super) struct Paced {
     pub(super) id: String,
     pub(super) stored: Pace,
@@ -265,12 +266,20 @@ impl Inspector {
         self.adding_title = None;
     }
 
-    pub(crate) fn looks(&mut self) -> &mut crate::inspector::looks::Looks {
-        &mut self.looks
+    pub(crate) fn looks(&mut self, kind: LookKind) -> &[vidcut_project::looks::Look] {
+        self.looks.of(kind)
     }
 
-    pub(crate) fn pattern(&mut self) -> &mut Option<(String, String, usize)> {
-        &mut self.pattern_picked
+    pub(crate) fn reread_looks(&mut self) {
+        self.looks.reread();
+    }
+
+    pub(crate) fn pattern(&self) -> Option<&(String, String, usize)> {
+        self.pattern_picked.as_ref()
+    }
+
+    pub(crate) fn pick_pattern(&mut self, clip: &str, node: &str, pattern: usize) {
+        self.pattern_picked = Some((clip.to_string(), node.to_string(), pattern));
     }
 
     pub(crate) fn stopping(&self) -> bool {
@@ -285,10 +294,10 @@ impl Inspector {
         self.title_dialog.as_ref()
     }
 
-    pub(crate) fn title_dialog_mut(
-        &mut self,
-    ) -> Option<&mut crate::inspector::titles::TitleDialog> {
-        self.title_dialog.as_mut()
+    pub(crate) fn title_placed(&mut self, clip: &str, now: &vidcut_project::model::Title) {
+        if let Some(d) = self.title_dialog.as_mut().filter(|d| d.clip() == clip) {
+            d.placed(now);
+        }
     }
 
     pub(crate) fn insert_open(&self) -> bool {
@@ -334,7 +343,7 @@ pub(super) struct Naming {
     pub(super) text: String,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(super) struct Tinted {
     pub(super) clip: String,
     pub(super) effect: usize,

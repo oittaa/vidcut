@@ -202,8 +202,9 @@ pub(super) const ADD_MENU: [(GradeAdd, &str); 5] = [
     (GradeAdd::Outside, "Add Outside"),
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub(in crate::color) enum Port {
+    #[default]
     Source,
     Node(u32),
     Output,

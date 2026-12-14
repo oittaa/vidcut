@@ -480,26 +480,11 @@ pub fn track(
     Ok(())
 }
 
-pub struct Pictures {
+pub(crate) struct Pictures {
     frames: crate::export::video::VideoFrames,
 }
 
 impl Pictures {
-    pub fn read(
-        plan: &vidcut_plan::render::RenderPlan,
-        (from, to): (i64, i64),
-        decoder: Option<&vidcut_media::hw::GpuDecoder>,
-    ) -> Result<Self> {
-        vidcut_media::cancel::stop()?;
-        vidcut_media::init();
-        let size = crate::export::video::Sizes::whole((plan.width, plan.height));
-        let finish = crate::export::renderer::Finish::ungraded(plan);
-        let pixel = vidcut_media::ffmpeg::format::Pixel::GBRPF32LE;
-        let mut frames = crate::export::renderer::stream(plan.fps, size, pixel, finish, decoder)?;
-        frames.read_pieces(&crate::tracking::pieces(plan, from, to));
-        Ok(Self { frames })
-    }
-
     fn read_held(
         plan: &vidcut_plan::render::RenderPlan,
         (from, to): (i64, i64),

@@ -41,7 +41,7 @@ pub fn ends_kept(p: &mut Project) {
     }
 }
 
-pub fn offline(p: &mut Project, ids: &[String]) {
+pub(crate) fn offline(p: &mut Project, ids: &[String]) {
     let names: HashMap<String, String> = (p.timelines.iter())
         .filter(|t| ids.contains(&t.id))
         .map(|t| (t.id.clone(), t.name.clone()))

@@ -11,7 +11,7 @@ pub fn heard_person(run: &str, speaker: u32) -> String {
 }
 
 impl Speakers {
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.names.is_empty()
             && self.links.is_empty()
             && self.assigned.is_empty()

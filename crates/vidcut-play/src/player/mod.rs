@@ -17,9 +17,10 @@ use vidcut_project::playback::{Glide, Levels, LoudnessMeter, StripMeter, Subtitl
 
 use vidcut_plan::render::RenderPlan;
 
+pub(crate) use output::AudioSource;
 pub use output::{
-    AudioOutput, AudioSource, CpalOutput, ManualOutput, PacedOutput, PlaysOn, Recording,
-    output_device, output_devices,
+    AudioOutput, CpalOutput, ManualOutput, PacedOutput, PlaysOn, Recording, output_device,
+    output_devices,
 };
 pub(crate) use plan::{placed_of, scales_of};
 pub(crate) use subtitles::{Canvas, Subtitles};
@@ -130,7 +131,7 @@ pub struct Status {
 
 pub(crate) struct Control {
     pub plan: Arc<Plan>,
-    pub plan_gen: u64,
+    pub(crate) plan_gen: u64,
     pub mode: Mode,
     pub version: u64,
     changes: u64,
@@ -138,7 +139,7 @@ pub(crate) struct Control {
     epoch_at: Instant,
     pub trims: Vec<f64>,
     pub bus_faders: Vec<Option<f64>>,
-    pub trims_gen: u64,
+    pub(crate) trims_gen: u64,
     pub muted: bool,
     pub shuttle_audio: vidcut_project::preferences::ShuttleAudio,
     scrubbing: bool,
@@ -217,7 +218,7 @@ impl Presenter {
 
 pub(crate) struct Snap {
     pub plan: Arc<Plan>,
-    pub plan_gen: u64,
+    pub(crate) plan_gen: u64,
     pub mode: Mode,
     pub version: u64,
     pub focus: i64,
@@ -232,11 +233,11 @@ pub(crate) struct Snap {
 
 pub(crate) struct AudioSnap {
     pub plan: Arc<Plan>,
-    pub plan_gen: u64,
+    pub(crate) plan_gen: u64,
     pub mode: Mode,
     pub trims: Vec<f64>,
     pub bus_faders: Vec<Option<f64>>,
-    pub trims_gen: u64,
+    pub(crate) trims_gen: u64,
     pub muted: bool,
     pub shuttle_audio: vidcut_project::preferences::ShuttleAudio,
     pub scrub: Option<(i64, u64)>,
@@ -1347,11 +1348,6 @@ impl Player {
             .store
             .wait(&id, Instant::now() + timeout)
             .is_some()
-    }
-
-    pub fn frame_at(&self, at: Instant) -> i64 {
-        let ctl = self.shared.control();
-        self.shared.clock_frame(&ctl, at).0
     }
 
     pub fn next_change(&self, now: Instant) -> Option<Duration> {

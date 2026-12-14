@@ -553,11 +553,11 @@ impl Action {
             .map_or(self.name(), |s| s.title)
     }
 
-    pub fn named(name: &str) -> Option<Action> {
+    pub(crate) fn named(name: &str) -> Option<Action> {
         Action::ALL.iter().copied().find(|a| a.name() == name)
     }
 
-    pub fn default_keys(self) -> Vec<Combo> {
+    pub(crate) fn default_keys(self) -> Vec<Combo> {
         SHORTCUTS
             .iter()
             .find_map(|s| match s.keys {
@@ -772,7 +772,7 @@ pub struct Combo {
 }
 
 impl Combo {
-    pub fn parts(&self) -> Vec<&'static str> {
+    pub(crate) fn parts(&self) -> Vec<&'static str> {
         let h = self.held;
         [
             (h.ctrl, "Ctrl"),
@@ -973,7 +973,7 @@ impl Bindings {
             .collect()
     }
 
-    pub fn conflicts(&self) -> Vec<Conflict> {
+    pub(crate) fn conflicts(&self) -> Vec<Conflict> {
         let mut found: BTreeMap<(Panel, Combo), Vec<Action>> = BTreeMap::new();
         for (&action, combos) in &self.keys {
             for &combo in combos {

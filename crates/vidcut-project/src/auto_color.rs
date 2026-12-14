@@ -26,7 +26,7 @@ pub enum AutoResult {
     Neural(Neural),
 }
 
-pub fn white_scale(w: [f64; 3]) -> [f64; 3] {
+pub(crate) fn white_scale(w: [f64; 3]) -> [f64; 3] {
     let mean = (w[0] + w[1] + w[2]) / 3.0;
     w.map(|c| if c > 0.0 { mean / c } else { 1.0 })
 }

@@ -19,7 +19,7 @@ pub(super) struct Tail {
 }
 
 impl Tail {
-    pub fn new(p: &Project, id: &str, by: i64, gap: i64) -> Self {
+    pub(crate) fn new(p: &Project, id: &str, by: i64, gap: i64) -> Self {
         let mut own = Vec::new();
         for id in p.tied(id) {
             if let Some(c) = p.clip(&id).filter(|_| by > 0) {
@@ -287,7 +287,7 @@ pub(super) struct Later {
 }
 
 impl Later {
-    pub fn shift(&self, ti: usize, t: i64) -> i64 {
+    pub(crate) fn shift(&self, ti: usize, t: i64) -> i64 {
         self.rows.get(&ti).map_or(0, |moves| shift(moves, t))
     }
 
@@ -337,7 +337,7 @@ impl Later {
         }
     }
 
-    pub fn settle(&mut self, p: &mut Project) {
+    pub(crate) fn settle(&mut self, p: &mut Project) {
         let Self {
             rows, cues, cuts, ..
         } = std::mem::take(self);

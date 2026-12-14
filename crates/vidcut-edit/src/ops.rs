@@ -1,9 +1,9 @@
 pub mod attributes;
 pub mod automation;
-pub mod beside;
+pub(crate) mod beside;
 pub mod buses;
 pub mod clip_filter;
-pub mod clip_markers;
+pub(crate) mod clip_markers;
 pub mod close_up;
 pub mod color_groups;
 pub mod comp;
@@ -21,7 +21,7 @@ pub mod grade_mattes;
 pub mod grade_versions;
 pub mod grade_windows;
 pub mod group_versions;
-pub mod implied;
+pub(crate) mod implied;
 pub mod index;
 pub mod input_sizing;
 pub mod inserts;
@@ -59,17 +59,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
 pub use close_up::close_up;
-pub use source_overwrite::{
-    Placed, SourceLining, Synced, file_start_at, source_overwrite, synced_at,
-};
+pub use source_overwrite::{Placed, SourceLining, source_overwrite};
+pub(crate) use source_overwrite::{file_start_at, synced_at};
 pub use tracks::{
     TrackProps, add_track, insert_at as insert_track_at, move_track, remove_track, retain_tracks,
     set_track,
 };
 pub use transition::{
     Made, cross_fade_joins, dissolve, dissolve_clips, planned as dissolve_sides,
-    room_at as dissolve_room, set_audio_transition, set_transition, sound_paired,
-    split as dissolve_frames, to_cut,
+    room_at as dissolve_room, set_audio_transition, set_transition, sound_paired, to_cut,
 };
 
 use follow::{Rider, Steps};
@@ -358,35 +356,15 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
     let mut c = Clip {
         id,
         media: src.media.clone(),
-        start: 0,
         duration: b - a,
         source_in: a,
         phase: src.phase,
         video,
         audio: sound,
         enabled: true,
-        name: None,
-        effects: None,
-        generator: None,
-        title: None,
-        adjustment: false,
-        picture: None,
-        compound: None,
-        speed: None,
         retime: vidcut_project::model::ClipRetime::Project,
-        color: None,
         render_cache: vidcut_project::model::ClipCache::Auto,
-        link: None,
-        linked_at: None,
-        color_group: None,
-        angle: None,
-        versions: None,
-        takes: None,
-        camera_raw: None,
-        rendered: false,
-        grade_modified: None,
-        sound_channels: Vec::new(),
-        markers: Vec::new(),
+        ..Clip::default()
     };
     grade_versions::for_new_clip(p, &mut c);
     Ok(c)
@@ -566,11 +544,7 @@ fn put_over(
     put(p, ti, clips, start, src)
 }
 
-fn only(ids: Vec<String>) -> String {
-    ids.into_iter().next().expect("one source makes one clip")
-}
-
-pub fn ensure_sound_track(p: &mut Project, id: &str, format: TrackFormat) -> Result<usize> {
+pub(crate) fn ensure_sound_track(p: &mut Project, id: &str, format: TrackFormat) -> Result<usize> {
     let had = p.tracks_of(TrackKind::Audio).len();
     let ti = ensure_track(p, id)?;
     type_new(p, ti, had, format);
@@ -628,10 +602,6 @@ fn is_main(p: &Project, ti: usize) -> bool {
     p.tracks.at(ti).id == MAIN
 }
 
-pub fn append(p: &mut Project, src: &Source) -> Result<String> {
-    append_block(p, std::slice::from_ref(src), 0, false).map(only)
-}
-
 fn above_main_row(p: &mut Project) -> usize {
     let main = main_index(p);
     let row = (p.tracks_of(TrackKind::Audio).into_iter())
@@ -669,10 +639,6 @@ pub fn append_block(
     linked::with_sound_around(p, ids, &srcs[0])
 }
 
-pub fn smart_insert(p: &mut Project, src: &Source, playhead: i64) -> Result<String> {
-    smart_insert_block(p, std::slice::from_ref(src), playhead, 0).map(only)
-}
-
 pub fn smart_insert_block(
     p: &mut Project,
     srcs: &[Source],
@@ -681,10 +647,6 @@ pub fn smart_insert_block(
 ) -> Result<Vec<String>> {
     let at = nearest_edit(p, playhead);
     insert_at_block(p, srcs, at, lead, false)
-}
-
-pub fn insert_at(p: &mut Project, src: &Source, at: i64) -> Result<String> {
-    insert_at_block(p, std::slice::from_ref(src), at, 0, false).map(only)
 }
 
 pub fn insert_at_block(
@@ -854,10 +816,6 @@ fn fill_range(t: TrackView<'_>, at: i64) -> Result<(i64, i64)> {
     })
 }
 
-pub fn overwrite(p: &mut Project, src: &Source, at: i64) -> Result<String> {
-    overwrite_block(p, std::slice::from_ref(src), at).map(only)
-}
-
 pub fn overwrite_block(p: &mut Project, srcs: &[Source], at: i64) -> Result<Vec<String>> {
     let (start, srcs) = marked_start(p, srcs, at, None);
     if start < 0 {
@@ -912,10 +870,6 @@ fn gap_around(t: TrackView<'_>, at: i64) -> (Option<i64>, Option<i64>) {
     (before.or(after.map(|_| 0)), after)
 }
 
-pub fn ripple_overwrite(p: &mut Project, src: &Source, at: i64) -> Result<String> {
-    ripple_overwrite_block(p, std::slice::from_ref(src), at, 0).map(only)
-}
-
 pub fn ripple_overwrite_block(
     p: &mut Project,
     srcs: &[Source],
@@ -964,16 +918,6 @@ fn track_above(p: &mut Project, start: i64, end: i64) -> usize {
         .iter()
         .rposition(|&i| busy(p.tracks.at(i), start, end));
     tracks::nth(p, TrackKind::Video, top.map_or(0, |k| k + 1))
-}
-
-pub fn place_on_top(
-    p: &mut Project,
-    src: &Source,
-    playhead: i64,
-    to_edit: bool,
-) -> Result<(String, String)> {
-    let (ids, track) = place_on_top_block(p, std::slice::from_ref(src), playhead, None, to_edit)?;
-    Ok((only(ids), track))
 }
 
 pub fn place_on_top_block(
@@ -1643,10 +1587,6 @@ pub fn cut_ranges(p: &mut Project, spans: &[(i64, i64)], lift: bool) -> Result<V
     }
     delete_spans(p, &merged, !lift, (false, false), None)?;
     Ok(merged)
-}
-
-pub fn delete_range(p: &mut Project, a: i64, b: i64, ripple: bool) -> Result<()> {
-    delete_range_on(p, a, b, ripple, false)
 }
 
 pub fn delete_range_on(
@@ -3050,7 +2990,7 @@ fn set_channel(p: &mut Project, ids: &[String], n: u32) -> Result<()> {
     Ok(())
 }
 
-pub const FIRST_ISOLATION: f64 = 100.0;
+const FIRST_ISOLATION: f64 = 100.0;
 
 pub fn checked_isolation(amount: f64) -> Result<f64> {
     if ISOLATION.contains(&amount) {
@@ -3064,7 +3004,7 @@ pub fn checked_isolation(amount: f64) -> Result<f64> {
     }
 }
 
-pub fn changed_isolation(
+pub(crate) fn changed_isolation(
     old: Option<vidcut_project::model::VoiceIsolation>,
     on: Option<bool>,
     amount: Option<f64>,
@@ -4186,10 +4126,6 @@ pub fn clear_tape_marks(p: &mut Project, media: Option<&str>) -> Result<()> {
         set_media_marks(p, media, None, Some(None), Some(None))?;
     }
     Ok(())
-}
-
-pub fn copy_range(p: &Project, a: i64, b: i64) -> Result<Vec<TrackClip>> {
-    copy_range_on(p, a, b, false)
 }
 
 pub fn copy_range_on(p: &Project, a: i64, b: i64, auto_select: bool) -> Result<Vec<TrackClip>> {

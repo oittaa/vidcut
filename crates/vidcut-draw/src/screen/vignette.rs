@@ -4,8 +4,8 @@ use std::sync::{Mutex, PoisonError};
 use vidcut_plan::place::Shading;
 use vidcut_project::lru::Lru;
 
-use super::Gpu;
-use vidcut_media::compute::buffer;
+use super::{Gpu, pipes};
+use vidcut_media::compute::{self, buffer};
 
 const CELLS: wgpu::BufferUsages = wgpu::BufferUsages::STORAGE;
 
@@ -35,48 +35,14 @@ impl Pipes {
             label: Some("vidcut vignette"),
             source: wgpu::ShaderSource::Wgsl(include_str!("vignette.wgsl").into()),
         });
-        let uniform = wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: true,
-                min_binding_size: NonZeroU64::new(PARAMS_BYTES),
-            },
-            count: None,
-        };
-        let storage = |binding, read_only| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Storage { read_only },
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        };
-        let mask_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("vidcut vignette"),
-            entries: &[uniform, storage(1, false)],
-        });
-        let run_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("vidcut vignette"),
-            entries: &[uniform, storage(1, true), storage(2, false)],
-        });
+        let uniform = pipes::params(PARAMS_BYTES);
+        let storage = |binding, read| pipes::storage(wgpu::ShaderStages::COMPUTE, read, binding);
+        let group = |entries: &[_]| pipes::group(device, "vidcut vignette", entries);
+        let mask_layout = group(&[uniform, storage(1, false)]);
+        let run_layout = group(&[uniform, storage(1, true), storage(2, false)]);
         let made = |entry, layout: &wgpu::BindGroupLayout| {
-            let pipe_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("vidcut vignette"),
-                bind_group_layouts: &[Some(layout)],
-                immediate_size: 0,
-            });
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some("vidcut vignette"),
-                layout: Some(&pipe_layout),
-                module: &module,
-                entry_point: Some(entry),
-                compilation_options: Default::default(),
-                cache: None,
-            })
+            let layout = pipes::layout(device, "vidcut vignette", &[layout]);
+            compute::entry(device, "vidcut vignette", Some(&layout), (&module, entry))
         };
         let mask = made("mask", &mask_layout);
         let run = made("run", &run_layout);

@@ -10,7 +10,7 @@ pub fn describe(method: &str, params: &Value, project: Option<&Project>) -> Stri
     describe_at(method, params, project, None)
 }
 
-pub fn describe_at(
+pub(crate) fn describe_at(
     method: &str,
     params: &Value,
     project: Option<&Project>,

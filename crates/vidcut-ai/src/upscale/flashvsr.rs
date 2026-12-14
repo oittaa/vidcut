@@ -19,12 +19,12 @@ const FFN: usize = 8960;
 const LAYERS: usize = 30;
 const GLOBAL: [usize; 5] = [0, 6, 12, 18, 24];
 
-pub const SCALE: u32 = catalog::FLASHVSR_SCALE;
+pub(crate) const SCALE: u32 = catalog::FLASHVSR_SCALE;
 
 const WHAT: &str = "the AI Slow upscaler";
 const SHARED: u32 = 32 * 1024;
 
-pub fn needed(dir: &Path) -> Vec<Need> {
+pub(crate) fn needed(dir: &Path) -> Vec<Need> {
     FILES
         .iter()
         .filter(|f| !models::present(dir, f))
@@ -36,7 +36,7 @@ pub fn needed(dir: &Path) -> Vec<Need> {
         .collect()
 }
 
-pub fn get_ready(dir: &Path, download: bool) -> Result<()> {
+pub(crate) fn get_ready(dir: &Path, download: bool) -> Result<()> {
     let missing = needed(dir);
     if missing.is_empty() {
         return Ok(());
@@ -60,9 +60,9 @@ pub fn get_ready(dir: &Path, download: bool) -> Result<()> {
     Ok(())
 }
 
-pub type Sizes = ((u32, u32), (u32, u32));
+pub(crate) type Sizes = ((u32, u32), (u32, u32));
 
-pub fn check(sizes: &[Sizes], dir: &Path, download: bool) -> Result<()> {
+pub(crate) fn check(sizes: &[Sizes], dir: &Path, download: bool) -> Result<()> {
     get_ready(dir, download)?;
     with_engine(|gpu, _| {
         for (source, size) in sizes {
@@ -72,7 +72,7 @@ pub fn check(sizes: &[Sizes], dir: &Path, download: bool) -> Result<()> {
     })
 }
 
-pub fn inspect(dir: &Path, download: bool) -> Result<u64> {
+pub(crate) fn inspect(dir: &Path, download: bool) -> Result<u64> {
     get_ready(dir, download)?;
     crate::models::verify(dir, &FILES)?;
     let bytes = with_engine(|_, model| Ok(model.bytes));
@@ -136,11 +136,11 @@ fn with_engine<T>(run: impl FnOnce(&Gpu, &model::Model) -> Result<T>) -> Result<
     })
 }
 
-pub fn release() {
+pub(crate) fn release() {
     ENGINE.release();
 }
 
-pub struct Stream {
+pub(crate) struct Stream {
     inner: run::Stream,
     _lent: Option<vidcut_media::memory::Lent>,
 }
@@ -197,7 +197,7 @@ impl super::Run for Run {
 }
 
 impl Stream {
-    pub fn open(source: (u32, u32), size: (u32, u32), space: TimelineSpace) -> Result<Self> {
+    pub(crate) fn open(source: (u32, u32), size: (u32, u32), space: TimelineSpace) -> Result<Self> {
         if source.0 == 0 || source.1 == 0 || size.0 < source.0 || size.1 < source.1 {
             return Err(Error::Invalid(format!(
                 "the AI Slow upscaler enlarges pictures: {}x{} to {}x{} is not larger",
@@ -227,9 +227,5 @@ impl Stream {
 
     pub(crate) fn finish(&mut self) -> Result<Vec<Held>> {
         with_engine(|gpu, model| self.inner.finish(gpu, model))
-    }
-
-    pub fn size(&self) -> (u32, u32) {
-        (self.inner.g.w, self.inner.g.h)
     }
 }

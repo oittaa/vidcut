@@ -11,7 +11,7 @@ use vidcut_project::model::{
 };
 use vidcut_project::transitions::{self, place};
 
-pub fn split(length: i64, align: Align) -> (i64, i64) {
+pub(crate) fn split(length: i64, align: Align) -> (i64, i64) {
     match align {
         Align::Center => (length - length / 2, length / 2),
         Align::Start => (0, length),

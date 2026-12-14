@@ -6,27 +6,27 @@ use crate::stabilize::{Matrix, SAME, inverse, times};
 pub const PAN_STEP: f64 = 81.92;
 pub const SOFT_STEP: f64 = 16.0;
 pub const GRADIENT_SOFT_STEP: f64 = 100.0;
-pub const POLYGON_SOFT_STEP: f64 = 1.0 / 25.0;
+const POLYGON_SOFT_STEP: f64 = 1.0 / 25.0;
 pub const CIRCLE_RADIUS: f64 = 0.15;
-pub const CIRCLE_LEAST: f64 = 0.002;
-pub const CIRCLE_GROWTH: f64 = 0.08;
-pub const LINEAR_LEAST: f64 = 0.025;
-pub const LINEAR_GROWTH: f64 = 0.06;
-pub const LINEAR_MOST: f64 = 4.0;
+const CIRCLE_LEAST: f64 = 0.002;
+const CIRCLE_GROWTH: f64 = 0.08;
+const LINEAR_LEAST: f64 = 0.025;
+const LINEAR_GROWTH: f64 = 0.06;
+const LINEAR_MOST: f64 = 4.0;
 pub const FAR_OUTSIDE: f64 = 1000.0;
-pub const EVEN: f64 = 1e-6;
-pub const TRIG_ZERO: f64 = 1e-12;
-pub const CURVE_INSIDE_STEP: f64 = std::f64::consts::SQRT_2 / 1000.0;
-pub const CURVE_OUTSIDE_STEP: f64 = 3.0 * CURVE_INSIDE_STEP;
-pub const CURVE_BLUR_STEP: f64 = 0.005;
+const EVEN: f64 = 1e-6;
+const TRIG_ZERO: f64 = 1e-12;
+const CURVE_INSIDE_STEP: f64 = std::f64::consts::SQRT_2 / 1000.0;
+const CURVE_OUTSIDE_STEP: f64 = 3.0 * CURVE_INSIDE_STEP;
+const CURVE_BLUR_STEP: f64 = 0.005;
 pub const CURVE_SAMPLE: f64 = 0.5;
 pub const CURVE_HANDLE: f64 = 0.5519;
-pub const FLAT_ERROR: f64 = 0.05;
-pub const FLAT_DEPTH: u32 = 8;
-pub const MITER_MOST: f64 = 4.0;
-pub const SAME_POINT: f64 = 1e-9;
-pub const HORIZON: f64 = 1e-6;
-pub const REGION_ROUND: usize = 64;
+const FLAT_ERROR: f64 = 0.05;
+const FLAT_DEPTH: u32 = 8;
+const MITER_MOST: f64 = 4.0;
+const SAME_POINT: f64 = 1e-9;
+const HORIZON: f64 = 1e-6;
+const REGION_ROUND: usize = 64;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outline {
@@ -99,7 +99,7 @@ pub fn linear_scale(size: f64) -> f64 {
     }
 }
 
-pub fn linear_size(scale: f64) -> f64 {
+pub(crate) fn linear_size(scale: f64) -> f64 {
     match scale <= 1.0 {
         true => (scale - LINEAR_LEAST) / (1.0 - LINEAR_LEAST) * 50.0,
         false => 50.0 + (scale - 1.0) / LINEAR_GROWTH,
@@ -139,7 +139,7 @@ pub fn aspect_shrink(aspect: f64) -> [f64; 2] {
 }
 
 impl Keying {
-    pub fn of(node: &GradeNode) -> Option<Self> {
+    pub(crate) fn of(node: &GradeNode) -> Option<Self> {
         let windows: Vec<GradeWindow> = node.windows.iter().filter(|w| w.on).cloned().collect();
         (!windows.is_empty()).then_some(Self {
             windows,
@@ -341,7 +341,7 @@ impl WindowTrack {
         Some(std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t))
     }
 
-    pub fn between(&self, frame: f64) -> Option<Matrix> {
+    pub(crate) fn between(&self, frame: f64) -> Option<Matrix> {
         let (a, b) = (
             self.at(frame.floor() as i64)?,
             self.at(frame.ceil() as i64)?,
@@ -454,7 +454,7 @@ pub fn traced(controls: &[CurvePoint], segments: usize) -> Vec<[f64; 2]> {
     out
 }
 
-pub fn flattened(controls: &[CurvePoint]) -> Vec<[f64; 2]> {
+pub(crate) fn flattened(controls: &[CurvePoint]) -> Vec<[f64; 2]> {
     let mut out = traced(controls, controls.len());
     while out.len() > 1 && {
         let (a, b) = (out[0], out[out.len() - 1]);
@@ -475,7 +475,7 @@ fn area(path: &[[f64; 2]]) -> f64 {
         / 2.0
 }
 
-pub fn bends(controls: &[CurvePoint]) -> Vec<[f64; 2]> {
+pub(crate) fn bends(controls: &[CurvePoint]) -> Vec<[f64; 2]> {
     let n = controls.len();
     if n < 2 {
         return vec![[0.0; 2]; n];
@@ -515,7 +515,7 @@ pub fn bends(controls: &[CurvePoint]) -> Vec<[f64; 2]> {
         .collect()
 }
 
-pub fn mitred(path: &[[f64; 2]], by: f64) -> Vec<[f64; 2]> {
+fn mitred(path: &[[f64; 2]], by: f64) -> Vec<[f64; 2]> {
     let n = path.len();
     if n < 3 || by == 0.0 {
         return path.to_vec();

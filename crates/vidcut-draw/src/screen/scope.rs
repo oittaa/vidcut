@@ -9,8 +9,9 @@ use vidcut_project::preferences::{
 };
 use vidcut_project::scopes::Mark;
 
-use super::{Gpu, TARGET, Target, begin, make_target};
+use super::{Gpu, TARGET, Target, begin, make_target, pipes};
 use vidcut_media::color::{timeline_from_xyz, timeline_shader, timeline_to_xyz};
+use vidcut_media::compute;
 
 pub const SMALLEST: u32 = 16;
 
@@ -197,41 +198,14 @@ impl Pipes {
             label: Some("vidcut scope"),
             source: wgpu::ShaderSource::Wgsl(shader().into()),
         });
-        let gather = |entry| {
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some("vidcut scope"),
-                layout: None,
-                module: &module,
-                entry_point: Some(entry),
-                compilation_options: Default::default(),
-                cache: None,
-            })
-        };
-        let painting = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("vidcut scope"),
-            layout: None,
-            vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some("vs"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some("fs"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: TARGET,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let gather = |entry| compute::entry(device, "vidcut scope", None, (&module, entry));
+        let painting = pipes::drawing(
+            device,
+            "vidcut scope",
+            None,
+            (&module, "fs"),
+            (TARGET, None),
+        );
         Self {
             waveform: gather("waveform"),
             parade: gather("parade"),

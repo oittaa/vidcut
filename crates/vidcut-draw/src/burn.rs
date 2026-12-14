@@ -24,7 +24,8 @@ mod near;
 mod text_plus;
 mod text_plus_image;
 
-pub use text_plus::{Arrangement, Imaged, Inked, Inks, Lettering, inked, text_plus_letters};
+pub use text_plus::{Arrangement, text_plus_letters};
+pub(crate) use text_plus::{Imaged, Inked, Inks, Lettering, inked};
 
 const CHORD_LIMIT: f32 = 1.0 / 6.0;
 const CHORD_SHORTEST: f32 = 1.0 / 256.0;
@@ -579,7 +580,8 @@ impl FontSet {
         self.lock().project_names.clone()
     }
 
-    pub fn has_family(&self, name: &str) -> bool {
+    #[cfg(test)]
+    pub(crate) fn has_family(&self, name: &str) -> bool {
         installed(&self.lock(), name).is_some()
     }
 
@@ -3206,7 +3208,8 @@ pub fn paint(
     drawing
 }
 
-pub fn draw(
+#[cfg(test)]
+pub(crate) fn draw(
     fonts: &FontSet,
     cues: &[(&Shown, Place)],
     width: u32,
@@ -3337,10 +3340,8 @@ fn shaped_box(t: &Title, block: &TitleBlock, (w, h): (f64, f64), pixel: f64) -> 
         y: y0,
         width: (x1 - x0) as u32,
         height: (y1 - y0) as u32,
-        lift: 0.0,
-        travel: 0.0,
-        float: false,
         rgba,
+        ..Sprite::default()
     };
     let [px, py] = block.pivot;
     Some(turned(

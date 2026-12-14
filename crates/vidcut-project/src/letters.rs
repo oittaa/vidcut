@@ -1,6 +1,6 @@
 use crate::model::TitlePart;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Sprite {
     pub x: i32,
     pub y: i32,

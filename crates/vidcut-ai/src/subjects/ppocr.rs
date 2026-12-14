@@ -8,8 +8,8 @@ use vidcut_media::error::{Error, Result};
 
 pub use vidcut_project::catalog::PPOCR_DET_ONNX as FILE;
 
-pub const SIDE: u32 = 960;
-pub const LEAST: f32 = 0.5;
+pub(crate) const SIDE: u32 = 960;
+pub(crate) const LEAST: f32 = 0.5;
 const INK: f32 = 0.3;
 const GROW: f32 = 1.5;
 const SMALLEST: f32 = 3.0;
@@ -170,7 +170,7 @@ fn lines(map: &[f32], width: usize, content: (usize, usize)) -> Vec<Found> {
     found
 }
 
-pub fn name() -> String {
+pub(crate) fn name() -> String {
     let hundredths = |v: f32| (v * 100.0).round();
     let colors = MEAN.iter().chain(&SPREAD);
     let colors: String = colors

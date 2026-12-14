@@ -67,7 +67,7 @@ pub fn models_after(
     ))
 }
 
-pub type SubjectLook = (Media, Subject, Look, bool);
+pub(crate) type SubjectLook = (Media, Subject, Look, bool);
 
 pub(super) fn close_up_at(
     p: &Project,
@@ -164,7 +164,7 @@ pub(super) fn track_start(
     Ok((media, start, plan, follow))
 }
 
-pub type TrackLook = (Media, RenderPlan, vidcut_project::analysis::Follow, bool);
+pub(crate) type TrackLook = (Media, RenderPlan, vidcut_project::analysis::Follow, bool);
 
 pub fn still_looks(p: &Project, request: &Request, playhead: Option<i64>) -> Vec<RenderPlan> {
     let Request::Color(ColorCommand::GalleryGrab { at, .. }) = request else {
@@ -469,6 +469,23 @@ pub fn smart_switch_looks(
     request: &Request,
     playhead: Option<i64>,
 ) -> ops::smart_switch::SmartSwitchLooks {
+    match smart_switch_asked(p, request, playhead) {
+        Some(Ok((ids, at, settings))) => ops::smart_switch::looks(p, &ids, at, &settings),
+        _ => Default::default(),
+    }
+}
+
+type SmartSwitchAsked = (
+    Vec<String>,
+    Option<i64>,
+    vidcut_commands::SmartSwitchSettings,
+);
+
+pub(super) fn smart_switch_asked(
+    p: &Project,
+    request: &Request,
+    playhead: Option<i64>,
+) -> Option<Result<SmartSwitchAsked>> {
     let Request::Timeline(TimelineCommand::MulticamSmartSwitch {
         clips,
         at,
@@ -485,20 +502,7 @@ pub fn smart_switch_looks(
         download,
     }) = request
     else {
-        return Default::default();
-    };
-    let ids = if clips.is_empty() {
-        Vec::new()
-    } else {
-        match resolve_clips(p, clips, playhead) {
-            Ok(v) => v,
-            Err(_) => return Default::default(),
-        }
-    };
-    let at = if ids.is_empty() {
-        speed_at(p, at.as_ref(), playhead, "multicam.smart_switch").ok()
-    } else {
-        None
+        return None;
     };
     let settings = vidcut_commands::SmartSwitchSettings {
         min_duration: *min_duration,
@@ -513,7 +517,12 @@ pub fn smart_switch_looks(
         audio_only: *audio_only,
         download: *download,
     };
-    ops::smart_switch::looks(p, &ids, at, &settings)
+    let asked = match clips.is_empty() {
+        true => speed_at(p, at.as_ref(), playhead, "multicam.smart_switch")
+            .map(|at| (Vec::new(), Some(at))),
+        false => resolve_clips(p, clips, playhead).map(|ids| (ids, None)),
+    };
+    Some(asked.map(|(ids, at)| (ids, at, settings)))
 }
 
 pub fn find_subject(p: &Project, request: &Request, playhead: Option<i64>) -> Option<Subject> {
@@ -584,7 +593,7 @@ pub(super) fn stabilize_plan(
     })
 }
 
-pub type StabilizeLook = (Vec<Media>, RenderPlan, vidcut_project::analysis::Shaky);
+pub(crate) type StabilizeLook = (Vec<Media>, RenderPlan, vidcut_project::analysis::Shaky);
 
 pub(super) struct LensPlan {
     pub(super) id: String,
@@ -629,7 +638,7 @@ pub(super) fn lens_plans(
     Ok(out)
 }
 
-pub type LensLook = (Vec<Media>, RenderPlan, i64);
+pub(crate) type LensLook = (Vec<Media>, RenderPlan, i64);
 
 pub fn lens_looks(p: &Project, request: &Request, playhead: Option<i64>) -> Vec<LensLook> {
     lens_plans(p, request, playhead)
@@ -747,7 +756,7 @@ pub(super) fn window_run(
     })
 }
 
-pub type WindowTrackLook = (Vec<Media>, RenderPlan, vidcut_project::analysis::WindowLook);
+pub(crate) type WindowTrackLook = (Vec<Media>, RenderPlan, vidcut_project::analysis::WindowLook);
 
 pub fn window_track_looks(
     p: &Project,
@@ -1123,7 +1132,7 @@ pub(super) fn reframe_move(
     Ok(vidcut_plan::reframe::moved(&frames, &r.shape, &r.rules))
 }
 
-pub type SalientLook = (Media, Look, bool);
+pub(crate) type SalientLook = (Media, Look, bool);
 
 pub enum ReframeLook {
     Subject(SubjectLook),

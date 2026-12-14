@@ -554,7 +554,7 @@ impl SourceControls {
         Ok(())
     }
 
-    pub fn picture_leads(&self, picture: bool, audio_only: bool, target: Option<&str>) -> bool {
+    fn picture_leads(&self, picture: bool, audio_only: bool, target: Option<&str>) -> bool {
         picture
             && !audio_only
             && !self.off.contains("V1")

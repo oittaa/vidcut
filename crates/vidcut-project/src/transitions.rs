@@ -41,11 +41,11 @@ pub fn dip_of(t: &Transition) -> Option<[u8; 3]> {
     dip_in(&t.otio)
 }
 
-pub fn moving_of(t: &Transition) -> Option<PictureTransition> {
+fn moving_of(t: &Transition) -> Option<PictureTransition> {
     moving_in(&t.otio)
 }
 
-pub fn smooth_of(t: &Transition) -> Option<PictureTransition> {
+fn smooth_of(t: &Transition) -> Option<PictureTransition> {
     smooth_in(&t.otio)
 }
 
@@ -187,20 +187,14 @@ pub fn eased(ease: MotionEase, frames: i64) -> Vec<Keyframe> {
     };
     vec![
         Keyframe {
-            frame: 0,
-            value: 0.0,
-            in_handle: None,
             out_handle: if slow_in { flat(reach) } else { None },
-            step: None,
-            repeat: None,
+            ..Keyframe::default()
         },
         Keyframe {
             frame: frames,
             value: 1.0,
             in_handle: if slow_out { flat(-reach) } else { None },
-            out_handle: None,
-            step: None,
-            repeat: None,
+            ..Keyframe::default()
         },
     ]
 }
@@ -241,10 +235,7 @@ pub fn toggle_key(m: &mut Course, frames: i64, frame: i64) {
         m.curve.push(Keyframe {
             frame,
             value: m.progress,
-            in_handle: None,
-            out_handle: None,
-            step: None,
-            repeat: None,
+            ..Keyframe::default()
         });
     } else {
         crate::keyframes::split(&mut m.curve, frame);
@@ -543,12 +534,8 @@ pub fn course_played(t: &Transition, frames: i64) -> Option<(PictureTransition, 
     let keys = match (course.ease, curve_in(values)) {
         (MotionEase::None, _) => eased(MotionEase::None, frames),
         (_, keys) if keys.is_empty() => vec![Keyframe {
-            frame: 0,
             value: course.progress,
-            in_handle: None,
-            out_handle: None,
-            step: None,
-            repeat: None,
+            ..Keyframe::default()
         }],
         (_, keys) => keys,
     };

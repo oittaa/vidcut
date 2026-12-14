@@ -58,7 +58,7 @@ pub struct PluginInfo {
 }
 
 impl PluginInfo {
-    pub fn category_name(&self) -> &'static str {
+    fn category_name(&self) -> &'static str {
         normalize_category(&self.category)
     }
 
@@ -98,7 +98,7 @@ pub struct PluginCatalog {
 }
 
 impl PluginCatalog {
-    pub fn cache_path() -> PathBuf {
+    fn cache_path() -> PathBuf {
         crate::dirs::cache().join("audio-plugins.json")
     }
 
@@ -146,13 +146,6 @@ impl PluginCatalog {
         } else {
             PluginStatus::Enabled
         }
-    }
-
-    pub fn enabled_plugins(&self, disabled: &[String]) -> Vec<&PluginInfo> {
-        self.plugins
-            .iter()
-            .filter(|p| !disabled.iter().any(|d| d.eq_ignore_ascii_case(&p.id)))
-            .collect()
     }
 }
 
@@ -242,7 +235,7 @@ fn default_clap_paths() -> Vec<PathBuf> {
     }
 }
 
-pub fn normalize_category(raw: &str) -> &'static str {
+fn normalize_category(raw: &str) -> &'static str {
     let lower = raw.to_ascii_lowercase();
     let tokens: Vec<&str> = lower
         .split(|c: char| !c.is_ascii_alphanumeric())

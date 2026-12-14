@@ -27,7 +27,7 @@ struct Page {
 }
 
 #[derive(Default)]
-pub struct Pages {
+pub(crate) struct Pages {
     pages: BTreeMap<u64, Page>,
     made: u64,
 }
@@ -125,7 +125,7 @@ fn edged(image: &Image, [w, h]: [usize; 2]) -> Vec<u8> {
 }
 
 impl Pages {
-    pub fn add(
+    pub(crate) fn add(
         &mut self,
         key: &TileKey,
         image: &Image,
@@ -159,7 +159,7 @@ impl Pages {
             .map(|(&made, _)| made)
     }
 
-    pub fn shrink(&mut self, clock: u64, sheets: &mut dyn Sheets) -> Vec<TileKey> {
+    pub(crate) fn shrink(&mut self, clock: u64, sheets: &mut dyn Sheets) -> Vec<TileKey> {
         let mut gone = Vec::new();
         while self.pages.len() > MOST
             && let Some(made) = self.oldest(clock, |_| true)
@@ -196,7 +196,7 @@ impl Pages {
         (self.made, at, gone)
     }
 
-    pub fn show(&self, spot: Spot, clock: u64) -> Picture {
+    pub(crate) fn show(&self, spot: Spot, clock: u64) -> Picture {
         let page = &self.pages[&spot.page];
         page.used.set(clock);
         Picture {
@@ -207,11 +207,11 @@ impl Pages {
         }
     }
 
-    pub fn holds(&self, spot: Spot) -> bool {
+    pub(crate) fn holds(&self, spot: Spot) -> bool {
         self.pages.contains_key(&spot.page)
     }
 
-    pub fn use_again(&self, spots: &[Spot], clock: u64) -> bool {
+    pub(crate) fn use_again(&self, spots: &[Spot], clock: u64) -> bool {
         let held = spots.iter().all(|&s| self.holds(s));
         if held {
             (spots.iter()).for_each(|s| self.pages[&s.page].used.set(clock));

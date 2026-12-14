@@ -6,7 +6,7 @@ macro_rules! patch_struct {
         @emit [$serde_opt:meta]
         $(
             $(#[$meta:meta])*
-            pub struct $name:ident {
+            $vis:vis struct $name:ident {
                 $(
                     $(#[$fmeta:meta])*
                     $field:ident: $ty:ty,
@@ -23,7 +23,7 @@ macro_rules! patch_struct {
         $(
             #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
             $(#[$meta])*
-            pub struct $name {
+            $vis struct $name {
                 $(
                     $(#[$fmeta])*
                     #[$serde_opt]

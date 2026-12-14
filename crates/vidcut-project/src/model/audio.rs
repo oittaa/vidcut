@@ -48,7 +48,7 @@ impl TrackFormat {
         Self::SevenOneFilm,
     ];
 
-    pub fn all() -> impl Iterator<Item = TrackFormat> {
+    pub(crate) fn all() -> impl Iterator<Item = TrackFormat> {
         Self::NAMED
             .into_iter()
             .chain((1..=ADAPTIVE_MOST).map(Self::Adaptive))
@@ -68,7 +68,7 @@ impl TrackFormat {
         }
     }
 
-    pub fn name(self) -> String {
+    pub(crate) fn name(self) -> String {
         match self {
             Self::Mono => "mono".into(),
             Self::Stereo => "stereo".into(),
@@ -143,16 +143,6 @@ impl TrackFormat {
         }
     }
 
-    pub fn of_mix(channels: u16) -> Self {
-        match channels {
-            0 | 1 => Self::Mono,
-            2 => Self::Stereo,
-            6 => Self::FiveOne,
-            8 => Self::SevenOne,
-            n => Self::Adaptive(n.min(u16::from(ADAPTIVE_MOST)) as u8),
-        }
-    }
-
     pub fn is_stereo(&self) -> bool {
         *self == Self::Stereo
     }
@@ -164,7 +154,7 @@ impl TrackFormat {
 
 /// A bus of a timeline: it mixes the tracks and the buses that output to
 /// it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Bus {
     /// Its number, from 1. The id of bus 3 is `B3`. A bus keeps its number
     /// when another bus is removed.
@@ -235,17 +225,9 @@ impl Bus {
             number,
             name: format!("Bus {number}"),
             format,
-            volume_db: 0.0,
-            muted: false,
-            outputs: Vec::new(),
-            sends: Vec::new(),
-            pan: 0.0,
-            vca: None,
-            inserts: Vec::new(),
             effects_in: true,
             effects_order: EffectsOrder::FxDyEq,
-            dynamics: None,
-            color: None,
+            ..Self::default()
         }
     }
 
@@ -253,7 +235,7 @@ impl Bus {
         Self::id_of(self.number)
     }
 
-    pub fn id_of(number: usize) -> String {
+    fn id_of(number: usize) -> String {
         format!("B{number}")
     }
 
@@ -273,7 +255,7 @@ pub const FIRST_BUS: &str = "B1";
 /// A VCA of a timeline: one fader, mute and solo for its members, the
 /// audio tracks, buses and VCAs that are on it. A member keeps a fader of
 /// its own, and the fader of its VCA adds to it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Vca {
     /// Its number, from 1 to 128. The id of VCA 3 is `VCA3`, and its name
     /// is VCA 3.
@@ -313,12 +295,8 @@ impl Vca {
     pub fn new(number: usize) -> Self {
         Self {
             number,
-            volume_db: 0.0,
-            muted: false,
-            solo: false,
-            vca: None,
             automation: crate::automation::Automation::default(),
-            automation_armed: false,
+            ..Self::default()
         }
     }
 
@@ -383,7 +361,7 @@ impl VcaLevel {
         level
     }
 
-    pub fn of_at(vcas: &[Vca], on: Option<&str>, automation_on: bool, frame: f64) -> Self {
+    pub(crate) fn of_at(vcas: &[Vca], on: Option<&str>, automation_on: bool, frame: f64) -> Self {
         let mut level = Self::default();
         let mut next = on;
         for _ in 0..VCAS_MOST {
@@ -415,7 +393,11 @@ impl VcaLevel {
         level
     }
 
-    pub fn static_of(vcas: &[Vca], on: Option<&str>, automation_on: bool) -> (Self, bool, bool) {
+    pub(crate) fn static_of(
+        vcas: &[Vca],
+        on: Option<&str>,
+        automation_on: bool,
+    ) -> (Self, bool, bool) {
         let mut level = Self::default();
         let mut has_fader = false;
         let mut has_mute = false;
@@ -446,7 +428,7 @@ impl VcaLevel {
 
 /// A Bus Send of an audio track or bus: its sound to one or more buses, at
 /// one level and one pan.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct BusSend {
     /// The buses that it goes to (`B2`), in order, at least one. None is a
     /// bus that the strip outputs to.
@@ -480,9 +462,7 @@ impl BusSend {
         Self {
             buses,
             level_db: *crate::fader::FADER.start(),
-            pan: 0.0,
-            pre: false,
-            mute: false,
+            ..Self::default()
         }
     }
 
@@ -594,8 +574,6 @@ pub enum PluginFormat {
 }
 
 impl PluginFormat {
-    pub const ALL: [Self; 3] = [Self::Vst3, Self::Au, Self::Clap];
-
     pub fn label(self) -> &'static str {
         match self {
             Self::Vst3 => "VST3",
@@ -605,13 +583,13 @@ impl PluginFormat {
     }
 }
 
-pub mod u32_map {
+pub(crate) mod u32_map {
     use std::collections::BTreeMap;
 
     use serde::de::{Deserializer, Error, MapAccess, Visitor};
     use serde::ser::{SerializeMap, Serializer};
 
-    pub fn serialize<S>(map: &BTreeMap<u32, f64>, s: S) -> Result<S::Ok, S::Error>
+    pub(crate) fn serialize<S>(map: &BTreeMap<u32, f64>, s: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
@@ -622,7 +600,7 @@ pub mod u32_map {
         m.end()
     }
 
-    pub fn deserialize<'de, D>(d: D) -> Result<BTreeMap<u32, f64>, D::Error>
+    pub(crate) fn deserialize<'de, D>(d: D) -> Result<BTreeMap<u32, f64>, D::Error>
     where
         D: Deserializer<'de>,
     {
@@ -786,7 +764,7 @@ impl Insert {
 /// A track's ducking (decision D76): its sound dips by the Duck Amount
 /// where any of its sources is active, with the same gain on every
 /// channel. A value left out has its usual value.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Duck {
     /// It dips the track. Off keeps the settings.
     #[serde(default = "on", skip_serializing_if = "is_on")]
@@ -839,7 +817,7 @@ pub enum DuckDetect {
 }
 
 /// The audio part of a clip.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ClipAudio {
     /// Index into the media's audio streams.
     pub stream: u32,
@@ -1048,7 +1026,7 @@ pub enum LevelerPreset {
 }
 
 /// A compressor: it lowers the level above its threshold.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Compressor {
     /// The switch. Off keeps the settings.
     pub on: bool,
@@ -1116,7 +1094,7 @@ pub struct Sidechain {
 }
 
 impl Sidechain {
-    pub fn is_off(&self) -> bool {
+    pub(crate) fn is_off(&self) -> bool {
         *self == Self::default()
     }
 
@@ -1312,7 +1290,7 @@ pub struct NoiseReduction {
 /// The Reverb: the sound in a room. Its output is the sum of three paths:
 /// the direct sound, the early reflections from the walls, and the late
 /// reverberation. The room is a box. The listener is at its center.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Reverb {
     /// The switch. Off keeps the settings.
     pub on: bool,
@@ -1399,23 +1377,9 @@ impl ClipAudio {
         Self {
             stream: t.stream,
             channels: t.channels.clone(),
-            gain_db: 0.0,
-            gain_keys: Vec::new(),
-            muted: false,
-            pan: 0.0,
             pan_on: true,
-            pan_keys: Vec::new(),
-            equalizer: None,
-            dialogue_leveler: None,
-            compressor: None,
-            noise_reduction: None,
-            reverb: None,
-            plugins: Vec::new(),
-            effects: None,
-            voice_isolation: None,
-            fade_in: None,
-            fade_out: None,
             elastic_wave: ElasticWave::Off,
+            ..Self::default()
         }
     }
 }

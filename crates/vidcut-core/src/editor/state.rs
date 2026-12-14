@@ -41,7 +41,8 @@ fn powergrades_moved(env: &dyn Env, deltas: &[(PowerGradesDelta, bool)]) -> Resu
 }
 
 impl Entry {
-    pub fn new(label: impl Into<String>, change: Change) -> Self {
+    #[cfg(test)]
+    pub(crate) fn new(label: impl Into<String>, change: Change) -> Self {
         Self {
             step: Step::labeled(label),
             change,
@@ -84,7 +85,7 @@ impl History {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Labels {
+pub(crate) struct Labels {
     pub undo: Vec<String>,
     pub redo: Vec<String>,
 }
@@ -99,10 +100,10 @@ pub enum Moved {
     Unmark(u64),
 }
 
-pub const HISTORY_CAP: usize = 1 << 17;
-pub const HISTORY_ENTRIES_BYTES: usize = 32 << 20;
+pub(crate) const HISTORY_CAP: usize = 1 << 17;
+pub(crate) const HISTORY_ENTRIES_BYTES: usize = 32 << 20;
 
-pub const EXTERNAL: &str = "Changed outside vidcut";
+pub(crate) const EXTERNAL: &str = "Changed outside vidcut";
 
 pub(super) fn over(len: usize) -> usize {
     if len > HISTORY_CAP {
@@ -218,7 +219,7 @@ impl Editor {
         }
     }
 
-    pub fn history_counts(&self) -> (usize, usize) {
+    pub(crate) fn history_counts(&self) -> (usize, usize) {
         let Some(_) = &self.db else {
             return (self.history.undo.len(), self.history.redo.len());
         };
@@ -240,11 +241,7 @@ impl Editor {
         (u, r)
     }
 
-    pub fn pending(&self) -> bool {
-        !self.moved.is_empty()
-    }
-
-    pub fn unsaved(&self) -> (u64, usize) {
+    pub(crate) fn unsaved(&self) -> (u64, usize) {
         (self.project.rev, self.moved.len())
     }
 
@@ -252,7 +249,7 @@ impl Editor {
         self.db.is_some() && self.moved.is_empty()
     }
 
-    pub fn history_view(&self, n: usize) -> Result<History> {
+    pub(crate) fn history_view(&self, n: usize) -> Result<History> {
         let (undo, redo) = self.view(
             n,
             |db, nu, nr| db.top(nu, nr, Some(&self.entry_cache)),
@@ -263,11 +260,6 @@ impl Editor {
             redo,
             ..History::default()
         })
-    }
-
-    pub fn history_labels(&self, n: usize) -> Result<Labels> {
-        let (undo, redo) = self.view(n, HistoryDb::top_labels, |e| e.step.label.clone())?;
-        Ok(Labels { undo, redo })
     }
 
     pub fn history_steps(&self, cache: &mut StepsCache) -> Result<Steps> {
@@ -302,12 +294,17 @@ impl Editor {
         Ok(steps)
     }
 
-    pub fn project_at(&self, step: usize) -> Result<Project> {
+    pub(crate) fn project_at(&self, step: usize) -> Result<Project> {
         let (u, _) = self.history_counts();
         self.project_between(self.project.clone(), u, step)
     }
 
-    pub fn project_between(&self, start: Project, from: usize, to: usize) -> Result<Project> {
+    pub(crate) fn project_between(
+        &self,
+        start: Project,
+        from: usize,
+        to: usize,
+    ) -> Result<Project> {
         let (u, r) = self.history_counts();
         if from.max(to) > u + r {
             return Err(Error::invalid(format!(
@@ -453,11 +450,8 @@ impl Editor {
             }
             return Ok(Response {
                 rev: self.project.rev,
-                changes: Changes::default(),
                 result,
-                dry_run: false,
-                via: String::new(),
-                warnings: Vec::new(),
+                ..Response::default()
             });
         }
         if !request.is_mutation() {
@@ -630,9 +624,7 @@ impl Editor {
                     rev: self.project.rev,
                     changes,
                     result,
-                    dry_run: false,
-                    via: String::new(),
-                    warnings: Vec::new(),
+                    ..Response::default()
                 });
             }
         };
@@ -721,11 +713,9 @@ impl Editor {
         }
         Ok(Response {
             rev: self.project.rev,
-            changes: Changes::default(),
             result: json!({ "step": at, "name": name, "was": was }),
             dry_run,
-            via: String::new(),
-            warnings: Vec::new(),
+            ..Response::default()
         })
     }
 
@@ -794,13 +784,11 @@ impl Editor {
             rev: self.project.rev,
             changes,
             result,
-            dry_run: false,
-            via: String::new(),
-            warnings: Vec::new(),
+            ..Response::default()
         })
     }
 
-    pub fn chain(&self, id: u64) -> Result<Chain> {
+    pub(crate) fn chain(&self, id: u64) -> Result<Chain> {
         let missing = || {
             Error::not_found(format!(
                 "no version {id}: history.get lists them in branches"
@@ -924,7 +912,7 @@ impl Editor {
         None
     }
 
-    pub fn record_external(&mut self, project: Project) {
+    pub(crate) fn record_external(&mut self, project: Project) {
         let mut project = project;
         let (clips, spans) = vidcut_commands::steps::places(&self.project, &project);
         let kind = Some("file".to_string());
@@ -963,11 +951,9 @@ impl Editor {
             s if s > u => self.step_history((s - u) as u32, false, dry_run, env),
             _ => Ok(Response {
                 rev: self.project.rev,
-                changes: Changes::default(),
                 result: json!({ "at": u }),
                 dry_run,
-                via: String::new(),
-                warnings: Vec::new(),
+                ..Response::default()
             }),
         }
     }
@@ -1085,9 +1071,7 @@ impl Editor {
             rev: self.project.rev,
             changes,
             result,
-            dry_run: false,
-            via: String::new(),
-            warnings: Vec::new(),
+            ..Response::default()
         })
     }
 }

@@ -103,7 +103,7 @@ impl Seen {
     }
 }
 
-pub fn average_rgb(image: &Image) -> [u8; 3] {
+fn average_rgb(image: &Image) -> [u8; 3] {
     let mut sum = [0u64; 3];
     let mut count = 0u64;
     let mut all_sum = [0u64; 3];
@@ -130,7 +130,7 @@ pub fn average_rgb(image: &Image) -> [u8; 3] {
     [(s[0] / n) as u8, (s[1] / n) as u8, (s[2] / n) as u8]
 }
 
-pub fn strip_from_samples(mut samples: Vec<(i64, [u8; 3])>) -> ColorStrip {
+fn strip_from_samples(mut samples: Vec<(i64, [u8; 3])>) -> ColorStrip {
     samples.sort_by_key(|(f, _)| *f);
     samples.dedup_by_key(|(f, _)| *f);
     ColorStrip { samples }
@@ -180,7 +180,7 @@ pub struct Strips {
 }
 
 impl Strips {
-    pub fn new(prefs: &Thumbnails) -> Self {
+    pub(crate) fn new(prefs: &Thumbnails) -> Self {
         let (sender, results) = channel();
         Self {
             kept: HashMap::new(),
@@ -209,7 +209,7 @@ impl Strips {
         }
     }
 
-    pub fn prune_thumbs_ready(&mut self, thumbs: &HashSet<String>) {
+    fn prune_thumbs_ready(&mut self, thumbs: &HashSet<String>) {
         self.thumbs_ready.retain(|id| thumbs.contains(id));
     }
 

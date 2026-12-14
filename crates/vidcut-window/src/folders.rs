@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
+pub(crate) enum Kind {
     Media,
     Projects,
     Exports,
@@ -31,14 +31,14 @@ impl Saved {
 }
 
 #[derive(Clone, Default)]
-pub struct Folders(Arc<Mutex<Saved>>);
+pub(crate) struct Folders(Arc<Mutex<Saved>>);
 
 fn path() -> PathBuf {
     vidcut_project::dirs::state().join("folders.json")
 }
 
 impl Folders {
-    pub fn load() -> Self {
+    pub(crate) fn load() -> Self {
         let saved = std::fs::read_to_string(path())
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
@@ -46,22 +46,22 @@ impl Folders {
         Self(Arc::new(Mutex::new(saved)))
     }
 
-    pub fn forget(&self) -> Folders {
+    pub(crate) fn forget(&self) -> Folders {
         let old = std::mem::take(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()));
         Self(Arc::new(Mutex::new(old)))
     }
 
-    pub fn restore(&self, old: Folders) {
+    pub(crate) fn restore(&self, old: Folders) {
         let old = std::mem::take(&mut *old.0.lock().unwrap_or_else(|e| e.into_inner()));
         *self.0.lock().unwrap_or_else(|e| e.into_inner()) = old;
     }
 
-    pub fn get(&self, kind: Kind) -> Option<PathBuf> {
+    pub(crate) fn get(&self, kind: Kind) -> Option<PathBuf> {
         let mut saved = self.0.lock().unwrap_or_else(|e| e.into_inner());
         saved.slot(kind).clone().filter(|d| d.is_dir())
     }
 
-    pub fn remember(&self, kind: Kind, picked: &Path) {
+    pub(crate) fn remember(&self, kind: Kind, picked: &Path) {
         let folder = if picked.is_dir() {
             Some(picked)
         } else {

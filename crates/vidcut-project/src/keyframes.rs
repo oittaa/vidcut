@@ -105,7 +105,7 @@ fn reach(a: &Keyframe, b: &Keyframe) -> [f64; 4] {
     ]
 }
 
-pub fn split(keys: &mut Vec<Keyframe>, frame: i64) -> usize {
+pub(crate) fn split(keys: &mut Vec<Keyframe>, frame: i64) -> usize {
     let i = keys.partition_point(|k| k.frame < frame);
     if keys.get(i).is_some_and(|k| k.frame == frame) {
         return i;
@@ -113,10 +113,7 @@ pub fn split(keys: &mut Vec<Keyframe>, frame: i64) -> usize {
     let mut key = Keyframe {
         frame,
         value: value_at(keys, frame as f64).unwrap_or(0.0),
-        in_handle: None,
-        out_handle: None,
-        step: None,
-        repeat: None,
+        ..Keyframe::default()
     };
     let stepped = i > 0 && i < keys.len() && keys[i - 1].step.is_some();
     if stepped {
@@ -339,7 +336,7 @@ fn handles(keys: &[Keyframe], i: usize, ease: Ease) -> (Option<Handle>, Option<H
     )
 }
 
-pub fn ease(keys: &mut [Keyframe], i: usize, ease: Ease) {
+pub(crate) fn ease(keys: &mut [Keyframe], i: usize, ease: Ease) {
     (keys[i].in_handle, keys[i].out_handle) = handles(keys, i, ease);
 }
 
@@ -354,7 +351,7 @@ pub fn tilt(keys: &mut [Keyframe], i: usize) {
     }
 }
 
-pub fn smooth(keys: &mut [Keyframe], i: usize) {
+pub(crate) fn smooth(keys: &mut [Keyframe], i: usize) {
     let k = keys[i];
     let before = i.checked_sub(1).map(|j| keys[j]);
     let after = keys.get(i + 1).copied();
@@ -393,7 +390,7 @@ pub fn eases(keys: &[Keyframe], i: usize) -> Vec<Ease> {
         .collect()
 }
 
-pub type Marked = Vec<(Keyframe, Option<Ease>)>;
+pub(crate) type Marked = Vec<(Keyframe, Option<Ease>)>;
 
 pub fn reshape<R>(keys: &mut Vec<Keyframe>, change: impl FnOnce(&mut Marked) -> R) -> R {
     let mut marked: Marked = (0..keys.len())
@@ -424,13 +421,13 @@ fn scale_handles(k: &mut Keyframe, was: i64, ratio: &impl Fn(i64) -> f64) {
     }
 }
 
-pub fn split_inside(keys: &mut Vec<Keyframe>, frame: i64) -> Option<usize> {
+pub(crate) fn split_inside(keys: &mut Vec<Keyframe>, frame: i64) -> Option<usize> {
     let (first, last) = (keys.first()?.frame, keys.last()?.frame);
     let known = keys.iter().any(|k| k.frame == frame);
     (first < frame && frame < last && !known).then(|| split(keys, frame))
 }
 
-pub fn hold(keys: &mut Vec<Keyframe>, at: i64, until: i64) -> Option<usize> {
+pub(crate) fn hold(keys: &mut Vec<Keyframe>, at: i64, until: i64) -> Option<usize> {
     let i = keys.iter().position(|k| k.frame == at)?;
     if keys.get(i + 1).is_some_and(|k| k.frame <= until) {
         return None;
@@ -470,7 +467,7 @@ pub fn clamped_pan(value: f64) -> crate::error::Result<f64> {
     }
 }
 
-pub fn checked_pan(value: f64) -> crate::error::Result<f64> {
+fn checked_pan(value: f64) -> crate::error::Result<f64> {
     if PAN.contains(&value) {
         Ok(value)
     } else {
@@ -602,15 +599,6 @@ pub struct Gain<'a> {
 }
 
 impl<'a> Gain<'a> {
-    pub fn flat(db: f64) -> Self {
-        Self {
-            db,
-            keys: &[],
-            origin: 0.0,
-            fps: 1.0,
-        }
-    }
-
     pub fn of(audio: &'a ClipAudio, extra_db: f64, origin: f64, fps: f64) -> Self {
         let db = if audio.is_keyed() {
             extra_db
@@ -623,23 +611,6 @@ impl<'a> Gain<'a> {
             origin,
             fps,
         }
-    }
-
-    pub fn retimed(self, pace: &crate::pace::Pace, source_in: i64, key: i64) -> Self {
-        let v = pace.speed();
-        if v == 0.0 {
-            return self;
-        }
-        let at = source_in as f64 + pace.sound(0.0);
-        Self {
-            origin: self.origin + (at - key as f64 * v) / self.fps,
-            fps: self.fps / v,
-            ..self
-        }
-    }
-
-    pub fn is_flat(&self) -> bool {
-        self.keys.is_empty()
     }
 
     pub fn at(&self, time: f64) -> f64 {
@@ -728,7 +699,7 @@ impl PictureValue {
         }
     }
 
-    pub fn axis_of(self) -> Option<(PictureValue, usize)> {
+    fn axis_of(self) -> Option<(PictureValue, usize)> {
         match self {
             PictureValue::PositionX => Some((PictureValue::Position, 0)),
             PictureValue::PositionY => Some((PictureValue::Position, 1)),
@@ -885,11 +856,11 @@ fn write_axis(p: &mut Picture, v: PictureValue, value: f64) {
 }
 
 impl Picture {
-    pub fn nodes(&self) -> impl Iterator<Item = &Node> {
+    pub(crate) fn nodes(&self) -> impl Iterator<Item = &Node> {
         self.composition.iter().flat_map(|c| &c.nodes)
     }
 
-    pub fn node(&self, name: &str) -> Option<&Node> {
+    pub(crate) fn node(&self, name: &str) -> Option<&Node> {
         self.composition.as_ref()?.node(name)
     }
 
@@ -996,7 +967,7 @@ impl Picture {
         top(&self.zoom_keys, x).max(top(&self.zoom_y_keys, y))
     }
 
-    pub fn clear_keys(&mut self) {
+    pub(crate) fn clear_keys(&mut self) {
         for v in PictureValue::ALL {
             self.clear_channel(v);
         }
@@ -1017,7 +988,7 @@ impl Picture {
         }
     }
 
-    pub fn clear_crop_keys(&mut self) {
+    pub(crate) fn clear_crop_keys(&mut self) {
         for v in [
             PictureValue::CropLeft,
             PictureValue::CropRight,
@@ -1094,7 +1065,7 @@ impl Picture {
         p
     }
 
-    pub fn split_keys(&mut self, frame: i64) {
+    pub(crate) fn split_keys(&mut self, frame: i64) {
         for v in PictureValue::ALL {
             for keys in lists_mut(self, v) {
                 split_inside(keys, frame);
@@ -1105,7 +1076,7 @@ impl Picture {
         }
     }
 
-    pub fn hold_keys(&mut self, at: i64, until: i64) {
+    pub(crate) fn hold_keys(&mut self, at: i64, until: i64) {
         for v in PictureValue::ALL {
             for keys in lists_mut(self, v) {
                 hold(keys, at, until);
@@ -1132,7 +1103,7 @@ impl Picture {
                 .any(|d| d.tool.matte().is_some())
     }
 
-    pub fn keep_rate(&mut self, from: Rational, to: Rational) {
+    pub(crate) fn keep_rate(&mut self, from: Rational, to: Rational) {
         self.rate =
             Some(self.rate.unwrap_or(from)).filter(|rate| *rate != to && self.counts_frames());
     }
@@ -1142,7 +1113,7 @@ impl Picture {
         (!self.is_usual()).then(|| Shared::new(self))
     }
 
-    pub fn keeping_grade(&mut self, keep: bool, f: impl FnOnce(&mut Picture)) {
+    pub(crate) fn keeping_grade(&mut self, keep: bool, f: impl FnOnce(&mut Picture)) {
         let held = keep.then(|| self.grade.take());
         f(self);
         if let Some(g) = held {
@@ -1233,7 +1204,7 @@ impl Picture {
     }
 }
 
-pub fn move_channel(
+fn move_channel(
     keys: &mut Vec<Keyframe>,
     y: Option<&mut Vec<f64>>,
     chosen: &std::collections::HashSet<i64>,
@@ -1267,7 +1238,7 @@ pub fn move_channel(
     }
 }
 
-pub fn drop_channel(
+pub(crate) fn drop_channel(
     keys: &mut Vec<Keyframe>,
     y: Option<&mut Vec<f64>>,
     chosen: &std::collections::HashSet<i64>,
@@ -1449,7 +1420,7 @@ impl Title {
     }
 }
 
-pub fn split_channel(keys: &mut Vec<Keyframe>, y: Option<&mut Vec<f64>>, frame: i64) {
+pub(crate) fn split_channel(keys: &mut Vec<Keyframe>, y: Option<&mut Vec<f64>>, frame: i64) {
     let paired = y
         .as_deref()
         .and_then(|y| value_paired(keys, frame as f64, |i| y.get(i).copied().unwrap_or(0.0)));
@@ -1458,14 +1429,19 @@ pub fn split_channel(keys: &mut Vec<Keyframe>, y: Option<&mut Vec<f64>>, frame: 
     }
 }
 
-pub fn hold_channel(keys: &mut Vec<Keyframe>, y: Option<&mut Vec<f64>>, at: i64, until: i64) {
+pub(crate) fn hold_channel(
+    keys: &mut Vec<Keyframe>,
+    y: Option<&mut Vec<f64>>,
+    at: i64,
+    until: i64,
+) {
     if let (Some(i), Some(y)) = (hold(keys, at, until), y) {
         let value = y.get(i - 1).copied().unwrap_or(0.0);
         y.insert(i.min(y.len()), value);
     }
 }
 
-pub fn scale_channel(
+pub(crate) fn scale_channel(
     keys: &mut Vec<Keyframe>,
     y: Option<&mut Vec<f64>>,
     conv: &impl Fn(i64) -> i64,
@@ -1539,7 +1515,7 @@ pub fn ease_mark(keys: &mut Vec<Keyframe>, frame: i64, ease: Ease) {
     });
 }
 
-pub fn ease_factor(frames: [i64; 2], eases: [Option<Ease>; 2], at: f64) -> f64 {
+pub(crate) fn ease_factor(frames: [i64; 2], eases: [Option<Ease>; 2], at: f64) -> f64 {
     let mut keys = [key_at(frames[0], 0.0), key_at(frames[1], 1.0)];
     for (i, e) in eases.into_iter().enumerate() {
         if let Some(e) = e.filter(|e| !e.is_linear()) {
@@ -1553,10 +1529,7 @@ fn key_at(frame: i64, value: f64) -> Keyframe {
     Keyframe {
         frame,
         value,
-        in_handle: None,
-        out_handle: None,
-        step: None,
-        repeat: None,
+        ..Keyframe::default()
     }
 }
 
@@ -1698,10 +1671,7 @@ pub fn put_value(keys: &mut Vec<Keyframe>, frame: i64, value: f64) {
                 Keyframe {
                     frame,
                     value,
-                    in_handle: None,
-                    out_handle: None,
-                    step: None,
-                    repeat: None,
+                    ..Keyframe::default()
                 },
                 None,
             )),

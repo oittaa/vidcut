@@ -7,7 +7,7 @@ use vidcut_project::lookup::clip_filter::{
 };
 use vidcut_project::model::{Clip, ClipFilter, Grade, Project, Tracks};
 
-pub fn check(p: &Project, f: &ClipFilter) -> Result<()> {
+pub(crate) fn check(p: &Project, f: &ClipFilter) -> Result<()> {
     match f {
         ClipFilter::ClipColor { color: Some(c) } => super::check_clip_color(c),
         ClipFilter::Flagged { color: Some(c) } => super::check_flag(c),
@@ -64,7 +64,7 @@ pub fn met(p: &Project, f: &ClipFilter, span: (i64, i64)) -> Result<Vec<String>>
     met_at(p, f, span, vidcut_project::time::now_ms())
 }
 
-pub fn met_at(p: &Project, f: &ClipFilter, (a, b): (i64, i64), now_ms: u64) -> Result<Vec<String>> {
+fn met_at(p: &Project, f: &ClipFilter, (a, b): (i64, i64), now_ms: u64) -> Result<Vec<String>> {
     check(p, f)?;
     let ids: Vec<String> = (strip_at(p, Some(f), now_ms).into_iter())
         .filter(|(_, c)| c.start < b && c.end() > a)
@@ -76,11 +76,11 @@ pub fn met_at(p: &Project, f: &ClipFilter, (a, b): (i64, i64), now_ms: u64) -> R
     }
 }
 
-pub fn span(p: &Project, f: &ClipFilter) -> Result<(i64, i64)> {
+pub(crate) fn span(p: &Project, f: &ClipFilter) -> Result<(i64, i64)> {
     span_at(p, f, vidcut_project::time::now_ms())
 }
 
-pub fn span_at(p: &Project, f: &ClipFilter, now_ms: u64) -> Result<(i64, i64)> {
+fn span_at(p: &Project, f: &ClipFilter, now_ms: u64) -> Result<(i64, i64)> {
     if f.is_all() {
         return Err(Error::usage("render filtered needs a clip filter"));
     }
@@ -109,7 +109,7 @@ pub fn prior(p: &Project, at: i64, back: u32) -> Result<(String, String)> {
     Ok((clips[from].1.id.clone(), current))
 }
 
-pub fn mark_rendered(p: &mut Project, timeline: &str, clips: &[String]) {
+pub(crate) fn mark_rendered(p: &mut Project, timeline: &str, clips: &[String]) {
     if clips.is_empty() {
         return;
     }

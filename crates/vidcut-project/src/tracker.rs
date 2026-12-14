@@ -2,7 +2,7 @@ use crate::model::{
     Connect, NumberOutput, Pattern, PivotType, PointOutput, ReferenceTime, Tracker,
 };
 
-pub const LEAST_REACH: f64 = 1e-9;
+const LEAST_REACH: f64 = 1e-9;
 
 type Places = ([f64; 2], [f64; 2]);
 

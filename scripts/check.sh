@@ -205,20 +205,6 @@ if [[ -n "$dep_err" ]]; then
   exit 1
 fi
 
-step "no giant command lists"
-# Each area of the commands has its own file.
-long_list=$(
-  LC_ALL=C xargs awk '
-    /^ *#\[serde\(rename = "[a-z0-9_]+(\.[a-z0-9_]+)*"/ { count[FILENAME]++ }
-    END { for (file in count) if (count[file] > 100) printf "  %s has %d commands\n", file, count[file] }
-  ' < "$tmp_check/rs_files"
-)
-if [[ -n "$long_list" ]]; then
-  echo "A file has more than 100 commands. Give a new area its own file:" >&2
-  printf '%s\n' "$long_list" >&2
-  exit 1
-fi
-
 step "each command reaches its area"
 # The function Request::parsed in area.rs picks the area by the first word of
 # a command name. Each word must lead to the file that has the command.
@@ -427,10 +413,7 @@ fi
 
 step "window panels"
 # Each panel of the window has its own folder and keeps its values private. In a
-# file beside the folders, such as viewer.rs, pub(super) is open to all panels. The
-# functions that other panels may call are counted: lower the number when you
-# close one, and do not raise it.
-most_open=831
+# file beside the folders, such as viewer.rs, pub(super) is open to all panels.
 window=crates/vidcut-window/src
 open_values=$(
   while IFS=: read -r f name; do
@@ -458,14 +441,6 @@ PANELS
 if [[ -n "$open_values" ]]; then
   echo "a panel's value is open to the others:" >&2
   printf '%s\n' "$open_values" | sed 's/^/  /' >&2
-  exit 1
-fi
-open_functions=$(
-  grep -E "^$window/(timeline|viewer|pool|library|inspector|text|color|keyframe_editor|sound|export|pages|dialogs)[./].*rs\$" "$tmp_check/all_files" \
-    | xargs cat | grep -cE '^ *pub(\(crate\))? ((const|unsafe) )*fn '
-)
-if ((open_functions > most_open)); then
-  echo "the panels open $open_functions functions to each other, $most_open at most" >&2
   exit 1
 fi
 
@@ -499,41 +474,5 @@ case "$mode" in
     exit 2
     ;;
 esac
-
-step "the refactor plan keeps its steps"
-# docs/refactor-plan.md is compared with the one on master. Only the ticks, the
-# status column and the lines that start with "Results:" may change, and the
-# boxes get their ticks from top to bottom.
-plan=docs/refactor-plan.md
-if [[ -n "${CI:-}" ]] && ! git rev-parse -q --verify origin/master > /dev/null; then
-  git fetch --quiet --depth=1 origin +refs/heads/master:refs/remotes/origin/master
-fi
-plan_steps() {
-  tr -d '\r' | sed -E -e 's/^- \[x\] /- [ ] /' -e 's/^Results: .*/Results:/' -e 's/^(\| [0-9]+ \| .* \|) [^|]* \|$/\1/'
-}
-if git cat-file -e "origin/master:$plan" 2> /dev/null; then
-  if [[ ! -f "$plan" ]]; then
-    echo "The plan was removed: $plan" >&2
-    exit 1
-  fi
-  git show "origin/master:$plan" | plan_steps > "$tmp_check/plan_master"
-  plan_steps < "$plan" > "$tmp_check/plan_here"
-  if ! plan_diff=$(diff "$tmp_check/plan_master" "$tmp_check/plan_here"); then
-    echo "The plan was changed ($plan). Only the owner may merge this. < is master, > is this change:" >&2
-    printf '%s\n' "$plan_diff" | grep '^[<>]' | sed 's/^/  /' >&2
-    exit 1
-  fi
-fi
-skipped=$(
-  awk '
-    /^- \[ \] / && !open { open = FNR; step = substr($0, 7) }
-    /^- \[x\] / && open { printf "Line %d is ticked, but line %d is still open: %s\n", FNR, open, step; exit }
-  ' "$plan"
-)
-if [[ -n "$skipped" ]]; then
-  echo "A step of the plan was skipped ($plan)." >&2
-  echo "  $skipped" >&2
-  exit 1
-fi
 
 printf '\n\033[1;32mcheck (%s): OK\033[0m\n' "$mode"

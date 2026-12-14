@@ -114,7 +114,7 @@ fn write_png(out: &Path, image: &vidcut_project::image::Image) -> Result<()> {
     vidcut_project::temp::write(out, &png).map_err(|e| failed(&e.to_string()))
 }
 
-pub fn render(
+pub(crate) fn render(
     p: &Project,
     at: &TimeSpec,
     out: &Path,
@@ -166,7 +166,7 @@ fn scope_size(scope: Scope, (width, height): (Option<u32>, Option<u32>)) -> Resu
     Ok((w, h))
 }
 
-pub fn scope(
+pub(crate) fn scope(
     p: &Project,
     at: &TimeSpec,
     out: &Path,

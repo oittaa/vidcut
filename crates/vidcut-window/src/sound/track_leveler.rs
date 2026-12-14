@@ -530,7 +530,7 @@ impl Workspace {
         let now = self.snap.player(crate::bridge::PlayerId::Timeline).position as f64;
         let auto_at = |param: Param| {
             (!p.followed(t).points(param).is_empty())
-                .then(|| lookup::automation::value_at(t.head, param, now))
+                .then(|| lookup::automation::Strip::from(t).value_at(param, now))
         };
         let auto = TrackAuto {
             fader: auto_at(Param::Fader),

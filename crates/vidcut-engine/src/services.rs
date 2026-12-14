@@ -4,7 +4,7 @@ use vidcut_project::{Error, Result};
 
 const KEYCHAIN: &str = "vidcut";
 
-pub fn variable(service: SpeechService) -> &'static str {
+fn variable(service: SpeechService) -> &'static str {
     match service {
         SpeechService::Xai => "XAI_API_KEY",
         SpeechService::Google => "GEMINI_API_KEY",
@@ -38,14 +38,14 @@ fn from_keychain(service: SpeechService) -> Option<String> {
     entry(service).ok()?.get_password().ok()
 }
 
-pub fn key(model: SpeechModel) -> Result<Option<String>> {
+pub(crate) fn key(model: SpeechModel) -> Result<Option<String>> {
     let Some(service) = model.service() else {
         return Ok(None);
     };
     Ok(from_environment(service).or_else(|| from_keychain(service)))
 }
 
-pub fn source(service: SpeechService) -> Option<&'static str> {
+pub(crate) fn source(service: SpeechService) -> Option<&'static str> {
     if from_environment(service).is_some() {
         Some("environment")
     } else if from_keychain(service).is_some() {
@@ -55,7 +55,7 @@ pub fn source(service: SpeechService) -> Option<&'static str> {
     }
 }
 
-pub fn describe() -> Value {
+pub(crate) fn describe() -> Value {
     let one = |service: SpeechService| {
         json!({
             "key": source(service),
@@ -66,7 +66,7 @@ pub fn describe() -> Value {
     json!({ "xai": one(SpeechService::Xai), "google": one(SpeechService::Google) })
 }
 
-pub fn set_key(service: SpeechService, key: Option<&str>, dry_run: bool) -> Result<Value> {
+pub(crate) fn set_key(service: SpeechService, key: Option<&str>, dry_run: bool) -> Result<Value> {
     let key = key.map(str::trim).unwrap_or_default();
     if key.is_empty() {
         return Err(Error::usage(
@@ -84,7 +84,7 @@ pub fn set_key(service: SpeechService, key: Option<&str>, dry_run: bool) -> Resu
     Ok(json!({ "service": service, "key": "keychain" }))
 }
 
-pub fn remove_key(service: SpeechService, dry_run: bool) -> Result<Value> {
+pub(crate) fn remove_key(service: SpeechService, dry_run: bool) -> Result<Value> {
     if !dry_run {
         match entry(service)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => {}

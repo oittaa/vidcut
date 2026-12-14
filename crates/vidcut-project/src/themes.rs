@@ -41,7 +41,7 @@ pub enum ColorsFrom {
     Omarchy,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Colors<C = Rgba> {
     pub background: C,
@@ -190,14 +190,14 @@ pub enum Style {
 pub struct Rgba(pub [u8; 4]);
 
 impl Rgba {
-    pub const BLACK: Self = Self::rgb(0, 0, 0);
-    pub const WHITE: Self = Self::rgb(255, 255, 255);
+    pub(crate) const BLACK: Self = Self::rgb(0, 0, 0);
+    pub(crate) const WHITE: Self = Self::rgb(255, 255, 255);
 
     pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
         Self([r, g, b, 255])
     }
 
-    pub const fn new(r: u8, g: u8, b: u8, a: u8) -> Self {
+    pub(crate) const fn new(r: u8, g: u8, b: u8, a: u8) -> Self {
         Self([r, g, b, a])
     }
 

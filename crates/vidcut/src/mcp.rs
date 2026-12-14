@@ -324,7 +324,7 @@ fn failure(e: &Error) -> Value {
     })
 }
 
-pub fn tools() -> Result<Vec<Value>> {
+pub(crate) fn tools() -> Result<Vec<Value>> {
     let root = vidcut_engine::session::schema(None)?;
     let defs = root["$defs"].as_object().cloned().unwrap_or_default();
     let mut tools = vec![json!({

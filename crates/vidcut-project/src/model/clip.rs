@@ -10,7 +10,7 @@ use crate::shared::Shared;
 use super::*;
 
 /// A clip on the timeline.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Clip {
     /// `c<N>`, never reused.
     pub id: String,
@@ -253,7 +253,7 @@ pub enum VersionKind {
 }
 
 impl GradeVersions {
-    pub fn grades_mut(&mut self) -> impl Iterator<Item = &mut Grade> {
+    pub(crate) fn grades_mut(&mut self) -> impl Iterator<Item = &mut Grade> {
         self.local.iter_mut().filter_map(|v| v.grade.as_mut())
     }
 }
@@ -295,7 +295,7 @@ impl GradeVersion {
 /// sample puts it. Another path lasts from its first sample to its last:
 /// before and after them it has no area. Between two samples the area moves
 /// in a straight line, or along its `bends` at an even speed.
-#[derive(Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Default, Serialize, Deserialize, JsonSchema)]
 pub struct MotionPath {
     /// The kind of thing that `motion.find` found for this path. Left out on
     /// a path that it did not make.
@@ -359,7 +359,7 @@ impl MotionPath {
 
 /// A tracked motion path on a clip that a title, an overlay clip, an effect
 /// mask or a grade window follows.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PathFollow {
     /// Off, the follow stays and does nothing. Usual: on.
     #[serde(default = "on", skip_serializing_if = "is_on")]
@@ -405,11 +405,8 @@ impl PathFollow {
             node,
             pattern,
             position: true,
-            scale: false,
-            rotation: false,
-            relative: false,
             offset: [0.0, 0.0],
-            reference: None,
+            ..Self::default()
         }
     }
 
@@ -610,7 +607,7 @@ impl Kept {
         Arc::make_mut(&mut self.0)
     }
 
-    pub fn into_value(self) -> serde_json::Value {
+    pub(crate) fn into_value(self) -> serde_json::Value {
         Arc::try_unwrap(self.0).unwrap_or_else(|shared| (*shared).clone())
     }
 }
@@ -807,11 +804,11 @@ pub enum ProjectRetime {
 }
 
 impl ProjectRetime {
-    pub fn is_auto(&self) -> bool {
+    pub(crate) fn is_auto(&self) -> bool {
         *self == Self::Auto
     }
 
-    pub fn process(self) -> Option<Retime> {
+    pub(crate) fn process(self) -> Option<Retime> {
         match self {
             Self::Auto => None,
             Self::Nearest => Some(Retime::Nearest),
@@ -848,9 +845,7 @@ pub enum Scaling {
 }
 
 impl Scaling {
-    pub const ALL: [Self; 4] = [Self::Crop, Self::Fit, Self::Fill, Self::Stretch];
-
-    pub fn is_fit(&self) -> bool {
+    pub(crate) fn is_fit(&self) -> bool {
         *self == Self::Fit
     }
 
@@ -897,15 +892,6 @@ impl ClipScaling {
             Self::Fit => Some(Scaling::Fit),
             Self::Fill => Some(Scaling::Fill),
             Self::Stretch => Some(Scaling::Stretch),
-        }
-    }
-
-    pub fn of(s: Scaling) -> Self {
-        match s {
-            Scaling::Crop => Self::Crop,
-            Scaling::Fit => Self::Fit,
-            Scaling::Fill => Self::Fill,
-            Scaling::Stretch => Self::Stretch,
         }
     }
 
@@ -1039,21 +1025,6 @@ impl ClipResizeFilter {
         }
     }
 
-    pub fn of(f: ResizeFilter) -> Self {
-        match f {
-            ResizeFilter::Sharper => Self::Sharper,
-            ResizeFilter::Smoother => Self::Smoother,
-            ResizeFilter::Bicubic => Self::Bicubic,
-            ResizeFilter::Bilinear => Self::Bilinear,
-            ResizeFilter::Box => Self::Box,
-            ResizeFilter::Lanczos => Self::Lanczos,
-            ResizeFilter::Mitchell => Self::Mitchell,
-            ResizeFilter::NearestNeighbor => Self::NearestNeighbor,
-            ResizeFilter::Quadratic => Self::Quadratic,
-            ResizeFilter::Sinc => Self::Sinc,
-        }
-    }
-
     pub fn or(self, timeline: ResizeFilter) -> ResizeFilter {
         self.own().unwrap_or(timeline)
     }
@@ -1087,7 +1058,7 @@ pub struct Speed {
 }
 
 /// A section of a clip's speed.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Section {
     /// Its first frame on the retimed source.
     pub at: i64,
@@ -1154,10 +1125,7 @@ impl Speed {
             .map(|s| Keyframe {
                 frame: s.at,
                 value: s.speed,
-                in_handle: None,
-                out_handle: None,
-                step: None,
-                repeat: None,
+                ..Keyframe::default()
             })
             .collect()
     }
@@ -1242,7 +1210,7 @@ impl Clip {
             && *markers == other.markers
     }
 
-    pub fn has_mask(&self) -> bool {
+    pub(crate) fn has_mask(&self) -> bool {
         let grade = self.picture.as_ref().and_then(|x| x.grade.as_ref());
         grade.is_some_and(|g| g.every_node().any(|d| d.magic_mask.is_some()))
     }
@@ -1261,11 +1229,7 @@ impl Clip {
             .chain(kept.filter_map(|v| v.grade.as_mut()))
     }
 
-    pub fn kept_grades_mut(&mut self) -> impl Iterator<Item = &mut Grade> {
-        self.versions.iter_mut().flat_map(GradeVersions::grades_mut)
-    }
-
-    pub fn shares_grade(&self) -> bool {
+    pub(crate) fn shares_grade(&self) -> bool {
         self.versions.as_ref().is_some_and(|v| v.remote)
     }
 
@@ -1281,7 +1245,7 @@ impl Clip {
         self.generator.is_some() || self.title.is_some() || self.adjustment
     }
 
-    pub fn take_sources(&self) -> impl Iterator<Item = &TakeSource> {
+    pub(crate) fn take_sources(&self) -> impl Iterator<Item = &TakeSource> {
         (self.takes.iter())
             .flat_map(|t| &t.list)
             .filter_map(|t| t.source.as_ref())
@@ -1304,7 +1268,7 @@ impl Clip {
         !self.is_generator() || self.is_offline()
     }
 
-    pub fn compound_ends(&self) -> Vec<(&str, i64)> {
+    pub(crate) fn compound_ends(&self) -> Vec<(&str, i64)> {
         let own = self.compound.iter().map(|id| (id.as_str(), self.shown().1));
         let takes = self.take_sources().filter_map(|s| {
             let id = s.compound.as_deref()?;
@@ -1313,7 +1277,7 @@ impl Clip {
         own.chain(takes).collect()
     }
 
-    pub fn followed(&self) -> Vec<&str> {
+    pub(crate) fn followed(&self) -> Vec<&str> {
         let Some(x) = &self.picture else {
             return Vec::new();
         };
@@ -1341,10 +1305,6 @@ impl Clip {
 
     pub fn is_sound_block(&self) -> bool {
         self.is_block() && !self.video
-    }
-
-    pub fn uses(&self, media: &str) -> bool {
-        self.media == media
     }
 
     pub fn draws(&self) -> bool {
@@ -1564,35 +1524,15 @@ pub fn block_clip(
 ) -> Clip {
     Clip {
         id,
-        media: String::new(),
         start,
         duration,
-        source_in: 0,
-        phase: 0.0,
         video: true,
-        audio: None,
         enabled: true,
-        name: None,
-        effects: None,
         generator,
         title,
         adjustment,
-        picture: None,
-        compound: None,
-        speed: None,
         retime: crate::model::ClipRetime::Project,
-        color: None,
         render_cache: crate::model::ClipCache::Auto,
-        link: None,
-        linked_at: None,
-        color_group: None,
-        angle: None,
-        versions: None,
-        takes: None,
-        camera_raw: None,
-        rendered: false,
-        grade_modified: None,
-        sound_channels: Vec::new(),
-        markers: Vec::new(),
+        ..Clip::default()
     }
 }

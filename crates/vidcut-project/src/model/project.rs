@@ -15,7 +15,7 @@ use super::*;
 
 pub const STILL_LIMIT_SECS: f64 = 63_600.0;
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(from = "ProjectFile")]
 pub struct Project {
     pub rev: u64,
@@ -228,7 +228,7 @@ impl From<ProjectFile> for Project {
 
 /// A timeline of the project: a pool item that the Media tab shows, and
 /// that opens on the timeline.
-#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, JsonSchema)]
 pub struct Timeline {
     /// `t<N>`, never reused.
     pub id: String,
@@ -596,7 +596,7 @@ pub(crate) fn subtitles_end(subtitles: &[SubtitleTrack]) -> i64 {
 }
 
 impl Timeline {
-    pub fn sheet(&self) -> Sheet<'_> {
+    pub(crate) fn sheet(&self) -> Sheet<'_> {
         Sheet {
             tracks: &self.tracks,
             marks: &self.marks,
@@ -822,7 +822,7 @@ pub enum ApplyKeys {
 }
 
 impl ApplyKeys {
-    pub fn is_none(&self) -> bool {
+    pub(crate) fn is_none(&self) -> bool {
         *self == Self::None
     }
 }
@@ -884,7 +884,7 @@ pub enum LoudnessScale {
 }
 
 impl LoudnessScale {
-    pub fn is_usual(&self) -> bool {
+    pub(crate) fn is_usual(&self) -> bool {
         *self == Self::Ebu9
     }
 
@@ -929,7 +929,7 @@ impl MonitorLut {
         matches!(self, Self::None)
     }
 
-    pub fn file<'a>(&'a self, video_monitor: Option<&'a Path>) -> Option<&'a Path> {
+    pub(crate) fn file<'a>(&'a self, video_monitor: Option<&'a Path>) -> Option<&'a Path> {
         match self {
             Self::VideoMonitor => video_monitor,
             Self::None => None,
@@ -968,11 +968,11 @@ impl Format {
 }
 
 impl Settings {
-    pub fn usual_target_loudness() -> f64 {
+    fn usual_target_loudness() -> f64 {
         crate::loudness::TARGET
     }
 
-    pub fn has_usual_target_loudness(target: &f64) -> bool {
+    fn has_usual_target_loudness(target: &f64) -> bool {
         *target == crate::loudness::TARGET
     }
 
@@ -1036,7 +1036,7 @@ impl Settings {
         self.drop_frame &= fps.has_drop_frame();
     }
 
-    pub fn start_context(&self) -> TimeContext {
+    fn start_context(&self) -> TimeContext {
         TimeContext {
             fps: self.fps,
             start_tc: 0,
@@ -1074,10 +1074,6 @@ impl Settings {
     pub fn counts_drop_frame(&self) -> bool {
         self.drop_frame && self.fps.has_drop_frame()
     }
-
-    pub fn length_timecode(&self, frames: i64) -> String {
-        format_timecode(frames, self.fps, 0, self.counts_drop_frame())
-    }
 }
 
 pub const TIMELINE_SIDE: (u32, u32) = (256, 32768);
@@ -1110,7 +1106,7 @@ pub fn timeline_size_for(video: (u32, u32)) -> (u32, u32) {
     (scaled(video.0), scaled(video.1))
 }
 
-pub const PROXY_LONGEST: u32 = 960;
+pub(crate) const PROXY_LONGEST: u32 = 960;
 
 pub fn proxy_size(width: u32, height: u32, longest: u32) -> (u32, u32) {
     let longest = longest.max(2) & !1;
@@ -1147,20 +1143,8 @@ fn first_id() -> u64 {
 impl Project {
     pub fn new(settings: Settings) -> Self {
         Self {
-            rev: 0,
-            edited: None,
             settings,
-            media: MediaPool::default(),
             tracks: Self::fresh_tracks(),
-            compounds: SharedVec::new(),
-            nested: SharedVec::new(),
-            compound_path: Vec::new(),
-            marks: Marks::default(),
-            tape_marks: TapeMarks::default(),
-            markers: SharedVec::new(),
-            subtitles: SharedVec::new(),
-            timelines: SharedVec::new(),
-            recent: Vec::new(),
             next_id: NextIds {
                 media: 1,
                 clip: 1,
@@ -1174,22 +1158,15 @@ impl Project {
                 album: 2,
                 color_group: 1,
             },
-            bins: Vec::new(),
-            groups: Vec::new(),
-            speakers: Default::default(),
-            queue: Vec::new(),
-            stills: Vec::new(),
-            shared_nodes: Vec::new(),
             albums: vec![Album {
                 id: "a1".into(),
                 name: "Stills 1".into(),
             }],
-            color_groups: Vec::new(),
-            memories: Vec::new(),
+            ..Self::default()
         }
     }
 
-    pub fn fresh_tracks() -> Tracks {
+    fn fresh_tracks() -> Tracks {
         vec![Track::new("V1", TrackKind::Video)].into()
     }
 
@@ -1449,7 +1426,7 @@ impl Project {
         });
     }
 
-    pub fn adopt_sheet(&mut self, t: Timeline) {
+    fn adopt_sheet(&mut self, t: Timeline) {
         debug_assert!(self.timelines.is_empty());
         self.recent.insert(0, t.id.clone());
         self.timelines.push(Timeline {
@@ -1554,20 +1531,12 @@ impl Project {
             name,
             bin,
             start_tc: self.settings.first_hour(),
-            own: None,
-            grade: None,
             render: RenderRange::Entire,
             clip_filter: ClipFilter::All,
-            buses: None,
-            monitor: None,
-            vcas: Vec::new(),
-            automation: false,
-            nested_end: None,
-            offline_ref: None,
             tracks: Self::fresh_tracks(),
-            marks: Marks::default(),
             markers: SharedVec::new(),
             subtitles: SharedVec::new(),
+            ..Timeline::default()
         }
     }
 
@@ -1849,7 +1818,7 @@ impl Project {
         }
     }
 
-    pub fn held_muted(&self, t: TrackView<'_>) -> bool {
+    fn held_muted(&self, t: TrackView<'_>) -> bool {
         t.muted && self.followed(t).mute.is_empty()
     }
 
@@ -1882,21 +1851,8 @@ impl Project {
         }
     }
 
-    pub fn bus_db(&self, b: &Bus) -> f64 {
-        b.volume_db + self.vca_level(b.vca.as_deref()).volume_db
-    }
-
     pub fn bus_db_at(&self, b: &Bus, frame: f64) -> f64 {
         b.volume_db + self.vca_level_at(b.vca.as_deref(), frame).volume_db
-    }
-
-    pub fn bus_muted(&self, b: &Bus) -> bool {
-        let (vca, _, _) = self.vca_static_level(b.vca.as_deref());
-        b.muted || vca.muted
-    }
-
-    pub fn bus_muted_at(&self, b: &Bus, frame: f64) -> bool {
-        b.muted || self.vca_level_at(b.vca.as_deref(), frame).muted
     }
 
     pub fn bus_heard(&self, b: &Bus) -> bool {
@@ -2037,7 +1993,7 @@ impl Project {
         self.on_rate(media, range, self.fps())
     }
 
-    pub fn on_rate(&self, media: &Media, (a, b): (i64, i64), fps: Rational) -> ((i64, i64), f64) {
+    fn on_rate(&self, media: &Media, (a, b): (i64, i64), fps: Rational) -> ((i64, i64), f64) {
         let per = fps.over(media.rate(self.settings.fps));
         let (num, den) = (per.num(), per.den());
         let start = a * num;
@@ -2061,10 +2017,6 @@ impl Project {
     pub fn clip_timecode(&self, media: &Media, frames: i64) -> String {
         let (rate, drop) = self.clip_rate(media);
         format_timecode(frames, rate, 0, drop)
-    }
-
-    pub fn marked_frames(&self, media: &Media) -> (i64, i64) {
-        self.marks_at(media, self.fps())
     }
 
     pub fn marks_at(&self, media: &Media, fps: Rational) -> (i64, i64) {

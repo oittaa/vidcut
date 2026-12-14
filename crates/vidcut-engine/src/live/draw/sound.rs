@@ -17,7 +17,7 @@ fn failed(e: impl std::fmt::Display) -> Error {
 }
 
 impl SyncSound {
-    pub fn open(viewer: &ViewerHandle, p: &Project, rows: &[GroupRow]) -> Opened {
+    pub(crate) fn open(viewer: &ViewerHandle, p: &Project, rows: &[GroupRow]) -> Opened {
         let plan = places_sound(p, rows)?;
         let start = |plan: RenderPlan, output: Box<dyn AudioOutput>| {
             let config = Config {

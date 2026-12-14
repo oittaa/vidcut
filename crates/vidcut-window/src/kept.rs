@@ -45,7 +45,7 @@ struct Asked {
 }
 
 #[derive(Default)]
-pub struct Kept {
+pub(crate) struct Kept {
     asked: Option<Arc<Asked>>,
     panels: Lru<Id, Panel, MOST>,
     used: Vec<Id>,
@@ -263,11 +263,11 @@ fn after(now: f64, micros: u64) -> f64 {
 }
 
 impl Kept {
-    pub fn stir(&mut self) {
+    pub(crate) fn stir(&mut self) {
         self.stir = STIRRED + 1;
     }
 
-    pub fn begin(&mut self, ctx: &Context, snap: &Arc<Snapshot>) {
+    pub(crate) fn begin(&mut self, ctx: &Context, snap: &Arc<Snapshot>) {
         let asked = self.asked.get_or_insert_with(|| {
             let asked = Asked::on(ctx);
             ctx.add_plugin(Nodes::new(asked.clone()));
@@ -303,7 +303,7 @@ impl Kept {
         });
     }
 
-    pub fn end(&mut self, ctx: &Context) {
+    pub(crate) fn end(&mut self, ctx: &Context) {
         if ctx.fonts(|f| f.font_image_resolution()) != self.atlas.0 {
             ctx.request_discard("the font texture grew");
         }

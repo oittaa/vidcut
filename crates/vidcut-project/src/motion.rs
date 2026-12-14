@@ -11,13 +11,13 @@ use crate::model::{
     PathSample, Picture, Subject,
 };
 
-pub const SAMPLES_KEPT: usize = 1_000_000;
-pub const BENDS_KEPT: usize = 10_000;
-pub const TRACKS_KEPT: usize = 10_000;
-pub const REACH: f64 = 10.0;
-pub const TURN: f64 = 100_000.0;
-pub const FOLLOW_SCALE_LEAST: f64 = 1e-4;
-pub const FOLLOW_SCALE_MOST: f64 = 1e4;
+const SAMPLES_KEPT: usize = 1_000_000;
+const BENDS_KEPT: usize = 10_000;
+const TRACKS_KEPT: usize = 10_000;
+pub(crate) const REACH: f64 = 10.0;
+const TURN: f64 = 100_000.0;
+const FOLLOW_SCALE_LEAST: f64 = 1e-4;
+const FOLLOW_SCALE_MOST: f64 = 1e4;
 pub const POLYGON_LEAST: usize = 3;
 pub const POLYGON_MOST: usize = 128;
 pub const MATRICES_KEPT: usize = 1_000_000;
@@ -131,7 +131,7 @@ impl FollowedPath {
         self.scale_of(pose)
     }
 
-    pub fn scale_of(&self, pose: FollowPose) -> f64 {
+    fn scale_of(&self, pose: FollowPose) -> f64 {
         if !self.scale {
             return 1.0;
         }
@@ -158,7 +158,7 @@ impl FollowedPath {
         self.rotation_of(pose)
     }
 
-    pub fn rotation_of(&self, pose: FollowPose) -> f64 {
+    fn rotation_of(&self, pose: FollowPose) -> f64 {
         match self.rotation {
             true => pose.rotation - self.reference.rotation,
             false => 0.0,
@@ -359,7 +359,7 @@ pub fn followed(
 }
 
 impl PathSample {
-    pub fn area(&self) -> Area {
+    pub(crate) fn area(&self) -> Area {
         Area {
             center: self.center,
             size: self.size,
@@ -367,7 +367,7 @@ impl PathSample {
         }
     }
 
-    pub fn problem(&self) -> Option<String> {
+    pub(crate) fn problem(&self) -> Option<String> {
         let within =
             |v: &[f64; 2], lo: f64| v.iter().all(|x| x.is_finite() && (lo..=REACH).contains(x));
         if !within(&self.center, -REACH) {
@@ -421,7 +421,7 @@ impl MotionPath {
         (self.bends.iter()).any(|b| b.after == after && b.before == before)
     }
 
-    pub fn gap_points(&self, a: &PathSample, b: &PathSample) -> Vec<[f64; 2]> {
+    fn gap_points(&self, a: &PathSample, b: &PathSample) -> Vec<[f64; 2]> {
         let bends = (self.bends.iter())
             .filter(|x| x.after == a.frame && x.before == b.frame)
             .map(|x| x.center);
@@ -431,7 +431,7 @@ impl MotionPath {
             .collect()
     }
 
-    pub fn in_track(&self, frame: i64) -> bool {
+    fn in_track(&self, frame: i64) -> bool {
         let i = self.tracks.partition_point(|t| t[1] < frame);
         self.tracks.get(i).is_some_and(|t| t[0] <= frame)
     }
@@ -468,19 +468,6 @@ impl MotionPath {
         let i = s.partition_point(|x| x.frame < after);
         let ends = (s.get(i).map(|x| x.frame), s.get(i + 1).map(|x| x.frame));
         before - after >= 2 && ends == (Some(after), Some(before)) && !self.in_track(after + 1)
-    }
-
-    pub fn points(&self) -> Vec<i64> {
-        let tracked = self.tracks.iter().flat_map(|t| t[0]..=t[1]);
-        let mut frames: Vec<i64> = self
-            .samples
-            .iter()
-            .map(|s| s.frame)
-            .chain(tracked)
-            .collect();
-        frames.sort_unstable();
-        frames.dedup();
-        frames
     }
 
     pub fn pins(&self, frames: &[i64]) -> Vec<PathSample> {
@@ -574,7 +561,7 @@ impl MotionPath {
         Some((self.samples.first()?.frame, self.samples.last()?.frame))
     }
 
-    pub fn held(&self, frame: f64) -> Self {
+    pub(crate) fn held(&self, frame: f64) -> Self {
         let at = self.base_at(frame).map(|a| PathSample {
             frame: 0,
             center: a.center,
@@ -600,7 +587,7 @@ fn sampled(frame: i64, a: &Area) -> PathSample {
     }
 }
 
-pub fn along(points: &[[f64; 2]], t: f64) -> [f64; 2] {
+pub(crate) fn along(points: &[[f64; 2]], t: f64) -> [f64; 2] {
     let lengths: Vec<f64> = (points.windows(2))
         .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
         .collect();
@@ -724,10 +711,10 @@ pub fn clear(samples: &mut Vec<PathSample>, (first, last): (i64, i64)) {
     samples.retain(|s| s.frame < first || s.frame > last);
 }
 
-pub const SLACK: f64 = 0.05;
-pub const LEAST_SLACK: f64 = 0.0005;
-pub const TURN_SLACK: f64 = 2.0;
-pub const EDGE_SECS: f64 = 0.2;
+const SLACK: f64 = 0.05;
+const LEAST_SLACK: f64 = 0.0005;
+const TURN_SLACK: f64 = 2.0;
+const EDGE_SECS: f64 = 0.2;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct FoundPath {
@@ -1118,7 +1105,7 @@ pub fn simplified_between(samples: &[PathSample], kept: &[i64]) -> Vec<PathSampl
     out
 }
 
-pub fn simplified(samples: &[PathSample]) -> Vec<PathSample> {
+fn simplified(samples: &[PathSample]) -> Vec<PathSample> {
     if samples.len() < 3 {
         return samples.to_vec();
     }

@@ -53,7 +53,7 @@ struct Shot {
     error: Option<String>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct SilenceDialog {
     pub(super) clips: Vec<String>,
     pub(super) detect: Detect,
@@ -92,22 +92,10 @@ impl SilenceDialog {
             pre_head: analysis::SPEECH_MARGIN,
             post_tail: analysis::SPEECH_MARGIN,
             min: analysis::SPEECH_MIN,
-            pre_frames: 0,
-            post_frames: 0,
             min_frames: analysis::SILENCE_MIN,
             stripes: SharedVec::new(),
             found: SharedVec::new(),
-            error: None,
-            asked: None,
-            found_for: None,
-            held: None,
-            skipped: None,
-            undone: Vec::new(),
-            redone: Vec::new(),
-            download: false,
-            cross_fade: false,
-            rev: None,
-            reads: None,
+            ..Self::default()
         }
     }
 
@@ -203,11 +191,11 @@ impl SilenceDialog {
         self.keep(self.shot());
     }
 
-    pub(crate) fn can_undo(&self) -> bool {
+    pub(super) fn can_undo(&self) -> bool {
         !self.undone.is_empty()
     }
 
-    pub(crate) fn can_redo(&self) -> bool {
+    pub(super) fn can_redo(&self) -> bool {
         !self.redone.is_empty()
     }
 

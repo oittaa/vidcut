@@ -1,35 +1,85 @@
 use crate::automation::{Automation, Param, Point};
 use crate::error::{Error, Result};
 use crate::fader::{FADER_TRAVEL, fader_db, fader_px};
-use crate::model::{Clip, Head, TrackView, Vca};
+use crate::model::{Clip, Head, Project, TrackView, Vca};
 
-pub const VCA_PARAMS: [Param; 2] = [Param::Fader, Param::Mute];
+const VCA_PARAMS: [Param; 2] = [Param::Fader, Param::Mute];
 
-pub fn value_at(t: &Head, param: Param, frame: f64) -> f64 {
-    t.automation
-        .at(param, frame)
-        .unwrap_or_else(|| own_value(t, param))
+#[derive(Debug, Clone, Copy)]
+pub enum Strip<'a> {
+    Track(&'a Head),
+    Vca(&'a Vca),
 }
 
-pub fn own_value(t: &Head, param: Param) -> f64 {
-    match param {
-        Param::Fader => t.volume_db,
-        Param::Pan => t.pan,
-        Param::Mute => f64::from(u8::from(t.muted)),
+impl<'a> From<TrackView<'a>> for Strip<'a> {
+    fn from(t: TrackView<'a>) -> Self {
+        Self::Track(t.head)
     }
 }
 
-pub fn vca_value_at(v: &Vca, param: Param, frame: f64) -> f64 {
-    v.automation
-        .at(param, frame)
-        .unwrap_or_else(|| vca_own_value(v, param))
+impl<'a> From<&'a Vca> for Strip<'a> {
+    fn from(v: &'a Vca) -> Self {
+        Self::Vca(v)
+    }
 }
 
-pub fn vca_own_value(v: &Vca, param: Param) -> f64 {
-    match param {
-        Param::Fader => v.volume_db,
-        Param::Pan => 0.0,
-        Param::Mute => f64::from(u8::from(v.muted)),
+impl<'a> Strip<'a> {
+    pub fn of(p: &'a Project, id: &str) -> Option<Self> {
+        (p.track(id).map(Self::from)).or_else(|| p.vca(id).map(Self::Vca))
+    }
+
+    pub fn id(self) -> String {
+        match self {
+            Self::Track(t) => t.id.clone(),
+            Self::Vca(v) => v.id(),
+        }
+    }
+
+    pub fn automation(self) -> &'a Automation {
+        match self {
+            Self::Track(t) => &t.automation,
+            Self::Vca(v) => &v.automation,
+        }
+    }
+
+    pub fn armed(self) -> bool {
+        match self {
+            Self::Track(t) => t.automation_armed,
+            Self::Vca(v) => v.automation_armed,
+        }
+    }
+
+    pub fn own(self, param: Param) -> f64 {
+        let (volume_db, pan, muted) = match self {
+            Self::Track(t) => (t.volume_db, t.pan, t.muted),
+            Self::Vca(v) => (v.volume_db, 0.0, v.muted),
+        };
+        match param {
+            Param::Fader => volume_db,
+            Param::Pan => pan,
+            Param::Mute => f64::from(u8::from(muted)),
+        }
+    }
+
+    pub fn value_at(self, param: Param, frame: f64) -> f64 {
+        (self.automation().at(param, frame)).unwrap_or_else(|| self.own(param))
+    }
+
+    pub fn params(self) -> &'static [Param] {
+        match self {
+            Self::Track(_) => &Param::ALL,
+            Self::Vca(_) => &VCA_PARAMS,
+        }
+    }
+
+    pub fn check_param(self, param: Param) -> Result<()> {
+        match self.params().contains(&param) {
+            true => Ok(()),
+            false => Err(Error::invalid(format!(
+                "{} has no pan: a VCA automates fader and mute",
+                self.id()
+            ))),
+        }
     }
 }
 
@@ -98,17 +148,7 @@ pub fn shift_range(points: &[Point], frames: &[i64]) -> (i64, i64) {
     (low, high)
 }
 
-pub fn trimmed(t: TrackView<'_>, param: Param, span: (i64, i64), lift: Lift) -> Result<Vec<Point>> {
-    trimmed_points(
-        t.automation.points(param),
-        own_value(t.head, param),
-        param,
-        span,
-        lift,
-    )
-}
-
-pub fn trimmed_points(
+pub fn trimmed(
     existing: &[Point],
     own: f64,
     param: Param,
@@ -193,11 +233,7 @@ pub fn nudged(points: &[Point], (a, b): (i64, i64), by: i64) -> Result<(Vec<Poin
     Ok((back(low).ok_or_else(far)?, (a - low, b - low)))
 }
 
-pub fn with_drawn(t: TrackView<'_>, param: Param, drawn: &[Point]) -> Result<Vec<Point>> {
-    with_drawn_points(t.automation.points(param), param, drawn)
-}
-
-pub fn with_drawn_points(existing: &[Point], param: Param, drawn: &[Point]) -> Result<Vec<Point>> {
+pub fn with_drawn(existing: &[Point], param: Param, drawn: &[Point]) -> Result<Vec<Point>> {
     let mut drawn = (drawn.iter().rev())
         .map(|k| match k.frame < 0 {
             true => Err(Error::invalid(format!(

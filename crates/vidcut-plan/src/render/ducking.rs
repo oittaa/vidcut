@@ -120,7 +120,7 @@ pub struct Unmeasured {
     pub detect: DuckDetect,
 }
 
-pub type Measure<'a> = dyn FnMut(&Media, u32, DuckDetect) -> Result<Option<Measured>> + 'a;
+type Measure<'a> = dyn FnMut(&Media, u32, DuckDetect) -> Result<Option<Measured>> + 'a;
 
 pub fn any(plan: &RenderPlan) -> bool {
     plan.mixes().iter().any(|m| !m.ducking.is_empty())

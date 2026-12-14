@@ -31,7 +31,7 @@ pub fn key(speech: &Speech) -> String {
     format!("{hash:016x}")
 }
 
-pub fn label(speech: &Speech) -> String {
+pub(crate) fn label(speech: &Speech) -> String {
     let mut parts = vec![speech.model.clone()];
     parts.push(match speech.found {
         FindSpeech::Voice => "speech detector".to_string(),
@@ -50,11 +50,11 @@ pub fn label(speech: &Speech) -> String {
     parts.join(" · ")
 }
 
-pub fn choice(m: &Media, stream: u32) -> Option<&ChosenWords> {
+pub(crate) fn choice(m: &Media, stream: u32) -> Option<&ChosenWords> {
     m.words.iter().find(|c| c.stream == stream)
 }
 
-pub fn choice_mut(m: &mut Media, stream: u32) -> &mut ChosenWords {
+pub(crate) fn choice_mut(m: &mut Media, stream: u32) -> &mut ChosenWords {
     match m.words.iter().position(|c| c.stream == stream) {
         Some(i) => &mut m.words[i],
         None => {
@@ -72,12 +72,12 @@ pub fn choice_mut(m: &mut Media, stream: u32) -> &mut ChosenWords {
     }
 }
 
-pub fn forget_empty(m: &mut Media) {
+pub(crate) fn forget_empty(m: &mut Media) {
     m.words
         .retain(|c| c.main.is_some() || !c.changes.is_empty());
 }
 
-pub fn main<'a>(kept: &'a [Kept], choice: Option<&ChosenWords>) -> Option<&'a Kept> {
+pub(crate) fn main<'a>(kept: &'a [Kept], choice: Option<&ChosenWords>) -> Option<&'a Kept> {
     let wanted = choice.and_then(|c| c.main.as_deref());
     wanted
         .and_then(|k| kept.iter().find(|t| t.key == k))
@@ -90,7 +90,7 @@ pub struct Chosen {
     pub speech: Arc<Speech>,
 }
 
-pub fn chosen(kept: &[Kept], choice: Option<&ChosenWords>) -> Option<Chosen> {
+pub(crate) fn chosen(kept: &[Kept], choice: Option<&ChosenWords>) -> Option<Chosen> {
     let main = main(kept, choice)?;
     let changes = choice.map_or(&[][..], |c| c.changes.as_slice());
     if changes.is_empty() {
@@ -144,7 +144,7 @@ fn covers(start: f64, end: f64, at: f64) -> bool {
     start <= at && at < end
 }
 
-pub fn changed(base: &[Word], changes: &[WordsChange]) -> Vec<Word> {
+pub(crate) fn changed(base: &[Word], changes: &[WordsChange]) -> Vec<Word> {
     let inside = |c: &WordsChange, w: &Word| covers(c.start, c.end, middle(w));
     let mut out: Vec<Word> = base
         .iter()
@@ -169,7 +169,7 @@ pub fn changed(base: &[Word], changes: &[WordsChange]) -> Vec<Word> {
     out
 }
 
-pub fn put(choice: &mut ChosenWords, start: f64, end: f64, new: Option<WordsChange>) {
+pub(crate) fn put(choice: &mut ChosenWords, start: f64, end: f64, new: Option<WordsChange>) {
     let Some(mut new) = new else {
         choice.changes.retain(|c| c.end <= start || c.start >= end);
         return;
@@ -211,7 +211,7 @@ pub fn put(choice: &mut ChosenWords, start: f64, end: f64, new: Option<WordsChan
     choice.changes = kept;
 }
 
-pub fn taken(words: &[Word], theirs: &[Word], start: f64, end: f64) -> Vec<ChangedWord> {
+pub(crate) fn taken(words: &[Word], theirs: &[Word], start: f64, end: f64) -> Vec<ChangedWord> {
     let inside: Vec<usize> = (0..words.len())
         .filter(|&i| covers(start, end, middle(&words[i])))
         .collect();
@@ -250,7 +250,7 @@ pub fn taken(words: &[Word], theirs: &[Word], start: f64, end: f64) -> Vec<Chang
         .collect()
 }
 
-pub fn typed(text: &str, replaced: &[Word], start: f64, end: f64) -> Vec<ChangedWord> {
+pub(crate) fn typed(text: &str, replaced: &[Word], start: f64, end: f64) -> Vec<ChangedWord> {
     let tokens: Vec<&str> = text.split_whitespace().collect();
     if !replaced.is_empty() && tokens.len() == replaced.len() {
         return tokens
@@ -275,7 +275,7 @@ pub fn typed(text: &str, replaced: &[Word], start: f64, end: f64) -> Vec<Changed
         .collect()
 }
 
-pub fn text(words: &[Word]) -> String {
+pub(crate) fn text(words: &[Word]) -> String {
     let mut out = String::new();
     for w in words {
         if !out.is_empty() && !w.joined {
@@ -287,7 +287,7 @@ pub fn text(words: &[Word]) -> String {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Difference {
+pub(crate) struct Difference {
     pub first: usize,
     pub last: usize,
     pub start: f64,
@@ -296,7 +296,7 @@ pub struct Difference {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Alternative {
+pub(crate) struct Alternative {
     pub keys: Vec<String>,
     pub words: Vec<Word>,
 }
@@ -396,7 +396,7 @@ fn bounds(words: &[Word], first: usize, last: usize) -> (f64, f64) {
     (start, end)
 }
 
-pub fn differences(words: &[Word], kept: &[&Kept]) -> Vec<Difference> {
+pub(crate) fn differences(words: &[Word], kept: &[&Kept]) -> Vec<Difference> {
     if words.is_empty() {
         return Vec::new();
     }

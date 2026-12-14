@@ -23,19 +23,19 @@ pub const ACES_AP0: [Xy; 3] = [[0.7347, 0.2653], [0.0, 1.0], [0.0001, -0.077]];
 pub const ACES_AP1: [Xy; 3] = [[0.713, 0.293], [0.165, 0.830], [0.128, 0.044]];
 pub const DAVINCI_WIDE_GAMUT: [Xy; 3] = [[0.8000, 0.3130], [0.1682, 0.9877], [0.0790, -0.1155]];
 pub const IDENTITY: Matrix = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-pub const BT2020_LUMA: [f64; 3] = [0.2627, 0.6780, 0.0593];
-pub const HLG_GAMMA: f64 = 1.2;
+pub(crate) const BT2020_LUMA: [f64; 3] = [0.2627, 0.6780, 0.0593];
+pub(crate) const HLG_GAMMA: f64 = 1.2;
 pub const REFERENCE_WHITE: f64 = 203.0;
 pub const SDR_PEAK: f64 = 100.0;
 pub const HDR_TOP_MARGIN: f64 = 2.0;
-pub const DI_A: f64 = 0.0075;
-pub const DI_B: f64 = 7.0;
-pub const DI_C: f64 = 0.07329248;
-pub const DI_M: f64 = 10.44426855;
-pub const DI_LIN_CUT: f64 = 0.00262409;
-pub const DI_LOG_CUT: f64 = 0.02740668;
+const DI_A: f64 = 0.0075;
+const DI_B: f64 = 7.0;
+const DI_C: f64 = 0.07329248;
+const DI_M: f64 = 10.44426855;
+const DI_LIN_CUT: f64 = 0.00262409;
+const DI_LOG_CUT: f64 = 0.02740668;
 
-pub fn di_encode(l: f64) -> f64 {
+fn di_encode(l: f64) -> f64 {
     if l <= DI_LIN_CUT {
         l * DI_M
     } else {
@@ -43,15 +43,7 @@ pub fn di_encode(l: f64) -> f64 {
     }
 }
 
-pub fn di_decode(c: f64) -> f64 {
-    if c <= DI_LOG_CUT {
-        c / DI_M
-    } else {
-        2.0_f64.powf(c / DI_C - DI_B) - DI_A
-    }
-}
-
-pub fn signed_pow(v: f64, gamma: f64) -> f64 {
+fn signed_pow(v: f64, gamma: f64) -> f64 {
     if v == 0.0 {
         0.0
     } else {
@@ -59,7 +51,7 @@ pub fn signed_pow(v: f64, gamma: f64) -> f64 {
     }
 }
 
-pub fn timeline_primaries(space: TimelineSpace) -> ([Xy; 3], Xy) {
+fn timeline_primaries(space: TimelineSpace) -> ([Xy; 3], Xy) {
     match space {
         TimelineSpace::Sdr => (BT709, D65),
         TimelineSpace::P3D65 | TimelineSpace::P3D65Gamma24 => (P3, D65),
@@ -85,16 +77,6 @@ fn pq_encode_val(l: f64) -> f64 {
     ((C1 + C2 * y) / (1.0 + C3 * y)).powf(M2)
 }
 
-fn pq_decode_val(c: f64) -> f64 {
-    const M1: f64 = 2610.0 / 16384.0;
-    const M2: f64 = 2523.0 / 32.0;
-    const C1: f64 = 3424.0 / 4096.0;
-    const C2: f64 = 2413.0 / 128.0;
-    const C3: f64 = 2392.0 / 128.0;
-    let p = c.max(0.0).powf(1.0 / M2);
-    ((p - C1).max(0.0) / (C2 - C3 * p).max(1e-30)).powf(1.0 / M1)
-}
-
 fn hlg_encode_val(l: f64) -> f64 {
     const A: f64 = 0.17883277;
     const B: f64 = 0.28466892;
@@ -106,41 +88,7 @@ fn hlg_encode_val(l: f64) -> f64 {
     }
 }
 
-fn hlg_decode_val(c: f64) -> f64 {
-    const A: f64 = 0.17883277;
-    const B: f64 = 0.28466892;
-    const C: f64 = 0.55991073;
-    if c <= 0.5 {
-        c * c.abs() / 3.0
-    } else {
-        (((c - C) / A).exp() + B) / 12.0
-    }
-}
-
-pub fn convert_timeline_rgb(rgb: [f64; 3], from: TimelineSpace, to: TimelineSpace) -> [f64; 3] {
-    if from == to {
-        return rgb;
-    }
-    let lin = match from {
-        TimelineSpace::DaVinciWideGamut => rgb.map(di_decode),
-        TimelineSpace::Pq => rgb.map(|v| pq_decode_val(v) * PQ_PEAK / REFERENCE_WHITE),
-        TimelineSpace::Hlg => {
-            rgb.map(|v| hlg_decode_val(v.max(0.0)).powf(HLG_GAMMA) * HLG_PEAK / REFERENCE_WHITE)
-        }
-        other => {
-            let g = other.gamma().expect("sdr range gamma");
-            rgb.map(|v| signed_pow(v, g))
-        }
-    };
-    let nits = if from.is_sdr_range() && to.hdr().is_some() {
-        SDR_PEAK
-    } else {
-        REFERENCE_WHITE
-    };
-    coded(mul(timeline_matrix(from, to), lin), to, nits)
-}
-
-pub fn sdr_picture_code(rgb: [f64; 3], space: TimelineSpace) -> [f64; 3] {
+pub(crate) fn sdr_picture_code(rgb: [f64; 3], space: TimelineSpace) -> [f64; 3] {
     if space == TimelineSpace::Sdr {
         return rgb;
     }
@@ -195,7 +143,7 @@ pub fn invert(m: Matrix) -> Matrix {
     std::array::from_fn(|r| std::array::from_fn(|k| c(k, r) / det))
 }
 
-pub fn mul(m: Matrix, v: [f64; 3]) -> [f64; 3] {
+fn mul(m: Matrix, v: [f64; 3]) -> [f64; 3] {
     m.map(|row| row[0] * v[0] + row[1] * v[1] + row[2] * v[2])
 }
 
@@ -319,7 +267,7 @@ pub struct Ootf {
 }
 
 impl Ootf {
-    pub fn curves() -> (Curve, Curve) {
+    pub(crate) fn curves() -> (Curve, Curve) {
         (
             TransformGamma::Rec709.curve(),
             TransformGamma::Gamma24.curve(),
@@ -342,7 +290,7 @@ impl Ootf {
 }
 
 impl Curve {
-    pub fn top(self) -> Option<f64> {
+    pub(crate) fn top(self) -> Option<f64> {
         match self {
             Curve::Log { top, .. } => top,
             _ => None,
@@ -485,7 +433,7 @@ fn s_log(scale: f64) -> Curve {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OotfDomain {
+enum OotfDomain {
     Scene,
     Display,
     Linear,
@@ -819,7 +767,7 @@ impl TransformGamma {
         matches!(self.light(), Light::Hdr { .. })
     }
 
-    pub fn ootf_domain(self) -> OotfDomain {
+    fn ootf_domain(self) -> OotfDomain {
         use TransformGamma as G;
         match self {
             G::UseTimeline => self.on(TimelineSpace::Sdr).ootf_domain(),
@@ -848,7 +796,7 @@ impl TransformGamma {
 }
 
 impl TransformSpace {
-    pub fn on(self, timeline: TimelineSpace) -> Self {
+    pub(crate) fn on(self, timeline: TimelineSpace) -> Self {
         match (self, timeline) {
             (Self::UseTimeline, TimelineSpace::Sdr) => Self::Rec709,
             (Self::UseTimeline, TimelineSpace::P3D65 | TimelineSpace::P3D65Gamma24) => Self::P3D65,
@@ -914,6 +862,58 @@ impl TransformSpace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn di_decode(c: f64) -> f64 {
+        if c <= DI_LOG_CUT {
+            c / DI_M
+        } else {
+            2.0_f64.powf(c / DI_C - DI_B) - DI_A
+        }
+    }
+
+    fn pq_decode_val(c: f64) -> f64 {
+        const M1: f64 = 2610.0 / 16384.0;
+        const M2: f64 = 2523.0 / 32.0;
+        const C1: f64 = 3424.0 / 4096.0;
+        const C2: f64 = 2413.0 / 128.0;
+        const C3: f64 = 2392.0 / 128.0;
+        let p = c.max(0.0).powf(1.0 / M2);
+        ((p - C1).max(0.0) / (C2 - C3 * p).max(1e-30)).powf(1.0 / M1)
+    }
+
+    fn hlg_decode_val(c: f64) -> f64 {
+        const A: f64 = 0.17883277;
+        const B: f64 = 0.28466892;
+        const C: f64 = 0.55991073;
+        if c <= 0.5 {
+            c * c.abs() / 3.0
+        } else {
+            (((c - C) / A).exp() + B) / 12.0
+        }
+    }
+
+    fn convert_timeline_rgb(rgb: [f64; 3], from: TimelineSpace, to: TimelineSpace) -> [f64; 3] {
+        if from == to {
+            return rgb;
+        }
+        let lin = match from {
+            TimelineSpace::DaVinciWideGamut => rgb.map(di_decode),
+            TimelineSpace::Pq => rgb.map(|v| pq_decode_val(v) * PQ_PEAK / REFERENCE_WHITE),
+            TimelineSpace::Hlg => {
+                rgb.map(|v| hlg_decode_val(v.max(0.0)).powf(HLG_GAMMA) * HLG_PEAK / REFERENCE_WHITE)
+            }
+            other => {
+                let g = other.gamma().expect("sdr range gamma");
+                rgb.map(|v| signed_pow(v, g))
+            }
+        };
+        let nits = if from.is_sdr_range() && to.hdr().is_some() {
+            SDR_PEAK
+        } else {
+            REFERENCE_WHITE
+        };
+        coded(mul(timeline_matrix(from, to), lin), to, nits)
+    }
 
     #[test]
     fn davinci_intermediate_encode_matches_published_values() {

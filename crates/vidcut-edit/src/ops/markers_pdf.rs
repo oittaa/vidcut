@@ -134,7 +134,7 @@ fn wrap_lines(text: &str, max_chars: usize, max_lines: usize) -> Vec<String> {
     lines
 }
 
-pub fn format_utc_timestamp(ms: u64) -> String {
+fn format_utc_timestamp(ms: u64) -> String {
     let secs = (ms / 1000) as i64;
     let days = secs.div_euclid(86_400);
     let sod = secs.rem_euclid(86_400);

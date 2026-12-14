@@ -950,13 +950,13 @@ impl Workspace {
                     }
                 });
                 dialog::row(ui, "Format", |ui| {
-                    egui::ComboBox::from_id_salt("still-export-format")
-                        .selected_text(dlg.format.label())
-                        .show_ui(ui, |ui| {
-                            for fmt in StillFormat::ALL {
-                                ui.selectable_value(&mut dlg.format, fmt, fmt.label());
-                            }
-                        });
+                    dialog::pick(
+                        ui,
+                        "still-export-format",
+                        &mut dlg.format,
+                        StillFormat::ALL,
+                        |fmt| fmt.label(),
+                    );
                 });
                 dialog::row(ui, "Prefix", |ui| {
                     ui.add(egui::TextEdit::singleline(&mut dlg.prefix).desired_width(210.0));

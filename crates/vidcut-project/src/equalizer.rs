@@ -11,8 +11,8 @@ pub mod track;
 pub const FREQUENCY: RangeInclusive<f64> = 20.0..=22000.0;
 pub const GAIN: RangeInclusive<f64> = -70.0..=24.0;
 pub const Q: RangeInclusive<f64> = 0.3..=100.0;
-pub const BANDS: usize = 6;
-pub const FIRST_Q: f64 = 1.0;
+pub(crate) const BANDS: usize = 6;
+pub(crate) const FIRST_Q: f64 = 1.0;
 const PASS_Q: f64 = 1.0;
 const SHELF_Q: f64 = 0.75;
 const NOTCH_Q: f64 = 8.0;
@@ -202,7 +202,7 @@ pub fn flushed(v: f64) -> f64 {
     if v.is_subnormal() { 0.0 } else { v }
 }
 
-pub fn warped(freq: f64, rate: f64) -> f64 {
+pub(crate) fn warped(freq: f64, rate: f64) -> f64 {
     (PI * freq.min(rate * 0.49) / rate).tan()
 }
 
@@ -247,7 +247,7 @@ impl Biquad {
         )
     }
 
-    pub fn shelf(high: bool, gain_db: f64, freq: f64, q: f64, rate: f64) -> Self {
+    pub(crate) fn shelf(high: bool, gain_db: f64, freq: f64, q: f64, rate: f64) -> Self {
         let boost = 10f64.powf(gain_db / 40.0);
         let w = 2.0 * PI * freq.min(rate * 0.49) / rate;
         let (sin, cos) = w.sin_cos();
@@ -255,7 +255,7 @@ impl Biquad {
         Self::normalized(b, a)
     }
 
-    pub fn peak(gain_db: f64, freq: f64, q: f64, rate: f64) -> Self {
+    pub(crate) fn peak(gain_db: f64, freq: f64, q: f64, rate: f64) -> Self {
         let boost = 10f64.powf(gain_db / 40.0);
         let w = 2.0 * PI * freq.min(rate * 0.49) / rate;
         let (sin, cos) = w.sin_cos();

@@ -17,7 +17,7 @@ pub struct Graphic {
 }
 
 impl Graphic {
-    pub fn loudest(&self, rate: f64) -> f64 {
+    pub(crate) fn loudest(&self, rate: f64) -> f64 {
         let top = rate / 2.0;
         let steps = (SEEN_STEPS * (top / LOWEST_SEEN_HZ).log2()).ceil() as i32;
         (0..=steps)
@@ -102,7 +102,7 @@ fn fit(points: &[(f64, f64)], centers: &[f64], trial: &[f64], rate: f64) -> Vec<
     solve(normal, right)
 }
 
-pub fn graphic(levels_db: &[f64], rate: f64) -> Graphic {
+pub(crate) fn graphic(levels_db: &[f64], rate: f64) -> Graphic {
     let centers: Vec<f64> = (0..levels_db.len())
         .map(|k| LOWEST_HZ * 2f64.powi(k as i32))
         .take_while(|c| *c < TOP * rate)

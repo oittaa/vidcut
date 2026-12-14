@@ -392,7 +392,7 @@ impl Workspace {
             }
             return false;
         };
-        let all_templates = templates(self.inspector.looks().of(LookKind::Titles));
+        let all_templates = templates(self.inspector.looks(LookKind::Titles));
         let keys: Vec<String> = all_templates.iter().map(card_key).collect();
         self.library.titles.cards.retain(|k, _| keys.contains(k));
         let shown_templates: Vec<Template> = all_templates
@@ -432,8 +432,7 @@ impl Workspace {
             Vec::new()
         } else {
             self.inspector
-                .looks()
-                .of(LookKind::Subtitles)
+                .looks(LookKind::Subtitles)
                 .iter()
                 .filter(|l| matches!(&l.styled, Styled::Subtitles(s) if s.style.words.is_some()))
                 .cloned()

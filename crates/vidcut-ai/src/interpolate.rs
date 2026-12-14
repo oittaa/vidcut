@@ -31,16 +31,16 @@ fn model(r: Retime) -> Option<&'static catalog::Model> {
 }
 
 #[cfg(target_os = "macos")]
-pub fn off_here(r: Retime) -> bool {
+pub(crate) fn off_here(r: Retime) -> bool {
     matches!(r, Retime::AiFast | Retime::AiSlow)
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn off_here(r: Retime) -> bool {
+pub(crate) fn off_here(r: Retime) -> bool {
     r == Retime::Macos
 }
 
-pub fn of(id: &str) -> Option<Retime> {
+pub(crate) fn of(id: &str) -> Option<Retime> {
     Retime::ALL
         .into_iter()
         .find(|r| model(*r).is_some_and(|m| m.id == id))
@@ -85,7 +85,7 @@ pub fn get_ready(dir: &Path, r: Retime, download: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn inspect(dir: &Path, r: Retime, download: bool) -> Result<()> {
+pub(crate) fn inspect(dir: &Path, r: Retime, download: bool) -> Result<()> {
     get_ready(dir, r, download)?;
     if r == Retime::Macos {
         return Ok(());

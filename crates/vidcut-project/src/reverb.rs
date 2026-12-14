@@ -355,23 +355,16 @@ pub fn first() -> Reverb {
         room_height_m: 4.0,
         room_length_m: 20.112417,
         room_width_m: 12.430139,
-        pre_delay_ms: 0.0,
         reverb_time_ms: 950.0,
         distance_m: 4.0,
         brightness: 50.0,
         modulation: 2.0,
         early_low_freq_hz: 300.0,
         early_high_freq_hz: 10000.0,
-        early_low_gain_db: 0.0,
-        early_high_gain_db: 0.0,
         late_low_freq_hz: 300.0,
         late_high_freq_hz: 10000.0,
-        late_low_gain_db: 0.0,
-        late_high_gain_db: 0.0,
         dry_wet: 100.0,
-        direct_db: 0.0,
-        early_db: 0.0,
-        late_db: 0.0,
+        ..Reverb::default()
     }
 }
 
@@ -566,10 +559,10 @@ pub fn echoes(r: &Reverb, rate: u32) -> Vec<Echo> {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Tone {
-    pub low_freq_hz: f64,
-    pub high_freq_hz: f64,
-    pub low_gain_db: f64,
-    pub high_gain_db: f64,
+    pub(crate) low_freq_hz: f64,
+    pub(crate) high_freq_hz: f64,
+    pub(crate) low_gain_db: f64,
+    pub(crate) high_gain_db: f64,
 }
 
 impl Tone {
@@ -673,7 +666,7 @@ fn bands(r: &Reverb) -> ([f64; BANDS], [f64; BANDS]) {
     )
 }
 
-pub fn memory_secs(r: &Reverb, db: f64) -> f64 {
+pub(crate) fn memory_secs(r: &Reverb, db: f64) -> f64 {
     let longest = bands(r).0.into_iter().fold(0.0, f64::max);
     let start = late_start(r, MEASURED_RATE as u32) as f64 / MEASURED_RATE;
     start + longest * db / 60.0

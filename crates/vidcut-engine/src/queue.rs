@@ -8,21 +8,21 @@ use vidcut_project::export::ExportParams;
 use vidcut_project::model::{Project, RenderStatus};
 use vidcut_project::{Error, Result, lookup};
 
-pub struct Picked {
+pub(crate) struct Picked {
     pub job: String,
     pub project: Project,
     pub params: ExportParams,
 }
 
 #[derive(Default)]
-pub struct Plan {
+pub(crate) struct Plan {
     pub render: Vec<Picked>,
     pub skipped: Vec<String>,
     pub completed: Vec<String>,
     pub existing: Vec<PathBuf>,
 }
 
-pub fn plan(
+pub(crate) fn plan(
     p: &Project,
     proxies: &Path,
     jobs: Option<&[String]>,
@@ -57,7 +57,7 @@ pub fn plan(
 }
 
 impl Plan {
-    pub fn refuse(&self, again: Option<bool>) -> Result<()> {
+    pub(crate) fn refuse(&self, again: Option<bool>) -> Result<()> {
         if again.is_none() && !self.completed.is_empty() {
             return Err(Error::invalid(format!(
                 "{} rendered already; pass again true to render it again, or false to skip it",
@@ -73,7 +73,7 @@ impl Plan {
         Ok(())
     }
 
-    pub fn json(&self) -> Value {
+    pub(crate) fn json(&self) -> Value {
         json!({
             "render": self.render.iter().map(|r| &r.job).collect::<Vec<_>>(),
             "skipped": self.skipped,
@@ -83,14 +83,14 @@ impl Plan {
     }
 }
 
-pub fn updated(request: &Request) -> Option<&str> {
+pub(crate) fn updated(request: &Request) -> Option<&str> {
     match request {
         Request::Export(ExportCommand::RenderUpdate { job, .. }) => Some(job),
         _ => None,
     }
 }
 
-pub fn existing(
+pub(crate) fn existing(
     p: &Project,
     job: Option<&str>,
     params: &ExportParams,
@@ -108,7 +108,7 @@ pub fn existing(
     Ok(if params.overwrite { Vec::new() } else { files })
 }
 
-pub fn refuse_existing(files: &[PathBuf]) -> Result<()> {
+pub(crate) fn refuse_existing(files: &[PathBuf]) -> Result<()> {
     match files.first() {
         Some(f) => Err(Error::invalid(format!(
             "{} exists; pass overwrite to replace it",
@@ -143,7 +143,7 @@ fn taken(p: &Project, params: &ExportParams, proxies: &Path) -> Result<Vec<PathB
     Ok(files)
 }
 
-pub fn status(result: &Result<vidcut_commands::Response>, seconds: f64) -> RenderStatus {
+pub(crate) fn status(result: &Result<vidcut_commands::Response>, seconds: f64) -> RenderStatus {
     match result {
         Ok(_) => RenderStatus::Completed { seconds },
         Err(e) if e.code == vidcut_project::ErrorCode::Cancelled => RenderStatus::Cancelled,
@@ -193,7 +193,7 @@ fn candidate_projects(current: &Path) -> Vec<PathBuf> {
     out
 }
 
-pub fn all_project_queues(
+fn all_project_queues(
     current: &Project,
     current_path: &Path,
     others: &[PathBuf],
@@ -238,7 +238,7 @@ pub fn all_project_queues(
     queues
 }
 
-pub fn list_all(current: &Project, current_path: &Path) -> Value {
+pub(crate) fn list_all(current: &Project, current_path: &Path) -> Value {
     let others = candidate_projects(current_path);
     let projects = all_project_queues(current, current_path, &others);
     json!({

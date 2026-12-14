@@ -679,6 +679,7 @@ const LEAD_READ: i64 = 4096;
 
 const BACK_SECS: f64 = 0.5;
 
+#[derive(Default)]
 struct Paced {
     speed: f64,
     stretch: Option<Stretch>,
@@ -743,10 +744,8 @@ impl Paced {
             next,
             bound,
             reach,
-            made: Vec::new(),
-            scratch: Vec::new(),
-            cursor: 0,
             drop,
+            ..Self::default()
         }
     }
 
@@ -1685,7 +1684,7 @@ impl Inserted {
     }
 }
 
-pub struct Metered {
+pub(crate) struct Metered {
     pub samples: Vec<f32>,
     pub lanes: Vec<f32>,
     pub strips: Vec<StripMeter>,
@@ -2335,6 +2334,7 @@ pub fn mixed(lanes: &[Vec<AudioPiece>], strips: &[Strip], rate: u32, channels: u
     Box::new(move |n| mix.read(n))
 }
 
+#[derive(Default)]
 pub struct AudioMix {
     lanes: Vec<Lane>,
     strips: Vec<Mixed>,
@@ -2354,7 +2354,12 @@ pub struct AudioMix {
 }
 
 impl AudioMix {
-    pub fn new(lanes: &[Vec<AudioPiece>], rate: u32, channels: u16, declick_ms: u32) -> Self {
+    pub(crate) fn new(
+        lanes: &[Vec<AudioPiece>],
+        rate: u32,
+        channels: u16,
+        declick_ms: u32,
+    ) -> Self {
         let declick = i64::from(rate) * i64::from(declick_ms) / 1000;
         Self::of(lanes, rate, channel_layout(channels).bits(), declick)
     }
@@ -2369,36 +2374,24 @@ impl AudioMix {
     fn of(lanes: &[Vec<AudioPiece>], rate: u32, mask: u64, declick: i64) -> Self {
         Self {
             lanes: lanes.iter().map(|l| Lane::new(l, declick)).collect(),
-            strips: Vec::new(),
             strip_of: vec![None; lanes.len()],
-            buses: Vec::new(),
-            order: Vec::new(),
-            out: 0,
-            from_mix: None,
-            to_mix: None,
-            extras: Vec::new(),
             rate,
             mask,
             channels: mask.count_ones() as u16,
             gain: 1.0,
             declick,
-            scratch: MixScratch::default(),
+            ..Self::default()
         }
     }
 
-    pub fn ducked(mut self, ducking: &[Ducking]) -> Self {
-        self.duck(ducking);
-        self
-    }
-
-    pub fn planned(plan: &RenderPlan, rate: u32, channels: u16, declick_ms: u32) -> Self {
+    pub(crate) fn planned(plan: &RenderPlan, rate: u32, channels: u16, declick_ms: u32) -> Self {
         let mut mix = Self::new(&plan.audio, rate, channels, declick_ms);
         mix.duck(&plan.ducking);
         mix.arrange(&plan.strips, &plan.buses, plan.bus);
         mix
     }
 
-    pub fn skip_lead(&mut self, plan: &RenderPlan) -> Result<()> {
+    pub(crate) fn skip_lead(&mut self, plan: &RenderPlan) -> Result<()> {
         let mut left = plan.fps.frame_to_sample(plan.lead, self.rate);
         while left > 0 {
             let n = left.min(LEAD_READ);
@@ -2408,7 +2401,7 @@ impl AudioMix {
         Ok(())
     }
 
-    pub fn bused(mut self, strips: &[Strip]) -> Self {
+    fn bused(mut self, strips: &[Strip]) -> Self {
         self.arrange(strips, &[], 0);
         self
     }
@@ -2491,7 +2484,7 @@ impl AudioMix {
         self.convert_extras();
     }
 
-    pub fn add_tracks(&mut self, tracks: &[(usize, u16)]) {
+    pub(crate) fn add_tracks(&mut self, tracks: &[(usize, u16)]) {
         self.extras = (tracks.iter())
             .map(|&(bus, channels)| Extra {
                 bus,
@@ -2510,7 +2503,7 @@ impl AudioMix {
         }
     }
 
-    pub fn set_track_gain_db(&mut self, track: usize, db: f64) {
+    pub(crate) fn set_track_gain_db(&mut self, track: usize, db: f64) {
         match track.checked_sub(1) {
             None => self.set_gain_db(db),
             Some(k) => {
@@ -2745,19 +2738,19 @@ impl AudioMix {
         }
     }
 
-    pub fn channels(&self) -> u16 {
+    pub(crate) fn channels(&self) -> u16 {
         self.channels
     }
 
-    pub fn lanes(&self) -> usize {
+    pub(crate) fn lanes(&self) -> usize {
         self.lanes.len()
     }
 
-    pub fn set_gain_db(&mut self, db: f64) {
+    fn set_gain_db(&mut self, db: f64) {
         self.gain = 10f64.powf(db / 20.0) as f32;
     }
 
-    pub fn set_lane_db(&mut self, lane: usize, db: f64) -> Result<()> {
+    pub(crate) fn set_lane_db(&mut self, lane: usize, db: f64) -> Result<()> {
         let Some(lane) = self.lanes.get_mut(lane) else {
             return Err(Error::Invalid(format!("no audio lane {lane}")));
         };
@@ -2765,7 +2758,7 @@ impl AudioMix {
         Ok(())
     }
 
-    pub fn set_bus_db(&mut self, bus: usize, db: f64) -> Result<()> {
+    pub(crate) fn set_bus_db(&mut self, bus: usize, db: f64) -> Result<()> {
         let Some(b) = self.buses.get_mut(bus) else {
             return Err(Error::Invalid(format!("no bus {bus}")));
         };
@@ -2777,7 +2770,7 @@ impl AudioMix {
         Ok(())
     }
 
-    pub fn clear_bus_db(&mut self, bus: usize) {
+    pub(crate) fn clear_bus_db(&mut self, bus: usize) {
         let Some(b) = self.buses.get_mut(bus) else {
             return;
         };
@@ -2788,11 +2781,11 @@ impl AudioMix {
         };
     }
 
-    pub fn buses(&self) -> usize {
+    pub(crate) fn buses(&self) -> usize {
         self.buses.len()
     }
 
-    pub fn seek(&mut self, sample: i64) {
+    pub(crate) fn seek(&mut self, sample: i64) {
         for lane in &mut self.lanes {
             lane.seek(sample);
         }
@@ -2807,7 +2800,7 @@ impl AudioMix {
         self.clear_strips();
     }
 
-    pub fn unheard(&mut self) -> Vec<String> {
+    pub(crate) fn unheard(&mut self) -> Vec<String> {
         let mut out = Vec::new();
         for lane in &mut self.lanes {
             out.append(&mut lane.unheard);
@@ -2829,7 +2822,7 @@ impl AudioMix {
         out
     }
 
-    pub fn replan(&mut self, plan: &RenderPlan, sample: i64) {
+    pub(crate) fn replan(&mut self, plan: &RenderPlan, sample: i64) {
         let lanes = &plan.audio;
         let declick = self.declick;
         let at = self.lanes.first().map(|l| l.at);
@@ -3047,7 +3040,7 @@ impl AudioMix {
         Ok(&self.scratch.tracks[0])
     }
 
-    pub fn read_metered(&mut self, n: usize) -> Result<Metered> {
+    pub(crate) fn read_metered(&mut self, n: usize) -> Result<Metered> {
         let mut peaks = vec![0.0f32; self.lanes.len() * usize::from(self.channels)];
         let mut strips = Vec::new();
         self.mix(n, Some(&mut peaks), Some(&mut strips))?;
@@ -3058,12 +3051,12 @@ impl AudioMix {
         })
     }
 
-    pub fn read(&mut self, n: usize) -> Result<Vec<f32>> {
+    pub(crate) fn read(&mut self, n: usize) -> Result<Vec<f32>> {
         self.mix(n, None, None)?;
         Ok(self.scratch.tracks[0].clone())
     }
 
-    pub fn read_tracks(&mut self, n: usize) -> Result<Vec<Vec<f32>>> {
+    pub(crate) fn read_tracks(&mut self, n: usize) -> Result<Vec<Vec<f32>>> {
         self.mix(n, None, None)?;
         Ok(self.scratch.tracks.clone())
     }

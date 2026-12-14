@@ -20,10 +20,10 @@ use crate::workspace::{Workspace, dim, wake};
 const NATIVE_DEBOUNCE: Duration = Duration::from_millis(250);
 
 #[derive(Default)]
-pub(crate) struct PluginsUi {
-    pub(crate) catalog: Option<PluginCatalog>,
+pub(super) struct PluginsUi {
+    pub(super) catalog: Option<PluginCatalog>,
     pub(super) prefs: AudioPluginPrefs,
-    pub(crate) scanning: Option<Receiver<PluginCatalog>>,
+    pub(super) scanning: Option<Receiver<PluginCatalog>>,
     prefs_loaded: bool,
 }
 
@@ -55,14 +55,14 @@ impl PluginsUi {
         }
     }
 
-    pub(crate) fn reload_prefs(&mut self) {
+    pub(super) fn reload_prefs(&mut self) {
         if let Ok(p) = crate::bridge::ask().preferences() {
             self.prefs = p.audio_plugins;
             self.prefs_loaded = true;
         }
     }
 
-    pub(crate) fn start_scan(&mut self, ctx: &egui::Context, clear_failed: bool) {
+    pub(super) fn start_scan(&mut self, ctx: &egui::Context, clear_failed: bool) {
         if self.scanning.is_some() {
             return;
         }
@@ -91,7 +91,7 @@ impl PluginsUi {
         info.effective_category(&self.prefs.categories)
     }
 
-    pub(crate) fn enabled_by_category(&self) -> Vec<(String, Vec<PluginInfo>)> {
+    pub(super) fn enabled_by_category(&self) -> Vec<(String, Vec<PluginInfo>)> {
         let Some(cat) = &self.catalog else {
             return Vec::new();
         };
@@ -112,7 +112,7 @@ impl PluginsUi {
         out
     }
 
-    pub(crate) fn enabled_plugins(&self) -> Vec<PluginInfo> {
+    pub(super) fn enabled_plugins(&self) -> Vec<PluginInfo> {
         let Some(cat) = &self.catalog else {
             return Vec::new();
         };

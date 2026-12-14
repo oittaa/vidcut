@@ -147,7 +147,7 @@ pub struct Cached {
     pub layers: Vec<Option<Making>>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Woven {
     pub top_first: bool,
     pub second: bool,
@@ -168,7 +168,7 @@ pub struct Over {
 }
 
 impl Over {
-    pub fn level(&self) -> f32 {
+    pub(crate) fn level(&self) -> f32 {
         (f64::from(self.weight) / f64::from(vidcut_plan::render::WHOLE)) as f32
     }
 }
@@ -213,7 +213,7 @@ impl Picture {
         self
     }
 
-    pub fn alpha_mode(&self) -> AlphaMode {
+    pub(crate) fn alpha_mode(&self) -> AlphaMode {
         self.alpha_mode
     }
 
@@ -275,7 +275,7 @@ impl Picture {
         self
     }
 
-    pub fn woven(&self) -> Option<&Woven> {
+    pub(crate) fn woven(&self) -> Option<&Woven> {
         self.woven.as_ref()
     }
 
@@ -329,7 +329,7 @@ impl Picture {
         self.rotation
     }
 
-    pub fn placement(&self, width: u32, height: u32) -> [f64; 4] {
+    pub(crate) fn placement(&self, width: u32, height: u32) -> [f64; 4] {
         let fit = Fit::of(self.frame(), self.rotation);
         match self.sampling {
             Sampling::Rounded => vidcut_project::place::rounded_place(
@@ -342,7 +342,7 @@ impl Picture {
         }
     }
 
-    pub fn placed_in(&self, size: (u32, u32)) -> ((f64, f64), [f64; 4], (f64, f64)) {
+    pub(crate) fn placed_in(&self, size: (u32, u32)) -> ((f64, f64), [f64; 4], (f64, f64)) {
         let own = Fit::of(self.frame(), self.rotation);
         let (frame, fit) = match &self.sampling {
             Sampling::Own | Sampling::Rounded | Sampling::Within(_) => (size, own),
@@ -459,7 +459,8 @@ impl Picture {
         self
     }
 
-    pub fn bytes(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn bytes(&self) -> usize {
         self.pixels.bytes()
             + self.matte.as_ref().map_or(0, |m| m.bytes())
             + self.mattes.iter().map(|m| m.picture.bytes()).sum::<usize>()

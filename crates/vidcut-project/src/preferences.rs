@@ -936,76 +936,111 @@ pub struct ScopesPatch {
     pub vectorscope: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale: Option<ScopeScale>,
+    /// Video Level Scopes: black at code 64 and white at code 940.
+    /// `false` is Data Level Scopes, the default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video_levels: Option<bool>,
+    /// Low Pass Filter across all scopes to smooth high-frequency noise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub low_pass: Option<bool>,
+    /// What the Waveform shows: `y`, `cbcr` or `rgb`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waveform_mode: Option<WaveformMode>,
+    /// In RGB mode, the Waveform shows red.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waveform_red: Option<bool>,
+    /// In RGB mode, the Waveform shows green.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waveform_green: Option<bool>,
+    /// In RGB mode, the Waveform shows blue.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waveform_blue: Option<bool>,
+    /// Colorize the Waveform trace.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waveform_colorize: Option<bool>,
+    /// Draw unfiltered peak extents on the Waveform.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waveform_extents: Option<bool>,
+    /// Waveform trace brightness, from 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waveform_brightness: Option<f64>,
+    /// Waveform graticule brightness, from 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waveform_graticule: Option<f64>,
+    /// What the Parade shows side by side: `rgb`, `yrgb` or `ycbcr`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parade_mode: Option<ParadeMode>,
+    /// Colorize the Parade channels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parade_colorize: Option<bool>,
+    /// Draw unfiltered peak extents on the Parade.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parade_extents: Option<bool>,
+    /// Parade trace brightness, from 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parade_brightness: Option<f64>,
+    /// Parade graticule brightness, from 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parade_graticule: Option<f64>,
+    /// The Vectorscope shows a line at the skin tone angle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skin_tone: Option<bool>,
+    /// Colorize the Vectorscope trace by chroma hue.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vectorscope_colorize: Option<bool>,
+    /// Draw unfiltered outer chroma extents on the Vectorscope.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vectorscope_extents: Option<bool>,
+    /// Vectorscope trace brightness, from 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vectorscope_brightness: Option<f64>,
+    /// Vectorscope graticule brightness, from 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vectorscope_graticule: Option<f64>,
+    /// Zoom the Vectorscope to 200%.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vectorscope_zoom: Option<bool>,
+    /// Show the Vectorscope outer circle, crosshairs and targets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vectorscope_show_graticule: Option<bool>,
+    /// Tonal range of pixels plotted in the Vectorscope: `all`, `low`, `mid` or `high`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vectorscope_tone: Option<VectorscopeTone>,
+    /// Upper luma limit of the Vectorscope Low range, from 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vectorscope_low: Option<f64>,
+    /// Lower luma limit of the Vectorscope High range, from 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vectorscope_high: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub histogram: Option<bool>,
+    /// The bands of the Histogram: `rgb` or `yrgb`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub histogram_mode: Option<HistogramMode>,
+    /// Histogram vertical gain, from 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub histogram_gain: Option<f64>,
+    /// Histogram graticule brightness, from 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub histogram_graticule: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chromaticity: Option<bool>,
+    /// The graph of the CIE Chromaticity scope: `xy` or `uv`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chromaticity_mode: Option<ChromaticityMode>,
+    /// Additional comparison gamut triangle on the CIE Chromaticity scope.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chromaticity_gamut: Option<ChromaticityGamut>,
+    /// CIE Chromaticity trace brightness, from 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chromaticity_brightness: Option<f64>,
+    /// CIE Chromaticity graticule brightness, from 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chromaticity_graticule: Option<f64>,
+    /// Zoom the CIE Chromaticity graph to 200%.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chromaticity_zoom: Option<bool>,
+    /// Show the CIE Chromaticity grid, ticks and axis labels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chromaticity_show_graticule: Option<bool>,
 }
@@ -1042,9 +1077,9 @@ impl Default for Guides {
     }
 }
 
-pub const ACTION_SAFE: f32 = 0.93;
+const ACTION_SAFE: f32 = 0.93;
 
-pub const TITLE_SAFE: f32 = 0.90;
+const TITLE_SAFE: f32 = 0.90;
 
 /// Aspect ratio for a framing guide. `Default` is the project's frame.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1075,7 +1110,7 @@ pub enum Framing {
 }
 
 impl Framing {
-    pub fn aspect(self) -> Option<f32> {
+    pub(crate) fn aspect(self) -> Option<f32> {
         Some(match self {
             Self::Default => return None,
             Self::Social1_1 => 1.0,
@@ -1110,7 +1145,7 @@ impl GuideBox {
         }
     }
 
-    pub fn fit_aspect(self, aspect: f32) -> Self {
+    fn fit_aspect(self, aspect: f32) -> Self {
         let outer = self.w / self.h.max(1e-6);
         if outer > aspect {
             let h = self.h;
@@ -1133,7 +1168,7 @@ impl GuideBox {
         }
     }
 
-    pub fn inset_fraction(self, fraction: f32) -> Self {
+    fn inset_fraction(self, fraction: f32) -> Self {
         let w = self.w * fraction;
         let h = self.h * fraction;
         Self {
@@ -1144,7 +1179,7 @@ impl GuideBox {
         }
     }
 
-    pub fn center(self) -> (f32, f32) {
+    pub(crate) fn center(self) -> (f32, f32) {
         (self.x + self.w * 0.5, self.y + self.h * 0.5)
     }
 }
@@ -1178,7 +1213,7 @@ pub struct GuidesPatch {
 }
 
 impl GuidesPatch {
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.enabled.is_none()
             && self.framing.is_none()
             && self.extents.is_none()
@@ -1189,7 +1224,7 @@ impl GuidesPatch {
 }
 
 impl Guides {
-    pub fn patched(self, patch: &GuidesPatch) -> Self {
+    pub(crate) fn patched(self, patch: &GuidesPatch) -> Self {
         Self {
             enabled: patch.enabled.unwrap_or(self.enabled),
             framing: patch.framing.unwrap_or(self.framing),
@@ -1571,9 +1606,9 @@ pub struct PlaybackFiles {
     pub render_cache: PathBuf,
 }
 
-pub const PROXIES_FOLDER: &str = "proxies";
-pub const RENDER_CACHE_FOLDER: &str = "render-cache";
-pub const STILLS_FOLDER: &str = "stills";
+const PROXIES_FOLDER: &str = "proxies";
+pub(crate) const RENDER_CACHE_FOLDER: &str = "render-cache";
+pub(crate) const STILLS_FOLDER: &str = "stills";
 
 impl PlaybackFiles {
     pub fn proxies_in(&self, project_dir: &Path) -> PathBuf {

@@ -48,7 +48,7 @@ pub fn turned([x, y]: [f64; 2], turn: f64) -> [f64; 2] {
 }
 
 impl MaskBase {
-    pub fn whole((w, h): (f64, f64)) -> Self {
+    pub(crate) fn whole((w, h): (f64, f64)) -> Self {
         Self {
             size: [w, h],
             round: w,
@@ -56,7 +56,7 @@ impl MaskBase {
         }
     }
 
-    pub fn of(a: &Area, (w, h): (f64, f64)) -> Self {
+    pub(crate) fn of(a: &Area, (w, h): (f64, f64)) -> Self {
         let size = [a.size[0] * w, a.size[1] * h];
         Self {
             size,
@@ -86,7 +86,7 @@ impl MaskBase {
         Self { turn: 0.0, ..*self }
     }
 
-    pub fn screen(&self, [x, y]: [f64; 2], [mx, my]: [f64; 2]) -> [f64; 2] {
+    pub(crate) fn screen(&self, [x, y]: [f64; 2], [mx, my]: [f64; 2]) -> [f64; 2] {
         let [dx, dy] = turned([x - mx, y - my], self.turn);
         [mx + dx, my + dy]
     }
@@ -146,7 +146,7 @@ pub struct Bitmaping {
     pub clip: [bool; 2],
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Shaping {
     pub figures: Vec<Figure>,
     pub bitmap: Option<Bitmaping>,
@@ -318,16 +318,13 @@ impl Shaping {
     ) -> Self {
         let soft = (m.soft > 0.0).then_some(Softening::Gaussian(Mask::SOFT_GAUSSIAN * m.soft * w));
         let empty = || Self {
-            figures: Vec::new(),
-            bitmap: None,
-            border: 0.0,
             solid: true,
             level: 1.0,
             invert: m.invert,
             soft,
-            beyond: false,
             paint: PaintMode::Merge,
             join: JoinStyle::Rounded,
+            ..Self::default()
         };
         let base_center = [m.center[0] * w, m.center[1] * h];
         let base_turn = m.rotation.to_radians();
@@ -367,15 +364,13 @@ impl Shaping {
         };
         Self {
             figures: vec![Figure { outline, middle }],
-            bitmap: None,
-            border: 0.0,
             solid: true,
             level: 1.0,
             invert: m.invert,
             soft,
-            beyond: false,
             paint: PaintMode::Merge,
             join: JoinStyle::Rounded,
+            ..Self::default()
         }
     }
 

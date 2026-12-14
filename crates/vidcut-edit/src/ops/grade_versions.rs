@@ -30,7 +30,7 @@ fn lone() -> GradeVersions {
     }
 }
 
-pub fn kind_of(v: &GradeVersions) -> VersionKind {
+pub(crate) fn kind_of(v: &GradeVersions) -> VersionKind {
     match v.remote {
         true => VersionKind::Remote,
         false => VersionKind::Local,
@@ -737,7 +737,7 @@ pub fn copy_all(p: &mut Project, to: VersionKind) -> Result<()> {
     Ok(())
 }
 
-pub fn for_new_clip(p: &Project, c: &mut Clip) {
+pub(crate) fn for_new_clip(p: &Project, c: &mut Clip) {
     c.versions = new_versions(p, &c.media, c.video);
 }
 
@@ -884,7 +884,11 @@ pub fn linked(before: &Project, p: &mut Project) {
     );
 }
 
-pub fn problem(p: &Project, (c, fps): (&Clip, Rational), v: &GradeVersions) -> Option<String> {
+pub(crate) fn problem(
+    p: &Project,
+    (c, fps): (&Clip, Rational),
+    v: &GradeVersions,
+) -> Option<String> {
     if v.remote {
         let Some(m) = p.media(&c.media) else {
             return Some("it uses a remote version but has no media".into());
@@ -906,7 +910,7 @@ pub fn problem(p: &Project, (c, fps): (&Clip, Rational), v: &GradeVersions) -> O
     local_problem(v)
 }
 
-pub fn local_problem(v: &GradeVersions) -> Option<String> {
+pub(crate) fn local_problem(v: &GradeVersions) -> Option<String> {
     if !v.remote {
         if v.local.is_empty() {
             return Some("its grade has no version".into());
@@ -932,7 +936,7 @@ pub fn local_problem(v: &GradeVersions) -> Option<String> {
         .map(|e| format!("a version of its grade: {}", e.message))
 }
 
-pub fn store_problem(versions: &[Copied<GradeVersion>]) -> Option<String> {
+pub(crate) fn store_problem(versions: &[Copied<GradeVersion>]) -> Option<String> {
     let bad = versions.iter().filter_map(|x| x.raw().grade.as_ref());
     bad.map(super::grade::checked)
         .find_map(|r| r.err())

@@ -50,7 +50,7 @@ fn write(file: &str, kept: &Kept) {
 }
 
 #[derive(Debug)]
-pub struct Window {
+pub(crate) struct Window {
     file: &'static str,
     kept: Option<Kept>,
     written: Option<Kept>,
@@ -59,7 +59,7 @@ pub struct Window {
 }
 
 impl Window {
-    pub fn load() -> Self {
+    pub(crate) fn load() -> Self {
         Self::of("window.json")
     }
 
@@ -74,7 +74,7 @@ impl Window {
         }
     }
 
-    pub fn builder(&self, builder: egui::ViewportBuilder) -> egui::ViewportBuilder {
+    pub(crate) fn builder(&self, builder: egui::ViewportBuilder) -> egui::ViewportBuilder {
         let Some(kept) = &self.kept else {
             return builder;
         };
@@ -89,7 +89,7 @@ impl Window {
         }
     }
 
-    pub fn watch(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+    pub(crate) fn watch(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         let handle = frame.window_handle().ok().map(|h| h.as_raw());
         if !self.placed {
             self.placed = true;
@@ -147,7 +147,7 @@ impl Window {
         }
     }
 
-    pub fn flush(&mut self) {
+    pub(crate) fn flush(&mut self) {
         if let Some(kept) = self
             .kept
             .as_ref()
@@ -278,9 +278,9 @@ mod native {
 
     use super::Kept;
 
-    pub const PLACES: bool = true;
+    pub(crate) const PLACES: bool = true;
 
-    pub const FINDS: bool = true;
+    pub(crate) const FINDS: bool = true;
 
     fn hwnd(handle: RawWindowHandle) -> Option<HWND> {
         match handle {
@@ -297,24 +297,24 @@ mod native {
         (unsafe { GetWindowPlacement(hwnd, &mut p) } != 0).then_some(p)
     }
 
-    pub fn maximized(handle: RawWindowHandle) -> Option<bool> {
+    pub(crate) fn maximized(handle: RawWindowHandle) -> Option<bool> {
         // SAFETY: IsZoomed only reads the state of eframe's window, open for this frame.
         hwnd(handle).map(|h| unsafe { IsZoomed(h) } != 0)
     }
 
-    pub fn minimized(handle: RawWindowHandle) -> Option<bool> {
+    pub(crate) fn minimized(handle: RawWindowHandle) -> Option<bool> {
         // SAFETY: IsIconic only reads the state of eframe's window, open for this frame.
         hwnd(handle).map(|h| unsafe { IsIconic(h) } != 0)
     }
 
-    pub fn observe(handle: RawWindowHandle, kept: &mut Kept) {
+    pub(crate) fn observe(handle: RawWindowHandle, kept: &mut Kept) {
         if let Some(p) = hwnd(handle).and_then(placement) {
             let r = p.rcNormalPosition;
             kept.windows = Some([r.left, r.top, r.right, r.bottom]);
         }
     }
 
-    pub fn place(handle: RawWindowHandle, kept: &Kept) {
+    pub(crate) fn place(handle: RawWindowHandle, kept: &Kept) {
         if let (Some(window), Some(rect)) = (hwnd(handle), kept.windows) {
             set_placement(window, rect, SW_HIDE);
         }
@@ -358,7 +358,7 @@ mod native {
         1
     }
 
-    pub fn find(title: &str) -> Option<RawWindowHandle> {
+    pub(crate) fn find(title: &str) -> Option<RawWindowHandle> {
         let mut search = Search {
             title: title.encode_utf16().collect(),
             found: 0,
@@ -374,7 +374,11 @@ mod native {
         NonZeroIsize::new(search.found).map(|h| RawWindowHandle::Win32(Win32WindowHandle::new(h)))
     }
 
-    pub fn adopt(handle: RawWindowHandle, owner: Option<RawWindowHandle>, kept: Option<&Kept>) {
+    pub(crate) fn adopt(
+        handle: RawWindowHandle,
+        owner: Option<RawWindowHandle>,
+        kept: Option<&Kept>,
+    ) {
         let Some(window) = hwnd(handle) else {
             return;
         };
@@ -410,7 +414,7 @@ mod native {
 
     use super::Kept;
 
-    pub const PLACES: bool = true;
+    pub(crate) const PLACES: bool = true;
 
     fn with_window<T>(handle: RawWindowHandle, f: impl FnOnce(&NSWindow) -> T) -> Option<T> {
         let RawWindowHandle::AppKit(a) = handle else {
@@ -422,15 +426,15 @@ mod native {
         Some(f(&window))
     }
 
-    pub fn maximized(handle: RawWindowHandle) -> Option<bool> {
+    pub(crate) fn maximized(handle: RawWindowHandle) -> Option<bool> {
         with_window(handle, |w| w.isZoomed())
     }
 
-    pub fn minimized(handle: RawWindowHandle) -> Option<bool> {
+    pub(crate) fn minimized(handle: RawWindowHandle) -> Option<bool> {
         with_window(handle, |w| w.isMiniaturized())
     }
 
-    pub fn observe(handle: RawWindowHandle, kept: &mut Kept) {
+    pub(crate) fn observe(handle: RawWindowHandle, kept: &mut Kept) {
         if let Some(Some(frame)) = with_window(handle, |w| {
             (!w.isZoomed()).then(|| NSWindow::stringWithSavedFrame(w).to_string())
         }) {
@@ -438,7 +442,7 @@ mod native {
         }
     }
 
-    pub fn place(handle: RawWindowHandle, kept: &Kept) {
+    pub(crate) fn place(handle: RawWindowHandle, kept: &Kept) {
         if let Some(frame) = &kept.macos {
             with_window(handle, |w| {
                 NSWindow::setFrameFromString(w, &NSString::from_str(frame))
@@ -446,13 +450,13 @@ mod native {
         }
     }
 
-    pub const FINDS: bool = false;
+    pub(crate) const FINDS: bool = false;
 
-    pub fn find(_: &str) -> Option<RawWindowHandle> {
+    pub(crate) fn find(_: &str) -> Option<RawWindowHandle> {
         None
     }
 
-    pub fn adopt(_: RawWindowHandle, _: Option<RawWindowHandle>, _: Option<&Kept>) {}
+    pub(crate) fn adopt(_: RawWindowHandle, _: Option<RawWindowHandle>, _: Option<&Kept>) {}
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -461,25 +465,25 @@ mod native {
 
     use super::Kept;
 
-    pub const PLACES: bool = false;
+    pub(crate) const PLACES: bool = false;
 
-    pub fn maximized(_: RawWindowHandle) -> Option<bool> {
+    pub(crate) fn maximized(_: RawWindowHandle) -> Option<bool> {
         None
     }
 
-    pub fn minimized(_: RawWindowHandle) -> Option<bool> {
+    pub(crate) fn minimized(_: RawWindowHandle) -> Option<bool> {
         None
     }
 
-    pub fn observe(_: RawWindowHandle, _: &mut Kept) {}
+    pub(crate) fn observe(_: RawWindowHandle, _: &mut Kept) {}
 
-    pub fn place(_: RawWindowHandle, _: &Kept) {}
+    pub(crate) fn place(_: RawWindowHandle, _: &Kept) {}
 
-    pub const FINDS: bool = false;
+    pub(crate) const FINDS: bool = false;
 
-    pub fn find(_: &str) -> Option<RawWindowHandle> {
+    pub(crate) fn find(_: &str) -> Option<RawWindowHandle> {
         None
     }
 
-    pub fn adopt(_: RawWindowHandle, _: Option<RawWindowHandle>, _: Option<&Kept>) {}
+    pub(crate) fn adopt(_: RawWindowHandle, _: Option<RawWindowHandle>, _: Option<&Kept>) {}
 }

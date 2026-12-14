@@ -86,7 +86,7 @@ impl RenderControl {
         self.wake.notify_all();
     }
 
-    pub fn take_rewind(&self) -> Option<i64> {
+    fn take_rewind(&self) -> Option<i64> {
         self.state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -106,7 +106,7 @@ impl RenderControl {
         self.active_elapsed_at(started, Instant::now())
     }
 
-    pub fn active_elapsed_at(&self, started: Instant, now: Instant) -> Duration {
+    fn active_elapsed_at(&self, started: Instant, now: Instant) -> Duration {
         let st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let since = st
             .paused_since

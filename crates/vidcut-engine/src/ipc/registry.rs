@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Instance {
     pub pid: u32,
     pub socket: PathBuf,
@@ -10,11 +10,11 @@ pub struct Instance {
     pub version: String,
 }
 
-pub fn dir() -> PathBuf {
+pub(crate) fn dir() -> PathBuf {
     super::runtime_dir().join("instances")
 }
 
-pub fn socket_path(pid: u32) -> PathBuf {
+pub(crate) fn socket_path(pid: u32) -> PathBuf {
     #[cfg(windows)]
     let name = {
         use std::hash::{BuildHasher, RandomState};
@@ -31,7 +31,7 @@ fn entry_path(pid: u32) -> PathBuf {
     dir().join(format!("{pid}.json"))
 }
 
-pub fn register(instance: &Instance) -> std::io::Result<()> {
+pub(crate) fn register(instance: &Instance) -> std::io::Result<()> {
     let dir = dir();
     super::private_dir(&dir)?;
     let path = entry_path(instance.pid);
@@ -39,7 +39,7 @@ pub fn register(instance: &Instance) -> std::io::Result<()> {
     vidcut_project::temp::write(&path, json.as_bytes())
 }
 
-pub fn unregister(instance: &Instance) {
+pub(crate) fn unregister(instance: &Instance) {
     let _ = std::fs::remove_file(entry_path(instance.pid));
     remove_socket(&instance.socket, &dir());
 }

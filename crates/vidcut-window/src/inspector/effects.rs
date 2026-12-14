@@ -1394,11 +1394,9 @@ pub(super) fn apply_node_tint(
         .or_else(|| stored.and_then(vignette_rgb))
         .unwrap_or(from);
     i.tinted = Some(Tinted {
-        clip: String::new(),
-        effect: 0,
         from: origin,
         to: rgb,
-        since: None,
+        ..Tinted::default()
     });
     if let Some(next) = preview_vignette_color(effect, rgb) {
         out.push(NodeEffectAct::Preview(Box::new(next)));

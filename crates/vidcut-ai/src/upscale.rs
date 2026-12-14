@@ -1,5 +1,5 @@
 pub(crate) mod fix;
-pub mod flashvsr;
+pub(crate) mod flashvsr;
 pub mod macos;
 pub mod nanovsr;
 pub mod sizes;
@@ -37,12 +37,12 @@ pub fn get_ready(dir: &Path, upscaler: Upscaler, download: bool) -> Result<()> {
 }
 
 #[cfg(target_os = "macos")]
-pub fn off_here(upscaler: Upscaler) -> bool {
+pub(crate) fn off_here(upscaler: Upscaler) -> bool {
     matches!(upscaler, Upscaler::AiFast | Upscaler::AiSlow)
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn off_here(_upscaler: Upscaler) -> bool {
+pub(crate) fn off_here(_upscaler: Upscaler) -> bool {
     false
 }
 

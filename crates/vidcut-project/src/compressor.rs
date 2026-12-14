@@ -14,16 +14,13 @@ pub const HOLD_MS: RangeInclusive<f64> = 0.0..=4000.0;
 pub const RELEASE_MS: RangeInclusive<f64> = 50.0..=4000.0;
 pub const MAKEUP_DB: RangeInclusive<f64> = 0.0..=24.0;
 
-pub fn module() -> Compressor {
+pub(crate) fn module() -> Compressor {
     Compressor {
-        on: false,
         threshold_db: -15.0,
         ratio: 2.0,
-        knee: 0.0,
-        mix: 0.0,
         attack_ms: 1.4,
-        hold_ms: 0.0,
         release_ms: 93.0,
+        ..Compressor::default()
     }
 }
 

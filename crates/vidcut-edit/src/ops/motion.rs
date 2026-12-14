@@ -190,13 +190,7 @@ pub fn set(p: &mut Project, id: &str, (tracker, k): (&str, u32), change: PathCha
         return Err(Error::invalid(why));
     }
     let pattern = pattern_mut(p, id, tracker, k)?;
-    let mut path = pattern.path.clone().unwrap_or(MotionPath {
-        subject: None,
-        tracked: false,
-        samples: Arc::default(),
-        tracks: Vec::new(),
-        bends: Vec::new(),
-    });
+    let mut path = pattern.path.clone().unwrap_or_default();
     let mut samples = path.samples.to_vec();
     if let Some([first, last]) = change.clear {
         let pins = path.pins(&[first.saturating_sub(1), last.saturating_add(1)]);
@@ -414,7 +408,7 @@ pub fn list(p: &Project, ids: Option<&[String]>, at: Option<i64>, samples: bool)
     Ok(json!({ "clips": clips }))
 }
 
-pub fn violation(c: &Clip) -> Option<String> {
+pub(crate) fn violation(c: &Clip) -> Option<String> {
     if paths(c).next().is_some() && !takes(c) {
         return Some(format!(
             "{}: motion paths on a clip with no source picture",
@@ -732,7 +726,7 @@ fn follow_cycle(p: &Project, start: &str, target: &str) -> bool {
     }
 }
 
-pub fn apply_follow(
+pub(crate) fn apply_follow(
     p: &Project,
     old: Option<&PathFollow>,
     patch: &PathFollowPatch,
@@ -806,7 +800,7 @@ pub fn apply_follow(
     Ok(next)
 }
 
-pub fn apply_mask(
+pub(crate) fn apply_mask(
     p: &Project,
     clip_id: &str,
     old: Option<&EffectMask>,
@@ -913,7 +907,7 @@ fn each_follow_mut(p: &mut Project, mut f: impl FnMut(&mut Option<PathFollow>)) 
     }
 }
 
-pub fn tracker_renamed(p: &mut Project, clip_id: &str, old: &str, next: &str) {
+pub(crate) fn tracker_renamed(p: &mut Project, clip_id: &str, old: &str, next: &str) {
     each_follow_mut(p, |slot| {
         if let Some(k) = slot.as_mut().filter(|k| k.clip == clip_id && k.node == old) {
             k.node = next.to_string();
@@ -921,7 +915,7 @@ pub fn tracker_renamed(p: &mut Project, clip_id: &str, old: &str, next: &str) {
     });
 }
 
-pub fn tracker_removed(p: &mut Project, clip_id: &str, node: &str) {
+pub(crate) fn tracker_removed(p: &mut Project, clip_id: &str, node: &str) {
     each_follow_mut(p, |slot| {
         if slot
             .as_ref()
@@ -932,7 +926,7 @@ pub fn tracker_removed(p: &mut Project, clip_id: &str, node: &str) {
     });
 }
 
-pub fn pattern_removed(p: &mut Project, clip_id: &str, node: &str, gone: u32) {
+pub(crate) fn pattern_removed(p: &mut Project, clip_id: &str, node: &str, gone: u32) {
     each_follow_mut(p, |slot| {
         let Some(k) = slot
             .as_mut()
@@ -948,7 +942,7 @@ pub fn pattern_removed(p: &mut Project, clip_id: &str, node: &str, gone: u32) {
     });
 }
 
-pub fn remap_follows_in_tracks(
+pub(crate) fn remap_follows_in_tracks(
     tracks: &mut Tracks,
     grade: Option<&mut Grade>,
     map: &HashMap<String, String>,
@@ -969,7 +963,7 @@ pub fn remap_follows_in_tracks(
     }
 }
 
-pub fn retarget_split(p: &mut Project, left_id: &str, right_id: &str, at: i64) {
+pub(crate) fn retarget_split(p: &mut Project, left_id: &str, right_id: &str, at: i64) {
     let mut retarget = |slot: &mut Option<PathFollow>| {
         if let Some(k) = slot.as_mut().filter(|k| k.clip == left_id) {
             k.clip = right_id.to_string();

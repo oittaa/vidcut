@@ -117,20 +117,20 @@ impl ClipTable {
         }
     }
 
-    pub fn new_row(&mut self) -> RowNo {
+    pub(crate) fn new_row(&mut self) -> RowNo {
         self.rows += 1;
         RowNo(self.rows)
     }
 
-    pub fn same(&self, other: &Self) -> bool {
+    pub(crate) fn same(&self, other: &Self) -> bool {
         self.clips.same(&other.clips)
     }
 
-    pub fn slots(&self) -> usize {
+    pub(crate) fn slots(&self) -> usize {
         self.slots as usize
     }
 
-    pub fn changed<'a>(&'a self, was: &'a Self) -> Vec<Changed<'a>> {
+    pub(crate) fn changed<'a>(&'a self, was: &'a Self) -> Vec<Changed<'a>> {
         let mut out = Vec::new();
         self.clips.each_apart(&was.clips, |no, now, was| {
             let held = |slot: Option<&'a Slot>| match slot {
@@ -150,50 +150,50 @@ impl ClipTable {
         out
     }
 
-    pub fn kept(&self, was: &Self, no: ClipNo) -> Option<&Clip> {
+    pub(crate) fn kept(&self, was: &Self, no: ClipNo) -> Option<&Clip> {
         let (now, Some(Slot::Held(was))) = (self.held(no), was.clips.get(no.0)) else {
             return None;
         };
         (Arc::ptr_eq(&now.clip, &was.clip) && now.row == was.row).then_some(&*now.clip)
     }
 
-    pub fn all<'a>(&'a self, id: &'a str) -> impl Iterator<Item = ClipNo> + 'a {
+    pub(crate) fn all<'a>(&'a self, id: &'a str) -> impl Iterator<Item = ClipNo> + 'a {
         let same = self.ids.iter_hash(self.hasher.hash_one(id));
         same.copied().filter(move |&no| self.get(no).id == id)
     }
 
-    pub fn find_on(&self, id: &str, row: RowNo) -> Option<ClipNo> {
+    pub(crate) fn find_on(&self, id: &str, row: RowNo) -> Option<ClipNo> {
         self.all(id).find(|&no| self.row_of(no) == row)
     }
 
-    pub fn get(&self, no: ClipNo) -> &Clip {
+    pub(crate) fn get(&self, no: ClipNo) -> &Clip {
         &self.held(no).clip
     }
 
-    pub fn at(&self, at: usize) -> Option<&Clip> {
+    pub(crate) fn at(&self, at: usize) -> Option<&Clip> {
         match self.clips.get(u32::try_from(at).ok()?)? {
             Slot::Held(held) => Some(&held.clip),
             Slot::Free(_) => None,
         }
     }
 
-    pub fn row_of(&self, no: ClipNo) -> RowNo {
+    pub(crate) fn row_of(&self, no: ClipNo) -> RowNo {
         self.held(no).row
     }
 
-    pub fn linked(&self, link: u32) -> &[ClipNo] {
+    pub(crate) fn linked(&self, link: u32) -> &[ClipNo] {
         self.links.get(link).map_or(&[], |g| &g.clips)
     }
 
-    pub fn last_link(&self) -> u32 {
+    pub(crate) fn last_link(&self) -> u32 {
         self.last_link
     }
 
-    pub fn share_links(&self, a: RowNo, b: RowNo) -> bool {
+    pub(crate) fn share_links(&self, a: RowNo, b: RowNo) -> bool {
         self.shared.contains_key(&pair(a, b))
     }
 
-    pub fn put(&mut self, clip: Clip, row: RowNo) -> Placed {
+    pub(crate) fn put(&mut self, clip: Clip, row: RowNo) -> Placed {
         let no = self.free.unwrap_or(self.slots);
         match self.clips.get(no) {
             Some(Slot::Free(next)) => self.free = *next,
@@ -219,7 +219,7 @@ impl ClipTable {
         placed
     }
 
-    pub fn take(&mut self, no: ClipNo) -> Arc<Clip> {
+    pub(crate) fn take(&mut self, no: ClipNo) -> Arc<Clip> {
         self.leave(no);
         self.unname(no);
         self.unfollow(no);
@@ -235,7 +235,11 @@ impl ClipTable {
         held.clip
     }
 
-    pub fn edit<'a>(&'a mut self, clips: &'a mut Sequence<Placed>, at: usize) -> ClipMut<'a> {
+    pub(crate) fn edit<'a>(
+        &'a mut self,
+        clips: &'a mut Sequence<Placed>,
+        at: usize,
+    ) -> ClipMut<'a> {
         let no = clips.get(at).expect(HELD).no;
         ClipMut {
             table: self,
@@ -245,18 +249,18 @@ impl ClipTable {
         }
     }
 
-    pub fn slide(&mut self, placed: &mut Placed, by: i64) {
+    pub(crate) fn slide(&mut self, placed: &mut Placed, by: i64) {
         Arc::make_mut(&mut self.held_mut(placed.no).clip).start += by;
         placed.start += by;
         placed.end += by;
     }
 
-    pub fn lone(&self) -> Vec<ClipNo> {
+    pub(crate) fn lone(&self) -> Vec<ClipNo> {
         let links = self.lone.iter();
         links.map(|&link| self.linked(link)[0]).collect()
     }
 
-    pub fn followers(&mut self) -> Vec<ClipNo> {
+    pub(crate) fn followers(&mut self) -> Vec<ClipNo> {
         self.follow_opened();
         let mut all: Vec<u32> = self.follows.iter().map(|f| f.1).collect();
         all.sort_unstable();
@@ -264,7 +268,7 @@ impl ClipTable {
         all.into_iter().map(ClipNo).collect()
     }
 
-    pub fn following(&mut self, id: &str) -> Vec<ClipNo> {
+    pub(crate) fn following(&mut self, id: &str) -> Vec<ClipNo> {
         self.follow_opened();
         let range = (id.to_string(), 0)..=(id.to_string(), u32::MAX);
         self.follows.range(range).map(|f| ClipNo(f.1)).collect()
@@ -293,7 +297,7 @@ impl ClipTable {
         }
     }
 
-    pub fn compound_ends(&self) -> Vec<(&str, i64)> {
+    pub(crate) fn compound_ends(&self) -> Vec<(&str, i64)> {
         let mut out = Vec::new();
         let mut last = self.ends.last();
         while let Some((id, end, _)) = last {
@@ -327,7 +331,7 @@ impl ClipTable {
         }
     }
 
-    pub fn inside(&mut self, no: ClipNo) -> Inside<'_> {
+    pub(crate) fn inside(&mut self, no: ClipNo) -> Inside<'_> {
         if !self.opened.contains(&no.0) {
             self.opened.insert(no.0);
         }
@@ -390,7 +394,7 @@ impl ClipTable {
         }
     }
 
-    pub fn may_be_masked(&self) -> bool {
+    pub(crate) fn may_be_masked(&self) -> bool {
         let opened = |&no: &u32| self.get(ClipNo(no)).has_mask();
         !self.masks.is_empty() || self.opened.iter().any(opened)
     }

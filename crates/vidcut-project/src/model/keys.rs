@@ -206,7 +206,7 @@ impl KeyParam {
         KeyParam::TextOutlineSize,
     ];
 
-    pub const STYLED: [(KeyParam, EffectValue); 13] = [
+    const STYLED: [(KeyParam, EffectValue); 13] = [
         (KeyParam::ShadowOffset, EffectValue::ShadowOffset),
         (KeyParam::ShadowBlur, EffectValue::ShadowBlur),
         (KeyParam::ShadowOpacity, EffectValue::ShadowOpacity),
@@ -294,22 +294,6 @@ pub enum KeyValue {
     Scalar(f64),
     /// X then Y.
     Pair([f64; 2]),
-}
-
-impl KeyValue {
-    pub fn pair(self) -> [f64; 2] {
-        match self {
-            KeyValue::Scalar(n) => [n, n],
-            KeyValue::Pair(v) => v,
-        }
-    }
-
-    pub fn scalar(self) -> Option<f64> {
-        match self {
-            KeyValue::Scalar(n) => Some(n),
-            KeyValue::Pair(_) => None,
-        }
-    }
 }
 
 /// A copied keyframe: what `keyframes.copy` returns and `keyframes.paste`

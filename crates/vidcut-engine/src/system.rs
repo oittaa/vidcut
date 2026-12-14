@@ -18,7 +18,7 @@ pub fn build() -> &'static str {
     PROGRAM.get().map_or(env!("CARGO_PKG_VERSION"), |p| p.build)
 }
 
-pub fn command_line(project: &Path, method: &str, params: &Value) -> Option<String> {
+pub(crate) fn command_line(project: &Path, method: &str, params: &Value) -> Option<String> {
     (PROGRAM.get()?.command_line)(project, method, params)
 }
 
@@ -43,7 +43,7 @@ pub fn version() -> String {
         .to_string()
 }
 
-pub fn gpus() -> Vec<Value> {
+pub(crate) fn gpus() -> Vec<Value> {
     #[cfg(windows)]
     {
         windows::adapters()
@@ -74,7 +74,7 @@ pub fn gpus() -> Vec<Value> {
     }
 }
 
-pub fn network(path: &std::path::Path) -> bool {
+pub(crate) fn network(path: &std::path::Path) -> bool {
     vidcut_project::dirs::on_network(path)
 }
 
@@ -91,7 +91,7 @@ mod windows {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
-    pub fn text(key: &str, value: &str) -> Option<String> {
+    pub(crate) fn text(key: &str, value: &str) -> Option<String> {
         let (key, value) = (wide(key), wide(value));
         let mut buf = [0u16; 512];
         let mut size = std::mem::size_of_val(&buf) as u32;
@@ -115,7 +115,7 @@ mod windows {
         Some(text.trim_end_matches('\0').to_string())
     }
 
-    pub fn number(key: &str, value: &str) -> Option<u32> {
+    pub(crate) fn number(key: &str, value: &str) -> Option<u32> {
         let (key, value) = (wide(key), wide(value));
         let mut n = 0u32;
         let mut size = 4u32;
@@ -134,7 +134,7 @@ mod windows {
         (status == 0).then_some(n)
     }
 
-    pub fn adapters() -> Vec<(String, String)> {
+    pub(crate) fn adapters() -> Vec<(String, String)> {
         (0..64)
             .filter_map(|i| {
                 let key = format!(r"{DISPLAY}\{i:04}");
@@ -149,7 +149,7 @@ mod windows {
 mod macos {
     use std::ffi::CStr;
 
-    pub fn sysctl(name: &CStr) -> Option<String> {
+    pub(super) fn sysctl(name: &CStr) -> Option<String> {
         let mut buf = [0u8; 256];
         let mut len = buf.len();
         // SAFETY: `name` is NUL-terminated; `buf` holds the `len` bytes the value may fill.

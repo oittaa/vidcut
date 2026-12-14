@@ -30,9 +30,10 @@ mod transitions;
 
 pub use audio::*;
 pub use clip::*;
-pub use clip_table::{Changed, ClipMut, ClipNo, Inside, OnRow, Placed, RowNo};
+pub(crate) use clip_table::ClipMut;
+pub use clip_table::{Changed, ClipNo, Inside, OnRow, Placed, RowNo};
 pub use comp::*;
-pub use copied::{Conform, Copied, CopiedNode};
+pub use copied::{Copied, CopiedNode};
 pub use effects::*;
 pub use gallery::*;
 pub use grade::*;
@@ -48,7 +49,7 @@ pub use titles::*;
 pub use track::*;
 pub use track_transitions::Transitions;
 pub use tracks::{
-    ClipAt, ClipIter, Clips, Edited, Head, Order, RowAt, RowMut, Spot, TrackMut, TrackView, Tracks,
+    ClipAt, Clips, Edited, Head, Order, RowAt, RowMut, Spot, TrackMut, TrackView, Tracks,
 };
 pub use transitions::*;
 
@@ -73,11 +74,11 @@ fn is_white(c: &[u8; 3]) -> bool {
 }
 
 mod hex_rgb {
-    pub fn serialize<S: serde::Serializer>(c: &[u8; 3], s: S) -> Result<S::Ok, S::Error> {
+    pub(crate) fn serialize<S: serde::Serializer>(c: &[u8; 3], s: S) -> Result<S::Ok, S::Error> {
         s.serialize_str(&super::hex(*c))
     }
 
-    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[u8; 3], D::Error> {
+    pub(crate) fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[u8; 3], D::Error> {
         let text = <String as serde::Deserialize>::deserialize(d)?;
         crate::cue_text::rgb(&text).ok_or_else(|| serde::de::Error::custom("a color is #rrggbb"))
     }
@@ -151,7 +152,7 @@ fn file_secs(media: &Media) -> f64 {
     }
 }
 
-pub fn float_bits(v: f64) -> u64 {
+pub(crate) fn float_bits(v: f64) -> u64 {
     (v + 0.0).to_bits()
 }
 

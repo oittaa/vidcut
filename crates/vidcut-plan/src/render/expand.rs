@@ -247,22 +247,10 @@ pub(super) fn crossing(d: &transitions::Playing, inside: bool) -> Option<Placed>
         || (d.before.is_some() && d.after.is_some());
     joins.then(|| Placed {
         clip: d.transition.id.clone(),
-        picture: Picture::default(),
-        mapped: None,
-        run: None,
-        source: 0,
-        frame: 0,
-        start: 0,
         ready: true,
-        ramp: None,
         crossing: true,
         moving,
-        clock: Default::default(),
-        adjustment: false,
-        overlay: None,
-        mattes: Vec::new(),
-        follow: None,
-        effect_follows: Vec::new(),
+        ..Placed::default()
     })
 }
 

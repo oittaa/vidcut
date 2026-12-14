@@ -164,10 +164,6 @@ impl SpeechModel {
             .map_or(0.0, |p| p.dollars_per_hour)
     }
 
-    pub fn longest_secs(self) -> Option<f64> {
-        crate::catalog::speech(self).value(crate::catalog::Measure::AudioSecs)
-    }
-
     pub fn max_speakers(self) -> Option<u32> {
         crate::catalog::speech(self)
             .value(crate::catalog::Measure::Speakers)
@@ -236,15 +232,6 @@ impl SpeakerModel {
 pub enum SpeechService {
     Xai,
     Google,
-}
-
-impl SpeechService {
-    pub fn model(self) -> SpeechModel {
-        match self {
-            Self::Xai => SpeechModel::Xai,
-            Self::Google => SpeechModel::Google,
-        }
-    }
 }
 
 crate::patch_struct! {

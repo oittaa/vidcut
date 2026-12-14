@@ -79,7 +79,7 @@ fn mixable(e: &Value) -> bool {
         .all(|p| mode_of(&p["Parameter Value"]).is_some() && !keyframed(p))
 }
 
-pub fn is_placing(e: &Value) -> bool {
+pub(crate) fn is_placing(e: &Value) -> bool {
     kind(e).is_some()
 }
 
@@ -591,7 +591,7 @@ impl Placement {
     }
 }
 
-pub fn take(
+pub(crate) fn take(
     effects: &mut Vec<Value>,
     origin: i64,
 ) -> Option<vidcut_project::shared::Shared<Picture>> {
@@ -656,10 +656,7 @@ fn read_point_keys(p: &Value, origin: i64) -> Option<(Vec<Keyframe>, Vec<f64>)> 
         let key = Keyframe {
             frame,
             value: rounded(0.5 + x(0)?),
-            in_handle: None,
-            out_handle: None,
-            step: None,
-            repeat: None,
+            ..Keyframe::default()
         };
         out.push((key, rounded(0.5 - x(1)?)));
     }

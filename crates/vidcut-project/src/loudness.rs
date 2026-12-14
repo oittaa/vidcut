@@ -9,7 +9,7 @@ pub const LOUDNESS: std::ops::RangeInclusive<f64> = -30.0..=0.0;
 
 pub const TARGET: f64 = -23.0;
 
-pub const NO_LEVEL: f64 = -70.0;
+const NO_LEVEL: f64 = -70.0;
 
 pub const SURROUND: f64 = 1.41;
 
@@ -52,7 +52,7 @@ pub struct Reading {
     pub true_peak: Option<f64>,
 }
 
-pub fn of_energy(energy: f64) -> f64 {
+fn of_energy(energy: f64) -> f64 {
     -0.691 + 10.0 * energy.log10()
 }
 
@@ -315,10 +315,6 @@ impl Meter {
             *self = Self::new(rate, weights.to_vec());
             self.running = running;
         }
-    }
-
-    pub fn running(&self) -> bool {
-        self.running
     }
 
     pub fn start(&mut self) {

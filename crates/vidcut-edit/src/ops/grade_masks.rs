@@ -138,7 +138,7 @@ pub fn put(p: &mut Project, of: &GradeOf, n: u32, mask: MagicMask) -> Result<()>
     })
 }
 
-pub fn placed(at: [f64; 2]) -> Result<[f64; 2]> {
+pub(crate) fn placed(at: [f64; 2]) -> Result<[f64; 2]> {
     match at.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)) {
         true => Ok(at),
         false => Err(Error::invalid(
@@ -151,7 +151,7 @@ fn is_name(name: &str) -> bool {
     name.len() == 32 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-pub fn checked(mask: &MagicMask) -> Result<()> {
+pub(crate) fn checked(mask: &MagicMask) -> Result<()> {
     if mask.clicks.is_empty() && kept(mask.clone()).as_ref() != Some(mask) {
         return Err(Error::invalid(
             "a Magic Mask with no click keeps only Invert Mask, Quality and the Matte Finesse, not all at the defaults",
@@ -254,7 +254,7 @@ pub fn track_start(mask: &MagicMask, reference: i64, frame: i64, subject: u32) -
         .unwrap_or(reference)
 }
 
-pub fn subject_at(mask: &MagicMask, frame: i64, at: [f64; 2]) -> Option<u32> {
+fn subject_at(mask: &MagicMask, frame: i64, at: [f64; 2]) -> Option<u32> {
     let mut found = None;
     for m in mask.maps.iter().filter(|m| m.frame == frame) {
         if masks::get(&m.name).is_some_and(|map| masks::value(&map, at) > 0.0) {

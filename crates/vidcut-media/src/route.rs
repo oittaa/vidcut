@@ -45,7 +45,7 @@ impl Facts {
         }
     }
 
-    pub fn deinterlacing(f: &frame::Video, gpu_failed: bool) -> Self {
+    pub(crate) fn deinterlacing(f: &frame::Video, gpu_failed: bool) -> Self {
         let place = Place::of(f);
         Self {
             place,

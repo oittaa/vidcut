@@ -8,12 +8,12 @@ mod transform;
 
 pub use comp::composed;
 pub use effects::{
-    Blurring, Converting, GamutMapping, GlowNoise, GlowSpread, Glowing, GrainTile, Graining,
-    Shading, Sharpening, Tiling, Toning, Work, Working,
+    Blurring, Converting, GamutMapping, GlowSpread, Glowing, GrainTile, Graining, Shading,
+    Sharpening, Tiling, Toning, Work, Working,
 };
 pub use framing::{detail, whole_frame};
 
-pub use mix::{Mix, MixPart, Mixes, OuterMix};
+pub use mix::{Mix, MixPart, Mixes};
 pub use nodes::{
     Escaping, Fold, FoldStep, GeneratorPost, Inking, Lookup, MAX_FOLDS, Making, Merging, Noising,
     Op, Painting, Program, Ring, Rippling, Skying, Stage,

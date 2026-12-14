@@ -78,6 +78,7 @@ pub(crate) fn place_cues(t: &mut SubtitleTrack, cues: Vec<Cue>) {
     }
 }
 
+#[derive(Default)]
 struct Row {
     cues: BTreeMap<(i64, i64, i64), Cue>,
     longest: i64,
@@ -87,12 +88,7 @@ struct Row {
 
 impl Row {
     fn take(t: &mut SubtitleTrack) -> Self {
-        let mut row = Self {
-            cues: BTreeMap::new(),
-            longest: 0,
-            before: 0,
-            after: 0,
-        };
+        let mut row = Self::default();
         for c in std::mem::take(&mut t.cues) {
             row.put(c);
         }
@@ -304,10 +300,7 @@ pub fn add_cue(
             text,
             place: place.unwrap_or_default(),
             words: store_times(&words, &[]),
-            speaker: None,
-            color: None,
-            style: None,
-            picture: None,
+            ..Cue::default()
         },
     );
     Ok(id)
@@ -607,7 +600,7 @@ pub fn remove_cues(p: &mut Project, ids: &[String]) -> Result<()> {
     take(p, ids).map(drop)
 }
 
-pub fn cut_all(p: &mut Project, at: i64) {
+pub(crate) fn cut_all(p: &mut Project, at: i64) {
     for ti in 0..p.subtitles.len() {
         let t = &p.subtitles[ti];
         if t.locked {
@@ -910,7 +903,7 @@ fn runs_of(mut frames: Vec<i64>) -> Vec<(i64, i64)> {
     runs
 }
 
-pub fn remap(p: &mut Project, map: impl Fn(i64) -> Option<i64>) {
+pub(crate) fn remap(p: &mut Project, map: impl Fn(i64) -> Option<i64>) {
     let mut extra: Vec<(usize, Cue)> = Vec::new();
     for (ti, t) in p.subtitles.iter_mut().enumerate() {
         if t.locked {
@@ -928,7 +921,7 @@ pub fn remap(p: &mut Project, map: impl Fn(i64) -> Option<i64>) {
     placed_extra(p, extra);
 }
 
-pub fn shifted(p: &mut Project, map: impl Fn(i64) -> i64) {
+pub(crate) fn shifted(p: &mut Project, map: impl Fn(i64) -> i64) {
     for t in p.subtitles.iter_mut().filter(|t| !t.locked) {
         t.cues.iter_mut().for_each(|c| c.start = map(c.start));
         t.sort();
@@ -948,13 +941,13 @@ struct Open {
 }
 
 impl Cuts {
-    pub fn cut(&mut self, p: &mut Project, (a, b): (i64, i64)) {
+    pub(crate) fn cut(&mut self, p: &mut Project, (a, b): (i64, i64)) {
         if a < b {
             self.part(p, (a, b));
         }
     }
 
-    pub fn split(&mut self, p: &mut Project, at: i64) {
+    pub(crate) fn split(&mut self, p: &mut Project, at: i64) {
         self.part(p, (at, at));
     }
 
@@ -973,7 +966,7 @@ impl Cuts {
         }
     }
 
-    pub fn settle(self, p: &mut Project) {
+    pub(crate) fn settle(self, p: &mut Project) {
         for (t, open) in p.subtitles.iter_mut().zip(self.0) {
             if !open.cut {
                 continue;

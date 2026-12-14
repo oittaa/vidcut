@@ -20,8 +20,8 @@ use crate::model::{
 use crate::motion::Area;
 use crate::pace::FileClock;
 
-pub const MEDIA_IN: &str = "MediaIn1";
-pub const MEDIA_OUT: &str = "MediaOut1";
+const MEDIA_IN: &str = "MediaIn1";
+const MEDIA_OUT: &str = "MediaOut1";
 
 impl Default for Blur {
     fn default() -> Self {
@@ -216,19 +216,7 @@ impl Pattern {
         Self {
             name,
             enabled: true,
-            path: None,
-            center: None,
-            width: None,
-            height: None,
-            offset: None,
-            kind: None,
-            search_width: None,
-            search_height: None,
-            channel: None,
-            select_time: None,
-            placed: false,
-            tracked_center: None,
-            keys: Vec::new(),
+            ..Self::default()
         }
     }
 
@@ -313,7 +301,7 @@ impl Pattern {
         }
     }
 
-    pub fn offset_position_at(&self, frame: f64) -> Option<[f64; 2]> {
+    pub(crate) fn offset_position_at(&self, frame: f64) -> Option<[f64; 2]> {
         let a = self.area_at(frame)?;
         let [x, y] = self.shift();
         Some([a.center[0] + x, 1.0 - a.center[1] + y])
@@ -322,14 +310,15 @@ impl Pattern {
 
 impl Tracker {
     pub const PATTERNS_KEPT: usize = 256;
-    pub const NAME: &'static str = "Pattern";
+    const NAME: &'static str = "Pattern";
 
-    pub const POINT: &'static str = "Point";
+    pub(crate) const POINT: &'static str = "Point";
     pub const TOLERANCE: f64 = 0.1;
-    pub const CORNERS: [[f64; 2]; 4] = [[0.25, 0.75], [0.75, 0.75], [0.25, 0.25], [0.75, 0.25]];
-    pub const LATER: [f64; 2] = [0.5, 0.5];
+    pub(crate) const CORNERS: [[f64; 2]; 4] =
+        [[0.25, 0.75], [0.75, 0.75], [0.25, 0.25], [0.75, 0.25]];
+    const LATER: [f64; 2] = [0.5, 0.5];
 
-    pub fn made_count(&self) -> usize {
+    fn made_count(&self) -> usize {
         let len = self.patterns.len();
         self.made.map_or(len, |m| (m as usize).max(len))
     }
@@ -390,32 +379,10 @@ impl Tracker {
     pub fn of(patterns: Vec<Pattern>) -> Self {
         Self {
             patterns,
-            operation: None,
-            merge: None,
-            edges: None,
-            filter_method: None,
-            window_method: None,
-            apply_mode: None,
-            operator: None,
-            subtractive_additive: None,
-            flatten_transform: false,
             match_position: true,
             match_rotation: true,
             match_scaling: true,
-            mapping_type: None,
-            corners: None,
-            pivot_type: None,
-            pivot_tracker: None,
-            pivot: None,
-            reference_time: None,
-            custom_time: None,
-            intermediate_points: None,
-            fade_frames: None,
-            adaptive_mode: None,
-            match_tolerance: None,
-            path_center: None,
-            find: None,
-            made: None,
+            ..Self::default()
         }
     }
 
@@ -573,18 +540,8 @@ impl ImageFormat {
     pub const PIXEL_ASPECT: [f64; 2] = [1.0, 1.0];
     pub const PIXEL_ASPECTS: (f64, f64) = (0.01, 100.0);
 
-    pub fn is_usual(&self) -> bool {
+    pub(crate) fn is_usual(&self) -> bool {
         *self == Self::default()
-    }
-
-    pub fn size(&self, (w, h): (f64, f64)) -> (f64, f64) {
-        match self.auto_resolution {
-            true => (w, h),
-            false => (
-                self.width.map_or(w, f64::from),
-                self.height.map_or(h, f64::from),
-            ),
-        }
     }
 
     pub fn custom_size(&self, (w, h): (f64, f64)) -> Option<(u32, u32)> {
@@ -627,7 +584,7 @@ impl ImageFormat {
         self.global_in.is_none_or(|lo| frame >= lo) && self.global_out.is_none_or(|hi| frame <= hi)
     }
 
-    pub fn has_frame_range(&self) -> bool {
+    fn has_frame_range(&self) -> bool {
         self.global_in.is_some() || self.global_out.is_some()
     }
 }
@@ -715,7 +672,7 @@ impl BitmapMask {
         self.level.unwrap_or(Mask::LEVEL)
     }
 
-    pub fn soft(&self) -> f64 {
+    pub(crate) fn soft(&self) -> f64 {
         self.soft_edge.unwrap_or(0.0)
     }
 
@@ -748,7 +705,7 @@ impl BitmapMask {
     }
 }
 
-pub fn interpolate_stops(a: &[GradientStop], b: &[GradientStop], t: f64) -> Vec<GradientStop> {
+fn interpolate_stops(a: &[GradientStop], b: &[GradientStop], t: f64) -> Vec<GradientStop> {
     if a.is_empty() {
         return b.to_vec();
     }
@@ -920,7 +877,7 @@ impl Background {
         }
     }
 
-    pub fn stops_at(&self, frame: f64) -> Vec<GradientStop> {
+    pub(crate) fn stops_at(&self, frame: f64) -> Vec<GradientStop> {
         gradient_stops_at(&self.stop_keys, self.colors(), frame)
     }
 
@@ -1053,7 +1010,7 @@ impl FastNoise {
         }
     }
 
-    pub fn stops_at(&self, frame: f64) -> Vec<GradientStop> {
+    pub(crate) fn stops_at(&self, frame: f64) -> Vec<GradientStop> {
         gradient_stops_at(&self.stop_keys, self.colors(), frame)
     }
 
@@ -1091,7 +1048,7 @@ impl Plasma {
     pub const CIRCLES: usize = 4;
     pub const CENTERS: [[f64; 2]; 4] = [[0.33, 0.67], [0.67, 0.67], [0.67, 0.33], [0.33, 0.33]];
 
-    pub fn circles_usual(circles: &[PlasmaCircle; 4]) -> bool {
+    pub(crate) fn circles_usual(circles: &[PlasmaCircle; 4]) -> bool {
         circles.iter().all(|c| *c == PlasmaCircle::default())
     }
 
@@ -1147,7 +1104,7 @@ impl Plasma {
         })
     }
 
-    pub fn circle_of(value: EffectValue) -> Option<(usize, bool)> {
+    pub(crate) fn circle_of(value: EffectValue) -> Option<(usize, bool)> {
         (0..Self::CIRCLES).find_map(|i| {
             let [center, scale] = Self::circle_values(i)?;
             match value {
@@ -1437,9 +1394,9 @@ impl InterpolationSpace {
         }
     }
 
-    pub const HALF_TURN_NEAR: f64 = 1e-4;
+    const HALF_TURN_NEAR: f64 = 1e-4;
 
-    pub fn blend(self, a: [f64; 4], b: [f64; 4], k: f64) -> [f64; 4] {
+    pub(crate) fn blend(self, a: [f64; 4], b: [f64; 4], k: f64) -> [f64; 4] {
         let mix = |x: f64, y: f64| x + (y - x) * k;
         let [p, q] = [a, b].map(|c| self.into_space([c[0], c[1], c[2]]));
         let mut m: [f64; 3] = std::array::from_fn(|i| mix(p[i], q[i]));
@@ -1557,7 +1514,7 @@ impl TextPlus {
     pub const BOX: f64 = 0.5;
     pub const ALONG: f64 = 0.5;
     pub const TABS: usize = 8;
-    pub const TAB_STEP: f64 = 0.125;
+    const TAB_STEP: f64 = 0.125;
 
     pub fn usual_tab_position(index: usize) -> f64 {
         (index + 1) as f64 * Self::TAB_STEP
@@ -1659,25 +1616,13 @@ impl TextPlus {
         &mut self.shading[i]
     }
 
-    pub fn drawn(&self) -> Vec<ShadingElement> {
-        let mut on: Vec<ShadingElement> = (1..=ShadingElement::ELEMENTS)
-            .map(|k| self.element(k))
-            .filter(ShadingElement::on)
-            .collect();
-        on.sort_by(|a, b| (a.rank().total_cmp(&b.rank())).then(b.element.cmp(&a.element)));
-        if self.sorting() == SortBy::ZPosition {
-            on.sort_by(|a, b| b.lift().total_cmp(&a.lift()));
-        }
-        on
-    }
-
     pub fn sorting(&self) -> SortBy {
         self.sort_by.unwrap_or_default()
     }
 }
 
 impl TextTransform {
-    pub fn is_usual(&self) -> bool {
+    pub(crate) fn is_usual(&self) -> bool {
         *self == Self::default()
     }
 
@@ -1765,7 +1710,7 @@ impl TabAlignment {
         }
     }
 
-    pub fn is_left(&self) -> bool {
+    pub(crate) fn is_left(&self) -> bool {
         *self == TabAlignment::Left
     }
 }
@@ -2047,8 +1992,8 @@ impl ShadingElement {
     pub const THICKNESS: f64 = 0.02;
     pub const MITER: f64 = 10.0;
     pub const EXTEND: f64 = 0.2;
-    pub const SOFTNESS: f64 = 0.000589;
-    pub const SOFT_EDGE: f64 = 0.3;
+    pub(crate) const SOFTNESS: f64 = 0.000589;
+    const SOFT_EDGE: f64 = 0.3;
     pub const COLORS: (f64, f64) = (-1e6, 1e6);
     pub const OPACITIES: (f64, f64) = (0.0, 1.0);
     pub const PARTS: (f64, f64) = (0.0, 1.0);
@@ -2193,7 +2138,7 @@ impl ShadingElement {
         [self.softness_x, self.softness_y].map(|s| s.unwrap_or(self.usual_soft()))
     }
 
-    pub fn glow(&self) -> f64 {
+    pub(crate) fn glow(&self) -> f64 {
         self.softness_glow.unwrap_or(0.0)
     }
 
@@ -2585,16 +2530,15 @@ impl Mask {
     pub const CORNERS: (f64, f64) = (0.0, 1.0);
     pub const JOIN: JoinStyle = JoinStyle::Sharp;
     pub const POINTS_KEPT: usize = 128;
-    pub const LEAST_POINTS: usize = 3;
-    pub const SOFT: f64 = 0.431;
-    pub const SOFT_GAUSSIAN: f64 = 0.4276;
-    pub const SOFT_BOXES: f64 = 0.4135;
+    pub(crate) const SOFT: f64 = 0.431;
+    pub(crate) const SOFT_GAUSSIAN: f64 = 0.4276;
+    pub(crate) const SOFT_BOXES: f64 = 0.4135;
 
-    pub fn level(&self) -> f64 {
+    pub(crate) fn level(&self) -> f64 {
         self.level.unwrap_or(Self::LEVEL)
     }
 
-    pub fn soft(&self) -> f64 {
+    pub(crate) fn soft(&self) -> f64 {
         self.soft_edge.unwrap_or(0.0)
     }
 
@@ -2618,15 +2562,15 @@ impl Mask {
         self.passes.unwrap_or(Blur::PASSES)
     }
 
-    pub fn scale(&self) -> f64 {
+    pub(crate) fn scale(&self) -> f64 {
         self.size.unwrap_or(Self::SCALE)
     }
 
-    pub fn tilts(&self) -> [f64; 3] {
+    pub(crate) fn tilts(&self) -> [f64; 3] {
         [self.z_rotation, self.x_rotation, self.y_rotation].map(|t| t.unwrap_or(0.0))
     }
 
-    pub fn border(&self) -> f64 {
+    pub(crate) fn border(&self) -> f64 {
         self.border_width.unwrap_or(0.0)
     }
 
@@ -2646,14 +2590,12 @@ impl Mask {
         self.angle.unwrap_or(0.0)
     }
 
-    pub fn corner(&self) -> f64 {
+    pub(crate) fn corner(&self) -> f64 {
         self.corner_radius.unwrap_or(0.0)
     }
 }
 
 impl Tool {
-    pub const MASKS: [&'static str; 4] = ["ellipse", "rectangle", "polygon", "bitmap"];
-
     pub fn base(&self) -> &'static str {
         match self {
             Tool::MediaIn => "MediaIn",
@@ -2708,14 +2650,7 @@ impl Tool {
         self.mask().is_some() || matches!(self, Tool::Bitmap(_))
     }
 
-    pub fn bitmap(&self) -> Option<&BitmapMask> {
-        match self {
-            Tool::Bitmap(b) => Some(b),
-            _ => None,
-        }
-    }
-
-    pub fn bitmap_mut(&mut self) -> Option<&mut BitmapMask> {
+    pub(crate) fn bitmap(&self) -> Option<&BitmapMask> {
         match self {
             Tool::Bitmap(b) => Some(b),
             _ => None,
@@ -2834,7 +2769,7 @@ impl Tool {
         }
     }
 
-    pub fn feeds(&self, input: NodeInput) -> bool {
+    pub(crate) fn feeds(&self, input: NodeInput) -> bool {
         match input.carries_picture() {
             true => self.gives_picture(),
             false => self.is_mask(),
@@ -2875,13 +2810,6 @@ impl Tool {
         }
     }
 
-    pub fn merge(&self) -> Option<&Merge> {
-        match self {
-            Tool::Merge(m) => Some(m),
-            _ => None,
-        }
-    }
-
     pub fn text_plus(&self) -> Option<&TextPlus> {
         match self {
             Tool::TextPlus(t) => Some(t),
@@ -2892,20 +2820,6 @@ impl Tool {
     pub fn background(&self) -> Option<&Background> {
         match self {
             Tool::Background(b) => Some(b),
-            _ => None,
-        }
-    }
-
-    pub fn noise(&self) -> Option<&FastNoise> {
-        match self {
-            Tool::FastNoise(f) => Some(f),
-            _ => None,
-        }
-    }
-
-    pub fn plasma(&self) -> Option<&Plasma> {
-        match self {
-            Tool::Plasma(p) => Some(p),
             _ => None,
         }
     }
@@ -3062,12 +2976,8 @@ impl Node {
         }
     }
 
-    pub fn no_color_images(images: &[Option<String>; 8]) -> bool {
+    pub(crate) fn no_color_images(images: &[Option<String>; 8]) -> bool {
         images.iter().all(Option::is_none)
-    }
-
-    pub fn joins(&self, name: &str) -> bool {
-        NodeInput::ALL.iter().any(|i| self.join(*i) == Some(name))
     }
 
     pub fn pictures(&self) -> impl Iterator<Item = Option<&str>> {
@@ -3093,7 +3003,7 @@ impl NodeInput {
         NodeInput::ColorImage8,
     ];
 
-    pub const COLOR_IMAGES: [NodeInput; 8] = [
+    const COLOR_IMAGES: [NodeInput; 8] = [
         NodeInput::ColorImage1,
         NodeInput::ColorImage2,
         NodeInput::ColorImage3,
@@ -3241,8 +3151,6 @@ impl Frames {
 }
 
 impl Composition {
-    pub const STEP: [f64; 2] = [1.0, 1.0];
-
     pub fn plain() -> Self {
         let mut out = Node::new(MEDIA_OUT, Tool::MediaOut, [3.0, 0.0]);
         out.input = Some(MEDIA_IN.to_string());
@@ -3387,12 +3295,12 @@ impl Composition {
         }
     }
 
-    pub fn point_of(&self, k: &Connect, size: (f64, f64), frame: f64) -> Option<[f64; 2]> {
+    pub(crate) fn point_of(&self, k: &Connect, size: (f64, f64), frame: f64) -> Option<[f64; 2]> {
         let t = self.node(&k.tracker)?.tool.tracker()?;
         crate::tracker::point_output(t, k, size, (self.start, frame))
     }
 
-    pub fn number_of(&self, k: &NumberConnect, size: (f64, f64), frame: f64) -> Option<f64> {
+    pub(crate) fn number_of(&self, k: &NumberConnect, size: (f64, f64), frame: f64) -> Option<f64> {
         let t = self.node(&k.tracker)?.tool.tracker()?;
         crate::tracker::number_output(t, k.output, size, (self.start, frame))
     }
@@ -3496,7 +3404,7 @@ impl Composition {
             .filter(|m| !m.tool.is_mask())
     }
 
-    pub fn bitmap_mask_pictures(&self, node: &Node) -> Vec<&str> {
+    fn bitmap_mask_pictures(&self, node: &Node) -> Vec<&str> {
         let mut out = Vec::new();
         for input in [
             NodeInput::EffectMask,
@@ -3589,7 +3497,7 @@ impl Composition {
         })
     }
 
-    pub fn tag_text_context(&mut self, name: Option<&str>, fps: f64) {
+    pub(crate) fn tag_text_context(&mut self, name: Option<&str>, fps: f64) {
         for n in &mut self.nodes {
             if let Tool::TextPlus(t) = &mut n.tool
                 && !t.modifiers.is_empty()
@@ -3602,29 +3510,6 @@ impl Composition {
 }
 
 impl ToolType {
-    pub const ADDED: [ToolType; 20] = [
-        ToolType::Blur,
-        ToolType::GaussianBlur,
-        ToolType::MosaicBlur,
-        ToolType::Glow,
-        ToolType::FilmGrain,
-        ToolType::Vignette,
-        ToolType::Sharpen,
-        ToolType::ColorSpaceTransform,
-        ToolType::Ellipse,
-        ToolType::Rectangle,
-        ToolType::Polygon,
-        ToolType::Bitmap,
-        ToolType::Tracker,
-        ToolType::Merge,
-        ToolType::TextPlus,
-        ToolType::Background,
-        ToolType::FastNoise,
-        ToolType::Plasma,
-        ToolType::Mandelbrot,
-        ToolType::DaySky,
-    ];
-
     pub fn made(self) -> Tool {
         let effect = |t: EffectType| Tool::Effect(t.made().kind);
         match self {

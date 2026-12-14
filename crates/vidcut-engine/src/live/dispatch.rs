@@ -41,23 +41,8 @@ impl Live {
             self.refresh_timeline();
         }
         match request {
-            Request::Window(WindowCommand::ViewerGuides {
-                enabled,
-                framing,
-                extents,
-                action,
-                title,
-                center,
-            }) => {
-                let patch = vidcut_project::preferences::GuidesPatch {
-                    enabled,
-                    framing,
-                    extents,
-                    action,
-                    title,
-                    center,
-                };
-                match crate::preferences::set_guides(patch, envelope.dry_run) {
+            Request::Window(WindowCommand::ViewerGuides(patch)) => {
+                match crate::preferences::set_guides(&patch, envelope.dry_run) {
                     Ok(v) => {
                         if !envelope.dry_run
                             && let Ok(guides) = serde_json::from_value::<
@@ -71,91 +56,8 @@ impl Live {
                     Err(e) => Step::Now(Err(e)),
                 }
             }
-            Request::Window(WindowCommand::ViewerScopes {
-                waveform,
-                parade,
-                vectorscope,
-                scale,
-                video_levels,
-                low_pass,
-                waveform_mode,
-                waveform_red,
-                waveform_green,
-                waveform_blue,
-                waveform_colorize,
-                waveform_extents,
-                waveform_brightness,
-                waveform_graticule,
-                parade_mode,
-                parade_colorize,
-                parade_extents,
-                parade_brightness,
-                parade_graticule,
-                skin_tone,
-                vectorscope_colorize,
-                vectorscope_extents,
-                vectorscope_brightness,
-                vectorscope_graticule,
-                vectorscope_zoom,
-                vectorscope_show_graticule,
-                vectorscope_tone,
-                vectorscope_low,
-                vectorscope_high,
-                histogram,
-                histogram_mode,
-                histogram_gain,
-                histogram_graticule,
-                chromaticity,
-                chromaticity_mode,
-                chromaticity_gamut,
-                chromaticity_brightness,
-                chromaticity_graticule,
-                chromaticity_zoom,
-                chromaticity_show_graticule,
-            }) => {
-                let patch = vidcut_project::preferences::ScopesPatch {
-                    waveform,
-                    parade,
-                    vectorscope,
-                    scale,
-                    video_levels,
-                    low_pass,
-                    waveform_mode,
-                    waveform_red,
-                    waveform_green,
-                    waveform_blue,
-                    waveform_colorize,
-                    waveform_extents,
-                    waveform_brightness,
-                    waveform_graticule,
-                    parade_mode,
-                    parade_colorize,
-                    parade_extents,
-                    parade_brightness,
-                    parade_graticule,
-                    skin_tone,
-                    vectorscope_colorize,
-                    vectorscope_extents,
-                    vectorscope_brightness,
-                    vectorscope_graticule,
-                    vectorscope_zoom,
-                    vectorscope_show_graticule,
-                    vectorscope_tone,
-                    vectorscope_low,
-                    vectorscope_high,
-                    histogram,
-                    histogram_mode,
-                    histogram_gain,
-                    histogram_graticule,
-                    chromaticity,
-                    chromaticity_mode,
-                    chromaticity_gamut,
-                    chromaticity_brightness,
-                    chromaticity_graticule,
-                    chromaticity_zoom,
-                    chromaticity_show_graticule,
-                };
-                match crate::preferences::set_scopes(patch, envelope.dry_run) {
+            Request::Window(WindowCommand::ViewerScopes(patch)) => {
+                match crate::preferences::set_scopes(&patch, envelope.dry_run) {
                     Ok(v) => {
                         if !envelope.dry_run
                             && let Ok(scopes) = serde_json::from_value::<

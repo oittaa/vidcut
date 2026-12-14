@@ -1,8 +1,8 @@
-pub const FREQ_HZ: f64 = 1000.0;
-pub const LEN_MS: u64 = 10;
-pub const AMPLITUDE: f32 = 0.5;
+const FREQ_HZ: f64 = 1000.0;
+const LEN_MS: u64 = 10;
+const AMPLITUDE: f32 = 0.5;
 
-pub fn generate(rate: u32, channels: usize, start: u64, count: usize) -> Vec<f32> {
+pub(crate) fn generate(rate: u32, channels: usize, start: u64, count: usize) -> Vec<f32> {
     let mut out = Vec::with_capacity(count * channels);
     for i in 0..count as u64 {
         let v = sample_at(rate, start + i);
@@ -11,7 +11,7 @@ pub fn generate(rate: u32, channels: usize, start: u64, count: usize) -> Vec<f32
     out
 }
 
-pub fn sample_at(rate: u32, n: u64) -> f32 {
+fn sample_at(rate: u32, n: u64) -> f32 {
     let rate = u64::from(rate);
     let within = n % rate;
     if within * 1000 < LEN_MS * rate {

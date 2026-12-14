@@ -76,7 +76,7 @@ pub struct GroupClip {
 }
 
 impl GroupClip {
-    pub fn start(&self) -> i64 {
+    pub(crate) fn start(&self) -> i64 {
         self.at - self.head
     }
 }
@@ -124,7 +124,7 @@ impl<P: Into<PathBuf>> From<P> for MediaFile {
 }
 
 /// A media file.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Media {
     /// `m<N>`, never reused.
     pub id: String,
@@ -332,7 +332,7 @@ impl Subclip {
             && at(self.end, self.rate, other.rate) == at(other.end, other.rate, self.rate)
     }
 
-    pub fn at(self, rate: Rational) -> (i64, i64) {
+    pub(crate) fn at(self, rate: Rational) -> (i64, i64) {
         (
             crate::time::rescale(self.start, self.rate, rate),
             crate::time::rescale(self.end, self.rate, rate),
@@ -675,7 +675,7 @@ pub enum ProjectUpscaler {
 }
 
 impl ProjectUpscaler {
-    pub fn is_auto(&self) -> bool {
+    pub(crate) fn is_auto(&self) -> bool {
         *self == Self::Auto
     }
 
@@ -726,19 +726,8 @@ pub enum MulticamAudio {
 }
 
 impl MulticamAudio {
-    pub const ALL: [Self; 4] = [Self::Source, Self::Reference, Self::Adaptive, Self::All];
-
     pub fn is_source(&self) -> bool {
         *self == Self::Source
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Source => "Source",
-            Self::Reference => "Reference",
-            Self::Adaptive => "Adaptive",
-            Self::All => "All",
-        }
     }
 }
 
@@ -983,7 +972,7 @@ pub enum TimelineColors {
 }
 
 impl TimelineColors {
-    pub fn is_auto(&self) -> bool {
+    pub(crate) fn is_auto(&self) -> bool {
         *self == Self::Auto
     }
 }
@@ -1015,7 +1004,7 @@ pub enum OutputColors {
 }
 
 impl OutputColors {
-    pub fn is_same(&self) -> bool {
+    pub(crate) fn is_same(&self) -> bool {
         *self == Self::SameAsTimeline
     }
 
@@ -1261,7 +1250,7 @@ impl Media {
         }
     }
 
-    pub fn sequence_file(&self, k: u64) -> Option<PathBuf> {
+    pub(crate) fn sequence_file(&self, k: u64) -> Option<PathBuf> {
         let s = self.sequence.as_ref()?;
         Some(s.file(self.path.parent().unwrap_or(Path::new("")), k))
     }
@@ -1350,7 +1339,7 @@ impl ImageSequence {
 
 /// What the media layer found out about a file (stored so headless edits never
 /// need to re-probe).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct MediaInfo {
     /// Demuxer name(s), e.g. `mov,mp4,m4a,3gp,3g2,mj2`.
     pub format: String,
@@ -1496,7 +1485,7 @@ impl DolbyVision {
         matches!((self.profile, self.compatibility), (5, _) | (10, 0))
     }
 
-    pub fn transfer(self) -> Option<Hdr> {
+    pub(crate) fn transfer(self) -> Option<Hdr> {
         match (self.profile, self.compatibility) {
             _ if self.needs_reshaping() => Some(Hdr::Pq),
             (7, 6) | (8 | 10, 1) => Some(Hdr::Pq),

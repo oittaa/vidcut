@@ -27,6 +27,7 @@ mod mix;
 mod out;
 mod params;
 mod picture;
+mod pipes;
 pub mod scope;
 mod sharpen;
 mod shots;
@@ -44,7 +45,7 @@ use mix::{
     is_matte_code, lettered_over, make_target, mask_run, mix_uses, numbered, read_target,
     resolve_modes, same_titles,
 };
-pub use mix::{Drawn, Layers, WipeOverlay, WipeStill, load_wipe_still, wipe_still_from_floats};
+pub use mix::{Drawn, Layers, WipeOverlay, WipeStill, wipe_still_from_floats};
 pub use out::Sink;
 pub use out::{Writing, filled};
 pub use params::kernel;
@@ -158,7 +159,7 @@ impl Screen {
         }
     }
 
-    pub fn imports(&self) -> u64 {
+    pub(crate) fn imports(&self) -> u64 {
         let inner = self.full.as_ref().map_or(0, |f| f.imports());
         inner + self.imports_before + self.slots.iter().map(Slot::all_imports).sum::<u64>()
     }

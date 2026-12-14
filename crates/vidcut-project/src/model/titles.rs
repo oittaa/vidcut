@@ -156,7 +156,7 @@ impl Generator {
     pub const BT2111_PQ_NARROW: &str = "BT.2111 Color Bar PQ Narrow";
     pub const WINDOW: &str = "Window";
 
-    pub fn draws(&self) -> bool {
+    pub(crate) fn draws(&self) -> bool {
         !matches!(self, Self::Carried { .. })
     }
 
@@ -176,7 +176,7 @@ impl Generator {
         }
     }
 
-    pub fn is_offline(&self) -> bool {
+    pub(crate) fn is_offline(&self) -> bool {
         matches!(self, Self::Carried { reference }
             if reference["OTIO_SCHEMA"]
                 .as_str()
@@ -186,7 +186,7 @@ impl Generator {
 
 /// A title: text drawn on a clear picture of the timeline's size (decision
 /// D65). A field left out keeps the usual look.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Title {
     /// `text`, one block of text, `lower_third`, two lines at the bottom
     /// of the title-safe area, or `scroll`, lines that rise from below the
@@ -385,7 +385,7 @@ pub enum TitleKind {
 }
 
 impl TitleKind {
-    pub fn is_text(&self) -> bool {
+    pub(crate) fn is_text(&self) -> bool {
         *self == Self::Text
     }
 }
@@ -593,7 +593,7 @@ impl TitleShadow {
 }
 
 impl TitleStyle {
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         *self == Self::default()
     }
 }
@@ -607,30 +607,30 @@ impl Title {
     pub const SIZES: (f64, f64) = (1.0 / 1080.0, Self::MOST_SIZE as f64 / 1080.0);
     pub const MOST_SPACING: f64 = 4096.0;
     pub const ZOOM: (f64, f64) = (0.25, 4.0);
-    pub const TRACKING_SHARE: f64 = 100.0;
-    pub const TRACKING_SHARE_LESS: f64 = 200.0;
-    pub const TRACKING_FILE: f64 = 0.85;
-    pub const PIXEL_STEPS: f64 = 64.0;
-    pub const SHIFTED_SHARE: [f64; 2] = [2.0, 3.0];
-    pub const WIDTH_SLACK: f64 = 1e-3;
+    const TRACKING_SHARE: f64 = 100.0;
+    const TRACKING_SHARE_LESS: f64 = 200.0;
+    const TRACKING_FILE: f64 = 0.85;
+    const PIXEL_STEPS: f64 = 64.0;
+    const SHIFTED_SHARE: [f64; 2] = [2.0, 3.0];
+    const WIDTH_SLACK: f64 = 1e-3;
     pub const BOX_MOST: f64 = 2.0;
     pub const BOX_WIDTH: f64 = 0.9;
-    pub const BOX_WHOLE: f64 = 1e-6;
+    const BOX_WHOLE: f64 = 1e-6;
     pub const BOX_CORNER: f64 = 1.0 / 27.0;
     pub const BOX_MOST_OUTLINE: u32 = 30;
-    pub const BOX_OPACITY: f64 = 0.5;
+    pub(crate) const BOX_OPACITY: f64 = 0.5;
     pub const LINE: f64 = 1.31;
     pub const PADDING: f64 = 0.15;
     pub const SAFE: f64 = 0.9;
-    pub const LOWER_IN: f64 = 0.1;
-    pub const LOWER_DOWN: f64 = 0.78;
+    const LOWER_IN: f64 = 0.1;
+    const LOWER_DOWN: f64 = 0.78;
     pub const UPPER_DROP: f64 = 0.02;
-    pub const SCROLL_IN: f64 = 0.01;
-    pub const SCROLL_POINT: f64 = 4.0 / 3.0;
-    pub const SCROLL_LEAD: f64 = 10.0;
-    pub const SCROLL_SIZE: f64 = 108.0;
-    pub const UPPER_SIZE: f64 = 48.0 / 1080.0;
-    pub const UPPER_TRACKING: f64 = 11.0;
+    const SCROLL_IN: f64 = 0.01;
+    const SCROLL_POINT: f64 = 4.0 / 3.0;
+    const SCROLL_LEAD: f64 = 10.0;
+    const SCROLL_SIZE: f64 = 108.0;
+    const UPPER_SIZE: f64 = 48.0 / 1080.0;
+    const UPPER_TRACKING: f64 = 11.0;
     pub const ACROSS: (f64, f64) = (-Picture::REACH, Picture::REACH);
     pub const DOWN: (f64, f64) = (1.0 - Picture::REACH, 1.0 + Picture::REACH);
 
@@ -645,22 +645,8 @@ impl Title {
     pub fn new(text: impl Into<String>) -> Self {
         Self {
             kind: TitleKind::Text,
-            align: None,
-            anchor: None,
             text: text.into(),
-            style: TitleStyle::default(),
-            position: None,
-            position_keys: Vec::new(),
-            position_y: Vec::new(),
-            position_handles: Vec::new(),
-            zoom: None,
-            zoom_keys: Vec::new(),
-            zoom_y: Vec::new(),
-            zoom_link: None,
-            rotation: None,
-            rotation_keys: Vec::new(),
-            upper: None,
-            keys: Vec::new(),
+            ..Self::default()
         }
     }
 
@@ -825,7 +811,7 @@ impl Title {
         line.ceil() * zoom * pixel
     }
 
-    pub fn scroll_em(text: f64, pixel: f64) -> u32 {
+    fn scroll_em(text: f64, pixel: f64) -> u32 {
         (text / pixel * Self::SCROLL_POINT).round().max(1.0) as u32
     }
 
@@ -975,7 +961,7 @@ impl Title {
         t
     }
 
-    pub fn each_line(&mut self, mut change: impl FnMut(&mut Title)) {
+    pub(crate) fn each_line(&mut self, mut change: impl FnMut(&mut Title)) {
         change(self);
         if self.upper.is_some() {
             self.swap_lines();

@@ -54,8 +54,12 @@ impl TextUi {
         self.voices.open_list(live, ctx);
     }
 
-    pub(crate) fn transcription_open(&mut self) -> &mut bool {
-        &mut self.transcription.open
+    pub(crate) fn open_transcription(&mut self) {
+        self.transcription.open = true;
+    }
+
+    pub(crate) fn transcription_button(&mut self, ui: &mut egui::Ui) -> egui::Response {
+        ui.toggle_value(&mut self.transcription.open, "Transcription")
     }
 
     pub(crate) fn take_keys(&mut self, ctx: &egui::Context, bindings: &Bindings) {

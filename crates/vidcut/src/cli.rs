@@ -10,7 +10,7 @@ use vidcut_commands::{
 };
 use vidcut_project::{Error, Result};
 
-pub const POSITIONAL: &[(&str, &[&str])] = &[
+const POSITIONAL: &[(&str, &[&str])] = &[
     ("keys.list", &["key"]),
     ("keys.set", &["action", "keys"]),
     ("keys.reset", &["action"]),
@@ -1333,7 +1333,7 @@ fn cli_name(s: &str) -> String {
     s.replace('_', "-")
 }
 
-pub fn command() -> Command {
+pub(crate) fn command() -> Command {
     let mut root = Command::new("vidcut")
         .version(format!(
             "{} (FFmpeg {})",
@@ -1591,7 +1591,8 @@ impl Cli {
         Self::from_matches(command().get_matches())
     }
 
-    pub fn try_parse_from<I, T>(args: I) -> std::result::Result<Self, clap::Error>
+    #[cfg(test)]
+    fn try_parse_from<I, T>(args: I) -> std::result::Result<Self, clap::Error>
     where
         I: IntoIterator<Item = T>,
         T: Into<std::ffi::OsString> + Clone,
@@ -1740,7 +1741,11 @@ fn value(m: &ArgMatches, p: &Param) -> Result<Option<Value>> {
     })
 }
 
-pub fn command_line(project: &std::path::Path, method: &str, params: &Value) -> Option<String> {
+pub(crate) fn command_line(
+    project: &std::path::Path,
+    method: &str,
+    params: &Value,
+) -> Option<String> {
     if CUSTOM.contains(&method) {
         return None;
     }

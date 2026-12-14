@@ -32,7 +32,7 @@ fn is_shot(piece: &VideoPiece) -> bool {
         })
 }
 
-pub fn render(
+pub(crate) fn render(
     p: &Project,
     out: &Path,
     columns: u32,

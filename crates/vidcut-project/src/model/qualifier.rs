@@ -1,7 +1,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::grade::{MorphMode, scaled_key};
+use super::grade::MorphMode;
 
 /// How the key input of a corrector takes the key that comes in. The key
 /// in is `gain` times the key plus `offset`, or 1 minus that with
@@ -44,32 +44,28 @@ impl KeyInput {
     pub fn is_usual(&self) -> bool {
         *self == Self::default()
     }
-
-    pub fn of(&self, key: f64) -> f64 {
-        scaled_key((self.gain, self.offset, self.invert), key)
-    }
 }
 
-pub const QUALIFIER_HUE_STEP: f64 = 3.6;
+const QUALIFIER_HUE_STEP: f64 = 3.6;
 pub const QUALIFIER_SAT_SCALE: f64 = 0.4115;
 pub const QUALIFIER_LUM_MIDDLE: f64 = 0.5;
 pub const QUALIFIER_LUM_SCALE: f64 = 0.25;
 pub const QUALIFIER_LUMA: [f64; 3] = [0.299, 0.587, 0.114];
 pub const QUALIFIER_CHROMA: [f64; 2] = [1.402, 1.772];
-pub const QUALIFIER_SYM_HARD: [f64; 2] = [30.0, 70.0];
-pub const QUALIFIER_SYM_SPAN: f64 = 20.0;
-pub const QUALIFIER_RGB_PICK: [f64; 2] = [2.0, 1.0];
-pub const QUALIFIER_LUM_PICK: [f64; 2] = [5.0, 2.5];
-pub const QUALIFIER_BLUR_STEP: f64 = 9.9e-5;
+const QUALIFIER_SYM_HARD: [f64; 2] = [30.0, 70.0];
+const QUALIFIER_SYM_SPAN: f64 = 20.0;
+const QUALIFIER_RGB_PICK: [f64; 2] = [2.0, 1.0];
+const QUALIFIER_LUM_PICK: [f64; 2] = [5.0, 2.5];
+const QUALIFIER_BLUR_STEP: f64 = 9.9e-5;
 pub const QUALIFIER_BLUR_MAX: f64 = 2000.0;
-pub const QUALIFIER_CLEAN_STEP: f64 = 2.05 / 1440.0;
-pub const QUALIFIER_CLEAN_SCALE: f64 = 0.6;
-pub const QUALIFIER_CLEAN_WEIGHT_POWER: f64 = 0.15;
-pub const QUALIFIER_MORPH_DIVISOR: f64 = 20.0;
+const QUALIFIER_CLEAN_STEP: f64 = 2.05 / 1440.0;
+const QUALIFIER_CLEAN_SCALE: f64 = 0.6;
+const QUALIFIER_CLEAN_WEIGHT_POWER: f64 = 0.15;
+const QUALIFIER_MORPH_DIVISOR: f64 = 20.0;
 
 pub const MAX_QUALIFIER_STROKES: usize = 64;
-pub const MAX_STROKE_SAMPLES: usize = 32;
-pub const MAX_STROKE_POINTS: usize = 128;
+const MAX_STROKE_SAMPLES: usize = 32;
+const MAX_STROKE_POINTS: usize = 128;
 
 /// What a qualifier reads from the picture.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -134,15 +130,6 @@ pub enum Qualifier3dMode {
 
 impl Qualifier3dMode {
     pub const ALL: [Self; 4] = [Self::Soft, Self::Flat, Self::Tight, Self::Luma];
-
-    pub fn code(self) -> u32 {
-        match self {
-            Self::Soft => 0,
-            Self::Flat => 1,
-            Self::Tight => 2,
-            Self::Luma => 3,
-        }
-    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -423,7 +410,7 @@ impl Qualifier {
         }
     }
 
-    pub fn uses_phi(&self) -> bool {
+    pub(crate) fn uses_phi(&self) -> bool {
         match self.mode {
             QualifierMode::Lum => true,
             QualifierMode::Hsl => !self.parts().iter().all(|on| *on),
@@ -431,12 +418,8 @@ impl Qualifier {
         }
     }
 
-    pub fn has_post_phi_finesse(&self) -> bool {
+    pub(crate) fn has_post_phi_finesse(&self) -> bool {
         self.clean_black > 0.0 || self.clean_white > 0.0 || self.morph_radius > 0.0
-    }
-
-    pub fn has_finesse(&self) -> bool {
-        self.blur_radius > 0.0 || self.has_post_phi_finesse()
     }
 
     pub fn blur_sigma(blur_radius: f64, frame_height: f64) -> f64 {
@@ -474,12 +457,8 @@ impl Qualifier {
             .max(0.0) as u32
     }
 
-    pub fn place(value: f64) -> f64 {
+    pub(crate) fn place(value: f64) -> f64 {
         100.0 * (QUALIFIER_LUM_MIDDLE + QUALIFIER_LUM_SCALE * value)
-    }
-
-    pub fn picked(self, rgb: [f64; 3]) -> Option<Self> {
-        self.picked_many(QualifierPickOp::Pick, Vec::new(), &[rgb])
     }
 
     pub fn picked_many(
@@ -717,7 +696,7 @@ impl Qualifier {
         ]
     }
 
-    pub fn range_edges(low: f64, high: f64, low_soft: f64, high_soft: f64) -> [f64; 4] {
+    fn range_edges(low: f64, high: f64, low_soft: f64, high_soft: f64) -> [f64; 4] {
         let edge = |e: f64, s: f64| {
             let (e, s) = (e / 100.0, s / 100.0);
             [(e - s / 2.0).max(0.0), (e + s / 2.0).min(1.0)]
@@ -864,7 +843,7 @@ impl Qualifier {
     }
 }
 
-pub fn three_d_coords(rgb: [f64; 3], space: Qualifier3dSpace) -> [f64; 3] {
+fn three_d_coords(rgb: [f64; 3], space: Qualifier3dSpace) -> [f64; 3] {
     let [r, g, b] = rgb;
     match space {
         Qualifier3dSpace::Yuv => {
@@ -978,11 +957,5 @@ impl Default for KeyMix {
             gain: 1.0,
             offset: 0.0,
         }
-    }
-}
-
-impl KeyMix {
-    pub fn of(&self, key: f64) -> f64 {
-        scaled_key((self.gain, self.offset, self.invert), key)
     }
 }

@@ -19,7 +19,7 @@ pub enum EffectMaskShape {
 impl EffectMaskShape {
     pub const ALL: [Self; 3] = [Self::Polygon, Self::Ellipse, Self::Rectangle];
 
-    pub fn is_polygon(&self) -> bool {
+    fn is_polygon(&self) -> bool {
         *self == Self::Polygon
     }
 
@@ -1747,16 +1747,6 @@ impl GrainPreset {
 }
 
 impl EffectType {
-    pub const ALL: [EffectType; 7] = [
-        EffectType::GaussianBlur,
-        EffectType::MosaicBlur,
-        EffectType::Glow,
-        EffectType::FilmGrain,
-        EffectType::Vignette,
-        EffectType::Sharpen,
-        EffectType::ColorSpaceTransform,
-    ];
-
     pub fn name(self) -> &'static str {
         match self {
             Self::GaussianBlur => "Gaussian Blur",
@@ -1817,14 +1807,14 @@ impl GaussianBlur {
     pub const STRENGTH: f64 = 0.4;
     pub const STRENGTHS: (f64, f64) = (0.0, 1.0);
     pub const CHANNELS: (f64, f64) = (0.0, 2.0);
-    pub const SPREAD: f64 = 0.075;
+    pub(crate) const SPREAD: f64 = 0.075;
     pub const SAME: [f64; 4] = [1.0; 4];
 
-    pub fn across(&self) -> f64 {
+    pub(crate) fn across(&self) -> f64 {
         self.strength.unwrap_or(Self::STRENGTH)
     }
 
-    pub fn down(&self) -> f64 {
+    pub(crate) fn down(&self) -> f64 {
         if self.split {
             self.vertical_strength.unwrap_or(Self::STRENGTH)
         } else {
@@ -1875,7 +1865,7 @@ impl MosaicBlur {
         self.blur_alpha.unwrap_or(true)
     }
 
-    pub fn smooth(&self) -> f64 {
+    pub(crate) fn smooth(&self) -> f64 {
         self.smooth_strength.unwrap_or(0.0)
     }
 
@@ -2314,7 +2304,7 @@ impl ColorSpaceTransform {
         self.hdr_standard_conversion.unwrap_or(true)
     }
 
-    pub fn on_timeline(&self, timeline: TimelineSpace) -> Self {
+    pub(crate) fn on_timeline(&self, timeline: TimelineSpace) -> Self {
         Self {
             input_color_space: Some(self.input_space().on(timeline)),
             input_gamma: Some(self.input_curve().on(timeline)),

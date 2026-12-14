@@ -318,63 +318,13 @@ impl Source {
         wide_timeline: bool,
     ) -> Result<Source> {
         let video = pictures == Pictures::Video;
-        let mut reader =
-            VideoReader::open_as(input, decoder.filter(|_| video), pictures.reading(reading))?;
-        reader.set_color_space(color_space);
-        let kept = crate::render_cache::kept(input);
-        if kept.is_some() && wide_timeline {
-            reader.set_wide_gamut(true);
-        }
-        reader.keep_fields();
-        let ahead_gpu = decoder.filter(|_| video).cloned();
-        let fitting = Fitting::none();
-        let decoder = reader.gpu();
-        let tb = reader.time_base();
-        let mut source = Source {
-            reader,
-            tick: f64::from(tb.numerator()) / f64::from(tb.denominator()),
-            clock,
-            source_frame,
-            target,
-            current: None,
-            prev: None,
-            prev2: None,
-            lumas: Lru::new(),
-            retime: Retime::Nearest,
-            retimer: None,
-            rgb: Lru::new(),
-            matte: None,
-            normalized: None,
-            pictures,
-            fitting,
-            decoder,
-            reversed: Vec::new(),
-            left: None,
-            scale: upscale,
-            ai: vidcut_ai::upscale::User::of(upscale),
-            told: false,
-            upright: false,
-            lut: None,
-            premultiplied: false,
-            lut_in: false,
-            sampling: Sampling::Own,
-            looks: (None, 0),
-            scaled: Lru::new(),
-            gpu: ahead_gpu,
-            ahead: None,
-            run: None,
-            queued: VecDeque::new(),
-            drawn: None,
-            keeper: None,
-            unkept: false,
-            before: None,
-            woven: None,
-            made: Lru::new(),
-            how: Made::Source(None),
-            upscaled: None,
-            kept,
-            skipped: false,
-        };
+        let decoder = decoder.filter(|_| video);
+        let colors = (color_space, wide_timeline);
+        let mut source = Self::bare(input, clock, pictures, decoder, reading, colors)?;
+        source.source_frame = source_frame;
+        source.target = target;
+        source.scale = upscale;
+        source.ai = vidcut_ai::upscale::User::of(upscale);
         if pictures == Pictures::Still {
             source.advance(target)?;
         } else {
@@ -2175,9 +2125,7 @@ fn woven(
             let made = single.make(f, path)?;
             let alone = vidcut_draw::screen::Woven {
                 top_first,
-                second: false,
-                before: None,
-                after: None,
+                ..vidcut_draw::screen::Woven::default()
             };
             let field = vidcut_draw::screen::Picture::new(made, rotation, None, None)
                 .with_lut(lut.cloned());
@@ -2361,53 +2309,52 @@ impl VideoFrames {
         self
     }
 
-    pub fn through_memory(&self) -> Option<&str> {
-        self.drawer.as_ref().and_then(Drawer::through_memory)
-    }
-
-    pub fn with_timeline(mut self, timeline: TimelineSpace) -> Self {
+    pub(crate) fn with_timeline(mut self, timeline: TimelineSpace) -> Self {
         self.timeline = timeline;
         self
     }
 
-    pub fn with_output_lut(mut self, path: Option<&Path>) -> Result<Self> {
+    pub(crate) fn with_output_lut(mut self, path: Option<&Path>) -> Result<Self> {
         self.output_lut = path.map(vidcut_draw::screen::load_lut).transpose()?;
         Ok(self)
     }
 
-    pub fn with_fields(mut self, fields: bool) -> Self {
+    pub(crate) fn with_fields(mut self, fields: bool) -> Self {
         self.fields = fields;
         self
     }
 
-    pub fn with_timeline_grade(mut self, grade: Option<&Grade>) -> Self {
+    pub(crate) fn with_timeline_grade(mut self, grade: Option<&Grade>) -> Self {
         self.set_timeline_grade(grade);
         self
     }
 
-    pub fn set_timeline_grade(&mut self, grade: Option<&Grade>) {
+    pub(crate) fn set_timeline_grade(&mut self, grade: Option<&Grade>) {
         self.timeline_grade = grade.cloned();
         if let Some(drawer) = &mut self.drawer {
             drawer.screen.set_timeline_grade(grade);
         }
     }
 
-    pub fn grading_from(mut self, frame: i64) -> Self {
+    pub(crate) fn grading_from(mut self, frame: i64) -> Self {
         self.graded_from = frame;
         self
     }
 
-    pub fn grading_pace(mut self, pace: Pace) -> Self {
+    fn grading_pace(mut self, pace: Pace) -> Self {
         self.grade_pace = pace;
         self
     }
 
-    pub fn with_resize_filter(mut self, filter: vidcut_project::model::ResizeFilter) -> Self {
+    pub(crate) fn with_resize_filter(
+        mut self,
+        filter: vidcut_project::model::ResizeFilter,
+    ) -> Self {
         self.set_resize_filter(filter);
         self
     }
 
-    pub fn set_resize_filter(&mut self, filter: vidcut_project::model::ResizeFilter) {
+    pub(crate) fn set_resize_filter(&mut self, filter: vidcut_project::model::ResizeFilter) {
         if self.resize_filter != filter {
             self.resize_filter = filter;
             self.flats.clear();
@@ -2418,12 +2365,12 @@ impl VideoFrames {
         }
     }
 
-    pub fn with_fonts(mut self, fonts: &FontSet) -> Self {
+    pub(crate) fn with_fonts(mut self, fonts: &FontSet) -> Self {
         self.set_fonts(fonts);
         self
     }
 
-    pub fn set_fonts(&mut self, fonts: &FontSet) {
+    pub(crate) fn set_fonts(&mut self, fonts: &FontSet) {
         if self.fonts != *fonts {
             self.fonts = fonts.clone();
             self.flats.clear();
@@ -2469,14 +2416,14 @@ impl VideoFrames {
         }
     }
 
-    pub fn with_burn(self, cues: Vec<super::subtitles::Cue>, style: SubtitleStyle) -> Self {
+    pub(crate) fn with_burn(self, cues: Vec<super::subtitles::Cue>, style: SubtitleStyle) -> Self {
         let frames = self.pieces.iter().map(VideoPiece::frames).sum();
         self.subtitles
             .burn_ahead(&cues, &style, self.canvas(), frames);
         self
     }
 
-    pub fn sources(&self) -> &[vidcut_project::export::notes::SourceNote] {
+    pub(crate) fn sources(&self) -> &[vidcut_project::export::notes::SourceNote] {
         &self.sources
     }
 
@@ -2504,7 +2451,7 @@ impl VideoFrames {
         self
     }
 
-    pub fn single_frames(mut self) -> Self {
+    pub(crate) fn single_frames(mut self) -> Self {
         self.maker.read_as(Reading::Frames);
         self
     }
@@ -2513,7 +2460,7 @@ impl VideoFrames {
         self.maker.clear_stages();
     }
 
-    pub fn decode_on(mut self, gpu: vidcut_media::hw::GpuDecoder) -> Self {
+    pub(crate) fn decode_on(mut self, gpu: vidcut_media::hw::GpuDecoder) -> Self {
         self.decoder = Some(gpu);
         self
     }
@@ -2539,34 +2486,18 @@ impl VideoFrames {
         self
     }
 
-    pub fn decoded_on(&self) -> Option<vidcut_media::hw::Kind> {
+    pub(crate) fn decoded_on(&self) -> Option<vidcut_media::hw::Kind> {
         self.last_decoder
     }
 
-    pub fn decoding(&self) -> Option<std::sync::Arc<vidcut_project::export::notes::Decoding>> {
-        self.last_decoding.clone()
-    }
-
-    pub fn rotation(&self) -> u16 {
-        self.rotation
-    }
-
-    pub fn with_dynamic(mut self, dynamic: vidcut_media::hdr::Dynamic) -> Self {
+    pub(crate) fn with_dynamic(mut self, dynamic: vidcut_media::hdr::Dynamic) -> Self {
         self.dynamic = dynamic;
         self.kept = dynamic;
         self
     }
 
-    pub fn gpu_frames(&self) -> i64 {
-        self.gpu_made
-    }
-
-    pub fn gpu_decoded(&self) -> i64 {
+    pub(crate) fn gpu_decoded(&self) -> i64 {
         self.gpu_decoded
-    }
-
-    pub fn fps(&self) -> Rational {
-        self.fps
     }
 
     pub(crate) fn decoding_time(&self) -> Duration {
@@ -2764,7 +2695,7 @@ impl VideoFrames {
         Ok(Some(layers))
     }
 
-    pub fn skip_frame(&mut self) -> Result<bool> {
+    pub(crate) fn skip_frame(&mut self) -> Result<bool> {
         let skipped = self.next(Take::Pass)?.is_some();
         self.drawn += i64::from(skipped);
         if skipped {
@@ -3118,7 +3049,7 @@ impl VideoFrames {
         Ok((frame_ref(made)?, placed))
     }
 
-    pub fn forget_position(&mut self) {
+    pub(crate) fn forget_position(&mut self) {
         for s in self
             .open
             .iter_mut()
@@ -3131,7 +3062,7 @@ impl VideoFrames {
         }
     }
 
-    pub fn keyframe_time(&mut self, piece: &VideoPiece) -> Result<Option<f64>> {
+    pub(crate) fn keyframe_time(&mut self, piece: &VideoPiece) -> Result<Option<f64>> {
         let VideoPiece::Source {
             path,
             image: None,
@@ -3171,11 +3102,11 @@ impl VideoFrames {
         Ok(at)
     }
 
-    pub fn read_piece(&mut self, piece: &VideoPiece) {
+    pub(crate) fn read_piece(&mut self, piece: &VideoPiece) {
         self.read_pieces(std::slice::from_ref(piece));
     }
 
-    pub fn read_pieces(&mut self, pieces: &[VideoPiece]) {
+    pub(crate) fn read_pieces(&mut self, pieces: &[VideoPiece]) {
         self.pieces = pieces.to_vec();
         self.piece = 0;
         self.k = 0;

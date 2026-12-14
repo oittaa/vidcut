@@ -1,7 +1,7 @@
 use vidcut_media::error::{Error, Result};
 use vidcut_media::ffmpeg::frame::Video;
 
-pub const MOST: (u32, u32) = (1920, 1080);
+pub(crate) const MOST: (u32, u32) = (1920, 1080);
 
 pub(super) const TOO_LARGE: &str = "pictures over 1920x1080";
 
@@ -9,7 +9,7 @@ const NEEDS: &str = "the AI upscaler of macOS needs macOS 26 or later";
 
 const TITLE: &str = "macOS's super-resolution models";
 
-pub fn needed() -> Vec<crate::models::Need> {
+pub(crate) fn needed() -> Vec<crate::models::Need> {
     if !imp::missing() {
         return Vec::new();
     }
@@ -28,7 +28,7 @@ pub fn formats() -> Result<Vec<String>> {
     imp::formats()
 }
 
-pub fn get_ready(download: bool) -> Result<()> {
+pub(crate) fn get_ready(download: bool) -> Result<()> {
     imp::ready(download)
 }
 

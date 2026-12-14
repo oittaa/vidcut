@@ -6,13 +6,13 @@ use vidcut_project::analysis::SoundEnvelope;
 use vidcut_media::analysis::{Level, levels_with};
 use vidcut_media::error::Result;
 
-pub const BETTER_PER_SECOND: u32 = 100;
-pub const FASTER_PER_SECOND: u32 = 25;
+const BETTER_PER_SECOND: u32 = 100;
+const FASTER_PER_SECOND: u32 = 25;
 
 const SPEECH_LOW_HZ: f64 = 300.0;
 const SPEECH_HIGH_HZ: f64 = 3400.0;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Biquad {
     b0: f64,
     b1: f64,
@@ -37,10 +37,7 @@ impl Biquad {
             b2: ((1.0 + cos_w) * 0.5) / a0,
             a1: (-2.0 * cos_w) / a0,
             a2: (1.0 - alpha) / a0,
-            x1: 0.0,
-            x2: 0.0,
-            y1: 0.0,
-            y2: 0.0,
+            ..Self::default()
         }
     }
 
@@ -55,10 +52,7 @@ impl Biquad {
             b2: ((1.0 - cos_w) * 0.5) / a0,
             a1: (-2.0 * cos_w) / a0,
             a2: (1.0 - alpha) / a0,
-            x1: 0.0,
-            x2: 0.0,
-            y1: 0.0,
-            y2: 0.0,
+            ..Self::default()
         }
     }
 
@@ -98,59 +92,6 @@ impl SpeechBand {
         }
         v
     }
-}
-
-#[derive(Default, Clone, Copy)]
-struct Bucket {
-    squares: f64,
-    count: u32,
-}
-
-impl Bucket {
-    fn add(&mut self, v: f64) {
-        self.squares += v * v;
-        self.count += 1;
-    }
-
-    fn rms(&self) -> f32 {
-        if self.count == 0 {
-            0.0
-        } else {
-            (self.squares / f64::from(self.count)).sqrt() as f32
-        }
-    }
-}
-
-pub fn speech_band_rms(
-    samples: &[f32],
-    sample_rate: u32,
-    per_second: u32,
-    speech_filter: bool,
-) -> Vec<f32> {
-    let rate = sample_rate.max(1);
-    let per_second = per_second.max(1);
-    let mut filter = speech_filter.then(|| SpeechBand::new(rate));
-    let mut out = Vec::new();
-    let mut current = Bucket::default();
-    let mut filled = 0usize;
-    for (n, &s) in samples.iter().enumerate() {
-        let bucket = (n as u64 * u64::from(per_second) / u64::from(rate)) as usize;
-        while filled < bucket {
-            out.push(current.rms());
-            current = Bucket::default();
-            filled += 1;
-        }
-        let v = match &mut filter {
-            Some(f) => f.tick(s),
-            None if s.is_finite() => f64::from(s),
-            None => 0.0,
-        };
-        current.add(v);
-    }
-    if !samples.is_empty() {
-        out.push(current.rms());
-    }
-    out
 }
 
 pub fn angle_activity(path: &Path, ordinal: u32, better: bool) -> Result<SoundEnvelope> {
@@ -200,6 +141,59 @@ pub fn angle_activity(path: &Path, ordinal: u32, better: bool) -> Result<SoundEn
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Clone, Copy, Default)]
+    struct Bucket {
+        squares: f64,
+        count: u32,
+    }
+
+    impl Bucket {
+        fn add(&mut self, v: f64) {
+            self.squares += v * v;
+            self.count += 1;
+        }
+
+        fn rms(&self) -> f32 {
+            if self.count == 0 {
+                0.0
+            } else {
+                (self.squares / f64::from(self.count)).sqrt() as f32
+            }
+        }
+    }
+
+    fn speech_band_rms(
+        samples: &[f32],
+        sample_rate: u32,
+        per_second: u32,
+        speech_filter: bool,
+    ) -> Vec<f32> {
+        let rate = sample_rate.max(1);
+        let per_second = per_second.max(1);
+        let mut filter = speech_filter.then(|| SpeechBand::new(rate));
+        let mut out = Vec::new();
+        let mut current = Bucket::default();
+        let mut filled = 0usize;
+        for (n, &s) in samples.iter().enumerate() {
+            let bucket = (n as u64 * u64::from(per_second) / u64::from(rate)) as usize;
+            while filled < bucket {
+                out.push(current.rms());
+                current = Bucket::default();
+                filled += 1;
+            }
+            let v = match &mut filter {
+                Some(f) => f.tick(s),
+                None if s.is_finite() => f64::from(s),
+                None => 0.0,
+            };
+            current.add(v);
+        }
+        if !samples.is_empty() {
+            out.push(current.rms());
+        }
+        out
+    }
 
     fn sine(freq: f64, rate: u32, secs: f64) -> Vec<f32> {
         let len = (f64::from(rate) * secs) as usize;

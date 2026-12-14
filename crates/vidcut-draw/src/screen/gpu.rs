@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use vidcut_project::lru::Lru;
 
 use super::params::PARAMS;
-use super::{MATTE, MIXING, TARGET, blur, light, lut, out, scope, sharpen, vignette};
+use super::{MATTE, MIXING, TARGET, blur, light, lut, out, pipes, scope, sharpen, vignette};
 use vidcut_media::card::{Card, Gate, Offscreen};
 
 pub struct Gpu {
@@ -124,45 +124,17 @@ impl Gpu {
             label: Some("vidcut picture"),
             source: wgpu::ShaderSource::Wgsl(shader().into()),
         });
-        let texture = |binding| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
-            count: None,
-        };
-        let uniform = |binding, has_dynamic_offset| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset,
-                min_binding_size: None,
-            },
-            count: None,
-        };
+        let stage = wgpu::ShaderStages::FRAGMENT;
+        let texture = |binding| pipes::texture(stage, true, binding);
+        let uniform = |binding, dynamic| pipes::uniform(stage, dynamic, binding);
         let sampler_entry = |binding| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
             ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
             count: None,
         };
-        let group_layout = |label, entries: &[wgpu::BindGroupLayoutEntry]| {
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some(label),
-                entries,
-            })
-        };
-        let pipe_layout = |label, layouts: &[Option<&wgpu::BindGroupLayout>]| {
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some(label),
-                bind_group_layouts: layouts,
-                immediate_size: 0,
-            })
-        };
+        let group_layout = |label, entries: &[_]| pipes::group(device, label, entries);
+        let pipe_layout = |label, layouts: &[_]| pipes::layout(device, label, layouts);
         let layout = group_layout(
             "vidcut picture",
             &[
@@ -176,38 +148,20 @@ impl Gpu {
             ],
         );
         let below_layout = group_layout("vidcut below", &[texture(0)]);
-        let pipeline_layout = pipe_layout("vidcut picture", &[Some(&layout)]);
-        let mode_layout = pipe_layout("vidcut composite", &[Some(&layout), Some(&below_layout)]);
+        let pipeline_layout = pipe_layout("vidcut picture", &[&layout]);
+        let mode_layout = pipe_layout("vidcut composite", &[&layout, &below_layout]);
         let made = |label: &str,
                     layout: &wgpu::PipelineLayout,
                     entry: &str,
                     blend: Option<wgpu::BlendState>,
                     format: wgpu::TextureFormat| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("vs"),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some(entry),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
+            pipes::drawing(
+                device,
+                label,
+                Some(layout),
+                (&shader, entry),
+                (format, blend),
+            )
         };
         let picture_pipe =
             |layout, entry, blend, format| made("vidcut picture", layout, entry, blend, format);
@@ -269,7 +223,7 @@ impl Gpu {
             "vidcut title",
             &[sampler_entry(4), uniform(5, true), texture(6)],
         );
-        let lettering_pipeline_layout = pipe_layout("vidcut title", &[Some(&lettering_layout)]);
+        let lettering_pipeline_layout = pipe_layout("vidcut title", &[&lettering_layout]);
         let lettering = made(
             "vidcut title",
             &lettering_pipeline_layout,
@@ -288,7 +242,7 @@ impl Gpu {
             "vidcut move",
             &[uniform(11, true), texture(12), texture(13)],
         );
-        let moving_pipeline_layout = pipe_layout("vidcut move", &[Some(&moving_layout)]);
+        let moving_pipeline_layout = pipe_layout("vidcut move", &[&moving_layout]);
         let moving = picture_pipe(
             &moving_pipeline_layout,
             "fs_motion",
@@ -296,7 +250,7 @@ impl Gpu {
             MIXING,
         );
         let screen_layout = group_layout("vidcut screen", &[uniform(8, false), texture(9)]);
-        let screen_pipeline_layout = pipe_layout("vidcut screen", &[Some(&screen_layout)]);
+        let screen_pipeline_layout = pipe_layout("vidcut screen", &[&screen_layout]);
         let screen = made(
             "vidcut screen",
             &screen_pipeline_layout,

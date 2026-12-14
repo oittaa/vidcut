@@ -23,7 +23,7 @@ pub use vidcut_project::catalog::{
     WHISPER_LARGE_V3_GGUF as WHISPER_LARGE_V3, file_of, speaker_file, speakers_by,
 };
 
-pub fn speaker_name(f: &File) -> &'static str {
+fn speaker_name(f: &File) -> &'static str {
     match f == &MOSS {
         true => SpeakerModel::Moss.name(),
         false => SpeakerModel::Sortformer.name(),
@@ -98,7 +98,7 @@ pub fn needed(dir: &Path, files: &[&File]) -> Vec<Need> {
     needed_for(dir, files, true)
 }
 
-pub fn wanted(asked: &Asked) -> Vec<&'static File> {
+pub(crate) fn wanted(asked: &Asked) -> Vec<&'static File> {
     let mut out: Vec<&'static File> = asked
         .model_file
         .is_none()
@@ -124,7 +124,7 @@ pub struct Options<'a> {
     pub mix: Mix,
 }
 
-pub fn run_id() -> String {
+pub(crate) fn run_id() -> String {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -140,7 +140,7 @@ const LONGEST: f64 = catalog::PIECES.longest_secs;
 const QWEN3_BASE_MB: f64 = catalog::PIECES.qwen3_base_mb;
 const QWEN3_MB_PER_SECOND: f64 = catalog::PIECES.qwen3_mb_per_second;
 
-pub fn longest_piece(
+pub(crate) fn longest_piece(
     arch: &str,
     timed: bool,
     gpu: bool,
@@ -251,7 +251,7 @@ fn get_ready(dir: &Path, files: &[&File], vad: bool, download: bool) -> Result<(
     start(dir, &runtime)
 }
 
-pub fn inspect(dir: &Path, file: &File, download: bool) -> Result<catalog::Found> {
+pub(crate) fn inspect(dir: &Path, file: &File, download: bool) -> Result<catalog::Found> {
     get_ready(dir, &[file], false, download)?;
     crate::models::verify(dir, &[*file])?;
     let path = dir.join(file.name);

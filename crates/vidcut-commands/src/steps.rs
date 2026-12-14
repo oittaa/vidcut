@@ -10,7 +10,7 @@ use vidcut_project::model::{
 };
 use vidcut_project::shared::SharedVec;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Span {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub track: Option<String>,
@@ -209,30 +209,8 @@ impl<T: Node> Tree<T> {
         self.marks.retain(|m| m.step != step);
     }
 
-    pub fn branch(&self, id: u64) -> Option<&Branch<T>> {
-        self.branches.iter().find(|b| b.id() == Some(id))
-    }
-
     pub fn chain(&self, id: u64) -> Option<Vec<&Branch<T>>> {
         chain(&self.branches, id)
-    }
-
-    pub fn map<U>(&self, f: &impl Fn(&T) -> U) -> Tree<U> {
-        fn branch<T, U>(b: &Branch<T>, f: &impl Fn(&T) -> U) -> Branch<U> {
-            Branch {
-                after: b.after,
-                replaced: b.replaced,
-                steps: b.steps.iter().map(f).collect(),
-                branches: b.branches.iter().map(|x| branch(x, f)).collect(),
-            }
-        }
-        Tree {
-            line: self.line.iter().map(f).collect(),
-            done: self.done,
-            branches: self.branches.iter().map(|b| branch(b, f)).collect(),
-            marks: self.marks.clone(),
-            restoring: None,
-        }
     }
 }
 
@@ -257,7 +235,7 @@ impl Steps {
             .map(|m| m.name.as_str())
     }
 
-    pub fn position(&self, id: u64) -> Option<usize> {
+    pub(crate) fn position(&self, id: u64) -> Option<usize> {
         if id == 0 {
             return Some(0);
         }
@@ -669,7 +647,7 @@ impl Counts {
 }
 
 impl Since {
-    pub fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         let mut parts = Vec::new();
         parts.extend(self.clips.words("clip", "clips"));
         parts.extend(self.subtitles.words("subtitle", "subtitles"));
@@ -694,7 +672,7 @@ impl Since {
         }
     }
 
-    pub fn json(&self, step: usize) -> Value {
+    pub(crate) fn json(&self, step: usize) -> Value {
         let mut v = serde_json::to_value(self).unwrap_or_default();
         v["step"] = json!(step);
         v["text"] = json!(self.text());

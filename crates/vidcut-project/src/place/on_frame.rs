@@ -41,7 +41,7 @@ impl OnFrame {
         [mx + cos * ax + sin * ay, my - sin * ax + cos * ay]
     }
 
-    pub fn grid_place(&self, [x, y]: [f64; 2]) -> Option<[f64; 2]> {
+    fn grid_place(&self, [x, y]: [f64; 2]) -> Option<[f64; 2]> {
         let ([w, h], [mx, my]) = (self.size, self.middle);
         let (dx, dy) = (x - mx, y - my);
         let (sin, cos) = self.turn.to_radians().sin_cos();
@@ -60,7 +60,7 @@ impl OnFrame {
         [fw, fh].map(|v| (v - Self::EXACT).ceil())
     }
 
-    pub fn shape_middle(&self) -> [f64; 2] {
+    fn shape_middle(&self) -> [f64; 2] {
         let [x, y, fw, fh] = self.fit;
         [x + fw / 2.0, y + fh / 2.0]
     }
@@ -70,7 +70,7 @@ impl OnFrame {
         [mx + (cx - 0.5) * w, my + (0.5 - cy) * h]
     }
 
-    pub fn shape_place(&self, [x, y]: [f64; 2]) -> Option<[f64; 2]> {
+    fn shape_place(&self, [x, y]: [f64; 2]) -> Option<[f64; 2]> {
         let ([w, h], [mx, my]) = (self.cells(), self.shape_middle());
         (w > 0.0 && h > 0.0).then(|| [0.5 + (x - mx) / w, 0.5 - (y - my) / h])
     }
@@ -95,7 +95,7 @@ impl OnFrame {
     }
 }
 
-pub fn point_value(kind: &EffectKind) -> Option<EffectValue> {
+fn point_value(kind: &EffectKind) -> Option<EffectValue> {
     match kind {
         EffectKind::MosaicBlur(_) => Some(EffectValue::Position),
         EffectKind::Vignette(v) if v.mode() == VignetteMode::Advanced => Some(EffectValue::Center),

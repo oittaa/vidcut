@@ -74,7 +74,7 @@ fn style(settings: &str, place: Place) -> Option<SubtitleStyle> {
     })
 }
 
-pub fn read(source: &str) -> Result<Read> {
+pub(crate) fn read(source: &str) -> Result<Read> {
     let mut lines = source.lines();
     let header = lines.next().unwrap_or("");
     if !header.starts_with("WEBVTT") {
@@ -274,7 +274,7 @@ pub fn settings(place: Place, look: &SubtitleStyle) -> String {
     )
 }
 
-pub fn write(cues: &[Timed], style: &SubtitleStyle) -> String {
+pub(crate) fn write(cues: &[Timed], style: &SubtitleStyle) -> String {
     let mut out = String::from("WEBVTT\n\n");
     let mut colors: Vec<String> = Vec::new();
     for c in cues {
