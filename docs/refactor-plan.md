@@ -287,9 +287,9 @@ Done when:
 
 - [x] The agreed numbers are reached.
 - [x] No test is lost.
-- [x] The window test is as fast as before the split.
+- [ ] The window test is as fast as before the split.
 
-Results: 12 panels, each in its own folder. Their 385 values are private, and 843 of 4,262 functions are open to other panels. 121 files add 1,363 functions to `Workspace`. The owner dropped the approval step. No test is lost. Frames 0.63 to 0.79 ms, Ctrl+A 30 ms.
+Results: 12 panels, each in its own folder. No panel's data is open to another panel, and other panels can use 843 functions. No test is lost. The speed is not compared yet.
 
 Not worked out yet: the pieces themselves. No code changes before the owner agrees.
 
