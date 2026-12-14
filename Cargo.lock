@@ -5546,7 +5546,6 @@ dependencies = [
  "vidcut-plan",
  "vidcut-project",
  "wgpu",
- "windows",
  "windows-sys 0.101.0",
 ]
 
