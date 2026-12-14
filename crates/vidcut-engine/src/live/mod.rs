@@ -209,7 +209,7 @@ struct Live {
     duck_measuring: HashSet<Unmeasured>,
     duck_failed: HashSet<Unmeasured>,
     duck_kept: timeline::DuckKept,
-    coloring: bool,
+    coloring: Option<Arc<Project>>,
     uncolored: Option<Arc<Project>>,
     playheads: vidcut_project::lru::Lru<String, i64, PLAYHEADS_KEPT>,
     open_timeline: Option<(PathBuf, String)>,
@@ -456,7 +456,7 @@ impl Live {
                 }
                 self.schedule_timeline();
             }
-            Msg::Colors(colors) => self.colored(colors),
+            Msg::Colors(of, colors) => self.colored(&of, colors),
             Msg::SoundFailed(e) => self.notice(format!("timeline preview: {e}"), true),
             Msg::DuckWanted(missing) => self.measure_ducking(missing),
             Msg::DuckHeard {

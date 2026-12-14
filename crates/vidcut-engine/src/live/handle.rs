@@ -360,7 +360,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         duck_measuring: HashSet::new(),
         duck_failed: HashSet::new(),
         duck_kept: Default::default(),
-        coloring: false,
+        coloring: None,
         uncolored: None,
         playheads: vidcut_project::lru::Lru::new(),
         open_timeline: None,

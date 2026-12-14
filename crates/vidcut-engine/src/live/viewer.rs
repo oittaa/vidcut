@@ -1553,7 +1553,7 @@ impl Live {
 
     pub(super) fn settled(&self) -> bool {
         let p = &self.player;
-        !self.coloring && (p.shown >= p.motion || p.failure().is_some())
+        self.coloring.is_none() && (p.shown >= p.motion || p.failure().is_some())
     }
 
     pub(super) fn capture_viewer(&mut self) -> u64 {

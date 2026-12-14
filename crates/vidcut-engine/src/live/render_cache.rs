@@ -63,11 +63,7 @@ impl Kept {
         )
     }
 
-    fn with<T>(
-        &self,
-        (project, mode): (&Project, Mode),
-        f: impl FnOnce(&mut Cache, &Setup) -> T,
-    ) -> T {
+    fn with<T>(&self, (project, mode): (&Project, Mode), f: impl FnOnce(&Setup) -> T) -> T {
         let look = self.look(project);
         let slow = |id: &str| slow_media(project, &self.proxies, &self.decodes, id);
         let setup = Setup {
@@ -78,17 +74,25 @@ impl Kept {
             upscaled: &vidcut_ai::upscale::sizes::ai_size,
             look: &look,
         };
-        f(&mut self.lock(), &setup)
+        f(&setup)
     }
 
     fn parts(&self, project: &Project, plan: &RenderPlan) -> Vec<Part> {
         let of = (project, project.settings.render_cache);
-        self.with(of, |cache, setup| cache.parts(plan, setup))
+        let mut at = plan.range.0;
+        self.with(of, |setup| {
+            let parts = plan.video.iter().filter_map(|piece| {
+                let start = at;
+                at += piece.frames();
+                self.lock().part(piece, start, plan, setup)
+            });
+            parts.collect()
+        })
     }
 
     pub(super) fn apply(&self, plan: &mut RenderPlan, project: &Project) {
         let of = (project, project.settings.render_cache);
-        self.with(of, |cache, setup| cache.apply(plan, setup, &Path::is_file));
+        self.with(of, |setup| self.lock().apply(plan, setup, &Path::is_file));
     }
 }
 
@@ -213,9 +217,11 @@ impl Background {
     }
 
     pub(super) fn open(&mut self, project_file: &Path) {
+        self.edits += 1;
+        self.next = None;
+        self.take(None);
         let dir = project_file.parent().map(Path::to_path_buf);
         if self.project_dir != dir {
-            self.stop();
             self.project_dir = dir;
             self.moved();
         }
@@ -271,7 +277,7 @@ impl Background {
         };
         self.indexed();
         let of = (project, project.settings.render_cache);
-        let marked = (self.kept).with(of, |cache, setup| cache.mark(&base, setup, stretch));
+        let marked = (self.kept).with(of, |setup| self.kept.lock().mark(&base, setup, stretch));
         if marked {
             self.done = false;
         }
@@ -601,7 +607,9 @@ impl Background {
         let all = [(base.range.0, base.range.1, None)];
         let spans = spans.unwrap_or(&all);
         let of = (project, Mode::Smart);
-        Some((self.kept).with(of, |cache, setup| keys_in(cache, &base, setup, spans)))
+        Some((self.kept).with(of, |setup| {
+            keys_in(&mut self.kept.lock(), &base, setup, spans)
+        }))
     }
 
     pub(super) fn delete_frames(

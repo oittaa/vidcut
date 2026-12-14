@@ -86,7 +86,7 @@ pub(crate) enum Msg {
         failed: Vec<String>,
         error: Option<String>,
     },
-    Colors(TimelineSpace),
+    Colors(Arc<Project>, TimelineSpace),
     SoundFailed(String),
     DuckWanted(Vec<Unmeasured>),
     DuckHeard {

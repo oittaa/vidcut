@@ -18,7 +18,6 @@ use super::helpers::*;
 use super::player::skipped_to;
 use super::project;
 use super::project::OpenProject;
-
 use super::*;
 use vidcut_project::lookup;
 use vidcut_project::lookup::ClipSpans;
@@ -234,6 +233,9 @@ impl Live {
 
     fn colors_of(&mut self, p: &Arc<Project>, was: Option<TimelineSpace>) -> TimelineSpace {
         self.uncolored = None;
+        if was.is_none() {
+            self.coloring = None;
+        }
         if let Some(colors) = render::unpictured_colors(p) {
             return colors;
         }
@@ -246,21 +248,26 @@ impl Live {
     }
 
     fn color_next(&mut self) {
-        if self.coloring {
+        if self.coloring.is_some() {
             return;
         }
         let Some(p) = self.uncolored.take() else {
             return;
         };
-        let tx = self.tx.clone();
+        let (tx, of) = (self.tx.clone(), p.clone());
         let job = move || {
-            let _ = tx.send(Msg::Colors(render::timeline_colors(&p)));
+            let colors = render::timeline_colors(&of);
+            let _ = tx.send(Msg::Colors(of, colors));
         };
-        self.coloring = vidcut_project::threads::spawn("vidcut-colors", Work::Job, job).is_ok();
+        let spawned = vidcut_project::threads::spawn("vidcut-colors", Work::Job, job);
+        self.coloring = spawned.is_ok().then_some(p);
     }
 
-    pub(super) fn colored(&mut self, colors: TimelineSpace) {
-        self.coloring = false;
+    pub(super) fn colored(&mut self, of: &Arc<Project>, colors: TimelineSpace) {
+        if !(self.coloring.as_ref()).is_some_and(|p| Arc::ptr_eq(p, of)) {
+            return;
+        }
+        self.coloring = None;
         if self.uncolored.is_some() {
             return self.color_next();
         }

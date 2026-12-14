@@ -738,44 +738,45 @@ impl Cache {
         out
     }
 
-    pub fn parts(&mut self, plan: &RenderPlan, setup: &Setup) -> Vec<Part> {
-        let mut out = Vec::new();
-        let mut t = plan.range.0;
-        for piece in &plan.video {
-            let frames = piece.frames();
-            let mut reasons = setup.reasons(piece);
-            if self.marked(piece, setup, plan) {
-                reasons.push(Reason::Drops);
-            }
-            if !reasons.is_empty() {
-                let (whole, clips) = self.levels(piece, setup, plan);
-                let mut cached: Vec<(i64, i64)> = Vec::new();
-                for k in 0..frames as usize {
-                    let played = match &whole {
-                        Some(keys) => self.index.has(&keys[k]),
-                        None => clips.iter().flatten().all(|keys| self.index.has(&keys[k])),
-                    };
-                    if !played {
-                        continue;
-                    }
-                    let at = t + k as i64;
-                    match cached.last_mut() {
-                        Some((_, end)) if *end == at => *end += 1,
-                        _ => cached.push((at, at + 1)),
-                    }
-                }
-                out.push(Part {
-                    start: t,
-                    frames,
-                    reasons,
-                    cached,
-                    upscales: piece.upscales(),
-                    retimes: piece.retimes(),
-                });
-            }
-            t += frames;
+    pub fn part(
+        &mut self,
+        piece: &VideoPiece,
+        start: i64,
+        plan: &RenderPlan,
+        setup: &Setup,
+    ) -> Option<Part> {
+        let frames = piece.frames();
+        let mut reasons = setup.reasons(piece);
+        if self.marked(piece, setup, plan) {
+            reasons.push(Reason::Drops);
         }
-        out
+        if reasons.is_empty() {
+            return None;
+        }
+        let (whole, clips) = self.levels(piece, setup, plan);
+        let mut cached: Vec<(i64, i64)> = Vec::new();
+        for k in 0..frames as usize {
+            let played = match &whole {
+                Some(keys) => self.index.has(&keys[k]),
+                None => clips.iter().flatten().all(|keys| self.index.has(&keys[k])),
+            };
+            if !played {
+                continue;
+            }
+            let at = start + k as i64;
+            match cached.last_mut() {
+                Some((_, end)) if *end == at => *end += 1,
+                _ => cached.push((at, at + 1)),
+            }
+        }
+        Some(Part {
+            start,
+            frames,
+            reasons,
+            cached,
+            upscales: piece.upscales(),
+            retimes: piece.retimes(),
+        })
     }
 
     pub fn next(&mut self, plan: &RenderPlan, setup: &Setup, from: i64, most: i64) -> Option<Job> {
