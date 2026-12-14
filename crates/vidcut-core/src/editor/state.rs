@@ -314,9 +314,13 @@ impl Editor {
     }
 
     pub(crate) fn history_view(&self, n: usize) -> Result<History> {
+        let at = self
+            .saved_head
+            .as_ref()
+            .map(|(_, gen_id, seq)| (*gen_id, *seq, self.base_counts));
         let (undo, redo) = self.view(
             n,
-            |db, nu, nr| db.top(nu, nr, Some(&self.entry_cache)),
+            |db, nu, nr| db.top_at(nu, nr, at, Some(&self.entry_cache)),
             Entry::clone,
         )?;
         Ok(History {
@@ -347,7 +351,11 @@ impl Editor {
             .as_ref()
             .is_some_and(|(path, gen_id, seq)| cache.matches(path, *gen_id, *seq));
         if !synced {
-            db.steps_now(cache)?;
+            let bound = self
+                .saved_head
+                .as_ref()
+                .map(|(_, gen_id, seq)| (*gen_id, *seq));
+            db.steps_up_to(cache, bound)?;
         }
         if self.moved.is_empty() {
             return Ok(cache.steps.clone());

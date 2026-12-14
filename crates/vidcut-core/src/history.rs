@@ -449,13 +449,24 @@ impl HistoryDb {
         Ok(meta)
     }
 
+    #[cfg(test)]
     pub(crate) fn top(
         &self,
         n: usize,
         m: usize,
         cache: Option<&EntryCache>,
     ) -> Result<(Vec<Entry>, Vec<Entry>)> {
-        self.read(|conn| self.top_in(conn, n, m, cache))
+        self.top_at(n, m, None, cache)
+    }
+
+    pub(crate) fn top_at(
+        &self,
+        n: usize,
+        m: usize,
+        at: Option<(u64, i64, (usize, usize))>,
+        cache: Option<&EntryCache>,
+    ) -> Result<(Vec<Entry>, Vec<Entry>)> {
+        self.read(|conn| self.top_in(conn, n, m, at, cache))
     }
 
     fn top_in(
@@ -463,22 +474,28 @@ impl HistoryDb {
         conn: &Connection,
         n: usize,
         m: usize,
+        at: Option<(u64, i64, (usize, usize))>,
         cache: Option<&EntryCache>,
     ) -> Result<(Vec<Entry>, Vec<Entry>)> {
         let meta = Self::read_meta_in(conn)?;
-        let n = n.min(meta.undo);
-        let m = m.min(meta.redo);
-        let d = meta.undo;
+        let (d, r, max_seq) = match at {
+            Some((gen_id, seq, (base_undo, base_redo))) if meta.generation == gen_id => {
+                (base_undo, base_redo, seq)
+            }
+            _ => (meta.undo, meta.redo, i64::MAX),
+        };
+        let n = n.min(d);
+        let m = m.min(r);
         let mut undo = Vec::with_capacity(n);
-        let mut before_seq = i64::MAX;
+        let mut max_undo_seq = max_seq;
         for offset in 0..n {
             let pos = (d - offset) as i64;
             let seq: i64 = conn
                 .query_row(
                     "SELECT seq FROM history_events \
-                     WHERE kind = 0 AND at_pos = ?1 AND seq < ?2 \
+                     WHERE kind = 0 AND at_pos = ?1 AND seq <= ?2 \
                      ORDER BY seq DESC LIMIT 1",
-                    params![pos, before_seq],
+                    params![pos, max_undo_seq],
                     |r| r.get(0),
                 )
                 .optional()
@@ -492,7 +509,7 @@ impl HistoryDb {
                 seq,
                 cache,
             )?);
-            before_seq = seq;
+            max_undo_seq = seq.saturating_sub(1);
         }
         let mut redo = Vec::with_capacity(m);
         if m > 0 {
@@ -500,9 +517,9 @@ impl HistoryDb {
             let mut since: i64 = conn
                 .query_row(
                     "SELECT seq FROM history_events \
-                     WHERE kind = 0 AND at_pos = ?1 \
+                     WHERE kind = 0 AND at_pos = ?1 AND seq <= ?2 \
                      ORDER BY seq DESC LIMIT 1",
-                    params![first_pos],
+                    params![first_pos, max_seq],
                     |r| r.get(0),
                 )
                 .optional()
@@ -520,9 +537,9 @@ impl HistoryDb {
                 let seq: i64 = conn
                     .query_row(
                         "SELECT seq FROM history_events \
-                         WHERE kind = 0 AND at_pos = ?1 AND seq > ?2 \
+                         WHERE kind = 0 AND at_pos = ?1 AND seq > ?2 AND seq <= ?3 \
                          ORDER BY seq DESC LIMIT 1",
-                        params![pos as i64, since],
+                        params![pos as i64, since, max_seq],
                         |r| r.get(0),
                     )
                     .optional()
@@ -551,19 +568,34 @@ impl HistoryDb {
         self.read(|conn| {
             let d = Self::read_meta_in(conn)?.undo;
             if hi <= d {
-                let (undo, _) = self.top_in(conn, d - lo, 0, cache)?;
+                let (undo, _) = self.top_in(conn, d - lo, 0, None, cache)?;
                 Ok(undo.into_iter().skip(d - hi).rev().collect())
             } else {
-                let (_, redo) = self.top_in(conn, 0, hi - d, cache)?;
+                let (_, redo) = self.top_in(conn, 0, hi - d, None, cache)?;
                 Ok(redo.into_iter().skip(lo - d).collect())
             }
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn steps_now(&self, cache: &mut StepsCache) -> Result<bool> {
+        self.steps_up_to(cache, None)
+    }
+
+    pub(crate) fn steps_up_to(
+        &self,
+        cache: &mut StepsCache,
+        bound: Option<(u64, i64)>,
+    ) -> Result<bool> {
         self.read(|conn| {
             let meta = Self::read_meta_in(conn)?;
-            let kept = cache.path == self.path && cache.generation == meta.generation;
+            let ceiling = match bound {
+                Some((gen_id, max_seq)) if meta.generation == gen_id => max_seq,
+                _ => i64::MAX,
+            };
+            let kept = cache.path == self.path
+                && cache.generation == meta.generation
+                && cache.last_seq <= ceiling;
             let (mut steps, after_seq) = if kept {
                 (std::mem::take(&mut cache.steps), cache.last_seq)
             } else {
@@ -573,11 +605,11 @@ impl HistoryDb {
             let mut stmt = conn
                 .prepare_cached(
                     "SELECT seq, kind, at_pos, step_id, step_meta \
-                     FROM history_events WHERE seq > ?1 ORDER BY seq ASC",
+                     FROM history_events WHERE seq > ?1 AND seq <= ?2 ORDER BY seq ASC",
                 )
                 .map_err(|e| db_err(&self.path, e))?;
             let mut rows = stmt
-                .query(params![after_seq])
+                .query(params![after_seq, ceiling])
                 .map_err(|e| db_err(&self.path, e))?;
             let mut last_seq = after_seq;
             while let Some(r) = rows.next().map_err(|e| db_err(&self.path, e))? {
@@ -1400,5 +1432,33 @@ mod tests {
         assert!(db.steps_now(&mut fresh).unwrap());
         assert_eq!(live_cache.last_seq, fresh.last_seq);
         assert_eq!(live_cache.steps, fresh.steps);
+    }
+
+    #[test]
+    fn steps_up_to_ignores_rows_committed_past_bound() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = history(dir.path(), 3);
+        let gen_id = db.meta().unwrap().generation;
+        let mut cache = StepsCache::default();
+        assert!(db.steps_up_to(&mut cache, Some((gen_id, 1))).unwrap());
+        assert_eq!(cache.last_seq, 1);
+        assert_eq!(cache.steps.done, 1);
+
+        assert!(db.steps_up_to(&mut cache, Some((gen_id, 3))).unwrap());
+        assert_eq!(cache.last_seq, 3);
+        assert_eq!(cache.steps.done, 3);
+    }
+
+    #[test]
+    fn top_at_ignores_rows_committed_past_bound() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = history(dir.path(), 2);
+        save(&db, vec![Moved::Undo(1)]);
+        let gen_id = db.meta().unwrap().generation;
+        save(&db, vec![Moved::Step(Box::new(step(3)))]);
+
+        let (undo, redo) = db.top_at(5, 5, Some((gen_id, 3, (1, 1))), None).unwrap();
+        assert_eq!(labels(&undo), ["step 1"]);
+        assert_eq!(labels(&redo), ["step 2"]);
     }
 }

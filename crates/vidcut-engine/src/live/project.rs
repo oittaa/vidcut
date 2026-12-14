@@ -275,6 +275,17 @@ fn needs_db_flush(request: &Request) -> bool {
     )
 }
 
+fn needs_sync_save(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::Project(
+            ProjectCommand::HistoryMark { .. }
+                | ProjectCommand::HistoryUnmark { .. }
+                | ProjectCommand::HistoryRestore { .. }
+        )
+    )
+}
+
 impl OpenProject {
     pub(crate) fn open(path: &Path, create: Option<New>, inbox: Sender<Msg>) -> Result<Self> {
         if let Some(new) = create {
@@ -475,7 +486,7 @@ impl OpenProject {
             };
             return (self.editor.apply(envelope, env, playhead), refreshed);
         }
-        if async_save {
+        if async_save && !needs_sync_save(&envelope.request) {
             let result = self.editor.apply(envelope, env, playhead);
             if let Some((batch, next_queued)) = self.editor.save_batch_from(self.queued_moved)
                 && let Some(tx) = &self.worker_tx

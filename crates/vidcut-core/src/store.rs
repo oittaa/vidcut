@@ -4266,4 +4266,43 @@ mod tests {
         assert_eq!(store.rev().unwrap(), 0);
         assert!(rev_before > 0);
     }
+
+    #[test]
+    fn in_flight_commit_before_apply_save_commit_does_not_double_count_steps_or_undo() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = project_in(dir.path());
+        let (mut editor, mut writer) = store.open_live(1).unwrap();
+        let add_a =
+            Envelope::from_json(json!({"method": "bins.add", "params": {"path": "a"}})).unwrap();
+        editor.apply(add_a, &FakeEnv::default(), None).unwrap();
+        let (batch1, _) = editor.save_batch_from(0).unwrap();
+        let _commit1 = writer.save_batch(&batch1).unwrap().unwrap();
+
+        let add_b =
+            Envelope::from_json(json!({"method": "bins.add", "params": {"path": "b"}})).unwrap();
+        editor.apply(add_b, &FakeEnv::default(), None).unwrap();
+        assert_eq!(editor.project().bins, vec!["a", "b"]);
+        assert_eq!(
+            editor
+                .history_steps(&mut crate::StepsCache::default())
+                .unwrap()
+                .done,
+            2
+        );
+
+        let undo =
+            Envelope::from_json(json!({"method": "history.undo", "params": {"steps": 1}})).unwrap();
+        editor
+            .apply(undo.clone(), &FakeEnv::default(), None)
+            .unwrap();
+        editor.apply(undo, &FakeEnv::default(), None).unwrap();
+        assert!(editor.project().bins.is_empty());
+        assert_eq!(
+            editor
+                .history_steps(&mut crate::StepsCache::default())
+                .unwrap()
+                .done,
+            0
+        );
+    }
 }
