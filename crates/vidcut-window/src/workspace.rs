@@ -1206,8 +1206,8 @@ impl Workspace {
                     .project
                     .as_ref()
                     .map(|p| {
-                        let label = |s: &vidcut_commands::steps::Step| s.label.clone();
-                        (p.history.undo().map(label), p.history.redo().map(label))
+                        let (undo, redo) = (p.history.undo(), p.history.redo());
+                        (undo.map(|s| s.label.clone()), redo.map(|s| s.label.clone()))
                     })
                     .unwrap_or_default();
                 let (undo, redo) = match self.timeline.stripe_steps() {

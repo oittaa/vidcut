@@ -71,10 +71,8 @@ fn trimmed() -> Fixture {
     f
 }
 
-fn steps(f: &Fixture) -> vidcut_commands::steps::Steps {
-    f.editor
-        .history_steps(&mut crate::StepsCache::default())
-        .unwrap()
+fn steps(f: &mut Fixture) -> std::sync::Arc<vidcut_commands::steps::Steps> {
+    f.editor.history_steps().unwrap()
 }
 
 #[test]
@@ -85,7 +83,7 @@ fn a_trims_label_names_the_clip_the_amount_and_the_place() {
         json!({"clip": "c1", "edge": "tail", "by": -12}),
     ));
     assert_eq!(
-        steps(&f).undo().unwrap().label,
+        steps(&mut f).undo().unwrap().label,
         "Trim the end of 1.mp4 by -12 frames at 00:00:02:00 on V1"
     );
 }
@@ -95,7 +93,7 @@ fn a_split_names_the_clip_it_cuts() {
     let mut f = trimmed();
     f.ok(req("edit.split", json!({"at": 60})));
     assert_eq!(
-        steps(&f).undo().unwrap().label,
+        steps(&mut f).undo().unwrap().label,
         "Split 1.mp4 at 00:00:02:10 on V1"
     );
 }
@@ -105,7 +103,7 @@ fn a_split_at_a_timecode_names_the_clip_it_cuts() {
     let mut f = trimmed();
     f.ok(req("edit.split", json!({"at": "00:00:02:10"})));
     assert_eq!(
-        steps(&f).undo().unwrap().label,
+        steps(&mut f).undo().unwrap().label,
         "Split 1.mp4 at 00:00:02:10 on V1"
     );
 }
@@ -116,7 +114,7 @@ fn a_split_at_the_playhead_names_the_clip_and_the_time() {
     let split = vidcut_commands::Envelope::from_json(req("edit.split", json!({"at": "playhead"})));
     f.editor.apply(split.unwrap(), &f.env, Some(60)).unwrap();
     assert_eq!(
-        steps(&f).undo().unwrap().label,
+        steps(&mut f).undo().unwrap().label,
         "Split 1.mp4 at 00:00:02:10 on V1"
     );
 }
@@ -125,7 +123,7 @@ fn a_split_at_the_playhead_names_the_clip_and_the_time() {
 fn a_ripple_delete_takes_place_where_the_clip_was() {
     let mut f = trimmed();
     f.ok(req("edit.delete", json!({"clips": "c1"})));
-    let step = steps(&f).undo().cloned().unwrap();
+    let step = steps(&mut f).undo().cloned().unwrap();
     assert_eq!(
         serde_json::to_value(&step.spans).unwrap(),
         json!([
@@ -142,7 +140,7 @@ fn a_moved_clip_is_where_its_step_happened() {
         "edit.move",
         json!({"clips": "c3", "to": 200, "mode": "overwrite"}),
     ));
-    assert_eq!(steps(&f).undo().unwrap().clips, ["c3", "c4"]);
+    assert_eq!(steps(&mut f).undo().unwrap().clips, ["c3", "c4"]);
 }
 
 #[test]
@@ -154,7 +152,7 @@ fn a_step_records_who_made_it() {
         "client": {"kind": "mcp", "name": "agent"},
     }));
     assert_eq!(
-        serde_json::to_value(&steps(&f).undo().unwrap().by).unwrap(),
+        serde_json::to_value(&steps(&mut f).undo().unwrap().by).unwrap(),
         json!({"kind": "mcp", "name": "agent"})
     );
 }
@@ -169,9 +167,9 @@ fn an_apply_lists_its_commands() {
             {"method": "bins.add", "params": {"path": "b"}},
         ]}),
     ));
-    let step = steps(&f).undo().cloned().unwrap();
+    let step = steps(&mut f).undo().cloned().unwrap();
     assert_eq!(
-        (step.label, step.parts),
+        (step.label.clone(), step.parts.clone()),
         (
             "New bin a and 1 more".to_string(),
             vec!["New bin a".to_string(), "New bin b".into()]
@@ -235,7 +233,7 @@ fn an_appended_range_is_named_in_timecode() {
         json!({"media": "m1", "range": "1s..3s"}),
     ));
     assert_eq!(
-        steps(&f).undo().unwrap().label,
+        steps(&mut f).undo().unwrap().label,
         "Append 1.mp4 00:00:01:00\u{2013}00:00:03:00"
     );
 }
@@ -244,7 +242,7 @@ fn an_appended_range_is_named_in_timecode() {
 fn a_time_in_seconds_is_named_in_timecode() {
     let mut f = trimmed();
     f.ok(req("markers.add", json!({"at": "2s"})));
-    assert_eq!(steps(&f).undo().unwrap().label, "Marker at 00:00:02:00");
+    assert_eq!(steps(&mut f).undo().unwrap().label, "Marker at 00:00:02:00");
 }
 
 #[test]
@@ -257,7 +255,7 @@ fn an_applys_parts_leave_out_its_queries() {
             {"method": "bins.add", "params": {"path": "a"}},
         ]}),
     ));
-    assert_eq!(steps(&f).undo().unwrap().parts, ["New bin a"]);
+    assert_eq!(steps(&mut f).undo().unwrap().parts, ["New bin a"]);
 }
 
 #[test]
@@ -271,7 +269,7 @@ fn editing_a_cue_records_an_item_delta() {
         "subtitles.set",
         json!({"cue": "q1", "text": "Updated"}),
     ));
-    let val = serde_json::to_value(&f.editor.history_view(1).unwrap().undo[0].change).unwrap();
+    let val = serde_json::to_value(&f.editor.history_view(1).unwrap().0[0].change).unwrap();
     assert_eq!(
         val["fields"]["timelines"]["items"]["changed"]["t1"]["fields"]["subtitles"]["items"]["changed"]
             ["S1"]["fields"]["cues"]["items"]["changed"]["q1"]["fields"]["text"],

@@ -198,7 +198,7 @@ struct Live {
     timeline_due: bool,
     seq: u64,
     dirty: bool,
-    answers: Vec<(Reply, Result<Response>)>,
+    answers: Vec<Answering>,
     preview_error: Option<String>,
     history_preview: Option<Arc<HistoryPreview>>,
     preview_wanted: Option<(PreviewAt, u64)>,
@@ -238,8 +238,8 @@ impl Live {
         loop {
             let wake = self.tick(Instant::now());
             self.publish(shared);
-            for (r, result) in self.answers.drain(..) {
-                let _ = r.tx.send(ReplyEvent::Done(result));
+            for a in self.answers.extract_if(.., |a| a.save.is_none()) {
+                reply(Some(a.reply), a.result);
             }
             let msg = match wake {
                 Some(at) => {
@@ -322,11 +322,9 @@ impl Live {
         for (_, _, job) in std::mem::take(&mut self.after_tracks) {
             reply(job.reply, Err(Error::no_instance("the vidcut GUI closed")));
         }
-        for (r, result) in self.answers.drain(..) {
-            let _ = r.tx.send(ReplyEvent::Done(result));
-        }
-        if let Some(open) = self.project.as_mut() {
-            open.close();
+        self.close_project();
+        for a in self.answers.drain(..) {
+            reply(Some(a.reply), a.result);
         }
         if let Some(i) = &self.instance {
             ipc::registry::unregister(i);
@@ -660,20 +658,11 @@ impl Live {
                 self.omarchy_due = Some(Instant::now() + OMARCHY_SETTLES);
             }
             Msg::Previewed { at, rev, result } => changed = self.previewed(at, rev, result),
-            Msg::FileChanged => {
-                let refreshed = match self.project.as_mut().map(OpenProject::reload) {
-                    Some(Ok(changed)) => changed,
-                    Some(Err(e)) => {
-                        self.notice(format!("reloading the project: {}", e.message), true);
-                        false
-                    }
-                    None => false,
-                };
-                if refreshed {
-                    self.refresh_registers();
-                    self.project_changed(None);
-                }
-                changed = refreshed;
+            Msg::FileChanged => changed = self.reload(),
+            Msg::Saved => {
+                let saved = self.project.as_mut().map(OpenProject::saved);
+                let told = self.saved(saved.unwrap_or_default());
+                changed = self.reload() || told;
             }
             Msg::Thumbs { media, wanted, .. }
                 if self.thumbs_wanted.get(&media) != Some(&wanted) =>
@@ -1067,8 +1056,55 @@ impl Live {
         }
     }
 
+    fn reload(&mut self) -> bool {
+        let refreshed = match self.project.as_mut().map(OpenProject::refresh) {
+            Some(Ok(changed)) => changed,
+            Some(Err(e)) => {
+                self.notice(format!("reloading the project: {}", e.message), true);
+                false
+            }
+            None => false,
+        };
+        if refreshed {
+            self.refresh_registers();
+            self.project_changed(None);
+        }
+        refreshed
+    }
+
+    pub(super) fn close_project(&mut self) {
+        let saved = self.project.as_mut().map(OpenProject::close);
+        self.saved(saved.unwrap_or_default());
+    }
+
+    fn saved(&mut self, saved: Vec<vidcut_core::live_file::Saved>) -> bool {
+        let mut told = false;
+        for vidcut_core::live_file::Saved { no, result } in saved {
+            let waiting = |a: &&mut Answering| a.save.is_some_and(|save| save <= no);
+            let warning = result.as_ref().err().map(project::unsaved_warning);
+            for a in self.answers.iter_mut().filter(waiting) {
+                a.save = None;
+                if let (Some(warning), Ok(r)) = (&warning, &mut a.result) {
+                    if r.result.is_object() || r.result.is_null() {
+                        r.result["saved"] = json!(false);
+                    }
+                    r.warnings.push(warning.clone());
+                }
+                told = true;
+            }
+            if let Some(warning) = warning {
+                self.notice(warning, true);
+                told = true;
+            }
+            if let (Ok(true), Some(open)) = (result, &self.project) {
+                open.compact();
+            }
+        }
+        told
+    }
+
     pub(super) fn refresh_registers(&mut self) {
-        let store = self.project.as_ref().map(|o| &o.store);
+        let store = self.project.as_ref().map(|o| &*o.store);
         let (project, global) = crate::registers::load_summaries(store, &self.registers_dir);
         let next = RegistersSnapshot { project, global };
         if *self.registers != next {

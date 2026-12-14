@@ -153,10 +153,12 @@ fn land(p: &mut Project, place: impl Fn(usize, usize, i64) -> Option<i64>) -> Ha
     for (ti, ci, start) in changes.into_iter().rev() {
         match start {
             Some(start) => {
-                let mut c = p.tracks.clip_mut(ti, ci);
-                c.start = start;
-                c.move_head((-start).max(0));
-                moved.insert(c.id.clone());
+                let mut row = p.tracks.clips_mut(ti);
+                row.slide(ci, start - row.view().at(ci).start);
+                if start < 0 {
+                    row.edit(ci).move_head(-start);
+                }
+                moved.insert(row.view().at(ci).id.clone());
             }
             None => drop(p.tracks.clips_mut(ti).remove(ci)),
         }
@@ -241,6 +243,10 @@ pub(crate) fn settle(p: &mut Project, moved: &HashSet<String>) {
             }
             let mut keep = p.tracks.clips_mut(ti);
             keep.sort();
+            if keep.view().are_apart() {
+                k += 1;
+                continue;
+            }
             let mut bumped = Vec::new();
             for c in keep.take_if(|c| moved.contains(&c.id)) {
                 match keep.view().any_within(c.start, c.end()) {

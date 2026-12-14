@@ -29,9 +29,7 @@ impl Live {
     }
 
     pub(super) fn open_project(&mut self, path: &Path, create: Option<project::New>) -> Result<()> {
-        if let Some(old) = self.project.as_mut() {
-            old.close();
-        }
+        self.close_project();
         let open = OpenProject::open(path, create, self.tx.clone())?;
         self.render.open(open.store.path());
         let proxies = AvEnv::for_project(open.store.path()).proxy_dir();
@@ -146,7 +144,7 @@ impl Live {
             self.notice(msg, true);
         }
         let history = match self.project.as_mut().map(OpenProject::steps) {
-            Some(Ok(steps)) => Arc::new(steps),
+            Some(Ok(steps)) => steps,
             Some(Err(e)) => {
                 self.notice(e.message, true);
                 self.project_snap

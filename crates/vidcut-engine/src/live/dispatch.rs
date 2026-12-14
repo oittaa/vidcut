@@ -99,11 +99,11 @@ impl Live {
             }
             Request::Project(ProjectCommand::RegistersList { scope }) => {
                 self.refresh_registers();
-                let store = self.project.as_ref().map(|o| &o.store);
+                let store = self.project.as_ref().map(|o| &*o.store);
                 Step::Now(crate::registers::list(store, scope, &self.registers_dir).map(answer))
             }
             Request::Project(ProjectCommand::RegistersClear { slot, scope }) => {
-                let store = self.project.as_ref().map(|o| &o.store);
+                let store = self.project.as_ref().map(|o| &*o.store);
                 let (reply, updated) = match crate::registers::clear(
                     store,
                     &self.registers_dir,
@@ -1517,7 +1517,7 @@ impl Live {
                 keyframes,
                 ripple,
             }) => {
-                let store = self.project.as_ref().map(|o| &o.store);
+                let store = self.project.as_ref().map(|o| &*o.store);
                 let (next, meta) = match crate::registers::paste_envelope(
                     store,
                     &self.registers_dir,
@@ -2410,7 +2410,7 @@ impl Live {
             return Err(no_project());
         };
         let request = envelope.request.clone();
-        let (mut result, changed) = open.apply(envelope, &env, Some(playhead));
+        let (result, changed) = open.apply(envelope, &env, Some(playhead));
         if changed
             && matches!(
                 request,
@@ -2428,16 +2428,6 @@ impl Live {
             )
         {
             self.multi_alone = false;
-        }
-        let failed = open.save_failed;
-        if let Some(warning) = open.unsaved.take() {
-            self.notice(warning.clone(), true);
-            if let Ok(r) = result.as_mut() {
-                if failed && (r.result.is_object() || r.result.is_null()) {
-                    r.result["saved"] = json!(false);
-                }
-                r.warnings.push(warning);
-            }
         }
         if changed
             && let Request::Media(MediaCommand::BinsRename { path, to }) = &request

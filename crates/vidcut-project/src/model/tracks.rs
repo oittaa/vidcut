@@ -208,6 +208,12 @@ impl<'a> Clips<'a> {
         Some(self.table.get(placed.no))
     }
 
+    pub fn are_apart(&self) -> bool {
+        let mut end = i64::MIN;
+        self.placed()
+            .all(|c| c.start >= std::mem::replace(&mut end, c.end()))
+    }
+
     pub fn any_within(&self, a: i64, b: i64) -> bool {
         !self.range(a, b).is_empty()
     }
@@ -483,6 +489,12 @@ impl Tracks {
             orders(h).enumerate().map(named)
         });
         rows.collect()
+    }
+
+    pub fn bytes_apart(&self, was: &Self) -> usize {
+        let transitions = (self.heads.iter().zip(was.heads.iter()))
+            .map(|(a, b)| a.transitions.bytes_apart(&b.transitions));
+        self.table.bytes_apart(&was.table) + transitions.sum::<usize>()
     }
 
     pub fn may_be_masked(&self) -> bool {
@@ -870,6 +882,11 @@ impl RowMut<'_> {
                 change(&mut self.edit(at));
             }
         }
+    }
+
+    pub fn slide(&mut self, at: usize, by: i64) {
+        let table = &mut *self.table;
+        (self.order.clips).change(at..at + 1, |c| table.slide(c, by));
     }
 
     pub fn shift_from(&mut self, start: i64, by: i64) {
