@@ -13,7 +13,7 @@
 # (fmt, clippy, unit, integration and doc tests; --fast: `scripts/check.sh`).
 # Without a GPU, display or audio device in the container, the GPU, GUI and
 # audio-device tests stay off (they are features).
-# `-- COMMAND...` runs that instead, e.g. `-- bash` or `-- cargo test -p vidcut-av`.
+# `-- COMMAND...` runs that instead, e.g. `-- bash` or `-- cargo test -p vidcut-media`.
 #
 # Caches are Docker volumes, never the repository: vidcut-ffmpeg-cargo (the
 # crates, shared), vidcut-ffmpeg-target-TARGET (cargo's target directory),

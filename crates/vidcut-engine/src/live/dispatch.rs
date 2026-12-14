@@ -1780,7 +1780,7 @@ impl Live {
                 let wanted = self.ai_missing(&media.to_vec(), upscale, upscaler);
                 let fetch = move || {
                     for u in wanted {
-                        vidcut_av::upscale::get_ready(&dirs::models(), u, true).map_err(|e| {
+                        vidcut_ai::upscale::get_ready(&dirs::models(), u, true).map_err(|e| {
                             crate::export::av_error(
                                 &e,
                                 vidcut_project::ErrorCode::Media,
@@ -1799,14 +1799,14 @@ impl Live {
                 let (retimes, upscalers) = self.models_missing(&envelope.request);
                 let fetch = move || {
                     let dir = dirs::models();
-                    let failed = |e: vidcut_av::Error| {
+                    let failed = |e: vidcut_media::Error| {
                         crate::export::av_error(&e, vidcut_project::ErrorCode::Media, String::new())
                     };
                     for r in retimes {
-                        vidcut_av::interpolate::get_ready(&dir, r, true).map_err(failed)?;
+                        vidcut_ai::interpolate::get_ready(&dir, r, true).map_err(failed)?;
                     }
                     for u in upscalers {
-                        vidcut_av::upscale::get_ready(&dir, u, true).map_err(failed)?;
+                        vidcut_ai::upscale::get_ready(&dir, u, true).map_err(failed)?;
                     }
                     Ok(())
                 };
@@ -1841,10 +1841,10 @@ impl Live {
                 ..
             }) if lookup::isolation_runs(voice_isolation_on, voice_isolation)
                 && !envelope.dry_run
-                && !vidcut_av::isolate::needed(&dirs::models()).is_empty() =>
+                && !vidcut_ai::isolate::needed(&dirs::models()).is_empty() =>
             {
                 let fetch = || {
-                    vidcut_av::isolate::get_ready(&dirs::models(), true).map_err(|e| {
+                    vidcut_ai::isolate::get_ready(&dirs::models(), true).map_err(|e| {
                         crate::export::av_error(&e, vidcut_project::ErrorCode::Media, String::new())
                     })
                 };

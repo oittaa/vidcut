@@ -1338,7 +1338,7 @@ pub fn command() -> Command {
         .version(format!(
             "{} (FFmpeg {})",
             vidcut_engine::system::build(),
-            vidcut_av::ffmpeg_version()
+            vidcut_media::ffmpeg_version()
         ))
         .about("A simple, fully scriptable video cutting tool.")
         .long_about(

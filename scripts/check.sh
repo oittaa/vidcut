@@ -40,7 +40,7 @@ grep -E '^crates/.*\.(rs|wgsl)$' "$tmp_check/all_files" > "$tmp_check/code_files
 step "no binary files"
 # Media and test data live in $VIDCUT_TEST_DATA, never in git.
 empty_tree=$(git hash-object -t tree /dev/null)
-binary=$(git diff --cached --numstat "$empty_tree" | awk -F'\t' '$1 == "-" && $3 != "crates/vidcut-av/src/auto_color.safetensors" { print $3 }')
+binary=$(git diff --cached --numstat "$empty_tree" | awk -F'\t' '$1 == "-" && $3 != "crates/vidcut-draw/src/auto_color.safetensors" { print $3 }')
 if [[ -n "$binary" ]]; then
   echo "binary files can't go in git (test data belongs in \$VIDCUT_TEST_DATA):" >&2
   printf '%s\n' "$binary" | sed 's/^/  /' >&2
@@ -90,7 +90,7 @@ resolve_refs=$(
         s = low
         gsub(/davinci[_ ]?wide[_ ]?gamut/, "", s)
         gsub(/davinci[_ ]?intermediate/, "", s)
-        if (f ~ /^crates\/(vidcut-(project|plan|edit)\/src\/(model\/effects|ops\/picture|place\/effects|place\/tests\/effects)|vidcut-av\/src\/screen\/blur\/effects|vidcut-window\/src\/inspector\/effects)\.rs$/) {
+        if (f ~ /^crates\/(vidcut-(project|plan|edit)\/src\/(model\/effects|ops\/picture|place\/effects|place\/tests\/effects)|vidcut-draw\/src\/screen\/blur\/effects|vidcut-window\/src\/inspector\/effects)\.rs$/) {
           gsub(/davinci/, "", s)
         }
         if (s ~ /davinci/) {
@@ -117,7 +117,7 @@ subprocs=$(
     }' < "$tmp_check/rs_files"
 )
 if [[ -n "$subprocs" ]]; then
-  echo "ffmpeg/ffprobe subprocesses are forbidden (link FFmpeg via vidcut-av):" >&2
+  echo "ffmpeg/ffprobe subprocesses are forbidden (link FFmpeg via vidcut-media):" >&2
   printf '%s\n' "$subprocs" | sed 's/^/  /' >&2
   exit 1
 fi
@@ -179,10 +179,12 @@ dep_err=$(
       may["vidcut-plan"] = may["vidcut-commands"] = "project"
       may["vidcut-edit"] = may["vidcut-bridge"] = "project|commands"
       may["vidcut-core"] = "project|plan|commands|edit"
-      may["vidcut-av"] = "project|plan"
+      may["vidcut-media"] = "project|plan"
+      may["vidcut-ai"] = may["vidcut-draw"] = "project|plan|media"
+      may["vidcut-play"] = "project|plan|media|ai|draw"
       may["vidcut-window"] = "project|commands|bridge"
-      may["vidcut-engine"] = "project|plan|commands|edit|bridge|core|av"
-      no["vidcut-av"] = no["vidcut-engine"] = "eframe|egui|clap"
+      may["vidcut-engine"] = "project|plan|commands|edit|bridge|core|media|ai|draw|play"
+      no["vidcut-media"] = no["vidcut-ai"] = no["vidcut-draw"] = no["vidcut-play"] = no["vidcut-engine"] = "eframe|egui|clap"
       no["vidcut-bridge"] = "eframe|egui|clap|ffmpeg-next|cpal"
       no["vidcut-window"] = "clap|ffmpeg-next|cpal"
     }
@@ -200,42 +202,6 @@ dep_err=$(
 if [[ -n "$dep_err" ]]; then
   echo "crate dependency boundary violation:" >&2
   printf '%s\n' "$dep_err" | sed 's/^/  /' >&2
-  exit 1
-fi
-
-step "parts of the video block"
-# Reading files uses none of the other parts, AI and drawing use reading files,
-# playback and export use all. lib.rs belongs to reading files.
-part_err=$(
-  LC_ALL=C awk '
-    BEGIN {
-      list("reading", "error cancel control progress pool first turns barcode beep testdata sound sound_header npy parts buffers copies gpus cuda hw card memory color hdr dovi decode media_tags probe fixture route metal surface frame_processor waveform analysis compute")
-      list("AI", "models weights upscale interpolate subjects salience transcribe speech_api voices isolate denoise smart_switch vittrack")
-      list("drawing", "screen burn make normalize lens thumbs auto_color codes light")
-      list("playback", "player export proxy render_cache plugins reverb stretch hdr_check mask tracking stabilize")
-    }
-    function list(part, names,   i, n, name) {
-      n = split(names, name, " ")
-      for (i = 1; i <= n; i++) of[name[i]] = part
-    }
-    FNR == 1 {
-      split(FILENAME, path, "/"); module = path[4]; sub(/[.]rs$/, "", module)
-      part = module == "lib" ? "reading" : of[module]
-      if (!part) printf "%s: give the module %s a part in scripts/check.sh\n", FILENAME, module
-    }
-    part != "playback" {
-      if (/crate::[{]/) printf "%s:%d: import each module on a line of its own\n", FILENAME, FNR
-      rest = $0
-      while (match(rest, /crate::[a-z0-9_]+/)) {
-        used = substr(rest, RSTART + 7, RLENGTH - 7); rest = substr(rest, RSTART + RLENGTH)
-        if (used in of && of[used] != "reading" && of[used] != part)
-          printf "%s:%d: %s (%s) must not use %s (%s)\n", FILENAME, FNR, module, part, used, of[used]
-      }
-    }' $(grep '^crates/vidcut-av/src/' "$tmp_check/rs_files")
-)
-if [[ -n "$part_err" ]]; then
-  echo "a part of the video block uses a part that it must not use:" >&2
-  printf '%s\n' "$part_err" | sed 's/^/  /' >&2
   exit 1
 fi
 
@@ -300,7 +266,7 @@ thread_err=$(
     /^#\[cfg\(test\)\]/ { tests = 1 }
     tests { next }
     FILENAME ~ /\/examples\// { next }
-    FILENAME !~ /^crates\/vidcut-(av|commands)\// && FILENAME != "crates/vidcut-project/src/threads.rs" {
+    FILENAME !~ /^crates\/vidcut-(media|ai|draw|play|commands)\// && FILENAME != "crates/vidcut-project/src/threads.rs" {
       if ($0 ~ /thread::(spawn|Builder::new)([^A-Za-z0-9_]|$)/) {
         printf "%s:%d: must spawn threads via threads::spawn or threads::scoped: %s\n", FILENAME, FNR, $0
       }
@@ -369,15 +335,15 @@ fi
 step "float intermediate formats in screen/"
 # Intermediate GPU passes in screen/ must stay in 32-bit float (MIXING/MATTE).
 # Non-f32 TextureFormats belong only in out.rs, the viewer TARGET constant, and
-# 8-bit title upload. Decoded pictures have theirs in card/.
+# 8-bit title upload. Decoded pictures have theirs in card/ of vidcut-media.
 non_float_fmt=$(
-  grep -E '^crates/vidcut-av/src/screen/.*\.rs$' "$tmp_check/all_files" \
-    | grep -v -E '^crates/vidcut-av/src/screen/(tests/|out\.rs$)' \
+  grep -E '^crates/vidcut-draw/src/screen/.*\.rs$' "$tmp_check/all_files" \
+    | grep -v -E '^crates/vidcut-draw/src/screen/(tests/|out\.rs$)' \
     | LC_ALL=C xargs awk '
       {
         line = $0
-        if (FILENAME == "crates/vidcut-av/src/screen/mod.rs" && line ~ /^const TARGET: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;$/) next
-        if (FILENAME == "crates/vidcut-av/src/screen/mix.rs" && line ~ /^[ \t]*\(wgpu::TextureFormat::Rgba8Unorm, 4\)$/) next
+        if (FILENAME == "crates/vidcut-draw/src/screen/mod.rs" && line ~ /^const TARGET: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;$/) next
+        if (FILENAME == "crates/vidcut-draw/src/screen/mix.rs" && line ~ /^[ \t]*\(wgpu::TextureFormat::Rgba8Unorm, 4\)$/) next
         if (line ~ /(^|[^A-Za-z0-9_])(R8|Rg8|Rgba8|Bgra8|R16|Rg16|Rgba16|Rgb10a2|Rg11b10)[A-Za-z0-9_]*/) {
           printf "%s:%d:%s\n", FILENAME, FNR, line
         }
@@ -477,9 +443,10 @@ case "$mode" in
     step "unit tests"
     cargo test --workspace --lib --examples --benches ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@"
     step "dev-tools"
-    cargo clippy -p vidcut-av --all-targets --features dev-tools ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@" -- -D warnings
+    dev_tools=(-p vidcut-media -p vidcut-ai -p vidcut-play --features vidcut-media/dev-tools,vidcut-play/dev-tools)
+    cargo clippy "${dev_tools[@]}" --all-targets ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@" -- -D warnings
     cargo clippy -p vidcut --example gui_speed --features profile ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@" -- -D warnings
-    cargo test -p vidcut-av --lib --examples --features dev-tools ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@"
+    cargo test "${dev_tools[@]}" --lib --examples ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@"
     step "doc tests"
     cargo test --workspace --doc ${cargo_quiet[@]+"${cargo_quiet[@]}"} "$@"
     ;;

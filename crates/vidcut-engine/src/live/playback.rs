@@ -358,10 +358,10 @@ impl Live {
                     });
                     let result = match cached {
                         Some(w) => Ok(w),
-                        None => vidcut_av::waveform::waveform(&path, 0, WAVEFORM_RATE, channels)
+                        None => vidcut_media::waveform::waveform(&path, 0, WAVEFORM_RATE, channels)
                             .map(|mut w| {
                                 w.sources =
-                                    vidcut_av::waveform::sources(&path, streams, WAVEFORM_RATE);
+                                    vidcut_media::waveform::sources(&path, streams, WAVEFORM_RATE);
                                 w
                             })
                             .map_err(|e| e.to_string())
@@ -629,7 +629,7 @@ impl Live {
                 open.project(),
                 &self.proxy_dir,
                 Path::is_file,
-                |m, s| s.ai() && vidcut_av::upscale::unfit(m, s.upscaler, timeline).is_some(),
+                |m, s| s.ai() && vidcut_ai::upscale::unfit(m, s.upscaler, timeline).is_some(),
             );
         }
         plan
@@ -728,7 +728,7 @@ impl Live {
             p,
             &self.proxy_dir,
             Path::is_file,
-            |m, s| s.ai() && vidcut_av::upscale::unfit(m, s.upscaler, colors).is_some(),
+            |m, s| s.ai() && vidcut_ai::upscale::unfit(m, s.upscaler, colors).is_some(),
         );
         stub.video
     }

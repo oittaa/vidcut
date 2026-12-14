@@ -10,7 +10,7 @@ kept, then steps back STEPS frames (100), one request each.
 MB are values of player.video_memory_mb to try (1024 8192). CLIP=FILE
 times another clip, AT=TIME seeks elsewhere (9.5s). Needs release builds:
 `cargo build --release -p vidcut` and
-`cargo build --release -p vidcut-av --example make_fixture`. Everything it
+`cargo build --release -p vidcut-media --example make_fixture`. Everything it
 writes, the preferences too, goes to a temporary folder.
 """
 

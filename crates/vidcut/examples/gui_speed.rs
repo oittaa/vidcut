@@ -701,7 +701,7 @@ const FOLDERS: [(&str, &str); 3] = [
 ];
 
 fn media((folder, file): &(&str, &str)) -> PathBuf {
-    let root = vidcut_av::testdata::root();
+    let root = vidcut_media::testdata::root();
     root.join("media").join(folder).join(file)
 }
 

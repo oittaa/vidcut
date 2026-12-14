@@ -3,9 +3,9 @@
 # Ubuntu 26.04's own FFmpeg 8.0 is `lts`. The others are built by
 # scripts/ffmpeg/build-ffmpeg.sh into /opt/ffmpeg:
 #
-#   scripts/with-ffmpeg.sh 8.1 -- cargo test -p vidcut-av --lib
-#   scripts/with-ffmpeg.sh 9.0.2 -- cargo test -p vidcut-av --lib
-#   scripts/with-ffmpeg.sh lts -- cargo test -p vidcut-av --lib
+#   scripts/with-ffmpeg.sh 8.1 -- cargo test -p vidcut-media --lib
+#   scripts/with-ffmpeg.sh 9.0.2 -- cargo test -p vidcut-media --lib
+#   scripts/with-ffmpeg.sh lts -- cargo test -p vidcut-media --lib
 #
 # 8.1 is FFmpeg 8.1.3. 9.0.2 is the release in scripts/ffmpeg/release.env.
 # Each build gets its own cargo target directory: the bindings come from

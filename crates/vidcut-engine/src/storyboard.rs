@@ -2,9 +2,9 @@ use std::path::Path;
 use vidcut_project::threads::Work;
 
 use serde_json::{Value, json};
-use vidcut_av::export::renderer::{Finish, FrameReader};
-use vidcut_av::export::video::Sizes;
 use vidcut_plan::render::{self, VideoPiece};
+use vidcut_play::export::renderer::{Finish, FrameReader};
+use vidcut_play::export::video::Sizes;
 use vidcut_project::model::{Project, TrackKind};
 use vidcut_project::time::{RangeSpec, Rational, TimeSpec};
 use vidcut_project::{Error, ErrorCode, Result};
@@ -140,7 +140,7 @@ pub fn render(
             "x": x, "y": y, "width": w, "height": h,
         }));
     }
-    let png = vidcut_av::buffers::png_rgba(cw as u32, ch as u32, &canvas)
+    let png = vidcut_media::buffers::png_rgba(cw as u32, ch as u32, &canvas)
         .map_err(|e| crate::export::av_error(&e, ErrorCode::Export, String::new()))?;
     vidcut_project::temp::write(out, &png)
         .map_err(|e| Error::new(ErrorCode::Export, format!("{}: {e}", out.display())))?;
@@ -159,7 +159,7 @@ fn pictures(
     let decoding = crate::preferences::gpu_decoding();
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get().min(6));
     let chunk = cells.len().div_ceil(threads);
-    let cancel = vidcut_av::cancel::current();
+    let cancel = vidcut_media::cancel::current();
     std::thread::scope(|s| {
         let handles = cells
             .chunks(chunk)
@@ -169,7 +169,7 @@ fn pictures(
                 let decoding = &decoding;
                 let name = format!("vidcut-story-{i}");
                 vidcut_project::threads::scoped(s, name, Work::current(), move || {
-                    let _guard = cancel.map(vidcut_av::cancel::Guard::set);
+                    let _guard = cancel.map(vidcut_media::cancel::Guard::set);
                     let mut reader = match decoding.own_decoder() {
                         Some(gpu) => FrameReader::decoding_on(gpu),
                         None => FrameReader::default(),
@@ -202,8 +202,8 @@ fn pictures(
     })
 }
 
-fn from_av(e: vidcut_av::error::Error) -> Error {
-    if vidcut_av::cancel::is_cancelled(&e) {
+fn from_av(e: vidcut_media::error::Error) -> Error {
+    if vidcut_media::cancel::is_cancelled(&e) {
         Error::new(ErrorCode::Cancelled, "cancelled")
     } else {
         crate::export::av_error(&e, ErrorCode::Export, String::new())

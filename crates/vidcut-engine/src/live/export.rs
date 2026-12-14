@@ -36,11 +36,11 @@ impl Live {
         (
             retimes
                 .into_iter()
-                .filter(|r| !vidcut_av::interpolate::needed(&dir, *r).is_empty())
+                .filter(|r| !vidcut_ai::interpolate::needed(&dir, *r).is_empty())
                 .collect(),
             upscalers
                 .into_iter()
-                .filter(|u| !vidcut_av::upscale::needed(&dir, *u).is_empty())
+                .filter(|u| !vidcut_ai::upscale::needed(&dir, *u).is_empty())
                 .collect(),
         )
     }
@@ -61,7 +61,7 @@ impl Live {
         };
         lookup::ai_upscalers(open.project(), media, &set)
             .into_iter()
-            .filter(|u| !vidcut_av::upscale::needed(&dirs::models(), *u).is_empty())
+            .filter(|u| !vidcut_ai::upscale::needed(&dirs::models(), *u).is_empty())
             .collect()
     }
 
@@ -81,7 +81,7 @@ impl Live {
         let d = vidcut_project::duck::patched(p, track, set).ok()?;
         let isolate = lookup::isolation_runs(*voice_isolation_on, *voice_isolation)
             && *download
-            && !vidcut_av::isolate::needed(&dirs::models()).is_empty();
+            && !vidcut_ai::isolate::needed(&dirs::models()).is_empty();
         let detect = d.detect();
         let needed: Vec<(vidcut_project::model::Media, u32)> = match d.on {
             true => vidcut_plan::render::ducking::sounds(p, track, &d)
@@ -104,7 +104,7 @@ impl Live {
         let tx = self.tx.clone();
         Some(plain(move || {
             if isolate {
-                vidcut_av::isolate::get_ready(&dirs::models(), true).map_err(|e| {
+                vidcut_ai::isolate::get_ready(&dirs::models(), true).map_err(|e| {
                     crate::export::av_error(&e, vidcut_project::ErrorCode::Media, String::new())
                 })?;
             }
@@ -548,7 +548,7 @@ impl Live {
         info.project_path = Some(project_path.clone());
         let title = info.title.clone();
         let export_ctrl = jobs::ExportControl {
-            render: vidcut_av::control::RenderControl::new(cancel.clone()),
+            render: vidcut_media::control::RenderControl::new(cancel.clone()),
             latest_project: Arc::new(std::sync::Mutex::new(None)),
             project_path: project_path.clone(),
             timeline,
@@ -694,7 +694,7 @@ impl Live {
             info.project_path = Some(project_path.clone());
             let title = info.title.clone();
             let export_ctrl = jobs::ExportControl {
-                render: vidcut_av::control::RenderControl::new(cancel.clone()),
+                render: vidcut_media::control::RenderControl::new(cancel.clone()),
                 latest_project: Arc::new(std::sync::Mutex::new(None)),
                 project_path: project_path.clone(),
                 timeline,
@@ -761,7 +761,7 @@ impl Live {
                         })));
                     }
                 };
-            let _guard = vidcut_av::cancel::Guard::set(cancel.clone());
+            let _guard = vidcut_media::cancel::Guard::set(cancel.clone());
             let mut rendered_clips = Vec::new();
             let result = crate::session::export_media(
                 &project,
@@ -812,7 +812,7 @@ impl Live {
 
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub(super) fn follow_budget(&mut self) {
-        vidcut_av::player::set_budget(crate::preferences::player_budget());
+        vidcut_play::player::set_budget(crate::preferences::player_budget());
     }
 
     #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
@@ -821,7 +821,7 @@ impl Live {
         if self.hearing > 0 {
             budget.video = Some(budget.video.map_or(HEARING_VIDEO, |v| v.min(HEARING_VIDEO)));
         }
-        vidcut_av::player::set_budget(budget);
+        vidcut_play::player::set_budget(budget);
     }
 
     pub(super) fn start_encode(
@@ -859,7 +859,7 @@ impl Live {
         let _ = vidcut_project::threads::spawn(format!("vidcut-{id}"), Work::Job, move || {
             let _ = gate.recv();
             let stopped = cancel.load(Ordering::Relaxed);
-            let _guard = vidcut_av::cancel::Guard::set(cancel);
+            let _guard = vidcut_media::cancel::Guard::set(cancel);
             let _noting = job_notes(&tx, &id);
             let _report = {
                 let (tx, id) = (tx.clone(), id.clone());
@@ -867,7 +867,7 @@ impl Live {
                 let mut stage = None;
                 let mut file: Option<PathBuf> = None;
                 let mut output = 0;
-                vidcut_av::progress::Guard::set(Box::new(
+                vidcut_media::progress::Guard::set(Box::new(
                     move |out: &Path, p: vidcut_project::export::notes::Progress| {
                         match &file {
                             Some(f) if f == out => {}

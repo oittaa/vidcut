@@ -5331,28 +5331,26 @@ dependencies = [
  "shlex",
  "tempfile",
  "tracing",
- "vidcut-av",
  "vidcut-bridge",
  "vidcut-commands",
  "vidcut-core",
+ "vidcut-draw",
  "vidcut-edit",
  "vidcut-engine",
+ "vidcut-media",
  "vidcut-plan",
+ "vidcut-play",
  "vidcut-project",
  "vidcut-window",
  "windows-sys 0.101.0",
 ]
 
 [[package]]
-name = "vidcut-av"
+name = "vidcut-ai"
 version = "0.1.0"
 dependencies = [
- "ash",
  "block2 0.6.2",
- "cosmic-text",
- "cpal",
  "exr",
- "ffmpeg-next",
  "flate2",
  "libc",
  "libloading 0.9.1",
@@ -5362,30 +5360,22 @@ dependencies = [
  "objc2-core-media",
  "objc2-core-video",
  "objc2-foundation 0.3.2",
- "objc2-io-surface",
  "objc2-metal 0.3.2",
  "objc2-video-toolbox",
- "pollster",
  "rustfft",
- "serde",
  "serde_json",
  "sha2",
- "skrifa 0.50.0",
  "tar",
  "tempfile",
- "thiserror 2.0.21",
  "tract-onnx",
  "transcribe-cpp",
  "transcribe-cpp-sys",
- "unicode-properties",
- "unicode-script",
  "ureq",
+ "vidcut-media",
  "vidcut-plan",
  "vidcut-project",
  "wgpu",
  "windows",
- "windows-sys 0.101.0",
- "zeno",
  "zip",
 ]
 
@@ -5426,6 +5416,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "vidcut-draw"
+version = "0.1.0"
+dependencies = [
+ "cosmic-text",
+ "exr",
+ "naga",
+ "objc2-metal 0.3.2",
+ "rustfft",
+ "serde",
+ "serde_json",
+ "skrifa 0.50.0",
+ "tempfile",
+ "unicode-properties",
+ "unicode-script",
+ "vidcut-media",
+ "vidcut-plan",
+ "vidcut-project",
+ "wgpu",
+ "zeno",
+]
+
+[[package]]
 name = "vidcut-edit"
 version = "0.1.0"
 dependencies = [
@@ -5455,18 +5467,52 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml",
- "vidcut-av",
+ "vidcut-ai",
  "vidcut-bridge",
  "vidcut-commands",
  "vidcut-core",
+ "vidcut-draw",
  "vidcut-edit",
+ "vidcut-media",
  "vidcut-plan",
+ "vidcut-play",
  "vidcut-project",
  "wgpu",
  "windows",
  "windows-sys 0.101.0",
  "zbus",
  "zip",
+]
+
+[[package]]
+name = "vidcut-media"
+version = "0.1.0"
+dependencies = [
+ "ash",
+ "exr",
+ "ffmpeg-next",
+ "libc",
+ "libloading 0.9.1",
+ "naga",
+ "objc2 0.6.5",
+ "objc2-core-foundation",
+ "objc2-core-media",
+ "objc2-core-video",
+ "objc2-foundation 0.3.2",
+ "objc2-io-surface",
+ "objc2-metal 0.3.2",
+ "objc2-video-toolbox",
+ "pollster",
+ "rustfft",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "vidcut-plan",
+ "vidcut-project",
+ "wgpu",
+ "windows",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -5479,6 +5525,29 @@ dependencies = [
  "sha2",
  "tempfile",
  "vidcut-project",
+]
+
+[[package]]
+name = "vidcut-play"
+version = "0.1.0"
+dependencies = [
+ "cpal",
+ "exr",
+ "flate2",
+ "libc",
+ "libloading 0.9.1",
+ "rustfft",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "vidcut-ai",
+ "vidcut-draw",
+ "vidcut-media",
+ "vidcut-plan",
+ "vidcut-project",
+ "wgpu",
+ "windows",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

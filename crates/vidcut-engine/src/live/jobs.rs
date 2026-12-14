@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 #[derive(Clone)]
 pub(crate) struct ExportControl {
-    pub(crate) render: Arc<vidcut_av::control::RenderControl>,
+    pub(crate) render: Arc<vidcut_media::control::RenderControl>,
     pub(crate) latest_project: Arc<Mutex<Option<vidcut_project::Project>>>,
     pub(crate) project_path: PathBuf,
     pub(crate) timeline: Option<String>,

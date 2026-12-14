@@ -3,10 +3,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use vidcut_av::card::Offscreen;
-use vidcut_av::player::{Config, ManualOutput, Player};
-use vidcut_av::screen::scope::{LARGEST, SMALLEST, marks};
-use vidcut_av::screen::{Screen, Shown, drawing};
+use vidcut_draw::screen::scope::{LARGEST, SMALLEST, marks};
+use vidcut_draw::screen::{Screen, Shown, drawing};
+use vidcut_media::card::Offscreen;
+use vidcut_play::player::{Config, ManualOutput, Player};
 use vidcut_project::playback::SubtitleView;
 use vidcut_project::preferences::Scope;
 use vidcut_project::time::TimeSpec;
@@ -34,17 +34,17 @@ impl Frame {
                 p.end()
             )));
         }
-        vidcut_av::card::retry_lost();
-        let offscreen = vidcut_av::card::offscreen().map_err(|e| failed(&e))?;
+        vidcut_media::card::retry_lost();
+        let offscreen = vidcut_media::card::offscreen().map_err(|e| failed(&e))?;
         let (info, gpu) = (&offscreen.adapter, drawing(&offscreen));
-        vidcut_av::gpus::set_viewer_gpu(vidcut_av::gpus::adapter_id(
+        vidcut_media::gpus::set_viewer_gpu(vidcut_media::gpus::adapter_id(
             info.vendor,
             info.device,
             &info.device_pci_bus_id,
         ));
         let plan = vidcut_plan::render::flatten_video(p, t, t + 1)?;
         if let Some(lut) = &plan.output_lut {
-            vidcut_av::screen::load_lut(lut).map_err(|e| Error::invalid(e.to_string()))?;
+            vidcut_draw::screen::load_lut(lut).map_err(|e| Error::invalid(e.to_string()))?;
         }
         let config = Config {
             audio_scrubbing: false,
@@ -87,7 +87,7 @@ impl Frame {
             true => shown
                 .scales
                 .iter()
-                .map(|&k| vidcut_av::screen::kernel(k))
+                .map(|&k| vidcut_draw::screen::kernel(k))
                 .collect(),
             false => Vec::new(),
         };
@@ -109,7 +109,7 @@ impl Frame {
 }
 
 fn write_png(out: &Path, image: &vidcut_project::image::Image) -> Result<()> {
-    let png = vidcut_av::buffers::png_rgba(image.width, image.height, &image.rgba)
+    let png = vidcut_media::buffers::png_rgba(image.width, image.height, &image.rgba)
         .map_err(|e| failed(&e.to_string()))?;
     vidcut_project::temp::write(out, &png).map_err(|e| failed(&e.to_string()))
 }
@@ -179,7 +179,7 @@ pub fn scope(
     let lut = p
         .settings
         .scopes_lut_file()
-        .map(vidcut_av::screen::load_lut);
+        .map(vidcut_draw::screen::load_lut);
     let lut = lut.transpose().map_err(|e| Error::invalid(e.to_string()))?;
     let mut screen = Screen::new();
     screen.set_scopes_lut(lut);
@@ -210,7 +210,7 @@ pub fn scope(
     }))
 }
 
-fn layer(picture: &vidcut_av::screen::Picture) -> Value {
+fn layer(picture: &vidcut_draw::screen::Picture) -> Value {
     json!({
         "layout": format!("{:?}", picture.layout()),
         "held_in": picture.gpu().map_or("memory".into(), |k| format!("{k:?}")),

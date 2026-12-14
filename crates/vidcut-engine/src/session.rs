@@ -5,8 +5,6 @@ use vidcut_project::dirs;
 use vidcut_project::threads::Work;
 
 use serde_json::{Value, json};
-use vidcut_av::control::RenderControl;
-use vidcut_av::export::Ran;
 use vidcut_commands::{
     ColorCommand, EditCommand, Envelope, ExportCommand, MediaCommand, PictureCommand,
     ProjectCommand, RegisterScope, Request, Response, SoundCommand, SubtitlesCommand,
@@ -14,6 +12,8 @@ use vidcut_commands::{
 };
 use vidcut_core::Editor;
 use vidcut_core::store::Store;
+use vidcut_media::control::RenderControl;
+use vidcut_play::export::Ran;
 use vidcut_project::export::notes::{Note, Progress};
 use vidcut_project::model::Format;
 use vidcut_project::sources::Sources;
@@ -51,7 +51,7 @@ fn models_check(id: &str, download: bool) -> Result<Value> {
     }
     let dir = vidcut_project::dirs::models();
     let gpu = crate::preferences::gpu_acceleration();
-    let inspected = vidcut_av::models::inspect(model, &dir, download, gpu)
+    let inspected = vidcut_ai::models::inspect(model, &dir, download, gpu)
         .map_err(|e| export::av_error(&e, ErrorCode::Media, String::new()))?;
     let found = &inspected.found;
     let differences = catalog::differences(model, found);
@@ -269,12 +269,12 @@ pub fn run_with(
         }
         Request::Picture(PictureCommand::PluginsList { format, all }) => {
             let prefs = crate::preferences::load()?;
-            let cat = vidcut_av::plugins::catalog();
+            let cat = vidcut_play::plugins::catalog();
             answer(describe_plugins(&cat, &prefs.audio_plugins, *format, *all))
         }
         Request::Picture(PictureCommand::PluginsParams { plugin, format }) => {
             let prefs = crate::preferences::load()?;
-            let cat = vidcut_av::plugins::catalog();
+            let cat = vidcut_play::plugins::catalog();
             let Some(info) = cat.find_by_query(plugin, *format) else {
                 return Err(Error::not_found(format!("no audio plugin {plugin}")));
             };
@@ -295,7 +295,7 @@ pub fn run_with(
         Request::Picture(PictureCommand::PluginsRescan { clear_failed }) => {
             let prefs = crate::preferences::load()?;
             let cfg = crate::preferences::audio_plugin_scan_config(&prefs);
-            let cat = vidcut_av::plugins::refresh_catalog(&cfg, *clear_failed);
+            let cat = vidcut_play::plugins::refresh_catalog(&cfg, *clear_failed);
             answer(describe_plugins(&cat, &prefs.audio_plugins, None, true))
         }
         Request::Picture(PictureCommand::LooksSave {
@@ -491,7 +491,7 @@ pub fn run_with(
         }
         Request::Project(ProjectCommand::DecodersList {}) => {
             let clips = vidcut_project::disk_cache::Kind::DecoderTests.dir();
-            answer(json!({ "decoders": vidcut_av::hw::decoders(&clips) }))
+            answer(json!({ "decoders": vidcut_media::hw::decoders(&clips) }))
         }
         Request::Project(ProjectCommand::ModelsList {}) => answer(models_list()),
         Request::Project(ProjectCommand::ModelsCheck { model, download }) => {
@@ -974,8 +974,8 @@ fn work_first(
     let cancel = hooks.cancel.clone();
     std::thread::scope(|scope| {
         let work = vidcut_project::threads::scoped(scope, thread, Work::current(), move || {
-            let _cancel = vidcut_av::cancel::Guard::set(cancel);
-            let _report = vidcut_av::progress::Guard::set(Box::new(move |out: &Path, p| {
+            let _cancel = vidcut_media::cancel::Guard::set(cancel);
+            let _report = vidcut_media::progress::Guard::set(Box::new(move |out: &Path, p| {
                 let _ = tx.send((out.to_path_buf(), p));
             }));
             copy.prepare(envelope.clone(), env, None)
@@ -995,7 +995,7 @@ pub fn render(
     envelope: &Envelope,
     hooks: &mut Hooks<'_>,
 ) -> Result<Response> {
-    let _guard = vidcut_av::cancel::Guard::set(hooks.cancel.clone());
+    let _guard = vidcut_media::cancel::Guard::set(hooks.cancel.clone());
     if watches_cancel(&envelope.request) && hooks.cancel.load(Ordering::Relaxed) {
         return Err(Error::new(ErrorCode::Cancelled, "cancelled"));
     }
@@ -1189,8 +1189,8 @@ pub fn export_media(
         (hooks.control.clone()).unwrap_or_else(|| RenderControl::new(hooks.cancel.clone()));
     let decoder = crate::preferences::gpu_decoding().own_decoder();
     let told = Arc::new(std::sync::Mutex::new(JobDetails::default()));
-    let (kept, before) = (told.clone(), vidcut_av::progress::notes());
-    let _noting = vidcut_av::progress::Noting::set(Arc::new(move |note| {
+    let (kept, before) = (told.clone(), vidcut_media::progress::notes());
+    let _noting = vidcut_media::progress::Noting::set(Arc::new(move |note| {
         if let Ok(mut kept) = kept.lock() {
             kept.note(note.clone());
         }
@@ -1227,7 +1227,7 @@ pub fn export_media(
             Some(Err(e)) if control.is_cancelled() => return Err(e),
             Some(Err(e)) => {
                 started(ready.plan.clone())?;
-                vidcut_av::progress::note(Note::NotRewound { why: e.message });
+                vidcut_media::progress::note(Note::NotRewound { why: e.message });
                 back.keep_all();
             }
         }
@@ -1259,7 +1259,7 @@ pub fn export_media(
 struct Ready {
     prepared: export::Prepared,
     subtitles: Vec<vidcut_project::subtitles::Beside>,
-    available: vidcut_av::export::encode::Availability,
+    available: vidcut_play::export::encode::Availability,
     plan: JobPlan,
     rev: u64,
 }
@@ -1270,7 +1270,7 @@ impl Ready {
         (path, params, decoder, control): (
             &Path,
             &vidcut_project::export::ExportParams,
-            Option<&vidcut_av::hw::GpuDecoder>,
+            Option<&vidcut_media::hw::GpuDecoder>,
             &RenderControl,
         ),
         progress: &mut dyn FnMut(usize, usize, &Path, Progress),
@@ -1290,14 +1290,14 @@ impl Ready {
         export::refuse_existing(&subtitles, params.overwrite)?;
         let models = vidcut_project::dirs::models();
         if prepared.settings.audio.is_some()
-            && (prepared.outputs.iter()).any(|o| vidcut_av::isolate::wanted(&o.plan))
+            && (prepared.outputs.iter()).any(|o| vidcut_ai::isolate::wanted(&o.plan))
         {
-            vidcut_av::isolate::get_ready(&models, params.download).map_err(export::from_av)?;
+            vidcut_ai::isolate::get_ready(&models, params.download).map_err(export::from_av)?;
         }
         let plans = || prepared.outputs.iter().map(|o| &o.plan);
-        vidcut_av::upscale::check(&p, plans(), &models, params.download)
+        vidcut_ai::upscale::check(&p, plans(), &models, params.download)
             .map_err(export::from_av)?;
-        vidcut_av::interpolate::check(&p, plans(), &models, params.download)
+        vidcut_ai::interpolate::check(&p, plans(), &models, params.download)
             .map_err(export::from_av)?;
         if prepared.settings.video.is_some() {
             masks_remade(&p, &env, params.download, &go_on)?;
@@ -1332,7 +1332,7 @@ impl Ready {
                     o.more.is_empty()
                         && !o.settings.container.image_sequence()
                         && o.settings.video.as_ref().is_some_and(|v| {
-                            vidcut_av::export::encode::resolve_video(v, &available)
+                            vidcut_play::export::encode::resolve_video(v, &available)
                                 .is_ok_and(|enc| enc.passes.runs() == 1)
                         })
                 }),
@@ -1551,26 +1551,26 @@ pub fn doctor() -> Value {
     let mut doctor = json!({
         "vidcut": crate::system::build(),
         "system": crate::system::version(),
-        "ffmpeg": vidcut_av::library_versions(),
-        "ffmpeg_missing": vidcut_av::parts::missing(),
-        "ffmpeg_stand_ins": vidcut_av::parts::stand_ins().iter().map(|(p, name)| json!({
+        "ffmpeg": vidcut_media::library_versions(),
+        "ffmpeg_missing": vidcut_media::parts::missing(),
+        "ffmpeg_stand_ins": vidcut_media::parts::stand_ins().iter().map(|(p, name)| json!({
             "used_for": p.used_for, "name": name, "instead_of": p.names[0].name,
         })).collect::<Vec<_>>(),
-        "audio_output": match vidcut_av::player::output_device() { Ok(d) => json!(d), Err(e) => json!(e.to_string()) },
-        "audio_outputs": match vidcut_av::player::output_devices() { Ok(d) => json!(d), Err(e) => json!(e.to_string()) },
+        "audio_output": match vidcut_play::player::output_device() { Ok(d) => json!(d), Err(e) => json!(e.to_string()) },
+        "audio_outputs": match vidcut_play::player::output_devices() { Ok(d) => json!(d), Err(e) => json!(e.to_string()) },
         "gpus": crate::system::gpus(),
         "display_gpus": display_gpus(),
         "state_dir": dirs::state(),
-        "test_data": vidcut_av::testdata::root(),
+        "test_data": vidcut_media::testdata::root(),
     });
     if cfg!(target_os = "macos") {
-        let formats = |list: vidcut_av::error::Result<Vec<String>>| match list {
+        let formats = |list: vidcut_media::error::Result<Vec<String>>| match list {
             Ok(list) => json!(list),
             Err(e) => json!(e.to_string()),
         };
         doctor["macos_frame_processors"] = json!({
-            "frame_rate_conversion": formats(vidcut_av::interpolate::macos_formats()),
-            "super_resolution": formats(vidcut_av::upscale::macos::formats()),
+            "frame_rate_conversion": formats(vidcut_ai::interpolate::macos_formats()),
+            "super_resolution": formats(vidcut_ai::upscale::macos::formats()),
         });
     }
     doctor

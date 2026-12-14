@@ -44,7 +44,7 @@ media: ## Download the test clips into $VIDCUT_TEST_DATA (~/Downloads/vidcut-tmp
 	scripts/fetch-test-media.sh
 
 playback: build ## Slow and dropped frames on heavy 4K60 clips, in a window of its own
-	cargo build --release -p vidcut-av --example make_fixture
+	cargo build --release -p vidcut-media --example make_fixture
 	scripts/playback-check.py
 
 install: build ## Copy vidcut to ~/.local/bin, or to PREFIX/bin

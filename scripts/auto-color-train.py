@@ -901,7 +901,7 @@ def main():
         default=default_data_dir(),
         help="Directory holding SimpleCube++, rgb2raw, and CommonCatalog CC-BY data",
     )
-    p.add_argument("--out", default="crates/vidcut-av/src/auto_color.safetensors")
+    p.add_argument("--out", default="crates/vidcut-draw/src/auto_color.safetensors")
     p.add_argument("--epochs", type=int, default=220)
     p.add_argument("--steps", type=int, default=60)
     p.add_argument("--batch-size", type=int, default=64)

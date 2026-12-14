@@ -17,7 +17,7 @@ vidcut() {
 }
 
 clip() {
-    cargo run --release -q -p vidcut-av --example make_fixture -- h264 mp4 "$1" 30 15 no-audio 2>/dev/null
+    cargo run --release -q -p vidcut-media --example make_fixture -- h264 mp4 "$1" 30 15 no-audio 2>/dev/null
 }
 
 answer() {

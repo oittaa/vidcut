@@ -42,8 +42,8 @@ fn setting(dry_run: bool) -> Result<Setting> {
     Ok(Setting { last, _file: file })
 }
 
-pub fn audio_plugin_scan_config(p: &Preferences) -> vidcut_av::plugins::ScanConfig {
-    vidcut_av::plugins::ScanConfig {
+pub fn audio_plugin_scan_config(p: &Preferences) -> vidcut_play::plugins::ScanConfig {
+    vidcut_play::plugins::ScanConfig {
         vst3: p.audio_plugins.vst3,
         au: p.audio_plugins.au,
         clap: p.audio_plugins.clap,
@@ -59,10 +59,10 @@ pub fn load() -> Result<Preferences> {
 }
 
 fn apply_runtime(p: &Preferences) {
-    vidcut_av::gpus::choose(&p.gpu.device);
-    vidcut_av::gpus::set_decoding(p.gpu.acceleration && p.gpu.decoding);
-    vidcut_av::plugins::set_config(audio_plugin_scan_config(p));
-    vidcut_av::decode::braw::set_sdk_path(&p.camera_raw.braw_sdk);
+    vidcut_media::gpus::choose(&p.gpu.device);
+    vidcut_media::gpus::set_decoding(p.gpu.acceleration && p.gpu.decoding);
+    vidcut_play::plugins::set_config(audio_plugin_scan_config(p));
+    vidcut_media::decode::braw::set_sdk_path(&p.camera_raw.braw_sdk);
 }
 
 fn load_with_own_layout_check_in(
@@ -223,7 +223,7 @@ pub fn gpu_decoding() -> GpuDecoding {
     let on = load().map_or(true, |p| p.gpu.acceleration && p.gpu.decoding);
     GpuDecoding {
         on,
-        gpu: vidcut_av::gpus::in_use().map(|g| g.id),
+        gpu: vidcut_media::gpus::in_use().map(|g| g.id),
     }
 }
 
@@ -236,7 +236,7 @@ impl std::fmt::Display for GpuDecoding {
         })?;
         match &self.gpu {
             Some(id) => {
-                let name = vidcut_av::gpus::find(vidcut_av::gpus::list(), id)
+                let name = vidcut_media::gpus::find(vidcut_media::gpus::list(), id)
                     .map_or("", |g| g.name.as_str());
                 write!(f, "; the GPU in use is {name} ({id})")
             }
@@ -246,20 +246,20 @@ impl std::fmt::Display for GpuDecoding {
 }
 
 impl GpuDecoding {
-    pub fn own_decoder(&self) -> Option<vidcut_av::hw::GpuDecoder> {
+    pub fn own_decoder(&self) -> Option<vidcut_media::hw::GpuDecoder> {
         self.on
-            .then(vidcut_av::hw::GpuDecoder::best)
+            .then(vidcut_media::hw::GpuDecoder::best)
             .flatten()
             .and_then(|d| d.own().ok())
     }
 }
 
-pub fn player_budget() -> vidcut_av::player::Budget {
+pub fn player_budget() -> vidcut_play::player::Budget {
     let p = load().map(|p| p.player).unwrap_or_default();
     let mb = |n: u64| usize::try_from(n.saturating_mul(1 << 20)).unwrap_or(usize::MAX);
-    vidcut_av::player::Budget {
+    vidcut_play::player::Budget {
         memory: match p.memory_mb {
-            0 => vidcut_av::player::Budget::automatic().memory,
+            0 => vidcut_play::player::Budget::automatic().memory,
             n => mb(n),
         },
         video: (p.video_memory_mb != 0).then(|| mb(p.video_memory_mb)),
@@ -268,10 +268,10 @@ pub fn player_budget() -> vidcut_av::player::Budget {
 
 pub fn get() -> Result<Value> {
     let (p, ignored) = read_noting()?;
-    vidcut_av::gpus::choose(&p.gpu.device);
-    vidcut_av::gpus::set_decoding(p.gpu.acceleration && p.gpu.decoding);
-    vidcut_av::plugins::set_config(audio_plugin_scan_config(&p));
-    vidcut_av::decode::braw::set_sdk_path(&p.camera_raw.braw_sdk);
+    vidcut_media::gpus::choose(&p.gpu.device);
+    vidcut_media::gpus::set_decoding(p.gpu.acceleration && p.gpu.decoding);
+    vidcut_play::plugins::set_config(audio_plugin_scan_config(&p));
+    vidcut_media::decode::braw::set_sdk_path(&p.camera_raw.braw_sdk);
     let mut v = describe(&p);
     v["ignored"] = json!(ignored);
     Ok(v)
@@ -782,10 +782,10 @@ fn write_in(
 
 fn write(p: &Preferences, last: &mut Option<OwnLayoutWrite>) -> Result<()> {
     write_in(&vidcut_project::preferences::path(), last, p)?;
-    vidcut_av::gpus::choose(&p.gpu.device);
-    vidcut_av::gpus::set_decoding(p.gpu.acceleration && p.gpu.decoding);
-    vidcut_av::plugins::set_config(audio_plugin_scan_config(p));
-    vidcut_av::decode::braw::set_sdk_path(&p.camera_raw.braw_sdk);
+    vidcut_media::gpus::choose(&p.gpu.device);
+    vidcut_media::gpus::set_decoding(p.gpu.acceleration && p.gpu.decoding);
+    vidcut_play::plugins::set_config(audio_plugin_scan_config(p));
+    vidcut_media::decode::braw::set_sdk_path(&p.camera_raw.braw_sdk);
     if !p.thumbnails.disk_cache {
         thumbcache::clear()
             .map_err(|e| Error::internal(format!("{}: {e}", thumbcache::dir().display())))?;
@@ -803,7 +803,7 @@ fn system_look() -> Value {
 }
 
 fn memory_auto_mb() -> u64 {
-    (vidcut_av::player::Budget::automatic().memory >> 20) as u64
+    (vidcut_play::player::Budget::automatic().memory >> 20) as u64
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -816,10 +816,10 @@ fn video_memory_auto_mb(p: &Preferences) -> u64 {
 
 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
 fn video_memory_auto_mb(p: &Preferences) -> u64 {
-    let gpu = vidcut_av::gpus::in_use()
+    let gpu = vidcut_media::gpus::in_use()
         .filter(|_| p.gpu.acceleration && p.gpu.decoding)
         .and_then(|g| g.memory_mb);
-    (vidcut_av::player::Budget::gpu_video(gpu) >> 20) as u64
+    (vidcut_play::player::Budget::gpu_video(gpu) >> 20) as u64
 }
 
 fn mb(bytes: u64) -> f64 {
@@ -837,7 +837,7 @@ fn cache_usage(p: &Preferences) -> Value {
         "mb": mb(usage.bytes),
         "keep_free_percent": disk_cache::KEEP_FREE_PERCENT,
         "models": folder_usage(&dirs::models()),
-        "replies": folder_usage(&vidcut_av::speech_api::replies_folder()),
+        "replies": folder_usage(&vidcut_ai::speech_api::replies_folder()),
     });
     for (key, bytes) in [
         ("chosen_mb", usage.chosen),
@@ -880,7 +880,7 @@ fn describe(p: &Preferences) -> Value {
     let decoding = p.gpu.acceleration && p.gpu.decoding;
     let played = crate::export::plays(decoding);
     let codecs: Vec<Value> = std::iter::once(ProxyCodec::Auto)
-        .chain(vidcut_av::proxy::AUTOMATIC)
+        .chain(vidcut_play::proxy::AUTOMATIC)
         .map(|c| {
             let encoders = crate::env::proxy_encoders(c, p.gpu.acceleration, decoding);
             let first = encoders.first();
@@ -924,15 +924,15 @@ fn describe(p: &Preferences) -> Value {
         "cache_codecs": cache_codecs,
         "services": crate::services::describe(),
         "cache": cache_usage(p),
-        "gpus": vidcut_av::gpus::list(),
-        "gpu_chosen": vidcut_av::gpus::find(vidcut_av::gpus::list(), &p.gpu.device),
-        "gpu_automatic": vidcut_av::gpus::automatic(),
+        "gpus": vidcut_media::gpus::list(),
+        "gpu_chosen": vidcut_media::gpus::find(vidcut_media::gpus::list(), &p.gpu.device),
+        "gpu_automatic": vidcut_media::gpus::automatic(),
         "player_memory_auto_mb": memory_auto_mb(),
         "player_video_memory_auto_mb": video_memory_auto_mb(p),
-        "player_video_memory_shared": vidcut_av::player::SHARED_MEMORY,
-        "player_video_memory_lent_mb": vidcut_av::memory::video_cap().map(|b| b >> 20),
-        "player_memory_lent_mb": vidcut_av::player::memory_lent().map(|b| b >> 20),
-        "system_memory_mb": vidcut_av::memory::system_memory().map(|b| b >> 20),
+        "player_video_memory_shared": vidcut_play::player::SHARED_MEMORY,
+        "player_video_memory_lent_mb": vidcut_media::memory::video_cap().map(|b| b >> 20),
+        "player_memory_lent_mb": vidcut_play::player::memory_lent().map(|b| b >> 20),
+        "system_memory_mb": vidcut_media::memory::system_memory().map(|b| b >> 20),
     })
 }
 

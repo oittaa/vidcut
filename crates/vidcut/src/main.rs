@@ -25,11 +25,11 @@ fn main() -> ExitCode {
         unsafe { std::env::set_var("LIBVA_MESSAGING_LEVEL", "1") };
     }
     let raw_args: Vec<String> = std::env::args().collect();
-    if raw_args.get(1).map(String::as_str) == Some(vidcut_av::plugins::SCAN_FLAG) {
+    if raw_args.get(1).map(String::as_str) == Some(vidcut_play::plugins::SCAN_FLAG) {
         let (Some(format), Some(target)) = (raw_args.get(2), raw_args.get(3)) else {
             return ExitCode::from(2);
         };
-        return match vidcut_av::plugins::run_scan_command(format, target) {
+        return match vidcut_play::plugins::run_scan_command(format, target) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("{e}");
@@ -37,8 +37,8 @@ fn main() -> ExitCode {
             }
         };
     }
-    if raw_args.get(1).map(String::as_str) == Some(vidcut_av::plugins::HOST_FLAG) {
-        return match vidcut_av::plugins::run_host_worker() {
+    if raw_args.get(1).map(String::as_str) == Some(vidcut_play::plugins::HOST_FLAG) {
+        return match vidcut_play::plugins::run_host_worker() {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("{e}");
@@ -48,7 +48,7 @@ fn main() -> ExitCode {
     }
     vidcut::ready();
     let cli = Cli::parse();
-    vidcut_av::light::cache_in(Kind::Analysis.dir());
+    vidcut_draw::light::cache_in(Kind::Analysis.dir());
     let ran = run(&cli);
     vidcut_project::threads::join_closing();
     match ran {

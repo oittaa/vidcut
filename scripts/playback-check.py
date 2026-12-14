@@ -13,7 +13,7 @@ late, skipped or passed over.
 CODEC: av1 hevc10 vp9 (all three). --log keeps each window's debug log
 (`VIDCUT_DEBUG`) as DIR/CODEC.log. Needs release builds:
 `cargo build --release -p vidcut` and
-`cargo build --release -p vidcut-av --example make_fixture`. Everything it
+`cargo build --release -p vidcut-media --example make_fixture`. Everything it
 writes, the preferences too, goes to a temporary folder, but the clips,
 which go to $VIDCUT_TEST_DATA/fixtures.
 """

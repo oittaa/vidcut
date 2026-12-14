@@ -28,7 +28,7 @@ impl System for Answers {
     }
 
     fn features(&self, adapter: &wgpu::Adapter) -> wgpu::Features {
-        vidcut_av::card::features(adapter)
+        vidcut_media::card::features(adapter)
     }
 
     fn strips(&self, prefs: &Thumbnails) -> Box<dyn Strips> {
@@ -41,7 +41,7 @@ impl System for Answers {
         shown: (TimelineSpace, Scopes),
         size: (u32, u32),
     ) -> Vec<Mark> {
-        vidcut_av::screen::scope::marks(scope, shown, size)
+        vidcut_draw::screen::scope::marks(scope, shown, size)
     }
 
     fn auto_colors(&self, p: &Project) -> TimelineSpace {
@@ -49,23 +49,23 @@ impl System for Answers {
     }
 
     fn ffmpeg_version(&self) -> String {
-        vidcut_av::ffmpeg_version()
+        vidcut_media::ffmpeg_version()
     }
 
     fn ffmpeg_release(&self) -> String {
-        vidcut_av::ffmpeg_release()
+        vidcut_media::ffmpeg_release()
     }
 
     fn pixel_depth(&self, format: &str) -> u8 {
-        vidcut_av::probe::pixel_depth(format)
+        vidcut_media::probe::pixel_depth(format)
     }
 
     fn pixel_chroma(&self, format: &str) -> Option<String> {
-        vidcut_av::probe::pixel_chroma(format)
+        vidcut_media::probe::pixel_chroma(format)
     }
 
     fn decoder_label(&self, name: &str) -> Option<&'static str> {
-        vidcut_av::hw::Kind::named(name).map(|k| k.label())
+        vidcut_media::hw::Kind::named(name).map(|k| k.label())
     }
 
     fn audio_outputs(
@@ -74,7 +74,7 @@ impl System for Answers {
     ) -> Receiver<std::result::Result<Vec<OutputDevice>, String>> {
         let (tx, rx) = mpsc::channel();
         let _ = threads::spawn("vidcut-audio-devices", Work::Interactive, move || {
-            let _ = tx.send(vidcut_av::player::output_devices().map_err(|e| e.to_string()));
+            let _ = tx.send(vidcut_play::player::output_devices().map_err(|e| e.to_string()));
             wake();
         });
         rx

@@ -3,15 +3,15 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use vidcut_av::burn::FontSet;
-use vidcut_av::export::audio::mixed;
-use vidcut_av::export::renderer::Finish;
-use vidcut_av::export::video::Sizes;
 use vidcut_core::editor::GeneratedProxy;
 use vidcut_core::transcripts::Kept;
 use vidcut_core::{Env, ProbedMedia};
+use vidcut_draw::burn::FontSet;
 use vidcut_plan::render::RenderPlan;
 use vidcut_plan::render::ducking::Measured;
+use vidcut_play::export::audio::mixed;
+use vidcut_play::export::renderer::Finish;
+use vidcut_play::export::video::Sizes;
 use vidcut_project::analysis::{
     AudioLevels, Detections, Listen, Look, Loudness, PictureStats, Shake, Shaky, SoundEnvelope,
     SoundMatch, Tracked, VoiceActivity, WindowFlow, WindowLook,
@@ -108,7 +108,7 @@ impl AvEnv {
         let region = format!("{region:?}");
         let key = format!(
             "{}-{}-{}-{}-{}-{:?}-{finds}-{}",
-            vidcut_av::stabilize::window::name(),
+            vidcut_play::stabilize::window::name(),
             plan.digest()?,
             look.at,
             look.frames.0,
@@ -145,7 +145,7 @@ impl AvEnv {
         }
         let source = media.first().map(|m| m.path.clone()).unwrap_or_default();
         let decoder = crate::preferences::gpu_decoding().own_decoder();
-        let v = vidcut_av::stabilize::window::measure(
+        let v = vidcut_play::stabilize::window::measure(
             plan,
             &look,
             decoder.as_ref(),
@@ -175,13 +175,13 @@ impl AvEnv {
     ) -> Result<(MeasureKey, Arc<Tracked>)> {
         let dir = dirs::models();
         if follow.point.is_none() {
-            vidcut_av::vittrack::get_ready(&dir, download).map_err(av_error)?;
+            vidcut_ai::vittrack::get_ready(&dir, download).map_err(av_error)?;
         }
         let area = follow.area.map(|v| (v * 1e5).round() as i64);
         let from = follow.from.map(|f| format!("-from{f}")).unwrap_or_default();
         let key = format!(
             "{}-{}-{}-{}-{}-{}-{}-{}-{}-{}{}{from}",
-            vidcut_av::tracking::name(follow.point.as_ref()),
+            vidcut_play::tracking::name(follow.point.as_ref()),
             plan.digest()?,
             follow.at,
             follow.frames.0,
@@ -217,7 +217,7 @@ impl AvEnv {
         }
         let decoder = crate::preferences::gpu_decoding().own_decoder();
         let ways = (decoder.as_ref(), dir.as_path());
-        let v = vidcut_av::tracking::track(plan, &follow, ways, &media.path).map_err(av_error)?;
+        let v = vidcut_play::tracking::track(plan, &follow, ways, &media.path).map_err(av_error)?;
         let v = Arc::new(v);
         if v.whole {
             let (file, origin) = &key;
@@ -298,7 +298,7 @@ fn sound_envelopes(media: &Media, stream: u32) -> Result<Vec<SoundEnvelope>> {
     if let Some(e) = on_disk(&key, SoundEnvelope::list_from_bytes) {
         return Ok(e);
     }
-    let e = vidcut_av::analysis::sound_envelopes(&media.path, stream, LEVELS_PER_SECOND)
+    let e = vidcut_media::analysis::sound_envelopes(&media.path, stream, LEVELS_PER_SECOND)
         .map_err(av_error)?;
     let (file, origin) = &key;
     let _ = disk_cache::write(file, &origin.stamp(&SoundEnvelope::list_to_bytes(&e)));
@@ -320,7 +320,7 @@ fn every_channel_match(a: &Media, b: &Media) -> Result<Option<SoundMatch>> {
         .flat_map(|x| {
             theirs
                 .iter()
-                .filter_map(move |y| vidcut_av::analysis::sound_match(x, y))
+                .filter_map(move |y| vidcut_media::analysis::sound_match(x, y))
         })
         .collect();
     Ok(vidcut_edit::multicam::loudest_match(&found))
@@ -329,7 +329,7 @@ fn every_channel_match(a: &Media, b: &Media) -> Result<Option<SoundMatch>> {
 fn measured<T>(
     memo: &Memo<T>,
     key: MeasureKey,
-    measure: impl FnOnce() -> vidcut_av::error::Result<T>,
+    measure: impl FnOnce() -> vidcut_media::error::Result<T>,
     to_bytes: impl Fn(&T) -> Vec<u8>,
     from_bytes: impl Fn(&[u8]) -> Option<T>,
 ) -> Result<Arc<T>> {
@@ -456,7 +456,7 @@ impl Sources for AvEnv {
         measured(
             &self.memos.levels,
             analysis_file(media, &format!("levels{stream}")),
-            || vidcut_av::analysis::audio_levels(&media.path, stream, LEVELS_PER_SECOND),
+            || vidcut_media::analysis::audio_levels(&media.path, stream, LEVELS_PER_SECOND),
             AudioLevels::to_bytes,
             AudioLevels::from_bytes,
         )
@@ -466,7 +466,7 @@ impl Sources for AvEnv {
         measured(
             &self.memos.levels,
             measure_key(media, stream, DuckDetect::Level),
-            || vidcut_av::analysis::audio_levels(&media.path, stream, FINE_LEVELS_PER_SECOND),
+            || vidcut_media::analysis::audio_levels(&media.path, stream, FINE_LEVELS_PER_SECOND),
             AudioLevels::to_bytes,
             AudioLevels::from_bytes,
         )
@@ -485,7 +485,7 @@ impl Sources for AvEnv {
         measured(
             &self.memos.smart_switch,
             analysis_file(media, &tag),
-            || vidcut_av::smart_switch::angle_activity(&media.path, stream, better),
+            || vidcut_ai::smart_switch::angle_activity(&media.path, stream, better),
             |e| SoundEnvelope::list_to_bytes(std::slice::from_ref(e)),
             |b| SoundEnvelope::list_from_bytes(b).and_then(|mut v| v.pop()),
         )
@@ -508,7 +508,7 @@ impl Sources for AvEnv {
             Listen::FirstChannel => {
                 let first = |m: &Media| sound_envelopes(m, 0).map(|e| e.into_iter().next());
                 match (first(a)?, first(b)?) {
-                    (Some(x), Some(y)) => vidcut_av::analysis::sound_match(&x, &y),
+                    (Some(x), Some(y)) => vidcut_media::analysis::sound_match(&x, &y),
                     _ => None,
                 }
             }
@@ -529,7 +529,7 @@ impl Sources for AvEnv {
             &self.memos.voices,
             measure_key(media, stream, DuckDetect::Speech),
             || {
-                vidcut_av::transcribe::voice_activity(
+                vidcut_ai::transcribe::voice_activity(
                     media,
                     stream,
                     &dirs::models(),
@@ -550,17 +550,17 @@ impl Sources for AvEnv {
         download: bool,
     ) -> Result<Arc<Detections>> {
         let dir = dirs::models();
-        vidcut_av::subjects::get_ready(&dir, subject, look.model, download).map_err(av_error)?;
-        let key = looked(vidcut_av::subjects::name(subject, look.model), &look);
+        vidcut_ai::subjects::get_ready(&dir, subject, look.model, download).map_err(av_error)?;
+        let key = looked(vidcut_ai::subjects::name(subject, look.model), &look);
         let key = look.side.map_or(key.clone(), |s| format!("{key}-s{s}"));
         measured(
             &self.memos.subjects,
             analysis_file(media, &key),
             || {
                 let decoder = crate::preferences::gpu_decoding().own_decoder();
-                let input = vidcut_av::decode::Input::of_media(media);
+                let input = vidcut_media::decode::Input::of_media(media);
                 let gpu = (decoder.as_ref(), crate::preferences::gpu_acceleration());
-                vidcut_av::subjects::find(&input, subject, look, gpu, &dir)
+                vidcut_ai::subjects::find(&input, subject, look, gpu, &dir)
             },
             Detections::to_bytes,
             Detections::from_bytes,
@@ -606,7 +606,7 @@ impl Sources for AvEnv {
             }
             None => None,
         };
-        vidcut_av::export::still::export_still_image(src_exr, format, lut.as_ref(), out)
+        vidcut_play::export::still::export_still_image(src_exr, format, lut.as_ref(), out)
             .map_err(av_error)
     }
 
@@ -624,7 +624,7 @@ impl Sources for AvEnv {
             }
             None => None,
         };
-        vidcut_av::export::still::import_still_image(src_image, lut.as_ref(), dest_dir)
+        vidcut_play::export::still::import_still_image(src_image, lut.as_ref(), dest_dir)
             .map_err(av_error)
     }
 }
@@ -647,7 +647,7 @@ impl Env for AvEnv {
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map_or(0, |d| d.as_nanos() as i64);
         if vidcut_project::folder::is_font(&canonical) {
-            let font = vidcut_av::burn::probe_font(&canonical).map_err(Error::media)?;
+            let font = vidcut_draw::burn::probe_font(&canonical).map_err(Error::media)?;
             let format = canonical
                 .extension()
                 .and_then(|s| s.to_str())
@@ -689,7 +689,7 @@ impl Env for AvEnv {
             });
         }
         let decoder = crate::preferences::gpu_decoding().own_decoder();
-        let info = vidcut_av::probe::probe(&canonical, decoder.as_ref())
+        let info = vidcut_media::probe::probe(&canonical, decoder.as_ref())
             .map_err(|e| Error::media(e.to_string()))?;
         Ok(ProbedMedia {
             fingerprint: vidcut_project::fingerprint::file(&canonical).ok(),
@@ -711,7 +711,7 @@ impl Env for AvEnv {
         let dir = canonical.parent().unwrap_or(Path::new("/"));
         let first = sequence.file(dir, 0);
         let mut probed = self.probe(&first)?;
-        let info = vidcut_av::probe::probe_sequence(
+        let info = vidcut_media::probe::probe_sequence(
             &dir.join(&sequence.pattern),
             sequence.first,
             sequence.count,
@@ -754,8 +754,8 @@ impl Env for AvEnv {
             analysis_file(media, &key),
             || {
                 let decoder = crate::preferences::gpu_decoding().own_decoder();
-                vidcut_av::analysis::picture_stats(
-                    &vidcut_av::decode::Input::of_media(media),
+                vidcut_media::analysis::picture_stats(
+                    &vidcut_media::decode::Input::of_media(media),
                     pictures,
                     decoder.as_ref(),
                 )
@@ -783,15 +783,20 @@ impl Env for AvEnv {
         let decoder = crate::preferences::gpu_decoding().own_decoder();
         let size = (plan.width, plan.height);
         let finish = Finish::ungraded(plan);
-        let (w, h, pixels) =
-            vidcut_av::export::still::floats_sized(piece, plan.fps, size, finish, decoder.as_ref())
-                .map_err(av_error)?;
+        let (w, h, pixels) = vidcut_play::export::still::floats_sized(
+            piece,
+            plan.fps,
+            size,
+            finish,
+            decoder.as_ref(),
+        )
+        .map_err(av_error)?;
         let result = match legacy {
             true => AutoResult::Legacy(vidcut_project::auto_color::balance(pixels)),
             false => {
                 let gpu = crate::preferences::gpu_acceleration();
                 AutoResult::Neural(
-                    vidcut_av::auto_color::balance(w, h, &pixels, gpu).map_err(av_error)?,
+                    vidcut_draw::auto_color::balance(w, h, &pixels, gpu).map_err(av_error)?,
                 )
             }
         };
@@ -830,9 +835,14 @@ impl Env for AvEnv {
         let decoder = crate::preferences::gpu_decoding().own_decoder();
         let size = (plan.width, plan.height);
         let finish = Finish::ungraded(plan);
-        let (w, h, pixels) =
-            vidcut_av::export::still::floats_sized(piece, plan.fps, size, finish, decoder.as_ref())
-                .map_err(av_error)?;
+        let (w, h, pixels) = vidcut_play::export::still::floats_sized(
+            piece,
+            plan.fps,
+            size,
+            finish,
+            decoder.as_ref(),
+        )
+        .map_err(av_error)?;
         if w == 0 || h == 0 {
             return Err(Error::invalid("the picture has no pixels"));
         }
@@ -888,28 +898,28 @@ impl Env for AvEnv {
     }
 
     fn voice_isolation(&self, download: bool) -> Result<()> {
-        vidcut_av::isolate::get_ready(&dirs::models(), download).map_err(av_error)
+        vidcut_ai::isolate::get_ready(&dirs::models(), download).map_err(av_error)
     }
 
     fn ai_upscaler(&self, upscaler: vidcut_project::model::Upscaler, download: bool) -> Result<()> {
-        vidcut_av::upscale::get_ready(&dirs::models(), upscaler, download).map_err(av_error)
+        vidcut_ai::upscale::get_ready(&dirs::models(), upscaler, download).map_err(av_error)
     }
 
     fn interpolator(&self, retime: vidcut_project::model::Retime, download: bool) -> Result<()> {
-        vidcut_av::interpolate::get_ready(&dirs::models(), retime, download).map_err(av_error)
+        vidcut_ai::interpolate::get_ready(&dirs::models(), retime, download).map_err(av_error)
     }
 
     fn salience(&self, media: &Media, look: Look, download: bool) -> Result<Arc<Detections>> {
         let dir = dirs::models();
-        vidcut_av::salience::get_ready(&dir, download).map_err(av_error)?;
+        vidcut_ai::salience::get_ready(&dir, download).map_err(av_error)?;
         measured(
             &self.memos.subjects,
-            analysis_file(media, &looked(vidcut_av::salience::name(), &look)),
+            analysis_file(media, &looked(vidcut_ai::salience::name(), &look)),
             || {
                 let decoder = crate::preferences::gpu_decoding().own_decoder();
-                let input = vidcut_av::decode::Input::of_media(media);
+                let input = vidcut_media::decode::Input::of_media(media);
                 let gpu = (decoder.as_ref(), crate::preferences::gpu_acceleration());
-                vidcut_av::salience::find(&input, look, gpu, &dir)
+                vidcut_ai::salience::find(&input, look, gpu, &dir)
             },
             Detections::to_bytes,
             Detections::from_bytes,
@@ -938,7 +948,7 @@ impl Env for AvEnv {
     fn shake(&self, media: &[Media], plan: &RenderPlan, look: Shaky) -> Result<Arc<Shake>> {
         let key = format!(
             "{}-{}-{}-{}-{}",
-            vidcut_av::stabilize::name(),
+            vidcut_play::stabilize::name(),
             plan.digest()?,
             look.mode.name(),
             look.frames.0,
@@ -950,7 +960,7 @@ impl Env for AvEnv {
             analysis_of(media, &key),
             || {
                 let decoder = crate::preferences::gpu_decoding().own_decoder();
-                vidcut_av::stabilize::measure(
+                vidcut_play::stabilize::measure(
                     plan,
                     &look,
                     decoder.as_ref(),
@@ -964,14 +974,14 @@ impl Env for AvEnv {
     }
 
     fn lens_distortion(&self, media: &[Media], plan: &RenderPlan, frame: i64) -> Result<f64> {
-        let key = format!("{}-{}-{frame}", vidcut_av::lens::name(), plan.digest()?);
+        let key = format!("{}-{}-{frame}", vidcut_draw::lens::name(), plan.digest()?);
         let source = media.first().map(|m| m.path.clone()).unwrap_or_default();
         let v = measured(
             &self.memos.lens,
             analysis_of(media, &key),
             || {
                 let decoder = crate::preferences::gpu_decoding().own_decoder();
-                vidcut_av::tracking::lens::measure(plan, frame, decoder.as_ref(), &source)
+                vidcut_play::tracking::lens::measure(plan, frame, decoder.as_ref(), &source)
             },
             |d| d.to_le_bytes().to_vec(),
             |b| b.try_into().ok().map(f64::from_le_bytes),
@@ -991,17 +1001,17 @@ impl Env for AvEnv {
                 "the picture changed while the Magic Mask read it; click again",
             ));
         }
-        vidcut_av::mask::gpu_checked(crate::preferences::gpu_acceleration()).map_err(av_error)?;
+        vidcut_play::mask::gpu_checked(crate::preferences::gpu_acceleration()).map_err(av_error)?;
         let dir = dirs::models();
         let size = mask_size(size);
-        vidcut_av::mask::get_ready(&dir, size, download).map_err(av_error)?;
+        vidcut_play::mask::get_ready(&dir, size, download).map_err(av_error)?;
         let piece = plan
             .video
             .first()
             .ok_or_else(|| Error::invalid("there is no picture at the playhead"))?;
         let decoder = crate::preferences::gpu_decoding().own_decoder();
         let finish = Finish::ungraded(plan);
-        let (w, h, pixels) = vidcut_av::export::still::floats_sized(
+        let (w, h, pixels) = vidcut_play::export::still::floats_sized(
             piece,
             plan.fps,
             (plan.width, plan.height),
@@ -1009,11 +1019,11 @@ impl Env for AvEnv {
             decoder.as_ref(),
         )
         .map_err(av_error)?;
-        let clicks: Vec<Vec<vidcut_av::mask::Click>> = subjects
+        let clicks: Vec<Vec<vidcut_play::mask::Click>> = subjects
             .iter()
             .map(|points| {
                 (points.iter())
-                    .map(|p| vidcut_av::mask::Click {
+                    .map(|p| vidcut_play::mask::Click {
                         at: p.at,
                         positive: !p.negative,
                     })
@@ -1021,7 +1031,7 @@ impl Env for AvEnv {
             })
             .collect();
         let found =
-            vidcut_av::mask::find(&dir, size, (w, h, &pixels), &clicks).map_err(av_error)?;
+            vidcut_play::mask::find(&dir, size, (w, h, &pixels), &clicks).map_err(av_error)?;
         Ok(found.into_iter().map(|f| f.logits.into()).collect())
     }
 
@@ -1035,12 +1045,12 @@ impl Env for AvEnv {
                 "the picture changed while the Magic Mask tracked it; track again",
             ));
         }
-        vidcut_av::mask::gpu_checked(crate::preferences::gpu_acceleration()).map_err(av_error)?;
+        vidcut_play::mask::gpu_checked(crate::preferences::gpu_acceleration()).map_err(av_error)?;
         let dir = dirs::models();
         let size = mask_size(need.size);
-        vidcut_av::mask::get_ready(&dir, size, need.download).map_err(av_error)?;
+        vidcut_play::mask::get_ready(&dir, size, need.download).map_err(av_error)?;
         let decoder = crate::preferences::gpu_decoding().own_decoder();
-        let run = vidcut_av::mask::Run {
+        let run = vidcut_play::mask::Run {
             plan: &need.plan,
             source: &need.source,
             at: need.at,
@@ -1049,18 +1059,18 @@ impl Env for AvEnv {
             decoder: decoder.as_ref(),
             clip: need.clip,
         };
-        let clicks = |points: &[vidcut_project::masks::Point]| -> Vec<vidcut_av::mask::Click> {
+        let clicks = |points: &[vidcut_project::masks::Point]| -> Vec<vidcut_play::mask::Click> {
             (points.iter())
-                .map(|p| vidcut_av::mask::Click {
+                .map(|p| vidcut_play::mask::Click {
                     at: p.at,
                     positive: !p.negative,
                 })
                 .collect()
         };
-        let subjects: Vec<Vec<vidcut_av::mask::Click>> =
+        let subjects: Vec<Vec<vidcut_play::mask::Click>> =
             need.subjects.iter().map(|points| clicks(points)).collect();
-        let later: Vec<vidcut_av::mask::Later> = (need.later.iter())
-            .map(|(frame, subject, points)| vidcut_av::mask::Later {
+        let later: Vec<vidcut_play::mask::Later> = (need.later.iter())
+            .map(|(frame, subject, points)| vidcut_play::mask::Later {
                 frame: *frame,
                 subject: *subject,
                 clicks: clicks(points),
@@ -1068,12 +1078,12 @@ impl Env for AvEnv {
             .collect();
         let mut failed = None;
         let picked = (&subjects[..], &later[..]);
-        let tracked = vidcut_av::mask::track(&dir, size, &run, picked, |f, found| {
+        let tracked = vidcut_play::mask::track(&dir, size, &run, picked, |f, found| {
             let maps = found.into_iter().map(|v| v.logits.into()).collect();
             each(f, maps).map_err(|e| {
                 let text = e.to_string();
                 failed = Some(e);
-                vidcut_av::Error::Invalid(text)
+                vidcut_media::Error::Invalid(text)
             })
         });
         match (tracked, failed) {
@@ -1090,7 +1100,7 @@ impl Env for AvEnv {
         {
             return Ok(*l);
         }
-        let l = vidcut_av::export::loudness::loudness(plan).map_err(av_error)?;
+        let l = vidcut_play::export::loudness::loudness(plan).map_err(av_error)?;
         lock().insert(key, l);
         Ok(l)
     }
@@ -1107,7 +1117,7 @@ impl Env for AvEnv {
                 "the timeline's sound changed while it was being transcribed; run it again",
             ));
         }
-        let speech = vidcut_av::transcribe::transcribe(plan, asked, &speech_options(asked)?)
+        let speech = vidcut_ai::transcribe::transcribe(plan, asked, &speech_options(asked)?)
             .map_err(av_error)?;
         let speech = Arc::new(speech);
         lock().insert(key, speech.clone());
@@ -1115,7 +1125,7 @@ impl Env for AvEnv {
     }
 
     fn media_details(&self, media: &Media) -> Result<vidcut_project::model::MediaDetails> {
-        vidcut_av::probe::details(&media.path)
+        vidcut_media::probe::details(&media.path)
             .map_err(|e| Error::media(format!("{}: {e}", media.path.display())))
     }
 
@@ -1137,7 +1147,7 @@ impl Env for AvEnv {
 
     fn audio_plugins(&self) -> vidcut_project::plugins::PluginCatalog {
         let _ = crate::preferences::load();
-        vidcut_av::plugins::catalog()
+        vidcut_play::plugins::catalog()
     }
 
     fn index_layout(&self, name: &str) -> Option<vidcut_project::preferences::IndexColumnLayout> {
@@ -1156,8 +1166,8 @@ impl Env for AvEnv {
         let fps = p.fps();
         let decoding = crate::preferences::gpu_decoding();
         let mut reader = match decoding.own_decoder() {
-            Some(gpu) => vidcut_av::export::renderer::FrameReader::decoding_on(gpu),
-            None => vidcut_av::export::renderer::FrameReader::default(),
+            Some(gpu) => vidcut_play::export::renderer::FrameReader::decoding_on(gpu),
+            None => vidcut_play::export::renderer::FrameReader::default(),
         };
         let sizes = Sizes {
             drawn: (160, 90),
@@ -1239,7 +1249,7 @@ impl Env for AvEnv {
             });
         }
         let speeches =
-            vidcut_av::transcribe::transcribe_files(&plans, asked, &speech_options(asked)?)
+            vidcut_ai::transcribe::transcribe_files(&plans, asked, &speech_options(asked)?)
                 .map_err(av_error)?;
         let kept = files
             .iter()
@@ -1312,7 +1322,7 @@ impl Env for AvEnv {
             return Ok(cached);
         }
         let extracted =
-            vidcut_av::voices::extract_from_plan(&dirs::models(), plan, speech, mixed, download)
+            vidcut_ai::voices::extract_from_plan(&dirs::models(), plan, speech, mixed, download)
                 .map_err(av_error)?;
         if let Ok(raw) = serde_json::to_vec(&extracted) {
             let _ = disk_cache::write(&key.0, &key.1.stamp(&raw));
@@ -1333,7 +1343,7 @@ impl Env for AvEnv {
         end: f64,
         download: bool,
     ) -> Result<vidcut_project::voices::Signature> {
-        vidcut_av::voices::extract_span_from_plan(
+        vidcut_ai::voices::extract_span_from_plan(
             &dirs::models(),
             plan,
             start,
@@ -1432,7 +1442,7 @@ impl Env for AvEnv {
         let mut copies = None;
         if !dry_run
             && path.is_file()
-            && vidcut_av::proxy::origin(&path).as_deref() == Some(&*origin.text)
+            && vidcut_play::proxy::origin(&path).as_deref() == Some(&*origin.text)
         {
             (made_with, copies) = made().remove(&path).map(|(_, made)| made).unzip();
             disk_cache::used(&path);
@@ -1444,8 +1454,8 @@ impl Env for AvEnv {
                 .map_err(|e| Error::media(format!("{}: {e}", dir.display())))?;
             let total = Some((v.duration * v.fps.as_f64()).round().max(0.0) as u64);
             let decoder = crate::preferences::gpu_decoding().own_decoder();
-            let written = vidcut_av::proxy::write(
-                &vidcut_av::decode::Input::of_media(media),
+            let written = vidcut_play::proxy::write(
+                &vidcut_media::decode::Input::of_media(media),
                 w,
                 h,
                 &path,
@@ -1458,7 +1468,7 @@ impl Env for AvEnv {
             .map_err(av_error)?;
             let went = written
                 .went
-                .and_then(vidcut_av::route::Went::label)
+                .and_then(vidcut_media::route::Went::label)
                 .map_or(String::new(), |w| format!(", {w}"));
             let how = format!(
                 "decoded on the {}{went}, {}",
@@ -1505,10 +1515,10 @@ impl Env for AvEnv {
     }
 }
 
-pub(crate) fn mask_size(size: vidcut_project::masks::Size) -> vidcut_av::mask::Size {
+pub(crate) fn mask_size(size: vidcut_project::masks::Size) -> vidcut_play::mask::Size {
     match size {
-        vidcut_project::masks::Size::Tiny => vidcut_av::mask::Size::Tiny,
-        vidcut_project::masks::Size::Large => vidcut_av::mask::Size::Large,
+        vidcut_project::masks::Size::Tiny => vidcut_play::mask::Size::Tiny,
+        vidcut_project::masks::Size::Large => vidcut_play::mask::Size::Large,
     }
 }
 
@@ -1522,7 +1532,7 @@ pub fn proxy_encoders(
     codec: vidcut_project::preferences::ProxyCodec,
     gpu: bool,
     decoding: bool,
-) -> Vec<vidcut_av::proxy::ProxyEncoder> {
+) -> Vec<vidcut_play::proxy::ProxyEncoder> {
     let available = if gpu {
         crate::export::availability(false)
     } else {
@@ -1532,18 +1542,18 @@ pub fn proxy_encoders(
         vidcut_project::preferences::ProxyCodec::Auto => crate::export::plays(decoding),
         _ => None,
     };
-    let plays: Vec<(&str, vidcut_av::hw::Kind)> = plays
+    let plays: Vec<(&str, vidcut_media::hw::Kind)> = plays
         .iter()
         .flatten()
         .filter_map(|(codec, decoder)| {
-            Some((codec.as_str(), vidcut_av::hw::Kind::with_label(decoder)?))
+            Some((codec.as_str(), vidcut_media::hw::Kind::with_label(decoder)?))
         })
         .collect();
-    vidcut_av::proxy::encoders(codec, &available, &plays)
+    vidcut_play::proxy::encoders(codec, &available, &plays)
 }
 
 type CacheEncoders = Vec<(
-    vidcut_av::proxy::ProxyEncoder,
+    vidcut_play::proxy::ProxyEncoder,
     Option<vidcut_project::preferences::CacheCodec>,
 )>;
 
@@ -1561,21 +1571,21 @@ pub fn cache_encoders(
         Default::default()
     };
     let plays = crate::export::plays(decoding);
-    let plays: Vec<(&str, vidcut_av::hw::Kind)> = plays
+    let plays: Vec<(&str, vidcut_media::hw::Kind)> = plays
         .iter()
         .flatten()
         .filter_map(|(codec, decoder)| {
-            Some((codec.as_str(), vidcut_av::hw::Kind::with_label(decoder)?))
+            Some((codec.as_str(), vidcut_media::hw::Kind::with_label(decoder)?))
         })
         .collect();
     codecs
         .iter()
-        .map(|&c| vidcut_av::proxy::cache_encoders(c, &available, &plays))
+        .map(|&c| vidcut_play::proxy::cache_encoders(c, &available, &plays))
         .collect()
 }
 
-fn av_error(e: vidcut_av::error::Error) -> Error {
-    if vidcut_av::cancel::is_cancelled(&e) {
+fn av_error(e: vidcut_media::error::Error) -> Error {
+    if vidcut_media::cancel::is_cancelled(&e) {
         Error::new(vidcut_project::ErrorCode::Cancelled, "cancelled")
     } else {
         crate::export::av_error(&e, vidcut_project::ErrorCode::Media, String::new())
@@ -1615,7 +1625,7 @@ fn snap_within(rate: f64, tolerance: f64) -> Option<Rational> {
         })
 }
 
-fn convert(info: &vidcut_av::probe::MediaInfo) -> Result<MediaInfo> {
+fn convert(info: &vidcut_media::probe::MediaInfo) -> Result<MediaInfo> {
     let video = match &info.video {
         Some(v) => {
             let fps = frame_rate(v.avg_frame_rate, v.r_frame_rate).ok_or_else(|| {
@@ -1724,13 +1734,13 @@ pub fn start_timecode(
     }
 }
 
-fn speech_options(asked: &Asked) -> Result<vidcut_av::transcribe::Options<'static>> {
+fn speech_options(asked: &Asked) -> Result<vidcut_ai::transcribe::Options<'static>> {
     static MODELS: LazyLock<PathBuf> = LazyLock::new(dirs::models);
     let key = match asked.model.paid() && asked.model_file.is_none() {
         true => crate::services::key(asked.model)?,
         false => None,
     };
-    Ok(vidcut_av::transcribe::Options {
+    Ok(vidcut_ai::transcribe::Options {
         models: &MODELS,
         gpu: crate::preferences::gpu_acceleration(),
         key,

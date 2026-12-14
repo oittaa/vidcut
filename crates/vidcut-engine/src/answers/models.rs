@@ -1,6 +1,7 @@
 use super::Answers;
-use vidcut_av::{interpolate, isolate, mask, salience, subjects, transcribe, upscale, vittrack};
+use vidcut_ai::{interpolate, isolate, salience, subjects, transcribe, upscale, vittrack};
 use vidcut_bridge::{AiModels, Model};
+use vidcut_play::mask;
 use vidcut_project::catalog::{File, Need, WESPEAKER_ONNX, needs};
 use vidcut_project::dirs;
 use vidcut_project::model::{FindModel, Media, Subject, TimelineSpace, Upscaler};

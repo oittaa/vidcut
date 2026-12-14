@@ -157,9 +157,9 @@ impl Engine for Handle {
 pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
     let (tx, rx) = channel();
     let pid = std::process::id();
-    vidcut_av::player::set_budget(match config.viewer {
+    vidcut_play::player::set_budget(match config.viewer {
         Some(_) => crate::preferences::player_budget(),
-        None => vidcut_av::player::Budget::both(0),
+        None => vidcut_play::player::Budget::both(0),
     });
     let viewer = config.viewer;
     let notify: Arc<dyn Fn() + Send + Sync> = {
@@ -532,7 +532,7 @@ pub(super) fn make_thumbs(
     if crate::thumbcache::has_thumbs(&file) {
         return Ok(true);
     }
-    let input = vidcut_av::decode::Input::of_media(media);
+    let input = vidcut_media::decode::Input::of_media(media);
     let decoder = crate::preferences::gpu_decoding().own_decoder();
     let decoder = decoder.as_ref();
     let (count, (w, h)) = (crate::thumbcache::THUMBS, crate::thumbcache::THUMB_SIZE);
@@ -543,9 +543,9 @@ pub(super) fn make_thumbs(
     );
     let (images, times) = match media.sequence.as_ref().map(|s| s.count) {
         Some(pictures) => {
-            vidcut_av::thumbs::filmstrip_pictures(&input, pictures, count, w, h, decoder, look)
+            vidcut_draw::thumbs::filmstrip_pictures(&input, pictures, count, w, h, decoder, look)
         }
-        None => vidcut_av::thumbs::filmstrip(&input, count, w, h, decoder, look),
+        None => vidcut_draw::thumbs::filmstrip(&input, count, w, h, decoder, look),
     }
     .map_err(|e| e.to_string())?;
     Ok(!images.is_empty() && crate::thumbcache::store_thumbs(&file, &origin, &images, &times))
