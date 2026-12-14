@@ -290,7 +290,7 @@ pub fn used_by_process(_gpu: &Gpu) -> Option<u64> {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn spare(gpu: &Gpu) -> Option<u64> {
+pub fn spare(gpu: &Gpu) -> Option<u64> {
     let slot = gpu.slot?;
     vulkan_memory()
         .into_iter()
