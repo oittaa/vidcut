@@ -254,7 +254,7 @@ pub(crate) unsafe fn share_frames(ctx: *mut ffi::AVCodecContext) {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) struct Keeper {
+pub struct Keeper {
     va: &'static Va,
     display: *mut std::ffi::c_void,
     device: *mut ffi::AVBufferRef,
