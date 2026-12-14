@@ -1,4 +1,3 @@
-use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::RangeInclusive;
 
@@ -106,6 +105,20 @@ pub(crate) struct SetRun {
     after: Option<Value>,
 }
 
+pub enum ItemEdit<'a> {
+    Shift {
+        field: &'a str,
+        was: i64,
+        by: i64,
+    },
+    Set {
+        field: &'a str,
+        before: Option<Value>,
+        after: Option<Value>,
+    },
+    Change(Change),
+}
+
 impl Change {
     pub fn between(before: &Value, after: &Value) -> Option<Self> {
         if before == after {
@@ -137,10 +150,10 @@ impl Change {
     }
 
     pub fn of_items<T: Serialize + PartialEq>(
-        a: &mut [T],
-        b: &mut [T],
+        a: &[T],
+        b: &[T],
         id: impl Fn(&T) -> &str,
-        mut each: impl FnMut(&mut T, &mut T) -> Option<Self>,
+        mut each: impl FnMut(&T, &T) -> Option<Self>,
     ) -> Option<Self> {
         if a == b {
             return None;
@@ -148,13 +161,12 @@ impl Change {
         let json = |x: &T| serde_json::to_value(x).expect("a project is JSON");
         let ids = |list: &[T]| -> Vec<String> { list.iter().map(|x| id(x).to_string()).collect() };
         let (ia, ib) = (ids(a), ids(b));
-        let (a, b) = (RefCell::new(a), RefCell::new(b));
         Self::of_lists(
             &ia.iter().map(String::as_str).collect::<Vec<_>>(),
             &ib.iter().map(String::as_str).collect::<Vec<_>>(),
-            |i| json(&a.borrow()[i]),
-            |i| json(&b.borrow()[i]),
-            |i, j| each(&mut a.borrow_mut()[i], &mut b.borrow_mut()[j]),
+            |i| json(&a[i]),
+            |i| json(&b[i]),
+            |i, j| each(&a[i], &b[j]),
         )
     }
 
@@ -189,13 +201,26 @@ impl Change {
         order: Option<(Vec<String>, Vec<String>)>,
         changed: Vec<(usize, &str, Self)>,
     ) -> Option<Self> {
+        let edits = changed
+            .into_iter()
+            .map(|(at, id, c)| (at, id, ItemEdit::Change(c)))
+            .collect();
+        Self::of_field_edits(removed, added, order, edits)
+    }
+
+    pub fn of_field_edits<'a>(
+        removed: Vec<(usize, Value)>,
+        added: Vec<(usize, Value)>,
+        order: Option<(Vec<String>, Vec<String>)>,
+        changed: Vec<(usize, &'a str, ItemEdit<'a>)>,
+    ) -> Option<Self> {
         let mut items = Items {
             removed,
             added,
             order,
             ..Items::default()
         };
-        items.fold(changed);
+        items.fold_edits(changed);
         (items != Items::default()).then(|| Self::Items(Box::new(items)))
     }
 
@@ -265,11 +290,15 @@ impl Change {
                 &run.last,
             )?;
             let (span, by) = run.span(first, last, forward)?;
-            for i in span {
-                if !moving.is_empty() && moving.contains(list.id_at(i)) {
-                    continue;
+            if moving.is_empty() {
+                list.shift_range(span, &run.field, by)?;
+            } else {
+                for i in span {
+                    if moving.contains(list.id_at(i)) {
+                        continue;
+                    }
+                    list.shift(i, &run.field, by)?;
                 }
-                list.shift(i, &run.field, by)?;
             }
         }
         for set in &items.sets {
@@ -284,17 +313,27 @@ impl Change {
             if first > last {
                 return Err(format!("{} comes after {}", set.first, set.last));
             }
-            for i in first..=last {
-                if !moving.is_empty() && moving.contains(list.id_at(i)) {
-                    continue;
-                }
-                list.set_field(
-                    i,
+            if moving.is_empty() {
+                list.set_field_range(
+                    first..=last,
                     &set.field,
                     set.before.as_ref(),
                     set.after.as_ref(),
                     forward,
                 )?;
+            } else {
+                for i in first..=last {
+                    if moving.contains(list.id_at(i)) {
+                        continue;
+                    }
+                    list.set_field(
+                        i,
+                        &set.field,
+                        set.before.as_ref(),
+                        set.after.as_ref(),
+                        forward,
+                    )?;
+                }
             }
         }
         let mut ids = ids_snapshot;
@@ -434,6 +473,30 @@ pub trait ItemList {
             .into(),
         );
         self.change(at, &change, forward)
+    }
+    fn shift_range(
+        &mut self,
+        range: RangeInclusive<usize>,
+        field: &str,
+        by: i64,
+    ) -> Result<(), String> {
+        for i in range {
+            self.shift(i, field, by)?;
+        }
+        Ok(())
+    }
+    fn set_field_range(
+        &mut self,
+        range: RangeInclusive<usize>,
+        field: &str,
+        before: Option<&Value>,
+        after: Option<&Value>,
+        forward: bool,
+    ) -> Result<(), String> {
+        for i in range {
+            self.set_field(i, field, before, after, forward)?;
+        }
+        Ok(())
     }
     fn keep(&mut self, keep: impl Fn(&str) -> bool);
     fn arrange(&mut self, from: &[usize]);
@@ -591,77 +654,178 @@ impl Items {
     }
 
     fn fold<'a>(&mut self, changed: impl IntoIterator<Item = (usize, &'a str, Change)>) {
+        self.fold_edits(
+            changed
+                .into_iter()
+                .map(|(at, id, c)| (at, id, ItemEdit::Change(c))),
+        );
+    }
+
+    fn fold_edits<'a>(
+        &mut self,
+        changed: impl IntoIterator<Item = (usize, &'a str, ItemEdit<'a>)>,
+    ) {
         let in_order = self.order.is_none();
         let mut active: Option<ActiveKind> = None;
-        for (at, id, change) in changed {
-            let shift = moved(&change).filter(|_| in_order);
-            if let Some((field, by)) = &shift {
-                if let Some(ActiveKind::Shift {
-                    run,
-                    count,
-                    last_at,
-                    ..
-                }) = &mut active
-                    && *last_at + 1 == at
-                    && run.field == *field
-                    && run.by == *by
-                {
-                    run.last = id.to_string();
-                    *count += 1;
-                    *last_at = at;
-                    continue;
+        for (at, id, edit) in changed {
+            match edit {
+                ItemEdit::Shift { field, was, by } if in_order => {
+                    if let Some(ActiveKind::Shift {
+                        run,
+                        count,
+                        last_at,
+                        ..
+                    }) = &mut active
+                        && *last_at + 1 == at
+                        && run.field == field
+                        && run.by == by
+                    {
+                        run.last = id.to_string();
+                        *count += 1;
+                        *last_at = at;
+                        continue;
+                    }
+                    self.close_active(active.take());
+                    let run = Run {
+                        first: id.to_string(),
+                        last: id.to_string(),
+                        field: field.to_string(),
+                        by,
+                    };
+                    active = Some(ActiveKind::Shift {
+                        run,
+                        change: SingleShift::Was(was),
+                        count: 1,
+                        last_at: at,
+                    });
                 }
-                self.close_active(active.take());
-                let run = Run {
-                    first: id.to_string(),
-                    last: id.to_string(),
-                    field: field.clone(),
-                    by: *by,
-                };
-                active = Some(ActiveKind::Shift {
-                    run,
-                    change,
-                    count: 1,
-                    last_at: at,
-                });
-                continue;
-            }
-            let set = set_run(&change).filter(|_| in_order);
-            if let Some((field, before, after)) = set {
-                if let Some(ActiveKind::Set {
-                    run,
-                    count,
-                    last_at,
-                    ..
-                }) = &mut active
-                    && *last_at + 1 == at
-                    && run.field == field
-                    && run.before == before
-                    && run.after == after
-                {
-                    run.last = id.to_string();
-                    *count += 1;
-                    *last_at = at;
-                    continue;
-                }
-                self.close_active(active.take());
-                let run = SetRun {
-                    first: id.to_string(),
-                    last: id.to_string(),
+                ItemEdit::Set {
                     field,
                     before,
                     after,
-                };
-                active = Some(ActiveKind::Set {
-                    run,
-                    change,
-                    count: 1,
-                    last_at: at,
-                });
-                continue;
+                } if in_order => {
+                    if let Some(ActiveKind::Set {
+                        run,
+                        count,
+                        last_at,
+                    }) = &mut active
+                        && *last_at + 1 == at
+                        && run.field == field
+                        && run.before == before
+                        && run.after == after
+                    {
+                        run.last = id.to_string();
+                        *count += 1;
+                        *last_at = at;
+                        continue;
+                    }
+                    self.close_active(active.take());
+                    let run = SetRun {
+                        first: id.to_string(),
+                        last: id.to_string(),
+                        field: field.to_string(),
+                        before,
+                        after,
+                    };
+                    active = Some(ActiveKind::Set {
+                        run,
+                        count: 1,
+                        last_at: at,
+                    });
+                }
+                ItemEdit::Shift { field, was, by } => {
+                    let c = Change::Fields(
+                        [(
+                            field.to_string(),
+                            Change::Set {
+                                before: Some(was.into()),
+                                after: Some((was + by).into()),
+                            },
+                        )]
+                        .into(),
+                    );
+                    self.close_active(active.take());
+                    self.changed.insert(id.to_string(), c);
+                }
+                ItemEdit::Set {
+                    field,
+                    before,
+                    after,
+                } => {
+                    let c =
+                        Change::Fields([(field.to_string(), Change::Set { before, after })].into());
+                    self.close_active(active.take());
+                    self.changed.insert(id.to_string(), c);
+                }
+                ItemEdit::Change(change) => {
+                    let shift = moved(&change).filter(|_| in_order);
+                    if let Some((field, by)) = &shift {
+                        if let Some(ActiveKind::Shift {
+                            run,
+                            count,
+                            last_at,
+                            ..
+                        }) = &mut active
+                            && *last_at + 1 == at
+                            && run.field == *field
+                            && run.by == *by
+                        {
+                            run.last = id.to_string();
+                            *count += 1;
+                            *last_at = at;
+                            continue;
+                        }
+                        self.close_active(active.take());
+                        let run = Run {
+                            first: id.to_string(),
+                            last: id.to_string(),
+                            field: field.clone(),
+                            by: *by,
+                        };
+                        active = Some(ActiveKind::Shift {
+                            run,
+                            change: SingleShift::Built(change),
+                            count: 1,
+                            last_at: at,
+                        });
+                        continue;
+                    }
+                    let set = set_run(&change).filter(|_| in_order);
+                    if let Some((field, before, after)) = set {
+                        if let Some(ActiveKind::Set {
+                            run,
+                            count,
+                            last_at,
+                        }) = &mut active
+                            && *last_at + 1 == at
+                            && run.field == field
+                            && run.before == before
+                            && run.after == after
+                        {
+                            run.last = id.to_string();
+                            *count += 1;
+                            *last_at = at;
+                            continue;
+                        }
+                        self.close_active(active.take());
+                        let run = SetRun {
+                            first: id.to_string(),
+                            last: id.to_string(),
+                            field,
+                            before,
+                            after,
+                        };
+                        active = Some(ActiveKind::Set {
+                            run,
+                            count: 1,
+                            last_at: at,
+                        });
+                        continue;
+                    }
+                    self.close_active(active.take());
+                    self.changed.insert(id.to_string(), change);
+                }
             }
-            self.close_active(active.take());
-            self.changed.insert(id.to_string(), change);
         }
         self.close_active(active);
     }
@@ -670,11 +834,34 @@ impl Items {
         match active {
             Some(ActiveKind::Shift { run, count, .. }) if count > 1 => self.runs.push(run),
             Some(ActiveKind::Shift { run, change, .. }) => {
-                self.changed.insert(run.first, change);
+                let c = match change {
+                    SingleShift::Was(was) => Change::Fields(
+                        [(
+                            run.field,
+                            Change::Set {
+                                before: Some(was.into()),
+                                after: Some((was + run.by).into()),
+                            },
+                        )]
+                        .into(),
+                    ),
+                    SingleShift::Built(c) => c,
+                };
+                self.changed.insert(run.first, c);
             }
             Some(ActiveKind::Set { run, count, .. }) if count > 1 => self.sets.push(run),
-            Some(ActiveKind::Set { run, change, .. }) => {
-                self.changed.insert(run.first, change);
+            Some(ActiveKind::Set { run, .. }) => {
+                let c = Change::Fields(
+                    [(
+                        run.field,
+                        Change::Set {
+                            before: run.before,
+                            after: run.after,
+                        },
+                    )]
+                    .into(),
+                );
+                self.changed.insert(run.first, c);
             }
             None => {}
         }
@@ -781,16 +968,20 @@ fn set_run(change: &Change) -> Option<(String, Option<Value>, Option<Value>)> {
     Some((k.clone(), before.clone(), after.clone()))
 }
 
+enum SingleShift {
+    Was(i64),
+    Built(Change),
+}
+
 enum ActiveKind {
     Shift {
         run: Run,
-        change: Change,
+        change: SingleShift,
         count: usize,
         last_at: usize,
     },
     Set {
         run: SetRun,
-        change: Change,
         count: usize,
         last_at: usize,
     },
@@ -908,15 +1099,15 @@ mod tests {
             start: i64,
         }
         let thing = |id, start| Thing { id, start };
-        let mut a = [thing("c1", 0), thing("c2", 50), thing("c3", 90)];
-        let mut b = [thing("c1", 0), thing("c3", 80), thing("c4", 0)];
-        let each = |x: &mut Thing, y: &mut Thing| {
+        let a = [thing("c1", 0), thing("c2", 50), thing("c3", 90)];
+        let b = [thing("c1", 0), thing("c3", 80), thing("c4", 0)];
+        let each = |x: &Thing, y: &Thing| {
             Change::between(
-                &serde_json::to_value(&*x).unwrap(),
-                &serde_json::to_value(&*y).unwrap(),
+                &serde_json::to_value(x).unwrap(),
+                &serde_json::to_value(y).unwrap(),
             )
         };
-        let found = Change::of_items(&mut a, &mut b, |t| t.id, each).unwrap();
+        let found = Change::of_items(&a, &b, |t| t.id, each).unwrap();
         assert_eq!(
             serde_json::to_value(found).unwrap(),
             json!({"items": {
@@ -1048,5 +1239,145 @@ mod tests {
             .apply_to_items(&mut list, false, |x| x.id.as_str(), apply_json, shift_json)
             .unwrap();
         assert_eq!(list, [item("c1", true), item("c2", true), item("c3", true)]);
+    }
+
+    struct FakeList {
+        starts: Vec<i64>,
+        enabled: Vec<bool>,
+        range_shifts: usize,
+        range_sets: usize,
+    }
+
+    impl ItemList for FakeList {
+        fn len(&self) -> usize {
+            self.starts.len()
+        }
+        fn id_at(&self, at: usize) -> &str {
+            ["c1", "c2", "c3", "c4"][at]
+        }
+        fn position(&self, id: &str) -> Option<usize> {
+            ["c1", "c2", "c3", "c4"].iter().position(|&x| x == id)
+        }
+        fn ids(&self) -> Vec<String> {
+            vec!["c1".into(), "c2".into(), "c3".into(), "c4".into()]
+        }
+        fn set(&mut self, _: Value) -> Result<(), String> {
+            unreachable!()
+        }
+        fn change(&mut self, _: usize, _: &Change, _: bool) -> Result<(), String> {
+            unreachable!()
+        }
+        fn shift(&mut self, _: usize, _: &str, _: i64) -> Result<(), String> {
+            unreachable!()
+        }
+        fn shift_range(
+            &mut self,
+            range: RangeInclusive<usize>,
+            _: &str,
+            by: i64,
+        ) -> Result<(), String> {
+            self.range_shifts += 1;
+            for i in range {
+                self.starts[i] += by;
+            }
+            Ok(())
+        }
+        fn set_field_range(
+            &mut self,
+            range: RangeInclusive<usize>,
+            _: &str,
+            before: Option<&Value>,
+            after: Option<&Value>,
+            forward: bool,
+        ) -> Result<(), String> {
+            self.range_sets += 1;
+            let v = if forward { after } else { before }
+                .and_then(Value::as_bool)
+                .unwrap();
+            for i in range {
+                self.enabled[i] = v;
+            }
+            Ok(())
+        }
+        fn keep(&mut self, _: impl Fn(&str) -> bool) {}
+        fn arrange(&mut self, _: &[usize]) {}
+        fn insert(&mut self, _: Vec<(usize, Value)>) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn of_field_edits_folds_ranges_and_applies_via_range_methods() {
+        let delta = Change::of_field_edits(
+            Vec::new(),
+            Vec::new(),
+            None,
+            vec![
+                (
+                    0,
+                    "c1",
+                    ItemEdit::Shift {
+                        field: "start",
+                        was: 10,
+                        by: 5,
+                    },
+                ),
+                (
+                    1,
+                    "c2",
+                    ItemEdit::Shift {
+                        field: "start",
+                        was: 30,
+                        by: 5,
+                    },
+                ),
+                (
+                    2,
+                    "c3",
+                    ItemEdit::Set {
+                        field: "enabled",
+                        before: Some(true.into()),
+                        after: Some(false.into()),
+                    },
+                ),
+                (
+                    3,
+                    "c4",
+                    ItemEdit::Set {
+                        field: "enabled",
+                        before: Some(true.into()),
+                        after: Some(false.into()),
+                    },
+                ),
+            ],
+        )
+        .unwrap();
+
+        let mut list = FakeList {
+            starts: vec![10, 30, 50, 70],
+            enabled: vec![true; 4],
+            range_shifts: 0,
+            range_sets: 0,
+        };
+        delta.apply_to_list(&mut list, true).unwrap();
+        assert_eq!(
+            (
+                list.starts.clone(),
+                list.enabled.clone(),
+                list.range_shifts,
+                list.range_sets
+            ),
+            (vec![15, 35, 50, 70], vec![true, true, false, false], 1, 1)
+        );
+        delta.apply_to_list(&mut list, false).unwrap();
+        assert_eq!(
+            (
+                list.starts,
+                list.enabled,
+                list.range_shifts,
+                list.range_sets
+            ),
+            (vec![10, 30, 50, 70], vec![true; 4], 2, 2)
+        );
     }
 }

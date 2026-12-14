@@ -283,6 +283,12 @@ impl ClipTable {
         placed.end += by;
     }
 
+    pub(crate) fn set_enabled(&mut self, no: ClipNo, on: bool) {
+        if self.held(no).clip.enabled != on {
+            Arc::make_mut(&mut self.held_mut(no).clip).enabled = on;
+        }
+    }
+
     pub(crate) fn lone(&self) -> Vec<ClipNo> {
         let links = self.lone.iter();
         links.map(|&link| self.linked(link)[0]).collect()

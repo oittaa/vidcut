@@ -3018,7 +3018,44 @@ pub(crate) fn changed_isolation(
     })
 }
 
+fn only_enabled(props: &ClipProps) -> Option<bool> {
+    let ClipProps {
+        enabled,
+        muted: None,
+        gain_db: None,
+        gain_by: None,
+        pan: None,
+        pan_on: None,
+        equalizer: None,
+        dialogue_leveler: None,
+        compressor: None,
+        noise_reduction: None,
+        reverb: None,
+        fade_in: None,
+        fade_out: None,
+        at: _,
+        name: None,
+        color: None,
+        voice_isolation: None,
+        voice_isolation_on: None,
+        retime: None,
+        render_cache: None,
+        elastic_wave: None,
+        channel: None,
+    } = props
+    else {
+        return None;
+    };
+    *enabled
+}
+
 pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<()> {
+    if let Some(on) = only_enabled(props) {
+        for id in ids {
+            p.tracks.set_enabled_by_id(id, on)?;
+        }
+        return Ok(());
+    }
     if let Some(g) = props.gain_db {
         vidcut_project::keyframes::checked(g)?;
     }

@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::ops::{Deref, DerefMut, Index, Range};
+use std::ops::{Deref, DerefMut, Index, Range, RangeInclusive};
 use std::sync::Arc;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator};
@@ -653,6 +653,30 @@ impl Tracks {
         self.table.edit(&mut order.clips, at.clip)
     }
 
+    pub fn set_enabled_by_id(&mut self, id: &str, on: bool) -> crate::error::Result<()> {
+        let mut found = None;
+        for no in self.table.all(id) {
+            let Some(row_at) = self.row_at(self.table.row_of(no)) else {
+                continue;
+            };
+            let key = (row_at.layer, row_at.track);
+            if found.is_none_or(|(best, _)| key < best) {
+                found = Some((key, no));
+            }
+        }
+        let Some(((0, ti), no)) = found else {
+            return Err(crate::error::Error::not_found(format!("no clip {id}")));
+        };
+        if self.heads[ti].locked {
+            return Err(crate::error::Error::invalid(format!(
+                "track {} is locked",
+                self.heads[ti].id
+            )));
+        }
+        self.table.set_enabled(no, on);
+        Ok(())
+    }
+
     pub fn markers_with(&mut self, marker: &str) -> Option<&mut Vec<Marker>> {
         let no = self.heads.iter().find_map(|h| {
             let mut clips = std::iter::once(&h.clips)
@@ -862,6 +886,42 @@ impl RowMut<'_> {
 
     pub fn edit(&mut self, at: usize) -> ClipMut<'_> {
         self.table.edit(&mut self.order.clips, at)
+    }
+
+    pub fn slide_at(&mut self, at: usize, by: i64) {
+        if by != 0 {
+            let table = &mut *self.table;
+            self.order.clips.change(at..at + 1, |c| table.slide(c, by));
+        }
+    }
+
+    pub fn slide_range(&mut self, range: RangeInclusive<usize>, by: i64) {
+        if by != 0 && range.start() <= range.end() {
+            let table = &mut *self.table;
+            self.order
+                .clips
+                .change(*range.start()..*range.end() + 1, |c| table.slide(c, by));
+        }
+    }
+
+    pub fn set_enabled(&mut self, at: usize, on: bool) {
+        if let Some(placed) = self.order.clips.get(at) {
+            self.table.set_enabled(placed.no, on);
+        }
+    }
+
+    pub fn set_enabled_range(&mut self, range: RangeInclusive<usize>, on: bool) {
+        if range.start() <= range.end() {
+            let nos: Vec<ClipNo> = self
+                .order
+                .clips
+                .iter(*range.start()..*range.end() + 1)
+                .map(|c| c.no)
+                .collect();
+            for no in nos {
+                self.table.set_enabled(no, on);
+            }
+        }
     }
 
     pub fn each(&mut self, mut pick: impl FnMut(&Clip) -> bool, mut change: impl FnMut(&mut Clip)) {
@@ -1080,5 +1140,52 @@ impl JsonSchema for Tracks {
 
     fn json_schema(generator: &mut SchemaGenerator) -> Schema {
         Vec::<Track>::json_schema(generator)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::TrackKind;
+
+    fn clip(id: &str, start: i64) -> Clip {
+        Clip {
+            id: id.into(),
+            media: "m1".into(),
+            start,
+            duration: 20,
+            enabled: true,
+            ..Clip::default()
+        }
+    }
+
+    #[test]
+    fn row_range_updates_and_set_enabled_by_id_preserve_locks() {
+        let mut tracks = Tracks::from(vec![
+            Track {
+                clips: vec![clip("c1", 0), clip("c2", 20), clip("c3", 40)].into(),
+                ..Track::new("V1", TrackKind::Video)
+            },
+            Track {
+                locked: true,
+                clips: vec![clip("c4", 0)].into(),
+                ..Track::new("V2", TrackKind::Video)
+            },
+        ]);
+        tracks.clips_mut(0).slide_range(1..=2, 10);
+        tracks.clips_mut(0).set_enabled_range(0..=1, false);
+        assert_eq!(
+            tracks
+                .at(0)
+                .clips
+                .iter()
+                .map(|c| (c.start, c.enabled))
+                .collect::<Vec<_>>(),
+            vec![(0, false), (30, false), (50, true)]
+        );
+        tracks.set_enabled_by_id("c3", false).unwrap();
+        assert!(!tracks.at(0).clips.at(2).enabled);
+        assert!(tracks.set_enabled_by_id("c4", false).is_err());
+        assert!(tracks.set_enabled_by_id("missing", false).is_err());
     }
 }

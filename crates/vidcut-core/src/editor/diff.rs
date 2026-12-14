@@ -1,15 +1,19 @@
 use std::collections::{HashMap, HashSet};
 
+use serde::Serialize;
 use serde_json::Value;
 
 use vidcut_commands::{Changes, EditCommand, Request, SubtitlesCommand};
-use vidcut_project::change::{Change, ItemList};
+use vidcut_project::change::{Change, ItemEdit, ItemList};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
-    Clip, ClipCache, ClipRetime, Clips, Compound, Edited, Marker, Media, MediaPool, Project,
-    RowMut, Spot, SubtitleTrack, Timeline, TrackMut, TrackView, Tracks,
+    Album, Bus, Clip, ClipCache, ClipFilter, ClipRetime, Clips, Compound, Edited, Grade, Kept,
+    Marker, Marks, Media, MediaPool, MulticamAudio, NextIds, OfflineRef, OpenCompound, Project,
+    RenderRange, RowMut, Settings, Sheet, Speakers, Spot, SubtitleStyle, SubtitleTrack, TapeMarks,
+    Timeline, TimelineSettings, TrackMut, TrackView, Tracks, Vca,
 };
 use vidcut_project::shared::{Shared, SharedVec};
+use vidcut_project::time::Rational;
 
 use super::*;
 
@@ -91,87 +95,429 @@ pub(super) fn to_json(p: &Project) -> Value {
     serde_json::to_value(p).expect("a project is JSON")
 }
 
-pub(super) fn changed(before: &mut Project, after: &mut Project) -> Option<Change> {
+fn is_zero_i64(v: &i64) -> bool {
+    *v == 0
+}
+
+fn is_true(v: &bool) -> bool {
+    *v
+}
+
+#[derive(PartialEq, Serialize)]
+struct ProjectLeaf<'a> {
+    rev: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    edited: Option<u64>,
+    settings: &'a Settings,
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    recent: &'a [String],
+    #[serde(skip_serializing_if = "<[OpenCompound]>::is_empty")]
+    compound_path: &'a [OpenCompound],
+    #[serde(skip_serializing_if = "TapeMarks::is_empty")]
+    tape_marks: &'a TapeMarks,
+    next_id: &'a NextIds,
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    bins: &'a [String],
+    #[serde(skip_serializing_if = "Speakers::is_empty")]
+    speakers: &'a Speakers,
+    albums: &'a [Album],
+}
+
+impl<'a> ProjectLeaf<'a> {
+    fn of(p: &'a Project) -> Self {
+        Self {
+            rev: p.rev,
+            edited: p.edited,
+            settings: &p.settings,
+            recent: &p.recent,
+            compound_path: &p.compound_path,
+            tape_marks: &p.tape_marks,
+            next_id: &p.next_id,
+            bins: &p.bins,
+            speakers: &p.speakers,
+            albums: &p.albums,
+        }
+    }
+}
+
+#[derive(PartialEq, Serialize)]
+struct TimelineLeaf<'a> {
+    id: &'a str,
+    name: &'a str,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    bin: &'a str,
+    start_tc: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    own: Option<TimelineSettings>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    grade: Option<&'a Grade>,
+    #[serde(skip_serializing_if = "RenderRange::is_entire")]
+    render: RenderRange,
+    #[serde(skip_serializing_if = "ClipFilter::is_all")]
+    clip_filter: &'a ClipFilter,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    buses: Option<&'a [Bus]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    monitor: Option<&'a str>,
+    #[serde(skip_serializing_if = "<[Vca]>::is_empty")]
+    vcas: &'a [Vca],
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    automation: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nested_end: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    offline_ref: Option<&'a OfflineRef>,
+    #[serde(skip_serializing_if = "Marks::is_empty")]
+    marks: &'a Marks,
+}
+
+impl<'a> TimelineLeaf<'a> {
+    fn of(t: &'a Timeline, s: Sheet<'a>) -> Self {
+        Self {
+            id: &t.id,
+            name: &t.name,
+            bin: &t.bin,
+            start_tc: t.start_tc,
+            own: t.own,
+            grade: t.grade.as_ref(),
+            render: t.render,
+            clip_filter: &t.clip_filter,
+            buses: t.buses.as_deref(),
+            monitor: t.monitor.as_deref(),
+            vcas: &t.vcas,
+            automation: t.automation,
+            nested_end: t.nested_end,
+            offline_ref: t.offline_ref.as_ref(),
+            marks: s.marks,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct TimelineFull<'a> {
+    #[serde(flatten)]
+    leaf: TimelineLeaf<'a>,
+    tracks: &'a Tracks,
+    #[serde(skip_serializing_if = "<[Marker]>::is_empty")]
+    markers: &'a [Marker],
+    #[serde(skip_serializing_if = "<[SubtitleTrack]>::is_empty")]
+    subtitles: &'a [SubtitleTrack],
+}
+
+impl<'a> TimelineFull<'a> {
+    fn of(t: &'a Timeline, s: Sheet<'a>) -> Self {
+        Self {
+            leaf: TimelineLeaf::of(t, s),
+            tracks: s.tracks,
+            markers: s.markers,
+            subtitles: s.subtitles,
+        }
+    }
+}
+
+#[derive(PartialEq, Serialize)]
+struct CompoundLeaf<'a> {
+    id: &'a str,
+    name: &'a str,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    bin: &'a str,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    removed: bool,
+    sequence_id: &'a str,
+    fps: Rational,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    drop_frame: bool,
+    #[serde(skip_serializing_if = "is_zero_i64")]
+    start_tc: i64,
+    frames: i64,
+    #[serde(skip_serializing_if = "Marks::is_empty")]
+    marks: &'a Marks,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kept_otio: Option<&'a Kept>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    multicam: bool,
+    #[serde(skip_serializing_if = "MulticamAudio::is_source")]
+    multicam_audio: MulticamAudio,
+}
+
+impl<'a> CompoundLeaf<'a> {
+    fn of(k: &'a Compound, s: Sheet<'a>) -> Self {
+        Self {
+            id: &k.id,
+            name: &k.name,
+            bin: &k.bin,
+            removed: k.removed,
+            sequence_id: &k.sequence_id,
+            fps: k.fps,
+            drop_frame: k.drop_frame,
+            start_tc: k.start_tc,
+            frames: k.frames,
+            marks: s.marks,
+            kept_otio: k.kept_otio.as_ref(),
+            multicam: k.multicam,
+            multicam_audio: k.multicam_audio,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct CompoundFull<'a> {
+    #[serde(flatten)]
+    leaf: CompoundLeaf<'a>,
+    #[serde(skip_serializing_if = "Tracks::is_empty")]
+    tracks: &'a Tracks,
+    #[serde(skip_serializing_if = "<[Marker]>::is_empty")]
+    markers: &'a [Marker],
+}
+
+impl<'a> CompoundFull<'a> {
+    fn of(k: &'a Compound, s: Sheet<'a>) -> Self {
+        Self {
+            leaf: CompoundLeaf::of(k, s),
+            tracks: s.tracks,
+            markers: s.markers,
+        }
+    }
+}
+
+#[derive(PartialEq, Serialize)]
+struct SubtitleTrackLeaf<'a> {
+    id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: &'a Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    language: &'a Option<String>,
+    shown: bool,
+    #[serde(skip_serializing_if = "is_true")]
+    destination: bool,
+    locked: bool,
+    #[serde(skip_serializing_if = "SubtitleStyle::is_empty")]
+    style: &'a SubtitleStyle,
+}
+
+impl<'a> SubtitleTrackLeaf<'a> {
+    fn of(s: &'a SubtitleTrack) -> Self {
+        Self {
+            id: &s.id,
+            name: &s.name,
+            language: &s.language,
+            shown: s.shown,
+            destination: s.destination,
+            locked: s.locked,
+            style: &s.style,
+        }
+    }
+}
+
+fn timeline_sheet<'a>(p: &'a Project, t: &'a Timeline) -> Sheet<'a> {
+    if p.checked_out_timeline() == Some(t.id.as_str()) {
+        Sheet {
+            tracks: &p.tracks,
+            marks: &p.marks,
+            markers: &p.markers,
+            subtitles: &p.subtitles,
+        }
+    } else {
+        Sheet {
+            tracks: &t.tracks,
+            marks: &t.marks,
+            markers: &t.markers,
+            subtitles: &t.subtitles,
+        }
+    }
+}
+
+fn compound_sheet<'a>(p: &'a Project, k: &'a Compound) -> Sheet<'a> {
+    if p.checked_out_compound() == Some(k.id.as_str()) {
+        Sheet {
+            tracks: &p.tracks,
+            marks: &p.marks,
+            markers: &p.markers,
+            subtitles: &p.subtitles,
+        }
+    } else {
+        Sheet {
+            tracks: &k.tracks,
+            marks: &k.marks,
+            markers: &k.markers,
+            subtitles: &[],
+        }
+    }
+}
+
+pub(super) fn changed(before: &Project, after: &Project) -> Option<Change> {
     let change = project_change(before, after);
     debug_assert_eq!(change, Change::between(&to_json(before), &to_json(after)));
     change
 }
 
-pub(super) fn project_change(a: &mut Project, b: &mut Project) -> Option<Change> {
-    use std::mem::take;
-    let media = (take(&mut a.media), take(&mut b.media));
-    let (mut tl_a, mut k_a) = a.take_sheets();
-    let (mut tl_b, mut k_b) = b.take_sheets();
-    let mut stills = (take(&mut a.stills), take(&mut b.stills));
-    let mut shared_nodes = (take(&mut a.shared_nodes), take(&mut b.shared_nodes));
-    let mut memories = (take(&mut a.memories), take(&mut b.memories));
-    let mut color_groups = (take(&mut a.color_groups), take(&mut b.color_groups));
-    let mut groups = (take(&mut a.groups), take(&mut b.groups));
-    let mut queue = (take(&mut a.queue), take(&mut b.queue));
-    let rest = leaf(a, b);
+pub(super) fn project_change(a: &Project, b: &Project) -> Option<Change> {
+    let rest = leaf(&ProjectLeaf::of(a), &ProjectLeaf::of(b));
+    let tl_ia: Vec<&str> = a.timelines.iter().map(|t| t.id.as_str()).collect();
+    let tl_ib: Vec<&str> = b.timelines.iter().map(|t| t.id.as_str()).collect();
+    let k_ia: Vec<&str> = a.compounds.iter().map(|k| k.id.as_str()).collect();
+    let k_ib: Vec<&str> = b.compounds.iter().map(|k| k.id.as_str()).collect();
+    let timelines_change = match (a.timelines.is_empty(), b.timelines.is_empty()) {
+        (true, true) => None,
+        (false, true) => Some(Change::Set {
+            before: Some(to_value(
+                &a.timelines
+                    .iter()
+                    .map(|t| TimelineFull::of(t, timeline_sheet(a, t)))
+                    .collect::<Vec<_>>(),
+            )),
+            after: None,
+        }),
+        (true, false) => Some(Change::Set {
+            before: None,
+            after: Some(to_value(
+                &b.timelines
+                    .iter()
+                    .map(|t| TimelineFull::of(t, timeline_sheet(b, t)))
+                    .collect::<Vec<_>>(),
+            )),
+        }),
+        (false, false)
+            if SharedVec::ptr_eq(&a.timelines, &b.timelines)
+                && a.checked_out_timeline() == b.checked_out_timeline() =>
+        {
+            a.checked_out_timeline().and_then(|id| {
+                let idx = tl_ia.iter().position(|&x| x == id)?;
+                let c = timeline_change(
+                    &a.timelines[idx],
+                    timeline_sheet(a, &a.timelines[idx]),
+                    &b.timelines[idx],
+                    timeline_sheet(b, &b.timelines[idx]),
+                )?;
+                Change::of_edits(Vec::new(), Vec::new(), None, vec![(idx, id, c)])
+            })
+        }
+        (false, false) => Change::of_lists(
+            &tl_ia,
+            &tl_ib,
+            |i| {
+                to_value(&TimelineFull::of(
+                    &a.timelines[i],
+                    timeline_sheet(a, &a.timelines[i]),
+                ))
+            },
+            |i| {
+                to_value(&TimelineFull::of(
+                    &b.timelines[i],
+                    timeline_sheet(b, &b.timelines[i]),
+                ))
+            },
+            |i, j| {
+                timeline_change(
+                    &a.timelines[i],
+                    timeline_sheet(a, &a.timelines[i]),
+                    &b.timelines[j],
+                    timeline_sheet(b, &b.timelines[j]),
+                )
+            },
+        ),
+    };
+    let compounds_change = match (a.compounds.is_empty(), b.compounds.is_empty()) {
+        (true, true) => None,
+        (false, true) => Some(Change::Set {
+            before: Some(to_value(
+                &a.compounds
+                    .iter()
+                    .map(|k| CompoundFull::of(k, compound_sheet(a, k)))
+                    .collect::<Vec<_>>(),
+            )),
+            after: None,
+        }),
+        (true, false) => Some(Change::Set {
+            before: None,
+            after: Some(to_value(
+                &b.compounds
+                    .iter()
+                    .map(|k| CompoundFull::of(k, compound_sheet(b, k)))
+                    .collect::<Vec<_>>(),
+            )),
+        }),
+        (false, false)
+            if SharedVec::ptr_eq(&a.compounds, &b.compounds)
+                && a.checked_out_compound() == b.checked_out_compound() =>
+        {
+            a.checked_out_compound().and_then(|id| {
+                let idx = k_ia.iter().position(|&x| x == id)?;
+                let c = compound_change(
+                    &a.compounds[idx],
+                    compound_sheet(a, &a.compounds[idx]),
+                    &b.compounds[idx],
+                    compound_sheet(b, &b.compounds[idx]),
+                )?;
+                Change::of_edits(Vec::new(), Vec::new(), None, vec![(idx, id, c)])
+            })
+        }
+        (false, false) => Change::of_lists(
+            &k_ia,
+            &k_ib,
+            |i| {
+                to_value(&CompoundFull::of(
+                    &a.compounds[i],
+                    compound_sheet(a, &a.compounds[i]),
+                ))
+            },
+            |i| {
+                to_value(&CompoundFull::of(
+                    &b.compounds[i],
+                    compound_sheet(b, &b.compounds[i]),
+                ))
+            },
+            |i, j| {
+                compound_change(
+                    &a.compounds[i],
+                    compound_sheet(a, &a.compounds[i]),
+                    &b.compounds[j],
+                    compound_sheet(b, &b.compounds[j]),
+                )
+            },
+        ),
+    };
     let lists = [
-        ("media", media_change(&media.0, &media.1)),
-        (
-            "timelines",
-            listed(&mut tl_a, &mut tl_b, |a, b| {
-                Change::of_items(a, b, |t| &t.id, timeline_change)
-            }),
-        ),
-        (
-            "compounds",
-            listed(&mut k_a, &mut k_b, |a, b| {
-                Change::of_items(a, b, |k| &k.id, compound_change)
-            }),
-        ),
+        ("media", media_change(&a.media, &b.media)),
+        ("timelines", timelines_change),
+        ("compounds", compounds_change),
         (
             "stills",
-            listed_vec(&mut stills.0, &mut stills.1, |a, b| {
+            listed_vec(&a.stills, &b.stills, |a, b| {
                 Change::of_items(a, b, |s| &s.id, leaf)
             }),
         ),
         (
             "shared_nodes",
-            listed_vec(&mut shared_nodes.0, &mut shared_nodes.1, leaf),
+            listed_vec(&a.shared_nodes, &b.shared_nodes, leaf),
         ),
-        (
-            "memories",
-            listed_vec(&mut memories.0, &mut memories.1, leaf),
-        ),
+        ("memories", listed_vec(&a.memories, &b.memories, leaf)),
         (
             "color_groups",
-            listed_vec(&mut color_groups.0, &mut color_groups.1, |a, b| {
+            listed_vec(&a.color_groups, &b.color_groups, |a, b| {
                 Change::of_items(a, b, |g| &g.id, leaf)
             }),
         ),
         (
             "groups",
-            listed_vec(&mut groups.0, &mut groups.1, |a, b| {
+            listed_vec(&a.groups, &b.groups, |a, b| {
                 Change::of_items(a, b, |g| &g.id, leaf)
             }),
         ),
         (
             "queue",
-            listed_vec(&mut queue.0, &mut queue.1, |a, b| {
+            listed_vec(&a.queue, &b.queue, |a, b| {
                 Change::of_items(a, b, |j| &j.id, leaf)
             }),
         ),
     ];
-    (a.media, b.media) = media;
-    (a.stills, b.stills) = stills;
-    (a.shared_nodes, b.shared_nodes) = shared_nodes;
-    (a.memories, b.memories) = memories;
-    (a.color_groups, b.color_groups) = color_groups;
-    (a.groups, b.groups) = groups;
-    (a.queue, b.queue) = queue;
-    a.put_sheets(tl_a, k_a);
-    b.put_sheets(tl_b, k_b);
     joined(rest, lists)
 }
 
-pub(super) fn diff_vec<T: serde::Serialize + Clone + PartialEq>(
-    a: &mut SharedVec<T>,
-    b: &mut SharedVec<T>,
-    items: impl FnOnce(&mut [T], &mut [T]) -> Option<Change>,
+pub(super) fn diff_vec<T: serde::Serialize + PartialEq>(
+    a: &[T],
+    b: &[T],
+    items: impl FnOnce(&[T], &[T]) -> Option<Change>,
 ) -> Option<Change> {
     if a == b {
         return None;
@@ -179,10 +525,10 @@ pub(super) fn diff_vec<T: serde::Serialize + Clone + PartialEq>(
     items(a, b)
 }
 
-pub(super) fn listed<T: serde::Serialize + Clone + PartialEq>(
-    a: &mut SharedVec<T>,
-    b: &mut SharedVec<T>,
-    items: impl FnOnce(&mut SharedVec<T>, &mut SharedVec<T>) -> Option<Change>,
+pub(super) fn listed<T: serde::Serialize + PartialEq>(
+    a: &[T],
+    b: &[T],
+    items: impl FnOnce(&[T], &[T]) -> Option<Change>,
 ) -> Option<Change> {
     if a == b {
         return None;
@@ -190,21 +536,21 @@ pub(super) fn listed<T: serde::Serialize + Clone + PartialEq>(
     match (a.is_empty(), b.is_empty()) {
         (true, true) => None,
         (false, true) => Some(Change::Set {
-            before: Some(to_value(&**a)),
+            before: Some(to_value(a)),
             after: None,
         }),
         (true, false) => Some(Change::Set {
             before: None,
-            after: Some(to_value(&**b)),
+            after: Some(to_value(b)),
         }),
         (false, false) => items(a, b),
     }
 }
 
 pub(super) fn listed_vec<T: serde::Serialize + PartialEq>(
-    a: &mut Vec<T>,
-    b: &mut Vec<T>,
-    items: impl FnOnce(&mut Vec<T>, &mut Vec<T>) -> Option<Change>,
+    a: &[T],
+    b: &[T],
+    items: impl FnOnce(&[T], &[T]) -> Option<Change>,
 ) -> Option<Change> {
     if a == b {
         return None;
@@ -212,21 +558,21 @@ pub(super) fn listed_vec<T: serde::Serialize + PartialEq>(
     match (a.is_empty(), b.is_empty()) {
         (true, true) => None,
         (false, true) => Some(Change::Set {
-            before: Some(to_value(&*a)),
+            before: Some(to_value(a)),
             after: None,
         }),
         (true, false) => Some(Change::Set {
             before: None,
-            after: Some(to_value(&*b)),
+            after: Some(to_value(b)),
         }),
         (false, false) => items(a, b),
     }
 }
 
 pub(super) fn tracks_markers_change(
-    tracks: (&mut Tracks, &mut Tracks),
-    markers: (&mut SharedVec<Marker>, &mut SharedVec<Marker>),
-    subtitles: Option<(&mut SharedVec<SubtitleTrack>, &mut SharedVec<SubtitleTrack>)>,
+    tracks: (&Tracks, &Tracks),
+    markers: (&[Marker], &[Marker]),
+    subtitles: Option<(&[SubtitleTrack], &[SubtitleTrack])>,
     rest: Option<Change>,
     skip_empty_tracks: bool,
 ) -> Option<Change> {
@@ -252,50 +598,26 @@ pub(super) fn tracks_markers_change(
     joined(rest, lists)
 }
 
-pub(super) fn timeline_change(a: &mut Timeline, b: &mut Timeline) -> Option<Change> {
-    use std::mem::take;
-    if a == b {
-        return None;
-    }
-    let (mut tracks, mut markers, mut subtitles) = (
-        (take(&mut a.tracks), take(&mut b.tracks)),
-        (take(&mut a.markers), take(&mut b.markers)),
-        (take(&mut a.subtitles), take(&mut b.subtitles)),
-    );
-    let rest = leaf(a, b);
-    let out = tracks_markers_change(
-        (&mut tracks.0, &mut tracks.1),
-        (&mut markers.0, &mut markers.1),
-        Some((&mut subtitles.0, &mut subtitles.1)),
+fn timeline_change(a: &Timeline, sa: Sheet<'_>, b: &Timeline, sb: Sheet<'_>) -> Option<Change> {
+    let rest = leaf(&TimelineLeaf::of(a, sa), &TimelineLeaf::of(b, sb));
+    tracks_markers_change(
+        (sa.tracks, sb.tracks),
+        (sa.markers, sb.markers),
+        Some((sa.subtitles, sb.subtitles)),
         rest,
         false,
-    );
-    (a.tracks, b.tracks) = tracks;
-    (a.markers, b.markers) = markers;
-    (a.subtitles, b.subtitles) = subtitles;
-    out
+    )
 }
 
-pub(super) fn compound_change(a: &mut Compound, b: &mut Compound) -> Option<Change> {
-    use std::mem::take;
-    if a == b {
-        return None;
-    }
-    let (mut tracks, mut markers) = (
-        (take(&mut a.tracks), take(&mut b.tracks)),
-        (take(&mut a.markers), take(&mut b.markers)),
-    );
-    let rest = leaf(a, b);
-    let out = tracks_markers_change(
-        (&mut tracks.0, &mut tracks.1),
-        (&mut markers.0, &mut markers.1),
+fn compound_change(a: &Compound, sa: Sheet<'_>, b: &Compound, sb: Sheet<'_>) -> Option<Change> {
+    let rest = leaf(&CompoundLeaf::of(a, sa), &CompoundLeaf::of(b, sb));
+    tracks_markers_change(
+        (sa.tracks, sb.tracks),
+        (sa.markers, sb.markers),
         None,
         rest,
         true,
-    );
-    (a.tracks, b.tracks) = tracks;
-    (a.markers, b.markers) = markers;
-    out
+    )
 }
 
 fn tracks_change(a: &Tracks, b: &Tracks, skip_empty: bool) -> Option<Change> {
@@ -343,11 +665,11 @@ pub(super) fn track_change(
         head.transitions.clear();
         head
     };
-    let (mut ha, mut hb) = (rest(a), rest(b));
-    let transitions_change = (a.transitions != b.transitions)
+    let (ha, hb) = (rest(a), rest(b));
+    let transitions_change = (!a.transitions.same(&b.transitions)
+        && a.transitions != b.transitions)
         .then(|| {
-            let (mut a, mut b) = (a.transitions.to_vec(), b.transitions.to_vec());
-            listed_vec(&mut a, &mut b, |a, b| {
+            listed_vec(&a.transitions, &b.transitions, |a, b| {
                 Change::of_items(a, b, |x| &x.id, leaf)
             })
         })
@@ -356,18 +678,80 @@ pub(super) fn track_change(
         ("clips", clips_change(&b.id, a.clips, b.clips, edited)),
         ("transitions", transitions_change),
     ];
-    joined(leaf(&mut ha, &mut hb), lists)
+    joined(leaf(&ha, &hb), lists)
+}
+
+fn classify_clip_edit(x: &Clip, y: &Clip) -> Option<ItemEdit<'static>> {
+    if x.start != y.start && x.same_but_start(y) {
+        return Some(ItemEdit::Shift {
+            field: "start",
+            was: x.start,
+            by: y.start - x.start,
+        });
+    }
+    if x.enabled != y.enabled && x.start == y.start && x.same_but_start_and_enabled(y) {
+        return Some(ItemEdit::Set {
+            field: "enabled",
+            before: Some(Value::Bool(x.enabled)),
+            after: Some(Value::Bool(y.enabled)),
+        });
+    }
+    clip_change(x, y).map(ItemEdit::Change)
 }
 
 fn clips_change(track: &str, a: Clips<'_>, b: Clips<'_>, edited: &[Edited<'_>]) -> Option<Change> {
     let here = |x: &Spot<'_>| x.layer == 0 && x.track == track;
-    let at = |row: Clips<'_>, c: &Clip| row.position_of(c).expect("a clip of the row");
+    if a.len() == b.len()
+        && edited.len() > a.len() / 16
+        && a.placed()
+            .zip(b.placed())
+            .all(|(pa, pb)| pa.no() == pb.no())
+    {
+        let mut changed = Vec::new();
+        let mut same_ids = true;
+        for (i, (x, y)) in a.iter().zip(b.iter()).enumerate() {
+            if std::ptr::eq(x, y) {
+                continue;
+            }
+            if x.id != y.id {
+                same_ids = false;
+                break;
+            }
+            if let Some(edit) = classify_clip_edit(x, y) {
+                changed.push((i, y.id.as_str(), edit));
+            }
+        }
+        if same_ids {
+            return Change::of_field_edits(Vec::new(), Vec::new(), None, changed);
+        }
+    }
+    let (pos_a, pos_b) = if edited.len() > (a.len() + b.len()) / 16 {
+        let ma: HashMap<&str, usize> = a
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (c.id.as_str(), i))
+            .collect();
+        let mb: HashMap<&str, usize> = b
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (c.id.as_str(), i))
+            .collect();
+        (Some(ma), Some(mb))
+    } else {
+        (None, None)
+    };
+    let at = |row: Clips<'_>, map: &Option<HashMap<&str, usize>>, c: &Clip| match map {
+        Some(m) => *m.get(c.id.as_str()).expect("a clip of the row"),
+        None => row.position_of(c).expect("a clip of the row"),
+    };
     let (mut removed, mut added, mut kept) = (Vec::new(), Vec::new(), Vec::new());
     for e in edited {
         match (e.was.filter(here), e.now.filter(here)) {
-            (Some(x), Some(y)) => kept.push((at(a, x.clip), at(b, y.clip), x.clip, y.clip)),
-            (Some(x), None) => removed.push((at(a, x.clip), x.clip)),
-            (None, Some(y)) => added.push((at(b, y.clip), y.clip)),
+            (Some(x), Some(y)) => {
+                kept.push((at(a, &pos_a, x.clip), at(b, &pos_b, y.clip), x.clip, y.clip));
+            }
+            (Some(x), None) => removed.push((at(a, &pos_a, x.clip), x.clip)),
+            (None, Some(y)) => added.push((at(b, &pos_b, y.clip), y.clip)),
             (None, None) => {}
         }
     }
@@ -387,14 +771,14 @@ fn clips_change(track: &str, a: Clips<'_>, b: Clips<'_>, edited: &[Edited<'_>]) 
     });
     let changed = (kept.iter())
         .filter_map(|&(_, j, x, y)| {
-            let change = clip_change(x, y)?;
-            Some((rank(j, &added), y.id.as_str(), change))
+            let edit = classify_clip_edit(x, y)?;
+            Some((rank(j, &added), y.id.as_str(), edit))
         })
         .collect();
     let json = |list: Vec<(usize, &Clip)>| -> Vec<(usize, Value)> {
         list.into_iter().map(|(at, c)| (at, to_value(c))).collect()
     };
-    Change::of_edits(json(removed), json(added), order, changed)
+    Change::of_field_edits(json(removed), json(added), order, changed)
 }
 
 fn media_change(a: &MediaPool, b: &MediaPool) -> Option<Change> {
@@ -405,11 +789,11 @@ fn media_change(a: &MediaPool, b: &MediaPool) -> Option<Change> {
     changed_items(&a, &b, |m| &m.id, leaf)
 }
 
-fn changed_items<T: serde::Serialize + Clone + PartialEq>(
+fn changed_items<T: serde::Serialize + PartialEq>(
     a: &[&T],
     b: &[&T],
     id: impl Fn(&T) -> &str,
-    each: impl Fn(&mut T, &mut T) -> Option<Change>,
+    each: impl Fn(&T, &T) -> Option<Change>,
 ) -> Option<Change> {
     Change::of_lists(
         &a.iter().map(|x| id(x)).collect::<Vec<_>>(),
@@ -418,24 +802,19 @@ fn changed_items<T: serde::Serialize + Clone + PartialEq>(
         |i| to_value(b[i]),
         |i, j| {
             let same = std::ptr::eq(a[i], b[j]) || a[i] == b[j];
-            (!same).then(|| each(&mut a[i].clone(), &mut b[j].clone()))?
+            (!same).then(|| each(a[i], b[j]))?
         },
     )
 }
 
-pub(super) fn subtitle_track_change(
-    a: &mut SubtitleTrack,
-    b: &mut SubtitleTrack,
-) -> Option<Change> {
-    use std::mem::take;
+pub(super) fn subtitle_track_change(a: &SubtitleTrack, b: &SubtitleTrack) -> Option<Change> {
     if a == b {
         return None;
     }
-    let mut cues = (take(&mut a.cues), take(&mut b.cues));
-    let rest = leaf(a, b);
+    let rest = leaf(&SubtitleTrackLeaf::of(a), &SubtitleTrackLeaf::of(b));
     let lists = [(
         "cues",
-        diff_vec(&mut cues.0, &mut cues.1, |a, b| {
+        diff_vec(&a.cues, &b.cues, |a, b| {
             Change::of_items(
                 a,
                 b,
@@ -444,7 +823,6 @@ pub(super) fn subtitle_track_change(
             )
         }),
     )];
-    (a.cues, b.cues) = cues;
     joined(rest, lists)
 }
 
@@ -843,12 +1221,43 @@ impl ItemList for ClipList<'_> {
     }
 
     fn shift(&mut self, at: usize, field: &str, by: i64) -> std::result::Result<(), String> {
-        let mut c = self.0.edit(at);
         if field != "start" {
+            let mut c = self.0.edit(at);
             return vidcut_project::change::shift_json(&mut *c, field, by);
         }
-        let start = c.start.checked_add(by);
-        c.start = start.ok_or(format!("start of {} goes out of range", c.id))?;
+        let Some(p) = self.0.view().placed_at(at) else {
+            return Err(format!("no clip at {at}"));
+        };
+        if p.start.checked_add(by).is_none() {
+            return Err(format!("start of {} goes out of range", self.0.id_at(at)));
+        }
+        self.0.slide_at(at, by);
+        Ok(())
+    }
+
+    fn shift_range(
+        &mut self,
+        range: std::ops::RangeInclusive<usize>,
+        field: &str,
+        by: i64,
+    ) -> std::result::Result<(), String> {
+        if field != "start" {
+            for i in range {
+                self.shift(i, field, by)?;
+            }
+            return Ok(());
+        }
+        for (idx, p) in (range.clone()).zip(
+            self.0
+                .view()
+                .part(*range.start()..*range.end() + 1)
+                .placed(),
+        ) {
+            if p.start.checked_add(by).is_none() {
+                return Err(format!("start of {} goes out of range", self.0.id_at(idx)));
+            }
+        }
+        self.0.slide_range(range, by);
         Ok(())
     }
 
@@ -861,6 +1270,12 @@ impl ItemList for ClipList<'_> {
         forward: bool,
     ) -> std::result::Result<(), String> {
         let target = if forward { after } else { before };
+        if field == "enabled"
+            && let Some(on) = target.and_then(Value::as_bool)
+        {
+            self.0.set_enabled(at, on);
+            return Ok(());
+        }
         let mut c = self.0.edit(at);
         if try_set_clip_field(&mut c, field, target)? {
             return Ok(());
@@ -876,6 +1291,27 @@ impl ItemList for ClipList<'_> {
             .into(),
         );
         clip_step(&mut c, &change, forward)
+    }
+
+    fn set_field_range(
+        &mut self,
+        range: std::ops::RangeInclusive<usize>,
+        field: &str,
+        before: Option<&Value>,
+        after: Option<&Value>,
+        forward: bool,
+    ) -> std::result::Result<(), String> {
+        let target = if forward { after } else { before };
+        if field == "enabled"
+            && let Some(on) = target.and_then(Value::as_bool)
+        {
+            self.0.set_enabled_range(range, on);
+            return Ok(());
+        }
+        for i in range {
+            self.set_field(i, field, before, after, forward)?;
+        }
+        Ok(())
     }
 
     fn keep(&mut self, keep: impl Fn(&str) -> bool) {
@@ -1269,29 +1705,30 @@ pub(super) fn clip_step(
     vidcut_project::change::apply_json(c, &rest_change, forward)
 }
 
-pub(super) fn moved_only<T: serde::Serialize + PartialEq>(
-    a: &mut T,
-    b: &mut T,
+pub(super) fn moved_only<T: serde::Serialize + Clone + PartialEq>(
+    a: &T,
+    b: &T,
     at: impl Fn(&mut T) -> &mut i64,
     field: &str,
 ) -> Option<Change> {
-    let (was, is) = (*at(a), *at(b));
+    let mut probe = a.clone();
+    let was = *at(&mut probe);
+    let mut b_probe = b.clone();
+    let is = *at(&mut b_probe);
     if was != is {
-        *at(a) = is;
-        let only = a == b;
-        *at(a) = was;
-        if only {
+        *at(&mut probe) = is;
+        if &probe == b {
             return Some(shifted(field, was, is));
         }
     }
     leaf(a, b)
 }
 
-pub(super) fn leaf<T: serde::Serialize + PartialEq>(a: &mut T, b: &mut T) -> Option<Change> {
+pub(super) fn leaf<T: serde::Serialize + PartialEq + ?Sized>(a: &T, b: &T) -> Option<Change> {
     if a == b {
         return None;
     }
-    Change::between(&to_value(&*a), &to_value(&*b))
+    Change::between(&to_value(a), &to_value(b))
 }
 
 pub(super) fn joined<const N: usize>(
@@ -1459,9 +1896,23 @@ pub(super) fn diff(before: &Project, after: &Project) -> Changes {
         markers: before.markers == after.markers,
         subs: skip_subs,
     };
-    let a = index(before, &skip, edited.iter().filter_map(|e| e.was));
-    let b = index(after, &skip, edited.iter().filter_map(|e| e.now));
     let mut c = Changes::default();
+    let (mut un_a, mut un_b) = (Vec::new(), Vec::new());
+    for e in edited {
+        match (e.was, e.now) {
+            (Some(w), Some(n)) if w.clip.id == n.clip.id => {
+                if (w.track, w.layer, w.clip) != (n.track, n.layer, n.clip) {
+                    c.modified.push(n.clip.id.clone());
+                }
+            }
+            (was, now) => {
+                un_a.extend(was);
+                un_b.extend(now);
+            }
+        }
+    }
+    let a = index(before, &skip, un_a.into_iter());
+    let b = index(after, &skip, un_b.into_iter());
     for (id, v) in &b {
         match a.get(id) {
             None => c.created.push(id.to_string()),
@@ -1475,9 +1926,9 @@ pub(super) fn diff(before: &Project, after: &Project) -> Changes {
         }
     }
     let key = |s: &String| (s.chars().next(), s[1..].parse::<u64>().unwrap_or(0));
-    c.created.sort_by_key(key);
-    c.modified.sort_by_key(key);
-    c.deleted.sort_by_key(key);
+    c.created.sort_by_cached_key(key);
+    c.modified.sort_by_cached_key(key);
+    c.deleted.sort_by_cached_key(key);
     c
 }
 
@@ -1525,5 +1976,37 @@ mod tests {
         assert_eq!(forward, b);
         clip_step(&mut forward, &delta, false).unwrap();
         assert_eq!(forward, a);
+    }
+
+    #[test]
+    fn changed_read_only_matches_json_between_for_bulk_enabled_and_shift() {
+        let mut before = Project::new(Settings::default());
+        let tl = before.new_timeline("T".into(), String::new());
+        before.add_timeline(tl);
+        let clips: Vec<Clip> = (0..6)
+            .map(|i| Clip {
+                id: format!("c{}", i + 1),
+                media: "m1".into(),
+                start: i * 20,
+                duration: 20,
+                source_in: 0,
+                video: true,
+                enabled: true,
+                ..Clip::default()
+            })
+            .collect();
+        before.tracks.clips_mut(0).replace(clips);
+
+        let mut after = before.clone();
+        after.rev += 1;
+        after.tracks.clips_mut(0).set_enabled_range(0..=3, false);
+        after.tracks.clips_mut(0).slide_range(4..=5, 10);
+
+        let delta = changed(&before, &after).unwrap();
+        let mut reverted = after.clone();
+        undo_step(&mut reverted, &delta, false).unwrap();
+        assert_eq!(to_json(&reverted), to_json(&before));
+        undo_step(&mut reverted, &delta, true).unwrap();
+        assert_eq!(to_json(&reverted), to_json(&after));
     }
 }

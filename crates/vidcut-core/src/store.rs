@@ -75,15 +75,20 @@ CREATE TABLE tracks (
 CREATE TABLE clips (
     owner TEXT NOT NULL,
     id TEXT NOT NULL,
-    track_id TEXT NOT NULL,
-    start INTEGER NOT NULL,
     duration INTEGER NOT NULL,
     media_id TEXT NOT NULL,
     data TEXT NOT NULL,
+    PRIMARY KEY (owner, id)
+);
+CREATE TABLE clip_state (
+    owner TEXT NOT NULL,
+    id TEXT NOT NULL,
+    track_id TEXT NOT NULL,
+    start INTEGER NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 1,
     PRIMARY KEY (owner, id)
 );
-CREATE INDEX idx_clips_owner_track_start ON clips (owner, track_id, start);
+CREATE INDEX idx_clip_state_row_start ON clip_state (owner, track_id, start);
 CREATE TABLE transitions (
     owner TEXT NOT NULL,
     track_id TEXT NOT NULL,
@@ -162,6 +167,9 @@ CREATE TRIGGER tr_tracks_d AFTER DELETE ON tracks BEGIN UPDATE history_meta SET 
 CREATE TRIGGER tr_clips_i AFTER INSERT ON clips BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
 CREATE TRIGGER tr_clips_u AFTER UPDATE ON clips BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
 CREATE TRIGGER tr_clips_d AFTER DELETE ON clips BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
+CREATE TRIGGER tr_clip_state_i AFTER INSERT ON clip_state BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
+CREATE TRIGGER tr_clip_state_u AFTER UPDATE ON clip_state BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
+CREATE TRIGGER tr_clip_state_d AFTER DELETE ON clip_state BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
 CREATE TRIGGER tr_subtitles_i AFTER INSERT ON subtitles BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
 CREATE TRIGGER tr_subtitles_u AFTER UPDATE ON subtitles BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
 CREATE TRIGGER tr_subtitles_d AFTER DELETE ON subtitles BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
@@ -1366,7 +1374,10 @@ fn load_project_from_conn(
     {
         let mut stmt = conn
             .prepare_cached(
-                "SELECT owner, track_id, data, start, enabled FROM clips ORDER BY start ASC",
+                "SELECT c.owner, s.track_id, c.data, s.start, s.enabled \
+                 FROM clips c \
+                 JOIN clip_state s ON s.owner = c.owner AND s.id = c.id \
+                 ORDER BY s.start ASC",
             )
             .map_err(|e| sqlite_err(path, e))?;
         let mut rows = stmt.query([]).map_err(|e| sqlite_err(path, e))?;
@@ -1771,6 +1782,8 @@ fn sync_timelines(
                     .map_err(|e| Error::internal(e.to_string()))?;
                 tx.execute("DELETE FROM transitions WHERE owner = ?1", params![owner])
                     .map_err(|e| Error::internal(e.to_string()))?;
+                tx.execute("DELETE FROM clip_state WHERE owner = ?1", params![owner])
+                    .map_err(|e| Error::internal(e.to_string()))?;
                 tx.execute("DELETE FROM clips WHERE owner = ?1", params![owner])
                     .map_err(|e| Error::internal(e.to_string()))?;
                 tx.execute("DELETE FROM tracks WHERE owner = ?1", params![owner])
@@ -1785,6 +1798,8 @@ fn sync_timelines(
         tx.execute("DELETE FROM subtitles", [])
             .map_err(|e| Error::internal(e.to_string()))?;
         tx.execute("DELETE FROM transitions WHERE owner LIKE 't:%'", [])
+            .map_err(|e| Error::internal(e.to_string()))?;
+        tx.execute("DELETE FROM clip_state WHERE owner LIKE 't:%'", [])
             .map_err(|e| Error::internal(e.to_string()))?;
         tx.execute("DELETE FROM clips WHERE owner LIKE 't:%'", [])
             .map_err(|e| Error::internal(e.to_string()))?;
@@ -1863,6 +1878,8 @@ fn sync_compounds(
                 let owner = format!("c:{}", k.id);
                 tx.execute("DELETE FROM transitions WHERE owner = ?1", params![owner])
                     .map_err(|e| Error::internal(e.to_string()))?;
+                tx.execute("DELETE FROM clip_state WHERE owner = ?1", params![owner])
+                    .map_err(|e| Error::internal(e.to_string()))?;
                 tx.execute("DELETE FROM clips WHERE owner = ?1", params![owner])
                     .map_err(|e| Error::internal(e.to_string()))?;
                 tx.execute("DELETE FROM tracks WHERE owner = ?1", params![owner])
@@ -1873,6 +1890,8 @@ fn sync_compounds(
         }
     } else {
         tx.execute("DELETE FROM transitions WHERE owner LIKE 'c:%'", [])
+            .map_err(|e| Error::internal(e.to_string()))?;
+        tx.execute("DELETE FROM clip_state WHERE owner LIKE 'c:%'", [])
             .map_err(|e| Error::internal(e.to_string()))?;
         tx.execute("DELETE FROM clips WHERE owner LIKE 'c:%'", [])
             .map_err(|e| Error::internal(e.to_string()))?;
@@ -2082,7 +2101,7 @@ fn sync_same_row(
             });
             if all_match {
                 tx.prepare_cached(
-                    "UPDATE clips SET enabled = ?1 WHERE owner = ?2 AND track_id = ?3",
+                    "UPDATE clip_state SET enabled = ?1 WHERE owner = ?2 AND track_id = ?3",
                 )
                 .map_err(|e| Error::internal(e.to_string()))?
                 .execute(params![i64::from(target), owner, row_name])
@@ -2135,7 +2154,7 @@ fn sync_same_row(
             });
             if contiguous {
                 tx.prepare_cached(
-                    "UPDATE clips SET start = start + ?1 \
+                    "UPDATE clip_state SET start = start + ?1 \
                      WHERE owner = ?2 AND track_id = ?3 AND start >= ?4 AND start <= ?5",
                 )
                 .map_err(|e| Error::internal(e.to_string()))?
@@ -2152,7 +2171,9 @@ fn sync_same_row(
         return Ok(());
     }
     let mut upd = tx
-        .prepare_cached("UPDATE clips SET start = ?1, enabled = ?2 WHERE owner = ?3 AND id = ?4")
+        .prepare_cached(
+            "UPDATE clip_state SET start = ?1, enabled = ?2 WHERE owner = ?3 AND id = ?4",
+        )
         .map_err(|e| Error::internal(e.to_string()))?;
     for (_, now) in edits {
         if !done_ids.contains(now.id.as_str()) {
@@ -2250,11 +2271,18 @@ fn sync_tracks(
         }
     }
     if !deletes.is_empty() {
-        let mut del = tx
+        let mut del_state = tx
+            .prepare_cached("DELETE FROM clip_state WHERE owner = ?1 AND id = ?2")
+            .map_err(|e| Error::internal(e.to_string()))?;
+        let mut del_clip = tx
             .prepare_cached("DELETE FROM clips WHERE owner = ?1 AND id = ?2")
             .map_err(|e| Error::internal(e.to_string()))?;
         for id in &deletes {
-            del.execute(params![owner, *id])
+            del_state
+                .execute(params![owner, *id])
+                .map_err(|e| Error::internal(e.to_string()))?;
+            del_clip
+                .execute(params![owner, *id])
                 .map_err(|e| Error::internal(e.to_string()))?;
         }
     }
@@ -2274,7 +2302,7 @@ fn sync_tracks(
     if !relocates.is_empty() {
         let mut rel = tx
             .prepare_cached(
-                "UPDATE clips SET track_id = ?1, start = ?2, enabled = ?3 WHERE owner = ?4 AND id = ?5",
+                "UPDATE clip_state SET track_id = ?1, start = ?2, enabled = ?3 WHERE owner = ?4 AND id = ?5",
             )
             .map_err(|e| Error::internal(e.to_string()))?;
         for ((track, layer), clip) in relocates {
@@ -2304,8 +2332,16 @@ fn put_clip(
     let data = encode_clip(tx, clip, blob_hashes)?;
     tx.prepare_cached(
         "INSERT OR REPLACE INTO clips \
-         (owner, id, track_id, start, duration, media_id, data, enabled) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+         (owner, id, duration, media_id, data) \
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+    )
+    .map_err(|e| Error::internal(e.to_string()))?
+    .execute(params![owner, clip.id, clip.duration, clip.media, data])
+    .map_err(|e| Error::internal(e.to_string()))?;
+    tx.prepare_cached(
+        "INSERT OR REPLACE INTO clip_state \
+         (owner, id, track_id, start, enabled) \
+         VALUES (?1, ?2, ?3, ?4, ?5)",
     )
     .map_err(|e| Error::internal(e.to_string()))?
     .execute(params![
@@ -2313,9 +2349,6 @@ fn put_clip(
         clip.id,
         row,
         clip.start,
-        clip.duration,
-        clip.media,
-        data,
         i64::from(clip.enabled),
     ])
     .map_err(|e| Error::internal(e.to_string()))?;
@@ -4101,7 +4134,9 @@ mod tests {
             .with_conn(|c| {
                 c.execute_batch(
                     "CREATE TEMP TABLE data_writes (id TEXT);
-                     CREATE TEMP TRIGGER tr_clip_data_upd AFTER UPDATE OF data ON clips
+                     CREATE TEMP TRIGGER tr_clip_any_ins AFTER INSERT ON clips
+                     BEGIN INSERT INTO data_writes VALUES (NEW.id); END;
+                     CREATE TEMP TRIGGER tr_clip_any_upd AFTER UPDATE ON clips
                      BEGIN INSERT INTO data_writes VALUES (NEW.id); END;",
                 )
                 .map_err(|e| sqlite_err(&path, e))

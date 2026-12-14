@@ -152,6 +152,11 @@ fn land(p: &mut Project, place: impl Fn(usize, usize, i64) -> Option<i64>) -> Ha
     let mut moved = HashSet::new();
     for (ti, ci, start) in changes.into_iter().rev() {
         match start {
+            Some(start) if start >= 0 => {
+                let c = p.tracks.at(ti).clips.placed_at(ci).expect("clip");
+                moved.insert(p.tracks.at(ti).clips.at(ci).id.clone());
+                p.tracks.clips_mut(ti).slide_at(ci, start - c.start);
+            }
             Some(start) => {
                 let mut c = p.tracks.clip_mut(ti, ci);
                 c.start = start;
@@ -241,6 +246,15 @@ pub(crate) fn settle(p: &mut Project, moved: &HashSet<String>) {
             }
             let mut keep = p.tracks.clips_mut(ti);
             keep.sort();
+            let overlaps = keep
+                .view()
+                .placed()
+                .zip(keep.view().placed().skip(1))
+                .any(|(a, b)| a.end() > b.start);
+            if !overlaps {
+                k += 1;
+                continue;
+            }
             let mut bumped = Vec::new();
             for c in keep.take_if(|c| moved.contains(&c.id)) {
                 match keep.view().any_within(c.start, c.end()) {
@@ -262,5 +276,44 @@ pub(crate) fn settle(p: &mut Project, moved: &HashSet<String>) {
             }
             k += 1;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vidcut_project::model::{Settings, Track};
+
+    fn clip(id: &str, start: i64, duration: i64) -> Clip {
+        Clip {
+            id: id.into(),
+            media: "m1".into(),
+            start,
+            duration,
+            enabled: true,
+            ..Clip::default()
+        }
+    }
+
+    #[test]
+    fn settle_keeps_non_overlapping_clips_and_bumps_overlaps_to_next_track() {
+        let mut p = Project::new(Settings::default());
+        let tl = p.new_timeline("T".into(), String::new());
+        p.add_timeline(tl);
+        p.tracks.push(Track {
+            clips: vec![clip("v2a", 0, 10), clip("v2b", 10, 10), clip("v2c", 15, 10)].into(),
+            ..Track::new("V2", TrackKind::Video)
+        });
+        let moved: HashSet<String> = ["v2b".into(), "v2c".into()].into_iter().collect();
+        settle(&mut p, &moved);
+        let v2: Vec<&str> = p.tracks.at(1).clips.iter().map(|c| c.id.as_str()).collect();
+        let v3: Vec<&str> = p.tracks.at(2).clips.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(v2, vec!["v2a", "v2b"]);
+        assert_eq!(v3, vec!["v2c"]);
+
+        let stayed: HashSet<String> = ["v2a".into()].into_iter().collect();
+        settle(&mut p, &stayed);
+        let v2_after: Vec<&str> = p.tracks.at(1).clips.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(v2_after, vec!["v2a", "v2b"]);
     }
 }

@@ -688,10 +688,7 @@ impl Editor {
             });
         }
         let (clips, spans) = vidcut_commands::steps::places(&self.project, &working);
-        let change = match (
-            changed(Arc::make_mut(&mut self.project), &mut working),
-            &pg_change,
-        ) {
+        let change = match (changed(&self.project, &working), &pg_change) {
             (Some(c), _) => c,
             (None, Some(_)) => Change::Fields(BTreeMap::new()),
             (None, None) => {
@@ -992,8 +989,8 @@ impl Editor {
         let mut project = project;
         let (clips, spans) = vidcut_commands::steps::places(&self.project, &project);
         let kind = Some("file".to_string());
-        let change = changed(Arc::make_mut(&mut self.project), &mut project)
-            .unwrap_or_else(|| Change::Fields(Default::default()));
+        let change =
+            changed(&self.project, &project).unwrap_or_else(|| Change::Fields(Default::default()));
         let now = now_ms();
         project.rev = project.rev.max(self.project.rev + 1);
         if project.edited == self.project.edited {

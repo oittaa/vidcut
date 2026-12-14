@@ -21,7 +21,7 @@ fn a_marker_that_only_moved_changes_only_its_time() {
         note: String::new(),
         keywords: Vec::new(),
     };
-    let change = moved_only(&mut marker(10), &mut marker(25), |k| &mut k.at, "at");
+    let change = moved_only(&marker(10), &marker(25), |k| &mut k.at, "at");
     assert_eq!(
         serde_json::to_value(change).unwrap(),
         serde_json::json!({"fields": {"at": {"set": {"was": 10, "is": 25}}}})
@@ -77,7 +77,7 @@ fn project_change_diffs_marker_and_still_and_round_trips() {
     edited.next_id.marker += 1;
     edited.stills[0].label = "warm".into();
 
-    let actual = project_change(&mut base, &mut edited).unwrap();
+    let actual = project_change(&base, &edited).unwrap();
     let val = serde_json::to_value(&actual).unwrap();
     assert_eq!(
         val["fields"]["stills"]["items"]["changed"]["s1"]["fields"]["label"],
@@ -136,7 +136,7 @@ fn grade_link_made_only_edit_produces_change_and_round_trips() {
         ..GradeLink::picture(1)
     });
 
-    let diff = changed(&mut before, &mut after).unwrap();
+    let diff = changed(&before, &after).unwrap();
     let val = serde_json::to_value(&diff).unwrap();
     assert_eq!(
         val["fields"]["timelines"]["items"]["changed"]["t1"]["fields"]["grade"]["fields"]["output"]
