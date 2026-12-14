@@ -49,16 +49,17 @@ cargo run --release -p vidcut --example gui_speed
 - The test adds them with the commands of vidcut and prints how many there are.
 - It also prints a checksum of the project. Compare two commits only if their checksums are the same.
 - It opens vidcut on the full screen of the main monitor, zooms and moves the timeline with mouse wheel events, and plays it without sound.
-- Then it sends vidcut an edit five times a second, and drags a clip with the mouse. The whole test takes about 80 seconds, longer if vidcut freezes.
+- Then it sends vidcut an edit five times a second. After that it moves a clip and trims a clip with the mouse.
+- The test prints about how long it takes. It takes longer if vidcut freezes.
 - If the project is new or changed, vidcut opens two times. The first window fills the cache with the thumbnails, for about 100 seconds. Only the second window gives numbers.
 - For each step, it prints the number of frames and the CPU time of a frame: usual, p99 and slowest.
 - 99% of the frames are not slower than p99. With fewer than 100 frames, p99 is the slowest frame.
 - It also prints the frames a second and the slowest frame on the screen. The screen limits these, not the CPU time.
-- It counts only frames that a wheel event moved or zoomed, and the frames while it plays, at least five for each step.
+- It counts only frames that a mouse event moved or zoomed, and the frames while it plays or edits, at least five for each step.
 - The CPU time is the time of the window thread for one frame. It does not include the wait for the screen or the hand-over to the graphics card.
 - A move also moves the playhead, as in the app with its default settings. Thus the time includes the seek.
 - It also prints the time from Ctrl+A until the selection shows.
-- Each step starts in the middle of the timeline. The test stops with an error if the timeline is not there or does not move. It also stops if the timeline is too small to show the tracks.
+- Each step starts in the middle of the timeline. The test stops with an error if the timeline is not there or does not move. It also stops if the timeline is too small to show the tracks, or if a drag did not do what its name says.
 - It saves a picture of the window before each step.
 - All its files are in the folder `vidcut-gui-speed` in the temporary folder. Delete the folder to start from nothing.
 - The numbers depend on the computer and the screen size. Compare only runs from the same computer.
