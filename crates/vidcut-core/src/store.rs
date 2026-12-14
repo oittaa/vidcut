@@ -663,6 +663,7 @@ fn sidecar(path: &Path, suffix: &str) -> PathBuf {
 struct SaveCommit {
     meta: HistoryMeta,
     added: Vec<history::Added>,
+    saved_steps: Option<history::SavedSteps>,
 }
 
 impl Store {
@@ -851,6 +852,7 @@ impl Store {
                     commit.meta.generation,
                     editor.project().clone(),
                     commit.added,
+                    commit.saved_steps,
                 );
                 Ok(s)
             });
@@ -1029,6 +1031,7 @@ impl Store {
             commit.meta.generation,
             editor.project().clone(),
             commit.added,
+            commit.saved_steps,
         );
         *last_dv = Some(query_data_version(conn, &self.path)?);
         settle(conn);
@@ -1050,6 +1053,7 @@ impl Store {
                 commit.meta.generation,
                 editor.project().clone(),
                 commit.added,
+                commit.saved_steps,
             );
             Ok(saved)
         })
@@ -1066,6 +1070,7 @@ impl Store {
         let meta = HistoryDb::read_meta_in(tx)?;
         let moved = editor.moved();
         let mut added = Vec::new();
+        let mut saved_steps = None;
         let new_meta = if editor.has_db() {
             if moved.is_empty() {
                 meta
@@ -1097,9 +1102,16 @@ impl Store {
                         }
                     }
                 }
-                let (m, inserted) = HistoryDb::append_in(tx, self.dir(), &meta, moved)?;
-                added = inserted;
-                m
+                let appended = HistoryDb::append_in(tx, self.dir(), &meta, moved)?;
+                added = appended.added;
+                saved_steps = Some(history::SavedSteps {
+                    path: self.path.clone(),
+                    generation: appended.meta.generation,
+                    prev_seq: appended.prev_seq,
+                    last_seq: appended.last_seq,
+                    events: appended.events,
+                });
+                appended.meta
             }
         } else {
             let mut rel_proj = editor.project().clone();
@@ -1120,6 +1132,7 @@ impl Store {
             SaveCommit {
                 meta: new_meta,
                 added,
+                saved_steps,
             },
         ))
     }
@@ -2831,6 +2844,14 @@ pub(crate) fn relativize_project(project: &mut Project, dir: &Path) {
     relativize_settings(&mut project.settings, dir);
     for m in project.media.iter_mut() {
         relativize_media(m, dir);
+    }
+}
+
+pub(crate) fn change_has_paths(change: &Change) -> bool {
+    match change {
+        Change::Set { .. } => true,
+        Change::Fields(fields) => fields.contains_key("media") || fields.contains_key("settings"),
+        Change::Items(_) => false,
     }
 }
 

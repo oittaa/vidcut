@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
-use crate::history::{Added, EntryCache, HistoryDb, StepsCache};
+use crate::history::{Added, EntryCache, HistoryDb, SavedSteps, StepsCache, apply_step_events};
 use vidcut_commands::steps::{Branch, Mark, Step, Steps, Tree};
 use vidcut_commands::{
     Changes, Client, ClientKind, Envelope, ExportCommand, ProjectCommand, Request, Response,
@@ -13,11 +13,15 @@ use vidcut_edit::ops::{self};
 use vidcut_edit::validate;
 use vidcut_project::change::Change;
 use vidcut_project::error::{Error, ErrorCode, Result};
-use vidcut_project::lru::ByBytes;
+use vidcut_project::lru::{ByBytes, Lru};
 use vidcut_project::model::{PowerGradesDelta, Project};
+use vidcut_project::shared::Shared;
 use vidcut_project::time::now_ms;
 
-use super::diff::{changed, climb_with_pg, diff, label_of, label_of_call, shift, undo_step, what};
+use super::diff::{
+    OpenSheetTracks, changed, changed_with, climb_with_pg, diff, diff_with, label_of,
+    label_of_call, shift, tracks_change_from_diff, undo_step, what,
+};
 use super::edit::{Pass, powergrades_for, run};
 use super::env::HeldPowerGrades;
 use super::query::query;
@@ -102,6 +106,14 @@ pub enum Moved {
 
 pub(crate) const HISTORY_CAP: usize = 1 << 17;
 pub(crate) const HISTORY_ENTRIES_BYTES: usize = 32 << 20;
+pub(crate) const SNAPSHOT_RING: usize = 64;
+
+#[derive(Clone)]
+struct StepMeta {
+    step: Step,
+    powergrades: Option<Box<PowerGradesDelta>>,
+    changes: Option<Arc<Changes>>,
+}
 
 pub(crate) const EXTERNAL: &str = "Changed outside vidcut";
 
@@ -122,6 +134,9 @@ pub struct Editor {
     db_generation: u64,
     saved: Option<Project>,
     entry_cache: EntryCache,
+    snapshots: Lru<usize, Arc<Project>, SNAPSHOT_RING>,
+    step_metas: Lru<usize, StepMeta, SNAPSHOT_RING>,
+    last_saved_steps: Option<SavedSteps>,
     opened: Option<u64>,
 }
 
@@ -131,6 +146,8 @@ pub(super) type Stepped = (Project, History, Vec<Step>, Vec<PgDeltaOp>);
 impl Editor {
     pub fn new(project: Project, mut history: History) -> Self {
         history.undo.drain(..over(history.undo.len()));
+        let mut snapshots = Lru::new();
+        snapshots.insert(history.undo.len(), Arc::new(project.clone()));
         Self {
             project,
             history,
@@ -140,6 +157,9 @@ impl Editor {
             db_generation: 0,
             saved: None,
             entry_cache: Mutex::new(ByBytes::new()),
+            snapshots,
+            step_metas: Lru::new(),
+            last_saved_steps: None,
             opened: None,
         }
     }
@@ -155,11 +175,14 @@ impl Editor {
         db_generation: u64,
         saved: Option<Project>,
     ) -> Self {
+        let mut snapshots = Lru::new();
+        snapshots.insert(base_counts.0, Arc::new(project.clone()));
         Self {
             db: Some(db),
             base_counts,
             db_generation,
             saved,
+            snapshots,
             ..Self::new(project, History::default())
         }
     }
@@ -201,15 +224,34 @@ impl Editor {
         db_generation: u64,
         project: Project,
         added: Vec<Added>,
+        saved_steps: Option<SavedSteps>,
     ) {
         self.moved.clear();
         self.history = History::default();
-        if self.db.as_ref().is_none_or(|d| d.path() != db.path()) {
+        let path_changed = self.db.as_ref().is_none_or(|d| d.path() != db.path());
+        if path_changed {
             self.db = Some(db);
         }
+        let gen_changed = path_changed || self.db_generation != db_generation;
         self.base_counts = base_counts;
         self.db_generation = db_generation;
         self.saved = Some(project);
+        if gen_changed {
+            self.snapshots.clear();
+            self.step_metas.clear();
+            self.snapshots
+                .insert(base_counts.0, Arc::new(self.project.clone()));
+            self.last_saved_steps = saved_steps;
+        } else if let Some(saved) = saved_steps {
+            for ev in &saved.events {
+                if let crate::history::StepEvent::PlaceAt(pos, step) = ev
+                    && let Some(meta) = self.step_metas.get_mut(pos)
+                {
+                    meta.step = step.clone();
+                }
+            }
+            self.last_saved_steps = Some(saved);
+        }
         if !added.is_empty() {
             let mut cache = self.entry_cache.lock().unwrap_or_else(|e| e.into_inner());
             for (seq, entry, bytes) in added {
@@ -262,7 +304,7 @@ impl Editor {
         })
     }
 
-    pub fn history_steps(&self, cache: &mut StepsCache) -> Result<Steps> {
+    pub fn history_steps(&self, cache: &mut StepsCache) -> Result<Arc<Steps>> {
         let Some(db) = &self.db else {
             let mut steps = Steps::default();
             for e in &self.history.undo {
@@ -276,26 +318,52 @@ impl Editor {
             for m in &self.history.marks {
                 steps.mark(m.clone());
             }
-            return Ok(steps);
+            return Ok(Arc::new(steps));
         };
-        let mut steps = match db.steps_now(cache)? {
-            true => cache.steps.clone(),
-            false => Steps::default(),
-        };
-        for m in &self.moved {
-            match m {
-                Moved::Step(e) => steps.place(e.step.clone()),
-                Moved::Undo(n) => steps.back(*n as usize),
-                Moved::Redo(n) => steps.forward(*n as usize),
-                Moved::Mark(m) => steps.mark(m.clone()),
-                Moved::Unmark(id) => steps.unmark(*id),
+        if let Some(saved) = &self.last_saved_steps
+            && cache.path == saved.path
+            && cache.generation == saved.generation
+        {
+            if cache.last_seq == saved.last_seq {
+                return self.with_unsaved_steps(Arc::clone(&cache.steps));
+            }
+            if cache.last_seq == saved.prev_seq {
+                apply_step_events(Arc::make_mut(&mut cache.steps), &saved.events);
+                cache.last_seq = saved.last_seq;
+                return self.with_unsaved_steps(Arc::clone(&cache.steps));
             }
         }
-        Ok(steps)
+        if !db.steps_now(cache)? {
+            return self.with_unsaved_steps(Arc::new(Steps::default()));
+        }
+        self.with_unsaved_steps(Arc::clone(&cache.steps))
+    }
+
+    fn with_unsaved_steps(&self, steps: Arc<Steps>) -> Result<Arc<Steps>> {
+        if self.moved.is_empty() {
+            return Ok(steps);
+        }
+        let mut s = (*steps).clone();
+        for m in &self.moved {
+            match m {
+                Moved::Step(e) => s.place(e.step.clone()),
+                Moved::Undo(n) => s.back(*n as usize),
+                Moved::Redo(n) => s.forward(*n as usize),
+                Moved::Mark(m) => s.mark(m.clone()),
+                Moved::Unmark(id) => s.unmark(*id),
+            }
+        }
+        Ok(Arc::new(s))
     }
 
     pub(crate) fn project_at(&self, step: usize) -> Result<Project> {
         let (u, _) = self.history_counts();
+        if step == u {
+            return Ok(self.project.clone());
+        }
+        if let Some(snap) = self.snapshots.peek(&step) {
+            return Ok((**snap).clone());
+        }
         self.project_between(self.project.clone(), u, step)
     }
 
@@ -318,6 +386,9 @@ impl Editor {
             return Err(Error::internal(
                 "a step on the other side of the current one",
             ));
+        }
+        if let Some(snap) = self.snapshots.peek(&to) {
+            return Ok((**snap).clone());
         }
         let entries = self.entries_between(lo, hi, u)?;
         let fits = |e: String| Error::internal(format!("the undo history doesn't fit: {e}"));
@@ -385,7 +456,11 @@ impl Editor {
     }
 
     fn push(&mut self, mut entry: Entry) {
-        if self.db.is_none() && entry.step.id.is_none() {
+        if self.db.is_some() {
+            self.moved.push(Moved::Step(Box::new(entry)));
+            return;
+        }
+        if entry.step.id.is_none() {
             let next = self
                 .history
                 .undo
@@ -398,11 +473,13 @@ impl Editor {
             entry.step.id = Some(next);
         }
         self.moved.push(Moved::Step(Box::new(entry.clone())));
-        if self.db.is_none() {
-            self.history.undo.push(entry);
-            self.history.redo.clear();
-            let over = over(self.history.undo.len());
+        self.history.undo.push(entry);
+        self.history.redo.clear();
+        let over = over(self.history.undo.len());
+        if over > 0 {
             self.history.undo.drain(..over);
+            self.snapshots.clear();
+            self.step_metas.clear();
         }
     }
 
@@ -552,7 +629,7 @@ impl Editor {
             label,
             kind: Some(request.method()),
             by: client,
-            request: call,
+            request: call.map(Shared::new),
             parts,
             playhead: moved.map(|(before, after)| [before, after]),
             ..Step::default()
@@ -608,7 +685,9 @@ impl Editor {
         pg_change: Option<(HeldPowerGrades, PowerGradesDelta)>,
     ) -> Result<Response> {
         ops::position_lock::check(&self.project, &working)?;
-        let changes = diff(&self.project, &working);
+        let same_sheet = self.project.sheet_key() == working.sheet_key();
+        let tracks_diff = same_sheet.then(|| working.tracks.diff(&self.project.tracks));
+        let changes = diff_with(&self.project, &working, tracks_diff.as_ref());
         if dry_run {
             return Ok(Response {
                 rev: self.project.rev,
@@ -619,8 +698,36 @@ impl Editor {
                 warnings,
             });
         }
-        let (clips, spans) = vidcut_commands::steps::places(&self.project, &working);
-        let change = match (changed(&mut self.project, &mut working), &pg_change) {
+        let (clips, spans) =
+            vidcut_commands::steps::places_with_diff(&self.project, &working, tracks_diff.as_ref());
+        let open_tracks = tracks_diff.as_ref().and_then(|td| {
+            if let (Some(a), Some(b)) = (
+                self.project.checked_out_compound(),
+                working.checked_out_compound(),
+            ) && a == b
+            {
+                return Some(OpenSheetTracks::Compound(
+                    a.to_string(),
+                    tracks_change_from_diff(&self.project.tracks, &working.tracks, true, td),
+                ));
+            }
+            if let (Some(a), Some(b)) = (
+                self.project.checked_out_timeline(),
+                working.checked_out_timeline(),
+            ) && a == b
+            {
+                return Some(OpenSheetTracks::Timeline(
+                    a.to_string(),
+                    tracks_change_from_diff(&self.project.tracks, &working.tracks, false, td),
+                ));
+            }
+            None
+        });
+        drop(tracks_diff);
+        let change = match (
+            changed_with(&mut self.project, &mut working, open_tracks),
+            &pg_change,
+        ) {
             (Some(c), _) => c,
             (None, Some(_)) => Change::Fields(BTreeMap::new()),
             (None, None) => {
@@ -642,18 +749,40 @@ impl Editor {
         let now = now_ms();
         working.rev = self.project.rev + 1;
         working.edited = Some(now);
-        self.project = working;
+        let (u, _) = self.history_counts();
+        let prev = std::mem::replace(&mut self.project, working);
+        let pushed_step = Step {
+            time: Some(now),
+            opened: self.opened,
+            clips,
+            spans,
+            ..step
+        };
+        self.snapshots.retain(|&pos, _| pos <= u);
+        self.step_metas.retain(|&pos, _| pos <= u);
+        let mut meta = StepMeta {
+            step: pushed_step.clone(),
+            powergrades: powergrades.clone(),
+            changes: Some(Arc::new(changes.clone())),
+        };
         self.push(Entry {
-            step: Step {
-                time: Some(now),
-                opened: self.opened,
-                clips,
-                spans,
-                ..step
-            },
+            step: pushed_step,
             change,
             powergrades,
         });
+        if self.db.is_none() {
+            meta.step.id = self.history.undo.last().and_then(|e| e.step.id);
+        }
+        let (new_u, _) = self.history_counts();
+        if new_u == u + 1 {
+            self.snapshots.insert(u, Arc::new(prev));
+            self.snapshots.insert(new_u, Arc::new(self.project.clone()));
+            self.step_metas.insert(new_u, meta);
+        } else {
+            self.snapshots.clear();
+            self.step_metas.clear();
+            self.snapshots.insert(new_u, Arc::new(self.project.clone()));
+        }
         Ok(Response {
             rev: self.project.rev,
             changes,
@@ -777,6 +906,9 @@ impl Editor {
         project.rev = self.project.rev + 1;
         project.edited = Some(now);
         self.project = project;
+        self.snapshots.clear();
+        self.step_metas.clear();
+        self.snapshots.insert(at, Arc::new(self.project.clone()));
         self.moved.extend(moved.into_iter().map(|m| match m {
             Moved::Step(mut e) => {
                 e.step.restored = Some(now);
@@ -895,7 +1027,8 @@ impl Editor {
                 by: client,
                 request: vidcut_commands::steps::Call::of(&Request::Project(
                     ProjectCommand::HistoryRevert { step },
-                )),
+                ))
+                .map(Shared::new),
                 ..Step::default()
             },
             result,
@@ -918,7 +1051,12 @@ impl Editor {
 
     pub(crate) fn record_external(&mut self, project: Project) {
         let mut project = project;
-        let (clips, spans) = vidcut_commands::steps::places(&self.project, &project);
+        let same_sheet = self.project.sheet_key() == project.sheet_key();
+        let tracks_diff = same_sheet.then(|| project.tracks.diff(&self.project.tracks));
+        let (clips, spans) =
+            vidcut_commands::steps::places_with_diff(&self.project, &project, tracks_diff.as_ref());
+        let changes = diff_with(&self.project, &project, tracks_diff.as_ref());
+        drop(tracks_diff);
         let kind = Some("file".to_string());
         let change = changed(&mut self.project, &mut project)
             .unwrap_or_else(|| Change::Fields(Default::default()));
@@ -927,21 +1065,43 @@ impl Editor {
         if project.edited == self.project.edited {
             project.edited = Some(now);
         }
-        self.project = project;
+        let (u, _) = self.history_counts();
+        let prev = std::mem::replace(&mut self.project, project);
+        let step = Step {
+            label: EXTERNAL.into(),
+            kind,
+            by: Some(Client::new(ClientKind::File, None)),
+            time: Some(now),
+            opened: self.opened,
+            clips,
+            spans,
+            ..Step::default()
+        };
+        self.snapshots.retain(|&pos, _| pos <= u);
+        self.step_metas.retain(|&pos, _| pos <= u);
+        let mut meta = StepMeta {
+            step: step.clone(),
+            powergrades: None,
+            changes: Some(Arc::new(changes)),
+        };
         self.push(Entry {
-            step: Step {
-                label: EXTERNAL.into(),
-                kind,
-                by: Some(Client::new(ClientKind::File, None)),
-                time: Some(now),
-                opened: self.opened,
-                clips,
-                spans,
-                ..Step::default()
-            },
+            step,
             change,
             powergrades: None,
         });
+        if self.db.is_none() {
+            meta.step.id = self.history.undo.last().and_then(|e| e.step.id);
+        }
+        let (new_u, _) = self.history_counts();
+        if new_u == u + 1 {
+            self.snapshots.insert(u, Arc::new(prev));
+            self.snapshots.insert(new_u, Arc::new(self.project.clone()));
+            self.step_metas.insert(new_u, meta);
+        } else {
+            self.snapshots.clear();
+            self.step_metas.clear();
+            self.snapshots.insert(new_u, Arc::new(self.project.clone()));
+        }
     }
 
     fn go_to(&mut self, step: usize, dry_run: bool, env: &dyn Env) -> Result<Response> {
@@ -1012,6 +1172,10 @@ impl Editor {
         if !dry_run {
             working.rev = self.project.rev + 1;
             self.project = working;
+            self.snapshots.clear();
+            self.step_metas.clear();
+            let (u, _) = self.history_counts();
+            self.snapshots.insert(u, Arc::new(self.project.clone()));
         }
         Ok(Response {
             rev: self.project.rev,
@@ -1030,13 +1194,72 @@ impl Editor {
         dry_run: bool,
         env: &dyn Env,
     ) -> Result<Response> {
-        let (mut project, history, moved, pg_ops) = self.stepped(steps, undo)?;
-        let changes = diff(&self.project, &project);
-        let (u, _) = self.history_counts();
+        let (u, r) = self.history_counts();
+        let available = if undo { u } else { r };
+        if available < steps as usize || steps == 0 {
+            return Err(Error::invalid(format!(
+                "cannot {} {steps} step(s): {available} available",
+                if undo { "undo" } else { "redo" }
+            )));
+        }
         let at = if undo {
             u - steps as usize
         } else {
             u + steps as usize
+        };
+        let (lo, hi) = (u.min(at), u.max(at));
+        let fast = self
+            .snapshots
+            .peek(&at)
+            .filter(|_| (lo + 1..=hi).all(|k| self.step_metas.peek(&k).is_some()))
+            .cloned();
+        let (mut project, history_opt, moved, pg_ops, changes) = match fast {
+            Some(snap) => {
+                let project = (*snap).clone();
+                let mut moved = Vec::with_capacity(steps as usize);
+                let mut pg_ops = Vec::new();
+                let mut fast_changes = None;
+                if undo {
+                    for k in (at + 1..=u).rev() {
+                        let meta = self.step_metas.peek(&k).expect("checked");
+                        moved.push(meta.step.clone());
+                        if let Some(pg) = &meta.powergrades {
+                            pg_ops.push(((**pg).clone(), false));
+                        }
+                        if steps == 1 {
+                            fast_changes = meta.changes.as_ref().map(|fwd| Changes {
+                                created: fwd.deleted.clone(),
+                                modified: fwd.modified.clone(),
+                                deleted: fwd.created.clone(),
+                            });
+                        }
+                    }
+                } else {
+                    for k in u + 1..=at {
+                        let meta = self.step_metas.peek(&k).expect("checked");
+                        moved.push(meta.step.clone());
+                        if let Some(pg) = &meta.powergrades {
+                            pg_ops.push(((**pg).clone(), true));
+                        }
+                        if steps == 1 {
+                            fast_changes = meta.changes.as_ref().map(|fwd| (**fwd).clone());
+                        }
+                    }
+                }
+                let changes = match fast_changes {
+                    Some(c) => {
+                        debug_assert_eq!(c, diff(&self.project, &project));
+                        c
+                    }
+                    None => diff(&self.project, &project),
+                };
+                (project, None, moved, pg_ops, changes)
+            }
+            None => {
+                let (project, history, moved, pg_ops) = self.stepped(steps, undo)?;
+                let changes = diff(&self.project, &project);
+                (project, Some(history), moved, pg_ops, changes)
+            }
         };
         let labels: Vec<&str> = moved.iter().map(|s| s.label.as_str()).collect();
         let (clips, spans) = vidcut_commands::steps::union(&moved);
@@ -1063,8 +1286,19 @@ impl Editor {
         project.rev = self.project.rev + 1;
         project.edited = Some(now_ms());
         self.project = project;
+        self.snapshots.insert(at, Arc::new(self.project.clone()));
         if self.db.is_none() {
-            self.history = history;
+            match history_opt {
+                Some(h) => self.history = h,
+                None => {
+                    let (from, to) = if undo {
+                        (&mut self.history.undo, &mut self.history.redo)
+                    } else {
+                        (&mut self.history.redo, &mut self.history.undo)
+                    };
+                    shift(steps, from, to);
+                }
+            }
         }
         self.moved.push(if undo {
             Moved::Undo(steps)

@@ -72,9 +72,10 @@ fn trimmed() -> Fixture {
 }
 
 fn steps(f: &Fixture) -> vidcut_commands::steps::Steps {
-    f.editor
+    (*f.editor
         .history_steps(&mut crate::StepsCache::default())
-        .unwrap()
+        .unwrap())
+    .clone()
 }
 
 #[test]
@@ -142,7 +143,7 @@ fn a_moved_clip_is_where_its_step_happened() {
         "edit.move",
         json!({"clips": "c3", "to": 200, "mode": "overwrite"}),
     ));
-    assert_eq!(steps(&f).undo().unwrap().clips, ["c3", "c4"]);
+    assert_eq!(*steps(&f).undo().unwrap().clips, ["c3", "c4"]);
 }
 
 #[test]
@@ -292,4 +293,70 @@ fn undoing_a_cue_edit_restores_its_previous_text() {
     ));
     f.ok(req("history.undo", json!({})));
     assert_eq!(f.editor.project().cue("q1").unwrap().text, "Hello");
+}
+
+#[test]
+fn snapshot_ring_handles_undo_redo_branching_and_eviction() {
+    let mut f = Fixture::new(&[(10.0, true)]);
+    let c = f.append("m1", 0, 50);
+    f.ok(req("clip.set", json!({"clips": &c, "enabled": false})));
+    let disabled = state(&f);
+    let r = f.ok(req("history.undo", json!({})));
+    assert_eq!(r.changes.modified, vec![c.clone()]);
+    assert!(f.editor.project().clip(&c).unwrap().enabled);
+    let r2 = f.ok(req("history.redo", json!({})));
+    assert_eq!(r2.changes.modified, vec![c.clone()]);
+    assert_eq!(state(&f), disabled);
+    f.ok(req("history.undo", json!({})));
+    f.ok(req("bins.add", json!({"path": "branch"})));
+    assert!(
+        f.err(req("history.redo", json!({})))
+            .message
+            .contains("0 available")
+    );
+    for i in 0..70 {
+        f.ok(req("bins.add", json!({"path": format!("b{i}")})));
+    }
+    for _ in 0..70 {
+        f.ok(req("history.undo", json!({})));
+    }
+    assert!(f.editor.project().bins.contains(&"branch".into()));
+    f.ok(req("history.undo", json!({})));
+    assert!(!f.editor.project().bins.contains(&"branch".into()));
+}
+
+#[test]
+fn steps_cache_incremental_advance_matches_sqlite_across_ops() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("p.vidcut");
+    let store = crate::Store::create(
+        &path,
+        &Project::new(vidcut_project::model::Settings::default()),
+    )
+    .unwrap();
+    let mut file_id = None;
+    let mut dv = None;
+    let mut ed = store.load_live(&mut file_id, &mut dv).unwrap();
+    let mut cache = crate::StepsCache::default();
+    let env = crate::test_support::FakeEnv::default();
+    let _ = ed.history_steps(&mut cache).unwrap();
+    for call in [
+        req("bins.add", json!({"path": "a"})),
+        req("bins.add", json!({"path": "b"})),
+        req("history.undo", json!({})),
+        req("history.mark", json!({"step": 1, "name": "mark1"})),
+        req("history.redo", json!({})),
+        req("history.unmark", json!({"step": 1})),
+    ] {
+        let env_req = vidcut_commands::Envelope::from_json(call).unwrap();
+        let out = store
+            .mutate_live(&mut file_id, &mut dv, &mut ed, 0, |e| {
+                e.apply(env_req, &env, None)
+            })
+            .unwrap();
+        out.result.unwrap();
+        let inc = ed.history_steps(&mut cache).unwrap();
+        let fresh = ed.history_steps(&mut crate::StepsCache::default()).unwrap();
+        assert_eq!(*inc, *fresh);
+    }
 }

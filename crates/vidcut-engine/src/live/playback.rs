@@ -150,7 +150,7 @@ impl Live {
             self.notice(msg, true);
         }
         let history = match self.project.as_mut().map(OpenProject::steps) {
-            Some(Ok(steps)) => Arc::new(steps),
+            Some(Ok(steps)) => steps,
             Some(Err(e)) => {
                 self.notice(e.message, true);
                 self.project_snap
@@ -187,8 +187,20 @@ impl Live {
             && prev_project.as_deref().is_some_and(|prev| {
                 vidcut_project::shared::SharedVec::ptr_eq(&prev.subtitles, &p.subtitles)
             });
-        let media: HashSet<String> = p.pool_media().map(|m| m.id.clone()).collect();
-        self.selection.media.retain(|m| media.contains(m));
+        let media_unchanged = prev_project
+            .as_deref()
+            .is_some_and(|prev| prev.media.same(&p.media));
+        if !media_unchanged {
+            let media: HashSet<String> = p.pool_media().map(|m| m.id.clone()).collect();
+            self.selection.media.retain(|m| media.contains(m));
+            if self
+                .source_media
+                .as_ref()
+                .is_some_and(|m| !media.contains(m))
+            {
+                self.source_media = None;
+            }
+        }
         if !self.selection.clips.is_empty() && !clips_unchanged {
             self.selection.clips.retain(|c| p.clip(c).is_some());
         }
@@ -214,13 +226,6 @@ impl Live {
                 t.marks = timeline_marks(p, c, m);
                 self.sync_loop();
             }
-        }
-        if self
-            .source_media
-            .as_ref()
-            .is_some_and(|m| !media.contains(m))
-        {
-            self.source_media = None;
         }
         let compound_open = self.source_compound.is_some();
         if self

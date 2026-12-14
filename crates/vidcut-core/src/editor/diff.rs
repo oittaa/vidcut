@@ -5,9 +5,9 @@ use vidcut_commands::{Changes, EditCommand, Request, SubtitlesCommand};
 use vidcut_project::change::{Change, EditPiece, ItemList};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
-    Clip, ClipCache, ClipFlags, ClipLabels, ClipRetime, Clips, Compound, Edited, Marker, Media,
-    MediaPool, Picture, Project, RowMut, ShiftedRun, Spot, SubtitleTrack, Timeline, TrackMut,
-    TrackView, Tracks, empty_opt_str,
+    Album, Clip, ClipCache, ClipFlags, ClipLabels, ClipRetime, Clips, ColorGroup, Compound, Cue,
+    Edited, Marker, Media, MediaPool, Picture, Project, RowMut, ShiftedRun, Spot, SubtitleTrack,
+    SyncGroup, Timeline, TrackMut, TrackView, Tracks, TracksDiff, empty_opt_str,
 };
 use vidcut_project::shared::{Shared, SharedVec};
 
@@ -91,13 +91,35 @@ pub(super) fn to_json(p: &Project) -> Value {
     serde_json::to_value(p).expect("a project is JSON")
 }
 
+pub(super) enum OpenSheetTracks {
+    Timeline(String, Option<Change>),
+    Compound(String, Option<Change>),
+}
+
 pub(super) fn changed(before: &mut Project, after: &mut Project) -> Option<Change> {
-    let change = project_change(before, after);
+    changed_with(before, after, None)
+}
+
+pub(super) fn changed_with(
+    before: &mut Project,
+    after: &mut Project,
+    open_tracks: Option<OpenSheetTracks>,
+) -> Option<Change> {
+    let change = project_change_with(before, after, open_tracks);
     debug_assert_eq!(change, Change::between(&to_json(before), &to_json(after)));
     change
 }
 
+#[cfg(test)]
 pub(super) fn project_change(a: &mut Project, b: &mut Project) -> Option<Change> {
+    project_change_with(a, b, None)
+}
+
+pub(super) fn project_change_with(
+    a: &mut Project,
+    b: &mut Project,
+    mut open_tracks: Option<OpenSheetTracks>,
+) -> Option<Change> {
     use std::mem::take;
     let media = (take(&mut a.media), take(&mut b.media));
     let (mut tl_a, mut k_a) = a.take_sheets();
@@ -109,18 +131,48 @@ pub(super) fn project_change(a: &mut Project, b: &mut Project) -> Option<Change>
     let mut groups = (take(&mut a.groups), take(&mut b.groups));
     let mut queue = (take(&mut a.queue), take(&mut b.queue));
     let rest = leaf(a, b);
+    let mut tl_open = match &mut open_tracks {
+        Some(OpenSheetTracks::Timeline(id, ch)) => Some((std::mem::take(id), ch.take())),
+        _ => None,
+    };
+    let mut k_open = match &mut open_tracks {
+        Some(OpenSheetTracks::Compound(id, ch)) => Some((std::mem::take(id), ch.take())),
+        _ => None,
+    };
     let lists = [
         ("media", media_change(&media.0, &media.1)),
         (
             "timelines",
             listed(&mut tl_a, &mut tl_b, |a, b| {
-                Change::of_items(a, b, |t| &t.id, timeline_change)
+                Change::of_items(
+                    a,
+                    b,
+                    |t| &t.id,
+                    |x, y| {
+                        let pre = tl_open
+                            .as_mut()
+                            .filter(|(id, _)| id == &x.id && id == &y.id)
+                            .map(|(_, ch)| ch.take());
+                        timeline_change_with(x, y, pre)
+                    },
+                )
             }),
         ),
         (
             "compounds",
             listed(&mut k_a, &mut k_b, |a, b| {
-                Change::of_items(a, b, |k| &k.id, compound_change)
+                Change::of_items(
+                    a,
+                    b,
+                    |k| &k.id,
+                    |x, y| {
+                        let pre = k_open
+                            .as_mut()
+                            .filter(|(id, _)| id == &x.id && id == &y.id)
+                            .map(|(_, ch)| ch.take());
+                        compound_change_with(x, y, pre)
+                    },
+                )
             }),
         ),
         (
@@ -229,8 +281,12 @@ pub(super) fn tracks_markers_change(
     subtitles: Option<(&mut SharedVec<SubtitleTrack>, &mut SharedVec<SubtitleTrack>)>,
     rest: Option<Change>,
     skip_empty_tracks: bool,
+    precomputed_tracks: Option<Option<Change>>,
 ) -> Option<Change> {
-    let tracks_change = tracks_change(tracks.0, tracks.1, skip_empty_tracks);
+    let tracks_change = match precomputed_tracks {
+        Some(ch) => ch,
+        None => tracks_change(tracks.0, tracks.1, skip_empty_tracks),
+    };
     let markers_change = listed_vec(markers.0, markers.1, |a, b| {
         Change::of_items(
             a,
@@ -252,7 +308,11 @@ pub(super) fn tracks_markers_change(
     joined(rest, lists)
 }
 
-pub(super) fn timeline_change(a: &mut Timeline, b: &mut Timeline) -> Option<Change> {
+pub(super) fn timeline_change_with(
+    a: &mut Timeline,
+    b: &mut Timeline,
+    precomputed_tracks: Option<Option<Change>>,
+) -> Option<Change> {
     use std::mem::take;
     if a == b {
         return None;
@@ -269,6 +329,7 @@ pub(super) fn timeline_change(a: &mut Timeline, b: &mut Timeline) -> Option<Chan
         Some((&mut subtitles.0, &mut subtitles.1)),
         rest,
         false,
+        precomputed_tracks,
     );
     (a.tracks, b.tracks) = tracks;
     (a.markers, b.markers) = markers;
@@ -276,7 +337,11 @@ pub(super) fn timeline_change(a: &mut Timeline, b: &mut Timeline) -> Option<Chan
     out
 }
 
-pub(super) fn compound_change(a: &mut Compound, b: &mut Compound) -> Option<Change> {
+pub(super) fn compound_change_with(
+    a: &mut Compound,
+    b: &mut Compound,
+    precomputed_tracks: Option<Option<Change>>,
+) -> Option<Change> {
     use std::mem::take;
     if a == b {
         return None;
@@ -292,6 +357,7 @@ pub(super) fn compound_change(a: &mut Compound, b: &mut Compound) -> Option<Chan
         None,
         rest,
         true,
+        precomputed_tracks,
     );
     (a.tracks, b.tracks) = tracks;
     (a.markers, b.markers) = markers;
@@ -302,6 +368,19 @@ fn tracks_change(a: &Tracks, b: &Tracks, skip_empty: bool) -> Option<Change> {
     if a.same(b) {
         return None;
     }
+    let diff = b.diff(a);
+    tracks_change_from_diff(a, b, skip_empty, &diff)
+}
+
+pub(super) fn tracks_change_from_diff(
+    a: &Tracks,
+    b: &Tracks,
+    skip_empty: bool,
+    diff: &TracksDiff<'_>,
+) -> Option<Change> {
+    if a.same(b) {
+        return None;
+    }
     if skip_empty && (a.is_empty() || b.is_empty()) {
         let all = |t: &Tracks| (!t.is_empty()).then(|| to_value(t));
         let (before, after) = (all(a), all(b));
@@ -309,16 +388,15 @@ fn tracks_change(a: &Tracks, b: &Tracks, skip_empty: bool) -> Option<Change> {
     }
     let ids = |t: &Tracks| t.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
     let (ia, ib) = (ids(a), ids(b));
-    let diff = b.diff(a);
     let mut on: HashMap<&str, Vec<Edited<'_>>> = HashMap::new();
-    for e in diff.clips {
+    for &e in &diff.clips {
         let (was, now) = (e.was.map(|x| x.track), e.now.map(|x| x.track));
         for track in was.into_iter().chain(now.filter(|_| was != now)) {
             on.entry(track).or_default().push(e);
         }
     }
     let mut shifted_on: HashMap<&str, Vec<ShiftedRun<'_>>> = HashMap::new();
-    for r in diff.shifted {
+    for &r in &diff.shifted {
         shifted_on.entry(r.track).or_default().push(r);
     }
     let on = |track: &str| on.get(track).map_or(&[][..], Vec::as_slice);
@@ -1459,16 +1537,23 @@ pub(super) fn label_of_call(
 }
 
 pub(super) fn diff(before: &Project, after: &Project) -> Changes {
+    diff_with(before, after, None)
+}
+
+pub(super) fn diff_with(
+    before: &Project,
+    after: &Project,
+    precomputed: Option<&TracksDiff<'_>>,
+) -> Changes {
     #[derive(PartialEq)]
     enum Named<'a> {
         Media(&'a Media),
-        Clip(&'a str, usize, vidcut_project::model::ClipRef<'a>),
-        Marker(&'a vidcut_project::model::Marker),
-        Cue(&'a str, &'a vidcut_project::model::Cue),
-        Group(&'a vidcut_project::model::SyncGroup),
+        Marker(&'a Marker),
+        Cue(&'a str, &'a Cue),
+        Group(&'a SyncGroup),
         Still(&'a vidcut_project::model::Still),
-        Album(&'a vidcut_project::model::Album),
-        ColorGroup(&'a vidcut_project::model::ColorGroup),
+        Album(&'a Album),
+        ColorGroup(&'a ColorGroup),
         Timeline(
             &'a str,
             &'a str,
@@ -1488,14 +1573,8 @@ pub(super) fn diff(before: &Project, after: &Project) -> Changes {
         markers: bool,
         subs: HashSet<&'a str>,
     }
-    fn index<'a>(
-        p: &'a Project,
-        skip: &DiffSkip<'_>,
-        clips: impl Iterator<Item = Spot<'a>>,
-    ) -> HashMap<&'a str, Named<'a>> {
-        let mut m: HashMap<&'a str, Named<'a>> = clips
-            .map(|c| (c.clip.id.as_str(), Named::Clip(c.track, c.layer, c.clip)))
-            .collect();
+    fn index<'a>(p: &'a Project, skip: &DiffSkip<'_>) -> HashMap<&'a str, Named<'a>> {
+        let mut m: HashMap<&'a str, Named<'a>> = HashMap::new();
         if !skip.media {
             for media in &p.media {
                 m.insert(media.id.as_str(), Named::Media(media));
@@ -1553,7 +1632,15 @@ pub(super) fn diff(before: &Project, after: &Project) -> Changes {
         m
     }
     let same = before.sheet_key() == after.sheet_key();
-    let tracks_diff = same.then(|| after.tracks.diff(&before.tracks));
+    let owned_diff;
+    let tracks_diff = match (same, precomputed) {
+        (true, Some(d)) => Some(d),
+        (true, None) => {
+            owned_diff = after.tracks.diff(&before.tracks);
+            Some(&owned_diff)
+        }
+        (false, _) => None,
+    };
     let mut skip_subs = HashSet::new();
     if same {
         if SharedVec::ptr_eq(&before.subtitles, &after.subtitles) {
@@ -1583,22 +1670,8 @@ pub(super) fn diff(before: &Project, after: &Project) -> Changes {
         markers: before.markers == after.markers,
         subs: skip_subs,
     };
-    let a = index(
-        before,
-        &skip,
-        tracks_diff
-            .iter()
-            .flat_map(|d| d.clips.iter())
-            .filter_map(|e| e.was),
-    );
-    let b = index(
-        after,
-        &skip,
-        tracks_diff
-            .iter()
-            .flat_map(|d| d.clips.iter())
-            .filter_map(|e| e.now),
-    );
+    let a = index(before, &skip);
+    let b = index(after, &skip);
     let mut c = Changes::default();
     for (id, v) in &b {
         match a.get(id) {
@@ -1613,6 +1686,32 @@ pub(super) fn diff(before: &Project, after: &Project) -> Changes {
         }
     }
     if let Some(td) = tracks_diff {
+        for e in &td.clips {
+            match (e.was, e.now) {
+                (Some(w), Some(n)) => {
+                    let id = n.clip.id.as_str();
+                    if !a.contains_key(id)
+                        && !b.contains_key(id)
+                        && (w.track, w.layer, w.clip) != (n.track, n.layer, n.clip)
+                    {
+                        c.modified.push(n.clip.id.clone());
+                    }
+                }
+                (None, Some(n)) => {
+                    let id = n.clip.id.as_str();
+                    if !a.contains_key(id) && !b.contains_key(id) {
+                        c.created.push(n.clip.id.clone());
+                    }
+                }
+                (Some(w), None) => {
+                    let id = w.clip.id.as_str();
+                    if !a.contains_key(id) && !b.contains_key(id) {
+                        c.deleted.push(w.clip.id.clone());
+                    }
+                }
+                (None, None) => {}
+            }
+        }
         for run in &td.shifted {
             for clip in run.iter() {
                 let id = clip.id.as_str();
@@ -1623,9 +1722,15 @@ pub(super) fn diff(before: &Project, after: &Project) -> Changes {
         }
     }
     let key = |s: &String| (s.chars().next(), s[1..].parse::<u64>().unwrap_or(0));
-    c.created.sort_by_cached_key(key);
-    c.modified.sort_by_cached_key(key);
-    c.deleted.sort_by_cached_key(key);
+    if c.created.len() > 1 {
+        c.created.sort_by_cached_key(key);
+    }
+    if c.modified.len() > 1 {
+        c.modified.sort_by_cached_key(key);
+    }
+    if c.deleted.len() > 1 {
+        c.deleted.sort_by_cached_key(key);
+    }
     c
 }
 

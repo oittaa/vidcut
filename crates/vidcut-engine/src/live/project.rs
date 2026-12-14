@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
 use notify::Watcher;
@@ -62,7 +63,7 @@ impl OpenProject {
         self.editor.project()
     }
 
-    pub(crate) fn steps(&mut self) -> Result<Steps> {
+    pub(crate) fn steps(&mut self) -> Result<Arc<Steps>> {
         self.editor.history_steps(&mut self.steps)
     }
 

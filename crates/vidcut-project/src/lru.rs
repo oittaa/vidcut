@@ -146,6 +146,17 @@ impl<K: Hash + Eq + Clone, V, const N: usize> Lru<K, V, N> {
         self.newest = None;
     }
 
+    pub fn retain(&mut self, mut keep: impl FnMut(&K, &V) -> bool) {
+        let drop_keys: Vec<K> = self
+            .iter()
+            .filter(|&(k, v)| !keep(k, v))
+            .map(|(k, _)| k.clone())
+            .collect();
+        for key in drop_keys {
+            self.remove(&key);
+        }
+    }
+
     pub fn remove<Q>(&mut self, key: &Q) -> Option<(K, V)>
     where
         K: Borrow<Q>,
@@ -262,5 +273,22 @@ mod tests {
         lru.insert(1, ());
         lru.clear();
         assert_eq!(lru.get(&1), None);
+    }
+
+    #[test]
+    fn retain_drops_matching_keys_and_preserves_order() {
+        let mut lru: Lru<u32, i32, 4> = Lru::new();
+        lru.insert(1, 10);
+        lru.insert(2, 20);
+        lru.insert(3, 30);
+        lru.insert(4, 40);
+        lru.get(&2);
+        lru.retain(|k, _| *k <= 2);
+        assert_eq!(lru.len(), 2);
+        assert_eq!(
+            lru.iter().map(|(k, v)| (*k, *v)).collect::<Vec<_>>(),
+            [(1, 10), (2, 20)]
+        );
+        assert_eq!(lru.get(&3), None);
     }
 }

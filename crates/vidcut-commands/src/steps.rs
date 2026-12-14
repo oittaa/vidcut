@@ -5,10 +5,10 @@ use serde_json::{Value, json};
 
 use crate::{Client, ClientKind};
 use vidcut_project::model::{
-    ClipRef, Cue, Marks, Project, Sheet, Spot, SubtitleTrack, TimelineSettings, Track, TrackView,
-    Tracks, Transition, Transitions,
+    ClipRef, Cue, Marks, Project, Sheet, SubtitleTrack, TimelineSettings, Track, TrackView, Tracks,
+    TracksDiff, Transition, Transitions,
 };
-use vidcut_project::shared::SharedVec;
+use vidcut_project::shared::{Shared, SharedVec};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Span {
@@ -33,14 +33,14 @@ pub struct Step {
     pub opened: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restored: Option<u64>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub clips: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub spans: Vec<Span>,
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub clips: SharedVec<String>,
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub spans: SharedVec<Span>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub request: Option<Call>,
+    pub request: Option<Shared<Call>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub playhead: Option<[i64; 2]>,
 }
@@ -360,104 +360,148 @@ pub fn groups(line: &[Step]) -> Vec<Group> {
     out
 }
 
-pub fn places(before: &Project, after: &Project) -> (Vec<String>, Vec<Span>) {
+pub fn places(before: &Project, after: &Project) -> (SharedVec<String>, SharedVec<Span>) {
+    places_with_diff(before, after, None)
+}
+
+pub fn places_with_diff(
+    before: &Project,
+    after: &Project,
+    tracks_diff: Option<&TracksDiff<'_>>,
+) -> (SharedVec<String>, SharedVec<Span>) {
     if before.sheet_key() != after.sheet_key() {
-        return (Vec::new(), Vec::new());
+        return (SharedVec::new(), SharedVec::new());
     }
     let mut clips = Vec::new();
     let mut spans: Vec<Span> = Vec::new();
-    let mut shifted = Vec::new();
+    let mut shifted: Vec<(String, &str, i64, i64)> = Vec::new();
+    let owned_diff;
+    let diff = match tracks_diff {
+        Some(d) => d,
+        None => {
+            owned_diff = after.tracks.diff(&before.tracks);
+            &owned_diff
+        }
+    };
+    type ClipPair<'a> = (Option<ClipRef<'a>>, Option<ClipRef<'a>>);
+    let mut by_track: HashMap<&str, Vec<ClipPair<'_>>> = HashMap::new();
+    for e in &diff.clips {
+        match (e.was, e.now) {
+            (Some(w), Some(n)) if w.track == n.track => {
+                by_track
+                    .entry(w.track)
+                    .or_default()
+                    .push((Some(w.clip), Some(n.clip)));
+            }
+            (was, now) => {
+                if let Some(w) = was {
+                    by_track
+                        .entry(w.track)
+                        .or_default()
+                        .push((Some(w.clip), None));
+                }
+                if let Some(n) = now {
+                    by_track
+                        .entry(n.track)
+                        .or_default()
+                        .push((None, Some(n.clip)));
+                }
+            }
+        }
+    }
     let tracks: Vec<&str> = after
         .tracks
         .iter()
         .chain(&before.tracks)
         .map(|t| t.head.id.as_str())
         .collect();
-    let mut seen = Vec::new();
-    let diff = after.tracks.diff(&before.tracks);
+    let mut seen = HashSet::new();
     for id in tracks {
-        if seen.contains(&id) {
+        if !seen.insert(id) {
             continue;
         }
-        seen.push(id);
+        let mut ranges: Vec<(i64, i64)> = Vec::new();
+        if let Some(mut here) = by_track.remove(id) {
+            here.sort_by_key(|(was, now)| match (was, now) {
+                (Some(c), _) => (0, c.start),
+                (None, n) => (1, n.map_or(0, |n| n.start)),
+            });
+            for (was, now) in here {
+                match (was, now) {
+                    (Some(c), None) => ranges.push((c.start, c.end())),
+                    (Some(c), Some(n)) if c.same_but_start(n) => {
+                        shifted.push((n.id.clone(), id, c.start, c.end()));
+                        shifted.push((n.id.clone(), id, n.start, n.end()));
+                    }
+                    (Some(c), Some(n)) => {
+                        clips.push(n.id.clone());
+                        ranges.push((c.start.min(n.start), c.end().max(n.end())));
+                    }
+                    (None, Some(n)) => {
+                        clips.push(n.id.clone());
+                        ranges.push((n.start, n.end()));
+                    }
+                    (None, None) => {}
+                }
+            }
+        }
         let (ta, tb) = (before.track(id), after.track(id));
-        let on = |from: i64, to: i64| Span {
-            track: Some(id.to_string()),
-            from,
-            to,
-        };
-        let mut here: Vec<_> = (diff.clips.iter())
-            .map(|e| {
-                (
-                    e.was.and_then(|x| clip_on(x, id)),
-                    e.now.and_then(|x| clip_on(x, id)),
-                )
-            })
-            .filter(|(was, now)| was.is_some() || now.is_some())
-            .collect();
-        here.sort_by_key(|(was, now)| match (was, now) {
-            (Some(c), _) => (0, c.start),
-            (None, n) => (1, n.map_or(0, |n| n.start)),
-        });
-        for (was, now) in here {
-            match (was, now) {
-                (Some(c), None) => spans.push(on(c.start, c.end())),
-                (Some(c), Some(n)) if c.same_but_start(n) => {
-                    shifted.push((n.id.clone(), on(c.start, c.end())));
-                    shifted.push((n.id.clone(), on(n.start, n.end())));
-                }
-                (Some(c), Some(n)) => {
-                    clips.push(n.id.clone());
-                    spans.push(on(c.start.min(n.start), c.end().max(n.end())));
-                }
-                (None, Some(n)) => {
-                    clips.push(n.id.clone());
-                    spans.push(on(n.start, n.end()));
-                }
-                (None, None) => {}
-            }
-        }
         let (xa, xb) = (transitions_on(ta), transitions_on(tb));
-        if xa == xb {
-            continue;
-        }
-        let around = |t: Option<TrackView<'_>>, x: &Transition| {
-            cut(t?, x).map(|at| on(at - x.before, at + x.after))
-        };
-        let old: HashMap<&str, &Transition> = xa.iter().map(|x| (x.id.as_str(), x)).collect();
-        for x in xb {
-            if old.get(x.id.as_str()) != Some(&x) {
-                spans.extend(around(tb, x));
-                if let Some(o) = old.get(x.id.as_str()) {
-                    spans.extend(around(ta, o));
+        if xa != xb {
+            let around = |t: Option<TrackView<'_>>, x: &Transition| {
+                cut(t?, x).map(|at| (at - x.before, at + x.after))
+            };
+            let old: HashMap<&str, &Transition> = xa.iter().map(|x| (x.id.as_str(), x)).collect();
+            for x in xb {
+                if old.get(x.id.as_str()) != Some(&x) {
+                    ranges.extend(around(tb, x));
+                    if let Some(o) = old.get(x.id.as_str()) {
+                        ranges.extend(around(ta, o));
+                    }
                 }
             }
-        }
-        let left: HashSet<&str> = xb.iter().map(|x| x.id.as_str()).collect();
-        for x in xa.iter().filter(|x| !left.contains(x.id.as_str())) {
-            spans.extend(around(ta, x));
-        }
-    }
-    if spans.is_empty() && clips.is_empty() {
-        let mut named = HashSet::new();
-        for (id, span) in shifted {
-            if named.insert(id.clone()) {
-                clips.push(id);
+            let left: HashSet<&str> = xb.iter().map(|x| x.id.as_str()).collect();
+            for x in xa.iter().filter(|x| !left.contains(x.id.as_str())) {
+                ranges.extend(around(ta, x));
             }
-            spans.push(span);
         }
-        for run in &diff.shifted {
-            let on = |from: i64, to: i64| Span {
-                track: Some(run.track.to_string()),
+        merge_ranges(&mut ranges);
+        for (from, to) in ranges {
+            spans.push(Span {
+                track: Some(id.to_string()),
                 from,
                 to,
-            };
+            });
+        }
+    }
+    if spans.is_empty() && clips.is_empty() && (!shifted.is_empty() || !diff.shifted.is_empty()) {
+        let mut named = HashSet::new();
+        let mut by_track_shifted: BTreeMap<&str, Vec<(i64, i64)>> = BTreeMap::new();
+        for (id, track, from, to) in shifted {
+            if !named.contains(&id) {
+                named.insert(id.clone());
+                clips.push(id);
+            }
+            by_track_shifted.entry(track).or_default().push((from, to));
+        }
+        for run in &diff.shifted {
+            let entries = by_track_shifted.entry(run.track).or_default();
             for c in run.iter() {
                 if named.insert(c.id.clone()) {
                     clips.push(c.id.clone());
                 }
-                spans.push(on(c.start - run.delta, c.end() - run.delta));
-                spans.push(on(c.start, c.end()));
+                entries.push((c.start - run.delta, c.end() - run.delta));
+                entries.push((c.start, c.end()));
+            }
+        }
+        for (track, mut ranges) in by_track_shifted {
+            merge_ranges(&mut ranges);
+            for (from, to) in ranges {
+                spans.push(Span {
+                    track: Some(track.to_string()),
+                    from,
+                    to,
+                });
             }
         }
     }
@@ -510,7 +554,10 @@ pub fn places(before: &Project, after: &Project) -> (Vec<String>, Vec<Span>) {
             to,
         }));
     }
-    (clips, merged(spans))
+    (
+        SharedVec::from_vec(clips),
+        SharedVec::from_vec(merged(spans)),
+    )
 }
 
 fn cues<'a>(p: Sheet<'a>) -> HashMap<&'a str, (&'a str, &'a Cue)> {
@@ -520,12 +567,18 @@ fn cues<'a>(p: Sheet<'a>) -> HashMap<&'a str, (&'a str, &'a Cue)> {
         .collect()
 }
 
-pub fn union(steps: &[Step]) -> (Vec<String>, Vec<Span>) {
+pub fn union(steps: &[Step]) -> (SharedVec<String>, SharedVec<Span>) {
+    if steps.is_empty() {
+        return (SharedVec::new(), SharedVec::new());
+    }
+    if steps.len() == 1 {
+        return (steps[0].clips.clone(), steps[0].spans.clone());
+    }
     let mut named = HashSet::new();
-    let all = steps.iter().flat_map(|s| &s.clips);
+    let all = steps.iter().flat_map(|s| s.clips.iter());
     let clips = all.filter(|c| named.insert(c.as_str())).cloned().collect();
-    let spans = merged(steps.iter().flat_map(|s| s.spans.clone()).collect());
-    (clips, spans)
+    let spans = merged(steps.iter().flat_map(|s| s.spans.iter().cloned()).collect());
+    (SharedVec::from_vec(clips), SharedVec::from_vec(spans))
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -963,12 +1016,23 @@ fn branch_json(b: &Branch<Step>) -> Value {
     })
 }
 
-fn clip_on<'a>(x: Spot<'a>, track: &str) -> Option<ClipRef<'a>> {
-    (x.track == track).then_some(x.clip)
-}
-
 fn transitions_on(t: Option<TrackView<'_>>) -> &[Transition] {
     t.map_or(&[], |t| &t.head.transitions)
+}
+
+fn merge_ranges(ranges: &mut Vec<(i64, i64)>) {
+    ranges.sort_unstable();
+    let mut write = 0;
+    for i in 0..ranges.len() {
+        let r = ranges[i];
+        if write > 0 && r.0 <= ranges[write - 1].1 {
+            ranges[write - 1].1 = ranges[write - 1].1.max(r.1);
+        } else {
+            ranges[write] = r;
+            write += 1;
+        }
+    }
+    ranges.truncate(write);
 }
 
 fn cut(track: TrackView<'_>, x: &Transition) -> Option<i64> {
@@ -1086,5 +1150,39 @@ mod tests {
             merged(vec![on(30, 40), on(0, 10), on(10, 20)]),
             [on(0, 20), on(30, 40)]
         );
+    }
+
+    #[test]
+    fn places_with_diff_and_union_handle_shifts_and_merges() {
+        use vidcut_project::model::{Settings, TrackKind, block_clip};
+        let mut before = Project::new(Settings::default());
+        before.tracks = Tracks::from(vec![Track {
+            clips: (0..4)
+                .map(|i| block_clip(format!("c{i}"), (i * 50, 25), None, None, true))
+                .collect(),
+            ..Track::new("V1", TrackKind::Video)
+        }]);
+        let mut after = before.clone();
+        after.tracks.clips_mut(0).shift_range(0..4, 10);
+        let diff = after.tracks.diff(&before.tracks);
+        let (clips, spans) = places_with_diff(&before, &after, Some(&diff));
+        assert_eq!(clips.len(), 4);
+        let span = |from, to| Span {
+            track: Some("V1".into()),
+            from,
+            to,
+        };
+        assert_eq!(
+            &*spans,
+            &[span(0, 35), span(50, 85), span(100, 135), span(150, 185)]
+        );
+        let s1 = Step {
+            clips,
+            spans,
+            ..Step::labeled("move")
+        };
+        let (uc, us) = union(std::slice::from_ref(&s1));
+        assert!(SharedVec::ptr_eq(&uc, &s1.clips));
+        assert!(SharedVec::ptr_eq(&us, &s1.spans));
     }
 }
