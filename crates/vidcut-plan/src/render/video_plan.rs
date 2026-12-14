@@ -11,7 +11,7 @@ use super::expand::{
     nest_in, nested_flat_pieces, outer_at, placed_of, sides_at, visible, whole, widened,
     without_mode,
 };
-use super::follow::attach_follows;
+use super::follow::{Mates, attach_beside};
 use super::video::{
     Generated, Over, Placed, Ramp, ShownTitle, Smooth, VideoPiece, found, image_of, mattes_of,
     origin_of, push_video, raw_for,
@@ -99,23 +99,33 @@ pub(super) fn planned_video(
     height: u32,
     (a, b): (i64, i64),
 ) -> Result<Vec<VideoPiece>> {
-    let lanes: Vec<VideoLane> = p
-        .tracks
-        .iter()
-        .enumerate()
+    let lanes = lanes_of(p, within);
+    pieces_between((p, within), &lanes, height, &cuts_of(p, &lanes, (a, b)))
+}
+
+pub(super) fn lanes_of<'a>(p: &'a Project, within: Option<&'a Within>) -> Vec<VideoLane<'a>> {
+    (p.tracks.iter().enumerate())
         .filter(|(_, t)| t.kind == TrackKind::Video)
         .map(|(i, t)| VideoLane {
             track: t,
             inner: within.and_then(|w| w.get(i)),
             played: transitions::playing(p, t, transitions::mixes),
         })
-        .collect();
-    let plan = VideoPlan { p, height };
+        .collect()
+}
+
+pub(super) fn pieces_between(
+    (p, within): (&Project, Option<&Within>),
+    lanes: &[VideoLane],
+    height: u32,
+    cuts: &[i64],
+) -> Result<Vec<VideoPiece>> {
+    let plan = VideoPlan { p, within, height };
     let mut video = Vec::new();
-    for w in cuts_of(p, &lanes, (a, b)).windows(2) {
+    for w in cuts.windows(2) {
         let (x, y) = (w[0], w[1]);
         let mut drawn = Vec::new();
-        for lane in &lanes {
+        for lane in lanes {
             let window = lane.window();
             if x < window.from || x >= window.to {
                 continue;
@@ -205,6 +215,7 @@ fn piece_of(stack: Vec<Layer>, frames: i64) -> VideoPiece {
 
 struct VideoPlan<'a> {
     p: &'a Project,
+    within: Option<&'a Within>,
     height: u32,
 }
 
@@ -232,9 +243,15 @@ impl VideoPlan<'_> {
         vidcut_project::place::map_of(v, own.or(self.p.scaling()), frame)
     }
 
-    fn finish_placed(&self, c: &Clip, placed: &mut [Placed], span: (i64, i64)) {
+    fn finish_placed(
+        &self,
+        (c, nest): (&Clip, Option<&Nest>),
+        placed: &mut [Placed],
+        span: (i64, i64),
+    ) {
         if let Some(own) = placed.first_mut().filter(|o| o.clip == c.id) {
-            attach_follows(self.p, c, own, span);
+            let (p, within) = (self.p, self.within);
+            attach_beside(Mates { p, within, nest }, c, own, span);
         }
     }
 
@@ -245,8 +262,8 @@ impl VideoPlan<'_> {
             if let Some(own) = placed.first_mut().filter(|o| o.clip == c.id) {
                 let g = c.picture.as_ref().and_then(|p| p.grade.as_ref());
                 own.mattes = mattes_of(self.p, g);
-                attach_follows(self.p, c, own, (x, y));
             }
+            self.finish_placed((c, nest), &mut placed, (x, y));
             return Ok(VideoPiece::Flat {
                 frames: y - x,
                 pieces,
@@ -260,7 +277,7 @@ impl VideoPlan<'_> {
         }
         if c.adjustment {
             let mut placed = placed_of(c, nest, false, crossed, x);
-            self.finish_placed(c, &mut placed, (x, y));
+            self.finish_placed((c, nest), &mut placed, (x, y));
             return Ok(VideoPiece::Adjustment {
                 frames: y - x,
                 placed,
@@ -288,7 +305,7 @@ impl VideoPlan<'_> {
                 source_in: if keyed { c.source_in } else { 0 },
             };
             let mut placed = placed_of(c, nest, fills, crossed, x);
-            self.finish_placed(c, &mut placed, (x, y));
+            self.finish_placed((c, nest), &mut placed, (x, y));
             return Ok(VideoPiece::Generated {
                 frames: y - x,
                 picture: Generated::Title(Box::new(shown)),
@@ -299,7 +316,7 @@ impl VideoPlan<'_> {
         let drawn = c.generator.as_ref();
         if let Some(picture) = drawn.and_then(|g| Generated::of(g, c.content_at(x))) {
             let mut placed = placed_of(c, nest, fills, crossed, x);
-            self.finish_placed(c, &mut placed, (x, y));
+            self.finish_placed((c, nest), &mut placed, (x, y));
             return Ok(VideoPiece::Generated {
                 frames: y - x,
                 picture,
@@ -323,7 +340,7 @@ impl VideoPlan<'_> {
             let grade = c.picture.as_ref().and_then(|p| p.grade.as_ref());
             own.mattes = mattes_of(self.p, grade);
         }
-        self.finish_placed(c, &mut placed, (x, y));
+        self.finish_placed((c, nest), &mut placed, (x, y));
         Ok(VideoPiece::Source {
             media: c.media.clone(),
             path,

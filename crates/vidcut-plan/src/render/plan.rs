@@ -458,7 +458,7 @@ pub fn with_prepared<T>(p: &Project, f: impl FnOnce(&Project) -> Result<T>) -> R
     f(grouped.as_ref().unwrap_or(p))
 }
 
-fn with_expanded<T>(
+pub(super) fn with_expanded<T>(
     p: &Project,
     f: impl FnOnce(&Project, Option<&Within>) -> Result<T>,
 ) -> Result<T> {

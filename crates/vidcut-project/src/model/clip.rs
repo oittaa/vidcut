@@ -1277,7 +1277,7 @@ impl Clip {
         own.chain(takes).collect()
     }
 
-    pub(crate) fn followed(&self) -> Vec<&str> {
+    pub fn followed(&self) -> Vec<&str> {
         let Some(x) = &self.picture else {
             return Vec::new();
         };

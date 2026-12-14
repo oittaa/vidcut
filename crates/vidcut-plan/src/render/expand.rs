@@ -14,7 +14,7 @@ use vidcut_project::shared::Shared;
 use vidcut_project::time::Rational;
 use vidcut_project::transitions;
 
-use super::follow::attach_follows;
+use super::follow::{Mates, attach_beside};
 use super::video::{Move, Placed, Ramp, VideoPiece, plays_inside};
 use super::video_plan::{middle, planned_video};
 use vidcut_project::pace::{FRAME_SLACK, Pace};
@@ -495,7 +495,12 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
                 let crossed = !edges.is_empty();
                 let (from, to) = reached(c, edges.iter().map(|e| (e.frames, e.falling)));
                 let mut own_placed = Placed::of(c, own, run_of(c, nest.run));
-                attach_follows(&out, c, &mut own_placed, (c.start, c.end()));
+                let mates = Mates {
+                    p: &out,
+                    within: Some(&within),
+                    nest: Some(nest),
+                };
+                attach_beside(mates, c, &mut own_placed, (c.start, c.end()));
                 let chain: Vec<Around> = std::iter::once(Around {
                     placed: own_placed,
                     held: w.shown.held,
