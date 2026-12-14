@@ -269,6 +269,17 @@ struct Drawing {
     timeline: u32,
 }
 
+impl Drawing {
+    fn drawn(&self, fonts: &Fonts) -> ColorImage {
+        let sprite = bridge::ask().title_picture(fonts, &self.title, self.size, self.timeline);
+        let dy = match self.title.moves() {
+            true => scrolled(sprite.as_ref(), self.size.1, 0.5),
+            false => 0,
+        };
+        picture(sprite.as_ref(), self.size, dy)
+    }
+}
+
 struct Thumb {
     of: Drawing,
     texture: Option<TextureHandle>,
@@ -285,17 +296,17 @@ impl Maker {
         let (asks, asked) = channel::<(String, Fonts, Drawing)>();
         let (done, made) = channel();
         let _ = threads::spawn("vidcut-title-thumbs", Work::Interactive, move || {
-            for (clip, fonts, of) in asked {
-                let sprite = bridge::ask().title_picture(&fonts, &of.title, of.size, of.timeline);
-                let dy = match of.title.moves() {
-                    true => scrolled(sprite.as_ref(), of.size.1, 0.5),
-                    false => 0,
-                };
-                let image = picture(sprite.as_ref(), of.size, dy);
-                if done.send((clip, of, image)).is_err() {
-                    return;
+            while let Ok(first) = asked.recv() {
+                let all = std::iter::once(first).chain(asked.try_iter());
+                let newest: HashMap<String, (Fonts, Drawing)> =
+                    all.map(|(clip, fonts, of)| (clip, (fonts, of))).collect();
+                for (clip, (fonts, of)) in newest {
+                    let image = of.drawn(&fonts);
+                    if done.send((clip, of, image)).is_err() {
+                        return;
+                    }
+                    ctx.request_repaint();
                 }
-                ctx.request_repaint();
             }
         });
         Self { asks, made }
