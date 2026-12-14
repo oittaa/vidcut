@@ -224,6 +224,7 @@ part_err=$(
       if (!part) printf "%s: give the module %s a part in scripts/check.sh\n", FILENAME, module
     }
     part != "playback" {
+      if (/crate::[{]/) printf "%s:%d: import each module on a line of its own\n", FILENAME, FNR
       rest = $0
       while (match(rest, /crate::[a-z0-9_]+/)) {
         used = substr(rest, RSTART + 7, RLENGTH - 7); rest = substr(rest, RSTART + RLENGTH)
@@ -367,11 +368,11 @@ fi
 
 step "float intermediate formats in screen/"
 # Intermediate GPU passes in screen/ must stay in 32-bit float (MIXING/MATTE).
-# Non-f32 TextureFormats belong only in the explicit I/O boundary modules
-# (held, import, out, slot, vulkan), the viewer TARGET constant, and 8-bit title upload.
+# Non-f32 TextureFormats belong only in out.rs, the viewer TARGET constant, and
+# 8-bit title upload. Decoded pictures have theirs in card/.
 non_float_fmt=$(
   grep -E '^crates/vidcut-av/src/screen/.*\.rs$' "$tmp_check/all_files" \
-    | grep -v -E '^crates/vidcut-av/src/screen/(tests/|held\.rs$|import\.rs$|out\.rs$|slot\.rs$|vulkan\.rs$)' \
+    | grep -v -E '^crates/vidcut-av/src/screen/(tests/|out\.rs$)' \
     | LC_ALL=C xargs awk '
       {
         line = $0
