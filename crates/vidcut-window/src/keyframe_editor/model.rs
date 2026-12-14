@@ -48,7 +48,7 @@ pub(super) const LEAST_SCALE: f64 = 0.01;
 pub(super) const TICK_GAP: f32 = 96.0;
 pub(super) const FIELD_W: f32 = 72.0;
 pub(super) const TRAY_ROWS: usize = 7;
-pub(crate) const WINDOW: crate::window::Separate = crate::window::Separate {
+pub(super) const WINDOW: crate::window::Separate = crate::window::Separate {
     title: "Keyframe Editor",
     file: "window-keyframes.json",
     size: [900.0, 420.0],
@@ -396,7 +396,7 @@ pub(crate) fn add_speed_key_why(clips: &[&Clip], play: i64) -> Option<&'static s
     None
 }
 
-pub(crate) fn adds_speed_key(p: Option<&Project>, c: &Clip, play: i64) -> bool {
+pub(super) fn adds_speed_key(p: Option<&Project>, c: &Clip, play: i64) -> bool {
     takes_speed(p, c) && c.start < play && play < c.end() && !speed_key_at(c, play)
 }
 
@@ -467,7 +467,7 @@ pub(super) enum Tool {
     Add,
 }
 
-pub struct Editor {
+pub(crate) struct Editor {
     pub(super) clip: Option<String>,
     pub(super) selected: Vec<Mark>,
     pub(super) anchor: Option<Mark>,
@@ -512,7 +512,7 @@ pub struct Editor {
     pub(super) tray_area: Option<Rect>,
     pub(super) panel_area: Option<Rect>,
     pub(super) focused: bool,
-    pub(crate) window: crate::window::Tool,
+    pub(super) window: crate::window::Tool,
 }
 
 impl Default for Editor {
@@ -581,7 +581,7 @@ impl Editor {
         self.deleting.is_some()
     }
 
-    pub(crate) fn reset_ui(&mut self) {
+    pub(super) fn reset_ui(&mut self) {
         self.tab_filter = KeyframeFilter::All;
         self.tray_filter = KeyframeFilter::Keyed;
         self.picked_params.clear();

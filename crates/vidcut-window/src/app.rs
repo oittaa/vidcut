@@ -170,16 +170,16 @@ impl App {
         let viewer = Viewer::new(&render, started.viewer);
         let mut ws = Workspace::new(started.engine);
         ws.dress(&cc.egui_ctx);
-        ws.timeline.board = super::timeline::Board::on(&render);
-        if let Some(tiles) = &mut ws.tiles {
+        ws.timeline.set_board(super::timeline::Board::on(&render));
+        if let Some(tiles) = &mut ws.desk.tiles {
             tiles.start(super::video::card(&render), &wake(&cc.egui_ctx));
         }
         let info = render.adapter.get_info();
-        ws.drawer = Some(Drawer {
+        ws.desk.drawer = Some(Drawer {
             render,
             viewer: viewer.engine.clone(),
         });
-        ws.display = Some(format!("{} ({:?})", info.name, info.backend));
+        ws.desk.display = Some(format!("{} ({:?})", info.name, info.backend));
         Ok(Self {
             ws,
             port,
@@ -201,7 +201,7 @@ impl App {
 
 impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
-        super::screens::take_pointer(ctx, raw_input);
+        crate::pages::screens::take_pointer(ctx, raw_input);
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -209,7 +209,7 @@ impl eframe::App for App {
         let hidden = ctx.input(|i| i.viewport().visible()) == Some(false);
         self.port.hidden.store(hidden, Ordering::Relaxed);
         for task in self.port.take() {
-            self.ws.kept.stir();
+            self.ws.desk.kept.stir();
             match task {
                 UiTask::CaptureWindow(done) => {
                     let capturing = Capturing::start(&self.captures);
@@ -254,7 +254,7 @@ impl eframe::App for App {
                 UiTask::TrimEditor(r) => self.ws.trim_editor_request(r),
                 UiTask::DynamicTrim(r) => self.ws.dynamic_trim_request(r, ctx.input(|i| i.time)),
                 UiTask::Quit => {
-                    self.ws.export.quit_confirmed = true;
+                    self.ws.export.confirm_quit();
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             }
@@ -270,18 +270,17 @@ impl eframe::App for App {
         if let Some(why) = self.viewer.engine.lut_failed() {
             self.ws.say(why);
         }
-        self.ws.picture = shown.picture;
-        self.ws.other_picture = shown.other;
-        self.ws.scope_pictures = shown.scopes;
-        self.ws.node_shots = shown.shots;
-        self.ws.curve_hist = shown.curve_hist;
-        self.ws.levels = self.viewer.engine.levels();
+        self.ws.viewer.set_pictures(shown.picture, shown.other);
+        self.ws
+            .color
+            .set_pictures(shown.scopes, shown.shots, shown.curve_hist);
+        self.ws.sound.set_levels(self.viewer.engine.levels());
         let ctx = ui.ctx().clone();
         let snap = &self.ws.snap;
         let timeline = snap
             .project()
             .filter(|_| snap.viewer == vidcut_commands::ViewerMode::Timeline);
-        self.ws.stats = snap
+        let stats = snap
             .stats
             .then(|| self.viewer.engine.stats())
             .flatten()
@@ -289,12 +288,13 @@ impl eframe::App for App {
                 Some(p) => s.with_cache(p.settings.render_cache, &snap.render_cache),
                 None => s,
             });
-        if self.ws.stats.is_some() {
+        if stats.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
+        self.ws.viewer.set_stats(stats);
         self.window.watch(&ctx, frame);
         self.ws.timeline.settle_zoom(&ctx);
-        self.ws.main_window = frame.window_handle().ok().map(|h| h.as_raw());
+        self.ws.desk.main_window = frame.window_handle().ok().map(|h| h.as_raw());
         self.ws.ui(ui);
         *self.port.two_up.lock().unwrap_or_else(|e| e.into_inner()) = self.ws.two_up_stats();
         self.publish();

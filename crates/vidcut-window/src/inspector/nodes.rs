@@ -1,6 +1,6 @@
 use crate::bridge;
 use crate::number::Number;
-use crate::subtitles::{cached_font_choices, shown_fonts};
+use crate::text::subtitles::{cached_font_choices, shown_fonts};
 use crate::theme;
 use crate::workspace::dim;
 use eframe::egui;

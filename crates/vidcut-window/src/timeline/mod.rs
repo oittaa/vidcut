@@ -1,38 +1,50 @@
-pub mod automation;
-pub mod board;
-pub mod cues;
+mod actions;
+mod attributes;
+mod batch_fades;
+pub(crate) mod clipboard;
+pub(crate) mod edit_index;
+mod flags;
+mod multicam;
+mod normalize;
+mod retime;
+pub(crate) mod retime_process;
+pub(crate) mod trim_strips;
+pub(crate) mod vca_tracks;
+
+mod automation;
+mod board;
+mod cues;
 mod details;
 mod dialogs;
 mod drag;
 mod edit_points;
-pub mod edits;
-pub mod fades;
-pub mod geometry;
-pub mod gesture;
+pub(crate) mod edits;
+mod fades;
+pub(crate) mod geometry;
+pub(crate) mod gesture;
 mod headers;
 mod menus;
-pub mod paint;
+pub(crate) mod paint;
 mod pane;
 mod scrollbar;
-pub mod smart;
-pub mod stacked;
-pub mod takes;
+mod smart;
+pub(crate) mod stacked;
+mod takes;
 mod tests;
-pub mod tools;
+pub(crate) mod tools;
 mod view;
 mod widgets;
 
-pub use edit_points::{BORING_SECS, EditSel, JUMP_FRAMES, SentTrim, Side, ZOOM};
-pub(crate) use edit_points::{
-    audio_at_cut, audio_edge, audio_edit_at, edit_at_on, edit_exists, edit_points_on, gap_at,
-    nearest_edit_on, repaint_in, ripples,
-};
+use edit_points::{BORING_SECS, JUMP_FRAMES, SentTrim, ZOOM};
+pub(crate) use edit_points::{EditSel, Side};
+pub(crate) use edit_points::{audio_at_cut, edit_at_on, edit_points_on, repaint_in};
+use edit_points::{audio_edge, audio_edit_at, edit_exists, gap_at, nearest_edit_on, ripples};
 use geometry::{NEW_TRACK_STRIP, Rows};
 use widgets::{header_button, icon};
-pub(super) use widgets::{label_line, track_color_menu};
+use widgets::{label_line, track_color_menu};
 
 use super::window::SETTLE;
-pub use board::Board;
+pub(crate) use board::Board;
 use eframe::egui;
 use eframe::egui::Rect;
 use geometry::Scale;
@@ -48,15 +60,15 @@ use vidcut_project::model::{ClipRetime, PictureTransition, Project, Speed};
 use vidcut_project::shortcuts::Action;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct TrackRef {
-    pub audio: bool,
-    pub n: u16,
+pub(crate) struct TrackRef {
+    pub(crate) audio: bool,
+    n: u16,
 }
 
 impl TrackRef {
-    pub const MAIN: Self = Self { audio: false, n: 1 };
+    pub(crate) const MAIN: Self = Self { audio: false, n: 1 };
 
-    pub fn of(id: &str) -> Option<Self> {
+    fn of(id: &str) -> Option<Self> {
         let (kind, n) = id.split_at_checked(1)?;
         Some(Self {
             audio: match kind {
@@ -68,55 +80,55 @@ impl TrackRef {
         })
     }
 
-    pub fn of_clip(p: &Project, id: &str) -> Option<Self> {
+    pub(crate) fn of_clip(p: &Project, id: &str) -> Option<Self> {
         let (t, _) = p.find_clip(id)?;
         Self::of(&p.tracks.at(t).id)
     }
 
-    pub fn id(self) -> String {
+    pub(crate) fn id(self) -> String {
         format!("{}{}", if self.audio { 'A' } else { 'V' }, self.n)
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Options {
-    pub fixed_playhead: bool,
-    pub snapping: bool,
-    pub trim_to_audio: bool,
-    pub linked_selection: bool,
-    pub safe_edit: bool,
-    pub names: bool,
-    pub durations: bool,
-    pub status: bool,
-    pub speed_keyframes: bool,
-    pub clip_view: ClipView,
-    pub waveforms: bool,
-    pub subtitle_tracks: bool,
-    pub stacked_timelines: bool,
-    pub fixed_at: f32,
-    pub non_rectified: bool,
-    pub full_waveforms: bool,
-    pub waveform_borders: bool,
-    pub waveform_style: vidcut_commands::WaveformStyle,
-    pub waveform_zoom: f32,
-    pub ppf: f64,
-    pub boring: bool,
-    pub boring_secs: f64,
-    pub jump_frames: i64,
-    pub dynamic_mode: tools::DynamicMode,
-    pub minimize_subtitles: bool,
-    pub extend_beyond: bool,
-    pub exclusive_solo: bool,
-    pub multiview: bool,
-    pub layers: bool,
-    pub layered: bool,
-    pub preview_marks: bool,
-    pub selection_follows_playhead: bool,
-    pub flag_color: String,
-    pub hidden_flags: Vec<String>,
-    pub scrollbar_mode: vidcut_commands::ScrollbarMode,
-    pub offline_compare: vidcut_commands::OfflineCompare,
+pub(crate) struct Options {
+    fixed_playhead: bool,
+    pub(crate) snapping: bool,
+    trim_to_audio: bool,
+    pub(crate) linked_selection: bool,
+    safe_edit: bool,
+    names: bool,
+    durations: bool,
+    status: bool,
+    speed_keyframes: bool,
+    pub(crate) clip_view: ClipView,
+    pub(crate) waveforms: bool,
+    subtitle_tracks: bool,
+    stacked_timelines: bool,
+    fixed_at: f32,
+    pub(crate) non_rectified: bool,
+    pub(crate) full_waveforms: bool,
+    pub(crate) waveform_borders: bool,
+    pub(crate) waveform_style: vidcut_commands::WaveformStyle,
+    waveform_zoom: f32,
+    ppf: f64,
+    boring: bool,
+    boring_secs: f64,
+    jump_frames: i64,
+    dynamic_mode: tools::DynamicMode,
+    pub(crate) minimize_subtitles: bool,
+    extend_beyond: bool,
+    pub(crate) exclusive_solo: bool,
+    pub(crate) multiview: bool,
+    pub(crate) layers: bool,
+    pub(crate) layered: bool,
+    pub(crate) preview_marks: bool,
+    pub(crate) selection_follows_playhead: bool,
+    flag_color: String,
+    hidden_flags: Vec<String>,
+    pub(crate) scrollbar_mode: vidcut_commands::ScrollbarMode,
+    pub(crate) offline_compare: vidcut_commands::OfflineCompare,
 }
 
 impl Default for Options {
@@ -194,15 +206,15 @@ fn drag_moved_with(
 }
 
 #[derive(Debug)]
-pub struct ActiveDrag {
-    pub drag: Drag,
-    pub upper: bool,
-    pub preview: Preview,
-    pub just_started: bool,
+pub(crate) struct ActiveDrag {
+    pub(crate) drag: Drag,
+    upper: bool,
+    pub(crate) preview: Preview,
+    just_started: bool,
 }
 
 impl ActiveDrag {
-    pub fn new(drag: Drag, upper: bool) -> Self {
+    fn new(drag: Drag, upper: bool) -> Self {
         Self {
             drag,
             upper,
@@ -213,126 +225,119 @@ impl ActiveDrag {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ToolHold {
-    pub action: Action,
-    pub was: EditTool,
-    pub pressed: Instant,
-    pub acted: bool,
+struct ToolHold {
+    action: Action,
+    was: EditTool,
+    pressed: Instant,
+    acted: bool,
 }
 
 impl ToolHold {
-    pub const THRESHOLD: std::time::Duration = std::time::Duration::from_millis(180);
+    const THRESHOLD: std::time::Duration = std::time::Duration::from_millis(180);
 
-    pub fn should_revert(self, now: Instant) -> bool {
+    fn should_revert(self, now: Instant) -> bool {
         self.acted || now.duration_since(self.pressed) >= Self::THRESHOLD
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FollowKey {
-    pub timeline: Option<String>,
-    pub compound_depth: usize,
-    pub at: i64,
-    pub clip: Option<String>,
+pub(crate) struct FollowKey {
+    pub(crate) timeline: Option<String>,
+    pub(crate) compound_depth: usize,
+    pub(crate) at: i64,
+    pub(crate) clip: Option<String>,
 }
 
-#[derive(Debug)]
-pub struct TimelineView {
-    pub options: Options,
-    pub epoch: Instant,
-    pub snap_flipped: bool,
-    pub ripple_flipped: bool,
-    pub scroll: f64,
-    pub last_playhead: Option<i64>,
-    pub rows_lift: f32,
-    pub heights: HashMap<String, view::TrackHeights>,
-    pub resizing: Option<(String, f32)>,
-    pub placing_playhead: bool,
-    pub drag: Option<ActiveDrag>,
-    pub edit: Option<EditSel>,
-    pub edits: Vec<EditSel>,
-    pub gap: Option<(TrackRef, i64, i64)>,
-    pub chosen: (crate::bridge::Picked, crate::bridge::Picked),
-    pub trim_open: bool,
-    pub transition: Option<(TrackRef, i64)>,
-    pub transition_menu: Option<bool>,
-    pub ruler_menu: Option<bool>,
-    pub range_menu: Option<bool>,
-    pub fade_dialog: Option<fades::FadeDialog>,
-    pub fade_in_frames: bool,
-    pub transition_frames: Option<(TrackRef, i64, i64)>,
-    pub transition_color: Option<(TrackRef, i64, [u8; 3], egui::Id)>,
-    pub transition_values: Option<(TrackRef, i64, PictureTransition)>,
-    pub clip_menu: Option<(bool, String)>,
-    pub keys: Vec<(String, i64)>,
-    pub keys_copied: Option<String>,
-    pub key_menu: Option<(bool, String, i64)>,
-    pub elastic_key: Option<(String, i64)>,
-    pub elastic_view: Option<(String, String)>,
-    pub clear_timing: Option<Vec<String>>,
-    pub scrub_sent: Option<i64>,
-    pub swipe: Option<(f64, Instant)>,
-    pub zoomed: Option<Instant>,
-    pub board: board::Board,
-    pub smart: smart::Idle,
-    pub marker_dialog: Option<MarkerDialog>,
-    pub duration_dialog: Option<String>,
-    pub delete_track: Option<String>,
-    pub speed_dialog: Option<SpeedDialog>,
-    pub speed_ripple: bool,
-    pub section_list: Option<SectionSpeed>,
-    pub section_dialog: Option<SectionSpeed>,
-    pub silence: Option<tools::SilenceDialog>,
-    pub normalize: Option<crate::normalize::NormalizeDialog>,
-    pub normalize_last: Option<crate::normalize::Choice>,
-    pub batch_fades: Option<super::batch_fades::BatchDialog>,
-    pub batch_last: Option<super::batch_fades::Settings>,
-    pub equalizer: Option<super::equalizer::Draft>,
-    pub track_naming: Option<(String, String)>,
-    pub leveler: Option<super::leveler::GainDrag>,
-    pub steady: Option<super::stabilize::Drag>,
-    pub compressor: Option<super::compressor::CompressorDialog>,
-    pub noise: Option<super::noise::NoiseDialog>,
-    pub reverb: Option<super::reverb::ReverbDialog>,
-    pub plugin: Option<super::plugin_window::PluginDialog>,
-    pub attributes: Option<super::attributes::AttributesDialog>,
-    pub paste_last: Option<super::attributes::PasteChoice>,
-    pub boring_dialog: Option<(f64, i64)>,
-    pub dynamic: Option<tools::Dynamic>,
-    pub tool: EditTool,
-    pub tool_hold: Option<ToolHold>,
-    pub rate_stretch_hold: Option<(Instant, bool)>,
-    pub strip_drag: Option<(EditSel, i64)>,
-    pub landing: Option<(i64, Instant, i64)>,
-    pub heard: bool,
-    pub layout: Option<Layout>,
-    pub tracks: usize,
-    pub rev: u64,
-    pub sent_trim: Option<SentTrim>,
-    pub enlarged: Option<String>,
-    pub(super) drag_cache: Option<DragPreviewCache>,
-    pub cue_menu: Option<cues::CueMenu>,
-    pub(super) adding: Option<crate::export::Ask>,
-    pub cue_dialog: Option<crate::subtitles::CueDialog>,
-    pub(crate) cue_landings: Vec<crate::subtitles::Landing>,
-    pub(super) cue_listed: Option<String>,
-    pub track_dialog: Option<crate::subtitles::TrackDialog>,
-    pub(super) adding_title: Option<crate::export::Ask>,
-    pub title_dialog: Option<crate::titles::TitleDialog>,
-    pub(crate) title_grab: crate::onscreen::Grab,
-    pub(crate) picture_grab: crate::placing::Grab,
-    pub(super) files: Option<crate::subtitles::Files>,
-    pub(super) retime: Option<crate::retime::Retime>,
-    pub(crate) subtitles_sent: Option<crate::subtitles::SubtitlesKey>,
-    pub project: Option<std::path::PathBuf>,
-    pub takes: Option<takes::TakePanel>,
-    pub stacked: stacked::StackedTimelines,
-    pub follow_key: Option<FollowKey>,
+pub(crate) struct TimelineView {
+    options: Options,
+    epoch: Instant,
+    snap_flipped: bool,
+    ripple_flipped: bool,
+    scroll: f64,
+    last_playhead: Option<i64>,
+    rows_lift: f32,
+    heights: HashMap<String, view::TrackHeights>,
+    resizing: Option<(String, f32)>,
+    placing_playhead: bool,
+    drag: Option<ActiveDrag>,
+    edit: Option<EditSel>,
+    edits: Vec<EditSel>,
+    gap: Option<(TrackRef, i64, i64)>,
+    chosen: (crate::bridge::Picked, crate::bridge::Picked),
+    trim_open: bool,
+    transition: Option<(TrackRef, i64)>,
+    transition_menu: Option<bool>,
+    ruler_menu: Option<bool>,
+    range_menu: Option<bool>,
+    fade_dialog: Option<fades::FadeDialog>,
+    fade_in_frames: bool,
+    transition_frames: Option<(TrackRef, i64, i64)>,
+    transition_color: Option<(TrackRef, i64, [u8; 3], egui::Id)>,
+    transition_values: Option<(TrackRef, i64, PictureTransition)>,
+    clip_menu: Option<(bool, String)>,
+    keys: Vec<(String, i64)>,
+    keys_copied: Option<String>,
+    key_menu: Option<(bool, String, i64)>,
+    elastic_key: Option<(String, i64)>,
+    elastic_view: Option<(String, String)>,
+    clear_timing: Option<Vec<String>>,
+    scrub_sent: Option<i64>,
+    swipe: Option<(f64, Instant)>,
+    zoomed: Option<Instant>,
+    board: board::Board,
+    smart: smart::Idle,
+    marker_dialog: Option<MarkerDialog>,
+    duration_dialog: Option<String>,
+    delete_track: Option<String>,
+    speed_dialog: Option<SpeedDialog>,
+    speed_ripple: bool,
+    section_list: Option<SectionSpeed>,
+    section_dialog: Option<SectionSpeed>,
+    silence: Option<tools::SilenceDialog>,
+    normalize: Option<crate::timeline::normalize::NormalizeDialog>,
+    normalize_last: Option<crate::timeline::normalize::Choice>,
+    batch_fades: Option<crate::timeline::batch_fades::BatchDialog>,
+    batch_last: Option<crate::timeline::batch_fades::Settings>,
+    track_naming: Option<(String, String)>,
+    attributes: Option<crate::timeline::attributes::AttributesDialog>,
+    paste_last: Option<crate::timeline::attributes::PasteChoice>,
+    boring_dialog: Option<(f64, i64)>,
+    dynamic: Option<tools::Dynamic>,
+    tool: EditTool,
+    tool_hold: Option<ToolHold>,
+    rate_stretch_hold: Option<(Instant, bool)>,
+    strip_drag: Option<(EditSel, i64)>,
+    landing: Option<(i64, Instant, i64)>,
+    heard: bool,
+    layout: Option<Layout>,
+    tracks: usize,
+    rev: u64,
+    sent_trim: Option<SentTrim>,
+    enlarged: Option<String>,
+    drag_cache: Option<DragPreviewCache>,
+    cue_menu: Option<cues::CueMenu>,
+    retime: Option<crate::timeline::retime::Retime>,
+    project: Option<std::path::PathBuf>,
+    takes: Option<takes::TakePanel>,
+    stacked: stacked::StackedTimelines,
+    follow_key: Option<FollowKey>,
+    smart_switch: Option<crate::timeline::multicam::SmartSwitchDialog>,
+    video_only: bool,
+    audio_only: bool,
+    source_controls: vidcut_commands::SourceControls,
+    target: Option<String>,
+    trim_anchor: Option<crate::timeline::trim_strips::TrimAnchor>,
+    automation: crate::timeline::automation::AutomationView,
+    index: crate::timeline::edit_index::IndexView,
+    vca_tracks: vca_tracks::VcaTracksUi,
+    title_thumbs: crate::library::title_browser::Thumbs,
 }
 
 impl Default for TimelineView {
     fn default() -> Self {
         Self {
+            title_thumbs: Default::default(),
+            vca_tracks: Default::default(),
             options: Options::default(),
             epoch: Instant::now(),
             snap_flipped: false,
@@ -380,14 +385,7 @@ impl Default for TimelineView {
             enlarged: None,
             silence: None,
             normalize: None,
-            equalizer: None,
             track_naming: None,
-            leveler: None,
-            steady: None,
-            compressor: None,
-            noise: None,
-            reverb: None,
-            plugin: None,
             attributes: None,
             paste_last: None,
             normalize_last: None,
@@ -407,28 +405,25 @@ impl Default for TimelineView {
             sent_trim: None,
             drag_cache: None,
             cue_menu: None,
-            adding: None,
-            cue_dialog: None,
-            cue_landings: Vec::new(),
-            cue_listed: None,
-            track_dialog: None,
-            adding_title: None,
-            title_dialog: None,
-            title_grab: Default::default(),
-            picture_grab: Default::default(),
-            files: None,
             retime: None,
-            subtitles_sent: None,
             project: None,
             takes: None,
             stacked: stacked::StackedTimelines::default(),
             follow_key: None,
+            smart_switch: Default::default(),
+            video_only: Default::default(),
+            audio_only: Default::default(),
+            source_controls: Default::default(),
+            target: Default::default(),
+            trim_anchor: Default::default(),
+            automation: Default::default(),
+            index: Default::default(),
         }
     }
 }
 
 impl TimelineView {
-    pub fn switch_project(&mut self, project: Option<std::path::PathBuf>) {
+    pub(crate) fn switch_project(&mut self, project: Option<std::path::PathBuf>) {
         *self = Self {
             options: std::mem::take(&mut self.options),
             snap_flipped: self.snap_flipped,
@@ -439,12 +434,22 @@ impl TimelineView {
             heard: self.heard,
             zoomed: self.zoomed,
             board: std::mem::take(&mut self.board),
+            target: self.target.take(),
+            trim_anchor: self.trim_anchor.take(),
+            smart_switch: self.smart_switch.take(),
+            source_controls: std::mem::take(&mut self.source_controls),
+            index: std::mem::take(&mut self.index),
+            automation: std::mem::take(&mut self.automation),
+            vca_tracks: std::mem::take(&mut self.vca_tracks),
+            title_thumbs: std::mem::take(&mut self.title_thumbs),
+            video_only: self.video_only,
+            audio_only: self.audio_only,
             project,
             ..Self::default()
         };
     }
 
-    pub fn settle_zoom(&mut self, ctx: &egui::Context) {
+    pub(crate) fn settle_zoom(&mut self, ctx: &egui::Context) {
         let Some(zoomed) = self.zoomed else {
             return;
         };
@@ -456,20 +461,20 @@ impl TimelineView {
         }
     }
 
-    pub fn flush_zoom(&mut self) {
+    pub(crate) fn flush_zoom(&mut self) {
         if self.zoomed.take().is_some() {
             self.options.save();
         }
     }
 
-    pub fn set_edit(&mut self, e: Option<EditSel>) {
+    pub(crate) fn set_edit(&mut self, e: Option<EditSel>) {
         self.gap = None;
         self.trim_open &= e.is_some();
         self.edit = e;
         self.edits.clear();
     }
 
-    pub fn toggle_edit(&mut self, e: EditSel) {
+    fn toggle_edit(&mut self, e: EditSel) {
         if let Some(main) = self.edit.filter(|x| x.same(&e)) {
             self.edit = (main.side != e.side).then_some(e);
             return;
@@ -484,11 +489,11 @@ impl TimelineView {
         self.edit = Some(e);
     }
 
-    pub fn selected_edits(&self) -> Vec<EditSel> {
+    fn selected_edits(&self) -> Vec<EditSel> {
         self.edits.iter().copied().chain(self.edit).collect()
     }
 
-    pub fn lead_edit(&self) -> Option<EditSel> {
+    pub(crate) fn lead_edit(&self) -> Option<EditSel> {
         self.edit.or_else(|| self.edits.last().copied())
     }
 
@@ -502,20 +507,20 @@ impl TimelineView {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct SpeedDialog {
-    pub percent: f64,
-    pub reverse: bool,
-    pub freeze: bool,
-    pub ripple: bool,
-    pub retime: ClipRetime,
-    pub stretch: bool,
+pub(crate) struct SpeedDialog {
+    percent: f64,
+    pub(crate) reverse: bool,
+    pub(crate) freeze: bool,
+    ripple: bool,
+    retime: ClipRetime,
+    stretch: bool,
 }
 
 impl SpeedDialog {
-    pub const PERCENT: std::ops::RangeInclusive<f64> =
+    pub(crate) const PERCENT: std::ops::RangeInclusive<f64> =
         *Speed::RANGE.start() * 100.0..=*Speed::RANGE.end() * 100.0;
 
-    pub fn of(speed: f64, ripple: bool) -> Self {
+    pub(crate) fn of(speed: f64, ripple: bool) -> Self {
         SpeedDialog {
             percent: if speed == 0.0 {
                 100.0
@@ -530,11 +535,11 @@ impl SpeedDialog {
         }
     }
 
-    pub fn set_percent(&mut self, percent: f64) {
+    pub(crate) fn set_percent(&mut self, percent: f64) {
         self.percent = percent.clamp(*Self::PERCENT.start(), *Self::PERCENT.end());
     }
 
-    pub fn speed(&self) -> f64 {
+    pub(crate) fn speed(&self) -> f64 {
         if self.freeze {
             0.0
         } else if self.reverse {
@@ -544,7 +549,7 @@ impl SpeedDialog {
         }
     }
 
-    pub fn params(&self, clips: &[String], across: bool) -> Value {
+    pub(crate) fn params(&self, clips: &[String], across: bool) -> Value {
         let keyframes = if self.stretch { "stretch" } else { "maintain" };
         let mut params = json!({
             "clips": clips, "speed": self.speed(), "ripple": self.ripple, "keyframes": keyframes,
@@ -557,30 +562,30 @@ impl SpeedDialog {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct SectionSpeed {
-    pub clip: String,
-    pub at: i64,
-    pub percent: f64,
-    pub anchor: Rect,
+struct SectionSpeed {
+    clip: String,
+    at: i64,
+    percent: f64,
+    anchor: Rect,
 }
 
 #[derive(Debug, Clone)]
-pub struct MarkerDialog {
-    pub id: String,
-    pub name: String,
-    pub note: String,
-    pub keywords: String,
-    pub color: String,
+struct MarkerDialog {
+    id: String,
+    name: String,
+    note: String,
+    keywords: String,
+    color: String,
 }
 
 #[derive(Debug, Clone)]
-pub struct Layout {
-    pub upper_ruler: Rect,
-    pub upper: Rows,
-    pub upper_scale: Scale,
-    pub lower_ruler: Rect,
-    pub lower: Rows,
-    pub lower_scale: Scale,
+struct Layout {
+    upper_ruler: Rect,
+    upper: Rows,
+    upper_scale: Scale,
+    lower_ruler: Rect,
+    lower: Rows,
+    lower_scale: Scale,
 }
 
 const UPPER_RULER: f32 = 24.0;
@@ -614,7 +619,7 @@ impl Options {
             .fold(0, |shown, (i, _)| shown | 1 << i)
     }
 
-    pub fn load() -> Self {
+    pub(crate) fn load() -> Self {
         std::fs::read_to_string(options_path())
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())

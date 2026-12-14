@@ -31,7 +31,7 @@ impl Workspace {
             self.timeline.options.snapping = !self.timeline.options.snapping;
             self.timeline.options.save();
         }
-        let cut = self.effects_page.page == Page::Cut;
+        let cut = self.desk.page == Page::Cut;
         if fired.pressed(Action::LinkedSelection) && self.timeline.drag.is_none() && !cut {
             self.timeline.options.linked_selection = !self.timeline.options.linked_selection;
             self.timeline.options.save();
@@ -44,7 +44,7 @@ impl Workspace {
         }
         if fired.pressed(Action::NearestCut) {
             let now = self.snap.timeline.position;
-            let edit = self.effects_page.page == Page::Edit;
+            let edit = self.desk.page == Page::Edit;
             if let Some((at, sel)) = nearest_edit_on(&p, now, edit) {
                 self.timeline.set_edit(Some(sel));
                 self.timeline.transition = None;
@@ -91,10 +91,10 @@ impl Workspace {
             let all = self.timeline.selected_edits();
             self.trim_edits(&all, nudge);
         } else if nudge != 0 && self.nudge_automation(nudge) {
-        } else if nudge != 0 && matches!(self.effects_page.page, Page::Cut | Page::Edit) {
+        } else if nudge != 0 && matches!(self.desk.page, Page::Cut | Page::Edit) {
             self.nudge_clips(nudge);
         }
-        if self.effects_page.page == Page::Edit {
+        if self.desk.page == Page::Edit {
             if fired.pressed(Action::ExtendEdit) {
                 self.extend_edit();
             }
@@ -135,7 +135,7 @@ impl Workspace {
         if self.active_tab_empty() {
             return;
         }
-        let page = self.effects_page.page;
+        let page = self.desk.page;
         if page == Page::Edit {
             let video = Action::AUTO_SELECT_VIDEO
                 .into_iter()
@@ -313,7 +313,7 @@ impl Workspace {
         if clips.is_empty() {
             return;
         }
-        let attached = self.effects_page.page == Page::Cut;
+        let attached = self.desk.page == Page::Cut;
         self.send(
             "edit.nudge",
             json!({ "clips": clips, "by": by, "attached": attached }),
@@ -326,7 +326,7 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn nudge_edits(&mut self, by: i64) {
+    pub(super) fn nudge_edits(&mut self, by: i64) {
         let all = self.timeline.selected_edits();
         self.trim_edits(&all, by);
     }
@@ -366,18 +366,6 @@ impl Workspace {
         tv.edits = tv.edits.iter().map(place).collect();
         if let (Some(_), Some(m)) = (carried, tv.edit) {
             tv.transition = Some((m.track, m.at));
-        }
-    }
-
-    pub(crate) fn open_marker(&mut self, id: String, p: &Project) {
-        if let Some(k) = p.marker(&id) {
-            self.timeline.marker_dialog = Some(MarkerDialog {
-                id,
-                name: k.name.clone(),
-                note: k.note.clone(),
-                keywords: k.keywords.join(", "),
-                color: k.color.clone(),
-            });
         }
     }
 
@@ -529,7 +517,7 @@ impl Workspace {
             .first()
             .and_then(|id| p.clip(id))
             .map_or(ClipRetime::Project, |c| c.retime);
-        let ripple = match self.effects_page.page {
+        let ripple = match self.desk.page {
             Page::Edit => self.timeline.speed_ripple,
             _ => p.settings.ripple_on,
         };
@@ -596,7 +584,7 @@ impl Workspace {
         let Some(mut s) = self.timeline.section_dialog.take() else {
             return;
         };
-        let asking = self.asked;
+        let asking = self.desk.asked;
         let mut open = true;
         let mut done = false;
         crate::dialog::window(ctx, "Set Speed Change", &mut open, |ui| {
@@ -642,7 +630,7 @@ impl Workspace {
         let Some(mut d) = self.timeline.speed_dialog.take() else {
             return;
         };
-        let asking = self.asked;
+        let asking = self.desk.asked;
         let clips = self.snap.selection.clips.clone();
         let pictured = self.pictured(&clips);
         let mut open = !clips.is_empty();
@@ -677,13 +665,13 @@ impl Workspace {
                         ))
                     });
                     let project = project.unwrap_or(vidcut_project::model::Retime::Nearest);
-                    let text = |r| crate::retime_process::clip_text(r, project);
+                    let text = |r| crate::timeline::retime_process::clip_text(r, project);
                     crate::dialog::row(ui, "Retime Process", |ui| {
                         ui.add_enabled_ui(!d.freeze, |ui| {
                             egui::ComboBox::from_id_salt("speed-retime")
                                 .selected_text(text(d.retime))
                                 .show_ui(ui, |ui| {
-                                    for r in crate::retime_process::PROCESSES {
+                                    for r in crate::timeline::retime_process::PROCESSES {
                                         ui.selectable_value(&mut d.retime, r, text(r));
                                     }
                                 });
@@ -704,7 +692,7 @@ impl Workspace {
                 let change = crate::dialog::main_button(ui, "Change", true)
                     || (!asking && ui.input(|i| i.key_pressed(Key::Enter)));
                 if change {
-                    if self.effects_page.page == Page::Edit {
+                    if self.desk.page == Page::Edit {
                         self.timeline.speed_ripple = d.ripple;
                     }
                     let retimed: Vec<String> = self.project().map_or(Vec::new(), |p| {
@@ -714,7 +702,7 @@ impl Workspace {
                             .cloned()
                             .collect()
                     });
-                    let across = self.effects_page.page == Page::Edit;
+                    let across = self.desk.page == Page::Edit;
                     let params = d.params(&clips, across);
                     if d.freeze || retimed.is_empty() {
                         self.send_asking("edit.change_speed", params);
@@ -738,7 +726,7 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn open_trim_editor(&mut self, at: i64, track: TrackRef) {
+    pub(super) fn open_trim_editor(&mut self, at: i64, track: TrackRef) {
         self.timeline.set_edit(Some(EditSel {
             at,
             side: Side::Both,
@@ -861,7 +849,7 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn select_transition(&mut self, track: TrackRef, at: i64) {
+    pub(super) fn select_transition(&mut self, track: TrackRef, at: i64) {
         self.open_trim_editor(at, track);
         self.timeline.transition = Some((track, at));
         if !self.snap.selection.clips.is_empty() {
@@ -869,31 +857,12 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn trim_transition(
+    pub(super) fn trim_transition(
         &self,
         p: &Project,
         e: EditSel,
     ) -> Option<vidcut_project::model::Transition> {
         geometry::track_transition(p, p.track(&e.track.id())?, e.at).cloned()
-    }
-
-    pub(super) fn cut_media(&self, p: &Project, moved: Option<i64>) -> (bool, bool) {
-        let Some(e) = self.timeline.edit else {
-            return (true, true);
-        };
-        match (e.side, p.track(&e.track.id())) {
-            (Side::Audio, _) | (_, None) => (true, true),
-            (_, Some(t)) => lookup::filmstrip::extends(p, t, moved.unwrap_or(e.at)),
-        }
-    }
-
-    pub fn drawn_cut_media(&mut self) -> Option<(bool, bool)> {
-        self.timeline.edit?;
-        let p = self.shown_project()?;
-        Some(match self.trim_drawn(&p) {
-            Some((q, at)) => self.cut_media(&q, Some(at)),
-            None => self.cut_media(&p, None),
-        })
     }
 
     pub(crate) fn drawn_playhead(&self) -> i64 {
@@ -930,7 +899,7 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn landed_playhead(&mut self) -> i64 {
+    pub(super) fn landed_playhead(&mut self) -> i64 {
         let drawn = self.drawn_playhead();
         if drawn == self.snap.timeline.position {
             self.timeline.landing = None;
@@ -949,11 +918,11 @@ impl Workspace {
             .as_ref()
             .is_some_and(tools::Dynamic::running);
         let stopped = !self.snap.timeline.playing && !running;
-        let shown = self.effects_page.page != Page::Edit || self.timeline.trim_open;
+        let shown = self.desk.page != Page::Edit || self.timeline.trim_open;
         (stopped && shown && self.snap.viewer == ViewerMode::Timeline).then_some(e)
     }
 
-    pub fn trim_editor_request(&mut self, r: crate::bridge::TrimEditor) {
+    pub(crate) fn trim_editor_request(&mut self, r: crate::bridge::TrimEditor) {
         let crate::bridge::TrimEditor::Open {
             at,
             track,
@@ -1010,7 +979,7 @@ impl Workspace {
         }
     }
 
-    pub fn select_edit(
+    pub(crate) fn select_edit(
         &mut self,
         near: i64,
         track: &str,
@@ -1040,7 +1009,7 @@ impl Workspace {
         Ok(())
     }
 
-    pub fn set_edit_side(&mut self, side: Side) -> Result<(), String> {
+    pub(crate) fn set_edit_side(&mut self, side: Side) -> Result<(), String> {
         if self.timeline.lead_edit().is_none() {
             return Err("No edit is selected".into());
         }
@@ -1076,7 +1045,7 @@ impl Workspace {
         Ok(())
     }
 
-    pub fn set_timeline_options(
+    pub(crate) fn set_timeline_options(
         &mut self,
         set: &vidcut_commands::TimelineOptions,
     ) -> Result<(), String> {
@@ -1184,31 +1153,12 @@ impl Workspace {
             flag_color: o.flag_color.clone(),
             hidden_flags: o.hidden_flags.clone(),
             scrollbar_mode: o.scrollbar_mode,
-            offline_compare: self.offline_ref.compare,
+            offline_compare: self.viewer.offline_compare(),
         }
-    }
-
-    pub(crate) fn selected_edit_points(
-        &self,
-    ) -> (
-        Option<crate::bridge::EditPoint>,
-        Vec<crate::bridge::EditPoint>,
-    ) {
-        let point = |e: EditSel| crate::bridge::EditPoint {
-            at: e.at,
-            track: e.track.id(),
-            side: e.side.into(),
-        };
-        let mut all = self.timeline.selected_edits();
-        all.sort_by_key(|e| (e.at, e.track.audio, e.track.n));
-        (
-            self.timeline.edit.map(point),
-            all.into_iter().map(point).collect(),
-        )
     }
 }
 
-pub(crate) fn track_toggle_plan(
+pub(super) fn track_toggle_plan(
     p: &Project,
     kind: TrackKind,
     track: Option<usize>,
@@ -1252,4 +1202,34 @@ pub(crate) fn track_toggle_plan(
         format!("Unlock All {kind_name} Tracks")
     };
     (change, label)
+}
+
+impl crate::timeline::TimelineView {
+    pub(crate) fn open_marker(&mut self, id: String, p: &Project) {
+        if let Some(k) = p.marker(&id) {
+            self.marker_dialog = Some(MarkerDialog {
+                id,
+                name: k.name.clone(),
+                note: k.note.clone(),
+                keywords: k.keywords.join(", "),
+                color: k.color.clone(),
+            });
+        }
+    }
+
+    pub(crate) fn selected_edit_points(
+        &self,
+    ) -> (
+        Option<crate::bridge::EditPoint>,
+        Vec<crate::bridge::EditPoint>,
+    ) {
+        let point = |e: EditSel| crate::bridge::EditPoint {
+            at: e.at,
+            track: e.track.id(),
+            side: e.side.into(),
+        };
+        let mut all = self.selected_edits();
+        all.sort_by_key(|e| (e.at, e.track.audio, e.track.n));
+        (self.edit.map(point), all.into_iter().map(point).collect())
+    }
 }

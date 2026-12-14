@@ -27,36 +27,34 @@ impl Workspace {
         i64::from(self.snap.fast_nudge_frames.max(1))
     }
 
-    pub(crate) fn snapping(&self) -> bool {
-        self.timeline.options.snapping != self.timeline.snap_flipped
-    }
-
     pub(super) fn blade_snap(&self) -> Option<i64> {
-        self.snapping().then_some(self.snap.timeline.position)
+        self.timeline
+            .snapping()
+            .then_some(self.snap.timeline.position)
     }
 
     pub(crate) fn linked_selection(&self) -> bool {
-        self.timeline.options.linked_selection || self.effects_page.page == Page::Cut
+        self.timeline.options.linked_selection || self.desk.page == Page::Cut
     }
 
     pub(super) fn paired_rows(&self) -> bool {
-        self.linked_selection() && self.effects_page.page != Page::Edit
+        self.linked_selection() && self.desk.page != Page::Edit
     }
 
     pub(super) fn volume_shown(&self) -> bool {
-        self.effects_page.page != Page::Cut
+        self.desk.page != Page::Cut
     }
 
     pub(super) fn fades_shown(&self) -> bool {
-        matches!(self.effects_page.page, Page::Audio | Page::Edit)
+        matches!(self.desk.page, Page::Audio | Page::Edit)
     }
 
     pub(super) fn layers_shown(&self) -> bool {
-        self.timeline.options.layers && matches!(self.effects_page.page, Page::Audio | Page::Edit)
+        self.timeline.options.layers && matches!(self.desk.page, Page::Audio | Page::Edit)
     }
 
     pub(crate) fn layering(&self) -> bool {
-        let page = matches!(self.effects_page.page, Page::Audio | Page::Edit);
+        let page = matches!(self.desk.page, Page::Audio | Page::Edit);
         page && (self.timeline.options.layered || self.timeline.options.layers)
     }
 
@@ -70,44 +68,18 @@ impl Workspace {
             clip_view: o.clip_view,
             waveforms: o.waveforms,
             wave: self.wave_look(),
-            below: self.effects_page.page == Page::Edit,
+            below: self.desk.page == Page::Edit,
             target: false,
             fades: self.fades_shown(),
-            lanes: self.effects_page.page == Page::Audio,
+            lanes: self.desk.page == Page::Audio,
             layers: self.layers_shown(),
             volume: self.volume_shown(),
-            elastic: self.effects_page.page == Page::Audio,
-            flags: match self.effects_page.page {
+            elastic: self.desk.page == Page::Audio,
+            flags: match self.desk.page {
                 Page::Edit => o.shown_flags(),
                 _ => 0,
             },
         }
-    }
-
-    pub(super) fn audio_trim(&self, p: &Project) -> HashSet<String> {
-        if !self.timeline.options.trim_to_audio {
-            return HashSet::new();
-        }
-        match self.timeline.drag.as_ref().map(|d| &d.drag.gesture) {
-            Some(Gesture::Trim { clip, .. }) => HashSet::from([clip.clone()]),
-            Some(Gesture::Slip { clips } | Gesture::Edits { clips, .. }) => {
-                clips.iter().cloned().collect()
-            }
-            Some(Gesture::Roll { outgoing, .. }) => {
-                let incoming = p.find_clip(outgoing).and_then(|(ti, ci)| {
-                    let t = p.tracks.at(ti);
-                    t.clips.starting(t.clips[ci].end())
-                });
-                std::iter::once(outgoing.clone())
-                    .chain(incoming.map(|c| c.id.clone()))
-                    .collect()
-            }
-            _ => HashSet::new(),
-        }
-    }
-
-    pub(super) fn is_target(&self, track: &str) -> bool {
-        self.target.as_deref() == Some(track) || (self.target.is_none() && track == MAIN)
     }
 
     pub(crate) fn shown_project(&mut self) -> Option<Arc<Project>> {
@@ -121,7 +93,7 @@ impl Workspace {
         Some(p)
     }
 
-    pub(crate) fn trim_sent(&mut self, trimmed: Project) {
+    pub(super) fn trim_sent(&mut self, trimmed: Project) {
         self.trim_sent_shared(Arc::new(trimmed));
     }
 
@@ -139,11 +111,11 @@ impl Workspace {
     }
 
     pub(super) fn one_timeline(&self) -> bool {
-        matches!(self.effects_page.page, Page::Audio | Page::Edit)
+        matches!(self.desk.page, Page::Audio | Page::Edit)
     }
 
     pub(super) fn edit_tool(&self) -> Option<EditTool> {
-        (self.effects_page.page == Page::Edit).then_some(self.timeline.tool)
+        (self.desk.page == Page::Edit).then_some(self.timeline.tool)
     }
 
     pub(crate) fn trim_ripple(&self) -> edits::Ripple {
@@ -190,7 +162,7 @@ impl Workspace {
     pub(crate) fn timeline_wanted(&mut self) -> Option<f32> {
         let p = self.shown_project()?;
         let upper = upper_height(&p, self.one_timeline());
-        let edit_rows = self.effects_page.page == Page::Edit;
+        let edit_rows = self.desk.page == Page::Edit;
         let rows: f32 = p
             .tracks
             .iter()
@@ -219,7 +191,7 @@ impl Workspace {
         };
         self.take_edit_only(ui);
         self.history_update(ui.ctx());
-        if self.timeline.elastic_view.is_some() && self.elastic_clip(&p).is_none() {
+        if self.timeline.elastic_view.is_some() && self.timeline.elastic_clip(&p).is_none() {
             self.timeline.elastic_view = None;
         }
         self.clear_timing_dialog(ui.ctx());
@@ -254,13 +226,13 @@ impl Workspace {
         self.noise_window(ui.ctx());
         self.reverb_window(ui.ctx());
         self.plugin_window(ui.ctx());
-        self.boring_window(ui.ctx());
+        self.timeline.boring_window(ui.ctx());
         self.subtitle_windows(ui.ctx());
         self.title_tick();
         self.dynamic_tick(ui.ctx());
     }
 
-    pub(crate) fn timeline_pane_body(&mut self, ui: &mut egui::Ui, p: &Arc<Project>, full: Rect) {
+    pub(super) fn timeline_pane_body(&mut self, ui: &mut egui::Ui, p: &Arc<Project>, full: Rect) {
         profiling::function_scope!();
         let p = p.clone();
         let trimmed = self.trim_drawn(&p);
@@ -292,7 +264,7 @@ impl Workspace {
             Some(s) => Rect::from_min_max(full.min, pos2(full.right(), s.top() - 2.0)),
             None => full,
         };
-        let audio_page = self.effects_page.page == Page::Audio;
+        let audio_page = self.desk.page == Page::Audio;
         let (upper_h, gap) = match one {
             true => (0.0, 0.0),
             false => (upper_height(shape, false) - 6.0, 6.0),
@@ -321,7 +293,9 @@ impl Workspace {
             pos2(lower_rect.left() + HEADER, lower_rect.top()),
             lower_rect.max,
         );
-        let swallowed = self.history_swallows(ui, upper_rect.union(lower_rect), before.is_some());
+        let swallowed =
+            self.dialogs
+                .history_swallows(ui, upper_rect.union(lower_rect), before.is_some());
         let marks = self.history_marks(ui.ctx());
         let playhead = match &trimmed {
             Some((_, at)) => *at,
@@ -374,7 +348,7 @@ impl Workspace {
             ),
         };
         let lower_ruler = Rect::from_min_size(content.min, vec2(content.width(), LOWER_RULER));
-        let edit_rows = self.effects_page.page == Page::Edit;
+        let edit_rows = self.desk.page == Page::Edit;
         let cut_rows = |t: TrackView<'_>| match t.kind {
             TrackKind::Audio => LOWER_ROWS[2],
             _ if t.id == MAIN => LOWER_ROWS[0],
@@ -403,8 +377,7 @@ impl Workspace {
                 },
                 LEAST_ROW,
                 NEW_TRACK_STRIP,
-                (self.timeline.enlarged.as_deref())
-                    .filter(|_| self.effects_page.page != Page::Edit),
+                (self.timeline.enlarged.as_deref()).filter(|_| self.desk.page != Page::Edit),
                 self.timeline.rows_lift,
                 self.paired_rows(),
             ),
@@ -445,12 +418,12 @@ impl Workspace {
         } else {
             &Arc::default()
         };
-        let tiles = self.tiles.take();
+        let tiles = self.desk.tiles.take();
         let (waveforms, missing) = (self.snap.waveforms.clone(), self.snap.missing.clone());
         let transcribed = self.snap.transcribed.clone();
-        let title_thumbs = self.title_thumbs.prepare(ui.ctx(), &drawn_arc);
+        let title_thumbs = self.timeline.title_thumbs.prepare(ui.ctx(), &drawn_arc);
         let chosen_keys = self.timeline.keys.clone();
-        let audio_trim = self.audio_trim(drawn);
+        let audio_trim = self.timeline.audio_trim(drawn);
         let pointer = ui.input(|i| i.pointer.hover_pos());
         let fading = match self.timeline.drag.as_ref().map(|d| &d.drag.gesture) {
             Some(Gesture::FadeLength { clip, .. } | Gesture::FadeCurve { clip, .. }) => {
@@ -458,14 +431,11 @@ impl Workspace {
             }
             _ => None,
         };
-        let elastic_view = self.elastic_clip(drawn).map(str::to_string);
-        let hovered_media = self
-            .pool_hovered_media
-            .clone()
-            .or_else(|| match &self.hover {
-                Some(super::super::workspace::PoolHover::Media(id, _)) => Some(id.clone()),
-                _ => None,
-            });
+        let elastic_view = self.timeline.elastic_clip(drawn).map(str::to_string);
+        let hovered_media = match self.pool.hovered() {
+            (_, Some(id)) | (Some(crate::pool::PoolHover::Media(id, _)), None) => Some(id.clone()),
+            _ => None,
+        };
         let assets = Assets {
             tiles: tiles.as_deref(),
             missing: &missing,
@@ -474,7 +444,7 @@ impl Workspace {
             titles: &title_thumbs,
             keys: &chosen_keys,
             audio_trim: Some(&audio_trim),
-            sync: self.effects_page.page != Page::Cut,
+            sync: self.desk.page != Page::Cut,
             pointer,
             fading: fading.as_deref(),
             elastic_view: elastic_view.as_deref(),
@@ -509,18 +479,7 @@ impl Workspace {
         };
         let linked = self.linked_selection();
         let mut stage = board.stage(ui.ctx(), 0, &shown, linked, look.wave.style);
-        let typing: Vec<(&str, &str)> = self
-            .timeline
-            .cue_landings
-            .iter()
-            .map(crate::subtitles::Landing::cue_text)
-            .chain(
-                self.timeline
-                    .cue_dialog
-                    .as_ref()
-                    .map(|d| (d.cue.as_str(), d.text.as_str())),
-            )
-            .collect();
+        let typing: Vec<(&str, &str)> = self.text.typed_cues().collect();
         if !one {
             profiling::scope!("overview");
             let painter = ui.painter_at(upper_rect);
@@ -565,7 +524,7 @@ impl Workspace {
                     fades: false,
                     lanes: false,
                     names: look.names && row.track == MAIN,
-                    target: self.is_target(&row.track),
+                    target: self.timeline.is_target(&row.track),
                     ..look
                 };
                 paint::track(
@@ -581,8 +540,10 @@ impl Workspace {
                 );
             }
             if let Some(stage) = &mut stage {
-                self.paint_boring(&painter, &layout.upper, &upper_scale, drawn, stage);
-                self.paint_silence(&painter, &layout.upper, &upper_scale, drawn, stage);
+                self.timeline
+                    .paint_boring(&painter, &layout.upper, &upper_scale, drawn, stage);
+                self.timeline
+                    .paint_silence(&painter, &layout.upper, &upper_scale, drawn, stage);
             }
             if let Some(m) = &marks {
                 paint::marks(&painter, &layout.upper, &upper_scale, drawn, m);
@@ -603,7 +564,7 @@ impl Workspace {
                 upper_scale.x(glided),
                 upper_ruler,
                 layout.upper.span().1,
-                self.playhead_color(),
+                self.timeline.playhead_color(),
             );
         }
         {
@@ -625,7 +586,7 @@ impl Workspace {
                     pos2(lower_rect.left() + 1.0, row.rect.rect.top()),
                     pos2(content.left() - 2.0, row.rect.rect.bottom()),
                 );
-                if self.is_target(&row.track) {
+                if self.timeline.is_target(&row.track) {
                     painter.rect_filled(band, 2.0, theme::colors().panel_target);
                     painter.rect_filled(
                         Rect::from_min_size(band.min, vec2(3.0, band.height())),
@@ -702,7 +663,7 @@ impl Workspace {
                         false => ClipView::None,
                     },
                     durations: look.durations && row.rect.rect.height() >= 40.0,
-                    target: self.is_target(&row.track),
+                    target: self.timeline.is_target(&row.track),
                     ..look
                 };
                 paint::track(
@@ -753,7 +714,8 @@ impl Workspace {
                 );
             }
             if let Some(stage) = &mut stage {
-                self.paint_silence(&painter, &layout.lower, &lower_scale, drawn, stage);
+                self.timeline
+                    .paint_silence(&painter, &layout.lower, &lower_scale, drawn, stage);
             }
             let live_range = self
                 .timeline
@@ -794,7 +756,7 @@ impl Workspace {
                 lower_scale.x(glided),
                 lower_ruler,
                 bottom,
-                self.playhead_color(),
+                self.timeline.playhead_color(),
             );
         }
         if let Some(strip) = hbar_strip {
@@ -805,7 +767,7 @@ impl Workspace {
             self.horizontal_scrollbar(ui, (hbar, content), &lower_scale, drawn, glided, &assets);
             ui.advance_cursor_after_rect(strip);
         }
-        self.tiles = tiles;
+        self.desk.tiles = tiles;
         drop(stage);
         self.timeline.board = board;
         let mut headers = ui.new_child(egui::UiBuilder::new().max_rect(lower_rect));
@@ -824,7 +786,7 @@ impl Workspace {
                 self.track_dividers(&headers, header, &layout.lower, &p);
             }
         }
-        self.row_scrollbar(ui, &layout.lower);
+        self.timeline.row_scrollbar(ui, &layout.lower);
         let upper_box =
             Rect::from_min_max(full.min, pos2(upper_rect.left() - 1.0, upper_rect.bottom()));
         let lower_box = Rect::from_min_max(
@@ -914,7 +876,9 @@ impl Workspace {
         }
 
         let on_stripe = self.timeline.drag.is_none()
-            && self.stripe_hover(ui, &p, &layout.lower, &layout.lower_scale);
+            && self
+                .timeline
+                .stripe_hover(ui, &p, &layout.lower, &layout.lower_scale);
         if self.timeline.drag.is_none()
             && before.is_none()
             && !on_stripe
@@ -1122,8 +1086,10 @@ impl Workspace {
             if swallowed {
                 continue;
             }
-            let striped =
-                !is_upper && self.stripe_press(ui, resp, &p, &layout.lower, &layout.lower_scale);
+            let striped = !is_upper
+                && self
+                    .timeline
+                    .stripe_press(ui, resp, &p, &layout.lower, &layout.lower_scale);
             let automated =
                 !is_upper && audio_page && self.automation_pointer(ui, resp, &p, &layout);
             let viewed = !is_upper && self.view_drag(ui, resp, &p, &layout, now);
@@ -1136,10 +1102,10 @@ impl Workspace {
             }
         }
         self.pointer_playhead(ui, &p, &layout);
-        self.scroll_rows(ui, rows_clip, &layout.lower);
+        self.timeline.scroll_rows(ui, rows_clip, &layout.lower);
         self.end_swipe(ui.ctx(), now);
         self.run_drag(ui, &p, &layout, now);
-        self.stripe_drag(ui, &p, &layout.lower_scale);
+        self.timeline.stripe_drag(ui, &p, &layout.lower_scale);
         if let Some(d) = &self.timeline.drag {
             let (rows, scale) = if d.upper {
                 (&layout.upper, &layout.upper_scale)
@@ -1196,14 +1162,6 @@ impl Workspace {
         );
     }
 
-    pub(super) fn playhead_color(&self) -> Color32 {
-        if self.timeline.dynamic.is_some() {
-            Color32::from_rgb(240, 200, 40)
-        } else {
-            theme::colors().playhead
-        }
-    }
-
     pub(super) fn lower_scale(&mut self, content: Rect, playhead: f64) -> Scale {
         let ppf = self.timeline.options.ppf;
         let at = playhead.round() as i64;
@@ -1221,5 +1179,45 @@ impl Workspace {
             }
         }
         Scale::anchored(content.left(), self.timeline.scroll, ppf)
+    }
+}
+
+impl crate::timeline::TimelineView {
+    pub(super) fn snapping(&self) -> bool {
+        self.options.snapping != self.snap_flipped
+    }
+
+    pub(super) fn audio_trim(&self, p: &Project) -> HashSet<String> {
+        if !self.options.trim_to_audio {
+            return HashSet::new();
+        }
+        match self.drag.as_ref().map(|d| &d.drag.gesture) {
+            Some(Gesture::Trim { clip, .. }) => HashSet::from([clip.clone()]),
+            Some(Gesture::Slip { clips } | Gesture::Edits { clips, .. }) => {
+                clips.iter().cloned().collect()
+            }
+            Some(Gesture::Roll { outgoing, .. }) => {
+                let incoming = p.find_clip(outgoing).and_then(|(ti, ci)| {
+                    let t = p.tracks.at(ti);
+                    t.clips.starting(t.clips[ci].end())
+                });
+                std::iter::once(outgoing.clone())
+                    .chain(incoming.map(|c| c.id.clone()))
+                    .collect()
+            }
+            _ => HashSet::new(),
+        }
+    }
+
+    pub(super) fn is_target(&self, track: &str) -> bool {
+        self.target.as_deref() == Some(track) || (self.target.is_none() && track == MAIN)
+    }
+
+    pub(super) fn playhead_color(&self) -> Color32 {
+        if self.dynamic.is_some() {
+            Color32::from_rgb(240, 200, 40)
+        } else {
+            theme::colors().playhead
+        }
     }
 }

@@ -28,9 +28,9 @@ use marks::{Frame, Mark, Sheet};
 use scene::{KINDS, NONE, Scene};
 use waves::Waves;
 
-pub use items::{Item, Keyed, Lane, Of};
-pub use marks::{Font, Run, Text, Texts};
-pub use scene::{Kind, Place, Shown};
+pub(super) use items::{Item, Keyed, Lane, Of};
+pub(super) use marks::{Font, Run, Text, Texts};
+pub(super) use scene::{Kind, Place, Shown};
 use vidcut_project::lookup::CLIP_COLORS;
 
 const PICTURES: u32 = 1;
@@ -49,10 +49,10 @@ const LINKED: u32 = 1 << 12;
 const TRIMS: u32 = 1 << 13;
 const PAIRED: u32 = 1 << 14;
 
-pub const COMPACT: u32 = 1;
-pub const SPEEDS: u32 = 1 << 1;
-pub const ELASTIC: u32 = 1 << 2;
-pub const VOLUMES: u32 = 1 << 3;
+pub(super) const COMPACT: u32 = 1;
+pub(super) const SPEEDS: u32 = 1 << 1;
+pub(super) const ELASTIC: u32 = 1 << 2;
+pub(super) const VOLUMES: u32 = 1 << 3;
 const ITEM_TRIMS: u32 = 1 << 4;
 const ITEM_MARGIN: f64 = 12.0;
 const HATCH: f64 = 5.0;
@@ -134,7 +134,7 @@ struct Shared {
 }
 
 #[derive(Default)]
-pub struct Board {
+pub(crate) struct Board {
     shared: Option<Shared>,
     scenes: Vec<(usize, Scene)>,
     theme: Option<Rc<Theme>>,
@@ -146,7 +146,7 @@ impl std::fmt::Debug for Board {
     }
 }
 
-pub struct Stage<'a> {
+pub(super) struct Stage<'a> {
     shared: &'a mut Shared,
     scene: &'a mut Scene,
     linked: bool,
@@ -568,26 +568,26 @@ impl Shared {
 }
 
 impl Board {
-    pub fn on(render: &RenderState) -> Self {
+    pub(crate) fn on(render: &RenderState) -> Self {
         Self {
             shared: Some(Shared::new(render)),
             ..Self::default()
         }
     }
 
-    pub fn add_page(&mut self, id: TextureId, page: &wgpu::TextureView) {
+    pub(crate) fn add_page(&mut self, id: TextureId, page: &wgpu::TextureView) {
         if let Some(shared) = &mut self.shared {
             shared.pages.insert(id, shared.frame.bound(page));
         }
     }
 
-    pub fn drop_page(&mut self, id: TextureId) {
+    pub(crate) fn drop_page(&mut self, id: TextureId) {
         if let Some(shared) = &mut self.shared {
             shared.pages.remove(&id);
         }
     }
 
-    pub fn stage(
+    pub(super) fn stage(
         &mut self,
         ctx: &egui::Context,
         key: usize,
@@ -630,63 +630,63 @@ impl Board {
 }
 
 #[derive(Clone, Copy)]
-pub struct Spread<'a> {
-    pub painter: &'a Painter,
-    pub tr: &'a TrackRect,
-    pub scale: &'a Scale,
-    pub look: &'a Look,
-    pub trims: bool,
-    pub hovered: Option<&'a str>,
+pub(super) struct Spread<'a> {
+    pub(super) painter: &'a Painter,
+    pub(super) tr: &'a TrackRect,
+    pub(super) scale: &'a Scale,
+    pub(super) look: &'a Look,
+    pub(super) trims: bool,
+    pub(super) hovered: Option<&'a str>,
 }
 
 #[derive(Clone, Copy)]
-pub struct Spot<'a> {
-    pub painter: &'a Painter,
-    pub tr: &'a TrackRect,
-    pub scale: &'a Scale,
-    pub trims: bool,
-    pub flags: u32,
+pub(super) struct Spot<'a> {
+    pub(super) painter: &'a Painter,
+    pub(super) tr: &'a TrackRect,
+    pub(super) scale: &'a Scale,
+    pub(super) trims: bool,
+    pub(super) flags: u32,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
-pub struct How {
-    pub merged: bool,
-    pub linked: bool,
+pub(super) struct How {
+    pub(super) merged: bool,
+    pub(super) linked: bool,
 }
 
-pub struct Pen<'a> {
-    pub texts: &'a mut Texts,
+pub(super) struct Pen<'a> {
+    pub(super) texts: &'a mut Texts,
     pictures: Vec<(TextureId, Mark)>,
     marks: Vec<Mark>,
     ctx: &'a egui::Context,
-    pub ppp: f32,
+    pub(super) ppp: f32,
 }
 
 impl Pen<'_> {
-    pub fn whole(&mut self, text: &Text) -> Run {
+    pub(super) fn whole(&mut self, text: &Text) -> Run {
         self.cut(text, usize::MAX)
     }
 
-    pub fn cut(&mut self, text: &Text, most: usize) -> Run {
+    pub(super) fn cut(&mut self, text: &Text, most: usize) -> Run {
         self.texts.cut(self.ctx, text, most)
     }
 
-    pub fn picture(&mut self, own: Rect, area: Rect, picture: &Picture, tint: Color32) {
+    pub(super) fn picture(&mut self, own: Rect, area: Rect, picture: &Picture, tint: Color32) {
         let mark = Mark::new(own, self.ppp).shows(picture, area, tint, self.ppp);
         self.pictures.push((tiles::texture(picture), mark));
     }
 
-    pub fn fill(&mut self, own: Rect, area: Rect, round: f32, fill: Color32) {
+    pub(super) fn fill(&mut self, own: Rect, area: Rect, round: f32, fill: Color32) {
         let mark = Mark::new(own, self.ppp);
         (self.marks).push(mark.filled(area, round, fill, self.ppp));
     }
 
-    pub fn write(&mut self, own: Rect, run: Run, at: egui::Pos2, ink: Color32) {
+    pub(super) fn write(&mut self, own: Rect, run: Run, at: egui::Pos2, ink: Color32) {
         let mark = Mark::new(own, self.ppp);
         self.marks.push(mark.reads(run, at, ink, self.ppp));
     }
 
-    pub fn tag(
+    pub(super) fn tag(
         &mut self,
         own: Rect,
         (area, round, fill): (Rect, f32, Color32),
@@ -704,11 +704,15 @@ impl Drop for Stage<'_> {
 }
 
 impl Stage<'_> {
-    pub fn detail(&mut self, no: usize, make: impl FnOnce(&mut Texts) -> Detail) -> Rc<Detail> {
+    pub(super) fn detail(
+        &mut self,
+        no: usize,
+        make: impl FnOnce(&mut Texts) -> Detail,
+    ) -> Rc<Detail> {
         self.scene.detail(no, || make(&mut self.shared.texts))
     }
 
-    pub fn written(&mut self, painter: &Painter, draw: impl FnOnce(&mut Pen<'_>)) {
+    pub(super) fn written(&mut self, painter: &Painter, draw: impl FnOnce(&mut Pen<'_>)) {
         let ctx = painter.ctx();
         let mut pen = Pen {
             texts: &mut self.shared.texts,
@@ -725,46 +729,52 @@ impl Stage<'_> {
         }
     }
 
-    pub fn clips(&mut self, at: Spread<'_>, t: TrackView<'_>, row: Clips<'_>, how: How) {
+    pub(super) fn clips(&mut self, at: Spread<'_>, t: TrackView<'_>, row: Clips<'_>, how: How) {
         let order = row.order();
         self.scene.row(&self.shared.gpu, t, order, Kind::Clips);
         self.draw(at, t, (order.row(), Kind::Clips), how, false);
     }
 
-    pub fn outlines(&mut self, at: Spread<'_>, t: TrackView<'_>, row: Clips<'_>, how: How) {
+    pub(super) fn outlines(&mut self, at: Spread<'_>, t: TrackView<'_>, row: Clips<'_>, how: How) {
         if self.scene.any_marked() || at.hovered.is_some() {
             self.draw(at, t, (row.order().row(), Kind::Clips), how, true);
         }
     }
 
-    pub fn clips_in(&self, row: Clips<'_>, span: (i64, i64)) -> &[Place] {
+    pub(super) fn clips_in(&self, row: Clips<'_>, span: (i64, i64)) -> &[Place] {
         self.places(row, Kind::Clips, span)
     }
 
-    pub fn sounds(&mut self, at: Spread<'_>, t: TrackView<'_>, of: TrackView<'_>, kind: Kind) {
+    pub(super) fn sounds(
+        &mut self,
+        at: Spread<'_>,
+        t: TrackView<'_>,
+        of: TrackView<'_>,
+        kind: Kind,
+    ) {
         let order = of.clips.order();
         self.scene.row(&self.shared.gpu, of, order, kind);
         self.draw(at, t, (order.row(), kind), How::default(), false);
     }
 
-    pub fn parts(&mut self, at: Spread<'_>, t: TrackView<'_>) {
+    pub(super) fn parts(&mut self, at: Spread<'_>, t: TrackView<'_>) {
         let order = t.clips.order();
         self.scene.row(&self.shared.gpu, t, order, Kind::Parts);
         self.draw(at, t, (order.row(), Kind::Parts), How::default(), false);
     }
 
-    pub fn parts_in(&self, t: TrackView<'_>, span: (i64, i64)) -> &[[Place; 2]] {
+    pub(super) fn parts_in(&self, t: TrackView<'_>, span: (i64, i64)) -> &[[Place; 2]] {
         self.places(t.clips, Kind::Parts, span).as_chunks().0
     }
 
-    pub fn part_outlines(&mut self, at: Spread<'_>, t: TrackView<'_>) {
+    pub(super) fn part_outlines(&mut self, at: Spread<'_>, t: TrackView<'_>) {
         if self.scene.any_marked() || at.hovered.is_some() {
             let key = (t.clips.order().row(), Kind::Parts);
             self.draw(at, t, key, How::default(), true);
         }
     }
 
-    pub fn sounds_in(&self, of: TrackView<'_>, kind: Kind, span: (i64, i64)) -> &[Place] {
+    pub(super) fn sounds_in(&self, of: TrackView<'_>, kind: Kind, span: (i64, i64)) -> &[Place] {
         self.places(of.clips, kind, span)
     }
 
@@ -863,15 +873,15 @@ impl Stage<'_> {
         shared.draw(at.painter, draw);
     }
 
-    pub fn version(&self) -> u64 {
+    pub(super) fn version(&self) -> u64 {
         self.scene.version
     }
 
-    pub fn edition(&self, row: &Order) -> u64 {
+    pub(super) fn edition(&self, row: &Order) -> u64 {
         self.scene.edition(row.row())
     }
 
-    pub fn items<S: 'static>(
+    pub(super) fn items<S: 'static>(
         &mut self,
         at: Spot<'_>,
         of: Of,

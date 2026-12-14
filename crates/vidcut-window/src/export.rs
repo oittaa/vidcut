@@ -1,6 +1,11 @@
+mod export_page;
+pub(crate) mod thumbnail_timeline;
+
+use crate::bridge::{GuiChange, GuiState};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use vidcut_commands::GuiPanel;
 
 use eframe::egui::{self, RichText};
 use serde_json::{Value, json};
@@ -16,12 +21,12 @@ use vidcut_project::export::{
 use vidcut_project::model::{Bus, TrackView};
 use vidcut_project::speech::{FindSpeech, SubtitleFormat};
 
-use super::export_page::{AddChoice, QueueStep};
 use super::folders::Kind;
 use super::theme;
 use super::workspace::{Workspace, dim, escape_cancels};
 use crate::bridge;
 use crate::bridge::{JobInfo, JobState, Origin};
+use crate::export::export_page::{AddChoice, QueueStep};
 use crate::number::Number;
 
 #[derive(Debug)]
@@ -79,7 +84,7 @@ impl Ask {
     }
 }
 
-pub trait Dialogs: Send + Sync {
+pub(crate) trait Dialogs: Send + Sync {
     fn save_file(
         &self,
         title: &str,
@@ -99,7 +104,7 @@ pub trait Dialogs: Send + Sync {
     }
 }
 
-pub struct RfdDialogs;
+pub(crate) struct RfdDialogs;
 
 impl Dialogs for RfdDialogs {
     fn save_file(
@@ -175,20 +180,20 @@ impl Picked {
 
 #[derive(Debug, Clone, serde::Deserialize)]
 pub(super) struct PresetInfo {
-    pub name: String,
-    pub title: String,
+    name: String,
+    title: String,
     #[serde(default)]
-    pub description: String,
+    description: String,
     #[serde(default)]
-    pub quick_export: bool,
-    pub family: Option<String>,
+    quick_export: bool,
+    family: Option<String>,
     #[serde(default)]
-    pub turns: bool,
+    turns: bool,
     #[serde(default)]
-    pub user: bool,
-    pub settings: ExportSettings,
+    user: bool,
+    settings: ExportSettings,
     #[serde(default)]
-    pub unavailable: Option<String>,
+    unavailable: Option<String>,
 }
 
 impl PresetInfo {
@@ -203,39 +208,39 @@ impl PresetInfo {
 const DISK_CACHE_CAP: usize = 16;
 
 #[derive(Default)]
-pub struct ExportUi {
-    pub(super) presets: Vec<PresetInfo>,
+pub(crate) struct ExportUi {
+    presets: Vec<PresetInfo>,
     presets_ask: Option<Ask>,
-    pub(super) encodable: Value,
+    encodable: Value,
     encodable_ask: Option<Ask>,
     quick: Option<Quick>,
-    pub(super) render: Option<Box<Render>>,
+    render: Option<Box<Render>>,
     render_wanted: bool,
-    pub(super) viewer_before: Option<vidcut_commands::ViewerMode>,
-    pub(super) selected: Vec<String>,
-    pub(super) editing: Option<String>,
-    pub(super) edit_wanted: Option<String>,
-    pub(super) leave_edit: Option<super::export_page::LeaveEdit>,
-    pub(super) duplicate_paths: bool,
-    pub(super) filter_prompt: Option<super::export_page::FilterPrompt>,
-    pub(super) filter_asked: Option<(String, vidcut_project::model::ClipFilter)>,
-    pub(super) focus_name: bool,
-    pub(super) job_details: bool,
-    pub(super) show_all_projects: bool,
-    pub(super) review_before_upload: bool,
-    pub(super) other_queues: Vec<crate::bridge::ProjectQueue>,
-    pub(super) other_queues_ask: Option<Ask>,
-    pub(super) refresh_wanted: bool,
-    pub(super) pending_review: Vec<ReviewJob>,
-    pub(super) media_storage: Option<MediaStorage>,
-    pub(super) hide_clips: bool,
-    pub(super) clip_label: vidcut_commands::ClipLabel,
-    pub(super) strip: Option<super::thumbnail_timeline::Strip>,
-    pub(super) strip_focus: bool,
-    pub(super) queue: Option<super::export_page::QueueStep>,
-    pub(super) renaming: Option<super::export_page::Renaming>,
+    viewer_before: Option<vidcut_commands::ViewerMode>,
+    selected: Vec<String>,
+    editing: Option<String>,
+    edit_wanted: Option<String>,
+    leave_edit: Option<crate::export::export_page::LeaveEdit>,
+    duplicate_paths: bool,
+    filter_prompt: Option<crate::export::export_page::FilterPrompt>,
+    filter_asked: Option<(String, vidcut_project::model::ClipFilter)>,
+    focus_name: bool,
+    job_details: bool,
+    show_all_projects: bool,
+    review_before_upload: bool,
+    other_queues: Vec<crate::bridge::ProjectQueue>,
+    other_queues_ask: Option<Ask>,
+    refresh_wanted: bool,
+    pending_review: Vec<ReviewJob>,
+    media_storage: Option<MediaStorage>,
+    hide_clips: bool,
+    clip_label: vidcut_commands::ClipLabel,
+    strip: Option<crate::export::thumbnail_timeline::Strip>,
+    strip_focus: bool,
+    queue: Option<crate::export::export_page::QueueStep>,
+    renaming: Option<crate::export::export_page::Renaming>,
     starting: Option<Starting>,
-    pub show_jobs: bool,
+    show_jobs: bool,
     jobs_seen: std::collections::HashMap<String, JobState>,
     jobs_glow_until: f64,
     jobs_failed_unseen: bool,
@@ -244,8 +249,8 @@ pub struct ExportUi {
     import_name: String,
     warnings: Option<(String, Vec<String>)>,
     confirm_quit: bool,
-    pub quit_confirmed: bool,
-    pub(super) jobs_window: super::window::Tool,
+    quit_confirmed: bool,
+    jobs_window: super::window::Tool,
     disk_cache:
         vidcut_project::lru::Lru<PathBuf, (std::time::Instant, Option<u64>), DISK_CACHE_CAP>,
 }
@@ -440,8 +445,8 @@ fn storage_row(ui: &mut egui::Ui, height: f32, e: &StorageEntry, on: bool) -> eg
     let mid = |g: &egui::Galley| rect.center().y - g.size().y / 2.0;
     let size = ui.painter().layout_no_wrap(size, font.clone(), faint);
     let room = inner.width() - size.size().x - gap;
-    let shown = super::history::one_line(ui, &name, room, font, ink);
-    super::history::full_on_hover(&resp, &shown, &name);
+    let shown = crate::dialogs::history::one_line(ui, &name, room, font, ink);
+    crate::dialogs::history::full_on_hover(&resp, &shown, &name);
     let at = egui::pos2(inner.right() - size.size().x, mid(&size));
     ui.painter().galley(at, size, faint);
     let at = egui::pos2(inner.left(), mid(&shown));
@@ -1236,7 +1241,8 @@ impl Workspace {
     }
 
     pub(super) fn export_folder(&self) -> PathBuf {
-        self.folders
+        self.desk
+            .folders
             .get(Kind::Exports)
             .or_else(|| self.project_folder())
             .unwrap_or_else(|| PathBuf::from("."))
@@ -1353,10 +1359,6 @@ impl Workspace {
         }
     }
 
-    pub(super) fn open_media_storage(&mut self, folder: PathBuf, selected: Option<PathBuf>) {
-        self.export.media_storage = Some(MediaStorage::open(folder, selected));
-    }
-
     pub(super) fn reveal_target(&mut self, path: &Path, is_dir: bool) {
         let (folder, selected) = if is_dir || path.is_dir() {
             (path.to_path_buf(), None)
@@ -1367,7 +1369,7 @@ impl Workspace {
                 .map_or_else(|| self.export_folder(), Path::to_path_buf);
             (dir, Some(path.to_path_buf()))
         };
-        self.open_media_storage(folder, selected);
+        self.export.open_media_storage(folder, selected);
     }
 
     pub(super) fn reveal_path(&mut self, path: &Path) {
@@ -1406,10 +1408,6 @@ impl Workspace {
         let (path, is_dir) = self.queue_job_target(&j);
         self.reveal_target(&path, is_dir);
         Ok(())
-    }
-
-    pub(super) fn approve_review(&mut self, job: Option<&str>) -> std::result::Result<(), String> {
-        approve_pending_reviews(&mut self.export.pending_review, job)
     }
 
     fn review_window(&mut self, ctx: &egui::Context) {
@@ -1690,7 +1688,7 @@ impl Workspace {
                 .find(|p| p.name == name)
                 .map_or("mp4", |p| p.settings.container.extension());
             let file = format!("{}.{ext}", self.project_stem());
-            let (dialogs, folder) = (self.dialogs.clone(), self.export_folder());
+            let (dialogs, folder) = (self.desk.pickers.clone(), self.export_folder());
             let picking = Picked::ask(ctx, move || {
                 dialogs.save_file("Quick Export", &folder, &file, &[ext])
             });
@@ -1728,7 +1726,7 @@ impl Workspace {
             match choice {
                 None => return,
                 Some(path) => {
-                    self.folders.remember(Kind::Exports, &path);
+                    self.desk.folders.remember(Kind::Exports, &path);
                     s.params["output"] = json!(path);
                     self.send_start(ctx, &mut s);
                 }
@@ -1766,7 +1764,7 @@ impl Workspace {
         }
         if !s.existing.is_empty() {
             let rename = !s.params["per_clip"].as_bool().unwrap_or(false);
-            match super::export_page::ask_add_replace(ctx, &s.existing, rename) {
+            match crate::export::export_page::ask_add_replace(ctx, &s.existing, rename) {
                 Some(AddChoice::Replace) => {
                     s.existing.clear();
                     s.params["overwrite"] = json!(true);
@@ -1779,7 +1777,7 @@ impl Workspace {
                     let file = output.file_name().map(|f| f.to_string_lossy().to_string());
                     let ext = output.extension().map(|e| e.to_string_lossy().to_string());
                     let (file, ext) = (file.unwrap_or_default(), ext.unwrap_or_default());
-                    let dialogs = self.dialogs.clone();
+                    let dialogs = self.desk.pickers.clone();
                     s.rename = Some(Picked::ask(ctx, move || {
                         dialogs.save_file("Rename", &folder, &file, &[ext.as_str()])
                     }));
@@ -1809,11 +1807,11 @@ impl Workspace {
         }
         if s.weights {
             let (retimes, upscalers) = self.ai_models();
-            let needs = super::upscale::needed(&retimes, &upscalers);
+            let needs = crate::inspector::upscale::needed(&retimes, &upscalers);
             let answer = if needs.is_empty() {
                 Some(false)
             } else {
-                super::speech::ask_download(ctx, "export-download", &needs, "Download")
+                crate::text::speech::ask_download(ctx, "export-download", &needs, "Download")
             };
             if let Some(download) = answer {
                 s.weights = false;
@@ -1889,7 +1887,7 @@ impl Workspace {
 
     fn send_now(&self, ctx: &egui::Context, s: &mut Starting) {
         let (retimes, upscalers) = self.ai_models();
-        if !super::upscale::needed(&retimes, &upscalers).is_empty() {
+        if !crate::inspector::upscale::needed(&retimes, &upscalers).is_empty() {
             s.weights = true;
         } else {
             s.ask = Some(Ask::send(&self.live, ctx, s.method(), s.params.clone()));
@@ -1912,7 +1910,7 @@ impl Workspace {
             params["job"] = json!(u.job);
         }
         d.error = None;
-        self.folders.remember(Kind::Exports, &d.output());
+        self.desk.folders.remember(Kind::Exports, &d.output());
         let mut s = Starting {
             ask: None,
             params,
@@ -2263,7 +2261,7 @@ impl Workspace {
         let rate = self.project().map(|p| p.fps().as_f64());
         let project = self.snap.project.as_ref().map(|p| p.path.clone());
         let mut open = true;
-        let owner = self.main_window;
+        let owner = self.desk.main_window;
         let mut window = std::mem::take(&mut self.export.jobs_window);
         super::dialog::separate_window(ctx, &mut window, owner, &JOBS, &mut open, |ui| {
             if jobs.is_empty() {
@@ -2311,14 +2309,14 @@ impl Workspace {
 
     pub(super) fn import_timeline(&mut self, ctx: &egui::Context, flatten: bool) {
         self.export.flatten = flatten;
-        let (dialogs, folder) = (self.dialogs.clone(), self.export_folder());
+        let (dialogs, folder) = (self.desk.pickers.clone(), self.export_folder());
         self.export.otio = Some(Otio::PickImport(Picked::ask(ctx, move || {
             dialogs.pick_file("Import Timeline", &folder, &["otio", "otioz"])
         })));
     }
 
     pub(super) fn export_timeline(&mut self, ctx: &egui::Context, bundle: bool) {
-        let (dialogs, folder) = (self.dialogs.clone(), self.export_folder());
+        let (dialogs, folder) = (self.desk.pickers.clone(), self.export_folder());
         let ext = if bundle { "otioz" } else { "otio" };
         let stem = if let Some(c) = self.project().and_then(|p| p.open_compound()) {
             c.name.replace(['/', '\\'], "-")
@@ -2340,10 +2338,6 @@ impl Workspace {
             }),
             ext,
         ));
-    }
-
-    pub(super) fn show_import_warnings(&mut self, name: String, warnings: Vec<String>) {
-        self.export.warnings = Some((name, warnings));
     }
 
     fn otio_windows(&mut self, ctx: &egui::Context) {
@@ -2483,7 +2477,7 @@ impl Workspace {
                     }),
                     Some(false) => None,
                     Some(true) => {
-                        let (dialogs, folder) = (self.dialogs.clone(), self.export_folder());
+                        let (dialogs, folder) = (self.desk.pickers.clone(), self.export_folder());
                         Some(Otio::PickSearch {
                             picked: Picked::ask(ctx, move || {
                                 dialogs.pick_folder("Where Is the Media?", &folder)
@@ -2542,7 +2536,7 @@ impl Workspace {
                     if path.extension().is_none() {
                         path.set_extension(ext);
                     }
-                    self.folders.remember(Kind::Exports, &path);
+                    self.desk.folders.remember(Kind::Exports, &path);
                     let background = !vidcut_project::export::is_otio(&path);
                     Some(Otio::Exporting(Ask::send(
                         &self.live,
@@ -2977,7 +2971,7 @@ fn job_chips(ui: &mut egui::Ui, j: &JobInfo) {
     if let Some(n) = speech_of(j) {
         chips.push(n.model.clone());
         if let Some(l) = &n.language {
-            chips.push(super::speech::language_label(l));
+            chips.push(crate::text::speech::language_label(l));
         }
         if let Some(by) = n.speakers_by.as_deref().filter(|b| *b != "auto") {
             chips.push(format!("speakers by {}", speakers_name(by)));
@@ -3165,7 +3159,7 @@ fn speech_rows(n: &SpeechNote) -> Vec<(&'static str, String)> {
     let language = n
         .language
         .as_deref()
-        .map_or("Auto".into(), super::speech::language_label);
+        .map_or("Auto".into(), crate::text::speech::language_label);
     rows.push(("Language", language));
     match n.speakers_by.as_deref() {
         Some("auto") => rows.push(("Speakers", "Automatic".into())),
@@ -4847,6 +4841,101 @@ pub(super) fn plan_and_command(ui: &mut egui::Ui, d: &mut Render, project: Optio
             }
             ui.add(egui::Label::new(RichText::new(&cmd).monospace().small()).wrap());
         });
+}
+
+impl ExportUi {
+    pub(crate) fn opened(&self, panel: GuiPanel) -> Option<bool> {
+        Some(match panel {
+            GuiPanel::QuickExport => self.quick_open(),
+            GuiPanel::Jobs => self.show_jobs,
+            GuiPanel::MediaStorage => self.media_storage.is_some(),
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn close(&mut self, panel: GuiPanel) -> bool {
+        match panel {
+            GuiPanel::QuickExport => self.close_quick(),
+            GuiPanel::Jobs => self.show_jobs = false,
+            GuiPanel::MediaStorage => self.media_storage = None,
+            _ => return false,
+        }
+        true
+    }
+
+    pub(crate) fn open_jobs(&mut self) {
+        self.show_jobs = true;
+    }
+
+    pub(crate) fn change(&mut self, change: GuiChange) -> Option<GuiChange> {
+        match change {
+            GuiChange::JobDetails(on) => self.job_details = on,
+            GuiChange::ShowAllProjects(on) => {
+                self.show_all_projects = on;
+                self.refresh_wanted |= on;
+            }
+            GuiChange::ReviewBeforeUpload(on) => self.review_before_upload = on,
+            GuiChange::RefreshQueue => self.refresh_wanted = true,
+            GuiChange::Clips(on) => self.hide_clips = !on,
+            GuiChange::ClipLabel(label) => self.clip_label = label,
+            other => return Some(other),
+        }
+        None
+    }
+
+    pub(crate) fn state(&self, s: &mut GuiState) {
+        s.jobs = self.selected.clone();
+        s.job_details = self.job_details;
+        s.show_all_projects = self.show_all_projects;
+        s.review_before_upload = self.review_before_upload;
+        s.pending_review = (self.pending_review.iter())
+            .map(|r| crate::bridge::PendingReview {
+                job: r.job.clone(),
+                title: r.title.clone(),
+                outputs: r.outputs.clone(),
+            })
+            .collect();
+        s.media_storage = (self.media_storage.as_ref())
+            .map(|m| m.selected.clone().unwrap_or_else(|| m.folder.clone()));
+        s.clips = !self.hide_clips;
+        s.clip_label = self.clip_label;
+        s.edit_job = self.editing.clone();
+    }
+
+    pub(crate) fn clips_hidden(&self) -> bool {
+        self.hide_clips
+    }
+
+    pub(crate) fn hide_clips(&mut self, hide: bool) {
+        self.hide_clips = hide;
+    }
+
+    pub(crate) fn leave_page(&mut self) {
+        self.edit_wanted = None;
+        self.filter_asked = None;
+    }
+
+    pub(crate) fn confirm_quit(&mut self) {
+        self.quit_confirmed = true;
+    }
+
+    pub(crate) fn flush(&mut self) {
+        self.jobs_window.flush();
+    }
+}
+
+impl crate::export::ExportUi {
+    pub(super) fn open_media_storage(&mut self, folder: PathBuf, selected: Option<PathBuf>) {
+        self.media_storage = Some(MediaStorage::open(folder, selected));
+    }
+
+    pub(super) fn approve_review(&mut self, job: Option<&str>) -> std::result::Result<(), String> {
+        approve_pending_reviews(&mut self.pending_review, job)
+    }
+
+    pub(super) fn show_import_warnings(&mut self, name: String, warnings: Vec<String>) {
+        self.warnings = Some((name, warnings));
+    }
 }
 
 #[cfg(test)]

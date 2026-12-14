@@ -11,7 +11,7 @@ use super::{EditSel, Side, TrackRef, audio_edge, audio_edit_at, ripples};
 use vidcut_project::model::Edge;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Ripple {
+pub(crate) enum Ripple {
     #[default]
     Setting,
     Off,
@@ -19,7 +19,7 @@ pub enum Ripple {
 }
 
 impl Ripple {
-    pub fn rippling(self, p: &Project, clip: &str) -> bool {
+    pub(super) fn rippling(self, p: &Project, clip: &str) -> bool {
         match self {
             Self::Setting => p.settings.ripple_on && ripples(p, clip),
             Self::Off => false,
@@ -27,7 +27,7 @@ impl Ripple {
         }
     }
 
-    pub fn param(self, params: &mut Value) {
+    pub(super) fn param(self, params: &mut Value) {
         match self {
             Self::Setting => {}
             Self::Off => params["ripple"] = json!(false),
@@ -44,7 +44,7 @@ fn edge_name(edge: Edge) -> &'static str {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Cut {
+pub(crate) enum Cut {
     Roll(String),
     Audio(String),
     AudioHead(String),
@@ -55,7 +55,7 @@ pub enum Cut {
 }
 
 impl Cut {
-    pub fn of(p: &Project, e: &EditSel) -> Option<Self> {
+    pub(super) fn of(p: &Project, e: &EditSel) -> Option<Self> {
         let t = p.track(&e.track.id())?;
         if e.side == Side::Audio {
             return audio_edit_at(p, t, e.at).map(|(id, edge)| match edge {
@@ -75,7 +75,7 @@ impl Cut {
         })
     }
 
-    pub fn clip(&self) -> &str {
+    pub(super) fn clip(&self) -> &str {
         match self {
             Self::Roll(id)
             | Self::Audio(id)
@@ -87,7 +87,7 @@ impl Cut {
         }
     }
 
-    pub fn rolls(&self) -> bool {
+    pub(super) fn rolls(&self) -> bool {
         !matches!(self, Self::Tail(_) | Self::Head(_))
     }
 
@@ -111,7 +111,7 @@ impl Cut {
         }
     }
 
-    pub fn command(&self, by: i64, ripple: Ripple) -> Value {
+    pub(super) fn command(&self, by: i64, ripple: Ripple) -> Value {
         if let Some(c) = self.as_trim(ripple) {
             return c.command(by, ripple);
         }
@@ -131,7 +131,7 @@ impl Cut {
         json!({ "method": method, "params": params })
     }
 
-    pub fn at(&self, p: &Project) -> Option<i64> {
+    pub(super) fn at(&self, p: &Project) -> Option<i64> {
         let c = p.clip(self.clip())?;
         Some(match self {
             Self::Audio(id) => audio_edge(p, id, Edge::Tail)?,
@@ -149,15 +149,15 @@ impl Cut {
     }
 }
 
-pub type Trim = (EditSel, Cut, i64);
+pub(super) type Trim = (EditSel, Cut, i64);
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Plan {
+pub(super) struct Plan {
     cuts: Vec<(EditSel, Cut, i64)>,
 }
 
 impl Plan {
-    pub fn new(
+    pub(super) fn new(
         p: &Project,
         edits: &[EditSel],
         lead: EditSel,
@@ -192,14 +192,14 @@ impl Plan {
         Ok(Self { cuts })
     }
 
-    pub fn each(&self, by: i64) -> Vec<Trim> {
+    pub(super) fn each(&self, by: i64) -> Vec<Trim> {
         self.cuts
             .iter()
             .map(|(e, c, sign)| (*e, c.clone(), sign * by))
             .collect()
     }
 
-    pub fn shared(&self, p: &Project, by: i64, ripple: Ripple) -> Vec<Trim> {
+    pub(super) fn shared(&self, p: &Project, by: i64, ripple: Ripple) -> Vec<Trim> {
         let rippling: Vec<bool> = self
             .cuts
             .iter()
@@ -235,7 +235,7 @@ impl Plan {
             .collect()
     }
 
-    pub fn clips(&self, p: &Project) -> Vec<String> {
+    pub(super) fn clips(&self, p: &Project) -> Vec<String> {
         self.cuts
             .iter()
             .flat_map(|(_, c, _)| match c {
@@ -256,7 +256,7 @@ impl Plan {
     }
 }
 
-pub fn applied(
+pub(super) fn applied(
     p: &Project,
     trims: &[Trim],
     alone: bool,
@@ -290,7 +290,7 @@ fn edges(group: &[&Trim]) -> Vec<(String, Edge)> {
         .collect()
 }
 
-pub fn apply_all(
+pub(super) fn apply_all(
     p: &mut Project,
     trims: &[Trim],
     alone: bool,
@@ -332,7 +332,7 @@ fn commands(trims: &[Trim], ripple: Ripple) -> Vec<Value> {
     }
 }
 
-pub fn request(trims: &[Trim], ripple: Ripple) -> Option<Value> {
+pub(super) fn request(trims: &[Trim], ripple: Ripple) -> Option<Value> {
     let commands = commands(trims, ripple);
     let edits = trims.iter().filter(|(.., by)| *by != 0).count();
     match commands.len() {
@@ -348,7 +348,7 @@ pub fn request(trims: &[Trim], ripple: Ripple) -> Option<Value> {
     }
 }
 
-pub fn moved(trims: &[Trim], q: &Project) -> Vec<(EditSel, EditSel)> {
+pub(crate) fn moved(trims: &[Trim], q: &Project) -> Vec<(EditSel, EditSel)> {
     trims
         .iter()
         .map(|(e, c, _)| {

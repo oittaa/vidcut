@@ -6,8 +6,10 @@ use eframe::wgpu::FilterMode::{self, Linear, Nearest};
 use vidcut_project::preferences::Scope;
 use vidcut_project::scopes::CurveHistogramBins;
 
-use super::workspace::{NodeShots, Picture, ScopePictures, wake};
+use super::workspace::wake;
 use crate::bridge::{self, Card, CellFrame, Shots, Target, Wanted};
+use crate::color::{NodeShots, ScopePictures};
+use crate::viewer::Picture;
 
 #[derive(Default)]
 struct Shown(Option<(u64, TextureId)>);

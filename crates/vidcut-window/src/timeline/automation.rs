@@ -10,7 +10,7 @@ use vidcut_project::shortcuts::Action;
 use super::Layout;
 use super::board::{Item, Of, Spot, Stage};
 use super::geometry::{Hit, Rows, Scale};
-use crate::mixer::{FADER_TRAVEL, fader_db, fader_px, fader_text};
+use crate::sound::mixer::{FADER_TRAVEL, fader_db, fader_px, fader_text};
 use crate::theme;
 use crate::workspace::Workspace;
 use vidcut_project::lookup::automation::{
@@ -21,23 +21,23 @@ const INSET: f32 = 8.0;
 const GRAB: f32 = 6.0;
 
 #[derive(Debug, Clone, Default)]
-pub struct AutomationView {
-    pub rows: BTreeMap<String, Param>,
-    pub pencil: bool,
-    pub(crate) picked: Vec<(String, Param, i64)>,
-    pub(crate) range: Option<Span>,
+pub(super) struct AutomationView {
+    pub(super) rows: BTreeMap<String, Param>,
+    pub(super) pencil: bool,
+    pub(super) picked: Vec<(String, Param, i64)>,
+    pub(super) range: Option<Span>,
     drag: Option<Moving>,
     clear: Option<(String, bool)>,
-    pub(crate) focus: Option<(String, Param)>,
+    pub(super) focus: Option<(String, Param)>,
 }
 
 impl AutomationView {
-    pub(crate) fn unpick(&mut self) {
+    pub(super) fn unpick(&mut self) {
         self.picked.clear();
         self.range = None;
     }
 
-    pub(crate) fn picked_on(&self, track: &str, param: Param) -> Vec<i64> {
+    pub(super) fn picked_on(&self, track: &str, param: Param) -> Vec<i64> {
         let mut frames: Vec<i64> = (self.picked.iter())
             .filter(|(t, p, _)| t == track && *p == param)
             .map(|x| x.2)
@@ -54,7 +54,7 @@ impl AutomationView {
         self.picked.first().map(|(t, p, _)| (t.clone(), *p))
     }
 
-    pub(crate) fn shifted(&mut self, track: &str, param: Param, by: i64) {
+    pub(super) fn shifted(&mut self, track: &str, param: Param, by: i64) {
         for (t, p, f) in &mut self.picked {
             if t == track && *p == param {
                 *f += by;
@@ -66,7 +66,7 @@ impl AutomationView {
         }
     }
 
-    pub(crate) fn in_range(&self, track: &str, param: Param, frame: f64) -> bool {
+    pub(super) fn in_range(&self, track: &str, param: Param, frame: f64) -> bool {
         self.range.as_ref().is_some_and(|s| {
             s.track == track && s.param == param && (s.from as f64..=s.to as f64).contains(&frame)
         })
@@ -74,15 +74,15 @@ impl AutomationView {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Span {
-    pub(crate) track: String,
-    pub(crate) param: Param,
-    pub(crate) from: i64,
-    pub(crate) to: i64,
+pub(super) struct Span {
+    pub(super) track: String,
+    pub(super) param: Param,
+    pub(super) from: i64,
+    pub(super) to: i64,
 }
 
 impl Span {
-    pub(crate) fn text(&self) -> String {
+    pub(super) fn text(&self) -> String {
         format!("{}f..{}f", self.from, self.to)
     }
 }
@@ -138,7 +138,7 @@ fn value(param: Param, level: f64) -> f64 {
     }
 }
 
-pub fn value_text(param: Param, v: f64) -> String {
+pub(super) fn value_text(param: Param, v: f64) -> String {
     match param {
         Param::Fader => fader_text(v),
         Param::Pan if v < 0.0 => format!("L {:.0}", -v),
@@ -268,17 +268,17 @@ fn near_point(
 }
 
 impl Workspace {
-    pub(crate) fn automation_row(&self, track: &str) -> Option<Param> {
+    pub(super) fn automation_row(&self, track: &str) -> Option<Param> {
         let on = self.project().is_some_and(|p| p.automation_on());
-        let shown = on && self.effects_page.page == Page::Audio;
+        let shown = on && self.desk.page == Page::Audio;
         let is_vca = vidcut_project::model::Vca::number_of(track).is_some();
         shown
-            .then(|| self.automation.rows.get(track).copied())
+            .then(|| self.timeline.automation.rows.get(track).copied())
             .flatten()
             .filter(|&param| !is_vca || param != Param::Pan)
     }
 
-    pub(crate) fn set_automation(
+    pub(super) fn set_automation(
         &mut self,
         tracks: BTreeMap<String, AutomationRow>,
         pencil: Option<bool>,
@@ -293,14 +293,14 @@ impl Workspace {
         }
         for (id, row) in tracks {
             match row.param() {
-                Some(param) => self.automation.rows.insert(id, param),
-                None => self.automation.rows.remove(&id),
+                Some(param) => self.timeline.automation.rows.insert(id, param),
+                None => self.timeline.automation.rows.remove(&id),
             };
         }
         if let Some(on) = pencil {
-            self.automation.pencil = on;
+            self.timeline.automation.pencil = on;
         }
-        self.automation.unpick();
+        self.timeline.automation.unpick();
         Ok(())
     }
 
@@ -308,52 +308,15 @@ impl Workspace {
         let Some(on) = self.project().map(|p| p.automation_on()) else {
             return;
         };
-        if self.effects_page.page == Page::Audio {
+        if self.desk.page == Page::Audio {
             let at = format!("{}f", self.landed_playhead());
             self.send("automation.button", json!({ "on": !on, "at": at }));
-            self.automation.unpick();
+            self.timeline.automation.unpick();
         }
     }
 
-    pub(crate) fn automation_rows_state(&self) -> BTreeMap<String, Param> {
-        self.automation.rows.clone()
-    }
-
-    pub(crate) fn automation_menu(&mut self, ui: &mut egui::Ui, at: Rect, t: TrackView<'_>) {
-        let current = self.automation.rows.get(&t.id).copied();
-        let mut chosen = current;
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at));
-        egui::ComboBox::from_id_salt(("automation-row", &t.id))
-            .width(at.width())
-            .selected_text(current.map_or("None", Param::title))
-            .show_ui(&mut child, |ui| {
-                ui.selectable_value(&mut chosen, None, "None");
-                for param in Param::ALL {
-                    ui.selectable_value(&mut chosen, Some(param), param.title());
-                }
-            });
-        if chosen != current {
-            match chosen {
-                Some(param) => self.automation.rows.insert(t.id.clone(), param),
-                None => self.automation.rows.remove(&t.id),
-            };
-            self.automation.unpick();
-        }
-    }
-
-    pub(crate) fn clear_automation_item(&mut self, ui: &mut egui::Ui, t: TrackView<'_>) {
-        let any = !t.automation.is_empty();
-        if ui
-            .add_enabled(any, egui::Button::new("Clear Track Automation"))
-            .clicked()
-        {
-            self.automation.clear = Some((t.id.clone(), false));
-            ui.close();
-        }
-    }
-
-    pub(crate) fn clear_automation_window(&mut self, ctx: &egui::Context) {
-        let Some((track, mut hold)) = self.automation.clear.take() else {
+    pub(super) fn clear_automation_window(&mut self, ctx: &egui::Context) {
+        let Some((track, mut hold)) = self.timeline.automation.clear.take() else {
             return;
         };
         let (mut open, mut clear, mut cancel) = (true, false, false);
@@ -378,14 +341,17 @@ impl Workspace {
                 "automation.clear",
                 json!({ "track": track, "mode": mode, "at": at }),
             );
-            self.automation.picked.retain(|(t, _, _)| *t != track);
-            self.automation.range = None;
+            self.timeline
+                .automation
+                .picked
+                .retain(|(t, _, _)| *t != track);
+            self.timeline.automation.range = None;
         } else if open && !cancel {
-            self.automation.clear = Some((track, hold));
+            self.timeline.automation.clear = Some((track, hold));
         }
     }
 
-    pub(crate) fn paint_automation(
+    pub(super) fn paint_automation(
         &self,
         painter: &egui::Painter,
         rows: &Rows,
@@ -400,8 +366,8 @@ impl Workspace {
             };
             let r = row.rect.rect;
             painter.rect_filled(r, 0.0, Color32::from_black_alpha(130));
-            if let Some(s) =
-                (self.automation.range.as_ref()).filter(|s| s.track == t.id && s.param == param)
+            if let Some(s) = (self.timeline.automation.range.as_ref())
+                .filter(|s| s.track == t.id && s.param == param)
             {
                 let span = Rect::from_x_y_ranges(scale.xf(s.from)..=scale.xf(s.to), r.y_range());
                 painter.rect_filled(span, 0.0, theme::colors().accent.gamma_multiply(0.25));
@@ -409,8 +375,8 @@ impl Workspace {
             let band = band(r);
             let recorded = self.recording_points(p, t, param);
             let red = recorded.is_some();
-            let points =
-                recorded.unwrap_or_else(|| points_of(t, param, self.automation.drag.as_ref()));
+            let points = recorded
+                .unwrap_or_else(|| points_of(t, param, self.timeline.automation.drag.as_ref()));
             let color = match (red, points.is_empty()) {
                 (true, _) => theme::RECORDING,
                 (false, true) => Color32::from_gray(190),
@@ -431,7 +397,7 @@ impl Workspace {
                     false => line,
                 }
             };
-            let moving = (self.automation.drag.as_ref()).is_some_and(|m| {
+            let moving = (self.timeline.automation.drag.as_ref()).is_some_and(|m| {
                 m.track == t.id && m.param == param && !matches!(m.how, How::Select(_))
             });
             if moving {
@@ -442,14 +408,14 @@ impl Workspace {
                 ));
             }
             painter.add(egui::Shape::line(line_of(&points), Stroke::new(1.5, color)));
-            let shift = match self.automation.drag.as_ref() {
+            let shift = match self.timeline.automation.drag.as_ref() {
                 Some(m) if m.track == t.id && m.param == param => match m.how {
                     How::Group(shift, _) => shift,
                     _ => 0,
                 },
                 _ => 0,
             };
-            let mut chosen = self.automation.picked_on(&t.id, param);
+            let mut chosen = self.timeline.automation.picked_on(&t.id, param);
             chosen.iter_mut().for_each(|frame| *frame += shift);
             let spot = Spot {
                 painter,
@@ -497,7 +463,7 @@ impl Workspace {
             && self.fade_on(p, rows, scale, pos, false).is_none()
     }
 
-    pub(crate) fn automation_hover(
+    pub(super) fn automation_hover(
         &self,
         ui: &egui::Ui,
         p: &Project,
@@ -519,15 +485,18 @@ impl Workspace {
         let on_line = (y_of(band, param, shown_at(t, param, points, frame)) - pos.y).abs() <= GRAB;
         let segment =
             (points.windows(2)).any(|w| (w[0].frame as f64) < frame && frame < w[1].frame as f64);
-        let free = self.automation.picked.is_empty() && self.automation.range.is_none();
-        let whole = self.whole_picked(t, param);
-        let icon = if self.automation.pencil || (mods.alt && mods.shift) {
+        let free =
+            self.timeline.automation.picked.is_empty() && self.timeline.automation.range.is_none();
+        let whole = self.timeline.whole_picked(t, param);
+        let icon = if self.timeline.automation.pencil || (mods.alt && mods.shift) {
             egui::CursorIcon::Crosshair
         } else if near_point(band, scale, param, points, pos).is_some() {
             egui::CursorIcon::Grab
         } else if on_line
             && !param.switched()
-            && (self.automation.in_range(&t.id, param, frame) || (segment && free) || whole)
+            && (self.timeline.automation.in_range(&t.id, param, frame)
+                || (segment && free)
+                || whole)
         {
             egui::CursorIcon::ResizeVertical
         } else if !on_line && self.selects_range(p, rows, scale, pos) {
@@ -539,7 +508,7 @@ impl Workspace {
         true
     }
 
-    pub(crate) fn automation_pointer(
+    pub(super) fn automation_pointer(
         &mut self,
         ui: &egui::Ui,
         resp: &egui::Response,
@@ -547,12 +516,12 @@ impl Workspace {
         layout: &Layout,
     ) -> bool {
         let (rows, scale) = (&layout.lower, &layout.lower_scale);
-        if let Some(m) = self.automation.drag.clone() {
+        if let Some(m) = self.timeline.automation.drag.clone() {
             match m.how {
                 How::Line => self.move_line(ui, resp, p, rows, scale, m),
                 How::Point => self.move_point(ui, resp, p, rows, scale, m),
                 How::Trim(_) => self.trim_range(ui, resp, p, rows, scale, m),
-                How::Select(anchor) => self.select_range(ui, resp, p, scale, m, anchor),
+                How::Select(anchor) => self.timeline.select_range(ui, resp, p, scale, m, anchor),
                 How::Draw => self.draw_line(ui, resp, p, rows, scale, m),
                 How::Group(..) => self.move_group(ui, resp, p, rows, scale, m),
                 How::Whole(_) => self.trim_line(ui, resp, p, rows, scale, m),
@@ -571,15 +540,15 @@ impl Workspace {
         });
         let Some((row, param, t)) = shown else {
             if resp.clicked() {
-                self.automation.unpick();
-                self.automation.focus = None;
+                self.timeline.automation.unpick();
+                self.timeline.automation.focus = None;
             }
             return false;
         };
         if !resp.clicked() && !resp.drag_started() {
             return false;
         }
-        self.automation.focus = Some((t.id.clone(), param));
+        self.timeline.automation.focus = Some((t.id.clone(), param));
         let band = band(row.rect.rect);
         let points = t.automation.points(param);
         let hit = near_point(band, scale, param, points, pos);
@@ -587,9 +556,9 @@ impl Workspace {
             super::geometry::volume_target(t, scale, &row.rect, pos, &self.timeline.keys).is_some();
         let mods = ui.input(|i| i.modifiers);
         let at = |f: i64| format!("{f}f");
-        if self.automation.pencil || (mods.alt && mods.shift) {
+        if self.timeline.automation.pencil || (mods.alt && mods.shift) {
             let k = drawn_point(band, scale, param, pos);
-            self.automation.unpick();
+            self.timeline.automation.unpick();
             if resp.clicked() {
                 self.send(
                     "automation.draw",
@@ -600,7 +569,7 @@ impl Workspace {
             let mut m = Moving::new(t, param, How::Draw);
             m.to = vec![k];
             m.shown = with_drawn(t, param, &m.to).ok();
-            self.automation.drag = Some(m);
+            self.timeline.automation.drag = Some(m);
             return true;
         }
         if resp.clicked() && mods.alt && mods.command {
@@ -622,7 +591,7 @@ impl Workspace {
         }
         let Some(k) = hit else {
             if resp.clicked() {
-                self.automation.unpick();
+                self.timeline.automation.unpick();
             }
             let frame = scale.frame(pos.x);
             let v = shown_at(t, param, points, frame);
@@ -630,13 +599,17 @@ impl Workspace {
             if on_line
                 && resp.drag_started()
                 && !param.switched()
-                && self.automation.in_range(&t.id, param, frame)
+                && self.timeline.automation.in_range(&t.id, param, frame)
             {
-                self.automation.drag = Some(Moving::new(t, param, How::Trim(0.0)));
+                self.timeline.automation.drag = Some(Moving::new(t, param, How::Trim(0.0)));
                 return true;
             }
-            if on_line && resp.drag_started() && !param.switched() && self.whole_picked(t, param) {
-                self.automation.drag = Some(Moving::new(t, param, How::Whole(0.0)));
+            if on_line
+                && resp.drag_started()
+                && !param.switched()
+                && self.timeline.whole_picked(t, param)
+            {
+                self.timeline.automation.drag = Some(Moving::new(t, param, How::Whole(0.0)));
                 return true;
             }
             let segment = (points.windows(2))
@@ -645,13 +618,13 @@ impl Workspace {
                 on_line
                     && resp.drag_started()
                     && !param.switched()
-                    && self.automation.picked.is_empty()
-                    && self.automation.range.is_none()
+                    && self.timeline.automation.picked.is_empty()
+                    && self.timeline.automation.range.is_none()
             }) {
                 let ends = vec![points[i], points[i + 1]];
                 let mut m = Moving::new(t, param, How::Line);
                 (m.from, m.to) = (ends.clone(), ends);
-                self.automation.drag = Some(m);
+                self.timeline.automation.drag = Some(m);
                 return true;
             }
             if on_volume || on_line {
@@ -659,77 +632,42 @@ impl Workspace {
             }
             if resp.drag_started() && self.selects_range(p, rows, scale, pos) {
                 let from = edge_at(scale, pos.x);
-                self.automation.picked.clear();
-                self.automation.range = Some(Span {
+                self.timeline.automation.picked.clear();
+                self.timeline.automation.range = Some(Span {
                     track: t.id.clone(),
                     param,
                     from,
                     to: from,
                 });
-                self.automation.drag = Some(Moving::new(t, param, How::Select(from)));
+                self.timeline.automation.drag = Some(Moving::new(t, param, How::Select(from)));
                 return true;
             }
             return false;
         };
         let pick = (t.id.clone(), param, k.frame);
-        let group = self.automation.picked_on(&t.id, param);
+        let group = self.timeline.automation.picked_on(&t.id, param);
         if resp.drag_started() && group.len() > 1 && group.contains(&k.frame) {
             let mut m = Moving::new(t, param, How::Group(0, 0.0));
             (m.from, m.to) = (vec![k], vec![k]);
-            self.automation.drag = Some(m);
+            self.timeline.automation.drag = Some(m);
             return true;
         }
-        self.automation.range = None;
+        self.timeline.automation.range = None;
         if resp.clicked() {
             match mods.command || mods.shift {
-                true if self.automation.picked.contains(&pick) => {
-                    self.automation.picked.retain(|x| *x != pick);
+                true if self.timeline.automation.picked.contains(&pick) => {
+                    self.timeline.automation.picked.retain(|x| *x != pick);
                 }
-                true => self.automation.picked.push(pick),
-                false => self.automation.picked = vec![pick],
+                true => self.timeline.automation.picked.push(pick),
+                false => self.timeline.automation.picked = vec![pick],
             }
             return true;
         }
-        self.automation.picked = vec![pick];
+        self.timeline.automation.picked = vec![pick];
         let mut m = Moving::new(t, param, How::Point);
         (m.from, m.to) = (vec![k], vec![k]);
-        self.automation.drag = Some(m);
+        self.timeline.automation.drag = Some(m);
         true
-    }
-
-    fn select_range(
-        &mut self,
-        ui: &egui::Ui,
-        resp: &egui::Response,
-        p: &Project,
-        scale: &Scale,
-        m: Moving,
-        anchor: i64,
-    ) {
-        if let Some(now) = ui.input(|i| i.pointer.latest_pos()) {
-            let f = edge_at(scale, now.x);
-            self.automation.range = Some(Span {
-                track: m.track.clone(),
-                param: m.param,
-                from: anchor.min(f),
-                to: anchor.max(f),
-            });
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
-        }
-        if !released(ui, resp) {
-            self.automation.drag = Some(m);
-            return;
-        }
-        self.automation.drag = None;
-        let Some(s) = self.automation.range.clone().filter(|s| s.to > s.from) else {
-            self.automation.range = None;
-            return;
-        };
-        self.automation.picked = (p.track(&s.track).into_iter())
-            .flat_map(|t| t.head.automation.points(s.param))
-            .filter(|k| (s.from..=s.to).contains(&k.frame))
-            .map(|k| (s.track.clone(), s.param, k.frame))
-            .collect();
     }
 
     fn trim_range(
@@ -744,9 +682,9 @@ impl Workspace {
         let (Some(t), Some(row), Some(s)) = (
             p.track(&m.track),
             rows.get(&m.track),
-            self.automation.range.clone(),
+            self.timeline.automation.range.clone(),
         ) else {
-            self.automation.drag = None;
+            self.timeline.automation.drag = None;
             return;
         };
         let band = band(row.rect.rect);
@@ -778,10 +716,10 @@ impl Workspace {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
         }
         if !released(ui, resp) {
-            self.automation.drag = Some(m);
+            self.timeline.automation.drag = Some(m);
             return;
         }
-        self.automation.drag = None;
+        self.timeline.automation.drag = None;
         if let How::Trim(by) = m.how
             && by != 0.0
             && m.shown.is_some()
@@ -791,12 +729,6 @@ impl Workspace {
                 json!({ "track": m.track, "param": m.param, "range": s.text(), "travel": by }),
             );
         }
-    }
-
-    fn whole_picked(&self, t: TrackView<'_>, param: Param) -> bool {
-        let points = t.automation.points(param);
-        let picked = self.automation.picked_on(&t.id, param);
-        !points.is_empty() && (points.iter()).all(|k| picked.binary_search(&k.frame).is_ok())
     }
 
     fn trim_line(
@@ -809,7 +741,7 @@ impl Workspace {
         mut m: Moving,
     ) {
         let (Some(t), Some(row)) = (p.track(&m.track), rows.get(&m.track)) else {
-            self.automation.drag = None;
+            self.timeline.automation.drag = None;
             return;
         };
         let band = band(row.rect.rect);
@@ -840,10 +772,10 @@ impl Workspace {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
         }
         if !released(ui, resp) {
-            self.automation.drag = Some(m);
+            self.timeline.automation.drag = Some(m);
             return;
         }
-        self.automation.drag = None;
+        self.timeline.automation.drag = None;
         if let How::Whole(by) = m.how
             && by != 0.0
         {
@@ -865,12 +797,12 @@ impl Workspace {
         mut m: Moving,
     ) {
         let (Some(t), Some(row)) = (p.track(&m.track), rows.get(&m.track)) else {
-            self.automation.drag = None;
+            self.timeline.automation.drag = None;
             return;
         };
         let band = band(row.rect.rect);
         let points = t.automation.points(m.param);
-        let frames = self.automation.picked_on(&m.track, m.param);
+        let frames = self.timeline.automation.picked_on(&m.track, m.param);
         let grabbed = m.from[0];
         if let (Some(origin), Some(now)) = (
             ui.input(|i| i.pointer.press_origin()),
@@ -914,10 +846,10 @@ impl Workspace {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         }
         if !released(ui, resp) {
-            self.automation.drag = Some(m);
+            self.timeline.automation.drag = Some(m);
             return;
         }
-        self.automation.drag = None;
+        self.timeline.automation.drag = None;
         if let How::Group(shift, by) = m.how
             && (shift != 0 || by != 0.0)
         {
@@ -930,19 +862,19 @@ impl Workspace {
                 params["travel"] = json!(by);
             }
             self.send("automation.set", params);
-            self.automation.shifted(&m.track, m.param, shift);
+            self.timeline.automation.shifted(&m.track, m.param, shift);
         }
     }
 
     pub(crate) fn select_automation(&mut self, all: bool) -> bool {
-        let Some((track, param)) = self.automation.focus.clone() else {
+        let Some((track, param)) = self.timeline.automation.focus.clone() else {
             return false;
         };
         if self.automation_row(&track) != Some(param) {
             return false;
         }
-        self.automation.range = None;
-        self.automation.picked = match all {
+        self.timeline.automation.range = None;
+        self.timeline.automation.picked = match all {
             true => self
                 .project()
                 .and_then(|p| target_points(p, &track, param))
@@ -957,21 +889,21 @@ impl Workspace {
         true
     }
 
-    pub(crate) fn nudge_automation(&mut self, by: i64) -> bool {
-        if self.effects_page.page != Page::Audio {
+    pub(super) fn nudge_automation(&mut self, by: i64) -> bool {
+        if self.desk.page != Page::Audio {
             return false;
         }
-        let Some((track, param)) = self.automation.picked_row() else {
+        let Some((track, param)) = self.timeline.automation.picked_row() else {
             return false;
         };
         if self.automation_row(&track) != Some(param) {
             return false;
         }
-        let frames = self.automation.picked_on(&track, param);
+        let frames = self.timeline.automation.picked_on(&track, param);
         let Some(points) = self.project().and_then(|p| target_points(p, &track, param)) else {
             return false;
         };
-        if let Some(s) = self.automation.range.clone() {
+        if let Some(s) = self.timeline.automation.range.clone() {
             let Ok((points, (from, to))) = nudged(points, (s.from, s.to), by) else {
                 return true;
             };
@@ -981,8 +913,8 @@ impl Workspace {
                     json!({ "track": track, "param": param, "range": s.text(), "by": by }),
                 );
             }
-            self.automation.range = Some(Span { from, to, ..s });
-            self.automation.picked = (points.iter())
+            self.timeline.automation.range = Some(Span { from, to, ..s });
+            self.timeline.automation.picked = (points.iter())
                 .filter(|k| (from..=to).contains(&k.frame))
                 .map(|k| (track.clone(), param, k.frame))
                 .collect();
@@ -999,16 +931,16 @@ impl Workspace {
                 "automation.set",
                 json!({ "track": track, "param": param, "at": at, "shift": by }),
             );
-            self.automation.shifted(&track, param, by);
+            self.timeline.automation.shifted(&track, param, by);
         }
         true
     }
 
     pub(crate) fn copy_automation(&mut self, cut: bool) -> bool {
-        if self.effects_page.page != Page::Audio {
+        if self.desk.page != Page::Audio {
             return false;
         }
-        let Some((track, param)) = self.automation.picked_row() else {
+        let Some((track, param)) = self.timeline.automation.picked_row() else {
             return false;
         };
         if self.automation_row(&track) != Some(param) {
@@ -1020,10 +952,10 @@ impl Workspace {
             "automation.copy"
         };
         let mut params = json!({ "track": track, "param": param });
-        match self.automation.range.as_ref() {
+        match self.timeline.automation.range.as_ref() {
             Some(s) => params["range"] = json!(s.text()),
             None => {
-                let at: Vec<String> = (self.automation.picked_on(&track, param).iter())
+                let at: Vec<String> = (self.timeline.automation.picked_on(&track, param).iter())
                     .map(|f| format!("{f}f"))
                     .collect();
                 params["at"] = json!(at);
@@ -1031,13 +963,13 @@ impl Workspace {
         }
         self.send(method, params);
         if cut {
-            self.automation.unpick();
+            self.timeline.automation.unpick();
         }
         true
     }
 
     pub(crate) fn paste_automation(&mut self) -> bool {
-        if self.effects_page.page != Page::Audio {
+        if self.desk.page != Page::Audio {
             return false;
         }
         let Some((copied, own, held)) = self.snap.automation_clipboard.clone() else {
@@ -1048,8 +980,12 @@ impl Workspace {
         };
         let Some((track, param)) = paste_target(
             p,
-            self.automation.focus.as_ref().map(|(id, _)| id.as_str()),
-            self.target.as_deref(),
+            self.timeline
+                .automation
+                .focus
+                .as_ref()
+                .map(|(id, _)| id.as_str()),
+            self.timeline.target.as_deref(),
             &copied,
             own,
             |id| self.automation_row(id),
@@ -1066,16 +1002,16 @@ impl Workspace {
             "automation.paste",
             json!({ "track": track, "at": at, "param": param }),
         );
-        self.automation.unpick();
+        self.timeline.automation.unpick();
         true
     }
 
     pub(crate) fn automation_edit_menu(&mut self, ui: &mut egui::Ui) {
         let bindings = self.snap.bindings.clone();
         let on = (self.project()).is_some_and(|p| p.automation_on() && p.compound_path.is_empty());
-        let audio = on && self.effects_page.page == Page::Audio;
+        let audio = on && self.desk.page == Page::Audio;
         let picked = audio
-            && (self.automation.picked_row())
+            && (self.timeline.automation.picked_row())
                 .is_some_and(|(t, param)| self.automation_row(&t) == Some(param));
         let pasted = audio && self.snap.automation_clipboard.is_some();
         for (label, action, can) in [
@@ -1112,7 +1048,7 @@ impl Workspace {
         mut m: Moving,
     ) {
         let (Some(t), Some(row)) = (p.track(&m.track), rows.get(&m.track)) else {
-            self.automation.drag = None;
+            self.timeline.automation.drag = None;
             return;
         };
         if let Some(now) = ui.input(|i| i.pointer.latest_pos()) {
@@ -1127,10 +1063,10 @@ impl Workspace {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
         }
         if !released(ui, resp) {
-            self.automation.drag = Some(m);
+            self.timeline.automation.drag = Some(m);
             return;
         }
-        self.automation.drag = None;
+        self.timeline.automation.drag = None;
         self.send(
             "automation.draw",
             json!({ "track": m.track, "param": m.param, "points": m.to }),
@@ -1147,7 +1083,7 @@ impl Workspace {
         mut m: Moving,
     ) {
         let (Some(t), Some(row)) = (p.track(&m.track), rows.get(&m.track)) else {
-            self.automation.drag = None;
+            self.timeline.automation.drag = None;
             return;
         };
         let band = band(row.rect.rect);
@@ -1181,7 +1117,7 @@ impl Workspace {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         }
         if resp.drag_stopped() || !ui.input(|i| i.pointer.any_down()) {
-            self.automation.drag = None;
+            self.timeline.automation.drag = None;
             if m.to != m.from {
                 let commands: Vec<serde_json::Value> = (m.from.iter().zip(&m.to))
                     .map(|(from, to)| {
@@ -1196,7 +1132,7 @@ impl Workspace {
             }
             return;
         }
-        self.automation.drag = Some(m);
+        self.timeline.automation.drag = Some(m);
     }
 
     fn move_point(
@@ -1209,7 +1145,7 @@ impl Workspace {
         mut m: Moving,
     ) {
         let (Some(t), Some(row)) = (p.track(&m.track), rows.get(&m.track)) else {
-            self.automation.drag = None;
+            self.timeline.automation.drag = None;
             return;
         };
         let band = band(row.rect.rect);
@@ -1254,7 +1190,7 @@ impl Workspace {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         }
         if resp.drag_stopped() || !ui.input(|i| i.pointer.any_down()) {
-            self.automation.drag = None;
+            self.timeline.automation.drag = None;
             if to != from {
                 let mut params = json!({
                     "track": m.track, "param": m.param,
@@ -1263,20 +1199,20 @@ impl Workspace {
                 if to.frame != from.frame {
                     params["to"] = json!(format!("{}f", to.frame));
                 }
-                self.automation.picked = vec![(m.track.clone(), m.param, to.frame)];
+                self.timeline.automation.picked = vec![(m.track.clone(), m.param, to.frame)];
                 self.send("automation.set", params);
             }
             return;
         }
-        self.automation.drag = Some(m);
+        self.timeline.automation.drag = Some(m);
     }
 
     pub(crate) fn delete_automation_points(&mut self, ripple: bool) -> bool {
-        if self.effects_page.page != Page::Audio {
+        if self.desk.page != Page::Audio {
             return false;
         }
-        if let Some(s) = self.automation.range.take() {
-            self.automation.picked.clear();
+        if let Some(s) = self.timeline.automation.range.take() {
+            self.timeline.automation.picked.clear();
             let mut params = json!({ "track": s.track, "param": s.param, "range": s.text() });
             if ripple {
                 params["ripple"] = json!(true);
@@ -1284,10 +1220,10 @@ impl Workspace {
             self.send("automation.remove", params);
             return true;
         }
-        if self.automation.picked.is_empty() {
+        if self.timeline.automation.picked.is_empty() {
             return false;
         }
-        let picked = std::mem::take(&mut self.automation.picked);
+        let picked = std::mem::take(&mut self.timeline.automation.picked);
         let Some(p) = self.project() else {
             return false;
         };
@@ -1363,6 +1299,86 @@ fn stepped(line: &[Pos2]) -> Vec<Pos2> {
     }
     out.extend(line.last());
     out
+}
+
+impl crate::timeline::TimelineView {
+    pub(crate) fn automation_rows_state(&self) -> BTreeMap<String, Param> {
+        self.automation.rows.clone()
+    }
+
+    pub(super) fn automation_menu(&mut self, ui: &mut egui::Ui, at: Rect, t: TrackView<'_>) {
+        let current = self.automation.rows.get(&t.id).copied();
+        let mut chosen = current;
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at));
+        egui::ComboBox::from_id_salt(("automation-row", &t.id))
+            .width(at.width())
+            .selected_text(current.map_or("None", Param::title))
+            .show_ui(&mut child, |ui| {
+                ui.selectable_value(&mut chosen, None, "None");
+                for param in Param::ALL {
+                    ui.selectable_value(&mut chosen, Some(param), param.title());
+                }
+            });
+        if chosen != current {
+            match chosen {
+                Some(param) => self.automation.rows.insert(t.id.clone(), param),
+                None => self.automation.rows.remove(&t.id),
+            };
+            self.automation.unpick();
+        }
+    }
+
+    pub(super) fn clear_automation_item(&mut self, ui: &mut egui::Ui, t: TrackView<'_>) {
+        let any = !t.automation.is_empty();
+        if ui
+            .add_enabled(any, egui::Button::new("Clear Track Automation"))
+            .clicked()
+        {
+            self.automation.clear = Some((t.id.clone(), false));
+            ui.close();
+        }
+    }
+
+    fn select_range(
+        &mut self,
+        ui: &egui::Ui,
+        resp: &egui::Response,
+        p: &Project,
+        scale: &Scale,
+        m: Moving,
+        anchor: i64,
+    ) {
+        if let Some(now) = ui.input(|i| i.pointer.latest_pos()) {
+            let f = edge_at(scale, now.x);
+            self.automation.range = Some(Span {
+                track: m.track.clone(),
+                param: m.param,
+                from: anchor.min(f),
+                to: anchor.max(f),
+            });
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+        }
+        if !released(ui, resp) {
+            self.automation.drag = Some(m);
+            return;
+        }
+        self.automation.drag = None;
+        let Some(s) = self.automation.range.clone().filter(|s| s.to > s.from) else {
+            self.automation.range = None;
+            return;
+        };
+        self.automation.picked = (p.track(&s.track).into_iter())
+            .flat_map(|t| t.head.automation.points(s.param))
+            .filter(|k| (s.from..=s.to).contains(&k.frame))
+            .map(|k| (s.track.clone(), s.param, k.frame))
+            .collect();
+    }
+
+    fn whole_picked(&self, t: TrackView<'_>, param: Param) -> bool {
+        let points = t.automation.points(param);
+        let picked = self.automation.picked_on(&t.id, param);
+        !points.is_empty() && (points.iter()).all(|k| picked.binary_search(&k.frame).is_ok())
+    }
 }
 
 #[cfg(test)]

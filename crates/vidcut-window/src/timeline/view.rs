@@ -25,7 +25,7 @@ const DIVIDER: f32 = 3.0;
 const PLAYHEAD_GRAB: f32 = 6.0;
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct TrackHeights {
+pub(super) struct TrackHeights {
     video: f32,
     audio: f32,
     tracks: HashMap<String, f32>,
@@ -49,7 +49,7 @@ impl TrackHeights {
         }
     }
 
-    pub(crate) fn tracks(&self) -> &HashMap<String, f32> {
+    pub(super) fn tracks(&self) -> &HashMap<String, f32> {
         &self.tracks
     }
 }
@@ -77,26 +77,12 @@ impl Workspace {
     }
 
     fn edit_rows(&self) -> bool {
-        self.effects_page.page == Page::Edit
-    }
-
-    pub(super) fn row_height_for(&self, key: Option<&str>, t: TrackView<'_>) -> f32 {
-        if t.kind == TrackKind::Audio && !self.timeline.options.waveforms {
-            return LEAST_ROW;
-        }
-        let heights = key.and_then(|k| self.timeline.heights.get(k));
-        heights
-            .and_then(|h| h.tracks.get(&t.id).copied())
-            .unwrap_or_else(|| {
-                heights
-                    .map(|h| h.of(t.kind))
-                    .unwrap_or_else(|| TrackHeights::default().of(t.kind))
-            })
+        self.desk.page == Page::Edit
     }
 
     pub(super) fn row_height(&self, t: TrackView<'_>) -> f32 {
         let key = self.project().and_then(shown_key);
-        self.row_height_for(key, t)
+        self.timeline.row_height_for(key, t)
     }
 
     pub(super) fn subtitle_row(&self) -> Option<f32> {
@@ -170,7 +156,7 @@ impl Workspace {
         o.scrollbar_mode = set.scrollbar_mode.unwrap_or(o.scrollbar_mode);
         if let Some(cmp) = set.offline_compare {
             o.offline_compare = cmp;
-            self.offline_ref.compare = cmp;
+            self.viewer.compare_offline(cmp);
         }
         if let Some(h) = set.video_height {
             self.kind_height(TrackKind::Video, h);
@@ -182,11 +168,8 @@ impl Workspace {
             let set = set.track_heights.iter().map(|(id, h)| (id.clone(), *h));
             heights.tracks.extend(set);
         }
-        if let Some(bg) = set.viewer_background
-            && bg != self.viewer_background
-        {
-            self.viewer_background = bg;
-            crate::workspace::save_viewer_background(bg);
+        if let Some(bg) = set.viewer_background {
+            self.viewer.set_background(bg);
         }
         if self.timeline.options != before {
             self.timeline.options.save();
@@ -231,7 +214,7 @@ impl Workspace {
             }
         });
         ui.separator();
-        let mut bg = self.viewer_background;
+        let mut bg = self.viewer.background();
         ui.menu_button("Viewer Background", |ui| {
             for (v, name) in [
                 (ViewerBackground::Checkerboard, "Checkerboard"),
@@ -244,10 +227,7 @@ impl Workspace {
                 }
             }
         });
-        if bg != self.viewer_background {
-            self.viewer_background = bg;
-            crate::workspace::save_viewer_background(bg);
-        }
+        self.viewer.set_background(bg);
         ui.separator();
         ui.checkbox(&mut o.fixed_playhead, "Fixed Playhead");
         ui.separator();
@@ -282,23 +262,6 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn zoom_waveform_menu(&mut self, ui: &mut egui::Ui) {
-        let o = &mut self.timeline.options;
-        let zoom = o.waveform_zoom;
-        let items = [
-            ("Increase", (zoom * WAVE_STEP).min(*WAVE_ZOOM.end())),
-            ("Decrease", (zoom / WAVE_STEP).max(*WAVE_ZOOM.start())),
-            ("Reset", 1.0),
-        ];
-        for (name, to) in items {
-            if ui.button(name).clicked() {
-                o.waveform_zoom = to;
-                o.save();
-                ui.close();
-            }
-        }
-    }
-
     pub(crate) fn page_step(&mut self, forward: bool) {
         let Some(width) = self.timeline.layout.as_ref().map(|l| l.lower_ruler.width()) else {
             return;
@@ -315,7 +278,7 @@ impl Workspace {
     }
 
     pub(super) fn track_dividers(&mut self, ui: &egui::Ui, header: Rect, rows: &Rows, p: &Project) {
-        if !self.edit_rows() || self.layout_locked {
+        if !self.edit_rows() || self.pages.locked() {
             self.timeline.resizing = None;
             return;
         }
@@ -369,7 +332,7 @@ impl Workspace {
     }
 
     pub(super) fn height_wheel(&mut self, ui: &egui::Ui, p: &Project, layout: &Layout) -> bool {
-        if !self.edit_rows() || self.layout_locked {
+        if !self.edit_rows() || self.pages.locked() {
             return false;
         }
         let (shift, dy, pos) = ui.input(|i| {
@@ -516,5 +479,38 @@ pub(super) fn clip_view_items(ui: &mut egui::Ui, view: &mut ClipView) {
         (ClipView::None, "None"),
     ] {
         ui.radio_value(view, v, name);
+    }
+}
+
+impl crate::timeline::TimelineView {
+    pub(super) fn row_height_for(&self, key: Option<&str>, t: TrackView<'_>) -> f32 {
+        if t.kind == TrackKind::Audio && !self.options.waveforms {
+            return LEAST_ROW;
+        }
+        let heights = key.and_then(|k| self.heights.get(k));
+        heights
+            .and_then(|h| h.tracks.get(&t.id).copied())
+            .unwrap_or_else(|| {
+                heights
+                    .map(|h| h.of(t.kind))
+                    .unwrap_or_else(|| TrackHeights::default().of(t.kind))
+            })
+    }
+
+    pub(crate) fn zoom_waveform_menu(&mut self, ui: &mut egui::Ui) {
+        let o = &mut self.options;
+        let zoom = o.waveform_zoom;
+        let items = [
+            ("Increase", (zoom * WAVE_STEP).min(*WAVE_ZOOM.end())),
+            ("Decrease", (zoom / WAVE_STEP).max(*WAVE_ZOOM.start())),
+            ("Reset", 1.0),
+        ];
+        for (name, to) in items {
+            if ui.button(name).clicked() {
+                o.waveform_zoom = to;
+                o.save();
+                ui.close();
+            }
+        }
     }
 }

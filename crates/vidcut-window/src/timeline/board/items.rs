@@ -30,7 +30,7 @@ const MOST_LANES: usize = (1 << (LANES - LANE)) - 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 #[repr(C)]
-pub struct Item {
+pub(in crate::timeline) struct Item {
     start: i32,
     end: i32,
     at: i32,
@@ -42,7 +42,7 @@ pub struct Item {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum Of {
+pub(in crate::timeline) enum Of {
     Cuts(RowNo),
     SoundCuts(RowNo),
     Keys(RowNo),
@@ -56,16 +56,16 @@ pub enum Of {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub struct Lane {
-    pub at: usize,
-    pub of: usize,
+pub(in crate::timeline) struct Lane {
+    pub(in crate::timeline) at: usize,
+    pub(in crate::timeline) of: usize,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
-pub struct Keyed {
-    pub pictured: bool,
-    pub retimed: bool,
-    pub bent: bool,
+pub(in crate::timeline) struct Keyed {
+    pub(in crate::timeline) pictured: bool,
+    pub(in crate::timeline) retimed: bool,
+    pub(in crate::timeline) bent: bool,
 }
 
 impl Item {
@@ -82,14 +82,14 @@ impl Item {
         }
     }
 
-    pub fn cut(span: (i64, i64), at: i64) -> Self {
+    pub(in crate::timeline) fn cut(span: (i64, i64), at: i64) -> Self {
         Self {
             at: frame(at),
             ..Self::new(CUT, span, Color32::WHITE)
         }
     }
 
-    pub fn marker(at: i64, color: Color32, noted: bool) -> Self {
+    pub(in crate::timeline) fn marker(at: i64, color: Color32, noted: bool) -> Self {
         let noted = if noted { NOTED } else { 0 };
         Self::new(FLAG | noted, (at, at), color)
     }
@@ -101,19 +101,24 @@ impl Item {
         Self::new(shape | lane, span, color)
     }
 
-    pub fn cue(span: (i64, i64), lane: Lane, color: Color32) -> Self {
+    pub(in crate::timeline) fn cue(span: (i64, i64), lane: Lane, color: Color32) -> Self {
         Self::in_lane(CUE, span, lane, color)
     }
 
-    pub fn speaker(span: (i64, i64), lane: Lane, color: Color32) -> Self {
+    pub(in crate::timeline) fn speaker(span: (i64, i64), lane: Lane, color: Color32) -> Self {
         Self::in_lane(SPEAKER, span, lane, color)
     }
 
-    pub fn chosen(span: (i64, i64), lane: Lane, color: Color32) -> Self {
+    pub(in crate::timeline) fn chosen(span: (i64, i64), lane: Lane, color: Color32) -> Self {
         Self::in_lane(CHOSEN, span, lane, color)
     }
 
-    pub fn keyed(span: (i64, i64), no: ClipNo, how: Keyed, color: Color32) -> Self {
+    pub(in crate::timeline) fn keyed(
+        span: (i64, i64),
+        no: ClipNo,
+        how: Keyed,
+        color: Color32,
+    ) -> Self {
         let flags = [
             (how.pictured, PICTURED),
             (how.retimed, RETIMED),
@@ -126,7 +131,12 @@ impl Item {
         }
     }
 
-    pub fn volume_key(span: (i64, i64), no: ClipNo, time: f64, level: f64) -> Self {
+    pub(in crate::timeline) fn volume_key(
+        span: (i64, i64),
+        no: ClipNo,
+        time: f64,
+        level: f64,
+    ) -> Self {
         let whole = time.floor();
         Self {
             at: frame(whole as i64),
@@ -137,40 +147,40 @@ impl Item {
         }
     }
 
-    pub fn dot(at: i64, level: f64, color: Color32) -> Self {
+    pub(in crate::timeline) fn dot(at: i64, level: f64, color: Color32) -> Self {
         Self {
             level: level as f32,
             ..Self::new(DOT, (at, at), color)
         }
     }
 
-    pub fn filled(span: (i64, i64), least: f32, color: Color32) -> Self {
+    pub(in crate::timeline) fn filled(span: (i64, i64), least: f32, color: Color32) -> Self {
         Self {
             level: least,
             ..Self::new(0, span, color)
         }
     }
 
-    pub fn hatched(span: (i64, i64), color: Color32) -> Self {
+    pub(in crate::timeline) fn hatched(span: (i64, i64), color: Color32) -> Self {
         Self::new(HATCHED, span, color)
     }
 
-    pub fn striped(span: (i64, i64), color: Color32) -> Self {
+    pub(in crate::timeline) fn striped(span: (i64, i64), color: Color32) -> Self {
         Self::new(STRIPED, span, color)
     }
 }
 
-pub struct List {
+pub(in crate::timeline) struct List {
     from: Box<dyn Any>,
     items: Vec<Item>,
     longest: i64,
-    pub store: Store<Item>,
-    pub bound: Option<(u64, wgpu::BindGroup)>,
-    pub used: u64,
+    pub(in crate::timeline) store: Store<Item>,
+    pub(in crate::timeline) bound: Option<(u64, wgpu::BindGroup)>,
+    pub(in crate::timeline) used: u64,
 }
 
 impl List {
-    pub fn new(gpu: &Gpu) -> Self {
+    pub(in crate::timeline) fn new(gpu: &Gpu) -> Self {
         Self {
             from: Box::new(()),
             items: Vec::new(),
@@ -181,11 +191,16 @@ impl List {
         }
     }
 
-    pub fn from<S: 'static>(&self) -> Option<&S> {
+    pub(in crate::timeline) fn from<S: 'static>(&self) -> Option<&S> {
         self.from.downcast_ref()
     }
 
-    pub fn fill<S: 'static>(&mut self, gpu: &Gpu, from: S, mut items: Vec<Item>) {
+    pub(in crate::timeline) fn fill<S: 'static>(
+        &mut self,
+        gpu: &Gpu,
+        from: S,
+        mut items: Vec<Item>,
+    ) {
         self.from = Box::new(from);
         items.sort_by_key(|x| x.start);
         let lengths = items.iter().map(|x| i64::from(x.end) - i64::from(x.start));
@@ -198,7 +213,7 @@ impl List {
         }
     }
 
-    pub fn range(&self, (a, b): (i64, i64)) -> Range<usize> {
+    pub(in crate::timeline) fn range(&self, (a, b): (i64, i64)) -> Range<usize> {
         let start = |x: &Item| i64::from(x.start);
         let first = self.items.partition_point(|x| start(x) + self.longest < a);
         let last = self.items.partition_point(|x| start(x) <= b);

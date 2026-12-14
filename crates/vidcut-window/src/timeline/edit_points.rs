@@ -12,7 +12,7 @@ use vidcut_project::lookup;
 use vidcut_project::model::Edge;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Side {
+pub(crate) enum Side {
     Out,
     In,
     Both,
@@ -57,7 +57,7 @@ pub(crate) fn edit_at_on(p: &Project, at: i64, auto_select: bool) -> Option<Edit
         })
 }
 
-pub(crate) fn nearest_edit_on(p: &Project, now: i64, auto_select: bool) -> Option<(i64, EditSel)> {
+pub(super) fn nearest_edit_on(p: &Project, now: i64, auto_select: bool) -> Option<(i64, EditSel)> {
     let candidates: Vec<(i64, EditSel)> = edit_points_on(p, auto_select)
         .into_iter()
         .filter_map(|at| edit_at_on(p, at, auto_select).map(|sel| (at, sel)))
@@ -78,21 +78,21 @@ pub(crate) fn nearest_edit_on(p: &Project, now: i64, auto_select: bool) -> Optio
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct EditSel {
-    pub at: i64,
-    pub side: Side,
-    pub track: TrackRef,
+pub(crate) struct EditSel {
+    pub(crate) at: i64,
+    pub(crate) side: Side,
+    pub(crate) track: TrackRef,
 }
 
 impl EditSel {
-    pub fn same(&self, other: &Self) -> bool {
+    pub(super) fn same(&self, other: &Self) -> bool {
         self.track == other.track
             && self.at == other.at
             && (self.side == Side::Audio) == (other.side == Side::Audio)
     }
 }
 
-pub(crate) fn gap_at(t: TrackView<'_>, f: i64) -> Option<(i64, i64)> {
+pub(super) fn gap_at(t: TrackView<'_>, f: i64) -> Option<(i64, i64)> {
     lookup::gap_at(t, f)
 }
 
@@ -115,7 +115,7 @@ pub(super) fn gap_grab(p: &Project, rows: &Rows, scale: &Scale, pos: Pos2) -> Op
     })
 }
 
-pub(crate) fn ripples(p: &Project, clip: &str) -> bool {
+pub(super) fn ripples(p: &Project, clip: &str) -> bool {
     p.find_clip(clip).is_some_and(|(ti, ci)| {
         let start = p.tracks.at(ti).clips[ci].start;
         p.tracks.at(ti).id == MAIN
@@ -186,7 +186,7 @@ pub(crate) fn repaint_in(ctx: &egui::Context, wait: Duration) {
     ctx.request_repaint_after(wait);
 }
 
-pub(crate) fn audio_edge(p: &Project, id: &str, edge: Edge) -> Option<i64> {
+pub(super) fn audio_edge(p: &Project, id: &str, edge: Edge) -> Option<i64> {
     let c = p.clip(id)?;
     let s = if geometry::sounds(c) {
         c
@@ -196,7 +196,7 @@ pub(crate) fn audio_edge(p: &Project, id: &str, edge: Edge) -> Option<i64> {
     Some(if edge == Edge::Tail { s.end() } else { s.start })
 }
 
-pub(crate) fn audio_edit_at(p: &Project, t: TrackView<'_>, at: i64) -> Option<(String, Edge)> {
+pub(super) fn audio_edit_at(p: &Project, t: TrackView<'_>, at: i64) -> Option<(String, Edge)> {
     let edges: Vec<(&Clip, i64, i64)> = if t.kind == TrackKind::Video {
         geometry::band(p, t, (at - 1, at + 1))
             .into_iter()
@@ -217,13 +217,13 @@ pub(crate) fn audio_edit_at(p: &Project, t: TrackView<'_>, at: i64) -> Option<(S
 }
 
 #[derive(Debug)]
-pub struct SentTrim {
+pub(super) struct SentTrim {
     pub(super) until: u64,
     pub(super) project: Arc<Project>,
     pub(super) since: std::time::Instant,
 }
 
-pub(crate) fn edit_exists(p: &Project, e: &EditSel) -> bool {
+pub(super) fn edit_exists(p: &Project, e: &EditSel) -> bool {
     let Some(t) = p.track(&e.track.id()) else {
         return false;
     };
@@ -240,7 +240,7 @@ pub(crate) fn audio_at_cut(p: &Project, t: TrackView<'_>, picture: i64) -> i64 {
         .map_or(picture, |(_, at)| at)
 }
 
-pub(crate) fn audio_points(p: &Project, t: TrackView<'_>) -> Vec<(i64, i64)> {
+pub(super) fn audio_points(p: &Project, t: TrackView<'_>) -> Vec<(i64, i64)> {
     if t.kind == TrackKind::Video {
         return geometry::band(p, t, geometry::ALL)
             .iter()
@@ -262,7 +262,7 @@ pub(super) fn audio_edits(t: TrackView<'_>) -> impl Iterator<Item = (i64, i64)> 
         .flat_map(|c| [(c.start, c.start), (c.end(), c.end())])
 }
 
-pub(crate) fn nearest_edit(t: TrackView<'_>, near: i64, side: Side) -> Option<i64> {
+pub(super) fn nearest_edit(t: TrackView<'_>, near: i64, side: Side) -> Option<i64> {
     let points: Vec<(i64, i64)> = match side {
         Side::Out => t.clips.iter().map(|c| (c.end(), c.end())).collect(),
         Side::In => t.clips.iter().map(|c| (c.start, c.start)).collect(),
@@ -279,10 +279,10 @@ pub(super) fn closest_cut(points: Vec<(i64, i64)>, near: i64) -> Option<i64> {
         .map(|(_, at)| at)
 }
 
-pub const ZOOM: std::ops::RangeInclusive<f64> = 0.01..=40.0;
+pub(super) const ZOOM: std::ops::RangeInclusive<f64> = 0.01..=40.0;
 pub(super) const WHEEL_ZOOM_POINTS: f32 = 200.0;
-pub const BORING_SECS: std::ops::RangeInclusive<f64> = 1.0..=300.0;
-pub const JUMP_FRAMES: std::ops::RangeInclusive<i64> = 1..=120;
+pub(super) const BORING_SECS: std::ops::RangeInclusive<f64> = 1.0..=300.0;
+pub(super) const JUMP_FRAMES: std::ops::RangeInclusive<i64> = 1..=120;
 
 impl From<vidcut_commands::TrimSide> for Side {
     fn from(s: vidcut_commands::TrimSide) -> Self {

@@ -6,6 +6,7 @@ use crate::workspace::{Workspace, dim};
 use eframe::egui;
 use eframe::egui::{Align2, Rect, RichText, Sense, pos2, vec2};
 use serde_json::{Value, json};
+use vidcut_commands::GuiPanel;
 use vidcut_commands::{EditTool, Page};
 use vidcut_project::automation::Param;
 use vidcut_project::model::{
@@ -26,7 +27,7 @@ impl Workspace {
     pub(super) fn timeline_toolbar(&mut self, ui: &mut egui::Ui, p: &Project) {
         profiling::function_scope!();
         use Toolbar as T;
-        let page = self.effects_page.page;
+        let page = self.desk.page;
         let filter = p
             .timeline()
             .map(|t| t.clip_filter.clone())
@@ -108,26 +109,26 @@ impl Workspace {
                 T::Flag => ws.flag_tool(ui),
                 T::Render => ws.render_range_menu(ui),
                 T::Clips => {
-                    let r = ui.selectable_label(!ws.export.hide_clips, "Clips");
+                    let r = ui.selectable_label(!ws.export.clips_hidden(), "Clips");
                     if r.clicked() {
-                        ws.export.hide_clips = !ws.export.hide_clips;
+                        ws.export.hide_clips(!ws.export.clips_hidden());
                     }
                     if !filter.is_all() {
-                        crate::clip_filter::underline(ui, &r);
+                        crate::pool::clip_filter::underline(ui, &r);
                     }
                     r
                 }
                 T::Filter => {
                     let mut to = None;
-                    let ctx = crate::clip_filter::Context {
+                    let ctx = crate::pool::clip_filter::Context {
                         project: p,
                         selected: ws.selected_strip_clips(p),
                         current: ws.current_strip_clip(p),
-                        open_bin: (ws.left == crate::title_browser::LeftTab::Pool)
+                        open_bin: (ws.desk.left == crate::library::title_browser::LeftTab::Pool)
                             .then_some(ws.snap.pool.bin.as_str()),
                     };
                     let r = ui.menu_button(icon::CLIP_FILTER, |ui| {
-                        to = crate::clip_filter::menu(ui, &filter, &ctx);
+                        to = crate::pool::clip_filter::menu(ui, &filter, &ctx);
                     });
                     if let Some(f) = to {
                         ws.send("timeline.set", json!({ "clip_filter": f }));
@@ -139,11 +140,11 @@ impl Workspace {
                     let can = p.compound_path.is_empty();
                     let r = ui.add_enabled(
                         can,
-                        egui::Button::selectable(ws.bus_assign_open(), "Bus Assign"),
+                        egui::Button::selectable(ws.sound.bus_assign_open(), "Bus Assign"),
                     );
                     if r.clicked() {
-                        if ws.bus_assign_open() {
-                            ws.close_bus_assign();
+                        if ws.sound.bus_assign_open() {
+                            ws.sound.close_bus_assign();
                         } else {
                             let _ = ws.open_bus_assign();
                         }
@@ -166,10 +167,10 @@ impl Workspace {
                     r
                 }
                 T::Pencil => {
-                    let on = ws.automation.pencil;
+                    let on = ws.timeline.automation.pencil;
                     let r = ui.selectable_label(on, "Pencil");
                     if r.clicked() {
-                        ws.automation.pencil = !on;
+                        ws.timeline.automation.pencil = !on;
                     }
                     r
                 }
@@ -269,14 +270,14 @@ impl Workspace {
         let seen = ui.data(|d| d.get_temp::<u64>(id).unwrap_or(0));
         if self.snap.edit_only_rev != seen {
             ui.data_mut(|d| d.insert_temp(id, self.snap.edit_only_rev));
-            self.video_only = self.snap.video_only;
-            self.audio_only = self.snap.audio_only;
+            self.timeline.video_only = self.snap.video_only;
+            self.timeline.audio_only = self.snap.audio_only;
         }
         let id = egui::Id::unique("source-controls-rev");
         let seen = ui.data(|d| d.get_temp::<u64>(id).unwrap_or(0));
         if self.snap.source_controls_rev != seen {
             ui.data_mut(|d| d.insert_temp(id, self.snap.source_controls_rev));
-            self.source_controls = self.snap.source_controls.clone();
+            self.timeline.source_controls = self.snap.source_controls.clone();
         }
     }
 
@@ -315,10 +316,17 @@ impl Workspace {
         let Some((picture, formats)) = self.source_shape(p) else {
             return (Vec::new(), Vec::new());
         };
-        let target = self.target.as_deref().filter(|t| p.track(t).is_some());
-        let rows = self
-            .source_controls
-            .rows_of(picture, formats.len(), self.audio_only, target);
+        let target = self
+            .timeline
+            .target
+            .as_deref()
+            .filter(|t| p.track(t).is_some());
+        let rows = self.timeline.source_controls.rows_of(
+            picture,
+            formats.len(),
+            self.timeline.audio_only,
+            target,
+        );
         (formats, rows)
     }
 
@@ -329,16 +337,16 @@ impl Workspace {
         id: &str,
         rows: &[(String, String)],
     ) {
-        let on = !self.source_controls.off.contains(id);
+        let on = !self.timeline.source_controls.off.contains(id);
         let r = header_button(ui, at, id, &format!("Source {id}"), on);
         if r.clicked() {
-            let mut off = self.source_controls.off.clone();
+            let mut off = self.timeline.source_controls.off.clone();
             if on {
                 off.insert(id.to_string());
             } else {
                 off.remove(id);
             }
-            self.source_controls.off = off.clone();
+            self.timeline.source_controls.off = off.clone();
             self.send("gui.source_tracks", json!({ "off": off }));
         }
         if !id.starts_with('A') {
@@ -347,36 +355,11 @@ impl Workspace {
         r.context_menu(|ui| {
             for (other, _) in rows.iter().filter(|(o, _)| o.starts_with('A') && o != id) {
                 if ui.button(other).clicked() {
-                    let next = self.source_controls.swapped(id, other);
+                    let next = self.timeline.source_controls.swapped(id, other);
                     self.send("gui.source_tracks", json!({ "rows": next.rows }));
-                    self.source_controls = next;
+                    self.timeline.source_controls = next;
                     ui.close();
                 }
-            }
-        });
-    }
-
-    pub(super) fn empty_source_slot(
-        &mut self,
-        ui: &mut egui::Ui,
-        at: Rect,
-        t: TrackView<'_>,
-        rows: &[(String, String)],
-    ) {
-        let want = match t.kind {
-            TrackKind::Video => "V1",
-            TrackKind::Audio => "A1",
-        };
-        if rows.iter().all(|(id, _)| id != want) {
-            return;
-        }
-        let r = ui.interact(at, egui::Id::unique(("source-slot", &t.id)), Sense::click());
-        let name = format!("Source Slot {}", t.id);
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
-        r.context_menu(|ui| {
-            if ui.button(want).clicked() {
-                self.target = (t.id != MAIN).then(|| t.id.clone());
-                ui.close();
             }
         });
     }
@@ -465,7 +448,7 @@ impl Workspace {
     }
 
     pub(crate) fn edit_only_toggles(&mut self, ui: &mut egui::Ui, size: f32) {
-        let video = self.video_only;
+        let video = self.timeline.video_only;
         let r = ui.add(egui::Button::selectable(
             video,
             RichText::new(icon::VIDEO_ONLY).size(size),
@@ -473,13 +456,13 @@ impl Workspace {
         r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, video, "Video Only"));
         if r.on_hover_text("Insert Video Only").clicked() {
             let on = !video;
-            self.video_only = on;
+            self.timeline.video_only = on;
             if on {
-                self.audio_only = false;
+                self.timeline.audio_only = false;
             }
             self.send("gui.only", json!({ "video_only": on }));
         }
-        let audio = self.audio_only;
+        let audio = self.timeline.audio_only;
         let r = ui.add(egui::Button::selectable(
             audio,
             RichText::new(icon::AUDIO_ONLY).size(size),
@@ -487,9 +470,9 @@ impl Workspace {
         r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, audio, "Audio Only"));
         if r.on_hover_text("Insert Audio Only").clicked() {
             let on = !audio;
-            self.audio_only = on;
+            self.timeline.audio_only = on;
             if on {
-                self.video_only = false;
+                self.timeline.video_only = false;
             }
             self.send("gui.only", json!({ "audio_only": on }));
         }
@@ -575,23 +558,25 @@ impl Workspace {
             self.send("markers.add", json!({ "at": self.snap.timeline.position }));
         }
         if self.edit_tool().is_none()
-            && icon_toggle(&mut tool(ui), icon::SNAP, "Snap", self.snapping())
+            && icon_toggle(&mut tool(ui), icon::SNAP, "Snap", self.timeline.snapping())
                 .on_hover_text("Snap")
                 .clicked()
         {
-            self.toggle_snap();
+            self.timeline.toggle_snap();
         }
-        if icon_toggle(&mut tool(ui), icon::KEYFRAMES, "Keyframes", self.key_tray)
-            .on_hover_text("Keyframes")
-            .clicked()
+        if icon_toggle(
+            &mut tool(ui),
+            icon::KEYFRAMES,
+            "Keyframes",
+            self.pages.key_tray(),
+        )
+        .on_hover_text("Keyframes")
+        .clicked()
         {
-            self.key_tray = !self.key_tray;
+            let on = !self.pages.key_tray();
+            self.pages
+                .set_open(self.desk.page, GuiPanel::KeyframeTray, on);
         }
-    }
-
-    pub(super) fn toggle_snap(&mut self) {
-        self.timeline.options.snapping = !self.timeline.options.snapping;
-        self.timeline.options.save();
     }
 
     pub(super) fn edit_tools(
@@ -630,9 +615,10 @@ impl Workspace {
             }
             Toolbar::Snap => {
                 let tip = named(self, "Snap", Action::Snapping);
-                let r = icon_toggle(ui, icon::SNAP, "Snap", self.snapping()).on_hover_text(tip);
+                let r = icon_toggle(ui, icon::SNAP, "Snap", self.timeline.snapping())
+                    .on_hover_text(tip);
                 if r.clicked() {
-                    self.toggle_snap();
+                    self.timeline.toggle_snap();
                 }
                 r
             }
@@ -685,8 +671,8 @@ impl Workspace {
             .snap
             .bindings
             .named("Linked Selection", Action::LinkedSelection);
-        let cut = self.effects_page.page == Page::Cut;
-        let edit = self.effects_page.page == Page::Edit;
+        let cut = self.desk.page == Page::Cut;
+        let edit = self.desk.page == Page::Edit;
         let o = &mut self.timeline.options;
         let before = o.clone();
         ui.checkbox(&mut o.snapping, snap);
@@ -818,7 +804,7 @@ impl Workspace {
             .clicked()
             && let Some(t) = shown
         {
-            self.open_retime(&t.id);
+            self.timeline.open_retime(&t.id);
             ui.close();
         }
         if shown.is_none() {
@@ -831,7 +817,7 @@ impl Workspace {
             .add_enabled(sound, egui::Button::new("Ripple Delete Silence…"))
             .clicked()
         {
-            self.open_silence(selected.to_vec());
+            self.timeline.open_silence(selected.to_vec());
             ui.close();
         }
         if !sound {
@@ -846,7 +832,7 @@ impl Workspace {
             ("Trim End to Playhead", "tail"),
         ] {
             if ui.button(label).clicked() {
-                if self.effects_page.page == Page::Edit {
+                if self.desk.page == Page::Edit {
                     self.trim_start_end(edge, None);
                 } else {
                     let params =
@@ -864,7 +850,7 @@ impl Workspace {
             .clicked()
         {
             if let Some(id) = target {
-                let gap = self.effects_page.page == Page::Edit;
+                let gap = self.desk.page == Page::Edit;
                 self.send(
                     "edit.resync",
                     json!({ "clip": id, "how": "timecode", "gap": gap }),
@@ -905,65 +891,6 @@ impl Workspace {
         }
     }
 
-    pub(super) fn scroll_rows(&mut self, ui: &egui::Ui, band: Rect, rows: &Rows) {
-        let over = rows.overflow(NEW_TRACK_STRIP);
-        if over <= 0.0 || self.timeline.drag.is_some() || !ui.rect_contains_pointer(band) {
-            return;
-        }
-        let dy = ui.input(
-            |i| match i.modifiers.command || i.modifiers.alt || i.modifiers.shift {
-                true => 0.0,
-                false => i.smooth_scroll_delta.y,
-            },
-        );
-        if dy != 0.0 {
-            self.timeline.rows_lift = (self.timeline.rows_lift + dy).clamp(0.0, over);
-            ui.ctx().request_repaint();
-        }
-    }
-
-    pub(super) fn row_scrollbar(&mut self, ui: &egui::Ui, rows: &Rows) {
-        let over = rows.overflow(NEW_TRACK_STRIP);
-        if over <= 0.0 {
-            return;
-        }
-        let area = rows.area;
-        let bar = Rect::from_min_max(
-            pos2(area.right() - 8.0, area.top() + NEW_TRACK_STRIP),
-            pos2(area.right() - 2.0, area.bottom()),
-        );
-        let used = rows.used().max(1.0);
-        let h = bar.height();
-        let thumb_h = (h * (used - over) / used).clamp(16.0_f32.min(h), h);
-        let travel = (h - thumb_h).max(1.0);
-        let resp = ui.interact(
-            bar,
-            ui.scope_id().with("row-scrollbar"),
-            Sense::click_and_drag(),
-        );
-        if resp.dragged() {
-            let dy = resp.drag_delta().y;
-            self.timeline.rows_lift =
-                (self.timeline.rows_lift - dy * over / travel).clamp(0.0, over);
-        } else if resp.clicked()
-            && let Some(pos) = resp.interact_pointer_pos()
-        {
-            let at = ((pos.y - bar.top() - thumb_h / 2.0) / travel).clamp(0.0, 1.0);
-            self.timeline.rows_lift = over * (1.0 - at);
-        }
-        let top = bar.top() + travel * (over - self.timeline.rows_lift) / over;
-        let thumb = Rect::from_min_size(pos2(bar.left(), top), vec2(bar.width(), thumb_h));
-        let c = theme::colors();
-        let painter = ui.painter_at(bar);
-        painter.rect_filled(bar, 3.0, c.panel_dark.gamma_multiply(0.8));
-        let shade = if resp.hovered() || resp.dragged() {
-            c.text_dim
-        } else {
-            c.line
-        };
-        painter.rect_filled(thumb, 3.0, shade);
-    }
-
     pub(super) fn track_label(
         &mut self,
         ui: &mut egui::Ui,
@@ -980,11 +907,11 @@ impl Workspace {
         let subtitle = p.subtitle_track(track);
         let auto = p
             .track(track)
-            .filter(|_| self.effects_page.page == Page::Edit && !upper);
+            .filter(|_| self.desk.page == Page::Edit && !upper);
         let (on, text) = match (subtitle, auto) {
             (Some(s), _) => (false, format!("ST{}", s.id.trim_start_matches('S'))),
             (None, Some(t)) => (t.auto_select, track.to_string()),
-            (None, None) => (self.is_target(track), track.to_string()),
+            (None, None) => (self.timeline.is_target(track), track.to_string()),
         };
         r.widget_info(|| match (subtitle, auto) {
             (Some(s), _) => {
@@ -1036,7 +963,7 @@ impl Workspace {
                     let keys = ui.input(|i| i.modifiers);
                     self.auto_select_click(p, t, keys);
                 }
-                (None, None) => self.target = (track != MAIN).then(|| track.to_string()),
+                (None, None) => self.timeline.target = (track != MAIN).then(|| track.to_string()),
             }
         }
         r
@@ -1124,7 +1051,7 @@ impl Workspace {
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
             child.set_clip_rect(rect.intersect(child.clip_rect()));
             child.spacing_mut().button_padding.x = 3.0;
-            let edit = self.effects_page.page == Page::Edit;
+            let edit = self.desk.page == Page::Edit;
             if let Some(color) = theme::clip_color(lookup::track_color(t)).filter(|_| edit) {
                 let bar = Rect::from_min_max(
                     pos2(lower_rect.left(), r.top()),
@@ -1136,7 +1063,8 @@ impl Workspace {
             if let Some((id, _)) = source.1.iter().find(|(_, r)| *r == t.id) {
                 self.source_control(&mut child, source_at, id, &source.1);
             } else if edit {
-                self.empty_source_slot(&mut child, source_at, t, &source.1);
+                self.timeline
+                    .empty_source_slot(&mut child, source_at, t, &source.1);
             }
             let parts = geometry::header_parts(rect);
             label_line(&child, parts.label);
@@ -1186,14 +1114,14 @@ impl Workspace {
                         self.timeline.track_naming = Some((t.id.clone(), track_title(t)));
                         child.memory_mut(|m| m.request_focus(field));
                     }
-                    false => self.target = (t.id != MAIN).then(|| t.id.clone()),
+                    false => self.timeline.target = (t.id != MAIN).then(|| t.id.clone()),
                 }
             }
             if t.has_sound() {
                 format_label(&child, parts.name, t);
             }
             let pick = self.track_label(&mut child, parts.label, &t.id, p, false);
-            let cut = self.effects_page.page == Page::Cut;
+            let cut = self.desk.page == Page::Cut;
             let sound_row = cut && t.kind == TrackKind::Audio;
             area.union(pick).context_menu(|ui| {
                 if !sound_row && ui.button("Add Video Track").clicked() {
@@ -1235,7 +1163,7 @@ impl Workspace {
                     self.send("apply", json!({ "commands": commands, "label": label }));
                     if pair.iter().all(|x| !x.locked) {
                         for x in &pair {
-                            self.renumber_after(&x.id);
+                            self.timeline.renumber_after(&x.id);
                         }
                     }
                     ui.close();
@@ -1420,7 +1348,7 @@ impl Workspace {
         let vca = p.vca_level(t.vca.as_deref());
         let solo = ui.put(
             at,
-            crate::mixer::solo_look(t, vca, RichText::new("S").size(13.0)),
+            crate::sound::mixer::solo_look(t, vca, RichText::new("S").size(13.0)),
         );
         let name = format!("Solo {}", t.id);
         solo.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, t.solo, &name));
@@ -1464,8 +1392,8 @@ impl Workspace {
                 Sense::click(),
             );
             if area.clicked() {
-                self.target = (t.id != MAIN).then(|| t.id.clone());
-                self.automation.focus = None;
+                self.timeline.target = (t.id != MAIN).then(|| t.id.clone());
+                self.timeline.automation.focus = None;
             }
             let pick = self.track_label(&mut child, parts.label, &t.id, p, false);
             area.union(pick)
@@ -1542,7 +1470,7 @@ impl Workspace {
                 self.audio_header_outputs(&mut child, at, p, t);
             }
             if let Some(line) = parts.automation {
-                self.automation_menu(&mut child, line, t);
+                self.timeline.automation_menu(&mut child, line, t);
             }
             self.track_meter(child.painter(), parts.meter, &t.id, &meters.of(&t.id));
         }
@@ -1635,7 +1563,7 @@ impl Workspace {
             self.send("track.add", json!({ "kind": "audio" }));
             ui.close();
         }
-        self.clear_automation_item(ui, t);
+        self.timeline.clear_automation_item(ui, t);
         self.audio_header_bus_menu(ui, p, t);
         self.track_type_menu(ui, t);
         let text = match t.clip_count() {
@@ -1659,17 +1587,8 @@ impl Workspace {
             .and_then(|p| p.track(id))
             .is_some_and(|t| t.locked);
         if !locked {
-            self.renumber_after(id);
+            self.timeline.renumber_after(id);
         }
-    }
-
-    pub(super) fn renumber_after(&mut self, removed: &str) {
-        self.target = self.target.as_deref().and_then(|x| renumbered(x, removed));
-        self.timeline.enlarged = self
-            .timeline
-            .enlarged
-            .as_deref()
-            .and_then(|x| renumbered(x, removed));
     }
 
     pub(super) fn delete_track_window(&mut self, ctx: &egui::Context) {
@@ -1689,5 +1608,103 @@ impl Workspace {
         } else if open && !cancel {
             self.timeline.delete_track = Some(id);
         }
+    }
+}
+
+impl crate::timeline::TimelineView {
+    pub(super) fn empty_source_slot(
+        &mut self,
+        ui: &mut egui::Ui,
+        at: Rect,
+        t: TrackView<'_>,
+        rows: &[(String, String)],
+    ) {
+        let want = match t.kind {
+            TrackKind::Video => "V1",
+            TrackKind::Audio => "A1",
+        };
+        if rows.iter().all(|(id, _)| id != want) {
+            return;
+        }
+        let r = ui.interact(at, egui::Id::unique(("source-slot", &t.id)), Sense::click());
+        let name = format!("Source Slot {}", t.id);
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+        r.context_menu(|ui| {
+            if ui.button(want).clicked() {
+                self.target = (t.id != MAIN).then(|| t.id.clone());
+                ui.close();
+            }
+        });
+    }
+
+    pub(super) fn toggle_snap(&mut self) {
+        self.options.snapping = !self.options.snapping;
+        self.options.save();
+    }
+
+    pub(super) fn scroll_rows(&mut self, ui: &egui::Ui, band: Rect, rows: &Rows) {
+        let over = rows.overflow(NEW_TRACK_STRIP);
+        if over <= 0.0 || self.drag.is_some() || !ui.rect_contains_pointer(band) {
+            return;
+        }
+        let dy = ui.input(
+            |i| match i.modifiers.command || i.modifiers.alt || i.modifiers.shift {
+                true => 0.0,
+                false => i.smooth_scroll_delta.y,
+            },
+        );
+        if dy != 0.0 {
+            self.rows_lift = (self.rows_lift + dy).clamp(0.0, over);
+            ui.ctx().request_repaint();
+        }
+    }
+
+    pub(super) fn row_scrollbar(&mut self, ui: &egui::Ui, rows: &Rows) {
+        let over = rows.overflow(NEW_TRACK_STRIP);
+        if over <= 0.0 {
+            return;
+        }
+        let area = rows.area;
+        let bar = Rect::from_min_max(
+            pos2(area.right() - 8.0, area.top() + NEW_TRACK_STRIP),
+            pos2(area.right() - 2.0, area.bottom()),
+        );
+        let used = rows.used().max(1.0);
+        let h = bar.height();
+        let thumb_h = (h * (used - over) / used).clamp(16.0_f32.min(h), h);
+        let travel = (h - thumb_h).max(1.0);
+        let resp = ui.interact(
+            bar,
+            ui.scope_id().with("row-scrollbar"),
+            Sense::click_and_drag(),
+        );
+        if resp.dragged() {
+            let dy = resp.drag_delta().y;
+            self.rows_lift = (self.rows_lift - dy * over / travel).clamp(0.0, over);
+        } else if resp.clicked()
+            && let Some(pos) = resp.interact_pointer_pos()
+        {
+            let at = ((pos.y - bar.top() - thumb_h / 2.0) / travel).clamp(0.0, 1.0);
+            self.rows_lift = over * (1.0 - at);
+        }
+        let top = bar.top() + travel * (over - self.rows_lift) / over;
+        let thumb = Rect::from_min_size(pos2(bar.left(), top), vec2(bar.width(), thumb_h));
+        let c = theme::colors();
+        let painter = ui.painter_at(bar);
+        painter.rect_filled(bar, 3.0, c.panel_dark.gamma_multiply(0.8));
+        let shade = if resp.hovered() || resp.dragged() {
+            c.text_dim
+        } else {
+            c.line
+        };
+        painter.rect_filled(thumb, 3.0, shade);
+    }
+
+    pub(super) fn renumber_after(&mut self, removed: &str) {
+        self.target = self.target.as_deref().and_then(|x| renumbered(x, removed));
+        self.enlarged = self
+            .enlarged
+            .as_deref()
+            .and_then(|x| renumbered(x, removed));
     }
 }

@@ -20,7 +20,7 @@ const COLORED: u16 = 1 << 15;
 
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 #[repr(C)]
-pub struct Mark {
+pub(in crate::timeline) struct Mark {
     clip: [f32; 4],
     area: [f32; 4],
     at: [f32; 2],
@@ -28,33 +28,33 @@ pub struct Mark {
     round: f32,
     fill: [u8; 4],
     first: u32,
-    pub letters: u32,
+    pub(in crate::timeline) letters: u32,
     picture: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 #[repr(C)]
-pub struct Letter {
+pub(in crate::timeline) struct Letter {
     at: [i16; 2],
     size: [u16; 2],
     from: [u16; 2],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Font {
+pub(in crate::timeline) struct Font {
     size: u32,
     mono: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Run {
+pub(in crate::timeline) struct Run {
     first: u32,
     letters: u32,
-    pub size: Vec2,
+    pub(in crate::timeline) size: Vec2,
 }
 
 #[derive(Debug)]
-pub struct Text {
+pub(in crate::timeline) struct Text {
     font: Font,
     lead: String,
     words: String,
@@ -62,23 +62,23 @@ pub struct Text {
     runs: RefCell<Vec<(usize, Run)>>,
 }
 
-pub struct Texts {
+pub(in crate::timeline) struct Texts {
     known: HashMap<Font, Lru<String, Rc<Text>, MOST>>,
     letters: Vec<Letter>,
     sent: usize,
-    pub store: Store<Letter>,
+    pub(in crate::timeline) store: Store<Letter>,
     ppp: f32,
-    pub edition: u64,
+    pub(in crate::timeline) edition: u64,
 }
 
 #[derive(Clone)]
-pub struct Frame {
+pub(in crate::timeline) struct Frame {
     gpu: Gpu,
-    pub layout: wgpu::BindGroupLayout,
+    pub(in crate::timeline) layout: wgpu::BindGroupLayout,
     smooth: wgpu::Sampler,
 }
 
-pub struct Sheet {
+pub(in crate::timeline) struct Sheet {
     frame: Frame,
     held: Option<(wgpu::Texture, wgpu::BindGroup)>,
     size: [usize; 2],
@@ -90,14 +90,20 @@ fn px(r: Rect, ppp: f32) -> [f32; 4] {
 }
 
 impl Mark {
-    pub fn new(own: Rect, ppp: f32) -> Self {
+    pub(in crate::timeline) fn new(own: Rect, ppp: f32) -> Self {
         Self {
             clip: px(own, ppp).map(f32::round),
             ..Self::zeroed()
         }
     }
 
-    pub fn filled(self, area: Rect, round: f32, fill: Color32, ppp: f32) -> Self {
+    pub(in crate::timeline) fn filled(
+        self,
+        area: Rect,
+        round: f32,
+        fill: Color32,
+        ppp: f32,
+    ) -> Self {
         Self {
             area: px(area, ppp),
             round: round * ppp,
@@ -106,7 +112,13 @@ impl Mark {
         }
     }
 
-    pub fn shows(self, picture: &Picture, area: Rect, tint: Color32, ppp: f32) -> Self {
+    pub(in crate::timeline) fn shows(
+        self,
+        picture: &Picture,
+        area: Rect,
+        tint: Color32,
+        ppp: f32,
+    ) -> Self {
         let [w, h] = picture.size.map(u32::from);
         Self {
             area: px(area, ppp),
@@ -118,7 +130,7 @@ impl Mark {
         }
     }
 
-    pub fn reads(self, run: Run, at: Pos2, ink: Color32, ppp: f32) -> Self {
+    pub(in crate::timeline) fn reads(self, run: Run, at: Pos2, ink: Color32, ppp: f32) -> Self {
         Self {
             at: [at.x, at.y].map(|v| (v * ppp).round()),
             ink: ink.to_array(),
@@ -130,14 +142,14 @@ impl Mark {
 }
 
 impl Font {
-    pub const fn plain(size: f32) -> Self {
+    pub(in crate::timeline) const fn plain(size: f32) -> Self {
         Self {
             size: size.to_bits(),
             mono: false,
         }
     }
 
-    pub const fn mono(size: f32) -> Self {
+    pub(in crate::timeline) const fn mono(size: f32) -> Self {
         Self {
             mono: true,
             ..Self::plain(size)
@@ -154,7 +166,7 @@ impl Font {
 }
 
 impl Texts {
-    pub fn new(gpu: &Gpu) -> Self {
+    pub(in crate::timeline) fn new(gpu: &Gpu) -> Self {
         Self {
             known: HashMap::new(),
             letters: Vec::new(),
@@ -165,7 +177,7 @@ impl Texts {
         }
     }
 
-    pub fn begin(&mut self, ppp: f32, cleared: bool) {
+    pub(in crate::timeline) fn begin(&mut self, ppp: f32, cleared: bool) {
         if cleared || self.ppp != ppp || self.letters.len() > LETTERS {
             self.known.clear();
             self.letters.clear();
@@ -175,16 +187,16 @@ impl Texts {
         }
     }
 
-    pub fn of(&mut self, font: Font, words: &str) -> Rc<Text> {
+    pub(in crate::timeline) fn of(&mut self, font: Font, words: &str) -> Rc<Text> {
         self.held(font, words, || (String::new(), words.to_string()))
     }
 
-    pub fn led(&mut self, font: Font, lead: String, words: String) -> Rc<Text> {
+    pub(in crate::timeline) fn led(&mut self, font: Font, lead: String, words: String) -> Rc<Text> {
         let key = format!("{lead}{words}");
         self.held(font, &key, || (lead, words))
     }
 
-    pub fn held(
+    pub(in crate::timeline) fn held(
         &mut self,
         font: Font,
         key: &str,
@@ -206,7 +218,7 @@ impl Texts {
         text
     }
 
-    pub fn cut(&mut self, ctx: &Context, text: &Text, most: usize) -> Run {
+    pub(in crate::timeline) fn cut(&mut self, ctx: &Context, text: &Text, most: usize) -> Run {
         let at = most.min(text.length);
         let mut runs = text.runs.borrow_mut();
         if let Some((_, run)) = runs.iter().find(|(most, _)| *most == at) {
@@ -245,7 +257,7 @@ impl Texts {
         }
     }
 
-    pub fn send(&mut self, gpu: &Gpu) {
+    pub(in crate::timeline) fn send(&mut self, gpu: &Gpu) {
         if self.sent < self.letters.len() {
             (self.store).write(gpu, &self.letters, self.sent..self.letters.len());
             self.sent = self.letters.len();
@@ -254,7 +266,7 @@ impl Texts {
 }
 
 impl Frame {
-    pub fn new(gpu: &Gpu) -> Self {
+    pub(in crate::timeline) fn new(gpu: &Gpu) -> Self {
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -291,7 +303,7 @@ impl Frame {
         }
     }
 
-    pub fn bound(&self, view: &wgpu::TextureView) -> wgpu::BindGroup {
+    pub(in crate::timeline) fn bound(&self, view: &wgpu::TextureView) -> wgpu::BindGroup {
         (self.gpu.device).create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("timeline sheet"),
             layout: &self.layout,
@@ -310,7 +322,7 @@ impl Frame {
 }
 
 impl Sheet {
-    pub fn new(frame: Frame) -> Self {
+    pub(in crate::timeline) fn new(frame: Frame) -> Self {
         Self {
             frame,
             held: None,
@@ -319,7 +331,7 @@ impl Sheet {
         }
     }
 
-    pub fn begin(&mut self, ctx: &Context) -> bool {
+    pub(in crate::timeline) fn begin(&mut self, ctx: &Context) -> bool {
         let (laid, size) = ctx.fonts_mut(|f| {
             let laid = f.layout_no_wrap("A".into(), FontId::default(), Color32::WHITE);
             (laid, f.font_image_resolution())
@@ -335,7 +347,7 @@ impl Sheet {
         cleared
     }
 
-    pub fn bound(&self) -> Option<wgpu::BindGroup> {
+    pub(in crate::timeline) fn bound(&self) -> Option<wgpu::BindGroup> {
         self.held.as_ref().map(|(_, bound)| bound.clone())
     }
 

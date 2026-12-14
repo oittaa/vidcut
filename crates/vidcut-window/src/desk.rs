@@ -1,0 +1,41 @@
+pub struct Desk {
+    pub(crate) display: Option<String>,
+    pub(crate) main_window: Option<eframe::wgpu::rwh::RawWindowHandle>,
+    pub(crate) left: crate::library::title_browser::LeftTab,
+    pub(crate) flash: Option<(String, std::time::Instant)>,
+    pub(crate) notice_shown: Option<(u64, f64)>,
+    pub(crate) notices_done: u64,
+    pub(crate) title: String,
+    pub(crate) theme: Option<std::sync::Arc<vidcut_project::themes::Theme>>,
+    pub(crate) kept: crate::kept::Kept,
+    pub(crate) cells: Option<crate::video::Cells>,
+    pub(crate) drawer: Option<crate::video::Drawer>,
+    pub(crate) pickers: std::sync::Arc<dyn crate::export::Dialogs>,
+    pub(crate) folders: crate::folders::Folders,
+    pub(crate) tiles: Option<Box<dyn crate::bridge::Strips>>,
+    pub(crate) page: vidcut_commands::Page,
+    pub(crate) asked: bool,
+}
+
+impl Desk {
+    pub(crate) fn new(tiles: Box<dyn crate::bridge::Strips>) -> Self {
+        Self {
+            asked: false,
+            display: Default::default(),
+            main_window: Default::default(),
+            left: Default::default(),
+            flash: Default::default(),
+            notice_shown: Default::default(),
+            notices_done: Default::default(),
+            title: Default::default(),
+            theme: Default::default(),
+            kept: Default::default(),
+            cells: Default::default(),
+            drawer: Default::default(),
+            pickers: std::sync::Arc::new(crate::export::RfdDialogs),
+            folders: crate::folders::Folders::load(),
+            tiles: Some(tiles),
+            page: Default::default(),
+        }
+    }
+}

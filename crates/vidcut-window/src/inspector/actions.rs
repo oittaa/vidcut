@@ -1,8 +1,8 @@
 use crate::bridge::{Picked, PlayerId};
 use crate::number::Number;
-use crate::placing::changed;
 use crate::timeline::SpeedDialog;
 use crate::timeline::tools::landing;
+use crate::viewer::placing::changed;
 use crate::workspace::Workspace;
 use eframe::egui;
 use eframe::egui::vec2;
@@ -36,7 +36,7 @@ pub(super) fn paced_clip<'a>(p: &'a Project, id: &str) -> Option<&'a Clip> {
 }
 
 impl Workspace {
-    pub(crate) fn inspector_clip_ids(&self) -> Picked {
+    pub(super) fn inspector_clip_ids(&self) -> Picked {
         if let Some(id) = &self.inspector.pinned
             && self.project().is_some_and(|p| p.clip(id).is_some())
         {
@@ -45,7 +45,7 @@ impl Workspace {
         self.snap.selection.clips.clone()
     }
 
-    pub(crate) fn inspector_selection(&self) -> (Picked, Picked) {
+    pub(super) fn inspector_selection(&self) -> (Picked, Picked) {
         if let Some(id) = &self.inspector.pinned
             && self.project().is_some_and(|p| p.clip(id).is_some())
         {
@@ -189,7 +189,7 @@ impl Workspace {
 
     pub(super) fn ripple(&self) -> bool {
         self.inspector.ripple.unwrap_or_else(|| {
-            self.effects_page.page != vidcut_commands::Page::Edit
+            self.desk.page != vidcut_commands::Page::Edit
                 && self.project().is_some_and(|p| p.settings.ripple_on)
         })
     }
@@ -201,7 +201,7 @@ impl Workspace {
         change: impl Fn(&mut SpeedDialog, &Paced),
     ) {
         let ripple = self.ripple();
-        let across = self.effects_page.page == vidcut_commands::Page::Edit;
+        let across = self.desk.page == vidcut_commands::Page::Edit;
         let mut groups: Vec<(SpeedDialog, Vec<String>)> = Vec::new();
         let mut sections = Vec::new();
         let mut clips = Vec::new();
@@ -282,7 +282,7 @@ impl Workspace {
         let clips: Vec<&String> = paced.iter().map(|c| &c.id).collect();
         let at = self.snap.timeline.position;
         let ripple = self.ripple();
-        let across = self.effects_page.page == vidcut_commands::Page::Edit;
+        let across = self.desk.page == vidcut_commands::Page::Edit;
         self.send(
             "speed.set",
             json!({
@@ -301,7 +301,7 @@ impl Workspace {
         let first = chosen.first();
         let found = first.is_some();
         if !found {
-            self.leave_transform_tools();
+            self.inspector.leave_transform_tools();
         }
         let fallback_pic = Picture::default();
         let fallback_shape = {
@@ -592,82 +592,7 @@ impl Workspace {
             .flat_map(|id| lookup::linked::sounds_of(&p, id)))
         .find(|id| p.clip(id).is_some_and(|c| c.audio.is_some()));
         let sounds = self.sounds_among(sound.as_slice());
-        self.settle_tabs(&chosen, &sounds);
-    }
-
-    pub(super) fn settle_tabs(&mut self, chosen: &[Chosen], sounds: &[Sound]) {
-        self.settle_effects(chosen);
-        let i = &mut self.inspector;
-        if tab_has(i.tab, chosen, sounds) {
-            return;
-        }
-        let next = [Tab::Video, Tab::Audio]
-            .into_iter()
-            .find(|t| tab_has(*t, chosen, sounds));
-        if let Some(tab) = next {
-            i.tab = tab;
-        }
-    }
-
-    pub(crate) fn effect_in_view(&self, clip: &str, count: usize) -> Option<usize> {
-        let i = &self.inspector;
-        match &i.effects_seen {
-            Some((id, _)) if id == clip => i.effect_picked,
-            _ => (count > 0).then_some(0),
-        }
-    }
-
-    pub(super) fn settle_effects(&mut self, chosen: &[Chosen]) {
-        let i = &mut self.inspector;
-        let seen = i.effects_seen.take();
-        let [c] = chosen else {
-            i.effect_picked = None;
-            return;
-        };
-        let now = &c.stored.effects;
-        let first = (!now.is_empty()).then_some(0);
-        let was = match seen {
-            Some((id, was)) if id == c.id => was,
-            _ => {
-                i.effect_picked = first;
-                i.effect_shut = false;
-                i.effects_seen = Some((c.id.clone(), now.clone()));
-                return;
-            }
-        };
-        let changed = (0..was.len().max(now.len())).find(|&k| was.get(k) != now.get(k));
-        let Some(k) = changed else {
-            i.effects_seen = Some((c.id.clone(), was));
-            return;
-        };
-        let picked = i.effect_picked.filter(|&p| p < was.len());
-        match now.len().cmp(&was.len()) {
-            std::cmp::Ordering::Greater => {
-                i.tab = Tab::Effects;
-                i.effect_picked = Some(k);
-                i.effect_shut = false;
-            }
-            std::cmp::Ordering::Less => match picked {
-                Some(p) if p == k => {
-                    i.effect_picked = first;
-                    i.effect_shut = false;
-                }
-                Some(p) if p > k => i.effect_picked = Some(p - 1),
-                _ => {}
-            },
-            std::cmp::Ordering::Equal => {
-                if let Some(p) = picked
-                    && was[p] != now[p]
-                    && shuffled(&was, now)
-                {
-                    i.effect_picked = now.iter().position(|e| *e == was[p]);
-                }
-            }
-        }
-        if i.effect_picked.is_some_and(|p| p >= now.len()) {
-            i.effect_picked = first;
-        }
-        i.effects_seen = Some((c.id.clone(), now.clone()));
+        self.inspector.settle_tabs(&chosen, &sounds);
     }
 
     pub(super) fn send_effect(
@@ -882,10 +807,6 @@ impl Workspace {
         self.close_forms();
     }
 
-    pub(crate) fn leave_transform_tools(&mut self) {
-        self.inspector.held.take_if(|h| h.from_tools);
-    }
-
     pub(crate) fn close_forms(&mut self) {
         self.close_title_form();
         self.close_cue_form();
@@ -947,7 +868,7 @@ impl Workspace {
         }
         let ids: Vec<&str> = used.iter().map(|c| c.id.as_str()).collect();
         self.end_picture_wheel();
-        self.timeline.picture_grab.cancel_landing();
+        self.viewer.cancel_landing();
         self.send("picture.clear", json!({ "clips": ids, "tool": tool }));
         self.inspector.landing = Some(Landing {
             since: Instant::now(),
@@ -1172,5 +1093,123 @@ impl Workspace {
         } else {
             self.send("generators.set", plain);
         }
+    }
+
+    pub(crate) fn valid_pinned_clip(&self) -> Option<String> {
+        let id = self.inspector.pinned.as_ref()?;
+        self.project()?.clip(id).map(|_| id.clone())
+    }
+
+    pub(crate) fn prune_pinned(&mut self) {
+        if self.inspector.pinned.is_some() && self.valid_pinned_clip().is_none() {
+            self.inspector.pinned = None;
+            self.inspector.seen = None;
+        }
+    }
+}
+
+impl Workspace {
+    pub(crate) fn pin_inspector(&mut self, clip: Option<String>) {
+        self.inspector.pinned =
+            clip.filter(|id| self.project().is_some_and(|p| p.clip(id).is_some()));
+        self.inspector.seen = None;
+        if let Some(pinned) = self.inspector.pinned.clone() {
+            self.inspector.audio_track = None;
+            self.close_cue_form();
+            self.close_track_form();
+            if self
+                .inspector
+                .title_dialog
+                .as_ref()
+                .is_some_and(|d| d.clip() != pinned)
+            {
+                self.close_title_form();
+            }
+        }
+    }
+}
+
+impl crate::inspector::Inspector {
+    pub(crate) fn audio_track(&self) -> Option<String> {
+        self.audio_track.clone()
+    }
+}
+
+impl crate::inspector::Inspector {
+    pub(super) fn settle_tabs(&mut self, chosen: &[Chosen], sounds: &[Sound]) {
+        self.settle_effects(chosen);
+        if tab_has(self.tab, chosen, sounds) {
+            return;
+        }
+        let next = [Tab::Video, Tab::Audio]
+            .into_iter()
+            .find(|t| tab_has(*t, chosen, sounds));
+        if let Some(tab) = next {
+            self.tab = tab;
+        }
+    }
+
+    pub(crate) fn effect_in_view(&self, clip: &str, count: usize) -> Option<usize> {
+        let i = &self;
+        match &i.effects_seen {
+            Some((id, _)) if id == clip => i.effect_picked,
+            _ => (count > 0).then_some(0),
+        }
+    }
+
+    pub(super) fn settle_effects(&mut self, chosen: &[Chosen]) {
+        let seen = self.effects_seen.take();
+        let [c] = chosen else {
+            self.effect_picked = None;
+            return;
+        };
+        let now = &c.stored.effects;
+        let first = (!now.is_empty()).then_some(0);
+        let was = match seen {
+            Some((id, was)) if id == c.id => was,
+            _ => {
+                self.effect_picked = first;
+                self.effect_shut = false;
+                self.effects_seen = Some((c.id.clone(), now.clone()));
+                return;
+            }
+        };
+        let changed = (0..was.len().max(now.len())).find(|&k| was.get(k) != now.get(k));
+        let Some(k) = changed else {
+            self.effects_seen = Some((c.id.clone(), was));
+            return;
+        };
+        let picked = self.effect_picked.filter(|&p| p < was.len());
+        match now.len().cmp(&was.len()) {
+            std::cmp::Ordering::Greater => {
+                self.tab = Tab::Effects;
+                self.effect_picked = Some(k);
+                self.effect_shut = false;
+            }
+            std::cmp::Ordering::Less => match picked {
+                Some(p) if p == k => {
+                    self.effect_picked = first;
+                    self.effect_shut = false;
+                }
+                Some(p) if p > k => self.effect_picked = Some(p - 1),
+                _ => {}
+            },
+            std::cmp::Ordering::Equal => {
+                if let Some(p) = picked
+                    && was[p] != now[p]
+                    && shuffled(&was, now)
+                {
+                    self.effect_picked = now.iter().position(|e| *e == was[p]);
+                }
+            }
+        }
+        if self.effect_picked.is_some_and(|p| p >= now.len()) {
+            self.effect_picked = first;
+        }
+        self.effects_seen = Some((c.id.clone(), now.clone()));
+    }
+
+    pub(crate) fn leave_transform_tools(&mut self) {
+        self.held.take_if(|h| h.from_tools);
     }
 }

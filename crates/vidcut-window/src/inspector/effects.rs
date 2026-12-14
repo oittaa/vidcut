@@ -1,8 +1,8 @@
 use crate::bridge;
 use crate::number::Number;
-use crate::placing::{ease_label, mode_label};
 use crate::timeline::SpeedDialog;
 use crate::timeline::tools::landing;
+use crate::viewer::placing::{ease_label, mode_label};
 use crate::workspace::dim;
 use crate::{dialog, theme};
 use eframe::egui;
@@ -1805,12 +1805,12 @@ pub(super) fn speed_section(
         }
         ui.end_row();
         let (retime, project) = (paced[0].retime, paced[0].project);
-        let text = |r| crate::retime_process::clip_text(r, project);
+        let text = |r| crate::timeline::retime_process::clip_text(r, project);
         label(ui, "Retime Process", !retime.is_project());
         egui::ComboBox::from_id_salt("inspector-retime")
             .selected_text(text(retime))
             .show_ui(ui, |ui| {
-                for r in crate::retime_process::PROCESSES {
+                for r in crate::timeline::retime_process::PROCESSES {
                     if ui.selectable_label(retime == r, text(r)).clicked() && r != retime {
                         acts.push(Act::Retime(r));
                     }

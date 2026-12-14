@@ -16,15 +16,15 @@ const STROBES: f64 = 3.0;
 const RISE: f32 = 4.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Smart {
-    pub at: i64,
-    pub ok: bool,
-    pub lift: f32,
-    pub flash: f32,
+pub(super) struct Smart {
+    pub(super) at: i64,
+    pub(super) ok: bool,
+    pub(super) lift: f32,
+    pub(super) flash: f32,
 }
 
 impl Smart {
-    pub fn still(p: &Project, at: i64) -> Self {
+    pub(super) fn still(p: &Project, at: i64) -> Self {
         Self {
             at,
             ok: lookup::edit_has_handles(p, at),
@@ -42,13 +42,19 @@ impl Smart {
 }
 
 #[derive(Debug, Clone, Copy, Default)]
-pub struct Idle {
+pub(super) struct Idle {
     key: Option<(i64, i64, u64)>,
     since: f64,
 }
 
 impl Idle {
-    pub fn smart(&mut self, ctx: &egui::Context, p: &Project, at: i64, playhead: i64) -> Smart {
+    pub(super) fn smart(
+        &mut self,
+        ctx: &egui::Context,
+        p: &Project,
+        at: i64,
+        playhead: i64,
+    ) -> Smart {
         let (now, busy, shown) = ctx.input(|i| {
             let v = i.viewport();
             let shown = v.minimized != Some(true) && v.occluded != Some(true);
@@ -89,7 +95,7 @@ fn motion(t: f64) -> (f32, f32) {
     (0.0, (PI * STROBES * u).sin().powi(2) as f32)
 }
 
-pub fn mark(painter: &Painter, x: f32, bottom: f32, s: &Smart) {
+pub(super) fn mark(painter: &Painter, x: f32, bottom: f32, s: &Smart) {
     let tip = bottom - RISE * s.lift;
     let points = vec![
         pos2(x, tip),
@@ -99,7 +105,7 @@ pub fn mark(painter: &Painter, x: f32, bottom: f32, s: &Smart) {
     painter.add(egui::Shape::convex_polygon(points, s.color(), Stroke::NONE));
 }
 
-pub fn flash(painter: &Painter, rows: &Rows, scale: &Scale, s: &Smart) {
+pub(super) fn flash(painter: &Painter, rows: &Rows, scale: &Scale, s: &Smart) {
     let Some(row) = rows.get(MAIN).filter(|_| s.flash > 0.0) else {
         return;
     };
