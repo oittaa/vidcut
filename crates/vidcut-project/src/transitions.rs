@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 use serde_json::{Value, json};
@@ -978,10 +978,15 @@ fn shows_media(c: &Clip, have: Range<i64>, a: i64, b: i64) -> bool {
 pub fn prune(p: &mut Project) -> usize {
     let mut dropped = 0;
     for ti in 0..p.tracks.len() {
-        let track = p.tracks.at(ti);
-        let fits: Vec<bool> = (track.transitions.iter())
-            .map(|t| place(p, track, t).is_some())
-            .collect();
+        let fits: Vec<bool> = {
+            let track = p.tracks.at(ti);
+            (track.transitions.iter())
+                .map(|t| place(p, track, t).is_some())
+                .collect()
+        };
+        if fits.iter().all(|&ok| ok) {
+            continue;
+        }
         let mut keep = fits.into_iter();
         let before = p.tracks.at(ti).transitions.len();
         p.tracks
@@ -989,6 +994,119 @@ pub fn prune(p: &mut Project) -> usize {
             .transitions
             .retain(|_| keep.next().unwrap_or(false));
         dropped += before - p.tracks.at(ti).transitions.len();
+    }
+    dropped
+}
+
+fn placement_same(a: &Clip, b: &Clip) -> bool {
+    a.id == b.id
+        && a.media == b.media
+        && a.start == b.start
+        && a.duration == b.duration
+        && a.source_in == b.source_in
+        && a.phase == b.phase
+        && a.speed == b.speed
+        && a.retime == b.retime
+        && a.generator == b.generator
+        && a.compound == b.compound
+}
+
+pub fn prune_after(before: &Project, after: &mut Project) -> usize {
+    if before.sheet_key() != after.sheet_key()
+        || before.tracks.len() != after.tracks.len()
+        || !before.media.same(&after.media)
+        || !crate::shared::SharedVec::ptr_eq(&before.compounds, &after.compounds)
+    {
+        return prune(after);
+    }
+    if before.tracks.same(&after.tracks) {
+        return 0;
+    }
+    let edited = after.tracks.edited(&before.tracks);
+    let mut touched_ids: HashMap<&str, Vec<&str>> = HashMap::new();
+    let mut structural: HashSet<&str> = HashSet::new();
+    for e in &edited {
+        if let (Some(w), Some(n)) = (e.was, e.now)
+            && w.track == n.track
+            && placement_same(w.clip, n.clip)
+        {
+            continue;
+        }
+        for spot in [e.was, e.now].into_iter().flatten() {
+            structural.insert(spot.track);
+            touched_ids
+                .entry(spot.track)
+                .or_default()
+                .push(spot.clip.id.as_str());
+        }
+    }
+    let mut prune_tracks = Vec::new();
+    let mut drop_indices: Vec<(usize, HashSet<usize>)> = Vec::new();
+    for ti in 0..after.tracks.len() {
+        let track = after.tracks.at(ti);
+        if track.transitions.is_empty() {
+            continue;
+        }
+        let old_track = before.tracks.at(ti);
+        let same_head = old_track.head.id == track.head.id
+            && old_track.head.transitions == track.head.transitions;
+        if !same_head {
+            prune_tracks.push(ti);
+            continue;
+        }
+        if !structural.contains(track.id.as_str()) {
+            continue;
+        }
+        let mut check: BTreeSet<usize> = BTreeSet::new();
+        if let Some(ids) = touched_ids.get(track.id.as_str()) {
+            for id in ids {
+                check.extend(track.head.transitions.places(id).iter().copied());
+            }
+        }
+        for (idx, tr) in track.transitions.iter().enumerate() {
+            if tr.from.is_none() || tr.to.is_none() {
+                check.insert(idx);
+            }
+        }
+        let mut bad = HashSet::new();
+        for idx in check {
+            if place(after, track, &track.transitions[idx]).is_none() {
+                bad.insert(idx);
+            }
+        }
+        if !bad.is_empty() {
+            drop_indices.push((ti, bad));
+        }
+    }
+    let mut dropped = 0;
+    for ti in prune_tracks {
+        let fits: Vec<bool> = {
+            let track = after.tracks.at(ti);
+            (track.transitions.iter())
+                .map(|t| place(after, track, t).is_some())
+                .collect()
+        };
+        if fits.iter().all(|&ok| ok) {
+            continue;
+        }
+        let mut keep = fits.into_iter();
+        let prev = after.tracks.at(ti).transitions.len();
+        after
+            .tracks
+            .head_mut(ti)
+            .transitions
+            .retain(|_| keep.next().unwrap_or(false));
+        dropped += prev - after.tracks.at(ti).transitions.len();
+    }
+    for (ti, bad) in drop_indices {
+        let prev = after.tracks.at(ti).transitions.len();
+        let mut idx = 0usize;
+        after.tracks.head_mut(ti).transitions.retain(|_| {
+            let keep = !bad.contains(&idx);
+            idx += 1;
+            keep
+        });
+        dropped += prev - after.tracks.at(ti).transitions.len();
     }
     dropped
 }
@@ -1143,5 +1261,62 @@ mod tests {
         let t0 = make(both_zero);
         assert_eq!(audio_kind_of(&t0), Some(both_zero));
         assert_eq!(cross_fade_curves(&t0), Some((Curve::ZeroDb, Curve::ZeroDb)));
+    }
+
+    #[test]
+    fn prune_after_skips_non_placement_edits_and_drops_broken_transitions() {
+        use super::*;
+        use crate::model::{Generator, Settings, Timeline, Track};
+
+        let mut p = Project::new(Settings::default());
+        p.timelines = vec![Timeline {
+            id: "t1".into(),
+            name: "Main".into(),
+            ..Timeline::default()
+        }]
+        .into();
+        p.recent = vec!["t1".into()];
+        let c1 = Clip {
+            id: "c1".into(),
+            start: 0,
+            duration: 50,
+            video: true,
+            enabled: true,
+            generator: Some(Generator::GreyScale),
+            ..Clip::default()
+        };
+        let c2 = Clip {
+            id: "c2".into(),
+            start: 50,
+            duration: 50,
+            video: true,
+            enabled: true,
+            generator: Some(Generator::GreyScale),
+            ..Clip::default()
+        };
+        let tr = Transition {
+            id: "x1".into(),
+            from: Some("c1".into()),
+            to: Some("c2".into()),
+            before: 5,
+            after: 5,
+            otio: serde_json::json!({}).into(),
+        };
+        p.tracks = vec![Track {
+            clips: vec![c1, c2].into(),
+            transitions: vec![tr].into(),
+            ..Track::new("V1", TrackKind::Video)
+        }]
+        .into();
+
+        let mut toggled = p.clone();
+        toggled.tracks.clip_mut(0, 0).enabled = false;
+        assert_eq!(prune_after(&p, &mut toggled), 0);
+        assert_eq!(toggled.tracks.at(0).transitions.len(), 1);
+
+        let mut gapped = p.clone();
+        gapped.tracks.clip_mut(0, 1).start = 60;
+        assert_eq!(prune_after(&p, &mut gapped), 1);
+        assert!(gapped.tracks.at(0).transitions.is_empty());
     }
 }

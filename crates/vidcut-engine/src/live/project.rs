@@ -63,6 +63,10 @@ impl OpenProject {
         self.editor.project()
     }
 
+    pub(crate) fn project_arc(&self) -> Arc<Project> {
+        self.editor.project_arc()
+    }
+
     pub(crate) fn steps(&mut self) -> Result<Arc<Steps>> {
         self.editor.history_steps(&mut self.steps)
     }

@@ -10,6 +10,7 @@ use vidcut_project::model::{
     Clip, ClipAudio, Clips, Copied, Grab, Grade, Media, Project, SharedNode, Sheet,
     TimelineSettings, TrackKind, TrackView,
 };
+use vidcut_project::shared::{Shared, SharedVec};
 use vidcut_project::time::Rational;
 
 fn sound_on_video(t: TrackView<'_>, v: &mut Vec<String>) {
@@ -251,6 +252,9 @@ fn same_ground(a: &Project, b: &Project) -> bool {
 }
 
 fn lengths(p: &Project) -> Vec<(&str, Rational, i64, bool)> {
+    if p.compounds.is_empty() && p.nested.is_empty() {
+        return Vec::new();
+    }
     let held: HashSet<&str> = edited::tracks(p)
         .flat_map(|(_, t)| t.compounds_held())
         .collect();
@@ -279,27 +283,165 @@ fn kept<T: PartialEq>(a: &[T], b: &[T]) -> bool {
     std::ptr::eq(a, b) || a == b
 }
 
+fn clip_validation_same(was: &Clip, now: &Clip) -> bool {
+    let Clip {
+        enabled: _,
+        name: _,
+        rendered: _,
+        grade_modified: _,
+        id,
+        media,
+        start,
+        duration,
+        source_in,
+        phase,
+        video,
+        audio,
+        effects,
+        generator,
+        title,
+        adjustment,
+        picture,
+        compound,
+        speed,
+        retime,
+        color,
+        render_cache,
+        link,
+        linked_at,
+        color_group,
+        angle,
+        versions,
+        takes,
+        camera_raw,
+        sound_channels,
+        markers,
+    } = was;
+    let same_pic = match (picture, &now.picture) {
+        (None, None) => true,
+        (Some(a), Some(b)) => Shared::ptr_eq(a, b) || a == b,
+        _ => false,
+    };
+    id == &now.id
+        && media == &now.media
+        && *start == now.start
+        && *duration == now.duration
+        && *source_in == now.source_in
+        && *phase == now.phase
+        && *video == now.video
+        && audio == &now.audio
+        && effects == &now.effects
+        && generator == &now.generator
+        && title == &now.title
+        && *adjustment == now.adjustment
+        && same_pic
+        && compound == &now.compound
+        && speed == &now.speed
+        && *retime == now.retime
+        && color == &now.color
+        && *render_cache == now.render_cache
+        && *link == now.link
+        && *linked_at == now.linked_at
+        && color_group == &now.color_group
+        && *angle == now.angle
+        && versions == &now.versions
+        && takes == &now.takes
+        && camera_raw == &now.camera_raw
+        && sound_channels == &now.sound_channels
+        && markers == &now.markers
+}
+
+fn heads_unchanged(a: &Project, b: &Project) -> bool {
+    a.media.same(&b.media)
+        && a.bins == b.bins
+        && a.color_groups == b.color_groups
+        && a.shared_nodes == b.shared_nodes
+        && SharedVec::ptr_eq(&a.compounds, &b.compounds)
+        && SharedVec::ptr_eq(&a.timelines, &b.timelines)
+        && SharedVec::ptr_eq(&a.markers, &b.markers)
+        && SharedVec::ptr_eq(&a.subtitles, &b.subtitles)
+        && a.tape_marks == b.tape_marks
+        && a.speakers == b.speakers
+        && a.groups == b.groups
+        && a.stills == b.stills
+        && a.tracks.len() == b.tracks.len()
+        && a.tracks.iter().zip(&b.tracks).all(|(x, y)| {
+            x.head.id == y.head.id
+                && x.kind == y.kind
+                && x.layers.len() == y.layers.len()
+                && x.head.transitions == y.head.transitions
+                && x.head.automation == y.head.automation
+                && x.muted == y.muted
+                && x.solo == y.solo
+                && x.solo_safe == y.solo_safe
+                && x.volume_db == y.volume_db
+                && x.voice_isolation == y.voice_isolation
+                && x.dialogue_leveler == y.dialogue_leveler
+                && x.duck == y.duck
+                && x.inserts == y.inserts
+                && x.effects_in == y.effects_in
+                && x.effects_order == y.effects_order
+                && x.trim_db == y.trim_db
+                && x.polarity == y.polarity
+                && x.equalizer == y.equalizer
+                && x.dynamics == y.dynamics
+                && x.pan == y.pan
+                && x.pan_on == y.pan_on
+                && x.video_enabled == y.video_enabled
+                && x.format == y.format
+                && x.outputs == y.outputs
+                && x.sends == y.sends
+                && x.vca == y.vca
+                && x.automation_armed == y.automation_armed
+                && x.monitor == y.monitor
+                && x.adc == y.adc
+                && x.position_lock == y.position_lock
+        })
+}
+
 fn edits_fit(before: &Project, p: &Project) -> bool {
+    let of = edited::sheets(p).next().and_then(|(_, of, _)| of);
+    let Some((_, _, was)) = edited::sheets(before).find(|s| s.1 == of) else {
+        return false;
+    };
+    let fast_heads = heads_unchanged(before, p);
+    let edited = p.tracks.edited(was.tracks);
+    let all_same = fast_heads
+        && edited.iter().all(|e| match (e.was, e.now) {
+            (Some(w), Some(n)) => {
+                w.track == n.track && w.layer == n.layer && clip_validation_same(w.clip, n.clip)
+            }
+            _ => false,
+        });
+    if all_same {
+        return true;
+    }
     let mut v = Vec::new();
     let known = whole(p, &mut v);
     let mut names = Names::besides(&known.ids);
     heads(p, &mut names, &mut v);
     let clip_id = |id: &&str| p.tracks.find(id).is_some();
-    if !v.is_empty() || known.ids.iter().chain(&names.own).any(clip_id) {
+    let any_new_clip = edited
+        .iter()
+        .any(|e| matches!((e.was, e.now), (None, Some(_)) | (Some(_), Some(_)) if e.was.map(|w| w.clip.id.as_str()) != e.now.map(|n| n.clip.id.as_str())));
+    if !v.is_empty()
+        || ((!fast_heads || any_new_clip) && known.ids.iter().chain(&names.own).any(clip_id))
+    {
         return false;
     }
-    let of = edited::sheets(p).next().and_then(|(_, of, _)| of);
-    let Some((_, _, was)) = edited::sheets(before).find(|s| s.1 == of) else {
-        return false;
-    };
     let places: HashMap<&str, usize> = (p.tracks.iter().enumerate())
         .map(|(i, t)| (t.head.id.as_str(), i))
         .collect();
     let mut new_markers = HashSet::new();
-    for e in p.tracks.edited(was.tracks) {
+    for e in edited {
         let Some(now) = e.now else {
             continue;
         };
+        if e.was.is_some_and(|w| {
+            w.track == now.track && w.layer == now.layer && clip_validation_same(w.clip, now.clip)
+        }) {
+            continue;
+        }
         let c = now.clip;
         let Some((i, row, at)) = places.get(now.track).and_then(|&i| {
             let row = p.tracks.at(i).row(now.layer)?;
@@ -1023,5 +1165,39 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vidcut_project::model::{Generator, Settings, Track};
+
+    #[test]
+    fn after_edit_matches_full_violations_for_toggle_and_broken_clip() {
+        let mut p = Project::new(Settings::default());
+        let c = Clip {
+            id: "c1".into(),
+            start: 0,
+            duration: 40,
+            video: true,
+            enabled: true,
+            generator: Some(Generator::GreyScale),
+            ..Clip::default()
+        };
+        p.tracks = vec![Track {
+            clips: vec![c].into(),
+            ..Track::new("V1", TrackKind::Video)
+        }]
+        .into();
+
+        let mut toggled = p.clone();
+        toggled.tracks.clip_mut(0, 0).enabled = false;
+        assert_eq!(after_edit(&p, &toggled), violations(&toggled));
+
+        let mut bad = p.clone();
+        bad.tracks.clip_mut(0, 0).duration = 0;
+        assert_eq!(after_edit(&p, &bad), violations(&bad));
+        assert!(!violations(&bad).is_empty());
     }
 }

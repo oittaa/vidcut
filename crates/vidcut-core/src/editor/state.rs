@@ -114,14 +114,14 @@ pub(super) fn over(len: usize) -> usize {
 }
 
 pub struct Editor {
-    project: Project,
+    project: Arc<Project>,
     history: History,
     moved: Vec<Moved>,
     pub(crate) db: Option<HistoryDb>,
     base_counts: (usize, usize),
     db_generation: u64,
     saved_head: Option<(std::path::PathBuf, u64, i64)>,
-    saved: Option<Project>,
+    saved: Option<Arc<Project>>,
     entry_cache: EntryCache,
     opened: Option<u64>,
 }
@@ -133,7 +133,7 @@ impl Editor {
     pub fn new(project: Project, mut history: History) -> Self {
         history.undo.drain(..over(history.undo.len()));
         Self {
-            project,
+            project: Arc::new(project),
             history,
             moved: Vec::new(),
             db: None,
@@ -155,7 +155,7 @@ impl Editor {
         db: HistoryDb,
         base_counts: (usize, usize),
         db_generation: u64,
-        saved: Option<Project>,
+        saved: Option<Arc<Project>>,
     ) -> Self {
         Self {
             db: Some(db),
@@ -176,8 +176,12 @@ impl Editor {
         &self.project
     }
 
+    pub fn project_arc(&self) -> Arc<Project> {
+        self.project.clone()
+    }
+
     pub(crate) fn saved_state(&self) -> Option<&Project> {
-        self.saved.as_ref()
+        self.saved.as_deref()
     }
 
     pub(crate) fn has_db(&self) -> bool {
@@ -202,7 +206,7 @@ impl Editor {
         base_counts: (usize, usize),
         db_generation: u64,
         seq: Option<i64>,
-        project: Project,
+        project: Arc<Project>,
         added: Vec<Added>,
     ) {
         self.moved.clear();
@@ -307,7 +311,7 @@ impl Editor {
 
     pub(crate) fn project_at(&self, step: usize) -> Result<Project> {
         let (u, _) = self.history_counts();
-        self.project_between(self.project.clone(), u, step)
+        self.project_between((*self.project).clone(), u, step)
     }
 
     pub(crate) fn project_between(
@@ -526,7 +530,7 @@ impl Editor {
             Some(held) => held.now.clone(),
             None => powergrades_for(&request, env)?,
         };
-        let mut working = self.project.clone();
+        let mut working = (*self.project).clone();
         let mut parts = Vec::new();
         let result = run(
             &mut working,
@@ -566,7 +570,7 @@ impl Editor {
             ..Step::default()
         };
         let mut warnings = Vec::new();
-        let dropped = vidcut_project::transitions::prune(&mut working);
+        let dropped = vidcut_project::transitions::prune_after(&self.project, &mut working);
         if dropped > 0 {
             warnings.push(vidcut_project::transitions::dropped(dropped));
         }
@@ -602,7 +606,7 @@ impl Editor {
             false => Pass::Prepare,
         };
         let mut pg = powergrades_for(&request, env)?;
-        let mut copy = self.project.clone();
+        let mut copy = (*self.project).clone();
         run(&mut copy, &mut pg, &request, env, playhead, pass, None).map(drop)
     }
 
@@ -628,7 +632,10 @@ impl Editor {
             });
         }
         let (clips, spans) = vidcut_commands::steps::places(&self.project, &working);
-        let change = match (changed(&mut self.project, &mut working), &pg_change) {
+        let change = match (
+            changed(Arc::make_mut(&mut self.project), &mut working),
+            &pg_change,
+        ) {
             (Some(c), _) => c,
             (None, Some(_)) => Change::Fields(BTreeMap::new()),
             (None, None) => {
@@ -650,7 +657,7 @@ impl Editor {
         let now = now_ms();
         working.rev = self.project.rev + 1;
         working.edited = Some(now);
-        self.project = working;
+        self.project = Arc::new(working);
         self.push(Entry {
             step: Step {
                 time: Some(now),
@@ -754,7 +761,7 @@ impl Editor {
                 let (p, _, _, pg) = self.stepped((after - u) as u32, false)?;
                 (p, Some(Moved::Redo((after - u) as u32)), pg)
             }
-            std::cmp::Ordering::Equal => (self.project.clone(), None, Vec::new()),
+            std::cmp::Ordering::Equal => ((*self.project).clone(), None, Vec::new()),
         };
         let mut moved: Vec<Moved> = back.into_iter().collect();
         let at = climb_with_pg(
@@ -784,7 +791,7 @@ impl Editor {
         let now = now_ms();
         project.rev = self.project.rev + 1;
         project.edited = Some(now);
-        self.project = project;
+        self.project = Arc::new(project);
         self.moved.extend(moved.into_iter().map(|m| match m {
             Moved::Step(mut e) => {
                 e.step.restored = Some(now);
@@ -862,7 +869,7 @@ impl Editor {
                 )));
             }
         }
-        let mut working = self.project.clone();
+        let mut working = (*self.project).clone();
         if let Err(e) = undo_step(&mut working, &target.change, false) {
             let why = match self.in_the_way(&target.change, later) {
                 Some(j) => format!(
@@ -876,7 +883,7 @@ impl Editor {
         }
         working.next_id = self.project.next_id.clone();
         let mut warnings = Vec::new();
-        let dropped = vidcut_project::transitions::prune(&mut working);
+        let dropped = vidcut_project::transitions::prune_after(&self.project, &mut working);
         if dropped > 0 {
             warnings.push(vidcut_project::transitions::dropped(dropped));
         }
@@ -915,7 +922,7 @@ impl Editor {
     }
 
     fn in_the_way(&self, change: &Change, later: &[Entry]) -> Option<usize> {
-        let mut then = self.project.clone();
+        let mut then = (*self.project).clone();
         for (j, e) in later.iter().enumerate().rev() {
             undo_step(&mut then, &e.change, false).ok()?;
             if undo_step(&mut then.clone(), change, false).is_ok() {
@@ -929,14 +936,14 @@ impl Editor {
         let mut project = project;
         let (clips, spans) = vidcut_commands::steps::places(&self.project, &project);
         let kind = Some("file".to_string());
-        let change = changed(&mut self.project, &mut project)
+        let change = changed(Arc::make_mut(&mut self.project), &mut project)
             .unwrap_or_else(|| Change::Fields(Default::default()));
         let now = now_ms();
         project.rev = project.rev.max(self.project.rev + 1);
         if project.edited == self.project.edited {
             project.edited = Some(now);
         }
-        self.project = project;
+        self.project = Arc::new(project);
         self.push(Entry {
             step: Step {
                 label: EXTERNAL.into(),
@@ -980,7 +987,7 @@ impl Editor {
                 if undo { "undo" } else { "redo" }
             )));
         }
-        let mut project = self.project.clone();
+        let mut project = (*self.project).clone();
         #[cfg(debug_assertions)]
         let mut json = super::diff::to_json(&self.project);
         let fits = |e: String| Error::internal(format!("the undo history doesn't fit: {e}"));
@@ -1015,12 +1022,12 @@ impl Editor {
     }
 
     fn recorded(&mut self, request: &Request, dry_run: bool) -> Result<Response> {
-        let mut working = self.project.clone();
+        let mut working = (*self.project).clone();
         let result = ops::render::change(&mut working, request)?;
         let changes = diff(&self.project, &working);
         if !dry_run {
             working.rev = self.project.rev + 1;
-            self.project = working;
+            self.project = Arc::new(working);
         }
         Ok(Response {
             rev: self.project.rev,
@@ -1071,7 +1078,7 @@ impl Editor {
         powergrades_moved(env, &pg_ops)?;
         project.rev = self.project.rev + 1;
         project.edited = Some(now_ms());
-        self.project = project;
+        self.project = Arc::new(project);
         if self.db.is_none() {
             self.history = history;
         }

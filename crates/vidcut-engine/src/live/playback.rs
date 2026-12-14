@@ -129,22 +129,39 @@ impl Live {
                 Err(e) => pg_err = Some(e.message),
             }
         }
+        let prev_snap = self.project_snap.as_ref();
+        let prev_project = prev_snap.map(|s| s.project.clone());
         let p = open.project();
-        let fonts: Arc<[_]> = p.fonts().into();
-        let fonts_changed = (self.project_snap.as_ref()).is_none_or(|s| s.fonts != fonts);
-        self.missing_watch.watch(
-            p.pool_media()
-                .map(|m| (m.id.clone(), m.path.clone()))
-                .collect(),
-            p.pool_media()
-                .filter_map(|m| Some((m.id.clone(), m.proxy.as_ref()?.path_in(&folder))))
-                .collect(),
-        );
+        let media_changed = prev_project
+            .as_deref()
+            .is_none_or(|prev| !prev.media.same(&p.media));
         let proxy_dir_changed = *self.proxy_dir != *folder;
+        let fonts: Arc<[_]> = if media_changed {
+            p.fonts().into()
+        } else {
+            prev_snap
+                .map(|s| s.fonts.clone())
+                .unwrap_or_else(|| p.fonts().into())
+        };
+        let fonts_changed = prev_snap.is_none_or(|s| s.fonts != fonts);
+        if media_changed || proxy_dir_changed {
+            self.missing_watch.watch(
+                p.pool_media()
+                    .map(|m| (m.id.clone(), m.path.clone()))
+                    .collect(),
+                p.pool_media()
+                    .filter_map(|m| Some((m.id.clone(), m.proxy.as_ref()?.path_in(&folder))))
+                    .collect(),
+            );
+        }
         self.proxy_dir = Arc::from(folder);
-        let mut fresh = p.clone();
-        vidcut_core::editor::masks_refreshed(&mut fresh);
-        let project = Arc::new(fresh);
+        let project = if vidcut_core::editor::masked(p) {
+            let mut fresh = p.clone();
+            vidcut_core::editor::masks_refreshed(&mut fresh);
+            Arc::new(fresh)
+        } else {
+            open.project_arc()
+        };
         let path = open.store.path().to_path_buf();
         if let Some(msg) = pg_err {
             self.notice(msg, true);
@@ -160,10 +177,16 @@ impl Live {
             }
             None => Default::default(),
         };
-        let prev_project = self.project_snap.as_ref().map(|s| s.project.clone());
         let was = self.project_snap.as_ref().filter(|s| s.path == path);
         let prev_colors = was.map(|s| s.colors);
-        let colors = self.colors_of(&project, prev_colors);
+        let same_colors_input = prev_project.as_deref().is_some_and(|prev| {
+            !media_changed
+                && prev.settings == project.settings
+                && prev.timeline_colors() == project.timeline_colors()
+                && vidcut_project::shared::SharedVec::ptr_eq(&prev.compounds, &project.compounds)
+                && prev.tracks.same(&project.tracks)
+        });
+        let colors = self.colors_of(&project, prev_colors, same_colors_input);
         self.history_preview = None;
         self.preview_wanted = None;
         self.project_snap = Some(ProjectSnap {
@@ -174,12 +197,49 @@ impl Live {
             fonts,
         });
         let p = &*project;
-        let media: HashSet<String> = p.pool_media().map(|m| m.id.clone()).collect();
-        self.selection.media.retain(|m| media.contains(m));
-        self.selection.clips.retain(|c| p.clip(c).is_some());
-        self.selection.thumbnails.retain(|c| p.clip(c).is_some());
-        self.selection.stills.retain(|s| p.still(s).is_some());
-        self.selection.cues.retain(|c| p.cue(c).is_some());
+        if media_changed {
+            self.selection.media.retain(|m| p.pooled(m).is_some());
+            if self
+                .source_media
+                .as_ref()
+                .is_some_and(|m| p.pooled(m).is_none())
+            {
+                self.source_media = None;
+            }
+        }
+        match prev_project.as_deref() {
+            Some(prev) if prev.sheet_key() == p.sheet_key() => {
+                if !prev.tracks.same(&p.tracks) {
+                    let removed: HashSet<&str> = p
+                        .tracks
+                        .edited(&prev.tracks)
+                        .into_iter()
+                        .filter_map(|e| e.was.map(|s| s.clip.id.as_str()))
+                        .filter(|id| p.tracks.find(id).is_none())
+                        .collect();
+                    if !removed.is_empty() {
+                        self.selection
+                            .clips
+                            .retain(|c| !removed.contains(c.as_str()));
+                        self.selection
+                            .thumbnails
+                            .retain(|c| !removed.contains(c.as_str()));
+                    }
+                }
+                if prev.stills != p.stills {
+                    self.selection.stills.retain(|s| p.still(s).is_some());
+                }
+                if !vidcut_project::shared::SharedVec::ptr_eq(&prev.subtitles, &p.subtitles) {
+                    self.selection.cues.retain(|c| p.cue(c).is_some());
+                }
+            }
+            _ => {
+                self.selection.clips.retain(|c| p.clip(c).is_some());
+                self.selection.thumbnails.retain(|c| p.clip(c).is_some());
+                self.selection.stills.retain(|s| p.still(s).is_some());
+                self.selection.cues.retain(|c| p.cue(c).is_some());
+            }
+        }
         self.selection.keep_order();
         if let Some(t) = self.source_timeline.as_mut()
             && let Some(c) = p.clip(&t.clip)
@@ -193,13 +253,6 @@ impl Live {
                 t.marks = timeline_marks(p, c, m);
                 self.sync_loop();
             }
-        }
-        if self
-            .source_media
-            .as_ref()
-            .is_some_and(|m| !media.contains(m))
-        {
-            self.source_media = None;
         }
         let compound_open = self.source_compound.is_some();
         if self
@@ -218,7 +271,9 @@ impl Live {
             self.source_loaded_timeline = None;
         }
         let _ = response;
-        self.check_media();
+        if media_changed || proxy_dir_changed {
+            self.check_media();
+        }
         self.schedule_timeline();
         self.switch_playhead();
         if fonts_changed
@@ -236,7 +291,12 @@ impl Live {
         self.dirty = true;
     }
 
-    fn colors_of(&mut self, p: &Arc<Project>, was: Option<TimelineSpace>) -> TimelineSpace {
+    fn colors_of(
+        &mut self,
+        p: &Arc<Project>,
+        was: Option<TimelineSpace>,
+        same_input: bool,
+    ) -> TimelineSpace {
         self.uncolored = None;
         self.color_gen += 1;
         if let Some(colors) = render::unpictured_colors(p) {
@@ -245,6 +305,9 @@ impl Live {
         let Some(was) = was else {
             return render::timeline_colors(p);
         };
+        if same_input {
+            return was;
+        }
         self.uncolored = Some((self.color_gen, p.clone()));
         self.color_next();
         was

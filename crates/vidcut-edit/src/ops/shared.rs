@@ -4,6 +4,7 @@ use vidcut_project::effect_keys::Keyed;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::grade::{current, shared_part};
 use vidcut_project::model::{Copied, Grade, GradeNode, GradeVersion, Media, Project, SharedNode};
+use vidcut_project::shared::Shared;
 use vidcut_project::time::Rational;
 
 use super::grade;
@@ -202,7 +203,16 @@ fn edited_stale(before: &Project, p: &Project) -> bool {
             (m.remote_versions.iter()).filter_map(|v| Some((v, v.raw().grade.as_ref()?)));
         grades.any(|(v, g)| any(g, v.fps()))
     };
-    let mut clips = edited::clips(before, p).into_iter();
+    let mut clips = edited::clips(before, p).into_iter().filter(|e| {
+        !e.was.is_some_and(|w| {
+            let same_pic = match (&w.picture, &e.now.picture) {
+                (None, None) => true,
+                (Some(a), Some(b)) => Shared::ptr_eq(a, b),
+                _ => false,
+            };
+            same_pic && w.versions == e.now.versions
+        })
+    });
     clips.any(|e| (e.now.grades()).any(|g| any(g, edited::rate(p, e.held))))
         || (p.timelines.iter()).any(|t| {
             let fps = t.own.map_or(p.settings.fps, |o| o.fps);

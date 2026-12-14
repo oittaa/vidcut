@@ -871,7 +871,7 @@ impl Store {
                     (commit.meta.undo, commit.meta.redo),
                     commit.meta.generation,
                     commit.seq,
-                    editor.project().clone(),
+                    editor.project_arc(),
                     commit.added,
                 );
                 Ok(s)
@@ -901,12 +901,13 @@ impl Store {
             load_project_from_conn(conn, &self.path, self.dir(), Some(&self.blob_hashes))?;
         let meta = HistoryDb::read_meta_in(conn)?;
         if !meta.external_dirty {
+            let arc = Arc::new(project);
             return Ok(Editor::on_db(
-                project.clone(),
+                (*arc).clone(),
                 self.history_db(),
                 (meta.undo, meta.redo),
                 meta.generation,
-                Some(project),
+                Some(arc),
             ));
         }
         let Some(mut last) = HistoryDb::last_saved_in(conn, self.dir()) else {
@@ -962,12 +963,13 @@ impl Store {
                 load_project_from_conn(tx, &self.path, self.dir(), Some(&self.blob_hashes))?;
             Ok((project, HistoryDb::read_meta_in(tx)?))
         })?;
+        let arc = Arc::new(project);
         Ok(Editor::on_db(
-            project.clone(),
+            (*arc).clone(),
             self.history_db(),
             (meta.undo, meta.redo),
             meta.generation,
-            Some(project),
+            Some(arc),
         ))
     }
 
@@ -1050,7 +1052,7 @@ impl Store {
             (commit.meta.undo, commit.meta.redo),
             commit.meta.generation,
             commit.seq,
-            editor.project().clone(),
+            editor.project_arc(),
             commit.added,
         );
         *last_dv = Some(query_data_version(conn, &self.path)?);
@@ -1072,7 +1074,7 @@ impl Store {
                 (commit.meta.undo, commit.meta.redo),
                 commit.meta.generation,
                 commit.seq,
-                editor.project().clone(),
+                editor.project_arc(),
                 commit.added,
             );
             Ok(saved)

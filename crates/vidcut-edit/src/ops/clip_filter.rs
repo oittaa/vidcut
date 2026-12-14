@@ -6,6 +6,7 @@ use vidcut_project::lookup::clip_filter::{
     MODIFIED_HOURS, admits_at, source_of, strip, strip_at, top_at,
 };
 use vidcut_project::model::{Clip, ClipFilter, Grade, Project, Tracks};
+use vidcut_project::shared::Shared;
 
 pub(crate) fn check(p: &Project, f: &ClipFilter) -> Result<()> {
     match f {
@@ -206,12 +207,19 @@ pub fn after_edit(before: &Project, after: &mut Project, now_ms: u64) {
         id.and_then(|gid| before.color_group(gid))
             .is_some_and(|g| g.pre.is_some() || g.post.is_some())
     };
+    let same_own_grades = |was: &Clip, now: &Clip| match (&was.picture, &now.picture) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            Shared::ptr_eq(a, b) || (a.grade == b.grade && a.pre_clip_grade == b.pre_clip_grade)
+        }
+        _ => own_grades(was) == own_grades(now),
+    };
     let regraded = |was: &Clip, now: &Clip| {
         let (old_group, new_group) = (was.color_group.as_deref(), now.color_group.as_deref());
         let switched = new_group != old_group
             && (before_graded(old_group)
                 || new_group.is_some_and(|gid| after_graded_groups.contains(gid)));
-        switched || own_grades(was) != own_grades(now)
+        switched || !same_own_grades(was, now)
     };
     let mut stale: Vec<(Held, String)> = edited::clips(before, after)
         .into_iter()
