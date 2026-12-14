@@ -9,7 +9,6 @@ mod bus_format;
 mod bus_sends;
 mod cache_manager;
 mod camera_raw;
-mod cells;
 mod clip_filter;
 mod clip_info;
 mod clipboard;
@@ -32,7 +31,6 @@ mod file_manager;
 mod fillers;
 mod flags;
 mod folders;
-pub mod frame;
 mod gallery;
 mod generator_browser;
 mod grade_curves;
@@ -162,7 +160,7 @@ pub fn run_wrapped(
                     let most = adapter.limits();
                     wgpu::DeviceDescriptor {
                         label: Some("vidcut"),
-                        required_features: vidcut_av::screen::features(adapter),
+                        required_features: crate::bridge::features(adapter),
                         required_limits: wgpu::Limits {
                             max_texture_dimension_2d: most.max_texture_dimension_2d,
                             max_storage_buffer_binding_size: most.max_storage_buffer_binding_size,

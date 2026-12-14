@@ -289,7 +289,7 @@ impl Workspace {
     }
 
     pub(super) fn start_gesture(&mut self, gesture: Gesture, press: Pos2, upper: bool) {
-        if vidcut_av::debug() {
+        if bridge::debug() {
             eprintln!("[gesture] {gesture:?}");
         }
         self.show_timeline();

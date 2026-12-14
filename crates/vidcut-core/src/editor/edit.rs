@@ -119,6 +119,18 @@ pub fn preview(p: &mut Project, requests: &[Request], env: &dyn Env) -> Result<(
     Ok(())
 }
 
+pub fn outcome(p: &Project, request: &Request, env: &dyn Env) -> Result<Project> {
+    let mut q = p.clone();
+    let commands = match request {
+        Request::Project(ProjectCommand::Apply { commands, .. }) => commands.as_slice(),
+        one => std::slice::from_ref(one),
+    };
+    for one in commands {
+        mutate(&mut q, &mut PowerGrades::default(), one, env, None, true)?;
+    }
+    Ok(q)
+}
+
 pub(super) fn mutate(
     p: &mut Project,
     pg: &mut PowerGrades,

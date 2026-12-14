@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use vidcut_project::render_cache::{Part, Reason};
 
-use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::render::{CacheFrames, Image, MatteFile, Placed, RenderPlan, Shape, VideoPiece};
@@ -10,70 +10,13 @@ use vidcut_project::disk_cache::{KEYS, MADE, MARKS};
 use vidcut_project::lru::ByBytes;
 use vidcut_project::model::{
     AlphaMode, ClipCache, CompositeMode, Effect, Grade, Media, MediaFile, Project, RenderCache,
-    Retime, Upscale, Upscaler,
+    Upscale, Upscaler,
 };
 use vidcut_project::preferences::{CacheCodec, ProxyCodec, RenderCachePrefs};
 
 pub type Key = [u8; 16];
 
 pub const FILE: &str = "mkv";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Reason {
-    On,
-    Effect,
-    Media,
-    Speed,
-    Retime(Retime),
-    AiRetime(Retime),
-    Upscale(Upscaler),
-    Transition,
-    Opacity,
-    Composite,
-    Drops,
-}
-
-impl Reason {
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::On => "Render Cache On",
-            Self::Effect => "Render Cache Effect",
-            Self::Media => "Slow Media",
-            Self::Speed => "Speed Change",
-            Self::Retime(_) => "Retime Process",
-            Self::AiRetime(_) => "AI Retime Process",
-            Self::Upscale(_) => "AI Upscale",
-            Self::Transition => "Transition",
-            Self::Opacity => "Opacity",
-            Self::Composite => "Composite Mode",
-            Self::Drops => "Drops Frames",
-        }
-    }
-
-    fn clip(self) -> bool {
-        matches!(
-            self,
-            Self::On
-                | Self::Effect
-                | Self::Media
-                | Self::Speed
-                | Self::Retime(_)
-                | Self::AiRetime(_)
-                | Self::Upscale(_)
-        )
-    }
-
-    fn user(self, prefs: &RenderCachePrefs) -> bool {
-        match self {
-            Self::On | Self::Effect => true,
-            Self::Transition => prefs.transitions,
-            Self::Opacity | Self::Composite => prefs.composites,
-            Self::AiRetime(_) | Self::Upscale(_) => prefs.ai,
-            Self::Media | Self::Speed | Self::Retime(_) | Self::Drops => false,
-        }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Look {
@@ -624,30 +567,6 @@ fn digest(parts: &[&[u8]]) -> Key {
 
 pub fn hex(key: &Key) -> String {
     key.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Part {
-    pub start: i64,
-    pub frames: i64,
-    pub reasons: Vec<Reason>,
-    pub cached: Vec<(i64, i64)>,
-    pub upscales: Vec<Upscale>,
-    pub retimes: Vec<Retime>,
-}
-
-impl Part {
-    pub fn cached_frames(&self) -> i64 {
-        self.cached.iter().map(|(a, b)| b - a).sum()
-    }
-
-    pub fn holds(&self, frame: i64) -> bool {
-        (self.start..self.start + self.frames).contains(&frame)
-    }
-
-    pub fn has(&self, frame: i64) -> bool {
-        self.cached.iter().any(|&(a, b)| (a..b).contains(&frame))
-    }
 }
 
 const KEYS_BYTES: usize = 64 << 20;
@@ -1420,10 +1339,11 @@ fn is_lower_hex(text: &str, len: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Cache, Index, Look, Reason, Setup, is_cache_file, is_cache_video, reasons};
+    use super::{Cache, Index, Look, Setup, is_cache_file, is_cache_video, reasons};
     use crate::render::{Placed, RenderPlan, Shape, VideoPiece};
     use vidcut_project::model::{Project, RenderCache, Settings, Upscale};
     use vidcut_project::preferences::{CacheCodec, ProxyCodec, RenderCachePrefs};
+    use vidcut_project::render_cache::Reason;
     use vidcut_project::time::Rational;
 
     #[test]

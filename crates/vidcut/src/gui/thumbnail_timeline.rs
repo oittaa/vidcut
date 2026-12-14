@@ -1,10 +1,9 @@
-use std::cell::OnceCell;
+use crate::bridge;
 use std::sync::Arc;
 
 use eframe::egui::{self, Rect, RichText, Sense, pos2, vec2};
 use serde_json::json;
 use vidcut_commands::{ClipLabel, Page};
-use vidcut_plan::render::VideoPiece;
 use vidcut_project::model::{Clip, Media, Project, RenderRange};
 
 use super::color_groups::group_items;
@@ -41,7 +40,6 @@ struct Thumb {
     end: i64,
     media: String,
     look: String,
-    piece: OnceCell<Option<VideoPiece>>,
     timecode: String,
     name: String,
     codec: Option<String>,
@@ -191,7 +189,6 @@ fn thumbs(p: &Project, filtered: bool, now: u64) -> (Vec<Thumb>, Option<u64>) {
                 end: c.end(),
                 media: c.media.clone(),
                 look: look(p, &settings, c, media),
-                piece: OnceCell::new(),
                 timecode,
                 name: p.clip_name(c).unwrap_or_default(),
                 codec,
@@ -278,10 +275,9 @@ impl Workspace {
                                 && let Some(m) = p.media(&t.media)
                                 && let Some(texture) = self.clip_picture(ui.ctx(), p, m, t)
                             {
-                                let aspect =
-                                    tiles::media_aspect(m).unwrap_or(PICTURE.x / PICTURE.y);
+                                let aspect = m.aspect().unwrap_or(PICTURE.x / PICTURE.y);
                                 let shown = Rect::from_center_size(rect.center(), fit(aspect));
-                                texture.paint(&painter, shown, egui::Color32::WHITE);
+                                tiles::paint(&texture, &painter, shown, egui::Color32::WHITE);
                             }
                             if selected.contains(&t.clip) {
                                 let stroke = egui::Stroke::new(2.0, colors.error);
@@ -442,22 +438,17 @@ impl Workspace {
         p: &Project,
         m: &Media,
         t: &Thumb,
-    ) -> Option<tiles::Picture> {
+    ) -> Option<bridge::Picture> {
         let kept = self.tiles.as_ref()?;
-        let aspect = tiles::media_aspect(m)?;
+        let aspect = m.aspect()?;
         let height = tiles::tile_height(PICTURE.y * ctx.pixels_per_point());
         let width = (height as f32 * aspect).round().max(1.0) as u32;
-        let key = tiles::TileKey {
+        let key = bridge::TileKey {
             media: format!("{}@{}", t.clip, t.look),
             frame: t.start,
             height,
         };
-        kept.want(&key, || {
-            let piece = t
-                .piece
-                .get_or_init(|| vidcut_plan::render::graded_frame(p, &t.clip, t.start).ok());
-            Some(kept.clip_job(p, m, piece.clone()?, &key, width))
-        })
+        kept.want_graded(p, m, (&t.clip, t.start), &key, width)
     }
 
     fn render_clip(&self, a: i64, b: i64) {

@@ -1,9 +1,9 @@
+use crate::bridge::{self, Fonts};
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Stroke, Vec2, pos2, vec2};
 use serde_json::{Value, json};
-use vidcut_av::burn::FontSet;
-use vidcut_plan::render::Run;
 use vidcut_project::lru::Lru;
 use vidcut_project::model::{Clip, Project, Title, TitleKind, TitlePart, TrackKind};
+use vidcut_project::nesting::Run;
 
 use super::placing::Side;
 use super::timeline::tools::landing;
@@ -43,9 +43,9 @@ pub struct Grab {
     typed_outline: Option<[Pos2; 4]>,
     landing: Option<(String, Title, std::time::Instant, Title)>,
     sent: Option<(String, Title)>,
-    fonts: FontSet,
+    fonts: Fonts,
     boxes: Lru<(Title, (u32, u32)), [f32; 6], KEPT>,
-    letters: Lru<(Title, (u32, u32)), Vec<vidcut_av::burn::Letters>, KEPT>,
+    letters: Lru<(Title, (u32, u32)), Vec<vidcut_project::letters::Letters>, KEPT>,
 }
 
 #[derive(Debug, Clone)]
@@ -150,7 +150,7 @@ fn angle_of(v: Vec2) -> f32 {
 }
 
 fn line_bounds(
-    letters: &vidcut_av::burn::Letters,
+    letters: &vidcut_project::letters::Letters,
     picture: Rect,
     (w, h): (f32, f32),
 ) -> Option<(Rect, Pos2, f32, f32, f32)> {
@@ -175,7 +175,7 @@ fn line_bounds(
 }
 
 fn line_outline(
-    letters: &vidcut_av::burn::Letters,
+    letters: &vidcut_project::letters::Letters,
     picture: Rect,
     size: (f32, f32),
 ) -> Option<[Pos2; 4]> {
@@ -207,7 +207,7 @@ fn line_unturned(p: Pos2, pivot: Pos2, stretch: f32, sin: f32, cos: f32) -> Pos2
 }
 
 fn inside_line(
-    letters: &vidcut_av::burn::Letters,
+    letters: &vidcut_project::letters::Letters,
     picture: Rect,
     size: (f32, f32),
     p: Pos2,
@@ -220,7 +220,7 @@ fn inside_line(
 }
 
 fn pick_part(
-    letters: &[vidcut_av::burn::Letters],
+    letters: &[vidcut_project::letters::Letters],
     picture: Rect,
     size: (f32, f32),
     p: Pos2,
@@ -257,7 +257,7 @@ fn axis(t: &Title, side: Side) -> Vec2 {
 }
 
 impl Grab {
-    fn sync_fonts(&mut self, fonts: FontSet) {
+    fn sync_fonts(&mut self, fonts: Fonts) {
         if self.fonts != fonts {
             self.boxes.clear();
             self.letters.clear();
@@ -278,9 +278,7 @@ impl Grab {
             },
             ..t.clone()
         };
-        let s = vidcut_av::burn::title(&self.fonts, &upright, size.0, size.1, size.1)
-            .into_iter()
-            .next()?;
+        let s = bridge::title_picture(&self.fonts, &upright, size, size.1)?;
         let b = [
             s.x as f32,
             s.y as f32,
@@ -614,7 +612,10 @@ impl Workspace {
         }
     }
 
-    fn title_letters_for(&mut self, title: &Title) -> (Vec<vidcut_av::burn::Letters>, (u32, u32)) {
+    fn title_letters_for(
+        &mut self,
+        title: &Title,
+    ) -> (Vec<vidcut_project::letters::Letters>, (u32, u32)) {
         let fonts = self.fonts();
         self.timeline.title_grab.sync_fonts(fonts.clone());
         let size = self
@@ -624,7 +625,7 @@ impl Workspace {
         let letters = match self.timeline.title_grab.letters.get(&key) {
             Some(l) => l.clone(),
             None => {
-                let l = vidcut_av::burn::title_letters(&fonts, title, size.0, size.1, size.1);
+                let l = bridge::title_letters(&fonts, title, size);
                 self.timeline.title_grab.letters.insert(key, l.clone());
                 l
             }
@@ -735,14 +736,14 @@ impl Workspace {
         let (letters, size) = self.title_letters_for(&s.title);
         let (w, h) = (size.0 as f32, size.1 as f32);
         let run = s.run;
-        let drop = |b: &vidcut_av::burn::Letters| match run {
+        let drop = |b: &vidcut_project::letters::Letters| match run {
             Some(r) => {
                 r.top(0, f64::from(h), (b.lift.into(), b.travel.into())) as f32 - b.top as f32
             }
             None => 0.0,
         };
         if let Some(part) = part {
-            let picked: Vec<vidcut_av::burn::Letters> =
+            let picked: Vec<vidcut_project::letters::Letters> =
                 letters.into_iter().filter(|b| b.part == part).collect();
             let outline = picked
                 .first()
@@ -901,7 +902,7 @@ fn changed(held: &Held, at: i64) -> Option<Value> {
 mod tests {
     use super::{line_outline, pick_part};
     use eframe::egui::{Pos2, Rect, pos2};
-    use vidcut_av::burn::{Letter, Letters};
+    use vidcut_project::letters::{Letter, Letters};
     use vidcut_project::model::TitlePart;
 
     fn block(part: TitlePart, x: [f32; 2], y: [f32; 2]) -> Letters {

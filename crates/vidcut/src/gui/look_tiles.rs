@@ -1,13 +1,14 @@
 use std::collections::HashMap;
 
 use eframe::egui::{self, RichText, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions};
-use vidcut_av::burn::{FontSet, Sprite};
+use vidcut_project::letters::Sprite;
 use vidcut_project::looks::{Look, Styled};
-use vidcut_project::model::{Place, SubtitleOutline, SubtitleStyle};
+use vidcut_project::model::{SubtitleOutline, SubtitleStyle};
 
 use super::subtitles::shown_fonts;
 use super::title_browser::picture;
 use super::{dialog, theme};
+use crate::bridge::{self, Fonts};
 
 const SAMPLE: &str = "say it";
 const SAMPLE_WORDS: [i64; 2] = [0, 10];
@@ -15,7 +16,7 @@ const SAMPLE_SIZE: f64 = 0.34;
 const GAP: f32 = 8.0;
 const TILE: egui::Vec2 = egui::vec2((dialog::WIDTH - 4.0 * GAP) / 5.0, 44.0);
 
-fn sample(fonts: &FontSet, style: &SubtitleStyle, (w, h): (u32, u32)) -> Vec<Sprite> {
+fn sample(fonts: &Fonts, style: &SubtitleStyle, (w, h): (u32, u32)) -> Vec<Sprite> {
     let grown = SAMPLE_SIZE / style.text_fraction();
     let style = SubtitleStyle {
         size: Some(SAMPLE_SIZE),
@@ -27,12 +28,7 @@ fn sample(fonts: &FontSet, style: &SubtitleStyle, (w, h): (u32, u32)) -> Vec<Spr
         ..style.clone()
     };
     let shown = vidcut_project::subtitles::shown(SAMPLE, &SAMPLE_WORDS, &[], &style, 0, 30.0, None);
-    let cue = vidcut_av::burn::Painted {
-        shown: &shown,
-        place: Place::Middle,
-        style: &style,
-    };
-    vidcut_av::burn::paint(fonts, &[cue], w, h, 1080).all()
+    bridge::subtitle_picture(fonts, &shown, &style, (w, h))
 }
 
 pub(super) enum Took<'a> {
@@ -42,8 +38,8 @@ pub(super) enum Took<'a> {
 
 #[derive(Default)]
 pub(super) struct Tiles {
-    kept: HashMap<String, TextureHandle>,
-    shown: HashMap<String, TextureHandle>,
+    kept: HashMap<(Fonts, String), TextureHandle>,
+    shown: HashMap<(Fonts, String), TextureHandle>,
 }
 
 impl std::fmt::Debug for Tiles {
@@ -63,12 +59,10 @@ impl Tiles {
         size: (u32, u32),
     ) -> egui::TextureId {
         let fonts = shown_fonts(ctx);
-        let key = format!(
-            "fg={} {name} {}x{} {}",
-            fonts.id(),
-            size.0,
-            size.1,
-            serde_json::to_string(style).unwrap_or_default()
+        let style_key = serde_json::to_string(style).unwrap_or_default();
+        let key = (
+            fonts.clone(),
+            format!("{name} {}x{} {style_key}", size.0, size.1),
         );
         if let Some(shown) = self.shown.get(&key) {
             return shown.id();

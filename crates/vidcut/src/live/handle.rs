@@ -89,7 +89,7 @@ impl Handle {
         let _ = self.tx.send(Msg::PreviewGrade(grade));
     }
 
-    pub fn show_subtitles(&self, view: Option<vidcut_av::player::SubtitleView>) {
+    pub fn show_subtitles(&self, view: Option<vidcut_project::playback::SubtitleView>) {
         let _ = self.tx.send(Msg::Subtitles(view));
     }
 
@@ -194,17 +194,24 @@ impl Handle {
 pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
     let (tx, rx) = channel();
     let pid = std::process::id();
-    let (audio, budget, gpu_pictures) = match config.player {
-        Some(p) => (Some(p.audio), p.budget, p.gpu_pictures),
-        None => (None, vidcut_av::player::Budget::both(0), Vec::new()),
+    vidcut_av::player::set_budget(match config.viewer {
+        Some(_) => crate::preferences::player_budget(),
+        None => vidcut_av::player::Budget::both(0),
+    });
+    let viewer = config.viewer;
+    let notify: Arc<dyn Fn() + Send + Sync> = {
+        let (viewer, notify) = (viewer.clone(), config.notify);
+        Arc::new(move || {
+            notify();
+            if let Some(viewer) = &viewer {
+                viewer.wake();
+            }
+        })
     };
-    vidcut_av::player::set_budget(budget);
     let player = {
-        let (tx, notify) = (tx.clone(), config.notify.clone());
+        let (tx, notify) = (tx.clone(), notify.clone());
         Player::new(
-            audio,
-            gpu_pictures,
-            config.renderer.clone(),
+            viewer,
             Arc::new(move || {
                 let _ = tx.send(Msg::Picture);
                 notify();
@@ -253,7 +260,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         tx: tx.clone(),
         rx,
         published_ready: (false, false),
-        notify: config.notify,
+        notify,
         renderer: config.renderer,
         instance,
         project: None,

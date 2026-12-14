@@ -1,6 +1,9 @@
+use crate::bridge;
+use crate::bridge::Model;
 use eframe::egui;
 use serde_json::json;
-use vidcut_project::Project;
+use vidcut_project::catalog::DPDFNET_ONNX;
+use vidcut_project::{Project, catalog};
 
 use super::workspace::Workspace;
 use crate::gui::number::Number;
@@ -66,9 +69,8 @@ impl Workspace {
             }
             track => track,
         };
-        let dir = crate::paths::models_dir();
         let (switch, amount) = change.fields();
-        if lookup::isolation_runs(switch, amount) && !vidcut_av::isolate::needed(&dir).is_empty() {
+        if lookup::isolation_runs(switch, amount) && !bridge::missing(Model::Isolation).is_empty() {
             self.isolation.asking = Some((on, change));
             return;
         }
@@ -112,8 +114,8 @@ impl Workspace {
             self.isolate(on.clone(), Change::Switch(checked));
         }
         if let Some(stored) = amount {
-            if !vidcut_av::isolate::needed(&crate::paths::models_dir()).is_empty() {
-                let size = vidcut_av::models::size(vidcut_av::isolate::DPDFNET.bytes);
+            if !bridge::missing(Model::Isolation).is_empty() {
+                let size = catalog::size(DPDFNET_ONNX.bytes);
                 if ui.button(format!("Download Model ({size})")).clicked() {
                     self.isolate(on, Change::Switch(true));
                 }
@@ -148,7 +150,7 @@ impl Workspace {
         let Some((on, change)) = self.isolation.asking.clone() else {
             return;
         };
-        let needs = vidcut_av::isolate::needed(&crate::paths::models_dir());
+        let needs = bridge::missing(Model::Isolation);
         if needs.is_empty() {
             self.isolation.asking = None;
             self.send_isolation(&on, change, false);

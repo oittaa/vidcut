@@ -1,3 +1,4 @@
+use crate::bridge;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -11,10 +12,10 @@ use vidcut_project::model::{Compound, CompoundTarget, Media, Project};
 use vidcut_project::shortcuts::Action;
 
 use super::clip_info::scene_shot_take;
-use super::theme;
 use super::timeline::gesture::Gesture;
 use super::title_browser::LeftTab;
 use super::workspace::{Workspace, dim, fit};
+use super::{theme, tiles};
 use crate::live::PoolView;
 use vidcut_project::lookup;
 use vidcut_project::lookup::compound;
@@ -426,16 +427,11 @@ fn scrub_frame(frame: i64, frames: i64, px: f32) -> i64 {
     frame - frame.rem_euclid(step)
 }
 
-fn tile_key(
-    ctx: &egui::Context,
-    m: &Media,
-    frame: i64,
-    px: f32,
-) -> Option<(super::tiles::TileKey, u32)> {
-    let aspect = super::tiles::media_aspect(m)?;
+fn tile_key(ctx: &egui::Context, m: &Media, frame: i64, px: f32) -> Option<(bridge::TileKey, u32)> {
+    let aspect = m.aspect()?;
     let height = super::tiles::tile_height(px * ctx.pixels_per_point());
     let width = (height as f32 * aspect).round().max(1.0) as u32;
-    let key = super::tiles::TileKey {
+    let key = bridge::TileKey {
         media: m.id.clone(),
         frame,
         height,
@@ -444,16 +440,16 @@ fn tile_key(
 }
 
 pub(super) fn tile_picture(
-    t: &super::tiles::Tiles,
+    t: &bridge::Strips,
     ctx: &egui::Context,
     p: &Project,
     m: &Media,
     frame: i64,
     px: f32,
     within: i64,
-) -> Option<super::tiles::Picture> {
+) -> Option<bridge::Picture> {
     let (key, width) = tile_key(ctx, m, frame, px)?;
-    t.want(&key, || t.job(p, m, &key, width))
+    t.want(p, m, &key, width)
         .or_else(|| t.nearest(&m.id, key.height, frame, within))
         .or_else(|| t.nearest_any_height(&m.id, frame))
 }
@@ -1538,7 +1534,7 @@ impl Workspace {
                 self.clip_frame(m, f),
             ));
         }
-        match super::tiles::media_aspect(m) {
+        match m.aspect() {
             _ if m.subtitles.is_some() => subtitle_card(painter, picture, m),
             _ if m.is_font() => font_card(painter, picture, m),
             Some(aspect) => {
@@ -1552,7 +1548,7 @@ impl Workspace {
                     .or_else(|| self.pool_picture(ui.ctx(), m, poster, r.height(), 0));
                 match shown {
                     Some(shown) => {
-                        shown.paint(painter, r, Color32::WHITE);
+                        tiles::paint(&shown, painter, r, Color32::WHITE);
                     }
                     None => no_pictures(painter, picture, m),
                 }
@@ -1807,7 +1803,7 @@ impl Workspace {
             theme::colors().text_dim,
         );
         painter.rect_filled(film, CornerRadius::same(3), theme::colors().track);
-        match super::tiles::media_aspect(m) {
+        match m.aspect() {
             _ if !ui.is_rect_visible(rect) => {}
             _ if m.subtitles.is_some() => subtitle_card(&painter, film, m),
             _ if m.is_font() => font_card(&painter, film, m),
@@ -1828,7 +1824,7 @@ impl Workspace {
                         vec2(w, film.height()),
                     );
                     if let Some(shown) = self.pool_picture(ui.ctx(), m, f, r.height(), within[i]) {
-                        shown.paint(&painter, r, Color32::WHITE);
+                        tiles::paint(&shown, &painter, r, Color32::WHITE);
                         drawn = true;
                     }
                 }
@@ -1851,7 +1847,7 @@ impl Workspace {
         frame: i64,
         px: f32,
         within: i64,
-    ) -> Option<super::tiles::Picture> {
+    ) -> Option<bridge::Picture> {
         tile_picture(
             self.tiles.as_ref()?,
             ctx,
@@ -1868,7 +1864,7 @@ impl Workspace {
             return;
         };
         if let Some((key, width)) = tile_key(ctx, m, frame, px) {
-            t.prefetch(&key, || t.job(p, m, &key, width));
+            t.prefetch(p, m, &key, width);
         }
     }
 
@@ -1883,8 +1879,7 @@ impl Workspace {
     fn preload(&self, ctx: &egui::Context, seen: &[&Media], near: &[&Media], cell: Vec2) {
         let Some(p) = self.project() else { return };
         let picture = Rect::from_min_size(Pos2::ZERO, cell);
-        let px =
-            |m: &Media| super::tiles::media_aspect(m).map_or(cell.y, |a| fit(picture, a).height());
+        let px = |m: &Media| m.aspect().map_or(cell.y, |a| fit(picture, a).height());
         for m in seen {
             self.pool_thumbs(m, true);
         }
@@ -1899,7 +1894,7 @@ impl Workspace {
 
     fn preload_strip(&self, ctx: &egui::Context, m: &Media, width: f32) {
         self.pool_thumbs(m, false);
-        let (Some(p), Some(aspect)) = (self.project(), super::tiles::media_aspect(m)) else {
+        let (Some(p), Some(aspect)) = (self.project(), m.aspect()) else {
             return;
         };
         let slots = strip_slots(width, STRIP_HEIGHT * aspect);
@@ -2735,7 +2730,7 @@ impl Workspace {
                     .as_ref()
                     .map_or_else(Default::default, |s| s.upscaler);
                 let shown = settings.as_ref().map_or_else(Default::default, |s| {
-                    vidcut_plan::render::upscale_of(now, s)
+                    vidcut_project::model::upscale_of(now, s)
                 });
                 for (on, label) in [(false, "Off"), (true, "On")] {
                     if ui.radio(now.on == on, label).clicked() {

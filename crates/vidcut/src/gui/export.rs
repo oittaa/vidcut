@@ -4,9 +4,9 @@ use std::sync::{Arc, Mutex};
 
 use eframe::egui::{self, RichText};
 use serde_json::{Value, json};
-use vidcut_av::export::SpeechNote;
 use vidcut_commands::{Envelope, ImportMode, Response};
 use vidcut_project::Error;
+use vidcut_project::export::notes::SpeechNote;
 use vidcut_project::export::{
     AAC_BITRATE, AAC_BITRATES, AAC_RATES, AudioCodec, AudioSettings, Container, DataBurnIn,
     EncoderChoice, ExportParams, ExportSettings, HdrMetadata, HdrMode, LevelsFrom, MoreOutput,
@@ -2818,7 +2818,7 @@ pub(super) fn job_view(
         JobState::Running => {
             let (share, text) = job_meter(j);
             job_bar(ui, share, &text);
-            use vidcut_av::export::Stage;
+            use vidcut_project::export::notes::Stage;
             let (done, total) = (j.frames, j.total);
             ui.label(dim(match j.stage {
                 Some(Stage::Downloading) => format!(
@@ -3106,7 +3106,7 @@ fn details_text(j: &JobInfo, rate: Option<f64>) -> String {
         format!(
             "vidcut {}, FFmpeg {}",
             crate::system::BUILD,
-            vidcut_av::ffmpeg_version()
+            bridge::ffmpeg_version()
         ),
     ];
     if let Some(e) = &j.error {
@@ -3296,7 +3296,7 @@ fn detail_rows(j: &JobInfo, rate: Option<f64>) -> Vec<(&'static str, String)> {
     rows
 }
 
-fn decoded_on(sources: &[vidcut_av::export::SourceNote]) -> Option<&'static str> {
+fn decoded_on(sources: &[vidcut_project::export::notes::SourceNote]) -> Option<&'static str> {
     let on_gpu = sources.iter().filter(|s| s.decoding.gpu.is_some()).count();
     match (on_gpu, sources.len()) {
         (_, 0) => None,
@@ -4005,7 +4005,7 @@ pub(super) fn video_tab(
         });
         super::dialog::row(ui, "Rate Control", |ui| {
             let mut by_quality = v.bitrate.is_none();
-            let bitrate_only = vidcut_av::export::encode::bitrate_only(v.codec, v.encoder);
+            let bitrate_only = vidcut_project::export::bitrate_only(v.codec, v.encoder);
             let quality = ui
                 .add_enabled_ui(!bitrate_only, |ui| {
                     ui.radio_value(&mut by_quality, true, "Quality")
@@ -4870,8 +4870,11 @@ mod tests {
         JobInfo::new("j1".into(), "gui", json!({ "output": "out.mp4" }))
     }
 
-    fn speech(language: Option<&str>, speakers_by: Option<&str>) -> vidcut_av::export::SpeechNote {
-        vidcut_av::export::SpeechNote {
+    fn speech(
+        language: Option<&str>,
+        speakers_by: Option<&str>,
+    ) -> vidcut_project::export::notes::SpeechNote {
+        vidcut_project::export::notes::SpeechNote {
             model: "Parakeet Ultra".into(),
             find: Default::default(),
             device: Some("CPU".into()),
@@ -4913,7 +4916,7 @@ mod tests {
     #[test]
     fn a_job_whose_encoder_fell_back_says_why() {
         let mut j = job();
-        j.details.tried.push(vidcut_av::export::Tried {
+        j.details.tried.push(vidcut_project::export::notes::Tried {
             encoder: Some("h264_nvenc".into()),
             error: "no free session".into(),
         });
@@ -4941,9 +4944,9 @@ mod tests {
 
     #[test]
     fn files_decoded_on_both_say_so() {
-        let file = |gpu: Option<&str>| vidcut_av::export::SourceNote {
+        let file = |gpu: Option<&str>| vidcut_project::export::notes::SourceNote {
             path: "a.mp4".into(),
-            decoding: vidcut_av::decode::Decoding {
+            decoding: vidcut_project::export::notes::Decoding {
                 gpu: gpu.map(String::from),
                 ..Default::default()
             },

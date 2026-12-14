@@ -1,3 +1,4 @@
+use crate::bridge::scope_marks;
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, FontId, PopupCloseBehavior, Pos2, Rect, Sense,
     pos2, vec2,
@@ -6,7 +7,6 @@ use eframe::emath::GuiRounding;
 use egui_phosphor::regular as icon;
 use serde::Serialize;
 use serde_json::json;
-use vidcut_av::screen::scope::marks;
 use vidcut_project::preferences::{
     ChromaticityGamut, ChromaticityMode, HistogramMode, ParadeMode, Scope, ScopeScale, Scopes,
     VectorscopeTone, WaveformMode,
@@ -402,7 +402,7 @@ impl Workspace {
                 (rect.width() * ppp).round() as u32,
                 (rect.height() * ppp).round() as u32,
             );
-            for mark in marks(scope, (colors, prefs), size.max((1, 1))) {
+            for mark in scope_marks(scope, (colors, prefs), size.max((1, 1))) {
                 let at = rect.min + vec2(mark.at[0] * rect.width(), mark.at[1] * rect.height());
                 let at = match scope {
                     Scope::Vectorscope => at + (at - rect.center()).normalized() * 12.0,

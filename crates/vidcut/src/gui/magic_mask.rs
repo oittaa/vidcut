@@ -1,3 +1,4 @@
+use crate::bridge::Model;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
@@ -10,7 +11,6 @@ use vidcut_project::model::{
     Clip, Grade, MagicMask, MaskClick, MaskFinesse, MaskQuality, MorphMode, MorphShape, Project,
 };
 
-use super::inspector::Wanted;
 use super::theme;
 use super::workspace::Workspace;
 use crate::bridge;
@@ -649,7 +649,7 @@ impl Workspace {
     }
 
     fn mask_ask(&mut self, asks: Vec<(&'static str, Value)>) {
-        let gpu = vidcut_av::mask::gpu_checked(crate::preferences::gpu_acceleration()).is_ok();
+        let gpu = bridge::masks_on_gpu();
         let size = self.project().filter(|_| gpu).and_then(|p| {
             let (method, params) = asks.first()?;
             let call = json!({ "method": method, "params": params });
@@ -657,7 +657,7 @@ impl Workspace {
             bridge::mask_size(p, &request, self.snap.timeline.position)
         });
         match size {
-            Some(size) => self.ask(asks, Wanted::Mask(size)),
+            Some(size) => self.ask(asks, Model::Mask(size)),
             None => {
                 for (method, params) in asks {
                     self.send(method, params);

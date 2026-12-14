@@ -1,3 +1,5 @@
+use crate::bridge;
+use crate::bridge::Model;
 use crate::gui::number::Number;
 use crate::gui::workspace::{Workspace, dim};
 use crate::gui::{dialog, theme};
@@ -19,7 +21,7 @@ use vidcut_project::model::{
 };
 
 use super::controls::{
-    Act, Held, Inspector, KeyMark, Look, Naming, Wanted, frame_mark, label, next_key, reset,
+    Act, Held, Inspector, KeyMark, Look, Naming, frame_mark, label, next_key, reset,
 };
 use super::effects::{
     check, choice_row, effect_folds, effect_main, find_request, find_rows, fold,
@@ -791,7 +793,7 @@ impl Workspace {
         let sight = Sight {
             trackers: hooks(&comp),
             pixels: {
-                let (w, h) = vidcut_plan::render::composition_size(&p, &clip);
+                let (w, h) = vidcut_project::composition::composition_size(&p, &clip);
                 [w, h].map(f64::from)
             },
             frame: at,
@@ -933,7 +935,7 @@ impl Workspace {
         let kept = t.find.unwrap_or_default();
         let subject = kept.subject.unwrap_or_default();
         let model = kept.model.unwrap_or_default().for_subject(subject);
-        let side = vidcut_av::subjects::side(subject, model);
+        let side = bridge::find_side(subject, model);
         let better = kept.size.is_some_and(|s| s > side);
         let mut find = kept;
         let mut open = self.inspector.find_open;
@@ -1299,14 +1301,14 @@ impl Workspace {
                 self.send(method, params);
             }
             if !models.is_empty() {
-                self.ask(models, Wanted::Tracker);
+                self.ask(models, Model::Tracker);
             }
             if let Some(at) = stepped {
                 self.page_ask(json!({ "at": at }));
             }
         }
         if let Some(found) = asked {
-            self.ask(vec![found], Wanted::Finder(subject, model));
+            self.ask(vec![found], Model::Finder(subject, model));
         }
     }
 

@@ -1,5 +1,8 @@
 use vidcut_project::grade::Graded;
 use vidcut_project::model::{Grade, TimelineSpace};
+use vidcut_project::scopes::{
+    CURVE_HIST_BINS, CurveHistWanted, CurveHistogramBins, ShotsOf, ShotsWanted,
+};
 
 use super::blur::{self, Texture};
 use super::{Gpu, Target, Wide, begin, make_target};
@@ -12,38 +15,9 @@ pub const LARGEST: u32 = 512;
 
 pub const SHOT_ASPECT: (u32, u32) = (91, 44);
 
-pub const CURVE_HIST_BINS: usize = 128;
-
 const HIST_HEIGHT: u32 = 96;
 
 const SAT_SCALE: f32 = 1.224_744_9;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ShotsOf {
-    Clip(String),
-    Timeline,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ShotsWanted {
-    pub of: ShotsOf,
-    pub height: u32,
-    pub refresh: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CurveHistWanted {
-    pub of: ShotsOf,
-    pub node: u32,
-    pub output: bool,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct CurveHistogramBins {
-    pub rgb_y: [[f32; CURVE_HIST_BINS]; 4],
-    pub hue: [f32; CURVE_HIST_BINS],
-    pub sat: [f32; CURVE_HIST_BINS],
-}
 
 #[derive(Clone)]
 pub(super) struct DrawPlan {
@@ -361,7 +335,7 @@ impl Shots {
             (f64::from(h) / source.frame[1].max(1.0)).min(1.0),
         ];
         room.worked.set_frame(shrink, source.frame);
-        let on_frame = vidcut_plan::place::OnFrame::plain((f64::from(w), f64::from(h)), 0);
+        let on_frame = vidcut_project::place::OnFrame::plain((f64::from(w), f64::from(h)), 0);
         let room_parts = (&room.scratch, &mut room.worked, mattes);
         let into = plan.thumbs.then(|| {
             (

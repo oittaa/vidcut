@@ -5,8 +5,8 @@ use vidcut_av::color::Matrix;
 use vidcut_av::player::{self as engine, Layout, Made, PlaysOn, Upscaled};
 use vidcut_av::{interpolate, upscale};
 use vidcut_plan::render::BLACK;
-use vidcut_plan::render_cache::{Part, Reason};
 use vidcut_project::model::{Hdr, RenderCache, Retime, Upscale, Upscaler, hex};
+use vidcut_project::render_cache::{Part, Reason};
 
 use crate::when;
 

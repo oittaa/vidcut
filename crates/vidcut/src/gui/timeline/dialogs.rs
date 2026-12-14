@@ -249,10 +249,7 @@ impl Workspace {
         let params = self.linked(&method, r["params"].clone());
         let tried = vidcut_commands::Request::from_parts(&method, Some(params.clone()))
             .ok()
-            .and_then(|r| {
-                let mut q = Project::clone(&p);
-                bridge::preview(&mut q, &[r]).ok().map(|()| q)
-            });
+            .and_then(|r| bridge::outcome(&p, &r).ok());
         self.send(&method, params);
         let Some(q) = tried else {
             return;
@@ -672,7 +669,7 @@ impl Workspace {
                         let c = p.clip(&pictured[0])?;
                         let m = p.media(&c.media)?;
                         let chosen = ClipRetime::Project;
-                        Some(vidcut_plan::render::retime_at(
+                        Some(vidcut_project::pace::retime_at(
                             chosen,
                             d.speed(),
                             m,

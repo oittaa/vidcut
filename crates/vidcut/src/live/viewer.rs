@@ -187,7 +187,7 @@ impl Live {
         let source_subs = match &want {
             SourceContent::Timeline(id) | SourceContent::TimelineNestedClip(id) => {
                 vidcut_edit::ops::nested::shown_subtitles_of(p, id)
-                    .map(|(style, cues)| vidcut_av::player::SubtitleView { style, cues })
+                    .map(|(style, cues)| vidcut_project::playback::SubtitleView { style, cues })
             }
             _ => None,
         };
@@ -1561,9 +1561,13 @@ impl Live {
         let id = self.next_capture;
         self.next_capture += 1;
         let tx = self.tx.clone();
-        self.renderer.capture_viewer(Box::new(move |result| {
+        let done: Capture = Box::new(move |result| {
             let _ = tx.send(Msg::Captured { id, result });
-        }));
+        });
+        match self.player.viewer() {
+            Some(viewer) => viewer.capture(done),
+            None => done(Err(Error::internal("there is no viewer"))),
+        }
         id
     }
 
@@ -1809,7 +1813,7 @@ impl Live {
             "timecode_display": self.timecode_display,
             "timer1_origin": self.timer1_origin,
             "timecode": timecode,
-            "stats": self.player.stats(self.renderer.viewer_stats()).map(|s| {
+            "stats": self.player.stats().map(|s| {
                 match self.project.as_ref().filter(|_| self.viewer == ViewerMode::Timeline) {
                     Some(open) => {
                         s.with_cache(open.project().settings.render_cache, &self.render.line())

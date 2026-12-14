@@ -731,10 +731,6 @@ impl AudioPiece {
     }
 }
 
-pub fn heard_audio(c: &Clip) -> Option<&ClipAudio> {
-    (c.audio.as_ref()).filter(|a| !a.muted && (c.enabled || c.compound.is_none()))
-}
-
 fn project_inside(p: &Project, t: TrackView<'_>, c: &Clip) -> Result<Option<Project>> {
     let Some(k) = p.clip_compound(c) else {
         return Ok(None);
@@ -1058,7 +1054,7 @@ fn row_lanes(
         let Some(c) = pass_of(p, c, pass) else {
             continue;
         };
-        let Some(audio) = heard_audio(&c) else {
+        let Some(audio) = c.heard_audio() else {
             continue;
         };
         let (ra, rb) = (c.start, c.end());
@@ -1181,7 +1177,7 @@ pub(super) fn lead_for(p: &Project, a: i64, fps: Rational) -> i64 {
         let fades = transitions::playing(p, track, |t| transitions::cross_fade(t).is_some());
         let mut track_latest: Option<i64> = None;
         for c in track.every_clip() {
-            let Some(audio) = heard_audio(c) else {
+            let Some(audio) = c.heard_audio() else {
                 continue;
             };
             let into = fades

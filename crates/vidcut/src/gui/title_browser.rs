@@ -1,13 +1,14 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::bridge::{self, Fonts};
 use eframe::egui::{
     self, Align, Color32, ColorImage, Layout, Pos2, Rect, RichText, Sense, Stroke, StrokeKind,
     TextStyle, TextureHandle, TextureId, TextureOptions, vec2,
 };
 use serde_json::json;
-use vidcut_av::burn::{FontSet, Sprite};
 use vidcut_commands::Page;
+use vidcut_project::letters::Sprite;
 use vidcut_project::looks::{Look, LookKind, Styled};
 use vidcut_project::lru::Lru;
 use vidcut_project::model::{Project, Title, TitleAlign, TitleKind};
@@ -181,7 +182,7 @@ fn tab_after_click(open: LeftTab, clicked: LeftTab) -> LeftTab {
 
 pub struct Browser {
     pub hover_scrub: bool,
-    fonts: FontSet,
+    fonts: Fonts,
     cards: HashMap<String, Card>,
     hovered: Option<(String, i64)>,
     animated: Tiles,
@@ -191,7 +192,7 @@ impl Default for Browser {
     fn default() -> Self {
         Self {
             hover_scrub: true,
-            fonts: FontSet::default(),
+            fonts: Fonts::default(),
             cards: HashMap::new(),
             hovered: None,
             animated: Tiles::default(),
@@ -224,9 +225,7 @@ impl Browser {
         let moves = template.title.moves();
         let stale = self.cards.get(&key).is_none_or(|c| c.size != size);
         if stale {
-            let sprite = vidcut_av::burn::title(&self.fonts, &template.title, size.0, size.1, 1080)
-                .into_iter()
-                .next();
+            let sprite = bridge::title_picture(&self.fonts, &template.title, size, 1080);
             let dy = if moves {
                 scrolled(sprite.as_ref(), size.1, fraction)
             } else {
@@ -263,7 +262,7 @@ impl Browser {
 #[derive(Default)]
 pub struct Thumbs {
     project: Option<Arc<Project>>,
-    fonts: FontSet,
+    fonts: Fonts,
     shown_key: String,
     kept: Lru<(Title, u32, u32), TextureHandle, KEPT>,
     shown: Arc<HashMap<String, TextureId>>,
@@ -308,9 +307,7 @@ impl Thumbs {
             let id = match self.kept.get(&cache_key) {
                 Some(texture) => texture.id(),
                 None => {
-                    let sprite = vidcut_av::burn::title(&self.fonts, t, w, h, p.height())
-                        .into_iter()
-                        .next();
+                    let sprite = bridge::title_picture(&self.fonts, t, (w, h), p.height());
                     let dy = if t.moves() {
                         scrolled(sprite.as_ref(), h, 0.5)
                     } else {

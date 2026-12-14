@@ -7,7 +7,7 @@ use vidcut_av::burn::FontSet;
 use vidcut_av::export::encode::Availability;
 use vidcut_av::export::renderer::Finish;
 use vidcut_av::export::video::Sizes;
-use vidcut_av::export::{self as engine, Progress, Report};
+use vidcut_av::export::{self as engine, Report};
 use vidcut_av::light::{Lights, Span};
 use vidcut_core::editor::{media_context, source_context};
 use vidcut_core::otio::{self, Locations};
@@ -16,6 +16,7 @@ use vidcut_plan::render::{self, RenderPlan};
 use vidcut_project::conform::Rates;
 use vidcut_project::export::color::{self, ColorChoice, PictureKind, PictureShare};
 use vidcut_project::export::metadata::{Measured, PieceMeta};
+use vidcut_project::export::notes::Progress;
 use vidcut_project::export::{
     Container, EncoderChoice, ExportParams, ExportSettings, FILENAME_DIGITS, FlatPass, HdrMetadata,
     HdrMode, LevelsFrom, Numbering, Preset, SubtitlesAs, UniqueAs, VideoSettings, apply_overrides,
@@ -2966,7 +2967,7 @@ pub fn encodable(available: &Availability, gpu: bool) -> Value {
                 .iter()
                 .map(|&encoder| {
                     let mut v = VideoSettings::new(codec, encoder);
-                    if vidcut_av::export::encode::bitrate_only(codec, encoder) {
+                    if vidcut_project::export::bitrate_only(codec, encoder) {
                         v.bitrate = Some(20_000_000);
                     }
                     (

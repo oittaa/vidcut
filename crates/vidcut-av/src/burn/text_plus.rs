@@ -18,9 +18,10 @@ use super::text_plus_image::{
     PictureBuffer, blur_alpha, brush_picture, clip_picture, file_stamp, sample_picture,
 };
 use super::{
-    FontSet, Fonts, Letter, Letters, emoji_split, face_of, font_location, installed,
-    installed_usual, layout_runs, plain_key, straightened, varied_layouts, with_face_weight,
+    FontSet, Fonts, emoji_split, face_of, font_location, installed, installed_usual, layout_runs,
+    plain_key, straightened, varied_layouts, with_face_weight,
 };
+use vidcut_project::letters::{Letter, Letters};
 
 const LINE: f64 = 0.8;
 
@@ -3226,7 +3227,7 @@ mod tests {
         super::shaped(&super::FontSet::default(), key, at, sigmas)
     }
 
-    fn letters(t: &super::TextPlus, size: (u32, u32)) -> Option<super::Letters> {
+    fn letters(t: &super::TextPlus, size: (u32, u32)) -> Option<vidcut_project::letters::Letters> {
         super::text_plus_letters(&super::FontSet::default(), &super::Arrangement::of(t, size))
     }
 
@@ -3473,7 +3474,7 @@ mod tests {
         };
         let l_cond = letters(&condensed, (640, 360)).expect("condensed letters");
         let l_reg = letters(&regular, (640, 360)).expect("regular letters");
-        let span = |l: &super::Letters| {
+        let span = |l: &vidcut_project::letters::Letters| {
             let x0 = l.letters.iter().map(|c| c.x[0]).fold(f32::MAX, f32::min);
             let x1 = l.letters.iter().map(|c| c.x[1]).fold(f32::MIN, f32::max);
             x1 - x0

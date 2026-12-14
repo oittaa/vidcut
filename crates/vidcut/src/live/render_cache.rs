@@ -7,9 +7,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use vidcut_plan::render::RenderPlan;
-use vidcut_plan::render_cache::{Cache, Index, Key, Look, Part, Setup};
+use vidcut_plan::render_cache::{Cache, Index, Key, Look, Setup};
 use vidcut_project::model::{Project, RenderCache as Mode};
 use vidcut_project::preferences::{Gpu, PlaybackFiles, Preferences, Proxies, RenderCachePrefs};
+use vidcut_project::render_cache::Part;
 
 use super::Msg;
 use crate::threads::Work;

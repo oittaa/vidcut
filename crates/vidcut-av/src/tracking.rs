@@ -7,10 +7,10 @@ use vidcut_plan::render::{RenderPlan, VideoPiece};
 use vidcut_project::analysis::{Follow, Found, Pointed, Tracked};
 
 use crate::error::{Error, Result};
-use crate::export::Progress;
 use crate::export::video::{Sizes, VideoFrames};
 use crate::ffmpeg::{format, frame};
 use crate::models::{self, Need};
+use vidcut_project::export::notes::Progress;
 
 pub use vidcut_project::catalog::VITTRACK_ONNX as FILE;
 

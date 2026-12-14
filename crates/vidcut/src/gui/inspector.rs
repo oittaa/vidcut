@@ -9,19 +9,9 @@ mod tests;
 mod text_modifiers;
 
 pub use controls::Inspector;
-pub(super) use controls::KeyClick;
-pub(super) use controls::Wanted;
-pub(super) use controls::group;
-pub(super) use controls::key_buttons;
-pub(super) use controls::key_diamond;
-pub(super) use controls::label;
-pub(super) use controls::link_toggle;
-pub(super) use controls::mark;
-pub(super) use controls::next_key;
-pub(super) use controls::reset;
-pub(super) use controls::shape;
-pub(super) use controls::switched_fold;
-pub(super) use controls::switched_group;
-pub(super) use effects::NodeEffectAct;
-pub(super) use effects::node_effect_controls;
+pub(super) use controls::{
+    KeyClick, group, key_buttons, key_diamond, label, link_toggle, mark, next_key, reset, shape,
+    switched_fold, switched_group,
+};
+pub(super) use effects::{NodeEffectAct, node_effect_controls};
 pub(super) use fields::Shape;

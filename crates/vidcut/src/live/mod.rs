@@ -1,5 +1,6 @@
 mod clipboard;
 mod dispatch;
+pub mod draw;
 mod drops;
 mod export;
 mod handle;
@@ -28,16 +29,16 @@ use helpers::*;
 pub(crate) use helpers::{render_cache, runs_long};
 pub use jobs::{JobDetails, JobInfo, JobOutput, JobPlan, JobState};
 use notify::Watcher;
-pub use player::MakeOutput;
 use player::Player;
+pub(crate) use player::speakers;
 use project::OpenProject;
 pub use snapshot::*;
 pub use types::*;
-pub use vidcut_av::thumbs::Image;
 use vidcut_commands::{
     Client, ClientKind, Envelope, ExportCommand, Request, Response, TimecodeDisplay, ViewerFrame,
     ViewerMode,
 };
+pub use vidcut_project::image::Image;
 use vidcut_project::sources::Sources;
 use workers::Workers;
 
@@ -92,7 +93,7 @@ struct Live {
     timeline_open_seq: u64,
     source_timeline: Option<snapshot::TimelineSource>,
     generator_position: i64,
-    source_grid: Arc<vidcut_edit::multicam::SourceGrid>,
+    source_grid: Arc<vidcut_project::lookup::multicam::SourceGrid>,
     multi_marks: vidcut_project::model::Marks,
     multi_alone: bool,
     multicam: bool,
@@ -134,7 +135,7 @@ struct Live {
     missing_watch: missing::MissingWatch,
     thumbs_wanted: HashMap<String, String>,
     thumbs_on: bool,
-    waveforms: Arc<HashMap<String, Arc<vidcut_av::waveform::Waveform>>>,
+    waveforms: Arc<HashMap<String, Arc<vidcut_project::waveform::Waveform>>>,
     waveforms_wanted: HashMap<String, String>,
     workers: Workers,
     jobs: Arc<Vec<JobInfo>>,
@@ -734,7 +735,7 @@ impl Live {
                     && let Some(open) = &self.project
                     && let Some(snap) = &mut self.project_snap
                 {
-                    snap.fonts = vidcut_av::burn::FontSet::of(&open.project().fonts());
+                    snap.fonts = open.project().fonts().into();
                     self.schedule_timeline();
                     self.refresh_source();
                 } else if changed
@@ -764,7 +765,7 @@ impl Live {
                 }
             }
             Msg::JobNote { id, note } => {
-                if let vidcut_av::export::Note::NotRewound { why } = &note {
+                if let vidcut_project::export::notes::Note::NotRewound { why } = &note {
                     self.notice(format!("export {id} isn't rewound: {why}"), true);
                 }
                 if let Some(j) = Arc::make_mut(&mut self.jobs)
@@ -827,9 +828,13 @@ impl Live {
             PlayerId::of(self.viewer)
         );
         let tx = self.tx.clone();
-        self.renderer.present(Box::new(move |frame| {
+        let done: Presented = Box::new(move |frame| {
             let _ = tx.send(Msg::Presented { motion, frame });
-        }));
+        });
+        match self.player.viewer() {
+            Some(viewer) => viewer.present(done),
+            None => done(None),
+        }
     }
 
     pub(super) fn tick(&mut self, now: Instant) -> Option<Instant> {
@@ -1363,8 +1368,6 @@ mod shutdown_tests {
     struct NoRenderer;
 
     impl Renderer for NoRenderer {
-        fn present(&self, _: Presented) {}
-        fn capture_viewer(&self, _: Capture) {}
         fn capture_window(&self, _: Capture) {}
         fn window(&self, _: WindowChange) {}
         fn quit(&self) {}
@@ -1378,7 +1381,7 @@ mod shutdown_tests {
         let (handle, thread) = start(Config {
             project: None,
             create: false,
-            player: None,
+            viewer: None,
             preview_error: None,
             renderer: Arc::new(NoRenderer),
             notify: Arc::new(|| {}),

@@ -1,10 +1,10 @@
-use vidcut_project::model::{
+use crate::model::{
     BitmapMask, BlurClipping, BlurFilter, Border, Composition, EffectMask, EffectMaskShape,
     FillMethod, JoinStyle, Mask, MaskChannel, Node, PaintMode, PointOutput, Tool,
 };
-use vidcut_project::motion::{Area, FollowedPath};
+use crate::motion::{Area, FollowedPath};
 
-use super::transform::Areas;
+use super::level::Areas;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outline {
@@ -169,7 +169,7 @@ pub struct Picturing {
 }
 
 impl Picturing {
-    pub(super) fn of(n: &Node, from: usize) -> Self {
+    pub fn of(n: &Node, from: usize) -> Self {
         Self {
             from,
             channel: n.mask_channel(),
@@ -200,7 +200,7 @@ pub struct Boxing {
     pub border: Border,
 }
 
-pub(super) fn boxes_of(filter: BlurFilter, passes: u32) -> Option<u32> {
+pub fn boxes_of(filter: BlurFilter, passes: u32) -> Option<u32> {
     match filter {
         BlurFilter::Box => Some(1),
         BlurFilter::Bartlett => Some(2),
@@ -209,7 +209,7 @@ pub(super) fn boxes_of(filter: BlurFilter, passes: u32) -> Option<u32> {
     }
 }
 
-pub(super) fn box_width(sigma: f64, count: u32) -> f64 {
+pub fn box_width(sigma: f64, count: u32) -> f64 {
     sigma * (12.0 / f64::from(count)).sqrt()
 }
 

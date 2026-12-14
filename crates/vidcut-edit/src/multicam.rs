@@ -1,5 +1,5 @@
-use std::cmp::Ordering;
 use std::ops::Range;
+use vidcut_project::lookup::multicam::{SourceGrid, camera_order};
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -9,8 +9,8 @@ use crate::ops::{self, has_bin};
 use vidcut_project::analysis::{Listen, SoundMatch};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::multicam::{
-    GridPart, SyncClip, SyncOpen, SyncRow, angle_count, angle_name, drop_clip, frames,
-    lock_lined_up, one_hour, origin, row_camera, settle, shift_clip,
+    SyncClip, SyncOpen, SyncRow, angle_count, angle_name, drop_clip, frames, lock_lined_up,
+    one_hour, origin, row_camera, settle, shift_clip,
 };
 use vidcut_project::model::{
     ADAPTIVE_MOST, AngleChoice, AngleStep, AngleSync, AngleTracks, Clip, ClipAudio, Compound,
@@ -983,15 +983,6 @@ fn name_key(name: &str) -> (Vec<(char, usize, String)>, String) {
     (parts, name.to_string())
 }
 
-pub fn camera_order(a: &str, b: &str) -> Ordering {
-    match (a.parse::<u64>(), b.parse::<u64>()) {
-        (Ok(x), Ok(y)) => x.cmp(&y),
-        (Ok(_), Err(_)) => Ordering::Less,
-        (Err(_), Ok(_)) => Ordering::Greater,
-        (Err(_), Err(_)) => a.to_lowercase().cmp(&b.to_lowercase()),
-    }
-}
-
 fn groups_of<'a>(p: &'a Project, files: &[&Media]) -> Vec<&'a SyncGroup> {
     let mut groups: Vec<&SyncGroup> = Vec::new();
     for g in files.iter().filter_map(|m| p.group_of(&m.id)) {
@@ -1164,75 +1155,6 @@ pub fn pick(p: &mut Project, media: &str, at: i64) -> Result<Marks> {
         mark_out: Some(b),
         audio: None,
     })
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
-pub struct SourceGrid {
-    pub start: i64,
-    pub frames: i64,
-    pub count: usize,
-    pub cameras: Vec<GridCamera>,
-}
-
-impl SourceGrid {
-    pub fn camera_of(&self, media: &str) -> Option<&GridCamera> {
-        self.cameras
-            .iter()
-            .find(|c| c.files.iter().any(|f| f.media == media))
-    }
-
-    pub fn shown(&self, at: i64) -> impl Iterator<Item = (usize, &GridCamera, &GridFile)> {
-        self.cameras
-            .iter()
-            .enumerate()
-            .filter_map(move |(i, c)| Some((i, c, c.file_at(at)?)))
-    }
-
-    pub fn part(&self, media: &str, marks: &Marks) -> Option<GridPart> {
-        let file = self
-            .cameras
-            .iter()
-            .flat_map(|c| &c.files)
-            .find(|f| f.media == media)?;
-        if marks.is_empty() {
-            return Some(GridPart {
-                media: media.to_string(),
-                range: (0, file.frames),
-                lead: 0,
-            });
-        }
-        let a = marks.mark_in.unwrap_or(0) - file.at;
-        let b = marks.mark_out.map_or(file.frames, |o| o - file.at);
-        let range = (a.max(0), b.min(file.frames));
-        (range.0 < range.1).then(|| GridPart {
-            media: media.to_string(),
-            range,
-            lead: (-a).max(0),
-        })
-    }
-
-    pub fn file_marks(&self, media: &str, marks: &Marks) -> Marks {
-        let Some(file) = self
-            .cameras
-            .iter()
-            .flat_map(|c| &c.files)
-            .find(|f| f.media == media)
-        else {
-            return Marks::default();
-        };
-        Marks {
-            mark_in: marks
-                .mark_in
-                .map(|i| (i - file.at).max(0))
-                .filter(|i| *i < file.frames),
-            mark_out: marks
-                .mark_out
-                .map(|o| o - file.at)
-                .filter(|o| *o > 0)
-                .map(|o| o.min(file.frames)),
-            audio: None,
-        }
-    }
 }
 
 pub fn source_grid(p: &Project, media: &[String]) -> SourceGrid {

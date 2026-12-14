@@ -1,8 +1,9 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};
+use vidcut_project::playback::SubtitleView;
 
 use vidcut_plan::render::Placed;
-use vidcut_project::model::{Cue, Picture, Place, SubtitleStyle};
+use vidcut_project::model::{Picture, Place, SubtitleStyle};
 use vidcut_project::subtitles::Shown as Words;
 
 use super::frame::{TitleOver, TitlePicture};
@@ -10,12 +11,6 @@ use super::lock;
 use super::plan::Plan;
 use super::store::{self, HeldTitles, TitleKey, TitlePictures};
 use crate::burn::FontSet;
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct SubtitleView {
-    pub style: SubtitleStyle,
-    pub cues: Vec<Cue>,
-}
 
 #[derive(Clone, PartialEq)]
 pub(crate) struct Canvas {

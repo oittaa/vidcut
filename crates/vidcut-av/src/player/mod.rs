@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use vidcut_project::playback::{Glide, Levels, LoudnessMeter, StripMeter, SubtitleView};
 
 use vidcut_plan::render::RenderPlan;
 
@@ -23,11 +24,10 @@ pub use frame::{
     TitlePicture, Upscaled, Woven,
 };
 pub use output::{
-    AudioOutput, AudioSource, CpalOutput, ManualOutput, OutputDevice, PacedOutput, PlaysOn,
-    Recording, output_device, output_devices,
+    AudioOutput, AudioSource, CpalOutput, ManualOutput, PacedOutput, PlaysOn, Recording,
+    output_device, output_devices,
 };
 pub(crate) use plan::{placed_of, scales_of};
-pub use subtitles::SubtitleView;
 pub(crate) use subtitles::{Canvas, Subtitles};
 pub(crate) use video::picture;
 
@@ -159,24 +159,6 @@ pub struct Status {
     pub failed: Option<i64>,
     pub error: Option<String>,
     pub glide: Option<Glide>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Glide {
-    pub fraction: f64,
-    pub rate: f64,
-    pub at: Instant,
-}
-
-pub type LoudnessMeter = Arc<Mutex<vidcut_project::loudness::Meter>>;
-
-pub use crate::export::audio::StripMeter;
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Levels {
-    pub mix: Vec<f32>,
-    pub lanes: Vec<Vec<f32>>,
-    pub strips: Vec<StripMeter>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1575,8 +1557,7 @@ mod tests {
 
     use super::frame::Picture;
     use super::plan::Plan;
-    use super::store;
-    use super::{Config, Kept, Made, ManualOutput, Origin, Player, Presenter, Sampling};
+    use super::{Config, Kept, Made, ManualOutput, Origin, Player, Presenter, Sampling, store};
     use crate::ffmpeg::{format::Pixel, frame};
     use vidcut_plan::render::{RenderPlan, VideoPiece};
     use vidcut_project::export::Copied;

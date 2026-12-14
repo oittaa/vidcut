@@ -2,13 +2,14 @@ use std::time::Instant;
 
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Stroke, Vec2, vec2};
 use serde_json::json;
-use vidcut_plan::place::OnFrame;
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::model::{Clip, Effect, EffectValue, Picture, Project, TrackKind};
+use vidcut_project::place::OnFrame;
 
-use super::placing::{Overlay, effect_frame, overlay_button, topmost};
+use super::placing::{Overlay, overlay_button, topmost};
 use super::timeline::tools::landing;
 use super::workspace::Workspace;
+use crate::bridge::effect_frame;
 use vidcut_project::lookup::picture::has_picture;
 
 const ARM: f32 = 8.5;

@@ -4,12 +4,11 @@ use eframe::egui::{
 };
 use serde_json::json;
 use vidcut_commands::{OfflineCompare, Page, ViewerMode};
-use vidcut_plan::render::VideoPiece;
 use vidcut_project::model::{Media, Project, WipeParams, WipeStyle};
 
 use super::theme;
-use super::video::{OfflineWipeFrame, OfflineWipeKey, WipeSource};
 use super::workspace::{Workspace, fit};
+use crate::bridge::{CellLook, OfflineFrame, WipeSource};
 use crate::gui::number::{Number, slider};
 use crate::live::{OfflineRefState, PlayerId};
 
@@ -60,16 +59,6 @@ pub(super) fn eligible_offline_media(p: &Project) -> Vec<&Media> {
         .iter()
         .filter(|m| !m.removed && m.matte.is_none() && m.info.video.is_some())
         .collect()
-}
-
-pub(super) fn offline_ref_piece(p: &Project, m: &Media, frame: i64) -> (VideoPiece, bool) {
-    let total = p.media_frames(m);
-    let in_range = frame >= 0 && frame < total;
-    let piece = match in_range {
-        true => vidcut_plan::render::media_frame(p, m, frame),
-        false => VideoPiece::black(1),
-    };
-    (piece, in_range)
 }
 
 pub(super) fn route_edit_wipe(
@@ -171,28 +160,9 @@ impl Workspace {
         if m.removed || self.snap.missing.contains(&m.id) {
             return None;
         }
-        let (piece, in_range) = offline_ref_piece(p, m, frame);
         let size = offline_wipe_size((p.width(), p.height()), want);
-        let colors = self.timeline_colors();
-        let key = OfflineWipeKey {
-            media: m.id.clone(),
-            mtime_ns: m.mtime_ns,
-            frame: if in_range { frame } else { -1 },
-            width: size.0,
-            height: size.1,
-            colors,
-        };
-        Some((
-            WipeSource::Frame(Box::new(OfflineWipeFrame {
-                key,
-                piece,
-                fps: p.fps(),
-                size,
-                colors,
-                resize_filter: p.format().resize_filter,
-            })),
-            params,
-        ))
+        let reference = OfflineFrame::new(p, m, frame, size, self.timeline_colors());
+        Some((WipeSource::Frame(Box::new(reference)), params))
     }
 
     pub(super) fn paint_offline_wipe_guide(&self, ui: &egui::Ui, picture: Rect) -> bool {
@@ -298,7 +268,6 @@ impl Workspace {
             );
             return;
         }
-        let (piece, _) = offline_ref_piece(&p, m, frame);
         let speed = match self.snap.timeline.playing {
             true => self.snap.timeline.speed,
             false => 0.0,
@@ -310,17 +279,17 @@ impl Workspace {
         let texture = if idle && (self.trim_editor_edit().is_some() || self.two_up.is_some()) {
             None
         } else {
-            let gpu_pictures = self.screens.as_ref().map(|s| s.gpu_pictures());
-            let ctx = ui.ctx().clone();
-            let colors = self.timeline_colors();
-            let players = self.cells.get_or_insert_with(|| {
-                super::cells::Cells::new(ctx, gpu_pictures.unwrap_or_default())
-            });
-            players.keep(1);
-            players
-                .show(0, &p, colors, &piece, speed)
-                .zip(self.screens.as_mut())
-                .and_then(|(g, s)| s.draw(0, (&g.picture, &[]), pixels))
+            let look = CellLook {
+                colors: self.timeline_colors(),
+                pixels,
+                speed,
+            };
+            self.drawer.as_ref().and_then(|drawer| {
+                let cells = drawer.cells(&mut self.cells, ui.ctx());
+                cells.engine.keep(1);
+                let shown = cells.engine.reference(0, &p, (m, frame), look);
+                cells.texture(0, &shown)
+            })
         };
         match texture {
             Some(tex) => {
@@ -592,61 +561,6 @@ mod tests {
         assert!(e.show(GuiPanel::Offline));
         assert!(e.close(GuiPanel::Offline));
         assert_eq!(e.open(GuiPanel::Offline), Some(false));
-    }
-
-    #[test]
-    fn offline_ref_piece_uses_timeline_fps_bounds_without_double_scaling() {
-        use vidcut_project::model::{Project, Settings};
-        use vidcut_project::time::Rational;
-
-        let p = Project::new(Settings {
-            fps: Rational::new(24, 1).unwrap(),
-            ..Settings::default()
-        });
-        let m: Media = serde_json::from_value(json!({
-            "id": "m1",
-            "path": "/ref60.mov",
-            "name": "ref60.mov",
-            "size": 1,
-            "mtime_ns": 0,
-            "info": {
-                "format": "mov",
-                "duration": 2.0,
-                "start_time": 0.0,
-                "video": {
-                    "codec": "h264",
-                    "width": 1920,
-                    "height": 1080,
-                    "sar": [1, 1],
-                    "pix_fmt": "yuv420p",
-                    "fps": "60/1",
-                    "vfr": false,
-                    "first_pts": 0.0,
-                    "duration": 2.0,
-                    "rotation": 0
-                },
-                "audio": []
-            }
-        }))
-        .unwrap();
-        let (piece, in_range) = offline_ref_piece(&p, &m, 24);
-        assert!(in_range);
-        match piece {
-            VideoPiece::Source {
-                source_frame,
-                phase,
-                per_frame,
-                ..
-            } => {
-                assert_eq!(source_frame, 24);
-                assert_eq!(phase, 0.0);
-                assert_eq!(per_frame, Rational::new(5, 2).unwrap());
-            }
-            other => panic!("expected source piece, got {other:?}"),
-        }
-        let (past, in_range_past) = offline_ref_piece(&p, &m, 48);
-        assert!(!in_range_past);
-        assert_eq!(past, VideoPiece::black(1));
     }
 
     #[test]

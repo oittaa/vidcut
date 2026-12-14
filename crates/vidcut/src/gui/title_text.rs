@@ -6,7 +6,7 @@ use eframe::egui::{
     Stroke, Vec2, pos2, vec2,
 };
 use egui::text_selection::text_cursor_state::is_word_char;
-use vidcut_av::burn::Letters;
+use vidcut_project::letters::Letters;
 use vidcut_project::model::TitlePart;
 use vidcut_project::rich;
 

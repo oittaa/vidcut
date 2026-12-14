@@ -8,8 +8,9 @@ use super::scrub::{Waiting, snippet};
 use super::{AudioSnap, Mode, Shared};
 use crate::error::Result;
 use crate::export::DECLICK_MS;
-use crate::export::audio::{AudioMix, Metered, StripMeter};
+use crate::export::audio::{AudioMix, Metered};
 use crate::stretch::Stretch;
+use vidcut_project::playback::StripMeter;
 
 const SILENT_WAIT: Duration = Duration::from_secs(1);
 

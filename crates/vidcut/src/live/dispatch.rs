@@ -2232,7 +2232,7 @@ impl Live {
                     .unwrap_or_default();
                 let mut last = Instant::now() - Duration::from_secs(1);
                 let mut report =
-                    |i: usize, n: usize, out: &Path, p: vidcut_av::export::Progress| {
+                    |i: usize, n: usize, out: &Path, p: vidcut_project::export::notes::Progress| {
                         if let Some((tx, _)) = &progress
                             && (p.frames == p.total || last.elapsed() >= Duration::from_millis(200))
                         {

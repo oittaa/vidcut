@@ -742,25 +742,26 @@ impl Live {
         let _ = crate::threads::spawn(format!("vidcut-{id}"), Work::Job, move || {
             let _noting = job_notes(&tx, &id);
             let mut last = Instant::now() - Duration::from_secs(1);
-            let mut report = |i: usize, n: usize, out: &Path, p: vidcut_av::export::Progress| {
-                if p.frames != p.total && last.elapsed() < Duration::from_millis(100) {
-                    return;
-                }
-                last = Instant::now();
-                let _ = tx.send(Msg::JobProgress {
-                    id: id.clone(),
-                    output: i,
-                    progress: p,
-                });
-                if let Some(ptx) = &progress_tx {
-                    let _ = ptx.send(ReplyEvent::Progress(json!({
-                        "job": id, "output": i, "outputs": n, "path": out,
-                        "frames": p.frames, "total": p.total,
-                        "pass": p.pass, "passes": p.passes, "measuring": p.measuring,
-                        "elapsed": p.elapsed.as_secs_f64(),
-                    })));
-                }
-            };
+            let mut report =
+                |i: usize, n: usize, out: &Path, p: vidcut_project::export::notes::Progress| {
+                    if p.frames != p.total && last.elapsed() < Duration::from_millis(100) {
+                        return;
+                    }
+                    last = Instant::now();
+                    let _ = tx.send(Msg::JobProgress {
+                        id: id.clone(),
+                        output: i,
+                        progress: p,
+                    });
+                    if let Some(ptx) = &progress_tx {
+                        let _ = ptx.send(ReplyEvent::Progress(json!({
+                            "job": id, "output": i, "outputs": n, "path": out,
+                            "frames": p.frames, "total": p.total,
+                            "pass": p.pass, "passes": p.passes, "measuring": p.measuring,
+                            "elapsed": p.elapsed.as_secs_f64(),
+                        })));
+                    }
+                };
             let _guard = vidcut_av::cancel::Guard::set(cancel.clone());
             let mut rendered_clips = Vec::new();
             let result = crate::session::export_media(
@@ -868,7 +869,7 @@ impl Live {
                 let mut file: Option<PathBuf> = None;
                 let mut output = 0;
                 vidcut_av::progress::Guard::set(Box::new(
-                    move |out: &Path, p: vidcut_av::export::Progress| {
+                    move |out: &Path, p: vidcut_project::export::notes::Progress| {
                         match &file {
                             Some(f) if f == out => {}
                             Some(_) => {

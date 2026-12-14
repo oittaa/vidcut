@@ -750,12 +750,6 @@ fn gui_show_inspector_resolves_track_and_clip_mode_targets() {
 struct NoRenderer;
 
 impl Renderer for NoRenderer {
-    fn present(&self, done: Presented) {
-        done(None);
-    }
-    fn capture_viewer(&self, done: Capture) {
-        done(Err(vidcut_project::Error::internal("headless")));
-    }
     fn capture_window(&self, done: Capture) {
         done(Err(vidcut_project::Error::internal("headless")));
     }
@@ -801,7 +795,7 @@ fn start_nested_live(
     let (handle, thread) = start(Config {
         project: Some(path),
         create: false,
-        player: None,
+        viewer: None,
         preview_error: None,
         renderer: Arc::new(NoRenderer),
         notify: Arc::new(|| {}),
@@ -909,12 +903,6 @@ fn gui_changes_preserve_fifo_enqueue_order() {
     let log = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     struct OrderRenderer(Arc<std::sync::Mutex<Vec<String>>>);
     impl Renderer for OrderRenderer {
-        fn present(&self, done: Presented) {
-            done(None);
-        }
-        fn capture_viewer(&self, done: Capture) {
-            done(Err(vidcut_project::Error::internal("headless")));
-        }
         fn capture_window(&self, done: Capture) {
             done(Err(vidcut_project::Error::internal("headless")));
         }

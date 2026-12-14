@@ -4,7 +4,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::export::{Note, Progress};
+use vidcut_project::export::notes::{Note, Progress};
 
 pub type Report = Box<dyn FnMut(&Path, Progress)>;
 

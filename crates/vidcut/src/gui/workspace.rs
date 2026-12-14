@@ -3,7 +3,6 @@ use std::sync::Arc;
 
 use eframe::egui::{self, Key, RichText};
 use serde_json::{Value, json};
-use vidcut_av::burn::FontSet;
 use vidcut_commands::{EditCommand, EditTool, Page, Request, ViewerMode};
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::model::{
@@ -100,12 +99,12 @@ pub struct Workspace {
     pub scope_pictures: ScopePictures,
     pub scope_want: Vec<(Scope, [i32; 2])>,
     pub node_shots: NodeShots,
-    pub shots_want: Option<vidcut_av::screen::ShotsWanted>,
-    pub curve_hist: Option<vidcut_av::screen::CurveHistogramBins>,
-    pub curve_hist_want: Option<vidcut_av::screen::CurveHistWanted>,
+    pub shots_want: Option<vidcut_project::scopes::ShotsWanted>,
+    pub curve_hist: Option<vidcut_project::scopes::CurveHistogramBins>,
+    pub curve_hist_want: Option<vidcut_project::scopes::CurveHistWanted>,
     pub stats: Option<live::stats::PlayerStats>,
     pub display: Option<String>,
-    pub levels: Option<vidcut_av::player::Levels>,
+    pub levels: Option<vidcut_project::playback::Levels>,
     pub main_window: Option<eframe::wgpu::rwh::RawWindowHandle>,
     pub(super) search: String,
     pub(super) bins: super::pool::BinsUi,
@@ -159,8 +158,8 @@ pub struct Workspace {
     pub(super) checker_tex: Option<egui::TextureHandle>,
     pub(super) kept: super::kept::Kept,
     pub(super) trim_anchor: Option<super::trim_strips::TrimAnchor>,
-    pub(super) cells: Option<super::cells::Cells>,
-    pub(super) screens: Option<super::cells::Screens>,
+    pub(super) cells: Option<super::video::Cells>,
+    pub(super) drawer: Option<super::video::Drawer>,
     pub(super) two_up: Option<TwoUp>,
     pub(super) export: super::export::ExportUi,
     pub(super) show_mixer: bool,
@@ -187,14 +186,14 @@ pub struct Workspace {
     pub(super) relink: super::relink::RelinkUi,
     pub(super) dialogs: Arc<dyn super::export::Dialogs>,
     pub(super) folders: super::folders::Folders,
-    pub(super) tiles: Option<super::tiles::Tiles>,
+    pub(super) tiles: Option<bridge::Strips>,
     pub(super) shuttle: super::shuttle::Shuttle,
     pub(super) speech: super::speech::SpeechUi,
     pub(super) isolation: super::isolation::IsolationUi,
     pub(super) models_asking: Option<(
         &'static str,
         serde_json::Value,
-        Vec<vidcut_av::models::Need>,
+        Vec<vidcut_project::catalog::Need>,
     )>,
     pub(super) ducking: super::ducking::DuckingUi,
     pub(super) track_dynamics: super::track_dynamics::TrackDynamicsUi,
@@ -283,13 +282,18 @@ fn edited_text(edited: &LocalTime, today: &LocalTime) -> String {
     }
 }
 
+pub(super) fn wake(ctx: &egui::Context) -> bridge::Wake {
+    let ctx = ctx.clone();
+    Arc::new(move || ctx.request_repaint())
+}
+
 fn decoding(hwdec: &str) -> Option<String> {
     Some(match hwdec {
         "" => return None,
         "no" => "decoding on the CPU".into(),
         other => format!(
             "decoding on the GPU ({})",
-            vidcut_av::hw::Kind::named(other).map_or(other, |k| k.label())
+            bridge::decoder_label(other).unwrap_or(other)
         ),
     })
 }
@@ -299,7 +303,7 @@ impl Workspace {
         let options = super::timeline::Options::load();
         let offline_compare = options.offline_compare;
         let prefs = crate::preferences::load().unwrap_or_default();
-        let tiles = Some(super::tiles::Tiles::new(&prefs.thumbnails));
+        let tiles = Some(bridge::Strips::new(&prefs.thumbnails));
         let layout_locked = prefs.appearance.layout_locked;
         let active_layout = prefs.appearance.active_layout.clone();
         let active_preset = (!active_layout.is_empty())
@@ -383,7 +387,7 @@ impl Workspace {
             kept: Default::default(),
             trim_anchor: None,
             cells: None,
-            screens: None,
+            drawer: None,
             two_up: None,
             export: Default::default(),
             show_mixer: false,
@@ -1256,7 +1260,11 @@ impl Workspace {
 
     pub fn two_up_stats(&self) -> crate::live::stats::TwoUpStats {
         use crate::live::stats::{TwoUpCell, TwoUpShown, TwoUpStats};
-        let counts = self.cells.as_ref().map(|s| s.counts()).unwrap_or_default();
+        let counts = self
+            .cells
+            .as_ref()
+            .map(|s| s.engine.counts())
+            .unwrap_or_default();
         TwoUpStats {
             shown: self.two_up.as_ref().map(|t| TwoUpShown {
                 mode: t.mode.to_string(),
@@ -1349,8 +1357,8 @@ impl Workspace {
         self.snap.project.as_ref().map(|s| s.project.clone())
     }
 
-    pub(super) fn fonts(&self) -> FontSet {
-        (self.snap.project.as_ref()).map_or_else(FontSet::default, |s| s.fonts.clone())
+    pub(super) fn fonts(&self) -> bridge::Fonts {
+        (self.snap.project.as_ref()).map_or_else(Arc::default, |s| s.fonts.clone())
     }
 
     pub(super) fn timeline_colors(&self) -> vidcut_project::model::TimelineSpace {
@@ -1405,7 +1413,7 @@ impl Workspace {
         if p.tape_marks.order != self.tape_order() {
             return None;
         }
-        vidcut_plan::render::crossing_span(
+        vidcut_project::tape::crossing_span(
             &self.snap.tape,
             p.tape_marks.mark_in,
             p.tape_marks.mark_out,
@@ -1582,7 +1590,7 @@ impl Workspace {
             .is_some_and(|p| bridge::close_up_finds_face(p, &request, at));
         match faces {
             true => {
-                let wanted = super::inspector::Wanted::Finder(Subject::Face, FindModel::Fast);
+                let wanted = bridge::Model::Finder(Subject::Face, FindModel::Fast);
                 self.ask(vec![ask], wanted)
             }
             false => self.send(ask.0, ask.1),
@@ -2437,7 +2445,7 @@ impl Workspace {
         format!(
             "vidcut {} · FFmpeg {}",
             crate::system::BUILD,
-            vidcut_av::ffmpeg_release()
+            bridge::ffmpeg_release()
         )
     }
 
@@ -2595,7 +2603,7 @@ impl Workspace {
         profiling::function_scope!();
         super::dialog::take_forwarded_keys(ctx);
         self.key_focus(ctx);
-        if vidcut_av::debug() {
+        if bridge::debug() {
             ctx.input(|i| {
                 for e in &i.events {
                     if let egui::Event::Key {
@@ -3916,7 +3924,11 @@ impl Workspace {
             self.title = title;
         }
         if let Some(tiles) = &mut self.tiles {
-            tiles.begin_frame(&ctx, self.snap.project(), &self.snap.thumbs);
+            let board = &mut self.timeline.board;
+            if let Some(drawer) = &self.drawer {
+                let (p, thumbs) = (self.snap.project(), &self.snap.thumbs);
+                super::tiles::begin_frame(tiles, (&drawer.render, board), p, thumbs);
+            }
         }
         self.asked = self.asking();
         self.keys(&ctx);

@@ -592,11 +592,13 @@ pub fn write(
         };
         reader.set_color_space(color_space);
         if errors.is_empty() {
-            crate::progress::note(crate::export::Note::Source(crate::export::SourceNote {
-                path: input.path().to_path_buf(),
-                decoding: (**reader.decoding()).clone(),
-                went: None,
-            }));
+            crate::progress::note(vidcut_project::export::notes::Note::Source(
+                vidcut_project::export::notes::SourceNote {
+                    path: input.path().to_path_buf(),
+                    decoding: (**reader.decoding()).clone(),
+                    went: None,
+                },
+            ));
         }
         match encode_into(
             &mut reader,
@@ -609,10 +611,12 @@ pub fn write(
             Ok((frames, went)) => return done(part, frames, enc, went, reader.gpu()),
             Err(Failed::Encoding(e)) => return Err(e),
             Err(Failed::Opening(e)) => {
-                crate::progress::note(crate::export::Note::Tried(crate::export::Tried {
-                    encoder: Some(enc.name.clone()),
-                    error: e.to_string(),
-                }));
+                crate::progress::note(vidcut_project::export::notes::Note::Tried(
+                    vidcut_project::export::notes::Tried {
+                        encoder: Some(enc.name.clone()),
+                        error: e.to_string(),
+                    },
+                ));
                 errors.push(e);
             }
         }
@@ -674,7 +678,7 @@ impl Shown<'_> {
     fn frame(&self, frames: u64) {
         crate::progress::report(
             self.dest,
-            crate::export::Progress::single(
+            vidcut_project::export::notes::Progress::single(
                 frames as i64,
                 self.total.max(frames as i64),
                 self.started.elapsed(),
@@ -900,14 +904,16 @@ impl<'a> Writer<'a> {
             }
         };
         let handoff = Handoff::of(video.kind, cuda, upload.as_ref()).map_err(Failed::Opening)?;
-        crate::progress::note(crate::export::Note::Video(crate::export::VideoNote {
-            encoder: video.name.clone(),
-            device: video.device.clone(),
-            pixel: encode::pixel_name(video.pixel),
-            bits: encode::pixel_bits(video.pixel),
-            passes: 1,
-            gpu_frames_in: handoff.is_some(),
-        }));
+        crate::progress::note(vidcut_project::export::notes::Note::Video(
+            vidcut_project::export::notes::VideoNote {
+                encoder: video.name.clone(),
+                device: video.device.clone(),
+                pixel: encode::pixel_name(video.pixel),
+                bits: encode::pixel_bits(video.pixel),
+                passes: 1,
+                gpu_frames_in: handoff.is_some(),
+            },
+        ));
         let mut header = || -> Result<()> {
             let mut ost = octx
                 .add_stream(encoder::find_by_name(&video.name))

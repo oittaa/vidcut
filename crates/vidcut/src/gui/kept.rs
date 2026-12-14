@@ -14,8 +14,8 @@ use eframe::egui::{
 };
 use vidcut_project::lru::Lru;
 
-use super::tiles::Spot;
 use super::workspace::Workspace;
+use crate::bridge::Spot;
 use crate::live::Snapshot;
 
 const REFRESH: f64 = 0.25;

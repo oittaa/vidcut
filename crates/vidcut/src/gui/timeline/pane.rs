@@ -9,8 +9,8 @@ use serde_json::json;
 use std::collections::HashSet;
 use std::sync::Arc;
 use vidcut_commands::{ClipView, EditTool, Page};
-use vidcut_plan::render_cache::Part;
 use vidcut_project::model::{MAIN, Project, TrackKind, TrackView};
+use vidcut_project::render_cache::Part;
 
 use super::board::Shown;
 use super::edit_points::{SentTrim, Side, audio_edge, blade_at};

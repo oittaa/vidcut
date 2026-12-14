@@ -3,13 +3,13 @@ use egui::{
     Color32, CursorIcon, PointerButton, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, pos2,
 };
 use egui_phosphor::regular as icon;
-use vidcut_av::screen::{CURVE_HIST_BINS, CurveHistogramBins};
 use vidcut_commands::{CurveEdit, CurveHistogram, CurveMode, SoftClipEdit};
 use vidcut_project::curves;
 use vidcut_project::model::{
     CustomCurveHandles, CustomCurves, FULL_INTENSITY, HslCurve, MOST_CURVE_POINTS, NEUTRAL_CURVE,
     SoftClip,
 };
+use vidcut_project::scopes::{CURVE_HIST_BINS, CurveHistogramBins};
 
 const EDITOR: f32 = 240.0;
 

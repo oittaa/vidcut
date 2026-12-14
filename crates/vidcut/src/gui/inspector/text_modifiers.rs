@@ -1,3 +1,4 @@
+use crate::bridge;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use eframe::egui;
@@ -970,7 +971,7 @@ fn cls_rows(
             let shown_font = font_ovr
                 .map(str::to_string)
                 .or_else(|| t.font.clone())
-                .or_else(|| shown_fonts(ui.ctx()).usual_family())
+                .or_else(|| bridge::usual_font(&shown_fonts(ui.ctx())))
                 .unwrap_or_default();
             label(ui, "Font", font_ovr.is_some());
             if let Some(fam) =
@@ -988,7 +989,9 @@ fn cls_rows(
             egui::ComboBox::from_id_salt(("cls-style", slot, name, idx))
                 .selected_text(shown_style)
                 .show_ui(ui, |ui| {
-                    for st in shown_fonts(ui.ctx()).styles(font_ovr.or(t.font.as_deref())) {
+                    for st in
+                        bridge::font_styles(&shown_fonts(ui.ctx()), font_ovr.or(t.font.as_deref()))
+                    {
                         if ui.selectable_label(st == shown_style, &st).clicked() {
                             acts.push(cls_set(json!({ "style": st })));
                         }

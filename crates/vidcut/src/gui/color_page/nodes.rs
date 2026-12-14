@@ -6,12 +6,12 @@ use egui::{Color32, CursorIcon, Rect, Response, Stroke, Ui};
 use egui_phosphor::regular as icon;
 use serde_json::{Value, json};
 use std::time::Instant;
-use vidcut_av::screen::{ShotsOf, ShotsWanted};
 use vidcut_commands::{GradeAdd, GradePalette, Page};
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::model::{
     Grade, GradeNode, Project, QualifierMode, QualifierPickOp, WindowKind,
 };
+use vidcut_project::scopes::{ShotsOf, ShotsWanted};
 use vidcut_project::shortcuts::{Action, Panel};
 
 use super::graph::{connect, field_menu, grade_links, grade_pick, leads, node_menu, tiles, wires};

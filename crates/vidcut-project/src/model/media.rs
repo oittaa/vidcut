@@ -1156,6 +1156,18 @@ impl Proxy {
 }
 
 impl Media {
+    pub fn aspect(&self) -> Option<f32> {
+        let v = self.info.video.as_ref()?;
+        let sar = if v.sar[0] > 0 && v.sar[1] > 0 {
+            v.sar[0] as f32 / v.sar[1] as f32
+        } else {
+            1.0
+        };
+        let (w, h) = (v.width as f32 * sar, v.height.max(1) as f32);
+        let aspect = if v.rotation % 180 == 90 { h / w } else { w / h };
+        Some(aspect.clamp(0.1, 10.0))
+    }
+
     pub fn input_lut_in<'a>(&'a self, settings: &'a Settings) -> Option<&'a Path> {
         self.input_lut.as_deref().or(settings.input_lut.as_deref())
     }

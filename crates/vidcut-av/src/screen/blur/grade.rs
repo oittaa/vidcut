@@ -1,9 +1,10 @@
-use vidcut_plan::place::{OnFrame, Working};
+use vidcut_plan::place::Working;
 use vidcut_project::grade::{
     CURVE_TABLE, Graded, Grading, HALF_KNOTS, HSL_TABLE, LOG_KNOTS, LogCurve, Pass as GradePass,
     THUMBNAIL_GRAY, TONE_EPS, TONE_SIZE, Tap, tone_filter,
 };
 use vidcut_project::model::BlendMode;
+use vidcut_project::place::OnFrame;
 
 use super::super::{Gpu, begin};
 use super::compose::box_ways;

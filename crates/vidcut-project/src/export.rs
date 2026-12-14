@@ -10,6 +10,7 @@ use crate::time::{DurationSpec, RangeSpec, TimeSpec};
 
 pub mod color;
 pub mod metadata;
+pub mod notes;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -2309,6 +2310,10 @@ pub struct Copied {
     pub down_bytes: u64,
     pub up: u64,
     pub up_bytes: u64,
+}
+
+pub fn bitrate_only(codec: VideoCodec, kind: EncoderChoice) -> bool {
+    codec == VideoCodec::Vp9 && kind == EncoderChoice::Qsv
 }
 
 #[cfg(test)]

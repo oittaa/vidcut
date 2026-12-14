@@ -199,7 +199,7 @@ fn has_alpha_output_is_false_without_alpha_output() {
         c.gain = [1.2, 1.2, 1.2, 1.0];
     }
     let back = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
-    let on = vidcut_plan::place::OnFrame::plain((16.0, 16.0), 0);
+    let on = vidcut_project::place::OnFrame::plain((16.0, 16.0), 0);
     let w_plain = Working::graded(&plain, back, on).expect("plain grade");
     assert!(!super::has_alpha_output(&[w_plain]));
 }
@@ -212,7 +212,7 @@ fn has_alpha_output_is_true_with_alpha_output() {
     let mut with_alpha = Grade::usual([16.0, 16.0]);
     with_alpha.alpha = Some(AlphaOutput { link: None });
     let back = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
-    let on = vidcut_plan::place::OnFrame::plain((16.0, 16.0), 0);
+    let on = vidcut_project::place::OnFrame::plain((16.0, 16.0), 0);
     let w_alpha = Working::graded(&with_alpha, back, on).expect("alpha grade");
     assert!(super::has_alpha_output(&[w_alpha]));
 }
@@ -369,7 +369,7 @@ fn slot_converted_misses_when_alpha_out_changes() {
 
 #[test]
 fn plain_one_to_one_rejects_lens_distortion() {
-    let mut level = vidcut_plan::place::Level::centered((64, 64), (64, 64));
+    let mut level = vidcut_project::place::Level::centered((64, 64), (64, 64));
     assert!(super::plain_one_to_one(
         Some(&level),
         [0.0, 0.0, 64.0, 64.0],
@@ -429,10 +429,10 @@ fn uv_ramp(w: u32, h: u32) -> crate::ffmpeg::frame::Video {
 #[test]
 fn params_of_same_requires_matching_gamma26() {
     use crate::ffmpeg::{ffi, format, frame};
-    use ffi::AVColorPrimaries as P;
-    use ffi::AVColorRange as R;
-    use ffi::AVColorSpace as S;
-    use ffi::AVColorTransferCharacteristic as T;
+    use ffi::{
+        AVColorPrimaries as P, AVColorRange as R, AVColorSpace as S,
+        AVColorTransferCharacteristic as T,
+    };
     use vidcut_project::model::TimelineSpace;
 
     for (pri, mat, trc, timeline, want_same) in [

@@ -2,6 +2,7 @@ use crate::render::Placed;
 use vidcut_project::model::*;
 
 use super::super::*;
+use vidcut_project::place::*;
 
 #[test]
 fn a_keyed_blur_takes_its_strength_on_the_source_frame() {

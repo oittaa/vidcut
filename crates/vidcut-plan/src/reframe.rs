@@ -6,8 +6,6 @@ use vidcut_project::model::{Keyframe, MotionPath, Picture, ZoomBox};
 use vidcut_project::motion::{FoundPath, Reframed};
 use vidcut_project::speech::ReframeMode;
 
-pub const SMOOTH: (f64, f64) = (0.0, 10.0);
-pub const USUAL_SMOOTH: f64 = 0.5;
 pub const TOLERANCE: (f64, f64) = (0.01, 100.0);
 pub const USUAL_TOLERANCE: f64 = 7.0;
 const ROOM: f64 = 1e-6;
@@ -85,7 +83,7 @@ impl Shape {
     fn at(&self, f: &Frame, spot: [f64; 2]) -> [f64; 2] {
         let off =
             [0, 1].map(|i| (spot[i] - self.framed(i, f.now[i]) - self.lean(f, i)) * self.pixels[i]);
-        let off = crate::place::turned(off, -f.turn);
+        let off = vidcut_project::place::turned(off, -f.turn);
         [0, 1].map(|i| {
             let e = off[i] / self.pixels[i] + self.grown(f, i) * (f.anchor[i] - 0.5);
             f.zoomed.center[i] + e / self.scale(f, i)
@@ -101,7 +99,7 @@ impl Shape {
             let e = self.scale(f, i) * (v[i] - f.zoomed.center[i]);
             (e - self.grown(f, i) * (f.anchor[i] - 0.5)) * self.pixels[i]
         });
-        let off = crate::place::turned(off, f.turn);
+        let off = vidcut_project::place::turned(off, f.turn);
         [0, 1].map(|i| {
             let at = self.placed(i, 0.5 - self.lean(f, i) - off[i] / self.pixels[i]);
             at.clamp(0.5 - Picture::REACH, 0.5 + Picture::REACH)

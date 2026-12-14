@@ -1,3 +1,4 @@
+use crate::bridge;
 use eframe::egui::{self, RichText};
 use serde_json::json;
 use vidcut_project::model::{
@@ -91,8 +92,8 @@ fn told(key: &str, value: &str) -> bool {
 }
 
 fn depth(v: &VideoInfo) -> String {
-    let bits = vidcut_av::probe::pixel_depth(&v.pix_fmt);
-    match vidcut_av::probe::pixel_chroma(&v.pix_fmt) {
+    let bits = bridge::pixel_depth(&v.pix_fmt);
+    match bridge::pixel_chroma(&v.pix_fmt) {
         Some(c) => format!("{bits}-bit {c}"),
         None => format!("{bits}-bit"),
     }
@@ -373,7 +374,10 @@ fn sections(app: &Workspace, m: &Media, read: Option<&MediaDetails>) -> Vec<Sect
         if let Some(p) = app.project_shared().filter(|_| !m.upscale.is_off()) {
             rows.push((
                 "Upscale".into(),
-                super::upscale::described(vidcut_plan::render::upscale_of(m.upscale, &p.settings)),
+                super::upscale::described(vidcut_project::model::upscale_of(
+                    m.upscale,
+                    &p.settings,
+                )),
             ));
         }
         out.push(("Video".into(), rows));

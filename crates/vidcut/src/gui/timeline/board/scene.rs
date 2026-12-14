@@ -5,7 +5,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
-use vidcut_av::waveform::Waveform;
 use vidcut_project::keyframes::is_repeated;
 use vidcut_project::lru::Lru;
 use vidcut_project::model::{
@@ -14,6 +13,7 @@ use vidcut_project::model::{
 };
 use vidcut_project::shared::SharedVec;
 use vidcut_project::time::Rational;
+use vidcut_project::waveform::Waveform;
 
 use super::gpu::{Gpu, Store};
 use super::items::{List, Of};
@@ -609,10 +609,7 @@ impl Scene {
             (c.is_sound_block(), BLOCK),
             (offline, OFFLINE),
             (c.enabled, ENABLED),
-            (
-                c.audio.is_some() && vidcut_plan::render::heard_audio(c).is_none(),
-                MUTED,
-            ),
+            (c.audio.is_some() && c.heard_audio().is_none(), MUTED),
         ];
         let mut look = Look {
             kind: flags

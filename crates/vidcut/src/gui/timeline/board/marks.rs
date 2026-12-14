@@ -11,8 +11,8 @@ use eframe::wgpu;
 use vidcut_project::lru::Lru;
 
 use super::gpu::{Gpu, Store};
+use crate::bridge::Picture;
 use crate::gui::pool::elide;
-use crate::gui::tiles::Picture;
 
 const MOST: usize = 8192;
 const LETTERS: usize = 1 << 18;
@@ -291,15 +291,14 @@ impl Frame {
         }
     }
 
-    pub fn bound(&self, texture: &wgpu::Texture) -> wgpu::BindGroup {
-        let view = texture.create_view(&Default::default());
+    pub fn bound(&self, view: &wgpu::TextureView) -> wgpu::BindGroup {
         (self.gpu.device).create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("timeline sheet"),
             layout: &self.layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&view),
+                    resource: wgpu::BindingResource::TextureView(view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
@@ -359,7 +358,7 @@ impl Sheet {
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
             });
-        let bound = self.frame.bound(&texture);
+        let bound = self.frame.bound(&texture.create_view(&Default::default()));
         self.size = size;
         self.held = Some((texture, bound));
     }

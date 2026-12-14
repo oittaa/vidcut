@@ -1163,6 +1163,10 @@ impl Speed {
 }
 
 impl Clip {
+    pub fn heard_audio(&self) -> Option<&ClipAudio> {
+        (self.audio.as_ref()).filter(|a| !a.muted && (self.enabled || self.compound.is_none()))
+    }
+
     pub fn same_but_start(&self, other: &Self) -> bool {
         let Self {
             start: _,

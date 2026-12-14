@@ -1,3 +1,4 @@
+use crate::bridge;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, RichText};
@@ -7,10 +8,9 @@ use vidcut_project::shortcuts::{
     Action, Bindings, Combo, Custom, Group, Keys, Panel, SHORTCUTS, Shortcut,
 };
 
-use super::dialog;
 use super::export::{Ask, Picked, near_center};
-use super::theme;
 use super::workspace::Workspace;
+use super::{dialog, theme};
 use crate::gui::number::Number;
 
 #[derive(Clone)]
@@ -43,9 +43,10 @@ pub(super) struct PreferencesUi {
     player_memory: String,
     video_memory: String,
     shuttle_step: String,
-    audio_outputs: Option<Result<Vec<vidcut_av::player::OutputDevice>, String>>,
-    listing:
-        Option<std::sync::mpsc::Receiver<Result<Vec<vidcut_av::player::OutputDevice>, String>>>,
+    audio_outputs: Option<Result<Vec<vidcut_project::playback::OutputDevice>, String>>,
+    listing: Option<
+        std::sync::mpsc::Receiver<Result<Vec<vidcut_project::playback::OutputDevice>, String>>,
+    >,
     importing: Option<Picked>,
     choosing_folder: Option<(Folder, Picked)>,
     adding_lut_folder: Option<Picked>,
@@ -541,17 +542,7 @@ impl Workspace {
     pub(super) fn open_preferences(&mut self, ctx: &egui::Context) {
         self.preferences.open = true;
         self.preferences.ask = Some(Ask::send(&self.live, ctx, "preferences.get", json!({})));
-        let (tx, rx) = std::sync::mpsc::channel();
-        let repaint = ctx.clone();
-        let _ = crate::threads::spawn(
-            "vidcut-audio-devices",
-            crate::threads::Work::Interactive,
-            move || {
-                let _ = tx.send(vidcut_av::player::output_devices().map_err(|e| e.to_string()));
-                repaint.request_repaint();
-            },
-        );
-        self.preferences.listing = Some(rx);
+        self.preferences.listing = Some(bridge::audio_outputs(super::workspace::wake(ctx)));
     }
 
     pub(super) fn reread_preferences(&mut self, ctx: &egui::Context) {

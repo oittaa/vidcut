@@ -1,10 +1,11 @@
+use crate::bridge;
 use std::f64::consts::TAU;
 
 use eframe::egui::{self, Color32, CursorIcon, PointerButton, Pos2, Response, Shape, Stroke, Vec2};
 use vidcut_commands::{GradePalette, Page};
-use vidcut_plan::place::{ahead, apply};
 use vidcut_project::model::{CurvePoint, Grade, GradeNode, GradeWindow, WindowMove, WindowShape};
 use vidcut_project::motion::{POLYGON_LEAST, POLYGON_MOST};
+use vidcut_project::place::{ahead, apply};
 use vidcut_project::stabilize::{Matrix, SAME, inverse};
 use vidcut_project::window_key::{
     CIRCLE_RADIUS, GRADIENT_SOFT_STEP, Outline, PAN_STEP, SOFT_STEP, Shaped, circle_scale,
@@ -1088,7 +1089,7 @@ impl Workspace {
             .map(|(index, w)| {
                 let followed = shared.as_deref().and_then(|p| {
                     let clip = of.clip().and_then(|id| p.clip(id));
-                    vidcut_plan::render::window_follow_matrix(p, clip, w, playhead)
+                    bridge::window_follow(p, clip, w, playhead)
                 });
                 let framing =
                     base.tracked(followed.or_else(|| w.track.as_ref().and_then(|t| t.at(keyed))));

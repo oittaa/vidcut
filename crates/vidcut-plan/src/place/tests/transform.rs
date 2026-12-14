@@ -4,6 +4,7 @@ use vidcut_project::model::*;
 use super::super::tracker::cornered;
 use super::super::transform::LEAN_OUTSET;
 use super::super::*;
+use vidcut_project::place::*;
 
 fn quad_tracker(op: TrackerOperation, mapping: MappingType) -> Tracker {
     let at = |x: f64, y: f64| Pattern {

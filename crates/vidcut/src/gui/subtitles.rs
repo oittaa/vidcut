@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
+use crate::bridge::{self, FontNames, Fonts};
 use eframe::egui::{self, Key, RichText};
 use serde_json::{Value, json};
-use vidcut_av::burn::FontSet;
 use vidcut_project::looks::{LookKind, Styled, SubtitleLook};
 use vidcut_project::model::{
     Cue, LetterCase, Place, Project, Settings, SpeakerPaint, Speakers, SubtitleAlign,
@@ -15,7 +15,6 @@ use super::folders::Kind;
 use super::looks::{Parts, Picker, TextFields, Usual, kept_plain, plain};
 use super::workspace::{Workspace, dim};
 use super::{dialog, theme};
-use crate::bridge;
 use crate::live::{Answer, PlayerId};
 use vidcut_project::lookup;
 
@@ -829,18 +828,22 @@ pub(super) fn swatch(ui: &mut egui::Ui, text: &mut String, usual: [u8; 3]) -> bo
 
 #[derive(Debug)]
 pub(in crate::gui) struct FontChoices {
-    fonts: FontSet,
-    pub(in crate::gui) all: Vec<String>,
-    pub(in crate::gui) project: Vec<String>,
-    known: std::collections::HashSet<String>,
+    fonts: Fonts,
+    names: FontNames,
+}
+
+impl std::ops::Deref for FontChoices {
+    type Target = FontNames;
+
+    fn deref(&self) -> &FontNames {
+        &self.names
+    }
 }
 
 impl FontChoices {
-    fn of(fonts: FontSet) -> Self {
+    fn of(fonts: Fonts) -> Self {
         Self {
-            all: fonts.families(),
-            project: fonts.project_families(),
-            known: fonts.known_families(),
+            names: bridge::font_names(&fonts),
             fonts,
         }
     }
@@ -850,11 +853,11 @@ impl FontChoices {
     }
 }
 
-pub(in crate::gui) fn show_fonts(ctx: &egui::Context, fonts: FontSet) {
+pub(in crate::gui) fn show_fonts(ctx: &egui::Context, fonts: Fonts) {
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("gui-fonts"), fonts));
 }
 
-pub(in crate::gui) fn shown_fonts(ctx: &egui::Context) -> FontSet {
+pub(in crate::gui) fn shown_fonts(ctx: &egui::Context) -> Fonts {
     ctx.data(|d| d.get_temp(egui::Id::unique("gui-fonts")))
         .unwrap_or_default()
 }
@@ -1222,9 +1225,9 @@ impl Workspace {
                 }
                 let base = styling.unwrap_or_else(|| t.style.clone());
                 let (style, cues) = lookup::nested::merge_subtitles(p, &base, &cues, nested);
-                Some(vidcut_av::player::SubtitleView { style, cues })
+                Some(vidcut_project::playback::SubtitleView { style, cues })
             }
-            None if !nested.is_empty() => Some(vidcut_av::player::SubtitleView {
+            None if !nested.is_empty() => Some(vidcut_project::playback::SubtitleView {
                 style: SubtitleStyle::default(),
                 cues: nested,
             }),

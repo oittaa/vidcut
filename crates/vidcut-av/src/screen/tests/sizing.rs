@@ -421,7 +421,7 @@ fn render_resample_pair(
     scratch: &mut super::super::blur::ResampleScratch,
     src: &super::super::blur::Texture,
     (src_sz, dst_sz): ((u32, u32), (u32, u32)),
-    level: vidcut_plan::place::Level,
+    level: vidcut_project::place::Level,
     filter: vidcut_project::model::ResizeFilter,
 ) -> (Vec<f32>, Vec<f32>) {
     let max_tex = gpu.device.limits().max_texture_dimension_2d;
@@ -464,8 +464,8 @@ fn render_resample_pair(
 #[test]
 #[ignore]
 fn gpu_separable_resample_matches_2d_reference_across_filters_and_quarter_turns() {
-    use vidcut_plan::place::Level;
     use vidcut_project::model::ResizeFilter as F;
+    use vidcut_project::place::Level;
 
     let _guard = offscreen_test_lock();
     let on = super::super::offscreen().expect("offscreen GPU");
@@ -577,8 +577,8 @@ fn make_mip_texture(gpu: &super::super::Gpu, (sw, sh): (u32, u32)) -> wgpu::Text
 #[test]
 #[ignore]
 fn gpu_separable_resample_odd_mip_matches_2d_across_all_turns() {
-    use vidcut_plan::place::Level;
     use vidcut_project::model::ResizeFilter as F;
+    use vidcut_project::place::Level;
 
     let _guard = offscreen_test_lock();
     let on = super::super::offscreen().expect("offscreen GPU");
@@ -670,8 +670,8 @@ fn gpu_separable_resample_odd_mip_matches_2d_across_all_turns() {
 #[test]
 #[ignore]
 fn gpu_separable_resample_anisotropic_quarter_turns_match_2d_and_filters() {
-    use vidcut_plan::place::Level;
     use vidcut_project::model::ResizeFilter as F;
+    use vidcut_project::place::Level;
 
     let _guard = offscreen_test_lock();
     let on = super::super::offscreen().expect("offscreen GPU");

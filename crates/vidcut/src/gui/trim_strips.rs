@@ -4,13 +4,13 @@ use eframe::egui::{
 };
 use vidcut_project::model::{Clip, Project};
 
-use super::theme;
-use super::tiles::{self, TileKey};
 use super::timeline::{EditSel, Side, TrackRef};
 use super::workspace::{Workspace, fit};
+use super::{theme, tiles};
 use crate::bridge;
+use crate::bridge::TileKey;
 use vidcut_project::lookup::filmstrip;
-use vidcut_project::model::Edge;
+use vidcut_project::model::{Edge, Media};
 
 const GAP: f32 = 18.0;
 const BAR: f32 = 5.0;
@@ -385,7 +385,7 @@ impl Workspace {
         let media = p
             .media(&c.media)
             .filter(|m| m.info.video.is_some() && c.video);
-        let aspect = media.and_then(tiles::media_aspect).unwrap_or(w / h);
+        let aspect = media.and_then(Media::aspect).unwrap_or(w / h);
         let height = tiles::tile_height(h * ppp);
         let width = (height as f32 * aspect).round().max(1.0) as u32;
         let (first, last) = if s.outgoing {
@@ -414,12 +414,12 @@ impl Workspace {
                     height,
                 };
                 let t = self.tiles.as_ref()?;
-                t.want(&key, || t.job(p, m, &key, width))
+                t.want(p, m, &key, width)
                     .or_else(|| t.nearest(&m.id, height, frame, 2))
             });
             if let Some(texture) = texture {
                 let rect = fit(cell.shrink(1.0), aspect);
-                texture.paint(painter, rect, Color32::WHITE);
+                tiles::paint(&texture, painter, rect, Color32::WHITE);
             }
             let bar = Rect::from_min_size(pos2(x, cell.bottom()), vec2(w, BAR));
             let color = if inside { tint } else { Color32::from_gray(90) };

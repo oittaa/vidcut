@@ -1,8 +1,8 @@
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
-use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use vidcut_project::playback::OutputDevice;
 
 use super::clock::Heard;
 use super::ring::Ring;
@@ -65,13 +65,6 @@ pub enum PlaysOn {
     Default,
     Chosen(String),
     Missing(String),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub struct OutputDevice {
-    pub id: String,
-    pub name: String,
-    pub default: bool,
 }
 
 pub fn output_devices() -> Result<Vec<OutputDevice>> {

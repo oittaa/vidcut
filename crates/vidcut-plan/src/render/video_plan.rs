@@ -1,8 +1,8 @@
 use vidcut_project::error::Result;
 use vidcut_project::model::{
     Clip, ClipRetime, ClipScaling, Media, Picture, Project, Retime, SmoothMode, TrackKind,
+    TrackView, upscale_of,
 };
-use vidcut_project::model::{TrackView, upscale_of};
 use vidcut_project::nesting::Run;
 use vidcut_project::transitions;
 
@@ -218,7 +218,8 @@ impl VideoPlan<'_> {
         let media = self.p.media(&c.media);
         c.picture.as_deref().is_none_or(Picture::is_usual)
             && media.is_none_or(|m| self.mapped(c, m).is_none())
-            && (c.draws() || media.is_some_and(|m| crate::place::fills(m, (s.width, s.height))))
+            && (c.draws()
+                || media.is_some_and(|m| vidcut_project::place::fills(m, (s.width, s.height))))
     }
 
     fn mapped(&self, c: &Clip, m: &Media) -> Option<[f64; 2]> {
@@ -228,7 +229,7 @@ impl VideoPlan<'_> {
             .as_ref()
             .map_or(ClipScaling::Project, |x| x.scaling);
         let frame = (self.p.width(), self.p.height());
-        crate::place::map_of(v, own.or(self.p.scaling()), frame)
+        vidcut_project::place::map_of(v, own.or(self.p.scaling()), frame)
     }
 
     fn finish_placed(&self, c: &Clip, placed: &mut [Placed], span: (i64, i64)) {

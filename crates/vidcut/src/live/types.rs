@@ -17,6 +17,7 @@ use vidcut_project::{Error, Project, Result};
 use super::render_cache;
 use super::stats;
 use super::*;
+use crate::live::draw::ViewerHandle;
 use vidcut_project::lookup::ClipSpans;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -440,9 +441,6 @@ pub struct DynamicTrim {
 }
 
 pub trait Renderer: Send + Sync {
-    fn attach(&self, _engine: Option<Arc<vidcut_av::player::Player>>) {}
-    fn present(&self, done: Presented);
-    fn capture_viewer(&self, done: Capture);
     fn capture_window(&self, done: Capture);
     fn window(&self, change: WindowChange);
     fn quit(&self);
@@ -456,9 +454,6 @@ pub trait Renderer: Send + Sync {
     fn trim_editor(&self, _: TrimEditor) {}
     fn dynamic_trim(&self, _: DynamicTrim) {}
     fn two_up(&self) -> Option<stats::TwoUpStats> {
-        None
-    }
-    fn viewer_stats(&self) -> Option<stats::ViewerStats> {
         None
     }
 }
@@ -475,18 +470,12 @@ pub struct WindowChange {
 pub struct Config {
     pub project: Option<PathBuf>,
     pub create: bool,
-    pub player: Option<PlayerConfig>,
+    pub viewer: Option<ViewerHandle>,
     pub preview_error: Option<String>,
     pub renderer: Arc<dyn Renderer>,
     pub notify: Arc<dyn Fn() + Send + Sync>,
     pub socket: Option<PathBuf>,
     pub registers_dir: Option<PathBuf>,
-}
-
-pub struct PlayerConfig {
-    pub audio: MakeOutput,
-    pub budget: vidcut_av::player::Budget,
-    pub gpu_pictures: vidcut_av::hw::GpuPictures,
 }
 
 pub(crate) enum ReplyEvent {
@@ -603,7 +592,7 @@ pub(crate) enum Msg {
     Waveform {
         media: String,
         wanted: String,
-        result: std::result::Result<vidcut_av::waveform::Waveform, String>,
+        result: std::result::Result<vidcut_project::waveform::Waveform, String>,
     },
     JobPlanned {
         id: String,
@@ -612,11 +601,11 @@ pub(crate) enum Msg {
     JobProgress {
         id: String,
         output: usize,
-        progress: vidcut_av::export::Progress,
+        progress: vidcut_project::export::notes::Progress,
     },
     JobNote {
         id: String,
-        note: vidcut_av::export::Note,
+        note: vidcut_project::export::notes::Note,
     },
     JobDone {
         id: String,
@@ -628,7 +617,7 @@ pub(crate) enum Msg {
     PreviewTitle(Option<(String, Title)>),
     PreviewPictures(Vec<(String, vidcut_project::model::Picture)>),
     PreviewGrade(Option<vidcut_project::model::Grade>),
-    Subtitles(Option<vidcut_av::player::SubtitleView>),
+    Subtitles(Option<vidcut_project::playback::SubtitleView>),
     FreeTitle(Option<FreeTitle>),
     RenderCache(render_cache::Event),
     Shutdown,

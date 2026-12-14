@@ -13,9 +13,9 @@ use super::dialog::{self, NamePrompt};
 use super::export::Picked;
 use super::folders::Kind;
 use super::reach::Reach;
-use super::theme;
 use super::timeline::paint::marker_color;
 use super::workspace::{Workspace, dim};
+use super::{theme, tiles};
 use crate::bridge;
 use crate::live::PlayerId;
 use vidcut_project::lookup;
@@ -63,12 +63,12 @@ fn track_drop_target(src_slot: usize, target_slot: usize, above_center: bool) ->
 }
 
 fn marker_thumb(
-    tiles: Option<&super::tiles::Tiles>,
+    tiles: Option<&bridge::Strips>,
     ctx: &egui::Context,
     p: &Project,
     row: &MarkerRow,
     px: f32,
-) -> Option<super::tiles::Picture> {
+) -> Option<bridge::Picture> {
     let tiles = tiles?;
     let mid = row.media.as_deref()?;
     let frame = row.source_frame?;
@@ -1351,7 +1351,7 @@ impl Workspace {
                     1 => {
                         let (rect, _) = ui.allocate_exact_size(vec2(32.0, 18.0), Sense::hover());
                         if let Some(tex) = marker_thumb(tiles, &ctx, p, k, 20.0) {
-                            tex.paint(ui.painter(), rect, Color32::WHITE);
+                            tiles::paint(&tex, ui.painter(), rect, Color32::WHITE);
                         } else {
                             ui.painter()
                                 .rect_filled(rect, 2.0, theme::colors().panel_dark);
@@ -1470,7 +1470,7 @@ impl Workspace {
                                 .then(|| marker_thumb(tiles, &ctx, p, k, 90.0))
                                 .flatten();
                             if let Some(tex) = tex {
-                                tex.paint(ui.painter(), pic, Color32::WHITE);
+                                tiles::paint(&tex, ui.painter(), pic, Color32::WHITE);
                             } else {
                                 ui.painter().rect_filled(pic, 2.0, colors.track);
                                 ui.painter().text(

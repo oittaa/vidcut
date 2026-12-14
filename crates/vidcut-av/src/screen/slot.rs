@@ -84,7 +84,7 @@ pub(super) struct Slot {
     pub(super) filled: Option<usize>,
     pub(super) unshared: bool,
     pub(super) unimported: Vec<Layout>,
-    pub(super) source: Option<Arc<crate::decode::Decoding>>,
+    pub(super) source: Option<Arc<vidcut_project::export::notes::Decoding>>,
     pub(super) imported: Option<Arc<Picture>>,
     pub(super) views: Option<(wgpu::TextureView, wgpu::TextureView, (u32, u32))>,
     pub(super) v_view: Option<wgpu::TextureView>,

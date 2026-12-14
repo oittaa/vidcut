@@ -1,8 +1,9 @@
 use crate::color::shader_colors;
 use crate::player::{AlphaUse, Layout, Picture, Sampling};
-use vidcut_plan::place::{Level, Placing, Working};
+use vidcut_plan::place::{Placing, Working};
 use vidcut_project::color_spaces::timeline_matrix;
 use vidcut_project::model::{AlphaMode, Hdr, TimelineSpace};
+use vidcut_project::place::Level;
 
 use super::gpu::Gpu;
 use super::held;
@@ -489,7 +490,7 @@ pub(super) fn params_of(
         ]
     });
     let frame = (f64::from(size.0), f64::from(size.1));
-    let bare = vidcut_plan::place::no_bars_at(place, frame);
+    let bare = vidcut_project::place::no_bars_at(place, frame);
     floats.extend([
         f64::from(halvings),
         woven[0],

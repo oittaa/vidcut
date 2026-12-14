@@ -4,10 +4,12 @@ use std::time::{Duration, Instant};
 use vidcut_av::player::{self as engine, AudioOutput, Decoder, PacedOutput, PlaysOn};
 use vidcut_plan::render::{AudioPiece, LaneTrack, RenderPlan, VideoPiece};
 
-use super::Renderer;
+use super::draw::ViewerHandle;
 use super::snapshot::{PlayerId, PlayerSnap};
 
-pub type MakeOutput = Arc<dyn Fn() -> Box<dyn AudioOutput> + Send + Sync>;
+pub(crate) fn speakers() -> Box<dyn AudioOutput> {
+    Box::new(engine::CpalOutput::on(crate::preferences::audio_device()))
+}
 
 const PRESENT_AGAIN: Duration = Duration::from_millis(50);
 
@@ -39,10 +41,8 @@ struct Content {
 }
 
 pub struct Player {
-    output: Option<MakeOutput>,
-    renderer: Arc<dyn Renderer>,
+    viewer: Option<ViewerHandle>,
     on_picture: Arc<dyn Fn() + Send + Sync>,
-    gpu_pictures: vidcut_av::hw::GpuPictures,
     engine: Option<Arc<engine::Player>>,
     plays: Option<PlayerId>,
     format: (u32, u16),
@@ -65,24 +65,17 @@ pub struct Player {
     shuttle_audio: vidcut_project::preferences::ShuttleAudio,
     plays_on: PlaysOn,
     pub audio_error: Option<String>,
-    subtitles: [Option<engine::SubtitleView>; 2],
-    loudness: engine::LoudnessMeter,
+    subtitles: [Option<vidcut_project::playback::SubtitleView>; 2],
+    loudness: vidcut_project::playback::LoudnessMeter,
 }
 
 impl Player {
-    pub fn new(
-        output: Option<MakeOutput>,
-        gpu_pictures: vidcut_av::hw::GpuPictures,
-        renderer: Arc<dyn Renderer>,
-        on_picture: Arc<dyn Fn() + Send + Sync>,
-    ) -> Self {
+    pub fn new(viewer: Option<ViewerHandle>, on_picture: Arc<dyn Fn() + Send + Sync>) -> Self {
         let decoding = crate::preferences::gpu_decoding();
         vidcut_av::debug!("decoding", "the player starts with {decoding}");
         Self {
-            output,
-            renderer,
+            viewer,
             on_picture,
-            gpu_pictures,
             engine: None,
             plays: None,
             format: (0, 0),
@@ -116,7 +109,17 @@ impl Player {
         }
     }
 
-    pub fn loudness(&self) -> &engine::LoudnessMeter {
+    pub fn viewer(&self) -> Option<&ViewerHandle> {
+        self.viewer.as_ref()
+    }
+
+    fn attach(&self, engine: Option<Arc<engine::Player>>) {
+        if let Some(viewer) = &self.viewer {
+            viewer.attach(engine);
+        }
+    }
+
+    pub fn loudness(&self) -> &vidcut_project::playback::LoudnessMeter {
         &self.loudness
     }
 
@@ -143,12 +146,12 @@ impl Player {
         }
     }
 
-    pub fn set_subtitles(&mut self, view: Option<engine::SubtitleView>) {
+    pub fn set_subtitles(&mut self, view: Option<vidcut_project::playback::SubtitleView>) {
         self.subtitles[PlayerId::Timeline.index()] = view;
         self.show_subtitles();
     }
 
-    pub fn set_source_subtitles(&mut self, view: Option<engine::SubtitleView>) {
+    pub fn set_source_subtitles(&mut self, view: Option<vidcut_project::playback::SubtitleView>) {
         self.subtitles[PlayerId::Source.index()] = view;
         self.show_subtitles();
     }
@@ -185,10 +188,8 @@ impl Player {
         }
     }
 
-    pub fn stats(
-        &self,
-        viewer: Option<super::stats::ViewerStats>,
-    ) -> Option<super::stats::PlayerStats> {
+    pub fn stats(&self) -> Option<super::stats::PlayerStats> {
+        let viewer = self.viewer.as_ref().map(ViewerHandle::stats);
         self.shown_engine()
             .map(|e| super::stats::PlayerStats::of(e, viewer))
     }
@@ -212,7 +213,7 @@ impl Player {
     ) -> Option<u64> {
         let frames = plan.frames;
         let i = id.index();
-        if self.output.is_none() {
+        if self.viewer.is_none() {
             let c = &mut self.contents[i];
             c.frames = frames;
             if let Some(f) = at {
@@ -297,7 +298,7 @@ impl Player {
         self.target = target;
         if self.plays != Some(id) {
             self.plays = Some(id);
-            self.renderer.attach(self.engine.clone());
+            self.attach(self.engine.clone());
         }
         self.measure_shown();
         self.show_subtitles();
@@ -315,21 +316,21 @@ impl Player {
     }
 
     fn open(&mut self, plan: RenderPlan) -> Option<Arc<engine::Player>> {
-        let make = self.output.clone()?;
+        let gpu_pictures = self.viewer.as_ref()?.gpu_pictures();
         if self.engine.take().is_some() {
             self.plays = None;
-            self.renderer.attach(None);
+            self.attach(None);
         }
         let config = || engine::Config {
             part: 1,
             audio_scrubbing: false,
             on_picture: Some(self.on_picture.clone()),
             hardware: self.decoding.on,
-            gpu_pictures: self.gpu_pictures.clone(),
+            gpu_pictures: gpu_pictures.clone(),
             shuttle_audio: self.shuttle_audio,
         };
         self.audio_error = None;
-        match engine::Player::new(plan.clone(), config(), make()) {
+        match engine::Player::new(plan.clone(), config(), speakers()) {
             Ok(e) => {
                 self.plays_on = e.plays_on();
                 if let PlaysOn::Missing(id) = &self.plays_on {
@@ -445,7 +446,7 @@ impl Player {
             return self.play_shown(None);
         }
         self.plays = None;
-        self.renderer.attach(None);
+        self.attach(None);
         self.measure_shown();
         self.prepare_other();
         self.target = self.contents[id.index()].position;
@@ -460,7 +461,7 @@ impl Player {
         self.contents[id.index()] = Content::default();
         if !self.is_loaded(id.other()) {
             if self.engine.take().is_some() {
-                self.renderer.attach(None);
+                self.attach(None);
             }
             self.plays = None;
         } else if id == self.active {
@@ -468,7 +469,7 @@ impl Player {
                 e.pause();
             }
             self.plays = None;
-            self.renderer.attach(None);
+            self.attach(None);
             self.measure_shown();
         } else {
             self.prepare_other();
@@ -700,7 +701,7 @@ impl Player {
                 c.position = e.status().position.clamp(0, c.frames.max(0));
             }
             self.plays = None;
-            self.renderer.attach(None);
+            self.attach(None);
             drop(e);
             self.play_shown(None);
         }

@@ -7,36 +7,21 @@ use transcribe_cpp as tc;
 use vidcut_plan::render::{AudioPiece, RenderPlan, SoundFile, SoundSource};
 use vidcut_project::analysis::VoiceActivity;
 use vidcut_project::model::Media;
-use vidcut_project::speech::{FindSpeech, SpeakerModel, SpeechModel};
+use vidcut_project::speech::{FindSpeech, SpeakerModel};
 use vidcut_project::transcript::{self, Asked, RATE, Said, Speech, Timing, Turn, Word};
 
 use crate::error::{Error, Result};
 use crate::export::audio::AudioMix;
-use crate::export::{CANCELLED, DECLICK_MS, Note, Progress, SpeechNote, Stage};
+use crate::export::{CANCELLED, DECLICK_MS};
 use crate::models::{Fetch, File, Need, fetch, listed, network, present, size};
+use vidcut_project::export::notes::{Note, Progress, SpeechNote, Stage};
 
 use vidcut_project::catalog::{self, Measure};
 pub use vidcut_project::catalog::{
     MOSS_GGUF as MOSS, PARAKEET_ULTRA_GGUF as PARAKEET_ULTRA, QWEN3_ASR_GGUF as QWEN3_ASR, RUNTIME,
     Runtime, SILERO_VAD_GGUF as SILERO_VAD, SORTFORMER_GGUF as SORTFORMER,
-    WHISPER_LARGE_V3_GGUF as WHISPER_LARGE_V3,
+    WHISPER_LARGE_V3_GGUF as WHISPER_LARGE_V3, file_of, speaker_file, speakers_by,
 };
-
-pub fn speaker_file(language: Option<&str>, choice: SpeakerModel) -> &'static File {
-    match choice {
-        SpeakerModel::Moss => &MOSS,
-        SpeakerModel::Sortformer => &SORTFORMER,
-        SpeakerModel::Auto if language.is_some_and(|l| catalog::MOSS.languages.contains(&l)) => {
-            &MOSS
-        }
-        SpeakerModel::Auto => &SORTFORMER,
-    }
-}
-
-pub fn speakers_by(language: Option<&str>, choice: SpeakerModel) -> Option<&'static File> {
-    let unheard = language.is_none() && choice == SpeakerModel::Auto;
-    (!unheard).then(|| speaker_file(language, choice))
-}
 
 pub fn speaker_name(f: &File) -> &'static str {
     match f == &MOSS {
@@ -130,15 +115,6 @@ pub fn wanted(asked: &Asked) -> Vec<&'static File> {
 
 fn speakers_from_service(asked: &Asked) -> bool {
     asked.model_file.is_none() && asked.model.paid()
-}
-
-pub fn file_of(model: SpeechModel) -> Option<&'static File> {
-    match model {
-        SpeechModel::Qwen3Asr => Some(&QWEN3_ASR),
-        SpeechModel::WhisperLargeV3 => Some(&WHISPER_LARGE_V3),
-        SpeechModel::ParakeetUltra => Some(&PARAKEET_ULTRA),
-        SpeechModel::Xai | SpeechModel::Google => None,
-    }
 }
 
 pub struct Options<'a> {

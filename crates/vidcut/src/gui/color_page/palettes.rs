@@ -7,13 +7,13 @@ use egui::{Color32, Rect, Sense, Ui, Vec2};
 use serde_json::{Map, Value, json};
 use std::borrow::Cow;
 use std::time::Instant;
-use vidcut_av::screen::{CurveHistWanted, ShotsOf, ShotsWanted};
 use vidcut_commands::{CurveHistogram, GradePalette, Page, PrimariesView};
 use vidcut_project::grade::{GradeLevel, GroupGrade};
 use vidcut_project::model::{
     Corrector, Grade, GradeNode, GradeTool, GradeWindow, MatteTransform, Picture, Project,
     Settings, Sizing, WindowKind,
 };
+use vidcut_project::scopes::{CurveHistWanted, ShotsOf, ShotsWanted};
 use vidcut_project::shortcuts::Action;
 
 use super::graph::{ShotPlace, place_at, shot_of};
@@ -1836,10 +1836,7 @@ impl Workspace {
         let Some(e) = effect else {
             return;
         };
-        let timeline = self
-            .project()
-            .map(vidcut_plan::render::timeline_colors)
-            .unwrap_or_default();
+        let timeline = self.timeline_colors();
         let can_key = !matches!(of, GradeOf::Group(..));
         let acts = ui
             .add_enabled_ui(!locked, |ui| {
