@@ -394,6 +394,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
 
 pub(super) struct Preview {
     pub(super) store: vidcut_core::Store,
+    pub(super) saving: vidcut_core::live_file::Saving,
     pub(super) project: Project,
     pub(super) at: PreviewAt,
     pub(super) rev: u64,
@@ -411,6 +412,7 @@ pub(super) fn start_previews(
             while let Ok(newer) = rx.try_recv() {
                 job = newer;
             }
+            job.saving.wait();
             let result = match job.at {
                 PreviewAt::Step(step) => job.store.project_at(&mut past, job.project, step),
                 PreviewAt::Version(id, k) => job.store.version_at(&mut past, job.project, id, k),

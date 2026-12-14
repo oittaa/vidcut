@@ -448,10 +448,10 @@ pub(super) fn subtitle_track_change(
     joined(rest, lists)
 }
 
-pub type Chain = Vec<(usize, Vec<Entry>)>;
+pub type Chain = Vec<(usize, Vec<Shared<Entry>>)>;
 
 pub(crate) fn climb(
-    chain: &[(usize, Vec<Entry>)],
+    chain: &[(usize, Vec<Shared<Entry>>)],
     project: &mut Project,
     last: usize,
     moved: &mut Vec<Moved>,
@@ -460,7 +460,7 @@ pub(crate) fn climb(
 }
 
 pub(super) fn climb_with_pg(
-    chain: &[(usize, Vec<Entry>)],
+    chain: &[(usize, Vec<Shared<Entry>>)],
     project: &mut Project,
     last: usize,
     moved: &mut Vec<Moved>,
@@ -468,11 +468,11 @@ pub(super) fn climb_with_pg(
 ) -> Result<usize> {
     let fits = |e: String| Error::internal(format!("the undo history doesn't fit: {e}"));
     let mut at = chain.first().map_or(0, |c| c.0);
-    let mut placed: &[Entry] = &[];
+    let mut placed: &[Shared<Entry>] = &[];
     for (k, (inner, entries)) in chain.iter().enumerate() {
         if k > 0 {
             for e in placed[*inner..].iter().rev() {
-                undo_step(project, &e.change, false).map_err(fits)?;
+                e.change.step(project, false).map_err(fits)?;
                 if let (Some(pg), Some(dst)) = (&e.powergrades, pg_ops.as_deref_mut()) {
                     dst.push(((**pg).clone(), false));
                 }
@@ -487,16 +487,12 @@ pub(super) fn climb_with_pg(
             false => entries.len(),
         };
         for e in &entries[..take] {
-            undo_step(project, &e.change, true).map_err(fits)?;
+            e.change.step(project, true).map_err(fits)?;
             if let (Some(pg), Some(dst)) = (&e.powergrades, pg_ops.as_deref_mut()) {
                 dst.push(((**pg).clone(), true));
             }
         }
-        moved.extend(
-            entries[..take]
-                .iter()
-                .map(|e| Moved::Step(Box::new(e.clone()))),
-        );
+        moved.extend(entries[..take].iter().cloned().map(Moved::Step));
         placed = &entries[..take];
     }
     Ok(at + placed.len())
@@ -987,7 +983,6 @@ pub(super) fn diff(before: &Project, after: &Project) -> Changes {
     #[derive(PartialEq)]
     enum Named<'a> {
         Media(&'a Media),
-        Clip(&'a str, usize, &'a Clip),
         Marker(&'a vidcut_project::model::Marker),
         Cue(&'a str, &'a vidcut_project::model::Cue),
         Group(&'a vidcut_project::model::SyncGroup),
@@ -1013,14 +1008,8 @@ pub(super) fn diff(before: &Project, after: &Project) -> Changes {
         markers: bool,
         subs: HashSet<&'a str>,
     }
-    fn index<'a>(
-        p: &'a Project,
-        skip: &DiffSkip<'_>,
-        clips: impl Iterator<Item = Spot<'a>>,
-    ) -> HashMap<&'a str, Named<'a>> {
-        let mut m: HashMap<&'a str, Named<'a>> = clips
-            .map(|c| (c.clip.id.as_str(), Named::Clip(c.track, c.layer, c.clip)))
-            .collect();
+    fn index<'a>(p: &'a Project, skip: &DiffSkip<'_>) -> HashMap<&'a str, Named<'a>> {
+        let mut m: HashMap<&'a str, Named<'a>> = HashMap::new();
         if !skip.media {
             for media in &p.media {
                 m.insert(media.id.as_str(), Named::Media(media));
@@ -1111,9 +1100,16 @@ pub(super) fn diff(before: &Project, after: &Project) -> Changes {
         markers: before.markers == after.markers,
         subs: skip_subs,
     };
-    let a = index(before, &skip, edited.iter().filter_map(|e| e.was));
-    let b = index(after, &skip, edited.iter().filter_map(|e| e.now));
+    let a = index(before, &skip);
+    let b = index(after, &skip);
     let mut c = Changes::default();
+    for e in edited {
+        match (e.was, e.now) {
+            (None, Some(now)) => c.created.push(now.clip.id.clone()),
+            (Some(was), None) => c.deleted.push(was.clip.id.clone()),
+            (_, now) => c.modified.extend(now.map(|x| x.clip.id.clone())),
+        }
+    }
     for (id, v) in &b {
         match a.get(id) {
             None => c.created.push(id.to_string()),
@@ -1127,8 +1123,8 @@ pub(super) fn diff(before: &Project, after: &Project) -> Changes {
         }
     }
     let key = |s: &String| (s.chars().next(), s[1..].parse::<u64>().unwrap_or(0));
-    c.created.sort_by_key(key);
-    c.modified.sort_by_key(key);
-    c.deleted.sort_by_key(key);
+    c.created.sort_by_cached_key(key);
+    c.modified.sort_by_cached_key(key);
+    c.deleted.sort_by_cached_key(key);
     c
 }

@@ -35,6 +35,12 @@ pub(crate) struct Reply {
     pub(super) notice: bool,
 }
 
+pub(super) struct Answering {
+    pub(super) reply: Reply,
+    pub(super) result: Result<Response>,
+    pub(super) save: Option<u64>,
+}
+
 pub(crate) struct Job {
     pub(super) method: String,
     pub(super) params: Value,
@@ -99,6 +105,7 @@ pub(crate) enum Msg {
         failed_ids: Vec<Unmeasured>,
     },
     FileChanged,
+    Saved,
     PreferencesChanged,
     LayoutUpdated {
         locked: Option<bool>,

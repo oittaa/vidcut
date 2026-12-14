@@ -14,6 +14,7 @@ use vidcut_commands::steps::{
 };
 use vidcut_commands::{Client, ClientKind};
 use vidcut_project::model::Project;
+use vidcut_project::shared::Shared;
 
 use crate::bridge::PreviewAt;
 use crate::reach::Reach;
@@ -772,7 +773,7 @@ impl Workspace {
         let current =
             state == Some(steps.done) && !matches!(row, Row::Group(_, true) | Row::Flag(_));
         let cursor = self.dialogs.history.cursor.is_some() && state == self.dialogs.history.cursor;
-        let branch = |bi: usize| -> &Branch<Step> { version(steps, &paths[bi]) };
+        let branch = |bi: usize| -> &Branch<Shared<Step>> { version(steps, &paths[bi]) };
         let named = match row {
             Row::Original => "Original".to_string(),
             Row::Opened(t) => format!("Opened {}", when::stamp(t, now)),
@@ -1158,7 +1159,7 @@ impl Workspace {
     }
 
     fn lit(&self, steps: &Steps, by: LitBy) -> Option<Lit> {
-        let of = |s: &Step| Lit::of(&s.clips, &s.spans);
+        let of = |s: &Shared<Step>| Lit::of(&s.clips, &s.spans);
         match by {
             LitBy::Version(id, k) => steps.chain(id)?.last()?.steps.get(k).map(of),
             LitBy::Step(step) => steps.line.get(step.checked_sub(1)?).map(of),
@@ -1171,7 +1172,7 @@ impl Workspace {
 }
 
 fn version_paths(steps: &Steps) -> Vec<Vec<usize>> {
-    fn walk(branches: &[Branch<Step>], path: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+    fn walk(branches: &[Branch<Shared<Step>>], path: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
         for (i, b) in branches.iter().enumerate() {
             path.push(i);
             out.push(path.clone());
@@ -1184,7 +1185,7 @@ fn version_paths(steps: &Steps) -> Vec<Vec<usize>> {
     out
 }
 
-fn version<'a>(steps: &'a Steps, path: &[usize]) -> &'a Branch<Step> {
+fn version<'a>(steps: &'a Steps, path: &[usize]) -> &'a Branch<Shared<Step>> {
     let mut b = &steps.branches[path[0]];
     for &i in &path[1..] {
         b = &b.branches[i];
@@ -1270,7 +1271,7 @@ fn button(ui: &egui::Ui, rect: Rect, text: &str, over: bool) {
     );
 }
 
-fn branch_label(b: &Branch<Step>, now: u64) -> String {
+fn branch_label(b: &Branch<Shared<Step>>, now: u64) -> String {
     let n = b.steps.len();
     let undone = if n == 1 {
         "1 undone step".to_string()
@@ -1485,15 +1486,15 @@ impl crate::dialogs::DialogsUi {
 mod tests {
     use super::*;
 
-    fn by(kind: &str, client: Client) -> Step {
-        Step {
+    fn by(kind: &str, client: Client) -> Shared<Step> {
+        Shared::new(Step {
             kind: Some(kind.into()),
             by: Some(client),
             ..Step::labeled("x")
-        }
+        })
     }
 
-    fn nested(step: Step) -> Steps {
+    fn nested(step: Shared<Step>) -> Steps {
         let mut steps = Steps::default();
         steps
             .line

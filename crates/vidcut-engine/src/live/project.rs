@@ -1,25 +1,21 @@
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
 use notify::Watcher;
 use vidcut_commands::steps::Steps;
-use vidcut_commands::{Envelope, Response};
-use vidcut_core::store::{FileId, Saved};
-use vidcut_core::{Editor, Env, StepsCache, Store};
+use vidcut_commands::{Envelope, ProjectCommand, Request, Response};
+use vidcut_core::live_file::{LiveFile, Saved, Saving};
+use vidcut_core::{Editor, Env, Store};
 use vidcut_project::model::Settings;
 use vidcut_project::{Project, Result};
 
 use super::Msg;
 
 pub(crate) struct OpenProject {
-    pub store: Store,
+    pub store: Arc<Store>,
     pub editor: Editor,
-    file_id: Option<FileId>,
-    data_version: Option<i64>,
-    pub unsaved: Option<String>,
-    pub(crate) save_failed: bool,
-    opened: u64,
-    steps: StepsCache,
+    file: LiveFile,
     _watcher: Option<notify::RecommendedWatcher>,
 }
 
@@ -38,22 +34,17 @@ impl OpenProject {
                 Store::create(path, &project)?;
             }
         }
-        let store = Store::open(path)?;
         let opened = vidcut_project::when::now_ms();
-        let mut file_id = None;
-        let mut data_version = None;
-        let mut editor = store.load_live(&mut file_id, &mut data_version)?;
-        editor.opened_at(opened);
+        let saved = inbox.clone();
+        let (file, editor) = LiveFile::open(path, opened, move || {
+            let _ = saved.send(Msg::Saved);
+        })?;
+        let store = file.store().clone();
         let watcher = watch_project(store.path(), inbox, || Msg::FileChanged);
         Ok(Self {
             store,
             editor,
-            file_id,
-            data_version,
-            unsaved: None,
-            save_failed: false,
-            opened,
-            steps: StepsCache::default(),
+            file,
             _watcher: watcher,
         })
     }
@@ -62,25 +53,15 @@ impl OpenProject {
         self.editor.project()
     }
 
-    pub(crate) fn steps(&mut self) -> Result<Steps> {
-        self.editor.history_steps(&mut self.steps)
-    }
-
-    pub(crate) fn reload(&mut self) -> Result<bool> {
-        self.refresh()
+    pub(crate) fn steps(&mut self) -> Result<Arc<Steps>> {
+        match self.editor.known_steps() {
+            Some(steps) => Ok(steps),
+            None => self.file.read(&mut self.editor, Editor::history_steps),
+        }
     }
 
     pub(crate) fn refresh(&mut self) -> Result<bool> {
-        let Some(mut editor) = self
-            .store
-            .reload_if_changed(&mut self.file_id, &mut self.data_version)?
-        else {
-            return Ok(false);
-        };
-        editor.opened_at(self.opened);
-        self.editor = editor;
-        self.save_failed = false;
-        Ok(true)
+        self.file.refresh(&mut self.editor)
     }
 
     pub(crate) fn apply(
@@ -89,66 +70,65 @@ impl OpenProject {
         env: &dyn Env,
         playhead: Option<i64>,
     ) -> (Result<Response>, bool) {
-        if !envelope.request.is_mutation() {
+        let mutation = envelope.request.is_mutation();
+        let history = matches!(
+            envelope.request,
+            Request::Project(ProjectCommand::HistoryGet { .. })
+        );
+        let apply = |editor: &mut Editor| editor.apply(envelope, env, playhead);
+        if !mutation {
             let refreshed = self.refresh().unwrap_or(false);
-            return (self.editor.apply(envelope, env, playhead), refreshed);
+            let result = match history {
+                true => self.file.read(&mut self.editor, apply),
+                false => apply(&mut self.editor),
+            };
+            return (result, refreshed);
         }
-        let outcome = match self.store.mutate_live(
-            &mut self.file_id,
-            &mut self.data_version,
-            &mut self.editor,
-            self.opened,
-            |editor| editor.apply(envelope, env, playhead),
-        ) {
-            Ok(outcome) => outcome,
-            Err(e) => return (Err(e), false),
-        };
-        if outcome.committed {
-            let saved = outcome.saved.expect("committed save result");
-            self.unsaved = unsaved_warning(&saved);
-            self.save_failed = saved.is_err();
-            if let Ok(saved) = saved
-                && saved.compact
-            {
-                let store = self.store.clone();
-                let _ = vidcut_project::threads::spawn(
-                    "vidcut-history",
-                    vidcut_project::threads::Work::Job,
-                    move || store.compact(),
-                );
-            }
-        }
-        (outcome.result, outcome.committed || outcome.refreshed)
-    }
-
-    fn save_left(&mut self) {
-        if !self.save_failed {
-            return;
-        }
-        if self
-            .store
-            .save_if_unchanged(&mut self.file_id, &mut self.data_version, &mut self.editor)
-            .is_ok_and(|saved| saved)
-        {
-            self.save_failed = false;
+        match self.file.edit(&mut self.editor, apply) {
+            Ok(edited) => (edited.result, edited.changed || edited.refreshed),
+            Err(e) => (Err(e), false),
         }
     }
 
-    pub(crate) fn close(&mut self) {
-        self.save_left();
-        self.editor.close_db();
-        self.store.close();
+    pub(crate) fn read<T>(&mut self, f: impl FnOnce(&mut Editor) -> T) -> T {
+        self.file.read(&mut self.editor, f)
+    }
+
+    pub(crate) fn saving(&self) -> Option<u64> {
+        self.file.saving()
+    }
+
+    pub(crate) fn save_failed(&self) -> bool {
+        self.file.failed()
+    }
+
+    pub(crate) fn until_saved(&self) -> Saving {
+        self.file.until_saved()
+    }
+
+    pub(crate) fn saved(&mut self) -> Vec<Saved> {
+        self.file.saved(&mut self.editor)
+    }
+
+    pub(crate) fn compact(&self) {
+        let store = (*self.store).clone();
+        let _ = vidcut_project::threads::spawn(
+            "vidcut-history",
+            vidcut_project::threads::Work::Job,
+            move || store.compact(),
+        );
+    }
+
+    pub(crate) fn close(&mut self) -> Vec<Saved> {
+        self.file.close(&mut self.editor)
     }
 }
 
-fn unsaved_warning(saved: &Result<Saved>) -> Option<String> {
-    match saved {
-        Ok(_) => None,
-        Err(e) => Some(format!(
-            "the edit isn't saved ({}); the next edit tries again",
-            e.message
-        )),
-    }
+pub(super) fn unsaved_warning(e: &vidcut_project::Error) -> String {
+    format!(
+        "the edit isn't saved ({}); the next edit tries again",
+        e.message
+    )
 }
 
 pub(super) fn watcher(
@@ -233,21 +213,12 @@ mod tests {
 
     use super::*;
 
-    fn saved() -> Result<Saved> {
-        Ok(Saved { compact: false })
-    }
-
     #[test]
     fn a_failed_write_says_the_edit_is_made_but_not_saved() {
         assert_eq!(
-            unsaved_warning(&Err(Error::internal("disk full"))).as_deref(),
-            Some("the edit isn't saved (disk full); the next edit tries again")
+            unsaved_warning(&Error::internal("disk full")),
+            "the edit isn't saved (disk full); the next edit tries again"
         );
-    }
-
-    #[test]
-    fn a_clean_save_has_no_warning() {
-        assert_eq!(unsaved_warning(&saved()), None);
     }
 
     fn opened(dir: &Path) -> OpenProject {
@@ -260,16 +231,6 @@ mod tests {
     }
 
     #[test]
-    fn a_save_that_is_left_waits_while_the_file_is_another() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut open = opened(dir.path());
-        open.save_failed = true;
-        std::fs::write(open.store.path(), "{}").unwrap();
-        open.save_left();
-        assert!(open.save_failed);
-    }
-
-    #[test]
     fn reload_after_own_save_returns_false() {
         let dir = tempfile::tempdir().unwrap();
         let mut open = opened(dir.path());
@@ -279,7 +240,7 @@ mod tests {
                 .unwrap();
         let (res, _) = open.apply(add, &env, None);
         res.unwrap();
-        assert!(!open.reload().unwrap());
+        assert!(!open.refresh().unwrap());
     }
 
     #[test]
@@ -292,7 +253,7 @@ mod tests {
             Envelope::from_json(serde_json::json!({"method": "bins.add", "params": {"path": "b"}}))
                 .unwrap();
         ext.transact(|ed| ed.apply(add_b, &env, None)).unwrap();
-        assert!(open.reload().unwrap());
+        assert!(open.refresh().unwrap());
         assert_eq!(open.project().bins, vec!["b"]);
     }
 
@@ -319,25 +280,5 @@ mod tests {
         )
         .unwrap();
         assert!(replaced.project().bins.is_empty());
-    }
-
-    #[test]
-    fn save_left_skips_when_another_writer_committed() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut open = opened(dir.path());
-        let env = crate::env::AvEnv::for_project(open.store.path());
-        let add_a =
-            Envelope::from_json(serde_json::json!({"method": "bins.add", "params": {"path": "a"}}))
-                .unwrap();
-        open.editor.apply(add_a, &env, None).unwrap();
-        open.save_failed = true;
-        let ext = Store::open(open.store.path()).unwrap();
-        let add_b =
-            Envelope::from_json(serde_json::json!({"method": "bins.add", "params": {"path": "b"}}))
-                .unwrap();
-        ext.transact(|ed| ed.apply(add_b, &env, None)).unwrap();
-        open.save_left();
-        assert!(open.save_failed);
-        assert_eq!(ext.load().unwrap().project().bins, vec!["b"]);
     }
 }

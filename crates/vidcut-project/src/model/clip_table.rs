@@ -150,6 +150,14 @@ impl ClipTable {
         out
     }
 
+    pub(crate) fn bytes_apart(&self, was: &Self) -> usize {
+        let ids = match Shared::ptr_eq(&self.ids, &was.ids) {
+            true => 0,
+            false => self.ids.len() * size_of::<ClipNo>(),
+        };
+        ids + self.clips.bytes_apart(&was.clips) + self.changed(was).len() * size_of::<Clip>()
+    }
+
     pub(crate) fn kept(&self, was: &Self, no: ClipNo) -> Option<&Clip> {
         let (now, Some(Slot::Held(was))) = (self.held(no), was.clips.get(no.0)) else {
             return None;

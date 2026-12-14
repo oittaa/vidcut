@@ -1297,7 +1297,7 @@ fn a_split_before_a_dissolve_changes_only_the_dissolve() {
         json!({"otio": dissolve(), "mode": "append"}),
     ));
     f.ok(req("edit.split", json!({"at": "20f"})));
-    let step = serde_json::to_value(&f.editor.held().undo.last().unwrap().change).unwrap();
+    let step = serde_json::to_value(&f.editor.history_view(1).unwrap().0[0].change).unwrap();
     let timeline = &step["fields"]["timelines"]["items"]["changed"]["t1"]["fields"];
     let track = &timeline["tracks"]["items"]["changed"]["V1"]["fields"];
     assert_eq!(
