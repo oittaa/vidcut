@@ -68,8 +68,11 @@ To time the edits and the saving in the same project, add `edits`. This opens no
 cargo run --release -p vidcut --example gui_speed -- edits
 ```
 
-- It does each edit and its undo nine times, with saving to the disk, and prints the middle and the slowest time of each.
-- "Edit" is the time until the project in memory has the edit, with its step in the history and the check of the project.
+- It starts the part of the app that does the edits, and sends it each edit and its undo nine times.
+- It prints the middle and the slowest time of each, in milliseconds.
+- "Shown" is the time until the window gets the new project. "Undo" is the same for the undo.
+- "Answers" is the time until the app answers the next question.
+- "Saved" is the time until the project file has the edit.
 
 To see which part of a frame is slow, add `--features profile`:
 

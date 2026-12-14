@@ -913,14 +913,23 @@ impl Store {
     }
 
     pub fn rev(&self) -> Result<u64> {
-        open_ro_or_rw(&self.path)?
-            .query_row("SELECT rev FROM meta WHERE id = 1", [], |r| r.get(0))
-            .map_err(|e| {
-                Error::invalid(format!(
-                    "{} is not a vidcut project: {e}",
-                    self.path.display()
-                ))
-            })
+        let query = |conn: &Connection| {
+            conn.query_row("SELECT rev FROM meta WHERE id = 1", [], |r| r.get(0))
+                .map_err(|e| {
+                    Error::invalid(format!(
+                        "{} is not a vidcut project: {e}",
+                        self.path.display()
+                    ))
+                })
+        };
+        let mut guard = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.is_none() {
+            match open_conn(&self.path) {
+                Ok(conn) => *guard = Some(conn),
+                Err(_) => return query(&open_ro_or_rw(&self.path)?),
+            }
+        }
+        query(guard.as_ref().expect("connection opened"))
     }
 
     pub fn load_project(&self) -> Result<Editor> {
