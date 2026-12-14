@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use vidcut_commands::{Envelope, Response, TimecodeDisplay, ViewerFrame, ViewerMode};
 use vidcut_core::editor::Env;
-use vidcut_project::lru::{Lru, Uncapped};
+use vidcut_project::lru::Lru;
 use vidcut_project::model::{Format, Marks};
 use vidcut_project::sources::Sources;
 use vidcut_project::threads::Work;
@@ -346,8 +346,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         playing: false,
         waits: Vec::new(),
         next_capture: 1,
-        timeline_due: None,
-        timeline_loaded_at: None,
+        timeline_due: false,
         seq: 0,
         dirty: true,
         answers: Vec::new(),
@@ -360,10 +359,12 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         flash_seq: 0,
         duck_measuring: HashSet::new(),
         duck_failed: HashSet::new(),
-        duck_kept: Uncapped::new(),
+        duck_kept: Default::default(),
+        coloring: false,
+        uncolored: None,
         playheads: vidcut_project::lru::Lru::new(),
         open_timeline: None,
-        timeline_base: None,
+        heard: None,
         source_cache: None,
     };
     live.watch_omarchy(&prefs.appearance.theme);

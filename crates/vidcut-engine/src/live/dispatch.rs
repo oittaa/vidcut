@@ -37,8 +37,8 @@ impl Live {
             Request::Window(WindowCommand::PlayerSeek { .. } | WindowCommand::PlayerStep { .. })
                 | Request::Project(ProjectCommand::ProjectOpen { .. })
         );
-        if request.is_live() && !loads && self.timeline_due.take().is_some() {
-            self.refresh_timeline();
+        if request.is_live() && !loads && self.timeline_due {
+            self.refresh_timeline(None);
         }
         match request {
             Request::Window(WindowCommand::ViewerGuides(patch)) => {
@@ -397,8 +397,8 @@ impl Live {
                     return Step::Now(Err(e));
                 }
                 let id = PlayerId::of(self.viewer);
-                if id == PlayerId::Timeline && self.timeline_due.take().is_some() {
-                    self.refresh_timeline();
+                if id == PlayerId::Timeline && self.timeline_due {
+                    self.refresh_timeline(None);
                 }
                 let motion = self.player.step(frames);
                 self.shown(Some(motion))
@@ -460,7 +460,7 @@ impl Live {
                 let next = on.unwrap_or(!self.playback_post_roll);
                 if next != self.playback_post_roll {
                     self.playback_post_roll = next;
-                    self.refresh_timeline();
+                    self.schedule_timeline();
                 }
                 Step::Now(Ok(self.state_response()))
             }

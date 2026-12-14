@@ -3113,6 +3113,10 @@ impl VideoFrames {
         self.ahead.forget();
     }
 
+    pub(crate) fn more_pieces(&mut self, pieces: &[VideoPiece]) {
+        self.pieces.extend_from_slice(pieces);
+    }
+
     fn clear(&mut self) -> Result<&frame::Video> {
         if self.clear.is_none() {
             let (w, h, _) = self.maker.out();

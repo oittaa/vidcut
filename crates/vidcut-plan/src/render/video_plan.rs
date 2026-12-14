@@ -7,8 +7,8 @@ use vidcut_project::nesting::Run;
 use vidcut_project::transitions;
 
 use super::expand::{
-    EVERY_FRAME, Edge, Inner, Nest, Nesting, Shown, Within, flat_pieces, graded_nested, mode_at,
-    nest_in, nested_flat_pieces, outer_at, placed_of, sides_at, visible, whole, widened,
+    EVERY_FRAME, Edge, Inner, Laid, Nest, Nesting, Shown, Within, flat_pieces, graded_nested,
+    mode_at, nest_in, nested_flat_pieces, outer_at, placed_of, sides_at, visible, whole, widened,
     without_mode,
 };
 use super::follow::{Mates, attach_beside};
@@ -243,19 +243,20 @@ impl VideoPlan<'_> {
         vidcut_project::place::map_of(v, own.or(self.p.scaling()), frame)
     }
 
-    fn finish_placed(
-        &self,
-        (c, nest): (&Clip, Option<&Nest>),
-        placed: &mut [Placed],
-        span: (i64, i64),
-    ) {
+    fn finish_placed(&self, (c, laid): (&Clip, Laid), placed: &mut [Placed], span: (i64, i64)) {
         if let Some(own) = placed.first_mut().filter(|o| o.clip == c.id) {
-            let (p, within) = (self.p, self.within);
-            attach_beside(Mates { p, within, nest }, c, own, span);
+            let within = self.within.map(|within| (within, laid));
+            attach_beside(Mates { p: self.p, within }, c, own, span);
         }
     }
 
-    fn picture(&self, c: &Clip, (nest, crossed): Nesting, x: i64, y: i64) -> Result<VideoPiece> {
+    fn picture(
+        &self,
+        (c, laid): (&Clip, Laid),
+        (nest, crossed): Nesting,
+        x: i64,
+        y: i64,
+    ) -> Result<VideoPiece> {
         if graded_nested(self.p, c) {
             let (pieces, grade, grade_from, grade_pace) = nested_flat_pieces(self.p, c, (x, y))?;
             let mut placed = placed_of(c, nest, true, crossed, x);
@@ -263,7 +264,7 @@ impl VideoPlan<'_> {
                 let g = c.picture.as_ref().and_then(|p| p.grade.as_ref());
                 own.mattes = mattes_of(self.p, g);
             }
-            self.finish_placed((c, nest), &mut placed, (x, y));
+            self.finish_placed((c, laid), &mut placed, (x, y));
             return Ok(VideoPiece::Flat {
                 frames: y - x,
                 pieces,
@@ -277,7 +278,7 @@ impl VideoPlan<'_> {
         }
         if c.adjustment {
             let mut placed = placed_of(c, nest, false, crossed, x);
-            self.finish_placed((c, nest), &mut placed, (x, y));
+            self.finish_placed((c, laid), &mut placed, (x, y));
             return Ok(VideoPiece::Adjustment {
                 frames: y - x,
                 placed,
@@ -305,7 +306,7 @@ impl VideoPlan<'_> {
                 source_in: if keyed { c.source_in } else { 0 },
             };
             let mut placed = placed_of(c, nest, fills, crossed, x);
-            self.finish_placed((c, nest), &mut placed, (x, y));
+            self.finish_placed((c, laid), &mut placed, (x, y));
             return Ok(VideoPiece::Generated {
                 frames: y - x,
                 picture: Generated::Title(Box::new(shown)),
@@ -316,7 +317,7 @@ impl VideoPlan<'_> {
         let drawn = c.generator.as_ref();
         if let Some(picture) = drawn.and_then(|g| Generated::of(g, c.content_at(x))) {
             let mut placed = placed_of(c, nest, fills, crossed, x);
-            self.finish_placed((c, nest), &mut placed, (x, y));
+            self.finish_placed((c, laid), &mut placed, (x, y));
             return Ok(VideoPiece::Generated {
                 frames: y - x,
                 picture,
@@ -340,7 +341,7 @@ impl VideoPlan<'_> {
             let grade = c.picture.as_ref().and_then(|p| p.grade.as_ref());
             own.mattes = mattes_of(self.p, grade);
         }
-        self.finish_placed((c, nest), &mut placed, (x, y));
+        self.finish_placed((c, laid), &mut placed, (x, y));
         Ok(VideoPiece::Source {
             media: c.media.clone(),
             path,
@@ -387,7 +388,8 @@ impl<'a> Span<'a> {
     }
 
     fn laid(&self, c: &Clip, nest: Option<&Nest>, crossed: &[Placed]) -> Result<VideoPiece> {
-        let mut piece = self.plan.picture(c, (nest, crossed), self.x, self.y)?;
+        let laid = self.lane.inner.map_or_else(Laid::default, |i| i.laid);
+        let mut piece = (self.plan).picture((c, laid), (nest, crossed), self.x, self.y)?;
         if let VideoPiece::Source { excluded: e, .. }
         | VideoPiece::Generated { excluded: e, .. }
         | VideoPiece::Adjustment { excluded: e, .. }

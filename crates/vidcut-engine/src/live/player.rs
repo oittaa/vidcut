@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use vidcut_draw::screen::Decoder;
-use vidcut_plan::render::{AudioPiece, LaneTrack, RenderPlan, VideoPiece};
-use vidcut_play::player::{self as engine, AudioOutput, PacedOutput, PlaysOn};
+use vidcut_plan::render::{RenderPlan, VideoPiece};
+use vidcut_play::player::{self as engine, AudioOutput, PacedOutput, Played, PlaysOn};
 
 use super::draw::ViewerHandle;
 use vidcut_bridge::{PlayerId, PlayerSnap};
@@ -31,10 +31,9 @@ struct Presenting {
 
 #[derive(Default)]
 struct Content {
-    plan: Option<RenderPlan>,
-    lanes: Vec<LaneTrack>,
-    faders: std::collections::BTreeMap<usize, f64>,
-    bus_faders: std::collections::BTreeMap<usize, f64>,
+    plan: Option<Played>,
+    faders: std::collections::BTreeMap<String, f64>,
+    bus_faders: std::collections::BTreeMap<String, f64>,
     frames: i64,
     position: i64,
     decoder: Option<Decoder>,
@@ -214,10 +213,13 @@ impl Player {
         &mut self,
         id: PlayerId,
         mut plan: RenderPlan,
-        lanes: Vec<LaneTrack>,
+        timeline: Option<Arc<dyn engine::Timeline>>,
         at: Option<i64>,
     ) -> Option<u64> {
-        let frames = plan.frames;
+        if timeline.is_none() {
+            with_end(&mut plan);
+        }
+        let frames = plan.frames - 1;
         let i = id.index();
         if self.viewer.is_none() {
             let c = &mut self.contents[i];
@@ -227,19 +229,12 @@ impl Player {
             }
             return None;
         }
-        with_end(&mut plan);
-        if self.auditioning && id == PlayerId::Timeline {
-            let c = &mut self.contents[i];
-            c.position = at.unwrap_or(c.position).clamp(0, frames);
-            c.plan = Some(plan);
-            c.frames = frames;
-            c.lanes = lanes;
-            c.faders.clear();
-            c.bus_faders.clear();
-            c.error = None;
-            return None;
-        }
-        if self.contents[i].plan.as_ref() == Some(&plan) {
+        let plan = Played {
+            plan: plan.into(),
+            timeline,
+        };
+        let auditioning = self.auditioning && id == PlayerId::Timeline;
+        if !auditioning && self.contents[i].plan.as_ref() == Some(&plan) {
             self.contents[i].frames = frames;
             let to = at?.clamp(0, frames);
             if to == self.position(id) && (id != self.active || to == self.target) {
@@ -250,13 +245,14 @@ impl Player {
         let c = &mut self.contents[i];
         c.plan = Some(plan);
         c.frames = frames;
-        c.lanes = lanes;
         c.faders.clear();
         c.bus_faders.clear();
         c.error = None;
-        if id != self.active {
+        if auditioning || id != self.active {
             c.position = at.unwrap_or(c.position).clamp(0, frames);
-            self.prepare_other();
+            if !auditioning {
+                self.prepare_other();
+            }
             return None;
         }
         self.play_shown(at)
@@ -268,7 +264,7 @@ impl Player {
         let plan = c.plan.clone()?;
         let (frames, position) = (c.frames, c.position.clamp(0, c.frames));
         let at = at.map(|f| f.clamp(0, frames));
-        let format = (plan.sample_rate, plan.channels);
+        let format = (plan.plan.sample_rate, plan.plan.channels);
         let engine = self.engine.clone().filter(|_| self.format == format);
         let target = match engine {
             Some(e) => {
@@ -309,10 +305,10 @@ impl Player {
         self.measure_shown();
         self.show_subtitles();
         if let Some(e) = &self.engine {
-            for (&lane, &db) in &self.contents[id.index()].faders {
-                e.set_lane_gain(lane, db);
+            for (track, &db) in &self.contents[id.index()].faders {
+                e.set_track_fader(track, db);
             }
-            for (&bus, &db) in &self.contents[id.index()].bus_faders {
+            for (bus, &db) in &self.contents[id.index()].bus_faders {
                 e.set_bus_fader(bus, db);
             }
         }
@@ -321,7 +317,7 @@ impl Player {
         Some(self.motion)
     }
 
-    fn open(&mut self, plan: RenderPlan) -> Option<Arc<engine::Player>> {
+    fn open(&mut self, plan: Played) -> Option<Arc<engine::Player>> {
         let gpu_pictures = self.viewer.as_ref()?.gpu_pictures();
         if self.engine.take().is_some() {
             self.plays = None;
@@ -715,49 +711,44 @@ impl Player {
 
     pub(crate) fn preview_fader(&mut self, track: &str, volume_db: f64) -> Option<bool> {
         let c = &mut self.contents[PlayerId::Timeline.index()];
-        let mut found = false;
-        for (lane, t) in c.lanes.iter().enumerate() {
-            if t.track == track {
-                let trim = if vidcut_project::fader::fader_silent(volume_db) {
-                    f64::NEG_INFINITY
-                } else {
-                    volume_db - t.volume_db
-                };
-                c.faders.insert(lane, trim);
-                found = true;
-            }
+        let sound = c.plan.as_ref().map(Played::sound);
+        let found = sound.is_some_and(|s| s.lanes.iter().any(|l| l.track == track));
+        if found {
+            c.faders.insert(track.into(), volume_db);
         }
         let engine = self.engine_of(PlayerId::Timeline)?;
-        for (&lane, &db) in &self.contents[PlayerId::Timeline.index()].faders {
-            engine.set_lane_gain(lane, db);
+        if found {
+            engine.set_track_fader(track, volume_db);
         }
         Some(found)
     }
 
+    fn has_bus(&self, bus: &str) -> bool {
+        let plan = &self.contents[PlayerId::Timeline.index()].plan;
+        let sound = plan.as_ref().map(Played::sound);
+        sound.is_some_and(|s| s.plan.buses.iter().any(|b| b.id == bus))
+    }
+
     pub(crate) fn preview_bus(&mut self, bus: &str, volume_db: f64) -> Option<bool> {
-        let c = &mut self.contents[PlayerId::Timeline.index()];
-        let k = (c.plan.as_ref()).and_then(|p| p.buses.iter().position(|b| b.id == bus));
-        if let Some(k) = k {
-            c.bus_faders.insert(k, volume_db);
+        let found = self.has_bus(bus);
+        if found {
+            let c = &mut self.contents[PlayerId::Timeline.index()];
+            c.bus_faders.insert(bus.into(), volume_db);
         }
         let engine = self.engine_of(PlayerId::Timeline)?;
-        for (&k, &db) in &self.contents[PlayerId::Timeline.index()].bus_faders {
-            engine.set_bus_fader(k, db);
+        if found {
+            engine.set_bus_fader(bus, volume_db);
         }
-        Some(k.is_some())
+        Some(found)
     }
 
     pub(crate) fn clear_bus_preview(&mut self, bus: &str) -> Option<bool> {
-        let c = &mut self.contents[PlayerId::Timeline.index()];
-        let k = (c.plan.as_ref()).and_then(|p| p.buses.iter().position(|b| b.id == bus));
-        if let Some(k) = k {
-            c.bus_faders.remove(&k);
-        }
-        let engine = self.engine_of(PlayerId::Timeline)?;
-        if let Some(k) = k {
-            engine.clear_bus_fader(k);
-        }
-        Some(k.is_some())
+        let found = self.has_bus(bus);
+        self.contents[PlayerId::Timeline.index()]
+            .bus_faders
+            .remove(bus);
+        self.engine_of(PlayerId::Timeline)?.clear_bus_fader(bus);
+        Some(found)
     }
 
     pub(crate) fn clear_previews(&mut self) {
@@ -877,7 +868,6 @@ impl Player {
             speed: status.as_ref().map_or(0.0, |s| s.speed),
             hwdec: hwdec(status.as_ref().map_or(c.decoder, |s| s.decoder)).into(),
             error: c.error.clone().or_else(|| status.and_then(|s| s.error)),
-            lanes: c.lanes.iter().map(|l| l.track.clone()).collect(),
             glide,
         }
     }
@@ -892,18 +882,8 @@ fn hwdec(decoder: Option<Decoder>) -> &'static str {
 }
 
 fn with_end(plan: &mut RenderPlan) {
-    let end = plan.range.1 - plan.range.0;
-    let samples = plan.fps.frame_to_sample(end + 1, plan.sample_rate)
-        - plan.fps.frame_to_sample(end, plan.sample_rate);
-    match plan.video.last_mut() {
-        Some(VideoPiece::Black { frames, .. }) => *frames += 1,
-        _ => plan.video.push(VideoPiece::black(1)),
-    }
-    for lane in &mut plan.audio {
-        lane.push(AudioPiece::Silence { samples });
-    }
-    plan.frames += 1;
-    plan.range.1 += 1;
+    super::timeline::lengthen(plan, 1);
+    plan.video.push(VideoPiece::black(1));
 }
 
 pub(crate) fn skipped_to(skips: &[(i64, i64)], frame: i64) -> i64 {

@@ -9,6 +9,7 @@ use vidcut_bridge::{JobPlan, Origin, Preview, PreviewAt, Renderer, ReplyEvent};
 use vidcut_commands::{Envelope, Response};
 use vidcut_plan::render::ducking::Unmeasured;
 use vidcut_project::image::Image;
+use vidcut_project::model::TimelineSpace;
 use vidcut_project::{Project, Result};
 
 use super::draw::ViewerHandle;
@@ -85,6 +86,9 @@ pub(crate) enum Msg {
         failed: Vec<String>,
         error: Option<String>,
     },
+    Colors(TimelineSpace),
+    SoundFailed(String),
+    DuckWanted(Vec<Unmeasured>),
     DuckHeard {
         measured: Vec<Unmeasured>,
         kept: Vec<(

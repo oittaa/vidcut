@@ -1,10 +1,13 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
-use vidcut_plan::render::{Image, Placed, RenderPlan, Run, VideoPiece};
-use vidcut_project::model::Retime;
+use vidcut_plan::render::{Image, Placed, RenderPlan, Run, Sound, VideoPiece, block_of};
+use vidcut_project::lru::Lru;
+use vidcut_project::model::{Grade, Picture, Retime};
 use vidcut_project::time::Rational;
+
+use super::lock;
 
 use vidcut_draw::burn::FontSet;
 
@@ -42,6 +45,21 @@ impl Fill {
         made: false,
     };
 
+    fn of_all(piece: &VideoPiece) -> Self {
+        let layers = piece.layers().into_iter();
+        let all = layers.fold(Self::ALL, |f, (l, _)| f.and(Self::of(l)));
+        let made = (piece.smooths().into_iter().flatten()).any(|s| s.retime.ai());
+        match made {
+            true => all.and(Self {
+                behind: false,
+                lead: false,
+                made: true,
+                ..Self::ALL
+            }),
+            false => all,
+        }
+    }
+
     fn of(piece: &VideoPiece) -> Self {
         match piece {
             VideoPiece::Source { upscale, .. } if upscale.ai() => Self {
@@ -69,6 +87,12 @@ impl Fill {
     }
 }
 
+impl Default for Fill {
+    fn default() -> Self {
+        Self::ALL
+    }
+}
+
 #[cfg(test)]
 impl Id {
     pub(crate) fn at(source: &str, pos: i64) -> Self {
@@ -82,12 +106,118 @@ impl Id {
 
 pub(crate) type Stamps = BTreeMap<PathBuf, String>;
 
-pub(crate) struct Plan {
-    pub(crate) plan: RenderPlan,
-    pub(crate) fonts: FontSet,
-    luts: Stamps,
+pub trait Timeline: Send + Sync {
+    fn pictures(&self, frame: i64) -> vidcut_project::error::Result<RenderPlan>;
+    fn sound(&self) -> Arc<Sound>;
+}
+
+#[derive(Clone)]
+pub struct Played {
+    pub plan: Arc<RenderPlan>,
+    pub timeline: Option<Arc<dyn Timeline>>,
+}
+
+impl Played {
+    pub fn sound(&self) -> Arc<Sound> {
+        match &self.timeline {
+            Some(timeline) => timeline.sound(),
+            None => Arc::new(Sound {
+                plan: self.plan.clone(),
+                lanes: Vec::new(),
+            }),
+        }
+    }
+}
+
+impl From<RenderPlan> for Played {
+    fn from(plan: RenderPlan) -> Self {
+        Self {
+            plan: plan.into(),
+            timeline: None,
+        }
+    }
+}
+
+impl PartialEq for Played {
+    fn eq(&self, other: &Self) -> bool {
+        let same = match (&self.timeline, &other.timeline) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        same && self.plan == other.plan
+    }
+}
+
+const PARTS_KEPT: usize = 64;
+
+pub(crate) struct Part {
+    plan: Arc<RenderPlan>,
     starts: Vec<i64>,
     sources: Vec<Vec<Arc<str>>>,
+    pub(crate) error: Option<String>,
+}
+
+impl Part {
+    fn of(plan: Arc<RenderPlan>) -> Self {
+        let mut starts = Vec::with_capacity(plan.video.len());
+        let mut t = plan.range.0;
+        let sources = (plan.video.iter())
+            .map(|piece| {
+                starts.push(t);
+                t += piece.frames();
+                let layers = piece.layers().into_iter();
+                layers.map(|(l, _)| source_key(l, &plan)).collect()
+            })
+            .collect();
+        Self {
+            plan,
+            starts,
+            sources,
+            error: None,
+        }
+    }
+
+    fn near(timeline: &dyn Timeline, t: i64, whole: &RenderPlan) -> Self {
+        match timeline.pictures(t) {
+            Ok(plan) => Self::of(plan.into()),
+            Err(e) => Self {
+                error: Some(e.message),
+                ..Self::of(Arc::new(RenderPlan {
+                    video: vec![VideoPiece::black(whole.frames)],
+                    ..whole.clone()
+                }))
+            },
+        }
+    }
+
+    pub(crate) fn end(&self) -> i64 {
+        self.plan.range.1
+    }
+
+    fn locate(&self, t: i64) -> (usize, i64) {
+        let i = self.starts.partition_point(|&s| s <= t).saturating_sub(1);
+        (i, t - self.starts.get(i).copied().unwrap_or(t))
+    }
+
+    fn goes_on(&self, old: &Self, t: i64) -> bool {
+        let ((i, k), (j, l)) = (self.locate(t), old.locate(t));
+        (self.end(), k) == (old.end(), l)
+            && self.sources[i..] == old.sources[j..]
+            && self.plan.video[i..] == old.plan.video[j..]
+    }
+}
+
+enum Pictures {
+    Whole(Arc<Part>),
+    Near(Arc<dyn Timeline>, Mutex<Lru<i64, Arc<Part>, PARTS_KEPT>>),
+}
+
+pub(crate) struct Plan {
+    pub(crate) played: Played,
+    pub(crate) fonts: FontSet,
+    luts: Stamps,
+    pictures: Pictures,
     pub(crate) samples: i64,
     output_lut: OnceLock<Result<Option<vidcut_draw::screen::Lut>, String>>,
 }
@@ -95,7 +225,7 @@ pub(crate) struct Plan {
 impl Plan {
     pub(crate) fn output_lut(&self) -> &Result<Option<vidcut_draw::screen::Lut>, String> {
         self.output_lut.get_or_init(|| {
-            let path = self.plan.output_lut.as_deref();
+            let path = self.head().output_lut.as_deref();
             let lut = path.map(vidcut_draw::screen::load_lut).transpose();
             lut.map_err(|e| e.to_string())
         })
@@ -104,7 +234,7 @@ impl Plan {
     pub(crate) fn keeping_output_lut_of(self, old: &Plan) -> Self {
         let kept = old.output_lut.get().and_then(|lut| lut.as_ref().ok());
         let same = kept.and_then(Option::as_ref).filter(|lut| {
-            let path = self.plan.output_lut.as_deref();
+            let path = self.head().output_lut.as_deref();
             path.and_then(|p| self.luts.get(p))
                 .is_some_and(|s| s == lut.stamp())
         });
@@ -114,73 +244,91 @@ impl Plan {
         self
     }
 
-    pub(crate) fn is(&self, plan: &RenderPlan, luts: &Stamps) -> bool {
-        self.luts == *luts && self.plan == *plan
+    pub(crate) fn is(&self, played: &Played, luts: &Stamps) -> bool {
+        self.luts == *luts && self.played == *played
     }
 
-    pub(crate) fn new(plan: RenderPlan) -> Self {
-        let luts = plan.lut_stamps();
-        Self::stamped(plan, luts)
+    pub(crate) fn new(played: impl Into<Played>) -> Self {
+        let played = played.into();
+        let luts = played.plan.lut_stamps();
+        Self::stamped(played, luts)
     }
 
-    pub(crate) fn stamped(plan: RenderPlan, luts: Stamps) -> Self {
-        let fonts = FontSet::of(&plan.fonts);
-        let mut starts = Vec::with_capacity(plan.video.len());
-        let mut t = 0;
-        let sources = plan
-            .video
-            .iter()
-            .map(|piece| {
-                starts.push(t);
-                t += piece.frames();
-                piece
-                    .layers()
-                    .into_iter()
-                    .map(|(l, _)| source_key(l, &plan))
-                    .collect()
-            })
-            .collect();
-        let samples = plan.samples();
+    pub(crate) fn stamped(played: Played, luts: Stamps) -> Self {
+        let pictures = match &played.timeline {
+            Some(timeline) => Pictures::Near(timeline.clone(), Mutex::default()),
+            None => Pictures::Whole(Part::of(played.plan.clone()).into()),
+        };
         Self {
-            plan,
-            fonts,
+            fonts: FontSet::of(&played.plan.fonts),
+            samples: played.plan.samples(),
+            played,
             luts,
-            starts,
-            sources,
-            samples,
+            pictures,
             output_lut: OnceLock::new(),
         }
     }
 
+    pub(crate) fn head(&self) -> &RenderPlan {
+        &self.played.plan
+    }
+
+    pub(crate) fn part(&self, t: i64) -> Arc<Part> {
+        let t = self.clamp(t);
+        match &self.pictures {
+            Pictures::Whole(part) => part.clone(),
+            Pictures::Near(timeline, kept) => {
+                let block = block_of(t);
+                if let Some(part) = lock(kept).get(&block) {
+                    return part.clone();
+                }
+                let part = Arc::new(Part::near(&**timeline, t, self.head()));
+                lock(kept).insert(block, part.clone());
+                part
+            }
+        }
+    }
+
+    pub(crate) fn goes_on(&self, old: &Plan, from: i64, to: i64) -> bool {
+        if (self.fps(), self.first()) != (old.fps(), old.first()) {
+            return false;
+        }
+        let mut t = from;
+        while t < to {
+            let part = self.part(t);
+            if !part.goes_on(&old.part(t), t) {
+                return false;
+            }
+            t = part.end();
+        }
+        true
+    }
+
     pub(crate) fn fps(&self) -> Rational {
-        self.plan.fps
+        self.head().fps
     }
 
     pub(crate) fn rate(&self) -> u32 {
-        self.plan.sample_rate
+        self.head().sample_rate
     }
 
     pub(crate) fn first(&self) -> i64 {
-        self.plan.range.0
+        self.head().range.0
     }
 
     pub(crate) fn last(&self) -> i64 {
-        self.plan.range.0 + (self.plan.frames - 1).max(0)
+        self.first() + (self.head().frames - 1).max(0)
     }
 
     pub(crate) fn clamp(&self, t: i64) -> i64 {
         t.clamp(self.first(), self.last())
     }
 
-    fn locate(&self, t: i64) -> (usize, i64) {
-        let rel = self.clamp(t) - self.first();
-        let i = self.starts.partition_point(|&s| s <= rel).saturating_sub(1);
-        (i, rel - self.starts.get(i).copied().unwrap_or(0))
-    }
-
     pub(crate) fn id(&self, t: i64) -> Id {
-        let (i, k) = self.locate(t);
-        let Some(piece) = self.plan.video.get(i) else {
+        let t = self.clamp(t);
+        let part = self.part(t);
+        let (i, k) = part.locate(t);
+        let Some(piece) = part.plan.video.get(i) else {
             return Id {
                 source: "".into(),
                 pos: (0, None),
@@ -203,7 +351,7 @@ impl Plan {
             };
             (at, placed_now(l, k))
         };
-        let keys = &self.sources[i];
+        let keys = &part.sources[i];
         let layers = piece.layers();
         let smooths = piece.smooths();
         let over: Vec<Layer> = layers[1..]
@@ -214,7 +362,7 @@ impl Plan {
                 let weight = ramp.map_or(0, |r| r.weight(k));
                 let smoothed = smooth
                     .zip(*ramp)
-                    .map(|(s, r)| (s.at(&r, k).to_bits(), s.retime, self.plan.colors));
+                    .map(|(s, r)| (s.at(&r, k).to_bits(), s.retime, self.head().colors));
                 (key.clone(), pos(l), weight, smoothed)
             })
             .collect();
@@ -225,81 +373,59 @@ impl Plan {
         }
     }
 
-    pub(crate) fn placed_at(
-        &self,
-        t: i64,
-        preview: &[(String, vidcut_project::model::Picture)],
-    ) -> Vec<Vec<vidcut_plan::render::Placed>> {
-        let (i, k) = self.locate(t);
-        self.plan
-            .video
-            .get(i)
-            .map(|p| placed_of(p, k, preview))
-            .unwrap_or_default()
+    fn at<T: Default>(&self, t: i64, f: impl FnOnce(&VideoPiece, i64) -> T) -> T {
+        let t = self.clamp(t);
+        let part = self.part(t);
+        let (i, k) = part.locate(t);
+        (part.plan.video.get(i)).map_or_else(T::default, |piece| f(piece, k))
+    }
+
+    pub(crate) fn placed_at(&self, t: i64, preview: &[(String, Picture)]) -> Vec<Vec<Placed>> {
+        self.at(t, |p, k| placed_of(p, k, preview))
     }
 
     pub(crate) fn scales_at(&self, t: i64) -> Vec<Option<vidcut_project::model::Sharpness>> {
-        let (i, _) = self.locate(t);
-        self.plan.video.get(i).map(scales_of).unwrap_or_default()
+        self.at(t, |p, _| scales_of(p))
     }
 
     pub(crate) fn upscales_at(&self, t: i64) -> Vec<vidcut_project::model::Upscale> {
-        let (i, _) = self.locate(t);
-        self.plan
-            .video
-            .get(i)
-            .map(VideoPiece::upscales)
-            .unwrap_or_default()
+        self.at(t, |p, _| p.upscales())
     }
 
-    pub(crate) fn retimes_at(&self, t: i64) -> Vec<vidcut_project::model::Retime> {
-        let (i, _) = self.locate(t);
-        self.plan
-            .video
-            .get(i)
-            .map(VideoPiece::retimes)
-            .unwrap_or_default()
+    pub(crate) fn retimes_at(&self, t: i64) -> Vec<Retime> {
+        self.at(t, |p, _| p.retimes())
     }
 
-    pub(crate) fn fill_at(&self, t: i64) -> Fill {
-        let (i, _) = self.locate(t);
-        self.plan.video.get(i).map_or(Fill::ALL, |piece| {
-            let made = Fill {
-                behind: false,
-                lead: false,
-                made: true,
-                ..Fill::ALL
-            };
-            piece
-                .layers()
-                .into_iter()
-                .fold(Fill::ALL, |f, (l, _)| f.and(Fill::of(l)))
-                .and(
-                    match piece.smooths().into_iter().flatten().any(|s| s.retime.ai()) {
-                        true => made,
-                        false => Fill::ALL,
-                    },
-                )
+    pub(crate) fn grade_at(&self, t: i64, preview: Option<Grade>) -> Option<Grade> {
+        let grade = preview.or_else(|| self.part(t).plan.timeline_grade.clone())?;
+        Some(match grade.is_keyed() || grade.is_tracked() {
+            true => grade.at(t as f64).into_owned(),
+            false => grade,
         })
     }
 
-    pub(crate) fn size(&self) -> (u32, u32) {
-        (self.plan.width, self.plan.height)
+    pub(crate) fn fill_at(&self, t: i64) -> Fill {
+        self.at(t, |piece, _| Fill::of_all(piece))
     }
 
-    pub(crate) fn pieces_from(&self, t: i64) -> Vec<VideoPiece> {
-        let (i, k) = self.locate(t);
-        let mut pieces = self.plan.video[i.min(self.plan.video.len())..].to_vec();
+    pub(crate) fn size(&self) -> (u32, u32) {
+        (self.head().width, self.head().height)
+    }
+
+    pub(crate) fn pieces_from(&self, t: i64) -> (Vec<VideoPiece>, i64) {
+        let t = self.clamp(t);
+        let part = self.part(t);
+        let (i, k) = part.locate(t);
+        let mut pieces = part.plan.video[i.min(part.plan.video.len())..].to_vec();
         if let Some(first) = pieces.first_mut() {
             *first = cut(first, k);
         }
-        pieces
+        (pieces, part.end())
     }
 
     pub(crate) fn piece_at(&self, t: i64) -> Option<(VideoPiece, i64)> {
-        let (i, k) = self.locate(t);
-        let piece = self.plan.video.get(i)?;
-        Some((cut(piece, k), self.clamp(t) - k))
+        let t = self.clamp(t);
+        self.at(t, |piece, k| Some((cut(piece, k), t - k)))
     }
 
     pub(crate) fn sample(&self, t: i64) -> i64 {
@@ -311,10 +437,7 @@ impl Plan {
     }
 }
 
-pub(crate) fn previewed(
-    placed: &[Placed],
-    preview: &[(String, vidcut_project::model::Picture)],
-) -> Vec<Placed> {
+pub(crate) fn previewed(placed: &[Placed], preview: &[(String, Picture)]) -> Vec<Placed> {
     placed
         .iter()
         .map(|p| match preview.iter().find(|(clip, _)| *clip == p.clip) {
@@ -469,7 +592,7 @@ pub(crate) fn frame_of(fps: Rational, sample: i64, rate: u32) -> i64 {
 pub(crate) fn placed_of(
     piece: &VideoPiece,
     k: i64,
-    preview: &[(String, vidcut_project::model::Picture)],
+    preview: &[(String, Picture)],
 ) -> Vec<Vec<Placed>> {
     piece
         .layers()

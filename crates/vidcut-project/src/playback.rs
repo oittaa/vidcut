@@ -15,7 +15,7 @@ pub type LoudnessMeter = Arc<Mutex<crate::loudness::Meter>>;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Levels {
     pub mix: Vec<f32>,
-    pub lanes: Vec<Vec<f32>>,
+    pub tracks: std::collections::BTreeMap<String, Vec<f32>>,
     pub strips: Vec<StripMeter>,
 }
 

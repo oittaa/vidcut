@@ -83,16 +83,14 @@ impl Live {
             && *download
             && !vidcut_ai::isolate::needed(&dirs::models()).is_empty();
         let detect = d.detect();
+        let kept = self.duck_kept.lock();
+        let kept = kept.unwrap_or_else(PoisonError::into_inner);
         let needed: Vec<(vidcut_project::model::Media, u32)> = match d.on {
             true => vidcut_plan::render::ducking::sounds(p, track, &d)
                 .ok()?
                 .into_iter()
                 .filter(|(m, _)| !self.missing.contains(&m.id))
-                .filter(|(m, s)| {
-                    !self
-                        .duck_kept
-                        .contains(&crate::env::measure_key(m, *s, detect))
-                })
+                .filter(|(m, s)| !kept.contains(&crate::env::measure_key(m, *s, detect)))
                 .map(|(m, s)| (m.clone(), s))
                 .collect(),
             false => Vec::new(),

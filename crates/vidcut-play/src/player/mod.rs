@@ -9,19 +9,21 @@ mod subtitles;
 pub(crate) mod titles;
 mod video;
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use vidcut_project::playback::{Glide, Levels, LoudnessMeter, StripMeter, SubtitleView};
 
-use vidcut_plan::render::RenderPlan;
+use vidcut_plan::render::{RenderPlan, Sound};
 
 pub(crate) use output::AudioSource;
 pub use output::{
     AudioOutput, CpalOutput, ManualOutput, PacedOutput, PlaysOn, Recording, output_device,
     output_devices,
 };
+pub use plan::{Played, Timeline};
 pub(crate) use plan::{placed_of, scales_of};
 pub(crate) use subtitles::{Canvas, Subtitles};
 pub(crate) use video::picture;
@@ -129,6 +131,13 @@ pub struct Status {
     pub glide: Option<Glide>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Previews {
+    pub(crate) lanes: BTreeMap<usize, f64>,
+    pub(crate) tracks: BTreeMap<String, f64>,
+    pub(crate) buses: BTreeMap<String, f64>,
+}
+
 pub(crate) struct Control {
     pub plan: Arc<Plan>,
     pub(crate) plan_gen: u64,
@@ -137,8 +146,7 @@ pub(crate) struct Control {
     changes: u64,
     epoch: u64,
     epoch_at: Instant,
-    pub trims: Vec<f64>,
-    pub bus_faders: Vec<Option<f64>>,
+    pub previews: Previews,
     pub(crate) trims_gen: u64,
     pub muted: bool,
     pub shuttle_audio: vidcut_project::preferences::ShuttleAudio,
@@ -235,8 +243,7 @@ pub(crate) struct AudioSnap {
     pub plan: Arc<Plan>,
     pub(crate) plan_gen: u64,
     pub mode: Mode,
-    pub trims: Vec<f64>,
-    pub bus_faders: Vec<Option<f64>>,
+    pub previews: Previews,
     pub(crate) trims_gen: u64,
     pub muted: bool,
     pub shuttle_audio: vidcut_project::preferences::ShuttleAudio,
@@ -282,6 +289,7 @@ pub(crate) struct Level {
     pub mix: Vec<f32>,
     pub lanes: Vec<f32>,
     pub strips: Vec<StripMeter>,
+    pub of: Arc<Sound>,
 }
 
 const LEVELS_KEPT: usize = 160;
@@ -316,7 +324,7 @@ impl Kept {
     }
 
     pub(crate) fn fits(&self, job: &RenderPlan, layer: Option<usize>) -> bool {
-        let timeline = &self.0.plan;
+        let timeline = self.0.head();
         match layer {
             Some(_) => job.video.iter().all(|p| p.placed().is_empty()),
             None => (job.width, job.height) == (timeline.width, timeline.height),
@@ -595,8 +603,7 @@ impl Shared {
             plan: ctl.plan.clone(),
             plan_gen: ctl.plan_gen,
             mode: ctl.mode,
-            trims: ctl.trims.clone(),
-            bus_faders: ctl.bus_faders.clone(),
+            previews: ctl.previews.clone(),
             trims_gen: ctl.trims_gen,
             muted: ctl.muted,
             shuttle_audio: ctl.shuttle_audio,
@@ -707,7 +714,13 @@ pub struct Player {
 }
 
 impl Player {
-    pub fn new(plan: RenderPlan, config: Config, mut output: Box<dyn AudioOutput>) -> Result<Self> {
+    pub fn new(
+        played: impl Into<Played>,
+        config: Config,
+        mut output: Box<dyn AudioOutput>,
+    ) -> Result<Self> {
+        let played = played.into();
+        let plan = played.plan.clone();
         vidcut_media::init();
         if plan.frames <= 0 {
             return Err(Error::Invalid("nothing to play".into()));
@@ -723,15 +736,14 @@ impl Player {
         let shared = Arc::new(Shared {
             id,
             control: Mutex::new(Control {
-                plan: Arc::new(Plan::new(plan)),
+                plan: Arc::new(Plan::new(played)),
                 plan_gen: 0,
                 mode: Mode::Paused { at },
                 version: 0,
                 changes: 0,
                 epoch: 0,
                 epoch_at: Instant::now(),
-                trims: Vec::new(),
-                bus_faders: Vec::new(),
+                previews: Previews::default(),
                 trims_gen: 0,
                 muted: false,
                 shuttle_audio: config.shuttle_audio,
@@ -795,14 +807,23 @@ impl Player {
         Ok(player)
     }
 
-    pub fn set_plan(&self, plan: RenderPlan) -> Result<()> {
-        self.check(&plan)?;
-        let luts = plan.lut_stamps();
-        if self.shared.control().plan.is(&plan, &luts) {
+    fn warm(&self, plan: &Plan, to: impl FnOnce(i64) -> i64) {
+        let pos = (self.shared).position(&mut self.shared.control(), Instant::now());
+        plan.part(to(pos));
+    }
+
+    fn warm_shown(&self, to: impl FnOnce(i64) -> i64) {
+        let plan = self.shared.control().plan.clone();
+        self.warm(&plan, to);
+    }
+
+    pub fn set_plan(&self, played: impl Into<Played>) -> Result<()> {
+        let Some(plan) = self.fresh(played.into())? else {
             return Ok(());
-        }
+        };
+        self.warm(&plan, |pos| pos);
         self.shared.change(true, |ctl, pos, _| {
-            replace_plan(ctl, Plan::stamped(plan, luts));
+            replace_plan(ctl, plan);
             if let Mode::Paused { .. } = ctl.mode {
                 ctl.mode = Mode::Paused {
                     at: ctl.plan.clamp(pos),
@@ -812,20 +833,23 @@ impl Player {
         Ok(())
     }
 
-    pub fn set_plan_at(&self, plan: RenderPlan, at: i64) -> Result<()> {
-        self.check(&plan)?;
-        let luts = plan.lut_stamps();
-        let same = self.shared.control().plan.is(&plan, &luts);
+    pub fn set_plan_at(&self, played: impl Into<Played>, at: i64) -> Result<()> {
+        let fresh = self.fresh(played.into())?;
+        match &fresh {
+            Some(plan) => self.warm(plan, |_| at),
+            None => self.warm_shown(|_| at),
+        }
         self.shared.change(true, |ctl, _, _| {
-            if !same {
-                replace_plan(ctl, Plan::stamped(plan, luts));
+            if let Some(plan) = fresh {
+                replace_plan(ctl, plan);
             }
             move_to(ctl, at, false);
         });
         Ok(())
     }
 
-    fn check(&self, plan: &RenderPlan) -> Result<()> {
+    fn fresh(&self, played: Played) -> Result<Option<Plan>> {
+        let plan = &played.plan;
         if plan.frames <= 0 {
             return Err(Error::Invalid("nothing to play".into()));
         }
@@ -836,16 +860,20 @@ impl Player {
                 plan.sample_rate, plan.channels
             )));
         }
-        Ok(())
+        let luts = plan.lut_stamps();
+        let shown = self.shared.control().plan.clone();
+        Ok((!shown.is(&played, &luts)).then(|| Plan::stamped(played, luts)))
     }
 
-    pub fn prepare(&self, next: Option<(RenderPlan, i64)>) {
+    pub fn prepare(&self, next: Option<(Played, i64)>) {
         let old = self.shared.control().plan.clone();
-        let next = next.filter(|(plan, _)| plan.frames > 0).map(|(plan, at)| {
-            let plan = Plan::new(plan).keeping_output_lut_of(&old);
-            let at = plan.clamp(at);
-            (Arc::new(plan), at)
-        });
+        let next = next
+            .filter(|(played, _)| played.plan.frames > 0)
+            .map(|(played, at)| {
+                let plan = Plan::new(played).keeping_output_lut_of(&old);
+                let at = plan.clamp(at);
+                (Arc::new(plan), at)
+            });
         self.shared
             .store
             .hold(next.as_ref().map(|(plan, at)| plan.id(*at)));
@@ -864,6 +892,7 @@ impl Player {
     }
 
     pub fn follow(&self, frame: i64, speed: f64) {
+        self.warm_shown(|_| frame);
         self.shared.change(true, |ctl, _, _| {
             move_to(ctl, frame, false);
             ctl.motion = speed;
@@ -873,6 +902,7 @@ impl Player {
 
     fn seek_with(&self, frame: i64, sound: bool) {
         self.retry_lost_gpu();
+        self.warm_shown(|_| frame);
         self.shared
             .change(true, |ctl, _, _| move_to(ctl, frame, sound));
     }
@@ -893,6 +923,7 @@ impl Player {
 
     pub fn step(&self, frames: i64) {
         self.retry_lost_gpu();
+        self.warm_shown(|pos| pos.saturating_add(frames));
         self.shared.change(true, |ctl, pos, _| {
             let t = ctl.plan.clamp(pos.saturating_add(frames));
             ctl.scrub(t);
@@ -988,43 +1019,31 @@ impl Player {
         });
     }
 
+    fn preview<T>(&self, set: impl FnOnce(&mut Previews) -> T) {
+        self.shared.change(false, |ctl, _, _| {
+            let _ = set(&mut ctl.previews);
+            ctl.trims_gen += 1;
+        });
+    }
+
     pub fn set_lane_gain(&self, lane: usize, db: f64) {
-        self.shared.change(false, |ctl, _, _| {
-            if ctl.trims.len() <= lane {
-                ctl.trims.resize(lane + 1, 0.0);
-            }
-            ctl.trims[lane] = db;
-            ctl.trims_gen += 1;
-        });
+        self.preview(|p| p.lanes.insert(lane, db));
     }
 
-    pub fn set_bus_fader(&self, bus: usize, db: f64) {
-        self.shared.change(false, |ctl, _, _| {
-            if ctl.bus_faders.len() <= bus {
-                ctl.bus_faders.resize(bus + 1, None);
-            }
-            ctl.bus_faders[bus] = Some(db);
-            ctl.trims_gen += 1;
-        });
+    pub fn set_track_fader(&self, track: &str, volume_db: f64) {
+        self.preview(|p| p.tracks.insert(track.into(), volume_db));
     }
 
-    pub fn clear_bus_fader(&self, bus: usize) {
-        self.shared.change(false, |ctl, _, _| {
-            if let Some(slot) = ctl.bus_faders.get_mut(bus) {
-                *slot = None;
-                ctl.trims_gen += 1;
-            }
-        });
+    pub fn set_bus_fader(&self, bus: &str, volume_db: f64) {
+        self.preview(|p| p.buses.insert(bus.into(), volume_db));
+    }
+
+    pub fn clear_bus_fader(&self, bus: &str) {
+        self.preview(|p| p.buses.remove(bus));
     }
 
     pub fn clear_previews(&self) {
-        self.shared.change(false, |ctl, _, _| {
-            if !ctl.trims.is_empty() || !ctl.bus_faders.is_empty() {
-                ctl.trims.clear();
-                ctl.bus_faders.clear();
-                ctl.trims_gen += 1;
-            }
-        });
+        self.preview(|p| *p = Previews::default());
     }
 
     pub fn set_hardware(&self, on: bool) {
@@ -1067,9 +1086,9 @@ impl Player {
         let placing = lock(&self.shared.placing).clone();
         let placed = plan.placed_at(pos, &placing);
         let scales = plan.scales_at(pos);
-        let colors = plan.plan.colors;
+        let colors = plan.head().colors;
         let size = plan.size();
-        let resize_filter = plan.plan.resize_filter;
+        let resize_filter = plan.head().resize_filter;
         let output_lut = match plan.output_lut() {
             Ok(lut) => lut.clone(),
             Err(why) => {
@@ -1077,13 +1096,8 @@ impl Player {
                 None
             }
         };
-        let timeline_grade = lock(&self.shared.grading)
-            .clone()
-            .or_else(|| plan.plan.timeline_grade.clone())
-            .map(|g| match g.is_keyed() || g.is_tracked() {
-                true => g.at(pos as f64).into_owned(),
-                false => g,
-            });
+        let grading = lock(&self.shared.grading).clone();
+        let timeline_grade = plan.grade_at(pos, grading);
         let (titles, drawn) = self.shared.subtitles.shown(&plan, pos);
         let fonts = plan.fonts.clone();
         let picture = self.shared.store.get(&id);
@@ -1166,11 +1180,6 @@ impl Player {
         let picture = self.shared.store.get(&plan.id(pos))?;
         let placing = lock(&self.shared.placing).clone();
         let (titles, _) = self.shared.subtitles.shown(&plan, pos);
-        let timeline_grade =
-            (plan.plan.timeline_grade.clone()).map(|g| match g.is_keyed() || g.is_tracked() {
-                true => g.at(pos as f64).into_owned(),
-                false => g,
-            });
         Some(Shown {
             frame: pos,
             picture,
@@ -1178,11 +1187,11 @@ impl Player {
             titles,
             placed: plan.placed_at(pos, &placing),
             scales: plan.scales_at(pos),
-            colors: plan.plan.colors,
+            colors: plan.head().colors,
             output_lut: plan.output_lut().as_ref().ok().cloned().flatten(),
-            timeline_grade,
+            timeline_grade: plan.grade_at(pos, None),
             size: plan.size(),
-            resize_filter: plan.plan.resize_filter,
+            resize_filter: plan.head().resize_filter,
             fonts: plan.fonts.clone(),
         })
     }
@@ -1259,17 +1268,16 @@ impl Player {
             .peekable();
         heard.peek()?;
         let mut mix = vec![0.0f32; ch];
-        let mut lanes: Vec<Vec<f32>> = Vec::new();
+        let mut tracks: BTreeMap<String, Vec<f32>> = BTreeMap::new();
         let mut strips: Vec<StripMeter> = Vec::new();
         for l in heard {
             for (m, p) in mix.iter_mut().zip(&l.mix) {
                 *m = m.max(*p);
             }
-            for (i, peaks) in l.lanes.chunks(ch).enumerate() {
-                if lanes.len() <= i {
-                    lanes.push(vec![0.0; ch]);
-                }
-                for (a, b) in lanes[i].iter_mut().zip(peaks) {
+            for (lane, peaks) in l.of.lanes.iter().zip(l.lanes.chunks(ch)) {
+                let track = tracks.entry(lane.track.clone());
+                let heard = track.or_insert_with(|| vec![0.0; ch]);
+                for (a, b) in heard.iter_mut().zip(peaks) {
                     *a = a.max(*b);
                 }
             }
@@ -1280,7 +1288,11 @@ impl Player {
                 }
             }
         }
-        Some(Levels { mix, lanes, strips })
+        Some(Levels {
+            mix,
+            tracks,
+            strips,
+        })
     }
 
     pub fn status(&self) -> Status {
@@ -1289,7 +1301,7 @@ impl Player {
             let now = Instant::now();
             let position = self.shared.position(&mut ctl, now);
             let glide = self.shared.glide(&ctl, now);
-            let plan = &ctl.plan.plan;
+            let plan = ctl.plan.head();
             (
                 ctl.plan.id(position),
                 ctl.prepared.as_ref().map(|(p, t)| p.id(*t)),
@@ -1372,8 +1384,7 @@ fn replace_plan(ctl: &mut Control, plan: Plan) {
     ctl.plan = Arc::new(plan.keeping_output_lut_of(&ctl.plan));
     ctl.plan_gen += 1;
     ctl.error = None;
-    ctl.trims.clear();
-    ctl.bus_faders.clear();
+    ctl.previews = Previews::default();
     ctl.trims_gen += 1;
 }
 

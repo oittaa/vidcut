@@ -9,37 +9,29 @@ use vidcut_project::nesting::Run;
 use vidcut_project::pace::FileClock;
 use vidcut_project::text_modifiers::tag_clip_context;
 
-use super::expand::{Nest, Within};
+use super::expand::{Laid, Within};
 use super::video::Placed;
 
 #[derive(Clone, Copy)]
 pub(super) struct Mates<'a> {
     pub(super) p: &'a Project,
-    pub(super) within: Option<&'a Within>,
-    pub(super) nest: Option<&'a Nest>,
+    pub(super) within: Option<(&'a Within, Laid)>,
 }
 
 impl<'a> Mates<'a> {
     fn open(p: &'a Project) -> Self {
-        Self {
-            p,
-            within: None,
-            nest: None,
-        }
+        Self { p, within: None }
     }
 
     fn clip(self, id: &str) -> Option<&'a Clip> {
-        let opened = |nest: &Nest| nest.outer.first().map(|a| a.opened);
-        let own = self.nest.and_then(opened);
-        let Some((own, within)) = own.zip(self.within) else {
+        let Some((within, own)) = self.within else {
             return self.p.clip(id);
         };
-        let beside = |at: &ClipAt| {
-            let nest = within[at.track].nests.get(at.clip);
-            nest.and_then(opened) == Some(own)
-        };
-        let at = self.p.tracks.places_of(id).find(beside)?;
-        self.p.tracks.at(at.track).clips.get(at.clip)
+        let tracks = &self.p.tracks;
+        let laid = |at: &ClipAt| within[at.track].laid;
+        let same = tracks.places_of(id).filter(|at| laid(at).host == own.host);
+        let at = same.min_by_key(|at| (laid(at).part != own.part, at.track, at.clip))?;
+        tracks.at(at.track).clips.get(at.clip)
     }
 }
 
