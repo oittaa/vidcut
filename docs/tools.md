@@ -59,7 +59,7 @@ cargo run --release -p vidcut --example gui_speed
 - The CPU time is the time of the window thread for one frame. It does not include the wait for the screen or the hand-over to the graphics card.
 - A move also moves the playhead, as in the app with its default settings. Thus the time includes the seek.
 - It also prints the time from Ctrl+A until the selection shows.
-- Each step starts in the middle of the timeline. The test stops with an error if the timeline is not there or does not move. It also stops if the timeline is too small to show the tracks, or if a drag did not do what its name says.
+- Each step starts in the middle of the timeline. Only the clip to move is near the start. The test stops with an error if the timeline is not there or does not move. It also stops if the timeline is too small to show the tracks, or if a drag did not do what its name says.
 - It saves a picture of the window before each step.
 - All its files are in the folder `vidcut-gui-speed` in the temporary folder. Delete the folder to start from nothing.
 - The numbers depend on the computer and the screen size. Compare only runs from the same computer.
