@@ -287,7 +287,7 @@ pub fn measure(
     let matrices = (before.iter().chain([&SAME]).chain(&after))
         .map(back)
         .collect();
-    crate::debug!(
+    vidcut_project::debug!(
         "window",
         "{}: a window track of {} frames in {:.2} s",
         source.display(),

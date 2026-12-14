@@ -362,7 +362,7 @@ fn stats_on(
             .name("vidcut-scenes".into())
             .spawn_scoped(scope, move || -> Result<PictureStats> {
                 if job {
-                    crate::first::as_job();
+                    vidcut_project::threads::Work::Job.begin();
                 }
                 let mut m = Measuring::new(tick, rate);
                 for f in inbox {
@@ -373,7 +373,7 @@ fn stats_on(
         let handle = |decoded: &frame::Video| -> Result<()> {
             if !std::mem::replace(&mut told, true) {
                 let on = crate::decode::decoded_on(decoded, gpu);
-                crate::debug!("decoding", "{}: scene analysis on {on}", path.display());
+                vidcut_project::debug!("decoding", "{}: scene analysis on {on}", path.display());
                 if gpu.is_some() && crate::decode::decoder_of(decoded).is_none() {
                     refused = true;
                     return Err(Error::Invalid("decoded in memory".into()));

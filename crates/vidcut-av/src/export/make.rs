@@ -25,7 +25,7 @@ impl Fitting {
 
     pub(crate) fn took(&mut self, route: Route, path: &Path) {
         if self.route != Some(route) {
-            crate::debug!("decoding", "{}: {route:?}", path.display());
+            vidcut_project::debug!("decoding", "{}: {route:?}", path.display());
         }
         self.route = Some(route);
     }

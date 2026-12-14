@@ -4,13 +4,13 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
+use vidcut_project::threads::Work;
 
 use serde_json::{Value, json};
 use vidcut::cli::{Action, Cli};
-use vidcut::ipc::{self, Route, RouteOptions};
 use vidcut::output;
-use vidcut::threads::Work;
 use vidcut_commands::{Envelope, Response};
+use vidcut_engine::ipc::{self, Route, RouteOptions};
 use vidcut_project::disk_cache::{self, Kind};
 use vidcut_project::{Error, Result};
 
@@ -46,10 +46,11 @@ fn main() -> ExitCode {
             }
         };
     }
+    vidcut::ready();
     let cli = Cli::parse();
     vidcut_av::light::cache_in(Kind::Analysis.dir());
     let ran = run(&cli);
-    vidcut_av::ending::join();
+    vidcut_project::threads::join_closing();
     match ran {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -73,14 +74,17 @@ fn run(cli: &Cli) -> Result<()> {
     match action {
         Action::Gui { project } => {
             leave_own_console();
-            let _ = vidcut::threads::spawn("vidcut-cache", Work::Job, || {
-                disk_cache::start(vidcut::preferences::cache_policy(), vidcut::system::disk);
+            let _ = vidcut_project::threads::spawn("vidcut-cache", Work::Job, || {
+                disk_cache::start(
+                    vidcut_engine::preferences::cache_policy(),
+                    vidcut_project::disk_cache::Disk::of,
+                );
                 loop {
                     std::thread::sleep(disk_cache::REBUILD_EVERY);
                     disk_cache::rebuild();
                 }
             });
-            vidcut::gui::run(project)
+            vidcut::window(project, Box::new(|app, _| app))
         }
         Action::Mcp => vidcut::mcp::serve(
             cli.project.clone(),

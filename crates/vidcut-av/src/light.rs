@@ -787,7 +787,7 @@ impl OnGpu {
         if self.told != Some(read.is_some()) {
             self.told = Some(read.is_some());
             let on = if read.is_some() { "GPU" } else { "CPU" };
-            crate::debug!(
+            vidcut_project::debug!(
                 "decoding",
                 "the light of the pictures is measured on the {on}"
             );
@@ -972,7 +972,7 @@ fn on_threads<T: Send, R: Send, S>(
                     .name(format!("vidcut-light-{i}"))
                     .spawn_scoped(scope, || -> Result<Vec<R>> {
                         if job {
-                            crate::first::as_job();
+                            vidcut_project::threads::Work::Job.begin();
                         }
                         let mut own = state();
                         let mut made = Vec::new();

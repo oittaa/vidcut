@@ -1,6 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
+use vidcut_project::threads::Work;
 
 use crate::error::Result;
 
@@ -165,7 +166,7 @@ impl<T, K> Drop for Ahead<T, K> {
         drop(queued);
         shared.changed.notify_all();
         if let Some(helper) = self.helper.take() {
-            crate::ending::leave(helper);
+            vidcut_project::threads::leave(helper);
         }
     }
 }
@@ -182,13 +183,13 @@ fn spawn<T: Send + 'static>() -> Option<(Arc<Shared<T>>, thread::JoinHandle<()>)
         changed: Condvar::new(),
         stop: Arc::new(AtomicBool::new(false)),
     });
-    let yields = crate::first::yields();
+    let work_as = Work::current();
     let copies = crate::copies::current();
     let worker = shared.clone();
     let helper = thread::Builder::new()
         .name("vidcut-open".into())
         .spawn(move || {
-            crate::first::set_yields(yields);
+            work_as.set();
             let _counting = crate::copies::Guard::maybe(copies);
             let _stop = crate::cancel::Guard::set(worker.stop.clone());
             work(&worker);

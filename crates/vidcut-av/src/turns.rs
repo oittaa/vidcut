@@ -78,7 +78,7 @@ pub(crate) fn cpu_analysis() -> Result<Turn<'static>> {
     let turn = CPU_ANALYSES.take(slots)?;
     let waited = asked.elapsed();
     if waited >= LOOK {
-        crate::debug!(
+        vidcut_project::debug!(
             "decoding",
             "an analysis on the CPU waited {:.1} s for one of {slots} turns",
             waited.as_secs_f64()

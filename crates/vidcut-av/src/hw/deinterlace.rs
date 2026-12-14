@@ -29,7 +29,7 @@ pub(crate) fn gives_bwdifs(f: &frame::Video) -> bool {
     let took = started.elapsed().as_millis();
     let given = match checked {
         Ok(off) if off.iter().all(BTreeSet::is_empty) => {
-            crate::debug!(
+            vidcut_project::debug!(
                 "decoding",
                 "{filter} gives bwdif's {layout:?} frames: they are deinterlaced on the GPU \
                  (checked in {took} ms)"
@@ -37,7 +37,7 @@ pub(crate) fn gives_bwdifs(f: &frame::Video) -> bool {
             true
         }
         Ok(off) => {
-            crate::debug!(
+            vidcut_project::debug!(
                 "decoding",
                 "{filter} doesn't give bwdif's {layout:?} frames, in {}: they come down to be \
                  deinterlaced (checked in {took} ms)",
@@ -46,7 +46,7 @@ pub(crate) fn gives_bwdifs(f: &frame::Video) -> bool {
             false
         }
         Err(e) => {
-            crate::debug!(
+            vidcut_project::debug!(
                 "decoding",
                 "{layout:?} frames come down to be deinterlaced: {filter} couldn't be checked: {e}"
             );

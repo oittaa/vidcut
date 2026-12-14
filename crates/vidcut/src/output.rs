@@ -1492,7 +1492,7 @@ pub fn print(method: &str, r: &Response, json: bool) {
             let total =
                 v["undo_steps"].as_u64().unwrap_or(0) + v["redo_steps"].as_u64().unwrap_or(0);
             println!("at step {at} of {total}");
-            let now = crate::when::now_ms();
+            let now = vidcut_project::when::now_ms();
             for s in v["steps"].as_array().into_iter().flatten() {
                 let n = s["step"].as_u64().unwrap_or(0);
                 let by = match (s["by"]["name"].as_str(), s["by"]["kind"].as_str()) {
@@ -1502,7 +1502,7 @@ pub fn print(method: &str, r: &Response, json: bool) {
                 };
                 let when = s["time"]
                     .as_u64()
-                    .map_or_else(|| "-".into(), |t| crate::when::ago(t, now));
+                    .map_or_else(|| "-".into(), |t| vidcut_project::when::ago(t, now));
                 println!(
                     "{}{n:>5}  {by:<12}  {when:<16}  {}{}",
                     if n == at { '*' } else { ' ' },
@@ -1764,8 +1764,7 @@ fn live(method: &str, r: &Response) -> Option<()> {
         "loudness.get" | "loudness.set" | "loudness.reset" => println!("{}", loudness_line(v)),
         "player.stats" => {
             println!("{}", state_line(v));
-            let stats =
-                serde_json::from_value::<crate::live::stats::PlayerStats>(v["stats"].clone());
+            let stats = serde_json::from_value::<vidcut_bridge::PlayerStats>(v["stats"].clone());
             for (heading, rows) in stats.iter().flat_map(|s| s.groups()) {
                 println!("  {heading}");
                 for (label, fact) in rows {
@@ -2601,11 +2600,14 @@ fn print_color(c: &Value) {
 }
 
 fn print_metadata(m: &Value) {
-    if !crate::export::metadata_shown(m) {
+    if !vidcut_project::export::metadata::shown(m) {
         return;
     }
-    println!("    HDR metadata: {}", crate::export::metadata_words(m));
-    for line in crate::export::graded_drops(m) {
+    println!(
+        "    HDR metadata: {}",
+        vidcut_project::export::metadata::words(m)
+    );
+    for line in vidcut_project::export::metadata::graded_drops(m) {
         println!("    {line}");
     }
 }

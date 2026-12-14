@@ -185,7 +185,7 @@ fn start(dir: &Path, runtime: &Runtime) -> Result<()> {
     }
     transcribe_cpp_sys::load(&home.join(runtime.library))
         .map_err(|e| Error::Invalid(format!("transcribe.cpp's library: {e}")))?;
-    if !crate::debug() {
+    if !vidcut_project::debug() {
         tc::disable_logging();
     }
     let allowed = match vulkan_loader() {

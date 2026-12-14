@@ -2068,7 +2068,7 @@ impl Engine {
             }
             let first = self.kept(&mut enc);
             self.queue.submit([enc.finish()]);
-            crate::debug!(
+            vidcut_project::debug!(
                 "upscale",
                 "{n} frames at {w}x{h}: frame {wanted} in {:.0} ms",
                 clock.elapsed().as_secs_f64() * 1e3
@@ -2154,7 +2154,7 @@ impl Engine {
             outs[i] = Some(self.kept(&mut enc));
             self.queue.submit([enc.finish()]);
         }
-        crate::debug!(
+        vidcut_project::debug!(
             "upscale",
             "{n} frames at {w}x{h}: the other frames in {:.0} ms",
             clock.elapsed().as_secs_f64() * 1e3

@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread::JoinHandle;
+use vidcut_project::threads::Work;
 
 use crate::error::{Error, Result};
 
@@ -76,11 +77,11 @@ impl<T: Send + 'static, R: Send + 'static> Worker<T, R> {
             stop: stop.clone(),
         };
         let copies = crate::copies::current();
-        let yields = crate::first::yields();
+        let work_as = Work::current();
         let thread = std::thread::Builder::new()
             .name(name.into())
             .spawn(move || {
-                crate::first::set_yields(yields);
+                work_as.set();
                 let _counting = crate::copies::Guard::maybe(copies);
                 work(inbox)
             })

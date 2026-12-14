@@ -154,7 +154,7 @@ impl Flame {
             from,
             name: name(span),
             side: match target {
-                t if t.starts_with("vidcut::gui::timeline") => "timeline",
+                t if t.starts_with("vidcut_window::timeline") => "timeline",
                 t if t.starts_with("vidcut") => "window",
                 _ => "library",
             },

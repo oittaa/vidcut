@@ -266,7 +266,7 @@ This file lists the FFmpeg, driver, OS, library and Resolve behavior that vidcut
   - A decoder that closes on another thread also joins that thread. Both wait forever.
   - Another handler shuts CUDA down. After that, a thread that still frees pictures gets `CUDA_ERROR_DEINITIALIZED`, and dies in the driver.
   - A decoder that is closed before the exit, or that stays open through it, is fine.
-  - Thus vidcut first joins the threads that players and readers leave (`ending::join`, at the end of the CLI's `main` and in `threads::join_closing`).
+  - Thus vidcut first joins the threads that players and readers leave (`threads::join_closing`, at the end of the CLI's `main` and when the window closes).
   - The GUI then ends with `threads::exit_now`, which calls `_exit` on Unix.
   - The threads of the driver carry the name of the thread that started them, for example `vidcut-play-video`.
 - **`cuMemAlloc` rounds each allocation up to 2 MiB** (driver 580).
@@ -355,7 +355,7 @@ This file lists the FFmpeg, driver, OS, library and Resolve behavior that vidcut
   - The `fopen` of the C runtime opens files as inheritable. x264's two-pass statistics files are among them.
   - While another process holds these files, x264 cannot rename them (`failed to rename`, then `can't open stats file`).
   - std's `Command` always starts a process in this way.
-  - Thus Show in Folder asks the shell instead (`gui/file_manager.rs`).
+  - Thus Show in Folder asks the shell instead (`vidcut-window/src/file_manager.rs`).
   - Also, a test that starts a process can break the two-pass export of another test in the same binary.
 - **macOS's `poll` reports a hang-up only for what it is asked for**.
   - Linux always reports `POLLHUP` and `POLLERR`.

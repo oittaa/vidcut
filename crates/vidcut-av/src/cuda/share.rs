@@ -193,7 +193,7 @@ fn both<T>(work: Result<T>, next: Result<()>) -> Result<T> {
 
 fn debug_status(result: Result<()>) {
     if let Err(error) = result {
-        crate::debug!("decoding", "{error}");
+        vidcut_project::debug!("decoding", "{error}");
     }
 }
 

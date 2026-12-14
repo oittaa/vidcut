@@ -630,6 +630,63 @@ impl MetadataChoice {
     }
 }
 
+pub fn words(m: &serde_json::Value) -> String {
+    let mut parts = Vec::new();
+    if let Ok(d) = serde_json::from_value::<crate::model::MasteringDisplay>(m["mastering"].clone())
+    {
+        parts.push(describe_mastering(&d));
+    }
+    if m["light"].is_object() {
+        parts.push(format!(
+            "MaxCLL {}, MaxFALL {}",
+            m["light"]["max_cll"], m["light"]["max_fall"]
+        ));
+    } else if says(m, FROM_OUTPUT) {
+        parts.push("MaxCLL and MaxFALL from the output frames".into());
+    }
+    let mut words = if parts.is_empty() {
+        String::new()
+    } else {
+        format!("HDR10: {}", parts.join(", "))
+    };
+    let mode = m["mode"].as_str().unwrap_or_default();
+    for (kept, name) in [
+        (matches!(mode, "hdr10plus" | "all"), "HDR10+"),
+        (matches!(mode, "dolby_vision" | "all"), "Dolby Vision"),
+    ] {
+        if kept {
+            if !words.is_empty() {
+                words += "; ";
+            }
+            words += name;
+        }
+    }
+    if words.is_empty() && graded(m) {
+        return "None: a grade or a LUT changes the light".into();
+    }
+    words
+}
+
+fn says(m: &serde_json::Value, line: &str) -> bool {
+    m["why"]
+        .as_array()
+        .is_some_and(|why| why.iter().any(|w| w == line))
+}
+
+fn graded(m: &serde_json::Value) -> bool {
+    says(m, GRADED)
+}
+
+pub fn graded_drops(m: &serde_json::Value) -> Vec<&'static str> {
+    (GRADED_DROPS.into_iter())
+        .filter(|line| says(m, line))
+        .collect()
+}
+
+pub fn shown(m: &serde_json::Value) -> bool {
+    m.is_object() && (m["mode"].as_str() != Some("none") || graded(m))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

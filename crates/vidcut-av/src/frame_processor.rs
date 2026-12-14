@@ -54,7 +54,7 @@ pub(crate) fn failed(what: &str, e: Retained<NSError>) -> Error {
 pub(crate) fn format_in(list: &NSArray<NSNumber>, order: &[u32], what: &str) -> Result<u32> {
     let formats = numbers(list);
     let names: Vec<String> = formats.iter().map(|f| fourcc(*f)).collect();
-    crate::debug!("ai", "{what} takes {}", names.join(", "));
+    vidcut_project::debug!("ai", "{what} takes {}", names.join(", "));
     order
         .iter()
         .copied()

@@ -1,0 +1,203 @@
+use crate::bridge::Picked;
+use crate::inspector::shape;
+use crate::workspace::Workspace;
+use eframe::egui;
+use eframe::egui::Align;
+use eframe::egui::Layout;
+use eframe::egui::Rangef;
+use eframe::egui::Rect;
+use std::cell::OnceCell;
+use std::ops::Range;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::Weak;
+use vidcut_commands::KeyframeFilter;
+use vidcut_project::model::Clip;
+use vidcut_project::model::Cue;
+use vidcut_project::model::KeyParam;
+use vidcut_project::model::Project;
+
+use super::curves::row_pitch;
+use super::lanes::{ParamMenu, filter_lanes, param_menu};
+use super::model::{
+    GROUP_H, Group, Lane, Plot, Shift, TRACK_H, TRAY_ROWS, active_tray_clip, group_of, groups_of,
+};
+
+#[derive(Clone, Copy, Default)]
+struct Rows {
+    heads: usize,
+    tracks: usize,
+}
+
+impl Rows {
+    fn height(self, spacing: &egui::style::Spacing) -> f32 {
+        self.heads as f32 * row_pitch(spacing, GROUP_H)
+            + self.tracks as f32 * row_pitch(spacing, TRACK_H)
+    }
+}
+
+pub(super) struct Tray {
+    project: Weak<Project>,
+    order: Picked,
+    filter: KeyframeFilter,
+    params: Vec<KeyParam>,
+    closed: Vec<Group>,
+    clips: Vec<String>,
+    before: Vec<Rows>,
+    rows: usize,
+    menu: OnceCell<ParamMenu>,
+}
+
+impl Tray {
+    fn holders<'a>(&'a self, p: &'a Project) -> impl Iterator<Item = Clip> + 'a {
+        self.clips.iter().filter_map(|id| p.key_holder(id))
+    }
+
+    pub(super) fn menu(&self, p: &Project) -> &ParamMenu {
+        self.menu
+            .get_or_init(|| param_menu(Some(p), self.holders(p)))
+    }
+
+    pub(super) fn groups(&self, p: &Project) -> Vec<Group> {
+        let mut out = Vec::new();
+        for g in self.holders(p).flat_map(|c| groups_of(&c)) {
+            if !out.contains(&g) {
+                out.push(g);
+            }
+        }
+        out
+    }
+
+    fn within(&self, view: Rangef, spacing: &egui::style::Spacing) -> Range<usize> {
+        let top = |r: &Rows| r.height(spacing);
+        let from = self.before[1..].partition_point(|r| top(r) <= view.min);
+        let to = self.before[..self.clips.len()].partition_point(|r| top(r) < view.max);
+        from..to.max(from)
+    }
+}
+
+impl Workspace {
+    pub(super) fn tray_clip(&self, p: &Project) -> Option<Clip> {
+        let order = &self.snap.selection.order;
+        active_tray_clip(order, self.key_editor.clip.as_deref()).find_map(|id| p.key_holder(id))
+    }
+
+    pub(super) fn tray(&mut self, p: &Arc<Project>) -> Rc<Tray> {
+        let order = &self.snap.selection.order;
+        let e = &mut self.key_editor;
+        let kept = e.laid.as_ref().filter(|t| {
+            std::ptr::eq(t.project.as_ptr(), Arc::as_ptr(p))
+                && t.filter == e.tray_filter
+                && t.params == e.picked_params
+                && t.closed == e.closed
+                && t.order == *order
+        });
+        if let Some(kept) = kept {
+            return kept.clone();
+        }
+        let count = |clip: &Clip| {
+            let mut groups: Vec<(Group, usize)> = Vec::new();
+            for lane in filter_lanes(Some(p), clip, e.tray_filter, &e.picked_params) {
+                let group = group_of(lane.param);
+                match groups.iter_mut().find(|(g, _)| *g == group) {
+                    Some((_, n)) => *n += 1,
+                    None => groups.push((group, 1)),
+                }
+            }
+            groups
+        };
+        let (mut at, mut rows) = (Rows::default(), 0);
+        let (mut clips, mut before) = (Vec::new(), vec![at]);
+        for id in order {
+            let groups = match p.clip(id) {
+                Some(clip) => count(clip),
+                None => match p.cue(id).map(Cue::as_clip) {
+                    Some(clip) => count(&clip),
+                    None => continue,
+                },
+            };
+            at.heads += 1 + groups.len();
+            rows += 1 + groups.len();
+            for (group, n) in groups {
+                rows += n;
+                if !e.closed.contains(&group) {
+                    at.tracks += n;
+                }
+            }
+            clips.push(id.clone());
+            before.push(at);
+        }
+        let tray = Rc::new(Tray {
+            project: Arc::downgrade(p),
+            order: order.clone(),
+            filter: e.tray_filter,
+            params: e.picked_params.clone(),
+            closed: e.closed.clone(),
+            clips,
+            before,
+            rows,
+            menu: OnceCell::new(),
+        });
+        e.laid = Some(tray.clone());
+        tray
+    }
+
+    pub(crate) fn tray_height(&mut self, spacing: &egui::style::Spacing) -> f32 {
+        if !self.key_tray {
+            return 0.0;
+        }
+        let rows = if self.key_editor.tray_graph {
+            TRAY_ROWS
+        } else {
+            let rows = self.project_shared().map_or(0, |p| self.tray(&p).rows);
+            (rows + 1).clamp(2, TRAY_ROWS)
+        };
+        let gap = spacing.item_spacing.y;
+        rows as f32 * (TRACK_H + gap) + gap
+    }
+
+    pub(super) fn tray_rows(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        tray: &Tray,
+        active: (&Clip, &[Lane], Option<&Shift>),
+        plot: Plot,
+    ) {
+        egui::ScrollArea::vertical()
+            .id_salt("keyframe-tray")
+            .auto_shrink([false, false])
+            .show_viewport(ui, |ui, view| {
+                let spacing = ui.spacing().clone();
+                let top = |i: usize| tray.before[i].height(&spacing);
+                ui.set_height((top(tray.clips.len()) - spacing.item_spacing.y).max(0.0));
+                let area = ui.max_rect();
+                let shown = tray.within(view.y_range(), &spacing);
+                let boxed = (self.key_editor.boxing.as_ref())
+                    .and_then(|b| tray.clips.iter().position(|id| *id == b.clip))
+                    .filter(|i| !shown.contains(i));
+                for i in shown.chain(boxed) {
+                    let Some(c) = p.key_holder(&tray.clips[i]) else {
+                        continue;
+                    };
+                    let rows = Rangef::new(area.top() + top(i), area.top() + top(i + 1));
+                    let place = egui::UiBuilder::new()
+                        .id_salt(&c.id)
+                        .max_rect(Rect::from_x_y_ranges(area.x_range(), rows))
+                        .layout(Layout::top_down(Align::Min));
+                    let ui = &mut ui.new_child(place);
+                    self.name_row(ui, p, &c, plot);
+                    let (clip, lanes, shift) = active;
+                    let frame = shape(p, &c);
+                    if c.id == clip.id {
+                        let held = self.key_editor.clip.as_deref() == Some(c.id.as_str());
+                        let shift = shift.filter(|_| held);
+                        self.key_rows(ui, &c, lanes, plot, &frame, shift);
+                    } else {
+                        let lanes = filter_lanes(Some(p), &c, tray.filter, &tray.params);
+                        self.key_rows(ui, &c, &lanes, plot, &frame, None);
+                    }
+                }
+            });
+    }
+}

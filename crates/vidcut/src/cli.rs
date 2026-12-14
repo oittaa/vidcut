@@ -1337,7 +1337,7 @@ pub fn command() -> Command {
     let mut root = Command::new("vidcut")
         .version(format!(
             "{} (FFmpeg {})",
-            crate::system::BUILD,
+            vidcut_engine::system::build(),
             vidcut_av::ffmpeg_version()
         ))
         .about("A simple, fully scriptable video cutting tool.")

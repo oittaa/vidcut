@@ -10,6 +10,7 @@ use crate::time::{DurationSpec, RangeSpec, TimeSpec};
 
 pub mod color;
 pub mod metadata;
+pub mod names;
 pub mod notes;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -2314,6 +2315,56 @@ pub struct Copied {
 
 pub fn bitrate_only(codec: VideoCodec, kind: EncoderChoice) -> bool {
     codec == VideoCodec::Vp9 && kind == EncoderChoice::Qsv
+}
+
+pub fn usual_preset(params: &ExportParams) -> &'static str {
+    match params.per_clip {
+        true => "h264-master",
+        false => default_preset(&params.output),
+    }
+}
+
+fn default_preset(output: &Path) -> &'static str {
+    match output
+        .extension()
+        .and_then(|e| e.to_str())
+        .and_then(Container::from_extension)
+    {
+        Some(Container::Wav) => "audio-wav",
+        Some(Container::Flac) => "audio-flac",
+        Some(Container::Mp3) => "audio-mp3",
+        Some(Container::M4a) => "audio-aac",
+        Some(Container::Ogg) => "audio-opus",
+        Some(Container::Webm) => "vp9-webm",
+        Some(Container::Tiff) => "tiff",
+        Some(Container::Exr) => "openexr",
+        _ => "h264-master",
+    }
+}
+
+pub fn is_otio(output: &Path) -> bool {
+    output
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("otio"))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoreRefused {
+    PerClip,
+    NoVideo,
+    Bypass,
+    TwoRuns,
+}
+
+impl MoreRefused {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::PerClip => "vidcut does not combine more_outputs with per_clip yet",
+            Self::NoVideo => "more_outputs need the video of output",
+            Self::Bypass => "vidcut does not combine more_outputs with video.bypass_reencode yet",
+            Self::TwoRuns => "more_outputs need one run of the encoder: set video.passes to 1",
+        }
+    }
 }
 
 #[cfg(test)]

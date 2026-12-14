@@ -11,58 +11,30 @@ profile = ["profiling/profile-with-tracing"]
 
 [dependencies]
 vidcut-project.workspace = true
-vidcut-plan.workspace = true
 vidcut-commands.workspace = true
-vidcut-edit.workspace = true
+vidcut-bridge.workspace = true
+vidcut-engine.workspace = true
+vidcut-window.workspace = true
 vidcut-core.workspace = true
 vidcut-av.workspace = true
-anyhow.workspace = true
-serde.workspace = true
 serde_json.workspace = true
-toml.workspace = true
 ctrlc.workspace = true
 clap.workspace = true
 eframe.workspace = true
-egui.workspace = true
-egui-phosphor.workspace = true
-fontdb.workspace = true
-shadcn-egui-core.workspace = true
-shadcn-egui-font-geist.workspace = true
-shadcn-egui-font-geist-mono.workspace = true
-shadcn-egui-font-space-grotesk.workspace = true
-skrifa.workspace = true
-winit.workspace = true
-wgpu.workspace = true
-bytemuck.workspace = true
 mimalloc.workspace = true
-ash.workspace = true
-pollster.workspace = true
 profiling.workspace = true
-libc.workspace = true
-notify.workspace = true
-rfd.workspace = true
 shlex.workspace = true
-zip.workspace = true
-crc32fast.workspace = true
-keyring.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
-windows.workspace = true
-
-[target.'cfg(target_os = "macos")'.dependencies]
-objc2-metal.workspace = true
-objc2-io-surface.workspace = true
-objc2.workspace = true
-objc2-app-kit.workspace = true
-objc2-foundation.workspace = true
-
-[target.'cfg(target_os = "linux")'.dependencies]
-zbus.workspace = true
 
 [dev-dependencies]
-tempfile.workspace = true
+vidcut-plan.workspace = true
+vidcut-edit.workspace = true
+anyhow.workspace = true
+egui.workspace = true
 tracing.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

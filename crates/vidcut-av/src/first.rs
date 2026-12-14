@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
+use vidcut_project::threads::Work;
+
 use crate::error::Result;
 
 static CLAIMS: Mutex<usize> = Mutex::new(0);
@@ -13,7 +15,6 @@ static BESIDE: AtomicBool = AtomicBool::new(false);
 const LOOK: Duration = Duration::from_millis(100);
 
 thread_local! {
-    static YIELDS: Cell<bool> = const { Cell::new(false) };
     static ASKS: Cell<bool> = const { Cell::new(false) };
     static HOLDS: Cell<bool> = const { Cell::new(false) };
 }
@@ -22,43 +23,8 @@ fn claims() -> MutexGuard<'static, usize> {
     CLAIMS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-pub fn yield_to_players() {
-    YIELDS.with(|y| y.set(true));
-}
-
-pub fn as_job() {
-    lowest_priority();
-    yield_to_players();
-}
-
-pub(crate) fn lowest_priority() {
-    #[cfg(target_os = "linux")]
-    // SAFETY: plain system calls on this thread's own id.
-    unsafe {
-        let param = libc::sched_param { sched_priority: 0 };
-        libc::sched_setscheduler(libc::gettid(), libc::SCHED_IDLE, &param);
-    }
-    #[cfg(windows)]
-    // SAFETY: sets this thread's own priority.
-    unsafe {
-        use windows_sys::Win32::System::Threading::{
-            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_IDLE,
-        };
-        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_IDLE);
-    }
-    #[cfg(target_os = "macos")]
-    // SAFETY: sets this thread's own class.
-    unsafe {
-        libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0);
-    }
-}
-
 pub(crate) fn yields() -> bool {
-    YIELDS.with(Cell::get)
-}
-
-pub(crate) fn set_yields(on: bool) {
-    YIELDS.with(|y| y.set(on));
+    Work::current() == Work::Job
 }
 
 pub(crate) fn wait() -> Result<()> {
@@ -154,7 +120,7 @@ mod tests {
     fn a_cancelled_request_stops_waiting() {
         let mut claim = Claim::default();
         claim.set(true);
-        yield_to_players();
+        Work::Job.begin();
         let _cancel = crate::cancel::Guard::set(Arc::new(AtomicBool::new(true)));
         assert!(wait().is_err());
     }

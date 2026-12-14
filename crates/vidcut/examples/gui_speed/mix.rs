@@ -2,9 +2,9 @@ use std::path::Path;
 
 use anyhow::{Context as _, Result, anyhow};
 use serde_json::{Value, json};
-use vidcut::env::AvEnv;
 use vidcut_commands::Envelope;
 use vidcut_core::{Editor, History};
+use vidcut_engine::env::AvEnv;
 use vidcut_project::fingerprint;
 use vidcut_project::model::{Project, TrackKind};
 

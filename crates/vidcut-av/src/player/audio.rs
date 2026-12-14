@@ -231,7 +231,7 @@ impl Producer {
     }
 
     fn start(&mut self, from: i64, speed: f64, epoch: u64) {
-        crate::debug!(
+        vidcut_project::debug!(
             "audio",
             "play request {epoch}: from sample {from} at {speed}x"
         );
@@ -423,7 +423,7 @@ impl Producer {
         debug_assert_eq!(pushed, piece.samples.len(), "no room for a chunk");
         if !run.queued {
             run.queued = true;
-            crate::debug!(
+            vidcut_project::debug!(
                 "audio",
                 "play request {}: its first sound queued {:.1} ms after the audio thread took it",
                 run.epoch,

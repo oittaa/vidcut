@@ -7,11 +7,12 @@ use std::time::{Duration, Instant};
 use anyhow::{Context as _, Result, anyhow};
 use eframe::egui::{self, Event, Modifiers, vec2};
 use serde_json::{Value, json};
-use vidcut::live::{self, Handle, Origin};
-use vidcut::system;
+use vidcut_bridge::{Bridge, Capture, Engine, Origin, Renderer, WindowChange};
 use vidcut_commands::{Envelope, LayoutPreset, Page};
 use vidcut_core::Store;
 use vidcut_edit::layouts;
+use vidcut_engine::live;
+use vidcut_engine::system;
 use vidcut_project::model::{Clip, ClipAudio, Project, Track, TrackKind};
 
 #[path = "gui_speed/edits.rs"]
@@ -148,15 +149,15 @@ impl Dice {
 
 struct NoWindow;
 
-impl live::Renderer for NoWindow {
-    fn capture_window(&self, done: live::Capture) {
+impl Renderer for NoWindow {
+    fn capture_window(&self, done: Capture) {
         done(Err(vidcut_project::Error::internal("no window")));
     }
-    fn window(&self, _: live::WindowChange) {}
+    fn window(&self, _: WindowChange) {}
     fn quit(&self) {}
 }
 
-fn call(live: &Handle, method: &str, params: Value) -> Result<Value> {
+fn call(live: &dyn Engine, method: &str, params: Value) -> Result<Value> {
     let request = serde_json::from_value(json!({ "method": method, "params": params }))?;
     live.call(Envelope::new(request), Origin::Ipc, None, &mut |_| true)
         .map(|r| r.result)
@@ -277,7 +278,7 @@ enum Stage {
 
 struct Driven {
     app: Box<dyn eframe::App>,
-    live: Handle,
+    live: Bridge,
     counts: bool,
     stage: Stage,
     at: usize,
@@ -409,7 +410,7 @@ impl Driven {
         let step = &STEPS[self.at];
         std::thread::spawn(move || {
             let went = match step.act {
-                Act::Zoom => call(&live, "gui.state", json!({})).is_ok_and(|state| {
+                Act::Zoom => call(&*live, "gui.state", json!({})).is_ok_and(|state| {
                     let zoom = state["timeline"]["zoom"].as_f64();
                     zoom.is_some_and(|z| (z / step.zoom - 1.0).abs() > 0.01)
                 }),
@@ -489,7 +490,7 @@ impl Driven {
 
     fn headings(&self) {
         let size = self.screen.size() * self.scale;
-        say(&format!("{}, {}", system::BUILD, system::version()));
+        say(&format!("{}, {}", system::build(), system::version()));
         say(&format!(
             "{CLIPS} clips, screen {} x {} pixels, scale {}",
             size.x, size.y, self.scale
@@ -536,7 +537,7 @@ impl Driven {
             };
             let mut fit = true;
             for (method, params) in calls {
-                fit &= tell(call(&live, method, params));
+                fit &= tell(call(&*live, method, params));
             }
             if let Some(out) = shot {
                 std::thread::sleep(SETTLE);
@@ -545,11 +546,11 @@ impl Driven {
                     _ => "edit-timeline",
                 };
                 let kept = json!({ "name": SEEN, "overwrite": true });
-                let high = call(&live, "gui.layout.save", kept)
+                let high = call(&*live, "gui.layout.save", kept)
                     .and_then(|_| layouts::load(SEEN).map_err(|e| anyhow!(e.message)))
                     .is_ok_and(|l| l.panels.get(panel).is_some_and(|&r| r > TIMELINE * 0.9));
                 let there = (0..PATIENCE.as_secs()).any(|_| {
-                    let _ = call(&live, "player.seek", json!({ "at": middle }));
+                    let _ = call(&*live, "player.seek", json!({ "at": middle }));
                     std::thread::sleep(SETTLE);
                     live.snapshot().active().position == middle
                 });
@@ -560,7 +561,7 @@ impl Driven {
                     say("the timeline is not at its middle");
                 }
                 let params = json!({ "out": out, "target": "window" });
-                fit &= high && there && tell(call(&live, "gui.screenshot", params));
+                fit &= high && there && tell(call(&*live, "gui.screenshot", params));
                 unfit.fetch_or(!fit, Ordering::Relaxed);
                 ready.store(true, Ordering::Release);
             } else {
@@ -773,31 +774,35 @@ fn run(counts: bool) -> Result<()> {
         ..LayoutPreset::default()
     };
     layouts::save(LAYOUT, &layout, true).map_err(|e| anyhow!(e.message))?;
-    vidcut::gui::run_wrapped(Some(project()), move |app, live| {
-        Box::new(Driven {
-            app,
-            live,
-            counts,
-            stage: Stage::Loading,
-            at: 0,
-            clips: 0,
-            middle: 0,
-            ready: Arc::new(AtomicBool::new(false)),
-            unfit: Arc::new(AtomicBool::new(false)),
-            frames: Vec::new(),
-            cpu: Vec::new(),
-            counted: false,
-            over: false,
-            moved: Arc::new(AtomicBool::new(false)),
-            looks: 0,
-            screen: egui::Rect::ZERO,
-            scale: 1.0,
-        })
-    })
+    vidcut::window(
+        Some(project()),
+        Box::new(move |app, live| {
+            Box::new(Driven {
+                app,
+                live,
+                counts,
+                stage: Stage::Loading,
+                at: 0,
+                clips: 0,
+                middle: 0,
+                ready: Arc::new(AtomicBool::new(false)),
+                unfit: Arc::new(AtomicBool::new(false)),
+                frames: Vec::new(),
+                cpu: Vec::new(),
+                counted: false,
+                over: false,
+                moved: Arc::new(AtomicBool::new(false)),
+                looks: 0,
+                screen: egui::Rect::ZERO,
+                scale: 1.0,
+            })
+        }),
+    )
     .map_err(|e| anyhow!(e.message))
 }
 
 fn main() -> Result<()> {
+    vidcut::ready();
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => all(),

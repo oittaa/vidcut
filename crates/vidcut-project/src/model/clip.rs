@@ -734,6 +734,15 @@ impl Retime {
             Retime::Macos => "AI",
         }
     }
+
+    pub fn model_name(self) -> &'static str {
+        match self {
+            Self::AiFast => "AI Fast (RIFE 4.25)",
+            Self::AiSlow => "AI Slow (EMA-VFI)",
+            Self::Macos => "AI (macOS frame rate conversion)",
+            Self::Nearest | Self::FrameBlend => self.title(),
+        }
+    }
 }
 
 /// A clip's Retime Process: the project's, or one of its own.

@@ -90,7 +90,7 @@ resolve_refs=$(
         s = low
         gsub(/davinci[_ ]?wide[_ ]?gamut/, "", s)
         gsub(/davinci[_ ]?intermediate/, "", s)
-        if (f ~ /^crates\/(vidcut-(project|plan|edit)\/src\/(model\/effects|ops\/picture|place\/effects|place\/tests\/effects)|vidcut-av\/src\/screen\/blur\/effects|vidcut\/src\/gui\/inspector\/effects)\.rs$/) {
+        if (f ~ /^crates\/(vidcut-(project|plan|edit)\/src\/(model\/effects|ops\/picture|place\/effects|place\/tests\/effects)|vidcut-av\/src\/screen\/blur\/effects|vidcut-window\/src\/inspector\/effects)\.rs$/) {
           gsub(/davinci/, "", s)
         }
         if (s ~ /davinci/) {
@@ -169,45 +169,37 @@ if [[ -n "$old_ffmpeg" ]]; then
 fi
 
 step "crate dependency boundaries"
-# The project data uses no other crate of vidcut. The drawing plan and the
-# commands use only the project data, the editing rules use the project data
-# and the commands, the video crate uses the project data and the drawing
-# plan. Otherwise a small change compiles everything.
+# Who may use whom, so that a small change compiles little. `vidcut` joins the
+# window and the engine and may use all of them. The window's tests also use
+# the engine.
 dep_err=$(
   LC_ALL=C awk '
     BEGIN {
-      pure = "ffmpeg-next|wgpu|eframe|egui|cpal|vidcut-av|vidcut"
-      no["vidcut-project"] = pure "|vidcut-plan|vidcut-commands|vidcut-edit|vidcut-core"
-      no["vidcut-plan"] = pure "|vidcut-commands|vidcut-edit|vidcut-core"
-      no["vidcut-commands"] = pure "|vidcut-plan|vidcut-edit|vidcut-core"
-      no["vidcut-edit"] = pure "|vidcut-plan|vidcut-core"
-      no["vidcut-core"] = pure
-      no["vidcut-av"] = "eframe|egui|clap|vidcut|vidcut-commands|vidcut-edit|vidcut-core"
+      may["vidcut-project"] = ""
+      may["vidcut-plan"] = may["vidcut-commands"] = "project"
+      may["vidcut-edit"] = may["vidcut-bridge"] = "project|commands"
+      may["vidcut-core"] = "project|plan|commands|edit"
+      may["vidcut-av"] = "project|plan"
+      may["vidcut-window"] = "project|commands|bridge"
+      may["vidcut-engine"] = "project|plan|commands|edit|bridge|core|av"
+      no["vidcut-av"] = no["vidcut-engine"] = "eframe|egui|clap"
+      no["vidcut-bridge"] = "eframe|egui|clap|ffmpeg-next|cpal"
+      no["vidcut-window"] = "clap|ffmpeg-next|cpal"
     }
-    FNR == 1 { split(FILENAME, part, "/"); dev = 0 }
+    FNR == 1 { split(FILENAME, path, "/"); part = path[2]; dev = 0 }
     /^\[/ { dev = ($0 ~ /dev-dependencies/) }
-    !dev && $0 ~ ("^(" no[part[2]] ")[ \t.=]") {
-      printf "%s:%d: %s must not depend on: %s\n", FILENAME, FNR, part[2], $0
-    }' crates/vidcut-{project,plan,commands,edit,core,av}/Cargo.toml
+    dev || !/^[a-z]/ || part !~ /^vidcut-/ { next }
+    {
+      uses = $0
+      sub(/[ \t.=].*/, "", uses)
+      others = (part in no) ? no[part] : "ffmpeg-next|wgpu|eframe|egui|cpal"
+      if (uses ~ /^vidcut(-|$)/ ? uses !~ ("^vidcut-(" may[part] ")$") : uses ~ ("^(" others ")$"))
+        printf "%s:%d: %s must not depend on %s\n", FILENAME, FNR, part, uses
+    }' crates/*/Cargo.toml
 )
 if [[ -n "$dep_err" ]]; then
   echo "crate dependency boundary violation:" >&2
   printf '%s\n' "$dep_err" | sed 's/^/  /' >&2
-  exit 1
-fi
-
-step "the window uses the bridge"
-# The window knows the project data and the commands. It reaches the editing
-# rules, the project handling, the drawing plan and the video block only through
-# crates/vidcut/src/bridge.rs. The copy of the project that it displays holds
-# none of their types either.
-past_bridge=$(
-  grep -E '^crates/vidcut/src/(gui/|live/snapshot\.rs)' "$tmp_check/code_files" |
-    LC_ALL=C xargs grep -nE '(^|[^a-z_])vidcut_(edit|core|plan|av)([^a-z_]|$)' || true
-)
-if [[ -n "$past_bridge" ]]; then
-  echo "window files must use crate::bridge, not the editing rules, the project handling, the drawing plan or the video block:" >&2
-  printf '%s\n' "$past_bridge" | sed 's/^/  /' >&2
   exit 1
 fi
 
@@ -272,9 +264,9 @@ thread_err=$(
     /^#\[cfg\(test\)\]/ { tests = 1 }
     tests { next }
     FILENAME ~ /\/examples\// { next }
-    FILENAME ~ /^crates\/vidcut\/src\// && FILENAME != "crates/vidcut/src/threads.rs" {
+    FILENAME !~ /^crates\/vidcut-(av|commands)\// && FILENAME != "crates/vidcut-project/src/threads.rs" {
       if ($0 ~ /thread::(spawn|Builder::new)([^A-Za-z0-9_]|$)/) {
-        printf "%s:%d: crates/vidcut must spawn threads via threads::spawn or threads::scoped: %s\n", FILENAME, FNR, $0
+        printf "%s:%d: must spawn threads via threads::spawn or threads::scoped: %s\n", FILENAME, FNR, $0
       }
     }
     /thread::Builder::new\(\)/ { in_builder = 4 }
@@ -396,10 +388,10 @@ fi
 
 step "short GUI text"
 # A string in the GUI has 12 words at most. Strings are read across lines as
-# bytes (in a UTF-8 locale gawk 5.0 misreads gui/pool.rs); a char literal '"'
+# bytes (in a UTF-8 locale gawk 5.0 misreads pool.rs); a char literal '"'
 # is dropped first, and a file'\''s tests are skipped.
 long=$(
-  grep -E '^crates/vidcut/src/gui/.*\.rs$' "$tmp_check/all_files" \
+  grep -E '^crates/vidcut-window/src/.*\.rs$' "$tmp_check/all_files" \
     | while IFS= read -r f; do
       LC_ALL=C awk '
         /^#\[cfg\(test\)\]/ { tests = 1 }

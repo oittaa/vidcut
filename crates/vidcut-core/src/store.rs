@@ -160,10 +160,6 @@ CREATE TRIGGER tr_compounds_u AFTER UPDATE ON compounds BEGIN UPDATE history_met
 CREATE TRIGGER tr_compounds_d AFTER DELETE ON compounds BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
 ";
 
-pub fn state_dir() -> PathBuf {
-    vidcut_project::dirs::state()
-}
-
 #[derive(Debug, Clone)]
 pub struct Saved {
     pub compact: bool,

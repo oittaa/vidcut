@@ -306,7 +306,7 @@ impl Planes {
         let out = raw.data_mut().ok_or(ffmpeg::Error::InvalidData)?;
         out.fill(0);
         decode(file, self.shape, self.size, out, self.whole).map_err(|e| {
-            crate::debug!(
+            vidcut_project::debug!(
                 "decoding",
                 "{}: an OpenEXR frame: {e}",
                 super::thread_name()

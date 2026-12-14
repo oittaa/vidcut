@@ -206,7 +206,7 @@ fn run_windows(shared: Arc<Shared>) {
             }
             Err(e) => {
                 if !is_cancelled(&e) {
-                    crate::debug!("player", "a window failed: {e}");
+                    vidcut_project::debug!("player", "a window failed: {e}");
                 }
                 d.lost_position();
                 shared.wait_change(snap.version, Duration::from_millis(50));
@@ -232,7 +232,7 @@ impl Decoder {
         let at = Instant::now();
         drop(self.gpu.take());
         crate::buffers::give_back();
-        crate::debug!(
+        vidcut_project::debug!(
             "player",
             "player {}'s {thread} ended; its reader went in {:.0} ms: the converters in {:.0} ms, \
              the open files and their decoders in {:.0} ms, the GPU's decoder in {:.0} ms",
@@ -454,7 +454,7 @@ impl Decoder {
                 self.make_cost = (self.make_cost * 3 + took) / 4;
             }
             if target > focus {
-                crate::debug!("player", "caught up at {target}, the clock at {focus}");
+                vidcut_project::debug!("player", "caught up at {target}, the clock at {focus}");
                 self.caught_up = Some(target);
             }
             return Ok(true);
@@ -565,7 +565,7 @@ impl Decoder {
             first
         };
         self.next_window = None;
-        crate::debug!(
+        vidcut_project::debug!(
             "player",
             "window {first}..={next} behind, {behind} waiting there"
         );
@@ -605,7 +605,7 @@ impl Decoder {
         if self.shared.store.contains(&id) || self.prepared_failed == Some(snap.version) {
             return Ok(false);
         }
-        crate::debug!("player", "prepare {t} of the plan played next");
+        vidcut_project::debug!("player", "prepare {t} of the plan played next");
         self.shared.subtitles.draw(plan, *t);
         let picture = (|| {
             let mut frames = self.new_reader(plan);
@@ -629,7 +629,7 @@ impl Decoder {
             }
             Err(e) if is_cancelled(&e) => {}
             Err(e) => {
-                crate::debug!("player", "preparing {t} failed: {e}");
+                vidcut_project::debug!("player", "preparing {t} failed: {e}");
                 self.prepared_failed = Some(snap.version);
             }
         }
@@ -700,7 +700,7 @@ impl Decoder {
         .with_fonts(&plan.fonts)
         .clear_gaps();
         if !self.hardware {
-            crate::debug!(
+            vidcut_project::debug!(
                 "player",
                 "a new reader decodes on the CPU: GPU decoding is off"
             );
@@ -709,7 +709,7 @@ impl Decoder {
         }
         let gpu = self.gpu.get_or_insert_with(crate::hw::GpuDecoder::best);
         let Some(gpu) = gpu else {
-            crate::debug!(
+            vidcut_project::debug!(
                 "player",
                 "a new reader decodes on the CPU: no GPU decoder here"
             );
@@ -722,7 +722,7 @@ impl Decoder {
         if !super::on_viewers_gpu(found) {
             shows.retain(|(k, _)| *k != crate::hw::Kind::Vaapi);
         }
-        crate::debug!(
+        vidcut_project::debug!(
             "player",
             "a new reader decodes on {gpu} where it can; the viewer shows {shows:?} pictures \
              from GPU memory, the rest come down to memory"
@@ -761,7 +761,7 @@ impl Decoder {
             self.next = Some(from);
         }
         let r = self.next.expect("positioned");
-        crate::debug!(
+        vidcut_project::debug!(
             "player",
             "decode {r}..={t} (viewer at {}{})",
             snap.focus,
@@ -810,7 +810,7 @@ impl Decoder {
                 self.next = Some(i + 1);
             }
         }
-        if crate::debug() {
+        if vidcut_project::debug() {
             let took = started.elapsed().as_secs_f64() * 1000.0;
             let n = t - r + 1;
             let on = self
@@ -819,7 +819,7 @@ impl Decoder {
                 .map_or("the CPU", crate::hw::Kind::label);
             let store = &self.shared.store;
             let (kept, bytes) = store.usage();
-            crate::debug!(
+            vidcut_project::debug!(
                 "player",
                 "decoded {r}..={t} on {on}: {n} frames in {took:.1} ms, {:.2} ms each; \
                  {kept} pictures kept in {} MB (budgets {} MB of memory, {} MB of video \

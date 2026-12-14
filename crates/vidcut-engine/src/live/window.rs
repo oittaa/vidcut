@@ -1,0 +1,45 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use vidcut_bridge::{Engine, Start, Started};
+
+use super::draw::Viewer;
+use super::{Config, Origin, start};
+use crate::ipc;
+
+pub fn for_window(project: Option<PathBuf>) -> Start {
+    crate::answers::ready();
+    Box::new(move |card, wake, renderer| {
+        let viewer = Viewer::start(card, wake.clone());
+        let socket = ipc::registry::socket_path(std::process::id());
+        let create = project.as_ref().is_some_and(|p| !p.exists());
+        let (engine, session) = start(Config {
+            project,
+            create,
+            viewer: Some(viewer.handle()),
+            preview_error: None,
+            renderer,
+            notify: wake,
+            socket: Some(socket.clone()),
+            registers_dir: None,
+        });
+        let asked = engine.clone();
+        let served = ipc::server::start(
+            &socket,
+            Arc::new(move |envelope, project, progress| {
+                asked.call(envelope, Origin::Ipc, project, progress)
+            }),
+        );
+        if let Err(e) = served {
+            eprintln!(
+                "vidcut: live control is off: can't listen on {}: {e}",
+                socket.display()
+            );
+        }
+        Started {
+            engine: Arc::new(engine),
+            viewer: Arc::new(viewer),
+            session,
+        }
+    })
+}

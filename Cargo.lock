@@ -5320,50 +5320,26 @@ name = "vidcut"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "ash",
- "bytemuck",
  "clap",
- "crc32fast",
  "ctrlc",
  "eframe",
  "egui",
- "egui-phosphor",
- "fontdb 0.24.0",
- "keyring",
- "libc",
  "mimalloc",
- "notify",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-foundation 0.3.2",
- "objc2-io-surface",
- "objc2-metal 0.3.2",
- "pollster",
  "profiling",
- "rfd",
- "serde",
  "serde_json",
- "shadcn-egui-core",
- "shadcn-egui-font-geist",
- "shadcn-egui-font-geist-mono",
- "shadcn-egui-font-space-grotesk",
  "shlex",
- "skrifa 0.50.0",
  "tempfile",
- "toml",
  "tracing",
  "vidcut-av",
+ "vidcut-bridge",
  "vidcut-commands",
  "vidcut-core",
  "vidcut-edit",
+ "vidcut-engine",
  "vidcut-plan",
  "vidcut-project",
- "wgpu",
- "windows",
+ "vidcut-window",
  "windows-sys 0.101.0",
- "winit",
- "zbus",
- "zip",
 ]
 
 [[package]]
@@ -5414,6 +5390,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "vidcut-bridge"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "vidcut-commands",
+ "vidcut-project",
+ "wgpu",
+]
+
+[[package]]
 name = "vidcut-commands"
 version = "0.1.0"
 dependencies = [
@@ -5453,6 +5440,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "vidcut-engine"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "keyring",
+ "libc",
+ "notify",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "pollster",
+ "profiling",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+ "vidcut-av",
+ "vidcut-bridge",
+ "vidcut-commands",
+ "vidcut-core",
+ "vidcut-edit",
+ "vidcut-plan",
+ "vidcut-project",
+ "wgpu",
+ "windows",
+ "windows-sys 0.101.0",
+ "zbus",
+ "zip",
+]
+
+[[package]]
 name = "vidcut-plan"
 version = "0.1.0"
 dependencies = [
@@ -5481,6 +5498,37 @@ dependencies = [
  "unicode-general-category",
  "unicode-segmentation",
  "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "vidcut-window"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "eframe",
+ "egui",
+ "egui-phosphor",
+ "fontdb 0.24.0",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "profiling",
+ "rfd",
+ "serde",
+ "serde_json",
+ "shadcn-egui-core",
+ "shadcn-egui-font-geist",
+ "shadcn-egui-font-geist-mono",
+ "shadcn-egui-font-space-grotesk",
+ "skrifa 0.50.0",
+ "tempfile",
+ "vidcut-bridge",
+ "vidcut-commands",
+ "vidcut-engine",
+ "vidcut-project",
+ "wgpu",
+ "windows-sys 0.101.0",
+ "winit",
 ]
 
 [[package]]

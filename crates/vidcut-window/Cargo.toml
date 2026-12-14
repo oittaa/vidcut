@@ -1,0 +1,43 @@
+[package]
+name = "vidcut-window"
+description = "The window of vidcut: the pages, the timeline and the mouse and keyboard"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+vidcut-project.workspace = true
+vidcut-commands.workspace = true
+vidcut-bridge.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+eframe.workspace = true
+egui.workspace = true
+egui-phosphor.workspace = true
+fontdb.workspace = true
+shadcn-egui-core.workspace = true
+shadcn-egui-font-geist.workspace = true
+shadcn-egui-font-geist-mono.workspace = true
+shadcn-egui-font-space-grotesk.workspace = true
+skrifa.workspace = true
+winit.workspace = true
+wgpu.workspace = true
+bytemuck.workspace = true
+profiling.workspace = true
+rfd.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-app-kit.workspace = true
+objc2-foundation.workspace = true
+
+[dev-dependencies]
+vidcut-engine.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true
