@@ -191,6 +191,14 @@ impl SpeechModel {
             _ => "",
         }
     }
+
+    pub fn service(self) -> Option<SpeechService> {
+        match self {
+            Self::Xai => Some(SpeechService::Xai),
+            Self::Google => Some(SpeechService::Google),
+            _ => None,
+        }
+    }
 }
 
 /// The model on this computer that tells speakers apart.

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use vidcut_plan::render::{RenderPlan, Shape, VideoPiece};
 use vidcut_project::model::{
-    Media, MediaFile, Project, Sharpness, TimelineSpace, Upscale, Upscaler, VideoInfo,
+    Media, MediaFile, Project, TimelineSpace, Upscale, Upscaler, VideoInfo,
 };
 
 use crate::error::{Error, Result};
@@ -78,7 +78,7 @@ fn off(files: &str) -> Error {
 fn refused(upscaler: Upscaler, files: &str) -> Error {
     Error::Invalid(format!(
         "{} can't take {files}: set their Upscaler to Classic, or their Upscale to Off",
-        name(upscaler)
+        upscaler.model_name()
     ))
 }
 
@@ -362,7 +362,7 @@ pub(crate) fn open(
     if off_here(upscaler) {
         return Err(Error::Invalid(format!(
             "{} is off on macOS: set the Upscaler to AI or Classic",
-            name(upscaler)
+            upscaler.model_name()
         )));
     }
     match upscaler {
@@ -375,29 +375,6 @@ pub(crate) fn open(
 pub(crate) fn settle(upscaler: Upscaler) {
     if upscaler == Upscaler::AiFast {
         nanovsr::settle();
-    }
-}
-
-pub fn name(upscaler: Upscaler) -> &'static str {
-    match upscaler {
-        Upscaler::AiFast => "AI Fast (NanoVSR 5.4M)",
-        Upscaler::AiSlow => "AI Slow (FlashVSR+ Turbo)",
-        Upscaler::Macos => "AI (macOS super resolution)",
-        Upscaler::Classic => "Classic",
-    }
-}
-
-pub fn named(s: Upscale) -> String {
-    match s.upscaler {
-        Upscaler::Classic => format!(
-            "Classic, sharpness {}",
-            match s.sharpness {
-                Sharpness::Low => "low",
-                Sharpness::Medium => "medium",
-                Sharpness::High => "high",
-            }
-        ),
-        u => name(u).to_string(),
     }
 }
 

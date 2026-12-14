@@ -1,0 +1,55 @@
+use super::Answers;
+use vidcut_av::{interpolate, isolate, mask, salience, subjects, tracking, transcribe, upscale};
+use vidcut_bridge::{AiModels, Model};
+use vidcut_project::catalog::{File, Need, WESPEAKER_ONNX, needs};
+use vidcut_project::dirs;
+use vidcut_project::model::{FindModel, Media, Subject, TimelineSpace, Upscaler};
+
+impl AiModels for Answers {
+    fn missing(&self, model: Model) -> Vec<Need> {
+        let dir = dirs::models();
+        match model {
+            Model::Finder(subject, model) => subjects::needed(&dir, subject, model),
+            Model::Tracker => tracking::needed(&dir),
+            Model::Salience => salience::needed(&dir),
+            Model::Mask(size) => mask::needed(&dir, crate::env::mask_size(size)),
+            Model::Isolation => isolate::needed(&dir),
+            Model::Voices => needs(&dir, &WESPEAKER_ONNX),
+            Model::Retime(r) => interpolate::needed(&dir, r),
+            Model::Upscale(u) => upscale::needed(&dir, u),
+        }
+    }
+
+    fn missing_for_speech(&self, files: &[&File]) -> Vec<Need> {
+        transcribe::needed(&dirs::models(), files)
+    }
+
+    fn has(&self, file: &File) -> bool {
+        file.present(&dirs::models())
+    }
+
+    fn speech_gpu(&self) -> Option<String> {
+        transcribe::gpu_label()
+    }
+
+    fn short_of_memory(&self, file: &File) -> Option<String> {
+        transcribe::short_of_memory(file)
+    }
+
+    fn masks_on_gpu(&self) -> bool {
+        mask::gpu_checked(crate::preferences::gpu_acceleration()).is_ok()
+    }
+
+    fn find_side(&self, subject: Subject, model: FindModel) -> u32 {
+        subjects::side(subject, model)
+    }
+
+    fn not_upscaled(
+        &self,
+        m: &Media,
+        upscaler: Upscaler,
+        timeline: TimelineSpace,
+    ) -> Option<&'static str> {
+        upscale::unfit(m, upscaler, timeline)
+    }
+}

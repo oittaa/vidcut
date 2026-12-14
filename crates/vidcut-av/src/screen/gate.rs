@@ -14,18 +14,6 @@ struct State {
     passing: usize,
 }
 
-pub struct Open<'a>(&'a Gate);
-
-impl Drop for Open<'_> {
-    fn drop(&mut self) {
-        let mut s = self.0.lock();
-        while s.passing > 0 {
-            s = self.0.changed.wait(s).unwrap_or_else(|e| e.into_inner());
-        }
-        s.closed = Some(Instant::now());
-    }
-}
-
 struct Passing<'a>(&'a Gate);
 
 impl Drop for Passing<'_> {
@@ -55,14 +43,17 @@ impl Gate {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn opened(&self) -> Open<'_> {
-        self.open();
-        Open(self)
-    }
-
     pub fn open(&self) {
         self.lock().closed = None;
         self.changed.notify_all();
+    }
+
+    pub fn close(&self) {
+        let mut s = self.lock();
+        while s.passing > 0 {
+            s = self.changed.wait(s).unwrap_or_else(|e| e.into_inner());
+        }
+        s.closed = Some(Instant::now());
     }
 
     pub fn pass<T>(&self, f: impl FnOnce() -> T) -> T {
@@ -110,7 +101,8 @@ mod tests {
             std::thread::spawn(move || gate.pass(|| submitted.store(true, Ordering::SeqCst)))
         };
         wakes.recv().unwrap();
-        drop(gate.opened());
+        gate.open();
+        gate.close();
         assert!(submitted.load(Ordering::SeqCst));
         thread.join().unwrap();
     }

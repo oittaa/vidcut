@@ -30,15 +30,6 @@ fn model(r: Retime) -> Option<&'static catalog::Model> {
     }
 }
 
-pub fn name(r: Retime) -> &'static str {
-    match r {
-        Retime::AiFast => "AI Fast (RIFE 4.25)",
-        Retime::AiSlow => "AI Slow (EMA-VFI)",
-        Retime::Macos => "AI (macOS frame rate conversion)",
-        Retime::Nearest | Retime::FrameBlend => r.title(),
-    }
-}
-
 #[cfg(target_os = "macos")]
 pub fn off_here(r: Retime) -> bool {
     matches!(r, Retime::AiFast | Retime::AiSlow)
@@ -148,7 +139,7 @@ pub fn check<'a>(
         return Err(Error::Invalid(format!(
             "{} doesn't run on this computer: set the Process of each Smooth Cut that uses it \
              to another process",
-            name(*r)
+            r.model_name()
         )));
     }
     let mut off: Vec<String> = used
@@ -508,7 +499,7 @@ fn between_in(
     if !held::is_float(a) || !held::is_float(b) {
         return Err(Error::Invalid(format!(
             "{} takes 32-bit float pictures",
-            name(r)
+            r.model_name()
         )));
     }
     let made = Picture::Held(match r {

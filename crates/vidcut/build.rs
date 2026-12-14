@@ -27,11 +27,8 @@ fn build() -> String {
 }
 
 fn main() {
-    println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=VIDCUT_CHECKOUT");
-    for sources in ["src", "../vidcut-core/src", "../vidcut-av/src"] {
-        println!("cargo:rerun-if-changed={sources}");
-    }
+    println!("cargo:rerun-if-changed=..");
     let head = git(&["symbolic-ref", "-q", "HEAD"]);
     let files = ["HEAD", "packed-refs"].into_iter().map(String::from);
     for file in files.chain(head) {

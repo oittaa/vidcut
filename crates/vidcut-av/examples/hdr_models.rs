@@ -63,8 +63,8 @@ fn models() -> Vec<Model> {
 
 fn name(m: Model) -> &'static str {
     match m {
-        Model::Upscaler(u) => vidcut_av::upscale::name(u),
-        Model::Retime(r) => vidcut_av::interpolate::name(r),
+        Model::Upscaler(u) => u.model_name(),
+        Model::Retime(r) => r.model_name(),
     }
 }
 

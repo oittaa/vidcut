@@ -111,7 +111,7 @@ pub fn run(
                 clip: clip.name.clone(),
                 test: "Upscale",
                 coding: coding_name(coding),
-                model: crate::upscale::name(u),
+                model: u.model_name(),
                 score: mean(&inner, |i| score(&made[i], &truth[i], coding)),
                 baseline: "Classic",
                 base: base.expect("a Classic baseline"),
@@ -147,7 +147,7 @@ pub fn run(
                 clip: clip.name.clone(),
                 test: "Retime",
                 coding: coding_name(coding),
-                model: crate::interpolate::name(r),
+                model: r.model_name(),
                 score: mean(&kept, |k| score(&made[k], &truth[pairs[k] + 1], coding)),
                 baseline: "Frame Blend",
                 base,
@@ -213,7 +213,7 @@ pub fn pictures(
             }
             d => upscaled(u, &small, d)?,
         };
-        out.push((crate::upscale::name(u).into(), made.swap_remove(k)));
+        out.push((u.model_name().into(), made.swap_remove(k)));
     }
     Ok(out)
 }
@@ -320,7 +320,7 @@ fn upscaled_pictures_at(
     to: (u32, u32),
     small: &[frame::Video],
 ) -> Result<Vec<Picture>> {
-    let name = crate::upscale::name(u);
+    let name = u.model_name();
     let made = crate::upscale::made_size(u, from, to);
     if made != to {
         return Err(Error::Invalid(format!(
@@ -942,7 +942,7 @@ pub fn check_macos(dir: &Path, clip: &Clip) -> Result<()> {
     const SIDES: (f32, f32) = (0.2, 0.8);
     const FRAMES: usize = 30;
     crate::upscale::get_ready(dir, Upscaler::Macos, false)?;
-    let name = crate::upscale::name(Upscaler::Macos);
+    let name = Upscaler::Macos.model_name();
     let big = FULL;
     println!(
         "{name}: {FRAMES} float frames to {}x{}, bands {LEVELS:?}, the 0.5 band split {SIDES:?}",
@@ -1022,7 +1022,7 @@ fn check_macos_clip(clip: &Clip) -> Result<()> {
     use crate::screen::held::{Depth, rgb};
     const FRAMES: usize = 15;
     const GAIN: f32 = 2.0;
-    let name = crate::interpolate::name(Retime::Macos);
+    let name = Retime::Macos.model_name();
     let size = FULL;
     let source = decoded(clip, FRAMES)?;
     let coding = crate::color::Source::of(&source[0]).hdr.unwrap_or(Hdr::Pq);
@@ -1175,7 +1175,7 @@ fn check_macos_retime(
     const FLOW_AT: std::ops::Range<u32> = 616..704;
     let r = Retime::Macos;
     crate::interpolate::get_ready(dir, r, false)?;
-    let name = crate::interpolate::name(r);
+    let name = r.model_name();
     let size = FULL;
     let float = (0, (Depth::Float, vidcut_project::model::TimelineSpace::Sdr));
     let rows = size.1 / LEVELS.len() as u32;
@@ -1302,7 +1302,7 @@ pub fn check_float(dir: &Path) -> Result<()> {
     println!("float static (256x256 bands: -0.25, 0.5, 4.0, 16.0) & moving bars (t=0.5):");
     for (idx, &r) in retimes.iter().enumerate() {
         crate::interpolate::get_ready(dir, r, false)?;
-        let model = crate::interpolate::name(r);
+        let model = r.model_name();
         let static_key = (key_path.clone(), 100 + idx as u64, 0, 1);
         let static_out =
             crate::interpolate::between(r, &static_key, &bands_gpu, &bands_gpu, size, 0.5)?;
@@ -1398,7 +1398,7 @@ pub fn check_float(dir: &Path) -> Result<()> {
         ),
     ] {
         crate::upscale::get_ready(dir, u, false)?;
-        let scale_model = crate::upscale::name(u);
+        let scale_model = u.model_name();
         let upscaled_out = upscaled_pictures_at(u, small_size, size, &chunk)?;
         let Picture::Held(first_held) = &upscaled_out[0];
         let first_held = first_held.clone();

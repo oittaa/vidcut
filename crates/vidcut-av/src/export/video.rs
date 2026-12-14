@@ -839,7 +839,7 @@ impl Source {
         crate::progress::note(vidcut_project::export::notes::Note::Upscaled(
             vidcut_project::export::notes::UpscaleNote {
                 path: self.reader.path().to_path_buf(),
-                how: crate::upscale::named(upscale),
+                how: upscale.model_name(),
             },
         ));
         self.told = true;
@@ -1011,7 +1011,7 @@ fn hold(
         waiting.retain(|(k, _)| *k != key);
         match made_picture(o.picture, base.made, o.pts, base.form) {
             Ok(picture) => waiting.push((key, picture)),
-            Err(e) => crate::debug!("ai", "{}: {e}", crate::upscale::name(base.upscaler)),
+            Err(e) => vidcut_project::debug!("ai", "{}: {e}", base.upscaler.model_name()),
         }
     }
 }
@@ -1276,10 +1276,10 @@ impl Source {
                     .as_ref()
                     .map_or(want, |r| (r.out_next - 1).max(want));
                 work.finished((want, last));
-                crate::debug!(
+                vidcut_project::debug!(
                     "ai",
                     "{}: source frame {want} in {:.0} ms",
-                    crate::upscale::name(id.upscaler),
+                    id.upscaler.model_name(),
                     clock.elapsed().as_secs_f64() * 1e3
                 );
                 return Ok(p);
@@ -1292,10 +1292,10 @@ impl Source {
                         .as_ref()
                         .map_or(want, |r| (r.out_next - 1).max(want));
                     work.finished((want, last));
-                    crate::debug!(
+                    vidcut_project::debug!(
                         "ai",
                         "{}: source frame {want} in {:.0} ms",
-                        crate::upscale::name(id.upscaler),
+                        id.upscaler.model_name(),
                         clock.elapsed().as_secs_f64() * 1e3
                     );
                     return Ok(p);
@@ -1306,7 +1306,7 @@ impl Source {
                 return Err(Error::Invalid(format!(
                     "{}: {} has no source frame {want}",
                     self.reader.path().display(),
-                    crate::upscale::name(id.upscaler)
+                    id.upscaler.model_name()
                 )));
             }
             if !run.missed.is_empty() {
@@ -1359,7 +1359,7 @@ impl Source {
                     hold(&waiting, &base, outs);
                 }
             }
-            Err(e) => crate::debug!("ai", "{}: {e}", crate::upscale::name(base.upscaler)),
+            Err(e) => vidcut_project::debug!("ai", "{}: {e}", base.upscaler.model_name()),
         });
         let run = crate::upscale::open(id.upscaler, size, id.made, id.form.1, want, sink)?;
         let current = self.current.as_ref().map(|(f, _)| f.pts());
@@ -1474,10 +1474,10 @@ impl Source {
         let pushed = clock.elapsed();
         run.next = i + 1;
         run.keep(outs);
-        crate::debug!(
+        vidcut_project::debug!(
             "ai",
             "{}: frame {i}: to RGB in {:.1} ms, upscaler in {:.1} ms, kept in {:.1} ms",
-            crate::upscale::name(run.id.upscaler),
+            run.id.upscaler.model_name(),
             converted.as_secs_f64() * 1e3,
             (pushed - converted).as_secs_f64() * 1e3,
             (clock.elapsed() - pushed).as_secs_f64() * 1e3
@@ -3915,10 +3915,10 @@ impl VideoFrames {
             }
         };
         let (big, how) = if cut {
-            crate::debug!(
+            vidcut_project::debug!(
                 "interpolate",
                 "{}: a cut between the frames at {weight:.3}",
-                crate::interpolate::name(*retime)
+                retime.model_name()
             );
             crate::interpolate::kept_at_cut(*retime, size, weight);
             let mut picture = frame_ref(if weight < 0.5 { &a } else { &b })?;
@@ -3933,10 +3933,10 @@ impl VideoFrames {
             let made = crate::interpolate::between(*retime, &key, &a, &b, size, weight)?;
             let made = made_picture(made, size, pb, form_of(&a))?;
             let took = clock.elapsed();
-            crate::debug!(
+            vidcut_project::debug!(
                 "interpolate",
                 "{}: {}x{} at {weight:.3} in {:.1} ms",
-                crate::interpolate::name(*retime),
+                retime.model_name(),
                 size.0,
                 size.1,
                 took.as_secs_f64() * 1e3
@@ -3981,7 +3981,7 @@ impl VideoFrames {
             }
         };
         let out = self.finished_layer(&nearer, made)?;
-        crate::debug!(
+        vidcut_project::debug!(
             "interpolate",
             "steps: to RGB in {:.1} ms, made in {:.1} ms, handed on in {:.1} ms",
             converted.as_secs_f64() * 1e3,
@@ -4273,10 +4273,10 @@ impl VideoFrames {
             false => None,
         };
         let took = clock.elapsed();
-        crate::debug!(
+        vidcut_project::debug!(
             "interpolate",
             "smooth cut: {}: {w}x{h} at {t:.3} in {:.1} ms",
-            crate::interpolate::name(retime),
+            retime.model_name(),
             took.as_secs_f64() * 1e3
         );
         let mut made = match sb {
@@ -4368,10 +4368,10 @@ impl VideoFrames {
                 )?,
             };
             if big.is_some() {
-                crate::debug!(
+                vidcut_project::debug!(
                     "ai",
                     "{}: fitted in {:.1} ms",
-                    crate::upscale::name(upscale.upscaler),
+                    upscale.upscaler.model_name(),
                     clock.elapsed().as_secs_f64() * 1e3
                 );
             }

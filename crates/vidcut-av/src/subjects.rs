@@ -514,7 +514,7 @@ pub(crate) fn looked<L: Looker>(
         true => "GPU",
         false => "CPU",
     };
-    crate::debug!(
+    vidcut_project::debug!(
         "subjects",
         "{}: {} pictures of {frames} frames in {:.2} s, {:.2} s of it in the model on the {}, {batch} pictures a call",
         source.path().display(),

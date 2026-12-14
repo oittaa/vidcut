@@ -203,7 +203,7 @@ pub fn features(adapter: &wgpu::Adapter) -> wgpu::Features {
         | wgpu::Features::VULKAN_EXTERNAL_MEMORY_WIN32
         | wgpu::Features::TEXTURE_FORMAT_NV12
         | wgpu::Features::TEXTURE_FORMAT_P010;
-    let wanted = if crate::debug() {
+    let wanted = if vidcut_project::debug() {
         wanted | wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_PASSES
     } else {
         wanted
@@ -296,7 +296,7 @@ impl Offscreen {
             if lost.get().is_none() {
                 panic!("wgpu error: {e}");
             }
-            crate::debug!("gpu", "{name} after it stopped: {e}");
+            vidcut_project::debug!("gpu", "{name} after it stopped: {e}");
         }));
     }
 

@@ -1,0 +1,213 @@
+mod exports;
+mod models;
+mod place;
+mod plugins;
+mod system;
+mod titles;
+
+use std::path::Path;
+use vidcut_project::generators::Pattern;
+
+use serde_json::Value;
+
+use vidcut_commands::{
+    ColorCommand, FrameRange, GeneratorSettings, GradeAdd, IndexFilter, LayoutPreset, Request,
+};
+use vidcut_core::editor;
+use vidcut_edit::{layouts, multicam, ops};
+use vidcut_project::looks::{Look, LookKind};
+use vidcut_project::lookup::index::IndexRow;
+use vidcut_project::lookup::multicam::{SyncOpen, SyncRow};
+use vidcut_project::lookup::transition::Shape;
+use vidcut_project::masks::Size;
+use vidcut_project::model::{
+    Clip, Compound, Ease, Effect, GeneratorKind, Grade, Media, Project, Title, TrackClip,
+};
+use vidcut_project::transcript::{Asked, Speech};
+use vidcut_project::{Error, Result};
+
+use vidcut_bridge::{Edits, Models, OtioFile};
+
+use crate::env::AvEnv;
+
+pub struct Answers;
+
+impl vidcut_bridge::Ask for Answers {}
+
+pub fn ready() {
+    vidcut_bridge::answer_with(&Answers);
+}
+
+impl Edits for Answers {
+    fn preview(&self, p: &mut Project, commands: &[Request]) -> Result<()> {
+        editor::preview(p, commands, &AvEnv::new())
+    }
+
+    fn outcome(&self, p: &Project, command: &Request) -> Result<Project> {
+        editor::outcome(p, command, &AvEnv::new())
+    }
+
+    fn label(&self, method: &str, params: &Value, p: &Project) -> String {
+        vidcut_core::describe::describe(method, params, Some(p))
+    }
+
+    fn models_used(&self, p: &Project) -> Models {
+        editor::models_used(p)
+    }
+
+    fn models_after(&self, p: &Project, command: &Request) -> Result<Models> {
+        editor::models_after(p, command, &AvEnv::new(), None)
+    }
+
+    fn mask_size(&self, p: &Project, command: &Request, at: i64) -> Option<Size> {
+        if let Request::Color(ColorCommand::GradeMaskTrack { .. }) = command {
+            let tracks = editor::mask_track_looks(p, command, Some(at));
+            return tracks.first().map(|l| l.size);
+        }
+        let looks = editor::mask_looks(p, command, Some(at));
+        looks.first().map(|l| l.size)
+    }
+
+    fn close_up_finds_face(&self, p: &Project, command: &Request, at: i64) -> bool {
+        !editor::close_up_looks(p, command, Some(at)).is_empty()
+    }
+
+    fn transcript(&self, m: &Media, stream: u32) -> Option<std::sync::Arc<Speech>> {
+        let chosen = vidcut_core::transcripts::read(&AvEnv::new(), m, stream);
+        chosen.ok().flatten().map(|c| c.speech)
+    }
+
+    fn transcribed(&self, m: &Media, stream: u32, asked: &Asked) -> bool {
+        let made = vidcut_core::transcripts::made(&AvEnv::new(), m, stream, asked);
+        made.is_ok_and(|s| s.is_some())
+    }
+
+    fn otio_file(&self, path: &Path) -> Result<OtioFile> {
+        use vidcut_core::Env;
+        let file = AvEnv::new().open_timeline(path, None, false)?;
+        let name = path.file_name().unwrap_or_default().display();
+        let doc: Value = serde_json::from_str(&file.text)
+            .map_err(|e| Error::invalid(format!("{name} isn't an OTIO file: {e}")))?;
+        Ok(OtioFile {
+            fps: vidcut_core::otio::import(&doc, None)?.fps,
+            ours: vidcut_core::otio::holds_project(&doc),
+        })
+    }
+
+    fn compound_kind(&self, p: &Project, k: &Compound) -> String {
+        vidcut_core::otio::compound_kind(p, k)
+    }
+
+    fn saved_layouts(&self) -> Vec<String> {
+        layouts::list()
+    }
+
+    fn layout(&self, name: &str) -> Result<LayoutPreset> {
+        layouts::load(name)
+    }
+
+    fn looks(&self, kind: LookKind) -> Vec<Look> {
+        ops::looks::all(&AvEnv::new(), kind).looks
+    }
+
+    fn sync_rows(&self, p: &Project, bin: &str, at: i64) -> Result<Vec<SyncRow>> {
+        multicam::sync_rows(p, bin, at)
+    }
+
+    fn sync_clips_files<'a>(
+        &self,
+        p: &'a Project,
+        bin: &str,
+        selected: &[String],
+    ) -> Result<SyncOpen<'a>> {
+        multicam::sync_clips_files(p, bin, selected)
+    }
+
+    fn copied_range(&self, p: &Project, range: (i64, i64)) -> Result<Vec<TrackClip>> {
+        ops::copy_range_on(p, range.0, range.1, true)
+    }
+
+    fn copied_ranges(
+        &self,
+        p: &Project,
+        ranges: &[FrameRange],
+        auto_select: bool,
+    ) -> Result<Vec<TrackClip>> {
+        ops::copy_ranges_on(p, ranges, auto_select)
+    }
+
+    fn index_rows(
+        &self,
+        p: &Project,
+        filter: &IndexFilter,
+        tracks: &[String],
+        present: &dyn Fn(&Media) -> bool,
+    ) -> Vec<IndexRow> {
+        ops::index::rows(p, filter, tracks, present)
+    }
+
+    fn slide_room(&self, p: &Project, clips: &[String], alone: bool) -> Option<(i64, i64)> {
+        ops::slide_room(p, clips, alone)
+    }
+
+    fn roll_reach(&self, p: &Project, outgoing: &str, alone: bool) -> (i64, i64) {
+        ops::filmstrip::roll_reach(p, outgoing, alone)
+    }
+
+    fn dissolve_room(&self, p: &Project, track: &str, at: i64) -> Option<(i64, i64)> {
+        ops::dissolve_room(p, track, at)
+    }
+
+    fn dissolve_sides(
+        &self,
+        p: &Project,
+        track: &str,
+        at: i64,
+        shape: Shape,
+    ) -> Option<(i64, i64)> {
+        ops::dissolve_sides(p, track, at, shape)
+    }
+
+    fn sound_paired(&self, p: &Project, from: Option<&str>, to: Option<&str>) -> bool {
+        ops::sound_paired(p, from, to)
+    }
+
+    fn timecode_target(&self, p: &Project, selected: &[String], at: i64) -> Option<String> {
+        ops::linked::timecode_target(p, selected, at).ok()
+    }
+
+    fn section_eases(&self, c: &Clip, at: i64) -> Option<(Ease, Vec<Ease>)> {
+        ops::speed::section_eases(c, at)
+    }
+
+    fn generator_pattern(&self, kind: GeneratorKind, set: &GeneratorSettings) -> Option<Pattern> {
+        let g = ops::generators::made(kind, set).ok()?;
+        vidcut_plan::render::Generated::of(&g, 0)?.at(0)
+    }
+
+    fn title_checked(&self, title: &Title) -> Result<Title> {
+        ops::titles::checked(title)
+    }
+
+    fn effect_checked(&self, effect: &Effect) -> Result<Effect> {
+        ops::picture::effect_checked(effect)
+    }
+
+    fn grade_checked(&self, grade: &Grade) -> Result<()> {
+        ops::grade::checked(grade)
+    }
+
+    fn node_added(
+        &self,
+        grade: &Grade,
+        add: GradeAdd,
+        node: Option<u32>,
+        frame: [f64; 2],
+    ) -> Option<u32> {
+        ops::grade::added_number(grade, add, node, frame)
+    }
+
+    fn node_removed(&self, grade: &mut Grade, node: u32) -> Result<Vec<u32>> {
+        ops::grade::taken_out(grade, node)
+    }
+}

@@ -16,7 +16,6 @@ pub mod cuda;
 pub mod decode;
 mod denoise;
 pub mod dovi;
-pub mod ending;
 pub mod error;
 pub mod export;
 pub mod first;
@@ -93,20 +92,6 @@ pub fn init() {
         };
         ffmpeg::util::log::set_level(level);
     });
-}
-
-pub fn debug() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VIDCUT_DEBUG").is_some())
-}
-
-#[macro_export]
-macro_rules! debug {
-    ($area:literal, $($arg:tt)*) => {
-        if $crate::debug() {
-            eprintln!("[{}] {}", $area, format_args!($($arg)*));
-        }
-    };
 }
 
 pub fn ffmpeg_version() -> String {

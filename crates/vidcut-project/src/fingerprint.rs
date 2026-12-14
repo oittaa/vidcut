@@ -1,3 +1,4 @@
+use crate::model::{AlphaMode, ColorSpace, Media};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -93,6 +94,62 @@ pub fn stamp_of(path: &Path) -> Option<(u64, std::time::SystemTime)> {
     Some((meta.len(), meta.modified().ok()?))
 }
 
+pub fn media_origin(media: &Media) -> Origin {
+    origin(&media.path, media.size, media.mtime_ns)
+}
+
+pub fn proxy_origin(media: &Media) -> Origin {
+    let content = media.fingerprint.clone().or_else(|| match &media.sequence {
+        Some(s) => {
+            let file = |k| media.sequence_file(k);
+            let last = s.count.saturating_sub(1);
+            pictures(&file(0)?, &file(s.count / 2)?, &file(last)?).ok()
+        }
+        None => file(&media.path).ok(),
+    });
+    let origin = match content {
+        Some(content) => content_origin(&content, media.size, media.mtime_ns),
+        None => media_origin(media),
+    };
+    match media.color_space {
+        ColorSpace::Tagged => origin,
+        s => Origin {
+            name: format!("{}-{}", origin.name, s.key()).into(),
+            text: format!("{} {}", origin.text, s.key()).into(),
+        },
+    }
+}
+
+fn content_origin(content: &str, size: u64, mtime_ns: i64) -> Origin {
+    Origin {
+        name: format!("{}-{size}-{mtime_ns}", content.get(..32).unwrap_or(content)).into(),
+        text: format!("{size} {mtime_ns} {content}").into(),
+    }
+}
+
+pub fn drawn_alpha(media: &Media) -> AlphaMode {
+    match &media.info.video {
+        Some(v) if v.alpha => media.alpha_mode,
+        _ => AlphaMode::Straight,
+    }
+}
+
+pub fn picture_look(media: &Media, lut: Option<&Path>) -> String {
+    let space = match media.color_space {
+        ColorSpace::Tagged => String::new(),
+        s => format!("-{}", s.key()),
+    };
+    let alpha = match drawn_alpha(media) {
+        AlphaMode::Straight => String::new(),
+        a => format!("-alpha-{}", a.title().to_lowercase()),
+    };
+    let lut = lut.map_or(String::new(), |path| {
+        let stamp = crate::cube::stamp(path);
+        format!("-lut-{}", short_digest(stamp.as_bytes()))
+    });
+    format!("{space}{alpha}{lut}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -137,5 +194,15 @@ mod tests {
     fn a_file_without_an_origin_gives_nothing() {
         let o = origin(Path::new("/media/a.mov"), 1000, 1);
         assert_eq!(o.check(b"vct2 pictures"), None);
+    }
+
+    #[test]
+    fn a_proxy_is_named_by_its_source_content() {
+        let content = "2fd8af6d5960715e00f1226c72fe55ec1612534ac6ce5cb81a086e4ff4fc3261";
+        let o = content_origin(content, 431136792955, 1791643881192984611);
+        assert_eq!(
+            &*o.name,
+            "2fd8af6d5960715e00f1226c72fe55ec-431136792955-1791643881192984611"
+        );
     }
 }

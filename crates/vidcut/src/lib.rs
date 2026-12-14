@@ -1,31 +1,24 @@
 #![recursion_limit = "256"]
 
-pub mod bridge;
-pub mod bundle;
 pub mod cli;
-pub mod env;
-pub mod export;
-pub mod gui;
-pub mod ipc;
-pub mod live;
-pub mod look;
 pub mod mcp;
-mod omarchy;
 pub mod output;
-pub mod paths;
-pub mod preferences;
-pub mod queue;
-pub mod registers;
-pub mod render_caches;
-pub mod reset;
-pub mod services;
-pub mod session;
-pub mod storyboard;
-pub mod system;
-pub mod themes;
-pub mod threads;
-pub mod thumbcache;
-pub mod when;
+
+use std::path::PathBuf;
+
+use vidcut_engine::system::{self, Program};
+use vidcut_project::Result;
 
 #[global_allocator]
 static HEAP: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+pub fn ready() {
+    system::run_by(Program {
+        build: env!("VIDCUT_BUILD"),
+        command_line: cli::command_line,
+    });
+}
+
+pub fn window(project: Option<PathBuf>, wrap: vidcut_window::Wrap) -> Result<()> {
+    vidcut_window::run(vidcut_engine::live::for_window(project), wrap)
+}

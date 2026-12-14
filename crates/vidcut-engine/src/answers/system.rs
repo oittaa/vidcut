@@ -1,0 +1,86 @@
+use std::sync::mpsc::{self, Receiver};
+use vidcut_project::threads;
+use vidcut_project::threads::Work;
+
+use vidcut_project::playback::OutputDevice;
+
+use vidcut_bridge::{Strips, System, Wake};
+use vidcut_project::Result;
+use vidcut_project::model::{Project, TimelineSpace};
+use vidcut_project::preferences::{Preferences, Scope, Scopes, Thumbnails};
+use vidcut_project::scopes::Mark;
+use vidcut_project::speech::SpeechService;
+use vidcut_project::themes::Listed;
+
+use super::Answers;
+
+impl System for Answers {
+    fn build(&self) -> &'static str {
+        crate::system::build()
+    }
+
+    fn preferences(&self) -> Result<Preferences> {
+        crate::preferences::load()
+    }
+
+    fn speech_key(&self, service: SpeechService) -> Option<&'static str> {
+        crate::services::source(service)
+    }
+
+    fn features(&self, adapter: &wgpu::Adapter) -> wgpu::Features {
+        vidcut_av::screen::features(adapter)
+    }
+
+    fn strips(&self, prefs: &Thumbnails) -> Box<dyn Strips> {
+        Box::new(crate::live::draw::Strips::new(prefs))
+    }
+
+    fn scope_marks(
+        &self,
+        scope: Scope,
+        shown: (TimelineSpace, Scopes),
+        size: (u32, u32),
+    ) -> Vec<Mark> {
+        vidcut_av::screen::scope::marks(scope, shown, size)
+    }
+
+    fn auto_colors(&self, p: &Project) -> TimelineSpace {
+        vidcut_plan::render::auto_colors(p)
+    }
+
+    fn ffmpeg_version(&self) -> String {
+        vidcut_av::ffmpeg_version()
+    }
+
+    fn ffmpeg_release(&self) -> String {
+        vidcut_av::ffmpeg_release()
+    }
+
+    fn pixel_depth(&self, format: &str) -> u8 {
+        vidcut_av::probe::pixel_depth(format)
+    }
+
+    fn pixel_chroma(&self, format: &str) -> Option<String> {
+        vidcut_av::probe::pixel_chroma(format)
+    }
+
+    fn decoder_label(&self, name: &str) -> Option<&'static str> {
+        vidcut_av::hw::Kind::named(name).map(|k| k.label())
+    }
+
+    fn audio_outputs(
+        &self,
+        wake: Wake,
+    ) -> Receiver<std::result::Result<Vec<OutputDevice>, String>> {
+        let (tx, rx) = mpsc::channel();
+        let _ = threads::spawn("vidcut-audio-devices", Work::Interactive, move || {
+            let _ = tx.send(vidcut_av::player::output_devices().map_err(|e| e.to_string()));
+            wake();
+        });
+        rx
+    }
+
+    fn themes(&self) -> Vec<Listed> {
+        vidcut_project::themes::list(&crate::look::current())
+    }
+}

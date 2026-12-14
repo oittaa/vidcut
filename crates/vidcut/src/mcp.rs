@@ -12,7 +12,7 @@ use vidcut_core::store::Store;
 use vidcut_project::model::Settings;
 use vidcut_project::{Error, Project, Result};
 
-use crate::ipc::{self, RouteOptions};
+use vidcut_engine::ipc::{self, RouteOptions};
 
 const VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 
@@ -85,10 +85,10 @@ pub fn serve(project: Option<PathBuf>, options: RouteOptions) -> Result<()> {
         client: Mutex::new(None),
     });
     let mut calls = Vec::new();
-    let max = crate::ipc::server::Limits::default().line;
+    let max = vidcut_engine::ipc::server::Limits::default().line;
     let mut input = std::io::stdin().lock();
     loop {
-        let line = match crate::ipc::read_capped_line(&mut input, max) {
+        let line = match vidcut_engine::ipc::read_capped_line(&mut input, max) {
             Ok(None) => break,
             Ok(Some(line)) => line,
             Err(e) => {
@@ -138,7 +138,7 @@ pub fn serve(project: Option<PathBuf>, options: RouteOptions) -> Result<()> {
                         "serverInfo": {
                             "name": "vidcut",
                             "title": "vidcut video editor",
-                            "version": crate::system::BUILD,
+                            "version": vidcut_engine::system::build(),
                         },
                         "instructions": INSTRUCTIONS,
                     }),
@@ -151,9 +151,9 @@ pub fn serve(project: Option<PathBuf>, options: RouteOptions) -> Result<()> {
                 let params = message["params"].clone();
                 let cancel = Arc::new(AtomicBool::new(false));
                 state.lock_running().insert(id.to_string(), cancel.clone());
-                let call = crate::threads::spawn(
+                let call = vidcut_project::threads::spawn(
                     "vidcut-mcp-call",
-                    crate::threads::Work::Interactive,
+                    vidcut_project::threads::Work::Interactive,
                     move || {
                         let call = || state.call(&params, &cancel, &out);
                         let result = catch_unwind(AssertUnwindSafe(call)).unwrap_or_else(|_| {
@@ -325,7 +325,7 @@ fn failure(e: &Error) -> Value {
 }
 
 pub fn tools() -> Result<Vec<Value>> {
-    let root = crate::session::schema(None)?;
+    let root = vidcut_engine::session::schema(None)?;
     let defs = root["$defs"].as_object().cloned().unwrap_or_default();
     let mut tools = vec![json!({
         "name": "use_project",

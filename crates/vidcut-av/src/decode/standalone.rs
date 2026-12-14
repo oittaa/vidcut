@@ -294,7 +294,7 @@ fn on_pool(job: Job) -> Outcome {
         if let Some(decoder) = decoder {
             kept.insert(key, (decoder, Instant::now()));
             if !had {
-                crate::debug!(
+                vidcut_project::debug!(
                     "decoding",
                     "{}: keeps a decoder for frames that stand alone, {} ({} kept)",
                     thread_name(),
@@ -312,7 +312,7 @@ pub(crate) fn close_idle() -> Option<Instant> {
         let before = kept.len();
         evict_idle(kept, Instant::now());
         if kept.len() < before {
-            crate::debug!(
+            vidcut_project::debug!(
                 "decoding",
                 "{}: closed {} idle decoders for frames that stand alone ({} kept)",
                 thread_name(),

@@ -466,6 +466,15 @@ impl Upscale {
     pub fn ai(&self) -> bool {
         self.on && self.upscaler != Upscaler::Classic
     }
+
+    pub fn model_name(&self) -> String {
+        match (self.upscaler, self.sharpness) {
+            (Upscaler::Classic, Sharpness::Low) => "Classic, sharpness low".into(),
+            (Upscaler::Classic, Sharpness::Medium) => "Classic, sharpness medium".into(),
+            (Upscaler::Classic, Sharpness::High) => "Classic, sharpness high".into(),
+            (u, _) => u.model_name().into(),
+        }
+    }
 }
 
 /// The upscaler.
@@ -504,6 +513,17 @@ pub enum Upscaler {
     AiFast,
     /// The classic upscalers, on the GPU.
     Classic,
+}
+
+impl Upscaler {
+    pub fn model_name(self) -> &'static str {
+        match self {
+            Self::AiFast => "AI Fast (NanoVSR 5.4M)",
+            Self::AiSlow => "AI Slow (FlashVSR+ Turbo)",
+            Self::Macos => "AI (macOS super resolution)",
+            Self::Classic => "Classic",
+        }
+    }
 }
 
 /// The upscaler of a media item's Upscale: the project's, or one of

@@ -456,7 +456,7 @@ pub(crate) fn lend_on(gpu: &crate::gpus::Gpu, need: u64, room: u64) -> Option<Le
     if !cache_on(gpu) {
         return None;
     }
-    crate::debug!(
+    vidcut_project::debug!(
         "ai",
         "{} MB of the GPU lent for AI work, {} MB left for the kept pictures",
         need >> 20,
@@ -470,7 +470,7 @@ pub fn video_lent() -> Option<usize> {
 }
 
 pub(crate) fn lend_memory(bytes: u64) -> LentMemory {
-    crate::debug!("ai", "{} MB of main memory lent for AI work", bytes >> 20);
+    vidcut_project::debug!("ai", "{} MB of main memory lent for AI work", bytes >> 20);
     store::lend_memory(bytes as usize)
 }
 
@@ -533,7 +533,7 @@ impl Shared {
             }
         }
         let heard = self.clock_sample(epoch, at);
-        if heard.is_some() && crate::debug() {
+        if heard.is_some() && vidcut_project::debug() {
             self.heard_first(ctl, epoch);
         }
         let s = heard.unwrap_or(from as f64).clamp(lo, hi);
@@ -564,7 +564,7 @@ impl Shared {
             .fetch_max(epoch, std::sync::atomic::Ordering::Relaxed)
             < epoch
         {
-            crate::debug!(
+            vidcut_project::debug!(
                 "audio",
                 "play request {epoch} heard {:.0} ms after it was made, the output's latency {:.0} ms",
                 ms(ctl.epoch_at.elapsed()),
@@ -1533,11 +1533,11 @@ impl Drop for Player {
             }
         }
         if let Some(windows) = lock(&self.shared.windows).take() {
-            crate::ending::leave(windows);
+            vidcut_project::threads::leave(windows);
         }
         let at = Instant::now();
         lock(&self.output).take();
-        crate::debug!(
+        vidcut_project::debug!(
             "player",
             "player {} ended in {:.0} ms: the decode thread joined in {:.0} ms, the audio thread \
              in {:.0} ms, the audio output stopped in {:.0} ms",

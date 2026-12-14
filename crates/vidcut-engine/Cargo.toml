@@ -1,0 +1,44 @@
+[package]
+name = "vidcut-engine"
+description = "The engine of vidcut: open projects, playback, pictures, sound, jobs and live control"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+vidcut-project.workspace = true
+vidcut-plan.workspace = true
+vidcut-commands.workspace = true
+vidcut-bridge.workspace = true
+vidcut-edit.workspace = true
+vidcut-core.workspace = true
+vidcut-av.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+wgpu.workspace = true
+pollster.workspace = true
+profiling.workspace = true
+libc.workspace = true
+notify.workspace = true
+zip.workspace = true
+crc32fast.workspace = true
+keyring.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+windows.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit.workspace = true
+objc2-foundation.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -517,7 +517,7 @@ fn walked<P, F: Follower<P>>(
     let mut kept = before;
     kept.push(found(area, size, 1.0));
     kept.extend(after);
-    crate::debug!(
+    vidcut_project::debug!(
         "subjects",
         "{}: a track of {} pictures in {:.2} s",
         source.display(),

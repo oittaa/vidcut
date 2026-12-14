@@ -131,7 +131,7 @@ fn strip_on(
             return false;
         }
         let on = crate::decode::decoded_on(f, gpu);
-        crate::debug!("decoding", "{}: filmstrip on {on}", path.display());
+        vidcut_project::debug!("decoding", "{}: filmstrip on {on}", path.display());
         gpu.is_some() && crate::decode::decoder_of(f).is_none()
     };
     let mut images = Vec::with_capacity(count);

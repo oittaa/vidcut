@@ -414,7 +414,7 @@ mod imp {
             };
             let conversion = Started::new(ProtocolObject::from_ref(&*config), WHAT)?;
             crate::interpolate::runs_on("macOS".into());
-            crate::debug!(
+            vidcut_project::debug!(
                 "interpolate",
                 "macOS: {}x{}, pictures as {}, flow {}x{} as {}",
                 size.0,
@@ -584,7 +584,7 @@ mod imp {
 
     fn told([wrote, flowed, processed]: [Duration; 3], clock: Instant) {
         let ms = |d: Duration| d.as_secs_f64() * 1e3;
-        crate::debug!(
+        vidcut_project::debug!(
             "interpolate",
             "macOS: pair in {:.1} ms, of it flow in {:.1} ms, processed in {:.1} ms, rest in {:.1} ms",
             ms(wrote),

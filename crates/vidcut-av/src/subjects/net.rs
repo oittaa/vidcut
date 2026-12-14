@@ -153,7 +153,7 @@ struct Laps {
 impl Laps {
     fn new() -> Self {
         Self {
-            on: crate::debug(),
+            on: vidcut_project::debug(),
             at: Instant::now(),
             took: [0.0; STEPS.len()],
         }
@@ -176,7 +176,7 @@ impl Laps {
                 .zip(self.took)
                 .map(|(name, ms)| format!("{name} {ms:.2} ms"))
                 .collect();
-            crate::debug!(
+            vidcut_project::debug!(
                 "subjects",
                 "model call of {pictures} pictures in {passes} passes, {boxes} boxes: {}",
                 steps.join(", ")
@@ -217,7 +217,7 @@ impl<N: Net> Runner<N> {
         let runs = pictures.chunks(self.net.batch() as usize);
         let all = each * runs.len() as u64;
         let staging = gpu.staging(all);
-        let clocked = crate::debug() && !self.timed.swap(true, Ordering::Relaxed);
+        let clocked = vidcut_project::debug() && !self.timed.swap(true, Ordering::Relaxed);
         let timed = clocked.then(|| runs.len().min(2) - 1);
         let mut laps = Laps::new();
         compute::checked(&gpu.device, gpu.what, || {
@@ -337,12 +337,12 @@ impl<N: Net> Runner<N> {
         let all: f64 = times.iter().map(|(_, ms)| ms).sum();
         let (w, h) = self.size();
         let name = &self.gpu.name;
-        crate::debug!(
+        vidcut_project::debug!(
             "subjects",
             "gpu pass of {n} pictures of {w}x{h} on {name}: {all:.3} ms ({how})"
         );
         for (name, ms) in &times {
-            crate::debug!("subjects", "gpu {name}: {ms:.3} ms");
+            vidcut_project::debug!("subjects", "gpu {name}: {ms:.3} ms");
         }
         Ok(())
     }
