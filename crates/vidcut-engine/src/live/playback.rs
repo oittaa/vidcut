@@ -826,6 +826,14 @@ impl Live {
                     lanes: sound.lanes.clone(),
                 })
             }
+            Some(sound) if end + tail > 0 => {
+                let mut plan = (*sound.plan).clone();
+                timeline::shorten(&mut plan, sound.plan.frames - (end + tail));
+                Arc::new(render::Sound {
+                    plan: plan.into(),
+                    lanes: sound.lanes.clone(),
+                })
+            }
             _ => timeline::empty_sound(p, end, tail),
         }
     }

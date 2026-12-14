@@ -47,6 +47,48 @@ pub(super) fn proxied(mut plan: RenderPlan, p: &Project, proxies: &Path) -> Rend
     plan
 }
 
+fn each_lane(plan: &mut RenderPlan, mut f: impl FnMut(&mut Vec<AudioPiece>)) {
+    for lane in &mut plan.audio {
+        f(lane);
+    }
+    for s in &mut plan.strips {
+        if let Some(key) = s.key.as_mut() {
+            for lane in &mut key.audio {
+                f(lane);
+            }
+        }
+    }
+    for b in &mut plan.buses {
+        if let Some(key) = b.key.as_mut() {
+            for lane in &mut key.audio {
+                f(lane);
+            }
+        }
+    }
+    for d in &mut plan.ducking {
+        for lane in &mut d.sources.audio {
+            f(lane);
+        }
+    }
+}
+
+fn trim_tail(lane: &mut Vec<AudioPiece>, mut drop_samples: i64) {
+    while drop_samples > 0
+        && let Some(last) = lane.last_mut()
+    {
+        let samples = match last {
+            AudioPiece::Source { samples, .. } | AudioPiece::Silence { samples } => samples,
+        };
+        if *samples <= drop_samples {
+            drop_samples -= *samples;
+            lane.pop();
+        } else {
+            *samples -= drop_samples;
+            break;
+        }
+    }
+}
+
 pub(super) fn lengthen(plan: &mut RenderPlan, frames: i64) {
     if frames <= 0 {
         return;
@@ -55,15 +97,21 @@ pub(super) fn lengthen(plan: &mut RenderPlan, frames: i64) {
     plan.frames += frames;
     plan.range.1 += frames;
     let silence = plan.samples() - before;
-    let strips = plan.strips.iter_mut().filter_map(|s| s.key.as_mut());
-    let buses = plan.buses.iter_mut().filter_map(|b| b.key.as_mut());
-    let keys = strips.chain(buses).flat_map(|key| &mut key.audio);
-    for lane in plan.audio.iter_mut().chain(keys) {
-        match lane.last_mut() {
-            Some(AudioPiece::Silence { samples }) => *samples += silence,
-            _ => lane.push(AudioPiece::Silence { samples: silence }),
-        }
+    each_lane(plan, |lane| match lane.last_mut() {
+        Some(AudioPiece::Silence { samples }) => *samples += silence,
+        _ => lane.push(AudioPiece::Silence { samples: silence }),
+    });
+}
+
+pub(super) fn shorten(plan: &mut RenderPlan, frames: i64) {
+    if frames <= 0 || frames >= plan.frames {
+        return;
     }
+    let before = plan.samples();
+    plan.frames -= frames;
+    plan.range.1 -= frames;
+    let drop_samples = before - plan.samples();
+    each_lane(plan, |lane| trim_tail(lane, drop_samples));
 }
 
 pub(super) fn empty_sound(p: &Project, end: i64, tail: i64) -> Arc<Sound> {
@@ -366,5 +414,29 @@ mod tests {
         let mut extended = before.clone();
         extended.tracks.clip_mut(0, 0).duration = 140;
         assert!(!audio_unchanged(&before, &extended));
+    }
+
+    #[test]
+    fn shorten_trims_tail_samples_matching_new_frame_count() {
+        let p = sample_project();
+        let mut plan = render::framed(&p, (0, 100));
+        let total = plan.samples();
+        let half = total / 2;
+        plan.audio.push(vec![
+            AudioPiece::Silence { samples: half },
+            AudioPiece::Silence {
+                samples: total - half,
+            },
+        ]);
+        shorten(&mut plan, 40);
+        assert_eq!(plan.frames, 60);
+        assert_eq!(plan.range, (0, 60));
+        let sum: i64 = plan.audio[0]
+            .iter()
+            .map(|piece| match piece {
+                AudioPiece::Source { samples, .. } | AudioPiece::Silence { samples } => *samples,
+            })
+            .sum();
+        assert_eq!(sum, plan.samples());
     }
 }
