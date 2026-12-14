@@ -24,24 +24,24 @@ use crate::theme;
 use crate::workspace::{Workspace, dim};
 use vidcut_project::lookup;
 
-pub const ACTIVE_ORANGE: Color32 = Color32::from_rgb(235, 130, 35);
-pub const SOURCE_BLUE: Color32 = theme::SOLO_SAFE;
-pub const TAB_BAR_H: f32 = 24.0;
+pub(crate) const ACTIVE_ORANGE: Color32 = Color32::from_rgb(235, 130, 35);
+pub(super) const SOURCE_BLUE: Color32 = theme::SOLO_SAFE;
+pub(super) const TAB_BAR_H: f32 = 24.0;
 const SPLITTER_H: f32 = 5.0;
 const MIN_PANE_H: f32 = 90.0;
 const WHEEL_ZOOM_POINTS: f32 = 200.0;
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct StackedPane {
-    pub tabs: Vec<Option<String>>,
-    pub active_tab: usize,
-    pub scroll: f64,
-    pub ppf: f64,
-    pub rows_lift: f32,
+pub(super) struct StackedPane {
+    pub(super) tabs: Vec<Option<String>>,
+    pub(super) active_tab: usize,
+    pub(super) scroll: f64,
+    pub(super) ppf: f64,
+    pub(super) rows_lift: f32,
 }
 
 impl StackedPane {
-    pub fn new(timeline: Option<String>, ppf: f64) -> Self {
+    pub(super) fn new(timeline: Option<String>, ppf: f64) -> Self {
         Self {
             tabs: vec![timeline],
             active_tab: 0,
@@ -51,52 +51,52 @@ impl StackedPane {
         }
     }
 
-    pub fn selected(&self) -> Option<&str> {
+    pub(super) fn selected(&self) -> Option<&str> {
         self.tabs.get(self.active_tab).and_then(|t| t.as_deref())
     }
 }
 
 #[derive(Debug, Clone)]
-pub struct PaneGeo {
-    pub pane: Option<usize>,
-    pub timeline: Option<String>,
-    pub read_only: bool,
-    pub body: Rect,
-    pub content: Rect,
-    pub rows: Rows,
-    pub scale: Scale,
+pub(super) struct PaneGeo {
+    pub(super) pane: Option<usize>,
+    pub(super) timeline: Option<String>,
+    pub(super) read_only: bool,
+    pub(super) body: Rect,
+    pub(super) content: Rect,
+    pub(super) rows: Rows,
+    pub(super) scale: Scale,
 }
 
 #[derive(Debug, Clone)]
-pub struct CrossDrag {
-    pub source_timeline: String,
-    pub from_source: bool,
-    pub clips: Vec<String>,
-    pub lead_track: TrackRef,
-    pub grab_offset: i64,
-    pub len: i64,
+pub(super) struct CrossDrag {
+    pub(super) source_timeline: String,
+    pub(super) from_source: bool,
+    pub(super) clips: Vec<String>,
+    pub(super) lead_track: TrackRef,
+    pub(super) grab_offset: i64,
+    pub(super) len: i64,
 }
 
 #[derive(Debug, Clone)]
-pub struct TabDropSlot {
-    pub pane: usize,
-    pub index: usize,
-    pub x: f32,
-    pub bar: Rect,
+pub(super) struct TabDropSlot {
+    pub(super) pane: usize,
+    pub(super) index: usize,
+    pub(super) x: f32,
+    pub(super) bar: Rect,
 }
 
 #[derive(Debug, Clone)]
-pub struct ActiveCrossPreview {
-    pub pane: usize,
-    pub track: TrackRef,
-    pub at: i64,
-    pub len: i64,
+pub(super) struct ActiveCrossPreview {
+    pub(super) pane: usize,
+    pub(super) track: TrackRef,
+    pub(super) at: i64,
+    pub(super) len: i64,
 }
 
-pub struct PendingOpen {
-    pub from: Option<String>,
-    pub want: String,
-    pub answer: Option<crate::bridge::Answer>,
+pub(super) struct PendingOpen {
+    pub(super) from: Option<String>,
+    pub(super) want: String,
+    pub(super) answer: Option<crate::bridge::Answer>,
 }
 
 impl std::fmt::Debug for PendingOpen {
@@ -110,31 +110,31 @@ impl std::fmt::Debug for PendingOpen {
 }
 
 #[derive(Debug, Default)]
-pub struct StackedTimelines {
-    pub panes: Vec<StackedPane>,
-    pub active_pane: usize,
-    pub weights: Vec<f32>,
-    pub source_open: bool,
-    pub source_scroll: f64,
-    pub source_ppf: f64,
-    pub source_rows_lift: f32,
-    pub source_selection: Picked,
-    pub source_focused: bool,
-    pub tab_drag: Option<(usize, usize)>,
-    pub cross_drag: Option<CrossDrag>,
-    pub active_cross_preview: Option<ActiveCrossPreview>,
-    pub last_open: Option<String>,
-    pub last_open_seq: u64,
-    pub pending_open: Option<PendingOpen>,
-    pub project: Option<PathBuf>,
-    pub geos: Vec<PaneGeo>,
-    pub tab_slots: Vec<TabDropSlot>,
-    pub highlighted_timeline: Option<String>,
-    pub resizing_split: Option<(usize, f32, f32, f32)>,
+pub(crate) struct StackedTimelines {
+    pub(super) panes: Vec<StackedPane>,
+    pub(super) active_pane: usize,
+    pub(crate) weights: Vec<f32>,
+    pub(super) source_open: bool,
+    pub(super) source_scroll: f64,
+    pub(super) source_ppf: f64,
+    pub(super) source_rows_lift: f32,
+    pub(super) source_selection: Picked,
+    pub(super) source_focused: bool,
+    pub(super) tab_drag: Option<(usize, usize)>,
+    pub(super) cross_drag: Option<CrossDrag>,
+    pub(super) active_cross_preview: Option<ActiveCrossPreview>,
+    pub(super) last_open: Option<String>,
+    pub(super) last_open_seq: u64,
+    pub(super) pending_open: Option<PendingOpen>,
+    pub(super) project: Option<PathBuf>,
+    pub(super) geos: Vec<PaneGeo>,
+    pub(super) tab_slots: Vec<TabDropSlot>,
+    pub(crate) highlighted_timeline: Option<String>,
+    pub(super) resizing_split: Option<(usize, f32, f32, f32)>,
 }
 
 impl StackedTimelines {
-    pub fn find_timeline(&self, id: &str) -> Option<(usize, usize)> {
+    pub(super) fn find_timeline(&self, id: &str) -> Option<(usize, usize)> {
         for (pi, pane) in self.panes.iter().enumerate() {
             for (ti, tab) in pane.tabs.iter().enumerate() {
                 if tab.as_deref() == Some(id) {
@@ -145,13 +145,13 @@ impl StackedTimelines {
         None
     }
 
-    pub fn active_timeline(&self) -> Option<&str> {
+    pub(crate) fn active_timeline(&self) -> Option<&str> {
         self.panes
             .get(self.active_pane)
             .and_then(StackedPane::selected)
     }
 
-    pub fn sync(
+    pub(super) fn sync(
         &mut self,
         p: &Project,
         path: Option<&Path>,
@@ -293,7 +293,7 @@ impl StackedTimelines {
         }
     }
 
-    pub fn add_tab(&mut self, pane: usize) -> Option<usize> {
+    pub(super) fn add_tab(&mut self, pane: usize) -> Option<usize> {
         let p = self.panes.get_mut(pane)?;
         p.tabs.push(None);
         p.active_tab = p.tabs.len() - 1;
@@ -343,7 +343,7 @@ impl StackedTimelines {
         keep
     }
 
-    pub fn set_tab(&mut self, pane: usize, tab: usize, timeline: String) -> Option<String> {
+    pub(super) fn set_tab(&mut self, pane: usize, tab: usize, timeline: String) -> Option<String> {
         if pane >= self.panes.len() || tab >= self.panes[pane].tabs.len() {
             return None;
         }
@@ -355,7 +355,7 @@ impl StackedTimelines {
         Some(timeline)
     }
 
-    pub fn open_or_focus(
+    pub(super) fn open_or_focus(
         &mut self,
         timeline: String,
         pane: Option<usize>,
@@ -384,7 +384,7 @@ impl StackedTimelines {
         Some(timeline)
     }
 
-    pub fn activate(&mut self, pane: usize, tab: Option<usize>) -> Option<String> {
+    pub(super) fn activate(&mut self, pane: usize, tab: Option<usize>) -> Option<String> {
         if self.panes.is_empty() {
             return None;
         }
@@ -397,7 +397,7 @@ impl StackedTimelines {
         self.active_timeline().map(str::to_string)
     }
 
-    pub fn close_tab(&mut self, pane: usize, tab: usize) -> Option<String> {
+    pub(super) fn close_tab(&mut self, pane: usize, tab: usize) -> Option<String> {
         if pane >= self.panes.len() || tab >= self.panes[pane].tabs.len() {
             return None;
         }
@@ -425,7 +425,7 @@ impl StackedTimelines {
         self.active_timeline().map(str::to_string)
     }
 
-    pub fn close_other_tabs(&mut self, pane: usize, keep_tab: usize) -> Option<String> {
+    pub(super) fn close_other_tabs(&mut self, pane: usize, keep_tab: usize) -> Option<String> {
         if pane >= self.panes.len() || keep_tab >= self.panes[pane].tabs.len() {
             return None;
         }
@@ -435,7 +435,7 @@ impl StackedTimelines {
         self.active_timeline().map(str::to_string)
     }
 
-    pub fn move_tab(
+    pub(super) fn move_tab(
         &mut self,
         from_pane: usize,
         from_tab: usize,
@@ -491,7 +491,7 @@ impl StackedTimelines {
         self.active_timeline().map(str::to_string)
     }
 
-    pub fn add_pane(&mut self, timeline: Option<String>, ppf: f64) {
+    pub(super) fn add_pane(&mut self, timeline: Option<String>, ppf: f64) {
         if let Some(ref id) = timeline {
             let sentinel = (usize::MAX, usize::MAX);
             let _ = self.strip_other_occurrences(id, sentinel);
@@ -500,7 +500,7 @@ impl StackedTimelines {
         self.weights.clear();
     }
 
-    pub fn close_pane(&mut self, pane: usize) -> Result<Option<String>, String> {
+    pub(super) fn close_pane(&mut self, pane: usize) -> Result<Option<String>, String> {
         if self.panes.len() <= 1 {
             return Err("At least one timeline pane stays open".into());
         }
@@ -517,7 +517,7 @@ impl StackedTimelines {
         Ok(self.active_timeline().map(str::to_string))
     }
 
-    pub fn state(&self, source_timeline: Option<String>) -> StackedTimelinesState {
+    pub(super) fn state(&self, source_timeline: Option<String>) -> StackedTimelinesState {
         StackedTimelinesState {
             active_pane: self.active_pane,
             panes: self
@@ -534,7 +534,7 @@ impl StackedTimelines {
     }
 }
 
-pub fn alphabetical_timelines(p: &Project) -> Vec<(String, String)> {
+pub(super) fn alphabetical_timelines(p: &Project) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = p
         .timelines
         .iter()
@@ -548,7 +548,7 @@ pub fn alphabetical_timelines(p: &Project) -> Vec<(String, String)> {
     out
 }
 
-pub fn project_for_timeline(p: &Project, id: &str) -> Option<Project> {
+pub(super) fn project_for_timeline(p: &Project, id: &str) -> Option<Project> {
     if p.open_id() == Some(id) && p.compound_path.is_empty() {
         return Some(p.clone());
     }
@@ -560,7 +560,7 @@ pub fn project_for_timeline(p: &Project, id: &str) -> Option<Project> {
     Some(view)
 }
 
-pub fn shift_track_clips(clips: &mut [TrackClip], from_lead: TrackRef, to_lead: TrackRef) {
+pub(super) fn shift_track_clips(clips: &mut [TrackClip], from_lead: TrackRef, to_lead: TrackRef) {
     if from_lead.audio != to_lead.audio {
         return;
     }
@@ -578,7 +578,7 @@ pub fn shift_track_clips(clips: &mut [TrackClip], from_lead: TrackRef, to_lead: 
     }
 }
 
-pub(crate) fn rescale_frames(
+pub(super) fn rescale_frames(
     frames: i64,
     from: vidcut_project::time::Rational,
     to: vidcut_project::time::Rational,
@@ -647,14 +647,14 @@ fn target_drop_position(
 
 impl Workspace {
     pub(crate) fn stacked_active(&self) -> bool {
-        self.effects_page.page == Page::Edit
+        self.desk.page == Page::Edit
             && (self.timeline.options.stacked_timelines
                 || (self.timeline.stacked.source_open
                     && self.snap.loaded_source_timeline().is_some()))
     }
 
     pub(crate) fn source_timeline_focused(&self) -> bool {
-        self.effects_page.page == Page::Edit
+        self.desk.page == Page::Edit
             && self.timeline.stacked.source_open
             && self.timeline.stacked.source_focused
             && self.snap.loaded_source_timeline().is_some()
@@ -667,13 +667,13 @@ impl Workspace {
     pub(crate) fn open_timeline_from_ui(&mut self, id: &str) {
         if self.stacked_active() {
             let prev = self.timeline.stacked.active_pane;
-            self.save_active_view();
+            self.timeline.save_active_view();
             let want = self
                 .timeline
                 .stacked
                 .open_or_focus(id.to_string(), None, None);
             if self.timeline.stacked.active_pane != prev {
-                self.load_active_view();
+                self.timeline.load_active_view();
             }
             self.sync_open_timeline(want);
         } else {
@@ -693,7 +693,7 @@ impl Workspace {
             && self.timeline.stacked.project.as_deref()
                 == self.snap.project.as_ref().map(|s| s.path.as_path());
         if had_panes {
-            self.save_active_view();
+            self.timeline.save_active_view();
         }
         let path = self.snap.project.as_ref().map(|s| s.path.as_path());
         let open_seq = self.snap.timeline_open_seq;
@@ -706,35 +706,9 @@ impl Workspace {
             self.timeline.stacked.source_focused = false;
         }
         if had_panes {
-            self.load_active_view();
+            self.timeline.load_active_view();
         } else {
-            self.save_active_view();
-        }
-    }
-
-    fn save_active_view(&mut self) {
-        if let Some(old) = self
-            .timeline
-            .stacked
-            .panes
-            .get_mut(self.timeline.stacked.active_pane)
-        {
-            old.scroll = self.timeline.scroll;
-            old.ppf = self.timeline.options.ppf;
-            old.rows_lift = self.timeline.rows_lift;
-        }
-    }
-
-    fn load_active_view(&mut self) {
-        if let Some(next) = self
-            .timeline
-            .stacked
-            .panes
-            .get(self.timeline.stacked.active_pane)
-        {
-            self.timeline.scroll = next.scroll;
-            self.timeline.options.ppf = next.ppf;
-            self.timeline.rows_lift = next.rows_lift;
+            self.timeline.save_active_view();
         }
     }
 
@@ -760,10 +734,10 @@ impl Workspace {
 
     pub(super) fn activate_stacked_pane(&mut self, pane: usize, tab: Option<usize>) {
         let prev = self.timeline.stacked.active_pane;
-        self.save_active_view();
+        self.timeline.save_active_view();
         let want = self.timeline.stacked.activate(pane, tab);
         if self.timeline.stacked.active_pane != prev {
-            self.load_active_view();
+            self.timeline.load_active_view();
         }
         self.sync_open_timeline(want);
     }
@@ -788,7 +762,7 @@ impl Workspace {
         self.timeline.stacked.weights.clear();
     }
 
-    pub(crate) fn find_timeline_in_pool(
+    pub(super) fn find_timeline_in_pool(
         &mut self,
         id: &str,
         ctx: &egui::Context,
@@ -799,13 +773,13 @@ impl Workspace {
             .map(|t| t.bin.clone())
             .ok_or_else(|| format!("No timeline {id}"))?;
         self.show_panel(GuiPanel::Media, ctx);
-        self.search.clear();
+        self.pool.clear_search();
         self.timeline.stacked.highlighted_timeline = Some(id.to_string());
         self.send("pool.set", json!({ "bin": bin }));
         Ok(())
     }
 
-    pub(crate) fn copy_source_timeline_selection(&mut self, ctx: &egui::Context) -> bool {
+    pub(super) fn copy_source_timeline_selection(&mut self, ctx: &egui::Context) -> bool {
         if !self.source_timeline_focused() || self.timeline.stacked.source_selection.is_empty() {
             return false;
         }
@@ -834,7 +808,7 @@ impl Workspace {
             .ok_or_else(|| "Open a project first".to_string())?;
         self.sync_stacked(&p);
         let prev_active = self.timeline.stacked.active_pane;
-        self.save_active_view();
+        self.timeline.save_active_view();
         let resolve_tl = |q: &str| -> Result<String, String> {
             lookup::timelines::find(&p, q).map_err(|e| e.message)
         };
@@ -969,7 +943,7 @@ impl Workspace {
             }
         }
         if self.timeline.stacked.active_pane != prev_active {
-            self.load_active_view();
+            self.timeline.load_active_view();
         }
         Ok(())
     }
@@ -1017,7 +991,7 @@ impl Workspace {
             pos,
             dst_grab,
             lead_track,
-            self.snapping(),
+            self.timeline.snapping(),
             dst_playhead,
         ) else {
             self.timeline.stacked.active_cross_preview = None;
@@ -1061,10 +1035,10 @@ impl Workspace {
         dst_at: i64,
     ) {
         let prev = self.timeline.stacked.active_pane;
-        self.save_active_view();
+        self.timeline.save_active_view();
         let _ = self.timeline.stacked.activate(dst_pane, None);
         if self.timeline.stacked.active_pane != prev {
-            self.load_active_view();
+            self.timeline.load_active_view();
         }
         let paste = json!({
             "clips": copied,
@@ -1147,7 +1121,7 @@ impl Workspace {
             slot += 1;
             let bar = Rect::from_min_size(rect.min, vec2(rect.width(), TAB_BAR_H));
             let body = Rect::from_min_max(pos2(rect.left(), bar.bottom()), rect.max);
-            self.source_tab_bar(ui, p, &src_id, bar);
+            self.timeline.source_tab_bar(ui, p, &src_id, bar);
             if let Some(geo) = self.source_timeline_pane(ui, p, &src_id, body) {
                 next_geos.push(geo);
             }
@@ -1218,14 +1192,14 @@ impl Workspace {
         if self.timeline.drag.is_none() {
             self.timeline.stacked.active_cross_preview = None;
         }
-        self.paint_active_cross_preview(ui);
+        self.timeline.paint_active_cross_preview(ui);
         self.run_tab_drag(ui, p);
         self.run_cross_drag(ui, p);
     }
 
     fn pane_splitters(&mut self, ui: &mut egui::Ui, rects: &[Rect], total_h: f32) {
         let c = theme::colors();
-        let locked = self.layout_locked;
+        let locked = self.pages.locked();
         if locked {
             self.timeline.stacked.resizing_split = None;
         }
@@ -1277,45 +1251,6 @@ impl Workspace {
             if resp.drag_stopped() {
                 self.timeline.stacked.resizing_split = None;
             }
-        }
-    }
-
-    fn source_tab_bar(&mut self, ui: &mut egui::Ui, p: &Project, id: &str, bar: Rect) {
-        let c = theme::colors();
-        ui.painter().rect_filled(bar, 0.0, c.panel_dark);
-        ui.painter().hline(
-            bar.x_range(),
-            bar.bottom() - 1.0,
-            Stroke::new(2.0, SOURCE_BLUE),
-        );
-        let name = tab_name(p, Some(id));
-        let mut close_clicked = false;
-        ui.scope_builder(
-            egui::UiBuilder::new()
-                .max_rect(bar.shrink2(vec2(6.0, 0.0)))
-                .id_salt("stacked-source-bar"),
-            |ui| {
-                ui.horizontal_centered(|ui| {
-                    ui.label(RichText::new(icon::LOCK_SIMPLE).color(SOURCE_BLUE));
-                    ui.label(RichText::new(name).strong().color(SOURCE_BLUE));
-                    ui.label(dim("Source"));
-                    ui.with_layout(EguiLayout::right_to_left(Align::Center), |ui| {
-                        if ui
-                            .add(egui::Button::new(icon::X).frame(false))
-                            .on_hover_text("Close Source Timeline")
-                            .clicked()
-                        {
-                            close_clicked = true;
-                        }
-                    });
-                });
-            },
-        );
-        if close_clicked {
-            self.timeline.stacked.source_open = false;
-            self.timeline.stacked.source_focused = false;
-            self.timeline.stacked.source_selection.clear();
-            self.timeline.stacked.weights.clear();
         }
     }
 
@@ -1531,10 +1466,10 @@ impl Workspace {
         match action {
             Some(BarClick::Activate(ti)) => self.activate_stacked_pane(pi, Some(ti)),
             Some(BarClick::CloseTab(ti)) => {
-                self.save_active_view();
+                self.timeline.save_active_view();
                 let want = self.timeline.stacked.close_tab(pi, ti);
                 if self.timeline.stacked.active_pane != prev_active {
-                    self.load_active_view();
+                    self.timeline.load_active_view();
                 }
                 self.sync_open_timeline(want);
             }
@@ -1543,10 +1478,10 @@ impl Workspace {
                 self.sync_open_timeline(want);
             }
             Some(BarClick::Pick(ti, id)) => {
-                self.save_active_view();
+                self.timeline.save_active_view();
                 let want = self.timeline.stacked.set_tab(pi, ti, id);
                 if self.timeline.stacked.active_pane != prev_active {
-                    self.load_active_view();
+                    self.timeline.load_active_view();
                 }
                 self.sync_open_timeline(want);
             }
@@ -1559,25 +1494,25 @@ impl Workspace {
                 self.timeline.stacked.add_pane(None, ppf);
             }
             Some(BarClick::ClosePane) => {
-                self.save_active_view();
+                self.timeline.save_active_view();
                 if let Ok(want) = self.timeline.stacked.close_pane(pi) {
                     if self.timeline.stacked.active_pane != prev_active {
-                        self.load_active_view();
+                        self.timeline.load_active_view();
                     }
                     self.sync_open_timeline(want);
                 }
             }
             Some(BarClick::Rename(id, name)) => {
-                self.timelines_ui.start_rename(id, name);
+                self.pool.rename_timeline(id, name);
             }
             Some(BarClick::FindInPool(id)) => {
                 let _ = self.find_timeline_in_pool(&id, &ctx);
             }
             Some(BarClick::Duplicate(id)) => {
-                self.save_active_view();
+                self.timeline.save_active_view();
                 let _ = self.timeline.stacked.activate(pi, None);
                 if self.timeline.stacked.active_pane != prev_active {
-                    self.load_active_view();
+                    self.timeline.load_active_view();
                 }
                 self.send("timeline.duplicate", json!({ "timeline": id }));
             }
@@ -1630,10 +1565,10 @@ impl Workspace {
         );
         if let Some(id) = pick {
             let prev = self.timeline.stacked.active_pane;
-            self.save_active_view();
+            self.timeline.save_active_view();
             let want = self.timeline.stacked.set_tab(pi, tab, id);
             if self.timeline.stacked.active_pane != prev {
-                self.load_active_view();
+                self.timeline.load_active_view();
             }
             self.sync_open_timeline(want);
         }
@@ -1769,7 +1704,7 @@ impl Workspace {
         let ruler = Rect::from_min_size(content.min, vec2(content.width(), LOWER_RULER));
         let rows_area = Rect::from_min_max(pos2(content.left(), ruler.bottom() + 2.0), content.max);
         let scale = Scale::anchored(content.left(), scroll, ppf);
-        let edit_height = |t: TrackView<'_>| self.row_height_for(Some(timeline_id), t);
+        let edit_height = |t: TrackView<'_>| self.timeline.row_height_for(Some(timeline_id), t);
         let rows = Rows::layout(
             view,
             rows_area,
@@ -1814,12 +1749,13 @@ impl Workspace {
                 c.text_dim,
             );
         }
-        let tiles = self.tiles.take();
+        let tiles = self.desk.tiles.take();
         let (waveforms, missing) = (self.snap.waveforms.clone(), self.snap.missing.clone());
         let transcribed = self.snap.transcribed.clone();
-        let title_thumbs = self
-            .title_thumbs
-            .prepare_view(ui.ctx(), timeline_id, view, base);
+        let title_thumbs =
+            self.timeline
+                .title_thumbs
+                .prepare_view(ui.ctx(), timeline_id, view, base);
         let empty_keys = Vec::new();
         let assets = Assets {
             tiles: tiles.as_deref(),
@@ -1895,7 +1831,7 @@ impl Workspace {
                 stage,
             );
         }
-        self.tiles = tiles;
+        self.desk.tiles = tiles;
         drop(stage);
         self.timeline.board = board;
         let bottom = rows.span().1.min(rows.area.bottom());
@@ -2025,22 +1961,6 @@ impl Workspace {
         (geo, out)
     }
 
-    fn paint_active_cross_preview(&self, ui: &egui::Ui) {
-        let Some(prev) = &self.timeline.stacked.active_cross_preview else {
-            return;
-        };
-        let Some(geo) = self
-            .timeline
-            .stacked
-            .geos
-            .iter()
-            .find(|g| g.pane == Some(prev.pane))
-        else {
-            return;
-        };
-        paint_cross_drop_box(ui, geo, prev.track, prev.at, prev.len);
-    }
-
     fn run_tab_drag(&mut self, ui: &egui::Ui, p: &Project) {
         let Some((from_p, from_t)) = self.timeline.stacked.tab_drag else {
             return;
@@ -2074,13 +1994,13 @@ impl Workspace {
             self.timeline.stacked.tab_drag = None;
             if let Some(slot) = best {
                 let prev = self.timeline.stacked.active_pane;
-                self.save_active_view();
+                self.timeline.save_active_view();
                 let want = self
                     .timeline
                     .stacked
                     .move_tab(from_p, from_t, slot.pane, slot.index);
                 if self.timeline.stacked.active_pane != prev {
-                    self.load_active_view();
+                    self.timeline.load_active_view();
                 }
                 self.sync_open_timeline(want);
             }
@@ -2173,7 +2093,7 @@ impl Workspace {
                 pos,
                 dst_grab,
                 drag.lead_track,
-                self.snapping(),
+                self.timeline.snapping(),
                 dst_playhead,
             ) {
                 if released {
@@ -2281,6 +2201,73 @@ struct SecondaryOut {
     clicked_clip: Option<(String, bool)>,
     clicked_empty: bool,
     started_drag: Option<CrossDrag>,
+}
+
+impl crate::timeline::TimelineView {
+    fn save_active_view(&mut self) {
+        if let Some(old) = self.stacked.panes.get_mut(self.stacked.active_pane) {
+            old.scroll = self.scroll;
+            old.ppf = self.options.ppf;
+            old.rows_lift = self.rows_lift;
+        }
+    }
+
+    fn load_active_view(&mut self) {
+        if let Some(next) = self.stacked.panes.get(self.stacked.active_pane) {
+            self.scroll = next.scroll;
+            self.options.ppf = next.ppf;
+            self.rows_lift = next.rows_lift;
+        }
+    }
+
+    fn source_tab_bar(&mut self, ui: &mut egui::Ui, p: &Project, id: &str, bar: Rect) {
+        let c = theme::colors();
+        ui.painter().rect_filled(bar, 0.0, c.panel_dark);
+        ui.painter().hline(
+            bar.x_range(),
+            bar.bottom() - 1.0,
+            Stroke::new(2.0, SOURCE_BLUE),
+        );
+        let name = tab_name(p, Some(id));
+        let mut close_clicked = false;
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(bar.shrink2(vec2(6.0, 0.0)))
+                .id_salt("stacked-source-bar"),
+            |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.label(RichText::new(icon::LOCK_SIMPLE).color(SOURCE_BLUE));
+                    ui.label(RichText::new(name).strong().color(SOURCE_BLUE));
+                    ui.label(dim("Source"));
+                    ui.with_layout(EguiLayout::right_to_left(Align::Center), |ui| {
+                        if ui
+                            .add(egui::Button::new(icon::X).frame(false))
+                            .on_hover_text("Close Source Timeline")
+                            .clicked()
+                        {
+                            close_clicked = true;
+                        }
+                    });
+                });
+            },
+        );
+        if close_clicked {
+            self.stacked.source_open = false;
+            self.stacked.source_focused = false;
+            self.stacked.source_selection.clear();
+            self.stacked.weights.clear();
+        }
+    }
+
+    fn paint_active_cross_preview(&self, ui: &egui::Ui) {
+        let Some(prev) = &self.stacked.active_cross_preview else {
+            return;
+        };
+        let Some(geo) = self.stacked.geos.iter().find(|g| g.pane == Some(prev.pane)) else {
+            return;
+        };
+        paint_cross_drop_box(ui, geo, prev.track, prev.at, prev.len);
+    }
 }
 
 #[cfg(test)]

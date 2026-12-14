@@ -2,16 +2,17 @@ use crate::bridge;
 use crate::bridge::Model;
 use crate::bridge::PlayerId;
 use crate::dialog;
-use crate::isolation::{Isolate, heard};
-use crate::placing::{Overlay, target};
+use crate::inspector::isolation::{Isolate, heard};
 use crate::timeline::SpeedDialog;
 use crate::timeline::tools::landing;
+use crate::viewer::placing::{Overlay, target};
 use crate::workspace::{Workspace, dim};
 use eframe::egui;
 use eframe::egui::{Align, Layout, RichText};
 use egui_phosphor::regular::{ARROW_COUNTER_CLOCKWISE, ARROW_DOWN, ARROW_UP, TRASH};
 use serde_json::{Value, json};
 use std::time::Instant;
+use vidcut_commands::GuiPanel;
 use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::generators::{Axis, CENTER};
 use vidcut_project::model::{
@@ -158,7 +159,7 @@ impl Workspace {
         let list = &*self.snap.luts;
         let cleared = group(ui, "LUT", header, |ui| {
             label(ui, "Input LUT", any);
-            pick = crate::luts::combo(ui, "inspector-input-lut", list, now, 170.0).1;
+            pick = crate::library::luts::combo(ui, "inspector-input-lut", list, now, 170.0).1;
             ui.end_row();
         });
         if cleared {
@@ -238,7 +239,8 @@ impl Workspace {
         let download = match needs.is_empty() {
             true => Some(false),
             false => {
-                match crate::speech::ask_download(ctx, "motion-download", &needs, "Download") {
+                match crate::text::speech::ask_download(ctx, "motion-download", &needs, "Download")
+                {
                     Some(true) => Some(true),
                     Some(false) => {
                         self.inspector.finding = None;
@@ -261,7 +263,7 @@ impl Workspace {
     }
 
     pub(super) fn upscale_section(&mut self, ui: &mut egui::Ui, p: &Project, chosen: &[Chosen]) {
-        use crate::upscale::{SHARPNESS, UPSCALERS, label_of, unfit, upscaler_text};
+        use crate::inspector::upscale::{SHARPNESS, UPSCALERS, label_of, unfit, upscaler_text};
         let mut media: Vec<String> = chosen
             .iter()
             .filter_map(|c| p.clip(&c.id))
@@ -506,14 +508,14 @@ impl Workspace {
             .and_then(|c| c.audio.as_ref())
             .map(|a| a.plugins.clone())
             .unwrap_or_default();
-        let plugin_groups = self.plugins_ui.enabled_by_category();
+        let plugin_groups = self.sound.plugins().enabled_by_category();
         let mut plugin_req: Option<(&'static str, Value)> = None;
         let mut open_plugin_idx: Option<usize> = None;
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.label(RichText::new("Audio Plugins").strong());
             ui.menu_button("Add…", |ui| {
-                crate::plugin_window::plugin_category_menu(ui, &plugin_groups, |info| {
+                crate::sound::plugin_window::plugin_category_menu(ui, &plugin_groups, |info| {
                     let ids: Vec<&str> = sounds.iter().map(|s| s.id.as_str()).collect();
                     plugin_req = Some((
                         "plugins.add",
@@ -574,7 +576,8 @@ impl Workspace {
             let _ = self.open_clip_plugin(&first_id, idx, None);
         }
         if normalize {
-            self.open_normalize(sounds.iter().map(|s| s.id.clone()).collect());
+            self.timeline
+                .open_normalize(sounds.iter().map(|s| s.id.clone()).collect());
         }
         if edit_compressor {
             self.open_compressor(sounds.iter().map(|s| s.id.clone()).collect());
@@ -589,7 +592,7 @@ impl Workspace {
 
     pub(super) fn show_boxes(&mut self, chosen: &[Chosen]) {
         let boxes = Overlay::Tool(PictureTool::DynamicZoom);
-        self.timeline.picture_grab.show(boxes);
+        self.viewer.show_tool(boxes);
         let Some(p) = self.project_shared() else {
             return;
         };
@@ -763,8 +766,8 @@ impl Workspace {
                 }
             }
             Act::Boxes => {
-                if self.timeline.picture_grab.tool == Some(PictureTool::DynamicZoom) {
-                    self.timeline.picture_grab.tool = None;
+                if self.viewer.zoom_tool() {
+                    self.viewer.close(GuiPanel::DynamicZoom);
                 } else {
                     self.show_boxes(chosen);
                 }
@@ -962,8 +965,8 @@ impl Workspace {
         };
         self.close_track_form();
         self.inspector.audio_track = next;
-        self.inspector.mixer_seen = self.mixer.selected.clone();
-        self.mixer.picked_track = None;
+        self.inspector.mixer_seen = self.sound.selected_tracks().to_vec();
+        self.sound.take_picked_track();
         self.show_panel(vidcut_commands::GuiPanel::Inspector, ctx);
         Ok(())
     }
@@ -971,10 +974,10 @@ impl Workspace {
     pub(super) fn follow_selection(&mut self) {
         self.prune_pinned();
         let pinned = self.inspector.pinned.is_some();
-        let picked = self.mixer.picked_track.take();
+        let picked = self.sound.take_picked_track();
         let next = next_audio_track(
             picked,
-            &self.mixer.selected,
+            self.sound.selected_tracks(),
             &mut self.inspector.mixer_seen,
             |id| {
                 self.snap
@@ -1014,10 +1017,6 @@ impl Workspace {
         self.inspector.seen = Some(now);
     }
 
-    pub(crate) fn inspector_commits(&self) -> bool {
-        self.inspector.commit
-    }
-
     pub(crate) fn inspector_panel(&mut self, ui: &mut egui::Ui) {
         profiling::function_scope!();
         let focus = ui.ctx().memory(|m| m.focused());
@@ -1055,9 +1054,9 @@ impl Workspace {
             self.inspector.held = None;
         }
         let mut acts = Vec::new();
-        self.settle_tabs(&chosen, &sounds);
+        self.inspector.settle_tabs(&chosen, &sounds);
         let shared = self.project_shared();
-        if self.timeline.track_dialog.is_some() || self.inspector.pinned.is_some() {
+        if self.text.track_dialog_open() || self.inspector.pinned.is_some() {
             self.inspector.audio_track = None;
         }
         if let Some(id) = &self.inspector.audio_track
@@ -1197,7 +1196,7 @@ impl Workspace {
                 ui.set_max_width(ui.available_width() - dialog::scroll_room(ui));
                 let pinned = self.inspector.pinned.is_some();
                 let show_title = !pinned
-                    || (self.timeline.title_dialog.as_ref())
+                    || (self.inspector.title_dialog.as_ref())
                         .is_some_and(|d| Some(d.clip()) == self.inspector.pinned.as_deref());
                 let titled =
                     show_title && (first.is_none() || tab == Tab::Video) && self.title_form(ui);
@@ -1227,7 +1226,7 @@ impl Workspace {
                     self.generator_section(ui, first, &mut acts);
                 }
                 if tab == Tab::Video && !chosen.is_empty() {
-                    let boxes = self.timeline.picture_grab.tool == Some(PictureTool::DynamicZoom);
+                    let boxes = self.viewer.zoom_tool();
                     let at = self.snap.timeline.position;
                     transform(ui, &self.inspector, p, at, &chosen, &mut acts);
                     follow_section(ui, p, &chosen, &mut acts);
@@ -1291,11 +1290,11 @@ impl Workspace {
         else {
             return;
         };
-        let mut action = crate::camera_raw::ClipRawAction::default();
+        let mut action = crate::pool::camera_raw::ClipRawAction::default();
         egui::CollapsingHeader::new("Camera Raw")
             .default_open(true)
             .show(ui, |ui| {
-                action = crate::camera_raw::clip_controls(
+                action = crate::pool::camera_raw::clip_controls(
                     ui,
                     "inspector-raw",
                     &p.settings.camera_raw,
@@ -1319,5 +1318,11 @@ impl Workspace {
         if action.reload_sidecar {
             self.send("raw.sidecar", json!({ "clip": id, "action": "reload" }));
         }
+    }
+}
+
+impl crate::inspector::Inspector {
+    pub(crate) fn inspector_commits(&self) -> bool {
+        self.commit
     }
 }

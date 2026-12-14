@@ -1,0 +1,171 @@
+use crate::bridge;
+use crate::bridge::Model;
+use eframe::egui;
+use serde_json::json;
+use vidcut_project::catalog::DPDFNET_ONNX;
+use vidcut_project::{Project, catalog};
+
+use crate::number::Number;
+use crate::workspace::Workspace;
+use vidcut_project::lookup;
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Isolate {
+    Clips(Vec<String>),
+    Track(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Change {
+    Switch(bool),
+    Amount(f64),
+}
+
+impl Change {
+    fn fields(self) -> (Option<bool>, Option<f64>) {
+        match self {
+            Self::Switch(on) => (Some(on), None),
+            Self::Amount(amount) => (None, Some(amount)),
+        }
+    }
+}
+
+pub(crate) fn heard(p: &Project, clip: &str) -> Option<Option<f64>> {
+    let (ti, ci) = p.find_clip(clip)?;
+    let t = p.tracks.at(ti);
+    let audio = t.clips.at(ci).audio.as_ref()?;
+    Some(
+        audio
+            .voice_isolation
+            .or(t.voice_isolation)
+            .filter(|v| v.on)
+            .map(|v| v.amount),
+    )
+}
+
+#[derive(Default)]
+pub(super) struct IsolationUi {
+    asking: Option<(Isolate, Change)>,
+    dragging: Option<(Isolate, f64)>,
+}
+
+impl Workspace {
+    pub(crate) fn isolate(&mut self, on: Isolate, change: Change) {
+        let on = match on {
+            Isolate::Clips(clips) => {
+                let heard: Vec<String> = self
+                    .project()
+                    .map(|p| {
+                        clips
+                            .into_iter()
+                            .filter(|id| p.clip(id).is_some_and(|c| c.audio.is_some()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if heard.is_empty() {
+                    return;
+                }
+                Isolate::Clips(heard)
+            }
+            track => track,
+        };
+        let (switch, amount) = change.fields();
+        if lookup::isolation_runs(switch, amount)
+            && !bridge::ask().missing(Model::Isolation).is_empty()
+        {
+            self.inspector.isolation.asking = Some((on, change));
+            return;
+        }
+        self.send_isolation(&on, change, false);
+    }
+
+    fn send_isolation(&self, on: &Isolate, change: Change, download: bool) {
+        let (switch, amount) = change.fields();
+        match on {
+            Isolate::Clips(clips) => self.send(
+                "clip.set",
+                json!({
+                    "clips": clips,
+                    "voice_isolation_on": switch,
+                    "voice_isolation": amount,
+                    "download": download,
+                }),
+            ),
+            Isolate::Track(track) => self.send(
+                "track.set",
+                json!({
+                    "track": track,
+                    "voice_isolation_on": switch,
+                    "voice_isolation": amount,
+                    "download": download,
+                }),
+            ),
+        }
+    }
+
+    pub(crate) fn isolation_controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        on: Isolate,
+        amount: Option<f64>,
+        label: &str,
+    ) -> bool {
+        let mut checked = amount.is_some();
+        let toggled = ui.checkbox(&mut checked, label).clicked();
+        if toggled {
+            self.isolate(on.clone(), Change::Switch(checked));
+        }
+        if let Some(stored) = amount {
+            if !bridge::ask().missing(Model::Isolation).is_empty() {
+                let size = catalog::size(DPDFNET_ONNX.bytes);
+                if ui.button(format!("Download Model ({size})")).clicked() {
+                    self.isolate(on, Change::Switch(true));
+                }
+                return toggled;
+            }
+            let mut value = match &self.inspector.isolation.dragging {
+                Some((o, v)) if *o == on => *v,
+                _ => stored,
+            };
+            let r = ui.add(
+                Number::new(&mut value)
+                    .update_while_editing(false)
+                    .range(lookup::ISOLATION)
+                    .speed(0.5)
+                    .fixed_decimals(0)
+                    .prefix("Amount "),
+            );
+            if r.changed() {
+                self.inspector.isolation.dragging = Some((on.clone(), value));
+            }
+            if (r.drag_stopped() || r.lost_focus() || (r.changed() && !r.dragged()))
+                && let Some((o, v)) = self.inspector.isolation.dragging.take()
+                && v != stored
+            {
+                self.isolate(o, Change::Amount(v));
+            }
+        }
+        toggled
+    }
+
+    pub(crate) fn isolation_prompt(&mut self, ctx: &egui::Context) {
+        let Some((on, change)) = self.inspector.isolation.asking.clone() else {
+            return;
+        };
+        let needs = bridge::ask().missing(Model::Isolation);
+        if needs.is_empty() {
+            self.inspector.isolation.asking = None;
+            self.send_isolation(&on, change, false);
+            return;
+        }
+        match crate::text::speech::ask_download(ctx, "voice-isolation-download", &needs, "Download")
+        {
+            Some(true) => {
+                self.inspector.isolation.asking = None;
+                self.send_isolation(&on, change, true);
+            }
+            Some(false) => self.inspector.isolation.asking = None,
+            None => {}
+        }
+    }
+}

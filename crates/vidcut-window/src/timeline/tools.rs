@@ -18,19 +18,19 @@ use crate::bridge::{Audition, MAX_SPEED, PlayerId};
 use crate::export::Ask;
 use crate::number::{Number, slider};
 use crate::shortcuts::Fired;
-use crate::shuttle::Jkl;
 use crate::timeline::geometry::{Bands, Rows, Scale, TrackRect};
+use crate::viewer::shuttle::Jkl;
 use crate::workspace::{Workspace, dim};
 use vidcut_project::lookup::furthest;
 use vidcut_project::model::Edge;
 use vidcut_project::{lookup, model};
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Stripe {
-    pub clip: String,
-    pub start: i64,
-    pub end: i64,
-    pub keep: bool,
+pub(super) struct Stripe {
+    pub(super) clip: String,
+    pub(super) start: i64,
+    pub(super) end: i64,
+    pub(super) keep: bool,
 }
 
 const SHOTS_KEPT: usize = 100;
@@ -54,21 +54,21 @@ struct Shot {
 }
 
 #[derive(Debug)]
-pub struct SilenceDialog {
-    pub clips: Vec<String>,
-    pub detect: Detect,
-    pub threshold_db: f64,
-    pub speech_threshold: f64,
-    pub min_speech: f64,
-    pub pre_head: f64,
-    pub post_tail: f64,
-    pub min: f64,
-    pub pre_frames: i64,
-    pub post_frames: i64,
-    pub min_frames: i64,
-    pub stripes: SharedVec<Stripe>,
+pub(crate) struct SilenceDialog {
+    pub(super) clips: Vec<String>,
+    pub(super) detect: Detect,
+    pub(super) threshold_db: f64,
+    pub(super) speech_threshold: f64,
+    pub(super) min_speech: f64,
+    pub(super) pre_head: f64,
+    pub(super) post_tail: f64,
+    pub(super) min: f64,
+    pub(super) pre_frames: i64,
+    pub(super) post_frames: i64,
+    pub(super) min_frames: i64,
+    pub(super) stripes: SharedVec<Stripe>,
     found: SharedVec<Stripe>,
-    pub error: Option<String>,
+    pub(super) error: Option<String>,
     asked: Option<(Value, Ask)>,
     found_for: Option<Value>,
     held: Option<(usize, Edge)>,
@@ -82,7 +82,7 @@ pub struct SilenceDialog {
 }
 
 impl SilenceDialog {
-    pub fn new(clips: Vec<String>) -> Self {
+    pub(super) fn new(clips: Vec<String>) -> Self {
         Self {
             clips,
             detect: Detect::Level,
@@ -121,7 +121,7 @@ impl SilenceDialog {
         self.redone.clear();
     }
 
-    pub fn params(&self) -> Value {
+    pub(super) fn params(&self) -> Value {
         let mut p = json!({
             "clips": self.clips,
             "detect": self.detect,
@@ -147,7 +147,7 @@ impl SilenceDialog {
         p
     }
 
-    pub fn current(&self) -> bool {
+    pub(super) fn current(&self) -> bool {
         self.found_for.as_ref() == Some(&self.params())
     }
 
@@ -203,15 +203,15 @@ impl SilenceDialog {
         self.keep(self.shot());
     }
 
-    pub fn can_undo(&self) -> bool {
+    pub(crate) fn can_undo(&self) -> bool {
         !self.undone.is_empty()
     }
 
-    pub fn can_redo(&self) -> bool {
+    pub(crate) fn can_redo(&self) -> bool {
         !self.redone.is_empty()
     }
 
-    pub fn undo(&mut self) {
+    pub(crate) fn undo(&mut self) {
         let now = self.shot();
         while let Some(s) = self.undone.pop() {
             if s != now {
@@ -222,7 +222,7 @@ impl SilenceDialog {
         }
     }
 
-    pub fn redo(&mut self) {
+    pub(crate) fn redo(&mut self) {
         let now = self.shot();
         while let Some(s) = self.redone.pop() {
             if s != now {
@@ -233,7 +233,7 @@ impl SilenceDialog {
         }
     }
 
-    pub fn edited(&self) -> bool {
+    pub(super) fn edited(&self) -> bool {
         self.stripes != self.found
     }
 
@@ -241,13 +241,13 @@ impl SilenceDialog {
         self.stripes.iter().filter(|s| !s.keep)
     }
 
-    pub fn cut_parts(&self) -> Value {
+    pub(super) fn cut_parts(&self) -> Value {
         self.cut()
             .map(|s| json!({ "clip": s.clip, "start": s.start, "end": s.end }))
             .collect()
     }
 
-    pub fn spans(&self) -> Vec<lookup::ClipSpans> {
+    pub(super) fn spans(&self) -> Vec<lookup::ClipSpans> {
         let mut out: Vec<lookup::ClipSpans> = Vec::new();
         for s in self.cut() {
             match out.iter_mut().find(|(c, _)| *c == s.clip) {
@@ -258,20 +258,20 @@ impl SilenceDialog {
         out
     }
 
-    pub fn remove_params(&self) -> Value {
+    pub(super) fn remove_params(&self) -> Value {
         let mut p = self.params();
         p["parts"] = self.cut_parts();
         p["cross_fade"] = json!(self.cross_fade);
         p
     }
 
-    pub fn at(&self, frame: i64) -> Option<usize> {
+    pub(super) fn at(&self, frame: i64) -> Option<usize> {
         self.stripes
             .iter()
             .position(|s| s.start <= frame && frame < s.end)
     }
 
-    pub fn next(&self, from: i64, dir: i64) -> Option<i64> {
+    pub(super) fn next(&self, from: i64, dir: i64) -> Option<i64> {
         let starts = self.stripes.iter().map(|s| s.start);
         match dir {
             1 => starts.filter(|&s| s > from).min(),
@@ -324,7 +324,7 @@ fn spot<'a>(painter: &'a Painter, tr: &'a TrackRect, scale: &'a Scale) -> Spot<'
 
 const STRIPE_EDGE: f32 = 5.0;
 
-pub fn stripe_at(
+pub(super) fn stripe_at(
     d: &SilenceDialog,
     p: &Project,
     rows: &Rows,
@@ -367,16 +367,16 @@ pub fn stripe_at(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
-pub enum DynamicMode {
+pub(crate) enum DynamicMode {
     #[default]
     Slip,
     Slide,
 }
 
 #[derive(Debug, Default)]
-pub struct Dynamic {
+pub(crate) struct Dynamic {
     run: Option<(f64, f64, i64)>,
-    pub pending: i64,
+    pub(crate) pending: i64,
     around: Option<Around>,
     stopped: Option<(DynamicTarget, String)>,
     end_edge: bool,
@@ -390,23 +390,23 @@ struct Around {
 }
 
 impl Dynamic {
-    pub fn speed(&self) -> f64 {
+    pub(crate) fn speed(&self) -> f64 {
         self.run.map_or(0.0, |(speed, ..)| speed)
     }
 
-    pub fn running(&self) -> bool {
+    pub(crate) fn running(&self) -> bool {
         self.run.is_some()
     }
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum DynamicTarget {
+pub(crate) enum DynamicTarget {
     Edits(Vec<EditSel>),
     Clips(Vec<String>),
 }
 
 impl DynamicTarget {
-    pub fn lead(&self) -> Option<EditSel> {
+    pub(crate) fn lead(&self) -> Option<EditSel> {
         match self {
             Self::Edits(all) => all.last().copied(),
             Self::Clips(_) => None,
@@ -416,11 +416,16 @@ impl DynamicTarget {
 
 const LANDING: std::time::Duration = std::time::Duration::from_secs(1);
 
-pub fn landing<T: PartialEq>(at: T, since: std::time::Duration, from: T, position: T) -> Option<T> {
+pub(crate) fn landing<T: PartialEq>(
+    at: T,
+    since: std::time::Duration,
+    from: T,
+    position: T,
+) -> Option<T> {
     (position == from && since < LANDING).then_some(at)
 }
 
-pub fn faster(speed: f64, dir: f64, step: f64) -> f64 {
+pub(crate) fn faster(speed: f64, dir: f64, step: f64) -> f64 {
     if speed * dir > 0.0 {
         (speed * step).clamp(-MAX_SPEED, MAX_SPEED)
     } else {
@@ -428,17 +433,20 @@ pub fn faster(speed: f64, dir: f64, step: f64) -> f64 {
     }
 }
 
-pub fn first_clip<'a>(p: &'a Project, ids: &[String]) -> Option<&'a vidcut_project::model::Clip> {
+pub(crate) fn first_clip<'a>(
+    p: &'a Project,
+    ids: &[String],
+) -> Option<&'a vidcut_project::model::Clip> {
     ids.iter()
         .filter_map(|id| p.clip(id))
         .min_by_key(|c| c.start)
 }
 
-pub fn nearer_end(at: i64, start: i64, end: i64) -> bool {
+pub(super) fn nearer_end(at: i64, start: i64, end: i64) -> bool {
     (end - at).abs() <= (at - start).abs()
 }
 
-pub fn heard(
+pub(crate) fn heard(
     p: &Project,
     target: &DynamicTarget,
     mode: (DynamicMode, bool, super::edits::Ripple),
@@ -527,7 +535,7 @@ fn frame_hearing(c: &vidcut_project::model::Clip, heard: f64) -> Option<i64> {
         .min_by(|&x, &y| (at(x) - heard).abs().total_cmp(&(at(y) - heard).abs()))
 }
 
-pub fn slip_room(media_frames: i64, speed: f64, duration: i64) -> i64 {
+pub(super) fn slip_room(media_frames: i64, speed: f64, duration: i64) -> i64 {
     let slowed = match speed.abs() {
         s if s > 0.0 => (media_frames as f64 / s).ceil().min(1e15) as i64,
         _ => 0,
@@ -583,7 +591,7 @@ fn slip_heard(
     })
 }
 
-pub fn dynamic_preview(
+pub(crate) fn dynamic_preview(
     p: &mut Project,
     target: &DynamicTarget,
     (mode, alone, ripple): (DynamicMode, bool, super::edits::Ripple),
@@ -636,13 +644,6 @@ fn silence_reads(p: &Project, clips: &[String]) -> Value {
 }
 
 impl Workspace {
-    pub(crate) fn open_silence(&mut self, clips: Vec<String>) {
-        if clips.is_empty() {
-            return;
-        }
-        self.timeline.silence = Some(SilenceDialog::new(clips));
-    }
-
     pub(super) fn silence_window(&mut self, ctx: &egui::Context) {
         let Some(mut d) = self.timeline.silence.take() else {
             return;
@@ -919,7 +920,7 @@ impl Workspace {
         ));
     }
 
-    pub(crate) fn silence_keys(&mut self, fired: &Fired) {
+    pub(super) fn silence_keys(&mut self, fired: &Fired) {
         let at = self.drawn_playhead();
         let Some(d) = &mut self.timeline.silence else {
             return;
@@ -946,238 +947,6 @@ impl Workspace {
         }
     }
 
-    pub(super) fn stripe_hover(
-        &self,
-        ui: &egui::Ui,
-        p: &Project,
-        rows: &Rows,
-        scale: &Scale,
-    ) -> bool {
-        let Some(d) = &self.timeline.silence else {
-            return false;
-        };
-        let hit = ui
-            .input(|i| i.pointer.hover_pos())
-            .and_then(|pos| stripe_at(d, p, rows, scale, pos, true));
-        match (d.held.is_some(), hit) {
-            (true, _) | (_, Some((_, Some(_)))) => {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-                true
-            }
-            (false, Some((_, None))) => {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                true
-            }
-            (false, None) => false,
-        }
-    }
-
-    pub(super) fn stripe_press(
-        &mut self,
-        ui: &egui::Ui,
-        resp: &egui::Response,
-        p: &Project,
-        rows: &Rows,
-        scale: &Scale,
-    ) -> bool {
-        let Some(d) = &mut self.timeline.silence else {
-            return false;
-        };
-        if resp.drag_started_by(egui::PointerButton::Primary)
-            && let Some(press) = ui.input(|i| i.pointer.press_origin())
-            && let Some((i, edge)) = stripe_at(d, p, rows, scale, press, true)
-        {
-            if edge.is_some() {
-                d.mark();
-            }
-            d.held = edge.map(|e| (i, e));
-            return true;
-        }
-        if resp.clicked()
-            && let Some(pos) = resp.interact_pointer_pos()
-            && let Some((i, _)) = stripe_at(d, p, rows, scale, pos, false)
-        {
-            d.mark();
-            d.stripes[i].keep ^= true;
-            return true;
-        }
-        false
-    }
-
-    pub(super) fn stripe_drag(&mut self, ui: &egui::Ui, p: &Project, scale: &Scale) {
-        let Some(d) = &mut self.timeline.silence else {
-            return;
-        };
-        let Some((i, edge)) = d.held else {
-            return;
-        };
-        let (pos, down) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down()));
-        let (Some(pos), true, Some((lo, hi))) = (pos, down, d.room(i, p)) else {
-            d.held = None;
-            return;
-        };
-        let at = scale.boundary(pos.x);
-        let s = &mut d.stripes[i];
-        let (from, to, edge) = match edge {
-            Edge::Head => (lo, s.end - 1, &mut s.start),
-            Edge::Tail => (s.start + 1, hi, &mut s.end),
-        };
-        if from > to {
-            d.held = None;
-            return;
-        }
-        *edge = at.clamp(from, to);
-        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-    }
-
-    pub(super) fn paint_silence(
-        &self,
-        painter: &Painter,
-        rows: &Rows,
-        scale: &Scale,
-        p: &Project,
-        stage: &mut Stage<'_>,
-    ) {
-        profiling::function_scope!();
-        let Some(d) = &self.timeline.silence else {
-            return;
-        };
-        let cut = Color32::from_rgba_unmultiplied(225, 50, 45, 110);
-        let kept = Color32::from_rgba_unmultiplied(150, 150, 155, 70);
-        let lines = Color32::from_rgba_unmultiplied(205, 205, 210, 120);
-        let mut found: Option<HashMap<&str, Vec<Item>>> = None;
-        let mut on_row = |row: &str| {
-            let found = found.get_or_insert_with(|| {
-                let mut all: HashMap<&str, Vec<Item>> = HashMap::new();
-                for s in d.stripes.iter() {
-                    let Some(track) = stripe_row(p, rows, s) else {
-                        continue;
-                    };
-                    let (items, span) = (all.entry(track).or_default(), (s.start, s.end));
-                    if s.keep {
-                        items.push(Item::filled(span, 0.0, kept));
-                        items.push(Item::striped(span, lines));
-                    } else {
-                        items.push(Item::filled(span, 0.0, cut));
-                    }
-                }
-                all
-            });
-            found.remove(row).unwrap_or_default()
-        };
-        for row in &rows.rows {
-            let Some(t) = p.track(&row.track) else {
-                continue;
-            };
-            let version = stage.version();
-            let same = |was: &StripesFrom| {
-                was.version == version
-                    && SharedVec::ptr_eq(&was.stripes, &d.stripes)
-                    && was.bands == rows.bands
-            };
-            let of = Of::Silence(t.clips.order().row());
-            stage.items(spot(painter, &row.rect, scale), of, same, || {
-                let from = StripesFrom {
-                    version,
-                    stripes: d.stripes.clone(),
-                    bands: rows.bands.clone(),
-                };
-                (from, on_row(&row.track))
-            });
-        }
-        if let Some((held, edge)) = d.held
-            && let Some(s) = d.stripes.get(held)
-            && let Some(row) = stripe_row(p, rows, s).and_then(|t| rows.get(t))
-        {
-            let x = match edge {
-                Edge::Head => scale.xf(s.start),
-                Edge::Tail => scale.xf(s.end),
-            };
-            let line = Stroke::new(2.0, Color32::WHITE);
-            painter.vline(x, row.rect.rect.y_range(), line);
-        }
-    }
-
-    pub(super) fn paint_boring(
-        &self,
-        painter: &Painter,
-        rows: &Rows,
-        scale: &Scale,
-        p: &Project,
-        stage: &mut Stage<'_>,
-    ) {
-        profiling::function_scope!();
-        let o = &self.timeline.options;
-        if !o.boring {
-            return;
-        }
-        let boring = (o.boring_secs * p.fps().as_f64()).round() as i64;
-        let (long, short) = (
-            Color32::from_rgba_unmultiplied(220, 220, 225, 90),
-            Color32::from_rgba_unmultiplied(230, 50, 45, 150),
-        );
-        for row in &rows.rows {
-            let video = p.track(&row.track).filter(|t| t.kind == TrackKind::Video);
-            let Some(t) = video else {
-                continue;
-            };
-            let from = (stage.edition(t.clips.order()), boring, o.jump_frames);
-            let same = |was: &(u64, i64, i64)| *was == from;
-            let of = Of::Boring(t.clips.order().row());
-            stage.items(spot(painter, &row.rect, scale), of, same, || {
-                let items = t.clips.iter().filter_map(|c| {
-                    let color = match analysis::shot(c, boring, o.jump_frames)? {
-                        analysis::Shot::Long => long,
-                        analysis::Shot::Short => short,
-                    };
-                    Some(Item::filled((c.start, c.end()), 2.0, color))
-                });
-                (from, items.collect())
-            });
-        }
-    }
-
-    pub(super) fn boring_window(&mut self, ctx: &egui::Context) {
-        let Some((mut secs, mut frames)) = self.timeline.boring_dialog else {
-            return;
-        };
-        let mut open = true;
-        let (mut analyze, mut cancel) = (false, false);
-        use super::super::dialog;
-        dialog::window(ctx, "Analyze Timeline Edits", &mut open, |ui| {
-            dialog::form(ui, "boring-form", |ui| {
-                dialog::row(ui, "Boring Clips", |ui| {
-                    ui.add(
-                        slider(&mut secs, super::BORING_SECS)
-                            .logarithmic(true)
-                            .suffix(" s"),
-                    );
-                    ui.label(dim("longer shows gray"));
-                });
-                dialog::row(ui, "Jump Cuts", |ui| {
-                    ui.add(slider(&mut frames, super::JUMP_FRAMES).suffix(" frames"));
-                    ui.label(dim("shorter shows red"));
-                });
-            });
-            dialog::footer(ui, |ui| {
-                analyze = dialog::main_button(ui, "Analyze", true);
-                cancel = ui.button("Cancel").clicked();
-            });
-        });
-        if analyze {
-            let o = &mut self.timeline.options;
-            o.boring = true;
-            o.boring_secs = secs;
-            o.jump_frames = frames;
-            o.save();
-            self.timeline.boring_dialog = None;
-        } else if !open || cancel {
-            self.timeline.boring_dialog = None;
-        } else {
-            self.timeline.boring_dialog = Some((secs, frames));
-        }
-    }
-
     pub(crate) fn dynamic_way(&self) -> (DynamicMode, bool, super::edits::Ripple) {
         (
             self.timeline.options.dynamic_mode,
@@ -1199,7 +968,7 @@ impl Workspace {
         (!clips.is_empty()).then_some(DynamicTarget::Clips(clips))
     }
 
-    pub(crate) fn toggle_dynamic(&mut self) {
+    pub(super) fn toggle_dynamic(&mut self) {
         if self.timeline.dynamic.is_some() {
             self.dynamic_stop();
             self.timeline.dynamic = None;
@@ -1210,7 +979,7 @@ impl Workspace {
             && let Some(p) = self.project()
             && p.end() > 0
         {
-            let sel = if self.effects_page.page == Page::Edit {
+            let sel = if self.desk.page == Page::Edit {
                 super::nearest_edit_on(p, self.snap.timeline.position, true).map(|(_, s)| s)
             } else {
                 let at = lookup::nearest_edit(p, self.snap.timeline.position);
@@ -1241,11 +1010,7 @@ impl Workspace {
         }
     }
 
-    fn dynamic_end_edge(&self) -> bool {
-        self.timeline.dynamic.as_ref().is_some_and(|d| d.end_edge)
-    }
-
-    pub fn dynamic_trim_request(&mut self, r: crate::bridge::DynamicTrim, now: f64) {
+    pub(crate) fn dynamic_trim_request(&mut self, r: crate::bridge::DynamicTrim, now: f64) {
         use vidcut_commands::DynamicTrimMode;
         if let Some(mode) = r.mode {
             self.timeline.options.dynamic_mode = match mode {
@@ -1280,7 +1045,7 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn trim_drawn(&self, p: &Project) -> Option<(Project, i64)> {
+    pub(super) fn trim_drawn(&self, p: &Project) -> Option<(Project, i64)> {
         self.dynamic_drawn(p).or_else(|| self.strip_drawn(p))
     }
 
@@ -1296,7 +1061,7 @@ impl Workspace {
         Some((trimmed, at))
     }
 
-    pub(crate) fn dynamic_drawn(&self, p: &Project) -> Option<(Project, i64)> {
+    pub(super) fn dynamic_drawn(&self, p: &Project) -> Option<(Project, i64)> {
         let pending = self.timeline.dynamic.as_ref()?.pending;
         if pending == 0 {
             return None;
@@ -1305,7 +1070,7 @@ impl Workspace {
         let mut trimmed = p.clone();
         let at = dynamic_preview(&mut trimmed, &target, self.dynamic_way(), pending).ok()?;
         let at = match &target {
-            DynamicTarget::Clips(ids) if self.dynamic_end_edge() => {
+            DynamicTarget::Clips(ids) if self.timeline.dynamic_end_edge() => {
                 first_clip(&trimmed, ids).map_or(at, |c| c.end())
             }
             _ => at,
@@ -1323,7 +1088,7 @@ impl Workspace {
         match self.dynamic_target()? {
             DynamicTarget::Edits(all) => all.last().map(|e| e.at),
             DynamicTarget::Clips(ids) => {
-                let end = self.dynamic_end_edge();
+                let end = self.timeline.dynamic_end_edge();
                 let p = self.shown_project()?;
                 first_clip(&p, &ids).map(|c| if end { c.end() } else { c.start })
             }
@@ -1383,7 +1148,7 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn dynamic_stop(&mut self) {
+    pub(super) fn dynamic_stop(&mut self) {
         self.dynamic_commit();
         self.dynamic_to_head();
     }
@@ -1421,7 +1186,7 @@ impl Workspace {
                 let (method, by) = match self.timeline.options.dynamic_mode {
                     DynamicMode::Slip => ("edit.slip", -by),
                     DynamicMode::Slide => {
-                        let attached = self.effects_page.page != Page::Edit;
+                        let attached = self.desk.page != Page::Edit;
                         self.send(
                             "edit.slide",
                             json!({ "clips": ids, "by": by, "attached": attached }),
@@ -1509,7 +1274,7 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn dynamic_tick(&mut self, ctx: &egui::Context) {
+    pub(super) fn dynamic_tick(&mut self, ctx: &egui::Context) {
         profiling::function_scope!();
         if !self.timeline.dynamic.as_ref().is_some_and(Dynamic::running) {
             self.dynamic_hush();
@@ -1581,6 +1346,251 @@ fn next_step_in(speed: f64, fps: f64, elapsed: f64) -> Option<f64> {
     }
     let done = rate * elapsed.max(0.0);
     Some(((done + 0.5).floor() + 0.5 - done) / rate)
+}
+
+impl crate::timeline::TimelineView {
+    pub(super) fn open_silence(&mut self, clips: Vec<String>) {
+        if clips.is_empty() {
+            return;
+        }
+        self.silence = Some(SilenceDialog::new(clips));
+    }
+
+    pub(super) fn stripe_hover(
+        &self,
+        ui: &egui::Ui,
+        p: &Project,
+        rows: &Rows,
+        scale: &Scale,
+    ) -> bool {
+        let Some(d) = &self.silence else {
+            return false;
+        };
+        let hit = ui
+            .input(|i| i.pointer.hover_pos())
+            .and_then(|pos| stripe_at(d, p, rows, scale, pos, true));
+        match (d.held.is_some(), hit) {
+            (true, _) | (_, Some((_, Some(_)))) => {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                true
+            }
+            (false, Some((_, None))) => {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                true
+            }
+            (false, None) => false,
+        }
+    }
+
+    pub(super) fn stripe_press(
+        &mut self,
+        ui: &egui::Ui,
+        resp: &egui::Response,
+        p: &Project,
+        rows: &Rows,
+        scale: &Scale,
+    ) -> bool {
+        let Some(d) = &mut self.silence else {
+            return false;
+        };
+        if resp.drag_started_by(egui::PointerButton::Primary)
+            && let Some(press) = ui.input(|i| i.pointer.press_origin())
+            && let Some((i, edge)) = stripe_at(d, p, rows, scale, press, true)
+        {
+            if edge.is_some() {
+                d.mark();
+            }
+            d.held = edge.map(|e| (i, e));
+            return true;
+        }
+        if resp.clicked()
+            && let Some(pos) = resp.interact_pointer_pos()
+            && let Some((i, _)) = stripe_at(d, p, rows, scale, pos, false)
+        {
+            d.mark();
+            d.stripes[i].keep ^= true;
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn stripe_drag(&mut self, ui: &egui::Ui, p: &Project, scale: &Scale) {
+        let Some(d) = &mut self.silence else {
+            return;
+        };
+        let Some((i, edge)) = d.held else {
+            return;
+        };
+        let (pos, down) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down()));
+        let (Some(pos), true, Some((lo, hi))) = (pos, down, d.room(i, p)) else {
+            d.held = None;
+            return;
+        };
+        let at = scale.boundary(pos.x);
+        let s = &mut d.stripes[i];
+        let (from, to, edge) = match edge {
+            Edge::Head => (lo, s.end - 1, &mut s.start),
+            Edge::Tail => (s.start + 1, hi, &mut s.end),
+        };
+        if from > to {
+            d.held = None;
+            return;
+        }
+        *edge = at.clamp(from, to);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+    }
+
+    pub(super) fn paint_silence(
+        &self,
+        painter: &Painter,
+        rows: &Rows,
+        scale: &Scale,
+        p: &Project,
+        stage: &mut Stage<'_>,
+    ) {
+        profiling::function_scope!();
+        let Some(d) = &self.silence else {
+            return;
+        };
+        let cut = Color32::from_rgba_unmultiplied(225, 50, 45, 110);
+        let kept = Color32::from_rgba_unmultiplied(150, 150, 155, 70);
+        let lines = Color32::from_rgba_unmultiplied(205, 205, 210, 120);
+        let mut found: Option<HashMap<&str, Vec<Item>>> = None;
+        let mut on_row = |row: &str| {
+            let found = found.get_or_insert_with(|| {
+                let mut all: HashMap<&str, Vec<Item>> = HashMap::new();
+                for s in d.stripes.iter() {
+                    let Some(track) = stripe_row(p, rows, s) else {
+                        continue;
+                    };
+                    let (items, span) = (all.entry(track).or_default(), (s.start, s.end));
+                    if s.keep {
+                        items.push(Item::filled(span, 0.0, kept));
+                        items.push(Item::striped(span, lines));
+                    } else {
+                        items.push(Item::filled(span, 0.0, cut));
+                    }
+                }
+                all
+            });
+            found.remove(row).unwrap_or_default()
+        };
+        for row in &rows.rows {
+            let Some(t) = p.track(&row.track) else {
+                continue;
+            };
+            let version = stage.version();
+            let same = |was: &StripesFrom| {
+                was.version == version
+                    && SharedVec::ptr_eq(&was.stripes, &d.stripes)
+                    && was.bands == rows.bands
+            };
+            let of = Of::Silence(t.clips.order().row());
+            stage.items(spot(painter, &row.rect, scale), of, same, || {
+                let from = StripesFrom {
+                    version,
+                    stripes: d.stripes.clone(),
+                    bands: rows.bands.clone(),
+                };
+                (from, on_row(&row.track))
+            });
+        }
+        if let Some((held, edge)) = d.held
+            && let Some(s) = d.stripes.get(held)
+            && let Some(row) = stripe_row(p, rows, s).and_then(|t| rows.get(t))
+        {
+            let x = match edge {
+                Edge::Head => scale.xf(s.start),
+                Edge::Tail => scale.xf(s.end),
+            };
+            let line = Stroke::new(2.0, Color32::WHITE);
+            painter.vline(x, row.rect.rect.y_range(), line);
+        }
+    }
+
+    pub(super) fn paint_boring(
+        &self,
+        painter: &Painter,
+        rows: &Rows,
+        scale: &Scale,
+        p: &Project,
+        stage: &mut Stage<'_>,
+    ) {
+        profiling::function_scope!();
+        let o = &self.options;
+        if !o.boring {
+            return;
+        }
+        let boring = (o.boring_secs * p.fps().as_f64()).round() as i64;
+        let (long, short) = (
+            Color32::from_rgba_unmultiplied(220, 220, 225, 90),
+            Color32::from_rgba_unmultiplied(230, 50, 45, 150),
+        );
+        for row in &rows.rows {
+            let video = p.track(&row.track).filter(|t| t.kind == TrackKind::Video);
+            let Some(t) = video else {
+                continue;
+            };
+            let from = (stage.edition(t.clips.order()), boring, o.jump_frames);
+            let same = |was: &(u64, i64, i64)| *was == from;
+            let of = Of::Boring(t.clips.order().row());
+            stage.items(spot(painter, &row.rect, scale), of, same, || {
+                let items = t.clips.iter().filter_map(|c| {
+                    let color = match analysis::shot(c, boring, o.jump_frames)? {
+                        analysis::Shot::Long => long,
+                        analysis::Shot::Short => short,
+                    };
+                    Some(Item::filled((c.start, c.end()), 2.0, color))
+                });
+                (from, items.collect())
+            });
+        }
+    }
+
+    pub(super) fn boring_window(&mut self, ctx: &egui::Context) {
+        let Some((mut secs, mut frames)) = self.boring_dialog else {
+            return;
+        };
+        let mut open = true;
+        let (mut analyze, mut cancel) = (false, false);
+        use super::super::dialog;
+        dialog::window(ctx, "Analyze Timeline Edits", &mut open, |ui| {
+            dialog::form(ui, "boring-form", |ui| {
+                dialog::row(ui, "Boring Clips", |ui| {
+                    ui.add(
+                        slider(&mut secs, super::BORING_SECS)
+                            .logarithmic(true)
+                            .suffix(" s"),
+                    );
+                    ui.label(dim("longer shows gray"));
+                });
+                dialog::row(ui, "Jump Cuts", |ui| {
+                    ui.add(slider(&mut frames, super::JUMP_FRAMES).suffix(" frames"));
+                    ui.label(dim("shorter shows red"));
+                });
+            });
+            dialog::footer(ui, |ui| {
+                analyze = dialog::main_button(ui, "Analyze", true);
+                cancel = ui.button("Cancel").clicked();
+            });
+        });
+        if analyze {
+            let o = &mut self.options;
+            o.boring = true;
+            o.boring_secs = secs;
+            o.jump_frames = frames;
+            o.save();
+            self.boring_dialog = None;
+        } else if !open || cancel {
+            self.boring_dialog = None;
+        } else {
+            self.boring_dialog = Some((secs, frames));
+        }
+    }
+
+    fn dynamic_end_edge(&self) -> bool {
+        self.dynamic.as_ref().is_some_and(|d| d.end_edge)
+    }
 }
 
 #[cfg(test)]

@@ -30,7 +30,7 @@ struct Lane {
 
 #[derive(Debug, Clone, Copy, Default, Pod, Zeroable)]
 #[repr(C)]
-pub struct Spot {
+pub(in crate::timeline) struct Spot {
     at: u32,
     len: u32,
     coarse: u32,
@@ -68,9 +68,9 @@ impl Room {
     }
 }
 
-pub struct Waves {
-    pub words: Store<u32>,
-    pub spots: Store<Spot>,
+pub(in crate::timeline) struct Waves {
+    pub(in crate::timeline) words: Store<u32>,
+    pub(in crate::timeline) spots: Store<Spot>,
     table: Vec<Spot>,
     unused: Vec<u32>,
     lanes: Uncapped<Key, Lane>,
@@ -80,12 +80,12 @@ pub struct Waves {
     sent: usize,
     full: bool,
     marking: Option<u64>,
-    pub moved: u64,
-    pub late: bool,
+    pub(in crate::timeline) moved: u64,
+    pub(in crate::timeline) late: bool,
 }
 
 impl Waves {
-    pub fn new(gpu: &Gpu) -> Self {
+    pub(in crate::timeline) fn new(gpu: &Gpu) -> Self {
         let most = MOST
             .min(gpu.device.limits().max_storage_buffer_binding_size)
             .min(gpu.device.limits().max_buffer_size);
@@ -106,7 +106,7 @@ impl Waves {
         }
     }
 
-    pub fn begin(&mut self) {
+    pub(in crate::timeline) fn begin(&mut self) {
         self.pass += 1;
         let more = self.sent >= PER_FRAME;
         self.sent = 0;
@@ -123,15 +123,15 @@ impl Waves {
         }
     }
 
-    pub fn unsettled(&self) -> bool {
+    pub(in crate::timeline) fn unsettled(&self) -> bool {
         self.late || self.full
     }
 
-    pub fn coarse(&self, spot: u32) -> bool {
+    pub(in crate::timeline) fn coarse(&self, spot: u32) -> bool {
         self.table[spot as usize].coarse > 0
     }
 
-    pub fn want(
+    pub(in crate::timeline) fn want(
         &mut self,
         gpu: &Gpu,
         wave: &Arc<Waveform>,

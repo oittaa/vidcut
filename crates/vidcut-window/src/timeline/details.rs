@@ -22,7 +22,7 @@ const SECTION: Font = Font::plain(12.0);
 const FLAG: f32 = 9.0;
 
 #[derive(Debug)]
-pub struct Detail {
+pub(super) struct Detail {
     name: Rc<Text>,
     badges: f32,
     length: Rc<Text>,
@@ -32,21 +32,21 @@ pub struct Detail {
     speed: Option<Rc<Text>>,
     flags: u16,
     keyed: bool,
-    pub offline: bool,
+    pub(super) offline: bool,
 }
 
-pub struct Placed<'a> {
-    pub painter: &'a Painter,
-    pub tr: &'a TrackRect,
-    pub scale: &'a Scale,
-    pub assets: &'a Assets<'a>,
-    pub look: Look,
-    pub locked: Option<bool>,
-    pub silent: bool,
+pub(super) struct Placed<'a> {
+    pub(super) painter: &'a Painter,
+    pub(super) tr: &'a TrackRect,
+    pub(super) scale: &'a Scale,
+    pub(super) assets: &'a Assets<'a>,
+    pub(super) look: Look,
+    pub(super) locked: Option<bool>,
+    pub(super) silent: bool,
 }
 
 impl Detail {
-    pub fn of(p: &Project, c: &Clip, assets: &Assets<'_>, texts: &mut Texts) -> Self {
+    pub(super) fn of(p: &Project, c: &Clip, assets: &Assets<'_>, texts: &mut Texts) -> Self {
         use egui_phosphor::regular::{CHAT_TEXT, FILM_STRIP, SQUARES_FOUR, STACK};
         let media = assets.pool.get(c.media.as_str());
         let compound = p.clip_compound(c);
@@ -96,7 +96,14 @@ impl Detail {
         }
     }
 
-    pub fn written(&self, at: &Placed<'_>, c: &Clip, video: Rect, own: Rect, pen: &mut Pen<'_>) {
+    pub(super) fn written(
+        &self,
+        at: &Placed<'_>,
+        c: &Clip,
+        video: Rect,
+        own: Rect,
+        pen: &mut Pen<'_>,
+    ) {
         let Placed {
             tr,
             scale,
@@ -201,7 +208,7 @@ impl Detail {
         }
     }
 
-    pub fn heard(&self, at: &Placed<'_>, c: &Clip, pen: &mut Pen<'_>) {
+    pub(super) fn heard(&self, at: &Placed<'_>, c: &Clip, pen: &mut Pen<'_>) {
         let Placed {
             tr,
             scale,
@@ -251,7 +258,7 @@ fn middle(within: Rect, run: Run) -> eframe::egui::Pos2 {
     placed.min
 }
 
-pub fn is_keyed(c: &Clip) -> bool {
+pub(super) fn is_keyed(c: &Clip) -> bool {
     let sound = c.audio.as_ref();
     sound.is_some_and(|a| a.is_keyed() || a.is_pan_keyed())
         || c.picture.as_ref().is_some_and(|p| p.is_keyed())

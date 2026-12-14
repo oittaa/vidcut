@@ -16,10 +16,10 @@ use crate::number::Number;
 use crate::workspace::Workspace;
 
 #[derive(Debug, Clone)]
-pub struct FadeDialog {
-    pub track: TrackRef,
-    pub at: i64,
-    pub text: String,
+pub(super) struct FadeDialog {
+    pub(super) track: TrackRef,
+    pub(super) at: i64,
+    pub(super) text: String,
 }
 
 fn push_label(p: PushPreset) -> &'static str {
@@ -82,15 +82,20 @@ fn menu<T: Copy + PartialEq>(
     set
 }
 
-pub fn kind(x: &Transition) -> PictureTransition {
+pub(super) fn kind(x: &Transition) -> PictureTransition {
     vidcut_project::transitions::kind_of(x).unwrap_or_default()
 }
 
-pub fn audio_kind(x: &Transition) -> AudioTransition {
+pub(super) fn audio_kind(x: &Transition) -> AudioTransition {
     vidcut_project::transitions::audio_kind_of(x).unwrap_or_default()
 }
 
-pub fn realigned(track: TrackRef, at: i64, (x, sound): (&Transition, bool), align: &str) -> Value {
+pub(super) fn realigned(
+    track: TrackRef,
+    at: i64,
+    (x, sound): (&Transition, bool),
+    align: &str,
+) -> Value {
     json!({
         "at": at,
         "track": track.id(),
@@ -101,7 +106,7 @@ pub fn realigned(track: TrackRef, at: i64, (x, sound): (&Transition, bool), alig
     })
 }
 
-pub fn realigned_audio(track: TrackRef, at: i64, x: &Transition, align: &str) -> Value {
+pub(super) fn realigned_audio(track: TrackRef, at: i64, x: &Transition, align: &str) -> Value {
     json!({
         "at": at,
         "track": track.id(),
@@ -113,7 +118,7 @@ pub fn realigned_audio(track: TrackRef, at: i64, x: &Transition, align: &str) ->
     })
 }
 
-pub fn resized(
+pub(super) fn resized(
     track: &str,
     at: i64,
     (before, after): (i64, i64),
@@ -130,7 +135,7 @@ pub fn resized(
     })
 }
 
-pub fn resized_audio(
+pub(super) fn resized_audio(
     track: &str,
     at: i64,
     (before, after): (i64, i64),
@@ -147,7 +152,7 @@ pub fn resized_audio(
     })
 }
 
-pub fn alignment(x: &Transition) -> &'static str {
+pub(super) fn alignment(x: &Transition) -> &'static str {
     match (x.before, x.after) {
         (0, _) => "start",
         (_, 0) => "end",
@@ -155,7 +160,7 @@ pub fn alignment(x: &Transition) -> &'static str {
     }
 }
 
-pub fn changed(before: i64, after: i64, length: i64, room: (i64, i64)) -> (i64, i64) {
+pub(super) fn changed(before: i64, after: i64, length: i64, room: (i64, i64)) -> (i64, i64) {
     let (b, a) = match (before, after) {
         (0, _) => (0, length),
         (_, 0) => (length, 0),
@@ -168,7 +173,7 @@ pub fn changed(before: i64, after: i64, length: i64, room: (i64, i64)) -> (i64, 
     (b.min(room.0), a.min(room.1))
 }
 
-pub fn shown(frames: i64, fps: Rational, in_frames: bool) -> String {
+pub(super) fn shown(frames: i64, fps: Rational, in_frames: bool) -> String {
     if in_frames {
         frames.to_string()
     } else {
@@ -176,7 +181,7 @@ pub fn shown(frames: i64, fps: Rational, in_frames: bool) -> String {
     }
 }
 
-pub fn typed(text: &str, fps: Rational, in_frames: bool) -> Option<i64> {
+pub(super) fn typed(text: &str, fps: Rational, in_frames: bool) -> Option<i64> {
     let text = text.trim();
     let frames = if in_frames {
         text.parse().ok()?
@@ -194,7 +199,7 @@ fn with_sound(p: &Project, track: TrackRef, at: i64) -> Option<(Transition, bool
 }
 
 impl Workspace {
-    pub(crate) fn selected_transition(&self) -> Option<(EditSel, Transition)> {
+    pub(super) fn selected_transition(&self) -> Option<(EditSel, Transition)> {
         let e = self
             .timeline
             .edit
@@ -246,7 +251,7 @@ impl Workspace {
         true
     }
 
-    pub(crate) fn open_fade_dialog(&mut self) {
+    pub(super) fn open_fade_dialog(&mut self) {
         let Some((e, x)) = self.selected_transition() else {
             return;
         };
@@ -260,7 +265,7 @@ impl Workspace {
         });
     }
 
-    pub(crate) fn transition_menu(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn transition_menu(&mut self, ui: &mut egui::Ui) {
         let Some((e, x)) = self.selected_transition() else {
             ui.close();
             return;
@@ -489,7 +494,7 @@ impl Workspace {
                 egui::ComboBox::from_id_salt("transition-type")
                     .selected_text(name)
                     .show_ui(ui, |ui| {
-                        let cards = crate::transition_browser::GROUPS
+                        let cards = crate::library::transition_browser::GROUPS
                             .iter()
                             .flat_map(|(_, cards)| cards.iter());
                         for (label, k) in cards {
@@ -574,7 +579,7 @@ impl Workspace {
         true
     }
 
-    pub(crate) fn fade_window(&mut self, ctx: &egui::Context) {
+    pub(super) fn fade_window(&mut self, ctx: &egui::Context) {
         let Some(mut d) = self.timeline.fade_dialog.take() else {
             return;
         };

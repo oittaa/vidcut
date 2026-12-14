@@ -425,6 +425,48 @@ if [[ -n "$long" ]]; then
   exit 1
 fi
 
+step "window panels"
+# Each panel of the window has its own folder and keeps its values private. The
+# functions that other panels may call are counted: lower the number when you
+# close one, and do not raise it.
+most_open=843
+window=crates/vidcut-window/src
+open_values=$(
+  while IFS=: read -r f name; do
+    awk -v start="struct $name {" '
+      index($0, start) { inside = 1; found = 1; next }
+      inside && /^}/ { inside = 0 }
+      inside && /^ *pub(\(crate\))? / { printf "%s:%d: %s\n", FILENAME, FNR, $0 }
+      END { if (!found) printf "%s: %s is gone\n", FILENAME, start }' "$window/$f"
+  done <<'PANELS'
+timeline/mod.rs:TimelineView
+viewer.rs:ViewerUi
+pool.rs:PoolUi
+library.rs:LibraryUi
+inspector/controls.rs:Inspector
+text.rs:TextUi
+color/effects_page.rs:EffectsPage
+keyframe_editor/model.rs:Editor
+sound.rs:SoundUi
+export.rs:ExportUi
+pages.rs:PagesUi
+dialogs.rs:DialogsUi
+PANELS
+)
+if [[ -n "$open_values" ]]; then
+  echo "a panel's value is open to the others:" >&2
+  printf '%s\n' "$open_values" | sed 's/^/  /' >&2
+  exit 1
+fi
+open_functions=$(
+  grep -E "^$window/(timeline|viewer|pool|library|inspector|text|color|keyframe_editor|sound|export|pages|dialogs)[./].*rs\$" "$tmp_check/all_files" \
+    | xargs cat | grep -cE '^ *pub(\(crate\))? ((const|unsafe) )*fn '
+)
+if ((open_functions > most_open)); then
+  echo "the panels open $open_functions functions to each other, $most_open at most" >&2
+  exit 1
+fi
+
 step "docs: names and links"
 scripts/check-docs.sh
 

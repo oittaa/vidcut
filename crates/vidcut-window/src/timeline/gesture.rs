@@ -26,15 +26,15 @@ use vidcut_project::lookup::{filmstrip, move_room};
 use vidcut_project::model::Edge;
 use vidcut_project::{lookup, model};
 
-pub const HOVER: Duration = Duration::from_millis(800);
+pub(super) const HOVER: Duration = Duration::from_millis(800);
 
 const VOLUME_FINE: f64 = 0.1;
 
 const AXIS_PX: f32 = 3.0;
 
-pub const SAFE_EDIT_HOLD: Duration = Duration::from_millis(600);
+pub(super) const SAFE_EDIT_HOLD: Duration = Duration::from_millis(600);
 
-pub const HELD_FRAME: Duration = Duration::from_millis(16);
+pub(super) const HELD_FRAME: Duration = Duration::from_millis(16);
 
 const DROP_EDIT_PX: f32 = 6.0;
 
@@ -43,7 +43,7 @@ const TRANSITION_EDGE_PX: f32 = 24.0;
 const TRANSITION_CENTER_PX: f32 = 6.0;
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Gesture {
+pub(crate) enum Gesture {
     Compound {
         compound: String,
         name: String,
@@ -148,7 +148,7 @@ pub enum Gesture {
         cues: Vec<(i64, i64)>,
     },
     Title {
-        template: Box<crate::title_browser::Template>,
+        template: Box<crate::library::title_browser::Template>,
         len: i64,
     },
     Generator {
@@ -231,7 +231,7 @@ pub enum Gesture {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub enum Target {
+pub(super) enum Target {
     #[default]
     None,
     Insert(i64),
@@ -241,39 +241,39 @@ pub enum Target {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Preview {
-    pub request: Option<Value>,
-    pub target: Target,
-    pub ghost: Option<(i64, i64)>,
-    pub snapped: Option<i64>,
-    pub delta: Option<(i64, Option<i64>)>,
-    pub seek: Option<i64>,
-    pub marquee: Option<Rect>,
-    pub blocked: bool,
-    pub row: Option<String>,
-    pub cues: Vec<(i64, i64)>,
-    pub marks: Option<Marks>,
-    pub source_marks: Option<(String, Marks)>,
-    pub marker: Option<(String, i64)>,
-    pub gains: Option<Gains>,
-    pub trims: Vec<Trim>,
-    pub edits: Option<Vec<EditSel>>,
-    pub alone: bool,
-    pub ripple: Ripple,
-    pub fades: Option<Fades>,
-    pub elastic: Option<Elastic>,
-    pub note: Option<String>,
-    pub range: Option<(i64, i64)>,
+pub(crate) struct Preview {
+    pub(crate) request: Option<Value>,
+    pub(super) target: Target,
+    pub(super) ghost: Option<(i64, i64)>,
+    pub(super) snapped: Option<i64>,
+    pub(super) delta: Option<(i64, Option<i64>)>,
+    pub(super) seek: Option<i64>,
+    pub(super) marquee: Option<Rect>,
+    pub(super) blocked: bool,
+    pub(super) row: Option<String>,
+    pub(super) cues: Vec<(i64, i64)>,
+    pub(super) marks: Option<Marks>,
+    pub(super) source_marks: Option<(String, Marks)>,
+    pub(super) marker: Option<(String, i64)>,
+    pub(super) gains: Option<Gains>,
+    pub(crate) trims: Vec<Trim>,
+    pub(super) edits: Option<Vec<EditSel>>,
+    pub(super) alone: bool,
+    pub(super) ripple: Ripple,
+    pub(super) fades: Option<Fades>,
+    pub(super) elastic: Option<Elastic>,
+    pub(super) note: Option<String>,
+    pub(super) range: Option<(i64, i64)>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct LeastStart {
+pub(crate) struct LeastStart {
     along: i64,
     across: i64,
 }
 
 impl LeastStart {
-    pub fn of(p: &Project, clips: &[String], start: i64, gap: bool) -> Self {
+    pub(super) fn of(p: &Project, clips: &[String], start: i64, gap: bool) -> Self {
         let least = |stays| (start + move_room(p, clips, stays, gap)).max(0);
         Self {
             along: least(true),
@@ -283,31 +283,31 @@ impl LeastStart {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Elastic {
-    pub clip: String,
-    pub at: i64,
-    pub to: i64,
-    pub slide: bool,
+pub(super) struct Elastic {
+    pub(super) clip: String,
+    pub(super) at: i64,
+    pub(super) to: i64,
+    pub(super) slide: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Fades {
-    pub clip: String,
-    pub fade_in: Option<SoundFade>,
-    pub fade_out: Option<SoundFade>,
+pub(super) struct Fades {
+    pub(super) clip: String,
+    pub(super) fade_in: Option<SoundFade>,
+    pub(super) fade_out: Option<SoundFade>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Gains {
-    pub clips: Vec<(String, f64)>,
-    pub keys: Vec<(String, Vec<Keyframe>)>,
-    pub picked: Vec<(String, i64)>,
-    pub shown: f64,
-    pub y: Option<f32>,
+pub(super) struct Gains {
+    pub(super) clips: Vec<(String, f64)>,
+    pub(super) keys: Vec<(String, Vec<Keyframe>)>,
+    pub(super) picked: Vec<(String, i64)>,
+    pub(super) shown: f64,
+    pub(super) y: Option<f32>,
 }
 
 impl Preview {
-    pub fn has_moved(&self) -> bool {
+    pub(super) fn has_moved(&self) -> bool {
         !self.trims.is_empty()
             || self.elastic.is_some()
             || self.marks.is_some()
@@ -317,7 +317,7 @@ impl Preview {
             || self.fades.is_some()
     }
 
-    pub fn same_move(&self, other: &Self) -> bool {
+    pub(super) fn same_move(&self, other: &Self) -> bool {
         if !self.trims.is_empty() || !other.trims.is_empty() {
             return self.trims == other.trims
                 && self.alone == other.alone
@@ -338,7 +338,7 @@ impl Preview {
             && self.fades == other.fades
     }
 
-    pub fn moved(&self, p: &Project) -> Option<Project> {
+    pub(crate) fn moved(&self, p: &Project) -> Option<Project> {
         if !self.trims.is_empty() {
             return applied(p, &self.trims, self.alone, self.ripple).ok();
         }
@@ -400,16 +400,16 @@ impl Preview {
     }
 }
 
-pub struct Ctx<'a> {
-    pub project: &'a Project,
-    pub scale: Scale,
-    pub rows: &'a Rows,
-    pub snap: Option<&'a Snap>,
-    pub safe_edit: bool,
-    pub alone: bool,
-    pub edit_page: bool,
-    pub ripple: Ripple,
-    pub selected: &'a [String],
+pub(super) struct Ctx<'a> {
+    pub(super) project: &'a Project,
+    pub(super) scale: Scale,
+    pub(super) rows: &'a Rows,
+    pub(super) snap: Option<&'a Snap>,
+    pub(super) safe_edit: bool,
+    pub(super) alone: bool,
+    pub(super) edit_page: bool,
+    pub(super) ripple: Ripple,
+    pub(super) selected: &'a [String],
 }
 
 impl Ctx<'_> {
@@ -439,7 +439,7 @@ fn request(method: &str, params: Value) -> Option<Value> {
     Some(json!({ "method": method, "params": params }))
 }
 
-pub fn swipe(from: f64, dx: f32, ppf: f64, drag_content: bool, end: i64) -> f64 {
+pub(super) fn swipe(from: f64, dx: f32, ppf: f64, drag_content: bool, end: i64) -> f64 {
     let frames = f64::from(dx) / ppf;
     let to = if drag_content {
         from - frames
@@ -450,20 +450,20 @@ pub fn swipe(from: f64, dx: f32, ppf: f64, drag_content: bool, end: i64) -> f64 
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Drag {
-    pub gesture: Gesture,
-    pub press: Pos2,
-    pub fine: bool,
-    pub keys: Modifiers,
-    pub from_source_clip: bool,
-    pub ripple_flipped: bool,
-    pub selected_ranges: Vec<vidcut_commands::FrameRange>,
+pub(crate) struct Drag {
+    pub(crate) gesture: Gesture,
+    pub(crate) press: Pos2,
+    pub(super) fine: bool,
+    pub(super) keys: Modifiers,
+    pub(crate) from_source_clip: bool,
+    pub(super) ripple_flipped: bool,
+    pub(super) selected_ranges: Vec<vidcut_commands::FrameRange>,
     hover: Option<(String, Instant)>,
     blocked_since: Option<Instant>,
 }
 
 impl Drag {
-    pub fn new(gesture: Gesture, press: Pos2) -> Self {
+    pub(super) fn new(gesture: Gesture, press: Pos2) -> Self {
         Self {
             gesture,
             press,
@@ -477,7 +477,7 @@ impl Drag {
         }
     }
 
-    pub fn update(&mut self, pos: Pos2, now: Instant, ctx: &Ctx) -> Preview {
+    pub(super) fn update(&mut self, pos: Pos2, now: Instant, ctx: &Ctx) -> Preview {
         match &mut self.gesture {
             Gesture::Volume {
                 clips,
@@ -691,7 +691,7 @@ impl Drag {
                 let room = bridge::ask()
                     .dissolve_room(ctx.project, track, *at)
                     .unwrap_or((*before, *after));
-                let (b, a) = crate::trim_strips::grown(*before, *after, grow, room);
+                let (b, a) = crate::timeline::trim_strips::grown(*before, *after, grow, room);
                 let edge = if *end { a - after } else { before - b };
                 let track_obj = ctx.project.track(track);
                 let is_audio = track_obj.is_some_and(|t| t.kind == TrackKind::Audio);
@@ -972,7 +972,7 @@ impl Drag {
         }
     }
 
-    pub fn finish(&mut self, pos: Pos2, now: Instant, ctx: &Ctx) -> Option<Value> {
+    pub(super) fn finish(&mut self, pos: Pos2, now: Instant, ctx: &Ctx) -> Option<Value> {
         self.update(pos, now, ctx).request
     }
 }
@@ -1004,7 +1004,7 @@ fn rate_stretch_bounds(c: &Clip) -> (i64, i64) {
     (min_dur, max_dur)
 }
 
-pub(crate) fn effective_ripple(p: &Project, how: Ripple, flipped: bool) -> Ripple {
+pub(super) fn effective_ripple(p: &Project, how: Ripple, flipped: bool) -> Ripple {
     if !flipped {
         return how;
     }
@@ -1516,7 +1516,7 @@ fn kinds(ctx: &Ctx, keys: Modifiers, only: (bool, bool)) -> (bool, bool) {
     }
 }
 
-pub(crate) fn media_mismatch_note(
+pub(super) fn media_mismatch_note(
     p: &Project,
     media: &Media,
     audio_stream: Option<u32>,

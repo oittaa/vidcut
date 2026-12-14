@@ -15,12 +15,12 @@ const BUTTON: f32 = 20.0;
 const LEAST: f32 = 160.0;
 
 #[derive(Debug, Clone)]
-pub struct TakePanel {
-    pub clip: String,
-    pub picked: Option<usize>,
-    pub rect: Rect,
-    pub slipping: Option<(usize, f32)>,
-    pub seen: bool,
+pub(super) struct TakePanel {
+    pub(super) clip: String,
+    pub(super) picked: Option<usize>,
+    pub(super) rect: Rect,
+    pub(super) slipping: Option<(usize, f32)>,
+    pub(super) seen: bool,
 }
 
 fn label(p: &Project, s: &TakeSource) -> String {
@@ -48,7 +48,7 @@ fn sources(c: &Clip, takes: &Takes) -> Vec<TakeSource> {
 }
 
 impl Workspace {
-    pub(crate) fn open_takes(&mut self, c: &Clip) {
+    pub(super) fn open_takes(&mut self, c: &Clip) {
         if c.takes.is_none() {
             self.send("take.create", json!({ "clip": c.id }));
         }
@@ -61,7 +61,7 @@ impl Workspace {
         });
     }
 
-    pub(crate) fn close_takes(&mut self, p: &Project) {
+    pub(super) fn close_takes(&mut self, p: &Project) {
         let Some(panel) = self.timeline.takes.take() else {
             return;
         };
@@ -76,7 +76,7 @@ impl Workspace {
     }
 
     pub(crate) fn take_clip_menu(&mut self, ui: &mut egui::Ui) {
-        let edit = self.effects_page.page == Page::Edit;
+        let edit = self.desk.page == Page::Edit;
         let one = match &self.snap.selection.clips[..] {
             [id] => self.project().and_then(|p| p.clip(id).cloned()),
             _ => None,
@@ -103,15 +103,6 @@ impl Workspace {
             self.send("take.finalize", json!({ "clip": c.id }));
             ui.close();
         }
-    }
-
-    pub(crate) fn take_drop(&mut self, pos: egui::Pos2) -> Option<String> {
-        let panel = self.timeline.takes.as_mut()?;
-        if !panel.rect.contains(pos) {
-            return None;
-        }
-        panel.picked = None;
-        Some(panel.clip.clone())
     }
 
     pub(super) fn take_panel(&mut self, ui: &egui::Ui, p: &Project, layout: &Layout) {
@@ -261,5 +252,16 @@ impl Workspace {
         if close {
             self.close_takes(p);
         }
+    }
+}
+
+impl crate::timeline::TimelineView {
+    pub(super) fn take_drop(&mut self, pos: egui::Pos2) -> Option<String> {
+        let panel = self.takes.as_mut()?;
+        if !panel.rect.contains(pos) {
+            return None;
+        }
+        panel.picked = None;
+        Some(panel.clip.clone())
     }
 }

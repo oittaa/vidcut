@@ -1,7 +1,7 @@
 use super::geometry::{Rows, Scale};
 use super::gesture::{Drag, Gesture, Preview};
 use crate::bridge;
-use crate::compound::NewCompound;
+use crate::pool::compound::NewCompound;
 use crate::theme;
 use crate::workspace::Workspace;
 use eframe::egui;
@@ -26,7 +26,7 @@ impl Workspace {
     ) -> Option<(TrackRef, i64, i64)> {
         let r = rows.at(pos.y)?;
         let track = TrackRef::of(&r.track)?;
-        if self.effects_page.page != Page::Edit && track != TrackRef::MAIN {
+        if self.desk.page != Page::Edit && track != TrackRef::MAIN {
             return None;
         }
         let t = p.track(&r.track).filter(|t| !t.locked)?;
@@ -34,7 +34,7 @@ impl Workspace {
         Some((track, a, b))
     }
 
-    pub(crate) fn selected_gap(&self, p: &Project) -> Option<(TrackRef, i64, i64)> {
+    pub(super) fn selected_gap(&self, p: &Project) -> Option<(TrackRef, i64, i64)> {
         let (track, a, b) = self.timeline.gap?;
         let sel = &self.snap.selection;
         let alone =
@@ -57,7 +57,7 @@ impl Workspace {
             return;
         };
         let rect = Rect::from_x_y_ranges(scale.xf(a)..=scale.xf(b), row.rect.rect.y_range());
-        match self.effects_page.page {
+        match self.desk.page {
             Page::Edit => painter.rect_filled(rect, 0.0, Color32::from_white_alpha(40)),
             _ => painter.rect_stroke(
                 rect.shrink(1.0),
@@ -112,11 +112,11 @@ impl Workspace {
         let Some((track, a, b)) = self.selected_gap(p) else {
             return false;
         };
-        let edit = self.effects_page.page == Page::Edit;
+        let edit = self.desk.page == Page::Edit;
         if lift || !(edit || p.settings.ripple_on) {
             return true;
         }
-        match self.effects_page.page {
+        match self.desk.page {
             Page::Edit => self.send(
                 "edit.delete_range",
                 json!({ "range": format!("{a}f..{b}f"), "across": true, "track": track.id() }),
@@ -196,7 +196,7 @@ impl Workspace {
         if specs.is_empty() {
             return;
         }
-        let edit = self.effects_page.page == Page::Edit;
+        let edit = self.desk.page == Page::Edit;
         if ui.button("Delete Ranges").clicked() {
             self.send(
                 "edit.delete_ranges",
@@ -212,7 +212,7 @@ impl Workspace {
             ui.close();
         }
         if ui.button("Copy Ranges").clicked() {
-            self.clip_selection(ui.ctx(), crate::clipboard::Clipping::Copy);
+            self.clip_selection(ui.ctx(), crate::timeline::clipboard::Clipping::Copy);
             ui.close();
         }
         if ui.button("Clear Ranges").clicked() {
@@ -303,7 +303,7 @@ impl Workspace {
             ui,
             &bindings.named("Cut", Action::Cut),
             "edit.cut",
-            json!({ "clips": clips, "lift": self.effects_page.page == Page::Edit }),
+            json!({ "clips": clips, "lift": self.desk.page == Page::Edit }),
         );
         let pasted = self.snap.copied_clip.is_some();
         let paste = bindings.named("Paste Attributes…", Action::PasteAttributes);
@@ -320,7 +320,7 @@ impl Workspace {
             ui,
             &bindings.named("Delete", Action::Delete),
             "edit.delete",
-            json!({ "clips": clips, "lift": self.effects_page.page == Page::Edit }),
+            json!({ "clips": clips, "lift": self.desk.page == Page::Edit }),
         );
         item(
             ui,
@@ -328,9 +328,7 @@ impl Workspace {
             "edit.delete",
             json!({ "clips": clips, "lift": true }),
         );
-        let linkable = self
-            .project()
-            .filter(|_| self.effects_page.page != Page::Cut);
+        let linkable = self.project().filter(|_| self.desk.page != Page::Cut);
         let linking = linkable.and_then(|p| self.link_action(p, &clips));
         let fixes = linkable.and_then(|p| lookup::linked::fixes(p, &c.id));
         if linking.is_some() || fixes.is_some() {
@@ -352,7 +350,7 @@ impl Workspace {
             ];
             for ((label, how), on) in names.into_iter().zip(on) {
                 if ui.add_enabled(on, egui::Button::new(label)).clicked() {
-                    let gap = self.effects_page.page == Page::Edit;
+                    let gap = self.desk.page == Page::Edit;
                     self.send(
                         "edit.resync",
                         json!({ "clip": c.id, "how": how, "gap": gap }),
@@ -363,7 +361,7 @@ impl Workspace {
         }
         if c.compound.is_some() {
             ui.separator();
-            let cut_page = self.effects_page.page == Page::Cut;
+            let cut_page = self.desk.page == Page::Cut;
             if !cut_page {
                 item(
                     ui,
@@ -380,7 +378,7 @@ impl Workspace {
             self.clip_angle_menu(ui, c);
         }
         let able = (self.project()).is_some_and(|p| lookup::takes::able(p, c).is_ok());
-        if self.effects_page.page == Page::Edit && able {
+        if self.desk.page == Page::Edit && able {
             ui.separator();
             if ui.button("Take Selector").clicked() {
                 self.open_takes(c);
@@ -394,7 +392,7 @@ impl Workspace {
         }
         match attributes {
             Some(true) => self.open_paste_attributes(clips.clone()),
-            Some(false) => self.open_remove_attributes(clips.clone()),
+            Some(false) => self.timeline.open_remove_attributes(clips.clone()),
             None => {}
         }
         ui.separator();
@@ -406,7 +404,8 @@ impl Workspace {
             .clicked()
         {
             let (fps, drop) = self.new_compound_rate();
-            self.new_compound = Some(NewCompound::new(clips.clone(), fps, drop));
+            self.pool
+                .ask_compound(NewCompound::new(clips.clone(), fps, drop));
             ui.close();
         }
         if lookup::picture::has_picture(c) {
@@ -421,7 +420,7 @@ impl Workspace {
                     PictureTool::DynamicZoom,
                 ),
             ] {
-                let label = match (action, self.effects_page.page) {
+                let label = match (action, self.desk.page) {
                     (Action::Transform, Page::Cut) => label.to_string(),
                     _ => bindings.named(label, action),
                 };
@@ -430,8 +429,8 @@ impl Workspace {
                     if !(c.start..c.end()).contains(&at) {
                         self.send("player.seek", json!({ "at": c.start }));
                     }
-                    let shown = crate::placing::Overlay::Tool(tool);
-                    self.timeline.picture_grab.show(shown);
+                    let shown = crate::viewer::placing::Overlay::Tool(tool);
+                    self.viewer.show_tool(shown);
                     ui.close();
                 }
             }
@@ -478,26 +477,26 @@ impl Workspace {
                 ui.close();
             }
         }
-        if self.effects_page.page == Page::Audio && c.takes_speed() && !sounding.is_empty() {
+        if self.desk.page == Page::Audio && c.takes_speed() && !sounding.is_empty() {
             self.elastic_menu(ui, &sounding);
         }
         if let Some(first) = sounding.first() {
             let heard = self
                 .project()
-                .and_then(|p| crate::isolation::heard(p, first))
+                .and_then(|p| crate::inspector::isolation::heard(p, first))
                 .flatten();
-            let on = crate::isolation::Isolate::Clips(sounding.clone());
+            let on = crate::inspector::isolation::Isolate::Clips(sounding.clone());
             let label = bindings.named("Voice Isolation", Action::VoiceIsolation);
             if self.isolation_controls(ui, on, heard, &label) {
                 ui.close();
             }
             ui.menu_button("Audio Operations", |ui| {
                 if ui.button("Ripple Delete Silence…").clicked() {
-                    self.open_silence(clips.clone());
+                    self.timeline.open_silence(clips.clone());
                     ui.close();
                 }
                 if ui.button("Normalize Audio Levels…").clicked() {
-                    self.open_normalize(sounding.clone());
+                    self.timeline.open_normalize(sounding.clone());
                     ui.close();
                 }
                 ui.separator();
@@ -514,7 +513,7 @@ impl Workspace {
                     }
                 }
                 if ui.button("Batch Fades…").clicked() {
-                    self.open_batch_fades(sounding.clone());
+                    self.timeline.open_batch_fades(sounding.clone());
                     ui.close();
                 }
             });
@@ -552,6 +551,7 @@ impl Workspace {
             .copied()
             .filter(|w| waves.iter().all(|x| x == w));
         let shown = self
+            .timeline
             .elastic_clip(&p)
             .is_some_and(|v| sounding.iter().any(|id| id == v));
         let keyed = sounding
@@ -571,7 +571,7 @@ impl Workspace {
                         self.send("clip.set", json!({ "clips": sounding, "elastic_wave": w }));
                     }
                     if !w.is_off() {
-                        self.view_elastic(&p, Some(first));
+                        self.timeline.view_elastic(&p, Some(first));
                     } else if shown {
                         self.timeline.elastic_view = None;
                     }
@@ -583,7 +583,8 @@ impl Workspace {
             }
             ui.separator();
             if ui.selectable_label(shown, "Elastic View").clicked() {
-                self.view_elastic(&p, (!shown).then_some(first.as_str()));
+                self.timeline
+                    .view_elastic(&p, (!shown).then_some(first.as_str()));
                 ui.close();
             }
             if ui
@@ -701,83 +702,6 @@ impl Workspace {
         painter.galley(at, galley, Color32::WHITE);
     }
 
-    pub(crate) fn start_bin_drag(&mut self, path: &str, press: Pos2) {
-        if path.is_empty() {
-            return;
-        }
-        self.timeline.snap_flipped = false;
-        self.timeline.drag = Some(ActiveDrag::new(
-            Drag::new(
-                Gesture::Bin {
-                    path: path.to_string(),
-                },
-                press,
-            ),
-            false,
-        ));
-    }
-
-    pub(crate) fn start_media_drag(
-        &mut self,
-        (media, range): (&str, (i64, i64)),
-        rest: Vec<(String, (i64, i64))>,
-        grab: usize,
-        press: Pos2,
-    ) {
-        self.start_media_stream_drag((media, range), rest, grab, None, press);
-    }
-
-    pub(crate) fn start_media_stream_drag(
-        &mut self,
-        (media, range): (&str, (i64, i64)),
-        rest: Vec<(String, (i64, i64))>,
-        grab: usize,
-        audio_stream: Option<u32>,
-        press: Pos2,
-    ) {
-        if range.1 <= range.0 {
-            return;
-        }
-        self.timeline.snap_flipped = false;
-        self.timeline.drag = Some(ActiveDrag::new(
-            Drag::new(
-                Gesture::Media {
-                    media: media.to_string(),
-                    range,
-                    video_only: audio_stream.is_none() && self.video_only,
-                    audio_only: audio_stream.is_some() || self.audio_only,
-                    audio_stream,
-                    rest,
-                    grab,
-                },
-                press,
-            ),
-            false,
-        ));
-    }
-
-    pub(crate) fn start_compound_drag(
-        &mut self,
-        (compound, nested): (&str, bool),
-        name: &str,
-        len: i64,
-        press: Pos2,
-    ) {
-        self.timeline.snap_flipped = false;
-        self.timeline.drag = Some(ActiveDrag::new(
-            Drag::new(
-                Gesture::Compound {
-                    compound: compound.to_string(),
-                    name: name.to_string(),
-                    len,
-                    nested,
-                },
-                press,
-            ),
-            false,
-        ));
-    }
-
     pub(crate) fn start_subtitle_drag(&mut self, media: &str, press: Pos2) {
         let Some(p) = self.project_shared() else {
             return;
@@ -817,116 +741,6 @@ impl Workspace {
                 },
                 press,
             ),
-            false,
-        ));
-    }
-
-    pub(crate) fn start_title_drag(
-        &mut self,
-        p: &Project,
-        template: crate::title_browser::Template,
-        press: Pos2,
-    ) {
-        self.timeline.snap_flipped = false;
-        self.timeline.drag = Some(ActiveDrag::new(
-            Drag::new(
-                Gesture::Title {
-                    template: Box::new(template),
-                    len: lookup::titles::default_length(p),
-                },
-                press,
-            ),
-            false,
-        ));
-    }
-
-    pub(crate) fn start_generator_drag(
-        &mut self,
-        (kind, settings, label): (
-            vidcut_project::model::GeneratorKind,
-            vidcut_commands::GeneratorSettings,
-            String,
-        ),
-        len: i64,
-        press: Pos2,
-    ) {
-        self.timeline.snap_flipped = false;
-        self.timeline.drag = Some(ActiveDrag::new(
-            Drag::new(
-                Gesture::Generator {
-                    kind,
-                    settings,
-                    label,
-                    len,
-                },
-                press,
-            ),
-            false,
-        ));
-    }
-
-    pub(crate) fn start_adjustment_drag(&mut self, len: i64, press: Pos2) {
-        self.timeline.snap_flipped = false;
-        self.timeline.drag = Some(ActiveDrag::new(
-            Drag::new(Gesture::Adjustment { len }, press),
-            false,
-        ));
-    }
-
-    pub(crate) fn start_transition_drag(
-        &mut self,
-        (kind, label): (vidcut_project::model::PictureTransition, &'static str),
-        press: Pos2,
-    ) {
-        self.timeline.snap_flipped = false;
-        self.timeline.drag = Some(ActiveDrag::new(
-            Drag::new(Gesture::Transition { kind, label }, press),
-            false,
-        ));
-    }
-
-    pub(crate) fn start_audio_transition_drag(
-        &mut self,
-        (kind, label): (vidcut_project::model::AudioTransition, &'static str),
-        press: Pos2,
-    ) {
-        self.timeline.snap_flipped = false;
-        self.timeline.drag = Some(ActiveDrag::new(
-            Drag::new(Gesture::AudioTransition { kind, label }, press),
-            false,
-        ));
-    }
-
-    pub(crate) fn start_effect_drag(
-        &mut self,
-        (kind, label): (vidcut_project::model::EffectType, &'static str),
-        press: Pos2,
-    ) {
-        self.timeline.snap_flipped = false;
-        self.timeline.drag = Some(ActiveDrag::new(
-            Drag::new(Gesture::Effect { kind, label }, press),
-            false,
-        ));
-    }
-
-    pub(crate) fn start_audio_plugin_drag(
-        &mut self,
-        format: vidcut_project::model::PluginFormat,
-        id: String,
-        label: String,
-        press: Pos2,
-    ) {
-        self.timeline.snap_flipped = false;
-        self.timeline.drag = Some(ActiveDrag::new(
-            Drag::new(Gesture::AudioPlugin { format, id, label }, press),
-            false,
-        ));
-    }
-
-    pub(crate) fn start_look_drag(&mut self, name: String, press: Pos2) {
-        self.timeline.snap_flipped = false;
-        self.timeline.drag = Some(ActiveDrag::new(
-            Drag::new(Gesture::Look { name }, press),
             false,
         ));
     }
@@ -1045,5 +859,194 @@ impl Workspace {
                 theme::colors().text_dim,
             );
         }
+    }
+}
+
+impl crate::timeline::TimelineView {
+    pub(crate) fn start_bin_drag(&mut self, path: &str, press: Pos2) {
+        if path.is_empty() {
+            return;
+        }
+        self.snap_flipped = false;
+        self.drag = Some(ActiveDrag::new(
+            Drag::new(
+                Gesture::Bin {
+                    path: path.to_string(),
+                },
+                press,
+            ),
+            false,
+        ));
+    }
+
+    pub(crate) fn start_media_drag(
+        &mut self,
+        (media, range): (&str, (i64, i64)),
+        rest: Vec<(String, (i64, i64))>,
+        grab: usize,
+        press: Pos2,
+    ) {
+        self.start_media_stream_drag((media, range), rest, grab, None, press);
+    }
+
+    pub(crate) fn start_media_stream_drag(
+        &mut self,
+        (media, range): (&str, (i64, i64)),
+        rest: Vec<(String, (i64, i64))>,
+        grab: usize,
+        audio_stream: Option<u32>,
+        press: Pos2,
+    ) {
+        if range.1 <= range.0 {
+            return;
+        }
+        self.snap_flipped = false;
+        self.drag = Some(ActiveDrag::new(
+            Drag::new(
+                Gesture::Media {
+                    media: media.to_string(),
+                    range,
+                    video_only: audio_stream.is_none() && self.video_only,
+                    audio_only: audio_stream.is_some() || self.audio_only,
+                    audio_stream,
+                    rest,
+                    grab,
+                },
+                press,
+            ),
+            false,
+        ));
+    }
+
+    pub(crate) fn start_compound_drag(
+        &mut self,
+        (compound, nested): (&str, bool),
+        name: &str,
+        len: i64,
+        press: Pos2,
+    ) {
+        self.snap_flipped = false;
+        self.drag = Some(ActiveDrag::new(
+            Drag::new(
+                Gesture::Compound {
+                    compound: compound.to_string(),
+                    name: name.to_string(),
+                    len,
+                    nested,
+                },
+                press,
+            ),
+            false,
+        ));
+    }
+
+    pub(crate) fn start_title_drag(
+        &mut self,
+        p: &Project,
+        template: crate::library::title_browser::Template,
+        press: Pos2,
+    ) {
+        self.snap_flipped = false;
+        self.drag = Some(ActiveDrag::new(
+            Drag::new(
+                Gesture::Title {
+                    template: Box::new(template),
+                    len: lookup::titles::default_length(p),
+                },
+                press,
+            ),
+            false,
+        ));
+    }
+
+    pub(crate) fn start_generator_drag(
+        &mut self,
+        (kind, settings, label): (
+            vidcut_project::model::GeneratorKind,
+            vidcut_commands::GeneratorSettings,
+            String,
+        ),
+        len: i64,
+        press: Pos2,
+    ) {
+        self.snap_flipped = false;
+        self.drag = Some(ActiveDrag::new(
+            Drag::new(
+                Gesture::Generator {
+                    kind,
+                    settings,
+                    label,
+                    len,
+                },
+                press,
+            ),
+            false,
+        ));
+    }
+
+    pub(crate) fn start_adjustment_drag(&mut self, len: i64, press: Pos2) {
+        self.snap_flipped = false;
+        self.drag = Some(ActiveDrag::new(
+            Drag::new(Gesture::Adjustment { len }, press),
+            false,
+        ));
+    }
+
+    pub(crate) fn start_transition_drag(
+        &mut self,
+        (kind, label): (vidcut_project::model::PictureTransition, &'static str),
+        press: Pos2,
+    ) {
+        self.snap_flipped = false;
+        self.drag = Some(ActiveDrag::new(
+            Drag::new(Gesture::Transition { kind, label }, press),
+            false,
+        ));
+    }
+
+    pub(crate) fn start_audio_transition_drag(
+        &mut self,
+        (kind, label): (vidcut_project::model::AudioTransition, &'static str),
+        press: Pos2,
+    ) {
+        self.snap_flipped = false;
+        self.drag = Some(ActiveDrag::new(
+            Drag::new(Gesture::AudioTransition { kind, label }, press),
+            false,
+        ));
+    }
+
+    pub(crate) fn start_effect_drag(
+        &mut self,
+        (kind, label): (vidcut_project::model::EffectType, &'static str),
+        press: Pos2,
+    ) {
+        self.snap_flipped = false;
+        self.drag = Some(ActiveDrag::new(
+            Drag::new(Gesture::Effect { kind, label }, press),
+            false,
+        ));
+    }
+
+    pub(crate) fn start_audio_plugin_drag(
+        &mut self,
+        format: vidcut_project::model::PluginFormat,
+        id: String,
+        label: String,
+        press: Pos2,
+    ) {
+        self.snap_flipped = false;
+        self.drag = Some(ActiveDrag::new(
+            Drag::new(Gesture::AudioPlugin { format, id, label }, press),
+            false,
+        ));
+    }
+
+    pub(crate) fn start_look_drag(&mut self, name: String, press: Pos2) {
+        self.snap_flipped = false;
+        self.drag = Some(ActiveDrag::new(
+            Drag::new(Gesture::Look { name }, press),
+            false,
+        ));
     }
 }

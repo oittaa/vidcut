@@ -734,7 +734,7 @@ pub(super) fn node_header(
         });
     });
     header.response.container_context_menu(|ui| {
-        if let Some(side) = crate::effects_page::view_on_menu(ui, view.0, view.1, &n.name) {
+        if let Some(side) = crate::color::effects_page::view_on_menu(ui, view.0, view.1, &n.name) {
             acts.push(Act::ViewOn(side));
         }
     });
@@ -772,12 +772,12 @@ impl Workspace {
             ui.label(dim("No clip at the playhead"));
             return;
         };
-        let mut comp = crate::effects_page::stored_composition(&clip);
+        let mut comp = crate::color::effects_page::stored_composition(&clip);
         vidcut_project::text_modifiers::tag_clip_context(&mut comp, &p, &clip);
-        self.typed_text_plus(&mut comp, &clip.id);
+        self.inspector.typed_text_plus(&mut comp, &clip.id);
         let picked: Vec<usize> = self
-            .effects_page
-            .nodes
+            .color
+            .nodes()
             .iter()
             .filter_map(|name| comp.index(name))
             .collect();
@@ -786,10 +786,10 @@ impl Workspace {
             return;
         }
         let at = self.page_at();
-        let active_name = self.effects_page.picked().map(str::to_owned);
+        let active_name = self.color.picked().map(str::to_owned);
         let text_selection = active_name
             .as_deref()
-            .and_then(|name| self.text_plus_selection(&clip.id, name));
+            .and_then(|name| self.inspector.text_plus_selection(&clip.id, name));
         let sight = Sight {
             trackers: hooks(&comp),
             pixels: {
@@ -841,15 +841,15 @@ impl Workspace {
                 }
             }
         }
-        let active = self.effects_page.picked().map(str::to_owned);
+        let active = self.color.picked().map(str::to_owned);
         let open = active.is_some();
         let shown: Vec<Node> = picked
             .iter()
             .map(|&k| comp.nodes[k].sampled(source))
             .collect();
-        let element = self.effects_page.element;
+        let element = self.color.element();
         let viewed = self.viewers_now();
-        let keys = crate::effects_page::view_keys(&self.snap.bindings);
+        let keys = crate::color::effects_page::view_keys(&self.snap.bindings);
         let mut all: Vec<Vec<Act>> = Vec::new();
         egui::ScrollArea::vertical()
             .auto_shrink([false, true])
@@ -1464,13 +1464,13 @@ impl Workspace {
                 Act::NodeReset => self.send_node("comp.reset", clip, stored, json!({})),
                 Act::ViewOn(side) => self.view_on(&stored.name, side),
                 Act::NodeActive => {
-                    let mut nodes = self.effects_page.nodes.clone();
+                    let mut nodes = self.color.nodes().to_vec();
                     nodes.retain(|x| *x != stored.name);
                     nodes.push(stored.name.clone());
                     self.send("gui.nodes", json!({ "nodes": nodes }));
                 }
                 Act::Element(e) => {
-                    let nodes = self.effects_page.nodes.clone();
+                    let nodes = self.color.nodes().to_vec();
                     self.send("gui.nodes", json!({ "nodes": nodes, "element": e }));
                 }
                 _ => {}
@@ -1573,24 +1573,6 @@ impl Workspace {
         };
         self.send_node("comp.set", clip, shown, params);
     }
-
-    pub(crate) fn node_preview(&self, comp: &mut Composition, source: f64) {
-        let Some(h) = &self.inspector.held else {
-            return;
-        };
-        let k = match h.field {
-            Key::Node(k, ..) | Key::Part(k, ..) => k,
-            Key::Effect(n, ..) => match slot_node(n) {
-                Some(k) => k,
-                None => return,
-            },
-            _ => return,
-        };
-        let Some(n) = comp.nodes.get_mut(k) else {
-            return;
-        };
-        apply_node_preview(n, h.field, h.value, source);
-    }
 }
 
 pub(super) fn apply_node_preview(n: &mut Node, field: Key, value: f64, source: f64) {
@@ -1675,5 +1657,25 @@ pub(super) fn apply_node_preview(n: &mut Node, field: Key, value: f64, source: f
             }
         }
         _ => {}
+    }
+}
+
+impl crate::inspector::Inspector {
+    pub(crate) fn node_preview(&self, comp: &mut Composition, source: f64) {
+        let Some(h) = &self.held else {
+            return;
+        };
+        let k = match h.field {
+            Key::Node(k, ..) | Key::Part(k, ..) => k,
+            Key::Effect(n, ..) => match slot_node(n) {
+                Some(k) => k,
+                None => return,
+            },
+            _ => return,
+        };
+        let Some(n) = comp.nodes.get_mut(k) else {
+            return;
+        };
+        apply_node_preview(n, h.field, h.value, source);
     }
 }

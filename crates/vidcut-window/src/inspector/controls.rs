@@ -1,7 +1,7 @@
 use crate::bridge::Model;
 use crate::bridge::Picked;
 use crate::number::Number;
-use crate::placing::{ease_label, mode_label};
+use crate::viewer::placing::{ease_label, mode_label};
 use crate::viewer::timecode_input;
 use crate::{dialog, theme};
 use eframe::egui;
@@ -205,14 +205,14 @@ pub(super) struct Gained {
     pub(super) to: f64,
 }
 
-#[derive(Debug, Default)]
-pub struct Inspector {
+#[derive(Default)]
+pub(crate) struct Inspector {
     pub(super) held: Option<Held>,
     pub(super) landing: Option<Landing>,
     pub(super) gained: Option<Gained>,
     pub(super) retimed: Option<Retimed>,
     pub(super) ripple: Option<bool>,
-    pub(crate) seen: Option<(Picked, Picked)>,
+    pub(super) seen: Option<(Picked, Picked)>,
     pub(super) focus: Option<egui::Id>,
     pub(super) moved: bool,
     pub(super) commit: bool,
@@ -221,9 +221,8 @@ pub struct Inspector {
     pub(super) naming: Option<Naming>,
     pub(super) find_open: bool,
     pub(super) finding: Option<Finding>,
-    pub(crate) reframing: crate::reframe::Reframing,
-    pub(crate) stopping: Option<bool>,
-    pub(crate) pattern_picked: Option<(String, String, usize)>,
+    pub(super) stopping: Option<bool>,
+    pub(super) pattern_picked: Option<(String, String, usize)>,
     pub(super) tab: Tab,
     pub(super) effect_picked: Option<usize>,
     pub(super) effect_shut: bool,
@@ -231,12 +230,71 @@ pub struct Inspector {
     pub(super) marks: Vec<(usize, Option<Part>, EffectValue, KeyMark)>,
     pub(super) watched: Option<(std::sync::Weak<Project>, Picked)>,
     pub(super) timeline: vidcut_project::model::TimelineSpace,
-    pub(crate) audio_track: Option<String>,
+    pub(super) audio_track: Option<String>,
     pub(super) mixer_seen: Vec<String>,
-    pub(crate) pinned: Option<String>,
+    pub(super) pinned: Option<String>,
+    pub(super) looks: crate::inspector::looks::Looks,
+    pub(super) isolation: crate::inspector::isolation::IsolationUi,
+    pub(super) models_asking: Option<(
+        &'static str,
+        serde_json::Value,
+        Vec<vidcut_project::catalog::Need>,
+    )>,
+    pub(super) path_settings: crate::inspector::path_settings::PathSettingsUi,
+    pub(super) leveler: Option<crate::inspector::leveler::GainDrag>,
+    pub(super) steady: Option<crate::inspector::stabilize::Drag>,
+    pub(super) noise: Option<crate::inspector::noise::NoiseDialog>,
+    pub(super) reverb: Option<crate::inspector::reverb::ReverbDialog>,
+    pub(super) title_dialog: Option<crate::inspector::titles::TitleDialog>,
+    pub(super) adding_title: Option<crate::export::Ask>,
+    pub(super) text_plus: crate::inspector::text_plus_text::TextPlusText,
 }
 
 impl Inspector {
+    pub(crate) fn is_pinned(&self) -> bool {
+        self.pinned.is_some()
+    }
+
+    pub(crate) fn forget_clip(&mut self) {
+        (self.pinned, self.seen) = (None, None);
+    }
+
+    pub(crate) fn looks(&mut self) -> &mut crate::inspector::looks::Looks {
+        &mut self.looks
+    }
+
+    pub(crate) fn pattern(&mut self) -> &mut Option<(String, String, usize)> {
+        &mut self.pattern_picked
+    }
+
+    pub(crate) fn stopping(&self) -> bool {
+        self.stopping.is_some()
+    }
+
+    pub(crate) fn add_title_after(&mut self, ask: crate::export::Ask) {
+        self.adding_title = Some(ask);
+    }
+
+    pub(crate) fn title_dialog(&self) -> Option<&crate::inspector::titles::TitleDialog> {
+        self.title_dialog.as_ref()
+    }
+
+    pub(crate) fn title_dialog_mut(
+        &mut self,
+    ) -> Option<&mut crate::inspector::titles::TitleDialog> {
+        self.title_dialog.as_mut()
+    }
+
+    pub(crate) fn insert_open(&self) -> bool {
+        self.reverb.as_ref().is_some_and(|d| d.on_insert())
+            || self.noise.as_ref().is_some_and(|d| d.on_insert())
+    }
+
+    pub(crate) fn close_inserts(&mut self) {
+        self.reverb = self.reverb.take().filter(|d| !d.on_insert());
+        self.noise = self.noise.take().filter(|d| !d.on_insert());
+    }
+
     pub(crate) fn node_effect_dragging(&self) -> bool {
         self.held.is_some() || self.tinted.as_ref().is_some_and(|t| t.clip.is_empty())
     }
@@ -543,7 +601,7 @@ pub(super) fn link_button(ui: &mut egui::Ui, lit: bool, acts: &mut Vec<Act>) {
     }
 }
 
-pub(crate) fn link_toggle(ui: &mut egui::Ui, lit: bool) -> bool {
+pub(super) fn link_toggle(ui: &mut egui::Ui, lit: bool) -> bool {
     let icon = if lit { LINK_SIMPLE } else { LINK_SIMPLE_BREAK };
     let b = ui.add(egui::Button::selectable(lit, icon));
     b.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, lit, "Link Zoom"));
@@ -560,13 +618,13 @@ pub(super) fn keyed_look(off: bool) -> Look<'static> {
 }
 
 #[derive(Debug, Clone, Default)]
-pub(crate) struct KeyMark {
+pub(super) struct KeyMark {
     pub(super) on: bool,
     pub(super) prev: bool,
     pub(super) next: bool,
 }
 
-pub(crate) enum KeyClick {
+pub(super) enum KeyClick {
     Step(i64),
     Toggle,
     Ease(Ease),
@@ -582,7 +640,7 @@ pub(super) fn tinted_diamond(on: bool, color: egui::Color32) -> egui::Button<'st
     egui::Button::selectable(on, icon).frame(false)
 }
 
-pub(crate) fn key_buttons(
+pub(super) fn key_buttons(
     ui: &mut egui::Ui,
     keys: &KeyMark,
     eases: &[Ease],
@@ -634,7 +692,7 @@ pub(super) fn frame_mark(keys: &[Keyframe], at: i64) -> KeyMark {
     }
 }
 
-pub(crate) fn mark(c: &Clip, keys: &[Keyframe], at: i64) -> KeyMark {
+pub(super) fn mark(c: &Clip, keys: &[Keyframe], at: i64) -> KeyMark {
     let time = |k: &Keyframe| c.key_time(k.frame).round() as i64;
     KeyMark {
         on: keys.iter().any(|k| time(k) == at),
@@ -1020,7 +1078,7 @@ pub(super) fn mask_value_json(m: &EffectMask) -> Value {
         "rotation": m.rotation,
         "soft": m.soft,
         "invert": m.invert,
-        "follow": m.follow.as_ref().map_or(Value::Null, crate::placing::follow_json),
+        "follow": m.follow.as_ref().map_or(Value::Null, crate::viewer::placing::follow_json),
     })
 }
 

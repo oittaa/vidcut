@@ -1,7 +1,7 @@
 use crate::inspector::Shape as Frame;
 use crate::number::slider;
-use crate::placing::ease_label;
 use crate::theme;
+use crate::viewer::placing::ease_label;
 use crate::workspace::{Workspace, dim};
 use eframe::egui;
 use eframe::egui::{
@@ -1202,7 +1202,7 @@ pub(super) fn listed(names: &[&str]) -> String {
 }
 
 pub(super) fn send_eases(ws: &Workspace, mut parts: Vec<(&'static str, Value)>) {
-    if ws.key_editor.flat_off {
+    if ws.keys.flat_off {
         for (_, params) in &mut parts {
             params["flat"] = json!(false);
         }

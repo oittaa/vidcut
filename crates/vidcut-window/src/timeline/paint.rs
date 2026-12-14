@@ -27,31 +27,31 @@ use crate::{theme, tiles};
 use vidcut_project::lookup;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Look {
-    pub names: bool,
-    pub durations: bool,
-    pub status: bool,
-    pub speed_keyframes: bool,
-    pub clip_view: ClipView,
-    pub waveforms: bool,
-    pub wave: Wave,
-    pub below: bool,
-    pub target: bool,
-    pub fades: bool,
-    pub lanes: bool,
-    pub layers: bool,
-    pub volume: bool,
-    pub elastic: bool,
-    pub flags: u16,
+pub(super) struct Look {
+    pub(super) names: bool,
+    pub(super) durations: bool,
+    pub(super) status: bool,
+    pub(super) speed_keyframes: bool,
+    pub(super) clip_view: ClipView,
+    pub(super) waveforms: bool,
+    pub(super) wave: Wave,
+    pub(super) below: bool,
+    pub(super) target: bool,
+    pub(super) fades: bool,
+    pub(super) lanes: bool,
+    pub(super) layers: bool,
+    pub(super) volume: bool,
+    pub(super) elastic: bool,
+    pub(super) flags: u16,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Wave {
-    pub centered: bool,
-    pub full: bool,
-    pub borders: bool,
-    pub zoom: f32,
-    pub style: vidcut_commands::WaveformStyle,
+pub(super) struct Wave {
+    pub(super) centered: bool,
+    pub(super) full: bool,
+    pub(super) borders: bool,
+    pub(super) zoom: f32,
+    pub(super) style: vidcut_commands::WaveformStyle,
 }
 
 impl Default for Wave {
@@ -66,19 +66,19 @@ impl Default for Wave {
     }
 }
 
-pub struct Assets<'a> {
-    pub tiles: Option<&'a dyn Strips>,
-    pub missing: &'a HashSet<String>,
-    pub transcribed: &'a HashSet<String>,
-    pub pool: &'a MediaPool,
-    pub titles: &'a HashMap<String, egui::TextureId>,
-    pub keys: &'a [(String, i64)],
-    pub audio_trim: Option<&'a HashSet<String>>,
-    pub sync: bool,
-    pub pointer: Option<Pos2>,
-    pub fading: Option<&'a str>,
-    pub elastic_view: Option<&'a str>,
-    pub hovered_media: Option<&'a str>,
+pub(super) struct Assets<'a> {
+    pub(super) tiles: Option<&'a dyn Strips>,
+    pub(super) missing: &'a HashSet<String>,
+    pub(super) transcribed: &'a HashSet<String>,
+    pub(super) pool: &'a MediaPool,
+    pub(super) titles: &'a HashMap<String, egui::TextureId>,
+    pub(super) keys: &'a [(String, i64)],
+    pub(super) audio_trim: Option<&'a HashSet<String>>,
+    pub(super) sync: bool,
+    pub(super) pointer: Option<Pos2>,
+    pub(super) fading: Option<&'a str>,
+    pub(super) elastic_view: Option<&'a str>,
+    pub(super) hovered_media: Option<&'a str>,
 }
 
 impl Assets<'_> {
@@ -87,14 +87,14 @@ impl Assets<'_> {
     }
 }
 
-pub const PULSE: f64 = 1.0;
-pub const PULSE_STEP: std::time::Duration = std::time::Duration::from_millis(40);
+pub(super) const PULSE: f64 = 1.0;
+pub(super) const PULSE_STEP: std::time::Duration = std::time::Duration::from_millis(40);
 
-pub fn pulse(time: f64) -> f32 {
+pub(super) fn pulse(time: f64) -> f32 {
     (0.66 + 0.06 * (time * std::f64::consts::TAU / PULSE).cos()) as f32
 }
 
-pub fn marker_color(name: &str) -> Color32 {
+pub(crate) fn marker_color(name: &str) -> Color32 {
     match name {
         "red" => Color32::from_rgb(220, 70, 60),
         "green" => Color32::from_rgb(90, 190, 90),
@@ -120,7 +120,7 @@ fn darker(c: Color32, k: f32) -> Color32 {
     Color32::from_rgb(f(c.r()), f(c.g()), f(c.b()))
 }
 
-pub fn ink_on(fill: Color32) -> Color32 {
+pub(super) fn ink_on(fill: Color32) -> Color32 {
     let luma = 0.299 * fill.r() as f32 + 0.587 * fill.g() as f32 + 0.114 * fill.b() as f32;
     match luma > 140.0 {
         true => Color32::from_gray(16),
@@ -160,7 +160,7 @@ const CACHE_LINE: f32 = 3.0;
 const TO_CACHE: Color32 = Color32::from_rgb(225, 60, 60);
 const CACHED: Color32 = Color32::from_rgb(60, 130, 235);
 
-pub fn cache_line(
+pub(super) fn cache_line(
     painter: &Painter,
     rect: Rect,
     scale: &Scale,
@@ -188,7 +188,14 @@ pub fn cache_line(
     });
 }
 
-pub fn export_bar(painter: &Painter, rect: Rect, scale: &Scale, a: i64, done: i64, paused: bool) {
+pub(super) fn export_bar(
+    painter: &Painter,
+    rect: Rect,
+    scale: &Scale,
+    a: i64,
+    done: i64,
+    paused: bool,
+) {
     if done <= 0 {
         return;
     }
@@ -209,7 +216,7 @@ pub fn export_bar(painter: &Painter, rect: Rect, scale: &Scale, a: i64, done: i6
     );
 }
 
-pub fn cache_reasons(rect: Rect, scale: &Scale, line: &[Part], pos: Pos2) -> Option<String> {
+pub(super) fn cache_reasons(rect: Rect, scale: &Scale, line: &[Part], pos: Pos2) -> Option<String> {
     let near = (rect.bottom() - 2.0 * CACHE_LINE..=rect.bottom() + 1.0).contains(&pos.y);
     if !near || !rect.x_range().contains(pos.x) {
         return None;
@@ -233,7 +240,7 @@ pub(crate) fn preview_mark(painter: &Painter, x: f32, top: f32, bottom: f32) {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn ruler(
+pub(super) fn ruler(
     painter: &Painter,
     rect: Rect,
     scale: &Scale,
@@ -368,7 +375,7 @@ fn cut((at, x): (i64, &Transition)) -> Item {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn track(
+pub(super) fn track(
     painter: &Painter,
     tr: &TrackRect,
     scale: &Scale,
@@ -1037,7 +1044,7 @@ fn filmstrip(
     }
 }
 
-pub fn wave_columns(
+pub(crate) fn wave_columns(
     painter: &Painter,
     rect: Rect,
     style: vidcut_commands::WaveformStyle,
@@ -1065,7 +1072,7 @@ pub fn wave_columns(
     }
 }
 
-pub(crate) fn band_fractions(bands: [f32; 3]) -> Option<(f32, f32)> {
+pub(super) fn band_fractions(bands: [f32; 3]) -> Option<(f32, f32)> {
     let low = bands[0].max(0.0);
     let mid = bands[1].max(0.0) * 1.25;
     let high = bands[2].max(0.0) * 1.8;
@@ -1078,7 +1085,7 @@ pub(crate) fn band_fractions(bands: [f32; 3]) -> Option<(f32, f32)> {
     Some((f_low, f_mid))
 }
 
-pub fn paint_wave_column(
+pub(crate) fn paint_wave_column(
     painter: &Painter,
     x: f32,
     (top, bottom, anchor): (f32, f32, f32),
@@ -1107,7 +1114,7 @@ pub fn paint_wave_column(
     }
 }
 
-pub(crate) fn column_bounds(rect: Rect, centered: bool, (lo, hi): (f32, f32)) -> (f32, f32, f32) {
+pub(super) fn column_bounds(rect: Rect, centered: bool, (lo, hi): (f32, f32)) -> (f32, f32, f32) {
     match centered {
         true => {
             let (mid, half) = (rect.center().y, (rect.height() / 2.0 - 1.0).max(0.0));
@@ -1122,12 +1129,12 @@ pub(crate) fn column_bounds(rect: Rect, centered: bool, (lo, hi): (f32, f32)) ->
     }
 }
 
-pub fn playhead_shadow_span(at: f64, pre: u32, post: u32) -> Option<(f64, f64)> {
+pub(super) fn playhead_shadow_span(at: f64, pre: u32, post: u32) -> Option<(f64, f64)> {
     let (pre, post) = (f64::from(pre), f64::from(post));
     (pre + post > 0.0).then_some((at - pre, at + post))
 }
 
-pub fn playhead_shadow(painter: &Painter, left: f32, right: f32, ruler: Rect, bottom: f32) {
+pub(super) fn playhead_shadow(painter: &Painter, left: f32, right: f32, ruler: Rect, bottom: f32) {
     let a = left.clamp(ruler.left(), ruler.right());
     let b = right.clamp(ruler.left(), ruler.right());
     if b <= a {
@@ -1140,7 +1147,7 @@ pub fn playhead_shadow(painter: &Painter, left: f32, right: f32, ruler: Rect, bo
     );
 }
 
-pub fn playhead(painter: &Painter, x: f32, ruler: Rect, bottom: f32, color: Color32) {
+pub(crate) fn playhead(painter: &Painter, x: f32, ruler: Rect, bottom: f32, color: Color32) {
     theme::playhead_glow(painter, [pos2(x, ruler.top()), pos2(x, bottom)], color);
     painter.line_segment(
         [pos2(x, ruler.top()), pos2(x, bottom)],
@@ -1157,7 +1164,7 @@ pub fn playhead(painter: &Painter, x: f32, ruler: Rect, bottom: f32, color: Colo
     ));
 }
 
-pub fn preview(painter: &Painter, rows: &Rows, scale: &Scale, p: &Project, pv: &Preview) {
+pub(super) fn preview(painter: &Painter, rows: &Rows, scale: &Scale, p: &Project, pv: &Preview) {
     let track = pv.row.as_deref().unwrap_or(vidcut_project::model::MAIN);
     let tr = rows.rect_of(track);
     let rect = tr.rect;
@@ -1238,7 +1245,7 @@ pub fn preview(painter: &Painter, rows: &Rows, scale: &Scale, p: &Project, pv: &
     }
 }
 
-pub fn marquee(painter: &Painter, rect: Rect) {
+pub(crate) fn marquee(painter: &Painter, rect: Rect) {
     painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_white_alpha(20));
     painter.rect_stroke(
         rect,
@@ -1248,7 +1255,7 @@ pub fn marquee(painter: &Painter, rect: Rect) {
     );
 }
 
-pub fn selection_ranges(
+pub(super) fn selection_ranges(
     painter: &Painter,
     rows: &Rows,
     scale: &Scale,
@@ -1282,13 +1289,13 @@ pub fn selection_ranges(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TrimPointer {
+pub(super) enum TrimPointer {
     End,
     Start,
     Roll,
 }
 
-pub fn trim_pointer(painter: &Painter, at: Pos2, kind: TrimPointer) {
+pub(super) fn trim_pointer(painter: &Painter, at: Pos2, kind: TrimPointer) {
     let (h, serif, reach, head) = (9.0, 4.0, 11.0, 4.0);
     let bracket = |x: f32, side: f32| {
         vec![
@@ -1333,12 +1340,12 @@ pub fn trim_pointer(painter: &Painter, at: Pos2, kind: TrimPointer) {
     }
 }
 
-pub(crate) fn marks(
+pub(super) fn marks(
     painter: &Painter,
     rows: &Rows,
     scale: &Scale,
     p: &Project,
-    m: &crate::history::Marks,
+    m: &crate::dialogs::history::Marks,
 ) {
     let accent = theme::colors().accent;
     let fill = accent.gamma_multiply(0.22 * m.strength);

@@ -79,12 +79,12 @@ impl Tray {
 impl Workspace {
     pub(super) fn tray_clip(&self, p: &Project) -> Option<Clip> {
         let order = &self.snap.selection.order;
-        active_tray_clip(order, self.key_editor.clip.as_deref()).find_map(|id| p.key_holder(id))
+        active_tray_clip(order, self.keys.clip.as_deref()).find_map(|id| p.key_holder(id))
     }
 
     pub(super) fn tray(&mut self, p: &Arc<Project>) -> Rc<Tray> {
         let order = &self.snap.selection.order;
-        let e = &mut self.key_editor;
+        let e = &mut self.keys;
         let kept = e.laid.as_ref().filter(|t| {
             std::ptr::eq(t.project.as_ptr(), Arc::as_ptr(p))
                 && t.filter == e.tray_filter
@@ -143,10 +143,10 @@ impl Workspace {
     }
 
     pub(crate) fn tray_height(&mut self, spacing: &egui::style::Spacing) -> f32 {
-        if !self.key_tray {
+        if !self.pages.key_tray() {
             return 0.0;
         }
-        let rows = if self.key_editor.tray_graph {
+        let rows = if self.keys.tray_graph {
             TRAY_ROWS
         } else {
             let rows = self.project_shared().map_or(0, |p| self.tray(&p).rows);
@@ -173,7 +173,7 @@ impl Workspace {
                 ui.set_height((top(tray.clips.len()) - spacing.item_spacing.y).max(0.0));
                 let area = ui.max_rect();
                 let shown = tray.within(view.y_range(), &spacing);
-                let boxed = (self.key_editor.boxing.as_ref())
+                let boxed = (self.keys.boxing.as_ref())
                     .and_then(|b| tray.clips.iter().position(|id| *id == b.clip))
                     .filter(|i| !shown.contains(i));
                 for i in shown.chain(boxed) {
@@ -190,7 +190,7 @@ impl Workspace {
                     let (clip, lanes, shift) = active;
                     let frame = shape(p, &c);
                     if c.id == clip.id {
-                        let held = self.key_editor.clip.as_deref() == Some(c.id.as_str());
+                        let held = self.keys.clip.as_deref() == Some(c.id.as_str());
                         let shift = shift.filter(|_| held);
                         self.key_rows(ui, &c, lanes, plot, &frame, shift);
                     } else {

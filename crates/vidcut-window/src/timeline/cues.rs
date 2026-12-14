@@ -14,7 +14,7 @@ use super::{header_button, icon, paint};
 use crate::bridge;
 use crate::bridge::Picked;
 use crate::export::Ask;
-use crate::subtitles::new_cue;
+use crate::text::subtitles::new_cue;
 use crate::theme;
 use crate::workspace::Workspace;
 use vidcut_project::model::Edge;
@@ -26,13 +26,13 @@ const LEAST_TEXT: f32 = 24.0;
 const FILL: Color32 = Color32::from_rgb(52, 98, 108);
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum CueHit {
+pub(super) enum CueHit {
     Body(String),
     Edge(String, Edge),
 }
 
 impl CueHit {
-    pub fn cue(&self) -> &str {
+    pub(super) fn cue(&self) -> &str {
         match self {
             Self::Body(id) | Self::Edge(id, _) => id,
         }
@@ -40,10 +40,10 @@ impl CueHit {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct CueMenu {
-    pub upper: bool,
-    pub track: String,
-    pub cue: Option<String>,
+pub(super) struct CueMenu {
+    pub(super) upper: bool,
+    pub(super) track: String,
+    pub(super) cue: Option<String>,
 }
 
 fn lanes(cues: &[Cue]) -> Vec<(usize, usize)> {
@@ -77,7 +77,7 @@ fn lanes(cues: &[Cue]) -> Vec<(usize, usize)> {
     out
 }
 
-pub fn placed<'a>(
+pub(super) fn placed<'a>(
     t: &'a SubtitleTrack,
     scale: &Scale,
     row: Rect,
@@ -139,7 +139,7 @@ impl CuesFrom {
     }
 }
 
-pub fn hit(t: &SubtitleTrack, scale: &Scale, row: Rect, pos: Pos2) -> Option<CueHit> {
+pub(super) fn hit(t: &SubtitleTrack, scale: &Scale, row: Rect, pos: Pos2) -> Option<CueHit> {
     if !row.contains(pos) {
         return None;
     }
@@ -186,7 +186,7 @@ fn unlocked_clips(p: &Project, clips: &[String], at: Option<i64>) -> Vec<String>
         .collect()
 }
 
-pub fn one_line(text: &str) -> String {
+pub(super) fn one_line(text: &str) -> String {
     vidcut_project::subtitles::plain(text)
         .lines()
         .collect::<Vec<_>>()
@@ -205,7 +205,7 @@ fn hatch(painter: &Painter, rect: Rect) {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn paint_track(
+pub(super) fn paint_track(
     painter: &Painter,
     tr: &TrackRect,
     scale: &Scale,
@@ -583,7 +583,7 @@ impl Workspace {
             ui.close();
         }
         if ui.button("Re-time to Speech…").clicked() {
-            self.open_retime(track);
+            self.timeline.open_retime(track);
             ui.close();
         }
         if ui.button("Synchronize Word Timings").clicked() {
@@ -594,7 +594,7 @@ impl Workspace {
             .project()
             .and_then(|p| p.subtitle_track(track))
             .map(|t| t.style.clone());
-        let looks = self.looks.of(LookKind::Subtitles).to_vec();
+        let looks = self.inspector.looks().of(LookKind::Subtitles).to_vec();
         ui.menu_button("Apply Look", |ui| {
             for (i, l) in looks.iter().enumerate() {
                 let Styled::Subtitles(s) = &l.styled else {
@@ -674,7 +674,8 @@ impl Workspace {
         let Some(batch) = self.project().map(|p| new_cue(p, track, at)) else {
             return;
         };
-        self.timeline.adding = Some(Ask::send(&self.live, ctx, "apply", batch));
+        self.text
+            .add_after(Ask::send(&self.live, ctx, "apply", batch));
     }
 
     pub(crate) fn split_at_playhead(&self) {

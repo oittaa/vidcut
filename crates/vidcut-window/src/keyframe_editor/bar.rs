@@ -1,6 +1,6 @@
 use crate::inspector::Shape as Frame;
 use crate::number::Number;
-use crate::placing::ease_label;
+use crate::viewer::placing::ease_label;
 use crate::workspace::Workspace;
 use crate::workspace::dim;
 use eframe::egui;
@@ -34,10 +34,10 @@ impl Workspace {
         f: &Frame,
     ) {
         ui.separator();
-        if self.key_editor.clip.as_deref() != Some(clip.id.as_str()) {
+        if self.keys.clip.as_deref() != Some(clip.id.as_str()) {
             return;
         }
-        let marks = self.key_editor.selected.clone();
+        let marks = self.keys.selected.clone();
         let mut gone = false;
         match marks.as_slice() {
             [] => {}
@@ -103,7 +103,7 @@ impl Workspace {
                     (true, false) => "X ",
                     (true, true) => "Y ",
                 };
-                if let Some(v) = self.value_field(ui, mark, on_y, raw, prefix, f) {
+                if let Some(v) = self.keys.value_field(ui, mark, on_y, raw, prefix, f) {
                     value = Some(if paired {
                         let (vx, vy) = if on_y {
                             (key.value, v)
@@ -137,7 +137,7 @@ impl Workspace {
                 let Some(neighbor) = neighbor else { continue };
                 let gap = (neighbor - key.frame).abs() as f64;
                 let now = handle.map_or(0.0, |h| h.frames.abs() / gap * 100.0);
-                if let Some(pct) = self.strength_field(ui, mark, out, now) {
+                if let Some(pct) = self.keys.strength_field(ui, mark, out, now) {
                     strength = Some((out, gap, handle, pct));
                 }
             }
@@ -185,6 +185,239 @@ impl Workspace {
         gone
     }
 
+    pub(super) fn poke_keys(
+        &mut self,
+        press: Press<'_>,
+        spots: &[(Pos2, i64)],
+        values: Option<ValueMap>,
+        axis: Axis,
+    ) {
+        let Press {
+            ui,
+            resp,
+            clip,
+            lane,
+            map,
+            range,
+        } = press;
+        let (toggle, shift) = ui.input(|i| (i.modifiers.command, i.modifiers.shift));
+        let Some(pos) = resp.interact_pointer_pos() else {
+            return;
+        };
+        let hit = closest(spots, pressed_at(ui, resp, pos), |(at, _)| *at).map(|(_, frame)| Mark {
+            param: lane.param,
+            frame: *frame,
+        });
+        if (resp.drag_started() || resp.clicked()) && hit.is_some() {
+            self.keys.switch_clip(&clip.id);
+            self.keys.graph_active = Some(lane.param);
+            if !self.keys.rows.contains(&lane.param) {
+                self.keys.rows.push(lane.param);
+            }
+        }
+        if resp.drag_started()
+            && !fixed(lane.param)
+            && let Some(hit) = hit
+        {
+            if !self.keys.selected.contains(&hit) {
+                self.keys.selected = choose(&self.keys.selected, hit, toggle);
+                self.keys.anchor = Some(hit);
+            }
+            let marks = dragged(&self.keys.selected, hit);
+            let (v_span, v_height) = values.map_or((0.0, 1.0), |v| (v.span(), v.height));
+            self.keys.drag = Some(Drag {
+                v_span,
+                v_height,
+                axis,
+                snap: self.drag_snap(),
+                ..Drag::new(clip, Kind::Keys, pos, map, marks)
+            });
+        } else if resp.clicked()
+            && let Some(hit) = hit
+        {
+            let from = (self.keys.anchor)
+                .filter(|a| range && shift && !toggle && a.param == hit.param)
+                .filter(|a| lane.keys.iter().any(|k| k.frame == a.frame));
+            self.keys.selected = match from {
+                Some(from) => ranged(lane, from, hit),
+                None => {
+                    self.keys.anchor = Some(hit);
+                    choose(&self.keys.selected, hit, toggle)
+                }
+            };
+        }
+    }
+
+    pub(super) fn poke_curve(&mut self, press: Press<'_>, at: &CurveSpots) {
+        let CurveSpots {
+            values,
+            keys: spots,
+            handles,
+            ..
+        } = at;
+        let values = *values;
+        let Some(pos) = press.resp.interact_pointer_pos() else {
+            return;
+        };
+        let Press {
+            ui,
+            resp,
+            clip,
+            lane,
+            map,
+            range,
+        } = press;
+        let from = pressed_at(ui, resp, pos);
+        let frozen = Some((lane.param, values.lo, values.hi));
+        let handle_hit = closest(handles, from, |(at, ..)| *at);
+        let key_hit = closest(spots, from, |(at, ..)| *at);
+        let use_handle = match (handle_hit, key_hit) {
+            (Some(handle), Some(key)) => handle.0.distance(from) <= key.0.distance(from),
+            (Some(_), None) => true,
+            _ => false,
+        };
+        let toggle = ui.input(|i| i.modifiers.command);
+        if use_handle && let Some((_, frame, out, handle, neighbor)) = handle_hit {
+            let mark = Mark {
+                param: lane.param,
+                frame: *frame,
+            };
+            if resp.clicked() {
+                self.keys.switch_clip(&clip.id);
+                self.keys.selected = choose(&self.keys.selected, mark, toggle);
+            }
+            if !resp.drag_started() {
+                return;
+            }
+            self.keys.switch_clip(&clip.id);
+            let row_value = lane
+                .keys
+                .iter()
+                .find(|k| k.frame == *frame)
+                .map(|k| k.value)
+                .unwrap_or(0.0);
+            self.keys.drag = Some(Drag {
+                v_span: values.span(),
+                v_height: values.height,
+                fix: Some(HandleFix {
+                    mark,
+                    out: *out,
+                    frames: handle.frames,
+                    value: handle.value,
+                    key_value: row_value,
+                    neighbor: *neighbor,
+                    across: across_of(&lane.keys, *frame, *out),
+                }),
+                frozen,
+                ..Drag::new(clip, Kind::Handle, pos, map, vec![mark])
+            });
+            return;
+        }
+        if resp.drag_started()
+            && lane.param == KeyParam::Speed
+            && self.keys.legacy_speed_mode
+            && !ui.input(|i| i.modifiers.alt)
+            && !at.hit(from)
+            && at.on_line(from)
+            && let Some((idx, mid, start_speed)) = speed_section_at(clip, map.time(from.x))
+            && start_speed > 0.0
+        {
+            self.keys.switch_clip(&clip.id);
+            self.keys.drag = Some(Drag {
+                v_span: values.span(),
+                v_height: values.height,
+                frozen,
+                speed_section: Some((idx, mid, start_speed)),
+                ..Drag::new(clip, Kind::SpeedSection, pos, map, Vec::new())
+            });
+            return;
+        }
+        if resp.drag_started()
+            && let Some(i) = at.part_at(clip, lane, from)
+        {
+            if ui.input(|i| i.modifiers.alt) || fixed(lane.param) {
+                return;
+            }
+            self.keys.switch_clip(&clip.id);
+            let marks: Vec<Mark> = lane.keys[i..=i + 1]
+                .iter()
+                .map(|k| Mark {
+                    param: lane.param,
+                    frame: k.frame,
+                })
+                .collect();
+            self.keys.selected = marks.clone();
+            self.keys.drag = Some(Drag {
+                v_span: values.span(),
+                v_height: values.height,
+                axis: Axis::X,
+                frozen,
+                ..Drag::new(clip, Kind::Line, pos, map, marks)
+            });
+            return;
+        }
+        let key_spots: Vec<(Pos2, i64)> =
+            spots.iter().map(|(at, frame, _)| (*at, *frame)).collect();
+        let axis = key_hit.map(|(_, _, axis)| *axis).unwrap_or(Axis::X);
+        self.poke_keys(
+            Press {
+                ui,
+                resp,
+                clip,
+                lane,
+                map,
+                range,
+            },
+            &key_spots,
+            Some(values),
+            axis,
+        );
+    }
+
+    pub(super) fn show_menu(
+        &mut self,
+        resp: &egui::Response,
+        clip: &Clip,
+        lane: &Lane,
+        curve: bool,
+    ) {
+        let e = &self.keys;
+        let open = e.clip.as_deref() == Some(clip.id.as_str())
+            && e.menu.is_some_and(|m| {
+                m.param == lane.param && e.menu_curve == curve && e.menu_tray == e.tray
+            });
+        if !open {
+            return;
+        }
+        if linear(lane.param) {
+            self.keys.menu = None;
+            return;
+        }
+        let lanes = lanes_of(self.project(), clip, false);
+        let marks: Vec<Mark> = match self.keys.menu {
+            Some(m) if !self.keys.selected.contains(&m) => vec![m],
+            _ => self.keys.selected.clone(),
+        };
+        let (current, options) = marks_eases(clip, &lanes, &marks);
+        let shown = resp.context_menu(|ui| {
+            for ease in options {
+                if ui
+                    .selectable_label(current == Some(ease), ease_label(ease))
+                    .clicked()
+                {
+                    send_eases(self, ease_parts(clip, &lanes, &marks, ease));
+                    self.keys.menu = None;
+                    ui.close();
+                }
+            }
+        });
+        if shown.is_none() {
+            self.keys.menu = None;
+        }
+    }
+}
+
+impl crate::keyframe_editor::Editor {
     pub(super) fn strength_field(
         &mut self,
         ui: &mut egui::Ui,
@@ -192,7 +425,7 @@ impl Workspace {
         out: bool,
         now: f64,
     ) -> Option<f64> {
-        let held = (self.key_editor.strength).filter(|(m, o, _)| *m == mark && *o == out);
+        let held = (self.strength).filter(|(m, o, _)| *m == mark && *o == out);
         let mut v = held.map_or(now, |(.., v)| v);
         let r = ui
             .push_id(("key-strength", out), |ui| {
@@ -208,21 +441,21 @@ impl Workspace {
             })
             .inner;
         if r.drag_started() {
-            self.key_editor.strength = Some((mark, out, now));
+            self.strength = Some((mark, out, now));
         }
         if r.dragged()
             && r.changed()
-            && let Some(h) = self.key_editor.strength.as_mut()
+            && let Some(h) = self.strength.as_mut()
         {
             h.2 = v;
         }
         if r.drag_stopped() {
-            return (self.key_editor.strength.take())
+            return (self.strength.take())
                 .map(|(.., v)| v)
                 .filter(|v| (v - now).abs() > 1e-9);
         }
         if r.changed() && !r.dragged() {
-            self.key_editor.strength = None;
+            self.strength = None;
             return Some(v);
         }
         None
@@ -239,10 +472,7 @@ impl Workspace {
     ) -> Option<f64> {
         let param = mark.param;
         let shown = shown_value(param, raw, on_y, f);
-        let held = self
-            .key_editor
-            .held
-            .filter(|h| h.mark == mark && h.y == on_y);
+        let held = self.held.filter(|h| h.mark == mark && h.y == on_y);
         let mut v = held.map_or(shown, |h| h.value);
         let speed = match param {
             KeyParam::Volume => 0.1,
@@ -292,7 +522,7 @@ impl Workspace {
             })
             .inner;
         if r.drag_started() {
-            self.key_editor.held = Some(Held {
+            self.held = Some(Held {
                 mark,
                 y: on_y,
                 value: shown,
@@ -301,212 +531,22 @@ impl Workspace {
         }
         if r.dragged()
             && r.changed()
-            && let Some(h) = self.key_editor.held.as_mut()
+            && let Some(h) = self.held.as_mut()
         {
             h.value = v;
         }
         let out = if r.drag_stopped() {
-            self.key_editor
-                .held
+            self.held
                 .take()
                 .filter(|h| h.value != h.from)
                 .map(|h| h.value)
         } else if r.changed() && !r.dragged() {
-            self.key_editor.held = None;
+            self.held = None;
             Some(v)
         } else {
             None
         };
         out.map(|v| stored_value(param, v, on_y, f))
-    }
-
-    pub(super) fn poke_keys(
-        &mut self,
-        press: Press<'_>,
-        spots: &[(Pos2, i64)],
-        values: Option<ValueMap>,
-        axis: Axis,
-    ) {
-        let Press {
-            ui,
-            resp,
-            clip,
-            lane,
-            map,
-            range,
-        } = press;
-        let (toggle, shift) = ui.input(|i| (i.modifiers.command, i.modifiers.shift));
-        let Some(pos) = resp.interact_pointer_pos() else {
-            return;
-        };
-        let hit = closest(spots, pressed_at(ui, resp, pos), |(at, _)| *at).map(|(_, frame)| Mark {
-            param: lane.param,
-            frame: *frame,
-        });
-        if (resp.drag_started() || resp.clicked()) && hit.is_some() {
-            self.switch_clip(&clip.id);
-            self.key_editor.graph_active = Some(lane.param);
-            if !self.key_editor.rows.contains(&lane.param) {
-                self.key_editor.rows.push(lane.param);
-            }
-        }
-        if resp.drag_started()
-            && !fixed(lane.param)
-            && let Some(hit) = hit
-        {
-            if !self.key_editor.selected.contains(&hit) {
-                self.key_editor.selected = choose(&self.key_editor.selected, hit, toggle);
-                self.key_editor.anchor = Some(hit);
-            }
-            let marks = dragged(&self.key_editor.selected, hit);
-            let (v_span, v_height) = values.map_or((0.0, 1.0), |v| (v.span(), v.height));
-            self.key_editor.drag = Some(Drag {
-                v_span,
-                v_height,
-                axis,
-                snap: self.drag_snap(),
-                ..Drag::new(clip, Kind::Keys, pos, map, marks)
-            });
-        } else if resp.clicked()
-            && let Some(hit) = hit
-        {
-            let from = (self.key_editor.anchor)
-                .filter(|a| range && shift && !toggle && a.param == hit.param)
-                .filter(|a| lane.keys.iter().any(|k| k.frame == a.frame));
-            self.key_editor.selected = match from {
-                Some(from) => ranged(lane, from, hit),
-                None => {
-                    self.key_editor.anchor = Some(hit);
-                    choose(&self.key_editor.selected, hit, toggle)
-                }
-            };
-        }
-    }
-
-    pub(super) fn poke_curve(&mut self, press: Press<'_>, at: &CurveSpots) {
-        let CurveSpots {
-            values,
-            keys: spots,
-            handles,
-            ..
-        } = at;
-        let values = *values;
-        let Some(pos) = press.resp.interact_pointer_pos() else {
-            return;
-        };
-        let Press {
-            ui,
-            resp,
-            clip,
-            lane,
-            map,
-            range,
-        } = press;
-        let from = pressed_at(ui, resp, pos);
-        let frozen = Some((lane.param, values.lo, values.hi));
-        let handle_hit = closest(handles, from, |(at, ..)| *at);
-        let key_hit = closest(spots, from, |(at, ..)| *at);
-        let use_handle = match (handle_hit, key_hit) {
-            (Some(handle), Some(key)) => handle.0.distance(from) <= key.0.distance(from),
-            (Some(_), None) => true,
-            _ => false,
-        };
-        let toggle = ui.input(|i| i.modifiers.command);
-        if use_handle && let Some((_, frame, out, handle, neighbor)) = handle_hit {
-            let mark = Mark {
-                param: lane.param,
-                frame: *frame,
-            };
-            if resp.clicked() {
-                self.switch_clip(&clip.id);
-                self.key_editor.selected = choose(&self.key_editor.selected, mark, toggle);
-            }
-            if !resp.drag_started() {
-                return;
-            }
-            self.switch_clip(&clip.id);
-            let row_value = lane
-                .keys
-                .iter()
-                .find(|k| k.frame == *frame)
-                .map(|k| k.value)
-                .unwrap_or(0.0);
-            self.key_editor.drag = Some(Drag {
-                v_span: values.span(),
-                v_height: values.height,
-                fix: Some(HandleFix {
-                    mark,
-                    out: *out,
-                    frames: handle.frames,
-                    value: handle.value,
-                    key_value: row_value,
-                    neighbor: *neighbor,
-                    across: across_of(&lane.keys, *frame, *out),
-                }),
-                frozen,
-                ..Drag::new(clip, Kind::Handle, pos, map, vec![mark])
-            });
-            return;
-        }
-        if resp.drag_started()
-            && lane.param == KeyParam::Speed
-            && self.key_editor.legacy_speed_mode
-            && !ui.input(|i| i.modifiers.alt)
-            && !at.hit(from)
-            && at.on_line(from)
-            && let Some((idx, mid, start_speed)) = speed_section_at(clip, map.time(from.x))
-            && start_speed > 0.0
-        {
-            self.switch_clip(&clip.id);
-            self.key_editor.drag = Some(Drag {
-                v_span: values.span(),
-                v_height: values.height,
-                frozen,
-                speed_section: Some((idx, mid, start_speed)),
-                ..Drag::new(clip, Kind::SpeedSection, pos, map, Vec::new())
-            });
-            return;
-        }
-        if resp.drag_started()
-            && let Some(i) = at.part_at(clip, lane, from)
-        {
-            if ui.input(|i| i.modifiers.alt) || fixed(lane.param) {
-                return;
-            }
-            self.switch_clip(&clip.id);
-            let marks: Vec<Mark> = lane.keys[i..=i + 1]
-                .iter()
-                .map(|k| Mark {
-                    param: lane.param,
-                    frame: k.frame,
-                })
-                .collect();
-            self.key_editor.selected = marks.clone();
-            self.key_editor.drag = Some(Drag {
-                v_span: values.span(),
-                v_height: values.height,
-                axis: Axis::X,
-                frozen,
-                ..Drag::new(clip, Kind::Line, pos, map, marks)
-            });
-            return;
-        }
-        let key_spots: Vec<(Pos2, i64)> =
-            spots.iter().map(|(at, frame, _)| (*at, *frame)).collect();
-        let axis = key_hit.map(|(_, _, axis)| *axis).unwrap_or(Axis::X);
-        self.poke_keys(
-            Press {
-                ui,
-                resp,
-                clip,
-                lane,
-                map,
-                range,
-            },
-            &key_spots,
-            Some(values),
-            axis,
-        );
     }
 
     pub(super) fn open_menu(
@@ -529,54 +569,12 @@ impl Workspace {
                 param,
                 frame: *frame,
             };
-            if !self.key_editor.selected.contains(&mark) {
-                self.key_editor.selected = vec![mark];
+            if !self.selected.contains(&mark) {
+                self.selected = vec![mark];
             }
-            self.key_editor.menu = Some(mark);
-            self.key_editor.menu_curve = curve;
-            self.key_editor.menu_tray = self.key_editor.tray;
-        }
-    }
-
-    pub(super) fn show_menu(
-        &mut self,
-        resp: &egui::Response,
-        clip: &Clip,
-        lane: &Lane,
-        curve: bool,
-    ) {
-        let e = &self.key_editor;
-        let open = e.clip.as_deref() == Some(clip.id.as_str())
-            && e.menu.is_some_and(|m| {
-                m.param == lane.param && e.menu_curve == curve && e.menu_tray == e.tray
-            });
-        if !open {
-            return;
-        }
-        if linear(lane.param) {
-            self.key_editor.menu = None;
-            return;
-        }
-        let lanes = lanes_of(self.project(), clip, false);
-        let marks: Vec<Mark> = match self.key_editor.menu {
-            Some(m) if !self.key_editor.selected.contains(&m) => vec![m],
-            _ => self.key_editor.selected.clone(),
-        };
-        let (current, options) = marks_eases(clip, &lanes, &marks);
-        let shown = resp.context_menu(|ui| {
-            for ease in options {
-                if ui
-                    .selectable_label(current == Some(ease), ease_label(ease))
-                    .clicked()
-                {
-                    send_eases(self, ease_parts(clip, &lanes, &marks, ease));
-                    self.key_editor.menu = None;
-                    ui.close();
-                }
-            }
-        });
-        if shown.is_none() {
-            self.key_editor.menu = None;
+            self.menu = Some(mark);
+            self.menu_curve = curve;
+            self.menu_tray = self.tray;
         }
     }
 }

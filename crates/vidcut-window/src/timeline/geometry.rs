@@ -9,47 +9,47 @@ use vidcut_project::model::{
 use vidcut_project::transitions::placed_in;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Scale {
-    pub origin: f64,
-    pub ppf: f64,
+pub(super) struct Scale {
+    pub(super) origin: f64,
+    pub(super) ppf: f64,
 }
 
 impl Scale {
-    pub fn fit(left: f32, width: f32, span: i64) -> Self {
+    pub(super) fn fit(left: f32, width: f32, span: i64) -> Self {
         Self {
             origin: f64::from(left),
             ppf: f64::from(width.max(1.0)) / span.max(1) as f64,
         }
     }
 
-    pub fn anchored(x: f32, frame: f64, ppf: f64) -> Self {
+    pub(super) fn anchored(x: f32, frame: f64, ppf: f64) -> Self {
         Self {
             origin: f64::from(x) - frame * ppf,
             ppf,
         }
     }
 
-    pub fn x(&self, frame: f64) -> f32 {
+    pub(super) fn x(&self, frame: f64) -> f32 {
         (self.origin + frame * self.ppf) as f32
     }
 
-    pub fn xf(&self, frame: i64) -> f32 {
+    pub(super) fn xf(&self, frame: i64) -> f32 {
         self.x(frame as f64)
     }
 
-    pub fn frame(&self, x: f32) -> f64 {
+    pub(super) fn frame(&self, x: f32) -> f64 {
         (f64::from(x) - self.origin) / self.ppf
     }
 
-    pub fn boundary(&self, x: f32) -> i64 {
+    pub(super) fn boundary(&self, x: f32) -> i64 {
         self.frame(x).round() as i64
     }
 
-    pub fn under(&self, x: f32) -> i64 {
+    pub(super) fn under(&self, x: f32) -> i64 {
         self.frame(x).floor() as i64
     }
 
-    pub fn visible(&self, left: f32, right: f32) -> (i64, i64) {
+    pub(super) fn visible(&self, left: f32, right: f32) -> (i64, i64) {
         (
             self.frame(left).floor() as i64,
             self.frame(right).ceil() as i64,
@@ -58,48 +58,48 @@ impl Scale {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct TrackRect {
-    pub rect: Rect,
-    pub audio_top: f32,
+pub(super) struct TrackRect {
+    pub(super) rect: Rect,
+    pub(super) audio_top: f32,
 }
 
 impl TrackRect {
-    pub fn new(rect: Rect, audio_share: f32) -> Self {
+    pub(super) fn new(rect: Rect, audio_share: f32) -> Self {
         Self {
             rect,
             audio_top: rect.bottom() - (rect.height() * audio_share).round(),
         }
     }
 
-    pub fn in_audio(&self, y: f32) -> bool {
+    pub(super) fn in_audio(&self, y: f32) -> bool {
         y >= self.audio_top
     }
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Row {
-    pub track: String,
-    pub rect: TrackRect,
+pub(super) struct Row {
+    pub(super) track: String,
+    pub(super) rect: TrackRect,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Rows {
-    pub rows: Vec<Row>,
-    pub area: Rect,
-    pub bands: Bands,
-    pub audio_page: bool,
-    pub layers: bool,
-    pub layered: bool,
+pub(super) struct Rows {
+    pub(super) rows: Vec<Row>,
+    pub(super) area: Rect,
+    pub(super) bands: Bands,
+    pub(super) audio_page: bool,
+    pub(super) layers: bool,
+    pub(super) layered: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Bands {
-    pub paired: bool,
+pub(super) struct Bands {
+    pub(super) paired: bool,
     alone: Vec<(String, String)>,
 }
 
 impl Bands {
-    pub fn of(p: &Project) -> Self {
+    pub(super) fn of(p: &Project) -> Self {
         let mut alone: Vec<(String, String)> = Vec::new();
         for i in p.tracks_of(TrackKind::Video) {
             let t = p.tracks.at(i);
@@ -113,12 +113,12 @@ impl Bands {
         }
     }
 
-    pub fn alone_under(&self, video: &str) -> Option<&str> {
+    pub(super) fn alone_under(&self, video: &str) -> Option<&str> {
         let found = self.alone.iter().find(|(v, _)| v == video);
         found.map(|(_, a)| a.as_str())
     }
 
-    pub fn row<'a>(&'a self, p: &'a Project, id: &str) -> Option<&'a str> {
+    pub(super) fn row<'a>(&'a self, p: &'a Project, id: &str) -> Option<&'a str> {
         let at = p
             .tracks
             .find(id)
@@ -148,7 +148,7 @@ fn kin<'a>(
         .filter(move |(at, _)| at.layer == 0 && p.tracks.at(at.track).kind == kind)
 }
 
-pub fn sound_of<'a>(p: &'a Project, c: &Clip) -> Option<(TrackView<'a>, &'a Clip)> {
+pub(super) fn sound_of<'a>(p: &'a Project, c: &Clip) -> Option<(TrackView<'a>, &'a Clip)> {
     kin(p, c, TrackKind::Audio)
         .map(|(at, s)| (p.tracks.at(at.track), s))
         .max_by_key(|(t, s)| (t.number(), Reverse(s.start)))
@@ -158,7 +158,7 @@ fn is_top(p: &Project, sound: &Clip) -> bool {
     sound_of(p, sound).is_some_and(|(_, s)| s.id == sound.id)
 }
 
-pub fn in_band(
+pub(super) fn in_band(
     p: &Project,
     t: TrackView<'_>,
     under: Option<&str>,
@@ -172,14 +172,14 @@ pub fn in_band(
     }
 }
 
-pub struct Banded<'a> {
-    pub sound: &'a Clip,
-    pub picture: &'a Clip,
+pub(super) struct Banded<'a> {
+    pub(super) sound: &'a Clip,
+    pub(super) picture: &'a Clip,
 }
 
-pub const ALL: (i64, i64) = (i64::MIN, i64::MAX);
+pub(super) const ALL: (i64, i64) = (i64::MIN, i64::MAX);
 
-pub fn band<'a>(p: &'a Project, t: TrackView<'a>, (a, b): (i64, i64)) -> Vec<Banded<'a>> {
+pub(super) fn band<'a>(p: &'a Project, t: TrackView<'a>, (a, b): (i64, i64)) -> Vec<Banded<'a>> {
     profiling::function_scope!();
     let mut out: Vec<Banded<'a>> = Vec::new();
     for track in heard_on(p, t) {
@@ -194,7 +194,7 @@ pub fn band<'a>(p: &'a Project, t: TrackView<'a>, (a, b): (i64, i64)) -> Vec<Ban
     out
 }
 
-pub fn sounds(c: &Clip) -> bool {
+pub(super) fn sounds(c: &Clip) -> bool {
     c.audio.is_some() || c.is_sound_block()
 }
 
@@ -202,13 +202,13 @@ fn audio_tracks(p: &Project) -> impl Iterator<Item = TrackView<'_>> {
     p.tracks.iter().filter(|t| t.kind == TrackKind::Audio)
 }
 
-pub fn heard_on<'a>(p: &'a Project, t: TrackView<'_>) -> Vec<TrackView<'a>> {
+pub(super) fn heard_on<'a>(p: &'a Project, t: TrackView<'_>) -> Vec<TrackView<'a>> {
     audio_tracks(p)
         .filter(|a| t.kind == TrackKind::Video && a.linked_with(&t))
         .collect()
 }
 
-pub fn over(p: &Project, t: TrackView<'_>) -> Option<String> {
+pub(super) fn over(p: &Project, t: TrackView<'_>) -> Option<String> {
     let lowest = heard_on(p, t).into_iter().min_by_key(|a| a.number());
     let first = || {
         audio_tracks(p)
@@ -234,7 +234,7 @@ fn own_rows(p: &Project) -> HashSet<&str> {
         .collect()
 }
 
-pub fn band_hit(
+pub(super) fn band_hit(
     p: &Project,
     rows: &Rows,
     t: TrackView<'_>,
@@ -266,25 +266,25 @@ pub fn band_hit(
         })
 }
 
-pub const NEW_TRACK_STRIP: f32 = 14.0;
+pub(super) const NEW_TRACK_STRIP: f32 = 14.0;
 
-pub const MARK_BAND: f32 = 12.0;
+pub(super) const MARK_BAND: f32 = 12.0;
 
-pub fn is_subtitle(track: &str) -> bool {
+pub(super) fn is_subtitle(track: &str) -> bool {
     track.starts_with('S')
 }
 
 const ENLARGE: f32 = 3.0;
 const ENLARGED_MIN: f32 = 180.0;
 
-pub struct Heights<'a> {
-    pub of: &'a dyn Fn(TrackView<'_>) -> f32,
-    pub subtitle: Option<f32>,
-    pub fit: bool,
+pub(super) struct Heights<'a> {
+    pub(super) of: &'a dyn Fn(TrackView<'_>) -> f32,
+    pub(super) subtitle: Option<f32>,
+    pub(super) fit: bool,
 }
 
 impl Rows {
-    pub fn places(&self) -> Vec<(&str, [u32; 3])> {
+    pub(super) fn places(&self) -> Vec<(&str, [u32; 3])> {
         let place = |r: &TrackRect| [r.rect.top(), r.rect.bottom(), r.audio_top].map(f32::to_bits);
         (self.rows.iter())
             .map(|row| (row.track.as_str(), place(&row.rect)))
@@ -292,7 +292,7 @@ impl Rows {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn layout(
+    pub(super) fn layout(
         p: &Project,
         area: Rect,
         heights: Heights,
@@ -338,7 +338,7 @@ impl Rows {
         Self { bands, ..rows }
     }
 
-    pub fn audio_page(p: &Project, area: Rect, height: f32, strip: f32, lift: f32) -> Self {
+    pub(super) fn audio_page(p: &Project, area: Rect, height: f32, strip: f32, lift: f32) -> Self {
         let order: Vec<(&str, f32, f32)> = p
             .tracks_of(TrackKind::Audio)
             .into_iter()
@@ -353,7 +353,7 @@ impl Rows {
         }
     }
 
-    pub fn none(area: Rect) -> Self {
+    pub(super) fn none(area: Rect) -> Self {
         Self {
             rows: Vec::new(),
             area,
@@ -431,11 +431,11 @@ impl Rows {
         }
     }
 
-    pub fn get(&self, track: &str) -> Option<&Row> {
+    pub(super) fn get(&self, track: &str) -> Option<&Row> {
         self.rows.iter().find(|r| r.track == track)
     }
 
-    pub fn at(&self, y: f32) -> Option<&Row> {
+    pub(super) fn at(&self, y: f32) -> Option<&Row> {
         if y < self.area.top() || y > self.area.bottom() {
             return None;
         }
@@ -444,18 +444,18 @@ impl Rows {
             .find(|r| r.rect.rect.top() <= y && y <= r.rect.rect.bottom())
     }
 
-    pub fn used(&self) -> f32 {
+    pub(super) fn used(&self) -> f32 {
         match (self.rows.first(), self.rows.last()) {
             (Some(a), Some(b)) => b.rect.rect.bottom() + 1.0 - a.rect.rect.top(),
             _ => 0.0,
         }
     }
 
-    pub fn overflow(&self, strip: f32) -> f32 {
+    pub(super) fn overflow(&self, strip: f32) -> f32 {
         (self.used() - (self.area.height() - strip).max(1.0)).max(0.0)
     }
 
-    pub fn span(&self) -> (f32, f32) {
+    pub(super) fn span(&self) -> (f32, f32) {
         (
             self.rows
                 .first()
@@ -466,7 +466,7 @@ impl Rows {
         )
     }
 
-    pub fn reaches(&self, pos: Pos2) -> bool {
+    pub(super) fn reaches(&self, pos: Pos2) -> bool {
         Rect::from_min_max(
             self.area.min - vec2(24.0, 0.0),
             self.area.max + vec2(24.0, 24.0),
@@ -474,7 +474,7 @@ impl Rows {
         .contains(pos)
     }
 
-    pub fn target(&self, p: &Project, y: f32) -> Option<String> {
+    pub(super) fn target(&self, p: &Project, y: f32) -> Option<String> {
         if let Some(r) = self.at(y) {
             return (!is_subtitle(&r.track)).then(|| r.track.clone());
         }
@@ -489,7 +489,7 @@ impl Rows {
         }
     }
 
-    pub fn subtitle_target(&self, p: &Project, y: f32) -> Option<String> {
+    pub(super) fn subtitle_target(&self, p: &Project, y: f32) -> Option<String> {
         let next = format!("S{}", p.subtitles.len() + 1);
         if let Some(r) = self.at(y) {
             return Some(if is_subtitle(&r.track) {
@@ -502,7 +502,7 @@ impl Rows {
         (y < top && y >= self.area.top() - 4.0 && !self.audio_page).then_some(next)
     }
 
-    pub fn phantom(&self, track: &str) -> TrackRect {
+    pub(super) fn phantom(&self, track: &str) -> TrackRect {
         let (top, bottom) = self.span();
         let rect = if track.starts_with('V') || is_subtitle(track) {
             Rect::from_min_max(
@@ -521,14 +521,14 @@ impl Rows {
         TrackRect::new(rect, if track.starts_with('A') { 1.0 } else { 0.3 })
     }
 
-    pub fn rect_of(&self, track: &str) -> TrackRect {
+    pub(super) fn rect_of(&self, track: &str) -> TrackRect {
         self.get(track)
             .map_or_else(|| self.phantom(track), |r| r.rect)
     }
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Hit {
+pub(super) enum Hit {
     Clip(String),
     Edge(String, Edge),
     Roll { outgoing: String, incoming: String },
@@ -542,11 +542,11 @@ const EDGE: f32 = 10.0;
 const AUDIO_EDIT: f32 = 12.0;
 const SLIP: f32 = 9.0;
 const FADE_EDGE: f32 = 5.0;
-pub const VOLUME_BAND: f32 = 20.0;
+pub(super) const VOLUME_BAND: f32 = 20.0;
 const VOLUME_INSET: f32 = 2.0;
 const VOLUME_GRAB: f32 = 4.0;
-pub const KEY_GRAB: f32 = 5.0;
-pub const FADE_HANDLE: f32 = 4.0;
+pub(super) const KEY_GRAB: f32 = 5.0;
+pub(super) const FADE_HANDLE: f32 = 4.0;
 
 fn around(scale: &Scale, x: f32, px: f32) -> (i64, i64) {
     let frame = scale.frame(x);
@@ -563,7 +563,7 @@ fn adjacent(a: &Clip, b: &Clip) -> bool {
     a.end() == b.start
 }
 
-pub fn slip_handle(tr: &TrackRect, scale: &Scale, c: &Clip) -> Option<Rect> {
+pub(super) fn slip_handle(tr: &TrackRect, scale: &Scale, c: &Clip) -> Option<Rect> {
     let (x0, x1) = (scale.xf(c.start), scale.xf(c.end()));
     if x1 - x0 < 48.0 {
         return None;
@@ -587,7 +587,7 @@ fn near_clips<'a>(track: TrackView<'a>, scale: &Scale, pos: Pos2) -> Clips<'a> {
     with_next(track, around(scale, pos.x, EDGE))
 }
 
-pub fn hit(track: TrackView<'_>, scale: &Scale, tr: &TrackRect, pos: Pos2) -> Hit {
+pub(super) fn hit(track: TrackView<'_>, scale: &Scale, tr: &TrackRect, pos: Pos2) -> Hit {
     if !tr.rect.contains(pos) {
         return Hit::Empty;
     }
@@ -609,7 +609,7 @@ pub fn hit(track: TrackView<'_>, scale: &Scale, tr: &TrackRect, pos: Pos2) -> Hi
     hit_clips(track, scale, tr, pos)
 }
 
-pub fn hit_clips(track: TrackView<'_>, scale: &Scale, tr: &TrackRect, pos: Pos2) -> Hit {
+pub(super) fn hit_clips(track: TrackView<'_>, scale: &Scale, tr: &TrackRect, pos: Pos2) -> Hit {
     if !tr.rect.contains(pos) {
         return Hit::Empty;
     }
@@ -668,7 +668,7 @@ pub fn hit_clips(track: TrackView<'_>, scale: &Scale, tr: &TrackRect, pos: Pos2)
     Hit::Empty
 }
 
-pub fn sound_band(tr: &TrackRect, scale: &Scale, c: &Clip) -> Option<Rect> {
+pub(super) fn sound_band(tr: &TrackRect, scale: &Scale, c: &Clip) -> Option<Rect> {
     c.audio.as_ref()?;
     let (ra, rb) = (c.start, c.end());
     let (a0, a1) = (scale.xf(ra), scale.xf(rb).max(scale.xf(ra) + 1.0));
@@ -678,16 +678,16 @@ pub fn sound_band(tr: &TrackRect, scale: &Scale, c: &Clip) -> Option<Rect> {
     ))
 }
 
-pub const SPEED_STRIP: f32 = 16.0;
+pub(super) const SPEED_STRIP: f32 = 16.0;
 const SPEED_LABEL: f32 = 52.0;
 
-pub struct SpeedLabel {
-    pub at: i64,
-    pub speed: f64,
-    pub rect: Rect,
+pub(super) struct SpeedLabel {
+    pub(super) at: i64,
+    pub(super) speed: f64,
+    pub(super) rect: Rect,
 }
 
-pub fn speed_strip(tr: &TrackRect, scale: &Scale, c: &Clip) -> Option<Rect> {
+pub(super) fn speed_strip(tr: &TrackRect, scale: &Scale, c: &Clip) -> Option<Rect> {
     c.speed.as_ref().filter(|s| s.sections.len() > 1)?;
     let band = if c.video {
         let (x0, x1) = (scale.xf(c.start), scale.xf(c.end()));
@@ -699,11 +699,11 @@ pub fn speed_strip(tr: &TrackRect, scale: &Scale, c: &Clip) -> Option<Rect> {
         .then(|| Rect::from_x_y_ranges(band.x_range(), band.top()..=band.top() + SPEED_STRIP))
 }
 
-pub fn elastic(c: &Clip) -> bool {
+pub(super) fn elastic(c: &Clip) -> bool {
     c.takes_speed() && c.audio.as_ref().is_some_and(|a| !a.elastic_wave.is_off())
 }
 
-pub fn elastic_strip(tr: &TrackRect, scale: &Scale, c: &Clip) -> Option<Rect> {
+pub(super) fn elastic_strip(tr: &TrackRect, scale: &Scale, c: &Clip) -> Option<Rect> {
     if !elastic(c) {
         return None;
     }
@@ -712,12 +712,12 @@ pub fn elastic_strip(tr: &TrackRect, scale: &Scale, c: &Clip) -> Option<Rect> {
         .then(|| Rect::from_x_y_ranges(band.x_range(), band.top()..=band.top() + SPEED_STRIP))
 }
 
-pub fn elastic_close(strip: Rect) -> Rect {
+pub(super) fn elastic_close(strip: Rect) -> Rect {
     Rect::from_min_size(strip.min, vec2(SPEED_STRIP, SPEED_STRIP))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum OnElastic {
+pub(super) enum OnElastic {
     Close,
     Key(i64),
     Edge(i64),
@@ -727,7 +727,7 @@ pub enum OnElastic {
 const ELASTIC_KEY: f32 = 5.0;
 const ELASTIC_EDGE: f32 = 4.0;
 
-pub fn elastic_target(
+pub(super) fn elastic_target(
     t: TrackView<'_>,
     scale: &Scale,
     tr: &TrackRect,
@@ -763,7 +763,7 @@ pub fn elastic_target(
     Some((c.id.clone(), on))
 }
 
-pub fn elastic_keys(c: &Clip) -> Vec<i64> {
+pub(super) fn elastic_keys(c: &Clip) -> Vec<i64> {
     c.speed.as_ref().map_or(Vec::new(), |s| {
         s.keyframes()
             .iter()
@@ -773,7 +773,7 @@ pub fn elastic_keys(c: &Clip) -> Vec<i64> {
     })
 }
 
-pub fn speed_keyframes(c: &Clip) -> Vec<i64> {
+pub(super) fn speed_keyframes(c: &Clip) -> Vec<i64> {
     c.speed.as_ref().map_or(Vec::new(), |s| {
         s.keyframes()
             .iter()
@@ -783,7 +783,7 @@ pub fn speed_keyframes(c: &Clip) -> Vec<i64> {
     })
 }
 
-pub fn speed_labels(tr: &TrackRect, scale: &Scale, c: &Clip) -> Vec<SpeedLabel> {
+pub(super) fn speed_labels(tr: &TrackRect, scale: &Scale, c: &Clip) -> Vec<SpeedLabel> {
     let (Some(strip), Some(s)) = (speed_strip(tr, scale, c), c.speed.as_ref()) else {
         return Vec::new();
     };
@@ -811,7 +811,7 @@ pub fn speed_labels(tr: &TrackRect, scale: &Scale, c: &Clip) -> Vec<SpeedLabel> 
         .collect()
 }
 
-pub fn speed_label_at(
+pub(super) fn speed_label_at(
     p: &Project,
     rows: &Rows,
     scale: &Scale,
@@ -827,7 +827,7 @@ pub fn speed_label_at(
         .map(|l| (c.id.clone(), l))
 }
 
-pub fn volume_level(gain_db: f64) -> f64 {
+pub(super) fn volume_level(gain_db: f64) -> f64 {
     let (lo, hi) = (*GAIN.start(), *GAIN.end());
     let zero = lo / (lo - hi);
     let g = gain_db.clamp(lo, hi);
@@ -839,7 +839,7 @@ pub fn volume_level(gain_db: f64) -> f64 {
     zero + room * x * (2.0 - x.abs())
 }
 
-pub fn volume_gain(level: f64) -> f64 {
+pub(super) fn volume_gain(level: f64) -> f64 {
     let (lo, hi) = (*GAIN.start(), *GAIN.end());
     let zero = lo / (lo - hi);
     let level = level.clamp(0.0, 1.0);
@@ -851,31 +851,31 @@ pub fn volume_gain(level: f64) -> f64 {
     end * (1.0 - (1.0 - part).max(0.0).sqrt())
 }
 
-pub fn volume_span(band: Rect) -> f32 {
+pub(super) fn volume_span(band: Rect) -> f32 {
     (band.height() - 2.0 * VOLUME_INSET).max(1.0)
 }
 
-pub fn level_at(band: Rect, y: f32) -> f64 {
+pub(super) fn level_at(band: Rect, y: f32) -> f64 {
     f64::from((band.bottom() - VOLUME_INSET - y) / volume_span(band)).clamp(0.0, 1.0)
 }
 
-pub fn volume_y(band: Rect, gain_db: f64) -> Option<f32> {
+pub(super) fn volume_y(band: Rect, gain_db: f64) -> Option<f32> {
     (band.height() >= VOLUME_BAND)
         .then(|| band.bottom() - VOLUME_INSET - volume_span(band) * volume_level(gain_db) as f32)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum OnVolume {
+pub(super) enum OnVolume {
     Line,
     Key(i64),
     Handle(i64, bool),
 }
 
-pub fn curve_y(band: Rect, c: &Clip, t: f64) -> Option<f32> {
+pub(super) fn curve_y(band: Rect, c: &Clip, t: f64) -> Option<f32> {
     volume_y(band, c.gain_at(t)?)
 }
 
-pub fn key_point(band: Rect, scale: &Scale, c: &Clip, k: &Keyframe) -> Option<Pos2> {
+pub(super) fn key_point(band: Rect, scale: &Scale, c: &Clip, k: &Keyframe) -> Option<Pos2> {
     let x = scale.x(c.key_time(k.frame));
     band.x_range()
         .contains(x)
@@ -883,7 +883,13 @@ pub fn key_point(band: Rect, scale: &Scale, c: &Clip, k: &Keyframe) -> Option<Po
         .flatten()
 }
 
-pub fn handle_point(band: Rect, scale: &Scale, c: &Clip, i: usize, out: bool) -> Option<Pos2> {
+pub(super) fn handle_point(
+    band: Rect,
+    scale: &Scale,
+    c: &Clip,
+    i: usize,
+    out: bool,
+) -> Option<Pos2> {
     let keys = &c.audio.as_ref()?.gain_keys;
     let (a, b) = if out {
         (keys.get(i)?, keys.get(i + 1)?)
@@ -896,11 +902,11 @@ pub fn handle_point(band: Rect, scale: &Scale, c: &Clip, i: usize, out: bool) ->
     band.x_range().contains(x).then_some(pos2(x, y))
 }
 
-pub fn chosen_on(chosen: &[(String, i64)], c: &Clip, frame: i64) -> bool {
+pub(super) fn chosen_on(chosen: &[(String, i64)], c: &Clip, frame: i64) -> bool {
     chosen.iter().any(|(id, f)| *id == c.id && *f == frame)
 }
 
-pub fn volume_target(
+pub(super) fn volume_target(
     track: TrackView<'_>,
     scale: &Scale,
     tr: &TrackRect,
@@ -953,20 +959,20 @@ pub fn volume_target(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum OnFade {
+pub(super) enum OnFade {
     Length(bool),
     Curve(bool),
 }
 
-pub fn fade_y(band: Rect, gain: f64) -> f32 {
+pub(super) fn fade_y(band: Rect, gain: f64) -> f32 {
     band.bottom() - band.height() * gain.clamp(0.0, 1.0) as f32
 }
 
-pub fn fade_gain(band: Rect, y: f32) -> f64 {
+pub(super) fn fade_gain(band: Rect, y: f32) -> f64 {
     f64::from((band.bottom() - y) / band.height().max(1.0)).clamp(0.0, 1.0)
 }
 
-pub fn fade_span(scale: &Scale, c: &Clip, falling: bool) -> (f64, f64) {
+pub(super) fn fade_span(scale: &Scale, c: &Clip, falling: bool) -> (f64, f64) {
     let (into, out) = c
         .audio
         .as_ref()
@@ -980,13 +986,13 @@ pub fn fade_span(scale: &Scale, c: &Clip, falling: bool) -> (f64, f64) {
     (f64::from(scale.x(a)), f64::from(scale.x(b)))
 }
 
-pub fn fade_handle(band: Rect, scale: &Scale, c: &Clip, falling: bool) -> Pos2 {
+pub(super) fn fade_handle(band: Rect, scale: &Scale, c: &Clip, falling: bool) -> Pos2 {
     let (a, b) = fade_span(scale, c, falling);
     let x = if falling { a } else { b };
     pos2(x as f32, band.top() + FADE_HANDLE)
 }
 
-pub fn fade_point(band: Rect, scale: &Scale, c: &Clip, falling: bool) -> Option<Pos2> {
+pub(super) fn fade_point(band: Rect, scale: &Scale, c: &Clip, falling: bool) -> Option<Pos2> {
     let a = c.audio.as_ref()?;
     let f = if falling { a.fade_out } else { a.fade_in }?;
     let (x0, x1) = fade_span(scale, c, falling);
@@ -994,7 +1000,7 @@ pub fn fade_point(band: Rect, scale: &Scale, c: &Clip, falling: bool) -> Option<
     Some(pos2(x as f32, fade_y(band, f.level())))
 }
 
-pub fn fade_target(
+pub(super) fn fade_target(
     track: TrackView<'_>,
     scale: &Scale,
     tr: &TrackRect,
@@ -1032,7 +1038,11 @@ pub fn fade_target(
     best.map(|(_, id, on)| (id, on))
 }
 
-pub fn track_transition<'a>(p: &Project, track: TrackView<'a>, at: i64) -> Option<&'a Transition> {
+pub(super) fn track_transition<'a>(
+    p: &Project,
+    track: TrackView<'a>,
+    at: i64,
+) -> Option<&'a Transition> {
     if !matches!(track.kind, TrackKind::Video | TrackKind::Audio) {
         return None;
     }
@@ -1040,7 +1050,7 @@ pub fn track_transition<'a>(p: &Project, track: TrackView<'a>, at: i64) -> Optio
     near.find(|x| x.0 == at).map(|x| x.1)
 }
 
-pub fn picture_transition<'a>(
+pub(super) fn picture_transition<'a>(
     p: &Project,
     track: TrackView<'a>,
     at: i64,
@@ -1050,7 +1060,7 @@ pub fn picture_transition<'a>(
         .flatten()
 }
 
-pub fn fade_edge_at(
+pub(super) fn fade_edge_at(
     p: &Project,
     track: TrackView<'_>,
     scale: &Scale,
@@ -1080,7 +1090,7 @@ pub fn fade_edge_at(
     })
 }
 
-pub fn transition_at(
+pub(super) fn transition_at(
     p: &Project,
     track: TrackView<'_>,
     scale: &Scale,
@@ -1096,7 +1106,12 @@ pub fn transition_at(
     transition_over(p, track, scale, pos.x).filter(|&at| (pos.x - scale.xf(at)).abs() > ROLL)
 }
 
-pub fn transition_over(p: &Project, track: TrackView<'_>, scale: &Scale, x: f32) -> Option<i64> {
+pub(super) fn transition_over(
+    p: &Project,
+    track: TrackView<'_>,
+    scale: &Scale,
+    x: f32,
+) -> Option<i64> {
     if !matches!(track.kind, TrackKind::Video | TrackKind::Audio) {
         return None;
     }
@@ -1106,35 +1121,35 @@ pub fn transition_over(p: &Project, track: TrackView<'_>, scale: &Scale, x: f32)
     })
 }
 
-pub fn transition_span(p: &Project, track: TrackView<'_>, at: i64) -> Option<(i64, i64)> {
+pub(super) fn transition_span(p: &Project, track: TrackView<'_>, at: i64) -> Option<(i64, i64)> {
     track_transition(p, track, at).map(|x| (at - x.before, at + x.after))
 }
 
-pub fn clip_edge_near(track: TrackView<'_>, scale: &Scale, x: f32, px: f32) -> Option<i64> {
+pub(super) fn clip_edge_near(track: TrackView<'_>, scale: &Scale, x: f32, px: f32) -> Option<i64> {
     let (a, b) = around(scale, x, px);
     let near = track.clips.within(a, b);
     let edges = near.iter().flat_map(|c| [c.start, c.end()]);
     closest(std::iter::once(0).chain(edges), scale, x, px)
 }
 
-pub fn layer_row(t: TrackView<'_>, tr: &TrackRect, k: usize) -> TrackRect {
+pub(super) fn layer_row(t: TrackView<'_>, tr: &TrackRect, k: usize) -> TrackRect {
     let h = tr.rect.height() / (t.layers.len() + 2) as f32;
     let top = tr.rect.top() + h * k as f32;
     let rect = Rect::from_x_y_ranges(tr.rect.x_range(), top..=top + h - 1.0);
     TrackRect::new(rect, 1.0)
 }
 
-pub fn layer_at(t: TrackView<'_>, tr: &TrackRect, y: f32) -> usize {
+pub(super) fn layer_at(t: TrackView<'_>, tr: &TrackRect, y: f32) -> usize {
     let n = t.layers.len() + 2;
     let h = tr.rect.height() / n as f32;
     (((y - tr.rect.top()) / h).floor().max(0.0) as usize).min(n - 1)
 }
 
-pub fn shows_layers(rows: &Rows, t: TrackView<'_>) -> bool {
+pub(super) fn shows_layers(rows: &Rows, t: TrackView<'_>) -> bool {
     rows.layers && t.kind == TrackKind::Audio
 }
 
-pub fn in_drop_row(p: &Project, rows: &Rows, track: &str, y: f32) -> bool {
+pub(super) fn in_drop_row(p: &Project, rows: &Rows, track: &str, y: f32) -> bool {
     let (Some(t), Some(r)) = (p.track(track), rows.get(track)) else {
         return false;
     };
@@ -1175,7 +1190,12 @@ fn shown_hit(p: &Project, t: TrackView<'_>, scale: &Scale, pos: Pos2) -> Hit {
     top.map_or(Hit::Empty, |c| Hit::Clip(c.id.clone()))
 }
 
-pub fn hit_rows(p: &Project, rows: &Rows, scale: &Scale, pos: Pos2) -> (Option<String>, Hit) {
+pub(super) fn hit_rows(
+    p: &Project,
+    rows: &Rows,
+    scale: &Scale,
+    pos: Pos2,
+) -> (Option<String>, Hit) {
     match rows.at(pos.y) {
         Some(r) => {
             let what = match p.track(&r.track) {
@@ -1198,7 +1218,7 @@ pub fn hit_rows(p: &Project, rows: &Rows, scale: &Scale, pos: Pos2) -> (Option<S
     }
 }
 
-pub fn edit_near(track: TrackView<'_>, scale: &Scale, x: f32, px: f32) -> Option<i64> {
+pub(super) fn edit_near(track: TrackView<'_>, scale: &Scale, x: f32, px: f32) -> Option<i64> {
     let mut points = vec![0];
     if let Some(last) = track.clips.last() {
         points.push(last.end());
@@ -1222,14 +1242,14 @@ fn closest(points: impl IntoIterator<Item = i64>, scale: &Scale, x: f32, px: f32
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct Snap {
+pub(super) struct Snap {
     points: Vec<i64>,
 }
 
-pub const SNAP_PX: f32 = 8.0;
+pub(crate) const SNAP_PX: f32 = 8.0;
 
 impl Snap {
-    pub fn new(p: &Project, playhead: Option<i64>, moving: &[String]) -> Self {
+    pub(super) fn new(p: &Project, playhead: Option<i64>, moving: &[String]) -> Self {
         let moving: HashSet<&str> = moving.iter().map(String::as_str).collect();
         let mut points: Vec<i64> = p
             .tracks
@@ -1255,7 +1275,7 @@ impl Snap {
         Self { points }
     }
 
-    pub fn snap(&self, frame: i64, scale: &Scale, px: f32) -> Option<i64> {
+    pub(super) fn snap(&self, frame: i64, scale: &Scale, px: f32) -> Option<i64> {
         let i = self.points.partition_point(|&p| p < frame);
         [i.checked_sub(1), Some(i)]
             .into_iter()
@@ -1265,7 +1285,13 @@ impl Snap {
             .min_by_key(|&p| (p - frame).abs())
     }
 
-    pub fn snap_block(&self, start: i64, len: i64, scale: &Scale, px: f32) -> (i64, Option<i64>) {
+    pub(super) fn snap_block(
+        &self,
+        start: i64,
+        len: i64,
+        scale: &Scale,
+        px: f32,
+    ) -> (i64, Option<i64>) {
         let head = self.snap(start, scale, px).map(|t| (t - start, t));
         let tail = self
             .snap(start + len, scale, px)
@@ -1405,18 +1431,18 @@ mod tests {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct HeaderParts {
-    pub icons: [Rect; 5],
-    pub name: Rect,
-    pub label: Rect,
+pub(super) struct HeaderParts {
+    pub(super) icons: [Rect; 5],
+    pub(super) name: Rect,
+    pub(super) label: Rect,
 }
 
 const HEADER_TOGGLE: f32 = 17.0;
 const HEADER_GAP: f32 = 2.0;
 const HEADER_LINE: f32 = 18.0;
-pub const HEADER_LABEL: f32 = 28.0;
+pub(super) const HEADER_LABEL: f32 = 28.0;
 
-pub fn source_strip(header: Rect) -> (Rect, Rect) {
+pub(super) fn source_strip(header: Rect) -> (Rect, Rect) {
     let h = HEADER_LINE.min(header.height() - 2.0).max(1.0);
     let top = (header.center().y - h / 2.0).round();
     let left = header.left().round();
@@ -1428,11 +1454,11 @@ pub fn source_strip(header: Rect) -> (Rect, Rect) {
     (control, rest)
 }
 
-pub const SOURCE_ROW: f32 = HEADER_LINE + 2.0 * HEADER_GAP;
+pub(super) const SOURCE_ROW: f32 = HEADER_LINE + 2.0 * HEADER_GAP;
 
-pub const TWO_LINES: f32 = 2.0 * HEADER_LINE + 3.0 * HEADER_GAP;
+pub(super) const TWO_LINES: f32 = 2.0 * HEADER_LINE + 3.0 * HEADER_GAP;
 
-pub fn header_parts(header: Rect) -> HeaderParts {
+pub(super) fn header_parts(header: Rect) -> HeaderParts {
     let h = HEADER_LINE.min(header.height() - 2.0).max(1.0);
     let top = (header.center().y - h / 2.0).round();
     let left = header.left().round();
@@ -1456,19 +1482,19 @@ pub fn header_parts(header: Rect) -> HeaderParts {
     }
 }
 
-pub struct AudioHeaderParts {
-    pub label: Rect,
-    pub name: Option<Rect>,
-    pub buttons: [Rect; 3],
-    pub fader: Rect,
-    pub outputs: Option<Rect>,
-    pub automation: Option<Rect>,
-    pub meter: Rect,
+pub(super) struct AudioHeaderParts {
+    pub(super) label: Rect,
+    pub(super) name: Option<Rect>,
+    pub(super) buttons: [Rect; 3],
+    pub(super) fader: Rect,
+    pub(super) outputs: Option<Rect>,
+    pub(super) automation: Option<Rect>,
+    pub(super) meter: Rect,
 }
 
 const HEADER_FADER: f32 = 64.0;
 
-pub fn audio_header_parts(
+pub(super) fn audio_header_parts(
     header: Rect,
     meter_width: f32,
     show_outputs: bool,

@@ -2,9 +2,9 @@ use crate::bridge::KeyframesState;
 use crate::bridge::PlayerId;
 use crate::inspector::Shape as Frame;
 use crate::inspector::shape;
+use crate::library::title_browser::LeftTab;
 use crate::number::slider;
 use crate::theme;
-use crate::title_browser::LeftTab;
 use crate::workspace::Workspace;
 use crate::workspace::dim;
 use eframe::egui;
@@ -55,73 +55,9 @@ use super::model::{
 };
 
 impl Workspace {
-    pub(crate) fn set_keyframes(
-        &mut self,
-        tab_filter: Option<KeyframeFilter>,
-        tray_filter: Option<KeyframeFilter>,
-        params: Option<Vec<KeyParam>>,
-        ruler: Option<TimeRulerUnit>,
-        legacy_speed_mode: Option<bool>,
-        reset: bool,
-    ) {
-        if reset {
-            self.key_editor.reset_ui();
-        }
-        if let Some(f) = tab_filter {
-            self.key_editor.tab_filter = f;
-        }
-        if let Some(f) = tray_filter {
-            self.key_editor.tray_filter = f;
-        }
-        if let Some(p) = params {
-            self.key_editor.picked_params = dedup_params(p);
-        }
-        if let Some(r) = ruler {
-            self.key_editor.ruler = r;
-        }
-        if let Some(on) = legacy_speed_mode {
-            self.key_editor.legacy_speed_mode = on;
-        }
-    }
-
-    pub(crate) fn keyframes_state(&self) -> KeyframesState {
-        KeyframesState {
-            tab_filter: self.key_editor.tab_filter,
-            tray_filter: self.key_editor.tray_filter,
-            params: self.key_editor.picked_params.clone(),
-            ruler: self.key_editor.ruler,
-            legacy_speed_mode: self.key_editor.legacy_speed_mode,
-        }
-    }
-
     pub(super) fn first_clip(&self, p: &Project) -> Option<Clip> {
         let order = &self.snap.selection.order;
         order.iter().find_map(|id| p.key_holder(id))
-    }
-
-    pub(super) fn switch_clip(&mut self, id: &str) {
-        if self.key_editor.clip.as_deref() == Some(id) {
-            return;
-        }
-        self.key_editor.clip = Some(id.to_string());
-        self.key_editor.selected.clear();
-        self.key_editor.anchor = None;
-        self.key_editor.strength = None;
-        self.key_editor.shape_box = None;
-        self.key_editor.shaping = None;
-        self.key_editor.rows.clear();
-        self.key_editor.boxing = None;
-        self.key_editor.drag = None;
-        self.key_editor.pending = None;
-        self.key_editor.menu = None;
-        self.key_editor.menu_curve = false;
-        self.key_editor.graph_active = None;
-        if !self.key_editor.tray {
-            self.key_editor.view = None;
-        }
-        self.key_editor.held = None;
-        self.key_editor.fresh = None;
-        self.key_editor.grab = None;
     }
 
     pub(crate) fn keyframe_tray(
@@ -138,7 +74,7 @@ impl Workspace {
         );
         child.set_clip_rect(rect.intersect(ui.clip_rect()));
         let ui = &mut child;
-        self.key_editor.tray_area = Some(rect);
+        self.keys.tray_area = Some(rect);
         ui.painter()
             .rect_filled(rect, 2.0, theme::colors().panel_dark);
         let Some(p) = self.project_shared() else {
@@ -154,36 +90,36 @@ impl Workspace {
             snap: None,
             tray: true,
         };
-        self.key_editor.tray = true;
-        self.key_editor.seen.clear();
+        self.keys.tray = true;
+        self.keys.seen.clear();
         let Some(clip) = self.tray_clip(&p) else {
             self.tray_header(ui, &p, base, None);
             ui.label(dim(SELECT_ONE));
             return;
         };
-        self.switch_clip(&clip.id);
-        let filter = self.key_editor.tray_filter;
-        let picked = self.key_editor.picked_params.clone();
+        self.keys.switch_clip(&clip.id);
+        let filter = self.keys.tray_filter;
+        let picked = self.keys.picked_params.clone();
         let lanes = filter_lanes(Some(&p), &clip, filter, &picked);
         self.tray_header(ui, &p, base, Some((&clip, &lanes)));
-        let filter = self.key_editor.tray_filter;
-        let picked = self.key_editor.picked_params.clone();
+        let filter = self.keys.tray_filter;
+        let picked = self.keys.picked_params.clone();
         let lanes = filter_lanes(Some(&p), &clip, filter, &picked);
         let all_lanes = lanes_of(Some(&p), &clip, false);
-        self.select_fresh(&clip, &all_lanes);
+        self.keys.select_fresh(&clip, &all_lanes);
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.key_editor.drag = None;
-            self.key_editor.boxing = None;
-            self.key_editor.shaping = None;
+            self.keys.drag = None;
+            self.keys.boxing = None;
+            self.keys.shaping = None;
         }
-        self.expire_pending(&clip, p.rev);
-        let shift = self.shown_shift(ui, &clip, &all_lanes);
+        self.keys.expire_pending(&clip, p.rev);
+        let shift = self.keys.shown_shift(ui, &clip, &all_lanes);
         let plot = Plot {
             snap: shift.as_ref().and_then(|s| s.snap),
             ..base
         };
         let frame = shape(&p, &clip);
-        if self.key_editor.tray_graph {
+        if self.keys.tray_graph {
             let h = ui.available_height();
             let size = vec2(ui.available_width(), h);
             ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Min), |ui| {
@@ -213,9 +149,9 @@ impl Workspace {
         } else {
             (lanes_of(Some(&p), &active_after, false), None)
         };
-        self.box_select(ui, rect, &active_after);
+        self.keys.box_select(ui, rect, &active_after);
         let live = live_marks(&active_lanes, active_shift.as_ref());
-        self.key_editor.selected.retain(|m| live.contains(m));
+        self.keys.selected.retain(|m| live.contains(m));
         self.finish_drag(ui, &active_after, &active_lanes, p.rev);
     }
 
@@ -227,10 +163,10 @@ impl Workspace {
         shown: Option<(&Clip, &[Lane])>,
     ) {
         let tray = self.tray(p);
-        let marks = self.key_editor.selected.clone();
+        let marks = self.keys.selected.clone();
         let state = shown.map(|(clip, lanes)| curve_state(clip, lanes, &marks));
         let mut acts = CurveActs::default();
-        let editor = &mut self.key_editor;
+        let editor = &mut self.keys;
         let graph = editor.tray_graph;
         ui.horizontal(|ui| {
             row_head(ui, GROUP_H, plot.label.max(GROUP_H), |ui| {
@@ -283,7 +219,7 @@ impl Workspace {
     }
 
     pub(crate) fn keyframe_panel(&mut self, ui: &mut egui::Ui) {
-        self.key_editor.panel_area = Some(ui.max_rect());
+        self.keys.panel_area = Some(ui.max_rect());
         let Some(p) = self.project_shared() else {
             ui.label(dim(SELECT_ONE));
             return;
@@ -292,46 +228,46 @@ impl Workspace {
             ui.label(dim(SELECT_ONE));
             return;
         };
-        self.key_editor.tray = false;
-        self.key_editor.seen.clear();
+        self.keys.tray = false;
+        self.keys.seen.clear();
         let order = &self.snap.selection.order;
-        let tray_keeps = self.key_tray
-            && (self.key_editor.clip.as_deref())
+        let tray_keeps = self.pages.key_tray()
+            && (self.keys.clip.as_deref())
                 .is_some_and(|id| order.contains(id) && p.key_holder(id).is_some());
         if !tray_keeps {
-            self.switch_clip(&clip.id);
+            self.keys.switch_clip(&clip.id);
         }
-        let active = self.key_editor.clip.as_deref() == Some(clip.id.as_str());
+        let active = self.keys.clip.as_deref() == Some(clip.id.as_str());
         let all_lanes = lanes_of(Some(&p), &clip, false);
         let lanes = filter_lanes(
             Some(&p),
             &clip,
-            self.key_editor.tab_filter,
-            &self.key_editor.picked_params,
+            self.keys.tab_filter,
+            &self.keys.picked_params,
         );
         if active {
-            self.select_fresh(&clip, &all_lanes);
+            self.keys.select_fresh(&clip, &all_lanes);
         }
         let rev = p.rev;
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.key_editor.drag = None;
-            self.key_editor.boxing = None;
-            self.key_editor.shaping = None;
+            self.keys.drag = None;
+            self.keys.boxing = None;
+            self.keys.shaping = None;
         }
         if active {
-            self.expire_pending(&clip, rev);
+            self.keys.expire_pending(&clip, rev);
         }
         let play = self.snap.timeline.position;
-        let view = self.key_editor.view.unwrap_or_else(|| clip_span(&clip));
+        let view = self.keys.view.unwrap_or_else(|| clip_span(&clip));
         self.key_header(ui, &p, (&clip, &lanes), view, play);
         let lanes = filter_lanes(
             Some(&p),
             &clip,
-            self.key_editor.tab_filter,
-            &self.key_editor.picked_params,
+            self.keys.tab_filter,
+            &self.keys.picked_params,
         );
         if lanes.is_empty() {
-            let msg = match self.key_editor.tab_filter {
+            let msg = match self.keys.tab_filter {
                 KeyframeFilter::Video => "No Video Parameters",
                 KeyframeFilter::Selected => "No Selected Parameters",
                 _ => "No Keyframes",
@@ -340,16 +276,12 @@ impl Workspace {
             return;
         }
         let shift = active
-            .then(|| self.shown_shift(ui, &clip, &all_lanes))
+            .then(|| self.keys.shown_shift(ui, &clip, &all_lanes))
             .flatten();
-        let (lo, hi) = self.key_editor.view.unwrap_or_else(|| clip_span(&clip));
+        let (lo, hi) = self.keys.view.unwrap_or_else(|| clip_span(&clip));
         let frame = shape(&p, &clip);
         let area = ui.available_rect_before_wrap();
-        let label = if self.key_editor.names_off {
-            0.0
-        } else {
-            LABEL
-        };
+        let label = if self.keys.names_off { 0.0 } else { LABEL };
         let width = (area.width() - lead(label, ui.spacing().item_spacing.x)).max(48.0);
         let plot = Plot {
             lo,
@@ -363,7 +295,7 @@ impl Workspace {
         self.ruler(ui, &p, &clip, plot);
         let h =
             (ui.available_height() - BAR_H - SCROLL_H - ui.spacing().item_spacing.y).max(TRACK_H);
-        if self.key_editor.graph {
+        if self.keys.graph {
             let size = vec2(ui.available_width(), h);
             ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Min), |ui| {
                 if plot.label > 0.0 {
@@ -392,15 +324,15 @@ impl Workspace {
                     self.key_rows(ui, &clip, &lanes, plot, &frame, shift.as_ref());
                 });
         }
-        let active_after = self.key_editor.clip.as_deref() == Some(clip.id.as_str());
+        let active_after = self.keys.clip.as_deref() == Some(clip.id.as_str());
         if active_after {
-            self.box_select(ui, area, &clip);
+            self.keys.box_select(ui, area, &clip);
             let live = live_marks(&all_lanes, shift.as_ref());
-            self.key_editor.selected.retain(|m| live.contains(m));
+            self.keys.selected.retain(|m| live.contains(m));
         }
-        self.key_scroll(ui, &clip, &lanes, plot);
+        self.keys.key_scroll(ui, &clip, &lanes, plot);
         self.key_bar(ui, &p, &clip, &lanes, &frame);
-        self.zoom_view(ui, area, &clip, plot);
+        self.keys.zoom_view(ui, area, &clip, plot);
         if active_after {
             self.finish_drag(ui, &clip, &all_lanes, rev);
         }
@@ -415,7 +347,7 @@ impl Workspace {
         frame: &Frame,
         shift: Option<&Shift>,
     ) {
-        let graph = self.graphing(plot);
+        let graph = self.keys.graphing(plot);
         let all = lanes_of(self.project(), clip, false);
         for group in groups_of(clip) {
             let members: Vec<&Lane> = lanes
@@ -426,13 +358,13 @@ impl Workspace {
                 continue;
             }
             self.group_row(ui, clip, &members, plot, shift);
-            if self.key_editor.closed.contains(&group) {
+            if self.keys.closed.contains(&group) {
                 continue;
             }
             for lane in &members {
                 let rows = shown_lane(lane, shift);
                 self.track_row(ui, clip, lane, &rows, plot, hue(&all, lane.param));
-                let curve = !plot.tray && self.key_editor.curves.contains(&lane.param);
+                let curve = !plot.tray && self.keys.curves.contains(&lane.param);
                 if !graph && curve && (!lane.keys.is_empty() || lane.param.is_speed()) {
                     self.curve_row(ui, clip, (lane, &rows), plot, frame, shift);
                 }
@@ -440,45 +372,25 @@ impl Workspace {
         }
     }
 
-    pub(super) fn select_fresh(&mut self, clip: &Clip, lanes: &[Lane]) {
-        let Some((param, at, since)) = self.key_editor.fresh else {
-            return;
-        };
-        let found = lanes
-            .iter()
-            .filter(|l| l.param == param)
-            .flat_map(|l| &l.keys)
-            .find(|k| clip.key_time(k.frame).round() as i64 == at);
-        if let Some(k) = found {
-            self.key_editor.selected = vec![Mark {
-                param,
-                frame: k.frame,
-            }];
-            self.key_editor.fresh = None;
-        } else if since.elapsed() >= Duration::from_secs(2) {
-            self.key_editor.fresh = None;
-        }
-    }
-
     pub(crate) fn keys_in_view(&self) -> bool {
-        matches!(self.effects_page.page, Page::Cut | Page::Edit)
-            && (self.tab_shown() || self.key_tray)
+        matches!(self.desk.page, Page::Cut | Page::Edit)
+            && (self.tab_shown() || self.pages.key_tray())
     }
 
     pub(super) fn tab_shown(&self) -> bool {
-        match self.effects_page.page {
-            Page::Edit => self.edit_page.keyframes,
-            Page::Cut => self.left == LeftTab::Keyframes,
+        match self.desk.page {
+            Page::Edit => self.pages.edit().keyframes,
+            Page::Cut => self.desk.left == LeftTab::Keyframes,
             _ => false,
         }
     }
 
     pub(super) fn tab_docked(&self) -> bool {
-        self.tab_shown() && !(self.effects_page.page == Page::Edit && self.edit_page.key_window)
+        self.tab_shown() && !(self.desk.page == Page::Edit && self.pages.edit().key_window)
     }
 
     pub(crate) fn keyframe_keys(&mut self, ctx: &egui::Context) {
-        if self.snap.project.is_none() || !self.key_editor.focused || !self.keys_in_view() {
+        if self.snap.project.is_none() || !self.keys.focused || !self.keys_in_view() {
             return;
         }
         let bindings = self.snap.bindings.clone();
@@ -518,20 +430,12 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn keyframe_window(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn keyframe_window(&mut self, ui: &mut egui::Ui) {
         if ui.input(|i| i.pointer.any_pressed()) {
-            self.key_editor.focused = true;
-            self.pool_focus = false;
+            self.keys.focused = true;
+            self.pool.unfocus();
         }
         self.keyframe_panel(ui);
-    }
-
-    pub(super) fn graphing(&self, plot: Plot) -> bool {
-        if plot.tray {
-            self.key_editor.tray_graph
-        } else {
-            self.key_editor.graph
-        }
     }
 
     pub(crate) fn key_focus(&mut self, ctx: &egui::Context) {
@@ -539,14 +443,14 @@ impl Workspace {
         else {
             return;
         };
-        let tray = self.key_editor.tray_area.filter(|_| self.key_tray);
-        let panel = self.key_editor.panel_area.filter(|_| self.tab_docked());
-        self.key_editor.focused =
+        let tray = self.keys.tray_area.filter(|_| self.pages.key_tray());
+        let panel = self.keys.panel_area.filter(|_| self.tab_docked());
+        self.keys.focused =
             at.is_some_and(|at| tray.into_iter().chain(panel).any(|r| r.contains(at)));
     }
 
     pub(crate) fn select_editor_keys(&mut self, all: bool) -> bool {
-        if !self.key_editor.focused || !self.keys_in_view() {
+        if !self.keys.focused || !self.keys_in_view() {
             return false;
         }
         let marks = match all {
@@ -554,24 +458,24 @@ impl Workspace {
             true => self
                 .project_shared()
                 .and_then(|p| {
-                    let id = self.key_editor.clip.as_deref()?;
+                    let id = self.keys.clip.as_deref()?;
                     let clip = p.key_holder(id)?;
                     Some(live_marks(&lanes_of(Some(&p), &clip, false), None))
                 })
                 .unwrap_or_default(),
         };
-        self.key_editor.selected = marks;
+        self.keys.selected = marks;
         true
     }
 
     pub(super) fn copy_editor_keys(&mut self, cut: bool) {
-        if self.key_editor.selected.is_empty() {
+        if self.keys.selected.is_empty() {
             return;
         }
-        let Some(id) = self.key_editor.clip.clone() else {
+        let Some(id) = self.keys.clip.clone() else {
             return;
         };
-        let marks = &self.key_editor.selected;
+        let marks = &self.keys.selected;
         let keys: Vec<Value> = unique_params(marks)
             .into_iter()
             .filter(|&param| !fixed(param))
@@ -581,13 +485,13 @@ impl Workspace {
             return;
         }
         let method = if cut {
-            self.key_editor.selected.retain(|m| fixed(m.param));
+            self.keys.selected.retain(|m| fixed(m.param));
             "keyframes.cut"
         } else {
             "keyframes.copy"
         };
         self.send(method, json!({ "clip": id, "keys": keys }));
-        self.timeline.keys_copied = None;
+        self.timeline.forget_copied_keys();
     }
 
     pub(super) fn paste_editor_keys(&mut self) {
@@ -611,16 +515,11 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let Some(clip) = self
-            .key_editor
-            .clip
-            .as_deref()
-            .and_then(|id| p.key_holder(id))
-        else {
+        let Some(clip) = self.keys.clip.as_deref().and_then(|id| p.key_holder(id)) else {
             return;
         };
         let marks: Vec<Mark> = self
-            .key_editor
+            .keys
             .selected
             .iter()
             .copied()
@@ -681,63 +580,14 @@ impl Workspace {
         send_parts(self, parts);
     }
 
-    pub(super) fn start_box(&mut self, ui: &egui::Ui, clip: &Clip, pos: Pos2) {
-        self.switch_clip(&clip.id);
-        let origin = ui.input(|i| i.pointer.press_origin().unwrap_or(pos));
-        self.key_editor.boxing = Some(Boxing {
-            clip: clip.id.clone(),
-            origin,
-            tray: self.key_editor.tray,
-        });
-    }
-
-    pub(super) fn box_select(&mut self, ui: &egui::Ui, area: Rect, clip: &Clip) {
-        let Some(b) = self.key_editor.boxing.clone() else {
-            return;
-        };
-        if b.clip != clip.id {
-            self.key_editor.boxing = None;
-            return;
-        }
-        if b.tray != self.key_editor.tray {
-            return;
-        }
-        let (pos, released) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.any_released()));
-        let Some(pos) = pos else {
-            return;
-        };
-        let rect = Rect::from_two_pos(b.origin, pos);
-        let painter = ui.painter_at(area);
-        let accent = theme::colors().accent;
-        painter.rect_filled(rect, 0.0, accent.gamma_multiply(0.15));
-        painter.rect_stroke(
-            rect,
-            0.0,
-            Stroke::new(1.0, accent),
-            egui::StrokeKind::Inside,
-        );
-        if !released {
-            ui.ctx().request_repaint();
-            return;
-        }
-        let mut chosen = Vec::new();
-        for (at, id, m) in &self.key_editor.seen {
-            if id == &clip.id && rect.contains(*at) && !chosen.contains(m) {
-                chosen.push(*m);
-            }
-        }
-        self.key_editor.selected = chosen;
-        self.key_editor.boxing = None;
-    }
-
     pub(super) fn delete_editor_keys(&mut self) -> bool {
-        if !self.keys_in_view() || self.key_editor.selected.is_empty() {
+        if !self.keys_in_view() || self.keys.selected.is_empty() {
             return false;
         }
-        let Some(id) = self.key_editor.clip.clone() else {
+        let Some(id) = self.keys.clip.clone() else {
             return false;
         };
-        let marks = std::mem::take(&mut self.key_editor.selected);
+        let marks = std::mem::take(&mut self.keys.selected);
         self.remove_marks(&id, &marks);
         true
     }
@@ -752,15 +602,15 @@ impl Workspace {
 
     pub(super) fn key_target(&self) -> Result<Target, &'static str> {
         let p = self.project_shared().ok_or("Open a project first")?;
-        let clip = match self.key_tray {
+        let clip = match self.pages.key_tray() {
             true => self.tray_clip(&p),
             false => self.first_clip(&p),
         }
         .ok_or("Select a clip or a subtitle first")?;
-        let e = &self.key_editor;
+        let e = &self.keys;
         let mine = e.clip.as_deref() == Some(clip.id.as_str());
         let mut shown = Vec::new();
-        if self.key_tray {
+        if self.pages.key_tray() {
             shown.extend(
                 filter_lanes(Some(&p), &clip, e.tray_filter, &e.picked_params)
                     .into_iter()
@@ -822,7 +672,7 @@ impl Workspace {
     }
 
     pub(crate) fn key_menu_why(&self) -> Option<&'static str> {
-        if self.effects_page.page == vidcut_commands::Page::Color {
+        if self.desk.page == vidcut_commands::Page::Color {
             return None;
         }
         if self.keys_in_view() {
@@ -860,8 +710,7 @@ impl Workspace {
 
     pub(crate) fn audio_key_item(&mut self, ui: &mut egui::Ui) {
         use vidcut_commands::Page;
-        let on =
-            self.snap.project.is_some() && matches!(self.effects_page.page, Page::Cut | Page::Edit);
+        let on = self.snap.project.is_some() && matches!(self.desk.page, Page::Cut | Page::Edit);
         if ui
             .add_enabled(on, egui::Button::new("Add Audio Keyframe"))
             .clicked()
@@ -914,7 +763,7 @@ impl Workspace {
                     many => format!("{} clips", many.len()),
                 };
                 let keyframes = if count == 1 { "keyframe" } else { "keyframes" };
-                self.key_editor.deleting = Some(Deleting {
+                self.keys.deleting = Some(Deleting {
                     clips: held.iter().map(|c| c.id.clone()).collect(),
                     params: vec![speed],
                     question: format!(
@@ -928,7 +777,7 @@ impl Workspace {
     }
 
     pub(crate) fn key_cmd_why(&self, cmd: KeyCmd) -> Option<&'static str> {
-        if self.effects_page.page == vidcut_commands::Page::Color {
+        if self.desk.page == vidcut_commands::Page::Color {
             return self.grade_key_cmd_why(cmd);
         }
         if !self.keys_in_view() {
@@ -951,8 +800,8 @@ impl Workspace {
                     if filter_lanes(
                         self.project(),
                         &t.clip,
-                        self.key_editor.tray_filter,
-                        &self.key_editor.picked_params,
+                        self.keys.tray_filter,
+                        &self.keys.picked_params,
                     )
                     .is_empty() =>
                 {
@@ -981,7 +830,7 @@ impl Workspace {
     }
 
     pub(crate) fn key_cmd(&mut self, cmd: KeyCmd) {
-        if self.effects_page.page == vidcut_commands::Page::Color {
+        if self.desk.page == vidcut_commands::Page::Color {
             self.grade_key_cmd(cmd);
             return;
         }
@@ -1001,7 +850,7 @@ impl Workspace {
         }
         let id = t.clip.id.clone();
         if cmd != KeyCmd::Add && !t.marks.is_empty() {
-            self.key_editor.selected.clear();
+            self.keys.selected.clear();
             self.remove_marks(&id, &t.marks);
             return;
         }
@@ -1035,7 +884,7 @@ impl Workspace {
                     .and_then(|p| p.clip_name(&t.clip))
                     .unwrap_or_default();
                 let keyframes = if count == 1 { "keyframe" } else { "keyframes" };
-                self.key_editor.deleting = Some(Deleting {
+                self.keys.deleting = Some(Deleting {
                     clips: vec![id],
                     params: rows,
                     question: format!("Delete {count} {} {keyframes} of {name}?", listed(&names)),
@@ -1046,7 +895,7 @@ impl Workspace {
     }
 
     pub(crate) fn delete_all_window(&mut self, ctx: &egui::Context) {
-        let Some(ask) = self.key_editor.deleting.as_mut() else {
+        let Some(ask) = self.keys.deleting.as_mut() else {
             return;
         };
         let fresh = std::mem::take(&mut ask.fresh);
@@ -1074,7 +923,7 @@ impl Workspace {
         if done.is_none() {
             return;
         }
-        let Some(ask) = self.key_editor.deleting.take() else {
+        let Some(ask) = self.keys.deleting.take() else {
             return;
         };
         if done == Some(true) {
@@ -1103,17 +952,17 @@ impl Workspace {
         let mut fit = false;
         let mut detail = false;
         let mut open = None;
-        let marks = if self.key_editor.clip.as_deref() == Some(clip.id.as_str()) {
-            self.key_editor.selected.clone()
+        let marks = if self.keys.clip.as_deref() == Some(clip.id.as_str()) {
+            self.keys.selected.clone()
         } else {
             Vec::new()
         };
         let state = curve_state(clip, lanes, &marks);
         let mut acts = CurveActs::default();
-        let edit = self.effects_page.page == Page::Edit;
-        let windowed = self.edit_page.key_window;
+        let edit = self.desk.page == Page::Edit;
+        let windowed = self.pages.edit().key_window;
         let mut expand = false;
-        let editor = &mut self.key_editor;
+        let editor = &mut self.keys;
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.menu_button(DOTS_THREE, |ui| {
@@ -1229,7 +1078,7 @@ impl Workspace {
         }
         self.curve_acts(clip, lanes, &marks, acts);
         if expand {
-            self.edit_page.key_window = !windowed;
+            self.pages.key_window(!windowed);
         }
     }
 
@@ -1263,7 +1112,7 @@ impl Workspace {
     }
 
     pub(super) fn reverse_editor_keys(&mut self, clip: &Clip) {
-        let marks: Vec<Mark> = (self.key_editor.selected.iter().copied())
+        let marks: Vec<Mark> = (self.keys.selected.iter().copied())
             .filter(|m| !fixed(m.param))
             .collect();
         let times = marks.iter().map(|m| clip.key_time(m.frame));
@@ -1274,7 +1123,7 @@ impl Workspace {
             .into_iter()
             .map(|param| json!({ "param": param, "frames": frames_of(&marks, param) }))
             .collect();
-        for m in &mut self.key_editor.selected {
+        for m in &mut self.keys.selected {
             if !fixed(m.param) {
                 m.frame = clip.key_at(lo + hi - clip.key_time(m.frame)).round() as i64;
             }
@@ -1286,7 +1135,7 @@ impl Workspace {
     }
 
     pub(super) fn ruler(&mut self, ui: &mut egui::Ui, p: &Project, clip: &Clip, plot: Plot) {
-        let unit = self.key_editor.ruler;
+        let unit = self.keys.ruler;
         let now = ruler_label(p, plot.play, unit);
         let (rect, resp) = row(ui, RULER_H, plot, |ui| {
             ui.label(RichText::new(now).small().color(theme::colors().text_dim));
@@ -1324,152 +1173,19 @@ impl Workspace {
         }
     }
 
-    pub(super) fn key_scroll(
-        &mut self,
-        ui: &mut egui::Ui,
-        clip: &Clip,
-        lanes: &[Lane],
-        plot: Plot,
-    ) {
-        let (rect, resp) = row(ui, SCROLL_H, plot, |_| {});
-        let (mut lo, mut hi) = clip_span(clip);
-        for k in lanes.iter().flat_map(|l| &l.keys) {
-            let t = clip.key_time(k.frame);
-            lo = lo.min(t);
-            hi = hi.max(t);
-        }
-        let span = plot.hi - plot.lo;
-        let total = self
-            .key_editor
-            .grab
-            .map_or((lo.min(plot.lo), hi.max(plot.hi)), |(_, t)| t);
-        let map = TimeMap::of(total.0, total.1, rect);
-        let painter = ui.painter_at(rect);
-        let colors = theme::colors();
-        let round = rect.height() / 2.0;
-        painter.rect_filled(rect, round, colors.panel_dark);
-        let a = map.x(plot.lo);
-        let b = map.x(plot.hi).max(a + SCROLL_H);
-        let thumb = Rect::from_x_y_ranges(a..=b, rect.y_range()).shrink(1.0);
-        painter.rect_filled(thumb, round, colors.text_dim);
-        playhead(&painter, map, rect, plot);
-        if !resp.is_pointer_button_down_on() {
-            self.key_editor.grab = None;
-            return;
-        }
-        let Some(pos) = resp.interact_pointer_pos() else {
-            return;
-        };
-        let (grab, total) = *self.key_editor.grab.get_or_insert_with(|| {
-            let from = ui
-                .input(|i| i.pointer.press_origin())
-                .map_or(pos.x, |o| o.x);
-            let t = map.time(from);
-            let grab = if (plot.lo..=plot.hi).contains(&t) {
-                t - plot.lo
-            } else {
-                span / 2.0
-            };
-            (grab, total)
-        });
-        let start = (map.time(pos.x) - grab).clamp(total.0, (total.1 - span).max(total.0));
-        self.key_editor.view = Some((start, start + span));
-    }
-
-    pub(super) fn zoom_view(&mut self, ui: &egui::Ui, area: Rect, clip: &Clip, plot: Plot) {
-        let left = area.left() + lead(plot.label, ui.spacing().item_spacing.x);
-        let (hover, zoom, pan) = ui.input(|i| {
-            (
-                i.pointer.hover_pos(),
-                i.zoom_delta(),
-                i.smooth_scroll_delta.x,
-            )
-        });
-        let Some(pos) = hover.filter(|h| area.contains(*h) && h.x >= left) else {
-            return;
-        };
-        if zoom == 1.0 && pan == 0.0 {
-            return;
-        }
-        let span = plot.hi - plot.lo;
-        let at = plot.lo + f64::from((pos.x - left) / plot.width) * span;
-        let longest = ((clip.end() - clip.start) as f64 * 20.0).max(100.0);
-        let next = (span / f64::from(zoom)).clamp(LEAST_FRAMES, longest);
-        let k = next / span;
-        let by = -f64::from(pan) / f64::from(plot.width) * next;
-        self.key_editor.view = Some((at - (at - plot.lo) * k + by, at + (plot.hi - at) * k + by));
-    }
-
     pub(super) fn finish_drag(&mut self, ui: &egui::Ui, clip: &Clip, lanes: &[Lane], rev: u64) {
         let (released, pos) = ui.input(|i| (i.pointer.any_released(), i.pointer.latest_pos()));
         if released
-            && let Some(drag) = self.key_editor.drag.clone()
+            && let Some(drag) = self.keys.drag.clone()
             && drag.clip == clip.id
             && let Some(pos) = pos
         {
             let shift = shift_of(clip, lanes, &drag, pos);
             self.commit(clip, rev, &shift);
-            self.key_editor.drag = None;
-        } else if self.key_editor.drag.is_some() {
+            self.keys.drag = None;
+        } else if self.keys.drag.is_some() {
             ui.ctx().request_repaint();
         }
-    }
-
-    pub(super) fn expire_pending(&mut self, clip: &Clip, rev: u64) {
-        let Some(pending) = self.key_editor.pending.clone() else {
-            return;
-        };
-        if pending.clip != clip.id {
-            self.key_editor.pending = None;
-            return;
-        }
-        if rev != pending.rev {
-            retarget(
-                &mut self.key_editor.selected,
-                &pending.shift.marks,
-                pending.shift.dt,
-            );
-            if let Some(s) = &pending.shift.scaled {
-                for m in self.key_editor.selected.iter_mut() {
-                    if let Some((_, k)) =
-                        (s.placed.iter()).find(|(from, _)| m.param == s.param && *from == m.frame)
-                    {
-                        m.frame = k.frame;
-                    }
-                }
-            }
-            if let Some(menu) = self.key_editor.menu.as_mut() {
-                let mut one = [*menu];
-                retarget(&mut one, &pending.shift.marks, pending.shift.dt);
-                *menu = one[0];
-            }
-            self.key_editor.pending = None;
-        } else if pending.since.elapsed() >= Duration::from_secs(1) {
-            self.key_editor.pending = None;
-        }
-    }
-
-    pub(super) fn shown_shift(
-        &mut self,
-        ui: &egui::Ui,
-        clip: &Clip,
-        lanes: &[Lane],
-    ) -> Option<Shift> {
-        if let Some(drag) = self.key_editor.drag.as_mut()
-            && drag.clip == clip.id
-            && let Some(pos) = ui.input(|i| i.pointer.latest_pos())
-        {
-            let (shift, alt, press) =
-                ui.input(|i| (i.modifiers.shift, i.modifiers.alt, i.pointer.press_origin()));
-            drag.lock = locked(drag.lock, shift, pos - press.unwrap_or(drag.origin));
-            drag.apart = alt;
-            return Some(shift_of(clip, lanes, drag, pos));
-        }
-        self.key_editor
-            .pending
-            .as_ref()
-            .filter(|p| p.clip == clip.id)
-            .map(|p| p.shift.clone())
     }
 
     pub(super) fn commit(&mut self, clip: &Clip, rev: u64, shift: &Shift) {
@@ -1517,11 +1233,310 @@ impl Workspace {
             return;
         }
         send_parts(self, parts);
-        self.key_editor.pending = Some(Pending {
+        self.keys.pending = Some(Pending {
             clip: clip.id.clone(),
             rev,
             since: Instant::now(),
             shift: shift.clone(),
         });
+    }
+}
+
+impl Workspace {
+    pub(crate) fn key_own_window(&mut self, ctx: &egui::Context) {
+        let edit = self.pages.edit();
+        if edit.keyframes
+            && edit.key_window
+            && self.desk.page == Page::Edit
+            && self.snap.project.is_some()
+        {
+            let owner = self.desk.main_window;
+            let mut window = std::mem::take(&mut self.keys.window);
+            let mut open = true;
+            crate::dialog::separate_window(
+                ctx,
+                &mut window,
+                owner,
+                &crate::keyframe_editor::WINDOW,
+                &mut open,
+                |ui| self.keyframe_window(ui),
+            );
+            self.keys.window = window;
+            if !open {
+                self.pages.key_window(false);
+            }
+        } else {
+            self.keys.window.close();
+        }
+    }
+}
+
+impl crate::keyframe_editor::Editor {
+    pub(crate) fn set_keyframes(
+        &mut self,
+        tab_filter: Option<KeyframeFilter>,
+        tray_filter: Option<KeyframeFilter>,
+        params: Option<Vec<KeyParam>>,
+        ruler: Option<TimeRulerUnit>,
+        legacy_speed_mode: Option<bool>,
+        reset: bool,
+    ) {
+        if reset {
+            self.reset_ui();
+        }
+        if let Some(f) = tab_filter {
+            self.tab_filter = f;
+        }
+        if let Some(f) = tray_filter {
+            self.tray_filter = f;
+        }
+        if let Some(p) = params {
+            self.picked_params = dedup_params(p);
+        }
+        if let Some(r) = ruler {
+            self.ruler = r;
+        }
+        if let Some(on) = legacy_speed_mode {
+            self.legacy_speed_mode = on;
+        }
+    }
+
+    pub(crate) fn keyframes_state(&self) -> KeyframesState {
+        KeyframesState {
+            tab_filter: self.tab_filter,
+            tray_filter: self.tray_filter,
+            params: self.picked_params.clone(),
+            ruler: self.ruler,
+            legacy_speed_mode: self.legacy_speed_mode,
+        }
+    }
+
+    pub(super) fn switch_clip(&mut self, id: &str) {
+        if self.clip.as_deref() == Some(id) {
+            return;
+        }
+        self.clip = Some(id.to_string());
+        self.selected.clear();
+        self.anchor = None;
+        self.strength = None;
+        self.shape_box = None;
+        self.shaping = None;
+        self.rows.clear();
+        self.boxing = None;
+        self.drag = None;
+        self.pending = None;
+        self.menu = None;
+        self.menu_curve = false;
+        self.graph_active = None;
+        if !self.tray {
+            self.view = None;
+        }
+        self.held = None;
+        self.fresh = None;
+        self.grab = None;
+    }
+
+    pub(super) fn select_fresh(&mut self, clip: &Clip, lanes: &[Lane]) {
+        let Some((param, at, since)) = self.fresh else {
+            return;
+        };
+        let found = lanes
+            .iter()
+            .filter(|l| l.param == param)
+            .flat_map(|l| &l.keys)
+            .find(|k| clip.key_time(k.frame).round() as i64 == at);
+        if let Some(k) = found {
+            self.selected = vec![Mark {
+                param,
+                frame: k.frame,
+            }];
+            self.fresh = None;
+        } else if since.elapsed() >= Duration::from_secs(2) {
+            self.fresh = None;
+        }
+    }
+
+    pub(super) fn graphing(&self, plot: Plot) -> bool {
+        if plot.tray {
+            self.tray_graph
+        } else {
+            self.graph
+        }
+    }
+
+    pub(super) fn start_box(&mut self, ui: &egui::Ui, clip: &Clip, pos: Pos2) {
+        self.switch_clip(&clip.id);
+        let origin = ui.input(|i| i.pointer.press_origin().unwrap_or(pos));
+        self.boxing = Some(Boxing {
+            clip: clip.id.clone(),
+            origin,
+            tray: self.tray,
+        });
+    }
+
+    pub(super) fn box_select(&mut self, ui: &egui::Ui, area: Rect, clip: &Clip) {
+        let Some(b) = self.boxing.clone() else {
+            return;
+        };
+        if b.clip != clip.id {
+            self.boxing = None;
+            return;
+        }
+        if b.tray != self.tray {
+            return;
+        }
+        let (pos, released) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.any_released()));
+        let Some(pos) = pos else {
+            return;
+        };
+        let rect = Rect::from_two_pos(b.origin, pos);
+        let painter = ui.painter_at(area);
+        let accent = theme::colors().accent;
+        painter.rect_filled(rect, 0.0, accent.gamma_multiply(0.15));
+        painter.rect_stroke(
+            rect,
+            0.0,
+            Stroke::new(1.0, accent),
+            egui::StrokeKind::Inside,
+        );
+        if !released {
+            ui.ctx().request_repaint();
+            return;
+        }
+        let mut chosen = Vec::new();
+        for (at, id, m) in &self.seen {
+            if id == &clip.id && rect.contains(*at) && !chosen.contains(m) {
+                chosen.push(*m);
+            }
+        }
+        self.selected = chosen;
+        self.boxing = None;
+    }
+
+    pub(super) fn key_scroll(
+        &mut self,
+        ui: &mut egui::Ui,
+        clip: &Clip,
+        lanes: &[Lane],
+        plot: Plot,
+    ) {
+        let (rect, resp) = row(ui, SCROLL_H, plot, |_| {});
+        let (mut lo, mut hi) = clip_span(clip);
+        for k in lanes.iter().flat_map(|l| &l.keys) {
+            let t = clip.key_time(k.frame);
+            lo = lo.min(t);
+            hi = hi.max(t);
+        }
+        let span = plot.hi - plot.lo;
+        let total = self
+            .grab
+            .map_or((lo.min(plot.lo), hi.max(plot.hi)), |(_, t)| t);
+        let map = TimeMap::of(total.0, total.1, rect);
+        let painter = ui.painter_at(rect);
+        let colors = theme::colors();
+        let round = rect.height() / 2.0;
+        painter.rect_filled(rect, round, colors.panel_dark);
+        let a = map.x(plot.lo);
+        let b = map.x(plot.hi).max(a + SCROLL_H);
+        let thumb = Rect::from_x_y_ranges(a..=b, rect.y_range()).shrink(1.0);
+        painter.rect_filled(thumb, round, colors.text_dim);
+        playhead(&painter, map, rect, plot);
+        if !resp.is_pointer_button_down_on() {
+            self.grab = None;
+            return;
+        }
+        let Some(pos) = resp.interact_pointer_pos() else {
+            return;
+        };
+        let (grab, total) = *self.grab.get_or_insert_with(|| {
+            let from = ui
+                .input(|i| i.pointer.press_origin())
+                .map_or(pos.x, |o| o.x);
+            let t = map.time(from);
+            let grab = if (plot.lo..=plot.hi).contains(&t) {
+                t - plot.lo
+            } else {
+                span / 2.0
+            };
+            (grab, total)
+        });
+        let start = (map.time(pos.x) - grab).clamp(total.0, (total.1 - span).max(total.0));
+        self.view = Some((start, start + span));
+    }
+
+    pub(super) fn zoom_view(&mut self, ui: &egui::Ui, area: Rect, clip: &Clip, plot: Plot) {
+        let left = area.left() + lead(plot.label, ui.spacing().item_spacing.x);
+        let (hover, zoom, pan) = ui.input(|i| {
+            (
+                i.pointer.hover_pos(),
+                i.zoom_delta(),
+                i.smooth_scroll_delta.x,
+            )
+        });
+        let Some(pos) = hover.filter(|h| area.contains(*h) && h.x >= left) else {
+            return;
+        };
+        if zoom == 1.0 && pan == 0.0 {
+            return;
+        }
+        let span = plot.hi - plot.lo;
+        let at = plot.lo + f64::from((pos.x - left) / plot.width) * span;
+        let longest = ((clip.end() - clip.start) as f64 * 20.0).max(100.0);
+        let next = (span / f64::from(zoom)).clamp(LEAST_FRAMES, longest);
+        let k = next / span;
+        let by = -f64::from(pan) / f64::from(plot.width) * next;
+        self.view = Some((at - (at - plot.lo) * k + by, at + (plot.hi - at) * k + by));
+    }
+
+    pub(super) fn expire_pending(&mut self, clip: &Clip, rev: u64) {
+        let Some(pending) = self.pending.clone() else {
+            return;
+        };
+        if pending.clip != clip.id {
+            self.pending = None;
+            return;
+        }
+        if rev != pending.rev {
+            retarget(&mut self.selected, &pending.shift.marks, pending.shift.dt);
+            if let Some(s) = &pending.shift.scaled {
+                for m in self.selected.iter_mut() {
+                    if let Some((_, k)) =
+                        (s.placed.iter()).find(|(from, _)| m.param == s.param && *from == m.frame)
+                    {
+                        m.frame = k.frame;
+                    }
+                }
+            }
+            if let Some(menu) = self.menu.as_mut() {
+                let mut one = [*menu];
+                retarget(&mut one, &pending.shift.marks, pending.shift.dt);
+                *menu = one[0];
+            }
+            self.pending = None;
+        } else if pending.since.elapsed() >= Duration::from_secs(1) {
+            self.pending = None;
+        }
+    }
+
+    pub(super) fn shown_shift(
+        &mut self,
+        ui: &egui::Ui,
+        clip: &Clip,
+        lanes: &[Lane],
+    ) -> Option<Shift> {
+        if let Some(drag) = self.drag.as_mut()
+            && drag.clip == clip.id
+            && let Some(pos) = ui.input(|i| i.pointer.latest_pos())
+        {
+            let (shift, alt, press) =
+                ui.input(|i| (i.modifiers.shift, i.modifiers.alt, i.pointer.press_origin()));
+            drag.lock = locked(drag.lock, shift, pos - press.unwrap_or(drag.origin));
+            drag.apart = alt;
+            return Some(shift_of(clip, lanes, drag, pos));
+        }
+        self.pending
+            .as_ref()
+            .filter(|p| p.clip == clip.id)
+            .map(|p| p.shift.clone())
     }
 }

@@ -23,7 +23,7 @@ use crate::timeline::details::Detail;
 use crate::timeline::geometry::volume_level;
 use vidcut_project::lookup::CLIP_COLORS;
 
-pub const NONE: u32 = u32::MAX;
+pub(in crate::timeline) const NONE: u32 = u32::MAX;
 const SILENT: u32 = 1 << 31;
 const CURVE: i64 = 64;
 const JUMP: f64 = 1.0 / 256.0;
@@ -40,12 +40,12 @@ const BESIDE: u8 = 2;
 const TRIMMED: u8 = 4;
 const OPENED: u8 = 8;
 
-pub const KINDS: usize = 4;
+pub(in crate::timeline) const KINDS: usize = 4;
 const DETAILS: usize = 8192;
 
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 #[repr(C)]
-pub struct Look {
+pub(in crate::timeline) struct Look {
     kind: u32,
     media: u32,
     voice: u32,
@@ -63,14 +63,14 @@ pub struct Look {
 
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 #[repr(C)]
-pub struct Place {
-    pub start: i32,
-    pub end: i32,
-    pub no: u32,
+pub(in crate::timeline) struct Place {
+    pub(in crate::timeline) start: i32,
+    pub(in crate::timeline) end: i32,
+    pub(in crate::timeline) no: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Kind {
+pub(in crate::timeline) enum Kind {
     Clips,
     Sounds,
     Alone,
@@ -131,14 +131,14 @@ struct Asked {
     coarse: bool,
 }
 
-pub struct Row {
+pub(in crate::timeline) struct Row {
     orders: Vec<Order>,
     version: u64,
-    pub places: Vec<Place>,
-    pub longest: i32,
-    pub store: Store<Place>,
+    pub(in crate::timeline) places: Vec<Place>,
+    pub(in crate::timeline) longest: i32,
+    pub(in crate::timeline) store: Store<Place>,
     heard: Option<Asked>,
-    pub bound: Option<(u64, eframe::wgpu::BindGroup)>,
+    pub(in crate::timeline) bound: Option<(u64, eframe::wgpu::BindGroup)>,
     used: u64,
 }
 
@@ -166,40 +166,40 @@ struct Marked {
     trims: HashSet<String>,
 }
 
-pub struct Scene {
+pub(in crate::timeline) struct Scene {
     seen: Option<Seen>,
     marked: Option<Marked>,
     on: HashMap<RowNo, On>,
     facts: Vec<Fact>,
     paired: bool,
-    pub version: u64,
+    pub(in crate::timeline) version: u64,
     looks: Vec<Look>,
     marks: Vec<u32>,
     voices: Voices,
     paths: Vec<i32>,
     unused: usize,
     moved: u64,
-    pub look_store: Store<Look>,
-    pub mark_store: Store<u32>,
-    pub voice_store: Store<u32>,
-    pub path_store: Store<i32>,
-    pub rows: HashMap<(RowNo, Kind), Row>,
-    pub lists: HashMap<Of, List>,
+    pub(in crate::timeline) look_store: Store<Look>,
+    pub(in crate::timeline) mark_store: Store<u32>,
+    pub(in crate::timeline) voice_store: Store<u32>,
+    pub(in crate::timeline) path_store: Store<i32>,
+    pub(in crate::timeline) rows: HashMap<(RowNo, Kind), Row>,
+    pub(in crate::timeline) lists: HashMap<Of, List>,
     details: Lru<usize, Rc<Detail>, DETAILS>,
     reads: u64,
     edited: HashMap<RowNo, u64>,
-    pub bound: Option<([u64; 4], eframe::wgpu::BindGroup)>,
-    pub used: u64,
+    pub(in crate::timeline) bound: Option<([u64; 4], eframe::wgpu::BindGroup)>,
+    pub(in crate::timeline) used: u64,
 }
 
-pub struct Shown<'a> {
-    pub project: &'a Project,
-    pub missing: &'a Arc<HashSet<String>>,
-    pub transcribed: &'a Arc<HashSet<String>>,
-    pub waveforms: &'a Arc<HashMap<String, Arc<Waveform>>>,
-    pub picked: &'a Picked,
-    pub trims: Option<&'a HashSet<String>>,
-    pub paired: bool,
+pub(in crate::timeline) struct Shown<'a> {
+    pub(in crate::timeline) project: &'a Project,
+    pub(in crate::timeline) missing: &'a Arc<HashSet<String>>,
+    pub(in crate::timeline) transcribed: &'a Arc<HashSet<String>>,
+    pub(in crate::timeline) waveforms: &'a Arc<HashMap<String, Arc<Waveform>>>,
+    pub(in crate::timeline) picked: &'a Picked,
+    pub(in crate::timeline) trims: Option<&'a HashSet<String>>,
+    pub(in crate::timeline) paired: bool,
 }
 
 fn key(x: OnRow<'_>) -> (&str, Option<u32>, RowNo) {
@@ -230,7 +230,7 @@ fn levels(c: &Clip, a: &ClipAudio) -> Vec<[f32; 2]> {
     points
 }
 
-pub fn frame(t: i64) -> i32 {
+pub(in crate::timeline) fn frame(t: i64) -> i32 {
     t.clamp(i64::from(i32::MIN / 2), i64::from(i32::MAX / 2)) as i32
 }
 
@@ -252,11 +252,11 @@ fn tint(c: &Clip, media: Option<&Media>) -> u32 {
 }
 
 impl Place {
-    pub fn clip(&self) -> usize {
+    pub(in crate::timeline) fn clip(&self) -> usize {
         (self.no & !SILENT) as usize
     }
 
-    pub fn silent(&self) -> bool {
+    pub(in crate::timeline) fn silent(&self) -> bool {
         self.no & SILENT != 0
     }
 }
@@ -324,7 +324,7 @@ impl Voices {
 }
 
 impl Scene {
-    pub fn new(gpu: &Gpu) -> Self {
+    pub(in crate::timeline) fn new(gpu: &Gpu) -> Self {
         Self {
             seen: None,
             marked: None,
@@ -352,11 +352,11 @@ impl Scene {
         }
     }
 
-    pub fn edition(&self, row: RowNo) -> u64 {
+    pub(in crate::timeline) fn edition(&self, row: RowNo) -> u64 {
         self.edited.get(&row).copied().unwrap_or(0)
     }
 
-    pub fn show(&mut self, gpu: &Gpu, waves: &Waves, shown: &Shown<'_>) {
+    pub(in crate::timeline) fn show(&mut self, gpu: &Gpu, waves: &Waves, shown: &Shown<'_>) {
         profiling::function_scope!();
         if self.moved != waves.moved {
             self.moved = waves.moved;
@@ -548,14 +548,18 @@ impl Scene {
         }
     }
 
-    pub fn reads(&mut self, edition: u64) {
+    pub(in crate::timeline) fn reads(&mut self, edition: u64) {
         if self.reads != edition {
             self.reads = edition;
             self.details.clear();
         }
     }
 
-    pub fn detail(&mut self, no: usize, make: impl FnOnce() -> Detail) -> Rc<Detail> {
+    pub(in crate::timeline) fn detail(
+        &mut self,
+        no: usize,
+        make: impl FnOnce() -> Detail,
+    ) -> Rc<Detail> {
         if let Some(detail) = self.details.get(&no) {
             return detail.clone();
         }
@@ -713,16 +717,22 @@ impl Scene {
         self.marks[no.index() / 4] |= u32::from(mark) << (no.index() % 4 * 8);
     }
 
-    pub fn any_marked(&self) -> bool {
+    pub(in crate::timeline) fn any_marked(&self) -> bool {
         self.marked.as_ref().is_some_and(|m| !m.picked.is_empty())
     }
 
-    pub fn media_no(&self, id: &str) -> u32 {
+    pub(in crate::timeline) fn media_no(&self, id: &str) -> u32 {
         let seen = self.seen.as_ref();
         (seen.and_then(|s| s.media.no(id))).map_or(NONE, |no| no.index() as u32)
     }
 
-    pub fn row(&mut self, gpu: &Gpu, t: TrackView<'_>, order: &Order, kind: Kind) -> &mut Row {
+    pub(in crate::timeline) fn row(
+        &mut self,
+        gpu: &Gpu,
+        t: TrackView<'_>,
+        order: &Order,
+        kind: Kind,
+    ) -> &mut Row {
         let row = self.rows.entry((order.row(), kind)).or_insert_with(|| Row {
             orders: Vec::new(),
             version: 0,
@@ -799,7 +809,7 @@ impl Scene {
         row
     }
 
-    pub fn hear(
+    pub(in crate::timeline) fn hear(
         &mut self,
         gpu: &Gpu,
         waves: &mut Waves,
@@ -873,14 +883,14 @@ impl Scene {
         });
     }
 
-    pub fn send(&mut self, gpu: &Gpu) {
+    pub(in crate::timeline) fn send(&mut self, gpu: &Gpu) {
         if std::mem::take(&mut self.voices.changed) {
             let words = &self.voices.words;
             self.voice_store.write(gpu, words, 0..words.len());
         }
     }
 
-    pub fn prune(&mut self) {
+    pub(in crate::timeline) fn prune(&mut self) {
         let used = self.used;
         self.rows.retain(|_, row| row.used + 600 > used);
         self.lists.retain(|_, list| list.used + 600 > used);

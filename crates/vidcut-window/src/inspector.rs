@@ -1,3 +1,15 @@
+pub(crate) mod isolation;
+mod leveler;
+pub(crate) mod looks;
+mod noise;
+mod path_settings;
+mod reverb;
+mod stabilize;
+mod text_plus_text;
+pub(crate) mod title_text;
+pub(crate) mod titles;
+pub(crate) mod upscale;
+
 mod actions;
 mod controls;
 mod effects;
@@ -8,10 +20,10 @@ mod sections;
 mod tests;
 mod text_modifiers;
 
-pub use controls::Inspector;
-pub(super) use controls::{
-    KeyClick, group, key_buttons, key_diamond, label, link_toggle, mark, next_key, reset, shape,
-    switched_fold, switched_group,
+pub(crate) use controls::Inspector;
+use controls::{KeyClick, key_buttons, link_toggle, mark};
+pub(crate) use controls::{
+    group, key_diamond, label, next_key, reset, shape, switched_fold, switched_group,
 };
-pub(super) use effects::{NodeEffectAct, node_effect_controls};
-pub(super) use fields::Shape;
+pub(crate) use effects::{NodeEffectAct, node_effect_controls};
+pub(crate) use fields::Shape;

@@ -30,12 +30,12 @@ pub(super) fn height(mode: ScrollbarMode) -> f32 {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct ScrollbarGeo {
-    pub total_frames: f64,
-    pub view_start: f64,
-    pub view_end: f64,
-    pub thumb: Rect,
-    pub playhead_x: f32,
-    pub playhead_out_of_view: bool,
+    pub(super) total_frames: f64,
+    pub(super) view_start: f64,
+    pub(super) view_end: f64,
+    pub(super) thumb: Rect,
+    pub(super) playhead_x: f32,
+    pub(super) playhead_out_of_view: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -307,7 +307,7 @@ fn paint_playhead_mark(painter: &Painter, bar: Rect, geo: &ScrollbarGeo, color: 
 
 impl Workspace {
     pub(super) fn scrollbar_height(&self) -> f32 {
-        match self.effects_page.page {
+        match self.desk.page {
             Page::Edit => height(self.timeline.options.scrollbar_mode),
             _ => 0.0,
         }
@@ -323,7 +323,7 @@ impl Workspace {
         assets: &Assets,
     ) {
         profiling::function_scope!();
-        if self.effects_page.page != Page::Edit || bar.height() < 4.0 || bar.width() < 16.0 {
+        if self.desk.page != Page::Edit || bar.height() < 4.0 || bar.width() < 16.0 {
             return;
         }
         let mode = self.timeline.options.scrollbar_mode;
@@ -498,7 +498,7 @@ impl Workspace {
                 }
             }
         }
-        paint_playhead_mark(&painter, bar, &geo, self.playhead_color());
+        paint_playhead_mark(&painter, bar, &geo, self.timeline.playhead_color());
     }
 
     fn scroll_to_view_start(&mut self, view_start: f64, visible: f64, timeline_end: i64) {

@@ -14,7 +14,7 @@ use vidcut_project::lookup;
 use vidcut_project::lookup::implied::Implied;
 
 pub(super) mod icon {
-    pub use egui_phosphor::regular::{
+    pub(crate) use egui_phosphor::regular::{
         ARROW_SQUARE_IN as INSERT_CLIP, ARROWS_IN_LINE_HORIZONTAL as DYNAMIC_TRIM,
         ARROWS_IN_LINE_VERTICAL as SHRINK, ARROWS_LEFT_RIGHT as RIPPLE,
         ARROWS_OUT_LINE_HORIZONTAL as SYNC_LOCK, ARROWS_OUT_LINE_VERTICAL as ENLARGE,
@@ -71,7 +71,7 @@ pub(super) fn slot(ui: &mut egui::Ui, cell: Rect) -> egui::Ui {
     )
 }
 
-pub(crate) fn label_line(ui: &egui::Ui, label: Rect) {
+pub(super) fn label_line(ui: &egui::Ui, label: Rect) {
     let x = label.left().round() - 0.5;
     ui.painter().vline(
         x,
@@ -92,7 +92,7 @@ pub(super) fn format_label(ui: &egui::Ui, at: Rect, t: TrackView<'_>) {
         );
 }
 
-pub(crate) fn track_color_menu(ui: &mut egui::Ui, current: Option<&str>) -> Option<String> {
+pub(super) fn track_color_menu(ui: &mut egui::Ui, current: Option<&str>) -> Option<String> {
     let mut picked = None;
     if ui
         .add(egui::Button::selectable(current.is_none(), "Default Color"))

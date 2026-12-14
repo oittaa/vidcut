@@ -1,3 +1,11 @@
+pub(crate) mod effect_browser;
+mod effects_search;
+mod generator_browser;
+pub(crate) mod look_tiles;
+pub(crate) mod luts;
+pub(crate) mod title_browser;
+pub(crate) mod transition_browser;
+
 use std::hash::Hash;
 
 use eframe::egui::{self, Align2, Color32, FontId, Rect, RichText, Sense, pos2, vec2};
@@ -6,9 +14,18 @@ use vidcut_project::model::{
     AudioTransition, EffectType, FadeGain, GeneratorKind, PictureTransition, PluginFormat,
 };
 
-use super::edit_page::EditLeft;
 use super::theme;
 use super::workspace::{Workspace, dim};
+use crate::pages::edit_page::EditLeft;
+
+#[derive(Default)]
+pub(crate) struct LibraryUi {
+    titles: crate::library::title_browser::Browser,
+    effects_tab: crate::library::effect_browser::EffectsTab,
+    transitions_favorites: bool,
+    effects_search: crate::library::effects_search::EffectsSearch,
+    luts: crate::library::luts::Luts,
+}
 
 pub(super) const ADJUSTMENT_KEY: &str = "adjustment";
 pub(super) const AUDIO_NR_KEY: &str = "audio:noise_reduction";
@@ -105,7 +122,7 @@ pub(super) fn favorite_star(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Bin {
+pub(crate) enum Bin {
     Toolbox,
     VideoTransitions,
     AudioTransitions,
@@ -177,29 +194,32 @@ impl Workspace {
     }
 
     pub(super) fn library_titles_shown(&self) -> bool {
-        let e = &self.edit_page;
-        self.effects_page.page == vidcut_commands::Page::Edit
+        let e = self.pages.edit();
+        self.desk.page == vidcut_commands::Page::Edit
             && e.visible(EditLeft::Effects)
             && (e.bin.parts().contains(&Bin::Titles) || e.bin == Bin::Favorites)
     }
 
     pub(super) fn library_panel(&mut self, ui: &mut egui::Ui) {
-        self.pool_focus = false;
+        self.pool.unfocus();
         if self.project_shared().is_none() {
             ui.label(dim("Open a project to add effects"));
             return;
         }
         ui.horizontal(|ui| {
-            ui.toggle_value(&mut self.edit_page.bins, "Bins");
+            let mut bins = self.pages.edit().bins;
+            if ui.toggle_value(&mut bins, "Bins").clicked() {
+                self.pages.show_bins(bins);
+            }
             ui.label(RichText::new("Effects Library").strong());
         });
         ui.separator();
         let area = ui.available_rect_before_wrap();
-        let split = match self.edit_page.bins {
+        let split = match self.pages.edit().bins {
             true => (area.left() + BIN_LIST_WIDTH).min(area.right()),
             false => area.left(),
         };
-        if self.edit_page.bins {
+        if self.pages.edit().bins {
             let list = Rect::from_min_max(area.min, pos2(split, area.bottom()));
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list).id_salt("bins"));
             self.bin_list(&mut child);
@@ -217,17 +237,17 @@ impl Workspace {
                     ui.add_space(BIN_INDENT);
                 }
                 if ui
-                    .selectable_label(self.edit_page.bin == bin, label)
+                    .selectable_label(self.pages.edit().bin == bin, label)
                     .clicked()
                 {
-                    self.edit_page.bin = bin;
+                    self.pages.set_bin(bin);
                 }
             });
         }
     }
 
     fn bin_cards(&mut self, ui: &mut egui::Ui) {
-        let parts = self.edit_page.bin.parts();
+        let parts = self.pages.edit().bin.parts();
         if let [one] = parts {
             self.bin_part(ui, *one, false);
             return;
@@ -282,12 +302,22 @@ impl Workspace {
     }
 }
 
+impl LibraryUi {
+    pub(crate) fn show_effects(&mut self, tab: effect_browser::EffectsTab) {
+        self.effects_tab = tab;
+    }
+
+    pub(crate) fn effects_shown(&self) -> bool {
+        self.effects_tab == effect_browser::EffectsTab::Video
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use vidcut_commands::GuiPanel;
 
     use super::Bin;
-    use crate::edit_page::EditPage;
+    use crate::pages::edit_page::EditPage;
 
     #[test]
     fn audio_transitions_panel_opens_its_bin_inside_toolbox() {

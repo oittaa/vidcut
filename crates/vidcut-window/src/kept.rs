@@ -366,18 +366,18 @@ impl Workspace {
         draw: impl FnOnce(&mut Self, &mut egui::Ui),
     ) {
         let id = Id::unique(("kept", name));
-        if self.kept.used.contains(&id) {
+        if self.desk.kept.used.contains(&id) {
             ui.scope(|ui| draw(self, ui));
             return;
         }
-        self.kept.used.push(id);
+        self.desk.kept.used.push(id);
         ui.scope_builder(egui::UiBuilder::new().scope_id(id), |ui| {
             if ui.ctx().viewport_id() != ViewportId::ROOT || ui.is_sizing_pass() {
                 return draw(self, ui);
             }
             let mut key = DefaultHasher::new();
             own.hash(&mut key);
-            self.kept.edition.hash(&mut key);
+            self.desk.kept.edition.hash(&mut key);
             let ctx = ui.ctx().clone();
             let spoken = ctx.viewport(|v| v.this_pass.accesskit_state.is_some());
             (ui.layer_id(), ui.is_enabled(), ui.is_visible()).hash(&mut key);
@@ -385,9 +385,9 @@ impl Workspace {
             (ctx.pixels_per_point().to_bits(), ctx.input(|i| i.modifiers)).hash(&mut key);
             let key = key.finish();
             let node = ui.unique_id().accesskit_id();
-            let tiles = self.tiles.as_ref();
+            let tiles = self.desk.tiles.as_ref();
             let held = |panel: &&Panel| tiles.is_none_or(|t| t.show_again(&panel.tiles));
-            match self.kept.unchanged(&ctx, id, key, spoken).filter(held) {
+            match self.desk.kept.unchanged(&ctx, id, key, spoken).filter(held) {
                 Some(panel) => {
                     panel.show(ui);
                     if spoken {
@@ -395,13 +395,13 @@ impl Workspace {
                     }
                 }
                 None => {
-                    let was = self.kept.panels.remove(&id).map(|(_, p)| p);
+                    let was = self.desk.kept.panels.remove(&id).map(|(_, p)| p);
                     if let Some(panel) = self.draw_kept(ui, key, draw) {
                         let told = match spoken {
                             true => panel.drawn,
                             false => was.map_or(f64::NEG_INFINITY, |p| p.told),
                         };
-                        self.kept.panels.insert(id, Panel { told, ..panel });
+                        self.desk.kept.panels.insert(id, Panel { told, ..panel });
                         if spoken {
                             ctx.with_plugin(|nodes: &mut Nodes| nodes.drawn.push(node));
                         }
@@ -418,7 +418,7 @@ impl Workspace {
         draw: impl FnOnce(&mut Self, &mut egui::Ui),
     ) -> Option<Panel> {
         let ctx = ui.ctx().clone();
-        let asked = self.kept.asked.clone().filter(|_| !self.kept.off);
+        let asked = self.desk.kept.asked.clone().filter(|_| !self.desk.kept.off);
         let Some(asked) = asked else {
             draw(self, ui);
             return None;
@@ -426,7 +426,7 @@ impl Workspace {
         let layer = ui.layer_id();
         let first = ctx.viewport(|v| v.this_pass.widgets.get_layer(layer).count());
         let beside = others(&ctx, layer);
-        let pictures = self.tiles.as_ref().map_or((0, 0), |t| t.wanted());
+        let pictures = self.desk.tiles.as_ref().map_or((0, 0), |t| t.wanted());
         let before = asked.take();
         let under = ctx.graphics_mut(|g| std::mem::take(g.entry(layer)));
         draw(self, ui);
@@ -445,7 +445,7 @@ impl Workspace {
             .expand(ui.style().interaction.interact_radius);
         let keeps = delay > 0
             && others(&ctx, layer) == beside
-            && self.tiles.as_ref().map_or(0, |t| t.wanted().0) == pictures.0
+            && self.desk.tiles.as_ref().map_or(0, |t| t.wanted().0) == pictures.0
             && !ctx.will_discard()
             && !touched(&ctx, area)
             && !widgets.iter().any(|w| Some(w.id) == focus);
@@ -461,10 +461,10 @@ impl Workspace {
             shapes: joined(pieces, ui.clip_rect()),
             textures: Vec::new(),
             widgets,
-            tiles: (self.tiles.as_ref()).map_or_else(Vec::new, |t| t.shown_after(pictures.1)),
+            tiles: (self.desk.tiles.as_ref()).map_or_else(Vec::new, |t| t.shown_after(pictures.1)),
             told: f64::NEG_INFINITY,
-            drawn: self.kept.now,
-            wake: after(self.kept.now, delay),
+            drawn: self.desk.kept.now,
+            wake: after(self.desk.kept.now, delay),
         };
         panel.paint(&ctx, layer);
         (panel.widgets)
