@@ -217,18 +217,39 @@ pub fn each_node(
     pick: impl Fn(&GradeNode, Rational) -> bool,
     mut fix: impl FnMut(&mut GradeNode, Rational),
 ) {
-    let picked = |g: &Grade, fps| g.every_node().any(|d| pick(d, fps));
-    let mut fixed = |g: &mut Grade, fps| {
-        g.visit_nodes_mut(&mut |d| {
-            if pick(d, fps) {
-                fix(d, fps);
-            }
-        });
-    };
     p.change_clips(
-        |c, fps| c.grades().any(|g| picked(g, fps)),
-        |c, fps| c.grades_mut().for_each(|g| fixed(g, fps)),
+        |c, fps| c.grades().any(|g| picked(&pick, g, fps)),
+        |c, fps| (c.grades_mut()).for_each(|g| fix_picked((&pick, &mut fix), g, fps)),
     );
+    each_node_off_clips(p, pick, fix);
+}
+
+fn picked(pick: &impl Fn(&GradeNode, Rational) -> bool, g: &Grade, fps: Rational) -> bool {
+    g.every_node().any(|d| pick(d, fps))
+}
+
+fn fix_picked(
+    (pick, fix): (
+        &impl Fn(&GradeNode, Rational) -> bool,
+        &mut impl FnMut(&mut GradeNode, Rational),
+    ),
+    g: &mut Grade,
+    fps: Rational,
+) {
+    g.visit_nodes_mut(&mut |d| {
+        if pick(d, fps) {
+            fix(d, fps);
+        }
+    });
+}
+
+pub fn each_node_off_clips(
+    p: &mut Project,
+    pick: impl Fn(&GradeNode, Rational) -> bool,
+    mut fix: impl FnMut(&mut GradeNode, Rational),
+) {
+    let picked = |g: &Grade, fps| picked(&pick, g, fps);
+    let mut fixed = |g: &mut Grade, fps| fix_picked((&pick, &mut fix), g, fps);
     let whole = p.settings.fps;
     for i in 0..p.timelines.len() {
         let fps = p.timelines[i].own.map_or(whole, |o| o.fps);

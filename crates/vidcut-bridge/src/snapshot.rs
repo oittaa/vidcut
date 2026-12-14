@@ -57,7 +57,6 @@ pub struct PlayerSnap {
     pub speed: f64,
     pub hwdec: String,
     pub error: Option<String>,
-    pub lanes: Vec<String>,
     #[serde(skip)]
     pub glide: Option<vidcut_project::playback::Glide>,
 }
@@ -72,7 +71,6 @@ impl PlayerSnap {
             speed,
             hwdec,
             error,
-            lanes,
             position: _,
             ready: _,
             glide: _,
@@ -85,7 +83,7 @@ impl PlayerSnap {
                 &now.playing,
                 &now.speed,
             )
-            && (hwdec, error, lanes) == (&now.hwdec, &now.error, &now.lanes)
+            && (hwdec, error) == (&now.hwdec, &now.error)
     }
 }
 

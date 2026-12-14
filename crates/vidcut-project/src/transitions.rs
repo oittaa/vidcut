@@ -761,6 +761,22 @@ pub fn playing<'a>(
     first_come(&fitting(p, track, all))
 }
 
+type Side<'f, 'a> = Option<&'f Playing<'a>>;
+
+pub fn beside<'f, 'a>(playing: &'f [Playing<'a>], c: &Clip) -> (Side<'f, 'a>, Side<'f, 'a>) {
+    let touching = |cut: i64| {
+        let from = playing.partition_point(|x| x.frames.1 < cut);
+        playing[from..]
+            .iter()
+            .take_while(move |x| x.frames.0 <= cut)
+    };
+    let is = |x: Option<&Clip>| x.is_some_and(|x| std::ptr::eq(x, c));
+    (
+        touching(c.start).find(|x| is(x.after)),
+        touching(c.end()).find(|x| is(x.before)),
+    )
+}
+
 pub fn playing_in<'a>(
     p: &'a Project,
     track: TrackView<'a>,

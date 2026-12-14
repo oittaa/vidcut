@@ -14,6 +14,7 @@ mod render_cache;
 mod stats;
 #[cfg(test)]
 mod tests;
+mod timeline;
 mod types;
 mod viewer;
 mod window;
@@ -51,15 +52,13 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use vidcut_plan::render;
 use vidcut_plan::render::ducking::Unmeasured;
 use vidcut_plan::render::{RenderPlan, TapeEntry};
 use vidcut_project::lookup::ClipSpans;
-use vidcut_project::lru::{Lru, Uncapped};
+use vidcut_project::lru::Lru;
 use vidcut_project::model::Title;
 use vidcut_project::{Error, Project, Result, disk_cache};
 
-const RELOAD_EVERY: Duration = Duration::from_millis(100);
 const OMARCHY_SETTLES: Duration = Duration::from_millis(150);
 
 const HEARS: [&str; 5] = ["subtitles", "words", "transcript", "word_times", "retime"];
@@ -196,8 +195,7 @@ struct Live {
     playing: bool,
     waits: Vec<Wait>,
     next_capture: u64,
-    timeline_due: Option<Instant>,
-    timeline_loaded_at: Option<Instant>,
+    timeline_due: bool,
     seq: u64,
     dirty: bool,
     answers: Vec<(Reply, Result<Response>)>,
@@ -210,21 +208,22 @@ struct Live {
     flash_seq: u64,
     duck_measuring: HashSet<Unmeasured>,
     duck_failed: HashSet<Unmeasured>,
-    duck_kept: Uncapped<crate::env::MeasureKey, vidcut_plan::render::ducking::Measured>,
+    duck_kept: timeline::DuckKept,
+    coloring: bool,
+    color_gen: u64,
+    uncolored: Option<(u64, Arc<Project>)>,
+    sound_gen: u64,
+    sound_ready: Option<Arc<vidcut_plan::render::Sound>>,
+    sound_source: Option<(Arc<Project>, i64)>,
+    sound_planning: Option<u64>,
+    sound_next: Option<(u64, Arc<Project>, i64)>,
     playheads: vidcut_project::lru::Lru<String, i64, PLAYHEADS_KEPT>,
     open_timeline: Option<(PathBuf, String)>,
-    timeline_base: Option<TimelineBase>,
     source_cache: Option<SourceCache>,
     registers: Arc<RegistersSnapshot>,
     registers_dir: Arc<Path>,
     render: render_cache::Background,
     drops: drops::Drops,
-}
-
-struct TimelineBase {
-    prepared: Project,
-    plan: RenderPlan,
-    lanes: Vec<render::LaneTrack>,
 }
 
 struct SourceCache {
@@ -460,9 +459,15 @@ impl Live {
                 if let Some(e) = error {
                     self.notice(format!("The Magic Mask isn't made: {e}"), true);
                 }
-                self.timeline_base = None;
-                self.refresh_timeline();
+                self.schedule_timeline();
             }
+            Msg::Colors { serial, colors } => self.colored(serial, colors),
+            Msg::SoundPlanned {
+                serial,
+                sound,
+                missing,
+                error,
+            } => self.sound_planned(serial, sound, missing, error),
             Msg::DuckHeard {
                 measured,
                 kept,
@@ -472,7 +477,10 @@ impl Live {
                 let heard = apply_duck_heard(
                     &mut self.duck_measuring,
                     &mut self.duck_failed,
-                    &mut self.duck_kept,
+                    &mut self
+                        .duck_kept
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner),
                     measured,
                     kept,
                     failed,
@@ -482,8 +490,8 @@ impl Live {
                     self.notice(format!("Ducking isn't heard: {e}"), true);
                 }
                 if heard.refresh {
-                    self.timeline_base = None;
-                    self.refresh_timeline();
+                    self.invalidate_sound();
+                    self.schedule_timeline();
                 }
             }
             Msg::LayoutUpdated { locked, active } => {
@@ -572,7 +580,8 @@ impl Live {
                 if self.post_roll_secs != prefs.editing.post_roll_secs {
                     self.post_roll_secs = prefs.editing.post_roll_secs;
                     if self.playback_post_roll {
-                        self.refresh_timeline();
+                        self.schedule_sound_from_open();
+                        self.schedule_timeline();
                     }
                     changed = true;
                 }
@@ -651,7 +660,7 @@ impl Live {
                 self.follow_budget();
                 self.follow_theme(&prefs.appearance.theme);
                 if self.render.follow(&prefs) {
-                    self.schedule_timeline();
+                    self.recount_render_cache();
                 }
                 if self.project.is_some() && self.proxy_folder() != *self.proxy_dir {
                     self.project_changed(None);
@@ -799,7 +808,7 @@ impl Live {
             return;
         };
         if self.render.mark(open.project(), stretch) {
-            self.schedule_timeline();
+            self.recount_render_cache();
         }
     }
 
@@ -825,13 +834,8 @@ impl Live {
     pub(super) fn tick(&mut self, now: Instant) -> Option<Instant> {
         let mut next: Option<Instant> = None;
         let mut soonest = |t: Instant| next = Some(next.map_or(t, |n| n.min(t)));
-        if let Some(due) = self.timeline_due {
-            if now >= due {
-                self.timeline_due = None;
-                self.refresh_timeline();
-            } else {
-                soonest(due);
-            }
+        if self.timeline_due {
+            self.refresh_timeline(None);
         }
         if let Some(due) = self.omarchy_due {
             if now >= due {

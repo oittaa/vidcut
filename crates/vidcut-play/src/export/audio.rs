@@ -2781,10 +2781,6 @@ impl AudioMix {
         };
     }
 
-    pub(crate) fn buses(&self) -> usize {
-        self.buses.len()
-    }
-
     pub(crate) fn seek(&mut self, sample: i64) {
         for lane in &mut self.lanes {
             lane.seek(sample);

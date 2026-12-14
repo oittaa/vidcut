@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use vidcut_commands::{Envelope, Response, TimecodeDisplay, ViewerFrame, ViewerMode};
 use vidcut_core::editor::Env;
-use vidcut_project::lru::{Lru, Uncapped};
+use vidcut_project::lru::Lru;
 use vidcut_project::model::{Format, Marks};
 use vidcut_project::sources::Sources;
 use vidcut_project::threads::Work;
@@ -155,6 +155,33 @@ impl Engine for Handle {
 }
 
 pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
+    let project = config.project.clone();
+    let create = config.create;
+    let mut live = make_live(config);
+    let shared = Arc::new(Mutex::new(Arc::new(live.snapshot())));
+    let thread_shared = shared.clone();
+    let tx = live.tx.clone();
+    let thread = vidcut_project::threads::spawn("vidcut-session", Work::Interactive, move || {
+        if let Some(e) = live.theme_error.clone() {
+            live.notice(e, true);
+        }
+        if let Some(path) = project
+            && let Err(e) = to_make(&path, create, false, &Format::default())
+                .and_then(|new| live.open_project(&path, new))
+        {
+            live.notice(
+                format!("can't open {}: {}", path.display(), e.message),
+                true,
+            );
+        }
+        live.register();
+        live.run(&thread_shared);
+    })
+    .expect("spawning the session thread");
+    (Handle { tx, shared }, thread)
+}
+
+pub(super) fn make_live(config: Config) -> Live {
     let (tx, rx) = channel();
     let pid = std::process::id();
     vidcut_play::player::set_budget(match config.viewer {
@@ -346,8 +373,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         playing: false,
         waits: Vec::new(),
         next_capture: 1,
-        timeline_due: None,
-        timeline_loaded_at: None,
+        timeline_due: false,
         seq: 0,
         dirty: true,
         answers: Vec::new(),
@@ -360,35 +386,21 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         flash_seq: 0,
         duck_measuring: HashSet::new(),
         duck_failed: HashSet::new(),
-        duck_kept: Uncapped::new(),
+        duck_kept: Default::default(),
+        coloring: false,
+        color_gen: 0,
+        uncolored: None,
+        sound_gen: 0,
+        sound_ready: None,
+        sound_source: None,
+        sound_planning: None,
+        sound_next: None,
         playheads: vidcut_project::lru::Lru::new(),
         open_timeline: None,
-        timeline_base: None,
         source_cache: None,
     };
     live.watch_omarchy(&prefs.appearance.theme);
-    let shared = Arc::new(Mutex::new(Arc::new(live.snapshot())));
-    let thread_shared = shared.clone();
-    let project = config.project;
-    let create = config.create;
-    let thread = vidcut_project::threads::spawn("vidcut-session", Work::Interactive, move || {
-        if let Some(e) = theme_error {
-            live.notice(e, true);
-        }
-        if let Some(path) = project
-            && let Err(e) = to_make(&path, create, false, &Format::default())
-                .and_then(|new| live.open_project(&path, new))
-        {
-            live.notice(
-                format!("can't open {}: {}", path.display(), e.message),
-                true,
-            );
-        }
-        live.register();
-        live.run(&thread_shared);
-    })
-    .expect("spawning the session thread");
-    (Handle { tx, shared }, thread)
+    live
 }
 
 pub(super) struct Preview {

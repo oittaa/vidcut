@@ -65,7 +65,7 @@ pub struct Tracks {
     table: ClipTable,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ClipAt {
     pub track: usize,
     pub layer: usize,
@@ -581,14 +581,14 @@ impl Tracks {
     }
 
     pub fn find(&self, id: &str) -> Option<ClipAt> {
-        let mut all = self.table.all(id);
+        let mut all = self.places_of(id);
         let first = all.next()?;
-        match all.next() {
-            None => self.place(first),
-            Some(next) => ([first, next].into_iter().chain(all))
-                .filter_map(|no| self.place(no))
-                .min_by_key(|at| (at.layer, at.track, at.clip)),
-        }
+        let order = |at: &ClipAt| (at.layer, at.track, at.clip);
+        Some(all.fold(first, |a, b| if order(&b) < order(&a) { b } else { a }))
+    }
+
+    pub fn places_of<'a>(&'a self, id: &'a str) -> impl Iterator<Item = ClipAt> + 'a {
+        self.table.all(id).filter_map(|no| self.place(no))
     }
 
     pub fn linked(&self, link: u32) -> impl Iterator<Item = (RowAt, &Clip)> {

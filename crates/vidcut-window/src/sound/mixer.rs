@@ -284,24 +284,14 @@ fn timeline_meters(p: &Project, at: i64, waveforms: &Waves) -> TimelineMeters {
     TimelineMeters { tracks, mix }
 }
 
-fn heard_meters(
-    p: &Project,
-    levels: &vidcut_project::playback::Levels,
-    lanes: &[String],
-) -> TimelineMeters {
+fn heard_meters(p: &Project, levels: &vidcut_project::playback::Levels) -> TimelineMeters {
     let n = project_channels(p);
     let tracks = p
         .tracks
         .iter()
         .map(|t| {
-            let mut level = vec![0.0; n];
-            for (lane, peaks) in lanes.iter().zip(&levels.lanes) {
-                if *lane == t.id {
-                    for (dst, src) in level.iter_mut().zip(map_channels(peaks, n)) {
-                        *dst = f32::max(*dst, src);
-                    }
-                }
-            }
+            let heard = levels.tracks.get(&t.id);
+            let level = heard.map_or_else(|| vec![0.0; n], |peaks| map_channels(peaks, n));
             (t.id.clone(), level)
         })
         .collect();
@@ -370,7 +360,7 @@ impl Workspace {
             .as_ref()
             .filter(|_| self.snap.viewer == ViewerMode::Timeline && timeline.playing)
         {
-            return heard_meters(p, levels, &timeline.lanes);
+            return heard_meters(p, levels);
         }
         if self.sound.mixer.dragging.is_empty() {
             return timeline_meters(p, self.snap.timeline.position, &self.snap.waveforms);

@@ -6,15 +6,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use vidcut_commands::{Envelope, Request, WindowCommand};
 use vidcut_plan::render;
-use vidcut_plan::render::RenderPlan;
 use vidcut_plan::render::ducking::Unmeasured;
 use vidcut_project::Project;
 use vidcut_project::lru::Uncapped;
-use vidcut_project::model::Title;
 use vidcut_project::time::TimeContext;
 
 use super::helpers::*;
-use vidcut_project::lookup;
 
 #[test]
 fn a_measured_edit_goes_on_to_the_project_it_was_asked_of() {
@@ -296,323 +293,6 @@ fn preview_test_project() -> Project {
 }
 
 #[test]
-fn preview_patch_matches_full_flatten_for_picture_title_and_free_title() {
-    let mut p = preview_test_project();
-    let title = Title::new("Hello");
-    let (tid, _) =
-        vidcut_edit::ops::titles::add(&mut p, None, 80, 20, &title, None, false).unwrap();
-    let (plan, lanes) = render::flatten_lanes(&p, 0, p.end()).unwrap();
-    let mut base = TimelineBase {
-        prepared: p.clone(),
-        plan,
-        lanes,
-    };
-    let pic = vidcut_project::model::Picture {
-        zoom: Some([1.4, 1.4]),
-        ..Default::default()
-    };
-    let mut edited_title = p.clip(&tid).unwrap().title.clone().unwrap();
-    edited_title.text = "World".into();
-    let mut drop_title = edited_title.clone();
-    drop_title.text = "Drop".into();
-    let free = FreeTitle {
-        title: drop_title,
-        at: 10,
-        fraction: 0.25,
-        gap: false,
-    };
-    let patched = patch_preview_plan(
-        &mut base,
-        &[("c2".into(), pic.clone())],
-        Some(&(tid.clone(), edited_title.clone())),
-        Some(&free),
-        |v, _| v,
-    )
-    .unwrap()
-    .unwrap();
-    assert_eq!(base.prepared, p);
-    let mut full_p = p.clone();
-    let (t, c) = full_p.find_clip("c2").unwrap();
-    full_p.tracks.clip_mut(t, c).picture = Some(pic.into());
-    let (t, c) = full_p.find_clip(&tid).unwrap();
-    full_p.tracks.clip_mut(t, c).title = Some(edited_title);
-    let len = lookup::titles::default_length(&full_p);
-    vidcut_edit::ops::titles::add(&mut full_p, None, free.at, len, &free.title, None, free.gap)
-        .unwrap();
-    let (full, _) = render::flatten_lanes(&full_p, 0, full_p.end()).unwrap();
-    assert_eq!(patched, full);
-}
-
-fn grade_following(frame: [f64; 2], clip: &str) -> vidcut_project::model::Grade {
-    let mut g = vidcut_project::model::Grade::usual(frame);
-    g.nodes[0].windows[0].on = true;
-    g.nodes[0].windows[0].follow = Some(vidcut_project::model::PathFollow::new(
-        clip.into(),
-        "Tracker1".into(),
-        1,
-    ));
-    g
-}
-
-#[test]
-fn preview_patch_falls_back_when_render_cache_is_on() {
-    let mut p = preview_test_project();
-    p.settings.render_cache = vidcut_project::model::RenderCache::Smart;
-    let (plan, lanes) = render::flatten_lanes(&p, 0, p.end()).unwrap();
-    let mut base = TimelineBase {
-        prepared: p.clone(),
-        plan,
-        lanes,
-    };
-    let pic = vidcut_project::model::Picture {
-        zoom: Some([1.3, 1.3]),
-        ..Default::default()
-    };
-    let patched =
-        patch_preview_plan(&mut base, &[("c2".into(), pic)], None, None, |v, _| v).unwrap();
-    assert!(patched.is_none());
-    assert_eq!(base.prepared, p);
-}
-
-#[test]
-fn preview_patch_sanitizes_unmade_magic_mask_in_free_picture() {
-    let p = preview_test_project();
-    let (plan, lanes) = render::flatten_lanes(&p, 0, p.end()).unwrap();
-    let mut base = TimelineBase {
-        prepared: p.clone(),
-        plan,
-        lanes,
-    };
-    let mut grade = vidcut_project::model::Grade::usual(p.frame_size());
-    grade.nodes[0].magic_mask = Some(vidcut_project::model::MagicMask {
-        clicks: Vec::new(),
-        invert: false,
-        quality: Default::default(),
-        finesse: Default::default(),
-        reference: None,
-        tracked: None,
-        current: None,
-        maps: vec![vidcut_project::model::MaskMap {
-            frame: 20,
-            subject: 1,
-            name: "missing-map-id".into(),
-            from: None,
-        }],
-        strokes: Vec::new(),
-    });
-    let pic = vidcut_project::model::Picture {
-        zoom: Some([1.2, 1.2]),
-        grade: Some(grade),
-        ..Default::default()
-    };
-    let patched = patch_preview_plan(
-        &mut base,
-        &[("c2".into(), pic.clone())],
-        None,
-        None,
-        |v, _| v,
-    )
-    .unwrap()
-    .unwrap();
-    assert_eq!(base.prepared, p);
-    let mut full_p = p.clone();
-    let (t, c) = full_p.find_clip("c2").unwrap();
-    full_p.tracks.clip_mut(t, c).picture = Some(pic.into());
-    vidcut_core::editor::masks_made_only(&mut full_p);
-    let (full, _) = render::flatten_lanes(&full_p, 0, full_p.end()).unwrap();
-    assert_eq!(patched, full);
-}
-
-#[test]
-fn preview_patch_expands_for_transitive_follow_chain() {
-    let mut p = preview_test_project();
-    vidcut_edit::ops::comp::add(&mut p, "c1", vidcut_project::model::ToolType::Tracker, None)
-        .unwrap();
-    vidcut_edit::ops::comp::add(&mut p, "c2", vidcut_project::model::ToolType::Tracker, None)
-        .unwrap();
-    let (t2, i2) = p.find_clip("c2").unwrap();
-    p.tracks.clip_mut(t2, i2).picture.as_mut().unwrap().follow = Some(
-        vidcut_project::model::PathFollow::new("c1".into(), "Tracker1".into(), 1),
-    );
-    let (t3, i3) = p.find_clip("c3").unwrap();
-    p.tracks.clip_mut(t3, i3).picture = Some(
-        vidcut_project::model::Picture {
-            follow: Some(vidcut_project::model::PathFollow::new(
-                "c2".into(),
-                "Tracker1".into(),
-                1,
-            )),
-            ..Default::default()
-        }
-        .into(),
-    );
-    let (plan, lanes) = render::flatten_lanes(&p, 0, p.end()).unwrap();
-    let mut base = TimelineBase {
-        prepared: p.clone(),
-        plan,
-        lanes,
-    };
-    let mut dragged = p.clip("c1").unwrap().picture.as_deref().unwrap().clone();
-    dragged.position = Some([200.0, 100.0]);
-    let patched = patch_preview_plan(
-        &mut base,
-        &[("c1".into(), dragged.clone())],
-        None,
-        None,
-        |v, _| v,
-    )
-    .unwrap()
-    .unwrap();
-    assert_eq!(base.prepared, p);
-    assert_ne!(patched.video.last(), base.plan.video.last());
-    let mut full_p = p.clone();
-    let (t1, i1) = full_p.find_clip("c1").unwrap();
-    full_p.tracks.clip_mut(t1, i1).picture = Some(dragged.into());
-    let (full, _) = render::flatten_lanes(&full_p, 0, full_p.end()).unwrap();
-    assert_eq!(patched, full);
-}
-
-#[test]
-fn preview_patch_falls_back_when_timeline_grade_follows_transitive_follower() {
-    let mut p = preview_test_project();
-    vidcut_edit::ops::comp::add(&mut p, "c1", vidcut_project::model::ToolType::Tracker, None)
-        .unwrap();
-    vidcut_edit::ops::comp::add(&mut p, "c2", vidcut_project::model::ToolType::Tracker, None)
-        .unwrap();
-    let (t2, i2) = p.find_clip("c2").unwrap();
-    p.tracks.clip_mut(t2, i2).picture.as_mut().unwrap().follow = Some(
-        vidcut_project::model::PathFollow::new("c1".into(), "Tracker1".into(), 1),
-    );
-    let frame = p.frame_size();
-    let mut tl: vidcut_project::model::Timeline = serde_json::from_value(json!({
-        "id": "t1",
-        "name": "Timeline 1",
-        "start_tc": 0,
-        "tracks": []
-    }))
-    .unwrap();
-    tl.grade = Some(grade_following(frame, "c2"));
-    p.timelines.push(tl);
-    p.recent = vec!["t1".into()];
-    assert!(p.timeline_grade().is_some());
-    let (plan, lanes) = render::flatten_lanes(&p, 0, p.end()).unwrap();
-    let mut base = TimelineBase {
-        prepared: p.clone(),
-        plan,
-        lanes,
-    };
-    let mut dragged = p.clip("c1").unwrap().picture.as_deref().unwrap().clone();
-    dragged.position = Some([200.0, 100.0]);
-    let patched =
-        patch_preview_plan(&mut base, &[("c1".into(), dragged)], None, None, |v, _| v).unwrap();
-    assert!(patched.is_none());
-    assert_eq!(base.prepared, p);
-}
-
-#[test]
-fn preview_patch_expands_for_color_group_window_follow() {
-    let mut p = preview_test_project();
-    vidcut_edit::ops::comp::add(&mut p, "c1", vidcut_project::model::ToolType::Tracker, None)
-        .unwrap();
-    let frame = p.frame_size();
-    p.color_groups.push(vidcut_project::model::ColorGroup {
-        id: "cg1".into(),
-        name: "Group 1".into(),
-        pre: Some(vidcut_project::model::Copied::new(
-            grade_following(frame, "c1"),
-            p.fps(),
-        )),
-        post: None,
-        versions: None,
-    });
-    let (t3, i3) = p.find_clip("c3").unwrap();
-    p.tracks.clip_mut(t3, i3).color_group = Some("cg1".into());
-    let (plan, lanes) = render::flatten_lanes(&p, 0, p.end()).unwrap();
-    let mut base = TimelineBase {
-        prepared: p.clone(),
-        plan,
-        lanes,
-    };
-    let mut dragged = p.clip("c1").unwrap().picture.as_deref().unwrap().clone();
-    dragged.position = Some([200.0, 100.0]);
-    let patched = patch_preview_plan(
-        &mut base,
-        &[("c1".into(), dragged.clone())],
-        None,
-        None,
-        |v, _| v,
-    )
-    .unwrap()
-    .unwrap();
-    assert_eq!(base.prepared, p);
-    assert_ne!(patched.video.last(), base.plan.video.last());
-    let mut full_p = p.clone();
-    let (t1, i1) = full_p.find_clip("c1").unwrap();
-    full_p.tracks.clip_mut(t1, i1).picture = Some(dragged.into());
-    let (full, _) = render::flatten_lanes(&full_p, 0, full_p.end()).unwrap();
-    assert_eq!(patched, full);
-}
-
-#[test]
-fn preview_patch_expands_for_one_sided_transition_cancelled_by_free_title() {
-    let mut p = preview_test_project();
-    let len = lookup::titles::default_length(&p);
-    p.tracks.clips_mut(0).retain(|c| c.id != "c2");
-    p.tracks.clip_mut(0, 1).start = 60 + len;
-    p.tracks.head_mut(0).transitions = vec![
-        vidcut_project::model::Transition {
-            id: "x1".into(),
-            from: Some("c1".into()),
-            to: None,
-            before: 10,
-            after: 0,
-            otio: json!({"transition_type": "SMPTE_Dissolve"}).into(),
-        },
-        vidcut_project::model::Transition {
-            id: "x2".into(),
-            from: None,
-            to: Some("c3".into()),
-            before: 0,
-            after: 10,
-            otio: json!({"transition_type": "SMPTE_Dissolve"}).into(),
-        },
-    ]
-    .into();
-    let (plan, lanes) = render::flatten_lanes(&p, 0, p.end()).unwrap();
-    let mut base = TimelineBase {
-        prepared: p.clone(),
-        plan,
-        lanes,
-    };
-    let has_ramp = |plan: &RenderPlan| {
-        plan.video.iter().any(|v| {
-            matches!(
-                v,
-                render::VideoPiece::Mix { over, .. } if over.iter().any(|o| o.ramp.is_some())
-            )
-        })
-    };
-    assert!(has_ramp(&base.plan));
-    let free = FreeTitle {
-        title: Title::new("Bridge"),
-        at: 60,
-        fraction: 0.0,
-        gap: true,
-    };
-    let patched = patch_preview_plan(&mut base, &[], None, Some(&free), |v, _| v)
-        .unwrap()
-        .unwrap();
-    assert_eq!(base.prepared, p);
-    let mut full_p = p.clone();
-    let len = lookup::titles::default_length(&full_p);
-    vidcut_edit::ops::titles::add(&mut full_p, None, free.at, len, &free.title, None, free.gap)
-        .unwrap();
-    let (full, _) = render::flatten_lanes(&full_p, 0, full_p.end()).unwrap();
-    assert_eq!(patched, full);
-    assert!(!has_ramp(&patched));
-}
-
-#[test]
 fn source_refresh_skips_timeline_clip_picture_edit() {
     let before = preview_test_project();
     let mut after = before.clone();
@@ -691,35 +371,67 @@ fn source_refresh_skips_color_change_without_open_generator() {
     ));
 }
 
+struct TestRenderer;
+
+impl Renderer for TestRenderer {
+    fn capture_window(&self, _: Capture) {}
+    fn window(&self, _: WindowChange) {}
+    fn quit(&self) {}
+}
+
 #[test]
-fn apply_post_roll_appends_black_and_silence_only_when_enabled() {
+fn a_post_roll_lengthens_the_sound_with_silence() {
     let p = preview_test_project();
     let (mut plan, _) = render::flatten_lanes(&p, 0, p.end()).unwrap();
-    let base_samples = plan.samples();
     plan.audio.push(vec![render::AudioPiece::Silence {
-        samples: base_samples,
+        samples: plan.samples(),
     }]);
     assert_eq!(plan.frames, 180);
-    let base_pieces = plan.video.len();
-    apply_post_roll(&mut plan, false, 2.0);
-    assert_eq!(plan.frames, 180);
-    assert_eq!(plan.video.len(), base_pieces);
-    assert_eq!(
-        plan.audio[0],
-        vec![render::AudioPiece::Silence {
-            samples: base_samples
-        }]
-    );
-    apply_post_roll(&mut plan, true, 2.0);
-    assert_eq!(plan.frames, 240);
+    timeline::lengthen(&mut plan, 60);
     assert_eq!(plan.range, (0, 240));
-    assert_eq!(plan.video.last(), Some(&render::VideoPiece::black(60)));
     assert_eq!(
         plan.audio[0],
-        vec![render::AudioPiece::Silence {
-            samples: base_samples + 96_000
-        }]
+        vec![render::AudioPiece::Silence { samples: 384_000 }]
     );
+}
+
+#[test]
+fn stale_color_and_sound_generations_are_ignored() {
+    let mut live = super::handle::make_live(Config {
+        project: None,
+        create: false,
+        viewer: None,
+        preview_error: None,
+        renderer: Arc::new(TestRenderer),
+        notify: Arc::new(|| {}),
+        socket: None,
+        registers_dir: None,
+    });
+    let mut p = preview_test_project();
+    let no = p.media.numbers().next().unwrap();
+    p.media[no].color_space = vidcut_project::model::ColorSpace::Pq;
+    let snap = Arc::new(p);
+    live.project_snap = Some(ProjectSnap {
+        path: PathBuf::from("p.vidcut"),
+        colors: vidcut_project::model::TimelineSpace::Sdr,
+        project: snap.clone(),
+        history: Default::default(),
+        fonts: Default::default(),
+    });
+    live.color_gen = 5;
+    live.coloring = true;
+    live.colored(4, vidcut_project::model::TimelineSpace::Rec2020);
+    assert_eq!(
+        live.project_snap.as_ref().unwrap().colors,
+        vidcut_project::model::TimelineSpace::Sdr
+    );
+
+    live.sound_gen = 9;
+    live.sound_planning = Some(8);
+    let stale_sound = timeline::empty_sound(&snap, snap.end(), 1);
+    live.sound_planned(8, stale_sound, Vec::new(), None);
+    assert!(live.sound_ready.is_none());
+    assert!(live.settled());
 }
 
 #[test]

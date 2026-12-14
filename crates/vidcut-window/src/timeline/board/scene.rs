@@ -61,6 +61,22 @@ pub(in crate::timeline) struct Look {
     levels: u32,
 }
 
+const NO_LOOK: Look = Look {
+    kind: 0,
+    media: NONE,
+    voice: NONE,
+    path: NONE,
+    from: [0; 2],
+    per: [0; 2],
+    length: 0,
+    level: -1.0,
+    fade_in: 0.0,
+    in_power: 0.0,
+    fade_out: 0.0,
+    out_power: 0.0,
+    levels: NONE,
+};
+
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 pub(in crate::timeline) struct Place {
@@ -204,6 +220,10 @@ pub(in crate::timeline) struct Shown<'a> {
 
 fn key(x: OnRow<'_>) -> (&str, Option<u32>, RowNo) {
     (x.clip.id.as_str(), x.clip.link, x.row)
+}
+
+fn shift_keeps_look(was: OnRow<'_>, now: OnRow<'_>) -> bool {
+    was.row == now.row && was.clip.same_but_start(now.clip)
 }
 
 fn levels(c: &Clip, a: &ClipAudio) -> Vec<[f32; 2]> {
@@ -432,6 +452,18 @@ impl Scene {
 
     fn edited(&mut self, gpu: &Gpu, p: &Project, was: &Tracks, fresh: bool) -> bool {
         profiling::function_scope!();
+        let (range, paths, moved) = self.apply_edited(p, was, fresh);
+        self.look_store.write(gpu, &self.looks, range);
+        (self.path_store).write(gpu, &self.paths, paths..self.paths.len());
+        moved
+    }
+
+    fn apply_edited(
+        &mut self,
+        p: &Project,
+        was: &Tracks,
+        fresh: bool,
+    ) -> (Range<usize>, usize, bool) {
         self.version += 1;
         let placed = std::mem::take(&mut self.on);
         for t in &p.tracks {
@@ -464,6 +496,13 @@ impl Scene {
             for x in [change.was, change.now].into_iter().flatten() {
                 self.edited.insert(x.row, self.version);
             }
+            if change
+                .was
+                .zip(change.now)
+                .is_some_and(|(w, n)| shift_keeps_look(w, n))
+            {
+                continue;
+            }
             if let Some(look) = self.looks.get_mut(change.no.index()) {
                 if look.path != NONE && look.length > 0 {
                     self.unused += look.length as usize + 1;
@@ -475,7 +514,7 @@ impl Scene {
             }
         }
         let slots = p.tracks.slots();
-        self.looks.resize(slots, Look::zeroed());
+        self.looks.resize(slots, NO_LOOK);
         self.facts.resize(slots, NO_FACT);
         let mut range = slots..0;
         let paths = self.paths.len();
@@ -499,18 +538,18 @@ impl Scene {
             }
             self.facts[at].span = (frame(now.clip.start), frame(now.clip.end()));
             self.facts[at].muted = self.on.get(&now.row).is_some_and(|on| on.muted);
-            let voice = self.looks[at].voice;
-            self.looks[at] = self.look(p, now.clip);
-            if self.looks[at].voice != voice {
-                self.voices.edition += 1;
+            if !change.was.is_some_and(|w| shift_keeps_look(w, *now)) {
+                let voice = self.looks[at].voice;
+                self.looks[at] = self.look(p, now.clip);
+                if self.looks[at].voice != voice {
+                    self.voices.edition += 1;
+                }
+                range = range.start.min(at)..range.end.max(at + 1);
             }
-            range = range.start.min(at)..range.end.max(at + 1);
         }
         if fresh {
             self.unused = 0;
         }
-        self.look_store.write(gpu, &self.looks, range);
-        (self.path_store).write(gpu, &self.paths, paths..self.paths.len());
         if placed != self.on {
             for t in &p.tracks {
                 for c in t.clips.placed() {
@@ -520,14 +559,14 @@ impl Scene {
             if self.paired {
                 self.pair_all(p);
             }
-            return true;
+            return (range, paths, true);
         }
         links.sort_unstable();
         links.dedup();
         for link in links {
             self.pair(p, link);
         }
-        moved
+        (range, paths, moved)
     }
 
     fn forget(&mut self, p: &Project, changes: &[Changed<'_>], all: bool) {
@@ -621,12 +660,8 @@ impl Scene {
                 .filter(|f| f.0)
                 .fold(tint(c, media), |k, f| k | f.1),
             media: no.map_or(NONE, |no| no.index() as u32),
-            voice: NONE,
-            path: NONE,
             length: frame(c.duration),
-            level: -1.0,
-            levels: NONE,
-            ..Look::zeroed()
+            ..NO_LOOK
         };
         let Some(a) = &c.audio else {
             return look;
@@ -894,5 +929,65 @@ impl Scene {
         let used = self.used;
         self.rows.retain(|_, row| row.used + 600 > used);
         self.lists.retain(|_, list| list.used + 600 > used);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vidcut_project::model::{Settings, Track};
+
+    #[test]
+    fn no_look_uses_none_sentinels_instead_of_zero() {
+        assert_eq!(NO_LOOK.media, NONE);
+        assert_eq!(NO_LOOK.voice, NONE);
+        assert_eq!(NO_LOOK.path, NONE);
+        assert_eq!(NO_LOOK.levels, NONE);
+        assert_eq!(NO_LOOK.level, -1.0);
+    }
+
+    #[test]
+    fn shifting_a_clip_on_same_row_keeps_look_and_paths() {
+        let mut p = Project::new(Settings::default());
+        let c = Clip {
+            id: "c1".into(),
+            start: 10,
+            duration: 40,
+            enabled: true,
+            ..Clip::default()
+        };
+        p.tracks = vec![
+            Track {
+                clips: vec![c].into(),
+                ..Track::new("a1", TrackKind::Audio)
+            },
+            Track::new("a2", TrackKind::Audio),
+        ]
+        .into();
+
+        let was = p.tracks.clone();
+        p.tracks.clip_mut(0, 0).start = 50;
+        let changes = p.tracks.changed(&was);
+        assert_eq!(changes.len(), 1);
+        assert!(shift_keeps_look(
+            changes[0].was.unwrap(),
+            changes[0].now.unwrap()
+        ));
+
+        let was = p.tracks.clone();
+        p.tracks.clip_mut(0, 0).duration = 30;
+        let changes = p.tracks.changed(&was);
+        assert_eq!(changes.len(), 1);
+        assert!(!shift_keeps_look(
+            changes[0].was.unwrap(),
+            changes[0].now.unwrap()
+        ));
+
+        let was_row = changes[0].was.unwrap();
+        let other_row = OnRow {
+            row: p.tracks.at(1).head.clips.row(),
+            ..was_row
+        };
+        assert!(!shift_keeps_look(was_row, other_row));
     }
 }
