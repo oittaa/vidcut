@@ -60,12 +60,18 @@ impl Placed {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+const SHARDS: usize = 64;
+
+fn shard(hash: u64) -> usize {
+    ((hash >> 16) as usize) & (SHARDS - 1)
+}
+
+#[derive(Debug, Clone)]
 pub(super) struct ClipTable {
     clips: Pages<Slot>,
     slots: u32,
     free: Option<u32>,
-    ids: Shared<HashTable<ClipNo>>,
+    ids: [Shared<HashTable<ClipNo>>; SHARDS],
     hasher: DefaultHashBuilder,
     rows: u32,
     links: Pages<Group>,
@@ -76,6 +82,27 @@ pub(super) struct ClipTable {
     ends: Shared<BTreeSet<(String, i64, u32)>>,
     opened: Shared<BTreeSet<u32>>,
     masks: Shared<BTreeSet<u32>>,
+}
+
+impl Default for ClipTable {
+    fn default() -> Self {
+        Self {
+            clips: Pages::default(),
+            slots: 0,
+            free: None,
+            ids: std::array::from_fn(|_| Shared::default()),
+            hasher: DefaultHashBuilder::default(),
+            rows: 0,
+            links: Pages::default(),
+            last_link: 0,
+            shared: Shared::default(),
+            lone: Shared::default(),
+            follows: Shared::default(),
+            ends: Shared::default(),
+            opened: Shared::default(),
+            masks: Shared::default(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -158,7 +185,8 @@ impl ClipTable {
     }
 
     pub(crate) fn all<'a>(&'a self, id: &'a str) -> impl Iterator<Item = ClipNo> + 'a {
-        let same = self.ids.iter_hash(self.hasher.hash_one(id));
+        let hash = self.hasher.hash_one(id);
+        let same = self.ids[shard(hash)].iter_hash(hash);
         same.copied().filter(move |&no| self.get(no).id == id)
     }
 
@@ -351,12 +379,12 @@ impl ClipTable {
             Some(Slot::Held(held)) => held.hash,
             _ => panic!("{HELD}"),
         };
-        self.ids.insert_unique(hash, no, hash_of);
+        self.ids[shard(hash)].insert_unique(hash, no, hash_of);
     }
 
     fn unname(&mut self, no: ClipNo) {
         let hash = self.held(no).hash;
-        if let Ok(entry) = self.ids.find_entry(hash, |&x| x == no) {
+        if let Ok(entry) = self.ids[shard(hash)].find_entry(hash, |&x| x == no) {
             entry.remove();
         }
     }
@@ -510,5 +538,35 @@ impl Drop for ClipMut<'_> {
             self.clips.set(self.at, now);
         }
         self.table.settled(self.no);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sharded_ids_support_insert_lookup_take_and_structural_sharing() {
+        let mut table = ClipTable::default();
+        let row = table.new_row();
+        let mut nos = Vec::new();
+        for i in 0..200 {
+            let clip = Clip {
+                id: format!("c{i}"),
+                start: i * 10,
+                duration: 10,
+                ..Clip::default()
+            };
+            nos.push(table.put(clip, row).no());
+        }
+        let cloned = table.clone();
+        for i in 0..200 {
+            let id = format!("c{i}");
+            assert_eq!(table.find_on(&id, row), Some(nos[i as usize]));
+        }
+        table.take(nos[50]);
+        assert_eq!(table.find_on("c50", row), None);
+        assert_eq!(cloned.find_on("c50", row), Some(nos[50]));
+        assert_eq!(table.find_on("c199", row), Some(nos[199]));
     }
 }

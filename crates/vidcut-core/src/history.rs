@@ -225,6 +225,15 @@ impl HistoryDb {
         self.read(Self::read_meta_in)
     }
 
+    pub(crate) fn last_seq_in(conn: &Connection) -> Result<i64> {
+        conn.query_row(
+            "SELECT COALESCE(MAX(seq), 0) FROM history_events",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| Error::internal(e.to_string()))
+    }
+
     pub(crate) fn append_in(
         tx: &Transaction<'_>,
         dir: &Path,
@@ -233,13 +242,7 @@ impl HistoryDb {
     ) -> Result<Appended> {
         let mut t = meta.clone();
         let mut added = Vec::new();
-        let prev_seq: i64 = tx
-            .query_row(
-                "SELECT COALESCE(MAX(seq), 0) FROM history_events",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(|e| Error::internal(e.to_string()))?;
+        let prev_seq = Self::last_seq_in(tx)?;
         let mut last_seq = prev_seq;
         let mut events = Vec::with_capacity(moved.len());
         {

@@ -399,7 +399,11 @@ pub fn places(before: &Project, after: &Project) -> (SharedVec<String>, SharedVe
         let mut here = by_track.remove(id).unwrap_or_default();
         let (ta, tb) = (before.track(id), after.track(id));
         let (xa, xb) = (transitions_on(ta), transitions_on(tb));
-        if here.is_empty() && xa == xb {
+        let same_tr = ta
+            .zip(tb)
+            .is_some_and(|(a, b)| a.head.transitions.same(&b.head.transitions))
+            || xa == xb;
+        if here.is_empty() && same_tr {
             continue;
         }
         let on = |from: i64, to: i64| Span {

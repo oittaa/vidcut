@@ -25,6 +25,18 @@ pub(super) fn inspector_track_target(track: Option<String>) -> Option<String> {
     track.filter(|t| !t.is_empty())
 }
 
+fn needs_sync_save(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::Project(
+            ProjectCommand::HistoryMark { .. }
+                | ProjectCommand::HistoryUnmark { .. }
+                | ProjectCommand::HistoryRestore { .. }
+                | ProjectCommand::HistoryRevert { .. }
+        )
+    )
+}
+
 fn set_layout_prefs(locked: Option<bool>, active: Option<String>) -> Result<()> {
     crate::preferences::set_layout(locked, active)
 }
@@ -2410,8 +2422,10 @@ impl Live {
         let Some(open) = self.project.as_mut() else {
             return Err(no_project());
         };
+        let async_save =
+            matches!(origin, Origin::Gui { .. }) && !needs_sync_save(&envelope.request);
         let request = envelope.request.clone();
-        let (mut result, changed) = open.apply(envelope, &env, Some(playhead));
+        let (mut result, changed) = open.apply_with(envelope, &env, Some(playhead), async_save);
         if changed
             && matches!(
                 request,

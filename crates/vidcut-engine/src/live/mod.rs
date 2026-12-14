@@ -672,7 +672,7 @@ impl Live {
             }
             Msg::Previewed { at, rev, result } => changed = self.previewed(at, rev, result),
             Msg::FileChanged => {
-                let refreshed = match self.project.as_mut().map(OpenProject::reload) {
+                let refreshed = match self.project.as_mut().map(OpenProject::on_file_changed) {
                     Some(Ok(changed)) => changed,
                     Some(Err(e)) => {
                         self.notice(format!("reloading the project: {}", e.message), true);
@@ -680,6 +680,29 @@ impl Live {
                     }
                     None => false,
                 };
+                if refreshed {
+                    self.refresh_registers();
+                    self.project_changed(None);
+                }
+                changed = refreshed;
+            }
+            Msg::SaveDone => {
+                let mut refreshed = false;
+                let mut warning = None;
+                if let Some(open) = self.project.as_mut() {
+                    match open.drain_done() {
+                        Ok(r) => refreshed = r,
+                        Err(e) => {
+                            warning = Some(format!("reloading the project: {}", e.message));
+                        }
+                    }
+                    if warning.is_none() {
+                        warning = open.unsaved.take();
+                    }
+                }
+                if let Some(msg) = warning {
+                    self.notice(msg, true);
+                }
                 if refreshed {
                     self.refresh_registers();
                     self.project_changed(None);

@@ -155,12 +155,14 @@ impl Editor {
         db: HistoryDb,
         base_counts: (usize, usize),
         db_generation: u64,
+        saved_head: Option<(std::path::PathBuf, u64, i64)>,
         saved: Option<Arc<Project>>,
     ) -> Self {
         Self {
             db: Some(db),
             base_counts,
             db_generation,
+            saved_head,
             saved,
             ..Self::new(project, History::default())
         }
@@ -184,6 +186,10 @@ impl Editor {
         self.saved.as_deref()
     }
 
+    pub(crate) fn saved_arc(&self) -> Option<Arc<Project>> {
+        self.saved.clone()
+    }
+
     pub(crate) fn has_db(&self) -> bool {
         self.db.is_some()
     }
@@ -200,6 +206,44 @@ impl Editor {
         &self.moved
     }
 
+    pub fn save_batch_from(
+        &self,
+        already_queued: usize,
+    ) -> Option<(crate::store::SaveBatch, usize)> {
+        if self.moved.len() <= already_queued {
+            return None;
+        }
+        Some((
+            crate::store::SaveBatch::new(
+                self.project.clone(),
+                self.moved[already_queued..].to_vec(),
+            ),
+            self.moved.len(),
+        ))
+    }
+
+    pub fn apply_save_commit(
+        &mut self,
+        store: &crate::Store,
+        commit: crate::store::SaveCommit,
+    ) -> (crate::store::Saved, usize) {
+        let count = commit.consumed.min(self.moved.len());
+        self.moved.drain(..count);
+        if self.moved.is_empty() {
+            self.history = History::default();
+        }
+        self.record_saved(
+            store.history_db(),
+            (commit.meta.undo, commit.meta.redo),
+            commit.meta.generation,
+            commit.seq,
+            commit.project,
+            commit.added,
+        );
+        (commit.saved, count)
+    }
+
+    #[cfg(test)]
     pub(crate) fn commit_saved(
         &mut self,
         db: HistoryDb,
@@ -211,6 +255,18 @@ impl Editor {
     ) {
         self.moved.clear();
         self.history = History::default();
+        self.record_saved(db, base_counts, db_generation, seq, project, added);
+    }
+
+    fn record_saved(
+        &mut self,
+        db: HistoryDb,
+        base_counts: (usize, usize),
+        db_generation: u64,
+        seq: Option<i64>,
+        project: Arc<Project>,
+        added: Vec<Added>,
+    ) {
         self.saved_head = seq.map(|s| (db.path().to_path_buf(), db_generation, s));
         if self.db.as_ref().is_none_or(|d| d.path() != db.path()) {
             self.db = Some(db);

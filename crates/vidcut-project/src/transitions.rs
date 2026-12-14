@@ -1049,7 +1049,8 @@ pub fn prune_after(before: &Project, after: &mut Project) -> usize {
         }
         let old_track = before.tracks.at(ti);
         let same_head = old_track.head.id == track.head.id
-            && old_track.head.transitions == track.head.transitions;
+            && (old_track.head.transitions.same(&track.head.transitions)
+                || old_track.head.transitions == track.head.transitions);
         if !same_head {
             prune_tracks.push(ti);
             continue;

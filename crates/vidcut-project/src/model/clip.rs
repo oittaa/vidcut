@@ -1145,6 +1145,14 @@ impl Clip {
     }
 
     pub fn same_but_start(&self, other: &Self) -> bool {
+        self.same_but(other, false)
+    }
+
+    pub fn same_but_start_and_enabled(&self, other: &Self) -> bool {
+        self.same_but(other, true)
+    }
+
+    fn same_but(&self, other: &Self, ignore_enabled: bool) -> bool {
         let Self {
             start: _,
             id,
@@ -1185,7 +1193,7 @@ impl Clip {
             && *phase == other.phase
             && *video == other.video
             && *audio == other.audio
-            && *enabled == other.enabled
+            && (ignore_enabled || *enabled == other.enabled)
             && *name == other.name
             && *effects == other.effects
             && *generator == other.generator

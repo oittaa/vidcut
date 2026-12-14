@@ -11,18 +11,20 @@ use serde_json::{Value, json};
 
 use crate::editor::{Editor, Entry, History, Moved};
 use crate::history::{self, HistoryDb, HistoryMeta, compress_bytes, decompress_bytes};
+use vidcut_project::camera_raw::ClipCameraRaw;
 use vidcut_project::change::Change;
 use vidcut_project::dirs::windows_absolute;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::lru::Lru;
 use vidcut_project::model::{
-    Album, Clip, ClipFilter, ColorGroup, Compound, Cue, Grade, Kept, Marker, Marks, Media,
-    MediaPool, Memory, NextIds, OpenCompound, PathSample, Project, RenderJob, RenderRange,
-    Settings, SharedNode, Speakers, Still, SubtitleStyle, SubtitleTrack, SyncGroup, TapeMarks,
-    Timeline, TimelineSettings, Tool, Track, TrackKind, TrackView, Tracks, Transition,
+    Album, Clip, ClipAudio, ClipCache, ClipFilter, ClipRetime, ColorGroup, Compound, Cue, Effects,
+    Generator, Grade, GradeVersions, Kept, Marker, Marks, Media, MediaPool, Memory, NextIds,
+    OpenCompound, PathSample, Picture, Project, RenderJob, RenderRange, Settings, SharedNode,
+    Speakers, Speed, Still, SubtitleStyle, SubtitleTrack, SyncGroup, Takes, TapeMarks, Timeline,
+    TimelineSettings, Title, Tool, Track, TrackKind, TrackView, Tracks, Transition, Transitions,
     VoiceIsolation,
 };
-use vidcut_project::shared::SharedVec;
+use vidcut_project::shared::{Shared, SharedVec};
 
 const APP_ID: i32 = 0x5643_5554;
 const SCHEMA_VERSION: i32 = 1;
@@ -78,8 +80,19 @@ CREATE TABLE clips (
     duration INTEGER NOT NULL,
     media_id TEXT NOT NULL,
     data TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
     PRIMARY KEY (owner, id)
 );
+CREATE INDEX idx_clips_owner_track_start ON clips (owner, track_id, start);
+CREATE TABLE transitions (
+    owner TEXT NOT NULL,
+    track_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    ord INTEGER NOT NULL,
+    data TEXT NOT NULL,
+    PRIMARY KEY (owner, track_id, id)
+);
+CREATE INDEX idx_transitions_owner_track_ord ON transitions (owner, track_id, ord);
 CREATE TABLE subtitles (
     tl_id TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -158,6 +171,9 @@ CREATE TRIGGER tr_cues_d AFTER DELETE ON cues BEGIN UPDATE history_meta SET exte
 CREATE TRIGGER tr_compounds_i AFTER INSERT ON compounds BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
 CREATE TRIGGER tr_compounds_u AFTER UPDATE ON compounds BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
 CREATE TRIGGER tr_compounds_d AFTER DELETE ON compounds BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
+CREATE TRIGGER tr_transitions_i AFTER INSERT ON transitions BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
+CREATE TRIGGER tr_transitions_u AFTER UPDATE ON transitions BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
+CREATE TRIGGER tr_transitions_d AFTER DELETE ON transitions BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
 ";
 
 #[derive(Debug, Clone)]
@@ -186,20 +202,51 @@ pub struct Saved {
     pub steps: Option<SavedSteps>,
 }
 
-pub struct LiveOutcome<T> {
-    pub result: Result<T>,
-    pub refreshed: bool,
-    pub committed: bool,
-    pub saved: Option<Result<Saved>>,
+pub struct SaveBatch {
+    pub(crate) project: Arc<Project>,
+    pub(crate) moved: Vec<Moved>,
+}
+
+impl SaveBatch {
+    pub(crate) fn new(project: Arc<Project>, moved: Vec<Moved>) -> Self {
+        Self { project, moved }
+    }
+
+    pub fn extend(&mut self, mut other: SaveBatch) {
+        self.project = other.project;
+        self.moved.append(&mut other.moved);
+    }
+}
+
+pub struct SaveCommit {
+    pub(crate) meta: HistoryMeta,
+    pub(crate) added: Vec<history::Added>,
+    pub(crate) seq: Option<i64>,
+    pub(crate) project: Arc<Project>,
+    pub(crate) consumed: usize,
+    pub(crate) saved: Saved,
+}
+
+pub enum SyncSave {
+    Saved(SaveCommit),
+    Stale(Box<Editor>),
+}
+
+pub struct LiveWriter {
+    store: Store,
+    last_id: Option<FileId>,
+    last_dv: Option<i64>,
+    last_saved: Option<Arc<Project>>,
+    db_generation: u64,
 }
 
 #[cfg(unix)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FileId(u64, u64);
+struct FileId(u64, u64);
 
 #[cfg(not(unix))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FileId;
+struct FileId;
 
 #[cfg(unix)]
 fn file_id_of(path: &Path) -> Option<FileId> {
@@ -215,7 +262,7 @@ fn file_id_of(path: &Path) -> Option<FileId> {
 
 pub struct Store {
     path: PathBuf,
-    conn: Mutex<Option<Connection>>,
+    conn: Mutex<(Option<FileId>, Option<Connection>)>,
     blob_hashes: BlobHashCache,
 }
 
@@ -229,7 +276,7 @@ impl Clone for Store {
     fn clone(&self) -> Self {
         Self {
             path: self.path.clone(),
-            conn: Mutex::new(None),
+            conn: Mutex::new((None, None)),
             blob_hashes: Mutex::new(Lru::new()),
         }
     }
@@ -459,7 +506,6 @@ struct TrackRow<'a> {
     auto_select: bool,
     color: Cow<'a, Option<String>>,
     position_lock: bool,
-    transitions: Cow<'a, [Transition]>,
     render_cache: bool,
     monitor: bool,
     adc: bool,
@@ -501,7 +547,7 @@ impl<'a> TrackRow<'a> {
             auto_select,
             color,
             position_lock,
-            transitions,
+            transitions: _,
             render_cache,
             monitor,
             adc,
@@ -538,7 +584,6 @@ impl<'a> TrackRow<'a> {
             auto_select: *auto_select,
             color: Cow::Borrowed(color),
             position_lock: *position_lock,
-            transitions: Cow::Borrowed(transitions),
             render_cache: *render_cache,
             monitor: *monitor,
             adc: *adc,
@@ -594,7 +639,12 @@ fn configure_journal(conn: &Connection, remote: bool, writable: bool) -> rusqlit
             conn.execute_batch(pragma)?;
         }
     }
-    conn.execute_batch("PRAGMA synchronous = FULL; PRAGMA temp_store = MEMORY;")
+    let sync = if remote {
+        "PRAGMA synchronous = FULL; PRAGMA temp_store = MEMORY;"
+    } else {
+        "PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY;"
+    };
+    conn.execute_batch(sync)
 }
 
 pub(crate) fn settle(conn: &Connection) {
@@ -680,10 +730,107 @@ fn sidecar(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(os)
 }
 
-struct SaveCommit {
+struct SaveMeta {
     meta: HistoryMeta,
     added: Vec<history::Added>,
     seq: Option<i64>,
+    saved: Saved,
+}
+
+impl SaveBatch {
+    #[cfg(test)]
+    fn from_editor(editor: &Editor) -> Self {
+        Self {
+            project: editor.project_arc(),
+            moved: editor.moved().to_vec(),
+        }
+    }
+}
+
+impl LiveWriter {
+    pub fn save_batch(&mut self, batch: &SaveBatch) -> Result<Option<SaveCommit>> {
+        let mut guard = self.store.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let conn = self
+            .store
+            .live_conn(&mut guard, &mut self.last_id, &mut self.last_dv)?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| sqlite_err(&self.store.path, e))?;
+        let dv = query_data_version(&tx, &self.store.path)?;
+        if self.last_dv != Some(dv) {
+            return Ok(None);
+        }
+        let meta = self.store.write_batch_in_tx(
+            &tx,
+            self.last_saved.as_deref(),
+            &batch.project,
+            &batch.moved,
+            Some(self.db_generation),
+            None,
+        )?;
+        tx.commit().map_err(|e| sqlite_err(&self.store.path, e))?;
+        self.last_dv = Some(query_data_version(conn, &self.store.path)?);
+        self.last_saved = Some(batch.project.clone());
+        self.db_generation = meta.meta.generation;
+        Ok(Some(SaveCommit {
+            meta: meta.meta,
+            added: meta.added,
+            seq: meta.seq,
+            project: batch.project.clone(),
+            consumed: batch.moved.len(),
+            saved: meta.saved,
+        }))
+    }
+
+    pub fn save_or_reload(&mut self, batch: &SaveBatch, opened: u64) -> Result<SyncSave> {
+        if let Some(commit) = self.save_batch(batch)? {
+            return Ok(SyncSave::Saved(commit));
+        }
+        let Some(mut editor) = self.reload_if_changed(opened)? else {
+            return Err(Error::conflict(
+                "the project file changed concurrently; retry",
+            ));
+        };
+        editor.opened_at(opened);
+        Ok(SyncSave::Stale(Box::new(editor)))
+    }
+
+    pub fn reload_if_changed(&mut self, opened: u64) -> Result<Option<Editor>> {
+        let mut guard = self.store.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let conn = self
+            .store
+            .live_conn(&mut guard, &mut self.last_id, &mut self.last_dv)?;
+        let read = read_tx(conn, &self.store.path, |tx| {
+            let dv = query_data_version(tx, &self.store.path)?;
+            if self.last_dv == Some(dv) {
+                return Ok(None);
+            }
+            let mut editor = self.store.load_in(tx)?;
+            editor.opened_at(opened);
+            Ok(Some((editor, dv)))
+        })?;
+        Ok(read.map(|(editor, dv)| {
+            self.last_dv = Some(dv);
+            self.last_saved = editor.saved_arc();
+            self.db_generation = editor.db_generation();
+            editor
+        }))
+    }
+
+    pub fn is_unchanged(&mut self) -> Result<bool> {
+        let mut guard = self.store.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let conn = self
+            .store
+            .live_conn(&mut guard, &mut self.last_id, &mut self.last_dv)?;
+        read_tx(conn, &self.store.path, |tx| {
+            let dv = query_data_version(tx, &self.store.path)?;
+            Ok(self.last_dv == Some(dv))
+        })
+    }
+
+    pub fn close(&mut self) {
+        self.store.close();
+    }
 }
 
 impl Store {
@@ -746,7 +893,7 @@ impl Store {
         })?;
         Ok(Self {
             path,
-            conn: Mutex::new(None),
+            conn: Mutex::new((None, None)),
             blob_hashes: Mutex::new(Lru::new()),
         })
     }
@@ -759,13 +906,14 @@ impl Store {
         self.path.parent().unwrap_or(Path::new("/"))
     }
 
-    fn history_db(&self) -> HistoryDb {
+    pub(crate) fn history_db(&self) -> HistoryDb {
         HistoryDb::new(self.path.clone())
     }
 
     pub fn close(&self) {
         let mut guard = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(mut conn) = guard.take() else {
+        guard.0 = None;
+        let Some(mut conn) = guard.1.take() else {
             return;
         };
         if let Ok(tx) = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -778,118 +926,61 @@ impl Store {
 
     fn with_conn<T>(&self, f: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
         let mut guard = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.is_none() {
-            *guard = Some(open_conn(&self.path)?);
+        let current_id = file_id_of(&self.path);
+        if guard.0 != current_id {
+            guard.1 = None;
+            guard.0 = current_id;
         }
-        let conn = guard.as_mut().expect("connection opened");
+        if guard.1.is_none() {
+            guard.1 = Some(open_conn(&self.path)?);
+        }
+        let conn = guard.1.as_mut().expect("connection opened");
         f(conn)
     }
 
     fn live_conn<'a>(
         &self,
-        guard: &'a mut Option<Connection>,
+        guard: &'a mut (Option<FileId>, Option<Connection>),
         last_id: &mut Option<FileId>,
         last_dv: &mut Option<i64>,
     ) -> Result<&'a mut Connection> {
         let current_id = file_id_of(&self.path);
-        if *last_id != current_id {
-            *guard = None;
+        if *last_id != current_id || guard.0 != current_id {
+            guard.1 = None;
             *last_id = current_id;
+            guard.0 = current_id;
         }
-        if guard.is_none() {
-            *guard = Some(open_conn(&self.path)?);
+        if guard.1.is_none() {
+            guard.1 = Some(open_conn(&self.path)?);
             *last_dv = None;
         }
-        Ok(guard.as_mut().expect("connection opened"))
+        Ok(guard.1.as_mut().expect("connection opened"))
     }
 
-    pub fn reload_if_changed(
-        &self,
-        last_id: &mut Option<FileId>,
-        last_dv: &mut Option<i64>,
-    ) -> Result<Option<Editor>> {
-        let mut guard = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let conn = self.live_conn(&mut guard, last_id, last_dv)?;
-        let read = read_tx(conn, &self.path, |tx| {
-            let dv = query_data_version(tx, &self.path)?;
-            if *last_dv == Some(dv) {
-                return Ok(None);
-            }
-            Ok(Some((self.load_in(tx)?, dv)))
-        })?;
-        Ok(read.map(|(editor, dv)| {
-            *last_dv = Some(dv);
+    pub fn open_live(&self, opened: u64) -> Result<(Editor, LiveWriter)> {
+        let writer_store = self.clone();
+        let mut last_id = None;
+        let mut last_dv = None;
+        let mut editor = {
+            let mut guard = writer_store.conn.lock().unwrap_or_else(|e| e.into_inner());
+            let conn = writer_store.live_conn(&mut guard, &mut last_id, &mut last_dv)?;
+            let (mut editor, dv) = read_tx(conn, &writer_store.path, |tx| {
+                let dv = query_data_version(tx, &writer_store.path)?;
+                Ok((writer_store.load_in(tx)?, dv))
+            })?;
+            editor.opened_at(opened);
+            last_dv = Some(dv);
             editor
-        }))
-    }
-
-    pub fn load_live(
-        &self,
-        last_id: &mut Option<FileId>,
-        last_dv: &mut Option<i64>,
-    ) -> Result<Editor> {
-        let mut guard = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let conn = self.live_conn(&mut guard, last_id, last_dv)?;
-        let (editor, dv) = read_tx(conn, &self.path, |tx| {
-            let dv = query_data_version(tx, &self.path)?;
-            Ok((self.load_in(tx)?, dv))
-        })?;
-        *last_dv = Some(dv);
-        Ok(editor)
-    }
-
-    pub fn mutate_live<T>(
-        &self,
-        last_id: &mut Option<FileId>,
-        last_dv: &mut Option<i64>,
-        editor: &mut Editor,
-        opened: u64,
-        apply: impl FnOnce(&mut Editor) -> Result<T>,
-    ) -> Result<LiveOutcome<T>> {
-        let mut guard = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let conn = self.live_conn(&mut guard, last_id, last_dv)?;
-        let tx = conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|e| sqlite_err(&self.path, e))?;
-        let dv = query_data_version(&tx, &self.path)?;
-        let mut refreshed = false;
-        if *last_dv != Some(dv) {
-            let mut loaded = self.load_in(&tx)?;
-            loaded.opened_at(opened);
-            *editor = loaded;
-            *last_dv = Some(dv);
-            refreshed = true;
-        }
-        let was = editor.unsaved();
-        let result = apply(editor);
-        let committed = editor.unsaved() != was;
-        let saved = if committed {
-            let outcome = self.save_in_tx(&tx, editor).and_then(|(s, commit)| {
-                tx.commit().map_err(|e| sqlite_err(&self.path, e))?;
-                editor.commit_saved(
-                    self.history_db(),
-                    (commit.meta.undo, commit.meta.redo),
-                    commit.meta.generation,
-                    commit.seq,
-                    editor.project_arc(),
-                    commit.added,
-                );
-                Ok(s)
-            });
-            if outcome.is_ok() {
-                *last_dv = Some(query_data_version(conn, &self.path)?);
-                settle(conn);
-            }
-            Some(outcome)
-        } else {
-            None
         };
-        Ok(LiveOutcome {
-            result,
-            refreshed,
-            committed,
-            saved,
-        })
+        let writer = LiveWriter {
+            store: writer_store,
+            last_id,
+            last_dv,
+            last_saved: editor.saved_arc(),
+            db_generation: editor.db_generation(),
+        };
+        let _ = &mut editor;
+        Ok((editor, writer))
     }
 
     pub fn load(&self) -> Result<Editor> {
@@ -901,12 +992,14 @@ impl Store {
             load_project_from_conn(conn, &self.path, self.dir(), Some(&self.blob_hashes))?;
         let meta = HistoryDb::read_meta_in(conn)?;
         if !meta.external_dirty {
+            let seq = HistoryDb::last_seq_in(conn)?;
             let arc = Arc::new(project);
             return Ok(Editor::on_db(
                 (*arc).clone(),
                 self.history_db(),
                 (meta.undo, meta.redo),
                 meta.generation,
+                Some((self.path.clone(), meta.generation, seq)),
                 Some(arc),
             ));
         }
@@ -916,6 +1009,7 @@ impl Store {
                 self.history_db(),
                 (meta.undo, meta.redo),
                 meta.generation,
+                None,
                 None,
             ));
         };
@@ -930,6 +1024,7 @@ impl Store {
             self.history_db(),
             (meta.undo, meta.redo),
             meta.generation,
+            None,
             None,
         );
         editor.record_external(project);
@@ -947,21 +1042,30 @@ impl Store {
                 })
         };
         let mut guard = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.is_none() {
+        let current_id = file_id_of(&self.path);
+        if guard.0 != current_id {
+            guard.1 = None;
+            guard.0 = current_id;
+        }
+        if guard.1.is_none() {
             match open_conn(&self.path) {
-                Ok(conn) => *guard = Some(conn),
+                Ok(conn) => guard.1 = Some(conn),
                 Err(_) => return query(&open_ro_or_rw(&self.path)?),
             }
         }
-        query(guard.as_ref().expect("connection opened"))
+        query(guard.1.as_ref().expect("connection opened"))
     }
 
     pub fn load_project(&self) -> Result<Editor> {
         let mut conn = open_ro_or_rw(&self.path)?;
-        let (project, meta) = read_tx(&mut conn, &self.path, |tx| {
+        let (project, meta, seq) = read_tx(&mut conn, &self.path, |tx| {
             let project =
                 load_project_from_conn(tx, &self.path, self.dir(), Some(&self.blob_hashes))?;
-            Ok((project, HistoryDb::read_meta_in(tx)?))
+            Ok((
+                project,
+                HistoryDb::read_meta_in(tx)?,
+                HistoryDb::last_seq_in(tx)?,
+            ))
         })?;
         let arc = Arc::new(project);
         Ok(Editor::on_db(
@@ -969,6 +1073,7 @@ impl Store {
             self.history_db(),
             (meta.undo, meta.redo),
             meta.generation,
+            Some((self.path.clone(), meta.generation, seq)),
             Some(arc),
         ))
     }
@@ -982,7 +1087,14 @@ impl Store {
         let db = self.history_db();
         let meta = db.meta()?;
         past.project_at(
-            &Editor::on_db(current, db, (meta.undo, meta.redo), meta.generation, None),
+            &Editor::on_db(
+                current,
+                db,
+                (meta.undo, meta.redo),
+                meta.generation,
+                None,
+                None,
+            ),
             step,
         )
     }
@@ -997,19 +1109,21 @@ impl Store {
         let db = self.history_db();
         let meta = db.meta()?;
         past.version_at(
-            &Editor::on_db(current, db, (meta.undo, meta.redo), meta.generation, None),
+            &Editor::on_db(
+                current,
+                db,
+                (meta.undo, meta.redo),
+                meta.generation,
+                None,
+                None,
+            ),
             id,
             k,
         )
     }
 
     pub fn transact<T>(&self, f: impl FnOnce(&mut Editor) -> Result<T>) -> Result<T> {
-        let (out, compact) = {
-            let mut guard = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-            if guard.is_none() {
-                *guard = Some(open_conn(&self.path)?);
-            }
-            let conn = guard.as_mut().expect("connection opened");
+        let (out, compact) = self.with_conn(|conn| {
             let tx = conn
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                 .map_err(|e| sqlite_err(&self.path, e))?;
@@ -1017,88 +1131,75 @@ impl Store {
             let was = editor.unsaved();
             let out = f(&mut editor)?;
             if editor.unsaved() == was {
-                return Ok(out);
+                return Ok((out, false));
             }
-            let (saved, _) = self.save_in_tx(&tx, &editor)?;
+            let commit = self.save_in_tx(&tx, &editor)?;
             tx.commit().map_err(|e| sqlite_err(&self.path, e))?;
-            settle(conn);
-            (out, saved.compact)
-        };
+            Ok((out, commit.saved.compact))
+        })?;
         if compact {
             let _ = self.compact();
         }
         Ok(out)
     }
 
-    pub fn save_if_unchanged(
-        &self,
-        last_id: &mut Option<FileId>,
-        last_dv: &mut Option<i64>,
-        editor: &mut Editor,
-    ) -> Result<bool> {
-        let mut guard = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let conn = self.live_conn(&mut guard, last_id, last_dv)?;
-        let tx = conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|e| sqlite_err(&self.path, e))?;
-        let dv = query_data_version(&tx, &self.path)?;
-        if *last_dv != Some(dv) {
-            return Ok(false);
-        }
-        let (_, commit) = self.save_in_tx(&tx, editor)?;
-        tx.commit().map_err(|e| sqlite_err(&self.path, e))?;
-        editor.commit_saved(
-            self.history_db(),
-            (commit.meta.undo, commit.meta.redo),
-            commit.meta.generation,
-            commit.seq,
-            editor.project_arc(),
-            commit.added,
-        );
-        *last_dv = Some(query_data_version(conn, &self.path)?);
-        settle(conn);
-        Ok(true)
-    }
-
     #[cfg(test)]
     pub(crate) fn save(&self, editor: &mut Editor) -> Result<Saved> {
+        let batch = SaveBatch::from_editor(editor);
         self.with_conn(|conn| {
             let tx = conn
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                 .map_err(|e| sqlite_err(&self.path, e))?;
-            let (saved, commit) = self.save_in_tx(&tx, editor)?;
+            let meta = self.save_in_tx(&tx, editor)?;
             tx.commit().map_err(|e| sqlite_err(&self.path, e))?;
-            settle(conn);
             editor.commit_saved(
                 self.history_db(),
-                (commit.meta.undo, commit.meta.redo),
-                commit.meta.generation,
-                commit.seq,
-                editor.project_arc(),
-                commit.added,
+                (meta.meta.undo, meta.meta.redo),
+                meta.meta.generation,
+                meta.seq,
+                batch.project,
+                meta.added,
             );
-            Ok(saved)
+            Ok(meta.saved)
         })
     }
 
-    fn save_in_tx(&self, tx: &Transaction<'_>, editor: &Editor) -> Result<(Saved, SaveCommit)> {
+    fn save_in_tx(&self, tx: &Transaction<'_>, editor: &Editor) -> Result<SaveMeta> {
+        self.write_batch_in_tx(
+            tx,
+            editor.saved_state(),
+            editor.project(),
+            editor.moved(),
+            editor.has_db().then(|| editor.db_generation()),
+            Some(editor.held()),
+        )
+    }
+
+    fn write_batch_in_tx(
+        &self,
+        tx: &Transaction<'_>,
+        saved_state: Option<&Project>,
+        project: &Project,
+        moved: &[Moved],
+        db_generation: Option<u64>,
+        fallback_held: Option<&History>,
+    ) -> Result<SaveMeta> {
         sync_project(
             tx,
             self.dir(),
-            editor.saved_state(),
-            editor.project(),
+            saved_state,
+            project,
             Some(&self.blob_hashes),
         )?;
         let meta = HistoryDb::read_meta_in(tx)?;
-        let moved = editor.moved();
         let mut added = Vec::new();
         let mut steps = None;
         let mut seq = None;
-        let new_meta = if editor.has_db() {
+        let new_meta = if let Some(known_gen) = db_generation {
             if moved.is_empty() {
                 meta
             } else {
-                if editor.db_generation() != meta.generation {
+                if known_gen != meta.generation {
                     let mut u = meta.undo;
                     let mut r = meta.redo;
                     for m in moved {
@@ -1137,9 +1238,9 @@ impl Store {
                 out.meta
             }
         } else {
-            let mut rel_proj = editor.project().clone();
+            let mut rel_proj = project.clone();
             relativize_project(&mut rel_proj, self.dir());
-            let mut rel_h = editor.held().clone();
+            let mut rel_h = fallback_held.cloned().unwrap_or_default();
             relativize_history(&mut rel_h, self.dir());
             let mut base = serde_json::to_value(&rel_proj).map_err(json_err)?;
             for e in rel_h.undo.iter().rev() {
@@ -1148,17 +1249,13 @@ impl Store {
             HistoryDb::write_whole_in(tx, &base, &rel_h, meta.generation + 1, None, true)?
         };
         clear_dirty(tx, &self.path)?;
-        Ok((
-            Saved {
-                compact: history::due(&new_meta),
-                steps,
-            },
-            SaveCommit {
-                meta: new_meta,
-                added,
-                seq,
-            },
-        ))
+        let compact = history::due(&new_meta);
+        Ok(SaveMeta {
+            meta: new_meta,
+            added,
+            seq,
+            saved: Saved { compact, steps },
+        })
     }
 
     pub fn compact(&self) -> Result<()> {
@@ -1216,7 +1313,6 @@ impl Store {
                 }
             }
             tx.commit().map_err(|e| sqlite_err(&self.path, e))?;
-            settle(conn);
             Ok(())
         })?;
         self.registers()
@@ -1269,7 +1365,9 @@ fn load_project_from_conn(
     let mut clips_by: HashMap<(String, String), Vec<Clip>> = HashMap::new();
     {
         let mut stmt = conn
-            .prepare_cached("SELECT owner, track_id, data, start FROM clips ORDER BY start ASC")
+            .prepare_cached(
+                "SELECT owner, track_id, data, start, enabled FROM clips ORDER BY start ASC",
+            )
             .map_err(|e| sqlite_err(path, e))?;
         let mut rows = stmt.query([]).map_err(|e| sqlite_err(path, e))?;
         while let Some(r) = rows.next().map_err(|e| sqlite_err(path, e))? {
@@ -1285,7 +1383,28 @@ fn load_project_from_conn(
                 blob_hashes,
             )?;
             clip.start = r.get(3).map_err(|e| sqlite_err(path, e))?;
+            clip.enabled = r.get::<_, i64>(4).map_err(|e| sqlite_err(path, e))? != 0;
             clips_by.entry((owner, track_id)).or_default().push(clip);
+        }
+    }
+
+    let mut transitions_by: HashMap<(String, String), Vec<Transition>> = HashMap::new();
+    {
+        let mut stmt = conn
+            .prepare_cached("SELECT owner, track_id, data FROM transitions ORDER BY ord ASC")
+            .map_err(|e| sqlite_err(path, e))?;
+        let mut rows = stmt.query([]).map_err(|e| sqlite_err(path, e))?;
+        while let Some(r) = rows.next().map_err(|e| sqlite_err(path, e))? {
+            let owner: String = r.get(0).map_err(|e| sqlite_err(path, e))?;
+            let track_id: String = r.get(1).map_err(|e| sqlite_err(path, e))?;
+            let raw: String = r.get(2).map_err(|e| sqlite_err(path, e))?;
+            let tr: Transition = serde_json::from_str(&raw).map_err(|e| {
+                Error::invalid(format!("{} is not a vidcut project: {e}", path.display()))
+            })?;
+            transitions_by
+                .entry((owner, track_id))
+                .or_default()
+                .push(tr);
         }
     }
 
@@ -1301,6 +1420,9 @@ fn load_project_from_conn(
             let tr: TrackRow = serde_json::from_str(&raw).map_err(|e| {
                 Error::invalid(format!("{} is not a vidcut project: {e}", path.display()))
             })?;
+            let transitions = transitions_by
+                .remove(&(owner.clone(), tr.id.to_string()))
+                .unwrap_or_default();
             let clips = clips_by
                 .remove(&(owner.clone(), tr.id.to_string()))
                 .unwrap_or_default();
@@ -1343,7 +1465,7 @@ fn load_project_from_conn(
                 auto_select: tr.auto_select,
                 color: tr.color.into_owned(),
                 position_lock: tr.position_lock,
-                transitions: tr.transitions.into_owned().into(),
+                transitions: transitions.into(),
                 render_cache: tr.render_cache,
                 monitor: tr.monitor,
                 adc: tr.adc,
@@ -1647,6 +1769,8 @@ fn sync_timelines(
                     .map_err(|e| Error::internal(e.to_string()))?;
                 tx.execute("DELETE FROM subtitles WHERE tl_id = ?1", params![t.id])
                     .map_err(|e| Error::internal(e.to_string()))?;
+                tx.execute("DELETE FROM transitions WHERE owner = ?1", params![owner])
+                    .map_err(|e| Error::internal(e.to_string()))?;
                 tx.execute("DELETE FROM clips WHERE owner = ?1", params![owner])
                     .map_err(|e| Error::internal(e.to_string()))?;
                 tx.execute("DELETE FROM tracks WHERE owner = ?1", params![owner])
@@ -1659,6 +1783,8 @@ fn sync_timelines(
         tx.execute("DELETE FROM cues", [])
             .map_err(|e| Error::internal(e.to_string()))?;
         tx.execute("DELETE FROM subtitles", [])
+            .map_err(|e| Error::internal(e.to_string()))?;
+        tx.execute("DELETE FROM transitions WHERE owner LIKE 't:%'", [])
             .map_err(|e| Error::internal(e.to_string()))?;
         tx.execute("DELETE FROM clips WHERE owner LIKE 't:%'", [])
             .map_err(|e| Error::internal(e.to_string()))?;
@@ -1735,6 +1861,8 @@ fn sync_compounds(
         for k in &old.compounds {
             if !keep.contains(k.id.as_str()) {
                 let owner = format!("c:{}", k.id);
+                tx.execute("DELETE FROM transitions WHERE owner = ?1", params![owner])
+                    .map_err(|e| Error::internal(e.to_string()))?;
                 tx.execute("DELETE FROM clips WHERE owner = ?1", params![owner])
                     .map_err(|e| Error::internal(e.to_string()))?;
                 tx.execute("DELETE FROM tracks WHERE owner = ?1", params![owner])
@@ -1744,6 +1872,8 @@ fn sync_compounds(
             }
         }
     } else {
+        tx.execute("DELETE FROM transitions WHERE owner LIKE 'c:%'", [])
+            .map_err(|e| Error::internal(e.to_string()))?;
         tx.execute("DELETE FROM clips WHERE owner LIKE 'c:%'", [])
             .map_err(|e| Error::internal(e.to_string()))?;
         tx.execute("DELETE FROM tracks WHERE owner LIKE 'c:%'", [])
@@ -1820,6 +1950,219 @@ fn row_id(track: &str, layer: usize) -> Cow<'_, str> {
     }
 }
 
+fn sync_transitions(
+    tx: &Transaction<'_>,
+    owner: &str,
+    track_id: &str,
+    old: Option<&Transitions>,
+    new: &Transitions,
+) -> Result<()> {
+    let Some(old) = old else {
+        if new.is_empty() {
+            return Ok(());
+        }
+        let mut ins = tx
+            .prepare_cached(
+                "INSERT INTO transitions (owner, track_id, id, ord, data) \
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+            )
+            .map_err(|e| Error::internal(e.to_string()))?;
+        for (ord, tr) in new.iter().enumerate() {
+            let data = serde_json::to_string(tr).map_err(json_err)?;
+            ins.execute(params![owner, track_id, tr.id, ord as i64, data])
+                .map_err(|e| Error::internal(e.to_string()))?;
+        }
+        return Ok(());
+    };
+    if old.same(new) {
+        return Ok(());
+    }
+    let old_s = &old[..];
+    let new_s = &new[..];
+    let mut prefix = 0;
+    let min_len = old_s.len().min(new_s.len());
+    while prefix < min_len && old_s[prefix] == new_s[prefix] {
+        prefix += 1;
+    }
+    let mut suffix = 0;
+    while suffix < (old_s.len() - prefix).min(new_s.len() - prefix)
+        && old_s[old_s.len() - 1 - suffix] == new_s[new_s.len() - 1 - suffix]
+    {
+        suffix += 1;
+    }
+    let old_mid = &old_s[prefix..old_s.len() - suffix];
+    let new_mid = &new_s[prefix..new_s.len() - suffix];
+    if !old_mid.is_empty() {
+        let keep: HashSet<&str> = new_mid.iter().map(|t| t.id.as_str()).collect();
+        let mut del = tx
+            .prepare_cached(
+                "DELETE FROM transitions WHERE owner = ?1 AND track_id = ?2 AND id = ?3",
+            )
+            .map_err(|e| Error::internal(e.to_string()))?;
+        for tr in old_mid {
+            if !keep.contains(tr.id.as_str()) {
+                del.execute(params![owner, track_id, tr.id])
+                    .map_err(|e| Error::internal(e.to_string()))?;
+            }
+        }
+    }
+    if suffix > 0 && new_s.len() != old_s.len() {
+        let delta = new_s.len() as i64 - old_s.len() as i64;
+        let min_ord = (old_s.len() - suffix) as i64;
+        tx.prepare_cached(
+            "UPDATE transitions SET ord = ord + ?1 \
+             WHERE owner = ?2 AND track_id = ?3 AND ord >= ?4",
+        )
+        .map_err(|e| Error::internal(e.to_string()))?
+        .execute(params![delta, owner, track_id, min_ord])
+        .map_err(|e| Error::internal(e.to_string()))?;
+    }
+    if !new_mid.is_empty() {
+        let mut ins = tx
+            .prepare_cached(
+                "INSERT OR REPLACE INTO transitions (owner, track_id, id, ord, data) \
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+            )
+            .map_err(|e| Error::internal(e.to_string()))?;
+        for (i, tr) in new_mid.iter().enumerate() {
+            let data = serde_json::to_string(tr).map_err(json_err)?;
+            ins.execute(params![owner, track_id, tr.id, (prefix + i) as i64, data])
+                .map_err(|e| Error::internal(e.to_string()))?;
+        }
+    }
+    Ok(())
+}
+
+const BULK_SQL_THRESHOLD: usize = 8;
+
+fn sync_same_row(
+    tx: &Transaction<'_>,
+    owner: &str,
+    row_name: &str,
+    old_row: Option<vidcut_project::model::Clips<'_>>,
+    edits: &[(&Clip, &Clip)],
+    deletes: &HashSet<&str>,
+    replaced_later: &HashSet<&str>,
+) -> Result<()> {
+    let mut done_ids: HashSet<&str> = HashSet::new();
+    let mut bulk_enabled = None;
+    if edits.len() >= BULK_SQL_THRESHOLD
+        && let Some(old_row) = old_row
+    {
+        let mut flip_true = 0usize;
+        let mut flip_false = 0usize;
+        for (was, now) in edits {
+            if now.enabled != was.enabled {
+                if now.enabled {
+                    flip_true += 1;
+                } else {
+                    flip_false += 1;
+                }
+            }
+        }
+        let target = if flip_true >= BULK_SQL_THRESHOLD && flip_false == 0 {
+            Some(true)
+        } else if flip_false >= BULK_SQL_THRESHOLD && flip_true == 0 {
+            Some(false)
+        } else {
+            None
+        };
+        if let Some(target) = target {
+            let flipped: HashSet<&str> = edits
+                .iter()
+                .filter(|(w, n)| n.enabled != w.enabled)
+                .map(|(_, n)| n.id.as_str())
+                .collect();
+            let all_match = old_row.iter().all(|c| {
+                let id = c.id.as_str();
+                deletes.contains(id)
+                    || replaced_later.contains(id)
+                    || flipped.contains(id)
+                    || c.enabled == target
+            });
+            if all_match {
+                tx.prepare_cached(
+                    "UPDATE clips SET enabled = ?1 WHERE owner = ?2 AND track_id = ?3",
+                )
+                .map_err(|e| Error::internal(e.to_string()))?
+                .execute(params![i64::from(target), owner, row_name])
+                .map_err(|e| Error::internal(e.to_string()))?;
+                bulk_enabled = Some(target);
+                for (was, now) in edits {
+                    if now.start == was.start && now.enabled == target {
+                        done_ids.insert(now.id.as_str());
+                    }
+                }
+            }
+        }
+    }
+
+    if edits.len() >= BULK_SQL_THRESHOLD
+        && let Some(old_row) = old_row
+    {
+        let mut by_delta: HashMap<i64, Vec<(&Clip, &Clip)>> = HashMap::new();
+        for &(was, now) in edits {
+            if done_ids.contains(now.id.as_str()) {
+                continue;
+            }
+            if (was.enabled == now.enabled || bulk_enabled == Some(now.enabled))
+                && now.start != was.start
+            {
+                by_delta
+                    .entry(now.start - was.start)
+                    .or_default()
+                    .push((was, now));
+            }
+        }
+        if let Some((delta, group)) = by_delta
+            .into_iter()
+            .max_by_key(|(_, g)| g.len())
+            .filter(|(_, g)| g.len() >= BULK_SQL_THRESHOLD)
+        {
+            let mut lo = i64::MAX;
+            let mut hi = i64::MIN;
+            let mut shifted_ids = HashSet::with_capacity(group.len());
+            for (was, _) in &group {
+                lo = lo.min(was.start);
+                hi = hi.max(was.start);
+                shifted_ids.insert(was.id.as_str());
+            }
+            let r_lo = old_row.partition_point(|c| c.start < lo);
+            let r_hi = old_row.partition_point(|c| c.start <= hi);
+            let contiguous = old_row.part(r_lo..r_hi).iter().all(|c| {
+                let id = c.id.as_str();
+                shifted_ids.contains(id) || deletes.contains(id) || replaced_later.contains(id)
+            });
+            if contiguous {
+                tx.prepare_cached(
+                    "UPDATE clips SET start = start + ?1 \
+                     WHERE owner = ?2 AND track_id = ?3 AND start >= ?4 AND start <= ?5",
+                )
+                .map_err(|e| Error::internal(e.to_string()))?
+                .execute(params![delta, owner, row_name, lo, hi])
+                .map_err(|e| Error::internal(e.to_string()))?;
+                for id in shifted_ids {
+                    done_ids.insert(id);
+                }
+            }
+        }
+    }
+
+    if done_ids.len() == edits.len() {
+        return Ok(());
+    }
+    let mut upd = tx
+        .prepare_cached("UPDATE clips SET start = ?1, enabled = ?2 WHERE owner = ?3 AND id = ?4")
+        .map_err(|e| Error::internal(e.to_string()))?;
+    for (_, now) in edits {
+        if !done_ids.contains(now.id.as_str()) {
+            upd.execute(params![now.start, i64::from(now.enabled), owner, now.id])
+                .map_err(|e| Error::internal(e.to_string()))?;
+        }
+    }
+    Ok(())
+}
+
 fn sync_tracks(
     tx: &Transaction<'_>,
     owner: &str,
@@ -1830,6 +2173,7 @@ fn sync_tracks(
     let Some(old) = old else {
         for (ord, t) in new.iter().enumerate() {
             upsert_track(tx, owner, ord, t)?;
+            sync_transitions(tx, owner, &t.id, None, &t.transitions)?;
             for (layer, row) in (0..).map_while(|k| Some((k, t.row(k)?))) {
                 for c in row {
                     put_clip(tx, owner, &row_id(&t.id, layer), c, blob_hashes)?;
@@ -1843,6 +2187,11 @@ fn sync_tracks(
     }
     let keep: HashSet<&str> = new.iter().map(|t| t.head.id.as_str()).collect();
     for t in old.iter().filter(|t| !keep.contains(t.id.as_str())) {
+        tx.execute(
+            "DELETE FROM transitions WHERE owner = ?1 AND track_id = ?2",
+            params![owner, t.id],
+        )
+        .map_err(|e| Error::internal(e.to_string()))?;
         tx.execute(
             "DELETE FROM tracks WHERE owner = ?1 AND id = ?2",
             params![owner, t.id],
@@ -1861,39 +2210,86 @@ fn sync_tracks(
         }) {
             upsert_track(tx, owner, ord, t)?;
         }
+        sync_transitions(
+            tx,
+            owner,
+            &t.id,
+            was.map(|(_, old_t)| &old_t.head.transitions),
+            &t.transitions,
+        )?;
     }
+    let mut deletes: Vec<&str> = Vec::new();
+    let mut delete_set: HashSet<&str> = HashSet::new();
+    let mut same_row: HashMap<(&str, usize), Vec<(&Clip, &Clip)>> = HashMap::new();
+    let mut relocates: Vec<((&str, usize), &Clip)> = Vec::new();
+    let mut upserts: Vec<((&str, usize), &Clip)> = Vec::new();
+    let mut replaced_later: HashSet<&str> = HashSet::new();
     for e in new.edited(old) {
         match (e.was, e.now) {
-            (Some(was), Some(now)) if was.clip.same_but_start(now.clip) => {
-                tx.prepare_cached(
-                    "UPDATE clips SET track_id = ?1, start = ?2 WHERE owner = ?3 AND id = ?4",
-                )
-                .map_err(|e| Error::internal(e.to_string()))?
-                .execute(params![
-                    row_id(now.track, now.layer),
-                    now.clip.start,
-                    owner,
-                    now.clip.id
-                ])
-                .map_err(|e| Error::internal(e.to_string()))?;
+            (Some(was), Some(now)) if was.clip.same_but_start_and_enabled(now.clip) => {
+                if was.track == now.track && was.layer == now.layer {
+                    same_row
+                        .entry((now.track, now.layer))
+                        .or_default()
+                        .push((was.clip, now.clip));
+                } else {
+                    replaced_later.insert(now.clip.id.as_str());
+                    relocates.push(((now.track, now.layer), now.clip));
+                }
             }
             (_, Some(now)) => {
-                put_clip(
-                    tx,
-                    owner,
-                    &row_id(now.track, now.layer),
-                    now.clip,
-                    blob_hashes,
-                )?;
+                replaced_later.insert(now.clip.id.as_str());
+                upserts.push(((now.track, now.layer), now.clip));
             }
             (Some(was), None) => {
-                tx.prepare_cached("DELETE FROM clips WHERE owner = ?1 AND id = ?2")
-                    .map_err(|e| Error::internal(e.to_string()))?
-                    .execute(params![owner, was.clip.id])
-                    .map_err(|e| Error::internal(e.to_string()))?;
+                let id = was.clip.id.as_str();
+                deletes.push(id);
+                delete_set.insert(id);
             }
             (None, None) => {}
         }
+    }
+    if !deletes.is_empty() {
+        let mut del = tx
+            .prepare_cached("DELETE FROM clips WHERE owner = ?1 AND id = ?2")
+            .map_err(|e| Error::internal(e.to_string()))?;
+        for id in &deletes {
+            del.execute(params![owner, *id])
+                .map_err(|e| Error::internal(e.to_string()))?;
+        }
+    }
+    for ((track, layer), edits) in &same_row {
+        let row_name = row_id(track, *layer);
+        let old_row = old_map.get(track).and_then(|(_, t)| t.row(*layer));
+        sync_same_row(
+            tx,
+            owner,
+            &row_name,
+            old_row,
+            edits,
+            &delete_set,
+            &replaced_later,
+        )?;
+    }
+    if !relocates.is_empty() {
+        let mut rel = tx
+            .prepare_cached(
+                "UPDATE clips SET track_id = ?1, start = ?2, enabled = ?3 WHERE owner = ?4 AND id = ?5",
+            )
+            .map_err(|e| Error::internal(e.to_string()))?;
+        for ((track, layer), clip) in relocates {
+            rel.execute(params![
+                row_id(track, layer),
+                clip.start,
+                i64::from(clip.enabled),
+                owner,
+                clip.id,
+            ])
+            .map_err(|e| Error::internal(e.to_string()))?;
+        }
+    }
+    for ((track, layer), clip) in upserts {
+        put_clip(tx, owner, &row_id(track, layer), clip, blob_hashes)?;
     }
     Ok(())
 }
@@ -1907,8 +2303,9 @@ fn put_clip(
 ) -> Result<()> {
     let data = encode_clip(tx, clip, blob_hashes)?;
     tx.prepare_cached(
-        "INSERT OR REPLACE INTO clips (owner, id, track_id, start, duration, media_id, data) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT OR REPLACE INTO clips \
+         (owner, id, track_id, start, duration, media_id, data, enabled) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
     )
     .map_err(|e| Error::internal(e.to_string()))?
     .execute(params![
@@ -1919,6 +2316,7 @@ fn put_clip(
         clip.duration,
         clip.media,
         data,
+        i64::from(clip.enabled),
     ])
     .map_err(|e| Error::internal(e.to_string()))?;
     Ok(())
@@ -2183,18 +2581,124 @@ fn store_frames_blob(
     )
 }
 
+fn is_zero_f64(v: &f64) -> bool {
+    *v == 0.0
+}
+
+fn is_auto_cache(v: &ClipCache) -> bool {
+    *v == ClipCache::Auto
+}
+
+#[derive(Serialize)]
+struct ClipRow<'a> {
+    id: &'a str,
+    media: &'a str,
+    start: i64,
+    duration: i64,
+    source_in: i64,
+    #[serde(skip_serializing_if = "is_zero_f64")]
+    phase: f64,
+    video: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    audio: &'a Option<ClipAudio>,
+    enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: &'a Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    effects: &'a Option<Effects>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    generator: &'a Option<Generator>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: &'a Option<Title>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    adjustment: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    picture: &'a Option<Shared<Picture>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compound: &'a Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    speed: &'a Option<Speed>,
+    #[serde(skip_serializing_if = "ClipRetime::is_project")]
+    retime: ClipRetime,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    color: &'a Option<String>,
+    #[serde(skip_serializing_if = "is_auto_cache")]
+    render_cache: ClipCache,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    link: &'a Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    linked_at: &'a Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    color_group: &'a Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    angle: &'a Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    versions: &'a Option<GradeVersions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    takes: &'a Option<Takes>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    camera_raw: &'a Option<ClipCameraRaw>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    rendered: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    grade_modified: &'a Option<u64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    sound_channels: &'a Vec<u32>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    markers: &'a Vec<Marker>,
+}
+
+impl<'a> ClipRow<'a> {
+    fn of(c: &'a Clip) -> Self {
+        Self {
+            id: &c.id,
+            media: &c.media,
+            start: 0,
+            duration: c.duration,
+            source_in: c.source_in,
+            phase: c.phase,
+            video: c.video,
+            audio: &c.audio,
+            enabled: true,
+            name: &c.name,
+            effects: &c.effects,
+            generator: &c.generator,
+            title: &c.title,
+            adjustment: c.adjustment,
+            picture: &c.picture,
+            compound: &c.compound,
+            speed: &c.speed,
+            retime: c.retime,
+            color: &c.color,
+            render_cache: c.render_cache,
+            link: &c.link,
+            linked_at: &c.linked_at,
+            color_group: &c.color_group,
+            angle: &c.angle,
+            versions: &c.versions,
+            takes: &c.takes,
+            camera_raw: &c.camera_raw,
+            rendered: c.rendered,
+            grade_modified: &c.grade_modified,
+            sound_channels: &c.sound_channels,
+            markers: &c.markers,
+        }
+    }
+}
+
 fn encode_clip(
     tx: &Transaction<'_>,
     clip: &Clip,
     blob_hashes: Option<&BlobHashCache>,
 ) -> Result<String> {
+    if !clip_has_heavy_blobs(clip) {
+        return serde_json::to_string(&ClipRow::of(clip)).map_err(json_err);
+    }
     let mut light = Clip {
         start: 0,
+        enabled: true,
         ..clip.clone()
     };
-    if !clip_has_heavy_blobs(clip) {
-        return serde_json::to_string(&light).map_err(json_err);
-    }
     let mut stab_hash = None;
     let mut sample_hashes = Vec::new();
     if let Some(pic) = light.picture.as_deref_mut() {
@@ -3513,5 +4017,218 @@ mod tests {
         let cleared = store.set_register(2, None).unwrap();
         assert_eq!(cleared[0], Slot::Filled(reg));
         assert_eq!(cleared[1], Slot::Empty);
+    }
+
+    fn plain_clip(id: &str, start: i64) -> Clip {
+        Clip {
+            id: id.into(),
+            media: "m1".into(),
+            start,
+            duration: 20,
+            source_in: start,
+            video: true,
+            enabled: true,
+            ..Clip::default()
+        }
+    }
+
+    fn tr(id: &str, from: Option<&str>, to: Option<&str>, before: i64) -> Transition {
+        Transition {
+            id: id.into(),
+            from: from.map(Into::into),
+            to: to.map(Into::into),
+            before,
+            after: before,
+            otio: serde_json::json!({}).into(),
+        }
+    }
+
+    #[test]
+    fn normalized_transitions_sync_handles_insert_modify_and_delete() {
+        let dir = tempfile::tempdir().unwrap();
+        let fixture = crate::test_support::Fixture::new(&[(4.0, true)]);
+        let mut proj = fixture.editor.project().clone();
+        proj.tracks.clips_mut(0).replace(vec![
+            plain_clip("c1", 0),
+            plain_clip("c2", 20),
+            plain_clip("c3", 40),
+            plain_clip("c4", 60),
+        ]);
+        let initial = Transitions::from(vec![
+            tr("t1", Some("c1"), Some("c2"), 4),
+            tr("t2", Some("c2"), Some("c3"), 6),
+            tr("t3", Some("c3"), Some("c4"), 8),
+        ]);
+        proj.tracks.track_mut(0).transitions = initial.clone();
+        let path = dir.path().join("p.vidcut");
+        let store = Store::create(&path, &proj).unwrap();
+
+        let next = Transitions::from(vec![
+            tr("t2", Some("c2"), Some("c3"), 10),
+            tr("tm", Some("c2"), None, 5),
+            tr("t3", Some("c3"), Some("c4"), 8),
+        ]);
+        store
+            .with_conn(|c| {
+                let tx = c.transaction().unwrap();
+                sync_transitions(&tx, "t:t1", "V1", Some(&initial), &next)?;
+                tx.commit().unwrap();
+                Ok(())
+            })
+            .unwrap();
+
+        let loaded = store.load().unwrap();
+        let got = &loaded.project().tracks.at(0).head.transitions[..];
+        assert_eq!(got, &next[..]);
+    }
+
+    #[test]
+    fn bulk_clip_enabled_toggle_and_undo_skips_json_rewrites() {
+        let dir = tempfile::tempdir().unwrap();
+        let fixture = crate::test_support::Fixture::new(&[(10.0, true)]);
+        let mut proj = fixture.editor.project().clone();
+        let clips: Vec<Clip> = (0..12)
+            .map(|i| plain_clip(&format!("c{}", i + 1), i as i64 * 20))
+            .collect();
+        let ids: Vec<String> = clips.iter().map(|c| c.id.clone()).collect();
+        proj.tracks.clips_mut(0).replace(clips);
+        let path = dir.path().join("p.vidcut");
+        let store = Store::create(&path, &proj).unwrap();
+
+        let (mut editor, mut writer) = store.open_live(1).unwrap();
+        writer
+            .store
+            .with_conn(|c| {
+                c.execute_batch(
+                    "CREATE TEMP TABLE data_writes (id TEXT);
+                     CREATE TEMP TRIGGER tr_clip_data_upd AFTER UPDATE OF data ON clips
+                     BEGIN INSERT INTO data_writes VALUES (NEW.id); END;",
+                )
+                .map_err(|e| sqlite_err(&path, e))
+            })
+            .unwrap();
+
+        let toggle = Envelope::from_json(
+            json!({"method": "clip.set", "params": {"clips": ids, "enabled": false}}),
+        )
+        .unwrap();
+        editor.apply(toggle, &FakeEnv::default(), None).unwrap();
+        let (batch, _) = editor.save_batch_from(0).unwrap();
+        let commit = writer.save_batch(&batch).unwrap().unwrap();
+        editor.apply_save_commit(&store, commit);
+
+        let rewrites: i64 = writer
+            .store
+            .with_conn(|c| {
+                c.query_row("SELECT COUNT(*) FROM data_writes", [], |r| r.get(0))
+                    .map_err(|e| sqlite_err(&path, e))
+            })
+            .unwrap();
+        assert_eq!(rewrites, 0);
+        let disabled: Vec<bool> = store
+            .load()
+            .unwrap()
+            .project()
+            .tracks
+            .at(0)
+            .clips
+            .iter()
+            .map(|c| c.enabled)
+            .collect();
+        assert_eq!(disabled, vec![false; 12]);
+
+        let undo = Envelope::from_json(json!({"method": "history.undo", "params": {}})).unwrap();
+        editor.apply(undo, &FakeEnv::default(), None).unwrap();
+        let (batch, _) = editor.save_batch_from(0).unwrap();
+        let commit = writer.save_batch(&batch).unwrap().unwrap();
+        editor.apply_save_commit(&store, commit);
+
+        let enabled: Vec<bool> = store
+            .load()
+            .unwrap()
+            .project()
+            .tracks
+            .at(0)
+            .clips
+            .iter()
+            .map(|c| c.enabled)
+            .collect();
+        assert_eq!(enabled, vec![true; 12]);
+        writer.close();
+    }
+
+    #[test]
+    fn bulk_uniform_start_shift_mixed_with_delete_and_upsert_preserves_clips() {
+        let dir = tempfile::tempdir().unwrap();
+        let fixture = crate::test_support::Fixture::new(&[(20.0, true)]);
+        let mut proj = fixture.editor.project().clone();
+        let clips: Vec<Clip> = (0..12)
+            .map(|i| plain_clip(&format!("c{}", i + 1), i as i64 * 20))
+            .collect();
+        proj.tracks.clips_mut(0).replace(clips);
+        let path = dir.path().join("p.vidcut");
+        let store = Store::create(&path, &proj).unwrap();
+
+        let (mut editor, mut writer) = store.open_live(1).unwrap();
+        let del =
+            Envelope::from_json(json!({"method": "edit.delete", "params": {"clips": ["c2"]}}))
+                .unwrap();
+        editor.apply(del, &FakeEnv::default(), None).unwrap();
+        let color = Envelope::from_json(
+            json!({"method": "clip.set", "params": {"clips": ["c1"], "color": "teal"}}),
+        )
+        .unwrap();
+        editor.apply(color, &FakeEnv::default(), None).unwrap();
+
+        let (batch, _) = editor.save_batch_from(0).unwrap();
+        let commit = writer.save_batch(&batch).unwrap().unwrap();
+        editor.apply_save_commit(&store, commit);
+        writer.close();
+
+        let reloaded = store.load().unwrap();
+        let row = reloaded.project().tracks.at(0).clips;
+        let starts: Vec<(&str, i64)> = row.iter().map(|c| (c.id.as_str(), c.start)).collect();
+        let expected: Vec<(&str, i64)> = vec![
+            ("c1", 0),
+            ("c3", 20),
+            ("c4", 40),
+            ("c5", 60),
+            ("c6", 80),
+            ("c7", 100),
+            ("c8", 120),
+            ("c9", 140),
+            ("c10", 160),
+            ("c11", 180),
+            ("c12", 200),
+        ];
+        assert_eq!(starts, expected);
+        assert_eq!(row.at(0).color.as_deref(), Some("teal"));
+    }
+
+    #[test]
+    fn live_writer_detects_external_conflict_and_store_rev_handles_replace() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = project_in(dir.path());
+        let (mut editor, mut writer) = store.open_live(1).unwrap();
+        let add_a =
+            Envelope::from_json(json!({"method": "bins.add", "params": {"path": "a"}})).unwrap();
+        editor.apply(add_a, &FakeEnv::default(), None).unwrap();
+        let (batch, _) = editor.save_batch_from(0).unwrap();
+
+        let ext = Store::open(store.path()).unwrap();
+        add_bin(&ext, "ext");
+        assert!(writer.save_batch(&batch).unwrap().is_none());
+        assert_eq!(store.load().unwrap().project().bins, vec!["ext"]);
+        writer.close();
+        ext.close();
+        store.close();
+
+        let rev_before = store.rev().unwrap();
+        #[cfg(not(unix))]
+        store.close();
+        let replacement = Project::new(Settings::default());
+        let _ = Store::replace(store.path(), &replacement).unwrap();
+        assert_eq!(store.rev().unwrap(), 0);
+        assert!(rev_before > 0);
     }
 }

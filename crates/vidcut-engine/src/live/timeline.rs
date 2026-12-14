@@ -154,6 +154,9 @@ fn transition_touches_audio(a: TrackView<'_>, b: TrackView<'_>, tr: &Transition)
 }
 
 fn track_transitions_audio_same(a: TrackView<'_>, b: TrackView<'_>) -> bool {
+    if a.head.transitions.same(&b.head.transitions) {
+        return true;
+    }
     let (al, bl): (&[Transition], &[Transition]) = (&a.head.transitions, &b.head.transitions);
     if al == bl {
         return true;

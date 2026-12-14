@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::ops::Deref;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator};
@@ -14,9 +15,92 @@ pub struct Transitions {
     index: Shared<Index>,
 }
 
+#[derive(Debug, Clone)]
+enum Places {
+    One(usize),
+    Two([usize; 2]),
+    Many(Vec<usize>),
+}
+
+impl Places {
+    fn as_slice(&self) -> &[usize] {
+        match self {
+            Self::One(i) => std::slice::from_ref(i),
+            Self::Two(pair) => pair.as_slice(),
+            Self::Many(list) => list.as_slice(),
+        }
+    }
+
+    fn contains(&self, at: usize) -> bool {
+        self.as_slice().contains(&at)
+    }
+
+    fn push(&mut self, at: usize) {
+        match self {
+            Self::One(a) => *self = Self::Two([*a, at]),
+            Self::Two([a, b]) => *self = Self::Many(vec![*a, *b, at]),
+            Self::Many(list) => list.push(at),
+        }
+    }
+
+    fn insert_sorted(&mut self, at: usize) {
+        if self.contains(at) {
+            return;
+        }
+        match self {
+            Self::One(a) => {
+                *self = if at < *a {
+                    Self::Two([at, *a])
+                } else {
+                    Self::Two([*a, at])
+                };
+            }
+            Self::Two([a, b]) => {
+                let mut v = vec![*a, *b, at];
+                v.sort_unstable();
+                *self = Self::Many(v);
+            }
+            Self::Many(list) => {
+                if let Err(pos) = list.binary_search(&at) {
+                    list.insert(pos, at);
+                }
+            }
+        }
+    }
+
+    fn remove(&mut self, at: usize) -> bool {
+        match self {
+            Self::One(a) => *a != at,
+            Self::Two([a, b]) => {
+                if *a == at {
+                    *self = Self::One(*b);
+                } else if *b == at {
+                    *self = Self::One(*a);
+                }
+                true
+            }
+            Self::Many(list) => {
+                list.retain(|&x| x != at);
+                match list.as_slice() {
+                    [] => false,
+                    [a] => {
+                        *self = Self::One(*a);
+                        true
+                    }
+                    [a, b] => {
+                        *self = Self::Two([*a, *b]);
+                        true
+                    }
+                    _ => true,
+                }
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 struct Index {
-    on: HashMap<String, Vec<usize>>,
+    on: HashMap<String, Places>,
     reach: i64,
 }
 
@@ -25,14 +109,23 @@ impl Index {
         self.reach = self.reach.max(x.before).max(x.after);
         let to = x.to.as_ref().filter(|_| x.to != x.from);
         for clip in x.from.iter().chain(to) {
-            self.on.entry(clip.clone()).or_default().push(at);
+            match self.on.entry(clip.clone()) {
+                Entry::Occupied(mut e) => e.get_mut().push(at),
+                Entry::Vacant(e) => {
+                    e.insert(Places::One(at));
+                }
+            }
         }
     }
 }
 
 impl Transitions {
+    pub fn same(&self, other: &Self) -> bool {
+        SharedVec::ptr_eq(&self.list, &other.list)
+    }
+
     pub fn places(&self, clip: &str) -> &[usize] {
-        self.index.on.get(clip).map_or(&[], Vec::as_slice)
+        self.index.on.get(clip).map_or(&[], Places::as_slice)
     }
 
     pub fn on(&self, clip: &str) -> impl Iterator<Item = &Transition> {
@@ -71,7 +164,7 @@ impl Transitions {
     }
 
     pub fn hand_over(&mut self, from: &str, to: &str, start_too: bool) {
-        let Some(on) = self.index.on.get(from).cloned() else {
+        let Some(on) = self.index.on.get(from).map(|p| p.as_slice().to_vec()) else {
             return;
         };
         for at in on {
@@ -91,12 +184,17 @@ impl Transitions {
             let left = [&x.from, &x.to]
                 .into_iter()
                 .any(|c| c.as_deref() == Some(from));
-            if !left && let Some(on) = self.index.on.get_mut(from) {
-                on.retain(|&k| k != at);
+            if !left
+                && let Entry::Occupied(mut e) = self.index.on.entry(from.to_string())
+                && !e.get_mut().remove(at)
+            {
+                e.remove();
             }
-            let on = self.index.on.entry(to.to_string()).or_default();
-            if let Err(place) = on.binary_search(&at) {
-                on.insert(place, at);
+            match self.index.on.entry(to.to_string()) {
+                Entry::Occupied(mut e) => e.get_mut().insert_sorted(at),
+                Entry::Vacant(e) => {
+                    e.insert(Places::One(at));
+                }
             }
         }
     }
@@ -181,5 +279,43 @@ impl JsonSchema for Transitions {
 
     fn json_schema(generator: &mut SchemaGenerator) -> Schema {
         Vec::<Transition>::json_schema(generator)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tr(id: &str, from: Option<&str>, to: Option<&str>, before: i64) -> Transition {
+        Transition {
+            id: id.into(),
+            from: from.map(Into::into),
+            to: to.map(Into::into),
+            before,
+            after: before,
+            otio: serde_json::json!({}).into(),
+        }
+    }
+
+    #[test]
+    fn compact_transitions_index_tracks_places_same_and_hand_over() {
+        let t: Transitions = vec![
+            tr("x1", Some("c1"), Some("c2"), 4),
+            tr("x2", Some("c2"), Some("c3"), 8),
+            tr("x3", Some("c2"), None, 6),
+        ]
+        .into();
+        let cloned = t.clone();
+        assert!(t.same(&cloned));
+        assert_eq!(t.reach(), 8);
+        assert_eq!(t.places("c1"), [0]);
+        assert_eq!(t.places("c2"), [0, 1, 2]);
+        assert_eq!(t.places("c3"), [1]);
+
+        let mut handed = cloned;
+        handed.hand_over("c2", "c4", true);
+        assert!(!t.same(&handed));
+        assert!(handed.places("c2").is_empty());
+        assert_eq!(handed.places("c4"), [0, 1, 2]);
     }
 }
