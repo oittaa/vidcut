@@ -5,7 +5,7 @@ use vidcut_edit::ops::{self};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{PowerGrades, Project};
 
-use super::diff::label_of;
+use super::diff::label_of_call;
 use super::resolve::{need_timeline, subtitle_mutation, uses_powergrades};
 use super::*;
 
@@ -82,7 +82,7 @@ pub(super) fn batch(
         }
         let r = if cmd.is_mutation() {
             if let Some(labels) = labels.as_deref_mut() {
-                labels.push(label_of(cmd, p, playhead));
+                labels.push(label_of_call(None, cmd, p, playhead));
             }
             if cmd.method().starts_with("grade.version.") {
                 ops::grade_versions::stores_filled(p);

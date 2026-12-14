@@ -150,7 +150,7 @@ impl Live {
             self.notice(msg, true);
         }
         let history = match self.project.as_mut().map(OpenProject::steps) {
-            Some(Ok(steps)) => Arc::new(steps),
+            Some(Ok(steps)) => steps,
             Some(Err(e)) => {
                 self.notice(e.message, true);
                 self.project_snap

@@ -63,6 +63,10 @@ impl MediaPool {
         Some(&mut self[no])
     }
 
+    pub fn at(&self, at: usize) -> &Media {
+        &self.list[at]
+    }
+
     pub fn at_mut(&mut self, at: usize) -> &mut Media {
         &mut self[MediaNo(at)]
     }

@@ -45,6 +45,8 @@ pub struct Items {
     order: Option<(Vec<String>, Vec<String>)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     runs: Vec<Run>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sets: Vec<SetRun>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     changed: BTreeMap<String, Change>,
 }
@@ -61,6 +63,14 @@ impl Items {
         for (_, v) in &mut self.added {
             on_val(v);
         }
+        for s in &mut self.sets {
+            if let Some(v) = &mut s.before {
+                on_val(v);
+            }
+            if let Some(v) = &mut s.after {
+                on_val(v);
+            }
+        }
         for c in self.changed.values_mut() {
             on_change(c);
         }
@@ -73,6 +83,27 @@ pub(crate) struct Run {
     last: String,
     field: String,
     by: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct SetRun {
+    first: String,
+    last: String,
+    field: String,
+    #[serde(
+        rename = "was",
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    before: Option<Value>,
+    #[serde(
+        rename = "is",
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    after: Option<Value>,
 }
 
 impl Change {
@@ -203,28 +234,82 @@ impl Change {
             .order
             .as_ref()
             .map(|(a, b)| if forward { b } else { a });
-        let mut ids = list.ids();
-        let at: HashMap<&str, usize> = ids.iter().map(String::as_str).zip(0..).collect();
-        let place = |k: &str| at.get(k).copied().ok_or(format!("no {k}"));
+        let mut at: Option<HashMap<String, usize>> = None;
+        let ids_snapshot = if order.is_some() {
+            let ids = list.ids();
+            let map: HashMap<String, usize> = ids.iter().cloned().zip(0..).collect();
+            at = Some(map);
+            Some(ids)
+        } else {
+            None
+        };
+        let place = |pos_in: Option<usize>, k: &str| -> Result<usize, String> {
+            match &at {
+                Some(map) => map.get(k).copied(),
+                None => pos_in,
+            }
+            .ok_or_else(|| format!("no {k}"))
+        };
         for (k, change) in &items.changed {
-            list.change(place(k)?, change, forward)?;
+            let pos = place(at.is_none().then(|| list.position(k)).flatten(), k)?;
+            list.change(pos, change, forward)?;
         }
         let moving: HashSet<&str> = gone.iter().chain(come).map(|(_, v)| id(v)).collect();
         for run in &items.runs {
-            let (span, by) = run.span(place(&run.first)?, place(&run.last)?, forward)?;
-            for i in span.filter(|&i| !moving.contains(ids[i].as_str())) {
+            let first = place(
+                at.is_none().then(|| list.position(&run.first)).flatten(),
+                &run.first,
+            )?;
+            let last = place(
+                at.is_none().then(|| list.position(&run.last)).flatten(),
+                &run.last,
+            )?;
+            let (span, by) = run.span(first, last, forward)?;
+            for i in span {
+                if !moving.is_empty() && moving.contains(list.id_at(i)) {
+                    continue;
+                }
                 list.shift(i, &run.field, by)?;
             }
         }
+        for set in &items.sets {
+            let first = place(
+                at.is_none().then(|| list.position(&set.first)).flatten(),
+                &set.first,
+            )?;
+            let last = place(
+                at.is_none().then(|| list.position(&set.last)).flatten(),
+                &set.last,
+            )?;
+            if first > last {
+                return Err(format!("{} comes after {}", set.first, set.last));
+            }
+            for i in first..=last {
+                if !moving.is_empty() && moving.contains(list.id_at(i)) {
+                    continue;
+                }
+                list.set_field(
+                    i,
+                    &set.field,
+                    set.before.as_ref(),
+                    set.after.as_ref(),
+                    forward,
+                )?;
+            }
+        }
+        let mut ids = ids_snapshot;
         if !gone.is_empty() {
             let going: HashSet<&str> = gone.iter().map(|(_, v)| id(v)).collect();
             list.keep(|id| !going.contains(id));
-            ids.retain(|id| !going.contains(id.as_str()));
+            if let Some(ids) = &mut ids {
+                ids.retain(|id| !going.contains(id.as_str()));
+            }
         }
         if let Some(order) = order {
+            let ids = ids.expect("ids built when order is set");
             list.arrange(&arrangement(&ids, order));
         }
-        for (len, (i, v)) in (ids.len()..).zip(come) {
+        for (len, (i, v)) in (list.len()..).zip(come) {
             if *i > len {
                 return Err(format!("no place {i} for {}", id(v)));
             }
@@ -260,7 +345,7 @@ impl Change {
                 if items.order.is_some() {
                     out.push(below(at, "#order"));
                 }
-                if !items.runs.is_empty() {
+                if !items.runs.is_empty() || !items.sets.is_empty() {
                     out.push(at.clone());
                 }
                 for (k, c) in &items.changed {
@@ -320,10 +405,36 @@ pub fn overlap<'a>(a: &'a [Vec<String>], b: &'a [Vec<String>]) -> Option<&'a [St
 }
 
 pub trait ItemList {
+    fn len(&self) -> usize;
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    fn id_at(&self, at: usize) -> &str;
+    fn position(&self, id: &str) -> Option<usize>;
     fn ids(&self) -> Vec<String>;
     fn set(&mut self, all: Value) -> Result<(), String>;
     fn change(&mut self, at: usize, change: &Change, forward: bool) -> Result<(), String>;
     fn shift(&mut self, at: usize, field: &str, by: i64) -> Result<(), String>;
+    fn set_field(
+        &mut self,
+        at: usize,
+        field: &str,
+        before: Option<&Value>,
+        after: Option<&Value>,
+        forward: bool,
+    ) -> Result<(), String> {
+        let change = Change::Fields(
+            [(
+                field.to_string(),
+                Change::Set {
+                    before: before.cloned(),
+                    after: after.cloned(),
+                },
+            )]
+            .into(),
+        );
+        self.change(at, &change, forward)
+    }
     fn keep(&mut self, keep: impl Fn(&str) -> bool);
     fn arrange(&mut self, from: &[usize]);
     fn insert(&mut self, items: Vec<(usize, Value)>) -> Result<(), String>;
@@ -343,6 +454,18 @@ where
     E: FnMut(&mut T, &Change, bool) -> Result<(), String>,
     S: FnMut(&mut T, &str, i64) -> Result<(), String>,
 {
+    fn len(&self) -> usize {
+        self.list.len()
+    }
+
+    fn id_at(&self, at: usize) -> &str {
+        (self.id)(&self.list[at])
+    }
+
+    fn position(&self, id: &str) -> Option<usize> {
+        self.list.iter().position(|x| (self.id)(x) == id)
+    }
+
     fn ids(&self) -> Vec<String> {
         self.list.iter().map(|x| (self.id)(x).to_string()).collect()
     }
@@ -469,41 +592,88 @@ impl Items {
 
     fn fold<'a>(&mut self, changed: impl IntoIterator<Item = (usize, &'a str, Change)>) {
         let in_order = self.order.is_none();
-        let mut run: Option<(Run, Change, usize, usize)> = None;
+        let mut active: Option<ActiveKind> = None;
         for (at, id, change) in changed {
             let shift = moved(&change).filter(|_| in_order);
-            if let (Some((field, by)), Some((r, _, n, last))) = (&shift, run.as_mut())
-                && *last + 1 == at
-                && r.field == *field
-                && r.by == *by
-            {
-                r.last = id.to_string();
-                (*n, *last) = (*n + 1, at);
+            if let Some((field, by)) = &shift {
+                if let Some(ActiveKind::Shift {
+                    run,
+                    count,
+                    last_at,
+                    ..
+                }) = &mut active
+                    && *last_at + 1 == at
+                    && run.field == *field
+                    && run.by == *by
+                {
+                    run.last = id.to_string();
+                    *count += 1;
+                    *last_at = at;
+                    continue;
+                }
+                self.close_active(active.take());
+                let run = Run {
+                    first: id.to_string(),
+                    last: id.to_string(),
+                    field: field.clone(),
+                    by: *by,
+                };
+                active = Some(ActiveKind::Shift {
+                    run,
+                    change,
+                    count: 1,
+                    last_at: at,
+                });
                 continue;
             }
-            self.close(run.take());
-            match shift {
-                Some((field, by)) => {
-                    let first = Run {
-                        first: id.to_string(),
-                        last: id.to_string(),
-                        field,
-                        by,
-                    };
-                    run = Some((first, change, 1, at));
+            let set = set_run(&change).filter(|_| in_order);
+            if let Some((field, before, after)) = set {
+                if let Some(ActiveKind::Set {
+                    run,
+                    count,
+                    last_at,
+                    ..
+                }) = &mut active
+                    && *last_at + 1 == at
+                    && run.field == field
+                    && run.before == before
+                    && run.after == after
+                {
+                    run.last = id.to_string();
+                    *count += 1;
+                    *last_at = at;
+                    continue;
                 }
-                None => {
-                    self.changed.insert(id.to_string(), change);
-                }
+                self.close_active(active.take());
+                let run = SetRun {
+                    first: id.to_string(),
+                    last: id.to_string(),
+                    field,
+                    before,
+                    after,
+                };
+                active = Some(ActiveKind::Set {
+                    run,
+                    change,
+                    count: 1,
+                    last_at: at,
+                });
+                continue;
             }
+            self.close_active(active.take());
+            self.changed.insert(id.to_string(), change);
         }
-        self.close(run);
+        self.close_active(active);
     }
 
-    fn close(&mut self, run: Option<(Run, Change, usize, usize)>) {
-        match run {
-            Some((run, _, n, _)) if n > 1 => self.runs.push(run),
-            Some((run, change, ..)) => {
+    fn close_active(&mut self, active: Option<ActiveKind>) {
+        match active {
+            Some(ActiveKind::Shift { run, count, .. }) if count > 1 => self.runs.push(run),
+            Some(ActiveKind::Shift { run, change, .. }) => {
+                self.changed.insert(run.first, change);
+            }
+            Some(ActiveKind::Set { run, count, .. }) if count > 1 => self.sets.push(run),
+            Some(ActiveKind::Set { run, change, .. }) => {
                 self.changed.insert(run.first, change);
             }
             None => {}
@@ -532,6 +702,9 @@ impl Items {
         let moving: HashSet<&str> = gone.iter().chain(come).map(|(_, v)| id(v)).collect();
         for run in &self.runs {
             run.apply(list, &moving, forward)?;
+        }
+        for set in &self.sets {
+            set.apply(list, &moving, forward)?;
         }
         let going: HashSet<&str> = gone.iter().map(|(_, v)| id(v)).collect();
         list.retain(|v| !going.contains(id(v)));
@@ -595,6 +768,60 @@ fn moved(change: &Change) -> Option<(String, i64)> {
         return None;
     };
     Some((k.clone(), b.as_i64()?.checked_sub(a.as_i64()?)?))
+}
+
+fn set_run(change: &Change) -> Option<(String, Option<Value>, Option<Value>)> {
+    let Change::Fields(fields) = change else {
+        return None;
+    };
+    let (k, c) = fields.iter().next().filter(|_| fields.len() == 1)?;
+    let Change::Set { before, after } = c else {
+        return None;
+    };
+    Some((k.clone(), before.clone(), after.clone()))
+}
+
+enum ActiveKind {
+    Shift {
+        run: Run,
+        change: Change,
+        count: usize,
+        last_at: usize,
+    },
+    Set {
+        run: SetRun,
+        change: Change,
+        count: usize,
+        last_at: usize,
+    },
+}
+
+impl SetRun {
+    fn apply(
+        &self,
+        list: &mut [Value],
+        moving: &HashSet<&str>,
+        forward: bool,
+    ) -> Result<(), String> {
+        let at = |id: &str| list.iter().position(|v| self::id(v) == id);
+        let first = at(&self.first).ok_or(format!("no {}", self.first))?;
+        let last = at(&self.last).ok_or(format!("no {}", self.last))?;
+        if first > last {
+            return Err(format!("{} comes after {}", self.first, self.last));
+        }
+        let to = if forward { &self.after } else { &self.before };
+        for v in &mut list[first..=last] {
+            if moving.contains(id(v)) {
+                continue;
+            }
+            let obj = v.as_object_mut().ok_or("not an object")?;
+            match to {
+                Some(val) => obj.insert(self.field.clone(), val.clone()),
+                None => obj.remove(&self.field),
+            };
+        }
+        Ok(())
+    }
 }
 
 impl Run {
@@ -771,5 +998,55 @@ mod tests {
         assert_eq!(v, b);
         c.apply(&mut v, false).unwrap();
         assert_eq!(v, a);
+    }
+
+    #[test]
+    fn constant_field_changes_fold_into_a_set_run() {
+        #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+        struct Flagged {
+            id: String,
+            enabled: bool,
+        }
+        let item = |id: &str, enabled| Flagged {
+            id: id.into(),
+            enabled,
+        };
+        let a = json!([
+            {"id": "c1", "enabled": true},
+            {"id": "c2", "enabled": true},
+            {"id": "c3", "enabled": true}
+        ]);
+        let b = json!([
+            {"id": "c1", "enabled": false},
+            {"id": "c2", "enabled": false},
+            {"id": "c3", "enabled": false}
+        ]);
+        let delta = Change::between(&a, &b).unwrap();
+        assert_eq!(
+            serde_json::to_value(&delta).unwrap(),
+            json!({"items": {
+                "sets": [{"first": "c1", "last": "c3", "field": "enabled", "was": true, "is": false}]
+            }})
+        );
+        assert_eq!(delta.touched(), [Vec::<String>::new()]);
+
+        let mut v = a.clone();
+        delta.apply(&mut v, true).unwrap();
+        assert_eq!(v, b);
+        delta.apply(&mut v, false).unwrap();
+        assert_eq!(v, a);
+
+        let mut list = vec![item("c1", true), item("c2", true), item("c3", true)];
+        delta
+            .apply_to_items(&mut list, true, |x| x.id.as_str(), apply_json, shift_json)
+            .unwrap();
+        assert_eq!(
+            list,
+            [item("c1", false), item("c2", false), item("c3", false)]
+        );
+        delta
+            .apply_to_items(&mut list, false, |x| x.id.as_str(), apply_json, shift_json)
+            .unwrap();
+        assert_eq!(list, [item("c1", true), item("c2", true), item("c3", true)]);
     }
 }

@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
@@ -17,7 +17,7 @@ use vidcut_project::lru::ByBytes;
 use vidcut_project::model::{PowerGradesDelta, Project};
 use vidcut_project::time::now_ms;
 
-use super::diff::{changed, climb_with_pg, diff, label_of, shift, undo_step, what};
+use super::diff::{changed, climb_with_pg, diff, label_of_call, shift, undo_step, what};
 use super::edit::{Pass, powergrades_for, run};
 use super::env::HeldPowerGrades;
 use super::query::query;
@@ -120,6 +120,7 @@ pub struct Editor {
     pub(crate) db: Option<HistoryDb>,
     base_counts: (usize, usize),
     db_generation: u64,
+    saved_head: Option<(std::path::PathBuf, u64, i64)>,
     saved: Option<Project>,
     entry_cache: EntryCache,
     opened: Option<u64>,
@@ -138,6 +139,7 @@ impl Editor {
             db: None,
             base_counts: (0, 0),
             db_generation: 0,
+            saved_head: None,
             saved: None,
             entry_cache: Mutex::new(ByBytes::new()),
             opened: None,
@@ -199,11 +201,13 @@ impl Editor {
         db: HistoryDb,
         base_counts: (usize, usize),
         db_generation: u64,
+        seq: Option<i64>,
         project: Project,
         added: Vec<Added>,
     ) {
         self.moved.clear();
         self.history = History::default();
+        self.saved_head = seq.map(|s| (db.path().to_path_buf(), db_generation, s));
         if self.db.as_ref().is_none_or(|d| d.path() != db.path()) {
             self.db = Some(db);
         }
@@ -262,7 +266,7 @@ impl Editor {
         })
     }
 
-    pub fn history_steps(&self, cache: &mut StepsCache) -> Result<Steps> {
+    pub fn history_steps(&self, cache: &mut StepsCache) -> Result<Arc<Steps>> {
         let Some(db) = &self.db else {
             let mut steps = Steps::default();
             for e in &self.history.undo {
@@ -276,12 +280,19 @@ impl Editor {
             for m in &self.history.marks {
                 steps.mark(m.clone());
             }
-            return Ok(steps);
+            return Ok(Arc::new(steps));
         };
-        let mut steps = match db.steps_now(cache)? {
-            true => cache.steps.clone(),
-            false => Steps::default(),
-        };
+        let synced = self
+            .saved_head
+            .as_ref()
+            .is_some_and(|(path, gen_id, seq)| cache.matches(path, *gen_id, *seq));
+        if !synced {
+            db.steps_now(cache)?;
+        }
+        if self.moved.is_empty() {
+            return Ok(cache.steps.clone());
+        }
+        let mut steps = (*cache.steps).clone();
         for m in &self.moved {
             match m {
                 Moved::Step(e) => steps.place(e.step.clone()),
@@ -291,7 +302,7 @@ impl Editor {
                 Moved::Unmark(id) => steps.unmark(*id),
             }
         }
-        Ok(steps)
+        Ok(Arc::new(steps))
     }
 
     pub(crate) fn project_at(&self, step: usize) -> Result<Project> {
@@ -534,12 +545,13 @@ impl Editor {
         ops::grade_versions::linked(&self.project, &mut working);
         ops::clip_filter::after_edit(&self.project, &mut working, now_ms());
         need_timeline(&mut working)?;
+        let call = vidcut_commands::steps::Call::of(&request);
         let label = match (&request, parts.as_slice()) {
             (Request::Project(ProjectCommand::Apply { label: None, .. }), [one]) => one.clone(),
             (Request::Project(ProjectCommand::Apply { label: None, .. }), [first, rest @ ..]) => {
                 format!("{first} and {} more", rest.len())
             }
-            _ => label_of(&request, &self.project, playhead),
+            _ => label_of_call(call.as_ref(), &request, &self.project, playhead),
         };
         let moved = playhead
             .filter(|_| env.follows_edits())
@@ -548,8 +560,8 @@ impl Editor {
             label,
             kind: Some(request.method()),
             by: client,
-            request: vidcut_commands::steps::Call::of(&request),
-            parts,
+            request: call.map(Arc::new),
+            parts: parts.into(),
             playhead: moved.map(|(before, after)| [before, after]),
             ..Step::default()
         };
@@ -891,7 +903,8 @@ impl Editor {
                 by: client,
                 request: vidcut_commands::steps::Call::of(&Request::Project(
                     ProjectCommand::HistoryRevert { step },
-                )),
+                ))
+                .map(Arc::new),
                 ..Step::default()
             },
             result,

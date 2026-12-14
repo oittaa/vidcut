@@ -946,8 +946,21 @@ impl RowMut<'_> {
         was
     }
 
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.order.clips.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.order.clips.is_empty()
+    }
+
+    pub fn id_at(&self, at: usize) -> &str {
+        &self.view().at(at).id
+    }
+
+    pub fn position(&self, id: &str) -> Option<usize> {
+        let no = self.table.find_on(id, self.order.row)?;
+        self.view().position_of(self.table.get(no))
     }
 
     pub fn place(&mut self, clip: Clip) {

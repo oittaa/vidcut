@@ -1,12 +1,13 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{Client, ClientKind};
 use vidcut_project::model::{
-    Clip, Cue, Marks, Project, Sheet, Spot, SubtitleTrack, TimelineSettings, Track, TrackView,
-    Tracks, Transition, Transitions,
+    Clip, Cue, Marks, Project, Sheet, SubtitleTrack, TimelineSettings, Track, TrackView, Tracks,
+    Transition, Transitions,
 };
 use vidcut_project::shared::SharedVec;
 
@@ -33,14 +34,14 @@ pub struct Step {
     pub opened: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restored: Option<u64>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub clips: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub spans: Vec<Span>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub parts: Vec<String>,
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub clips: SharedVec<String>,
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub spans: SharedVec<Span>,
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub parts: SharedVec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub request: Option<Call>,
+    pub request: Option<Arc<Call>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub playhead: Option<[i64; 2]>,
 }
@@ -360,41 +361,52 @@ pub fn groups(line: &[Step]) -> Vec<Group> {
     out
 }
 
-pub fn places(before: &Project, after: &Project) -> (Vec<String>, Vec<Span>) {
+pub fn places(before: &Project, after: &Project) -> (SharedVec<String>, SharedVec<Span>) {
     if before.sheet_key() != after.sheet_key() {
-        return (Vec::new(), Vec::new());
+        return (SharedVec::new(), SharedVec::new());
     }
     let mut clips = Vec::new();
     let mut spans: Vec<Span> = Vec::new();
-    let mut shifted = Vec::new();
-    let tracks: Vec<&str> = after
+    let mut shifted: Vec<(&str, Span)> = Vec::new();
+    let edited = after.tracks.edited(&before.tracks);
+    type EditedPairs<'a> = Vec<(Option<&'a Clip>, Option<&'a Clip>)>;
+    let mut by_track: HashMap<&str, EditedPairs<'_>> = HashMap::new();
+    for e in &edited {
+        if let Some(id) = e.now.map(|s| s.track).or(e.was.map(|s| s.track)) {
+            let was = e.was.filter(|s| s.track == id).map(|s| s.clip);
+            let now = e.now.filter(|s| s.track == id).map(|s| s.clip);
+            by_track.entry(id).or_default().push((was, now));
+        }
+        if let (Some(w), Some(n)) = (e.was, e.now)
+            && w.track != n.track
+        {
+            by_track
+                .entry(w.track)
+                .or_default()
+                .push((Some(w.clip), None));
+        }
+    }
+    let mut seen = HashSet::new();
+    for id in after
         .tracks
         .iter()
         .chain(&before.tracks)
         .map(|t| t.head.id.as_str())
-        .collect();
-    let mut seen = Vec::new();
-    let edited = after.tracks.edited(&before.tracks);
-    for id in tracks {
-        if seen.contains(&id) {
+    {
+        if !seen.insert(id) {
             continue;
         }
-        seen.push(id);
+        let mut here = by_track.remove(id).unwrap_or_default();
         let (ta, tb) = (before.track(id), after.track(id));
+        let (xa, xb) = (transitions_on(ta), transitions_on(tb));
+        if here.is_empty() && xa == xb {
+            continue;
+        }
         let on = |from: i64, to: i64| Span {
             track: Some(id.to_string()),
             from,
             to,
         };
-        let mut here: Vec<(Option<&Clip>, Option<&Clip>)> = (edited.iter())
-            .map(|e| {
-                (
-                    e.was.and_then(|x| clip_on(x, id)),
-                    e.now.and_then(|x| clip_on(x, id)),
-                )
-            })
-            .filter(|(was, now)| was.is_some() || now.is_some())
-            .collect();
         here.sort_by_key(|(was, now)| match (was, now) {
             (Some(c), _) => (0, c.start),
             (None, n) => (1, n.map_or(0, |n| n.start)),
@@ -403,8 +415,8 @@ pub fn places(before: &Project, after: &Project) -> (Vec<String>, Vec<Span>) {
             match (was, now) {
                 (Some(c), None) => spans.push(on(c.start, c.end())),
                 (Some(c), Some(n)) if c.same_but_start(n) => {
-                    shifted.push((n.id.clone(), on(c.start, c.end())));
-                    shifted.push((n.id.clone(), on(n.start, n.end())));
+                    shifted.push((n.id.as_str(), on(c.start, c.end())));
+                    shifted.push((n.id.as_str(), on(n.start, n.end())));
                 }
                 (Some(c), Some(n)) => {
                     clips.push(n.id.clone());
@@ -417,7 +429,6 @@ pub fn places(before: &Project, after: &Project) -> (Vec<String>, Vec<Span>) {
                 (None, None) => {}
             }
         }
-        let (xa, xb) = (transitions_on(ta), transitions_on(tb));
         if xa == xb {
             continue;
         }
@@ -441,8 +452,8 @@ pub fn places(before: &Project, after: &Project) -> (Vec<String>, Vec<Span>) {
     if spans.is_empty() && clips.is_empty() {
         let mut named = HashSet::new();
         for (id, span) in shifted {
-            if named.insert(id.clone()) {
-                clips.push(id);
+            if named.insert(id) {
+                clips.push(id.to_string());
             }
             spans.push(span);
         }
@@ -496,7 +507,7 @@ pub fn places(before: &Project, after: &Project) -> (Vec<String>, Vec<Span>) {
             to,
         }));
     }
-    (clips, merged(spans))
+    (clips.into(), merged(spans).into())
 }
 
 fn cues<'a>(p: Sheet<'a>) -> HashMap<&'a str, (&'a str, &'a Cue)> {
@@ -508,9 +519,9 @@ fn cues<'a>(p: Sheet<'a>) -> HashMap<&'a str, (&'a str, &'a Cue)> {
 
 pub fn union(steps: &[Step]) -> (Vec<String>, Vec<Span>) {
     let mut named = HashSet::new();
-    let all = steps.iter().flat_map(|s| &s.clips);
+    let all = steps.iter().flat_map(|s| s.clips.iter());
     let clips = all.filter(|c| named.insert(c.as_str())).cloned().collect();
-    let spans = merged(steps.iter().flat_map(|s| s.spans.clone()).collect());
+    let spans = merged(steps.iter().flat_map(|s| s.spans.iter().cloned()).collect());
     (clips, spans)
 }
 
@@ -949,10 +960,6 @@ fn branch_json(b: &Branch<Step>) -> Value {
     })
 }
 
-fn clip_on<'a>(x: Spot<'a>, track: &str) -> Option<&'a Clip> {
-    (x.track == track).then_some(x.clip)
-}
-
 fn transitions_on(t: Option<TrackView<'_>>) -> &[Transition] {
     t.map_or(&[], |t| &t.head.transitions)
 }
@@ -1071,6 +1078,65 @@ mod tests {
         assert_eq!(
             merged(vec![on(30, 40), on(0, 10), on(10, 20)]),
             [on(0, 20), on(30, 40)]
+        );
+    }
+
+    #[test]
+    fn places_tracks_modified_and_shifted_clips_across_tracks() {
+        use vidcut_project::model::{Settings, Timeline};
+
+        let mut before = Project::new(Settings::default());
+        before.timelines = vec![Timeline {
+            id: "t1".into(),
+            name: "Main".into(),
+            ..Timeline::default()
+        }]
+        .into();
+        before.recent = vec!["t1".into()];
+        let c1 = Clip {
+            id: "c1".into(),
+            start: 0,
+            duration: 20,
+            enabled: true,
+            ..Clip::default()
+        };
+        let c2 = Clip {
+            id: "c2".into(),
+            start: 20,
+            duration: 30,
+            enabled: true,
+            ..Clip::default()
+        };
+        before.tracks = vec![Track {
+            clips: vec![c1, c2].into(),
+            ..Track::new("V1", vidcut_project::model::TrackKind::Video)
+        }]
+        .into();
+
+        let mut shifted = before.clone();
+        shifted.tracks.clip_mut(0, 1).start = 40;
+        let (clips, spans) = places(&before, &shifted);
+        assert_eq!(clips.as_slice(), ["c2"]);
+        assert_eq!(
+            spans.as_slice(),
+            [Span {
+                track: Some("V1".into()),
+                from: 20,
+                to: 70
+            }]
+        );
+
+        let mut edited = shifted.clone();
+        edited.tracks.clip_mut(0, 0).enabled = false;
+        let (clips, spans) = places(&shifted, &edited);
+        assert_eq!(clips.as_slice(), ["c1"]);
+        assert_eq!(
+            spans.as_slice(),
+            [Span {
+                track: Some("V1".into()),
+                from: 0,
+                to: 20
+            }]
         );
     }
 }

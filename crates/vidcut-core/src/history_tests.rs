@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use serde_json::{Value, json};
 
 use crate::test_support::Fixture;
@@ -72,9 +74,11 @@ fn trimmed() -> Fixture {
 }
 
 fn steps(f: &Fixture) -> vidcut_commands::steps::Steps {
-    f.editor
-        .history_steps(&mut crate::StepsCache::default())
-        .unwrap()
+    Arc::unwrap_or_clone(
+        f.editor
+            .history_steps(&mut crate::StepsCache::default())
+            .unwrap(),
+    )
 }
 
 #[test]
@@ -142,7 +146,7 @@ fn a_moved_clip_is_where_its_step_happened() {
         "edit.move",
         json!({"clips": "c3", "to": 200, "mode": "overwrite"}),
     ));
-    assert_eq!(steps(&f).undo().unwrap().clips, ["c3", "c4"]);
+    assert_eq!(steps(&f).undo().unwrap().clips.as_slice(), ["c3", "c4"]);
 }
 
 #[test]
@@ -171,10 +175,10 @@ fn an_apply_lists_its_commands() {
     ));
     let step = steps(&f).undo().cloned().unwrap();
     assert_eq!(
-        (step.label, step.parts),
+        (step.label, step.parts.as_slice()),
         (
             "New bin a and 1 more".to_string(),
-            vec!["New bin a".to_string(), "New bin b".into()]
+            ["New bin a".to_string(), "New bin b".into()].as_slice()
         )
     );
 }
@@ -257,7 +261,7 @@ fn an_applys_parts_leave_out_its_queries() {
             {"method": "bins.add", "params": {"path": "a"}},
         ]}),
     ));
-    assert_eq!(steps(&f).undo().unwrap().parts, ["New bin a"]);
+    assert_eq!(steps(&f).undo().unwrap().parts.as_slice(), ["New bin a"]);
 }
 
 #[test]

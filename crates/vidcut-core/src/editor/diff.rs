@@ -6,8 +6,8 @@ use vidcut_commands::{Changes, EditCommand, Request, SubtitlesCommand};
 use vidcut_project::change::{Change, ItemList};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
-    Clip, Clips, Compound, Edited, Marker, Media, MediaPool, Project, RowMut, Spot, SubtitleTrack,
-    Timeline, TrackMut, TrackView, Tracks,
+    Clip, ClipCache, ClipRetime, Clips, Compound, Edited, Marker, Media, MediaPool, Project,
+    RowMut, Spot, SubtitleTrack, Timeline, TrackMut, TrackView, Tracks,
 };
 use vidcut_project::shared::{Shared, SharedVec};
 
@@ -704,6 +704,18 @@ fn read<T: serde::de::DeserializeOwned>(v: Value) -> std::result::Result<T, Stri
 struct TrackList<'a>(&'a mut Tracks);
 
 impl ItemList for TrackList<'_> {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn id_at(&self, at: usize) -> &str {
+        self.0.at(at).head.id.as_str()
+    }
+
+    fn position(&self, id: &str) -> Option<usize> {
+        self.0.iter().position(|t| t.id == id)
+    }
+
     fn ids(&self) -> Vec<String> {
         self.0.iter().map(|t| t.id.clone()).collect()
     }
@@ -748,6 +760,18 @@ impl ItemList for TrackList<'_> {
 struct MediaList<'a>(&'a mut MediaPool);
 
 impl ItemList for MediaList<'_> {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn id_at(&self, at: usize) -> &str {
+        &self.0.at(at).id
+    }
+
+    fn position(&self, id: &str) -> Option<usize> {
+        self.0.no(id).map(|no| no.index())
+    }
+
     fn ids(&self) -> Vec<String> {
         self.0.iter().map(|m| m.id.clone()).collect()
     }
@@ -788,6 +812,18 @@ impl ItemList for MediaList<'_> {
 struct ClipList<'a>(RowMut<'a>);
 
 impl ItemList for ClipList<'_> {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn id_at(&self, at: usize) -> &str {
+        self.0.id_at(at)
+    }
+
+    fn position(&self, id: &str) -> Option<usize> {
+        self.0.position(id)
+    }
+
     fn ids(&self) -> Vec<String> {
         self.0.view().iter().map(|c| c.id.clone()).collect()
     }
@@ -814,6 +850,32 @@ impl ItemList for ClipList<'_> {
         let start = c.start.checked_add(by);
         c.start = start.ok_or(format!("start of {} goes out of range", c.id))?;
         Ok(())
+    }
+
+    fn set_field(
+        &mut self,
+        at: usize,
+        field: &str,
+        before: Option<&Value>,
+        after: Option<&Value>,
+        forward: bool,
+    ) -> std::result::Result<(), String> {
+        let target = if forward { after } else { before };
+        let mut c = self.0.edit(at);
+        if try_set_clip_field(&mut c, field, target)? {
+            return Ok(());
+        }
+        let change = Change::Fields(
+            [(
+                field.to_string(),
+                Change::Set {
+                    before: before.cloned(),
+                    after: after.cloned(),
+                },
+            )]
+            .into(),
+        );
+        clip_step(&mut c, &change, forward)
     }
 
     fn keep(&mut self, keep: impl Fn(&str) -> bool) {
@@ -890,19 +952,234 @@ pub(super) fn split_fields<'a>(
 }
 
 pub(super) fn clip_change(a: &Clip, b: &Clip) -> Option<Change> {
-    if a.same_but_start(b) {
-        return (a.start != b.start).then(|| shifted("start", a.start, b.start));
+    let mut fields = std::collections::BTreeMap::new();
+    if a.id != b.id {
+        set_field(
+            &mut fields,
+            "id",
+            Some(to_value(&a.id)),
+            Some(to_value(&b.id)),
+        );
     }
-    let (a, b) = (&mut a.clone(), &mut b.clone());
+    if a.media != b.media {
+        set_field(
+            &mut fields,
+            "media",
+            Some(to_value(&a.media)),
+            Some(to_value(&b.media)),
+        );
+    }
+    if a.start != b.start {
+        set_field(
+            &mut fields,
+            "start",
+            Some(a.start.into()),
+            Some(b.start.into()),
+        );
+    }
+    if a.duration != b.duration {
+        set_field(
+            &mut fields,
+            "duration",
+            Some(a.duration.into()),
+            Some(b.duration.into()),
+        );
+    }
+    if a.source_in != b.source_in {
+        set_field(
+            &mut fields,
+            "source_in",
+            Some(a.source_in.into()),
+            Some(b.source_in.into()),
+        );
+    }
+    if a.phase != b.phase {
+        set_field(
+            &mut fields,
+            "phase",
+            (a.phase != 0.0).then(|| to_value(&a.phase)),
+            (b.phase != 0.0).then(|| to_value(&b.phase)),
+        );
+    }
+    if a.video != b.video {
+        set_field(
+            &mut fields,
+            "video",
+            Some(a.video.into()),
+            Some(b.video.into()),
+        );
+    }
+    opt_change(&mut fields, "audio", a.audio.as_ref(), b.audio.as_ref());
+    if a.enabled != b.enabled {
+        set_field(
+            &mut fields,
+            "enabled",
+            Some(a.enabled.into()),
+            Some(b.enabled.into()),
+        );
+    }
+    opt_set(&mut fields, "name", a.name.as_ref(), b.name.as_ref());
+    opt_change(
+        &mut fields,
+        "effects",
+        a.effects.as_ref(),
+        b.effects.as_ref(),
+    );
+    opt_change(
+        &mut fields,
+        "generator",
+        a.generator.as_ref(),
+        b.generator.as_ref(),
+    );
+    opt_change(&mut fields, "title", a.title.as_ref(), b.title.as_ref());
+    if a.adjustment != b.adjustment {
+        set_field(
+            &mut fields,
+            "adjustment",
+            a.adjustment.then_some(Value::Bool(true)),
+            b.adjustment.then_some(Value::Bool(true)),
+        );
+    }
     let same_pic = match (&a.picture, &b.picture) {
         (None, None) => true,
         (Some(pa), Some(pb)) => Shared::ptr_eq(pa, pb) || pa == pb,
         _ => false,
     };
-    if same_pic {
-        (a.picture, b.picture) = (None, None);
+    if !same_pic {
+        opt_change(
+            &mut fields,
+            "picture",
+            a.picture.as_deref(),
+            b.picture.as_deref(),
+        );
     }
-    leaf(a, b)
+    opt_set(
+        &mut fields,
+        "compound",
+        a.compound.as_ref(),
+        b.compound.as_ref(),
+    );
+    opt_change(&mut fields, "speed", a.speed.as_ref(), b.speed.as_ref());
+    if a.retime != b.retime {
+        set_field(
+            &mut fields,
+            "retime",
+            (a.retime != ClipRetime::Project).then(|| to_value(&a.retime)),
+            (b.retime != ClipRetime::Project).then(|| to_value(&b.retime)),
+        );
+    }
+    opt_set(&mut fields, "color", a.color.as_ref(), b.color.as_ref());
+    if a.render_cache != b.render_cache {
+        set_field(
+            &mut fields,
+            "render_cache",
+            (a.render_cache != ClipCache::Auto).then(|| to_value(&a.render_cache)),
+            (b.render_cache != ClipCache::Auto).then(|| to_value(&b.render_cache)),
+        );
+    }
+    opt_set(&mut fields, "link", a.link.as_ref(), b.link.as_ref());
+    opt_set(
+        &mut fields,
+        "linked_at",
+        a.linked_at.as_ref(),
+        b.linked_at.as_ref(),
+    );
+    opt_set(
+        &mut fields,
+        "color_group",
+        a.color_group.as_ref(),
+        b.color_group.as_ref(),
+    );
+    opt_set(&mut fields, "angle", a.angle.as_ref(), b.angle.as_ref());
+    opt_change(
+        &mut fields,
+        "versions",
+        a.versions.as_ref(),
+        b.versions.as_ref(),
+    );
+    opt_change(&mut fields, "takes", a.takes.as_ref(), b.takes.as_ref());
+    opt_change(
+        &mut fields,
+        "camera_raw",
+        a.camera_raw.as_ref(),
+        b.camera_raw.as_ref(),
+    );
+    if a.rendered != b.rendered {
+        set_field(
+            &mut fields,
+            "rendered",
+            a.rendered.then_some(Value::Bool(true)),
+            b.rendered.then_some(Value::Bool(true)),
+        );
+    }
+    opt_set(
+        &mut fields,
+        "grade_modified",
+        a.grade_modified.as_ref(),
+        b.grade_modified.as_ref(),
+    );
+    if a.sound_channels != b.sound_channels {
+        set_field(
+            &mut fields,
+            "sound_channels",
+            (!a.sound_channels.is_empty()).then(|| to_value(&a.sound_channels)),
+            (!b.sound_channels.is_empty()).then(|| to_value(&b.sound_channels)),
+        );
+    }
+    if a.markers != b.markers {
+        let change = match (a.markers.is_empty(), b.markers.is_empty()) {
+            (false, false) => Change::between(&to_value(&a.markers), &to_value(&b.markers)),
+            _ => Some(Change::Set {
+                before: (!a.markers.is_empty()).then(|| to_value(&a.markers)),
+                after: (!b.markers.is_empty()).then(|| to_value(&b.markers)),
+            }),
+        };
+        if let Some(c) = change {
+            fields.insert("markers".to_string(), c);
+        }
+    }
+    (!fields.is_empty()).then_some(Change::Fields(fields))
+}
+
+fn set_field(
+    fields: &mut std::collections::BTreeMap<String, Change>,
+    name: &str,
+    before: Option<Value>,
+    after: Option<Value>,
+) {
+    fields.insert(name.to_string(), Change::Set { before, after });
+}
+
+fn opt_set<T: serde::Serialize + PartialEq>(
+    fields: &mut std::collections::BTreeMap<String, Change>,
+    name: &str,
+    a: Option<&T>,
+    b: Option<&T>,
+) {
+    if a != b {
+        set_field(fields, name, a.map(to_value), b.map(to_value));
+    }
+}
+
+fn opt_change<T: serde::Serialize + PartialEq>(
+    fields: &mut std::collections::BTreeMap<String, Change>,
+    name: &str,
+    a: Option<&T>,
+    b: Option<&T>,
+) {
+    if a == b {
+        return;
+    }
+    let change = match (a, b) {
+        (Some(x), Some(y)) => Change::between(&to_value(x), &to_value(y)),
+        _ => Some(Change::Set {
+            before: a.map(to_value),
+            after: b.map(to_value),
+        }),
+    };
+    if let Some(c) = change {
+        fields.insert(name.to_string(), c);
+    }
 }
 
 fn shifted(field: &str, was: i64, is: i64) -> Change {
@@ -913,20 +1190,83 @@ fn shifted(field: &str, was: i64, is: i64) -> Change {
     Change::Fields([(field.to_string(), set)].into())
 }
 
+fn try_set_clip_field(
+    c: &mut Clip,
+    field: &str,
+    to: Option<&Value>,
+) -> std::result::Result<bool, String> {
+    let need = || to.ok_or_else(|| format!("missing {field} for {}", c.id));
+    match field {
+        "id" => c.id = read(need()?.clone())?,
+        "media" => c.media = read(need()?.clone())?,
+        "start" => c.start = read(need()?.clone())?,
+        "duration" => c.duration = read(need()?.clone())?,
+        "source_in" => c.source_in = read(need()?.clone())?,
+        "phase" => c.phase = to.map(|v| read(v.clone())).transpose()?.unwrap_or(0.0),
+        "video" => c.video = read(need()?.clone())?,
+        "audio" => c.audio = to.map(|v| read(v.clone())).transpose()?,
+        "enabled" => c.enabled = read(need()?.clone())?,
+        "name" => c.name = to.map(|v| read(v.clone())).transpose()?,
+        "effects" => c.effects = to.map(|v| read(v.clone())).transpose()?,
+        "generator" => c.generator = to.map(|v| read(v.clone())).transpose()?,
+        "title" => c.title = to.map(|v| read(v.clone())).transpose()?,
+        "adjustment" => c.adjustment = to.map(|v| read(v.clone())).transpose()?.unwrap_or(false),
+        "picture" => c.picture = to.map(|v| read(v.clone()).map(Shared::new)).transpose()?,
+        "compound" => c.compound = to.map(|v| read(v.clone())).transpose()?,
+        "speed" => c.speed = to.map(|v| read(v.clone())).transpose()?,
+        "retime" => c.retime = to.map(|v| read(v.clone())).transpose()?.unwrap_or_default(),
+        "color" => c.color = to.map(|v| read(v.clone())).transpose()?,
+        "render_cache" => {
+            c.render_cache = to.map(|v| read(v.clone())).transpose()?.unwrap_or_default()
+        }
+        "link" => c.link = to.map(|v| read(v.clone())).transpose()?,
+        "linked_at" => c.linked_at = to.map(|v| read(v.clone())).transpose()?,
+        "color_group" => c.color_group = to.map(|v| read(v.clone())).transpose()?,
+        "angle" => c.angle = to.map(|v| read(v.clone())).transpose()?,
+        "versions" => c.versions = to.map(|v| read(v.clone())).transpose()?,
+        "takes" => c.takes = to.map(|v| read(v.clone())).transpose()?,
+        "camera_raw" => c.camera_raw = to.map(|v| read(v.clone())).transpose()?,
+        "rendered" => c.rendered = to.map(|v| read(v.clone())).transpose()?.unwrap_or(false),
+        "grade_modified" => c.grade_modified = to.map(|v| read(v.clone())).transpose()?,
+        "sound_channels" => {
+            c.sound_channels = to.map(|v| read(v.clone())).transpose()?.unwrap_or_default()
+        }
+        "markers" => c.markers = to.map(|v| read(v.clone())).transpose()?.unwrap_or_default(),
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
 pub(super) fn clip_step(
     c: &mut Clip,
     change: &Change,
     forward: bool,
 ) -> std::result::Result<(), String> {
-    if let Change::Fields(fields) = change
-        && !fields.contains_key("picture")
-    {
+    let Change::Fields(fields) = change else {
+        return vidcut_project::change::apply_json(c, change, forward);
+    };
+    let mut rest = std::collections::BTreeMap::new();
+    for (k, ch) in fields {
+        if let Change::Set { before, after } = ch {
+            let target = if forward { after } else { before };
+            if try_set_clip_field(c, k, target.as_ref())? {
+                continue;
+            }
+        }
+        rest.insert(k.clone(), ch.clone());
+    }
+    if rest.is_empty() {
+        return Ok(());
+    }
+    let has_pic = rest.contains_key("picture");
+    let rest_change = Change::Fields(rest);
+    if !has_pic {
         let pic = c.picture.take();
-        let out = vidcut_project::change::apply_json(c, change, forward);
+        let out = vidcut_project::change::apply_json(c, &rest_change, forward);
         c.picture = pic;
         return out;
     }
-    vidcut_project::change::apply_json(c, change, forward)
+    vidcut_project::change::apply_json(c, &rest_change, forward)
 }
 
 pub(super) fn moved_only<T: serde::Serialize + PartialEq>(
@@ -975,7 +1315,15 @@ pub(super) fn to_value<T: serde::Serialize + ?Sized>(x: &T) -> Value {
     serde_json::to_value(x).expect("a project is JSON")
 }
 
-pub(super) fn label_of(request: &Request, project: &Project, playhead: Option<i64>) -> String {
+pub(super) fn label_of_call(
+    call: Option<&vidcut_commands::steps::Call>,
+    request: &Request,
+    project: &Project,
+    playhead: Option<i64>,
+) -> String {
+    if let Some(c) = call {
+        return crate::describe::describe_at(&c.method, &c.params, Some(project), playhead);
+    }
     let json = serde_json::to_value(request).unwrap_or_default();
     let method = json["method"]
         .as_str()
@@ -1131,4 +1479,51 @@ pub(super) fn diff(before: &Project, after: &Project) -> Changes {
     c.modified.sort_by_key(key);
     c.deleted.sort_by_key(key);
     c
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vidcut_project::model::{Picture, Settings};
+
+    #[test]
+    fn native_clip_change_and_step_match_json_and_round_trip() {
+        let _ = Project::new(Settings::default());
+        let a = Clip {
+            id: "c1".into(),
+            media: "m1".into(),
+            start: 10,
+            duration: 100,
+            enabled: true,
+            retime: ClipRetime::Project,
+            render_cache: ClipCache::Auto,
+            ..Clip::default()
+        };
+        let b = Clip {
+            start: 24,
+            phase: 0.25,
+            enabled: false,
+            adjustment: true,
+            rendered: true,
+            retime: ClipRetime::Nearest,
+            render_cache: ClipCache::Off,
+            name: Some("Rename".into()),
+            picture: Some(Shared::new(Picture {
+                zoom: Some([1.5, 1.5]),
+                ..Picture::default()
+            })),
+            sound_channels: vec![0, 1],
+            grade_modified: Some(42),
+            ..a.clone()
+        };
+        let delta = clip_change(&a, &b).unwrap();
+        let expected = Change::between(&to_value(&a), &to_value(&b)).unwrap();
+        assert_eq!(delta, expected);
+
+        let mut forward = a.clone();
+        clip_step(&mut forward, &delta, true).unwrap();
+        assert_eq!(forward, b);
+        clip_step(&mut forward, &delta, false).unwrap();
+        assert_eq!(forward, a);
+    }
 }

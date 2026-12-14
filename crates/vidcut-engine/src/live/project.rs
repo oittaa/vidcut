@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
 use notify::Watcher;
@@ -62,7 +63,7 @@ impl OpenProject {
         self.editor.project()
     }
 
-    pub(crate) fn steps(&mut self) -> Result<Steps> {
+    pub(crate) fn steps(&mut self) -> Result<Arc<Steps>> {
         self.editor.history_steps(&mut self.steps)
     }
 
@@ -79,6 +80,7 @@ impl OpenProject {
         };
         editor.opened_at(self.opened);
         self.editor = editor;
+        self.steps = StepsCache::default();
         self.save_failed = false;
         Ok(true)
     }
@@ -103,19 +105,25 @@ impl OpenProject {
             Ok(outcome) => outcome,
             Err(e) => return (Err(e), false),
         };
+        if outcome.refreshed {
+            self.steps = StepsCache::default();
+        }
         if outcome.committed {
             let saved = outcome.saved.expect("committed save result");
             self.unsaved = unsaved_warning(&saved);
             self.save_failed = saved.is_err();
-            if let Ok(saved) = saved
-                && saved.compact
-            {
-                let store = self.store.clone();
-                let _ = vidcut_project::threads::spawn(
-                    "vidcut-history",
-                    vidcut_project::threads::Work::Job,
-                    move || store.compact(),
-                );
+            if let Ok(saved) = saved {
+                if let Some(steps) = &saved.steps {
+                    steps.apply(&mut self.steps, self.store.path());
+                }
+                if saved.compact {
+                    let store = self.store.clone();
+                    let _ = vidcut_project::threads::spawn(
+                        "vidcut-history",
+                        vidcut_project::threads::Work::Job,
+                        move || store.compact(),
+                    );
+                }
             }
         }
         (outcome.result, outcome.committed || outcome.refreshed)
@@ -234,7 +242,10 @@ mod tests {
     use super::*;
 
     fn saved() -> Result<Saved> {
-        Ok(Saved { compact: false })
+        Ok(Saved {
+            compact: false,
+            steps: None,
+        })
     }
 
     #[test]

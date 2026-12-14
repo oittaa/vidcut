@@ -161,8 +161,29 @@ CREATE TRIGGER tr_compounds_d AFTER DELETE ON compounds BEGIN UPDATE history_met
 ";
 
 #[derive(Debug, Clone)]
+pub struct SavedSteps {
+    generation: u64,
+    prev_seq: i64,
+    last_seq: i64,
+    events: Vec<history::StepEvent>,
+}
+
+impl SavedSteps {
+    pub fn apply(&self, cache: &mut history::StepsCache, path: &Path) -> bool {
+        cache.advance(
+            path,
+            self.generation,
+            self.prev_seq,
+            self.last_seq,
+            &self.events,
+        )
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct Saved {
     pub compact: bool,
+    pub steps: Option<SavedSteps>,
 }
 
 pub struct LiveOutcome<T> {
@@ -662,6 +683,7 @@ fn sidecar(path: &Path, suffix: &str) -> PathBuf {
 struct SaveCommit {
     meta: HistoryMeta,
     added: Vec<history::Added>,
+    seq: Option<i64>,
 }
 
 impl Store {
@@ -848,6 +870,7 @@ impl Store {
                     self.history_db(),
                     (commit.meta.undo, commit.meta.redo),
                     commit.meta.generation,
+                    commit.seq,
                     editor.project().clone(),
                     commit.added,
                 );
@@ -1026,6 +1049,7 @@ impl Store {
             self.history_db(),
             (commit.meta.undo, commit.meta.redo),
             commit.meta.generation,
+            commit.seq,
             editor.project().clone(),
             commit.added,
         );
@@ -1047,6 +1071,7 @@ impl Store {
                 self.history_db(),
                 (commit.meta.undo, commit.meta.redo),
                 commit.meta.generation,
+                commit.seq,
                 editor.project().clone(),
                 commit.added,
             );
@@ -1065,6 +1090,8 @@ impl Store {
         let meta = HistoryDb::read_meta_in(tx)?;
         let moved = editor.moved();
         let mut added = Vec::new();
+        let mut steps = None;
+        let mut seq = None;
         let new_meta = if editor.has_db() {
             if moved.is_empty() {
                 meta
@@ -1096,9 +1123,16 @@ impl Store {
                         }
                     }
                 }
-                let (m, inserted) = HistoryDb::append_in(tx, self.dir(), &meta, moved)?;
-                added = inserted;
-                m
+                let out = HistoryDb::append_in(tx, self.dir(), &meta, moved)?;
+                added = out.added;
+                seq = Some(out.last_seq);
+                steps = Some(SavedSteps {
+                    generation: out.meta.generation,
+                    prev_seq: out.prev_seq,
+                    last_seq: out.last_seq,
+                    events: out.events,
+                });
+                out.meta
             }
         } else {
             let mut rel_proj = editor.project().clone();
@@ -1115,10 +1149,12 @@ impl Store {
         Ok((
             Saved {
                 compact: history::due(&new_meta),
+                steps,
             },
             SaveCommit {
                 meta: new_meta,
                 added,
+                seq,
             },
         ))
     }

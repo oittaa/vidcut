@@ -345,14 +345,15 @@ pub fn swap_in(p: &mut Project, request: &Request) -> Result<Option<Swapped>> {
     strings(&v, false, &mut named);
     let (mut found, mut bottom) = (None, HashSet::new());
     for s in named {
-        for (ti, t) in p.tracks.iter().enumerate() {
-            if let Some((k, _)) = t.layer_of(s) {
-                if found.is_some_and(|f| f != (ti, k)) {
+        if let Some(at) = p.tracks.find(s) {
+            if at.layer > 0 {
+                let k = at.layer - 1;
+                if found.is_some_and(|f| f != (at.track, k)) {
                     return Err(mixed());
                 }
-                found = Some((ti, k));
-            } else if t.clip(s).is_some() {
-                bottom.insert(ti);
+                found = Some((at.track, k));
+            } else {
+                bottom.insert(at.track);
             }
         }
     }
