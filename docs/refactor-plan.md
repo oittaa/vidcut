@@ -289,7 +289,7 @@ Done when:
 - [x] No test is lost.
 - [ ] The window test is as fast as before the split.
 
-Results: 12 panels, each in its own folder. No panel's data is open to another panel, and other panels can use 843 functions. No test is lost. The speed is not compared yet.
+Results: 12 panels: timeline, viewer, pool, library, inspector, text, color, keyframe_editor, sound, export, pages, dialogs. Both targets reached: no panel's data is open to another, at most 843 open functions. The owner left the split to Claude. No test is lost. Speed not compared yet.
 
 Not worked out yet: the pieces themselves. No code changes before the owner agrees.
 

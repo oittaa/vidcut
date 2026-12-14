@@ -479,7 +479,37 @@ impl Workspace {
                     self.reset_layout();
                 }
                 bridge::GuiChange::InspectorPin(clip) => self.pin_inspector(clip),
-                _ => {}
+                bridge::GuiChange::Palette(_)
+                | bridge::GuiChange::Primaries(_)
+                | bridge::GuiChange::Curve(_)
+                | bridge::GuiChange::CurveMode(_)
+                | bridge::GuiChange::CurveSplines(_)
+                | bridge::GuiChange::CurveHistogram(_)
+                | bridge::GuiChange::CurveExpanded(_)
+                | bridge::GuiChange::SoftClip(_)
+                | bridge::GuiChange::Window(_)
+                | bridge::GuiChange::TrackerFinds(_)
+                | bridge::GuiChange::TrackerFrame(_)
+                | bridge::GuiChange::TrackerHeight(_)
+                | bridge::GuiChange::TrackerZoom(_)
+                | bridge::GuiChange::MaskSettings(_)
+                | bridge::GuiChange::MaskOverlay(_)
+                | bridge::GuiChange::ShowStrokes(_)
+                | bridge::GuiChange::Element(_)
+                | bridge::GuiChange::PathTool(_)
+                | bridge::GuiChange::JobDetails(_)
+                | bridge::GuiChange::ShowAllProjects(_)
+                | bridge::GuiChange::ReviewBeforeUpload(_)
+                | bridge::GuiChange::RefreshQueue
+                | bridge::GuiChange::Clips(_)
+                | bridge::GuiChange::ClipLabel(_)
+                | bridge::GuiChange::MixerVca(_)
+                | bridge::GuiChange::Deselect
+                | bridge::GuiChange::Target(_)
+                | bridge::GuiChange::EditTool(_)
+                | bridge::GuiChange::LayoutLock(_)
+                | bridge::GuiChange::LayoutSaved { .. }
+                | bridge::GuiChange::LayoutDeleted(_) => {}
             }
         }
         Ok(())

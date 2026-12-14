@@ -426,17 +426,19 @@ if [[ -n "$long" ]]; then
 fi
 
 step "window panels"
-# Each panel of the window has its own folder and keeps its values private. The
+# Each panel of the window has its own folder and keeps its values private. In a
+# file beside the folders, such as viewer.rs, pub(super) is open to all panels. The
 # functions that other panels may call are counted: lower the number when you
 # close one, and do not raise it.
 most_open=843
 window=crates/vidcut-window/src
 open_values=$(
   while IFS=: read -r f name; do
-    awk -v start="struct $name {" '
+    case $f in */*) beside=0 ;; *) beside=1 ;; esac
+    awk -v start="struct $name {" -v beside="$beside" '
       index($0, start) { inside = 1; found = 1; next }
       inside && /^}/ { inside = 0 }
-      inside && /^ *pub(\(crate\))? / { printf "%s:%d: %s\n", FILENAME, FNR, $0 }
+      inside && (/^ *pub(\(crate\))? / || (beside && /^ *pub/)) { printf "%s:%d: %s\n", FILENAME, FNR, $0 }
       END { if (!found) printf "%s: %s is gone\n", FILENAME, start }' "$window/$f"
   done <<'PANELS'
 timeline/mod.rs:TimelineView
