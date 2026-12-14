@@ -102,6 +102,7 @@ pub(super) struct ClipTable {
     ends: Shared<BTreeSet<(String, i64, u32)>>,
     opened: Shared<BTreeSet<u32>>,
     masks: Shared<BTreeSet<u32>>,
+    marked: Shared<BTreeSet<u32>>,
     link_spread_base: i64,
     link_spread_slack: i64,
     pub(super) dirty_links: Vec<u32>,
@@ -600,6 +601,7 @@ impl ClipTable {
         self.follow(no);
         self.hold(no);
         self.mask(no);
+        self.mark(no);
         if let Some(l) = link
             && self.dirty_links.last() != Some(&l)
         {
@@ -613,6 +615,8 @@ impl ClipTable {
         self.unname(no);
         self.unfollow(no);
         self.set_masked(no, false);
+        self.set_marked(no, false);
+        self.opened.remove(&no.0);
         for (id, end) in std::mem::take(&mut self.meta_mut(no).ends) {
             self.ends.remove(&(id, end, no.0));
         }
@@ -647,6 +651,8 @@ impl ClipTable {
         self.unname(no);
         self.unfollow(no);
         self.set_masked(no, false);
+        self.set_marked(no, false);
+        self.opened.remove(&no.0);
         for (id, end) in std::mem::take(&mut self.meta_mut(no).ends) {
             self.ends.remove(&(id, end, no.0));
         }
@@ -783,7 +789,37 @@ impl ClipTable {
     }
 
     pub(crate) fn markers_mut(&mut self, no: ClipNo) -> Option<&mut Vec<Marker>> {
+        self.extras.get(no.0)?;
+        if !self.opened.contains(&no.0) {
+            self.opened.insert(no.0);
+        }
         self.extras.get_mut(no.0).map(|e| &mut e.as_mut().markers)
+    }
+
+    pub(crate) fn count_clip_markers(&self, ids: &std::collections::HashSet<&str>) -> usize {
+        if ids.is_empty() {
+            return 0;
+        }
+        let count_slot = |no: u32| -> usize {
+            if !matches!(self.slots.get(no), Some(Slot::Held(_))) {
+                return 0;
+            }
+            self.extras_of(ClipNo(no))
+                .markers
+                .iter()
+                .filter(|k| ids.contains(k.id.as_str()))
+                .count()
+        };
+        let mut n = 0usize;
+        for &no in &*self.marked {
+            n += count_slot(no);
+        }
+        for &no in &*self.opened {
+            if !self.marked.contains(&no) {
+                n += count_slot(no);
+            }
+        }
+        n
     }
 
     pub(crate) fn lone(&self) -> Vec<ClipNo> {
@@ -808,7 +844,11 @@ impl ClipTable {
     fn follow_opened(&mut self) {
         if !self.opened.is_empty() {
             for no in std::mem::take(&mut *self.opened) {
-                self.follow(ClipNo(no));
+                if matches!(self.slots.get(no), Some(Slot::Held(_))) {
+                    self.follow(ClipNo(no));
+                    self.mask(ClipNo(no));
+                    self.mark(ClipNo(no));
+                }
             }
         }
     }
@@ -927,6 +967,21 @@ impl ClipTable {
         }
         if pic_dirty {
             self.mask(no);
+        }
+        if extras_dirty {
+            self.mark(no);
+        }
+    }
+
+    fn mark(&mut self, no: ClipNo) {
+        self.set_marked(no, !self.extras_of(no).markers.is_empty());
+    }
+
+    fn set_marked(&mut self, no: ClipNo, on: bool) {
+        match on {
+            _ if on == self.marked.contains(&no.0) => {}
+            true => drop(self.marked.insert(no.0)),
+            false => drop(self.marked.remove(&no.0)),
         }
     }
 

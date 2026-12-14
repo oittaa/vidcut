@@ -1236,7 +1236,7 @@ impl Store {
                     let mut r = meta.redo;
                     for m in moved {
                         match m {
-                            Moved::Step(_) => {
+                            Moved::Step(_) | Moved::Deferred(_) => {
                                 u += 1;
                                 r = 0;
                             }

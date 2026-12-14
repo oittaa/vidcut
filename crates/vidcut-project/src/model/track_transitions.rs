@@ -31,6 +31,10 @@ impl Index {
 }
 
 impl Transitions {
+    pub fn same(&self, other: &Self) -> bool {
+        SharedVec::ptr_eq(&self.list, &other.list)
+    }
+
     pub fn places(&self, clip: &str) -> &[usize] {
         self.index.on.get(clip).map_or(&[], Vec::as_slice)
     }

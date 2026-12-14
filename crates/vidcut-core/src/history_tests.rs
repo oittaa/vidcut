@@ -360,3 +360,70 @@ fn steps_cache_incremental_advance_matches_sqlite_across_ops() {
         assert_eq!(*inc, *fresh);
     }
 }
+
+#[test]
+fn deferred_changes_resolve_identically_and_noop_skips_step() {
+    let mut f = Fixture::new(&[(10.0, true)]);
+    f.ok(req(
+        "edit.append",
+        json!({"media": "m1", "range": "0f..20f"}),
+    ));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("p.vidcut");
+    let store = crate::Store::create(&path, f.editor.project()).unwrap();
+    let (mut fid, mut dv) = (None, None);
+    let mut ed = store.load_live(&mut fid, &mut dv).unwrap();
+    let rev0 = ed.project().rev;
+    let noop = vidcut_commands::Envelope::from_json(req(
+        "clip.set",
+        json!({"clips": ["c1"], "enabled": true}),
+    ))
+    .unwrap();
+    ed.apply(noop, &f.env, None).unwrap();
+    assert_eq!(ed.project().rev, rev0);
+    assert!(ed.moved().is_empty());
+
+    let before = ed.project().clone();
+    let toggle = vidcut_commands::Envelope::from_json(req(
+        "clip.set",
+        json!({"clips": ["c1"], "enabled": false}),
+    ))
+    .unwrap();
+    ed.apply(toggle, &f.env, None).unwrap();
+    let mut after = ed.project().clone();
+    after.rev = before.rev;
+    after.edited = before.edited;
+    assert!(matches!(
+        ed.moved().last(),
+        Some(crate::editor::Moved::Deferred(_))
+    ));
+    let view = ed.history_view(1).unwrap();
+    let expected = vidcut_project::change::Change::between(
+        &serde_json::to_value(&before).unwrap(),
+        &serde_json::to_value(&after).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(view.undo[0].change, expected);
+
+    let pending = ed.take_unsent().unwrap();
+    for m in &pending.moved {
+        m.resolve();
+    }
+    let crate::BatchOutcome::Saved(ack) = store
+        .save_batch(
+            &mut fid,
+            &mut dv,
+            ed.saved_state(),
+            ed.db_generation(),
+            &pending.project,
+            &pending.moved,
+            pending.moved_count,
+        )
+        .unwrap()
+    else {
+        panic!("expected save");
+    };
+    ed.ack_saved(*ack);
+    let reloaded = crate::Store::open(&path).unwrap().load().unwrap();
+    assert_eq!(reloaded.history_view(1).unwrap().undo[0].change, expected);
+}

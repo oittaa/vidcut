@@ -153,6 +153,9 @@ impl SaveWorker {
                     self.commit_batch(epoch, jobs, project, &moved, moved_count);
                 }
                 SaveMsg::RetryIfUnchanged { pending, reply } => {
+                    for m in &pending.moved {
+                        m.resolve();
+                    }
                     let saved = match self.store.save_batch(
                         &mut self.file_id,
                         &mut self.data_version,
@@ -265,6 +268,9 @@ impl SaveWorker {
                 error: Error::internal("simulated write failure"),
             });
             return;
+        }
+        for m in moved {
+            m.resolve();
         }
         match self.store.save_batch(
             &mut self.file_id,

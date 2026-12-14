@@ -237,48 +237,50 @@ impl HistoryDb {
                 )
                 .map_err(|e| Error::internal(e.to_string()))?;
             for m in moved {
-                match m {
-                    Moved::Step(e) => {
-                        let mut step = e.step.clone();
-                        t.undo += 1;
-                        t.redo = 0;
-                        t.steps += 1;
-                        if step.id.is_none() {
-                            step.id = Some(t.next);
-                            t.next += 1;
-                        }
-                        let mut rel_owned = None;
-                        let change = if crate::store::change_has_paths(&e.change) {
-                            let mut c = e.change.clone();
-                            crate::store::relativize_change(&mut c, dir);
-                            rel_owned.insert(c)
-                        } else {
-                            &e.change
-                        };
-                        let step_json = serde_json::to_string(&step).map_err(json_err)?;
-                        let (change_blob, delta_len) = encode_delta(change, &e.powergrades)?;
-                        let bytes = step_json.len() + delta_len;
-                        stmt.execute(params![
-                            KIND_STEP,
-                            t.undo as i64,
-                            step.id.map(|id| id as i64),
-                            &step.label,
-                            step_json,
-                            change_blob
-                        ])
-                        .map_err(|err| Error::internal(err.to_string()))?;
-                        last_seq = tx.last_insert_rowid();
-                        events.push(StepEvent::PlaceAt(t.undo, step.clone()));
-                        added.push((
-                            last_seq,
-                            Entry {
-                                step,
-                                change: e.change.clone(),
-                                powergrades: e.powergrades.clone(),
-                            },
-                            bytes,
-                        ));
+                if let Some(e) = m.step_entry() {
+                    let mut step = e.step.clone();
+                    t.undo += 1;
+                    t.redo = 0;
+                    t.steps += 1;
+                    if step.id.is_none() {
+                        step.id = Some(t.next);
+                        t.next += 1;
                     }
+                    let mut rel_owned = None;
+                    let change = if crate::store::change_has_paths(&e.change) {
+                        let mut c = e.change.clone();
+                        crate::store::relativize_change(&mut c, dir);
+                        rel_owned.insert(c)
+                    } else {
+                        &e.change
+                    };
+                    let step_json = serde_json::to_string(&step).map_err(json_err)?;
+                    let (change_blob, delta_len) = encode_delta(change, &e.powergrades)?;
+                    let bytes = step_json.len() + delta_len;
+                    stmt.execute(params![
+                        KIND_STEP,
+                        t.undo as i64,
+                        step.id.map(|id| id as i64),
+                        &step.label,
+                        step_json,
+                        change_blob
+                    ])
+                    .map_err(|err| Error::internal(err.to_string()))?;
+                    last_seq = tx.last_insert_rowid();
+                    events.push(StepEvent::PlaceAt(t.undo, step.clone()));
+                    added.push((
+                        last_seq,
+                        Entry {
+                            step,
+                            change: e.change.clone(),
+                            powergrades: e.powergrades.clone(),
+                        },
+                        bytes,
+                    ));
+                    continue;
+                }
+                match m {
+                    Moved::Step(_) | Moved::Deferred(_) => unreachable!("handled above"),
                     Moved::Undo(n) => {
                         let n = (*n as usize).min(t.undo);
                         t.undo -= n;

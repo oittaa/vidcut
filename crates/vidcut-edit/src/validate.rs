@@ -244,6 +244,7 @@ fn same_ground(a: &Project, b: &Project) -> bool {
     a.media.same(&b.media)
         && a.settings == b.settings
         && a.bins == b.bins
+        && a.groups == b.groups
         && a.color_groups == b.color_groups
         && a.shared_nodes == b.shared_nodes
         && own(a) == own(b)
@@ -280,28 +281,108 @@ fn kept<T: PartialEq>(a: &[T], b: &[T]) -> bool {
     std::ptr::eq(a, b) || a == b
 }
 
+fn added_slice<'a, T: PartialEq>(was: &'a [T], now: &'a [T]) -> &'a [T] {
+    let pre = was.iter().zip(now).take_while(|(a, b)| a == b).count();
+    let suf = was[pre..]
+        .iter()
+        .rev()
+        .zip(now[pre..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    &now[pre..now.len() - suf]
+}
+
+fn unique_new_ids(p: &Project, known: &HashSet<&str>, new_ids: &HashSet<&str>) -> bool {
+    if new_ids.is_empty() {
+        return true;
+    }
+    if new_ids.iter().any(|id| known.contains(id)) {
+        return false;
+    }
+    let only = (new_ids.len() == 1)
+        .then(|| new_ids.iter().next().copied())
+        .flatten();
+    let matches = |id: &str| match only {
+        Some(target) => id == target,
+        None => new_ids.contains(id),
+    };
+    let mut total: usize = new_ids.iter().map(|id| p.tracks.nos(id).count()).sum();
+    total += p.tracks.count_clip_markers(new_ids);
+    for t in p.tracks.iter() {
+        total += t.head.transitions.iter().filter(|x| matches(&x.id)).count();
+    }
+    total += p.markers.iter().filter(|k| matches(&k.id)).count();
+    for t in &p.subtitles {
+        total += t.cues.iter().filter(|c| matches(&c.id)).count();
+    }
+    total == new_ids.len()
+}
+
 fn edits_fit(before: &Project, p: &Project) -> bool {
     let mut v = Vec::new();
     let known = whole(p, &mut v);
-    let mut names = Names::besides(&known.ids);
-    heads(p, &mut names, &mut v);
-    let clip_id = |id: &&str| p.tracks.find(id).is_some();
-    if !v.is_empty() || known.ids.iter().chain(&names.own).any(clip_id) {
+    heads_tracks(p, &mut v);
+    if !v.is_empty() || known.ids.iter().any(|id| p.tracks.find(id).is_some()) {
         return false;
     }
     let of = edited::sheets(p).next().and_then(|(_, of, _)| of);
     let Some((_, _, was)) = edited::sheets(before).find(|s| s.1 == of) else {
         return false;
     };
+    let mut new_ids: HashSet<&str> = HashSet::new();
+    for t in p.tracks.iter() {
+        let was_t = was.tracks.iter().find(|wt| wt.head.id == t.head.id);
+        if was_t.is_some_and(|wt| t.head.transitions.same(&wt.head.transitions)) {
+            continue;
+        }
+        let wl = was_t.map_or(&[][..], |wt| &*wt.head.transitions);
+        for x in added_slice(wl, &t.head.transitions) {
+            if !new_ids.insert(x.id.as_str()) {
+                return false;
+            }
+        }
+    }
+    if !std::ptr::eq(was.markers, p.markers.as_slice()) {
+        for k in added_slice(was.markers, &p.markers) {
+            if !new_ids.insert(k.id.as_str()) {
+                return false;
+            }
+        }
+    }
+    if !std::ptr::eq(was.subtitles, p.subtitles.as_slice()) {
+        for (i, t) in p.subtitles.iter().enumerate() {
+            subtitle_track_head(&p.subtitles, i, t, &mut v);
+            if !v.is_empty() {
+                return false;
+            }
+            if was
+                .subtitles
+                .get(i)
+                .is_some_and(|w| std::ptr::eq(w.cues.as_slice(), t.cues.as_slice()))
+            {
+                continue;
+            }
+            subtitle_cues(t, &mut v);
+            if !v.is_empty() {
+                return false;
+            }
+            let wc = was.subtitles.get(i).map_or(&[][..], |w| w.cues.as_slice());
+            for c in added_slice(wc, &t.cues) {
+                if !new_ids.insert(c.id.as_str()) {
+                    return false;
+                }
+            }
+        }
+    }
     if p.tracks.unmoved(was.tracks) {
         let mask = p.tracks.changed_columns(was.tracks);
         if mask.is_subset(ColMask::FLAGS) {
-            return true;
+            return unique_new_ids(p, &known.ids, &new_ids);
         }
         if mask.is_subset(ColMask::FLAGS | ColMask::LABELS) {
             let mut last_color: Option<*const Option<String>> = None;
             let mut last_group: Option<*const Option<String>> = None;
-            return !p.tracks.any_label_changed(was.tracks, |_, labels| {
+            let bad = p.tracks.any_label_changed(was.tracks, |_, labels| {
                 let c_ptr = std::ptr::from_ref(&*labels.color);
                 if last_color != Some(c_ptr) {
                     if let Some(color) = labels.color.as_deref()
@@ -322,12 +403,12 @@ fn edits_fit(before: &Project, p: &Project) -> bool {
                 }
                 false
             });
+            return !bad && unique_new_ids(p, &known.ids, &new_ids);
         }
     }
     let places: HashMap<&str, usize> = (p.tracks.iter().enumerate())
         .map(|(i, t)| (t.head.id.as_str(), i))
         .collect();
-    let mut new_markers = HashSet::new();
     let diff = p.tracks.diff(was.tracks);
     for e in diff.clips {
         let Some(now) = e.now else {
@@ -343,10 +424,16 @@ fn edits_fit(before: &Project, p: &Project) -> bool {
         if !(row.is_disjoint() || apart(row, now.at)) || p.tracks.nos(c.id).count() != 1 {
             return false;
         }
-        names.clip(c, &mut v);
-        let old = e.was.map_or(&[][..], |was| was.clip.markers);
-        let new = (c.markers.iter()).filter(|k| !old.iter().any(|o| o.id == k.id));
-        new_markers.extend(new.map(|k| k.id.as_str()));
+        if e.was.is_none_or(|was| was.clip.id != c.id) && !new_ids.insert(c.id.as_str()) {
+            return false;
+        }
+        if e.was.is_none_or(|was| was.clip.markers != c.markers) {
+            for k in c.markers {
+                if !new_ids.insert(k.id.as_str()) {
+                    return false;
+                }
+            }
+        }
         clip(p, (i, c), &known, &mut v);
         let held: Vec<&str> = e
             .was
@@ -369,13 +456,7 @@ fn edits_fit(before: &Project, p: &Project) -> bool {
             return false;
         }
     }
-    let held = |c: ClipRef<'_>| {
-        let markers = c.markers.iter();
-        markers
-            .filter(|k| new_markers.contains(k.id.as_str()))
-            .count()
-    };
-    new_markers.is_empty() || p.tracks.every_clip().map(held).sum::<usize>() == new_markers.len()
+    unique_new_ids(p, &known.ids, &new_ids)
 }
 
 fn apart(row: Clips<'_>, at: usize) -> bool {
@@ -598,7 +679,7 @@ fn whole<'a>(p: &'a Project, v: &mut Vec<String>) -> Known<'a> {
     Known { ids, groups }
 }
 
-fn heads<'a>(p: &'a Project, names: &mut Names<'a, '_>, v: &mut Vec<String>) {
+fn heads_tracks(p: &Project, v: &mut Vec<String>) {
     let mut seen_tracks = HashSet::new();
     let buses = p.buses();
     for b in buses.iter() {
@@ -660,9 +741,6 @@ fn heads<'a>(p: &'a Project, names: &mut Names<'a, '_>, v: &mut Vec<String>) {
         {
             v.push(format!("track {}: {}", t.id, e.message));
         }
-        for x in &t.head.transitions {
-            names.add(&x.id, v);
-        }
         if !t.layers.is_empty() && t.kind != TrackKind::Audio {
             v.push(format!("video track {} has layers", t.id));
         }
@@ -678,36 +756,60 @@ fn heads<'a>(p: &'a Project, names: &mut Names<'a, '_>, v: &mut Vec<String>) {
     if p.compound_path.is_empty() && p.track("V1").is_none() {
         v.push("no track V1".into());
     }
-    for k in &p.markers {
-        names.add(&k.id, v);
-    }
-    for (i, t) in p.subtitles.iter().enumerate() {
-        if t.id != format!("S{}", i + 1) {
-            v.push(format!("subtitle track {} in place {}", t.id, i + 1));
-        }
-        if p.subtitles[..i].iter().any(|o| o.shown) && t.shown {
-            v.push(format!("{} is shown with another subtitle track", t.id));
-        }
-        if let Err(e) = lookup::subtitles::checked_style(&t.style) {
-            v.push(format!("{}: {}", t.id, e.message));
-        }
-        let mut prev = None;
-        for c in &t.cues {
-            names.add(&c.id, v);
-            v.extend(values::cue(c));
-            if c.start < 0 {
-                v.push(format!("{}: starts before 0 ({})", c.id, c.start));
-            }
-            if prev.is_some_and(|s| c.start < s) {
-                v.push(format!("{}: out of order on {}", c.id, t.id));
-            }
-            prev = Some(c.start);
-        }
-    }
     if let (Some(i), Some(o)) = (p.marks.mark_in, p.marks.mark_out)
         && i >= o
     {
         v.push(format!("timeline In {i} is not before Out {o}"));
+    }
+}
+
+fn subtitle_track_head(
+    subtitles: &[vidcut_project::model::SubtitleTrack],
+    i: usize,
+    t: &vidcut_project::model::SubtitleTrack,
+    v: &mut Vec<String>,
+) {
+    if t.id != format!("S{}", i + 1) {
+        v.push(format!("subtitle track {} in place {}", t.id, i + 1));
+    }
+    if subtitles[..i].iter().any(|o| o.shown) && t.shown {
+        v.push(format!("{} is shown with another subtitle track", t.id));
+    }
+    if let Err(e) = lookup::subtitles::checked_style(&t.style) {
+        v.push(format!("{}: {}", t.id, e.message));
+    }
+}
+
+fn subtitle_cues(t: &vidcut_project::model::SubtitleTrack, v: &mut Vec<String>) {
+    let mut prev = None;
+    for c in &t.cues {
+        v.extend(values::cue(c));
+        if c.start < 0 {
+            v.push(format!("{}: starts before 0 ({})", c.id, c.start));
+        }
+        if prev.is_some_and(|s| c.start < s) {
+            v.push(format!("{}: out of order on {}", c.id, t.id));
+        }
+        prev = Some(c.start);
+    }
+}
+
+fn heads<'a>(p: &'a Project, names: &mut Names<'a, '_>, v: &mut Vec<String>) {
+    heads_tracks(p, v);
+    for t in p.tracks.iter() {
+        for x in &t.head.transitions {
+            names.add(&x.id, v);
+        }
+    }
+    for k in &p.markers {
+        names.add(&k.id, v);
+    }
+    for (i, t) in p.subtitles.iter().enumerate() {
+        subtitle_track_head(&p.subtitles, i, t, v);
+        for c in &t.cues {
+            names.add(&c.id, v);
+        }
+        subtitle_cues(t, v);
     }
 }
 
@@ -1097,5 +1199,108 @@ mod tests {
             .clips_mut(0)
             .shift_range(0..1, vidcut_project::time::MOST_FRAMES + 5);
         assert!(!edits_fit(&before, &after));
+    }
+
+    #[test]
+    fn after_edit_rejects_duplicate_ids_in_transitions_markers_cues_and_clips() {
+        use vidcut_project::model::{Cue, Kept, Marker, SubtitleTrack, Transition};
+        let mut base = Project::new(Settings::default());
+        let mut c0 = block_clip("c0".into(), (0, 30), None, None, true);
+        c0.markers.push(Marker {
+            id: "mk1".into(),
+            at: 5,
+            ..Marker::default()
+        });
+        let c1 = block_clip("c1".into(), (30, 30), None, None, true);
+        let mut t1 = Track::new("V1", TrackKind::Video);
+        t1.clips = vec![c0, c1].into();
+        t1.transitions.push(Transition {
+            id: "x1".into(),
+            from: Some("c0".into()),
+            to: Some("c1".into()),
+            before: 5,
+            after: 5,
+            otio: Kept::default(),
+        });
+        let mut t2 = Track::new("V2", TrackKind::Video);
+        t2.clips = vec![block_clip("c2".into(), (0, 20), None, None, true)].into();
+        base.tracks = vec![t1, t2].into();
+        base.markers.push(Marker {
+            id: "tm1".into(),
+            at: 10,
+            ..Marker::default()
+        });
+        base.subtitles = vec![SubtitleTrack {
+            id: "S1".into(),
+            cues: vec![Cue {
+                id: "q1".into(),
+                start: 0,
+                duration: 10,
+                text: "a".into(),
+                ..Cue::default()
+            }]
+            .into(),
+            ..SubtitleTrack::default()
+        }]
+        .into();
+
+        let mut dup_x = base.clone();
+        dup_x.tracks.track_mut(1).transitions.push(Transition {
+            id: "x1".into(),
+            from: Some("c2".into()),
+            to: None,
+            before: 4,
+            after: 0,
+            otio: Kept::default(),
+        });
+        assert!(!edits_fit(&base, &dup_x));
+        assert!(!after_edit(&base, &dup_x).is_empty());
+
+        let mut dup_m = base.clone();
+        dup_m.markers.push(Marker {
+            id: "mk1".into(),
+            at: 20,
+            ..Marker::default()
+        });
+        assert!(!edits_fit(&base, &dup_m));
+        assert!(!after_edit(&base, &dup_m).is_empty());
+
+        let mut dup_q = base.clone();
+        dup_q.subtitles[0].cues.push(Cue {
+            id: "q1".into(),
+            start: 10,
+            duration: 10,
+            text: "b".into(),
+            ..Cue::default()
+        });
+        assert!(!edits_fit(&base, &dup_q));
+        assert!(!after_edit(&base, &dup_q).is_empty());
+
+        let mut dup_cm = base.clone();
+        dup_cm.tracks.clip_mut(1, 0).markers.push(Marker {
+            id: "tm1".into(),
+            at: 2,
+            ..Marker::default()
+        });
+        assert!(!edits_fit(&base, &dup_cm));
+        assert!(!after_edit(&base, &dup_cm).is_empty());
+    }
+
+    #[test]
+    fn same_ground_holds_after_nesting_synced_on_timeline_edit() {
+        let mut before = Project::new(Settings::default());
+        let tl = before.new_timeline("Timeline 1".into(), String::new());
+        before.add_timeline(tl);
+        let mut t1 = Track::new("V1", TrackKind::Video);
+        t1.clips = vec![block_clip("c0".into(), (0, 30), None, None, true)].into();
+        before.tracks = vec![t1].into();
+        before.next_id.clip = 2;
+        vidcut_project::nesting::synced(&mut before);
+        let mut after = before.clone();
+        after.tracks.clip_mut(0, 0).enabled = false;
+        vidcut_project::nesting::synced(&mut after);
+        assert_ne!(before.nested, after.nested);
+        assert!(same_ground(&before, &after));
+        assert!(edits_fit(&before, &after));
     }
 }

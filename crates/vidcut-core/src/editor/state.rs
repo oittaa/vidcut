@@ -94,14 +94,103 @@ pub(crate) struct Labels {
     pub redo: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug)]
+pub struct PendingStep {
+    pub step: Step,
+    pub powergrades: Option<Box<PowerGradesDelta>>,
+    pair: Mutex<Option<(Project, Project)>>,
+    resolved: std::sync::OnceLock<Entry>,
+}
+
+impl PendingStep {
+    pub(crate) fn new(
+        step: Step,
+        powergrades: Option<Box<PowerGradesDelta>>,
+        before: Project,
+        after: Project,
+    ) -> Self {
+        Self {
+            step,
+            powergrades,
+            pair: Mutex::new(Some((before, after))),
+            resolved: std::sync::OnceLock::new(),
+        }
+    }
+
+    pub(crate) fn entry(&self) -> &Entry {
+        self.resolved.get_or_init(|| {
+            let (mut before, mut after) = self
+                .pair
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+                .expect("pending step resolved twice");
+            let same_sheet = before.sheet_key() == after.sheet_key();
+            let open_tracks = if same_sheet {
+                let td = after.tracks.diff(&before.tracks);
+                open_sheet_tracks(&before, &after, &td)
+            } else {
+                None
+            };
+            let change = changed_with(&mut before, &mut after, open_tracks);
+            debug_assert!(change.is_some());
+            Entry {
+                step: self.step.clone(),
+                change: change.unwrap_or_else(|| Change::Fields(BTreeMap::new())),
+                powergrades: self.powergrades.clone(),
+            }
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
 pub enum Moved {
     Step(Arc<Entry>),
+    Deferred(Arc<PendingStep>),
     Undo(u32),
     Redo(u32),
     Mark(Mark),
     Unmark(u64),
+}
+
+impl Moved {
+    pub fn resolve(&self) {
+        if let Self::Deferred(p) = self {
+            let _ = p.entry();
+        }
+    }
+
+    pub(crate) fn step_entry(&self) -> Option<&Entry> {
+        match self {
+            Self::Step(e) => Some(e),
+            Self::Deferred(p) => Some(p.entry()),
+            _ => None,
+        }
+    }
+}
+
+fn open_sheet_tracks(
+    before: &Project,
+    after: &Project,
+    td: &vidcut_project::model::TracksDiff<'_>,
+) -> Option<OpenSheetTracks> {
+    if let (Some(a), Some(b)) = (before.checked_out_compound(), after.checked_out_compound())
+        && a == b
+    {
+        return Some(OpenSheetTracks::Compound(
+            a.to_string(),
+            tracks_change_from_diff(&before.tracks, &after.tracks, true, td),
+        ));
+    }
+    if let (Some(a), Some(b)) = (before.checked_out_timeline(), after.checked_out_timeline())
+        && a == b
+    {
+        return Some(OpenSheetTracks::Timeline(
+            a.to_string(),
+            tracks_change_from_diff(&before.tracks, &after.tracks, false, td),
+        ));
+    }
+    None
 }
 
 pub struct PendingSave {
@@ -374,7 +463,7 @@ impl Editor {
         let (mut u, mut r) = self.base_counts;
         for m in &self.moved {
             match m {
-                Moved::Step(_) => (u, r) = (u + 1, 0),
+                Moved::Step(_) | Moved::Deferred(_) => (u, r) = (u + 1, 0),
                 Moved::Undo(n) => {
                     let n = (*n as usize).min(u);
                     (u, r) = (u - n, r + n);
@@ -453,6 +542,7 @@ impl Editor {
         for m in &self.moved {
             match m {
                 Moved::Step(e) => s.place(e.step.clone()),
+                Moved::Deferred(p) => s.place(p.step.clone()),
                 Moved::Undo(n) => s.back(*n as usize),
                 Moved::Redo(n) => s.forward(*n as usize),
                 Moved::Mark(m) => s.mark(m.clone()),
@@ -551,6 +641,10 @@ impl Editor {
             match m {
                 Moved::Step(e) => {
                     undo.push(of(e));
+                    redo.clear();
+                }
+                Moved::Deferred(p) => {
+                    undo.push(of(p.entry()));
                     redo.clear();
                 }
                 Moved::Undo(n) => shift(*n, &mut undo, &mut redo),
@@ -806,45 +900,52 @@ impl Editor {
         }
         let (clips, spans) =
             vidcut_commands::steps::places_with_diff(&self.project, &working, tracks_diff.as_ref());
-        let open_tracks = tracks_diff.as_ref().and_then(|td| {
-            if let (Some(a), Some(b)) = (
-                self.project.checked_out_compound(),
-                working.checked_out_compound(),
-            ) && a == b
-            {
-                return Some(OpenSheetTracks::Compound(
-                    a.to_string(),
-                    tracks_change_from_diff(&self.project.tracks, &working.tracks, true, td),
-                ));
-            }
-            if let (Some(a), Some(b)) = (
-                self.project.checked_out_timeline(),
-                working.checked_out_timeline(),
-            ) && a == b
-            {
-                return Some(OpenSheetTracks::Timeline(
-                    a.to_string(),
-                    tracks_change_from_diff(&self.project.tracks, &working.tracks, false, td),
-                ));
-            }
+        let tracks_changed = same_sheet
+            && (tracks_diff
+                .as_ref()
+                .is_some_and(|td| !td.clips.is_empty() || !td.shifted.is_empty())
+                || self.project.tracks.len() != working.tracks.len()
+                || (self.project.tracks.iter().zip(working.tracks.iter())).any(|(a, b)| {
+                    !a.head.transitions.same(&b.head.transitions)
+                        && a.head.transitions != b.head.transitions
+                }));
+        let deferred = self.db.is_some() && (!changes.is_empty() || tracks_changed);
+        let eager_change = if deferred {
+            drop(tracks_diff);
             None
-        });
-        drop(tracks_diff);
-        let change = match (
-            changed_with(&mut self.project, &mut working, open_tracks),
-            &pg_change,
-        ) {
-            (Some(c), _) => c,
-            (None, Some(_)) => Change::Fields(BTreeMap::new()),
-            (None, None) => {
-                return Ok(Response {
-                    rev: self.project.rev,
-                    changes,
-                    result,
-                    ..Response::default()
-                });
+        } else if changes.is_empty()
+            && !tracks_changed
+            && pg_change.is_none()
+            && self.project == working
+        {
+            return Ok(Response {
+                rev: self.project.rev,
+                changes,
+                result,
+                ..Response::default()
+            });
+        } else {
+            let open_tracks = tracks_diff
+                .as_ref()
+                .and_then(|td| open_sheet_tracks(&self.project, &working, td));
+            drop(tracks_diff);
+            match (
+                changed_with(&mut self.project, &mut working, open_tracks),
+                &pg_change,
+            ) {
+                (Some(c), _) => Some(c),
+                (None, Some(_)) => Some(Change::Fields(BTreeMap::new())),
+                (None, None) => {
+                    return Ok(Response {
+                        rev: self.project.rev,
+                        changes,
+                        result,
+                        ..Response::default()
+                    });
+                }
             }
         };
+        let after_for_change = deferred.then(|| working.clone());
         let powergrades = match pg_change {
             Some((held, delta)) => {
                 held.save(&[(delta.clone(), true)])?;
@@ -871,11 +972,20 @@ impl Editor {
             powergrades: powergrades.clone(),
             changes: Some(Arc::new(changes.clone())),
         };
-        self.push(Entry {
-            step: pushed_step,
-            change,
-            powergrades,
-        });
+        if let Some(after) = after_for_change {
+            self.moved.push(Moved::Deferred(Arc::new(PendingStep::new(
+                pushed_step,
+                powergrades,
+                prev.clone(),
+                after,
+            ))));
+        } else {
+            self.push(Entry {
+                step: pushed_step,
+                change: eager_change.expect("checked"),
+                powergrades,
+            });
+        }
         if self.db.is_none() {
             meta.step.id = self.history.undo.last().and_then(|e| e.step.id);
         }

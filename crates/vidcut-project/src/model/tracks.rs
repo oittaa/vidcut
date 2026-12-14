@@ -1239,6 +1239,10 @@ impl Tracks {
         self.table.may_be_masked()
     }
 
+    pub fn count_clip_markers(&self, ids: &std::collections::HashSet<&str>) -> usize {
+        self.table.count_clip_markers(ids)
+    }
+
     pub(crate) fn compound_ends(&self) -> Vec<(&str, i64)> {
         self.table.compound_ends()
     }
