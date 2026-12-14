@@ -1,56 +1,74 @@
 use std::path::Path;
-use std::time::Instant;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, anyhow};
 use serde_json::{Value, json};
+use vidcut_bridge::{Bridge, Card};
 use vidcut_commands::Envelope;
-use vidcut_core::store::FileId;
-use vidcut_core::{Editor, Store};
-use vidcut_engine::env::AvEnv;
+use vidcut_core::Store;
+use vidcut_engine::live;
+use vidcut_media::card::device;
 use vidcut_project::model::{Clip, TrackView};
 
 const ROUNDS: usize = 9;
 const STEP: i64 = 12;
+const REST: Duration = Duration::from_millis(250);
 
 struct Open {
+    live: Bridge,
+    news: Receiver<()>,
     store: Store,
-    editor: Editor,
-    env: AvEnv,
-    id: Option<FileId>,
-    version: Option<i64>,
 }
 
 impl Open {
-    fn apply(&mut self, method: &str, params: &Value) -> Result<[f64; 2]> {
+    fn rev(&self) -> u64 {
+        self.live.snapshot().project().map_or(0, |p| p.rev)
+    }
+
+    fn apply(&self, method: &str, params: &Value) -> Result<[f64; 3]> {
+        std::thread::sleep(REST);
+        while self.news.try_recv().is_ok() {}
         let request = serde_json::from_value(json!({ "method": method, "params": params }))?;
-        let start = Instant::now();
-        let mut edited = 0.0;
-        let out = self.store.mutate_live(
-            &mut self.id,
-            &mut self.version,
-            &mut self.editor,
-            1,
-            |editor| {
-                let done = editor.apply(Envelope::new(request), &self.env, Some(0));
-                edited = start.elapsed().as_secs_f64() * 1000.0;
-                done
-            },
-        );
-        let whole = start.elapsed().as_secs_f64() * 1000.0;
-        let wrong = |e: vidcut_project::Error| anyhow!("{method}: {}", e.message);
-        let out = out.map_err(wrong)?;
-        out.result.map_err(wrong)?;
-        out.saved.context("nothing was saved")?.map_err(wrong)?;
-        Ok([edited, whole - edited])
+        let (was, start) = (self.rev(), Instant::now());
+        let passed = || start.elapsed().as_secs_f64() * 1000.0;
+        self.live.send(Envelope::new(request));
+        while self.rev() == was {
+            let seen = self.news.recv_timeout(super::PATIENCE);
+            seen.with_context(|| format!("{method}: vidcut does not answer"))?;
+        }
+        let shown = passed();
+        super::call(&*self.live, "bins.list", json!({}))?;
+        let answers = passed();
+        let now = self.rev();
+        while self.store.rev().map_err(|e| anyhow!(e.message))? < now {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Ok([shown, answers, passed()])
     }
 }
 
 pub fn time(project: &Path) -> Result<()> {
-    let wrong = |e: vidcut_project::Error| anyhow!(e.message);
-    let store = Store::open(project).map_err(wrong)?;
-    let (mut id, mut version) = (None, None);
-    let editor = store.load_live(&mut id, &mut version).map_err(wrong)?;
-    let tracks = editor.project().tracks.iter();
+    let (tell, news) = channel();
+    let (adapter, device, queue) = device("gui_speed", None).map_err(|e| anyhow!(e))?;
+    let card = Card {
+        device,
+        queue,
+        adapter: adapter.get_info(),
+    };
+    let wake = Arc::new(move || {
+        let _ = tell.send(());
+    });
+    let start = live::for_window(Some(project.to_path_buf()));
+    let started = start(&card, wake, Arc::new(super::NoWindow));
+    let (live, session) = (started.engine, started.session);
+    while live.snapshot().project().is_none() {
+        news.recv_timeout(super::PATIENCE)?;
+    }
+    let snap = live.snapshot();
+    let p = snap.project().context("no project")?;
+    let tracks = p.tracks.iter();
     let all: Vec<String> = tracks.flat_map(|t| t.clips).map(|c| c.id.clone()).collect();
     let cut = |t: TrackView<'_>| {
         let bare = |c: &Clip| {
@@ -64,15 +82,10 @@ pub fn time(project: &Path) -> Result<()> {
             .find(|([a, b], c)| a.end() == b.start && c.start > b.end() + STEP && bare(b))
             .map(|([_, b], _)| (b.id.clone(), b.start, b.duration))
     };
-    let (one, start, length) =
-        cut(editor.project().tracks.at(0)).context("no clip on V1 fits the edits")?;
-    let mut open = Open {
-        store,
-        editor,
-        env: AvEnv::for_project(project),
-        id,
-        version,
-    };
+    let (one, start, length) = cut(p.tracks.at(0)).context("no clip on V1 fits the edits")?;
+    drop(snap);
+    let store = Store::open(project).map_err(|e| anyhow!(e.message))?;
+    let open = Open { live, news, store };
     let edits = [
         (
             "Switch one clip off",
@@ -130,19 +143,24 @@ pub fn time(project: &Path) -> Result<()> {
             "clip.set",
             json!({ "clips": all, "enabled": false }),
         ),
+        (
+            "Switch one clip off (after)",
+            "clip.set",
+            json!({ "clips": [one], "enabled": false }),
+        ),
     ];
     println!("ms, the middle and the slowest of {ROUNDS} runs");
     print!("{:<34}", "");
-    for part in ["edit", "saving", "undo", "saving"] {
+    for part in ["shown", "answers", "saved", "undo", "answers", "saved"] {
         print!("{part:>9}{:>9}", "slowest");
     }
     println!();
     for (name, method, params) in edits {
-        let mut times: [Vec<f64>; 4] = Default::default();
+        let mut times: [Vec<f64>; 6] = Default::default();
         for _ in 0..ROUNDS {
-            let [edit, saving] = open.apply(method, &params)?;
-            let [undo, back] = open.apply("history.undo", &json!({}))?;
-            for (list, ms) in times.iter_mut().zip([edit, saving, undo, back]) {
+            let edit = open.apply(method, &params)?;
+            let undo = open.apply("history.undo", &json!({}))?;
+            for (list, ms) in times.iter_mut().zip(edit.into_iter().chain(undo)) {
                 list.push(ms);
             }
         }
@@ -153,5 +171,7 @@ pub fn time(project: &Path) -> Result<()> {
         }
         println!();
     }
+    open.live.shutdown();
+    let _ = session.join();
     Ok(())
 }
