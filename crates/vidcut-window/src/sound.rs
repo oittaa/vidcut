@@ -43,19 +43,44 @@ impl SoundUi {
             ..Default::default()
         }
     }
+
+    pub(crate) fn switch_project(&mut self) {
+        self.compressor = None;
+        self.clip_equalizer = None;
+        self.plugin = None;
+    }
 }
 
 impl SoundUi {
     pub(crate) fn opened(&self, panel: GuiPanel) -> Option<bool> {
-        (panel == GuiPanel::BusFormat).then(|| self.mixer.bus_format.is_some())
+        Some(match panel {
+            GuiPanel::BusFormat => self.mixer.bus_format.is_some(),
+            GuiPanel::BusAssign => self.bus_assign_open(),
+            GuiPanel::VcaAssign => self.vca_assign_open(),
+            GuiPanel::Equalizer => self.track_equalizer_open(),
+            GuiPanel::Dynamics => self.track_dynamics_open(),
+            GuiPanel::BusSends => self.bus_sends_open(),
+            GuiPanel::Pan => self.track_pan_open(),
+            GuiPanel::DialogueLeveler => self.track_leveler_open(),
+            GuiPanel::Plugin => self.plugin_open(),
+            _ => return None,
+        })
     }
 
     pub(crate) fn close(&mut self, panel: GuiPanel) -> bool {
-        let mine = panel == GuiPanel::BusFormat;
-        if mine {
-            self.mixer.bus_format = None;
+        match panel {
+            GuiPanel::BusFormat => self.mixer.bus_format = None,
+            GuiPanel::BusAssign => self.close_bus_assign(),
+            GuiPanel::VcaAssign => self.close_vca_assign(),
+            GuiPanel::Equalizer => self.close_track_equalizer(),
+            GuiPanel::Dynamics => self.close_track_dynamics(),
+            GuiPanel::BusSends => self.close_bus_sends(),
+            GuiPanel::Pan => self.close_track_pan(),
+            GuiPanel::DialogueLeveler => self.close_track_leveler(),
+            GuiPanel::Plugin => self.close_plugin(),
+            _ => return false,
         }
-        mine
+        true
     }
 
     pub(crate) fn change(&mut self, change: GuiChange) -> Option<GuiChange> {

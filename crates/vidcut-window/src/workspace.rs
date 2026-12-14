@@ -523,7 +523,10 @@ impl Workspace {
             .shows(self.snap.project.as_ref().map(|p| &p.path))
         {
             let path = self.snap.project.as_ref().map(|p| p.path.clone());
-            self.inspector.forget_clip();
+            self.inspector.switch_project();
+            self.sound.switch_project();
+            self.text.switch_project();
+            self.viewer.switch_project();
             self.timeline.switch_project(path);
             self.color.switch_project();
             self.export.switch_project();
@@ -570,28 +573,18 @@ impl Workspace {
             || self.text.close(panel)
             || self.dialogs.close(panel)
             || self.viewer.close(panel)
+            || self.pool.close(panel)
         {
             return;
         }
         match panel {
-            GuiPanel::BusAssign => self.sound.close_bus_assign(),
-            GuiPanel::VcaAssign => self.sound.close_vca_assign(),
             GuiPanel::CommandPalette => self.pages.close_palette(),
-            GuiPanel::SyncClips => self.pool.close_sync_clips(),
-            GuiPanel::Metadata => self.pool.show_metadata_strip(false),
-            GuiPanel::ClipInfo => self.pool.close_clip_info(),
             GuiPanel::TitleText => self.stop_title_text(),
             GuiPanel::TextPlusText => self.stop_text_plus_text(),
             GuiPanel::SelectTool => self.color.close_select_tool(),
             GuiPanel::EffectsSearch => self.library.close_effects_search(),
-            GuiPanel::Equalizer => self.sound.close_track_equalizer(),
-            GuiPanel::Dynamics => self.sound.close_track_dynamics(),
             GuiPanel::PathSettings => self.inspector.close_path_settings(),
-            GuiPanel::BusSends => self.sound.close_bus_sends(),
-            GuiPanel::Pan => self.sound.close_track_pan(),
-            GuiPanel::DialogueLeveler => self.sound.close_track_leveler(),
             GuiPanel::Insert => self.close_insert(),
-            GuiPanel::Plugin => self.sound.close_plugin(),
             _ if !self.left_open(panel) => {}
             GuiPanel::Generators if self.library.effects_shown() => {}
             GuiPanel::Media => self.desk.left = LeftTab::Hidden,
@@ -626,22 +619,14 @@ impl Workspace {
         match panel {
             GuiPanel::AudioTrack | GuiPanel::Offline => known == Some(true) && self.two_viewers(),
             _ if known.is_some() => known == Some(true),
-            GuiPanel::BusAssign => self.sound.bus_assign_open(),
-            GuiPanel::VcaAssign => self.sound.vca_assign_open(),
             GuiPanel::SmartReframe => self.viewer.reframe_shown(),
             GuiPanel::EffectsOverlay => self.viewer.effects_overlay_shown(),
             GuiPanel::TitleText => self.viewer.typing_title_text(),
             GuiPanel::TextPlusText => self.inspector.typing_text_plus_text(),
             GuiPanel::SelectTool => self.color.select_tool_open(),
             GuiPanel::EffectsSearch => self.library.effects_search_open(),
-            GuiPanel::Equalizer => self.sound.track_equalizer_open(),
-            GuiPanel::Dynamics => self.sound.track_dynamics_open(),
             GuiPanel::PathSettings => self.inspector.path_settings_open(),
-            GuiPanel::BusSends => self.sound.bus_sends_open(),
-            GuiPanel::Pan => self.sound.track_pan_open(),
-            GuiPanel::DialogueLeveler => self.sound.track_leveler_open(),
             GuiPanel::Insert => self.insert_open(),
-            GuiPanel::Plugin => self.sound.plugin_open(),
             GuiPanel::Effects => self.left_open(panel) && self.library.effects_shown(),
             GuiPanel::Generators => self.left_open(panel) && !self.library.effects_shown(),
             _ => self.left_open(panel),

@@ -313,11 +313,11 @@ impl Workspace {
 }
 
 impl crate::sound::SoundUi {
-    pub(crate) fn close_track_equalizer(&mut self) {
+    pub(super) fn close_track_equalizer(&mut self) {
         self.track_equalizer = TrackEqualizerUi::default();
     }
 
-    pub(crate) fn track_equalizer_open(&self) -> bool {
+    pub(super) fn track_equalizer_open(&self) -> bool {
         self.track_equalizer.open.is_some()
     }
 }

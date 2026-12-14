@@ -289,7 +289,7 @@ Done when:
 - [x] No test is lost.
 - [x] The window test is as fast as before the split.
 
-Results: 12 panels: timeline, viewer, pool, library, inspector, text, color, keyframe_editor, sound, export, pages, dialogs. No data open to another panel, at most 843 open functions. Normal frames as fast as master. Longest wait 45 ms, master 35 ms: for the speed work later. No test is lost.
+Results: 12 panels: timeline, viewer, pool, library, inspector, text, color, keyframe_editor, sound, export, pages, dialogs. No data open to another panel, at most 831 open functions. Normal frames as fast as master. Longest wait 45 ms, master 35 ms: for the speed work later. No test is lost.
 
 Not worked out yet: the pieces themselves. No code changes before the owner agrees.
 

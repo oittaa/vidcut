@@ -3079,8 +3079,14 @@ impl PoolUi {
         })
     }
 
-    pub(crate) fn close_clip_info(&mut self) {
-        self.clip_info.open = false;
+    pub(crate) fn close(&mut self, panel: GuiPanel) -> bool {
+        match panel {
+            GuiPanel::SyncClips => self.close_sync_clips(),
+            GuiPanel::Metadata => self.show_metadata_strip(false),
+            GuiPanel::ClipInfo => self.clip_info.open = false,
+            _ => return false,
+        }
+        true
     }
 
     pub(crate) fn asking(&self) -> bool {

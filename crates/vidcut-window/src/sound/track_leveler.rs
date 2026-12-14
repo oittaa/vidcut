@@ -735,12 +735,12 @@ impl Workspace {
 }
 
 impl crate::sound::SoundUi {
-    pub(crate) fn close_track_leveler(&mut self) {
+    pub(super) fn close_track_leveler(&mut self) {
         self.track_leveler.open = None;
         self.track_leveler.gain = None;
     }
 
-    pub(crate) fn track_leveler_open(&self) -> bool {
+    pub(super) fn track_leveler_open(&self) -> bool {
         self.track_leveler.open.is_some()
     }
 }

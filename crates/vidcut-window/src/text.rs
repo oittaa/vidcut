@@ -31,6 +31,16 @@ impl TextUi {
         })
     }
 
+    pub(crate) fn switch_project(&mut self) {
+        self.adding = None;
+        self.cue_dialog = None;
+        self.cue_landings.clear();
+        self.cue_listed = None;
+        self.track_dialog = None;
+        self.files = None;
+        self.subtitles_sent = None;
+    }
+
     pub(crate) fn close(&mut self, panel: GuiPanel) -> bool {
         match panel {
             GuiPanel::Transcription => self.transcription.open = false,

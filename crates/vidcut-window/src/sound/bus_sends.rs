@@ -363,11 +363,11 @@ fn send_card(
 }
 
 impl crate::sound::SoundUi {
-    pub(crate) fn close_bus_sends(&mut self) {
+    pub(super) fn close_bus_sends(&mut self) {
         self.mixer.bus_sends = BusSendsUi::default();
     }
 
-    pub(crate) fn bus_sends_open(&self) -> bool {
+    pub(super) fn bus_sends_open(&self) -> bool {
         self.mixer.bus_sends.open.is_some()
     }
 }

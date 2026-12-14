@@ -255,8 +255,14 @@ impl Inspector {
         self.pinned.is_some()
     }
 
-    pub(crate) fn forget_clip(&mut self) {
+    pub(crate) fn switch_project(&mut self) {
         (self.pinned, self.seen) = (None, None);
+        self.noise = None;
+        self.reverb = None;
+        self.leveler = None;
+        self.steady = None;
+        self.title_dialog = None;
+        self.adding_title = None;
     }
 
     pub(crate) fn looks(&mut self) -> &mut crate::inspector::looks::Looks {

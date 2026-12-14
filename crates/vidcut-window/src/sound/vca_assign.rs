@@ -331,11 +331,11 @@ impl Workspace {
 }
 
 impl crate::sound::SoundUi {
-    pub(crate) fn close_vca_assign(&mut self) {
+    pub(super) fn close_vca_assign(&mut self) {
         self.mixer.vca_assign = None;
     }
 
-    pub(crate) fn vca_assign_open(&self) -> bool {
+    pub(super) fn vca_assign_open(&self) -> bool {
         self.mixer.vca_assign.is_some()
     }
 }

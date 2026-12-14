@@ -288,11 +288,11 @@ impl Workspace {
 }
 
 impl crate::sound::SoundUi {
-    pub(crate) fn close_track_pan(&mut self) {
+    pub(super) fn close_track_pan(&mut self) {
         self.track_pan = TrackPanUi::default();
     }
 
-    pub(crate) fn track_pan_open(&self) -> bool {
+    pub(super) fn track_pan_open(&self) -> bool {
         self.track_pan.open.is_some()
     }
 

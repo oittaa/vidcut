@@ -434,6 +434,16 @@ impl TimelineView {
             heard: self.heard,
             zoomed: self.zoomed,
             board: std::mem::take(&mut self.board),
+            target: self.target.take(),
+            trim_anchor: self.trim_anchor.take(),
+            smart_switch: self.smart_switch.take(),
+            source_controls: std::mem::take(&mut self.source_controls),
+            index: std::mem::take(&mut self.index),
+            automation: std::mem::take(&mut self.automation),
+            vca_tracks: std::mem::take(&mut self.vca_tracks),
+            title_thumbs: std::mem::take(&mut self.title_thumbs),
+            video_only: self.video_only,
+            audio_only: self.audio_only,
             project,
             ..Self::default()
         };

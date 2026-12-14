@@ -117,6 +117,11 @@ impl ViewerUi {
             ..Default::default()
         }
     }
+
+    pub(crate) fn switch_project(&mut self) {
+        self.picture_grab = Default::default();
+        self.title_grab = Default::default();
+    }
 }
 
 fn viewer_background_path() -> std::path::PathBuf {

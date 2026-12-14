@@ -430,7 +430,7 @@ step "window panels"
 # file beside the folders, such as viewer.rs, pub(super) is open to all panels. The
 # functions that other panels may call are counted: lower the number when you
 # close one, and do not raise it.
-most_open=843
+most_open=831
 window=crates/vidcut-window/src
 open_values=$(
   while IFS=: read -r f name; do

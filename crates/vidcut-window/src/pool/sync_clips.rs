@@ -776,7 +776,7 @@ impl Workspace {
 }
 
 impl crate::pool::PoolUi {
-    pub(crate) fn close_sync_clips(&mut self) {
+    pub(super) fn close_sync_clips(&mut self) {
         let s = &mut self.sync_clips;
         if let Some((_, ask)) = &s.waiting {
             ask.stop();

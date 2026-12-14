@@ -890,13 +890,13 @@ impl crate::sound::SoundUi {
         ));
     }
 
-    pub(crate) fn close_plugin(&mut self) {
+    pub(super) fn close_plugin(&mut self) {
         if self.plugin.as_ref().is_some_and(|d| d.on_clip()) {
             self.plugin = None;
         }
     }
 
-    pub(crate) fn plugin_open(&self) -> bool {
+    pub(super) fn plugin_open(&self) -> bool {
         self.plugin.as_ref().is_some_and(|d| d.on_clip())
     }
 }

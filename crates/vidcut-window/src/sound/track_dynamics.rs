@@ -761,11 +761,11 @@ impl Workspace {
 }
 
 impl crate::sound::SoundUi {
-    pub(crate) fn close_track_dynamics(&mut self) {
+    pub(super) fn close_track_dynamics(&mut self) {
         self.track_dynamics = TrackDynamicsUi::default();
     }
 
-    pub(crate) fn track_dynamics_open(&self) -> bool {
+    pub(super) fn track_dynamics_open(&self) -> bool {
         self.track_dynamics.open.is_some()
     }
 }
