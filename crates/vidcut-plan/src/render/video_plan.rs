@@ -84,12 +84,10 @@ impl VideoLane<'_> {
     }
 
     pub(super) fn drawn_flat(&self, flat: &[usize]) -> bool {
-        self.inner.is_some_and(|i| {
-            i.nests
-                .iter()
-                .flat_map(|n| &n.outer)
-                .any(|a| flat.contains(&a.opened))
-        })
+        let nests = self.inner.filter(|_| !flat.is_empty()).map(|i| &i.nests);
+        (nests.into_iter().flatten())
+            .flat_map(|n| &n.outer)
+            .any(|a| flat.contains(&a.opened))
     }
 }
 
@@ -381,10 +379,9 @@ impl<'a> Span<'a> {
     }
 
     fn playing(&self) -> Option<&'a transitions::Playing<'a>> {
-        self.lane
-            .played
-            .iter()
-            .find(|d| d.frames.0 <= self.now && self.now < d.frames.1)
+        let played = &self.lane.played;
+        let at = played.partition_point(|d| d.frames.1 <= self.now);
+        played.get(at).filter(|d| d.frames.0 <= self.now)
     }
 
     fn laid(&self, c: &Clip, nest: Option<&Nest>, crossed: &[Placed]) -> Result<VideoPiece> {

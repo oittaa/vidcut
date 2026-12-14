@@ -312,7 +312,7 @@ pub(super) fn touches_compound(p: &Project, t: TrackView<'_>, x: &Transition) ->
     [&x.from, &x.to]
         .into_iter()
         .flatten()
-        .any(|id| t.clips.iter().any(|c| &c.id == id && plays_inside(p, c)))
+        .any(|id| t.clip(id).is_some_and(|c| plays_inside(p, c)))
 }
 
 pub(super) fn nest_in<'a>(
