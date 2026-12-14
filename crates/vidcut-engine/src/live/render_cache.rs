@@ -20,7 +20,7 @@ const FAIL_STREAK: u32 = 3;
 
 pub(crate) enum Event {
     Scanned(Index),
-    Planned(Option<Whole>),
+    Planned(u64, Option<Whole>),
     Slow {
         job: Arc<AtomicBool>,
         decodes: HashMap<PathBuf, bool>,
@@ -102,9 +102,13 @@ fn planned(project: &Project, upscale: bool) -> vidcut_project::Result<Planned> 
 }
 
 pub(crate) struct Whole {
-    base: Planned,
-    fresh: bool,
+    changed: Option<Planned>,
     parts: Vec<Part>,
+}
+
+struct Wanted {
+    project: Project,
+    edited: bool,
 }
 
 pub(super) struct Background {
@@ -117,7 +121,8 @@ pub(super) struct Background {
     upscale: bool,
     base: Option<Planned>,
     planning: bool,
-    next: Option<Project>,
+    edits: u64,
+    next: Option<Wanted>,
     mark: Option<Mark>,
     touched: u64,
     seen: u64,
@@ -186,6 +191,7 @@ impl Background {
             upscale: prefs.viewer.upscale,
             base: None,
             planning: false,
+            edits: 0,
             next: None,
             mark: None,
             touched: 0,
@@ -292,15 +298,28 @@ impl Background {
 
     pub(super) fn plan(&mut self, project: &Project, upscale: bool) -> bool {
         self.upscale = upscale;
+        self.edits += 1;
         if project.settings.render_cache == Mode::Off || project.end() == 0 {
-            self.stop();
-            self.base = None;
             self.next = None;
-            return self.show(Vec::new());
+            return self.take(None);
         }
-        self.next = Some(project.clone());
-        self.plan_next();
+        self.want(project, true);
         false
+    }
+
+    pub(super) fn recount(&mut self, project: &Project) {
+        if self.planning || self.base.is_some() {
+            self.want(project, false);
+        }
+    }
+
+    fn want(&mut self, project: &Project, edited: bool) {
+        let edited = edited || self.next.as_ref().is_some_and(|w| w.edited);
+        self.next = Some(Wanted {
+            project: project.clone(),
+            edited,
+        });
+        self.plan_next();
     }
 
     pub(super) fn kept(&mut self, project: &Project) -> Option<Kept> {
@@ -317,43 +336,51 @@ impl Background {
         if self.planning {
             return;
         }
-        let Some(project) = self.next.take() else {
+        let Some(Wanted { project, edited }) = self.next.take() else {
             return;
         };
-        let (tx, kept, old, upscale) = (
-            self.tx.clone(),
-            self.kept.clone(),
-            self.base.clone(),
-            self.upscale,
-        );
+        let (tx, kept, held) = (self.tx.clone(), self.kept.clone(), self.base.clone());
+        let (edits, upscale) = (self.edits, self.upscale);
         let job = move || {
-            let whole = planned(&project, upscale).ok().map(|base| Whole {
-                fresh: old != Some(base.clone()),
+            let same = held.clone().filter(|_| !edited);
+            let base = same.map_or_else(|| planned(&project, upscale), Ok).ok();
+            let whole = base.map(|base| Whole {
                 parts: kept.parts(&project, &base.0),
-                base,
+                changed: (held.as_ref() != Some(&base)).then_some(base),
             });
-            let _ = tx.send(Msg::RenderCache(Event::Planned(whole)));
+            let _ = tx.send(Msg::RenderCache(Event::Planned(edits, whole)));
         };
         self.planning =
             vidcut_project::threads::spawn("vidcut-render-plan", Work::Job, job).is_ok();
     }
 
-    fn take(&mut self, whole: Whole) {
-        if whole.fresh {
-            self.base = Some(whole.base);
-            self.done = false;
-            self.stop();
-            self.kept.lock().unblock();
-            self.error = None;
-        }
-        self.show(whole.parts);
+    fn take(&mut self, whole: Option<Whole>) -> bool {
+        let (changed, parts) = match whole {
+            Some(Whole {
+                changed: None,
+                parts,
+            }) => return self.show(parts),
+            Some(Whole { changed, parts }) => (changed, parts),
+            None => (None, Vec::new()),
+        };
+        self.base = changed;
+        self.done = false;
+        self.stop();
+        self.kept.lock().unblock();
+        self.error = None;
+        self.show(parts)
     }
 
     fn whole(&mut self, project: &Project) -> Option<Arc<RenderPlan>> {
         if self.planning || self.base.is_none() {
             let mut project = project.clone();
             vidcut_core::editor::masks_made_only(&mut project);
-            self.base = planned(&project, self.upscale).ok();
+            self.edits += 1;
+            let base = planned(&project, self.upscale).ok();
+            self.take(base.map(|base| Whole {
+                parts: self.kept.parts(&project, &base.0),
+                changed: Some(base),
+            }));
         }
         self.base.as_ref().map(|(base, _)| base.clone())
     }
@@ -378,9 +405,9 @@ impl Background {
                 self.index = Scan::Done;
                 true
             }
-            Event::Planned(whole) => {
+            Event::Planned(edits, whole) => {
                 self.planning = false;
-                if let Some(whole) = whole.filter(|_| self.next.is_none()) {
+                if edits == self.edits {
                     self.take(whole);
                 }
                 self.plan_next();
@@ -861,12 +888,11 @@ mod tests {
         }
     }
 
-    fn whole(plan: RenderPlan) -> Whole {
-        Whole {
-            base: (plan.into(), Default::default()),
-            fresh: true,
+    fn whole(plan: RenderPlan) -> Option<Whole> {
+        Some(Whole {
+            changed: Some((plan.into(), Default::default())),
             parts: Vec::new(),
-        }
+        })
     }
 
     #[test]

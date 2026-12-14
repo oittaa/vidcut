@@ -380,10 +380,7 @@ impl Live {
             Msg::Preview(p) => changed = self.preview(p),
             Msg::RenderCache(e) => {
                 if self.render.event(e) {
-                    if let Some(heard) = &self.heard {
-                        self.render.plan(&heard.project, self.show_upscale);
-                    }
-                    self.schedule_preview();
+                    self.recount_render_cache();
                 }
             }
             Msg::Picture => {
@@ -652,7 +649,7 @@ impl Live {
                 self.follow_budget();
                 self.follow_theme(&prefs.appearance.theme);
                 if self.render.follow(&prefs) {
-                    self.schedule_timeline();
+                    self.recount_render_cache();
                 }
                 if self.project.is_some() && self.proxy_folder() != *self.proxy_dir {
                     self.project_changed(None);
@@ -800,7 +797,7 @@ impl Live {
             return;
         };
         if self.render.mark(open.project(), stretch) {
-            self.schedule_timeline();
+            self.recount_render_cache();
         }
     }
 

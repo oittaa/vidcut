@@ -361,17 +361,17 @@ pub fn masks_made_only(p: &mut Project) {
         (d.magic_mask.as_ref())
             .is_some_and(|m| m.maps.iter().any(|v| !vidcut_project::masks::has(&v.name)))
     };
-    ops::shared::each_node(p, unmade, |d, _| {
-        if let Some(m) = &mut d.magic_mask {
-            for v in m
-                .maps
-                .iter_mut()
-                .filter(|v| !vidcut_project::masks::has(&v.name))
-            {
-                v.name = vidcut_project::masks::UNMADE.to_string();
-            }
+    let unmake = |d: &mut vidcut_project::model::GradeNode, _| {
+        let maps = d.magic_mask.iter_mut().flat_map(|m| m.maps.iter_mut());
+        for v in maps.filter(|v| !vidcut_project::masks::has(&v.name)) {
+            v.name = vidcut_project::masks::UNMADE.to_string();
         }
-    });
+    };
+    let on_clips = vidcut_project::edited::tracks(p).any(|(_, t)| t.may_be_masked());
+    match on_clips {
+        true => ops::shared::each_node(p, unmade, unmake),
+        false => ops::shared::each_node_off_clips(p, unmade, unmake),
+    }
 }
 
 pub(super) fn mask_track_plan(

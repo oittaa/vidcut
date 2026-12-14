@@ -710,6 +710,13 @@ impl Live {
         self.schedule_preview();
     }
 
+    pub(super) fn recount_render_cache(&mut self) {
+        if let Some(heard) = &self.heard {
+            self.render.recount(&heard.project);
+        }
+        self.schedule_preview();
+    }
+
     pub(super) fn schedule_preview(&mut self) {
         self.timeline_due = true;
     }
