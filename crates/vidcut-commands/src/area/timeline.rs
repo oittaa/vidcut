@@ -889,6 +889,10 @@ pub enum TimelineCommand {
         /// selected, as Ctrl+click does. Goes with `edit`.
         #[serde(default)]
         add: bool,
+        /// Select every clip and cue on the active timeline and clear ranges,
+        /// as Ctrl+A does.
+        #[serde(default)]
+        all: bool,
         /// Deselect the timeline's clips, cues and edits first, as
         /// Ctrl+Shift+A does.
         #[serde(default)]

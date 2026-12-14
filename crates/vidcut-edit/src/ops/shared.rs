@@ -202,7 +202,14 @@ fn edited_stale(before: &Project, p: &Project) -> bool {
             (m.remote_versions.iter()).filter_map(|v| Some((v, v.raw().grade.as_ref()?)));
         grades.any(|(v, g)| any(g, v.fps()))
     };
-    let mut clips = edited::clips(before, p).into_iter();
+    let mut clips = edited::clips_in(
+        before,
+        p,
+        vidcut_project::model::ColMask::SLOTS
+            | vidcut_project::model::ColMask::PICTURE
+            | vidcut_project::model::ColMask::EXTRAS,
+    )
+    .into_iter();
     clips.any(|e| (e.now.grades()).any(|g| any(g, edited::rate(p, e.held))))
         || (p.timelines.iter()).any(|t| {
             let fps = t.own.map_or(p.settings.fps, |o| o.fps);

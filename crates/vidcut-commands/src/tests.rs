@@ -472,3 +472,41 @@ fn request_routing_flags_are_mutually_consistent() {
         );
     }
 }
+
+#[test]
+fn one_or_many_direct_deserializer_and_selection_all() {
+    let one = Request::from_parts(
+        "clip.set",
+        Some(serde_json::json!({ "clips": "c1", "enabled": false })),
+    )
+    .unwrap();
+    match &one {
+        Request::Edit(EditCommand::ClipSet { clips, .. }) => {
+            assert_eq!(clips.as_slice(), &["c1"]);
+        }
+        other => panic!("unexpected: {other:?}"),
+    }
+    let many = Request::from_parts(
+        "clip.set",
+        Some(serde_json::json!({ "clips": ["c1", "c2"], "enabled": true })),
+    )
+    .unwrap();
+    match &many {
+        Request::Edit(EditCommand::ClipSet { clips, .. }) => {
+            assert_eq!(clips.as_slice(), &["c1", "c2"]);
+        }
+        other => panic!("unexpected: {other:?}"),
+    }
+    let at_one: OneOrMany<vidcut_project::time::TimeSpec> =
+        serde_json::from_str("\"10f\"").unwrap();
+    let at_num: OneOrMany<vidcut_project::time::TimeSpec> = serde_json::from_str("25").unwrap();
+    assert_eq!(at_one.as_slice().len(), 1);
+    assert_eq!(at_num.as_slice().len(), 1);
+
+    let sel =
+        Request::from_parts("selection.set", Some(serde_json::json!({ "all": true }))).unwrap();
+    assert!(matches!(
+        sel,
+        Request::Timeline(TimelineCommand::SelectionSet { all: true, .. })
+    ));
+}

@@ -595,11 +595,12 @@ impl Live {
                 track,
                 side,
                 add,
+                all,
                 clear,
                 ranges,
             }) => {
                 let mut changes = Vec::new();
-                if clear {
+                if clear && !all {
                     changes.push(GuiChange::Deselect);
                 }
                 match (edit, track) {
@@ -642,23 +643,39 @@ impl Live {
                     }
                     (None, None) => changes.extend(side.map(GuiChange::EditSide)),
                 }
-                let clips = match clips {
-                    None if clear => Some(OneOrMany::Many(Vec::new())),
-                    c => c,
-                };
-                let cues = match cues {
-                    None if clear => Some(OneOrMany::Many(Vec::new())),
-                    c => c,
-                };
-                let ranges = match ranges {
-                    None if clear => Some(Vec::new()),
-                    r => r,
-                };
-                if let Err(e) = self.set_selection(clips, cues, media, (thumbnails, stills), ranges)
-                {
-                    return Step::Now(Err(e));
+                if all {
+                    if let Err(e) = self.select_all_timeline() {
+                        return Step::Now(Err(e));
+                    }
+                    if (media.is_some() || thumbnails.is_some() || stills.is_some())
+                        && let Err(e) =
+                            self.set_selection(None, None, media, (thumbnails, stills), None)
+                    {
+                        return Step::Now(Err(e));
+                    }
+                } else {
+                    let clips = match clips {
+                        None if clear => Some(OneOrMany::Many(Vec::new())),
+                        c => c,
+                    };
+                    let cues = match cues {
+                        None if clear => Some(OneOrMany::Many(Vec::new())),
+                        c => c,
+                    };
+                    let ranges = match ranges {
+                        None if clear => Some(Vec::new()),
+                        r => r,
+                    };
+                    if let Err(e) =
+                        self.set_selection(clips, cues, media, (thumbnails, stills), ranges)
+                    {
+                        return Step::Now(Err(e));
+                    }
                 }
                 if changes.is_empty() {
+                    if job.reply.is_none() {
+                        return Step::Now(Ok(answer(Value::Null)));
+                    }
                     let state = self.renderer.gui_state();
                     return Step::Now(Ok(answer(selection_json(&self.selection, state.as_ref()))));
                 }

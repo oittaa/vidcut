@@ -1399,6 +1399,34 @@ impl Live {
         }
     }
 
+    pub(super) fn select_all_timeline(&mut self) -> Result<()> {
+        let p = self.project.as_ref().ok_or_else(no_project)?.project();
+        let mut nos = vidcut_project::model::ClipSet::with_slots(p.tracks.slots());
+        let mut ids = Vec::new();
+        for t in &p.tracks {
+            for c in t.clips.placed() {
+                let no = c.no();
+                nos.insert(no);
+                ids.push(p.tracks.id_of(no).to_owned());
+            }
+        }
+        let cues: Vec<String> = p
+            .subtitles
+            .iter()
+            .flat_map(|t| t.cues.iter().map(|c| c.id.clone()))
+            .collect();
+        self.selection.clips = vidcut_bridge::Picked::with_nos(ids, nos);
+        self.selection.cues = cues.into();
+        self.selection.ranges.clear();
+        if self.selection.cues.is_empty() {
+            self.selection.order = self.selection.clips.clone();
+            self.selection.first = self.selection.order.first().cloned();
+        } else {
+            self.selection.keep_order();
+        }
+        Ok(())
+    }
+
     pub(super) fn set_selection(
         &mut self,
         clips: Option<OneOrMany<String>>,
@@ -1412,7 +1440,7 @@ impl Live {
         let playhead = Some(self.player.position(TIMELINE));
         let resolve = |refs: Option<OneOrMany<String>>| {
             refs.map(|c| {
-                c.to_vec()
+                c.as_slice()
                     .iter()
                     .map(|r| resolve_clip(p, r, playhead))
                     .collect::<Result<Vec<_>>>()
@@ -1420,7 +1448,7 @@ impl Live {
             .transpose()
         };
         let clips = (clips.map(|c| {
-            (c.to_vec().iter())
+            (c.as_slice().iter())
                 .map(|r| resolve_any_clip(p, r, playhead))
                 .collect::<Result<Vec<_>>>()
         }))
@@ -1428,21 +1456,21 @@ impl Live {
         let thumbnails = resolve(thumbnails)?;
         let cues = cues
             .map(|c| {
-                c.to_vec()
+                c.as_slice()
                     .iter()
                     .map(|r| resolve_cue(p, r, playhead))
                     .collect::<Result<Vec<_>>>()
             })
             .transpose()?;
         if let Some(m) = &media {
-            for id in m.to_vec() {
-                p.pooled(&id)
+            for id in m.as_slice() {
+                p.pooled(id)
                     .ok_or_else(|| Error::not_found(format!("no media {id}")))?;
             }
         }
         if let Some(s) = &stills {
-            for id in s.to_vec() {
-                p.still(&id)
+            for id in s.as_slice() {
+                p.still(id)
                     .ok_or_else(|| Error::not_found(format!("no still {id}")))?;
             }
         }

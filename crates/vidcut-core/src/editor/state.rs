@@ -17,7 +17,7 @@ use vidcut_project::lru::ByBytes;
 use vidcut_project::model::{PowerGradesDelta, Project};
 use vidcut_project::time::now_ms;
 
-use super::diff::{changed, climb_with_pg, diff, label_of, shift, undo_step, what};
+use super::diff::{changed, climb_with_pg, diff, label_of, label_of_call, shift, undo_step, what};
 use super::edit::{Pass, powergrades_for, run};
 use super::env::HeldPowerGrades;
 use super::query::query;
@@ -534,12 +534,16 @@ impl Editor {
         ops::grade_versions::linked(&self.project, &mut working);
         ops::clip_filter::after_edit(&self.project, &mut working, now_ms());
         need_timeline(&mut working)?;
+        let call = vidcut_commands::steps::Call::of(&request);
         let label = match (&request, parts.as_slice()) {
             (Request::Project(ProjectCommand::Apply { label: None, .. }), [one]) => one.clone(),
             (Request::Project(ProjectCommand::Apply { label: None, .. }), [first, rest @ ..]) => {
                 format!("{first} and {} more", rest.len())
             }
-            _ => label_of(&request, &self.project, playhead),
+            _ => match &call {
+                Some(c) => label_of_call(c, &self.project, playhead),
+                None => label_of(&request, &self.project, playhead),
+            },
         };
         let moved = playhead
             .filter(|_| env.follows_edits())
@@ -548,7 +552,7 @@ impl Editor {
             label,
             kind: Some(request.method()),
             by: client,
-            request: vidcut_commands::steps::Call::of(&request),
+            request: call,
             parts,
             playhead: moved.map(|(before, after)| [before, after]),
             ..Step::default()

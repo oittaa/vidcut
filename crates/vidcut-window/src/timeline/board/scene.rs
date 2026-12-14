@@ -624,7 +624,7 @@ impl Scene {
         for run in shifted {
             for pl in run.placed() {
                 self.details.remove(&pl.no().index());
-                links.extend(p.tracks.by_no(pl.no()).link);
+                links.extend(p.tracks.link_of(pl.no()));
             }
         }
         links.sort_unstable();
@@ -763,17 +763,26 @@ impl Scene {
     fn mark(&mut self, gpu: &Gpu, p: &Project, shown: &Shown<'_>) {
         profiling::function_scope!();
         let was = std::mem::replace(&mut self.marks, vec![0; p.tracks.slots().div_ceil(4)]);
-        for id in shown.picked.iter() {
-            for no in p.tracks.nos(id) {
-                self.set(no, PICKED);
-                let low = self
-                    .on
-                    .get(&p.tracks.row_of(no))
-                    .is_some_and(|on| on.layer == 0);
-                if let Some(link) = p.tracks.by_no(no).link.filter(|_| low) {
-                    for &other in p.tracks.group(link) {
-                        self.set(other, BESIDE);
-                    }
+        let mut mark_clip = |no: ClipNo| {
+            self.set(no, PICKED);
+            let low = self
+                .on
+                .get(&p.tracks.row_of(no))
+                .is_some_and(|on| on.layer == 0);
+            if let Some(link) = p.tracks.link_of(no).filter(|_| low) {
+                for &other in p.tracks.group(link) {
+                    self.set(other, BESIDE);
+                }
+            }
+        };
+        if let Some(nos) = shown.picked.clip_nos() {
+            for no in nos.iter() {
+                mark_clip(no);
+            }
+        } else {
+            for id in shown.picked.iter() {
+                for no in p.tracks.nos(id) {
+                    mark_clip(no);
                 }
             }
         }
@@ -1023,12 +1032,21 @@ mod tests {
         let was = p.tracks.clone();
         p.tracks.clip_mut(0, 0).start = 50;
         let diff = p.tracks.row_diff(&was);
-        assert_eq!(diff.changed.len(), 1);
-        assert!(diff.shifted.is_empty());
-        assert!(shift_keeps_look(
-            diff.changed[0].was.unwrap(),
-            diff.changed[0].now.unwrap()
-        ));
+        assert!(diff.changed.is_empty());
+        assert_eq!(diff.shifted.len(), 1);
+        assert_eq!(diff.shifted[0].delta, 40);
+        let row = p.tracks.at(0).head.clips.row();
+        let was_on = OnRow {
+            clip: was.at(0).clips.at(0),
+            row,
+            at: 0,
+        };
+        let now_on = OnRow {
+            clip: p.tracks.at(0).clips.at(0),
+            row,
+            at: 0,
+        };
+        assert!(shift_keeps_look(was_on, now_on));
 
         let was = p.tracks.clone();
         p.tracks.clips_mut(0).shift_range(0..1, 10);

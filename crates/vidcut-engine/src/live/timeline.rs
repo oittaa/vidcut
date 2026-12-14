@@ -8,7 +8,7 @@ use vidcut_play::player;
 use vidcut_project::lru::Uncapped;
 #[cfg(test)]
 use vidcut_project::model::Clip;
-use vidcut_project::model::{ClipRef, Media, Title, TrackKind, TrackView, Transition};
+use vidcut_project::model::{ClipRef, ColMask, Media, Title, TrackKind, TrackView, Transition};
 #[cfg(test)]
 use vidcut_project::shared::Shared;
 use vidcut_project::shared::SharedVec;
@@ -274,6 +274,13 @@ pub(super) fn audio_unchanged(prev: &Project, now: &Project) -> bool {
         if !track_audio_meta_same(a, b) || !track_transitions_audio_same(a, b) {
             return false;
         }
+    }
+    if now.tracks.unmoved(&prev.tracks)
+        && !now.tracks.changed_columns(&prev.tracks).intersects(
+            ColMask::SLOTS | ColMask::CORE | ColMask::FLAGS | ColMask::SOUND | ColMask::EXTRAS,
+        )
+    {
+        return true;
     }
     let diff = now.tracks.row_diff(&prev.tracks);
     if diff.shifted.iter().any(|r| r.has_audio) {

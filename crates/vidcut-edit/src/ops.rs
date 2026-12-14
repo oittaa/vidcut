@@ -3032,6 +3032,22 @@ pub(crate) fn changed_isolation(
 }
 
 pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<()> {
+    let mut nos = Vec::with_capacity(ids.len());
+    for id in ids {
+        let no = p
+            .tracks
+            .low_no(id)
+            .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
+        nos.push(no);
+    }
+    set_clips_nos(p, &nos, props)
+}
+
+pub fn set_clips_nos(
+    p: &mut Project,
+    nos: &[vidcut_project::model::ClipNo],
+    props: &ClipProps,
+) -> Result<()> {
     if let Some(g) = props.gain_db {
         vidcut_project::keyframes::checked(g)?;
     }
@@ -3060,9 +3076,6 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
     if let Some(Some(c)) = &props.color {
         check_clip_color(c)?;
     }
-    if let Some(n) = props.channel {
-        set_channel(p, ids, n)?;
-    }
     let sound = props.muted.is_some()
         || props.gain_db.is_some()
         || props.pan.is_some()
@@ -3077,8 +3090,19 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
         || props.voice_isolation.is_some()
         || props.voice_isolation_on.is_some()
         || props.elastic_wave.is_some();
+    let need_ids = props.channel.is_some() || sound || props.gain_by.is_some();
+    let ids: Vec<String> = match need_ids {
+        true => nos
+            .iter()
+            .map(|&no| p.tracks.id_of(no).to_owned())
+            .collect(),
+        false => Vec::new(),
+    };
+    if let Some(n) = props.channel {
+        set_channel(p, &ids, n)?;
+    }
     let heard = match sound {
-        true => lookup::linked::sounds(p, ids),
+        true => lookup::linked::sounds(p, &ids),
         false => Vec::new(),
     };
     if props.gain_db.is_some() {
@@ -3087,29 +3111,50 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
     if props.pan.is_some() {
         keyframes::check_keyed_pan(p, &heard, props.at)?;
     }
-    for id in ids {
-        let (ti, ci) = locate(p, id)?;
-        let mut c = p.tracks.clip_mut(ti, ci);
-        if let Some(e) = props.enabled {
-            c.enabled = e;
-        }
-        if let Some(n) = &props.name {
-            c.name = n.clone();
-        }
-        if let Some(color) = &props.color {
-            c.color = color.clone();
-        }
-        if let Some(r) = props.retime {
-            if !c.video || c.media.is_empty() {
-                return Err(Error::invalid(format!("{id} has no picture of its media")));
+    if props.retime.is_some() || props.render_cache.is_some() {
+        for &no in nos {
+            let view = p.tracks.body_view(no);
+            if !view.video || view.media.is_empty() {
+                return Err(Error::invalid(format!(
+                    "{} has no picture of its media",
+                    view.id
+                )));
             }
-            c.retime = r;
         }
-        if let Some(r) = props.render_cache {
-            if !c.video || c.media.is_empty() {
-                return Err(Error::invalid(format!("{id} has no picture of its media")));
-            }
-            c.render_cache = r;
+    }
+    if props.enabled.is_some() || props.retime.is_some() || props.render_cache.is_some() {
+        for &no in nos {
+            p.tracks.edit_flags(no, |f| {
+                if let Some(e) = props.enabled {
+                    f.enabled = e;
+                }
+                if let Some(r) = props.retime {
+                    f.retime = r;
+                }
+                if let Some(r) = props.render_cache {
+                    f.render_cache = r;
+                }
+            });
+        }
+    }
+    if props.name.is_some() || props.color.is_some() {
+        let wrap = |v: &Option<Option<String>>| {
+            v.as_ref().map(|opt| match opt {
+                None => vidcut_project::model::empty_opt_str(),
+                some => vidcut_project::shared::Shared::new(some.clone()),
+            })
+        };
+        let name = wrap(&props.name);
+        let color = wrap(&props.color);
+        for &no in nos {
+            p.tracks.edit_labels(no, |l| {
+                if let Some(n) = &name {
+                    l.name = n.clone();
+                }
+                if let Some(c) = &color {
+                    l.color = c.clone();
+                }
+            });
         }
     }
     let mut flips = Vec::new();
@@ -3213,7 +3258,7 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
     }
     if let Some(by) = props.gain_by {
         let mut raised = false;
-        for id in lookup::linked::sounds(p, ids) {
+        for id in lookup::linked::sounds(p, &ids) {
             let (ti, ci) = locate(p, &id)?;
             if let Some(a) = p.tracks.clip_mut(ti, ci).audio.as_mut() {
                 a.raise(by);

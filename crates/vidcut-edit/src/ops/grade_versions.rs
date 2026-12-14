@@ -826,7 +826,11 @@ fn key(c: ClipRef<'_>) -> Option<(&str, usize)> {
 
 pub fn linked(before: &Project, p: &mut Project) {
     let remote = |e: &EditedClip<'_>| e.was.and_then(key).or_else(|| key(e.now)).is_some();
-    if p.media.same(&before.media) && !edited::clips(before, p).iter().any(remote) {
+    let mask = vidcut_project::model::ColMask::SLOTS
+        | vidcut_project::model::ColMask::CORE
+        | vidcut_project::model::ColMask::PICTURE
+        | vidcut_project::model::ColMask::EXTRAS;
+    if p.media.same(&before.media) && !edited::clips_in(before, p, mask).iter().any(remote) {
         return;
     }
     let mut old: HashMap<&str, ((&str, usize), ClipRef<'_>, Rational)> = HashMap::new();

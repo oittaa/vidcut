@@ -213,11 +213,17 @@ pub fn after_edit(before: &Project, after: &mut Project, now_ms: u64) {
                 || new_group.is_some_and(|gid| after_graded_groups.contains(gid)));
         switched || own_grades(was) != own_grades(now)
     };
-    let mut stale: Vec<(Held, String)> = edited::clips(before, after)
-        .into_iter()
-        .filter(|e| e.was.is_some_and(|was| regraded(was, e.now)))
-        .map(|e| (e.held, e.now.id.clone()))
-        .collect();
+    let mut stale: Vec<(Held, String)> = edited::clips_in(
+        before,
+        after,
+        vidcut_project::model::ColMask::SLOTS
+            | vidcut_project::model::ColMask::LABELS
+            | vidcut_project::model::ColMask::PICTURE,
+    )
+    .into_iter()
+    .filter(|e| e.was.is_some_and(|was| regraded(was, e.now)))
+    .map(|e| (e.held, e.now.id.clone()))
+    .collect();
     if !changed_groups.is_empty() {
         for (held, tracks) in edited::tracks(after) {
             let clips = tracks.every_clip();
@@ -231,9 +237,17 @@ pub fn after_edit(before: &Project, after: &mut Project, now_ms: u64) {
     }
     for (held, id) in stale {
         let tracks = edited::tracks_mut(after, held);
-        if let Some(at) = tracks.find(&id) {
-            let mut c = tracks.edit(at);
-            (c.rendered, c.grade_modified) = (false, Some(now_ms));
+        if let Some(at) = tracks.find(&id)
+            && let Some(no) = tracks
+                .at(at.track)
+                .row(at.layer)
+                .and_then(|r| r.placed_at(at.clip))
+                .map(|p| p.no())
+        {
+            tracks.edit_flags(no, |f| {
+                f.rendered = false;
+                f.grade_modified = Some(now_ms);
+            });
         }
     }
 }

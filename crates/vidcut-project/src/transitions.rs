@@ -6,9 +6,9 @@ use serde_json::{Value, json};
 use crate::fades::Curve;
 use crate::model::TrackView;
 use crate::model::{
-    AudioTransition, ClipRef, Course, EdgeWipe, FadeGain, Handle, Keyframe, MAX_ANGLE, MAX_BORDER,
-    Motion, MotionEase, PictureTransition, Project, PushPreset, SlidePreset, SmoothMode,
-    SmoothProcess, TrackKind, Transition, WHITE,
+    AudioTransition, ClipRef, ColMask, Course, EdgeWipe, FadeGain, Handle, Keyframe, MAX_ANGLE,
+    MAX_BORDER, Motion, MotionEase, PictureTransition, Project, PushPreset, SlidePreset,
+    SmoothMode, SmoothProcess, TrackKind, Transition, WHITE,
 };
 use crate::otio_json::{EDITOR, VIDCUT, gap, rt, schema};
 use crate::shared::SharedVec;
@@ -1007,6 +1007,16 @@ pub fn prune_since(before: &Project, after: &mut Project) -> usize {
         return prune(after);
     }
     if after.tracks.same(&before.tracks) {
+        return 0;
+    }
+    if after.tracks.unmoved(&before.tracks)
+        && (after.tracks.iter().zip(before.tracks.iter()))
+            .all(|(a, b)| a.kind == b.kind && a.transitions == b.transitions)
+        && !after
+            .tracks
+            .changed_columns(&before.tracks)
+            .intersects(ColMask::SLOTS | ColMask::CORE | ColMask::SOUND | ColMask::EXTRAS)
+    {
         return 0;
     }
     let removals: Vec<(usize, HashSet<usize>)> = {

@@ -1,6 +1,6 @@
 use std::borrow::Cow;
-use std::ops::Range;
-use std::sync::Arc;
+use std::ops::{BitAnd, BitOr, BitOrAssign, Range};
+use std::sync::{Arc, LazyLock};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -10,6 +10,11 @@ use crate::shared::Shared;
 use super::*;
 
 static NO_SPEED: Option<Speed> = None;
+static EMPTY_OPT_STR: LazyLock<Shared<Option<String>>> = LazyLock::new(|| Shared::new(None));
+
+pub fn empty_opt_str() -> Shared<Option<String>> {
+    EMPTY_OPT_STR.clone()
+}
 
 fn is_none_ref<T>(v: &&Option<T>) -> bool {
     v.is_none()
@@ -19,149 +24,292 @@ fn is_empty_vec<T>(v: &&Vec<T>) -> bool {
     v.is_empty()
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ColMask(pub u8);
+
+impl ColMask {
+    pub const NONE: Self = Self(0);
+    pub const SLOTS: Self = Self(1 << 0);
+    pub const CORE: Self = Self(1 << 1);
+    pub const FLAGS: Self = Self(1 << 2);
+    pub const LABELS: Self = Self(1 << 3);
+    pub const PICTURE: Self = Self(1 << 4);
+    pub const SOUND: Self = Self(1 << 5);
+    pub const EXTRAS: Self = Self(1 << 6);
+    pub const ALL: Self = Self(0x7F);
+
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub fn intersects(self, other: Self) -> bool {
+        (self.0 & other.0) != 0
+    }
+
+    pub fn contains(self, other: Self) -> bool {
+        (self.0 & other.0) == other.0
+    }
+
+    pub fn is_subset(self, other: Self) -> bool {
+        other.contains(self)
+    }
+
+    pub fn bits(self) -> u8 {
+        self.0
+    }
+}
+
+impl BitOr for ColMask {
+    type Output = Self;
+
+    fn bitor(self, rhs: Self) -> Self {
+        Self(self.0 | rhs.0)
+    }
+}
+
+impl BitOrAssign for ColMask {
+    fn bitor_assign(&mut self, rhs: Self) {
+        self.0 |= rhs.0;
+    }
+}
+
+impl BitAnd for ColMask {
+    type Output = Self;
+
+    fn bitand(self, rhs: Self) -> Self {
+        Self(self.0 & rhs.0)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(super) struct ClipBody {
+pub(super) struct ClipCore {
     pub id: String,
     pub media: String,
     pub duration: i64,
     pub source_in: i64,
     pub phase: f64,
     pub video: bool,
-    pub audio: Option<ClipAudio>,
+    pub adjustment: bool,
+    pub compound: Option<String>,
+    pub angle: Option<u32>,
+    pub link: Option<u32>,
+    pub linked_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ClipFlags {
     pub enabled: bool,
-    pub name: Option<String>,
+    pub rendered: bool,
+    pub retime: ClipRetime,
+    pub render_cache: ClipCache,
+    pub grade_modified: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClipLabels {
+    pub name: Shared<Option<String>>,
+    pub color: Shared<Option<String>>,
+    pub color_group: Shared<Option<String>>,
+}
+
+impl Default for ClipLabels {
+    fn default() -> Self {
+        Self {
+            name: EMPTY_OPT_STR.clone(),
+            color: EMPTY_OPT_STR.clone(),
+            color_group: EMPTY_OPT_STR.clone(),
+        }
+    }
+}
+
+impl ClipLabels {
+    pub fn is_empty(&self) -> bool {
+        self.name.is_none() && self.color.is_none() && self.color_group.is_none()
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ClipSound {
+    pub audio: Option<ClipAudio>,
+    pub sound_channels: Vec<u32>,
+}
+
+impl ClipSound {
+    pub fn is_empty(&self) -> bool {
+        self.audio.is_none() && self.sound_channels.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ClipExtras {
     pub effects: Option<Effects>,
     pub generator: Option<Generator>,
     pub title: Option<Title>,
-    pub adjustment: bool,
-    pub picture: Option<Shared<Picture>>,
-    pub compound: Option<String>,
     pub speed: Option<Speed>,
-    pub retime: ClipRetime,
-    pub color: Option<String>,
-    pub render_cache: ClipCache,
-    pub link: Option<u32>,
-    pub linked_at: Option<i64>,
-    pub color_group: Option<String>,
-    pub angle: Option<u32>,
     pub versions: Option<GradeVersions>,
     pub takes: Option<Takes>,
     pub camera_raw: Option<crate::camera_raw::ClipCameraRaw>,
-    pub rendered: bool,
-    pub grade_modified: Option<u64>,
-    pub sound_channels: Vec<u32>,
     pub markers: Vec<Marker>,
 }
 
-impl ClipBody {
-    pub(super) fn from_clip(c: Clip) -> (i64, Self) {
-        (
-            c.start,
-            Self {
-                id: c.id,
-                media: c.media,
-                duration: c.duration,
-                source_in: c.source_in,
-                phase: c.phase,
-                video: c.video,
-                audio: c.audio,
-                enabled: c.enabled,
-                name: c.name,
-                effects: c.effects,
-                generator: c.generator,
-                title: c.title,
-                adjustment: c.adjustment,
-                picture: c.picture,
-                compound: c.compound,
-                speed: c.speed,
-                retime: c.retime,
-                color: c.color,
-                render_cache: c.render_cache,
-                link: c.link,
-                linked_at: c.linked_at,
-                color_group: c.color_group,
-                angle: c.angle,
-                versions: c.versions,
-                takes: c.takes,
-                camera_raw: c.camera_raw,
-                rendered: c.rendered,
-                grade_modified: c.grade_modified,
-                sound_channels: c.sound_channels,
-                markers: c.markers,
-            },
-        )
+impl ClipExtras {
+    pub fn is_empty(&self) -> bool {
+        self.effects.is_none()
+            && self.generator.is_none()
+            && self.title.is_none()
+            && self.speed.is_none()
+            && self.versions.is_none()
+            && self.takes.is_none()
+            && self.camera_raw.is_none()
+            && self.markers.is_empty()
     }
+}
 
-    pub(super) fn into_clip(self, start: i64) -> Clip {
-        Clip {
-            id: self.id,
-            media: self.media,
-            start,
-            duration: self.duration,
-            source_in: self.source_in,
-            phase: self.phase,
-            video: self.video,
-            audio: self.audio,
-            enabled: self.enabled,
-            name: self.name,
-            effects: self.effects,
-            generator: self.generator,
-            title: self.title,
-            adjustment: self.adjustment,
-            picture: self.picture,
-            compound: self.compound,
-            speed: self.speed,
-            retime: self.retime,
-            color: self.color,
-            render_cache: self.render_cache,
-            link: self.link,
-            linked_at: self.linked_at,
-            color_group: self.color_group,
-            angle: self.angle,
-            versions: self.versions,
-            takes: self.takes,
-            camera_raw: self.camera_raw,
-            rendered: self.rendered,
-            grade_modified: self.grade_modified,
-            sound_channels: self.sound_channels,
-            markers: self.markers,
-        }
+pub(super) fn split_clip(
+    c: Clip,
+) -> (
+    i64,
+    ClipCore,
+    ClipFlags,
+    ClipLabels,
+    Option<Shared<Picture>>,
+    ClipSound,
+    ClipExtras,
+) {
+    let opt = |v: Option<String>| match v {
+        None => EMPTY_OPT_STR.clone(),
+        some => Shared::new(some),
+    };
+    (
+        c.start,
+        ClipCore {
+            id: c.id,
+            media: c.media,
+            duration: c.duration,
+            source_in: c.source_in,
+            phase: c.phase,
+            video: c.video,
+            adjustment: c.adjustment,
+            compound: c.compound,
+            angle: c.angle,
+            link: c.link,
+            linked_at: c.linked_at,
+        },
+        ClipFlags {
+            enabled: c.enabled,
+            rendered: c.rendered,
+            retime: c.retime,
+            render_cache: c.render_cache,
+            grade_modified: c.grade_modified,
+        },
+        ClipLabels {
+            name: opt(c.name),
+            color: opt(c.color),
+            color_group: opt(c.color_group),
+        },
+        c.picture,
+        ClipSound {
+            audio: c.audio,
+            sound_channels: c.sound_channels,
+        },
+        ClipExtras {
+            effects: c.effects,
+            generator: c.generator,
+            title: c.title,
+            speed: c.speed,
+            versions: c.versions,
+            takes: c.takes,
+            camera_raw: c.camera_raw,
+            markers: c.markers,
+        },
+    )
+}
+
+pub(super) fn assemble_clip(
+    start: i64,
+    core: ClipCore,
+    flags: ClipFlags,
+    labels: ClipLabels,
+    picture: Option<Shared<Picture>>,
+    sound: ClipSound,
+    extras: ClipExtras,
+) -> Clip {
+    Clip {
+        id: core.id,
+        media: core.media,
+        start,
+        duration: core.duration,
+        source_in: core.source_in,
+        phase: core.phase,
+        video: core.video,
+        audio: sound.audio,
+        enabled: flags.enabled,
+        name: (*labels.name).clone(),
+        effects: extras.effects,
+        generator: extras.generator,
+        title: extras.title,
+        adjustment: core.adjustment,
+        picture,
+        compound: core.compound,
+        speed: extras.speed,
+        retime: flags.retime,
+        color: (*labels.color).clone(),
+        render_cache: flags.render_cache,
+        link: core.link,
+        linked_at: core.linked_at,
+        color_group: (*labels.color_group).clone(),
+        angle: core.angle,
+        versions: extras.versions,
+        takes: extras.takes,
+        camera_raw: extras.camera_raw,
+        rendered: flags.rendered,
+        grade_modified: flags.grade_modified,
+        sound_channels: sound.sound_channels,
+        markers: extras.markers,
     }
+}
 
-    pub(super) fn view(&self, start: i64) -> ClipRef<'_> {
-        ClipRef {
-            id: &self.id,
-            media: &self.media,
-            start,
-            duration: self.duration,
-            source_in: self.source_in,
-            phase: self.phase,
-            video: self.video,
-            audio: &self.audio,
-            enabled: self.enabled,
-            name: &self.name,
-            effects: &self.effects,
-            generator: &self.generator,
-            title: &self.title,
-            adjustment: self.adjustment,
-            picture: &self.picture,
-            compound: &self.compound,
-            speed: &self.speed,
-            retime: self.retime,
-            color: &self.color,
-            render_cache: self.render_cache,
-            link: self.link,
-            linked_at: self.linked_at,
-            color_group: &self.color_group,
-            angle: self.angle,
-            versions: &self.versions,
-            takes: &self.takes,
-            camera_raw: &self.camera_raw,
-            rendered: self.rendered,
-            grade_modified: self.grade_modified,
-            sound_channels: &self.sound_channels,
-            markers: &self.markers,
-        }
+pub(super) fn view_parts<'a>(
+    start: i64,
+    core: &'a ClipCore,
+    flags: &ClipFlags,
+    labels: &'a ClipLabels,
+    picture: &'a Option<Shared<Picture>>,
+    sound: &'a ClipSound,
+    extras: &'a ClipExtras,
+) -> ClipRef<'a> {
+    ClipRef {
+        id: &core.id,
+        media: &core.media,
+        start,
+        duration: core.duration,
+        source_in: core.source_in,
+        phase: core.phase,
+        video: core.video,
+        audio: &sound.audio,
+        enabled: flags.enabled,
+        name: &labels.name,
+        effects: &extras.effects,
+        generator: &extras.generator,
+        title: &extras.title,
+        adjustment: core.adjustment,
+        picture,
+        compound: &core.compound,
+        speed: &extras.speed,
+        retime: flags.retime,
+        color: &labels.color,
+        render_cache: flags.render_cache,
+        link: core.link,
+        linked_at: core.linked_at,
+        color_group: &labels.color_group,
+        angle: core.angle,
+        versions: &extras.versions,
+        takes: &extras.takes,
+        camera_raw: &extras.camera_raw,
+        rendered: flags.rendered,
+        grade_modified: flags.grade_modified,
+        sound_channels: &sound.sound_channels,
+        markers: &extras.markers,
     }
 }
 

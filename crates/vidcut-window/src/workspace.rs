@@ -4,7 +4,7 @@ use vidcut_project::when::{LocalTime, local_time};
 
 use eframe::egui::{self, Key, RichText};
 use serde_json::{Value, json};
-use vidcut_commands::{EditCommand, Page, Request, ViewerMode};
+use vidcut_commands::{EditCommand, Envelope, Page, Request, TimelineCommand, ViewerMode};
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::model::{
     FindModel, MarkPart, Marker, PictureTool, Project, RenderCache, Subject,
@@ -693,6 +693,10 @@ impl Workspace {
 
     pub(super) fn send(&self, method: &str, params: Value) {
         self.live.request(method, self.linked(method, params));
+    }
+
+    pub(crate) fn send_request(&self, request: Request) {
+        self.live.send(Envelope::new(request));
     }
 
     pub(super) fn linked(&self, method: &str, mut params: Value) -> Value {
@@ -2253,21 +2257,21 @@ impl Workspace {
             };
             self.send("selection.set", json!({ "media": media }));
         } else if all || nothing {
-            let (clips, cues): (Vec<String>, Vec<String>) = match self.project() {
-                Some(p) if all => (
-                    p.tracks.low_clips().map(|c| c.id.clone()).collect(),
-                    p.subtitles
-                        .iter()
-                        .flat_map(|t| &t.cues)
-                        .map(|c| c.id.clone())
-                        .collect(),
-                ),
-                _ => (Vec::new(), Vec::new()),
-            };
-            self.send(
-                "selection.set",
-                json!({ "clips": clips, "cues": cues, "ranges": [] }),
-            );
+            let clear = !all;
+            self.send_request(Request::Timeline(TimelineCommand::SelectionSet {
+                clips: None,
+                cues: None,
+                media: None,
+                thumbnails: None,
+                stills: None,
+                edit: None,
+                track: None,
+                side: None,
+                add: false,
+                all,
+                clear,
+                ranges: None,
+            }));
         }
         if fired.pressed(Action::SelectAtPlayhead) {
             let at = self.snap.timeline.position;

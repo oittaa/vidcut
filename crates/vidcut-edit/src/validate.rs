@@ -7,7 +7,7 @@ use vidcut_project::edited::{self, Held, Of};
 use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::lookup;
 use vidcut_project::model::{
-    ClipAudio, ClipRef, Clips, Copied, Grab, Grade, Media, Project, SharedNode, Sheet,
+    ClipAudio, ClipRef, Clips, ColMask, Copied, Grab, Grade, Media, Project, SharedNode, Sheet,
     TimelineSettings, TrackKind, TrackView,
 };
 use vidcut_project::time::Rational;
@@ -293,6 +293,37 @@ fn edits_fit(before: &Project, p: &Project) -> bool {
     let Some((_, _, was)) = edited::sheets(before).find(|s| s.1 == of) else {
         return false;
     };
+    if p.tracks.unmoved(was.tracks) {
+        let mask = p.tracks.changed_columns(was.tracks);
+        if mask.is_subset(ColMask::FLAGS) {
+            return true;
+        }
+        if mask.is_subset(ColMask::FLAGS | ColMask::LABELS) {
+            let mut last_color: Option<*const Option<String>> = None;
+            let mut last_group: Option<*const Option<String>> = None;
+            return !p.tracks.any_label_changed(was.tracks, |_, labels| {
+                let c_ptr = std::ptr::from_ref(&*labels.color);
+                if last_color != Some(c_ptr) {
+                    if let Some(color) = labels.color.as_deref()
+                        && crate::ops::check_clip_color(color).is_err()
+                    {
+                        return true;
+                    }
+                    last_color = Some(c_ptr);
+                }
+                let g_ptr = std::ptr::from_ref(&*labels.color_group);
+                if last_group != Some(g_ptr) {
+                    if let Some(group) = labels.color_group.as_deref()
+                        && !known.groups.contains(group)
+                    {
+                        return true;
+                    }
+                    last_group = Some(g_ptr);
+                }
+                false
+            });
+        }
+    }
     let places: HashMap<&str, usize> = (p.tracks.iter().enumerate())
         .map(|(i, t)| (t.head.id.as_str(), i))
         .collect();

@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use crate::model::{ClipRef, CompoundTarget, Edited, OpenCompound, Project, Sheet, Tracks};
+use crate::model::{
+    ClipRef, ColMask, CompoundTarget, Edited, OpenCompound, Project, Sheet, Tracks,
+};
 use crate::time::Rational;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,12 +99,16 @@ pub fn clip<'a>(p: &'a Project, id: &str) -> Option<ClipRef<'a>> {
 }
 
 pub fn clips<'a>(before: &'a Project, after: &'a Project) -> Vec<EditedClip<'a>> {
+    clips_in(before, after, ColMask::ALL)
+}
+
+pub fn clips_in<'a>(before: &'a Project, after: &'a Project, mask: ColMask) -> Vec<EditedClip<'a>> {
     let old: HashMap<Option<Of<'_>>, &Tracks> =
         sheets(before).map(|(_, of, s)| (of, s.tracks)).collect();
     let mut out = Vec::new();
     for (held, of, Sheet { tracks, .. }) in sheets(after) {
         let was = old.get(&of).copied();
-        if was.is_some_and(|was| was.same(tracks)) {
+        if was.is_some_and(|was| !tracks.changed_columns(was).intersects(mask)) {
             continue;
         }
         let one = |now: ClipRef<'a>, was: Option<ClipRef<'a>>| {

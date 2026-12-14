@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use vidcut_commands::steps::{Span, Steps};
 use vidcut_commands::{GeneratorSettings, TimecodeDisplay, ViewerFrame, ViewerMode};
 use vidcut_project::lookup::multicam::camera_order;
-use vidcut_project::model::{ClipRef, Compound, Generator, GeneratorKind, Marks};
+use vidcut_project::model::{ClipRef, ClipSet, Compound, Generator, GeneratorKind, Marks};
 use vidcut_project::pace::FileClock;
 use vidcut_project::tape::TapeEntry;
 use vidcut_project::time::{Rational, format_timecode, parse_counter, parse_frame_number};
@@ -223,16 +223,33 @@ pub struct Picked(Arc<PickedIds>);
 #[derive(Debug, Default)]
 struct PickedIds {
     ids: Vec<String>,
-    held: HashSet<String>,
+    held: std::sync::OnceLock<HashSet<String>>,
+    nos: Option<ClipSet>,
 }
 
 impl Picked {
+    pub fn with_nos(ids: Vec<String>, nos: ClipSet) -> Self {
+        debug_assert_eq!(ids.len(), nos.len());
+        Self(Arc::new(PickedIds {
+            ids,
+            held: std::sync::OnceLock::new(),
+            nos: Some(nos),
+        }))
+    }
+
+    pub fn clip_nos(&self) -> Option<&ClipSet> {
+        self.0.nos.as_ref()
+    }
+
     pub fn same(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
 
     pub fn contains(&self, id: &str) -> bool {
-        self.0.held.contains(id)
+        self.0
+            .held
+            .get_or_init(|| self.0.ids.iter().cloned().collect())
+            .contains(id)
     }
 
     pub fn clear(&mut self) {
@@ -242,6 +259,12 @@ impl Picked {
     pub fn retain(&mut self, keep: impl Fn(&String) -> bool) {
         if !self.iter().all(&keep) {
             *self = self.iter().filter(|id| keep(id)).cloned().collect();
+        } else if self.0.nos.is_some() {
+            *self = Self(Arc::new(PickedIds {
+                ids: self.0.ids.clone(),
+                held: std::sync::OnceLock::new(),
+                nos: None,
+            }));
         }
     }
 }
@@ -251,7 +274,11 @@ impl FromIterator<String> for Picked {
         let mut held = HashSet::new();
         let ids = ids.into_iter().filter(|id| held.insert(id.clone()));
         let ids = ids.collect();
-        Self(Arc::new(PickedIds { ids, held }))
+        Self(Arc::new(PickedIds {
+            ids,
+            held: std::sync::OnceLock::from(held),
+            nos: None,
+        }))
     }
 }
 
@@ -315,6 +342,11 @@ pub struct Selection {
 impl Selection {
     pub fn keep_order(&mut self) {
         let (clips, cues) = (&self.clips, &self.cues);
+        if cues.is_empty() && (self.order.is_empty() || self.order == *clips) {
+            self.order = clips.clone();
+            self.first = self.order.first().cloned();
+            return;
+        }
         let picked = |id: &&String| clips.contains(id) || cues.contains(id);
         let stay = self.order.iter().filter(picked);
         self.order = stay
@@ -1099,5 +1131,24 @@ mod tests {
         let mut view = view(TimecodeDisplay::SourceFrame, ViewerMode::Timeline);
         view.clip = Some(clip.as_ref());
         assert_eq!(seek_frame("8", &view).unwrap(), 13);
+    }
+
+    #[test]
+    fn picked_with_nos_clears_nos_on_retain_and_contains_lazily() {
+        use vidcut_project::model::{Track, TrackKind, Tracks, block_clip};
+        let tracks = Tracks::from(vec![Track {
+            clips: vec![block_clip("c1".into(), (0, 20), None, None, true)].into(),
+            ..Track::new("V1", TrackKind::Video)
+        }]);
+        let no = tracks.low_no("c1").unwrap();
+        let mut nos = ClipSet::with_slots(tracks.slots());
+        nos.insert(no);
+        let mut picked = Picked::with_nos(vec!["c1".into()], nos);
+        assert!(picked.clip_nos().is_some_and(|s| s.contains(no)));
+        assert!(picked.contains("c1"));
+        assert!(!picked.contains("c2"));
+        picked.retain(|_| true);
+        assert!(picked.clip_nos().is_none());
+        assert!(picked.contains("c1"));
     }
 }

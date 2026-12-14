@@ -21,7 +21,7 @@ pub(super) fn try_edit(
     let out = (|| -> Result<Value> {
         Ok(match request {
             Request::Picture(PictureCommand::EffectsAdd { clips, kind }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 ops::effect::add(p, &ids, *kind)?
             }
             Request::Picture(PictureCommand::EffectsSet {
@@ -80,7 +80,7 @@ pub(super) fn try_edit(
                 name,
                 at,
             }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 let catalog = env.audio_plugins();
                 let resolved = ops::plugins::resolve(&catalog, plugin, *format, name.as_deref())?;
                 ops::plugins::add(p, &ids, &resolved, *at)?

@@ -174,13 +174,34 @@ impl Live {
             fonts,
         });
         let p = &*project;
+        let same_sheet = prev_project
+            .as_deref()
+            .is_some_and(|prev| prev.sheet_key() == p.sheet_key());
+        let clips_unchanged = same_sheet
+            && prev_project.as_deref().is_some_and(|prev| {
+                !p.tracks.changed_columns(&prev.tracks).intersects(
+                    vidcut_project::model::ColMask::SLOTS | vidcut_project::model::ColMask::CORE,
+                )
+            });
+        let cues_unchanged = same_sheet
+            && prev_project.as_deref().is_some_and(|prev| {
+                vidcut_project::shared::SharedVec::ptr_eq(&prev.subtitles, &p.subtitles)
+            });
         let media: HashSet<String> = p.pool_media().map(|m| m.id.clone()).collect();
         self.selection.media.retain(|m| media.contains(m));
-        self.selection.clips.retain(|c| p.clip(c).is_some());
-        self.selection.thumbnails.retain(|c| p.clip(c).is_some());
+        if !self.selection.clips.is_empty() && !clips_unchanged {
+            self.selection.clips.retain(|c| p.clip(c).is_some());
+        }
+        if !self.selection.thumbnails.is_empty() && !clips_unchanged {
+            self.selection.thumbnails.retain(|c| p.clip(c).is_some());
+        }
         self.selection.stills.retain(|s| p.still(s).is_some());
-        self.selection.cues.retain(|c| p.cue(c).is_some());
-        self.selection.keep_order();
+        if !self.selection.cues.is_empty() && !cues_unchanged {
+            self.selection.cues.retain(|c| p.cue(c).is_some());
+        }
+        if !clips_unchanged || !cues_unchanged {
+            self.selection.keep_order();
+        }
         if let Some(t) = self.source_timeline.as_mut()
             && let Some(c) = p.clip(&t.clip)
         {

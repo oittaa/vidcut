@@ -188,6 +188,38 @@ pub(super) fn resolve_clips(
     refs.iter().map(|r| resolve_clip(p, r, playhead)).collect()
 }
 
+pub(super) fn resolve_clip_nos(
+    p: &Project,
+    refs: &[ClipRef],
+    playhead: Option<i64>,
+) -> Result<Vec<vidcut_project::model::ClipNo>> {
+    let mut nos = Vec::with_capacity(refs.len());
+    for r in refs {
+        if let Some((track, at)) = r.split_once('@') {
+            let t = p
+                .track(track)
+                .ok_or_else(|| Error::not_found(format!("no track {track}")))?;
+            let frame = resolve(p, &TimeSpec::parse(at)?, playhead)?;
+            let ci = t
+                .clip_at(frame)
+                .ok_or_else(|| Error::not_found(format!("no clip on {track} at frame {frame}")))?;
+            nos.push(
+                t.clips
+                    .placed_at(ci)
+                    .expect("clip_at returns valid index")
+                    .no(),
+            );
+        } else {
+            let no = p
+                .tracks
+                .low_no(r)
+                .ok_or_else(|| Error::not_found(format!("no clip {r}")))?;
+            nos.push(no);
+        }
+    }
+    Ok(nos)
+}
+
 pub(super) fn flag_targets(
     p: &Project,
     media: Option<&OneOrMany<String>>,

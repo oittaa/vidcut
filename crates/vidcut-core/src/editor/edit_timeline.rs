@@ -587,7 +587,7 @@ pub(super) fn try_edit(
                         "edit.move takes `gap` only with the overwrite mode",
                     ));
                 }
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 let to = resolve(p, to, playhead)?;
                 ops::linked::apart(p, *alone, &ids, |p| {
                     ops::move_clips(p, &ids, to, *mode, track.as_deref(), *gap)
@@ -600,7 +600,7 @@ pub(super) fn try_edit(
                 attached,
                 alone,
             }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 let by = length(p, by)?;
                 ops::linked::apart(p, *alone, &ids, |p| ops::nudge(p, &ids, by, *attached))?;
                 Value::Null
@@ -750,7 +750,7 @@ pub(super) fn try_edit(
                 alone,
                 attached,
             }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 let delta = length(p, by)?;
                 let near: Vec<String> = (ids.iter())
                     .flat_map(|id| lookup::linked::touching(p, id))
@@ -771,7 +771,7 @@ pub(super) fn try_edit(
                 cross_fade,
                 download,
             }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 let parts = match given {
                     Some(given) => given_parts(p, given, &ids, playhead)?,
                     None => {
@@ -831,7 +831,7 @@ pub(super) fn try_edit(
                 json!({ "removed": removed, "frames": frames, "cross_fades": faded })
             }
             Request::Edit(EditCommand::EditDetectSceneCuts { clips, threshold }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 let (fps, start, drop) = (p.fps(), p.start_tc(), p.counts_drop_frame());
                 let tc = move |f: i64| vidcut_project::time::format_timecode(f, fps, start, drop);
                 let mut cuts = Vec::new();
@@ -872,12 +872,12 @@ pub(super) fn try_edit(
                 json!({ "clip": id })
             }
             Request::Edit(EditCommand::ClipLink { clips }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 ops::linked::link(p, &ids)?;
                 Value::Null
             }
             Request::Edit(EditCommand::ClipUnlink { clips }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 ops::linked::unlink(p, &ids)?;
                 Value::Null
             }
@@ -927,7 +927,7 @@ pub(super) fn try_edit(
                 extend,
                 across,
             }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 let ripple = Some(ripple.unwrap_or(true));
                 if matches!(
                     duration,
@@ -949,7 +949,7 @@ pub(super) fn try_edit(
                 keyframes,
                 download,
             }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 let at = match at {
                     Some(t) => Some(resolve(p, t, playhead)?),
                     None => playhead,
@@ -1006,7 +1006,7 @@ pub(super) fn try_edit(
                         "speed.set cannot take `overwrite` with `ripple` true or `across`",
                     ));
                 }
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 let at = speed_at(p, at.as_ref(), playhead, "speed.set")?;
                 let fit = match overwrite {
                     true => ops::Refit::Overwrite,
@@ -1024,7 +1024,7 @@ pub(super) fn try_edit(
                 ripple,
                 across,
             }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 let at = speed_at(p, at.as_ref(), playhead, "speed.freeze")?;
                 ops::speed::freeze(p, &ids, at, *ripple, *across)?;
                 Value::Null
@@ -1034,13 +1034,13 @@ pub(super) fn try_edit(
                 at,
                 backward,
             }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 let at = speed_at(p, at.as_ref(), playhead, "speed.reverse")?;
                 ops::speed::reverse(p, &ids, at, *backward)?;
                 Value::Null
             }
             Request::Edit(EditCommand::SpeedEase { clips, at, ease }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 let at = speed_at(p, at.as_ref(), playhead, "speed.ease")?;
                 ops::speed::ease(p, &ids, at, *ease)?;
                 Value::Null
@@ -1051,14 +1051,14 @@ pub(super) fn try_edit(
                 to,
                 slide,
             }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 let at = resolve(p, at, playhead)?;
                 let to = resolve(p, to, playhead)?;
                 ops::speed::move_keyframe(p, &ids, at, to, *slide)?;
                 Value::Null
             }
             Request::Edit(EditCommand::SpeedClear { clips }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 ops::speed::clear(p, &ids)?;
                 Value::Null
             }
@@ -1088,7 +1088,7 @@ pub(super) fn try_edit(
                 channel,
                 download,
             }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let nos = resolve_clip_nos(p, clips.as_slice(), playhead)?;
                 let at = match at {
                     Some(t) => Some(resolve(p, t, playhead)?),
                     None => playhead,
@@ -1123,14 +1123,18 @@ pub(super) fn try_edit(
                     elastic_wave: *elastic_wave,
                     channel: *channel,
                 };
-                ops::set_clips(p, &ids, &props)?;
+                ops::set_clips_nos(p, &nos, &props)?;
                 if retime.is_some() && *download && !dry_run {
+                    let ids: Vec<String> = nos
+                        .iter()
+                        .map(|&no| p.tracks.body_view(no).id.clone())
+                        .collect();
                     ready_retimes(env, p, &ids)?;
                 }
                 Value::Null
             }
             Request::Edit(EditCommand::ClipFadeToPlayhead { clips, fade, at }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 let at = match at {
                     Some(t) => resolve(p, t, playhead)?,
                     None => {
@@ -1145,7 +1149,7 @@ pub(super) fn try_edit(
                 fade_out,
                 cross_fade,
             }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 json!(ops::fades::batch(
                     p,
                     &ids,
@@ -1164,7 +1168,7 @@ pub(super) fn try_edit(
                 keyframes,
                 ripple,
             }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 let source: Vec<Clip> = match (from, copied) {
                     (Some(r), None) => {
                         let id = resolve_clip(p, r, playhead)?;
@@ -1197,7 +1201,7 @@ pub(super) fn try_edit(
                 attributes,
                 ripple,
             }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 ops::attributes::remove(p, &ids, attributes, *ripple)?;
                 Value::Null
             }
@@ -1208,7 +1212,7 @@ pub(super) fn try_edit(
                 peak_limit,
                 relative,
             }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 let ids = lookup::linked::sounds(p, &ids);
                 if ids.is_empty() {
                     return Err(Error::usage("clip.normalize needs at least one clip"));
@@ -1417,7 +1421,7 @@ pub(super) fn try_edit(
                 auto_select,
             }) => match (clips, range, ranges, cues) {
                 (Some(clips), None, None, None) => {
-                    let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                    let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                     let copied = lookup::copy_clips(p, &ids)?;
                     let compounds = lookup::compound::copied_compounds(p, &copied);
                     let held = *across && ops::position_held(p);

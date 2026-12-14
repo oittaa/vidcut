@@ -25,7 +25,7 @@ pub(super) fn try_edit(
     let out = (|| -> Result<Value> {
         Ok(match request {
             Request::Picture(PictureCommand::PictureSet { clips, at, change }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 let at = time_or_playhead(p, at.as_ref(), playhead)?;
                 let follow = resolve_follow_opt(p, &change.follow, playhead)?;
                 let change = ops::picture::PictureChange {
@@ -73,7 +73,7 @@ pub(super) fn try_edit(
                 Value::Null
             }
             Request::Picture(PictureCommand::PictureClear { clips, tool }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 ops::picture::clear(p, &ids, *tool)?;
                 Value::Null
             }
@@ -413,16 +413,16 @@ pub(super) fn try_edit(
                 Value::Null
             }
             Request::Color(ColorCommand::ColorGroupAdd { clips, name }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 json!({ "group": ops::color_groups::add(p, &ids, name.as_deref())? })
             }
             Request::Color(ColorCommand::ColorGroupAssign { group, clips }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 ops::color_groups::assign(p, group, &ids)?;
                 Value::Null
             }
             Request::Color(ColorCommand::ColorGroupUnassign { clips }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 ops::color_groups::unassign(p, &ids)?;
                 Value::Null
             }
@@ -435,7 +435,7 @@ pub(super) fn try_edit(
                 Value::Null
             }
             Request::Color(ColorCommand::ColorGroupCollapse { clips }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 ops::color_groups::collapse(p, &ids)?;
                 Value::Null
             }
@@ -473,17 +473,17 @@ pub(super) fn try_edit(
                 kind,
                 first_mark_only,
             }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 ops::grade_versions::add(p, &ids, name.as_deref(), *kind, *first_mark_only)?;
                 Value::Null
             }
             Request::Color(ColorCommand::GradeVersionNext { clips }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 ops::grade_versions::step(p, &ids, true)?;
                 Value::Null
             }
             Request::Color(ColorCommand::GradeVersionPrevious { clips }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 ops::grade_versions::step(p, &ids, false)?;
                 Value::Null
             }
@@ -492,7 +492,7 @@ pub(super) fn try_edit(
                 version,
                 kind,
             }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 ops::grade_versions::load(p, &ids, *version, *kind)?;
                 Value::Null
             }
@@ -502,7 +502,7 @@ pub(super) fn try_edit(
                 name,
                 kind,
             }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 ops::grade_versions::rename(p, &ids, *version, name, *kind)?;
                 Value::Null
             }
@@ -511,7 +511,7 @@ pub(super) fn try_edit(
                 version,
                 kind,
             }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 ops::grade_versions::remove(p, &ids, *version, *kind)?;
                 Value::Null
             }
@@ -522,18 +522,18 @@ pub(super) fn try_edit(
                 render_disabled,
                 flat_pass,
             }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 let flags = (*render_disabled, *flat_pass);
                 ops::grade_versions::flag(p, &ids, (*version, *kind), flags)?;
                 Value::Null
             }
             Request::Color(ColorCommand::GradeVersionRemoveUnused { clips }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 ops::grade_versions::remove_unused(p, &ids)?;
                 Value::Null
             }
             Request::Color(ColorCommand::GradeVersionToLocal { clips, version }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, clips.as_slice(), playhead)?;
                 ops::grade_versions::to_local(p, &ids, *version)?;
                 Value::Null
             }
@@ -584,7 +584,7 @@ pub(super) fn try_edit(
                         ));
                     }
                     (None, true) => Vec::new(),
-                    (Some(refs), false) => resolve_clips(p, &refs.to_vec(), playhead)?,
+                    (Some(refs), false) => resolve_clips(p, refs.as_slice(), playhead)?,
                     (None, false) => {
                         let t = playhead
                             .ok_or_else(|| Error::usage("give `clips`: there is no playhead"))?;
@@ -692,7 +692,7 @@ pub(super) fn try_edit(
                     }
                     (false, None) => return Err(Error::usage("give `clips` or set `group`")),
                     (true, None) => lookup::color_groups::peers(p, &from_id)?,
-                    (false, Some(refs)) => resolve_clips(p, &refs.to_vec(), playhead)?,
+                    (false, Some(refs)) => resolve_clips(p, refs.as_slice(), playhead)?,
                 };
                 let from = GradeOf::Clip(from_id, layer);
                 let to: Vec<GradeOf> = ids.into_iter().map(|id| GradeOf::Clip(id, layer)).collect();
@@ -707,7 +707,7 @@ pub(super) fn try_edit(
             }) => {
                 let layer = layer.unwrap_or(1);
                 let from = GradeOf::Clip(resolve_clip(p, clip, playhead)?, layer);
-                let to: Vec<GradeOf> = (resolve_clips(p, &clips.to_vec(), playhead)?.into_iter())
+                let to: Vec<GradeOf> = (resolve_clips(p, clips.as_slice(), playhead)?.into_iter())
                     .map(|id| GradeOf::Clip(id, layer))
                     .collect();
                 ops::grade::append_node(p, &from, *node, &to)?;
@@ -744,7 +744,7 @@ pub(super) fn try_edit(
                         l if l.group().is_some() => {
                             let side = l.group().expect("checked");
                             let to = match clips {
-                                Some(refs) => resolve_clips(p, &refs.to_vec(), playhead)?,
+                                Some(refs) => resolve_clips(p, refs.as_slice(), playhead)?,
                                 None => vec![ops::gallery::graded_clip(p, at()?)?],
                             };
                             let g = g.onto(p, None);
@@ -755,7 +755,7 @@ pub(super) fn try_edit(
                         }
                         _ => {
                             let to = match clips {
-                                Some(refs) => resolve_clips(p, &refs.to_vec(), playhead)?,
+                                Some(refs) => resolve_clips(p, refs.as_slice(), playhead)?,
                                 None => vec![ops::gallery::graded_clip(p, at()?)?],
                             };
                             for clip in &to {
@@ -778,7 +778,7 @@ pub(super) fn try_edit(
                         (Some(ops::grade::copy_whole(p, &from)?), vec![to])
                     }
                     (Some(_), None) => return Err(Error::usage("give `prior` 1 or 2")),
-                    (None, Some(refs)) => (None, resolve_clips(p, &refs.to_vec(), playhead)?),
+                    (None, Some(refs)) => (None, resolve_clips(p, refs.as_slice(), playhead)?),
                     (None, None) => (None, vec![ops::gallery::graded_clip(p, at()?)?]),
                 };
                 let grade = match (given, from, grade) {

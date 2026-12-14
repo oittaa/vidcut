@@ -1894,7 +1894,9 @@ fn sync_tracks(
         let sorted = old_row.is_some_and(|r| r.is_sorted());
         let mut valid = Vec::new();
         for run in runs {
-            let Some(old_r) = old_row.filter(|_| sorted && run.count > 0) else {
+            let Some(old_r) = old_row.filter(|r| {
+                sorted && run.count > 0 && (run.count >= BULK_CHUNK || run.count * 4 >= r.len())
+            }) else {
                 fallback.push(run);
                 continue;
             };
