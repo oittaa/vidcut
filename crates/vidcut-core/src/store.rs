@@ -567,6 +567,9 @@ fn configure_journal(conn: &Connection, remote: bool, writable: bool) -> rusqlit
             conn.execute_batch(pragma)?;
         }
     }
+    if remote {
+        conn.execute_batch("PRAGMA cache_spill = OFF;")?;
+    }
     conn.execute_batch("PRAGMA synchronous = FULL; PRAGMA temp_store = MEMORY;")
 }
 
@@ -1273,14 +1276,14 @@ fn load_project_from_conn(
         recent: meta.recent.into_owned(),
         next_id: meta.next_id.into_owned(),
         bins: meta.bins.into_owned(),
-        groups: meta.groups.into_owned(),
+        groups: meta.groups.into_owned().into(),
         speakers: meta.speakers.into_owned(),
-        queue: meta.queue.into_owned(),
-        stills: meta.stills.into_owned(),
-        shared_nodes: meta.shared_nodes.into_owned(),
-        albums: meta.albums.into_owned(),
-        color_groups: meta.color_groups.into_owned(),
-        memories: meta.memories.into_owned(),
+        queue: meta.queue.into_owned().into(),
+        stills: meta.stills.into_owned().into(),
+        shared_nodes: meta.shared_nodes.into_owned().into(),
+        albums: meta.albums.into_owned().into(),
+        color_groups: meta.color_groups.into_owned().into(),
+        memories: meta.memories.into_owned().into(),
     };
     project.check_out();
     vidcut_project::nesting::synced(&mut project);

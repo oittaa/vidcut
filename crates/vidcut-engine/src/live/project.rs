@@ -94,8 +94,12 @@ impl OpenProject {
         self.file.read(&mut self.editor, f)
     }
 
-    pub(crate) fn saving(&self) -> Option<u64> {
-        self.file.saving()
+    pub(crate) fn untold_save(&self) -> Option<u64> {
+        self.file.untold()
+    }
+
+    pub(crate) fn store_between_saves(&self) -> &Store {
+        self.file.store_between_saves()
     }
 
     pub(crate) fn save_failed(&self) -> bool {
@@ -240,6 +244,7 @@ mod tests {
                 .unwrap();
         let (res, _) = open.apply(add, &env, None);
         res.unwrap();
+        open.until_saved().wait();
         assert!(!open.refresh().unwrap());
     }
 

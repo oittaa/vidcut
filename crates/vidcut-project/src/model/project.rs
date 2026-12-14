@@ -34,14 +34,14 @@ pub struct Project {
     pub recent: Vec<String>,
     pub next_id: NextIds,
     pub bins: Vec<String>,
-    pub groups: Vec<SyncGroup>,
+    pub groups: SharedVec<SyncGroup>,
     pub speakers: Speakers,
-    pub queue: Vec<RenderJob>,
-    pub stills: Vec<Still>,
-    pub shared_nodes: Vec<SharedNode>,
-    pub albums: Vec<Album>,
-    pub color_groups: Vec<ColorGroup>,
-    pub memories: Vec<Memory>,
+    pub queue: SharedVec<RenderJob>,
+    pub stills: SharedVec<Still>,
+    pub shared_nodes: SharedVec<SharedNode>,
+    pub albums: SharedVec<Album>,
+    pub color_groups: SharedVec<ColorGroup>,
+    pub memories: SharedVec<Memory>,
 }
 
 /// A whole project: its media and its timelines.
@@ -211,14 +211,14 @@ impl From<ProjectFile> for Project {
             recent: f.recent,
             next_id: f.next_id,
             bins: f.bins,
-            groups: f.groups,
+            groups: f.groups.into(),
             speakers: f.speakers,
-            queue: f.queue,
-            stills: f.stills,
-            shared_nodes: f.shared_nodes,
-            albums: f.albums,
-            color_groups: f.color_groups,
-            memories: f.memories,
+            queue: f.queue.into(),
+            stills: f.stills.into(),
+            shared_nodes: f.shared_nodes.into(),
+            albums: f.albums.into(),
+            color_groups: f.color_groups.into(),
+            memories: f.memories.into(),
         };
         p.check_out();
         crate::nesting::synced(&mut p);
@@ -1141,6 +1141,32 @@ fn first_id() -> u64 {
 }
 
 impl Project {
+    pub fn bytes_apart(&self, was: &Self) -> usize {
+        let compound = |now: &Compound, was: &Compound| {
+            now.tracks.bytes_apart(&was.tracks) + now.markers.bytes_apart(&was.markers)
+        };
+        let subtitles = |now: &SubtitleTrack, was: &SubtitleTrack| now.cues.bytes_apart(&was.cues);
+        let timeline = |now: &Timeline, was: &Timeline| {
+            now.tracks.bytes_apart(&was.tracks)
+                + now.markers.bytes_apart(&was.markers)
+                + now.subtitles.bytes_apart_in(&was.subtitles, subtitles)
+        };
+        self.media.bytes_apart(&was.media)
+            + self.tracks.bytes_apart(&was.tracks)
+            + self.compounds.bytes_apart_in(&was.compounds, compound)
+            + self.nested.bytes_apart_in(&was.nested, compound)
+            + self.markers.bytes_apart(&was.markers)
+            + self.subtitles.bytes_apart_in(&was.subtitles, subtitles)
+            + self.timelines.bytes_apart_in(&was.timelines, timeline)
+            + self.groups.bytes_apart(&was.groups)
+            + self.queue.bytes_apart(&was.queue)
+            + self.stills.bytes_apart(&was.stills)
+            + self.shared_nodes.bytes_apart(&was.shared_nodes)
+            + self.albums.bytes_apart(&was.albums)
+            + self.color_groups.bytes_apart(&was.color_groups)
+            + self.memories.bytes_apart(&was.memories)
+    }
+
     pub fn new(settings: Settings) -> Self {
         Self {
             settings,
@@ -1161,7 +1187,8 @@ impl Project {
             albums: vec![Album {
                 id: "a1".into(),
                 name: "Stills 1".into(),
-            }],
+            }]
+            .into(),
             ..Self::default()
         }
     }

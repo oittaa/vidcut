@@ -102,8 +102,8 @@ fn roll_back(conn: &Connection) {
 pub struct Saving(Arc<Desk>);
 
 impl Saving {
-    pub fn wait(&self) {
-        drop(self.0.wait(|q| q.saving));
+    pub fn wait(&self) -> bool {
+        !self.0.wait(|q| q.saving).failed
     }
 }
 
@@ -146,9 +146,14 @@ impl LiveFile {
         &self.store
     }
 
-    pub fn saving(&self) -> Option<u64> {
+    pub fn store_between_saves(&self) -> &Store {
+        self.until_saved().wait();
+        &self.store
+    }
+
+    pub fn untold(&self) -> Option<u64> {
         let q = self.desk.lock();
-        q.saving.then_some(q.asked)
+        (q.saving || !q.saved.is_empty()).then_some(q.asked)
     }
 
     pub fn failed(&self) -> bool {
@@ -265,7 +270,7 @@ impl LiveFile {
         let _paused = self.pause(editor);
         let store = self.store.clone();
         let (mut locked, mut refreshed) = (None, false);
-        if self.saving().is_none() {
+        if !self.desk.lock().saving {
             let (lock, newer) = self.lock(&store, editor)?;
             (locked, refreshed) = (Some(lock), newer);
         }
@@ -314,24 +319,19 @@ impl LiveFile {
             self.until_saved().wait();
             saved.extend(self.saved(editor));
         }
-        self.end();
         editor.close_db();
         self.store.close();
         saved
-    }
-
-    fn end(&mut self) {
-        self.desk.lock().closed = true;
-        self.desk.turn.notify_all();
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
     }
 }
 
 impl Drop for LiveFile {
     fn drop(&mut self) {
-        self.end();
+        self.desk.lock().closed = true;
+        self.desk.turn.notify_all();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
     }
 }
 

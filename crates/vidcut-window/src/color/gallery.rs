@@ -1730,7 +1730,7 @@ impl Workspace {
                 let mut out = Vec::new();
                 for s in stills {
                     let mut q = (**p).clone();
-                    q.stills = vec![s.clone()];
+                    q.stills = [s.clone()].into();
                     let apply = Request::Color(ColorCommand::GalleryApply {
                         still: s.id.clone(),
                         clips: Some(OneOrMany::One(cur.to_string())),

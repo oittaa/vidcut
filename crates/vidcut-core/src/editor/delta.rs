@@ -38,7 +38,7 @@ impl Delta {
     pub(crate) fn bytes(&self, json: usize) -> usize {
         match self {
             Self::Json(_) => json,
-            Self::Ends(ends) => ends[1].tracks.bytes_apart(&ends[0].tracks),
+            Self::Ends(ends) => json + size_of_val(&**ends) + ends[1].bytes_apart(&ends[0]),
         }
     }
 

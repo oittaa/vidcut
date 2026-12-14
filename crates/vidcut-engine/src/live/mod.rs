@@ -1104,7 +1104,7 @@ impl Live {
     }
 
     pub(super) fn refresh_registers(&mut self) {
-        let store = self.project.as_ref().map(|o| &*o.store);
+        let store = (self.project.as_ref()).map(OpenProject::store_between_saves);
         let (project, global) = crate::registers::load_summaries(store, &self.registers_dir);
         let next = RegistersSnapshot { project, global };
         if *self.registers != next {

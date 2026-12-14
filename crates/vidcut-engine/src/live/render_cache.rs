@@ -386,6 +386,7 @@ impl Background {
             let mut project = project.clone();
             vidcut_core::editor::masks_made_only(&mut project);
             self.edits += 1;
+            self.next = None;
             let base = planned(&project, self.upscale).ok();
             self.take(base.map(|base| Whole {
                 parts: self.kept.parts(&project, &base.0),

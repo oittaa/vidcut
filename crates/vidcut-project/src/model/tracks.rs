@@ -502,7 +502,7 @@ impl Tracks {
         rows.collect()
     }
 
-    pub fn bytes_apart(&self, was: &Self) -> usize {
+    pub(crate) fn bytes_apart(&self, was: &Self) -> usize {
         let transitions = (self.heads.iter().zip(was.heads.iter()))
             .map(|(a, b)| a.transitions.bytes_apart(&b.transitions));
         self.table.bytes_apart(&was.table) + transitions.sum::<usize>()

@@ -51,15 +51,11 @@ impl Transitions {
     }
 
     pub(crate) fn bytes_apart(&self, was: &Self) -> usize {
-        let list = match SharedVec::ptr_eq(&self.list, &was.list) {
-            true => 0,
-            false => self.list.len() * size_of::<Transition>(),
-        };
         let index = match Shared::ptr_eq(&self.index, &was.index) {
             true => 0,
             false => self.index.on.len() * size_of::<(String, Vec<usize>)>(),
         };
-        list + index
+        self.list.bytes_apart(&was.list) + index
     }
 
     pub fn reach(&self) -> i64 {

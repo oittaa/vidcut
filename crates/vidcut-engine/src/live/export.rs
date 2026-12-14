@@ -1264,7 +1264,7 @@ impl Live {
             self.answers.push(Answering {
                 reply,
                 result,
-                save: open.and_then(OpenProject::saving),
+                save: open.and_then(OpenProject::untold_save),
             });
         }
     }

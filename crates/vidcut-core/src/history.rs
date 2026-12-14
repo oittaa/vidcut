@@ -509,6 +509,11 @@ impl HistoryDb {
     }
 
     pub(crate) fn read_all_in(conn: &Connection) -> Result<(Value, History, i64)> {
+        let (base, tree, max_seq) = Self::tree_in(conn)?;
+        Ok((base, History::of(tree), max_seq))
+    }
+
+    fn tree_in(conn: &Connection) -> Result<(Value, Tree<Shared<Entry>>, i64)> {
         let base_blob: Vec<u8> = conn
             .query_row("SELECT base_json FROM history_base WHERE id = 1", [], |r| {
                 r.get(0)
@@ -550,7 +555,7 @@ impl HistoryDb {
                 _ => {}
             }
         }
-        Ok((base, History::of(tree), max_seq))
+        Ok((base, tree, max_seq))
     }
 
     pub(crate) fn last_saved_in(conn: &Connection, dir: &Path) -> Option<Project> {
@@ -563,12 +568,13 @@ impl HistoryDb {
         Some(project)
     }
 
-    pub(crate) fn chain(&self, id: u64) -> Result<Option<Chain>> {
-        let mut chain: Option<Chain> = self.read(|conn| {
-            let (_, h, _) = Self::read_all_in(conn)?;
-            Ok(vidcut_commands::steps::chain(&h.branches, id)
-                .map(|c| c.into_iter().map(|b| (b.after, b.steps.clone())).collect()))
-        })?;
+    pub(crate) fn chain(&self, id: u64, unsaved: &[Moved]) -> Result<Option<Chain>> {
+        let (_, mut tree, _) = self.read(Self::tree_in)?;
+        for m in unsaved {
+            m.follow(&mut tree, Shared::clone);
+        }
+        let mut chain: Option<Chain> =
+            (tree.chain(id)).map(|c| c.into_iter().map(|b| (b.after, b.steps.clone())).collect());
         if let Some(chain) = chain.as_mut() {
             let dir = self.dir();
             for (_, entries) in chain {

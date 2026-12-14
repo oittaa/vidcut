@@ -37,6 +37,7 @@ fn project_change_diffs_marker_and_still_and_round_trips() {
     let mut base = Project::new(Settings::default());
     let tl = base.new_timeline("T1".into(), String::new());
     base.add_timeline(tl);
+    let fps = base.fps();
     base.stills.push(Still {
         id: "s1".into(),
         album: "a1".into(),
@@ -44,7 +45,7 @@ fn project_change_diffs_marker_and_still_and_round_trips() {
         timeline: "t1".into(),
         track: 1,
         shot: 1,
-        grab: Copied::new(Grab::default(), base.fps()),
+        grab: Copied::new(Grab::default(), fps),
         label: "look".into(),
         picture: "s1.exr".into(),
         imported: false,
@@ -53,7 +54,7 @@ fn project_change_diffs_marker_and_still_and_round_trips() {
         number: 1,
         node: Copied::new(
             GradeNode::corrector(None, [0.0, 0.0], [1920.0, 1080.0]).shared_part(),
-            base.fps(),
+            fps,
         ),
     });
     base.color_groups.push(ColorGroup {

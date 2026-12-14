@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 
 use crate::history::{Added, EntryCache, HistoryDb, HistoryMeta};
-use vidcut_commands::steps::{Branch, Mark, Step, Steps, Tree};
+use vidcut_commands::steps::{Branch, Mark, Node, Step, Steps, Tree};
 use vidcut_commands::{
     Changes, Client, ClientKind, Envelope, ExportCommand, ProjectCommand, Request, Response,
     SoundCommand, SubtitlesCommand, TimelineCommand,
@@ -104,13 +104,13 @@ pub enum Moved {
 }
 
 impl Moved {
-    fn follow(&self, steps: &mut Steps) {
+    pub(crate) fn follow<T: Node>(&self, tree: &mut Tree<T>, of: impl Fn(&Shared<Entry>) -> T) {
         match self {
-            Self::Step(e) => steps.place(e.step.clone()),
-            Self::Undo(n) => steps.back(*n as usize),
-            Self::Redo(n) => steps.forward(*n as usize),
-            Self::Mark(m) => steps.mark(m.clone()),
-            Self::Unmark(id) => steps.unmark(*id),
+            Self::Step(e) => tree.place(of(e)),
+            Self::Undo(n) => tree.back(*n as usize),
+            Self::Redo(n) => tree.forward(*n as usize),
+            Self::Mark(m) => tree.mark(m.clone()),
+            Self::Unmark(id) => tree.unmark(*id),
         }
     }
 }
@@ -214,7 +214,7 @@ impl Editor {
             self.next_step += 1;
         }
         if let Some(steps) = &mut self.steps {
-            moved.follow(Arc::make_mut(steps));
+            moved.follow(Arc::make_mut(steps), |e| e.step.clone());
         }
         self.moved.push(moved);
     }
@@ -250,8 +250,15 @@ impl Editor {
         let Some(db) = &self.db else {
             return Ok((newest(&self.history.undo), newest(&self.history.redo)));
         };
-        let k = n + self.moved.len();
-        let (mut undo, mut redo) = db.top(k, k, Some(&self.entry_cache))?;
+        let (mut back, mut forward) = (n, n);
+        for m in &self.moved {
+            match m {
+                Moved::Undo(n) => back += *n as usize,
+                Moved::Redo(n) => forward += *n as usize,
+                Moved::Step(_) | Moved::Mark(_) | Moved::Unmark(_) => {}
+            }
+        }
+        let (mut undo, mut redo) = db.top(back, forward, Some(&self.entry_cache))?;
         undo.reverse();
         redo.reverse();
         for m in &self.moved {
@@ -293,7 +300,7 @@ impl Editor {
         };
         let mut steps = db.steps()?;
         for m in &self.moved {
-            m.follow(&mut steps);
+            m.follow(&mut steps, |e| e.step.clone());
         }
         let steps = Arc::new(steps);
         self.steps = Some(steps.clone());
@@ -773,7 +780,7 @@ impl Editor {
         let Some(db) = &self.db else {
             return Err(missing());
         };
-        db.chain(id)?.ok_or_else(missing)
+        db.chain(id, &self.moved)?.ok_or_else(missing)
     }
 
     fn revert(

@@ -412,10 +412,12 @@ pub(super) fn start_previews(
             while let Ok(newer) = rx.try_recv() {
                 job = newer;
             }
-            job.saving.wait();
-            let result = match job.at {
-                PreviewAt::Step(step) => job.store.project_at(&mut past, job.project, step),
-                PreviewAt::Version(id, k) => job.store.version_at(&mut past, job.project, id, k),
+            let result = match (job.saving.wait(), job.at) {
+                (false, _) => Err(Error::internal("the last edit isn't saved")),
+                (true, PreviewAt::Step(step)) => job.store.project_at(&mut past, job.project, step),
+                (true, PreviewAt::Version(id, k)) => {
+                    (job.store).version_at(&mut past, job.project, id, k)
+                }
             };
             let done = Msg::Previewed {
                 at: job.at,

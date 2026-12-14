@@ -28,8 +28,14 @@ impl Live {
     }
 
     pub(super) fn open_project(&mut self, path: &Path, create: Option<project::New>) -> Result<()> {
-        self.close_project();
+        let again = vidcut_project::dirs::canonical(path).ok() == self.open_path();
+        if again {
+            self.close_project();
+        }
         let open = OpenProject::open(path, create, self.tx.clone())?;
+        if !again {
+            self.close_project();
+        }
         self.render.open(open.store.path());
         let proxies = AvEnv::for_project(open.store.path()).proxy_dir();
         for m in &open.project().media {

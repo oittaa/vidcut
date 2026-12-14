@@ -264,14 +264,16 @@ impl Browser {
 
 #[derive(Clone, PartialEq)]
 struct Drawing {
+    fonts: Fonts,
     title: Title,
     size: (u32, u32),
     timeline: u32,
 }
 
 impl Drawing {
-    fn drawn(&self, fonts: &Fonts) -> ColorImage {
-        let sprite = bridge::ask().title_picture(fonts, &self.title, self.size, self.timeline);
+    fn drawn(&self) -> ColorImage {
+        let sprite =
+            bridge::ask().title_picture(&self.fonts, &self.title, self.size, self.timeline);
         let dy = match self.title.moves() {
             true => scrolled(sprite.as_ref(), self.size.1, 0.5),
             false => 0,
@@ -287,21 +289,20 @@ struct Thumb {
 }
 
 struct Maker {
-    asks: Sender<(String, Fonts, Drawing)>,
+    asks: Sender<(String, Drawing)>,
     made: Receiver<(String, Drawing, ColorImage)>,
 }
 
 impl Maker {
     fn start(ctx: egui::Context) -> Self {
-        let (asks, asked) = channel::<(String, Fonts, Drawing)>();
+        let (asks, asked) = channel::<(String, Drawing)>();
         let (done, made) = channel();
         let _ = threads::spawn("vidcut-title-thumbs", Work::Interactive, move || {
             while let Ok(first) = asked.recv() {
                 let all = std::iter::once(first).chain(asked.try_iter());
-                let newest: HashMap<String, (Fonts, Drawing)> =
-                    all.map(|(clip, fonts, of)| (clip, (fonts, of))).collect();
-                for (clip, (fonts, of)) in newest {
-                    let image = of.drawn(&fonts);
+                let newest: HashMap<String, Drawing> = all.collect();
+                for (clip, of) in newest {
+                    let image = of.drawn();
                     if done.send((clip, of, image)).is_err() {
                         return;
                     }
@@ -365,12 +366,13 @@ impl Thumbs {
         let shown = texture.as_ref().map(TextureHandle::id);
         if !same {
             let of = Drawing {
+                fonts: self.fonts.clone(),
                 title: title.clone(),
                 size,
                 timeline,
             };
             let maker = self.maker.get_or_init(|| Maker::start(ctx.clone()));
-            let _ = (maker.asks).send((key.clone(), self.fonts.clone(), of.clone()));
+            let _ = maker.asks.send((key.clone(), of.clone()));
             kept.insert(key, Thumb { of, texture, used });
         }
         shown
