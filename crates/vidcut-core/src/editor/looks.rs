@@ -89,7 +89,8 @@ pub(super) fn close_up_look(p: &Project, clip: &Clip) -> Option<(Media, Look, [f
     let v = media.info.video.as_ref()?;
     let sar = (v.sar[0], v.sar[1]);
     let frame = (p.width(), p.height());
-    let fit = vidcut_plan::place::mapped(p.scaling(), (v.width, v.height), sar, v.rotation, frame);
+    let fit =
+        vidcut_project::place::mapped(p.scaling(), (v.width, v.height), sar, v.rotation, frame);
     let clock = vidcut_project::pace::FileClock::of(p, clip);
     let first = clock.file(clip.source_at(clip.start));
     let look = subject_look(&media, clock.rate(p.fps().as_f64()), (first, first + 1));
@@ -858,8 +859,8 @@ pub(super) fn reframe_rules(request: &Request) -> Result<vidcut_plan::reframe::R
     else {
         return Err(Error::invalid("not a picture.reframe request"));
     };
-    let (sl, sh) = vidcut_plan::reframe::SMOOTH;
-    let smooth = smooth.unwrap_or(vidcut_plan::reframe::USUAL_SMOOTH);
+    let (sl, sh) = vidcut_project::motion::Reframed::SMOOTH;
+    let smooth = smooth.unwrap_or(vidcut_project::motion::Reframed::USUAL_SMOOTH);
     if !(sl..=sh).contains(&smooth) {
         return Err(Error::usage(format!(
             "smooth (--smooth) is from {sl} to {sh} seconds"
@@ -926,7 +927,7 @@ pub(super) fn reframe_shape(p: &Project, c: &Clip, media: &Media) -> vidcut_plan
         let scaling = picture.scaling.or(p.scaling());
         let sar = (v.sar[0], v.sar[1]);
         let [_, _, mw, mh] =
-            vidcut_plan::place::mapped(scaling, (v.width, v.height), sar, v.rotation, (w, h));
+            vidcut_project::place::mapped(scaling, (v.width, v.height), sar, v.rotation, (w, h));
         [mw / f64::from(w), mh / f64::from(h)]
     });
     vidcut_plan::reframe::Shape {

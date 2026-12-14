@@ -1,3 +1,4 @@
+use crate::bridge::Model;
 use crate::gui::number::Number;
 use crate::gui::placing::{ease_label, mode_label};
 use crate::gui::viewer::timecode_input;
@@ -12,14 +13,14 @@ use egui_phosphor::regular::{
 use serde_json::{Value, json};
 use std::ops::RangeInclusive;
 use std::time::Instant;
-use vidcut_plan::place::{crop_unit, mapped};
 use vidcut_project::generators::Axis;
 use vidcut_project::keyframes::PictureValue;
 use vidcut_project::model::{
     Clip, ClipResizeFilter, ClipRetime, ClipScaling, CompositeMode, DynamicZoom, Ease, EbuLevel,
-    Effect, EffectMask, EffectValue, FindModel, Generator, Gradient, Keyframe, PathFollow, Picture,
-    PictureTool, Project, Retime, Speed, Subject, cleared,
+    Effect, EffectMask, EffectValue, Generator, Gradient, Keyframe, PathFollow, Picture,
+    PictureTool, Project, Retime, Speed, cleared,
 };
+use vidcut_project::place::{crop_unit, mapped};
 use vidcut_project::time::TimeSpec;
 
 use super::fields::{Direction, FIELD_WIDTH, Field, Key, Part, Shape};
@@ -132,15 +133,7 @@ pub(super) struct Chosen {
 #[derive(Debug, Clone)]
 pub(super) struct Finding {
     pub(super) asks: Vec<(&'static str, Value)>,
-    pub(super) wanted: Wanted,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(in crate::gui) enum Wanted {
-    Finder(Subject, FindModel),
-    Tracker,
-    Salience,
-    Mask(vidcut_project::masks::Size),
+    pub(super) wanted: Model,
 }
 
 #[derive(Debug, Clone)]

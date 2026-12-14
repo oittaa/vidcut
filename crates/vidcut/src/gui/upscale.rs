@@ -3,7 +3,8 @@ use serde_json::{Value, json};
 use vidcut_project::model::{MediaUpscaler, ProjectUpscaler, Retime, Sharpness, Upscale, Upscaler};
 
 use super::workspace::Workspace;
-use crate::bridge;
+use crate::bridge::{self, Model};
+use vidcut_project::catalog::Need;
 use vidcut_project::lookup;
 
 const NAMES: [(Upscaler, &str); 4] = [
@@ -111,7 +112,7 @@ pub(super) fn unfit<'a>(
     }
     media
         .into_iter()
-        .find_map(|m| vidcut_av::upscale::unfit(m, s.upscaler, timeline))
+        .find_map(|m| bridge::not_upscaled(m, s.upscaler, timeline))
         .map(|why| format!("{} can't take {why}", label_of(&NAMES, s.upscaler)))
 }
 
@@ -121,17 +122,10 @@ pub(super) fn field<T: serde::de::DeserializeOwned>(params: &Value, key: &str) -
         .and_then(|v| serde_json::from_value(v.clone()).ok())
 }
 
-pub(super) fn needed(retimes: &[Retime], upscalers: &[Upscaler]) -> Vec<vidcut_av::models::Need> {
-    let dir = crate::paths::models_dir();
-    retimes
-        .iter()
-        .flat_map(|r| vidcut_av::interpolate::needed(&dir, *r))
-        .chain(
-            upscalers
-                .iter()
-                .flat_map(|u| vidcut_av::upscale::needed(&dir, *u)),
-        )
-        .collect()
+pub(super) fn needed(retimes: &[Retime], upscalers: &[Upscaler]) -> Vec<Need> {
+    let retimes = retimes.iter().map(|r| Model::Retime(*r));
+    let upscalers = upscalers.iter().map(|u| Model::Upscale(*u));
+    retimes.chain(upscalers).flat_map(bridge::missing).collect()
 }
 
 fn with_download(method: &str, params: &mut Value) {

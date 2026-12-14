@@ -7,6 +7,7 @@ use vidcut_project::preferences::{
     ChromaticityGamut, ChromaticityMode, HistogramMode, ParadeMode, Scope, ScopeScale, Scopes,
     VectorscopeTone, WaveformMode,
 };
+use vidcut_project::scopes::Mark;
 
 use super::{Gpu, TARGET, Target, begin, make_target};
 use crate::color::{timeline_from_xyz, timeline_shader, timeline_to_xyz};
@@ -248,15 +249,6 @@ impl Pipes {
             Scope::Chromaticity => &self.chromaticity,
         }
     }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Mark {
-    pub label: String,
-    pub at: [f32; 2],
-    pub align: [f32; 2],
-    pub shift: [f32; 2],
-    pub color: Option<[u8; 3]>,
 }
 
 fn nits_marks(nits: &[f64]) -> Vec<(String, f64)> {

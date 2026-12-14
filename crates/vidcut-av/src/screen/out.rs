@@ -1242,7 +1242,7 @@ fn scale_whole(
     resampler: &mut super::blur::ResampleScratch,
     encoder: &mut wgpu::CommandEncoder,
 ) {
-    let level = vidcut_plan::place::Level::centered(from.size, to.size);
+    let level = vidcut_project::place::Level::centered(from.size, to.size);
     let kernel = super::filter_kernel(filter) | super::WIDENS;
     let bounds = [0, 0, to.size.0 as i32, to.size.1 as i32];
     let max_tex = gpu.device.limits().max_texture_dimension_2d;

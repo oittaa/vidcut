@@ -1,17 +1,21 @@
 use std::sync::Arc;
+use vidcut_project::scopes::{CurveHistWanted, CurveHistogramBins, ShotsOf, ShotsWanted};
 
 use crate::burn::FontSet;
 #[cfg(any(target_os = "linux", windows, test))]
 use crate::hw::Kind;
 use crate::player::{Picture, Sampling, Shown, TitleOver};
-use crate::thumbs::Image;
-use vidcut_plan::place::{Extent, Mixes, Placing, Working, frame_back};
 #[cfg(test)]
-use vidcut_plan::place::{Level, Program};
+use vidcut_plan::place::Program;
+use vidcut_plan::place::{Mixes, Placing, Working};
 use vidcut_plan::render::Placed;
+use vidcut_project::image::Image;
 #[cfg(test)]
 use vidcut_project::model::CompositeMode;
 use vidcut_project::model::{Grade, TimelineSpace};
+#[cfg(test)]
+use vidcut_project::place::Level;
+use vidcut_project::place::{Extent, frame_back};
 use vidcut_project::preferences::{Scope, Scopes};
 
 #[cfg(any(target_os = "linux", windows))]
@@ -69,9 +73,7 @@ use params::{
     ALPHA_OUT, BICUBIC, BILINEAR, BOX, INLINE_CONVERT, LANCZOS3, QUADRATIC, SINC, SMOOTHER,
     params_of, plain_one_to_one,
 };
-pub use shots::{
-    CURVE_HIST_BINS, CurveHistWanted, CurveHistogramBins, ShotsOf, ShotsShown, ShotsWanted,
-};
+pub use shots::ShotsShown;
 use slot::{Slot, rgb_source};
 #[cfg(test)]
 use slot::{converted_matches, reclaim, shared_kept, shared_usable};
@@ -419,7 +421,7 @@ impl Screen {
                     &g,
                     tl_frame,
                     frame_back(frame),
-                    vidcut_plan::place::OnFrame::plain(frame, tl_frame),
+                    vidcut_project::place::OnFrame::plain(frame, tl_frame),
                 )
             });
         let nests = match layers

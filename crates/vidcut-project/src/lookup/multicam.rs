@@ -1,7 +1,9 @@
+use std::cmp::Ordering;
+
 use serde::Serialize;
 
-use crate::model::{Clip, GroupClip, GroupRow, Media, Project, SyncGroup, TrackKind};
-use crate::tape::visible;
+use crate::model::{Clip, GroupClip, GroupRow, Marks, Media, Project, SyncGroup, TrackKind};
+use crate::tape::{GridCamera, GridFile, visible};
 use crate::time::{Rational, timecode_frames};
 
 const LONGEST_GAP_SECONDS: f64 = 600.0;
@@ -202,6 +204,84 @@ pub fn angle_names(p: &Project, c: &Clip) -> Vec<String> {
 
 pub fn frames(p: &Project, g: &SyncGroup) -> i64 {
     g.clips().map(|c| c.at + visible(p, c)).max().unwrap_or(0)
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct SourceGrid {
+    pub start: i64,
+    pub frames: i64,
+    pub count: usize,
+    pub cameras: Vec<GridCamera>,
+}
+
+impl SourceGrid {
+    pub fn camera_of(&self, media: &str) -> Option<&GridCamera> {
+        self.cameras
+            .iter()
+            .find(|c| c.files.iter().any(|f| f.media == media))
+    }
+
+    pub fn shown(&self, at: i64) -> impl Iterator<Item = (usize, &GridCamera, &GridFile)> {
+        self.cameras
+            .iter()
+            .enumerate()
+            .filter_map(move |(i, c)| Some((i, c, c.file_at(at)?)))
+    }
+
+    pub fn part(&self, media: &str, marks: &Marks) -> Option<GridPart> {
+        let file = self
+            .cameras
+            .iter()
+            .flat_map(|c| &c.files)
+            .find(|f| f.media == media)?;
+        if marks.is_empty() {
+            return Some(GridPart {
+                media: media.to_string(),
+                range: (0, file.frames),
+                lead: 0,
+            });
+        }
+        let a = marks.mark_in.unwrap_or(0) - file.at;
+        let b = marks.mark_out.map_or(file.frames, |o| o - file.at);
+        let range = (a.max(0), b.min(file.frames));
+        (range.0 < range.1).then(|| GridPart {
+            media: media.to_string(),
+            range,
+            lead: (-a).max(0),
+        })
+    }
+
+    pub fn file_marks(&self, media: &str, marks: &Marks) -> Marks {
+        let Some(file) = self
+            .cameras
+            .iter()
+            .flat_map(|c| &c.files)
+            .find(|f| f.media == media)
+        else {
+            return Marks::default();
+        };
+        Marks {
+            mark_in: marks
+                .mark_in
+                .map(|i| (i - file.at).max(0))
+                .filter(|i| *i < file.frames),
+            mark_out: marks
+                .mark_out
+                .map(|o| o - file.at)
+                .filter(|o| *o > 0)
+                .map(|o| o.min(file.frames)),
+            audio: None,
+        }
+    }
+}
+
+pub fn camera_order(a: &str, b: &str) -> Ordering {
+    match (a.parse::<u64>(), b.parse::<u64>()) {
+        (Ok(x), Ok(y)) => x.cmp(&y),
+        (Ok(_), Err(_)) => Ordering::Less,
+        (Err(_), Ok(_)) => Ordering::Greater,
+        (Err(_), Err(_)) => a.to_lowercase().cmp(&b.to_lowercase()),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

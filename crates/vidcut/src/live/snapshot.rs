@@ -7,9 +7,10 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use vidcut_commands::steps::{Span, Steps};
 use vidcut_commands::{GeneratorSettings, TimecodeDisplay, ViewerFrame, ViewerMode};
-use vidcut_edit::multicam::camera_order;
-use vidcut_plan::render::{FileClock, TapeEntry};
+use vidcut_project::lookup::multicam::camera_order;
 use vidcut_project::model::{Clip, Compound, Generator, GeneratorKind, Marks};
+use vidcut_project::pace::FileClock;
+use vidcut_project::tape::TapeEntry;
 use vidcut_project::time::{Rational, format_timecode, parse_counter, parse_frame_number};
 use vidcut_project::{Error, Project};
 
@@ -56,7 +57,7 @@ pub struct PlayerSnap {
     pub error: Option<String>,
     pub lanes: Vec<String>,
     #[serde(skip)]
-    pub glide: Option<vidcut_av::player::Glide>,
+    pub glide: Option<vidcut_project::playback::Glide>,
 }
 
 impl PlayerSnap {
@@ -92,7 +93,7 @@ pub struct ProjectSnap {
     pub project: Arc<Project>,
     pub history: Arc<Steps>,
     pub colors: vidcut_project::model::TimelineSpace,
-    pub fonts: vidcut_av::burn::FontSet,
+    pub fonts: Arc<[vidcut_project::model::ProjectFont]>,
 }
 
 impl ProjectSnap {
@@ -392,8 +393,8 @@ impl SourceGenerator {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct RegistersSnapshot {
-    pub project: Vec<vidcut_edit::registers::RegisterSummary>,
-    pub global: Vec<vidcut_edit::registers::RegisterSummary>,
+    pub project: Vec<vidcut_commands::RegisterSummary>,
+    pub global: Vec<vidcut_commands::RegisterSummary>,
 }
 
 #[derive(Debug, Clone)]
@@ -414,7 +415,7 @@ pub struct Snapshot {
     pub timeline_open_seq: u64,
     pub source_timeline: Option<TimelineSource>,
     pub playheads: Arc<HashMap<String, i64>>,
-    pub source_grid: Arc<vidcut_edit::multicam::SourceGrid>,
+    pub source_grid: Arc<vidcut_project::lookup::multicam::SourceGrid>,
     pub multi_marks: Marks,
     pub multi_alone: bool,
     pub multicam: bool,
@@ -441,19 +442,19 @@ pub struct Snapshot {
     pub transcribed: Arc<HashSet<String>>,
     pub fillers: Arc<std::collections::BTreeMap<String, Vec<String>>>,
     pub lost_proxies: Arc<HashMap<String, PathBuf>>,
-    pub render_cache: Arc<Vec<vidcut_plan::render_cache::Part>>,
+    pub render_cache: Arc<Vec<vidcut_project::render_cache::Part>>,
     pub proxy_dir: Arc<Path>,
     pub still_dir: Arc<Path>,
     pub powergrades: Arc<vidcut_project::model::PowerGrades>,
     pub powergrades_dir: Arc<Path>,
-    pub waveforms: Arc<HashMap<String, Arc<vidcut_av::waveform::Waveform>>>,
+    pub waveforms: Arc<HashMap<String, Arc<vidcut_project::waveform::Waveform>>>,
     pub jobs: Arc<Vec<super::JobInfo>>,
     pub audio_scrubbing: bool,
     pub playback_post_roll: bool,
     pub shuttle_audio: vidcut_project::preferences::ShuttleAudio,
     pub shuttle_ramp: bool,
     pub shuttle_step: f64,
-    pub loudness: vidcut_av::player::LoudnessMeter,
+    pub loudness: vidcut_project::playback::LoudnessMeter,
     pub loudness_absolute: bool,
     pub looping: bool,
     pub fast_review: bool,

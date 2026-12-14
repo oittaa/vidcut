@@ -3,21 +3,18 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Stroke, Vec2, pos2, vec2};
 use serde_json::{Value, json};
 use vidcut_commands::GuiPanel;
-use vidcut_plan::place::{
-    Extent, Level, Mixes, OnFrame, Placing, anchored, apply, fitted, flipped, frame_back, map_of,
-    mapped_rect, window_back,
-};
-use vidcut_plan::render::{Placed, Run, VideoPiece};
 use vidcut_project::keyframes::PictureValue;
 use vidcut_project::model::{
-    AutoColor, Clip, ClipScaling, CompositeMode, DynamicZoom, Ease, Handle, Keyframe, Picture,
-    PictureTool, Project, TrackKind, ZoomBox,
+    AutoColor, Clip, CompositeMode, DynamicZoom, Ease, Handle, Keyframe, Picture, PictureTool,
+    Project, TrackKind, ZoomBox,
 };
+use vidcut_project::place::{Level, anchored, apply};
 use vidcut_project::shortcuts::Action;
 
 use super::timeline::tools::landing;
 use super::window_overlay::Framing;
 use super::workspace::Workspace;
+use crate::bridge::{self, Place};
 use vidcut_project::lookup::grade::GradeOf;
 use vidcut_project::lookup::picture::{has_picture, takes_effects, zoom_shown};
 
@@ -284,17 +281,9 @@ fn slopes(back: &[f64; 8], [x, y]: [f64; 2]) -> [f64; 2] {
 struct Shown {
     clip: String,
     picture: Picture,
-    level: Level,
-    unzoomed: Level,
-    middle: [f64; 2],
-    anchor: [f64; 2],
+    place: Place,
     origin: Pos2,
     scale: Vec2,
-    plain: Level,
-    ends: [Level; 2],
-    within: [f64; 4],
-    size: (f64, f64),
-    fit: [f64; 4],
 }
 
 impl Shown {
@@ -303,7 +292,7 @@ impl Shown {
     }
 
     fn screen(&self, uv: [f64; 2]) -> Pos2 {
-        self.at(self.level.forward(uv))
+        self.at(self.place.level.forward(uv))
     }
 
     fn frame_at(&self, p: Pos2) -> [f64; 2] {
@@ -314,7 +303,7 @@ impl Shown {
     }
 
     fn corners(&self) -> [Pos2; 4] {
-        self.corners_on(&self.level)
+        self.corners_on(&self.place.level)
     }
 
     fn corners_on(&self, l: &Level) -> [Pos2; 4] {
@@ -323,7 +312,7 @@ impl Shown {
     }
 
     fn side(&self, side: Side) -> Pos2 {
-        let [u0, v0, u1, v1] = self.level.shown;
+        let [u0, v0, u1, v1] = self.place.level.shown;
         let (um, vm) = ((u0 + u1) / 2.0, (v0 + v1) / 2.0);
         self.screen(match side {
             Side::Left => [u0, vm],
@@ -334,12 +323,12 @@ impl Shown {
     }
 
     fn pivot(&self) -> Pos2 {
-        self.at(self.anchor)
+        self.at(self.place.anchor)
     }
 
     fn anchor_to(&self, p0: &Picture, p: Pos2) -> [f64; 2] {
-        let ([x, y], [ax, ay], [px, py]) = (self.frame_at(p), self.anchor, p0.pivot());
-        let [_, _, fw, fh] = self.fit;
+        let ([x, y], [ax, ay], [px, py]) = (self.frame_at(p), self.place.anchor, p0.pivot());
+        let [_, _, fw, fh] = self.place.fit;
         let at = |v: f64| rounded(v.clamp(0.5 - Picture::REACH, 0.5 + Picture::REACH), 4);
         [
             at(px + (x - ax) / fw.max(1.0)),
@@ -349,8 +338,8 @@ impl Shown {
 
     fn per_frame(&self) -> [f64; 2] {
         [
-            self.size.0 / self.fit[2].max(1.0),
-            self.size.1 / self.fit[3].max(1.0),
+            self.place.size.0 / self.place.fit[2].max(1.0),
+            self.place.size.1 / self.place.fit[3].max(1.0),
         ]
     }
 
@@ -360,7 +349,7 @@ impl Shown {
             anchor: Some(self.picture.channel_at(PictureValue::Anchor, f as f64)),
             ..Picture::default()
         };
-        self.at(anchored(&at, self.fit))
+        self.at(anchored(&at, self.place.fit))
     }
 
     fn path(&self, selected: Option<i64>) -> MotionPath {
@@ -435,8 +424,8 @@ impl Shown {
 
     fn end(&self, e: Boxed) -> &Level {
         match e {
-            Boxed::Start => &self.ends[0],
-            Boxed::End => &self.ends[1],
+            Boxed::Start => &self.place.ends[0],
+            Boxed::End => &self.place.ends[1],
         }
     }
 
@@ -458,7 +447,7 @@ impl Shown {
     }
 
     fn plain_span(&self) -> [f64; 2] {
-        let l = &self.plain;
+        let l = &self.place.plain;
         let across = self.on(l, [1.0, 0.5]) - self.on(l, [0.0, 0.5]);
         let down = self.on(l, [0.5, 1.0]) - self.on(l, [0.5, 0.0]);
         [f64::from(across.length()), f64::from(down.length())]
@@ -503,11 +492,11 @@ impl Shown {
 
     fn inside(&self, p: Pos2, margin: f32) -> bool {
         let at = self.frame_at(p);
-        let [u, v] = apply(self.level.area(), at);
-        let [du, dv] = slopes(self.level.area(), at);
+        let [u, v] = apply(self.place.level.area(), at);
+        let [du, dv] = slopes(self.place.level.area(), at);
         let per = |d: f64| f64::from(margin / self.scale.x) * d;
         let (mu, mv) = (per(du), per(dv));
-        let [u0, v0, u1, v1] = self.level.shown;
+        let [u0, v0, u1, v1] = self.place.level.shown;
         u >= u0 - mu && u <= u1 + mu && v >= v0 - mv && v <= v1 + mv
     }
 
@@ -592,161 +581,16 @@ impl Shown {
     }
 }
 
-fn content(p: &Project, media: &str, (w, h): (f64, f64)) -> [f64; 4] {
-    p.media(media)
-        .and_then(|m| m.info.video.as_ref())
-        .filter(|v| v.width > 0 && v.height > 0)
-        .map_or([0.0, 0.0, w, h], |v| {
-            let sar = (v.sar[0], v.sar[1]);
-            fitted(
-                (v.width, v.height),
-                sar,
-                v.rotation,
-                (p.width(), p.height()),
-            )
-        })
-}
-
-fn mapped_content(p: &Project, c: &Clip, scaling: ClipScaling, frame: (f64, f64)) -> [f64; 4] {
-    let to = scaling.or(p.scaling());
-    let map = p
-        .media(&c.media)
-        .and_then(|m| m.info.video.as_ref())
-        .and_then(|v| map_of(v, to, (p.width(), p.height())));
-    mapped_rect(content(p, &c.media, frame), map, frame)
-}
-
-fn pixels_of(p: &Project, media: &str, frame: (f64, f64)) -> (f64, f64) {
-    p.media(media)
-        .and_then(|m| m.info.video.as_ref())
-        .filter(|v| v.width > 0 && v.height > 0)
-        .map_or(frame, |v| {
-            vidcut_plan::place::upright_pixels((v.width, v.height), v.rotation)
-        })
-}
-
-fn extent_of(
-    p: &Project,
-    c: &Clip,
-    (at, scaling): (i64, ClipScaling),
-    frame: (f64, f64),
-) -> Extent {
-    let own = |media: &str| Extent {
-        rect: content(p, media, frame),
-        grid: pixels_of(p, media, frame),
-    };
-    let mixed = p.clip_compound(c).and_then(|_| {
-        let video = vidcut_plan::render::video_span(p, at, at + 1).ok()?;
-        let piece = video.first()?;
-        let chains: Vec<(&[Placed], Extent)> = piece
-            .layers()
-            .into_iter()
-            .map(|(l, _)| match l {
-                VideoPiece::Source { media, .. } => (l.placed(), own(media)),
-                _ => (l.placed(), own("")),
-            })
-            .collect();
-        let mixes = Mixes::of(&chains, frame);
-        let outer = mixes.outer.into_iter().find(|o| {
-            let (from, to) = o.layers;
-            from < to
-                && chains
-                    .get(from)
-                    .and_then(|(chain, _)| chain.last())
-                    .is_some_and(|l| l.clip == c.id)
-        });
-        outer.map(|o| o.mix.extent)
-    });
-    mixed.unwrap_or_else(|| Extent {
-        rect: mapped_content(p, c, scaling, frame),
-        grid: pixels_of(p, &c.media, frame),
-    })
-}
-
-pub(super) fn effect_frame(p: &Project, c: &Clip, shown: Picture, at: i64) -> OnFrame {
-    let (w, h) = (f64::from(p.width()), f64::from(p.height()));
-    let run = Run {
-        at: at - c.start,
-        of: c.duration,
-        held: false,
-    };
-    let fit = mapped_content(p, c, shown.scaling, (w, h));
-    let pixels = pixels_of(p, &c.media, (w, h));
-    let extent = extent_of(p, c, (at, shown.scaling), (w, h));
-    let bare = Picture {
-        effects: Vec::new(),
-        composition: None,
-        grade: None,
-        pre_clip_grade: None,
-        ..shown
-    };
-    let follow = vidcut_plan::render::follow_for(p, c, bare.follow.as_ref(), at);
-    let mut placed = Placed::at(c, bare, run, at);
-    placed.follow = follow;
-    let worked = placed.for_effects();
-    let one = std::slice::from_ref(&*worked);
-    Placing::over(one, (w, h), (fit, pixels), extent).on
-}
-
-fn shape_of(p: &Project, c: &Clip, shown: Picture, picture: Rect, at: i64) -> Option<Shown> {
-    let (w, h) = (f64::from(p.width()), f64::from(p.height()));
-    let run = Run {
-        at: at - c.start,
-        of: c.duration,
-        held: false,
-    };
-    let fit = mapped_content(p, c, shown.scaling, (w, h));
-    let pixels = pixels_of(p, &c.media, (w, h));
-    let extent = extent_of(p, c, (at, shown.scaling), (w, h));
-    let placing = |placed: &[Placed]| Placing::over(placed, (w, h), (fit, pixels), extent);
-    let follow = vidcut_plan::render::follow_for(p, c, shown.follow.as_ref(), at);
-    let make = |x: Picture| {
-        let mut one = Placed::at(c, x, run, at);
-        one.follow = follow.clone();
-        one
-    };
-    let level_of = |x: Picture| placing(&[make(x)]).level;
-    let placed = [make(shown.clone())];
-    let middle = placed[0]
-        .zoomed()
-        .map_or(Picture::MIDDLE, |b| flipped(&shown, b.center));
-    let level = placing(&placed).level;
-    let mut one = Picture {
-        zoom: None,
-        ..shown.clone()
-    };
-    one.clear_channel(PictureValue::Zoom);
-    let unzoomed = level_of(one);
-    let plain = level_of(Picture {
-        dynamic_zoom: None,
-        ..shown.clone()
-    });
-    let z = shown.dynamic_zoom.unwrap_or_default();
-    let scale = vec2(picture.width() / w as f32, picture.height() / h as f32);
-    let fixed = |b: ZoomBox| Picture {
-        dynamic_zoom: Some(DynamicZoom {
-            start: b,
-            end: b,
-            ..z
-        }),
-        ..shown.clone()
-    };
-    let ends = [level_of(fixed(z.start)), level_of(fixed(z.end))];
-    Some(Shown {
+fn shape_of(p: &Project, c: &Clip, shown: Picture, picture: Rect, at: i64) -> Shown {
+    let place = bridge::place(p, c, &shown, at);
+    let (w, h) = place.size;
+    Shown {
         clip: c.id.clone(),
-        anchor: anchored(&shown.sampled(c.content_at(at) as f64), fit),
         picture: shown,
-        level,
-        unzoomed,
-        middle,
+        place,
         origin: picture.min,
-        scale,
-        plain,
-        ends,
-        within: extent.within(fit),
-        size: (w, h),
-        fit,
-    })
+        scale: vec2(picture.width() / w as f32, picture.height() / h as f32),
+    }
 }
 
 pub(super) fn ease_label(e: Ease) -> &'static str {
@@ -975,29 +819,7 @@ impl Workspace {
                 let Some(c) = p.clip(id) else {
                     continue;
                 };
-                let mut preview_c = c.clone();
-                preview_c.picture = Some(pic.clone().into());
-                let cf = vidcut_plan::render::follow_for(p, &preview_c, pic.follow.as_ref(), at);
-                let key_first = preview_c.content_at(at);
-                let target = Some((&preview_c, cf.as_ref()));
-                if let Some(g) = pic.grade.as_mut() {
-                    vidcut_plan::render::resolve_grade_follows(
-                        p,
-                        g,
-                        (at, at + 1),
-                        key_first,
-                        target,
-                    );
-                }
-                if let Some(g) = pic.pre_clip_grade.as_mut() {
-                    vidcut_plan::render::resolve_grade_follows(
-                        p,
-                        g,
-                        (at, at + 1),
-                        key_first,
-                        target,
-                    );
-                }
+                bridge::settle_picture(p, c, pic, at);
             }
         }
         let g = &mut self.timeline.picture_grab;
@@ -1013,8 +835,7 @@ impl Workspace {
         if let Some(gr) = grade.as_mut().filter(|gr| grade_has_follow(gr))
             && let Some(p) = self.project()
         {
-            let at = self.snap.timeline.position;
-            vidcut_plan::render::resolve_grade_follows(p, gr, (at, at + 1), at, None);
+            bridge::settle_grade(p, gr, self.snap.timeline.position);
         }
         let g = &mut self.timeline.picture_grab;
         if grade != g.graded {
@@ -1531,27 +1352,11 @@ impl Workspace {
     pub(super) fn window_framing(&self, of: &GradeOf, picture: Rect) -> Option<Framing> {
         let p = self.project_shared()?;
         let (w, h) = (f64::from(p.width()), f64::from(p.height()));
-        let windows = match of.clip() {
-            None => frame_back((w, h)),
-            Some(id) => {
-                let c = p.clip(id)?;
-                let at = self.snap.timeline.position;
-                let run = Run {
-                    at: at - c.start,
-                    of: c.duration,
-                    held: false,
-                };
-                let picture = c.picture.as_deref().cloned().unwrap_or_default();
-                let fit = mapped_content(&p, c, picture.scaling, (w, h));
-                let pixels = pixels_of(&p, &c.media, (w, h));
-                let follow = vidcut_plan::render::follow_for(&p, c, picture.follow.as_ref(), at);
-                let mut placed = Placed::at(c, picture, run, at);
-                placed.follow = follow;
-                let worked = placed.for_effects();
-                let level = Placing::new(std::slice::from_ref(&*worked), (w, h), fit, pixels).level;
-                window_back(&level.back, fit, (w, h))
-            }
+        let clip = match of.clip() {
+            None => None,
+            Some(id) => Some(p.clip(id)?),
         };
+        let windows = bridge::grade_windows(&p, clip, self.snap.timeline.position);
         Some(Framing {
             windows,
             frame: [w, h],
@@ -1575,7 +1380,7 @@ impl Workspace {
             Some((_, x)) => x,
             None => c.picture.as_deref().cloned().unwrap_or_default(),
         };
-        shape_of(&p, c, shown, picture, at)
+        Some(shape_of(&p, c, shown, picture, at))
     }
 
     fn picture_moved(
@@ -1603,7 +1408,7 @@ impl Workspace {
                 let [x0, y0] = p0.place();
                 let [kx, ky] = s.per_frame();
                 let (t0, u0) = ((x0 - 0.5) / kx, (y0 - 0.5) / ky);
-                let m = s.screen(s.middle);
+                let m = s.screen(s.place.middle);
                 let (ex, ey) = (
                     f64::from((m.x - picture.min.x) / picture.width()) - t0,
                     f64::from((m.y - picture.min.y) / picture.height()) - u0,
@@ -1831,7 +1636,7 @@ impl Workspace {
                 let i = (0..4)
                     .min_by(|a, b| near[*a].total_cmp(&near[*b]))
                     .unwrap_or(0);
-                let one = s.corners_on(&s.unzoomed);
+                let one = s.corners_on(&s.place.unzoomed);
                 let [zx, zy] = p0.scale();
                 let most = zx.max(zy);
                 let ratio = if most > 0.0 {
@@ -1878,8 +1683,8 @@ impl Workspace {
             }
             Hold::Crop(side) => {
                 let at = s.frame_at(to);
-                let [u, v] = apply(s.level.area(), at);
-                let [cx, cy, cw, ch] = s.within;
+                let [u, v] = apply(s.place.level.area(), at);
+                let [cx, cy, cw, ch] = s.place.within;
                 let (u, v) = ((u - cx) / cw, (v - cy) / ch);
                 let k = &mut next.now.crop;
                 let side_of = |v: f64| rounded(v.clamp(0.0, 1.0), 4);
@@ -1893,7 +1698,10 @@ impl Workspace {
             Hold::ZoomMove(e) => {
                 let mut z = p0.dynamic_zoom.unwrap_or_default();
                 let b = e.of(&z);
-                let ([u0, v0], [u1, v1]) = (s.back(&s.plain, held.from), s.back(&s.plain, to));
+                let ([u0, v0], [u1, v1]) = (
+                    s.back(&s.place.plain, held.from),
+                    s.back(&s.place.plain, to),
+                );
                 let [sx, sy] = s.flips();
                 let (mut dx, mut dy) = (-sx * (u1 - u0) * b.size, -sy * (v1 - v0) * b.size);
                 if shift {
@@ -2050,7 +1858,7 @@ impl Workspace {
         ) && resp.dragged()
             && let Some(s0) = p
                 .clip(&held.clip)
-                .and_then(|c| shape_of(&p, c, held.start.clone(), picture, at))
+                .map(|c| shape_of(&p, c, held.start.clone(), picture, at))
         {
             self.timeline.picture_grab.held =
                 Some(Self::picture_moved(&held, &s0, to, picture, mods));
@@ -2433,7 +2241,7 @@ mod tests {
             markers: Vec::new(),
         };
         let picture = Rect::from_min_size(Pos2::ZERO, vec2(960.0, 540.0));
-        let s = shape_of(&p, &c, Picture::default(), picture, 0).expect("shown");
+        let s = shape_of(&p, &c, Picture::default(), picture, 0);
         let held = Held {
             clip: c.id.clone(),
             hold,
@@ -2577,7 +2385,7 @@ mod tests {
         }))
         .unwrap();
         let picture = Rect::from_min_size(Pos2::ZERO, vec2(960.0, 540.0));
-        let s = shape_of(&p, &c, pic, picture, 20).expect("shown");
+        let s = shape_of(&p, &c, pic, picture, 20);
         (picture, s)
     }
 

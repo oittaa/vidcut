@@ -7,11 +7,11 @@ use eframe::egui::{
     vec2,
 };
 use vidcut_commands::ClipView;
-use vidcut_plan::render_cache::Part;
 use vidcut_project::model::{
     Clip, ClipNo, Clips, Marker, Media, MediaPool, Order, Project, RowNo, TrackKind, TrackView,
     Transition, Transitions,
 };
+use vidcut_project::render_cache::Part;
 use vidcut_project::shared::SharedVec;
 use vidcut_project::transitions::placed_in;
 
@@ -22,8 +22,8 @@ use super::geometry::{
     key_point, layer_row, sound_band, sound_of, volume_level,
 };
 use super::gesture::{Preview, Target};
-use crate::gui::theme;
-use crate::gui::tiles::{self, Picture, TileKey, Tiles};
+use crate::bridge::{Picture, Strips, TileKey};
+use crate::gui::{theme, tiles};
 use vidcut_project::lookup;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -67,7 +67,7 @@ impl Default for Wave {
 }
 
 pub struct Assets<'a> {
-    pub tiles: Option<&'a Tiles>,
+    pub tiles: Option<&'a Strips>,
     pub missing: &'a HashSet<String>,
     pub transcribed: &'a HashSet<String>,
     pub pool: &'a MediaPool,
@@ -890,7 +890,7 @@ struct Strip<'a> {
 impl<'a> Strip<'a> {
     fn of(ppp: f32, rect: Rect, c: &Clip, assets: &Assets<'a>) -> Option<Self> {
         let media = assets.pool.get(c.media.as_str())?;
-        let aspect = tiles::media_aspect(media).unwrap_or(16.0 / 9.0);
+        let aspect = media.aspect().unwrap_or(16.0 / 9.0);
         let height = tiles::tile_height(rect.height() * ppp);
         Some(Self {
             media,
@@ -915,7 +915,8 @@ impl<'a> Strip<'a> {
                 frame,
                 height,
             };
-            (tiles.want(&key, || tiles.job(p, self.media, &key, self.width)))
+            tiles
+                .want(p, self.media, &key, self.width)
                 .or_else(|| tiles.nearest(&c.media, height, frame, span))
                 .or_else(|| tiles.nearest_any_height(&c.media, frame))
         })
@@ -1040,7 +1041,7 @@ pub fn wave_columns(
     painter: &Painter,
     rect: Rect,
     style: vidcut_commands::WaveformStyle,
-    column_at: impl Fn(f32) -> Option<vidcut_av::waveform::Column>,
+    column_at: impl Fn(f32) -> Option<vidcut_project::waveform::Column>,
 ) {
     let visible = painter.clip_rect().intersect(rect);
     if visible.width() <= 0.0 {

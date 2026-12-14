@@ -1,13 +1,15 @@
 use vidcut_plan::place::{
-    Bitmaping, Boxing, Escaping, Figure, GeneratorPost, Lookup, MAX_FOLDS, Making, Masks, Merging,
-    Noising, Op, Outline, Painting, Picturing, Program, Rippling, Shaping, Skying, Softening,
-    Working,
+    Escaping, GeneratorPost, Lookup, MAX_FOLDS, Making, Merging, Noising, Op, Painting, Program,
+    Rippling, Skying, Working,
 };
 use vidcut_project::model::{
     ApplyMode, BackgroundFill, CircleShape, FilterMethod, GradientRepeat, GradientStop,
     GradientType, ImageColorSpace, ImageDepth, InterpolationSpace, JoinStyle, MandelbrotGradient,
     MaskChannel, MergeEdges, MergeOperator, NoiseColoring, PaintMode, PlasmaOperation,
     WindowMethod,
+};
+use vidcut_project::place::{
+    Bitmaping, Boxing, Figure, Masks, Outline, Picturing, Shaping, Softening,
 };
 
 use super::super::{Gpu, begin};

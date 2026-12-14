@@ -8,9 +8,9 @@ use vidcut_project::model::{FindModel, Subject};
 
 use crate::decode::{Input, Reading, VideoReader};
 use crate::error::{Context, Error, Result};
-use crate::export::Progress;
 use crate::ffmpeg::{format, frame, software::scaling};
 use crate::models::{self, Need};
+use vidcut_project::export::notes::Progress;
 
 mod net;
 pub mod ppocr;

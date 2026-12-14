@@ -1,3 +1,4 @@
+use crate::bridge;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -40,16 +41,34 @@ impl Workspace {
         self.send("luts.list", json!({}));
     }
 
-    pub(super) fn monitor_luts(&self) -> ((Option<&Path>, Option<&Path>), u64) {
-        let read = self.snap.luts_read;
+    fn monitor_luts(&self) -> [Option<PathBuf>; 2] {
         let Some(p) = self.project() else {
-            return ((None, None), read);
+            return [None, None];
         };
         let display = match self.effects_page.page {
             Page::Color => p.settings.viewer_lut_file(),
             _ => None,
         };
-        ((display, p.settings.scopes_lut_file()), read)
+        [display, p.settings.scopes_lut_file()].map(|p| p.map(Path::to_path_buf))
+    }
+
+    pub(super) fn viewer_wanted(&self) -> bridge::Wanted {
+        let (wipe, other_wipe) = self.viewer_wipe_targets();
+        bridge::Wanted {
+            size: self.want,
+            other: self.other_want,
+            upscale: self.snap.show_upscale,
+            luts: self.monitor_luts(),
+            luts_checked: self.snap.luts_read,
+            wipe,
+            other_wipe,
+            background: self.viewer_background,
+            overlay: self.mask_overlay(),
+            scopes: self.scope_want.clone(),
+            scope_prefs: self.snap.scopes,
+            shots: self.shots_want.clone(),
+            curve_hist: self.curve_hist_want.clone(),
+        }
     }
 
     pub(super) fn open_lut_folder(&mut self) {

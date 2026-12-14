@@ -40,8 +40,8 @@ Speed is compared with `aa854ac90`, the last version before the split.
 |---|---|---|
 | 1 | A fast build profile for daily work | merged |
 | 2 | Commands become their own part, with one file per area | merged |
-| 3 | The window stops using the editing rules and project handling | in review |
-| 4 | The window stops using the video block and the drawing plan | open |
+| 3 | The window stops using the editing rules and project handling | merged |
+| 4 | The window stops using the video block and the drawing plan | in review |
 | 5 | The window becomes its own part | open |
 | 6 | The links inside the video block all point one way | open |
 | 7 | The video block becomes four parts | open |
@@ -160,24 +160,24 @@ Results: 0 window files use the editing rules or project handling. Frames 0.60 t
 
 Steps:
 
-- [ ] Plain data moves to the bridge: waveforms, thumbnails, audio levels and scope data.
-- [ ] The engine answers questions, such as which AI model is missing or which audio devices exist.
-- [ ] The engine lays out titles: letter positions, title previews and look previews.
-- [ ] The engine draws the live pictures: viewer, multicam view, filmstrips and sync preview.
-- [ ] The window gets each finished picture on the graphics card. No picture is copied through main memory.
-- [ ] Plugin windows are opened by the engine.
-- [ ] The positions for the handles in the viewer move from the drawing plan to the project data.
-- [ ] The snapshot has no types of the editing rules, drawing plan, video block or project handling.
-- [ ] Add a rule to `scripts/check.sh`: red when a window file names `vidcut_av` or `vidcut_plan`.
+- [x] Plain data moves to the bridge: waveforms, thumbnails, audio levels and scope data.
+- [x] The engine answers questions, such as which AI model is missing or which audio devices exist.
+- [x] The engine lays out titles: letter positions, title previews and look previews.
+- [x] The engine draws the live pictures: viewer, multicam view, filmstrips and sync preview.
+- [x] The window gets each finished picture on the graphics card. No picture is copied through main memory.
+- [x] Plugin windows are opened by the engine.
+- [x] The positions for the handles in the viewer move from the drawing plan to the project data.
+- [x] The snapshot has no types of the editing rules, drawing plan, video block or project handling.
+- [x] Add a rule to `scripts/check.sh`: red when a window file names `vidcut_av` or `vidcut_plan`.
 
 Done when:
 
-- [ ] Window files that use the video block: 42 today, 0 after.
-- [ ] Window files that use the drawing plan: 29 today, 0 after.
-- [ ] No test is lost.
-- [ ] The window test and one playback run are as fast as before the split.
+- [x] Window files that use the video block: 42 today, 0 after.
+- [x] Window files that use the drawing plan: 29 today, 0 after.
+- [x] No test is lost.
+- [x] The window test and one playback run are as fast as before the split.
 
-Results: none yet.
+Results: 0 window files use the video block or the drawing plan. Frames 0.62 to 0.82 ms (0.62 to 0.78 before the split). 4K playback at 60 frames/s: none late, none skipped. Ctrl+A 30 to 33 ms (26 before), for the speed work. A plugin runs in its own process and needs nothing from the window.
 
 Not checked yet: what a plugin window needs from the main window on each system.
 

@@ -1,7 +1,8 @@
 use crate::render::{Moving, Placed};
 use vidcut_project::model::CompositeMode;
 
-use super::transform::{Extent, Placing, level};
+use super::transform::{Placing, level};
+use vidcut_project::place::Extent;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum MixPart {

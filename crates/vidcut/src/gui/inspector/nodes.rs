@@ -1,69 +1,23 @@
+use crate::bridge;
 use crate::gui::number::Number;
 use crate::gui::subtitles::{cached_font_choices, shown_fonts};
 use crate::gui::theme;
 use crate::gui::workspace::dim;
 use eframe::egui;
-use eframe::egui::RichText;
-use eframe::egui::vec2;
-use serde_json::Value;
-use serde_json::json;
+use eframe::egui::{RichText, vec2};
+use serde_json::{Value, json};
 use vidcut_project::composition::Corner;
 use vidcut_project::effect_keys::Keyed;
-use vidcut_project::model::Appearance;
-use vidcut_project::model::Background;
-use vidcut_project::model::BackgroundFill;
-use vidcut_project::model::BitmapMask;
-use vidcut_project::model::Blur;
-use vidcut_project::model::BlurClipping;
-use vidcut_project::model::BlurFilter;
-use vidcut_project::model::BorderLevel;
-use vidcut_project::model::BrushImage;
-use vidcut_project::model::CircleShape;
-use vidcut_project::model::ClipExtend;
-use vidcut_project::model::ColorType;
-use vidcut_project::model::Composition;
-use vidcut_project::model::Connect;
-use vidcut_project::model::DaySky;
-use vidcut_project::model::Effect;
-use vidcut_project::model::EffectType;
-use vidcut_project::model::EffectValue;
-use vidcut_project::model::FastNoise;
-use vidcut_project::model::FillMethod;
-use vidcut_project::model::FitCharacters;
-use vidcut_project::model::GradientRepeat;
-use vidcut_project::model::GradientStop;
-use vidcut_project::model::GradientType;
-use vidcut_project::model::ImageColorSpace;
-use vidcut_project::model::ImageDepth;
-use vidcut_project::model::ImageEdges;
-use vidcut_project::model::ImageFormat;
-use vidcut_project::model::ImageSampling;
-use vidcut_project::model::ImageSource;
-use vidcut_project::model::InterpolationSpace;
-use vidcut_project::model::JoinStyle;
-use vidcut_project::model::Mandelbrot;
-use vidcut_project::model::MandelbrotGradient;
-use vidcut_project::model::MappingLevel;
-use vidcut_project::model::MaskChannel;
-use vidcut_project::model::Node;
-use vidcut_project::model::NoiseColoring;
-use vidcut_project::model::NumberConnect;
-use vidcut_project::model::NumberOutput;
-use vidcut_project::model::PaintMode;
-use vidcut_project::model::Plasma;
-use vidcut_project::model::PlasmaOperation;
-use vidcut_project::model::PointOutput;
-use vidcut_project::model::ProcessMode;
-use vidcut_project::model::RotationOrder;
-use vidcut_project::model::ShadingElement;
-use vidcut_project::model::ShadingMapping;
-use vidcut_project::model::SortBy;
-use vidcut_project::model::SubPixel;
-use vidcut_project::model::TabAlignment;
-use vidcut_project::model::TabStop;
-use vidcut_project::model::TextLayout;
-use vidcut_project::model::TextPlus;
-use vidcut_project::model::Tool;
+use vidcut_project::model::{
+    Appearance, Background, BackgroundFill, BitmapMask, Blur, BlurClipping, BlurFilter,
+    BorderLevel, BrushImage, CircleShape, ClipExtend, ColorType, Composition, Connect, DaySky,
+    Effect, EffectType, EffectValue, FastNoise, FillMethod, FitCharacters, GradientRepeat,
+    GradientStop, GradientType, ImageColorSpace, ImageDepth, ImageEdges, ImageFormat,
+    ImageSampling, ImageSource, InterpolationSpace, JoinStyle, Mandelbrot, MandelbrotGradient,
+    MappingLevel, MaskChannel, Node, NoiseColoring, NumberConnect, NumberOutput, PaintMode, Plasma,
+    PlasmaOperation, PointOutput, ProcessMode, RotationOrder, ShadingElement, ShadingMapping,
+    SortBy, SubPixel, TabAlignment, TabStop, TextLayout, TextPlus, Tool,
+};
 
 use super::controls::{Act, Inspector, KeyMark, Look, drag, key_acts, label, reset};
 use super::effects::{check, choice_row};
@@ -694,7 +648,7 @@ pub(super) fn font_combo(
 
 pub(super) fn font_row(ui: &mut egui::Ui, slot: usize, t: &TextPlus, acts: &mut Vec<Act>) {
     let shown = (t.font.clone())
-        .or_else(|| shown_fonts(ui.ctx()).usual_family())
+        .or_else(|| bridge::usual_font(&shown_fonts(ui.ctx())))
         .unwrap_or_default();
     label(ui, "Font", t.font.is_some());
     if let Some(name) = font_combo(ui, ("inspector-text-font", slot), &shown, t.font.as_deref()) {
@@ -712,7 +666,7 @@ pub(super) fn style_row(ui: &mut egui::Ui, slot: usize, t: &TextPlus, acts: &mut
     egui::ComboBox::from_id_salt(("inspector-text-style", slot))
         .selected_text(shown)
         .show_ui(ui, |ui| {
-            for name in shown_fonts(ui.ctx()).styles(t.font.as_deref()) {
+            for name in bridge::font_styles(&shown_fonts(ui.ctx()), t.font.as_deref()) {
                 if ui.selectable_label(name == shown, &name).clicked() && name != shown {
                     acts.push(node_set(slot, "style", json!(name)));
                 }

@@ -158,7 +158,7 @@ impl Format {
             output_colors: s.output_colors,
             scaling: s.scaling,
             resize_filter: s.resize_filter,
-            auto: vidcut_plan::render::auto_colors(p),
+            auto: bridge::auto_colors(p),
             retime: p.settings.retime,
             upscaler: p.settings.upscaler,
             input_lut: p.settings.input_lut.clone(),

@@ -9,7 +9,7 @@ use vidcut_project::model::{
 
 use super::comp::{NEAR, after, read_once};
 use super::effects::Working;
-use super::masks::Masks;
+use vidcut_project::place::Masks;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Program {

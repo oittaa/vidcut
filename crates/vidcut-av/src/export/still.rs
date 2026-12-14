@@ -85,7 +85,7 @@ pub fn rgba(
     fps: Rational,
     sizes: Sizes,
     finish: super::renderer::Finish<'_>,
-) -> Result<crate::thumbs::Image> {
+) -> Result<vidcut_project::image::Image> {
     super::renderer::FrameReader::default().rgba(piece, fps, sizes, finish)
 }
 
@@ -158,7 +158,7 @@ struct Shrunk {
     sums: Vec<[f32; 4]>,
 }
 
-pub fn exr_rgba(path: &Path, height: u32) -> Result<crate::thumbs::Image> {
+pub fn exr_rgba(path: &Path, height: u32) -> Result<vidcut_project::image::Image> {
     use ::exr::prelude::{RgbaChannels, Vec2, read_first_rgba_layer_from_file};
     let tall = height.max(1) as usize;
     let image = read_first_rgba_layer_from_file(
@@ -190,7 +190,7 @@ pub fn exr_rgba(path: &Path, height: u32) -> Result<crate::thumbs::Image> {
         let n = n.max(1.0);
         rgba.extend([byte(r / n), byte(g / n), byte(b / n), 255]);
     }
-    Ok(crate::thumbs::Image {
+    Ok(vidcut_project::image::Image {
         width: s.size.0 as u32,
         height: s.size.1 as u32,
         rgba,

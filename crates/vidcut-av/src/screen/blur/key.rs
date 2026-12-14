@@ -119,8 +119,8 @@ pub(super) fn matte_map(spot: &Spot, transform: Option<&MatteTransform>) -> [f64
         Some(tr) => {
             let [a, b, e, c, d, f, g, k] = spot.matte_free;
             let px_to_frame = [w * a, w * b, w * e, h * c, h * d, h * f, g, k];
-            let sized = vidcut_plan::place::sized_back(&tr.as_sizing(), (w, h));
-            let m = vidcut_plan::place::chain(&px_to_frame, &sized);
+            let sized = vidcut_project::place::sized_back(&tr.as_sizing(), (w, h));
+            let m = vidcut_project::place::chain(&px_to_frame, &sized);
             [m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], 1.0]
         }
     }

@@ -198,13 +198,15 @@ fi
 
 step "the window uses the bridge"
 # The window knows the project data and the commands. It reaches the editing
-# rules and the project handling only through crates/vidcut/src/bridge.rs.
+# rules, the project handling, the drawing plan and the video block only through
+# crates/vidcut/src/bridge.rs. The copy of the project that it displays holds
+# none of their types either.
 past_bridge=$(
-  grep '^crates/vidcut/src/gui/' "$tmp_check/code_files" |
-    LC_ALL=C xargs grep -nE '(^|[^a-z_])vidcut_(edit|core)([^a-z_]|$)' || true
+  grep -E '^crates/vidcut/src/(gui/|live/snapshot\.rs)' "$tmp_check/code_files" |
+    LC_ALL=C xargs grep -nE '(^|[^a-z_])vidcut_(edit|core|plan|av)([^a-z_]|$)' || true
 )
 if [[ -n "$past_bridge" ]]; then
-  echo "window files must use crate::bridge, not vidcut_edit or vidcut_core:" >&2
+  echo "window files must use crate::bridge, not the editing rules, the project handling, the drawing plan or the video block:" >&2
   printf '%s\n' "$past_bridge" | sed 's/^/  /' >&2
   exit 1
 fi

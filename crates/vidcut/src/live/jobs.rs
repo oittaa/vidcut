@@ -5,14 +5,13 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde::Serialize;
 use serde_json::{Value, json};
-use vidcut_av::export::{
-    AudioNote, Note, Progress, SourceNote, SpeechNote, Stage, Tried, UpscaleNote, VideoNote,
-};
 use vidcut_project::Error;
-use vidcut_project::export::Copied;
-use vidcut_project::export::Rounded;
 use vidcut_project::export::color::ColorChoice;
 use vidcut_project::export::metadata::MetadataChoice;
+use vidcut_project::export::notes::{
+    AudioNote, Note, Progress, SourceNote, SpeechNote, Stage, Tried, UpscaleNote, VideoNote,
+};
+use vidcut_project::export::{Copied, Rounded};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -449,7 +448,7 @@ mod tests {
     fn source(path: &str, decoder: &str) -> Note {
         Note::Source(SourceNote {
             path: path.into(),
-            decoding: vidcut_av::decode::Decoding {
+            decoding: vidcut_project::export::notes::Decoding {
                 decoder: decoder.into(),
                 ..Default::default()
             },

@@ -17,6 +17,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, Instant};
+use vidcut_project::export::notes::{
+    AudioNote, Normalized, Note, Progress, SourceNote, Tried, VideoNote,
+};
 
 use serde::Serialize;
 use vidcut_plan::render::{RenderPlan, Shown, VideoPiece, shown_metas};
@@ -41,163 +44,10 @@ use subtitles::{BurnNote, StreamNote, SubtitleOut, Subtitles};
 use video::{Sizes, VideoFrames};
 use worker::{Inbox, Worker};
 
-#[derive(Debug, Clone, Copy, Default)]
-pub struct Progress {
-    pub frames: i64,
-    pub total: i64,
-    pub elapsed: Duration,
-    pub pass: u8,
-    pub passes: u8,
-    pub measuring: bool,
-    pub gpu_frames: i64,
-    pub gpu_decoded: i64,
-    pub copied: vidcut_project::export::Copied,
-    pub stage: Option<Stage>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Stage {
-    Downloading,
-    Listening,
-    Loading,
-    Transcribing,
-    Speakers,
-    Uploading,
-    Waiting,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(tag = "note", rename_all = "snake_case")]
-pub enum Note {
-    Video(VideoNote),
-    Audio(AudioNote),
-    Color {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        color: Option<ColorChoice>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        metadata: Option<MetadataChoice>,
-    },
-    Tried(Tried),
-    Source(SourceNote),
-    Rounded(Rounded),
-    Upscaled(UpscaleNote),
-    Downloading {
-        name: String,
-    },
-    Speech(SpeechNote),
-    NotHeard {
-        message: String,
-    },
-    NotRewound {
-        why: String,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct SpeechNote {
-    pub model: String,
-    pub find: vidcut_project::speech::FindSpeech,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub device: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub language: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub speakers_by: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct VideoNote {
-    pub encoder: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub device: Option<String>,
-    pub pixel: String,
-    pub bits: u8,
-    pub passes: u8,
-    pub gpu_frames_in: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct AudioNote {
-    pub track: usize,
-    pub bus: String,
-    pub encoder: String,
-    pub rate: u32,
-    pub channels: u16,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub bitrate: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub loudness: Option<Normalized>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Tried {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub encoder: Option<String>,
-    pub error: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct UpscaleNote {
-    pub path: PathBuf,
-    pub how: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct SourceNote {
-    pub path: PathBuf,
-    pub decoding: crate::decode::Decoding,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub went: Option<String>,
-}
-
 fn tried(encoder: Option<&str>, e: &Error) -> Tried {
     Tried {
         encoder: encoder.map(String::from),
         error: e.to_string(),
-    }
-}
-
-impl Tried {
-    pub fn text(&self) -> String {
-        match &self.encoder {
-            Some(e) if !self.error.starts_with(e.as_str()) => format!("{e}: {}", self.error),
-            _ => self.error.clone(),
-        }
-    }
-}
-
-impl Progress {
-    pub fn single(frames: i64, total: i64, elapsed: Duration) -> Self {
-        Self {
-            frames,
-            total,
-            elapsed,
-            pass: 1,
-            passes: 1,
-            ..Self::default()
-        }
-    }
-
-    pub fn stage(stage: Stage, done: i64, total: i64, elapsed: Duration) -> Self {
-        Self {
-            stage: Some(stage),
-            ..Self::single(done, total, elapsed)
-        }
-    }
-
-    pub fn measuring(share: f64, elapsed: Duration) -> Self {
-        Self {
-            frames: (share.clamp(0.0, 1.0) * 1000.0) as i64,
-            total: 1000,
-            measuring: true,
-            ..Self::single(0, 0, elapsed)
-        }
-    }
-
-    pub fn done(&self) -> i64 {
-        let passes = i64::from(self.passes.max(1));
-        (i64::from(self.pass.max(1) - 1) * self.total + self.frames) / passes
     }
 }
 
@@ -628,14 +478,6 @@ pub fn choose_color(
         plan.colors,
         plan.output_colors,
     ))
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-pub struct Normalized {
-    pub measured: Option<f64>,
-    pub gain_db: f64,
-    pub loudness: Option<f64>,
-    pub true_peak: Option<f64>,
 }
 
 pub const TRUE_PEAK_CEILING: f64 = -1.0;

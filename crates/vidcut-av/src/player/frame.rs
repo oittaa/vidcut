@@ -5,9 +5,9 @@ use serde::{Deserialize, Serialize};
 use vidcut_project::model::{AlphaMode, Retime, Upscaler};
 
 use crate::color::{Colors, colors_of};
-use crate::decode::Decoding;
 use crate::error::Result;
 use crate::ffmpeg::{self, format, frame};
+use vidcut_project::export::notes::Decoding;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Layout {
@@ -90,11 +90,11 @@ impl Fit {
     }
 
     pub fn placement(&self, frame: (u32, u32)) -> [f64; 4] {
-        vidcut_plan::place::fitted(self.size, self.sar, self.rotation, frame)
+        vidcut_project::place::fitted(self.size, self.sar, self.rotation, frame)
     }
 
     pub fn pixels(&self) -> (f64, f64) {
-        vidcut_plan::place::upright_pixels(self.size, self.rotation)
+        vidcut_project::place::upright_pixels(self.size, self.rotation)
     }
 }
 
@@ -414,9 +414,12 @@ impl Picture {
     pub fn placement(&self, width: u32, height: u32) -> [f64; 4] {
         let fit = Fit::of(&self.frame, self.rotation);
         match self.sampling {
-            Sampling::Rounded => {
-                vidcut_plan::place::rounded_place(fit.size, fit.sar, fit.rotation, (width, height))
-            }
+            Sampling::Rounded => vidcut_project::place::rounded_place(
+                fit.size,
+                fit.sar,
+                fit.rotation,
+                (width, height),
+            ),
             _ => fit.placement((width, height)),
         }
     }

@@ -8,11 +8,11 @@ use vidcut_project::model::Project;
 use vidcut_project::time::{Rational, rescale};
 
 use super::export::Ask;
-use super::theme;
 use super::timeline::paint::wave_columns;
 use super::title_browser::LeftTab;
 use super::viewer::{ACTIVE_ANGLE, GridCell};
 use super::workspace::{Workspace, dim};
+use super::{theme, tiles};
 use crate::live::PlayerId;
 use vidcut_project::lookup::multicam::SyncRow;
 
@@ -214,7 +214,7 @@ impl Workspace {
                     theme::colors().text_dim,
                 );
                 if let Some(cells) = &mut self.cells {
-                    cells.close();
+                    cells.engine.close();
                 }
             }
         }
@@ -454,7 +454,7 @@ impl Workspace {
             let tile = Rect::from_min_size(pos2(left, strip.top()), vec2(wide, strip.height()));
             let source = rescale(film.head + frame, film.fps, p.fps());
             if let Some(shown) = self.pool_picture(ui.ctx(), m, source, tile.height(), step) {
-                shown.paint(&clipped, tile, Color32::WHITE);
+                tiles::paint(&shown, &clipped, tile, Color32::WHITE);
             }
             frame += step;
         }

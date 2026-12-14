@@ -3,12 +3,11 @@ use std::path::Path;
 use serde_json::{Value, json};
 use vidcut_commands::{
     ClipAttribute, ClipRef, EditCommand, Envelope, OneOrMany, PasteKeyTiming, RegisterScope,
-    Request,
+    RegisterSummary, Request,
 };
 use vidcut_core::Store;
 use vidcut_edit::registers::{
-    RegisterSummary, Slots, check_slot, list_json, load_global, save_global, summaries,
-    unreadable_slots,
+    Slots, check_slot, list_json, load_global, save_global, summaries, unreadable_slots,
 };
 use vidcut_project::{Error, Project, Result};
 

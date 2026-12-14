@@ -1,12 +1,12 @@
+use crate::bridge;
 use eframe::egui::{self, RichText};
 use serde_json::{Value, json};
-use vidcut_av::{models, transcribe};
+use vidcut_project::catalog::{PARAKEET_ULTRA_GGUF, listed};
 
-use super::dialog;
 use super::export::Ask;
 use super::speech::Hear;
-use super::theme;
 use super::workspace::{Workspace, dim};
+use super::{dialog, theme};
 
 const LISTED: usize = 200;
 
@@ -228,12 +228,9 @@ impl Workspace {
             }
             d.asked = None;
         }
-        let file = &transcribe::PARAKEET_ULTRA;
-        let dir = crate::paths::models_dir();
-        let needs = transcribe::needed(
-            &dir,
-            &d.words.then_some(file).into_iter().collect::<Vec<_>>(),
-        );
+        let file = &PARAKEET_ULTRA_GGUF;
+        let needs =
+            bridge::missing_for_speech(&d.words.then_some(file).into_iter().collect::<Vec<_>>());
         let name = t.display_name();
         let mut open = true;
         let (mut find, mut apply, mut cancel) = (false, false, false);
@@ -251,7 +248,7 @@ impl Workspace {
                 dialog::warn(ui, "Tick a track to hear");
             }
             if !needs.is_empty() {
-                dialog::note(ui, format!("Downloads {} first", models::listed(&needs)));
+                dialog::note(ui, format!("Downloads {} first", listed(&needs)));
             }
             match (&d.error, d.current(), d.asked.is_some()) {
                 (_, _, true) => {

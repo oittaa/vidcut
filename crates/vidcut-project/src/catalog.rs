@@ -994,6 +994,70 @@ pub fn speakers(model: SpeakerModel) -> Option<&'static Model> {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Need {
+    pub title: String,
+    pub bytes: Option<u64>,
+    pub system: bool,
+}
+
+pub fn listed(needs: &[Need]) -> String {
+    let names: Vec<String> = needs
+        .iter()
+        .map(|n| match n.bytes {
+            Some(bytes) => format!("{} ({})", n.title, size(bytes)),
+            None => format!("{} (size unknown)", n.title),
+        })
+        .collect();
+    match names.as_slice() {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+pub fn size(bytes: u64) -> String {
+    match bytes {
+        b if b >= 1_000_000_000 => format!("{:.1} GB", b as f64 / 1e9),
+        b if b >= 1_000_000 => format!("{:.0} MB", b as f64 / 1e6),
+        b => format!("{:.0} kB", b as f64 / 1e3),
+    }
+}
+
+pub fn needs(dir: &Path, f: &File) -> Vec<Need> {
+    if f.present(dir) {
+        return Vec::new();
+    }
+    vec![Need {
+        title: f.title.into(),
+        bytes: Some(f.bytes),
+        system: false,
+    }]
+}
+
+pub fn speaker_file(language: Option<&str>, choice: SpeakerModel) -> &'static File {
+    match choice {
+        SpeakerModel::Moss => &MOSS_GGUF,
+        SpeakerModel::Sortformer => &SORTFORMER_GGUF,
+        SpeakerModel::Auto if language.is_some_and(|l| MOSS.languages.contains(&l)) => &MOSS_GGUF,
+        SpeakerModel::Auto => &SORTFORMER_GGUF,
+    }
+}
+
+pub fn speakers_by(language: Option<&str>, choice: SpeakerModel) -> Option<&'static File> {
+    let unheard = language.is_none() && choice == SpeakerModel::Auto;
+    (!unheard).then(|| speaker_file(language, choice))
+}
+
+pub fn file_of(model: SpeechModel) -> Option<&'static File> {
+    match model {
+        SpeechModel::Qwen3Asr => Some(&QWEN3_ASR_GGUF),
+        SpeechModel::WhisperLargeV3 => Some(&WHISPER_LARGE_V3_GGUF),
+        SpeechModel::ParakeetUltra => Some(&PARAKEET_ULTRA_GGUF),
+        SpeechModel::Xai | SpeechModel::Google => None,
+    }
+}
+
 pub fn holding(f: &File) -> Option<&'static Model> {
     ALL.iter()
         .copied()

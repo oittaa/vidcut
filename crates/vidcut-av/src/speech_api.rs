@@ -12,9 +12,10 @@ use vidcut_project::speech::{FindSpeech, SpeechModel};
 use vidcut_project::transcript::{Asked, RATE, Said, Speech, Timing, Word};
 
 use crate::error::{Context, Error, Result};
-use crate::export::{CANCELLED, Progress, Stage};
+use crate::export::CANCELLED;
 use crate::ffmpeg::{self, codec, encoder, format, frame};
 use crate::transcribe::{self, Options};
+use vidcut_project::export::notes::{Progress, Stage};
 
 const PAD: f64 = 0.2;
 const GAP: f64 = 0.5;

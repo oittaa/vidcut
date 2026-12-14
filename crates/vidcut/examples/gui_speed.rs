@@ -149,12 +149,6 @@ impl Dice {
 struct NoWindow;
 
 impl live::Renderer for NoWindow {
-    fn present(&self, done: live::Presented) {
-        done(None);
-    }
-    fn capture_viewer(&self, done: live::Capture) {
-        done(Err(vidcut_project::Error::internal("no window")));
-    }
     fn capture_window(&self, done: live::Capture) {
         done(Err(vidcut_project::Error::internal("no window")));
     }
@@ -174,7 +168,7 @@ fn make(project: &Path) -> Result<String> {
     let (live, session) = live::start(live::Config {
         project: Some(project.to_path_buf()),
         create: true,
-        player: None,
+        viewer: None,
         preview_error: None,
         renderer: Arc::new(NoWindow),
         notify: Arc::new(|| {}),

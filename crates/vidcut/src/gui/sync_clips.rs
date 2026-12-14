@@ -1,12 +1,8 @@
-use std::time::Duration;
-
-use crate::bridge::sync_clips_files;
+use crate::bridge::{SyncSound, sync_clips_files};
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Key, Rect, RichText, Sense, Stroke, pos2, vec2,
 };
 use serde_json::{Value, json};
-use vidcut_av::player::{Config, PacedOutput, Player};
-use vidcut_plan::render::{RenderPlan, places_sound};
 use vidcut_project::model::{AngleSync, GroupClip, GroupRow, Project};
 use vidcut_project::shortcuts::{Action, Bindings, Panel};
 use vidcut_project::tape::visible;
@@ -76,7 +72,7 @@ pub(super) struct SyncClips {
     ruler: i64,
     at: i64,
     playing: bool,
-    sound: Option<Player>,
+    sound: Option<SyncSound>,
     sounded: Vec<GroupRow>,
     heard: Option<(bool, usize)>,
     solo: bool,
@@ -189,8 +185,7 @@ impl SyncClips {
             return;
         };
         for lane in 0..self.rows.len() {
-            let silent = self.solo && lane != self.viewed;
-            sound.set_lane_gain(lane, if silent { f64::NEG_INFINITY } else { 0.0 });
+            sound.hear(lane, !self.solo || lane == self.viewed);
         }
     }
 
@@ -329,51 +324,31 @@ impl Workspace {
         }
     }
 
-    fn sound_player(&mut self, plan: RenderPlan) -> Option<Player> {
-        let screens = self.screens.as_ref();
-        let gpu_pictures = screens.map(|s| s.gpu_pictures()).unwrap_or_default();
-        let config = || Config {
-            part: 1,
-            audio_scrubbing: false,
-            on_picture: None,
-            hardware: crate::preferences::gpu_decoding().on,
-            gpu_pictures: gpu_pictures.clone(),
-            ..Config::default()
-        };
-        match Player::new(plan.clone(), config(), super::app::audio_device()) {
-            Ok(player) => return Some(player),
-            Err(e) => self.say(e.to_string()),
-        }
-        let silent = Box::new(PacedOutput::new(Duration::from_millis(10), Duration::ZERO));
-        match Player::new(plan, config(), silent) {
-            Ok(player) => Some(player),
-            Err(e) => {
-                self.say(e.to_string());
-                None
-            }
-        }
-    }
-
     fn sync_clips_play(&mut self) {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let plan = match places_sound(&p, &self.sync_clips.rows) {
-            Ok(plan) => plan,
-            Err(e) => {
-                self.say(e.message);
-                return;
-            }
-        };
         if self.sync_clips.sound.is_none() {
-            self.sync_clips.sound = self.sound_player(plan.clone());
+            let viewer = self.drawer.as_ref().map(|d| &d.viewer);
+            match SyncSound::open(viewer, &p, &self.sync_clips.rows) {
+                Ok((sound, warning)) => {
+                    self.sync_clips.sound = Some(sound);
+                    if let Some(warning) = warning {
+                        self.say(warning);
+                    }
+                }
+                Err(e) => {
+                    self.say(e.message);
+                    return;
+                }
+            }
         }
         let at = self.sync_clips.at;
         let Some(sound) = &self.sync_clips.sound else {
             return;
         };
-        if let Err(e) = sound.set_plan_at(plan, at) {
-            self.say(e.to_string());
+        if let Err(e) = sound.set(&p, &self.sync_clips.rows, Some(at)) {
+            self.say(e.message);
             return;
         }
         let s = &mut self.sync_clips;
@@ -381,7 +356,7 @@ impl Workspace {
         s.heard = None;
         s.hear();
         if let Some(sound) = &s.sound {
-            sound.play(1.0);
+            sound.play();
         }
         s.playing = true;
     }
@@ -391,15 +366,11 @@ impl Workspace {
             return;
         }
         if self.sync_clips.rows != self.sync_clips.sounded {
-            let moved = places_sound(p, &self.sync_clips.rows)
-                .map_err(|e| e.message)
-                .and_then(|plan| {
-                    let sound = self.sync_clips.sound.as_ref();
-                    sound.map_or(Ok(()), |s| s.set_plan(plan).map_err(|e| e.to_string()))
-                });
-            if let Err(message) = moved {
+            let sound = self.sync_clips.sound.as_ref();
+            let moved = sound.map_or(Ok(()), |s| s.set(p, &self.sync_clips.rows, None));
+            if let Err(e) = moved {
                 self.sync_clips.stop();
-                self.say(message);
+                self.say(e.message);
                 return;
             }
             self.sync_clips.sounded = self.sync_clips.rows.clone();
@@ -407,7 +378,7 @@ impl Workspace {
         }
         let s = &mut self.sync_clips;
         s.hear();
-        let Some(status) = s.sound.as_ref().map(Player::status) else {
+        let Some(status) = s.sound.as_ref().map(SyncSound::state) else {
             s.playing = false;
             return;
         };

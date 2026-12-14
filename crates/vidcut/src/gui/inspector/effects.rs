@@ -21,8 +21,8 @@ use vidcut_project::model::{
 };
 
 use super::controls::{
-    Act, Chosen, Held, Inspector, KeyClick, KeyMark, Look, Paced, Sound, Tab, Tinted, Wanted, drag,
-    field, follow_picker, follow_rows, group, key_acts, key_buttons, label, mask_value_json, reset,
+    Act, Chosen, Held, Inspector, KeyClick, KeyMark, Look, Paced, Sound, Tab, Tinted, drag, field,
+    follow_picker, follow_rows, group, key_acts, key_buttons, label, mask_value_json, reset,
     speed_mark, tinted_diamond,
 };
 use super::fields::{
@@ -1136,16 +1136,6 @@ pub(super) fn page_blur(
     }
     let label = format!("Blur {}", tracker.name);
     Some(("apply", json!({ "commands": commands, "label": label })))
-}
-
-pub(super) fn model_needs(wanted: Wanted) -> Vec<vidcut_av::models::Need> {
-    let dir = crate::paths::models_dir();
-    match wanted {
-        Wanted::Finder(subject, model) => vidcut_av::subjects::needed(&dir, subject, model),
-        Wanted::Tracker => vidcut_av::tracking::needed(&dir),
-        Wanted::Salience => vidcut_av::salience::needed(&dir),
-        Wanted::Mask(size) => vidcut_av::mask::needed(&dir, crate::env::mask_size(size)),
-    }
 }
 
 pub(super) fn effect_mask_fold(

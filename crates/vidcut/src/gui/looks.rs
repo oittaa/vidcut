@@ -543,9 +543,7 @@ fn kept_whole(
 fn usual_font() -> &'static str {
     static NAME: OnceLock<String> = OnceLock::new();
     NAME.get_or_init(|| {
-        vidcut_av::burn::FontSet::default()
-            .usual_family()
-            .unwrap_or_else(|| "Sans Serif".to_string())
+        bridge::usual_font(&bridge::Fonts::default()).unwrap_or_else(|| "Sans Serif".to_string())
     })
 }
 

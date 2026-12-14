@@ -2,7 +2,9 @@ use std::collections::{HashMap, HashSet};
 
 use eframe::egui;
 use serde_json::json;
-use vidcut_av::{models, transcribe};
+use vidcut_project::catalog::{
+    self, File, MOSS_GGUF, Need, PARAKEET_ULTRA_GGUF, WESPEAKER_ONNX, file_of,
+};
 use vidcut_project::looks::{Look, LookKind, Styled};
 use vidcut_project::model::Project;
 use vidcut_project::speech::{FindSpeech, GoogleOptions, SpeakerModel, SpeechModel, XaiOptions};
@@ -138,14 +140,14 @@ fn languages(model: SpeechModel) -> Vec<&'static str> {
     vidcut_project::catalog::speech(model).languages.to_vec()
 }
 
-fn wanted(s: &Settings) -> Vec<&'static models::File> {
-    let mut out: Vec<&'static models::File> = transcribe::file_of(s.model).into_iter().collect();
+fn wanted(s: &Settings) -> Vec<&'static File> {
+    let mut out: Vec<&'static File> = file_of(s.model).into_iter().collect();
     if s.speakers && !s.model.paid() {
-        out.push(transcribe::speaker_file(
+        out.push(catalog::speaker_file(
             s.language.as_deref(),
             s.speaker_model,
         ));
-        out.push(&vidcut_av::voices::WESPEAKER);
+        out.push(&WESPEAKER_ONNX);
     }
     out
 }
@@ -170,12 +172,12 @@ fn find_rows(ui: &mut egui::Ui, s: &mut Settings) {
     }
 }
 
-fn speakers_of(s: &Settings) -> Option<&'static models::File> {
-    transcribe::speakers_by(s.language.as_deref(), s.speaker_model)
+fn speakers_of(s: &Settings) -> Option<&'static File> {
+    catalog::speakers_by(s.language.as_deref(), s.speaker_model)
 }
 
-fn speaker_title(f: &models::File) -> &'static str {
-    match f == &transcribe::MOSS {
+fn speaker_title(f: &File) -> &'static str {
+    match f == &MOSS_GGUF {
         true => "MOSS",
         false => "Sortformer",
     }
@@ -267,10 +269,10 @@ fn model_choice(ui: &mut egui::Ui, s: &mut Settings, d: &Ready, words_only: bool
         .show_ui(ui, |ui| {
             for (i, (model, note)) in MODELS.iter().enumerate() {
                 let usable = !words_only || model.times_words();
-                let state = match transcribe::file_of(*model) {
+                let state = match file_of(*model) {
                     _ if !usable => "doesn't time each word".into(),
-                    Some(f) if d.have[i] => models::size(f.bytes),
-                    Some(f) => format!("{} download", models::size(f.bytes)),
+                    Some(f) if d.have[i] => catalog::size(f.bytes),
+                    Some(f) => format!("{} download", catalog::size(f.bytes)),
                     None if d.key[i] => format!("${:.2} an hour", model.dollars_per_hour()),
                     None => "no key".into(),
                 };
@@ -294,9 +296,9 @@ fn model_choice(ui: &mut egui::Ui, s: &mut Settings, d: &Ready, words_only: bool
             }
         });
     let i = index(s.model);
-    match transcribe::file_of(s.model) {
+    match file_of(s.model) {
         Some(f) if !d.have[i] => {
-            ui.label(dim(format!("{} download", models::size(f.bytes))));
+            ui.label(dim(format!("{} download", catalog::size(f.bytes))));
         }
         None if !d.key[i] => {
             ui.label(dim("No key: Preferences > Services"));
@@ -332,7 +334,7 @@ fn speakers_row(ui: &mut egui::Ui, s: &mut Settings) {
     let by = match s.model {
         m if m.paid() => format!("by {}{}", m.company(), up_to(m.max_speakers(), "")),
         _ => match speakers_of(s) {
-            Some(f) if f == &transcribe::MOSS => "by MOSS · many per file".to_string(),
+            Some(f) if f == &MOSS_GGUF => "by MOSS · many per file".to_string(),
             Some(_) => format!(
                 "by Sortformer{}",
                 up_to(SpeakerModel::Sortformer.max_speakers(), " per file")
@@ -401,7 +403,7 @@ fn words_from(ui: &mut egui::Ui, s: &mut Settings, marks: bool) {
 pub(super) fn ask_download(
     ctx: &egui::Context,
     id: &str,
-    needs: &[models::Need],
+    needs: &[Need],
     go: &str,
 ) -> Option<bool> {
     let total: u64 = needs.iter().filter_map(|n| n.bytes).sum();
@@ -413,9 +415,9 @@ pub(super) fn ask_download(
         ui.heading(if unknown {
             "Download?".to_string()
         } else {
-            format!("Download {}?", models::size(total))
+            format!("Download {}?", catalog::size(total))
         });
-        ui.add(egui::Label::new(models::listed(needs)).wrap());
+        ui.add(egui::Label::new(catalog::listed(needs)).wrap());
         if needs.iter().any(|n| !n.system) {
             dialog::note(
                 ui,
@@ -898,8 +900,7 @@ impl Workspace {
     }
 
     fn request_word_times(&mut self, target: WordTimes) {
-        let dir = crate::paths::models_dir();
-        if transcribe::needed(&dir, &[&transcribe::PARAKEET_ULTRA]).is_empty() {
+        if bridge::missing_for_speech(&[&PARAKEET_ULTRA_GGUF]).is_empty() {
             self.send("subtitles.time_words", target.params(false));
             self.export.show_jobs = true;
         } else {
@@ -911,8 +912,7 @@ impl Workspace {
         let Some(target) = self.speech.word_times.clone() else {
             return;
         };
-        let dir = crate::paths::models_dir();
-        let needs = transcribe::needed(&dir, &[&transcribe::PARAKEET_ULTRA]);
+        let needs = bridge::missing_for_speech(&[&PARAKEET_ULTRA_GGUF]);
         let go = match target.cue {
             Some(_) => "Download and Update",
             None => "Download and Synchronize",
@@ -938,15 +938,12 @@ impl Workspace {
         if self.project().is_none() {
             return;
         }
-        let dir = crate::paths::models_dir();
         let gpu = crate::preferences::gpu_acceleration();
         let prefs = crate::preferences::load().unwrap_or_default();
         self.looks.reread();
         let model = |i: usize| MODELS[i].0;
         let ready = Ready {
-            have: std::array::from_fn(|i| {
-                transcribe::file_of(model(i)).is_none_or(|f| models::present(&dir, f))
-            }),
+            have: std::array::from_fn(|i| file_of(model(i)).is_none_or(bridge::has)),
             key: std::array::from_fn(|i| {
                 crate::services::of(model(i)).is_none_or(|s| crate::services::source(s).is_some())
             }),
@@ -960,11 +957,11 @@ impl Workspace {
             settings: self.speech.last.clone().unwrap_or_default(),
             ready,
             short: std::array::from_fn(|i| {
-                let f = transcribe::file_of(model(i))?;
-                gpu.then(|| transcribe::short_of_memory(f)).flatten()
+                let f = file_of(model(i))?;
+                gpu.then(|| bridge::short_of_memory(f)).flatten()
             }),
             gpu,
-            device: gpu.then(transcribe::gpu_label).flatten(),
+            device: gpu.then(bridge::speech_gpu).flatten(),
             asking: false,
             paying: None,
             paid: false,
@@ -1349,15 +1346,14 @@ impl Workspace {
                 (true, false) => d.paid = true,
             }
         }
-        let dir = crate::paths::models_dir();
         let files_wanted = match instant {
             true => Vec::new(),
             false => wanted(&s),
         };
         if create {
             let i = index(s.model);
-            d.ready.have[i] = transcribe::file_of(s.model).is_none_or(|f| models::present(&dir, f));
-            if transcribe::needed(&dir, &files_wanted).is_empty() {
+            d.ready.have[i] = file_of(s.model).is_none_or(bridge::has);
+            if bridge::missing_for_speech(&files_wanted).is_empty() {
                 let go = Go {
                     download: false,
                     send: d.paid,
@@ -1371,7 +1367,7 @@ impl Workspace {
             d.asking = true;
         }
         if d.asking {
-            let needs = transcribe::needed(&dir, &files_wanted);
+            let needs = bridge::missing_for_speech(&files_wanted);
             let go = match transcribing {
                 true => "Download and Transcribe",
                 false => "Download and Create",

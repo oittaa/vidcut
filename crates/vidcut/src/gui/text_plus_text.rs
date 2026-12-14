@@ -1,15 +1,13 @@
+use crate::bridge;
 use eframe::egui::{self, Pos2, Rect, vec2};
 use serde_json::json;
-use vidcut_av::burn::{Arrangement, Letters};
 use vidcut_project::composition::Frames;
-use vidcut_project::lru::Lru;
+use vidcut_project::letters::Letters;
 use vidcut_project::model::{Clip, Composition, TextPlus, Tool};
 use vidcut_project::rich;
 
 use super::title_text::{Laid, Typing};
 use super::workspace::Workspace;
-
-const LETTERS_KEPT: usize = 8;
 
 #[derive(Debug)]
 struct Typed {
@@ -22,7 +20,6 @@ struct Typed {
 #[derive(Debug, Default)]
 pub(super) struct TextPlusText {
     typed: Option<Typed>,
-    letters: Lru<(u64, Arrangement), Option<Letters>, LETTERS_KEPT>,
 }
 
 fn outline(letters: &Letters, picture: Rect, (w, h): (f32, f32)) -> Option<[Pos2; 4]> {
@@ -57,16 +54,8 @@ fn text_of(comp: &Composition, node: &str) -> Option<TextPlus> {
 }
 
 impl Workspace {
-    fn text_plus_letters(&mut self, t: &TextPlus, size: (u32, u32)) -> Option<Letters> {
-        let fonts = self.fonts();
-        let key = (fonts.id(), Arrangement::of(t, size));
-        let kept = &mut self.effects_page.text.letters;
-        if let Some(l) = kept.get(&key) {
-            return l.clone();
-        }
-        let made = vidcut_av::burn::text_plus_letters(&fonts, &key.1);
-        kept.insert(key, made.clone());
-        made
+    fn text_plus_letters(&self, t: &TextPlus, size: (u32, u32)) -> Option<Letters> {
+        bridge::text_plus_letters(&self.fonts(), t, size)
     }
 
     pub(super) fn typed_text_plus(&self, comp: &mut Composition, clip: &str) {

@@ -1149,6 +1149,11 @@ pub struct Reframed {
     pub seen: usize,
 }
 
+impl Reframed {
+    pub const SMOOTH: (f64, f64) = (0.0, 10.0);
+    pub const USUAL_SMOOTH: f64 = 0.5;
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;

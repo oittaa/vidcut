@@ -86,7 +86,7 @@ fn resolve_follow_inner(
             s_placed.clock = clock.clone();
             s_placed.follow = s_follow.clone();
             let s_level = crate::place::Placing::new(&[s_placed], (fw, fh), fitted, pixels).level;
-            let c_px = crate::place::ahead(&s_level.back, uv);
+            let c_px = vidcut_project::place::ahead(&s_level.back, uv);
             if !c_px[0].is_finite() || !c_px[1].is_finite() {
                 return None;
             }
@@ -103,8 +103,8 @@ fn resolve_follow_inner(
             };
             let uv_x = [uv[0] + 0.5 * sx * cos, uv[1] - 0.5 * sx * sin * src_aspect];
             let uv_y = [uv[0] + 0.5 * sy * sin / src_aspect, uv[1] + 0.5 * sy * cos];
-            let px_x = crate::place::ahead(&s_level.back, uv_x);
-            let px_y = crate::place::ahead(&s_level.back, uv_y);
+            let px_x = vidcut_project::place::ahead(&s_level.back, uv_x);
+            let px_y = vidcut_project::place::ahead(&s_level.back, uv_y);
             let vx = [px_x[0] - c_px[0], px_x[1] - c_px[1]];
             let vy = [px_y[0] - c_px[0], px_y[1] - c_px[1]];
             let wx = if area.size[0] > 1e-6 && vx[0].is_finite() && vx[1].is_finite() {
@@ -164,7 +164,7 @@ fn clip_geometry(p: &Project, c: &Clip) -> ([f64; 4], (f64, f64), Option<[f64; 2
         Some(v) => {
             let size = (v.width, v.height);
             let sar = (v.sar[0], v.sar[1]);
-            let fitted = crate::place::fitted(size, sar, v.rotation, (pw, ph));
+            let fitted = vidcut_project::place::fitted(size, sar, v.rotation, (pw, ph));
             let pixels = match v.rotation % 180 == 90 {
                 true => (f64::from(v.height), f64::from(v.width)),
                 false => (f64::from(v.width), f64::from(v.height)),
@@ -173,7 +173,7 @@ fn clip_geometry(p: &Project, c: &Clip) -> ([f64; 4], (f64, f64), Option<[f64; 2
                 .picture
                 .as_ref()
                 .map_or(ClipScaling::Project, |x| x.scaling);
-            let mapped = crate::place::map_of(v, own.or(p.scaling()), (pw, ph));
+            let mapped = vidcut_project::place::map_of(v, own.or(p.scaling()), (pw, ph));
             (fitted, pixels, mapped)
         }
         None => ([0.0, 0.0, fw, fh], (fw, fh), None),
@@ -214,12 +214,12 @@ fn clip_window_back(
     placed.follow = follow.cloned();
     let mapped_fit = placed.mapped_rect(fitted, (fw, fh));
     let level = crate::place::Placing::new(&[placed], (fw, fh), fitted, pixels).level;
-    crate::place::window_back(&level.back, mapped_fit, (fw, fh))
+    vidcut_project::place::window_back(&level.back, mapped_fit, (fw, fh))
 }
 
 fn jacobian_2x2(wb: &[f64; 8], at: [f64; 2], (fw, fh): (f64, f64)) -> Option<[f64; 4]> {
     let to_win = |px: [f64; 2]| {
-        let uv = crate::place::apply(wb, px);
+        let uv = vidcut_project::place::apply(wb, px);
         [uv[0] * fw, uv[1] * fh]
     };
     let step = 0.05 * fw.min(fh).max(1.0);
@@ -294,7 +294,7 @@ fn follow_matrix_in_window(
         false => clip_window_back(p, c, c_follow, at, (fw, fh)),
     };
     let to_win = |wb: &[f64; 8], px: [f64; 2]| {
-        let uv = crate::place::apply(wb, px);
+        let uv = vidcut_project::place::apply(wb, px);
         [uv[0] * fw, uv[1] * fh]
     };
     let from_w = match fp.relative {

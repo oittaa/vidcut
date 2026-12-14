@@ -1,3 +1,4 @@
+use crate::bridge;
 use eframe::egui::{self, Align, Align2, FontId, Layout, Rect, RichText, Sense};
 use egui_phosphor::regular::{CARET_LEFT, CARET_RIGHT};
 use serde_json::{Value, json};
@@ -648,7 +649,7 @@ impl Workspace {
             } else {
                 self.ask(
                     vec![("multicam.smart_switch", params)],
-                    super::inspector::Wanted::Finder(Subject::Face, FindModel::Fast),
+                    bridge::Model::Finder(Subject::Face, FindModel::Fast),
                 );
             }
         } else if open && !cancel {

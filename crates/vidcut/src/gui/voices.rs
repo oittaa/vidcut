@@ -1,6 +1,6 @@
 use eframe::egui::{self, Color32, RichText, Vec2};
 use serde_json::{Value, json};
-use vidcut_av::models;
+use vidcut_project::catalog::WESPEAKER_ONNX;
 
 use super::dialog;
 use super::export::Ask;
@@ -48,8 +48,7 @@ impl VoicesUi {
     pub(super) fn open_list(&mut self, live: &bridge::Bridge, ctx: &egui::Context) {
         self.open = true;
         self.error = None;
-        self.need_download =
-            !models::present(&crate::paths::models_dir(), &vidcut_av::voices::WESPEAKER);
+        self.need_download = !bridge::has(&WESPEAKER_ONNX);
         self.refresh(live, ctx);
     }
 
@@ -62,8 +61,7 @@ impl VoicesUi {
         color: Option<String>,
     ) {
         self.error = None;
-        self.need_download =
-            !models::present(&crate::paths::models_dir(), &vidcut_av::voices::WESPEAKER);
+        self.need_download = !bridge::has(&WESPEAKER_ONNX);
         self.save = Some(SaveDialog {
             person,
             name,
@@ -132,10 +130,7 @@ impl Workspace {
                     self.voices.error = None;
                     self.voices.save = None;
                     self.voices.rename = None;
-                    self.voices.need_download = !models::present(
-                        &crate::paths::models_dir(),
-                        &vidcut_av::voices::WESPEAKER,
-                    );
+                    self.voices.need_download = !bridge::has(&WESPEAKER_ONNX);
                     self.voices.refresh(&self.live, ctx);
                 }
                 Err(e) => {

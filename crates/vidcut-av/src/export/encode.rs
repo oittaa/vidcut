@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use vidcut_project::export::color::Abilities;
 use vidcut_project::export::{
     AudioCodec, AudioSettings, EncoderChoice, FirstPass, Multipass, VideoCodec, VideoSettings,
+    bitrate_only,
 };
 
 use crate::error::{Context, Error, Result};
@@ -330,10 +331,6 @@ pub fn abilities(v: &VideoSettings, available: &Availability) -> Abilities {
 
 fn gpu_encoder(v: &VideoSettings, kind: EncoderChoice) -> Option<&'static str> {
     gpu_name(v.codec, kind).filter(|_| v.bitrate.is_some() || !bitrate_only(v.codec, kind))
-}
-
-pub fn bitrate_only(codec: VideoCodec, kind: EncoderChoice) -> bool {
-    codec == VideoCodec::Vp9 && kind == EncoderChoice::Qsv
 }
 
 fn gpu_name(codec: VideoCodec, kind: EncoderChoice) -> Option<&'static str> {

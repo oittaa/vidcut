@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::sync::Arc;
+use vidcut_project::playback::StripMeter;
 
 use vidcut_plan::render::{
     AudioPiece, BusMix, Dip, Ducking, Fade, Heard, MixParts, PanLaw, RenderPlan, SoundFile,
@@ -2033,30 +2034,6 @@ impl Inserted {
             Some(Fx::Plugin(p)) => p.process(samples),
             None => {}
         }
-    }
-}
-
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct StripMeter {
-    pub id: String,
-    pub input: f32,
-    pub output: f32,
-    pub gr_db: [f32; 3],
-    pub sidechain: f32,
-    pub post_fader: f32,
-    pub post_fader_left: f32,
-}
-
-impl StripMeter {
-    pub fn merge(&mut self, other: &Self) {
-        self.input = self.input.max(other.input);
-        self.output = self.output.max(other.output);
-        for (a, b) in self.gr_db.iter_mut().zip(other.gr_db) {
-            *a = a.min(b);
-        }
-        self.sidechain = self.sidechain.max(other.sidechain);
-        self.post_fader = self.post_fader.max(other.post_fader);
-        self.post_fader_left = self.post_fader_left.max(other.post_fader_left);
     }
 }
 

@@ -3,9 +3,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use vidcut_av::player::{Config, ManualOutput, Player, Shown, SubtitleView};
+use vidcut_av::player::{Config, ManualOutput, Player, Shown};
 use vidcut_av::screen::scope::{LARGEST, SMALLEST, marks};
 use vidcut_av::screen::{Offscreen, Screen};
+use vidcut_project::playback::SubtitleView;
 use vidcut_project::preferences::Scope;
 use vidcut_project::time::TimeSpec;
 use vidcut_project::{Error, Project, Result, lookup};
@@ -106,7 +107,7 @@ impl Frame {
     }
 }
 
-fn write_png(out: &Path, image: &vidcut_av::thumbs::Image) -> Result<()> {
+fn write_png(out: &Path, image: &vidcut_project::image::Image) -> Result<()> {
     let png = vidcut_av::export::still::png_rgba(image.width, image.height, &image.rgba)
         .map_err(|e| failed(&e.to_string()))?;
     vidcut_project::temp::write(out, &png).map_err(|e| failed(&e.to_string()))

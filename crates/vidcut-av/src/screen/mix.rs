@@ -1,11 +1,12 @@
 use std::sync::Arc;
 
 use crate::player::{TitleOver, TitlePicture};
-use crate::thumbs::Image;
-use vidcut_plan::place::{Mix, MixPart, Placing, Working, chain, lettered};
+use vidcut_plan::place::{Mix, MixPart, Placing, Working};
 use vidcut_plan::render::{Moving, Placed, Shift};
 use vidcut_project::generators::timeline_code;
+use vidcut_project::image::Image;
 use vidcut_project::model::{CompositeMode, TimelineSpace, WipeParams};
+use vidcut_project::place::{chain, lettered};
 
 use super::gpu::{Drawing, Gpu, PictureBind};
 use super::params::{KEEP_ALL, bared, lettering_of, transfer_of};

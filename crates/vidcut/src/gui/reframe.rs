@@ -1,10 +1,11 @@
+use crate::bridge::Model;
 use eframe::egui::{self, CursorIcon, Pos2, Rect, Stroke, Vec2, vec2};
 use serde_json::{Value, json};
-use vidcut_plan::reframe::{SMOOTH, USUAL_SMOOTH};
 use vidcut_project::model::{FindModel, Project, Subject};
+use vidcut_project::motion::Reframed;
 use vidcut_project::speech::{ReframeBox, ReframeMode};
 
-use super::inspector::{Wanted, label, switched_group};
+use super::inspector::{label, switched_group};
 use super::placing::{Overlay, overlay_button};
 use super::workspace::Workspace;
 use super::{dialog, theme};
@@ -54,7 +55,7 @@ impl Default for Reframing {
         Self {
             mode: ReframeMode::Auto,
             subject: None,
-            smooth: USUAL_SMOOTH,
+            smooth: Reframed::USUAL_SMOOTH,
             point: false,
             area: AREA,
             held: None,
@@ -74,7 +75,7 @@ impl Reframing {
         } else if let Some(subject) = self.subject {
             params["subject"] = json!(subject);
         }
-        if self.smooth != USUAL_SMOOTH {
+        if self.smooth != Reframed::USUAL_SMOOTH {
             params["smooth"] = json!(self.smooth);
         }
         params
@@ -163,10 +164,10 @@ fn rows(ui: &mut egui::Ui, r: &mut Reframing, clips: usize) -> bool {
             });
         ui.end_row();
     }
-    label(ui, "Smooth", r.smooth != USUAL_SMOOTH);
+    label(ui, "Smooth", r.smooth != Reframed::USUAL_SMOOTH);
     ui.add(
         Number::new(&mut r.smooth)
-            .range(SMOOTH.0..=SMOOTH.1)
+            .range(Reframed::SMOOTH.0..=Reframed::SMOOTH.1)
             .speed(0.01)
             .fixed_decimals(2)
             .suffix(" s"),
@@ -206,9 +207,9 @@ impl Workspace {
             let at = self.snap.timeline.position;
             let ask = ("picture.reframe", r.params(&clips, at));
             let wanted = match (r.pointed(clips.len()), r.subject) {
-                (true, _) => Wanted::Tracker,
-                (false, Some(subject)) => Wanted::Finder(subject, FindModel::Fast),
-                (false, None) => Wanted::Salience,
+                (true, _) => Model::Tracker,
+                (false, Some(subject)) => Model::Finder(subject, FindModel::Fast),
+                (false, None) => Model::Salience,
             };
             self.ask(vec![ask], wanted);
         }

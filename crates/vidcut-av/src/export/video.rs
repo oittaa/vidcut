@@ -836,10 +836,12 @@ impl Source {
         if self.told {
             return;
         }
-        crate::progress::note(super::Note::Upscaled(super::UpscaleNote {
-            path: self.reader.path().to_path_buf(),
-            how: crate::upscale::named(upscale),
-        }));
+        crate::progress::note(vidcut_project::export::notes::Note::Upscaled(
+            vidcut_project::export::notes::UpscaleNote {
+                path: self.reader.path().to_path_buf(),
+                how: crate::upscale::named(upscale),
+            },
+        ));
         self.told = true;
     }
 
@@ -859,7 +861,7 @@ pub(crate) struct Layer {
     pub(crate) rotation: u16,
     pub(crate) sampling: Sampling,
     pub(crate) decoder: Option<crate::hw::Kind>,
-    pub(crate) decoding: Option<std::sync::Arc<crate::decode::Decoding>>,
+    pub(crate) decoding: Option<std::sync::Arc<vidcut_project::export::notes::Decoding>>,
     pub(crate) went: Option<crate::route::Went>,
     pub(crate) share: f64,
     pub(crate) woven: Option<Weave>,
@@ -1681,7 +1683,7 @@ fn layer_size(
     placed: &[Placed],
     upscale: Upscale,
 ) -> (u32, u32) {
-    let fit = |to| vidcut_plan::place::upright_fit((width, height), sar, rotation, to);
+    let fit = |to| vidcut_project::place::upright_fit((width, height), sar, rotation, to);
     let (fw, fh) = fit(out);
     let across = if sar.0 > 0 && sar.1 > 0 {
         f64::from(sar.0) / f64::from(sar.1)
@@ -1881,11 +1883,11 @@ pub struct VideoFrames {
     gpu_made: i64,
     rotation: u16,
     last_decoder: Option<crate::hw::Kind>,
-    last_decoding: Option<std::sync::Arc<crate::decode::Decoding>>,
+    last_decoding: Option<std::sync::Arc<vidcut_project::export::notes::Decoding>>,
     last_went: Option<crate::route::Went>,
     gpu_decoded: i64,
     dynamic: crate::hdr::Dynamic,
-    sources: Vec<super::SourceNote>,
+    sources: Vec<vidcut_project::export::notes::SourceNote>,
     out: (format::Pixel, TimelineSpace),
     timeline: TimelineSpace,
     titled: Lru<crate::player::titles::Placing, (frame::Video, [i32; 2]), TITLES_KEPT>,
@@ -2659,17 +2661,17 @@ impl VideoFrames {
         self
     }
 
-    pub fn sources(&self) -> &[super::SourceNote] {
+    pub fn sources(&self) -> &[vidcut_project::export::notes::SourceNote] {
         &self.sources
     }
 
     fn read_from(
         &mut self,
         path: &std::path::Path,
-        decoding: &crate::decode::Decoding,
+        decoding: &vidcut_project::export::notes::Decoding,
         went: Option<crate::route::Went>,
     ) {
-        let source = super::SourceNote {
+        let source = vidcut_project::export::notes::SourceNote {
             path: path.to_path_buf(),
             decoding: decoding.clone(),
             went: went.and_then(crate::route::Went::label),
@@ -2679,7 +2681,7 @@ impl VideoFrames {
             Some(s) => *s = source.clone(),
             None => self.sources.push(source.clone()),
         }
-        crate::progress::note(super::Note::Source(source));
+        crate::progress::note(vidcut_project::export::notes::Note::Source(source));
     }
 
     pub(crate) fn keeping(mut self, keep: crate::hw::GpuPictures) -> Self {
@@ -2726,7 +2728,7 @@ impl VideoFrames {
         self.last_decoder
     }
 
-    pub fn decoding(&self) -> Option<std::sync::Arc<crate::decode::Decoding>> {
+    pub fn decoding(&self) -> Option<std::sync::Arc<vidcut_project::export::notes::Decoding>> {
         self.last_decoding.clone()
     }
 

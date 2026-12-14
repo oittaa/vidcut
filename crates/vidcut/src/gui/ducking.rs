@@ -1,4 +1,6 @@
+use crate::bridge;
 use std::ops::RangeInclusive;
+use vidcut_project::catalog::{Need, listed};
 
 use eframe::egui;
 use serde_json::{Value, json};
@@ -6,10 +8,9 @@ use vidcut_project::duck;
 use vidcut_project::model::{Duck, DuckDetect, Project, TrackView};
 use vidcut_project::sound_sets::DuckSet;
 
-use super::dialog;
 use super::export::Ask;
-use super::theme;
 use super::workspace::Workspace;
+use super::{dialog, theme};
 use crate::gui::number::Number;
 
 const GRAPH_HEIGHT: f32 = 110.0;
@@ -182,8 +183,8 @@ fn tenths(v: f64) -> f64 {
     (v * 10.0).round() / 10.0
 }
 
-fn speech_needs() -> Vec<vidcut_av::models::Need> {
-    vidcut_av::transcribe::needed(&crate::paths::models_dir(), &[])
+fn speech_needs() -> Vec<Need> {
+    bridge::missing_for_speech(&[])
 }
 
 fn by_speech(d: &Duck) -> bool {
@@ -435,10 +436,7 @@ impl Workspace {
             if !needs.is_empty() {
                 dialog::note(
                     ui,
-                    format!(
-                        "Speech needs {}, downloaded once.",
-                        vidcut_av::models::listed(&needs)
-                    ),
+                    format!("Speech needs {}, downloaded once.", listed(&needs)),
                 );
             }
             dialog::footer(ui, |ui| {

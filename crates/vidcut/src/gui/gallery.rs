@@ -8,10 +8,9 @@ use eframe::egui::{
     RichText, Sense, Stroke, TextureOptions, pos2, vec2,
 };
 use serde_json::{Value, json};
-use vidcut_av::thumbs::Image;
 use vidcut_commands::{ColorCommand, OneOrMany, Page, Request};
-use vidcut_plan::render::RenderPlan;
 use vidcut_project::grade::GradeLevel;
+use vidcut_project::image::Image;
 use vidcut_project::lru::Lru;
 use vidcut_project::model::{
     Album, AlbumKind, AlbumSort, ApplyKeys, Copied, Grade, GradeLink, PowerGrades, Project,
@@ -22,6 +21,7 @@ use super::viewer::grid_pictures;
 use super::workspace::{Workspace, dim};
 use super::{dialog, theme};
 use crate::bridge;
+use crate::bridge::CellLook;
 use crate::threads::Work;
 use vidcut_project::lookup;
 use vidcut_project::lookup::gallery::{is_powergrade_album, numbered_in};
@@ -192,7 +192,7 @@ impl Gallery {
         self.loading = Some(key.clone());
         let (path, sender, ctx) = (path.to_path_buf(), self.sender.clone(), ctx.clone());
         let started = crate::threads::spawn("vidcut-still", Work::Job, move || {
-            let image = vidcut_av::export::still::exr_rgba(&path, bucket).ok();
+            let image = bridge::still_picture(&path, bucket);
             let _ = sender.send(((path, bucket), image));
             ctx.request_repaint();
         });
@@ -1506,16 +1506,15 @@ impl Workspace {
         };
         let pictures = grid_pictures(area, &p, cells.len(), shape);
         let ppp = ui.ctx().pixels_per_point();
-        let gpu_pictures = self.screens.as_ref().map(|s| s.gpu_pictures());
-        let ctx = ui.ctx().clone();
         let plan_count = cells
             .iter()
-            .filter(|c| matches!(c.source, SplitSource::Plan(..)))
+            .filter(|c| matches!(c.source, SplitSource::Frame(..)))
             .count();
-        let players = self
-            .cells
-            .get_or_insert_with(|| super::cells::Cells::new(ctx, gpu_pictures.unwrap_or_default()));
-        players.keep(plan_count);
+        let colors = self.timeline_colors();
+        let mut players = (self.drawer.as_ref()).map(|d| d.cells(&mut self.cells, ui.ctx()));
+        if let Some(players) = &mut players {
+            players.engine.keep(plan_count);
+        }
         let mut plan_idx = 0usize;
         let mut clicked = None;
         let mut double_clicked = None;
@@ -1526,16 +1525,19 @@ impl Workspace {
             let pixels =
                 [picture.width(), picture.height()].map(|x| (x * ppp).round().max(2.0) as u32);
             let texture = match &cell.source {
-                SplitSource::Plan(plan, overlay) => {
+                SplitSource::Frame(p, at, overlay) => {
                     let slot = plan_idx;
                     plan_idx += 1;
-                    players
-                        .show_plan(slot, (**plan).clone(), 0, 0.0)
-                        .zip(self.screens.as_mut())
-                        .and_then(|(g, s)| {
-                            let ov = overlay.as_ref().map(|(c, n)| (c.as_str(), *n));
-                            s.draw_shown(slot, &g, ov, pixels)
-                        })
+                    let look = CellLook {
+                        colors,
+                        pixels,
+                        speed: 0.0,
+                    };
+                    let overlay = overlay.as_ref().map(|(c, n)| (c.as_str(), *n));
+                    players.as_mut().and_then(|players| {
+                        let frame = players.engine.graded(slot, p, (*at, overlay), look);
+                        players.texture(slot, &frame)
+                    })
                 }
                 SplitSource::Still(path) => self
                     .gallery
@@ -1597,17 +1599,11 @@ impl Workspace {
 
     fn split_cells(
         &self,
-        p: &Project,
+        p: &Arc<Project>,
         mode: SplitScreenMode,
         frame: i64,
         active_clip: Option<&str>,
     ) -> Vec<SplitCell> {
-        let single_plan = |q: &Project, at: i64| -> Option<RenderPlan> {
-            let mut plan = vidcut_plan::render::flatten(q, at, at + 1).ok()?;
-            plan.audio.clear();
-            plan.strips.clear();
-            Some(plan)
-        };
         let clip_label = |c: &vidcut_project::model::Clip| -> String {
             c.name
                 .clone()
@@ -1646,11 +1642,10 @@ impl Workspace {
                         } else {
                             c.start + (c.duration / 2).max(0)
                         };
-                        let plan = single_plan(p, at)?;
                         Some(SplitCell {
                             label: clip_label(c),
                             active: active_clip == Some(id.as_str()),
-                            source: SplitSource::Plan(Box::new(plan), None),
+                            source: SplitSource::Frame(Arc::clone(p), at, None),
                             action: SplitAction::Seek(at),
                         })
                     })
@@ -1679,20 +1674,19 @@ impl Workspace {
                 ];
                 pick.into_iter()
                     .flatten()
-                    .filter_map(|idx| {
+                    .map(|idx| {
                         let c = all[idx];
                         let at = if idx == pos {
                             frame
                         } else {
                             c.start + (c.duration / 2).max(0)
                         };
-                        let plan = single_plan(p, at)?;
-                        Some(SplitCell {
+                        SplitCell {
                             label: clip_label(c),
                             active: idx == pos,
-                            source: SplitSource::Plan(Box::new(plan), None),
+                            source: SplitSource::Frame(Arc::clone(p), at, None),
                             action: SplitAction::Seek(at),
-                        })
+                        }
                     })
                     .collect()
             }
@@ -1711,19 +1705,18 @@ impl Workspace {
                     .flat_map(vidcut_project::model::TrackView::every_clip)
                     .filter(|c| c.enabled && c.color_group.as_deref() == Some(group))
                     .take(16)
-                    .filter_map(|c| {
+                    .map(|c| {
                         let at = if c.id == cur {
                             frame
                         } else {
                             c.start + (c.duration / 2).max(0)
                         };
-                        let plan = single_plan(p, at)?;
-                        Some(SplitCell {
+                        SplitCell {
                             label: clip_label(c),
                             active: c.id == cur,
-                            source: SplitSource::Plan(Box::new(plan), None),
+                            source: SplitSource::Frame(Arc::clone(p), at, None),
                             action: SplitAction::Seek(at),
-                        })
+                        }
                     })
                     .collect()
             }
@@ -1733,31 +1726,28 @@ impl Workspace {
                 };
                 version_split_projects(p, mode, cur)
                     .into_iter()
-                    .filter_map(|(label, active, vnum, q)| {
-                        let plan = single_plan(&q, frame)?;
+                    .map(|(label, active, vnum, q)| {
                         let action = match vnum {
                             Some(v) => SplitAction::LoadVersion(cur.to_string(), v),
                             None => SplitAction::None,
                         };
-                        Some(SplitCell {
+                        SplitCell {
                             label,
                             active,
-                            source: SplitSource::Plan(Box::new(plan), None),
+                            source: SplitSource::Frame(Arc::new(q), frame, None),
                             action,
-                        })
+                        }
                     })
                     .collect()
             }
             SplitScreenMode::SelectedStillImages => {
                 let mut out = Vec::new();
-                if let Some(plan) = single_plan(p, frame) {
-                    out.push(SplitCell {
-                        label: "Current Clip".into(),
-                        active: true,
-                        source: SplitSource::Plan(Box::new(plan), None),
-                        action: SplitAction::None,
-                    });
-                }
+                out.push(SplitCell {
+                    label: "Current Clip".into(),
+                    active: true,
+                    source: SplitSource::Frame(Arc::clone(p), frame, None),
+                    action: SplitAction::None,
+                });
                 let picked: Vec<(Still, PathBuf)> = if !self.snap.selection.stills.is_empty() {
                     self.snap
                         .selection
@@ -1808,7 +1798,7 @@ impl Workspace {
                 };
                 let mut out = Vec::new();
                 for s in stills {
-                    let mut q = p.clone();
+                    let mut q = (**p).clone();
                     q.stills = vec![s.clone()];
                     let apply = Request::Color(ColorCommand::GalleryApply {
                         still: s.id.clone(),
@@ -1819,66 +1809,57 @@ impl Workspace {
                         at: None,
                     });
                     let _ = bridge::preview(&mut q, &[apply]);
-                    if let Some(plan) = single_plan(&q, frame) {
-                        let name = match s.label.is_empty() {
-                            true => s.id.clone(),
-                            false => s.label.clone(),
-                        };
-                        out.push(SplitCell {
-                            label: name,
-                            active: false,
-                            source: SplitSource::Plan(Box::new(plan), None),
-                            action: SplitAction::ApplyStill(s.id),
-                        });
-                    }
+                    let name = match s.label.is_empty() {
+                        true => s.id.clone(),
+                        false => s.label.clone(),
+                    };
+                    out.push(SplitCell {
+                        label: name,
+                        active: false,
+                        source: SplitSource::Frame(Arc::new(q), frame, None),
+                        action: SplitAction::ApplyStill(s.id),
+                    });
                 }
                 out
             }
             SplitScreenMode::HighlightModes => {
                 let mut out = Vec::new();
-                if let Some(plan) = single_plan(p, frame) {
-                    out.push(SplitCell {
-                        label: "Graded".into(),
-                        active: true,
-                        source: SplitSource::Plan(Box::new(plan), None),
-                        action: SplitAction::None,
-                    });
-                }
+                out.push(SplitCell {
+                    label: "Graded".into(),
+                    active: true,
+                    source: SplitSource::Frame(Arc::clone(p), frame, None),
+                    action: SplitAction::None,
+                });
                 let node = self.effects_page.grade_nodes.last().copied().unwrap_or(1);
                 if let Some(cur) = active_clip {
-                    if let Some(plan) = single_plan(p, frame) {
-                        out.push(SplitCell {
-                            label: "Highlight".into(),
-                            active: false,
-                            source: SplitSource::Plan(
-                                Box::new(plan),
-                                Some((cur.to_string(), node)),
-                            ),
-                            action: SplitAction::None,
-                        });
-                    }
-                    let mut matte = p.clone();
+                    out.push(SplitCell {
+                        label: "Highlight".into(),
+                        active: false,
+                        source: SplitSource::Frame(
+                            Arc::clone(p),
+                            frame,
+                            Some((cur.to_string(), node)),
+                        ),
+                        action: SplitAction::None,
+                    });
+                    let mut matte = (**p).clone();
                     if let Ok(Some(mut g)) = lookup::grade::whole(&matte, cur) {
                         g.output = Some(GradeLink::key(node));
                         let _ = bridge::preview(&mut matte, &[whole_grade(Some(cur), g)]);
                     }
-                    if let Some(plan) = single_plan(&matte, frame) {
-                        out.push(SplitCell {
-                            label: "B/W Matte".into(),
-                            active: false,
-                            source: SplitSource::Plan(Box::new(plan), None),
-                            action: SplitAction::None,
-                        });
-                    }
+                    out.push(SplitCell {
+                        label: "B/W Matte".into(),
+                        active: false,
+                        source: SplitSource::Frame(Arc::new(matte), frame, None),
+                        action: SplitAction::None,
+                    });
                     let orig = ungraded_original(p, cur);
-                    if let Some(plan) = single_plan(&orig, frame) {
-                        out.push(SplitCell {
-                            label: "Original".into(),
-                            active: false,
-                            source: SplitSource::Plan(Box::new(plan), None),
-                            action: SplitAction::None,
-                        });
-                    }
+                    out.push(SplitCell {
+                        label: "Original".into(),
+                        active: false,
+                        source: SplitSource::Frame(Arc::new(orig), frame, None),
+                        action: SplitAction::None,
+                    });
                 }
                 out
             }
@@ -2015,7 +1996,7 @@ fn version_split_projects(
 }
 
 enum SplitSource {
-    Plan(Box<RenderPlan>, Option<(String, u32)>),
+    Frame(Arc<Project>, i64, Option<(String, u32)>),
     Still(PathBuf),
 }
 

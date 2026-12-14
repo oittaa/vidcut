@@ -1,3 +1,4 @@
+use crate::bridge;
 use eframe::egui::{
     self, Color32, CornerRadius, CursorIcon, Painter, Rect, Sense, Shape, Stroke, StrokeKind, pos2,
     vec2,
@@ -8,10 +9,11 @@ use vidcut_project::model::{Clip, Project, TrackKind};
 use super::edit_points::ZOOM;
 use super::geometry::Scale;
 use super::paint::Assets;
-use crate::gui::theme;
-use crate::gui::tiles::{self, TileKey};
+use crate::bridge::TileKey;
 use crate::gui::workspace::Workspace;
+use crate::gui::{theme, tiles};
 use crate::live::PlayerId;
+use vidcut_project::model::Media;
 
 pub(super) const STANDARD_HEIGHT: f32 = 14.0;
 pub(super) const VISUAL_HEIGHT: f32 = 28.0;
@@ -132,9 +134,9 @@ fn fetch_tile(
     frame: i64,
     span: i64,
     tile_h: f32,
-) -> Option<tiles::Picture> {
+) -> Option<bridge::Picture> {
     let media = assets.pool.get(c.media.as_str())?;
-    let aspect = tiles::media_aspect(media).unwrap_or(16.0 / 9.0);
+    let aspect = media.aspect().unwrap_or(16.0 / 9.0);
     let height = tiles::tile_height(tile_h * painter.ctx().pixels_per_point());
     let width = (height as f32 * aspect).round().max(1.0) as u32;
     let key = TileKey {
@@ -143,7 +145,7 @@ fn fetch_tile(
         height,
     };
     assets.tiles.and_then(|t| {
-        t.want(&key, || t.job(p, media, &key, width))
+        t.want(p, media, &key, width)
             .or_else(|| t.nearest(&c.media, height, frame, span))
             .or_else(|| t.nearest_any_height(&c.media, frame))
     })
@@ -221,12 +223,12 @@ fn paint_thumbnails(painter: &Painter, bar: Rect, p: &Project, total_frames: f64
                     let aspect = assets
                         .pool
                         .get(c.media.as_str())
-                        .and_then(tiles::media_aspect)
+                        .and_then(Media::aspect)
                         .unwrap_or(16.0 / 9.0);
                     let w = (tile_h * aspect).min(rect.width());
                     let img = Rect::from_min_size(rect.min, vec2(w, tile_h));
                     let painter = painter.with_clip_rect(rect);
-                    tex.paint(&painter, img, Color32::from_white_alpha(230));
+                    tiles::paint(&tex, &painter, img, Color32::from_white_alpha(230));
                 }
             }
         }
@@ -279,7 +281,7 @@ fn paint_filmstrip(painter: &Painter, bar: Rect, p: &Project, total_frames: f64,
                 if let Some(tex) = fetch_tile(painter, p, c, assets, tf, span, tile_h) {
                     let full_tile = Rect::from_min_size(pos2(x, inner.top()), vec2(tile_w, tile_h));
                     let painter = painter.with_clip_rect(cell);
-                    tex.paint(&painter, full_tile, Color32::from_white_alpha(230));
+                    tiles::paint(&tex, &painter, full_tile, Color32::from_white_alpha(230));
                 }
             }
         }

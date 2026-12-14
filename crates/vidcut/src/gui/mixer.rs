@@ -189,9 +189,9 @@ fn map_channels(src: &[f32], n: usize) -> Vec<f32> {
     out
 }
 
-type Waves = HashMap<String, std::sync::Arc<vidcut_av::waveform::Waveform>>;
+type Waves = HashMap<String, std::sync::Arc<vidcut_project::waveform::Waveform>>;
 
-fn source_peaks(w: &vidcut_av::waveform::Waveform, a: f64, b: f64) -> Vec<f32> {
+fn source_peaks(w: &vidcut_project::waveform::Waveform, a: f64, b: f64) -> Vec<f32> {
     (0..w.channels())
         .map(|ch| w.channel_peak(ch, a, b))
         .collect()
@@ -285,7 +285,7 @@ fn timeline_meters(p: &Project, at: i64, waveforms: &Waves) -> TimelineMeters {
 
 fn heard_meters(
     p: &Project,
-    levels: &vidcut_av::player::Levels,
+    levels: &vidcut_project::playback::Levels,
     lanes: &[String],
 ) -> TimelineMeters {
     let n = project_channels(p);

@@ -3,8 +3,8 @@ use std::sync::Arc;
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Painter, Rect, Sense, Stroke, pos2,
 };
-use vidcut_av::waveform::Waveform;
 use vidcut_commands::{Page, ViewerMode};
+use vidcut_project::waveform::Waveform;
 
 use super::theme;
 use super::timeline::paint::wave_columns;

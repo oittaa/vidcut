@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use vidcut_project::export::notes::Decoding;
 
 use crate::error::{Context, Error, Result};
 use crate::ffmpeg::{self, codec, filter, format, frame, media, software::scaling};
@@ -751,47 +752,6 @@ fn thread_name() -> String {
         .name()
         .unwrap_or("a thread")
         .to_string()
-}
-
-#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
-pub struct Decoding {
-    pub codec: String,
-    pub profile: Option<String>,
-    pub fps: Option<f64>,
-    pub interlaced: bool,
-    pub rotation: u16,
-    pub decoder: String,
-    pub gpu: Option<String>,
-    pub why: Option<String>,
-}
-
-impl std::fmt::Display for Decoding {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.codec)?;
-        if let Some(p) = &self.profile {
-            write!(f, " {p}")?;
-        }
-        if let Some(fps) = self.fps {
-            let fps = format!("{fps:.3}");
-            write!(
-                f,
-                " at {} fps",
-                fps.trim_end_matches('0').trim_end_matches('.')
-            )?;
-        }
-        if self.interlaced {
-            f.write_str(", interlaced")?;
-        }
-        if self.rotation != 0 {
-            write!(f, ", shown turned {}°", self.rotation)?;
-        }
-        let on = self.gpu.as_deref().unwrap_or("the CPU");
-        write!(f, "; FFmpeg's {} on {on}", self.decoder)?;
-        match &self.why {
-            Some(why) => write!(f, " ({why})"),
-            None => Ok(()),
-        }
-    }
 }
 
 fn c_name(p: *const std::ffi::c_char) -> Option<String> {

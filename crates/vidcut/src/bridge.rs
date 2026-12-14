@@ -1,4 +1,11 @@
+mod models;
+mod place;
+mod plugins;
+mod system;
+mod titles;
+
 use std::path::Path;
+use vidcut_project::generators::Pattern;
 
 use serde_json::Value;
 
@@ -22,11 +29,21 @@ use vidcut_project::{Error, Result};
 
 use crate::env::AvEnv;
 pub use crate::live::Handle as Bridge;
+pub use crate::live::draw::*;
+pub use models::*;
+pub use place::*;
+pub use plugins::*;
+pub use system::*;
+pub use titles::*;
 
 pub type Models = (Vec<Retime>, Vec<Upscaler>);
 
 pub fn preview(p: &mut Project, commands: &[Request]) -> Result<()> {
     editor::preview(p, commands, &AvEnv::new())
+}
+
+pub fn outcome(p: &Project, command: &Request) -> Result<Project> {
+    editor::outcome(p, command, &AvEnv::new())
 }
 
 pub fn label(method: &str, params: &Value, p: &Project) -> String {
@@ -156,6 +173,11 @@ pub fn timecode_target(p: &Project, selected: &[String], at: i64) -> Option<Stri
 
 pub fn section_eases(c: &Clip, at: i64) -> Option<(Ease, Vec<Ease>)> {
     ops::speed::section_eases(c, at)
+}
+
+pub fn generator_pattern(kind: GeneratorKind, set: &GeneratorSettings) -> Option<Pattern> {
+    let g = generator(kind, set).ok()?;
+    vidcut_plan::render::Generated::of(&g, 0)?.at(0)
 }
 
 pub fn generator(kind: GeneratorKind, settings: &GeneratorSettings) -> Result<Generator> {

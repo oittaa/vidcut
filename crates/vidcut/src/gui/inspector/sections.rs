@@ -1,48 +1,31 @@
+use crate::bridge;
+use crate::bridge::Model;
 use crate::gui::dialog;
-use crate::gui::isolation::Isolate;
-use crate::gui::isolation::heard;
-use crate::gui::placing::Overlay;
-use crate::gui::placing::target;
+use crate::gui::isolation::{Isolate, heard};
+use crate::gui::placing::{Overlay, target};
 use crate::gui::timeline::SpeedDialog;
 use crate::gui::timeline::tools::landing;
-use crate::gui::workspace::Workspace;
-use crate::gui::workspace::dim;
+use crate::gui::workspace::{Workspace, dim};
 use crate::live::PlayerId;
 use eframe::egui;
-use eframe::egui::Align;
-use eframe::egui::Layout;
-use eframe::egui::RichText;
-use egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE;
-use egui_phosphor::regular::ARROW_DOWN;
-use egui_phosphor::regular::ARROW_UP;
-use egui_phosphor::regular::TRASH;
-use serde_json::Value;
-use serde_json::json;
+use eframe::egui::{Align, Layout, RichText};
+use egui_phosphor::regular::{ARROW_COUNTER_CLOCKWISE, ARROW_DOWN, ARROW_UP, TRASH};
+use serde_json::{Value, json};
 use std::time::Instant;
-use vidcut_project::fader::GAIN;
-use vidcut_project::fader::PAN;
-use vidcut_project::generators::Axis;
-use vidcut_project::generators::CENTER;
-use vidcut_project::model::Clip;
-use vidcut_project::model::ClipResizeFilter;
-use vidcut_project::model::ClipScaling;
-use vidcut_project::model::CompositeMode;
-use vidcut_project::model::DynamicZoom;
-use vidcut_project::model::Ease;
-use vidcut_project::model::EbuLevel;
-use vidcut_project::model::EffectKind;
-use vidcut_project::model::Picture;
-use vidcut_project::model::PictureTool;
-use vidcut_project::model::Project;
-use vidcut_project::model::Upscaler;
+use vidcut_project::fader::{GAIN, PAN};
+use vidcut_project::generators::{Axis, CENTER};
+use vidcut_project::model::{
+    Clip, ClipResizeFilter, ClipScaling, CompositeMode, DynamicZoom, Ease, EbuLevel, EffectKind,
+    Picture, PictureTool, Project, Upscaler,
+};
 
 use super::controls::{
-    Act, Chosen, Finding, Held, Inspector, KeyClick, Lists, Recolored, Sound, Tab, Tinted, Wanted,
+    Act, Chosen, Finding, Held, Inspector, KeyClick, Lists, Recolored, Sound, Tab, Tinted,
     audio_group_mark, color_rows, composite, crop, dynamic_zoom, ebu_level_label, ebu_level_of,
     field, field_rest, follow_section, gradient_of, group, key_buttons, keyed_look, label,
     lens_correction, mark, name, scaling, shut_group, transform,
 };
-use super::effects::{effects, model_needs, speed_section, tab_has, tint_bytes, with_model};
+use super::effects::{effects, speed_section, tab_has, tint_bytes, with_model};
 use super::fields::{Direction, Key};
 
 pub(super) fn next_audio_track(
@@ -237,8 +220,8 @@ impl Workspace {
         }
     }
 
-    pub(in crate::gui) fn ask(&mut self, asks: Vec<(&'static str, Value)>, wanted: Wanted) {
-        if model_needs(wanted).is_empty() {
+    pub(in crate::gui) fn ask(&mut self, asks: Vec<(&'static str, Value)>, wanted: Model) {
+        if bridge::missing(wanted).is_empty() {
             for (method, params) in asks {
                 self.send(method, params);
             }
@@ -251,7 +234,7 @@ impl Workspace {
         let Some(finding) = self.inspector.finding.clone() else {
             return;
         };
-        let needs = model_needs(finding.wanted);
+        let needs = bridge::missing(finding.wanted);
         let download = match needs.is_empty() {
             true => Some(false),
             false => {
@@ -297,7 +280,7 @@ impl Workspace {
             })
             .inner
         };
-        let shown = vidcut_plan::render::upscale_of(now, &p.settings);
+        let shown = vidcut_project::model::upscale_of(now, &p.settings);
         let cleared = group(ui, "Upscale", header, |ui| {
             let on = !now.is_off();
             label(ui, "Upscale", on);

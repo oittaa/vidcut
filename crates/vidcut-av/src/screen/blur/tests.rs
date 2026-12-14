@@ -1,5 +1,6 @@
-use vidcut_plan::place::{Lookup, Masks, Merging};
+use vidcut_plan::place::{Lookup, Merging};
 use vidcut_project::model::{FilterMethod, Merge, WindowMethod};
+use vidcut_project::place::Masks;
 
 #[test]
 fn a_sinc_merge_sends_its_filter_and_its_window_by_their_places_in_the_menus() {
@@ -162,9 +163,9 @@ fn simple_sdr_to_scene_and_hdr_pack_distinct_output_light_codes() {
 
 #[test]
 fn separable_resample_skips_rotated_and_tilted_levels() {
-    let mut rotated = vidcut_plan::place::Level::centered((3840, 2160), (1920, 1080));
+    let mut rotated = vidcut_project::place::Level::centered((3840, 2160), (1920, 1080));
     rotated.back[1] = 1e-4;
-    let mut tilted = vidcut_plan::place::Level::centered((3840, 2160), (1920, 1080));
+    let mut tilted = vidcut_project::place::Level::centered((3840, 2160), (1920, 1080));
     tilted.back[6] = 1e-4;
     let how = (super::super::RESIZE | super::super::WIDENS, 0, 0, false);
     let bounds = [0, 0, 1920, 1080];
@@ -199,7 +200,7 @@ fn separable_resample_skips_unscaled_whole_pixel_rect() {
 
 #[test]
 fn separable_resample_accepts_odd_mip_dimensions() {
-    let level = vidcut_plan::place::Level::centered((1921, 1081), (192, 108));
+    let level = vidcut_project::place::Level::centered((1921, 1081), (192, 108));
     let how = (super::super::RESIZE | super::super::WIDENS, 4, 0, false);
     let spec = super::ResampleSpec::of_level(&level, (1921, 1081), [0, 0, 192, 108], how, 8192)
         .expect("odd mip spec");
@@ -216,7 +217,7 @@ fn separable_resample_accepts_odd_mip_dimensions() {
 
 #[test]
 fn separable_resample_accepts_quarter_turn_levels() {
-    let mut level = vidcut_plan::place::Level::centered((400, 200), (200, 400));
+    let mut level = vidcut_project::place::Level::centered((400, 200), (200, 400));
     level.back = [0.0, 1.0 / 400.0, 0.0, -1.0 / 200.0, 0.0, 1.0, 0.0, 0.0];
     let how = (super::super::RESIZE | super::super::WIDENS, 0, 0, false);
     assert!(
@@ -315,7 +316,7 @@ fn separable_resample_picks_single_pass_and_smaller_intermediate() {
 
 #[test]
 fn separable_resample_clips_flipped_level_to_destination_box() {
-    let mut level = vidcut_plan::place::Level::centered((400, 200), (200, 100));
+    let mut level = vidcut_project::place::Level::centered((400, 200), (200, 100));
     level.back = [-1.0 / 100.0, 0.0, 1.5, 0.0, 1.0 / 50.0, -0.5, 0.0, 0.0];
     let how = (super::super::RESIZE | super::super::WIDENS, 0, 0, false);
     let spec =
@@ -376,7 +377,7 @@ fn matte_map_respects_lock_pan_tilt_zoom_and_clockwise_rotate() {
         0.0,
         0.0,
     ];
-    let free = vidcut_plan::place::frame_back((64.0, 36.0));
+    let free = vidcut_project::place::frame_back((64.0, 36.0));
     let spot = super::Spot::of(&edit_back, free, [64.0, 36.0]);
     let eval = |m: [f64; 9], x: f64, y: f64| -> [f64; 2] {
         let z = m[6] * x + m[7] * y + m[8];
@@ -405,8 +406,9 @@ fn matte_map_respects_lock_pan_tilt_zoom_and_clockwise_rotate() {
 
 #[test]
 fn grain_bytes_packs_skew_flag_only_off_center() {
-    use vidcut_plan::place::{GrainTile, Graining, Masks, Work, Working};
+    use vidcut_plan::place::{GrainTile, Graining, Work, Working};
     use vidcut_project::model::BlendMode;
+    use vidcut_project::place::Masks;
 
     let make = |skewed: bool, only: bool| {
         let grain = Graining {
@@ -625,11 +627,11 @@ fn separable_resample_unpacks_high_bit_bilinear_and_box_kernels() {
 #[test]
 fn separable_resample_keeps_quarter_turn_spans_per_axis() {
     let how = (super::super::RESIZE | super::super::WIDENS, 0, 0, false);
-    let mut shrink_u = vidcut_plan::place::Level::centered((400, 200), (200, 200));
+    let mut shrink_u = vidcut_project::place::Level::centered((400, 200), (200, 200));
     shrink_u.back = [0.0, 1.0 / 200.0, 0.0, -1.0 / 200.0, 0.0, 1.0, 0.0, 0.0];
     let spec_u = super::ResampleSpec::of_level(&shrink_u, (400, 200), [0, 0, 200, 200], how, 8192)
         .expect("quarter-turn u shrink");
-    let mut shrink_v = vidcut_plan::place::Level::centered((400, 200), (100, 400));
+    let mut shrink_v = vidcut_project::place::Level::centered((400, 200), (100, 400));
     shrink_v.back = [0.0, 1.0 / 400.0, 0.0, -1.0 / 100.0, 0.0, 1.0, 0.0, 0.0];
     let spec_v = super::ResampleSpec::of_level(&shrink_v, (400, 200), [0, 0, 100, 400], how, 8192)
         .expect("quarter-turn v shrink");

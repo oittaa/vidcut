@@ -341,8 +341,8 @@ fn matte_key_tapped_renders_grayscale_alpha_and_black_when_missing() {
     ];
     let atlas = super::super::Wide::new(&on.gpu, (w * 4, h), TimelineSpace::Sdr);
     let places = [(0, 0), (w, 0), (w * 2, 0), (w * 3, 0)];
-    let back = vidcut_plan::place::frame_back((f64::from(w), f64::from(h)));
-    let on_frame = vidcut_plan::place::OnFrame::plain((f64::from(w), f64::from(h)), 0);
+    let back = vidcut_project::place::frame_back((f64::from(w), f64::from(h)));
+    let on_frame = vidcut_project::place::OnFrame::plain((f64::from(w), f64::from(h)), 0);
     let mut enc = on.gpu.device.create_command_encoder(&Default::default());
     blurred.mattes(&on.gpu, 0, &mattes, &mut enc);
     let room = (&scratch, &mut worked, blurred.layer_mattes(0));
@@ -420,8 +420,8 @@ fn matte_key_unlinked_matte_thumbnail_renders_via_screen_draw() {
         .with_mattes(mattes),
     );
     let mut screen = super::super::Screen::new();
-    screen.set_shots(Some(super::super::ShotsWanted {
-        of: super::super::ShotsOf::Clip("c1".into()),
+    screen.set_shots(Some(vidcut_project::scopes::ShotsWanted {
+        of: vidcut_project::scopes::ShotsOf::Clip("c1".into()),
         height: h,
         refresh: true,
     }));
@@ -1353,8 +1353,8 @@ fn gpu_curve_histogram_taps_node_input_and_output() {
     ));
     let placed = [vec![placed_with_grade(Some(g))]];
     let mut screen = super::super::Screen::new();
-    screen.set_curve_hist(Some(super::super::CurveHistWanted {
-        of: super::super::ShotsOf::Clip(placed[0][0].clip.clone()),
+    screen.set_curve_hist(Some(vidcut_project::scopes::CurveHistWanted {
+        of: vidcut_project::scopes::ShotsOf::Clip(placed[0][0].clip.clone()),
         node: 2,
         output: false,
     }));
@@ -1375,8 +1375,8 @@ fn gpu_curve_histogram_taps_node_input_and_output() {
         .0;
     assert!((60..=68).contains(&peak_in), "peak_in={peak_in}");
 
-    screen.set_curve_hist(Some(super::super::CurveHistWanted {
-        of: super::super::ShotsOf::Clip(placed[0][0].clip.clone()),
+    screen.set_curve_hist(Some(vidcut_project::scopes::CurveHistWanted {
+        of: vidcut_project::scopes::ShotsOf::Clip(placed[0][0].clip.clone()),
         node: 2,
         output: true,
     }));
@@ -1496,8 +1496,8 @@ fn gpu_color_node_effect_bypass_and_thumbnail_tap() {
     let mut worked = super::super::blur::Worked::default();
     worked.set_frame([1.0, 1.0], [f64::from(w), f64::from(h)]);
     let atlas = super::super::Wide::new(&on.gpu, (w, h), TimelineSpace::Sdr);
-    let back = vidcut_plan::place::frame_back((f64::from(w), f64::from(h)));
-    let on_frame = vidcut_plan::place::OnFrame::plain((f64::from(w), f64::from(h)), 0);
+    let back = vidcut_project::place::frame_back((f64::from(w), f64::from(h)));
+    let on_frame = vidcut_project::place::OnFrame::plain((f64::from(w), f64::from(h)), 0);
     super::super::blur::tapped_into(
         &on.gpu,
         &own,

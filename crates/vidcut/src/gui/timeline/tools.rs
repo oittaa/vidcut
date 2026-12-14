@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use vidcut_project::catalog::listed;
 
 use eframe::egui::{self, Color32, Painter, Pos2, Stroke};
 use serde_json::{Value, json};
@@ -687,7 +688,7 @@ impl Workspace {
         }
         let params = d.params();
         let needs = match d.detect == Detect::Speech && !d.download {
-            true => vidcut_av::transcribe::needed(&crate::paths::models_dir(), &[]),
+            true => bridge::missing_for_speech(&[]),
             false => Vec::new(),
         };
         if d.asked.is_none() && !d.current() && needs.is_empty() {
@@ -826,10 +827,7 @@ impl Workspace {
             if !needs.is_empty() {
                 dialog::note(
                     ui,
-                    format!(
-                        "Speech needs {}, downloaded once.",
-                        vidcut_av::models::listed(&needs)
-                    ),
+                    format!("Speech needs {}, downloaded once.", listed(&needs)),
                 );
                 if ui.button("Download and Find").clicked() {
                     d.download = true;

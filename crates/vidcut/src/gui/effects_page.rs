@@ -7,8 +7,6 @@ use eframe::egui::{
 };
 use serde_json::{Value, json};
 use vidcut_commands::{GradePalette, Page, PathTool, PrimariesView, Viewers};
-use vidcut_plan::place::{Figure, MaskBase, Outline, Shaping, turned};
-use vidcut_plan::render::RenderPlan;
 use vidcut_project::composition::{Frames, NodeInput};
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::grade::GradeLevel;
@@ -18,6 +16,7 @@ use vidcut_project::model::{
     Node, Pattern, PatternKind, Project, TextLayout, TextPlus, Tool, ToolType,
 };
 use vidcut_project::motion::Area;
+use vidcut_project::place::{Figure, MaskBase, Outline, Shaping, turned};
 use vidcut_project::shortcuts::{Action, Panel};
 
 use super::color_page::Port;
@@ -29,6 +28,7 @@ use super::shortcuts::Fired;
 use super::shuttle::Jkl;
 use super::theme::{self, Deco};
 use super::workspace::{Workspace, dim, fit};
+use crate::bridge::CellLook;
 use crate::gui::number::Number;
 use crate::live::{Answer, PageClock, PageTime, PlayerId};
 use vidcut_project::lookup::grade::GradeOf;
@@ -154,7 +154,7 @@ pub(super) struct EffectsPage {
     active_viewer: Option<usize>,
     viewer_rects: [Option<Rect>; 2],
     alone: [Option<Alone>; 2],
-    cells: Option<super::cells::Cells>,
+    cells: Option<super::video::Cells>,
     held: Option<Held>,
     pub(super) graded: Option<super::color_page::Graded>,
     pub(super) grading: GradeLevel,
@@ -331,7 +331,7 @@ impl EffectsPage {
         self.away = None;
         self.zooming = None;
         if let Some(cells) = &mut self.cells {
-            cells.close();
+            cells.engine.close();
         }
     }
 }
@@ -339,9 +339,8 @@ impl EffectsPage {
 struct Alone {
     rev: u64,
     clip: String,
-    node: String,
-    wanted: Option<Composition>,
-    plan: RenderPlan,
+    wanted: Composition,
+    project: Arc<Project>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -2040,42 +2039,33 @@ impl Workspace {
         }
     }
 
-    fn alone_plan(
-        &mut self,
-        (p, c): (&Project, &Clip),
-        comp: &Composition,
-        (side, node): (usize, &str),
-    ) -> Option<RenderPlan> {
+    fn alone(&mut self, c: &Clip, comp: &Composition, side: usize) -> Option<Arc<Project>> {
+        let p = self.shown_project()?;
         let stored = c.picture.as_ref().and_then(|x| x.composition.as_ref());
-        let wanted = (stored.unwrap_or(&Composition::plain()) != comp).then(|| comp.clone());
+        if stored.unwrap_or(&Composition::plain()) == comp {
+            self.effects_page.alone[side] = None;
+            return Some(p);
+        }
         if let Some(a) = &self.effects_page.alone[side]
             && a.rev == p.rev
             && a.clip == c.id
-            && a.node == node
-            && a.wanted == wanted
+            && a.wanted == *comp
         {
-            return Some(a.plan.clone());
+            return Some(a.project.clone());
         }
-        let plan = match &wanted {
-            None => vidcut_plan::render::node_output(p, &c.id, node),
-            Some(comp) => {
-                let mut q = p.clone();
-                if let Some((ti, ci)) = q.find_clip(&c.id) {
-                    let mut x = q.tracks.clip_mut(ti, ci);
-                    x.picture.get_or_insert_with(Default::default).composition = Some(comp.clone());
-                }
-                vidcut_plan::render::node_output(&q, &c.id, node)
-            }
+        let mut q = (*p).clone();
+        if let Some((ti, ci)) = q.find_clip(&c.id) {
+            let mut x = q.tracks.clip_mut(ti, ci);
+            x.picture.get_or_insert_with(Default::default).composition = Some(comp.clone());
         }
-        .ok()?;
+        let project = Arc::new(q);
         self.effects_page.alone[side] = Some(Alone {
             rev: p.rev,
             clip: c.id.clone(),
-            node: node.to_string(),
-            wanted,
-            plan: plan.clone(),
+            wanted: comp.clone(),
+            project: project.clone(),
         });
-        Some(plan)
+        Some(project)
     }
 
     fn effects_picture(
@@ -2087,30 +2077,28 @@ impl Workspace {
         node: &str,
     ) {
         let comp = self.page_composition(c);
-        let Some(plan) = self.alone_plan((p, c), &comp, (side, node)) else {
+        let (Some(shown), Some(drawer)) = (self.alone(c, &comp, side), &self.drawer) else {
             return;
         };
-        let size = (plan.width, plan.height);
+        let cells = drawer.cells(&mut self.effects_page.cells, ui.ctx());
+        let Some(size) = cells.engine.node_size(side, &shown, (&c.id, node)) else {
+            return;
+        };
         let ppp = ui.ctx().pixels_per_point();
         let picture = {
             use eframe::emath::GuiRounding;
             fit(area.shrink(2.0), size.0 as f32 / size.1.max(1) as f32).round_to_pixels(ppp)
         };
-        let speed = self.page_speed();
-        let first = Frames::of(p, c).first;
-        let frame = plan.range.0 + (self.page_at() - first).clamp(0, (plan.frames - 1).max(0));
-        let gpu_pictures = self.screens.as_ref().map(|s| s.gpu_pictures());
-        let ctx = ui.ctx().clone();
-        let cells = self
-            .effects_page
-            .cells
-            .get_or_insert_with(|| super::cells::Cells::new(ctx, gpu_pictures.unwrap_or_default()));
-        let got = cells.show_plan(side, plan, frame, speed);
-        let pixels = [picture.width(), picture.height()].map(|x| (x * ppp).round() as u32);
-        let texture = got
-            .as_ref()
-            .zip(self.screens.as_mut())
-            .and_then(|(g, s)| s.draw(side, (&g.picture, &g.placed), pixels));
+        let look = CellLook {
+            colors: self.timeline_colors(),
+            pixels: [picture.width(), picture.height()].map(|x| (x * ppp).round() as u32),
+            speed: self.page_speed(),
+        };
+        let at = self.page_at() - Frames::of(p, c).first;
+        let texture = (self.effects_page.cells.as_mut()).and_then(|cells| {
+            let frame = cells.engine.node(side, at, look);
+            cells.texture(side, &frame)
+        });
         let painter = ui.painter_at(area);
         painter.rect_filled(picture, CornerRadius::ZERO, Color32::BLACK);
         if let Some(texture) = texture {

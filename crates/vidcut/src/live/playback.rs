@@ -6,7 +6,6 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
-use vidcut_av::burn::FontSet;
 use vidcut_commands::{Response, ViewerMode};
 use vidcut_core::editor::Env;
 use vidcut_plan::render;
@@ -125,7 +124,7 @@ impl Live {
             }
         }
         let p = open.project();
-        let fonts = FontSet::of(&p.fonts());
+        let fonts: Arc<[_]> = p.fonts().into();
         let fonts_changed = (self.project_snap.as_ref()).is_none_or(|s| s.fonts != fonts);
         self.missing_watch.watch(
             p.pool_media()
@@ -356,8 +355,9 @@ impl Live {
                 let origin = paths::media_origin(&m);
                 let cache = Kind::Waveforms.file(&origin, &format!("peaks-{channels}ch"));
                 self.workers.run(move || {
-                    let cached = disk_cache::read(&cache)
-                        .and_then(|b| vidcut_av::waveform::Waveform::from_bytes(origin.check(&b)?));
+                    let cached = disk_cache::read(&cache).and_then(|b| {
+                        vidcut_project::waveform::Waveform::from_bytes(origin.check(&b)?)
+                    });
                     let result = match cached {
                         Some(w) => Ok(w),
                         None => vidcut_av::waveform::waveform(&path, 0, WAVEFORM_RATE, channels)

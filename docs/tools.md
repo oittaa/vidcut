@@ -322,7 +322,7 @@ cargo run --release -p vidcut --features profile --example gui_speed
 
 **The viewer's picture:** `vidcut frame render --at TIME --out F.png --viewer` draws a frame of the timeline as the viewer draws it, with no window.
 
-- It uses the player, its GPU decoding, and the viewer's shader on a GPU device of its own (`gui::frame::render`).
+- It uses the player, its GPU decoding, and the viewer's shader on a GPU device of its own (`live::draw::render`).
 - It shows the cues of the shown subtitle track, as the viewer does.
 - Without `--viewer`, `frame render` draws the frame with the export's pipeline.
 - The answer names the renderer. It gives the layout and the place of each layer of the picture, from the bottom up.

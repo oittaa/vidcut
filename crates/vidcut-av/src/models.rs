@@ -8,32 +8,11 @@ use std::time::Instant;
 use sha2::{Digest, Sha256};
 
 use crate::error::{Error, Result};
-use crate::export::{CANCELLED, Progress, Stage};
+use crate::export::CANCELLED;
 use crate::ffmpeg::ffi;
+use vidcut_project::export::notes::{Progress, Stage};
 
-pub use vidcut_project::catalog::File;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Need {
-    pub title: String,
-    pub bytes: Option<u64>,
-    pub system: bool,
-}
-
-pub fn listed(needs: &[Need]) -> String {
-    let names: Vec<String> = needs
-        .iter()
-        .map(|n| match n.bytes {
-            Some(bytes) => format!("{} ({})", n.title, size(bytes)),
-            None => format!("{} (size unknown)", n.title),
-        })
-        .collect();
-    match names.as_slice() {
-        [] => String::new(),
-        [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    }
-}
+pub use vidcut_project::catalog::{File, Need, listed, needs, size};
 
 pub(crate) fn network() {
     static ONCE: std::sync::Once = std::sync::Once::new();
@@ -44,27 +23,8 @@ pub(crate) fn network() {
     });
 }
 
-pub fn size(bytes: u64) -> String {
-    match bytes {
-        b if b >= 1_000_000_000 => format!("{:.1} GB", b as f64 / 1e9),
-        b if b >= 1_000_000 => format!("{:.0} MB", b as f64 / 1e6),
-        b => format!("{:.0} kB", b as f64 / 1e3),
-    }
-}
-
 pub fn present(dir: &Path, f: &File) -> bool {
     f.present(dir)
-}
-
-pub fn needs(dir: &Path, f: &File) -> Vec<Need> {
-    if present(dir, f) {
-        return Vec::new();
-    }
-    vec![Need {
-        title: f.title.into(),
-        bytes: Some(f.bytes),
-        system: false,
-    }]
 }
 
 pub(crate) fn ready(dir: &Path, f: &File, download: bool) -> Result<()> {
@@ -298,7 +258,7 @@ pub(crate) fn fetch(f: &Fetch, dir: &Path) -> Result<PathBuf> {
     if !had && target.is_file() {
         return Ok(target);
     }
-    crate::progress::note(crate::export::Note::Downloading {
+    crate::progress::note(vidcut_project::export::notes::Note::Downloading {
         name: format!("{} ({})", f.title, size(f.bytes)),
     });
     let part = dir.join(format!("{}.part", f.name));

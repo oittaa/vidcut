@@ -7,7 +7,7 @@ use vidcut_project::time::Rational;
 use crate::burn::FontSet;
 use crate::error::{Error, Result};
 use crate::ffmpeg::format;
-use crate::thumbs::Image;
+use vidcut_project::image::Image;
 
 use super::video::{Sizes, VideoFrames};
 
@@ -81,7 +81,7 @@ impl FrameReader {
         let frame = frames
             .next_frame()?
             .ok_or_else(|| Error::Invalid("no frame to render".into()))?;
-        Ok(Image::of(&frame))
+        Ok(crate::thumbs::image(&frame))
     }
 }
 

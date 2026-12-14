@@ -699,7 +699,7 @@ impl Placed {
     }
 
     pub fn mapped_rect(&self, rect: [f64; 4], frame: (f64, f64)) -> [f64; 4] {
-        crate::place::mapped_rect(rect, self.mapped, frame)
+        vidcut_project::place::mapped_rect(rect, self.mapped, frame)
     }
 
     pub fn source_after(&self, k: i64) -> i64 {

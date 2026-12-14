@@ -4,9 +4,9 @@ mod marks;
 mod scene;
 mod waves;
 
+use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
 use eframe::egui::layers::ShapeIdx;
@@ -14,14 +14,13 @@ use eframe::egui::{self, Color32, Painter, Rect, Shape, TextureId};
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, RenderState};
 use eframe::wgpu;
 use vidcut_commands::WaveformStyle;
-use vidcut_project::lru::Lru;
 use vidcut_project::model::{Clips, Order, RowNo, TrackKind, TrackView};
 
 use super::details::Detail;
 use super::geometry::{Scale, TrackRect};
 use super::paint::Look;
-use crate::gui::theme;
-use crate::gui::tiles::Picture;
+use crate::bridge::Picture;
+use crate::gui::{theme, tiles};
 use crate::themes::Theme;
 use gpu::{Gpu, Sheets};
 use items::List;
@@ -62,7 +61,6 @@ const TINTS: usize = 32;
 const SLOT: usize = 256;
 const SLOTS: usize = 64;
 const MARKS: usize = 4096;
-const PAGES: usize = 32;
 
 const _: () = assert!(KINDS + CLIP_COLORS.len() <= TINTS);
 
@@ -128,8 +126,7 @@ struct Shared {
     letters: Option<wgpu::BindGroup>,
     texts: Texts,
     frame: Frame,
-    renderer: Arc<egui::mutex::RwLock<egui_wgpu::Renderer>>,
-    pages: Lru<TextureId, (wgpu::Texture, wgpu::BindGroup), PAGES>,
+    pages: HashMap<TextureId, wgpu::BindGroup>,
     waves: Waves,
     batch: Option<Batch>,
     pass: Option<u64>,
@@ -426,8 +423,7 @@ impl Shared {
             letters: None,
             texts: Texts::new(&gpu),
             frame,
-            renderer: render.renderer.clone(),
-            pages: Lru::new(),
+            pages: HashMap::new(),
             gpu,
             layouts,
             styled: None,
@@ -489,23 +485,10 @@ impl Shared {
         (bound.clone(), slot as u32)
     }
 
-    fn page(&mut self, id: TextureId) -> Option<wgpu::BindGroup> {
-        let renderer = self.renderer.read();
-        let texture = renderer.texture(&id)?.texture.as_ref()?;
-        if let Some((held, bound)) = self.pages.get(&id)
-            && held == texture
-        {
-            return Some(bound.clone());
-        }
-        let bound = self.frame.bound(texture);
-        self.pages.insert(id, (texture.clone(), bound.clone()));
-        Some(bound)
-    }
-
     fn write_pictures(&mut self, painter: &Painter, mut pictures: Vec<(TextureId, Mark)>) {
         pictures.sort_by_key(|x| x.0);
         for paged in pictures.chunk_by(|a, b| a.0 == b.0) {
-            let Some(page) = self.page(paged[0].0) else {
+            let Some(page) = self.pages.get(&paged[0].0).cloned() else {
                 painter.ctx().request_repaint();
                 continue;
             };
@@ -589,6 +572,18 @@ impl Board {
         Self {
             shared: Some(Shared::new(render)),
             ..Self::default()
+        }
+    }
+
+    pub fn add_page(&mut self, id: TextureId, page: &wgpu::TextureView) {
+        if let Some(shared) = &mut self.shared {
+            shared.pages.insert(id, shared.frame.bound(page));
+        }
+    }
+
+    pub fn drop_page(&mut self, id: TextureId) {
+        if let Some(shared) = &mut self.shared {
+            shared.pages.remove(&id);
         }
     }
 
@@ -678,7 +673,7 @@ impl Pen<'_> {
 
     pub fn picture(&mut self, own: Rect, area: Rect, picture: &Picture, tint: Color32) {
         let mark = Mark::new(own, self.ppp).shows(picture, area, tint, self.ppp);
-        self.pictures.push((picture.texture, mark));
+        self.pictures.push((tiles::texture(picture), mark));
     }
 
     pub fn fill(&mut self, own: Rect, area: Rect, round: f32, fill: Color32) {

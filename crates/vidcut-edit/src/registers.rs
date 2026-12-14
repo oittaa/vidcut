@@ -1,5 +1,6 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use vidcut_commands::RegisterSummary;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -27,20 +28,6 @@ pub struct Register {
     pub flags: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saved_at: Option<i64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RegisterSummary {
-    pub slot: u8,
-    pub scope: RegisterScope,
-    pub filled: bool,
-    pub name: String,
-    pub attributes: Vec<ClipAttribute>,
-    pub keyframes: PasteKeyTiming,
-    pub ripple: bool,
-    pub saved_at: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

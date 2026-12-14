@@ -143,8 +143,8 @@ fn title_follows_tracked_path_with_offset_scale_and_rotation() {
             [0.0, 0.0, 1920.0, 1080.0],
             (1920.0, 1080.0),
         );
-        let c = vidcut_plan::place::ahead(&pl.level.back, [0.5, 0.5]);
-        let r = vidcut_plan::place::ahead(&pl.level.back, [0.6, 0.5]);
+        let c = vidcut_project::place::ahead(&pl.level.back, [0.5, 0.5]);
+        let r = vidcut_project::place::ahead(&pl.level.back, [0.6, 0.5]);
         let vx = [r[0] - c[0], r[1] - c[1]];
         (
             [r3(c[0] / 1920.0), r3(c[1] / 1080.0)],
@@ -180,7 +180,7 @@ fn overlay_follows_zoomed_source_path_in_relative_mode() {
             [0.0, 0.0, 1920.0, 1080.0],
             (1920.0, 1080.0),
         );
-        let c = vidcut_plan::place::ahead(&pl.level.back, [0.5, 0.5]);
+        let c = vidcut_project::place::ahead(&pl.level.back, [0.5, 0.5]);
         [r3(c[0] / 1920.0), r3(c[1] / 1080.0)]
     };
     assert_eq!((center(0), center(10)), ([0.5, 0.5], [1.5, 1.1]));
@@ -702,7 +702,7 @@ fn effect_mask_with_unresolved_follow_emits_no_figures() {
         "Tracker1".into(),
         1,
     ));
-    let shaped = vidcut_plan::place::Shaping::of_effect_mask(&m, None, 0, (1000.0, 1000.0));
+    let shaped = vidcut_project::place::Shaping::of_effect_mask(&m, None, 0, (1000.0, 1000.0));
     assert!(shaped.figures.is_empty());
 }
 
@@ -735,7 +735,7 @@ fn effect_mask_pinned_follow_pivots_on_mask_center() {
         relative: false,
         offset: [0.0, 0.0],
     };
-    let shaped = vidcut_plan::place::Shaping::of_effect_mask(&m, Some(&fp), 0, (1000.0, 1000.0));
+    let shaped = vidcut_project::place::Shaping::of_effect_mask(&m, Some(&fp), 0, (1000.0, 1000.0));
     assert_eq!(shaped.figures[0].middle.map(r3), [600.0, 500.0]);
 }
 
@@ -744,21 +744,21 @@ fn effect_ellipse_and_rectangle_masks_preserve_invert() {
     let mut e =
         vidcut_project::model::EffectMask::new(vidcut_project::model::EffectMaskShape::Ellipse);
     e.invert = true;
-    let es = vidcut_plan::place::Shaping::of_effect_mask(&e, None, 0, (1000.0, 500.0));
+    let es = vidcut_project::place::Shaping::of_effect_mask(&e, None, 0, (1000.0, 500.0));
     let mut r =
         vidcut_project::model::EffectMask::new(vidcut_project::model::EffectMaskShape::Rectangle);
     r.size = [0.4, 0.2];
-    let rs = vidcut_plan::place::Shaping::of_effect_mask(&r, None, 0, (1000.0, 500.0));
+    let rs = vidcut_project::place::Shaping::of_effect_mask(&r, None, 0, (1000.0, 500.0));
     assert_eq!(
         (
             es.invert,
             matches!(
                 es.figures[0].outline,
-                vidcut_plan::place::Outline::Ellipse { .. }
+                vidcut_project::place::Outline::Ellipse { .. }
             ),
             matches!(
                 rs.figures[0].outline,
-                vidcut_plan::place::Outline::Rectangle {
+                vidcut_project::place::Outline::Rectangle {
                     half: [200.0, 50.0],
                     ..
                 }

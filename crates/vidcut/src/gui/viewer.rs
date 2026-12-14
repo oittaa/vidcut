@@ -18,6 +18,7 @@ use super::shortcuts::take;
 use super::theme;
 use super::timeline::paint::marker_color;
 use super::workspace::{Drag, PasteWatch, TimecodeEntry, Workspace, dim, fit};
+use crate::bridge::CellLook;
 use crate::live::{PlayerId, seek_frame};
 use vidcut_project::lookup;
 use vidcut_project::lookup::compound::{host_span, marked};
@@ -76,29 +77,6 @@ pub(super) struct GridCell {
     pub outlined: bool,
 }
 
-fn cell_piece(
-    painter: &egui::Painter,
-    picture: Rect,
-    p: &Project,
-    m: &vidcut_project::model::Media,
-    frame: Option<f64>,
-) -> Option<vidcut_plan::render::VideoPiece> {
-    if m.info.video.is_none() {
-        painter.text(
-            picture.center(),
-            Align2::CENTER_CENTER,
-            egui_phosphor::regular::WAVEFORM,
-            FontId::proportional((picture.height() * 0.4).clamp(12.0, 64.0)),
-            theme::colors().waveform,
-        );
-        return None;
-    }
-    Some(match frame {
-        Some(frame) => vidcut_plan::render::media_frame_at(p, m, frame),
-        None => vidcut_plan::render::VideoPiece::black(1),
-    })
-}
-
 pub(super) fn grid_pictures(
     area: Rect,
     p: &Project,
@@ -150,7 +128,6 @@ pub struct TwoUpCell {
     pub frame: i64,
     pub source_frame: i64,
     pub exact: bool,
-    pub picture: Option<std::sync::Arc<vidcut_av::player::Picture>>,
 }
 
 enum MarkHandles {
@@ -756,7 +733,7 @@ impl Workspace {
             && !self.sync_clips.open
             && let Some(cells) = &mut self.cells
         {
-            cells.close();
+            cells.engine.close();
         }
         if self.sync_clips.open
             && (dynamic || trimming || multicam || mode == ViewerMode::MultiSource)
@@ -1183,31 +1160,42 @@ impl Workspace {
         speed: f64,
     ) -> Option<usize> {
         let ppp = ui.ctx().pixels_per_point();
-        let gpu_pictures = self.screens.as_ref().map(|s| s.gpu_pictures());
-        let ctx = ui.ctx().clone();
         let colors = self.timeline_colors();
-        let players = self
-            .cells
-            .get_or_insert_with(|| super::cells::Cells::new(ctx, gpu_pictures.unwrap_or_default()));
-        players.keep(cells.len());
+        let mut players = (self.drawer.as_ref()).map(|d| d.cells(&mut self.cells, ui.ctx()));
+        if let Some(players) = &mut players {
+            players.engine.keep(cells.len());
+        }
         let mut picked = None;
         for (i, (shown, picture)) in cells.iter().zip(pictures.iter().copied()).enumerate() {
             let painter = ui.painter_at(picture);
             painter.rect_filled(picture, CornerRadius::ZERO, Color32::BLACK);
             let m = p.media(&shown.media);
-            let piece = match m {
-                None => None,
-                Some(m) if self.snap.missing.contains(&m.id) => {
-                    painter.rect_filled(picture, CornerRadius::ZERO, theme::colors().offline);
-                    None
-                }
-                Some(m) => cell_piece(&painter, picture, p, m, shown.frame),
+            let offline = m.filter(|m| self.snap.missing.contains(&m.id));
+            if offline.is_some() {
+                painter.rect_filled(picture, CornerRadius::ZERO, theme::colors().offline);
+            }
+            let silent = |m: &&Media| m.info.video.is_none();
+            let seen = m.filter(|_| offline.is_none());
+            if seen.filter(silent).is_some() {
+                painter.text(
+                    picture.center(),
+                    Align2::CENTER_CENTER,
+                    egui_phosphor::regular::WAVEFORM,
+                    FontId::proportional((picture.height() * 0.4).clamp(12.0, 64.0)),
+                    theme::colors().waveform,
+                );
+            }
+            let look = CellLook {
+                colors,
+                pixels: [picture.width(), picture.height()].map(|x| (x * ppp).round() as u32),
+                speed,
             };
-            let pixels = [picture.width(), picture.height()].map(|x| (x * ppp).round() as u32);
-            let texture = piece
-                .and_then(|piece| players.show(i, p, colors, &piece, speed))
-                .zip(self.screens.as_mut())
-                .and_then(|(g, s)| s.draw(i, (&g.picture, &[]), pixels));
+            let texture = (seen.filter(|m| !silent(m)))
+                .zip(players.as_mut())
+                .and_then(|(m, players)| {
+                    let frame = players.engine.media(i, p, (m, shown.frame), look);
+                    players.texture(i, &frame)
+                });
             if let Some(texture) = texture {
                 painter.image(
                     texture,
@@ -1441,22 +1429,18 @@ impl Workspace {
             p.width() as f32 / p.height().max(1) as f32,
         );
         painter.rect_filled(picture, CornerRadius::ZERO, Color32::BLACK);
-        let Ok(plan) =
-            vidcut_plan::render::flatten_video_in_colors(p, at, at + 1, self.timeline_colors())
-        else {
-            return;
+        let look = CellLook {
+            colors: self.timeline_colors(),
+            pixels: [picture.width(), picture.height()]
+                .map(|x| (x * ui.ctx().pixels_per_point()).round() as u32),
+            speed: 0.0,
         };
-        let pixels = [picture.width(), picture.height()]
-            .map(|x| (x * ui.ctx().pixels_per_point()).round() as u32);
-        let gpu_pictures = self.screens.as_ref().map(|s| s.gpu_pictures());
-        let ctx = ui.ctx().clone();
-        let players = self
-            .cells
-            .get_or_insert_with(|| super::cells::Cells::new(ctx, gpu_pictures.unwrap_or_default()));
-        players.keep(1);
-        let texture = (players.show_plan(0, plan, at, 0.0))
-            .zip(self.screens.as_mut())
-            .and_then(|(g, s)| s.draw(0, (&g.picture, &g.placed), pixels));
+        let texture = self.drawer.as_ref().and_then(|drawer| {
+            let cells = drawer.cells(&mut self.cells, ui.ctx());
+            cells.engine.keep(1);
+            let frame = cells.engine.timeline(0, p, at, look);
+            cells.texture(0, &frame)
+        });
         if let Some(texture) = texture {
             painter.image(
                 texture,
@@ -1490,14 +1474,12 @@ impl Workspace {
             TwoUpMode::DynamicTrim => self.timeline.dynamic.as_ref().map_or(0.0, |d| d.speed()),
             TwoUpMode::TrimEditor | TwoUpMode::Multiview => 0.0,
         };
-        let gpu_pictures = self.screens.as_ref().map(|s| s.gpu_pictures());
-        let ctx = ui.ctx().clone();
         let colors = self.timeline_colors();
-        let players = self
-            .cells
-            .get_or_insert_with(|| super::cells::Cells::new(ctx, gpu_pictures.unwrap_or_default()));
+        let mut players = (self.drawer.as_ref()).map(|d| d.cells(&mut self.cells, ui.ctx()));
+        if let Some(players) = &mut players {
+            players.engine.keep(cells.len());
+        }
         let track = p.track(track);
-        players.keep(cells.len());
         let mut shown = vec![None; cells.len()];
         for (i, &(frame, label)) in cells.iter().enumerate() {
             let cell = Rect::from_min_size(
@@ -1517,14 +1499,16 @@ impl Workspace {
                 );
                 continue;
             };
-            let piece = vidcut_plan::render::clip_frame(p, &c.id, frame).ok();
-            if let Some(piece) = piece {
-                let size = [picture.width(), picture.height()].map(|x| (x * ppp).round() as u32);
-                let got = players.show(i, p, colors, &piece, speed);
-                let texture = got
-                    .as_ref()
-                    .zip(self.screens.as_mut())
-                    .and_then(|(g, s)| s.draw(i, (&g.picture, &[]), size));
+            let look = CellLook {
+                colors,
+                pixels: [picture.width(), picture.height()].map(|x| (x * ppp).round() as u32),
+                speed,
+            };
+            let got = (players.as_mut()).and_then(|players| {
+                let got = players.engine.clip(i, p, (&c.id, frame), look)?;
+                Some((players.texture(i, &got), got.exact))
+            });
+            if let Some((texture, exact)) = got {
                 if let Some(texture) = texture {
                     painter.image(
                         texture,
@@ -1536,8 +1520,7 @@ impl Workspace {
                 shown[i] = Some(TwoUpCell {
                     frame,
                     source_frame: c.source_at(frame),
-                    exact: got.as_ref().is_some_and(|g| g.exact),
-                    picture: got.map(|g| g.picture),
+                    exact,
                 });
             }
             let name = p.clip_name(c).unwrap_or_default();
@@ -1714,7 +1697,7 @@ impl Workspace {
             };
             let at = |f: i64| base + if on_tape { p.tape_frame(m, f) } else { f };
             let per = match on_tape {
-                true => vidcut_plan::render::per_frame(m, p.settings.fps, p.fps()),
+                true => vidcut_project::pace::per_frame(m, p.settings.fps, p.fps()),
                 false => Rational::ONE,
             };
             let len = p.clip_frames(m);

@@ -1,4 +1,5 @@
 use std::path::Path;
+use vidcut_project::image::Image;
 
 use vidcut_project::model::{AlphaMode, ColorSpace};
 
@@ -6,20 +7,11 @@ use crate::decode::Decoder as _;
 use crate::error::{Context, Error, Result};
 use crate::ffmpeg::{self, codec, decoder, encoder, format, frame, media, software::scaling};
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Image {
-    pub width: u32,
-    pub height: u32,
-    pub rgba: Vec<u8>,
-}
-
-impl Image {
-    pub(crate) fn of(f: &frame::Video) -> Self {
-        Self {
-            width: f.width(),
-            height: f.height(),
-            rgba: crate::buffers::packed(f, 4),
-        }
+pub(crate) fn image(f: &frame::Video) -> Image {
+    Image {
+        width: f.width(),
+        height: f.height(),
+        rgba: crate::buffers::packed(f, 4),
     }
 }
 
@@ -262,7 +254,7 @@ impl Fit {
             &self.path,
             (self.alpha, self.lut.as_ref()),
         )?;
-        Ok(Image::of(&out))
+        Ok(image(&out))
     }
 }
 

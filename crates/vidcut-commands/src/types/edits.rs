@@ -1,3 +1,4 @@
+use super::timeline::{ClipAttribute, PasteKeyTiming};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -57,4 +58,18 @@ pub enum RegisterScope {
     #[default]
     Project,
     Global,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegisterSummary {
+    pub slot: u8,
+    pub scope: RegisterScope,
+    pub filled: bool,
+    pub name: String,
+    pub attributes: Vec<ClipAttribute>,
+    pub keyframes: PasteKeyTiming,
+    pub ripple: bool,
+    pub saved_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }

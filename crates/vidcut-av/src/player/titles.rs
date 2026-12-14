@@ -153,7 +153,7 @@ pub(crate) fn laid(
 pub(crate) fn placed(origin: [i32; 2], made: (u32, u32), size: (u32, u32), m: Move) -> Placed {
     let (w, h) = (f64::from(size.0), f64::from(size.1));
     let (bw, bh) = (f64::from(made.0), f64::from(made.1));
-    let [fx, fy, fw, fh] = vidcut_plan::place::fitted(made, (1, 1), 0, size);
+    let [fx, fy, fw, fh] = vidcut_project::place::fitted(made, (1, 1), 0, size);
     let [bx, by] = origin.map(f64::from);
     let [dx, dy] = m.by.map(f64::from);
     let [px, py] = match m.turn == 0.0 {

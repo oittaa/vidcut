@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{Value, json};
-use vidcut_av::export::{Note, Progress, Ran, RenderControl};
+use vidcut_av::export::{Ran, RenderControl};
 use vidcut_commands::{
     ColorCommand, EditCommand, Envelope, ExportCommand, MediaCommand, PictureCommand,
     ProjectCommand, RegisterScope, Request, Response, SoundCommand, SubtitlesCommand,
@@ -11,6 +11,7 @@ use vidcut_commands::{
 };
 use vidcut_core::Editor;
 use vidcut_core::store::{Store, state_dir};
+use vidcut_project::export::notes::{Note, Progress};
 use vidcut_project::model::Format;
 use vidcut_project::sources::Sources;
 use vidcut_project::{Error, ErrorCode, Project, Result, looks};
@@ -1062,7 +1063,7 @@ pub fn render(
                 ));
             }
             let p = masks_made(project, path)?;
-            answer(crate::gui::frame::render(&p, at, out, *width, None)?)
+            answer(crate::live::draw::render(&p, at, out, *width, None)?)
         }
         Request::Window(WindowCommand::FrameRender {
             at,
@@ -1091,7 +1092,7 @@ pub fn render(
             scope,
             width,
             height,
-        }) => answer(crate::gui::frame::scope(
+        }) => answer(crate::live::draw::scope(
             &masks_made(project, path)?,
             at,
             out,

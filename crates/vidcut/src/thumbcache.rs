@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use vidcut_av::thumbs::Image;
 use vidcut_project::disk_cache::{self, Kind};
 use vidcut_project::fingerprint::Origin;
+use vidcut_project::image::Image;
 use vidcut_project::model::{AlphaMode, ColorSpace, Media};
 
 pub const THUMBS: usize = 24;
