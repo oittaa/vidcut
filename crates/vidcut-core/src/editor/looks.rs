@@ -177,12 +177,7 @@ pub fn still_looks(p: &Project, request: &Request, playhead: Option<i64>) -> Vec
 }
 
 pub(super) fn still_plan(p: &Project, t: i64) -> Result<RenderPlan> {
-    let mut plan = vidcut_plan::render::flatten(p, t, t + 1)?;
-    plan.audio.clear();
-    plan.ducking.clear();
-    plan.strips.clear();
-    plan.buses.clear();
-    Ok(plan)
+    vidcut_plan::render::flatten_video(p, t, t + 1)
 }
 
 pub fn auto_color_looks(
@@ -348,11 +343,10 @@ pub(super) fn solo_render(
     ),
     (t0, t1): (i64, i64),
 ) -> Result<RenderPlan> {
-    let mut solo = p.clone();
+    let mut solo = vidcut_plan::render::with_only(p, [id]);
     solo.subtitles.clear();
     for track in 0..solo.tracks.len() {
         let mut track = solo.tracks.track_mut(track);
-        track.retain_clips(|k| k.id == id);
         track.transitions.clear();
         track.video_enabled = true;
         track.each_clip(

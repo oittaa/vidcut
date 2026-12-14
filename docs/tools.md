@@ -34,7 +34,7 @@ cargo run --release -p vidcut-media --example make_fixture -- hevc10 mkv 3840x21
 - It then times EDITS edits. A command that only reads follows each edit.
 - It prints the size of the history after each edit.
 
-**Window speed:** how fast the timeline draws with 30,000 clips, in the real window. The goal is less than 1 ms of CPU time for each frame.
+**Window speed:** how fast the timeline draws with 30,000 clips, in the real window.
 
 ```
 scripts/fetch-test-media.sh bbb-1080p30 tos-720p-mov nasa-roman-presser-medium nasa-speech-1979
@@ -48,7 +48,8 @@ cargo run --release -p vidcut --example gui_speed
 - The project also has a closed copy of the timeline.
 - The test adds them with the commands of vidcut and prints how many there are.
 - It also prints a checksum of the project. Compare two commits only if their checksums are the same.
-- It opens vidcut on the full screen of the main monitor, zooms and moves the timeline with mouse wheel events, and plays it without sound. This takes about 50 seconds, longer if vidcut freezes.
+- It opens vidcut on the full screen of the main monitor, zooms and moves the timeline with mouse wheel events, and plays it without sound.
+- Then it sends vidcut an edit five times a second, and drags a clip with the mouse. The whole test takes about 80 seconds, longer if vidcut freezes.
 - If the project is new or changed, vidcut opens two times. The first window fills the cache with the thumbnails, for about 100 seconds. Only the second window gives numbers.
 - For each step, it prints the number of frames and the CPU time of a frame: usual, p99 and slowest.
 - 99% of the frames are not slower than p99. With fewer than 100 frames, p99 is the slowest frame.

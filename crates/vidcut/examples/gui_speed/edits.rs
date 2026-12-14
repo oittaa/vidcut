@@ -10,10 +10,11 @@ use vidcut_commands::Envelope;
 use vidcut_core::Store;
 use vidcut_engine::live;
 use vidcut_media::card::device;
-use vidcut_project::model::{Clip, TrackView};
+use vidcut_project::model::{Clip, Project, TrackView};
 
 const ROUNDS: usize = 9;
 const STEP: i64 = 12;
+const EDITS: usize = 70;
 const REST: Duration = Duration::from_millis(250);
 
 struct Open {
@@ -47,6 +48,36 @@ impl Open {
         }
         Ok([shown, answers, passed()])
     }
+}
+
+pub fn many(p: &Project, middle: i64) -> Vec<(&'static str, Value)> {
+    let t = p.tracks.at(0);
+    let free = |c: &&Clip| {
+        let held = |end: &Option<String>| end.as_deref() == Some(c.id.as_str());
+        let joined = t.transitions.iter().any(|x| held(&x.from) || held(&x.to));
+        !joined && c.enabled && c.compound.is_none() && c.duration > STEP * 2
+    };
+    let near = t.clips.iter().filter(|c| c.start >= middle - STEP * 100);
+    let edits = near
+        .filter(free)
+        .take(EDITS)
+        .enumerate()
+        .map(|(n, c)| match n % 7 {
+            0 => ("clip.set", json!({ "clips": [c.id], "enabled": false })),
+            1 => ("picture.set", json!({ "clips": [c.id], "zoom": 1.4 })),
+            2 => (
+                "edit.split",
+                json!({ "clips": [c.id], "at": c.start + STEP }),
+            ),
+            3 => (
+                "edit.trim",
+                json!({ "clip": c.id, "edge": "tail", "by": -4, "ripple": false }),
+            ),
+            4 => ("grade.set", json!({ "clips": [c.id], "saturation": 70.0 })),
+            5 => ("edit.delete", json!({ "clips": [c.id], "lift": true })),
+            _ => ("markers.add", json!({ "at": c.start })),
+        });
+    edits.collect()
 }
 
 pub fn time(project: &Path) -> Result<()> {

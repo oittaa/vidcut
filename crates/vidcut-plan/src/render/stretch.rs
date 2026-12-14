@@ -2,8 +2,7 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{Grade, Project};
 
 use super::follow::resolve_grade_follows;
-use super::near::near;
-use super::plan::{with_expanded, with_prepared};
+use super::plan::{with_expanded, with_near};
 use super::video::VideoPiece;
 use super::video_plan::{cuts_of, lanes_of, pieces_between};
 
@@ -24,8 +23,6 @@ pub fn stretch(p: &Project, end: i64, frame: i64) -> Result<Stretch> {
     if frame < 0 || frame >= end {
         return Err(Error::invalid(format!("nothing to render at {frame}")));
     }
-    let lowered = vidcut_project::nesting::lowered(p);
-    let p = lowered.as_ref().unwrap_or(p);
     let first = block_of(frame) * BLOCK;
     let last = (first + BLOCK).min(end);
     let mut more = BLOCK / 4;
@@ -44,7 +41,7 @@ fn between_cuts(
     (a, b): (i64, i64),
     end: i64,
 ) -> Result<Option<Stretch>> {
-    with_prepared(&near(p, (a, b)), |p| {
+    with_near(p, (a, b), |p| {
         with_expanded(p, |p, within| {
             let lanes = lanes_of(p, within);
             let cuts = cuts_of(p, &lanes, (a, b));

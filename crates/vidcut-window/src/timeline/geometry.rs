@@ -1243,58 +1243,54 @@ fn closest(points: impl IntoIterator<Item = i64>, scale: &Scale, x: f32, px: f32
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct Snap {
-    points: Vec<i64>,
+    pub(super) playhead: Option<i64>,
+    moving: HashSet<String>,
 }
 
 pub(crate) const SNAP_PX: f32 = 8.0;
 
 impl Snap {
-    pub(super) fn new(p: &Project, playhead: Option<i64>, moving: &[String]) -> Self {
-        let moving: HashSet<&str> = moving.iter().map(String::as_str).collect();
-        let mut points: Vec<i64> = p
-            .tracks
-            .iter()
-            .flat_map(|t| t.clips.iter())
-            .filter(|c| !moving.contains(c.id.as_str()))
-            .flat_map(|c| [c.start, c.end()])
-            .chain(
-                p.subtitles
-                    .iter()
-                    .flat_map(|t| t.cues.iter())
-                    .filter(|c| !moving.contains(c.id.as_str()))
-                    .flat_map(|c| [c.start, c.end()]),
-            )
+    pub(super) fn besides(moving: &[String]) -> Self {
+        Self {
+            playhead: None,
+            moving: moving.iter().cloned().collect(),
+        }
+    }
+
+    pub(super) fn snap(&self, p: &Project, frame: i64, scale: &Scale, px: f32) -> Option<i64> {
+        let reach = ((f64::from(px) / scale.ppf).ceil() as i64).saturating_add(1);
+        let (a, b) = (frame.saturating_sub(reach), frame.saturating_add(reach));
+        let stays = |id: &str| !self.moving.contains(id);
+        let clips = (p.tracks.iter())
+            .flat_map(|t| t.clips.within(a, b).iter())
+            .filter(|c| stays(&c.id))
+            .flat_map(|c| [c.start, c.end()]);
+        let cues = (p.subtitles.iter())
+            .flat_map(|t| t.cues.iter().take_while(|c| c.start < b))
+            .filter(|c| c.end() > a && stays(&c.id))
+            .flat_map(|c| [c.start, c.end()]);
+        clips
+            .chain(cues)
             .chain(p.markers.iter().map(|k| k.at))
             .chain(p.marks.mark_in)
             .chain(p.marks.mark_out)
-            .chain(playhead)
+            .chain(self.playhead)
             .chain(std::iter::once(0))
-            .collect();
-        points.sort_unstable();
-        points.dedup();
-        Self { points }
-    }
-
-    pub(super) fn snap(&self, frame: i64, scale: &Scale, px: f32) -> Option<i64> {
-        let i = self.points.partition_point(|&p| p < frame);
-        [i.checked_sub(1), Some(i)]
-            .into_iter()
-            .flatten()
-            .filter_map(|i| self.points.get(i).copied())
-            .filter(|&p| ((p - frame) as f64 * scale.ppf).abs() <= f64::from(px))
-            .min_by_key(|&p| (p - frame).abs())
+            .filter(|&t| ((t - frame) as f64 * scale.ppf).abs() <= f64::from(px))
+            .min_by_key(|&t| ((t - frame).abs(), t))
     }
 
     pub(super) fn snap_block(
         &self,
+        p: &Project,
         start: i64,
         len: i64,
         scale: &Scale,
         px: f32,
     ) -> (i64, Option<i64>) {
-        let head = self.snap(start, scale, px).map(|t| (t - start, t));
+        let head = self.snap(p, start, scale, px).map(|t| (t - start, t));
         let tail = self
-            .snap(start + len, scale, px)
+            .snap(p, start + len, scale, px)
             .map(|t| (t - start - len, t));
         match (head, tail) {
             (Some(h), Some(t)) if t.0.abs() < h.0.abs() => (start + t.0, Some(t.1)),

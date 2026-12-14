@@ -56,6 +56,8 @@ struct Near<'a> {
 }
 
 pub(super) fn near(p: &Project, frames: Frames) -> Project {
+    let lowered = nesting::lowered(p);
+    let p = lowered.as_ref().unwrap_or(p);
     let mut near = Near {
         p,
         sheets: HashMap::new(),
@@ -270,19 +272,10 @@ fn cropped(tracks: &Tracks, kept: &Kept) -> Tracks {
 }
 
 fn cropped_track(t: TrackView<'_>, track: usize, kept: &Kept) -> Track {
-    let row = |layer: usize| {
-        let clips = layers::row(t, layer);
-        let at = kept.rows.get(&(track, layer)).into_iter().flatten();
-        at.map(|&at| clips.at(at).clone()).collect::<Vec<Clip>>()
-    };
-    let mut out = t.bare();
-    out.clips = row(0).into();
-    let over: Vec<_> = (1..=t.layers.len()).map(row).collect();
-    out.layers = over
-        .into_iter()
-        .filter(|l| !l.is_empty())
-        .map(Into::into)
-        .collect();
+    let mut out = t.picked(|layer| {
+        let kept = kept.rows.get(&(track, layer)).into_iter();
+        kept.flatten().copied()
+    });
     let transitions = kept.transitions.get(&track).into_iter().flatten();
     let list = &t.head.transitions;
     out.transitions = transitions.map(|&at| list[at].clone()).collect();

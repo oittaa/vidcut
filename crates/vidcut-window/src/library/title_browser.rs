@@ -1,6 +1,7 @@
 use crate::bridge::{FreeTitle, Preview};
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
 
 use crate::bridge::{self, Fonts};
 use eframe::egui::{
@@ -11,8 +12,9 @@ use serde_json::json;
 use vidcut_commands::Page;
 use vidcut_project::letters::Sprite;
 use vidcut_project::looks::{Look, LookKind, Styled};
-use vidcut_project::lru::Lru;
-use vidcut_project::model::{Project, Title, TitleAlign, TitleKind};
+use vidcut_project::lru::Uncapped;
+use vidcut_project::model::{Clip, Project, Title, TitleAlign, TitleKind};
+use vidcut_project::threads::{self, Work};
 
 use super::look_tiles::{Tiles, Took};
 use crate::export::Ask;
@@ -42,7 +44,7 @@ const RENDER_WIDTH: u32 = 320;
 const THUMB_HEIGHT: u32 = 90;
 const BACKDROP: [u8; 3] = [30, 30, 32];
 const STEPS: f64 = 60.0;
-const KEPT: usize = 64;
+const KEPT: usize = 256;
 
 fn sample_text(kind: TitleKind) -> &'static str {
     match kind {
@@ -260,75 +262,106 @@ impl Browser {
     }
 }
 
+#[derive(Clone, PartialEq)]
+struct Drawing {
+    title: Title,
+    size: (u32, u32),
+    timeline: u32,
+}
+
+struct Thumb {
+    of: Drawing,
+    texture: Option<TextureHandle>,
+    used: u64,
+}
+
+struct Maker {
+    asks: Sender<(String, Fonts, Drawing)>,
+    made: Receiver<(String, Drawing, ColorImage)>,
+}
+
+impl Maker {
+    fn start(ctx: egui::Context) -> Self {
+        let (asks, asked) = channel::<(String, Fonts, Drawing)>();
+        let (done, made) = channel();
+        let _ = threads::spawn("vidcut-title-thumbs", Work::Interactive, move || {
+            for (clip, fonts, of) in asked {
+                let sprite = bridge::ask().title_picture(&fonts, &of.title, of.size, of.timeline);
+                let dy = match of.title.moves() {
+                    true => scrolled(sprite.as_ref(), of.size.1, 0.5),
+                    false => 0,
+                };
+                let image = picture(sprite.as_ref(), of.size, dy);
+                if done.send((clip, of, image)).is_err() {
+                    return;
+                }
+                ctx.request_repaint();
+            }
+        });
+        Self { asks, made }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Thumbs {
-    project: Option<Arc<Project>>,
     fonts: Fonts,
-    shown_key: String,
-    kept: Lru<(Title, u32, u32), TextureHandle, KEPT>,
-    shown: Arc<HashMap<String, TextureId>>,
+    kept: RefCell<Uncapped<String, Thumb>>,
+    maker: OnceCell<Maker>,
 }
 
 impl Thumbs {
-    pub(crate) fn prepare(
-        &mut self,
-        ctx: &egui::Context,
-        p: &Arc<Project>,
-    ) -> Arc<HashMap<String, TextureId>> {
-        let key = p.sheet_key().unwrap_or_default();
-        self.prepare_view(ctx, &key, p, p)
-    }
-
-    pub(crate) fn prepare_view(
-        &mut self,
-        ctx: &egui::Context,
-        key: &str,
-        p: &Project,
-        base: &Arc<Project>,
-    ) -> Arc<HashMap<String, TextureId>> {
+    pub(crate) fn begin_frame(&mut self, ctx: &egui::Context) {
+        let kept = self.kept.get_mut();
         let fonts = shown_fonts(ctx);
         if self.fonts != fonts {
-            self.kept.clear();
-            self.shown_key.clear();
+            kept.clear();
             self.fonts = fonts;
         }
-        if self.shown_key == key && self.project.as_ref().is_some_and(|q| Arc::ptr_eq(q, base)) {
-            return self.shown.clone();
+        for (clip, of, image) in self.maker.get().iter().flat_map(|m| m.made.try_iter()) {
+            if let Some(thumb) = kept.get_mut(&clip).filter(|t| t.of == of) {
+                let texture = ctx.load_texture("title-thumb", image, TextureOptions::LINEAR);
+                thumb.texture = Some(texture);
+            }
         }
-        let h = THUMB_HEIGHT;
-        let w = ((f64::from(h) * f64::from(p.width()) / f64::from(p.height().max(1))).round()
-            as u32)
-            .max(1);
-        let mut shown = HashMap::new();
-        for c in p.tracks.every_clip() {
-            let Some(t) = &c.title else {
-                continue;
-            };
-            let cache_key = (t.clone(), w, p.height());
-            let id = match self.kept.get(&cache_key) {
-                Some(texture) => texture.id(),
-                None => {
-                    let sprite = bridge::ask().title_picture(&self.fonts, t, (w, h), p.height());
-                    let dy = if t.moves() {
-                        scrolled(sprite.as_ref(), h, 0.5)
-                    } else {
-                        0
-                    };
-                    let texture =
-                        ctx.load_texture("title-thumb", picture(sprite.as_ref(), (w, h), dy), {
-                            TextureOptions::LINEAR
-                        });
-                    let id = texture.id();
-                    self.kept.insert(cache_key, texture);
-                    id
-                }
-            };
-            shown.insert(c.id.clone(), id);
+        let frame = ctx.cumulative_frame_nr();
+        let unused = |(_, t): (&String, &Thumb)| t.used + 1 < frame;
+        while kept.len() > KEPT && kept.iter().next().is_some_and(unused) {
+            kept.pop_oldest();
         }
-        let shown = Arc::new(shown);
-        self.project = Some(base.clone());
-        self.shown_key = key.to_string();
-        self.shown = shown.clone();
+    }
+
+    pub(crate) fn of(
+        &self,
+        ctx: &egui::Context,
+        p: &Project,
+        sheet: &str,
+        clip: &Clip,
+    ) -> Option<TextureId> {
+        let title = clip.title.as_ref()?;
+        let shape = f64::from(p.width()) / f64::from(p.height().max(1));
+        let width = (f64::from(THUMB_HEIGHT) * shape).round() as u32;
+        let size = (width.max(1), THUMB_HEIGHT);
+        let (timeline, used) = (p.height(), ctx.cumulative_frame_nr());
+        let key = format!("{sheet} {}", clip.id);
+        let mut kept = self.kept.borrow_mut();
+        let was = kept.get_mut(&key).map(|thumb| {
+            thumb.used = used;
+            let of = &thumb.of;
+            let same = (of.size, of.timeline) == (size, timeline) && of.title == *title;
+            (same, thumb.texture.clone())
+        });
+        let (same, texture) = was.unwrap_or_default();
+        let shown = texture.as_ref().map(TextureHandle::id);
+        if !same {
+            let of = Drawing {
+                title: title.clone(),
+                size,
+                timeline,
+            };
+            let maker = self.maker.get_or_init(|| Maker::start(ctx.clone()));
+            let _ = (maker.asks).send((key.clone(), self.fonts.clone(), of.clone()));
+            kept.insert(key, Thumb { of, texture, used });
+        }
         shown
     }
 }
@@ -536,70 +569,7 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use vidcut_project::model::Settings;
-
     use super::*;
-
-    #[test]
-    fn thumbs_prepare_reuses_shown_arc_for_unchanged_project() {
-        let ctx = egui::Context::default();
-        let p = Arc::new(Project::new(Settings::default()));
-        let mut thumbs = Thumbs::default();
-        let first = thumbs.prepare(&ctx, &p);
-        let second = thumbs.prepare(&ctx, &p);
-        assert!(Arc::ptr_eq(&first, &second));
-        assert!(second.is_empty());
-    }
-
-    #[test]
-    fn thumbs_prepare_refreshes_when_project_arc_changes() {
-        let ctx = egui::Context::default();
-        let p1 = Arc::new(Project::new(Settings::default()));
-        let mut raw = Project::new(Settings::default());
-        raw.tracks.clips_mut(0).push(vidcut_project::model::Clip {
-            id: "t1".into(),
-            media: String::new(),
-            start: 0,
-            duration: 50,
-            source_in: 0,
-            phase: 0.0,
-            video: true,
-            audio: None,
-            enabled: true,
-            name: None,
-            effects: None,
-            generator: None,
-            title: Some(templates(&[])[0].title.clone()),
-            adjustment: false,
-            picture: None,
-            compound: None,
-            speed: None,
-            retime: vidcut_project::model::ClipRetime::Project,
-            color: None,
-            render_cache: vidcut_project::model::ClipCache::Auto,
-            link: None,
-            linked_at: None,
-            color_group: None,
-            angle: None,
-            versions: None,
-            takes: None,
-            camera_raw: None,
-            rendered: false,
-            grade_modified: None,
-            sound_channels: Vec::new(),
-            markers: Vec::new(),
-        });
-        let p2 = Arc::new(raw);
-        let mut thumbs = Thumbs::default();
-        let first = thumbs.prepare(&ctx, &p1);
-        assert!(first.is_empty());
-        drop(first);
-        let second = thumbs.prepare(&ctx, &p2);
-        assert_eq!(second.len(), 1);
-        assert!(second.contains_key("t1"));
-        let third = thumbs.prepare(&ctx, &p2);
-        assert!(Arc::ptr_eq(&second, &third));
-    }
 
     #[test]
     fn template_params_includes_custom_style() {

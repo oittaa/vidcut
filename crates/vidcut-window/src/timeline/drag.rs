@@ -30,7 +30,6 @@ impl Workspace {
         upper: bool,
         layout: &'a Layout,
         snap: Option<&'a Snap>,
-        selected: &'a [String],
     ) -> Ctx<'a> {
         Ctx {
             project: p,
@@ -45,7 +44,7 @@ impl Workspace {
             alone: !self.linked_selection(),
             edit_page: self.desk.page == Page::Edit,
             ripple: self.trim_ripple(),
-            selected,
+            selected: [&self.snap.selection.clips, &self.snap.selection.cues],
         }
     }
 
@@ -632,24 +631,9 @@ impl Workspace {
         ) {
             d.upper = layout.upper.area.expand(8.0).contains(pos);
         }
-        let moving: Vec<String> = match &d.drag.gesture {
-            Gesture::Move { clips, .. } => clips.clone(),
-            Gesture::CueMove { cues, .. } => cues.clone(),
-            Gesture::CueTrim { cue, .. } => vec![cue.clone()],
-            _ => Vec::new(),
-        };
         let scrubbing = matches!(d.drag.gesture, Gesture::Scrub { .. });
         let fixed = !d.upper && self.timeline.options.fixed_playhead;
-        let playhead = (!fixed && !scrubbing).then_some(self.snap.timeline.position);
-        let snap = Snap::new(p, playhead, &moving);
-        let picked: Vec<String> = self
-            .snap
-            .selection
-            .clips
-            .iter()
-            .chain(&self.snap.selection.cues)
-            .cloned()
-            .collect();
+        d.snap.playhead = (!fixed && !scrubbing).then_some(self.snap.timeline.position);
         d.drag.fine = ui.input(|i| i.modifiers.shift);
         d.drag.keys = ui.input(|i| i.modifiers);
         d.drag.ripple_flipped = self.timeline.ripple_flipped;
@@ -657,7 +641,7 @@ impl Workspace {
             .selected_ranges
             .clone_from(&self.snap.selection.ranges);
         let (preview, request) = {
-            let ctx = self.ctx_for(p, d.upper, layout, Some(&snap), &picked);
+            let ctx = self.ctx_for(p, d.upper, layout, Some(&d.snap));
             let preview = d.drag.update(pos, now, &ctx);
             let request = if released {
                 d.drag.finish(pos, now, &ctx)

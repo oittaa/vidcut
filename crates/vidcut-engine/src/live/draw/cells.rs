@@ -316,10 +316,7 @@ impl vidcut_bridge::Cells for Cells {
         look: CellLook,
     ) -> CellFrame {
         let planned = self.planned(i, p, Of::Frame(at), || {
-            let mut plan = vidcut_plan::render::flatten(p, at, at + 1).ok()?;
-            plan.audio.clear();
-            plan.strips.clear();
-            Some(plan)
+            vidcut_plan::render::flatten_video(p, at, at + 1).ok()
         });
         if planned.is_none() {
             return CellFrame::default();

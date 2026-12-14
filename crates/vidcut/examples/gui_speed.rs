@@ -48,12 +48,19 @@ const ZOOM_WHEEL: f64 = 540.0;
 const CLOSE: f64 = 4.0;
 const MIDDLE: f64 = 0.3;
 const OUT: f64 = 0.01;
+const EDIT_EVERY: f64 = 0.2;
+const CLICK: Duration = Duration::from_millis(350);
+const BESIDE: f32 = 12.0;
+const EDGE: f32 = 10.0;
+const WIDE: f64 = 72.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Act {
     Zoom,
     Move,
     Play,
+    Edit,
+    Drag,
     MoveAll,
 }
 
@@ -66,7 +73,7 @@ struct Step {
     seconds: f64,
 }
 
-const STEPS: [Step; 8] = [
+const STEPS: [Step; 10] = [
     step("Edit page, zoom in and out", "edit", MIDDLE, Act::Zoom, 5.0),
     step("Cut page, zoom in and out", "cut", MIDDLE, Act::Zoom, 5.0),
     step("Edit page, move", "edit", MIDDLE, Act::Move, 4.0),
@@ -81,6 +88,8 @@ const STEPS: [Step; 8] = [
         Act::MoveAll,
         4.0,
     ),
+    step("Edit page, edit", "edit", MIDDLE, Act::Edit, 8.0),
+    step("Edit page, drag a clip", "edit", MIDDLE, Act::Drag, 6.0),
 ];
 
 const fn step(name: &'static str, page: &'static str, zoom: f64, act: Act, seconds: f64) -> Step {
@@ -269,6 +278,10 @@ enum Stage {
         pressed: Instant,
         shown: bool,
     },
+    Grabbing {
+        clicked: Instant,
+        down: bool,
+    },
     Running {
         began: Instant,
         last: Option<Instant>,
@@ -292,6 +305,13 @@ struct Driven {
     over: bool,
     moved: Arc<AtomicBool>,
     looks: usize,
+    edits: Vec<(&'static str, Value)>,
+    edited: usize,
+    rev: u64,
+    beside: f32,
+    before: Option<String>,
+    spot: egui::Pos2,
+    held: bool,
     screen: egui::Rect,
     scale: f32,
 }
@@ -317,8 +337,10 @@ impl Driven {
             self.screen = rect;
         }
         self.scale = ctx.pixels_per_point();
-        let spot = self.screen.min + self.screen.size() * vec2(0.6, 0.82);
-        raw.events.push(Event::PointerMoved(spot));
+        if !matches!(self.stage, Stage::Running { .. } if STEPS[self.at].act == Act::Drag) {
+            self.spot = self.rest();
+        }
+        raw.events.push(Event::PointerMoved(self.spot));
         self.stage = match self.stage {
             Stage::Loading => {
                 let found = (self.live.snapshot().project())
@@ -383,6 +405,22 @@ impl Driven {
                 let shown = self.live.snapshot().selection.clips.len() >= self.clips;
                 self.patient(ctx, pressed, Stage::Selecting { pressed, shown })
             }
+            Stage::Setting(_) if STEPS[self.at].act == Act::Drag => {
+                self.beside = 0.0;
+                self.click(raw)
+            }
+            Stage::Grabbing {
+                clicked,
+                down: true,
+            } => {
+                self.hold(raw, false);
+                Stage::Grabbing {
+                    clicked,
+                    down: false,
+                }
+            }
+            Stage::Grabbing { clicked, .. } if clicked.elapsed() < CLICK => self.stage,
+            Stage::Grabbing { .. } => self.grab(ctx, raw),
             Stage::Setting(_) => self.start(),
             Stage::Running { began, last } => self.turn(ctx, raw, began, last),
             Stage::Done => Stage::Done,
@@ -393,11 +431,68 @@ impl Driven {
         ));
     }
 
+    fn rest(&self) -> egui::Pos2 {
+        let drags = STEPS.get(self.at).is_some_and(|s| s.act == Act::Drag);
+        let (down, beside) = match drags {
+            true => (0.55, self.beside),
+            false => (0.82, 0.0),
+        };
+        self.screen.min + self.screen.size() * vec2(0.6, down) + vec2(beside, 0.0)
+    }
+
+    fn hold(&mut self, raw: &mut egui::RawInput, down: bool) {
+        if std::mem::replace(&mut self.held, down) != down {
+            raw.events.push(Event::PointerButton {
+                pos: self.spot,
+                button: egui::PointerButton::Primary,
+                pressed: down,
+                modifiers: Modifiers::NONE,
+            });
+        }
+    }
+
+    fn click(&mut self, raw: &mut egui::RawInput) -> Stage {
+        self.spot = self.rest();
+        raw.events.push(Event::PointerMoved(self.spot));
+        self.hold(raw, true);
+        Stage::Grabbing {
+            clicked: Instant::now(),
+            down: true,
+        }
+    }
+
+    fn grab(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) -> Stage {
+        let snap = self.live.snapshot();
+        let picked = snap.selection.clips.first().cloned();
+        let clip = picked.as_ref().and_then(|id| snap.project()?.clip(id));
+        let wide = clip.map_or(0.0, |c| c.duration as f64 * STEPS[self.at].zoom);
+        if self.beside > 0.0 && picked != self.before && wide >= WIDE {
+            self.beside += wide as f32 / 4.0 - BESIDE / 2.0 - EDGE;
+            self.spot = self.rest();
+            return self.start();
+        }
+        self.before = picked;
+        self.beside += BESIDE;
+        if self.beside > self.screen.width() * 0.3 {
+            return give_up(ctx, "there is no clip to drag");
+        }
+        self.click(raw)
+    }
+
     fn start(&mut self) -> Stage {
         self.moved.store(false, Ordering::Relaxed);
         self.looks = 0;
         if STEPS[self.at].act == Act::Play {
             self.send(vec![("player.play", json!({}))], None);
+        }
+        if STEPS[self.at].act == Act::Edit {
+            let snap = self.live.snapshot();
+            self.edits = snap
+                .project()
+                .map(|p| edits::many(p, self.middle))
+                .unwrap_or_default();
+            self.edited = 0;
+            self.rev = snap.project().map_or(0, |p| p.rev);
         }
         Stage::Running {
             began: Instant::now(),
@@ -408,12 +503,15 @@ impl Driven {
     fn look(&self) {
         let (live, moved, middle) = (self.live.clone(), self.moved.clone(), self.middle);
         let step = &STEPS[self.at];
+        let rev = self.rev;
         std::thread::spawn(move || {
             let went = match step.act {
                 Act::Zoom => call(&*live, "gui.state", json!({})).is_ok_and(|state| {
                     let zoom = state["timeline"]["zoom"].as_f64();
                     zoom.is_some_and(|z| (z / step.zoom - 1.0).abs() > 0.01)
                 }),
+                Act::Drag => !live.snapshot().selection.clips.is_empty(),
+                Act::Edit => live.snapshot().project().is_some_and(|p| p.rev > rev),
                 _ => live.snapshot().active().position != middle,
             };
             moved.fetch_or(went, Ordering::Relaxed);
@@ -452,7 +550,22 @@ impl Driven {
             began,
             last: Some(now),
         };
-        if step.act == Act::Play {
+        if step.act == Act::Edit && (now - began).as_secs_f64() >= self.edited as f64 * EDIT_EVERY {
+            if let Some((method, params)) = self.edits.get(self.edited) {
+                let request = json!({ "method": method, "params": params });
+                self.live.send(Envelope::new(
+                    serde_json::from_value(request).expect("an edit"),
+                ));
+            }
+            self.edited += 1;
+        }
+        if step.act == Act::Drag {
+            let swing = (part * 12.0).sin() as f32 * self.screen.width() * 0.08;
+            self.spot = self.rest() + vec2(swing, 0.0);
+            raw.events.push(Event::PointerMoved(self.spot));
+            self.hold(raw, part < 0.95);
+        }
+        if matches!(step.act, Act::Play | Act::Edit | Act::Drag) {
             return running;
         }
         let way = match step.act {
@@ -497,13 +610,7 @@ impl Driven {
         ));
         say(&format!(
             "{:<32}{:>7}{:>13}{:>13}{:>13}{:>10}{:>15}",
-            "goal: CPU under 1 ms a frame",
-            "frames",
-            "CPU usual",
-            "CPU p99",
-            "CPU slowest",
-            "frames/s",
-            "slowest frame"
+            "", "frames", "CPU usual", "CPU p99", "CPU slowest", "frames/s", "slowest frame"
         ));
     }
 
@@ -594,12 +701,8 @@ impl Driven {
         self.cpu.clear();
         self.frames.clear();
         self.at += 1;
-        let last = if self.counts {
-            STEPS.len()
-        } else {
-            STEPS.len() - 1
-        };
-        if self.at == last {
+        let more = |s: &Step| self.counts || s.act != Act::MoveAll;
+        if !STEPS.get(self.at).is_some_and(more) {
             self.stage = Stage::Done;
             if let Err(e) = std::fs::write(done(), "") {
                 eprintln!("{e}");
@@ -793,6 +896,13 @@ fn run(counts: bool) -> Result<()> {
                 over: false,
                 moved: Arc::new(AtomicBool::new(false)),
                 looks: 0,
+                edits: Vec::new(),
+                edited: 0,
+                rev: 0,
+                beside: 0.0,
+                before: None,
+                spot: egui::Pos2::ZERO,
+                held: false,
                 screen: egui::Rect::ZERO,
                 scale: 1.0,
             })

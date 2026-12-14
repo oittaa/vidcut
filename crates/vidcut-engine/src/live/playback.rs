@@ -9,7 +9,7 @@ use vidcut_plan::render;
 use vidcut_plan::render::RenderPlan;
 use vidcut_plan::render::ducking::Unmeasured;
 use vidcut_project::disk_cache::Kind;
-use vidcut_project::model::TimelineSpace;
+use vidcut_project::model::{Media, TimelineSpace};
 use vidcut_project::sources::Sources;
 use vidcut_project::threads::Work;
 use vidcut_project::{Error, Project, Result, dirs, disk_cache, fingerprint};
@@ -105,8 +105,9 @@ impl Live {
             return;
         };
         let env = AvEnv::for_project(open.store.path());
-        let folder = env.proxy_dir();
-        self.still_dir = Arc::from(env.stills_dir());
+        let home = (open.store.path().parent()).map_or_else(dirs::cache, Path::to_path_buf);
+        let folder = self.render.files().proxies_in(&home);
+        self.still_dir = Arc::from(self.render.files().stills_in(&home));
         self.powergrades_dir = Arc::from(env.powergrades_dir());
         let pg_file = self.powergrades_dir.join("library.json");
         let stamp = std::fs::metadata(&pg_file)
@@ -123,17 +124,22 @@ impl Live {
             }
         }
         let p = open.project();
-        let fonts: Arc<[_]> = p.fonts().into();
+        let shown = (self.project_snap.as_ref()).filter(|s| s.path == open.store.path());
+        let same_media = shown.filter(|s| s.project.media.same(&p.media));
+        let same_settings = shown.is_some_and(|s| s.project.settings == p.settings);
+        let fonts = same_media.map_or_else(|| p.fonts().into(), |s| s.fonts.clone());
         let fonts_changed = (self.project_snap.as_ref()).is_none_or(|s| s.fonts != fonts);
-        self.missing_watch.watch(
-            p.pool_media()
-                .map(|m| (m.id.clone(), m.path.clone()))
-                .collect(),
-            p.pool_media()
-                .filter_map(|m| Some((m.id.clone(), m.proxy.as_ref()?.path_in(&folder))))
-                .collect(),
-        );
         let proxy_dir_changed = *self.proxy_dir != *folder;
+        let same_media = same_media.is_some();
+        if !same_media || proxy_dir_changed {
+            let proxy = |m: &Media| Some((m.id.clone(), m.proxy.as_ref()?.path_in(&folder)));
+            self.missing_watch.watch(
+                p.pool_media()
+                    .map(|m| (m.id.clone(), m.path.clone()))
+                    .collect(),
+                p.pool_media().filter_map(proxy).collect(),
+            );
+        }
         self.proxy_dir = Arc::from(folder);
         let mut fresh = p.clone();
         vidcut_core::editor::masks_refreshed(&mut fresh);
@@ -167,8 +173,8 @@ impl Live {
             fonts,
         });
         let p = &*project;
-        let media: HashSet<String> = p.pool_media().map(|m| m.id.clone()).collect();
-        self.selection.media.retain(|m| media.contains(m));
+        let in_pool = |m: &String| p.media(m).is_some_and(|m| !m.removed);
+        self.selection.media.retain(in_pool);
         self.selection.clips.retain(|c| p.clip(c).is_some());
         self.selection.thumbnails.retain(|c| p.clip(c).is_some());
         self.selection.stills.retain(|s| p.still(s).is_some());
@@ -187,11 +193,7 @@ impl Live {
                 self.sync_loop();
             }
         }
-        if self
-            .source_media
-            .as_ref()
-            .is_some_and(|m| !media.contains(m))
-        {
+        if self.source_media.as_ref().is_some_and(|m| !in_pool(m)) {
             self.source_media = None;
         }
         let compound_open = self.source_compound.is_some();
@@ -211,7 +213,9 @@ impl Live {
             self.source_loaded_timeline = None;
         }
         let _ = response;
-        self.check_media();
+        if !same_media || !same_settings {
+            self.check_media();
+        }
         self.schedule_timeline();
         self.switch_playhead();
         if fonts_changed

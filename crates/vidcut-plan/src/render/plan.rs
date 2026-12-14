@@ -303,7 +303,7 @@ pub fn flatten_video_in_colors(
     if a < 0 || b <= a {
         return Err(Error::invalid(format!("nothing to render in {a}..{b}")));
     }
-    with_prepared(p, |p| {
+    with_near(p, (a, b), |p| {
         let mut plan = framed(p, (a, b));
         (plan.video, plan.timeline_grade) = planned_picture(p, (a, b), p.height())?;
         plan.colors = colors;
@@ -316,7 +316,7 @@ pub fn video_span(p: &Project, a: i64, b: i64) -> Result<Vec<VideoPiece>> {
     if a < 0 || b <= a {
         return Err(Error::invalid(format!("nothing to render in {a}..{b}")));
     }
-    with_prepared(p, |p| {
+    with_near(p, (a, b), |p| {
         with_expanded(p, |p, within| planned_video(p, within, p.height(), (a, b)))
     })
 }
@@ -387,6 +387,15 @@ pub fn with_prepared<T>(p: &Project, f: impl FnOnce(&Project) -> Result<T>) -> R
     let p = offline.as_ref().unwrap_or(p);
     let grouped = grouped(p);
     f(grouped.as_ref().unwrap_or(p))
+}
+
+pub(super) fn with_near<T>(
+    p: &Project,
+    (a, b): (i64, i64),
+    f: impl FnOnce(&Project) -> Result<T>,
+) -> Result<T> {
+    let near = (a > 0 || b < p.end()).then(|| super::near::near(p, (a, b)));
+    with_prepared(near.as_ref().unwrap_or(p), f)
 }
 
 pub(super) fn with_expanded<T>(

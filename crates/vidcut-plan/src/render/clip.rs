@@ -13,7 +13,8 @@ use vidcut_project::tape::TapeEntry;
 use vidcut_project::time::Rational;
 
 use super::audio::{AudioPiece, SoundFile, SoundMix, SoundSource, push_audio};
-use super::plan::{RenderPlan, flatten, output_colors, timeline_colors};
+use super::near::near;
+use super::plan::{RenderPlan, flatten, flatten_video, output_colors, timeline_colors};
 use super::video::{VideoPiece, found, image_of, origin_of, push_video, raw_for};
 use vidcut_project::pace::{per_frame, shown_frame};
 
@@ -64,6 +65,13 @@ fn node_of<'a>(p: &'a Project, clip: &str, node: &str) -> Result<&'a Node> {
         .ok_or_else(|| Error::not_found(format!("{clip} has no node {node}")))
 }
 
+pub fn with_only<'a>(p: &'a Project, clips: impl IntoIterator<Item = &'a str>) -> Project {
+    Project {
+        tracks: p.tracks.only(clips),
+        ..p.clone()
+    }
+}
+
 fn alone(
     p: &Project,
     clip: &str,
@@ -76,7 +84,10 @@ fn alone(
         .clone();
     let frames = vidcut_project::composition::Frames::of(p, &c);
     let clock = &frames.clock;
-    let mut alone = p.clone();
+    let mut alone = match c.adjustment {
+        true => near(p, (c.start, c.end())),
+        false => with_only(p, [clip]),
+    };
     alone.settings = p.flat_settings();
     alone.recent.clear();
     for t in alone.timelines.iter_mut() {
@@ -135,10 +146,7 @@ fn alone(
     let (from, to) = alone
         .clip(&c.id)
         .map_or((0, length), |x| (x.start, x.end()));
-    let mut plan = flatten(&alone, from, to)?;
-    plan.audio.clear();
-    plan.strips.clear();
-    plan.buses.clear();
+    let mut plan = flatten_video(&alone, from, to)?;
     plan.bus = 0;
     plan.colors = timeline_colors(p);
     super::plan::tag_text_clip_colors(&mut plan.video, plan.colors);
@@ -165,11 +173,22 @@ pub fn flatten_clip_with(p: &Project, clip: &str, opts: ClipExport) -> Result<Re
     let linked = c.link.into_iter().flat_map(|link| p.tracks.linked(link));
     let linked = linked.map(|(_, x)| x.id.clone());
     let parts: HashSet<String> = std::iter::once(c.id.clone()).chain(linked).collect();
-    let owner = p
-        .tracks
-        .iter()
-        .position(|t| t.kind == TrackKind::Video && t.clips.iter().any(|x| parts.contains(&x.id)));
-    let mut alone = p.clone();
+    let places = parts.iter().flat_map(|id| p.tracks.places_of(id));
+    let pictures = places.filter(|at| at.layer == 0);
+    let pictures = pictures.filter(|at| p.tracks.at(at.track).kind == TrackKind::Video);
+    let owner = pictures.map(|at| at.track).min();
+    let over = |track: usize| {
+        let t = p.tracks.at(track);
+        let shows = t.kind == TrackKind::Video && t.video_enabled;
+        opts.timeline_effects && shows && owner.is_some_and(|at| track > at)
+    };
+    let upper = (0..p.tracks.len()).filter(|&track| over(track));
+    let upper = upper.flat_map(|track| p.tracks.at(track).rows());
+    let upper = upper
+        .flat_map(|row| row.within(c.start, c.end()))
+        .filter(|x| x.adjustment || x.title.is_some() || x.generates());
+    let kept = parts.iter().chain(upper.map(|x| &x.id));
+    let mut alone = with_only(p, kept.map(String::as_str));
     if opts.source_resolution
         && let Some(v) = p.media(&c.media).and_then(|m| m.info.video.as_ref())
     {
@@ -177,18 +196,7 @@ pub fn flatten_clip_with(p: &Project, clip: &str, opts: ClipExport) -> Result<Re
     }
     for ti in 0..alone.tracks.len() {
         let mut t = alone.tracks.track_mut(ti);
-        let upper_video = opts.timeline_effects
-            && t.kind == TrackKind::Video
-            && t.video_enabled
-            && owner.is_some_and(|at| ti > at);
-        t.retain_clips(|x| {
-            parts.contains(&x.id)
-                || (upper_video
-                    && (x.adjustment || x.title.is_some() || x.generates())
-                    && x.start < c.end()
-                    && x.end() > c.start)
-        });
-        if upper_video {
+        if over(ti) {
             let kept: HashSet<String> = (t.view().clips.iter()).map(|x| x.id.clone()).collect();
             let has = |id: &Option<String>| id.as_deref().is_some_and(|id| kept.contains(id));
             t.transitions.retain(|tr| {
@@ -260,10 +268,9 @@ fn at_rate(p: &Project, alone: &mut Project, r: Rates) {
 }
 
 pub fn generator_tape(p: &Project, generator: &Generator, a: i64, b: i64) -> Result<RenderPlan> {
-    let mut alone = p.clone();
+    let mut alone = with_only(p, []);
     for ti in 0..alone.tracks.len() {
         let mut t = alone.tracks.track_mut(ti);
-        t.retain_clips(|_| false);
         t.transitions.clear();
         t.video_enabled = true;
     }
@@ -304,11 +311,9 @@ pub fn sound_alone(p: &Project, clip: &str) -> Result<RenderPlan> {
     }
     let from = parts.iter().map(|x| x.start).min().unwrap_or(0).max(0);
     let to = parts.iter().map(|x| x.end()).max().unwrap_or(0);
-    let ids: HashSet<String> = parts.iter().map(|x| x.id.clone()).collect();
-    let mut alone = p.clone();
+    let mut alone = with_only(p, parts.iter().map(|x| x.id.as_str()));
     for ti in 0..alone.tracks.len() {
         let mut t = alone.tracks.track_mut(ti);
-        t.retain_clips(|x| ids.contains(&x.id));
         t.transitions.clear();
         t.muted = false;
         t.solo = false;
@@ -376,10 +381,9 @@ fn frame_alone(
     at: i64,
     kept: fn(Option<Shared<Picture>>) -> Option<Shared<Picture>>,
 ) -> Result<VideoPiece> {
-    let mut alone = p.clone();
+    let mut alone = with_only(p, [clip]);
     for ti in 0..alone.tracks.len() {
         let mut t = alone.tracks.track_mut(ti);
-        t.retain_clips(|x| x.id == clip);
         t.transitions.clear();
         t.each_clip(
             |_| true,
@@ -388,7 +392,7 @@ fn frame_alone(
             },
         );
     }
-    flatten(&alone, at, at + 1)?
+    flatten_video(&alone, at, at + 1)?
         .video
         .into_iter()
         .next()

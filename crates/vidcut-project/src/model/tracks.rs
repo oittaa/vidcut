@@ -65,7 +65,7 @@ pub struct Tracks {
     table: ClipTable,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ClipAt {
     pub track: usize,
     pub layer: usize,
@@ -340,6 +340,17 @@ impl<'a> TrackView<'a> {
             .0
     }
 
+    pub fn picked<I: IntoIterator<Item = usize>>(self, clips: impl Fn(usize) -> I) -> Track {
+        let mut rows = self.rows().enumerate().map(|(layer, row)| {
+            let picked = clips(layer).into_iter().map(|at| row.at(at).clone());
+            picked.collect::<Vec<Clip>>()
+        });
+        let mut out = self.bare();
+        out.clips = rows.next().unwrap_or_default().into();
+        out.layers = rows.filter(|l| !l.is_empty()).map(Into::into).collect();
+        out
+    }
+
     pub fn without_clips(self) -> Track {
         let layers = self.over().map(|l| l.to_vec().into()).collect();
         (self.head.clone()).with_rows(SharedVec::new(), layers).0
@@ -601,6 +612,23 @@ impl Tracks {
 
     pub fn places_of<'a>(&'a self, id: &'a str) -> impl Iterator<Item = ClipAt> + 'a {
         self.table.all(id).filter_map(|no| self.place(no))
+    }
+
+    pub fn only<'a>(&'a self, ids: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut places: Vec<ClipAt> = (ids.into_iter())
+            .flat_map(|id| self.places_of(id))
+            .collect();
+        places.sort_unstable();
+        places.dedup();
+        let tracks = self.iter().enumerate().map(|(track, t)| {
+            t.picked(|layer| {
+                let here = places
+                    .iter()
+                    .filter(move |at| (at.track, at.layer) == (track, layer));
+                here.map(|at| at.clip)
+            })
+        });
+        tracks.collect::<Vec<Track>>().into()
     }
 
     pub fn linked(&self, link: u32) -> impl Iterator<Item = (RowAt, &Clip)> {

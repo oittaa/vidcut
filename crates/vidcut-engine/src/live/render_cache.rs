@@ -208,6 +208,10 @@ impl Background {
         }
     }
 
+    pub(super) fn files(&self) -> &PlaybackFiles {
+        &self.files
+    }
+
     fn dir(&self) -> PathBuf {
         let base = self
             .project_dir
