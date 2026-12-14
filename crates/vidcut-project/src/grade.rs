@@ -173,13 +173,14 @@ fn tone_change<const N: usize>(
     let near = &points[first..first + 4];
     let mut out = vec![0.0; TONE_SIZE];
     for (j, (a, row)) in near.iter().enumerate() {
+        let Some(row) = row else { continue };
         let weight: f64 = near
             .iter()
             .enumerate()
             .filter(|(k, _)| *k != j)
             .map(|(_, (b, _))| (amount - b) / (a - b))
             .product();
-        for (o, v) in out.iter_mut().zip(row.iter().copied().flatten().chain(end)) {
+        for (o, v) in out.iter_mut().zip(row.iter().chain(end)) {
             *o += weight * v;
         }
     }

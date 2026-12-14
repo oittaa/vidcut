@@ -413,7 +413,7 @@ The Audio page follows the Fairlight page of the manual.
     - One undo takes back each drag.
   - vidcut: the drag on the line moves the Fader line and the Pan line. On the Mute row, it does nothing.
   - Shift gives steps of 0.1 dB on the fader (p. 3978).
-  - vidcut: Shift also does this for a trim of a range, a drag of the selected points and a drag of the whole line.
+  - vidcut: Shift also does this for a trim of a range and a drag of the line between two keyframes. It also does this for a drag of the selected points and a drag of the whole line.
     - The value under the pointer moves in steps of 0.1 dB. The other points move the same distance on the scale.
   - A click does not select a keyframe.
   - vidcut: a click selects a point. Ctrl+click and Shift+click add a point to the selection, or take a selected point out of it.

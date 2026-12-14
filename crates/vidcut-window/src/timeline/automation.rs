@@ -350,7 +350,7 @@ impl<'a> Lane<'a> {
                 (timed(m.to[0]), egui::CursorIcon::Grabbing)
             }
             How::Line => {
-                let up = self.travel_by(false, old, (origin, now));
+                let up = self.travel_by(fine, old, (origin, now));
                 for (to, from) in m.to.iter_mut().zip(&m.from) {
                     to.value = match up == 0.0 {
                         true => from.value,
