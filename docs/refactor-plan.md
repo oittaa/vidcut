@@ -41,8 +41,8 @@ Speed is compared with `aa854ac90`, the last version before the split.
 | 1 | A fast build profile for daily work | merged |
 | 2 | Commands become their own part, with one file per area | merged |
 | 3 | The window stops using the editing rules and project handling | merged |
-| 4 | The window stops using the video block and the drawing plan | in review |
-| 5 | The window becomes its own part | open |
+| 4 | The window stops using the video block and the drawing plan | merged |
+| 5 | The window becomes its own part | in review |
 | 6 | The links inside the video block all point one way | open |
 | 7 | The video block becomes four parts | open |
 | 8 | The central piece inside the window is broken up | open |
@@ -185,12 +185,12 @@ Not checked yet: what a plugin window needs from the main window on each system.
 
 Steps:
 
-- [ ] `bridge` becomes the crate `vidcut-bridge`. It uses only the project data, the commands and `wgpu`.
-- [ ] The window becomes the crate `vidcut-window`. It uses only the project data, the commands and the bridge.
-- [ ] The engine becomes the crate `vidcut-engine`. It carries out what the bridge promises.
-- [ ] `vidcut` joins the window and the engine, and keeps the command line and MCP.
-- [ ] The window names 13 helper modules of `vidcut` today. Each moves to the window or the project data, or goes through the bridge.
-- [ ] `scripts/check.sh` lists who may use whom for the new parts.
+- [x] `bridge` becomes the crate `vidcut-bridge`. It uses only the project data, the commands and `wgpu`.
+- [x] The window becomes the crate `vidcut-window`. It uses only the project data, the commands and the bridge.
+- [x] The engine becomes the crate `vidcut-engine`. It carries out what the bridge promises.
+- [x] `vidcut` joins the window and the engine, and keeps the command line and MCP.
+- [x] The window names 13 helper modules of `vidcut` today. Each moves to the window or the project data, or goes through the bridge.
+- [x] `scripts/check.sh` lists who may use whom for the new parts.
 
 The bridge, which is all the window sees of the engine:
 
@@ -206,12 +206,12 @@ The bridge, which is all the window sees of the engine:
 
 Done when:
 
-- [ ] `vidcut-window` lists only the project data, the commands and the bridge in its `Cargo.toml`.
-- [ ] A change in the engine, editing rules, drawing plan or video block does not rebuild the window.
-- [ ] No test is lost.
-- [ ] The window test, the edits test and one playback run are as fast as before the split.
+- [x] `vidcut-window` lists only the project data, the commands and the bridge in its `Cargo.toml`.
+- [x] A change in the engine, editing rules, drawing plan or video block does not rebuild the window.
+- [x] No test is lost.
+- [x] The window test, the edits test and one playback run are as fast as before the split.
 
-Results: none yet.
+Results: a small change builds in 43 s in the window (48 before), 10 s in the editing rules (20 before). Frames 0.62 to 0.78 ms as before. Edits as fast as before. 4K playback: none late, 0 to 2 of 1,440 frames skipped (none in PR 4), for the speed work.
 
 A change in the project data, commands or bridge still rebuilds the window, because the window uses them.
 
