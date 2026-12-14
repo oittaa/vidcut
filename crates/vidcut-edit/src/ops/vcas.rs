@@ -22,7 +22,7 @@ pub fn list(p: &Project) -> Value {
     json!(rows)
 }
 
-pub fn members(p: &Project, id: &str) -> Vec<String> {
+pub(crate) fn members(p: &Project, id: &str) -> Vec<String> {
     let on = |vca: &Option<String>| vca.as_deref() == Some(id);
     let mut out: Vec<String> = (p.tracks.iter())
         .filter(|t| on(&t.vca))
@@ -150,7 +150,7 @@ pub fn set(p: &mut Project, id: &str, props: &VcaProps) -> Result<()> {
     Ok(())
 }
 
-pub fn problem(vcas: &[Vca], buses: &[Bus]) -> Option<String> {
+pub(crate) fn problem(vcas: &[Vca], buses: &[Bus]) -> Option<String> {
     if vcas.len() > VCAS_MOST {
         return Some(format!("{} VCAs, more than {VCAS_MOST}", vcas.len()));
     }

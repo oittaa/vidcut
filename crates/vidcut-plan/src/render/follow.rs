@@ -11,7 +11,7 @@ use vidcut_project::text_modifiers::tag_clip_context;
 
 use super::video::Placed;
 
-pub fn resolve_follow(
+pub(crate) fn resolve_follow(
     p: &Project,
     follow: &PathFollow,
     span: (i64, i64),

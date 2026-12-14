@@ -191,7 +191,7 @@ pub enum Tool {
 
 /// The patterns of a tracker and what it does with its pictures. A field
 /// left out is at its usual value.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Tracker {
     /// The patterns, in their order. A mask names a pattern by its number
     /// in this list, from 1. From 0 to 256 of them.
@@ -505,7 +505,7 @@ pub enum ReferenceTime {
 /// path (`motion.track`, `motion.find`, `motion.set`). On each frame, the
 /// pattern is where its path puts it. Without a path, it is where its own
 /// box is. A field left out is at its usual value.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Pattern {
     /// Its name in the list of the tracker, for example `Pattern 1`. A new
     /// pattern takes the number of the patterns that the tracker has made.

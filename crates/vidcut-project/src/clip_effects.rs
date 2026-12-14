@@ -446,7 +446,7 @@ pub fn read(item: &Value) -> (Vec<Value>, Option<Value>) {
     (kept, speed)
 }
 
-pub fn name(e: &Value) -> String {
+pub(crate) fn name(e: &Value) -> String {
     let r = &e["metadata"][EDITOR];
     [&r["Name"], &r["Effect Name"], &e["effect_name"], &e["name"]]
         .into_iter()
@@ -641,7 +641,7 @@ impl Effects {
         }
     }
 
-    pub fn stretch(&mut self, ratio: f64) {
+    pub(crate) fn stretch(&mut self, ratio: f64) {
         if ratio != 1.0 {
             self.retime(|x| (x * ratio).round());
             self.scale_handles(ratio);

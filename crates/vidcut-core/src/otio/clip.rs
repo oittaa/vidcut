@@ -24,7 +24,7 @@ pub struct ImportedCompound {
 }
 
 impl ImportedCompound {
-    pub fn name<'a>(&'a self, c: &'a ImportedClip) -> &'a str {
+    pub(crate) fn name<'a>(&'a self, c: &'a ImportedClip) -> &'a str {
         [
             c.label(),
             self.own.as_ref().map_or("", |k| &k.name),
@@ -65,20 +65,20 @@ pub struct ImportedClip {
     pub counted: Counted,
     pub sources: Vec<(u32, u32)>,
     pub link: Option<i64>,
-    pub title_from: Option<Value>,
+    pub(crate) title_from: Option<Value>,
     pub compound: Option<ImportedCompound>,
 }
 
 impl ImportedClip {
-    pub fn label(&self) -> &str {
+    pub(crate) fn label(&self) -> &str {
         self.clip.name.as_deref().unwrap_or_default()
     }
 
-    pub fn is_block(&self) -> bool {
+    pub(crate) fn is_block(&self) -> bool {
         self.clip.is_generator() || self.compound.is_some()
     }
 
-    pub fn has_picture(&self) -> bool {
+    pub(crate) fn has_picture(&self) -> bool {
         lookup::picture::has_picture(&self.clip)
     }
 }
@@ -280,7 +280,7 @@ pub(super) struct Place<'a> {
 pub(super) struct Reader<'a> {
     pub fps: Rational,
     pub base: Option<&'a Path>,
-    pub unplayed: Vec<String>,
+    pub(crate) unplayed: Vec<String>,
     pub titles: Vec<String>,
     pub warnings: Vec<String>,
 }
@@ -478,28 +478,20 @@ impl Reader<'_> {
         clip_effects::drop_equalizer(&mut effects, equalizer.is_some());
         let keyed = c.speed.as_ref().is_some_and(|s| s.sections.len() > 1);
         ClipAudio {
-            stream: 0,
-            channels: Vec::new(),
             gain_db: gain_db.clamp(*GAIN.start(), *GAIN.end()),
             gain_keys,
-            muted: false,
             pan: (clip_effects::pan(item).unwrap_or(0.0)).clamp(*PAN.start(), *PAN.end()),
             pan_on: clip_effects::pan_on(item).unwrap_or(true),
             pan_keys,
             equalizer,
-            dialogue_leveler: None,
-            compressor: None,
-            noise_reduction: None,
-            reverb: None,
-            plugins: Vec::new(),
             effects: carried(effects, origin),
-            voice_isolation: None,
             fade_in: clip_effects::sound_fade(item, true),
             fade_out: clip_effects::sound_fade(item, false),
             elastic_wave: match keyed {
                 true => ElasticWave::Voice,
                 false => ElasticWave::Off,
             },
+            ..ClipAudio::default()
         }
     }
 }
@@ -514,37 +506,15 @@ fn carried(list: Vec<Value>, from: i64) -> Option<Effects> {
 fn bare(item: &Value, place: &Place) -> Clip {
     let name = item["name"].as_str().filter(|n| !n.is_empty());
     Clip {
-        id: String::new(),
-        media: String::new(),
         start: place.start,
         duration: place.len,
-        source_in: 0,
-        phase: 0.0,
         video: place.video,
-        audio: None,
         enabled: item["enabled"].as_bool().unwrap_or(true),
         name: name.map(str::to_string),
-        effects: None,
-        generator: None,
-        title: None,
-        adjustment: false,
-        picture: None,
-        compound: None,
-        speed: None,
         retime: ClipRetime::Project,
         color: clip_color(item),
         render_cache: ClipCache::Auto,
-        link: None,
-        linked_at: None,
-        color_group: None,
-        angle: None,
-        versions: None,
-        takes: None,
-        camera_raw: None,
-        rendered: false,
-        grade_modified: None,
-        sound_channels: Vec::new(),
-        markers: Vec::new(),
+        ..Clip::default()
     }
 }
 
@@ -654,13 +624,9 @@ pub(super) fn marker(k: &Value, at: i64, fps: Rational) -> Marker {
         color,
         note: note.to_string(),
         ..own.unwrap_or_else(|| Marker {
-            id: String::new(),
             at,
             duration,
-            name: String::new(),
-            color: String::new(),
-            note: String::new(),
-            keywords: Vec::new(),
+            ..Marker::default()
         })
     }
 }

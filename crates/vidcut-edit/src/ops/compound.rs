@@ -1062,7 +1062,7 @@ pub fn breadcrumbs(p: &Project) -> Vec<Value> {
     out
 }
 
-pub fn path_json(p: &Project) -> Value {
+fn path_json(p: &Project) -> Value {
     json!({
         "name": p.open_compound().map_or("", |k| k.name.as_str()),
         "fps": p.fps(),

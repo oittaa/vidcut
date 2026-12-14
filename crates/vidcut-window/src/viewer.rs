@@ -9,6 +9,7 @@ pub(crate) mod shuttle;
 mod trim_views;
 
 use crate::bridge;
+pub(crate) use onscreen::line_outline;
 use std::collections::HashSet;
 use vidcut_commands::{GuiPanel, ViewerBackground};
 use vidcut_project::model::PictureTool;
@@ -22,12 +23,12 @@ use vidcut_commands::{
     Page, TimecodeDisplay, ViewerFrame, ViewerFrameKey, ViewerMode, viewer_frame_after,
 };
 use vidcut_project::model::{ApplyKeys, MarkPart, Marks, Media, Project, TrackKind};
-use vidcut_project::shortcuts::Action;
+use vidcut_project::shortcuts::{Action, Bindings};
 use vidcut_project::time::{Rational, parse_frame_number};
 
 use super::pool::elide;
 use super::row::Row;
-use super::shortcuts::take;
+use super::shortcuts::{Fired, take};
 use super::theme;
 use super::timeline::paint::marker_color;
 use super::workspace::{Workspace, dim, fit};
@@ -198,7 +199,7 @@ pub(super) struct GridCell {
     pub(crate) outlined: bool,
 }
 
-pub(super) fn grid_pictures(
+pub(crate) fn grid_pictures(
     area: Rect,
     p: &Project,
     count: usize,
@@ -400,7 +401,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn viewer_panel(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn viewer_panel(&mut self, ui: &mut egui::Ui) {
         profiling::function_scope!();
         if self.desk.page != Page::Edit {
             self.viewer.source_area = None;
@@ -456,11 +457,11 @@ impl Workspace {
         }
     }
 
-    pub(super) fn send_frame(&self, mode: ViewerFrame) {
+    pub(crate) fn send_frame(&self, mode: ViewerFrame) {
         self.send("viewer.frame", json!({ "mode": mode }));
     }
 
-    pub(super) fn viewer_body(&mut self, ui: &mut egui::Ui, idle: bool) {
+    fn viewer_body(&mut self, ui: &mut egui::Ui, idle: bool) {
         let mode = self.snap.viewer;
         let id = PlayerId::of(mode);
         let modes = [
@@ -854,10 +855,8 @@ impl Workspace {
             let range = self.marked_range(&media);
             self.timeline
                 .start_media_drag((&media, range), Vec::new(), 0, press);
-            if mode == ViewerMode::SourceClip
-                && let Some(d) = self.timeline.drag_mut()
-            {
-                d.drag.from_source_clip = true;
+            if mode == ViewerMode::SourceClip {
+                self.timeline.drag_is_source_clip();
             }
         }
         if mode.is_source()
@@ -1183,7 +1182,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn multi_numbers(&mut self, ctx: &egui::Context) {
+    pub(crate) fn multi_numbers(&mut self, ctx: &egui::Context) {
         if self.snap.viewer != ViewerMode::MultiSource {
             return;
         }
@@ -1202,7 +1201,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn camera_grid(
+    pub(crate) fn camera_grid(
         &mut self,
         ui: &mut egui::Ui,
         area: Rect,
@@ -1218,7 +1217,7 @@ impl Workspace {
         self.camera_cells(ui, &pictures, p, cells, speed)
     }
 
-    pub(super) fn camera_cells(
+    pub(crate) fn camera_cells(
         &mut self,
         ui: &mut egui::Ui,
         pictures: &[Rect],
@@ -1482,7 +1481,7 @@ impl Workspace {
         });
     }
 
-    pub(super) fn draw_whole(&mut self, ui: &mut egui::Ui, area: Rect, p: &Project, at: i64) {
+    fn draw_whole(&mut self, ui: &mut egui::Ui, area: Rect, p: &Project, at: i64) {
         ui.allocate_rect(area, Sense::hover());
         self.viewer.two_up = None;
         let painter = ui.painter_at(area);
@@ -1514,7 +1513,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn draw_two_up(
+    fn draw_two_up(
         &mut self,
         ui: &mut egui::Ui,
         area: Rect,
@@ -2039,7 +2038,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn clip_edge_hint(&self, ui: &mut egui::Ui) {
+    pub(crate) fn clip_edge_hint(&self, ui: &mut egui::Ui) {
         let at = self.snap.timeline.position;
         let text = self
             .project()
@@ -2202,7 +2201,7 @@ impl Workspace {
         self.seek(id, frame, true);
     }
 
-    pub(super) fn transport(
+    pub(crate) fn transport(
         &mut self,
         ui: &mut egui::Ui,
         id: PlayerId,
@@ -2460,7 +2459,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn safe_area_control(&mut self, ui: &mut egui::Ui) -> egui::Response {
+    fn safe_area_control(&mut self, ui: &mut egui::Ui) -> egui::Response {
         let on = self.snap.guides.enabled;
         let r = ui.selectable_label(on, "Safe Area");
         if r.clicked() {
@@ -2472,7 +2471,7 @@ impl Workspace {
         tip.union(menu.response)
     }
 
-    pub(super) fn safe_area_menu(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn safe_area_menu(&mut self, ui: &mut egui::Ui) {
         use vidcut_project::preferences::Framing;
         let g = &self.snap.guides;
         ui.label(RichText::new("Social Media").weak());
@@ -3170,7 +3169,7 @@ fn stats_panel(
     painter.ctx().data_mut(|d| d.insert_temp(key, held));
 }
 
-pub(super) fn format_shuttle_speed(speed: f64) -> String {
+fn format_shuttle_speed(speed: f64) -> String {
     let rounded = (speed * 10.0).round() / 10.0;
     if (rounded - rounded.round()).abs() < 1e-6 {
         format!("{:+}×", rounded.round() as i64)
@@ -3179,7 +3178,7 @@ pub(super) fn format_shuttle_speed(speed: f64) -> String {
     }
 }
 
-pub(super) fn timecode_input(
+pub(crate) fn timecode_input(
     text: &str,
     shown: &str,
     dropped: i64,
@@ -3297,8 +3296,20 @@ impl ViewerUi {
         self.offline_ref.compare = compare;
     }
 
-    pub(crate) fn shuttle(&mut self) -> &mut shuttle::Shuttle {
-        &mut self.shuttle
+    pub(crate) fn jkl(
+        &mut self,
+        (fired, bindings): (&Fired, &Bindings),
+        input: &egui::InputState,
+        ramp: bool,
+        (speed, step): (f64, f64),
+    ) -> Vec<shuttle::Jkl> {
+        (self.shuttle).input_with(fired, bindings, input, ramp, speed, step)
+    }
+
+    pub(crate) fn repaint_for_jkl(&self, ctx: &egui::Context, now: f64) {
+        if let Some(wait) = self.shuttle.due(now) {
+            super::timeline::repaint_in(ctx, std::time::Duration::from_secs_f64(wait));
+        }
     }
 
     pub(crate) fn want_one(&mut self) {

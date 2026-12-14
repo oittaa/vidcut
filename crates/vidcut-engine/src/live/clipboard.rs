@@ -32,35 +32,35 @@ pub(super) struct Clipboard {
 }
 
 impl Clipboard {
-    pub fn clips(&self) -> usize {
+    pub(crate) fn clips(&self) -> usize {
         match &self.held {
             Held::Clips { clips, .. } => clips.raw().len(),
             _ => 0,
         }
     }
 
-    pub fn shown(&self) -> Option<Arc<CopiedClip>> {
+    pub(crate) fn shown(&self) -> Option<Arc<CopiedClip>> {
         match &self.held {
             Held::Clips { shown, .. } => shown.clone(),
             _ => None,
         }
     }
 
-    pub fn cues(&self) -> usize {
+    pub(crate) fn cues(&self) -> usize {
         match &self.held {
             Held::Cues(cues) => cues.raw().len(),
             _ => 0,
         }
     }
 
-    pub fn keys(&self) -> usize {
+    pub(crate) fn keys(&self) -> usize {
         match &self.held {
             Held::Keys(keys) => keys.raw().len(),
             _ => 0,
         }
     }
 
-    pub fn automation(&self) -> Option<(&String, &CopiedLine)> {
+    pub(crate) fn automation(&self) -> Option<(&String, &CopiedLine)> {
         match &self.held {
             Held::Automation { track, line } => Some((track, line.raw())),
             _ => None,

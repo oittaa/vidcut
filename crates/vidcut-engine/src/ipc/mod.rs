@@ -1,7 +1,7 @@
-pub mod client;
+pub(crate) mod client;
 pub mod registry;
 pub mod server;
-pub mod transport;
+pub(crate) mod transport;
 
 use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
@@ -200,14 +200,12 @@ fn find_explicit(which: &str) -> Result<Instance> {
         .into_iter()
         .find(|i| i.socket == socket)
         .unwrap_or(Instance {
-            pid: 0,
             socket,
-            project: None,
-            version: String::new(),
+            ..Instance::default()
         }))
 }
 
-pub fn request_json(id: u64, envelope: &Envelope, project: Option<&Path>) -> Result<Value> {
+pub(crate) fn request_json(id: u64, envelope: &Envelope, project: Option<&Path>) -> Result<Value> {
     let Value::Object(mut m) =
         serde_json::to_value(&envelope.request).map_err(|e| Error::internal(e.to_string()))?
     else {
@@ -233,11 +231,11 @@ pub fn request_json(id: u64, envelope: &Envelope, project: Option<&Path>) -> Res
     Ok(v)
 }
 
-pub fn error_json(e: &Error) -> Value {
+pub(crate) fn error_json(e: &Error) -> Value {
     json!({ "code": e.code.exit_code(), "message": e.message, "data": { "code": e.code } })
 }
 
-pub fn error_from_json(v: &Value) -> Error {
+pub(crate) fn error_from_json(v: &Value) -> Error {
     let code = v
         .get("data")
         .and_then(|d| d.get("code"))
@@ -251,7 +249,7 @@ pub fn error_from_json(v: &Value) -> Error {
     Error::new(code, message)
 }
 
-pub fn runtime_dir() -> PathBuf {
+pub(crate) fn runtime_dir() -> PathBuf {
     match std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
         Some(dir) => PathBuf::from(dir).join("vidcut"),
         #[cfg(unix)]
@@ -261,7 +259,7 @@ pub fn runtime_dir() -> PathBuf {
     }
 }
 
-pub fn private_dir(dir: &Path) -> std::io::Result<()> {
+pub(crate) fn private_dir(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         private_dir_unix(dir)

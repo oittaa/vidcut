@@ -11,11 +11,11 @@ mod gpu;
 
 pub use vidcut_project::catalog::YOLOX_ONNX as FILE;
 
-pub const SIDE: u32 = 640;
-pub const LEAST: f32 = 0.25;
-pub const SAME: f32 = 0.5;
-pub const PEOPLE: &[usize] = &[0];
-pub const VEHICLES: &[usize] = &[1, 2, 3, 5, 6, 7];
+pub(crate) const SIDE: u32 = 640;
+pub(crate) const LEAST: f32 = 0.25;
+pub(crate) const SAME: f32 = 0.5;
+pub(crate) const PEOPLE: &[usize] = &[0];
+pub(crate) const VEHICLES: &[usize] = &[1, 2, 3, 5, 6, 7];
 const PAD: f32 = 114.0;
 const STRIDES: [usize; 3] = [8, 16, 32];
 const CLASSES: usize = 80;
@@ -32,7 +32,7 @@ pub(crate) struct Model {
     side: usize,
 }
 
-pub fn name(classes: &[usize]) -> String {
+pub(crate) fn name(classes: &[usize]) -> String {
     let hundredths = |v: f32| (v * 100.0).round();
     let classes: String = classes.iter().map(|c| format!("-{c}")).collect();
     format!(

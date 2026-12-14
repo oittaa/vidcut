@@ -138,7 +138,7 @@ impl Shape {
     }
 }
 
-pub fn axes(mode: ReframeMode, frames: &[Frame], shape: &Shape) -> [bool; 2] {
+fn axes(mode: ReframeMode, frames: &[Frame], shape: &Shape) -> [bool; 2] {
     let room = |i: usize| frames.iter().any(|f| shape.half(f, i) < 0.5 - ROOM);
     match mode {
         ReframeMode::Auto => [room(0), room(1)],
@@ -295,10 +295,7 @@ pub fn moved(frames: &[Frame], shape: &Shape, rules: &Rules) -> Reframed {
             out.keys.push(Keyframe {
                 frame: frames[t].key,
                 value: rounded(places[t][0]),
-                in_handle: None,
-                out_handle: None,
-                step: None,
-                repeat: None,
+                ..Keyframe::default()
             });
             out.y.push(rounded(places[t][1]));
         }
@@ -310,11 +307,8 @@ pub fn found(paths: &[FoundPath], files: &[i64], cuts: &[bool]) -> Vec<Option<Se
     let paths: Vec<MotionPath> = paths
         .iter()
         .map(|p| MotionPath {
-            subject: None,
-            tracked: false,
             samples: Arc::new(p.samples.clone()),
-            tracks: Vec::new(),
-            bends: Vec::new(),
+            ..MotionPath::default()
         })
         .collect();
     let at = |p: &MotionPath, file: i64| {

@@ -527,18 +527,7 @@ fn plan_lanes(
                 buses.push(BusMix {
                     id: id.to_string(),
                     format,
-                    gain_db: 0.0,
-                    silent: false,
-                    outputs: Vec::new(),
-                    sends: Vec::new(),
-                    pan: 0.0,
-                    vca_faders: Vec::new(),
-                    vca_mutes: Vec::new(),
-                    inserts: Vec::new(),
-                    effects_order: Default::default(),
-                    dynamics: None,
-                    key: None,
-                    key_bus: None,
+                    ..BusMix::default()
                 });
                 idx
             }

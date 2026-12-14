@@ -46,7 +46,9 @@ impl Chosen {
     }
 }
 
-pub fn hdr_metadata(v: &VideoSettings) -> (vidcut_media::hdr::Static, vidcut_media::hdr::Dynamic) {
+pub(crate) fn hdr_metadata(
+    v: &VideoSettings,
+) -> (vidcut_media::hdr::Static, vidcut_media::hdr::Dynamic) {
     use vidcut_project::export::{HdrMetadata, metadata};
     let Some(transfer) = v.hdr.transfer() else {
         return Default::default();
@@ -82,7 +84,7 @@ pub fn hdr_metadata(v: &VideoSettings) -> (vidcut_media::hdr::Static, vidcut_med
     (stat, dynamic)
 }
 
-pub fn writes_dolby_vision(v: &VideoSettings) -> bool {
+pub(crate) fn writes_dolby_vision(v: &VideoSettings) -> bool {
     matches!(v.codec, VideoCodec::Hevc | VideoCodec::Av1)
 }
 
@@ -99,7 +101,7 @@ pub enum Passes {
 }
 
 impl Passes {
-    pub fn count(self) -> u8 {
+    pub(crate) fn count(self) -> u8 {
         match self {
             Self::One => 1,
             Self::TwoRuns { .. } | Self::TwoInside => 2,
@@ -223,7 +225,7 @@ impl Availability {
         }
     }
 
-    pub fn on(&self, gpu: &vidcut_media::gpus::Gpu) -> Self {
+    pub(crate) fn on(&self, gpu: &vidcut_media::gpus::Gpu) -> Self {
         Self {
             encoders: self
                 .encoders
@@ -248,7 +250,7 @@ pub fn pixel_name(p: format::Pixel) -> String {
         .unwrap_or_default()
 }
 
-pub fn pixel_bits(p: format::Pixel) -> u8 {
+pub(crate) fn pixel_bits(p: format::Pixel) -> u8 {
     // SAFETY: FFmpeg's static description of the format, or null.
     unsafe { ffi::av_pix_fmt_desc_get(p.into()).as_ref() }.map_or(8, |d| d.comp[0].depth as u8)
 }
@@ -388,7 +390,10 @@ pub fn resolve_video(v: &VideoSettings, available: &Availability) -> Result<Vide
     Err(errors.remove(0))
 }
 
-pub fn video_encoders(v: &VideoSettings, available: &Availability) -> Vec<Result<VideoEncoder>> {
+pub(crate) fn video_encoders(
+    v: &VideoSettings,
+    available: &Availability,
+) -> Vec<Result<VideoEncoder>> {
     let kinds = kinds(v.encoder);
     let fallback = VideoSettings {
         speed: None,

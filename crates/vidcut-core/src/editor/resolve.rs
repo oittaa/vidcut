@@ -901,20 +901,10 @@ pub(super) fn tape_sources(p: &Project, params: &SourceParams) -> Result<Vec<Sou
         .map(|piece| Source {
             media: piece.media,
             range: piece.range,
-            phase: 0.0,
             video_only: params.video_only,
             audio_only: params.audio_only,
             track: params.track.clone(),
-            generator: None,
-            compound: None,
-            decompose: false,
-            inner_tracks: BTreeMap::new(),
-            adjustment: false,
-            sound_rows: BTreeMap::new(),
-            lead_sound: 0,
-            fixed_tracks: false,
-            backtime: false,
-            parts: None,
+            ..Source::default()
         })
         .collect())
 }
@@ -1096,22 +1086,12 @@ pub(super) fn generator_source(
     }
     let range = block_range(p, params, "a generator")?;
     Ok(Source {
-        media: String::new(),
         range,
-        phase: 0.0,
         video_only: params.video_only,
         audio_only: params.audio_only,
         track: params.track.clone(),
         generator: Some(generator),
-        compound: None,
-        decompose: false,
-        inner_tracks: BTreeMap::new(),
-        adjustment: false,
-        sound_rows: BTreeMap::new(),
-        lead_sound: 0,
-        fixed_tracks: false,
-        backtime: false,
-        parts: None,
+        ..Source::default()
     })
 }
 
@@ -1126,22 +1106,12 @@ pub(super) fn adjustment_source(p: &Project, params: &SourceParams) -> Result<So
     }
     let range = block_range(p, params, "an adjustment clip")?;
     Ok(Source {
-        media: String::new(),
         range,
-        phase: 0.0,
         video_only: params.video_only,
         audio_only: params.audio_only,
         track: params.track.clone(),
-        generator: None,
-        compound: None,
-        decompose: false,
-        inner_tracks: BTreeMap::new(),
         adjustment: true,
-        sound_rows: BTreeMap::new(),
-        lead_sound: 0,
-        fixed_tracks: false,
-        backtime: false,
-        parts: None,
+        ..Source::default()
     })
 }
 
@@ -1246,22 +1216,13 @@ pub(super) fn block_source(
         ));
     }
     Ok(Source {
-        media: String::new(),
         range,
-        phase: 0.0,
         video_only: params.video_only,
         audio_only: params.audio_only,
         track: params.track.clone(),
-        generator: None,
         compound: Some(id),
-        decompose: false,
         inner_tracks: inner_tracks(p, k, &params.inner_tracks)?,
-        adjustment: false,
-        sound_rows: BTreeMap::new(),
-        lead_sound: 0,
-        fixed_tracks: false,
-        backtime: false,
-        parts: None,
+        ..Source::default()
     })
 }
 
@@ -1328,16 +1289,8 @@ pub(super) fn source(p: &Project, params: &SourceParams) -> Result<Source> {
         video_only: params.video_only,
         audio_only: params.audio_only,
         track: params.track.clone(),
-        generator: None,
-        compound: None,
-        decompose: false,
-        inner_tracks: BTreeMap::new(),
-        adjustment: false,
-        sound_rows: BTreeMap::new(),
-        lead_sound: 0,
-        fixed_tracks: false,
-        backtime: false,
         parts,
+        ..Source::default()
     })
 }
 

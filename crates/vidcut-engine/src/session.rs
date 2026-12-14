@@ -91,14 +91,14 @@ fn list_looks(kind: Option<looks::LookKind>) -> Value {
     json!({ "looks": found, "refused": refused })
 }
 
-pub struct Hooks<'a> {
+pub(crate) struct Hooks<'a> {
     pub cancel: &'a Arc<AtomicBool>,
     pub control: Option<Arc<RenderControl>>,
-    pub latest_project: Option<Arc<std::sync::Mutex<Option<Project>>>>,
+    pub(crate) latest_project: Option<Arc<std::sync::Mutex<Option<Project>>>>,
     pub progress: &'a mut dyn FnMut(usize, usize, &Path, Progress),
 }
 
-pub fn run(project: Option<&Path>, envelope: Envelope) -> Result<Response> {
+pub(crate) fn run(project: Option<&Path>, envelope: Envelope) -> Result<Response> {
     let cancel = Arc::new(AtomicBool::new(false));
     run_with(
         project,
@@ -112,7 +112,7 @@ pub fn run(project: Option<&Path>, envelope: Envelope) -> Result<Response> {
     )
 }
 
-pub fn run_with(
+pub(crate) fn run_with(
     project: Option<&Path>,
     envelope: Envelope,
     hooks: &mut Hooks<'_>,
@@ -586,108 +586,10 @@ pub fn run_with(
             toggle.as_deref(),
             envelope.dry_run,
         )?),
-        Request::Window(WindowCommand::ViewerGuides {
-            enabled,
-            framing,
-            extents,
-            action,
-            title,
-            center,
-        }) => {
-            let patch = vidcut_project::preferences::GuidesPatch {
-                enabled: *enabled,
-                framing: *framing,
-                extents: *extents,
-                action: *action,
-                title: *title,
-                center: *center,
-            };
+        Request::Window(WindowCommand::ViewerGuides(patch)) => {
             answer(crate::preferences::set_guides(patch, envelope.dry_run)?)
         }
-        Request::Window(WindowCommand::ViewerScopes {
-            waveform,
-            parade,
-            vectorscope,
-            scale,
-            video_levels,
-            low_pass,
-            waveform_mode,
-            waveform_red,
-            waveform_green,
-            waveform_blue,
-            waveform_colorize,
-            waveform_extents,
-            waveform_brightness,
-            waveform_graticule,
-            parade_mode,
-            parade_colorize,
-            parade_extents,
-            parade_brightness,
-            parade_graticule,
-            skin_tone,
-            vectorscope_colorize,
-            vectorscope_extents,
-            vectorscope_brightness,
-            vectorscope_graticule,
-            vectorscope_zoom,
-            vectorscope_show_graticule,
-            vectorscope_tone,
-            vectorscope_low,
-            vectorscope_high,
-            histogram,
-            histogram_mode,
-            histogram_gain,
-            histogram_graticule,
-            chromaticity,
-            chromaticity_mode,
-            chromaticity_gamut,
-            chromaticity_brightness,
-            chromaticity_graticule,
-            chromaticity_zoom,
-            chromaticity_show_graticule,
-        }) => {
-            let patch = vidcut_project::preferences::ScopesPatch {
-                waveform: *waveform,
-                parade: *parade,
-                vectorscope: *vectorscope,
-                scale: *scale,
-                video_levels: *video_levels,
-                low_pass: *low_pass,
-                waveform_mode: *waveform_mode,
-                waveform_red: *waveform_red,
-                waveform_green: *waveform_green,
-                waveform_blue: *waveform_blue,
-                waveform_colorize: *waveform_colorize,
-                waveform_extents: *waveform_extents,
-                waveform_brightness: *waveform_brightness,
-                waveform_graticule: *waveform_graticule,
-                parade_mode: *parade_mode,
-                parade_colorize: *parade_colorize,
-                parade_extents: *parade_extents,
-                parade_brightness: *parade_brightness,
-                parade_graticule: *parade_graticule,
-                skin_tone: *skin_tone,
-                vectorscope_colorize: *vectorscope_colorize,
-                vectorscope_extents: *vectorscope_extents,
-                vectorscope_brightness: *vectorscope_brightness,
-                vectorscope_graticule: *vectorscope_graticule,
-                vectorscope_zoom: *vectorscope_zoom,
-                vectorscope_show_graticule: *vectorscope_show_graticule,
-                vectorscope_tone: *vectorscope_tone,
-                vectorscope_low: *vectorscope_low,
-                vectorscope_high: *vectorscope_high,
-                histogram: *histogram,
-                histogram_mode: *histogram_mode,
-                histogram_gain: *histogram_gain,
-                histogram_graticule: *histogram_graticule,
-                chromaticity: *chromaticity,
-                chromaticity_mode: *chromaticity_mode,
-                chromaticity_gamut: *chromaticity_gamut,
-                chromaticity_brightness: *chromaticity_brightness,
-                chromaticity_graticule: *chromaticity_graticule,
-                chromaticity_zoom: *chromaticity_zoom,
-                chromaticity_show_graticule: *chromaticity_show_graticule,
-            };
+        Request::Window(WindowCommand::ViewerScopes(patch)) => {
             answer(crate::preferences::set_scopes(patch, envelope.dry_run)?)
         }
         Request::Export(ExportCommand::RenderStart {
@@ -912,7 +814,7 @@ fn render_queue(
     }
 }
 
-pub fn masks_first<'a>(
+pub(crate) fn masks_first<'a>(
     p: &Project,
     proxies: &Path,
     exports: impl Iterator<Item = (&'a Project, &'a vidcut_project::export::ExportParams)>,
@@ -942,7 +844,7 @@ fn tracked_first(store: &Store, first: Option<Request>) -> Result<Option<Value>>
     Ok(masks_note(&r.result))
 }
 
-pub fn masks_note(result: &Value) -> Option<Value> {
+pub(crate) fn masks_note(result: &Value) -> Option<Value> {
     let frames = result["frames"].as_u64().filter(|f| *f > 0)?;
     Some(json!({
         "code": "masks_tracked",
@@ -950,7 +852,7 @@ pub fn masks_note(result: &Value) -> Option<Value> {
     }))
 }
 
-pub fn noted(r: &mut Response, note: Option<Value>) {
+pub(crate) fn noted(r: &mut Response, note: Option<Value>) {
     let (Some(note), Some(m)) = (note, r.result.as_object_mut()) else {
         return;
     };
@@ -989,7 +891,7 @@ fn work_first(
     })
 }
 
-pub fn render(
+pub(crate) fn render(
     project: &Project,
     path: &Path,
     envelope: &Envelope,
@@ -1134,7 +1036,7 @@ pub fn render(
     Ok(r)
 }
 
-pub fn export_media(
+pub(crate) fn export_media(
     p: &Project,
     path: &Path,
     params: &vidcut_project::export::ExportParams,
@@ -1410,7 +1312,7 @@ fn watches_cancel(request: &Request) -> bool {
     )
 }
 
-pub fn create_from_otio(
+pub(crate) fn create_from_otio(
     path: &Path,
     from: &Path,
     format: &Format,
@@ -1429,7 +1331,7 @@ pub fn create_from_otio(
     Ok((project, path, warnings))
 }
 
-pub fn size(width: Option<u32>, height: Option<u32>) -> Result<Option<(u32, u32)>> {
+pub(crate) fn size(width: Option<u32>, height: Option<u32>) -> Result<Option<(u32, u32)>> {
     match (width, height) {
         (Some(w), Some(h)) => Ok(Some((w, h))),
         (None, None) => Ok(None),
@@ -1439,12 +1341,8 @@ pub fn size(width: Option<u32>, height: Option<u32>) -> Result<Option<(u32, u32)
 
 fn answer(result: Value) -> Response {
     Response {
-        rev: 0,
-        changes: Default::default(),
         result,
-        dry_run: false,
-        via: String::new(),
-        warnings: Vec::new(),
+        ..Response::default()
     }
 }
 
@@ -1547,7 +1445,7 @@ fn display_gpus() -> Vec<String> {
         .collect()
 }
 
-pub fn doctor() -> Value {
+pub(crate) fn doctor() -> Value {
     let mut doctor = json!({
         "vidcut": crate::system::build(),
         "system": crate::system::version(),

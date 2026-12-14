@@ -745,7 +745,7 @@ impl Timer1Origin {
     }
 }
 
-pub fn source_frame_at(
+fn source_frame_at(
     project: Option<&Project>,
     viewer: ViewerMode,
     playhead: i64,
@@ -778,12 +778,12 @@ pub struct TimecodeView<'a> {
     pub start_tc: i64,
     pub source_fps: Rational,
     pub source_drop: bool,
-    pub source_tc: i64,
-    pub timer_zero: i64,
+    pub(crate) source_tc: i64,
+    pub(crate) timer_zero: i64,
     pub source_frame: Option<i64>,
-    pub tape_start: i64,
-    pub tape_frames: Option<i64>,
-    pub tape_per: Rational,
+    pub(crate) tape_start: i64,
+    pub(crate) tape_frames: Option<i64>,
+    pub(crate) tape_per: Rational,
     pub clip: Option<&'a Clip>,
     pub clock: Option<FileClock>,
 }

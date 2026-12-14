@@ -21,7 +21,7 @@ enum UiTask {
     Quit,
 }
 
-pub struct Port {
+pub(crate) struct Port {
     ctx: egui::Context,
     tasks: Mutex<Vec<UiTask>>,
     session: std::sync::OnceLock<bridge::Bridge>,
@@ -100,7 +100,7 @@ impl bridge::Renderer for Port {
     }
 }
 
-pub struct App {
+pub(crate) struct App {
     ws: Workspace,
     port: Arc<Port>,
     viewer: Viewer,
@@ -144,7 +144,7 @@ const QUIT_PATIENCE: Duration = Duration::from_secs(5);
 const EXIT_PATIENCE: Duration = Duration::from_secs(10);
 
 impl App {
-    pub fn new(
+    pub(crate) fn new(
         cc: &eframe::CreationContext<'_>,
         start: bridge::Start,
         window: super::window::Window,
@@ -190,7 +190,7 @@ impl App {
         })
     }
 
-    pub fn live(&self) -> bridge::Bridge {
+    pub(crate) fn live(&self) -> bridge::Bridge {
         self.ws.live.clone()
     }
 

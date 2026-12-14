@@ -4,8 +4,8 @@ use std::sync::{Mutex, PoisonError};
 use vidcut_plan::place::Sharpening;
 use vidcut_project::lru::Lru;
 
-use super::Gpu;
-use vidcut_media::compute::buffer;
+use super::{Gpu, pipes};
+use vidcut_media::compute::{self, buffer};
 
 const LABEL: &str = "vidcut sharpen";
 
@@ -59,42 +59,10 @@ impl Pipes {
             label: Some(LABEL),
             source: wgpu::ShaderSource::Wgsl(include_str!("sharpen.wgsl").into()),
         });
-        let uniform = wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: true,
-                min_binding_size: NonZeroU64::new(PARAMS_BYTES),
-            },
-            count: None,
-        };
-        let storage = |binding, read_only| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Storage { read_only },
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        };
-        let taken = wgpu::BindGroupLayoutEntry {
-            binding: 1,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
-            count: None,
-        };
-        let group_layout = |entries: &[wgpu::BindGroupLayoutEntry]| {
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some(LABEL),
-                entries,
-            })
-        };
+        let uniform = pipes::params(PARAMS_BYTES);
+        let storage = |binding, read| pipes::storage(wgpu::ShaderStages::COMPUTE, read, binding);
+        let taken = pipes::texture(wgpu::ShaderStages::COMPUTE, false, 1);
+        let group_layout = |entries: &[_]| pipes::group(device, LABEL, entries);
         let split_layout = group_layout(&[uniform, taken, storage(2, false), storage(3, false)]);
         let linked_layout = group_layout(&[
             uniform,
@@ -116,19 +84,8 @@ impl Pipes {
             storage(3, false),
         ]);
         let made = |entry, layout: &wgpu::BindGroupLayout| {
-            let pipe_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some(LABEL),
-                bind_group_layouts: &[Some(layout)],
-                immediate_size: 0,
-            });
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some(LABEL),
-                layout: Some(&pipe_layout),
-                module: &module,
-                entry_point: Some(entry),
-                compilation_options: Default::default(),
-                cache: None,
-            })
+            let layout = pipes::layout(device, LABEL, &[layout]);
+            compute::entry(device, LABEL, Some(&layout), (&module, entry))
         };
         let split = made("split", &split_layout);
         let linked = made("linked", &linked_layout);

@@ -50,7 +50,7 @@ impl<T> Pages<T> {
             .is_none_or(|over| over == 0)
     }
 
-    pub fn get(&self, at: u32) -> Option<&T> {
+    pub(crate) fn get(&self, at: u32) -> Option<&T> {
         if !self.holds(at) {
             return None;
         }
@@ -65,11 +65,11 @@ impl<T> Pages<T> {
         }
     }
 
-    pub fn same(&self, other: &Self) -> bool {
+    pub(crate) fn same(&self, other: &Self) -> bool {
         same(self.top.as_ref(), other.top.as_ref())
     }
 
-    pub fn each_apart<'a>(
+    pub(crate) fn each_apart<'a>(
         &'a self,
         other: &'a Self,
         mut each: impl FnMut(u32, Option<&'a T>, Option<&'a T>),
@@ -135,7 +135,7 @@ fn apart<'a, T>(
 }
 
 impl<T: Clone> Pages<T> {
-    pub fn get_mut(&mut self, at: u32) -> Option<&mut T> {
+    pub(crate) fn get_mut(&mut self, at: u32) -> Option<&mut T> {
         self.get(at)?;
         let mut page = Arc::make_mut(self.top.as_mut()?);
         let mut level = self.levels;
@@ -148,7 +148,7 @@ impl<T: Clone> Pages<T> {
         }
     }
 
-    pub fn set(&mut self, at: u32, item: T) {
+    pub(crate) fn set(&mut self, at: u32, item: T) {
         while !self.holds(at) {
             self.levels += 1;
             if let Some(top) = self.top.take() {
@@ -174,7 +174,7 @@ impl<T: Clone> Pages<T> {
         }
     }
 
-    pub fn take(&mut self, at: u32) -> Option<T> {
+    pub(crate) fn take(&mut self, at: u32) -> Option<T> {
         self.get(at)?;
         let item = Self::taken(&mut self.top, at, self.levels);
         if self.top.is_none() {

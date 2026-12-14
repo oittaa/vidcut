@@ -268,44 +268,9 @@ pub(super) fn try_edit(
                 };
                 json!({ "clips": vidcut_edit::multicam::switch(p, *angle, ids, *tracks)? })
             }
-            Request::Timeline(TimelineCommand::MulticamSmartSwitch {
-                clips,
-                at,
-                min_duration,
-                delay,
-                auto_wide,
-                wide_angle,
-                wide_frequency,
-                wide_intro_outro,
-                wide_silence,
-                switch,
-                quality,
-                audio_only,
-                download,
-            }) => {
-                let ids = if clips.is_empty() {
-                    Vec::new()
-                } else {
-                    resolve_clips(p, clips, playhead)?
-                };
-                let at = if ids.is_empty() {
-                    Some(speed_at(p, at.as_ref(), playhead, "multicam.smart_switch")?)
-                } else {
-                    None
-                };
-                let settings = vidcut_commands::SmartSwitchSettings {
-                    min_duration: *min_duration,
-                    delay: *delay,
-                    auto_wide: *auto_wide,
-                    wide_angle: wide_angle.clone(),
-                    wide_frequency: *wide_frequency,
-                    wide_intro_outro: *wide_intro_outro,
-                    wide_silence: *wide_silence,
-                    switch: *switch,
-                    quality: *quality,
-                    audio_only: *audio_only,
-                    download: *download,
-                };
+            Request::Timeline(TimelineCommand::MulticamSmartSwitch { .. }) => {
+                let asked = super::looks::smart_switch_asked(p, request, playhead);
+                let (ids, at, settings) = asked.expect("matched")?;
                 json!(ops::smart_switch::apply(p, env, &ids, at, &settings)?)
             }
             Request::Timeline(TimelineCommand::MulticamSet { group, rows }) => {

@@ -12,7 +12,7 @@ use vidcut_project::lru::Lru;
 use vidcut_project::transcript::{RATE, Speech};
 use vidcut_project::voices::{MODEL, Signature, centroid, normalize, speaker_spans};
 
-use crate::models::{self, Fetch, Need};
+use crate::models::{self, Fetch};
 use vidcut_media::error::{Error, Result};
 use vidcut_media::sound::Mix;
 
@@ -35,11 +35,7 @@ const MAX_CHUNKS: usize = 20;
 const EMBED_DIM: usize = 512;
 const MODELS_KEPT: usize = 2;
 
-pub fn needed(dir: &Path) -> Vec<Need> {
-    models::needs(dir, &WESPEAKER)
-}
-
-pub fn get_ready(dir: &Path, download: bool) -> Result<()> {
+pub(crate) fn get_ready(dir: &Path, download: bool) -> Result<()> {
     if models::present(dir, &WESPEAKER) {
         return Ok(());
     }
@@ -57,7 +53,7 @@ pub fn get_ready(dir: &Path, download: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn inspect(dir: &Path, download: bool) -> Result<()> {
+pub(crate) fn inspect(dir: &Path, download: bool) -> Result<()> {
     get_ready(dir, download)?;
     models::verify(dir, &[WESPEAKER])?;
     let m = Model::load(&dir.join(WESPEAKER.name))?;
@@ -349,7 +345,7 @@ fn cached(dir: &Path, download: bool) -> Result<Arc<Model>> {
     Ok(loaded)
 }
 
-pub fn extract_from_pcm(
+pub(crate) fn extract_from_pcm(
     dir: &Path,
     pcm: &[f32],
     spans: &BTreeMap<u32, Vec<(f64, f64)>>,

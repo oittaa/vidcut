@@ -86,11 +86,11 @@ pub const PRORES: Part = encoder(&[own("prores_ks"), own("prores_aw")], "ProRes"
 pub const DNXHR: Part = encoder(&[own("dnxhd")], "DNxHR");
 pub const TIFF: Part = encoder(&[own("tiff")], "TIFF");
 pub const EXR: Part = encoder(&[own("rawvideo")], "OpenEXR");
-pub const AAC: Part = encoder(&[own("aac")], "AAC sound");
+const AAC: Part = encoder(&[own("aac")], "AAC sound");
 pub const OPUS: Part = encoder(&[lib("libopus", "libopus"), own("opus")], "Opus sound");
-pub const MP3: Part = encoder(&[lib("libmp3lame", "LAME")], "MP3 sound");
+const MP3: Part = encoder(&[lib("libmp3lame", "LAME")], "MP3 sound");
 
-pub const PARTS: &[Part] = &[
+const PARTS: &[Part] = &[
     H264,
     HEVC,
     AV1,
@@ -130,7 +130,7 @@ pub fn has_encoder(name: &str) -> bool {
     !without().contains(name) && ffmpeg::encoder::find_by_name(name).is_some()
 }
 
-pub fn has_filter(name: &str) -> bool {
+fn has_filter(name: &str) -> bool {
     !without().contains(name) && ffmpeg::filter::find(name).is_some()
 }
 

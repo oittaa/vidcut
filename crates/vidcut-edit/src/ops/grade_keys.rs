@@ -287,7 +287,7 @@ pub fn add(
     Ok(json!({ "frame": frame, "nodes": made }))
 }
 
-pub fn edl_frames(p: &Project) -> Vec<i64> {
+fn edl_frames(p: &Project) -> Vec<i64> {
     let end = p.end();
     let frames: BTreeSet<i64> = (p.tracks.iter())
         .filter(|t| t.kind == TrackKind::Video)

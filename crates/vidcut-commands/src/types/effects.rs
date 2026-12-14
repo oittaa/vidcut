@@ -122,7 +122,6 @@ vidcut_project::patch_struct! {
         )]
         follow: Option<Option<Box<PathFollowSet>>>,
     }
-
 }
 
 vidcut_project::patch_struct! {
@@ -1288,7 +1287,7 @@ vidcut_project::patch_struct! {
     /// A change to a box of a Dynamic Zoom, which has the picture's shape.
     #[derive(Copy)]
     #[serde(deny_unknown_fields)]
-    pub struct ZoomBoxSet {
+    struct ZoomBoxSet {
         /// Its middle, `[x, y]` as fractions of the picture from its top left,
         /// as it shows after the flips, each from -100 to 100: `[0.5, 0.5]` is
         /// the picture's middle.
@@ -1338,10 +1337,6 @@ vidcut_project::patch_struct! {
 }
 
 impl StabilizationSet {
-    pub fn is_empty(&self) -> bool {
-        *self == Self::default()
-    }
-
     pub fn on(&self, s: &Stabilization) -> Stabilization {
         let v = s.values;
         Stabilization {

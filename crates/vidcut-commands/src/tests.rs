@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 
+use vidcut_project::preferences::GuidesPatch;
+
 use crate::protocol::method_params;
 use crate::*;
 
@@ -161,17 +163,14 @@ fn viewer_guides_round_trips() {
         Some(serde_json::json!({ "framing": "social_9_16", "center": true })),
     )
     .unwrap();
-    assert!(matches!(
+    assert_eq!(
         request,
-        Request::Window(WindowCommand::ViewerGuides {
-            enabled: None,
+        Request::Window(WindowCommand::ViewerGuides(GuidesPatch {
             framing: Some(vidcut_project::preferences::Framing::Social9_16),
-            extents: None,
-            action: None,
-            title: None,
             center: Some(true),
-        })
-    ));
+            ..GuidesPatch::default()
+        }))
+    );
     let back = serde_json::to_value(&request).unwrap();
     assert_eq!(back["method"], "viewer.guides");
     assert_eq!(back["params"]["framing"], "social_9_16");
@@ -182,17 +181,10 @@ fn viewer_guides_round_trips() {
 #[test]
 fn viewer_guides_with_no_fields_is_empty() {
     let request = Request::from_parts("viewer.guides", Some(serde_json::json!({}))).unwrap();
-    assert!(matches!(
+    assert_eq!(
         request,
-        Request::Window(WindowCommand::ViewerGuides {
-            enabled: None,
-            framing: None,
-            extents: None,
-            action: None,
-            title: None,
-            center: None,
-        })
-    ));
+        Request::Window(WindowCommand::ViewerGuides(GuidesPatch::default()))
+    );
 }
 
 #[test]

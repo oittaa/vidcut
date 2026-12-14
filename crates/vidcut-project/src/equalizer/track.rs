@@ -377,7 +377,7 @@ pub fn check(set: &TrackEqualizerSet) -> Result<()> {
     Ok(())
 }
 
-pub fn limited_gain(v: f64) -> Result<f64> {
+fn limited_gain(v: f64) -> Result<f64> {
     if v.is_finite() {
         Ok(v.clamp(*GAIN.start(), *GAIN.end()))
     } else {
@@ -458,15 +458,6 @@ pub fn problem(eq: &TrackEqualizer) -> Option<String> {
 }
 
 impl TrackEqualizer {
-    pub fn clamped(mut self) -> Self {
-        let limit = |v: f64| v.clamp(*GAIN.start(), *GAIN.end());
-        self.gain_db = limit(self.gain_db);
-        for band in &mut self.bands {
-            band.gain = limit(band.gain);
-        }
-        self
-    }
-
     pub fn heard(&self) -> bool {
         self.on && (self.gain_db != 0.0 || self.bands.iter().any(EqBand::changes_sound))
     }

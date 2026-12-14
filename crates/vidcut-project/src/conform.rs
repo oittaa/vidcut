@@ -23,7 +23,7 @@ impl Rates {
         rescale(f, self.from, self.to)
     }
 
-    pub fn on(self, file: Option<Rational>) -> OnFile {
+    pub(crate) fn on(self, file: Option<Rational>) -> OnFile {
         OnFile {
             rates: self,
             finer: file.is_some_and(|f| f.as_f64() > self.from.as_f64()),
@@ -62,7 +62,7 @@ impl Renumber for Rates {
     }
 }
 
-pub struct OnFile {
+pub(crate) struct OnFile {
     rates: Rates,
     finer: bool,
 }
@@ -96,7 +96,7 @@ pub fn file_of(p: &Project, c: &Clip) -> Option<Rational> {
     p.media(&c.media).map(|m| m.rate(p.settings.fps))
 }
 
-pub fn clips(p: &Project, list: &mut [TrackClip], r: Rates) {
+pub(crate) fn clips(p: &Project, list: &mut [TrackClip], r: Rates) {
     for c in list {
         clip(p, &mut c.clip, r);
         c.automation.retimed(|f| r.frame(f));
@@ -126,7 +126,7 @@ pub fn played(p: &Project, tracks: &mut Tracks, rates: Option<Rates>) {
     }
 }
 
-pub fn cues(list: &mut [TrackCue], r: Rates) {
+pub(crate) fn cues(list: &mut [TrackCue], r: Rates) {
     for c in list.iter_mut().map(|c| &mut c.cue) {
         cue(c, r);
     }
@@ -172,7 +172,7 @@ fn source(file: Option<Rational>, (at, phase): (i64, f64), r: Rates) -> (i64, f6
     }
 }
 
-pub fn speed(s: &mut Speed, r: Rates) {
+pub(crate) fn speed(s: &mut Speed, r: Rates) {
     let ratio = r.scale();
     s.skip = r.frame(s.skip);
     let sections: Vec<_> = (s.sections.iter())
@@ -186,13 +186,13 @@ pub fn speed(s: &mut Speed, r: Rates) {
     s.sections = sections.into();
 }
 
-pub fn fades<'a>(list: impl IntoIterator<Item = &'a mut Option<SoundFade>>, r: Rates) {
+pub(crate) fn fades<'a>(list: impl IntoIterator<Item = &'a mut Option<SoundFade>>, r: Rates) {
     for f in list.into_iter().flatten() {
         f.frames *= r.scale();
     }
 }
 
-pub fn takes(p: &Project, t: &mut Takes, r: Rates) {
+pub(crate) fn takes(p: &Project, t: &mut Takes, r: Rates) {
     for s in t.list.iter_mut().filter_map(|x| x.source.as_mut()) {
         let file = p.media(&s.media).map(|m| m.rate(p.settings.fps));
         (s.source_in, s.phase) = source(file, (s.source_in, s.phase), r);

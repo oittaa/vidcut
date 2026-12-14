@@ -9,14 +9,14 @@ use vidcut_project::{Error, Result};
 
 use super::transport::{Listener, Stream};
 
-pub type Handler = dyn Fn(Envelope, Option<PathBuf>, &mut dyn FnMut(Option<Value>) -> bool) -> Result<Response>
+type Handler = dyn Fn(Envelope, Option<PathBuf>, &mut dyn FnMut(Option<Value>) -> bool) -> Result<Response>
     + Send
     + Sync;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
     pub line: u64,
-    pub connections: usize,
+    pub(crate) connections: usize,
 }
 
 impl Default for Limits {
@@ -32,7 +32,7 @@ pub fn start(path: &Path, handler: Arc<Handler>) -> std::io::Result<()> {
     start_limited(path, handler, Limits::default())
 }
 
-pub fn start_limited(path: &Path, handler: Arc<Handler>, limits: Limits) -> std::io::Result<()> {
+fn start_limited(path: &Path, handler: Arc<Handler>, limits: Limits) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         super::private_dir(dir)?;
     }

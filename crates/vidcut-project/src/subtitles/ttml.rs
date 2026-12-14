@@ -281,7 +281,7 @@ struct Walk<'a, 'b> {
     warnings: Vec<String>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct Scope {
     begin: f64,
     end: Option<f64>,
@@ -367,10 +367,8 @@ impl Walk<'_, '_> {
             end,
             text,
             place,
-            words: Vec::new(),
-            speaker: None,
             style: Some(style),
-            word_styles: Vec::new(),
+            ..Timed::default()
         });
     }
 }
@@ -502,7 +500,7 @@ fn wanted(s: &Style) -> Vec<Tag> {
     v
 }
 
-pub fn read(source: &str) -> Result<Read> {
+pub(crate) fn read(source: &str) -> Result<Read> {
     let options = ParsingOptions {
         allow_dtd: true,
         ..ParsingOptions::default()
@@ -543,11 +541,8 @@ pub fn read(source: &str) -> Result<Read> {
         warnings: Vec::new(),
     };
     let top = Scope {
-        begin: 0.0,
-        end: None,
-        style: Style::default(),
-        region: None,
         preserve: root.attribute((XML, "space")) == Some("preserve"),
+        ..Scope::default()
     };
     let Some(body) = root.children().find(|c| c.has_tag_name("body")) else {
         return Err(Error::invalid("a TTML file without a <body>"));
@@ -1112,7 +1107,7 @@ fn background(style: &SubtitleStyle) -> Option<String> {
     })
 }
 
-pub fn write(
+pub(crate) fn write(
     cues: &[Timed],
     language: Option<&str>,
     frame_rate: Option<f64>,

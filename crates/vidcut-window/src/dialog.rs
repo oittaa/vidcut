@@ -9,6 +9,22 @@ pub(super) const WIDTH: f32 = 420.0;
 const LABEL: f32 = 100.0;
 const GAP: f32 = 12.0;
 
+pub(super) fn pick<T: Copy + PartialEq, N: Into<egui::WidgetText>>(
+    ui: &mut egui::Ui,
+    id: impl egui::AsIdSalt,
+    value: &mut T,
+    all: impl IntoIterator<Item = T>,
+    name: impl Fn(T) -> N,
+) {
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(name(*value))
+        .show_ui(ui, |ui| {
+            for v in all {
+                ui.selectable_value(value, v, name(v));
+            }
+        });
+}
+
 pub(super) fn window<R>(
     ctx: &egui::Context,
     title: &str,
@@ -256,9 +272,9 @@ pub(super) fn main_button_ui(ui: &mut egui::Ui, label: &str, enabled: bool) -> e
 
 pub(super) struct NamePrompt<'a> {
     pub title: &'a str,
-    pub form_id: &'a str,
+    pub(crate) form_id: &'a str,
     pub ok: &'a str,
-    pub empty_why: Option<&'a str>,
+    pub(crate) empty_why: Option<&'a str>,
 }
 
 pub(super) fn select_all(

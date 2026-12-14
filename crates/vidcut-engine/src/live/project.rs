@@ -11,25 +11,25 @@ use vidcut_project::{Project, Result};
 
 use super::Msg;
 
-pub struct OpenProject {
+pub(crate) struct OpenProject {
     pub store: Store,
     pub editor: Editor,
     file_id: Option<FileId>,
     data_version: Option<i64>,
     pub unsaved: Option<String>,
-    pub save_failed: bool,
+    pub(crate) save_failed: bool,
     opened: u64,
     steps: StepsCache,
     _watcher: Option<notify::RecommendedWatcher>,
 }
 
-pub struct New {
+pub(crate) struct New {
     pub settings: Settings,
     pub replace: bool,
 }
 
 impl OpenProject {
-    pub fn open(path: &Path, create: Option<New>, inbox: Sender<Msg>) -> Result<Self> {
+    pub(crate) fn open(path: &Path, create: Option<New>, inbox: Sender<Msg>) -> Result<Self> {
         if let Some(new) = create {
             let project = Project::new(new.settings);
             if new.replace {
@@ -58,19 +58,19 @@ impl OpenProject {
         })
     }
 
-    pub fn project(&self) -> &Project {
+    pub(crate) fn project(&self) -> &Project {
         self.editor.project()
     }
 
-    pub fn steps(&mut self) -> Result<Steps> {
+    pub(crate) fn steps(&mut self) -> Result<Steps> {
         self.editor.history_steps(&mut self.steps)
     }
 
-    pub fn reload(&mut self) -> Result<bool> {
+    pub(crate) fn reload(&mut self) -> Result<bool> {
         self.refresh()
     }
 
-    pub fn refresh(&mut self) -> Result<bool> {
+    pub(crate) fn refresh(&mut self) -> Result<bool> {
         let Some(mut editor) = self
             .store
             .reload_if_changed(&mut self.file_id, &mut self.data_version)?
@@ -83,7 +83,7 @@ impl OpenProject {
         Ok(true)
     }
 
-    pub fn apply(
+    pub(crate) fn apply(
         &mut self,
         envelope: Envelope,
         env: &dyn Env,
@@ -121,7 +121,7 @@ impl OpenProject {
         (outcome.result, outcome.committed || outcome.refreshed)
     }
 
-    pub fn save_left(&mut self) {
+    fn save_left(&mut self) {
         if !self.save_failed {
             return;
         }
@@ -134,7 +134,7 @@ impl OpenProject {
         }
     }
 
-    pub fn close(&mut self) {
+    pub(crate) fn close(&mut self) {
         self.save_left();
         self.editor.close_db();
         self.store.close();

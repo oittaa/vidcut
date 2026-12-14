@@ -93,7 +93,7 @@ impl FileSound<'_> {
         self.file.origin + self.source.at(x) / self.rate
     }
 
-    pub fn sample(&self, time: f64) -> f64 {
+    pub(crate) fn sample(&self, time: f64) -> f64 {
         self.source.back((time - self.file.origin) * self.rate)
     }
 
@@ -101,17 +101,17 @@ impl FileSound<'_> {
         self.level.at(x)
     }
 
-    pub fn seconds(&self, samples: f64) -> f64 {
+    pub(crate) fn seconds(&self, samples: f64) -> f64 {
         samples / self.rate * self.source.per.abs()
     }
 
-    pub fn limit(&self, threshold_db: f64) -> impl Fn(f64) -> f64 + '_ {
+    pub(crate) fn limit(&self, threshold_db: f64) -> impl Fn(f64) -> f64 + '_ {
         let at = move |x: f64| linear(threshold_db - self.db(x));
         let level = self.level.moving.is_empty().then(|| at(self.from));
         move |time| level.unwrap_or_else(|| at(self.sample(time)))
     }
 
-    pub fn parts(
+    pub(crate) fn parts(
         &self,
         (from, to): (f64, f64),
         find: impl FnOnce(f64, f64) -> Vec<(f64, f64)>,

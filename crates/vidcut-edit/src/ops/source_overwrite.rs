@@ -9,6 +9,7 @@ use super::{Source, make_clip, new_sound_track, put, track_above};
 use vidcut_project::lookup::titles::default_length;
 use vidcut_project::lookup::unlocked;
 
+#[derive(Default)]
 pub struct Placed {
     pub clip: String,
     pub track: String,
@@ -151,12 +152,17 @@ impl Spot {
     }
 }
 
-pub struct Synced {
+pub(crate) struct Synced {
     pub frame: i64,
     pub offset: i64,
 }
 
-pub fn synced_at(p: &Project, m: &Media, at: i64, group: Option<&SyncGroup>) -> Option<Synced> {
+pub(crate) fn synced_at(
+    p: &Project,
+    m: &Media,
+    at: i64,
+    group: Option<&SyncGroup>,
+) -> Option<Synced> {
     let l = Lining { p, group };
     let base = l.origin(m).unwrap_or_default().floor() as i64;
     let whole = base..base + p.media_frames(m);
@@ -210,7 +216,12 @@ fn by_playhead<'a>(l: Lining<'a>, file: &Range<i64>, at: i64) -> Option<&'a Clip
         .or_else(|| first_where(l, file, |_| true))
 }
 
-pub fn file_start_at(p: &Project, m: &Media, at: i64, group: Option<&SyncGroup>) -> Option<f64> {
+pub(crate) fn file_start_at(
+    p: &Project,
+    m: &Media,
+    at: i64,
+    group: Option<&SyncGroup>,
+) -> Option<f64> {
     let l = Lining { p, group };
     let o = l.origin(m).unwrap_or_default();
     let base = o.floor() as i64;

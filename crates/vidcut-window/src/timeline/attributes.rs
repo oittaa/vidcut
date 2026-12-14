@@ -51,7 +51,7 @@ const AUDIO_REMOVED: [A; 5] = [
     A::DialogueLeveler,
 ];
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub(super) struct AttributesDialog {
     clips: Vec<String>,
     paste: bool,
@@ -314,11 +314,8 @@ impl crate::timeline::TimelineView {
     pub(crate) fn open_remove_attributes(&mut self, clips: Vec<String>) {
         self.attributes = Some(AttributesDialog {
             clips,
-            paste: false,
-            picked: Vec::new(),
             timing: PasteKeyTiming::Maintain,
-            ripple: false,
-            hide: false,
+            ..AttributesDialog::default()
         });
     }
 }

@@ -128,7 +128,7 @@ impl OnePole {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Crossover {
     rate: u32,
     g_lo: f64,
@@ -140,11 +140,9 @@ struct Crossover {
 impl Crossover {
     fn new(rate: u32) -> Self {
         let mut c = Self {
-            rate: 0,
-            g_lo: 0.0,
-            g_hi: 0.0,
             lo: [OnePole::default(); 3],
             hi: [OnePole::default(); 3],
+            ..Self::default()
         };
         c.set_rate(rate);
         c
@@ -179,6 +177,7 @@ impl Crossover {
     }
 }
 
+#[derive(Default)]
 struct Accumulator {
     per_second: u32,
     rate: u32,
@@ -195,12 +194,9 @@ impl Accumulator {
         Self {
             per_second: per_second.max(1),
             rate: 48_000,
-            n: 0,
-            lo: 0.0,
-            hi: 0.0,
             band: [0.0; 3],
             filter: Crossover::new(48_000),
-            buckets: Vec::new(),
+            ..Self::default()
         }
     }
 

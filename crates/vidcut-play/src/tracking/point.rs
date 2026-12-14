@@ -3,7 +3,7 @@ use vidcut_project::model::{AdaptiveMode, PatternChannel};
 
 use vidcut_media::ffmpeg::frame;
 
-pub const NAME: &str = "point1";
+pub(crate) const NAME: &str = "point1";
 const LONGEST: u32 = 1920;
 const COARSE: usize = 16;
 const NEAR: f64 = 2.0;
@@ -18,13 +18,13 @@ const PICKED: [PatternChannel; 5] = [
     PatternChannel::Alpha,
 ];
 
-pub struct Rgba {
+pub(crate) struct Rgba {
     pub size: (usize, usize),
     pub data: Vec<u8>,
 }
 
 impl Rgba {
-    pub fn of(frame: &frame::Video) -> Self {
+    pub(crate) fn of(frame: &frame::Video) -> Self {
         let (w, h) = (frame.width() as usize, frame.height() as usize);
         let (stride, data) = (frame.stride(0), frame.data(0));
         let mut out = Vec::with_capacity(w * h * 4);
@@ -52,7 +52,7 @@ impl Rgba {
     }
 }
 
-pub fn working((w, h): (u32, u32)) -> (u32, u32) {
+pub(crate) fn working((w, h): (u32, u32)) -> (u32, u32) {
     let long = w.max(h).max(1);
     if long <= LONGEST {
         return (w.max(1), h.max(1));
@@ -295,7 +295,7 @@ fn picked(p: &Rgba, middle: [f64; 2], (w, h): (usize, usize)) -> PatternChannel 
     best.0
 }
 
-pub struct Point {
+pub(crate) struct Point {
     channel: PatternChannel,
     adaptive: AdaptiveMode,
     tolerance: f64,
@@ -310,7 +310,7 @@ pub struct Point {
 }
 
 impl Point {
-    pub fn start(p: &Rgba, [cx, cy, w, h]: [f64; 4], look: &Pointed) -> Self {
+    pub(crate) fn start(p: &Rgba, [cx, cy, w, h]: [f64; 4], look: &Pointed) -> Self {
         let (pw, ph) = (p.size.0 as f64, p.size.1 as f64);
         let side = (w.round().max(3.0) as usize, h.round().max(3.0) as usize);
         let channel = match look.channel {
@@ -350,7 +350,7 @@ impl Point {
         [0, 1].map(|i| ((f64::from(search[i]) * whole[i] - self.side_of(i)) / 2.0).max(0.0))
     }
 
-    pub fn step(&mut self, p: &Rgba, frame: i64) -> Found {
+    pub(crate) fn step(&mut self, p: &Rgba, frame: i64) -> Found {
         let reach = self.reach(frame);
         let half = [0, 1].map(|i| self.side_of(i) / 2.0 + reach[i]);
         let plane = Plane::around(p, self.channel, self.last, half);

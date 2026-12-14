@@ -943,7 +943,7 @@ impl Workspace {
         }
         let prefs = bridge::ask().preferences().unwrap_or_default();
         let gpu = prefs.gpu.acceleration;
-        self.inspector.looks().reread();
+        self.inspector.reread_looks();
         let model = |i: usize| MODELS[i].0;
         let ready = Ready {
             have: std::array::from_fn(|i| file_of(model(i)).is_none_or(|f| bridge::ask().has(f))),
@@ -1043,7 +1043,7 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let looks = self.inspector.looks().of(LookKind::Subtitles).to_vec();
+        let looks = self.inspector.looks(LookKind::Subtitles).to_vec();
         let mut tiles = std::mem::take(&mut self.text.speech.tiles);
         let range = marked(&p);
         let span = match range {

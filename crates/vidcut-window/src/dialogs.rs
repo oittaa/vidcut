@@ -70,8 +70,16 @@ impl DialogsUi {
         true
     }
 
-    pub(crate) fn help_open(&mut self) -> &mut bool {
-        &mut self.help.open
+    pub(crate) fn help_open(&self) -> bool {
+        self.help.open
+    }
+
+    pub(crate) fn show_help(&mut self, on: bool) {
+        self.help.open = on;
+    }
+
+    pub(crate) fn help_button(&mut self, ui: &mut eframe::egui::Ui) -> eframe::egui::Response {
+        ui.toggle_value(&mut self.help.open, "Help")
     }
 
     pub(crate) fn asking(&self) -> bool {

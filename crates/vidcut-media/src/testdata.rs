@@ -9,13 +9,8 @@ pub fn root() -> PathBuf {
         .join("vidcut-tmp")
 }
 
-pub fn fixtures_dir() -> std::io::Result<PathBuf> {
+pub(crate) fn fixtures_dir() -> std::io::Result<PathBuf> {
     let dir = root().join("fixtures");
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
-}
-
-pub fn temp_dir() -> PathBuf {
-    let temp = std::env::temp_dir();
-    vidcut_project::dirs::canonical(&temp).unwrap_or(temp)
 }

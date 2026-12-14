@@ -70,9 +70,7 @@ pub fn add(p: &mut Project, clips: &[String], name: Option<&str>) -> Result<Stri
     p.color_groups.push(ColorGroup {
         id: id.clone(),
         name,
-        pre: None,
-        post: None,
-        versions: None,
+        ..ColorGroup::default()
     });
     joined(p, clips, &id)?;
     Ok(id)

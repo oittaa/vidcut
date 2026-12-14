@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -13,7 +14,7 @@ use vidcut_project::analysis::{self, SilenceSettings};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{Clip, Clips, Marks, Media, Project, TrackKind};
 use vidcut_project::speech::Detect;
-use vidcut_project::time::{TimeSpec, format_timecode, now_ms};
+use vidcut_project::time::{RangeSpec, TimeSpec, format_timecode, now_ms};
 use vidcut_project::transcript::{self};
 
 use super::import::automation_pick;
@@ -23,7 +24,61 @@ use super::speech::*;
 use super::*;
 use vidcut_project::lookup;
 
-pub fn query(
+fn own_pictures(
+    p: &Project,
+    track: Option<&str>,
+    range: Option<&RangeSpec>,
+    playhead: Option<i64>,
+    shown: impl Fn(&Clip) -> Option<(&'static str, Value)>,
+) -> Result<Value> {
+    let (a, b) = match range {
+        Some(r) => ctx(p, playhead).range(r)?,
+        None => (0, i64::MAX),
+    };
+    if let Some(id) = track
+        && p.track(id).is_none_or(|t| t.kind != TrackKind::Video)
+    {
+        return Err(Error::not_found(format!("no video track {id}")));
+    }
+    let mut rows = Vec::new();
+    for t in p
+        .tracks
+        .iter()
+        .filter(|t| track.is_none_or(|id| *id == t.id))
+    {
+        for c in t.every_clip().filter(|c| c.start < b && c.end() > a) {
+            let Some((name, value)) = shown(c) else {
+                continue;
+            };
+            rows.push(json!({
+                "clip": c.id,
+                "track": t.id,
+                "start": c.start,
+                "end": c.end(),
+                "start_tc": p.timecode(c.start),
+                "end_tc": p.timecode(c.end()),
+                "enabled": c.enabled,
+                name: value,
+            }));
+        }
+    }
+    Ok(json!(rows))
+}
+
+fn shown_timeline<'a>(
+    p: &'a Project,
+    timeline: Option<&str>,
+    playhead: Option<i64>,
+) -> Result<(Cow<'a, Project>, Option<i64>)> {
+    let Some(q) = timeline else {
+        return Ok((Cow::Borrowed(p), playhead));
+    };
+    let mut view = p.clone();
+    ops::timelines::open(&mut view, q)?;
+    Ok((Cow::Owned(view), None))
+}
+
+pub(crate) fn query(
     p: &Project,
     history: &Labels,
     request: &Request,
@@ -357,68 +412,15 @@ pub fn query(
             ops::motion::list(p, ids.as_deref(), at, *samples)?
         }
         Request::Picture(PictureCommand::TitlesList { track, range }) => {
-            let (a, b) = match range {
-                Some(r) => ctx(p, playhead).range(r)?,
-                None => (0, i64::MAX),
-            };
-            if let Some(id) = track
-                && p.track(id).is_none_or(|t| t.kind != TrackKind::Video)
-            {
-                return Err(Error::not_found(format!("no video track {id}")));
-            }
-            json!(
-                p.tracks
-                    .iter()
-                    .filter(|t| track.as_ref().is_none_or(|id| *id == t.id))
-                    .flat_map(|t| t.every_clip().map(move |c| (t, c)))
-                    .filter(|(_, c)| c.start < b && c.end() > a)
-                    .filter_map(|(t, c)| {
-                        let title = c.title.as_ref()?;
-                        Some(json!({
-                            "clip": c.id,
-                            "track": t.id,
-                            "start": c.start,
-                            "end": c.end(),
-                            "start_tc": tc(c.start),
-                            "end_tc": tc(c.end()),
-                            "enabled": c.enabled,
-                            "title": title,
-                        }))
-                    })
-                    .collect::<Vec<_>>()
-            )
+            let title = |c: &Clip| Some(("title", json!(c.title.as_ref()?)));
+            own_pictures(p, track.as_deref(), range.as_ref(), playhead, title)?
         }
         Request::Picture(PictureCommand::GeneratorsList { track, range }) => {
-            let (a, b) = match range {
-                Some(r) => ctx(p, playhead).range(r)?,
-                None => (0, i64::MAX),
+            let made = |c: &Clip| {
+                let g = c.generator.as_ref()?;
+                Some(("generator", json!(vidcut_project::generators::shown(g))))
             };
-            if let Some(id) = track
-                && p.track(id).is_none_or(|t| t.kind != TrackKind::Video)
-            {
-                return Err(Error::not_found(format!("no video track {id}")));
-            }
-            json!(
-                p.tracks
-                    .iter()
-                    .filter(|t| track.as_ref().is_none_or(|id| *id == t.id))
-                    .flat_map(|t| t.every_clip().map(move |c| (t, c)))
-                    .filter(|(_, c)| c.start < b && c.end() > a)
-                    .filter_map(|(t, c)| {
-                        let g = c.generator.as_ref()?;
-                        Some(json!({
-                            "clip": c.id,
-                            "track": t.id,
-                            "start": c.start,
-                            "end": c.end(),
-                            "start_tc": tc(c.start),
-                            "end_tc": tc(c.end()),
-                            "enabled": c.enabled,
-                            "generator": vidcut_project::generators::shown(g),
-                        }))
-                    })
-                    .collect::<Vec<_>>()
-            )
+            own_pictures(p, track.as_deref(), range.as_ref(), playhead, made)?
         }
         Request::Subtitles(SubtitlesCommand::SubtitlesList { track, range }) => {
             let (a, b) = match range {
@@ -863,17 +865,8 @@ pub fn query(
             timeline,
             auto_select,
         }) => {
-            let owned;
-            let src = match timeline {
-                Some(q) => {
-                    let mut view = p.clone();
-                    ops::timelines::open(&mut view, q)?;
-                    owned = view;
-                    &owned
-                }
-                None => p,
-            };
-            let at = if timeline.is_some() { None } else { playhead };
+            let (src, at) = &shown_timeline(p, timeline.as_deref(), playhead)?;
+            let at = *at;
             match (clips, range, cues) {
                 (Some(clips), None, None) => {
                     let ids = resolve_clips(src, &clips.to_vec(), at)?;
@@ -899,17 +892,8 @@ pub fn query(
             timeline,
             auto_select,
         }) => {
-            let owned;
-            let src = match timeline {
-                Some(q) => {
-                    let mut view = p.clone();
-                    ops::timelines::open(&mut view, q)?;
-                    owned = view;
-                    &owned
-                }
-                None => p,
-            };
-            let at = if timeline.is_some() { None } else { playhead };
+            let (src, at) = &shown_timeline(p, timeline.as_deref(), playhead)?;
+            let at = *at;
             let c = ctx(src, at);
             let mut resolved = Vec::with_capacity(ranges.len());
             for r in ranges {
@@ -1060,9 +1044,7 @@ pub fn query(
             | PictureCommand::PluginsRescan { .. },
         )
         | Request::Project(ProjectCommand::EncodersList { .. } | ProjectCommand::DecodersList {})
-        | Request::Window(
-            WindowCommand::ViewerGuides { .. } | WindowCommand::ViewerScopes { .. },
-        )
+        | Request::Window(WindowCommand::ViewerGuides(_) | WindowCommand::ViewerScopes(_))
         | Request::Picture(PictureCommand::EffectsFavorites { .. })
         | Request::Media(
             MediaCommand::VoicesList {}
@@ -1533,7 +1515,7 @@ pub(super) fn media_json(p: &Project, m: &Media, env: &dyn Env, proxies: &Path) 
     v
 }
 
-pub fn clip_json(p: &Project, c: &Clip, media: Option<&Media>, track: &str) -> Value {
+pub(crate) fn clip_json(p: &Project, c: &Clip, media: Option<&Media>, track: &str) -> Value {
     let mut v = json!({
         "type": "clip",
         "id": c.id,

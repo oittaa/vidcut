@@ -28,7 +28,7 @@ pub(crate) struct HistoryMeta {
     pub steps: usize,
     pub next: u64,
     pub generation: u64,
-    pub external_dirty: bool,
+    pub(crate) external_dirty: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -460,65 +460,6 @@ impl HistoryDb {
             }
         }
         Ok((undo, redo))
-    }
-
-    pub(crate) fn top_labels(&self, n: usize, m: usize) -> Result<(Vec<String>, Vec<String>)> {
-        self.read(|conn| {
-            let meta = Self::read_meta_in(conn)?;
-            let n = n.min(meta.undo);
-            let m = m.min(meta.redo);
-            let d = meta.undo;
-            let mut undo = Vec::with_capacity(n);
-            let mut before_seq = i64::MAX;
-            for offset in 0..n {
-                let pos = (d - offset) as i64;
-                let (seq, label): (i64, String) = conn
-                    .query_row(
-                        "SELECT seq, label FROM history_events \
-                         WHERE kind = 0 AND at_pos = ?1 AND seq < ?2 \
-                         ORDER BY seq DESC LIMIT 1",
-                        params![pos, before_seq],
-                        |r| Ok((r.get(0)?, r.get(1)?)),
-                    )
-                    .optional()
-                    .map_err(|e| db_err(&self.path, e))?
-                    .ok_or_else(|| Error::internal("fewer steps to undo than the file says"))?;
-                undo.push(label);
-                before_seq = seq;
-            }
-            let mut redo = Vec::with_capacity(m);
-            if m > 0 {
-                let first_pos = (d + 1) as i64;
-                let (mut since, label): (i64, String) = conn
-                    .query_row(
-                        "SELECT seq, label FROM history_events \
-                         WHERE kind = 0 AND at_pos = ?1 \
-                         ORDER BY seq DESC LIMIT 1",
-                        params![first_pos],
-                        |r| Ok((r.get(0)?, r.get(1)?)),
-                    )
-                    .optional()
-                    .map_err(|e| db_err(&self.path, e))?
-                    .ok_or_else(|| Error::internal("fewer steps to redo than the file says"))?;
-                redo.push(label);
-                for pos in d + 2..=d + m {
-                    let (seq, label): (i64, String) = conn
-                        .query_row(
-                            "SELECT seq, label FROM history_events \
-                             WHERE kind = 0 AND at_pos = ?1 AND seq > ?2 \
-                             ORDER BY seq DESC LIMIT 1",
-                            params![pos as i64, since],
-                            |r| Ok((r.get(0)?, r.get(1)?)),
-                        )
-                        .optional()
-                        .map_err(|e| db_err(&self.path, e))?
-                        .ok_or_else(|| Error::internal("fewer steps to redo than the file says"))?;
-                    redo.push(label);
-                    since = seq;
-                }
-            }
-            Ok((undo, redo))
-        })
     }
 
     pub(crate) fn between(

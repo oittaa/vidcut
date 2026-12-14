@@ -1,13 +1,13 @@
-pub const BITS: usize = 20;
+const BITS: usize = 20;
 
 const LOW: u8 = 16;
 const HIGH: u8 = 235;
 const MID: u8 = 128;
 const MIN_CONTRAST: i32 = 40;
 
-pub const MAX_INDEX: u32 = (1 << BITS) - 1;
+const MAX_INDEX: u32 = (1 << BITS) - 1;
 
-pub fn paint(index: u32, luma: &mut [u8], width: usize, height: usize, stride: usize) {
+pub(crate) fn paint(index: u32, luma: &mut [u8], width: usize, height: usize, stride: usize) {
     assert!(
         index <= MAX_INDEX,
         "barcode index {index} exceeds {MAX_INDEX}"
@@ -34,7 +34,7 @@ pub fn paint(index: u32, luma: &mut [u8], width: usize, height: usize, stride: u
     }
 }
 
-pub fn read(luma: &[u8], width: usize, height: usize, stride: usize) -> Option<u32> {
+pub(crate) fn read(luma: &[u8], width: usize, height: usize, stride: usize) -> Option<u32> {
     read_with(width, height, |x, y| luma[y * stride + x])
 }
 
@@ -52,7 +52,7 @@ fn read_packed(
     })
 }
 
-pub fn read_with(width: usize, height: usize, px: impl Fn(usize, usize) -> u8) -> Option<u32> {
+fn read_with(width: usize, height: usize, px: impl Fn(usize, usize) -> u8) -> Option<u32> {
     if width < BITS * 4 || height < 8 {
         return None;
     }

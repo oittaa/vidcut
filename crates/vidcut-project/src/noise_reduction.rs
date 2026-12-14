@@ -14,7 +14,7 @@ pub const LEVEL_DB: RangeInclusive<f64> = -6.0..=18.0;
 pub const NOISE_RISE_DB: f64 = 3.0;
 pub const ATTACK_TO_RISE: f64 = 5.0;
 
-pub fn memory_secs(n: &NoiseReduction, db: f64) -> f64 {
+pub(crate) fn memory_secs(n: &NoiseReduction, db: f64) -> f64 {
     db / NOISE_RISE_DB * n.attack_ms * ATTACK_TO_RISE / 1000.0
 }
 

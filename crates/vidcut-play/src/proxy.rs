@@ -25,8 +25,8 @@ pub struct ProxyEncoder {
     pub kind: EncoderChoice,
     pub device: Option<String>,
     pub ten_bit: bool,
-    pub chroma_422: bool,
-    pub chroma_444: bool,
+    pub(crate) chroma_422: bool,
+    pub(crate) chroma_444: bool,
 }
 
 impl ProxyEncoder {

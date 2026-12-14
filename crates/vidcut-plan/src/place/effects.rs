@@ -667,17 +667,7 @@ impl Working {
             .map(|graded| Self::of_graded(graded, back, on))
     }
 
-    pub fn overlaid(
-        g: &vidcut_project::model::Grade,
-        node: u32,
-        back: [f64; 8],
-        on: OnFrame,
-    ) -> Option<Self> {
-        vidcut_project::grade::Graded::overlaid(g, node)
-            .map(|graded| Self::of_graded(graded, back, on))
-    }
-
-    pub fn overlaid_at(
+    pub(crate) fn overlaid_at(
         g: &vidcut_project::model::Grade,
         node: u32,
         source: i64,
@@ -701,7 +691,7 @@ impl Working {
         }
     }
 
-    pub fn at_frame_size(&self) -> bool {
+    pub(crate) fn at_frame_size(&self) -> bool {
         match &self.work {
             Work::Sharpen(_) => true,
             Work::Grade { graded, .. } => graded.passes.iter().any(|p| {

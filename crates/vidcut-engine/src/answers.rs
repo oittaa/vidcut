@@ -30,7 +30,7 @@ use vidcut_bridge::{Edits, Models, OtioFile};
 
 use crate::env::AvEnv;
 
-pub struct Answers;
+pub(crate) struct Answers;
 
 impl vidcut_bridge::Ask for Answers {}
 

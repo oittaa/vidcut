@@ -410,17 +410,6 @@ fn normalize_flags(raw: &[String]) -> Result<Vec<String>> {
     Ok(out)
 }
 
-pub fn paste(
-    p: &mut Project,
-    from: &[Clip],
-    ids: &[String],
-    attributes: &[ClipAttribute],
-    timing: PasteKeyTiming,
-    ripple: bool,
-) -> Result<()> {
-    paste_with_flags(p, from, ids, attributes, timing, ripple, None)
-}
-
 pub fn paste_with_flags(
     p: &mut Project,
     from: &[Clip],

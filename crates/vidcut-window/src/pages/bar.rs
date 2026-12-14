@@ -148,7 +148,7 @@ impl Workspace {
             }
             Item::NoPreview => ui.label(RichText::new("no preview").color(theme::colors().error)),
             Item::Jobs => self.jobs_button(ui),
-            Item::Transcription => ui.toggle_value(self.text.transcription_open(), "Transcription"),
+            Item::Transcription => self.text.transcription_button(ui),
             Item::Media if self.desk.page == Page::Edit => {
                 self.pages.left_button(ui, EditLeft::Media, "Media")
             }
@@ -172,7 +172,7 @@ impl Workspace {
                 ui.toggle_value(&mut self.pages.edit.inspector, "Inspector")
             }
             Item::Inspector => ui.toggle_value(&mut self.pages.audio.inspector, "Inspector"),
-            Item::Help => ui.toggle_value(self.dialogs.help_open(), "Help"),
+            Item::Help => self.dialogs.help_button(ui),
             Item::Palette => {
                 let r = ui
                     .selectable_label(

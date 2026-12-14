@@ -1,10 +1,10 @@
-use crate::bridge::{GuiChange, GuiState, Snapshot};
+use crate::bridge::{GuiChange, GuiState, Snapshot, Strips};
 use crate::shortcuts::Fired;
 use crate::theme;
 use crate::timeline::Side;
 use crate::timeline::gesture::Gesture;
 use crate::timeline::stacked::StackedTimelines;
-use crate::timeline::tools::{Dynamic, SilenceDialog};
+use crate::timeline::tools::Dynamic;
 use crate::timeline::{ActiveDrag, Board, EditSel, Options, TimelineView};
 use crate::workspace::Workspace;
 use crate::workspace::follow_selection;
@@ -12,6 +12,7 @@ use eframe::egui;
 use eframe::egui::RichText;
 use serde_json::Value;
 use serde_json::json;
+use std::collections::HashSet;
 use vidcut_commands::EditTool;
 use vidcut_commands::Page;
 use vidcut_project::lookup;
@@ -378,16 +379,29 @@ impl TimelineView {
         self.board = board;
     }
 
-    pub(crate) fn board(&mut self) -> &mut Board {
-        &mut self.board
+    pub(crate) fn begin_tiles(
+        &mut self,
+        (strips, render): (&mut dyn Strips, &eframe::egui_wgpu::RenderState),
+        p: Option<&Project>,
+        thumbs: &HashSet<String>,
+    ) {
+        crate::tiles::begin_frame(strips, (render, &mut self.board), p, thumbs);
     }
 
     pub(crate) fn drag(&self) -> Option<&ActiveDrag> {
         self.drag.as_ref()
     }
 
-    pub(crate) fn drag_mut(&mut self) -> Option<&mut ActiveDrag> {
-        self.drag.as_mut()
+    pub(crate) fn move_press(&mut self, to: impl Fn(egui::Pos2) -> egui::Pos2) {
+        if let Some(d) = &mut self.drag {
+            d.drag.press = to(d.drag.press);
+        }
+    }
+
+    pub(crate) fn drag_is_source_clip(&mut self) {
+        if let Some(d) = &mut self.drag {
+            d.drag.from_source_clip = true;
+        }
     }
 
     pub(crate) fn dynamic(&self) -> Option<&Dynamic> {
@@ -422,8 +436,17 @@ impl TimelineView {
         self.project.as_ref() == project
     }
 
-    pub(crate) fn silence(&mut self) -> Option<&mut SilenceDialog> {
-        self.silence.as_mut()
+    pub(crate) fn stripe_steps(&self) -> Option<(bool, bool)> {
+        (self.silence.as_ref()).map(|d| (d.can_undo(), d.can_redo()))
+    }
+
+    pub(crate) fn step_stripes(&mut self, redo: bool) -> bool {
+        match (&mut self.silence, redo) {
+            (Some(d), false) => d.undo(),
+            (Some(d), true) => d.redo(),
+            (None, _) => return false,
+        }
+        true
     }
 
     pub(crate) fn stacked(&self) -> &StackedTimelines {

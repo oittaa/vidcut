@@ -95,7 +95,7 @@ pub struct ViewerHandle {
 const IDLE: Duration = Duration::from_millis(100);
 
 impl Viewer {
-    pub fn start(card: &Card, wake: Wake) -> Self {
+    pub(crate) fn start(card: &Card, wake: Wake) -> Self {
         let shared = Arc::new(Shared {
             state: Mutex::default(),
             wake: Condvar::new(),
@@ -149,7 +149,7 @@ impl Viewer {
         }
     }
 
-    pub fn handle(&self) -> ViewerHandle {
+    pub(crate) fn handle(&self) -> ViewerHandle {
         self.handle.clone()
     }
 }
@@ -199,27 +199,27 @@ impl vidcut_bridge::Viewer for Viewer {
 }
 
 impl ViewerHandle {
-    pub fn attach(&self, engine: Option<Engine>) {
+    pub(crate) fn attach(&self, engine: Option<Engine>) {
         self.shared.change(|s| s.engine = engine);
     }
 
-    pub fn present(&self, done: Presented) {
+    pub(crate) fn present(&self, done: Presented) {
         self.shared.change(|s| s.tasks.push(Task::Present(done)));
     }
 
-    pub fn capture(&self, done: Capture) {
+    pub(crate) fn capture(&self, done: Capture) {
         self.shared.change(|s| s.tasks.push(Task::Capture(done)));
     }
 
-    pub fn wake(&self) {
+    pub(crate) fn wake(&self) {
         self.shared.change(|_| {});
     }
 
-    pub fn stats(&self) -> ViewerStats {
+    pub(crate) fn stats(&self) -> ViewerStats {
         self.shared.lock().stats.clone()
     }
 
-    pub fn gpu_pictures(&self) -> GpuPictures {
+    pub(crate) fn gpu_pictures(&self) -> GpuPictures {
         self.gpu_pictures.clone()
     }
 }

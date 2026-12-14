@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use vidcut_project::lru::Lru;
 use vidcut_project::model::TimelineSpace;
 
-use super::{Gpu, Screen, Wide, begin, transfer_of};
+use super::{Gpu, Screen, Wide, begin, pipes, transfer_of};
 use vidcut_media::card::shared::{self, Shared};
 use vidcut_media::card::{carried, checked, held};
 use vidcut_media::cuda::{CudaDevice, CudaFrames, PlaneCopy};
@@ -63,36 +63,13 @@ pub(super) struct Encoders {
 
 impl Encoders {
     pub(super) fn new(device: &wgpu::Device, shader: &wgpu::ShaderModule) -> Self {
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("vidcut encoding"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 9,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 10,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-            ],
-        });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("vidcut encoding"),
-            bind_group_layouts: &[Some(&layout)],
-            immediate_size: 0,
-        });
+        let stage = wgpu::ShaderStages::FRAGMENT;
+        let entries = [
+            pipes::texture(stage, true, 9),
+            pipes::uniform(stage, false, 10),
+        ];
+        let layout = pipes::group(device, "vidcut encoding", &entries);
+        let pipes_layout = pipes::layout(device, "vidcut encoding", &[&layout]);
         let uints = FORMATS.iter().map(|&f| (f, "fs_encode"));
         let unorms = FORMATS.iter().map(|&f| (unorm(f), "fs_encode_unorm"));
         let floats = [
@@ -105,31 +82,9 @@ impl Encoders {
             .chain(floats)
             .filter_map(|(format, entry)| {
                 let made = checked(device, || {
-                    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                        label: Some("vidcut encoding"),
-                        layout: Some(&pipeline_layout),
-                        vertex: wgpu::VertexState {
-                            module: shader,
-                            entry_point: Some("vs"),
-                            compilation_options: Default::default(),
-                            buffers: &[],
-                        },
-                        primitive: wgpu::PrimitiveState::default(),
-                        depth_stencil: None,
-                        multisample: wgpu::MultisampleState::default(),
-                        fragment: Some(wgpu::FragmentState {
-                            module: shader,
-                            entry_point: Some(entry),
-                            compilation_options: Default::default(),
-                            targets: &[Some(wgpu::ColorTargetState {
-                                format,
-                                blend: None,
-                                write_mask: wgpu::ColorWrites::ALL,
-                            })],
-                        }),
-                        multiview_mask: None,
-                        cache: None,
-                    })
+                    let label = "vidcut encoding";
+                    let layout = Some(&pipes_layout);
+                    pipes::drawing(device, label, layout, (shader, entry), (format, None))
                 });
                 made.ok().map(|pipeline| (format, pipeline))
             })

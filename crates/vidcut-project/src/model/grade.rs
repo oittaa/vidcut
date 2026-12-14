@@ -14,7 +14,7 @@ use super::*;
 /// picture that comes into the grade. While a corrector or a splitter has
 /// an empty input, a parallel mixer, a layer mixer or a combiner has no
 /// input with a link, or nothing goes out, the grade does nothing.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Grade {
     /// The nodes, in the order of their numbers.
     pub nodes: Vec<GradeNode>,
@@ -125,9 +125,7 @@ impl Grade {
         Self {
             nodes: vec![GradeNode::corrector(source, [0.0, 0.0], frame)],
             output: Some(GradeLink::picture(1)),
-            alpha: None,
-            layers: Vec::new(),
-            kept_layers: Vec::new(),
+            ..Self::default()
         }
     }
 
@@ -160,7 +158,7 @@ impl Grade {
         }
     }
 
-    pub fn each_follow<'a>(&'a self, f: &mut impl FnMut(&'a PathFollow)) {
+    pub(crate) fn each_follow<'a>(&'a self, f: &mut impl FnMut(&'a PathFollow)) {
         for d in &self.nodes {
             d.windows
                 .iter()
@@ -226,7 +224,7 @@ impl Grade {
         whole
     }
 
-    pub fn padded(&self, n: usize, frame: [f64; 2]) -> Grade {
+    pub(crate) fn padded(&self, n: usize, frame: [f64; 2]) -> Grade {
         let mut whole = self.clone();
         if whole.layers.len() + 1 < n {
             whole.layers.resize_with(n - 1, || Self::usual(frame));
@@ -286,7 +284,7 @@ impl Grade {
         }
     }
 
-    pub fn expanded_len(&self) -> u32 {
+    fn expanded_len(&self) -> u32 {
         match self.has_compound() {
             true => expand_compounds(self.own(), 0).last(),
             false => self.last(),
@@ -297,7 +295,7 @@ impl Grade {
         std::iter::once(&mut self.output).chain(self.alpha.as_mut().map(|a| &mut a.link))
     }
 
-    pub fn has_compound(&self) -> bool {
+    fn has_compound(&self) -> bool {
         self.nodes
             .iter()
             .any(|d| matches!(d.tool, GradeTool::Compound { .. }))
@@ -981,7 +979,7 @@ impl GradeWindow {
         }
     }
 
-    pub fn fixed(frame: [f64; 2]) -> Vec<Self> {
+    pub(crate) fn fixed(frame: [f64; 2]) -> Vec<Self> {
         WindowKind::ALL
             .map(|kind| Self {
                 on: false,
@@ -1116,7 +1114,7 @@ pub enum MaskQuality {
 }
 
 impl MaskQuality {
-    pub fn is_usual(&self) -> bool {
+    pub(crate) fn is_usual(&self) -> bool {
         *self == Self::default()
     }
 }
@@ -1163,7 +1161,7 @@ impl Default for MaskFinesse {
 }
 
 impl MaskFinesse {
-    pub fn is_usual(&self) -> bool {
+    pub(crate) fn is_usual(&self) -> bool {
         *self == Self::default()
     }
 }
@@ -1310,7 +1308,7 @@ impl Default for DynamicsProfile {
 }
 
 impl DynamicsProfile {
-    pub fn is_usual(&self) -> bool {
+    pub(crate) fn is_usual(&self) -> bool {
         *self == Self::default()
     }
 }
@@ -1485,7 +1483,7 @@ impl Default for MatteTransform {
 }
 
 impl MatteTransform {
-    pub const PAN_UNIT: f64 = 4096.0;
+    const PAN_UNIT: f64 = 4096.0;
     pub const SCALE: (f64, f64) = Sizing::SCALE;
     pub const REACH: f64 = Sizing::REACH * Self::PAN_UNIT;
 
@@ -1497,7 +1495,7 @@ impl MatteTransform {
         *v == 1.0
     }
 
-    pub fn is_usual(&self) -> bool {
+    pub(crate) fn is_usual(&self) -> bool {
         *self == Self::default()
     }
 
@@ -1557,7 +1555,7 @@ impl MatteNode {
         }
     }
 
-    pub fn active_transform(&self) -> Option<MatteTransform> {
+    pub(crate) fn active_transform(&self) -> Option<MatteTransform> {
         (!self.lock).then_some(self.transform)
     }
 }
@@ -1581,7 +1579,7 @@ impl GradeTool {
         }
     }
 
-    pub fn compound_mut(&mut self) -> Option<&mut Grade> {
+    pub(crate) fn compound_mut(&mut self) -> Option<&mut Grade> {
         match self {
             Self::Compound { grade } => Some(grade),
             _ => None,
@@ -1771,11 +1769,11 @@ impl Default for Corrector {
 
 pub type CustomCurves = [Vec<[f64; 2]>; 4];
 
-pub type CurveHandles = Vec<[[f64; 2]; 2]>;
+type CurveHandles = Vec<[[f64; 2]; 2]>;
 
 pub type CustomCurveHandles = [CurveHandles; 4];
 
-pub const DEFAULT_ANCHORS: [f64; 4] = [0.2, 0.4, 0.6, 0.8];
+pub(crate) const DEFAULT_ANCHORS: [f64; 4] = [0.2, 0.4, 0.6, 0.8];
 
 pub fn custom_handles_empty(handles: &CustomCurveHandles) -> bool {
     handles.iter().all(Vec::is_empty)
@@ -1817,14 +1815,14 @@ impl SoftClip {
         *self == Self::default()
     }
 
-    pub fn channel_active(&self, c: usize) -> bool {
+    pub(crate) fn channel_active(&self, c: usize) -> bool {
         self.low[c] != Self::THRESHOLD_DEFAULT
             || self.high[c] != Self::THRESHOLD_DEFAULT
             || self.low_soft[c] != 0.0
             || self.high_soft[c] != 0.0
     }
 
-    pub fn any_active(&self) -> bool {
+    pub(crate) fn any_active(&self) -> bool {
         (0..3).any(|c| self.channel_active(c))
     }
 }
@@ -1897,14 +1895,14 @@ impl HslCurve {
     }
 }
 
-pub const HALF_TURN: f64 = 180.0;
+const HALF_TURN: f64 = 180.0;
 
 impl Corrector {
     pub fn is_usual(&self) -> bool {
         *self == Self::default()
     }
 
-    pub fn changes_nothing(&self) -> bool {
+    pub(crate) fn changes_nothing(&self) -> bool {
         let tool = self.auto_tool().is_none();
         tool && Self {
             auto_color: None,
@@ -1912,7 +1910,7 @@ impl Corrector {
         } == Self::default()
     }
 
-    pub fn auto_tool(&self) -> Option<&AutoColor> {
+    pub(crate) fn auto_tool(&self) -> Option<&AutoColor> {
         self.auto_color.as_ref().filter(|a| a.on)
     }
 
@@ -1938,7 +1936,7 @@ impl Corrector {
         }
     }
 
-    pub fn hsl_changed(&self) -> bool {
+    pub(crate) fn hsl_changed(&self) -> bool {
         HslCurve::ALL.iter().any(|c| *self.hsl(*c) != c.usual())
     }
 }

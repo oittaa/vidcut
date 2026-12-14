@@ -76,14 +76,14 @@ pub struct Model {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Direction {
+pub(crate) enum Direction {
     Most,
     Least,
     Reached,
 }
 
 impl Measure {
-    pub const fn direction(self) -> Direction {
+    pub(crate) const fn direction(self) -> Direction {
         match self {
             Self::GpuGb => Direction::Least,
             Self::Speakers => Direction::Reached,
@@ -91,7 +91,7 @@ impl Measure {
         }
     }
 
-    pub const fn key(self) -> &'static str {
+    pub(crate) const fn key(self) -> &'static str {
         match self {
             Self::AudioSecs => "audio_secs",
             Self::RequestBytes => "request_bytes",
@@ -107,7 +107,7 @@ impl Measure {
 }
 
 impl Kind {
-    pub const fn key(self) -> &'static str {
+    pub(crate) const fn key(self) -> &'static str {
         match self {
             Self::Hard => "hard",
             Self::Cap => "cap",
@@ -121,7 +121,7 @@ impl File {
         std::fs::metadata(dir.join(self.name)).is_ok_and(|m| m.len() == self.bytes)
     }
 
-    pub fn json(&self, dir: &Path) -> Value {
+    pub(crate) fn json(&self, dir: &Path) -> Value {
         json!({
             "name": self.name,
             "title": self.title,
@@ -134,7 +134,7 @@ impl File {
 }
 
 impl Limit {
-    pub fn json(&self) -> Value {
+    pub(crate) fn json(&self) -> Value {
         let source = match self.source {
             Source::Doc(url) => json!({ "doc": url }),
             Source::ModelFile => json!("model file"),
@@ -156,7 +156,7 @@ impl Model {
         self.limit(measure).map(|l| l.value)
     }
 
-    pub fn limit(&self, measure: Measure) -> Option<Limit> {
+    pub(crate) fn limit(&self, measure: Measure) -> Option<Limit> {
         self.limits.iter().find(|l| l.measure == measure).copied()
     }
 
@@ -392,7 +392,7 @@ pub const MOSS_GGUF: File = File {
     sha256: "2f9039f1f06c7795de78f45ec1abea2712e881eb0f5c7ff8a080e66e1a3ce015",
 };
 
-pub static PARAKEET_ULTRA: Model = Model {
+static PARAKEET_ULTRA: Model = Model {
     id: "parakeet-ultra",
     times: Some(Timing::Words),
     title: SpeechModel::ParakeetUltra.title(),
@@ -406,7 +406,7 @@ pub static PARAKEET_ULTRA: Model = Model {
     price: None,
 };
 
-pub static QWEN3_ASR: Model = Model {
+static QWEN3_ASR: Model = Model {
     id: "qwen3-asr",
     times: Some(Timing::Pauses),
     title: SpeechModel::Qwen3Asr.title(),
@@ -429,7 +429,7 @@ pub static QWEN3_ASR: Model = Model {
     price: None,
 };
 
-pub static WHISPER_LARGE_V3: Model = Model {
+static WHISPER_LARGE_V3: Model = Model {
     id: "whisper-large-v3",
     times: Some(Timing::Phrases),
     title: SpeechModel::WhisperLargeV3.title(),
@@ -448,7 +448,7 @@ pub static WHISPER_LARGE_V3: Model = Model {
     price: None,
 };
 
-pub static SILERO_VAD: Model = Model {
+static SILERO_VAD: Model = Model {
     id: "silero-vad",
     times: None,
     title: "Silero VAD v6.2",
@@ -475,7 +475,7 @@ pub static SORTFORMER: Model = Model {
     price: None,
 };
 
-pub static MOSS: Model = Model {
+static MOSS: Model = Model {
     id: "moss",
     times: None,
     title: "MOSS speaker detection",
@@ -486,7 +486,7 @@ pub static MOSS: Model = Model {
     price: None,
 };
 
-pub const XAI_LANGUAGES: [&str; 38] = [
+const XAI_LANGUAGES: [&str; 38] = [
     "ar", "bs", "bg", "yue", "ca", "zh", "hr", "cs", "da", "nl", "en", "fil", "fi", "fr", "de",
     "el", "hi", "hu", "id", "it", "ja", "ko", "mk", "ms", "nb", "fa", "pl", "pt", "ro", "ru", "sk",
     "es", "sv", "th", "tr", "uk", "ur", "vi",
@@ -583,7 +583,7 @@ pub const XAI_SERVICE: Service = Service {
     model: "grok-voice-transcribe-2.0",
 };
 
-pub const XAI_REQUEST_BYTES: u64 = 500_000_000;
+const XAI_REQUEST_BYTES: u64 = 500_000_000;
 
 pub const GOOGLE_SERVICE: Service = Service {
     url: "https://generativelanguage.googleapis.com",
@@ -615,7 +615,7 @@ pub static XAI: Model = Model {
     }),
 };
 
-pub static GOOGLE: Model = Model {
+static GOOGLE: Model = Model {
     id: "google",
     times: Some(Timing::Words),
     title: SpeechModel::Google.title(),
@@ -646,7 +646,7 @@ pub const DPDFNET_ONNX: File = File {
     sha256: "7f0575a5cec0ba4ffd8f8bd657e06d007e4ccdd955d76faab922b9d3291dc14b",
 };
 
-pub static DPDFNET: Model = Model {
+static DPDFNET: Model = Model {
     id: "dpdfnet",
     times: None,
     title: "DPDFNet voice isolation",
@@ -782,7 +782,7 @@ pub const NANOVSR_WEIGHTS: File = File {
     sha256: "42a53e1dc9b928947ea9cea85d7dd6f7bd82b325e92374dc1946d2cbcadf31bc",
 };
 
-pub static NANOVSR: Model = Model {
+static NANOVSR: Model = Model {
     id: "nanovsr",
     times: None,
     title: "NanoVSR 5.4M",
@@ -856,7 +856,7 @@ pub static FLASHVSR: Model = Model {
     price: None,
 };
 
-pub const RIFE_WEIGHTS: File = File {
+const RIFE_WEIGHTS: File = File {
     name: "rife-4.25/flownet.pkl",
     title: "RIFE 4.25 frame interpolation",
     url: "https://huggingface.co/Upsampler/rife-4-25/resolve/f0fcc3b4c1d3a536baef3b496a235b7128a497c6/flownet.pkl",
@@ -875,7 +875,7 @@ pub static RIFE: Model = Model {
     price: None,
 };
 
-pub const EMA_VFI_WEIGHTS: File = File {
+const EMA_VFI_WEIGHTS: File = File {
     name: "ema-vfi/ours_t.pkl",
     title: "EMA-VFI frame interpolation",
     url: "https://huggingface.co/xmanifold/emavfi/resolve/f851d08d1f995fc1bbbdd0cba3752ec80a97529b/ours_t.pkl",
@@ -894,7 +894,7 @@ pub static EMA_VFI: Model = Model {
     price: None,
 };
 
-pub const SAM21_TINY_WEIGHTS: File = File {
+const SAM21_TINY_WEIGHTS: File = File {
     name: "sam2.1/sam2.1_hiera_tiny.pt",
     title: "SAM 2.1 tiny subject mask",
     url: "https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_tiny.pt",
@@ -913,7 +913,7 @@ pub static SAM21_TINY: Model = Model {
     price: None,
 };
 
-pub const SAM21_LARGE_WEIGHTS: File = File {
+const SAM21_LARGE_WEIGHTS: File = File {
     name: "sam2.1/sam2.1_hiera_large.pt",
     title: "SAM 2.1 large subject mask",
     url: "https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_large.pt",
@@ -940,7 +940,7 @@ pub const WESPEAKER_ONNX: File = File {
     sha256: "1068e4ac3a76bb9c769e6816ef30bf89363f6e966f1d938210cb8ed4038f8e93",
 };
 
-pub static WESPEAKER: Model = Model {
+static WESPEAKER: Model = Model {
     id: "wespeaker",
     times: None,
     title: "WeSpeaker CAM++",
@@ -986,7 +986,7 @@ pub fn speech(model: SpeechModel) -> &'static Model {
     }
 }
 
-pub fn speakers(model: SpeakerModel) -> Option<&'static Model> {
+pub(crate) fn speakers(model: SpeakerModel) -> Option<&'static Model> {
     match model {
         SpeakerModel::Auto => None,
         SpeakerModel::Moss => Some(&MOSS),
@@ -1081,7 +1081,7 @@ pub const PIECES: Pieces = Pieces {
     qwen3_mb_per_second: 6.0,
 };
 
-pub const TRANSCRIBE_CPP: &str = "0.5.2";
+const TRANSCRIBE_CPP: &str = "0.5.2";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Runtime {
@@ -1130,7 +1130,7 @@ fn runtime_version(v: &str) -> Option<Vec<u64>> {
     v.split('.').map(|n| n.parse().ok()).collect()
 }
 
-pub const RUNTIMES: [Runtime; 5] = [
+const RUNTIMES: [Runtime; 5] = [
     Runtime {
         lane: "windows-x86_64-cpu-vulkan",
         bytes: 17_825_819,

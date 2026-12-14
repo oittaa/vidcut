@@ -78,7 +78,11 @@ fn where_in(pieces: &[Piece], t: f64) -> Option<(usize, f64)> {
         .then(|| (p.file, secs(p.from + into)))
 }
 
-pub fn transcribe(plans: &[&RenderPlan], asked: &Asked, options: &Options) -> Result<Vec<Speech>> {
+pub(crate) fn transcribe(
+    plans: &[&RenderPlan],
+    asked: &Asked,
+    options: &Options,
+) -> Result<Vec<Speech>> {
     let company = asked.model.company();
     let key = || {
         options
@@ -889,7 +893,7 @@ fn google_words(text: &str) -> Result<Got> {
     })
 }
 
-pub fn upload_folder() -> PathBuf {
+fn upload_folder() -> PathBuf {
     vidcut_project::dirs::cache().join("uploads")
 }
 

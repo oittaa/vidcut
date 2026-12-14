@@ -43,15 +43,14 @@ pub(crate) fn project_controls(
                 .num_columns(2)
                 .spacing([12.0, 6.0])
                 .show(ui, |ui| {
-                    ui.label("Decode Quality");
-                    egui::ComboBox::from_id_salt("proj-dng-quality")
-                        .selected_text(d.decode_quality.title())
-                        .show_ui(ui, |ui| {
-                            for q in RawDecodeQuality::DNG_ALL {
-                                ui.selectable_value(&mut d.decode_quality, q, q.title());
-                            }
-                        });
-                    ui.end_row();
+                    pick_row(
+                        ui,
+                        "Decode Quality",
+                        "proj-dng-quality",
+                        &mut d.decode_quality,
+                        RawDecodeQuality::DNG_ALL,
+                        |q| q.title(),
+                    );
                     ui.label("Decode Using");
                     egui::ComboBox::from_id_salt("proj-dng-using")
                         .selected_text(d.decode_using.title(RawFormat::CinemaDng))
@@ -94,15 +93,14 @@ pub(crate) fn project_controls(
                 .num_columns(2)
                 .spacing([12.0, 6.0])
                 .show(ui, |ui| {
-                    ui.label("Decode Quality");
-                    egui::ComboBox::from_id_salt("proj-braw-quality")
-                        .selected_text(b.decode_quality.title())
-                        .show_ui(ui, |ui| {
-                            for q in RawDecodeQuality::BRAW_ALL {
-                                ui.selectable_value(&mut b.decode_quality, q, q.title());
-                            }
-                        });
-                    ui.end_row();
+                    pick_row(
+                        ui,
+                        "Decode Quality",
+                        "proj-braw-quality",
+                        &mut b.decode_quality,
+                        RawDecodeQuality::BRAW_ALL,
+                        |q| q.title(),
+                    );
                     ui.label("Decode Using");
                     egui::ComboBox::from_id_salt("proj-braw-using")
                         .selected_text(b.decode_using.title(RawFormat::BlackmagicRaw))
@@ -190,25 +188,21 @@ pub(crate) fn clip_controls(
                 RawFormat::BlackmagicRaw => ClipDecodeQuality::BRAW_ALL.as_slice(),
             };
             let mut quality = now.decode_quality;
-            egui::ComboBox::from_id_salt((salt, "quality"))
-                .selected_text(quality.title())
-                .show_ui(ui, |ui| {
-                    for &q in qualities {
-                        ui.selectable_value(&mut quality, q, q.title());
-                    }
-                });
+            dialog::pick(
+                ui,
+                (salt, "quality"),
+                &mut quality,
+                qualities.iter().copied(),
+                |q| q.title(),
+            );
             edits.decode_quality = (quality != now.decode_quality).then_some(quality);
             ui.end_row();
 
             ui.label("Decode Using");
             let mut using = now.decode_using;
-            egui::ComboBox::from_id_salt((salt, "using"))
-                .selected_text(using.title(info.format))
-                .show_ui(ui, |ui| {
-                    for u in ClipDecodeUsing::ALL {
-                        ui.selectable_value(&mut using, u, u.title(info.format));
-                    }
-                });
+            dialog::pick(ui, (salt, "using"), &mut using, ClipDecodeUsing::ALL, |u| {
+                u.title(info.format)
+            });
             edits.decode_using = (using != now.decode_using).then_some(using);
             ui.end_row();
         });
@@ -242,108 +236,51 @@ fn dng_fields(
 ) -> Option<CinemaDngChange> {
     let mut edited = shown.clone();
     let s = &mut edited;
-    let mut meta = meta;
     ui.add_enabled_ui(editable, |ui| {
         egui::Grid::new(ui.scope_id().with((salt, "dng-grid")))
             .num_columns(2)
             .spacing([12.0, 5.0])
             .show(ui, |ui| {
-                ui.label("Color Science");
-                egui::ComboBox::from_id_salt((salt, "dng-cs"))
-                    .selected_text(s.color_science.title())
-                    .show_ui(ui, |ui| {
-                        for cs in RawColorScience::DNG_ALL {
-                            ui.selectable_value(&mut s.color_science, cs, cs.title());
-                        }
-                    });
-                ui.end_row();
+                pick_row(
+                    ui,
+                    "Color Science",
+                    (salt, "dng-cs"),
+                    &mut s.color_science,
+                    RawColorScience::DNG_ALL,
+                    |cs| cs.title(),
+                );
 
-                ui.label("White Balance");
-                egui::ComboBox::from_id_salt((salt, "dng-wb"))
-                    .selected_text(s.white_balance.title())
-                    .show_ui(ui, |ui| {
-                        for wb in WhiteBalancePreset::ALL {
-                            ui.selectable_value(&mut s.white_balance, wb, wb.title());
-                        }
-                    });
-                ui.end_row();
+                pick_row(
+                    ui,
+                    "White Balance",
+                    (salt, "dng-wb"),
+                    &mut s.white_balance,
+                    WhiteBalancePreset::ALL,
+                    |wb| wb.title(),
+                );
 
-                ui.label("Color Space");
-                egui::ComboBox::from_id_salt((salt, "dng-space"))
-                    .selected_text(s.color_space.title())
-                    .show_ui(ui, |ui| {
-                        for cs in DngColorSpace::ALL {
-                            ui.selectable_value(&mut s.color_space, cs, cs.title());
-                        }
-                    });
-                ui.end_row();
+                pick_row(
+                    ui,
+                    "Color Space",
+                    (salt, "dng-space"),
+                    &mut s.color_space,
+                    DngColorSpace::ALL,
+                    |cs| cs.title(),
+                );
 
-                ui.label("Gamma");
-                egui::ComboBox::from_id_salt((salt, "dng-gamma"))
-                    .selected_text(s.gamma.title())
-                    .show_ui(ui, |ui| {
-                        for g in DngGamma::ALL {
-                            ui.selectable_value(&mut s.gamma, g, g.title());
-                        }
-                    });
-                ui.end_row();
+                pick_row(
+                    ui,
+                    "Gamma",
+                    (salt, "dng-gamma"),
+                    &mut s.gamma,
+                    DngGamma::ALL,
+                    |g| g.title(),
+                );
 
-                ui.label("Exposure");
-                ui.horizontal(|ui| {
-                    let from_meta = meta.as_ref().is_some_and(|m| *m.0);
-                    ui.add_enabled(
-                        !from_meta,
-                        Number::new(&mut s.exposure)
-                            .range(EXPOSURE_RANGE)
-                            .speed(0.05)
-                            .fixed_decimals(2),
-                    );
-                    if let Some((flag, _, _)) = meta.as_mut() {
-                        ui.checkbox(flag, "Use Camera Metadata");
-                    }
-                });
-                ui.end_row();
+                light_rows(ui, (&mut s.exposure, &mut s.color_temp, &mut s.tint), meta);
+                switch_row(ui, "Highlight Recovery", &mut s.highlight_recovery);
 
-                ui.label("Color Temp");
-                ui.horizontal(|ui| {
-                    let from_meta = meta.as_ref().is_some_and(|m| *m.1);
-                    ui.add_enabled(
-                        !from_meta,
-                        Number::new(&mut s.color_temp)
-                            .range(KELVIN_RANGE)
-                            .speed(25.0)
-                            .fixed_decimals(0)
-                            .suffix(" K"),
-                    );
-                    if let Some((_, flag, _)) = meta.as_mut() {
-                        ui.checkbox(flag, "Use Camera Metadata");
-                    }
-                });
-                ui.end_row();
-
-                ui.label("Tint");
-                ui.horizontal(|ui| {
-                    let from_meta = meta.as_ref().is_some_and(|m| *m.2);
-                    ui.add_enabled(
-                        !from_meta,
-                        Number::new(&mut s.tint)
-                            .range(TINT_RANGE)
-                            .speed(0.5)
-                            .fixed_decimals(1),
-                    );
-                    if let Some((_, _, flag)) = meta.as_mut() {
-                        ui.checkbox(flag, "Use Camera Metadata");
-                    }
-                });
-                ui.end_row();
-
-                ui.label("");
-                ui.checkbox(&mut s.highlight_recovery, "Highlight Recovery");
-                ui.end_row();
-
-                ui.label("");
-                ui.checkbox(&mut s.apply_pre_tone_curve, "Apply Pre Tone Curve");
-                ui.end_row();
+                switch_row(ui, "Apply Pre Tone Curve", &mut s.apply_pre_tone_curve);
 
                 ui.label("");
                 ui.add_enabled(
@@ -382,51 +319,46 @@ fn braw_fields(
 ) -> Option<BrawChange> {
     let mut edited = shown.clone();
     let s = &mut edited;
-    let mut meta = meta;
     ui.add_enabled_ui(editable, |ui| {
         egui::Grid::new(ui.scope_id().with((salt, "braw-grid")))
             .num_columns(2)
             .spacing([12.0, 5.0])
             .show(ui, |ui| {
-                ui.label("Color Science");
-                egui::ComboBox::from_id_salt((salt, "braw-cs"))
-                    .selected_text(s.color_science.title())
-                    .show_ui(ui, |ui| {
-                        for cs in RawColorScience::BRAW_ALL {
-                            ui.selectable_value(&mut s.color_science, cs, cs.title());
-                        }
-                    });
-                ui.end_row();
+                pick_row(
+                    ui,
+                    "Color Science",
+                    (salt, "braw-cs"),
+                    &mut s.color_science,
+                    RawColorScience::BRAW_ALL,
+                    |cs| cs.title(),
+                );
 
-                ui.label("White Balance");
-                egui::ComboBox::from_id_salt((salt, "braw-wb"))
-                    .selected_text(s.white_balance.title())
-                    .show_ui(ui, |ui| {
-                        for wb in WhiteBalancePreset::ALL {
-                            ui.selectable_value(&mut s.white_balance, wb, wb.title());
-                        }
-                    });
-                ui.end_row();
+                pick_row(
+                    ui,
+                    "White Balance",
+                    (salt, "braw-wb"),
+                    &mut s.white_balance,
+                    WhiteBalancePreset::ALL,
+                    |wb| wb.title(),
+                );
 
-                ui.label("Color Space");
-                egui::ComboBox::from_id_salt((salt, "braw-space"))
-                    .selected_text(s.color_space.title())
-                    .show_ui(ui, |ui| {
-                        for cs in BrawColorSpace::ALL {
-                            ui.selectable_value(&mut s.color_space, cs, cs.title());
-                        }
-                    });
-                ui.end_row();
+                pick_row(
+                    ui,
+                    "Color Space",
+                    (salt, "braw-space"),
+                    &mut s.color_space,
+                    BrawColorSpace::ALL,
+                    |cs| cs.title(),
+                );
 
-                ui.label("Gamma");
-                egui::ComboBox::from_id_salt((salt, "braw-gamma"))
-                    .selected_text(s.gamma.title())
-                    .show_ui(ui, |ui| {
-                        for g in BrawGamma::ALL {
-                            ui.selectable_value(&mut s.gamma, g, g.title());
-                        }
-                    });
-                ui.end_row();
+                pick_row(
+                    ui,
+                    "Gamma",
+                    (salt, "braw-gamma"),
+                    &mut s.gamma,
+                    BrawGamma::ALL,
+                    |g| g.title(),
+                );
 
                 ui.label("ISO");
                 let iso_choices: &[u32] = if iso_list.is_empty() {
@@ -447,62 +379,10 @@ fn braw_fields(
                     });
                 ui.end_row();
 
-                ui.label("Exposure");
-                ui.horizontal(|ui| {
-                    let from_meta = meta.as_ref().is_some_and(|m| *m.0);
-                    ui.add_enabled(
-                        !from_meta,
-                        Number::new(&mut s.exposure)
-                            .range(EXPOSURE_RANGE)
-                            .speed(0.05)
-                            .fixed_decimals(2),
-                    );
-                    if let Some((flag, _, _)) = meta.as_mut() {
-                        ui.checkbox(flag, "Use Camera Metadata");
-                    }
-                });
-                ui.end_row();
+                light_rows(ui, (&mut s.exposure, &mut s.color_temp, &mut s.tint), meta);
+                switch_row(ui, "Highlight Recovery", &mut s.highlight_recovery);
 
-                ui.label("Color Temp");
-                ui.horizontal(|ui| {
-                    let from_meta = meta.as_ref().is_some_and(|m| *m.1);
-                    ui.add_enabled(
-                        !from_meta,
-                        Number::new(&mut s.color_temp)
-                            .range(KELVIN_RANGE)
-                            .speed(25.0)
-                            .fixed_decimals(0)
-                            .suffix(" K"),
-                    );
-                    if let Some((_, flag, _)) = meta.as_mut() {
-                        ui.checkbox(flag, "Use Camera Metadata");
-                    }
-                });
-                ui.end_row();
-
-                ui.label("Tint");
-                ui.horizontal(|ui| {
-                    let from_meta = meta.as_ref().is_some_and(|m| *m.2);
-                    ui.add_enabled(
-                        !from_meta,
-                        Number::new(&mut s.tint)
-                            .range(TINT_RANGE)
-                            .speed(0.5)
-                            .fixed_decimals(1),
-                    );
-                    if let Some((_, _, flag)) = meta.as_mut() {
-                        ui.checkbox(flag, "Use Camera Metadata");
-                    }
-                });
-                ui.end_row();
-
-                ui.label("");
-                ui.checkbox(&mut s.highlight_recovery, "Highlight Recovery");
-                ui.end_row();
-
-                ui.label("");
-                ui.checkbox(&mut s.gamut_compression, "Gamut Compression");
-                ui.end_row();
+                switch_row(ui, "Gamut Compression", &mut s.gamut_compression);
 
                 ui.label("Apply LUT");
                 ui.horizontal(|ui| {
@@ -555,13 +435,68 @@ fn braw_fields(
                         BRAW_BLACK_LEVEL_RANGE,
                         0.02,
                     );
-                    ui.label("");
-                    ui.checkbox(&mut s.use_video_black_level, "Use Video Black Level");
-                    ui.end_row();
+                    switch_row(ui, "Use Video Black Level", &mut s.use_video_black_level);
                 }
             });
     });
     edited.edits_since(&shown)
+}
+
+fn light_rows(
+    ui: &mut egui::Ui,
+    (exposure, color_temp, tint): (&mut f64, &mut f64, &mut f64),
+    meta: Option<MetaFlags<'_>>,
+) {
+    let (of_exposure, of_temp, of_tint) = match meta {
+        Some((e, c, t)) => (Some(e), Some(c), Some(t)),
+        None => (None, None, None),
+    };
+    let exposure = Number::new(exposure)
+        .range(EXPOSURE_RANGE)
+        .speed(0.05)
+        .fixed_decimals(2);
+    metered_row(ui, "Exposure", exposure, of_exposure);
+    let color_temp = Number::new(color_temp)
+        .range(KELVIN_RANGE)
+        .speed(25.0)
+        .fixed_decimals(0)
+        .suffix(" K");
+    metered_row(ui, "Color Temp", color_temp, of_temp);
+    let tint = Number::new(tint)
+        .range(TINT_RANGE)
+        .speed(0.5)
+        .fixed_decimals(1);
+    metered_row(ui, "Tint", tint, of_tint);
+}
+
+fn metered_row(ui: &mut egui::Ui, label: &str, number: Number<'_>, from_camera: Option<&mut bool>) {
+    ui.label(label);
+    ui.horizontal(|ui| {
+        ui.add_enabled(from_camera.as_ref().is_none_or(|on| !**on), number);
+        if let Some(on) = from_camera {
+            ui.checkbox(on, "Use Camera Metadata");
+        }
+    });
+    ui.end_row();
+}
+
+fn switch_row(ui: &mut egui::Ui, label: &str, on: &mut bool) {
+    ui.label("");
+    ui.checkbox(on, label);
+    ui.end_row();
+}
+
+fn pick_row<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    label: &str,
+    id: impl egui::AsIdSalt,
+    value: &mut T,
+    all: impl IntoIterator<Item = T>,
+    name: impl Fn(T) -> &'static str,
+) {
+    ui.label(label);
+    dialog::pick(ui, id, value, all, name);
+    ui.end_row();
 }
 
 fn slider_row(

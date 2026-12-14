@@ -38,7 +38,7 @@ impl Shown {
     }
 }
 
-pub fn card(render: &RenderState) -> Card {
+pub(crate) fn card(render: &RenderState) -> Card {
     Card {
         device: render.device.clone(),
         queue: render.queue.clone(),
@@ -46,7 +46,7 @@ pub fn card(render: &RenderState) -> Card {
     }
 }
 
-pub struct Viewer {
+pub(crate) struct Viewer {
     pub engine: Arc<dyn bridge::Viewer>,
     render: RenderState,
     picture: Shown,
@@ -55,7 +55,7 @@ pub struct Viewer {
     shots: Shown,
 }
 
-pub struct Pictures {
+pub(crate) struct Pictures {
     pub picture: Picture,
     pub other: Option<TextureId>,
     pub scopes: ScopePictures,
@@ -64,7 +64,7 @@ pub struct Pictures {
 }
 
 impl Viewer {
-    pub fn new(render: &RenderState, engine: Arc<dyn bridge::Viewer>) -> Self {
+    pub(crate) fn new(render: &RenderState, engine: Arc<dyn bridge::Viewer>) -> Self {
         Self {
             engine,
             render: render.clone(),
@@ -75,7 +75,7 @@ impl Viewer {
         }
     }
 
-    pub fn draw(&mut self, wanted: Wanted) -> Pictures {
+    pub(crate) fn draw(&mut self, wanted: Wanted) -> Pictures {
         let two = wanted.other.is_some();
         let drawn = self.engine.draw(wanted);
         let render = &self.render;
@@ -145,19 +145,23 @@ fn node_shots(texture: TextureId, shots: Shots) -> NodeShots {
     }
 }
 
-pub struct Drawer {
+pub(crate) struct Drawer {
     pub render: RenderState,
     pub viewer: Arc<dyn bridge::Viewer>,
 }
 
-pub struct Cells {
+pub(crate) struct Cells {
     pub engine: Box<dyn bridge::Cells>,
     render: RenderState,
     shown: Vec<Shown>,
 }
 
 impl Drawer {
-    pub fn cells<'a>(&self, held: &'a mut Option<Cells>, ctx: &egui::Context) -> &'a mut Cells {
+    pub(crate) fn cells<'a>(
+        &self,
+        held: &'a mut Option<Cells>,
+        ctx: &egui::Context,
+    ) -> &'a mut Cells {
         held.get_or_insert_with(|| Cells {
             engine: self.viewer.cells(wake(ctx)),
             render: self.render.clone(),
@@ -167,7 +171,7 @@ impl Drawer {
 }
 
 impl Cells {
-    pub fn texture(&mut self, i: usize, frame: &CellFrame) -> Option<TextureId> {
+    pub(crate) fn texture(&mut self, i: usize, frame: &CellFrame) -> Option<TextureId> {
         let target = frame.picture.as_ref()?;
         if self.shown.len() <= i {
             self.shown.resize_with(i + 1, Shown::default);

@@ -42,7 +42,7 @@ fn setting(dry_run: bool) -> Result<Setting> {
     Ok(Setting { last, _file: file })
 }
 
-pub fn audio_plugin_scan_config(p: &Preferences) -> vidcut_play::plugins::ScanConfig {
+pub(crate) fn audio_plugin_scan_config(p: &Preferences) -> vidcut_play::plugins::ScanConfig {
     vidcut_play::plugins::ScanConfig {
         vst3: p.audio_plugins.vst3,
         au: p.audio_plugins.au,
@@ -52,7 +52,7 @@ pub fn audio_plugin_scan_config(p: &Preferences) -> vidcut_play::plugins::ScanCo
     }
 }
 
-pub fn load() -> Result<Preferences> {
+pub(crate) fn load() -> Result<Preferences> {
     let p = read()?;
     apply_runtime(&p);
     Ok(p)
@@ -85,7 +85,7 @@ fn load_with_own_layout_check_in(
     Ok((p, own))
 }
 
-pub fn load_with_own_layout_check() -> Result<(Preferences, bool)> {
+pub(crate) fn load_with_own_layout_check() -> Result<(Preferences, bool)> {
     let (p, own) = {
         let mut last = last_write();
         load_with_own_layout_check_in(&vidcut_project::preferences::path(), &mut last)?
@@ -94,11 +94,11 @@ pub fn load_with_own_layout_check() -> Result<(Preferences, bool)> {
     Ok((p, own))
 }
 
-pub fn filler_lists() -> BTreeMap<String, Vec<String>> {
+fn filler_lists() -> BTreeMap<String, Vec<String>> {
     read().map(|p| p.transcripts.fillers).unwrap_or_default()
 }
 
-pub fn fillers(language: &str) -> Option<Vec<String>> {
+pub(crate) fn fillers(language: &str) -> Option<Vec<String>> {
     filler_lists().remove(language)
 }
 
@@ -202,11 +202,11 @@ fn policy_of(p: &Preferences) -> Policy {
     }
 }
 
-pub fn gpu_acceleration() -> bool {
+pub(crate) fn gpu_acceleration() -> bool {
     load().map_or(true, |p| p.gpu.acceleration)
 }
 
-pub fn audio_device() -> Option<String> {
+pub(crate) fn audio_device() -> Option<String> {
     load()
         .ok()
         .map(|p| p.player.audio_device)
@@ -214,12 +214,12 @@ pub fn audio_device() -> Option<String> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GpuDecoding {
+pub(crate) struct GpuDecoding {
     pub on: bool,
     pub gpu: Option<String>,
 }
 
-pub fn gpu_decoding() -> GpuDecoding {
+pub(crate) fn gpu_decoding() -> GpuDecoding {
     let on = load().map_or(true, |p| p.gpu.acceleration && p.gpu.decoding);
     GpuDecoding {
         on,
@@ -246,7 +246,7 @@ impl std::fmt::Display for GpuDecoding {
 }
 
 impl GpuDecoding {
-    pub fn own_decoder(&self) -> Option<vidcut_media::hw::GpuDecoder> {
+    pub(crate) fn own_decoder(&self) -> Option<vidcut_media::hw::GpuDecoder> {
         self.on
             .then(vidcut_media::hw::GpuDecoder::best)
             .flatten()
@@ -254,7 +254,7 @@ impl GpuDecoding {
     }
 }
 
-pub fn player_budget() -> vidcut_play::player::Budget {
+pub(crate) fn player_budget() -> vidcut_play::player::Budget {
     let p = load().map(|p| p.player).unwrap_or_default();
     let mb = |n: u64| usize::try_from(n.saturating_mul(1 << 20)).unwrap_or(usize::MAX);
     vidcut_play::player::Budget {
@@ -266,7 +266,7 @@ pub fn player_budget() -> vidcut_play::player::Budget {
     }
 }
 
-pub fn get() -> Result<Value> {
+pub(crate) fn get() -> Result<Value> {
     let (p, ignored) = read_noting()?;
     vidcut_media::gpus::choose(&p.gpu.device);
     vidcut_media::gpus::set_decoding(p.gpu.acceleration && p.gpu.decoding);
@@ -277,7 +277,7 @@ pub fn get() -> Result<Value> {
     Ok(v)
 }
 
-pub fn reset(dry_run: bool) -> Result<Value> {
+pub(crate) fn reset(dry_run: bool) -> Result<Value> {
     let mut held = setting(dry_run)?;
     let path = vidcut_project::preferences::path();
     let backup = path.exists().then(|| free_backup(&path));
@@ -303,7 +303,7 @@ fn free_backup(path: &std::path::Path) -> PathBuf {
         .unwrap_or(first)
 }
 
-pub fn set(patch: &PreferencesPatch, dry_run: bool) -> Result<Value> {
+pub(crate) fn set(patch: &PreferencesPatch, dry_run: bool) -> Result<Value> {
     let mut held = setting(dry_run)?;
     let mut patch = patch.clone();
     if let Some(theme) = patch.appearance.as_mut().and_then(|a| a.theme.as_mut()) {
@@ -325,10 +325,13 @@ pub fn set(patch: &PreferencesPatch, dry_run: bool) -> Result<Value> {
     Ok(describe(&p))
 }
 
-pub fn set_guides(patch: vidcut_project::preferences::GuidesPatch, dry_run: bool) -> Result<Value> {
+pub(crate) fn set_guides(
+    patch: &vidcut_project::preferences::GuidesPatch,
+    dry_run: bool,
+) -> Result<Value> {
     let mut held = setting(dry_run)?;
     let mut p = load()?;
-    p.viewer.guides = p.viewer.guides.applied(&patch);
+    p.viewer.guides = p.viewer.guides.applied(patch);
     p.check()?;
     if dry_run {
         return Ok(json!({ "guides": p.viewer.guides }));
@@ -337,18 +340,21 @@ pub fn set_guides(patch: vidcut_project::preferences::GuidesPatch, dry_run: bool
     Ok(json!({ "guides": p.viewer.guides }))
 }
 
-pub fn set_scopes(patch: vidcut_project::preferences::ScopesPatch, dry_run: bool) -> Result<Value> {
+pub(crate) fn set_scopes(
+    patch: &vidcut_project::preferences::ScopesPatch,
+    dry_run: bool,
+) -> Result<Value> {
     let mut held = setting(dry_run)?;
     let mut p = load()?;
-    p.viewer.scopes = p.viewer.scopes.patched(&patch);
+    p.viewer.scopes = p.viewer.scopes.patched(patch);
     p.check()?;
-    if !dry_run && patch != Default::default() {
+    if !dry_run && *patch != Default::default() {
         write(&p, &mut held.last)?;
     }
     Ok(json!({ "scopes": p.viewer.scopes }))
 }
 
-pub fn set_favorite_effects(
+pub(crate) fn set_favorite_effects(
     add: Option<&str>,
     remove: Option<&str>,
     toggle: Option<&str>,
@@ -394,7 +400,7 @@ pub fn set_favorite_effects(
     Ok(json!({ "favorites": p.favorite_effects }))
 }
 
-pub fn bindings() -> Bindings {
+pub(crate) fn bindings() -> Bindings {
     read()
         .ok()
         .and_then(|p| bindings_of(&p).ok())
@@ -454,7 +460,7 @@ fn in_force(b: &Bindings) -> Value {
     json!({ "set": b.set_name().unwrap_or(OWN), "changed": b.any_custom() })
 }
 
-pub fn keys_list(key: Option<Combo>) -> Result<Value> {
+pub(crate) fn keys_list(key: Option<Combo>) -> Result<Value> {
     let b = bindings_of(&read()?)?;
     let rows: Vec<Value> = SHORTCUTS
         .iter()
@@ -489,7 +495,7 @@ fn keys_changed(
     Ok(out)
 }
 
-pub fn keys_set(action: Action, keys: &[Combo], dry_run: bool) -> Result<Value> {
+pub(crate) fn keys_set(action: Action, keys: &[Combo], dry_run: bool) -> Result<Value> {
     let mut held = setting(dry_run)?;
     let mut p = load()?;
     let before = bindings_of(&p)?;
@@ -497,7 +503,7 @@ pub fn keys_set(action: Action, keys: &[Combo], dry_run: bool) -> Result<Value> 
     keys_changed(&p, &before, dry_run, &mut held.last)
 }
 
-pub fn keys_reset(action: Option<Action>, dry_run: bool) -> Result<Value> {
+pub(crate) fn keys_reset(action: Option<Action>, dry_run: bool) -> Result<Value> {
     let mut held = setting(dry_run)?;
     let mut p = load()?;
     let before = bindings_of(&p)?;
@@ -505,7 +511,7 @@ pub fn keys_reset(action: Option<Action>, dry_run: bool) -> Result<Value> {
     keys_changed(&p, &before, dry_run, &mut held.last)
 }
 
-pub fn keys_sets() -> Result<Value> {
+pub(crate) fn keys_sets() -> Result<Value> {
     let b = bindings_of(&read()?)?;
     let dir = key_sets::dir();
     let listing = key_sets::all(&dir);
@@ -537,7 +543,7 @@ fn named_set(name: &str) -> Option<String> {
     (!key_sets::same(name, OWN)).then(|| name.to_string())
 }
 
-pub fn keys_use(set: &str, dry_run: bool) -> Result<Value> {
+pub(crate) fn keys_use(set: &str, dry_run: bool) -> Result<Value> {
     let mut held = setting(dry_run)?;
     let mut p = load()?;
     let before = bindings_of(&p)?;
@@ -547,7 +553,7 @@ pub fn keys_use(set: &str, dry_run: bool) -> Result<Value> {
     keys_changed(&p, &before, dry_run, &mut held.last)
 }
 
-pub fn keys_save(
+pub(crate) fn keys_save(
     name: &str,
     overwrite: bool,
     keys: Option<&Custom>,
@@ -579,7 +585,7 @@ pub fn keys_save(
     Ok(json!({ "saved": set.name, "path": path }))
 }
 
-pub fn keys_delete(name: &str, dry_run: bool) -> Result<Value> {
+pub(crate) fn keys_delete(name: &str, dry_run: bool) -> Result<Value> {
     let mut held = setting(dry_run)?;
     let mut p = load()?;
     let path = key_sets::delete(&key_sets::dir(), name, dry_run)?;
@@ -597,12 +603,12 @@ pub fn keys_delete(name: &str, dry_run: bool) -> Result<Value> {
     Ok(json!({ "deleted": name.trim(), "path": path, "was_in_force": was_in_force }))
 }
 
-pub fn keys_export(set: &str, path: &std::path::Path, dry_run: bool) -> Result<Value> {
+pub(crate) fn keys_export(set: &str, path: &std::path::Path, dry_run: bool) -> Result<Value> {
     let found = key_sets::export(&key_sets::dir(), set, path, dry_run)?;
     Ok(json!({ "exported": found.name, "path": path }))
 }
 
-pub fn keys_import(
+pub(crate) fn keys_import(
     from: &std::path::Path,
     name: Option<&str>,
     overwrite: bool,
@@ -628,11 +634,11 @@ pub fn keys_import(
     Ok(out)
 }
 
-pub fn index_layout(name: &str) -> Option<IndexColumnLayout> {
+pub(crate) fn index_layout(name: &str) -> Option<IndexColumnLayout> {
     read().ok()?.index_layouts.remove(name.trim())
 }
 
-pub fn index_layouts_list() -> Result<Value> {
+pub(crate) fn index_layouts_list() -> Result<Value> {
     let p = read()?;
     Ok(json!({
         "active": p.index_layout,
@@ -640,7 +646,7 @@ pub fn index_layouts_list() -> Result<Value> {
     }))
 }
 
-pub fn index_layouts_save(
+pub(crate) fn index_layouts_save(
     name: &str,
     columns: &[IndexColumn],
     widths: &[f32],
@@ -669,7 +675,7 @@ pub fn index_layouts_save(
     Ok(json!({ "name": name, "layout": layout }))
 }
 
-pub fn index_layouts_use(name: Option<&str>, dry_run: bool) -> Result<Value> {
+pub(crate) fn index_layouts_use(name: Option<&str>, dry_run: bool) -> Result<Value> {
     let mut held = setting(dry_run)?;
     let mut p = load()?;
     let active = name.map(str::trim).filter(|s| !s.is_empty());
@@ -694,7 +700,7 @@ pub fn index_layouts_use(name: Option<&str>, dry_run: bool) -> Result<Value> {
     Ok(json!({ "active": p.index_layout, "layout": layout }))
 }
 
-pub fn index_layouts_delete(name: &str, dry_run: bool) -> Result<Value> {
+pub(crate) fn index_layouts_delete(name: &str, dry_run: bool) -> Result<Value> {
     let mut held = setting(dry_run)?;
     let name = name.trim();
     let mut p = load()?;
@@ -751,7 +757,7 @@ fn set_layout_in(
     Ok(())
 }
 
-pub fn set_layout(locked: Option<bool>, active: Option<String>) -> Result<()> {
+pub(crate) fn set_layout(locked: Option<bool>, active: Option<String>) -> Result<()> {
     let mut held = setting(false)?;
     set_layout_in(
         &vidcut_project::preferences::path(),

@@ -72,7 +72,7 @@ pub struct ColorChoice {
     pub asked: Asked,
     pub picture: PictureShare,
     pub why: Vec<String>,
-    pub tone_mapped: i64,
+    pub(crate) tone_mapped: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -110,15 +110,6 @@ fn fixed_depth(v: &VideoSettings) -> Option<(u8, &'static str)> {
         (VideoCodec::Hevc, Some("main")) => Some((8, "the main profile is 8-bit")),
         _ => v.image_bits().map(|bits| (bits, "the profile sets it")),
     }
-}
-
-pub fn choose(
-    v: &VideoSettings,
-    share: &PictureShare,
-    can: Abilities,
-    timeline: TimelineSpace,
-) -> ColorChoice {
-    choose_output(v, share, can, timeline, None)
 }
 
 pub fn choose_output(
@@ -257,14 +248,6 @@ impl ColorChoice {
     pub fn worth_a_note(&self) -> bool {
         self.tone_mapped > 0 && self.asked.hdr != HdrMode::Sdr
     }
-
-    pub fn keep_hdr(&self, v: &VideoSettings) -> Vec<String> {
-        keep_hdr(v, self.picture.transfer())
-    }
-}
-
-pub fn keep_hdr(v: &VideoSettings, transfer: Hdr) -> Vec<String> {
-    keep_hdr_settings(v, transfer).0
 }
 
 pub fn keep_hdr_settings(v: &VideoSettings, transfer: Hdr) -> (Vec<String>, VideoSettings) {
@@ -300,6 +283,15 @@ pub fn keep_hdr_settings(v: &VideoSettings, transfer: Hdr) -> (Vec<String>, Vide
 mod tests {
     use super::*;
     use crate::export::EncoderChoice;
+
+    fn choose(
+        v: &VideoSettings,
+        share: &PictureShare,
+        can: Abilities,
+        timeline: TimelineSpace,
+    ) -> ColorChoice {
+        choose_output(v, share, can, timeline, None)
+    }
 
     fn share(pieces: &[(&str, i64)]) -> PictureShare {
         let frames = |kind: &str| pieces.iter().filter(|p| p.0 == kind).map(|p| p.1).sum();

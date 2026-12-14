@@ -158,20 +158,7 @@ pub enum WindowCommand {
     /// preferences, not the project. A field that is left out stays as it is.
     /// With no fields, toggles framing guides on or off.
     #[serde(rename = "viewer.guides")]
-    ViewerGuides {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        enabled: Option<bool>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        framing: Option<vidcut_project::preferences::Framing>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        extents: Option<bool>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        action: Option<bool>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        title: Option<bool>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        center: Option<bool>,
-    },
+    ViewerGuides(vidcut_project::preferences::GuidesPatch),
     /// The scopes of the viewer: a waveform, a parade, a vectorscope, a
     /// histogram and a CIE chromaticity scope of its picture, in the
     /// timeline color space, and the scale of the waveform, the parade and
@@ -179,123 +166,7 @@ pub enum WindowCommand {
     /// field that is left out stays as it is. With no fields, tells which
     /// scopes are on.
     #[serde(rename = "viewer.scopes")]
-    ViewerScopes {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        waveform: Option<bool>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        parade: Option<bool>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        vectorscope: Option<bool>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        scale: Option<vidcut_project::preferences::ScopeScale>,
-        /// Video Level Scopes: black at code 64 and white at code 940.
-        /// `false` is Data Level Scopes, the default.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        video_levels: Option<bool>,
-        /// Low Pass Filter across all scopes to smooth high-frequency noise.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        low_pass: Option<bool>,
-        /// What the Waveform shows: `y`, `cbcr` or `rgb`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        waveform_mode: Option<vidcut_project::preferences::WaveformMode>,
-        /// In RGB mode, the Waveform shows red.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        waveform_red: Option<bool>,
-        /// In RGB mode, the Waveform shows green.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        waveform_green: Option<bool>,
-        /// In RGB mode, the Waveform shows blue.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        waveform_blue: Option<bool>,
-        /// Colorize the Waveform trace.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        waveform_colorize: Option<bool>,
-        /// Draw unfiltered peak extents on the Waveform.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        waveform_extents: Option<bool>,
-        /// Waveform trace brightness, from 0 to 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        waveform_brightness: Option<f64>,
-        /// Waveform graticule brightness, from 0 to 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        waveform_graticule: Option<f64>,
-        /// What the Parade shows side by side: `rgb`, `yrgb` or `ycbcr`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        parade_mode: Option<vidcut_project::preferences::ParadeMode>,
-        /// Colorize the Parade channels.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        parade_colorize: Option<bool>,
-        /// Draw unfiltered peak extents on the Parade.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        parade_extents: Option<bool>,
-        /// Parade trace brightness, from 0 to 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        parade_brightness: Option<f64>,
-        /// Parade graticule brightness, from 0 to 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        parade_graticule: Option<f64>,
-        /// The Vectorscope shows a line at the skin tone angle.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        skin_tone: Option<bool>,
-        /// Colorize the Vectorscope trace by chroma hue.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        vectorscope_colorize: Option<bool>,
-        /// Draw unfiltered outer chroma extents on the Vectorscope.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        vectorscope_extents: Option<bool>,
-        /// Vectorscope trace brightness, from 0 to 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        vectorscope_brightness: Option<f64>,
-        /// Vectorscope graticule brightness, from 0 to 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        vectorscope_graticule: Option<f64>,
-        /// Zoom the Vectorscope to 200%.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        vectorscope_zoom: Option<bool>,
-        /// Show the Vectorscope outer circle, crosshairs and targets.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        vectorscope_show_graticule: Option<bool>,
-        /// Tonal range of pixels plotted in the Vectorscope: `all`, `low`, `mid` or `high`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        vectorscope_tone: Option<vidcut_project::preferences::VectorscopeTone>,
-        /// Upper luma limit of the Vectorscope Low range, from 0 to 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        vectorscope_low: Option<f64>,
-        /// Lower luma limit of the Vectorscope High range, from 0 to 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        vectorscope_high: Option<f64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        histogram: Option<bool>,
-        /// The bands of the Histogram: `rgb` or `yrgb`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        histogram_mode: Option<vidcut_project::preferences::HistogramMode>,
-        /// Histogram vertical gain, from 0 to 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        histogram_gain: Option<f64>,
-        /// Histogram graticule brightness, from 0 to 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        histogram_graticule: Option<f64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        chromaticity: Option<bool>,
-        /// The graph of the CIE Chromaticity scope: `xy` or `uv`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        chromaticity_mode: Option<vidcut_project::preferences::ChromaticityMode>,
-        /// Additional comparison gamut triangle on the CIE Chromaticity scope.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        chromaticity_gamut: Option<vidcut_project::preferences::ChromaticityGamut>,
-        /// CIE Chromaticity trace brightness, from 0 to 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        chromaticity_brightness: Option<f64>,
-        /// CIE Chromaticity graticule brightness, from 0 to 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        chromaticity_graticule: Option<f64>,
-        /// Zoom the CIE Chromaticity graph to 200%.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        chromaticity_zoom: Option<bool>,
-        /// Show the CIE Chromaticity grid, ticks and axis labels.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        chromaticity_show_graticule: Option<bool>,
-    },
+    ViewerScopes(vidcut_project::preferences::ScopesPatch),
     /// Full screen or the enhanced viewer.
     /// `full_screen` fills the display with the viewer (Shift+F).
     /// `enhanced` fills the page with the viewer (Alt+F).
@@ -1172,7 +1043,7 @@ impl Area for WindowCommand {
     }
 
     fn is_projectless(&self) -> bool {
-        matches!(self, Self::ViewerGuides { .. } | Self::ViewerScopes { .. })
+        matches!(self, Self::ViewerGuides(_) | Self::ViewerScopes(_))
     }
 
     fn reads(&self) -> bool {
@@ -1180,8 +1051,8 @@ impl Area for WindowCommand {
             self,
             Self::FrameRender { .. }
                 | Self::FrameScope { .. }
-                | Self::ViewerGuides { .. }
-                | Self::ViewerScopes { .. }
+                | Self::ViewerGuides(_)
+                | Self::ViewerScopes(_)
         )
     }
 

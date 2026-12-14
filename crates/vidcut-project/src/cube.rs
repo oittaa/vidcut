@@ -28,7 +28,7 @@ pub struct Matrix {
     pub rows: [[f32; 4]; 3],
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Range {
     pub scale: f32,
     pub offset: f32,
@@ -53,7 +53,7 @@ pub struct AscCdl {
     pub style: CdlStyle,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct LogChannel {
     pub log_scale: f32,
     pub log_offset: f32,

@@ -8,9 +8,9 @@ use vidcut_media::error::{Error, Result};
 
 pub use vidcut_project::catalog::YUNET_ONNX as FILE;
 
-pub const SIDE: u32 = 640;
-pub const LEAST: f32 = 0.3;
-pub const SAME: f32 = 0.3;
+pub(crate) const SIDE: u32 = 640;
+pub(crate) const LEAST: f32 = 0.3;
+pub(crate) const SAME: f32 = 0.3;
 const STRIDES: [usize; 3] = [8, 16, 32];
 
 pub(crate) struct Model {
@@ -19,7 +19,7 @@ pub(crate) struct Model {
     outputs: [[usize; 3]; 3],
 }
 
-pub fn name() -> String {
+pub(crate) fn name() -> String {
     let hundredths = |v: f32| (v * 100.0).round();
     format!("yunet-{SIDE}-{}-{}", hundredths(LEAST), hundredths(SAME))
 }

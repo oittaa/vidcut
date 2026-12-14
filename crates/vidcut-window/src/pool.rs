@@ -142,7 +142,7 @@ fn can_expand(p: &Project, id: &str) -> bool {
     p.clip_mattes(id).next().is_some() || p.media(id).is_some_and(|m| m.info.audio.len() > 1)
 }
 
-pub(super) fn media_usage(p: &Project) -> std::collections::HashMap<String, usize> {
+fn media_usage(p: &Project) -> std::collections::HashMap<String, usize> {
     let mut counts = std::collections::HashMap::new();
     let mut seen_links: std::collections::HashSet<(u32, String)> = std::collections::HashSet::new();
     for track in &p.tracks {
@@ -401,7 +401,7 @@ fn bin_list(p: &Project) -> Vec<(String, usize)> {
         .collect()
 }
 
-pub(super) fn shown_media<'a>(p: &'a Project, view: &PoolView, search: &str) -> Vec<&'a Media> {
+pub(crate) fn shown_media<'a>(p: &'a Project, view: &PoolView, search: &str) -> Vec<&'a Media> {
     let needle = search.to_lowercase();
     view.media(p)
         .iter()
@@ -445,7 +445,7 @@ fn strip_path() -> std::path::PathBuf {
     vidcut_project::dirs::config().join("pool.json")
 }
 
-pub(super) fn strip_kept() -> bool {
+fn strip_kept() -> bool {
     std::fs::read_to_string(strip_path())
         .ok()
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
@@ -499,7 +499,7 @@ fn tile_key(ctx: &egui::Context, m: &Media, frame: i64, px: f32) -> Option<(brid
     Some((key, width))
 }
 
-pub(super) fn tile_picture(
+pub(crate) fn tile_picture(
     t: &dyn bridge::Strips,
     ctx: &egui::Context,
     p: &Project,
@@ -698,7 +698,7 @@ fn proxy_state(m: &Media, lost: bool) -> Option<ProxyState> {
 }
 
 impl Workspace {
-    pub(super) fn pool_takes_keys(&self) -> bool {
+    pub(crate) fn pool_takes_keys(&self) -> bool {
         self.pool.focus
             && match self.desk.page {
                 Page::Audio => self.pages.opened(Page::Audio, GuiPanel::Media) == Some(true),
@@ -711,7 +711,7 @@ impl Workspace {
             }
     }
 
-    pub(super) fn pool_panel(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn pool_panel(&mut self, ui: &mut egui::Ui) {
         profiling::function_scope!();
         if self.pool.focus {
             let top = ui.max_rect();
@@ -1162,7 +1162,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn chosen_media(&self) -> Option<String> {
+    fn chosen_media(&self) -> Option<String> {
         chosen(self.pool.clicked.as_deref(), &self.snap.selection.media)
     }
 
@@ -1298,7 +1298,7 @@ impl Workspace {
         });
     }
 
-    pub(super) fn bin_drag_label(&self) -> Option<String> {
+    pub(crate) fn bin_drag_label(&self) -> Option<String> {
         self.timeline
             .dragged_bin()
             .map(|path| elide(leaf(path), 30))
@@ -1526,7 +1526,7 @@ impl Workspace {
         self.pool.bins.rename = None;
     }
 
-    pub(super) fn new_bin(&mut self) {
+    pub(crate) fn new_bin(&mut self) {
         if let Some(p) = self.project() {
             let path = new_bin(p, &self.snap.pool.bin);
             self.pool.bins.rename = Some(Rename {
@@ -1860,7 +1860,7 @@ impl Workspace {
         self.media_interaction(&resp, m);
     }
 
-    pub(super) fn pool_picture(
+    fn pool_picture(
         &self,
         ctx: &egui::Context,
         m: &Media,
@@ -2627,7 +2627,7 @@ impl Workspace {
         });
     }
 
-    pub(super) fn alpha_mode_menu(&mut self, ui: &mut egui::Ui, media: &[String]) {
+    pub(crate) fn alpha_mode_menu(&mut self, ui: &mut egui::Ui, media: &[String]) {
         let Some(p) = self.project_shared() else {
             return;
         };
@@ -2856,7 +2856,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn remove_media_window(&mut self, ctx: &egui::Context) {
+    pub(crate) fn remove_media_window(&mut self, ctx: &egui::Context) {
         let Some(ids) = self.pool.removing.clone() else {
             return;
         };
@@ -2889,13 +2889,13 @@ impl Workspace {
         }
     }
 
-    pub(super) fn remove_media(&mut self, ids: &[String]) {
+    fn remove_media(&mut self, ids: &[String]) {
         if !ids.is_empty() {
             self.send("media.remove", json!({ "media": ids }));
         }
     }
 
-    pub(super) fn edit_buttons(&mut self, ui: &mut egui::Ui) {
+    fn edit_buttons(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let spare = ui.available_width() - EDIT_ICONS * (EDIT_ICON + EDIT_ICON_GAP);
             let spacing = ui.spacing_mut();
@@ -3060,7 +3060,7 @@ fn range_text(app: &Workspace, source: &serde_json::Value) -> String {
     format!("{length} long")
 }
 
-pub(super) fn elide(s: &str, n: usize) -> String {
+pub(crate) fn elide(s: &str, n: usize) -> String {
     if s.chars().count() <= n {
         s.to_string()
     } else {
@@ -3137,8 +3137,8 @@ impl PoolUi {
         self.least
     }
 
-    pub(crate) fn strip(&mut self) -> &mut bool {
-        &mut self.metadata_strip
+    pub(crate) fn keep_strip(&mut self, on: bool) {
+        self.metadata_strip = on;
     }
 
     pub(crate) fn over_bins(&self, pos: Pos2) -> bool {
@@ -3177,7 +3177,7 @@ impl crate::pool::PoolUi {
         }
     }
 
-    pub(super) fn show_metadata_strip(&mut self, on: bool) {
+    pub(crate) fn show_metadata_strip(&mut self, on: bool) {
         self.metadata_strip = on;
         if let Some(dir) = strip_path().parent()
             && std::fs::create_dir_all(dir).is_ok()
@@ -3187,11 +3187,11 @@ impl crate::pool::PoolUi {
         }
     }
 
-    pub(super) fn bin_target_at(&self, pos: Pos2) -> Option<String> {
+    pub(crate) fn bin_target_at(&self, pos: Pos2) -> Option<String> {
         bin_at(&self.bins.targets, pos).map(str::to_string)
     }
 
-    pub(super) fn bin_rename_to(&self, from: &str, pos: Pos2) -> Option<String> {
+    pub(crate) fn bin_rename_to(&self, from: &str, pos: Pos2) -> Option<String> {
         bin_drop_to(from, bin_at(&self.bins.targets, pos)?)
     }
 

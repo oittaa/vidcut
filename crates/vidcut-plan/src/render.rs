@@ -23,9 +23,7 @@ pub use clip::{
     sound_of_media, tape,
 };
 pub use clock::Clock;
-pub use follow::{
-    attach_follows, follow_for, resolve_follow, resolve_grade_follows, window_follow_matrix,
-};
+pub use follow::{attach_follows, follow_for, resolve_grade_follows, window_follow_matrix};
 pub use plan::{
     LaneTrack, RenderPlan, auto_colors, flatten, flatten_lanes, flatten_lanes_in_colors,
     flatten_led, flatten_video, flatten_video_in_colors, media_origin, output_colors, patch_video,
@@ -34,7 +32,7 @@ pub use plan::{
 pub use quiet::quiet_parts;
 pub use share::{picture_share, shown_metas};
 pub use shown::Shown;
-pub use sounds::{FileSound, MixParts};
+pub use sounds::MixParts;
 pub use vidcut_project::composition::composition_size;
 pub use vidcut_project::duck::{Dip, DipGrid};
 pub use vidcut_project::fades::Curve;
@@ -46,6 +44,7 @@ pub use vidcut_project::pace::{
 };
 pub use vidcut_project::tape::{SpanPiece, TapeEntry, active_span, crossing_span, span_pieces};
 pub use video::{
-    BLACK, CacheFrames, Generated, Image, MatteFile, Move, Moving, Numbered, Over, Placed, Ramp,
-    Shape, Shift, ShownTitle, Smooth, VideoPiece, WHOLE, Way, image_of, mattes_of,
+    BLACK, Generated, Image, Move, Moving, Over, Placed, Ramp, Shape, Shift, ShownTitle, Smooth,
+    VideoPiece, WHOLE, image_of, mattes_of,
 };
+pub(crate) use video::{CacheFrames, MatteFile};

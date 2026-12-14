@@ -29,7 +29,7 @@ enum Unknown {
     Missing(&'static str),
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct MetadataChoice {
     pub mode: HdrMetadata,
     pub mastering: Option<MasteringDisplay>,
@@ -41,16 +41,16 @@ pub struct MetadataChoice {
 
 const SDR_WHITE: u32 = 203;
 
-pub const GRADED: &str = "Nothing from the sources: a grade or a LUT changes the light";
+const GRADED: &str = "Nothing from the sources: a grade or a LUT changes the light";
 
-pub const GRADED_DROPS: [&str; 2] = [
+const GRADED_DROPS: [&str; 2] = [
     "No HDR10+: a grade or a LUT changes the light",
     "No Dolby Vision: a grade or a LUT changes the light",
 ];
 
-pub const FROM_OUTPUT: &str = "MaxCLL and MaxFALL: measured on the output frames during the export";
+const FROM_OUTPUT: &str = "MaxCLL and MaxFALL: measured on the output frames during the export";
 
-pub const NOT_EMBEDDED: &str = "None: Embed HDR10 Metadata is off";
+const NOT_EMBEDDED: &str = "None: Embed HDR10 Metadata is off";
 
 const SCENE_REFERRED: &str = "No mastering display or light levels: HLG is scene-referred";
 
@@ -60,7 +60,7 @@ fn output_primaries(out: Hdr) -> [[f64; 2]; 3] {
     }
 }
 
-pub fn manual_mastering(m: &ManualHdr, out: Hdr) -> MasteringDisplay {
+fn manual_mastering(m: &ManualHdr, out: Hdr) -> MasteringDisplay {
     MasteringDisplay {
         primaries: match m.primaries() {
             MasteringPrimaries::Output => output_primaries(out),
@@ -72,7 +72,7 @@ pub fn manual_mastering(m: &ManualHdr, out: Hdr) -> MasteringDisplay {
     }
 }
 
-pub fn manual_light(m: &ManualHdr) -> LightLevel {
+fn manual_light(m: &ManualHdr) -> LightLevel {
     LightLevel {
         max_cll: m.max_cll(),
         max_fall: m.max_fall(),
@@ -82,11 +82,9 @@ pub fn manual_light(m: &ManualHdr) -> LightLevel {
 pub fn choose_manual(v: &VideoSettings) -> MetadataChoice {
     let mut choice = MetadataChoice {
         mode: HdrMetadata::None,
-        mastering: None,
-        light: None,
         asked: v.hdr_metadata,
         values: HdrValues::Manual,
-        why: Vec::new(),
+        ..MetadataChoice::default()
     };
     let Some(out) = v.hdr.transfer() else {
         choice.why.push("None: SDR carries no HDR metadata".into());
@@ -237,7 +235,7 @@ fn light_levels(
     Ok(out)
 }
 
-pub fn describe_mastering(m: &MasteringDisplay) -> String {
+fn describe_mastering(m: &MasteringDisplay) -> String {
     let gamut = [(BT709, "BT.709"), (P3, "P3"), (BT2020, "BT.2020")]
         .iter()
         .find(|(p, _)| same_primaries(p, &m.primaries))
@@ -255,7 +253,7 @@ fn trim(v: f64) -> String {
     s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
-pub fn format_mastering(m: &MasteringDisplay) -> String {
+fn format_mastering(m: &MasteringDisplay) -> String {
     let c = |v: f64| (v * 50_000.0).round() as u64;
     let l = |v: f64| (v * 10_000.0).round() as u64;
     let [r, g, b] = m.primaries;
@@ -310,7 +308,7 @@ pub fn parse_mastering(s: &str) -> Result<MasteringDisplay> {
 
 pub const MEASURE: &str = "measure";
 
-pub fn format_light(l: &LightLevel) -> String {
+fn format_light(l: &LightLevel) -> String {
     format!("{},{}", l.max_cll, l.max_fall)
 }
 
@@ -358,11 +356,9 @@ pub fn choose(
     let out = v.hdr.transfer();
     let mut choice = MetadataChoice {
         mode: HdrMetadata::None,
-        mastering: None,
-        light: None,
         asked,
         values: HdrValues::Automatic,
-        why: Vec::new(),
+        ..MetadataChoice::default()
     };
     if asked == HdrMetadata::None {
         choice.why.push("None: asked for".into());
@@ -552,11 +548,9 @@ pub fn choose_graded(v: &VideoSettings) -> MetadataChoice {
     let asked = v.hdr_metadata;
     let mut choice = MetadataChoice {
         mode: HdrMetadata::None,
-        mastering: None,
-        light: None,
         asked,
         values: HdrValues::Automatic,
-        why: Vec::new(),
+        ..MetadataChoice::default()
     };
     if asked == HdrMetadata::None {
         choice.why.push("None: asked for".into());

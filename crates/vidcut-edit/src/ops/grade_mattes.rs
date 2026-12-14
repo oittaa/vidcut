@@ -4,7 +4,7 @@ use vidcut_project::model::{Clip, Grade, GradeTool, MatteNode, Media, Project, h
 use vidcut_project::lookup::grade::GradeOf;
 use vidcut_project::lookup::locate;
 
-pub fn no_matte(n: u32) -> Error {
+pub(crate) fn no_matte(n: u32) -> Error {
     Error::invalid(format!("node {n} is not a matte node"))
 }
 
@@ -13,7 +13,7 @@ fn belongs(c: &Clip, m: &Media) -> bool {
     m.id == c.media || of.is_some_and(|o| o.is_none_or(|o| o == c.media))
 }
 
-pub fn takes(c: &Clip, m: &Media) -> bool {
+pub(crate) fn takes(c: &Clip, m: &Media) -> bool {
     !m.removed && belongs(c, m)
 }
 
@@ -28,7 +28,7 @@ fn moved<'a>(p: &'a Project, c: &'a Clip, from: &Media) -> Option<&'a Media> {
         .or(timeline)
 }
 
-pub fn fit(p: &Project, c: &Clip, g: &mut Grade) {
+pub(crate) fn fit(p: &Project, c: &Clip, g: &mut Grade) {
     g.visit_nodes_mut(&mut |d| {
         let GradeTool::Matte(m) = &mut d.tool else {
             return;

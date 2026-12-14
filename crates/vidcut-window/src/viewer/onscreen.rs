@@ -174,7 +174,7 @@ fn line_bounds(
     Some((rect, pivot, letters.stretch, sin, cos))
 }
 
-fn line_outline(
+pub(crate) fn line_outline(
     letters: &vidcut_project::letters::Letters,
     picture: Rect,
     size: (f32, f32),
@@ -556,13 +556,7 @@ impl Workspace {
         {
             self.send("titles.set", params);
             self.title_landing(&held.clip, &held.now);
-            if let Some(d) = self
-                .inspector
-                .title_dialog_mut()
-                .filter(|d| d.clip() == held.clip)
-            {
-                d.placed(&held.now);
-            }
+            self.inspector.title_placed(&held.clip, &held.now);
         }
         if resp.clicked() {
             let hit = pointer.and_then(|p| shapes.iter().find(|s| s.inside(p)));

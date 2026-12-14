@@ -11,7 +11,8 @@ pub use cells::Cells;
 pub(crate) use frame::{render, scope};
 pub use sound::SyncSound;
 pub use strips::Strips;
-pub use viewer::{Viewer, ViewerHandle};
+pub use viewer::Viewer;
+pub(crate) use viewer::ViewerHandle;
 
 fn offline_ref_piece(p: &Project, m: &Media, frame: i64) -> (VideoPiece, bool) {
     let total = p.media_frames(m);

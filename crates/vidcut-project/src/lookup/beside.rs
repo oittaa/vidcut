@@ -10,7 +10,7 @@ pub enum Toward {
     Below,
 }
 
-pub fn of(p: &Project, kind: TrackKind) -> impl DoubleEndedIterator<Item = usize> + '_ {
+pub(crate) fn of(p: &Project, kind: TrackKind) -> impl DoubleEndedIterator<Item = usize> + '_ {
     p.tracks
         .iter()
         .enumerate()

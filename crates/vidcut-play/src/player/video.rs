@@ -917,9 +917,7 @@ pub(crate) fn picture(layers: Vec<Layer>) -> Picture {
                     f.map(|f| {
                         let alone = Woven {
                             top_first,
-                            second: false,
-                            before: None,
-                            after: None,
+                            ..Woven::default()
                         };
                         let field = Picture::new(f, l.rotation, None, None)
                             .with_alpha_mode(l.alpha_mode)

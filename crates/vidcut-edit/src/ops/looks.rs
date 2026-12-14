@@ -7,7 +7,7 @@ use vidcut_project::looks::{
 use vidcut_project::lookup;
 use vidcut_project::sources::Sources;
 
-pub fn checked(styled: &Styled) -> Result<Styled> {
+pub(crate) fn checked(styled: &Styled) -> Result<Styled> {
     match styled {
         Styled::Subtitles(l) => {
             if l.chars.is_some_and(|c| !(1..=60).contains(&c)) {

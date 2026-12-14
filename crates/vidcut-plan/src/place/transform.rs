@@ -132,32 +132,6 @@ pub(super) fn level(placed: &Placed, frame: (f64, f64), fitted: [f64; 4], extent
     }
 }
 
-fn reached(
-    m: &[f64; 8],
-    [x, y]: [f64; 2],
-    [u0, v0, u1, v1]: [f64; 4],
-    outset: f64,
-) -> Option<([f64; 2], f64)> {
-    let [a, b, e, c, d, f, g, h] = *m;
-    let w = g * x + h * y + 1.0;
-    if !w.is_finite() || w.abs() < 1e-12 {
-        return None;
-    }
-    let (u, v) = ((a * x + b * y + e) / w, (c * x + d * y + f) / w);
-    if !u.is_finite() || !v.is_finite() {
-        return None;
-    }
-    let (du, dv) = (
-        (a - u * g).hypot(b - u * h) / w.abs(),
-        (c - v * g).hypot(d - v * h) / w.abs(),
-    );
-    let cover = [(u - u0) / du, (u1 - u) / du, (v - v0) / dv, (v1 - v) / dv]
-        .into_iter()
-        .map(|e| (e + 0.5 + outset).clamp(0.0, 1.0))
-        .product();
-    Some(([u, v], cover))
-}
-
 impl Placing {
     pub fn new(placed: &[Placed], frame: (f64, f64), fitted: [f64; 4], pixels: (f64, f64)) -> Self {
         let extent = Extent {
@@ -171,7 +145,7 @@ impl Placing {
         Self::within(placed, frame, Extent::whole(frame))
     }
 
-    pub fn within(placed: &[Placed], frame: (f64, f64), extent: Extent) -> Self {
+    pub(crate) fn within(placed: &[Placed], frame: (f64, f64), extent: Extent) -> Self {
         Self::over(placed, frame, ([0.0, 0.0, frame.0, frame.1], frame), extent)
     }
 
@@ -277,20 +251,6 @@ impl Placing {
             composed,
             on,
         }
-    }
-
-    pub fn at(&self, x: f64, y: f64) -> Option<([f64; 2], f64)> {
-        let l = &self.level;
-        let (uv, source) = reached(&l.back, [x, y], [0.0, 0.0, 1.0, 1.0], l.outset)?;
-        let (at, area) = reached(l.area(), [x, y], l.edge, l.outset)?;
-        let inside = if l.sized.is_some() { source } else { 1.0 };
-        let cover = l.soft.alpha(at) * l.opacity * area * inside;
-        (cover > 0.0).then_some((uv, cover))
-    }
-
-    pub fn step(&self) -> [f64; 4] {
-        let [a, b, _, c, d, _, _, _] = self.level.back;
-        [a, b, c, d]
     }
 
     pub fn share(&self, (w, h): (f64, f64)) -> f64 {

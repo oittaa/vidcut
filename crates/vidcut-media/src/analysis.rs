@@ -451,6 +451,7 @@ pub fn scene_score(mafd: f64, prev_mafd: f64) -> f32 {
     mafd.min((mafd - prev_mafd).abs()).clamp(0.0, 100.0) as f32
 }
 
+#[derive(Default)]
 struct Measuring {
     tick: f64,
     rate: f64,
@@ -465,10 +466,7 @@ impl Measuring {
         Self {
             tick,
             rate,
-            scaler: None,
-            prev: None,
-            prev_mafd: 0.0,
-            stats: PictureStats::default(),
+            ..Self::default()
         }
     }
 

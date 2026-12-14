@@ -7,7 +7,7 @@ use crate::decode::{Input, ffmpeg_rate};
 use crate::error::{Context, Error, Result};
 use crate::ffmpeg::{self, media};
 
-pub type Ratio = (i32, i32);
+type Ratio = (i32, i32);
 
 fn ratio(r: ffmpeg::Rational) -> Ratio {
     (r.numerator(), r.denominator())
@@ -17,7 +17,7 @@ fn opt_ts(ts: i64) -> Option<i64> {
     (ts != ffmpeg::ffi::AV_NOPTS_VALUE).then_some(ts)
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct MediaInfo {
     pub path: PathBuf,
     pub format: String,
@@ -45,7 +45,7 @@ pub struct VideoStreamInfo {
     pub r_frame_rate: Ratio,
     pub frames: Option<i64>,
     pub start_pts: Option<i64>,
-    pub duration_pts: Option<i64>,
+    pub(crate) duration_pts: Option<i64>,
     pub first_frame_time: Option<f64>,
     pub duration_secs: Option<f64>,
     pub rotation: u16,
@@ -509,6 +509,44 @@ fn probe_braw_media(path: &Path) -> Result<MediaInfo> {
     })
 }
 
+fn audio_stream(
+    stream: &ffmpeg::Stream,
+    header: &crate::sound_header::Header,
+    skips: &[(usize, u32)],
+    fallback: Option<f64>,
+) -> AudioStreamInfo {
+    let params = stream.parameters();
+    // SAFETY: reads static codec parameters of an open FFmpeg audio stream.
+    let raw = unsafe { &*params.as_ptr() };
+    let codec = params.id().name().to_string();
+    let tb = stream.time_base();
+    let start_pts = opt_ts(stream.start_time());
+    let skipped = skips
+        .iter()
+        .find_map(|&(i, n)| (i == stream.index()).then_some(n));
+    let padding = (raw.initial_padding.max(0) as u32).saturating_sub(skipped.unwrap_or(0));
+    let tick = f64::from(tb.numerator()) / f64::from(tb.denominator().max(1));
+    let first_secs = start_pts.map(|t| {
+        let rate = f64::from(raw.sample_rate.max(1));
+        let first = t as f64 * tick + f64::from(padding) / rate;
+        (first / tick).round() * tick
+    });
+    let tracks = header.tracks(stream.id(), &codec, &raw.ch_layout);
+    AudioStreamInfo {
+        index: stream.index(),
+        codec,
+        sample_rate: raw.sample_rate as u32,
+        channels: raw.ch_layout.nb_channels as u16,
+        time_base: ratio(tb),
+        start_pts,
+        start_secs: start_pts.map(|t| t as f64 * tick),
+        padding,
+        first_secs,
+        duration_secs: stream_duration(stream).or(fallback),
+        tracks,
+    }
+}
+
 fn probe_ffmpeg_audio_streams(path: &Path, fallback_duration: Option<f64>) -> Vec<AudioStreamInfo> {
     let Ok(mut input) = Input::file(path).open() else {
         return Vec::new();
@@ -534,34 +572,7 @@ fn probe_ffmpeg_audio_streams(path: &Path, fallback_duration: Option<f64>) -> Ve
         if !can_decode {
             continue;
         }
-        // SAFETY: reads static codec parameters of an open FFmpeg audio stream.
-        let raw = unsafe { &*params.as_ptr() };
-        let codec = params.id().name().to_string();
-        let start_pts = opt_ts(stream.start_time());
-        let skipped = skips
-            .iter()
-            .find_map(|&(i, n)| (i == stream.index()).then_some(n));
-        let padding = (raw.initial_padding.max(0) as u32).saturating_sub(skipped.unwrap_or(0));
-        let tick = f64::from(tb.numerator()) / f64::from(tb.denominator().max(1));
-        let first_secs = start_pts.map(|t| {
-            let rate = f64::from(raw.sample_rate.max(1));
-            let first = t as f64 * tick + f64::from(padding) / rate;
-            (first / tick).round() * tick
-        });
-        let tracks = header.tracks(stream.id(), &codec, &raw.ch_layout);
-        audio.push(AudioStreamInfo {
-            index: stream.index(),
-            codec,
-            sample_rate: raw.sample_rate as u32,
-            channels: raw.ch_layout.nb_channels as u16,
-            time_base: ratio(tb),
-            start_pts,
-            start_secs: start_pts.map(|t| t as f64 * tick),
-            padding,
-            first_secs,
-            duration_secs: stream_duration(&stream).or(fallback_duration),
-            tracks,
-        });
+        audio.push(audio_stream(&stream, &header, &skips, fallback_duration));
     }
     audio
 }
@@ -725,36 +736,7 @@ fn probe_input(source: &Input, decoder: Option<&crate::hw::GpuDecoder>) -> Resul
                     raw: raw_info,
                 });
             }
-            media::Type::Audio => {
-                let raw = unsafe { &*params.as_ptr() };
-                let tb = stream.time_base();
-                let start_pts = opt_ts(stream.start_time());
-                let skipped = skips
-                    .iter()
-                    .find_map(|&(i, n)| (i == stream.index()).then_some(n));
-                let padding =
-                    (raw.initial_padding.max(0) as u32).saturating_sub(skipped.unwrap_or(0));
-                let tick = f64::from(tb.numerator()) / f64::from(tb.denominator());
-                let first_secs = start_pts.map(|t| {
-                    let rate = f64::from(raw.sample_rate.max(1));
-                    let first = t as f64 * tick + f64::from(padding) / rate;
-                    (first / tick).round() * tick
-                });
-                let tracks = header.tracks(stream.id(), &codec, &raw.ch_layout);
-                audio.push(AudioStreamInfo {
-                    index: stream.index(),
-                    codec,
-                    sample_rate: raw.sample_rate as u32,
-                    channels: raw.ch_layout.nb_channels as u16,
-                    time_base: ratio(tb),
-                    start_pts,
-                    start_secs: start_pts.map(|t| t as f64 * tick),
-                    padding,
-                    first_secs,
-                    duration_secs: stream_duration(&stream).or(duration),
-                    tracks,
-                });
-            }
+            media::Type::Audio => audio.push(audio_stream(&stream, &header, &skips, duration)),
             _ => {}
         }
     }
@@ -852,33 +834,6 @@ fn reel_tag(input: &ffmpeg::format::context::Input) -> Option<String> {
         .streams()
         .find_map(|s| tag(s.metadata()))
         .or_else(|| tag(input.metadata()))
-}
-
-pub fn clock(path: &Path) -> Result<(Option<String>, Option<u64>)> {
-    crate::init();
-    let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
-        .map_err(|_| Error::Invalid(format!("{}: a NUL in the name", path.display())))?;
-    let input = unsafe {
-        let mut ctx = std::ptr::null_mut();
-        let ret = ffmpeg::ffi::avformat_open_input(
-            &mut ctx,
-            name.as_ptr(),
-            std::ptr::null(),
-            std::ptr::null_mut(),
-        );
-        if ret < 0 {
-            return Err(Error::Ffmpeg {
-                context: format!("opening {}", path.display()),
-                source: ffmpeg::Error::from(ret),
-            });
-        }
-        ffmpeg::format::context::Input::wrap(ctx)
-    };
-    let video = input
-        .streams()
-        .find(|s| s.parameters().medium() == media::Type::Video)
-        .map(|s| s.index());
-    Ok(clock_tags(&input, video))
 }
 
 #[cfg(test)]

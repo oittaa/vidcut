@@ -144,14 +144,7 @@ fn pipeline(device: &wgpu::Device, source: String) -> wgpu::ComputePipeline {
         source: wgpu::ShaderSource::Wgsl(source.into()),
     };
     let module = device.create_shader_module(desc);
-    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-        label: Some("vidcut-compute"),
-        layout: Some(&layout),
-        module: &module,
-        entry_point: Some("main"),
-        compilation_options: Default::default(),
-        cache: None,
-    })
+    compute::entry(device, "vidcut-compute", Some(&layout), (&module, "main"))
 }
 
 fn slots(device: &wgpu::Device) -> wgpu::Buffer {

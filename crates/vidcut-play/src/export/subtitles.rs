@@ -9,7 +9,7 @@ use vidcut_media::decode::ffmpeg_rate;
 use vidcut_media::error::{Context, Error, Result};
 use vidcut_media::ffmpeg::{self, ffi, format};
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Cue {
     pub start: i64,
     pub end: i64,
@@ -22,7 +22,7 @@ pub struct Cue {
     pub picture: Option<Picture>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Track {
     pub id: String,
     pub name: String,
@@ -257,11 +257,9 @@ pub(crate) fn segments(cues: &[Cue], by_place: bool) -> Vec<Cue> {
                     end: b,
                     text,
                     place,
-                    words: Vec::new(),
                     word_styles,
-                    color: None,
                     style,
-                    picture: None,
+                    ..Cue::default()
                 }),
             }
         }

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
 
-pub const WHOLE: u64 = 10 * 1024 * 1024;
+const WHOLE: u64 = 10 * 1024 * 1024;
 
 const PIECE: u64 = 1024 * 1024;
 
@@ -89,7 +89,7 @@ fn hex(bytes: &[u8]) -> String {
     s
 }
 
-pub fn stamp_of(path: &Path) -> Option<(u64, std::time::SystemTime)> {
+pub(crate) fn stamp_of(path: &Path) -> Option<(u64, std::time::SystemTime)> {
     let meta = std::fs::metadata(path).ok()?;
     Some((meta.len(), meta.modified().ok()?))
 }

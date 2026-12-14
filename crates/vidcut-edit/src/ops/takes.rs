@@ -450,7 +450,7 @@ pub(crate) fn list_problem(c: &Clip) -> Option<String> {
     None
 }
 
-pub fn problem(p: &Project, c: &Clip) -> Option<String> {
+pub(crate) fn problem(p: &Project, c: &Clip) -> Option<String> {
     list_problem(c).or_else(|| {
         let list = c.takes.iter().flat_map(|t| &t.list).enumerate();
         let sources = list.filter_map(|(i, t)| Some((i + 1, t.source.as_ref()?)));

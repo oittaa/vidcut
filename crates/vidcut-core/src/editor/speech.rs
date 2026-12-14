@@ -964,6 +964,7 @@ pub(super) fn heard_speech(
         .collect())
 }
 
+#[derive(Default)]
 pub(super) struct Retime<'a> {
     pub(super) track: Option<&'a str>,
     pub(super) tracks: Option<&'a [String]>,

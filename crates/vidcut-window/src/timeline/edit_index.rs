@@ -489,6 +489,7 @@ impl Default for IndexView {
     }
 }
 
+#[derive(Default)]
 struct TrackRow {
     id: String,
     kind: usize,
@@ -550,18 +551,11 @@ fn track_rows(p: &Project, kinds: [bool; 3]) -> Vec<TrackRow> {
             out.push(TrackRow {
                 id: s.id.clone(),
                 kind: 2,
-                color: None,
                 bar_color,
                 name: s.name.clone().unwrap_or_default(),
                 locked: s.locked,
                 enabled: Some(s.shown),
-                solo: None,
-                muted: None,
-                format: None,
-                monitor: None,
-                adc: None,
-                adc_latency: 0,
-                vca: None,
+                ..TrackRow::default()
             });
         }
     }

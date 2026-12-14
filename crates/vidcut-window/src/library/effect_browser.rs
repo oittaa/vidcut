@@ -332,7 +332,7 @@ impl Workspace {
         flat: bool,
         favorites_only: bool,
     ) -> bool {
-        let groups = self.sound.plugins().enabled_by_category();
+        let groups = self.sound.plugins_by_category();
         let selected = self.audio_selection();
         let cell = vec2(
             CARD_WIDTH,
@@ -344,7 +344,7 @@ impl Workspace {
         let mut toggle_fav: Option<String> = None;
         let mut shown = false;
         cards_area(ui, flat, |ui| {
-            if !favorites_only && self.sound.plugins().scanning.is_some() {
+            if !favorites_only && self.sound.scanning_plugins() {
                 ui.horizontal(|ui| {
                     ui.spinner();
                     ui.label(dim("Scanning Audio Plugins"));

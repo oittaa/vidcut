@@ -1,7 +1,7 @@
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-pub const AWAY: Duration = Duration::from_millis(500);
+const AWAY: Duration = Duration::from_millis(500);
 
 pub struct Gate {
     state: Mutex<State>,
@@ -56,7 +56,7 @@ impl Gate {
         s.closed = Some(Instant::now());
     }
 
-    pub fn pass<T>(&self, f: impl FnOnce() -> T) -> T {
+    pub(crate) fn pass<T>(&self, f: impl FnOnce() -> T) -> T {
         let mut s = self.lock();
         s.passing += 1;
         let mut woke = false;

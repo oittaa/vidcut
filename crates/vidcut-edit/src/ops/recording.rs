@@ -2,7 +2,8 @@ use serde_json::{Value, json};
 
 use vidcut_project::automation::{Move, Param};
 use vidcut_project::error::{Error, Result};
-use vidcut_project::lookup::recording::{Pass, latched, latched_vca, written, written_vca};
+use vidcut_project::lookup::automation::Strip;
+use vidcut_project::lookup::recording::{Pass, latched, written};
 use vidcut_project::model::Project;
 
 pub fn record(p: &mut Project, moves: &[Move], stop: i64, glide_ms: u32) -> Result<Value> {
@@ -27,14 +28,9 @@ pub fn record(p: &mut Project, moves: &[Move], stop: i64, glide_ms: u32) -> Resu
         let mine: Vec<&Move> = (moves.iter())
             .filter(|m| m.track == track && m.param == param)
             .collect();
-        let (points, span) = if let Some(v) = p.vca(track) {
-            let latch = latched_vca(p, v, param)?;
-            written_vca(v, param, &mine, &pass, latch, stop)?
-        } else {
-            let t = p.track(track).expect("found");
-            let latch = latched(p, t, param)?;
-            written(t, param, &mine, &pass, latch, stop)?
-        };
+        let strip = Strip::of(p, track).expect("found");
+        let latch = latched(p, strip, param)?;
+        let (points, span) = written(strip, param, &mine, &pass, latch, stop)?;
         out.push((track, param, points, span));
     }
     let mut spans = Vec::new();

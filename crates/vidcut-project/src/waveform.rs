@@ -10,7 +10,8 @@ pub struct Column {
 }
 
 impl Column {
-    pub fn merge(self, other: Self) -> Self {
+    #[cfg(test)]
+    pub(crate) fn merge(self, other: Self) -> Self {
         Self {
             lo: self.lo.min(other.lo),
             hi: self.hi.max(other.hi),
@@ -155,7 +156,7 @@ impl Waveform {
         self.read(&self.mixed, a, b)
     }
 
-    pub fn channel_range(&self, channel: usize, a: f64, b: f64) -> Option<(f32, f32)> {
+    fn channel_range(&self, channel: usize, a: f64, b: f64) -> Option<(f32, f32)> {
         let c = self.channel_column(channel, a, b)?;
         Some((c.lo, c.hi))
     }

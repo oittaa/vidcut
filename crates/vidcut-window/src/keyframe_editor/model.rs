@@ -124,7 +124,7 @@ pub(super) struct Shift {
     pub(super) speed_drag: Option<(usize, i64, f64)>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct Scaled {
     pub(super) param: KeyParam,
     pub(super) frames: Vec<i64>,

@@ -125,7 +125,7 @@ impl Shuttle {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn input_with(
+    pub(super) fn input_with(
         &mut self,
         fired: &Fired,
         b: &Bindings,
@@ -158,7 +158,7 @@ impl Shuttle {
         self.ramp.take().filter(|r| r.ramping).map(|r| r.prior)
     }
 
-    pub(crate) fn due(&self, now: f64) -> Option<f64> {
+    pub(super) fn due(&self, now: f64) -> Option<f64> {
         let slow_due = self
             .held
             .filter(|h| !h.slow)

@@ -1,9 +1,9 @@
 use crate::model::Insert;
 use crate::time::Rational;
 
-pub const FORGOTTEN_DB: f64 = 120.0;
+const FORGOTTEN_DB: f64 = 120.0;
 
-pub const PLUGIN_MEMORY_SECS: f64 = 1.0;
+const PLUGIN_MEMORY_SECS: f64 = 1.0;
 
 pub fn plugin_lead_frames(fps: Rational) -> i64 {
     (fps.num() - 1) / fps.den()

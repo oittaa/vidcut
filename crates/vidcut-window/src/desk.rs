@@ -1,4 +1,4 @@
-pub struct Desk {
+pub(crate) struct Desk {
     pub(crate) display: Option<String>,
     pub(crate) main_window: Option<eframe::wgpu::rwh::RawWindowHandle>,
     pub(crate) left: crate::library::title_browser::LeftTab,

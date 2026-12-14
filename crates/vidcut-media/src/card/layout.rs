@@ -21,7 +21,7 @@ pub enum Layout {
 }
 
 impl Layout {
-    pub const ALL: [Self; 16] = [
+    pub(crate) const ALL: [Self; 16] = [
         Self::Yuv420p,
         Self::Nv12,
         Self::P010,

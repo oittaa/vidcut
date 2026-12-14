@@ -27,11 +27,11 @@ pub struct SizingChange {
 }
 
 impl SizingChange {
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         *self == Self::default()
     }
 
-    pub fn on(&self, s: &Sizing) -> Sizing {
+    pub(crate) fn on(&self, s: &Sizing) -> Sizing {
         Sizing {
             pan: self.pan.unwrap_or(s.pan),
             tilt: self.tilt.unwrap_or(s.tilt),
@@ -82,7 +82,7 @@ fn values_checked(s: &Sizing) -> Result<()> {
     Ok(())
 }
 
-pub fn checked(s: &InputSizing) -> Result<Option<InputSizing>> {
+pub(crate) fn checked(s: &InputSizing) -> Result<Option<InputSizing>> {
     values_checked(&s.values)?;
     for (i, k) in s.keys.iter().enumerate() {
         values_checked(&k.values)?;

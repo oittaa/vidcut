@@ -66,17 +66,9 @@ pub(super) fn tiles(g: &Grade, shots: Option<(&NodeShots, ShotPlace)>) -> Vec<Ti
         key: Port::Source,
         label: "Source".into(),
         place: [0.0; 2],
-        faded: false,
-        switch: false,
-        drops: false,
-        note: String::new(),
-        badges: Vec::new(),
-        locked: None,
         outlets: vec![outlet(0, "Source")],
-        inlets: Vec::new(),
         edge: Some(Edge::Left),
-        shot: None,
-        views: None,
+        ..Tile::default()
     }];
     for (d, n) in g.nodes.iter().zip(1u32..) {
         let (label, inlets, outlets, shot) = match &d.tool {
@@ -164,34 +156,18 @@ pub(super) fn tiles(g: &Grade, shots: Option<(&NodeShots, ShotPlace)>) -> Vec<Ti
         key: Port::Output,
         label: "Output".into(),
         place: [0.0; 2],
-        faded: false,
-        switch: false,
-        drops: false,
-        note: String::new(),
-        badges: Vec::new(),
-        locked: None,
-        outlets: Vec::new(),
         inlets: vec![input(0, "Output".into())],
         edge: Some(Edge::Right),
-        shot: None,
-        views: None,
+        ..Tile::default()
     });
     if g.alpha.is_some() {
         out.push(Tile {
             key: Port::Alpha,
             label: "Alpha Output".into(),
             place: [0.0; 2],
-            faded: false,
-            switch: false,
-            drops: false,
-            note: String::new(),
-            badges: Vec::new(),
-            locked: None,
-            outlets: Vec::new(),
             inlets: vec![key_input(0, "Alpha Output".into())],
             edge: Some(Edge::Under),
-            shot: None,
-            views: None,
+            ..Tile::default()
         });
     }
     out

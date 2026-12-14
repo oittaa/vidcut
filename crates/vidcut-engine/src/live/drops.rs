@@ -26,6 +26,7 @@ struct Second {
     counts: Counts,
 }
 
+#[derive(Default)]
 struct Stretch {
     from: i64,
     to: i64,

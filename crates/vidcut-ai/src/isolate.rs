@@ -14,7 +14,7 @@ use vidcut_media::sound::Resampler;
 
 pub use vidcut_project::catalog::DPDFNET_ONNX as DPDFNET;
 
-pub const RATE: u32 = 48_000;
+pub(crate) const RATE: u32 = 48_000;
 
 pub fn needed(dir: &Path) -> Vec<Need> {
     if models::present(dir, &DPDFNET) {
@@ -45,7 +45,7 @@ pub fn get_ready(dir: &Path, download: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn inspect(dir: &Path, download: bool) -> Result<()> {
+pub(crate) fn inspect(dir: &Path, download: bool) -> Result<()> {
     get_ready(dir, download)?;
     models::verify(dir, &[DPDFNET])?;
     Model::load(&dir.join(DPDFNET.name)).map(drop)

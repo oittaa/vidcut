@@ -297,7 +297,9 @@ fn checked_shape(s: &TitleStyle) -> Result<Option<TitleShape>> {
     }))
 }
 
-pub fn faded(opacity: Option<f64>) -> Result<Option<vidcut_project::shared::Shared<Picture>>> {
+pub(crate) fn faded(
+    opacity: Option<f64>,
+) -> Result<Option<vidcut_project::shared::Shared<Picture>>> {
     super::picture::checked(&Picture {
         opacity,
         ..Picture::default()
@@ -507,7 +509,7 @@ fn line_of<'a>(p: &'a mut Project, id: &str) -> Result<&'a mut Title> {
         .ok_or_else(not_one)
 }
 
-pub fn on_line<T>(
+pub(crate) fn on_line<T>(
     p: &mut Project,
     ids: &[String],
     line: Option<LowerThirdLine>,

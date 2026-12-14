@@ -287,7 +287,7 @@ impl Workspace {
         let plugins = if audio_clips.is_empty() {
             Vec::new()
         } else {
-            self.sound.plugins().enabled_plugins()
+            self.sound.enabled_plugins()
         };
         let has_video_track = self.project().is_some_and(|p| {
             p.tracks

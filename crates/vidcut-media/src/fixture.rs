@@ -13,7 +13,7 @@ pub enum Container {
 }
 
 impl Container {
-    pub fn extension(self) -> &'static str {
+    pub(crate) fn extension(self) -> &'static str {
         match self {
             Self::Mp4 => "mp4",
             Self::Mov => "mov",
@@ -153,18 +153,18 @@ pub enum Picture {
 }
 
 impl Picture {
-    pub const COLORS: [(u8, u8, u8); 4] = [
+    const COLORS: [(u8, u8, u8); 4] = [
         (100, 90, 170),
         (150, 160, 100),
         (120, 100, 110),
         (80, 150, 150),
     ];
 
-    pub fn highlight(w: u32, h: u32) -> (u32, u32) {
+    fn highlight(w: u32, h: u32) -> (u32, u32) {
         ((w / 2) | 1, (h / 2) | 1)
     }
 
-    pub fn shot_level(s: u32) -> u8 {
+    fn shot_level(s: u32) -> u8 {
         [70, 190, 120, 16][(s % 4) as usize]
     }
 }
@@ -206,7 +206,7 @@ pub enum Sound {
     Tone,
 }
 
-pub const TONE_AMPLITUDE: f32 = 0.1;
+const TONE_AMPLITUDE: f32 = 0.1;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct FixtureSpec {
@@ -220,7 +220,7 @@ pub struct FixtureSpec {
     pub bframes: u32,
     pub vfr: bool,
     pub audio: Option<AudioSpec>,
-    pub start_offset_ms: u32,
+    pub(crate) start_offset_ms: u32,
     pub video_enabled: bool,
     pub picture: Picture,
     pub sound: Sound,
@@ -236,11 +236,11 @@ pub struct HdrMeta {
     pub max_nits: u32,
     pub light: Option<(u32, u32)>,
     pub hdr10plus: bool,
-    pub hdr10plus_frames: Option<u32>,
+    pub(crate) hdr10plus_frames: Option<u32>,
 }
 
 impl HdrMeta {
-    pub fn values(&self) -> crate::hdr::Static {
+    pub(crate) fn values(&self) -> crate::hdr::Static {
         crate::hdr::Static {
             mastering: Some(mastering(self.max_nits)),
             light: self
@@ -259,7 +259,7 @@ pub fn mastering(max_nits: u32) -> vidcut_project::model::MasteringDisplay {
     }
 }
 
-pub fn hdr10plus_t35(k: u32) -> Vec<u8> {
+pub(crate) fn hdr10plus_t35(k: u32) -> Vec<u8> {
     let light = |raw: u32| f64::from(raw) / 10.0;
     crate::hdr::Hdr10Plus {
         targeted_max_luminance: 400,
@@ -270,8 +270,8 @@ pub fn hdr10plus_t35(k: u32) -> Vec<u8> {
     .t35()
 }
 
-pub const PQ_WHITE: u16 = 573;
-pub const HLG_WHITE: u16 = 721;
+const PQ_WHITE: u16 = 573;
+const HLG_WHITE: u16 = 721;
 
 const VFR_PATTERN: [i64; 4] = [2, 6, 4, 4];
 
@@ -324,18 +324,8 @@ impl FixtureSpec {
         }
     }
 
-    pub fn hdr_meta(mut self, meta: HdrMeta) -> Self {
-        self.hdr_meta = Some(meta);
-        self
-    }
-
     pub fn timecode(mut self, tc: &str) -> Self {
         self.timecode = Some(tc.to_string());
-        self
-    }
-
-    pub fn hdr(mut self, hdr: vidcut_project::model::Hdr) -> Self {
-        self.hdr = Some(hdr);
         self
     }
 
@@ -344,12 +334,7 @@ impl FixtureSpec {
         self
     }
 
-    pub fn rotation(mut self, degrees: u16) -> Self {
-        self.rotation = degrees;
-        self
-    }
-
-    pub fn coded_size(&self) -> (u32, u32) {
+    fn coded_size(&self) -> (u32, u32) {
         if self.rotation % 180 == 90 {
             (self.height, self.width)
         } else {
@@ -357,28 +342,13 @@ impl FixtureSpec {
         }
     }
 
-    pub fn audio_only(mut self) -> Self {
-        self.video_enabled = false;
-        self
-    }
-
     pub fn picture(mut self, picture: Picture) -> Self {
         self.picture = picture;
         self
     }
 
-    pub fn sound(mut self, sound: Sound) -> Self {
-        self.sound = sound;
-        self
-    }
-
     pub fn no_audio(mut self) -> Self {
         self.audio = None;
-        self
-    }
-
-    pub fn vfr(mut self) -> Self {
-        self.vfr = true;
         self
     }
 
@@ -392,12 +362,7 @@ impl FixtureSpec {
         self
     }
 
-    pub fn start_offset_ms(mut self, ms: u32) -> Self {
-        self.start_offset_ms = ms;
-        self
-    }
-
-    pub fn file_name(&self) -> String {
+    pub(crate) fn file_name(&self) -> String {
         let audio = match self.audio {
             Some(a) => format!(
                 "{}{}k{}{}",
@@ -470,7 +435,7 @@ impl FixtureSpec {
         )
     }
 
-    pub fn video_time_base(&self) -> ffmpeg::Rational {
+    fn video_time_base(&self) -> ffmpeg::Rational {
         let (n, d) = (self.fps.0 as i32, self.fps.1 as i32);
         if self.vfr {
             ffmpeg::Rational(d, n * 4)
@@ -479,7 +444,7 @@ impl FixtureSpec {
         }
     }
 
-    pub fn frame_pts(&self, k: u32) -> i64 {
+    fn frame_pts(&self, k: u32) -> i64 {
         if !self.vfr {
             return i64::from(k);
         }
@@ -488,12 +453,12 @@ impl FixtureSpec {
         (k / 4) * cycle + VFR_PATTERN[..(k % 4) as usize].iter().sum::<i64>()
     }
 
-    pub fn frame_time(&self, k: u32) -> f64 {
+    fn frame_time(&self, k: u32) -> f64 {
         let tb = self.video_time_base();
         self.frame_pts(k) as f64 * f64::from(tb.numerator()) / f64::from(tb.denominator())
     }
 
-    pub fn duration(&self) -> f64 {
+    pub(crate) fn duration(&self) -> f64 {
         self.frame_time(self.frames)
     }
 }
@@ -502,7 +467,7 @@ pub fn ensure(spec: &FixtureSpec) -> Result<PathBuf> {
     ensure_in(&crate::testdata::fixtures_dir()?, spec)
 }
 
-pub fn ensure_in(dir: &Path, spec: &FixtureSpec) -> Result<PathBuf> {
+pub(crate) fn ensure_in(dir: &Path, spec: &FixtureSpec) -> Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let path = dir.join(spec.file_name());
     if !path.exists() {

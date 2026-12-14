@@ -36,7 +36,7 @@ pub(super) struct Ask {
 }
 
 impl Ask {
-    pub(super) fn send(
+    pub(crate) fn send(
         live: &bridge::Bridge,
         ctx: &egui::Context,
         method: &str,
@@ -45,12 +45,7 @@ impl Ask {
         Self::send_json(live, ctx, json!({ "method": method, "params": params }))
     }
 
-    pub(super) fn send_dry(
-        live: &bridge::Bridge,
-        ctx: &egui::Context,
-        method: &str,
-        params: Value,
-    ) -> Self {
+    fn send_dry(live: &bridge::Bridge, ctx: &egui::Context, method: &str, params: Value) -> Self {
         let envelope = json!({ "method": method, "params": params, "dry_run": true });
         Self::send_json(live, ctx, envelope)
     }
@@ -75,11 +70,11 @@ impl Ask {
         Self { slot, stop }
     }
 
-    pub(super) fn stop(&self) {
+    pub(crate) fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
     }
 
-    pub(super) fn take(&self) -> Option<vidcut_project::Result<Response>> {
+    pub(crate) fn take(&self) -> Option<vidcut_project::Result<Response>> {
         self.slot.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 }
@@ -155,7 +150,7 @@ impl Dialogs for RfdDialogs {
 pub(super) struct Picked(Arc<Mutex<Option<Option<PathBuf>>>>);
 
 impl Picked {
-    pub(super) fn ask(
+    pub(crate) fn ask(
         ctx: &egui::Context,
         f: impl FnOnce() -> Option<PathBuf> + Send + 'static,
     ) -> Self {
@@ -173,7 +168,7 @@ impl Picked {
         Self(slot)
     }
 
-    pub(super) fn take(&self) -> Option<Option<PathBuf>> {
+    pub(crate) fn take(&self) -> Option<Option<PathBuf>> {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 }
@@ -197,7 +192,7 @@ pub(super) struct PresetInfo {
 }
 
 impl PresetInfo {
-    pub(super) fn on(&self, timeline: (u32, u32)) -> Self {
+    fn on(&self, timeline: (u32, u32)) -> Self {
         Self {
             settings: vidcut_project::export::turned(self.settings.clone(), self.turns, timeline),
             ..self.clone()
@@ -262,7 +257,7 @@ const JOBS: super::window::Separate = super::window::Separate {
 };
 
 impl ExportUi {
-    pub(super) fn free_bytes_at(&mut self, dir: &Path) -> Option<u64> {
+    fn free_bytes_at(&mut self, dir: &Path) -> Option<u64> {
         let now = std::time::Instant::now();
         if let Some((at, free)) = self.disk_cache.get(dir)
             && now.duration_since(*at) < std::time::Duration::from_secs(2)
@@ -275,19 +270,19 @@ impl ExportUi {
         free
     }
 
-    pub(super) fn quick_open(&self) -> bool {
+    fn quick_open(&self) -> bool {
         self.quick.is_some()
     }
 
-    pub(super) fn close_quick(&mut self) {
+    fn close_quick(&mut self) {
         self.quick = None;
     }
 
-    pub(super) fn busy(&self) -> bool {
+    fn busy(&self) -> bool {
         self.starting.is_some()
     }
 
-    pub(super) fn switch_project(&mut self) {
+    pub(crate) fn switch_project(&mut self) {
         self.render = None;
         self.render_wanted = false;
         self.selected.clear();
@@ -305,7 +300,7 @@ impl ExportUi {
         self.pending_review.clear();
     }
 
-    pub(super) fn asking(&self, jobs: &[JobInfo]) -> bool {
+    pub(crate) fn asking(&self, jobs: &[JobInfo]) -> bool {
         matches!(self.otio, Some(Otio::Choose(..) | Otio::Missing { .. }))
             || (self.confirm_quit && jobs.iter().any(JobInfo::unfinished))
             || matches!(
@@ -344,7 +339,7 @@ pub(super) struct StorageEntry {
     pub(super) size: u64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub(super) struct MediaStorage {
     pub(super) folder: PathBuf,
     pub(super) selected: Option<PathBuf>,
@@ -354,19 +349,17 @@ pub(super) struct MediaStorage {
 }
 
 impl MediaStorage {
-    pub(super) fn open(folder: PathBuf, selected: Option<PathBuf>) -> Self {
+    fn open(folder: PathBuf, selected: Option<PathBuf>) -> Self {
         let mut s = Self {
             folder,
             selected,
-            ready: false,
-            entries: Vec::new(),
-            error: None,
+            ..Self::default()
         };
         s.reload();
         s
     }
 
-    pub(super) fn reload(&mut self) {
+    fn reload(&mut self) {
         (self.entries, self.error) = match read_folder(&self.folder) {
             Ok(entries) => (entries, None),
             Err(_) => (Vec::new(), Some("Folder not found".into())),
@@ -567,6 +560,7 @@ pub(super) struct Render {
     pub(super) target_bpp: f64,
 }
 
+#[derive(Default)]
 pub(super) struct SavePreset {
     name: String,
     title: String,
@@ -671,7 +665,7 @@ fn usual_profile(c: VideoCodec, planned: &Value) -> String {
     }
 }
 
-pub(super) fn name<T: serde::Serialize>(v: &T) -> String {
+fn name<T: serde::Serialize>(v: &T) -> String {
     serde_json::to_value(v)
         .ok()
         .and_then(|v| v.as_str().map(String::from))
@@ -741,7 +735,7 @@ fn bit_rates(codec: AudioCodec) -> std::ops::RangeInclusive<u64> {
     }
 }
 
-pub(super) fn overrides(base: &ExportSettings, settings: &ExportSettings) -> Vec<String> {
+fn overrides(base: &ExportSettings, settings: &ExportSettings) -> Vec<String> {
     fn raw(v: &Value) -> String {
         match v {
             Value::String(s) if serde_json::from_str::<Value>(s).is_err() => s.clone(),
@@ -782,7 +776,7 @@ pub(super) fn overrides(base: &ExportSettings, settings: &ExportSettings) -> Vec
     out
 }
 
-pub(super) fn command(project: &Path, p: &Value) -> String {
+fn command(project: &Path, p: &Value) -> String {
     let mut p = p.clone();
     if let Some(m) = p.as_object_mut() {
         m.remove("background");
@@ -792,7 +786,7 @@ pub(super) fn command(project: &Path, p: &Value) -> String {
         .unwrap_or_default()
 }
 
-pub(super) fn near_center(ctx: &egui::Context, w: f32, h: f32) -> egui::Pos2 {
+pub(crate) fn near_center(ctx: &egui::Context, w: f32, h: f32) -> egui::Pos2 {
     let r = ctx.content_rect();
     egui::pos2(
         (r.center().x - w / 2.0).max(r.left() + 8.0),
@@ -800,7 +794,7 @@ pub(super) fn near_center(ctx: &egui::Context, w: f32, h: f32) -> egui::Pos2 {
     )
 }
 
-pub(super) fn clock(secs: f64) -> String {
+fn clock(secs: f64) -> String {
     let s = secs.max(0.0).round() as u64;
     if s >= 3600 {
         format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
@@ -809,7 +803,7 @@ pub(super) fn clock(secs: f64) -> String {
     }
 }
 
-pub(super) fn foreign_job_target(
+fn foreign_job_target(
     other: &crate::bridge::ProjectQueue,
     j: &vidcut_project::model::RenderJob,
 ) -> (PathBuf, bool) {
@@ -823,7 +817,7 @@ pub(super) fn foreign_job_target(
     bridge::ask().job_target(&params, (&j.timeline, tl), None, None)
 }
 
-pub(super) fn show_location(path: &Path, is_dir: bool) {
+fn show_location(path: &Path, is_dir: bool) {
     if is_dir && !path.is_dir() {
         let target = path.ancestors().find(|a| a.is_dir()).unwrap_or(path);
         super::file_manager::show(target);
@@ -832,7 +826,7 @@ pub(super) fn show_location(path: &Path, is_dir: bool) {
     }
 }
 
-pub(super) fn approve_pending_reviews(
+fn approve_pending_reviews(
     pending: &mut Vec<ReviewJob>,
     job: Option<&str>,
 ) -> std::result::Result<(), String> {
@@ -857,19 +851,6 @@ fn job_paths(j: &JobInfo) -> Option<&Path> {
         j.params["output"].as_str().map(Path::new)
     } else {
         j.outputs.first().map(|o| o.path.as_path())
-    }
-}
-
-impl SavePreset {
-    pub(super) fn new() -> Self {
-        Self {
-            name: String::new(),
-            title: String::new(),
-            quick_export: false,
-            overwrite: false,
-            ask: None,
-            error: None,
-        }
     }
 }
 
@@ -926,7 +907,7 @@ impl Render {
         }
     }
 
-    pub(super) fn use_preset(&mut self, preset: &PresetInfo) {
+    fn use_preset(&mut self, preset: &PresetInfo) {
         let rate = (self.settings.audio.as_ref())
             .filter(|a| a.codec == AudioCodec::Aac)
             .and_then(|a| a.bitrate);
@@ -943,7 +924,7 @@ impl Render {
         self.bpp_locked = false;
     }
 
-    pub(super) fn changed(&self) -> bool {
+    fn changed(&self) -> bool {
         let mut base = self.base.clone();
         if let (Some(b), Some(s)) = (base.audio.as_mut(), self.settings.audio.as_ref())
             && b.codec == AudioCodec::Aac
@@ -954,7 +935,7 @@ impl Render {
         self.settings != base
     }
 
-    pub(super) fn load_job(
+    fn load_job(
         &mut self,
         preset: &PresetInfo,
         e: &ExportParams,
@@ -1045,7 +1026,7 @@ impl Render {
         Ok(())
     }
 
-    pub(super) fn add_output(&mut self) {
+    fn add_output(&mut self) {
         if self.settings.video.is_none() {
             let c = self.settings.container;
             self.settings.video = (self.stashed_video.take())
@@ -1056,7 +1037,7 @@ impl Render {
         self.more.push(MoreOutput::default());
     }
 
-    pub(super) fn output(&self) -> PathBuf {
+    fn output(&self) -> PathBuf {
         let folder = PathBuf::from(self.folder.trim());
         let name = self.name.trim();
         match (self.per_clip, self.timeline_name, name.is_empty()) {
@@ -1129,7 +1110,7 @@ impl Render {
         }
     }
 
-    pub(super) fn params(&self) -> Value {
+    fn params(&self) -> Value {
         let path = self.output();
         let output = path.to_string_lossy();
         let output = output.as_ref();
@@ -1218,7 +1199,7 @@ fn size_of(p: &PresetInfo) -> String {
 }
 
 impl Workspace {
-    pub(super) fn open_quick_export(&mut self, ctx: &egui::Context) {
+    pub(crate) fn open_quick_export(&mut self, ctx: &egui::Context) {
         self.refresh_presets(ctx);
         self.export.quick = Some(Quick {
             selected: None,
@@ -1226,7 +1207,7 @@ impl Workspace {
         });
     }
 
-    pub(super) fn want_render_settings(&mut self, ctx: &egui::Context) {
+    fn want_render_settings(&mut self, ctx: &egui::Context) {
         if self.export.presets.is_empty() && self.export.presets_ask.is_none() {
             self.refresh_presets(ctx);
         }
@@ -1235,12 +1216,12 @@ impl Workspace {
         }
     }
 
-    pub(super) fn refresh_presets(&mut self, ctx: &egui::Context) {
+    fn refresh_presets(&mut self, ctx: &egui::Context) {
         self.export.presets_ask = Some(Ask::send(&self.live, ctx, "presets.list", json!({})));
         self.export.encodable_ask = Some(Ask::send(&self.live, ctx, "encoders.list", json!({})));
     }
 
-    pub(super) fn export_folder(&self) -> PathBuf {
+    pub(crate) fn export_folder(&self) -> PathBuf {
         self.desk
             .folders
             .get(Kind::Exports)
@@ -1248,7 +1229,7 @@ impl Workspace {
             .unwrap_or_else(|| PathBuf::from("."))
     }
 
-    pub(super) fn project_stem(&self) -> String {
+    fn project_stem(&self) -> String {
         self.snap
             .project
             .as_ref()
@@ -1263,7 +1244,7 @@ impl Workspace {
         words.then(|| (t.id.clone(), t.display_name()))
     }
 
-    pub(super) fn export_windows(&mut self, ctx: &egui::Context) {
+    pub(crate) fn export_windows(&mut self, ctx: &egui::Context) {
         if let Some(ask) = &self.export.presets_ask
             && let Some(r) = ask.take()
         {
@@ -1339,7 +1320,7 @@ impl Workspace {
         self.quit_window(ctx);
     }
 
-    pub(super) fn refresh_render_queue(&mut self, ctx: &egui::Context) {
+    fn refresh_render_queue(&mut self, ctx: &egui::Context) {
         if self.export.show_all_projects && self.project().is_some() {
             self.export.other_queues_ask = Some(Ask::send(
                 &self.live,
@@ -1359,7 +1340,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn reveal_target(&mut self, path: &Path, is_dir: bool) {
+    fn reveal_target(&mut self, path: &Path, is_dir: bool) {
         let (folder, selected) = if is_dir || path.is_dir() {
             (path.to_path_buf(), None)
         } else {
@@ -1372,11 +1353,11 @@ impl Workspace {
         self.export.open_media_storage(folder, selected);
     }
 
-    pub(super) fn reveal_path(&mut self, path: &Path) {
+    fn reveal_path(&mut self, path: &Path) {
         self.reveal_target(path, path.is_dir());
     }
 
-    pub(super) fn queue_job_target(&self, j: &vidcut_project::model::RenderJob) -> (PathBuf, bool) {
+    fn queue_job_target(&self, j: &vidcut_project::model::RenderJob) -> (PathBuf, bool) {
         let recorded: Option<Vec<PathBuf>> = self
             .snap
             .jobs
@@ -1398,7 +1379,7 @@ impl Workspace {
         )
     }
 
-    pub(super) fn reveal_queue_job(&mut self, job: &str) -> std::result::Result<(), String> {
+    pub(crate) fn reveal_queue_job(&mut self, job: &str) -> std::result::Result<(), String> {
         let Some(p) = self.project() else {
             return Err("Open a project first".into());
         };
@@ -1894,12 +1875,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn start_render(
-        &mut self,
-        ctx: &egui::Context,
-        d: &mut Render,
-        update: Option<Update>,
-    ) {
+    fn start_render(&mut self, ctx: &egui::Context, d: &mut Render, update: Option<Update>) {
         let sub = (!d.per_clip && !d.subfolder.trim().is_empty()).then_some(d.subfolder.trim());
         if vidcut_project::export::written_twice_in(&d.output(), sub, &d.more).is_some() {
             self.export.duplicate_paths = true;
@@ -1927,7 +1903,7 @@ impl Workspace {
         self.export.starting = Some(s);
     }
 
-    pub(super) fn refresh_plan(&mut self, ctx: &egui::Context, d: &mut Render) {
+    fn refresh_plan(&mut self, ctx: &egui::Context, d: &mut Render) {
         if let Some(ask) = &d.plan
             && let Some(r) = ask.take()
         {
@@ -1964,21 +1940,16 @@ impl Workspace {
         }
     }
 
-    pub(super) fn plan_fresh(&self, d: &Render) -> bool {
+    fn plan_fresh(&self, d: &Render) -> bool {
         d.plan.is_none()
             && d.planned.as_ref() == Some(&(d.params(), self.project().map_or(0, |p| p.rev)))
     }
 
-    pub(super) fn plan_ready(&self, d: &Render) -> bool {
+    fn plan_ready(&self, d: &Render) -> bool {
         self.plan_fresh(d) && matches!(d.plan_result, Some(Ok(_))) && self.export.starting.is_none()
     }
 
-    pub(super) fn save_preset_form(
-        &mut self,
-        ui: &mut egui::Ui,
-        ctx: &egui::Context,
-        d: &mut Render,
-    ) {
+    fn save_preset_form(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, d: &mut Render) {
         let Some(mut s) = d.save.take() else {
             return;
         };
@@ -2058,12 +2029,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn preset_transfer(
-        &mut self,
-        ctx: &egui::Context,
-        d: &mut Render,
-        size: (u32, u32),
-    ) {
+    fn preset_transfer(&mut self, ctx: &egui::Context, d: &mut Render, size: (u32, u32)) {
         let Some(state) = d.preset_io.take() else {
             return;
         };
@@ -2177,7 +2143,7 @@ impl Workspace {
         };
     }
 
-    pub(super) fn watch_jobs(&mut self, now: f64) {
+    pub(crate) fn watch_jobs(&mut self, now: f64) {
         let mut changed = false;
         let mut failed = false;
         for j in self.snap.jobs.iter() {
@@ -2221,7 +2187,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn jobs_button(&mut self, ui: &mut egui::Ui) -> egui::Response {
+    pub(crate) fn jobs_button(&mut self, ui: &mut egui::Ui) -> egui::Response {
         let now = ui.input(|i| i.time);
         let running = self.snap.jobs.iter().filter(|j| j.unfinished()).count();
         let label = match running {
@@ -2307,7 +2273,7 @@ impl Workspace {
         self.export.show_jobs = open;
     }
 
-    pub(super) fn import_timeline(&mut self, ctx: &egui::Context, flatten: bool) {
+    pub(crate) fn import_timeline(&mut self, ctx: &egui::Context, flatten: bool) {
         self.export.flatten = flatten;
         let (dialogs, folder) = (self.desk.pickers.clone(), self.export_folder());
         self.export.otio = Some(Otio::PickImport(Picked::ask(ctx, move || {
@@ -2315,7 +2281,7 @@ impl Workspace {
         })));
     }
 
-    pub(super) fn export_timeline(&mut self, ctx: &egui::Context, bundle: bool) {
+    pub(crate) fn export_timeline(&mut self, ctx: &egui::Context, bundle: bool) {
         let (dialogs, folder) = (self.desk.pickers.clone(), self.export_folder());
         let ext = if bundle { "otioz" } else { "otio" };
         let stem = if let Some(c) = self.project().and_then(|p| p.open_compound()) {
@@ -2762,12 +2728,12 @@ pub(super) enum DiskCheck {
     Low { needed: u64, free: u64 },
 }
 
-pub(super) fn preflight_disk(estimated: u64, free: u64, faststart_mp4_mov: bool) -> DiskCheck {
+fn preflight_disk(estimated: u64, free: u64, faststart_mp4_mov: bool) -> DiskCheck {
     let max_faststart = if faststart_mp4_mov { estimated } else { 0 };
     preflight_queue_disk(estimated, max_faststart, free)
 }
 
-pub(super) fn preflight_queue_disk(raw_sum: u64, max_faststart: u64, free: u64) -> DiskCheck {
+fn preflight_queue_disk(raw_sum: u64, max_faststart: u64, free: u64) -> DiskCheck {
     if raw_sum == 0 {
         return DiskCheck::Ok;
     }
@@ -2779,7 +2745,7 @@ pub(super) fn preflight_queue_disk(raw_sum: u64, max_faststart: u64, free: u64) 
     }
 }
 
-pub(super) fn bitrate_from_bpp(width: u32, height: u32, fps: f64, bpp: f64) -> u64 {
+fn bitrate_from_bpp(width: u32, height: u32, fps: f64, bpp: f64) -> u64 {
     let pixels = f64::from(width.max(1)) * f64::from(height.max(1));
     let rate = if fps.is_finite() && fps > 0.0 {
         fps
@@ -2794,7 +2760,7 @@ pub(super) fn bitrate_from_bpp(width: u32, height: u32, fps: f64, bpp: f64) -> u
     (pixels * rate * bpp).round().clamp(0.0, u64::MAX as f64) as u64
 }
 
-pub(super) fn bpp_from_bitrate(width: u32, height: u32, fps: f64, bitrate: u64) -> f64 {
+fn bpp_from_bitrate(width: u32, height: u32, fps: f64, bitrate: u64) -> f64 {
     let pixels = f64::from(width.max(1)) * f64::from(height.max(1));
     let rate = if fps.is_finite() && fps > 0.0 {
         fps
@@ -2804,12 +2770,7 @@ pub(super) fn bpp_from_bitrate(width: u32, height: u32, fps: f64, bitrate: u64) 
     bitrate as f64 / (pixels * rate)
 }
 
-pub(super) fn job_view(
-    ui: &mut egui::Ui,
-    j: &JobInfo,
-    can_rewind: bool,
-    send: impl Fn(&str, Value),
-) {
+fn job_view(ui: &mut egui::Ui, j: &JobInfo, can_rewind: bool, send: impl Fn(&str, Value)) {
     match j.state {
         JobState::Queued => {
             ui.label(dim("Waiting for the jobs before it"));
@@ -3530,35 +3491,35 @@ fn passes_row(ui: &mut egui::Ui, v: &mut VideoSettings, planned: &Value, auto: S
         Some(n) => n.to_string(),
     };
     ui.label(dim("passes"));
-    egui::ComboBox::from_id_salt("export-passes")
-        .selected_text(label(v.passes))
-        .show_ui(ui, |ui| {
-            for p in [None, Some(1), Some(2)] {
-                ui.selectable_value(&mut v.passes, p, label(p));
-            }
-        });
+    crate::dialog::pick(
+        ui,
+        "export-passes",
+        &mut v.passes,
+        [None, Some(1), Some(2)],
+        label,
+    );
     let kind = planned["passes"]["kind"].as_str();
     let first_pass = (kind == Some("two_runs") && planned["name"] != "libsvtav1")
         || (planned.is_null() && v.first_pass == FirstPass::Full);
     if first_pass {
         ui.label(dim("first pass"));
-        egui::ComboBox::from_id_salt("export-first-pass")
-            .selected_text(name(&v.first_pass))
-            .show_ui(ui, |ui| {
-                for f in [FirstPass::Fast, FirstPass::Full] {
-                    ui.selectable_value(&mut v.first_pass, f, name(&f));
-                }
-            });
+        crate::dialog::pick(
+            ui,
+            "export-first-pass",
+            &mut v.first_pass,
+            [FirstPass::Fast, FirstPass::Full],
+            |f| name(&f),
+        );
     }
     if kind == Some("two_inside") {
         ui.label(dim("first look"));
-        egui::ComboBox::from_id_salt("export-multipass")
-            .selected_text(name(&v.multipass))
-            .show_ui(ui, |ui| {
-                for m in [Multipass::Quarter, Multipass::Full] {
-                    ui.selectable_value(&mut v.multipass, m, name(&m));
-                }
-            });
+        crate::dialog::pick(
+            ui,
+            "export-multipass",
+            &mut v.multipass,
+            [Multipass::Quarter, Multipass::Full],
+            |m| name(&m),
+        );
     }
     if planned["name"]
         .as_str()
@@ -3833,7 +3794,7 @@ fn format_row(ui: &mut egui::Ui, d: &mut Render) {
     });
 }
 
-pub(super) fn more_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value) {
+fn more_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value) {
     let k = d.output_tab.saturating_sub(1);
     let planned = (d.plan_result.as_ref())
         .and_then(|r| r.as_ref().ok())
@@ -3846,13 +3807,13 @@ pub(super) fn more_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value) {
     super::dialog::form(ui, "export-more", |ui| {
         super::dialog::row(ui, "Video Format", |ui| {
             let before = m.container;
-            egui::ComboBox::from_id_salt("export-more-container")
-                .selected_text(m.container.extension())
-                .show_ui(ui, |ui| {
-                    for c in CONTAINERS.into_iter().filter(|c| !c.audio_only()) {
-                        ui.selectable_value(&mut m.container, c, c.extension());
-                    }
-                });
+            crate::dialog::pick(
+                ui,
+                "export-more-container",
+                &mut m.container,
+                CONTAINERS.into_iter().filter(|c| !c.audio_only()),
+                |c| c.extension(),
+            );
             if m.container != before && !m.container.takes_video(m.codec) {
                 m.codec = video_codecs(m.container)[0];
                 m.profile = None;
@@ -3910,13 +3871,13 @@ pub(super) fn more_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value) {
                 DataBurnIn::SameAsProject => "Same as Project",
                 DataBurnIn::None => "None",
             };
-            egui::ComboBox::from_id_salt("export-more-burn-in")
-                .selected_text(label(m.data_burn_in))
-                .show_ui(ui, |ui| {
-                    for b in [DataBurnIn::SameAsProject, DataBurnIn::None] {
-                        ui.selectable_value(&mut m.data_burn_in, b, label(b));
-                    }
-                });
+            crate::dialog::pick(
+                ui,
+                "export-more-burn-in",
+                &mut m.data_burn_in,
+                [DataBurnIn::SameAsProject, DataBurnIn::None],
+                label,
+            );
         });
         super::dialog::row(ui, "File Subfolder", |ui| {
             let mut text = m.folder.clone().unwrap_or_default();
@@ -3936,13 +3897,7 @@ pub(super) fn more_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value) {
     }
 }
 
-pub(super) fn video_tab(
-    ui: &mut egui::Ui,
-    d: &mut Render,
-    can: &Value,
-    size: (u32, u32),
-    fps: f64,
-) {
+fn video_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, size: (u32, u32), fps: f64) {
     let plan = d.plan_result.as_ref().and_then(|r| r.as_ref().ok());
     let planned = plan.map(|p| p["video_encoder"].clone()).unwrap_or_default();
     let picked = plan.map(|p| p["auto"].clone()).unwrap_or_default();
@@ -4180,13 +4135,10 @@ pub(super) fn video_tab(
             super::dialog::row(ui, "Export Alpha", |ui| {
                 ui.add(egui::Checkbox::without_text(&mut v.alpha));
                 if v.alpha {
-                    egui::ComboBox::from_id_salt("export-alpha-mode")
-                        .selected_text(v.alpha_mode.title())
-                        .show_ui(ui, |ui| {
-                            for &m in v.alpha_modes() {
-                                ui.selectable_value(&mut v.alpha_mode, m, m.title());
-                            }
-                        });
+                    let modes = v.alpha_modes().iter().copied();
+                    crate::dialog::pick(ui, "export-alpha-mode", &mut v.alpha_mode, modes, |m| {
+                        m.title()
+                    });
                 }
             });
         } else {
@@ -4371,13 +4323,13 @@ fn video_advanced(
             HdrMode::Hlg => "HDR (HLG)".to_string(),
         };
         super::dialog::row(ui, "Dynamic Range", |ui| {
-            egui::ComboBox::from_id_salt("export-hdr")
-                .selected_text(label(v.hdr))
-                .show_ui(ui, |ui| {
-                    for h in [HdrMode::Auto, HdrMode::Sdr, HdrMode::Pq, HdrMode::Hlg] {
-                        ui.selectable_value(&mut v.hdr, h, label(h));
-                    }
-                });
+            crate::dialog::pick(
+                ui,
+                "export-hdr",
+                &mut v.hdr,
+                [HdrMode::Auto, HdrMode::Sdr, HdrMode::Pq, HdrMode::Hlg],
+                label,
+            );
         });
         if v.hdr.transfer().is_some() && v.bit_depth == Some(8) {
             v.bit_depth = None;
@@ -4487,7 +4439,7 @@ fn output_track(ui: &mut egui::Ui, i: usize, t: &mut OutputTrack, buses: &[Bus])
         });
 }
 
-pub(super) fn audio_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, audio: (u32, &[Bus])) {
+fn audio_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, audio: (u32, &[Bus])) {
     super::dialog::form(ui, "export-audio", |ui| {
         super::dialog::row(ui, "Export Audio", |ui| {
             let mut on = d.settings.audio.is_some();
@@ -4738,7 +4690,7 @@ fn clip_folder_rows(ui: &mut egui::Ui, d: &mut Render) {
     });
 }
 
-pub(super) fn file_tab(ui: &mut egui::Ui, d: &mut Render) {
+fn file_tab(ui: &mut egui::Ui, d: &mut Render) {
     super::dialog::form(ui, "export-file", |ui| {
         if d.per_clip {
             clip_name_rows(ui, d);
@@ -4809,7 +4761,7 @@ fn render_speed(ui: &mut egui::Ui, speed: &mut Option<std::num::NonZeroU32>) {
         });
 }
 
-pub(super) fn subtitle_settings(
+fn subtitle_settings(
     ui: &mut egui::Ui,
     d: &mut Render,
     tracks: &[(String, String, bool)],
@@ -4824,7 +4776,7 @@ pub(super) fn subtitle_settings(
         .show_unindented(ui, |ui| subtitles_form(ui, d, tracks, has_nested));
 }
 
-pub(super) fn plan_and_command(ui: &mut egui::Ui, d: &mut Render, project: Option<&Path>) {
+fn plan_and_command(ui: &mut egui::Ui, d: &mut Render, project: Option<&Path>) {
     if let Some(set) = plan_view(ui, d) {
         keep_hdr(d, &set);
     }
@@ -4925,15 +4877,15 @@ impl ExportUi {
 }
 
 impl crate::export::ExportUi {
-    pub(super) fn open_media_storage(&mut self, folder: PathBuf, selected: Option<PathBuf>) {
+    pub(crate) fn open_media_storage(&mut self, folder: PathBuf, selected: Option<PathBuf>) {
         self.media_storage = Some(MediaStorage::open(folder, selected));
     }
 
-    pub(super) fn approve_review(&mut self, job: Option<&str>) -> std::result::Result<(), String> {
+    pub(crate) fn approve_review(&mut self, job: Option<&str>) -> std::result::Result<(), String> {
         approve_pending_reviews(&mut self.pending_review, job)
     }
 
-    pub(super) fn show_import_warnings(&mut self, name: String, warnings: Vec<String>) {
+    pub(crate) fn show_import_warnings(&mut self, name: String, warnings: Vec<String>) {
         self.warnings = Some((name, warnings));
     }
 }

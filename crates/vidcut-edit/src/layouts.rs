@@ -6,7 +6,7 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::looks::checked_name;
 use vidcut_project::temp;
 
-pub fn dir() -> PathBuf {
+pub(crate) fn dir() -> PathBuf {
     config_dir().join("layouts")
 }
 
@@ -19,7 +19,7 @@ pub fn find_existing(name: &str) -> Option<PathBuf> {
     find_existing_in(&dir(), name)
 }
 
-pub fn find_existing_in(folder: &Path, name: &str) -> Option<PathBuf> {
+fn find_existing_in(folder: &Path, name: &str) -> Option<PathBuf> {
     let Ok(name) = checked_name("layout", name) else {
         return None;
     };
@@ -53,7 +53,7 @@ pub fn list() -> Vec<String> {
     list_in(&dir())
 }
 
-pub fn list_in(folder: &Path) -> Vec<String> {
+fn list_in(folder: &Path) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return Vec::new();
     };
@@ -81,7 +81,7 @@ pub fn load(name: &str) -> Result<LayoutPreset> {
     load_in(&dir(), name)
 }
 
-pub fn load_in(folder: &Path, name: &str) -> Result<LayoutPreset> {
+fn load_in(folder: &Path, name: &str) -> Result<LayoutPreset> {
     let path = path_in(folder, name)?;
     let target = find_existing_in(folder, name).unwrap_or(path);
     let text = std::fs::read_to_string(&target).map_err(|e| {
@@ -100,7 +100,7 @@ pub fn save(name: &str, preset: &LayoutPreset, overwrite: bool) -> Result<()> {
     save_in(&dir(), name, preset, overwrite)
 }
 
-pub fn save_in(folder: &Path, name: &str, preset: &LayoutPreset, overwrite: bool) -> Result<()> {
+fn save_in(folder: &Path, name: &str, preset: &LayoutPreset, overwrite: bool) -> Result<()> {
     let path = path_in(folder, name)?;
     let existing = find_existing_in(folder, name);
     if !overwrite && existing.is_some() {
@@ -132,7 +132,7 @@ pub fn delete(name: &str) -> Result<()> {
     delete_in(&dir(), name)
 }
 
-pub fn delete_in(folder: &Path, name: &str) -> Result<()> {
+fn delete_in(folder: &Path, name: &str) -> Result<()> {
     let exact = path_in(folder, name)?;
     let target = find_existing_in(folder, name).unwrap_or(exact);
     if !target.exists() {

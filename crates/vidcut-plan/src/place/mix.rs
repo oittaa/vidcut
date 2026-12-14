@@ -212,8 +212,4 @@ impl Mixes {
     pub fn layer_in_mix(&self, i: usize) -> bool {
         self.layers.get(i).copied().unwrap_or(false)
     }
-
-    pub fn starts_at(&self, i: usize) -> bool {
-        self.outer.iter().any(|m| m.layers.0 == i)
-    }
 }

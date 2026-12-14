@@ -721,7 +721,7 @@ fn plain(stages: &mut Vec<Stage>, regs: &mut Registers, m: Fore, size: (f64, f64
 }
 
 impl Program {
-    pub fn clear() -> Self {
+    pub(crate) fn clear() -> Self {
         Self {
             stages: vec![Stage {
                 op: Op::Clear,
@@ -737,7 +737,7 @@ impl Program {
         self.stages.is_empty() && self.out == 0
     }
 
-    pub fn registers(&self) -> usize {
+    fn registers(&self) -> usize {
         let used = self
             .stages
             .iter()

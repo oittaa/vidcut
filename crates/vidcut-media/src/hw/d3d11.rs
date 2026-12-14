@@ -299,7 +299,7 @@ impl Keeper {
     }
 }
 
-pub struct Shared {
+pub(crate) struct Shared {
     texture: frame::Video,
     done: ID3D11Query,
     like: (usize, format::Pixel, (u32, u32)),
@@ -316,7 +316,7 @@ fn like_of(f: &frame::Video) -> Result<(usize, format::Pixel, (u32, u32))> {
 }
 
 impl Shared {
-    pub fn new(f: &frame::Video) -> Result<Self> {
+    pub(crate) fn new(f: &frame::Video) -> Result<Self> {
         let like = like_of(f)?;
         let (source, _) = super::frames_of(f)?;
         // SAFETY: the frame's own frames context, on its device.
@@ -333,16 +333,16 @@ impl Shared {
         }
     }
 
-    pub fn fits(&self, f: &frame::Video) -> bool {
+    pub(crate) fn fits(&self, f: &frame::Video) -> bool {
         like_of(f).is_ok_and(|like| like == self.like)
     }
 
-    pub fn texture(&self) -> *mut c_void {
+    pub(crate) fn texture(&self) -> *mut c_void {
         // SAFETY: a D3D11 frame's first data pointer is its texture.
         unsafe { (*self.texture.as_ptr()).data[0] as *mut c_void }
     }
 
-    pub fn fill(&mut self, f: &frame::Video) -> Result<()> {
+    pub(crate) fn fill(&mut self, f: &frame::Video) -> Result<()> {
         if !self.fits(f) {
             return Err(Error::Invalid(
                 "a picture of another size, layout or device".into(),

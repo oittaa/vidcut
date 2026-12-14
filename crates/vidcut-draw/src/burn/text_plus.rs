@@ -55,11 +55,11 @@ const STRETCHES: [(&str, Stretch); 8] = [
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Imaged {
+pub(crate) struct Imaged {
     pub fit: ShadingMapping,
     pub edges: ImageEdges,
     pub sampling: ImageSampling,
-    pub soft_fill: bool,
+    pub(crate) soft_fill: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -205,7 +205,7 @@ impl CharKey {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Lettering {
+pub(crate) struct Lettering {
     text: String,
     font: Option<String>,
     style: String,
@@ -234,7 +234,7 @@ pub struct Lettering {
 }
 
 impl Lettering {
-    pub fn of(t: &TextPlus, s: &ShadingElement, size: (u32, u32)) -> Self {
+    pub(crate) fn of(t: &TextPlus, s: &ShadingElement, size: (u32, u32)) -> Self {
         let [across, down] = t.anchors();
         let [x, y] = t.middle();
         let [r, g, b] = s.ink();
@@ -399,7 +399,7 @@ impl Lettering {
         self.soft.map(|s| s.map(f64::from_bits))
     }
 
-    pub fn imaged(&self) -> bool {
+    pub(crate) fn imaged(&self) -> bool {
         self.tint.as_ref().is_some_and(|t| t.image.is_some())
     }
 }
@@ -413,7 +413,7 @@ impl Arrangement {
     }
 }
 
-pub struct Inked {
+pub(crate) struct Inked {
     pub left: u32,
     pub top: u32,
     pub width: u32,
@@ -1704,7 +1704,7 @@ fn layer_inked(
     }
 }
 
-pub struct Inks {
+pub(crate) struct Inks {
     layers: Vec<(usize, Vec<Shape>, [u32; 4])>,
     looks: Vec<Look>,
     size: (f64, f64),
@@ -1712,14 +1712,14 @@ pub struct Inks {
 }
 
 impl Inks {
-    pub fn sharp(&self) -> bool {
+    pub(crate) fn sharp(&self) -> bool {
         let [(e, ..)] = self.layers[..] else {
             return false;
         };
         self.looks[e].sharp() && self.looks[e].image.is_none()
     }
 
-    pub fn bounds(&self) -> Option<[u32; 4]> {
+    pub(crate) fn bounds(&self) -> Option<[u32; 4]> {
         (self.layers.iter().map(|l| l.2)).reduce(|a, e| {
             [
                 a[0].min(e[0]),
@@ -1730,29 +1730,29 @@ impl Inks {
         })
     }
 
-    pub fn largest(&self) -> (u32, u32) {
+    pub(crate) fn largest(&self) -> (u32, u32) {
         let most = |side: fn(&[u32; 4]) -> u32| self.layers.iter().map(|l| side(&l.2)).max();
         let width = most(|b| b[2] - b[0]).unwrap_or(0);
         let height = most(|b| b[3] - b[1]).unwrap_or(0);
         (width, height)
     }
 
-    pub fn imaged(&self) -> bool {
+    pub(crate) fn imaged(&self) -> bool {
         self.looks.iter().any(|l| l.image.is_some())
     }
 
-    pub fn boxes(&self) -> impl Iterator<Item = [u32; 4]> + '_ {
+    pub(crate) fn boxes(&self) -> impl Iterator<Item = [u32; 4]> + '_ {
         self.layers.iter().map(|l| l.2)
     }
 
-    pub fn drawn(&self) -> impl Iterator<Item = Inked> + '_ {
+    pub(crate) fn drawn(&self) -> impl Iterator<Item = Inked> + '_ {
         (self.layers.iter()).map(|(e, shapes, all)| {
             layer_inked(shapes, &self.looks[*e], *all, self.size, self.sigmas)
         })
     }
 }
 
-pub fn inked(fonts: &FontSet, keys: &[Lettering], sigmas: f64) -> Option<Inks> {
+pub(crate) fn inked(fonts: &FontSet, keys: &[Lettering], sigmas: f64) -> Option<Inks> {
     let first = keys.first()?;
     let size = (f64::from(first.size.0), f64::from(first.size.1));
     let mut all: Vec<(usize, Shape, SortKey)> = Vec::new();

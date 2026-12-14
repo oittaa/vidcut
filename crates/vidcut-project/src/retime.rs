@@ -4,13 +4,13 @@ use serde::Serialize;
 
 use crate::transcript::{self, Said};
 
-pub const SPEECH: f64 = 0.5;
-pub const SHORTEST_SPEECH: f64 = 0.25;
-pub const SHORTEST_PAUSE: f64 = 0.1;
+pub(crate) const SPEECH: f64 = 0.5;
+pub(crate) const SHORTEST_SPEECH: f64 = 0.25;
+pub(crate) const SHORTEST_PAUSE: f64 = 0.1;
 pub const MAX_OFFSET: f64 = 60.0;
 pub const CLEAR: f64 = 1.25;
-pub const FIT: f64 = 0.5;
-pub const RUN: usize = 3;
+const FIT: f64 = 0.5;
+const RUN: usize = 3;
 pub const MIN_ANCHORS: usize = 10;
 const STEP: f64 = 0.01;
 const APART: f64 = 2.0;
@@ -152,7 +152,7 @@ fn span(cues: &[(f64, f64)]) -> f64 {
     (last - first).max(1.0)
 }
 
-pub fn snap(speed: f64, span: f64) -> (f64, Option<&'static str>) {
+fn snap(speed: f64, span: f64) -> (f64, Option<&'static str>) {
     let near = |r: f64| (speed - r).abs() * span <= DRIFT;
     if near(1.0) {
         return (1.0, None);

@@ -7,7 +7,7 @@ use vidcut_project::sound_sets::AudioPluginSet;
 
 use vidcut_project::lookup::locate;
 
-pub const CLIP_PLUGINS_MOST: usize = 16;
+const CLIP_PLUGINS_MOST: usize = 16;
 
 pub fn resolve(
     catalog: &PluginCatalog,
@@ -40,7 +40,7 @@ pub fn resolve(
     Err(Error::not_found(format!("no audio plugin {query}")))
 }
 
-pub fn patch(p: &mut AudioPlugin, change: &AudioPluginSet) -> Result<()> {
+pub(crate) fn patch(p: &mut AudioPlugin, change: &AudioPluginSet) -> Result<()> {
     if let Some(on) = change.on {
         p.on = on;
     }

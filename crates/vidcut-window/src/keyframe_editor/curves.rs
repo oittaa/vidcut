@@ -992,12 +992,10 @@ pub(super) fn skewed_of(clip: &Clip, lanes: &[Lane], fix: &ShapeFix, dt: f64, dv
         return Scaled {
             param: fix.param,
             frames: fix.frames.clone(),
-            time: None,
-            value: None,
-            skew: None,
             t: fix.t,
             v: fix.v,
             placed: base,
+            ..Scaled::default()
         };
     };
     let dv = if pair { 0.0 } else { dv };

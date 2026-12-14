@@ -34,7 +34,7 @@ impl Sheets for Registered<'_> {
     }
 }
 
-pub fn begin_frame(
+pub(crate) fn begin_frame(
     strips: &mut dyn Strips,
     (render, board): (&RenderState, &mut Board),
     p: Option<&Project>,
@@ -43,11 +43,11 @@ pub fn begin_frame(
     strips.begin_frame(p, thumbs, &mut Registered { render, board });
 }
 
-pub fn texture(picture: &Picture) -> TextureId {
+pub(crate) fn texture(picture: &Picture) -> TextureId {
     TextureId::User(picture.sheet)
 }
 
-pub fn uv(picture: &Picture) -> Rect {
+pub(crate) fn uv(picture: &Picture) -> Rect {
     let part = |at: u16, axis: usize| f32::from(at) / picture.side[axis] as f32;
     let from = pos2(part(picture.from[0], 0), part(picture.from[1], 1));
     Rect::from_min_size(
@@ -56,11 +56,11 @@ pub fn uv(picture: &Picture) -> Rect {
     )
 }
 
-pub fn paint(picture: &Picture, painter: &Painter, rect: Rect, tint: Color32) {
+pub(crate) fn paint(picture: &Picture, painter: &Painter, rect: Rect, tint: Color32) {
     painter.image(texture(picture), rect, uv(picture), tint);
 }
 
-pub fn tile_step(frames_per_tile: f64) -> i64 {
+pub(crate) fn tile_step(frames_per_tile: f64) -> i64 {
     if frames_per_tile.is_nan() || frames_per_tile < 2.0 {
         return 1;
     }
@@ -68,11 +68,11 @@ pub fn tile_step(frames_per_tile: f64) -> i64 {
     1i64 << exp
 }
 
-pub fn tile_frame(source_in: i64, pace: &Pace, edge: f64, frames: i64) -> i64 {
+pub(crate) fn tile_frame(source_in: i64, pace: &Pace, edge: f64, frames: i64) -> i64 {
     source_in + pace.offset((edge.floor() as i64).clamp(0, (frames - 1).max(0)))
 }
 
-pub fn tile_height(px: f32) -> u32 {
+pub(crate) fn tile_height(px: f32) -> u32 {
     ((px / 16.0).ceil().max(1.0) as u32) * 16
 }
 

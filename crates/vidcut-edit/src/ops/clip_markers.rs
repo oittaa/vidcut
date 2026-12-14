@@ -4,7 +4,7 @@ use vidcut_project::model::Marker;
 use vidcut_project::pace::shown_frame;
 use vidcut_project::time::Rational;
 
-pub fn in_whole_file(per: Rational, frames: i64, k: &Marker) -> Range<i64> {
+pub(crate) fn in_whole_file(per: Rational, frames: i64, k: &Marker) -> Range<i64> {
     let shows = |t: i64| shown_frame(per, t as f64);
     let first = |frame: i64| {
         let mut t = (frame as f64 / per.as_f64()).floor() as i64;

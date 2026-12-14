@@ -133,6 +133,7 @@ impl GradeKeys {
     }
 }
 
+#[derive(Default)]
 struct Span {
     lo: f64,
     hi: f64,
@@ -156,10 +157,8 @@ impl Span {
                 })
             }
             None => Some(Self {
-                lo: 0.0,
                 hi: p.end().max(1) as f64,
-                clip: None,
-                sizing: None,
+                ..Self::default()
             }),
         }
     }

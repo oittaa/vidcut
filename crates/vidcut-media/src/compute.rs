@@ -45,11 +45,20 @@ pub fn pipeline(device: &wgpu::Device, label: &str, source: String) -> wgpu::Com
         label: Some(label),
         source: wgpu::ShaderSource::Wgsl(source.into()),
     });
+    entry(device, label, None, (&module, "main"))
+}
+
+pub fn entry(
+    device: &wgpu::Device,
+    label: &str,
+    layout: Option<&wgpu::PipelineLayout>,
+    (module, entry): (&wgpu::ShaderModule, &str),
+) -> wgpu::ComputePipeline {
     device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some(label),
-        layout: None,
-        module: &module,
-        entry_point: Some("main"),
+        layout,
+        module,
+        entry_point: Some(entry),
         compilation_options: Default::default(),
         cache: None,
     })

@@ -220,7 +220,7 @@ impl Corrector {
 }
 
 impl Corrector {
-    pub fn carried(&self, was: &Corrector, now: &Corrector) -> Corrector {
+    pub(crate) fn carried(&self, was: &Corrector, now: &Corrector) -> Corrector {
         let one = |own: f64, was: f64, now: f64| if was == now { own } else { now };
         let same_curve = |i: usize| {
             was.curves[i] == now.curves[i] && was.curve_handles[i] == now.curve_handles[i]
@@ -292,7 +292,7 @@ impl Corrector {
 }
 
 impl KeyOutput {
-    pub fn blended(&self, to: &KeyOutput, w: f64) -> KeyOutput {
+    fn blended(&self, to: &KeyOutput, w: f64) -> KeyOutput {
         KeyOutput {
             gain: self.gain + (to.gain - self.gain) * w,
             offset: self.offset + (to.offset - self.offset) * w,
@@ -300,7 +300,7 @@ impl KeyOutput {
         }
     }
 
-    pub fn carried(&self, was: &KeyOutput, now: &KeyOutput) -> KeyOutput {
+    pub(crate) fn carried(&self, was: &KeyOutput, now: &KeyOutput) -> KeyOutput {
         KeyOutput {
             gain: if was.gain == now.gain {
                 self.gain
@@ -322,7 +322,7 @@ impl KeyOutput {
 }
 
 impl KeyInput {
-    pub fn blended(&self, to: &KeyInput, w: f64) -> KeyInput {
+    fn blended(&self, to: &KeyInput, w: f64) -> KeyInput {
         let one = |a: f64, b: f64| a + (b - a) * w;
         KeyInput {
             gain: one(self.gain, to.gain),
@@ -333,7 +333,7 @@ impl KeyInput {
         }
     }
 
-    pub fn carried(&self, was: &KeyInput, now: &KeyInput) -> KeyInput {
+    pub(crate) fn carried(&self, was: &KeyInput, now: &KeyInput) -> KeyInput {
         KeyInput {
             invert: pick(&self.invert, &was.invert, &now.invert),
             mask: pick(&self.mask, &was.mask, &now.mask),
@@ -393,7 +393,7 @@ impl Qualifier {
         }
     }
 
-    pub fn carried(&self, was: &Qualifier, now: &Qualifier) -> Qualifier {
+    pub(crate) fn carried(&self, was: &Qualifier, now: &Qualifier) -> Qualifier {
         let p = |own: &f64, a: &f64, b: &f64| pick(own, a, b);
         let f = |own: &bool, a: &bool, b: &bool| pick(own, a, b);
         Qualifier {
@@ -493,7 +493,7 @@ impl Qualifier {
 }
 
 impl KeyMix {
-    pub fn blended(&self, to: &KeyMix, w: f64) -> KeyMix {
+    fn blended(&self, to: &KeyMix, w: f64) -> KeyMix {
         KeyMix {
             gain: self.gain + (to.gain - self.gain) * w,
             offset: self.offset + (to.offset - self.offset) * w,
@@ -501,7 +501,7 @@ impl KeyMix {
         }
     }
 
-    pub fn carried(&self, was: &KeyMix, now: &KeyMix) -> KeyMix {
+    pub(crate) fn carried(&self, was: &KeyMix, now: &KeyMix) -> KeyMix {
         KeyMix {
             invert: pick(&self.invert, &was.invert, &now.invert),
             matte: pick(&self.matte, &was.matte, &now.matte),
@@ -814,7 +814,7 @@ impl GradeWindow {
         }
     }
 
-    pub fn at(&self, frame: f64) -> Cow<'_, GradeWindow> {
+    pub(crate) fn at(&self, frame: f64) -> Cow<'_, GradeWindow> {
         match span(&self.keys, frame) {
             None => Cow::Borrowed(self),
             Some((k, Some((n, w)))) => Cow::Owned(k.window.blended(&n.window, w)),
@@ -991,7 +991,7 @@ impl GradeWindow {
         }
     }
 
-    pub fn blended(&self, to: &GradeWindow, w: f64) -> GradeWindow {
+    fn blended(&self, to: &GradeWindow, w: f64) -> GradeWindow {
         let one = |a: f64, b: f64| a + (b - a) * w;
         let (scale, size): (Scale, Scale) = match self.shape {
             WindowShape::Circle { .. } => (circle_scale, circle_size),
@@ -1077,7 +1077,7 @@ impl GradeWindow {
         }
     }
 
-    pub fn carried(&self, was: &GradeWindow, now: &GradeWindow) -> GradeWindow {
+    pub(crate) fn carried(&self, was: &GradeWindow, now: &GradeWindow) -> GradeWindow {
         let one = |own: f64, was: f64, now: f64| if was == now { own } else { now };
         let shape = match (&self.shape, &was.shape, &now.shape) {
             (
@@ -1189,12 +1189,6 @@ impl GradeWindow {
     }
 }
 
-impl GradeKey {
-    pub fn is_static(&self) -> bool {
-        self.kind == GradeKeyKind::Static
-    }
-}
-
 trait Keyed {
     fn frame(&self) -> i64;
     fn kind(&self) -> GradeKeyKind;
@@ -1238,7 +1232,7 @@ impl Keyed for SizingKey {
 }
 
 impl Sizing {
-    pub fn blended(&self, to: &Self, w: f64) -> Self {
+    fn blended(&self, to: &Self, w: f64) -> Self {
         let mix = |a: f64, b: f64| a + (b - a) * w;
         Self {
             pan: mix(self.pan, to.pan),
@@ -1263,14 +1257,14 @@ impl InputSizing {
         }
     }
 
-    pub fn sampled(&self, frame: f64) -> Self {
+    pub(crate) fn sampled(&self, frame: f64) -> Self {
         Self {
             values: self.at(frame),
             keys: Vec::new(),
         }
     }
 
-    pub fn changed_key(&self, frame: i64) -> Option<usize> {
+    fn changed_key(&self, frame: i64) -> Option<usize> {
         changed_key(&self.keys, frame)
     }
 
@@ -1359,7 +1353,7 @@ fn span<K: Keyed>(keys: &[K], frame: f64) -> Option<(&K, Option<(&K, f64)>)> {
 }
 
 impl GradeNode {
-    pub fn own(&self) -> Option<&Corrector> {
+    pub(crate) fn own(&self) -> Option<&Corrector> {
         match &self.tool {
             GradeTool::Corrector(c) => Some(c),
             _ => None,
@@ -1538,7 +1532,7 @@ impl GradeNode {
         self.keyed_change(frame, Self::key_input_mut, change, KeyInput::carried)
     }
 
-    pub fn key_input_at(&self, frame: f64) -> KeyInput {
+    fn key_input_at(&self, frame: f64) -> KeyInput {
         match self.span(frame) {
             None => self.key_input,
             Some((k, Some((n, w)))) => k.key_input.blended(&n.key_input, w),
@@ -1571,7 +1565,7 @@ impl GradeNode {
         self.keyed_change(frame, Self::qualifier_mut, change, Qualifier::carried)
     }
 
-    pub fn qualifier_at(&self, frame: f64) -> Qualifier {
+    fn qualifier_at(&self, frame: f64) -> Qualifier {
         match self.span(frame) {
             None => self.qualifier.clone(),
             Some((k, Some((n, w)))) => k.qualifier.blended(&n.qualifier, w),
@@ -1619,7 +1613,7 @@ impl GradeNode {
         )
     }
 
-    pub fn mix_at(&self, frame: f64) -> Option<Cow<'_, [KeyMix]>> {
+    fn mix_at(&self, frame: f64) -> Option<Cow<'_, [KeyMix]>> {
         let GradeTool::KeyMixer { mix } = &self.tool else {
             return None;
         };
@@ -1663,7 +1657,7 @@ impl GradeNode {
         })
     }
 
-    pub fn key_output_at(&self, frame: f64) -> KeyOutput {
+    fn key_output_at(&self, frame: f64) -> KeyOutput {
         match self.span(frame) {
             None => self.key,
             Some((k, Some((n, w)))) => k.key.blended(&n.key, w),

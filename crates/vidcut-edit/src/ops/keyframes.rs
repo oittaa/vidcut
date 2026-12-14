@@ -66,11 +66,11 @@ fn check_keyed_audio(
     }
 }
 
-pub fn check_keyed_gain(p: &Project, ids: &[String], at: Option<i64>) -> Result<()> {
+pub(crate) fn check_keyed_gain(p: &Project, ids: &[String], at: Option<i64>) -> Result<()> {
     check_keyed_audio(p, ids, at, "volume", ClipAudio::is_keyed)
 }
 
-pub fn check_keyed_pan(p: &Project, ids: &[String], at: Option<i64>) -> Result<()> {
+pub(crate) fn check_keyed_pan(p: &Project, ids: &[String], at: Option<i64>) -> Result<()> {
     check_keyed_audio(p, ids, at, "pan", ClipAudio::is_pan_keyed)
 }
 
@@ -401,10 +401,7 @@ fn add_number(
                         Keyframe {
                             frame,
                             value: v,
-                            in_handle: None,
-                            out_handle: None,
-                            step: None,
-                            repeat: None,
+                            ..Keyframe::default()
                         },
                         None,
                     ));
@@ -934,7 +931,7 @@ fn effect_params(c: &Clip) -> impl Iterator<Item = EffectParam> + '_ {
         })
 }
 
-pub type ChosenKeys = (KeyParam, Vec<i64>);
+type ChosenKeys = (KeyParam, Vec<i64>);
 
 fn listed_params(c: &Clip) -> Vec<KeyParam> {
     let apart = c.title.as_ref().is_some_and(|t| t.upper.is_some());

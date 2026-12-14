@@ -602,12 +602,20 @@ impl Workspace {
             }
             ui.close();
         }
+        self.paste_to_selected(ui, project.as_deref());
+    }
+
+    fn paste_to_selected(
+        &mut self,
+        ui: &mut egui::Ui,
+        project: Option<&vidcut_project::model::Project>,
+    ) {
         let pasted_selected = self
             .sound
             .mixer
             .copied
             .as_ref()
-            .zip(project.as_deref())
+            .zip(project)
             .and_then(|(c, p)| c.paste_selected_request(p, &self.sound.mixer.selected));
         if ui
             .add_enabled(
@@ -644,25 +652,7 @@ impl Workspace {
             }
             ui.close();
         }
-        let pasted_selected = self
-            .sound
-            .mixer
-            .copied
-            .as_ref()
-            .zip(project.as_deref())
-            .and_then(|(c, p)| c.paste_selected_request(p, &self.sound.mixer.selected));
-        if ui
-            .add_enabled(
-                pasted_selected.is_some(),
-                egui::Button::new("Paste to Selected"),
-            )
-            .clicked()
-        {
-            if let Some((method, params)) = pasted_selected {
-                self.send(method, params);
-            }
-            ui.close();
-        }
+        self.paste_to_selected(ui, project.as_deref());
         ui.separator();
         ui.menu_button("Change Bus Color", |ui| {
             if let Some(color) = crate::theme::track_color_menu(ui, b.color.as_deref()) {

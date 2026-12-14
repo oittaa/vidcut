@@ -68,7 +68,7 @@ impl Items {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Run {
+pub(crate) struct Run {
     first: String,
     last: String,
     field: String,

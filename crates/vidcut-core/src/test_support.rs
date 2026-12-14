@@ -17,7 +17,7 @@ use vidcut_project::model::{
 use vidcut_project::sources::Sources;
 use vidcut_project::time::Rational;
 
-pub fn media_info(secs: f64, fps: Rational, audio: bool) -> MediaInfo {
+pub(crate) fn media_info(secs: f64, fps: Rational, audio: bool) -> MediaInfo {
     MediaInfo {
         format: "mov,mp4,m4a,3gp,3g2,mj2".into(),
         duration: secs,
@@ -62,7 +62,7 @@ pub fn media_info(secs: f64, fps: Rational, audio: bool) -> MediaInfo {
     }
 }
 
-pub fn still_info(width: u32, height: u32) -> MediaInfo {
+pub(crate) fn still_info(width: u32, height: u32) -> MediaInfo {
     let mut info = media_info(0.04, Rational::new(25, 1).unwrap(), false);
     info.format = "png_pipe".into();
     let v = info.video.as_mut().expect("video");
@@ -71,7 +71,7 @@ pub fn still_info(width: u32, height: u32) -> MediaInfo {
 }
 
 #[derive(Default)]
-pub struct FakeEnv {
+pub(crate) struct FakeEnv {
     pub files: HashMap<PathBuf, MediaInfo>,
     pub fonts: HashMap<PathBuf, vidcut_project::model::FontFile>,
     pub sequences: HashMap<PathBuf, (ImageSequence, u32, u32)>,
@@ -80,19 +80,19 @@ pub struct FakeEnv {
     pub subjects: HashMap<PathBuf, Arc<vidcut_project::analysis::Detections>>,
     pub proxy_rules: vidcut_project::preferences::Proxies,
     pub sizes: HashMap<PathBuf, u64>,
-    pub fingerprints: HashMap<PathBuf, String>,
+    pub(crate) fingerprints: HashMap<PathBuf, String>,
     pub lost_proxies: HashSet<PathBuf>,
     pub others: Vec<PathBuf>,
     pub looks: Option<PathBuf>,
     pub transcripts: HashMap<PathBuf, Arc<vidcut_project::transcript::Speech>>,
-    pub lens_distortions: HashMap<PathBuf, f64>,
+    pub(crate) lens_distortions: HashMap<PathBuf, f64>,
     pub powergrades: std::sync::Mutex<vidcut_project::model::PowerGrades>,
     pub known_voices: std::sync::Mutex<vidcut_project::voices::Library>,
     pub tags: HashMap<PathBuf, vidcut_project::model::MediaTags>,
     pub index_layouts: HashMap<String, vidcut_project::preferences::IndexColumnLayout>,
 }
 
-pub fn levels(secs: f64, loud: &[(f64, f64)]) -> AudioLevels {
+pub(crate) fn levels(secs: f64, loud: &[(f64, f64)]) -> AudioLevels {
     let peaks = (0..(secs * 100.0).round() as usize)
         .map(|i| {
             let t = i as f64 / 100.0;
@@ -110,7 +110,7 @@ pub fn levels(secs: f64, loud: &[(f64, f64)]) -> AudioLevels {
     }
 }
 
-pub fn pictures(secs: f64, fps: f64, shots: &[f64], black: &[(f64, f64)]) -> PictureStats {
+pub(crate) fn pictures(secs: f64, fps: f64, shots: &[f64], black: &[(f64, f64)]) -> PictureStats {
     let n = (secs * fps).round() as usize;
     let pts: Vec<f64> = (0..n).map(|k| k as f64 / fps).collect();
     let score = pts
@@ -137,12 +137,12 @@ pub fn pictures(secs: f64, fps: f64, shots: &[f64], black: &[(f64, f64)]) -> Pic
 }
 
 impl FakeEnv {
-    pub fn with(mut self, path: &str, info: MediaInfo) -> Self {
+    pub(crate) fn with(mut self, path: &str, info: MediaInfo) -> Self {
         self.files.insert(PathBuf::from(path), info);
         self
     }
 
-    pub fn with_font(mut self, path: &str, font: vidcut_project::model::FontFile) -> Self {
+    pub(crate) fn with_font(mut self, path: &str, font: vidcut_project::model::FontFile) -> Self {
         self.fonts.insert(PathBuf::from(path), font);
         self
     }
@@ -509,13 +509,13 @@ impl Env for FakeEnv {
     }
 }
 
-pub struct Fixture {
+pub(crate) struct Fixture {
     pub editor: Editor,
     pub env: FakeEnv,
 }
 
 impl Fixture {
-    pub fn new(media: &[(f64, bool)]) -> Self {
+    pub(crate) fn new(media: &[(f64, bool)]) -> Self {
         let fps = Rational::new(25, 1).unwrap();
         let mut env = FakeEnv::default();
         let mut paths = Vec::new();
@@ -543,17 +543,17 @@ impl Fixture {
         f
     }
 
-    pub fn try_req(&mut self, req: Value) -> Result<Response> {
+    fn try_req(&mut self, req: Value) -> Result<Response> {
         let env = Envelope::from_json(req).map_err(Error::usage)?;
         self.editor.apply(env, &self.env, None)
     }
 
-    pub fn ok(&mut self, req: Value) -> Response {
+    pub(crate) fn ok(&mut self, req: Value) -> Response {
         let desc = req.to_string();
         self.try_req(req).unwrap_or_else(|e| panic!("{desc}: {e}"))
     }
 
-    pub fn err(&mut self, req: Value) -> Error {
+    pub(crate) fn err(&mut self, req: Value) -> Error {
         let desc = req.to_string();
         let before = self.editor.project().clone();
         let e = self
@@ -568,7 +568,7 @@ impl Fixture {
         e
     }
 
-    pub fn v1(&self) -> Vec<(String, i64, i64, i64)> {
+    pub(crate) fn v1(&self) -> Vec<(String, i64, i64, i64)> {
         self.editor
             .project()
             .track("V1")
@@ -579,7 +579,7 @@ impl Fixture {
             .collect()
     }
 
-    pub fn track(&self, id: &str) -> Vec<(String, i64, i64, i64)> {
+    pub(crate) fn track(&self, id: &str) -> Vec<(String, i64, i64, i64)> {
         self.editor
             .project()
             .track(id)
@@ -592,7 +592,7 @@ impl Fixture {
             .unwrap_or_default()
     }
 
-    pub fn sound(&self, id: &str) -> Option<(i64, i64)> {
+    pub(crate) fn sound(&self, id: &str) -> Option<(i64, i64)> {
         let p = self.editor.project();
         std::iter::once(id.to_string())
             .chain(p.tied(id))
@@ -603,17 +603,17 @@ impl Fixture {
             .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
     }
 
-    pub fn append(&mut self, media: &str, a: i64, b: i64) -> String {
+    pub(crate) fn append(&mut self, media: &str, a: i64, b: i64) -> String {
         let r = self.ok(json!({"method": "edit.append", "params": {"media": media, "range": format!("{a}f..{b}f")}}));
         r.result["clip"].as_str().unwrap().to_string()
     }
 
-    pub fn append_on(&mut self, media: &str, track: &str, a: i64, b: i64) -> String {
+    pub(crate) fn append_on(&mut self, media: &str, track: &str, a: i64, b: i64) -> String {
         let r = self.ok(json!({"method": "edit.append", "params": {"media": media, "track": track, "range": format!("{a}f..{b}f")}}));
         r.result["clip"].as_str().unwrap().to_string()
     }
 }
 
-pub fn row(id: &str, start: i64, duration: i64, source_in: i64) -> (String, i64, i64, i64) {
+pub(crate) fn row(id: &str, start: i64, duration: i64, source_in: i64) -> (String, i64, i64, i64) {
     (id.to_string(), start, duration, source_in)
 }

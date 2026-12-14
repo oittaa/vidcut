@@ -278,9 +278,7 @@ fn parse_range(node: Node, in_bd: BitDepth, out_bd: BitDepth) -> Result<Step, St
         },
         (None, None) => Range {
             scale: 1.0,
-            offset: 0.0,
-            min: None,
-            max: None,
+            ..Range::default()
         },
     };
     Ok(Step::Range(range))
@@ -587,12 +585,9 @@ fn parse_log(node: Node) -> Result<Step, String> {
         .ok_or("Log: missing style")?;
     let base_channel = |base: f64| LogChannel {
         log_scale: (1.0 / base.log2()) as f32,
-        log_offset: 0.0,
         lin_scale: 1.0,
-        lin_offset: 0.0,
-        break_at: 0.0,
         linear_slope: 1.0,
-        linear_offset: 0.0,
+        ..LogChannel::default()
     };
     let (style, simple) = match style_str {
         "log10" => (LogStyle::LinToLog, Some(base_channel(10.0))),
@@ -765,7 +760,7 @@ fn parse_exponent(node: Node) -> Result<Step, String> {
     }))
 }
 
-pub fn f16_to_f32(h: u16) -> f32 {
+pub(crate) fn f16_to_f32(h: u16) -> f32 {
     let sign = u32::from(h >> 15) << 31;
     let exp = u32::from((h >> 10) & 0x1F);
     let mant = u32::from(h & 0x3FF);
@@ -782,7 +777,7 @@ pub fn f16_to_f32(h: u16) -> f32 {
     f32::from_bits(sign | ((exp + 112) << 23) | (mant << 13))
 }
 
-pub fn f32_to_f16(x: f32) -> u16 {
+pub(crate) fn f32_to_f16(x: f32) -> u16 {
     let bits = x.to_bits();
     let sign = ((bits >> 16) & 0x8000) as u16;
     let exp = ((bits >> 23) & 0xFF) as i32;

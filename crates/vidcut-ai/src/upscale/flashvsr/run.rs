@@ -1938,40 +1938,43 @@ fn whole<'a>(
     }
 }
 
-fn mem_block(
+fn mem_planes(
     gpu: &Gpu,
     pass: &mut wgpu::ComputePass,
     mb: &MemBlock,
-    (w, h, n): (u32, u32, u32),
-    (x, past, t1): (&mut wgpu::Buffer, &mut wgpu::Buffer, &mut wgpu::Buffer),
+    size: (u32, u32, u32),
+    (x, past, t1): (&wgpu::Buffer, &wgpu::Buffer, &wgpu::Buffer),
 ) {
+    let half = Store::Half(Act::Relu);
     plane(
         gpu,
         pass,
         &mb.a,
-        &whole((w, h, n), x, Some(past)),
+        &whole(size, x, Some(past)),
         t1,
-        Store::Half(Act::Relu),
+        half,
         None,
     );
-    plane(
-        gpu,
-        pass,
-        &mb.b,
-        &whole((w, h, n), t1, None),
-        past,
-        Store::Half(Act::Relu),
-        None,
-    );
+    plane(gpu, pass, &mb.b, &whole(size, t1, None), past, half, None);
     plane(
         gpu,
         pass,
         &mb.c,
-        &whole((w, h, n), past, None),
+        &whole(size, past, None),
         t1,
         Store::Skip,
         Some(x),
     );
+}
+
+fn mem_block(
+    gpu: &Gpu,
+    pass: &mut wgpu::ComputePass,
+    mb: &MemBlock,
+    size: (u32, u32, u32),
+    (x, past, t1): (&mut wgpu::Buffer, &mut wgpu::Buffer, &mut wgpu::Buffer),
+) {
+    mem_planes(gpu, pass, mb, size, (x, past, t1));
     std::mem::swap(x, past);
     std::mem::swap(x, t1);
 }
@@ -1983,35 +1986,7 @@ fn mem_block_copy(
     (w, h, n): (u32, u32, u32),
     (x, past, t1): (&mut wgpu::Buffer, &wgpu::Buffer, &mut wgpu::Buffer),
 ) {
-    e.pass(|pass| {
-        plane(
-            gpu,
-            pass,
-            &mb.a,
-            &whole((w, h, n), x, Some(past)),
-            t1,
-            Store::Half(Act::Relu),
-            None,
-        );
-        plane(
-            gpu,
-            pass,
-            &mb.b,
-            &whole((w, h, n), t1, None),
-            past,
-            Store::Half(Act::Relu),
-            None,
-        );
-        plane(
-            gpu,
-            pass,
-            &mb.c,
-            &whole((w, h, n), past, None),
-            t1,
-            Store::Skip,
-            Some(x),
-        );
-    });
+    e.pass(|pass| mem_planes(gpu, pass, mb, (w, h, n), (x, past, t1)));
     e.copy(
         x,
         0,

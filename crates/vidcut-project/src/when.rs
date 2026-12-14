@@ -6,7 +6,7 @@ pub struct LocalTime {
     pub hour: u32,
     pub minute: u32,
     pub second: u32,
-    pub weekday: u32,
+    pub(crate) weekday: u32,
 }
 
 const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -82,7 +82,7 @@ pub fn stamp(ms: u64, now: u64) -> String {
     }
 }
 
-pub fn ago_text(then: &LocalTime, now: &LocalTime, secs: u64) -> String {
+fn ago_text(then: &LocalTime, now: &LocalTime, secs: u64) -> String {
     match secs {
         0..45 => "just now".into(),
         45..3600 => format!("{} min ago", (secs / 60).max(1)),
@@ -90,7 +90,7 @@ pub fn ago_text(then: &LocalTime, now: &LocalTime, secs: u64) -> String {
     }
 }
 
-pub fn stamp_text(then: &LocalTime, now: &LocalTime, secs: u64) -> String {
+fn stamp_text(then: &LocalTime, now: &LocalTime, secs: u64) -> String {
     let days = secs / 86_400;
     if then.date() == now.date() {
         format!("today {}", then.clock())

@@ -86,7 +86,7 @@ fn preset(name: &str) -> Option<&'static str> {
         .find(|preset| same(preset, name))
 }
 
-pub fn parse(text: &str) -> std::result::Result<(String, Custom), String> {
+pub(crate) fn parse(text: &str) -> std::result::Result<(String, Custom), String> {
     let file: SetFile<Written> = toml::from_str(text).map_err(|e| e.message().to_string())?;
     let keys: Custom = file
         .keys
@@ -102,7 +102,7 @@ pub fn parse(text: &str) -> std::result::Result<(String, Custom), String> {
     Ok((base.to_string(), keys))
 }
 
-pub fn text(base: &str, keys: &Custom) -> Result<String> {
+pub(crate) fn text(base: &str, keys: &Custom) -> Result<String> {
     let file = SetFile {
         base: preset(base).map(str::to_string),
         keys: keys.clone(),
@@ -131,7 +131,7 @@ fn is_built_in(name: &str) -> bool {
     built_in().iter().any(|s| same(&s.name, name))
 }
 
-pub fn read(dir: &Path) -> Listing {
+pub(crate) fn read(dir: &Path) -> Listing {
     let mut listing = Listing::default();
     let Ok(entries) = std::fs::read_dir(dir) else {
         return listing;

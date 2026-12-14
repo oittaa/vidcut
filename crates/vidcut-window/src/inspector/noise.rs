@@ -79,8 +79,8 @@ impl Workspace {
         }
         let (mut open, mut done, mut apply) = (true, false, false);
         let mut copy_effect = false;
-        let pasted = match *self.sound.copied_effect() {
-            Some(CopiedEffect::NoiseReduction(s)) => Some(s),
+        let pasted = match self.sound.copied_effect() {
+            Some(CopiedEffect::NoiseReduction(s)) => Some(*s),
             _ => None,
         };
         dialog::window(ctx, "Noise Reduction", &mut open, |ui| {
@@ -137,7 +137,8 @@ impl Workspace {
             });
         });
         if copy_effect {
-            *self.sound.copied_effect() = Some(CopiedEffect::NoiseReduction(d.settings));
+            self.sound
+                .copy_effect(CopiedEffect::NoiseReduction(d.settings));
         }
         if apply {
             let (method, params) = d.params();

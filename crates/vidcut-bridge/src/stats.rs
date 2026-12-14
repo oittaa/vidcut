@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use vidcut_project::model::{RenderCache, Retime, Upscale, Upscaler};
 use vidcut_project::render_cache::{Part, Reason};
 
-pub type Group = (&'static str, Vec<(&'static str, String)>);
+type Group = (&'static str, Vec<(&'static str, String)>);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlayerStats {
@@ -50,7 +50,7 @@ pub struct MadeStats {
     pub written: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct LayerMade {
     pub secs_ago: Option<f64>,
     pub source: String,
@@ -59,7 +59,7 @@ pub struct LayerMade {
     pub upscaler: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UpscaleStats {
     pub upscaler: Option<String>,
     pub runs_on: Option<String>,
@@ -322,11 +322,8 @@ impl UpscaleStats {
     fn cached(s: Upscale) -> Self {
         Self {
             upscaler: Some(format!("{}, from the render cache", s.model_name())),
-            runs_on: None,
-            sizes: None,
-            state: None,
-            last: None,
             scale: Some(s),
+            ..Self::default()
         }
     }
 

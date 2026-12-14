@@ -172,23 +172,9 @@ pub(crate) fn placed(origin: [i32; 2], made: (u32, u32), size: (u32, u32), m: Mo
         ..Picture::default()
     };
     Placed {
-        clip: String::new(),
         picture,
-        mapped: None,
-        run: None,
-        source: 0,
-        frame: 0,
-        start: 0,
         ready: true,
-        ramp: None,
-        crossing: false,
-        moving: None,
-        clock: Default::default(),
-        adjustment: false,
-        overlay: None,
-        mattes: Vec::new(),
-        follow: None,
-        effect_follows: Vec::new(),
+        ..Placed::default()
     }
 }
 

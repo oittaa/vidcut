@@ -250,7 +250,7 @@ pub fn escape(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
-pub fn letter_bytes(text: &str) -> Vec<std::ops::Range<usize>> {
+fn letter_bytes(text: &str) -> Vec<std::ops::Range<usize>> {
     let mut out = Vec::new();
     let mut at = 0;
     while let Some(c) = text[at..].chars().next() {
@@ -332,7 +332,7 @@ pub fn lines(text: &str) -> Vec<Vec<Span>> {
     out
 }
 
-pub fn largest(line: &[Span], base: f64) -> f64 {
+pub(crate) fn largest(line: &[Span], base: f64) -> f64 {
     line.iter()
         .map(|s| s.look.size.unwrap_or(base))
         .fold(None, |m: Option<f64>, v| Some(m.map_or(v, |m| m.max(v))))

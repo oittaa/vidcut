@@ -16,7 +16,7 @@ struct Key {
     heard: Vec<String>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(super) struct Retime {
     track: String,
     words: bool,
@@ -292,12 +292,7 @@ impl crate::timeline::TimelineView {
     pub(super) fn open_retime(&mut self, track: &str) {
         self.retime = Some(Retime {
             track: track.to_string(),
-            words: false,
-            hear: Hear::default(),
-            heard: Vec::new(),
-            asked: None,
-            found: None,
-            error: None,
+            ..Retime::default()
         });
     }
 }

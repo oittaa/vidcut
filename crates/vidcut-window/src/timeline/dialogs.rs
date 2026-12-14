@@ -668,13 +668,13 @@ impl Workspace {
                     let text = |r| crate::timeline::retime_process::clip_text(r, project);
                     crate::dialog::row(ui, "Retime Process", |ui| {
                         ui.add_enabled_ui(!d.freeze, |ui| {
-                            egui::ComboBox::from_id_salt("speed-retime")
-                                .selected_text(text(d.retime))
-                                .show_ui(ui, |ui| {
-                                    for r in crate::timeline::retime_process::PROCESSES {
-                                        ui.selectable_value(&mut d.retime, r, text(r));
-                                    }
-                                });
+                            crate::dialog::pick(
+                                ui,
+                                "speed-retime",
+                                &mut d.retime,
+                                crate::timeline::retime_process::PROCESSES,
+                                text,
+                            );
                         });
                     });
                 }

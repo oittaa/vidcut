@@ -2,7 +2,7 @@ use std::path::Path;
 #[cfg(any(not(windows), test))]
 use std::path::PathBuf;
 
-pub fn show(path: &Path) {
+pub(crate) fn show(path: &Path) {
     let path = path.to_path_buf();
     let _ = vidcut_project::threads::spawn(
         "vidcut-show-in-folder",
@@ -11,7 +11,7 @@ pub fn show(path: &Path) {
     );
 }
 
-pub fn open(path: &Path) {
+pub(crate) fn open(path: &Path) {
     let path = path.to_path_buf();
     let _ = vidcut_project::threads::spawn(
         "vidcut-open-file",

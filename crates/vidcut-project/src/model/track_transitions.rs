@@ -39,7 +39,7 @@ impl Transitions {
         self.places(clip).iter().map(|&at| &self.list[at])
     }
 
-    pub fn reach(&self) -> i64 {
+    pub(crate) fn reach(&self) -> i64 {
         self.index.reach
     }
 

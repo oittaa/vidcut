@@ -1133,7 +1133,7 @@ impl Reshaper {
     }
 }
 
-pub fn reshape(f: &mut frame::Video) -> Result<()> {
+pub(crate) fn reshape(f: &mut frame::Video) -> Result<()> {
     // SAFETY: reads the AVDOVIMetadata of `f`, which lives until `f` takes the reshaped picture.
     unsafe {
         let sd = ffi::av_frame_get_side_data(f.as_ptr(), Sd::AV_FRAME_DATA_DOVI_METADATA);

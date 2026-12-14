@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 use vidcut_project::{Error, Result};
 
-pub struct Dirs {
+pub(crate) struct Dirs {
     pub config: PathBuf,
     pub cache: PathBuf,
     pub state: PathBuf,
@@ -19,7 +19,7 @@ impl Dirs {
     }
 }
 
-pub fn run(saved: bool, keep_downloads: bool, dry_run: bool) -> Result<Value> {
+pub(crate) fn run(saved: bool, keep_downloads: bool, dry_run: bool) -> Result<Value> {
     let running = crate::ipc::registry::list();
     if let Some(other) = running.iter().find(|i| i.pid != std::process::id()) {
         return Err(Error::conflict(format!(
@@ -76,7 +76,7 @@ fn resolved(dirs: Dirs, keep: Vec<PathBuf>) -> (Dirs, Vec<PathBuf>) {
     (dirs, keep.into_iter().map(real).collect())
 }
 
-pub fn plan(dirs: &Dirs, keep: &[PathBuf]) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
+pub(crate) fn plan(dirs: &Dirs, keep: &[PathBuf]) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
     let roots = [&dirs.config, &dirs.cache, &dirs.state];
     let mut found = (Vec::new(), Vec::new());
     for root in roots {

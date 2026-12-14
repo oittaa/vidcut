@@ -18,7 +18,7 @@ use crate::workspace::{Workspace, dim};
 use crate::{dialog, theme};
 use vidcut_project::lookup;
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(super) struct CueDialog {
     pub(super) cue: String,
     pub(super) text: String,
@@ -1075,31 +1075,9 @@ impl Workspace {
             .map(|i| self.text.cue_landings.remove(i));
         let mut d = CueDialog {
             cue: id.to_string(),
-            text: String::new(),
-            place: Place::default(),
-            speaker: None,
-            color: String::new(),
-            person_name: String::new(),
-            align: None,
-            anchor: None,
-            across: String::new(),
-            down: String::new(),
-            fields: TextFields::default(),
-            margin: String::new(),
-            bold: false,
-            case: None,
-            word: None,
-            kept: None,
-            base: SubtitleStyle::default(),
-            track: SubtitleStyle::default(),
             frame: frame_of(&Settings::default()),
-            error: String::new(),
-            loaded: false,
             focus,
-            select: false,
-            dirty: false,
-            pending: Pending::default(),
-            times: Times::default(),
+            ..CueDialog::default()
         };
         if let Some(p) = self.project()
             && let Some((t, c)) = p.find_cue(id)
@@ -1121,14 +1099,14 @@ impl Workspace {
         self.open_inspector();
         self.close_forms();
         self.inspector_saw_selection();
-        self.inspector.looks().reread();
+        self.inspector.reread_looks();
         let styled = Styled::Subtitles(SubtitleLook {
             style: t.style.clone(),
             ..SubtitleLook::default()
         });
         let picker = Picker::new(
             LookKind::Subtitles,
-            self.inspector.looks().of(LookKind::Subtitles),
+            self.inspector.looks(LookKind::Subtitles),
             &styled,
         );
         let mut d = TrackDialog {

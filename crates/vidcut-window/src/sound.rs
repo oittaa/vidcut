@@ -16,8 +16,11 @@ mod track_pan;
 mod vca_assign;
 
 use crate::bridge::{GuiChange, GuiState};
+use eframe::egui;
 use vidcut_commands::GuiPanel;
+use vidcut_project::automation::Param;
 use vidcut_project::playback::Levels;
+use vidcut_project::plugins::{PluginCatalog, PluginInfo};
 
 #[derive(Default)]
 pub(crate) struct SoundUi {
@@ -106,16 +109,49 @@ impl SoundUi {
         self.levels = levels;
     }
 
-    pub(crate) fn plugins(&mut self) -> &mut plugin_window::PluginsUi {
-        &mut self.plugins
+    pub(crate) fn plugin_catalog(&self) -> Option<&PluginCatalog> {
+        self.plugins.catalog.as_ref()
     }
 
-    pub(crate) fn recorder(&mut self) -> &mut recording::Recorder {
-        &mut self.recording
+    pub(crate) fn scanning_plugins(&self) -> bool {
+        self.plugins.scanning.is_some()
     }
 
-    pub(crate) fn copied_effect(&mut self) -> &mut Option<inserts::CopiedEffect> {
-        &mut self.mixer.copied_effect
+    pub(crate) fn scan_plugins(&mut self, ctx: &egui::Context, clear_failed: bool) {
+        self.plugins.start_scan(ctx, clear_failed);
+    }
+
+    pub(crate) fn reread_plugins(&mut self) {
+        self.plugins.reload_prefs();
+    }
+
+    pub(crate) fn enabled_plugins(&self) -> Vec<PluginInfo> {
+        self.plugins.enabled_plugins()
+    }
+
+    pub(crate) fn plugins_by_category(&self) -> Vec<(String, Vec<PluginInfo>)> {
+        self.plugins.enabled_by_category()
+    }
+
+    pub(crate) fn record(
+        &mut self,
+        (source, track, param): (egui::Id, &str, Param),
+        now: i64,
+        value: Option<f64>,
+    ) {
+        self.recording.hold(source, track, param, now, value);
+    }
+
+    pub(crate) fn record_click(&mut self, track: &str, param: Param, now: i64, value: f64) {
+        self.recording.click(track, param, now, value);
+    }
+
+    pub(crate) fn copied_effect(&self) -> Option<&inserts::CopiedEffect> {
+        self.mixer.copied_effect.as_ref()
+    }
+
+    pub(crate) fn copy_effect(&mut self, effect: inserts::CopiedEffect) {
+        self.mixer.copied_effect = Some(effect);
     }
 
     pub(crate) fn selected_tracks(&self) -> &[String] {

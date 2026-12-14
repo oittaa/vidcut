@@ -15,7 +15,7 @@ pub(crate) fn speakers() -> Box<dyn AudioOutput> {
 const PRESENT_AGAIN: Duration = Duration::from_millis(50);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Wrap {
+pub(crate) enum Wrap {
     Stop,
     Loop,
     PingPong,
@@ -41,7 +41,7 @@ struct Content {
     error: Option<String>,
 }
 
-pub struct Player {
+pub(crate) struct Player {
     viewer: Option<ViewerHandle>,
     on_picture: Arc<dyn Fn() + Send + Sync>,
     engine: Option<Arc<engine::Player>>,
@@ -65,13 +65,16 @@ pub struct Player {
     audio_device: Option<String>,
     shuttle_audio: vidcut_project::preferences::ShuttleAudio,
     plays_on: PlaysOn,
-    pub audio_error: Option<String>,
+    pub(crate) audio_error: Option<String>,
     subtitles: [Option<vidcut_project::playback::SubtitleView>; 2],
     loudness: vidcut_project::playback::LoudnessMeter,
 }
 
 impl Player {
-    pub fn new(viewer: Option<ViewerHandle>, on_picture: Arc<dyn Fn() + Send + Sync>) -> Self {
+    pub(crate) fn new(
+        viewer: Option<ViewerHandle>,
+        on_picture: Arc<dyn Fn() + Send + Sync>,
+    ) -> Self {
         let decoding = crate::preferences::gpu_decoding();
         vidcut_project::debug!("decoding", "the player starts with {decoding}");
         Self {
@@ -110,7 +113,7 @@ impl Player {
         }
     }
 
-    pub fn viewer(&self) -> Option<&ViewerHandle> {
+    pub(crate) fn viewer(&self) -> Option<&ViewerHandle> {
         self.viewer.as_ref()
     }
 
@@ -120,7 +123,7 @@ impl Player {
         }
     }
 
-    pub fn loudness(&self) -> &vidcut_project::playback::LoudnessMeter {
+    pub(crate) fn loudness(&self) -> &vidcut_project::playback::LoudnessMeter {
         &self.loudness
     }
 
@@ -131,28 +134,31 @@ impl Player {
         }
     }
 
-    pub fn is_loaded(&self, id: PlayerId) -> bool {
+    pub(crate) fn is_loaded(&self, id: PlayerId) -> bool {
         self.contents[id.index()].plan.is_some()
     }
 
-    pub fn preview_pictures(&self, pictures: Vec<(String, vidcut_project::model::Picture)>) {
+    pub(crate) fn preview_pictures(&self, pictures: Vec<(String, vidcut_project::model::Picture)>) {
         if let Some(e) = &self.engine {
             e.preview_pictures(pictures);
         }
     }
 
-    pub fn preview_grade(&self, grade: Option<vidcut_project::model::Grade>) {
+    pub(crate) fn preview_grade(&self, grade: Option<vidcut_project::model::Grade>) {
         if let Some(e) = &self.engine {
             e.preview_grade(grade);
         }
     }
 
-    pub fn set_subtitles(&mut self, view: Option<vidcut_project::playback::SubtitleView>) {
+    pub(crate) fn set_subtitles(&mut self, view: Option<vidcut_project::playback::SubtitleView>) {
         self.subtitles[PlayerId::Timeline.index()] = view;
         self.show_subtitles();
     }
 
-    pub fn set_source_subtitles(&mut self, view: Option<vidcut_project::playback::SubtitleView>) {
+    pub(crate) fn set_source_subtitles(
+        &mut self,
+        view: Option<vidcut_project::playback::SubtitleView>,
+    ) {
         self.subtitles[PlayerId::Source.index()] = view;
         self.show_subtitles();
     }
@@ -178,7 +184,7 @@ impl Player {
         self.shown_engine().map(|e| e.status())
     }
 
-    pub fn position(&self, id: PlayerId) -> i64 {
+    pub(crate) fn position(&self, id: PlayerId) -> i64 {
         let c = &self.contents[id.index()];
         if let (Some(skips), Some(e)) = (&self.skips, self.engine_of(id)) {
             return unskipped(skips, e.status().position).clamp(0, c.frames.max(0));
@@ -189,12 +195,12 @@ impl Player {
         }
     }
 
-    pub fn stats(&self) -> Option<vidcut_bridge::PlayerStats> {
+    pub(crate) fn stats(&self) -> Option<vidcut_bridge::PlayerStats> {
         let viewer = self.viewer.as_ref().map(ViewerHandle::stats);
         self.shown_engine().map(|e| super::stats::player(e, viewer))
     }
 
-    pub fn playing(&self) -> bool {
+    pub(crate) fn playing(&self) -> bool {
         self.status().is_some_and(|s| s.playing)
     }
 
@@ -204,7 +210,7 @@ impl Player {
         self.motion
     }
 
-    pub fn load(
+    pub(crate) fn load(
         &mut self,
         id: PlayerId,
         mut plan: RenderPlan,
@@ -353,7 +359,7 @@ impl Player {
         }
     }
 
-    pub fn reread_luts(&mut self) {
+    pub(crate) fn reread_luts(&mut self) {
         let i = self.active.index();
         if let Some(e) = self.shown_engine().filter(|_| !self.auditioning).cloned()
             && let Some(plan) = self.contents[i].plan.clone()
@@ -372,7 +378,7 @@ impl Player {
         engine.prepare(other.plan.clone().map(|p| (p, other.position)));
     }
 
-    pub fn audition(
+    pub(crate) fn audition(
         &mut self,
         mut plan: RenderPlan,
         at: i64,
@@ -401,15 +407,15 @@ impl Player {
         Some(self.motion)
     }
 
-    pub fn skipping(&self) -> bool {
+    pub(crate) fn skipping(&self) -> bool {
         self.skips.is_some()
     }
 
-    pub fn auditioning(&self) -> bool {
+    pub(crate) fn auditioning(&self) -> bool {
         self.auditioning
     }
 
-    pub fn end_audition(&mut self) -> Option<u64> {
+    pub(crate) fn end_audition(&mut self) -> Option<u64> {
         if !std::mem::take(&mut self.auditioning) {
             return None;
         }
@@ -428,7 +434,7 @@ impl Player {
         shown
     }
 
-    pub fn show(&mut self, id: PlayerId) -> Option<u64> {
+    pub(crate) fn show(&mut self, id: PlayerId) -> Option<u64> {
         self.end_audition();
         if id == self.active {
             return None;
@@ -453,7 +459,7 @@ impl Player {
         Some(self.instant())
     }
 
-    pub fn unload(&mut self, id: PlayerId) {
+    pub(crate) fn unload(&mut self, id: PlayerId) {
         if id == PlayerId::Timeline {
             self.auditioning = false;
             self.skips = None;
@@ -479,7 +485,7 @@ impl Player {
         self.instant();
     }
 
-    pub fn seek(&mut self, id: PlayerId, frame: i64, sound: bool) -> Option<u64> {
+    pub(crate) fn seek(&mut self, id: PlayerId, frame: i64, sound: bool) -> Option<u64> {
         self.end_audition();
         self.bouncing = None;
         if id != self.active {
@@ -508,7 +514,7 @@ impl Player {
         Some(self.motion)
     }
 
-    pub fn step(&mut self, frames: i64) -> u64 {
+    pub(crate) fn step(&mut self, frames: i64) -> u64 {
         self.end_audition();
         self.bouncing = None;
         let Some(engine) = self.shown_engine().cloned() else {
@@ -522,7 +528,7 @@ impl Player {
         self.motion
     }
 
-    pub fn play_with(&mut self, speed: f64, smooth: bool) {
+    pub(crate) fn play_with(&mut self, speed: f64, smooth: bool) {
         self.end_audition();
         self.bouncing = self.bounced().map(|_| speed);
         if let Some(e) = self.shown_engine() {
@@ -530,7 +536,7 @@ impl Player {
         }
     }
 
-    pub fn smooth_play(&mut self, speed: f64) {
+    pub(crate) fn smooth_play(&mut self, speed: f64) {
         self.bouncing = self.bounced().map(|_| speed);
         if let Some(e) = self.shown_engine() {
             e.play_at(speed, true);
@@ -547,7 +553,7 @@ impl Player {
         }
     }
 
-    pub fn bounce(&mut self) {
+    pub(crate) fn bounce(&mut self) {
         let (Some(speed), Some((a, b))) = (self.bouncing, self.bounced()) else {
             return;
         };
@@ -569,7 +575,7 @@ impl Player {
         }
     }
 
-    pub fn pause(&mut self) {
+    pub(crate) fn pause(&mut self) {
         self.end_audition();
         self.bouncing = None;
         if let Some(e) = self.shown_engine() {
@@ -577,18 +583,18 @@ impl Player {
         }
     }
 
-    pub fn set_loop(&mut self, on: bool, marks: Option<(i64, i64)>) {
+    pub(crate) fn set_loop(&mut self, on: bool, marks: Option<(i64, i64)>) {
         self.looping = (on, marks);
         if !self.auditioning {
             self.apply_loop();
         }
     }
 
-    pub fn bounds(&self) -> Option<((i64, i64), Wrap)> {
+    pub(crate) fn bounds(&self) -> Option<((i64, i64), Wrap)> {
         self.bounds
     }
 
-    pub fn set_bounds(&mut self, bounds: Option<((i64, i64), Wrap)>) {
+    pub(crate) fn set_bounds(&mut self, bounds: Option<((i64, i64), Wrap)>) {
         self.bounds = bounds;
         let speed = self.status().filter(|s| s.playing).map(|s| s.speed);
         self.bouncing = self.bounced().and(speed);
@@ -615,25 +621,25 @@ impl Player {
         }
     }
 
-    pub fn set_muted(&mut self, muted: bool) {
+    pub(crate) fn set_muted(&mut self, muted: bool) {
         self.muted = muted;
         if let Some(e) = &self.engine {
             e.set_muted(muted);
         }
     }
 
-    pub fn muted(&self) -> bool {
+    pub(crate) fn muted(&self) -> bool {
         self.muted
     }
 
-    pub fn set_scrubbing(&mut self, on: bool) {
+    pub(crate) fn set_scrubbing(&mut self, on: bool) {
         self.scrubbing = on;
         if let Some(e) = &self.engine {
             e.set_audio_scrubbing(on);
         }
     }
 
-    pub fn follow_decoding(&mut self, decoding: crate::preferences::GpuDecoding) -> bool {
+    pub(crate) fn follow_decoding(&mut self, decoding: crate::preferences::GpuDecoding) -> bool {
         if self.decoding == decoding {
             return false;
         }
@@ -656,14 +662,14 @@ impl Player {
         true
     }
 
-    pub fn audio_device(&self) -> Option<&str> {
+    pub(crate) fn audio_device(&self) -> Option<&str> {
         match &self.plays_on {
             PlaysOn::Chosen(id) => Some(id),
             _ => None,
         }
     }
 
-    pub fn audio_notice(&self) -> Option<String> {
+    pub(crate) fn audio_notice(&self) -> Option<String> {
         let e = self.audio_error.as_ref()?;
         Some(match self.plays_on {
             PlaysOn::Missing(_) => e.clone(),
@@ -671,7 +677,7 @@ impl Player {
         })
     }
 
-    pub fn follow_audio(&mut self, device: Option<String>) -> bool {
+    pub(crate) fn follow_audio(&mut self, device: Option<String>) -> bool {
         if self.audio_device == device {
             return false;
         }
@@ -680,7 +686,7 @@ impl Player {
         true
     }
 
-    pub fn follow_shuttle_audio(
+    pub(crate) fn follow_shuttle_audio(
         &mut self,
         mode: vidcut_project::preferences::ShuttleAudio,
     ) -> bool {
@@ -707,7 +713,7 @@ impl Player {
         }
     }
 
-    pub fn preview_fader(&mut self, track: &str, volume_db: f64) -> Option<bool> {
+    pub(crate) fn preview_fader(&mut self, track: &str, volume_db: f64) -> Option<bool> {
         let c = &mut self.contents[PlayerId::Timeline.index()];
         let mut found = false;
         for (lane, t) in c.lanes.iter().enumerate() {
@@ -728,7 +734,7 @@ impl Player {
         Some(found)
     }
 
-    pub fn preview_bus(&mut self, bus: &str, volume_db: f64) -> Option<bool> {
+    pub(crate) fn preview_bus(&mut self, bus: &str, volume_db: f64) -> Option<bool> {
         let c = &mut self.contents[PlayerId::Timeline.index()];
         let k = (c.plan.as_ref()).and_then(|p| p.buses.iter().position(|b| b.id == bus));
         if let Some(k) = k {
@@ -741,7 +747,7 @@ impl Player {
         Some(k.is_some())
     }
 
-    pub fn clear_bus_preview(&mut self, bus: &str) -> Option<bool> {
+    pub(crate) fn clear_bus_preview(&mut self, bus: &str) -> Option<bool> {
         let c = &mut self.contents[PlayerId::Timeline.index()];
         let k = (c.plan.as_ref()).and_then(|p| p.buses.iter().position(|b| b.id == bus));
         if let Some(k) = k {
@@ -754,7 +760,7 @@ impl Player {
         Some(k.is_some())
     }
 
-    pub fn clear_previews(&mut self) {
+    pub(crate) fn clear_previews(&mut self) {
         let c = &mut self.contents[PlayerId::Timeline.index()];
         c.faders.clear();
         c.bus_faders.clear();
@@ -765,7 +771,7 @@ impl Player {
         }
     }
 
-    pub fn present_due(&mut self, now: Instant) -> Option<u64> {
+    pub(crate) fn present_due(&mut self, now: Instant) -> Option<u64> {
         if self.shown >= self.motion {
             return None;
         }
@@ -790,11 +796,11 @@ impl Player {
         Some(self.motion)
     }
 
-    pub fn picture_landed(&mut self) {
+    pub(crate) fn picture_landed(&mut self) {
         self.landed = true;
     }
 
-    pub fn presented(&mut self, motion: u64, frame: Option<i64>) {
+    pub(crate) fn presented(&mut self, motion: u64, frame: Option<i64>) {
         if let Some(p) = self.presenting.as_mut()
             && p.motion == motion
         {
@@ -809,16 +815,16 @@ impl Player {
         }
     }
 
-    pub fn failure(&self) -> Option<String> {
+    pub(crate) fn failure(&self) -> Option<String> {
         let s = self.status()?;
         (s.failed.is_some() && !s.ready && !s.playing).then(|| s.error.unwrap_or_default())
     }
 
-    pub fn error(&self) -> Option<&String> {
+    pub(crate) fn error(&self) -> Option<&String> {
         self.contents[self.active.index()].error.as_ref()
     }
 
-    pub fn drop_counts(&self, id: PlayerId) -> Option<(f64, i64, super::drops::Counts)> {
+    pub(crate) fn drop_counts(&self, id: PlayerId) -> Option<(f64, i64, super::drops::Counts)> {
         if self.skips.is_some() || self.auditioning {
             return None;
         }
@@ -832,18 +838,18 @@ impl Player {
         Some((if s.playing { s.speed } else { 0.0 }, s.position, counts))
     }
 
-    pub fn misses(&self) -> (u64, u64) {
+    pub(crate) fn misses(&self) -> (u64, u64) {
         self.engine.as_ref().map_or((0, 0), |e| {
             let s = e.status();
             (s.late, s.skipped)
         })
     }
 
-    pub fn next_change(&self, now: Instant) -> Option<Duration> {
+    pub(crate) fn next_change(&self, now: Instant) -> Option<Duration> {
         self.shown_engine()?.next_change(now)
     }
 
-    pub fn snap(&self, id: PlayerId) -> PlayerSnap {
+    pub(crate) fn snap(&self, id: PlayerId) -> PlayerSnap {
         let c = &self.contents[id.index()];
         let status = self.engine_of(id).map(|e| e.status());
         let ready = match &status {
@@ -900,7 +906,7 @@ fn with_end(plan: &mut RenderPlan) {
     plan.range.1 += 1;
 }
 
-pub fn skipped_to(skips: &[(i64, i64)], frame: i64) -> i64 {
+pub(crate) fn skipped_to(skips: &[(i64, i64)], frame: i64) -> i64 {
     let mut out = frame;
     for &(a, b) in skips {
         if b <= frame {
@@ -912,7 +918,7 @@ pub fn skipped_to(skips: &[(i64, i64)], frame: i64) -> i64 {
     out
 }
 
-pub fn unskipped(skips: &[(i64, i64)], frame: i64) -> i64 {
+fn unskipped(skips: &[(i64, i64)], frame: i64) -> i64 {
     let mut out = frame;
     for &(a, b) in skips {
         if a > out {

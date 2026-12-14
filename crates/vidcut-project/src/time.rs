@@ -264,7 +264,7 @@ pub fn format_timecode(frames: i64, fps: Rational, start_tc: i64, drop: bool) ->
     )
 }
 
-pub fn label_frames(frames: i64, fps: Rational, drop: bool) -> i64 {
+pub(crate) fn label_frames(frames: i64, fps: Rational, drop: bool) -> i64 {
     let dropped = if drop { fps.dropped_per_minute() } else { 0 };
     if dropped == 0 {
         return frames;
@@ -300,7 +300,14 @@ pub fn packed_timecode(frames: i64, fps: Rational, drop: bool) -> Option<u32> {
     )
 }
 
-pub fn timecode_frames(h: i64, m: i64, s: i64, f: i64, fps: Rational, drop: bool) -> Option<i64> {
+pub(crate) fn timecode_frames(
+    h: i64,
+    m: i64,
+    s: i64,
+    f: i64,
+    fps: Rational,
+    drop: bool,
+) -> Option<i64> {
     let base = fps.timecode_base();
     if h < 0 || !(0..60).contains(&m) || !(0..60).contains(&s) || !(0..base).contains(&f) {
         return None;

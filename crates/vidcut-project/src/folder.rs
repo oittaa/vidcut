@@ -115,7 +115,7 @@ pub fn read(dir: &Path) -> Result<Folder> {
     }
 }
 
-pub const LOOPS: &str = "the same folder as one above it";
+const LOOPS: &str = "the same folder as one above it";
 
 #[cfg(unix)]
 type DirId = (u64, u64);

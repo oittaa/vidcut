@@ -149,7 +149,7 @@ pub struct Made {
     pub speaker: Option<u32>,
 }
 
-pub const FLAC_MB_PER_MINUTE: f64 = 1.0;
+const FLAC_MB_PER_MINUTE: f64 = 1.0;
 
 pub fn upload_mb(secs: f64, channels: u16) -> f64 {
     secs / 60.0 * FLAC_MB_PER_MINUTE * f64::from(channels.max(1))
@@ -196,8 +196,8 @@ pub fn channels_of(
 }
 
 pub const SOUND_DB: f64 = -40.0;
-pub const SHORTEST_QUIET: f64 = 0.5;
-pub const SHORTEST_SOUND: f64 = 0.25;
+const SHORTEST_QUIET: f64 = 0.5;
+const SHORTEST_SOUND: f64 = 0.25;
 
 pub fn sounding(levels: &[f32], frame: usize, floor_db: f64) -> Vec<(i64, i64)> {
     let frame = frame.max(1);
@@ -350,7 +350,7 @@ pub const FILLER_LANGUAGES: [&str; 25] = [
     "nl", "pl", "cs", "sk", "hu", "ro", "bg", "el", "mt",
 ];
 
-pub fn fillers(language: &str) -> &'static [&'static str] {
+pub(crate) fn fillers(language: &str) -> &'static [&'static str] {
     match language {
         "en" => &[
             "um", "umm", "uh", "uhh", "uhm", "er", "erm", "hmm", "hm", "mmm", "mhm",

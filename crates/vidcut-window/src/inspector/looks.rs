@@ -35,7 +35,7 @@ impl Looks {
         }
     }
 
-    pub(crate) fn reread(&mut self) {
+    pub(super) fn reread(&mut self) {
         self.subtitles = bridge::ask().looks(LookKind::Subtitles);
         self.titles = bridge::ask().looks(LookKind::Titles);
         self.read = Some(Instant::now());
@@ -370,15 +370,11 @@ impl Parts {
         TitleStyle {
             font: self.font,
             size: self.size,
-            size_in_points: false,
-            line_spacing: None,
-            tracking: None,
-            case: None,
             color: self.color,
             outline: self.outline,
             background: self.background,
-            shape: None,
             shadow: self.shadow,
+            ..TitleStyle::default()
         }
     }
 }

@@ -28,7 +28,7 @@ const LANE: u32 = 8;
 const LANES: u32 = 20;
 const MOST_LANES: usize = (1 << (LANES - LANE)) - 1;
 
-#[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 pub(in crate::timeline) struct Item {
     start: i32,

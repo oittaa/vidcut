@@ -94,7 +94,7 @@ impl Heard {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct Marker {
     pub counter: u64,
     pub sample: i64,

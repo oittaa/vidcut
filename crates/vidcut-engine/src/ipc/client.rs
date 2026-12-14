@@ -11,7 +11,7 @@ use vidcut_project::{Error, ErrorCode, Result};
 
 use super::transport::Stream;
 
-pub fn call(
+pub(crate) fn call(
     socket: &Path,
     envelope: &Envelope,
     project: Option<&Path>,

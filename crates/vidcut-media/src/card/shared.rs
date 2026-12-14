@@ -41,7 +41,7 @@ pub fn uuid(device: &wgpu::Device) -> Option<[u8; 16]> {
     }
 }
 
-pub fn cuda_on(device: &wgpu::Device) -> Result<CudaDevice, String> {
+pub(crate) fn cuda_on(device: &wgpu::Device) -> Result<CudaDevice, String> {
     #[cfg(any(target_os = "linux", windows))]
     {
         if !possible(device) {
@@ -71,7 +71,7 @@ pub struct Shared {
 }
 
 impl Shared {
-    pub fn new(device: &wgpu::Device, cuda: &CudaDevice, size: u64) -> Result<Self, String> {
+    pub(crate) fn new(device: &wgpu::Device, cuda: &CudaDevice, size: u64) -> Result<Self, String> {
         Self::made(device, cuda, size, wgpu::BufferUsages::COPY_SRC)
     }
 
@@ -106,15 +106,19 @@ impl Shared {
         &self.buffer
     }
 
-    pub fn size(&self) -> u64 {
+    pub(crate) fn size(&self) -> u64 {
         self.size
     }
 
-    pub fn free(&self) -> bool {
+    pub(crate) fn free(&self) -> bool {
         !self.busy.load(Ordering::Acquire)
     }
 
-    pub fn fill(&mut self, frame: &frame::Video, planes: &[PlaneCopy]) -> Result<(), String> {
+    pub(crate) fn fill(
+        &mut self,
+        frame: &frame::Video,
+        planes: &[PlaneCopy],
+    ) -> Result<(), String> {
         #[cfg(any(target_os = "linux", windows))]
         {
             self.cuda
@@ -142,7 +146,7 @@ impl Shared {
         }
     }
 
-    pub fn used(&mut self, queue: &wgpu::Queue) {
+    pub(crate) fn used(&mut self, queue: &wgpu::Queue) {
         self.busy.store(true, Ordering::Release);
         let busy = self.busy.clone();
         queue.on_submitted_work_done(move || busy.store(false, Ordering::Release));

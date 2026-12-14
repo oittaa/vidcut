@@ -1,11 +1,12 @@
 use eframe::egui::{self, Color32};
 use serde_json::json;
 use vidcut_project::automation::{Move, OnStop, Param, Point, RecordMode, Touch, line_at};
-use vidcut_project::model::{OpenCompound, Project, TrackView, Vca};
+use vidcut_project::model::{OpenCompound, Project};
 
 use crate::theme;
 use crate::workspace::Workspace;
 use vidcut_project::lookup;
+use vidcut_project::lookup::automation::Strip;
 use vidcut_project::lookup::recording::Pass;
 
 type Owner = (std::path::PathBuf, Option<String>, Vec<OpenCompound>);
@@ -42,7 +43,7 @@ impl Recorder {
             .collect()
     }
 
-    pub(crate) fn hold(
+    pub(super) fn hold(
         &mut self,
         source: egui::Id,
         track: &str,
@@ -92,7 +93,7 @@ impl Recorder {
         }
     }
 
-    pub(crate) fn click(&mut self, track: &str, param: Param, now: i64, value: f64) {
+    pub(super) fn click(&mut self, track: &str, param: Param, now: i64, value: f64) {
         self.hold(egui::Id::NULL, track, param, now, Some(value));
         self.hold(egui::Id::NULL, track, param, now, None);
     }
@@ -151,10 +152,8 @@ impl Workspace {
         };
         let moves: Vec<Move> = (moves.into_iter())
             .filter(|m| {
-                p.track(&m.track)
-                    .is_some_and(|t| lookup::recording::latched(&p, t, m.param).is_ok())
-                    || p.vca(&m.track)
-                        .is_some_and(|v| lookup::recording::latched_vca(&p, v, m.param).is_ok())
+                Strip::of(&p, &m.track)
+                    .is_some_and(|s| lookup::recording::latched(&p, s, m.param).is_ok())
             })
             .collect();
         if !moves.is_empty() {
@@ -187,30 +186,18 @@ impl Workspace {
     fn written_line(
         &self,
         p: &Project,
-        t: TrackView<'_>,
+        strip: Strip<'_>,
         param: Param,
         now: i64,
     ) -> Option<Vec<Point>> {
-        let moves = self.sound.recording.of(&t.id, param);
+        let moves = self.sound.recording.of(&strip.id(), param);
         if moves.is_empty() {
             return None;
         }
-        let latch = lookup::recording::latched(p, t, param).ok()?;
-        let pass = self.pass(p);
-        let (points, _) = lookup::recording::written(t, param, &moves, &pass, latch, now).ok()?;
-        Some(points)
-    }
-
-    fn written_vca_line(&self, p: &Project, v: &Vca, param: Param, now: i64) -> Option<Vec<Point>> {
-        let id = v.id();
-        let moves = self.sound.recording.of(&id, param);
-        if moves.is_empty() {
-            return None;
-        }
-        let latch = lookup::recording::latched_vca(p, v, param).ok()?;
+        let latch = lookup::recording::latched(p, strip, param).ok()?;
         let pass = self.pass(p);
         let (points, _) =
-            lookup::recording::written_vca(v, param, &moves, &pass, latch, now).ok()?;
+            lookup::recording::written(strip, param, &moves, &pass, latch, now).ok()?;
         Some(points)
     }
 
@@ -231,37 +218,32 @@ impl Workspace {
         let mut levels = Vec::new();
         for track in tracks {
             let silent = *vidcut_project::fader::FADER.start();
-            if let Some(t) = p.track(&track) {
-                let fader = p.followed(t).at(Param::Fader, at).unwrap_or(t.volume_db);
-                let written = (self.written_line(&p, t, Param::Fader, now))
-                    .and_then(|points| line_at(&points, Param::Fader.ramp(), at))
-                    .unwrap_or(fader);
-                let muted = (self.written_line(&p, t, Param::Mute, now))
-                    .and_then(|points| line_at(&points, Param::Mute.ramp(), at))
-                    .is_some_and(|v| v == 1.0);
-                let level = match muted || vidcut_project::fader::fader_silent(written) {
-                    true => silent,
-                    false => written - fader + p.fader_db(t),
-                };
-                levels.push((track, level));
-            } else if let Some(v) = p.vca(&track) {
-                let fader = p
-                    .followed_vca(v)
-                    .at(Param::Fader, at)
-                    .unwrap_or(v.volume_db);
-                let written = (self.written_vca_line(&p, v, Param::Fader, now))
-                    .and_then(|points| line_at(&points, Param::Fader.ramp(), at))
-                    .unwrap_or(fader);
-                let muted = (self.written_vca_line(&p, v, Param::Mute, now))
-                    .and_then(|points| line_at(&points, Param::Mute.ramp(), at))
-                    .is_some_and(|m| m == 1.0);
-                let above = p.vca_level_at(v.vca.as_deref(), at).volume_db;
-                let level = match muted || vidcut_project::fader::fader_silent(written) {
-                    true => silent,
-                    false => written + above,
-                };
-                levels.push((track, level));
-            }
+            let Some(strip) = Strip::of(&p, &track) else {
+                continue;
+            };
+            let (fader, above) = match strip {
+                Strip::Track(t) => {
+                    let t = p.track(&t.id).expect("found");
+                    let fader = p.followed(t).at(Param::Fader, at).unwrap_or(t.volume_db);
+                    (fader, p.fader_db(t) - fader)
+                }
+                Strip::Vca(v) => {
+                    let fader = p.followed_vca(v).at(Param::Fader, at);
+                    let above = p.vca_level_at(v.vca.as_deref(), at).volume_db;
+                    (fader.unwrap_or(v.volume_db), above)
+                }
+            };
+            let written = |param: Param| {
+                let points = self.written_line(&p, strip, param, now)?;
+                line_at(&points, param.ramp(), at)
+            };
+            let line = written(Param::Fader).unwrap_or(fader);
+            let muted = written(Param::Mute) == Some(1.0);
+            let level = match muted || vidcut_project::fader::fader_silent(line) {
+                true => silent,
+                false => line + above,
+            };
+            levels.push((track, level));
         }
         for (track, level) in levels {
             if (self.sound.recording.heard.iter()).any(|(t, l)| *t == track && *l == level) {
@@ -276,50 +258,17 @@ impl Workspace {
         }
     }
 
-    pub(super) fn recorded(&self, p: &Project, t: TrackView<'_>, param: Param) -> Option<Recorded> {
-        let latch = lookup::recording::latched(p, t, param).ok()?;
-        let pass = self.pass(p);
-        let trim = pass.trims(param);
-        let moves = self.sound.recording.of(&t.id, param);
-        let now = self.snap.timeline.position;
-        if moves.is_empty() {
-            return Some(Recorded {
-                value: trim.then_some(0.0),
-                trim,
-                writing: false,
-            });
-        }
-        let line = match trim {
-            true => (&[][..], 0.0),
-            false => (
-                t.automation.points(param),
-                lookup::automation::own_value(t.head, param),
-            ),
-        };
-        let (points, (a, z)) =
-            lookup::recording::lines(&t.id, line, param, &moves, &pass, latch, now).ok()?;
-        Some(Recorded {
-            value: line_at(&points, param.ramp(), now as f64),
-            trim,
-            writing: now >= a && z.is_none_or(|z| now <= z),
-        })
-    }
-
-    pub(crate) fn recording_points(
+    pub(crate) fn recorded<'a>(
         &self,
         p: &Project,
-        t: TrackView<'_>,
+        strip: impl Into<Strip<'a>>,
         param: Param,
-    ) -> Option<Vec<Point>> {
-        self.pass_frame()?;
-        self.written_line(p, t, param, self.snap.timeline.position)
-    }
-
-    pub(crate) fn recorded_vca(&self, p: &Project, v: &Vca, param: Param) -> Option<Recorded> {
-        let latch = lookup::recording::latched_vca(p, v, param).ok()?;
+    ) -> Option<Recorded> {
+        let strip = strip.into();
+        let latch = lookup::recording::latched(p, strip, param).ok()?;
         let pass = self.pass(p);
         let trim = pass.trims(param);
-        let id = v.id();
+        let id = strip.id();
         let moves = self.sound.recording.of(&id, param);
         let now = self.snap.timeline.position;
         if moves.is_empty() {
@@ -331,10 +280,7 @@ impl Workspace {
         }
         let line = match trim {
             true => (&[][..], 0.0),
-            false => (
-                v.automation.points(param),
-                lookup::automation::vca_own_value(v, param),
-            ),
+            false => (strip.automation().points(param), strip.own(param)),
         };
         let (points, (a, z)) =
             lookup::recording::lines(&id, line, param, &moves, &pass, latch, now).ok()?;
@@ -345,14 +291,14 @@ impl Workspace {
         })
     }
 
-    pub(crate) fn recording_vca_points(
+    pub(crate) fn recording_points(
         &self,
         p: &Project,
-        v: &Vca,
+        strip: Strip<'_>,
         param: Param,
     ) -> Option<Vec<Point>> {
         self.pass_frame()?;
-        self.written_vca_line(p, v, param, self.snap.timeline.position)
+        self.written_line(p, strip, param, self.snap.timeline.position)
     }
 
     pub(crate) fn recording_menu(&mut self, ui: &mut egui::Ui, p: &Project) -> egui::Response {

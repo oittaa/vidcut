@@ -68,12 +68,8 @@ pub(super) fn proxies_title(project: &Project, request: &Request) -> String {
 
 pub(super) fn answer(result: Value) -> Response {
     Response {
-        rev: 0,
-        changes: Default::default(),
         result,
-        dry_run: false,
-        via: String::new(),
-        warnings: Vec::new(),
+        ..Response::default()
     }
 }
 

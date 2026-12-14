@@ -28,7 +28,7 @@ impl SoundFade {
         }
     }
 
-    pub fn is_linear(&self) -> bool {
+    pub(crate) fn is_linear(&self) -> bool {
         self.x_level == USUAL_X_LEVEL && self.x_point == USUAL_X_POINT
     }
 
@@ -46,13 +46,6 @@ impl SoundFade {
         let u = u.clamp(0.0, 1.0);
         let t = if falling { 1.0 - u } else { u };
         t.powf(self.power(falling))
-    }
-
-    pub fn shape(&self, falling: bool) -> Option<usize> {
-        SHAPES.iter().position(|&(x, y)| {
-            let x = if falling { 100.0 - x } else { x };
-            self.x_point == x && self.x_level == y
-        })
     }
 }
 

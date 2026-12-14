@@ -175,7 +175,7 @@ impl Clip {
 }
 
 impl Cue {
-    pub fn renumber(&mut self, by: &dyn Renumber) {
+    pub(crate) fn renumber(&mut self, by: &dyn Renumber) {
         if let Some(picture) = self.picture.as_mut() {
             picture.renumber(by);
         }
@@ -260,7 +260,7 @@ impl Gradient {
 }
 
 impl Title {
-    pub fn renumber(&mut self, by: &dyn Renumber) {
+    pub(crate) fn renumber(&mut self, by: &dyn Renumber) {
         let Title {
             kind: _,
             align: _,
@@ -496,7 +496,7 @@ impl Grade {
 }
 
 impl CopiedKey {
-    pub fn renumber(&mut self, by: &dyn Renumber) {
+    pub(crate) fn renumber(&mut self, by: &dyn Renumber) {
         let CopiedKey {
             param: _,
             kind: _,
@@ -545,7 +545,7 @@ impl CopiedNode {
 }
 
 impl GradeNode {
-    pub fn renumber(&mut self, by: &dyn Renumber) {
+    pub(crate) fn renumber(&mut self, by: &dyn Renumber) {
         let GradeNode {
             tool,
             inputs: _,
@@ -589,7 +589,7 @@ impl GradeNode {
 }
 
 impl GradeWindow {
-    pub fn renumber(&mut self, by: &dyn Renumber) {
+    pub(crate) fn renumber(&mut self, by: &dyn Renumber) {
         let GradeWindow {
             shape: _,
             on: _,

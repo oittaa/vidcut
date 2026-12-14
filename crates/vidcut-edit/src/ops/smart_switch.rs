@@ -51,12 +51,12 @@ pub struct SmartSwitchResult {
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct AngleFaces {
-    pub frames_checked: usize,
-    pub frames_with_face: usize,
-    pub multi_face_frames: usize,
-    pub face_areas: Vec<f32>,
-    pub has_face: Vec<bool>,
+struct AngleFaces {
+    pub(crate) frames_checked: usize,
+    pub(crate) frames_with_face: usize,
+    pub(crate) multi_face_frames: usize,
+    pub(crate) face_areas: Vec<f32>,
+    pub(crate) has_face: Vec<bool>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -134,7 +134,7 @@ fn smooth_series(values: &[f32], radius: usize) -> Vec<f32> {
     out
 }
 
-pub fn detect_wide_angle_visual(faces: &[AngleFaces], names: &[String]) -> Option<usize> {
+fn detect_wide_angle_visual(faces: &[AngleFaces], names: &[String]) -> Option<usize> {
     let n = faces.len();
     if n < 2 {
         return None;
@@ -330,7 +330,7 @@ fn active_candidates(
     active
 }
 
-pub fn solve(
+fn solve(
     activities: &[Vec<f32>],
     faces: Option<&[AngleFaces]>,
     names: &[String],
@@ -523,7 +523,7 @@ pub fn solve(
     (wide, segments)
 }
 
-pub fn resolve_wide_angle(p: &Project, c: &Clip, name: &str) -> Result<Option<usize>> {
+fn resolve_wide_angle(p: &Project, c: &Clip, name: &str) -> Result<Option<usize>> {
     let q = name.trim();
     if q.is_empty() || q.eq_ignore_ascii_case("none") {
         return Ok(None);

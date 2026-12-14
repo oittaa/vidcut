@@ -9,9 +9,9 @@ use vidcut_media::error::Result;
 
 pub use vidcut_project::catalog::RETINAFACE_ONNX as FILE;
 
-pub const SIDE: u32 = 640;
-pub const LEAST: f32 = 0.3;
-pub const SAME: f32 = 0.4;
+pub(crate) const SIDE: u32 = 640;
+pub(crate) const LEAST: f32 = 0.3;
+pub(crate) const SAME: f32 = 0.4;
 const WHAT: &str = "face detection";
 const RELU: Act = Act::Leaky(0.0);
 const MEAN: [f32; 3] = [104.0, 117.0, 123.0];
@@ -23,7 +23,7 @@ const WIDTHS: [u32; 4] = [64, 128, 256, 512];
 const FEATURES: u32 = 128;
 const HEAD: u32 = 12;
 
-pub fn name() -> String {
+pub(crate) fn name() -> String {
     let hundredths = |v: f32| (v * 100.0).round();
     format!(
         "retinaface-r34-{SIDE}-{}-{}",

@@ -116,7 +116,7 @@ impl Drop for Temp {
     }
 }
 
-pub fn remove_left() {
+pub(crate) fn remove_left() {
     for path in std::mem::take(&mut *left()) {
         let _ = std::fs::remove_file(&path).or_else(|_| std::fs::remove_dir_all(&path));
     }

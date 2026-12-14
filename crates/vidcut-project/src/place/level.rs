@@ -1,7 +1,7 @@
 use crate::model::{Pattern, Picture, Sizing};
 use crate::motion::Area;
 
-pub type Areas<'a> = dyn Fn(&Pattern) -> Option<Area> + 'a;
+pub(crate) type Areas<'a> = dyn Fn(&Pattern) -> Option<Area> + 'a;
 
 const LEAST_LEAN: f64 = 0.0005;
 
@@ -44,9 +44,6 @@ pub struct Soft {
 }
 
 impl Soft {
-    const KNEE: f64 = 0.5;
-    const WIDTH: f64 = 7.0 / 8.0;
-
     pub fn of([u0, v0, u1, v1]: [f64; 4], softness: f64, [fw, fh]: [f64; 2]) -> ([f64; 4], Self) {
         let ramp = (softness.abs() * fw / 400.0).floor();
         if ramp <= 0.0 || fw <= 0.0 || fh <= 0.0 {
@@ -72,20 +69,6 @@ impl Soft {
             (v1 + ov).min(1.0),
         ];
         (shown, Self { inner, reach })
-    }
-
-    pub fn alpha(&self, [u, v]: [f64; 2]) -> f64 {
-        let [ru, rv] = self.reach;
-        if ru <= 0.0 || rv <= 0.0 {
-            return 1.0;
-        }
-        let [u0, v0, u1, v1] = self.inner;
-        let a = (u0 - u).max(u - u1).max(0.0) / ru;
-        let b = (v0 - v).max(v - v1).max(0.0) / rv;
-        let h = (Self::KNEE - (a - b).abs()).max(0.0) / Self::KNEE;
-        let m = a.max(b) + h * h * Self::KNEE / 4.0;
-        let t = ((1.0 - m) / Self::WIDTH).clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
     }
 }
 
@@ -181,8 +164,6 @@ fn unit([a, b, e, c, d, f, g, h, i]: [f64; 9]) -> [f64; 8] {
     };
     [a / s, b / s, e / s, c / s, d / s, f / s, g / s, h / s]
 }
-
-pub const SAME: [f64; 8] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
 
 pub fn chain(first: &[f64; 8], next: &[f64; 8]) -> [f64; 8] {
     let [a1, b1, e1, c1, d1, f1, g1, h1] = *first;

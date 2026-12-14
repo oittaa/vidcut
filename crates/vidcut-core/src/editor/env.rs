@@ -26,7 +26,7 @@ pub(super) struct HeldPowerGrades<'a> {
 }
 
 impl<'a> HeldPowerGrades<'a> {
-    pub fn take(env: &'a dyn Env) -> Result<Self> {
+    pub(crate) fn take(env: &'a dyn Env) -> Result<Self> {
         let lock = env.lock_powergrades()?;
         Ok(Self {
             env,
@@ -35,7 +35,7 @@ impl<'a> HeldPowerGrades<'a> {
         })
     }
 
-    pub fn save(mut self, deltas: &[(PowerGradesDelta, bool)]) -> Result<()> {
+    pub(crate) fn save(mut self, deltas: &[(PowerGradesDelta, bool)]) -> Result<()> {
         for (delta, forward) in deltas {
             delta.apply(&mut self.now, *forward);
         }
@@ -43,7 +43,7 @@ impl<'a> HeldPowerGrades<'a> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProbedMedia {
     pub path: PathBuf,
     pub size: u64,

@@ -17,8 +17,8 @@ pub const EXPANDER_ATTACK_MS: RangeInclusive<f64> = 0.5..=100.0;
 pub const LIMITER_THRESHOLD_DB: RangeInclusive<f64> = -30.0..=0.0;
 pub const LIMITER_ATTACK_MS: RangeInclusive<f64> = 0.7..=30.0;
 pub const MAKEUP_DB: RangeInclusive<f64> = 0.0..=20.0;
-pub const LIMITER_RATIO: f64 = 20.0;
-pub const GATE_SLOPE: f64 = 4.0;
+const LIMITER_RATIO: f64 = 20.0;
+const GATE_SLOPE: f64 = 4.0;
 
 const TICK: u32 = 3;
 const FLOOR_DB: f64 = -100.0;
@@ -117,7 +117,7 @@ fn compressor_of(
     }
 }
 
-pub fn preset(p: DynamicsPreset, sidechain: Sidechain) -> TrackDynamics {
+pub(crate) fn preset(p: DynamicsPreset, sidechain: Sidechain) -> TrackDynamics {
     let base = first();
     let leveler = compressor_of([-29.0, 2.7, 64.0, 24.0, 0.0, 50.0]);
     let (expander, compressor, limiter, makeup_db) = match p {
@@ -178,17 +178,13 @@ pub fn preset_for(p: DynamicsPreset, sidechain: Sidechain, bus: bool) -> TrackDy
     d
 }
 
-pub fn preset_of(d: &TrackDynamics) -> Option<DynamicsPreset> {
-    preset_of_kind(d, false)
-}
-
 pub fn preset_of_kind(d: &TrackDynamics, bus: bool) -> Option<DynamicsPreset> {
     PRESETS
         .into_iter()
         .find(|&p| preset_for(p, d.sidechain.clone(), bus) == *d)
 }
 
-pub fn preset_to_user(name: String, d: &TrackDynamics) -> DynamicsUserPreset {
+fn preset_to_user(name: String, d: &TrackDynamics) -> DynamicsUserPreset {
     DynamicsUserPreset {
         name,
         on: d.on,
@@ -300,7 +296,7 @@ fn find_user_file(dir: &Path, name: &str) -> Option<(PathBuf, DynamicsUserPreset
     None
 }
 
-pub fn load_user_preset(dir: &Path, name: &str) -> Result<DynamicsUserPreset> {
+fn load_user_preset(dir: &Path, name: &str) -> Result<DynamicsUserPreset> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
         return Err(Error::usage("a preset needs a name"));
@@ -515,7 +511,7 @@ pub fn patched_bus(old: Option<&TrackDynamics>, set: &TrackDynamicsSet) -> Resul
     patched_with(old, set, true, &presets_dir())
 }
 
-pub fn patched_with(
+fn patched_with(
     old: Option<&TrackDynamics>,
     set: &TrackDynamicsSet,
     bus: bool,
@@ -666,7 +662,7 @@ impl TrackDynamics {
     }
 }
 
-pub fn over_db(above: f64, knee: f64) -> f64 {
+pub(crate) fn over_db(above: f64, knee: f64) -> f64 {
     let top = KNEE_TOP * knee;
     if above >= top {
         above
@@ -677,20 +673,16 @@ pub fn over_db(above: f64, knee: f64) -> f64 {
     }
 }
 
-pub fn compressed_db(c: &Compressor, level_db: f64) -> f64 {
+pub(crate) fn compressed_db(c: &Compressor, level_db: f64) -> f64 {
     -(1.0 - c.ratio.recip()) * over_db(level_db - c.threshold_db, c.knee)
 }
 
-pub fn limited_db(l: &Limiter, level_db: f64) -> f64 {
+fn limited_db(l: &Limiter, level_db: f64) -> f64 {
     -(1.0 - LIMITER_RATIO.recip()) * (level_db - l.threshold_db).max(0.0)
 }
 
-pub fn expanded_db(e: &Expander, level_db: f64) -> f64 {
+fn expanded_db(e: &Expander, level_db: f64) -> f64 {
     (expansion(e) * (level_db - e.threshold_db)).clamp(-e.range_db, 0.0)
-}
-
-pub fn steady_db(d: &TrackDynamics, level_db: f64) -> f64 {
-    steady_db_kind(d, level_db, false)
 }
 
 pub fn steady_db_kind(d: &TrackDynamics, level_db: f64, bus: bool) -> f64 {

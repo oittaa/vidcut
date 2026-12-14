@@ -6,7 +6,7 @@ use vidcut_project::cube::{
     self, CdlStyle, Cube, ExponentStyle, LogChannel, LogStyle, Lut3DInterp, Step,
 };
 
-use super::{Gpu, MIXING, shader};
+use super::{Gpu, MIXING, pipes, shader};
 use vidcut_media::error::{Error, Result};
 
 const PARAMS: usize = 16;
@@ -317,72 +317,17 @@ impl Pipes {
             label: Some("vidcut lut"),
             source: wgpu::ShaderSource::Wgsl(shader().into()),
         });
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("vidcut lut"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-            ],
-        });
+        let stage = wgpu::ShaderStages::FRAGMENT;
+        let entries = [
+            pipes::uniform(stage, false, 1),
+            pipes::texture(stage, false, 2),
+            pipes::storage(stage, true, 3),
+        ];
+        let layout = pipes::group(device, "vidcut lut", &entries);
         let made = |first: &wgpu::BindGroupLayout, entry: &str| {
-            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("vidcut lut"),
-                bind_group_layouts: &[Some(first), Some(&layout)],
-                immediate_size: 0,
-            });
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("vidcut lut"),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &module,
-                    entry_point: Some("vs"),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &module,
-                    entry_point: Some(entry),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: MIXING,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
+            let layout = pipes::layout(device, "vidcut lut", &[first, &layout]);
+            let into = (MIXING, None);
+            pipes::drawing(device, "vidcut lut", Some(&layout), (&module, entry), into)
         };
         let converting = made(&gpu.layout, "fs_convert_lut");
         let timeline = made(&gpu.screen_layout, "fs_lut");

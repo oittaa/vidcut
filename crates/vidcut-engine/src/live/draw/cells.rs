@@ -54,7 +54,7 @@ pub struct Cells {
 const LEAST_PART: usize = 4;
 
 impl Cells {
-    pub fn new(viewer: &ViewerHandle, wake: Wake) -> Self {
+    pub(crate) fn new(viewer: &ViewerHandle, wake: Wake) -> Self {
         Self {
             viewer: viewer.clone(),
             wake,

@@ -21,16 +21,16 @@ use vidcut_project::renumber::Moved;
 use vidcut_project::time::{MOST_FRAMES, Rational, near};
 
 mod clip;
-pub mod generators;
-pub mod picture;
+pub(crate) mod generators;
+pub(crate) mod picture;
 #[cfg(test)]
 mod tests;
 pub mod titles;
 
-pub use clip::{Counted, ImportedClip, ImportedCompound, MediaRef};
+pub(crate) use clip::{Counted, ImportedClip, ImportedCompound, MediaRef};
 use vidcut_project::lookup;
 
-pub const COMPOUNDS_KEPT: &str =
+pub(crate) const COMPOUNDS_KEPT: &str =
     "compound clips and nested timelines kept as blocks, playing their clips";
 const EFFECTS_KEPT: &str = "clip effects kept on their clips but not shown or played";
 
@@ -38,7 +38,7 @@ fn read_json<T: DeserializeOwned>(v: &Value) -> Option<T> {
     (!v.is_null()).then(|| T::deserialize(v).ok()).flatten()
 }
 
-pub fn note_kept(warnings: &mut Vec<String>, names: &[String]) {
+fn note_kept(warnings: &mut Vec<String>, names: &[String]) {
     let head = format!("{EFFECTS_KEPT}: ");
     let at = warnings.iter().position(|w| w.starts_with(&head));
     let mut all: Vec<String> = at.map_or_else(Vec::new, |i| {
@@ -451,7 +451,7 @@ pub(crate) fn pool_of<'a>(
     pool
 }
 
-pub fn same_media<'a>(r: &MediaRef, among: &[&'a Media]) -> Option<&'a Media> {
+pub(crate) fn same_media<'a>(r: &MediaRef, among: &[&'a Media]) -> Option<&'a Media> {
     let kind = || {
         among
             .iter()
@@ -749,7 +749,8 @@ fn with_speed(c: &Clip, end: Option<i64>, fps: f64, mut effects: Vec<Value>) -> 
     effects
 }
 
-pub fn export(
+#[cfg(test)]
+pub(crate) fn export(
     p: &Project,
     name: &str,
     span: Option<(i64, i64)>,
@@ -1345,7 +1346,7 @@ pub struct Imported {
     pub tracks: Vec<Track>,
     pub markers: Vec<Marker>,
     pub own: bool,
-    pub has_audio_tracks: bool,
+    pub(crate) has_audio_tracks: bool,
     pub project: Option<Project>,
     pub warnings: Vec<String>,
 }
@@ -1795,7 +1796,7 @@ fn timeline_rate(tl: &Value, tracks: &[&Value]) -> Option<f64> {
     most.or_else(|| time(&tl["global_start_time"]).map(|(_, r)| r))
 }
 
-pub fn as_compound(doc: &Value, name: &str) -> Result<Value> {
+pub(crate) fn as_compound(doc: &Value, name: &str) -> Result<Value> {
     let tl = find_timeline(doc).ok_or_else(|| Error::usage("no Timeline in this OTIO file"))?;
     let tracks: Vec<&Value> = tl["tracks"]["children"]
         .as_array()

@@ -10,7 +10,7 @@ use vidcut_project::model::{Media, MediaFile};
 use vidcut_project::time::Rational;
 
 pub mod braw;
-pub mod dng;
+pub(crate) mod dng;
 mod exr;
 mod openexr;
 pub use exr::exr_floats;
@@ -47,6 +47,7 @@ struct CachedDngFrame {
     duration: i64,
 }
 
+#[derive(Default)]
 struct DngDecodeState {
     raw: Option<vidcut_project::camera_raw::ResolvedCameraRaw>,
     last_meta: Option<dng::DngMeta>,
@@ -132,9 +133,7 @@ impl VideoDecoder {
             .then(Default::default);
         let dng = is_tiff.then_some(DngDecodeState {
             raw,
-            last_meta: None,
-            last_hash: None,
-            cached: None,
+            ..DngDecodeState::default()
         });
         Ok(Self {
             decoder,
@@ -545,13 +544,13 @@ impl Input {
         self
     }
 
-    pub fn raw(&self) -> Option<&vidcut_project::camera_raw::ResolvedCameraRaw> {
+    pub(crate) fn raw(&self) -> Option<&vidcut_project::camera_raw::ResolvedCameraRaw> {
         match self {
             Input::File { raw, .. } | Input::Sequence { raw, .. } => raw.as_ref().map(|r| &r.0),
         }
     }
 
-    pub fn raw_input(&self) -> Option<RawInput> {
+    pub(crate) fn raw_input(&self) -> Option<RawInput> {
         match self {
             Input::File { raw, .. } | Input::Sequence { raw, .. } => raw.clone(),
         }
@@ -582,7 +581,7 @@ impl Input {
         Ok(input)
     }
 
-    pub fn open_header(&self) -> Result<format::context::Input> {
+    pub(crate) fn open_header(&self) -> Result<format::context::Input> {
         crate::init();
         match self {
             Input::File { path, .. } => open_file_header(path),
@@ -596,7 +595,7 @@ impl Input {
     }
 }
 
-pub fn find_stream_info(input: &mut format::context::Input, path: &Path) -> Result<()> {
+pub(crate) fn find_stream_info(input: &mut format::context::Input, path: &Path) -> Result<()> {
     // SAFETY: an open input's context.
     let ret =
         unsafe { ffmpeg::ffi::avformat_find_stream_info(input.as_mut_ptr(), std::ptr::null_mut()) };
@@ -720,7 +719,7 @@ pub struct VideoReader {
 
 static OPEN: AtomicUsize = AtomicUsize::new(0);
 
-pub fn open_readers() -> usize {
+fn open_readers() -> usize {
     OPEN.load(Ordering::Relaxed)
 }
 
@@ -1281,13 +1280,9 @@ impl VideoReader {
         let first_props = pending.as_ref().map(FrameProps::of);
         let decoding = Arc::new(Decoding {
             codec: "braw".into(),
-            profile: None,
             fps: Some(fps.as_f64()),
-            interlaced: false,
-            rotation: 0,
             decoder: "Blackmagic RAW SDK".into(),
-            gpu: None,
-            why: None,
+            ..Decoding::default()
         });
         let open = Opened::new(source.path().to_path_buf());
         Ok(Self {
@@ -1569,10 +1564,6 @@ impl VideoReader {
         self.kind
     }
 
-    pub fn interlaced(&self) -> bool {
-        self.interlaced
-    }
-
     pub fn peek(&self) -> Option<&frame::Video> {
         self.pending.as_ref()
     }
@@ -1601,7 +1592,7 @@ impl VideoReader {
         })
     }
 
-    pub fn first_props(&self) -> Option<FrameProps> {
+    pub(crate) fn first_props(&self) -> Option<FrameProps> {
         self.first_props
     }
 

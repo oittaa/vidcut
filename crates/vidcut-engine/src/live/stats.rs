@@ -12,7 +12,7 @@ use vidcut_plan::render::BLACK;
 use vidcut_play::player::{self as engine, PlaysOn};
 use vidcut_project::model::{Hdr, Retime, Upscale, hex};
 
-pub fn player(engine: &engine::Player, viewer: Option<ViewerStats>) -> PlayerStats {
+pub(crate) fn player(engine: &engine::Player, viewer: Option<ViewerStats>) -> PlayerStats {
     let s = engine.stats();
     let mb = |(used, budget): (usize, usize)| [used >> 20, budget >> 20];
     let decoding = s
@@ -218,11 +218,8 @@ fn layer_made(how: Made, upscaled: Option<Upscaled>, secs_ago: Option<f64>) -> L
 
 fn not_recorded() -> LayerMade {
     LayerMade {
-        secs_ago: None,
         source: "Not recorded".into(),
-        retime: None,
-        smooth_cut: None,
-        upscaler: None,
+        ..LayerMade::default()
     }
 }
 

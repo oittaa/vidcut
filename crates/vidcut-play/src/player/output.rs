@@ -28,21 +28,21 @@ impl AudioSource {
         }
     }
 
-    pub fn rate(&self) -> u32 {
+    pub(crate) fn rate(&self) -> u32 {
         self.rate
     }
 
-    pub fn channels(&self) -> u16 {
+    pub(crate) fn channels(&self) -> u16 {
         self.channels
     }
 
-    pub fn fill(&self, out: &mut [f32], heard_at: Instant) {
+    pub(crate) fn fill(&self, out: &mut [f32], heard_at: Instant) {
         let (counter, n) = self.ring.pop(out);
         out[n * self.ring.channels()..].fill(0.0);
         self.heard.record(counter, n as u64, heard_at);
     }
 
-    pub fn fail(&self, why: String) {
+    pub(crate) fn fail(&self, why: String) {
         *self.failure.lock().unwrap_or_else(|e| e.into_inner()) = Some(why);
     }
 
@@ -198,10 +198,6 @@ pub struct CpalOutput {
 }
 
 impl CpalOutput {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     pub fn on(device: Option<String>) -> Self {
         Self {
             device,
@@ -520,14 +516,6 @@ pub struct Recording {
     pub heard: Vec<(usize, Instant)>,
 }
 
-impl Recording {
-    pub fn heard_at(&self, i: usize, rate: u32) -> Option<Instant> {
-        let at = self.heard.partition_point(|(first, _)| *first <= i);
-        let (first, t) = self.heard.get(at.checked_sub(1)?)?;
-        Some(*t + Duration::from_secs_f64((i - first) as f64 / f64::from(rate)))
-    }
-}
-
 pub struct PacedOutput {
     period: Duration,
     latency: Duration,
@@ -545,13 +533,6 @@ impl PacedOutput {
             stop: Arc::new(AtomicBool::new(false)),
             thread: None,
         }
-    }
-
-    pub fn recording(period: Duration, latency: Duration) -> (Self, Arc<Mutex<Recording>>) {
-        let recording = Arc::new(Mutex::new(Recording::default()));
-        let mut out = Self::new(period, latency);
-        out.recording = Some(recording.clone());
-        (out, recording)
     }
 }
 
@@ -604,21 +585,6 @@ pub struct ManualOutput {
 impl ManualOutput {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    pub fn pull(&self, frames: usize, heard_at: Instant) -> Vec<f32> {
-        let source = self.source.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(source) = source.as_ref() else {
-            return Vec::new();
-        };
-        let mut out = vec![0.0; frames * usize::from(source.channels())];
-        source.fill(&mut out, heard_at);
-        out
-    }
-
-    pub fn queued(&self) -> u64 {
-        let source = self.source.lock().unwrap_or_else(|e| e.into_inner());
-        source.as_ref().map_or(0, |s| s.ring.queued())
     }
 }
 

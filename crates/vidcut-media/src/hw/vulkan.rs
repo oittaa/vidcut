@@ -60,15 +60,16 @@ unsafe fn parts(
 }
 
 #[cfg(windows)]
-pub const HANDLE: vk::ExternalMemoryHandleTypeFlags =
+pub(crate) const HANDLE: vk::ExternalMemoryHandleTypeFlags =
     vk::ExternalMemoryHandleTypeFlags::OPAQUE_WIN32;
 #[cfg(not(windows))]
-pub const HANDLE: vk::ExternalMemoryHandleTypeFlags = vk::ExternalMemoryHandleTypeFlags::OPAQUE_FD;
+pub(crate) const HANDLE: vk::ExternalMemoryHandleTypeFlags =
+    vk::ExternalMemoryHandleTypeFlags::OPAQUE_FD;
 
 #[cfg(windows)]
-pub type Handle = std::os::windows::io::OwnedHandle;
+type Handle = std::os::windows::io::OwnedHandle;
 #[cfg(not(windows))]
-pub type Handle = std::os::fd::OwnedFd;
+type Handle = std::os::fd::OwnedFd;
 
 static SHARED: Mutex<Vec<Shared>> = Mutex::new(Vec::new());
 
@@ -125,13 +126,13 @@ unsafe extern "C" fn close_shared(fc: *mut ffi::AVHWFramesContext) {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Identity {
+pub(crate) struct Identity {
     pub frames: usize,
     pub memory: Vec<u64>,
 }
 
 impl Identity {
-    pub fn of(f: &frame::Video) -> Result<Self> {
+    pub(crate) fn of(f: &frame::Video) -> Result<Self> {
         // SAFETY: `f`'s `AVVkFrame` lives as long as `f`; FFmpeg set its images and memory once.
         unsafe {
             let (_, fc, vkf) = parts(f)?;
@@ -145,7 +146,7 @@ impl Identity {
     }
 }
 
-pub fn layout(f: &frame::Video) -> Result<vk::ImageLayout> {
+pub(crate) fn layout(f: &frame::Video) -> Result<vk::ImageLayout> {
     // SAFETY: `f`'s frames context and `AVVkFrame` live as long as `f`; read under their lock.
     unsafe {
         let (_, fc, vkf) = parts(f)?;
@@ -154,10 +155,10 @@ pub fn layout(f: &frame::Video) -> Result<vk::ImageLayout> {
     }
 }
 
-pub struct Plane {
+pub(crate) struct Plane {
     pub memory: Handle,
     pub size: u64,
-    pub memory_type: u32,
+    pub(crate) memory_type: u32,
     pub dedicated: bool,
     pub format: vk::Format,
     pub extent: (u32, u32),
@@ -165,18 +166,18 @@ pub struct Plane {
     pub tiling: vk::ImageTiling,
     pub usage: vk::ImageUsageFlags,
     pub flags: vk::ImageCreateFlags,
-    pub handle_types: vk::ExternalMemoryHandleTypeFlags,
+    pub(crate) handle_types: vk::ExternalMemoryHandleTypeFlags,
     pub families: Vec<u32>,
 }
 
-pub struct Exported {
+pub(crate) struct Exported {
     pub planes: Vec<Plane>,
-    pub device_uuid: [u8; 16],
-    pub driver_uuid: [u8; 16],
+    pub(crate) device_uuid: [u8; 16],
+    pub(crate) driver_uuid: [u8; 16],
 }
 
 impl Exported {
-    pub fn of(f: &frame::Video) -> Result<Self> {
+    pub(crate) fn of(f: &frame::Video) -> Result<Self> {
         // SAFETY: `f`'s device, frames and `AVVkFrame` outlive this; `fns` is that device's loader.
         unsafe {
             let (dev, fc, vkf) = parts(f)?;
@@ -239,7 +240,7 @@ impl Exported {
     }
 }
 
-pub fn acquired_outside(f: &frame::Video, layout: vk::ImageLayout) -> Result<()> {
+pub(crate) fn acquired_outside(f: &frame::Video, layout: vk::ImageLayout) -> Result<()> {
     // SAFETY: `f`'s frames context and `AVVkFrame` live as long as `f`; changed under their lock.
     unsafe {
         let (_, fc, vkf) = parts(f)?;

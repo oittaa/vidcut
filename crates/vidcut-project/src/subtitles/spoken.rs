@@ -1,8 +1,8 @@
 use crate::cue_text::{Tag, Token, render, tokens};
 use crate::model::{LetterCase, SpeakerPaint, SubtitleStyle, WordsShow};
 
-pub const POP_SECS: f64 = 0.2;
-pub const HIGHLIGHT: &str = "#ffd400";
+pub(crate) const POP_SECS: f64 = 0.2;
+pub(crate) const HIGHLIGHT: &str = "#ffd400";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct Piece {
@@ -62,7 +62,7 @@ pub fn cased(text: &str, case: Option<LetterCase>) -> String {
     }
 }
 
-pub fn cased_markup(text: &str, case: Option<LetterCase>) -> String {
+pub(crate) fn cased_markup(text: &str, case: Option<LetterCase>) -> String {
     if case.is_none() {
         return text.to_string();
     }

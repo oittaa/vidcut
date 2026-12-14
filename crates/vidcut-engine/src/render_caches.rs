@@ -21,11 +21,11 @@ fn known() -> Vec<PathBuf> {
     stored().into_iter().filter(|p| p.is_file()).collect()
 }
 
-pub fn known_projects() -> Vec<PathBuf> {
+pub(crate) fn known_projects() -> Vec<PathBuf> {
     known()
 }
 
-pub fn remember(project: &Path) {
+pub(crate) fn remember(project: &Path) {
     let path = canonical(project);
     if stored().contains(&path) {
         return;
@@ -58,7 +58,7 @@ fn canonical(project: &Path) -> PathBuf {
     vidcut_project::dirs::canonical(project).unwrap_or(project.to_path_buf())
 }
 
-pub fn sharing(projects: &[PathBuf]) -> Result<impl Fn(&Path) -> bool> {
+pub(crate) fn sharing(projects: &[PathBuf]) -> Result<impl Fn(&Path) -> bool> {
     let files = crate::preferences::load()?.playback_files;
     let wanted: BTreeSet<PathBuf> = projects
         .iter()
@@ -105,7 +105,7 @@ pub(crate) fn videos(dir: &Path) -> usize {
     measure(dir).0
 }
 
-pub fn empty(dir: &Path) -> usize {
+pub(crate) fn empty(dir: &Path) -> usize {
     let mut n = 0;
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = e.path();
@@ -130,7 +130,7 @@ fn project_json(path: &Path) -> Value {
     })
 }
 
-pub fn list() -> Result<Value> {
+pub(crate) fn list() -> Result<Value> {
     let rows: Vec<Value> = folders(&known())?
         .iter()
         .map(|f| {
@@ -145,7 +145,7 @@ pub fn list() -> Result<Value> {
     Ok(json!({ "rows": rows }))
 }
 
-pub fn clear(
+pub(crate) fn clear(
     projects: &[PathBuf],
     dry_run: bool,
     mut open: impl FnMut(&Path) -> Option<usize>,

@@ -1025,7 +1025,8 @@ impl Store {
         Ok(true)
     }
 
-    pub fn save(&self, editor: &mut Editor) -> Result<Saved> {
+    #[cfg(test)]
+    pub(crate) fn save(&self, editor: &mut Editor) -> Result<Saved> {
         self.with_conn(|conn| {
             let tx = conn
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)

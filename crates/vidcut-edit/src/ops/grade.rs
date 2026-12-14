@@ -422,7 +422,7 @@ fn checked_depth(g: &Grade, depth: usize) -> Result<()> {
     Ok(())
 }
 
-pub fn key_frame(p: &Project, of: &GradeOf, at: Option<i64>) -> Result<Option<i64>> {
+pub(crate) fn key_frame(p: &Project, of: &GradeOf, at: Option<i64>) -> Result<Option<i64>> {
     match (of, at) {
         (GradeOf::Group(..), _) | (_, None) => Ok(None),
         (_, Some(t)) => frame_of(p, of, t).map(Some),
@@ -1536,11 +1536,11 @@ pub fn append_node(p: &mut Project, from: &GradeOf, n: u32, to: &[GradeOf]) -> R
     Ok(())
 }
 
-pub fn append_graph(p: &mut Project, of: &GradeOf, add: &Grade) -> Result<()> {
+fn append_graph(p: &mut Project, of: &GradeOf, add: &Grade) -> Result<()> {
     insert_graph(p, of, add, None, None)
 }
 
-pub fn insert_graph(
+pub(crate) fn insert_graph(
     p: &mut Project,
     of: &GradeOf,
     add: &Grade,
@@ -1568,9 +1568,7 @@ pub fn insert_graph(
             Grade {
                 nodes: vec![node],
                 output: Some(GradeLink::picture(1)),
-                alpha: None,
-                layers: Vec::new(),
-                kept_layers: Vec::new(),
+                ..Grade::default()
             }
         }
         None => add,
@@ -1918,7 +1916,12 @@ pub(super) fn preserved(
     Ok(out)
 }
 
-pub fn apply_layer(p: &mut Project, grade: &Grade, layer: usize, to: &[String]) -> Result<()> {
+pub(crate) fn apply_layer(
+    p: &mut Project,
+    grade: &Grade,
+    layer: usize,
+    to: &[String],
+) -> Result<()> {
     let layer = layer_checked(p, layer)?;
     checked(grade)?;
     let frame = p.frame_size();

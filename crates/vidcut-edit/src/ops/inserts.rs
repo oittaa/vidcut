@@ -92,7 +92,7 @@ fn fits(id: &str, format: TrackFormat, i: &Insert) -> Result<()> {
     Ok(())
 }
 
-pub fn checked_strip(id: &str, format: TrackFormat, inserts: &[Insert]) -> Result<()> {
+pub(crate) fn checked_strip(id: &str, format: TrackFormat, inserts: &[Insert]) -> Result<()> {
     if inserts.len() > INSERTS_MOST {
         return Err(Error::invalid(format!(
             "{} inserts: {id} has {INSERTS_MOST} at most",
@@ -108,11 +108,11 @@ pub fn checked_strip(id: &str, format: TrackFormat, inserts: &[Insert]) -> Resul
     Ok(())
 }
 
-pub fn checked(t: TrackView<'_>, format: TrackFormat, inserts: &[Insert]) -> Result<()> {
+pub(crate) fn checked(t: TrackView<'_>, format: TrackFormat, inserts: &[Insert]) -> Result<()> {
     checked_strip(&t.id, format, inserts)
 }
 
-pub fn strip_problem(inserts: &[Insert]) -> Option<String> {
+pub(crate) fn strip_problem(inserts: &[Insert]) -> Option<String> {
     if inserts.len() > INSERTS_MOST {
         return Some(format!(
             "{} inserts, more than {INSERTS_MOST}",
@@ -122,7 +122,7 @@ pub fn strip_problem(inserts: &[Insert]) -> Option<String> {
     inserts.iter().find_map(Insert::problem)
 }
 
-pub fn problem(t: TrackView<'_>) -> Option<String> {
+pub(crate) fn problem(t: TrackView<'_>) -> Option<String> {
     strip_problem(&t.inserts)
 }
 

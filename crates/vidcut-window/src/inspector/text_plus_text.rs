@@ -1,5 +1,5 @@
 use crate::bridge;
-use eframe::egui::{self, Pos2, Rect, vec2};
+use eframe::egui::{self, Pos2, Rect};
 use serde_json::json;
 use vidcut_project::composition::Frames;
 use vidcut_project::letters::Letters;
@@ -7,6 +7,7 @@ use vidcut_project::model::{Clip, Composition, TextPlus, Tool};
 use vidcut_project::rich;
 
 use super::title_text::{Laid, Typing};
+use crate::viewer::line_outline;
 use crate::workspace::Workspace;
 
 #[derive(Debug)]
@@ -20,30 +21,6 @@ struct Typed {
 #[derive(Debug, Default)]
 pub(super) struct TextPlusText {
     typed: Option<Typed>,
-}
-
-fn outline(letters: &Letters, picture: Rect, (w, h): (f32, f32)) -> Option<[Pos2; 4]> {
-    let scale = vec2(picture.width() / w, picture.height() / h);
-    let on = |[x, y]: [f32; 2]| picture.min + vec2(x * scale.x, y * scale.y);
-    let spread =
-        |b: Option<(f32, f32)>, v: f32| Some(b.map_or((v, v), |(a, z)| (a.min(v), z.max(v))));
-    let (x0, x1) = letters
-        .letters
-        .iter()
-        .flat_map(|l| l.x)
-        .fold(None, spread)?;
-    let (y0, y1) = letters
-        .letters
-        .iter()
-        .flat_map(|l| l.y)
-        .fold(None, spread)?;
-    let pivot = on(letters.pivot);
-    let (sin, cos) = (letters.turn.to_radians() as f32).sin_cos();
-    let turned = |p: Pos2| {
-        let d = p - pivot;
-        pivot + vec2(d.x * cos + d.y * sin, -d.x * sin + d.y * cos)
-    };
-    Some([[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(|p| turned(on(p))))
 }
 
 fn text_of(comp: &Composition, node: &str) -> Option<TextPlus> {
@@ -131,7 +108,7 @@ impl Workspace {
     ) -> Option<(Laid, [Pos2; 4])> {
         let letters = self.text_plus_letters(t, size)?;
         let frame = (size.0 as f32, size.1 as f32);
-        let placed = outline(&letters, picture, frame)?;
+        let placed = line_outline(&letters, picture, frame)?;
         let home = [placed[0], placed[3]];
         let laid = Laid::new(
             std::slice::from_ref(&letters),

@@ -1,4 +1,4 @@
-use crate::model::{DEFAULT_ANCHORS, HslCurve, SoftClip};
+use crate::model::{DEFAULT_ANCHORS, HslCurve};
 
 pub const LEAST_GAP: f64 = 1.0 / 1023.0;
 
@@ -78,10 +78,6 @@ pub fn on_chain(chain: &[[f64; 2]], x: f64) -> f64 {
         }
     }
     cubic(ys, (lo + hi) / 2.0)
-}
-
-pub fn at(points: &[[f64; 2]], x: f64) -> f64 {
-    on_chain(&chain(points), x)
 }
 
 pub fn default_handles(points: &[[f64; 2]]) -> Vec<[[f64; 2]; 2]> {
@@ -291,59 +287,7 @@ pub fn add_default_anchors(points: &mut Vec<[f64; 2]>, handles: &mut Vec<[[f64; 
     changed
 }
 
-fn hermite_segment(x0: f64, y0: f64, m0: f64, x1: f64, y1: f64, m1: f64, x: f64) -> f64 {
-    let h = x1 - x0;
-    let u = (x - x0) / h;
-    let u2 = u * u;
-    let u3 = u2 * u;
-    (2.0 * u3 - 3.0 * u2 + 1.0) * y0
-        + (u3 - 2.0 * u2 + u) * h * m0
-        + (-2.0 * u3 + 3.0 * u2) * y1
-        + (u3 - u2) * h * m1
-}
-
-pub fn soft_clip_channel(x: f64, low: f64, high: f64, low_soft: f64, high_soft: f64) -> f64 {
-    if low == SoftClip::THRESHOLD_DEFAULT
-        && high == SoftClip::THRESHOLD_DEFAULT
-        && low_soft == 0.0
-        && high_soft == 0.0
-    {
-        return x;
-    }
-    let l = (low - SoftClip::THRESHOLD_DEFAULT) * 0.5;
-    let h = 1.0 + (high - SoftClip::THRESHOLD_DEFAULT) * 0.5;
-    let w_low = 0.25 * low_soft;
-    let w_high = 0.25 * high_soft;
-    let lo_x0 = l - w_low;
-    let lo_x1 = (l + w_low).min(0.5);
-    let hi_x0 = (h - w_high).max(0.5);
-    let hi_x1 = h + w_high;
-    if x <= lo_x0 {
-        l
-    } else if x < lo_x1 {
-        hermite_segment(lo_x0, l, 0.0, lo_x1, lo_x1, 1.0, x)
-    } else if x >= hi_x1 {
-        h
-    } else if x > hi_x0 {
-        hermite_segment(hi_x0, hi_x0, 1.0, hi_x1, h, 0.0, x)
-    } else {
-        x
-    }
-}
-
-pub fn soft_clip(rgb: [f64; 3], sc: &SoftClip) -> [f64; 3] {
-    std::array::from_fn(|c| {
-        soft_clip_channel(
-            rgb[c],
-            sc.low[c],
-            sc.high[c],
-            sc.low_soft[c],
-            sc.high_soft[c],
-        )
-    })
-}
-
-pub fn added(points: &mut Vec<[f64; 2]>, p: [f64; 2]) -> Option<usize> {
+pub(crate) fn added(points: &mut Vec<[f64; 2]>, p: [f64; 2]) -> Option<usize> {
     if points.len() >= crate::model::MOST_CURVE_POINTS {
         return None;
     }
@@ -433,6 +377,59 @@ pub fn hsl_at(chain: &[[f64; 2]], x: f64, c: HslCurve) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::SoftClip;
+
+    fn hermite_segment(x0: f64, y0: f64, m0: f64, x1: f64, y1: f64, m1: f64, x: f64) -> f64 {
+        let h = x1 - x0;
+        let u = (x - x0) / h;
+        let u2 = u * u;
+        let u3 = u2 * u;
+        (2.0 * u3 - 3.0 * u2 + 1.0) * y0
+            + (u3 - 2.0 * u2 + u) * h * m0
+            + (-2.0 * u3 + 3.0 * u2) * y1
+            + (u3 - u2) * h * m1
+    }
+
+    fn soft_clip_channel(x: f64, low: f64, high: f64, low_soft: f64, high_soft: f64) -> f64 {
+        if low == SoftClip::THRESHOLD_DEFAULT
+            && high == SoftClip::THRESHOLD_DEFAULT
+            && low_soft == 0.0
+            && high_soft == 0.0
+        {
+            return x;
+        }
+        let l = (low - SoftClip::THRESHOLD_DEFAULT) * 0.5;
+        let h = 1.0 + (high - SoftClip::THRESHOLD_DEFAULT) * 0.5;
+        let w_low = 0.25 * low_soft;
+        let w_high = 0.25 * high_soft;
+        let lo_x0 = l - w_low;
+        let lo_x1 = (l + w_low).min(0.5);
+        let hi_x0 = (h - w_high).max(0.5);
+        let hi_x1 = h + w_high;
+        if x <= lo_x0 {
+            l
+        } else if x < lo_x1 {
+            hermite_segment(lo_x0, l, 0.0, lo_x1, lo_x1, 1.0, x)
+        } else if x >= hi_x1 {
+            h
+        } else if x > hi_x0 {
+            hermite_segment(hi_x0, hi_x0, 1.0, hi_x1, h, 0.0, x)
+        } else {
+            x
+        }
+    }
+
+    fn soft_clip(rgb: [f64; 3], sc: &SoftClip) -> [f64; 3] {
+        std::array::from_fn(|c| {
+            soft_clip_channel(
+                rgb[c],
+                sc.low[c],
+                sc.high[c],
+                sc.low_soft[c],
+                sc.high_soft[c],
+            )
+        })
+    }
 
     fn close(a: f64, b: f64, eps: f64) {
         assert!((a - b).abs() < eps, "got {a}, want {b}");

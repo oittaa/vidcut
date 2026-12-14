@@ -2,7 +2,7 @@ use super::{Read, Timed, clock};
 use crate::cue_text::{self as text, Dialect};
 use crate::model::{Place, SubtitleStyle};
 
-pub fn time(s: &str) -> Option<f64> {
+pub(crate) fn time(s: &str) -> Option<f64> {
     let s = s.trim();
     let (hms, frac) = match s.rfind([',', '.']) {
         Some(i) => (&s[..i], &s[i + 1..]),
@@ -35,7 +35,7 @@ pub fn time(s: &str) -> Option<f64> {
     Some(secs + frac)
 }
 
-pub fn timing(line: &str) -> Option<(f64, f64)> {
+pub(crate) fn timing(line: &str) -> Option<(f64, f64)> {
     let (a, b) = line.split_once("-->")?;
     let b = b.split_whitespace().next()?;
     Some((time(a)?, time(b)?))
@@ -61,11 +61,11 @@ struct Pending<'a> {
     lines: Vec<&'a str>,
 }
 
-pub fn read(source: &str) -> Read {
+pub(crate) fn read(source: &str) -> Read {
     read_lines(source, false)
 }
 
-pub fn read_extended(source: &str) -> Read {
+pub(crate) fn read_extended(source: &str) -> Read {
     read_lines(source, true)
 }
 
@@ -97,10 +97,8 @@ fn finish_cue(c: Option<Pending<'_>>, cues: &mut Vec<Timed>, warnings: &mut Vec<
         end: p.end,
         text: cleaned,
         place: place.or(p.place).unwrap_or_default(),
-        words: Vec::new(),
         speaker,
-        style: None,
-        word_styles: Vec::new(),
+        ..Timed::default()
     });
 }
 
@@ -164,7 +162,7 @@ fn read_lines(source: &str, extended: bool) -> Read {
     }
 }
 
-pub fn write(cues: &[Timed], positions: bool, style: &SubtitleStyle) -> String {
+pub(crate) fn write(cues: &[Timed], positions: bool, style: &SubtitleStyle) -> String {
     let mut out = String::new();
     for (n, c) in cues.iter().enumerate() {
         let look = style.for_cue(c.style.as_ref());

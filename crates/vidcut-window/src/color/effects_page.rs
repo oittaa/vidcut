@@ -381,6 +381,7 @@ impl Run {
     }
 }
 
+#[derive(Default)]
 struct Away {
     clip: String,
     at: f64,
@@ -667,20 +668,15 @@ fn tile(n: &Node, viewed: &[Option<String>; 2]) -> Tile<String> {
         label: n.name.clone(),
         place: n.place,
         faded: n.pass_through,
-        switch: false,
-        drops: false,
-        note: String::new(),
-        badges: Vec::new(),
         locked: n.locked.then_some(true),
         outlets: vec![outlets],
         inlets,
-        edge: None,
-        shot: None,
         views: Some(
             viewed
                 .clone()
                 .map(|v| v.as_deref() == Some(n.name.as_str())),
         ),
+        ..Tile::default()
     }
 }
 
@@ -2141,7 +2137,7 @@ impl Workspace {
         };
         let painter = ui.painter_at(resp.rect);
         let colors = theme::colors();
-        let picked = self.inspector.pattern().clone();
+        let picked = self.inspector.pattern().cloned();
         let hover = ui.input(|i| i.pointer.hover_pos());
         let mut spots: Vec<Marked> = Vec::new();
         let mut handles: Vec<(String, usize, Rect, Area)> = Vec::new();
@@ -2329,7 +2325,7 @@ impl Workspace {
                     handle,
                     sent: None,
                 });
-                *self.inspector.pattern() = Some((clip.id.clone(), name.clone(), k));
+                self.inspector.pick_pattern(&clip.id, name, k);
             }
         }
         let Some(b) = self
@@ -2796,9 +2792,7 @@ impl Workspace {
         self.color.away = Some(Away {
             clip: c.id.clone(),
             at: n as f64,
-            run: None,
-            landing: None,
-            on: None,
+            ..Away::default()
         });
     }
 
@@ -3460,11 +3454,7 @@ impl Workspace {
             asks.push(json!({ "speed": 0.0 }));
         }
         let shuttle_step = self.snap.shuttle_step;
-        for jkl in
-            self.viewer
-                .shuttle()
-                .input_with(fired, &bindings, input, false, speed, shuttle_step)
-        {
+        for jkl in (self.viewer).jkl((fired, &bindings), input, false, (speed, shuttle_step)) {
             asks.push(match jkl {
                 Jkl::Play(dir) => {
                     json!({ "speed": crate::timeline::tools::faster(speed, dir, shuttle_step) })
@@ -3474,9 +3464,7 @@ impl Workspace {
                 Jkl::Stop => json!({ "speed": 0.0 }),
             });
         }
-        if let Some(wait) = self.viewer.shuttle().due(input.time) {
-            crate::timeline::repaint_in(ctx, std::time::Duration::from_secs_f64(wait));
-        }
+        self.viewer.repaint_for_jkl(ctx, input.time);
         let moves = [
             (fired.pressed(Action::FrameBack), at - 1),
             (fired.pressed(Action::FrameForward), at + 1),

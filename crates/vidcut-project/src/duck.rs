@@ -23,26 +23,20 @@ pub const HOLD: RangeInclusive<f64> = 0.0..=1000.0;
 pub const RECOVERY: RangeInclusive<f64> = 0.0..=1000.0;
 pub const THRESHOLD: RangeInclusive<f64> = -96.0..=0.0;
 
-pub const BLOCK_MS: f64 = 10.0;
-pub const STEP_SAMPLES: i64 = 16;
-pub const SMOOTHING_MS: f64 = 4.5954;
-pub const RELEASE_LAG_MS: f64 = 9.0;
-pub const RISE_ROUNDING: f64 = 0.5;
-pub const HOLD_ROUNDING: f64 = 0.75;
-pub const SETTLED: f64 = 1e-7;
+const BLOCK_MS: f64 = 10.0;
+const STEP_SAMPLES: i64 = 16;
+const SMOOTHING_MS: f64 = 4.5954;
+const RELEASE_LAG_MS: f64 = 9.0;
+const RISE_ROUNDING: f64 = 0.5;
+const HOLD_ROUNDING: f64 = 0.75;
+const SETTLED: f64 = 1e-7;
 
 impl Duck {
     pub fn new(sources: Vec<String>) -> Self {
         Self {
             on: true,
             sources,
-            amount_db: None,
-            lookahead_ms: None,
-            rise_ms: None,
-            hold_ms: None,
-            recovery_ms: None,
-            detect: None,
-            threshold_db: None,
+            ..Self::default()
         }
     }
 
@@ -112,7 +106,7 @@ pub fn other_tracks(p: &Project, target: &str) -> Vec<String> {
         .collect()
 }
 
-pub fn default_sources(p: &Project, target: &str) -> Vec<String> {
+fn default_sources(p: &Project, target: &str) -> Vec<String> {
     match other_tracks(p, target) {
         one if one.len() == 1 => one,
         _ => Vec::new(),
@@ -320,7 +314,7 @@ fn half_cosine(u: f64) -> f64 {
 }
 
 impl Steps {
-    pub fn of(dip: &Dip, grid: DipGrid) -> Self {
+    pub(crate) fn of(dip: &Dip, grid: DipGrid) -> Self {
         let rate = f64::from(grid.rate.max(1));
         let block = rate * BLOCK_MS / 1000.0;
         let ms = |samples: f64| samples * 1000.0 / rate;
@@ -421,7 +415,7 @@ impl Steps {
         (self.block * m as f64).round() as i64
     }
 
-    pub fn gain(&self, s: i64) -> f64 {
+    pub(crate) fn gain(&self, s: i64) -> f64 {
         let t = s + self.at;
         let mut m = (t as f64 / self.block).floor() as i64;
         if t < self.start_of(m) {

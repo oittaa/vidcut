@@ -6,9 +6,9 @@ use crate::error::{Error, Result};
 use crate::ffmpeg::{ffi, format, frame};
 
 #[cfg(unix)]
-pub type Exported = std::os::fd::OwnedFd;
+pub(crate) type Exported = std::os::fd::OwnedFd;
 #[cfg(windows)]
-pub type Exported = std::os::windows::io::OwnedHandle;
+pub(crate) type Exported = std::os::windows::io::OwnedHandle;
 
 type CuResult = i32;
 pub(super) type CuDevicePtr = u64;
@@ -34,6 +34,7 @@ struct BufferDesc {
 }
 
 #[repr(C)]
+#[derive(Default)]
 struct Memcpy2d {
     src_x_in_bytes: usize,
     src_y: usize,
@@ -151,15 +152,11 @@ impl Cuda {
         stream: CuStream,
     ) -> CuResult {
         let copy = Memcpy2d {
-            src_x_in_bytes: 0,
-            src_y: 0,
             src_memory_type: MEMORY_TYPE_DEVICE,
             src_host: std::ptr::null(),
             src_device: from,
             src_array: std::ptr::null_mut(),
             src_pitch: from_pitch,
-            dst_x_in_bytes: 0,
-            dst_y: 0,
             dst_memory_type: MEMORY_TYPE_DEVICE,
             dst_host: std::ptr::null_mut(),
             dst_device: to,
@@ -167,6 +164,7 @@ impl Cuda {
             dst_pitch: to_pitch,
             width_in_bytes: row_bytes,
             height: rows,
+            ..Memcpy2d::default()
         };
         // SAFETY: as the caller says.
         unsafe { (self.copy_2d)(&copy, stream) }
@@ -407,7 +405,7 @@ fn source_pitch(pitch: i32) -> Result<usize> {
         .map_err(|_| Error::Invalid(format!("a picture stride of {pitch} doesn't fit")))
 }
 
-pub struct SharedBuffer {
+pub(crate) struct SharedBuffer {
     cuda: &'static Cuda,
     ctx: CuContext,
     stream: CuStream,
@@ -423,7 +421,7 @@ unsafe impl Send for SharedBuffer {}
 impl SharedBuffer {
     /// # Safety
     /// `exported`: `size`+ bytes from Vulkan on `device`'s GPU, dedicated if `dedicated`, kept while this lives.
-    pub unsafe fn import(
+    pub(crate) unsafe fn import(
         device: &CudaDevice,
         exported: Exported,
         size: u64,
@@ -490,15 +488,11 @@ impl SharedBuffer {
         })
     }
 
-    pub fn size(&self) -> u64 {
-        self.size
-    }
-
-    pub fn copy_planes(&self, frame: &frame::Video, planes: &[PlaneCopy]) -> Result<()> {
+    pub(crate) fn copy_planes(&self, frame: &frame::Video, planes: &[PlaneCopy]) -> Result<()> {
         self.copied(frame, planes, false)
     }
 
-    pub fn copy_into(&self, frame: &frame::Video, planes: &[PlaneCopy]) -> Result<()> {
+    pub(crate) fn copy_into(&self, frame: &frame::Video, planes: &[PlaneCopy]) -> Result<()> {
         self.copied(frame, planes, true)
     }
 

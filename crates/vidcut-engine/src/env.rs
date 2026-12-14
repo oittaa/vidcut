@@ -59,15 +59,15 @@ pub struct AvEnv {
 }
 
 #[derive(Clone, Debug)]
-pub enum Hand {
+pub(crate) enum Hand {
     Track(Arc<Tracked>),
     Flow(Arc<WindowFlow>),
 }
 
-pub type Handed = Vec<(MeasureKey, Hand)>;
+pub(crate) type Handed = Vec<(MeasureKey, Hand)>;
 
 impl AvEnv {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 
@@ -81,18 +81,18 @@ impl AvEnv {
         }
     }
 
-    pub fn heard_only(self) -> Self {
+    pub(crate) fn heard_only(self) -> Self {
         Self {
             heard_only: true,
             ..self
         }
     }
 
-    pub fn with_tracks(self, handed: Handed) -> Self {
+    pub(crate) fn with_tracks(self, handed: Handed) -> Self {
         Self { handed, ..self }
     }
 
-    pub fn window_flow(
+    pub(crate) fn window_flow(
         &self,
         media: &[Media],
         plan: &RenderPlan,
@@ -162,11 +162,11 @@ impl AvEnv {
         Ok((key, v))
     }
 
-    pub fn following(self, follows: bool) -> Self {
+    pub(crate) fn following(self, follows: bool) -> Self {
         Self { follows, ..self }
     }
 
-    pub fn track(
+    pub(crate) fn track(
         &self,
         media: &Media,
         plan: &RenderPlan,
@@ -286,7 +286,7 @@ const MADE_KEPT: usize = 256;
 static MADE_WITH: Mutex<Lru<PathBuf, (String, vidcut_project::export::Copied), MADE_KEPT>> =
     Mutex::new(Lru::new());
 
-pub type MeasureKey = (PathBuf, Origin);
+pub(crate) type MeasureKey = (PathBuf, Origin);
 
 fn on_disk<T>((file, origin): &MeasureKey, from_bytes: impl Fn(&[u8]) -> Option<T>) -> Option<T> {
     let read = disk_cache::read(file)?;
@@ -351,7 +351,7 @@ fn measured<T>(
     Ok(value)
 }
 
-pub fn measure_key(media: &Media, stream: u32, detect: DuckDetect) -> MeasureKey {
+pub(crate) fn measure_key(media: &Media, stream: u32, detect: DuckDetect) -> MeasureKey {
     let what = match detect {
         DuckDetect::Speech => format!("speech{stream}"),
         DuckDetect::Level => format!("peaks{stream}"),
@@ -359,7 +359,7 @@ pub fn measure_key(media: &Media, stream: u32, detect: DuckDetect) -> MeasureKey
     analysis_file(media, &what)
 }
 
-pub fn measure_duck(
+pub(crate) fn measure_duck(
     media: &Media,
     stream: u32,
     detect: DuckDetect,
@@ -398,7 +398,7 @@ fn kept_transcripts(origin: &Origin, stream: u32) -> Vec<Kept> {
     kept.into_iter().map(|(_, k)| k).collect()
 }
 
-pub fn transcribed<'a>(media: impl Iterator<Item = &'a Media>) -> HashSet<String> {
+pub(crate) fn transcribed<'a>(media: impl Iterator<Item = &'a Media>) -> HashSet<String> {
     let Ok(dir) = std::fs::read_dir(Kind::Analysis.dir()) else {
         return HashSet::new();
     };
@@ -629,6 +629,18 @@ impl Sources for AvEnv {
     }
 }
 
+fn ungraded_picture(plan: &RenderPlan) -> Result<(u32, u32, Vec<[f32; 3]>)> {
+    let piece = plan
+        .video
+        .first()
+        .ok_or_else(|| Error::invalid("there is no picture at the playhead"))?;
+    let decoder = crate::preferences::gpu_decoding().own_decoder();
+    let size = (plan.width, plan.height);
+    let finish = Finish::ungraded(plan);
+    vidcut_play::export::still::floats_sized(piece, plan.fps, size, finish, decoder.as_ref())
+        .map_err(av_error)
+}
+
 impl Env for AvEnv {
     fn probe(&self, path: &Path) -> Result<ProbedMedia> {
         let canonical = vidcut_project::dirs::canonical(path)
@@ -682,10 +694,8 @@ impl Env for AvEnv {
                 size: meta.len(),
                 mtime_ns,
                 info,
-                sequence: None,
                 subtitles: Some(file),
-                font: None,
-                tags: Default::default(),
+                ..ProbedMedia::default()
             });
         }
         let decoder = crate::preferences::gpu_decoding().own_decoder();
@@ -697,10 +707,8 @@ impl Env for AvEnv {
             size: meta.len(),
             mtime_ns,
             info: convert(&info)?,
-            sequence: None,
-            subtitles: None,
-            font: None,
             tags: info.tags,
+            ..ProbedMedia::default()
         })
     }
 
@@ -776,21 +784,7 @@ impl Env for AvEnv {
                 "the picture changed while Auto Color read it; run it again",
             ));
         }
-        let piece = plan
-            .video
-            .first()
-            .ok_or_else(|| Error::invalid("there is no picture at the playhead"))?;
-        let decoder = crate::preferences::gpu_decoding().own_decoder();
-        let size = (plan.width, plan.height);
-        let finish = Finish::ungraded(plan);
-        let (w, h, pixels) = vidcut_play::export::still::floats_sized(
-            piece,
-            plan.fps,
-            size,
-            finish,
-            decoder.as_ref(),
-        )
-        .map_err(av_error)?;
+        let (w, h, pixels) = ungraded_picture(plan)?;
         let result = match legacy {
             true => AutoResult::Legacy(vidcut_project::auto_color::balance(pixels)),
             false => {
@@ -828,21 +822,7 @@ impl Env for AvEnv {
                 "the picture changed while the picker read it; pick again",
             ));
         }
-        let piece = plan
-            .video
-            .first()
-            .ok_or_else(|| Error::invalid("there is no picture at the playhead"))?;
-        let decoder = crate::preferences::gpu_decoding().own_decoder();
-        let size = (plan.width, plan.height);
-        let finish = Finish::ungraded(plan);
-        let (w, h, pixels) = vidcut_play::export::still::floats_sized(
-            piece,
-            plan.fps,
-            size,
-            finish,
-            decoder.as_ref(),
-        )
-        .map_err(av_error)?;
+        let (w, h, pixels) = ungraded_picture(plan)?;
         if w == 0 || h == 0 {
             return Err(Error::invalid("the picture has no pixels"));
         }
@@ -1528,7 +1508,7 @@ fn proxy_codec(codec: &str) -> Option<vidcut_project::preferences::ProxyCodec> {
         .filter(|c| *c != vidcut_project::preferences::ProxyCodec::Auto)
 }
 
-pub fn proxy_encoders(
+pub(crate) fn proxy_encoders(
     codec: vidcut_project::preferences::ProxyCodec,
     gpu: bool,
     decoding: bool,
@@ -1557,7 +1537,7 @@ type CacheEncoders = Vec<(
     Option<vidcut_project::preferences::CacheCodec>,
 )>;
 
-pub fn cache_encoders(
+pub(crate) fn cache_encoders(
     codecs: &[(
         vidcut_project::preferences::CacheCodec,
         Option<vidcut_project::preferences::ProxyCodec>,
@@ -1703,7 +1683,7 @@ fn convert(info: &vidcut_media::probe::MediaInfo) -> Result<MediaInfo> {
     })
 }
 
-pub fn start_timecode(
+fn start_timecode(
     timecode: Option<&str>,
     time_reference: Option<u64>,
     video: Option<&VideoInfo>,

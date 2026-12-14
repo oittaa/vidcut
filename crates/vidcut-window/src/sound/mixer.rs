@@ -20,6 +20,7 @@ use crate::number::{Number, slider};
 use crate::theme;
 use crate::workspace::{Workspace, dim};
 use vidcut_project::lookup;
+use vidcut_project::lookup::automation::Strip;
 use vidcut_project::lookup::buses::send_count;
 
 const HOLDS_KEPT: usize = 1024;
@@ -741,8 +742,7 @@ impl Workspace {
         let now = self.snap.player(crate::bridge::PlayerId::Timeline).position as f64;
         let vca = p.vca_level_at(t.vca.as_deref(), now);
         let auto = |param: vidcut_project::automation::Param| {
-            (!p.followed(t).points(param).is_empty())
-                .then(|| lookup::automation::value_at(t.head, param, now))
+            (!p.followed(t).points(param).is_empty()).then(|| Strip::from(t).value_at(param, now))
         };
         let fader_auto = auto(Param::Fader);
         let mute_auto = auto(Param::Mute);
@@ -1103,13 +1103,13 @@ impl Workspace {
         let above = p.vca_level_at(v.vca.as_deref(), now);
         let auto = |param: Param| {
             (!p.followed_vca(v).points(param).is_empty())
-                .then(|| lookup::automation::vca_value_at(v, param, now))
+                .then(|| Strip::Vca(v).value_at(param, now))
         };
         let fader_auto = auto(Param::Fader);
         let mute_auto = auto(Param::Mute);
         let pass = self.pass_frame();
-        let rec_fader = self.recorded_vca(p, v, Param::Fader);
-        let rec_mute = self.recorded_vca(p, v, Param::Mute);
+        let rec_fader = self.recorded(p, v, Param::Fader);
+        let rec_mute = self.recorded(p, v, Param::Mute);
         let fader_above = match rec_fader.as_ref().is_some_and(|r| r.trim) {
             true => 0.0,
             false => above.volume_db,

@@ -10,20 +10,20 @@ use crate::model::{
     HslCurve, KeyOutput, MATTE_KEYS, MatteTiming, MatteTransform, NEUTRAL_CURVE, Project,
     Qualifier, SPLIT_OUTPUTS, SoftClip, custom_handles_empty,
 };
-use crate::tone_tables::{HIGHLIGHTS, SHADOWS, TONE_AMOUNTS};
+use crate::tone_tables::{HIGHLIGHTS, SHADOWS, SHADOWS_END, TONE_AMOUNTS};
 use crate::window_key::Keying;
 
-pub const OFFSET_STEP: f64 = 187.5 / 1023.0;
+const OFFSET_STEP: f64 = 187.5 / 1023.0;
 
 pub const HALF_KNOTS: usize = 4;
 
 pub const LOG_KNOTS: usize = 24;
 
-pub const CURVE_STEPS: usize = 32;
+pub(crate) const CURVE_STEPS: usize = 32;
 
 pub const CURVE_TABLE: usize = CURVE_STEPS + 1;
 
-pub const HSL_STEPS: usize = 256;
+pub(crate) const HSL_STEPS: usize = 256;
 
 pub const HSL_TABLE: usize = HSL_STEPS + 1;
 
@@ -117,11 +117,11 @@ pub const TONE_SIZE: usize = 1024;
 
 pub const THUMBNAIL_GRAY: f64 = 0.5;
 
-pub const KEY_BLUR_STEP: f64 = 0.00844;
+const KEY_BLUR_STEP: f64 = 0.00844;
 
 pub const TONE_EPS: f64 = 0.01;
 
-pub const TONE_TOP: f64 = 2.0;
+const TONE_TOP: f64 = 2.0;
 
 const TONE_LOW: f64 = 0.25;
 
@@ -155,11 +155,15 @@ pub fn tone_filter((w, h): (u32, u32)) -> ToneFilter {
     }
 }
 
-fn tone_change(table: &[[f64; TONE_SIZE]; TONE_AMOUNTS.len()], amount: f64) -> Vec<f64> {
-    let zero = [0.0; TONE_SIZE];
-    let mut points: Vec<(f64, &[f64; TONE_SIZE])> =
-        TONE_AMOUNTS.iter().copied().zip(table).collect();
-    points.push((0.0, &zero));
+fn tone_change<const N: usize>(
+    table: &[[f64; N]; TONE_AMOUNTS.len()],
+    end: &[f64],
+    amount: f64,
+) -> Vec<f64> {
+    let rows = table.iter().map(Some);
+    let mut points: Vec<(f64, Option<&[f64; N]>)> =
+        TONE_AMOUNTS.iter().copied().zip(rows).collect();
+    points.push((0.0, None));
     points.sort_by(|a, b| a.0.total_cmp(&b.0));
     let i = points
         .windows(2)
@@ -175,7 +179,7 @@ fn tone_change(table: &[[f64; TONE_SIZE]; TONE_AMOUNTS.len()], amount: f64) -> V
             .filter(|(k, _)| *k != j)
             .map(|(_, (b, _))| (amount - b) / (a - b))
             .product();
-        for (o, v) in out.iter_mut().zip(row.iter()) {
+        for (o, v) in out.iter_mut().zip(row.iter().copied().flatten().chain(end)) {
             *o += weight * v;
         }
     }
@@ -187,8 +191,8 @@ impl Tone {
         if g.shadows == 0.0 && g.highlights == 0.0 && g.midtone_detail == 0.0 {
             return None;
         }
-        let shadows = tone_change(&SHADOWS, g.shadows);
-        let highlights = tone_change(&HIGHLIGHTS, g.highlights);
+        let shadows = tone_change(&SHADOWS, &SHADOWS_END, g.shadows);
+        let highlights = tone_change(&HIGHLIGHTS, &[], g.highlights);
         let step = TONE_TOP / (TONE_SIZE - 1) as f64;
         let table: Vec<f64> = (0..TONE_SIZE)
             .map(|i| i as f64 * step + shadows[i] + highlights[i])
@@ -577,7 +581,7 @@ pub enum Key {
     Map(usize),
 }
 
-pub fn key_join(a: f64, b: f64) -> f64 {
+fn key_join(a: f64, b: f64) -> f64 {
     let h = (0.5 - (a - b).abs()).max(0.0);
     (8.0 * (a.max(b) + 0.5 * h * h) - 1.0) / 7.0
 }
@@ -598,7 +602,7 @@ pub struct KeyFold {
 }
 
 impl KeyFold {
-    pub fn of(&self, acc: f64, key: f64) -> f64 {
+    pub(crate) fn of(&self, acc: f64, key: f64) -> f64 {
         let v = self.gain * key + self.offset;
         let x = if self.invert { 1.0 - v } else { v };
         let v = match (self.alone, self.matte) {
@@ -937,7 +941,7 @@ pub fn order(g: &Grade) -> Option<Vec<u32>> {
     Some(out)
 }
 
-pub fn complete(g: &Grade) -> bool {
+fn complete(g: &Grade) -> bool {
     g.output.is_some()
         && g.nodes.iter().all(|n| match n.tool {
             GradeTool::Corrector(_) | GradeTool::Splitter | GradeTool::Compound { .. } => {
@@ -1273,7 +1277,6 @@ fn corrected(
     r: &mut Registers,
     passes: &mut Vec<Pass>,
 ) -> Option<usize> {
-    let grading = || Box::new(Grading::of(c));
     if !node.on {
         r.alias(k, x, uses.kept(k));
         return Some(r.holder[k]);
@@ -1285,12 +1288,7 @@ fn corrected(
         .qualifier
         .despill_chroma()
         .map(|color| (color, node.qualifier.despill));
-    if !node_changes(c, node) || none {
-        r.alias(k, x, uses.all[k]);
-        (!none).then_some(r.holder[k])
-    } else if uses.twice(node, c, k) {
-        let mix = r.take(x, passes);
-        let on = r.take(x, passes);
+    let work = |passes: &mut Vec<Pass>, on: usize, key: &Key| {
         if let Some(effect) = effect {
             passes.push(Pass::Effect {
                 on,
@@ -1301,8 +1299,8 @@ fn corrected(
         if !c.changes_nothing() {
             passes.push(Pass::Correct {
                 on,
-                grading: grading(),
-                key: Key::Flat(1.0),
+                grading: Box::new(Grading::of(c)),
+                key: key.clone(),
             });
         }
         if let Some((color, amount)) = despill {
@@ -1310,9 +1308,17 @@ fn corrected(
                 on,
                 color,
                 amount,
-                key: Key::Flat(1.0),
+                key: key.clone(),
             });
         }
+    };
+    if !node_changes(c, node) || none {
+        r.alias(k, x, uses.all[k]);
+        (!none).then_some(r.holder[k])
+    } else if uses.twice(node, c, k) {
+        let mix = r.take(x, passes);
+        let on = r.take(x, passes);
+        work(passes, on, &Key::Flat(1.0));
         passes.push(Pass::KeyBlend {
             on: mix,
             top: on,
@@ -1333,32 +1339,11 @@ fn corrected(
             0 => key,
             _ => Key::Flat(1.0),
         };
-        if let Some(effect) = effect
-            && key != Key::Flat(1.0)
-        {
+        if effect.is_some() && key != Key::Flat(1.0) {
             let mix = r.take(x, passes);
             let on = r.kept(1);
             passes.push(Pass::Copy { from: mix, to: on });
-            passes.push(Pass::Effect {
-                on,
-                effect: Box::new(effect.clone()),
-                held,
-            });
-            if !c.changes_nothing() {
-                passes.push(Pass::Correct {
-                    on,
-                    grading: grading(),
-                    key: Key::Flat(1.0),
-                });
-            }
-            if let Some((color, amount)) = despill {
-                passes.push(Pass::Despill {
-                    on,
-                    color,
-                    amount,
-                    key: Key::Flat(1.0),
-                });
-            }
+            work(passes, on, &Key::Flat(1.0));
             passes.push(Pass::KeyBlend {
                 on: mix,
                 top: on,
@@ -1371,28 +1356,7 @@ fn corrected(
             return Some(mix);
         }
         let on = r.take(x, passes);
-        if let Some(effect) = effect {
-            passes.push(Pass::Effect {
-                on,
-                effect: Box::new(effect.clone()),
-                held,
-            });
-        }
-        if !c.changes_nothing() {
-            passes.push(Pass::Correct {
-                on,
-                grading: grading(),
-                key: key.clone(),
-            });
-        }
-        if let Some((color, amount)) = despill {
-            passes.push(Pass::Despill {
-                on,
-                color,
-                amount,
-                key: key.clone(),
-            });
-        }
+        work(passes, on, &key);
         r.used(&key);
         r.hold(k, on, uses.all[k]);
         Some(on)
@@ -1550,10 +1514,6 @@ impl Graded {
 
     pub fn tapped_with_hist(g: &Grade, tapped: bool, hist: Option<(u32, bool)>) -> Option<Self> {
         Self::made(g, None, tapped, hist)
-    }
-
-    pub fn overlaid(g: &Grade, node: u32) -> Option<Self> {
-        Self::overlaid_inner(g, node, None)
     }
 
     pub fn overlaid_at(g: &Grade, node: u32, source: i64, frame: i64) -> Option<Self> {
@@ -1848,7 +1808,7 @@ impl Graded {
 }
 
 impl Grading {
-    pub fn of(g: &Corrector) -> Self {
+    pub(crate) fn of(g: &Corrector) -> Self {
         let mut lift = [0.0; 4];
         let mut weight = [0.0; 4];
         let mut power = [0.0; 4];
@@ -1923,15 +1883,6 @@ pub enum GroupGrade {
     Post,
 }
 
-impl GroupGrade {
-    pub fn level(self) -> GradeLevel {
-        match self {
-            Self::Pre => GradeLevel::PreClip,
-            Self::Post => GradeLevel::PostClip,
-        }
-    }
-}
-
 pub fn around(
     pre: Option<&Grade>,
     clip: Option<&Grade>,
@@ -1967,7 +1918,7 @@ pub fn shared_part(s: &SharedNode, fps: Rational) -> Cow<'_, GradeNode> {
     s.node.at(fps, None)
 }
 
-pub fn copied_shown<'a>(p: &Project, g: &'a Copied<Grade>, fps: Rational) -> Cow<'a, Grade> {
+fn copied_shown<'a>(p: &Project, g: &'a Copied<Grade>, fps: Rational) -> Cow<'a, Grade> {
     let mut g = g.at(fps, None);
     if let Cow::Owned(g) = &mut g {
         current(p, g, fps);

@@ -18,12 +18,12 @@ const BMD_DETAIL_KEYS: [&str; 5] = [
 ];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct FileTags {
+pub(crate) struct FileTags {
     pub media: MediaTags,
     pub details: BTreeMap<String, String>,
 }
 
-pub fn read(path: &Path, format: &str) -> FileTags {
+pub(crate) fn read(path: &Path, format: &str) -> FileTags {
     if is_mov_family(format) {
         return File::open(path)
             .ok()
@@ -49,7 +49,7 @@ fn is_mov_family(format: &str) -> bool {
         )
 }
 
-pub fn parse_moov(data: &[u8]) -> FileTags {
+fn parse_moov(data: &[u8]) -> FileTags {
     let Some(meta) = child(data, b"meta") else {
         return FileTags::default();
     };
@@ -279,7 +279,7 @@ fn wav_ixml(file: &mut File) -> Option<String> {
     }
 }
 
-pub fn parse_ixml(xml: &str) -> FileTags {
+fn parse_ixml(xml: &str) -> FileTags {
     let mut out = FileTags::default();
     let mut stack: Vec<String> = Vec::new();
     let mut values: BTreeMap<String, String> = BTreeMap::new();

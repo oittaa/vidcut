@@ -28,7 +28,7 @@ impl TextModifier {
         }
     }
 
-    pub fn moves_by_itself(&self) -> bool {
+    pub(crate) fn moves_by_itself(&self) -> bool {
         match self {
             Self::CompName => false,
             Self::TimeCode(_) | Self::TextTimer(_) => true,
@@ -72,7 +72,7 @@ impl CharacterShading {
             && self.mapping_aspect.is_none()
     }
 
-    pub fn overlay(&mut self, other: &Self) {
+    pub(crate) fn overlay(&mut self, other: &Self) {
         if other.enabled.is_some() {
             self.enabled = other.enabled;
         }
@@ -143,7 +143,7 @@ impl CharacterShading {
     }
 }
 
-pub fn overlay_transform(dst: &mut TextTransform, src: &TextTransform) {
+fn overlay_transform(dst: &mut TextTransform, src: &TextTransform) {
     if src.pivot.is_some() {
         dst.pivot = src.pivot;
     }
@@ -177,7 +177,7 @@ pub fn overlay_transform(dst: &mut TextTransform, src: &TextTransform) {
 }
 
 impl CharacterStyle {
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.font.is_none()
             && self.style.is_none()
             && self.size.is_none()
@@ -190,7 +190,7 @@ impl CharacterStyle {
             && self.shading.iter().all(CharacterShading::is_empty)
     }
 
-    pub fn same_attrs(&self, other: &Self) -> bool {
+    fn same_attrs(&self, other: &Self) -> bool {
         self.font == other.font
             && self.style == other.style
             && self.size == other.size
@@ -203,7 +203,7 @@ impl CharacterStyle {
             && self.shading == other.shading
     }
 
-    pub fn shading_mut(&mut self, element: u8) -> &mut CharacterShading {
+    fn shading_mut(&mut self, element: u8) -> &mut CharacterShading {
         match self.shading.binary_search_by_key(&element, |s| s.element) {
             Ok(i) => &mut self.shading[i],
             Err(i) => {
@@ -219,7 +219,7 @@ impl CharacterStyle {
         }
     }
 
-    pub fn overlay(&mut self, other: &Self) {
+    pub(crate) fn overlay(&mut self, other: &Self) {
         if other.font.is_some() {
             self.font = other.font.clone();
         }
@@ -256,7 +256,7 @@ impl CharacterStyle {
 }
 
 impl ResolvedChar {
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.font.is_none()
             && self.style.is_none()
             && self.size.is_none()
@@ -279,7 +279,7 @@ impl ResolvedChar {
         self.shading.iter().find(|s| s.element == element)
     }
 
-    pub fn shading_mut(&mut self, element: u8) -> &mut CharacterShading {
+    fn shading_mut(&mut self, element: u8) -> &mut CharacterShading {
         match self.shading.binary_search_by_key(&element, |s| s.element) {
             Ok(i) => &mut self.shading[i],
             Err(i) => {
@@ -541,7 +541,7 @@ impl TextScrambleModifier {
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     pub const RANDOMNESSES: Range = (0.0, 1e6);
 
-    pub fn amount(&self) -> f64 {
+    pub(crate) fn amount(&self) -> f64 {
         self.randomness.unwrap_or(0.0)
     }
 
@@ -767,7 +767,7 @@ fn is_rtl_text(text: &str) -> bool {
     false
 }
 
-pub fn format_time_code(tc: &TimeCodeModifier, at: f64) -> String {
+fn format_time_code(tc: &TimeCodeModifier, at: f64) -> String {
     let total = at + tc.offset();
     let neg = total < 0.0;
     let abs_f = total.abs();
@@ -838,7 +838,7 @@ fn civil_from_days(z: i64) -> (i64, u32, u32, usize) {
     (y, m, d, wday)
 }
 
-pub fn format_text_timer(tt: &TextTimerModifier, at: f64, fps: f64) -> String {
+fn format_text_timer(tt: &TextTimerModifier, at: f64, fps: f64) -> String {
     let fps = if fps.is_finite() && fps > 0.0 {
         fps
     } else {
@@ -928,7 +928,7 @@ pub fn format_text_timer(tt: &TextTimerModifier, at: f64, fps: f64) -> String {
     }
 }
 
-pub fn scramble_text(ts: &TextScrambleModifier, input: &str, at: f64) -> String {
+fn scramble_text(ts: &TextScrambleModifier, input: &str, at: f64) -> String {
     let raw = if ts.keys_of(EffectValue::Randomness).is_empty() {
         ts.amount()
     } else {
@@ -972,7 +972,7 @@ pub fn scramble_text(ts: &TextScrambleModifier, input: &str, at: f64) -> String 
         .collect()
 }
 
-pub fn follower_delays(f: &FollowerModifier, n: usize, rtl: bool) -> Vec<f64> {
+fn follower_delays(f: &FollowerModifier, n: usize, rtl: bool) -> Vec<f64> {
     if n == 0 {
         return Vec::new();
     }
@@ -1266,13 +1266,13 @@ impl TextPlus {
         self.resolved_text.as_deref().unwrap_or(&self.text)
     }
 
-    pub fn uses_comp_name(&self) -> bool {
+    pub(crate) fn uses_comp_name(&self) -> bool {
         self.modifiers
             .iter()
             .any(|m| matches!(m, TextModifier::CompName))
     }
 
-    pub fn modifiers_move_by_itself(&self) -> bool {
+    pub(crate) fn modifiers_move_by_itself(&self) -> bool {
         self.modifiers.iter().any(TextModifier::moves_by_itself)
     }
 

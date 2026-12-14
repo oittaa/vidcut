@@ -60,6 +60,7 @@ impl Kept {
     }
 }
 
+#[derive(Default)]
 struct Timed {
     start: i64,
     end: i64,
@@ -445,23 +446,12 @@ fn drawn_at(timed: &[Timed], canvas: &Canvas, t: i64) -> Drawn {
             Some(picture) => alone.push((
                 key(vec![cue]),
                 vec![Placed {
-                    clip: String::new(),
                     picture: picture.clone(),
-                    mapped: None,
-                    run: None,
                     source: t - c.start,
                     frame: t - c.start,
                     start: c.start,
                     ready: true,
-                    ramp: None,
-                    crossing: false,
-                    moving: None,
-                    clock: Default::default(),
-                    adjustment: false,
-                    overlay: None,
-                    mattes: Vec::new(),
-                    follow: None,
-                    effect_follows: Vec::new(),
+                    ..Placed::default()
                 }],
             )),
         }

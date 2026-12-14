@@ -2138,10 +2138,7 @@ fn new_key_preview(
     next.push(Keyframe {
         frame,
         value: to,
-        in_handle: None,
-        out_handle: None,
-        step: None,
-        repeat: None,
+        ..Keyframe::default()
     });
     next.sort_by_key(|k| k.frame);
     Preview {

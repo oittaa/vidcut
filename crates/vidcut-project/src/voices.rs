@@ -11,8 +11,8 @@ use crate::transcript::Said;
 
 pub const MODEL: &str = "wespeaker";
 pub const MATCH_THRESHOLD: f32 = 0.65;
-pub const MAX_SAMPLES: usize = 16;
-pub const VOICE_PREFIX: &str = "voice:";
+const MAX_SAMPLES: usize = 16;
+const VOICE_PREFIX: &str = "voice:";
 const TURN_GAP_SECS: f64 = 0.35;
 const OVERLAP_MARGIN_SECS: f64 = 0.05;
 const MIN_CLEAN_SPAN_SECS: f64 = 0.25;
@@ -102,25 +102,7 @@ pub fn change<T>(
 }
 
 impl Library {
-    pub fn find(&self, query: &str) -> Option<&KnownVoice> {
-        let q = query.trim();
-        self.voices
-            .iter()
-            .find(|v| v.id == q)
-            .or_else(|| self.voices.iter().find(|v| v.name.eq_ignore_ascii_case(q)))
-    }
-
-    pub fn find_mut(&mut self, query: &str) -> Option<&mut KnownVoice> {
-        let q = query.trim();
-        let idx = self.voices.iter().position(|v| v.id == q).or_else(|| {
-            self.voices
-                .iter()
-                .position(|v| v.name.eq_ignore_ascii_case(q))
-        })?;
-        self.voices.get_mut(idx)
-    }
-
-    pub fn next_id(&self) -> String {
+    pub(crate) fn next_id(&self) -> String {
         let max = self
             .voices
             .iter()

@@ -235,7 +235,7 @@ impl Gradient {
         }
     }
 
-    pub fn plain(&self, axis: Axis) -> f64 {
+    pub(crate) fn plain(&self, axis: Axis) -> f64 {
         match axis {
             Axis::X => self.center_x,
             Axis::Y => self.center_y,
@@ -255,7 +255,7 @@ impl Gradient {
         })
     }
 
-    pub fn corners(&self) -> [[u8; 3]; 4] {
+    pub(crate) fn corners(&self) -> [[u8; 3]; 4] {
         [
             self.upper_left,
             self.upper_right,

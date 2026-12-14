@@ -83,6 +83,7 @@ pub(super) struct Shot {
     pub(super) picture: Option<(TextureId, Rect, Vec2)>,
 }
 
+#[derive(Default)]
 pub(super) struct Tile<K> {
     pub(super) key: K,
     pub(super) label: String,

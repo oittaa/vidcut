@@ -596,16 +596,7 @@ impl Pipes {
             label: Some("vidcut rgb"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
         });
-        let made = |entry| {
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some("vidcut rgb"),
-                layout: None,
-                module: &module,
-                entry_point: Some(entry),
-                compilation_options: Default::default(),
-                cache: None,
-            })
-        };
+        let made = |entry| crate::compute::entry(device, "vidcut rgb", None, (&module, entry));
         let luma_sizes = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("vidcut small luma"),
             size: 16,

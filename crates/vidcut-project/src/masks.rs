@@ -5,8 +5,8 @@ use crate::disk_cache::{self, Kind};
 use crate::lru::ByBytes;
 
 pub const SIDE: usize = 256;
-pub const CELLS: usize = SIDE * SIDE;
-pub const MAPS_BYTES: usize = 256 << 20;
+const CELLS: usize = SIDE * SIDE;
+const MAPS_BYTES: usize = 256 << 20;
 pub const MOST_CLICKS: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

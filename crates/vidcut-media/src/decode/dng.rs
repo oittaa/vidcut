@@ -76,7 +76,7 @@ const TAG_FRAME_RATE: u16 = 51044;
 const PHOTOMETRIC_CFA: u32 = 32803;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CfaPattern {
+pub(crate) enum CfaPattern {
     Rggb,
     Bggr,
     Gbrg,
@@ -84,7 +84,7 @@ pub enum CfaPattern {
 }
 
 impl CfaPattern {
-    pub fn from_pixel(p: format::Pixel) -> Option<Self> {
+    pub(crate) fn from_pixel(p: format::Pixel) -> Option<Self> {
         use format::Pixel as P;
         match p {
             P::BAYER_RGGB8 | P::BAYER_RGGB16LE | P::BAYER_RGGB16BE => Some(Self::Rggb),
@@ -95,7 +95,7 @@ impl CfaPattern {
         }
     }
 
-    pub fn from_bytes(b: [u8; 4]) -> Option<Self> {
+    fn from_bytes(b: [u8; 4]) -> Option<Self> {
         match b {
             [0, 1, 1, 2] => Some(Self::Rggb),
             [2, 1, 1, 0] => Some(Self::Bggr),
@@ -126,24 +126,24 @@ impl CfaPattern {
 }
 
 #[derive(Debug, Clone)]
-pub struct DngMeta {
-    pub is_dng: bool,
-    pub camera_model: Option<String>,
-    pub cfa_pattern: Option<CfaPattern>,
-    pub bits_per_sample: u16,
-    pub color_matrix1: Option<[[f64; 3]; 3]>,
-    pub color_matrix2: Option<[[f64; 3]; 3]>,
-    pub camera_calibration1: Option<[[f64; 3]; 3]>,
-    pub camera_calibration2: Option<[[f64; 3]; 3]>,
-    pub forward_matrix1: Option<[[f64; 3]; 3]>,
-    pub forward_matrix2: Option<[[f64; 3]; 3]>,
-    pub analog_balance: [f64; 3],
-    pub as_shot_neutral: Option<[f64; 3]>,
-    pub as_shot_white_xy: Option<[f64; 2]>,
-    pub baseline_exposure: f64,
-    pub calibration_illuminant1: u16,
-    pub calibration_illuminant2: u16,
-    pub profile_tone_curve: Vec<(f64, f64)>,
+pub(crate) struct DngMeta {
+    pub(crate) is_dng: bool,
+    pub(crate) camera_model: Option<String>,
+    pub(crate) cfa_pattern: Option<CfaPattern>,
+    pub(crate) bits_per_sample: u16,
+    pub(crate) color_matrix1: Option<[[f64; 3]; 3]>,
+    pub(crate) color_matrix2: Option<[[f64; 3]; 3]>,
+    pub(crate) camera_calibration1: Option<[[f64; 3]; 3]>,
+    pub(crate) camera_calibration2: Option<[[f64; 3]; 3]>,
+    pub(crate) forward_matrix1: Option<[[f64; 3]; 3]>,
+    pub(crate) forward_matrix2: Option<[[f64; 3]; 3]>,
+    pub(crate) analog_balance: [f64; 3],
+    pub(crate) as_shot_neutral: Option<[f64; 3]>,
+    pub(crate) as_shot_white_xy: Option<[f64; 2]>,
+    pub(crate) baseline_exposure: f64,
+    pub(crate) calibration_illuminant1: u16,
+    pub(crate) calibration_illuminant2: u16,
+    pub(crate) profile_tone_curve: Vec<(f64, f64)>,
     pub frame_rate: Option<Rational>,
     pub timecode: Option<String>,
     pub iso: Option<u32>,
@@ -188,16 +188,16 @@ fn bayer_cache() -> &'static Mutex<ByBytes<u64, Arc<BayerPlane>>> {
     &CACHE
 }
 
-pub fn is_dng_path(path: &Path) -> bool {
+pub(crate) fn is_dng_path(path: &Path) -> bool {
     path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("dng"))
 }
 
-pub fn is_bayer_pixel(p: format::Pixel) -> bool {
+pub(crate) fn is_bayer_pixel(p: format::Pixel) -> bool {
     CfaPattern::from_pixel(p).is_some()
 }
 
-pub fn parse_dng_meta(bytes: &[u8]) -> Option<DngMeta> {
+pub(crate) fn parse_dng_meta(bytes: &[u8]) -> Option<DngMeta> {
     if bytes.len() < 8 {
         return None;
     }
@@ -254,14 +254,14 @@ pub fn parse_dng_meta(bytes: &[u8]) -> Option<DngMeta> {
     }
 }
 
-pub fn probe_dng_file(path: &Path) -> Option<(DngMeta, RawInfo)> {
+pub(crate) fn probe_dng_file(path: &Path) -> Option<(DngMeta, RawInfo)> {
     let bytes = std::fs::read(path).ok()?;
     let meta = parse_dng_meta(&bytes)?;
     let info = raw_info_of(&meta);
     Some((meta, info))
 }
 
-pub fn raw_info_of(meta: &DngMeta) -> RawInfo {
+pub(crate) fn raw_info_of(meta: &DngMeta) -> RawInfo {
     let (color_temp, tint) = as_shot_kelvin_tint(meta);
     let dng_default = CinemaDngSettings {
         exposure: 0.0,
@@ -286,7 +286,7 @@ pub fn raw_info_of(meta: &DngMeta) -> RawInfo {
     }
 }
 
-pub fn strip_dng_wb_tags(bytes: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn strip_dng_wb_tags(bytes: &[u8]) -> Option<Vec<u8>> {
     if bytes.len() < 8 {
         return None;
     }
@@ -375,7 +375,7 @@ pub fn strip_dng_wb_tags(bytes: &[u8]) -> Option<Vec<u8>> {
     stripped.then_some(out)
 }
 
-pub fn packet_hash(bytes: &[u8]) -> u64 {
+pub(crate) fn packet_hash(bytes: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let step = (bytes.len() / 4096).max(1);
     let mut i = 0;
@@ -387,7 +387,7 @@ pub fn packet_hash(bytes: &[u8]) -> u64 {
     h ^ (bytes.len() as u64)
 }
 
-pub fn cached_bayer_plane(key: u64) -> Option<Arc<BayerPlaneHandle>> {
+pub(crate) fn cached_bayer_plane(key: u64) -> Option<Arc<BayerPlaneHandle>> {
     let mut guard = bayer_cache().lock().ok()?;
     guard
         .get(&key)
@@ -395,9 +395,9 @@ pub fn cached_bayer_plane(key: u64) -> Option<Arc<BayerPlaneHandle>> {
         .map(|p| Arc::new(BayerPlaneHandle(p)))
 }
 
-pub struct BayerPlaneHandle(Arc<BayerPlane>);
+pub(crate) struct BayerPlaneHandle(Arc<BayerPlane>);
 
-pub fn extract_and_cache_bayer(
+fn extract_and_cache_bayer(
     frame: &frame::Video,
     meta: &DngMeta,
     key: u64,
@@ -414,7 +414,7 @@ pub fn extract_and_cache_bayer(
     Some(Arc::new(BayerPlaneHandle(plane)))
 }
 
-pub fn develop_from_frame(
+pub(crate) fn develop_from_frame(
     bayer: &frame::Video,
     meta: &DngMeta,
     quality: RawDecodeQuality,
@@ -438,7 +438,7 @@ pub fn develop_from_frame(
     Some(out)
 }
 
-pub fn develop_cached(
+pub(crate) fn develop_cached(
     handle: &BayerPlaneHandle,
     meta: &DngMeta,
     quality: RawDecodeQuality,
@@ -946,10 +946,7 @@ fn apply_spatial_filters(rgb: &mut [f32], w: usize, h: usize, midtone: f64, shar
     }
 }
 
-pub fn build_color_pipeline(
-    meta: &DngMeta,
-    settings: &CinemaDngSettings,
-) -> ([[f64; 3]; 3], [f64; 3]) {
+fn build_color_pipeline(meta: &DngMeta, settings: &CinemaDngSettings) -> ([[f64; 3]; 3], [f64; 3]) {
     let wb_xy = kelvin_tint_to_xy(settings.color_temp, settings.tint);
     let cm = interpolated_color_matrix(meta, settings.color_temp);
     let ab_cc = mat_mul(
@@ -1038,7 +1035,7 @@ fn target_from_xyz_d50(space: DngColorSpace) -> [[f64; 3]; 3] {
     mat_mul(xyz_to_rgb, adapt)
 }
 
-pub fn as_shot_kelvin_tint(meta: &DngMeta) -> (f64, f64) {
+fn as_shot_kelvin_tint(meta: &DngMeta) -> (f64, f64) {
     if let Some(xy) = meta.as_shot_white_xy {
         return xy_to_kelvin_tint(xy);
     }
@@ -1137,7 +1134,7 @@ fn default_xyz_d50_to_srgb() -> [[f64; 3]; 3] {
     target_from_xyz_d50(DngColorSpace::Rec709)
 }
 
-pub fn kelvin_tint_to_xy(kelvin: f64, tint: f64) -> Xy {
+fn kelvin_tint_to_xy(kelvin: f64, tint: f64) -> Xy {
     let t = kelvin.clamp(*KELVIN_RANGE.start(), *KELVIN_RANGE.end());
     let base = cct_to_xy_locus(t);
     let (u, v) = xy_to_uv(base);
@@ -1153,7 +1150,7 @@ pub fn kelvin_tint_to_xy(kelvin: f64, tint: f64) -> Xy {
     uv_to_xy(u + nx * shift, v + ny * shift)
 }
 
-pub fn xy_to_kelvin_tint(xy: Xy) -> (f64, f64) {
+fn xy_to_kelvin_tint(xy: Xy) -> (f64, f64) {
     let (u, v) = xy_to_uv(xy);
     let mut lo = *KELVIN_RANGE.start();
     let mut hi = *KELVIN_RANGE.end();

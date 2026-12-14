@@ -314,7 +314,7 @@ impl Workspace {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.menu_button("⋯", |ui| {
                     if ui.button("Save As New Preset…").clicked() {
-                        d.save = Some(SavePreset::new());
+                        d.save = Some(SavePreset::default());
                         ui.close();
                     }
                     if ui

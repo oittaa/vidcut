@@ -11,7 +11,7 @@ use vidcut_edit::registers::{
 };
 use vidcut_project::{Error, Project, Result};
 
-pub fn load_slots(store: Option<&Store>, scope: RegisterScope, config_dir: &Path) -> Result<Slots> {
+fn load_slots(store: Option<&Store>, scope: RegisterScope, config_dir: &Path) -> Result<Slots> {
     match scope {
         RegisterScope::Project => {
             let store =
@@ -22,7 +22,7 @@ pub fn load_slots(store: Option<&Store>, scope: RegisterScope, config_dir: &Path
     }
 }
 
-pub fn load_summaries(
+pub(crate) fn load_summaries(
     store: Option<&Store>,
     config_dir: &Path,
 ) -> (Vec<RegisterSummary>, Vec<RegisterSummary>) {
@@ -35,7 +35,7 @@ pub fn load_summaries(
     )
 }
 
-pub fn list(
+pub(crate) fn list(
     store: Option<&Store>,
     scope: Option<RegisterScope>,
     config_dir: &Path,
@@ -63,7 +63,7 @@ pub fn list(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn save(
+pub(crate) fn save(
     store: Option<&Store>,
     project: &Project,
     config_dir: &Path,
@@ -112,7 +112,7 @@ pub fn save(
     Ok((reply, updated))
 }
 
-pub fn clear(
+pub(crate) fn clear(
     store: Option<&Store>,
     config_dir: &Path,
     slot: u8,
@@ -144,7 +144,7 @@ pub fn clear(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn paste_envelope(
+pub(crate) fn paste_envelope(
     store: Option<&Store>,
     config_dir: &Path,
     (if_rev, dry_run, client): (Option<u64>, bool, Option<vidcut_commands::Client>),

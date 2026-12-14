@@ -4,6 +4,7 @@ use vidcut_project::lru::Lru;
 
 use super::Gpu;
 use vidcut_media::card::{Layout, Pixels, Upload, checked};
+use vidcut_media::compute;
 use vidcut_media::ffmpeg::{format, frame};
 
 pub(crate) const STRIDE: usize = 1024;
@@ -43,16 +44,7 @@ impl Pipes {
             label: Some("vidcut light"),
             source: wgpu::ShaderSource::Wgsl(include_str!("light.wgsl").into()),
         });
-        let made = |entry| {
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some("vidcut light"),
-                layout: None,
-                module: &module,
-                entry_point: Some(entry),
-                compilation_options: Default::default(),
-                cache: None,
-            })
-        };
+        let made = |entry| compute::entry(device, "vidcut light", None, (&module, entry));
         Self {
             peak: made("peak"),
             sample: made("sample"),
@@ -132,20 +124,18 @@ impl Meter {
             .is_none_or(|(r, _)| !Arc::ptr_eq(r, rank))
         {
             let buffer = checked(device, || {
-                vidcut_media::compute::buffer(
+                compute::buffer(
                     device,
                     "vidcut light ranks",
                     rank.len() * 4,
                     wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
                 )
             })?;
-            gpu.queue
-                .write_buffer(&buffer, 0, &vidcut_media::compute::words(rank));
+            gpu.queue.write_buffer(&buffer, 0, &compute::words(rank));
             self.rank = Some((rank.clone(), buffer));
         }
         if self.buffers.as_ref().is_none_or(|b| b.count != count) {
-            let made =
-                |label, size, usage| vidcut_media::compute::buffer(device, label, size, usage);
+            let made = |label, size, usage| compute::buffer(device, label, size, usage);
             self.buffers = Some(checked(device, || Buffers {
                 params: made(
                     "vidcut light",
@@ -189,12 +179,11 @@ impl Meter {
             0,
         ];
         gpu.queue
-            .write_buffer(&b.params, 0, &vidcut_media::compute::words(&params));
+            .write_buffer(&b.params, 0, &compute::words(&params));
         let empty: Vec<u32> = (0..PEAKS)
             .map(|i| if i < 2 * STRIDE { 0 } else { u32::MAX })
             .collect();
-        gpu.queue
-            .write_buffer(&b.peaks, 0, &vidcut_media::compute::words(&empty));
+        gpu.queue.write_buffer(&b.peaks, 0, &compute::words(&empty));
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("vidcut light"),
         });

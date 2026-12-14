@@ -117,7 +117,7 @@ pub fn step(p: &mut Project, group: &str, forward: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn problem(g: &ColorGroup) -> Option<String> {
+pub(crate) fn problem(g: &ColorGroup) -> Option<String> {
     let v = g.versions.as_ref()?;
     if !(1..=v.list.len()).contains(&v.current) {
         return Some(format!("it uses version {} of {}", v.current, v.list.len()));

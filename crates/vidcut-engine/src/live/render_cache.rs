@@ -481,20 +481,18 @@ impl Background {
         before.saturating_sub(crate::render_caches::videos(&dir))
     }
 
-    pub(super) fn delete_frames(
+    fn keys_of(
         &mut self,
         project: &Project,
-        ranges: &[Span],
+        spans: Option<&[Span]>,
         dry_run: bool,
-    ) -> usize {
+    ) -> Option<HashSet<Key>> {
         if dry_run {
             self.read_index();
         } else {
             self.stopped();
         }
-        let Some(base) = self.base.clone() else {
-            return 0;
-        };
+        let base = self.base.clone()?;
         let look = self.look(project);
         let slow = |id: &str| slow_media(project, &self.proxies, &self.decodes, id);
         let setup = Setup {
@@ -505,8 +503,21 @@ impl Background {
             upscaled: &vidcut_ai::upscale::sizes::ai_size,
             look: &look,
         };
+        let all = [(base.range.0, base.range.1, None)];
+        let spans = spans.unwrap_or(&all);
+        Some(keys_in(&mut self.lock(), &base, &setup, spans))
+    }
+
+    pub(super) fn delete_frames(
+        &mut self,
+        project: &Project,
+        ranges: &[Span],
+        dry_run: bool,
+    ) -> usize {
+        let Some(keys) = self.keys_of(project, Some(ranges), dry_run) else {
+            return 0;
+        };
         let mut cache = self.lock();
-        let keys = keys_in(&mut cache, &base, &setup, ranges);
         match dry_run {
             true => cache.index().holding(&keys),
             false => cache.index_mut().drop_with(&keys),
@@ -514,27 +525,10 @@ impl Background {
     }
 
     pub(super) fn delete_unused(&mut self, project: &Project, dry_run: bool) -> usize {
-        if dry_run {
-            self.read_index();
-        } else {
-            self.stopped();
-        }
-        let Some(base) = self.base.clone() else {
+        let Some(keys) = self.keys_of(project, None, dry_run) else {
             return 0;
         };
-        let look = self.look(project);
-        let slow = |id: &str| slow_media(project, &self.proxies, &self.decodes, id);
-        let setup = Setup {
-            mode: Mode::Smart,
-            prefs: &self.prefs,
-            project,
-            slow: &slow,
-            upscaled: &vidcut_ai::upscale::sizes::ai_size,
-            look: &look,
-        };
         let mut cache = self.lock();
-        let all = [(base.range.0, base.range.1, None)];
-        let keys = keys_in(&mut cache, &base, &setup, &all);
         match dry_run {
             true => cache.index().sparing(&keys),
             false => cache.index_mut().keep_only(&keys),

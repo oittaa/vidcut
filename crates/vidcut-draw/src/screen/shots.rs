@@ -9,11 +9,11 @@ use super::{Gpu, Target, Wide, begin, make_target};
 
 const COLUMNS: u32 = 8;
 
-pub const SMALLEST: u32 = 16;
+pub(crate) const SMALLEST: u32 = 16;
 
-pub const LARGEST: u32 = 512;
+pub(crate) const LARGEST: u32 = 512;
 
-pub const SHOT_ASPECT: (u32, u32) = (91, 44);
+const SHOT_ASPECT: (u32, u32) = (91, 44);
 
 const HIST_HEIGHT: u32 = 96;
 

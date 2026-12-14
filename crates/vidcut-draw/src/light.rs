@@ -27,13 +27,13 @@ pub struct LightAnalysis {
 const EPS: f64 = 1e-6;
 
 impl LightAnalysis {
-    pub fn covers(&self, from: f64, to: f64) -> bool {
+    fn covers(&self, from: f64, to: f64) -> bool {
         self.spans
             .iter()
             .any(|&(a, b)| a <= from + EPS && b >= to - EPS)
     }
 
-    pub fn level(&self, sampled: impl IntoIterator<Item = f64>) -> Option<LightLevel> {
+    pub(crate) fn level(&self, sampled: impl IntoIterator<Item = f64>) -> Option<LightLevel> {
         let last = self.frames.len().checked_sub(1)?;
         let mut i = 0;
         level_of(sampled.into_iter().map(|t| {
@@ -123,7 +123,7 @@ impl Span {
     }
 }
 
-pub fn sampled(piece: &VideoPiece, fps: Rational) -> impl Iterator<Item = f64> + use<> {
+pub(crate) fn sampled(piece: &VideoPiece, fps: Rational) -> impl Iterator<Item = f64> + use<> {
     let clock = Clock::of_piece(piece, fps);
     let (still, n) = match piece {
         VideoPiece::Source {
@@ -536,6 +536,7 @@ fn step_of(w: usize, h: usize) -> usize {
     if step > 1 { step + step % 2 } else { 1 }
 }
 
+#[derive(Default)]
 struct Spread {
     hist: Vec<u32>,
     min: f32,
@@ -549,9 +550,7 @@ impl Spread {
         Self {
             hist: vec![0u32; bin(10_000.0) + 1],
             min: f32::INFINITY,
-            sum: 0.0,
-            sum_pq: 0.0,
-            n: 0,
+            ..Self::default()
         }
     }
 

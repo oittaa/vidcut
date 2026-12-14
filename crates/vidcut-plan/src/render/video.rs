@@ -183,7 +183,7 @@ impl Generated {
         }
     }
 
-    pub fn after(&self, k: i64) -> Self {
+    pub(crate) fn after(&self, k: i64) -> Self {
         match self {
             still if !still.is_keyed() => still.clone(),
             Self::FourColorGradient { gradient, frame } => Self::FourColorGradient {
@@ -195,7 +195,7 @@ impl Generated {
         }
     }
 
-    pub fn held(&self) -> Self {
+    pub(crate) fn held(&self) -> Self {
         match self {
             Self::FourColorGradient { gradient, frame } if gradient.is_keyed() => {
                 let at = |axis| gradient.center_at(axis, *frame as f64);
@@ -260,13 +260,6 @@ impl ShownTitle {
 
     pub fn frame(&self) -> f64 {
         (self.source_in + self.run.at) as f64
-    }
-
-    pub fn sampled(self) -> Self {
-        Self {
-            title: self.title.sampled(self.frame()),
-            ..self
-        }
     }
 }
 
@@ -379,7 +372,7 @@ pub struct CacheFrames {
 }
 
 /// A clip's picture as it goes over the frame.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Placed {
     pub clip: String,
     pub picture: Picture,
@@ -470,13 +463,13 @@ pub struct MatteFile {
 }
 
 impl MatteFile {
-    pub fn pieces_mut(&mut self) -> impl Iterator<Item = &mut VideoPiece> {
+    pub(crate) fn pieces_mut(&mut self) -> impl Iterator<Item = &mut VideoPiece> {
         std::iter::once(&mut self.pieces)
             .chain(&mut self.alpha)
             .flat_map(|pieces| Arc::make_mut(pieces).iter_mut())
     }
 
-    pub fn of(p: &Project, m: &Media, timing: MatteTiming, alpha: bool) -> Option<Self> {
+    pub(crate) fn of(p: &Project, m: &Media, timing: MatteTiming, alpha: bool) -> Option<Self> {
         if m.removed || m.info.video.is_none() {
             return None;
         }
@@ -558,26 +551,16 @@ pub(super) fn unscaled(picture: Picture) -> Picture {
 }
 
 impl Placed {
-    pub fn of(clip: &Clip, picture: Picture, run: Run) -> Self {
+    pub(crate) fn of(clip: &Clip, picture: Picture, run: Run) -> Self {
         let picture = unscaled(vidcut_project::model::working(picture));
         Self {
             clip: clip.id.clone(),
             run: picture.dynamic_zoom.map(|_| run),
             picture,
-            mapped: None,
             source: clip.content_at(clip.start),
-            frame: 0,
             start: clip.start,
-            ready: false,
-            ramp: None,
-            crossing: false,
-            moving: None,
-            clock: FileClock::default(),
             adjustment: clip.adjustment,
-            overlay: None,
-            mattes: Vec::new(),
-            follow: None,
-            effect_follows: Vec::new(),
+            ..Self::default()
         }
     }
 
@@ -587,21 +570,13 @@ impl Placed {
         Self {
             clip: clip.id.clone(),
             picture,
-            mapped: None,
             run,
             source: clip.content_at(time),
             frame: time - clip.start,
             start: clip.start,
             ready: true,
-            ramp: None,
-            crossing: false,
-            moving: None,
-            clock: FileClock::default(),
             adjustment: clip.adjustment,
-            overlay: None,
-            mattes: Vec::new(),
-            follow: None,
-            effect_follows: Vec::new(),
+            ..Self::default()
         }
     }
 
@@ -609,13 +584,13 @@ impl Placed {
         self.start + self.frame
     }
 
-    pub fn follow_back(&self, frame: (f64, f64)) -> Option<[f64; 8]> {
+    pub(crate) fn follow_back(&self, frame: (f64, f64)) -> Option<[f64; 8]> {
         self.follow
             .as_ref()?
             .back_matrix(self.timeline_frame(), frame)
     }
 
-    pub fn follow_scale_turn(&self) -> (f64, f64) {
+    pub(crate) fn follow_scale_turn(&self) -> (f64, f64) {
         let Some(f) = &self.follow else {
             return (1.0, 0.0);
         };
@@ -623,7 +598,7 @@ impl Placed {
         (f.scale_at(t), f.rotation_at(t))
     }
 
-    pub fn effect_follow(&self, i: usize) -> Option<&FollowedPath> {
+    pub(crate) fn effect_follow(&self, i: usize) -> Option<&FollowedPath> {
         self.effect_follows
             .iter()
             .find(|(k, _)| *k == i)
@@ -662,7 +637,7 @@ impl Placed {
         hasher.finish()
     }
 
-    pub fn hold(&mut self, one: bool) {
+    pub(crate) fn hold(&mut self, one: bool) {
         let frame = one.then(|| self.clock.frame(self.source) as f64);
         if let Some(c) = self.picture.composition.as_mut() {
             c.hold(frame);
@@ -698,7 +673,7 @@ impl Placed {
             && self.picture.is_usual()
     }
 
-    pub fn mapped_rect(&self, rect: [f64; 4], frame: (f64, f64)) -> [f64; 4] {
+    pub(crate) fn mapped_rect(&self, rect: [f64; 4], frame: (f64, f64)) -> [f64; 4] {
         vidcut_project::place::mapped_rect(rect, self.mapped, frame)
     }
 
@@ -787,11 +762,11 @@ pub const WHOLE: u32 = 1 << 16;
 pub const BLACK: [u8; 3] = [0, 0, 0];
 
 impl Ramp {
-    pub fn frame(&self, k: i64) -> i64 {
+    pub(crate) fn frame(&self, k: i64) -> i64 {
         if self.held { self.at } else { self.at + k }
     }
 
-    pub fn rising(&self, k: i64) -> (i64, i64) {
+    fn rising(&self, k: i64) -> (i64, i64) {
         (2 * self.frame(k) + 1, 2 * self.of)
     }
 
@@ -804,7 +779,7 @@ impl Ramp {
         }
     }
 
-    pub fn level(&self, k: i64) -> f64 {
+    pub(crate) fn level(&self, k: i64) -> f64 {
         let (n, d) = self.fraction(k);
         n as f64 / d as f64
     }
@@ -815,7 +790,7 @@ impl Ramp {
         w.clamp(0, i128::from(WHOLE)) as u32
     }
 
-    pub fn after(&self, k: i64) -> Self {
+    pub(crate) fn after(&self, k: i64) -> Self {
         Self {
             at: self.frame(k),
             ..*self
@@ -892,7 +867,7 @@ impl Move {
         })
     }
 
-    pub fn at(&self, ramp: &Ramp, k: i64) -> Moving {
+    pub(crate) fn at(&self, ramp: &Ramp, k: i64) -> Moving {
         let f = ramp.frame(k) as f64;
         let p = |f: f64| vidcut_project::keyframes::value_at(&self.keys, f).unwrap_or(0.0);
         Moving {
@@ -1111,7 +1086,7 @@ impl VideoPiece {
         }
     }
 
-    pub fn each_file(&mut self, each: &mut dyn FnMut(&mut PathBuf)) {
+    pub(crate) fn each_file(&mut self, each: &mut dyn FnMut(&mut PathBuf)) {
         let placed = match self {
             Self::Black { .. } => return,
             Self::Source {
@@ -1519,7 +1494,7 @@ impl VideoPiece {
         }
     }
 
-    pub fn force_highest_raw_quality(&mut self) {
+    pub(crate) fn force_highest_raw_quality(&mut self) {
         match self {
             VideoPiece::Source { camera_raw, .. } => {
                 if let Some(raw) = camera_raw {

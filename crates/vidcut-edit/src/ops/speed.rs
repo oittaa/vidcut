@@ -120,7 +120,7 @@ fn takes_keyframe(p: &Project, id: &str, t: i64) -> Result<Clip> {
     Ok(c)
 }
 
-pub fn add_keyframe(p: &mut Project, ids: &[String], t: i64) -> Result<Vec<(String, i64)>> {
+pub(crate) fn add_keyframe(p: &mut Project, ids: &[String], t: i64) -> Result<Vec<(String, i64)>> {
     let mut why = None;
     let mut out = Vec::new();
     for lead in &speed_leads(p, ids) {
@@ -163,7 +163,7 @@ fn merge(map: &mut Vec<Section>, i: usize, end: i64) {
     map.remove(i);
 }
 
-pub fn remove_keyframes(p: &mut Project, ids: &[String], pick: &Pick) -> Result<()> {
+pub(crate) fn remove_keyframes(p: &mut Project, ids: &[String], pick: &Pick) -> Result<()> {
     let edit = |p: &Project, c: &Clip| {
         let c = &changeable(p, &c.id)?;
         let keys = c.speed.as_ref().map(Speed::keyframes).unwrap_or_default();
@@ -474,7 +474,12 @@ pub fn ease(p: &mut Project, ids: &[String], t: i64, ease: Ease) -> Result<()> {
     repace(p, ids, Refit::Keep, edit, |_, _| {})
 }
 
-pub fn ease_keyframes(p: &mut Project, ids: &[String], pick: &Pick, ease: Ease) -> Result<()> {
+pub(crate) fn ease_keyframes(
+    p: &mut Project,
+    ids: &[String],
+    pick: &Pick,
+    ease: Ease,
+) -> Result<()> {
     let on = match ease {
         Ease::Linear => false,
         Ease::EaseInOut => true,
@@ -798,7 +803,7 @@ fn curve_len(c: &Clip, want: f64) -> Option<i64> {
     Some(reach(lo, lo + x.ceil() as i64 + 1))
 }
 
-pub fn relength(p: &mut Project, id: &str, off: bool) -> Result<()> {
+pub(crate) fn relength(p: &mut Project, id: &str, off: bool) -> Result<()> {
     let c = changeable(p, id)?;
     if !has_keys(&c) || c.video {
         return Ok(());
@@ -927,10 +932,8 @@ pub(super) fn paste(
             PasteKeyTiming::Stretch => c.duration as f64 / from.duration.max(1) as f64,
         };
         let mut map = vec![Section {
-            at: 0,
-            from: 0.0,
             speed: template[0].1,
-            ease: None,
+            ..Section::default()
         }];
         for &(rel, spd, ease) in &template[1..] {
             let at = (rel as f64 * scale).round() as i64;

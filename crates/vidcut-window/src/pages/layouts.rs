@@ -154,7 +154,7 @@ impl Workspace {
         self.desk.left = left_tab_from(&preset.left);
         self.pages.mixer = preset.show_mixer;
         self.pages.key_tray = preset.key_tray;
-        *self.pool.strip() = preset.metadata_strip;
+        self.pool.keep_strip(preset.metadata_strip);
         self.pages.edit.left = preset.edit_left.as_deref().and_then(edit_left_from);
         self.pages.edit.inspector = preset.edit_inspector;
         self.pages.edit.source = preset.edit_source;

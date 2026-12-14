@@ -8,7 +8,7 @@ use crate::sound_sets::DialogueLevelerSet;
 mod track;
 
 pub const OUTPUT_DB: RangeInclusive<f64> = 0.0..=6.0;
-pub const TRACK_CHANNELS: u16 = 2;
+const TRACK_CHANNELS: u16 = 2;
 const SWITCHED_ON_GAIN_DB: f64 = 2.0;
 pub const PRESETS: [LevelerPreset; 4] = [
     LevelerPreset::AllowWiderDynamics,
@@ -40,7 +40,7 @@ pub fn label(preset: LevelerPreset) -> &'static str {
     }
 }
 
-pub fn first() -> DialogueLeveler {
+pub(crate) fn first() -> DialogueLeveler {
     DialogueLeveler {
         on: true,
         preset: LevelerPreset::AllowWiderDynamics,

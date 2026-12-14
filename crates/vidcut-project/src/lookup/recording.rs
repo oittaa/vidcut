@@ -1,7 +1,9 @@
 use crate::automation::{Move, OnStop, Param, Point, Ramp, RecordMode, Touch, line_at};
 use crate::error::{Error, Result};
 use crate::fader::fader_px;
-use crate::model::{Project, TrackView, Vca};
+use crate::model::Project;
+
+use super::automation::Strip;
 
 const FIT_ERROR: f64 = 1e-4;
 
@@ -10,7 +12,7 @@ type Span = (i64, Option<i64>);
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pass {
     pub mode: RecordMode,
-    pub on_stop: OnStop,
+    pub(crate) on_stop: OnStop,
     pub glide: i64,
 }
 
@@ -32,15 +34,7 @@ fn glide_frames(p: &Project, ms: u32) -> i64 {
     ((f64::from(ms) * p.fps().as_f64() / 1000.0).round() as i64).max(1)
 }
 
-pub fn latched(p: &Project, t: TrackView<'_>, param: Param) -> Result<bool> {
-    latched_strip(p, &t.id, t.automation_armed, false, param)
-}
-
-pub fn latched_vca(p: &Project, v: &Vca, param: Param) -> Result<bool> {
-    latched_strip(p, &v.id(), v.automation_armed, true, param)
-}
-
-fn latched_strip(p: &Project, id: &str, armed: bool, is_vca: bool, param: Param) -> Result<bool> {
+pub fn latched(p: &Project, strip: Strip<'_>, param: Param) -> Result<bool> {
     if !p.compound_path.is_empty() {
         return Err(Error::invalid(
             "close the open compound clip first: automation is on the tracks of a timeline",
@@ -51,11 +45,7 @@ fn latched_strip(p: &Project, id: &str, armed: bool, is_vca: bool, param: Param)
             "the Automation button is off: turn it on with automation.button",
         ));
     }
-    if is_vca && param == Param::Pan {
-        return Err(Error::invalid(format!(
-            "{id} has no pan: a VCA automates fader and mute"
-        )));
-    }
+    strip.check_param(param)?;
     if !p.settings.automation_enables.contains(&param) {
         return Err(Error::invalid(format!(
             "the {} Enable is off: turn it on with project.set automation_enables",
@@ -63,9 +53,13 @@ fn latched_strip(p: &Project, id: &str, armed: bool, is_vca: bool, param: Param)
         )));
     }
     match p.settings.automation_touch {
-        Touch::Off if !armed => Err(Error::invalid(format!(
-            "Touch is off and {id} is not armed: arm it with {} automation_armed",
-            if is_vca { "vca.set" } else { "track.set" }
+        Touch::Off if !strip.armed() => Err(Error::invalid(format!(
+            "Touch is off and {} is not armed: arm it with {} automation_armed",
+            strip.id(),
+            match strip {
+                Strip::Vca(_) => "vca.set",
+                Strip::Track(_) => "track.set",
+            }
         ))),
         Touch::Off | Touch::Latch => Ok(true),
         Touch::Snap => Ok(false),
@@ -79,34 +73,15 @@ struct Run {
 }
 
 pub fn written(
-    t: TrackView<'_>,
+    strip: Strip<'_>,
     param: Param,
     moves: &[&Move],
     pass: &Pass,
     latch: bool,
     stop: i64,
 ) -> Result<(Vec<Point>, Span)> {
-    let line = (
-        t.automation.points(param),
-        super::automation::own_value(t.head, param),
-    );
-    lines(&t.id, line, param, moves, pass, latch, stop)
-}
-
-pub fn written_vca(
-    v: &Vca,
-    param: Param,
-    moves: &[&Move],
-    pass: &Pass,
-    latch: bool,
-    stop: i64,
-) -> Result<(Vec<Point>, Span)> {
-    let id = v.id();
-    let line = (
-        v.automation.points(param),
-        super::automation::vca_own_value(v, param),
-    );
-    lines(&id, line, param, moves, pass, latch, stop)
+    let line = (strip.automation().points(param), strip.own(param));
+    lines(&strip.id(), line, param, moves, pass, latch, stop)
 }
 
 pub fn lines(

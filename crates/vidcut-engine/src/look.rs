@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use vidcut_project::themes::Look;
 
-pub fn current() -> Look {
+pub(crate) fn current() -> Look {
     let mut look = Look::USUAL;
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     {
@@ -15,7 +15,7 @@ pub fn current() -> Look {
     look
 }
 
-pub fn watch(changed: Arc<dyn Fn() + Send + Sync>) {
+pub(crate) fn watch(changed: Arc<dyn Fn() + Send + Sync>) {
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     os::watch(changed);
     #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
@@ -58,13 +58,13 @@ mod os {
         (status == 0).then_some(size as usize)
     }
 
-    pub fn light() -> Option<bool> {
+    pub(crate) fn light() -> Option<bool> {
         let mut n = [0u8; 4];
         read(PERSONALIZE, "AppsUseLightTheme", RRF_RT_REG_DWORD, &mut n)?;
         Some(u32::from_le_bytes(n) != 0)
     }
 
-    pub fn accent() -> Option<Accent> {
+    pub(crate) fn accent() -> Option<Accent> {
         let mut p = [0u8; 32];
         let n = read(ACCENT, "AccentPalette", RRF_RT_REG_BINARY, &mut p)?;
         if n < 20 {
@@ -78,7 +78,7 @@ mod os {
         })
     }
 
-    pub fn watch(changed: Arc<dyn Fn() + Send + Sync>) {
+    pub(crate) fn watch(changed: Arc<dyn Fn() + Send + Sync>) {
         for key in [PERSONALIZE, ACCENT] {
             let changed = changed.clone();
             let _ = vidcut_project::threads::spawn(
@@ -125,13 +125,13 @@ mod os {
 
     use vidcut_project::themes::{Accent, Rgba};
 
-    pub fn light() -> Option<bool> {
+    pub(crate) fn light() -> Option<bool> {
         let style =
             NSUserDefaults::standardUserDefaults().stringForKey(ns_string!("AppleInterfaceStyle"));
         Some(style.is_none_or(|s| s.to_string() != "Dark"))
     }
 
-    pub fn accent() -> Option<Accent> {
+    pub(crate) fn accent() -> Option<Accent> {
         let c =
             NSColor::controlAccentColor().colorUsingColorSpace(&NSColorSpace::sRGBColorSpace())?;
         let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
@@ -142,7 +142,7 @@ mod os {
         )))
     }
 
-    pub fn watch(changed: Arc<dyn Fn() + Send + Sync>) {
+    pub(crate) fn watch(changed: Arc<dyn Fn() + Send + Sync>) {
         let _ = vidcut_project::threads::spawn(
             "vidcut-look",
             vidcut_project::threads::Work::Interactive,
@@ -196,7 +196,7 @@ mod os {
         }
     }
 
-    pub fn light() -> Option<bool> {
+    pub(crate) fn light() -> Option<bool> {
         match u32::try_from(read("color-scheme")?).ok()? {
             1 => Some(false),
             2 => Some(true),
@@ -204,7 +204,7 @@ mod os {
         }
     }
 
-    pub fn accent() -> Option<Accent> {
+    pub(crate) fn accent() -> Option<Accent> {
         let (r, g, b) = <(f64, f64, f64)>::try_from(read("accent-color")?).ok()?;
         if ![r, g, b].iter().all(|c| (0.0..=1.0).contains(c)) {
             return None;
@@ -213,7 +213,7 @@ mod os {
         Some(Accent::from_base(Rgba::rgb(byte(r), byte(g), byte(b))))
     }
 
-    pub fn watch(changed: Arc<dyn Fn() + Send + Sync>) {
+    pub(crate) fn watch(changed: Arc<dyn Fn() + Send + Sync>) {
         let _ = vidcut_project::threads::spawn(
             "vidcut-look",
             vidcut_project::threads::Work::Interactive,

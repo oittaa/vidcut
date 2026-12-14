@@ -1,6 +1,6 @@
 mod ahead;
 pub mod audio;
-pub mod bypass;
+pub(crate) mod bypass;
 pub mod encode;
 pub mod loudness;
 pub(crate) mod openexr;
@@ -115,7 +115,7 @@ pub fn bypass_plan(
     })
 }
 
-pub fn probed_metadata<'a>(
+pub(crate) fn probed_metadata<'a>(
     fps: Rational,
     v: &'a VideoSettings,
     decoder: Option<&'a vidcut_media::hw::GpuDecoder>,
@@ -142,7 +142,7 @@ pub fn needs_output_light(plan: &RenderPlan, v: &VideoSettings) -> bool {
         && v.max_cll.as_deref().is_none_or(|s| s == metadata::MEASURE)
 }
 
-pub fn needs_light(v: &VideoSettings, m: &PieceMeta) -> bool {
+fn needs_light(v: &VideoSettings, m: &PieceMeta) -> bool {
     if !writes_light(v) {
         return false;
     }
@@ -243,7 +243,7 @@ pub struct ShotHdr10Plus {
     pub t35: Vec<u8>,
 }
 
-pub fn shot_ranges_from_plan(video: &[VideoPiece]) -> Vec<(i64, i64)> {
+fn shot_ranges_from_plan(video: &[VideoPiece]) -> Vec<(i64, i64)> {
     let mut out = Vec::new();
     let mut at = 0i64;
     for piece in video {
@@ -480,9 +480,9 @@ pub fn choose_color(
     ))
 }
 
-pub const TRUE_PEAK_CEILING: f64 = -1.0;
+const TRUE_PEAK_CEILING: f64 = -1.0;
 
-pub fn loudness_gain(measured: &vidcut_project::analysis::Loudness, target: f64) -> f64 {
+fn loudness_gain(measured: &vidcut_project::analysis::Loudness, target: f64) -> f64 {
     if !measured.integrated.is_finite() {
         return 0.0;
     }
@@ -1255,6 +1255,30 @@ struct DvFeed {
     extract_rpu: bool,
 }
 
+type Payloads = (ffmpeg::codec::Id, std::collections::HashMap<i64, Vec<u8>>);
+
+fn dynamic_parts(
+    enc: &encode::VideoEncoder,
+    id: ffmpeg::codec::Id,
+    inject_dv: bool,
+) -> (Option<Payloads>, Option<Payloads>, Option<DvFeed>) {
+    let carries = matches!(id, ffmpeg::codec::Id::HEVC | ffmpeg::codec::Id::AV1);
+    let held = |on: bool| on.then(|| (id, std::collections::HashMap::new()));
+    let feed = (enc.hdr)
+        .filter(|_| carries && enc.dynamic.dolby_vision)
+        .map(|hdr| DvFeed {
+            hdr,
+            mastering: enc.metadata.mastering,
+            extract_rpu: inject_dv,
+        });
+    (
+        held(carries && enc.dynamic.hdr10plus),
+        held(inject_dv),
+        feed,
+    )
+}
+
+#[derive(Default)]
 struct Feed {
     vaapi: Option<Upload>,
     metadata: vidcut_media::hdr::Static,
@@ -1514,8 +1538,8 @@ struct VideoOut {
     stream_tb: ffmpeg::Rational,
     name: String,
     metadata: vidcut_media::hdr::Static,
-    hdr10plus: Option<(ffmpeg::codec::Id, std::collections::HashMap<i64, Vec<u8>>)>,
-    dolby_vision: Option<(ffmpeg::codec::Id, std::collections::HashMap<i64, Vec<u8>>)>,
+    hdr10plus: Option<Payloads>,
+    dolby_vision: Option<Payloads>,
     codec: ffmpeg::codec::Id,
     kind: EncoderChoice,
     files: Option<FrameFiles>,
@@ -2136,20 +2160,7 @@ fn encode(
                 .encode_on(handoff)
                 .writing_alpha(v.alpha.then_some(v.alpha_mode))
                 .also(outs);
-            let hdr10plus = (enc.dynamic.hdr10plus
-                && matches!(id, ffmpeg::codec::Id::HEVC | ffmpeg::codec::Id::AV1))
-            .then(|| (id, std::collections::HashMap::new()));
-            let dolby_vision_out = inject_dv.then(|| (id, std::collections::HashMap::new()));
-            let dv_feed = (enc.dynamic.dolby_vision
-                && matches!(id, ffmpeg::codec::Id::HEVC | ffmpeg::codec::Id::AV1))
-            .then(|| {
-                enc.hdr.map(|hdr| DvFeed {
-                    hdr,
-                    mastering: enc.metadata.mastering,
-                    extract_rpu: inject_dv,
-                })
-            })
-            .flatten();
+            let (hdr10plus, dolby_vision_out, dv_feed) = dynamic_parts(&enc, id, inject_dv);
             let made = VideoIn {
                 frames,
                 name: enc.name.clone(),
@@ -2306,17 +2317,7 @@ fn encode(
     let mut pipeline = match video.as_mut() {
         Some(v) => {
             let painter = v.frames.take_painter()?;
-            let first = std::mem::replace(
-                &mut v.first,
-                Feed {
-                    vaapi: None,
-                    metadata: Default::default(),
-                    hdr10plus: false,
-                    hdr10plus_shots: None,
-                    dolby_vision: None,
-                    meter: None,
-                },
-            );
+            let first = std::mem::take(&mut v.first);
             let more = std::mem::take(&mut v.more);
             let draw_holds = worker::DRAW_AHEAD * (1 + usize::from(mix.is_some()));
             let drawn = gpu_drawn.clone();
@@ -2842,20 +2843,7 @@ fn open_more(
         Some(video::Handoff::Cuda(..)) => gpu_pixel(&enc),
         _ => enc.pixel,
     };
-    let hdr10plus = (enc.dynamic.hdr10plus
-        && matches!(id, ffmpeg::codec::Id::HEVC | ffmpeg::codec::Id::AV1))
-    .then(|| (id, std::collections::HashMap::new()));
-    let dolby_vision_out = inject_dv.then(|| (id, std::collections::HashMap::new()));
-    let dv_feed = (enc.dynamic.dolby_vision
-        && matches!(id, ffmpeg::codec::Id::HEVC | ffmpeg::codec::Id::AV1))
-    .then(|| {
-        enc.hdr.map(|hdr| DvFeed {
-            hdr,
-            mastering: enc.metadata.mastering,
-            extract_rpu: inject_dv,
-        })
-    })
-    .flatten();
+    let (hdr10plus, dolby_vision_out, dv_feed) = dynamic_parts(&enc, id, inject_dv);
     let feed = Feed {
         vaapi,
         metadata: enc.metadata,

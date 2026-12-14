@@ -39,7 +39,7 @@ impl<T: Clone> OneOrMany<T> {
 }
 
 impl<T> OneOrMany<T> {
-    pub fn iter_mut(&mut self) -> std::slice::IterMut<'_, T> {
+    pub(crate) fn iter_mut(&mut self) -> std::slice::IterMut<'_, T> {
         match self {
             Self::One(v) => std::slice::from_mut(v).iter_mut(),
             Self::Many(v) => v.iter_mut(),
@@ -261,7 +261,7 @@ pub enum ClientKind {
 }
 
 impl ClientKind {
-    pub fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Gui => "GUI",
             Self::Cli => "CLI",
@@ -310,11 +310,6 @@ impl Envelope {
             dry_run: false,
             client: None,
         }
-    }
-
-    pub fn by(mut self, client: Client) -> Self {
-        self.client = Some(client);
-        self
     }
 
     pub fn normalized(mut self) -> Self {
@@ -397,7 +392,7 @@ impl Changes {
 }
 
 /// The reply to a request.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Response {
     /// Project revision after the request (unchanged for queries and dry runs).
     pub rev: u64,

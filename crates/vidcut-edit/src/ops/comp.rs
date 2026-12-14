@@ -450,6 +450,30 @@ fn pair_center(raw: Option<Vec<f64>>, what: &str, to: &mut Option<[f64; 2]>) -> 
     Ok(())
 }
 
+macro_rules! take_levels {
+    ($src:expr => $dst:expr) => {
+        take_fields!($src => $dst; map:
+            character_pivot => character.pivot, character_angle => character.angle,
+            character_shear_x => character.shear_x, character_shear_y => character.shear_y,
+            character_size_x => character.size_x, character_size_y => character.size_y,
+            character_pivot_z => character.pivot_z,
+            character_x_rotation => character.x_rotation,
+            character_y_rotation => character.y_rotation,
+            character_rotation_order => character.rotation_order,
+            word_pivot => word.pivot, word_angle => word.angle,
+            word_shear_x => word.shear_x, word_shear_y => word.shear_y,
+            word_size_x => word.size_x, word_size_y => word.size_y,
+            word_pivot_z => word.pivot_z, word_x_rotation => word.x_rotation,
+            word_y_rotation => word.y_rotation, word_rotation_order => word.rotation_order,
+            line_pivot => line.pivot, line_angle => line.angle,
+            line_shear_x => line.shear_x, line_shear_y => line.shear_y,
+            line_size_x => line.size_x, line_size_y => line.size_y,
+            line_pivot_z => line.pivot_z, line_x_rotation => line.x_rotation,
+            line_y_rotation => line.y_rotation, line_rotation_order => line.rotation_order
+        );
+    };
+}
+
 fn applied(
     n: &Node,
     change: &NodeChange,
@@ -627,25 +651,7 @@ fn applied(
                            angle;
                     taken: text, clip_to_box, path, tabs
                 );
-                take_fields!(&mut left => t; map:
-                    character_pivot => character.pivot, character_angle => character.angle,
-                    character_shear_x => character.shear_x, character_shear_y => character.shear_y,
-                    character_size_x => character.size_x, character_size_y => character.size_y,
-                    character_pivot_z => character.pivot_z,
-                    character_x_rotation => character.x_rotation,
-                    character_y_rotation => character.y_rotation,
-                    character_rotation_order => character.rotation_order,
-                    word_pivot => word.pivot, word_angle => word.angle,
-                    word_shear_x => word.shear_x, word_shear_y => word.shear_y,
-                    word_size_x => word.size_x, word_size_y => word.size_y,
-                    word_pivot_z => word.pivot_z, word_x_rotation => word.x_rotation,
-                    word_y_rotation => word.y_rotation, word_rotation_order => word.rotation_order,
-                    line_pivot => line.pivot, line_angle => line.angle,
-                    line_shear_x => line.shear_x, line_shear_y => line.shear_y,
-                    line_size_x => line.size_x, line_size_y => line.size_y,
-                    line_pivot_z => line.pivot_z, line_x_rotation => line.x_rotation,
-                    line_y_rotation => line.y_rotation, line_rotation_order => line.rotation_order
-                );
+                take_levels!(&mut left => t);
                 shading_applied(t.element_mut(element_of(&mut left)?), &mut left)?;
             }
         }
@@ -860,25 +866,7 @@ fn modifier_applied(
                 given: tracking, line_spacing, vertical_anchor, horizontal_anchor, word_spacing,
                        character_offset, character_offset_z
             );
-            take_fields!(left => f; map:
-                character_pivot => character.pivot, character_angle => character.angle,
-                character_shear_x => character.shear_x, character_shear_y => character.shear_y,
-                character_size_x => character.size_x, character_size_y => character.size_y,
-                character_pivot_z => character.pivot_z,
-                character_x_rotation => character.x_rotation,
-                character_y_rotation => character.y_rotation,
-                character_rotation_order => character.rotation_order,
-                word_pivot => word.pivot, word_angle => word.angle,
-                word_shear_x => word.shear_x, word_shear_y => word.shear_y,
-                word_size_x => word.size_x, word_size_y => word.size_y,
-                word_pivot_z => word.pivot_z, word_x_rotation => word.x_rotation,
-                word_y_rotation => word.y_rotation, word_rotation_order => word.rotation_order,
-                line_pivot => line.pivot, line_angle => line.angle,
-                line_shear_x => line.shear_x, line_shear_y => line.shear_y,
-                line_size_x => line.size_x, line_size_y => line.size_y,
-                line_pivot_z => line.pivot_z, line_x_rotation => line.x_rotation,
-                line_y_rotation => line.y_rotation, line_rotation_order => line.rotation_order
-            );
+            take_levels!(left => f);
             shading_applied(f.element_mut(element_of(left)?), left)?;
         }
         TextModifier::CharacterLevelStyling(cls) => {

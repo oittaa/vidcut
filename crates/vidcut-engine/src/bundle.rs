@@ -18,13 +18,13 @@ const CONTENT_MAX: u64 = 512 << 20;
 const MEDIA_MAX: u64 = 64 << 40;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
+pub(crate) enum Kind {
     Otioz,
     Otiod,
 }
 
 impl Kind {
-    pub fn of(path: &Path) -> Option<Self> {
+    pub(crate) fn of(path: &Path) -> Option<Self> {
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
         match ext.as_str() {
             "otioz" => Some(Self::Otioz),
@@ -33,7 +33,7 @@ impl Kind {
         }
     }
 
-    pub fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Otioz => "otioz",
             Self::Otiod => "otiod",
@@ -41,7 +41,7 @@ impl Kind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Item {
     pub media: String,
     pub location: String,
@@ -97,7 +97,11 @@ fn unique(taken: &mut Vec<String>, name: &str) -> String {
     }
 }
 
-pub fn plan(p: &Project, ids: &[String], played: &[String]) -> Result<(Vec<Item>, Vec<PathBuf>)> {
+pub(crate) fn plan(
+    p: &Project,
+    ids: &[String],
+    played: &[String],
+) -> Result<(Vec<Item>, Vec<PathBuf>)> {
     let mut taken = Vec::new();
     let mut items = Vec::new();
     let (mut missing, mut left_out) = (Vec::new(), Vec::new());
@@ -113,9 +117,7 @@ pub fn plan(p: &Project, ids: &[String], played: &[String]) -> Result<(Vec<Item>
             .ok_or_else(|| Error::internal(format!("no media {id}")))?;
         let mut item = Item {
             media: id.clone(),
-            location: String::new(),
-            files: Vec::new(),
-            bytes: 0,
+            ..Item::default()
         };
         let mut absent = None;
         match &m.sequence {
@@ -203,7 +205,7 @@ fn copy(
     }
 }
 
-pub fn write(
+pub(crate) fn write(
     kind: Kind,
     out: &Path,
     text: &str,
@@ -404,7 +406,7 @@ fn holds(path: &Path, meta: &std::fs::Metadata, crc: u32) -> bool {
     same
 }
 
-pub fn open(path: &Path, unpack: Option<&Path>, write: bool) -> Result<TimelineFile> {
+pub(crate) fn open(path: &Path, unpack: Option<&Path>, write: bool) -> Result<TimelineFile> {
     let file = File::open(path).map_err(|e| {
         let message = format!("{}: {e}", path.display());
         match e.kind() {

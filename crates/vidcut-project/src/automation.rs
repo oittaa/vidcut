@@ -23,11 +23,11 @@ pub enum Param {
 impl Param {
     pub const ALL: [Param; 3] = [Param::Fader, Param::Pan, Param::Mute];
 
-    pub fn all() -> Vec<Param> {
+    pub(crate) fn all() -> Vec<Param> {
         Self::ALL.to_vec()
     }
 
-    pub fn are_all(list: &[Param]) -> bool {
+    pub(crate) fn are_all(list: &[Param]) -> bool {
         list == Self::ALL
     }
 
@@ -59,7 +59,7 @@ impl Param {
         }
     }
 
-    pub fn fits(self, value: f64) -> bool {
+    pub(crate) fn fits(self, value: f64) -> bool {
         match self {
             Param::Mute => value == 0.0 || value == 1.0,
             _ => self.range().contains(&value),
@@ -93,7 +93,7 @@ pub enum RecordMode {
 }
 
 impl RecordMode {
-    pub fn is_write(&self) -> bool {
+    pub(crate) fn is_write(&self) -> bool {
         *self == Self::Write
     }
 }
@@ -117,7 +117,7 @@ pub enum Touch {
 }
 
 impl Touch {
-    pub fn is_off(&self) -> bool {
+    pub(crate) fn is_off(&self) -> bool {
         *self == Self::Off
     }
 }
@@ -138,7 +138,7 @@ pub enum OnStop {
 }
 
 impl OnStop {
-    pub fn is_hold(&self) -> bool {
+    pub(crate) fn is_hold(&self) -> bool {
         *self == Self::Hold
     }
 }
@@ -175,7 +175,7 @@ impl CopiedLine {
         self.lines.iter().map(|l| l.param).collect()
     }
 
-    pub fn retimed(&mut self, frame: impl Fn(i64) -> i64) {
+    pub(crate) fn retimed(&mut self, frame: impl Fn(i64) -> i64) {
         for l in &mut self.lines {
             retimed(&mut l.points, &frame);
         }
@@ -259,7 +259,7 @@ pub struct Automation {
 }
 
 impl Automation {
-    pub const NONE: Self = Self {
+    pub(crate) const NONE: Self = Self {
         fader: Vec::new(),
         pan: Vec::new(),
         mute: Vec::new(),

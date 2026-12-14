@@ -508,7 +508,7 @@ impl Workspace {
             .and_then(|c| c.audio.as_ref())
             .map(|a| a.plugins.clone())
             .unwrap_or_default();
-        let plugin_groups = self.sound.plugins().enabled_by_category();
+        let plugin_groups = self.sound.plugins_by_category();
         let mut plugin_req: Option<(&'static str, Value)> = None;
         let mut open_plugin_idx: Option<usize> = None;
         ui.add_space(6.0);

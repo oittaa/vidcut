@@ -39,15 +39,15 @@ impl<T: Copy> FromIterator<T> for Sequence<T> {
 }
 
 impl<T: Copy> Sequence<T> {
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.0.last().map_or(0, Chunk::end)
     }
 
-    pub fn same(&self, other: &Self) -> bool {
+    pub(crate) fn same(&self, other: &Self) -> bool {
         SharedVec::ptr_eq(&self.0, &other.0)
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
@@ -55,12 +55,12 @@ impl<T: Copy> Sequence<T> {
         self.0.partition_point(|c| c.end() <= at)
     }
 
-    pub fn get(&self, at: usize) -> Option<T> {
+    pub(crate) fn get(&self, at: usize) -> Option<T> {
         let chunk = self.0.get(self.chunk(at))?;
         chunk.held.get(at - chunk.before).copied()
     }
 
-    pub fn partition_point(&self, mut before: impl FnMut(&T) -> bool) -> usize {
+    pub(crate) fn partition_point(&self, mut before: impl FnMut(&T) -> bool) -> usize {
         let after = self.0.partition_point(|c| before(&c.held[0]));
         let Some(chunk) = after.checked_sub(1).map(|k| &self.0[k]) else {
             return 0;
@@ -68,7 +68,7 @@ impl<T: Copy> Sequence<T> {
         chunk.before + chunk.held.partition_point(before)
     }
 
-    pub fn iter(&self, range: Range<usize>) -> Iter<'_, T> {
+    pub(crate) fn iter(&self, range: Range<usize>) -> Iter<'_, T> {
         let none = Iter {
             front: [].iter(),
             chunks: &[],
@@ -96,14 +96,14 @@ impl<T: Copy> Sequence<T> {
         }
     }
 
-    pub fn set(&mut self, at: usize, item: T) {
+    pub(crate) fn set(&mut self, at: usize, item: T) {
         let k = self.chunk(at);
         let chunk = &mut self.0[k];
         let at = at - chunk.before;
         Arc::make_mut(&mut chunk.held)[at] = item;
     }
 
-    pub fn change(&mut self, range: Range<usize>, mut change: impl FnMut(&mut T)) {
+    pub(crate) fn change(&mut self, range: Range<usize>, mut change: impl FnMut(&mut T)) {
         if range.is_empty() {
             return;
         }
@@ -117,7 +117,7 @@ impl<T: Copy> Sequence<T> {
         }
     }
 
-    pub fn insert(&mut self, at: usize, item: T) {
+    pub(crate) fn insert(&mut self, at: usize, item: T) {
         if self.is_empty() {
             *self = Self::from_iter([item]);
             return;
@@ -134,11 +134,11 @@ impl<T: Copy> Sequence<T> {
         self.number(k);
     }
 
-    pub fn remove(&mut self, at: usize) -> T {
+    pub(crate) fn remove(&mut self, at: usize) -> T {
         self.drain(at..at + 1)[0]
     }
 
-    pub fn drain(&mut self, range: Range<usize>) -> Vec<T> {
+    pub(crate) fn drain(&mut self, range: Range<usize>) -> Vec<T> {
         let mut out = Vec::with_capacity(range.len());
         if range.is_empty() {
             return out;
@@ -153,7 +153,7 @@ impl<T: Copy> Sequence<T> {
         out
     }
 
-    pub fn take(&mut self, mut at: &[usize]) -> Vec<T> {
+    pub(crate) fn take(&mut self, mut at: &[usize]) -> Vec<T> {
         let mut out = Vec::with_capacity(at.len());
         while let Some(&next) = at.first() {
             let k = self.chunk(next);

@@ -17,7 +17,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 6] = [
+    pub(crate) const ALL: [Kind; 6] = [
         Kind::Thumbs,
         Kind::Waveforms,
         Kind::Analysis,
@@ -26,7 +26,7 @@ impl Kind {
         Kind::Masks,
     ];
 
-    pub fn folder(self) -> &'static str {
+    pub(crate) fn folder(self) -> &'static str {
         match self {
             Kind::Thumbs => "thumbs",
             Kind::Waveforms => "waveforms",
@@ -116,14 +116,14 @@ pub struct Policy {
 pub const KEEP_FREE_PERCENT: u64 = 10;
 
 impl Policy {
-    pub fn chosen(&self, disk: Option<Disk>) -> Option<u64> {
+    pub(crate) fn chosen(&self, disk: Option<Disk>) -> Option<u64> {
         match self.cache.limit {
             CacheLimit::Percent => disk.map(|d| d.size / 100 * u64::from(self.cache.percent)),
             CacheLimit::Gb => self.cache.gb.map(|gb| gb.saturating_mul(1 << 30)),
         }
     }
 
-    pub fn limit(&self, disk: Option<Disk>, held: u64) -> Option<u64> {
+    pub(crate) fn limit(&self, disk: Option<Disk>, held: u64) -> Option<u64> {
         let chosen = self.chosen(disk)?;
         Some(match disk {
             Some(d) => chosen.min(
