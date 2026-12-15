@@ -1219,8 +1219,9 @@ pub(crate) fn resolved_job_target(
         return (dir, true);
     }
     let tl = project.and_then(|p| p.timelines.iter().find(|t| t.id == timeline_id));
-    let (width, height, fps) = match (tl.and_then(|t| Some((t.own?, t.sheet.fps))), project) {
-        (Some((own, fps)), _) => (own.width, own.height, fps),
+    let format = tl.zip(project).map(|(t, p)| t.format(&p.settings));
+    let (width, height, fps) = match (format, project) {
+        (Some(f), _) => (f.width, f.height, f.fps),
         (None, Some(p)) => (p.width(), p.height(), p.fps()),
         (None, None) => (
             1920,

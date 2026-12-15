@@ -367,6 +367,7 @@ This step is at least three PRs. First the open timeline stays in its place, the
 Checked by:
 
 - `check.sh` fails if `check_in` or `check_out` exists, or if `Project` has a field `tracks` or `nested`.
+- `check.sh` fails if `Timeline` or `Compound` has its own field `tracks`, `marks`, `markers`, `fps`, `drop_frame` or `start_tc`.
 - `check.sh` fails if `Clip` has a field `media`, `compound`, `title`, `generator` or `adjustment`.
 
 ## Step 5: The other ids are numbers

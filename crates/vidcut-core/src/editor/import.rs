@@ -1402,6 +1402,7 @@ pub(super) fn import_timeline(p: &mut Project, import: &Import, env: &dyn Env) -
                 Some(true) => {
                     if adopt_rate && let Some(tl) = p.timeline_mut() {
                         tl.sheet.fps = t.fps;
+                        tl.sheet.drop_frame &= t.fps.has_drop_frame();
                         tl.sheet.drop_frame |= drop;
                     }
                 }

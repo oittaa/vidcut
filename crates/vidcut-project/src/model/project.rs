@@ -460,7 +460,7 @@ pub enum RenderStatus {
     Failed { error: String },
 }
 
-/// The format of the open timeline or compound clip.
+/// The format of a timeline or compound clip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct TimelineSettings {
     pub fps: Rational,
