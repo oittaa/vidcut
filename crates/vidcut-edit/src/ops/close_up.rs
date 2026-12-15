@@ -111,7 +111,7 @@ pub fn close_up(p: &mut Project, mut clip: Clip, framing: Framing) -> Result<Pla
         tracks::add_track(p, TrackKind::Audio);
     }
     unlocked(p, to)?;
-    let (id, track) = (clip.id.clone(), p.tracks.at(to).id.clone());
+    let (id, track) = (clip.id, p.tracks.at(to).id.clone());
     place(p, to, clip);
     p.marks = Default::default();
     Ok(Placed {

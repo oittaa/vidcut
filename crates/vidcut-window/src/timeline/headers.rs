@@ -721,7 +721,7 @@ impl Workspace {
     pub(crate) fn timeline_actions_menu(&mut self, ui: &mut egui::Ui, p: &Project, speech: bool) {
         let selected = self.snap.selection.clips.clone();
         let with = |want: fn(&vidcut_project::model::Clip) -> bool| {
-            selected.iter().any(|id| p.clip(id).is_some_and(want))
+            selected.iter().any(|&id| p.clip(id).is_some_and(want))
         };
         if speech {
             self.speech_item(ui);
@@ -811,7 +811,7 @@ impl Workspace {
             crate::dialog::why(ui, "the shown subtitle track has no subtitles");
         }
         let sound = lookup::linked::sounds(p, &selected)
-            .iter()
+            .into_iter()
             .any(|id| p.clip(id).is_some_and(|c| c.audio.is_some()));
         if ui
             .add_enabled(sound, egui::Button::new("Ripple Delete Silence…"))

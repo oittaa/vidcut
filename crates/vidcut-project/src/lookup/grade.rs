@@ -6,8 +6,8 @@ use crate::grade::GroupGrade;
 use crate::lookup::locate;
 use crate::lookup::picture::takes;
 use crate::model::{
-    Clip, Copied, CopiedNode, Corrector, FULL_INTENSITY, Grade, GradeNode, GradeTool, HslCurve,
-    MOST_CURVE_POINTS, PrinterColor, Project, SoftClip,
+    Clip, ClipId, Copied, CopiedNode, Corrector, FULL_INTENSITY, Grade, GradeNode, GradeTool,
+    HslCurve, MOST_CURVE_POINTS, PrinterColor, Project, SoftClip,
 };
 use crate::preferences::ColorPrefs;
 use crate::renumber::Moved;
@@ -194,8 +194,8 @@ pub const PRESERVED_NODES: u8 = 10;
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum GradeOf {
     Timeline,
-    Clip(String, usize),
-    Group(String, GroupGrade),
+    Clip(ClipId, usize),
+    Group(ClipId, GroupGrade),
 }
 
 impl GradeOf {
@@ -206,23 +206,23 @@ impl GradeOf {
                 m.insert("timeline".into(), Value::Bool(true));
             }
             Self::Clip(id, layer) => {
-                m.insert(key.into(), Value::String(id.clone()));
+                m.insert(key.into(), json!(id));
                 if *layer > 1 {
                     m.insert("layer".into(), Value::from(*layer));
                 }
             }
             Self::Group(id, side) => {
-                m.insert(key.into(), Value::String(id.clone()));
+                m.insert(key.into(), json!(id));
                 m.insert("group".into(), json!(side));
             }
         }
         m
     }
 
-    pub fn clip(&self) -> Option<&str> {
+    pub fn clip(&self) -> Option<ClipId> {
         match self {
             Self::Timeline => None,
-            Self::Clip(id, _) | Self::Group(id, _) => Some(id),
+            Self::Clip(id, _) | Self::Group(id, _) => Some(*id),
         }
     }
 }
@@ -264,20 +264,20 @@ pub fn stored(p: &Project, of: &GradeOf) -> Result<Grade> {
         }
         GradeOf::Clip(id, layer) => {
             let layer = layer_checked(p, *layer)?;
-            Ok(match whole(p, id)? {
+            Ok(match whole(p, *id)? {
                 Some(g) => g.layer(layer, frame),
                 None => Grade::usual(frame),
             })
         }
         GradeOf::Group(id, side) => {
-            whole(p, id)?;
-            let g = super::color_groups::side_of(p, id, *side)?;
+            whole(p, *id)?;
+            let g = super::color_groups::side_of(p, *id, *side)?;
             Ok(g.map_or_else(|| Grade::usual(frame), Cow::into_owned))
         }
     }
 }
 
-pub fn whole(p: &Project, id: &str) -> Result<Option<Grade>> {
+pub fn whole(p: &Project, id: ClipId) -> Result<Option<Grade>> {
     let (ti, ci) = locate(p, id)?;
     let c = &p.tracks.at(ti).clips[ci];
     grades(p, ti, c)?;

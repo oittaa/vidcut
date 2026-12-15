@@ -5,7 +5,7 @@ use vidcut_project::edited::{self, EditedClip};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::export::FlatPass;
 use vidcut_project::model::{
-    Clip, Copied, Grade, GradeVersion, GradeVersions, Media, MediaNo, Project, VersionKind,
+    Clip, ClipId, Copied, Grade, GradeVersion, GradeVersions, Media, MediaNo, Project, VersionKind,
 };
 use vidcut_project::time::Rational;
 
@@ -14,12 +14,16 @@ use vidcut_project::lookup::grade::whole;
 use vidcut_project::lookup::grade_versions::{fresh_name, remote};
 use vidcut_project::lookup::locate;
 
-fn unique(clips: &[String]) -> Result<Vec<&String>> {
+fn unique(clips: &[ClipId]) -> Result<Vec<ClipId>> {
     if clips.is_empty() {
         return Err(Error::usage("give the clips"));
     }
     let mut seen = HashSet::new();
-    Ok(clips.iter().filter(|id| seen.insert(id.as_str())).collect())
+    Ok(clips
+        .iter()
+        .copied()
+        .filter(|&id| seen.insert(id))
+        .collect())
 }
 
 fn lone() -> GradeVersions {
@@ -44,7 +48,7 @@ fn word(kind: VersionKind) -> &'static str {
     }
 }
 
-fn listed(p: &Project, id: &str) -> Result<GradeVersions> {
+fn listed(p: &Project, id: ClipId) -> Result<GradeVersions> {
     whole(p, id)?;
     let (ti, ci) = locate(p, id)?;
     Ok(p.tracks.at(ti).clips[ci]
@@ -53,7 +57,7 @@ fn listed(p: &Project, id: &str) -> Result<GradeVersions> {
         .unwrap_or_else(lone))
 }
 
-fn put(p: &mut Project, id: &str, v: GradeVersions) -> Result<()> {
+fn put(p: &mut Project, id: ClipId, v: GradeVersions) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
     let named = |x: &GradeVersion| x.name.is_empty() || x.name == "Version 1";
     let first = |x: &GradeVersion| named(x) && !x.render_disabled && !x.flat_pass;
@@ -62,7 +66,7 @@ fn put(p: &mut Project, id: &str, v: GradeVersions) -> Result<()> {
     Ok(())
 }
 
-fn source(p: &Project, id: &str) -> Result<MediaNo> {
+fn source(p: &Project, id: ClipId) -> Result<MediaNo> {
     let (ti, ci) = locate(p, id)?;
     let media = &p.tracks.at(ti).clips[ci].media;
     match p.media.no(media) {
@@ -73,14 +77,14 @@ fn source(p: &Project, id: &str) -> Result<MediaNo> {
     }
 }
 
-fn count(p: &Project, id: &str, v: &GradeVersions, kind: VersionKind) -> Result<usize> {
+fn count(p: &Project, id: ClipId, v: &GradeVersions, kind: VersionKind) -> Result<usize> {
     match kind {
         VersionKind::Local => Ok(v.local.len()),
         VersionKind::Remote => Ok(p.media[source(p, id)?].remote_versions.len()),
     }
 }
 
-fn index(p: &Project, id: &str, v: &GradeVersions, kind: VersionKind, n: usize) -> Result<usize> {
+fn index(p: &Project, id: ClipId, v: &GradeVersions, kind: VersionKind, n: usize) -> Result<usize> {
     let len = count(p, id, v, kind)?;
     let kind = word(kind);
     match ((1..=len).contains(&n), len) {
@@ -126,7 +130,7 @@ fn share(v: &mut Copied<GradeVersion>, grade: Option<Grade>, fps: Rational) {
     *v = Copied::new(GradeVersion { grade, ..was }, fps);
 }
 
-fn stash(p: &mut Project, id: &str, v: &mut GradeVersions) -> Result<()> {
+fn stash(p: &mut Project, id: ClipId, v: &mut GradeVersions) -> Result<()> {
     let live = whole(p, id)?;
     match v.remote {
         false => v.local[v.current - 1].grade = live,
@@ -142,7 +146,7 @@ fn stash(p: &mut Project, id: &str, v: &mut GradeVersions) -> Result<()> {
 
 fn enter(
     p: &mut Project,
-    id: &str,
+    id: ClipId,
     v: &mut GradeVersions,
     kind: VersionKind,
     i: usize,
@@ -158,7 +162,7 @@ fn enter(
 
 fn switched(
     p: &mut Project,
-    id: &str,
+    id: ClipId,
     v: &mut GradeVersions,
     kind: VersionKind,
     i: usize,
@@ -200,7 +204,7 @@ fn first_marks(grade: Option<Grade>, only: bool) -> Option<Grade> {
 
 pub fn add(
     p: &mut Project,
-    clips: &[String],
+    clips: &[ClipId],
     name: Option<&str>,
     kind: Option<VersionKind>,
     first_mark_only: bool,
@@ -251,7 +255,7 @@ pub fn add(
     Ok(())
 }
 
-pub fn load(p: &mut Project, clips: &[String], n: usize, kind: Option<VersionKind>) -> Result<()> {
+pub fn load(p: &mut Project, clips: &[ClipId], n: usize, kind: Option<VersionKind>) -> Result<()> {
     for id in unique(clips)? {
         let mut v = listed(p, id)?;
         let kind = kind.unwrap_or(kind_of(&v));
@@ -264,7 +268,7 @@ pub fn load(p: &mut Project, clips: &[String], n: usize, kind: Option<VersionKin
 
 pub fn rename(
     p: &mut Project,
-    clips: &[String],
+    clips: &[ClipId],
     n: usize,
     name: &str,
     kind: Option<VersionKind>,
@@ -289,7 +293,7 @@ pub fn rename(
 
 pub fn flag(
     p: &mut Project,
-    clips: &[String],
+    clips: &[ClipId],
     (n, kind): (usize, Option<VersionKind>),
     (render_disabled, flat_pass): (Option<bool>, Option<bool>),
 ) -> Result<()> {
@@ -345,14 +349,14 @@ pub fn passes(p: &Project, c: &Clip) -> Vec<(VersionKind, usize, String)> {
         .collect()
 }
 
-pub fn rendered_with(p: &mut Project, id: &str, (kind, n): (VersionKind, usize)) -> Result<()> {
+pub fn rendered_with(p: &mut Project, id: ClipId, (kind, n): (VersionKind, usize)) -> Result<()> {
     let c = (p.any_clip(id)).ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
     let v = c.versions.clone().unwrap_or_else(lone);
     if kind_of(&v) == kind && v.current == n {
         return Ok(());
     }
     p.tracks.heads_mut().for_each(|t| t.locked = false);
-    load(p, &[id.to_string()], n, Some(kind))
+    load(p, &[id], n, Some(kind))
 }
 
 pub fn flat_passed(p: &mut Project, how: FlatPass) {
@@ -361,13 +365,13 @@ pub fn flat_passed(p: &mut Project, how: FlatPass) {
             t.grade = None;
         }
     }
-    let mut flat: HashSet<String> = HashSet::new();
+    let mut flat: HashSet<ClipId> = HashSet::new();
     for (tracks, _) in p.sets() {
         for c in tracks.every_clip() {
             let graded =
                 c.color_group.is_some() || (c.picture.as_ref()).is_some_and(|x| x.grade.is_some());
             if graded && is_flat(p, c, how) {
-                flat.insert(c.id.clone());
+                flat.insert(c.id);
             }
         }
     }
@@ -388,7 +392,7 @@ pub fn flat_passed(p: &mut Project, how: FlatPass) {
 
 pub fn remove(
     p: &mut Project,
-    clips: &[String],
+    clips: &[ClipId],
     n: Option<usize>,
     kind: Option<VersionKind>,
 ) -> Result<()> {
@@ -453,7 +457,7 @@ pub fn remove(
     Ok(())
 }
 
-pub fn remove_unused(p: &mut Project, clips: &[String]) -> Result<()> {
+pub fn remove_unused(p: &mut Project, clips: &[ClipId]) -> Result<()> {
     let mut done = HashSet::new();
     let mut shared = Shared::of(p);
     for id in unique(clips)? {
@@ -486,7 +490,7 @@ fn local_kept(v: &mut GradeVersions) {
 
 #[derive(Default)]
 struct Shared {
-    users: HashMap<String, Vec<(String, usize)>>,
+    users: HashMap<String, Vec<(ClipId, usize)>>,
     moved: HashMap<String, Vec<usize>>,
 }
 
@@ -497,14 +501,14 @@ impl Shared {
             for c in tracks.every_clip() {
                 if let Some(v) = c.versions.as_ref().filter(|v| v.remote) {
                     let on = out.users.entry(c.media.clone()).or_default();
-                    on.push((c.id.clone(), v.current));
+                    on.push((c.id, v.current));
                 }
             }
         }
         out
     }
 
-    fn users(&self, media: &str) -> &[(String, usize)] {
+    fn users(&self, media: &str) -> &[(ClipId, usize)] {
         self.users.get(media).map_or(&[], Vec::as_slice)
     }
 
@@ -528,7 +532,7 @@ impl Shared {
     }
 }
 
-fn remote_kept(p: &mut Project, id: &str, m: MediaNo, shared: &mut Shared) -> Result<()> {
+fn remote_kept(p: &mut Project, id: ClipId, m: MediaNo, shared: &mut Shared) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
     let own = (p.tracks.at(ti).clips[ci].versions.as_ref())
         .filter(|v| v.remote)
@@ -594,7 +598,7 @@ fn moved_first(p: &mut Project, m: MediaNo, at: usize, shared: &mut Shared) {
     }
 }
 
-pub fn to_local(p: &mut Project, clips: &[String], n: Option<usize>) -> Result<()> {
+pub fn to_local(p: &mut Project, clips: &[ClipId], n: Option<usize>) -> Result<()> {
     for id in unique(clips)? {
         let mut v = listed(p, id)?;
         let i = match n {
@@ -613,7 +617,7 @@ pub fn to_local(p: &mut Project, clips: &[String], n: Option<usize>) -> Result<(
 
 fn overwrite_last(
     p: &mut Project,
-    id: &str,
+    id: ClipId,
     v: &mut GradeVersions,
     grade: Option<Grade>,
 ) -> Result<()> {
@@ -628,7 +632,7 @@ fn overwrite_last(
     put_whole(p, id, grade.unwrap_or_else(|| Grade::usual(p.frame_size())))
 }
 
-pub fn step(p: &mut Project, clips: &[String], forward: bool) -> Result<()> {
+pub fn step(p: &mut Project, clips: &[ClipId], forward: bool) -> Result<()> {
     for id in unique(clips)? {
         let mut v = listed(p, id)?;
         let kind = kind_of(&v);
@@ -643,13 +647,13 @@ pub fn step(p: &mut Project, clips: &[String], forward: bool) -> Result<()> {
     Ok(())
 }
 
-fn graded(p: &Project, remote: bool) -> Vec<String> {
-    let mut out: Vec<(i64, usize, String)> = Vec::new();
+fn graded(p: &Project, remote: bool) -> Vec<ClipId> {
+    let mut out: Vec<(i64, usize, ClipId)> = Vec::new();
     for (ti, t) in p.tracks.iter().enumerate() {
         for c in &t.clips {
-            let fits = whole(p, &c.id).is_ok() && (!remote || p.media(&c.media).is_some());
+            let fits = whole(p, c.id).is_ok() && (!remote || p.media(&c.media).is_some());
             if fits {
-                out.push((c.start, ti, c.id.clone()));
+                out.push((c.start, ti, c.id));
             }
         }
     }
@@ -657,7 +661,7 @@ fn graded(p: &Project, remote: bool) -> Vec<String> {
     out.into_iter().map(|(_, _, id)| id).collect()
 }
 
-fn first_remote(p: &mut Project, id: &str) -> Result<MediaNo> {
+fn first_remote(p: &mut Project, id: ClipId) -> Result<MediaNo> {
     let m = source(p, id)?;
     if p.media[m].remote_versions.is_empty() {
         let first = Copied::new(GradeVersion::default(), p.fps());
@@ -673,7 +677,7 @@ pub fn use_kind(p: &mut Project, kind: VersionKind) -> Result<()> {
             "the timeline has no clips that take a grade",
         ));
     }
-    for id in &clips {
+    for &id in &clips {
         let mut v = listed(p, id)?;
         match kind {
             VersionKind::Local if v.local.is_empty() => v.local.push(GradeVersion::default()),
@@ -696,7 +700,7 @@ pub fn copy_all(p: &mut Project, to: VersionKind) -> Result<()> {
         ));
     }
     let mut done = Vec::new();
-    for id in &clips {
+    for &id in &clips {
         let mut v = listed(p, id)?;
         let m = source(p, id)?;
         match to {
@@ -821,11 +825,11 @@ pub fn linked(before: &Project, p: &mut Project) {
     if p.media.same(&before.media) && !edited::clips(before, p).iter().any(remote) {
         return;
     }
-    let mut old: HashMap<&str, ((&str, usize), &Clip, Rational)> = HashMap::new();
+    let mut old: HashMap<ClipId, ((&str, usize), &Clip, Rational)> = HashMap::new();
     for (tracks, fps) in before.sets() {
         for c in tracks.every_clip() {
             if let Some(k) = key(c) {
-                old.insert(c.id.as_str(), (k, c, fps));
+                old.insert(c.id, (k, c, fps));
             }
         }
     }
@@ -835,7 +839,7 @@ pub fn linked(before: &Project, p: &mut Project) {
             let Some((m, n)) = key(c) else {
                 continue;
             };
-            if let Some((k, was, rate)) = old.get(c.id.as_str())
+            if let Some((k, was, rate)) = old.get(&c.id)
                 && *k == (m, n)
                 && !same(p, (was, *rate), (c, fps))
             {

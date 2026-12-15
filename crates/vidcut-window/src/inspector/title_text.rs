@@ -7,7 +7,7 @@ use eframe::egui::{
 };
 use egui::text_selection::text_cursor_state::is_word_char;
 use vidcut_project::letters::Letters;
-use vidcut_project::model::TitlePart;
+use vidcut_project::model::{ClipId, TitlePart};
 use vidcut_project::rich;
 
 const UNDO_KEPT: usize = 100;
@@ -262,15 +262,15 @@ struct Step {
     anchor: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Hash)]
 enum Kind {
     Title,
-    Node,
+    Node(String),
 }
 
 #[derive(Debug)]
 pub(crate) struct Typing {
-    pub(crate) clip: String,
+    pub(crate) clip: ClipId,
     kind: Kind,
     part: Option<TitlePart>,
     caret: usize,
@@ -344,21 +344,21 @@ fn part_bounds(text: &str, part: Option<TitlePart>) -> (usize, usize) {
 }
 
 impl Typing {
-    pub(crate) fn new(clip: &str, press: Option<Pos2>) -> Self {
+    pub(crate) fn new(clip: ClipId, press: Option<Pos2>) -> Self {
         Self::of(Kind::Title, None, clip, press)
     }
 
-    pub(crate) fn line(clip: &str, part: TitlePart, press: Option<Pos2>) -> Self {
+    pub(crate) fn line(clip: ClipId, part: TitlePart, press: Option<Pos2>) -> Self {
         Self::of(Kind::Title, Some(part), clip, press)
     }
 
-    pub(super) fn node(clip: &str, press: Option<Pos2>) -> Self {
-        Self::of(Kind::Node, None, clip, press)
+    pub(super) fn node(clip: ClipId, node: &str, press: Option<Pos2>) -> Self {
+        Self::of(Kind::Node(node.to_string()), None, clip, press)
     }
 
-    fn of(kind: Kind, part: Option<TitlePart>, clip: &str, press: Option<Pos2>) -> Self {
+    fn of(kind: Kind, part: Option<TitlePart>, clip: ClipId, press: Option<Pos2>) -> Self {
         Self {
-            clip: clip.to_string(),
+            clip,
             kind,
             part,
             caret: usize::MAX,
@@ -680,7 +680,7 @@ impl Typing {
         outline: [Pos2; 4],
         area: Option<Rect>,
     ) -> (Option<String>, bool) {
-        let id = ui.scope_id().with(("title-text", &self.clip));
+        let id = ui.scope_id().with(("title-text", &self.kind, self.clip));
         let over = Rect::from_points(&outline).expand(CARET * 2.0);
         let resp = ui.interact(area.unwrap_or(over), id, Sense::click_and_drag());
         if resp.hover_pos().is_some_and(|p| over.contains(p)) {
@@ -725,7 +725,7 @@ impl Typing {
         let ends = laid.caret_ends(self.caret);
         match self.kind {
             Kind::Title => self.paint_title(ui, &painter, laid, ends),
-            Kind::Node => {
+            Kind::Node(_) => {
                 laid.brackets(&painter, self.range(), Stroke::new(CARET / 2.0, BRACKET));
                 painter.line_segment(ends, Stroke::new(CARET, Color32::WHITE));
                 let top = Rect::from_center_size(ends[0], Vec2::splat(CARET * 2.5));
@@ -773,7 +773,7 @@ impl Typing {
 mod tests {
     use super::{Laid, Typing, part_bounds};
     use eframe::egui::{Key, Modifiers, Pos2, Rect, pos2};
-    use vidcut_project::model::TitlePart;
+    use vidcut_project::model::{ClipId, TitlePart};
 
     fn empty_laid() -> Laid {
         Laid::new(
@@ -787,7 +787,7 @@ mod tests {
 
     #[test]
     fn tab_key_inserts_tab_in_title_edit() {
-        let mut typing = Typing::new("c1", None);
+        let mut typing = Typing::new(ClipId::new(1), None);
         typing.to(1, false);
         let mut text = "AB".to_string();
         let done = typing.key(&mut text, &empty_laid(), Key::Tab, Modifiers::NONE);
@@ -800,7 +800,7 @@ mod tests {
     fn lower_third_upper_line_edit_stays_inside_upper_line() {
         let mut text = "TITLE\nSample".to_string();
         assert_eq!(part_bounds(&text, Some(TitlePart::Upper)), (0, 5));
-        let mut typing = Typing::line("c1", TitlePart::Upper, None);
+        let mut typing = Typing::line(ClipId::new(1), TitlePart::Upper, None);
         typing.to(5, false);
         let laid = empty_laid();
         typing.key(&mut text, &laid, Key::Delete, Modifiers::NONE);
@@ -818,7 +818,7 @@ mod tests {
     fn lower_third_lower_line_edit_stays_inside_lower_line() {
         let mut text = "TITLE\nSample".to_string();
         assert_eq!(part_bounds(&text, Some(TitlePart::Lower)), (6, 12));
-        let mut typing = Typing::line("c1", TitlePart::Lower, None);
+        let mut typing = Typing::line(ClipId::new(1), TitlePart::Lower, None);
         typing.to(6, false);
         let laid = empty_laid();
         typing.key(&mut text, &laid, Key::Backspace, Modifiers::NONE);

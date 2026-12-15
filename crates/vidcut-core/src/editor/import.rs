@@ -9,8 +9,8 @@ use vidcut_commands::{ImportMode, OneOrMany};
 use vidcut_edit::{ops, validate};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
-    Bus, Clip, ClipFilter, Compound, Format, Grade, GradeTool, Marker, Marks, Media, MediaInfo,
-    Project, SubtitleTrack, Timeline, TimelineSettings, Transition, Vca,
+    Bus, Clip, ClipFilter, ClipId, Compound, Format, Grade, GradeTool, Marker, Marks, Media,
+    MediaInfo, Project, SubtitleTrack, Timeline, TimelineSettings, Transition, Vca,
 };
 use vidcut_project::renumber::Moved;
 use vidcut_project::shared::SharedVec;
@@ -353,7 +353,7 @@ pub(super) struct Joined<'a> {
     groups: HashMap<String, String>,
     compounds: HashMap<String, String>,
     nested: HashMap<String, &'a Timeline>,
-    clips: HashMap<String, String>,
+    clips: HashMap<ClipId, ClipId>,
     unshared: bool,
     lost: BTreeSet<&'static str>,
     others: Vec<(String, String)>,
@@ -659,7 +659,7 @@ impl<'a> Joined<'a> {
 
     fn filter(&self, t: &mut Timeline) {
         if let ClipFilter::Selected { clips } = &mut t.clip_filter {
-            clips.retain_mut(|id| self.clips.get(id).map(|new| id.clone_from(new)).is_some());
+            clips.retain_mut(|id| self.clips.get(id).map(|new| *id = *new).is_some());
         }
     }
 
@@ -789,11 +789,12 @@ pub(super) fn place_imported(
     keep_ids: bool,
     joined: &mut Joined,
     warnings: &mut Vec<String>,
-) -> Result<(Vec<String>, Vec<String>)> {
+) -> Result<(Vec<ClipId>, Vec<String>)> {
     let mut taken: HashSet<String> = HashSet::new();
+    let mut taken_clips: HashSet<ClipId> = HashSet::new();
     if keep_ids {
         for t in &p.tracks {
-            taken.extend(t.every_clip().map(|c| c.id.clone()));
+            taken_clips.extend(t.every_clip().map(|c| c.id));
             taken.extend(t.transitions.iter().map(|x| x.id.clone()));
         }
     }
@@ -802,7 +803,7 @@ pub(super) fn place_imported(
 
     let mut clips = Vec::new();
     let mut loose = Vec::new();
-    let mut made: HashMap<usize, (String, &str)> = HashMap::new();
+    let mut made: HashMap<usize, (ClipId, &str)> = HashMap::new();
     let mut links = ops::linked::Relink::new(p);
     for c in &t.clips {
         let mut clip = c.clip.clone();
@@ -815,14 +816,14 @@ pub(super) fn place_imported(
         if !fits {
             continue;
         }
-        clip.id = match keep_ids && !clip.id.is_empty() && taken.insert(clip.id.clone()) {
+        clip.id = match keep_ids && c.own && taken_clips.insert(clip.id) {
             true => clip.id,
             false => p.alloc_clip_id(),
         };
         if c.own {
-            (joined.clips).insert(c.clip.id.clone(), clip.id.clone());
+            (joined.clips).insert(c.clip.id, clip.id);
         } else {
-            loose.push(clip.id.clone());
+            loose.push(clip.id);
         }
         clip.link = c.link.map(|l| links.of(l));
         clip.linked_at = clip.link.and(clip.linked_at);
@@ -855,8 +856,8 @@ pub(super) fn place_imported(
             }
             clip.compound = Some(id);
         }
-        clips.push(clip.id.clone());
-        made.insert(c.key, (clip.id.clone(), &c.track));
+        clips.push(clip.id);
+        made.insert(c.key, (clip.id, &c.track));
         put_imported(p, &c.track, c, clip)?;
         placed.insert(&c.track);
     }
@@ -870,15 +871,15 @@ pub(super) fn place_imported(
     ops::linked::link_blocks(p, &loose);
     ops::motion::remap_follows(p, &clips, false, &joined.clips);
     if !t.has_audio_tracks {
-        let pictures: Vec<String> = clips
+        let pictures: Vec<ClipId> = clips
             .iter()
-            .filter(|id| {
+            .copied()
+            .filter(|&id| {
                 p.find_clip(id).is_some_and(|(ti, ci)| {
                     let c = &p.tracks.at(ti).clips[ci];
                     c.video && !c.is_block()
                 })
             })
-            .cloned()
             .collect();
         let sounds = ops::linked::with_sound(p, pictures.clone(), &ops::Source::default())?;
         clips.extend(sounds.into_iter().skip(pictures.len()));
@@ -910,8 +911,8 @@ pub(super) fn place_imported(
             .transitions
             .push(Transition {
                 id,
-                from: from.map(|f| f.0.clone()),
-                to: to.map(|g| g.0.clone()),
+                from: from.map(|f| f.0),
+                to: to.map(|g| g.0),
                 before: x.before,
                 after: x.after,
                 otio: x.otio.clone().into(),
@@ -1100,13 +1101,13 @@ pub(super) fn unpack_compound(
 
 pub(super) fn fill_contents(
     p: &mut Project,
-    ids: &[String],
+    ids: &[ClipId],
     env: &dyn Env,
     at: Lookup,
     joined: &mut Joined,
     warnings: &mut Vec<String>,
 ) {
-    let ids: HashSet<&String> = ids.iter().collect();
+    let ids: HashSet<ClipId> = ids.iter().copied().collect();
     let mut seen = HashSet::new();
     let pending: Vec<(String, String)> = p
         .tracks
@@ -1115,8 +1116,12 @@ pub(super) fn fill_contents(
         .filter_map(|c| {
             let cid = c.compound.as_ref()?;
             let k = p.compound(cid)?;
-            (k.tracks.is_empty() && k.kept_otio.is_some() && seen.insert(cid.clone()))
-                .then(|| (cid.clone(), p.clip_name(c).unwrap_or_else(|| c.id.clone())))
+            (k.tracks.is_empty() && k.kept_otio.is_some() && seen.insert(cid.clone())).then(|| {
+                (
+                    cid.clone(),
+                    p.clip_name(c).unwrap_or_else(|| c.id.to_string()),
+                )
+            })
         })
         .collect();
     for (cid, label) in pending {
@@ -1166,12 +1171,12 @@ pub(super) fn marked_span(
 
 pub(super) fn decompose(
     p: &mut Project,
-    id: &str,
+    id: ClipId,
     env: &dyn Env,
     (at, import): (Lookup, bool),
     joined: &mut Joined,
     warnings: &mut Vec<String>,
-) -> Result<Vec<String>> {
+) -> Result<Vec<ClipId>> {
     let (ti, ci) = p
         .find_clip(id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
@@ -1187,7 +1192,7 @@ pub(super) fn decompose(
         .ok_or_else(|| Error::invalid(format!("{id} isn't a compound clip")))?;
     if !import {
         for pid in ops::compound::block_of(p, id) {
-            if let Some((pi, _)) = p.find_clip(&pid)
+            if let Some((pi, _)) = p.find_clip(pid)
                 && p.tracks.at(pi).locked
             {
                 return Err(Error::invalid(format!(
@@ -1207,7 +1212,7 @@ pub(super) fn decompose(
     Ok(made)
 }
 
-pub(super) fn finish_decompose(id: &str, block: &Clip, warnings: &mut Vec<String>) {
+pub(super) fn finish_decompose(id: ClipId, block: &Clip, warnings: &mut Vec<String>) {
     if let Some(e) = &block.effects {
         warnings.push(format!(
             "{id}'s own effects were dropped: {}",
@@ -1436,12 +1441,12 @@ pub(super) fn import_timeline(p: &mut Project, import: &Import, env: &dyn Env) -
     while flatten && !pending.is_empty() {
         let mut next = Vec::new();
         for id in pending {
-            if p.find_clip(&id).is_none() {
+            if p.find_clip(id).is_none() {
                 continue;
             }
-            let mut gone = vec![id.clone()];
-            gone.extend(p.tied(&id));
-            let made = decompose(p, &id, env, (at, true), &mut joined, &mut warnings)?;
+            let mut gone = vec![id];
+            gone.extend(p.tied(id));
+            let made = decompose(p, id, env, (at, true), &mut joined, &mut warnings)?;
             clips.retain(|c| !gone.contains(c));
             next.extend(compounds_among(p, &made));
             clips.extend(made);
@@ -1470,17 +1475,14 @@ pub(super) fn import_timeline(p: &mut Project, import: &Import, env: &dyn Env) -
     Ok(result)
 }
 
-pub(super) fn compounds_among(p: &Project, ids: &[String]) -> Vec<String> {
-    let all: HashSet<&str> = p
+pub(super) fn compounds_among(p: &Project, ids: &[ClipId]) -> Vec<ClipId> {
+    let all: HashSet<ClipId> = p
         .tracks
         .every_clip()
         .filter(|c| c.compound.is_some())
-        .map(|c| c.id.as_str())
+        .map(|c| c.id)
         .collect();
-    ids.iter()
-        .filter(|id| all.contains(id.as_str()))
-        .cloned()
-        .collect()
+    ids.iter().filter(|id| all.contains(id)).copied().collect()
 }
 
 pub(super) fn same_file(r: &otio::MediaRef, m: &Media) -> bool {

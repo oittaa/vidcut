@@ -23,7 +23,7 @@ mod text_modifiers;
 pub(crate) use controls::Inspector;
 use controls::{KeyClick, key_buttons, link_toggle, mark};
 pub(crate) use controls::{
-    group, key_diamond, label, next_key, reset, shape, switched_fold, switched_group,
+    group, key_diamond, label, next_key, plain_shape, reset, shape, switched_fold, switched_group,
 };
 pub(crate) use effects::{NodeEffectAct, node_effect_controls};
 pub(crate) use fields::Shape;

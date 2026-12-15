@@ -12,10 +12,10 @@ pub struct Transition {
     pub id: String,
     /// The clip before the cut; none for a gap.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub from: Option<String>,
+    pub from: Option<ClipId>,
     /// The clip after the cut; none for a gap.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub to: Option<String>,
+    pub to: Option<ClipId>,
     /// Frames it covers before the cut (OTIO's `in_offset`) and after it
     /// (`out_offset`).
     pub before: i64,

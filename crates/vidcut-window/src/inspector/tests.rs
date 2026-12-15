@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod suite {
     use serde_json::json;
+    use vidcut_project::model::ClipId;
     use vidcut_project::model::EffectType;
     use vidcut_project::model::EffectValue;
 
@@ -230,7 +231,7 @@ mod suite {
         track.clips.push(c);
         p.tracks.push(track);
         let sound = Sound {
-            id: "c1".into(),
+            id: ClipId::new(1),
             stored: 0.0,
             gain: 0.0,
             muted: false,
@@ -498,7 +499,7 @@ mod suite {
             t.clips.push(c);
         }
         p.tracks.push(t);
-        assert!(paced_clip(&p, "c1").is_some());
-        assert!(paced_clip(&p, "c2").is_none());
+        assert!(paced_clip(&p, ClipId::new(1)).is_some());
+        assert!(paced_clip(&p, ClipId::new(2)).is_none());
     }
 }

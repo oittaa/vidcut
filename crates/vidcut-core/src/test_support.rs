@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::editor::GeneratedProxy;
@@ -12,7 +13,7 @@ use vidcut_project::analysis::{AudioLevels, Loudness, PictureStats};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::folder::Folder;
 use vidcut_project::model::{
-    AudioInfo, ImageSequence, Media, MediaInfo, Project, Settings, VideoInfo, proxy_size,
+    AudioInfo, ClipId, ImageSequence, Media, MediaInfo, Project, Settings, VideoInfo, proxy_size,
 };
 use vidcut_project::sources::Sources;
 use vidcut_project::time::Rational;
@@ -544,7 +545,7 @@ impl Fixture {
     }
 
     fn try_req(&mut self, req: Value) -> Result<Response> {
-        let env = Envelope::from_json(req).map_err(Error::usage)?;
+        let env = Envelope::from_json(req)?;
         self.editor.apply(env, &self.env, None)
     }
 
@@ -568,52 +569,57 @@ impl Fixture {
         e
     }
 
-    pub(crate) fn v1(&self) -> Vec<(String, i64, i64, i64)> {
+    pub(crate) fn v1(&self) -> Vec<(ClipId, i64, i64, i64)> {
         self.editor
             .project()
             .track("V1")
             .unwrap()
             .clips
             .iter()
-            .map(|c| (c.id.clone(), c.start, c.duration, c.source_in))
+            .map(|c| (c.id, c.start, c.duration, c.source_in))
             .collect()
     }
 
-    pub(crate) fn track(&self, id: &str) -> Vec<(String, i64, i64, i64)> {
+    pub(crate) fn track(&self, id: &str) -> Vec<(ClipId, i64, i64, i64)> {
         self.editor
             .project()
             .track(id)
             .map(|t| {
                 t.clips
                     .iter()
-                    .map(|c| (c.id.clone(), c.start, c.duration, c.source_in))
+                    .map(|c| (c.id, c.start, c.duration, c.source_in))
                     .collect()
             })
             .unwrap_or_default()
     }
 
-    pub(crate) fn sound(&self, id: &str) -> Option<(i64, i64)> {
+    pub(crate) fn sound(&self, id: ClipId) -> Option<(i64, i64)> {
         let p = self.editor.project();
-        std::iter::once(id.to_string())
+        std::iter::once(id)
             .chain(p.tied(id))
-            .filter_map(|x| p.find_clip(&x))
+            .filter_map(|x| p.find_clip(x))
             .filter(|&(ti, _)| p.tracks.at(ti).kind == vidcut_project::model::TrackKind::Audio)
             .map(|(ti, ci)| p.tracks.at(ti).clips[ci].clone())
             .map(|c| (c.start, c.end()))
             .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
     }
 
-    pub(crate) fn append(&mut self, media: &str, a: i64, b: i64) -> String {
+    pub(crate) fn append(&mut self, media: &str, a: i64, b: i64) -> ClipId {
         let r = self.ok(json!({"method": "edit.append", "params": {"media": media, "range": format!("{a}f..{b}f")}}));
-        r.result["clip"].as_str().unwrap().to_string()
+        ClipId::deserialize(&r.result["clip"]).unwrap()
     }
 
-    pub(crate) fn append_on(&mut self, media: &str, track: &str, a: i64, b: i64) -> String {
+    pub(crate) fn append_on(&mut self, media: &str, track: &str, a: i64, b: i64) -> ClipId {
         let r = self.ok(json!({"method": "edit.append", "params": {"media": media, "track": track, "range": format!("{a}f..{b}f")}}));
-        r.result["clip"].as_str().unwrap().to_string()
+        ClipId::deserialize(&r.result["clip"]).unwrap()
     }
 }
 
-pub(crate) fn row(id: &str, start: i64, duration: i64, source_in: i64) -> (String, i64, i64, i64) {
-    (id.to_string(), start, duration, source_in)
+pub(crate) fn row(
+    id: ClipId,
+    start: i64,
+    duration: i64,
+    source_in: i64,
+) -> (ClipId, i64, i64, i64) {
+    (id, start, duration, source_in)
 }

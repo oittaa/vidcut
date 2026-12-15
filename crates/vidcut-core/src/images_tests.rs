@@ -2,7 +2,7 @@ use serde_json::json;
 
 use crate::editor::{Editor, History};
 use crate::test_support::{Fixture, media_info, row, still_info};
-use vidcut_project::model::{Project, Settings};
+use vidcut_project::model::{ClipId, Project, Settings};
 use vidcut_project::time::Rational;
 
 fn req(method: &str, params: serde_json::Value) -> serde_json::Value {
@@ -58,5 +58,11 @@ fn a_stills_head_trims_before_its_source_start() {
         "edit.trim",
         json!({"clip": "c3", "edge": "head", "by": -10, "ripple": true}),
     ));
-    assert_eq!(f.v1(), vec![row("c1", 0, 50, 0), row("c3", 50, 135, -10)]);
+    assert_eq!(
+        f.v1(),
+        vec![
+            row(ClipId::new(1), 0, 50, 0),
+            row(ClipId::new(3), 50, 135, -10)
+        ]
+    );
 }

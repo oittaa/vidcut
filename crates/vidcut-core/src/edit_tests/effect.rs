@@ -14,7 +14,7 @@ fn cst_gamma_changes_auto_toggle_ootf_and_preserve_explicit_overrides() {
         let e = &f
             .editor
             .project()
-            .clip(&clip)
+            .clip(clip)
             .unwrap()
             .picture
             .as_ref()

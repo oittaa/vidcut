@@ -1,5 +1,5 @@
 use crate::bridge::Picked;
-use crate::inspector::shape;
+
 use crate::workspace::Workspace;
 use eframe::egui;
 use eframe::egui::Align;
@@ -12,15 +12,15 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::Weak;
 use vidcut_commands::KeyframeFilter;
-use vidcut_project::model::Clip;
-use vidcut_project::model::Cue;
+use vidcut_project::model::KeyHolder;
 use vidcut_project::model::KeyParam;
 use vidcut_project::model::Project;
 
 use super::curves::row_pitch;
 use super::lanes::{ParamMenu, filter_lanes, param_menu};
 use super::model::{
-    GROUP_H, Group, Lane, Plot, Shift, TRACK_H, TRAY_ROWS, active_tray_clip, group_of, groups_of,
+    GROUP_H, Group, Holder, Lane, Plot, Shift, TRACK_H, TRAY_ROWS, active_tray_clip, group_of,
+    groups_of,
 };
 
 #[derive(Clone, Copy, Default)]
@@ -38,27 +38,27 @@ impl Rows {
 
 pub(super) struct Tray {
     project: Weak<Project>,
-    order: Picked,
+    order: Picked<KeyHolder>,
     filter: KeyframeFilter,
     params: Vec<KeyParam>,
     closed: Vec<Group>,
-    clips: Vec<String>,
+    clips: Vec<KeyHolder>,
     before: Vec<Rows>,
     rows: usize,
     menu: OnceCell<ParamMenu>,
 }
 
 impl Tray {
-    fn holders<'a>(&'a self, p: &'a Project) -> impl Iterator<Item = Clip> + 'a {
-        self.clips.iter().filter_map(|id| p.key_holder(id))
+    fn holders<'a>(&'a self, p: &'a Arc<Project>) -> impl Iterator<Item = Holder> + 'a {
+        self.clips.iter().filter_map(|id| Holder::of(p, id))
     }
 
-    pub(super) fn menu(&self, p: &Project) -> &ParamMenu {
+    pub(super) fn menu(&self, p: &Arc<Project>) -> &ParamMenu {
         self.menu
             .get_or_init(|| param_menu(Some(p), self.holders(p)))
     }
 
-    pub(super) fn groups(&self, p: &Project) -> Vec<Group> {
+    pub(super) fn groups(&self, p: &Arc<Project>) -> Vec<Group> {
         let mut out = Vec::new();
         for g in self.holders(p).flat_map(|c| groups_of(&c)) {
             if !out.contains(&g) {
@@ -77,9 +77,9 @@ impl Tray {
 }
 
 impl Workspace {
-    pub(super) fn tray_clip(&self, p: &Project) -> Option<Clip> {
+    pub(super) fn tray_clip(&self, p: &Arc<Project>) -> Option<Holder> {
         let order = &self.snap.selection.order;
-        active_tray_clip(order, self.keys.clip.as_deref()).find_map(|id| p.key_holder(id))
+        active_tray_clip(order, self.keys.clip.as_ref()).find_map(|id| Holder::of(p, id))
     }
 
     pub(super) fn tray(&mut self, p: &Arc<Project>) -> Rc<Tray> {
@@ -95,7 +95,7 @@ impl Workspace {
         if let Some(kept) = kept {
             return kept.clone();
         }
-        let count = |clip: &Clip| {
+        let count = |clip: &Holder| {
             let mut groups: Vec<(Group, usize)> = Vec::new();
             for lane in filter_lanes(Some(p), clip, e.tray_filter, &e.picked_params) {
                 let group = group_of(lane.param);
@@ -109,13 +109,10 @@ impl Workspace {
         let (mut at, mut rows) = (Rows::default(), 0);
         let (mut clips, mut before) = (Vec::new(), vec![at]);
         for id in order {
-            let groups = match p.clip(id) {
-                Some(clip) => count(clip),
-                None => match p.cue(id).map(Cue::as_clip) {
-                    Some(clip) => count(&clip),
-                    None => continue,
-                },
+            let Some(clip) = Holder::of(p, id) else {
+                continue;
             };
+            let groups = count(&clip);
             at.heads += 1 + groups.len();
             rows += 1 + groups.len();
             for (group, n) in groups {
@@ -159,9 +156,9 @@ impl Workspace {
     pub(super) fn tray_rows(
         &mut self,
         ui: &mut egui::Ui,
-        p: &Project,
+        p: &Arc<Project>,
         tray: &Tray,
-        active: (&Clip, &[Lane], Option<&Shift>),
+        active: (&Holder, &[Lane], Option<&Shift>),
         plot: Plot,
     ) {
         egui::ScrollArea::vertical()
@@ -177,7 +174,7 @@ impl Workspace {
                     .and_then(|b| tray.clips.iter().position(|id| *id == b.clip))
                     .filter(|i| !shown.contains(i));
                 for i in shown.chain(boxed) {
-                    let Some(c) = p.key_holder(&tray.clips[i]) else {
+                    let Some(c) = Holder::of(p, &tray.clips[i]) else {
                         continue;
                     };
                     let rows = Rangef::new(area.top() + top(i), area.top() + top(i + 1));
@@ -188,9 +185,9 @@ impl Workspace {
                     let ui = &mut ui.new_child(place);
                     self.name_row(ui, p, &c, plot);
                     let (clip, lanes, shift) = active;
-                    let frame = shape(p, &c);
+                    let frame = c.shape(p);
                     if c.id == clip.id {
-                        let held = self.keys.clip.as_deref() == Some(c.id.as_str());
+                        let held = self.keys.clip.as_ref() == Some(&c.id);
                         let shift = shift.filter(|_| held);
                         self.key_rows(ui, &c, lanes, plot, &frame, shift);
                     } else {

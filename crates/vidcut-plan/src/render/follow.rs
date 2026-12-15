@@ -2,7 +2,8 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use vidcut_project::model::{
-    Clip, ClipAt, ClipScaling, Grade, GradeWindow, PathFollow, Picture, Project, WindowTrack,
+    Clip, ClipAt, ClipId, ClipScaling, Grade, GradeWindow, PathFollow, Picture, Project,
+    WindowTrack,
 };
 use vidcut_project::motion::{FollowPose, FollowedPath};
 use vidcut_project::nesting::Run;
@@ -23,7 +24,7 @@ impl<'a> Mates<'a> {
         Self { p, within: None }
     }
 
-    fn clip(self, id: &str) -> Option<&'a Clip> {
+    fn clip(self, id: ClipId) -> Option<&'a Clip> {
         let Some((within, own)) = self.within else {
             return self.p.clip(id);
         };
@@ -52,14 +53,14 @@ fn resolve_follow_inner(
     span: (i64, i64),
     default_ref: i64,
     hold: bool,
-    visited: &mut HashSet<String>,
+    visited: &mut HashSet<ClipId>,
 ) -> Option<FollowedPath> {
-    if !follow.active() || span.1 <= span.0 || !visited.insert(follow.clip.clone()) {
+    if !follow.active() || span.1 <= span.0 || !visited.insert(follow.clip) {
         return None;
     }
     let out = (|| {
         let p = m.p;
-        let s = m.clip(&follow.clip)?;
+        let s = m.clip(follow.clip)?;
         let pattern = (s
             .picture
             .as_ref()?
@@ -357,7 +358,7 @@ pub fn follow_for(
 
 fn follow_at(m: Mates, c: &Clip, follow: Option<&PathFollow>, at: i64) -> Option<FollowedPath> {
     let follow = follow.filter(|f| f.active())?;
-    let mut visited = HashSet::from([c.id.clone()]);
+    let mut visited = HashSet::from([c.id]);
     resolve_follow_inner(m, follow, (at, at + 1), c.start, true, &mut visited)
 }
 
@@ -370,7 +371,7 @@ pub fn window_follow_matrix(
     let follow = w.follow.as_ref().filter(|f| f.active())?;
     let default_ref = clip
         .map(|c| c.start)
-        .or_else(|| p.clip(&follow.clip).map(|c| c.start))
+        .or_else(|| p.clip(follow.clip).map(|c| c.start))
         .unwrap_or(at);
     let ref_t = follow.reference.unwrap_or(default_ref);
     let m = Mates::open(p);
@@ -423,7 +424,7 @@ fn grade_follows(
                 continue;
             };
             let ref_default = default_ref
-                .or_else(|| m.clip(&follow.clip).map(|c| c.start))
+                .or_else(|| m.clip(follow.clip).map(|c| c.start))
                 .unwrap_or(span.0);
             let ref_t = follow.reference.unwrap_or(ref_default);
             let Some(fp) = resolve_follow(m, follow, (span.0, end), ref_default, true) else {
@@ -458,7 +459,7 @@ pub(super) fn attach_beside(m: Mates, c: &Clip, own: &mut Placed, span: (i64, i6
         return;
     }
     if let Some(follow) = own.picture.follow.as_ref().filter(|f| f.active()) {
-        let mut visited = HashSet::from([c.id.clone()]);
+        let mut visited = HashSet::from([c.id]);
         own.follow = resolve_follow_inner(m, follow, span, c.start, true, &mut visited);
     }
     if let Some(comp) = own.picture.composition.as_mut() {

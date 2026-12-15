@@ -22,7 +22,7 @@ fn capture_bakes_media_color_and_flags_and_roundtrips_global() {
     let p = f.editor.project();
     let reg = capture(
         p,
-        &a,
+        a,
         Some("Grade Look".into()),
         Some(vec![
             ClipAttribute::Opacity,
@@ -61,7 +61,7 @@ fn capture_includes_speed_when_retimed_and_rejects_remove_only_attributes() {
     }));
     let normal = capture(
         f.editor.project(),
-        &b,
+        b,
         None,
         None,
         PasteKeyTiming::Maintain,
@@ -78,7 +78,7 @@ fn capture_includes_speed_when_retimed_and_rejects_remove_only_attributes() {
     }));
     let retimed = capture(
         f.editor.project(),
-        &a,
+        a,
         None,
         None,
         PasteKeyTiming::Maintain,
@@ -95,7 +95,7 @@ fn capture_includes_speed_when_retimed_and_rejects_remove_only_attributes() {
     ] {
         let err = capture(
             f.editor.project(),
-            &b,
+            b,
             None,
             Some(vec![bad]),
             PasteKeyTiming::Maintain,

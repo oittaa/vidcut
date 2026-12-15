@@ -1,4 +1,4 @@
-use vidcut_commands::PictureCommand;
+use vidcut_commands::{ClipRef, PictureCommand};
 #[test]
 fn picture_analyze_lens_sets_distortion_and_enables_tool() {
     use crate::test_support::Fixture;
@@ -20,7 +20,7 @@ fn picture_analyze_lens_sets_distortion_and_enables_tool() {
     let pic = f
         .editor
         .project()
-        .clip(&cid)
+        .clip(cid)
         .unwrap()
         .picture
         .as_ref()
@@ -45,7 +45,7 @@ fn lens_looks_and_keyed_analyze_match_trimmed_and_middle_frames() {
         "params": { "clips": cid, "param": "distortion", "value": 0.1, "at": "0f" }
     }));
     let at_five = Request::Picture(PictureCommand::PictureAnalyzeLens {
-        clips: OneOrMany::One(cid.clone()),
+        clips: OneOrMany::One(ClipRef::Id(cid)),
         at: None,
     });
     let trimmed = crate::editor::lens_looks(f.editor.project(), &at_five, Some(5));
@@ -63,14 +63,14 @@ fn lens_looks_and_keyed_analyze_match_trimmed_and_middle_frames() {
         [1.0, 0.0],
     ));
     let mut pic_with_comp = with_comp
-        .clip(&cid)
+        .clip(cid)
         .unwrap()
         .picture
         .as_deref()
         .cloned()
         .unwrap_or_default();
     pic_with_comp.composition = Some(comp);
-    let (ti, ci) = with_comp.find_clip(&cid).unwrap();
+    let (ti, ci) = with_comp.find_clip(cid).unwrap();
     with_comp.tracks.clip_mut(ti, ci).picture =
         Some(vidcut_project::shared::Shared::new(pic_with_comp));
     let looks_comp = crate::editor::lens_looks(&with_comp, &at_five, Some(5));
@@ -90,7 +90,7 @@ fn lens_looks_and_keyed_analyze_match_trimmed_and_middle_frames() {
     let pic = f
         .editor
         .project()
-        .clip(&cid)
+        .clip(cid)
         .unwrap()
         .picture
         .as_ref()
@@ -135,5 +135,5 @@ fn picture_resize_filter_sets_clears_and_resolves_project_fallback() {
         "method": "picture.set",
         "params": { "clips": cid, "resize_filter": "project" }
     }));
-    assert!(f.editor.project().clip(&cid).unwrap().picture.is_none());
+    assert!(f.editor.project().clip(cid).unwrap().picture.is_none());
 }

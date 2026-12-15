@@ -1,14 +1,14 @@
 use std::collections::HashSet;
 
 use crate::lookup::linked;
-use crate::model::{Compound, Project, TrackClip};
+use crate::model::{ClipId, Compound, Project, TrackClip};
 use crate::nesting::length;
 use crate::time::rescale;
 
-pub fn nestable(p: &Project, ids: &[String]) -> HashSet<String> {
+pub fn nestable(p: &Project, ids: &[ClipId]) -> HashSet<ClipId> {
     linked::with_ties(p, ids)
         .into_iter()
-        .filter(|id| {
+        .filter(|&id| {
             p.find_clip(id)
                 .is_some_and(|(ti, _)| !p.tracks.at(ti).locked)
         })

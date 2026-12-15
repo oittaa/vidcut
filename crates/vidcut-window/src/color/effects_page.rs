@@ -14,8 +14,8 @@ use vidcut_project::effect_keys::Keyed;
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::lru::Lru;
 use vidcut_project::model::{
-    Background, BackgroundFill, Clip, Composition, Copied, CopiedNode, EffectValue, Mask, Merge,
-    Node, Pattern, PatternKind, Project, TextLayout, TextPlus, Tool, ToolType,
+    Background, BackgroundFill, Clip, ClipId, Composition, Copied, CopiedNode, EffectValue, Mask,
+    Merge, Node, Pattern, PatternKind, Project, TextLayout, TextPlus, Tool, ToolType,
 };
 use vidcut_project::motion::Area;
 use vidcut_project::place::{Figure, MaskBase, Outline, Shaping, turned};
@@ -156,8 +156,8 @@ pub(crate) struct EffectsPage {
     pub(super) nodes: Vec<String>,
     loose: bool,
     pub(super) element: u8,
-    seen: Option<String>,
-    viewed: Lru<String, [Option<String>; 2], VIEWERS_KEPT>,
+    seen: Option<ClipId>,
+    viewed: Lru<ClipId, [Option<String>; 2], VIEWERS_KEPT>,
     pub(super) shown: Viewers,
     active_viewer: Option<usize>,
     viewer_rects: [Option<Rect>; 2],
@@ -189,7 +189,7 @@ pub(crate) struct EffectsPage {
     pub(super) tracker: super::window_tracker::TrackerPalette,
     pub(super) grade_nodes: Vec<u32>,
     pub(super) grade_loose: bool,
-    pub(super) grade_seen: Option<(String, GradeOf, Option<String>)>,
+    pub(super) grade_seen: Option<(String, GradeOf, Option<ClipId>)>,
     pub(super) grade_left: Lru<(String, GradeOf), u32, GRADES_LEFT_KEPT>,
     pub(super) grade_coming: Option<(u32, Instant)>,
     pub(super) ripple_base: Option<((GradeOf, u32), Copied<CopiedNode>)>,
@@ -208,9 +208,9 @@ pub(crate) struct EffectsPage {
     graph: NodeView<String>,
     asked: Vec<(Answer, Then)>,
     renaming: Option<Renaming>,
-    replacing: Option<(String, String)>,
+    replacing: Option<(ClipId, String)>,
     select_tool: SelectTool,
-    spot: Option<(String, [f64; 2])>,
+    spot: Option<(ClipId, [f64; 2])>,
     copied: Vec<Node>,
     away: Option<Away>,
     view: (f64, f64),
@@ -363,7 +363,7 @@ impl EffectsPage {
 
 struct Alone {
     rev: u64,
-    clip: String,
+    clip: ClipId,
     wanted: Composition,
     project: Arc<Project>,
 }
@@ -381,9 +381,8 @@ impl Run {
     }
 }
 
-#[derive(Default)]
 struct Away {
-    clip: String,
+    clip: ClipId,
     at: f64,
     run: Option<Run>,
     landing: Option<Instant>,
@@ -398,7 +397,7 @@ enum Zoom {
 }
 
 struct Held {
-    clip: String,
+    clip: ClipId,
     node: String,
     grip: Grip,
     composition: Composition,
@@ -441,7 +440,7 @@ enum TextEdge {
 }
 
 struct Boxed {
-    clip: String,
+    clip: ClipId,
     node: String,
     pattern: usize,
     edge: Edge,
@@ -553,7 +552,7 @@ struct Shown {
 }
 
 struct Renaming {
-    clip: String,
+    clip: ClipId,
     queue: Vec<String>,
     name: String,
     focus: bool,
@@ -739,7 +738,7 @@ fn command(method: &str, params: Value) -> Value {
     json!({ "method": method, "params": params })
 }
 
-fn join_command(clip: &str, (dst, which): (&str, NodeInput), src: Option<&str>) -> Value {
+fn join_command(clip: ClipId, (dst, which): (&str, NodeInput), src: Option<&str>) -> Value {
     let mut params = json!({ "clip": clip, "node": dst, "input": which });
     if let Some(src) = src {
         params["from"] = json!(src);
@@ -747,7 +746,7 @@ fn join_command(clip: &str, (dst, which): (&str, NodeInput), src: Option<&str>) 
     command("comp.connect", params)
 }
 
-fn linked(comp: &Composition, clip: &str, l: &Link<String>) -> Vec<Value> {
+fn linked(comp: &Composition, clip: ClipId, l: &Link<String>) -> Vec<Value> {
     let new = match (&l.anchor, &l.spot) {
         (End::Output(src, _), Spot::Knot(End::Input(dst, s))) => {
             Some((dst.clone(), which(*s), src.clone()))
@@ -1231,7 +1230,7 @@ fn draw_grips(painter: &egui::Painter, f: &Figure, spots: &[(Grip, Pos2)], turni
 }
 
 impl Workspace {
-    pub(crate) fn effects_clip(&self) -> Option<String> {
+    pub(crate) fn effects_clip(&self) -> Option<ClipId> {
         let p = self.project()?;
         crate::viewer::placing::topmost_by(p, self.snap.timeline.position, takes_effects)
     }
@@ -1271,7 +1270,7 @@ impl Workspace {
         let p = self.project_shared().ok_or("Open a project first")?;
         let clip = self
             .effects_clip()
-            .and_then(|id| p.clip(&id))
+            .and_then(|id| p.clip(id))
             .ok_or("There is no clip at the playhead")?;
         let c = stored_composition(clip);
         if let Some(missing) = nodes.iter().find(|n| c.node(n).is_none()) {
@@ -1285,7 +1284,7 @@ impl Workspace {
         self.color.loose = !active && !kept.is_empty();
         self.color.nodes = kept;
         self.color.path_pick = None;
-        self.color.seen = Some(clip.id.clone());
+        self.color.seen = Some(clip.id);
         Ok(())
     }
 
@@ -1295,7 +1294,7 @@ impl Workspace {
         }
         let mut c = stored_composition(clip);
         self.inspector.node_preview(&mut c, self.page_at() as f64);
-        self.inspector.typed_text_plus(&mut c, &clip.id);
+        self.inspector.typed_text_plus(&mut c, clip.id);
         c
     }
 
@@ -1413,7 +1412,7 @@ impl Workspace {
             self.color.view = (0.0, 1.0);
             self.leave_inspector();
         }
-        if let Some(id) = self.color.seen.clone() {
+        if let Some(id) = self.color.seen {
             let now = self.viewers_now();
             if self.color.viewed.peek(&id) != Some(&now) {
                 self.color.viewed.insert(id, now);
@@ -1448,7 +1447,7 @@ impl Workspace {
                     .collect()
             });
             if let Then::Renamed(old) = &then
-                && let Some(id) = self.color.seen.clone()
+                && let Some(id) = self.color.seen
                 && let Some(viewed) = self.color.viewed.get_mut(&id)
             {
                 for v in viewed.iter_mut().filter(|v| v.as_ref() == Some(old)) {
@@ -1488,7 +1487,7 @@ impl Workspace {
 
     pub(crate) fn page_clip(&self) -> Option<(Clip, Composition)> {
         let p = self.project()?;
-        let c = p.clip(&self.effects_clip()?)?.clone();
+        let c = p.clip(self.effects_clip()?)?.clone();
         let comp = stored_composition(&c);
         Some((c, comp))
     }
@@ -1718,7 +1717,7 @@ impl Workspace {
 
     fn paste_node(&mut self) {
         let clip = self.effects_clip();
-        let spot = (self.color.spot.as_ref()).filter(|(c, _)| Some(c) == clip.as_ref());
+        let spot = (self.color.spot.as_ref()).filter(|(c, _)| Some(*c) == clip);
         let to = match (self.color.picked(), spot) {
             (Some(after), _) => json!({ "after": after }),
             (None, Some((_, at))) => json!({ "place": at }),
@@ -1758,7 +1757,7 @@ impl Workspace {
             return;
         }
         self.color.replacing = None;
-        if apply && self.effects_clip().as_deref() == Some(clip.as_str()) {
+        if apply && self.effects_clip() == Some(clip) {
             self.paste_to(json!({ "replace": name }));
         }
     }
@@ -1888,7 +1887,7 @@ impl Workspace {
         let p = self.project_shared();
         let clip = self
             .effects_clip()
-            .and_then(|id| p.as_ref().and_then(|p| p.clip(&id)).cloned());
+            .and_then(|id| p.as_ref().and_then(|p| p.clip(id)).cloned());
         if let (Some(p), Some(c)) = (&p, &clip) {
             self.page_tick(ui.ctx(), p, c);
         }
@@ -1957,7 +1956,7 @@ impl Workspace {
             Vec2::splat(TITLE - 4.0),
         );
         if let (Some(name), Some(p), Some(c)) = (node, p, clip) {
-            let clip_name = p.clip_name(c).unwrap_or_else(|| c.id.clone());
+            let clip_name = p.clip_name(c).unwrap_or_else(|| c.id.to_string());
             let font = FontId::proportional(13.0);
             let strong = painter.layout_no_wrap(format!("{name}  "), font.clone(), colors.text);
             let faint = painter.layout_no_wrap(clip_name, font, colors.text_dim);
@@ -2044,14 +2043,14 @@ impl Workspace {
             return Some(a.project.clone());
         }
         let mut q = (*p).clone();
-        if let Some((ti, ci)) = q.find_clip(&c.id) {
+        if let Some((ti, ci)) = q.find_clip(c.id) {
             let mut x = q.tracks.clip_mut(ti, ci);
             x.picture.get_or_insert_with(Default::default).composition = Some(comp.clone());
         }
         let project = Arc::new(q);
         self.color.alone[side] = Some(Alone {
             rev: p.rev,
-            clip: c.id.clone(),
+            clip: c.id,
             wanted: comp.clone(),
             project: project.clone(),
         });
@@ -2071,7 +2070,7 @@ impl Workspace {
             return;
         };
         let cells = drawer.cells(&mut self.color.cells, ui.ctx());
-        let Some(size) = cells.engine.node_size(side, &shown, (&c.id, node)) else {
+        let Some(size) = cells.engine.node_size(side, &shown, (c.id, node)) else {
             return;
         };
         let ppp = ui.ctx().pixels_per_point();
@@ -2314,7 +2313,7 @@ impl Workspace {
                     area.center[1] - area.size[1] / 2.0,
                 ];
                 self.color.boxed = Some(Boxed {
-                    clip: clip.id.clone(),
+                    clip: clip.id,
                     node: name.clone(),
                     pattern: k,
                     edge,
@@ -2325,7 +2324,7 @@ impl Workspace {
                     handle,
                     sent: None,
                 });
-                self.inspector.pick_pattern(&clip.id, name, k);
+                self.inspector.pick_pattern(clip.id, name, k);
             }
         }
         let Some(b) = self
@@ -2553,7 +2552,7 @@ impl Workspace {
                 .min_by(|a, b| a.2.total_cmp(&b.2));
             if let Some((s, grip, _)) = near {
                 self.color.held = Some(Held {
-                    clip: clip.id.clone(),
+                    clip: clip.id,
                     node: s.name.clone(),
                     grip,
                     composition: comp.clone(),
@@ -2729,7 +2728,7 @@ impl Workspace {
 
     fn page_source(&self) -> Option<(Arc<Project>, Clip)> {
         let p = self.project_shared()?;
-        let c = p.clip(&self.effects_clip()?)?.clone();
+        let c = p.clip(self.effects_clip()?)?.clone();
         Some((p, c))
     }
 
@@ -2777,7 +2776,7 @@ impl Workspace {
             let t = f.time(n);
             let held = f.at(t) != n;
             self.color.away = (away || held).then(|| Away {
-                clip: c.id.clone(),
+                clip: c.id,
                 at: n as f64,
                 run: None,
                 landing: Some(Instant::now()),
@@ -2790,9 +2789,11 @@ impl Workspace {
             self.send("player.pause", json!({ "viewer": "timeline" }));
         }
         self.color.away = Some(Away {
-            clip: c.id.clone(),
+            clip: c.id,
             at: n as f64,
-            ..Away::default()
+            run: None,
+            landing: None,
+            on: None,
         });
     }
 
@@ -2831,7 +2832,7 @@ impl Workspace {
                 _ => at,
             } as f64;
             self.color.away = Some(Away {
-                clip: c.id.clone(),
+                clip: c.id,
                 at: from,
                 run: Some(Run {
                     speed,
@@ -2843,7 +2844,7 @@ impl Workspace {
             });
         } else if (head && speed > 0.0) || (tail && speed < 0.0) {
             self.color.away = Some(Away {
-                clip: c.id.clone(),
+                clip: c.id,
                 at: at as f64,
                 run: Some(Run {
                     speed,
@@ -2869,7 +2870,7 @@ impl Workspace {
     fn hand_off(&mut self, c: &Clip, f: &Frames, n: i64, speed: f64) {
         let t = f.time(n);
         self.color.away = Some(Away {
-            clip: c.id.clone(),
+            clip: c.id,
             at: n as f64,
             run: None,
             landing: Some(Instant::now()),
@@ -3182,7 +3183,7 @@ impl Workspace {
         let p = self.project_shared();
         let clip = self
             .effects_clip()
-            .and_then(|id| p.as_ref().and_then(|p| p.clip(&id)).cloned());
+            .and_then(|id| p.as_ref().and_then(|p| p.clip(id)).cloned());
         let Some(clip) = clip else {
             node_editor::empty(ui, "No clip at the playhead");
             return;
@@ -3195,7 +3196,7 @@ impl Workspace {
         let mut menu: Option<(MenuAct, String)> = None;
         let mut paste_here = false;
         let graph = Graph {
-            salt: format!("effects-node-{}", clip.id),
+            salt: egui::IdSalt::new(("effects-node", clip.id)),
             tiles: comp.nodes.iter().map(|n| tile(n, &viewed)).collect(),
             wires: joins(&comp),
             selected: &self.color.nodes,
@@ -3259,14 +3260,14 @@ impl Workspace {
             self.send("gui.nodes", json!({ "nodes": nodes, "active": active }));
         }
         if let Some(at) = done.spot {
-            self.color.spot = Some((clip.id.clone(), at));
+            self.color.spot = Some((clip.id, at));
         }
-        if paste_here && let Some((_, at)) = self.color.spot.clone() {
+        if paste_here && let Some((_, at)) = self.color.spot {
             self.paste_to(json!({ "place": at }));
         }
         let commands = done
             .link
-            .map(|l| linked(&comp, &clip.id, &l))
+            .map(|l| linked(&comp, clip.id, &l))
             .unwrap_or_default();
         self.send_all(commands, "Join Nodes");
         let moves = done
@@ -3311,7 +3312,7 @@ impl Workspace {
             Some((name, Pick::Only)) => self.send("gui.nodes", json!({ "nodes": [name] })),
             None if done.clicked => match done.unlink {
                 Some((to, s)) => {
-                    let off = join_command(&clip.id, (&to, which(s)), None);
+                    let off = join_command(clip.id, (&to, which(s)), None);
                     self.send_all(vec![off], "Join Nodes");
                 }
                 None if !self.color.nodes.is_empty() => {

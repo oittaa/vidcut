@@ -1,7 +1,7 @@
 use eframe::egui;
 use egui_phosphor::regular::CHECK;
 use serde_json::json;
-use vidcut_project::model::{Clip, GradeVersion, Project, VersionKind};
+use vidcut_project::model::{Clip, ClipId, GradeVersion, Project, VersionKind};
 
 use crate::dialog;
 use crate::workspace::Workspace;
@@ -10,7 +10,7 @@ use vidcut_project::lookup::group_versions;
 
 struct Naming {
     group: Option<String>,
-    clips: Vec<String>,
+    clips: Vec<ClipId>,
     kind: VersionKind,
     version: Option<usize>,
     text: String,
@@ -156,7 +156,7 @@ fn kind_items(ui: &mut egui::Ui, l: &Listed, kind: VersionKind, act: &mut Option
 pub(crate) fn version_items(
     ui: &mut egui::Ui,
     p: &Project,
-    (clip, clip_mode): (&str, bool),
+    (clip, clip_mode): (ClipId, bool),
     act: &mut Option<VersionAct>,
 ) {
     let Some(c) = p.clip(clip) else {
@@ -187,11 +187,11 @@ pub(crate) fn version_items(
 }
 
 impl Workspace {
-    pub(crate) fn version_act(&mut self, act: VersionAct, (clip, clips): (String, Vec<String>)) {
+    pub(crate) fn version_act(&mut self, act: VersionAct, (clip, clips): (ClipId, Vec<ClipId>)) {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let Some(c) = p.clip(&clip) else {
+        let Some(c) = p.clip(clip) else {
             return;
         };
         let l = listed(&p, c);

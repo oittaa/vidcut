@@ -2,7 +2,7 @@ use crate::test_support::Fixture;
 use serde_json::json;
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::keyframes::PictureValue;
-use vidcut_project::model::{Effect, EffectValue};
+use vidcut_project::model::{ClipId, Effect, EffectValue};
 
 fn req(method: &str, params: serde_json::Value) -> serde_json::Value {
     json!({ "method": method, "params": params })
@@ -23,7 +23,7 @@ fn linear_zoom_through_keyframes_add_is_a_quarter_at_frame_15() {
     let picture = f
         .editor
         .project()
-        .clip("c1")
+        .clip(ClipId::new(1))
         .and_then(|c| c.picture.clone())
         .unwrap_or_default();
     assert_eq!(picture.scale_at(15.0), [0.25, 0.25]);
@@ -47,7 +47,7 @@ fn strength() -> serde_json::Value {
 fn effect(f: &Fixture) -> Effect {
     f.editor
         .project()
-        .clip("c1")
+        .clip(ClipId::new(1))
         .and_then(|c| c.picture.clone())
         .map(|p| p.effects[0].clone())
         .expect("an effect")
@@ -163,7 +163,12 @@ fn a_retime_keeps_an_effect_key_at_its_place_in_the_clip() {
         "keyframes.add",
         json!({"clips": "c1", "param": strength(), "at": 10}),
     ));
-    let old = f.editor.project().clip("c1").expect("a clip").clone();
+    let old = f
+        .editor
+        .project()
+        .clip(ClipId::new(1))
+        .expect("a clip")
+        .clone();
     let mut new = old.clone();
     new.source_in = 30;
     let mut e = effect(&f);
@@ -259,7 +264,7 @@ fn pan_keyframes_add_and_interpolate() {
         "keyframes.add",
         json!({"clips": "c2", "param": "pan", "at": 20, "value": 50.0}),
     ));
-    let clip = f.editor.project().clip("c2").expect("a clip");
+    let clip = f.editor.project().clip(ClipId::new(2)).expect("a clip");
     assert_eq!(clip.pan_at(10.0), Some(0.0));
 }
 
@@ -313,7 +318,7 @@ fn pan_keyframes_copy_and_paste() {
         "keyframes.paste",
         json!({"clips": "c2", "at": 40, "keyframes": copied["keyframes"]}),
     ));
-    let clip = f.editor.project().clip("c2").expect("a clip");
+    let clip = f.editor.project().clip(ClipId::new(2)).expect("a clip");
     assert_eq!(
         (clip.pan_at(40.0), clip.pan_at(60.0)),
         (Some(-50.0), Some(50.0))
@@ -339,7 +344,7 @@ fn pan_keyframes_set_adds_ease_handle() {
     let a = f
         .editor
         .project()
-        .clip("c2")
+        .clip(ClipId::new(2))
         .unwrap()
         .audio
         .as_ref()
@@ -362,7 +367,7 @@ fn pan_keyframes_remove_clears_all_keys() {
     assert!(
         f.editor
             .project()
-            .clip("c2")
+            .clip(ClipId::new(2))
             .and_then(|c| c.audio.as_ref())
             .is_some_and(|a| a.pan_keys.is_empty())
     );
@@ -376,7 +381,7 @@ fn a_pan_keyframe_past_the_edge_goes_to_the_edge() {
         "keyframes.add",
         json!({"clips": "c2", "param": "pan", "at": 0, "value": 120.0}),
     ));
-    let clip = f.editor.project().clip("c2").expect("a clip");
+    let clip = f.editor.project().clip(ClipId::new(2)).expect("a clip");
     assert_eq!(clip.pan_at(0.0), Some(100.0));
 }
 
@@ -405,7 +410,7 @@ fn clip_set_pan_with_at_adds_keyframe_without_overwriting_pan() {
         "clip.set",
         json!({"clips": "c1", "pan": 100.0, "at": 20}),
     ));
-    let c = f.editor.project().clip("c2").expect("a clip");
+    let c = f.editor.project().clip(ClipId::new(2)).expect("a clip");
     let a = c.audio.as_ref().expect("audio");
     assert_eq!((a.pan, c.pan_at(10.0)), (-20.0, Some(0.0)));
 }
@@ -429,7 +434,7 @@ fn clip_set_gain_db_with_at_places_keyframe_on_content_frame() {
     let keys = &f
         .editor
         .project()
-        .clip("c2")
+        .clip(ClipId::new(2))
         .unwrap()
         .audio
         .as_ref()
@@ -467,7 +472,7 @@ fn scale_skew_bilinearly_maps_keys_and_handles_and_rejects_collisions() {
     let keys = &f
         .editor
         .project()
-        .clip("c1")
+        .clip(ClipId::new(1))
         .unwrap()
         .picture
         .as_ref()

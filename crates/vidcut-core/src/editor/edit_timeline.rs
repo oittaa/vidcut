@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use vidcut_commands::{EditCommand, MoveMode, PictureCommand, Request, SourceParams};
 use vidcut_edit::ops::{self, ClipProps, Source};
 use vidcut_project::error::{Error, Result};
-use vidcut_project::model::{Clip, Copied, Project};
+use vidcut_project::model::{Clip, ClipId, Copied, Project};
 use vidcut_project::time::TimeSpec;
 
 use super::looks::*;
@@ -66,7 +66,7 @@ pub(super) fn try_edit(
                 }
                 let edit = ids
                     .iter()
-                    .filter_map(|id| p.clip(id))
+                    .filter_map(|id| p.clip(*id))
                     .map(|c| c.start - lead.max(0))
                     .min()
                     .unwrap_or(start);
@@ -608,7 +608,7 @@ pub(super) fn try_edit(
             Request::Edit(EditCommand::EditRaise { clip, at, keep_row }) => {
                 let id = resolve_any_clip(p, clip, playhead)?;
                 let at = at.as_ref().map(|t| resolve(p, t, playhead)).transpose()?;
-                json!({ "track": ops::layers::raise(p, &id, at, *keep_row)? })
+                json!({ "track": ops::layers::raise(p, id, at, *keep_row)? })
             }
             Request::Edit(EditCommand::EditFlattenLayers {}) => {
                 json!({ "tracks": ops::layers::flatten(p)? })
@@ -616,7 +616,7 @@ pub(super) fn try_edit(
             Request::Edit(EditCommand::EditReplace { clip, onto }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 let onto = resolve_clip(p, onto, playhead)?;
-                ops::move_replace(p, &id, &onto)?;
+                ops::move_replace(p, id, onto)?;
                 Value::Null
             }
             Request::Edit(EditCommand::EditTrim {
@@ -639,7 +639,7 @@ pub(super) fn try_edit(
                     ));
                 }
                 let id = resolve_clip(p, clip, playhead)?;
-                let c = p.clip(&id).expect("resolved").clone();
+                let c = p.clip(id).expect("resolved").clone();
                 let edge_at = match edge {
                     Edge::Head => c.start,
                     Edge::Tail => c.end(),
@@ -649,11 +649,11 @@ pub(super) fn try_edit(
                     (None, Some(to)) => ctx(p, playhead).resolve_from(to, edge_at)? - edge_at,
                     _ => return Err(Error::usage("edit.trim needs exactly one of `by` and `to`")),
                 };
-                let mut edges = vec![(id.clone(), *edge)];
+                let mut edges = vec![(id, *edge)];
                 for w in with {
                     edges.push((resolve_clip(p, &w.clip, playhead)?, w.edge));
                 }
-                let ids: Vec<String> = edges.iter().map(|(x, _)| x.clone()).collect();
+                let ids: Vec<ClipId> = edges.iter().map(|(x, _)| *x).collect();
                 let shift = match edge {
                     Edge::Head => -delta,
                     Edge::Tail => delta,
@@ -661,7 +661,7 @@ pub(super) fn try_edit(
                 let before = layered.then(|| ops::layers::before(p));
                 ops::linked::apart(p, *alone, &ids, |p| match across {
                     true => ops::trim_across(p, &edges, shift),
-                    false => ops::trim(p, &id, *edge, delta, *ripple),
+                    false => ops::trim(p, id, *edge, delta, *ripple),
                 })?;
                 if let Some(before) = before {
                     ops::layers::trimmed(p, before);
@@ -676,13 +676,13 @@ pub(super) fn try_edit(
             }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 let delta = length(p, by)?;
-                let near = lookup::linked::touching(p, &id);
-                ops::linked::apart(p, *alone, &near, |p| ops::roll(p, &id, *edge, delta))?;
+                let near = lookup::linked::touching(p, id);
+                ops::linked::apart(p, *alone, &near, |p| ops::roll(p, id, *edge, delta))?;
                 Value::Null
             }
             Request::Edit(EditCommand::TakeCreate { clip }) => {
                 let id = resolve_clip(p, clip, playhead)?;
-                ops::takes::create(p, &id)?;
+                ops::takes::create(p, id)?;
                 Value::Null
             }
             Request::Edit(EditCommand::TakeAdd {
@@ -701,17 +701,17 @@ pub(super) fn try_edit(
                 }))
                 .map_err(|e| Error::usage(e.to_string()))?;
                 let src = source(p, &params)?;
-                let n = ops::takes::add(p, &id, &src)?;
+                let n = ops::takes::add(p, id, &src)?;
                 json!({ "take": n })
             }
             Request::Edit(EditCommand::TakeSelect { clip, take }) => {
                 let id = resolve_clip(p, clip, playhead)?;
-                ops::takes::select(p, &id, *take)?;
+                ops::takes::select(p, id, *take)?;
                 Value::Null
             }
             Request::Edit(EditCommand::TakeRemove { clip, take }) => {
                 let id = resolve_clip(p, clip, playhead)?;
-                ops::takes::remove(p, &id, *take)?;
+                ops::takes::remove(p, id, *take)?;
                 Value::Null
             }
             Request::Edit(EditCommand::TakeSlip { clip, take, by }) => {
@@ -719,29 +719,29 @@ pub(super) fn try_edit(
                 let n = match take {
                     Some(n) => *n,
                     None => p
-                        .clip(&id)
+                        .clip(id)
                         .and_then(|c| c.takes.as_ref())
                         .map_or(0, |t| t.current),
                 };
                 let delta = length(p, by)?;
-                ops::takes::slip(p, &id, n, delta)?;
+                ops::takes::slip(p, id, n, delta)?;
                 Value::Null
             }
             Request::Edit(EditCommand::TakeRipple { clip, on }) => {
                 let id = resolve_clip(p, clip, playhead)?;
-                ops::takes::set_ripple(p, &id, *on)?;
+                ops::takes::set_ripple(p, id, *on)?;
                 Value::Null
             }
             Request::Edit(EditCommand::TakeFinalize { clip }) => {
                 let id = resolve_clip(p, clip, playhead)?;
-                ops::takes::finalize(p, &id)?;
+                ops::takes::finalize(p, id)?;
                 Value::Null
             }
             Request::Edit(EditCommand::EditSlip { clip, by, alone }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 let delta = length(p, by)?;
-                let one = [id.clone()];
-                ops::linked::apart(p, *alone, &one, |p| ops::slip(p, &id, delta))?;
+                let one = [id];
+                ops::linked::apart(p, *alone, &one, |p| ops::slip(p, id, delta))?;
                 Value::Null
             }
             Request::Edit(EditCommand::EditSlide {
@@ -752,8 +752,8 @@ pub(super) fn try_edit(
             }) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 let delta = length(p, by)?;
-                let near: Vec<String> = (ids.iter())
-                    .flat_map(|id| lookup::linked::touching(p, id))
+                let near: Vec<ClipId> = (ids.iter())
+                    .flat_map(|id| lookup::linked::touching(p, *id))
                     .collect();
                 ops::linked::apart(p, *alone, &near, |p| ops::slide(p, &ids, delta, *attached))?;
                 Value::Null
@@ -785,7 +785,7 @@ pub(super) fn try_edit(
                         )?;
                         let speech = speech_settings(p, *detect, *speech_threshold, min_speech)?;
                         let mut parts = Vec::new();
-                        for id in &lookup::linked::sounds(p, &ids) {
+                        for id in lookup::linked::sounds(p, &ids) {
                             let c = p.clip(id).expect("resolved");
                             let mute = c.is_block() && c.audio.is_none();
                             if mute || c.is_frozen() {
@@ -800,7 +800,7 @@ pub(super) fn try_edit(
                                 *download,
                             )?;
                             if !found.is_empty() {
-                                parts.push((id.clone(), found));
+                                parts.push((id, found));
                             }
                         }
                         parts
@@ -837,7 +837,7 @@ pub(super) fn try_edit(
                 let mut cuts = Vec::new();
                 let mut created = Vec::new();
                 for id in &ids {
-                    let c = p.clip(id).expect("resolved");
+                    let c = p.clip(*id).expect("resolved");
                     if c.is_block() || c.is_frozen() {
                         continue;
                     }
@@ -846,14 +846,14 @@ pub(super) fn try_edit(
                     |&(f, score)| json!({ "clip": id, "frame": f, "tc": tc(f), "score": score }),
                 ));
                     let at: Vec<i64> = found.iter().map(|c| c.0).collect();
-                    created.extend(ops::split_clip(p, id, &at)?);
+                    created.extend(ops::split_clip(p, *id, &at)?);
                 }
                 json!({ "cuts": cuts, "created": created })
             }
             Request::Edit(EditCommand::EditAudioRoll { clip, edge, by }) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 let delta = length(p, by)?;
-                ops::audio_roll(p, &id, *edge, delta)?;
+                ops::audio_roll(p, id, *edge, delta)?;
                 Value::Null
             }
             Request::Edit(EditCommand::EditResync { clip, how, at, gap }) => {
@@ -868,7 +868,7 @@ pub(super) fn try_edit(
                     }
                     None => return Err(Error::usage("edit.resync needs `clip` for this `how`")),
                 };
-                ops::linked::resync(p, &id, *how, *gap)?;
+                ops::linked::resync(p, id, *how, *gap)?;
                 json!({ "clip": id })
             }
             Request::Edit(EditCommand::ClipLink { clips }) => {
@@ -909,11 +909,11 @@ pub(super) fn try_edit(
             }) => {
                 let at = resolve(p, at, playhead)?;
                 let ids = resolve_clips(p, clips, playhead)?;
-                let near: Vec<String> = ids
+                let near: Vec<ClipId> = ids
                     .iter()
-                    .flat_map(|id| lookup::linked::touching(p, id))
+                    .flat_map(|id| lookup::linked::touching(p, *id))
                     .filter(|x| {
-                        p.find_clip(x)
+                        p.find_clip(*x)
                             .is_some_and(|(ti, _)| !p.tracks.at(ti).locked)
                     })
                     .collect();
@@ -976,7 +976,7 @@ pub(super) fn try_edit(
                 alone,
             }) => {
                 let id = resolve_clip(p, clip, playhead)?;
-                let c = p.clip(&id).expect("resolved").clone();
+                let c = p.clip(id).expect("resolved").clone();
                 let edge_at = match edge {
                     Edge::Head => c.start,
                     Edge::Tail => c.end(),
@@ -988,7 +988,7 @@ pub(super) fn try_edit(
                     ops::Refit::of(p, *ripple, false)
                 };
                 ops::linked::apart(p, *alone, std::slice::from_ref(&id), |p| {
-                    ops::speed::rate_stretch(p, &id, *edge, to, fit, *keyframes)
+                    ops::speed::rate_stretch(p, id, *edge, to, fit, *keyframes)
                 })?;
                 Value::Null
             }
@@ -1168,9 +1168,9 @@ pub(super) fn try_edit(
                 let source: Vec<Clip> = match (from, copied) {
                     (Some(r), None) => {
                         let id = resolve_clip(p, r, playhead)?;
-                        std::iter::once(id.clone())
-                            .chain(p.tied(&id))
-                            .filter_map(|x| p.clip(&x).cloned())
+                        std::iter::once(id)
+                            .chain(p.tied(id))
+                            .filter_map(|x| p.clip(x).cloned())
                             .collect()
                     }
                     (None, Some(t)) => {
@@ -1216,14 +1216,14 @@ pub(super) fn try_edit(
                 let (target, limit) = ops::normalize::checked(*mode, *target, *peak_limit)?;
                 let mut measured = Vec::new();
                 for id in &ids {
-                    let plan = vidcut_plan::render::sound_alone(p, id)?;
+                    let plan = vidcut_plan::render::sound_alone(p, *id)?;
                     let gain_db = p
-                        .clip(id)
+                        .clip(*id)
                         .and_then(|c| c.audio.as_ref())
                         .map_or(0.0, |a| a.top_db());
                     let loudness = env.loudness(&plan)?;
                     measured.push(ops::normalize::Measured {
-                        id: id.clone(),
+                        id: *id,
                         gain_db,
                         level: ops::normalize::level(*mode, &loudness),
                         peak: loudness.true_peak.is_finite().then_some(loudness.true_peak),
@@ -1232,7 +1232,7 @@ pub(super) fn try_edit(
                 let mut out = Vec::new();
                 for n in ops::normalize::gains(&measured, target, limit, *relative) {
                     let (ti, ci) = p
-                        .find_clip(&n.id)
+                        .find_clip(n.id)
                         .ok_or_else(|| Error::not_found(format!("no clip {}", n.id)))?;
                     match p.tracks.clip_mut(ti, ci).audio.as_mut() {
                         Some(a) if a.is_keyed() => a.raise(n.gain_db - n.from_db),

@@ -492,7 +492,7 @@ fn tile_key(ctx: &egui::Context, m: &Media, frame: i64, px: f32) -> Option<(brid
     let height = super::tiles::tile_height(px * ctx.pixels_per_point());
     let width = (height as f32 * aspect).round().max(1.0) as u32;
     let key = bridge::TileKey {
-        media: m.id.clone(),
+        of: bridge::Tiled::Media(m.id.clone()),
         frame,
         height,
     };

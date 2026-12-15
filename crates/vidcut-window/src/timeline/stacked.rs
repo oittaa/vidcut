@@ -9,7 +9,7 @@ use eframe::egui::{
 use egui_phosphor::regular as icon;
 use serde_json::json;
 use vidcut_commands::{GuiPanel, Page, Request, StackedTimelineAction, TimelineCommand};
-use vidcut_project::model::{Project, TrackClip, TrackView};
+use vidcut_project::model::{ClipId, Project, TrackClip, TrackView};
 
 use super::board::Shown;
 use super::geometry::{Heights, Hit, NEW_TRACK_STRIP, Rows, SNAP_PX, Scale, Snap, hit_rows};
@@ -69,7 +69,7 @@ pub(super) struct PaneGeo {
 pub(super) struct CrossDrag {
     pub(super) source_timeline: String,
     pub(super) from_source: bool,
-    pub(super) clips: Vec<String>,
+    pub(super) clips: Vec<ClipId>,
     pub(super) lead_track: TrackRef,
     pub(super) grab_offset: i64,
     pub(super) len: i64,
@@ -116,7 +116,7 @@ pub(crate) struct StackedTimelines {
     pub(super) source_scroll: f64,
     pub(super) source_ppf: f64,
     pub(super) source_rows_lift: f32,
-    pub(super) source_selection: Picked,
+    pub(super) source_selection: Picked<ClipId>,
     pub(super) source_focused: bool,
     pub(super) tab_drag: Option<(usize, usize)>,
     pub(super) cross_drag: Option<CrossDrag>,
@@ -951,7 +951,7 @@ impl Workspace {
     pub(super) fn cross_pane_drop_from_active(
         &mut self,
         p: &Project,
-        clips: &[String],
+        clips: &[ClipId],
         from_track: &str,
         (grab, len): (f64, i64),
         (pos, released): (Pos2, bool),
@@ -1622,7 +1622,7 @@ impl Workspace {
             } else {
                 vec![clip]
             };
-            self.timeline.stacked.source_selection = held.iter().cloned().chain(group).collect();
+            self.timeline.stacked.source_selection = held.iter().copied().chain(group).collect();
         } else if out.clicked_empty {
             self.timeline.stacked.source_focused = true;
             self.timeline.stacked.source_selection.clear();
@@ -1691,7 +1691,7 @@ impl Workspace {
         (mut scroll, mut ppf, mut lift): (f64, f64, f32),
         playhead: i64,
         playhead_color: Color32,
-        selected_ids: &Picked,
+        selected_ids: &Picked<ClipId>,
         salt: impl std::hash::Hash + std::fmt::Debug,
         read_only: bool,
         pane_idx: Option<usize>,
@@ -1900,27 +1900,27 @@ impl Workspace {
                 let (track, hit) = hit_rows(view, &rows, &scale, press);
                 if let Hit::Clip(cid) = hit
                     && let Some(lead_track) = track.as_deref().and_then(TrackRef::of)
-                    && let Some(c) = view.clip(&cid)
+                    && let Some(c) = view.clip(cid)
                 {
                     let mut clips = if read_only && selected_ids.contains(&cid) {
                         self.timeline.stacked.source_selection.to_vec()
                     } else if self.linked_selection() {
-                        lookup::linked::with_ties(view, std::slice::from_ref(&cid))
+                        lookup::linked::with_ties(view, &[cid])
                     } else {
-                        vec![cid.clone()]
+                        vec![cid]
                     };
                     if clips.is_empty() {
-                        clips.push(cid.clone());
+                        clips.push(cid);
                     }
                     let start = clips
                         .iter()
-                        .filter_map(|x| view.clip(x))
+                        .filter_map(|&x| view.clip(x))
                         .map(|x| x.start)
                         .min()
                         .unwrap_or(c.start);
                     let end = clips
                         .iter()
-                        .filter_map(|x| view.clip(x))
+                        .filter_map(|&x| view.clip(x))
                         .map(vidcut_project::model::Clip::end)
                         .max()
                         .unwrap_or(c.end());
@@ -2193,7 +2193,7 @@ struct SecondaryOut {
     ppf: f64,
     lift: f32,
     ruler_seek: Option<i64>,
-    clicked_clip: Option<(String, bool)>,
+    clicked_clip: Option<(ClipId, bool)>,
     clicked_empty: bool,
     started_drag: Option<CrossDrag>,
 }

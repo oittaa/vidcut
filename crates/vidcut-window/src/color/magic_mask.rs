@@ -8,7 +8,8 @@ use egui_phosphor::regular as icon;
 use serde_json::{Map, Value, json};
 use vidcut_commands::{Envelope, GradePalette, Page};
 use vidcut_project::model::{
-    Clip, Grade, MagicMask, MaskClick, MaskFinesse, MaskQuality, MorphMode, MorphShape, Project,
+    Clip, ClipId, Grade, MagicMask, MaskClick, MaskFinesse, MaskQuality, MorphMode, MorphShape,
+    Project,
 };
 
 use crate::bridge;
@@ -1013,7 +1014,7 @@ impl Workspace {
         self.mask_ask(vec![("grade.mask.clear", Self::mask_target(of, n, extra))]);
     }
 
-    pub(crate) fn mask_overlay(&self) -> Option<(String, u32)> {
+    pub(crate) fn mask_overlay(&self) -> Option<(ClipId, u32)> {
         let open = self.desk.page == Page::Color && self.color.palette == GradePalette::MagicMask;
         if !open || !self.color.mask.overlay {
             return None;
@@ -1023,9 +1024,9 @@ impl Workspace {
         let GradeOf::Clip(id, layer) = &of else {
             return None;
         };
-        let picture = self.project()?.clip(id)?.picture.clone()?;
+        let picture = self.project()?.clip(*id)?.picture.clone()?;
         let whole = picture.grade.as_ref()?;
-        Some((id.clone(), whole.stacked_node(*layer, n)))
+        Some((*id, whole.stacked_node(*layer, n)))
     }
 
     pub(crate) fn mask_controls(&mut self, ui: &egui::Ui, resp: &Response, picture: Rect) -> bool {

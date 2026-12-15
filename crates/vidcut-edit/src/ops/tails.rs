@@ -9,37 +9,32 @@ use super::{
 use vidcut_project::error::Result;
 use vidcut_project::lookup;
 use vidcut_project::lookup::{check_source, locate, main_index};
-use vidcut_project::model::{Clip, Edge, Project};
+use vidcut_project::model::{Clip, ClipId, Edge, Project};
 
 pub(super) struct Tail {
-    pub id: String,
+    pub id: ClipId,
     pub by: i64,
     pub gap: i64,
     pub own: Vec<Clip>,
 }
 
 impl Tail {
-    pub(crate) fn new(p: &Project, id: &str, by: i64, gap: i64) -> Self {
+    pub(crate) fn new(p: &Project, id: ClipId, by: i64, gap: i64) -> Self {
         let mut own = Vec::new();
         for id in p.tied(id) {
-            if let Some(c) = p.clip(&id).filter(|_| by > 0) {
+            if let Some(c) = p.clip(id).filter(|_| by > 0) {
                 let mut form = c.clone();
                 form.duration += by;
                 form = in_media(p, form, "at this length").unwrap_or_else(|_| c.clone());
                 own.extend((form.duration < c.duration + by).then_some(form));
             }
         }
-        Self {
-            id: id.to_string(),
-            by,
-            gap,
-            own,
-        }
+        Self { id, by, gap, own }
     }
 }
 
 struct Grown {
-    id: String,
+    id: ClipId,
     by: i64,
 }
 
@@ -52,7 +47,7 @@ fn longer(p: &Project, (ti, ci): (usize, usize), by: i64) -> Result<i64> {
 
 fn grow(p: &mut Project, grown: Vec<Grown>) {
     for Grown { id, by } in grown {
-        if let Some((ti, ci)) = p.find_clip(&id) {
+        if let Some((ti, ci)) = p.find_clip(id) {
             let mut c = p.tracks.clips_mut(ti).remove(ci);
             c.duration += by;
             clear_range(p, ti, c.start, c.end());
@@ -66,21 +61,21 @@ fn take_own(p: &mut Project, tails: &mut [Tail]) -> Result<Vec<Taken>> {
     let mut ids = Vec::new();
     for tail in tails {
         for form in std::mem::take(&mut tail.own) {
-            ids.push((form.id.clone(), tail.id.clone()));
+            ids.push((form.id, tail.id));
             forms.push(form);
         }
     }
     let mut own = linked::take(p, &ids)?;
     for (part, form) in own.iter_mut().zip(forms) {
         part.clip = form;
-        part.clip.start -= p.clip(&part.lead).map_or(0, |c| c.start);
+        part.clip.start -= p.clip(part.lead).map_or(0, |c| c.start);
     }
     Ok(own)
 }
 
 fn fit_beside(p: &mut Project, mut own: Vec<Taken>) {
     for part in &mut own {
-        part.clip.start += p.clip(&part.lead).map_or(0, |c| c.start);
+        part.clip.start += p.clip(part.lead).map_or(0, |c| c.start);
     }
     fit_in(p, own);
 }
@@ -94,7 +89,7 @@ pub(super) fn fit_in(p: &mut Project, parts: Vec<Taken>) {
             None => over.extend(part.clip.from_zero().map(|clip| (ti, clip))),
         }
     }
-    let ids = over.iter().map(|(_, clip)| clip.id.clone()).collect();
+    let ids = over.iter().map(|(_, clip)| clip.id).collect();
     for (ti, clip) in over {
         place(p, ti, clip);
     }
@@ -113,8 +108,7 @@ fn between(c: &Clip, (from, until): (i64, i64)) -> Option<Clip> {
 
 fn room(p: &Project, ti: usize, part: &Taken, later: &Later) -> (i64, i64) {
     let row = p.tracks.at(ti);
-    let at = |id: &Option<String>| row.index_of(id.as_deref()?);
-    let [before, after] = part.beside.each_ref().map(at);
+    let [before, after] = part.beside.map(|id| row.index_of(id?));
     let next = after.or(before.map(|k| k + 1));
     let next = next.unwrap_or(match part.beside[1] {
         Some(_) => 0,
@@ -127,34 +121,34 @@ fn room(p: &Project, ti: usize, part: &Taken, later: &Later) -> (i64, i64) {
     (from, until)
 }
 
-fn share_track(p: &Project, id: &str) -> bool {
+fn share_track(p: &Project, id: ClipId) -> bool {
     let mut tracks = HashSet::new();
-    let ids = std::iter::once(id.to_string()).chain(p.tied(id));
-    !(ids.filter_map(|x| p.find_clip(&x))).all(|(ti, _)| tracks.insert(ti))
+    let ids = std::iter::once(id).chain(p.tied(id));
+    !(ids.filter_map(|x| p.find_clip(x))).all(|(ti, _)| tracks.insert(ti))
 }
 
 pub(super) fn trim_tails(
     p: &mut Project,
-    ids: Vec<String>,
+    ids: Vec<ClipId>,
     ripple: Option<bool>,
-    mut size: impl FnMut(&mut Project, &str) -> Result<Option<Tail>>,
+    mut size: impl FnMut(&mut Project, ClipId) -> Result<Option<Tail>>,
 ) -> Result<()> {
-    let mut sized = |p: &mut Project, ids: Vec<String>| -> Result<Vec<Tail>> {
+    let mut sized = |p: &mut Project, ids: Vec<ClipId>| -> Result<Vec<Tail>> {
         let mut tails = Vec::new();
         for id in ids {
-            let tail = size(p, &id)?;
+            let tail = size(p, id)?;
             tails.extend(tail.filter(|t| t.by != 0 || t.gap != 0 || !t.own.is_empty()));
         }
         Ok(tails)
     };
     let (mut free, mut below, mut held) = (Vec::new(), Vec::new(), ids);
-    if !held.iter().any(|id| share_track(p, id)) {
+    if !held.iter().any(|&id| share_track(p, id)) {
         let main = main_index(p);
-        let moves_on = |id: &String| {
+        let moves_on = |&id: &ClipId| {
             let at = p.find_clip(id);
             at.is_some_and(|(ti, ci)| ripples(p, ti, p.tracks.at(ti).clips.at(ci).start, ripple))
         };
-        let on_main = |id: &String| p.find_clip(id).is_some_and(|(ti, _)| ti == main);
+        let on_main = |&id: &ClipId| p.find_clip(id).is_some_and(|(ti, _)| ti == main);
         (free, held) = held.into_iter().partition(moves_on);
         (below, free) = free.into_iter().partition(on_main);
     }
@@ -167,10 +161,10 @@ pub(super) fn trim_tails(
     for id in held {
         for Tail { id, by, gap, own } in sized(p, vec![id])? {
             if by != 0 || !own.is_empty() {
-                trim_group(p, &id, (Edge::Tail, by), ripple, own)?;
+                trim_group(p, id, (Edge::Tail, by), ripple, own)?;
             }
             if gap > 0 {
-                gap_after(p, &id, gap, ripple)?;
+                gap_after(p, id, gap, ripple)?;
             }
         }
     }
@@ -183,12 +177,12 @@ fn trim_main(p: &mut Project, main: usize, mut tails: Vec<Tail>) -> Result<()> {
     let mut grown = Vec::new();
     let own = take_own(p, &mut tails)?;
     for Tail { id, by, gap, .. } in tails {
-        let (ti, ci) = locate(p, &id)?;
+        let (ti, ci) = locate(p, id)?;
         let end = p.tracks.at(ti).clips.at(ci).end();
         moves.push((end, if end < last { by + gap } else { by }));
         let duration = longer(p, (ti, ci), by)?;
-        for (other, _) in linked::tied_to(p, &id) {
-            let (oti, oci) = locate(p, &other)?;
+        for (other, _) in linked::tied_to(p, id) {
+            let (oti, oci) = locate(p, other)?;
             let duration = longer(p, (oti, oci), by)?;
             match by > 0 {
                 true => grown.push(Grown { id: other, by }),
@@ -214,7 +208,7 @@ fn trim_free(p: &mut Project, mut tails: Vec<Tail>) -> Result<()> {
     let (mut trims, mut gaps, mut moves) = (Moves::new(), Moves::new(), Moves::new());
     for Tail { by, own, .. } in &tails {
         for form in own {
-            let (ti, ci) = locate(p, &form.id)?;
+            let (ti, ci) = locate(p, form.id)?;
             let end = p.tracks.at(ti).clips.at(ci).end();
             trims.entry(ti).or_default().push((end, *by));
             moves.entry(ti).or_default().push((end, *by));
@@ -222,14 +216,14 @@ fn trim_free(p: &mut Project, mut tails: Vec<Tail>) -> Result<()> {
     }
     let own = take_own(p, &mut tails)?;
     for Tail { id, by, gap, .. } in tails {
-        let (ti, ci) = locate(p, &id)?;
+        let (ti, ci) = locate(p, id)?;
         let end = p.tracks.at(ti).clips.at(ci).end();
         trims.entry(ti).or_default().push((end, by));
         gaps.entry(ti).or_default().push((end, gap));
         moves.entry(ti).or_default().push((end, by + gap));
         let duration = longer(p, (ti, ci), by)?;
-        for (other, _) in linked::tied_to(p, &id) {
-            let (oti, oci) = locate(p, &other)?;
+        for (other, _) in linked::tied_to(p, id) {
+            let (oti, oci) = locate(p, other)?;
             let end = p.tracks.at(oti).clips.at(oci).end();
             let duration = longer(p, (oti, oci), by)?;
             trims.entry(oti).or_default().push((end, by));
@@ -327,11 +321,11 @@ impl Later {
         self.until = next;
     }
 
-    fn reach(&mut self, p: &mut Project, ids: &[String]) {
+    fn reach(&mut self, p: &mut Project, ids: &[ClipId]) {
         let Some(until) = self.until else {
             return;
         };
-        let near = |id: &String| p.clip(id).is_none_or(|c| c.end() <= until);
+        let near = |&id: &ClipId| p.clip(id).is_none_or(|c| c.end() <= until);
         if !lookup::linked::with_ties(p, ids).iter().all(near) {
             self.settle(p);
         }
@@ -359,7 +353,7 @@ struct Away {
 }
 
 pub(super) fn tails_across(p: &mut Project, tails: Vec<Tail>, later: &mut Later) -> Result<()> {
-    let ids: Vec<String> = tails.iter().map(|t| t.id.clone()).collect();
+    let ids: Vec<ClipId> = tails.iter().map(|t| t.id).collect();
     later.reach(p, &ids);
     let (mut active, mut still): (Vec<Tail>, Vec<Tail>) =
         tails.into_iter().partition(|t| t.by != 0);
@@ -368,10 +362,10 @@ pub(super) fn tails_across(p: &mut Project, tails: Vec<Tail>, later: &mut Later)
         let own = take_own(p, &mut still)?;
         fit_beside(p, own);
     }
-    active.sort_by_key(|t| p.find_clip(&t.id).map(|(ti, _)| ti));
+    active.sort_by_key(|t| p.find_clip(t.id).map(|(ti, _)| ti));
     let mut ids = Vec::new();
-    for Tail { id, .. } in &active {
-        ids.push((id.clone(), id.clone()));
+    for &Tail { id, .. } in &active {
+        ids.push((id, id));
         ids.extend(linked::tied_to(p, id));
     }
     let mut away = Vec::new();
@@ -434,13 +428,13 @@ pub(super) fn tails_across(p: &mut Project, tails: Vec<Tail>, later: &mut Later)
 
 pub(super) fn gaps_across(
     p: &mut Project,
-    gaps: &[(String, i64)],
+    gaps: &[(ClipId, i64)],
     later: &mut Later,
 ) -> Result<()> {
-    let mut active: Vec<(usize, &String, i64)> = gaps
+    let mut active: Vec<(usize, ClipId, i64)> = gaps
         .iter()
         .filter(|(_, frames)| *frames > 0)
-        .map(|(id, frames)| Ok((locate(p, id)?.0, id, *frames)))
+        .map(|&(id, frames)| Ok((locate(p, id)?.0, id, frames)))
         .collect::<Result<_>>()?;
     if active.is_empty() {
         return Ok(());
@@ -450,9 +444,9 @@ pub(super) fn gaps_across(
     let mut first = None;
     let mut homes: BTreeMap<usize, (i64, i64)> = BTreeMap::new();
     for (_, id, frames) in active {
-        let parts = lookup::linked::parts(p, std::slice::from_ref(id));
-        let lead = parts.leads.first().unwrap_or(id);
-        for id in std::iter::once(lead).chain(parts.rest.iter().map(|(id, _)| id)) {
+        let parts = lookup::linked::parts(p, &[id]);
+        let lead = parts.leads.first().copied().unwrap_or(id);
+        for id in std::iter::once(lead).chain(parts.rest.iter().map(|&(id, _)| id)) {
             let (ti, ci) = locate(p, id)?;
             let end = p.tracks.at(ti).clips[ci].end();
             first.get_or_insert(end);

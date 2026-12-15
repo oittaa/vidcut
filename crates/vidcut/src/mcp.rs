@@ -248,7 +248,7 @@ impl State {
             "params": args,
         })) {
             Ok(e) => e,
-            Err(e) => return failure(&Error::usage(e)),
+            Err(e) => return failure(&e),
         };
         absolute_paths(&mut envelope.request);
         envelope.client = Some(Client::new(

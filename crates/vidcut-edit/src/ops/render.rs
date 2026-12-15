@@ -4,7 +4,7 @@ use vidcut_commands::{ExportCommand, Request};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::export::ExportParams;
 use vidcut_project::lookup::render::top;
-use vidcut_project::model::{Project, RenderJob, RenderStatus};
+use vidcut_project::model::{ClipId, Project, RenderJob, RenderStatus};
 use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
 
 fn fixed(p: &Project, mut export: ExportParams) -> Result<(String, ExportParams)> {
@@ -133,7 +133,7 @@ pub(crate) fn ended(
     p: &mut Project,
     job: &str,
     status: RenderStatus,
-    rendered_clips: &[String],
+    rendered_clips: &[ClipId],
 ) -> Result<()> {
     let i = find(p, job)?;
     let timeline = p.queue[i].timeline.clone();

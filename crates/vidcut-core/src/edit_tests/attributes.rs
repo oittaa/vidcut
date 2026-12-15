@@ -11,14 +11,14 @@ fn flags_attribute_picked_pasted_and_removed() {
     let c1 = f.append("m1", 0, 60);
     let c2 = f.append("m2", 0, 60);
     let p = f.editor.project();
-    let before = picked_at_open(p, &[p.clip(&c1).unwrap().clone()]);
+    let before = picked_at_open(p, &[p.clip(c1).unwrap().clone()]);
     assert!(!before.contains(&ClipAttribute::Flags));
 
     f.ok(json!({ "method": "media.flags.add", "params": { "media": ["m1"], "color": "blue" } }));
     f.ok(json!({ "method": "media.flags.add", "params": { "media": ["m1"], "color": "red" } }));
     f.ok(json!({ "method": "media.flags.add", "params": { "media": ["m2"], "color": "green" } }));
     let p = f.editor.project();
-    let after = picked_at_open(p, &[p.clip(&c1).unwrap().clone()]);
+    let after = picked_at_open(p, &[p.clip(c1).unwrap().clone()]);
     assert!(after.contains(&ClipAttribute::Flags));
 
     f.ok(json!({
@@ -63,11 +63,11 @@ fn paste_keyed_speed_maintain_timing_and_ripple() {
         }
     }));
     let p = f.editor.project();
-    let g2 = p.clip(&c2).unwrap();
+    let g2 = p.clip(c2).unwrap();
     assert_eq!(g2.duration, 120);
     assert_eq!(g2.speed_at(g2.start + 10), 1.0);
     assert_eq!(g2.speed_at(g2.start + 40), 2.0);
-    assert_eq!(p.clip(&c3).unwrap().start, 220);
+    assert_eq!(p.clip(c3).unwrap().start, 220);
 
     f.ok(json!({ "method": "history.undo", "params": {} }));
     f.ok(json!({
@@ -81,11 +81,11 @@ fn paste_keyed_speed_maintain_timing_and_ripple() {
         }
     }));
     let p = f.editor.project();
-    let g2 = p.clip(&c2).unwrap();
+    let g2 = p.clip(c2).unwrap();
     assert_eq!(g2.duration, 80);
     assert_eq!(g2.speed_at(g2.start + 39), 1.0);
     assert_eq!(g2.speed_at(g2.start + 40), 2.0);
-    assert_eq!(p.clip(&c3).unwrap().start, 180);
+    assert_eq!(p.clip(c3).unwrap().start, 180);
 }
 
 #[test]
@@ -114,11 +114,11 @@ fn paste_keyed_speed_stretch_to_fit_and_ripple() {
         }
     }));
     let p = f.editor.project();
-    let g2 = p.clip(&c2).unwrap();
+    let g2 = p.clip(c2).unwrap();
     assert_eq!(g2.duration, 200);
     assert_eq!(g2.speed_at(g2.start + 99), 1.0);
     assert_eq!(g2.speed_at(g2.start + 100), 2.0);
-    assert_eq!(p.clip(&c3).unwrap().start, 300);
+    assert_eq!(p.clip(c3).unwrap().start, 300);
 
     f.ok(json!({ "method": "history.undo", "params": {} }));
     f.ok(json!({
@@ -132,11 +132,11 @@ fn paste_keyed_speed_stretch_to_fit_and_ripple() {
         }
     }));
     let p = f.editor.project();
-    let g2 = p.clip(&c2).unwrap();
+    let g2 = p.clip(c2).unwrap();
     assert_eq!(g2.duration, 134);
     assert_eq!(g2.speed_at(g2.start + 66), 1.0);
     assert_eq!(g2.speed_at(g2.start + 67), 2.0);
-    assert_eq!(p.clip(&c3).unwrap().start, 234);
+    assert_eq!(p.clip(c3).unwrap().start, 234);
 }
 
 #[test]
@@ -186,7 +186,7 @@ fn paste_keyed_speed_forward_curve_onto_reversed_clip_uses_low_source_in() {
         "method": "edit.change_speed",
         "params": { "clips": [c2], "speed": -1.0 }
     }));
-    assert_eq!(f.editor.project().clip(&c2).unwrap().source_in, 99);
+    assert_eq!(f.editor.project().clip(c2).unwrap().source_in, 99);
     f.ok(json!({
         "method": "clip.paste_attributes",
         "params": {
@@ -199,7 +199,7 @@ fn paste_keyed_speed_forward_curve_onto_reversed_clip_uses_low_source_in() {
     }));
     let p = f.editor.project();
     assert!(vidcut_edit::validate::violations(p).is_empty());
-    let g2 = p.clip(&c2).unwrap();
+    let g2 = p.clip(c2).unwrap();
     assert_eq!((g2.source_in, g2.duration), (0, 70));
     assert_eq!(g2.speed_at(g2.start + 10), 1.0);
     assert_eq!(g2.speed_at(g2.start + 40), 2.0);
@@ -215,14 +215,14 @@ fn paste_keyed_speed_with_linked_audio_starting_before_video_keeps_sync() {
         "method": "edit.overwrite",
         "params": { "media": "m2", "at": "120f", "range": "20f..120f" }
     }));
-    let v2 = f.editor.project().track("V1").unwrap().clips[1].id.clone();
-    let a2 = f.editor.project().track("A1").unwrap().clips[1].id.clone();
+    let v2 = f.editor.project().track("V1").unwrap().clips[1].id;
+    let a2 = f.editor.project().track("A1").unwrap().clips[1].id;
     f.ok(json!({
         "method": "edit.move",
         "params": { "clips": [a2], "to": "100f", "alone": true }
     }));
-    assert_eq!(f.editor.project().clip(&a2).unwrap().start, 100);
-    assert_eq!(f.editor.project().clip(&v2).unwrap().start, 120);
+    assert_eq!(f.editor.project().clip(a2).unwrap().start, 100);
+    assert_eq!(f.editor.project().clip(v2).unwrap().start, 120);
     f.ok(json!({
         "method": "keyframes.add",
         "params": { "clips": [v1], "param": "speed", "at": "50f" }
@@ -243,8 +243,8 @@ fn paste_keyed_speed_with_linked_audio_starting_before_video_keeps_sync() {
     }));
     let p = f.editor.project();
     assert!(vidcut_edit::validate::violations(p).is_empty());
-    let gv = p.clip(&v2).unwrap();
-    let ga = p.clip(&a2).unwrap();
+    let gv = p.clip(v2).unwrap();
+    let ga = p.clip(a2).unwrap();
     assert_eq!((gv.start, gv.duration), (120, 67));
     assert_eq!((ga.start, ga.duration), (100, 77));
     assert_eq!((gv.speed_at(153), gv.speed_at(154)), (1.0, 2.0));
@@ -255,7 +255,7 @@ fn paste_keyed_speed_with_linked_audio_starting_before_video_keeps_sync() {
 fn paste_with_key_timing_none_bakes_static_values_without_keyframes() {
     let mut f = Fixture::new(&[(10.0, true), (10.0, true)]);
     let a = f.append("m1", 0, 100);
-    let a1 = f.editor.project().track("A1").unwrap().clips[0].id.clone();
+    let a1 = f.editor.project().track("A1").unwrap().clips[0].id;
     let b = f.append("m2", 0, 100);
     f.ok(json!({
         "method": "clip.set",
@@ -299,7 +299,7 @@ fn paste_with_key_timing_none_bakes_static_values_without_keyframes() {
         }
     }));
     let p = f.editor.project();
-    let gb = p.clip(&b).unwrap();
+    let gb = p.clip(b).unwrap();
     let pic = gb.picture.as_ref().unwrap();
     assert_eq!(pic.opacity, Some(0.4));
     assert!(pic.opacity_keys.is_empty());
@@ -314,7 +314,7 @@ fn paste_none_bakes_split_clip_comp_at_source_in_and_unshares_grade() {
     let mut f = Fixture::new(&[(10.0, false), (10.0, false)]);
     let _first = f.append("m1", 0, 100);
     f.ok(json!({ "method": "edit.split", "params": { "at": "30f" } }));
-    let a = f.editor.project().track("V1").unwrap().clips[1].id.clone();
+    let a = f.editor.project().track("V1").unwrap().clips[1].id;
     let b = f.append("m2", 0, 60);
 
     let added = f.ok(json!({
@@ -363,7 +363,7 @@ fn paste_none_bakes_split_clip_comp_at_source_in_and_unshares_grade() {
 
     let p = f.editor.project();
     assert!(vidcut_edit::validate::violations(p).is_empty());
-    let gb = p.clip(&b).unwrap().picture.as_ref().unwrap();
+    let gb = p.clip(b).unwrap().picture.as_ref().unwrap();
     let node = gb.composition.as_ref().unwrap().node(&xf).unwrap();
     assert!(!node.has_keys());
     assert_eq!(
@@ -395,7 +395,7 @@ fn global_register_fits_layers_and_clears_matte_and_shared_in_smaller_project() 
     }));
     let reg = vidcut_edit::registers::capture(
         f1.editor.project(),
-        &c1,
+        c1,
         None,
         Some(vec![ClipAttribute::Grade]),
         PasteKeyTiming::Maintain,
@@ -422,7 +422,7 @@ fn global_register_fits_layers_and_clears_matte_and_shared_in_smaller_project() 
 
     assert!(vidcut_edit::validate::violations(&p2).is_empty());
     let grade = p2
-        .clip(&c2)
+        .clip(c2)
         .unwrap()
         .picture
         .as_ref()
@@ -443,7 +443,7 @@ fn empty_register_flags_clear_target_without_fallback_and_reject_invalid_flag() 
     let c2 = f.append("m2", 0, 40);
     let reg = vidcut_edit::registers::capture(
         f.editor.project(),
-        &c2,
+        c2,
         None,
         Some(vec![ClipAttribute::Flags]),
         PasteKeyTiming::Maintain,
@@ -508,7 +508,7 @@ fn capture_and_paste_retimed_clip_composition_preserves_opening_and_keyframes() 
     f.ok(json!({ "method": "comp.set", "params": { "clip": a, "node": xf, "frame": 10, "blend": 0.75 } }));
     let reg = vidcut_edit::registers::capture(
         f.editor.project(),
-        &a,
+        a,
         None,
         Some(vec![ClipAttribute::Composition]),
         PasteKeyTiming::Maintain,
@@ -530,7 +530,7 @@ fn capture_and_paste_retimed_clip_composition_preserves_opening_and_keyframes() 
     )
     .unwrap();
     let comp = p_keep
-        .clip(&b)
+        .clip(b)
         .unwrap()
         .picture
         .as_ref()
@@ -554,7 +554,7 @@ fn capture_and_paste_retimed_clip_composition_preserves_opening_and_keyframes() 
     )
     .unwrap();
     let nn = p_none
-        .clip(&b)
+        .clip(b)
         .unwrap()
         .picture
         .as_ref()

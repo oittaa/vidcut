@@ -9,20 +9,21 @@ use eframe::egui::{
 };
 use egui_phosphor::regular::{BOUNDING_BOX, CURSOR, HAND, PLUS};
 use serde_json::{Value, json};
+use std::sync::Arc;
 use vidcut_commands::{KeyframeFilter, LoopType, StepType};
 use vidcut_project::keyframes::{is_repeated, value_mapped, value_paired};
-use vidcut_project::model::{Clip, Ease, Handle, KeyParam, KeyStep, Keyframe, Project, Speed};
+use vidcut_project::model::{Ease, Handle, KeyParam, KeyStep, Keyframe, Project, Speed};
 
 use super::lanes::{
     ParamMenu, clip_band, clip_is_retimed, curve_ends_for, lanes_of, near, playhead,
     retime_frame_at, retime_speed_at, shown_lane, speed_segments,
 };
 use super::model::{
-    Axis, Drag, Editor, GRAPH_ZOOM_MOST, GraphScale, HIT, HUES, HandleEdit, Kind, LEAST_SCALE,
-    LINE_HIT, Lane, Lock, Mark, Plot, Scaled, ShapeFix, Shift, Shown, TimeMap, Tool, ValueMap,
-    ZOOM_W, clamped_delta, d_value, fitted, fixed, frames_moved, lane_name, least_span, limits_of,
-    linear, marks_eases, moved_handle, paired, picked_loop, picked_steps, places, shown_value,
-    snapped, stored_value, unit, value_text,
+    Axis, Drag, Editor, GRAPH_ZOOM_MOST, GraphScale, HIT, HUES, HandleEdit, Holder, Kind,
+    LEAST_SCALE, LINE_HIT, Lane, Lock, Mark, Plot, Scaled, ShapeFix, Shift, Shown, TimeMap, Tool,
+    ValueMap, ZOOM_W, clamped_delta, d_value, fitted, fixed, frames_moved, lane_name, least_span,
+    limits_of, linear, marks_eases, moved_handle, paired, picked_loop, picked_steps, places,
+    shown_value, snapped, stored_value, unit, value_text,
 };
 use super::tray::Tray;
 use vidcut_project::lookup::keyframes::{skew_handle, skew_point, takes_shape};
@@ -113,7 +114,12 @@ pub(super) fn reset_ui_item(ui: &mut egui::Ui, editor: &mut Editor) {
     }
 }
 
-pub(super) fn tray_display_menu(ui: &mut egui::Ui, editor: &mut Editor, p: &Project, tray: &Tray) {
+pub(super) fn tray_display_menu(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    p: &Arc<Project>,
+    tray: &Tray,
+) {
     filter_menu(
         ui,
         &mut editor.tray_filter,
@@ -149,7 +155,7 @@ pub(super) struct CurveActs {
     pub(super) reverse: bool,
 }
 
-pub(super) fn curve_state(clip: &Clip, lanes: &[Lane], marks: &[Mark]) -> CurveState {
+pub(super) fn curve_state(clip: &Holder, lanes: &[Lane], marks: &[Mark]) -> CurveState {
     CurveState {
         takes: marks_eases(clip, lanes, marks).1,
         steps: picked_steps(lanes, marks),
@@ -406,9 +412,9 @@ pub(super) fn live_marks(lanes: &[Lane], shift: Option<&Shift>) -> Vec<Mark> {
         .collect()
 }
 
-pub(super) fn shown_group_time(clip: &Clip, marks: &[Mark], shift: Option<&Shift>) -> f64 {
+pub(super) fn shown_group_time(clip: &Holder, marks: &[Mark], shift: Option<&Shift>) -> f64 {
     let Some(mark) = marks.first() else {
-        return clip.start as f64;
+        return clip.start() as f64;
     };
     let frame = match shift {
         Some(shift) if shift.dt != 0 && shift.marks.contains(mark) => mark.frame + shift.dt,
@@ -421,7 +427,7 @@ pub(super) fn shown_group_time(clip: &Clip, marks: &[Mark], shift: Option<&Shift
 pub(super) struct CurveArea<'a> {
     pub(super) rect: Rect,
     pub(super) resp: &'a egui::Response,
-    pub(super) clip: &'a Clip,
+    pub(super) clip: &'a Holder,
     pub(super) plot: Plot,
     pub(super) frame: &'a Frame,
     pub(super) shared: Option<(f64, f64)>,
@@ -451,7 +457,7 @@ pub(super) struct CurveSpots {
 }
 
 impl CurveSpots {
-    pub(super) fn part_at(&self, clip: &Clip, lane: &Lane, pos: Pos2) -> Option<usize> {
+    pub(super) fn part_at(&self, clip: &Holder, lane: &Lane, pos: Pos2) -> Option<usize> {
         if self.hit(pos) || line_distance(&self.line, pos) > LINE_HIT {
             return None;
         }
@@ -471,7 +477,7 @@ impl CurveSpots {
 pub(super) struct Press<'a> {
     pub(super) ui: &'a egui::Ui,
     pub(super) resp: &'a egui::Response,
-    pub(super) clip: &'a Clip,
+    pub(super) clip: &'a Holder,
     pub(super) lane: &'a Lane,
     pub(super) map: TimeMap,
     pub(super) range: bool,
@@ -480,7 +486,7 @@ pub(super) struct Press<'a> {
 #[derive(Clone, Copy)]
 pub(super) struct CurvePaint<'a> {
     pub(super) painter: &'a egui::Painter,
-    pub(super) clip: &'a Clip,
+    pub(super) clip: &'a Holder,
     pub(super) map: TimeMap,
     pub(super) values: ValueMap,
 }
@@ -549,7 +555,7 @@ pub(super) fn sample_curve(
 }
 
 pub(super) fn eval_curve(
-    clip: &Clip,
+    clip: &Holder,
     param: KeyParam,
     keys: &[Keyframe],
     source: f64,
@@ -558,12 +564,15 @@ pub(super) fn eval_curve(
     match param {
         KeyParam::RetimeFrame => {
             let t = clip.time_of(source);
-            let clamped = t.clamp(clip.start as f64, clip.end() as f64);
+            let clamped = t.clamp(clip.start() as f64, clip.end() as f64);
             Some(retime_frame_at(clip, clip.key_at(clamped)))
         }
         KeyParam::Speed => {
             let t = clip.time_of(source);
-            let clamped = t.clamp(clip.start as f64, (clip.end() - 1).max(clip.start) as f64);
+            let clamped = t.clamp(
+                clip.start() as f64,
+                (clip.end() - 1).max(clip.start()) as f64,
+            );
             Some(retime_speed_at(clip, clip.key_at(clamped), legacy_speed))
         }
         _ => value_mapped(keys, source, |i| keys[i].value),
@@ -604,7 +613,7 @@ pub(super) fn has_curve(lane: &Lane) -> bool {
 
 pub(super) fn graphed<'a>(
     p: Option<&Project>,
-    clip: &Clip,
+    clip: &Holder,
     lanes: &'a [Lane],
     off: &[KeyParam],
     active: Option<KeyParam>,
@@ -635,7 +644,7 @@ pub(super) fn hue(all: &[Lane], param: KeyParam) -> Color32 {
 
 pub(super) fn lane_back(
     painter: &egui::Painter,
-    clip: &Clip,
+    clip: &Holder,
     rect: Rect,
     plot: Plot,
     picked: bool,
@@ -653,7 +662,7 @@ pub(super) fn lane_back(
 }
 
 pub(super) fn tip_text(
-    clip: &Clip,
+    clip: &Holder,
     param: KeyParam,
     rows: &[Shown],
     t: f64,
@@ -798,7 +807,7 @@ pub(super) fn dim_at(dims: &[(KeyParam, Vec<Pos2>)], pos: Pos2) -> Option<KeyPar
         .map(|(param, _)| param)
 }
 
-pub(super) fn shift_of(clip: &Clip, lanes: &[Lane], drag: &Drag, pos: Pos2) -> Shift {
+pub(super) fn shift_of(clip: &Holder, lanes: &[Lane], drag: &Drag, pos: Pos2) -> Shift {
     let dx = pos.x - drag.origin.x;
     let dy = pos.y - drag.origin.y;
     if drag.kind == Kind::SpeedSection
@@ -910,7 +919,7 @@ pub(super) fn shift_of(clip: &Clip, lanes: &[Lane], drag: &Drag, pos: Pos2) -> S
     }
 }
 
-pub(super) fn scaled_of(clip: &Clip, lanes: &[Lane], fix: &ShapeFix, dt: f64, dv: f64) -> Scaled {
+pub(super) fn scaled_of(clip: &Holder, lanes: &[Lane], fix: &ShapeFix, dt: f64, dv: f64) -> Scaled {
     let lane = lanes.iter().find(|l| l.param == fix.param);
     let keys: Vec<Keyframe> = lane
         .map(|l| {
@@ -967,7 +976,7 @@ pub(super) fn scaled_of(clip: &Clip, lanes: &[Lane], fix: &ShapeFix, dt: f64, dv
     }
 }
 
-pub(super) fn skewed_of(clip: &Clip, lanes: &[Lane], fix: &ShapeFix, dt: f64, dv: f64) -> Scaled {
+pub(super) fn skewed_of(clip: &Holder, lanes: &[Lane], fix: &ShapeFix, dt: f64, dv: f64) -> Scaled {
     let lane = lanes.iter().find(|l| l.param == fix.param);
     let keys: Vec<Keyframe> = lane
         .map(|l| {

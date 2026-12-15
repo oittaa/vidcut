@@ -6,9 +6,9 @@ use serde_json::{Value, json};
 use crate::fades::Curve;
 use crate::model::TrackView;
 use crate::model::{
-    AudioTransition, Clip, Course, EdgeWipe, FadeGain, Handle, Keyframe, MAX_ANGLE, MAX_BORDER,
-    Motion, MotionEase, PictureTransition, Project, PushPreset, SlidePreset, SmoothMode,
-    SmoothProcess, TrackKind, Transition, WHITE,
+    AudioTransition, Clip, ClipId, Course, EdgeWipe, FadeGain, Handle, Keyframe, MAX_ANGLE,
+    MAX_BORDER, Motion, MotionEase, PictureTransition, Project, PushPreset, SlidePreset,
+    SmoothMode, SmoothProcess, TrackKind, Transition, WHITE,
 };
 use crate::otio_json::{EDITOR, VIDCUT, gap, rt, schema};
 
@@ -796,7 +796,7 @@ pub fn playing_in<'a>(
             b.saturating_add(reach).saturating_add(1),
         );
         let on: BTreeSet<usize> = (near.iter())
-            .flat_map(|c| list.places(&c.id))
+            .flat_map(|c| list.places(c.id))
             .copied()
             .filter(|&at| plays(at))
             .collect();
@@ -822,14 +822,14 @@ fn fitting<'a>(
     track: TrackView<'a>,
     list: impl Iterator<Item = &'a Transition>,
 ) -> Vec<Playing<'a>> {
-    let find = |id: &Option<String>| track.clip(id.as_ref()?);
+    let find = |id: Option<ClipId>| track.clip(id?);
     let mut found: Vec<Playing<'a>> = Vec::new();
     for t in list {
         let Some(cut) = place(p, track, t) else {
             continue;
         };
         let (a, b) = (cut - t.before, cut + t.after);
-        let (before, after) = (find(&t.from), find(&t.to));
+        let (before, after) = (find(t.from), find(t.to));
         let covers =
             |c: Option<&Clip>, x: i64, y: i64| c.is_none_or(|c| c.start <= x && c.end() >= y);
         let others_clear = track.clips.within(a, b).iter().all(|c| {
@@ -879,7 +879,7 @@ pub fn placed_in<'a>(
         return list.iter().filter_map(placed).collect();
     }
     let on: BTreeSet<usize> = (near.iter())
-        .flat_map(|c| list.places(&c.id))
+        .flat_map(|c| list.places(c.id))
         .copied()
         .collect();
     on.into_iter().filter_map(|k| placed(&list[k])).collect()
@@ -938,11 +938,11 @@ fn source_range(p: &Project, c: &Clip) -> Option<Range<i64>> {
 }
 
 pub fn place(p: &Project, track: TrackView<'_>, t: &Transition) -> Option<i64> {
-    let clip = |id: &Option<String>| match id {
+    let clip = |id: Option<ClipId>| match id {
         None => Some(None),
         Some(id) => track.clip(id).map(Some),
     };
-    let (from, to) = (clip(&t.from)?, clip(&t.to)?);
+    let (from, to) = (clip(t.from)?, clip(t.to)?);
     let cut = match (from, to) {
         (Some(f), Some(g)) => (g.start == f.end()).then_some(f.end())?,
         (Some(f), None) => f.end(),
@@ -999,7 +999,7 @@ pub fn prune_touched(p: &mut Project, before: &Project) -> usize {
                 t.clips.starting(spot.clip.end()),
             ];
             let on = near.into_iter().flatten();
-            touched[ti].extend(on.flat_map(|c| t.head.transitions.places(&c.id)));
+            touched[ti].extend(on.flat_map(|c| t.head.transitions.places(c.id)));
         }
     }
     let mut dropped = 0;
@@ -1057,8 +1057,8 @@ fn written(t: &Transition, rate: f64) -> Value {
 
 pub struct Edits<'a> {
     track: TrackView<'a>,
-    into: HashMap<&'a str, &'a Transition>,
-    out_of: HashMap<&'a str, &'a Transition>,
+    into: HashMap<ClipId, &'a Transition>,
+    out_of: HashMap<ClipId, &'a Transition>,
 }
 
 impl<'a> Edits<'a> {
@@ -1069,12 +1069,12 @@ impl<'a> Edits<'a> {
             out_of: HashMap::new(),
         };
         for t in &track.head.transitions {
-            match (&t.from, &t.to) {
+            match (t.from, t.to) {
                 (_, Some(to)) => {
-                    edits.into.entry(to.as_str()).or_insert(t);
+                    edits.into.entry(to).or_insert(t);
                 }
                 (Some(from), None) => {
-                    edits.out_of.entry(from.as_str()).or_insert(t);
+                    edits.out_of.entry(from).or_insert(t);
                 }
                 (None, None) => {}
             }
@@ -1091,11 +1091,11 @@ pub fn head(
     items: &[Value],
     rate: f64,
 ) -> Option<Value> {
-    let t = *edits.into.get(c.id.as_str())?;
+    let t = *edits.into.get(&c.id)?;
     if place(p, edits.track, t)? != s {
         return None;
     }
-    let follows = match (&t.from, items.last()) {
+    let follows = match (t.from, items.last()) {
         (Some(f), Some(last)) => is_clip_of(last, f),
         (None, Some(last)) => schema(last).starts_with("Gap"),
         (None, None) => true,
@@ -1105,12 +1105,12 @@ pub fn head(
 }
 
 pub fn tail(p: &Project, edits: &Edits, c: &Clip, e: i64, rate: f64) -> Option<Value> {
-    let t = *edits.out_of.get(c.id.as_str())?;
+    let t = *edits.out_of.get(&c.id)?;
     (place(p, edits.track, t)? == e).then(|| written(t, rate))
 }
 
-fn is_clip_of(item: &Value, id: &str) -> bool {
-    item["metadata"][VIDCUT]["clip"]["id"] == id
+fn is_clip_of(item: &Value, id: ClipId) -> bool {
+    item["metadata"][VIDCUT]["clip"]["id"] == json!(id)
 }
 
 pub fn close(items: &mut Vec<Value>, rate: f64) {
@@ -1127,7 +1127,7 @@ pub fn close(items: &mut Vec<Value>, rate: f64) {
 #[cfg(test)]
 mod tests {
 
-    use crate::model::Transition;
+    use crate::model::{ClipId, Transition};
 
     #[test]
     fn cross_fade_otio_round_trips_presets_and_independent_curves() {
@@ -1137,8 +1137,8 @@ mod tests {
 
         let make = |k: AudioTransition| Transition {
             id: "t1".into(),
-            from: Some("c1".into()),
-            to: Some("c2".into()),
+            from: Some(ClipId::new(1)),
+            to: Some(ClipId::new(2)),
             before: 12,
             after: 12,
             otio: cross_fade_otio(k).into(),

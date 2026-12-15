@@ -1633,7 +1633,7 @@ impl Cli {
                     v["params"] = serde_json::from_str(p)
                         .map_err(|e| Error::usage(format!("params: {e}")))?;
                 }
-                let mut env = Envelope::from_json(v).map_err(Error::usage)?;
+                let mut env = Envelope::from_json(v)?;
                 env.if_rev = env.if_rev.or(self.if_rev);
                 env.dry_run |= self.dry_run;
                 env.client.get_or_insert_with(|| self.client());
@@ -1658,7 +1658,7 @@ impl Cli {
                     .cloned()
                     .collect();
                 let patch = vidcut_project::preferences::PreferencesPatch::from_pairs(&values)?;
-                Request::from_parts("preferences.set", Some(json!(patch))).map_err(Error::usage)?
+                Request::from_parts("preferences.set", Some(json!(patch)))?
             }
             _ => {
                 let name = names
@@ -1681,8 +1681,7 @@ impl Cli {
                         .map_err(|e| Error::usage(format!("stdin: {e}")))?;
                     params.insert("key".into(), Value::String(key.trim().to_string()));
                 }
-                Request::from_parts(&method.name, Some(Value::Object(params)))
-                    .map_err(Error::usage)?
+                Request::from_parts(&method.name, Some(Value::Object(params)))?
             }
         };
         Ok(Some(Action::Run(Box::new(self.envelope(request)?))))
@@ -1833,8 +1832,9 @@ fn read_batch(file: &str) -> Result<Vec<Request>> {
     values
         .into_iter()
         .map(|(i, v)| {
-            let e = Envelope::from_json(v)
-                .map_err(|e| Error::usage(format!("{file} entry {}: {e}", i + 1)))?;
+            let e = Envelope::from_json(v).map_err(|e| {
+                Error::new(e.code, format!("{file} entry {}: {}", i + 1, e.message))
+            })?;
             if e.if_rev.is_some() || e.dry_run {
                 return Err(Error::usage(format!(
                     "{file} entry {}: put --if-rev/--dry-run on the command line",

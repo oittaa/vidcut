@@ -17,8 +17,8 @@ use vidcut_project::generators::Axis;
 use vidcut_project::keyframes::PictureValue;
 use vidcut_project::looks::LookKind;
 use vidcut_project::model::{
-    Clip, ClipResizeFilter, ClipRetime, ClipScaling, CompositeMode, DynamicZoom, Ease, EbuLevel,
-    Effect, EffectMask, EffectValue, Generator, Gradient, Keyframe, PathFollow, Picture,
+    Clip, ClipId, ClipResizeFilter, ClipRetime, ClipScaling, CompositeMode, DynamicZoom, Ease,
+    EbuLevel, Effect, EffectMask, EffectValue, Generator, Gradient, Keyframe, PathFollow, Picture,
     PictureTool, Project, Retime, Speed, cleared,
 };
 use vidcut_project::place::{crop_unit, mapped};
@@ -62,6 +62,15 @@ pub(super) fn rate(p: &Project, c: &Clip) -> f64 {
         .as_f64()
 }
 
+pub(crate) fn plain_shape(p: &Project) -> Shape {
+    let frame = [f64::from(p.width().max(1)), f64::from(p.height().max(1))];
+    Shape {
+        frame,
+        mapped: frame,
+        crop: frame,
+    }
+}
+
 pub(crate) fn shape(p: &Project, c: &Clip) -> Shape {
     let (w, h) = (p.width().max(1), p.height().max(1));
     let frame = [f64::from(w), f64::from(h)];
@@ -91,7 +100,7 @@ pub(super) fn name(p: &Project, c: &Clip) -> String {
     match (&c.name, &c.generator) {
         (Some(n), _) if !n.is_empty() => n.clone(),
         (_, Some(g)) => vidcut_project::generators::name(g).to_string(),
-        _ => p.clip_name(c).unwrap_or_else(|| c.id.clone()),
+        _ => p.clip_name(c).unwrap_or_else(|| c.id.to_string()),
     }
 }
 
@@ -123,7 +132,7 @@ pub(super) fn merged(params: &[Value]) -> Option<Value> {
 
 #[derive(Debug, Clone)]
 pub(super) struct Chosen {
-    pub(super) id: String,
+    pub(super) id: ClipId,
     pub(super) stored: Picture,
     pub(super) shown: Picture,
     pub(super) shape: Shape,
@@ -139,7 +148,7 @@ pub(super) struct Finding {
 
 #[derive(Debug, Clone)]
 pub(super) struct Sound {
-    pub(super) id: String,
+    pub(super) id: ClipId,
     pub(super) stored: f64,
     pub(super) gain: f64,
     pub(super) muted: bool,
@@ -153,9 +162,9 @@ pub(super) type Lists<'a> = (&'a [Chosen], &'a [Sound], &'a [Paced]);
 
 pub(super) type Pace = (f64, i64);
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub(super) struct Paced {
-    pub(super) id: String,
+    pub(super) id: ClipId,
     pub(super) stored: Pace,
     pub(super) shown: Pace,
     pub(super) rate: f64,
@@ -168,7 +177,7 @@ pub(super) struct Paced {
 #[derive(Debug, Clone)]
 pub(super) struct Retimed {
     pub(super) since: Instant,
-    pub(super) clips: Vec<(String, Pace, Pace)>,
+    pub(super) clips: Vec<(ClipId, Pace, Pace)>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -196,13 +205,13 @@ pub(super) struct Held {
 #[derive(Debug, Clone)]
 pub(super) struct Landing {
     pub(super) since: Instant,
-    pub(super) pictures: Vec<(String, Picture, Picture)>,
+    pub(super) pictures: Vec<(ClipId, Picture, Picture)>,
 }
 
 #[derive(Debug, Clone)]
 pub(super) struct Gained {
     pub(super) since: Instant,
-    pub(super) from: Vec<(String, f64)>,
+    pub(super) from: Vec<(ClipId, f64)>,
     pub(super) to: f64,
 }
 
@@ -213,7 +222,7 @@ pub(crate) struct Inspector {
     pub(super) gained: Option<Gained>,
     pub(super) retimed: Option<Retimed>,
     pub(super) ripple: Option<bool>,
-    pub(super) seen: Option<(Picked, Picked)>,
+    pub(super) seen: Option<(Picked<ClipId>, Picked<String>)>,
     pub(super) focus: Option<egui::Id>,
     pub(super) moved: bool,
     pub(super) commit: bool,
@@ -223,17 +232,17 @@ pub(crate) struct Inspector {
     pub(super) find_open: bool,
     pub(super) finding: Option<Finding>,
     pub(super) stopping: Option<bool>,
-    pub(super) pattern_picked: Option<(String, String, usize)>,
+    pub(super) pattern_picked: Option<(ClipId, String, usize)>,
     pub(super) tab: Tab,
     pub(super) effect_picked: Option<usize>,
     pub(super) effect_shut: bool,
-    pub(super) effects_seen: Option<(String, Vec<Effect>)>,
+    pub(super) effects_seen: Option<(ClipId, Vec<Effect>)>,
     pub(super) marks: Vec<(usize, Option<Part>, EffectValue, KeyMark)>,
-    pub(super) watched: Option<(std::sync::Weak<Project>, Picked)>,
+    pub(super) watched: Option<(std::sync::Weak<Project>, Picked<ClipId>)>,
     pub(super) timeline: vidcut_project::model::TimelineSpace,
     pub(super) audio_track: Option<String>,
     pub(super) mixer_seen: Vec<String>,
-    pub(super) pinned: Option<String>,
+    pub(super) pinned: Option<ClipId>,
     pub(super) looks: crate::inspector::looks::Looks,
     pub(super) isolation: crate::inspector::isolation::IsolationUi,
     pub(super) models_asking: Option<(
@@ -274,12 +283,12 @@ impl Inspector {
         self.looks.reread();
     }
 
-    pub(crate) fn pattern(&self) -> Option<&(String, String, usize)> {
+    pub(crate) fn pattern(&self) -> Option<&(ClipId, String, usize)> {
         self.pattern_picked.as_ref()
     }
 
-    pub(crate) fn pick_pattern(&mut self, clip: &str, node: &str, pattern: usize) {
-        self.pattern_picked = Some((clip.to_string(), node.to_string(), pattern));
+    pub(crate) fn pick_pattern(&mut self, clip: ClipId, node: &str, pattern: usize) {
+        self.pattern_picked = Some((clip, node.to_string(), pattern));
     }
 
     pub(crate) fn stopping(&self) -> bool {
@@ -294,7 +303,7 @@ impl Inspector {
         self.title_dialog.as_ref()
     }
 
-    pub(crate) fn title_placed(&mut self, clip: &str, now: &vidcut_project::model::Title) {
+    pub(crate) fn title_placed(&mut self, clip: ClipId, now: &vidcut_project::model::Title) {
         if let Some(d) = self.title_dialog.as_mut().filter(|d| d.clip() == clip) {
             d.placed(now);
         }
@@ -311,7 +320,7 @@ impl Inspector {
     }
 
     pub(crate) fn node_effect_dragging(&self) -> bool {
-        self.held.is_some() || self.tinted.as_ref().is_some_and(|t| t.clip.is_empty())
+        self.held.is_some() || self.tinted.as_ref().is_some_and(|t| t.clip.is_none())
     }
 }
 
@@ -337,7 +346,7 @@ impl Tab {
 
 #[derive(Debug)]
 pub(super) struct Naming {
-    pub(super) clip: String,
+    pub(super) clip: ClipId,
     pub(super) node: String,
     pub(super) pattern: usize,
     pub(super) text: String,
@@ -345,7 +354,7 @@ pub(super) struct Naming {
 
 #[derive(Debug, Default)]
 pub(super) struct Tinted {
-    pub(super) clip: String,
+    pub(super) clip: Option<ClipId>,
     pub(super) effect: usize,
     pub(super) from: [u8; 3],
     pub(super) to: [u8; 3],
@@ -354,7 +363,7 @@ pub(super) struct Tinted {
 
 #[derive(Debug)]
 pub(super) struct Recolored {
-    pub(super) clip: String,
+    pub(super) clip: ClipId,
     pub(super) param: &'static str,
     pub(super) from: [u8; 3],
     pub(super) to: [u8; 3],
@@ -428,7 +437,7 @@ pub(super) enum Act {
     Swap,
     Clear(PictureTool),
     Switch(PictureTool, bool),
-    AnalyzeLens(Vec<String>),
+    AnalyzeLens(Vec<ClipId>),
     Unkey(Key),
     Step(Key, i64),
     Toggle(Key),
@@ -467,12 +476,12 @@ pub(super) fn param_name(key: Key) -> Option<&'static str> {
     }
 }
 
-pub(super) fn key_clips(key: Key, (chosen, sounds, paced): Lists<'_>) -> Vec<String> {
+pub(super) fn key_clips(key: Key, (chosen, sounds, paced): Lists<'_>) -> Vec<ClipId> {
     match key {
-        Key::Volume | Key::Pan => sounds.iter().map(|s| s.id.clone()).collect(),
-        Key::Picture(_) => chosen.iter().map(|c| c.id.clone()).collect(),
-        Key::Center(_) => chosen.iter().take(1).map(|c| c.id.clone()).collect(),
-        Key::Speed => paced.iter().map(|c| c.id.clone()).collect(),
+        Key::Volume | Key::Pan => sounds.iter().map(|s| s.id).collect(),
+        Key::Picture(_) => chosen.iter().map(|c| c.id).collect(),
+        Key::Center(_) => chosen.iter().take(1).map(|c| c.id).collect(),
+        Key::Speed => paced.iter().map(|c| c.id).collect(),
         _ => Vec::new(),
     }
 }
@@ -561,7 +570,7 @@ pub(super) fn number(
 
 pub(super) fn key_mark(f: Field, p: &Project, at: i64, chosen: &[Chosen]) -> Option<KeyMark> {
     f.channel().filter(|_| chosen.len() == 1).and_then(|v| {
-        let c = p.clip(&chosen[0].id)?;
+        let c = p.clip(chosen[0].id)?;
         let picture = c.picture.clone().unwrap_or_default();
         Some(mark(c, &picture.keys_of(v), at))
     })
@@ -987,7 +996,7 @@ pub(super) fn group_mark(
     let [one] = chosen else {
         return None;
     };
-    let c = p.clip(&one.id)?;
+    let c = p.clip(one.id)?;
     let keys: Vec<Keyframe> = group_values(tool)
         .iter()
         .flat_map(|v| {
@@ -1001,7 +1010,7 @@ pub(super) fn audio_group_mark(p: &Project, at: i64, sounds: &[Sound]) -> Option
     let [one] = sounds else {
         return None;
     };
-    let c = p.clip(&one.id)?;
+    let c = p.clip(one.id)?;
     let a = c.audio.as_ref()?;
     let keys: Vec<Keyframe> = a
         .gain_keys
@@ -1130,12 +1139,12 @@ pub(super) fn follow_picker(
                 {
                     let next = match current {
                         Some(f) => PathFollow {
-                            clip: opt.clip.clone(),
+                            clip: opt.clip,
                             node: opt.node.clone(),
                             pattern: opt.pattern,
                             ..f.clone()
                         },
-                        None => PathFollow::new(opt.clip.clone(), opt.node.clone(), opt.pattern),
+                        None => PathFollow::new(opt.clip, opt.node.clone(), opt.pattern),
                     };
                     picked = Some(Some(next));
                 }
@@ -1264,10 +1273,10 @@ pub(super) fn lens_correction(
         .any(|c| uses(&c.shown, PictureTool::LensCorrection));
     let switch = Some(!chosen[0].shown.lens_correction_off);
     let keys = group_mark(PictureTool::LensCorrection, p, at, chosen);
-    let analyzable: Vec<String> = chosen
+    let analyzable: Vec<ClipId> = chosen
         .iter()
-        .filter(|c| lookup::picture::lens_analyzable(p, &c.id).is_ok())
-        .map(|c| c.id.clone())
+        .filter(|c| lookup::picture::lens_analyzable(p, c.id).is_ok())
+        .map(|c| c.id)
         .collect();
     section(
         ui,

@@ -1442,7 +1442,7 @@ impl Workspace {
             (DynamicTarget::Edits(_), None) => {}
             (DynamicTarget::Clips(ids), None) => {
                 let Some((track, start, end)) = first_clip(&p, ids).and_then(|c| {
-                    let track = crate::timeline::TrackRef::of_clip(&p, &c.id)?;
+                    let track = crate::timeline::TrackRef::of_clip(&p, c.id)?;
                     Some((track.id(), c.start, c.end()))
                 }) else {
                     return;
@@ -1568,7 +1568,7 @@ impl Workspace {
                 speed,
             };
             let got = (players.as_mut()).and_then(|players| {
-                let got = players.engine.clip(i, p, (&c.id, frame), look)?;
+                let got = players.engine.clip(i, p, (c.id, frame), look)?;
                 Some((players.texture(i, &got), got.exact))
             });
             if let Some((texture, exact)) = got {

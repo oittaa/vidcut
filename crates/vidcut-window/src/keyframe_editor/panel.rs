@@ -1,7 +1,7 @@
 use crate::bridge::KeyframesState;
 use crate::bridge::PlayerId;
 use crate::inspector::Shape as Frame;
-use crate::inspector::shape;
+
 use crate::library::title_browser::LeftTab;
 use crate::number::slider;
 use crate::theme;
@@ -31,9 +31,10 @@ use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
 use vidcut_commands::{KeyframeFilter, Page, TimeRulerUnit};
-use vidcut_project::model::Clip;
+use vidcut_project::model::KeyHolder;
 use vidcut_project::model::KeyParam;
 use vidcut_project::model::Project;
+use vidcut_project::model::{Clip, ClipId};
 use vidcut_project::shortcuts::Action;
 use vidcut_project::shortcuts::Panel;
 
@@ -46,18 +47,18 @@ use super::lanes::{
     clip_band, clip_span, filter_lanes, lanes_of, param_menu, playhead, shown_lane,
 };
 use super::model::{
-    Axis, BAR_H, Boxing, DETAIL, Deleting, GROUP_H, KeyCmd, LABEL, LEAST_FRAMES, Lane, Mark, Nudge,
-    Pending, Plot, RULER_H, SCROLL_H, SELECT_ONE, Shift, TRACK_H, Target, TimeMap, ZOOM_W,
-    add_speed_key_why, adds_speed_key, by_body, by_value, clamped_delta, dedup_params,
+    Axis, BAR_H, Boxing, DETAIL, Deleting, GROUP_H, Holder, KeyCmd, LABEL, LEAST_FRAMES, Lane,
+    Mark, Nudge, Pending, Plot, RULER_H, SCROLL_H, SELECT_ONE, Shift, TRACK_H, Target, TimeMap,
+    ZOOM_W, add_speed_key_why, adds_speed_key, by_body, by_value, clamped_delta, dedup_params,
     dedup_speed_params, ease_parts, fitted, fixed, frames_of, group_of, groups_of, handle_body,
     lane_name, locked, mark_groups, move_body, nudge_step, paired, retarget, ruler_label,
     shaped_picks, speed_key_count, speed_key_upto, takes_speed, tick_step_for, unique_params,
 };
 
 impl Workspace {
-    pub(super) fn first_clip(&self, p: &Project) -> Option<Clip> {
+    pub(super) fn first_clip(&self, p: &Arc<Project>) -> Option<Holder> {
         let order = &self.snap.selection.order;
-        order.iter().find_map(|id| p.key_holder(id))
+        order.iter().find_map(|id| Holder::of(p, id))
     }
 
     pub(crate) fn keyframe_tray(
@@ -118,7 +119,7 @@ impl Workspace {
             snap: shift.as_ref().and_then(|s| s.snap),
             ..base
         };
-        let frame = shape(&p, &clip);
+        let frame = clip.shape(&p);
         if self.keys.tray_graph {
             let h = ui.available_height();
             let size = vec2(ui.available_width(), h);
@@ -160,7 +161,7 @@ impl Workspace {
         ui: &mut egui::Ui,
         p: &Arc<Project>,
         plot: Plot,
-        shown: Option<(&Clip, &[Lane])>,
+        shown: Option<(&Holder, &[Lane])>,
     ) {
         let tray = self.tray(p);
         let marks = self.keys.selected.clone();
@@ -206,8 +207,8 @@ impl Workspace {
         }
     }
 
-    pub(super) fn name_row(&self, ui: &mut egui::Ui, p: &Project, clip: &Clip, plot: Plot) {
-        let name = p.clip_name(clip).unwrap_or_default();
+    pub(super) fn name_row(&self, ui: &mut egui::Ui, p: &Project, clip: &Holder, plot: Plot) {
+        let name = clip.name(p);
         let (rect, _) = row(ui, GROUP_H, plot, |ui| {
             ui.add(egui::Label::new(RichText::new(name).small().strong()).truncate());
         });
@@ -232,12 +233,12 @@ impl Workspace {
         self.keys.seen.clear();
         let order = &self.snap.selection.order;
         let tray_keeps = self.pages.key_tray()
-            && (self.keys.clip.as_deref())
+            && (self.keys.clip.as_ref())
                 .is_some_and(|id| order.contains(id) && p.key_holder(id).is_some());
         if !tray_keeps {
             self.keys.switch_clip(&clip.id);
         }
-        let active = self.keys.clip.as_deref() == Some(clip.id.as_str());
+        let active = self.keys.clip.as_ref() == Some(&clip.id);
         let all_lanes = lanes_of(Some(&p), &clip, false);
         let lanes = filter_lanes(
             Some(&p),
@@ -279,7 +280,7 @@ impl Workspace {
             .then(|| self.keys.shown_shift(ui, &clip, &all_lanes))
             .flatten();
         let (lo, hi) = self.keys.view.unwrap_or_else(|| clip_span(&clip));
-        let frame = shape(&p, &clip);
+        let frame = clip.shape(&p);
         let area = ui.available_rect_before_wrap();
         let label = if self.keys.names_off { 0.0 } else { LABEL };
         let width = (area.width() - lead(label, ui.spacing().item_spacing.x)).max(48.0);
@@ -324,7 +325,7 @@ impl Workspace {
                     self.key_rows(ui, &clip, &lanes, plot, &frame, shift.as_ref());
                 });
         }
-        let active_after = self.keys.clip.as_deref() == Some(clip.id.as_str());
+        let active_after = self.keys.clip.as_ref() == Some(&clip.id);
         if active_after {
             self.keys.box_select(ui, area, &clip);
             let live = live_marks(&all_lanes, shift.as_ref());
@@ -341,7 +342,7 @@ impl Workspace {
     pub(super) fn key_rows(
         &mut self,
         ui: &mut egui::Ui,
-        clip: &Clip,
+        clip: &Holder,
         lanes: &[Lane],
         plot: Plot,
         frame: &Frame,
@@ -458,8 +459,8 @@ impl Workspace {
             true => self
                 .project_shared()
                 .and_then(|p| {
-                    let id = self.keys.clip.as_deref()?;
-                    let clip = p.key_holder(id)?;
+                    let id = self.keys.clip.as_ref()?;
+                    let clip = Holder::of(&p, id)?;
                     Some(live_marks(&lanes_of(Some(&p), &clip, false), None))
                 })
                 .unwrap_or_default(),
@@ -502,10 +503,8 @@ impl Workspace {
             return;
         };
         let selection = &self.snap.selection;
-        let clips: Vec<&String> = selection
-            .clips
-            .iter()
-            .chain(&selection.cues)
+        let clips: Vec<KeyHolder> = (selection.clips.iter().copied().map(KeyHolder::Clip))
+            .chain(selection.cues.iter().cloned().map(KeyHolder::Cue))
             .filter(|id| p.key_holder(id).is_some())
             .collect();
         self.send("keyframes.paste", json!({ "clips": clips }));
@@ -515,7 +514,7 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let Some(clip) = self.keys.clip.as_deref().and_then(|id| p.key_holder(id)) else {
+        let Some(clip) = self.keys.clip.as_ref().and_then(|id| Holder::of(&p, id)) else {
             return;
         };
         let marks: Vec<Mark> = self
@@ -592,7 +591,7 @@ impl Workspace {
         true
     }
 
-    pub(super) fn remove_marks(&self, id: &str, marks: &[Mark]) {
+    pub(super) fn remove_marks(&self, id: &KeyHolder, marks: &[Mark]) {
         let parts = mark_groups(marks)
             .into_iter()
             .map(|(param, frames)| json!({ "clips": [id], "param": param, "frames": frames }))
@@ -608,7 +607,7 @@ impl Workspace {
         }
         .ok_or("Select a clip or a subtitle first")?;
         let e = &self.keys;
-        let mine = e.clip.as_deref() == Some(clip.id.as_str());
+        let mine = e.clip.as_ref() == Some(&clip.id);
         let mut shown = Vec::new();
         if self.pages.key_tray() {
             shown.extend(
@@ -655,7 +654,7 @@ impl Workspace {
             .selection
             .clips
             .iter()
-            .filter_map(|id| p.clip(id))
+            .filter_map(|&id| p.clip(id))
             .cloned()
             .collect();
         if picked.is_empty() {
@@ -731,10 +730,10 @@ impl Workspace {
         match cmd {
             KeyCmd::Add => {
                 let p = self.project_shared();
-                let ids: Vec<&str> = clips
+                let ids: Vec<ClipId> = clips
                     .iter()
                     .filter(|c| adds_speed_key(p.as_deref(), c, play))
-                    .map(|c| c.id.as_str())
+                    .map(|c| c.id)
                     .collect();
                 self.send(
                     "keyframes.add",
@@ -764,7 +763,7 @@ impl Workspace {
                 };
                 let keyframes = if count == 1 { "keyframe" } else { "keyframes" };
                 self.keys.deleting = Some(Deleting {
-                    clips: held.iter().map(|c| c.id.clone()).collect(),
+                    clips: held.iter().map(|c| KeyHolder::Clip(c.id)).collect(),
                     params: vec![speed],
                     question: format!(
                         "Delete {count} {} {keyframes} of {whose}?",
@@ -881,7 +880,7 @@ impl Workspace {
                 let names: Vec<&str> = names.iter().map(String::as_str).collect();
                 let name = self
                     .project_shared()
-                    .and_then(|p| p.clip_name(&t.clip))
+                    .map(|p| t.clip.name(&p))
                     .unwrap_or_default();
                 let keyframes = if count == 1 { "keyframe" } else { "keyframes" };
                 self.keys.deleting = Some(Deleting {
@@ -939,11 +938,11 @@ impl Workspace {
         &mut self,
         ui: &mut egui::Ui,
         p: &Project,
-        (clip, lanes): (&Clip, &[Lane]),
+        (clip, lanes): (&Holder, &[Lane]),
         view: (f64, f64),
         play: i64,
     ) {
-        let name = p.clip_name(clip).unwrap_or_default();
+        let name = clip.name(p);
         let (whole_lo, whole_hi) = clip_span(clip);
         let length = whole_hi - whole_lo;
         let most = (length / LEAST_FRAMES).max(1.0);
@@ -952,7 +951,7 @@ impl Workspace {
         let mut fit = false;
         let mut detail = false;
         let mut open = None;
-        let marks = if self.keys.clip.as_deref() == Some(clip.id.as_str()) {
+        let marks = if self.keys.clip.as_ref() == Some(&clip.id) {
             self.keys.selected.clone()
         } else {
             Vec::new()
@@ -1084,7 +1083,7 @@ impl Workspace {
 
     pub(super) fn curve_acts(
         &mut self,
-        clip: &Clip,
+        clip: &Holder,
         lanes: &[Lane],
         marks: &[Mark],
         acts: CurveActs,
@@ -1111,7 +1110,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn reverse_editor_keys(&mut self, clip: &Clip) {
+    pub(super) fn reverse_editor_keys(&mut self, clip: &Holder) {
         let marks: Vec<Mark> = (self.keys.selected.iter().copied())
             .filter(|m| !fixed(m.param))
             .collect();
@@ -1134,7 +1133,7 @@ impl Workspace {
         );
     }
 
-    pub(super) fn ruler(&mut self, ui: &mut egui::Ui, p: &Project, clip: &Clip, plot: Plot) {
+    pub(super) fn ruler(&mut self, ui: &mut egui::Ui, p: &Project, clip: &Holder, plot: Plot) {
         let unit = self.keys.ruler;
         let now = ruler_label(p, plot.play, unit);
         let (rect, resp) = row(ui, RULER_H, plot, |ui| {
@@ -1173,7 +1172,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn finish_drag(&mut self, ui: &egui::Ui, clip: &Clip, lanes: &[Lane], rev: u64) {
+    pub(super) fn finish_drag(&mut self, ui: &egui::Ui, clip: &Holder, lanes: &[Lane], rev: u64) {
         let (released, pos) = ui.input(|i| (i.pointer.any_released(), i.pointer.latest_pos()));
         if released
             && let Some(drag) = self.keys.drag.clone()
@@ -1188,7 +1187,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn commit(&mut self, clip: &Clip, rev: u64, shift: &Shift) {
+    pub(super) fn commit(&mut self, clip: &Holder, rev: u64, shift: &Shift) {
         if let Some((_, at, speed)) = shift.speed_drag {
             let mut params = json!({ "clips": [clip.id], "at": at, "speed": speed });
             self.retime_fit(&mut params);
@@ -1311,11 +1310,11 @@ impl crate::keyframe_editor::Editor {
         }
     }
 
-    pub(super) fn switch_clip(&mut self, id: &str) {
-        if self.clip.as_deref() == Some(id) {
+    pub(super) fn switch_clip(&mut self, id: &KeyHolder) {
+        if self.clip.as_ref() == Some(id) {
             return;
         }
-        self.clip = Some(id.to_string());
+        self.clip = Some(id.clone());
         self.selected.clear();
         self.anchor = None;
         self.strength = None;
@@ -1336,7 +1335,7 @@ impl crate::keyframe_editor::Editor {
         self.grab = None;
     }
 
-    pub(super) fn select_fresh(&mut self, clip: &Clip, lanes: &[Lane]) {
+    pub(super) fn select_fresh(&mut self, clip: &Holder, lanes: &[Lane]) {
         let Some((param, at, since)) = self.fresh else {
             return;
         };
@@ -1364,7 +1363,7 @@ impl crate::keyframe_editor::Editor {
         }
     }
 
-    pub(super) fn start_box(&mut self, ui: &egui::Ui, clip: &Clip, pos: Pos2) {
+    pub(super) fn start_box(&mut self, ui: &egui::Ui, clip: &Holder, pos: Pos2) {
         self.switch_clip(&clip.id);
         let origin = ui.input(|i| i.pointer.press_origin().unwrap_or(pos));
         self.boxing = Some(Boxing {
@@ -1374,7 +1373,7 @@ impl crate::keyframe_editor::Editor {
         });
     }
 
-    pub(super) fn box_select(&mut self, ui: &egui::Ui, area: Rect, clip: &Clip) {
+    pub(super) fn box_select(&mut self, ui: &egui::Ui, area: Rect, clip: &Holder) {
         let Some(b) = self.boxing.clone() else {
             return;
         };
@@ -1416,7 +1415,7 @@ impl crate::keyframe_editor::Editor {
     pub(super) fn key_scroll(
         &mut self,
         ui: &mut egui::Ui,
-        clip: &Clip,
+        clip: &Holder,
         lanes: &[Lane],
         plot: Plot,
     ) {
@@ -1464,7 +1463,7 @@ impl crate::keyframe_editor::Editor {
         self.view = Some((start, start + span));
     }
 
-    pub(super) fn zoom_view(&mut self, ui: &egui::Ui, area: Rect, clip: &Clip, plot: Plot) {
+    pub(super) fn zoom_view(&mut self, ui: &egui::Ui, area: Rect, clip: &Holder, plot: Plot) {
         let left = area.left() + lead(plot.label, ui.spacing().item_spacing.x);
         let (hover, zoom, pan) = ui.input(|i| {
             (
@@ -1481,14 +1480,14 @@ impl crate::keyframe_editor::Editor {
         }
         let span = plot.hi - plot.lo;
         let at = plot.lo + f64::from((pos.x - left) / plot.width) * span;
-        let longest = ((clip.end() - clip.start) as f64 * 20.0).max(100.0);
+        let longest = ((clip.end() - clip.start()) as f64 * 20.0).max(100.0);
         let next = (span / f64::from(zoom)).clamp(LEAST_FRAMES, longest);
         let k = next / span;
         let by = -f64::from(pan) / f64::from(plot.width) * next;
         self.view = Some((at - (at - plot.lo) * k + by, at + (plot.hi - at) * k + by));
     }
 
-    pub(super) fn expire_pending(&mut self, clip: &Clip, rev: u64) {
+    pub(super) fn expire_pending(&mut self, clip: &Holder, rev: u64) {
         let Some(pending) = self.pending.clone() else {
             return;
         };
@@ -1521,7 +1520,7 @@ impl crate::keyframe_editor::Editor {
     pub(super) fn shown_shift(
         &mut self,
         ui: &egui::Ui,
-        clip: &Clip,
+        clip: &Holder,
         lanes: &[Lane],
     ) -> Option<Shift> {
         if let Some(drag) = self.drag.as_mut()

@@ -42,7 +42,7 @@ pub(crate) fn fit(p: &Project, c: &Clip, g: &mut Grade) {
 }
 
 pub fn node_of(p: &Project, of: &GradeOf, media: &str) -> Result<(MatteNode, String)> {
-    let GradeOf::Clip(id, _) = of else {
+    let GradeOf::Clip(id, _) = *of else {
         return Err(Error::invalid("only a clip grade has a matte node"));
     };
     let (ti, ci) = locate(p, id)?;

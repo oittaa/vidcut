@@ -221,7 +221,7 @@ fn normalize_measures_a_clip_without_the_buses() {
     let mut f = Fixture::new(&[(4.0, true)]);
     let c = f.append("m1", 0, 50);
     f.ok(req("bus.set", json!({"bus": "B1", "volume_db": -6.0})));
-    let plan = vidcut_plan::render::sound_alone(f.editor.project(), &c).unwrap();
+    let plan = vidcut_plan::render::sound_alone(f.editor.project(), c).unwrap();
     assert_eq!((plan.buses.len(), plan.bus), (0, 0));
 }
 
@@ -230,7 +230,7 @@ fn normalize_measures_a_clip_on_a_track_with_no_outputs() {
     let mut f = Fixture::new(&[(4.0, true)]);
     let c = f.append("m1", 0, 50);
     f.ok(req("track.set", json!({"track": "A1", "outputs": []})));
-    let plan = vidcut_plan::render::sound_alone(f.editor.project(), &c).unwrap();
+    let plan = vidcut_plan::render::sound_alone(f.editor.project(), c).unwrap();
     assert_eq!((plan.audio.len(), plan.strips.len()), (1, 1));
 }
 

@@ -21,7 +21,7 @@ use vidcut_project::lookup::multicam::{SyncOpen, SyncRow};
 use vidcut_project::lookup::transition::Shape;
 use vidcut_project::masks::Size;
 use vidcut_project::model::{
-    Clip, Compound, Ease, Effect, GeneratorKind, Grade, Media, Project, Title, TrackClip,
+    Clip, ClipId, Compound, Ease, Effect, GeneratorKind, Grade, Media, Project, Title, TrackClip,
 };
 use vidcut_project::transcript::{Asked, Speech};
 use vidcut_project::{Error, Result};
@@ -146,11 +146,11 @@ impl Edits for Answers {
         ops::index::rows(p, filter, tracks, present)
     }
 
-    fn slide_room(&self, p: &Project, clips: &[String], alone: bool) -> Option<(i64, i64)> {
+    fn slide_room(&self, p: &Project, clips: &[ClipId], alone: bool) -> Option<(i64, i64)> {
         ops::slide_room(p, clips, alone)
     }
 
-    fn roll_reach(&self, p: &Project, outgoing: &str, alone: bool) -> (i64, i64) {
+    fn roll_reach(&self, p: &Project, outgoing: ClipId, alone: bool) -> (i64, i64) {
         ops::filmstrip::roll_reach(p, outgoing, alone)
     }
 
@@ -168,11 +168,11 @@ impl Edits for Answers {
         ops::dissolve_sides(p, track, at, shape)
     }
 
-    fn sound_paired(&self, p: &Project, from: Option<&str>, to: Option<&str>) -> bool {
+    fn sound_paired(&self, p: &Project, from: Option<ClipId>, to: Option<ClipId>) -> bool {
         ops::sound_paired(p, from, to)
     }
 
-    fn timecode_target(&self, p: &Project, selected: &[String], at: i64) -> Option<String> {
+    fn timecode_target(&self, p: &Project, selected: &[ClipId], at: i64) -> Option<ClipId> {
         ops::linked::timecode_target(p, selected, at).ok()
     }
 

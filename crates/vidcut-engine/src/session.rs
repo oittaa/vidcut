@@ -15,7 +15,7 @@ use vidcut_core::store::Store;
 use vidcut_media::control::RenderControl;
 use vidcut_play::export::Ran;
 use vidcut_project::export::notes::{Note, Progress};
-use vidcut_project::model::Format;
+use vidcut_project::model::{ClipId, Format};
 use vidcut_project::sources::Sources;
 use vidcut_project::{Error, ErrorCode, Project, Result, looks};
 
@@ -429,7 +429,7 @@ pub(crate) fn run_with(
                 &vidcut_project::dirs::config(),
                 *slot,
                 *scope,
-                &clip_id,
+                clip_id,
                 name.clone(),
                 attributes.clone(),
                 keyframes.unwrap_or_default(),
@@ -1041,7 +1041,7 @@ pub(crate) fn export_media(
     path: &Path,
     params: &vidcut_project::export::ExportParams,
     hooks: &mut Hooks<'_>,
-    rendered_clips: &mut Vec<String>,
+    rendered_clips: &mut Vec<ClipId>,
     started: &mut dyn FnMut(JobPlan) -> Result<()>,
 ) -> Result<Response> {
     if export::timeline_format(&params.output).is_some() {

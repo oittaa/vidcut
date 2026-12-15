@@ -23,7 +23,7 @@ const MENU_WIDTH: f32 = 64.0;
 #[derive(Debug, Clone, Default)]
 pub(super) struct TrackEqualizerUi {
     open: Option<String>,
-    draft: Option<Draft<TrackEqualizer>>,
+    draft: Option<Draft<TrackEqualizer, String>>,
 }
 
 pub(super) fn full_track(eq: &TrackEqualizer) -> Value {

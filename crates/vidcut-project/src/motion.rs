@@ -260,9 +260,6 @@ pub(crate) fn numbers_digest(numbers: impl Iterator<Item = f64>) -> u64 {
 }
 
 pub fn follow_problem(f: &PathFollow) -> Option<String> {
-    if f.clip.trim().is_empty() {
-        return Some("follow needs a clip id".into());
-    }
     if f.node.trim().is_empty() {
         return Some("follow needs a tracker node name".into());
     }

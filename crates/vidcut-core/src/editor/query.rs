@@ -173,11 +173,11 @@ pub(crate) fn query(
             let pooled = p
                 .pool_compounds()
                 .filter(|k| p.compound_files(k).contains(&media.as_str()));
-            let users = p.clips_using(media).map(|c| &c.id);
-            let timelines = p.timelines_using(media).map(|t| &t.id);
+            let users = p.clips_using(media).map(|c| json!(c.id));
+            let timelines = p.timelines_using(media).map(|t| json!(t.id));
             v["used_by"] = json!(
                 users
-                    .chain(pooled.map(|k| &k.id))
+                    .chain(pooled.map(|k| json!(k.id)))
                     .chain(timelines)
                     .collect::<Vec<_>>()
             );
@@ -336,7 +336,7 @@ pub(crate) fn query(
                     }
                 };
                 let id = resolve_clip(p, r, playhead)?;
-                let mut out = ops::grade::copy_whole(p, &id)?.reply("grade");
+                let mut out = ops::grade::copy_whole(p, id)?.reply("grade");
                 out["clip"] = json!(id);
                 out
             }
@@ -353,7 +353,7 @@ pub(crate) fn query(
         }
         Request::Media(MediaCommand::RawGet { clip }) => {
             let id = raw_target(p, clip.as_ref(), playhead)?;
-            raw_get_clip(p, &id)?
+            raw_get_clip(p, id)?
         }
         Request::Color(ColorCommand::GradeGet { target, at }) => {
             let of = target_of(p, target, playhead)?;
@@ -401,7 +401,7 @@ pub(crate) fn query(
         }
         Request::Picture(PictureCommand::PictureGet { clip }) => {
             let id = resolve_clip(p, clip, playhead)?;
-            ops::picture::get(p, &id)?
+            ops::picture::get(p, id)?
         }
         Request::Picture(PictureCommand::MotionList { clips, at, samples }) => {
             let ids = clips

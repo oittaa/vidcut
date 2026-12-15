@@ -153,7 +153,7 @@ fn answer(line: &str, handler: &Handler, writer: &mut Stream) -> (Value, Result<
     }
     let envelope = match Envelope::from_json(request) {
         Ok(e) => e,
-        Err(e) => return (id, Err(Error::usage(e))),
+        Err(e) => return (id, Err(e)),
     };
     let mut progress = |params: Option<Value>| {
         if writer.peer_gone() {

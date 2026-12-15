@@ -4,6 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use vidcut_project::export::ExportParams;
+use vidcut_project::model::ClipId;
 use vidcut_project::time::TimeSpec;
 
 use crate::OneOrMany;
@@ -103,7 +104,7 @@ pub enum ExportCommand {
         /// Clips rendered by an Individual Clips job, by id. Marked
         /// rendered on the job's timeline. Left out when none.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        rendered_clips: Vec<String>,
+        rendered_clips: Vec<ClipId>,
     },
     /// The GUI's export jobs, oldest first: state, progress, ETA, result.
     #[serde(rename = "jobs.list")]

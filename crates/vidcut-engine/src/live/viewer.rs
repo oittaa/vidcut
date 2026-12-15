@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use vidcut_commands::{
-    EditCommand, Envelope, GeneratorSettings, MediaCommand, OneOrMany, ProjectCommand, Request,
-    Response, TimecodeDisplay, TimelineCommand, TrimEdge, ViewerMode,
+    ClipRef, EditCommand, Envelope, GeneratorSettings, MediaCommand, OneOrMany, ProjectCommand,
+    Request, Response, TimecodeDisplay, TimelineCommand, TrimEdge, ViewerMode,
 };
 use vidcut_core::editor::{
     compound_context, media_context, resolve_any_clip, resolve_clip, resolve_cue, source_context,
@@ -12,7 +12,7 @@ use vidcut_core::editor::{
 use vidcut_edit::ops::match_frame;
 use vidcut_plan::render;
 use vidcut_project::image::Image;
-use vidcut_project::model::{Generator, GeneratorKind, Marks};
+use vidcut_project::model::{ClipId, Generator, GeneratorKind, Marks};
 use vidcut_project::threads::Work;
 use vidcut_project::time::{DurationSpec, Rational, TimeContext, TimeSpec, format_timecode};
 use vidcut_project::{Error, Result};
@@ -391,7 +391,7 @@ impl Live {
         };
         let p = self.project.as_ref().ok_or_else(no_project)?.project();
         let c = p
-            .clip(&t.clip)
+            .clip(t.clip)
             .ok_or_else(|| Error::not_found(format!("{} is no longer in the timeline", t.clip)))?;
         if c.speed.is_some() {
             return Err(Error::invalid(format!(
@@ -451,19 +451,19 @@ impl Live {
                 tail.map(|o| first_at(o) - hi).filter(|&n| n != 0),
             )
         };
-        let parts: Vec<String> = std::iter::once(t.clip.clone())
-            .chain(if alone { Vec::new() } else { p.tied(&t.clip) })
+        let parts: Vec<ClipId> = std::iter::once(t.clip)
+            .chain(if alone { Vec::new() } else { p.tied(t.clip) })
             .collect();
-        let free: Vec<String> = parts
+        let free: Vec<ClipId> = parts
             .iter()
-            .filter(|id| {
+            .filter(|&&id| {
                 p.find_clip(id)
                     .is_some_and(|(ti, _)| !p.tracks.at(ti).locked)
             })
-            .cloned()
+            .copied()
             .collect();
         let (targets, alone) = if free.len() == parts.len() {
-            (vec![t.clip.clone()], alone)
+            (vec![t.clip], alone)
         } else {
             (free, true)
         };
@@ -478,9 +478,9 @@ impl Live {
         };
         let head = stop(head, (least, most + tail.unwrap_or(0)));
         let edges = [(Edge::Tail, tail), (Edge::Head, head)];
-        let trim = |clip: &String, edge, n, with| {
+        let trim = |clip: ClipId, edge, n, with| {
             Request::Edit(EditCommand::EditTrim {
-                clip: clip.clone(),
+                clip: ClipRef::Id(clip),
                 edge,
                 by: Some(TimeSpec::Frames(n)),
                 to: None,
@@ -496,7 +496,7 @@ impl Live {
             (true, ..) => commands.extend(targets.iter().filter_map(|clip| {
                 head.map(|n| {
                     Request::Edit(EditCommand::EditSlip {
-                        clip: clip.clone(),
+                        clip: ClipRef::Id(*clip),
                         by: TimeSpec::Frames(n),
                         alone,
                     })
@@ -504,15 +504,15 @@ impl Live {
             })),
             (false, true, Some((clip, rest))) => {
                 for &(edge, n) in &edges {
-                    let with = rest.iter().map(|c| TrimEdge {
-                        clip: c.clone(),
+                    let with = rest.iter().map(|&c| TrimEdge {
+                        clip: ClipRef::Id(c),
                         edge,
                     });
-                    commands.extend(n.map(|n| trim(clip, edge, n, with.collect())));
+                    commands.extend(n.map(|n| trim(*clip, edge, n, with.collect())));
                 }
             }
             _ => {
-                for clip in &targets {
+                for &clip in &targets {
                     let one = edges.iter().filter_map(|&(edge, n)| n.map(|n| (edge, n)));
                     commands.extend(one.map(|(edge, n)| trim(clip, edge, n, Vec::new())));
                 }
@@ -801,15 +801,15 @@ impl Live {
 
     pub(super) fn load_timeline_clip(
         &mut self,
-        clip: &str,
+        clip: &ClipRef,
         at: Option<&TimeSpec>,
     ) -> Result<Option<u64>> {
         let open = self.project.as_ref().ok_or_else(no_project)?;
         let p = open.project();
         let playhead = self.player.position(TIMELINE);
-        let id = resolve_clip(p, &clip.to_string(), Some(playhead))?;
+        let id = resolve_clip(p, clip, Some(playhead))?;
         let c = p
-            .clip(&id)
+            .clip(id)
             .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
         let timeline_name = p.timeline().map_or("", |t| t.name.as_str());
         let name = format!("{} - {timeline_name}", p.clip_name(c).unwrap_or_default());
@@ -971,7 +971,7 @@ impl Live {
     pub(super) fn viewer_load(
         &mut self,
         media: &str,
-        clip: Option<&str>,
+        clip: Option<&ClipRef>,
         compound: Option<&str>,
         timeline: Option<&str>,
         (generator, settings): (Option<GeneratorKind>, &GeneratorSettings),
@@ -1011,7 +1011,11 @@ impl Live {
         }
     }
 
-    pub(super) fn match_frame(&mut self, clip: Option<&str>, inner: bool) -> Result<Option<u64>> {
+    pub(super) fn match_frame(
+        &mut self,
+        clip: Option<&ClipRef>,
+        inner: bool,
+    ) -> Result<Option<u64>> {
         if clip.is_none() && self.viewer != ViewerMode::Timeline {
             return match inner {
                 true => self.match_inside(),
@@ -1022,11 +1026,11 @@ impl Live {
         let p = open.project();
         let playhead = self.player.position(TIMELINE);
         let id = match clip {
-            Some(c) => resolve_clip(p, &c.to_string(), Some(playhead))?,
+            Some(c) => resolve_clip(p, c, Some(playhead))?,
             None => match_frame::target(p, &self.selection.clips, playhead)
                 .ok_or_else(|| Error::not_found("no clip at the playhead to match"))?,
         };
-        let source = match_frame::source_of(p, &id, playhead, inner)?;
+        let source = match_frame::source_of(p, id, playhead, inner)?;
         let compound = (self.last_source == ViewerMode::SourceClip && self.source_media.is_none())
             .then(|| {
                 self.source_compound
@@ -1401,16 +1405,16 @@ impl Live {
 
     pub(super) fn set_selection(
         &mut self,
-        clips: Option<OneOrMany<String>>,
+        clips: Option<OneOrMany<ClipRef>>,
         cues: Option<OneOrMany<String>>,
         media: Option<OneOrMany<String>>,
-        (thumbnails, stills): (Option<OneOrMany<String>>, Option<OneOrMany<String>>),
+        (thumbnails, stills): (Option<OneOrMany<ClipRef>>, Option<OneOrMany<String>>),
         ranges: Option<Vec<vidcut_project::time::RangeSpec>>,
     ) -> Result<()> {
         let open = self.project.as_ref().ok_or_else(no_project)?;
         let p = open.project();
         let playhead = Some(self.player.position(TIMELINE));
-        let resolve = |refs: Option<OneOrMany<String>>| {
+        let resolve = |refs: Option<OneOrMany<ClipRef>>| {
             refs.map(|c| {
                 c.to_vec()
                     .iter()
@@ -1469,7 +1473,7 @@ impl Live {
         }
         if let Some(mut t) = thumbnails {
             let mut seen = HashSet::new();
-            t.retain(|c| seen.insert(c.clone()));
+            t.retain(|&c| seen.insert(c));
             self.selection.thumbnails = t;
         }
         if let Some(s) = stills {

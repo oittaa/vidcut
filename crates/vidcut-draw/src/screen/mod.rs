@@ -12,7 +12,7 @@ use vidcut_plan::render::Placed;
 use vidcut_project::image::Image;
 #[cfg(test)]
 use vidcut_project::model::CompositeMode;
-use vidcut_project::model::{Grade, TimelineSpace};
+use vidcut_project::model::{ClipId, Grade, TimelineSpace};
 #[cfg(test)]
 use vidcut_project::place::Level;
 use vidcut_project::place::{Extent, frame_back};
@@ -102,7 +102,7 @@ pub struct Screen {
     full: Option<Box<Screen>>,
     part: bool,
     adj: Option<blur::Texture>,
-    adj_shot: Option<(String, blur::Texture)>,
+    adj_shot: Option<(ClipId, blur::Texture)>,
     output_lut: Option<Lut>,
     drawn_output_lut: Option<Lut>,
     display_lut: Option<Lut>,
@@ -440,7 +440,7 @@ impl Screen {
         let alpha = self.alpha;
         let wanted = self.shots.takes();
         let shot_clip = wanted.as_ref().and_then(|w| match &w.of {
-            ShotsOf::Clip(id) => Some(id.as_str()),
+            ShotsOf::Clip(id) => Some(*id),
             ShotsOf::Timeline => None,
         });
         let clock = std::time::Instant::now();
@@ -453,8 +453,8 @@ impl Screen {
             .map(|(i, (&(picture, level, ..), slot))| {
                 if adj[i] {
                     let chain = placed.get(i).expect("adjustment layer has placement");
-                    let needs_shot =
-                        shot_clip.is_some_and(|id| chain.first().is_some_and(|p| p.clip == id));
+                    let needs_shot = shot_clip
+                        .is_some_and(|id| chain.first().is_some_and(|p| p.clip == Some(id)));
                     let mut placing = Placing::whole(chain, frame);
                     placing.effects.clear();
                     let worked = chain[0].for_effects();
@@ -468,7 +468,7 @@ impl Screen {
                     placing.level.opacity = 1.0;
                     let mode = placing.mode.code();
                     let layer = AdjLayer {
-                        clip: chain[0].clip.clone(),
+                        clip: chain[0].clip,
                         placing,
                         effects,
                         factor,
@@ -527,7 +527,7 @@ impl Screen {
                     placed
                         .get(i)
                         .and_then(|c| c.first())
-                        .is_some_and(|p| p.clip == id)
+                        .is_some_and(|p| p.clip == Some(id))
                 });
                 let allow_inline = !blurs && !needs_shot;
                 let bind = slot.prepare(gpu, picture, size, how, allow_inline, &mut encoder);
@@ -653,17 +653,17 @@ impl Screen {
                 is && placed
                     .get(i)
                     .and_then(|c| c.first())
-                    .is_some_and(|p| p.clip == id)
+                    .is_some_and(|p| p.clip == Some(id))
             })
         });
         if !wants_adj_shot {
             self.adj_shot = None;
         } else if let Some(id) = shot_clip
             && self.adj_shot.as_ref().is_none_or(|(kept, t)| {
-                kept != id || (t.texture.width(), t.texture.height()) != size
+                *kept != id || (t.texture.width(), t.texture.height()) != size
             })
         {
-            self.adj_shot = Some((id.to_string(), blur::Texture::new(gpu, size)));
+            self.adj_shot = Some((id, blur::Texture::new(gpu, size)));
         }
         let target = self.target.as_ref().expect("made above");
         let wide = self.wide.as_ref();
@@ -878,7 +878,7 @@ impl Screen {
                     self.adj_shot.as_ref(),
                     &layers,
                     placed,
-                    id,
+                    *id,
                     (height, frame),
                 ),
                 ShotsOf::Timeline => Some(shots::Source {
@@ -1261,17 +1261,17 @@ fn on_timeline<'a>(
 
 fn clip_shot(
     slots: &[Slot],
-    adj_shot: Option<&(String, blur::Texture)>,
+    adj_shot: Option<&(ClipId, blur::Texture)>,
     layers: &[(&Arc<Picture>, Option<f64>)],
     placed: &[Vec<Placed>],
-    id: &str,
+    id: ClipId,
     (height, frame): (u32, [f64; 2]),
 ) -> Option<shots::Source> {
     let ours = |i: &usize| {
         placed
             .get(*i)
             .and_then(|c| c.first())
-            .is_some_and(|p| p.clip == id)
+            .is_some_and(|p| p.clip == Some(id))
     };
     let i = (0..layers.len()).rev().find(ours)?;
     let p = &placed[i][0];
@@ -1280,7 +1280,7 @@ fn clip_shot(
     let grade = vidcut_project::grade::around(pre, own, None, frame)
         .map_or_else(|| Grade::usual(frame), |g| g.at(at).into_owned());
     if p.adjustment {
-        let (_, tex) = adj_shot.filter(|(clip, _)| clip == id)?;
+        let (_, tex) = adj_shot.filter(|(clip, _)| *clip == id)?;
         let (w, h) = (tex.texture.width(), tex.texture.height());
         return Some(shots::Source {
             view: tex.view.clone(),

@@ -7,7 +7,7 @@ use vidcut_edit::ops::{self};
 use vidcut_plan::render::RenderPlan;
 use vidcut_project::analysis::Look;
 use vidcut_project::error::{Error, Result};
-use vidcut_project::model::{Clip, Media, Project, Subject};
+use vidcut_project::model::{Clip, ClipId, Media, Project, Subject};
 use vidcut_project::time::TimeSpec;
 
 use super::edit::{Pass, powergrades_for, run};
@@ -25,7 +25,7 @@ pub type Models = (
 );
 
 pub fn models_used(p: &Project) -> Models {
-    let clips: Vec<String> = p.tracks.every_clip().map(|c| c.id.clone()).collect();
+    let clips: Vec<ClipId> = p.tracks.every_clip().map(|c| c.id).collect();
     let media = p.files_played(p.tracks.every_clip());
     let mut retimes = ops::ai_retimes(p, &clips);
     for r in ops::smooth_retimes(p) {
@@ -132,7 +132,7 @@ pub(super) fn subject_look(media: &Media, fps: f64, frames: (i64, i64)) -> Look 
 
 pub(super) fn track_start(
     p: &Project,
-    id: &str,
+    id: ClipId,
     (tracker, k, frame): (&str, u32, Option<i64>),
     playhead: Option<i64>,
     (way, length): (vidcut_project::model::TrackWay, Option<u32>),
@@ -329,13 +329,13 @@ pub(super) fn solo_plan(
     solo_render(p, id, (pre, g, first), (t0, t1))
 }
 
-pub(super) fn ungraded_plan(p: &Project, id: &str, frames: (i64, i64)) -> Result<RenderPlan> {
+pub(super) fn ungraded_plan(p: &Project, id: ClipId, frames: (i64, i64)) -> Result<RenderPlan> {
     solo_render(p, id, (None, None, true), frames)
 }
 
 pub(super) fn solo_render(
     p: &Project,
-    id: &str,
+    id: ClipId,
     (pre, g, first): (
         Option<vidcut_project::model::Grade>,
         Option<vidcut_project::model::Grade>,
@@ -375,7 +375,7 @@ pub(super) fn solo_render(
 }
 
 pub(super) struct FindPlan {
-    pub(super) id: String,
+    pub(super) id: ClipId,
     pub(super) media: Media,
     pub(super) subject: Subject,
     pub(super) rules: vidcut_project::motion::Join,
@@ -415,7 +415,7 @@ pub(super) fn find_plan(p: &Project, request: &Request, playhead: Option<i64>) -
         steady: *steady,
     };
     let id = resolve_clip(p, clip, playhead)?;
-    let kept = ops::motion::find_values(p, &id, node).unwrap_or_default();
+    let kept = ops::motion::find_values(p, id, node).unwrap_or_default();
     let values = asked.over(kept);
     let subject = values.subject.unwrap_or_default();
     let rules = vidcut_project::motion::Join::of(subject).with(&values);
@@ -427,8 +427,8 @@ pub(super) fn find_plan(p: &Project, request: &Request, playhead: Option<i64>) -
         None => kept.model.unwrap_or_default().for_subject(subject),
     };
     finder_checked(model, subject, values.size)?;
-    ops::motion::findable(p, &id, node, subject, *replace)?;
-    let c = p.clip(&id);
+    ops::motion::findable(p, id, node, subject, *replace)?;
+    let c = p.clip(id);
     let media = c.and_then(|c| Some((p.media(&c.media).cloned()?, c)));
     let (media, c) = media.ok_or_else(|| Error::not_found(format!("{id} has no media")))?;
     let (frames, rate) = ops::motion::file_frames(p, c);
@@ -470,7 +470,7 @@ pub fn smart_switch_looks(
 }
 
 type SmartSwitchAsked = (
-    Vec<String>,
+    Vec<ClipId>,
     Option<i64>,
     vidcut_commands::SmartSwitchSettings,
 );
@@ -524,7 +524,7 @@ pub fn find_subject(p: &Project, request: &Request, playhead: Option<i64>) -> Op
 }
 
 pub(super) struct StabilizePlan {
-    pub(super) id: String,
+    pub(super) id: ClipId,
     pub(super) media: Vec<Media>,
     pub(super) plan: RenderPlan,
     pub(super) look: vidcut_project::analysis::Shaky,
@@ -559,12 +559,12 @@ pub(super) fn stabilize_plan(
         strength: *strength,
         on: None,
     };
-    let (media, stabilization) = ops::picture::stabilizable(p, &id, &set)?;
+    let (media, stabilization) = ops::picture::stabilizable(p, id, &set)?;
     let c = p
-        .clip(&id)
+        .clip(id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
     let frames = vidcut_project::composition::Frames::of(p, c);
-    let plan = vidcut_plan::render::own_picture(p, &id)?;
+    let plan = vidcut_plan::render::own_picture(p, id)?;
     let look = vidcut_project::analysis::Shaky {
         mode: stabilization.values.mode,
         frames: (
@@ -590,7 +590,7 @@ pub(super) fn stabilize_plan(
 pub(crate) type StabilizeLook = (Vec<Media>, RenderPlan, vidcut_project::analysis::Shaky);
 
 pub(super) struct LensPlan {
-    pub(super) id: String,
+    pub(super) id: ClipId,
     pub(super) media: Vec<Media>,
     pub(super) plan: RenderPlan,
     pub(super) frame: i64,
@@ -609,12 +609,12 @@ pub(super) fn lens_plans(
     let at = time_or_playhead(p, at.as_ref(), playhead)?;
     let mut out = Vec::with_capacity(ids.len());
     for id in ids {
-        let media = lookup::picture::lens_analyzable(p, &id)?;
+        let media = lookup::picture::lens_analyzable(p, id)?;
         let c = p
-            .clip(&id)
+            .clip(id)
             .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
         let frames = vidcut_project::composition::Frames::of(p, c);
-        let plan = vidcut_plan::render::lens_source(p, &id)?;
+        let plan = vidcut_plan::render::lens_source(p, id)?;
         let max_frame = (frames.last - frames.first).max(0);
         let effective_at = at
             .filter(|&t| t >= c.start && t < c.end())
@@ -681,7 +681,7 @@ pub(super) fn window_run(
         return Err(Error::invalid("the tracker works on the grade of a clip"));
     };
     let c = p
-        .clip(id)
+        .clip(*id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
     let t = time_or_playhead(p, at.as_ref(), playhead)?
         .ok_or_else(|| Error::usage("give `at`, the frame where the run starts"))?;
@@ -729,7 +729,7 @@ pub(super) fn window_run(
             "window {window} of node {node} has no area to track"
         )));
     }
-    let plan = ungraded_plan(p, id, (t0, t1))?;
+    let plan = ungraded_plan(p, *id, (t0, t1))?;
     let media = p.media(&c.media).cloned().into_iter().collect();
     let look = vidcut_project::analysis::WindowLook {
         at: t - t0,
@@ -821,7 +821,7 @@ pub(super) enum Follows {
 }
 
 pub(super) struct ReframePlan {
-    pub(super) id: String,
+    pub(super) id: ClipId,
     pub(super) media: Media,
     pub(super) follows: Follows,
     pub(super) files: Vec<i64>,
@@ -983,7 +983,7 @@ pub(super) fn reframe_reference(
         point: None,
         from: None,
     };
-    let plan = Box::new(vidcut_plan::render::own_picture(p, &c.id)?);
+    let plan = Box::new(vidcut_plan::render::own_picture(p, c.id)?);
     Ok(Follows::Reference { plan, follow, base })
 }
 
@@ -1027,7 +1027,7 @@ pub(super) fn reframe_plans(
     }
     let mut ids = resolve_clips(p, &clips.to_vec(), playhead)?;
     let mut seen = HashSet::new();
-    ids.retain(|id| seen.insert(id.clone()));
+    ids.retain(|id| seen.insert(*id));
     if reference.is_some() && ids.len() != 1 {
         return Err(Error::usage(
             "a reference box (--reference) frames one clip",
@@ -1035,9 +1035,9 @@ pub(super) fn reframe_plans(
     }
     let mut out = Vec::new();
     for id in ids {
-        let media = lookup::picture::reframable(p, &id)?;
+        let media = lookup::picture::reframable(p, id)?;
         let c = p
-            .clip(&id)
+            .clip(id)
             .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
         let (files, frames) = reframe_frames(p, c);
         let shape = reframe_shape(p, c, &media);

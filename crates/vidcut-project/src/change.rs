@@ -1,6 +1,9 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt::Display;
+use std::hash::Hash;
 use std::ops::RangeInclusive;
+use std::str::FromStr;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -152,27 +155,28 @@ impl Change {
         (items != Items::default()).then(|| Self::Items(Box::new(items)))
     }
 
-    pub fn of_edits(
+    pub fn of_edits<K: Display>(
         removed: Vec<(usize, Value)>,
         added: Vec<(usize, Value)>,
-        order: Option<(Vec<String>, Vec<String>)>,
-        changed: Vec<(usize, &str, Self)>,
+        order: Option<(Vec<K>, Vec<K>)>,
+        changed: Vec<(usize, K, Self)>,
     ) -> Option<Self> {
+        let text = |ids: Vec<K>| ids.iter().map(K::to_string).collect();
         let mut items = Items {
             removed,
             added,
-            order,
+            order: order.map(|(a, b)| (text(a), text(b))),
             ..Items::default()
         };
         items.fold(changed);
         (items != Items::default()).then(|| Self::Items(Box::new(items)))
     }
 
-    pub fn apply_to_items<T: Serialize + DeserializeOwned>(
+    pub fn apply_to_items<T: Serialize + DeserializeOwned, K: Clone + Eq + Hash + FromStr>(
         &self,
         list: &mut Vec<T>,
         forward: bool,
-        id: impl Fn(&T) -> &str,
+        id: impl Fn(&T) -> &K,
         each: impl FnMut(&mut T, &Change, bool) -> Result<(), String>,
         shift: impl FnMut(&mut T, &str, i64) -> Result<(), String>,
     ) -> Result<(), String> {
@@ -185,7 +189,7 @@ impl Change {
         self.apply_to_list(&mut list, forward)
     }
 
-    pub fn apply_to_list(&self, list: &mut impl ItemList, forward: bool) -> Result<(), String> {
+    pub fn apply_to_list<L: ItemList>(&self, list: &mut L, forward: bool) -> Result<(), String> {
         let items = match self {
             Self::Items(items) => items,
             Self::Set { before, after } => {
@@ -204,22 +208,27 @@ impl Change {
             .as_ref()
             .map(|(a, b)| if forward { b } else { a });
         let mut ids = list.ids();
-        let at: HashMap<&str, usize> = ids.iter().map(String::as_str).zip(0..).collect();
-        let place = |k: &str| at.get(k).copied().ok_or(format!("no {k}"));
+        let at: HashMap<&_, usize> = ids.iter().zip(0..).collect();
+        let key = |k: &str| k.parse::<L::Id>().ok();
+        let place = |k: &str| (key(k).and_then(|k| at.get(&k).copied())).ok_or(format!("no {k}"));
         for (k, change) in &items.changed {
             list.change(place(k)?, change, forward)?;
         }
-        let moving: HashSet<&str> = gone.iter().chain(come).map(|(_, v)| id(v)).collect();
+        let moving: HashSet<_> = gone
+            .iter()
+            .chain(come)
+            .filter_map(|(_, v)| key(id(v)))
+            .collect();
         for run in &items.runs {
             let (span, by) = run.span(place(&run.first)?, place(&run.last)?, forward)?;
-            for i in span.filter(|&i| !moving.contains(ids[i].as_str())) {
+            for i in span.filter(|&i| !moving.contains(&ids[i])) {
                 list.shift(i, &run.field, by)?;
             }
         }
         if !gone.is_empty() {
-            let going: HashSet<&str> = gone.iter().map(|(_, v)| id(v)).collect();
+            let going: HashSet<_> = gone.iter().filter_map(|(_, v)| key(id(v))).collect();
             list.keep(|id| !going.contains(id));
-            ids.retain(|id| !going.contains(id.as_str()));
+            ids.retain(|id| !going.contains(id));
         }
         if let Some(order) = order {
             list.arrange(&arrangement(&ids, order));
@@ -320,11 +329,12 @@ pub fn overlap<'a>(a: &'a [Vec<String>], b: &'a [Vec<String>]) -> Option<&'a [St
 }
 
 pub trait ItemList {
-    fn ids(&self) -> Vec<String>;
+    type Id: Eq + Hash + FromStr;
+    fn ids(&self) -> Vec<Self::Id>;
     fn set(&mut self, all: Value) -> Result<(), String>;
     fn change(&mut self, at: usize, change: &Change, forward: bool) -> Result<(), String>;
     fn shift(&mut self, at: usize, field: &str, by: i64) -> Result<(), String>;
-    fn keep(&mut self, keep: impl Fn(&str) -> bool);
+    fn keep(&mut self, keep: impl Fn(&Self::Id) -> bool);
     fn arrange(&mut self, from: &[usize]);
     fn insert(&mut self, items: Vec<(usize, Value)>) -> Result<(), String>;
 }
@@ -336,15 +346,18 @@ struct Plain<'a, T, I, E, S> {
     shift: S,
 }
 
-impl<T, I, E, S> ItemList for Plain<'_, T, I, E, S>
+impl<T, K, I, E, S> ItemList for Plain<'_, T, I, E, S>
 where
     T: Serialize + DeserializeOwned,
-    I: Fn(&T) -> &str,
+    K: Clone + Eq + Hash + FromStr,
+    I: Fn(&T) -> &K,
     E: FnMut(&mut T, &Change, bool) -> Result<(), String>,
     S: FnMut(&mut T, &str, i64) -> Result<(), String>,
 {
-    fn ids(&self) -> Vec<String> {
-        self.list.iter().map(|x| (self.id)(x).to_string()).collect()
+    type Id = K;
+
+    fn ids(&self) -> Vec<K> {
+        self.list.iter().map(|x| (self.id)(x).clone()).collect()
     }
 
     fn set(&mut self, all: Value) -> Result<(), String> {
@@ -360,7 +373,7 @@ where
         (self.shift)(&mut self.list[at], field, by)
     }
 
-    fn keep(&mut self, keep: impl Fn(&str) -> bool) {
+    fn keep(&mut self, keep: impl Fn(&K) -> bool) {
         self.list.retain(|x| keep((self.id)(x)));
     }
 
@@ -390,10 +403,10 @@ pub(crate) fn placed<T>(list: Vec<T>, items: Vec<(usize, T)>) -> Vec<T> {
     out
 }
 
-fn arrangement(ids: &[String], order: &[String]) -> Vec<usize> {
-    let at: HashMap<&str, usize> = ids.iter().map(String::as_str).zip(0..).collect();
+fn arrangement<K: Eq + Hash + FromStr>(ids: &[K], order: &[String]) -> Vec<usize> {
+    let at: HashMap<&K, usize> = ids.iter().zip(0..).collect();
     let wanted: Vec<usize> = (order.iter())
-        .filter_map(|k| at.get(k.as_str()).copied())
+        .filter_map(|k| at.get(&k.parse::<K>().ok()?).copied())
         .collect();
     let mut slots = wanted.clone();
     slots.sort_unstable();
@@ -467,7 +480,7 @@ impl Items {
         items
     }
 
-    fn fold<'a>(&mut self, changed: impl IntoIterator<Item = (usize, &'a str, Change)>) {
+    fn fold<K: Display>(&mut self, changed: impl IntoIterator<Item = (usize, K, Change)>) {
         let in_order = self.order.is_none();
         let mut run: Option<(Run, Change, usize, usize)> = None;
         for (at, id, change) in changed {
@@ -717,7 +730,7 @@ mod tests {
         let ripple = Change::between(&a, &b).unwrap();
         let mut list = vec![thing("c1", 0), thing("c2", 50), thing("c3", 90)];
         ripple
-            .apply_to_items(&mut list, true, |t| t.id.as_str(), apply_json, shift_json)
+            .apply_to_items(&mut list, true, |t| &t.id, apply_json, shift_json)
             .unwrap();
         assert_eq!(list, [thing("c2", 40), thing("c3", 80)]);
     }

@@ -2,7 +2,7 @@ use crate::error::{Error, Result};
 use crate::model::{Clip, Project};
 
 fn pictured(p: &Project, c: &Clip) -> bool {
-    !c.video && (p.tied(&c.id).iter()).any(|x| p.clip(x).is_some_and(|y| y.video))
+    !c.video && (p.tied(c.id).into_iter()).any(|x| p.clip(x).is_some_and(|y| y.video))
 }
 
 pub fn able(p: &Project, c: &Clip) -> Result<()> {

@@ -1,6 +1,6 @@
 use crate::error::{Error, Result};
 use crate::lookup::{linked, main_index};
-use crate::model::{Clip, Ease, Edge, Media, Project};
+use crate::model::{Clip, ClipId, Ease, Edge, Media, Project};
 
 pub fn paced(p: &Project, c: &Clip) -> bool {
     c.takes_speed() && !p.media(&c.media).is_some_and(Media::is_still)
@@ -16,7 +16,7 @@ pub fn key_ease(c: &Clip, frame: i64) -> Option<Ease> {
     })
 }
 
-pub fn changeable(p: &Project, id: &str) -> Result<Clip> {
+pub fn changeable(p: &Project, id: ClipId) -> Result<Clip> {
     let c = p
         .clip(id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
@@ -33,20 +33,19 @@ pub fn changeable(p: &Project, id: &str) -> Result<Clip> {
     Ok(c.clone())
 }
 
-#[derive(Default)]
 pub struct Stretch {
     pub lead: Clip,
-    pub anchor: String,
+    pub anchor: ClipId,
     pub hold: i64,
     pub at: i64,
 }
 
 impl Stretch {
-    pub fn of(p: &Project, id: &str, edge: Edge, (alone, ripples): (bool, bool)) -> Result<Self> {
+    pub fn of(p: &Project, id: ClipId, edge: Edge, (alone, ripples): (bool, bool)) -> Result<Self> {
         let c = changeable(p, id)?;
         let lead = match alone {
             true => c.clone(),
-            false => changeable(p, &speed_leads(p, std::slice::from_ref(&c.id))[0])?,
+            false => changeable(p, speed_leads(p, &[c.id])[0])?,
         };
         let anchor = anchor(p, &lead, ripples && !alone).clone();
         let (hold, at) = match edge {
@@ -83,30 +82,30 @@ impl Stretch {
     }
 }
 
-pub fn speed_lead(p: &Project, id: &str) -> Option<Clip> {
+pub fn speed_lead(p: &Project, id: ClipId) -> Option<Clip> {
     let own = p.clip(id)?;
-    let ties = linked::with_ties(p, &[id.to_string()]);
-    let mut all = ties.iter().filter_map(|id| p.clip(id));
+    let ties = linked::with_ties(p, &[id]);
+    let mut all = ties.into_iter().filter_map(|id| p.clip(id));
     Some(all.find(|c| paced(p, c)).unwrap_or(own).clone())
 }
 
 pub fn anchor<'a>(p: &'a Project, lead: &'a Clip, ripples: bool) -> &'a Clip {
     let main = p.tracks.at(main_index(p));
     let ties = match ripples && !lead.video {
-        true => p.tied(&lead.id),
+        true => p.tied(lead.id),
         false => Vec::new(),
     };
-    ties.iter().find_map(|id| main.clip(id)).unwrap_or(lead)
+    ties.iter().find_map(|&id| main.clip(id)).unwrap_or(lead)
 }
 
-pub fn speed_leads(p: &Project, ids: &[String]) -> Vec<String> {
+pub fn speed_leads(p: &Project, ids: &[ClipId]) -> Vec<ClipId> {
     let leads = linked::leads(p, ids);
-    let lead = |id: String| speed_lead(p, &id).map_or(id, |c| c.id);
+    let lead = |id| speed_lead(p, id).map_or(id, |c| c.id);
     leads.into_iter().map(lead).collect()
 }
 
-pub fn changes(p: &Project, ids: &[String]) -> Vec<String> {
+pub fn changes(p: &Project, ids: &[ClipId]) -> Vec<ClipId> {
     let mut leads = speed_leads(p, ids);
-    leads.retain(|id| p.clip(id).is_some_and(Clip::takes_speed));
+    leads.retain(|&id| p.clip(id).is_some_and(Clip::takes_speed));
     leads
 }

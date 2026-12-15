@@ -1305,7 +1305,7 @@ impl TextPlus {
 }
 
 pub fn tag_clip_context(comp: &mut Composition, p: &Project, c: &Clip) {
-    let name = p.clip_name(c).unwrap_or_else(|| c.id.clone());
+    let name = p.clip_name(c).unwrap_or_else(|| c.id.to_string());
     let fps = FileClock::of(p, c).rate(p.fps().as_f64());
     comp.tag_text_context(Some(&name), fps);
 }

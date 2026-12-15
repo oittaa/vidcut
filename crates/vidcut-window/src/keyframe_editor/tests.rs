@@ -10,10 +10,12 @@ mod suite {
     use vidcut_commands::KeyframeFilter;
     use vidcut_commands::TimeRulerUnit;
     use vidcut_project::model::Clip;
+    use vidcut_project::model::ClipId;
     use vidcut_project::model::Ease;
     use vidcut_project::model::EffectParam;
     use vidcut_project::model::EffectValue;
     use vidcut_project::model::Handle;
+    use vidcut_project::model::KeyHolder;
     use vidcut_project::model::KeyParam;
     use vidcut_project::model::Keyframe;
     use vidcut_project::model::Project;
@@ -23,10 +25,10 @@ mod suite {
     };
     use super::super::lanes::{filter_lanes, lanes_of, param_menu, value_ends};
     use super::super::model::{
-        Axis, Drag, Editor, Group, Kind, Lane, Lock, Mark, ShapeFix, Shown, Tool, active_tray_clip,
-        by_body, choose, dragged, ease_body, ease_parts, fitted, frames_moved, group_at,
-        handle_body, handle_of, locked, move_body, ruler_label, shown_value, stored_value,
-        tick_step_frames, zoom_link_body,
+        Axis, Drag, Editor, Group, Holder, Kind, Lane, Lock, Mark, ShapeFix, Shown, Tool,
+        active_tray_clip, by_body, choose, dragged, ease_body, ease_parts, fitted, frames_moved,
+        group_at, handle_body, handle_of, locked, move_body, ruler_label, shown_value,
+        stored_value, tick_step_frames, zoom_link_body,
     };
 
     fn mark(param: KeyParam, frame: i64) -> Mark {
@@ -52,12 +54,13 @@ mod suite {
         }
     }
 
-    fn clip() -> Clip {
-        serde_json::from_value(json!({
+    fn clip() -> Holder {
+        serde_json::from_value::<Clip>(json!({
             "id": "c1", "media": "m1", "start": 0, "duration": 100,
             "source_in": 0, "video": true, "enabled": true
         }))
         .unwrap()
+        .into()
     }
 
     #[test]
@@ -225,7 +228,12 @@ mod suite {
     #[test]
     fn a_position_drag_sets_x_and_keeps_y() {
         assert_eq!(
-            by_body("c1", KeyParam::Position, &[4], json!([0.25, 0.0])),
+            by_body(
+                &KeyHolder::Clip(ClipId::new(1)),
+                KeyParam::Position,
+                &[4],
+                json!([0.25, 0.0])
+            ),
             json!({"clips":["c1"],"param":"position","frames":[4],"by":[0.25,0.0]})
         );
     }
@@ -233,7 +241,12 @@ mod suite {
     #[test]
     fn an_ease_sets_that_keyframe() {
         assert_eq!(
-            ease_body("c1", KeyParam::Volume, &[3], Ease::EaseIn),
+            ease_body(
+                &KeyHolder::Clip(ClipId::new(1)),
+                KeyParam::Volume,
+                &[3],
+                Ease::EaseIn
+            ),
             json!({"clips":["c1"],"param":"volume","frames":[3],"ease":"ease_in"})
         );
     }
@@ -242,7 +255,7 @@ mod suite {
     fn a_handle_request_names_the_out_handle() {
         assert_eq!(
             handle_body(
-                "c1",
+                &KeyHolder::Clip(ClipId::new(1)),
                 mark(KeyParam::Rotation, 2),
                 true,
                 Handle {
@@ -257,7 +270,12 @@ mod suite {
     #[test]
     fn a_move_request_names_the_source_frames() {
         assert_eq!(
-            move_body("c1", KeyParam::Volume, &[2, 5], 3),
+            move_body(
+                &KeyHolder::Clip(ClipId::new(1)),
+                KeyParam::Volume,
+                &[2, 5],
+                3
+            ),
             json!({"clips":["c1"],"param":"volume","frames":[2,5],"by":3})
         );
     }
@@ -294,7 +312,7 @@ mod suite {
 
     #[test]
     fn filter_lanes_separates_keyed_video_and_selected() {
-        let c: Clip = serde_json::from_value(json!({
+        let c: Holder = serde_json::from_value::<Clip>(json!({
             "id": "c1", "media": "m1", "start": 0, "duration": 100,
             "source_in": 0, "video": true, "enabled": true,
             "audio": { "stream": 0, "gain_db": 0.0, "muted": false },
@@ -303,7 +321,8 @@ mod suite {
                 "effects": [{ "kind": "gaussian_blur" }]
             }
         }))
-        .unwrap();
+        .unwrap()
+        .into();
         let keyed: Vec<KeyParam> = filter_lanes(None, &c, KeyframeFilter::Keyed, &[])
             .into_iter()
             .map(|l| l.param)
@@ -330,13 +349,14 @@ mod suite {
 
     #[test]
     fn param_menu_groups_video_audio_and_effects() {
-        let c: Clip = serde_json::from_value(json!({
+        let c: Holder = serde_json::from_value::<Clip>(json!({
             "id": "c1", "media": "m1", "start": 0, "duration": 100,
             "source_in": 0, "video": true, "enabled": true,
             "audio": { "stream": 0, "gain_db": 0.0, "muted": false },
             "picture": { "effects": [{ "kind": "gaussian_blur" }] }
         }))
-        .unwrap();
+        .unwrap()
+        .into();
         let menu = param_menu(None, &[c]);
         assert_eq!(menu.audio, vec![KeyParam::Volume, KeyParam::Pan]);
         assert!(menu.video.iter().flatten().any(|p| *p == KeyParam::ZoomX));
@@ -366,12 +386,13 @@ mod suite {
 
     #[test]
     fn zoom_link_body_matches_zoom_y_only_when_relinking_unequal_axes() {
-        let unequal: Clip = serde_json::from_value(json!({
+        let unequal: Holder = serde_json::from_value::<Clip>(json!({
             "id": "c1", "media": "m1", "start": 0, "duration": 100,
             "source_in": 0, "video": true, "enabled": true,
             "picture": { "zoom": [1.5, 2.0], "zoom_link": false }
         }))
-        .unwrap();
+        .unwrap()
+        .into();
         assert_eq!(
             zoom_link_body(&unequal, 10, true),
             json!({"clips":["c1"],"zoom_link":true,"at":10,"zoom":[1.5,1.5]})
@@ -380,12 +401,13 @@ mod suite {
             zoom_link_body(&unequal, 10, false),
             json!({"clips":["c1"],"zoom_link":false,"at":10})
         );
-        let equal: Clip = serde_json::from_value(json!({
+        let equal: Holder = serde_json::from_value::<Clip>(json!({
             "id": "c1", "media": "m1", "start": 0, "duration": 100,
             "source_in": 0, "video": true, "enabled": true,
             "picture": { "zoom": [1.5, 1.5], "zoom_link": false }
         }))
-        .unwrap();
+        .unwrap()
+        .into();
         assert_eq!(
             zoom_link_body(&equal, 10, true),
             json!({"clips":["c1"],"zoom_link":true,"at":10})
@@ -428,16 +450,17 @@ mod suite {
 
     #[test]
     fn active_tray_clip_keeps_later_selected_clip_until_deselected() {
-        let picked = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Picked>();
-        let (both, first) = (picked(&["c1", "c2"]), picked(&["c1"]));
-        assert_eq!(active_tray_clip(&both, Some("c2")).next(), Some("c2"));
-        assert_eq!(active_tray_clip(&first, Some("c2")).next(), Some("c1"));
-        assert_eq!(active_tray_clip(&both, None).next(), Some("c1"));
+        let [c1, c2] = [1, 2].map(|n| KeyHolder::Clip(ClipId::new(n)));
+        let picked = |ids: &[&KeyHolder]| ids.iter().copied().cloned().collect::<Picked<_>>();
+        let (both, first) = (picked(&[&c1, &c2]), picked(&[&c1]));
+        assert_eq!(active_tray_clip(&both, Some(&c2)).next(), Some(&c2));
+        assert_eq!(active_tray_clip(&first, Some(&c2)).next(), Some(&c1));
+        assert_eq!(active_tray_clip(&both, None).next(), Some(&c1));
     }
 
     #[test]
     fn unfiltered_lanes_preserve_selection_and_drag_delta_across_view_filters() {
-        let c: Clip = serde_json::from_value(json!({
+        let c: Holder = serde_json::from_value::<Clip>(json!({
             "id": "c1", "media": "m1", "start": 0, "duration": 100,
             "source_in": 0, "video": true, "enabled": true,
             "audio": {
@@ -449,7 +472,8 @@ mod suite {
             },
             "picture": { "opacity_keys": [{ "frame": 10, "value": 1.0 }] }
         }))
-        .unwrap();
+        .unwrap()
+        .into();
         let mark = Mark {
             param: KeyParam::Volume,
             frame: 10,
@@ -509,7 +533,7 @@ mod suite {
 
     #[test]
     fn shape_box_alt_corner_drag_skews_only_dragged_corner() {
-        let c: Clip = serde_json::from_value(json!({
+        let c: Holder = serde_json::from_value::<Clip>(json!({
             "id": "c1", "media": "m1", "start": 0, "duration": 100,
             "source_in": 0, "video": true, "enabled": true,
             "picture": {
@@ -520,7 +544,8 @@ mod suite {
                 ]
             }
         }))
-        .unwrap();
+        .unwrap()
+        .into();
         let all = lanes_of(None, &c, false);
         let drag = Drag {
             clip: c.id.clone(),
@@ -604,7 +629,7 @@ mod suite {
             .unwrap();
             p.media.push(m);
         }
-        let vid: Clip = serde_json::from_value(json!({
+        let vid: Holder = serde_json::from_value::<Clip>(json!({
             "id": "c1", "media": "m1", "start": 0, "duration": 60,
             "source_in": 10, "video": true, "enabled": true,
             "speed": {
@@ -614,12 +639,14 @@ mod suite {
                 ]
             }
         }))
-        .unwrap();
-        let still: Clip = serde_json::from_value(json!({
+        .unwrap()
+        .into();
+        let still: Holder = serde_json::from_value::<Clip>(json!({
             "id": "c2", "media": "m2", "start": 0, "duration": 60,
             "source_in": 0, "video": true, "enabled": true
         }))
-        .unwrap();
+        .unwrap()
+        .into();
         let vid_lanes = lanes_of(Some(&p), &vid, false);
         assert!(vid_lanes.iter().any(|l| l.param == KeyParam::RetimeFrame));
         assert!(vid_lanes.iter().any(|l| l.param == KeyParam::Speed));
@@ -684,8 +711,9 @@ mod suite {
             "speed": { "sections": [{ "at": 0, "from": 0.0, "speed": -2.0 }] }
         }))
         .unwrap();
-        assert_eq!(retime_frame_at(&rev, rev.key_at(10.0)), 100.0);
-        assert_eq!(retime_frame_at(&rev, rev.key_at(15.0)), 90.0);
+        let held: Holder = rev.clone().into();
+        assert_eq!(retime_frame_at(&held, rev.key_at(10.0)), 100.0);
+        assert_eq!(retime_frame_at(&held, rev.key_at(15.0)), 90.0);
         assert_eq!(rev.source_at(10), 100);
         assert_eq!(rev.source_at(15), 90);
     }

@@ -10,10 +10,9 @@ use crate::shared::Shared;
 use super::*;
 
 /// A clip on the timeline.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Clip {
-    /// `c<N>`, never reused.
-    pub id: String,
+    pub id: ClipId,
     /// Media id.
     pub media: String,
     /// First timeline frame.
@@ -359,13 +358,13 @@ impl MotionPath {
 
 /// A tracked motion path on a clip that a title, an overlay clip, an effect
 /// mask or a grade window follows.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PathFollow {
     /// Off, the follow stays and does nothing. Usual: on.
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub on: bool,
     /// The id of the clip whose tracker holds the path.
-    pub clip: String,
+    pub clip: ClipId,
     /// The name of the Tracker node in that clip's composition.
     pub node: String,
     /// The number of the pattern in the tracker, from 1.
@@ -398,15 +397,18 @@ pub struct PathFollow {
 }
 
 impl PathFollow {
-    pub fn new(clip: String, node: String, pattern: u32) -> Self {
+    pub fn new(clip: ClipId, node: String, pattern: u32) -> Self {
         Self {
             on: true,
             clip,
             node,
             pattern,
             position: true,
+            scale: false,
+            rotation: false,
+            relative: false,
             offset: [0.0, 0.0],
-            ..Self::default()
+            reference: None,
         }
     }
 
@@ -1140,6 +1142,42 @@ impl Speed {
 }
 
 impl Clip {
+    pub fn new(id: ClipId) -> Self {
+        Self {
+            id,
+            media: String::new(),
+            start: 0,
+            duration: 0,
+            source_in: 0,
+            phase: 0.0,
+            video: false,
+            audio: None,
+            enabled: false,
+            name: None,
+            effects: None,
+            generator: None,
+            title: None,
+            adjustment: false,
+            picture: None,
+            compound: None,
+            speed: None,
+            retime: ClipRetime::default(),
+            color: None,
+            render_cache: ClipCache::default(),
+            link: None,
+            linked_at: None,
+            color_group: None,
+            angle: None,
+            versions: None,
+            takes: None,
+            camera_raw: None,
+            rendered: false,
+            grade_modified: None,
+            sound_channels: Vec::new(),
+            markers: Vec::new(),
+        }
+    }
+
     pub fn heard_audio(&self) -> Option<&ClipAudio> {
         (self.audio.as_ref()).filter(|a| !a.muted && (self.enabled || self.compound.is_none()))
     }
@@ -1277,7 +1315,7 @@ impl Clip {
         own.chain(takes).collect()
     }
 
-    pub fn followed(&self) -> Vec<&str> {
+    pub fn followed(&self) -> Vec<ClipId> {
         let Some(x) = &self.picture else {
             return Vec::new();
         };
@@ -1286,9 +1324,9 @@ impl Clip {
             .follow
             .iter()
             .chain(masks.filter_map(|m| m.follow.as_ref()));
-        let mut all: Vec<&str> = own.map(|f| f.clip.as_str()).collect();
+        let mut all: Vec<ClipId> = own.map(|f| f.clip).collect();
         for g in x.grade.iter().chain(&x.pre_clip_grade) {
-            g.each_follow(&mut |f| all.push(&f.clip));
+            g.each_follow(&mut |f| all.push(f.clip));
         }
         all.sort_unstable();
         all.dedup();
@@ -1516,7 +1554,7 @@ impl Clip {
 pub const MAIN: &str = "V1";
 
 pub fn block_clip(
-    id: String,
+    id: ClipId,
     (start, duration): (i64, i64),
     title: Option<Title>,
     generator: Option<Generator>,
@@ -1533,6 +1571,6 @@ pub fn block_clip(
         adjustment,
         retime: crate::model::ClipRetime::Project,
         render_cache: crate::model::ClipCache::Auto,
-        ..Clip::default()
+        ..Clip::new(id)
     }
 }

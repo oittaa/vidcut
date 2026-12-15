@@ -9,7 +9,7 @@ use eframe::egui::{
 use serde_json::{Value, json};
 use vidcut_commands::{Page, ViewerMode};
 use vidcut_project::lru::Lru;
-use vidcut_project::model::Project;
+use vidcut_project::model::{ClipId, Project};
 use vidcut_project::shortcuts::{Action, Bindings, Panel};
 
 use super::fillers::{FillerEditor, Lists, Scope};
@@ -40,7 +40,7 @@ struct Asked {
     shown: Shown,
     rev: u64,
     transcribed: usize,
-    clips: Vec<String>,
+    clips: Vec<ClipId>,
     fillers_in: Option<String>,
     preferred: Arc<Lists>,
 }
@@ -775,16 +775,16 @@ impl Workspace {
         self.text.transcription = t;
     }
 
-    fn shown_source(&self, p: &Project) -> (Option<Shown>, Vec<String>, Vec<String>) {
+    fn shown_source(&self, p: &Project) -> (Option<Shown>, Vec<ClipId>, Vec<String>) {
         if self.snap.viewer == ViewerMode::Timeline {
-            let mut clips: Vec<(i64, String)> = Vec::new();
+            let mut clips: Vec<(i64, ClipId)> = Vec::new();
             let mut missing: Vec<String> = Vec::new();
             for c in p.tracks.low_clips() {
                 if c.audio.is_none() || c.is_block() || p.pooled(&c.media).is_none() {
                     continue;
                 }
                 if self.snap.transcribed.contains(&c.media) {
-                    clips.push((c.start, c.id.clone()));
+                    clips.push((c.start, c.id));
                 } else if !missing.contains(&c.media) {
                     missing.push(c.media.clone());
                 }

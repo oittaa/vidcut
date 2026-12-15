@@ -2,18 +2,17 @@ use std::ops::Range;
 
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
-    Clip, Compound, Media, Project, SyncGroup, TrackKind, TrackView, uncovered,
+    Clip, ClipId, Compound, Media, Project, SyncGroup, TrackKind, TrackView, uncovered,
 };
 
 use super::{Source, make_clip, new_sound_track, put, track_above};
 use vidcut_project::lookup::titles::default_length;
 use vidcut_project::lookup::unlocked;
 
-#[derive(Default)]
 pub struct Placed {
-    pub clip: String,
+    pub clip: ClipId,
     pub track: String,
-    pub reference: String,
+    pub reference: ClipId,
     pub playhead: i64,
 }
 
@@ -379,7 +378,7 @@ pub fn source_overwrite(
             "every frame of the range is left out (media.leave_out)",
         ));
     };
-    let reference = reference.id.clone();
+    let reference = reference.id;
     let place = |range: (i64, i64)| a + range.0 - source.0;
     let (start, end) = (place(*first), place(*last) + last.1 - last.0);
     let mut clips = Vec::with_capacity(kept.len());

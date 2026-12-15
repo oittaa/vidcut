@@ -547,7 +547,10 @@ impl Words<'_> {
         let Some(p) = self.project else {
             return Vec::new();
         };
-        self.ids(key).iter().filter_map(|id| p.clip(id)).collect()
+        let ids = self.ids(key);
+        ids.iter()
+            .filter_map(|id| p.clip(super::clip_of(id)?))
+            .collect()
     }
 
     pub(super) fn title_set(&self) -> String {

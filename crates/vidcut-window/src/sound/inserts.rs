@@ -3,7 +3,7 @@ use egui_phosphor::regular::{ARROWS_LEFT_RIGHT, PLUS, X};
 use serde_json::{Value, json};
 use vidcut_project::equalizer::track as equalizer;
 use vidcut_project::model::{
-    AudioPlugin, Bus, EffectsOrder, Insert, InsertEffect, NoiseReduction, Project, Reverb,
+    AudioPlugin, Bus, ClipId, EffectsOrder, Insert, InsertEffect, NoiseReduction, Project, Reverb,
     Sidechain, TrackDynamics, TrackEqualizer, TrackView,
 };
 
@@ -17,7 +17,7 @@ const EFFECTS: [InsertEffect; 2] = [InsertEffect::NoiseReduction, InsertEffect::
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Applies {
-    Clips(Vec<String>),
+    Clips(Vec<ClipId>),
     Insert {
         track: String,
         n: usize,

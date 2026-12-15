@@ -56,7 +56,7 @@ use vidcut_plan::render::TapeEntry;
 use vidcut_plan::render::ducking::Unmeasured;
 use vidcut_project::lookup::ClipSpans;
 use vidcut_project::lru::Lru;
-use vidcut_project::model::Title;
+use vidcut_project::model::{ClipId, Title};
 use vidcut_project::{Error, Project, Result, disk_cache};
 
 const OMARCHY_SETTLES: Duration = Duration::from_millis(150);
@@ -109,8 +109,8 @@ struct Live {
     player: Player,
     skipping: Option<Vec<ClipSpans>>,
     free_title: Option<FreeTitle>,
-    free_pictures: Vec<(String, vidcut_project::model::Picture)>,
-    title_preview: Option<(String, Title)>,
+    free_pictures: Vec<(ClipId, vidcut_project::model::Picture)>,
+    title_preview: Option<(ClipId, Title)>,
     selection: Selection,
     pool: PoolView,
     clipboard: clipboard::Clipboard,

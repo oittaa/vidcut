@@ -2,7 +2,7 @@ use vidcut_commands::GeneratorSettings;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::generators::{Axis, checked_center, name};
 use vidcut_project::keyframes::put_value;
-use vidcut_project::model::{Generator, GeneratorKind, Gradient, Project};
+use vidcut_project::model::{ClipId, Generator, GeneratorKind, Gradient, Project};
 
 use super::titles::add_block;
 use vidcut_project::lookup::subtitles::checked_color;
@@ -116,7 +116,7 @@ pub fn add(
     duration: i64,
     generator: Generator,
     gap: bool,
-) -> Result<(String, String)> {
+) -> Result<(ClipId, String)> {
     add_block(
         p,
         "a generator",
@@ -128,7 +128,7 @@ pub fn add(
     )
 }
 
-pub fn set(p: &mut Project, id: &str, s: &GeneratorSettings, at: Option<i64>) -> Result<()> {
+pub fn set(p: &mut Project, id: ClipId, s: &GeneratorSettings, at: Option<i64>) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
     unlocked(p, ti)?;
     let mut c = p.tracks.clip_mut(ti, ci);

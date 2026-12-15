@@ -1,6 +1,8 @@
 use crate::test_support::Fixture;
+use serde::Deserialize;
 use serde_json::json;
 use vidcut_edit::validate::violations;
+use vidcut_project::model::ClipId;
 
 #[test]
 fn gains_out_of_range_make_a_project_inconsistent() {
@@ -88,7 +90,7 @@ fn cyclic_compounds_are_reported() {
     let mut f = Fixture::new(&[(4.0, true)]);
     let a = f.append("m1", 0, 30);
     let inner = f.ok(json!({"method": "edit.compound", "params": {"clips": [a]}}));
-    let inner_id = inner.result["clips"][0].as_str().unwrap().to_string();
+    let inner_id = ClipId::deserialize(&inner.result["clips"][0]).unwrap();
     f.ok(json!({"method": "edit.compound", "params": {"clips": [inner_id]}}));
     let mut p = f.editor.project().clone();
     let outer_kid = p.compounds[1].id.clone();

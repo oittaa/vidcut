@@ -18,8 +18,8 @@ pub(super) fn req(f: &mut Fixture, method: &str, params: serde_json::Value) {
 
 pub(super) fn dissolve(
     f: &Fixture,
-    from: Option<&str>,
-    to: Option<&str>,
+    from: Option<ClipId>,
+    to: Option<ClipId>,
     before: i64,
     after: i64,
 ) -> Project {
@@ -29,8 +29,8 @@ pub(super) fn dissolve(
         .transitions
         .push(vidcut_project::model::Transition {
             id: "t1".into(),
-            from: from.map(Into::into),
-            to: to.map(Into::into),
+            from,
+            to,
             before,
             after,
             otio: json!({"OTIO_SCHEMA": "Transition.1", "transition_type": "SMPTE_Dissolve"})
@@ -41,8 +41,8 @@ pub(super) fn dissolve(
 
 pub(super) fn cross_fade(
     f: &Fixture,
-    from: Option<&str>,
-    to: Option<&str>,
+    from: Option<ClipId>,
+    to: Option<ClipId>,
     before: i64,
     after: i64,
 ) -> Project {
@@ -52,8 +52,8 @@ pub(super) fn cross_fade(
         .transitions
         .push(vidcut_project::model::Transition {
             id: "t1".into(),
-            from: from.map(Into::into),
-            to: to.map(Into::into),
+            from,
+            to,
             before,
             after,
             otio: json!({

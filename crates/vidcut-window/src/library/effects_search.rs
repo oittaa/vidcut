@@ -2,8 +2,8 @@ use eframe::egui;
 use serde_json::json;
 use vidcut_commands::Page;
 use vidcut_project::model::{
-    AudioTransition, Clip, EffectType, GeneratorKind, GradeTool, PictureTransition, PluginFormat,
-    TrackKind,
+    AudioTransition, Clip, ClipId, EffectType, GeneratorKind, GradeTool, PictureTransition,
+    PluginFormat, TrackKind,
 };
 use vidcut_project::plugins::PluginInfo;
 
@@ -194,7 +194,7 @@ impl Workspace {
         (!d.locked && matches!(d.tool, GradeTool::Corrector(_))).then_some((of, n))
     }
 
-    fn effects_search_clips(&self) -> Vec<String> {
+    fn effects_search_clips(&self) -> Vec<ClipId> {
         let under = || {
             let p = self.project()?;
             lookup::gallery::color_clip(p, self.snap.timeline.position)
@@ -209,7 +209,7 @@ impl Workspace {
         }
     }
 
-    fn audio_search_clips(&self) -> Vec<String> {
+    fn audio_search_clips(&self) -> Vec<ClipId> {
         let selected = self.audio_selection();
         if !selected.is_empty() {
             return selected;
@@ -226,28 +226,28 @@ impl Workspace {
             .filter(|t| t.kind == TrackKind::Audio && !t.locked)
             .filter_map(|t| t.clips.under(at))
             .find(|c| c.audio.is_some())
-            .map(|c| vec![c.id.clone()])
+            .map(|c| vec![c.id])
             .unwrap_or_default()
     }
 
-    fn reverb_clips(&self, audio_clips: &[String]) -> Vec<String> {
+    fn reverb_clips(&self, audio_clips: &[ClipId]) -> Vec<ClipId> {
         let Some(p) = self.project() else {
             return Vec::new();
         };
         audio_clips
             .iter()
-            .filter(|id| {
+            .copied()
+            .filter(|&id| {
                 p.find_clip(id).is_some_and(|(ti, _)| {
                     p.tracks.at(ti).format.channels() <= vidcut_project::reverb::MOST_CHANNELS
                 })
             })
-            .cloned()
             .collect()
     }
 
     fn audio_dissolve_params(
         &self,
-        audio_clips: &[String],
+        audio_clips: &[ClipId],
         kind: AudioTransition,
     ) -> serde_json::Value {
         if !audio_clips.is_empty() {

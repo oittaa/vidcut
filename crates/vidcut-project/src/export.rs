@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::{Error, Result};
+use crate::model::ClipId;
 use crate::speech::SubtitleFormat;
 use crate::time::{DurationSpec, RangeSpec, TimeSpec};
 
@@ -2122,7 +2123,7 @@ pub struct ExportParams {
     /// With `per_clip`, only these clips, by id. Each has a frame in the
     /// range. Left out: each clip in the range.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub clips: Vec<String>,
+    pub clips: Vec<ClipId>,
     /// With `per_clip`, only the clips of the video tracks that meet this
     /// filter, as the Thumbnail timeline shows them. A job keeps the clips
     /// that meet it at `render.add`, as `clips`. Not with `clips`.

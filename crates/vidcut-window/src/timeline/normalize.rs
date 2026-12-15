@@ -6,7 +6,7 @@ use crate::export::Ask;
 use crate::number::Number;
 use crate::workspace::Workspace;
 use vidcut_project::lookup::normalize::{PEAKS, is_peak, rule, targets, unit};
-use vidcut_project::model::NormalizeMode;
+use vidcut_project::model::{ClipId, NormalizeMode};
 
 const MODES: [(NormalizeMode, &str); 14] = [
     (NormalizeMode::SamplePeak, "Sample Peak"),
@@ -54,14 +54,14 @@ impl Choice {
 
 #[derive(Debug)]
 pub(super) struct NormalizeDialog {
-    clips: Vec<String>,
+    clips: Vec<ClipId>,
     choice: Choice,
     asked: Option<Ask>,
     error: Option<String>,
 }
 
 impl NormalizeDialog {
-    fn new(clips: Vec<String>, last: Option<Choice>) -> Self {
+    fn new(clips: Vec<ClipId>, last: Option<Choice>) -> Self {
         Self {
             clips,
             choice: last.unwrap_or_else(|| Choice::of(NormalizeMode::default(), false)),
@@ -215,7 +215,7 @@ impl Workspace {
 }
 
 impl crate::timeline::TimelineView {
-    pub(crate) fn open_normalize(&mut self, clips: Vec<String>) {
+    pub(crate) fn open_normalize(&mut self, clips: Vec<ClipId>) {
         if clips.is_empty() {
             return;
         }

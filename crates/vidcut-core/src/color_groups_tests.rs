@@ -2,15 +2,15 @@ use serde_json::{Value, json};
 
 use crate::test_support::Fixture;
 use vidcut_project::lookup::color_groups::proposed_name;
-use vidcut_project::model::{Grade, GradeTool};
+use vidcut_project::model::{ClipId, Grade, GradeTool};
 
 fn req(f: &mut Fixture, method: &str, params: Value) -> Value {
     f.ok(json!({ "method": method, "params": params })).result
 }
 
-fn four_in_two_groups() -> (Fixture, Vec<String>) {
+fn four_in_two_groups() -> (Fixture, Vec<ClipId>) {
     let mut f = Fixture::new(&[(10.0, false)]);
-    let c: Vec<String> = (0..4)
+    let c: Vec<ClipId> = (0..4)
         .map(|i| f.append("m1", i * 10, i * 10 + 10))
         .collect();
     req(&mut f, "color_group.add", json!({ "clips": [c[0], c[1]] }));
@@ -18,10 +18,10 @@ fn four_in_two_groups() -> (Fixture, Vec<String>) {
     (f, c)
 }
 
-fn groups_of(f: &Fixture, clips: &[String]) -> Vec<Option<String>> {
+fn groups_of(f: &Fixture, clips: &[ClipId]) -> Vec<Option<String>> {
     let p = f.editor.project();
     (clips.iter())
-        .map(|id| p.clip(id).unwrap().color_group.clone())
+        .map(|&id| p.clip(id).unwrap().color_group.clone())
         .collect()
 }
 
@@ -31,12 +31,12 @@ fn group_grade(f: &Fixture, pre: bool) -> Grade {
     held.as_ref().unwrap().raw().clone()
 }
 
-fn clip_grade(f: &Fixture, id: &str) -> Grade {
+fn clip_grade(f: &Fixture, id: ClipId) -> Grade {
     let c = f.editor.project().clip(id).unwrap();
     c.picture.as_ref().unwrap().grade.clone().unwrap()
 }
 
-fn shared_in_post(f: &mut Fixture) -> (String, String) {
+fn shared_in_post(f: &mut Fixture) -> (ClipId, ClipId) {
     let a = f.append("m1", 0, 100);
     let b = f.append("m1", 100, 200);
     req(f, "color_group.add", json!({ "clips": b }));
@@ -154,7 +154,7 @@ fn a_shared_node_copy_in_a_group_grade_is_linked_both_ways() {
     req(&mut f, "grade.set", to);
     let to = json!({ "clips": b, "group": "post", "node": 2, "saturation": 40.0 });
     req(&mut f, "grade.set", to);
-    let g = clip_grade(&f, &a);
+    let g = clip_grade(&f, a);
     let back = (
         g.node(1).unwrap().locked,
         g.corrector(1).unwrap().saturation,

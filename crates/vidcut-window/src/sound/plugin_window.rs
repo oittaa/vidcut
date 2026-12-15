@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, RichText};
 use serde_json::json;
-use vidcut_project::model::{AudioPlugin, Insert, PluginFormat, Project};
+use vidcut_project::model::{AudioPlugin, ClipId, Insert, PluginFormat, Project};
 use vidcut_project::plugins::{CATEGORIES, PluginCatalog, PluginInfo, PluginParamInfo};
 use vidcut_project::preferences::AudioPluginPrefs;
 
@@ -126,7 +126,7 @@ impl PluginsUi {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum PluginTarget {
-    Clip { clip: String, index: usize },
+    Clip { clip: ClipId, index: usize },
     Insert { track: String, n: usize },
 }
 
@@ -384,7 +384,7 @@ impl PluginDialog {
     fn current<'a>(&self, p: &'a Project) -> Option<&'a AudioPlugin> {
         match &self.target {
             PluginTarget::Clip { clip, index } => p
-                .clip(clip)
+                .clip(*clip)
                 .and_then(|c| c.audio.as_ref())
                 .and_then(|a| a.plugins.get(*index)),
             PluginTarget::Insert { track, n } => p
@@ -496,7 +496,7 @@ impl PluginDialog {
 impl Workspace {
     pub(crate) fn open_clip_plugin(
         &mut self,
-        clip: &str,
+        clip: ClipId,
         index: usize,
         native: Option<bool>,
     ) -> Result<(), String> {
@@ -508,10 +508,7 @@ impl Workspace {
             .and_then(|a| a.plugins.get(index))
             .ok_or_else(|| format!("{clip} has no audio plugin {index}"))?
             .clone();
-        let target = PluginTarget::Clip {
-            clip: clip.to_string(),
-            index,
-        };
+        let target = PluginTarget::Clip { clip, index };
         if let Some(d) = self.sound.plugin.as_mut()
             && d.target == target
             && d.same_plugin(&plug)
@@ -975,7 +972,7 @@ mod tests {
     fn plugin_paste_default_clip_settings_resets_clip_plugin() {
         let mut dst = dialog_for(
             PluginTarget::Clip {
-                clip: "c1".into(),
+                clip: ClipId::new(1),
                 index: 0,
             },
             "com.example.comp",

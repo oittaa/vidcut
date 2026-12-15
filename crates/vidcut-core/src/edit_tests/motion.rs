@@ -1,5 +1,6 @@
+use serde::Deserialize;
 use std::sync::Arc;
-use vidcut_project::model::{MotionPath, PathSample};
+use vidcut_project::model::{ClipId, MotionPath, PathSample};
 
 fn sample(frame: i64, center: [f64; 2]) -> PathSample {
     PathSample {
@@ -17,7 +18,7 @@ fn a_removed_sample_keeps_its_frame_in_the_tracked_part() {
     let add = serde_json::json!({"clip": clip, "tool": "tracker"});
     f.ok(serde_json::json!({"method": "comp.add", "params": add}));
     let mut p = f.editor.project().clone();
-    let pattern = vidcut_edit::ops::motion::pattern_mut(&mut p, &clip, "Tracker1", 1);
+    let pattern = vidcut_edit::ops::motion::pattern_mut(&mut p, clip, "Tracker1", 1);
     let pattern = pattern.unwrap();
     pattern.path = Some(MotionPath {
         subject: None,
@@ -34,8 +35,8 @@ fn a_removed_sample_keeps_its_frame_in_the_tracked_part() {
         remove: Some(&[4]),
         ..Default::default()
     };
-    vidcut_edit::ops::motion::set(&mut p, &clip, ("Tracker1", 1), change).unwrap();
-    let pattern = vidcut_edit::ops::motion::pattern_mut(&mut p, &clip, "Tracker1", 1);
+    vidcut_edit::ops::motion::set(&mut p, clip, ("Tracker1", 1), change).unwrap();
+    let pattern = vidcut_edit::ops::motion::pattern_mut(&mut p, clip, "Tracker1", 1);
     let path = pattern.unwrap().path.clone().unwrap();
     let frames: Vec<i64> = path.samples.iter().map(|s| s.frame).collect();
     let center = path.area_at(4.0).unwrap().center;
@@ -45,7 +46,7 @@ fn a_removed_sample_keeps_its_frame_in_the_tracked_part() {
     );
 }
 
-fn tracked_fixture() -> (crate::test_support::Fixture, String) {
+fn tracked_fixture() -> (crate::test_support::Fixture, ClipId) {
     let mut f = crate::test_support::Fixture::new(&[(4.0, false), (4.0, false)]);
     let c1 = f.append("m1", 0, 50);
     f.ok(serde_json::json!({"method": "comp.add", "params": {"clip": c1, "tool": "tracker"}}));
@@ -70,7 +71,7 @@ fn r3(v: f64) -> f64 {
 
 fn placed_with_follows(
     p: &vidcut_project::model::Project,
-    id: &str,
+    id: ClipId,
 ) -> vidcut_plan::render::Placed {
     let clip = p.clip(id).unwrap();
     let mut placed = vidcut_plan::render::Placed::at(
@@ -87,12 +88,12 @@ fn placed_with_follows(
     placed
 }
 
-fn find_fixture() -> (crate::test_support::Fixture, String) {
+fn find_fixture() -> (crate::test_support::Fixture, ClipId) {
     let mut f = crate::test_support::Fixture::new(&[(4.0, false)]);
     let c1 = f.append("m1", 0, 30);
     f.ok(serde_json::json!({"method": "comp.add", "params": {"clip": c1, "tool": "tracker"}}));
     let mut p = f.editor.project().clone();
-    let pat = vidcut_edit::ops::motion::pattern_mut(&mut p, &c1, "Tracker1", 1).unwrap();
+    let pat = vidcut_edit::ops::motion::pattern_mut(&mut p, c1, "Tracker1", 1).unwrap();
     pat.path = Some(MotionPath {
         subject: None,
         tracked: false,
@@ -120,7 +121,7 @@ fn title_follows_tracked_path_with_offset_scale_and_rotation() {
         "method": "titles.add",
         "params": {"text": "Tag", "track": "V2", "at": "0f", "duration": "20f"}
     }));
-    let c2 = title.result["clip"].as_str().unwrap().to_string();
+    let c2 = ClipId::deserialize(&title.result["clip"]).unwrap();
     f.ok(serde_json::json!({
         "method": "picture.set",
         "params": {
@@ -135,7 +136,7 @@ fn title_follows_tracked_path_with_offset_scale_and_rotation() {
             }
         }
     }));
-    let placed = placed_with_follows(f.editor.project(), &c2);
+    let placed = placed_with_follows(f.editor.project(), c2);
     let at = |k: i64| {
         let pl = vidcut_plan::place::Placing::new(
             &[placed.after(k)],
@@ -172,7 +173,7 @@ fn overlay_follows_zoomed_source_path_in_relative_mode() {
             "follow": {"clip": c1, "relative": true, "reference": 0}
         }
     }));
-    let placed = placed_with_follows(f.editor.project(), &c2);
+    let placed = placed_with_follows(f.editor.project(), c2);
     let center = |k: i64| {
         let pl = vidcut_plan::place::Placing::new(
             &[placed.after(k)],
@@ -202,7 +203,7 @@ fn effect_polygon_mask_follows_tracked_path() {
             }
         }
     }));
-    let placed = placed_with_follows(f.editor.project(), &c1);
+    let placed = placed_with_follows(f.editor.project(), c1);
     let middle = |k: i64| {
         let pl = vidcut_plan::place::Placing::new(
             &[placed.after(k)],
@@ -228,7 +229,7 @@ fn effect_mask_hides_outside_find_span() {
             "mask": {"shape": "polygon", "follow": {"clip": c1}}
         }
     }));
-    let placed = placed_with_follows(f.editor.project(), &c1);
+    let placed = placed_with_follows(f.editor.project(), c1);
     let pl = vidcut_plan::place::Placing::new(
         &[placed.after(2)],
         (1000.0, 1000.0),
@@ -288,7 +289,7 @@ fn zoomed_clip_grade_window_compensates_edit_zoom() {
         }
     }));
     let p = f.editor.project();
-    let c = p.clip(&c1).unwrap();
+    let c = p.clip(c1).unwrap();
     let cw = &c
         .picture
         .as_ref()
@@ -485,7 +486,7 @@ fn tracker_remove_clears_follow_on_other_clip() {
     assert_eq!(
         f.editor
             .project()
-            .clip(&c2)
+            .clip(c2)
             .unwrap()
             .picture
             .as_ref()
@@ -514,7 +515,7 @@ fn pattern_delete_shifts_follow_index_and_undo_restores_it() {
     let after = f
         .editor
         .project()
-        .clip(&c2)
+        .clip(c2)
         .unwrap()
         .picture
         .as_ref()
@@ -527,7 +528,7 @@ fn pattern_delete_shifts_follow_index_and_undo_restores_it() {
     let undone = f
         .editor
         .project()
-        .clip(&c2)
+        .clip(c2)
         .unwrap()
         .picture
         .as_ref()
@@ -560,9 +561,8 @@ fn split_retargets_self_following_mask_on_right_half() {
         .follow
         .as_ref()
         .unwrap()
-        .clip
-        .as_str();
-    assert_eq!(target, right.id.as_str());
+        .clip;
+    assert_eq!(target, right.id);
 }
 
 #[test]
@@ -584,7 +584,7 @@ fn timeline_duplicate_remaps_follow_clip_ids() {
         .tracks
         .iter()
         .filter(|t| t.kind == vidcut_project::model::TrackKind::Video);
-    let v1_id = video.next().unwrap().clips.at(0).id.as_str();
+    let v1_id = video.next().unwrap().clips.at(0).id;
     let v2_follow = video
         .next()
         .unwrap()
@@ -596,9 +596,8 @@ fn timeline_duplicate_remaps_follow_clip_ids() {
         .follow
         .as_ref()
         .unwrap()
-        .clip
-        .as_str();
-    assert_eq!((v1_id != c1.as_str(), v2_follow), (true, v1_id));
+        .clip;
+    assert_eq!((v1_id != c1, v2_follow), (true, v1_id));
 }
 
 #[test]
@@ -609,7 +608,7 @@ fn otio_import_remaps_picture_follow_clip_id() {
         "method": "titles.add",
         "params": {"text": "Hi", "track": "V2", "at": "0f", "duration": "20f"}
     }));
-    let c2 = title.result["clip"].as_str().unwrap().to_string();
+    let c2 = ClipId::deserialize(&title.result["clip"]).unwrap();
     f.ok(serde_json::json!({
         "method": "picture.set",
         "params": {"clips": c2, "follow": {"clip": c1, "offset": [0.05, -0.05]}}
@@ -633,7 +632,7 @@ fn otio_import_remaps_picture_follow_clip_id() {
     }));
     let _ = std::fs::remove_dir_all(&dir);
     let p2 = f2.editor.project();
-    let v1_id = p2.track("V1").unwrap().clips.at(0).id.as_str();
+    let v1_id = p2.track("V1").unwrap().clips.at(0).id;
     let pf = p2
         .track("V2")
         .unwrap()
@@ -646,7 +645,7 @@ fn otio_import_remaps_picture_follow_clip_id() {
         .as_ref()
         .unwrap();
     assert_eq!(
-        (v1_id != "c1", pf.clip.as_str(), pf.offset),
+        (v1_id != ClipId::new(1), pf.clip, pf.offset),
         (true, v1_id, [0.05, -0.05])
     );
 }
@@ -690,7 +689,7 @@ fn otio_import_remaps_effect_mask_follow_clip_id() {
         .follow
         .as_ref()
         .unwrap();
-    assert_eq!((v1.id != "c1", mf.clip.as_str()), (true, v1.id.as_str()));
+    assert_eq!((v1.id != ClipId::new(1), mf.clip), (true, v1.id));
 }
 
 #[test]
@@ -698,7 +697,7 @@ fn effect_mask_with_unresolved_follow_emits_no_figures() {
     let mut m =
         vidcut_project::model::EffectMask::new(vidcut_project::model::EffectMaskShape::Polygon);
     m.follow = Some(vidcut_project::model::PathFollow::new(
-        "c9".into(),
+        ClipId::new(9),
         "Tracker1".into(),
         1,
     ));
@@ -714,7 +713,7 @@ fn effect_mask_pinned_follow_pivots_on_mask_center() {
     m.follow = Some(vidcut_project::model::PathFollow {
         scale: true,
         rotation: true,
-        ..vidcut_project::model::PathFollow::new("c1".into(), "Tracker1".into(), 1)
+        ..vidcut_project::model::PathFollow::new(ClipId::new(1), "Tracker1".into(), 1)
     });
     let fp = vidcut_project::motion::FollowedPath {
         first: 0,

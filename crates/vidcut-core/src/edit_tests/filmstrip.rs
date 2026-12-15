@@ -2,7 +2,7 @@ use crate::test_support::Fixture;
 use vidcut_edit::ops::filmstrip::*;
 use vidcut_project::lookup::filmstrip::extends;
 use vidcut_project::lookup::filmstrip::strip;
-use vidcut_project::model::Clip;
+use vidcut_project::model::{Clip, ClipId};
 
 fn two_clips() -> Fixture {
     let mut f = Fixture::new(&[(10.0, true), (4.0, true)]);
@@ -11,7 +11,7 @@ fn two_clips() -> Fixture {
     f
 }
 
-fn clip<'a>(f: &'a Fixture, id: &str) -> &'a Clip {
+fn clip(f: &Fixture, id: ClipId) -> &Clip {
     f.editor.project().clip(id).unwrap()
 }
 
@@ -19,7 +19,7 @@ fn clip<'a>(f: &'a Fixture, id: &str) -> &'a Clip {
 fn an_outgoing_strip_numbers_its_last_frame_zero_and_dims_the_frames_past_it() {
     let f = two_clips();
     let numbers: Vec<(i64, Option<i64>, bool)> =
-        strip(f.editor.project(), clip(&f, "c1"), true, -1..=1)
+        strip(f.editor.project(), clip(&f, ClipId::new(1)), true, -1..=1)
             .into_iter()
             .map(|s| (s.number, s.source, s.inside))
             .collect();
@@ -38,7 +38,7 @@ fn an_incoming_strip_has_no_frame_before_its_media() {
     let mut f = Fixture::new(&[(10.0, true)]);
     f.append("m1", 0, 50);
     let numbers: Vec<(i64, Option<i64>, bool)> =
-        strip(f.editor.project(), clip(&f, "c1"), false, -1..=0)
+        strip(f.editor.project(), clip(&f, ClipId::new(1)), false, -1..=0)
             .into_iter()
             .map(|s| (s.number, s.source, s.inside))
             .collect();
@@ -64,5 +64,5 @@ fn a_clip_ending_on_its_medias_last_frame_cannot_extend_its_out() {
 fn a_roll_reaches_as_far_as_both_clips_media_allow() {
     let f = two_clips();
     let p = f.editor.project();
-    assert_eq!(roll_reach(p, "c1", false), (-10, 49));
+    assert_eq!(roll_reach(p, ClipId::new(1), false), (-10, 49));
 }

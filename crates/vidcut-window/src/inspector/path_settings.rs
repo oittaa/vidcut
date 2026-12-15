@@ -13,7 +13,7 @@ use crate::workspace::Workspace;
 #[derive(Debug, Clone, Default)]
 pub(super) struct PathSettingsUi {
     open: Option<String>,
-    trim: Option<Draft<f64>>,
+    trim: Option<Draft<f64, String>>,
 }
 
 impl Workspace {

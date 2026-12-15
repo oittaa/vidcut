@@ -5,11 +5,11 @@ use vidcut_project::composition::{Corner, Frames, NodeInput, cleaned, gradient_s
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
-    Background, BackgroundFill, CharacterShading, CharacterStyle, CharacterStyleKey, Composition,
-    Connect, DaySky, Ease, EffectValue, FastNoise, GradientKey, GradientStop, ImageFormat,
-    Mandelbrot, MotionPath, Node, NoiseColoring, NumberConnect, PathSample, Pattern, PatternKind,
-    Plasma, Project, ShadingElement, TextModifier, TimelineSpace, Tool, ToolType, Tracker,
-    TrackerOperation,
+    Background, BackgroundFill, CharacterShading, CharacterStyle, CharacterStyleKey, ClipId,
+    Composition, Connect, DaySky, Ease, EffectValue, FastNoise, GradientKey, GradientStop,
+    ImageFormat, Mandelbrot, MotionPath, Node, NoiseColoring, NumberConnect, PathSample, Pattern,
+    PatternKind, Plasma, Project, ShadingElement, TextModifier, TimelineSpace, Tool, ToolType,
+    Tracker, TrackerOperation,
 };
 
 use super::effect::{given, kind_applied, take_fields, taken};
@@ -18,7 +18,7 @@ use vidcut_project::lookup;
 use vidcut_project::lookup::locate;
 use vidcut_project::lookup::picture::takes;
 
-fn comp_of<'a>(p: &'a mut Project, id: &str) -> Result<&'a mut Composition> {
+fn comp_of(p: &mut Project, id: ClipId) -> Result<&mut Composition> {
     let (ti, ci) = locate(p, id)?;
     takes(p, ti, &p.tracks.at(ti).clips[ci])?;
     let start = Frames::of(p, &p.tracks.at(ti).clips[ci]).zero;
@@ -34,7 +34,7 @@ fn comp_of<'a>(p: &'a mut Project, id: &str) -> Result<&'a mut Composition> {
     }))
 }
 
-fn kept<'a>(p: &'a mut Project, id: &str) -> Result<&'a mut Composition> {
+fn kept(p: &mut Project, id: ClipId) -> Result<&mut Composition> {
     let (ti, ci) = locate(p, id)?;
     p.tracks
         .content_mut(ti, ci)
@@ -44,7 +44,7 @@ fn kept<'a>(p: &'a mut Project, id: &str) -> Result<&'a mut Composition> {
         .ok_or_else(|| Error::not_found(format!("{id} has no composition")))
 }
 
-fn found(c: &Composition, id: &str, name: &str) -> Result<usize> {
+fn found(c: &Composition, id: ClipId, name: &str) -> Result<usize> {
     c.index(name).ok_or_else(|| {
         Error::not_found(format!(
             "{id}'s composition has no node {name}; picture.get lists them"
@@ -52,7 +52,7 @@ fn found(c: &Composition, id: &str, name: &str) -> Result<usize> {
     })
 }
 
-fn one_of(c: &Composition, tool: &Tool, id: &str) -> Result<()> {
+fn one_of(c: &Composition, tool: &Tool, id: ClipId) -> Result<()> {
     let once = tool.is_media();
     match once && c.nodes.iter().any(|n| n.tool == *tool) {
         true => Err(Error::invalid(format!(
@@ -95,7 +95,7 @@ fn apart(c: &Composition) -> [f64; 2] {
     [0.0, low + 1.0]
 }
 
-fn insert(c: &mut Composition, mut node: Node, after: Option<&str>, id: &str) -> Result<()> {
+fn insert(c: &mut Composition, mut node: Node, after: Option<&str>, id: ClipId) -> Result<()> {
     let after = match after {
         Some(a) => Some(c.nodes[found(c, id, a)?].clone()),
         None => None,
@@ -141,7 +141,7 @@ fn insert(c: &mut Composition, mut node: Node, after: Option<&str>, id: &str) ->
     Ok(())
 }
 
-fn tidied(p: &mut Project, id: &str) -> Result<()> {
+fn tidied(p: &mut Project, id: ClipId) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
     let mut c = p.tracks.clip_mut(ti, ci);
     if let Some(picture) = c.picture.take() {
@@ -150,7 +150,7 @@ fn tidied(p: &mut Project, id: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn add(p: &mut Project, id: &str, tool: ToolType, after: Option<&str>) -> Result<Value> {
+pub fn add(p: &mut Project, id: ClipId, tool: ToolType, after: Option<&str>) -> Result<Value> {
     let c = comp_of(p, id)?;
     let made = tool.made();
     one_of(c, &made, id)?;
@@ -181,7 +181,7 @@ pub fn add(p: &mut Project, id: &str, tool: ToolType, after: Option<&str>) -> Re
     Ok(answer)
 }
 
-pub fn copied(p: &mut Project, id: &str, name: &str) -> Result<Node> {
+pub fn copied(p: &mut Project, id: ClipId, name: &str) -> Result<Node> {
     let c = kept(p, id)?;
     Ok(c.nodes[found(c, id, name)?].clone())
 }
@@ -259,7 +259,7 @@ fn replaced(c: &mut Composition, mut node: Node, name: &str) {
     c.nodes.insert(i, node);
 }
 
-pub fn paste(p: &mut Project, id: &str, nodes: Vec<Node>, to: Landing) -> Result<Value> {
+pub fn paste(p: &mut Project, id: ClipId, nodes: Vec<Node>, to: Landing) -> Result<Value> {
     let nodes = nodes.iter().map(node_checked).collect::<Result<Vec<_>>>()?;
     let takes = p.clip(id).is_some_and(lookup::motion::takes);
     let c = comp_of(p, id)?;
@@ -345,7 +345,7 @@ pub fn paste(p: &mut Project, id: &str, nodes: Vec<Node>, to: Landing) -> Result
 
 pub fn connect(
     p: &mut Project,
-    id: &str,
+    id: ClipId,
     name: &str,
     input: NodeInput,
     from: Option<&str>,
@@ -378,7 +378,7 @@ pub fn connect(
     Ok(())
 }
 
-pub fn rename(p: &mut Project, id: &str, name: &str, to: &str) -> Result<Value> {
+pub fn rename(p: &mut Project, id: ClipId, name: &str, to: &str) -> Result<Value> {
     let c = kept(p, id)?;
     let i = found(c, id, name)?;
     let next = cleaned(to);
@@ -410,7 +410,7 @@ pub fn rename(p: &mut Project, id: &str, name: &str, to: &str) -> Result<Value> 
     Ok(json!({ "clip": id, "node": next }))
 }
 
-pub fn remove(p: &mut Project, id: &str, name: &str) -> Result<()> {
+pub fn remove(p: &mut Project, id: ClipId, name: &str) -> Result<()> {
     let c = kept(p, id)?;
     let gone = c.nodes.remove(found(c, id, name)?);
     let through = match gone.tool.is_mask() {
@@ -1098,7 +1098,7 @@ fn keyed_into<K: Keyed>(
 
 pub fn set(
     p: &mut Project,
-    id: &str,
+    id: ClipId,
     name: &str,
     change: &NodeChange,
     frame: Option<i64>,
@@ -1239,7 +1239,7 @@ pub fn set(
 
 fn handle_checked(
     p: &Project,
-    id: &str,
+    id: ClipId,
     name: &str,
     change: &NodeChange,
     frame: Option<i64>,
@@ -1316,7 +1316,7 @@ fn selected(
     }
 }
 
-fn node_of<'a>(p: &'a Project, id: &str, name: &str) -> Option<&'a Node> {
+fn node_of<'a>(p: &'a Project, id: ClipId, name: &str) -> Option<&'a Node> {
     p.clip(id)
         .and_then(|c| c.picture.as_ref())
         .and_then(|x| x.composition.as_ref())
@@ -1362,7 +1362,7 @@ fn reference_kept(n: &Node, change: &mut NodeChange, size: Option<(u32, u32)>) -
     Ok(())
 }
 
-fn shown_at(p: &Project, id: &str, name: &str, frame: i64) -> Option<Node> {
+fn shown_at(p: &Project, id: ClipId, name: &str, frame: i64) -> Option<Node> {
     let c = p.clip(id)?;
     let mut comp = c.picture.as_ref()?.composition.as_ref()?.clone();
     vidcut_project::text_modifiers::tag_clip_context(&mut comp, p, c);
@@ -1374,7 +1374,7 @@ fn shown_at(p: &Project, id: &str, name: &str, frame: i64) -> Option<Node> {
 
 fn left_point(
     p: &Project,
-    id: &str,
+    id: ClipId,
     name: &str,
     change: &mut NodeChange,
     frame: Option<i64>,
@@ -1400,7 +1400,7 @@ fn left_point(
 
 fn left_numbers(
     p: &Project,
-    id: &str,
+    id: ClipId,
     name: &str,
     change: &NodeChange,
     frame: Option<i64>,
@@ -1447,7 +1447,7 @@ fn unhooked(c: &mut Composition, tracker: &str, gone: u32) {
 
 fn trimmed(
     p: &mut Project,
-    id: &str,
+    id: ClipId,
     name: &str,
     change: &mut NodeChange,
     frame: Option<i64>,
@@ -1503,7 +1503,7 @@ fn trimmed(
     }
 }
 
-fn path_of(p: &Project, id: &str, name: &str, k: u32) -> Result<Option<MotionPath>> {
+fn path_of(p: &Project, id: ClipId, name: &str, k: u32) -> Result<Option<MotionPath>> {
     let c = p
         .clip(id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
@@ -1512,7 +1512,7 @@ fn path_of(p: &Project, id: &str, name: &str, k: u32) -> Result<Option<MotionPat
 
 fn moved_path(
     p: &mut Project,
-    id: &str,
+    id: ClipId,
     name: &str,
     change: &mut NodeChange,
     frame: Option<i64>,
@@ -1598,7 +1598,7 @@ pub enum KeyPart {
 
 pub fn key(
     p: &mut Project,
-    id: &str,
+    id: ClipId,
     (name, part): (&str, KeyPart),
     frame: i64,
     (value, ease): (Option<EffectValue>, Option<Ease>),
@@ -1931,7 +1931,12 @@ fn toggled<K: Keyed>(
     Ok(keyed)
 }
 
-pub fn looping(p: &mut Project, id: &str, on: Option<bool>, ping_pong: Option<bool>) -> Result<()> {
+pub fn looping(
+    p: &mut Project,
+    id: ClipId,
+    on: Option<bool>,
+    ping_pong: Option<bool>,
+) -> Result<()> {
     let c = comp_of(p, id)?;
     c.loop_play = match (on, ping_pong) {
         (None, None) => !c.loop_play,
@@ -1941,7 +1946,7 @@ pub fn looping(p: &mut Project, id: &str, on: Option<bool>, ping_pong: Option<bo
     Ok(())
 }
 
-pub fn reset(p: &mut Project, id: &str, name: &str) -> Result<()> {
+pub fn reset(p: &mut Project, id: ClipId, name: &str) -> Result<()> {
     let c = kept(p, id)?;
     let i = found(c, id, name)?;
     let n = &mut c.nodes[i];

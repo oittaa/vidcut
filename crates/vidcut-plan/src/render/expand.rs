@@ -6,8 +6,8 @@ use vidcut_project::error::Result;
 use vidcut_project::model::TrackView;
 use vidcut_project::model::Tracks;
 use vidcut_project::model::{
-    Clip, CompositeMode, Compound, Picture, PictureTransition, Project, Section, Track, TrackKind,
-    Transition, Transitions,
+    Clip, ClipId, CompositeMode, Compound, Picture, PictureTransition, Project, Section, Track,
+    TrackKind, Transition, Transitions,
 };
 use vidcut_project::nesting::{NESTED, Run, inside, seen, stretches};
 use vidcut_project::shared::Shared;
@@ -253,7 +253,7 @@ pub(super) fn crossing(d: &transitions::Playing, inside: bool) -> Option<Placed>
         || transitions::dip_of(d.transition).is_some()
         || (d.before.is_some() && d.after.is_some());
     joins.then(|| Placed {
-        clip: d.transition.id.clone(),
+        transition: Some(d.transition.id.clone()),
         ready: true,
         crossing: true,
         moving,
@@ -283,8 +283,8 @@ pub(super) fn sides_at<'a>(
         .collect()
 }
 
-pub(super) fn edges_on(p: &Project, t: TrackView<'_>) -> HashMap<String, Vec<Edge>> {
-    let mut edges: HashMap<String, Vec<Edge>> = HashMap::new();
+pub(super) fn edges_on(p: &Project, t: TrackView<'_>) -> HashMap<ClipId, Vec<Edge>> {
+    let mut edges: HashMap<ClipId, Vec<Edge>> = HashMap::new();
     if !t.clips.iter().any(|c| plays_inside(p, c)) {
         return edges;
     }
@@ -293,7 +293,7 @@ pub(super) fn edges_on(p: &Project, t: TrackView<'_>) -> HashMap<String, Vec<Edg
             let Some(c) = side.filter(|c| plays_inside(p, c)) else {
                 continue;
             };
-            edges.entry(c.id.clone()).or_default().push(Edge::of(
+            edges.entry(c.id).or_default().push(Edge::of(
                 p,
                 &d,
                 falling,
@@ -309,7 +309,7 @@ pub(super) fn joins_compound(t: &Transition) -> bool {
 }
 
 pub(super) fn touches_compound(p: &Project, t: TrackView<'_>, x: &Transition) -> bool {
-    [&x.from, &x.to]
+    [x.from, x.to]
         .into_iter()
         .flatten()
         .any(|id| t.clip(id).is_some_and(|c| plays_inside(p, c)))
@@ -729,8 +729,8 @@ fn held_on(n: TrackView<'_>, c: &Clip, t: &Transition, cut: i64) -> Layout {
     let on = c.source_at(c.start);
     let a = c.start - (on - (cut - t.before));
     let m = a + t.before;
-    let side = |id: &Option<String>, (s, e): (i64, i64)| {
-        let x = n.clip(id.as_ref()?)?;
+    let side = |id: Option<ClipId>, (s, e): (i64, i64)| {
+        let x = n.clip(id?)?;
         let mut at = c.clone();
         (at.start, at.duration) = (s, e - s);
         if let Some(speed) = at.speed.as_mut() {
@@ -739,8 +739,8 @@ fn held_on(n: TrackView<'_>, c: &Clip, t: &Transition, cut: i64) -> Layout {
         seen(x, &at, (on, on + 1))
     };
     let clips = [
-        side(&t.from, (a.min(m - 1), m)),
-        side(&t.to, (m, (m + t.after).max(m + 1))),
+        side(t.from, (a.min(m - 1), m)),
+        side(t.to, (m, (m + t.after).max(m + 1))),
     ];
     Layout {
         clips: clips.into_iter().flatten().collect(),

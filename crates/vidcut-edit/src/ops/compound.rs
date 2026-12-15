@@ -10,7 +10,7 @@ use vidcut_project::lookup::compound::{
 };
 use vidcut_project::lookup::{locate, unlocked};
 use vidcut_project::model::{
-    Clip, ClipAudio, Clips, Compound, CompoundTarget, ElasticWave, MarkPart, Marker, Marks,
+    Clip, ClipAudio, ClipId, Clips, Compound, CompoundTarget, ElasticWave, MarkPart, Marker, Marks,
     OpenCompound, Project, Settings, Track, TrackClip, TrackKind, TrackView, Tracks, block_clip,
 };
 use vidcut_project::nesting::{end_of, kept, length, plays_track};
@@ -19,11 +19,11 @@ use vidcut_project::time::{Rational, TimeSpec, format_timecode};
 
 #[derive(Debug, Default)]
 pub struct Nested {
-    pub clips: Vec<String>,
+    pub clips: Vec<ClipId>,
     pub warnings: Vec<String>,
 }
 
-fn holds(t: TrackView<'_>, ids: &HashSet<String>) -> bool {
+fn holds(t: TrackView<'_>, ids: &HashSet<ClipId>) -> bool {
     t.every_clip().any(|c| ids.contains(&c.id))
 }
 
@@ -31,7 +31,7 @@ fn extent(c: &Clip) -> (i64, i64) {
     (c.start, c.end())
 }
 
-fn span_of(p: &Project, ids: &HashSet<String>) -> (i64, i64) {
+fn span_of(p: &Project, ids: &HashSet<ClipId>) -> (i64, i64) {
     p.tracks
         .every_clip()
         .filter(|c| ids.contains(&c.id))
@@ -49,7 +49,7 @@ fn free_below(t: TrackView<'_>, (a, b): (i64, i64)) -> bool {
     !t.locked && !t.clips.any_within(a, b)
 }
 
-fn lift(p: &mut Project, ids: &HashSet<String>, kind: TrackKind, first: i64) -> Tracks {
+fn lift(p: &mut Project, ids: &HashSet<ClipId>, kind: TrackKind, first: i64) -> Tracks {
     let order = p.tracks_of(kind);
     let selected = |&i: &usize| holds(p.tracks.at(i), ids);
     let (Some(lowest), Some(highest)) = (
@@ -75,7 +75,7 @@ fn lift(p: &mut Project, ids: &HashSet<String>, kind: TrackKind, first: i64) -> 
                 _ => inner.layers.push(moved.into()),
             }
         }
-        let within = |side: &Option<String>| side.as_ref().is_none_or(|id| ids.contains(id));
+        let within = |side: &Option<ClipId>| side.as_ref().is_none_or(|id| ids.contains(id));
         let (inside, outside) = std::mem::take(&mut track.transitions)
             .into_iter()
             .partition(|x| within(&x.from) && within(&x.to));
@@ -133,7 +133,7 @@ fn given_name(p: &Project, name: Option<&str>) -> String {
 
 pub fn nest(
     p: &mut Project,
-    ids: &[String],
+    ids: &[ClipId],
     name: Option<&str>,
     bin: &str,
     start_tc: i64,
@@ -191,12 +191,12 @@ pub fn remove_pooled(p: &mut Project, id: &str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn landed(p: &mut Project, ids: Vec<String>, src: &Source) -> Result<Vec<String>> {
+pub(crate) fn landed(p: &mut Project, ids: Vec<ClipId>, src: &Source) -> Result<Vec<ClipId>> {
     if !src.decompose {
         return linked::with_sound(p, ids, src);
     }
     let mut blocks = Vec::new();
-    for id in &ids {
+    for &id in &ids {
         let (ti, ci) = locate(p, id)?;
         blocks.push((
             p.tracks.at(ti).id.clone(),
@@ -210,7 +210,7 @@ pub(crate) fn spread_blocks(
     p: &mut Project,
     blocks: Vec<(String, Clip)>,
     src: &Source,
-) -> Result<Vec<String>> {
+) -> Result<Vec<ClipId>> {
     let audio = p.tracks_of(TrackKind::Audio).len();
     let mut made = Vec::new();
     for (track, block) in blocks {
@@ -337,13 +337,13 @@ pub fn nest_range(
         }));
     }
     cut_every_track(p, [a, b]);
-    let ids: HashSet<String> = p
+    let ids: HashSet<ClipId> = p
         .tracks
         .iter()
         .filter(|t| !t.locked)
         .flat_map(TrackView::every_clip)
         .filter(|c| c.start >= a && c.end() <= b)
-        .map(|c| c.id.clone())
+        .map(|c| c.id)
         .collect();
     linked::end_lone(p);
     build(p, &ids, (a, b), name, bin, start_tc)
@@ -351,7 +351,7 @@ pub fn nest_range(
 
 fn build(
     p: &mut Project,
-    ids: &HashSet<String>,
+    ids: &HashSet<ClipId>,
     span: (i64, i64),
     name: Option<&str>,
     bin: &str,
@@ -386,7 +386,7 @@ fn build(
         host.audio = (!video).then(|| ClipAudio::of(0));
         host.compound = Some(cid.clone());
         host.link = link;
-        clips.push(host.id.clone());
+        clips.push(host.id);
         let mut t = p.rows_mut(&track).expect("a track of the project");
         t.clips().push(host);
         t.clips().sort();
@@ -427,25 +427,25 @@ fn build(
     Ok(Nested { clips, warnings })
 }
 
-pub fn leads(p: &Project, ids: &[String]) -> Vec<String> {
+pub fn leads(p: &Project, ids: &[ClipId]) -> Vec<ClipId> {
     let mut held = HashSet::new();
-    let mut kept: Vec<String> = Vec::new();
-    for id in ids {
-        if !block_of(p, id).iter().any(|x| held.contains(x.as_str())) {
-            held.insert(id.as_str());
-            kept.push(id.clone());
+    let mut kept: Vec<ClipId> = Vec::new();
+    for &id in ids {
+        if !block_of(p, id).iter().any(|x| held.contains(x)) {
+            held.insert(id);
+            kept.push(id);
         }
     }
     kept
 }
 
-pub fn block_of(p: &Project, id: &str) -> Vec<String> {
-    let mut block = vec![id.to_string()];
+pub fn block_of(p: &Project, id: ClipId) -> Vec<ClipId> {
+    let mut block = vec![id];
     let Some(c) = p.clip(id).filter(|c| c.compound.is_some()) else {
         return block;
     };
     let mut kin: Vec<(usize, &Clip)> = (p.tied(id).iter().chain(&block))
-        .filter_map(|x| Some((p.find_clip(x)?.0, p.clip(x)?)))
+        .filter_map(|&x| Some((p.find_clip(x)?.0, p.clip(x)?)))
         .filter(|(_, x)| x.compound == c.compound)
         .collect();
     kin.sort_by_key(|(ti, x)| (*ti, x.start));
@@ -468,7 +468,7 @@ pub fn block_of(p: &Project, id: &str) -> Vec<String> {
     };
     let own = lead(c);
     let same = |x: &&Clip| x.id != id && own.is_some() && lead(x) == own;
-    block.extend((kin.iter().map(|(_, x)| *x).filter(same)).map(|x| x.id.clone()));
+    block.extend((kin.iter().map(|(_, x)| *x).filter(same)).map(|x| x.id));
     block
 }
 
@@ -548,8 +548,8 @@ fn put_back(
     (ti, lay): (usize, Lay),
     inner: TrackView<'_>,
     parts: &[Clip],
-    made: &mut Vec<String>,
-    all_renamed: &mut HashMap<String, String>,
+    made: &mut Vec<ClipId>,
+    all_renamed: &mut HashMap<ClipId, ClipId>,
 ) {
     let mut renamed = HashMap::new();
     let fresh = (parts.first().and_then(|c| c.compound.as_deref()))
@@ -566,10 +566,10 @@ fn put_back(
             at = row_over(p, ti, at, &clips);
         }
         for mut y in clips {
-            if fresh || p.any_clip(&y.id).is_some() {
+            if fresh || p.any_clip(y.id).is_some() {
                 let id = p.alloc_clip_id();
-                renamed.insert(y.id.clone(), id.clone());
-                all_renamed.insert(y.id.clone(), id.clone());
+                renamed.insert(y.id, id);
+                all_renamed.insert(y.id, id);
                 y.id = id;
             }
             for k in &mut y.markers {
@@ -577,15 +577,15 @@ fn put_back(
                     k.id = p.alloc_marker_id();
                 }
             }
-            made.push(y.id.clone());
+            made.push(y.id);
             p.tracks.row_mut(ti, at).place(y);
         }
     }
     for x in &inner.transitions {
         let mut x = x.clone();
         for side in [&mut x.from, &mut x.to].into_iter().flatten() {
-            if let Some(id) = renamed.get(side) {
-                side.clone_from(id);
+            if let Some(&id) = renamed.get(side) {
+                *side = id;
             }
         }
         if fresh
@@ -602,16 +602,16 @@ fn put_back(
 
 pub fn unnest(
     p: &mut Project,
-    id: &str,
+    id: ClipId,
     lay: Lay,
     warnings: &mut Vec<String>,
-) -> Result<(Clip, Vec<String>)> {
+) -> Result<(Clip, Vec<ClipId>)> {
     let parts = block_of(p, id);
-    for x in &parts {
+    for &x in &parts {
         locate(p, x)?;
     }
     let mut hosts = Vec::new();
-    for x in &parts {
+    for &x in &parts {
         let (ti, ci) = locate(p, x)?;
         hosts.push((
             p.tracks.at(ti).id.clone(),
@@ -698,7 +698,7 @@ fn spread(
     audio_hosts: &[(&str, &Clip)],
     lay: Lay,
     inner_tracks: &BTreeMap<String, Option<String>>,
-) -> Result<Vec<String>> {
+) -> Result<Vec<ClipId>> {
     let cid = block.compound.as_deref().expect("a compound clip");
     let mut k = p.compound(cid).expect("compound exists").clone();
     if let Some(r) = vidcut_project::conform::Rates::new(k.fps, p.fps()) {
@@ -801,7 +801,7 @@ fn spread(
             .as_ref()
             .map_or(ElasticWave::Voice, |a| a.elastic_wave)
     });
-    for id in &made {
+    for &id in &made {
         if let Some(at) = p.tracks.find(id) {
             let mut c = p.tracks.edit(at);
             links.clip(&mut c);
@@ -928,13 +928,13 @@ pub(crate) fn check_no_cycle(
     Ok(())
 }
 
-pub fn check_clips_no_cycle(p: &Project, clip_ids: &[String]) -> Result<()> {
+pub fn check_clips_no_cycle(p: &Project, clip_ids: &[ClipId]) -> Result<()> {
     let open_ids = open_ids(p);
     let open_seq = open_sequence_ids(p);
     if open_ids.is_empty() && open_seq.is_empty() {
         return Ok(());
     }
-    let clips = clip_ids.iter().filter_map(|id| p.any_clip(id));
+    let clips = clip_ids.iter().filter_map(|&id| p.any_clip(id));
     if any_holds(p, clips.flat_map(Clip::compound_refs), &open_ids, &open_seq) {
         return Err(Error::invalid("a compound clip cannot hold itself"));
     }
@@ -1090,13 +1090,13 @@ fn otio_node_has_items(v: &Value) -> bool {
 fn collect_ids(
     p: &Project,
     skip_compound: Option<&str>,
-    clips: &mut HashSet<String>,
+    clips: &mut HashSet<ClipId>,
     transitions: &mut HashSet<String>,
     markers: &mut HashSet<String>,
 ) {
     let mut scan = |ts: &Tracks, ms: &mut HashSet<String>| {
         for t in ts {
-            clips.extend(t.every_clip().map(|c| c.id.clone()));
+            clips.extend(t.every_clip().map(|c| c.id));
             transitions.extend(t.transitions.iter().map(|x| x.id.clone()));
             ms.extend(
                 t.every_clip()
@@ -1166,10 +1166,10 @@ fn prepare_open_tracks(
     let mut renamed_clips = HashMap::new();
     for t in &mut out {
         for c in t.every_clip_mut() {
-            if !used_clips.insert(c.id.clone()) {
+            if !used_clips.insert(c.id) {
                 let id = p.alloc_clip_id();
-                used_clips.insert(id.clone());
-                renamed_clips.insert(std::mem::replace(&mut c.id, id.clone()), id);
+                used_clips.insert(id);
+                renamed_clips.insert(std::mem::replace(&mut c.id, id), id);
             }
             for k in &mut c.markers {
                 if !used_markers.insert(k.id.clone()) {
@@ -1184,8 +1184,8 @@ fn prepare_open_tracks(
         t.transitions.change(|list| {
             for x in list {
                 for side in [&mut x.from, &mut x.to].into_iter().flatten() {
-                    if let Some(new) = renamed_clips.get(side) {
-                        side.clone_from(new);
+                    if let Some(&new) = renamed_clips.get(side) {
+                        *side = new;
                     }
                 }
                 if !used_transitions.insert(x.id.clone()) {
@@ -1205,7 +1205,12 @@ fn prepare_open_tracks(
     (out, markers)
 }
 
-fn push_open(p: &mut Project, cid: String, target: CompoundTarget, missing: &str) -> Result<Value> {
+fn push_open(
+    p: &mut Project,
+    cid: String,
+    target: CompoundTarget,
+    missing: impl std::fmt::Display,
+) -> Result<Value> {
     if p.compound_path.iter().any(|oc| oc.compound == cid) {
         return Err(Error::invalid("that compound clip is already open"));
     }
@@ -1233,7 +1238,7 @@ fn push_open(p: &mut Project, cid: String, target: CompoundTarget, missing: &str
     Ok(path_json(p))
 }
 
-pub fn open_clip(p: &mut Project, id: &str) -> Result<Value> {
+pub fn open_clip(p: &mut Project, id: ClipId) -> Result<Value> {
     let clip = p
         .any_clip(id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
@@ -1246,16 +1251,9 @@ pub fn open_clip(p: &mut Project, id: &str) -> Result<Value> {
     }
     let lead_id = block_of(p, id)
         .into_iter()
-        .find(|x| p.clip(x).is_some_and(|c| c.video))
-        .unwrap_or_else(|| id.to_string());
-    push_open(
-        p,
-        held,
-        CompoundTarget::Clip {
-            clip: lead_id.clone(),
-        },
-        &lead_id,
-    )
+        .find(|&x| p.clip(x).is_some_and(|c| c.video))
+        .unwrap_or(id);
+    push_open(p, held, CompoundTarget::Clip { clip: lead_id }, lead_id)
 }
 
 pub fn open_alone(p: &mut Project, id: &str) -> Result<Value> {
@@ -1360,7 +1358,7 @@ fn close_one(p: &mut Project) -> Result<()> {
 pub enum SetTarget<'a> {
     Open,
     Pooled(&'a str),
-    Clip(&'a str),
+    Clip(ClipId),
 }
 
 fn settings_with(base: &Settings, fps: Rational, drop_frame: bool) -> Settings {

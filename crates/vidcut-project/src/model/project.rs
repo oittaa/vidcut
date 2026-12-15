@@ -340,7 +340,7 @@ pub enum ClipFilter {
     /// filter was picked.
     Selected {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        clips: Vec<String>,
+        clips: Vec<ClipId>,
     },
     /// The clips with a grade that changes their picture, or a grade with
     /// keyframes.
@@ -1946,21 +1946,21 @@ impl Project {
             || edited::tracks(self).any(|(_, ts)| ts.compounds_held().any(|k| k == compound_id))
     }
 
-    pub fn find_clip(&self, id: &str) -> Option<(usize, usize)> {
+    pub fn find_clip(&self, id: ClipId) -> Option<(usize, usize)> {
         let at = self.tracks.find(id)?;
         (at.layer == 0).then_some((at.track, at.clip))
     }
 
-    pub fn clip(&self, id: &str) -> Option<&Clip> {
+    pub fn clip(&self, id: ClipId) -> Option<&Clip> {
         let (ti, ci) = self.find_clip(id)?;
         self.tracks.at(ti).clips.get(ci)
     }
 
-    pub fn any_clip(&self, id: &str) -> Option<&Clip> {
+    pub fn any_clip(&self, id: ClipId) -> Option<&Clip> {
         self.tracks.clip(id)
     }
 
-    pub fn tied(&self, id: &str) -> Vec<String> {
+    pub fn tied(&self, id: ClipId) -> Vec<ClipId> {
         let Some(c) = self.clip(id) else {
             return Vec::new();
         };
@@ -1971,7 +1971,7 @@ impl Project {
             .filter(|(at, o)| at.layer == 0 && o.id != id)
             .collect();
         tied.sort_by_key(|(at, o)| (at.track, o.start));
-        tied.into_iter().map(|(_, o)| o.id.clone()).collect()
+        tied.into_iter().map(|(_, o)| o.id).collect()
     }
 
     pub fn free_link(&self) -> u32 {
@@ -2159,8 +2159,8 @@ impl Project {
         id
     }
 
-    pub fn alloc_clip_id(&mut self) -> String {
-        let id = format!("c{}", self.next_id.clip);
+    pub fn alloc_clip_id(&mut self) -> ClipId {
+        let id = ClipId::new(self.next_id.clip);
         self.next_id.clip += 1;
         id
     }
@@ -2252,9 +2252,10 @@ impl Project {
         self.find_cue(id).map(|(t, c)| &self.subtitles[t].cues[c])
     }
 
-    pub fn key_holder(&self, id: &str) -> Option<Clip> {
-        self.clip(id)
-            .cloned()
-            .or_else(|| self.cue(id).map(Cue::as_clip))
+    pub fn key_holder(&self, holder: &KeyHolder) -> Option<KeyOwner<'_>> {
+        match holder {
+            KeyHolder::Clip(id) => self.clip(*id).map(KeyOwner::Clip),
+            KeyHolder::Cue(id) => self.cue(id).map(KeyOwner::Cue),
+        }
     }
 }

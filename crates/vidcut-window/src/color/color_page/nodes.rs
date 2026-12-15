@@ -9,7 +9,7 @@ use std::time::Instant;
 use vidcut_commands::{GradeAdd, GradePalette, Page};
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::model::{
-    Grade, GradeNode, Project, QualifierMode, QualifierPickOp, WindowKind,
+    ClipId, Grade, GradeNode, Project, QualifierMode, QualifierPickOp, WindowKind,
 };
 use vidcut_project::scopes::{ShotsOf, ShotsWanted};
 use vidcut_project::shortcuts::{Action, Panel};
@@ -98,8 +98,8 @@ impl Workspace {
         if *at != of || *node != n {
             return None;
         }
-        let clips: Vec<&String> = (self.snap.selection.thumbnails.iter())
-            .filter(|c| *c != clip)
+        let clips: Vec<ClipId> = (self.snap.selection.thumbnails.iter().copied())
+            .filter(|c| c != clip)
             .collect();
         (!clips.is_empty()).then(|| {
             json!({
@@ -120,7 +120,7 @@ impl Workspace {
             return None;
         }
         let p = self.project()?;
-        let peers = lookup::color_groups::peers(p, clip).ok()?;
+        let peers = lookup::color_groups::peers(p, *clip).ok()?;
         (!peers.is_empty()).then(|| {
             json!({
                 "clip": clip, "layer": layer, "node": n,
@@ -138,8 +138,8 @@ impl Workspace {
             .color
             .current_grade_node(&g)
             .filter(|n| g.corrector(*n).is_some())?;
-        let clips: Vec<&String> = (self.snap.selection.thumbnails.iter())
-            .filter(|c| *c != clip)
+        let clips: Vec<ClipId> = (self.snap.selection.thumbnails.iter().copied())
+            .filter(|c| c != clip)
             .collect();
         (!clips.is_empty())
             .then(|| json!({ "clip": clip, "layer": layer, "node": n, "clips": clips }))
@@ -636,7 +636,7 @@ impl Workspace {
             let GradeOf::Clip(id, _) = of else {
                 return None;
             };
-            Some(grade_mattes::choices(p, id)?.all().nth(i)?.id.clone())
+            Some(grade_mattes::choices(p, *id)?.all().nth(i)?.id.clone())
         };
         let matte = match act {
             NodeAct::AddMatte(i) | NodeAct::SelectMatte(i) => match matte(i) {
@@ -841,7 +841,7 @@ impl Workspace {
             let pixels = SHOT_HEIGHT * zoom * ui.ctx().pixels_per_point();
             let playing = self.snap.timeline.playing;
             let target_of = match of.clip() {
-                Some(id) => ShotsOf::Clip(id.to_string()),
+                Some(id) => ShotsOf::Clip(id),
                 None => ShotsOf::Timeline,
             };
             let height = (pixels.ceil() as u32).next_multiple_of(SHOT_STEP);
@@ -860,11 +860,7 @@ impl Workspace {
         if let Some(list) = list_to {
             self.send("gui.node_view", json!({ "list": list }));
         }
-        let salt = match &of {
-            GradeOf::Clip(id, layer) => format!("grade-node-{id}-{layer}"),
-            GradeOf::Group(id, side) => format!("grade-node-{id}-{side:?}"),
-            GradeOf::Timeline => "grade-node-timeline".to_string(),
-        };
+        let salt = egui::IdSalt::new(("grade-node", &of));
         let selected: Vec<Port> = (self.color.picked_grade().iter())
             .map(|n| Port::Node(*n))
             .collect();
@@ -886,7 +882,7 @@ impl Workspace {
         let shared_nodes = self.project_shared();
         let group = matches!(of, GradeOf::Group(..));
         let mattes = match &of {
-            GradeOf::Clip(id, _) => (self.project()).and_then(|p| grade_mattes::choices(p, id)),
+            GradeOf::Clip(id, _) => (self.project()).and_then(|p| grade_mattes::choices(p, *id)),
             _ => None,
         };
         let menu = |ui: &mut Ui, p: &Port| {

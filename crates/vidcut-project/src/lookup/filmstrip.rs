@@ -1,5 +1,5 @@
 use crate::lookup::linked;
-use crate::model::{Clip, Edge, Project, TrackView};
+use crate::model::{Clip, ClipId, Edge, Project, TrackView};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StripFrame {
@@ -66,7 +66,7 @@ pub fn least(reaches: impl Iterator<Item = (i64, i64)>) -> (i64, i64) {
 
 fn least_of(
     p: &Project,
-    ids: &[String],
+    ids: &[ClipId],
     alone: bool,
     reach: impl Fn(&Clip) -> (i64, i64),
 ) -> (i64, i64) {
@@ -74,12 +74,12 @@ fn least_of(
         true => ids.to_vec(),
         false => linked::with_ties(p, ids),
     };
-    least(ids.iter().filter_map(|id| p.clip(id)).map(reach))
+    least(ids.into_iter().filter_map(|id| p.clip(id)).map(reach))
 }
 
 pub fn trim_reach(
     p: &Project,
-    ids: &[String],
+    ids: &[ClipId],
     edge: Edge,
     alone: bool,
     ripple: bool,
@@ -87,6 +87,6 @@ pub fn trim_reach(
     least_of(p, ids, alone, |c| side_reach(p, c, edge, ripple))
 }
 
-pub fn slip_reach(p: &Project, ids: &[String], alone: bool) -> (i64, i64) {
+pub fn slip_reach(p: &Project, ids: &[ClipId], alone: bool) -> (i64, i64) {
     least_of(p, ids, alone, |c| (-room(p, c, false), room(p, c, true)))
 }

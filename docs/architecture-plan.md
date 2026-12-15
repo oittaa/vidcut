@@ -261,7 +261,7 @@ An export does steps 1 and 2 the same way, and then writes the picture to a file
 | 1 | This plan | no | done |
 | 2 | One log | no | done |
 | | **The data model** | | |
-| 3 | Clip ids are numbers | yes | open |
+| 3 | Clip ids are numbers | yes | done |
 | 4 | One kind of timeline, and one source for each clip | yes | open |
 | 5 | The other ids are numbers | yes | open |
 | 6 | A track keeps one id for life | yes | open |
@@ -328,19 +328,19 @@ Checked by:
 
 ## Step 3: Clip ids are numbers
 
-- [ ] A clip id is a number inside the app.
-- [ ] The text `c12` is made only for messages, labels, OTIO files, the command line, scripts and MCP.
-- [ ] A command that arrives as text is read once. After that, the app uses the number.
-- [ ] A wrong id like `c01` is refused with "no clip c01" and the same error code, as today.
-- [ ] In JSON, a clip id is written as `c12`. In binary formats, it is written as a plain number. One type does both.
-- [ ] Reading accepts both forms everywhere, because serde cannot always tell inside a nested type which format it reads.
-- [ ] Keyframes on a subtitle cue work without a fake clip in place of the cue, and without copying the clip.
-- [ ] Where there is no clip, the app holds "no clip", never a fake id.
-- [ ] The preview of generated media gives its clip a real id.
-- [ ] The mask cache tells clips apart without a clip id.
-- [ ] The project file stores the clip id once, as a number.
-- [ ] Clips sort by id as numbers: `c2` comes before `c10`.
-- [ ] Two clips never share an id. Clip ids are not compared with the ids of other kinds.
+- [x] A clip id is a number inside the app.
+- [x] The text `c12` is made only for messages, labels, OTIO files, the command line, scripts and MCP.
+- [x] A command that arrives as text is read once. After that, the app uses the number.
+- [x] A wrong id like `c01` is refused with "no clip c01" and the same error code, as today.
+- [x] In JSON, a clip id is written as `c12`. In binary formats, it is written as a plain number. One type does both.
+- [x] Reading accepts both forms everywhere, because serde cannot always tell inside a nested type which format it reads.
+- [x] Keyframes on a subtitle cue work without a fake clip in place of the cue, and without copying the clip.
+- [x] Where there is no clip, the app holds "no clip", never a fake id.
+- [x] The preview of generated media gives its clip a real id.
+- [x] The mask cache tells clips apart without a clip id.
+- [x] The project file stores the clip id once, as a number.
+- [x] Clips sort by id as numbers: `c2` comes before `c10`.
+- [x] Two clips never share an id. Clip ids are not compared with the ids of other kinds.
 
 Checked by:
 

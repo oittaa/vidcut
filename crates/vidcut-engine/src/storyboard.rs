@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use vidcut_plan::render::{self, VideoPiece};
 use vidcut_play::export::renderer::{Finish, FrameReader};
 use vidcut_play::export::video::Sizes;
-use vidcut_project::model::{Project, TrackKind};
+use vidcut_project::model::{ClipId, Project, TrackKind};
 use vidcut_project::time::{RangeSpec, Rational, TimeSpec};
 use vidcut_project::{Error, ErrorCode, Result};
 
@@ -210,7 +210,7 @@ fn from_av(e: vidcut_media::error::Error) -> Error {
     }
 }
 
-fn shown_clip(p: &Project, frame: i64) -> Option<(String, String)> {
+fn shown_clip(p: &Project, frame: i64) -> Option<(ClipId, String)> {
     p.tracks
         .iter()
         .rev()
@@ -219,7 +219,7 @@ fn shown_clip(p: &Project, frame: i64) -> Option<(String, String)> {
             t.clips
                 .iter()
                 .find(|c| c.video && c.enabled && c.start <= frame && frame < c.end())
-                .map(|c| (c.id.clone(), t.id.clone()))
+                .map(|c| (c.id, t.id.clone()))
         })
 }
 

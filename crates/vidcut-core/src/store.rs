@@ -16,7 +16,7 @@ use vidcut_project::dirs::windows_absolute;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::lru::Lru;
 use vidcut_project::model::{
-    Album, Clip, ClipFilter, ColorGroup, Compound, Cue, Grade, Kept, Marker, Marks, Media,
+    Album, Clip, ClipFilter, ClipId, ColorGroup, Compound, Cue, Grade, Kept, Marker, Marks, Media,
     MediaPool, Memory, NextIds, OpenCompound, PathSample, Project, RenderJob, RenderRange,
     Settings, SharedNode, Speakers, Still, SubtitleStyle, SubtitleTrack, SyncGroup, TapeMarks,
     Timeline, TimelineSettings, Tool, Track, TrackKind, TrackView, Tracks, Transition,
@@ -72,7 +72,7 @@ CREATE TABLE tracks (
 );
 CREATE TABLE clips (
     owner TEXT NOT NULL,
-    id TEXT NOT NULL,
+    id INTEGER NOT NULL,
     track_id TEXT NOT NULL,
     start INTEGER NOT NULL,
     duration INTEGER NOT NULL,
@@ -1056,22 +1056,23 @@ fn load_project_from_conn(
     let mut clips_by: HashMap<(String, String), Vec<Clip>> = HashMap::new();
     {
         let mut stmt = conn
-            .prepare_cached("SELECT owner, track_id, data, start FROM clips ORDER BY start ASC")
+            .prepare_cached("SELECT owner, id, track_id, data, start FROM clips ORDER BY start ASC")
             .map_err(|e| sqlite_err(path, e))?;
         let mut rows = stmt.query([]).map_err(|e| sqlite_err(path, e))?;
         while let Some(r) = rows.next().map_err(|e| sqlite_err(path, e))? {
             let owner: String = r.get(0).map_err(|e| sqlite_err(path, e))?;
-            let track_id: String = r.get(1).map_err(|e| sqlite_err(path, e))?;
-            let raw: String = r.get(2).map_err(|e| sqlite_err(path, e))?;
+            let id: u64 = r.get(1).map_err(|e| sqlite_err(path, e))?;
+            let track_id: String = r.get(2).map_err(|e| sqlite_err(path, e))?;
+            let raw: String = r.get(3).map_err(|e| sqlite_err(path, e))?;
             let mut clip = decode_clip(
                 conn,
                 path,
-                &raw,
+                (ClipId::new(id), &raw),
                 &mut frame_cache,
                 &mut sample_cache,
                 blob_hashes,
             )?;
-            clip.start = r.get(3).map_err(|e| sqlite_err(path, e))?;
+            clip.start = r.get(4).map_err(|e| sqlite_err(path, e))?;
             clips_by.entry((owner, track_id)).or_default().push(clip);
         }
     }
@@ -1655,7 +1656,7 @@ fn sync_tracks(
                     row_id(now.track, now.layer),
                     now.clip.start,
                     owner,
-                    now.clip.id
+                    now.clip.id.number()
                 ])
                 .map_err(|e| Error::internal(e.to_string()))?;
             }
@@ -1671,7 +1672,7 @@ fn sync_tracks(
             (Some(was), None) => {
                 tx.prepare_cached("DELETE FROM clips WHERE owner = ?1 AND id = ?2")
                     .map_err(|e| Error::internal(e.to_string()))?
-                    .execute(params![owner, was.clip.id])
+                    .execute(params![owner, was.clip.id.number()])
                     .map_err(|e| Error::internal(e.to_string()))?;
             }
             (None, None) => {}
@@ -1695,7 +1696,7 @@ fn put_clip(
     .map_err(|e| Error::internal(e.to_string()))?
     .execute(params![
         owner,
-        clip.id,
+        clip.id.number(),
         row,
         clip.start,
         clip.duration,
@@ -1975,7 +1976,7 @@ fn encode_clip(
         ..clip.clone()
     };
     if !clip_has_heavy_blobs(clip) {
-        return serde_json::to_string(&light).map_err(json_err);
+        return serde_json::to_string(&without_id(&light)?).map_err(json_err);
     }
     let mut stab_hash = None;
     let mut sample_hashes = Vec::new();
@@ -2008,7 +2009,7 @@ fn encode_clip(
             }
         }
     }
-    let mut val = serde_json::to_value(&light).map_err(json_err)?;
+    let mut val = without_id(&light)?;
     if let Some(pic) = val.get_mut("picture").and_then(Value::as_object_mut) {
         if let Some(hash) = stab_hash
             && let Some(frames) = pic
@@ -2087,21 +2088,27 @@ fn load_arc_blob<T: DeserializeOwned>(
     Ok(arc)
 }
 
+fn without_id(clip: &Clip) -> Result<Value> {
+    let mut val = serde_json::to_value(clip).map_err(json_err)?;
+    if let Some(fields) = val.as_object_mut() {
+        fields.remove("id");
+    }
+    Ok(val)
+}
+
 fn decode_clip(
     conn: &Connection,
     path: &Path,
-    raw: &str,
+    (id, raw): (ClipId, &str),
     frame_cache: &mut HashMap<String, Arc<Vec<[f32; 8]>>>,
     sample_cache: &mut HashMap<String, Arc<Vec<PathSample>>>,
     blob_hashes: Option<&BlobHashCache>,
 ) -> Result<Clip> {
-    if !raw.contains("\"$blob\"") {
-        return serde_json::from_str(raw).map_err(|e| {
-            Error::invalid(format!("{} is not a vidcut project: {e}", path.display()))
-        });
-    }
     let mut val: Value = serde_json::from_str(raw)
         .map_err(|e| Error::invalid(format!("{} is not a vidcut project: {e}", path.display())))?;
+    if let Some(fields) = val.as_object_mut() {
+        fields.insert("id".into(), Value::from(id.number()));
+    }
     let mut stab_hash = None;
     let mut sample_hashes = Vec::new();
     if let Some(pic) = val.get_mut("picture").and_then(Value::as_object_mut) {
@@ -2508,7 +2515,7 @@ mod tests {
     use crate::test_support::FakeEnv;
     use vidcut_commands::Envelope;
     use vidcut_project::model::{
-        ClipCache, ClipRetime, Composition, MotionPath, Node, PathSample, Pattern, Picture,
+        ClipCache, ClipId, ClipRetime, Composition, MotionPath, Node, PathSample, Pattern, Picture,
         Settings, Stabilization, Stabilized, Stabilizing, Tracker,
     };
 
@@ -2544,9 +2551,9 @@ mod tests {
             .unwrap();
     }
 
-    fn motion_clip(id: &str, start: i64, samples: Vec<PathSample>) -> Clip {
+    fn motion_clip(id: ClipId, start: i64, samples: Vec<PathSample>) -> Clip {
         Clip {
-            id: id.into(),
+            id,
             media: "m1".into(),
             start,
             duration: 20,
@@ -2748,8 +2755,8 @@ mod tests {
         let samples = sample_path();
         let mut proj = fixture.editor.project().clone();
         proj.tracks.clips_mut(0).replace(vec![
-            motion_clip("c1", 0, samples.clone()),
-            motion_clip("c2", 20, samples),
+            motion_clip(ClipId::new(1), 0, samples.clone()),
+            motion_clip(ClipId::new(2), 20, samples),
         ]);
         let path = dir.path().join("p.vidcut");
         let store = Store::create(&path, &proj).unwrap();
@@ -2759,7 +2766,7 @@ mod tests {
                     .query_row("SELECT COUNT(*) FROM blobs", [], |r| r.get(0))
                     .map_err(|e| sqlite_err(&path, e))?;
                 let data = c
-                    .query_row("SELECT data FROM clips WHERE id = 'c1'", [], |r| r.get(0))
+                    .query_row("SELECT data FROM clips WHERE id = 1", [], |r| r.get(0))
                     .map_err(|e| sqlite_err(&path, e))?;
                 Ok((count, data))
             })
@@ -2775,8 +2782,8 @@ mod tests {
         let samples = sample_path();
         let mut proj = fixture.editor.project().clone();
         proj.tracks.clips_mut(0).replace(vec![
-            motion_clip("c1", 0, samples.clone()),
-            motion_clip("c2", 20, samples),
+            motion_clip(ClipId::new(1), 0, samples.clone()),
+            motion_clip(ClipId::new(2), 20, samples),
         ]);
         let path = dir.path().join("p.vidcut");
         let store = Store::create(&path, &proj).unwrap();
@@ -2784,7 +2791,7 @@ mod tests {
         store
             .with_conn(|c| {
                 c.execute_batch(
-                    "CREATE TEMP TABLE written (id TEXT);
+                    "CREATE TEMP TABLE written (id INTEGER);
                      CREATE TEMP TRIGGER tr_clip_ins AFTER INSERT ON clips
                      BEGIN INSERT INTO written VALUES (NEW.id); END;
                      CREATE TEMP TRIGGER tr_clip_upd AFTER UPDATE ON clips
@@ -2801,19 +2808,19 @@ mod tests {
         let was = ed.project().clone();
         ed.apply(req, &FakeEnv::default(), None).unwrap();
         store.save(&mut ed, &was).unwrap();
-        let written: Vec<String> = store
+        let written: Vec<i64> = store
             .with_conn(|c| {
                 let mut stmt = c
                     .prepare("SELECT id FROM written")
                     .map_err(|e| sqlite_err(&path, e))?;
                 let rows = stmt
-                    .query_map([], |r| r.get::<_, String>(0))
+                    .query_map([], |r| r.get::<_, i64>(0))
                     .map_err(|e| sqlite_err(&path, e))?;
                 rows.collect::<std::result::Result<Vec<_>, _>>()
                     .map_err(|e| sqlite_err(&path, e))
             })
             .unwrap();
-        assert_eq!(written, vec!["c1"]);
+        assert_eq!(written, vec![1]);
     }
 
     #[test]
@@ -2855,7 +2862,7 @@ mod tests {
         let mut proj = fixture.editor.project().clone();
         proj.tracks
             .clips_mut(0)
-            .replace(vec![motion_clip("c1", 0, sample_path())]);
+            .replace(vec![motion_clip(ClipId::new(1), 0, sample_path())]);
         let path = dir.path().join("p.vidcut");
         let store = Store::create(&path, &proj).unwrap();
         store
@@ -2904,7 +2911,7 @@ mod tests {
         let mut proj = fixture.editor.project().clone();
         proj.tracks
             .clips_mut(0)
-            .replace(vec![motion_clip("c1", 0, sample_path())]);
+            .replace(vec![motion_clip(ClipId::new(1), 0, sample_path())]);
         let path = dir.path().join("p.vidcut");
         let store = Store::create(&path, &proj).unwrap();
         let mut ed = store.load().unwrap();
@@ -3123,7 +3130,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let fixture = crate::test_support::Fixture::new(&[(10.0, true)]);
         let mut proj = fixture.editor.project().clone();
-        let mut clip = motion_clip("c1", 0, Vec::new());
+        let mut clip = motion_clip(ClipId::new(1), 0, Vec::new());
         clip.duration = 24;
         clip.picture = Some(
             Picture {
@@ -3149,7 +3156,7 @@ mod tests {
                     .query_row("SELECT COUNT(*) FROM blobs", [], |r| r.get(0))
                     .map_err(|e| sqlite_err(&path, e))?;
                 let raw = c
-                    .query_row("SELECT data FROM clips WHERE id = 'c1'", [], |r| r.get(0))
+                    .query_row("SELECT data FROM clips WHERE id = 1", [], |r| r.get(0))
                     .map_err(|e| sqlite_err(&path, e))?;
                 Ok((blobs, raw))
             })

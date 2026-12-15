@@ -1,7 +1,7 @@
 use eframe::egui::{self, Align, Layout, RichText};
 use serde_json::{Value, json};
 use vidcut_project::leveler::{OUTPUT_DB, PRESETS, label as preset_label};
-use vidcut_project::model::{DialogueLeveler, Project};
+use vidcut_project::model::{ClipId, DialogueLeveler, Project};
 
 use crate::inspector::{label, reset, switched_group};
 use crate::number::Number;
@@ -12,7 +12,7 @@ const RESET_GAIN_DB: f64 = 2.0;
 
 #[derive(Debug, Clone)]
 pub(super) struct GainDrag {
-    clips: Vec<String>,
+    clips: Vec<ClipId>,
     value: f64,
 }
 
@@ -43,22 +43,22 @@ fn switched_off(ui: &mut egui::Ui, count: usize, changed: bool) -> (bool, bool) 
     .inner
 }
 
-fn reset_targets(p: &Project, clips: &[String]) -> Vec<String> {
+fn reset_targets(p: &Project, clips: &[ClipId]) -> Vec<ClipId> {
     clips
         .iter()
-        .filter(|id| {
+        .copied()
+        .filter(|&id| {
             p.clip(id)
                 .and_then(|c| c.audio.as_ref())
                 .is_some_and(|a| a.dialogue_leveler.is_some())
         })
-        .cloned()
         .collect()
 }
 
 fn rows(
     ui: &mut egui::Ui,
     l: DialogueLeveler,
-    clips: &[String],
+    clips: &[ClipId],
     drag: &mut Option<GainDrag>,
 ) -> Option<Value> {
     let mut put = None;
@@ -125,10 +125,10 @@ fn rows(
 }
 
 impl Workspace {
-    pub(super) fn leveler_section(&mut self, ui: &mut egui::Ui, p: &Project, clips: &[String]) {
+    pub(super) fn leveler_section(&mut self, ui: &mut egui::Ui, p: &Project, clips: &[ClipId]) {
         let shown = clips
             .first()
-            .and_then(|id| p.clip(id))
+            .and_then(|&id| p.clip(id))
             .and_then(|c| c.audio.as_ref())
             .and_then(|a| a.dialogue_leveler)
             .filter(|l| l.on);
@@ -198,7 +198,7 @@ mod tests {
         ]
         .into();
         p.tracks.push(a1);
-        let got = reset_targets(&p, &["c1".into(), "c2".into(), "c3".into()]);
-        assert_eq!(got, vec!["c2".to_string(), "c3".to_string()]);
+        let got = reset_targets(&p, &[ClipId::new(1), ClipId::new(2), ClipId::new(3)]);
+        assert_eq!(got, vec![ClipId::new(2), ClipId::new(3)]);
     }
 }

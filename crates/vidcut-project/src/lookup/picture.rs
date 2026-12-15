@@ -3,7 +3,8 @@ use serde_json::{Value, json};
 use crate::error::{Error, Result};
 use crate::lookup::locate;
 use crate::model::{
-    Clip, DynamicZoom, Effect, EffectKind, GaussianBlur, Project, Stabilization, TrackKind, ZoomBox,
+    Clip, ClipId, DynamicZoom, Effect, EffectKind, GaussianBlur, Project, Stabilization, TrackKind,
+    ZoomBox,
 };
 
 pub fn steadies(p: &Project, ti: usize, c: &Clip) -> Result<Vec<crate::model::Media>> {
@@ -44,7 +45,7 @@ fn inside(p: &Project, c: &Clip, all: &mut Vec<crate::model::Media>) {
     }
 }
 
-pub fn reframable(p: &Project, id: &str) -> Result<crate::model::Media> {
+pub fn reframable(p: &Project, id: ClipId) -> Result<crate::model::Media> {
     let (ti, ci) = locate(p, id)?;
     let c = &p.tracks.at(ti).clips[ci];
     takes(p, ti, c)?;
@@ -114,7 +115,7 @@ pub fn shown(c: &Clip) -> Value {
     })
 }
 
-pub fn lens_analyzable(p: &Project, id: &str) -> Result<Vec<crate::model::Media>> {
+pub fn lens_analyzable(p: &Project, id: ClipId) -> Result<Vec<crate::model::Media>> {
     let (ti, ci) = locate(p, id)?;
     let c = &p.tracks.at(ti).clips[ci];
     steadies(p, ti, c).map_err(|_| {

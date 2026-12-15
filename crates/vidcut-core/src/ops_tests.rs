@@ -1,9 +1,10 @@
+use serde::Deserialize;
 use serde_json::json;
 
 use crate::test_support::{Fixture, row};
 use vidcut_project::error::ErrorCode;
 use vidcut_project::lookup;
-use vidcut_project::model::{FilterMethod, WindowMethod};
+use vidcut_project::model::{ClipId, FilterMethod, WindowMethod};
 
 fn fixture() -> Fixture {
     Fixture::new(&[(10.0, true), (4.0, true), (8.0, false)])
@@ -27,9 +28,9 @@ fn append_places_clips_back_to_back() {
     assert_eq!(
         f.v1(),
         vec![
-            row("c1", 0, 100, 0),
-            row("c3", 100, 50, 10),
-            row("c5", 150, 50, 100)
+            row(ClipId::new(1), 0, 100, 0),
+            row(ClipId::new(3), 100, 50, 10),
+            row(ClipId::new(5), 150, 50, 100)
         ]
     );
 }
@@ -58,10 +59,10 @@ fn smart_insert_uses_the_nearest_edit() {
     assert_eq!(
         f.v1(),
         vec![
-            row("c1", 0, 100, 0),
-            row("c7", 100, 20, 0),
-            row("c3", 120, 50, 10),
-            row("c5", 170, 50, 100)
+            row(ClipId::new(1), 0, 100, 0),
+            row(ClipId::new(7), 100, 20, 0),
+            row(ClipId::new(3), 120, 50, 10),
+            row(ClipId::new(5), 170, 50, 100)
         ]
     );
     let r = f.ok(req(
@@ -82,9 +83,9 @@ fn insert_at_splits_the_clip_under_it() {
     assert_eq!(
         f.v1(),
         vec![
-            row("c1", 0, 40, 0),
-            row("c3", 40, 10, 0),
-            row("c5", 50, 60, 40)
+            row(ClipId::new(1), 0, 40, 0),
+            row(ClipId::new(3), 40, 10, 0),
+            row(ClipId::new(5), 50, 60, 40)
         ]
     );
 }
@@ -96,9 +97,9 @@ fn move_inserts_at_an_edit_and_closes_the_gap() {
     assert_eq!(
         f.v1(),
         vec![
-            row("c5", 0, 50, 100),
-            row("c1", 50, 100, 0),
-            row("c3", 150, 50, 10)
+            row(ClipId::new(5), 0, 50, 100),
+            row(ClipId::new(1), 50, 100, 0),
+            row(ClipId::new(3), 150, 50, 10)
         ]
     );
     let mut f = three_clips();
@@ -106,9 +107,9 @@ fn move_inserts_at_an_edit_and_closes_the_gap() {
     assert_eq!(
         f.v1(),
         vec![
-            row("c3", 0, 50, 10),
-            row("c5", 50, 50, 100),
-            row("c1", 100, 100, 0)
+            row(ClipId::new(3), 0, 50, 10),
+            row(ClipId::new(5), 50, 50, 100),
+            row(ClipId::new(1), 100, 100, 0)
         ]
     );
     let mut f = three_clips();
@@ -125,9 +126,9 @@ fn trim_without_ripple_overwrites_neighbors() {
     assert_eq!(
         f.v1(),
         vec![
-            row("c1", 0, 110, 0),
-            row("c3", 110, 40, 20),
-            row("c5", 150, 50, 100)
+            row(ClipId::new(1), 0, 110, 0),
+            row(ClipId::new(3), 110, 40, 20),
+            row(ClipId::new(5), 150, 50, 100)
         ]
     );
     let mut f = three_clips();
@@ -138,9 +139,9 @@ fn trim_without_ripple_overwrites_neighbors() {
     assert_eq!(
         f.v1(),
         vec![
-            row("c1", 0, 90, 0),
-            row("c3", 90, 60, 0),
-            row("c5", 150, 50, 100)
+            row(ClipId::new(1), 0, 90, 0),
+            row(ClipId::new(3), 90, 60, 0),
+            row(ClipId::new(5), 150, 50, 100)
         ]
     );
 }
@@ -155,9 +156,9 @@ fn a_roll_moves_the_cut_and_keeps_the_timeline() {
     assert_eq!(
         f.v1(),
         vec![
-            row("c1", 0, 110, 0),
-            row("c3", 110, 40, 20),
-            row("c5", 150, 50, 100)
+            row(ClipId::new(1), 0, 110, 0),
+            row(ClipId::new(3), 110, 40, 20),
+            row(ClipId::new(5), 150, 50, 100)
         ]
     );
 }
@@ -169,9 +170,9 @@ fn a_slip_shows_other_frames_in_the_same_place() {
     assert_eq!(
         f.v1(),
         vec![
-            row("c1", 0, 100, 0),
-            row("c3", 100, 50, 15),
-            row("c5", 150, 50, 100)
+            row(ClipId::new(1), 0, 100, 0),
+            row(ClipId::new(3), 100, 50, 15),
+            row(ClipId::new(5), 150, 50, 100)
         ]
     );
 }
@@ -183,9 +184,9 @@ fn a_slide_moves_the_clip_between_its_neighbors() {
     assert_eq!(
         f.v1(),
         vec![
-            row("c1", 0, 110, 0),
-            row("c3", 110, 50, 10),
-            row("c5", 160, 40, 110)
+            row(ClipId::new(1), 0, 110, 0),
+            row(ClipId::new(3), 110, 50, 10),
+            row(ClipId::new(5), 160, 40, 110)
         ]
     );
 }
@@ -201,15 +202,15 @@ fn a_clip_heard_only_past_its_picture_keeps_its_audio() {
         "edit.audio_roll",
         json!({"clip": "c1", "edge": "tail", "by": 50}),
     ));
-    let range = |f: &crate::test_support::Fixture, c: &str| f.sound(c);
+    let range = |f: &crate::test_support::Fixture, c: ClipId| f.sound(c);
     assert_eq!(
-        range(&f, "c3"),
+        range(&f, ClipId::new(3)),
         Some((150, 156)),
         "heard only past its picture"
     );
     f.ok(req("edit.delete", json!({"clips": "c5"})));
     assert_eq!(
-        (range(&f, "c1"), range(&f, "c3")),
+        (range(&f, ClipId::new(1)), range(&f, ClipId::new(3))),
         (Some((0, 150)), Some((150, 156)))
     );
 }
@@ -236,13 +237,13 @@ fn a_linked_sound_changes_track_by_the_count_of_its_picture() {
     }
     let moved = json!({"clips": [pic], "to": 94, "mode": "overwrite", "track": "V2"});
     f.ok(req("edit.move", moved));
-    assert_eq!(f.track("A1"), vec![row("c3", 86, 109, 200)]);
+    assert_eq!(f.track("A1"), vec![row(ClipId::new(3), 86, 109, 200)]);
     assert_eq!(
         f.track("A2"),
         vec![
-            row("c4", 86, 8, 200),
-            row("c2", 94, 71, 0),
-            row("c6", 165, 30, 279)
+            row(ClipId::new(4), 86, 8, 200),
+            row(ClipId::new(2), 94, 71, 0),
+            row(ClipId::new(6), 165, 30, 279)
         ]
     );
     assert_eq!(f.track("A3"), vec![]);
@@ -262,7 +263,7 @@ fn a_film_stock_stays_custom_when_its_value_comes_back() {
             json!({"clip": "c1", "effect": 0, "texture": texture}),
         ));
     }
-    let kind = (f.editor.project().clip("c1"))
+    let kind = (f.editor.project().clip(ClipId::new(1)))
         .and_then(|c| c.picture.clone())
         .map(|p| p.effects[0].kind.clone());
     let Some(vidcut_project::model::EffectKind::FilmGrain(g)) = kind else {
@@ -300,7 +301,7 @@ fn a_portrait_phone_clip_makes_a_portrait_project() {
     assert_eq!((s.width, s.height), (1080, 1920));
 }
 
-fn pan_of(f: &Fixture, clip: &str) -> f64 {
+fn pan_of(f: &Fixture, clip: ClipId) -> f64 {
     let p = f.editor.project();
     p.clip(clip).unwrap().audio.as_ref().unwrap().pan
 }
@@ -309,17 +310,17 @@ fn pan_of(f: &Fixture, clip: &str) -> f64 {
 fn clip_set_keeps_a_pan() {
     let mut f = three_clips();
     f.ok(req("clip.set", json!({"clips": "c2", "pan": -37.5})));
-    assert_eq!(pan_of(&f, "c2"), -37.5);
+    assert_eq!(pan_of(&f, ClipId::new(2)), -37.5);
 }
 
 #[test]
 fn clip_set_puts_a_pan_past_the_edge_at_the_edge() {
     let mut f = three_clips();
     f.ok(req("clip.set", json!({"clips": "c2", "pan": 100.5})));
-    assert_eq!(pan_of(&f, "c2"), 100.0);
+    assert_eq!(pan_of(&f, ClipId::new(2)), 100.0);
 }
 
-fn equalizer_of(f: &Fixture, clip: &str) -> Option<vidcut_project::model::Equalizer> {
+fn equalizer_of(f: &Fixture, clip: ClipId) -> Option<vidcut_project::model::Equalizer> {
     let p = f.editor.project();
     p.clip(clip)
         .unwrap()
@@ -335,7 +336,7 @@ fn clip_set_puts_on_a_flat_equalizer() {
     let mut f = three_clips();
     f.ok(req("clip.set", json!({"clips": "c2", "equalizer": {}})));
     assert_eq!(
-        equalizer_of(&f, "c2"),
+        equalizer_of(&f, ClipId::new(2)),
         Some(vidcut_project::equalizer::first())
     );
 }
@@ -345,7 +346,10 @@ fn clip_set_changes_one_band_of_the_equalizer() {
     let mut f = three_clips();
     let bands = json!({"bands": [{"band": 2, "gain": -6.0}]});
     f.ok(req("clip.set", json!({"clips": "c2", "equalizer": bands})));
-    assert_eq!(equalizer_of(&f, "c2").unwrap().bands[1].gain, -6.0);
+    assert_eq!(
+        equalizer_of(&f, ClipId::new(2)).unwrap().bands[1].gain,
+        -6.0
+    );
 }
 
 #[test]
@@ -355,7 +359,10 @@ fn clip_set_keeps_the_other_bands_of_the_equalizer() {
     let two = json!({"bands": [{"band": 3, "gain": 4.0}]});
     f.ok(req("clip.set", json!({"clips": "c2", "equalizer": one})));
     f.ok(req("clip.set", json!({"clips": "c2", "equalizer": two})));
-    assert_eq!(equalizer_of(&f, "c2").unwrap().bands[1].gain, -6.0);
+    assert_eq!(
+        equalizer_of(&f, ClipId::new(2)).unwrap().bands[1].gain,
+        -6.0
+    );
 }
 
 #[test]
@@ -363,7 +370,7 @@ fn clip_set_null_takes_the_equalizer_off() {
     let mut f = three_clips();
     f.ok(req("clip.set", json!({"clips": "c2", "equalizer": {}})));
     f.ok(req("clip.set", json!({"clips": "c2", "equalizer": null})));
-    assert_eq!(equalizer_of(&f, "c2"), None);
+    assert_eq!(equalizer_of(&f, ClipId::new(2)), None);
 }
 
 #[test]
@@ -371,10 +378,10 @@ fn clip_set_refuses_a_band_seven_and_changes_nothing() {
     let mut f = three_clips();
     let bands = json!({"bands": [{"band": 7, "gain": 1.0}]});
     f.err(req("clip.set", json!({"clips": "c2", "equalizer": bands})));
-    assert_eq!(equalizer_of(&f, "c2"), None);
+    assert_eq!(equalizer_of(&f, ClipId::new(2)), None);
 }
 
-fn leveler_of(f: &Fixture, clip: &str) -> Option<vidcut_project::model::DialogueLeveler> {
+fn leveler_of(f: &Fixture, clip: ClipId) -> Option<vidcut_project::model::DialogueLeveler> {
     let p = f.editor.project();
     p.clip(clip)
         .unwrap()
@@ -392,7 +399,7 @@ fn clip_set_keeps_a_dialogue_leveler() {
         "clip.set",
         json!({"clips": "c2", "dialogue_leveler": l}),
     ));
-    assert!(leveler_of(&f, "c2").unwrap().lift_soft);
+    assert!(leveler_of(&f, ClipId::new(2)).unwrap().lift_soft);
 }
 
 #[test]
@@ -406,7 +413,7 @@ fn clip_set_null_takes_the_dialogue_leveler_off() {
         "clip.set",
         json!({"clips": "c2", "dialogue_leveler": null}),
     ));
-    assert_eq!(leveler_of(&f, "c2"), None);
+    assert_eq!(leveler_of(&f, ClipId::new(2)), None);
 }
 
 #[test]
@@ -419,7 +426,7 @@ fn clip_set_refuses_an_output_gain_past_six_db() {
     ));
 }
 
-fn compressor_of(f: &Fixture, clip: &str) -> Option<vidcut_project::model::ClipCompressor> {
+fn compressor_of(f: &Fixture, clip: ClipId) -> Option<vidcut_project::model::ClipCompressor> {
     f.editor
         .project()
         .clip(clip)
@@ -435,7 +442,7 @@ fn clip_set_puts_on_the_usual_compressor() {
     let mut f = three_clips();
     f.ok(req("clip.set", json!({"clips": "c2", "compressor": {}})));
     assert_eq!(
-        compressor_of(&f, "c2"),
+        compressor_of(&f, ClipId::new(2)),
         Some(vidcut_project::compressor::first())
     );
 }
@@ -445,7 +452,7 @@ fn clip_set_null_takes_the_compressor_off() {
     let mut f = three_clips();
     f.ok(req("clip.set", json!({"clips": "c2", "compressor": {}})));
     f.ok(req("clip.set", json!({"clips": "c2", "compressor": null})));
-    assert_eq!(compressor_of(&f, "c2"), None);
+    assert_eq!(compressor_of(&f, ClipId::new(2)), None);
 }
 
 #[test]
@@ -455,7 +462,7 @@ fn clip_set_refuses_a_ratio_past_twenty() {
     f.err(req("clip.set", json!({"clips": "c2", "compressor": c})));
 }
 
-fn noise_of(f: &Fixture, clip: &str) -> Option<vidcut_project::model::NoiseReduction> {
+fn noise_of(f: &Fixture, clip: ClipId) -> Option<vidcut_project::model::NoiseReduction> {
     f.editor
         .project()
         .clip(clip)
@@ -474,7 +481,7 @@ fn clip_set_puts_on_the_usual_noise_reduction() {
         json!({"clips": "c2", "noise_reduction": {}}),
     ));
     assert_eq!(
-        noise_of(&f, "c2"),
+        noise_of(&f, ClipId::new(2)),
         Some(vidcut_project::noise_reduction::first())
     );
 }
@@ -490,7 +497,7 @@ fn clip_set_null_takes_the_noise_reduction_off() {
         "clip.set",
         json!({"clips": "c2", "noise_reduction": null}),
     ));
-    assert_eq!(noise_of(&f, "c2"), None);
+    assert_eq!(noise_of(&f, ClipId::new(2)), None);
 }
 
 #[test]
@@ -512,7 +519,7 @@ fn splitting_inside_an_l_cut_resets_it() {
     ));
     f.ok(req("edit.split", json!({"at": 105})));
     let p = f.editor.project();
-    assert_eq!(f.sound("c1"), Some((0, 105)));
+    assert_eq!(f.sound(ClipId::new(1)), Some((0, 105)));
     assert!(vidcut_edit::validate::violations(p).is_empty());
 }
 
@@ -525,9 +532,9 @@ fn joining_at_the_playhead_undoes_a_split() {
     assert_eq!(
         f.v1(),
         vec![
-            row("c1", 0, 100, 0),
-            row("c3", 100, 50, 10),
-            row("c5", 150, 50, 100)
+            row(ClipId::new(1), 0, 100, 0),
+            row(ClipId::new(3), 100, 50, 10),
+            row(ClipId::new(5), 150, 50, 100)
         ]
     );
 }
@@ -548,10 +555,10 @@ fn selected_parts_join_into_the_first() {
     assert_eq!(
         f.v1(),
         vec![
-            row("c1", 0, 20, 0),
-            row("c7", 20, 80, 20),
-            row("c3", 100, 50, 10),
-            row("c5", 150, 50, 100)
+            row(ClipId::new(1), 0, 20, 0),
+            row(ClipId::new(7), 20, 80, 20),
+            row(ClipId::new(3), 100, 50, 10),
+            row(ClipId::new(5), 150, 50, 100)
         ]
     );
 }
@@ -565,8 +572,8 @@ fn parts_with_an_l_cut_between_them_join() {
         json!({"clip": "c1", "edge": "tail", "by": 10}),
     ));
     f.ok(req("edit.join", json!({"at": 50})));
-    let c1 = f.editor.project().clip("c1").unwrap().duration;
-    assert_eq!((c1, f.sound("c1")), (100, Some((0, 100))));
+    let c1 = f.editor.project().clip(ClipId::new(1)).unwrap().duration;
+    assert_eq!((c1, f.sound(ClipId::new(1))), (100, Some((0, 100))));
 }
 
 fn tape_order() -> serde_json::Value {
@@ -631,7 +638,10 @@ fn a_tape_span_placed_on_top_is_one_block() {
     assert_eq!(r.result["clips"], json!(["c7", "c8", "c9", "c10"]));
     assert_eq!(
         f.track("V2"),
-        vec![row("c7", 52, 50, 200), row("c8", 102, 50, 0)]
+        vec![
+            row(ClipId::new(7), 52, 50, 200),
+            row(ClipId::new(8), 102, 50, 0)
+        ]
     );
 }
 
@@ -642,11 +652,11 @@ fn a_tape_span_inserts_and_ripples_as_one_block() {
     assert_eq!(
         f.v1(),
         vec![
-            row("c1", 0, 100, 0),
-            row("c7", 100, 50, 200),
-            row("c8", 150, 50, 0),
-            row("c3", 200, 50, 10),
-            row("c5", 250, 50, 100),
+            row(ClipId::new(1), 0, 100, 0),
+            row(ClipId::new(7), 100, 50, 200),
+            row(ClipId::new(8), 150, 50, 0),
+            row(ClipId::new(3), 200, 50, 10),
+            row(ClipId::new(5), 250, 50, 100),
         ]
     );
 }
@@ -661,10 +671,10 @@ fn a_tape_span_ripple_overwrites_a_clip() {
     assert_eq!(
         f.v1(),
         vec![
-            row("c1", 0, 100, 0),
-            row("c7", 100, 50, 200),
-            row("c8", 150, 50, 0),
-            row("c5", 200, 50, 100),
+            row(ClipId::new(1), 0, 100, 0),
+            row(ClipId::new(7), 100, 50, 200),
+            row(ClipId::new(8), 150, 50, 0),
+            row(ClipId::new(5), 200, 50, 100),
         ]
     );
 }
@@ -676,12 +686,12 @@ fn a_tape_span_fills_the_timeline_marks() {
     let r = f.ok(req("edit.overwrite", json!({"tape": true})));
     assert_eq!(r.result["clips"], json!(["c7", "c8", "c11", "c14"]));
     let p = f.editor.project();
-    let placed = |id: &str| {
+    let placed = |id: ClipId| {
         let c = p.clip(id).unwrap();
         (c.media.clone(), c.start, c.duration, c.source_in)
     };
-    assert_eq!(placed("c7"), ("m1".into(), 10, 50, 200));
-    assert_eq!(placed("c8"), ("m2".into(), 60, 20, 0));
+    assert_eq!(placed(ClipId::new(7)), ("m1".into(), 10, 50, 200));
+    assert_eq!(placed(ClipId::new(8)), ("m2".into(), 60, 20, 0));
 }
 
 #[test]
@@ -713,12 +723,12 @@ fn drag_and_drop_edits_ignore_timeline_marks() {
         "edit.overwrite",
         json!({"media": "m3", "range": "0f..5f", "at": 120, "use_marks": false}),
     ));
-    assert_eq!(f.v1()[2], row("c7", 120, 5, 0));
+    assert_eq!(f.v1()[2], row(ClipId::new(7), 120, 5, 0));
     f.ok(req(
         "edit.ripple_overwrite",
         json!({"media": "m3", "range": "0f..30f", "at": 160, "use_marks": false}),
     ));
-    assert_eq!(f.v1().last().unwrap(), &row("c10", 150, 30, 0));
+    assert_eq!(f.v1().last().unwrap(), &row(ClipId::new(10), 150, 30, 0));
     let marks = &f.editor.project().marks;
     assert_eq!((marks.mark_in, marks.mark_out), (Some(10), Some(20)));
 }
@@ -730,8 +740,8 @@ fn change_duration_to_the_end_of_the_media() {
         "edit.change_duration",
         json!({"clips": "c3", "duration": "end"}),
     ));
-    assert_eq!(f.v1()[1], row("c3", 100, 90, 10));
-    assert_eq!(f.v1()[2], row("c5", 190, 50, 100));
+    assert_eq!(f.v1()[1], row(ClipId::new(3), 100, 90, 10));
+    assert_eq!(f.v1()[2], row(ClipId::new(5), 190, 50, 100));
 }
 
 #[test]
@@ -756,9 +766,9 @@ fn a_clip_shows_its_media_color_until_it_has_its_own() {
     f.ok(req("media.set", json!({"media": "m1", "color": "teal"})));
     f.ok(req("clip.set", json!({"clips": "c5", "color": "pink"})));
     let p = f.editor.project();
-    let shown: Vec<Option<&str>> = ["c1", "c3", "c5"]
-        .iter()
-        .map(|id| p.clip_color(p.clip(id).unwrap()))
+    let shown: Vec<Option<&str>> = [1, 3, 5]
+        .into_iter()
+        .map(|n| p.clip_color(p.clip(ClipId::new(n)).unwrap()))
         .collect();
     assert_eq!(shown, vec![Some("teal"), None, Some("pink")]);
 }
@@ -787,7 +797,10 @@ fn an_anchor_in_the_middle_leaves_the_picture_usual() {
         "picture.set",
         json!({"clips": "c1", "anchor": [0.5, 0.5]}),
     ));
-    assert_eq!(f.editor.project().clip("c1").unwrap().picture, None);
+    assert_eq!(
+        f.editor.project().clip(ClipId::new(1)).unwrap().picture,
+        None
+    );
 }
 
 #[test]
@@ -805,10 +818,10 @@ fn a_compound_clip_takes_a_stabilization() {
     let mut f = Fixture::new(&[(10.0, false)]);
     let c = f.append("m1", 0, 100);
     f.ok(req("edit.compound", json!({"clips": [c]})));
-    let k = f.v1()[0].0.clone();
+    let k = f.v1()[0].0;
     let set = json!({"clips": k, "stabilization": {"strength": 0.5}});
     f.ok(req("picture.set", set));
-    let picture = &f.editor.project().clip(&k).unwrap().picture;
+    let picture = &f.editor.project().clip(k).unwrap().picture;
     let stabilization = picture.as_ref().and_then(|x| x.stabilization.as_ref());
     let strength = stabilization.map(|s| s.values.strength);
     assert_eq!(strength, Some(Some(0.5)));
@@ -839,10 +852,13 @@ fn a_pitch_past_one_and_a_half_is_refused() {
 fn a_pitch_of_zero_leaves_the_picture_usual() {
     let mut f = three_clips();
     f.ok(req("picture.set", json!({"clips": "c1", "pitch": 0.0})));
-    assert_eq!(f.editor.project().clip("c1").unwrap().picture, None);
+    assert_eq!(
+        f.editor.project().clip(ClipId::new(1)).unwrap().picture,
+        None
+    );
 }
 
-fn tracked_pattern(f: &Fixture, clip: &str, k: usize) -> vidcut_project::model::Pattern {
+fn tracked_pattern(f: &Fixture, clip: ClipId, k: usize) -> vidcut_project::model::Pattern {
     let c = f.editor.project().clip(clip).unwrap();
     let comp = c.picture.as_ref().and_then(|x| x.composition.as_ref());
     let node = comp.unwrap().node("Tracker1").unwrap();
@@ -860,7 +876,7 @@ fn an_offset_with_keys_takes_a_key_on_the_frame_of_a_change() {
     f.ok(req("comp.key", key));
     let set = json!({"clip": clip, "node": "Tracker1", "frame": 30, "pattern": 1, "pattern_offset": [0.2, 0.0]});
     f.ok(req("comp.set", set));
-    let p = tracked_pattern(&f, &clip, 0);
+    let p = tracked_pattern(&f, clip, 0);
     let frames: Vec<i64> = p
         .keys_of(vidcut_project::model::EffectValue::XOffset)
         .iter()
@@ -887,7 +903,7 @@ fn a_mask_that_follows_a_pattern_takes_the_keyed_offset_of_the_frame() {
         let set = json!({"clip": clip, "node": "Tracker1", "frame": frame, "pattern": 1, "pattern_offset": [0.0, y]});
         f.ok(req("comp.set", set));
     }
-    let c = f.editor.project().clip(&clip).unwrap();
+    let c = f.editor.project().clip(clip).unwrap();
     let comp = c
         .picture
         .as_ref()
@@ -928,7 +944,7 @@ fn a_search_width_with_keys_goes_in_a_line_between_them() {
         let set = json!({"clip": clip, "node": "Tracker1", "frame": frame, "pattern": 2, "search_width": w});
         f.ok(req("comp.set", set));
     }
-    let p = tracked_pattern(&f, &clip, 1);
+    let p = tracked_pattern(&f, clip, 1);
     let w = (p.adopted(5.0).search()[0] * 1e6).round() / 1e6;
     assert_eq!(w, 0.15);
 }
@@ -965,7 +981,7 @@ fn a_delete_of_a_path_keeps_the_value_of_its_frame() {
     let delete =
         json!({"clip": clip, "node": "Tracker1", "frame": 60, "pattern": 2, "pattern_trim": "all"});
     f.ok(req("comp.set", delete));
-    let c = f.editor.project().clip(&clip).unwrap();
+    let c = f.editor.project().clip(clip).unwrap();
     let comp = c.picture.as_ref().and_then(|x| x.composition.as_ref());
     let node = comp.unwrap().node("Tracker1").unwrap();
     let p = &node.tool.tracker().unwrap().patterns[1];
@@ -973,7 +989,7 @@ fn a_delete_of_a_path_keeps_the_value_of_its_frame() {
     assert_eq!((middle, p.path.is_none()), ([0.500465, 0.400137], true));
 }
 
-fn merge_of(f: &Fixture, clip: &str, node: &str) -> vidcut_project::model::Merge {
+fn merge_of(f: &Fixture, clip: ClipId, node: &str) -> vidcut_project::model::Merge {
     let c = f.editor.project().clip(clip).unwrap();
     let comp = c.picture.as_ref().and_then(|x| x.composition.as_ref());
     let tool = &comp.unwrap().node(node).unwrap().tool;
@@ -992,7 +1008,7 @@ fn a_merge_keeps_the_filter_and_the_window_it_is_given() {
     let set =
         json!({"clip": clip, "node": "Merge1", "filter_method": "sinc", "window_method": "kaiser"});
     f.ok(req("comp.set", set));
-    let m = merge_of(&f, &clip, "Merge1");
+    let m = merge_of(&f, clip, "Merge1");
     assert_eq!(
         (m.filter_method, m.window_method),
         (Some(FilterMethod::Sinc), Some(WindowMethod::Kaiser))
@@ -1006,7 +1022,7 @@ fn a_linear_filter_leaves_the_merge_at_its_usual_filter() {
     f.ok(req("comp.add", json!({"clip": clip, "tool": "merge"})));
     let set = json!({"clip": clip, "node": "Merge1", "filter_method": "linear"});
     f.ok(req("comp.set", set));
-    assert_eq!(merge_of(&f, &clip, "Merge1").filter_method, None);
+    assert_eq!(merge_of(&f, clip, "Merge1").filter_method, None);
 }
 
 #[test]
@@ -1017,7 +1033,7 @@ fn a_tracker_reads_its_moved_picture_with_its_own_filter() {
     let set = json!({"clip": clip, "node": "Tracker1", "filter_method": "catmull_rom"});
     f.ok(req("comp.set", set));
     assert_eq!(
-        merge_of(&f, &clip, "Tracker1").filter(),
+        merge_of(&f, clip, "Tracker1").filter(),
         FilterMethod::CatmullRom
     );
 }
@@ -1035,7 +1051,7 @@ fn the_blend_of_a_tracker_with_fg_only_mixes_with_the_foreground() {
     let set = json!({"clip": clip, "node": "Tracker1", "operation": "match_move",
         "merge": "fg_only", "blend": 0.5});
     f.ok(req("comp.set", set));
-    let c = f.editor.project().clip(&clip).unwrap();
+    let c = f.editor.project().clip(clip).unwrap();
     let comp = c.picture.as_ref().and_then(|x| x.composition.as_ref());
     let program = vidcut_plan::place::composed(comp.unwrap(), (1920.0, 1080.0), (0, 0.0), &[]);
     let merges: Vec<&vidcut_plan::place::Stage> = (program.stages.iter())
@@ -1044,7 +1060,7 @@ fn the_blend_of_a_tracker_with_fg_only_mixes_with_the_foreground() {
     assert_eq!((merges.len(), merges[1].from[0]), (2, merges[0].from[1]));
 }
 
-fn bent_path(f: &mut Fixture) -> String {
+fn bent_path(f: &mut Fixture) -> ClipId {
     let clip = f.append("m1", 0, 100);
     f.ok(req("comp.add", json!({"clip": clip, "tool": "tracker"})));
     let samples = json!([
@@ -1392,8 +1408,8 @@ fn multi_clip_across_duration_and_extend_ripple_sync_lock_once_without_double_tr
         "edit.overwrite",
         json!({"media": "m2", "range": "0f..60f", "at": 0, "track": "V2"}),
     ));
-    let id1 = c1.result["clip"].as_str().unwrap().to_string();
-    let id2 = c2.result["clip"].as_str().unwrap().to_string();
+    let id1 = ClipId::deserialize(&c1.result["clip"]).unwrap();
+    let id2 = ClipId::deserialize(&c2.result["clip"]).unwrap();
     f.ok(req(
         "edit.overwrite",
         json!({"media": "m3", "range": "0f..150f", "at": 0, "track": "V3"}),
@@ -1438,8 +1454,8 @@ fn multi_clip_across_speed_and_freeze_ripple_sync_lock_once() {
         "edit.overwrite",
         json!({"media": "m3", "range": "0f..60f", "at": 0, "track": "V2"}),
     ));
-    let id1 = c1.result["clip"].as_str().unwrap().to_string();
-    let id2 = c2.result["clip"].as_str().unwrap().to_string();
+    let id1 = ClipId::deserialize(&c1.result["clip"]).unwrap();
+    let id2 = ClipId::deserialize(&c2.result["clip"]).unwrap();
     f.ok(req(
         "edit.overwrite",
         json!({"media": "m3", "range": "0f..150f", "at": 0, "track": "V3"}),

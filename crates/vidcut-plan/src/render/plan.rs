@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
-    Grade, Hdr, MediaFile, Project, ProjectFont, ResizeFilter, TimelineColors, TimelineSpace,
-    TrackFormat,
+    ClipId, Grade, Hdr, MediaFile, Project, ProjectFont, ResizeFilter, TimelineColors,
+    TimelineSpace, TrackFormat,
 };
 use vidcut_project::time::Rational;
 
@@ -177,13 +177,13 @@ impl RenderPlan {
         own.with_inner()
     }
 
-    pub fn broken_composition(&self) -> Option<&str> {
+    pub fn broken_composition(&self) -> Option<ClipId> {
         self.video
             .iter()
             .flat_map(VideoPiece::layers)
             .flat_map(|(layer, _)| layer.placed())
-            .find(|p| p.picture.composition.as_ref().is_some_and(|c| !c.shows()))
-            .map(|p| p.clip.as_str())
+            .filter(|p| p.picture.composition.as_ref().is_some_and(|c| !c.shows()))
+            .find_map(|p| p.clip)
     }
 
     pub fn changes_light(&self) -> bool {

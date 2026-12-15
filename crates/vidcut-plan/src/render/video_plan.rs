@@ -242,7 +242,7 @@ impl VideoPlan<'_> {
     }
 
     fn finish_placed(&self, (c, laid): (&Clip, Laid), placed: &mut [Placed], span: (i64, i64)) {
-        if let Some(own) = placed.first_mut().filter(|o| o.clip == c.id) {
+        if let Some(own) = placed.first_mut().filter(|o| o.clip == Some(c.id)) {
             let within = self.within.map(|within| (within, laid));
             attach_beside(Mates { p: self.p, within }, c, own, span);
         }
@@ -258,7 +258,7 @@ impl VideoPlan<'_> {
         if graded_nested(self.p, c) {
             let (pieces, grade, grade_from, grade_pace) = nested_flat_pieces(self.p, c, (x, y))?;
             let mut placed = placed_of(c, nest, true, crossed, x);
-            if let Some(own) = placed.first_mut().filter(|o| o.clip == c.id) {
+            if let Some(own) = placed.first_mut().filter(|o| o.clip == Some(c.id)) {
                 let g = c.picture.as_ref().and_then(|p| p.grade.as_ref());
                 own.mattes = mattes_of(self.p, g);
             }
@@ -334,7 +334,7 @@ impl VideoPlan<'_> {
         }
         let (path, origin) = origin_of(m);
         let mut placed = placed_of(c, nest, fills, crossed, x);
-        if let Some(own) = placed.first_mut().filter(|o| o.clip == c.id) {
+        if let Some(own) = placed.first_mut().filter(|o| o.clip == Some(c.id)) {
             own.mapped = self.mapped(c, m);
             let grade = c.picture.as_ref().and_then(|p| p.grade.as_ref());
             own.mattes = mattes_of(self.p, grade);

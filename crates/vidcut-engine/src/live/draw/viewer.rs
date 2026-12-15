@@ -519,9 +519,9 @@ fn run(shared: &Arc<Shared>, gpu: &Gpu, wake: &dyn Fn()) {
         screen.set_curve_hist(curve_hist);
         let placed = shown.as_ref().map_or(&[][..], |s| &s.placed[..]);
         let overlaid = overlay.and_then(|(clip, node)| {
-            (placed.iter().flatten().any(|p| p.clip == clip)).then(|| {
+            (placed.iter().flatten().any(|p| p.clip == Some(clip))).then(|| {
                 let marked = |p: &Placed| Placed {
-                    overlay: (p.clip == clip).then_some(node),
+                    overlay: (p.clip == Some(clip)).then_some(node),
                     ..p.clone()
                 };
                 (placed.iter())

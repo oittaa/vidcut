@@ -99,7 +99,8 @@ fn a_corner_without_its_pattern_gives_no_lookup() {
 
 fn landing(picture: Picture, uv: [f64; 2]) -> [f64; 2] {
     let placed = Placed {
-        clip: "c1".into(),
+        clip: Some(ClipId::new(1)),
+        transition: None,
         picture,
         mapped: None,
         run: None,
@@ -124,7 +125,8 @@ fn landing(picture: Picture, uv: [f64; 2]) -> [f64; 2] {
 
 fn turned_level(picture: Picture) -> Level {
     let placed = Placed {
-        clip: "c1".into(),
+        clip: Some(ClipId::new(1)),
+        transition: None,
         picture: Picture {
             rotation: Some(0.016),
             ..picture
@@ -353,7 +355,8 @@ fn input_sizing_pitch_sets_lean_outset() {
         ..Default::default()
     };
     let placed = crate::render::Placed {
-        clip: "c1".into(),
+        clip: Some(ClipId::new(1)),
+        transition: None,
         picture: p,
         mapped: None,
         run: None,
@@ -394,7 +397,8 @@ fn input_sizing_pitch_keeps_exact_edge_bounds_in_placing() {
             ..Default::default()
         };
         let placed = crate::render::Placed {
-            clip: "c1".into(),
+            clip: Some(ClipId::new(1)),
+            transition: None,
             picture: p,
             mapped: None,
             run: None,

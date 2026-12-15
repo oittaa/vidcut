@@ -5,7 +5,7 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::layers::{flatten_track, overlaps, row};
 use vidcut_project::lookup;
 use vidcut_project::model::{
-    Clip, Order, Project, RowNo, TrackKind, TrackView, Tracks, Transitions,
+    Clip, ClipId, Order, Project, RowNo, TrackKind, TrackView, Tracks, Transitions,
 };
 
 fn free_row(t: TrackView<'_>, a: i64, b: i64) -> usize {
@@ -33,14 +33,14 @@ impl Before {
     }
 }
 
-pub fn lift(p: &mut Project, before: Before, ids: &[String]) {
-    let new: HashSet<&str> = ids.iter().map(String::as_str).collect();
+pub fn lift(p: &mut Project, before: Before, ids: &[ClipId]) {
+    let new: HashSet<ClipId> = ids.iter().copied().collect();
     for was in before.sound() {
         let Some(ti) = p.track_index(&was.id) else {
             continue;
         };
         let came: Vec<Clip> = (p.tracks.at(ti).every_clip())
-            .filter(|c| new.contains(c.id.as_str()))
+            .filter(|c| new.contains(&c.id))
             .cloned()
             .collect();
         if came.is_empty() {
@@ -63,10 +63,10 @@ pub fn trimmed(p: &mut Project, before: Before) {
         let Some(ti) = p.track_index(&was.id) else {
             continue;
         };
-        let old: HashMap<&str, &Clip> = clips.iter().map(|c| (c.id.as_str(), c)).collect();
+        let old: HashMap<ClipId, &Clip> = clips.iter().map(|c| (c.id, c)).collect();
         let t = p.tracks.at(ti);
-        let now: HashMap<&str, &Clip> = t.clips.iter().map(|c| (c.id.as_str(), c)).collect();
-        let grew = |c: &Clip| (old.get(c.id.as_str())).is_some_and(|o| c.duration > o.duration);
+        let now: HashMap<ClipId, &Clip> = t.clips.iter().map(|c| (c.id, c)).collect();
+        let grew = |c: &Clip| (old.get(&c.id)).is_some_and(|o| c.duration > o.duration);
         let grown: Vec<(i64, i64)> = (t.clips.iter().filter(|c| grew(c)))
             .map(|c| (c.start, c.end()))
             .collect();
@@ -76,18 +76,18 @@ pub fn trimmed(p: &mut Project, before: Before) {
         };
         let met: Vec<Clip> = (clips.iter())
             .filter(|o| covered(o))
-            .filter(|o| (now.get(o.id.as_str())).is_none_or(|n| n.duration != o.duration))
-            .filter(|o| !now.get(o.id.as_str()).is_some_and(|n| grew(n)))
+            .filter(|o| (now.get(&o.id)).is_none_or(|n| n.duration != o.duration))
+            .filter(|o| !now.get(&o.id).is_some_and(|n| grew(n)))
             .cloned()
             .collect();
         if met.is_empty() {
             continue;
         }
-        let gone: HashSet<&str> = met.iter().map(|c| c.id.as_str()).collect();
+        let gone: HashSet<ClipId> = met.iter().map(|c| c.id).collect();
         let mut t = p.tracks.track_mut(ti);
         t.clips()
-            .retain(|c| !gone.contains(c.id.as_str()) && old.contains_key(c.id.as_str()));
-        let touches = |x: &Option<String>| x.as_deref().is_some_and(|id| gone.contains(id));
+            .retain(|c| !gone.contains(&c.id) && old.contains_key(&c.id));
+        let touches = |x: &Option<ClipId>| x.as_ref().is_some_and(|id| gone.contains(id));
         t.transitions
             .retain(|x| !touches(&x.from) && !touches(&x.to));
         for c in met {
@@ -205,18 +205,18 @@ pub fn settle(p: &mut Project) {
     }
 }
 
-fn find(p: &Project, id: &str) -> Option<(usize, usize, usize)> {
+fn find(p: &Project, id: ClipId) -> Option<(usize, usize, usize)> {
     let at = p.tracks.find(id)?;
     Some((at.track, at.layer, at.clip))
 }
 
-pub(crate) fn take(p: &mut Project, id: &str) -> Option<(usize, Clip)> {
+pub(crate) fn take(p: &mut Project, id: ClipId) -> Option<(usize, Clip)> {
     let at = p.tracks.find(id).filter(|at| at.layer > 0)?;
     let clip = p.tracks.row_mut(at.track, at.layer).remove(at.clip);
     Some((at.track, clip))
 }
 
-pub fn raise(p: &mut Project, id: &str, at: Option<i64>, keep_row: bool) -> Result<String> {
+pub fn raise(p: &mut Project, id: ClipId, at: Option<i64>, keep_row: bool) -> Result<String> {
     let (ti, k, ci) = find(p, id).ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
     if p.tracks.at(ti).kind != TrackKind::Audio {
         return Err(Error::invalid(format!("{id} is not on an audio track")));
@@ -228,7 +228,7 @@ pub fn raise(p: &mut Project, id: &str, at: Option<i64>, keep_row: bool) -> Resu
     let mut t = p.tracks.track_mut(ti);
     let mut c = t.row(k).remove(ci);
     if k == 0 {
-        let gone = |x: &Option<String>| x.as_deref() == Some(id);
+        let gone = |x: &Option<ClipId>| *x == Some(id);
         t.transitions.retain(|x| !gone(&x.from) && !gone(&x.to));
     }
     if let Some(at) = at {
@@ -241,8 +241,8 @@ pub fn raise(p: &mut Project, id: &str, at: Option<i64>, keep_row: bool) -> Resu
     let mut t = p.tracks.track_mut(ti);
     let met = t.row(k).take_if(|x| overlaps(x, c.start, c.end()));
     if k == 0 {
-        let met: HashSet<&str> = met.iter().map(|m| m.id.as_str()).collect();
-        let gone = |x: &Option<String>| x.as_deref().is_some_and(|x| met.contains(x));
+        let met: HashSet<ClipId> = met.iter().map(|m| m.id).collect();
+        let gone = |x: &Option<ClipId>| x.as_ref().is_some_and(|x| met.contains(x));
         t.transitions.retain(|x| !gone(&x.from) && !gone(&x.to));
     }
     t.put(k, c);
@@ -344,14 +344,14 @@ pub fn swap_in(p: &mut Project, request: &Request) -> Result<Option<Swapped>> {
     let mut named = Vec::new();
     strings(&v, false, &mut named);
     let (mut found, mut bottom) = (None, HashSet::new());
-    for s in named {
+    for id in named.iter().filter_map(|s| s.parse::<ClipId>().ok()) {
         for (ti, t) in p.tracks.iter().enumerate() {
-            if let Some((k, _)) = t.layer_of(s) {
+            if let Some((k, _)) = t.layer_of(id) {
                 if found.is_some_and(|f| f != (ti, k)) {
                     return Err(mixed());
                 }
                 found = Some((ti, k));
-            } else if t.clip(s).is_some() {
+            } else if t.clip(id).is_some() {
                 bottom.insert(ti);
             }
         }

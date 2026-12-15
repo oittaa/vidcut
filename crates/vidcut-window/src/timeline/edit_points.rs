@@ -5,7 +5,7 @@ use eframe::egui::Pos2;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::Duration;
-use vidcut_project::model::{Clip, MAIN, Project, TrackKind, TrackView};
+use vidcut_project::model::{Clip, ClipId, MAIN, Project, TrackKind, TrackView};
 
 use super::{TrackRef, geometry};
 use vidcut_project::lookup;
@@ -115,7 +115,7 @@ pub(super) fn gap_grab(p: &Project, rows: &Rows, scale: &Scale, pos: Pos2) -> Op
     })
 }
 
-pub(super) fn ripples(p: &Project, clip: &str) -> bool {
+pub(super) fn ripples(p: &Project, clip: ClipId) -> bool {
     p.find_clip(clip).is_some_and(|(ti, ci)| {
         let start = p.tracks.at(ti).clips[ci].start;
         p.tracks.at(ti).id == MAIN
@@ -127,7 +127,7 @@ pub(super) fn ripples(p: &Project, clip: &str) -> bool {
 
 pub(super) fn blade_at(
     p: &Project,
-    id: &str,
+    id: ClipId,
     scale: &Scale,
     x: f32,
     playhead: Option<i64>,
@@ -151,8 +151,8 @@ pub(super) fn linked_edits(p: &Project, found: Vec<EditSel>) -> Vec<EditSel> {
             .filter(|c| c.start == e.at || c.end() == e.at)
         {
             let head = c.start == e.at;
-            for id in p.tied(&c.id) {
-                let (Some(x), Some(track)) = (p.clip(&id), TrackRef::of_clip(p, &id)) else {
+            for id in p.tied(c.id) {
+                let (Some(x), Some(track)) = (p.clip(id), TrackRef::of_clip(p, id)) else {
                     continue;
                 };
                 let at = if head { x.start } else { x.end() };
@@ -171,11 +171,11 @@ pub(super) fn linked_edits(p: &Project, found: Vec<EditSel>) -> Vec<EditSel> {
 }
 
 pub(super) fn hit_edit(p: &Project, what: &Hit) -> Option<EditSel> {
-    let (id, at, side) = match what {
+    let (id, at, side) = match *what {
         Hit::Edge(id, Edge::Head) => (id, p.clip(id)?.start, Side::In),
         Hit::Edge(id, Edge::Tail) => (id, p.clip(id)?.end(), Side::Out),
         Hit::Roll { outgoing, .. } => (outgoing, p.clip(outgoing)?.end(), Side::Both),
-        Hit::AudioEdit { clip, edge } => (clip, audio_edge(p, clip, *edge)?, Side::Audio),
+        Hit::AudioEdit { clip, edge } => (clip, audio_edge(p, clip, edge)?, Side::Audio),
         _ => return None,
     };
     let track = TrackRef::of_clip(p, id)?;
@@ -186,7 +186,7 @@ pub(crate) fn repaint_in(ctx: &egui::Context, wait: Duration) {
     ctx.request_repaint_after(wait);
 }
 
-pub(super) fn audio_edge(p: &Project, id: &str, edge: Edge) -> Option<i64> {
+pub(super) fn audio_edge(p: &Project, id: ClipId, edge: Edge) -> Option<i64> {
     let c = p.clip(id)?;
     let s = if geometry::sounds(c) {
         c
@@ -196,7 +196,7 @@ pub(super) fn audio_edge(p: &Project, id: &str, edge: Edge) -> Option<i64> {
     Some(if edge == Edge::Tail { s.end() } else { s.start })
 }
 
-pub(super) fn audio_edit_at(p: &Project, t: TrackView<'_>, at: i64) -> Option<(String, Edge)> {
+pub(super) fn audio_edit_at(p: &Project, t: TrackView<'_>, at: i64) -> Option<(ClipId, Edge)> {
     let edges: Vec<(&Clip, i64, i64)> = if t.kind == TrackKind::Video {
         geometry::band(p, t, (at - 1, at + 1))
             .into_iter()
@@ -212,7 +212,7 @@ pub(super) fn audio_edit_at(p: &Project, t: TrackView<'_>, at: i64) -> Option<(S
         edges
             .iter()
             .find(|&&(_, head, tail)| at == if edge == Edge::Tail { tail } else { head })
-            .map(|(c, ..)| (c.id.clone(), edge))
+            .map(|(c, ..)| (c.id, edge))
     })
 }
 

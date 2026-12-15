@@ -191,7 +191,7 @@ pub enum WindowCommand {
         /// frame in line with the timeline playhead. When that frame is before
         /// the start of the file, it goes to the In.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<String>,
+        clip: Option<ClipRef>,
         /// A compound clip of the Media tab, by id or name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         compound: Option<String>,
@@ -224,7 +224,7 @@ pub enum WindowCommand {
         /// A timeline clip to match from, as Alt and a double-click do: an
         /// id (`c3`), or the clip under a frame of a track (`V1@1m`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<String>,
+        clip: Option<ClipRef>,
         /// The viewer to match from. Default: the viewer with the focus.
         #[serde(default)]
         viewer: Option<ViewerMode>,

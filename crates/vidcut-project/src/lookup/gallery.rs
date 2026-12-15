@@ -1,13 +1,13 @@
-use crate::model::{Project, Still, TrackKind, TrackView};
+use crate::model::{ClipId, Project, Still, TrackKind, TrackView};
 
-pub fn color_clip(p: &Project, at: i64) -> Option<String> {
+pub fn color_clip(p: &Project, at: i64) -> Option<ClipId> {
     p.tracks
         .iter()
         .rev()
         .filter(|t| t.kind == TrackKind::Video && t.video_enabled)
         .flat_map(TrackView::every_clip)
         .find(|c| c.enabled && c.start <= at && at < c.end() && super::picture::takes_effects(c))
-        .map(|c| c.id.clone())
+        .map(|c| c.id)
 }
 
 pub fn is_powergrade_album(id: &str) -> bool {

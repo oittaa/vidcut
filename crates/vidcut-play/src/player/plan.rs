@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use vidcut_plan::render::{Image, Placed, RenderPlan, Run, Sound, VideoPiece, block_of};
 use vidcut_project::lru::Lru;
-use vidcut_project::model::{Grade, Picture, Retime};
+use vidcut_project::model::{ClipId, Grade, Picture, Retime};
 use vidcut_project::time::Rational;
 
 use super::lock;
@@ -380,7 +380,7 @@ impl Plan {
         (part.plan.video.get(i)).map_or_else(T::default, |piece| f(piece, k))
     }
 
-    pub(crate) fn placed_at(&self, t: i64, preview: &[(String, Picture)]) -> Vec<Vec<Placed>> {
+    pub(crate) fn placed_at(&self, t: i64, preview: &[(ClipId, Picture)]) -> Vec<Vec<Placed>> {
         self.at(t, |p, k| placed_of(p, k, preview))
     }
 
@@ -437,10 +437,10 @@ impl Plan {
     }
 }
 
-pub(crate) fn previewed(placed: &[Placed], preview: &[(String, Picture)]) -> Vec<Placed> {
+pub(crate) fn previewed(placed: &[Placed], preview: &[(ClipId, Picture)]) -> Vec<Placed> {
     placed
         .iter()
-        .map(|p| match preview.iter().find(|(clip, _)| *clip == p.clip) {
+        .map(|p| match preview.iter().find(|(c, _)| Some(*c) == p.clip) {
             Some((_, picture)) => Placed {
                 picture: vidcut_project::model::working(picture.clone()),
                 ..p.clone()
@@ -592,7 +592,7 @@ pub(crate) fn frame_of(fps: Rational, sample: i64, rate: u32) -> i64 {
 pub(crate) fn placed_of(
     piece: &VideoPiece,
     k: i64,
-    preview: &[(String, Picture)],
+    preview: &[(ClipId, Picture)],
 ) -> Vec<Vec<Placed>> {
     piece
         .layers()
@@ -622,7 +622,7 @@ pub(crate) fn scales_of(piece: &VideoPiece) -> Vec<Option<vidcut_project::model:
 #[cfg(test)]
 mod tests {
     use vidcut_plan::render::{Placed, RenderPlan, VideoPiece};
-    use vidcut_project::model::{Picture, Retime, Upscale, Upscaler};
+    use vidcut_project::model::{ClipId, Picture, Retime, Upscale, Upscaler};
     use vidcut_project::time::Rational;
 
     use super::source_key;
@@ -670,7 +670,8 @@ mod tests {
             upscale,
             retime,
             placed: vec![Placed {
-                clip: "c".into(),
+                clip: Some(ClipId::new(1)),
+                transition: None,
                 picture: Picture {
                     zoom: Some([zoom, zoom]),
                     ..Picture::default()

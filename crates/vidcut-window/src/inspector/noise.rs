@@ -1,6 +1,6 @@
 use eframe::egui;
 use serde_json::{Value, json};
-use vidcut_project::model::NoiseReduction;
+use vidcut_project::model::{ClipId, NoiseReduction};
 use vidcut_project::noise_reduction::{
     self, ATTACK_MS, DRY_WET, FREQUENCY_SMOOTHING, LEVEL_DB, RATIO, SENSITIVITY_DB, THRESHOLD_DB,
 };
@@ -60,9 +60,9 @@ fn number(
 }
 
 impl Workspace {
-    pub(super) fn open_noise(&mut self, clips: Vec<String>) {
+    pub(super) fn open_noise(&mut self, clips: Vec<ClipId>) {
         let stored = self.project_shared().and_then(|p| {
-            let clip = p.clip(clips.first()?)?;
+            let clip = p.clip(*clips.first()?)?;
             clip.audio.as_ref()?.noise_reduction
         });
         let settings = stored.unwrap_or_else(noise_reduction::first);

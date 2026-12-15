@@ -11,7 +11,7 @@ use vidcut_commands::Envelope;
 use vidcut_core::Store;
 use vidcut_engine::live;
 use vidcut_media::card::device;
-use vidcut_project::model::{Clip, Project, TrackView};
+use vidcut_project::model::{Clip, ClipId, Project, TrackView};
 
 const STEP: i64 = 12;
 const EDITS: usize = 70;
@@ -92,15 +92,14 @@ pub fn ms(since: Instant) -> f64 {
 }
 
 fn joined(t: TrackView<'_>, c: &Clip) -> bool {
-    let held = |end: &Option<String>| end.as_deref() == Some(c.id.as_str());
-    t.transitions.iter().any(|x| held(&x.from) || held(&x.to))
+    (t.transitions.iter()).any(|x| x.from == Some(c.id) || x.to == Some(c.id))
 }
 
 fn plain(c: &Clip) -> bool {
     c.enabled && c.compound.is_none() && c.speed.is_none()
 }
 
-pub fn pick(t: TrackView<'_>) -> Option<(String, i64, i64)> {
+pub fn pick(t: TrackView<'_>) -> Option<(ClipId, i64, i64)> {
     let bare = |c: &Clip| {
         let graded = c.picture.as_ref().is_some_and(|p| p.grade.is_some());
         graded && plain(c) && !joined(t, c)
@@ -108,7 +107,7 @@ pub fn pick(t: TrackView<'_>) -> Option<(String, i64, i64)> {
     (t.clips.pairs().zip(t.clips.iter().skip(2)))
         .skip(t.clips.len() / 2)
         .find(|([a, b], c)| a.end() == b.start && c.start > b.end() + STEP && bare(b))
-        .map(|([_, b], _)| (b.id.clone(), b.start, b.duration))
+        .map(|([_, b], _)| (b.id, b.start, b.duration))
 }
 
 pub fn many(p: &Project, middle: i64) -> Vec<(&'static str, Value)> {
@@ -209,7 +208,7 @@ fn edits(p: &Project) -> Result<Vec<(String, String, Value)>> {
         .context("no plain sound clip on A1")?;
     let dissolve = v1.transitions.get(v1.transitions.len() / 2);
     let cut = dissolve
-        .and_then(|x| x.from.as_deref().and_then(|id| v1.clip(id)))
+        .and_then(|x| x.from.and_then(|id| v1.clip(id)))
         .map(Clip::end)
         .context("no dissolve in the middle of V1")?;
     let source = |c: &Clip| {
@@ -228,12 +227,12 @@ fn edits(p: &Project) -> Result<Vec<(String, String, Value)>> {
         .find(|[a, b]| a.end() + STEP <= b.start)
         .map(|[a, _]| a.end() + STEP / 2)
         .context("no gap on V1")?;
-    let some: Vec<&str> = v1
+    let some: Vec<ClipId> = v1
         .clips
         .iter()
         .skip(v1.clips.len() / 3)
         .take(200)
-        .map(|c| c.id.as_str())
+        .map(|c| c.id)
         .collect();
     let marker = &p.markers.get(p.markers.len() / 2).context("no markers")?.id;
     let cues = &p.subtitles.first().context("no subtitles")?.cues;
@@ -243,10 +242,10 @@ fn edits(p: &Project) -> Result<Vec<(String, String, Value)>> {
         .iter()
         .flat_map(|s| s.cues.iter().map(|c| c.end()))
         .max();
-    let media = &v1.clip(&one).context("no clip")?.media;
-    let all: Vec<&str> = (p.tracks.iter())
+    let media = &v1.clip(one).context("no clip")?.media;
+    let all: Vec<ClipId> = (p.tracks.iter())
         .flat_map(|t| t.clips)
-        .map(|c| c.id.as_str())
+        .map(|c| c.id)
         .collect();
     let with = json!({
         "one": one, "sound": sound.id, "some": some, "all": all, "marker": marker, "cue": cue,

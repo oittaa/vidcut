@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use vidcut_commands::{ClipAttribute, KeyTiming, PasteKeyTiming};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::keyframes::{PictureValue, plain_channel};
-use vidcut_project::model::{Clip, ClipRetime, Picture, Project, TrackClip};
+use vidcut_project::model::{Clip, ClipId, ClipRetime, Picture, Project, TrackClip};
 use vidcut_project::pace::FileClock;
 use vidcut_project::renumber::{self, Moved, Renumber, Stretched};
 
@@ -55,12 +55,12 @@ fn heard(from: &[Clip]) -> Option<&Clip> {
     from.iter().find(|c| c.audio.is_some())
 }
 
-fn with_sounds(p: &Project, ids: &[String]) -> Vec<String> {
+fn with_sounds(p: &Project, ids: &[ClipId]) -> Vec<ClipId> {
     let mut all = ids.to_vec();
-    let held: HashSet<&String> = ids.iter().collect();
+    let held: HashSet<ClipId> = ids.iter().copied().collect();
     let mut seen = HashSet::new();
     let sounds = linked::sounds(p, ids).into_iter();
-    all.extend(sounds.filter(|id| !held.contains(id) && seen.insert(id.clone())));
+    all.extend(sounds.filter(|&id| !held.contains(&id) && seen.insert(id)));
     all
 }
 
@@ -360,10 +360,9 @@ fn cleared(p: &Project, ti: usize, to: &mut Clip, attributes: &[A]) {
     }
 }
 
-fn speeds(p: &mut Project, ids: &[String], speed: f64, ripple: bool) -> Result<()> {
-    let takers: Vec<String> = (ids.iter())
-        .filter(|id| p.clip(id).is_some_and(Clip::takes_speed))
-        .cloned()
+fn speeds(p: &mut Project, ids: &[ClipId], speed: f64, ripple: bool) -> Result<()> {
+    let takers: Vec<ClipId> = (ids.iter().copied())
+        .filter(|&id| p.clip(id).is_some_and(Clip::takes_speed))
         .collect();
     match takers.is_empty() {
         true => Ok(()),
@@ -386,10 +385,10 @@ fn save(p: &mut Project, ti: usize, ci: usize, mut c: Clip) -> Result<()> {
     Ok(())
 }
 
-fn set_flags(p: &mut Project, ids: &[String], flags: &[String]) {
+fn set_flags(p: &mut Project, ids: &[ClipId], flags: &[String]) {
     let media_ids: HashSet<String> = ids
         .iter()
-        .filter_map(|id| p.clip(id).map(|c| c.media.clone()))
+        .filter_map(|&id| p.clip(id).map(|c| c.media.clone()))
         .filter(|m| !m.is_empty())
         .collect();
     p.media.each(
@@ -413,7 +412,7 @@ fn normalize_flags(raw: &[String]) -> Result<Vec<String>> {
 pub fn paste_with_flags(
     p: &mut Project,
     from: &[Clip],
-    ids: &[String],
+    ids: &[ClipId],
     attributes: &[ClipAttribute],
     timing: PasteKeyTiming,
     ripple: bool,
@@ -441,7 +440,7 @@ pub fn paste_with_flags(
         super::speed::paste(p, first, ids, timing, ripple)?;
     }
     let targets = with_sounds(p, ids);
-    for id in &targets {
+    for &id in &targets {
         let (ti, ci) = locate(p, id)?;
         let mut c = p.tracks.at(ti).clips[ci].clone();
         put(p, ti, from, &mut c, attributes, timing);
@@ -455,7 +454,7 @@ pub fn paste_with_flags(
 
 pub fn remove(
     p: &mut Project,
-    ids: &[String],
+    ids: &[ClipId],
     attributes: &[ClipAttribute],
     ripple: bool,
 ) -> Result<()> {
@@ -463,7 +462,7 @@ pub fn remove(
         speeds(p, ids, 1.0, ripple)?;
     }
     let targets = with_sounds(p, ids);
-    for id in &targets {
+    for &id in &targets {
         let (ti, ci) = locate(p, id)?;
         let mut c = p.tracks.at(ti).clips[ci].clone();
         cleared(p, ti, &mut c, attributes);

@@ -9,7 +9,7 @@ use vidcut_edit::values;
 use vidcut_project::dirs::{absolute_elsewhere, is_drive, windows_absolute};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
-    Clip, ClipFilter, Compound, Files, ImageSequence, Kept, Keyframe, Marker, Marks, Media,
+    Clip, ClipFilter, ClipId, Compound, Files, ImageSequence, Kept, Keyframe, Marker, Marks, Media,
     MediaPool, Project, Section, Settings, Speed, Timeline, TimelineSettings, Title, Track,
     TrackKind, TrackView, Tracks, Vca,
 };
@@ -1247,7 +1247,7 @@ fn plain_reference(item: &Value) -> Option<Value> {
     Some(plain)
 }
 
-fn ties(p: &Project, a: i64, b: i64) -> HashMap<&str, i64> {
+fn ties(p: &Project, a: i64, b: i64) -> HashMap<ClipId, i64> {
     let mut by_link: HashMap<u32, Vec<&Clip>> = HashMap::new();
     for c in p
         .tracks
@@ -1262,7 +1262,7 @@ fn ties(p: &Project, a: i64, b: i64) -> HashMap<&str, i64> {
     by_link
         .into_iter()
         .filter(|(_, list)| list.len() > 1)
-        .flat_map(|(l, list)| list.into_iter().map(move |c| (c.id.as_str(), i64::from(l))))
+        .flat_map(|(l, list)| list.into_iter().map(move |c| (c.id, i64::from(l))))
         .collect()
 }
 
@@ -1849,6 +1849,20 @@ fn our_str(item: &Value, key: &str) -> Option<String> {
     item["metadata"][VIDCUT][key].as_str().map(String::from)
 }
 
+fn last_written_clip(v: &Value) -> u64 {
+    let here = ClipId::deserialize(&v["metadata"][VIDCUT]["clip"]["id"]).map_or(0, ClipId::number);
+    let inner = match v {
+        Value::Object(map) => map.values().map(last_written_clip).max(),
+        Value::Array(list) => list.iter().map(last_written_clip).max(),
+        _ => None,
+    };
+    here.max(inner.unwrap_or(0))
+}
+
+fn too_large() -> Error {
+    Error::invalid("a clip id in this OTIO file is too large")
+}
+
 pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
     let tl = find_timeline(doc).ok_or_else(|| Error::usage("no Timeline in this OTIO file"))?;
     let tracks: Vec<&Value> = tl["tracks"]["children"]
@@ -1860,6 +1874,7 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
     let start_tc = time(&tl["global_start_time"]).map_or(0, |(v, r)| frames(v, r, fps));
     let mut reader = clip::Reader {
         fps,
+        next_clip: (last_written_clip(&tl["tracks"]).checked_add(1)).ok_or_else(too_large)?,
         base,
         unplayed: Vec::new(),
         titles: Vec::new(),
@@ -2072,7 +2087,8 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
     })
 }
 
-fn metadata_note(what: &str, named: &[&str]) -> Option<String> {
+fn metadata_note(what: &str, named: &[impl std::fmt::Display]) -> Option<String> {
+    let named: Vec<String> = named.iter().map(ToString::to_string).collect();
     (!named.is_empty()).then(|| {
         format!(
             "{what} stays in vidcut's own metadata, so other editors won't hear it: {}",
@@ -2085,14 +2101,14 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
     use vidcut_project::model::{AudioPlugin, ClipAudio, FIRST_BUS, Insert};
     let (a, b) = span.unwrap_or((0, p.end()));
     let mut notes = Vec::new();
-    let mut isolated: Vec<&str> = Vec::new();
+    let mut isolated: Vec<&dyn std::fmt::Display> = Vec::new();
     for t in &p.tracks {
         let track_heard = t.voice_isolation.and_then(|v| v.heard()).is_some()
             && t.clips
                 .iter()
                 .any(|c| c.audio.is_some() && exported(c, a, b));
         if track_heard {
-            isolated.push(t.head.id.as_str());
+            isolated.push(&t.head.id);
         } else {
             isolated.extend(
                 t.clips
@@ -2102,7 +2118,7 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
                             au.voice_isolation.is_some_and(|v| v.heard().is_some())
                         }) && exported(c, a, b)
                     })
-                    .map(|c| c.id.as_str()),
+                    .map(|c| &c.id as &dyn std::fmt::Display),
             );
         }
     }
@@ -2133,12 +2149,12 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
         }),
     ];
     for &(code, what, heard) in clips {
-        let named: Vec<&str> = p
+        let named: Vec<ClipId> = p
             .tracks
             .iter()
             .flat_map(|t| t.clips)
             .filter(|c| c.audio.as_ref().is_some_and(heard) && exported(c, a, b))
-            .map(|c| c.id.as_str())
+            .map(|c| c.id)
             .collect();
         if let Some(message) = metadata_note(what, &named) {
             notes.push((code, message));
