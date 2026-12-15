@@ -120,8 +120,7 @@ pub fn lend_on(gpu: &Gpu, need: u64, room: u64) -> Option<Lent> {
         return None;
     }
     let left = room.saturating_sub(need);
-    vidcut_project::debug!(
-        "ai",
+    vidcut_log::debug!(
         "{} MB of the GPU lent for AI work, {} MB left for the kept pictures",
         need >> 20,
         left >> 20
@@ -138,7 +137,7 @@ pub fn lend_on(gpu: &Gpu, need: u64, room: u64) -> Option<Lent> {
 }
 
 pub fn lend_memory(bytes: u64) -> LentMemory {
-    vidcut_project::debug!("ai", "{} MB of main memory lent for AI work", bytes >> 20);
+    vidcut_log::debug!("{} MB of main memory lent for AI work", bytes >> 20);
     book().memory += bytes as usize;
     shrink();
     LentMemory(bytes as usize)

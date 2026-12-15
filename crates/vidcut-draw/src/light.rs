@@ -757,10 +757,7 @@ impl OnGpu {
         if self.told != Some(read.is_some()) {
             self.told = Some(read.is_some());
             let on = if read.is_some() { "GPU" } else { "CPU" };
-            vidcut_project::debug!(
-                "decoding",
-                "the light of the pictures is measured on the {on}"
-            );
+            vidcut_log::debug!("the light of the pictures is measured on the {on}");
         }
         read
     }
@@ -799,7 +796,7 @@ impl OnGpu {
                 bits,
             }),
             Err(e) => {
-                eprintln!("vidcut: the light of HDR pictures is measured on the CPU: {e}");
+                vidcut_log::warn!("the light of HDR pictures is measured on the CPU: {e}");
                 self.failed = true;
                 self.meter = None;
                 None

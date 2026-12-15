@@ -10,8 +10,8 @@ late, skipped or passed over.
 
     scripts/playback-check.py [--log DIR] [CODEC...]
 
-CODEC: av1 hevc10 vp9 (all three). --log keeps each window's debug log
-(`VIDCUT_DEBUG`) as DIR/CODEC.log. Needs release builds:
+CODEC: av1 hevc10 vp9 (all three). --log keeps the log of each window, with
+its debug lines, as DIR/CODEC.log. Needs release builds:
 `cargo build --release -p vidcut` and
 `cargo build --release -p vidcut-media --example make_fixture`. Everything it
 writes, the preferences too, goes to a temporary folder, but the clips,
@@ -44,10 +44,10 @@ class Gui:
 
     def __init__(self, project, log=None):
         self.project = project
-        env = dict(os.environ, VIDCUT_DEBUG="1") if log else None
-        self.log = open(log, "w") if log else subprocess.DEVNULL
+        env = dict(os.environ, VIDCUT_LOG="debug,ffmpeg=info") if log else None
+        self.log = log
         self.process = subprocess.Popen(
-            [VIDCUT, "-p", project], stdout=subprocess.DEVNULL, stderr=self.log, env=env
+            [VIDCUT, "-p", project], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env
         )
         for _ in range(100):
             out = subprocess.run(
@@ -88,8 +88,12 @@ class Gui:
     def quit(self):
         self.run("gui", "quit")
         self.process.wait()
-        if self.log != subprocess.DEVNULL:
-            self.log.close()
+        if self.log:
+            folder = Path(os.environ["XDG_STATE_HOME"]) / "vidcut" / "logs"
+            pid = self.process.pid
+            files = sorted([*folder.glob(f"*-{pid}.log"), *folder.glob(f"*-{pid}-*.log")], key=lambda p: p.stat().st_mtime)
+            text = "".join(p.read_text(encoding="utf-8", errors="replace") for p in files)
+            Path(self.log).write_text(text, encoding="utf-8")
 
 
 def two_up_exact(s):

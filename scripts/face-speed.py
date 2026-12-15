@@ -67,7 +67,7 @@ def per_picture(calls):
 
 def steps(err):
     calls, faces = [], 0
-    for n, found, rest in re.findall(r"\[subjects\] model call of (\d+) pictures in \d+ passes, (\d+) boxes: (.*)", err):
+    for n, found, rest in re.findall(r"vidcut_ai::subjects::net: model call of (\d+) pictures in \d+ passes, (\d+) boxes: (.*)", err):
         calls.append((int(n), {k: float(ms) for k, ms in re.findall(r"(\w+) ([\d.]+) ms", rest)}))
         faces += int(found)
     if not calls:
@@ -94,9 +94,12 @@ def project(work, name, span):
 
 
 def find(work, path, size, **env):
-    env = dict(os.environ, VIDCUT_DEBUG="1", XDG_CACHE_HOME=str(work / "cache"), **env)
+    state = Path(tempfile.mkdtemp(dir=work, prefix="state-"))
+    env = dict(os.environ, VIDCUT_LOG="debug,ffmpeg=info", XDG_STATE_HOME=str(state), XDG_CACHE_HOME=str(work / "cache"), **env)
     args = ["--headless", "-p", path, "motion", "find", "c1", "Tracker1", "--subject", "face", "--model", "slow", "--size", size]
-    return run(args, env).stderr
+    run(args, env)
+    logs = sorted((state / "vidcut" / "logs").glob("*.log"), key=lambda p: p.stat().st_mtime)
+    return "".join(p.read_text(encoding="utf-8", errors="replace") for p in logs)
 
 
 def ready():
@@ -124,19 +127,19 @@ def cached(work, model):
 
 def measure(work, size):
     err = find(work, project(work, f"p{size}", RANGE), size)
-    seen = re.search(r"\[subjects\] .*: (\d+) pictures of (\d+) frames in ([\d.]+) s, ([\d.]+) s of it in the model", err)
+    seen = re.search(r"vidcut_ai::subjects: .*: (\d+) pictures of (\d+) frames in ([\d.]+) s, ([\d.]+) s of it in the model", err)
     if not seen:
-        sys.exit(f"no [subjects] line in the output of motion find:\n{err[-2000:]}")
+        sys.exit(f"no line of vidcut_ai::subjects in the log of motion find:\n{err[-2000:]}")
     pictures, model_s = int(seen[1]), float(seen[4])
     print(f"size {size}: {pictures} pictures, {model_s * 1000 / pictures:.2f} ms per picture in the model")
     steps(err)
-    gpu = re.search(r"\[subjects\] gpu pass of (\d+) pictures of (\d+)x(\d+) on (.+?): ([\d.]+) ms \(([^)]*)\)", err)
+    gpu = re.search(r"vidcut_ai::subjects::net: gpu pass of (\d+) pictures of (\d+)x(\d+) on (.+?): ([\d.]+) ms \(([^)]*)\)", err)
     if not gpu:
         print("  no GPU time", flush=True)
         return
     n = int(gpu[1])
     print(f"  GPU {gpu[4]}: {float(gpu[5]) / n:.2f} ms per picture (input {gpu[2]}x{gpu[3]}, {n} in a pass, {gpu[6]})")
-    layers = [(name, float(ms)) for name, ms in re.findall(r"\[subjects\] gpu (?!pass of )(.+): ([\d.]+) ms", err)]
+    layers = [(name, float(ms)) for name, ms in re.findall(r"vidcut_ai::subjects::net: gpu (?!pass of )(.+): ([\d.]+) ms", err)]
     stages = {}
     for name, ms in layers:
         stage = re.split(r"[ .]", name)[0]

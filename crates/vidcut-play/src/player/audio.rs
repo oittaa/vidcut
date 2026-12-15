@@ -302,10 +302,7 @@ impl Producer {
     }
 
     fn start(&mut self, from: i64, speed: f64, epoch: u64) {
-        vidcut_project::debug!(
-            "audio",
-            "play request {epoch}: from sample {from} at {speed}x"
-        );
+        vidcut_log::debug!("play request {epoch}: from sample {from} at {speed}x");
         self.run = Some(Run {
             epoch,
             speed,
@@ -495,8 +492,7 @@ impl Producer {
         debug_assert_eq!(pushed, piece.samples.len(), "no room for a chunk");
         if !run.queued {
             run.queued = true;
-            vidcut_project::debug!(
-                "audio",
+            vidcut_log::debug!(
                 "play request {}: its first sound queued {:.1} ms after the audio thread took it",
                 run.epoch,
                 run.taken.elapsed().as_secs_f64() * 1000.0

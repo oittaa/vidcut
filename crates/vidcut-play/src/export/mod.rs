@@ -2469,8 +2469,7 @@ fn encode(
     let total = looped.elapsed();
     let other = total.saturating_sub(decoding + sound + handing);
     let s = |d: Duration| d.as_secs_f64();
-    vidcut_project::debug!(
-        "export",
+    vidcut_log::debug!(
         "{} frames in {:.2} s. Export thread: decoding {:.2} s, sound {:.2} s, \
          waiting for the draw thread {:.2} s, other {:.2} s. Draw thread: waiting for frames \
          {:.2} s, drawing {:.2} s (picture in {:.2} s, draw {:.2} s, waiting for an output \

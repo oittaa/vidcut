@@ -405,7 +405,7 @@ pub(crate) fn stop_sharing(why: &str) {
         .unwrap_or_else(PoisonError::into_inner)
         .clear();
     if SHARES.swap(false, Ordering::Relaxed) {
-        eprintln!("vidcut: pictures made on the GPU come down to be shown: {why}");
+        vidcut_log::warn!("pictures made on the GPU come down to be shown: {why}");
     }
 }
 

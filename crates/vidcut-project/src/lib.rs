@@ -89,17 +89,3 @@ pub mod window_key;
 
 pub use error::{Error, ErrorCode, Result};
 pub use model::Project;
-
-pub fn debug() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VIDCUT_DEBUG").is_some())
-}
-
-#[macro_export]
-macro_rules! debug {
-    ($area:literal, $($arg:tt)*) => {
-        if $crate::debug() {
-            eprintln!("[{}] {}", $area, format_args!($($arg)*));
-        }
-    };
-}

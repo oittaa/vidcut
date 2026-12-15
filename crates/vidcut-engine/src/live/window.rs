@@ -31,8 +31,8 @@ pub fn for_window(project: Option<PathBuf>) -> Start {
             }),
         );
         if let Err(e) = served {
-            eprintln!(
-                "vidcut: live control is off: can't listen on {}: {e}",
+            vidcut_log::warn!(
+                "live control is off: can't listen on {}: {e}",
                 socket.display()
             );
         }

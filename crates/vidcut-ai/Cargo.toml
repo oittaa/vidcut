@@ -10,6 +10,7 @@ license.workspace = true
 dev-tools = ["vidcut-media/dev-tools"]
 
 [dependencies]
+vidcut-log.workspace = true
 vidcut-project.workspace = true
 vidcut-plan.workspace = true
 vidcut-media.workspace = true

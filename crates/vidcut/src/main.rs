@@ -46,6 +46,7 @@ fn main() -> ExitCode {
             }
         };
     }
+    vidcut_log::init(vidcut_project::dirs::logs());
     vidcut::ready();
     let cli = Cli::parse();
     vidcut_draw::light::cache_in(Kind::Analysis.dir());

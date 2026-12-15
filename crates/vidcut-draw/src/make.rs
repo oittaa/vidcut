@@ -30,7 +30,7 @@ impl Fitting {
 
     pub(crate) fn took(&mut self, route: Route, path: &Path) {
         if self.route != Some(route) {
-            vidcut_project::debug!("decoding", "{}: {route:?}", path.display());
+            vidcut_log::debug!("{}: {route:?}", path.display());
         }
         self.route = Some(route);
     }
@@ -189,7 +189,7 @@ impl Maker {
                 Route::Kept => match vidcut_media::hw::Keeper::keep(&mut stage.keeper, frame) {
                     Ok(kept) => break kept,
                     Err(e) => {
-                        eprintln!("vidcut: GPU pictures come down to be shown: {e}");
+                        vidcut_log::warn!("GPU pictures come down to be shown: {e}");
                         stage.unkept = true;
                         stage.keeper = None;
                         facts.keep_failed = true;

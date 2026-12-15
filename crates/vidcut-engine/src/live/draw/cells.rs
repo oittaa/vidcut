@@ -232,8 +232,7 @@ impl vidcut_bridge::Cells for Cells {
             move || {
                 let started = Instant::now();
                 drop(cells);
-                vidcut_project::debug!(
-                    "gui",
+                vidcut_log::debug!(
                     "the two-up's players ended in {:.0} ms",
                     started.elapsed().as_secs_f64() * 1000.0
                 );

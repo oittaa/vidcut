@@ -175,15 +175,16 @@ step "crate dependency boundaries"
 dep_err=$(
   LC_ALL=C awk '
     BEGIN {
-      may["vidcut-project"] = ""
+      may["vidcut-log"] = ""
+      may["vidcut-project"] = "log"
       may["vidcut-plan"] = may["vidcut-commands"] = "project"
       may["vidcut-edit"] = may["vidcut-bridge"] = "project|commands"
       may["vidcut-core"] = "project|plan|commands|edit"
-      may["vidcut-media"] = "project|plan"
-      may["vidcut-ai"] = may["vidcut-draw"] = "project|plan|media"
-      may["vidcut-play"] = "project|plan|media|ai|draw"
-      may["vidcut-window"] = "project|commands|bridge"
-      may["vidcut-engine"] = "project|plan|commands|edit|bridge|core|media|ai|draw|play"
+      may["vidcut-media"] = "log|project|plan"
+      may["vidcut-ai"] = may["vidcut-draw"] = "log|project|plan|media"
+      may["vidcut-play"] = "log|project|plan|media|ai|draw"
+      may["vidcut-window"] = "log|project|commands|bridge"
+      may["vidcut-engine"] = "log|project|plan|commands|edit|bridge|core|media|ai|draw|play"
       no["vidcut-media"] = no["vidcut-ai"] = no["vidcut-draw"] = no["vidcut-play"] = no["vidcut-engine"] = "eframe|egui|clap"
       no["vidcut-bridge"] = "eframe|egui|clap|ffmpeg-next|cpal"
       no["vidcut-window"] = "clap|ffmpeg-next|cpal"
@@ -242,6 +243,35 @@ lost=$(
 if [[ -n "$lost" ]]; then
   echo "A command is not where its first word leads (crates/vidcut-commands/src/area.rs):" >&2
   printf '%s\n' "$lost" >&2
+  exit 1
+fi
+
+step "printing only in the command line"
+# Other parts write to the log of vidcut.
+print_err=$(
+  LC_ALL=C xargs awk '
+    FNR == 1 { tests = 0 }
+    /^#\[cfg\(test\)\]/ { tests = 1 }
+    tests { next }
+    FILENAME ~ /^crates\/(vidcut\/src|vidcut-log)\// || FILENAME ~ /\/(examples|tests|benches)\// { next }
+    FILENAME ~ /(^|\/)(build|tests|[a-z0-9_]+_tests)\.rs$/ { next }
+    /(^|[^A-Za-z0-9_])(e?print(ln)?|dbg)!/ {
+      printf "%s:%d: write to the log instead: %s\n", FILENAME, FNR, $0
+    }' < "$tmp_check/rs_files"
+)
+if [[ -n "$print_err" ]]; then
+  echo "printing outside the command line:" >&2
+  printf '%s\n' "$print_err" | sed 's/^/  /' >&2
+  exit 1
+fi
+
+step "one log setting"
+# VIDCUT_LOG is the only setting of the log.
+old_log=$(grep -v -x -F docs/architecture-plan.md "$tmp_check/all_files" | tr '\n' '\0' |
+  LC_ALL=C xargs -0 grep -I -n -E 'VIDCUT_(DEBUG|AV_LOG)' -- || true)
+if [[ -n "$old_log" ]]; then
+  echo "old log settings (use VIDCUT_LOG):" >&2
+  printf '%s\n' "$old_log" | sed 's/^/  /' >&2
   exit 1
 fi
 

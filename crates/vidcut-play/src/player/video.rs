@@ -207,7 +207,7 @@ fn run_windows(shared: Arc<Shared>) {
             }
             Err(e) => {
                 if !is_cancelled(&e) {
-                    vidcut_project::debug!("player", "a window failed: {e}");
+                    vidcut_log::debug!("a window failed: {e}");
                 }
                 d.lost_position();
                 shared.wait_change(snap.version, Duration::from_millis(50));
@@ -233,8 +233,7 @@ impl Decoder {
         let at = Instant::now();
         drop(self.gpu.take());
         vidcut_media::buffers::give_back();
-        vidcut_project::debug!(
-            "player",
+        vidcut_log::debug!(
             "player {}'s {thread} ended; its reader went in {:.0} ms: the converters in {:.0} ms, \
              the open files and their decoders in {:.0} ms, the GPU's decoder in {:.0} ms",
             self.shared.id,
@@ -456,7 +455,7 @@ impl Decoder {
                 self.make_cost = (self.make_cost * 3 + took) / 4;
             }
             if target > focus {
-                vidcut_project::debug!("player", "caught up at {target}, the clock at {focus}");
+                vidcut_log::debug!("caught up at {target}, the clock at {focus}");
                 self.caught_up = Some(target);
             }
             return Ok(true);
@@ -567,10 +566,7 @@ impl Decoder {
             first
         };
         self.next_window = None;
-        vidcut_project::debug!(
-            "player",
-            "window {first}..={next} behind, {behind} waiting there"
-        );
+        vidcut_log::debug!("window {first}..={next} behind, {behind} waiting there");
         store.touch((low..=focus).map(|t| plan.id(t)));
         self.busy(Some(Busy::Window {
             from: first,
@@ -607,7 +603,7 @@ impl Decoder {
         if self.shared.store.contains(&id) || self.prepared_failed == Some(snap.version) {
             return Ok(false);
         }
-        vidcut_project::debug!("player", "prepare {t} of the plan played next");
+        vidcut_log::debug!("prepare {t} of the plan played next");
         self.shared.subtitles.draw(plan, *t);
         let picture = (|| {
             let mut frames = self.new_reader(plan);
@@ -631,7 +627,7 @@ impl Decoder {
             }
             Err(e) if is_cancelled(&e) => {}
             Err(e) => {
-                vidcut_project::debug!("player", "preparing {t} failed: {e}");
+                vidcut_log::debug!("preparing {t} failed: {e}");
                 self.prepared_failed = Some(snap.version);
             }
         }
@@ -702,10 +698,7 @@ impl Decoder {
         .with_fonts(&plan.fonts)
         .clear_gaps();
         if !self.hardware {
-            vidcut_project::debug!(
-                "player",
-                "a new reader decodes on the CPU: GPU decoding is off"
-            );
+            vidcut_log::debug!("a new reader decodes on the CPU: GPU decoding is off");
             self.shared.decodes_on_cpu(Some("GPU decoding is off"));
             return frames.keeping(Vec::new());
         }
@@ -713,10 +706,7 @@ impl Decoder {
             .gpu
             .get_or_insert_with(vidcut_media::hw::GpuDecoder::best);
         let Some(gpu) = gpu else {
-            vidcut_project::debug!(
-                "player",
-                "a new reader decodes on the CPU: no GPU decoder here"
-            );
+            vidcut_log::debug!("a new reader decodes on the CPU: no GPU decoder here");
             self.shared.decodes_on_cpu(Some("no GPU decoder here"));
             return frames.keeping(Vec::new());
         };
@@ -726,8 +716,7 @@ impl Decoder {
         if !vidcut_media::gpus::on_viewers_gpu(found) {
             shows.retain(|(k, _)| *k != vidcut_media::hw::Kind::Vaapi);
         }
-        vidcut_project::debug!(
-            "player",
+        vidcut_log::debug!(
             "a new reader decodes on {gpu} where it can; the viewer shows {shows:?} pictures \
              from GPU memory, the rest come down to memory"
         );
@@ -767,8 +756,7 @@ impl Decoder {
             self.fed = (from, end);
         }
         let r = self.next.expect("positioned");
-        vidcut_project::debug!(
-            "player",
+        vidcut_log::debug!(
             "decode {r}..={t} (viewer at {}{})",
             snap.focus,
             if keep == Keep::Ahead {
@@ -824,7 +812,7 @@ impl Decoder {
                 self.next = Some(i + 1);
             }
         }
-        if vidcut_project::debug() {
+        if vidcut_log::enabled!(vidcut_log::Level::DEBUG) {
             let took = started.elapsed().as_secs_f64() * 1000.0;
             let n = t - r + 1;
             let on = self
@@ -833,8 +821,7 @@ impl Decoder {
                 .map_or("the CPU", vidcut_media::hw::Kind::label);
             let store = &self.shared.store;
             let (kept, bytes) = store.usage();
-            vidcut_project::debug!(
-                "player",
+            vidcut_log::debug!(
                 "decoded {r}..={t} on {on}: {n} frames in {took:.1} ms, {:.2} ms each; \
                  {kept} pictures kept in {} MB (budgets {} MB of memory, {} MB of video \
                  memory)",

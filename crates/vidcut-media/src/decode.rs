@@ -735,8 +735,7 @@ impl Opened {
 impl Drop for Opened {
     fn drop(&mut self) {
         let left = OPEN.fetch_sub(1, Ordering::Relaxed) - 1;
-        vidcut_project::debug!(
-            "decoding",
+        vidcut_log::debug!(
             "closed on {}: {} ({left} readers open)",
             thread_name(),
             self.0.display()
@@ -876,8 +875,7 @@ impl Deinterlacer {
         if self.graph.is_none() || self.input != (f.width(), f.height(), f.format()) {
             match self.build(f) {
                 Err(e) if crate::hw::on_gpu(f) => {
-                    vidcut_project::debug!(
-                        "decoding",
+                    vidcut_log::debug!(
                         "{:?} frames come down to be deinterlaced: {} won't build: {e}",
                         f.format(),
                         deinterlacer(f.format())
@@ -1331,7 +1329,7 @@ impl VideoReader {
             }
             _ => Err(Error::Invalid(
                 "FFmpeg decoded it in memory: the GPU's decoder wouldn't take the stream \
-                 (VIDCUT_AV_LOG=verbose shows FFmpeg's reason)"
+                 (with VIDCUT_LOG=info,ffmpeg=debug, the log has FFmpeg's reason)"
                     .into(),
             )),
         }
@@ -1376,8 +1374,7 @@ impl VideoReader {
             gpu: self.gpu.as_ref().zip(self.kind).map(|(g, k)| g.labeled(k)),
             why: why.map(String::from),
         });
-        vidcut_project::debug!(
-            "decoding",
+        vidcut_log::debug!(
             "{}, {}: {}; first frame {}; {}",
             thread_name(),
             self.path().display(),

@@ -10,6 +10,7 @@ license.workspace = true
 profile = ["profiling/profile-with-tracing"]
 
 [dependencies]
+vidcut-log.workspace = true
 vidcut-project.workspace = true
 vidcut-commands.workspace = true
 vidcut-bridge.workspace = true

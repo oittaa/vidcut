@@ -75,7 +75,7 @@ impl Player {
         on_picture: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
         let decoding = crate::preferences::gpu_decoding();
-        vidcut_project::debug!("decoding", "the player starts with {decoding}");
+        vidcut_log::debug!("the player starts with {decoding}");
         Self {
             viewer,
             on_picture,
@@ -640,8 +640,7 @@ impl Player {
             return false;
         }
         let other_gpu = self.decoding.gpu != decoding.gpu;
-        vidcut_project::debug!(
-            "decoding",
+        vidcut_log::debug!(
             "the preferences changed: {decoding}; the player {}",
             if other_gpu {
                 "opens anew on the GPU in use"

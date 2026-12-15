@@ -288,9 +288,7 @@ impl Workspace {
     }
 
     pub(super) fn start_gesture(&mut self, gesture: Gesture, press: Pos2, upper: bool) {
-        if vidcut_project::debug() {
-            eprintln!("[gesture] {gesture:?}");
-        }
+        vidcut_log::debug!("gesture {gesture:?}");
         self.show_timeline();
         self.timeline.snap_flipped = false;
         self.timeline.ripple_flipped = false;

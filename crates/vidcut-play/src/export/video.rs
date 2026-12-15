@@ -922,7 +922,7 @@ fn hold(
         waiting.retain(|(k, _)| *k != key);
         match made_picture(o.picture, base.made, o.pts, base.form) {
             Ok(picture) => waiting.push((key, picture)),
-            Err(e) => vidcut_project::debug!("ai", "{}: {e}", base.upscaler.model_name()),
+            Err(e) => vidcut_log::debug!("{}: {e}", base.upscaler.model_name()),
         }
     }
 }
@@ -1187,8 +1187,7 @@ impl Source {
                     .as_ref()
                     .map_or(want, |r| (r.out_next - 1).max(want));
                 work.finished((want, last));
-                vidcut_project::debug!(
-                    "ai",
+                vidcut_log::debug!(
                     "{}: source frame {want} in {:.0} ms",
                     id.upscaler.model_name(),
                     clock.elapsed().as_secs_f64() * 1e3
@@ -1203,8 +1202,7 @@ impl Source {
                         .as_ref()
                         .map_or(want, |r| (r.out_next - 1).max(want));
                     work.finished((want, last));
-                    vidcut_project::debug!(
-                        "ai",
+                    vidcut_log::debug!(
                         "{}: source frame {want} in {:.0} ms",
                         id.upscaler.model_name(),
                         clock.elapsed().as_secs_f64() * 1e3
@@ -1270,7 +1268,7 @@ impl Source {
                     hold(&waiting, &base, outs);
                 }
             }
-            Err(e) => vidcut_project::debug!("ai", "{}: {e}", base.upscaler.model_name()),
+            Err(e) => vidcut_log::debug!("{}: {e}", base.upscaler.model_name()),
         });
         let run = vidcut_ai::upscale::open(id.upscaler, size, id.made, id.form.1, want, sink)?;
         let current = self.current.as_ref().map(|(f, _)| f.pts());
@@ -1387,8 +1385,7 @@ impl Source {
         let pushed = clock.elapsed();
         run.next = i + 1;
         run.keep(outs);
-        vidcut_project::debug!(
-            "ai",
+        vidcut_log::debug!(
             "{}: frame {i}: to RGB in {:.1} ms, upscaler in {:.1} ms, kept in {:.1} ms",
             run.id.upscaler.model_name(),
             converted.as_secs_f64() * 1e3,
@@ -1409,7 +1406,7 @@ impl Source {
             match vidcut_media::hw::Keeper::keep(&mut self.keeper, f) {
                 Ok(kept) => return Ok(kept),
                 Err(e) => {
-                    eprintln!("vidcut: GPU pictures come down for the upscaler: {e}");
+                    vidcut_log::warn!("GPU pictures come down for the upscaler: {e}");
                     self.unkept = true;
                     self.keeper = None;
                 }
@@ -3665,8 +3662,7 @@ impl VideoFrames {
             }
         };
         let (big, how) = if cut {
-            vidcut_project::debug!(
-                "interpolate",
+            vidcut_log::debug!(
                 "{}: a cut between the frames at {weight:.3}",
                 retime.model_name()
             );
@@ -3683,8 +3679,7 @@ impl VideoFrames {
             let made = vidcut_ai::interpolate::between(*retime, &key, &a, &b, size, weight)?;
             let made = made_picture(made, size, pb, form_of(&a))?;
             let took = clock.elapsed();
-            vidcut_project::debug!(
-                "interpolate",
+            vidcut_log::debug!(
                 "{}: {}x{} at {weight:.3} in {:.1} ms",
                 retime.model_name(),
                 size.0,
@@ -3731,8 +3726,7 @@ impl VideoFrames {
             }
         };
         let out = self.finished_layer(&nearer, made)?;
-        vidcut_project::debug!(
-            "interpolate",
+        vidcut_log::debug!(
             "steps: to RGB in {:.1} ms, made in {:.1} ms, handed on in {:.1} ms",
             converted.as_secs_f64() * 1e3,
             between.as_secs_f64() * 1e3,
@@ -4024,8 +4018,7 @@ impl VideoFrames {
             false => None,
         };
         let took = clock.elapsed();
-        vidcut_project::debug!(
-            "interpolate",
+        vidcut_log::debug!(
             "smooth cut: {}: {w}x{h} at {t:.3} in {:.1} ms",
             retime.model_name(),
             took.as_secs_f64() * 1e3
@@ -4119,8 +4112,7 @@ impl VideoFrames {
                 )?,
             };
             if big.is_some() {
-                vidcut_project::debug!(
-                    "ai",
+                vidcut_log::debug!(
                     "{}: fitted in {:.1} ms",
                     upscale.upscaler.model_name(),
                     clock.elapsed().as_secs_f64() * 1e3

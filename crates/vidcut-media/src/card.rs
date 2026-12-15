@@ -296,7 +296,7 @@ pub fn features(adapter: &wgpu::Adapter) -> wgpu::Features {
         | wgpu::Features::VULKAN_EXTERNAL_MEMORY_WIN32
         | wgpu::Features::TEXTURE_FORMAT_NV12
         | wgpu::Features::TEXTURE_FORMAT_P010;
-    let wanted = if vidcut_project::debug() {
+    let wanted = if vidcut_log::enabled!(vidcut_log::Level::DEBUG) {
         wanted | wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_PASSES
     } else {
         wanted
@@ -388,7 +388,7 @@ impl Offscreen {
     fn watch(&self) {
         let (name, lost) = (self.adapter.name.clone(), self.lost.clone());
         self.card.device.set_device_lost_callback(move |_, why| {
-            eprintln!("vidcut: {name} stopped: {why}");
+            vidcut_log::warn!("{name} stopped: {why}");
             count_loss();
             let _ = lost.set(why);
         });
@@ -397,7 +397,7 @@ impl Offscreen {
             if lost.get().is_none() {
                 panic!("wgpu error: {e}");
             }
-            vidcut_project::debug!("gpu", "{name} after it stopped: {e}");
+            vidcut_log::debug!("{name} after it stopped: {e}");
         }));
     }
 
@@ -505,8 +505,8 @@ pub fn device(
             match on_it {
                 Some(a) => a,
                 None => {
-                    eprintln!(
-                        "vidcut: wgpu has no adapter on {}; drawing on {}",
+                    vidcut_log::warn!(
+                        "wgpu has no adapter on {}; drawing on {}",
                         gpu.name,
                         adapter.get_info().name
                     );

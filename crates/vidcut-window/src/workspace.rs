@@ -1650,7 +1650,7 @@ impl Workspace {
         profiling::function_scope!();
         super::dialog::take_forwarded_keys(ctx);
         self.key_focus(ctx);
-        if vidcut_project::debug() {
+        if vidcut_log::enabled!(vidcut_log::Level::DEBUG) {
             ctx.input(|i| {
                 for e in &i.events {
                     if let egui::Event::Key {
@@ -1661,7 +1661,7 @@ impl Workspace {
                         ..
                     } = e
                     {
-                        eprintln!("[keys] {key:?} (physical {physical_key:?}) {modifiers:?}");
+                        vidcut_log::debug!("key {key:?} (physical {physical_key:?}) {modifiers:?}");
                     }
                 }
             });

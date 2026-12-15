@@ -259,7 +259,7 @@ An export does steps 1 and 2 the same way, and then writes the picture to a file
 | Step | What changes | Changes the project file | Status |
 |---|---|---|---|
 | 1 | This plan | no | done |
-| 2 | One log | no | open |
+| 2 | One log | no | done |
 | | **The data model** | | |
 | 3 | Clip ids are numbers | yes | open |
 | 4 | One kind of timeline, and one source for each clip | yes | open |
@@ -307,19 +307,19 @@ Today warnings are printed to the terminal, and they are lost when there is none
 | Debug | Details for finding a fault, such as which decoder a file uses |
 | Trace | What happens for every frame |
 
-- [ ] The log is its own crate. It uses the `tracing` library.
-- [ ] Each line has the time, the level, the part it comes from and the text.
-- [ ] There is only one log. The window's list of commands and `gui.log` show the command lines from it.
-- [ ] Each running vidcut writes a log file of its own in vidcut's folder. The files have a size limit with a name, and the oldest go first.
-- [ ] Info and worse are written by default. One setting, `VIDCUT_LOG`, changes the level for everything or for one part. `VIDCUT_DEBUG` and `VIDCUT_AV_LOG` go.
-- [ ] Messages of FFmpeg and the AI libraries go to the same log.
-- [ ] Warnings and errors still show in the terminal when there is one. The log never goes to standard output, because scripts and MCP read it.
-- [ ] A crash is written to the log.
-- [ ] Each command and each job is logged with its name, its result and how long it took.
-- [ ] How long something took is measured with the system's most exact steady clock and kept in nanoseconds. Only what is shown is rounded.
-- [ ] Keys of speech services are never logged.
-- [ ] What the user should see stays a notice in the window. An error notice is also logged.
-- [ ] Reset vidcut removes the log files.
+- [x] The log is its own crate. It uses the `tracing` library.
+- [x] Each line has the time, the level, the part it comes from and the text.
+- [x] There is only one log. `gui.log` shows the command lines from it. The window has no list of commands.
+- [x] Each running vidcut writes a log file of its own in vidcut's folder. The files have a size limit with a name, and the oldest go first.
+- [x] Info and worse are written by default. One setting, `VIDCUT_LOG`, changes the level for everything or for one part. `VIDCUT_DEBUG` and `VIDCUT_AV_LOG` go.
+- [x] Messages of FFmpeg and the AI libraries go to the same log.
+- [x] Warnings and errors still show in the terminal when there is one. The log never goes to standard output, because scripts and MCP read it.
+- [x] A crash is written to the log.
+- [x] Each command and each job is logged with its name, its result and how long it took.
+- [x] How long something took is measured with the system's most exact steady clock and kept in nanoseconds. Only what is shown is rounded.
+- [x] Keys of speech services are never logged.
+- [x] What the user should see stays a notice in the window. An error notice is also logged.
+- [x] Reset vidcut removes the log files.
 
 Checked by:
 

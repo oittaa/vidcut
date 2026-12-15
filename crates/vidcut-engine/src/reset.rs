@@ -62,6 +62,7 @@ pub(crate) fn run(saved: bool, keep_downloads: bool, dry_run: bool) -> Result<Va
         for path in &removed {
             remove(path)?;
         }
+        vidcut_log::new_file();
     }
     Ok(json!({ "removed": removed, "kept": kept }))
 }

@@ -14,6 +14,7 @@ pub mod cuda;
 pub mod decode;
 pub mod dovi;
 pub mod error;
+mod ffmpeg_log;
 pub mod first;
 pub mod fixture;
 #[cfg(target_os = "macos")]
@@ -43,26 +44,15 @@ pub use error::{Error, Result};
 
 #[cfg(feature = "dev-tools")]
 #[doc(hidden)]
-pub fn verify_kernels() -> Result<()> {
-    compute::verify::run_all()
+pub fn verify_kernels(report: &mut dyn std::io::Write) -> Result<()> {
+    compute::verify::run_all(report)
 }
 
 pub fn init() {
     static INIT: std::sync::Once = std::sync::Once::new();
     INIT.call_once(|| {
         ffmpeg::init().expect("FFmpeg initialization failed");
-        use ffmpeg::util::log::Level;
-        let level = match std::env::var("VIDCUT_AV_LOG").as_deref() {
-            Ok("quiet") => Level::Quiet,
-            Ok("error") => Level::Error,
-            Ok("warning") => Level::Warning,
-            Ok("info") => Level::Info,
-            Ok("verbose") => Level::Verbose,
-            Ok("debug") => Level::Debug,
-            Ok("trace") => Level::Trace,
-            _ => Level::Fatal,
-        };
-        ffmpeg::util::log::set_level(level);
+        ffmpeg_log::start();
     });
 }
 

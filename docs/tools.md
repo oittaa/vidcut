@@ -115,11 +115,11 @@ cargo run --release -p vidcut --features profile --example gui_speed
 
 - It runs `motion.find` with the slow face model on 8 s of the clip `tos-720p-mov`, at each SIZE given (640 1280).
 - It prints the time in the model for each picture.
-- From the `[subjects] model call` lines, it prints the faces found for each picture. A wrong model output can give many faces in each picture.
+- From the `model call` lines in the log, it prints the faces found for each picture. A wrong model output can give many faces in each picture.
 - From the same lines, it prints the time of each step for each picture. It gives the first call apart, because only the first call has the clock step.
 - It compares the wait in the early calls with the wait in the last calls. A longer wait at the end can show a GPU that slows when it gets hot.
-- From the `[subjects] gpu` lines, it prints the GPU time for each picture, each stage and the slowest layers.
-- The finds and their cache go to a temporary folder. Thus each run measures again.
+- From the `gpu` lines in the log, it prints the GPU time for each picture, each stage and the slowest layers.
+- The finds, their cache and the log go to a temporary folder. Thus each run measures again.
 
 **Stabilize speed:** `python3 scripts/stabilize-speed.py [--modes M,M] [--runs N] [--seconds S] [--json FILE] CLIP…` (release build).
 
@@ -197,7 +197,7 @@ cargo run --release -p vidcut --features profile --example gui_speed
   - the frames of the two-up that it passed over,
   - the time of each step.
 - It fails when a frame was late, skipped or passed over.
-- `--log` keeps the debug log (`VIDCUT_DEBUG`) of each window as `DIR/CODEC.log`.
+- `--log` keeps the log of each window, with its debug lines, as `DIR/CODEC.log`.
 
 **transcribe.cpp's bindings:** `python3 scripts/transcribe-sys.py BINDINGS`.
 
@@ -224,17 +224,17 @@ cargo run --release -p vidcut --features profile --example gui_speed
   - The FFmpeg threads carry the name of the thread that started them.
   - Linux keeps 15 characters of a thread name.
 - By default, PID is the newest `vidcut`.
-- The `[decoding]` lines of `VIDCUT_DEBUG` give the thread count of each reader when it opens. They also give how many readers are open when one opens or closes.
-- The `[subjects]` line of `VIDCUT_DEBUG` is for `motion.find`. It gives the pictures that the model saw, the frames decoded, the time, and the time in the model.
-  - With the slow face model, one `[subjects] model call` line comes for each call of the model. It gives the faces found and the time of each step of the call:
+- The debug lines of `vidcut_media::decode` give the thread count of each reader when it opens. They also give how many readers are open when one opens or closes.
+- The debug line of `vidcut_ai::subjects` is for `motion.find`. It gives the pictures that the model saw, the frames decoded, the time, and the time in the model.
+  - With the slow face model, one `model call` line of `vidcut_ai::subjects::net` comes for each call of the model. It gives the faces found and the time of each step of the call:
     - upload: the pictures go to the GPU.
     - send: vidcut records the passes and sends them to the GPU.
     - clock: the GPU timing of one pass.
     - wait: vidcut waits for the GPU and reads the results back.
     - boxes: vidcut makes the boxes from the results.
   - The GPU works while vidcut uploads the pictures of the next pass. Thus the wait can be shorter than the GPU time.
-  - The `[subjects] gpu` lines give the GPU name and the GPU time of one pass, and of each layer in that pass. Each find measures one pass.
-  - On a GPU that writes timestamps inside a compute pass, the times come from these timestamps. Under `VIDCUT_DEBUG`, vidcut asks the device for this feature.
+  - The `gpu` lines of `vidcut_ai::subjects::net` give the GPU name and the GPU time of one pass, and of each layer in that pass. Each find measures one pass.
+  - On a GPU that writes timestamps inside a compute pass, the times come from these timestamps. When the log has the debug lines of `vidcut_media`, vidcut asks the device for this feature.
   - On another GPU, vidcut runs each dispatch of that pass again on its own and waits for it. The time is the wait on the CPU, with the time to send the dispatch.
   - The time in the model then also holds this second run. The line of the pass names the method.
 
@@ -371,8 +371,15 @@ cargo run --release -p vidcut --features profile --example gui_speed
 
 **Debugging:**
 
-- `VIDCUT_DEBUG=1` prints to stderr what vidcut decodes and draws, and why.
-  - The `[export]` line comes at the end of each export. It tells where the time of the frames went, in seconds.
+- Each running vidcut writes a log file of its own into the `logs` folder of its state folder.
+  - A line has the time, the level, the part of vidcut that wrote it and the text.
+  - All the log files together keep at most 64 MB (`LOG_BYTES`). The oldest files go first.
+  - The log has errors, warnings and info lines. The warnings and errors of vidcut also show in a terminal.
+  - `VIDCUT_LOG` sets the level for all parts, or for one. It takes the levels `error`, `warn`, `info`, `debug` and `trace`.
+  - `VIDCUT_LOG=debug,ffmpeg=info` writes what vidcut decodes and draws, and why.
+  - The messages of FFmpeg come from the part `ffmpeg`. Those of transcribe.cpp and ggml come from `transcribe_cpp`.
+  - A crash is written to the log from the part `panic`.
+  - The debug line of `vidcut_play::export` comes at the end of each export. It tells where the time of the frames went, in seconds.
     - On the export thread: decoding, mixing the sound, and waiting for the draw thread.
     - On the draw thread: waiting for frames, drawing, GPU uploads, and waiting for the encoder's thread.
     - The drawing has four parts: the decoded picture in, the draw, waiting for a free output buffer, and the encoder's planes.
@@ -381,15 +388,15 @@ cargo run --release -p vidcut --features profile --example gui_speed
     - The draw is the CPU's time to record and submit the GPU's work. It does not wait for the GPU.
     - When NVENC takes the planes in GPU memory, the encoder's thread waits for the GPU. Otherwise, the draw thread waits for it in the encoder's planes.
     - The line times only the last pass over the frames. It leaves out the first pass of a two-pass export and the light measurements.
-  - The `[upscale]` lines give the time of each step of each AI Fast chunk.
-  - The `[flashvsr]` lines give the time of each step of each AI Slow chunk: the input projection, the blocks and the decoder. They also give how many caches are in main memory, how many GB go there and back, and how long AI Slow waits for them.
-  - On macOS, an `[ai]` line names the pixel formats that each processor of macOS takes, as four-character codes (`format_in`). A 10-bit or half-float format can carry HDR.
+  - The debug lines of `vidcut_ai::upscale::nanovsr` give the time of each step of each AI Fast chunk.
+  - The debug lines of `vidcut_ai::upscale::flashvsr` give the time of each step of each AI Slow chunk: the input projection, the blocks and the decoder. They also give how many caches are in main memory, how many GB go there and back, and how long AI Slow waits for them.
+  - On macOS, a debug line of `vidcut_media::frame_processor` names the pixel formats that each processor of macOS takes, as four-character codes (`format_in`). A 10-bit or half-float format can carry HDR.
 - On macOS, `vidcut doctor` also lists these formats for a 1920×1080 frame rate conversion and a 960×540 super-resolution scale (`macos_frame_processors`).
 - A GUI that has not ended 10 s after its window closed (`EXIT_PATIENCE`) tells the stage and the wait state of each thread.
-  - Then it aborts under `VIDCUT_DEBUG`. Without `VIDCUT_DEBUG`, it exits with 1.
+  - Then it aborts when the log has the debug lines of `vidcut_project`. Otherwise, it exits with 1.
   - First build with `CARGO_PROFILE_DEV_DEBUG=2 cargo build`. Other debug builds have no debug info.
-  - `VIDCUT_DEBUG=1 gdb -q -batch -ex run -ex "thread apply all bt 15" --args target/debug/vidcut -p PROJECT` shows the stack of each thread at the hang.
-- `VIDCUT_AV_LOG=error` (or `warning`, `verbose`, `debug`) shows the messages of FFmpeg itself.
+  - `VIDCUT_LOG=debug,ffmpeg=info gdb -q -batch -ex run -ex "thread apply all bt 15" --args target/debug/vidcut -p PROJECT` shows the stack of each thread at the hang.
+- `VIDCUT_LOG=info,ffmpeg=debug` also writes the detailed messages of FFmpeg.
 - `VIDCUT_HWDEC` selects the GPU decoder of the player: `nvdec[:CUDA index]`, `vaapi[:render node]`, `d3d11va[:adapter index]`, `videotoolbox` or `none`.
 - `WGPU_BACKEND` (`vulkan`, `metal`, `dx12`) and `WGPU_POWER_PREF` (`low`, `high`) select the backend and the adapter of wgpu.
 - `WGPU_VALIDATION=0` turns off the validation layers in debug builds.
@@ -408,7 +415,7 @@ cargo run --release -p vidcut --features profile --example gui_speed
   - `masks-N.npy` and `scores-N.npy`, for each subject: the 256 × 256 logits of the four outputs, then their predicted overlaps and the object score.
   - `N` counts the decodes of the run, from 0.
   - The scripts in the sam2 folder of the test data compare them with the official SAM 2.1 code.
-- `VIDCUT_MASK_PROFILE=1` prints GPU stage times for step 9 of a Magic Mask run. `all` prints each step, and a number prints that step.
+- `VIDCUT_MASK_PROFILE=1` writes GPU stage times for step 9 of a Magic Mask run to the log. `all` writes each step, and a number writes that step.
 - `VIDCUT_SUBJECTS_DUMP=DIR` makes `motion.find` write what the model gets and what it finds as `.npy` files into `DIR`.
   - `NNNNN.npy`: each picture at the size of the model, as blue, green and red planes of 8 bits, `[3, H, W]`.
   - `boxes.npy`: one row for each found box, `[K, 6]`: the picture, the center, the size and the score. The center and the size are fractions of the picture content.

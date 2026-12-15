@@ -22,15 +22,16 @@ vidcut edit append m1 --range 0f..15f >/dev/null || exit 1
 vidcut clip set c1 --retime macos >/dev/null || exit 1
 vidcut edit change-speed c1 --speed 0.5 >/dev/null || exit 1
 echo "exporting"
-if VIDCUT_DEBUG=1 vidcut export start "$dir/retime.mp4" >/dev/null 2>"$dir/debug.txt"; then
+if XDG_STATE_HOME="$dir/state" VIDCUT_LOG="debug,ffmpeg=info" vidcut export start "$dir/retime.mp4" >/dev/null 2>"$dir/stderr.txt"; then
+    cat "$dir"/state/vidcut/logs/*.log >"$dir/debug.txt"
     made=$(grep -c "AI (macOS frame rate conversion): .* at " "$dir/debug.txt")
-    grep -m 1 "\[interpolate\] macOS: [0-9]*x[0-9]*, " "$dir/debug.txt"
+    grep -m 1 "vidcut_ai::interpolate::macos: macOS: [0-9]*x[0-9]*, " "$dir/debug.txt"
     if [ "$made" -gt 0 ]; then
         echo "PASS: the export made $made frames with the macOS retime"
     else
         echo "FAIL: the export made no frames with the macOS retime"
     fi
 else
-    tail -5 "$dir/debug.txt"
+    tail -5 "$dir/stderr.txt"
     echo "FAIL: the export stopped"
 fi

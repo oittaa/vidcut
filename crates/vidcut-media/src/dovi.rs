@@ -1125,7 +1125,7 @@ impl Reshaper {
         match reshaper.reshaped(&on.card, f, &floats) {
             Ok(made) => Some(made),
             Err(e) => {
-                eprintln!("vidcut: Dolby Vision pictures are reshaped on the CPU: {e}");
+                vidcut_log::warn!("Dolby Vision pictures are reshaped on the CPU: {e}");
                 (self.failed, self.on) = (true, None);
                 None
             }

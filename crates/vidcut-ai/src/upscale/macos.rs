@@ -235,7 +235,7 @@ mod imp {
     }
 
     fn download(config: &VTSuperResolutionScalerConfiguration) -> Result<()> {
-        vidcut_project::debug!("ai", "macOS: downloads its super-resolution model");
+        vidcut_log::debug!("macOS: downloads its super-resolution model");
         let (tx, rx) = std::sync::mpsc::channel();
         let done = RcBlock::new(move |error: *mut NSError| {
             let _ = tx.send(error.is_null());
@@ -312,8 +312,7 @@ mod imp {
             }
             .map_err(failed)?;
             crate::upscale::runs_on(Upscaler::Macos, "macOS".into());
-            vidcut_project::debug!(
-                "ai",
+            vidcut_log::debug!(
                 "macOS: {}x{} to {}x{} at {factor}x, then to {}x{}, pictures as {}",
                 size.0,
                 size.1,
@@ -402,8 +401,7 @@ mod imp {
         scaled: std::time::Duration,
         clock: std::time::Instant,
     ) {
-        vidcut_project::debug!(
-            "ai",
+        vidcut_log::debug!(
             "macOS: frame {index}: in {:.1} ms, scaled in {:.1} ms, out in {:.1} ms",
             wrote.as_secs_f64() * 1e3,
             (scaled - wrote).as_secs_f64() * 1e3,

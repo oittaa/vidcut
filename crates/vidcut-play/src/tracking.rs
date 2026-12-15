@@ -420,8 +420,7 @@ fn walked<P, F: Follower<P>>(
     let mut kept = before;
     kept.push(found(area, size, 1.0));
     kept.extend(after);
-    vidcut_project::debug!(
-        "subjects",
+    vidcut_log::debug!(
         "{}: a track of {} pictures in {:.2} s",
         source.display(),
         kept.len(),

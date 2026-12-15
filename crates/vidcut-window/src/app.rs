@@ -61,7 +61,7 @@ impl bridge::Renderer for Port {
                 vidcut_project::threads::Work::Interactive,
                 move || {
                     std::thread::sleep(QUIT_PATIENCE);
-                    eprintln!("vidcut: the window didn't close; quitting without it");
+                    vidcut_log::warn!("the window didn't close; quitting without it");
                     session.shutdown_and_wait(Duration::from_secs(5));
                     vidcut_project::threads::join_closing();
                     vidcut_project::threads::exit_now(0);
@@ -316,10 +316,10 @@ impl eframe::App for App {
         if let Some(t) = self.session.take() {
             let _ = t.join();
         }
-        if vidcut_project::debug() {
-            let ms = started.elapsed().as_secs_f64() * 1000.0;
-            eprintln!("[gui] the session ended in {ms:.0} ms");
-        }
+        vidcut_log::debug!(
+            "the session ended in {:.0} ms",
+            started.elapsed().as_secs_f64() * 1000.0
+        );
         vidcut_project::threads::ending("the window and its app");
     }
 }

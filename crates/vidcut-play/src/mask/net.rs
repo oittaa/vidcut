@@ -260,8 +260,8 @@ fn report_times(label: &str, step: usize, times: Vec<(String, f64)>) {
         .into_iter()
         .map(|(n, ms)| format!("{n}={ms:.3}ms"))
         .collect();
-    eprintln!(
-        "[mask-profile] frame={} {label} total={sum:.3}ms {}",
+    vidcut_log::info!(
+        "mask profile: frame={} {label} total={sum:.3}ms {}",
         step.saturating_sub(1),
         detail.join(" ")
     );

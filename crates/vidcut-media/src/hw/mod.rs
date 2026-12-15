@@ -451,8 +451,8 @@ impl GpuDecoder {
             },
         };
         match &decoder {
-            Some(d) => vidcut_project::debug!("decoding", "the GPU's decoder is {d}, {how}"),
-            None => vidcut_project::debug!("decoding", "no GPU decoder: {how}; the CPU decodes"),
+            Some(d) => vidcut_log::debug!("the GPU's decoder is {d}, {how}"),
+            None => vidcut_log::debug!("no GPU decoder: {how}; the CPU decodes"),
         }
         *best = Some((id, decoder.clone()));
         decoder

@@ -170,8 +170,8 @@ impl Upload {
                             return;
                         }
                         Err(e) => {
-                            eprintln!(
-                                "vidcut: {layout:?} pictures come down from the GPU to be shown: {e}"
+                            vidcut_log::warn!(
+                                "{layout:?} pictures come down from the GPU to be shown: {e}"
                             );
                             self.unimported.push(layout);
                         }
@@ -192,7 +192,7 @@ impl Upload {
                 }
                 Ok(false) => {}
                 Err(e) => {
-                    eprintln!("vidcut: pictures come down from the GPU to be shown: {e}");
+                    vidcut_log::warn!("pictures come down from the GPU to be shown: {e}");
                     self.unshared = true;
                     self.shared.clear();
                 }
@@ -215,7 +215,7 @@ impl Upload {
                 true
             }
             Err(e) => {
-                eprintln!("vidcut: a picture didn't come down from the GPU: {e}");
+                vidcut_log::warn!("a picture didn't come down from the GPU: {e}");
                 false
             }
         }
@@ -902,7 +902,7 @@ pub fn rgb_source(
     let mut bytes = match bytes {
         Ok(bytes) => bytes,
         Err(e) => {
-            eprintln!("vidcut: an RGB picture didn't reach the GPU: {e}");
+            vidcut_log::warn!("an RGB picture didn't reach the GPU: {e}");
             return None;
         }
     };

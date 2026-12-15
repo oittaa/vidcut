@@ -47,6 +47,7 @@ impl Handle {
             Err(e) => {
                 let _ = self.tx.send(Msg::TaskDone {
                     job: Job {
+                        started: std::time::Instant::now(),
                         method: method.into(),
                         params,
                         origin: Origin::Gui { drag },
@@ -263,8 +264,6 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         pool: PoolView::default(),
         clipboard: Default::default(),
         copies: 0,
-        log: VecDeque::new(),
-        log_seq: 0,
         notices: Arc::new(VecDeque::new()),
         notice_seq: 0,
         thumbs: Arc::new(HashSet::new()),
@@ -515,7 +514,6 @@ pub(super) const MASK_FAILS_KEPT: usize = 4096;
 
 pub(super) const DUCK_KEPT: usize = 512;
 
-pub(super) const LOG_CAP: usize = 500;
 pub(super) const NOTICE_CAP: usize = 20;
 
 pub(super) fn media_version(m: &vidcut_project::model::Media) -> String {

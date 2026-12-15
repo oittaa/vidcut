@@ -2,7 +2,7 @@ use crate::env::{AvEnv, Handed};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use vidcut_commands::{
     ColorCommand, EditCommand, Envelope, ExportCommand, GuiPanel, MediaCommand, OneOrMany,
     PictureCommand, PoolMode, ProjectCommand, RegisterScope, Request, Response, ScreenshotTarget,
@@ -692,11 +692,29 @@ impl Live {
                 }
             },
             Request::Window(WindowCommand::GuiLog { since, limit }) => {
-                let since = since.unwrap_or(0);
-                let entries: Vec<&LogEntry> = self.log.iter().filter(|e| e.seq > since).collect();
+                let kept = vidcut_log::commands_after(since.unwrap_or(0));
                 let limit = limit.unwrap_or(100).max(1);
-                let skip = entries.len().saturating_sub(limit);
-                Step::Now(Ok(answer(json!(entries[skip..]))))
+                let skip = kept.len().saturating_sub(limit);
+                let entries: Vec<Value> = kept[skip..]
+                    .iter()
+                    .map(|k| {
+                        let c = &k.command;
+                        let time = k.time.duration_since(SystemTime::UNIX_EPOCH);
+                        json!({
+                            "seq": k.seq,
+                            "time": time.map_or(0.0, |d| d.as_secs_f64()),
+                            "origin": c.origin,
+                            "method": c.name,
+                            "summary": c.summary,
+                            "ok": c.error.is_none(),
+                            "error": c.error,
+                            "rev": c.rev,
+                            "changed": c.changed,
+                            "nanos": u64::try_from(c.took.as_nanos()).unwrap_or(u64::MAX),
+                        })
+                    })
+                    .collect();
+                Step::Now(Ok(answer(json!(entries))))
             }
             Request::Window(WindowCommand::GuiWindow {
                 size,
