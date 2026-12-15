@@ -610,7 +610,7 @@ The rest:
 - [ ] Preferences, presets, shortcut sets, dynamics presets, themes, looks and layouts stay files that people can edit or share. Storage reads and writes them.
 - [ ] Storage notices when someone edits such a file, and tells the engine.
 - [ ] The window never saves files. It gets its saved values when it starts, and sends changes through the bridge.
-- [ ] Storage knows only the data model, the settings and the commands. The types of what it saves for the window, the engine and the export move there, such as the options of the mixer.
+- [ ] Storage knows only the data model, the settings and the commands. The types of what it saves for the window, the engine and the export move into one of those three parts, not into storage. The options of the mixer, for example, move to the settings.
 - [ ] The app gives the log its folder when vidcut starts.
 
 Checked by:
