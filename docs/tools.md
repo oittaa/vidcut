@@ -85,7 +85,7 @@ cargo run --release -p vidcut --example gui_speed -- history
 
 - It fills the history with edits that switch one clip on or off, to 1,000 and then 10,000 steps.
 - At each size it opens the project again. It prints the size of the project file, the time to open it, and one edit and its undo.
-- It also prints the time to list the history, and to go to the first step and back.
+- It also prints the time to list the history, to jump to the start of the history, and to jump back to the end.
 - Between the sizes it prints how long the edits that fill the history took.
 
 To see which part of a frame is slow, add `--features profile`:

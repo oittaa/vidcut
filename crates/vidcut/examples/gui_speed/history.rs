@@ -43,7 +43,9 @@ fn grow(open: &Open, edits: usize) -> Result<()> {
 pub fn time(project: &Path) -> Result<()> {
     println!("Each edit switches one clip on or off.");
     print!("{:>9}{:>9}{:>9}", "steps", "file MB", "open ms");
-    for part in ["edit", "saved", "undo", "saved", "list", "to 0", "back"] {
+    for part in [
+        "edit", "saved", "undo", "saved", "list", "to start", "to end",
+    ] {
         print!("{part:>9}");
     }
     println!();
