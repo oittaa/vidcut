@@ -621,9 +621,9 @@ impl Snapshot {
                 self.open_source_timeline(),
             ) {
                 (Some(g), _, _) => Some(&g.marks),
-                (None, Some(k), _) => self.project().map(|p| p.compound_sheet(k).marks),
+                (None, Some(k), _) => self.project().map(|p| p.compound_contents(k).marks),
                 (None, None, Some(t)) => self.project().and_then(|p| {
-                    p.sheets()
+                    p.timeline_contents()
                         .find(|(tl, _)| tl.id == t.id)
                         .map(|(_, s)| s.marks)
                 }),
@@ -675,7 +675,7 @@ impl Snapshot {
             p?.find_timeline(id)
         });
         if let Some(t) = tl {
-            return t.own.map_or(fps, |o| o.fps);
+            return t.sheet.fps;
         }
         match (self.viewer, p, self.source_media.as_deref()) {
             (ViewerMode::SourceClip, Some(p), Some(m)) => p.media(m).map_or(fps, |m| m.rate(fps)),
@@ -846,15 +846,13 @@ pub fn apply_source_timeline_timecode(
     p: &Project,
     t: &vidcut_project::model::Timeline,
 ) {
-    let own = t
-        .own
-        .unwrap_or_else(|| vidcut_project::model::TimelineSettings::of(&p.settings));
+    let own = t.format(&p.settings);
     view.fps = own.fps;
     view.drop = own.counts_drop_frame();
-    view.start_tc = t.start_tc;
+    view.start_tc = t.sheet.start_tc;
     view.source_fps = own.fps;
     view.source_drop = own.counts_drop_frame();
-    view.source_tc = t.start_tc;
+    view.source_tc = t.sheet.start_tc;
 }
 
 pub fn format_timecode_field(view: &TimecodeView<'_>) -> Option<String> {

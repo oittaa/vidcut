@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::model::{
-    Clip, Compound, Project, Timeline, TimelineSettings, TrackKind, TrackView, Tracks, Transition,
+    Clip, Compound, Project, Sheet, Timeline, TrackKind, TrackView, Tracks, Transition,
 };
 use crate::pace::{paced, paced_keys, shown_between};
 use crate::time::{Rational, rescale};
@@ -31,28 +31,23 @@ pub fn is_nested(p: &Project, id: &str) -> bool {
 
 pub fn active_grade(p: &Project, id: &str) -> Option<(crate::model::Grade, Rational)> {
     let t = p.whole_timeline(id)?;
-    let fps = format(p, &t).fps;
     let grade = t.grade.filter(|g| g.is_active())?;
-    Some((grade, fps))
+    Some((grade, t.sheet.fps))
 }
 
 pub fn height(p: &Project, id: &str) -> Option<u32> {
-    p.find_timeline(id).map(|t| format(p, t).height)
-}
-
-pub fn format(p: &Project, t: &Timeline) -> TimelineSettings {
-    t.own.unwrap_or_else(|| TimelineSettings::of(&p.settings))
+    p.find_timeline(id).map(|t| t.format(&p.settings).height)
 }
 
 fn sheets(p: &Project) -> Vec<(Rational, &Tracks)> {
     let mut out = vec![(p.fps(), p.tracks())];
-    let open_t = p.checked_out_timeline();
+    let open_t = p.place_timeline();
     for t in p.timelines.iter().filter(|t| Some(t.id.as_str()) != open_t) {
-        out.push((format(p, t).fps, &t.tracks));
+        out.push((t.sheet.fps, &t.sheet.tracks));
     }
-    let open_k = p.checked_out_compound();
+    let open_k = p.place_compound();
     for k in p.compounds.iter().filter(|k| Some(k.id.as_str()) != open_k) {
-        out.push((k.fps, &k.tracks));
+        out.push((k.sheet.fps, &k.sheet.tracks));
     }
     out
 }
@@ -77,28 +72,25 @@ pub fn reached(p: &Project) -> HashMap<String, Vec<(Rational, i64)>> {
     out
 }
 
-fn mirror(p: &Project, t: &Timeline, reach: Option<&Vec<(Rational, i64)>>) -> Compound {
-    let (tracks, markers, marks) = match p.checked_out_timeline() == Some(t.id.as_str()) {
-        true => (p.tracks().clone(), p.markers().clone(), p.marks().clone()),
-        false => (t.tracks.clone(), t.markers.clone(), t.marks.clone()),
+fn mirror(t: &Timeline, reach: Option<&Vec<(Rational, i64)>>) -> Compound {
+    let sheet = Sheet {
+        drop_frame: t.sheet.counts_drop_frame(),
+        ..t.sheet.clone()
     };
-    let f = format(p, t);
     let frames = (reach.into_iter().flatten())
-        .map(|&(host, hi)| at_least(hi, host, f.fps))
-        .fold(end_of(&tracks).max(t.nested_end.unwrap_or(0)), i64::max);
+        .map(|&(host, hi)| at_least(hi, host, sheet.fps))
+        .fold(
+            end_of(&sheet.tracks).max(t.nested_end.unwrap_or(0)),
+            i64::max,
+        );
     Compound {
         id: t.id.clone(),
         name: t.name.clone(),
         bin: String::new(),
         removed: false,
         sequence_id: crate::otio_json::stack_id(&json!({ "timeline": t.id, "name": t.name })),
-        fps: f.fps,
-        drop_frame: f.counts_drop_frame(),
-        start_tc: t.start_tc,
         frames,
-        tracks,
-        marks,
-        markers,
+        sheet,
         kept_otio: None,
         multicam: false,
         multicam_audio: Default::default(),
@@ -108,14 +100,14 @@ fn mirror(p: &Project, t: &Timeline, reach: Option<&Vec<(Rational, i64)>>) -> Co
 pub fn synced(p: &mut Project) {
     let reach = reached(p);
     let made: Vec<Compound> = (p.timelines.iter())
-        .map(|t| mirror(p, t, reach.get(&t.id)))
+        .map(|t| mirror(t, reach.get(&t.id)))
         .collect();
     p.nested = made.into();
 }
 
 pub fn lowered(p: &Project) -> Option<Project> {
     let uses = |tracks: &Tracks| tracks.compounds_held().any(|id| is_nested(p, id));
-    if !uses(p.tracks()) && !p.compounds.iter().any(|k| uses(&k.tracks)) {
+    if !uses(p.tracks()) && !p.compounds.iter().any(|k| uses(&k.sheet.tracks)) {
         return None;
     }
     let mut out = p.clone();
@@ -144,7 +136,7 @@ pub fn kept(whole: &Tracks, kind: TrackKind) -> Tracks {
 }
 
 pub fn played_tracks(k: &Compound, c: &Clip, kind: TrackKind) -> Tracks {
-    let mut out = kept(&k.tracks, kind);
+    let mut out = kept(&k.sheet.tracks, kind);
     out.retain(|t| plays_track(k, c, t));
     out
 }
@@ -163,7 +155,7 @@ pub fn end_of(whole: &Tracks) -> i64 {
 }
 
 pub fn length(p: &Project, k: &Compound) -> i64 {
-    match p.checked_out_compound() == Some(k.id.as_str()) {
+    match p.place_compound() == Some(k.id.as_str()) {
         true => k.frames.max(p.end()),
         false => k.frames,
     }

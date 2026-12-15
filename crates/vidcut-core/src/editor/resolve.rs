@@ -643,26 +643,24 @@ pub fn media_context(p: &Project, media: &Media, playhead: Option<i64>) -> TimeC
 
 pub fn compound_context(p: &Project, k: &Compound, playhead: Option<i64>) -> TimeContext {
     TimeContext {
-        fps: k.fps,
-        drop_frame: k.counts_drop_frame(),
+        fps: k.sheet.fps,
+        drop_frame: k.sheet.counts_drop_frame(),
         ..source_context(
             p,
             vidcut_project::nesting::length(p, k),
-            p.compound_sheet(k).marks,
+            p.compound_contents(k).marks,
             playhead,
         )
     }
 }
 
 pub fn timeline_context(p: &Project, id: &str, playhead: Option<i64>) -> Option<TimeContext> {
-    let (t, sheet) = p.sheets().find(|(t, _)| t.id == id)?;
-    let own = t
-        .own
-        .unwrap_or_else(|| vidcut_project::model::TimelineSettings::of(&p.settings));
+    let (t, sheet) = p.timeline_contents().find(|(t, _)| t.id == id)?;
+    let own = t.format(&p.settings);
     let end = vidcut_project::nesting::end_of(sheet.tracks);
     Some(TimeContext {
         fps: own.fps,
-        start_tc: t.start_tc,
+        start_tc: t.sheet.start_tc,
         drop_frame: own.counts_drop_frame(),
         end,
         mark_in: sheet.marks.mark_in,

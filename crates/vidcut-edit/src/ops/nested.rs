@@ -9,16 +9,16 @@ use vidcut_project::model::{
     Clip, Compound, Cue, Generator, Project, SubtitleStyle, Timeline, TimelineSettings, TrackKind,
     Tracks,
 };
-use vidcut_project::nesting::{end_of, format, reached, synced};
+use vidcut_project::nesting::{end_of, reached, synced};
 
 pub fn id_of(p: &Project, query: &str) -> Result<String> {
     lookup::timelines::find(p, query)
 }
 
 fn sheet_tracks<'a>(p: &'a Project, t: &'a Timeline) -> &'a Tracks {
-    match p.checked_out_timeline() == Some(t.id.as_str()) {
+    match p.place_timeline() == Some(t.id.as_str()) {
         true => p.tracks(),
-        false => &t.tracks,
+        false => &t.sheet.tracks,
     }
 }
 
@@ -91,10 +91,10 @@ pub(crate) fn offline(p: &mut Project, ids: &[String]) {
         });
     };
     for t in p.timelines.iter_mut() {
-        lost(&mut t.tracks);
+        lost(&mut t.sheet.tracks);
     }
     for k in p.compounds.iter_mut() {
-        lost(&mut k.tracks);
+        lost(&mut k.sheet.tracks);
     }
     lost(&mut p.draft.tracks);
 }
@@ -112,7 +112,7 @@ fn free_name(p: &Project, name: &str) -> String {
 
 pub fn adopted(p: &mut Project, bin: &str) -> BTreeMap<String, String> {
     let found: Vec<Compound> = (p.compounds.iter())
-        .filter(|k| !k.tracks.is_empty())
+        .filter(|k| !k.sheet.tracks.is_empty())
         .filter(|k| !p.compound_path.iter().any(|oc| oc.compound == k.id))
         .filter(|k| {
             (k.kept_otio.as_deref()).is_some_and(vidcut_project::otio_json::is_timeline_stack)
@@ -127,17 +127,18 @@ pub fn adopted(p: &mut Project, bin: &str) -> BTreeMap<String, String> {
         let mut t = p.new_timeline(free_name(p, &k.name), bin.to_string());
         let usual = TimelineSettings::of(&p.settings);
         let own = TimelineSettings {
-            fps: k.fps,
-            drop_frame: k.drop_frame,
+            fps: k.sheet.fps,
+            drop_frame: k.sheet.drop_frame,
             ..usual
         };
-        t.own = (own != usual).then_some(own);
-        if k.tracks.iter().any(|x| x.kind == TrackKind::Video) {
-            t.tracks = k.tracks;
+        t.set_own((own != usual).then_some(own), &p.settings);
+        if k.sheet.tracks.iter().any(|x| x.kind == TrackKind::Video) {
+            t.sheet.tracks = k.sheet.tracks;
         } else {
-            t.tracks.append(k.tracks);
+            t.sheet.tracks.append(k.sheet.tracks);
         }
-        (t.start_tc, t.marks, t.markers) = (k.start_tc, k.marks, k.markers);
+        (t.sheet.start_tc, t.sheet.marks, t.sheet.markers) =
+            (k.sheet.start_tc, k.sheet.marks, k.sheet.markers);
         ids.insert(k.id, t.id.clone());
         p.recent.push(t.id.clone());
         p.timelines.push(t);
@@ -161,10 +162,10 @@ pub fn adopted(p: &mut Project, bin: &str) -> BTreeMap<String, String> {
         }
     };
     for t in p.timelines.iter_mut() {
-        renamed(&mut t.tracks);
+        renamed(&mut t.sheet.tracks);
     }
     for k in p.compounds.iter_mut() {
-        renamed(&mut k.tracks);
+        renamed(&mut k.sheet.tracks);
     }
     renamed(&mut p.draft.tracks);
     synced(p);
@@ -173,6 +174,5 @@ pub fn adopted(p: &mut Project, bin: &str) -> BTreeMap<String, String> {
 
 pub fn shown_subtitles_of(p: &Project, id: &str) -> Option<(SubtitleStyle, Vec<Cue>)> {
     let tl = p.whole_timeline(id)?;
-    let fps = format(p, &tl).fps;
-    shown_subtitles_in(p, &tl.tracks, &tl.subtitles, fps)
+    shown_subtitles_in(p, &tl.sheet.tracks, &tl.subtitles, tl.sheet.fps)
 }

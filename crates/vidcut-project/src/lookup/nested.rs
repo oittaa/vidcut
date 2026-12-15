@@ -43,7 +43,7 @@ pub fn placeable(p: &Project, id: &str) -> Result<i64> {
 
 pub fn span(p: &Project, k: &Compound) -> (i64, i64) {
     let end = end_of(p.compound_tracks(k));
-    let m = &k.marks;
+    let m = &k.sheet.marks;
     (
         m.mark_in.unwrap_or(0).min(end),
         m.mark_out.unwrap_or(end).min(end),
@@ -128,7 +128,7 @@ fn collect_subtitles(
             let Some(k) = p.compound(cid) else {
                 continue;
             };
-            let rates = crate::conform::Rates::new(k.fps, fps);
+            let rates = crate::conform::Rates::new(k.sheet.fps, fps);
             let cut = crate::nesting::stretches(c, TrackKind::Audio);
             let parts = match cut.is_empty() {
                 true => std::slice::from_ref(c),
@@ -145,7 +145,7 @@ fn collect_subtitles(
             }
             let mut inner_tracks = p.compound_tracks(k).clone();
             inner_tracks.retain(|n| crate::nesting::plays_track(k, c, n));
-            collect_subtitles(p, &inner_tracks, k.fps, depth - 1, &mut inner);
+            collect_subtitles(p, &inner_tracks, k.sheet.fps, depth - 1, &mut inner);
             for mut q in inner {
                 if let Some(r) = rates {
                     crate::conform::cue(&mut q, r);

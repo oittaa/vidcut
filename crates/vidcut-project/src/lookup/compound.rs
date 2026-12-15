@@ -16,7 +16,7 @@ pub fn nestable(p: &Project, ids: &[ClipId]) -> HashSet<ClipId> {
 }
 
 pub fn marked(p: &Project, k: &Compound) -> (i64, i64) {
-    let marks = p.compound_sheet(k).marks;
+    let marks = p.compound_contents(k).marks;
     let len = length(p, k);
     (
         marks.mark_in.unwrap_or(0).min(len),
@@ -27,8 +27,8 @@ pub fn marked(p: &Project, k: &Compound) -> (i64, i64) {
 pub fn host_span(p: &Project, k: &Compound, (a, b): (i64, i64)) -> (i64, i64) {
     let to = p.fps();
     (
-        rescale(a, k.fps, to),
-        rescale(b, k.fps, to).min(p.compound_frames(k)),
+        rescale(a, k.sheet.fps, to),
+        rescale(b, k.sheet.fps, to).min(p.compound_frames(k)),
     )
 }
 
@@ -103,11 +103,11 @@ pub fn copied_compounds(p: &Project, clips: &[TrackClip]) -> Vec<Compound> {
         let Some(k) = p.compound(&cid) else {
             continue;
         };
-        let sheet = p.compound_sheet(k);
+        let sheet = p.compound_contents(k);
         pending.extend(sheet.tracks.compounds_held().map(str::to_string));
         let mut copy = k.clone();
-        copy.tracks = sheet.tracks.to_vec().into();
-        copy.marks = sheet.marks.clone();
+        copy.sheet.tracks = sheet.tracks.to_vec().into();
+        copy.sheet.marks = sheet.marks.clone();
         out.push(copy);
     }
     out

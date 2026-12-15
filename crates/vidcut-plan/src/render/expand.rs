@@ -6,8 +6,8 @@ use vidcut_project::error::Result;
 use vidcut_project::model::TrackView;
 use vidcut_project::model::Tracks;
 use vidcut_project::model::{
-    Clip, ClipId, CompositeMode, Compound, Picture, PictureTransition, Project, Section, Track,
-    TrackKind, Transition, Transitions,
+    Clip, ClipId, CompositeMode, Compound, Picture, PictureTransition, Project, Section, Sheet,
+    Track, TrackKind, Transition, Transitions,
 };
 use vidcut_project::nesting::{NESTED, Run, inside, seen, stretches};
 use vidcut_project::shared::Shared;
@@ -159,7 +159,7 @@ pub(super) fn graded_nested(p: &Project, c: &Clip) -> bool {
             .as_deref()
             .is_some_and(|id| vidcut_project::nesting::active_grade(p, id).is_some())
         && p.clip_compound(c)
-            .is_some_and(|k| !k.tracks.is_empty() && k.has_picture())
+            .is_some_and(|k| !k.sheet.tracks.is_empty() && k.has_picture())
 }
 
 pub(super) fn visible(p: &Project, t: TrackView<'_>, c: &Clip) -> bool {
@@ -360,34 +360,34 @@ pub(super) fn offline(p: &Project) -> Option<Project> {
         return None;
     }
     let mut out = p.clone();
-    let open = p.checked_out_compound();
+    let open = p.place_compound();
     slated(out.tracks_mut(), &gone);
     for k in out
         .compounds
         .iter_mut()
         .filter(|k| Some(k.id.as_str()) != open)
     {
-        slated(&mut k.tracks, &gone);
+        slated(&mut k.sheet.tracks, &gone);
     }
     Some(out)
 }
 
 pub(super) fn grouped(p: &Project) -> Option<Project> {
     let mut tracks = (p.tracks().iter())
-        .chain(p.compounds.iter().flat_map(|k| k.tracks.iter()))
+        .chain(p.compounds.iter().flat_map(|k| k.sheet.tracks.iter()))
         .flat_map(|t| t.clips.iter());
     if !tracks.any(|c| vidcut_project::grade::acting(p, c).is_some()) {
         return None;
     }
     let mut out = p.clone();
-    let open = p.checked_out_compound();
+    let open = p.place_compound();
     joined(p, out.tracks_mut(), p.fps());
     for k in out
         .compounds
         .iter_mut()
         .filter(|k| Some(k.id.as_str()) != open)
     {
-        joined(p, &mut k.tracks, k.fps);
+        joined(p, &mut k.sheet.tracks, k.sheet.fps);
     }
     Some(out)
 }
@@ -438,13 +438,13 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
     let mut out = p.clone();
     let host_fps = out.fps();
     let mut compounds = std::mem::take(&mut out.compounds);
-    let open = p.checked_out_compound();
+    let open = p.place_compound();
     for k in compounds.iter_mut().filter(|k| Some(k.id.as_str()) != open) {
-        let rates = Rates::new(k.fps, host_fps);
-        conform::played(p, &mut k.tracks, rates);
+        let rates = Rates::new(k.sheet.fps, host_fps);
+        conform::played(p, &mut k.sheet.tracks, rates);
         if let Some(r) = rates {
             k.frames = r.frame(k.frames);
-            k.fps = host_fps;
+            k.sheet.fps = host_fps;
         }
     }
     out.compounds = compounds;
@@ -452,8 +452,16 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
     let existing: Vec<_> = out
         .compounds
         .iter()
-        .filter(|k| !k.tracks.is_empty())
-        .map(|k| (k.id.clone(), k.fps, k.drop_frame, k.start_tc, k.frames))
+        .filter(|k| !k.sheet.tracks.is_empty())
+        .map(|k| {
+            (
+                k.id.clone(),
+                k.sheet.fps,
+                k.sheet.drop_frame,
+                k.sheet.start_tc,
+                k.frames,
+            )
+        })
         .collect();
     for (cid, fps, drop_frame, start_tc, frames) in existing {
         let hid = out.alloc_compound_id();
@@ -463,13 +471,8 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
             bin: String::new(),
             removed: true,
             sequence_id: hid.clone(),
-            fps,
-            drop_frame,
-            start_tc,
             frames,
-            tracks: Tracks::default(),
-            marks: Default::default(),
-            markers: Default::default(),
+            sheet: Sheet::new(fps, drop_frame, start_tc, Tracks::default()),
             kept_otio: None,
             multicam: false,
             multicam_audio: Default::default(),
@@ -794,7 +797,7 @@ pub(super) fn nested_flat_pieces(
         let mut inner_p = p.clone();
         let (mut inner_tracks, tracks_fps) = p
             .clip_compound(&clip)
-            .map(|k| (p.compound_tracks(k).clone(), k.fps))
+            .map(|k| (p.compound_tracks(k).clone(), k.sheet.fps))
             .unwrap_or_else(|| (Tracks::default(), p.fps()));
         conform::played(p, &mut inner_tracks, Rates::new(tracks_fps, p.fps()));
         *inner_p.tracks_mut() = inner_tracks;

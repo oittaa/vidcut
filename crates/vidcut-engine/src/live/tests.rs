@@ -436,7 +436,7 @@ fn start_nested_live(
     let path = dir.path().join("nested.vidcut");
     let mut p = preview_test_project();
     let mut t1_tl = p.new_timeline("Main".into(), String::new());
-    t1_tl.tracks = std::mem::take(p.tracks_mut());
+    t1_tl.sheet.tracks = std::mem::take(p.tracks_mut());
     let t1 = t1_tl.id.clone();
     p.add_timeline(t1_tl);
     let t2_tl = p.new_timeline("Selects".into(), String::new());

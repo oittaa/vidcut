@@ -3395,7 +3395,7 @@ mod tests {
         still.info.audio.clear();
         assert_eq!(media_mismatch_note(&p, &still, None, false, false), None);
         let mut tl = p.new_timeline("Custom".into(), String::new());
-        tl.own = Some(vidcut_project::model::TimelineSettings {
+        tl.set_format(vidcut_project::model::TimelineSettings {
             fps: vidcut_project::time::Rational::new(24, 1).unwrap(),
             width: 1280,
             height: 720,

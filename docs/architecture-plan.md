@@ -358,8 +358,8 @@ This step is at least three PRs. First the open timeline stays in its place, the
 
 - [x] The open timeline stays in its place. The project only says which one is open.
 - [ ] Code that reads or changes tracks gets the timeline it works on.
-- [ ] Timelines, compound clips and multicam clips use one type for what they all hold: tracks, marks, markers, frame rate and start timecode.
-- [ ] What only one of them has, such as the buses of a timeline or the angles of a multicam clip, stays in its own type.
+- [x] Timelines, compound clips and multicam clips use one type for what they all hold: tracks, marks, markers, frame rate and start timecode.
+- [x] What only one of them has stays in its own type, such as a timeline's buses or a multicam clip's angles.
 - [ ] A clip that plays a timeline points to that timeline. The copy goes.
 - [ ] What a clip plays is one value: media, a timeline, a title, a generator or an adjustment. Compound and multicam clips count as timelines here, and the angle is kept with the timeline.
 - [ ] Opening a timeline stays an undo step, as today.
@@ -367,6 +367,7 @@ This step is at least three PRs. First the open timeline stays in its place, the
 Checked by:
 
 - `check.sh` fails if `check_in` or `check_out` exists, or if `Project` has a field `tracks` or `nested`.
+- `check.sh` fails if `Timeline` or `Compound` has its own field `tracks`, `marks`, `markers`, `fps`, `drop_frame` or `start_tc`.
 - `check.sh` fails if `Clip` has a field `media`, `compound`, `title`, `generator` or `adjustment`.
 
 ## Step 5: The other ids are numbers

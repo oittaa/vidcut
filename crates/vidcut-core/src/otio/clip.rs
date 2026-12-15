@@ -124,7 +124,7 @@ impl Items<'_> {
             Some(k) => {
                 let mut it = stacked(p, k, self.drawn, stacks)?;
                 if let Locations::Bundle(names) = self.locations {
-                    bundle_nested(&mut it["children"], &self.bundled, names, k.fps);
+                    bundle_nested(&mut it["children"], &self.bundled, names, k.sheet.fps);
                 }
                 it
             }
@@ -149,11 +149,9 @@ impl Items<'_> {
             meta["skipped"] = json!(skipped);
         }
         if let Some(k) = k {
-            meta["compound"] = json!(Compound {
-                tracks: Tracks::default(),
-                kept_otio: None,
-                ..k.clone()
-            });
+            let mut k = k.clone();
+            (k.sheet.tracks, k.kept_otio) = (Tracks::default(), None);
+            meta["compound"] = json!(k);
         }
         let markers = (c.markers.iter())
             .map(|x| {

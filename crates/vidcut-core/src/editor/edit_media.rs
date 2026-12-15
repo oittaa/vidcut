@@ -151,7 +151,7 @@ pub(super) fn try_edit(
                     let id = resolve_any_clip(p, clip, playhead)?;
                     if let Some(cid) = p.any_clip(id).and_then(|c| c.compound.clone())
                         && p.compound(&cid)
-                            .is_some_and(|k| k.tracks.is_empty() && k.kept_otio.is_some())
+                            .is_some_and(|k| k.sheet.tracks.is_empty() && k.kept_otio.is_some())
                     {
                         let at = Lookup::default();
                         let mut joined = Joined::kept(p);
@@ -337,13 +337,13 @@ pub(super) fn try_edit(
                         let k = p.pooled_compound(id).expect("found above");
                         (
                             compound_context(p, k, None),
-                            p.compound_sheet(k).marks.clone(),
+                            p.compound_contents(k).marks.clone(),
                         )
                     }
                     MarkTarget::Timeline(id) => {
                         let c = timeline_context(p, id, None).expect("found above");
                         let held = p
-                            .sheets()
+                            .timeline_contents()
                             .find(|(t, _)| t.id == *id)
                             .expect("found above")
                             .1

@@ -9,8 +9,8 @@ use vidcut_commands::{ImportMode, OneOrMany};
 use vidcut_edit::{ops, validate};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
-    Bus, Clip, ClipFilter, ClipId, Compound, Format, Grade, GradeTool, Marker, Marks, Media,
-    MediaInfo, Project, SubtitleTrack, Timeline, TimelineSettings, Transition, Vca,
+    Bus, Clip, ClipFilter, ClipId, Compound, Format, Grade, GradeTool, Marker, Media, MediaInfo,
+    Project, Sheet, SubtitleTrack, Timeline, TimelineSettings, Transition, Vca,
 };
 use vidcut_project::renumber::Moved;
 use vidcut_project::shared::SharedVec;
@@ -303,7 +303,7 @@ pub(super) fn register_imported_compound(
         return id;
     }
     let id = p.alloc_compound_id();
-    let markers = with_new_marker_ids(p, ic.own.as_ref().map_or(&[], |own| &own.markers));
+    let markers = with_new_marker_ids(p, ic.own.as_ref().map_or(&[], |own| &own.sheet.markers));
     let made = match &ic.own {
         Some(own) => Compound {
             id: id.clone(),
@@ -312,8 +312,11 @@ pub(super) fn register_imported_compound(
                 false => joined.bin_for(p, &own.bin),
             },
             frames: own.frames.max(need),
-            tracks: vidcut_project::model::Tracks::default(),
-            markers: markers.into(),
+            sheet: Sheet {
+                tracks: vidcut_project::model::Tracks::default(),
+                markers: markers.into(),
+                ..own.sheet.clone()
+            },
             kept_otio: Some(ic.stack.clone()),
             ..own.clone()
         },
@@ -323,13 +326,8 @@ pub(super) fn register_imported_compound(
             bin: String::new(),
             removed: true,
             sequence_id: ic.sequence_id.clone(),
-            fps: ic.fps,
-            drop_frame: false,
-            start_tc: 0,
             frames,
-            tracks: vidcut_project::model::Tracks::default(),
-            marks: Marks::default(),
-            markers: Default::default(),
+            sheet: Sheet::new(ic.fps, false, 0, vidcut_project::model::Tracks::default()),
             kept_otio: Some(ic.stack.clone()),
             multicam: false,
             multicam_audio: Default::default(),
@@ -581,7 +579,6 @@ impl<'a> Joined<'a> {
             id: _,
             name: _,
             bin: _,
-            start_tc: _,
             own: _,
             mut grade,
             render,
@@ -592,9 +589,7 @@ impl<'a> Joined<'a> {
             automation,
             nested_end: _,
             mut offline_ref,
-            tracks: _,
-            marks: _,
-            markers: _,
+            sheet: _,
             subtitles: _,
         } = source.clone();
         if let Some(g) = grade.as_mut() {
@@ -675,13 +670,12 @@ impl<'a> Joined<'a> {
                 continue;
             };
             let usual = TimelineSettings::of(&p.settings);
-            let own = source
-                .own
-                .unwrap_or_else(|| TimelineSettings::of(&from.settings));
+            let own = source.format(&from.settings);
             self.dress(p, id, source, (own.fps, own.fps));
             let subtitles = with_new_ids(p, &source.subtitles);
             if let Some(t) = p.timelines.iter_mut().find(|t| t.id == *id) {
-                (t.own, t.subtitles) = ((own != usual).then_some(own), subtitles);
+                t.set_own((own != usual).then_some(own), &p.settings);
+                t.subtitles = subtitles;
                 self.filter(t);
             }
         }
@@ -1013,20 +1007,20 @@ pub(super) fn unpack_compound(
     let Some(k) = p.compound(cid).cloned() else {
         return Ok(());
     };
-    if !k.tracks.is_empty() {
+    if !k.sheet.tracks.is_empty() {
         return Ok(());
     }
     let Some(kept) = k.kept_otio.as_ref() else {
         return Ok(());
     };
-    let mut t = stack_imported(kept, None, at.base, k.fps)?;
+    let mut t = stack_imported(kept, None, at.base, k.sheet.fps)?;
     if t.clips.is_empty() {
         return Ok(());
     }
     let ids = nested_media(p, &t.clips, env, at, joined)?;
     let mut inner = Project::new(vidcut_project::model::Settings {
-        fps: k.fps,
-        drop_frame: k.counts_drop_frame(),
+        fps: k.sheet.fps,
+        drop_frame: k.sheet.counts_drop_frame(),
         ..p.flat_settings()
     });
     inner.media = std::mem::take(&mut p.media);
@@ -1066,10 +1060,10 @@ pub(super) fn unpack_compound(
     let tracks = std::mem::take(inner.tracks_mut());
     let inner_end = vidcut_project::nesting::end_of(&tracks);
     if let Some(target) = p.compound_mut(cid) {
-        target.tracks = tracks;
+        target.sheet.tracks = tracks;
         target.frames = target.frames.max(inner_end);
         for m in inner.markers() {
-            let same = target.markers.iter().any(|x| {
+            let same = target.sheet.markers.iter().any(|x| {
                 x.at == m.at
                     && x.duration == m.duration
                     && x.name == m.name
@@ -1077,7 +1071,7 @@ pub(super) fn unpack_compound(
                     && x.note == m.note
             });
             if !same {
-                target.markers.push(m.clone());
+                target.sheet.markers.push(m.clone());
             }
         }
     }
@@ -1112,21 +1106,22 @@ pub(super) fn fill_contents(
 ) {
     let ids: HashSet<ClipId> = ids.iter().copied().collect();
     let mut seen = HashSet::new();
-    let pending: Vec<(String, String)> = p
-        .tracks()
-        .every_clip()
-        .filter(|c| ids.contains(&c.id))
-        .filter_map(|c| {
-            let cid = c.compound.as_ref()?;
-            let k = p.compound(cid)?;
-            (k.tracks.is_empty() && k.kept_otio.is_some() && seen.insert(cid.clone())).then(|| {
-                (
-                    cid.clone(),
-                    p.clip_name(c).unwrap_or_else(|| c.id.to_string()),
-                )
+    let pending: Vec<(String, String)> =
+        p.tracks()
+            .every_clip()
+            .filter(|c| ids.contains(&c.id))
+            .filter_map(|c| {
+                let cid = c.compound.as_ref()?;
+                let k = p.compound(cid)?;
+                (k.sheet.tracks.is_empty() && k.kept_otio.is_some() && seen.insert(cid.clone()))
+                    .then(|| {
+                        (
+                            cid.clone(),
+                            p.clip_name(c).unwrap_or_else(|| c.id.to_string()),
+                        )
+                    })
             })
-        })
-        .collect();
+            .collect();
     for (cid, label) in pending {
         if let Err(e) = unpack_compound(p, &cid, env, at, 8, joined, warnings) {
             warnings.push(format!(
@@ -1206,7 +1201,7 @@ pub(super) fn decompose(
         }
     }
     if p.compound(&cid)
-        .is_some_and(|k| k.tracks.is_empty() && k.kept_otio.is_some())
+        .is_some_and(|k| k.sheet.tracks.is_empty() && k.kept_otio.is_some())
     {
         unpack_compound(p, &cid, env, at, 8, joined, warnings)?;
     }
@@ -1403,19 +1398,25 @@ pub(super) fn import_timeline(p: &mut Project, import: &Import, env: &dyn Env) -
             });
             let alone = p.timelines.len() <= usize::from(made) + usize::from(kept);
             let drop = drop && t.fps.has_drop_frame();
-            match p.timeline_mut().and_then(|t| t.own.as_mut()) {
-                Some(own) if adopt_rate => {
-                    own.fps = t.fps;
-                    own.drop_frame |= drop;
+            match p.timeline().map(|tl| tl.own.is_some()) {
+                Some(true) => {
+                    if adopt_rate && let Some(tl) = p.timeline_mut() {
+                        tl.sheet.fps = t.fps;
+                        tl.sheet.drop_frame &= t.fps.has_drop_frame();
+                        tl.sheet.drop_frame |= drop;
+                    }
                 }
-                Some(_) => {}
-                None if adopt_rate && alone => {
+                _ if adopt_rate && alone => {
                     let rate = p.settings.fps;
                     p.settings.set_fps(t.fps);
                     p.settings.drop_frame |= drop;
                     groups_to_rate(p, rate);
+                    let now = (p.settings.fps, p.settings.drop_frame);
+                    if let Some(tl) = p.timeline_mut() {
+                        (tl.sheet.fps, tl.sheet.drop_frame) = now;
+                    }
                 }
-                None => {}
+                _ => {}
             }
             p.set_start_tc(t.start_tc);
             p.settings.auto_format = false;
@@ -1770,7 +1771,7 @@ mod tests {
         }}));
         let doc = otio::export(f.editor.project(), "t", None, otio::Locations::Absolute).unwrap();
         let mut p = f.editor.project().clone();
-        p.settings.set_fps(Rational::new(50, 1).unwrap());
+        p.set_open_fps(Rational::new(50, 1).unwrap());
         let mut kept = otio::import(&doc, None).unwrap();
         let ids: MediaIds = kept
             .clips

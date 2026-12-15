@@ -16,10 +16,10 @@ use vidcut_project::dirs::windows_absolute;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::lru::Lru;
 use vidcut_project::model::{
-    Album, Clip, ClipFilter, ClipId, ColorGroup, Compound, Cue, Draft, Grade, Kept, Marker, Marks,
-    Media, MediaPool, Memory, NextIds, OpenCompound, PathSample, Project, RenderJob, RenderRange,
-    Settings, SharedNode, Speakers, Still, SubtitleStyle, SubtitleTrack, SyncGroup, TapeMarks,
-    Timeline, TimelineSettings, Tool, Track, TrackKind, TrackView, Tracks, Transition,
+    Album, Canvas, Clip, ClipFilter, ClipId, ColorGroup, Compound, Cue, Draft, Grade, Kept, Marker,
+    Marks, Media, MediaPool, Memory, NextIds, OpenCompound, PathSample, Project, RenderJob,
+    RenderRange, Settings, SharedNode, Sheet, Speakers, Still, SubtitleStyle, SubtitleTrack,
+    SyncGroup, TapeMarks, Timeline, Tool, Track, TrackKind, TrackView, Tracks, Transition,
     VoiceIsolation,
 };
 use vidcut_project::shared::SharedVec;
@@ -275,8 +275,10 @@ struct TimelineRow<'a> {
     id: Cow<'a, str>,
     name: Cow<'a, str>,
     bin: Cow<'a, str>,
+    fps: vidcut_project::time::Rational,
+    drop_frame: bool,
     start_tc: i64,
-    own: Option<TimelineSettings>,
+    own: Option<Canvas>,
     grade: Cow<'a, Option<Grade>>,
     render: RenderRange,
     clip_filter: Cow<'a, ClipFilter>,
@@ -296,7 +298,6 @@ impl<'a> TimelineRow<'a> {
             id,
             name,
             bin,
-            start_tc,
             own,
             grade,
             render,
@@ -307,15 +308,23 @@ impl<'a> TimelineRow<'a> {
             automation,
             nested_end,
             offline_ref,
-            tracks: _,
-            marks,
-            markers,
+            sheet:
+                Sheet {
+                    fps,
+                    drop_frame,
+                    start_tc,
+                    tracks: _,
+                    marks,
+                    markers,
+                },
             subtitles: _,
         } = t;
         Self {
             id: Cow::Borrowed(id.as_str()),
             name: Cow::Borrowed(name.as_str()),
             bin: Cow::Borrowed(bin.as_str()),
+            fps: *fps,
+            drop_frame: *drop_frame,
             start_tc: *start_tc,
             own: *own,
             grade: Cow::Borrowed(grade),
@@ -364,13 +373,16 @@ impl<'a> CompoundRow<'a> {
             bin,
             removed,
             sequence_id,
-            fps,
-            drop_frame,
-            start_tc,
             frames,
-            tracks: _,
-            marks,
-            markers,
+            sheet:
+                Sheet {
+                    fps,
+                    drop_frame,
+                    start_tc,
+                    tracks: _,
+                    marks,
+                    markers,
+                },
             kept_otio,
             multicam,
             multicam_audio,
@@ -1199,7 +1211,6 @@ fn load_project_from_conn(
                 id: tr.id.into_owned(),
                 name: tr.name.into_owned(),
                 bin: tr.bin.into_owned(),
-                start_tc: tr.start_tc,
                 own: tr.own,
                 grade: tr.grade.into_owned(),
                 render: tr.render,
@@ -1210,9 +1221,14 @@ fn load_project_from_conn(
                 automation: tr.automation,
                 nested_end: tr.nested_end,
                 offline_ref: tr.offline_ref.into_owned(),
-                tracks: tracks.into(),
-                marks: tr.marks.into_owned(),
-                markers: tr.markers.into_owned().into(),
+                sheet: Sheet {
+                    fps: tr.fps,
+                    drop_frame: tr.drop_frame,
+                    start_tc: tr.start_tc,
+                    tracks: tracks.into(),
+                    marks: tr.marks.into_owned(),
+                    markers: tr.markers.into_owned().into(),
+                },
                 subtitles: subtitles.into(),
             });
         }
@@ -1240,13 +1256,15 @@ fn load_project_from_conn(
                 bin: kr.bin.into_owned(),
                 removed: kr.removed,
                 sequence_id: kr.sequence_id.into_owned(),
-                fps: kr.fps,
-                drop_frame: kr.drop_frame,
-                start_tc: kr.start_tc,
                 frames: kr.frames,
-                tracks: tracks.into(),
-                marks: kr.marks.into_owned(),
-                markers: kr.markers.into_owned().into(),
+                sheet: Sheet {
+                    fps: kr.fps,
+                    drop_frame: kr.drop_frame,
+                    start_tc: kr.start_tc,
+                    tracks: tracks.into(),
+                    marks: kr.marks.into_owned(),
+                    markers: kr.markers.into_owned().into(),
+                },
                 kept_otio: kr.kept_otio.into_owned(),
                 multicam: kr.multicam,
                 multicam_audio: kr.multicam_audio,
@@ -1457,8 +1475,8 @@ fn sync_timelines(
         sync_tracks(
             tx,
             &owner,
-            old_t.map(|t| &t.tracks),
-            &new_t.tracks,
+            old_t.map(|t| &t.sheet.tracks),
+            &new_t.sheet.tracks,
             blob_hashes,
         )?;
         sync_subtitles(tx, &new_t.id, old_t.map(|t| &t.subtitles), &new_t.subtitles)?;
@@ -1507,7 +1525,7 @@ fn sync_compounds(
     for (ord, new_k) in new.compounds.iter().enumerate() {
         let row = CompoundRow::of(new_k);
         let old_entry = (old_map.get(new_k.id.as_str()).copied())
-            .map(|(old_ord, old_k)| (old_ord, CompoundRow::of(old_k), &old_k.tracks));
+            .map(|(old_ord, old_k)| (old_ord, CompoundRow::of(old_k), &old_k.sheet.tracks));
         if old_entry
             .as_ref()
             .is_none_or(|(old_ord, old_row, _)| *old_ord != ord || *old_row != row)
@@ -1524,7 +1542,7 @@ fn sync_compounds(
             tx,
             &owner,
             old_entry.map(|(_, _, t)| t),
-            &new_k.tracks,
+            &new_k.sheet.tracks,
             blob_hashes,
         )?;
     }

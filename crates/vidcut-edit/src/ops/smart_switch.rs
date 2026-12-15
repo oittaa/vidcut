@@ -672,7 +672,7 @@ fn sample_angles(
     let tracks = p.compound_tracks(k);
     let any_solo = tracks.iter().any(|t| t.kind == TrackKind::Audio && t.solo);
     let host_fps = p.fps();
-    let k_fps = k.fps.as_f64().max(1.0);
+    let k_fps = k.sheet.fps.as_f64().max(1.0);
     let step = k_fps / host_fps.as_f64().max(1.0);
     let mut envelopes: HashMap<(String, u32), Arc<SoundEnvelope>> = HashMap::new();
     let mut activities = vec![vec![0.0f32; span_frames]; count];
@@ -704,7 +704,7 @@ fn sample_angles(
             let Some(outer) = covering_clip(piece_clips, t) else {
                 continue;
             };
-            let inner = vidcut_project::time::rescale(outer.source_at(t), host_fps, k.fps);
+            let inner = vidcut_project::time::rescale(outer.source_at(t), host_fps, k.sheet.fps);
             let Some(ac) = track.top_at(inner) else {
                 continue;
             };
@@ -741,13 +741,13 @@ fn sample_faces(
     let count = angle_count(p, lead).unwrap_or(0) as usize;
     let tracks = p.compound_tracks(k);
     let host_fps = p.fps();
-    let k_fps = k.fps.as_f64().max(1.0);
+    let k_fps = k.sheet.fps.as_f64().max(1.0);
     let every = face_step(settings);
     let (mut inner_lo, mut inner_hi) = (i64::MAX, i64::MIN);
     for f in 0..span_frames {
         let t = span_start + f as i64;
         if let Some(outer) = covering_clip(piece_clips, t) {
-            let inner = vidcut_project::time::rescale(outer.source_at(t), host_fps, k.fps);
+            let inner = vidcut_project::time::rescale(outer.source_at(t), host_fps, k.sheet.fps);
             inner_lo = inner_lo.min(inner);
             inner_hi = inner_hi.max(inner + 1);
         }
@@ -797,7 +797,7 @@ fn sample_faces(
             let Some(outer) = covering_clip(piece_clips, t) else {
                 continue;
             };
-            let inner = vidcut_project::time::rescale(outer.source_at(t), host_fps, k.fps);
+            let inner = vidcut_project::time::rescale(outer.source_at(t), host_fps, k.sheet.fps);
             let Some(ci) = track.clip_at(inner) else {
                 continue;
             };
@@ -1160,12 +1160,13 @@ pub fn looks(
             .max()
             .unwrap_or_else(|| lead.end());
         let span_frames = (span_end - span_start).max(0) as usize;
-        let k_fps = k.fps.as_f64().max(1.0);
+        let k_fps = k.sheet.fps.as_f64().max(1.0);
         let (mut inner_lo, mut inner_hi) = (i64::MAX, i64::MIN);
         for f in 0..span_frames {
             let t = span_start + f as i64;
             if let Some(outer) = covering_clip(&piece_clips, t) {
-                let inner = vidcut_project::time::rescale(outer.source_at(t), host_fps, k.fps);
+                let inner =
+                    vidcut_project::time::rescale(outer.source_at(t), host_fps, k.sheet.fps);
                 inner_lo = inner_lo.min(inner);
                 inner_hi = inner_hi.max(inner + 1);
             }

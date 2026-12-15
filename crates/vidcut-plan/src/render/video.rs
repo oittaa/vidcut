@@ -1573,7 +1573,7 @@ pub fn image_of(m: &Media) -> Option<Image> {
 pub(crate) fn plays_inside(p: &Project, c: &Clip) -> bool {
     c.video
         && p.clip_compound(c).is_some_and(|k| {
-            !k.tracks.is_empty()
+            !k.sheet.tracks.is_empty()
                 && k.has_picture()
                 && vidcut_project::nesting::active_grade(p, &k.id).is_none()
         })

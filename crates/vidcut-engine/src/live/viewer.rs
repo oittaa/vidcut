@@ -404,7 +404,7 @@ impl Live {
             let k = p
                 .compound(tid)
                 .ok_or_else(|| Error::not_found(format!("no timeline {tid}")))?;
-            let to = |x: i64| vidcut_project::time::rescale(x, p.fps(), k.fps);
+            let to = |x: i64| vidcut_project::time::rescale(x, p.fps(), k.sheet.fps);
             let whole = Marks {
                 mark_in: Some(to(lo)),
                 mark_out: Some(to(hi)),
@@ -417,7 +417,7 @@ impl Live {
                 )));
             }
             let first_at = |f: i64| {
-                let b = vidcut_project::time::rescale(f, k.fps, p.fps());
+                let b = vidcut_project::time::rescale(f, k.sheet.fps, p.fps());
                 (b - 2..=b + 2).find(|&x| to(x) >= f).unwrap_or(b)
             };
             (
@@ -823,7 +823,7 @@ impl Live {
                 .ok_or_else(|| Error::invalid(format!("{id} plays no file")))?;
             let marks = nested_timeline_marks(p, c, k);
             let mark_in = marks.mark_in.unwrap_or(0);
-            let lined = vidcut_project::time::rescale(c.source_at(playhead), p.fps(), k.fps);
+            let lined = vidcut_project::time::rescale(c.source_at(playhead), p.fps(), k.sheet.fps);
             let position = match at {
                 Some(t) => {
                     let base = vidcut_core::editor::timeline_context(p, tid, Some(lined))
@@ -1080,8 +1080,11 @@ impl Live {
         let open = self.project.as_ref().ok_or_else(no_project)?;
         let p = open.project();
         let held = match (&source.compound, &source.timeline) {
-            (Some(k), _) => p.pooled_compound(k).map(|k| p.compound_sheet(k).marks),
-            (None, Some(t)) => p.sheets().find(|(tl, _)| tl.id == *t).map(|(_, s)| s.marks),
+            (Some(k), _) => p.pooled_compound(k).map(|k| p.compound_contents(k).marks),
+            (None, Some(t)) => p
+                .timeline_contents()
+                .find(|(tl, _)| tl.id == *t)
+                .map(|(_, s)| s.marks),
             (None, None) => p.media(&source.media).map(|m| &m.marks),
         };
         if held != Some(&source.marks) {
@@ -1690,12 +1693,10 @@ impl Live {
                 let (rate, drop) = p.clip_rate(m);
                 (rate, drop, 0)
             }
-            (None, Some(k), _, _) => (k.fps, k.counts_drop_frame(), 0),
+            (None, Some(k), _, _) => (k.sheet.fps, k.sheet.counts_drop_frame(), 0),
             (None, None, Some(t), Some(p)) => {
-                let own = t
-                    .own
-                    .unwrap_or_else(|| vidcut_project::model::TimelineSettings::of(&p.settings));
-                (own.fps, own.counts_drop_frame(), t.start_tc)
+                let own = t.format(&p.settings);
+                (own.fps, own.counts_drop_frame(), t.sheet.start_tc)
             }
             _ => (fps, drop, 0),
         };
@@ -1735,7 +1736,7 @@ impl Live {
             Some(SourceContent::Compound(k)) => {
                 source["compound"] = json!(k);
                 if let (Some(c), Some(p)) = (shown_compound, p) {
-                    source["marks"] = json!(p.compound_sheet(c).marks);
+                    source["marks"] = json!(p.compound_contents(c).marks);
                 }
                 source["source_frame"] = json!(position);
                 None
@@ -1754,7 +1755,7 @@ impl Live {
                 source["timeline"] = json!(id);
                 if let (Some(t), Some(p)) = (shown_timeline, p) {
                     source["name"] = json!(t.name);
-                    if let Some((_, sheet)) = p.sheets().find(|(tl, _)| tl.id == t.id) {
+                    if let Some((_, sheet)) = p.timeline_contents().find(|(tl, _)| tl.id == t.id) {
                         source["marks"] = json!(sheet.marks);
                     }
                 }

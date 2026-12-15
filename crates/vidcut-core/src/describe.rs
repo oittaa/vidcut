@@ -46,7 +46,7 @@ pub(crate) fn describe_at(
             let k = d.pooled_compound();
             d.marks_set(
                 format!("Source marks of {}", d.source_name()),
-                k.zip(project).map(|(k, p)| p.compound_sheet(k).marks),
+                k.zip(project).map(|(k, p)| p.compound_contents(k).marks),
                 None,
             )
         }
@@ -54,7 +54,9 @@ pub(crate) fn describe_at(
             let marks = params["timeline"].as_str().and_then(|q| {
                 let p = project?;
                 let id = lookup::timelines::find(p, q).ok()?;
-                p.sheets().find(|(t, _)| t.id == id).map(|(_, s)| s.marks)
+                p.timeline_contents()
+                    .find(|(t, _)| t.id == id)
+                    .map(|(_, s)| s.marks)
             });
             d.marks_set(format!("Source marks of {}", d.source_name()), marks, None)
         }

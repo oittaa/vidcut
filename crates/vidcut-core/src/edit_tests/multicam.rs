@@ -93,6 +93,7 @@ fn multicam_subtracks_use_adaptive_k_and_empty_adaptive_2() {
     let cid = made["compound"].as_str().unwrap();
     let k = ed.project().compound(cid).unwrap();
     let audio: Vec<(TrackFormat, usize)> = k
+        .sheet
         .tracks
         .iter()
         .filter(|t| t.kind == TrackKind::Audio)
@@ -219,6 +220,7 @@ fn multicam_reference_audio_copies_angle_one() {
         .to_string();
     let ref_k = ed.project().compound(&ref_id).unwrap();
     let ref_audio_tracks: Vec<(TrackFormat, String)> = ref_k
+        .sheet
         .tracks
         .iter()
         .filter(|t| t.kind == TrackKind::Audio)
@@ -348,8 +350,9 @@ fn multicam_deep_copies_source_markers_to_video_and_audio_subtracks() {
         json!({ "media": &id, "at": "80f", "name": "Later" }),
     );
     let k = ed.project().compound(&cid).unwrap();
-    assert!(k.markers.is_empty());
+    assert!(k.sheet.markers.is_empty());
     let v_marks: Vec<(&str, i64)> = k
+        .sheet
         .tracks
         .at(0)
         .clips
@@ -359,6 +362,7 @@ fn multicam_deep_copies_source_markers_to_video_and_audio_subtracks() {
         .map(|m| (m.name.as_str(), m.at))
         .collect();
     let a_marks: Vec<(&str, i64)> = k
+        .sheet
         .tracks
         .at(1)
         .clips
@@ -667,12 +671,12 @@ fn multicam_otio_unpack_restores_clip_markers_and_decompose_preserves_channels()
     let mut ed2 = Editor::new(Project::new(Settings::default()), Default::default());
     ok(&mut ed2, &env, "timeline.import", json!({ "otio": doc }));
     let k2 = &ed2.project().compounds[0];
-    assert!(k2.markers.is_empty());
-    assert_eq!(k2.tracks.at(0).clips[0].markers.len(), 1);
-    assert_eq!(k2.tracks.at(0).clips[0].markers[0].at, 15);
-    assert_eq!(k2.tracks.at(0).clips[0].markers[0].name, "Cue");
-    assert_eq!(k2.tracks.at(2).clips[0].markers.len(), 1);
-    assert_eq!(k2.tracks.at(2).clips[0].markers[0].at, 15);
+    assert!(k2.sheet.markers.is_empty());
+    assert_eq!(k2.sheet.tracks.at(0).clips[0].markers.len(), 1);
+    assert_eq!(k2.sheet.tracks.at(0).clips[0].markers[0].at, 15);
+    assert_eq!(k2.sheet.tracks.at(0).clips[0].markers[0].name, "Cue");
+    assert_eq!(k2.sheet.tracks.at(2).clips[0].markers.len(), 1);
+    assert_eq!(k2.sheet.tracks.at(2).clips[0].markers[0].at, 15);
     let v1_id = ed.project().track("V1").unwrap().clips[0].id;
     ok(&mut ed, &env, "edit.decompose", json!({ "clips": [v1_id] }));
     assert_eq!(
@@ -805,7 +809,15 @@ fn multicam_copied_markers_rescale_duration_across_fps_and_conform() {
         .as_str()
         .unwrap()
         .to_string();
-    let mut clip = ed.project().compound(&cid).unwrap().tracks.at(0).clips[0].clone();
+    let mut clip = ed
+        .project()
+        .compound(&cid)
+        .unwrap()
+        .sheet
+        .tracks
+        .at(0)
+        .clips[0]
+        .clone();
     assert_eq!((clip.markers[0].at, clip.markers[0].duration), (2, 2));
     let r = vidcut_project::conform::Rates::new(
         Rational::new(24, 1).unwrap(),

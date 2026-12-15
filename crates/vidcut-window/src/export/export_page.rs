@@ -964,7 +964,7 @@ impl Workspace {
                         .time_context(None)
                         .range(r)
                         .map_or(0, |(a, b)| (b - a).max(0)),
-                    None => tp.sheet().end(),
+                    None => tp.contents().end(),
                 };
                 let base_dir = qj
                     .export
@@ -1440,9 +1440,10 @@ impl Workspace {
             return Vec::new();
         };
         let t = p.timelines.iter().find(|t| t.id == j.timeline);
-        let f = t
-            .and_then(|t| t.own)
-            .unwrap_or_else(|| vidcut_project::model::TimelineSettings::of(&p.settings));
+        let f = t.map_or_else(
+            || vidcut_project::model::TimelineSettings::of(&p.settings),
+            |t| t.format(&p.settings),
+        );
         let name =
             (j.export.preset.as_deref()).unwrap_or(vidcut_project::export::usual_preset(&j.export));
         let preset = (self.export.presets.iter())

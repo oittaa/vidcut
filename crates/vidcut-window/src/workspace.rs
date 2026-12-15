@@ -2404,7 +2404,11 @@ impl Workspace {
 
     pub(crate) fn timeline_frames(&self, id: &str) -> i64 {
         self.project()
-            .and_then(|p| p.sheets().find(|(t, _)| t.id == id).map(|(_, s)| s.end()))
+            .and_then(|p| {
+                p.timeline_contents()
+                    .find(|(t, _)| t.id == id)
+                    .map(|(_, s)| s.end())
+            })
             .unwrap_or(0)
     }
 

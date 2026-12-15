@@ -41,7 +41,7 @@ fn found<'a>(p: &'a Project, pg: &'a PowerGrades, id: &str) -> Result<(&'a Still
 }
 
 pub fn open_timeline(p: &Project) -> Result<String> {
-    p.checked_out_timeline()
+    p.place_timeline()
         .map(str::to_string)
         .ok_or_else(|| Error::invalid("a still is of a timeline: close the compound clip first"))
 }
@@ -1114,7 +1114,7 @@ pub fn import_stills(
         true => env.powergrades_dir(),
         false => env.stills_dir(),
     };
-    let timeline = p.checked_out_timeline().unwrap_or_default().to_string();
+    let timeline = p.place_timeline().unwrap_or_default().to_string();
     let mut prepared = Vec::with_capacity(groups.len());
     for g in groups {
         let drx = g.drx.or_else(|| {

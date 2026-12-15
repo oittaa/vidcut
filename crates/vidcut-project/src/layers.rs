@@ -228,25 +228,25 @@ pub fn rows(t: TrackView<'_>) -> Tracks {
 
 pub fn flattened(p: &Project) -> Option<Project> {
     let any = |ts: &Tracks| ts.iter().any(|t| !t.layers.is_empty());
-    if !any(p.tracks()) && !p.compounds.iter().any(|k| any(&k.tracks)) {
+    if !any(p.tracks()) && !p.compounds.iter().any(|k| any(&k.sheet.tracks)) {
         return None;
     }
     let mut out = p.clone();
     for ti in 0..out.tracks().len() {
         flatten_track(&mut out, ti, true);
     }
-    let open = p.checked_out_compound();
+    let open = p.place_compound();
     for k in 0..out.compounds.len() {
-        if Some(out.compounds[k].id.as_str()) == open || !any(&out.compounds[k].tracks) {
+        if Some(out.compounds[k].id.as_str()) == open || !any(&out.compounds[k].sheet.tracks) {
             continue;
         }
-        let mut tracks = std::mem::take(&mut out.compounds[k].tracks);
+        let mut tracks = std::mem::take(&mut out.compounds[k].sheet.tracks);
         std::mem::swap(out.tracks_mut(), &mut tracks);
         for ti in 0..out.tracks().len() {
             flatten_track(&mut out, ti, true);
         }
         std::mem::swap(out.tracks_mut(), &mut tracks);
-        out.compounds[k].tracks = tracks;
+        out.compounds[k].sheet.tracks = tracks;
     }
     Some(out)
 }

@@ -10,7 +10,7 @@ use vidcut_project::dirs::{absolute_elsewhere, is_drive, windows_absolute};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
     Clip, ClipFilter, ClipId, Compound, Draft, Files, ImageSequence, Kept, Keyframe, Marker, Media,
-    MediaPool, Project, Section, Settings, Speed, Timeline, TimelineSettings, Title, Track,
+    MediaPool, Project, Section, Settings, Sheet, Speed, Timeline, TimelineSettings, Title, Track,
     TrackKind, TrackView, Tracks, Vca,
 };
 use vidcut_project::otio_json::{
@@ -220,7 +220,7 @@ fn written_compound(p: &Project, k: &Compound, locations: Locations) -> Compound
             .filter(|id| names.contains_key(*id))
             .filter_map(|id| p.media(id))
             .collect();
-        bundle_nested(kept.make_mut(), &bundled, names, k.fps);
+        bundle_nested(kept.make_mut(), &bundled, names, k.sheet.fps);
     }
     out
 }
@@ -857,12 +857,13 @@ fn part(p: &Project, name: &str, (a, b): (i64, i64), locations: Locations) -> Re
     );
     let mut grade = p.timeline_grade().cloned();
     grade.iter_mut().for_each(|g| g.renumber(&Moved(-a)));
+    let f = p.format();
+    let own = (f != TimelineSettings::of(&p.settings)).then_some(f.canvas());
     let timeline = Timeline {
         id: id.clone(),
         name: name.to_string(),
         bin: open.map(|t| t.bin.clone()).unwrap_or_default(),
-        start_tc: p.start_tc() + a,
-        own: (p.format() != TimelineSettings::of(&p.settings)).then(|| p.format()),
+        own,
         grade,
         render: open.map(|t| t.render).unwrap_or_default(),
         clip_filter: open.map(|t| t.clip_filter.clone()).unwrap_or_default(),
@@ -877,9 +878,10 @@ fn part(p: &Project, name: &str, (a, b): (i64, i64), locations: Locations) -> Re
         automation: open.is_some_and(|t| t.automation),
         nested_end: None,
         offline_ref: p.offline_ref().cloned(),
-        tracks: Tracks::default(),
-        marks: p.marks().within((a, b)),
-        markers: Default::default(),
+        sheet: Sheet {
+            marks: p.marks().within((a, b)),
+            ..Sheet::new(f.fps, f.drop_frame, p.start_tc() + a, Tracks::default())
+        },
         subtitles: vidcut_edit::ops::subtitles::within(p.subtitles(), (a, b)),
     };
     let timelines: Vec<Timeline> = std::iter::once(timeline)
@@ -1093,7 +1095,7 @@ fn audio_type_read(s: &str) -> Option<vidcut_project::model::TrackFormat> {
 fn compound_of(item: &Value, host_fps: Rational) -> ImportedCompound {
     let own = read_json(&item["metadata"][VIDCUT]["compound"])
         .filter(|k: &Compound| values::compound(k).is_empty());
-    let fps = (own.as_ref().map(|k| k.fps))
+    let fps = (own.as_ref().map(|k| k.sheet.fps))
         .or_else(|| {
             item["metadata"][EDITOR]["Sequence Fps"]
                 .as_f64()
@@ -1144,19 +1146,19 @@ fn stack_for(
 ) -> Result<Value> {
     let tracks = p.compound_tracks(k);
     if tracks.is_empty()
-        && k.marks.is_empty()
+        && k.sheet.marks.is_empty()
         && let Some(kept) = &k.kept_otio
     {
         return Ok((**kept).clone());
     }
     let frames = k.frames.max(vidcut_project::nesting::end_of(tracks));
     let mut inner = Project::new(Settings {
-        fps: k.fps,
-        drop_frame: k.counts_drop_frame(),
+        fps: k.sheet.fps,
+        drop_frame: k.sheet.counts_drop_frame(),
         ..p.flat_settings()
     });
     *inner.tracks_mut() = tracks.clone();
-    *inner.marks_mut() = k.marks.clone();
+    *inner.marks_mut() = k.sheet.marks.clone();
     inner.media = p.media.clone();
     inner.compounds = p
         .compounds
@@ -1193,7 +1195,7 @@ fn stack_for(
     meta.remove(VIDCUT);
     stack["metadata"] = Value::Object(meta);
     stack["metadata"][EDITOR]["Sequence Type"] = json!(compound_kind(p, k));
-    stack["metadata"][EDITOR]["Sequence Fps"] = json!(k.fps.as_f64());
+    stack["metadata"][EDITOR]["Sequence Fps"] = json!(k.sheet.fps.as_f64());
     if let Some(o) = stack.as_object_mut() {
         for key in ["source_range", "effects", "markers"] {
             o.remove(key);

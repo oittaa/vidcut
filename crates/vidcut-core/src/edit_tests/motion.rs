@@ -581,6 +581,7 @@ fn timeline_duplicate_remaps_follow_clip_ids() {
     let tid = dup.result["id"].as_str().unwrap();
     let copy = f.editor.project().whole_timeline(tid).unwrap();
     let mut video = copy
+        .sheet
         .tracks
         .iter()
         .filter(|t| t.kind == vidcut_project::model::TrackKind::Video);

@@ -5,10 +5,11 @@ use serde_json::{Value, json};
 
 use crate::{Client, ClientKind};
 use vidcut_project::model::{
-    Clip, ClipId, Cue, Marks, Project, Sheet, Spot, SubtitleTrack, TimelineSettings, Track,
-    TrackView, Tracks, Transition, Transitions,
+    Canvas, Clip, ClipId, Contents, Cue, Marks, Project, Spot, SubtitleTrack, Track, TrackView,
+    Tracks, Transition, Transitions,
 };
 use vidcut_project::shared::{Shared, SharedVec};
+use vidcut_project::time::Rational;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Span {
@@ -478,7 +479,7 @@ pub fn places(before: &Project, after: &Project) -> (Vec<ClipId>, Vec<Span>) {
         }
     }
     if before.subtitles() != after.subtitles() {
-        let (qa, qb) = (cues(before.sheet()), cues(after.sheet()));
+        let (qa, qb) = (cues(before.contents()), cues(after.contents()));
         let mut hits: Vec<(&str, &Cue)> = Vec::new();
         for (id, (track, c)) in &qa {
             match qb.get(id) {
@@ -509,7 +510,7 @@ pub fn places(before: &Project, after: &Project) -> (Vec<ClipId>, Vec<Span>) {
     (clips, merged(spans))
 }
 
-fn cues<'a>(p: Sheet<'a>) -> HashMap<&'a str, (&'a str, &'a Cue)> {
+fn cues<'a>(p: Contents<'a>) -> HashMap<&'a str, (&'a str, &'a Cue)> {
     p.subtitles
         .iter()
         .flat_map(|t| t.cues.iter().map(|c| (c.id.as_str(), (t.id.as_str(), c))))
@@ -693,7 +694,7 @@ impl Since {
 pub fn since(before: &Project, after: &Project) -> Since {
     let (a, b) = (sheets_of(before), sheets_of(after));
     let (empty, no_tracks) = (Marks::default(), Tracks::default());
-    let none = Sheet {
+    let none = Contents {
         tracks: &no_tracks,
         marks: &empty,
         markers: &[],
@@ -733,8 +734,8 @@ pub fn since(before: &Project, after: &Project) -> Since {
 type Head = (
     String,
     String,
-    i64,
-    Option<TimelineSettings>,
+    (Rational, bool, i64),
+    Option<Canvas>,
     Option<vidcut_project::model::Grade>,
     Option<vidcut_project::model::OfflineRef>,
 );
@@ -747,7 +748,7 @@ fn heads(p: &Project) -> Vec<(String, Head)> {
                 (
                     t.name.clone(),
                     t.bin.clone(),
-                    t.start_tc,
+                    (t.sheet.fps, t.sheet.drop_frame, t.sheet.start_tc),
                     t.own,
                     t.grade.clone(),
                     t.offline_ref.clone(),
@@ -757,22 +758,25 @@ fn heads(p: &Project) -> Vec<(String, Head)> {
         .collect()
 }
 
-fn sheet_in<'a>(list: &[(String, Sheet<'a>)], id: &str) -> Option<Sheet<'a>> {
+fn sheet_in<'a>(list: &[(String, Contents<'a>)], id: &str) -> Option<Contents<'a>> {
     list.iter().find(|(t, _)| t == id).map(|(_, s)| *s)
 }
 
-fn sheets_of(p: &Project) -> Vec<(String, Sheet<'_>)> {
-    let mut out: Vec<(String, Sheet<'_>)> = match p.timelines.is_empty() {
-        true if p.compound_path.is_empty() => vec![(String::new(), p.sheet())],
+fn sheets_of(p: &Project) -> Vec<(String, Contents<'_>)> {
+    let mut out: Vec<(String, Contents<'_>)> = match p.timelines.is_empty() {
+        true if p.compound_path.is_empty() => vec![(String::new(), p.contents())],
         true => Vec::new(),
-        false => p.sheets().map(|(t, s)| (t.id.clone(), s)).collect(),
+        false => p
+            .timeline_contents()
+            .map(|(t, s)| (t.id.clone(), s))
+            .collect(),
     };
     let depth = p.compound_path.len();
     for (i, oc) in p.compound_path.iter().enumerate() {
         let sheet = if i + 1 == depth {
-            p.sheet()
+            p.contents()
         } else if let Some(k) = p.compound(&oc.compound) {
-            p.compound_sheet(k)
+            p.compound_contents(k)
         } else {
             continue;
         };
@@ -781,7 +785,7 @@ fn sheets_of(p: &Project) -> Vec<(String, Sheet<'_>)> {
     out
 }
 
-fn sheet_since(before: Sheet<'_>, after: Sheet<'_>) -> Since {
+fn sheet_since(before: Contents<'_>, after: Contents<'_>) -> Since {
     let mut c = Counts::default();
     for e in after.tracks.edited(before.tracks) {
         match (e.was.map(|x| x.clip), e.now.map(|x| x.clip)) {
@@ -865,7 +869,7 @@ impl Since {
     }
 }
 
-fn bare(p: Sheet<'_>) -> Vec<Track> {
+fn bare(p: Contents<'_>) -> Vec<Track> {
     p.tracks
         .iter()
         .map(|t| Track {
@@ -875,7 +879,7 @@ fn bare(p: Sheet<'_>) -> Vec<Track> {
         .collect()
 }
 
-fn bare_subtitles(p: Sheet<'_>) -> Vec<SubtitleTrack> {
+fn bare_subtitles(p: Contents<'_>) -> Vec<SubtitleTrack> {
     p.subtitles
         .iter()
         .map(|t| SubtitleTrack {
@@ -885,7 +889,7 @@ fn bare_subtitles(p: Sheet<'_>) -> Vec<SubtitleTrack> {
         .collect()
 }
 
-fn transitions(p: Sheet<'_>, sound: bool) -> impl Iterator<Item = (&'_ str, &'_ Transition)> {
+fn transitions(p: Contents<'_>, sound: bool) -> impl Iterator<Item = (&'_ str, &'_ Transition)> {
     p.tracks
         .iter()
         .filter(move |t| (t.kind == vidcut_project::model::TrackKind::Audio) == sound)

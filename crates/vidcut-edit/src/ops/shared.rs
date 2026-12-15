@@ -205,7 +205,7 @@ fn edited_stale(before: &Project, p: &Project) -> bool {
     let mut clips = edited::clips(before, p).into_iter();
     clips.any(|e| (e.now.grades()).any(|g| any(g, edited::rate(p, e.held))))
         || (p.timelines.iter()).any(|t| {
-            let fps = t.own.map_or(p.settings.fps, |o| o.fps);
+            let fps = t.sheet.fps;
             t.grade.as_ref().is_some_and(|g| any(g, fps))
         })
         || (p.color_groups.iter()).any(|g| g.grades().any(|g| any(g.raw(), g.fps())))
@@ -250,9 +250,8 @@ pub fn each_node_off_clips(
 ) {
     let picked = |g: &Grade, fps| picked(&pick, g, fps);
     let mut fixed = |g: &mut Grade, fps| fix_picked((&pick, &mut fix), g, fps);
-    let whole = p.settings.fps;
     for i in 0..p.timelines.len() {
-        let fps = p.timelines[i].own.map_or(whole, |o| o.fps);
+        let fps = p.timelines[i].sheet.fps;
         let held = p.timelines[i].grade.as_ref();
         if held.is_some_and(|g| picked(g, fps)) {
             p.timelines[i].grade.iter_mut().for_each(|g| fixed(g, fps));

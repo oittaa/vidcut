@@ -19,7 +19,7 @@ fn project(start_tc: i64) -> Project {
         .editor
         .project()
         .clone();
-    p.timeline_mut().unwrap().start_tc = start_tc;
+    p.timeline_mut().unwrap().sheet.start_tc = start_tc;
     p
 }
 

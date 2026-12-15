@@ -279,7 +279,7 @@ pub(super) fn try_edit(
                 let mut landed = Vec::with_capacity(sources.len());
                 for (s, own) in &sources {
                     let marks = match s.compound.as_deref().and_then(|id| p.source_compound(id)) {
-                        Some(k) => Some(p.compound_sheet(k).marks),
+                        Some(k) => Some(p.compound_contents(k).marks),
                         None => p.media(&s.media).map(|m| &m.marks),
                     };
                     let marked =

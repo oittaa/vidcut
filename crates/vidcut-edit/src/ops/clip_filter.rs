@@ -115,7 +115,7 @@ pub(crate) fn mark_rendered(p: &mut Project, timeline: &str, clips: &[ClipId]) {
         return;
     }
     let set: HashSet<ClipId> = clips.iter().copied().collect();
-    if p.checked_out_timeline() == Some(timeline) {
+    if p.place_timeline() == Some(timeline) {
         p.tracks_mut().each_clip(
             |c| set.contains(&c.id),
             |c| {
@@ -127,7 +127,7 @@ pub(crate) fn mark_rendered(p: &mut Project, timeline: &str, clips: &[ClipId]) {
         return;
     }
     if let Some(t) = p.timelines.iter_mut().find(|t| t.id == timeline) {
-        t.tracks.each_clip(
+        t.sheet.tracks.each_clip(
             |c| set.contains(&c.id),
             |c| {
                 if set.contains(&c.id) {
@@ -140,8 +140,8 @@ pub(crate) fn mark_rendered(p: &mut Project, timeline: &str, clips: &[ClipId]) {
 
 pub fn copy_rendered(from: &Project, to: &mut Project) {
     let mut rendered: HashSet<ClipId> = HashSet::new();
-    let from_open_tl = from.checked_out_timeline();
-    let from_open_k = from.checked_out_compound();
+    let from_open_tl = from.place_timeline();
+    let from_open_k = from.place_compound();
     let mut collect = |tracks: &Tracks| {
         for c in tracks.every_clip() {
             if c.rendered {
@@ -152,12 +152,12 @@ pub fn copy_rendered(from: &Project, to: &mut Project) {
     collect(from.tracks());
     for t in &from.timelines {
         if Some(t.id.as_str()) != from_open_tl {
-            collect(&t.tracks);
+            collect(&t.sheet.tracks);
         }
     }
     for k in &from.compounds {
         if Some(k.id.as_str()) != from_open_k {
-            collect(&k.tracks);
+            collect(&k.sheet.tracks);
         }
     }
     let apply = |tracks: &mut Tracks| {
@@ -166,17 +166,17 @@ pub fn copy_rendered(from: &Project, to: &mut Project) {
             |c| c.rendered = !c.rendered,
         );
     };
-    let to_open_tl = to.checked_out_timeline().map(str::to_string);
-    let to_open_k = to.checked_out_compound().map(str::to_string);
+    let to_open_tl = to.place_timeline().map(str::to_string);
+    let to_open_k = to.place_compound().map(str::to_string);
     apply(to.tracks_mut());
     for t in to.timelines.iter_mut() {
         if to_open_tl.as_deref() != Some(t.id.as_str()) {
-            apply(&mut t.tracks);
+            apply(&mut t.sheet.tracks);
         }
     }
     for k in to.compounds.iter_mut() {
         if to_open_k.as_deref() != Some(k.id.as_str()) {
-            apply(&mut k.tracks);
+            apply(&mut k.sheet.tracks);
         }
     }
 }

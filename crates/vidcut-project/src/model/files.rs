@@ -138,17 +138,19 @@ impl Project {
     }
 
     pub fn timelines_using<'a>(&'a self, media: &'a str) -> impl Iterator<Item = &'a Timeline> {
-        let open = self.checked_out_timeline();
+        let open = self.place_timeline();
         (self.timelines.iter()).filter(move |t| {
             t.offline_ref.as_ref().is_some_and(|r| r.media == media)
                 || Some(t.id.as_str()) != open
-                    && self.files_held(sheet_clips(&t.tracks)).contains(&media)
+                    && self
+                        .files_held(sheet_clips(&t.sheet.tracks))
+                        .contains(&media)
         })
     }
 
     pub fn files_used(&self) -> HashSet<&str> {
         let compounds = (self.compounds.iter()).map(|k| self.compound_tracks(k));
-        let sheets = (self.sheets().map(|(_, s)| s.tracks)).chain([self.tracks()]);
+        let sheets = (self.timeline_contents().map(|(_, s)| s.tracks)).chain([self.tracks()]);
         let clips = sheets.chain(compounds).flat_map(sheet_clips);
         (self.files_held(clips).into_iter())
             .chain(

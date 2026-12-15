@@ -314,6 +314,31 @@ if [[ -n "$place_err" ]]; then
   exit 1
 fi
 
+step "timelines and compound clips share one sheet"
+# Their tracks, marks, markers, frame rate and start timecode are in Sheet.
+sheet_err=$(
+  awk '
+    FNR == 1 { t = 0 }
+    /^pub struct (Timeline|Compound) \{/ { t = 1; name = $3; seen[name] = 1; next }
+    t && /^\}/ { t = 0 }
+    t && /^ *(pub(\([a-z]+\))? )?(tracks|marks|markers|fps|drop_frame|start_tc):/ {
+      field = $0
+      sub(/^ *(pub(\([a-z]+\))? )?/, "", field)
+      sub(/:.*/, "", field)
+      printf "%s:%d: %s has a field %s\n", FILENAME, FNR, name, field
+    }
+    END {
+      if (!seen["Timeline"]) print "no struct Timeline"
+      if (!seen["Compound"]) print "no struct Compound"
+    }
+  ' crates/vidcut-project/src/model/project.rs crates/vidcut-project/src/model/track.rs
+)
+if [[ -n "$sheet_err" ]]; then
+  echo "fields that belong in Sheet:" >&2
+  printf '%s\n' "$sheet_err" | sed 's/^/  /' >&2
+  exit 1
+fi
+
 step "thread spawn and vidcut- naming"
 thread_err=$(
   LC_ALL=C xargs awk '

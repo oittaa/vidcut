@@ -242,7 +242,7 @@ pub(super) fn no_project() -> Error {
 }
 
 pub(super) fn timeline_source_length(p: &Project, id: &str) -> Option<i64> {
-    let (_, sheet) = p.sheets().find(|(t, _)| t.id == id)?;
+    let (_, sheet) = p.timeline_contents().find(|(t, _)| t.id == id)?;
     Some(vidcut_project::nesting::end_of(sheet.tracks))
 }
 

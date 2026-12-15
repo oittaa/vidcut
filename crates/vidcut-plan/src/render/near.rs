@@ -23,8 +23,8 @@ impl<'a> Sheet<'a> {
     fn within(self, k: &'a Compound) -> Self {
         Self {
             compound: Some(k),
-            tracks: &k.tracks,
-            fps: k.fps,
+            tracks: &k.sheet.tracks,
+            fps: k.sheet.fps,
             depth: self.depth.saturating_sub(1),
             ..self
         }
@@ -98,7 +98,7 @@ impl<'a> Near<'a> {
             return;
         }
         self.kept(sheet);
-        if let Some(at) = first_picture(&k.tracks) {
+        if let Some(at) = first_picture(&k.sheet.tracks) {
             self.keep(sheet, at);
         }
         if let Some((grade, _)) = nesting::active_grade(self.p, &k.id) {
@@ -232,16 +232,15 @@ impl<'a> Near<'a> {
 
     fn taken(mut self) -> Project {
         let mut out = self.p.clone();
-        let open = self.p.checked_out_compound();
+        let open = self.p.place_compound();
         let compounds = (self.p.compounds.iter()).filter_map(|k| {
             if Some(k.id.as_str()) == open {
                 return Some(k.clone());
             }
             let kept = self.sheets.get(&Some(k.id.as_str()))?;
-            Some(Compound {
-                tracks: cropped(&k.tracks, kept),
-                ..k.clone()
-            })
+            let mut k = k.clone();
+            k.sheet.tracks = cropped(&k.sheet.tracks, kept);
+            Some(k)
         });
         out.compounds = compounds.collect();
         *out.tracks_mut() = cropped(
