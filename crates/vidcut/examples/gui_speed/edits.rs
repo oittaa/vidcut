@@ -13,10 +13,8 @@ use vidcut_engine::live;
 use vidcut_media::card::device;
 use vidcut_project::model::{Clip, Project, TrackView};
 
-pub const ROUNDS: usize = 5;
 const STEP: i64 = 12;
 const EDITS: usize = 70;
-const REST: Duration = Duration::from_millis(250);
 
 pub struct Open {
     pub live: Bridge,
@@ -69,7 +67,6 @@ impl Open {
     }
 
     pub fn apply(&self, method: &str, params: &Value) -> Result<[f64; 3]> {
-        std::thread::sleep(REST);
         let sent = self.show(method, params)?;
         let shown = ms(sent);
         super::call(&*self.live, "bins.list", json!({}))?;
@@ -264,25 +261,17 @@ fn edits(p: &Project) -> Result<Vec<(String, String, Value)>> {
 pub fn time(project: &Path) -> Result<()> {
     let open = Open::start(project)?;
     let edits = edits(open.live.snapshot().project().context("no project")?)?;
-    println!("ms, the middle and the slowest of {ROUNDS} runs");
-    print!("{:<36}", "");
+    print!("{:<36}", "ms");
     for part in ["shown", "answers", "saved", "undo", "answers", "saved"] {
-        print!("{part:>9}{:>9}", "slowest");
+        print!("{part:>9}");
     }
     println!();
     for (name, method, params) in edits {
-        let mut times: [Vec<f64>; 6] = Default::default();
-        for _ in 0..ROUNDS {
-            let edit = open.apply(&method, &params)?;
-            let undo = open.apply("history.undo", &json!({}))?;
-            for (list, ms) in times.iter_mut().zip(edit.into_iter().chain(undo)) {
-                list.push(ms);
-            }
-        }
+        let edit = open.apply(&method, &params)?;
+        let undo = open.apply("history.undo", &json!({}))?;
         print!("{name:<36}");
-        for mut list in times {
-            list.sort_by(f64::total_cmp);
-            print!("{:>9.1}{:>9.1}", list[ROUNDS / 2], list[ROUNDS - 1]);
+        for ms in edit.into_iter().chain(undo) {
+            print!("{ms:>9.1}");
         }
         println!();
     }

@@ -4,7 +4,7 @@ use std::time::Instant;
 use anyhow::{Context as _, Result};
 use serde_json::json;
 
-use super::edits::{Open, ROUNDS, ms, pick};
+use super::edits::{Open, ms, pick};
 
 const SIZES: [usize; 2] = [1_000, 10_000];
 
@@ -41,9 +41,7 @@ fn grow(open: &Open, edits: usize) -> Result<()> {
 }
 
 pub fn time(project: &Path) -> Result<()> {
-    println!(
-        "Each edit switches one clip on or off. The edit and the undo are the middle of {ROUNDS} runs."
-    );
+    println!("Each edit switches one clip on or off.");
     print!("{:>9}{:>9}{:>9}", "steps", "file MB", "open ms");
     for part in ["edit", "saved", "undo", "saved", "list", "to 0", "back"] {
         print!("{part:>9}");
@@ -61,15 +59,9 @@ pub fn time(project: &Path) -> Result<()> {
         let v1 = snap.project().context("no project")?.tracks.at(0);
         let (one, ..) = pick(v1).context("no clip on V1 fits the edits")?;
         drop(snap);
-        let mut times: [Vec<f64>; 4] = Default::default();
-        for _ in 0..ROUNDS {
-            let [edit, _, saved] =
-                open.apply("picture.set", &json!({ "clips": [one], "zoom": 1.4 }))?;
-            let [undo, _, unsaved] = open.apply("history.undo", &json!({}))?;
-            for (list, ms) in times.iter_mut().zip([edit, saved, undo, unsaved]) {
-                list.push(ms);
-            }
-        }
+        let [edit, _, saved] =
+            open.apply("picture.set", &json!({ "clips": [one], "zoom": 1.4 }))?;
+        let [undone, _, unsaved] = open.apply("history.undo", &json!({}))?;
         let asked = Instant::now();
         let got = super::call(&*open.live, "history.get", json!({}))?;
         let listed = ms(asked);
@@ -78,9 +70,8 @@ pub fn time(project: &Path) -> Result<()> {
         let first = ms(open.show("history.go", &json!({ "step": 0 }))?);
         let back = ms(open.show("history.go", &json!({ "step": undo }))?);
         print!("{:>9}{file:>9.1}{opened:>9.0}", undo + redo);
-        for mut list in times {
-            list.sort_by(f64::total_cmp);
-            print!("{:>9.1}", list[ROUNDS / 2]);
+        for ms in [edit, saved, undone, unsaved] {
+            print!("{ms:>9.1}");
         }
         println!("{listed:>9.1}{first:>9.1}{back:>9.1}");
         if let Some(next) = SIZES.get(n + 1) {

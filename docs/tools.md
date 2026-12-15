@@ -70,9 +70,9 @@ To time the edits and the saving in the same project, add `edits`. This opens no
 cargo run --release -p vidcut --example gui_speed -- edits
 ```
 
-- It starts the part of the app that does the edits, and sends it each edit and its undo five times.
+- It starts the part of the app that does the edits, and sends it each edit and then its undo.
 - It times 39 kinds of edits, from switching one clip off to coloring all clips.
-- It prints the middle and the slowest time of each, in milliseconds.
+- It prints the time of each, in milliseconds.
 - "Shown" is the time until the window gets the new project. "Undo" is the same for the undo.
 - "Answers" is the time until the app answers the next question.
 - "Saved" is the time until the project file has the edit.
