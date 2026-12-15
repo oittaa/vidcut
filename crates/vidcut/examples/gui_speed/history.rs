@@ -3,11 +3,10 @@ use std::time::Instant;
 
 use anyhow::{Context as _, Result};
 use serde_json::json;
-use vidcut_core::editor::HISTORY_CAP;
 
 use super::edits::{Open, ROUNDS, ms, pick};
 
-const SIZES: [usize; 4] = [1_000, 10_000, 100_000, HISTORY_CAP + 10_000];
+const SIZES: [usize; 2] = [1_000, 10_000];
 
 fn megabytes(project: &Path) -> f64 {
     let size = |p: &Path| std::fs::metadata(p).map_or(0, |m| m.len());

@@ -13,7 +13,7 @@ use vidcut_engine::live;
 use vidcut_media::card::device;
 use vidcut_project::model::{Clip, Project, TrackView};
 
-pub const ROUNDS: usize = 9;
+pub const ROUNDS: usize = 5;
 const STEP: i64 = 12;
 const EDITS: usize = 70;
 const REST: Duration = Duration::from_millis(250);

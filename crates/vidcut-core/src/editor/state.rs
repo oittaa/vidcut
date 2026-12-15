@@ -115,7 +115,7 @@ impl Moved {
     }
 }
 
-pub const HISTORY_CAP: usize = 1 << 17;
+pub(crate) const HISTORY_CAP: usize = 1 << 17;
 pub(crate) const HISTORY_ENTRIES_BYTES: usize = 32 << 20;
 
 pub(crate) const EXTERNAL: &str = "Changed outside vidcut";
