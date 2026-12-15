@@ -190,7 +190,7 @@ impl Live {
             && let Some(c) = p.clip(t.clip)
         {
             if let Some(id) = t.timeline.as_deref()
-                && let Some(k) = p.compound(id)
+                && let Some(k) = p.played(id)
             {
                 t.marks = nested_timeline_marks(p, c, k);
                 self.sync_loop();

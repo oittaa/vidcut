@@ -9,7 +9,7 @@ use crate::model::{
 
 pub fn steadies(p: &Project, ti: usize, c: &Clip) -> Result<Vec<crate::model::Media>> {
     takes(p, ti, c)?;
-    let shown = match p.clip_compound(c) {
+    let shown = match p.clip_played(c) {
         Some(_) if !c.is_generator() => {
             let mut all = Vec::new();
             inside(p, c, &mut all);
@@ -29,9 +29,9 @@ pub fn steadies(p: &Project, ti: usize, c: &Clip) -> Result<Vec<crate::model::Me
 }
 
 fn inside(p: &Project, c: &Clip, all: &mut Vec<crate::model::Media>) {
-    match p.clip_compound(c) {
+    match p.clip_played(c) {
         Some(k) => {
-            for inner in p.compound_tracks(k).every_clip() {
+            for inner in k.contents().tracks.every_clip() {
                 inside(p, inner, all);
             }
         }

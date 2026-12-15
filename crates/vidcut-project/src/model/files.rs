@@ -87,10 +87,10 @@ impl<'a> Walk<'a> {
         if !self.inside.insert(id) {
             return;
         }
-        let Some(k) = self.project.compound(id) else {
+        let Some(k) = self.project.played(id) else {
             return;
         };
-        for t in self.project.compound_tracks(k).iter() {
+        for t in k.contents().tracks.iter() {
             match self.files {
                 Files::Held => t.every_clip().for_each(|c| self.clip(c)),
                 Files::Played => t.playing().for_each(|c| self.clip(c)),
@@ -123,8 +123,8 @@ impl Project {
         self.files_for(Files::Played, clips)
     }
 
-    pub fn compound_files<'a>(&'a self, k: &'a Compound) -> Vec<&'a str> {
-        self.files_held(sheet_clips(self.compound_tracks(k)))
+    pub fn compound_files<'a>(&'a self, k: impl Into<Played<'a>>) -> Vec<&'a str> {
+        self.files_held(sheet_clips(k.into().contents().tracks))
     }
 
     pub fn offline_in<'a>(&'a self, clips: impl IntoIterator<Item = &'a Clip>) -> Vec<&'a Media> {
@@ -149,7 +149,7 @@ impl Project {
     }
 
     pub fn files_used(&self) -> HashSet<&str> {
-        let compounds = (self.compounds.iter()).map(|k| self.compound_tracks(k));
+        let compounds = (self.compounds.iter()).map(|k| k.contents().tracks);
         let sheets = (self.timeline_contents().map(|(_, s)| s.tracks)).chain([self.tracks()]);
         let clips = sheets.chain(compounds).flat_map(sheet_clips);
         (self.files_held(clips).into_iter())

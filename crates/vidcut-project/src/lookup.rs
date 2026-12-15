@@ -196,7 +196,7 @@ pub fn check_source(p: &Project, c: &Clip) -> Result<()> {
     let (lo, hi) = c.shown();
     if let Some(cid) = &c.compound {
         let k = p
-            .compound(cid)
+            .played(cid)
             .ok_or_else(|| Error::not_found(format!("no compound clip {cid}")))?;
         let frames = p.compound_frames(k);
         if lo < 0 || hi > frames {

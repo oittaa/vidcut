@@ -1146,9 +1146,7 @@ impl Workspace {
                         self.send("compound.close", json!({ "to": 0 }));
                     }
                     for (i, oc) in p.compound_path.iter().enumerate() {
-                        let name = p
-                            .compound(&oc.compound)
-                            .map_or("Compound Clip", |k| k.name.as_str());
+                        let name = p.played(&oc.compound).map_or("Compound Clip", |k| k.name());
                         ui.label(dim("›"));
                         if i + 1 == p.compound_path.len() {
                             ui.label(RichText::new(name).strong());

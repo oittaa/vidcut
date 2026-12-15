@@ -243,20 +243,20 @@ fn media_marks_on_timeline_undo_and_sync_nested() {
     .unwrap();
     let _ = f.editor.apply(set, &f.env, None).unwrap();
     let p = f.editor.project();
-    let k = p.compound(&t2).unwrap();
-    assert_eq!(lookup::nested::span(p, k), (10, 40));
+    let k = p.played(&t2).unwrap();
+    assert_eq!(lookup::nested::span(k), (10, 40));
 
     let undo = Envelope::from_json(json!({ "method": "history.undo", "params": {} })).unwrap();
     let _ = f.editor.apply(undo, &f.env, None).unwrap();
     let p = f.editor.project();
-    let k = p.compound(&t2).unwrap();
-    assert_eq!(lookup::nested::span(p, k), (0, 60));
+    let k = p.played(&t2).unwrap();
+    assert_eq!(lookup::nested::span(k), (0, 60));
 
     let redo = Envelope::from_json(json!({ "method": "history.redo", "params": {} })).unwrap();
     let _ = f.editor.apply(redo, &f.env, None).unwrap();
     let p = f.editor.project();
-    let k = p.compound(&t2).unwrap();
-    assert_eq!(lookup::nested::span(p, k), (10, 40));
+    let k = p.played(&t2).unwrap();
+    assert_eq!(lookup::nested::span(k), (10, 40));
 
     let clear = Envelope::from_json(json!({
         "method": "media.marks.clear",
@@ -265,8 +265,8 @@ fn media_marks_on_timeline_undo_and_sync_nested() {
     .unwrap();
     let _ = f.editor.apply(clear, &f.env, None).unwrap();
     let p = f.editor.project();
-    let k = p.compound(&t2).unwrap();
-    assert_eq!(lookup::nested::span(p, k), (0, 60));
+    let k = p.played(&t2).unwrap();
+    assert_eq!(lookup::nested::span(k), (0, 60));
 }
 
 #[test]

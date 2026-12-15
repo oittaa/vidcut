@@ -103,7 +103,7 @@ fn pixels_of(p: &Project, media: &str, frame: (f64, f64)) -> (f64, f64) {
 }
 
 fn mixed_extent(p: &Project, c: &Clip, at: i64, frame: (f64, f64)) -> Option<Extent> {
-    p.clip_compound(c)?;
+    p.clip_played(c)?;
     let own = |media: &str| Extent {
         rect: content(p, media, frame),
         grid: pixels_of(p, media, frame),

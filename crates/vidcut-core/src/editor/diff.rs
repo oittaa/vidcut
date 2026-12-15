@@ -568,7 +568,6 @@ pub(super) fn undo_step(
         };
     }
     (p.timelines, p.compounds) = (timelines, compounds);
-    vidcut_project::nesting::synced(p);
     stepped
 }
 

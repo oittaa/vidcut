@@ -14,8 +14,8 @@ use vidcut_project::lookup::multicam::{
 };
 use vidcut_project::model::{
     ADAPTIVE_MOST, AngleChoice, AngleStep, AngleSync, AngleTracks, Clip, ClipAudio, ClipId,
-    Compound, GroupClip, GroupRow, Marker, Marks, Media, MulticamAudio, Project, Sheet, SyncGroup,
-    Track, TrackFormat, TrackKind, TrackView,
+    Compound, GroupClip, GroupRow, Marker, Marks, Media, MulticamAudio, Played, Project, Sheet,
+    SyncGroup, Track, TrackFormat, TrackKind, TrackView,
 };
 use vidcut_project::pace::per_frame;
 use vidcut_project::sources::Sources;
@@ -645,8 +645,9 @@ fn angle_source_tracks(p: &Project, track: TrackView<'_>) -> Vec<(TrackFormat, V
     }
 }
 
-pub fn audio_layout(p: &Project, k: &Compound) -> Vec<MulticamTrack> {
-    let tracks = p.compound_tracks(k);
+pub fn audio_layout<'a>(p: &Project, k: impl Into<Played<'a>>) -> Vec<MulticamTrack> {
+    let k = k.into();
+    let tracks = k.contents().tracks;
     let count = tracks
         .iter()
         .filter(|t| t.kind == TrackKind::Video)
@@ -669,7 +670,7 @@ pub fn audio_layout(p: &Project, k: &Compound) -> Vec<MulticamTrack> {
             })
             .collect()
     };
-    match k.multicam_audio {
+    match k.multicam_audio() {
         MulticamAudio::Source => {
             let non_empty: Vec<&Vec<(TrackFormat, Vec<u32>)>> =
                 per_angle.iter().filter(|l| !l.is_empty()).collect();
@@ -813,8 +814,8 @@ fn switches_part(p: &Project, c: &Clip, kind: TrackKind, tracks: AngleTracks) ->
         return false;
     }
     !(kind == TrackKind::Audio
-        && p.clip_compound(c)
-            .is_some_and(|k| k.multicam && k.multicam_audio == MulticamAudio::All))
+        && p.clip_played(c)
+            .is_some_and(|k| k.multicam() && k.multicam_audio() == MulticamAudio::All))
 }
 
 pub fn parts_at(p: &Project, at: i64, tracks: AngleTracks) -> Vec<ClipId> {

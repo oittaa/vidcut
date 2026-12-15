@@ -48,7 +48,7 @@ pub fn open_timeline(p: &Project) -> Result<String> {
 
 fn origin(p: &Project, c: &Clip) -> f64 {
     let fps = p.fps();
-    let frames = match p.clip_compound(c) {
+    let frames = match p.clip_played(c) {
         Some(k) => k.timecode_at(fps),
         None => p.media(&c.media).map_or(0.0, |m| m.timecode_at(fps)),
     };

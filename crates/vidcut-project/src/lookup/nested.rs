@@ -1,33 +1,32 @@
 use crate::error::{Error, Result};
-use crate::model::{Clip, Compound, Cue, Project, SubtitleStyle, SubtitleTrack, TrackKind, Tracks};
+use crate::model::{Clip, Cue, Played, Project, SubtitleStyle, SubtitleTrack, TrackKind, Tracks};
 use crate::nesting::{end_of, is_nested};
 use crate::time::Rational;
 
 pub fn placeable(p: &Project, id: &str) -> Result<i64> {
-    let k = p
-        .nested
-        .iter()
-        .find(|k| k.id == id)
+    let t = p
+        .find_timeline(id)
         .ok_or_else(|| Error::not_found(format!("no timeline {id}")))?;
+    let k = Played::Timeline(t);
     if p.open_id() == Some(id) {
-        return Err(Error::invalid(format!("{} cannot go into itself", k.name)));
+        return Err(Error::invalid(format!("{} cannot go into itself", t.name)));
     }
     let open = super::compound::open_ids(p);
     let seq = super::compound::open_sequence_ids(p);
     if super::compound::holds_compound(p, id, &open, &seq) {
         return Err(Error::invalid(format!(
             "{} holds this timeline: it cannot go into it",
-            k.name
+            t.name
         )));
     }
-    let (a, b) = span(p, k);
-    if end_of(p.compound_tracks(k)) < 1 {
-        return Err(Error::invalid(format!("{} is empty", k.name)));
+    let (a, b) = span(k);
+    if end_of(k.contents().tracks) < 1 {
+        return Err(Error::invalid(format!("{} is empty", t.name)));
     }
     if a >= b {
         return Err(Error::invalid(format!(
             "the In of {} is past its end",
-            k.name
+            t.name
         )));
     }
     let (a, b) = super::compound::host_span(p, k, (a, b));
@@ -35,15 +34,16 @@ pub fn placeable(p: &Project, id: &str) -> Result<i64> {
     if frames < 1 {
         return Err(Error::invalid(format!(
             "{} is shorter than one timeline frame",
-            k.name
+            t.name
         )));
     }
     Ok(frames)
 }
 
-pub fn span(p: &Project, k: &Compound) -> (i64, i64) {
-    let end = end_of(p.compound_tracks(k));
-    let m = &k.sheet.marks;
+pub fn span<'a>(k: impl Into<Played<'a>>) -> (i64, i64) {
+    let k = k.into();
+    let end = end_of(k.contents().tracks);
+    let m = &k.sheet().marks;
     (
         m.mark_in.unwrap_or(0).min(end),
         m.mark_out.unwrap_or(end).min(end),
@@ -125,10 +125,10 @@ fn collect_subtitles(
             let Some(cid) = c.compound.as_deref() else {
                 continue;
             };
-            let Some(k) = p.compound(cid) else {
+            let Some(k) = p.played(cid) else {
                 continue;
             };
-            let rates = crate::conform::Rates::new(k.sheet.fps, fps);
+            let rates = crate::conform::Rates::new(k.sheet().fps, fps);
             let cut = crate::nesting::stretches(c, TrackKind::Audio);
             let parts = match cut.is_empty() {
                 true => std::slice::from_ref(c),
@@ -143,9 +143,9 @@ fn collect_subtitles(
                     inner.push(baked_cue(p, q, &sub.style));
                 }
             }
-            let mut inner_tracks = p.compound_tracks(k).clone();
+            let mut inner_tracks = k.contents().tracks.clone();
             inner_tracks.retain(|n| crate::nesting::plays_track(k, c, n));
-            collect_subtitles(p, &inner_tracks, k.sheet.fps, depth - 1, &mut inner);
+            collect_subtitles(p, &inner_tracks, k.sheet().fps, depth - 1, &mut inner);
             for mut q in inner {
                 if let Some(r) = rates {
                     crate::conform::cue(&mut q, r);

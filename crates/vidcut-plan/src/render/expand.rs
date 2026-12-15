@@ -158,8 +158,8 @@ pub(super) fn graded_nested(p: &Project, c: &Clip) -> bool {
         && c.compound
             .as_deref()
             .is_some_and(|id| vidcut_project::nesting::active_grade(p, id).is_some())
-        && p.clip_compound(c)
-            .is_some_and(|k| !k.sheet.tracks.is_empty() && k.has_picture())
+        && p.clip_played(c)
+            .is_some_and(|k| !k.sheet().tracks.is_empty() && k.has_picture())
 }
 
 pub(super) fn visible(p: &Project, t: TrackView<'_>, c: &Clip) -> bool {
@@ -173,10 +173,11 @@ pub(super) fn pictures_at<'a>(p: &'a Project, c: &Clip, t: i64, depth: usize) ->
     if depth == 0 {
         return Vec::new();
     }
-    p.clip_compound(c)
+    p.clip_played(c)
         .into_iter()
         .flat_map(|k| {
-            p.compound_tracks(k)
+            k.contents()
+                .tracks
                 .iter()
                 .filter(move |n| vidcut_project::nesting::plays_track(k, c, *n))
         })
@@ -195,10 +196,11 @@ pub(super) fn shown_inside(p: &Project, n: TrackView<'_>, x: &Clip, t: i64, dept
 }
 
 pub(super) fn crosses_inside(p: &Project, c: &Clip, t: i64) -> bool {
-    p.clip_compound(c)
+    p.clip_played(c)
         .into_iter()
         .flat_map(|k| {
-            p.compound_tracks(k)
+            k.contents()
+                .tracks
                 .iter()
                 .filter(move |n| vidcut_project::nesting::plays_track(k, c, *n))
         })
@@ -547,8 +549,8 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
                         ..Nest::default()
                     },
                 });
-                let k = out.clip_compound(c).expect("plays inside");
-                let height = vidcut_project::nesting::height(&out, &k.id).or(nest.height);
+                let k = out.clip_played(c).expect("plays inside");
+                let height = vidcut_project::nesting::height(&out, k.id()).or(nest.height);
                 let cut = stretches(wide, TrackKind::Video);
                 let parts = if cut.is_empty() {
                     std::slice::from_ref(wide)
@@ -796,8 +798,8 @@ pub(super) fn nested_flat_pieces(
     if lo <= hi {
         let mut inner_p = p.clone();
         let (mut inner_tracks, tracks_fps) = p
-            .clip_compound(&clip)
-            .map(|k| (p.compound_tracks(k).clone(), k.sheet.fps))
+            .clip_played(&clip)
+            .map(|k| (k.contents().tracks.clone(), k.sheet().fps))
             .unwrap_or_else(|| (Tracks::default(), p.fps()));
         conform::played(p, &mut inner_tracks, Rates::new(tracks_fps, p.fps()));
         *inner_p.tracks_mut() = inner_tracks;

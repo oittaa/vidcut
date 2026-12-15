@@ -55,7 +55,6 @@ impl Delta {
             };
             if here(from) == *p {
                 *p = here(to);
-                vidcut_project::nesting::synced(p);
                 return Ok(());
             }
         }

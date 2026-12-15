@@ -185,7 +185,7 @@ fn active_nodes(g: &Grade) -> impl Iterator<Item = &GradeNode> {
 
 fn clip_bin<'a>(p: &'a Project, c: &'a Clip) -> Option<&'a str> {
     if let Some(cid) = &c.compound {
-        p.compound(cid).map(|k| k.bin.as_str()).or_else(|| {
+        p.played(cid).map(|k| k.bin()).or_else(|| {
             p.timelines
                 .iter()
                 .find(|t| t.id == *cid)

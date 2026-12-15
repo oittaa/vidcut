@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use crate::lookup::linked;
-use crate::model::{ClipId, Compound, Project, TrackClip};
+use crate::model::{ClipId, Compound, Played, Project, TrackClip};
 use crate::nesting::length;
 use crate::time::rescale;
 
@@ -15,8 +15,9 @@ pub fn nestable(p: &Project, ids: &[ClipId]) -> HashSet<ClipId> {
         .collect()
 }
 
-pub fn marked(p: &Project, k: &Compound) -> (i64, i64) {
-    let marks = p.compound_contents(k).marks;
+pub fn marked<'a>(p: &Project, k: impl Into<Played<'a>>) -> (i64, i64) {
+    let k = k.into();
+    let marks = k.contents().marks;
     let len = length(p, k);
     (
         marks.mark_in.unwrap_or(0).min(len),
@@ -24,11 +25,12 @@ pub fn marked(p: &Project, k: &Compound) -> (i64, i64) {
     )
 }
 
-pub fn host_span(p: &Project, k: &Compound, (a, b): (i64, i64)) -> (i64, i64) {
-    let to = p.fps();
+pub fn host_span<'a>(p: &Project, k: impl Into<Played<'a>>, (a, b): (i64, i64)) -> (i64, i64) {
+    let k = k.into();
+    let (from, to) = (k.sheet().fps, p.fps());
     (
-        rescale(a, k.sheet.fps, to),
-        rescale(b, k.sheet.fps, to).min(p.compound_frames(k)),
+        rescale(a, from, to),
+        rescale(b, from, to).min(p.compound_frames(k)),
     )
 }
 
@@ -56,17 +58,18 @@ fn holds_compound_inner(
     if open_ids.contains(cid) || !seen.insert(cid.to_string()) {
         return open_ids.contains(cid);
     }
-    let Some(k) = p.compound(cid) else {
+    let Some(k) = p.played(cid) else {
         return false;
     };
-    if open_seq.contains(&k.sequence_id)
-        || k.kept_otio
-            .as_ref()
-            .is_some_and(|s| crate::otio_json::stack_holds_any(s, open_seq))
+    if let Played::Compound(k) = k
+        && (open_seq.contains(&k.sequence_id)
+            || (k.kept_otio.as_ref())
+                .is_some_and(|s| crate::otio_json::stack_holds_any(s, open_seq)))
     {
         return true;
     }
-    p.compound_tracks(k)
+    k.contents()
+        .tracks
         .compounds_held()
         .any(|inner| holds_compound_inner(p, inner, open_ids, open_seq, seen))
 }
@@ -100,15 +103,11 @@ pub fn copied_compounds(p: &Project, clips: &[TrackClip]) -> Vec<Compound> {
         if !seen.insert(cid.clone()) {
             continue;
         }
-        let Some(k) = p.compound(&cid) else {
+        let Some(k) = p.played(&cid) else {
             continue;
         };
-        let sheet = p.compound_contents(k);
-        pending.extend(sheet.tracks.compounds_held().map(str::to_string));
-        let mut copy = k.clone();
-        copy.sheet.tracks = sheet.tracks.to_vec().into();
-        copy.sheet.marks = sheet.marks.clone();
-        out.push(copy);
+        pending.extend(k.sheet().tracks.compounds_held().map(str::to_string));
+        out.push(k.owned(p));
     }
     out
 }

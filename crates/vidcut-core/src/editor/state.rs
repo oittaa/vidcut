@@ -537,8 +537,10 @@ impl Editor {
         if dropped > 0 {
             warnings.push(vidcut_project::transitions::dropped(dropped));
         }
-        ops::nested::ends_kept(&mut working);
-        vidcut_project::nesting::synced(&mut working);
+        ops::nested::ends_kept(
+            &mut working,
+            &vidcut_project::nesting::lengths(&self.project),
+        );
         ops::layers::settle(&mut working);
         drop_unused_removed(&mut working);
         let problems = validate::after_edit(&self.project, &working);
@@ -850,7 +852,6 @@ impl Editor {
         if dropped > 0 {
             warnings.push(vidcut_project::transitions::dropped(dropped));
         }
-        vidcut_project::nesting::synced(&mut working);
         drop_unused_removed(&mut working);
         let problems = validate::violations(&working);
         if !problems.is_empty() {

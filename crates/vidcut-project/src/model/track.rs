@@ -277,15 +277,10 @@ impl Serialize for Compound {
 
 impl Compound {
     pub fn timecode_at(&self, fps: Rational) -> f64 {
-        StartTimecode {
-            count: self.sheet.start_tc,
-            rate: self.sheet.fps,
-            drop_frame: self.sheet.drop_frame,
-        }
-        .frames_at(fps)
+        self.sheet.timecode_at(fps)
     }
 
-    pub(crate) fn contents(&self) -> Contents<'_> {
+    pub fn contents(&self) -> Contents<'_> {
         Contents {
             tracks: &self.sheet.tracks,
             marks: &self.sheet.marks,
@@ -295,12 +290,11 @@ impl Compound {
     }
 
     pub fn has_picture(&self) -> bool {
-        (self.sheet.tracks.iter())
-            .any(|t| t.kind == TrackKind::Video && t.clips.iter().any(|c| c.video))
+        self.sheet.has_picture()
     }
 
     pub fn has_sound(&self) -> bool {
-        (self.sheet.tracks.every_clip()).any(|c| c.audio.is_some() || c.is_sound_block())
+        self.sheet.has_sound()
     }
 }
 

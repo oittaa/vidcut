@@ -1071,7 +1071,7 @@ impl Workspace {
                         self.send("edit.overwrite", place);
                         ui.close();
                     }
-                    let marked = !p.compound_contents(k).marks.is_empty();
+                    let marked = !k.contents().marks.is_empty();
                     if ui
                         .add_enabled(marked, egui::Button::new("Clear In and Out"))
                         .clicked()
@@ -2980,9 +2980,9 @@ impl Workspace {
                             .zip(self.snap.open_source_timeline())
                             .map(|(p, t)| {
                                 let len = p
-                                    .compound(&t.id)
+                                    .played(&t.id)
                                     .map(|k| {
-                                        let (a, b) = lookup::nested::span(p, k);
+                                        let (a, b) = lookup::nested::span(k);
                                         let (a, b) = lookup::compound::host_span(p, k, (a, b));
                                         (b - a).max(0)
                                     })

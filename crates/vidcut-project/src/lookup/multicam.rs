@@ -176,20 +176,20 @@ pub fn multicam_at(p: &Project, at: i64) -> Option<&Clip> {
 
 pub fn angle_count(p: &Project, c: &Clip) -> Option<u32> {
     let k = p
-        .clip_compound(c)
-        .filter(|k| k.multicam && c.angle.is_some())?;
-    let tracks = p.compound_tracks(k);
+        .clip_played(c)
+        .filter(|k| k.multicam() && c.angle.is_some())?;
+    let tracks = k.contents().tracks;
     let count = |kind| tracks.iter().filter(|t| t.kind == kind).count();
     let most = count(TrackKind::Video).max(count(TrackKind::Audio));
     u32::try_from(most).ok().filter(|n| *n > 0)
 }
 
 pub fn angle_names(p: &Project, c: &Clip) -> Vec<String> {
-    let Some(k) = p.clip_compound(c).filter(|k| k.multicam) else {
+    let Some(k) = p.clip_played(c).filter(|k| k.multicam()) else {
         return Vec::new();
     };
     let count = angle_count(p, c).unwrap_or(0) as usize;
-    let tracks = p.compound_tracks(k);
+    let tracks = k.contents().tracks;
     (1..=count)
         .map(|n| {
             tracks

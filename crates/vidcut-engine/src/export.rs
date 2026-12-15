@@ -4012,7 +4012,6 @@ mod tests {
         .unwrap();
         host.sheet.tracks.clips_mut(0).push(nested);
         p.add_timeline(host);
-        vidcut_project::nesting::synced(&mut p);
         assert!(p.subtitles().is_empty());
 
         let off_params: ExportParams = serde_json::from_value(json!({

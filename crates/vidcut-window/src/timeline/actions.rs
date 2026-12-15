@@ -70,7 +70,7 @@ impl Workspace {
                     )
                 })
         } else if let Some(t) = text("timeline") {
-            p.compound(t)
+            p.played(t)
                 .filter(|_| !self.snap.decompose_on_edit)
                 .map(|k| {
                     (

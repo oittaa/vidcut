@@ -240,8 +240,8 @@ pub fn clip(p: &Project, c: &mut Clip, r: Rates) {
         k.duration = (marker_end - k.at).max(1);
     }
     c.linked_at = drift.map(|d| c.start - c.source_in - conv(d));
-    if let Some(k) = p.clip_compound(c) {
-        fit_compound(c, rescale(k.frames, k.sheet.fps, r.to));
+    if let Some(k) = p.clip_played(c) {
+        fit_compound(c, rescale(k.frames(p), k.sheet().fps, r.to));
     }
 }
 

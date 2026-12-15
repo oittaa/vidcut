@@ -268,10 +268,10 @@ fn sound_parts(p: &Project, c: &Clip, src: &Source) -> (usize, Vec<Part>) {
         return (0, Vec::new());
     }
     if c.compound.is_some() {
-        let Some(k) = p.clip_compound(c) else {
+        let Some(k) = p.clip_played(c) else {
             return (0, Vec::new());
         };
-        if k.multicam {
+        if let Some(k) = k.compound().filter(|k| k.multicam) {
             let layout = crate::multicam::audio_layout(p, k);
             let lead = if c.video {
                 0
@@ -571,7 +571,7 @@ fn source_timecode(p: &Project, c: &Clip) -> Result<i64> {
         return Err(Error::invalid(format!("{} has a speed change", c.id)));
     }
     let fps = p.fps();
-    let first = match p.clip_compound(c) {
+    let first = match p.clip_played(c) {
         Some(k) => Some(k.timecode_at(fps)),
         None => (p.media(&c.media))
             .filter(|m| m.info.timecode.is_some())

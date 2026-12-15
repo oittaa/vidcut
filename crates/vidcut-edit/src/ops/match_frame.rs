@@ -1,7 +1,7 @@
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::TrackView;
 use vidcut_project::model::Tracks;
-use vidcut_project::model::{Clip, ClipId, Compound, Marks, Media, Project, TrackKind};
+use vidcut_project::model::{Clip, ClipId, Marks, Media, Played, Project, TrackKind};
 use vidcut_project::pace::{per_frame, shown_frame};
 use vidcut_project::time::{Rational, rescale};
 
@@ -16,7 +16,7 @@ pub struct Source {
 
 fn matchable(p: &Project, c: &Clip) -> bool {
     match &c.compound {
-        Some(_) => p.clip_compound(c).is_some(),
+        Some(_) => p.clip_played(c).is_some(),
         None => !c.is_generator() && p.media(&c.media).is_some(),
     }
 }
@@ -81,15 +81,15 @@ fn file_source(p: &Project, c: &Clip, m: &Media, fps: Rational, at: i64) -> Sour
     }
 }
 
-fn compound_source(p: &Project, c: &Clip, k: &Compound, at: i64) -> Source {
-    let to = |x: i64| rescale(x, p.fps(), k.sheet.fps);
-    let end = k.frames.max(1);
+fn compound_source(p: &Project, c: &Clip, k: Played<'_>, at: i64) -> Source {
+    let to = |x: i64| rescale(x, p.fps(), k.sheet().fps);
+    let end = k.frames(p).max(1);
     let (lo, hi) = c.shown();
     let mark_in = to(lo).clamp(0, end - 1);
     let mark_out = to(hi).clamp(mark_in + 1, end);
-    let (compound, timeline) = match vidcut_project::nesting::is_nested(p, &k.id) {
-        true => (None, Some(k.id.clone())),
-        false => (Some(k.id.clone()), None),
+    let (compound, timeline) = match vidcut_project::nesting::is_nested(p, k.id()) {
+        true => (None, Some(k.id().to_string())),
+        false => (Some(k.id().to_string()), None),
     };
     Source {
         media: String::new(),
@@ -105,30 +105,31 @@ fn compound_source(p: &Project, c: &Clip, k: &Compound, at: i64) -> Source {
 }
 
 fn source_in(p: &Project, c: &Clip, fps: Rational, at: i64, depth: usize) -> Result<Source> {
-    let Some(k) = p.clip_compound(c) else {
+    let Some(k) = p.clip_played(c) else {
         let m = (p.media(&c.media))
             .filter(|_| !c.is_generator())
             .ok_or_else(|| Error::invalid(format!("{} plays no file", c.id)))?;
         return Ok(file_source(p, c, m, fps, at));
     };
-    if depth > p.compounds.len() + p.nested.len() {
+    if depth > p.compounds.len() + p.timelines.len() {
         return Err(Error::invalid(format!("{} plays no file", c.id)));
     }
-    let inner = rescale(c.source_at(at), fps, k.sheet.fps);
+    let inner = rescale(c.source_at(at), fps, k.sheet().fps);
     let tracks =
-        (p.compound_tracks(k).iter()).filter(|t| vidcut_project::nesting::plays_track(k, c, *t));
+        (k.contents().tracks.iter()).filter(|t| vidcut_project::nesting::plays_track(k, c, *t));
     let under = pick(p, tracks, inner)
-        .ok_or_else(|| Error::not_found(format!("{} has no clip at that frame", k.name)))?;
-    source_in(p, under, k.sheet.fps, inner, depth + 1)
+        .ok_or_else(|| Error::not_found(format!("{} has no clip at that frame", k.name())))?;
+    source_in(p, under, k.sheet().fps, inner, depth + 1)
 }
 
 pub fn source_of(p: &Project, id: ClipId, at: i64, inner: bool) -> Result<Source> {
     let c = p
         .clip(id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-    let pooled = (p.clip_compound(c)).filter(|k| {
+    let pooled = (p.clip_played(c)).filter(|k| {
         !inner
-            && (p.pooled_compound(&k.id).is_some() || vidcut_project::nesting::is_nested(p, &k.id))
+            && (p.pooled_compound(k.id()).is_some()
+                || vidcut_project::nesting::is_nested(p, k.id()))
     });
     match pooled {
         Some(k) => Ok(compound_source(p, c, k, at)),
@@ -136,10 +137,11 @@ pub fn source_of(p: &Project, id: ClipId, at: i64, inner: bool) -> Result<Source
     }
 }
 
-pub fn inside(p: &Project, k: &Compound, at: i64) -> Result<Source> {
-    let under = pick(p, p.compound_tracks(k), at)
-        .ok_or_else(|| Error::not_found(format!("{} has no clip at that frame", k.name)))?;
-    source_in(p, under, k.sheet.fps, at, 0)
+pub fn inside<'a>(p: &Project, k: impl Into<Played<'a>>, at: i64) -> Result<Source> {
+    let k = k.into();
+    let under = pick(p, k.contents().tracks, at)
+        .ok_or_else(|| Error::not_found(format!("{} has no clip at that frame", k.name())))?;
+    source_in(p, under, k.sheet().fps, at, 0)
 }
 
 fn first_at(c: &Clip, hit: impl Fn(i64) -> bool) -> Option<i64> {
@@ -154,10 +156,10 @@ fn first_at(c: &Clip, hit: impl Fn(i64) -> bool) -> Option<i64> {
 
 fn showing(p: &Project, tracks: &Tracks, fps: Rational, s: &Source) -> Vec<i64> {
     if let Some(cid) = s.compound.as_deref().or(s.timeline.as_deref()) {
-        let Some(k) = p.compound(cid) else {
+        let Some(k) = p.played(cid) else {
             return Vec::new();
         };
-        let host = rescale(s.frame, k.sheet.fps, fps);
+        let host = rescale(s.frame, k.sheet().fps, fps);
         return (ranked(tracks).into_iter())
             .flat_map(TrackView::every_clip)
             .filter(|c| c.compound.as_deref() == Some(cid))
@@ -179,8 +181,9 @@ fn next(frames: Vec<i64>, after: i64) -> Option<i64> {
     later.or_else(|| frames.into_iter().min())
 }
 
-pub fn in_compound(p: &Project, k: &Compound, s: &Source) -> Option<i64> {
-    showing(p, p.compound_tracks(k), k.sheet.fps, s)
+pub fn in_compound<'a>(p: &Project, k: impl Into<Played<'a>>, s: &Source) -> Option<i64> {
+    let k = k.into();
+    showing(p, k.contents().tracks, k.sheet().fps, s)
         .into_iter()
         .min()
 }
@@ -189,11 +192,17 @@ pub fn on_timeline(p: &Project, s: &Source, after: i64) -> Option<i64> {
     next(showing(p, p.tracks(), p.fps(), s), after)
 }
 
-pub fn compound_on_timeline(p: &Project, k: &Compound, at: i64, after: i64) -> Result<i64> {
-    let host = rescale(at, k.sheet.fps, p.fps());
+pub fn compound_on_timeline<'a>(
+    p: &Project,
+    k: impl Into<Played<'a>>,
+    at: i64,
+    after: i64,
+) -> Result<i64> {
+    let k = k.into();
+    let host = rescale(at, k.sheet().fps, p.fps());
     let nested: Vec<i64> = (ranked(p.tracks()).into_iter())
         .flat_map(TrackView::every_clip)
-        .filter(|c| c.compound.as_deref() == Some(k.id.as_str()))
+        .filter(|c| c.compound.as_deref() == Some(k.id()))
         .filter_map(|c| first_at(c, |x| x == host))
         .collect();
     if let Some(t) = next(nested, after) {

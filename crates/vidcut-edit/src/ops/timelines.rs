@@ -5,7 +5,7 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup;
 use vidcut_project::lookup::timelines::find;
 use vidcut_project::model::{
-    ClipId, Compound, Marks, Project, RenderRange, Settings, TimelineSettings, Track, TrackKind,
+    ClipId, Marks, Played, Project, RenderRange, Settings, TimelineSettings, Track, TrackKind,
 };
 
 fn chosen(p: &Project, timeline: Option<&str>) -> Result<String> {
@@ -167,7 +167,6 @@ pub fn new(p: &mut Project, n: &TimelineNew) -> Result<String> {
     for _ in 0..audio {
         super::add_track(p, TrackKind::Audio);
     }
-    vidcut_project::nesting::synced(p);
     if let Some(items) = n.clips.as_deref()
         && !items.is_empty()
     {
@@ -176,23 +175,22 @@ pub fn new(p: &mut Project, n: &TimelineNew) -> Result<String> {
             let src = source_for_new(p, item, use_marks)?;
             super::append_block(p, &[src], 0, true)?;
         }
-        vidcut_project::nesting::synced(p);
     }
     Ok(id)
 }
 
-fn placed_whole(p: &Project, k: &Compound, span: (i64, i64), id: String) -> Result<super::Source> {
+fn placed_whole(p: &Project, k: Played<'_>, span: (i64, i64), id: String) -> Result<super::Source> {
     if span.0 >= span.1 {
         return Err(Error::invalid(format!(
             "the In of {} is past its end",
-            k.name
+            k.name()
         )));
     }
     let range = lookup::compound::host_span(p, k, span);
     if range.1 <= range.0 {
         return Err(Error::invalid(format!(
             "{} is shorter than one timeline frame",
-            k.name
+            k.name()
         )));
     }
     Ok(super::Source {
@@ -236,7 +234,7 @@ fn source_for_new(
     if let Some(query) = &item.timeline {
         let tid = super::nested::id_of(p, query)?;
         let k = p
-            .compound(&tid)
+            .played(&tid)
             .ok_or_else(|| Error::not_found(format!("no timeline {query}")))?;
         let open = lookup::compound::open_ids(p);
         let seq = lookup::compound::open_sequence_ids(p);
@@ -245,15 +243,15 @@ fn source_for_new(
         {
             return Err(Error::invalid(format!(
                 "{} cannot go into this timeline",
-                k.name
+                k.name()
             )));
         }
-        let end = vidcut_project::nesting::end_of(p.compound_tracks(k));
+        let end = vidcut_project::nesting::end_of(k.contents().tracks);
         if end < 1 {
-            return Err(Error::invalid(format!("{} is empty", k.name)));
+            return Err(Error::invalid(format!("{} is empty", k.name())));
         }
         let span = match use_marks {
-            true => lookup::nested::span(p, k),
+            true => lookup::nested::span(k),
             false => (0, end),
         };
         return placed_whole(p, k, span, tid);
@@ -261,7 +259,7 @@ fn source_for_new(
     if let Some(query) = &item.compound {
         let cid = super::compound::pooled_id(p, query)?;
         super::compound::placeable(p, &cid)?;
-        let k = p.pooled_compound(&cid).expect("placeable finds it");
+        let k = Played::Compound(p.pooled_compound(&cid).expect("placeable finds it"));
         let span = match use_marks {
             true => lookup::compound::marked(p, k),
             false => (0, vidcut_project::nesting::length(p, k)),

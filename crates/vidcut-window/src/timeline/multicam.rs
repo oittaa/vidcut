@@ -84,11 +84,11 @@ const SWITCHES: [Action; 9] = [
 ];
 
 fn angle_cells(p: &Project, c: &Clip, at: i64) -> Vec<GridCell> {
-    let Some(k) = p.clip_compound(c) else {
+    let Some(k) = p.clip_played(c) else {
         return Vec::new();
     };
     let inner = c.source_at(at);
-    let tracks = p.compound_tracks(k);
+    let tracks = k.contents().tracks;
     let track =
         |n: usize, kind: TrackKind| tracks.iter().find(|t| t.kind == kind && t.number() == n);
     angle_names(p, c)
@@ -202,16 +202,21 @@ impl Workspace {
         let at = self.timeline_at();
         let header = self.project().and_then(|p| {
             let c = multicam_at(p, at)?;
-            let k = p.clip_compound(c)?;
+            let k = p.clip_played(c)?;
             let angle = (c
                 .angle
                 .and_then(|a| angle_names(p, c).get(a as usize - 1).cloned()))
             .unwrap_or_default();
             let inner = c.source_at(at);
             Some((
-                format_timecode(k.frames, k.sheet.fps, 0, k.sheet.drop_frame),
-                format!("{} - {angle} - {}", k.name, timeline_title(p)),
-                format_timecode(inner, k.sheet.fps, k.sheet.start_tc, k.sheet.drop_frame),
+                format_timecode(k.frames(p), k.sheet().fps, 0, k.sheet().drop_frame),
+                format!("{} - {angle} - {}", k.name(), timeline_title(p)),
+                format_timecode(
+                    inner,
+                    k.sheet().fps,
+                    k.sheet().start_tc,
+                    k.sheet().drop_frame,
+                ),
             ))
         });
         ui.horizontal(|ui| {

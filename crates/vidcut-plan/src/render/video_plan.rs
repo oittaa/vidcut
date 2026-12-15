@@ -172,7 +172,7 @@ pub(super) fn cuts_of(p: &Project, lanes: &[VideoLane], (a, b): (i64, i64)) -> V
             if let Some(c) = d.before.or(d.after).map(|c| whole(nest_in(inner, t, c), c)) {
                 cuts.extend(
                     ((from + 1).max(d.frames.0 + 1)..to.min(d.frames.1)).filter(|&f| {
-                        p.clip_compound(c).is_some() && mode_at(p, c, f) != mode_at(p, c, f - 1)
+                        p.clip_played(c).is_some() && mode_at(p, c, f) != mode_at(p, c, f - 1)
                     }),
                 );
             }

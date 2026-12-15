@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
-    Clip, ClipId, Compound, Media, Project, SyncGroup, TrackKind, TrackView, uncovered,
+    Clip, ClipId, Media, Played, Project, SyncGroup, TrackKind, TrackView, uncovered,
 };
 
 use super::{Source, make_clip, new_sound_track, put, track_above};
@@ -41,7 +41,7 @@ impl Lining<'_> {
     }
 
     fn timed(&self, c: &Clip) -> Option<Timed<'_>> {
-        match self.p.clip_compound(c) {
+        match self.p.clip_played(c) {
             Some(k) => self.group.is_none().then_some(Timed::Compound(k)),
             None => (self.p.media(&c.media))
                 .filter(|m| !m.is_still())
@@ -67,7 +67,7 @@ impl Lining<'_> {
 #[derive(Clone, Copy)]
 enum Timed<'a> {
     Media(&'a Media),
-    Compound(&'a Compound),
+    Compound(Played<'a>),
 }
 
 fn shown(l: Lining<'_>, c: &Clip) -> Option<Range<i64>> {

@@ -235,7 +235,6 @@ impl<'a> MetaRow<'a> {
             media: _,
             draft: _,
             compounds: _,
-            nested: _,
             compound_path,
             tape_marks,
             timelines: _,
@@ -1280,7 +1279,6 @@ fn load_project_from_conn(
         media,
         draft: Draft::default(),
         compounds: compounds.into(),
-        nested: SharedVec::new(),
         compound_path: meta.compound_path.into_owned(),
         tape_marks: meta.tape_marks.into_owned(),
         timelines: timelines.into(),
@@ -1296,7 +1294,6 @@ fn load_project_from_conn(
         color_groups: meta.color_groups.into_owned().into(),
         memories: meta.memories.into_owned().into(),
     };
-    vidcut_project::nesting::synced(&mut project);
     resolve_paths(&mut project, dir);
     let problems = vidcut_edit::validate::violations(&project);
     if !problems.is_empty() {

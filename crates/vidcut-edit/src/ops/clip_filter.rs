@@ -34,7 +34,7 @@ pub(crate) fn check(p: &Project, f: &ClipFilter) -> Result<()> {
         ClipFilter::CommonSource {
             media: None,
             compound: Some(id),
-        } if p.compound(id).is_none() && p.whole_timeline(id).is_none() => {
+        } if p.played(id).is_none() && p.whole_timeline(id).is_none() => {
             Err(Error::not_found(format!("no compound {id}")))
         }
         ClipFilter::Bin { bin } if !bin.is_empty() && !super::has_bin(p, bin) => {

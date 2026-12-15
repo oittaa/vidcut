@@ -533,8 +533,8 @@ fn resolve_wide_angle(p: &Project, c: &Clip, name: &str) -> Result<Option<usize>
     if let Some(i) = names.iter().position(|n| n.eq_ignore_ascii_case(q)) {
         return Ok(Some(i));
     }
-    if let Some(k) = p.clip_compound(c).filter(|k| k.multicam) {
-        let tracks = p.compound_tracks(k);
+    if let Some(k) = p.clip_played(c).filter(|k| k.multicam()) {
+        let tracks = k.contents().tracks;
         for i in 0..names.len() {
             let n = i + 1;
             let matches_media = tracks
@@ -669,7 +669,7 @@ fn sample_angles(
 ) -> Result<Vec<Vec<f32>>> {
     let lead = &piece_clips[0];
     let count = angle_count(p, lead).unwrap_or(0) as usize;
-    let tracks = p.compound_tracks(k);
+    let tracks = k.contents().tracks;
     let any_solo = tracks.iter().any(|t| t.kind == TrackKind::Audio && t.solo);
     let host_fps = p.fps();
     let k_fps = k.sheet.fps.as_f64().max(1.0);
@@ -739,7 +739,7 @@ fn sample_faces(
 ) -> Result<Vec<AngleFaces>> {
     let lead = &piece_clips[0];
     let count = angle_count(p, lead).unwrap_or(0) as usize;
-    let tracks = p.compound_tracks(k);
+    let tracks = k.contents().tracks;
     let host_fps = p.fps();
     let k_fps = k.sheet.fps.as_f64().max(1.0);
     let every = face_step(settings);
@@ -839,8 +839,8 @@ fn switches_part(p: &Project, c: &Clip, kind: TrackKind, switch: SmartSwitchTrac
         return false;
     }
     !(kind == TrackKind::Audio
-        && p.clip_compound(c)
-            .is_some_and(|k| k.multicam && k.multicam_audio == MulticamAudio::All))
+        && p.clip_played(c)
+            .is_some_and(|k| k.multicam() && k.multicam_audio() == MulticamAudio::All))
 }
 
 fn joined_multicam(t: TrackView<'_>, a: &Clip, b: &Clip) -> Option<Clip> {
@@ -1106,7 +1106,7 @@ pub fn looks(
     let mut seen_env: HashSet<(String, u32)> = HashSet::new();
     let mut seen_face: HashSet<(String, u64, u64)> = HashSet::new();
     for g in groups {
-        let Some(k) = p.compound(&g.compound_id).filter(|k| k.multicam) else {
+        let Some(k) = p.played(&g.compound_id).filter(|k| k.multicam()) else {
             continue;
         };
         let piece_clips: Vec<Clip> = g
@@ -1121,7 +1121,7 @@ pub fn looks(
         if count < 2 {
             continue;
         }
-        let tracks = p.compound_tracks(k);
+        let tracks = k.contents().tracks;
         let any_solo = tracks.iter().any(|t| t.kind == TrackKind::Audio && t.solo);
         for idx in 0..count {
             let Some(track) = angle_audio_track(tracks, idx + 1) else {
@@ -1160,13 +1160,13 @@ pub fn looks(
             .max()
             .unwrap_or_else(|| lead.end());
         let span_frames = (span_end - span_start).max(0) as usize;
-        let k_fps = k.sheet.fps.as_f64().max(1.0);
+        let k_fps = k.sheet().fps.as_f64().max(1.0);
         let (mut inner_lo, mut inner_hi) = (i64::MAX, i64::MIN);
         for f in 0..span_frames {
             let t = span_start + f as i64;
             if let Some(outer) = covering_clip(&piece_clips, t) {
                 let inner =
-                    vidcut_project::time::rescale(outer.source_at(t), host_fps, k.sheet.fps);
+                    vidcut_project::time::rescale(outer.source_at(t), host_fps, k.sheet().fps);
                 inner_lo = inner_lo.min(inner);
                 inner_hi = inner_hi.max(inner + 1);
             }
