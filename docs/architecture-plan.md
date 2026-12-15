@@ -26,7 +26,7 @@ A part may use only the parts in its last column. "Data" is the data model, and 
 | System | `vidcut-system` (new) | Threads and safe writing of files | nothing more |
 | Data model | `vidcut-project` | Timelines, clips, grades, ids and times, and calculations on them | nothing more |
 | Settings | `vidcut-settings` (new) | What preferences, shortcuts, presets, themes and layouts hold, and their text formats | data |
-| Commands | `vidcut-commands` | Every command, its answer, and undo steps | data, settings |
+| Commands | `vidcut-commands` | Every command, its answer, undo steps and registers | data, settings |
 | Drawing plan | `vidcut-plan` | What is seen and heard at each moment | data |
 | Editor | `vidcut-edit` | How a command changes a project, and undo | data, settings, commands |
 | Interop edge | `vidcut-interop` (new) | OTIO files, subtitle files, still side files and lists made for the user | system, data |
@@ -241,7 +241,7 @@ An export does steps 1 and 2 the same way, and then writes the picture to a file
 9. The renderer owns no project or app state. What it keeps between moments can be rebuilt at any time.
 10. Three JSON formats stay where they are read: speech services, the headers of AI model files, and Blackmagic RAW side files.
 11. An error is passed on or logged. It is dropped only when nothing is lost by it.
-12. An open project has one owner, the vidcut that opened it. No other vidcut writes to its file.
+12. A project has one owner at a time, and only the owner writes to its file. A vidcut with a window is the owner while it has the project open. Without a window, a command is the owner only while it reads the project, or makes and saves an edit.
 
 ## Rules for each PR
 
@@ -446,7 +446,7 @@ Today the window builds JSON in 2,330 places in 131 files. Each page or group of
 Checked by:
 
 - The number of `json!` in the window goes down with each of these PRs.
-- After the last one, `check.sh` fails if `json!` appears in the window, or if the bridge's `request` takes a `serde_json::Value`. The two places that save the options of the mixer and the timeline may keep `json!` until step 18.
+- After the last one, `check.sh` fails if the bridge's `request` takes a `serde_json::Value`. JSON that is not a command stays in the window until steps 13, 18 and 27.
 
 ## Step 11: One interop edge
 
@@ -536,7 +536,8 @@ Today the project database is used in three files: the project tables, the undo 
 - [ ] One interface saves and loads the project and its undo history.
 - [ ] It gives and takes a project and undo steps, not an editor.
 - [ ] It saves what the list of changes names. It does not compare projects itself.
-- [ ] The type of an undo step and the code that works out what changed are outside the editor.
+- [ ] The types of an undo step and of a register are in the commands part, because storage saves them and may not use the editor.
+- [ ] The code that works out what changed is outside the editor too.
 - [ ] Checking a loaded project stays with the editor.
 - [ ] The save transaction is opened and finished inside the interface.
 - [ ] The interface is its own crate, and no SQLite type shows outside it, so that another database can be used later. Support for a second one is not built now.
@@ -573,7 +574,9 @@ Checked by:
 - [ ] Each value is stored once, in a column or in the row's binary value, never in both.
 - [ ] Nested settings, like a clip's grade, are one binary value in the row, in the format of step 16.
 - [ ] Other programs no longer change the project file directly. Scripts use the command line.
-- [ ] An open project has one owner. Another vidcut sends its commands to the owner, or is refused. This also goes for `--headless`.
+- [ ] A vidcut with a window owns the project while it is open. Others send their commands to it, or are refused. This also goes for `--headless`.
+- [ ] Without a window, a command owns the project only while it reads it, or makes and saves an edit. Others wait for their turn, up to 30 seconds as today.
+- [ ] An export without a window reads the project once and then lets it go.
 - [ ] The code that looks for changes made by others goes.
 - [ ] If the owner crashes, the project can be opened again right away.
 
@@ -607,6 +610,7 @@ The rest:
 - [ ] Preferences, presets, shortcut sets, dynamics presets, themes, looks and layouts stay files that people can edit or share. Storage reads and writes them.
 - [ ] Storage notices when someone edits such a file, and tells the engine.
 - [ ] The window never saves files. It gets its saved values when it starts, and sends changes through the bridge.
+- [ ] Storage knows only the data model, the settings and the commands. The types of what it saves for the window, the engine and the export move there, such as the options of the mixer.
 - [ ] The app gives the log its folder when vidcut starts.
 
 Checked by:
@@ -743,6 +747,8 @@ Checked by:
 - [ ] Rippling a grade to other clips compares the node settings directly.
 - [ ] The name of a normalize mode is read directly.
 - [ ] The preferences dialog keeps the preferences as they are.
+- [ ] Copying clips or subtitles puts a short plain text on the system clipboard, not JSON. Scripts get the copied clips from `edit.copy`.
+- [ ] The pictures of titles and looks in the library are told apart without JSON.
 - [ ] Thumbnails of graded clips and the mask cache tell clips apart without the clip's JSON.
 - [ ] The render cache and the decoder make their keys without JSON.
 - [ ] vidcut and its audio plugin process talk in binary.
@@ -751,6 +757,7 @@ Checked by:
 Checked by:
 
 - `check.sh` lists the files this step changes, and fails if `serde_json` appears in them.
+- `check.sh` fails if `json!` appears in the window outside tests.
 
 ## Step 28: One JSON edge, and checks that keep the architecture
 
