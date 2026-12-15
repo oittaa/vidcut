@@ -71,10 +71,22 @@ cargo run --release -p vidcut --example gui_speed -- edits
 ```
 
 - It starts the part of the app that does the edits, and sends it each edit and its undo nine times.
+- It times 39 kinds of edits, from switching one clip off to coloring all clips.
 - It prints the middle and the slowest time of each, in milliseconds.
 - "Shown" is the time until the window gets the new project. "Undo" is the same for the undo.
 - "Answers" is the time until the app answers the next question.
 - "Saved" is the time until the project file has the edit.
+
+To see what a long undo history changes, add `history`. This opens no window either:
+
+```
+cargo run --release -p vidcut --example gui_speed -- history
+```
+
+- It fills the history with edits that switch one clip on or off: 1,000, 10,000 and 100,000 steps, then 10,000 more than the history keeps. So the oldest steps are folded away once.
+- At each size it opens the project again. It prints the size of the project file, the time to open it, and one edit and its undo.
+- It also prints the time to list the history, and to go to the first step and back.
+- Between the sizes it prints how long the edits that fill the history took.
 
 To see which part of a frame is slow, add `--features profile`:
 

@@ -43,8 +43,9 @@ pub use resolve::{
 };
 pub use speech::known_voice_json;
 pub(crate) use speech::sound_plan;
+pub use state::HISTORY_CAP;
 pub use state::{Editor, Entry, History, Moved};
-pub(crate) use state::{Entries, HISTORY_CAP, HISTORY_ENTRIES_BYTES, Labels};
+pub(crate) use state::{Entries, HISTORY_ENTRIES_BYTES, Labels};
 pub use tapes::{compound_tape, timeline_tape};
 
 #[cfg(test)]

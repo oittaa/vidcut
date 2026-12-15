@@ -19,6 +19,8 @@ use vidcut_project::model::{Clip, ClipAudio, Project, Track, TrackKind};
 mod edits;
 #[path = "gui_speed/flame.rs"]
 mod flame;
+#[path = "gui_speed/history.rs"]
+mod history;
 #[path = "gui_speed/mix.rs"]
 mod mix;
 
@@ -971,9 +973,18 @@ fn main() -> Result<()> {
             edits::time(&project())?;
             Ok(std::fs::write(done(), "")?)
         }
+        ["history"] => {
+            fresh()?;
+            part("time-history")?;
+            Ok(())
+        }
+        ["time-history"] => {
+            history::time(&project())?;
+            Ok(std::fs::write(done(), "")?)
+        }
         ["make"] => Ok(std::fs::write(done(), make(&project())?)?),
         ["fill"] => run(false),
         ["count"] => run(true),
-        _ => anyhow::bail!("gui_speed takes no arguments, or `edits`"),
+        _ => anyhow::bail!("gui_speed takes no arguments, `edits` or `history`"),
     }
 }
