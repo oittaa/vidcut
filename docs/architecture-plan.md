@@ -418,10 +418,12 @@ This step changes what vidcut does, so it is a PR of its own. It is called 7b so
 
 - [ ] The frame rate and drop-frame of a project or a timeline can change at any time, also while a compound clip is open.
 - [ ] Everything on the timeline keeps its time, to the nearest frame of the new rate. This includes transitions, keyframes, markers, In/Out marks, subtitles, track automation, the timeline grade and the offline reference.
-- [ ] Clips that touch each other still touch. The playhead stays at the same time.
+- [ ] Clips that touch each other still touch. The playhead stays at the same time, also in timelines that are not open.
+- [ ] The start timecode keeps its label. A timeline that starts at 01:00:00:00 still does.
 - [ ] A new project rate converts every timeline that uses the project's settings. Timelines with their own settings, compound clips and multicam clips keep their rate.
+- [ ] A timeline that plays inside another one keeps its place and length there. How far its clip can be trimmed out is converted too.
 - [ ] Turning Use Project Settings on or off converts the timeline when the two rates differ.
-- [ ] Sync groups and the ranges of jobs in the render queue are converted too. So are the marks, markers and left-out parts of stills and sound files.
+- [ ] Sync groups, the In/Out marks of the source tape and the ranges of jobs in the render queue are converted too. So are the marks, markers and left-out parts of stills and sound files.
 - [ ] Drop-frame changes only how the timecode is written. No clip moves.
 - [ ] A clip that is too short for one frame at the new rate goes. The answer and a notice in the window say how many went.
 - [ ] A change is one undo step, and undo brings back every frame as it was.
@@ -431,7 +433,7 @@ This step changes what vidcut does, so it is a PR of its own. It is called 7b so
 
 Checked by:
 
-- `check.sh` fails if `require_no_timelines` exists.
+- `check.sh` fails if `require_no_timelines` or the message "change only while it has no clips" exists in the code.
 - No program checks that everything keeps its time. The PR says how it was checked, from 25 to 30 fps and from 60 to 24 fps.
 
 ## Step 8: Settings, helpers and system leave the data model
