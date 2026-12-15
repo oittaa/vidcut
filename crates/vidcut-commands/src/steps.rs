@@ -48,7 +48,7 @@ pub struct Step {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Call {
     pub method: String,
-    pub params: Value,
+    pub params: Shared<Value>,
 }
 
 impl Call {
@@ -58,7 +58,7 @@ impl Call {
         };
         Some(Self {
             method: m.remove("method")?.as_str()?.to_string(),
-            params: m.remove("params").unwrap_or(Value::Null),
+            params: Shared::new(m.remove("params").unwrap_or(Value::Null)),
         })
     }
 }
@@ -446,23 +446,39 @@ pub fn places_with_diff(
             }
         }
         let (ta, tb) = (before.track(id), after.track(id));
-        let (xa, xb) = (transitions_on(ta), transitions_on(tb));
-        if xa != xb {
+        let unchanged = match (ta, tb) {
+            (Some(ta), Some(tb)) => ta.head.transitions.same(&tb.head.transitions),
+            (None, None) => true,
+            _ => false,
+        };
+        if !unchanged {
             let around = |t: Option<TrackView<'_>>, x: &Transition| {
                 cut(t?, x).map(|at| (at - x.before, at + x.after))
             };
-            let old: HashMap<&str, &Transition> = xa.iter().map(|x| (x.id.as_str(), x)).collect();
-            for x in xb {
-                if old.get(x.id.as_str()) != Some(&x) {
-                    ranges.extend(around(tb, x));
-                    if let Some(o) = old.get(x.id.as_str()) {
-                        ranges.extend(around(ta, o));
+            match (ta, tb) {
+                (Some(ta), Some(tb)) => {
+                    tb.head
+                        .transitions
+                        .diff(&ta.head.transitions, |_, old, new| {
+                            if let Some(o) = old {
+                                ranges.extend(around(Some(ta), o));
+                            }
+                            if let Some(n) = new {
+                                ranges.extend(around(Some(tb), n));
+                            }
+                        });
+                }
+                (Some(ta), None) => {
+                    for x in &ta.head.transitions {
+                        ranges.extend(around(Some(ta), x));
                     }
                 }
-            }
-            let left: HashSet<&str> = xb.iter().map(|x| x.id.as_str()).collect();
-            for x in xa.iter().filter(|x| !left.contains(x.id.as_str())) {
-                ranges.extend(around(ta, x));
+                (None, Some(tb)) => {
+                    for x in &tb.head.transitions {
+                        ranges.extend(around(Some(tb), x));
+                    }
+                }
+                (None, None) => {}
             }
         }
         merge_ranges(&mut ranges);
@@ -1014,10 +1030,6 @@ fn branch_json(b: &Branch<Step>) -> Value {
         "steps": b.steps,
         "branches": b.branches.iter().map(branch_json).collect::<Vec<_>>(),
     })
-}
-
-fn transitions_on(t: Option<TrackView<'_>>) -> &[Transition] {
-    t.map_or(&[], |t| &t.head.transitions)
 }
 
 fn merge_ranges(ranges: &mut Vec<(i64, i64)>) {

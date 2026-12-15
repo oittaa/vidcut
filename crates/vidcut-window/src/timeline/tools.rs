@@ -609,7 +609,7 @@ pub(crate) fn dynamic_preview(
             let commands = match mode {
                 DynamicMode::Slip => ids.iter().map(slip).collect(),
                 DynamicMode::Slide => vec![Request::Edit(EditCommand::EditSlide {
-                    clips: OneOrMany::Many(ids.clone()),
+                    clips: OneOrMany::Many(ids.clone().into()),
                     by: TimeSpec::Frames(by),
                     alone,
                     attached: matches!(ripple, super::edits::Ripple::Setting),

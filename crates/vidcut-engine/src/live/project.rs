@@ -5,11 +5,12 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use notify::Watcher;
-use vidcut_commands::steps::Steps;
+use vidcut_commands::steps::{Call, Steps};
 use vidcut_commands::{Envelope, ProjectCommand, Request, Response};
 use vidcut_core::store::{FileId, Saved};
 use vidcut_core::{BatchOutcome, Editor, Env, PendingSave, SaveAck, StepsCache, Store};
 use vidcut_project::model::Settings;
+use vidcut_project::shared::Shared;
 use vidcut_project::threads::{Work, spawn};
 use vidcut_project::{Error, Project, Result};
 
@@ -590,11 +591,22 @@ impl OpenProject {
         Ok(reloaded)
     }
 
+    #[cfg(test)]
     pub(crate) fn apply(
         &mut self,
         envelope: Envelope,
         env: &dyn Env,
         playhead: Option<i64>,
+    ) -> (Result<Response>, bool) {
+        self.apply_ref(&envelope, env, playhead, None)
+    }
+
+    pub(crate) fn apply_ref(
+        &mut self,
+        envelope: &Envelope,
+        env: &dyn Env,
+        playhead: Option<i64>,
+        call: Option<Shared<Call>>,
     ) -> (Result<Response>, bool) {
         let drained = self.drain_save_events();
         let mut external_reloaded = drained.external_reloaded;
@@ -619,7 +631,7 @@ impl OpenProject {
                 false => false,
             };
             return (
-                self.editor.apply(envelope, env, playhead),
+                self.editor.apply_ref(envelope, env, playhead, None),
                 refreshed || external_reloaded,
             );
         }
@@ -631,7 +643,7 @@ impl OpenProject {
             }
         }
         let was = self.editor.unsaved();
-        let result = self.editor.apply(envelope, env, playhead);
+        let result = self.editor.apply_ref(envelope, env, playhead, call);
         let committed = self.editor.unsaved() != was;
         if committed {
             let full_retry = self.save_failed && self.in_flight == 0;

@@ -1010,8 +1010,10 @@ pub fn prune_since(before: &Project, after: &mut Project) -> usize {
         return 0;
     }
     if after.tracks.unmoved(&before.tracks)
-        && (after.tracks.iter().zip(before.tracks.iter()))
-            .all(|(a, b)| a.kind == b.kind && a.transitions == b.transitions)
+        && (after.tracks.iter().zip(before.tracks.iter())).all(|(a, b)| {
+            a.kind == b.kind
+                && (a.transitions.same(&b.transitions) || a.transitions == b.transitions)
+        })
         && !after
             .tracks
             .changed_columns(&before.tracks)
@@ -1075,17 +1077,12 @@ pub fn prune_since(before: &Project, after: &mut Project) -> usize {
                     let mut candidates = HashSet::new();
                     if !track.clips.is_disjoint() {
                         candidates.extend(0..track.transitions.len());
-                    } else if was_t.transitions != track.transitions {
-                        let wl: &[Transition] = &was_t.transitions;
-                        let nl: &[Transition] = &track.transitions;
-                        let pre = wl.iter().zip(nl).take_while(|(a, b)| a == b).count();
-                        let suf = wl[pre..]
-                            .iter()
-                            .rev()
-                            .zip(nl[pre..].iter().rev())
-                            .take_while(|(a, b)| a == b)
-                            .count();
-                        candidates.extend(pre..nl.len() - suf);
+                    } else if !track.transitions.same(&was_t.transitions) {
+                        track.transitions.diff(&was_t.transitions, |idx, _, now| {
+                            if now.is_some() {
+                                candidates.insert(idx);
+                            }
+                        });
                     }
                     if let Some(ids) = touched.get(track.head.id.as_str()) {
                         for id in ids {

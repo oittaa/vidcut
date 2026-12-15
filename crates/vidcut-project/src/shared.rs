@@ -188,6 +188,30 @@ impl<T: PartialEq, const N: usize> PartialEq<[T; N]> for SharedVec<T> {
     }
 }
 
+impl PartialEq<Vec<&str>> for SharedVec<String> {
+    fn eq(&self, other: &Vec<&str>) -> bool {
+        self.0.len() == other.len() && self.0.iter().zip(other).all(|(a, b)| a == b)
+    }
+}
+
+impl PartialEq<[&str]> for SharedVec<String> {
+    fn eq(&self, other: &[&str]) -> bool {
+        self.0.len() == other.len() && self.0.iter().zip(other).all(|(a, b)| a == b)
+    }
+}
+
+impl PartialEq<&[&str]> for SharedVec<String> {
+    fn eq(&self, other: &&[&str]) -> bool {
+        self.0.len() == other.len() && self.0.iter().zip(*other).all(|(a, b)| a == b)
+    }
+}
+
+impl<const N: usize> PartialEq<[&str; N]> for SharedVec<String> {
+    fn eq(&self, other: &[&str; N]) -> bool {
+        self.0.len() == N && self.0.iter().zip(other).all(|(a, b)| a == b)
+    }
+}
+
 impl<T: Eq> Eq for SharedVec<T> {}
 
 impl<T> From<Vec<T>> for SharedVec<T> {

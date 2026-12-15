@@ -6,10 +6,12 @@ use std::sync::mpsc::Sender;
 
 use serde_json::Value;
 use vidcut_bridge::{JobPlan, Origin, Preview, PreviewAt, Renderer, ReplyEvent};
+use vidcut_commands::steps::Call;
 use vidcut_commands::{Envelope, Response};
 use vidcut_plan::render::ducking::Unmeasured;
 use vidcut_project::image::Image;
 use vidcut_project::model::TimelineSpace;
+use vidcut_project::shared::Shared;
 use vidcut_project::{Project, Result};
 
 use super::draw::ViewerHandle;
@@ -37,13 +39,22 @@ pub(crate) struct Reply {
 
 pub(crate) struct Job {
     pub(super) method: String,
-    pub(super) params: Value,
+    pub(super) params: Shared<Value>,
     pub(super) origin: Origin,
     pub(super) reply: Option<Reply>,
     pub(super) rev: Option<u64>,
     pub(super) dry_run: bool,
     pub(super) said: Option<String>,
     pub(super) notes: Vec<Value>,
+}
+
+impl Job {
+    pub(super) fn call(&self) -> Shared<Call> {
+        Shared::new(Call {
+            method: self.method.clone(),
+            params: self.params.clone(),
+        })
+    }
 }
 
 pub(crate) enum Msg {

@@ -48,7 +48,7 @@ impl Handle {
                 let _ = self.tx.send(Msg::TaskDone {
                     job: Job {
                         method: method.into(),
-                        params,
+                        params: vidcut_project::shared::Shared::new(params),
                         origin: Origin::Gui { drag },
                         reply,
                         rev: None,

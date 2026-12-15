@@ -8,7 +8,7 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
     Album, Clip, ClipCache, ClipFlags, ClipLabels, ClipRetime, Clips, ColorGroup, Compound, Cue,
     Edited, Marker, Media, MediaPool, Picture, Project, RowMut, ShiftedRun, Spot, SubtitleTrack,
-    SyncGroup, Timeline, TrackMut, TrackView, Tracks, TracksDiff, empty_opt_str,
+    SyncGroup, Timeline, TrackMut, TrackView, Tracks, TracksDiff, Transitions, empty_opt_str,
 };
 use vidcut_project::shared::{Shared, SharedVec};
 
@@ -433,14 +433,7 @@ pub(super) fn track_change(
         head
     };
     let (mut ha, mut hb) = (rest(a), rest(b));
-    let transitions_change = (a.transitions != b.transitions)
-        .then(|| {
-            let (mut a, mut b) = (a.transitions.to_vec(), b.transitions.to_vec());
-            listed_vec(&mut a, &mut b, |a, b| {
-                Change::of_items(a, b, |x| &x.id, leaf)
-            })
-        })
-        .flatten();
+    let transitions_change = transitions_change(&a.head.transitions, &b.head.transitions);
     let lists = [
         (
             "clips",
@@ -449,6 +442,59 @@ pub(super) fn track_change(
         ("transitions", transitions_change),
     ];
     joined(leaf(&mut ha, &mut hb), lists)
+}
+
+fn transitions_change(a: &Transitions, b: &Transitions) -> Option<Change> {
+    if a.same(b) || a == b {
+        return None;
+    }
+    match (a.is_empty(), b.is_empty()) {
+        (true, true) => None,
+        (false, true) => Some(Change::Set {
+            before: Some(to_value(a)),
+            after: None,
+        }),
+        (true, false) => Some(Change::Set {
+            before: None,
+            after: Some(to_value(b)),
+        }),
+        (false, false) => {
+            if !a.has_duplicate_ids() && !b.has_duplicate_ids() {
+                let mut added = Vec::new();
+                let mut removed = Vec::new();
+                let mut changed: Vec<(usize, String, Change)> = Vec::new();
+                let mut fallback = false;
+                b.diff(a, |idx, old, new| {
+                    if fallback {
+                        return;
+                    }
+                    match (old, new) {
+                        (Some(w), Some(n)) if w.id == n.id => {
+                            if let Some(ch) = leaf(&mut w.clone(), &mut n.clone()) {
+                                changed.push((idx, n.id.clone(), ch));
+                            }
+                        }
+                        (None, Some(n)) if idx >= a.len() && !a.has_id(&n.id) => {
+                            added.push((idx, to_value(n)));
+                        }
+                        (Some(w), None) if idx >= b.len() && !b.has_id(&w.id) => {
+                            removed.push((idx, to_value(w)));
+                        }
+                        _ => fallback = true,
+                    }
+                });
+                if !fallback && (added.is_empty() || removed.is_empty()) {
+                    let changed = changed
+                        .iter()
+                        .map(|(i, id, ch)| (*i, id.as_str(), ch.clone()))
+                        .collect();
+                    return Change::of_edits(removed, added, None, changed);
+                }
+            }
+            let (mut va, mut vb) = (a.to_vec(), b.to_vec());
+            Change::of_items(&mut va, &mut vb, |x| &x.id, leaf)
+        }
+    }
 }
 
 fn clips_change(
@@ -1673,17 +1719,19 @@ pub(super) fn diff_with(
     };
     let a = index(before, &skip);
     let b = index(after, &skip);
-    let mut c = Changes::default();
+    let mut created = Vec::new();
+    let mut modified = Vec::new();
+    let mut deleted = Vec::new();
     for (id, v) in &b {
         match a.get(id) {
-            None => c.created.push(id.to_string()),
-            Some(old) if old != v => c.modified.push(id.to_string()),
+            None => created.push(id.to_string()),
+            Some(old) if old != v => modified.push(id.to_string()),
             _ => {}
         }
     }
     for id in a.keys() {
         if !b.contains_key(id) {
-            c.deleted.push(id.to_string());
+            deleted.push(id.to_string());
         }
     }
     if let Some(td) = tracks_diff {
@@ -1695,19 +1743,19 @@ pub(super) fn diff_with(
                         && !b.contains_key(id)
                         && (w.track, w.layer, w.clip) != (n.track, n.layer, n.clip)
                     {
-                        c.modified.push(n.clip.id.clone());
+                        modified.push(n.clip.id.clone());
                     }
                 }
                 (None, Some(n)) => {
                     let id = n.clip.id.as_str();
                     if !a.contains_key(id) && !b.contains_key(id) {
-                        c.created.push(n.clip.id.clone());
+                        created.push(n.clip.id.clone());
                     }
                 }
                 (Some(w), None) => {
                     let id = w.clip.id.as_str();
                     if !a.contains_key(id) && !b.contains_key(id) {
-                        c.deleted.push(w.clip.id.clone());
+                        deleted.push(w.clip.id.clone());
                     }
                 }
                 (None, None) => {}
@@ -1717,22 +1765,26 @@ pub(super) fn diff_with(
             for clip in run.iter() {
                 let id = clip.id.as_str();
                 if !a.contains_key(id) && !b.contains_key(id) {
-                    c.modified.push(clip.id.clone());
+                    modified.push(clip.id.clone());
                 }
             }
         }
     }
     let key = |s: &String| (s.chars().next(), s[1..].parse::<u64>().unwrap_or(0));
-    if c.created.len() > 1 {
-        c.created.sort_by_cached_key(key);
+    if created.len() > 1 {
+        created.sort_by_cached_key(key);
     }
-    if c.modified.len() > 1 {
-        c.modified.sort_by_cached_key(key);
+    if modified.len() > 1 {
+        modified.sort_by_cached_key(key);
     }
-    if c.deleted.len() > 1 {
-        c.deleted.sort_by_cached_key(key);
+    if deleted.len() > 1 {
+        deleted.sort_by_cached_key(key);
     }
-    c
+    Changes {
+        created: SharedVec::from_vec(created),
+        modified: SharedVec::from_vec(modified),
+        deleted: SharedVec::from_vec(deleted),
+    }
 }
 
 #[cfg(test)]
@@ -1784,5 +1836,59 @@ mod tests {
         assert_eq!(redo.tracks, after.tracks);
         apply_clip_change(&mut redo.tracks.clips_mut(0), 0, &c, false).unwrap();
         assert_eq!(redo.tracks, before.tracks);
+    }
+
+    #[test]
+    fn transitions_change_matches_json_across_shapes() {
+        use vidcut_project::model::{Kept, Transition};
+        let tr = |id: &str, from: Option<&str>, to: Option<&str>, len: i64| Transition {
+            id: id.into(),
+            from: from.map(str::to_string),
+            to: to.map(str::to_string),
+            before: len,
+            after: len,
+            otio: Kept::default(),
+        };
+        let mut base = Transitions::default();
+        base.push(tr("x1", Some("c1"), Some("c2"), 8));
+        base.push(tr("x2", Some("c2"), Some("c3"), 10));
+
+        let mut appended = base.clone();
+        appended.push(tr("x3", Some("c3"), Some("c4"), 12));
+
+        let mut handed = base.clone();
+        handed.hand_over("c2", "c9", false);
+
+        let mut suffix_rm = appended.clone();
+        suffix_rm.retain(|x| x.id != "x3");
+
+        let mut middle_rm = appended.clone();
+        middle_rm.retain(|x| x.id != "x2");
+
+        let mut dup = appended.clone();
+        dup.push(tr("x1", Some("c4"), None, 6));
+
+        for (a, b) in [
+            (&Transitions::default(), &base),
+            (&base, &Transitions::default()),
+            (&base, &appended),
+            (&base, &handed),
+            (&appended, &suffix_rm),
+            (&appended, &middle_rm),
+            (&base, &dup),
+        ] {
+            let wrap = |t: &Transitions| {
+                Tracks::from(vec![Track {
+                    transitions: t.clone(),
+                    ..Track::new("V1", TrackKind::Video)
+                }])
+            };
+            let (ta, tb) = (wrap(a), wrap(b));
+            let (ja, jb) = (ta.at(0).to_track(), tb.at(0).to_track());
+            assert_eq!(
+                track_change(ta.at(0), tb.at(0), &[], &[]),
+                Change::between(&to_value(&ja), &to_value(&jb))
+            );
+        }
     }
 }

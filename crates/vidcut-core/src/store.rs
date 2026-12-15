@@ -20,8 +20,7 @@ use vidcut_project::model::{
     Album, Clip, ClipFilter, ColorGroup, Compound, Cue, Grade, Kept, Marker, Marks, Media,
     MediaPool, Memory, NextIds, OpenCompound, PathSample, Project, RenderJob, RenderRange,
     Settings, SharedNode, Speakers, Still, SubtitleStyle, SubtitleTrack, SyncGroup, TapeMarks,
-    Timeline, TimelineSettings, Tool, Track, TrackKind, TrackView, Tracks, Transition,
-    VoiceIsolation,
+    Timeline, TimelineSettings, Tool, Track, TrackKind, TrackView, Tracks, VoiceIsolation,
 };
 use vidcut_project::shared::SharedVec;
 
@@ -472,7 +471,7 @@ struct TrackRow<'a> {
     auto_select: bool,
     color: Cow<'a, Option<String>>,
     position_lock: bool,
-    transitions: Cow<'a, [Transition]>,
+    transitions: Cow<'a, vidcut_project::model::Transitions>,
     render_cache: bool,
     monitor: bool,
     adc: bool,
@@ -1506,7 +1505,7 @@ fn load_project_from_conn(
                 auto_select: tr.auto_select,
                 color: tr.color.into_owned(),
                 position_lock: tr.position_lock,
-                transitions: tr.transitions.into_owned().into(),
+                transitions: tr.transitions.into_owned(),
                 render_cache: tr.render_cache,
                 monitor: tr.monitor,
                 adc: tr.adc,

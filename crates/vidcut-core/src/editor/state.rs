@@ -207,7 +207,7 @@ pub(crate) const SNAPSHOT_RING: usize = 64;
 struct StepMeta {
     step: Step,
     powergrades: Option<Box<PowerGradesDelta>>,
-    changes: Option<Arc<Changes>>,
+    changes: Option<Changes>,
 }
 
 pub(crate) const EXTERNAL: &str = "Changed outside vidcut";
@@ -689,13 +689,20 @@ impl Editor {
         env: &dyn Env,
         playhead: Option<i64>,
     ) -> Result<Response> {
+        self.apply_ref(&envelope, env, playhead, None)
+    }
+
+    pub fn apply_ref(
+        &mut self,
+        envelope: &Envelope,
+        env: &dyn Env,
+        playhead: Option<i64>,
+        call: Option<Shared<vidcut_commands::steps::Call>>,
+    ) -> Result<Response> {
         envelope.check_rev(self.project.rev)?;
-        let Envelope {
-            request,
-            dry_run,
-            client,
-            ..
-        } = envelope;
+        let request = &envelope.request;
+        let dry_run = envelope.dry_run;
+        let client = envelope.client.clone();
         if let Request::Project(ProjectCommand::HistoryGet {
             from,
             limit,
@@ -704,8 +711,8 @@ impl Editor {
         }) = request
         {
             let steps = self.history_steps(&mut StepsCache::default())?;
-            let mut result = vidcut_commands::steps::listing(&steps, from, limit, &self.project);
-            match (since, branch) {
+            let mut result = vidcut_commands::steps::listing(&steps, *from, *limit, &self.project);
+            match (*since, *branch) {
                 (Some(step), Some(id)) => {
                     let k = step
                         .checked_sub(1)
@@ -735,7 +742,7 @@ impl Editor {
             let result = query(
                 &self.project,
                 &Labels::default(),
-                &request,
+                request,
                 env,
                 playhead,
                 dry_run,
@@ -760,44 +767,44 @@ impl Editor {
         }
         match request {
             Request::Project(ProjectCommand::HistoryUndo { steps }) => {
-                return self.step_history(steps, true, dry_run, env);
+                return self.step_history(*steps, true, dry_run, env);
             }
             Request::Project(ProjectCommand::HistoryRedo { steps }) => {
-                return self.step_history(steps, false, dry_run, env);
+                return self.step_history(*steps, false, dry_run, env);
             }
             Request::Project(ProjectCommand::HistoryGo { step }) => {
-                return self.go_to(step, dry_run, env);
+                return self.go_to(*step, dry_run, env);
             }
             Request::Project(ProjectCommand::HistoryMark { step, name }) => {
-                return self.mark(step, Some(name), dry_run);
+                return self.mark(*step, Some(name.clone()), dry_run);
             }
             Request::Project(ProjectCommand::HistoryUnmark { step }) => {
-                return self.mark(step, None, dry_run);
+                return self.mark(*step, None, dry_run);
             }
             Request::Project(ProjectCommand::HistoryRestore { branch }) => {
-                return self.restore(branch, dry_run, env);
+                return self.restore(*branch, dry_run, env);
             }
             Request::Project(ProjectCommand::HistoryRevert { step }) => {
-                return self.revert(step, client, dry_run, env);
+                return self.revert(*step, client, dry_run, env);
             }
             Request::Export(ExportCommand::RenderEnded { .. }) => {
-                return self.recorded(&request, dry_run);
+                return self.recorded(request, dry_run);
             }
             _ => {}
         }
-        let held = (uses_powergrades(&request) && !dry_run)
+        let held = (uses_powergrades(request) && !dry_run)
             .then(|| HeldPowerGrades::take(env))
             .transpose()?;
         let mut working_pg = match &held {
             Some(held) => held.now.clone(),
-            None => powergrades_for(&request, env)?,
+            None => powergrades_for(request, env)?,
         };
         let mut working = self.project.clone();
         let mut parts = Vec::new();
         let result = run(
             &mut working,
             &mut working_pg,
-            &request,
+            request,
             env,
             playhead,
             Pass::edit(dry_run),
@@ -811,25 +818,25 @@ impl Editor {
         ops::grade_versions::linked(&self.project, &mut working);
         ops::clip_filter::after_edit(&self.project, &mut working, now_ms());
         need_timeline(&mut working)?;
-        let call = vidcut_commands::steps::Call::of(&request);
-        let label = match (&request, parts.as_slice()) {
+        let call = call.or_else(|| vidcut_commands::steps::Call::of(request).map(Shared::new));
+        let label = match (request, parts.as_slice()) {
             (Request::Project(ProjectCommand::Apply { label: None, .. }), [one]) => one.clone(),
             (Request::Project(ProjectCommand::Apply { label: None, .. }), [first, rest @ ..]) => {
                 format!("{first} and {} more", rest.len())
             }
             _ => match &call {
                 Some(c) => label_of_call(c, &self.project, playhead),
-                None => label_of(&request, &self.project, playhead),
+                None => label_of(request, &self.project, playhead),
             },
         };
         let moved = playhead
             .filter(|_| env.follows_edits())
-            .zip(moved_to(&request, &result, &working));
+            .zip(moved_to(request, &result, &working));
         let step = Step {
             label,
             kind: Some(request.method()),
             by: client,
-            request: call.map(Shared::new),
+            request: call,
             parts,
             playhead: moved.map(|(before, after)| [before, after]),
             ..Step::default()
@@ -970,7 +977,7 @@ impl Editor {
         let mut meta = StepMeta {
             step: pushed_step.clone(),
             powergrades: powergrades.clone(),
-            changes: Some(Arc::new(changes.clone())),
+            changes: Some(changes.clone()),
         };
         if let Some(after) = after_for_change {
             self.moved.push(Moved::Deferred(Arc::new(PendingStep::new(
@@ -1298,7 +1305,7 @@ impl Editor {
         let mut meta = StepMeta {
             step: step.clone(),
             powergrades: None,
-            changes: Some(Arc::new(changes)),
+            changes: Some(changes),
         };
         self.push(Entry {
             step,
@@ -1458,7 +1465,7 @@ impl Editor {
                             pg_ops.push(((**pg).clone(), true));
                         }
                         if steps == 1 {
-                            fast_changes = meta.changes.as_ref().map(|fwd| (**fwd).clone());
+                            fast_changes = meta.changes.clone();
                         }
                     }
                 }

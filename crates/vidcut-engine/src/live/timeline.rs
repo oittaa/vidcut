@@ -204,23 +204,22 @@ fn transition_touches_audio(a: TrackView<'_>, b: TrackView<'_>, tr: &Transition)
 }
 
 fn track_transitions_audio_same(a: TrackView<'_>, b: TrackView<'_>) -> bool {
-    let (al, bl): (&[Transition], &[Transition]) = (&a.head.transitions, &b.head.transitions);
-    if al == bl {
+    if a.head.transitions.same(&b.head.transitions) || a.head.transitions == b.head.transitions {
         return true;
     }
     if a.kind == TrackKind::Audio || b.kind == TrackKind::Audio {
         return false;
     }
-    let pre = al.iter().zip(bl).take_while(|(x, y)| x == y).count();
-    let suf = (al[pre..].iter().rev().zip(bl[pre..].iter().rev()))
-        .take_while(|(x, y)| x == y)
-        .count();
-    let a_mid = &al[pre..al.len() - suf];
-    let b_mid = &bl[pre..bl.len() - suf];
-    !a_mid
-        .iter()
-        .chain(b_mid)
-        .any(|tr| transition_touches_audio(a, b, tr))
+    let mut touches = false;
+    b.head.transitions.diff(&a.head.transitions, |_, old, new| {
+        if !touches {
+            touches = old
+                .into_iter()
+                .chain(new)
+                .any(|tr| transition_touches_audio(a, b, tr));
+        }
+    });
+    !touches
 }
 
 pub(super) fn audio_unchanged(prev: &Project, now: &Project) -> bool {

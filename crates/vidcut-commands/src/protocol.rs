@@ -6,13 +6,14 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::area::{ExportCommand, ProjectCommand, Request};
+use vidcut_project::shared::SharedVec;
 
 /// One value or a list (`"c1"` or `["c1", "c2"]`).
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(untagged)]
 pub enum OneOrMany<T> {
     One(T),
-    Many(Vec<T>),
+    Many(SharedVec<T>),
 }
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for OneOrMany<T> {
@@ -111,7 +112,7 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for OneOrMany<T> {
                 while let Some(item) = seq.next_element()? {
                     items.push(item);
                 }
-                Ok(OneOrMany::Many(items))
+                Ok(OneOrMany::Many(SharedVec::from_vec(items)))
             }
         }
         d.deserialize_any(OneOrManyVisitor(std::marker::PhantomData))
@@ -122,7 +123,14 @@ impl<T: Clone> OneOrMany<T> {
     pub fn to_vec(&self) -> Vec<T> {
         match self {
             Self::One(v) => vec![v.clone()],
-            Self::Many(v) => v.clone(),
+            Self::Many(v) => v.to_vec(),
+        }
+    }
+
+    pub(crate) fn iter_mut(&mut self) -> std::slice::IterMut<'_, T> {
+        match self {
+            Self::One(v) => std::slice::from_mut(v).iter_mut(),
+            Self::Many(v) => v.iter_mut(),
         }
     }
 }
@@ -132,13 +140,6 @@ impl<T> OneOrMany<T> {
         match self {
             Self::One(v) => std::slice::from_ref(v),
             Self::Many(v) => v.as_slice(),
-        }
-    }
-
-    pub(crate) fn iter_mut(&mut self) -> std::slice::IterMut<'_, T> {
-        match self {
-            Self::One(v) => std::slice::from_mut(v).iter_mut(),
-            Self::Many(v) => v.iter_mut(),
         }
     }
 }
@@ -473,12 +474,12 @@ impl Envelope {
 /// Ids touched by a mutation.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Changes {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub created: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub modified: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub deleted: Vec<String>,
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub created: SharedVec<String>,
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub modified: SharedVec<String>,
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub deleted: SharedVec<String>,
 }
 
 impl Changes {

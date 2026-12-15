@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use vidcut_commands::steps::Call;
 use vidcut_commands::{
     ColorCommand, EditCommand, Envelope, ExportCommand, GuiPanel, MediaCommand, OneOrMany,
     PictureCommand, PoolMode, ProjectCommand, RegisterScope, Request, Response, ScreenshotTarget,
@@ -11,6 +12,7 @@ use vidcut_commands::{
 use vidcut_core::editor::{compound_context, media_context, moved_to};
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::model::{AngleChoice, AngleStep, ApplyKeys, Copied, Format, Marks, TrackClip};
+use vidcut_project::shared::{Shared, SharedVec};
 use vidcut_project::threads::Work;
 use vidcut_project::time::{Keyword, TimeSpec};
 use vidcut_project::{Error, Result, dirs};
@@ -655,11 +657,11 @@ impl Live {
                     }
                 } else {
                     let clips = match clips {
-                        None if clear => Some(OneOrMany::Many(Vec::new())),
+                        None if clear => Some(OneOrMany::Many(SharedVec::new())),
                         c => c,
                     };
                     let cues = match cues {
-                        None if clear => Some(OneOrMany::Many(Vec::new())),
+                        None if clear => Some(OneOrMany::Many(SharedVec::new())),
                         c => c,
                     };
                     let ranges = match ranges {
@@ -2100,11 +2102,11 @@ impl Live {
                 Step::Measure(plain(unpack_bundle), Box::new(envelope), None)
             }
             Request::Media(MediaCommand::MediaTranscriptsRemove { .. }) => {
-                let result = self.edit(envelope, job.origin);
+                let result = self.edit_call(envelope, job.origin, Some(job.call()));
                 self.refresh_transcribed(true);
                 Step::Now(result)
             }
-            _ => Step::Now(self.edit(envelope, job.origin)),
+            _ => Step::Now(self.edit_call(envelope, job.origin, Some(job.call()))),
         }
     }
 
@@ -2179,7 +2181,17 @@ impl Live {
 
     pub(super) fn edit(&mut self, envelope: Envelope, origin: Origin) -> Result<Response> {
         let playhead = self.player.position(TIMELINE);
-        self.edit_at(envelope, origin, playhead, Handed::new())
+        self.edit_at(envelope, origin, playhead, Handed::new(), None)
+    }
+
+    fn edit_call(
+        &mut self,
+        envelope: Envelope,
+        origin: Origin,
+        call: Option<Shared<Call>>,
+    ) -> Result<Response> {
+        let playhead = self.player.position(TIMELINE);
+        self.edit_at(envelope, origin, playhead, Handed::new(), call)
     }
 
     pub(super) fn color_targets(
@@ -2193,7 +2205,7 @@ impl Live {
         {
             targets.push(at);
         }
-        Ok(OneOrMany::Many(targets))
+        Ok(OneOrMany::Many(SharedVec::from_vec(targets)))
     }
 
     fn copied(&mut self, clips: &Copied<Vec<TrackClip>>) -> Option<Arc<CopiedClip>> {
@@ -2244,7 +2256,9 @@ impl Live {
         origin: Origin,
         playhead: i64,
         handed: Handed,
+        call: Option<Shared<Call>>,
     ) -> Result<Response> {
+        let mut rebound = true;
         match &mut envelope.request {
             Request::Edit(EditCommand::EditPaste {
                 clips,
@@ -2415,7 +2429,7 @@ impl Live {
                     }
                 }
             }
-            _ => {}
+            _ => rebound = false,
         }
         let env = self
             .project
@@ -2427,8 +2441,9 @@ impl Live {
         let Some(open) = self.project.as_mut() else {
             return Err(no_project());
         };
-        let request = envelope.request.clone();
-        let (mut result, changed) = open.apply(envelope, &env, Some(playhead));
+        let (mut result, changed) =
+            open.apply_ref(&envelope, &env, Some(playhead), call.filter(|_| !rebound));
+        let request = &envelope.request;
         if changed
             && matches!(
                 request,
@@ -2479,12 +2494,12 @@ impl Live {
             self.project_changed(result.as_ref().ok());
         }
         if let Ok(r) = &result {
-            if !r.dry_run && request_opens_timeline(&request) {
+            if !r.dry_run && request_opens_timeline(request) {
                 self.timeline_open_seq += 1;
                 self.selection.ranges.clear();
                 self.dirty = true;
             }
-            match &request {
+            match request {
                 Request::Edit(
                     EditCommand::EditCopy { .. }
                     | EditCommand::EditCopyRanges { .. }
@@ -2570,7 +2585,7 @@ impl Live {
                 _ => self
                     .project
                     .as_ref()
-                    .and_then(|o| moved_to(&request, &r.result, o.project())),
+                    .and_then(|o| moved_to(request, &r.result, o.project())),
             };
             if !r.dry_run
                 && let Some(at) = to

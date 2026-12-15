@@ -37,6 +37,7 @@ use vidcut_commands::{
     Client, ClientKind, Envelope, ExportCommand, Request, Response, TimecodeDisplay, ViewerFrame,
     ViewerMode,
 };
+use vidcut_project::shared::Shared;
 use vidcut_project::sources::Sources;
 use vidcut_project::threads::Work;
 pub use window::for_window;
@@ -424,7 +425,7 @@ impl Live {
                         let rev = self.project.as_ref().map(|p| p.project().rev);
                         let job = Job { rev, ..job };
                         let at = playhead.unwrap_or_else(|| self.player.position(TIMELINE));
-                        let result = self.edit_at(envelope, job.origin, at, handed);
+                        let result = self.edit_at(envelope, job.origin, at, handed, None);
                         (job, result)
                     }
                 };
@@ -1227,7 +1228,7 @@ impl Live {
             .then(|| vidcut_core::describe::describe(&method, &params, before));
         let job = Job {
             method,
-            params,
+            params: Shared::new(params),
             origin,
             reply,
             rev: before.map(|p| p.rev),

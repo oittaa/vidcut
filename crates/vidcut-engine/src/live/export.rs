@@ -13,6 +13,7 @@ use vidcut_commands::{
 use vidcut_core::editor::{Env, resolve_clip};
 use vidcut_project::export::ExportParams;
 use vidcut_project::model::RenderStatus;
+use vidcut_project::shared::Shared;
 use vidcut_project::sources::Sources;
 use vidcut_project::speech::Detect;
 use vidcut_project::threads::Work;
@@ -489,7 +490,7 @@ impl Live {
         let said = vidcut_core::describe::describe(&method, &params, p);
         let first = Job {
             method,
-            params,
+            params: Shared::new(params),
             origin: job.origin,
             reply: None,
             rev: p.map(|p| p.rev),
@@ -536,7 +537,7 @@ impl Live {
             .as_ref()
             .filter(|_| !background)
             .map(|r| r.tx.clone());
-        let mut info = JobInfo::new(id.clone(), job.origin.name(), job.params.clone());
+        let mut info = JobInfo::new(id.clone(), job.origin.name(), (*job.params).clone());
         let timeline = project
             .compound_path
             .is_empty()
@@ -846,7 +847,7 @@ impl Live {
             id.clone(),
             kind,
             job.origin.name(),
-            job.params.clone(),
+            (*job.params).clone(),
             title.clone(),
         );
         self.add_job(info, jobs::JobControl::simple(cancel.clone()));
@@ -1230,7 +1231,7 @@ impl Live {
                 origin: job.origin.name().into(),
                 method: job.method.clone(),
                 params: match job.method.as_str() {
-                    "services.set_key" => json!({ "service": job.params["service"] }),
+                    "services.set_key" => Shared::new(json!({ "service": job.params["service"] })),
                     _ => job.params.clone(),
                 },
                 summary: self.summary(&job, &result),
@@ -1494,7 +1495,7 @@ impl Live {
             "project.set" if job.params["use_proxies"] == json!(true) => None,
             _ => return,
         };
-        self.make_proxies(added.map(Vec::as_slice));
+        self.make_proxies(added.map(|v| v.as_slice()));
     }
 
     pub(super) fn proxy_folder(&self) -> PathBuf {

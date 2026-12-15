@@ -309,7 +309,10 @@ fn unique_new_ids(p: &Project, known: &HashSet<&str>, new_ids: &HashSet<&str>) -
     let mut total: usize = new_ids.iter().map(|id| p.tracks.nos(id).count()).sum();
     total += p.tracks.count_clip_markers(new_ids);
     for t in p.tracks.iter() {
-        total += t.head.transitions.iter().filter(|x| matches(&x.id)).count();
+        total += new_ids
+            .iter()
+            .map(|id| t.head.transitions.count_id(id))
+            .sum::<usize>();
     }
     total += p.markers.iter().filter(|k| matches(&k.id)).count();
     for t in &p.subtitles {
@@ -332,14 +335,31 @@ fn edits_fit(before: &Project, p: &Project) -> bool {
     let mut new_ids: HashSet<&str> = HashSet::new();
     for t in p.tracks.iter() {
         let was_t = was.tracks.iter().find(|wt| wt.head.id == t.head.id);
-        if was_t.is_some_and(|wt| t.head.transitions.same(&wt.head.transitions)) {
-            continue;
-        }
-        let wl = was_t.map_or(&[][..], |wt| &*wt.head.transitions);
-        for x in added_slice(wl, &t.head.transitions) {
-            if !new_ids.insert(x.id.as_str()) {
-                return false;
+        let mut dup = false;
+        match was_t {
+            Some(wt) if t.head.transitions.same(&wt.head.transitions) => continue,
+            Some(wt) => t
+                .head
+                .transitions
+                .diff(&wt.head.transitions, |_, old, now| {
+                    if let Some(x) = now
+                        && old.is_none_or(|o| o.id != x.id)
+                        && !new_ids.insert(x.id.as_str())
+                    {
+                        dup = true;
+                    }
+                }),
+            None => {
+                for x in &t.head.transitions {
+                    if !new_ids.insert(x.id.as_str()) {
+                        dup = true;
+                        break;
+                    }
+                }
             }
+        }
+        if dup {
+            return false;
         }
     }
     if !std::ptr::eq(was.markers, p.markers.as_slice()) {

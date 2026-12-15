@@ -510,3 +510,32 @@ fn one_or_many_direct_deserializer_and_selection_all() {
         Request::Timeline(TimelineCommand::SelectionSet { all: true, .. })
     ));
 }
+
+#[test]
+fn changes_and_one_or_many_share_backing_and_match_schema() {
+    use vidcut_project::shared::SharedVec;
+
+    let mut changes = Changes {
+        created: SharedVec::from_vec(vec!["c1".into()]),
+        modified: SharedVec::from_vec(vec!["c2".into()]),
+        deleted: SharedVec::new(),
+    };
+    let cloned = changes.clone();
+    assert!(SharedVec::ptr_eq(&changes.created, &cloned.created));
+    assert!(SharedVec::ptr_eq(&changes.modified, &cloned.modified));
+
+    let raw = serde_json::to_string(&changes).unwrap();
+    assert_eq!(raw, r#"{"created":["c1"],"modified":["c2"]}"#);
+    let back: Changes = serde_json::from_str(&raw).unwrap();
+    assert_eq!(back, changes);
+
+    changes.created.clear();
+    changes.modified.clear();
+    assert!(changes.is_empty());
+
+    let many: OneOrMany<String> = serde_json::from_str(r#"["a","b"]"#).unwrap();
+    assert_eq!(many.as_slice(), &["a", "b"]);
+    assert_eq!(serde_json::to_string(&many).unwrap(), r#"["a","b"]"#);
+    let changes_schema = serde_json::to_value(schemars::schema_for!(Changes)).unwrap();
+    assert!(changes_schema["properties"]["created"].is_object());
+}

@@ -10,6 +10,7 @@ use vidcut_commands::{GeneratorSettings, TimecodeDisplay, ViewerFrame, ViewerMod
 use vidcut_project::lookup::multicam::camera_order;
 use vidcut_project::model::{ClipRef, ClipSet, Compound, Generator, GeneratorKind, Marks};
 use vidcut_project::pace::FileClock;
+use vidcut_project::shared::Shared;
 use vidcut_project::tape::TapeEntry;
 use vidcut_project::time::{Rational, format_timecode, parse_counter, parse_frame_number};
 use vidcut_project::{Error, Project};
@@ -364,7 +365,7 @@ pub struct LogEntry {
     pub time: f64,
     pub origin: String,
     pub method: String,
-    pub params: Value,
+    pub params: Shared<Value>,
     pub summary: String,
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
