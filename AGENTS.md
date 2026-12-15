@@ -11,3 +11,4 @@
 7. **Short GUI controls.** Use Title Case labels and `vidcut-window/src/dialog.rs` layouts without intro paragraphs. Add tooltips only when labels clip.
 8. **No backwards compatibility.** Read and write only the current format without migrations or legacy fallbacks.
 9. **Bounded caches.** Store recomputable values in `vidcut_project::lru::Lru` (`ByBytes` or `Uncapped`) with a named limit.
+10. **Follow the architecture plan.** Read the parts and rules in `docs/architecture-plan.md` before changing code. Do not add what a later step removes, such as JSON inside the app. Leave large moves to their own step.
