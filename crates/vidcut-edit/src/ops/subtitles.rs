@@ -66,13 +66,12 @@ fn find(p: &Project, id: &str) -> Result<(usize, usize)> {
         .ok_or_else(|| Error::not_found(format!("no cue {id}")))
 }
 
-pub(crate) fn insert_track_at(p: &mut Project, at: usize, track: SubtitleTrack) -> usize {
-    let at = at.min(p.subtitles().len());
-    if let Ok(tracks) = p.subtitles_mut() {
-        tracks.insert(at, track);
-    }
+pub(crate) fn insert_track_at(p: &mut Project, at: usize, track: SubtitleTrack) -> Result<usize> {
+    let tracks = p.subtitles_mut()?;
+    let at = at.min(tracks.len());
+    tracks.insert(at, track);
     renumber(p);
-    at
+    Ok(at)
 }
 
 pub(crate) fn place_cue(t: &mut SubtitleTrack, cue: Cue) {

@@ -892,7 +892,7 @@ fn spread_subtitles(
                         tr.style = sub.style.clone();
                         tr.shown = !any_shown && sub.shown;
                         fresh_track = true;
-                        super::subtitles::insert_track_at(p, next_slot, tr)
+                        super::subtitles::insert_track_at(p, next_slot, tr)?
                     } else {
                         next_slot
                     }

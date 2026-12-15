@@ -438,7 +438,8 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
     let mut out = p.clone();
     let host_fps = out.fps();
     let mut compounds = std::mem::take(&mut out.compounds);
-    for k in &mut compounds {
+    let open = p.place_compound();
+    for k in compounds.iter_mut().filter(|k| Some(k.id.as_str()) != open) {
         let rates = Rates::new(k.sheet.fps, host_fps);
         conform::played(p, &mut k.sheet.tracks, rates);
         if let Some(r) = rates {

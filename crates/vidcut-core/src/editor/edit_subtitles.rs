@@ -676,7 +676,8 @@ pub(super) fn try_edit(
                 let voiced = voices.len();
                 p.speakers.join(&from, &to, voices);
                 let mut cues = 0;
-                for t in p.subtitles_mut()?.iter_mut().filter(|t| !t.locked) {
+                let tracks = p.subtitles_mut().into_iter().flat_map(|t| t.iter_mut());
+                for t in tracks.filter(|t| !t.locked) {
                     for c in t
                         .cues
                         .iter_mut()
