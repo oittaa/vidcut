@@ -211,7 +211,7 @@ pub struct Compound {
     /// Its length in frames at `fps`.
     pub frames: i64,
     /// The tracks inside it (video and audio, frames from 0 at `fps`).
-    /// Empty while checked out as the active open sheet, or while offline.
+    /// Empty while offline.
     #[serde(default, skip_serializing_if = "Tracks::is_empty")]
     pub tracks: Tracks,
     #[serde(default, skip_serializing_if = "Marks::is_empty")]
