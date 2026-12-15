@@ -211,14 +211,16 @@ fn track_transitions_audio_same(a: TrackView<'_>, b: TrackView<'_>) -> bool {
         return false;
     }
     let mut touches = false;
-    b.head.transitions.diff(&a.head.transitions, |_, old, new| {
-        if !touches {
-            touches = old
-                .into_iter()
-                .chain(new)
-                .any(|tr| transition_touches_audio(a, b, tr));
-        }
-    });
+    b.head
+        .transitions
+        .diff_by_id(&a.head.transitions, |old, new| {
+            if !touches {
+                touches = old
+                    .into_iter()
+                    .chain(new)
+                    .any(|tr| transition_touches_audio(a, b, tr));
+            }
+        });
     !touches
 }
 
@@ -479,5 +481,54 @@ mod tests {
         audio_off.tracks.clip_mut(1, 0).enabled = false;
         vidcut_project::nesting::synced(&mut audio_off);
         assert!(!audio_unchanged(&before, &audio_off));
+    }
+
+    #[test]
+    fn audio_unchanged_ignores_middle_video_transition_delete_before_audio_crossfade() {
+        use vidcut_project::model::{AudioTransition, FadeGain, Kept};
+        let mut before = Project::new(Settings::default());
+        let clips: Vec<Clip> = (0..3)
+            .map(|i| Clip {
+                id: format!("c{i}"),
+                media: "m1".into(),
+                start: i * 40,
+                duration: 40,
+                source_in: 40,
+                video: true,
+                enabled: true,
+                audio: Some(ClipAudio::default()),
+                ..Clip::default()
+            })
+            .collect();
+        let mut v1 = Track {
+            clips: clips.into(),
+            ..Track::new("V1", TrackKind::Video)
+        };
+        v1.transitions.push(Transition {
+            id: "x1".into(),
+            from: Some("c0".into()),
+            to: Some("c1".into()),
+            before: 4,
+            after: 4,
+            otio: Kept::default(),
+        });
+        v1.transitions.push(Transition {
+            id: "x2".into(),
+            from: Some("c1".into()),
+            to: Some("c2".into()),
+            before: 4,
+            after: 4,
+            otio: transitions::cross_fade_otio(AudioTransition::cross_fade(FadeGain::ZeroDb))
+                .into(),
+        });
+        before.tracks = vec![v1].into();
+
+        let mut after = before.clone();
+        after
+            .tracks
+            .head_mut(0)
+            .transitions
+            .retain(|x| x.id != "x1");
+        assert!(audio_unchanged(&before, &after));
     }
 }

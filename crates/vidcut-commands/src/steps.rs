@@ -459,7 +459,7 @@ pub fn places_with_diff(
                 (Some(ta), Some(tb)) => {
                     tb.head
                         .transitions
-                        .diff(&ta.head.transitions, |_, old, new| {
+                        .diff_by_id(&ta.head.transitions, |old, new| {
                             if let Some(o) = old {
                                 ranges.extend(around(Some(ta), o));
                             }
@@ -1196,5 +1196,44 @@ mod tests {
         let (uc, us) = union(std::slice::from_ref(&s1));
         assert!(SharedVec::ptr_eq(&uc, &s1.clips));
         assert!(SharedVec::ptr_eq(&us, &s1.spans));
+    }
+
+    #[test]
+    fn places_with_diff_middle_transition_delete_marks_only_deleted() {
+        use vidcut_project::model::{Kept, Settings, TrackKind, block_clip};
+        let mut before = Project::new(Settings::default());
+        let clips = (0..6)
+            .map(|i| block_clip(format!("c{i}"), (i * 40, 40), None, None, true))
+            .collect();
+        let mut t1 = Track::new("V1", TrackKind::Video);
+        t1.clips = clips;
+        for i in 1..=5 {
+            t1.transitions.push(Transition {
+                id: format!("t{i}"),
+                from: Some(format!("c{}", i - 1)),
+                to: Some(format!("c{i}")),
+                before: 5,
+                after: 5,
+                otio: Kept::default(),
+            });
+        }
+        before.tracks = Tracks::from(vec![t1]);
+
+        let mut after = before.clone();
+        after
+            .tracks
+            .head_mut(0)
+            .transitions
+            .retain(|x| x.id != "t2");
+        let diff = after.tracks.diff(&before.tracks);
+        let (_, spans) = places_with_diff(&before, &after, Some(&diff));
+        assert_eq!(
+            &*spans,
+            &[Span {
+                track: Some("V1".into()),
+                from: 75,
+                to: 85,
+            }]
+        );
     }
 }

@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::ops::Index;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator};
@@ -270,6 +271,65 @@ impl Transitions {
             }
         });
     }
+
+    pub fn diff_by_id<'a>(
+        &'a self,
+        was: &'a Self,
+        mut each: impl FnMut(Option<&'a Transition>, Option<&'a Transition>),
+    ) {
+        if self.same(was) {
+            return;
+        }
+        let mut old_items = Vec::new();
+        let mut new_items = Vec::new();
+        self.diff(was, |_, old, new| {
+            if let Some(o) = old {
+                old_items.push(o);
+            }
+            if let Some(n) = new {
+                new_items.push(n);
+            }
+        });
+        if !self.has_duplicate_ids() && !was.has_duplicate_ids() {
+            if old_items.is_empty() {
+                for n in new_items {
+                    each(None, Some(n));
+                }
+                return;
+            }
+            if new_items.is_empty() {
+                for o in old_items {
+                    each(Some(o), None);
+                }
+                return;
+            }
+            if old_items.len() == 1 && new_items.len() == 1 && old_items[0].id == new_items[0].id {
+                each(Some(old_items[0]), Some(new_items[0]));
+                return;
+            }
+            let old_map: HashMap<&str, &Transition> =
+                old_items.iter().map(|&x| (x.id.as_str(), x)).collect();
+            let new_set: HashSet<&str> = new_items.iter().map(|x| x.id.as_str()).collect();
+            for n in new_items {
+                let prev = old_map.get(n.id.as_str()).copied();
+                if prev != Some(n) {
+                    each(prev, Some(n));
+                }
+            }
+            for o in old_items {
+                if !new_set.contains(o.id.as_str()) {
+                    each(Some(o), None);
+                }
+            }
+            return;
+        }
+        for o in old_items {
+            each(Some(o), None);
+        }
+        for n in new_items {
+            each(None, Some(n));
+        }
+    }
 }
 
 pub struct TransitionsIter<'a> {
@@ -518,5 +578,26 @@ mod tests {
         let back: Transitions = serde_json::from_str(&json).unwrap();
         assert_eq!(back, both);
         assert_eq!(back.places("c9"), &[0, 1]);
+    }
+
+    #[test]
+    fn diff_by_id_middle_delete_reports_only_deleted() {
+        let mut before = Transitions::default();
+        for i in 1..=5 {
+            before.push(tr(
+                &format!("t{i}"),
+                Some(&format!("c{}", i - 1)),
+                Some(&format!("c{i}")),
+                5,
+            ));
+        }
+        let mut after = before.clone();
+        after.retain(|x| x.id != "t2");
+
+        let mut seen = Vec::new();
+        after.diff_by_id(&before, |old, new| {
+            seen.push((old.map(|x| x.id.as_str()), new.map(|x| x.id.as_str())));
+        });
+        assert_eq!(seen, vec![(Some("t2"), None)]);
     }
 }
