@@ -811,13 +811,22 @@ fn main() -> Result<()> {
             part("time-edits")?;
             Ok(())
         }
+        ["edits", "--all"] => {
+            fresh()?;
+            part("time-edits-all")?;
+            Ok(())
+        }
         ["time-edits"] => {
             edits::time(&project())?;
+            Ok(std::fs::write(done(), "")?)
+        }
+        ["time-edits-all"] => {
+            edits::time_all(&project())?;
             Ok(std::fs::write(done(), "")?)
         }
         ["make"] => Ok(std::fs::write(done(), make(&project())?)?),
         ["fill"] => run(false),
         ["count"] => run(true),
-        _ => anyhow::bail!("gui_speed takes no arguments, or `edits`"),
+        _ => anyhow::bail!("gui_speed takes no arguments, `edits`, or `edits --all`"),
     }
 }
