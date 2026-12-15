@@ -530,10 +530,10 @@ pub fn count_layers(p: &mut Project, count: usize) {
     };
     counted(&mut p.draft.tracks);
     for t in &mut p.timelines {
-        counted(&mut t.tracks);
+        counted(&mut t.sheet.tracks);
     }
     for k in &mut p.compounds {
-        counted(&mut k.tracks);
+        counted(&mut k.sheet.tracks);
     }
     p.media.each(
         |m| (m.remote_versions.iter()).any(|v| v.raw().grade.is_some()),

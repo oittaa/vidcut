@@ -30,7 +30,7 @@ fn a_compound_clip_of_unknown_media_makes_a_project_inconsistent() {
     f.ok(json!({"method": "edit.compound", "params": {"clips": [a]}}));
     let mut p = f.editor.project().clone();
     let cid = p.tracks().at(0).clips[0].compound.clone().unwrap();
-    let mut inner = p.compound_mut(&cid).unwrap().tracks.clip_mut(0, 0);
+    let mut inner = p.compound_mut(&cid).unwrap().sheet.tracks.clip_mut(0, 0);
     inner.media = "gone".into();
     let want = format!("{cid}: {}: unknown media gone", inner.id);
     drop(inner);
@@ -54,7 +54,7 @@ fn negative_compound_start_tc_is_reported() {
     f.append("m1", 0, 60);
     f.ok(json!({"method": "media.compound", "params": {"range": "10f..40f"}}));
     let mut p = f.editor.project().clone();
-    p.compounds[0].start_tc = -1;
+    p.compounds[0].sheet.start_tc = -1;
     assert_eq!(
         violations(&p),
         vec!["compound clip starts before 00:00:00:00".to_string()]
@@ -67,7 +67,7 @@ fn pooled_compound_drop_frame_at_non_drop_fps_is_reported() {
     f.append("m1", 0, 60);
     f.ok(json!({"method": "media.compound", "params": {"range": "10f..40f"}}));
     let mut p = f.editor.project().clone();
-    p.compounds[0].drop_frame = true;
+    p.compounds[0].sheet.drop_frame = true;
     assert!(
         violations(&p)
             .iter()
@@ -99,7 +99,7 @@ fn cyclic_compounds_are_reported() {
     f.ok(json!({"method": "edit.compound", "params": {"clips": [inner_id]}}));
     let mut p = f.editor.project().clone();
     let outer_kid = p.compounds[1].id.clone();
-    let mut c = p.compounds[0].tracks.clip_mut(0, 0);
+    let mut c = p.compounds[0].sheet.tracks.clip_mut(0, 0);
     c.media.clear();
     c.audio = None;
     c.compound = Some(outer_kid);

@@ -82,7 +82,7 @@ fn file_source(p: &Project, c: &Clip, m: &Media, fps: Rational, at: i64) -> Sour
 }
 
 fn compound_source(p: &Project, c: &Clip, k: &Compound, at: i64) -> Source {
-    let to = |x: i64| rescale(x, p.fps(), k.fps);
+    let to = |x: i64| rescale(x, p.fps(), k.sheet.fps);
     let end = k.frames.max(1);
     let (lo, hi) = c.shown();
     let mark_in = to(lo).clamp(0, end - 1);
@@ -114,12 +114,12 @@ fn source_in(p: &Project, c: &Clip, fps: Rational, at: i64, depth: usize) -> Res
     if depth > p.compounds.len() + p.nested.len() {
         return Err(Error::invalid(format!("{} plays no file", c.id)));
     }
-    let inner = rescale(c.source_at(at), fps, k.fps);
+    let inner = rescale(c.source_at(at), fps, k.sheet.fps);
     let tracks =
         (p.compound_tracks(k).iter()).filter(|t| vidcut_project::nesting::plays_track(k, c, *t));
     let under = pick(p, tracks, inner)
         .ok_or_else(|| Error::not_found(format!("{} has no clip at that frame", k.name)))?;
-    source_in(p, under, k.fps, inner, depth + 1)
+    source_in(p, under, k.sheet.fps, inner, depth + 1)
 }
 
 pub fn source_of(p: &Project, id: ClipId, at: i64, inner: bool) -> Result<Source> {
@@ -139,7 +139,7 @@ pub fn source_of(p: &Project, id: ClipId, at: i64, inner: bool) -> Result<Source
 pub fn inside(p: &Project, k: &Compound, at: i64) -> Result<Source> {
     let under = pick(p, p.compound_tracks(k), at)
         .ok_or_else(|| Error::not_found(format!("{} has no clip at that frame", k.name)))?;
-    source_in(p, under, k.fps, at, 0)
+    source_in(p, under, k.sheet.fps, at, 0)
 }
 
 fn first_at(c: &Clip, hit: impl Fn(i64) -> bool) -> Option<i64> {
@@ -157,7 +157,7 @@ fn showing(p: &Project, tracks: &Tracks, fps: Rational, s: &Source) -> Vec<i64> 
         let Some(k) = p.compound(cid) else {
             return Vec::new();
         };
-        let host = rescale(s.frame, k.fps, fps);
+        let host = rescale(s.frame, k.sheet.fps, fps);
         return (ranked(tracks).into_iter())
             .flat_map(TrackView::every_clip)
             .filter(|c| c.compound.as_deref() == Some(cid))
@@ -180,7 +180,9 @@ fn next(frames: Vec<i64>, after: i64) -> Option<i64> {
 }
 
 pub fn in_compound(p: &Project, k: &Compound, s: &Source) -> Option<i64> {
-    showing(p, p.compound_tracks(k), k.fps, s).into_iter().min()
+    showing(p, p.compound_tracks(k), k.sheet.fps, s)
+        .into_iter()
+        .min()
 }
 
 pub fn on_timeline(p: &Project, s: &Source, after: i64) -> Option<i64> {
@@ -188,7 +190,7 @@ pub fn on_timeline(p: &Project, s: &Source, after: i64) -> Option<i64> {
 }
 
 pub fn compound_on_timeline(p: &Project, k: &Compound, at: i64, after: i64) -> Result<i64> {
-    let host = rescale(at, k.fps, p.fps());
+    let host = rescale(at, k.sheet.fps, p.fps());
     let nested: Vec<i64> = (ranked(p.tracks()).into_iter())
         .flat_map(TrackView::every_clip)
         .filter(|c| c.compound.as_deref() == Some(k.id.as_str()))

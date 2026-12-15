@@ -1164,6 +1164,7 @@ fn a_compound_clip_opened_from_a_bundle_plays_the_bundles_media() {
         .unwrap();
     let k = p.clip_compound(&p.tracks().at(0).clips[0]).unwrap();
     let played: Vec<&str> = k
+        .sheet
         .tracks
         .iter()
         .flat_map(|t| t.clips)
@@ -1397,8 +1398,11 @@ fn compound_markers_roundtrip_through_otio_without_becoming_outer_markers() {
     let imported_id = f2.editor.project().tracks().at(0).clips[0].id;
     let p2 = f2.editor.project();
     let k = p2.clip_compound(p2.clip(imported_id).unwrap()).unwrap();
-    assert_eq!(k.markers.len(), 1);
-    assert_eq!((k.markers[0].name.as_str(), k.markers[0].at), ("inner", 10));
+    assert_eq!(k.sheet.markers.len(), 1);
+    assert_eq!(
+        (k.sheet.markers[0].name.as_str(), k.sheet.markers[0].at),
+        ("inner", 10)
+    );
     f2.ok(req("compound.open", json!({"clip": imported_id})));
     assert_eq!(f2.editor.project().markers().len(), 1);
     assert_eq!(f2.editor.project().markers()[0].name, "inner");
@@ -1436,6 +1440,7 @@ fn compound_start_tc_round_trips_in_otio_with_zero_based_source_range() {
             .project()
             .clip_compound(f2.editor.project().clip(imported_id).unwrap())
             .unwrap()
+            .sheet
             .start_tc,
         93079
     );
@@ -1489,8 +1494,8 @@ fn nested_cross_rate_compounds_round_trip_through_otio() {
     f2.ok(req("timeline.import", json!({"otio": doc})));
     let p2 = f2.editor.project();
     assert_eq!(vidcut_edit::validate::violations(p2), Vec::<String>::new());
-    assert!(p2.compounds.iter().any(|k| k.fps == r25));
-    assert!(p2.compounds.iter().any(|k| k.fps == r24));
+    assert!(p2.compounds.iter().any(|k| k.sheet.fps == r25));
+    assert!(p2.compounds.iter().any(|k| k.sheet.fps == r24));
     assert!(vidcut_plan::render::flatten(p2, 0, p2.end()).is_ok());
 
     let mut foreign = doc;

@@ -260,8 +260,8 @@ pub(super) fn timeline_change(a: &mut Timeline, b: &mut Timeline) -> Option<Chan
         return None;
     }
     let (mut tracks, mut markers, mut subtitles) = (
-        (take(&mut a.tracks), take(&mut b.tracks)),
-        (take(&mut a.markers), take(&mut b.markers)),
+        (take(&mut a.sheet.tracks), take(&mut b.sheet.tracks)),
+        (take(&mut a.sheet.markers), take(&mut b.sheet.markers)),
         (take(&mut a.subtitles), take(&mut b.subtitles)),
     );
     let rest = leaf(a, b);
@@ -272,8 +272,8 @@ pub(super) fn timeline_change(a: &mut Timeline, b: &mut Timeline) -> Option<Chan
         rest,
         false,
     );
-    (a.tracks, b.tracks) = tracks;
-    (a.markers, b.markers) = markers;
+    (a.sheet.tracks, b.sheet.tracks) = tracks;
+    (a.sheet.markers, b.sheet.markers) = markers;
     (a.subtitles, b.subtitles) = subtitles;
     out
 }
@@ -284,8 +284,8 @@ pub(super) fn compound_change(a: &mut Compound, b: &mut Compound) -> Option<Chan
         return None;
     }
     let (mut tracks, mut markers) = (
-        (take(&mut a.tracks), take(&mut b.tracks)),
-        (take(&mut a.markers), take(&mut b.markers)),
+        (take(&mut a.sheet.tracks), take(&mut b.sheet.tracks)),
+        (take(&mut a.sheet.markers), take(&mut b.sheet.markers)),
     );
     let rest = leaf(a, b);
     let out = tracks_markers_change(
@@ -295,8 +295,8 @@ pub(super) fn compound_change(a: &mut Compound, b: &mut Compound) -> Option<Chan
         rest,
         true,
     );
-    (a.tracks, b.tracks) = tracks;
-    (a.markers, b.markers) = markers;
+    (a.sheet.tracks, b.sheet.tracks) = tracks;
+    (a.sheet.markers, b.sheet.markers) = markers;
     out
 }
 
@@ -623,16 +623,16 @@ pub(super) fn timeline_step(
     if !rest.is_empty() {
         use std::mem::take;
         let kept = (
-            take(&mut t.tracks),
-            take(&mut t.markers),
+            take(&mut t.sheet.tracks),
+            take(&mut t.sheet.markers),
             take(&mut t.subtitles),
         );
         apply_json(t, &Change::Fields(rest), forward)?;
-        (t.tracks, t.markers, t.subtitles) = kept;
+        (t.sheet.tracks, t.sheet.markers, t.subtitles) = kept;
     }
     tracks_markers_step(
-        &mut t.tracks,
-        &mut t.markers,
+        &mut t.sheet.tracks,
+        &mut t.sheet.markers,
         Some(&mut t.subtitles),
         &lists,
         forward,
@@ -651,11 +651,17 @@ pub(super) fn compound_step(
     let (lists, rest) = split_fields(fields, &["tracks", "markers"]);
     if !rest.is_empty() {
         use std::mem::take;
-        let kept = (take(&mut k.tracks), take(&mut k.markers));
+        let kept = (take(&mut k.sheet.tracks), take(&mut k.sheet.markers));
         apply_json(k, &Change::Fields(rest), forward)?;
-        (k.tracks, k.markers) = kept;
+        (k.sheet.tracks, k.sheet.markers) = kept;
     }
-    tracks_markers_step(&mut k.tracks, &mut k.markers, None, &lists, forward)
+    tracks_markers_step(
+        &mut k.sheet.tracks,
+        &mut k.sheet.markers,
+        None,
+        &lists,
+        forward,
+    )
 }
 
 pub(super) fn subtitle_track_step(
@@ -1001,8 +1007,8 @@ pub(super) fn diff(before: &Project, after: &Project) -> Changes {
         Timeline(
             &'a str,
             &'a str,
-            i64,
-            Option<vidcut_project::model::TimelineSettings>,
+            (vidcut_project::time::Rational, bool, i64),
+            Option<vidcut_project::model::Canvas>,
             Option<&'a vidcut_project::model::Grade>,
             Option<&'a vidcut_project::model::OfflineRef>,
         ),
@@ -1049,7 +1055,7 @@ pub(super) fn diff(before: &Project, after: &Project) -> Changes {
                     Named::Timeline(
                         &t.name,
                         &t.bin,
-                        t.start_tc,
+                        (t.sheet.fps, t.sheet.drop_frame, t.sheet.start_tc),
                         t.own,
                         t.grade.as_ref(),
                         t.offline_ref.as_ref(),

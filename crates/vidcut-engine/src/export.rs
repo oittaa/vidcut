@@ -1219,8 +1219,8 @@ pub(crate) fn resolved_job_target(
         return (dir, true);
     }
     let tl = project.and_then(|p| p.timelines.iter().find(|t| t.id == timeline_id));
-    let (width, height, fps) = match (tl.and_then(|t| t.own.as_ref()), project) {
-        (Some(own), _) => (own.width, own.height, own.fps),
+    let (width, height, fps) = match (tl.and_then(|t| Some((t.own?, t.sheet.fps))), project) {
+        (Some((own, fps)), _) => (own.width, own.height, fps),
         (None, Some(p)) => (p.width(), p.height(), p.fps()),
         (None, None) => (
             1920,
@@ -3316,16 +3316,11 @@ mod tests {
     fn named_24fps_project(title: &str) -> Project {
         let mut p = proxy_project(false, false, false);
         p.settings.fps = vidcut_project::time::Rational::new(24, 1).unwrap();
-        let mut tl: vidcut_project::model::Timeline = serde_json::from_value(json!({
-            "id": "t1",
-            "name": title,
-            "start_tc": 86400,
-            "tracks": [],
-        }))
-        .unwrap();
-        tl.tracks = std::mem::take(&mut p.draft.tracks);
+        let mut tl = p.new_timeline(title.to_string(), String::new());
+        tl.sheet.start_tc = 86400;
+        tl.sheet.tracks = std::mem::take(&mut p.draft).tracks;
+        p.recent.push(tl.id.clone());
         p.timelines.push(tl);
-        p.recent.push("t1".into());
         p
     }
 
@@ -3998,7 +3993,7 @@ mod tests {
         let dir = TempDir::new("nested-sub-burn");
         let mut p = trailing_subtitle_project(true, true);
         let mut t1_tl = p.new_timeline("Inner".into(), String::new());
-        t1_tl.tracks = std::mem::take(p.tracks_mut());
+        t1_tl.sheet.tracks = std::mem::take(p.tracks_mut());
         t1_tl.subtitles = std::mem::take(p.subtitles_mut().unwrap());
         let t1 = t1_tl.id.clone();
         p.add_timeline(t1_tl);
@@ -4014,7 +4009,7 @@ mod tests {
             "enabled": true,
         }))
         .unwrap();
-        host.tracks.clips_mut(0).push(nested);
+        host.sheet.tracks.clips_mut(0).push(nested);
         p.add_timeline(host);
         vidcut_project::nesting::synced(&mut p);
         assert!(p.subtitles().is_empty());

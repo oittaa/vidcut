@@ -127,7 +127,7 @@ pub(crate) fn mark_rendered(p: &mut Project, timeline: &str, clips: &[ClipId]) {
         return;
     }
     if let Some(t) = p.timelines.iter_mut().find(|t| t.id == timeline) {
-        t.tracks.each_clip(
+        t.sheet.tracks.each_clip(
             |c| set.contains(&c.id),
             |c| {
                 if set.contains(&c.id) {
@@ -152,12 +152,12 @@ pub fn copy_rendered(from: &Project, to: &mut Project) {
     collect(from.tracks());
     for t in &from.timelines {
         if Some(t.id.as_str()) != from_open_tl {
-            collect(&t.tracks);
+            collect(&t.sheet.tracks);
         }
     }
     for k in &from.compounds {
         if Some(k.id.as_str()) != from_open_k {
-            collect(&k.tracks);
+            collect(&k.sheet.tracks);
         }
     }
     let apply = |tracks: &mut Tracks| {
@@ -171,12 +171,12 @@ pub fn copy_rendered(from: &Project, to: &mut Project) {
     apply(to.tracks_mut());
     for t in to.timelines.iter_mut() {
         if to_open_tl.as_deref() != Some(t.id.as_str()) {
-            apply(&mut t.tracks);
+            apply(&mut t.sheet.tracks);
         }
     }
     for k in to.compounds.iter_mut() {
         if to_open_k.as_deref() != Some(k.id.as_str()) {
-            apply(&mut k.tracks);
+            apply(&mut k.sheet.tracks);
         }
     }
 }

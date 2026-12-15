@@ -7,8 +7,8 @@ use vidcut_project::edited::{self, Held, Of};
 use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::lookup;
 use vidcut_project::model::{
-    Clip, ClipAudio, ClipId, Clips, Contents, Copied, Edited, Grab, Grade, Media, Project,
-    SharedNode, TimelineSettings, TrackKind, TrackView,
+    Canvas, Clip, ClipAudio, ClipId, Clips, Contents, Copied, Edited, Grab, Grade, Media, Project,
+    SharedNode, Timeline, TrackKind, TrackView,
 };
 use vidcut_project::shared::SharedVec;
 use vidcut_project::time::Rational;
@@ -244,8 +244,9 @@ pub fn after_edit(before: &Project, p: &Project) -> Vec<String> {
 }
 
 pub fn same_ground(a: &Project, b: &Project) -> bool {
-    let own = |p: &Project| -> Vec<(String, Option<TimelineSettings>)> {
-        (p.timelines.iter().map(|t| (t.id.clone(), t.own))).collect()
+    let own = |p: &Project| -> Vec<(String, Option<Canvas>, Rational, bool)> {
+        let own = |t: &Timeline| (t.id.clone(), t.own, t.sheet.fps, t.sheet.drop_frame);
+        p.timelines.iter().map(own).collect()
     };
     a.media.same(&b.media)
         && a.settings == b.settings
@@ -263,7 +264,7 @@ fn lengths(p: &Project) -> Vec<(&str, Rational, i64, bool)> {
         .collect();
     (p.compounds.iter().chain(p.nested.iter()))
         .filter(|k| held.contains(k.id.as_str()))
-        .map(|k| (k.id.as_str(), k.fps, k.frames, k.multicam))
+        .map(|k| (k.id.as_str(), k.sheet.fps, k.frames, k.multicam))
         .collect()
 }
 
@@ -904,7 +905,7 @@ fn shared(p: &Project, v: &mut Vec<String>) {
         );
     }
     for t in &p.timelines {
-        let fps = t.own.map_or(p.settings.fps, |o| o.fps);
+        let fps = t.sheet.fps;
         let grades = t.grade.iter().map(|g| (g, fps));
         copies(p, ("timeline", &t.id), grades, v);
     }
@@ -953,7 +954,7 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
         if t.name.trim().is_empty() {
             v.push(format!("timeline {} has no name", t.id));
         }
-        if t.start_tc < 0 {
+        if t.sheet.start_tc < 0 {
             v.push(format!("timeline {} starts before 00:00:00:00", t.id));
         }
         if let Some(why) = t.buses.as_deref().and_then(crate::ops::buses::problem) {
@@ -967,7 +968,7 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
             v.push(format!("timeline {}: {why}", t.id));
         }
         if let Some(why) =
-            crate::ops::buses::monitor_problem(&buses, &t.tracks, t.monitor.as_deref())
+            crate::ops::buses::monitor_problem(&buses, &t.sheet.tracks, t.monitor.as_deref())
         {
             v.push(format!("timeline {}: {why}", t.id));
         }
@@ -989,13 +990,16 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
                 t.id
             ));
         }
-        if let Some(o) = t.own {
-            if o.drop_frame && !o.fps.has_drop_frame() {
-                v.push(format!("timeline {} counts drop-frame at {}", t.id, o.fps));
-            }
-            if vidcut_project::model::timeline_size(o.width, o.height) != (o.width, o.height) {
-                v.push(format!("timeline {} is {}x{}", t.id, o.width, o.height));
-            }
+        if t.sheet.drop_frame && !t.sheet.fps.has_drop_frame() {
+            v.push(format!(
+                "timeline {} counts drop-frame at {}",
+                t.id, t.sheet.fps
+            ));
+        }
+        if let Some(o) = t.own
+            && vidcut_project::model::timeline_size(o.width, o.height) != (o.width, o.height)
+        {
+            v.push(format!("timeline {} is {}x{}", t.id, o.width, o.height));
         }
         if let Some(r) = &t.offline_ref
             && p.media(&r.media).is_none()
@@ -1036,10 +1040,10 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
             }
             vidcut_project::model::CompoundTarget::Clip { clip } => {
                 let tracks: Option<&vidcut_project::model::Tracks> = if i == 0 {
-                    p.timeline().map(|t| &t.tracks)
+                    p.timeline().map(|t| &t.sheet.tracks)
                 } else {
                     p.compound(&p.compound_path[i - 1].compound)
-                        .map(|pk| &pk.tracks)
+                        .map(|pk| &pk.sheet.tracks)
                 };
                 let opens = |x: &Clip| x.compound.as_deref() == Some(oc.compound.as_str());
                 let ok = tracks.and_then(|ts| ts.clip(*clip)).is_some_and(opens);

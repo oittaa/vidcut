@@ -111,10 +111,13 @@ pub fn compound(k: &Compound) -> Vec<String> {
     if k.sequence_id.trim().is_empty() {
         v.push(format!("compound {}: its sequence_id is empty", k.id));
     }
-    if k.drop_frame && !k.fps.has_drop_frame() {
-        v.push(format!("compound {} counts drop-frame at {}", k.id, k.fps));
+    if k.sheet.drop_frame && !k.sheet.fps.has_drop_frame() {
+        v.push(format!(
+            "compound {} counts drop-frame at {}",
+            k.id, k.sheet.fps
+        ));
     }
-    if k.start_tc < 0 {
+    if k.sheet.start_tc < 0 {
         v.push("compound clip starts before 00:00:00:00".into());
     }
     if k.frames < 0 {
@@ -123,7 +126,7 @@ pub fn compound(k: &Compound) -> Vec<String> {
             k.id, k.frames
         ));
     }
-    v.extend(far([k.frames, k.start_tc]).map(|why| format!("compound {}: {why}", k.id)));
+    v.extend(far([k.frames, k.sheet.start_tc]).map(|why| format!("compound {}: {why}", k.id)));
     v
 }
 
@@ -153,9 +156,9 @@ fn copied(t: &TrackClip) -> Option<String> {
 
 fn within(k: &Compound) -> Option<String> {
     let named = |why: String| format!("compound {}: {why}", k.id);
-    let mut clips = k.tracks.iter().flat_map(TrackView::every_clip);
+    let mut clips = k.sheet.tracks.iter().flat_map(TrackView::every_clip);
     (compound(k).into_iter().next())
-        .or_else(|| k.tracks.iter().flat_map(track).next().map(named))
+        .or_else(|| k.sheet.tracks.iter().flat_map(track).next().map(named))
         .or_else(|| clips.find_map(alone))
 }
 

@@ -400,7 +400,7 @@ fn flatten_led_prerolls_track_plugin_strictly_under_one_second_across_fps() {
     let mut f = fixture();
     f.append("m1", 0, 21);
     let mut p = f.editor.project().clone();
-    p.settings.fps = vidcut_project::time::Rational::new(24, 1).unwrap();
+    p.set_open_fps(vidcut_project::time::Rational::new(24, 1).unwrap());
     let plug = vidcut_project::model::AudioPlugin::new(
         vidcut_project::model::PluginFormat::Clap,
         "test.echo",
@@ -419,7 +419,7 @@ fn flatten_led_prerolls_track_plugin_strictly_under_one_second_across_fps() {
     assert_eq!(miss_24.lead, 0);
     assert!(miss_24.audio.is_empty());
 
-    p.settings.fps = vidcut_project::time::Rational::new(30, 1).unwrap();
+    p.set_open_fps(vidcut_project::time::Rational::new(30, 1).unwrap());
     let hit_30 = flatten_led(&p, 49, 80).unwrap();
     assert_eq!(hit_30.lead, 29);
     assert_eq!(hit_30.audio.len(), 1);
@@ -433,7 +433,7 @@ fn flatten_led_prerolls_bus_plugin_when_source_clip_ends_before_mark_in() {
     let mut f = fixture();
     f.append("m1", 0, 21);
     let mut p = f.editor.project().clone();
-    p.settings.fps = vidcut_project::time::Rational::new(24, 1).unwrap();
+    p.set_open_fps(vidcut_project::time::Rational::new(24, 1).unwrap());
     let plug = vidcut_project::model::AudioPlugin::new(
         vidcut_project::model::PluginFormat::Clap,
         "test.echo",
@@ -455,7 +455,7 @@ fn flatten_led_prerolls_clip_plugin_only_when_clip_spans_mark_in() {
     let mut f = fixture();
     f.append("m1", 0, 80);
     let mut p = f.editor.project().clone();
-    p.settings.fps = vidcut_project::time::Rational::new(24, 1).unwrap();
+    p.set_open_fps(vidcut_project::time::Rational::new(24, 1).unwrap());
     let plug = vidcut_project::model::AudioPlugin::new(
         vidcut_project::model::PluginFormat::Clap,
         "test.echo",

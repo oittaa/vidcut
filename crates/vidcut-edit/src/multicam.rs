@@ -14,8 +14,8 @@ use vidcut_project::lookup::multicam::{
 };
 use vidcut_project::model::{
     ADAPTIVE_MOST, AngleChoice, AngleStep, AngleSync, AngleTracks, Clip, ClipAudio, ClipId,
-    Compound, GroupClip, GroupRow, Marker, Marks, Media, MulticamAudio, Project, SyncGroup, Track,
-    TrackFormat, TrackKind, TrackView,
+    Compound, GroupClip, GroupRow, Marker, Marks, Media, MulticamAudio, Project, Sheet, SyncGroup,
+    Track, TrackFormat, TrackKind, TrackView,
 };
 use vidcut_project::pace::per_frame;
 use vidcut_project::sources::Sources;
@@ -783,13 +783,13 @@ pub fn new_clip(
         bin: new.bin.to_string(),
         removed: false,
         sequence_id,
-        fps: p.settings.fps,
-        drop_frame: p.settings.drop_frame,
-        start_tc: lined_up.start,
         frames: lined_up.frames,
-        tracks: pictures.into(),
-        marks: Marks::default(),
-        markers: Default::default(),
+        sheet: Sheet::new(
+            p.settings.fps,
+            p.settings.drop_frame,
+            lined_up.start,
+            pictures.into(),
+        ),
         kept_otio: None,
         multicam: true,
         multicam_audio: new.audio,

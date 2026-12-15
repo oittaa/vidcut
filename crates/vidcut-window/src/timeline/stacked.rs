@@ -2077,8 +2077,7 @@ impl Workspace {
             };
             let src_fps = p
                 .find_timeline(&drag.source_timeline)
-                .and_then(|t| t.own.map(|o| o.fps))
-                .unwrap_or(p.settings.fps);
+                .map_or(p.settings.fps, |t| t.sheet.fps);
             let dst_grab = rescale_frames(drag.grab_offset, src_fps, dst_proj.fps());
             let dst_len = rescale_frames(drag.len, src_fps, dst_proj.fps()).max(1);
             if let Some((dst_track, dst_at)) = target_drop_position(

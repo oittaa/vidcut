@@ -1720,14 +1720,12 @@ pub fn mark_clip_timeline(
             .timeline_contents()
             .find(|(t, _)| t.id == id)
             .ok_or_else(|| Error::not_found(format!("no timeline {id}")))?;
-        let own = t
-            .own
-            .unwrap_or_else(|| vidcut_project::model::TimelineSettings::of(&p.settings));
+        let own = t.format(&p.settings);
         mark_clip_span_on(sheet.tracks, at, auto_select).ok_or_else(|| {
             let tc = vidcut_project::time::format_timecode(
                 at,
                 own.fps,
-                t.start_tc,
+                t.sheet.start_tc,
                 own.counts_drop_frame(),
             );
             Error::invalid(format!("no clip or gap under {tc}"))
@@ -3867,7 +3865,6 @@ pub fn set_subclip_limits(p: &mut Project, media: &str, (a, b): (i64, i64)) -> R
     let (by, len, more) = (first - a, b - a, b - end);
     let rate = m.rate(p.settings.fps);
     let project = p.settings.fps;
-    let fps_of = |t: &vidcut_project::model::Timeline| t.own.map_or(project, |o| o.fps);
     let part = |fps: vidcut_project::time::Rational| {
         let per = fps.over(rate);
         let slack = vidcut_project::pace::grid_slack(per);
@@ -3876,12 +3873,13 @@ pub fn set_subclip_limits(p: &mut Project, media: &str, (a, b): (i64, i64)) -> R
     };
     let outside = clip_outside(p.tracks(), media, part(p.fps()))
         .or_else(|| {
-            (p.timelines.iter()).find_map(|t| clip_outside(&t.tracks, media, part(fps_of(t))))
+            (p.timelines.iter())
+                .find_map(|t| clip_outside(&t.sheet.tracks, media, part(t.sheet.fps)))
         })
         .or_else(|| {
             p.compounds
                 .iter()
-                .find_map(|k| clip_outside(&k.tracks, media, part(k.fps)))
+                .find_map(|k| clip_outside(&k.sheet.tracks, media, part(k.sheet.fps)))
         });
     if !m.is_still()
         && let Some(c) = outside
@@ -3911,12 +3909,12 @@ pub fn set_subclip_limits(p: &mut Project, media: &str, (a, b): (i64, i64)) -> R
     }
     shift_clips(&mut p.draft.tracks, media, (project.over(rate), by));
     for t in &mut p.timelines {
-        let per = t.own.map_or(project, |o| o.fps).over(rate);
-        shift_clips(&mut t.tracks, media, (per, by));
+        let per = t.sheet.fps.over(rate);
+        shift_clips(&mut t.sheet.tracks, media, (per, by));
     }
     for k in &mut p.compounds {
-        let per = k.fps.over(rate);
-        shift_clips(&mut k.tracks, media, (per, by));
+        let per = k.sheet.fps.over(rate);
+        shift_clips(&mut k.sheet.tracks, media, (per, by));
     }
     let m = p
         .media

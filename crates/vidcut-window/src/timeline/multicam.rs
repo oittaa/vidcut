@@ -209,9 +209,9 @@ impl Workspace {
             .unwrap_or_default();
             let inner = c.source_at(at);
             Some((
-                format_timecode(k.frames, k.fps, 0, k.drop_frame),
+                format_timecode(k.frames, k.sheet.fps, 0, k.sheet.drop_frame),
                 format!("{} - {angle} - {}", k.name, timeline_title(p)),
-                format_timecode(inner, k.fps, k.start_tc, k.drop_frame),
+                format_timecode(inner, k.sheet.fps, k.sheet.start_tc, k.sheet.drop_frame),
             ))
         });
         ui.horizontal(|ui| {

@@ -241,7 +241,10 @@ fn a_range_goes_on_the_lowest_track_with_clips_in_it() {
     f.ok(req("edit.compound_range", json!({"range": "30f..40f"})));
     let p = f.editor.project();
     let v2 = p.track("V2").unwrap();
-    assert_eq!(p.clip_compound(&v2.clips[1]).unwrap().tracks.at(0).id, "V1");
+    assert_eq!(
+        p.clip_compound(&v2.clips[1]).unwrap().sheet.tracks.at(0).id,
+        "V1"
+    );
     assert_eq!(f.track("V1").len(), 1);
 }
 
@@ -271,7 +274,7 @@ fn a_track_between_selected_tracks_stays_inside_as_an_empty_track() {
     let hosts = nest(&mut f, &[a, b]);
     let p = f.editor.project();
     let host = p.clip(hosts[0]).unwrap();
-    let tracks = &p.clip_compound(host).unwrap().tracks;
+    let tracks = &p.clip_compound(host).unwrap().sheet.tracks;
     let shape: Vec<(&str, usize)> = tracks
         .iter()
         .map(|t| (&*t.head.id, t.clips.len()))
@@ -347,7 +350,7 @@ fn a_sound_block_holds_an_l_cuts_sound_at_its_own_length() {
     let p = f.editor.project();
     let host = p.clip(hosts[1]).unwrap();
     let sound_tracks =
-        vidcut_edit::ops::compound::sound_tracks(&p.clip_compound(host).unwrap().tracks);
+        vidcut_edit::ops::compound::sound_tracks(&p.clip_compound(host).unwrap().sheet.tracks);
     let sound: &Clip = &sound_tracks.at(0).clips[0];
     assert_eq!((sound.start, sound.duration, sound.source_in), (0, 55, 10));
 }
@@ -516,8 +519,8 @@ fn a_new_subclip_start_moves_the_clips_of_compound_clips() {
     ));
     let p = f.editor.project();
     let k = p.clip_compound(p.clip(hosts[0]).unwrap()).unwrap();
-    assert_eq!(k.tracks.at(0).clips[0].source_in, 5);
-    assert_eq!(p.compounds[0].tracks.at(0).clips[0].source_in, 5);
+    assert_eq!(k.sheet.tracks.at(0).clips[0].source_in, 5);
+    assert_eq!(p.compounds[0].sheet.tracks.at(0).clips[0].source_in, 5);
 }
 
 #[test]
@@ -583,14 +586,14 @@ fn opening_a_compound_clip_edits_inside_and_unlocks_outer_tail_trim() {
     let outer = p.clip(hosts[0]).unwrap();
     let k = p.clip_compound(outer).unwrap();
     assert_eq!(
-        (outer.duration, k.frames, k.tracks.at(0).clips.len()),
+        (outer.duration, k.frames, k.sheet.tracks.at(0).clips.len()),
         (50, 80, 2)
     );
     assert_eq!(
-        k.tracks.at(0).clips[0].picture.as_ref().unwrap().zoom,
+        k.sheet.tracks.at(0).clips[0].picture.as_ref().unwrap().zoom,
         Some([1.5, 1.5])
     );
-    assert_eq!(k.tracks.at(0).clips[1].id, b);
+    assert_eq!(k.sheet.tracks.at(0).clips[1].id, b);
     let trim = json!({"clip": hosts[0], "edge": "tail", "to": "75f", "ripple": false});
     f.ok(req("edit.trim", trim));
     let p = f.editor.project();
@@ -614,7 +617,11 @@ fn shortening_inner_clips_preserves_outer_duration_and_plays_black_past_end() {
     let outer = p.clip(hosts[0]).unwrap();
     let k = p.clip_compound(outer).unwrap();
     assert_eq!(
-        (outer.duration, k.frames, k.tracks.at(0).clips[0].duration),
+        (
+            outer.duration,
+            k.frames,
+            k.sheet.tracks.at(0).clips[0].duration
+        ),
         (60, 60, 20)
     );
     let plan = vidcut_plan::render::flatten(p, 25, 30).unwrap();
@@ -669,7 +676,7 @@ fn editing_one_compound_updates_siblings_other_timelines_and_pool() {
         60
     );
     assert_eq!(p.compounds[0].frames, 60);
-    assert_eq!(p.compounds[0].tracks.at(0).clips.len(), 2);
+    assert_eq!(p.compounds[0].sheet.tracks.at(0).clips.len(), 2);
     assert_eq!(vidcut_edit::validate::violations(p), Vec::<String>::new());
 }
 
@@ -713,7 +720,7 @@ fn audio_only_compound_gets_temporary_v1_and_drops_empty_v1_on_close() {
     let p = f.editor.project();
     assert!(!p.compounds[0].has_picture());
     assert!(p.compounds[0].has_sound());
-    assert_eq!(p.compounds[0].tracks.at(0).clips.len(), 2);
+    assert_eq!(p.compounds[0].sheet.tracks.at(0).clips.len(), 2);
     assert_eq!(vidcut_edit::validate::violations(p), Vec::<String>::new());
 }
 
@@ -729,7 +736,7 @@ fn opening_pooled_compound_with_timeline_updates_placement() {
     let p = f.editor.project();
     let outer = p.clip(hosts[0]).unwrap();
     assert_eq!(
-        p.clip_compound(outer).unwrap().tracks.at(0).clips[0]
+        p.clip_compound(outer).unwrap().sheet.tracks.at(0).clips[0]
             .picture
             .as_ref()
             .unwrap()
@@ -759,7 +766,7 @@ fn opening_pooled_compound_without_timelines_saves_to_pool() {
     assert!(p.timelines.is_empty());
     assert!(p.is_fresh_sheet());
     assert_eq!(
-        p.compounds[0].tracks.at(0).clips[0]
+        p.compounds[0].sheet.tracks.at(0).clips[0]
             .picture
             .as_ref()
             .unwrap()
@@ -788,7 +795,7 @@ fn nested_two_level_compounds_step_up_and_close_to_root() {
     assert_eq!(p.compound_path.len(), 1);
     let k = p.clip_compound(p.clip(nested_id).unwrap()).unwrap();
     assert_eq!(
-        k.tracks.at(0).clips[0].picture.as_ref().unwrap().zoom,
+        k.sheet.tracks.at(0).clips[0].picture.as_ref().unwrap().zoom,
         Some([1.4, 1.4])
     );
     f.ok(req("compound.open", json!({"clip": nested_id})));
@@ -799,8 +806,9 @@ fn nested_two_level_compounds_step_up_and_close_to_root() {
     assert!(p.compound_path.is_empty());
     let outer_k = p.clip_compound(p.clip(outer[0]).unwrap()).unwrap();
     let ok_zoom = p
-        .clip_compound(&outer_k.tracks.at(0).clips[0])
+        .clip_compound(&outer_k.sheet.tracks.at(0).clips[0])
         .unwrap()
+        .sheet
         .tracks
         .at(0)
         .clips[0]
@@ -885,6 +893,7 @@ fn undo_and_redo_work_across_open_edit_and_close() {
     assert_eq!(
         p.clip_compound(p.clip(hosts[0]).unwrap())
             .unwrap()
+            .sheet
             .tracks
             .at(0)
             .clips[0]
@@ -921,7 +930,7 @@ fn timeline_new_auto_closes_and_saves_open_compound() {
     let p = f.editor.project();
     assert!(p.compound_path.is_empty());
     assert_eq!(
-        p.compounds[0].tracks.at(0).clips[0]
+        p.compounds[0].sheet.tracks.at(0).clips[0]
             .picture
             .as_ref()
             .unwrap()
@@ -964,10 +973,10 @@ fn nested_copy_updates_even_when_clip_id_matches_top_level_clip() {
     f.ok(req("compound.close", json!({})));
     let p = f.editor.project();
     let nested_x = p
-        .clip_compound(&p.compounds[1].tracks.at(0).clips[0])
+        .clip_compound(&p.compounds[1].sheet.tracks.at(0).clips[0])
         .unwrap();
     assert_eq!(nested_x.frames, 50);
-    assert_eq!(nested_x.tracks.at(0).clips.len(), 2);
+    assert_eq!(nested_x.sheet.tracks.at(0).clips.len(), 2);
     assert_eq!(vidcut_edit::validate::violations(p), Vec::<String>::new());
 }
 
@@ -1190,7 +1199,7 @@ fn new_compound_stores_custom_start_tc_and_opens_at_it() {
     let opened = f.ok(req("compound.open", json!({"clip": hosts[0]})));
     assert_eq!(opened.result["start_tc"], json!("01:02:03:04"));
     assert_eq!(f.editor.project().timecode(0), "01:02:03:04");
-    assert_eq!(f.editor.project().compounds[0].start_tc, 93079);
+    assert_eq!(f.editor.project().compounds[0].sheet.start_tc, 93079);
 }
 
 #[test]
@@ -1245,7 +1254,7 @@ fn compound_set_from_media_pool_updates_placed_copies() {
         json!({"compound": kid, "start_tc": "05:00:00:00"}),
     ));
     assert_eq!(r.result["start_tc"], json!("05:00:00:00"));
-    assert_eq!(f.editor.project().compounds[0].start_tc, 450_000);
+    assert_eq!(f.editor.project().compounds[0].sheet.start_tc, 450_000);
     f.ok(req("compound.open", json!({"clip": placed_id})));
     assert_eq!(f.editor.project().timecode(0), "05:00:00:00");
 }
@@ -1285,7 +1294,10 @@ fn compound_set_while_open_updates_ruler_and_undoes_cleanly() {
     f.ok(req("compound.close", json!({})));
     let p = f.editor.project();
     assert_eq!(
-        p.clip_compound(p.clip(hosts[0]).unwrap()).unwrap().start_tc,
+        p.clip_compound(p.clip(hosts[0]).unwrap())
+            .unwrap()
+            .sheet
+            .start_tc,
         360_000
     );
 }
@@ -1303,7 +1315,7 @@ fn compound_set_updates_already_open_compound_when_targeted_by_pool_id() {
     ));
     assert_eq!(f.editor.project().timecode(0), "01:00:00:00");
     f.ok(req("compound.close", json!({})));
-    assert_eq!(f.editor.project().compounds[0].start_tc, 90_000);
+    assert_eq!(f.editor.project().compounds[0].sheet.start_tc, 90_000);
 }
 
 #[test]
@@ -1353,8 +1365,8 @@ fn compound_start_tc_preserves_canonical_rate_when_placed_on_different_fps_timel
     let clip_id = ClipId::deserialize(&r.result["clip"]).unwrap();
     let p = f.editor.project();
     let k = p.clip_compound(p.clip(clip_id).unwrap()).unwrap();
-    assert_eq!(k.start_tc, 90_000);
-    assert_eq!(k.fps.to_string(), "25");
+    assert_eq!(k.sheet.start_tc, 90_000);
+    assert_eq!(k.sheet.fps.to_string(), "25");
     f.ok(req("compound.open", json!({"clip": clip_id})));
     assert_eq!(f.editor.project().timecode(0), "01:00:00:00");
 }
@@ -1444,7 +1456,7 @@ fn placing_drop_frame_compound_on_non_drop_timeline_preserves_drop_frame() {
         json!({"clips": [a], "start_tc": "01:00:00;00"}),
     ));
     let kid = f.editor.project().compounds[0].id.clone();
-    assert_eq!(f.editor.project().compounds[0].start_tc, 107_892);
+    assert_eq!(f.editor.project().compounds[0].sheet.start_tc, 107_892);
     f.ok(req(
         "timeline.new",
         json!({"name": "NDF", "own": {"fps": "30000/1001", "drop_frame": false}}),
@@ -1453,7 +1465,7 @@ fn placing_drop_frame_compound_on_non_drop_timeline_preserves_drop_frame() {
     let cid = ClipId::deserialize(&r.result["clip"]).unwrap();
     let p = f.editor.project();
     let k = p.clip_compound(p.clip(cid).unwrap()).unwrap();
-    assert_eq!((k.start_tc, k.drop_frame), (107_892, true));
+    assert_eq!((k.sheet.start_tc, k.sheet.drop_frame), (107_892, true));
     f.ok(req("compound.open", json!({"clip": cid})));
     assert_eq!(f.editor.project().timecode(0), "01:00:00;00");
 }
@@ -1475,7 +1487,7 @@ fn placing_drop_frame_compound_on_different_fps_preserves_drop_frame() {
     let cid = ClipId::deserialize(&r.result["clip"]).unwrap();
     let p = f.editor.project();
     let k = p.clip_compound(p.clip(cid).unwrap()).unwrap();
-    assert_eq!((k.start_tc, k.drop_frame), (107_892, true));
+    assert_eq!((k.sheet.start_tc, k.sheet.drop_frame), (107_892, true));
     f.ok(req("compound.open", json!({"clip": cid})));
     assert_eq!(f.editor.project().timecode(0), "01:00:00;00");
 }
@@ -1506,7 +1518,7 @@ fn closing_compound_from_drop_frame_timeline_preserves_non_drop_start_tc() {
     f.ok(req("compound.open", json!({"clip": t2_clip})));
     f.ok(req("compound.close", json!({})));
     let k = &f.editor.project().compounds[0];
-    assert_eq!((k.start_tc, k.drop_frame), (108_000, false));
+    assert_eq!((k.sheet.start_tc, k.sheet.drop_frame), (108_000, false));
     f.ok(req("timeline.open", json!({"timeline": t1_id})));
     f.ok(req("compound.open", json!({"clip": t1_hosts[0]})));
     assert_eq!(f.editor.project().timecode(0), "01:00:00:00");
@@ -1529,9 +1541,12 @@ fn compound_set_from_pool_uses_compounds_own_drop_frame() {
         json!({"compound": kid, "start_tc": "01:00:00;00"}),
     ));
     let p = f.editor.project();
-    assert_eq!(p.compounds[0].start_tc, 107_892);
+    assert_eq!(p.compounds[0].sheet.start_tc, 107_892);
     assert_eq!(
-        p.clip_compound(p.clip(ndf_clip).unwrap()).unwrap().start_tc,
+        p.clip_compound(p.clip(ndf_clip).unwrap())
+            .unwrap()
+            .sheet
+            .start_tc,
         107_892
     );
     f.ok(req("compound.open", json!({"clip": ndf_clip})));
@@ -2185,7 +2200,7 @@ fn empty_imported_compound_stack_opens_without_missing_clips_error() {
     f.ok(req("history.undo", json!({})));
     let p = f.editor.project();
     assert!(p.compound_path.is_empty());
-    assert!(p.compounds[0].tracks.is_empty());
+    assert!(p.compounds[0].sheet.tracks.is_empty());
     assert_eq!(vidcut_edit::validate::violations(p), Vec::<String>::new());
     f.ok(req("history.redo", json!({})));
     let p = f.editor.project();

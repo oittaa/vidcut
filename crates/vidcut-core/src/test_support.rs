@@ -532,7 +532,7 @@ impl Fixture {
         };
         let mut project = Project::new(settings);
         let mut timeline = project.new_timeline("Timeline 1".into(), String::new());
-        timeline.start_tc = 0;
+        timeline.sheet.start_tc = 0;
         project.add_timeline(timeline);
         let mut f = Self {
             editor: Editor::new(project, History::default()),

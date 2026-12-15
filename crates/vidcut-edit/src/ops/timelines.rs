@@ -31,10 +31,14 @@ pub fn free_name(p: &Project, name: &str, but: Option<&str>) -> Result<()> {
 pub fn list(p: &Project) -> Value {
     let rows: Vec<Value> = (p.timeline_contents())
         .map(|(t, s)| {
-            let f = t.own.unwrap_or_else(|| TimelineSettings::of(&p.settings));
+            let f = t.format(&p.settings);
             let frames = s.end();
-            let tc =
-                vidcut_project::time::format_timecode(0, f.fps, t.start_tc, f.counts_drop_frame());
+            let tc = vidcut_project::time::format_timecode(
+                0,
+                f.fps,
+                t.sheet.start_tc,
+                f.counts_drop_frame(),
+            );
             let mut v = json!({
                 "id": t.id,
                 "name": t.name,
@@ -151,7 +155,10 @@ pub fn new(p: &mut Project, n: &TimelineNew) -> Result<String> {
     };
     super::compound::close_all(p)?;
     let mut t = p.new_timeline(name, bin);
-    (t.own, t.start_tc) = (own, start);
+    if let Some(f) = own {
+        t.set_format(f);
+    }
+    t.sheet.start_tc = start;
     let id = t.id.clone();
     p.add_timeline(t);
     for _ in 1..video {
@@ -358,9 +365,9 @@ pub fn duplicate(p: &mut Project, timeline: Option<&str>) -> Result<String> {
     let mut copy = vidcut_project::model::Timeline {
         id: fresh.id,
         name: fresh.name,
-        marks: Default::default(),
         ..source
     };
+    copy.sheet.marks = Marks::default();
     fresh_ids(p, &mut copy);
     p.add_timeline(copy);
     Ok(new_id)
@@ -368,7 +375,7 @@ pub fn duplicate(p: &mut Project, timeline: Option<&str>) -> Result<String> {
 
 fn fresh_ids(p: &mut Project, t: &mut vidcut_project::model::Timeline) {
     let mut clips = std::collections::HashMap::new();
-    let mut tracks = std::mem::take(&mut t.tracks).into_vec();
+    let mut tracks = std::mem::take(&mut t.sheet.tracks).into_vec();
     for c in tracks.iter_mut().flat_map(Track::every_clip_mut) {
         let id = p.alloc_clip_id();
         clips.insert(std::mem::replace(&mut c.id, id), id);
@@ -377,7 +384,7 @@ fn fresh_ids(p: &mut Project, t: &mut vidcut_project::model::Timeline) {
             m.id = p.alloc_marker_id();
         }
     }
-    t.tracks = tracks.into();
+    t.sheet.tracks = tracks.into();
     let renamed = |id: &mut ClipId| {
         if let Some(&new) = clips.get(id) {
             *id = new;
@@ -386,7 +393,7 @@ fn fresh_ids(p: &mut Project, t: &mut vidcut_project::model::Timeline) {
     if let vidcut_project::model::ClipFilter::Selected { clips: picked } = &mut t.clip_filter {
         picked.iter_mut().for_each(renamed);
     }
-    for track in t.tracks.heads_mut() {
+    for track in t.sheet.tracks.heads_mut() {
         track.transitions.change(|list| {
             for x in list {
                 x.id = p.alloc_transition_id();
@@ -394,8 +401,8 @@ fn fresh_ids(p: &mut Project, t: &mut vidcut_project::model::Timeline) {
             }
         });
     }
-    super::motion::remap_follows_in_tracks(&mut t.tracks, t.grade.as_mut(), &clips);
-    for m in &mut t.markers {
+    super::motion::remap_follows_in_tracks(&mut t.sheet.tracks, t.grade.as_mut(), &clips);
+    for m in &mut t.sheet.markers {
         m.id = p.alloc_marker_id();
     }
     for q in t.subtitles.iter_mut().flat_map(|s| &mut s.cues) {
@@ -432,11 +439,11 @@ pub fn delete(p: &mut Project, timelines: &[String]) -> Result<Vec<String>> {
 pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()> {
     let id = chosen(p, s.timeline.as_deref())?;
     let t = p.whole_timeline(&id).expect("found");
-    let before = t.own.unwrap_or_else(|| TimelineSettings::of(&p.settings));
+    let before = t.format(&p.settings);
     let mut own = match s.use_project {
         Some(true) => None,
-        Some(false) => Some(t.own.unwrap_or(before)),
-        None => t.own,
+        Some(false) => Some(before),
+        None => t.own.map(|_| before),
     };
     if let Some(f) = &s.own {
         own = Some(own_of(own.unwrap_or(before), f)?);
@@ -464,12 +471,7 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
             .buses
             .clone()
             .unwrap_or_else(|| vec![vidcut_project::model::Bus::first()]);
-        let tracks = if p.place_timeline() == Some(t.id.as_str()) {
-            p.tracks()
-        } else {
-            &t.tracks
-        };
-        let is_track = tracks.iter().any(|tr| {
+        let is_track = t.sheet.tracks.iter().any(|tr| {
             tr.kind == vidcut_project::model::TrackKind::Audio && tr.monitor && tr.id == *m
         });
         if vidcut_project::model::Bus::position(&buses, m).is_none() && !is_track {
@@ -540,20 +542,22 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
     let start = match &s.start_tc {
         Some(tc) => settings_with(p, after).start_frames(tc)?,
         None if rate_changes => {
-            settings_with(p, after).relabel(t.start_tc, &settings_with(p, before))
+            settings_with(p, after).relabel(t.sheet.start_tc, &settings_with(p, before))
         }
-        None => t.start_tc,
+        None => t.sheet.start_tc,
     };
     let t = p.timelines.iter_mut().find(|t| t.id == id).expect("found");
-    (t.own, t.start_tc) = (own, start);
+    t.own = own.map(|f| f.canvas());
+    (t.sheet.fps, t.sheet.drop_frame) = (after.fps, after.drop_frame);
+    t.sheet.start_tc = start;
     if let Some(r) = s.render {
         t.render = r;
         if r.is_entire() {
-            t.marks = Marks::default();
+            t.sheet.marks = Marks::default();
         }
     }
     if let Some((a, b)) = span {
-        t.marks = Marks {
+        t.sheet.marks = Marks {
             mark_in: Some(a),
             mark_out: Some(b),
             audio: None,
@@ -572,12 +576,13 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
         t.render = RenderRange::InOut;
     }
     if let Some(r) = vidcut_project::conform::Rates::new(before.fps, after.fps) {
-        t.markers
+        t.sheet
+            .markers
             .iter_mut()
             .for_each(|k| vidcut_project::conform::marker(k, r));
         let cues = t.subtitles.iter_mut().flat_map(|s| &mut s.cues);
         cues.for_each(|c| vidcut_project::conform::cue(c, r));
-        vidcut_project::conform::marks(&mut t.marks, r);
+        vidcut_project::conform::marks(&mut t.sheet.marks, r);
         if let Some(g) = t.grade.as_mut() {
             g.renumber(&r);
         }
@@ -614,6 +619,7 @@ pub fn set_marks(
                 .iter_mut()
                 .find(|t| t.id == id)
                 .expect("found above")
+                .sheet
                 .marks = marks.clone();
         }
     }

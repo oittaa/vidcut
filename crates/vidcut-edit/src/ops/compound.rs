@@ -11,7 +11,8 @@ use vidcut_project::lookup::compound::{
 use vidcut_project::lookup::{locate, unlocked};
 use vidcut_project::model::{
     Clip, ClipAudio, ClipId, Clips, Compound, CompoundTarget, ElasticWave, MarkPart, Marker, Marks,
-    OpenCompound, Project, Settings, Track, TrackClip, TrackKind, TrackView, Tracks, block_clip,
+    OpenCompound, Project, Settings, Sheet, Track, TrackClip, TrackKind, TrackView, Tracks,
+    block_clip,
 };
 use vidcut_project::nesting::{end_of, kept, length, plays_track};
 use vidcut_project::shared::SharedVec;
@@ -272,7 +273,7 @@ pub fn set_marks(
     let marks = super::merged_marks(held, part, mark_in, mark_out, frames, &k.name)?;
     match open {
         true => *p.marks_mut() = marks.clone(),
-        false => p.compound_mut(id).expect("found above").marks = marks.clone(),
+        false => p.compound_mut(id).expect("found above").sheet.marks = marks.clone(),
     }
     Ok(marks)
 }
@@ -412,13 +413,8 @@ fn build(
         bin: bin.to_string(),
         removed: false,
         sequence_id: seq_id,
-        fps,
-        drop_frame,
-        start_tc,
         frames,
-        tracks: whole,
-        marks: Marks::default(),
-        markers: Default::default(),
+        sheet: Sheet::new(fps, drop_frame, start_tc, whole),
         kept_otio: None,
         multicam: false,
         multicam_audio: Default::default(),
@@ -705,9 +701,9 @@ fn spread(
 ) -> Result<Vec<ClipId>> {
     let cid = block.compound.as_deref().expect("a compound clip");
     let mut k = p.compound(cid).expect("compound exists").clone();
-    if let Some(r) = vidcut_project::conform::Rates::new(k.fps, p.fps()) {
-        for ti in 0..k.tracks.len() {
-            vidcut_project::conform::track(p, k.tracks.track_mut(ti), r);
+    if let Some(r) = vidcut_project::conform::Rates::new(k.sheet.fps, p.fps()) {
+        for ti in 0..k.sheet.tracks.len() {
+            vidcut_project::conform::track(p, k.sheet.tracks.track_mut(ti), r);
         }
     }
     let mut links = linked::Relink::new(p);
@@ -718,6 +714,7 @@ fn spread(
         let shown = pieces(block);
         if let Some(base) = picture {
             for inner in k
+                .sheet
                 .tracks
                 .iter()
                 .filter(|t| t.kind == TrackKind::Video && plays_track(&k, block, *t))
@@ -735,6 +732,7 @@ fn spread(
             let own = slot(base);
             let mut next_slot = own;
             for inner in k
+                .sheet
                 .tracks
                 .iter()
                 .filter(|t| t.kind == TrackKind::Audio && plays_track(&k, host, *t))
@@ -756,9 +754,9 @@ fn spread(
         }
     } else {
         let source = match (picture, sound) {
-            (Some(_), Some(_)) => k.tracks.clone(),
-            (Some(_), None) => picture_tracks(&k.tracks),
-            _ => sound_tracks(&k.tracks),
+            (Some(_), Some(_)) => k.sheet.tracks.clone(),
+            (Some(_), None) => picture_tracks(&k.sheet.tracks),
+            _ => sound_tracks(&k.sheet.tracks),
         };
         let mut source = source;
         if k.multicam {
@@ -817,7 +815,7 @@ fn spread(
         }
     }
     if vidcut_project::nesting::is_nested(p, cid) && p.compound_path.is_empty() {
-        spread_subtitles(p, cid, k.fps, block, lay)?;
+        spread_subtitles(p, cid, k.sheet.fps, block, lay)?;
     }
     Ok(made)
 }
@@ -998,7 +996,7 @@ pub fn restore_copied(
     }
     for id in &added {
         let k = p.compound_mut(id).expect("added above");
-        k.tracks.each_clip(
+        k.sheet.tracks.each_clip(
             |c| c.compound_refs().any(|id| remap.contains_key(id)),
             |c| {
                 for cid in c.compound_refs_mut() {
@@ -1021,13 +1019,14 @@ pub fn restore_copied(
     }
     for id in &added {
         let k = p.compound(id).expect("added above");
-        for c in k.tracks.every_clip() {
+        for c in k.sheet.tracks.every_clip() {
             if let Some(cid) = &c.compound {
                 let child = p
                     .compound(cid)
                     .ok_or_else(|| Error::invalid(format!("{}: unknown compound {cid}", c.id)))?;
                 let (lo, hi) = c.shown();
-                let frames = vidcut_project::time::rescale(child.frames, child.fps, k.fps);
+                let frames =
+                    vidcut_project::time::rescale(child.frames, child.sheet.fps, k.sheet.fps);
                 if lo < 0 || hi > frames {
                     return Err(Error::invalid(format!(
                         "{}: source {lo}..{hi} outside its compound (0..{frames})",
@@ -1120,16 +1119,16 @@ fn collect_ids(
         if Some(t.id.as_str()) == open_tl {
             continue;
         }
-        scan(&t.tracks, markers);
-        markers.extend(t.markers.iter().map(|k| k.id.clone()));
+        scan(&t.sheet.tracks, markers);
+        markers.extend(t.sheet.markers.iter().map(|k| k.id.clone()));
     }
     let open_k = p.place_compound();
     for k in &p.compounds {
         if Some(k.id.as_str()) == open_k || Some(k.id.as_str()) == skip_compound {
             continue;
         }
-        scan(&k.tracks, markers);
-        markers.extend(k.markers.iter().map(|m| m.id.clone()));
+        scan(&k.sheet.tracks, markers);
+        markers.extend(k.sheet.markers.iter().map(|m| m.id.clone()));
     }
 }
 
@@ -1225,13 +1224,14 @@ fn push_open(
     if open_sequence_ids(p).contains(&k.sequence_id) {
         return Err(Error::invalid("that compound clip is already open"));
     }
-    if k.tracks.is_empty() && k.kept_otio.as_ref().is_some_and(|s| otio_has_items(s)) {
+    if k.sheet.tracks.is_empty() && k.kept_otio.as_ref().is_some_and(|s| otio_has_items(s)) {
         return Err(Error::invalid(format!("{missing}'s clips weren't found")));
     }
-    let (tracks, markers) = prepare_open_tracks(p, &cid, k.tracks.into_vec(), k.markers);
+    let (tracks, markers) =
+        prepare_open_tracks(p, &cid, k.sheet.tracks.into_vec(), k.sheet.markers);
     if let Some(k) = p.compound_mut(&cid) {
-        k.tracks = tracks.into();
-        k.markers = markers;
+        k.sheet.tracks = tracks.into();
+        k.sheet.markers = markers;
     }
     p.compound_path.push(OpenCompound {
         compound: cid,
@@ -1402,13 +1402,13 @@ pub fn set(
     let k = p
         .compound(&cid)
         .ok_or_else(|| Error::not_found(format!("no compound clip {cid}")))?;
-    let fmt = settings_with(&p.settings, k.fps, k.counts_drop_frame());
+    let fmt = settings_with(&p.settings, k.sheet.fps, k.sheet.counts_drop_frame());
     let frames = match tc {
         Some(tc) => fmt.start_frames(tc)?,
-        None => k.start_tc,
+        None => k.sheet.start_tc,
     };
     let k = p.compound_mut(&cid).expect("found above");
-    k.start_tc = frames;
+    k.sheet.start_tc = frames;
     if let Some(n) = name {
         k.name = n.to_string();
     }

@@ -5,8 +5,8 @@ use vidcut_project::composition::composition_size;
 use vidcut_project::conform::{self, Rates};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
-    Clip, ClipId, Generator, Media, Node, Picture, Project, Retime, TimelineSettings,
-    TimelineSpace, Tool, TrackKind, upscale_of,
+    Canvas, Clip, ClipId, Generator, Media, Node, Picture, Project, Retime, TimelineSpace, Tool,
+    TrackKind, upscale_of,
 };
 use vidcut_project::shared::Shared;
 use vidcut_project::tape::TapeEntry;
@@ -90,7 +90,7 @@ fn alone(
     alone.settings = p.flat_settings();
     alone.draft_open();
     for t in alone.timelines.iter_mut() {
-        t.own.get_or_insert(TimelineSettings::of(&p.settings));
+        t.own.get_or_insert(Canvas::of(&p.settings));
     }
     (alone.settings.width, alone.settings.height) = composition_size(p, &c);
     let rates = clock.rates.and_then(|[from, to]| Rates::new(from, to));

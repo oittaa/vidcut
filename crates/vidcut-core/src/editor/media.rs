@@ -542,7 +542,8 @@ pub(super) fn set_drop_frame(p: &mut Project, on: bool) -> Result<()> {
     let was = p.settings.clone();
     p.settings.set_drop_frame(on)?;
     for t in p.timelines.iter_mut().filter(|t| t.own.is_none()) {
-        t.start_tc = p.settings.relabel(t.start_tc, &was);
+        t.sheet.start_tc = p.settings.relabel(t.sheet.start_tc, &was);
+        t.sheet.drop_frame = p.settings.drop_frame;
     }
     Ok(())
 }

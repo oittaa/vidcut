@@ -895,16 +895,16 @@ fn each_tracks_follow_mut(tracks: &mut Tracks, f: &mut impl FnMut(&mut Option<Pa
 fn each_follow_mut(p: &mut Project, mut f: impl FnMut(&mut Option<PathFollow>)) {
     each_tracks_follow_mut(&mut p.draft.tracks, &mut f);
     for t in &mut p.timelines {
-        each_tracks_follow_mut(&mut t.tracks, &mut f);
+        each_tracks_follow_mut(&mut t.sheet.tracks, &mut f);
         if let Some(g) = t.grade.as_mut() {
             each_grade_follow_mut(g, &mut f);
         }
     }
     for k in &mut p.compounds {
-        each_tracks_follow_mut(&mut k.tracks, &mut f);
+        each_tracks_follow_mut(&mut k.sheet.tracks, &mut f);
     }
     for k in &mut p.nested {
-        each_tracks_follow_mut(&mut k.tracks, &mut f);
+        each_tracks_follow_mut(&mut k.sheet.tracks, &mut f);
     }
     for g in p.color_groups.iter_mut().flat_map(|g| g.grades_mut()) {
         each_grade_follow_mut(g.raw_mut(), &mut f);

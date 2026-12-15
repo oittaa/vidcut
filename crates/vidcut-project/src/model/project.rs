@@ -239,7 +239,7 @@ impl From<ProjectFile> for Project {
 
 /// A timeline of the project: a pool item that the Media tab shows, and
 /// that opens on the timeline.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Timeline {
     /// `t<N>`, never reused.
     pub id: String,
@@ -247,12 +247,10 @@ pub struct Timeline {
     /// The bin it is in (a path from `bins`); empty: the top level.
     #[serde(default)]
     pub bin: String,
-    /// Record timecode of its frame 0, in frames: 01:00:00:00 by default.
-    pub start_tc: i64,
-    /// Its own settings in the place of the project's. Left out, it uses
-    /// the project's.
+    /// Its own frame size, color spaces and scaling in the place of the
+    /// project's. Left out, it uses the project's.
     #[serde(default)]
-    pub own: Option<TimelineSettings>,
+    pub own: Option<Canvas>,
     /// The timeline grade: a grade of the mixed picture of all its tracks,
     /// before the subtitles. Left out at its usual value.
     #[serde(default)]
@@ -288,13 +286,8 @@ pub struct Timeline {
     /// offset and lock state. Left out when none is linked.
     #[serde(default)]
     pub offline_ref: Option<OfflineRef>,
-    /// Video tracks `V1…` first, then audio tracks `A1…`.
-    pub tracks: Tracks,
-    /// Timeline In/Out marks.
-    #[serde(default)]
-    pub marks: Marks,
-    #[serde(default)]
-    pub markers: SharedVec<Marker>,
+    #[serde(flatten)]
+    pub sheet: Sheet,
     /// Subtitle tracks `S1…`, from the one nearest the video up.
     #[serde(default)]
     pub subtitles: SharedVec<SubtitleTrack>,
@@ -467,7 +460,7 @@ pub enum RenderStatus {
     Failed { error: String },
 }
 
-/// The settings that a timeline has in the place of the project's.
+/// The format of the open timeline or compound clip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct TimelineSettings {
     pub fps: Rational,
@@ -507,6 +500,30 @@ impl TimelineSettings {
         }
     }
 
+    pub fn new(fps: Rational, drop_frame: bool, c: Canvas) -> Self {
+        Self {
+            fps,
+            width: c.width,
+            height: c.height,
+            drop_frame,
+            timeline_colors: c.timeline_colors,
+            output_colors: c.output_colors,
+            scaling: c.scaling,
+            resize_filter: c.resize_filter,
+        }
+    }
+
+    pub fn canvas(&self) -> Canvas {
+        Canvas {
+            width: self.width,
+            height: self.height,
+            timeline_colors: self.timeline_colors,
+            output_colors: self.output_colors,
+            scaling: self.scaling,
+            resize_filter: self.resize_filter,
+        }
+    }
+
     pub fn set_size(&mut self, width: u32, height: u32) {
         (self.width, self.height) = timeline_size(width, height);
     }
@@ -522,9 +539,12 @@ struct TimelineOut<'a> {
     name: &'a str,
     #[serde(skip_serializing_if = "str::is_empty")]
     bin: &'a str,
+    fps: Rational,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    drop_frame: bool,
     start_tc: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
-    own: Option<TimelineSettings>,
+    own: Option<Canvas>,
     #[serde(skip_serializing_if = "Option::is_none")]
     grade: Option<&'a Grade>,
     #[serde(skip_serializing_if = "RenderRange::is_entire")]
@@ -558,7 +578,9 @@ impl<'a> TimelineOut<'a> {
             id: &t.id,
             name: &t.name,
             bin: &t.bin,
-            start_tc: t.start_tc,
+            fps: t.sheet.fps,
+            drop_frame: t.sheet.drop_frame,
+            start_tc: t.sheet.start_tc,
             own: t.own,
             grade: t.grade.as_ref(),
             render: t.render,
@@ -609,15 +631,31 @@ pub(crate) fn subtitles_end(subtitles: &[SubtitleTrack]) -> i64 {
 impl Timeline {
     pub(crate) fn contents(&self) -> Contents<'_> {
         Contents {
-            tracks: &self.tracks,
-            marks: &self.marks,
-            markers: &self.markers,
+            tracks: &self.sheet.tracks,
+            marks: &self.sheet.marks,
+            markers: &self.sheet.markers,
             subtitles: &self.subtitles,
         }
     }
 
     pub fn has_clips(&self) -> bool {
-        self.tracks.has_clips()
+        self.sheet.tracks.has_clips()
+    }
+
+    pub fn format(&self, s: &Settings) -> TimelineSettings {
+        let canvas = self.own.unwrap_or_else(|| Canvas::of(s));
+        TimelineSettings::new(self.sheet.fps, self.sheet.drop_frame, canvas)
+    }
+
+    pub fn set_format(&mut self, f: TimelineSettings) {
+        self.own = Some(f.canvas());
+        (self.sheet.fps, self.sheet.drop_frame) = (f.fps, f.drop_frame);
+    }
+
+    pub fn set_own(&mut self, own: Option<TimelineSettings>, s: &Settings) {
+        let f = own.unwrap_or_else(|| TimelineSettings::of(s));
+        self.own = own.map(|f| f.canvas());
+        (self.sheet.fps, self.sheet.drop_frame) = (f.fps, f.drop_frame);
     }
 }
 
@@ -1154,12 +1192,13 @@ fn first_id() -> u64 {
 impl Project {
     pub fn bytes_apart(&self, was: &Self) -> usize {
         let compound = |now: &Compound, was: &Compound| {
-            now.tracks.bytes_apart(&was.tracks) + now.markers.bytes_apart(&was.markers)
+            (now.sheet.tracks).bytes_apart(&was.sheet.tracks)
+                + (now.sheet.markers).bytes_apart(&was.sheet.markers)
         };
         let subtitles = |now: &SubtitleTrack, was: &SubtitleTrack| now.cues.bytes_apart(&was.cues);
         let timeline = |now: &Timeline, was: &Timeline| {
-            now.tracks.bytes_apart(&was.tracks)
-                + now.markers.bytes_apart(&was.markers)
+            (now.sheet.tracks).bytes_apart(&was.sheet.tracks)
+                + (now.sheet.markers).bytes_apart(&was.sheet.markers)
                 + now.subtitles.bytes_apart_in(&was.subtitles, subtitles)
         };
         self.media.bytes_apart(&was.media)
@@ -1232,48 +1271,48 @@ impl Project {
 
     pub fn tracks(&self) -> &Tracks {
         match self.place() {
-            Place::Compound(i) => &self.compounds[i].tracks,
-            Place::Timeline(i) => &self.timelines[i].tracks,
+            Place::Compound(i) => &self.compounds[i].sheet.tracks,
+            Place::Timeline(i) => &self.timelines[i].sheet.tracks,
             Place::Draft => &self.draft.tracks,
         }
     }
 
     pub fn tracks_mut(&mut self) -> &mut Tracks {
         match self.place() {
-            Place::Compound(i) => &mut self.compounds[i].tracks,
-            Place::Timeline(i) => &mut self.timelines[i].tracks,
+            Place::Compound(i) => &mut self.compounds[i].sheet.tracks,
+            Place::Timeline(i) => &mut self.timelines[i].sheet.tracks,
             Place::Draft => &mut self.draft.tracks,
         }
     }
 
     pub fn marks(&self) -> &Marks {
         match self.place() {
-            Place::Compound(i) => &self.compounds[i].marks,
-            Place::Timeline(i) => &self.timelines[i].marks,
+            Place::Compound(i) => &self.compounds[i].sheet.marks,
+            Place::Timeline(i) => &self.timelines[i].sheet.marks,
             Place::Draft => &self.draft.marks,
         }
     }
 
     pub fn marks_mut(&mut self) -> &mut Marks {
         match self.place() {
-            Place::Compound(i) => &mut self.compounds[i].marks,
-            Place::Timeline(i) => &mut self.timelines[i].marks,
+            Place::Compound(i) => &mut self.compounds[i].sheet.marks,
+            Place::Timeline(i) => &mut self.timelines[i].sheet.marks,
             Place::Draft => &mut self.draft.marks,
         }
     }
 
     pub fn markers(&self) -> &SharedVec<Marker> {
         match self.place() {
-            Place::Compound(i) => &self.compounds[i].markers,
-            Place::Timeline(i) => &self.timelines[i].markers,
+            Place::Compound(i) => &self.compounds[i].sheet.markers,
+            Place::Timeline(i) => &self.timelines[i].sheet.markers,
             Place::Draft => &self.draft.markers,
         }
     }
 
     pub fn markers_mut(&mut self) -> &mut SharedVec<Marker> {
         match self.place() {
-            Place::Compound(i) => &mut self.compounds[i].markers,
-            Place::Timeline(i) => &mut self.timelines[i].markers,
+            Place::Compound(i) => &mut self.compounds[i].sheet.markers,
+            Place::Timeline(i) => &mut self.timelines[i].sheet.markers,
             Place::Draft => &mut self.draft.markers,
         }
     }
@@ -1374,10 +1413,10 @@ impl Project {
     }
 
     pub fn compound_frames(&self, k: &Compound) -> i64 {
-        if k.fps == self.fps() {
+        if k.sheet.fps == self.fps() {
             k.frames
         } else {
-            rescale(k.frames, k.fps, self.fps())
+            rescale(k.frames, k.sheet.fps, self.fps())
         }
     }
 
@@ -1386,7 +1425,7 @@ impl Project {
         match (self.place_compound() == id, self.place_timeline() == id) {
             (true, _) => self.contents(),
             (false, true) => Contents {
-                marks: &k.marks,
+                marks: &k.sheet.marks,
                 subtitles: &[],
                 ..self.contents()
             },
@@ -1474,9 +1513,12 @@ impl Project {
         let draft = std::mem::take(&mut self.draft);
         self.recent.insert(0, t.id.clone());
         self.timelines.push(Timeline {
-            tracks: draft.tracks,
-            marks: draft.marks,
-            markers: draft.markers,
+            sheet: Sheet {
+                tracks: draft.tracks,
+                marks: draft.marks,
+                markers: draft.markers,
+                ..t.sheet
+            },
             subtitles: draft.subtitles,
             ..t
         });
@@ -1490,9 +1532,9 @@ impl Project {
         if let Place::Timeline(i) = self.place() {
             let t = &self.timelines[i];
             self.draft = Draft {
-                tracks: t.tracks.clone(),
-                marks: t.marks.clone(),
-                markers: t.markers.clone(),
+                tracks: t.sheet.tracks.clone(),
+                marks: t.sheet.marks.clone(),
+                markers: t.sheet.markers.clone(),
                 subtitles: t.subtitles.clone(),
             };
         }
@@ -1503,23 +1545,29 @@ impl Project {
         if let Some(id) = self.place_compound().map(str::to_owned)
             && let Some(k) = self.compound_mut(&id)
         {
-            k.fps = fps;
+            k.sheet.fps = fps;
             return;
         }
         let mut f = self.format();
         f.fps = fps;
         f.drop_frame &= fps.has_drop_frame();
         match self.timeline_mut() {
-            Some(t) => t.own = Some(f),
+            Some(t) => t.set_format(f),
             None => self.settings.set_fps(fps),
         }
     }
 
     pub fn set_open_size(&mut self, (width, height): (u32, u32)) {
-        let mut f = self.format();
-        (f.width, f.height) = (width, height);
+        let usual = Canvas::of(&self.settings);
         match self.timeline_mut() {
-            Some(t) => t.own = Some(f),
+            Some(t) => {
+                let own = t.own.unwrap_or(usual);
+                t.own = Some(Canvas {
+                    width,
+                    height,
+                    ..own
+                });
+            }
             None => {
                 self.settings.width = width;
                 self.settings.height = height;
@@ -1563,17 +1611,23 @@ impl Project {
     pub fn new_timeline(&mut self, name: String, bin: String) -> Timeline {
         let id = format!("t{}", self.next_id.timeline);
         self.next_id.timeline += 1;
+        let s = &self.settings;
         Timeline {
             id,
             name,
             bin,
-            start_tc: self.settings.first_hour(),
+            own: None,
+            grade: None,
             render: RenderRange::Entire,
             clip_filter: ClipFilter::All,
-            tracks: Self::fresh_tracks(),
-            markers: SharedVec::new(),
+            buses: None,
+            monitor: None,
+            vcas: Vec::new(),
+            automation: false,
+            nested_end: None,
+            offline_ref: None,
+            sheet: Sheet::new(s.fps, s.drop_frame, s.first_hour(), Self::fresh_tracks()),
             subtitles: SharedVec::new(),
-            ..Timeline::default()
         }
     }
 
@@ -1589,13 +1643,13 @@ impl Project {
     }
 
     pub fn format(&self) -> TimelineSettings {
-        let mut f = self
-            .timeline()
-            .and_then(|t| t.own)
-            .unwrap_or_else(|| TimelineSettings::of(&self.settings));
+        let mut f = self.timeline().map_or_else(
+            || TimelineSettings::of(&self.settings),
+            |t| t.format(&self.settings),
+        );
         if let Some(k) = self.open_compound() {
-            f.fps = k.fps;
-            f.drop_frame = k.counts_drop_frame();
+            f.fps = k.sheet.fps;
+            f.drop_frame = k.sheet.counts_drop_frame();
         }
         f
     }
@@ -1658,10 +1712,10 @@ impl Project {
 
     pub fn start_tc(&self) -> i64 {
         if let Some(k) = self.open_compound() {
-            return k.start_tc;
+            return k.sheet.start_tc;
         }
         self.timeline()
-            .map_or_else(|| self.settings.first_hour(), |t| t.start_tc)
+            .map_or_else(|| self.settings.first_hour(), |t| t.sheet.start_tc)
     }
 
     pub fn buses(&self) -> Cow<'_, [Bus]> {
@@ -1730,12 +1784,12 @@ impl Project {
     pub fn set_start_tc(&mut self, frames: i64) {
         if let Some(cid) = self.place_compound().map(str::to_string) {
             if let Some(k) = self.compound_mut(&cid) {
-                k.start_tc = frames;
+                k.sheet.start_tc = frames;
             }
             return;
         }
         if let Some(t) = self.timeline_mut() {
-            t.start_tc = frames;
+            t.sheet.start_tc = frames;
         }
     }
 

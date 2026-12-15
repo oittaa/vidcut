@@ -1081,10 +1081,19 @@ impl Workspace {
                     }
                     ui.separator();
                     if ui.button("Starting Timecode…").clicked() {
-                        let drop = k.counts_drop_frame();
-                        let tc = vidcut_project::time::format_timecode(0, k.fps, k.start_tc, drop);
+                        let drop = k.sheet.counts_drop_frame();
+                        let tc = vidcut_project::time::format_timecode(
+                            0,
+                            k.sheet.fps,
+                            k.sheet.start_tc,
+                            drop,
+                        );
                         self.pool.compound_tc = Some(crate::pool::compound::CompoundStartTc::new(
-                            &k.id, &k.name, tc, k.fps, drop,
+                            &k.id,
+                            &k.name,
+                            tc,
+                            k.sheet.fps,
+                            drop,
                         ));
                         ui.close();
                     }

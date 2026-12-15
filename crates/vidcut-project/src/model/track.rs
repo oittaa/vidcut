@@ -184,7 +184,9 @@ pub struct Track<C = SharedVec<Clip>> {
 }
 
 /// A compound clip definition: its tracks, markers and format live here once,
-/// and clips on timelines refer to it by `id` (`Clip::compound`).
+/// and clips on timelines refer to it by `id` (`Clip::compound`). Its frame
+/// rate is the rate of the timeline where it was made. Its tracks are empty
+/// while offline, and its start timecode is left out at 0.
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Compound {
     /// `k<N>`, never reused.
@@ -198,27 +200,10 @@ pub struct Compound {
     pub removed: bool,
     /// OTIO `Sequence ID` for interchange with other editors.
     pub sequence_id: String,
-    /// The frame rate that its tracks count at: the rate of the timeline
-    /// where it was made.
-    pub fps: Rational,
-    /// Count drop-frame timecode (`01:00:00;00`) at 29.97, 59.94 and 119.88.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub drop_frame: bool,
-    /// Starting timecode, as frames from 00:00:00:00 at `fps` / `drop_frame`.
-    /// Left out at 0.
-    #[serde(default, skip_serializing_if = "is_zero_i64")]
-    pub start_tc: i64,
     /// Its length in frames at `fps`.
     pub frames: i64,
-    /// The tracks inside it (video and audio, frames from 0 at `fps`).
-    /// Empty while offline.
-    #[serde(default, skip_serializing_if = "Tracks::is_empty")]
-    pub tracks: Tracks,
-    #[serde(default, skip_serializing_if = "Marks::is_empty")]
-    pub marks: Marks,
-    /// Timeline markers inside the compound clip. Left out when empty.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub markers: SharedVec<Marker>,
+    #[serde(flatten)]
+    pub sheet: Sheet,
     /// Preserved OTIO `Stack` from an imported file (foreign metadata, or
     /// full contents while media are offline).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -270,9 +255,9 @@ impl<'a> CompoundOut<'a> {
             bin: &k.bin,
             removed: k.removed,
             sequence_id: &k.sequence_id,
-            fps: k.fps,
-            drop_frame: k.drop_frame,
-            start_tc: k.start_tc,
+            fps: k.sheet.fps,
+            drop_frame: k.sheet.drop_frame,
+            start_tc: k.sheet.start_tc,
             frames: k.frames,
             tracks: s.tracks,
             marks: s.marks,
@@ -291,38 +276,31 @@ impl Serialize for Compound {
 }
 
 impl Compound {
-    pub fn counts_drop_frame(&self) -> bool {
-        self.drop_frame && self.fps.has_drop_frame()
-    }
-
     pub fn timecode_at(&self, fps: Rational) -> f64 {
         StartTimecode {
-            count: self.start_tc,
-            rate: self.fps,
-            drop_frame: self.drop_frame,
+            count: self.sheet.start_tc,
+            rate: self.sheet.fps,
+            drop_frame: self.sheet.drop_frame,
         }
         .frames_at(fps)
     }
 
     pub(crate) fn contents(&self) -> Contents<'_> {
         Contents {
-            tracks: &self.tracks,
-            marks: &self.marks,
-            markers: &self.markers,
+            tracks: &self.sheet.tracks,
+            marks: &self.sheet.marks,
+            markers: &self.sheet.markers,
             subtitles: &[],
         }
     }
 
     pub fn has_picture(&self) -> bool {
-        self.tracks
-            .iter()
+        (self.sheet.tracks.iter())
             .any(|t| t.kind == TrackKind::Video && t.clips.iter().any(|c| c.video))
     }
 
     pub fn has_sound(&self) -> bool {
-        self.tracks
-            .every_clip()
-            .any(|c| c.audio.is_some() || c.is_sound_block())
+        (self.sheet.tracks.every_clip()).any(|c| c.audio.is_some() || c.is_sound_block())
     }
 }
 

@@ -76,16 +76,16 @@ pub fn each_closed(p: &Project, mut see: impl FnMut(Of<'_>, &Project)) {
 pub fn rate(p: &Project, held: Held) -> Rational {
     match held {
         Held::Open => p.fps(),
-        Held::Timeline(i) => p.timelines[i].own.map_or(p.settings.fps, |o| o.fps),
-        Held::Compound(i) => p.compounds[i].fps,
+        Held::Timeline(i) => p.timelines[i].sheet.fps,
+        Held::Compound(i) => p.compounds[i].sheet.fps,
     }
 }
 
 pub fn tracks_mut(p: &mut Project, held: Held) -> &mut Tracks {
     match held {
         Held::Open => p.tracks_mut(),
-        Held::Timeline(i) => &mut p.timelines[i].tracks,
-        Held::Compound(i) => &mut p.compounds[i].tracks,
+        Held::Timeline(i) => &mut p.timelines[i].sheet.tracks,
+        Held::Compound(i) => &mut p.compounds[i].sheet.tracks,
     }
 }
 

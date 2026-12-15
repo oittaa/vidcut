@@ -5,10 +5,11 @@ use serde_json::{Value, json};
 
 use crate::{Client, ClientKind};
 use vidcut_project::model::{
-    Clip, ClipId, Contents, Cue, Marks, Project, Spot, SubtitleTrack, TimelineSettings, Track,
-    TrackView, Tracks, Transition, Transitions,
+    Canvas, Clip, ClipId, Contents, Cue, Marks, Project, Spot, SubtitleTrack, Track, TrackView,
+    Tracks, Transition, Transitions,
 };
 use vidcut_project::shared::{Shared, SharedVec};
+use vidcut_project::time::Rational;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Span {
@@ -733,8 +734,8 @@ pub fn since(before: &Project, after: &Project) -> Since {
 type Head = (
     String,
     String,
-    i64,
-    Option<TimelineSettings>,
+    (Rational, bool, i64),
+    Option<Canvas>,
     Option<vidcut_project::model::Grade>,
     Option<vidcut_project::model::OfflineRef>,
 );
@@ -747,7 +748,7 @@ fn heads(p: &Project) -> Vec<(String, Head)> {
                 (
                     t.name.clone(),
                     t.bin.clone(),
-                    t.start_tc,
+                    (t.sheet.fps, t.sheet.drop_frame, t.sheet.start_tc),
                     t.own,
                     t.grade.clone(),
                     t.offline_ref.clone(),

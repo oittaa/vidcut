@@ -226,7 +226,7 @@ pub(super) fn compounds_seen(p: &Project, c: &vidcut_project::model::Clip) -> Va
             for c in tracks.iter_mut().flat_map(|t| &mut t.clips) {
                 c.versions = None;
             }
-            json!([k.fps, tracks])
+            json!([k.sheet.fps, tracks])
         })
         .collect();
     let groups: Vec<Value> = (groups.iter())
@@ -264,7 +264,7 @@ pub(super) fn mask_count(tracks: &vidcut_project::model::Tracks) -> usize {
 }
 
 pub fn masked(p: &Project) -> bool {
-    let mut sheets = std::iter::once(p.tracks()).chain(p.compounds.iter().map(|k| &k.tracks));
+    let mut sheets = std::iter::once(p.tracks()).chain(p.compounds.iter().map(|k| &k.sheet.tracks));
     sheets.any(vidcut_project::model::Tracks::may_be_masked)
 }
 
@@ -284,7 +284,7 @@ pub fn masks_refreshed(p: &mut Project) -> bool {
             let fresh: HashMap<ClipId, &vidcut_project::model::Clip> =
                 (inside.tracks().every_clip()).map(|f| (f.id, f)).collect();
             if let Some(k) = p.compound_mut(&id) {
-                k.tracks.each_clip(
+                k.sheet.tracks.each_clip(
                     |c| fresh.contains_key(&c.id),
                     |c| {
                         if let Some(f) = fresh.get(&c.id) {

@@ -151,7 +151,7 @@ pub(super) fn try_edit(
                     let id = resolve_any_clip(p, clip, playhead)?;
                     if let Some(cid) = p.any_clip(id).and_then(|c| c.compound.clone())
                         && p.compound(&cid)
-                            .is_some_and(|k| k.tracks.is_empty() && k.kept_otio.is_some())
+                            .is_some_and(|k| k.sheet.tracks.is_empty() && k.kept_otio.is_some())
                     {
                         let at = Lookup::default();
                         let mut joined = Joined::kept(p);

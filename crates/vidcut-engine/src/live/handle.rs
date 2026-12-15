@@ -454,7 +454,7 @@ pub(super) fn nested_timeline_marks(
     k: &vidcut_project::model::Compound,
 ) -> Marks {
     let end = k.frames.max(1);
-    let to = |x: i64| vidcut_project::time::rescale(x, p.fps(), k.fps);
+    let to = |x: i64| vidcut_project::time::rescale(x, p.fps(), k.sheet.fps);
     let (lo, hi) = c.shown();
     let mark_in = to(lo).clamp(0, end - 1);
     Marks {

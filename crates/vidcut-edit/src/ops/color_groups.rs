@@ -115,7 +115,7 @@ pub fn remove(p: &mut Project, group: &str) -> Result<()> {
     p.color_groups.retain(|g| g.id != group);
     left(&mut p.draft.tracks, group);
     for t in p.timelines.iter_mut() {
-        left(&mut t.tracks, group);
+        left(&mut t.sheet.tracks, group);
         if matches!(&t.clip_filter, vidcut_project::model::ClipFilter::Grouped { group: g } if g == group)
         {
             t.clip_filter = vidcut_project::model::ClipFilter::All;
@@ -125,7 +125,7 @@ pub fn remove(p: &mut Project, group: &str) -> Result<()> {
         }
     }
     for k in p.compounds.iter_mut() {
-        left(&mut k.tracks, group);
+        left(&mut k.sheet.tracks, group);
     }
     Ok(())
 }

@@ -142,7 +142,9 @@ impl Project {
         (self.timelines.iter()).filter(move |t| {
             t.offline_ref.as_ref().is_some_and(|r| r.media == media)
                 || Some(t.id.as_str()) != open
-                    && self.files_held(sheet_clips(&t.tracks)).contains(&media)
+                    && self
+                        .files_held(sheet_clips(&t.sheet.tracks))
+                        .contains(&media)
         })
     }
 
