@@ -1141,20 +1141,26 @@ unsafe extern "C" fn library_said(
     use transcribe_cpp_sys::transcribe_log_level as L;
     use vidcut_log::Level;
     let at = match level {
-        L::TRANSCRIBE_LOG_LEVEL_ERROR => Level::ERROR,
-        L::TRANSCRIBE_LOG_LEVEL_WARN => Level::WARN,
-        L::TRANSCRIBE_LOG_LEVEL_INFO | L::TRANSCRIBE_LOG_LEVEL_CONT => Level::INFO,
-        L::TRANSCRIBE_LOG_LEVEL_DEBUG => Level::DEBUG,
+        L::TRANSCRIBE_LOG_LEVEL_ERROR => Some(Level::ERROR),
+        L::TRANSCRIBE_LOG_LEVEL_WARN => Some(Level::WARN),
+        L::TRANSCRIBE_LOG_LEVEL_INFO => Some(Level::INFO),
+        L::TRANSCRIBE_LOG_LEVEL_DEBUG => Some(Level::DEBUG),
+        L::TRANSCRIBE_LOG_LEVEL_CONT => None,
         _ => return,
     };
-    if text.is_null() || !vidcut_log::wanted!(at, target: LIBRARY) {
+    if text.is_null() {
         return;
     }
     // SAFETY: the library gives a NUL-ended text that lasts for this call.
     let piece = unsafe { std::ffi::CStr::from_ptr(text) }.to_string_lossy();
-    let done =
-        LIBRARY_LINE.try_with(|l| l.try_borrow_mut().ok().and_then(|mut l| l.add(at, &piece)));
-    if let Ok(Some((level, line))) = done {
+    let done = LIBRARY_LINE.try_with(|l| {
+        let mut l = l.try_borrow_mut().ok()?;
+        let at = at.or(l.level()).unwrap_or(Level::INFO);
+        l.add(at, &piece)
+    });
+    if let Ok(Some((level, line))) = done
+        && vidcut_log::wanted!(level, target: LIBRARY)
+    {
         vidcut_log::at!(level, target: LIBRARY, "{line}");
     }
 }
