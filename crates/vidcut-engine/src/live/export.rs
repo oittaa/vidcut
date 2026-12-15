@@ -1100,11 +1100,11 @@ impl Live {
         else {
             return;
         };
-        j.ended(result);
+        let took = j.ended(result);
         vidcut_log::info!(
             job = j.kind,
             error = result.as_ref().err().map(|e| e.message.as_str()),
-            nanos = j.active_time().as_nanos(),
+            nanos = took.as_nanos(),
             "{}",
             j.title
         );

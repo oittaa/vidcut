@@ -15,6 +15,8 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
 pub const LOG_BYTES: u64 = 64 << 20;
+pub const LOG_FILES: usize = 100;
+pub const LINE_MOST: usize = 4096;
 const PART_BYTES: u64 = LOG_BYTES / 8;
 pub const SETTING: &str = "VIDCUT_LOG";
 
@@ -22,7 +24,8 @@ pub fn init(folder: PathBuf) {
     let set = std::env::var(SETTING).ok().filter(|s| !s.trim().is_empty());
     let asked = set.as_deref().map(str::parse::<Targets>);
     let chosen = match &asked {
-        Some(Ok(targets)) => targets.clone(),
+        Some(Ok(targets)) if targets.default_level().is_some() => targets.clone(),
+        Some(Ok(targets)) => targets.clone().with_default(Level::INFO),
         _ => Targets::new().with_default(Level::INFO),
     };
     let ours = filter_fn(|m| *m.level() <= Level::WARN && m.target().starts_with("vidcut"));
@@ -53,13 +56,15 @@ pub fn init(folder: PathBuf) {
 
 pub fn new_file() {
     if let Some(files) = FILES.get() {
-        lock(files).open = None;
+        let mut files = lock(files);
+        (files.open, files.failed) = (None, false);
     }
 }
 
 #[derive(Default)]
 pub struct Lines {
     level: Option<Level>,
+    last: Option<Level>,
     text: String,
 }
 
@@ -67,17 +72,22 @@ impl Lines {
     pub const fn new() -> Self {
         Self {
             level: None,
+            last: None,
             text: String::new(),
         }
+    }
+
+    pub fn level(&self) -> Option<Level> {
+        self.level.or(self.last)
     }
 
     pub fn add(&mut self, level: Level, piece: &str) -> Option<(Level, String)> {
         let first = *self.level.get_or_insert(level);
         self.text.push_str(piece);
-        if !self.text.ends_with('\n') {
+        if !self.text.ends_with('\n') && self.text.len() < LINE_MOST {
             return None;
         }
-        self.level = None;
+        (self.level, self.last) = (None, Some(first));
         let line = self.text.trim_end().to_owned();
         self.text.clear();
         Some((first, line))
@@ -124,6 +134,7 @@ struct Files {
     stem: String,
     part: u32,
     open: Option<File>,
+    failed: bool,
     written: u64,
 }
 
@@ -137,6 +148,7 @@ impl Files {
             stem: format!("vidcut-{}-{}", stamp(secs), std::process::id()),
             part: 0,
             open: None,
+            failed: false,
             written: 0,
         }
     }
@@ -145,7 +157,11 @@ impl Files {
         if self.written >= PART_BYTES {
             self.open = None;
         }
+        if self.failed {
+            return;
+        }
         if self.open.is_none() && self.start().is_err() {
+            self.failed = true;
             return;
         }
         if let Some(file) = &mut self.open
@@ -189,12 +205,14 @@ fn trim(folder: &Path, keep: &str) {
         .collect();
     files.sort();
     let mut total: u64 = files.iter().map(|f| f.1).sum::<u64>() + PART_BYTES;
+    let mut count = files.len() + 1;
     for (_, size, path) in files {
-        if total <= LOG_BYTES {
+        if total <= LOG_BYTES && count <= LOG_FILES {
             break;
         }
         if fs::remove_file(&path).is_ok() {
             total -= size;
+            count -= 1;
         }
     }
 }

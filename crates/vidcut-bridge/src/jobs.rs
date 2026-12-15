@@ -261,10 +261,6 @@ impl JobInfo {
         self.active_elapsed_at(Instant::now())
     }
 
-    pub fn active_time(&self) -> Duration {
-        self.active_time_at(Instant::now())
-    }
-
     fn active_elapsed_at(&self, now: Instant) -> f64 {
         self.active_time_at(now).as_secs_f64()
     }
@@ -348,9 +344,16 @@ impl JobInfo {
         }
     }
 
-    pub fn ended(&mut self, result: &vidcut_project::Result<vidcut_commands::Response>) {
+    pub fn ended(
+        &mut self,
+        result: &vidcut_project::Result<vidcut_commands::Response>,
+    ) -> Duration {
+        let active = match self.state {
+            JobState::Queued => Duration::ZERO,
+            _ => self.active_time_at(Instant::now()),
+        };
         if self.state != JobState::Queued {
-            self.elapsed = self.active_elapsed();
+            self.elapsed = active.as_secs_f64();
         }
         self.paused_since = None;
         self.finished = Some(now());
@@ -371,6 +374,7 @@ impl JobInfo {
                 self.error = Some(e.clone());
             }
         }
+        active
     }
 
     pub fn to_json(&self) -> Value {

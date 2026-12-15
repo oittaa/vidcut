@@ -25,7 +25,7 @@ echo "exporting"
 if XDG_STATE_HOME="$dir/state" VIDCUT_LOG="debug,ffmpeg=info" vidcut export start "$dir/retime.mp4" >/dev/null 2>"$dir/stderr.txt"; then
     cat "$dir"/state/vidcut/logs/*.log >"$dir/debug.txt"
     made=$(grep -c "AI (macOS frame rate conversion): .* at " "$dir/debug.txt")
-    grep -m 1 "vidcut_ai::interpolate::macos: macOS: [0-9]*x[0-9]*, " "$dir/debug.txt"
+    grep -m 1 "vidcut_ai::interpolate::macos::imp: macOS: [0-9]*x[0-9]*, " "$dir/debug.txt"
     if [ "$made" -gt 0 ]; then
         echo "PASS: the export made $made frames with the macOS retime"
     else

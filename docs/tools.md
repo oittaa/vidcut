@@ -373,9 +373,9 @@ cargo run --release -p vidcut --features profile --example gui_speed
 
 - Each running vidcut writes a log file of its own into the `logs` folder of its state folder.
   - A line has the time, the level, the part of vidcut that wrote it and the text.
-  - All the log files together keep at most 64 MB (`LOG_BYTES`). The oldest files go first.
+  - All the log files together keep at most 64 MB (`LOG_BYTES`) and 100 files (`LOG_FILES`). The oldest files go first.
   - The log has errors, warnings and info lines. The warnings and errors of vidcut also show in a terminal.
-  - `VIDCUT_LOG` sets the level for all parts, or for one. It takes the levels `error`, `warn`, `info`, `debug` and `trace`.
+  - `VIDCUT_LOG` sets the level for all parts, or for one. It takes the levels `error`, `warn`, `info`, `debug` and `trace`. The parts it does not name stay at `info`.
   - `VIDCUT_LOG=debug,ffmpeg=info` writes what vidcut decodes and draws, and why.
   - The messages of FFmpeg come from the part `ffmpeg`. Those of transcribe.cpp and ggml come from `transcribe_cpp`.
   - A crash is written to the log from the part `panic`.

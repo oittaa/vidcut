@@ -54,6 +54,7 @@ fn level_of(level: c_int) -> Option<Level> {
 }
 
 unsafe extern "C" fn said(from: *mut c_void, level: c_int, format: *const c_char, args: Args) {
+    let level = if level >= 0 { level & 0xff } else { level };
     let Some(at) = level_of(level) else {
         return;
     };
@@ -65,7 +66,7 @@ unsafe extern "C" fn said(from: *mut c_void, level: c_int, format: *const c_char
         return;
     };
     // SAFETY: FFmpeg gives the format and arguments of this call; the text has the size given.
-    unsafe {
+    let wanted = unsafe {
         ffi::av_log_format_line2(
             from,
             level,
@@ -79,7 +80,14 @@ unsafe extern "C" fn said(from: *mut c_void, level: c_int, format: *const c_char
     let _ = PREFIX.try_with(|p| p.set(prefix));
     // SAFETY: av_log_format_line2 ends the text with a NUL inside its size.
     let piece = unsafe { CStr::from_ptr(text.as_ptr()) }.to_string_lossy();
-    let done = LINE.try_with(|l| l.try_borrow_mut().ok().and_then(|mut l| l.add(at, &piece)));
+    let cut = wanted >= LINE_BYTES as c_int;
+    let done = LINE.try_with(|l| {
+        let mut l = l.try_borrow_mut().ok()?;
+        match l.add(at, &piece) {
+            None if cut => l.add(at, "\n"),
+            done => done,
+        }
+    });
     if let Ok(Some((level, line))) = done {
         vidcut_log::at!(level, target: TARGET, "{line}");
     }

@@ -702,18 +702,21 @@ impl Live {
                     .map(|k| {
                         let c = &k.command;
                         let time = k.time.duration_since(SystemTime::UNIX_EPOCH);
-                        json!({
+                        let mut entry = json!({
                             "seq": k.seq,
                             "time": time.map_or(0.0, |d| d.as_secs_f64()),
                             "origin": c.origin,
                             "method": c.name,
                             "summary": c.summary,
                             "ok": c.error.is_none(),
-                            "error": c.error,
                             "rev": c.rev,
                             "changed": c.changed,
                             "nanos": u64::try_from(c.took.as_nanos()).unwrap_or(u64::MAX),
-                        })
+                        });
+                        if let Some(error) = &c.error {
+                            entry["error"] = json!(error);
+                        }
+                        entry
                     })
                     .collect();
                 Step::Now(Ok(answer(json!(entries))))
