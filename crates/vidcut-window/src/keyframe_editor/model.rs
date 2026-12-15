@@ -464,8 +464,8 @@ impl Holder {
 
     pub(super) fn owner(&self) -> KeyOwner<'_> {
         match self.place {
-            Place::Clip(ti, ci) => KeyOwner::Clip(self.project.tracks.at(ti).clips.at(ci)),
-            Place::Cue(ti, qi) => KeyOwner::Cue(&self.project.subtitles[ti].cues[qi]),
+            Place::Clip(ti, ci) => KeyOwner::Clip(self.project.tracks().at(ti).clips.at(ci)),
+            Place::Cue(ti, qi) => KeyOwner::Cue(&self.project.subtitles()[ti].cues[qi]),
         }
     }
 

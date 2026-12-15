@@ -7,8 +7,8 @@ use vidcut_project::edited::{self, Held, Of};
 use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::lookup;
 use vidcut_project::model::{
-    Clip, ClipAudio, ClipId, Clips, Copied, Edited, Grab, Grade, Media, Project, SharedNode, Sheet,
-    TimelineSettings, TrackKind, TrackView,
+    Clip, ClipAudio, ClipId, Clips, Copied, Draft, Edited, Grab, Grade, Media, Project, SharedNode,
+    Sheet, TimelineSettings, TrackKind, TrackView,
 };
 use vidcut_project::shared::SharedVec;
 use vidcut_project::time::Rational;
@@ -217,7 +217,7 @@ pub fn violations(p: &Project) -> Vec<String> {
 fn sheet<'a>(p: &'a Project, mut names: Names<'a, '_>, known: &Known<'_>, v: &mut Vec<String>) {
     heads(p, v);
     lists(p, &mut names, v);
-    for (i, t) in p.tracks.iter().enumerate() {
+    for (i, t) in p.tracks().iter().enumerate() {
         for (layer, row) in t.rows().enumerate() {
             if layer > 0 && row.is_empty() {
                 v.push(format!("an empty layer on {}", t.id));
@@ -297,10 +297,10 @@ fn edits_fit(before: &Project, p: &Project) -> bool {
     let Some((_, _, was)) = edited::sheets(before).find(|s| s.1 == of) else {
         return false;
     };
-    let places: HashMap<&str, usize> = (p.tracks.iter().enumerate())
+    let places: HashMap<&str, usize> = (p.tracks().iter().enumerate())
         .map(|(i, t)| (t.head.id.as_str(), i))
         .collect();
-    let edited = p.tracks.edited(was.tracks);
+    let edited = p.tracks().edited(was.tracks);
     let names_of = |c: &'_ Clip, id: &str| c.markers.iter().any(|k| k.id == id);
     let mut names = Names::besides(&known.ids);
     let named = |e: &Edited<'_>| {
@@ -324,12 +324,12 @@ fn edits_fit(before: &Project, p: &Project) -> bool {
         };
         let c = now.clip;
         let Some((i, row, at)) = places.get(now.track).and_then(|&i| {
-            let row = p.tracks.at(i).row(now.layer)?;
+            let row = p.tracks().at(i).row(now.layer)?;
             Some((i, row, row.position_of(c)?))
         }) else {
             return false;
         };
-        if !apart(row, at) || p.tracks.nos(c.id).count() != 1 {
+        if !apart(row, at) || p.tracks().nos(c.id).count() != 1 {
             return false;
         }
         names.clip(c, &mut v);
@@ -350,7 +350,7 @@ fn edits_fit(before: &Project, p: &Project) -> bool {
             .filter(|k| new_markers.contains(k.id.as_str()))
             .count()
     };
-    new_markers.is_empty() || p.tracks.every_clip().map(held).sum::<usize>() == new_markers.len()
+    new_markers.is_empty() || p.tracks().every_clip().map(held).sum::<usize>() == new_markers.len()
 }
 
 fn apart(row: Clips<'_>, at: usize) -> bool {
@@ -366,7 +366,7 @@ fn clip(
     known: &Known<'_>,
     v: &mut Vec<String>,
 ) {
-    let t = p.tracks.at(i);
+    let t = p.tracks().at(i);
     sound_of_video(t, c, v);
     graded(p, &known.groups, (c, p.fps()), v);
     let own = values::clip(c, was);
@@ -463,7 +463,7 @@ fn lacks(p: &Project, m: &Media, c: &Clip) -> Option<String> {
 pub fn lacking(p: &Project, media: &str) -> Option<String> {
     let first = |p: &Project| {
         let m = p.media(media)?;
-        let mut users = p.tracks.every_clip().filter(|c| c.media == media);
+        let mut users = p.tracks().every_clip().filter(|c| c.media == media);
         let (c, what) = users.find_map(|c| Some((c, lacks(p, m, c)?)))?;
         Some(format!("{what}, and {} on {} uses it", c.id, p.open_name()))
     };
@@ -594,7 +594,7 @@ fn heads(p: &Project, v: &mut Vec<String>) {
             v.push(format!("bus {}: {}", b.id(), e.message));
         }
     }
-    for (i, t) in p.tracks.iter().enumerate() {
+    for (i, t) in p.tracks().iter().enumerate() {
         if !seen_tracks.insert(t.head.id.as_str()) {
             v.push(format!("duplicate track {}", t.id));
         }
@@ -605,7 +605,7 @@ fn heads(p: &Project, v: &mut Vec<String>) {
         if !t.id.starts_with(expected_prefix) {
             v.push(format!("track {} has kind {:?}", t.id, t.kind));
         }
-        if i > 0 && t.kind == TrackKind::Video && p.tracks.at(i - 1).kind == TrackKind::Audio {
+        if i > 0 && t.kind == TrackKind::Video && p.tracks().at(i - 1).kind == TrackKind::Audio {
             v.push(format!("video track {} after audio tracks", t.id));
         }
         sound_on_video(t, v);
@@ -648,15 +648,15 @@ fn heads(p: &Project, v: &mut Vec<String>) {
     for (kind, prefix) in [(TrackKind::Video, 'V'), (TrackKind::Audio, 'A')] {
         for (n, i) in p.tracks_of(kind).into_iter().enumerate() {
             let want = format!("{prefix}{}", n + 1);
-            if p.tracks.at(i).id != want {
-                v.push(format!("track {} should be {want}", p.tracks.at(i).id));
+            if p.tracks().at(i).id != want {
+                v.push(format!("track {} should be {want}", p.tracks().at(i).id));
             }
         }
     }
     if p.compound_path.is_empty() && p.track("V1").is_none() {
         v.push("no track V1".into());
     }
-    if let (Some(i), Some(o)) = (p.marks.mark_in, p.marks.mark_out)
+    if let (Some(i), Some(o)) = (p.marks().mark_in, p.marks().mark_out)
         && i >= o
     {
         v.push(format!("timeline In {i} is not before Out {o}"));
@@ -664,17 +664,17 @@ fn heads(p: &Project, v: &mut Vec<String>) {
 }
 
 fn lists<'a>(p: &'a Project, names: &mut Names<'a, '_>, v: &mut Vec<String>) {
-    for x in p.tracks.iter().flat_map(|t| &t.head.transitions) {
+    for x in p.tracks().iter().flat_map(|t| &t.head.transitions) {
         names.add(&x.id, v);
     }
-    for k in &p.markers {
+    for k in p.markers() {
         names.add(&k.id, v);
     }
-    for (i, t) in p.subtitles.iter().enumerate() {
+    for (i, t) in p.subtitles().iter().enumerate() {
         if t.id != format!("S{}", i + 1) {
             v.push(format!("subtitle track {} in place {}", t.id, i + 1));
         }
-        if p.subtitles[..i].iter().any(|o| o.shown) && t.shown {
+        if p.subtitles()[..i].iter().any(|o| o.shown) && t.shown {
             v.push(format!("{} is shown with another subtitle track", t.id));
         }
         if let Err(e) = lookup::subtitles::checked_style(&t.style) {
@@ -696,11 +696,16 @@ fn lists<'a>(p: &'a Project, names: &mut Names<'a, '_>, v: &mut Vec<String>) {
 }
 
 fn same_lists(a: &Project, b: &Project) -> bool {
-    let transitions = |p: &Project| p.tracks.iter().map(|t| t.transitions.len()).sum::<usize>();
-    SharedVec::ptr_eq(&a.markers, &b.markers)
-        && SharedVec::ptr_eq(&a.subtitles, &b.subtitles)
+    let transitions = |p: &Project| {
+        p.tracks()
+            .iter()
+            .map(|t| t.transitions.len())
+            .sum::<usize>()
+    };
+    SharedVec::ptr_eq(a.markers(), b.markers())
+        && std::ptr::eq(a.subtitles(), b.subtitles())
         && transitions(a) == transitions(b)
-        && b.tracks.iter().all(|t| {
+        && b.tracks().iter().all(|t| {
             let was = a.track(&t.id);
             was.is_some_and(|w| t.transitions.unlike(&w.head.transitions).is_empty())
         })
@@ -929,6 +934,9 @@ fn copies<'a>(
 }
 
 fn timelines(p: &Project, v: &mut Vec<String>) {
+    if !p.timelines.is_empty() && p.draft != Draft::default() {
+        v.push("the draft holds edits while the project has timelines".to_string());
+    }
     let mut ids = HashSet::new();
     for t in &p.timelines {
         if !ids.insert(t.id.as_str()) {
@@ -961,13 +969,8 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
         if let Some(why) = crate::ops::vcas::problem(&t.vcas, &buses) {
             v.push(format!("timeline {}: {why}", t.id));
         }
-        let tl_tracks = if p.checked_out_timeline() == Some(t.id.as_str()) {
-            &p.tracks
-        } else {
-            &t.tracks
-        };
         if let Some(why) =
-            crate::ops::buses::monitor_problem(&buses, tl_tracks, t.monitor.as_deref())
+            crate::ops::buses::monitor_problem(&buses, &t.tracks, t.monitor.as_deref())
         {
             v.push(format!("timeline {}: {why}", t.id));
         }
@@ -1013,25 +1016,8 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
     if recent != all {
         v.push("the recent timelines are not the timelines".into());
     }
-    if !p.compound_path.is_empty() && !p.subtitles.is_empty() {
-        v.push("an open compound clip holds subtitles".into());
-    }
     if p.compound_path.is_empty() {
-        if let Some(t) = p.timeline()
-            && !(t.tracks.is_empty()
-                && t.marks.is_empty()
-                && t.markers.is_empty()
-                && t.subtitles.is_empty())
-        {
-            v.push(format!("open timeline {} holds its own tracks", t.id));
-        }
         return;
-    }
-    if let Some(oc) = p.compound_path.last()
-        && let Some(k) = p.compound(&oc.compound)
-        && !(k.tracks.is_empty() && k.marks.is_empty() && k.markers.is_empty())
-    {
-        v.push(format!("open compound {} holds its own tracks", k.name));
     }
     let mut open_seen = HashSet::new();
     for (i, oc) in p.compound_path.iter().enumerate() {

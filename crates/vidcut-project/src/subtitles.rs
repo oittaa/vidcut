@@ -271,7 +271,7 @@ pub fn collect(
     let fps = p.fps().as_f64();
     let (a, b) = range;
     let (zero, base) = if timecode { (0, origin(p)) } else { (a, 0.0) };
-    p.subtitles[ti]
+    p.subtitles()[ti]
         .cues
         .iter()
         .filter(|c| c.start < b && c.end() > a && !c.text.trim().is_empty())
@@ -313,8 +313,8 @@ pub fn beside(
                     .ok_or_else(|| Error::not_found(format!("no subtitle track {id}")))
             })
             .collect::<Result<_>>()?,
-        None if timeline => (0..p.subtitles.len())
-            .filter(|&i| !p.subtitles[i].cues.is_empty())
+        None if timeline => (0..p.subtitles().len())
+            .filter(|&i| !p.subtitles()[i].cues.is_empty())
             .collect(),
         None => Vec::new(),
     };
@@ -326,7 +326,7 @@ pub fn beside(
     let several = chosen.len() > 1;
     let mut out: Vec<Beside> = Vec::new();
     for ti in chosen {
-        let t = &p.subtitles[ti];
+        let t = &p.subtitles()[ti];
         let tag = match (&t.language, several) {
             (Some(l), _) => Some(l.clone()),
             (None, true) => Some(t.display_name()),

@@ -684,7 +684,7 @@ fn stepped(r: f64, up: bool) -> f64 {
 
 pub(crate) fn target<'a>(p: &'a Project, selected: &[ClipId], at: i64) -> Option<&'a Clip> {
     let shows = |ti: usize, c: &Clip| {
-        let t = p.tracks.at(ti);
+        let t = p.tracks().at(ti);
         t.kind == TrackKind::Video
             && t.video_enabled
             && c.enabled
@@ -694,7 +694,7 @@ pub(crate) fn target<'a>(p: &'a Project, selected: &[ClipId], at: i64) -> Option
     };
     selected.iter().find_map(|&id| {
         let (ti, ci) = p.find_clip(id)?;
-        let c = p.tracks.at(ti).clips.at(ci);
+        let c = p.tracks().at(ti).clips.at(ci);
         shows(ti, c).then_some(c)
     })
 }
@@ -704,7 +704,7 @@ pub(super) fn topmost(p: &Project, at: i64) -> Option<ClipId> {
 }
 
 pub(crate) fn topmost_by(p: &Project, at: i64, keep: fn(&Clip) -> bool) -> Option<ClipId> {
-    p.tracks
+    p.tracks()
         .iter()
         .rev()
         .filter(|t| t.kind == TrackKind::Video && t.video_enabled)

@@ -99,7 +99,7 @@ fn multicam_smart_switch_visual_mode_detects_wide_and_creates_undoable_edits() {
         a1.clips.iter().map(|c| c.angle).collect::<Vec<_>>()
     );
     f.ok(json!({ "method": "history.undo" }));
-    assert_eq!(f.editor.project().tracks, before.tracks);
+    assert_eq!(f.editor.project().tracks(), before.tracks());
 }
 
 #[test]
@@ -281,7 +281,7 @@ fn heal_group_rewrites_outgoing_transition_across_angle_cut() {
         let v1 = p.track("V1").unwrap();
         (v1.clips[0].id, v1.clips[1].id)
     };
-    p.tracks.clip_mut(0, 1).angle = Some(2);
+    p.tracks_mut().clip_mut(0, 1).angle = Some(2);
     let v1 = p.track_mut("V1").unwrap();
     v1.transitions.push(vidcut_project::model::Transition {
         id: "tr1".into(),

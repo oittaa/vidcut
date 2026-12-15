@@ -1091,11 +1091,14 @@ impl Words<'_> {
         let found = self.project.and_then(|pr| pr.marker(&id).map(|m| (pr, m)));
         let media = self.marker_media(&id);
         let clip_at = self.project.and_then(|pr| {
-            pr.tracks.iter().flat_map(|t| t.every_clip()).find_map(|c| {
-                lookup::clip_markers::placed(pr, c)
-                    .find(|(k, _)| k.id == id)
-                    .map(|(_, on)| on.start)
-            })
+            pr.tracks()
+                .iter()
+                .flat_map(|t| t.every_clip())
+                .find_map(|c| {
+                    lookup::clip_markers::placed(pr, c)
+                        .find(|(k, _)| k.id == id)
+                        .map(|(_, on)| on.start)
+                })
         });
         let at = |pr: &Project, n: i64| match (media, clip_at) {
             (Some(media), _) => pr.clip_timecode(media, n),

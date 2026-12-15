@@ -1553,7 +1553,7 @@ impl Workspace {
                     .collect();
                 if ids.len() < 2 {
                     ids = p
-                        .tracks
+                        .tracks()
                         .iter()
                         .filter(|t| {
                             t.kind == vidcut_project::model::TrackKind::Video && t.video_enabled
@@ -1586,7 +1586,7 @@ impl Workspace {
                     return Vec::new();
                 };
                 let all: Vec<&vidcut_project::model::Clip> = p
-                    .tracks
+                    .tracks()
                     .iter()
                     .filter(|t| {
                         t.kind == vidcut_project::model::TrackKind::Video && t.video_enabled
@@ -1627,7 +1627,7 @@ impl Workspace {
                 let Some(group) = p.clip(cur).and_then(|c| c.color_group.as_deref()) else {
                     return Vec::new();
                 };
-                p.tracks
+                p.tracks()
                     .iter()
                     .filter(|t| {
                         t.kind == vidcut_project::model::TrackKind::Video && t.video_enabled
@@ -1851,7 +1851,7 @@ fn ungraded_original(p: &Project, cur: ClipId) -> Project {
     let size = orig.frame_size();
     let _ = bridge::ask().preview(&mut orig, &[whole_grade(Some(cur), Grade::usual(size))]);
     if let Some((ti, ci)) = orig.find_clip(cur) {
-        let mut c = orig.tracks.clip_mut(ti, ci);
+        let mut c = orig.tracks_mut().clip_mut(ti, ci);
         c.color_group = None;
         if let Some(pic) = c.picture.as_deref_mut() {
             pic.pre_clip_grade = None;
@@ -2303,7 +2303,7 @@ mod tests {
                 },
             ],
         });
-        p.tracks.clips_mut(0).push(c);
+        p.tracks_mut().clips_mut(0).push(c);
         let _ = bridge::ask().preview(&mut p, &[whole_grade(None, g)]);
         (p, clip_id)
     }
@@ -2331,7 +2331,7 @@ mod tests {
     #[test]
     fn versions_split_caps_at_sixteen_or_fifteen_plus_original() {
         let (mut p, c) = test_project_with_clip();
-        let mut clip = p.tracks.clip_mut(0, 0);
+        let mut clip = p.tracks_mut().clip_mut(0, 0);
         let list = &mut clip.versions.as_mut().unwrap().local;
         list.clear();
         for i in 1..=18 {

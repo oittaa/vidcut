@@ -43,7 +43,7 @@ pub fn strip_at<'a>(
         (Some(ids), _) => ids.contains(&c.id),
         (None, f) => f.is_none_or(|f| admits_at(p, c, f, now_ms)),
     };
-    let mut clips: Vec<_> = (p.tracks.iter())
+    let mut clips: Vec<_> = (p.tracks().iter())
         .filter(|t| t.kind == TrackKind::Video && t.video_enabled)
         .flat_map(|t| t.every_clip().map(move |c| (t, c)))
         .filter(|(_, c)| !c.is_generator() && meets(c))

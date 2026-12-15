@@ -552,7 +552,7 @@ impl<'a> Joined<'a> {
         let parts = [
             (
                 "subtitles",
-                source.subtitles.iter().any(|t| !t.cues.is_empty()),
+                source.subtitles().iter().any(|t| !t.cues.is_empty()),
             ),
             ("timeline grade", t.grade.is_some()),
             (
@@ -634,10 +634,13 @@ impl<'a> Joined<'a> {
         };
         let to = p.fps();
         self.dress(p, &id, open, (from, to));
-        p.marks = source.marks.clone();
-        if !source.subtitles.is_empty() {
-            if replace || p.subtitles.iter().all(|t| t.cues.is_empty()) {
-                p.subtitles = with_new_ids(p, &source.subtitles);
+        *p.marks_mut() = source.marks().clone();
+        if !source.subtitles().is_empty() {
+            if replace || p.subtitles().iter().all(|t| t.cues.is_empty()) {
+                let renamed = with_new_ids(p, source.subtitles());
+                if let Ok(tracks) = p.subtitles_mut() {
+                    *tracks = renamed;
+                }
             } else {
                 warnings.push("the subtitles of the file were left out".into());
             }
@@ -793,7 +796,7 @@ pub(super) fn place_imported(
     let mut taken: HashSet<String> = HashSet::new();
     let mut taken_clips: HashSet<ClipId> = HashSet::new();
     if keep_ids {
-        for t in &p.tracks {
+        for t in p.tracks() {
             taken_clips.extend(t.every_clip().map(|c| c.id));
             taken.extend(t.transitions.iter().map(|x| x.id.clone()));
         }
@@ -876,7 +879,7 @@ pub(super) fn place_imported(
             .copied()
             .filter(|&id| {
                 p.find_clip(id).is_some_and(|(ti, ci)| {
-                    let c = &p.tracks.at(ti).clips[ci];
+                    let c = &p.tracks().at(ti).clips[ci];
                     c.video && !c.is_block()
                 })
             })
@@ -1053,19 +1056,19 @@ pub(super) fn unpack_compound(
     p.compounds = std::mem::take(&mut inner.compounds);
     p.bins = std::mem::take(&mut inner.bins);
     p.color_groups = std::mem::take(&mut inner.color_groups);
-    p.next_id = inner.next_id;
+    p.next_id = std::mem::take(&mut inner.next_id);
     ready?;
     let children: Vec<String> = inner
-        .tracks
+        .tracks()
         .every_clip()
         .filter_map(|c| c.compound.clone())
         .collect();
-    let tracks = std::mem::take(&mut inner.tracks);
+    let tracks = std::mem::take(inner.tracks_mut());
     let inner_end = vidcut_project::nesting::end_of(&tracks);
     if let Some(target) = p.compound_mut(cid) {
         target.tracks = tracks;
         target.frames = target.frames.max(inner_end);
-        for m in inner.markers {
+        for m in inner.markers() {
             let same = target.markers.iter().any(|x| {
                 x.at == m.at
                     && x.duration == m.duration
@@ -1074,7 +1077,7 @@ pub(super) fn unpack_compound(
                     && x.note == m.note
             });
             if !same {
-                target.markers.push(m);
+                target.markers.push(m.clone());
             }
         }
     }
@@ -1110,7 +1113,7 @@ pub(super) fn fill_contents(
     let ids: HashSet<ClipId> = ids.iter().copied().collect();
     let mut seen = HashSet::new();
     let pending: Vec<(String, String)> = p
-        .tracks
+        .tracks()
         .every_clip()
         .filter(|c| ids.contains(&c.id))
         .filter_map(|c| {
@@ -1162,7 +1165,7 @@ pub(super) fn marked_span(
 ) -> Result<(i64, i64)> {
     match range {
         Some(range) => Ok(ctx(p, playhead).range(range)?),
-        None => match (p.marks.mark_in, p.marks.mark_out) {
+        None => match (p.marks().mark_in, p.marks().mark_out) {
             (None, None) => Err(Error::usage("set In or Out, or give `range`")),
             (a, b) => Ok((a.unwrap_or(0), b.unwrap_or(p.end()))),
         },
@@ -1180,24 +1183,24 @@ pub(super) fn decompose(
     let (ti, ci) = p
         .find_clip(id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-    if p.tracks.at(ti).locked && !import {
+    if p.tracks().at(ti).locked && !import {
         return Err(Error::invalid(format!(
             "track {} is locked",
-            p.tracks.at(ti).id
+            p.tracks().at(ti).id
         )));
     }
-    let cid = p.tracks.at(ti).clips[ci]
+    let cid = p.tracks().at(ti).clips[ci]
         .compound
         .clone()
         .ok_or_else(|| Error::invalid(format!("{id} isn't a compound clip")))?;
     if !import {
         for pid in ops::compound::block_of(p, id) {
             if let Some((pi, _)) = p.find_clip(pid)
-                && p.tracks.at(pi).locked
+                && p.tracks().at(pi).locked
             {
                 return Err(Error::invalid(format!(
                     "track {} is locked",
-                    p.tracks.at(pi).id
+                    p.tracks().at(pi).id
                 )));
             }
         }
@@ -1369,11 +1372,11 @@ pub(super) fn import_timeline(p: &mut Project, import: &Import, env: &dyn Env) -
         p.keep_sheet();
     }
     if mode == ImportMode::Replace {
-        for track in 0..p.tracks.len() {
-            p.tracks.track_mut(track).retain_clips(|_| false);
+        for track in 0..p.tracks().len() {
+            p.tracks_mut().track_mut(track).retain_clips(|_| false);
         }
-        p.markers.clear();
-        p.marks = Default::default();
+        p.markers_mut().clear();
+        *p.marks_mut() = Default::default();
     }
     let made = mode == ImportMode::New;
     if made {
@@ -1381,7 +1384,7 @@ pub(super) fn import_timeline(p: &mut Project, import: &Import, env: &dyn Env) -
         let new = p.new_timeline(new_name, timeline_bin.to_string());
         p.add_timeline(new);
     }
-    let empty = !p.tracks.has_clips();
+    let empty = !p.tracks().has_clips();
     if empty {
         if p.settings.auto_format
             && let Some(v) = t
@@ -1477,7 +1480,7 @@ pub(super) fn import_timeline(p: &mut Project, import: &Import, env: &dyn Env) -
 
 pub(super) fn compounds_among(p: &Project, ids: &[ClipId]) -> Vec<ClipId> {
     let all: HashSet<ClipId> = p
-        .tracks
+        .tracks()
         .every_clip()
         .filter(|c| c.compound.is_some())
         .map(|c| c.id)
@@ -1630,9 +1633,7 @@ pub(crate) fn open_otio(
             own => own.to_string(),
         };
         let timeline = p.new_timeline(name, String::new());
-        p.recent.insert(0, timeline.id.clone());
-        p.timelines.push(timeline);
-        p.check_out();
+        p.add_timeline(timeline);
         vidcut_project::nesting::synced(&mut p);
     }
     p.set_start_tc(t.start_tc);

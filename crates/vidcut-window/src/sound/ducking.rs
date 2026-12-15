@@ -273,11 +273,11 @@ impl Workspace {
                 self.duck(&t.id, json!({ "all_other_tracks": true }));
             }
             ui.separator();
-            for x in p.tracks.iter().filter(|x| x.id != t.id && x.has_sound()) {
+            for x in p.tracks().iter().filter(|x| x.id != t.id && x.has_sound()) {
                 let mut under = d.sources.contains(&x.id);
                 if ui.checkbox(&mut under, named(p, &x.id)).clicked() {
                     let sources: Vec<&str> = p
-                        .tracks
+                        .tracks()
                         .iter()
                         .map(|y| y.head.id.as_str())
                         .filter(|id| match *id == x.id {

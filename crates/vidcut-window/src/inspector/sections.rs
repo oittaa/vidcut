@@ -1079,15 +1079,15 @@ impl Workspace {
                 .map(|s| s.id)
                 .or_else(|| first.map(|c| c.id))?;
             let (ti, _) = p.find_clip(id)?;
-            p.tracks
+            p.tracks()
                 .at(ti)
                 .has_sound()
-                .then(|| p.tracks.at(ti).id.clone())
+                .then(|| p.tracks().at(ti).id.clone())
         });
         let audio_tracks: Vec<(String, String)> = shared
             .as_ref()
             .map(|p| {
-                p.tracks
+                p.tracks()
                     .iter()
                     .filter(|t| t.has_sound())
                     .map(|t| (t.id.clone(), t.name.clone().unwrap_or_else(|| t.id.clone())))

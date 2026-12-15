@@ -242,14 +242,14 @@ fn speakers_match_links_cross_clip_voices_and_undoes_cleanly() {
     );
     assert!(!f.editor.project().speakers.links.contains_key("m2/0/1"));
     assert_eq!(
-        f.editor.project().subtitles[0].cues[1].speaker.as_deref(),
+        f.editor.project().subtitles()[0].cues[1].speaker.as_deref(),
         Some("run1/1")
     );
 
     f.ok(json!({"method": "history.undo", "params": {}}));
     assert!(f.editor.project().speakers.links.is_empty());
     assert_eq!(
-        f.editor.project().subtitles[0].cues[1].speaker.as_deref(),
+        f.editor.project().subtitles()[0].cues[1].speaker.as_deref(),
         Some("run2/2")
     );
 
@@ -366,7 +366,7 @@ fn subtitles_transcribe_auto_matches_known_and_cross_clip_speakers() {
         "method": "subtitles.transcribe",
         "params": {"hear": "transcript", "speakers": true}
     }));
-    let cues = &f.editor.project().subtitles[0].cues;
+    let cues = &f.editor.project().subtitles()[0].cues;
     assert_eq!(cues.len(), 4);
     assert_eq!(cues[0].text, "hello");
     assert_eq!(cues[3].text, "world");

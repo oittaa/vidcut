@@ -22,7 +22,7 @@ pub fn trackers(c: &Clip) -> impl Iterator<Item = (&str, &Tracker)> {
 
 pub fn available_paths(p: &Project) -> Vec<PathOption> {
     let mut out = Vec::new();
-    for track in &p.tracks {
+    for track in p.tracks() {
         for c in &track.clips {
             for (node, t) in trackers(c) {
                 for (i, pat) in t.patterns.iter().enumerate() {

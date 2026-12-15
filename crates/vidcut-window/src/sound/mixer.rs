@@ -268,7 +268,7 @@ fn timeline_meters(p: &Project, at: i64, waveforms: &Waves) -> TimelineMeters {
     let any_solo = p.any_solo();
     let mut audible = Vec::new();
     let tracks = p
-        .tracks
+        .tracks()
         .iter()
         .map(|t| {
             let raw = track_channels(p, t, at, waveforms);
@@ -287,7 +287,7 @@ fn timeline_meters(p: &Project, at: i64, waveforms: &Waves) -> TimelineMeters {
 fn heard_meters(p: &Project, levels: &vidcut_project::playback::Levels) -> TimelineMeters {
     let n = project_channels(p);
     let tracks = p
-        .tracks
+        .tracks()
         .iter()
         .map(|t| {
             let heard = levels.tracks.get(&t.id);
@@ -367,7 +367,7 @@ impl Workspace {
         }
         let mut p = p.clone();
         let at = self.snap.timeline.position as f64;
-        for t in p.tracks.heads_mut() {
+        for t in p.tracks_mut().heads_mut() {
             if let Some(v) = self.sound.mixer.dragging.get(&t.id) {
                 t.volume_db = *v;
             }
@@ -581,7 +581,7 @@ impl Workspace {
         let height = (full - label).max(1.0);
         egui::ScrollArea::horizontal().show(ui, |ui| {
             ui.horizontal_top(|ui| {
-                for t in p.tracks.iter().filter(|t| t.has_sound()) {
+                for t in p.tracks().iter().filter(|t| t.has_sound()) {
                     self.labeled_meter(ui, &t.id, &t.id, &meters.of(&t.id), height);
                 }
                 ui.separator();
@@ -648,7 +648,7 @@ impl Workspace {
         });
         ui.separator();
         let mut order: Vec<String> = p
-            .tracks
+            .tracks()
             .iter()
             .filter(|t| t.has_sound())
             .map(|t| t.id.clone())
@@ -674,7 +674,7 @@ impl Workspace {
             let line = ui.cursor().top() + ui.available_height() - bar - self.sound.mixer.rows;
             let mut rows = 0.0f32;
             ui.horizontal_top(|ui| {
-                for t in p.tracks.iter() {
+                for t in p.tracks().iter() {
                     if !t.has_sound() {
                         continue;
                     }
@@ -1581,7 +1581,7 @@ pub(super) fn vca_assign_targets(
 ) -> Vec<String> {
     let mut candidates: Vec<String> = if ctrl_alt {
         let mut all: Vec<String> = p
-            .tracks
+            .tracks()
             .iter()
             .filter(|t| t.has_sound())
             .map(|t| t.id.clone())
@@ -1996,10 +1996,10 @@ mod tests {
         let mut p = Project::new(vidcut_project::model::Settings::default());
         bridge::given(&mut p, json!([{ "method": "timeline.new", "params": {} }]));
         if p.track("A1").is_none() {
-            p.tracks
+            p.tracks_mut()
                 .push(Track::new("A1", vidcut_project::model::TrackKind::Audio));
         }
-        p.tracks
+        p.tracks_mut()
             .push(Track::new("A2", vidcut_project::model::TrackKind::Audio));
         bridge::given(
             &mut p,

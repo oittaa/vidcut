@@ -818,7 +818,7 @@ fn switches_part(p: &Project, c: &Clip, kind: TrackKind, tracks: AngleTracks) ->
 }
 
 pub fn parts_at(p: &Project, at: i64, tracks: AngleTracks) -> Vec<ClipId> {
-    p.tracks
+    p.tracks()
         .iter()
         .filter(|t| !t.locked && takes(tracks, t.kind))
         .filter_map(|t| (t.clips.under(at)).filter(|c| switches_part(p, c, t.kind, tracks)))
@@ -838,7 +838,7 @@ fn checked(p: &Project, id: ClipId, angle: u32) -> Result<()> {
 
 fn set_angle(p: &mut Project, id: ClipId, angle: u32) {
     if let Some((ti, ci)) = p.find_clip(id) {
-        p.tracks.clip_mut(ti, ci).angle = Some(angle);
+        p.tracks_mut().clip_mut(ti, ci).angle = Some(angle);
     }
 }
 
@@ -866,7 +866,7 @@ pub fn switch(
     tracks: AngleTracks,
 ) -> Result<Vec<ClipId>> {
     let open = |p: &Project, c: &Clip, id: ClipId| {
-        p.tracks
+        p.tracks()
             .iter()
             .find(|t| t.clip(id).is_some())
             .is_some_and(|t| !t.locked && switches_part(p, c, t.kind, tracks))

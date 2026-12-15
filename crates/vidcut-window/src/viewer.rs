@@ -356,7 +356,7 @@ fn offline_name(
     let media = match mode {
         ViewerMode::Timeline => {
             let c = p
-                .tracks
+                .tracks()
                 .iter()
                 .rev()
                 .filter(|t| t.kind == TrackKind::Video && t.video_enabled)
@@ -2708,7 +2708,7 @@ impl Workspace {
                 self.clip_frames(media),
                 Some(media.to_string()),
             ),
-            (None, None) => (p.marks.clone(), p.end(), None),
+            (None, None) => (p.marks().clone(), p.end(), None),
         };
         let length = marks.mark_out.unwrap_or(end) - marks.mark_in.unwrap_or(0);
         let file = media

@@ -47,7 +47,7 @@ fn inside(p: &Project, c: &Clip, all: &mut Vec<crate::model::Media>) {
 
 pub fn reframable(p: &Project, id: ClipId) -> Result<crate::model::Media> {
     let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks.at(ti).clips[ci];
+    let c = &p.tracks().at(ti).clips[ci];
     takes(p, ti, c)?;
     let media = p
         .media(&c.media)
@@ -75,7 +75,7 @@ pub fn takes(p: &Project, ti: usize, c: &Clip) -> Result<()> {
             c.id
         )));
     }
-    if !c.video || p.tracks.at(ti).kind != TrackKind::Video {
+    if !c.video || p.tracks().at(ti).kind != TrackKind::Video {
         return Err(Error::invalid(format!("{} has no picture", c.id)));
     }
     Ok(())
@@ -117,7 +117,7 @@ pub fn shown(c: &Clip) -> Value {
 
 pub fn lens_analyzable(p: &Project, id: ClipId) -> Result<Vec<crate::model::Media>> {
     let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks.at(ti).clips[ci];
+    let c = &p.tracks().at(ti).clips[ci];
     steadies(p, ti, c).map_err(|_| {
         Error::invalid(format!(
             "{id} takes no Lens Correction analysis: only a clip of a file or a compound clip does"

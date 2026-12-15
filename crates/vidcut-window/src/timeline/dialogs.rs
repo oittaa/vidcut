@@ -1170,7 +1170,11 @@ pub(super) fn track_toggle_plan(
     };
     let current = |t: TrackView<'_>| if auto_select { t.auto_select } else { t.locked };
     if let Some(n) = track {
-        let Some(t) = p.tracks.iter().find(|t| t.kind == kind && t.number() == n) else {
+        let Some(t) = p
+            .tracks()
+            .iter()
+            .find(|t| t.kind == kind && t.number() == n)
+        else {
             return (Vec::new(), String::new());
         };
         let on = !current(t);
@@ -1183,7 +1187,7 @@ pub(super) fn track_toggle_plan(
         };
         return (vec![(t.id.clone(), on)], label);
     }
-    let matching: Vec<TrackView<'_>> = p.tracks.iter().filter(|t| t.kind == kind).collect();
+    let matching: Vec<TrackView<'_>> = p.tracks().iter().filter(|t| t.kind == kind).collect();
     if matching.is_empty() {
         return (Vec::new(), String::new());
     }

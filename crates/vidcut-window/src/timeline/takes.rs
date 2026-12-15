@@ -119,7 +119,7 @@ impl Workspace {
         };
         panel.seen = true;
         let Some(row) =
-            (p.find_clip(c.id)).and_then(|(ti, _)| layout.lower.get(&p.tracks.at(ti).id))
+            (p.find_clip(c.id)).and_then(|(ti, _)| layout.lower.get(&p.tracks().at(ti).id))
         else {
             self.timeline.takes = Some(panel);
             if escape {

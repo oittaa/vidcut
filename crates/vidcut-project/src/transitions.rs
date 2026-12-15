@@ -976,12 +976,12 @@ fn shows_media(c: &Clip, have: Range<i64>, a: i64, b: i64) -> bool {
 }
 
 pub fn prune_touched(p: &mut Project, before: &Project) -> usize {
-    let edited = p.tracks.edited(&before.tracks);
-    if edited.len() > p.tracks.iter().map(|t| t.transitions.len()).sum() {
+    let edited = p.tracks().edited(before.tracks());
+    if edited.len() > p.tracks().iter().map(|t| t.transitions.len()).sum() {
         return prune(p);
     }
-    let mut touched = vec![BTreeSet::new(); p.tracks.len()];
-    for (t, touched) in p.tracks.iter().zip(&mut touched) {
+    let mut touched = vec![BTreeSet::new(); p.tracks().len()];
+    for (t, touched) in p.tracks().iter().zip(&mut touched) {
         match before.track(&t.id) {
             Some(was) => touched.extend(t.transitions.unlike(&was.head.transitions)),
             None => touched.extend(0..t.transitions.len()),
@@ -989,10 +989,10 @@ pub fn prune_touched(p: &mut Project, before: &Project) -> usize {
     }
     for e in edited {
         for spot in [e.was, e.now].into_iter().flatten() {
-            let Some(ti) = p.tracks.iter().position(|t| t.id == spot.track) else {
+            let Some(ti) = p.tracks().iter().position(|t| t.id == spot.track) else {
                 continue;
             };
-            let t = p.tracks.at(ti);
+            let t = p.tracks().at(ti);
             let near = [
                 Some(spot.clip),
                 t.clips.ending(spot.clip.start),
@@ -1004,14 +1004,14 @@ pub fn prune_touched(p: &mut Project, before: &Project) -> usize {
     }
     let mut dropped = 0;
     for (ti, touched) in touched.into_iter().enumerate() {
-        let t = p.tracks.at(ti);
+        let t = p.tracks().at(ti);
         let gone = |&k: &usize| place(p, t, &t.head.transitions[k]).is_none();
         let gone: BTreeSet<usize> = touched.into_iter().filter(gone).collect();
         if !gone.is_empty() {
             dropped += gone.len();
             let mut at = 0..;
             let keep = |_: &Transition| !gone.contains(&at.next().expect("a place"));
-            p.tracks.head_mut(ti).transitions.retain(keep);
+            p.tracks_mut().head_mut(ti).transitions.retain(keep);
         }
     }
     dropped
@@ -1019,18 +1019,18 @@ pub fn prune_touched(p: &mut Project, before: &Project) -> usize {
 
 pub fn prune(p: &mut Project) -> usize {
     let mut dropped = 0;
-    for ti in 0..p.tracks.len() {
-        let track = p.tracks.at(ti);
+    for ti in 0..p.tracks().len() {
+        let track = p.tracks().at(ti);
         let fits: Vec<bool> = (track.transitions.iter())
             .map(|t| place(p, track, t).is_some())
             .collect();
         let mut keep = fits.into_iter();
-        let before = p.tracks.at(ti).transitions.len();
-        p.tracks
+        let before = p.tracks().at(ti).transitions.len();
+        p.tracks_mut()
             .head_mut(ti)
             .transitions
             .retain(|_| keep.next().unwrap_or(false));
-        dropped += before - p.tracks.at(ti).transitions.len();
+        dropped += before - p.tracks().at(ti).transitions.len();
     }
     dropped
 }

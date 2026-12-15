@@ -437,7 +437,11 @@ fn differences(entry: &Value, at: impl Fn(u64) -> Option<usize>) -> Vec<Differen
 }
 
 fn holes(p: &Project) -> Vec<(i64, i64)> {
-    let mut spans: Vec<(i64, i64)> = p.tracks.every_clip().map(|c| (c.start, c.end())).collect();
+    let mut spans: Vec<(i64, i64)> = p
+        .tracks()
+        .every_clip()
+        .map(|c| (c.start, c.end()))
+        .collect();
     spans.sort_unstable();
     let mut out = Vec::new();
     let mut reach: Option<i64> = None;
@@ -779,7 +783,7 @@ impl Workspace {
         if self.snap.viewer == ViewerMode::Timeline {
             let mut clips: Vec<(i64, ClipId)> = Vec::new();
             let mut missing: Vec<String> = Vec::new();
-            for c in p.tracks.low_clips() {
+            for c in p.tracks().low_clips() {
                 if c.audio.is_none() || c.is_block() || p.pooled(&c.media).is_none() {
                     continue;
                 }
@@ -1789,7 +1793,7 @@ impl Workspace {
                     ),
                     None => {
                         let marked = self.project().is_some_and(|p| {
-                            p.marks.mark_in == Some(a) && p.marks.mark_out == Some(b)
+                            p.marks().mark_in == Some(a) && p.marks().mark_out == Some(b)
                         });
                         let ripple = self.desk.page == Page::Edit
                             || self.project().is_some_and(|p| p.settings.ripple_on);

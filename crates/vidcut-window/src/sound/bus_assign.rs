@@ -177,7 +177,7 @@ pub(super) fn assign_all_commands(
     assign: bool,
 ) -> Vec<Value> {
     let mut commands = Vec::new();
-    for t in p.tracks.iter().filter(|t| t.has_sound()) {
+    for t in p.tracks().iter().filter(|t| t.has_sound()) {
         match mode {
             AssignMode::Out => {
                 let has = t.outputs.iter().any(|o| o == bus);
@@ -376,7 +376,7 @@ impl Workspace {
                 });
             ui.separator();
             ui.strong("Available Tracks");
-            let tracks: Vec<TrackView<'_>> = p.tracks.iter().filter(|t| t.has_sound()).collect();
+            let tracks: Vec<TrackView<'_>> = p.tracks().iter().filter(|t| t.has_sound()).collect();
             egui::ScrollArea::vertical()
                 .id_salt("bus-assign-tracks")
                 .max_height(TRACKS_HEIGHT)
@@ -601,9 +601,9 @@ mod tests {
         let mut p = Project::new(Settings::default());
         bridge::given(&mut p, json!([{ "method": "timeline.new", "params": {} }]));
         if p.track("A1").is_none() {
-            p.tracks.push(Track::new("A1", TrackKind::Audio));
+            p.tracks_mut().push(Track::new("A1", TrackKind::Audio));
         }
-        p.tracks.push(Track::new("A2", TrackKind::Audio));
+        p.tracks_mut().push(Track::new("A2", TrackKind::Audio));
         bridge::given(
             &mut p,
             json!([

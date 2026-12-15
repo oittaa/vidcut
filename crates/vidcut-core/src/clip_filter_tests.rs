@@ -129,7 +129,7 @@ fn tracked_filter_counts_stabilization_and_window_track_not_composition_tracker(
     let frame = p.frame_size();
     let set_pic = |p: &mut vidcut_project::Project, id: ClipId, pic: Picture| {
         let (ti, ci) = p.find_clip(id).unwrap();
-        p.tracks.clip_mut(ti, ci).picture = Some(pic.into());
+        p.tracks_mut().clip_mut(ti, ci).picture = Some(pic.into());
     };
     set_pic(
         &mut p,
@@ -491,7 +491,7 @@ fn magic_mask_filter_matches_clips_with_magic_mask_in_grade() {
         ..MagicMask::default()
     });
     let (ti, ci) = p.find_clip(c1).unwrap();
-    p.tracks.clip_mut(ti, ci).picture = Some(
+    p.tracks_mut().clip_mut(ti, ci).picture = Some(
         Picture {
             grade: Some(g),
             ..Picture::default()
@@ -563,7 +563,7 @@ fn matte_nodes_filter_matches_clips_with_matte_node_in_grade() {
         [0.0, 1.0],
     ));
     let (ti, ci) = p.find_clip(c1).unwrap();
-    p.tracks.clip_mut(ti, ci).picture = Some(
+    p.tracks_mut().clip_mut(ti, ci).picture = Some(
         Picture {
             grade: Some(g),
             ..Picture::default()
@@ -614,13 +614,13 @@ fn pre_clip_grade_edit_clears_rendered_and_updates_grade_modified() {
     let c1 = f.append("m1", 0, 25);
     let mut before = f.editor.project().clone();
     let (ti, ci) = before.find_clip(c1).unwrap();
-    before.tracks.clip_mut(ti, ci).rendered = true;
+    before.tracks_mut().clip_mut(ti, ci).rendered = true;
     let mut after = before.clone();
     let mut g = Grade::usual(after.frame_size());
     if let GradeTool::Corrector(c) = &mut g.nodes[0].tool {
         c.lift = [0.1, 0.0, 0.0, 0.0];
     }
-    after.tracks.clip_mut(ti, ci).picture = Some(
+    after.tracks_mut().clip_mut(ti, ci).picture = Some(
         Picture {
             pre_clip_grade: Some(g),
             ..Picture::default()
@@ -643,7 +643,7 @@ fn pre_clip_grade_counts_for_tracked_magic_mask_and_matte_nodes() {
     let frame = p.frame_size();
     let mut set_pre = |id: ClipId, g: Grade| {
         let (ti, ci) = p.find_clip(id).unwrap();
-        p.tracks.clip_mut(ti, ci).picture = Some(
+        p.tracks_mut().clip_mut(ti, ci).picture = Some(
             Picture {
                 pre_clip_grade: Some(g),
                 ..Picture::default()

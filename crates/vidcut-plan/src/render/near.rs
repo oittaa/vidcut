@@ -64,7 +64,7 @@ pub(super) fn near(p: &Project, frames: Frames) -> Project {
     };
     let open = Sheet {
         compound: None,
-        tracks: &p.tracks,
+        tracks: p.tracks(),
         fps: p.fps(),
         host: p.fps(),
         depth: NESTED,
@@ -232,11 +232,11 @@ impl<'a> Near<'a> {
 
     fn taken(mut self) -> Project {
         let mut out = self.p.clone();
-        out.tracks = cropped(
-            &self.p.tracks,
-            &self.sheets.remove(&None).unwrap_or_default(),
-        );
+        let open = self.p.checked_out_compound();
         let compounds = (self.p.compounds.iter()).filter_map(|k| {
+            if Some(k.id.as_str()) == open {
+                return Some(k.clone());
+            }
             let kept = self.sheets.get(&Some(k.id.as_str()))?;
             Some(Compound {
                 tracks: cropped(&k.tracks, kept),
@@ -244,6 +244,10 @@ impl<'a> Near<'a> {
             })
         });
         out.compounds = compounds.collect();
+        *out.tracks_mut() = cropped(
+            self.p.tracks(),
+            &self.sheets.remove(&None).unwrap_or_default(),
+        );
         out
     }
 }

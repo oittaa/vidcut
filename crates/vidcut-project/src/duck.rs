@@ -99,7 +99,7 @@ impl Duck {
 }
 
 pub fn other_tracks(p: &Project, target: &str) -> Vec<String> {
-    p.tracks
+    p.tracks()
         .iter()
         .filter(|t| t.id != target && t.has_sound())
         .map(|t| t.id.clone())
@@ -223,7 +223,7 @@ pub fn checked(p: &Project, target: &str, d: &Duck) -> Result<()> {
 }
 
 pub fn renamed(p: &mut Project, names: &HashMap<String, String>) {
-    for t in p.tracks.heads_mut() {
+    for t in p.tracks_mut().heads_mut() {
         if let Some(d) = t.duck.as_mut() {
             d.sources = d
                 .sources
@@ -235,8 +235,8 @@ pub fn renamed(p: &mut Project, names: &HashMap<String, String>) {
 }
 
 pub fn tidy(p: &mut Project) {
-    let ids: Vec<String> = p.tracks.iter().map(|t| t.id.clone()).collect();
-    for t in p.tracks.heads_mut() {
+    let ids: Vec<String> = p.tracks().iter().map(|t| t.id.clone()).collect();
+    for t in p.tracks_mut().heads_mut() {
         let id = t.id.clone();
         if let Some(d) = t.duck.as_mut() {
             let mut kept: Vec<String> = Vec::new();
@@ -248,15 +248,15 @@ pub fn tidy(p: &mut Project) {
             d.sources = kept;
         }
     }
-    for i in 0..p.tracks.len() {
+    for i in 0..p.tracks().len() {
         let bad = p
-            .tracks
+            .tracks()
             .at(i)
             .duck
             .as_ref()
-            .is_some_and(|d| checked(p, &p.tracks.at(i).id, d).is_err());
+            .is_some_and(|d| checked(p, &p.tracks().at(i).id, d).is_err());
         if bad {
-            p.tracks.head_mut(i).duck = None;
+            p.tracks_mut().head_mut(i).duck = None;
         }
     }
 }

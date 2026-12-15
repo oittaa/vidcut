@@ -90,7 +90,7 @@ pub fn speed_lead(p: &Project, id: ClipId) -> Option<Clip> {
 }
 
 pub fn anchor<'a>(p: &'a Project, lead: &'a Clip, ripples: bool) -> &'a Clip {
-    let main = p.tracks.at(main_index(p));
+    let main = p.tracks().at(main_index(p));
     let ties = match ripples && !lead.video {
         true => p.tied(lead.id),
         false => Vec::new(),

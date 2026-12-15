@@ -145,7 +145,7 @@ fn can_expand(p: &Project, id: &str) -> bool {
 fn media_usage(p: &Project) -> std::collections::HashMap<String, usize> {
     let mut counts = std::collections::HashMap::new();
     let mut seen_links: std::collections::HashSet<(u32, String)> = std::collections::HashSet::new();
-    for track in &p.tracks {
+    for track in p.tracks() {
         for clip in track.every_clip() {
             if clip.media.is_empty() {
                 continue;
@@ -3357,14 +3357,14 @@ mod tests {
     #[test]
     fn media_usage_counts_active_timeline_clips() {
         let mut p = Project::new(vidcut_project::model::Settings::default());
-        p.tracks.clips_mut(0).push(
+        p.tracks_mut().clips_mut(0).push(
             serde_json::from_value(json!({
                 "id": "c1", "media": "m1", "start": 0, "duration": 24,
                 "source_in": 0, "video": true, "enabled": true
             }))
             .unwrap(),
         );
-        p.tracks.clips_mut(0).push(
+        p.tracks_mut().clips_mut(0).push(
             serde_json::from_value(json!({
                 "id": "c2", "media": "m1", "start": 24, "duration": 24,
                 "source_in": 0, "video": true, "enabled": true

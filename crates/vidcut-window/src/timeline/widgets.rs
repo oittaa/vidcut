@@ -31,7 +31,7 @@ pub(super) mod icon {
 }
 
 pub(super) fn upper_others(p: &Project) -> f32 {
-    (p.tracks.len().saturating_sub(1) + p.subtitles.len()).min(6) as f32
+    (p.tracks().len().saturating_sub(1) + p.subtitles().len()).min(6) as f32
 }
 
 pub(super) fn upper_height(p: &Project, one: bool) -> f32 {
@@ -132,7 +132,7 @@ pub(super) fn every_track(
     on: bool,
     label: &str,
 ) -> Value {
-    let commands: Vec<Value> = (p.tracks.iter())
+    let commands: Vec<Value> = (p.tracks().iter())
         .filter(|x| kind.is_none_or(|k| x.kind == k))
         .map(|x| {
             let mut params = json!({ "track": x.id });
@@ -243,7 +243,7 @@ pub(super) fn mark_grab(
     pos: Pos2,
     preview: Option<&(String, Implied)>,
 ) -> Option<Gesture> {
-    let split = p.marks.audio.is_some();
+    let split = p.marks().audio.is_some();
     let top = match split {
         true => ruler.top(),
         false => ruler.bottom() - MARK_BAND,
@@ -253,7 +253,7 @@ pub(super) fn mark_grab(
         return None;
     }
     let near = |f: i64| (scale.xf(f) - pos.x).abs() <= 5.0;
-    if let Some(k) = p.markers.iter().find(|k| near(k.at)) {
+    if let Some(k) = p.markers().iter().find(|k| near(k.at)) {
         return Some(Gesture::Marker {
             id: k.id.clone(),
             from: k.at,
@@ -263,7 +263,7 @@ pub(super) fn mark_grab(
         true => MarkPart::Audio,
         false => MarkPart::Video,
     });
-    let pair = p.marks.of(part.unwrap_or(MarkPart::Video));
+    let pair = p.marks().of(part.unwrap_or(MarkPart::Video));
     let (is_in, from) = match (pair.mark_in, pair.mark_out) {
         (Some(i), _) if near(i) => (true, i),
         (_, Some(o)) if near(o) => (false, o),

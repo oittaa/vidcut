@@ -187,7 +187,7 @@ fn insert_plugin_copies_between_tracks_and_replaces_with_reverb() {
         &cat,
     )
     .unwrap();
-    p.tracks.push(Track::new("A2", TrackKind::Audio));
+    p.tracks_mut().push(Track::new("A2", TrackKind::Audio));
     inserts::moved(&mut p, "A1", 1, (Some("A2"), None), true).unwrap();
     assert!(matches!(
         p.track("A2").unwrap().inserts[0],

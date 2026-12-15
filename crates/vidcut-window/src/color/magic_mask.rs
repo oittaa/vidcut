@@ -959,7 +959,7 @@ impl Workspace {
             MaskMenu::ClearRange => {
                 let Some((a, b)) = self
                     .project()
-                    .and_then(|p| p.marks.mark_in.zip(p.marks.mark_out))
+                    .and_then(|p| p.marks().mark_in.zip(p.marks().mark_out))
                 else {
                     return;
                 };
@@ -980,7 +980,7 @@ impl Workspace {
                 let Some(p) = self.project() else {
                     return;
                 };
-                let Some((a, b)) = p.marks.mark_in.zip(p.marks.mark_out) else {
+                let Some((a, b)) = p.marks().mark_in.zip(p.marks().mark_out) else {
                     return;
                 };
                 let t = time_of(p, of, mask.clicks[k - 1].frame);

@@ -27,7 +27,7 @@ fn of(p: &Project, id: ClipId) -> Stabilization {
 
 fn takes(p: &Project, id: ClipId) -> bool {
     p.find_clip(id).is_some_and(|(ti, ci)| {
-        let c = p.tracks.at(ti).clips.at(ci);
+        let c = p.tracks().at(ti).clips.at(ci);
         lookup::picture::steadies(p, ti, c).is_ok()
     })
 }

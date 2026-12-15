@@ -45,10 +45,10 @@ pub fn main_index(p: &Project) -> usize {
 }
 
 pub fn unlocked(p: &Project, ti: usize) -> Result<()> {
-    if p.tracks.at(ti).locked {
+    if p.tracks().at(ti).locked {
         return Err(Error::invalid(format!(
             "track {} is locked",
-            p.tracks.at(ti).id
+            p.tracks().at(ti).id
         )));
     }
     Ok(())
@@ -95,7 +95,7 @@ pub fn first_start(p: &Project, ids: &[ClipId], alone: bool) -> i64 {
     };
     gone.iter()
         .filter_map(|&id| p.find_clip(id))
-        .map(|(ti, ci)| p.tracks.at(ti).clips[ci].start)
+        .map(|(ti, ci)| p.tracks().at(ti).clips[ci].start)
         .min()
         .unwrap_or(0)
 }
@@ -127,7 +127,7 @@ pub fn gap_at(t: TrackView<'_>, f: i64) -> Option<(i64, i64)> {
 
 pub fn gaps_on(p: &Project, auto_select: bool) -> Vec<(i64, i64)> {
     let filled = merged(
-        p.tracks
+        p.tracks()
             .iter()
             .filter(|t| !auto_select || t.auto_select)
             .flat_map(TrackView::every_clip)
@@ -160,11 +160,11 @@ pub fn mark_clip_span_on(tracks: &Tracks, at: i64, auto_select: bool) -> Option<
 }
 
 pub fn mark_clip_span(p: &Project, at: i64, auto_select: bool) -> Option<(i64, i64)> {
-    mark_clip_span_on(&p.tracks, at, auto_select)
+    mark_clip_span_on(p.tracks(), at, auto_select)
 }
 
 pub fn least_move(p: &Project, parts: &linked::Parts, stays: bool, gap: bool) -> i64 {
-    let main = p.tracks.at(main_index(p));
+    let main = p.tracks().at(main_index(p));
     let on_main = |&id: &ClipId| main.index_of(id).is_some();
     let along = stays && !gap && parts.leads.iter().any(on_main);
     let goes = |lead: &ClipId| !along || on_main(lead);
@@ -176,7 +176,7 @@ pub fn least_move(p: &Project, parts: &linked::Parts, stays: bool, gap: bool) ->
 
 pub fn move_room(p: &Project, ids: &[ClipId], stays: bool, gap: bool) -> i64 {
     let mut parts = linked::parts(p, ids);
-    let free = |id: ClipId| (p.find_clip(id)).is_some_and(|(ti, _)| !p.tracks.at(ti).locked);
+    let free = |id: ClipId| (p.find_clip(id)).is_some_and(|(ti, _)| !p.tracks().at(ti).locked);
     parts.rest.retain(|&(id, _)| free(id));
     least_move(p, &parts, stays, gap)
 }
@@ -259,12 +259,12 @@ pub struct AudioEdit {
 
 pub fn sound_clips(p: &Project, id: ClipId) -> Result<Vec<ClipId>> {
     let (ti, _) = locate(p, id)?;
-    if p.tracks.at(ti).kind == TrackKind::Audio {
+    if p.tracks().at(ti).kind == TrackKind::Audio {
         return Ok(vec![id]);
     }
     let on_audio = |&x: &ClipId| {
         p.find_clip(x)
-            .is_some_and(|(t, _)| p.tracks.at(t).kind == TrackKind::Audio)
+            .is_some_and(|(t, _)| p.tracks().at(t).kind == TrackKind::Audio)
     };
     let sounds: Vec<ClipId> = p.tied(id).into_iter().filter(on_audio).collect();
     if sounds.is_empty() {
@@ -275,7 +275,7 @@ pub fn sound_clips(p: &Project, id: ClipId) -> Result<Vec<ClipId>> {
 
 pub fn audio_edit(p: &Project, id: ClipId, edge: Edge) -> Result<AudioEdit> {
     let (ti, ci) = locate(p, id)?;
-    let t = &p.tracks.at(ti);
+    let t = &p.tracks().at(ti);
     let (out, inc) = match (edit_pair(*t, ci, edge), edge) {
         (Some((a, b)), _) => (Some(a), Some(b)),
         (None, Edge::Tail) => (Some(ci), None),
@@ -311,7 +311,7 @@ pub fn audio_moved(p: &Project, e: &AudioEdit, by: i64) -> Result<Vec<(usize, Cl
         let Some(i) = i else {
             continue;
         };
-        let mut c = p.tracks.at(e.ti).clips[i].clone();
+        let mut c = p.tracks().at(e.ti).clips[i].clone();
         if tail {
             c.duration += by;
         } else {
@@ -456,9 +456,12 @@ pub fn copy_clips(p: &Project, ids: &[ClipId]) -> Result<Vec<TrackClip>> {
         .map(|id| {
             p.find_clip(id)
                 .map(|(ti, ci)| TrackClip {
-                    track: p.tracks.at(ti).id.clone(),
-                    clip: p.tracks.at(ti).clips[ci].clone(),
-                    automation: automation::of_clip(p.tracks.at(ti), &p.tracks.at(ti).clips[ci]),
+                    track: p.tracks().at(ti).id.clone(),
+                    clip: p.tracks().at(ti).clips[ci].clone(),
+                    automation: automation::of_clip(
+                        p.tracks().at(ti),
+                        &p.tracks().at(ti).clips[ci],
+                    ),
                 })
                 .ok_or_else(|| Error::not_found(format!("no clip {id}")))
         })

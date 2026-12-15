@@ -159,9 +159,9 @@ fn a_range_of_only_locked_clips_is_refused() {
 fn create_compound_clip_leaves_the_timeline_and_fills_the_pool() {
     let mut f = Fixture::new(&[(4.0, true)]);
     f.append("m1", 0, 60);
-    let before = f.editor.project().tracks.clone();
+    let before = f.editor.project().tracks().clone();
     f.ok(req("media.compound", json!({"range": "10f..40f"})));
-    assert_eq!(f.editor.project().tracks, before);
+    assert_eq!(f.editor.project().tracks(), &before);
     assert_eq!(f.editor.project().compounds[0].frames, 30);
 }
 
@@ -253,10 +253,10 @@ fn a_nest_and_a_decompose_restore_the_clips_and_their_edits() {
     f.ok(req("clip.set", json!({"clips": a, "pan": 40.0})));
     f.ok(req("picture.set", json!({"clips": b, "zoom": 1.5})));
     l_cut(&mut f, a, -5);
-    let before = f.editor.project().tracks.at(0).clips.to_vec();
+    let before = f.editor.project().tracks().at(0).clips.to_vec();
     let hosts = nest(&mut f, &[a, b]);
     f.ok(req("edit.decompose", json!({"clips": [hosts[0]]})));
-    assert_eq!(f.editor.project().tracks.at(0).clips.to_vec(), before);
+    assert_eq!(f.editor.project().tracks().at(0).clips.to_vec(), before);
 }
 
 #[test]
@@ -486,10 +486,10 @@ fn a_dissolve_between_nested_clips_returns_with_a_decompose() {
     let a = f.append("m1", 0, 50);
     let b = f.append("m1", 50, 100);
     f.ok(req("edit.dissolve", json!({"at": 50})));
-    let before = f.editor.project().tracks.at(0).transitions.clone();
+    let before = f.editor.project().tracks().at(0).transitions.clone();
     let hosts = nest(&mut f, &[a, b]);
     f.ok(req("edit.decompose", json!({"clips": [hosts[0]]})));
-    assert_eq!(f.editor.project().tracks.at(0).transitions, before);
+    assert_eq!(f.editor.project().tracks().at(0).transitions, before);
 }
 
 #[test]
@@ -752,7 +752,7 @@ fn opening_pooled_compound_without_timelines_saves_to_pool() {
         vidcut_edit::validate::violations(f.editor.project()),
         Vec::<String>::new()
     );
-    let cid = f.editor.project().tracks.at(0).clips[0].id;
+    let cid = f.editor.project().tracks().at(0).clips[0].id;
     f.ok(req("picture.set", json!({"clips": [cid], "zoom": 1.25})));
     f.ok(req("compound.close", json!({})));
     let p = f.editor.project();
@@ -778,10 +778,10 @@ fn nested_two_level_compounds_step_up_and_close_to_root() {
     let outer = nest(&mut f, &[inner[0], b]);
     f.ok(req("compound.open", json!({"clip": outer[0]})));
     assert_eq!(f.editor.project().compound_path.len(), 1);
-    let nested_id = f.editor.project().tracks.at(0).clips[0].id;
+    let nested_id = f.editor.project().tracks().at(0).clips[0].id;
     f.ok(req("compound.open", json!({"clip": nested_id})));
     assert_eq!(f.editor.project().compound_path.len(), 2);
-    let leaf = f.editor.project().tracks.at(0).clips[0].id;
+    let leaf = f.editor.project().tracks().at(0).clips[0].id;
     f.ok(req("picture.set", json!({"clips": [leaf], "zoom": 1.4})));
     f.ok(req("compound.close", json!({})));
     let p = f.editor.project();
@@ -792,7 +792,7 @@ fn nested_two_level_compounds_step_up_and_close_to_root() {
         Some([1.4, 1.4])
     );
     f.ok(req("compound.open", json!({"clip": nested_id})));
-    let leaf2 = f.editor.project().tracks.at(0).clips[0].id;
+    let leaf2 = f.editor.project().tracks().at(0).clips[0].id;
     f.ok(req("picture.set", json!({"clips": [leaf2], "zoom": 1.8})));
     f.ok(req("compound.close", json!({"to": 0})));
     let p = f.editor.project();
@@ -843,7 +843,11 @@ fn project_file_roundtrip_preserves_open_compound() {
     let loaded = vidcut_project::model::Project::from(pf);
     assert_eq!(loaded.compound_path.len(), 1);
     assert_eq!(
-        loaded.tracks.at(0).clips[0].picture.as_ref().unwrap().zoom,
+        loaded.tracks().at(0).clips[0]
+            .picture
+            .as_ref()
+            .unwrap()
+            .zoom,
         Some([1.5, 1.5])
     );
     assert_eq!(
@@ -863,7 +867,7 @@ fn undo_and_redo_work_across_open_edit_and_close() {
     f.ok(req("history.undo", json!({"steps": 1})));
     assert_eq!(f.editor.project().compound_path.len(), 1);
     assert_eq!(
-        f.editor.project().tracks.at(0).clips[0]
+        f.editor.project().tracks().at(0).clips[0]
             .picture
             .as_ref()
             .unwrap()
@@ -872,7 +876,7 @@ fn undo_and_redo_work_across_open_edit_and_close() {
     );
     f.ok(req("history.undo", json!({"steps": 1})));
     assert_eq!(f.editor.project().compound_path.len(), 1);
-    assert!(f.editor.project().tracks.at(0).clips[0].picture.is_none());
+    assert!(f.editor.project().tracks().at(0).clips[0].picture.is_none());
     f.ok(req("history.undo", json!({"steps": 1})));
     assert!(f.editor.project().compound_path.is_empty());
     f.ok(req("history.redo", json!({"steps": 3})));
@@ -1041,7 +1045,7 @@ fn open_clip_refuses_already_open_sequence_id() {
     inner.start = 40;
     f.ok(req("compound.open", json!({"clip": hosts[0]})));
     let mut proj = f.editor.project().clone();
-    proj.tracks.clips_mut(0).push(inner);
+    proj.tracks_mut().clips_mut(0).push(inner);
     let e = vidcut_edit::ops::compound::open_clip(&mut proj, ClipId::new(99)).unwrap_err();
     assert!(e.message.contains("already open"));
 }
@@ -1375,9 +1379,9 @@ fn compound_set_updates_nested_compound_start_tc_in_parent_otio_stack() {
     .unwrap();
     let mut f2 = Fixture::new(&[(4.0, true)]);
     f2.ok(req("timeline.import", json!({"otio": doc})));
-    let outer_id = f2.editor.project().tracks.at(0).clips[0].id;
+    let outer_id = f2.editor.project().tracks().at(0).clips[0].id;
     f2.ok(req("compound.open", json!({"clip": outer_id})));
-    let imported_inner = f2.editor.project().tracks.at(0).clips[0].id;
+    let imported_inner = f2.editor.project().tracks().at(0).clips[0].id;
     f2.ok(req("compound.open", json!({"clip": imported_inner})));
     assert_eq!(f2.editor.project().timecode(0), "02:00:00:00");
 }
@@ -1399,8 +1403,8 @@ fn compound_set_updates_nested_start_tc_inside_imported_otio_compound() {
     .unwrap();
     let mut f2 = Fixture::new(&[(4.0, true)]);
     f2.ok(req("timeline.import", json!({"otio": doc})));
-    let outer_id = f2.editor.project().tracks.at(0).clips[0].id;
-    let copy_id = f2.editor.project().tracks.at(0).clips[1].id;
+    let outer_id = f2.editor.project().tracks().at(0).clips[0].id;
+    let copy_id = f2.editor.project().tracks().at(0).clips[1].id;
     let p2 = f2.editor.project();
     let outer_k = p2.clip_compound(p2.clip(outer_id).unwrap()).unwrap();
     assert!(outer_k.kept_otio.is_some());
@@ -1409,7 +1413,7 @@ fn compound_set_updates_nested_start_tc_inside_imported_otio_compound() {
         json!({"clip": copy_id, "start_tc": "02:30:00:00"}),
     ));
     f2.ok(req("compound.open", json!({"clip": outer_id})));
-    let inner_id = f2.editor.project().tracks.at(0).clips[0].id;
+    let inner_id = f2.editor.project().tracks().at(0).clips[0].id;
     f2.ok(req("compound.open", json!({"clip": inner_id})));
     assert_eq!(f2.editor.project().timecode(0), "02:30:00:00");
 }
@@ -1577,9 +1581,9 @@ fn cross_rate_compound_conforms_on_playback_and_decompose() {
     ));
     f.ok(req("edit.decompose", json!({"clips": [host]})));
     let p = f.editor.project();
-    assert_eq!(p.tracks.at(0).clips.len(), 1);
-    assert_eq!(p.tracks.at(0).clips[0].media, "m1");
-    assert_eq!(p.tracks.at(0).clips[0].duration, 50);
+    assert_eq!(p.tracks().at(0).clips.len(), 1);
+    assert_eq!(p.tracks().at(0).clips[0].media, "m1");
+    assert_eq!(p.tracks().at(0).clips[0].duration, 50);
     assert_eq!(vidcut_edit::validate::violations(p), Vec::<String>::new());
 }
 
@@ -1670,7 +1674,7 @@ fn cut_and_paste_of_otio_imported_compound_restores_definition() {
     .unwrap();
     let mut f2 = Fixture::new(&[(4.0, true)]);
     f2.ok(req("timeline.import", json!({"otio": doc})));
-    let imported = f2.editor.project().tracks.at(0).clips[0].id;
+    let imported = f2.editor.project().tracks().at(0).clips[0].id;
     let cut = f2.ok(req("edit.cut", json!({"clips": [imported]})));
     assert!(f2.editor.project().compounds.is_empty());
     f2.ok(req(
@@ -1983,11 +1987,11 @@ fn pasting_copied_foreign_compound_into_itself_while_open_is_refused() {
     strip_otio_ids(&mut doc);
     let mut f2 = Fixture::new(&[(4.0, true)]);
     f2.ok(req("timeline.import", json!({"otio": doc})));
-    let imported = f2.editor.project().tracks.at(0).clips[0].id;
+    let imported = f2.editor.project().tracks().at(0).clips[0].id;
     assert!(!f2.editor.project().compounds[0].sequence_id.is_empty());
     let copied = f2.ok(req("edit.copy", json!({"clips": [imported]})));
     f2.ok(req("compound.open", json!({"clip": imported})));
-    let inner = f2.editor.project().tracks.at(0).clips[0].id;
+    let inner = f2.editor.project().tracks().at(0).clips[0].id;
     f2.ok(req("picture.set", json!({"clips": [inner], "zoom": 1.5})));
     let err = f2.err(req(
         "edit.paste",
@@ -2022,7 +2026,7 @@ fn pasting_copied_audio_only_foreign_compound_into_itself_while_open_is_refused(
     let imported = f2
         .editor
         .project()
-        .tracks
+        .tracks()
         .iter()
         .flat_map(|t| t.clips)
         .find(|c| c.compound.is_some())
@@ -2060,7 +2064,7 @@ fn timeline_import_append_refuses_foreign_compound_without_sequence_id_while_ope
     strip_otio_ids(&mut doc);
     let mut f2 = Fixture::new(&[(4.0, true)]);
     f2.ok(req("timeline.import", json!({"otio": doc})));
-    let imported = f2.editor.project().tracks.at(0).clips[0].id;
+    let imported = f2.editor.project().tracks().at(0).clips[0].id;
     f2.ok(req("compound.open", json!({"clip": imported})));
     let err = f2.err(req(
         "timeline.import",
@@ -2122,9 +2126,9 @@ fn timeline_import_append_refuses_nested_generic_stack_without_sequence_type_whi
     strip_all_stack_metadata(&mut doc["tracks"]);
     let mut f2 = Fixture::new(&[(4.0, true)]);
     f2.ok(req("timeline.import", json!({"otio": doc})));
-    let outer = f2.editor.project().tracks.at(0).clips[0].id;
+    let outer = f2.editor.project().tracks().at(0).clips[0].id;
     f2.ok(req("compound.open", json!({"clip": outer})));
-    let inner_clip = f2.editor.project().tracks.at(0).clips[0].id;
+    let inner_clip = f2.editor.project().tracks().at(0).clips[0].id;
     f2.ok(req("compound.open", json!({"clip": inner_clip})));
     let err = f2.err(req(
         "timeline.import",
@@ -2173,7 +2177,7 @@ fn empty_imported_compound_stack_opens_without_missing_clips_error() {
     });
     let mut f = Fixture::new(&[]);
     f.ok(req("timeline.import", json!({"otio": doc})));
-    let clip = f.editor.project().tracks.at(0).clips[0].id;
+    let clip = f.editor.project().tracks().at(0).clips[0].id;
     f.ok(req("compound.open", json!({"clip": clip})));
     let p = f.editor.project();
     assert_eq!(p.compound_path.len(), 1);
@@ -2357,16 +2361,16 @@ fn decompose_nested_timeline_places_subtitles_and_inserts_on_collision() {
     let nested = f.editor.project().track("V1").unwrap().clips[0].id;
     f.ok(req("edit.decompose", json!({"clips": [nested]})));
     let p = f.editor.project();
-    assert_eq!(p.subtitles.len(), 2);
-    assert_eq!(p.subtitles[0].cues.len(), 1);
-    assert_eq!(p.subtitles[0].cues[0].text, "Nested Line");
+    assert_eq!(p.subtitles().len(), 2);
+    assert_eq!(p.subtitles()[0].cues.len(), 1);
+    assert_eq!(p.subtitles()[0].cues[0].text, "Nested Line");
     assert_eq!(
         (
-            p.subtitles[0].cues[0].start,
-            p.subtitles[0].cues[0].duration
+            p.subtitles()[0].cues[0].start,
+            p.subtitles()[0].cues[0].duration
         ),
         (5, 20)
     );
-    assert_eq!(p.subtitles[1].cues[0].text, "Host Line");
+    assert_eq!(p.subtitles()[1].cues[0].text, "Host Line");
     assert_eq!(vidcut_edit::validate::violations(p), Vec::<String>::new());
 }

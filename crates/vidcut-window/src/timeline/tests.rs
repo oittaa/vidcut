@@ -107,7 +107,7 @@ mod suite {
 
     fn project_with_audio_clip() -> Arc<Project> {
         let mut p = Project::new(vidcut_project::model::Settings::default());
-        p.tracks = vec![Track {
+        *p.tracks_mut() = vec![Track {
             clips: vec![clip(1, 0, 100, true)].into(),
             ..Track::new("A1", TrackKind::Audio)
         }]
@@ -205,7 +205,7 @@ mod suite {
         v1.clips = vec![clip(1, 0, 100, false)].into();
         let mut v2 = Track::new("V2", TrackKind::Video);
         v2.clips = vec![clip(2, 30, 50, false)].into();
-        p.tracks = vec![v1, v2].into();
+        *p.tracks_mut() = vec![v1, v2].into();
         assert_eq!(edit_points_on(&p, true), vec![0, 30, 80]);
         assert_eq!(edit_at_on(&p, 0, true), None);
         assert_eq!(
@@ -219,14 +219,14 @@ mod suite {
                 },
             ))
         );
-        p.tracks.head_mut(1).auto_select = false;
+        p.tracks_mut().head_mut(1).auto_select = false;
         assert_eq!(nearest_edit_on(&p, 5, true), None);
     }
 
     #[test]
     fn track_toggle_plan_handles_single_and_all_video_and_audio_tracks() {
         let mut p = Project::new(vidcut_project::model::Settings::default());
-        p.tracks = vec![
+        *p.tracks_mut() = vec![
             Track::new("V1", TrackKind::Video),
             Track::new("V2", TrackKind::Video),
             Track::new("A1", TrackKind::Audio),
@@ -248,7 +248,7 @@ mod suite {
                 "Auto Select Off for Video".into(),
             )
         );
-        p.tracks.head_mut(0).auto_select = false;
+        p.tracks_mut().head_mut(0).auto_select = false;
         let (c, label) = track_toggle_plan(&p, TrackKind::Video, None, true);
         assert_eq!(
             (c, label),
@@ -262,8 +262,8 @@ mod suite {
                 "Lock All Audio Tracks".into(),
             )
         );
-        p.tracks.head_mut(2).locked = true;
-        p.tracks.head_mut(3).locked = true;
+        p.tracks_mut().head_mut(2).locked = true;
+        p.tracks_mut().head_mut(3).locked = true;
         let (c, label) = track_toggle_plan(&p, TrackKind::Audio, None, false);
         assert_eq!(
             (c, label),

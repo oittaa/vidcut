@@ -168,7 +168,7 @@ fn command(method: &str, params: Value) -> Value {
 
 fn unlocked(p: &Project, cues: &[String]) -> Vec<String> {
     cues.iter()
-        .filter(|q| p.find_cue(q).is_some_and(|(t, _)| !p.subtitles[t].locked))
+        .filter(|q| p.find_cue(q).is_some_and(|(t, _)| !p.subtitles()[t].locked))
         .cloned()
         .collect()
 }
@@ -179,8 +179,8 @@ fn unlocked_clips(p: &Project, clips: &[ClipId], at: Option<i64>) -> Vec<ClipId>
         .copied()
         .filter(|&id| {
             p.find_clip(id).is_some_and(|(t, c)| {
-                let clip = p.tracks.at(t).clips.at(c);
-                !p.tracks.at(t).locked && at.is_none_or(|at| clip.start < at && at < clip.end())
+                let clip = p.tracks().at(t).clips.at(c);
+                !p.tracks().at(t).locked && at.is_none_or(|at| clip.start < at && at < clip.end())
             })
         })
         .collect()
@@ -486,7 +486,7 @@ impl Workspace {
             && let (Some((ta, a)), Some((tb, b))) = (p.find_cue(last), p.find_cue(id))
             && ta == tb
         {
-            sel = p.subtitles[ta].cues[a.min(b)..=a.max(b)]
+            sel = p.subtitles()[ta].cues[a.min(b)..=a.max(b)]
                 .iter()
                 .map(|c| c.id.clone())
                 .collect();

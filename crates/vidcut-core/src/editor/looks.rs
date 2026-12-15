@@ -25,8 +25,8 @@ pub type Models = (
 );
 
 pub fn models_used(p: &Project) -> Models {
-    let clips: Vec<ClipId> = p.tracks.every_clip().map(|c| c.id).collect();
-    let media = p.files_played(p.tracks.every_clip());
+    let clips: Vec<ClipId> = p.tracks().every_clip().map(|c| c.id).collect();
+    let media = p.files_played(p.tracks().every_clip());
     let mut retimes = ops::ai_retimes(p, &clips);
     for r in ops::smooth_retimes(p) {
         if !retimes.contains(&r) {
@@ -78,7 +78,7 @@ pub(super) fn close_up_at(
         Some(t) => Some(resolve(p, t, playhead)?),
         None => playhead,
     };
-    match p.marks.is_empty() {
+    match p.marks().is_empty() {
         true => need(at, "at"),
         false => Ok(at.unwrap_or(0)),
     }
@@ -344,9 +344,11 @@ pub(super) fn solo_render(
     (t0, t1): (i64, i64),
 ) -> Result<RenderPlan> {
     let mut solo = vidcut_plan::render::with_only(p, [id]);
-    solo.subtitles.clear();
-    for track in 0..solo.tracks.len() {
-        let mut track = solo.tracks.track_mut(track);
+    if let Ok(subtitles) = solo.subtitles_mut() {
+        subtitles.clear();
+    }
+    for track in 0..solo.tracks().len() {
+        let mut track = solo.tracks_mut().track_mut(track);
         track.transitions.clear();
         track.video_enabled = true;
         track.each_clip(
@@ -358,7 +360,7 @@ pub(super) fn solo_render(
         );
     }
     let (ti, ci) = (solo.find_clip(id)).ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-    let mut clip = solo.tracks.clip_mut(ti, ci);
+    let mut clip = solo.tracks_mut().clip_mut(ti, ci);
     let picture = clip.picture.get_or_insert_with(Default::default);
     picture.opacity = None;
     picture.opacity_keys.clear();

@@ -363,7 +363,7 @@ impl Preview {
         }
         let mut moved = p.clone();
         if let Some(m) = &self.marks {
-            moved.marks = m.clone();
+            *moved.marks_mut() = m.clone();
         }
         if let Some((id, marks)) = &self.source_marks
             && let Some(m) = moved.media.get_mut(id)
@@ -371,27 +371,27 @@ impl Preview {
             m.marks = marks.clone();
         }
         if let Some((id, to)) = &self.marker
-            && let Some(k) = moved.markers.iter_mut().find(|k| &k.id == id)
+            && let Some(k) = moved.markers_mut().iter_mut().find(|k| &k.id == id)
         {
             k.at = *to;
         }
         for (id, gain) in self.gains.iter().flat_map(|g| &g.clips) {
             if let Some((ti, ci)) = moved.find_clip(*id)
-                && let Some(a) = moved.tracks.clip_mut(ti, ci).audio.as_mut()
+                && let Some(a) = moved.tracks_mut().clip_mut(ti, ci).audio.as_mut()
             {
                 a.gain_db = *gain;
             }
         }
         for (id, keys) in self.gains.iter().flat_map(|g| &g.keys) {
             if let Some((ti, ci)) = moved.find_clip(*id)
-                && let Some(a) = moved.tracks.clip_mut(ti, ci).audio.as_mut()
+                && let Some(a) = moved.tracks_mut().clip_mut(ti, ci).audio.as_mut()
             {
                 a.gain_keys.clone_from(keys);
             }
         }
         if let Some(f) = &self.fades
             && let Some((ti, ci)) = moved.find_clip(f.clip)
-            && let Some(a) = moved.tracks.clip_mut(ti, ci).audio.as_mut()
+            && let Some(a) = moved.tracks_mut().clip_mut(ti, ci).audio.as_mut()
         {
             a.fade_in = f.fade_in;
             a.fade_out = f.fade_out;
@@ -424,7 +424,7 @@ impl Ctx<'_> {
     fn track_of(&self, id: ClipId) -> Option<TrackView<'_>> {
         self.project
             .find_clip(id)
-            .map(|(ti, _)| self.project.tracks.at(ti))
+            .map(|(ti, _)| self.project.tracks().at(ti))
     }
 
     fn snapped(&self, frame: i64) -> (i64, Option<i64>) {
@@ -783,7 +783,7 @@ impl Drag {
             }
             Gesture::Mark { is_in, from, part } => {
                 let (f, snapped) = ctx.snapped(ctx.scale.boundary(pos.x).max(0));
-                let marks = &ctx.project.marks;
+                let marks = ctx.project.marks();
                 let pair = marks.of(part.unwrap_or(MarkPart::Video));
                 let f = if *is_in {
                     pair.mark_out.map_or(f, |o| f.min(o - 1))
@@ -1789,7 +1789,7 @@ fn source_preview(
         let audio = ctx.project.tracks_of(TrackKind::Audio);
         dest = audio
             .first()
-            .map_or("A1".to_string(), |&i| ctx.project.tracks.at(i).id.clone());
+            .map_or("A1".to_string(), |&i| ctx.project.tracks().at(i).id.clone());
     }
     if ctx.edit_page {
         return page_drop(ctx, (pos, keys), items, dest);
@@ -2484,7 +2484,7 @@ fn cue_move_preview(
     let p = ctx.project;
     let one_track = cues.iter().all(|c| {
         p.find_cue(c)
-            .is_some_and(|(t, _)| p.subtitles[t].id == from)
+            .is_some_and(|(t, _)| p.subtitles()[t].id == from)
     });
     let dest = ctx
         .rows
@@ -2519,7 +2519,7 @@ fn cue_trim_preview(ctx: &Ctx, target: i64, cue: &str, edge: Edge) -> Preview {
     let Some((ti, ci)) = ctx.project.find_cue(cue) else {
         return Preview::default();
     };
-    let c = &ctx.project.subtitles[ti].cues[ci];
+    let c = &ctx.project.subtitles()[ti].cues[ci];
     let (target, snapped) = ctx.snapped(target);
     let (start, end) = match edge {
         Edge::Head => (target.clamp(0, c.end() - 1), c.end()),
@@ -2536,7 +2536,7 @@ fn cue_trim_preview(ctx: &Ctx, target: i64, cue: &str, edge: Edge) -> Preview {
         ghost: Some((start, end)),
         snapped,
         delta: Some((delta, Some(end - start))),
-        row: Some(ctx.project.subtitles[ti].id.clone()),
+        row: Some(ctx.project.subtitles()[ti].id.clone()),
         ..Preview::default()
     }
 }
@@ -2743,8 +2743,8 @@ mod tests {
         });
         p.media.push(media("m1", 500));
         p.media.push(media("m2", 300));
-        p.tracks.remove(0);
-        p.tracks.insert(
+        p.tracks_mut().remove(0);
+        p.tracks_mut().insert(
             0,
             Track {
                 clips: vec![
@@ -2811,7 +2811,7 @@ mod tests {
 
         fn with_v2(clips: Vec<Clip>) -> Self {
             let mut p = project();
-            p.tracks.insert(
+            p.tracks_mut().insert(
                 1,
                 Track {
                     clips: clips.into(),
@@ -3189,7 +3189,7 @@ mod tests {
         a1.audio = Some(vidcut_project::model::ClipAudio::of(0));
         a2.video = false;
         a2.audio = Some(vidcut_project::model::ClipAudio::of(0));
-        w.p.tracks.push(Track {
+        w.p.tracks_mut().push(Track {
             clips: vec![a1, a2].into(),
             ..Track::new("A1", TrackKind::Audio)
         });
@@ -3307,7 +3307,7 @@ mod tests {
         let mut w = audio_world();
         for (id, link) in [(1, 1), (11, 1), (2, 2), (12, 2)] {
             let (ti, ci) = w.p.find_clip(ClipId::new(id)).unwrap();
-            w.p.tracks.clip_mut(ti, ci).link = Some(link);
+            w.p.tracks_mut().clip_mut(ti, ci).link = Some(link);
         }
         w.rows.bands = super::super::geometry::Bands::of(&w.p);
         bridge::given(

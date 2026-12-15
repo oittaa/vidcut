@@ -52,7 +52,7 @@ fn ripple_respects_effect_kind_and_replaces_effect_keys_atomically() {
     assert!(matches!(e3.kind, EffectKind::Vignette(_)));
     let before_swap = lookup::grade::copy(&p, &g1, 1).unwrap();
     let (ti, ci) = p.find_clip(c2).unwrap();
-    p.tracks
+    p.tracks_mut()
         .content_mut(ti, ci)
         .picture
         .as_mut()

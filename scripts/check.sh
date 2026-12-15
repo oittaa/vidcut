@@ -297,6 +297,23 @@ if [[ -n "$clip_id_err" ]]; then
   exit 1
 fi
 
+step "the open timeline stays in its place"
+# Tracks are not moved out of a timeline or a compound clip when it opens.
+place_err=$(
+  LC_ALL=C xargs grep -nE '(fn |\.)check_(in|out)\(' < "$tmp_check/rs_files" || true
+  awk '
+    /^pub struct Project \{/ { t = 1; seen = 1; next }
+    t && /^\}/ { t = 0 }
+    t && /^ *(pub(\([a-z]+\))? )?tracks:/ { printf "%s:%d: Project has a field tracks\n", FILENAME, FNR }
+    END { if (!seen) printf "%s: no struct Project\n", FILENAME }
+  ' crates/vidcut-project/src/model/project.rs
+)
+if [[ -n "$place_err" ]]; then
+  echo "tracks that move when a timeline opens:" >&2
+  printf '%s\n' "$place_err" | sed 's/^/  /' >&2
+  exit 1
+fi
+
 step "thread spawn and vidcut- naming"
 thread_err=$(
   LC_ALL=C xargs awk '

@@ -598,8 +598,8 @@ impl Fixture {
         std::iter::once(id)
             .chain(p.tied(id))
             .filter_map(|x| p.find_clip(x))
-            .filter(|&(ti, _)| p.tracks.at(ti).kind == vidcut_project::model::TrackKind::Audio)
-            .map(|(ti, ci)| p.tracks.at(ti).clips[ci].clone())
+            .filter(|&(ti, _)| p.tracks().at(ti).kind == vidcut_project::model::TrackKind::Audio)
+            .map(|(ti, ci)| p.tracks().at(ti).clips[ci].clone())
             .map(|c| (c.start, c.end()))
             .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
     }

@@ -264,7 +264,7 @@ pub(super) fn mask_count(tracks: &vidcut_project::model::Tracks) -> usize {
 }
 
 pub fn masked(p: &Project) -> bool {
-    let mut sheets = std::iter::once(&p.tracks).chain(p.compounds.iter().map(|k| &k.tracks));
+    let mut sheets = std::iter::once(p.tracks()).chain(p.compounds.iter().map(|k| &k.tracks));
     sheets.any(vidcut_project::model::Tracks::may_be_masked)
 }
 
@@ -282,7 +282,7 @@ pub fn masks_refreshed(p: &mut Project) -> bool {
                 continue;
             }
             let fresh: HashMap<ClipId, &vidcut_project::model::Clip> =
-                (inside.tracks.every_clip()).map(|f| (f.id, f)).collect();
+                (inside.tracks().every_clip()).map(|f| (f.id, f)).collect();
             if let Some(k) = p.compound_mut(&id) {
                 k.tracks.each_clip(
                     |c| fresh.contains_key(&c.id),
@@ -304,7 +304,7 @@ pub fn masks_refreshed(p: &mut Project) -> bool {
 }
 
 pub(super) fn sheet_refreshed(p: &mut Project) -> bool {
-    let count = mask_count(&p.tracks);
+    let count = mask_count(p.tracks());
     let mut failed: Vec<(lookup::grade::GradeOf, u32)> = Vec::new();
     let mut renamed = false;
     for _ in 0..count * count + count {
@@ -333,7 +333,7 @@ pub(super) fn stale_mask(
     p: &Project,
     failed: &[(lookup::grade::GradeOf, u32)],
 ) -> Option<StaleMask> {
-    for c in p.tracks.every_clip() {
+    for c in p.tracks().every_clip() {
         let Some(whole) = graded(c) else {
             continue;
         };
@@ -858,7 +858,7 @@ pub(super) fn mask_track(
 
 pub(super) fn mask_retrack(p: &mut Project, download: bool) -> Result<(usize, Vec<TrackNeed>)> {
     let mut found = Vec::new();
-    for c in p.tracks.every_clip().filter(|c| c.enabled) {
+    for c in p.tracks().every_clip().filter(|c| c.enabled) {
         let Some(whole) = graded(c) else {
             continue;
         };
@@ -960,7 +960,7 @@ pub fn mask_made(env: &dyn Env, need: &MaskNeed) -> Result<()> {
 
 pub(super) fn played_compounds(p: &Project) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
-    let mut sheets: Vec<&vidcut_project::model::Tracks> = vec![&p.tracks];
+    let mut sheets: Vec<&vidcut_project::model::Tracks> = vec![p.tracks()];
     while let Some(tracks) = sheets.pop() {
         let clips = tracks.every_clip().filter(|c| c.enabled);
         for k in clips.filter_map(|c| p.clip_compound(c)) {
@@ -1047,7 +1047,7 @@ pub(super) fn track_remake(
 pub(super) fn widened(p: &Project, id: ClipId, (lo, hi): (i64, i64)) -> Option<Project> {
     let mut wide = p.clone();
     let (ti, ci) = wide.find_clip(id)?;
-    let mut c = wide.tracks.clip_mut(ti, ci);
+    let mut c = wide.tracks_mut().clip_mut(ti, ci);
     let by = lo - c.content_at(c.start);
     c.walk(by);
     c.duration = hi - lo + 1;
@@ -1058,7 +1058,7 @@ pub(super) fn widened(p: &Project, id: ClipId, (lo, hi): (i64, i64)) -> Option<P
 pub(super) fn sheet_remakes(p: &Project, download: bool) -> (Vec<MaskNeed>, Vec<TrackNeed>) {
     let mut needs = Vec::new();
     let mut tracks = Vec::new();
-    let clips = p.tracks.every_clip().filter(|c| c.enabled);
+    let clips = p.tracks().every_clip().filter(|c| c.enabled);
     for c in clips {
         let Some(whole) = c.picture.as_ref().and_then(|v| v.grade.as_ref()) else {
             continue;

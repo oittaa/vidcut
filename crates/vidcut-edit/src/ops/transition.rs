@@ -150,12 +150,12 @@ fn checked(kind: &PictureTransition) -> Result<()> {
 }
 
 fn is_sound(p: &Project, ti: usize) -> bool {
-    p.tracks.at(ti).kind == TrackKind::Audio
+    p.tracks().at(ti).kind == TrackKind::Audio
 }
 
 fn edits(p: &Project, ti: usize) -> Vec<i64> {
     let mut points: Vec<i64> = p
-        .tracks
+        .tracks()
         .at(ti)
         .clips
         .iter()
@@ -184,19 +184,19 @@ impl Replaced {
         for (ti, gone) in self.0 {
             let mut at = 0..;
             let mut keep = |_: &Transition| at.next().is_none_or(|at| !gone.contains(&at));
-            p.tracks.head_mut(ti).transitions.retain(&mut keep);
+            p.tracks_mut().head_mut(ti).transitions.retain(&mut keep);
         }
     }
 }
 
 fn sides(p: &Project, ti: usize, e: i64) -> (Option<ClipId>, Option<ClipId>) {
-    let clips = p.tracks.at(ti).clips;
+    let clips = p.tracks().at(ti).clips;
     let id = |c: Option<&Clip>| c.map(|c| c.id);
     (id(clips.ending(e)), id(clips.starting(e)))
 }
 
 fn standing(p: &Project, ti: usize, e: i64, replaced: &Replaced) -> Vec<usize> {
-    let t = p.tracks.at(ti);
+    let t = p.tracks().at(ti);
     let (from, to) = (t.clips.ending(e), t.clips.starting(e));
     let on = from.into_iter().chain(to);
     let mut all: Vec<usize> = on
@@ -217,8 +217,8 @@ fn room(
     (from, to): (Option<ClipId>, Option<ClipId>),
     replaced: &Replaced,
 ) -> (i64, i64) {
-    let clips = p.tracks.at(ti).clips;
-    let clip = |id: Option<ClipId>| id.and_then(|id| p.tracks.at(ti).clip(id));
+    let clips = p.tracks().at(ti).clips;
+    let clip = |id: Option<ClipId>| id.and_then(|id| p.tracks().at(ti).clip(id));
     let (f, g) = (clip(from), clip(to));
     let ended = clips.partition_point(|c| c.end() <= e).checked_sub(1);
     let free_before = e - ended.map_or(0, |i| clips.at(i).end());
@@ -237,7 +237,7 @@ fn room(
         .min(f.map_or(i64::MAX / 4, |f| media(f, true)));
     let (mut before, mut after) = (before, after);
     let near = (e - before.max(0), e + after.max(0));
-    for t in transitions::playing_in(p, p.tracks.at(ti), near, |at| !replaced.holds(ti, at)) {
+    for t in transitions::playing_in(p, p.tracks().at(ti), near, |at| !replaced.holds(ti, at)) {
         let (w0, w1) = t.frames;
         if w0 + t.transition.before == e {
         } else if w1 <= e {
@@ -294,13 +294,13 @@ fn put(
     audio: Option<AudioTransition>,
     replaced: &mut Replaced,
 ) -> Option<Made> {
-    if p.tracks.at(ti).locked {
+    if p.tracks().at(ti).locked {
         return None;
     }
     let sound = is_sound(p, ti);
     let (from, to, before, after) = plan(p, ti, e, shape, replaced)?;
     let gone = standing(p, ti, e, replaced);
-    let track = p.tracks.at(ti);
+    let track = p.tracks().at(ti);
     let old = gone.first().map(|&at| &track.head.transitions[at]);
     let kind = match old {
         Some(x) => resized(x, kind, before + after),
@@ -318,7 +318,7 @@ fn put(
         after,
         otio: otio(sound, before + after, &kind, audio).into(),
     };
-    if place(p, p.tracks.at(ti), &t) != Some(e) {
+    if place(p, p.tracks().at(ti), &t) != Some(e) {
         return None;
     }
     if !gone.is_empty() {
@@ -326,10 +326,10 @@ fn put(
     }
     let id = p.alloc_transition_id();
     t.id = id.clone();
-    p.tracks.head_mut(ti).transitions.push(t);
+    p.tracks_mut().head_mut(ti).transitions.push(t);
     Some(Made {
         id,
-        track: p.tracks.at(ti).id.clone(),
+        track: p.tracks().at(ti).id.clone(),
         sound,
         cut: e,
         before,
@@ -370,7 +370,7 @@ pub fn dissolve(
     let ti = p
         .track_index(track)
         .ok_or_else(|| Error::not_found(format!("no track {track}")))?;
-    if p.tracks.at(ti).locked {
+    if p.tracks().at(ti).locked {
         return Err(Error::invalid(format!("track {track} is locked")));
     }
     let mut made = Vec::new();
@@ -464,7 +464,7 @@ pub fn dissolve_clips(
     let beside_picture = |c: &Clip| !c.video && p.tied(c.id).iter().any(|x| clips.contains(x));
     let mut locked = Vec::new();
     let mut points: Vec<(usize, i64)> = Vec::new();
-    for (ti, t) in p.tracks.iter().enumerate() {
+    for (ti, t) in p.tracks().iter().enumerate() {
         for c in &t.clips {
             if clips.contains(&c.id) && !beside_picture(c) {
                 if t.locked {
@@ -538,9 +538,9 @@ fn sound_edits(p: &Project, from: Option<ClipId>, to: Option<ClipId>) -> Vec<(us
         }
     }
     on.into_iter()
-        .filter(|&(ti, _)| is_sound(p, ti) && !p.tracks.at(ti).locked)
+        .filter(|&(ti, _)| is_sound(p, ti) && !p.tracks().at(ti).locked)
         .filter_map(|(ti, at)| {
-            let clips = p.tracks.at(ti).clips;
+            let clips = p.tracks().at(ti).clips;
             let e = match at.map(|at| at.map(|at| clips.at(at))) {
                 [Some(f), Some(g)] => (f.end() == g.start).then_some(g.start)?,
                 [Some(f), None] if clips.starting(f.end()).is_none() => f.end(),
@@ -568,7 +568,7 @@ pub fn set_transition(
     let ti = p
         .track_index(track)
         .ok_or_else(|| Error::not_found(format!("no track {track}")))?;
-    if p.tracks.at(ti).locked {
+    if p.tracks().at(ti).locked {
         return Err(Error::invalid(format!("track {track} is locked")));
     }
     if is_sound(p, ti) {
@@ -576,15 +576,15 @@ pub fn set_transition(
     }
     let e = nearest(p, ti, at).ok_or_else(|| Error::invalid(format!("{track} has no edit")))?;
     let slot = p
-        .tracks
+        .tracks()
         .at(ti)
         .transitions
         .iter()
-        .position(|t| place(p, p.tracks.at(ti), t) == Some(e));
+        .position(|t| place(p, p.tracks().at(ti), t) == Some(e));
     let Some(slot) = slot else {
         return Err(Error::invalid("the edit has no picture transition"));
     };
-    Ok(p.tracks.head_mut(ti).transitions.change(|list| {
+    Ok(p.tracks_mut().head_mut(ti).transitions.change(|list| {
         let t = &mut list[slot];
         *t.otio.make_mut() = otio(false, t.before + t.after, kind, None);
         Made {
@@ -607,7 +607,7 @@ pub fn set_audio_transition(
     let ti = p
         .track_index(track)
         .ok_or_else(|| Error::not_found(format!("no track {track}")))?;
-    if p.tracks.at(ti).locked {
+    if p.tracks().at(ti).locked {
         return Err(Error::invalid(format!("track {track} is locked")));
     }
     if !is_sound(p, ti) {
@@ -615,15 +615,15 @@ pub fn set_audio_transition(
     }
     let e = nearest(p, ti, at).ok_or_else(|| Error::invalid(format!("{track} has no edit")))?;
     let slot = p
-        .tracks
+        .tracks()
         .at(ti)
         .transitions
         .iter()
-        .position(|t| place(p, p.tracks.at(ti), t) == Some(e));
+        .position(|t| place(p, p.tracks().at(ti), t) == Some(e));
     let Some(slot) = slot else {
         return Err(Error::invalid("the edit has no audio transition"));
     };
-    Ok(p.tracks.head_mut(ti).transitions.change(|list| {
+    Ok(p.tracks_mut().head_mut(ti).transitions.change(|list| {
         let t = &mut list[slot];
         *t.otio.make_mut() = transitions::cross_fade_otio(kind);
         Made {
@@ -648,7 +648,7 @@ pub fn to_cut(
     let ti = p
         .track_index(track)
         .ok_or_else(|| Error::not_found(format!("no track {track}")))?;
-    if p.tracks.at(ti).locked {
+    if p.tracks().at(ti).locked {
         return Err(Error::invalid(format!("track {track} is locked")));
     }
     let own = if is_sound(p, ti) { sound } else { picture };
@@ -669,16 +669,16 @@ pub fn to_cut(
         }
     }
     let mut ids = Vec::new();
-    for ti in 0..p.tracks.len() {
+    for ti in 0..p.tracks().len() {
         let gone: Vec<bool> = p
-            .tracks
+            .tracks()
             .at(ti)
             .transitions
             .iter()
-            .map(|t| place(p, p.tracks.at(ti), t).is_some_and(|at| places.contains(&(ti, at))))
+            .map(|t| place(p, p.tracks().at(ti), t).is_some_and(|at| places.contains(&(ti, at))))
             .collect();
         ids.extend(
-            p.tracks
+            p.tracks()
                 .at(ti)
                 .transitions
                 .iter()
@@ -687,7 +687,7 @@ pub fn to_cut(
                 .map(|(t, _)| t.id.clone()),
         );
         let mut gone = gone.into_iter();
-        p.tracks
+        p.tracks_mut()
             .head_mut(ti)
             .transitions
             .retain(|_| !gone.next().unwrap_or(false));

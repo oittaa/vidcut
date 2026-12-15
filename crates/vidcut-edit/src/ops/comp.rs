@@ -20,14 +20,14 @@ use vidcut_project::lookup::picture::takes;
 
 fn comp_of(p: &mut Project, id: ClipId) -> Result<&mut Composition> {
     let (ti, ci) = locate(p, id)?;
-    takes(p, ti, &p.tracks.at(ti).clips[ci])?;
-    let start = Frames::of(p, &p.tracks.at(ti).clips[ci]).zero;
-    if p.tracks.at(ti).clips[ci].generates() {
+    takes(p, ti, &p.tracks().at(ti).clips[ci])?;
+    let start = Frames::of(p, &p.tracks().at(ti).clips[ci]).zero;
+    if p.tracks().at(ti).clips[ci].generates() {
         return Err(Error::invalid(format!(
             "{id} is a generator, which takes no composition"
         )));
     }
-    let picture = (p.tracks.content_mut(ti, ci).picture).get_or_insert_with(Default::default);
+    let picture = (p.tracks_mut().content_mut(ti, ci).picture).get_or_insert_with(Default::default);
     Ok(picture.composition.get_or_insert_with(|| Composition {
         start,
         ..Composition::plain()
@@ -36,7 +36,7 @@ fn comp_of(p: &mut Project, id: ClipId) -> Result<&mut Composition> {
 
 fn kept(p: &mut Project, id: ClipId) -> Result<&mut Composition> {
     let (ti, ci) = locate(p, id)?;
-    p.tracks
+    p.tracks_mut()
         .content_mut(ti, ci)
         .picture
         .as_mut()
@@ -143,7 +143,7 @@ fn insert(c: &mut Composition, mut node: Node, after: Option<&str>, id: ClipId) 
 
 fn tidied(p: &mut Project, id: ClipId) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
-    let mut c = p.tracks.clip_mut(ti, ci);
+    let mut c = p.tracks_mut().clip_mut(ti, ci);
     if let Some(picture) = c.picture.take() {
         c.picture = super::picture::checked(&picture)?;
     }

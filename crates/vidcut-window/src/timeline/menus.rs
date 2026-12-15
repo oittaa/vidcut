@@ -137,7 +137,7 @@ impl Workspace {
         } else if mods.shift
             && let Some(&last) = sel.last()
             && let Some((ti, _)) = p.find_clip(id)
-            && let Some(t) = p.tracks.get(ti)
+            && let Some(t) = p.tracks().get(ti)
         {
             if let (Some(a), Some(b)) = (t.index_of(last), t.index_of(id)) {
                 let between = t.clips.part(a.min(b)..a.max(b) + 1);

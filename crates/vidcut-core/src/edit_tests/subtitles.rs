@@ -24,7 +24,7 @@ fn project(start_tc: i64) -> Project {
 }
 
 fn spans(p: &Project) -> Vec<(i64, i64)> {
-    p.subtitles[0]
+    p.subtitles()[0]
         .cues
         .iter()
         .map(|c| (c.start, c.end()))
@@ -35,7 +35,7 @@ fn spans(p: &Project) -> Vec<(i64, i64)> {
 fn a_file_timed_from_zero_puts_nothing_on_a_timeline_at_one_hour() {
     let mut p = project(90000);
     let got = import(&mut p, read(ZERO), None, None, None, None).unwrap();
-    assert_eq!((got.cues, got.track, p.subtitles.len()), (0, None, 0));
+    assert_eq!((got.cues, got.track, p.subtitles().len()), (0, None, 0));
 }
 
 #[test]
@@ -66,7 +66,7 @@ fn the_end_of_an_insert_is_the_end_of_the_last_cue() {
 fn a_new_track_has_no_name_of_its_own() {
     let mut p = project(0);
     import(&mut p, read(ZERO), None, None, None, None).unwrap();
-    assert_eq!(p.subtitles[0].name, None);
+    assert_eq!(p.subtitles()[0].name, None);
 }
 
 #[test]
@@ -87,7 +87,7 @@ fn fixture_with_clip(frames: i64) -> crate::test_support::Fixture {
 #[test]
 fn trailing_shown_cue_extends_timeline_end() {
     let mut p = fixture_with_clip(48).editor.project().clone();
-    vidcut_edit::ops::subtitles::add_track(&mut p, None);
+    vidcut_edit::ops::subtitles::add_track(&mut p, None).unwrap();
     vidcut_edit::ops::subtitles::add_cue(&mut p, 0, 168, Some(240), None, "After", None, vec![])
         .unwrap();
     assert_eq!(p.end(), 240);
@@ -96,17 +96,17 @@ fn trailing_shown_cue_extends_timeline_end() {
 #[test]
 fn trailing_hidden_cue_still_extends_timeline_end() {
     let mut p = fixture_with_clip(48).editor.project().clone();
-    vidcut_edit::ops::subtitles::add_track(&mut p, None);
+    vidcut_edit::ops::subtitles::add_track(&mut p, None).unwrap();
     vidcut_edit::ops::subtitles::add_cue(&mut p, 0, 168, Some(240), None, "After", None, vec![])
         .unwrap();
-    p.subtitles[0].shown = false;
+    p.subtitles_mut().unwrap()[0].shown = false;
     assert_eq!(p.end(), 240);
 }
 
 #[test]
 fn subtitle_only_timeline_flattens_black_video_to_cue_end() {
     let mut p = project(0);
-    vidcut_edit::ops::subtitles::add_track(&mut p, None);
+    vidcut_edit::ops::subtitles::add_track(&mut p, None).unwrap();
     vidcut_edit::ops::subtitles::add_cue(&mut p, 0, 48, Some(120), None, "Solo", None, vec![])
         .unwrap();
     assert_eq!(p.end(), 120);
@@ -166,10 +166,10 @@ fn render_queue_entire_timeline_range_includes_hidden_trailing_cue() {
     use vidcut_project::export::ExportParams;
     use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
     let mut p = fixture_with_clip(48).editor.project().clone();
-    vidcut_edit::ops::subtitles::add_track(&mut p, None);
+    vidcut_edit::ops::subtitles::add_track(&mut p, None).unwrap();
     vidcut_edit::ops::subtitles::add_cue(&mut p, 0, 168, Some(240), None, "After", None, vec![])
         .unwrap();
-    p.subtitles[0].shown = false;
+    p.subtitles_mut().unwrap()[0].shown = false;
     let export: ExportParams = serde_json::from_value(json!({"output": "out.mp4"})).unwrap();
     let id = vidcut_edit::ops::render::add(&mut p, export).unwrap();
     assert_eq!(id, "r1");
@@ -185,7 +185,7 @@ fn render_queue_entire_timeline_range_includes_hidden_trailing_cue() {
 #[test]
 fn otio_export_succeeds_for_subtitle_only_timeline() {
     let mut p = project(0);
-    vidcut_edit::ops::subtitles::add_track(&mut p, None);
+    vidcut_edit::ops::subtitles::add_track(&mut p, None).unwrap();
     vidcut_edit::ops::subtitles::add_cue(&mut p, 0, 48, Some(120), None, "Solo", None, vec![])
         .unwrap();
     let doc = crate::otio::export(&p, "SubOnly", None, crate::otio::Locations::Absolute).unwrap();

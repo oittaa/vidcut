@@ -167,7 +167,7 @@ pub(super) fn resolve_mask_set(
 
 pub fn resolve_any_clip(p: &Project, r: &ClipRef, playhead: Option<i64>) -> Result<ClipId> {
     if let ClipRef::Id(id) = *r
-        && p.tracks.iter().any(|t| t.layer_of(id).is_some())
+        && p.tracks().iter().any(|t| t.layer_of(id).is_some())
     {
         return Ok(id);
     }
@@ -535,7 +535,7 @@ pub(super) fn audio_key_holders(
     at: i64,
 ) -> Result<Vec<KeyHolder>> {
     if refs.is_empty() {
-        let lowest = (p.tracks.iter())
+        let lowest = (p.tracks().iter())
             .filter(|t| t.has_sound())
             .filter_map(|t| Some((t.number(), t.clips.get(t.clip_at(at)?)?)))
             .filter(|(_, c)| c.audio.is_some())
@@ -1354,13 +1354,13 @@ pub(super) fn by_parts(
     marked: bool,
     edit: impl FnOnce(&mut Project) -> Result<Vec<ClipId>>,
 ) -> Result<Vec<ClipId>> {
-    let held = p.marks.clone();
-    p.marks = match marked {
+    let held = p.marks().clone();
+    *p.marks_mut() = match marked {
         true => ops::parts::spanned(&held),
         false => Marks::default(),
     };
     let ids = edit(p);
-    p.marks = held.clone();
+    *p.marks_mut() = held.clone();
     let timeline = match marked {
         true => held,
         false => Marks::default(),

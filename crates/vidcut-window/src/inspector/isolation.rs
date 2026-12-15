@@ -33,7 +33,7 @@ impl Change {
 
 pub(crate) fn heard(p: &Project, clip: ClipId) -> Option<Option<f64>> {
     let (ti, ci) = p.find_clip(clip)?;
-    let t = p.tracks.at(ti);
+    let t = p.tracks().at(ti);
     let audio = t.clips.at(ci).audio.as_ref()?;
     Some(
         audio

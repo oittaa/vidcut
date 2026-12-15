@@ -553,7 +553,7 @@ fn text_plus_clip_image_moves_by_itself_and_tags_timeline_colors() {
     let id = f.append("m1", 0, 24);
     let mut p = f.editor.project().clone();
     let (ti, ci) = p.find_clip(id).unwrap();
-    p.tracks.clip_mut(ti, ci).picture = Some(vidcut_project::shared::Shared::new(
+    p.tracks_mut().clip_mut(ti, ci).picture = Some(vidcut_project::shared::Shared::new(
         vidcut_project::model::Picture {
             composition: Some(comp),
             ..vidcut_project::model::Picture::default()

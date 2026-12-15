@@ -2290,7 +2290,7 @@ pub fn stabilizable(
     set: &StabilizationSet,
 ) -> Result<(Vec<vidcut_project::model::Media>, Stabilization)> {
     let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks.at(ti).clips[ci];
+    let c = &p.tracks().at(ti).clips[ci];
     let media = steadies(p, ti, c)?;
     let old = c.picture.as_ref().and_then(|x| x.stabilization.clone());
     let next = set.on(&old.unwrap_or_default());
@@ -2305,7 +2305,7 @@ pub fn stabilized(
     s: vidcut_project::stabilize::Steadied,
 ) -> Result<Value> {
     let (ti, ci) = locate(p, id)?;
-    let mut c = p.tracks.clip_mut(ti, ci);
+    let mut c = p.tracks_mut().clip_mut(ti, ci);
     let mut picture = c.picture.clone().unwrap_or_default();
     picture.stabilization = Some(Stabilization {
         made: Some(s.made),
@@ -2328,7 +2328,7 @@ pub fn reframed(
     moved: vidcut_project::motion::Reframed,
 ) -> Result<Value> {
     let (ti, ci) = locate(p, id)?;
-    let mut c = p.tracks.clip_mut(ti, ci);
+    let mut c = p.tracks_mut().clip_mut(ti, ci);
     let frames = c.duration.max(1) as f64;
     let mut picture = c.picture.clone().unwrap_or_default();
     picture.position_y_keys = vidcut_project::keyframes::y_keys(&moved.keys, &moved.y);
@@ -2507,7 +2507,7 @@ pub fn set(p: &mut Project, ids: &[ClipId], change: &PictureChange, at: Option<i
     let mut missed = false;
     for &id in ids {
         let (ti, ci) = locate(p, id)?;
-        let c = &p.tracks.at(ti).clips[ci];
+        let c = &p.tracks().at(ti).clips[ci];
         takes(p, ti, c)?;
         if change.stabilization.is_some() {
             steadies(p, ti, c)?;
@@ -2597,7 +2597,7 @@ pub fn set(p: &mut Project, ids: &[ClipId], change: &PictureChange, at: Option<i
         }
         applied = true;
         let picture = checked(&picture)?;
-        p.tracks.clip_mut(ti, ci).picture = picture;
+        p.tracks_mut().clip_mut(ti, ci).picture = picture;
     }
     if !applied {
         return Err(if missed {
@@ -2612,7 +2612,7 @@ pub fn set(p: &mut Project, ids: &[ClipId], change: &PictureChange, at: Option<i
 pub fn clear(p: &mut Project, ids: &[ClipId], tool: Option<PictureTool>) -> Result<()> {
     for &id in ids {
         let (ti, ci) = locate(p, id)?;
-        let mut c = p.tracks.clip_mut(ti, ci);
+        let mut c = p.tracks_mut().clip_mut(ti, ci);
         let Some(old) = c.picture.take() else {
             continue;
         };
@@ -2641,7 +2641,7 @@ pub fn lens_analyzed(
     at: Option<i64>,
 ) -> Result<Value> {
     let (ti, ci) = locate(p, id)?;
-    let mut c = p.tracks.clip_mut(ti, ci);
+    let mut c = p.tracks_mut().clip_mut(ti, ci);
     let clamped = distortion.clamp(-Picture::DISTORTION, Picture::DISTORTION);
     let mut picture = c.picture.clone().unwrap_or_default();
     picture.lens_correction_off = false;
@@ -2662,7 +2662,7 @@ pub fn get(p: &Project, id: ClipId) -> Result<Value> {
     let (ti, ci) = p
         .find_clip(id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-    let c = &p.tracks.at(ti).clips[ci];
+    let c = &p.tracks().at(ti).clips[ci];
     takes(p, ti, c)?;
     Ok(shown(c))
 }

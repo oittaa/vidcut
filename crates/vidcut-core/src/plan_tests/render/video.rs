@@ -301,14 +301,14 @@ fn edge_dissolve_on_compound_clip_applies_ramps_to_both_sides() {
     let mut f = fixture();
     let a = f.append("m1", 0, 60);
     req(&mut f, "edit.compound", json!({"clips": [a]}));
-    let comp = f.editor.project().tracks.at(0).clips[0].id;
+    let comp = f.editor.project().tracks().at(0).clips[0].id;
     req(
         &mut f,
         "edit.trim",
         json!({"clip": comp, "edge": "tail", "to": "50f", "ripple": true}),
     );
     f.append("m2", 10, 60);
-    let right = f.editor.project().tracks.at(0).clips[1].id;
+    let right = f.editor.project().tracks().at(0).clips[1].id;
     let p = dissolve(&f, Some(comp), Some(right), 5, 5);
     let plan = flatten(&p, 0, 100).unwrap();
     assert_eq!(plan.video.len(), 3);
@@ -335,7 +335,7 @@ fn smooth_cut_on_compound_clip_keeps_smooth_transition() {
     let mut f = fixture();
     let a = f.append("m1", 0, 60);
     req(&mut f, "edit.compound", json!({"clips": [a]}));
-    let comp = f.editor.project().tracks.at(0).clips[0].id;
+    let comp = f.editor.project().tracks().at(0).clips[0].id;
     req(
         &mut f,
         "edit.trim",
@@ -720,7 +720,7 @@ fn nested_timeline_grade_emits_flat_and_subtitles_stay_ungraded() {
         json!({"timeline": t1, "range": "4f..36f"}),
     );
     let p = f.editor.project();
-    assert!(p.subtitles.is_empty());
+    assert!(p.subtitles().is_empty());
     let plan = flatten_video(p, 0, 32).unwrap();
     assert!(plan.changes_light());
     let flat = match &plan.video[0] {
@@ -861,7 +861,7 @@ fn video_piece_source_tags_text_plus_comp_name_and_fps() {
         [0.0, 0.0],
     ));
     let (ti, ci) = p.find_clip(id).unwrap();
-    p.tracks.clip_mut(ti, ci).picture = Some(
+    p.tracks_mut().clip_mut(ti, ci).picture = Some(
         Picture {
             composition: Some(comp),
             ..Picture::default()

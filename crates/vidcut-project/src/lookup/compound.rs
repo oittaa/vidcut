@@ -10,7 +10,7 @@ pub fn nestable(p: &Project, ids: &[ClipId]) -> HashSet<ClipId> {
         .into_iter()
         .filter(|&id| {
             p.find_clip(id)
-                .is_some_and(|(ti, _)| !p.tracks.at(ti).locked)
+                .is_some_and(|(ti, _)| !p.tracks().at(ti).locked)
         })
         .collect()
 }

@@ -9,7 +9,7 @@ use vidcut_edit::values;
 use vidcut_project::dirs::{absolute_elsewhere, is_drive, windows_absolute};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
-    Clip, ClipFilter, ClipId, Compound, Files, ImageSequence, Kept, Keyframe, Marker, Marks, Media,
+    Clip, ClipFilter, ClipId, Compound, Draft, Files, ImageSequence, Kept, Keyframe, Marker, Media,
     MediaPool, Project, Section, Settings, Speed, Timeline, TimelineSettings, Title, Track,
     TrackKind, TrackView, Tracks, Vca,
 };
@@ -397,7 +397,7 @@ pub fn played_media(p: &Project, span: Option<(i64, i64)>) -> Vec<String> {
 
 fn media_for(p: &Project, files: Files, span: Option<(i64, i64)>) -> Vec<String> {
     let (a, b) = span.unwrap_or((0, p.end()));
-    let mut clips = clips_for(files, &p.tracks);
+    let mut clips = clips_for(files, p.tracks());
     clips.retain(|c| exported(c, a, b));
     files_of(p, files, &clips, span)
 }
@@ -413,7 +413,7 @@ fn files_of<'a>(
     for c in clips {
         collect_clip_fonts(p, c, files, &mut families, &mut seen);
     }
-    for st in p.subtitles.iter() {
+    for st in p.subtitles().iter() {
         collect_subtitle_track_fonts(st, span, &mut families);
     }
     let named = |m: &&Media| {
@@ -809,8 +809,8 @@ fn export_with(
 fn whole(p: &Project, locations: Locations) -> Project {
     let mut out = p.clone();
     (out.rev, out.edited) = (0, None);
-    out.tracks = Tracks::default();
-    out.markers.clear();
+    *out.tracks_mut() = Tracks::default();
+    out.markers_mut().clear();
     out.media
         .iter_mut()
         .for_each(|m| *m = written(m, locations));
@@ -821,7 +821,7 @@ fn whole(p: &Project, locations: Locations) -> Project {
 }
 
 fn part(p: &Project, name: &str, (a, b): (i64, i64), locations: Locations) -> Result<Project> {
-    let clips: Vec<&Clip> = (p.tracks.iter())
+    let clips: Vec<&Clip> = (p.tracks().iter())
         .flat_map(TrackView::every_clip)
         .filter(|c| exported(c, a, b))
         .collect();
@@ -878,9 +878,9 @@ fn part(p: &Project, name: &str, (a, b): (i64, i64), locations: Locations) -> Re
         nested_end: None,
         offline_ref: p.offline_ref().cloned(),
         tracks: Tracks::default(),
-        marks: Marks::default(),
+        marks: p.marks().within((a, b)),
         markers: Default::default(),
-        subtitles: Default::default(),
+        subtitles: vidcut_edit::ops::subtitles::within(p.subtitles(), (a, b)),
     };
     let timelines: Vec<Timeline> = std::iter::once(timeline)
         .chain(nested.into_iter().cloned())
@@ -889,17 +889,14 @@ fn part(p: &Project, name: &str, (a, b): (i64, i64), locations: Locations) -> Re
         rev: 0,
         edited: None,
         media: MediaPool::of(media).map_err(Error::internal)?,
-        tracks: Tracks::default(),
+        draft: Draft::default(),
         compounds: (p.compounds.iter())
             .filter(|k| compounds.contains(k.id.as_str()))
             .map(|k| written_compound(p, k, locations))
             .collect(),
         nested: Default::default(),
         compound_path: Vec::new(),
-        marks: p.marks.within((a, b)),
         tape_marks: Default::default(),
-        markers: Default::default(),
-        subtitles: vidcut_edit::ops::subtitles::within(&p.subtitles, (a, b)),
         recent: timelines.iter().map(|t| t.id.clone()).collect(),
         timelines: timelines.into(),
         next_id,
@@ -932,7 +929,7 @@ fn tracks_of(
     let rate = p.fps().as_f64();
     let bundled: Vec<&Media> = match locations {
         Locations::Bundle(names) => {
-            let clips = (whole.tracks.iter())
+            let clips = (whole.tracks().iter())
                 .flat_map(TrackView::every_clip)
                 .filter(|c| c.compound.is_some() && exported(c, a, b));
             (p.files_held(clips).into_iter())
@@ -953,7 +950,7 @@ fn tracks_of(
     };
     let (mut video_tracks, mut audio_tracks) = (Vec::new(), Vec::new());
     let mut layered: HashMap<&str, Vec<Value>> = HashMap::new();
-    let over: Vec<(&str, Tracks)> = (whole.tracks.iter())
+    let over: Vec<(&str, Tracks)> = (whole.tracks().iter())
         .map(|t| (t.head.id.as_str(), vidcut_project::layers::rows(t)))
         .collect();
     let mut row = |t: TrackView<'_>| -> Result<Vec<Value>> {
@@ -984,7 +981,7 @@ fn tracks_of(
             layered.entry(id).or_default().push(made);
         }
     }
-    for t in &p.tracks {
+    for t in p.tracks() {
         let mut own = t.bare();
         own.transitions.clear();
         if span.is_some() {
@@ -1011,7 +1008,7 @@ fn tracks_of(
         into.push(otio_track(&name, t.kind, row(t)?, on, meta));
     }
     let markers: Vec<Value> = p
-        .markers
+        .markers()
         .iter()
         .filter(|k| span.is_none() || (a..b).contains(&k.at))
         .map(|k| {
@@ -1158,8 +1155,8 @@ fn stack_for(
         drop_frame: k.counts_drop_frame(),
         ..p.flat_settings()
     });
-    inner.tracks = tracks.clone();
-    inner.marks = k.marks.clone();
+    *inner.tracks_mut() = tracks.clone();
+    *inner.marks_mut() = k.marks.clone();
     inner.media = p.media.clone();
     inner.compounds = p
         .compounds
@@ -1250,7 +1247,7 @@ fn plain_reference(item: &Value) -> Option<Value> {
 fn ties(p: &Project, a: i64, b: i64) -> HashMap<ClipId, i64> {
     let mut by_link: HashMap<u32, Vec<&Clip>> = HashMap::new();
     for c in p
-        .tracks
+        .tracks()
         .iter()
         .flat_map(|t| t.clips)
         .filter(|c| exported(c, a, b))
@@ -2102,7 +2099,7 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
     let (a, b) = span.unwrap_or((0, p.end()));
     let mut notes = Vec::new();
     let mut isolated: Vec<&dyn std::fmt::Display> = Vec::new();
-    for t in &p.tracks {
+    for t in p.tracks() {
         let track_heard = t.voice_isolation.and_then(|v| v.heard()).is_some()
             && t.clips
                 .iter()
@@ -2150,7 +2147,7 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
     ];
     for &(code, what, heard) in clips {
         let named: Vec<ClipId> = p
-            .tracks
+            .tracks()
             .iter()
             .flat_map(|t| t.clips)
             .filter(|c| c.audio.as_ref().is_some_and(heard) && exported(c, a, b))
@@ -2163,7 +2160,7 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
     let push_tracks = |notes: &mut Vec<(&'static str, String)>, checks: &[TrackCheck]| {
         for &(code, what, heard) in checks {
             let named: Vec<&str> = p
-                .tracks
+                .tracks()
                 .iter()
                 .filter(|t| heard(p, *t))
                 .filter(|t| {
@@ -2178,7 +2175,7 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
             }
         }
     };
-    let has_audio = p.tracks.iter().any(|t| {
+    let has_audio = p.tracks().iter().any(|t| {
         t.clips
             .iter()
             .any(|c| c.audio.is_some() && exported(c, a, b))
@@ -2190,7 +2187,7 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
         })],
     );
     let mut dyn_named: Vec<String> = p
-        .tracks
+        .tracks()
         .iter()
         .filter(|t| t.dynamics.as_ref().is_some_and(|d| d.heard()))
         .filter(|t| {
@@ -2212,7 +2209,7 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
         notes.push(("track_dynamics_kept", message));
     }
     let mut fx_named: Vec<String> = p
-        .tracks
+        .tracks()
         .iter()
         .filter(|t| {
             (t.effects_in && t.inserts.iter().any(Insert::heard))
@@ -2263,7 +2260,7 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
         ],
     );
     let mut auto_named: Vec<String> = p
-        .tracks
+        .tracks()
         .iter()
         .filter(|t| !p.followed(*t).is_empty())
         .filter(|t| {
@@ -2285,7 +2282,7 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
         notes.push(("track_automation_kept", message));
     }
     let layered: Vec<&str> = p
-        .tracks
+        .tracks()
         .iter()
         .filter(|t| t.over().flatten().any(|c| exported(c, a, b)))
         .map(|t| t.head.id.as_str())
@@ -2311,7 +2308,7 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
         ],
     );
     let mut send_named: Vec<String> = p
-        .tracks
+        .tracks()
         .iter()
         .filter(|t| !t.sends.is_empty())
         .filter(|t| {
@@ -2350,13 +2347,17 @@ mod unheard_tests {
         f.append("m1", 0, 48);
         let mut p = f.editor.project().clone();
         let a1 = p.track_index("A1").unwrap();
-        p.tracks.head_mut(a1).volume_db = -3.0;
-        p.tracks.head_mut(a1).solo_safe = true;
-        p.tracks.clip_mut(a1, 0).audio.as_mut().unwrap().reverb =
-            Some(vidcut_project::reverb::first());
+        p.tracks_mut().head_mut(a1).volume_db = -3.0;
+        p.tracks_mut().head_mut(a1).solo_safe = true;
+        p.tracks_mut()
+            .clip_mut(a1, 0)
+            .audio
+            .as_mut()
+            .unwrap()
+            .reverb = Some(vidcut_project::reverb::first());
         let a2_id = vidcut_edit::ops::add_track(&mut p, vidcut_project::model::TrackKind::Audio);
         let a2 = p.track_index(&a2_id).unwrap();
-        p.tracks.head_mut(a2).solo = true;
+        p.tracks_mut().head_mut(a2).solo = true;
         assert_eq!(
             unheard(&p, None),
             vec![
@@ -2383,7 +2384,7 @@ mod unheard_tests {
         f.append("m1", 0, 48);
         let mut p = f.editor.project().clone();
         let a1 = p.track_index("A1").unwrap();
-        p.tracks.head_mut(a1).volume_db = -6.0;
+        p.tracks_mut().head_mut(a1).volume_db = -6.0;
         assert!(unheard(&p, Some((48, 96))).is_empty());
     }
 }

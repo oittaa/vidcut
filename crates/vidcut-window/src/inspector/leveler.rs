@@ -197,7 +197,7 @@ mod tests {
             make("c3", Some(switched_on())),
         ]
         .into();
-        p.tracks.push(a1);
+        p.tracks_mut().push(a1);
         let got = reset_targets(&p, &[ClipId::new(1), ClipId::new(2), ClipId::new(3)]);
         assert_eq!(got, vec![ClipId::new(2), ClipId::new(3)]);
     }

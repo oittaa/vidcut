@@ -891,7 +891,7 @@ pub fn black_parts(span: &Span, stats: &PictureStats, share: f64, min: i64) -> V
 
 pub fn boring(p: &Project, boring: i64, jump: i64) -> (Vec<&Clip>, Vec<&Clip>) {
     let clips = p
-        .tracks
+        .tracks()
         .iter()
         .filter(|t| t.kind == TrackKind::Video)
         .flat_map(TrackView::every_clip);

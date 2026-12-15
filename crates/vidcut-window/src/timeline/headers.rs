@@ -177,7 +177,7 @@ impl Workspace {
                 T::Recording => ws.recording_menu(ui, p),
                 T::Summary => ui.label(dim(format!(
                     "{} clips, {}",
-                    p.tracks.iter().map(TrackView::clip_count).sum::<usize>(),
+                    p.tracks().iter().map(TrackView::clip_count).sum::<usize>(),
                     ws.tc(p.end())
                 ))),
                 T::ZoomIn => {
@@ -199,7 +199,7 @@ impl Workspace {
                     r
                 }
                 T::Marks => {
-                    let marks = match (p.marks.mark_in, p.marks.mark_out) {
+                    let marks = match (p.marks().mark_in, p.marks().mark_out) {
                         (None, None) => "no In/Out".to_string(),
                         (a, b) => format!(
                             "In {}  Out {}",
@@ -794,7 +794,7 @@ impl Workspace {
         }
         let shown = lookup::subtitles::shown(p)
             .ok()
-            .map(|i| &p.subtitles[i])
+            .map(|i| &p.subtitles()[i])
             .filter(|t| !t.cues.is_empty());
         if ui
             .add_enabled(
@@ -977,13 +977,13 @@ impl Workspace {
     ) {
         let kind = |x: &TrackView<'_>| x.kind == t.kind;
         let (change, label): (Vec<(&str, bool)>, String) = if keys.alt {
-            let all = p.tracks.iter().filter(kind);
+            let all = p.tracks().iter().filter(kind);
             let change = all.map(|x| (x.head.id.as_str(), x.id == t.id)).collect();
             (change, format!("Auto Select Only {}", t.id))
         } else if keys.shift {
             let on = !t.auto_select;
             let change = p
-                .tracks
+                .tracks()
                 .iter()
                 .filter(kind)
                 .map(|x| (x.head.id.as_str(), on))

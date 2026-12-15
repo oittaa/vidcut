@@ -134,7 +134,7 @@ impl Project {
     }
 
     pub fn clips_using<'a>(&'a self, media: &'a str) -> impl Iterator<Item = &'a Clip> {
-        sheet_clips(&self.tracks).filter(move |c| self.files_held([*c]).contains(&media))
+        sheet_clips(self.tracks()).filter(move |c| self.files_held([*c]).contains(&media))
     }
 
     pub fn timelines_using<'a>(&'a self, media: &'a str) -> impl Iterator<Item = &'a Timeline> {
@@ -148,7 +148,7 @@ impl Project {
 
     pub fn files_used(&self) -> HashSet<&str> {
         let compounds = (self.compounds.iter()).map(|k| self.compound_tracks(k));
-        let sheets = (self.sheets().map(|(_, s)| s.tracks)).chain([&self.tracks]);
+        let sheets = (self.sheets().map(|(_, s)| s.tracks)).chain([self.tracks()]);
         let clips = sheets.chain(compounds).flat_map(sheet_clips);
         (self.files_held(clips).into_iter())
             .chain(

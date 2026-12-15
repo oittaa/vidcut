@@ -48,7 +48,7 @@ fn joined(p: &mut Project, clips: &[ClipId], group: &str) -> Result<()> {
         lookup::grade::whole(p, id)?;
     }
     let clips: HashSet<ClipId> = clips.iter().copied().collect();
-    p.tracks.each_clip(
+    p.tracks_mut().each_clip(
         |c| clips.contains(&c.id),
         |c| c.color_group = Some(group.to_string()),
     );
@@ -89,7 +89,7 @@ pub fn unassign(p: &mut Project, clips: &[ClipId]) -> Result<()> {
         of_clip(p, id)?;
     }
     let clips: HashSet<ClipId> = clips.iter().copied().collect();
-    p.tracks
+    p.tracks_mut()
         .each_clip(|c| clips.contains(&c.id), |c| c.color_group = None);
     Ok(())
 }
@@ -113,7 +113,7 @@ fn left(tracks: &mut Tracks, group: &str) {
 pub fn remove(p: &mut Project, group: &str) -> Result<()> {
     found(p, group)?;
     p.color_groups.retain(|g| g.id != group);
-    left(&mut p.tracks, group);
+    left(&mut p.draft.tracks, group);
     for t in p.timelines.iter_mut() {
         left(&mut t.tracks, group);
         if matches!(&t.clip_filter, vidcut_project::model::ClipFilter::Grouped { group: g } if g == group)
@@ -158,13 +158,13 @@ pub fn collapse(p: &mut Project, clips: &[ClipId]) -> Result<()> {
     for (&id, flat) in clips.iter().zip(&flats) {
         grade::store(p, &GradeOf::Clip(id, 1), flat)?;
     }
-    p.tracks
+    p.tracks_mut()
         .each_clip(|c| seen.contains(&c.id), |c| c.color_group = None);
     Ok(())
 }
 
 pub fn get(p: &Project) -> Value {
-    let mut clips: Vec<&Clip> = (p.tracks.every_clip())
+    let mut clips: Vec<&Clip> = (p.tracks().every_clip())
         .filter(|c| c.color_group.is_some())
         .collect();
     clips.sort_by_key(|c| c.start);

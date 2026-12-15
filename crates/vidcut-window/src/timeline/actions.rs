@@ -495,7 +495,7 @@ impl TimelineView {
             }
             self.chosen = (sel.clips.clone(), sel.cues.clone());
         }
-        let tracks = snap.project().map_or(0, |p| p.tracks.len());
+        let tracks = snap.project().map_or(0, |p| p.tracks().len());
         if tracks < self.tracks {
             self.set_edit(None);
             self.dynamic = None;

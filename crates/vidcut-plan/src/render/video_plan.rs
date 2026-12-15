@@ -102,7 +102,7 @@ pub(super) fn planned_video(
 }
 
 pub(super) fn lanes_of<'a>(p: &'a Project, within: Option<&'a Within>) -> Vec<VideoLane<'a>> {
-    (p.tracks.iter().enumerate())
+    (p.tracks().iter().enumerate())
         .filter(|(_, t)| t.kind == TrackKind::Video)
         .map(|(i, t)| VideoLane {
             track: t,

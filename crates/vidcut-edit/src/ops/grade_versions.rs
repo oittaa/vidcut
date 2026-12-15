@@ -51,7 +51,7 @@ fn word(kind: VersionKind) -> &'static str {
 fn listed(p: &Project, id: ClipId) -> Result<GradeVersions> {
     whole(p, id)?;
     let (ti, ci) = locate(p, id)?;
-    Ok(p.tracks.at(ti).clips[ci]
+    Ok(p.tracks().at(ti).clips[ci]
         .versions
         .clone()
         .unwrap_or_else(lone))
@@ -62,13 +62,13 @@ fn put(p: &mut Project, id: ClipId, v: GradeVersions) -> Result<()> {
     let named = |x: &GradeVersion| x.name.is_empty() || x.name == "Version 1";
     let first = |x: &GradeVersion| named(x) && !x.render_disabled && !x.flat_pass;
     let alone = !v.remote && v.local.len() == 1 && first(&v.local[0]);
-    p.tracks.clip_mut(ti, ci).versions = (!alone).then_some(v);
+    p.tracks_mut().clip_mut(ti, ci).versions = (!alone).then_some(v);
     Ok(())
 }
 
 fn source(p: &Project, id: ClipId) -> Result<MediaNo> {
     let (ti, ci) = locate(p, id)?;
-    let media = &p.tracks.at(ti).clips[ci].media;
+    let media = &p.tracks().at(ti).clips[ci].media;
     match p.media.no(media) {
         Some(i) => Ok(i),
         None => Err(Error::invalid(format!(
@@ -355,7 +355,7 @@ pub fn rendered_with(p: &mut Project, id: ClipId, (kind, n): (VersionKind, usize
     if kind_of(&v) == kind && v.current == n {
         return Ok(());
     }
-    p.tracks.heads_mut().for_each(|t| t.locked = false);
+    p.tracks_mut().heads_mut().for_each(|t| t.locked = false);
     load(p, &[id], n, Some(kind))
 }
 
@@ -534,7 +534,7 @@ impl Shared {
 
 fn remote_kept(p: &mut Project, id: ClipId, m: MediaNo, shared: &mut Shared) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
-    let own = (p.tracks.at(ti).clips[ci].versions.as_ref())
+    let own = (p.tracks().at(ti).clips[ci].versions.as_ref())
         .filter(|v| v.remote)
         .map(|v| v.current - 1);
     let mut gone = vec![true; p.media[m].remote_versions.len()];
@@ -649,7 +649,7 @@ pub fn step(p: &mut Project, clips: &[ClipId], forward: bool) -> Result<()> {
 
 fn graded(p: &Project, remote: bool) -> Vec<ClipId> {
     let mut out: Vec<(i64, usize, ClipId)> = Vec::new();
-    for (ti, t) in p.tracks.iter().enumerate() {
+    for (ti, t) in p.tracks().iter().enumerate() {
         for c in &t.clips {
             let fits = whole(p, c.id).is_ok() && (!remote || p.media(&c.media).is_some());
             if fits {

@@ -23,7 +23,7 @@ pub(super) struct VcaTracksUi {
 
 fn member_count(p: &Project, id: &str) -> usize {
     let tracks = p
-        .tracks
+        .tracks()
         .iter()
         .filter(|t| t.has_sound() && t.vca.as_deref() == Some(id))
         .count();

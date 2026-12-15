@@ -297,7 +297,15 @@ struct StripesFrom {
 }
 
 fn stripe_row<'a>(p: &'a Project, rows: &'a Rows, s: &Stripe) -> Option<&'a str> {
-    let on = || Some(p.tracks.at(p.tracks.find(s.clip)?.track).head.id.as_str());
+    let on = || {
+        Some(
+            p.tracks()
+                .at(p.tracks().find(s.clip)?.track)
+                .head
+                .id
+                .as_str(),
+        )
+    };
     rows.bands.row(p, s.clip).or_else(on)
 }
 
@@ -478,7 +486,7 @@ pub(crate) fn heard(
             if mode.0 == DynamicMode::Slip {
                 return slip_heard(&now, c, end_edge, speed);
             }
-            let t = now.tracks.at(now.find_clip(c.id)?.0);
+            let t = now.tracks().at(now.find_clip(c.id)?.0);
             let beside = match end_edge {
                 true => t.clips.starting(c.end()),
                 false => t.clips.ending(c.start),
@@ -543,14 +551,14 @@ fn slip_heard(
         false => c.start,
     };
     let mut q = p.clone();
-    for ti in 0..q.tracks.len() {
-        q.tracks.clips_mut(ti).retain(|x| x.id == c.id);
-        q.tracks.head_mut(ti).transitions.clear();
+    for ti in 0..q.tracks().len() {
+        q.tracks_mut().clips_mut(ti).retain(|x| x.id == c.id);
+        q.tracks_mut().head_mut(ti).transitions.clear();
     }
     let media = q.media(&c.media).map_or(0, |m| q.media_frames(m));
     let room = slip_room(media, c.speed_at(edge_frame), c.duration);
     if let Some((ti, ci)) = q.find_clip(c.id) {
-        q.tracks.clip_mut(ti, ci).start += room;
+        q.tracks_mut().clip_mut(ti, ci).start += room;
     }
     let (edge, dir) = match speed > 0.0 {
         true => (model::Edge::Head, -1),
@@ -706,7 +714,7 @@ impl Workspace {
         let others = self.project().is_some_and(|p| {
             d.cut().any(|s| {
                 let own = p.find_clip(s.clip).map(|(ti, _)| ti);
-                p.tracks.iter().enumerate().any(|(ti, t)| {
+                p.tracks().iter().enumerate().any(|(ti, t)| {
                     Some(ti) != own && !t.locked && t.clips.any_within(s.start, s.end)
                 })
             })

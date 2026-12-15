@@ -68,7 +68,7 @@ fn project_change_diffs_marker_and_still_and_round_trips() {
     });
 
     let mut edited = base.clone();
-    edited.markers.push(Marker {
+    edited.markers_mut().push(Marker {
         id: "k1".into(),
         at: 12,
         duration: 1,
@@ -310,7 +310,7 @@ fn edit_paste_exact_tracks_ignores_auto_select_off() {
     let pasted = f.editor.apply(paste, &f.env, None).unwrap();
     let id = ClipId::deserialize(&pasted.result["clips"][0]).unwrap();
     let (ti, _) = f.editor.project().find_clip(id).unwrap();
-    assert_eq!(f.editor.project().tracks.at(ti).id, "V2");
+    assert_eq!(f.editor.project().tracks().at(ti).id, "V2");
 }
 
 #[test]

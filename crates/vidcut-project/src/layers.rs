@@ -123,7 +123,7 @@ fn fade_spans(c: &Clip) -> Vec<(i64, i64)> {
 type Part = (Clip, i64, i64);
 
 fn flat(p: &mut Project, ti: usize, under: bool) -> (Vec<Clip>, Vec<Clip>) {
-    let t = p.tracks.at(ti);
+    let t = p.tracks().at(ti);
     let mut todo: Vec<(Part, Vec<Part>)> = Vec::new();
     for (k, ci, x, y) in showing(t) {
         let c = row(t, k)[ci].clone();
@@ -184,12 +184,12 @@ fn kept(t: TrackView<'_>, heard: &[Clip]) -> Transitions {
 }
 
 pub fn flatten_track(p: &mut Project, ti: usize, under: bool) {
-    if p.tracks.at(ti).layers.is_empty() {
+    if p.tracks().at(ti).layers.is_empty() {
         return;
     }
     let (heard, lower) = flat(p, ti, under);
-    let transitions = kept(p.tracks.at(ti), &heard);
-    let mut t = p.tracks.track_mut(ti);
+    let transitions = kept(p.tracks().at(ti), &heard);
+    let mut t = p.tracks_mut().track_mut(ti);
     t.set_layers(Vec::new());
     t.clips().replace(heard);
     if !lower.is_empty() {
@@ -199,11 +199,11 @@ pub fn flatten_track(p: &mut Project, ti: usize, under: bool) {
 }
 
 pub fn heard(p: &Project) -> Option<Project> {
-    if p.tracks.iter().all(|t| t.layers.is_empty()) {
+    if p.tracks().iter().all(|t| t.layers.is_empty()) {
         return None;
     }
     let mut out = p.clone();
-    for ti in 0..out.tracks.len() {
+    for ti in 0..out.tracks().len() {
         flatten_track(&mut out, ti, false);
     }
     Some(out)
@@ -228,23 +228,24 @@ pub fn rows(t: TrackView<'_>) -> Tracks {
 
 pub fn flattened(p: &Project) -> Option<Project> {
     let any = |ts: &Tracks| ts.iter().any(|t| !t.layers.is_empty());
-    if !any(&p.tracks) && !p.compounds.iter().any(|k| any(&k.tracks)) {
+    if !any(p.tracks()) && !p.compounds.iter().any(|k| any(&k.tracks)) {
         return None;
     }
     let mut out = p.clone();
-    for ti in 0..out.tracks.len() {
+    for ti in 0..out.tracks().len() {
         flatten_track(&mut out, ti, true);
     }
+    let open = p.checked_out_compound();
     for k in 0..out.compounds.len() {
-        if !any(&out.compounds[k].tracks) {
+        if Some(out.compounds[k].id.as_str()) == open || !any(&out.compounds[k].tracks) {
             continue;
         }
         let mut tracks = std::mem::take(&mut out.compounds[k].tracks);
-        std::mem::swap(&mut out.tracks, &mut tracks);
-        for ti in 0..out.tracks.len() {
+        std::mem::swap(out.tracks_mut(), &mut tracks);
+        for ti in 0..out.tracks().len() {
             flatten_track(&mut out, ti, true);
         }
-        std::mem::swap(&mut out.tracks, &mut tracks);
+        std::mem::swap(out.tracks_mut(), &mut tracks);
         out.compounds[k].tracks = tracks;
     }
     Some(out)

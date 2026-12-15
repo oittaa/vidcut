@@ -221,7 +221,7 @@ impl Workspace {
             return Vec::new();
         };
         let at = self.snap.timeline.position;
-        p.tracks
+        p.tracks()
             .iter()
             .filter(|t| t.kind == TrackKind::Audio && !t.locked)
             .filter_map(|t| t.clips.under(at))
@@ -239,7 +239,7 @@ impl Workspace {
             .copied()
             .filter(|&id| {
                 p.find_clip(id).is_some_and(|(ti, _)| {
-                    p.tracks.at(ti).format.channels() <= vidcut_project::reverb::MOST_CHANNELS
+                    p.tracks().at(ti).format.channels() <= vidcut_project::reverb::MOST_CHANNELS
                 })
             })
             .collect()
@@ -290,12 +290,12 @@ impl Workspace {
             self.sound.enabled_plugins()
         };
         let has_video_track = self.project().is_some_and(|p| {
-            p.tracks
+            p.tracks()
                 .iter()
                 .any(|t| t.kind == TrackKind::Video && t.has_clips())
         });
         let has_audio_track = self.project().is_some_and(|p| {
-            p.tracks
+            p.tracks()
                 .iter()
                 .any(|t| t.kind == TrackKind::Audio && t.has_clips())
         });

@@ -164,7 +164,7 @@ impl Workspace {
         let upper = upper_height(&p, self.one_timeline());
         let edit_rows = self.desk.page == Page::Edit;
         let rows: f32 = p
-            .tracks
+            .tracks()
             .iter()
             .map(|t| match t.kind {
                 _ if edit_rows => self.row_height(t),
@@ -173,7 +173,7 @@ impl Workspace {
                 _ => LOWER_ROWS[1],
             })
             .sum::<f32>()
-            + self.subtitle_row().unwrap_or(0.0) * p.subtitles.len() as f32;
+            + self.subtitle_row().unwrap_or(0.0) * p.subtitles().len() as f32;
         let bar = if p.compound_path.is_empty() {
             0.0
         } else {
@@ -1200,7 +1200,7 @@ impl crate::timeline::TimelineView {
             }
             Some(&Gesture::Roll { outgoing, .. }) => {
                 let incoming = p.find_clip(outgoing).and_then(|(ti, ci)| {
-                    let t = p.tracks.at(ti);
+                    let t = p.tracks().at(ti);
                     t.clips.starting(t.clips[ci].end())
                 });
                 std::iter::once(outgoing)

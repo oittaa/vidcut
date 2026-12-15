@@ -268,7 +268,7 @@ fn settled(p: &mut Project, ids: &[KeyHolder], number: Number) -> Result<()> {
     if let Number::Title(_) = number {
         for id in ids {
             let (ti, ci) = located(p, id)?;
-            if let Some(t) = p.tracks.clip_mut(ti, ci).title.as_mut() {
+            if let Some(t) = p.tracks_mut().clip_mut(ti, ci).title.as_mut() {
                 *t = super::titles::checked(t)?;
             }
         }
@@ -279,7 +279,7 @@ fn settled(p: &mut Project, ids: &[KeyHolder], number: Number) -> Result<()> {
     };
     for id in ids {
         let (ti, ci) = located(p, id)?;
-        let picture = p.tracks.content_mut(ti, ci).picture.as_mut();
+        let picture = p.tracks_mut().content_mut(ti, ci).picture.as_mut();
         if let Some(e) = picture.and_then(|x| x.effects.get_mut(q.effect)) {
             *e = super::picture::effect_checked(e)?;
         }
@@ -300,9 +300,9 @@ fn number_mut<'a>(
     number: Number,
 ) -> Result<(Channel<'a>, Clip)> {
     let (ti, ci) = located(p, id)?;
-    let shape = p.tracks.at(ti).clips[ci].clone();
+    let shape = p.tracks().at(ti).clips[ci].clone();
     let channel = number
-        .channel_mut(p.tracks.content_mut(ti, ci))
+        .channel_mut(p.tracks_mut().content_mut(ti, ci))
         .ok_or_else(|| Error::invalid(format!("{id} {}", number.missing())))?;
     Ok((channel, shape))
 }
@@ -705,7 +705,7 @@ pub fn list(p: &Project, ids: Option<&[KeyHolder]>) -> Result<Value> {
     let mut clips = Vec::new();
     let named: Option<HashSet<&KeyHolder>> = ids.map(|ids| ids.iter().collect());
     let wants = |id: &KeyHolder| named.as_ref().is_none_or(|ids| ids.contains(id));
-    for t in &p.tracks {
+    for t in p.tracks() {
         for c in t.every_clip() {
             let id = KeyHolder::Clip(c.id);
             let wanted = wants(&id);
@@ -800,7 +800,7 @@ pub fn list(p: &Project, ids: Option<&[KeyHolder]>) -> Result<Value> {
             }
         }
     }
-    for t in &p.subtitles {
+    for t in p.subtitles() {
         for q in &t.cues {
             let id = KeyHolder::Cue(q.id.clone());
             if wants(&id)
@@ -1637,7 +1637,7 @@ fn owned_picture<'a>(
         ));
     }
     let (ti, ci) = located(p, id)?;
-    let Some(c) = p.tracks.at(ti).clips.get(ci) else {
+    let Some(c) = p.tracks().at(ti).clips.get(ci) else {
         return Err(Error::not_found(format!("no clip {id}")));
     };
     if text {
@@ -1664,7 +1664,7 @@ fn owned_picture<'a>(
 
 fn title_mut<'a>(p: &'a mut Project, id: &KeyHolder) -> Option<&'a mut Title> {
     let (ti, ci) = p.find_clip(clip_id(id)?)?;
-    p.tracks.content_mut(ti, ci).title.as_mut()
+    p.tracks_mut().content_mut(ti, ci).title.as_mut()
 }
 
 fn bends(c: KeyOwner<'_>, (v, text): Held) -> bool {
@@ -1685,11 +1685,11 @@ fn save(p: &mut Project, id: &KeyHolder, text: bool, picture: &Picture) -> Resul
         && let Some((ti, ci)) = cue_id(id).and_then(|q| p.find_cue(q))
     {
         super::subtitles::unlocked(p, ti)?;
-        p.subtitles[ti].cues[ci].picture = super::picture::checked(picture)?;
+        p.subtitles_mut()?[ti].cues[ci].picture = super::picture::checked(picture)?;
         return Ok(());
     }
     let (ti, ci) = at?;
-    let mut c = p.tracks.clip_mut(ti, ci);
+    let mut c = p.tracks_mut().clip_mut(ti, ci);
     let Some(mut t) = c.title.clone().filter(|_| text) else {
         c.picture = super::picture::checked(picture)?;
         return Ok(());

@@ -17,7 +17,7 @@ pub fn id_of(p: &Project, query: &str) -> Result<String> {
 
 fn sheet_tracks<'a>(p: &'a Project, t: &'a Timeline) -> &'a Tracks {
     match p.checked_out_timeline() == Some(t.id.as_str()) {
-        true => &p.tracks,
+        true => p.tracks(),
         false => &t.tracks,
     }
 }
@@ -51,7 +51,6 @@ pub(crate) fn offline(p: &mut Project, ids: &[String]) {
     if !vidcut_project::edited::tracks(p).any(|(_, t)| held(t)) {
         return;
     }
-    p.check_in();
     let lost = |tracks: &mut Tracks| {
         if !held(tracks) {
             return;
@@ -97,7 +96,7 @@ pub(crate) fn offline(p: &mut Project, ids: &[String]) {
     for k in p.compounds.iter_mut() {
         lost(&mut k.tracks);
     }
-    p.check_out();
+    lost(&mut p.draft.tracks);
 }
 
 fn free_name(p: &Project, name: &str) -> String {
@@ -114,6 +113,7 @@ fn free_name(p: &Project, name: &str) -> String {
 pub fn adopted(p: &mut Project, bin: &str) -> BTreeMap<String, String> {
     let found: Vec<Compound> = (p.compounds.iter())
         .filter(|k| !k.tracks.is_empty())
+        .filter(|k| !p.compound_path.iter().any(|oc| oc.compound == k.id))
         .filter(|k| {
             (k.kept_otio.as_deref()).is_some_and(vidcut_project::otio_json::is_timeline_stack)
         })
@@ -123,7 +123,6 @@ pub fn adopted(p: &mut Project, bin: &str) -> BTreeMap<String, String> {
     if found.is_empty() {
         return ids;
     }
-    p.check_in();
     for k in found {
         let mut t = p.new_timeline(free_name(p, &k.name), bin.to_string());
         let usual = TimelineSettings::of(&p.settings);
@@ -167,7 +166,7 @@ pub fn adopted(p: &mut Project, bin: &str) -> BTreeMap<String, String> {
     for k in p.compounds.iter_mut() {
         renamed(&mut k.tracks);
     }
-    p.check_out();
+    renamed(&mut p.draft.tracks);
     synced(p);
     ids
 }

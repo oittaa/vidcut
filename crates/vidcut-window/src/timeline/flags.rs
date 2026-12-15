@@ -116,7 +116,7 @@ impl Workspace {
     pub(crate) fn select_by_flag_menu(&mut self, ui: &mut egui::Ui, p: &Project) {
         for c in MARKER_COLORS {
             if ui.button(theme::color_title(c)).clicked() {
-                let clips: Vec<ClipId> = (p.tracks.low_clips())
+                let clips: Vec<ClipId> = (p.tracks().low_clips())
                     .filter(|k| {
                         (p.pooled(&k.media)).is_some_and(|m| m.flags.iter().any(|f| f == c))
                     })

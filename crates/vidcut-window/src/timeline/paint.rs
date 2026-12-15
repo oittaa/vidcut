@@ -279,10 +279,10 @@ pub(super) fn ruler(
         t += s;
     }
     let colors = theme::colors();
-    if p.marks.audio.is_some() {
+    if p.marks().audio.is_some() {
         for (pair, color, y) in [
-            (p.marks.video(), marker_color("blue"), rect.center().y),
-            (p.marks.audio(), marker_color("green"), rect.bottom()),
+            (p.marks().video(), marker_color("blue"), rect.center().y),
+            (p.marks().audio(), marker_color("green"), rect.bottom()),
         ] {
             if pair.mark_in.is_none() && pair.mark_out.is_none() {
                 continue;
@@ -307,17 +307,17 @@ pub(super) fn ruler(
                 }
             }
         }
-    } else if p.marks.mark_in.is_some() || p.marks.mark_out.is_some() {
-        let x0 = scale.xf(p.marks.mark_in.unwrap_or(0));
-        let x1 = scale.xf(p.marks.mark_out.unwrap_or(p.end()));
+    } else if p.marks().mark_in.is_some() || p.marks().mark_out.is_some() {
+        let x0 = scale.xf(p.marks().mark_in.unwrap_or(0));
+        let x1 = scale.xf(p.marks().mark_out.unwrap_or(p.end()));
         painter.rect_filled(
             Rect::from_x_y_ranges(x0..=x1, (rect.bottom() - 6.0)..=rect.bottom()),
             CornerRadius::ZERO,
             colors.text_dim.gamma_multiply(0.8),
         );
         for (x, left) in [
-            (p.marks.mark_in.map(|_| x0), true),
-            (p.marks.mark_out.map(|_| x1), false),
+            (p.marks().mark_in.map(|_| x0), true),
+            (p.marks().mark_out.map(|_| x1), false),
         ] {
             if let Some(x) = x {
                 let w = if left { 7.0 } else { -7.0 };
@@ -334,7 +334,7 @@ pub(super) fn ruler(
         let top = rect.bottom() - super::geometry::MARK_BAND;
         preview_mark(painter, scale.xf(f), top, rect.bottom() - 1.0);
     }
-    if let Some(stage) = stage.filter(|_| !p.markers.is_empty()) {
+    if let Some(stage) = stage.filter(|_| !p.markers().is_empty()) {
         let spot = Spot {
             painter,
             tr: &TrackRect::new(rect, 1.0),
@@ -342,11 +342,11 @@ pub(super) fn ruler(
             trims: false,
             flags: if compact { board::COMPACT } else { 0 },
         };
-        let same = |was: &SharedVec<Marker>| SharedVec::ptr_eq(was, &p.markers);
+        let same = |was: &SharedVec<Marker>| SharedVec::ptr_eq(was, p.markers());
         stage.items(spot, Of::Markers, same, || {
-            let items = (p.markers.iter())
+            let items = (p.markers().iter())
                 .map(|k| Item::marker(k.at, marker_color(&k.color), !k.note.is_empty()));
-            (p.markers.clone(), items.collect())
+            (p.markers().clone(), items.collect())
         });
     }
     if let Some(s) = smart {
@@ -608,7 +608,7 @@ struct Drawn<'a> {
 
 impl<'a> Drawn<'a> {
     fn lay(&self, stage: &mut Stage<'_>, clips: Vec<usize>) -> Vec<Laid<'a>> {
-        let found = |no| Some((no, self.p.tracks.numbered(no)?));
+        let found = |no| Some((no, self.p.tracks().numbered(no)?));
         let clips = clips.into_iter().filter_map(found);
         clips.map(|(no, c)| self.laid(stage, no, c)).collect()
     }
@@ -636,7 +636,7 @@ impl<'a> Drawn<'a> {
         );
         let near = |k: &&Marker| (a..=b).contains(&k.at);
         let markers: Vec<&Marker> = match view {
-            ClipView::ColorStrip => self.p.markers.iter().filter(near).collect(),
+            ClipView::ColorStrip => self.p.markers().iter().filter(near).collect(),
             _ => Vec::new(),
         };
         stage.written(self.painter, |pen| {
@@ -673,7 +673,7 @@ impl<'a> Drawn<'a> {
         if !self.look.status {
             return;
         }
-        let found = |&(no, silent)| Some((no, silent, self.p.tracks.numbered(no)?));
+        let found = |&(no, silent)| Some((no, silent, self.p.tracks().numbered(no)?));
         let sounds: Vec<_> = (sounds.iter().filter_map(found))
             .map(|(no, silent, c)| (self.detail(stage, no, c), silent, c))
             .collect();
@@ -735,7 +735,7 @@ impl<'a> Drawn<'a> {
         stage.items(self.spot(), of, same, || {
             let clips = spans().into_iter();
             let items = clips
-                .flat_map(|(no, span)| key_items(self.p.tracks.by_no(no), no, span, bent))
+                .flat_map(|(no, span)| key_items(self.p.tracks().by_no(no), no, span, bent))
                 .collect();
             let from = KeysFrom {
                 rows: rows.clone(),
@@ -754,7 +754,7 @@ impl<'a> Drawn<'a> {
         let least = (LEAST_NARROW / scale.ppf).ceil() as i32;
         for x in places.into_iter().filter(|x| x.end - x.start >= least) {
             let keyed = |c: &&Clip| c.audio.as_ref().is_some_and(|a| a.is_keyed());
-            let Some(c) = self.p.tracks.numbered(x.clip()).filter(keyed) else {
+            let Some(c) = self.p.tracks().numbered(x.clip()).filter(keyed) else {
                 continue;
             };
             let Some(band) = sound_band(&self.room(c), scale, c) else {

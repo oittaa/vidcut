@@ -12,7 +12,7 @@ const DEFAULT_SECS: f64 = 3.0;
 pub fn places<'a>(p: &Project, ids: &'a [String]) -> HashMap<&'a str, (usize, usize)> {
     let wanted: HashSet<&'a str> = ids.iter().map(String::as_str).collect();
     let mut at = HashMap::new();
-    for (ti, t) in p.subtitles.iter().enumerate() {
+    for (ti, t) in p.subtitles().iter().enumerate() {
         for (ci, c) in t.cues.iter().enumerate() {
             if let Some(&id) = wanted.get(c.id.as_str()) {
                 at.entry(id).or_insert((ti, ci));
@@ -193,12 +193,12 @@ fn checked_words_style(w: &SubtitleWords) -> Result<SubtitleWords> {
 }
 
 pub fn shown(p: &Project) -> Result<usize> {
-    p.subtitles
+    p.subtitles()
         .iter()
         .position(|t| t.shown)
-        .or_else(|| (p.subtitles.len() == 1).then_some(0))
+        .or_else(|| (p.subtitles().len() == 1).then_some(0))
         .ok_or_else(|| {
-            Error::usage(if p.subtitles.is_empty() {
+            Error::usage(if p.subtitles().is_empty() {
                 "the project has no subtitle track".to_string()
             } else {
                 "no subtitle track is shown; name one with track".to_string()
@@ -248,7 +248,7 @@ pub fn copy_cues(p: &Project, ids: &[String]) -> Result<Copied<Vec<TrackCue>>> {
     let cues = (ids.iter())
         .map(|id| {
             let (ti, ci) = find_in(&at, id)?;
-            let t = &p.subtitles[ti];
+            let t = &p.subtitles()[ti];
             Ok(TrackCue {
                 track: t.id.clone(),
                 cue: t.cues[ci].clone(),
@@ -259,10 +259,10 @@ pub fn copy_cues(p: &Project, ids: &[String]) -> Result<Copied<Vec<TrackCue>>> {
 }
 
 pub fn usual_track(p: &Project) -> Option<usize> {
-    p.subtitles
+    p.subtitles()
         .iter()
         .position(|t| t.shown)
-        .or((!p.subtitles.is_empty()).then_some(0))
+        .or((!p.subtitles().is_empty()).then_some(0))
 }
 
 pub fn default_length(p: &Project) -> i64 {

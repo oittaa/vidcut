@@ -348,7 +348,7 @@ mod tests {
         let mut p = Project::new(Settings::default());
         crate::ops::timelines::new(&mut p, &Default::default()).unwrap();
         if p.track("A1").is_none() {
-            p.tracks.push(vidcut_project::model::Track::new(
+            p.tracks_mut().push(vidcut_project::model::Track::new(
                 "A1",
                 vidcut_project::model::TrackKind::Audio,
             ));

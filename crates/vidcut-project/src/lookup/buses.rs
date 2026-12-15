@@ -9,7 +9,7 @@ pub fn list(p: &Project) -> Value {
             let id = b.id();
             let audio = |of: &dyn Fn(TrackView<'_>) -> bool| -> Vec<String> {
                 match p.compound_path.is_empty() {
-                    true => (p.tracks.iter())
+                    true => (p.tracks().iter())
                         .filter(|t| t.kind == TrackKind::Audio && of(*t))
                         .map(|t| t.id.clone())
                         .collect(),

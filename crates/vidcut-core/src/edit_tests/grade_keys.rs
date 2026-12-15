@@ -18,7 +18,7 @@ fn grade_key_ops_include_node_effect_keyframes_and_align_y() {
     fx.put_point(EffectValue::Center, 20, [0.8, 0.7]);
     g.nodes[0].effect = Some(fx);
     let (ti, ci) = p.find_clip(cid).unwrap();
-    p.tracks.clip_mut(ti, ci).picture = Some(
+    p.tracks_mut().clip_mut(ti, ci).picture = Some(
         Picture {
             grade: Some(g),
             ..Picture::default()

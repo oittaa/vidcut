@@ -62,7 +62,7 @@ pub fn list(p: &Project, track: Option<&str>) -> Result<Value> {
     let targets: Vec<Strip<'_>> = match track {
         Some(id) => vec![target(p, id)?],
         None => p
-            .tracks
+            .tracks()
             .iter()
             .filter(|t| t.kind == TrackKind::Audio)
             .map(Strip::from)
@@ -107,7 +107,11 @@ pub fn button(p: &mut Project, on: bool, at: i64) -> Result<()> {
         for v in &mut open.vcas {
             TargetMut::Vca(v).keep(Clear::Hold(at));
         }
-        for t in p.tracks.heads_mut().filter(|t| t.kind == TrackKind::Audio) {
+        for t in p
+            .tracks_mut()
+            .heads_mut()
+            .filter(|t| t.kind == TrackKind::Audio)
+        {
             TargetMut::Track(t).keep(Clear::Hold(at));
         }
     }
@@ -459,7 +463,7 @@ impl Before {
     pub fn of(p: &Project) -> Option<Self> {
         following(p).then(|| Self {
             timeline: p.timeline().map(|t| t.id.clone()),
-            tracks: p.tracks.clone(),
+            tracks: p.tracks().clone(),
         })
     }
 }
@@ -718,12 +722,12 @@ pub fn follow(before: &Before, p: &mut Project) {
     if !following(p)
         || open != before.timeline.as_deref()
         || before.tracks.iter().all(|t| t.automation.is_empty())
-        || before.tracks.unmoved(&p.tracks)
+        || before.tracks.unmoved(p.tracks())
     {
         return;
     }
     let olds = sound(&before.tracks);
-    let news = sound(&p.tracks);
+    let news = sound(p.tracks());
     let mut base: HashMap<&str, TrackView<'_>> =
         (news.iter()).map(|t| (t.id.as_str(), *t)).collect();
     let mut old: Vec<(&str, &Clip)> = Vec::new();
@@ -810,7 +814,11 @@ pub fn follow(before: &Before, p: &mut Project) {
         });
         moving || dropped
     };
-    for t in p.tracks.heads_mut().filter(|t| t.kind == TrackKind::Audio) {
+    for t in p
+        .tracks_mut()
+        .heads_mut()
+        .filter(|t| t.kind == TrackKind::Audio)
+    {
         for param in Param::ALL {
             t.automation
                 .points_mut(param)
@@ -855,8 +863,8 @@ pub fn pasted(p: &mut Project, clips: &[TrackClip], ids: &[ClipId]) {
         let Some((ti, ci)) = p.find_clip(id) else {
             continue;
         };
-        let at = span(&p.tracks.at(ti).clips[ci]);
-        let t = p.tracks.head_mut(ti);
+        let at = span(&p.tracks().at(ti).clips[ci]);
+        let t = p.tracks_mut().head_mut(ti);
         if t.kind != TrackKind::Audio {
             continue;
         }

@@ -24,7 +24,7 @@ pub fn list(p: &Project) -> Value {
 
 pub(crate) fn members(p: &Project, id: &str) -> Vec<String> {
     let on = |vca: &Option<String>| vca.as_deref() == Some(id);
-    let mut out: Vec<String> = (p.tracks.iter())
+    let mut out: Vec<String> = (p.tracks().iter())
         .filter(|t| on(&t.vca))
         .map(|t| t.id.clone())
         .collect();
@@ -50,7 +50,7 @@ pub fn assign(p: &mut Project, strip: &str, vca: Option<&str>) -> Result<()> {
         )));
     }
     let member = match (p.track_index(strip), Vca::number_of(strip)) {
-        (Some(i), _) if p.tracks.at(i).kind == TrackKind::Video => {
+        (Some(i), _) if p.tracks().at(i).kind == TrackKind::Video => {
             return Err(Error::invalid(format!(
                 "{strip} is a video track: it has no sound"
             )));
@@ -66,7 +66,7 @@ pub fn assign(p: &mut Project, strip: &str, vca: Option<&str>) -> Result<()> {
         ),
     };
     let (old, own) = match member {
-        Member::Track(i) => (p.tracks.at(i).vca.clone(), p.tracks.at(i).volume_db),
+        Member::Track(i) => (p.tracks().at(i).vca.clone(), p.tracks().at(i).volume_db),
         Member::Bus(i) => (buses[i].vca.clone(), buses[i].volume_db),
         Member::Vca(n) => {
             let at = made(&mut vcas, n);
@@ -99,7 +99,7 @@ pub fn assign(p: &mut Project, strip: &str, vca: Option<&str>) -> Result<()> {
         return Err(Error::invalid(why));
     }
     if let Member::Track(i) = member {
-        let t = p.tracks.head_mut(i);
+        let t = p.tracks_mut().head_mut(i);
         (t.vca, t.volume_db) = (on, kept);
     }
     if let Member::Bus(_) = member {

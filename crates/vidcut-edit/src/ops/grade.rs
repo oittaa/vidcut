@@ -434,7 +434,7 @@ pub fn frame_of(p: &Project, of: &GradeOf, at: i64) -> Result<i64> {
         None => Ok(at),
         Some(id) => {
             let (ti, ci) = locate(p, id)?;
-            Ok(p.tracks.at(ti).clips[ci].content_at(at))
+            Ok(p.tracks().at(ti).clips[ci].content_at(at))
         }
     }
 }
@@ -497,9 +497,9 @@ pub fn store(p: &mut Project, of: &GradeOf, grade: &Grade) -> Result<()> {
 pub fn put_whole(p: &mut Project, id: ClipId, mut grade: Grade) -> Result<()> {
     checked(&grade)?;
     let (ti, ci) = locate(p, id)?;
-    super::grade_mattes::fit(p, &p.tracks.at(ti).clips[ci], &mut grade);
+    super::grade_mattes::fit(p, &p.tracks().at(ti).clips[ci], &mut grade);
     let grade = (!grade.is_usual(p.frame_size())).then_some(grade);
-    let mut c = p.tracks.clip_mut(ti, ci);
+    let mut c = p.tracks_mut().clip_mut(ti, ci);
     let mut picture = c.picture.take().unwrap_or_default();
     picture.grade = grade;
     c.picture = picture.into_inner().stored();
@@ -528,7 +528,7 @@ pub fn count_layers(p: &mut Project, count: usize) {
             |c| c.grades_mut().for_each(|g| g.counted(count, frame)),
         );
     };
-    counted(&mut p.tracks);
+    counted(&mut p.draft.tracks);
     for t in &mut p.timelines {
         counted(&mut t.tracks);
     }

@@ -14,7 +14,7 @@ fn fixed(p: &Project, mut export: ExportParams) -> Result<(String, ExportParams)
     let end = top.end();
     let (a, b) = match &export.range {
         Some(r) => top.time_context(None).range(r)?,
-        None => match (top.marks.mark_in, top.marks.mark_out) {
+        None => match (top.marks().mark_in, top.marks().mark_out) {
             (Some(i), Some(o)) => (i, o),
             _ => (0, end),
         },

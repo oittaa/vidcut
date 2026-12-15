@@ -71,7 +71,7 @@ fn lens_looks_and_keyed_analyze_match_trimmed_and_middle_frames() {
         .unwrap_or_default();
     pic_with_comp.composition = Some(comp);
     let (ti, ci) = with_comp.find_clip(cid).unwrap();
-    with_comp.tracks.clip_mut(ti, ci).picture =
+    with_comp.tracks_mut().clip_mut(ti, ci).picture =
         Some(vidcut_project::shared::Shared::new(pic_with_comp));
     let looks_comp = crate::editor::lens_looks(&with_comp, &at_five, Some(5));
     assert_eq!(looks_comp.len(), 1);

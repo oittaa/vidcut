@@ -45,7 +45,7 @@ pub fn format(p: &Project, t: &Timeline) -> TimelineSettings {
 }
 
 fn sheets(p: &Project) -> Vec<(Rational, &Tracks)> {
-    let mut out = vec![(p.fps(), &p.tracks)];
+    let mut out = vec![(p.fps(), p.tracks())];
     let open_t = p.checked_out_timeline();
     for t in p.timelines.iter().filter(|t| Some(t.id.as_str()) != open_t) {
         out.push((format(p, t).fps, &t.tracks));
@@ -79,7 +79,7 @@ pub fn reached(p: &Project) -> HashMap<String, Vec<(Rational, i64)>> {
 
 fn mirror(p: &Project, t: &Timeline, reach: Option<&Vec<(Rational, i64)>>) -> Compound {
     let (tracks, markers, marks) = match p.checked_out_timeline() == Some(t.id.as_str()) {
-        true => (p.tracks.clone(), p.markers.clone(), p.marks.clone()),
+        true => (p.tracks().clone(), p.markers().clone(), p.marks().clone()),
         false => (t.tracks.clone(), t.markers.clone(), t.marks.clone()),
     };
     let f = format(p, t);
@@ -115,7 +115,7 @@ pub fn synced(p: &mut Project) {
 
 pub fn lowered(p: &Project) -> Option<Project> {
     let uses = |tracks: &Tracks| tracks.compounds_held().any(|id| is_nested(p, id));
-    if !uses(&p.tracks) && !p.compounds.iter().any(|k| uses(&k.tracks)) {
+    if !uses(p.tracks()) && !p.compounds.iter().any(|k| uses(&k.tracks)) {
         return None;
     }
     let mut out = p.clone();

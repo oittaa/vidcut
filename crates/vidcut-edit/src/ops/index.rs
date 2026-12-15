@@ -35,7 +35,7 @@ pub fn rows(
         _ => Vec::new(),
     };
     let mut events: Vec<(TrackView<'_>, Option<&Clip>, Option<&Transition>, i64)> = Vec::new();
-    for t in &p.tracks {
+    for t in p.tracks() {
         for c in t.every_clip() {
             events.push((t, Some(c), None, c.start));
         }

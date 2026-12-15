@@ -37,13 +37,13 @@ pub(super) fn try_edit(
                 let mut o = out.as_ref().map(|t| resolve(p, t, playhead)).transpose()?;
                 if let Some(d) = duration {
                     let c = ctx(p, playhead);
-                    (i, o) = mark_duration(d, &c, i.or(p.marks.mark_in), o, &p.marks)?;
+                    (i, o) = mark_duration(d, &c, i.or(p.marks().mark_in), o, p.marks())?;
                 }
                 if i.is_none() && o.is_none() {
                     return Err(Error::usage("marks.set needs `in`, `out` or `duration`"));
                 }
                 ops::set_marks(p, *part, i.map(Some), o.map(Some))?;
-                marks_json(&p.marks)
+                marks_json(p.marks())
             }
             Request::Timeline(TimelineCommand::MarksClear { part }) => {
                 ops::set_marks(p, *part, Some(None), Some(None))?;
@@ -74,7 +74,7 @@ pub(super) fn try_edit(
                         .ok_or_else(|| Error::usage("marks.clip needs `at` or a playhead"))?,
                 };
                 ops::mark_clip(p, at, *auto_select)?;
-                marks_json(&p.marks)
+                marks_json(p.marks())
             }
             Request::Timeline(TimelineCommand::MarkersAdd {
                 media: Some(_),
@@ -160,7 +160,7 @@ pub(super) fn try_edit(
                     .iter()
                     .find(|m| m.markers.iter().any(|k| &k.id == marker));
                 let on_clip = p
-                    .tracks
+                    .tracks()
                     .iter()
                     .flat_map(|t| t.every_clip())
                     .find(|c| c.markers.iter().any(|k| &k.id == marker));
@@ -526,7 +526,7 @@ pub(super) fn try_edit(
                 let on = on.unwrap_or(!p.automation_on());
                 let held = !on
                     && p.automation_on()
-                    && (p.tracks.iter().any(|t| !t.automation.is_empty())
+                    && (p.tracks().iter().any(|t| !t.automation.is_empty())
                         || p.vcas().iter().any(|v| !v.automation.is_empty()));
                 let at = match held {
                     true => speed_at(p, at.as_ref(), playhead, "automation.button")?,
@@ -717,11 +717,11 @@ pub(super) fn try_edit(
                 }
                 let ids: Vec<String> = (0..*count)
                     .map(|_| match kind {
-                        NewTrack::Video => ops::add_track(p, TrackKind::Video),
-                        NewTrack::Audio => ops::add_track(p, TrackKind::Audio),
+                        NewTrack::Video => Ok(ops::add_track(p, TrackKind::Video)),
+                        NewTrack::Audio => Ok(ops::add_track(p, TrackKind::Audio)),
                         NewTrack::Subtitle => ops::subtitles::add_track(p, None),
                     })
-                    .collect();
+                    .collect::<Result<_>>()?;
                 json!({ "tracks": ids })
             }
             Request::Timeline(TimelineCommand::TrackRemove { track, force })
@@ -780,7 +780,7 @@ pub(super) fn try_edit(
                     words.clone().unwrap_or_default(),
                 )?;
                 ops::subtitles::set_who(p, &id, speaker.as_deref(), color.as_deref())?;
-                json!({ "cue": id, "track": p.subtitles[ti].id })
+                json!({ "cue": id, "track": p.subtitles()[ti].id })
             }
             Request::Picture(PictureCommand::TitlesAdd {
                 text,

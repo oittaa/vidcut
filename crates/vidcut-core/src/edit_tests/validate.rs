@@ -10,7 +10,12 @@ fn gains_out_of_range_make_a_project_inconsistent() {
     f.append("m1", 0, 25);
     let mut p = f.editor.project().clone();
     assert!(violations(&p).is_empty());
-    p.tracks.content_mut(1, 0).audio.as_mut().unwrap().gain_db = 1000.0;
+    p.tracks_mut()
+        .content_mut(1, 0)
+        .audio
+        .as_mut()
+        .unwrap()
+        .gain_db = 1000.0;
     let a1 = p.track_mut("A1").unwrap();
     a1.volume_db = f64::NAN;
     let v = violations(&p).join("; ");
@@ -24,7 +29,7 @@ fn a_compound_clip_of_unknown_media_makes_a_project_inconsistent() {
     let a = f.append("m1", 0, 50);
     f.ok(json!({"method": "edit.compound", "params": {"clips": [a]}}));
     let mut p = f.editor.project().clone();
-    let cid = p.tracks.at(0).clips[0].compound.clone().unwrap();
+    let cid = p.tracks().at(0).clips[0].compound.clone().unwrap();
     let mut inner = p.compound_mut(&cid).unwrap().tracks.clip_mut(0, 0);
     inner.media = "gone".into();
     let want = format!("{cid}: {}: unknown media gone", inner.id);
@@ -75,9 +80,9 @@ fn unknown_compound_id_on_clip_is_reported() {
     let mut f = Fixture::new(&[(4.0, true)]);
     f.append("m1", 0, 50);
     let mut p = f.editor.project().clone();
-    p.tracks.clip_mut(0, 0).media.clear();
-    p.tracks.clip_mut(0, 0).audio = None;
-    p.tracks.clip_mut(0, 0).compound = Some("k99".into());
+    p.tracks_mut().clip_mut(0, 0).media.clear();
+    p.tracks_mut().clip_mut(0, 0).audio = None;
+    p.tracks_mut().clip_mut(0, 0).compound = Some("k99".into());
     assert!(
         violations(&p)
             .iter()

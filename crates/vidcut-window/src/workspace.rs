@@ -1165,7 +1165,7 @@ impl Workspace {
                 {
                     self.export_timeline(ui.ctx(), true);
                 }
-                let subtitles = self.project().is_some_and(|p| !p.subtitles.is_empty());
+                let subtitles = self.project().is_some_and(|p| !p.subtitles().is_empty());
                 if ui
                     .add_enabled(subtitles, egui::Button::new("Export Subtitle…"))
                     .clicked()
@@ -1342,7 +1342,7 @@ impl Workspace {
                 }
                 if matches!(self.desk.page, Page::Edit | Page::Audio) {
                     let layers = (self.project())
-                        .is_some_and(|p| p.tracks.iter().any(|t| !t.layers.is_empty()));
+                        .is_some_and(|p| p.tracks().iter().any(|t| !t.layers.is_empty()));
                     self.timeline
                         .option_item(ui, "Layered Audio Editing", |o| &mut o.layered);
                     let flatten = egui::Button::new("Flatten Audio Track Layers");
@@ -2181,7 +2181,7 @@ impl Workspace {
         if fired.pressed(Action::Ducking)
             && let Some(track) = self.project().and_then(|p| {
                 let id = *self.snap.selection.clips.first()?;
-                p.find_clip(id).map(|(t, _)| p.tracks.at(t).id.clone())
+                p.find_clip(id).map(|(t, _)| p.tracks().at(t).id.clone())
             })
         {
             self.toggle_duck(&track);
@@ -2253,8 +2253,8 @@ impl Workspace {
         } else if all || nothing {
             let (clips, cues): (Vec<ClipId>, Vec<String>) = match self.project() {
                 Some(p) if all => (
-                    p.tracks.low_clips().map(|c| c.id).collect(),
-                    p.subtitles
+                    p.tracks().low_clips().map(|c| c.id).collect(),
+                    p.subtitles()
                         .iter()
                         .flat_map(|t| &t.cues)
                         .map(|c| c.id.clone())
@@ -2272,7 +2272,7 @@ impl Workspace {
             let clips: Vec<ClipId> = self
                 .project()
                 .map(|p| {
-                    p.tracks
+                    p.tracks()
                         .iter()
                         .filter_map(|t| t.clip_at(at).map(|i| t.clips[i].id))
                         .collect()
@@ -2283,7 +2283,7 @@ impl Workspace {
         if fired.pressed(Action::SelectClipAtPlayhead) {
             let at = self.snap.timeline.position;
             let clip = self.project().and_then(|p| {
-                p.tracks
+                p.tracks()
                     .iter()
                     .find_map(|t| t.clip_at(at).map(|i| t.clips[i].id))
             });
@@ -2391,13 +2391,13 @@ impl Workspace {
             let m = p.media(media)?;
             return Some((&m.markers, at, Some(&m.id)));
         }
-        Some((&p.markers, self.snap.timeline.position, None))
+        Some((p.markers(), self.snap.timeline.position, None))
     }
 
     fn marker_points(&self, player: PlayerId) -> Vec<i64> {
         let markers = match player {
             PlayerId::Source => self.viewer_markers().map(|v| v.0),
-            PlayerId::Timeline => self.project().map(|p| p.markers.as_slice()),
+            PlayerId::Timeline => self.project().map(|p| p.markers().as_slice()),
         };
         markers.into_iter().flatten().map(|k| k.at).collect()
     }
@@ -2537,7 +2537,10 @@ impl Workspace {
                 }
             }
             None => {
-                let marks = self.project().map(|p| p.marks.clone()).unwrap_or_default();
+                let marks = self
+                    .project()
+                    .map(|p| p.marks().clone())
+                    .unwrap_or_default();
                 let mark = if is_in {
                     marks.mark_in.or_else(|| self.implied_frame(true, true))
                 } else {
@@ -2580,7 +2583,7 @@ impl Workspace {
         }
         let lift = leaves;
         let Some(p) = self.project() else { return };
-        if let (Some(a), Some(b)) = (p.marks.mark_in, p.marks.mark_out)
+        if let (Some(a), Some(b)) = (p.marks().mark_in, p.marks().mark_out)
             && a < p.end()
         {
             self.send(

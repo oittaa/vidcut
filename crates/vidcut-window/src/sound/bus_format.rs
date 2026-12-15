@@ -109,7 +109,7 @@ fn bus_in_use(p: &Project, id: &str) -> bool {
         return true;
     }
     if p.compound_path.is_empty()
-        && p.tracks
+        && p.tracks()
             .iter()
             .filter(|t| t.kind == vidcut_project::model::TrackKind::Audio)
             .any(|t| {
@@ -215,7 +215,7 @@ impl Workspace {
         let buses = p.buses();
         let mon_track = p.monitor_track();
         let tracks: Vec<TrackView<'_>> = if p.compound_path.is_empty() {
-            p.tracks
+            p.tracks()
                 .iter()
                 .filter(|t| t.kind == vidcut_project::model::TrackKind::Audio && t.monitor)
                 .collect()
@@ -544,7 +544,7 @@ mod tests {
         let mut p = Project::new(vidcut_project::model::Settings::default());
         bridge::given(&mut p, json!([{ "method": "timeline.new", "params": {} }]));
         if p.track("A1").is_none() {
-            p.tracks.push(vidcut_project::model::Track::new(
+            p.tracks_mut().push(vidcut_project::model::Track::new(
                 "A1",
                 vidcut_project::model::TrackKind::Audio,
             ));

@@ -86,7 +86,7 @@ pub(super) fn toggle_vca_command(
 
 pub(super) fn unassign_all_vca_commands(p: &Project, vca: &str) -> Vec<Value> {
     let mut commands = Vec::new();
-    for t in p.tracks.iter().filter(|t| t.has_sound()) {
+    for t in p.tracks().iter().filter(|t| t.has_sound()) {
         if t.vca.as_deref() == Some(vca) {
             commands.push(json!({
                 "method": "vca.assign",
@@ -130,7 +130,7 @@ struct StripRow {
 
 fn available_strips(p: &Project) -> Vec<StripRow> {
     let mut rows = Vec::new();
-    for t in p.tracks.iter().filter(|t| t.has_sound()) {
+    for t in p.tracks().iter().filter(|t| t.has_sound()) {
         rows.push(StripRow {
             id: t.id.clone(),
             name: track_label(t),
@@ -350,7 +350,7 @@ mod tests {
         let mut p = Project::new(Settings::default());
         bridge::given(&mut p, json!([{ "method": "timeline.new", "params": {} }]));
         if p.track("A1").is_none() {
-            p.tracks.push(Track::new("A1", TrackKind::Audio));
+            p.tracks_mut().push(Track::new("A1", TrackKind::Audio));
         }
         bridge::given(
             &mut p,

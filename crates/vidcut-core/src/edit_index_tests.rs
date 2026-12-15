@@ -623,7 +623,7 @@ fn reverse_speed_clip_marker_maps_duration_and_splits_onto_matching_halves() {
     let left_names: Vec<&str> = f
         .editor
         .project()
-        .tracks
+        .tracks()
         .at(0)
         .clips
         .at(0)
@@ -634,7 +634,7 @@ fn reverse_speed_clip_marker_maps_duration_and_splits_onto_matching_halves() {
     let right_names: Vec<&str> = f
         .editor
         .project()
-        .tracks
+        .tracks()
         .at(0)
         .clips
         .at(1)
@@ -712,9 +712,9 @@ fn otio_round_trip_preserves_clip_markers_without_flattening() {
         "timeline.import",
         json!({ "otio": doc, "mode": "replace" }),
     ));
-    assert_eq!(f.editor.project().markers.len(), 1);
-    assert_eq!(f.editor.project().markers[0].name, "Timeline");
-    let vclip = &f.editor.project().tracks.at(0).clips[0];
+    assert_eq!(f.editor.project().markers().len(), 1);
+    assert_eq!(f.editor.project().markers()[0].name, "Timeline");
+    let vclip = &f.editor.project().tracks().at(0).clips[0];
     assert_eq!(vclip.markers.len(), 1);
     let cm = &vclip.markers[0];
     assert_eq!(cm.at, 30);
@@ -733,9 +733,9 @@ fn layered_clip_markers_add_list_and_validate_duplicate_ids() {
         json!({ "media": "m1", "range": "0f..40f" }),
     ));
     let mut p = f.editor.project().clone();
-    let mut layered = p.tracks.at(1).clips[0].clone();
+    let mut layered = p.tracks().at(1).clips[0].clone();
     layered.id = ClipId::new(99);
-    p.tracks.track_mut(1).insert_layer(0, vec![layered]);
+    p.tracks_mut().track_mut(1).insert_layer(0, vec![layered]);
     let mut ed = crate::Editor::new(p, Default::default());
     let run = |ed: &mut crate::Editor, r: Value| {
         ed.apply(
@@ -761,8 +761,8 @@ fn layered_clip_markers_add_list_and_validate_duplicate_ids() {
     assert_eq!(listed[0]["name"], "LayerMark");
     assert!(vidcut_edit::validate::violations(ed.project()).is_empty());
     let mut bad = ed.project().clone();
-    let dup = bad.tracks.at(1).row(1).unwrap()[0].markers[0].clone();
-    bad.markers.push(dup);
+    let dup = bad.tracks().at(1).row(1).unwrap()[0].markers[0].clone();
+    bad.markers_mut().push(dup);
     assert!(
         vidcut_edit::validate::violations(&bad)
             .iter()
