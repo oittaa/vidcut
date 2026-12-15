@@ -999,6 +999,13 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
                 t.id, t.sheet.fps
             ));
         }
+        let usual = (p.settings.fps, p.settings.drop_frame);
+        if t.own.is_none() && (t.sheet.fps, t.sheet.drop_frame) != usual {
+            v.push(format!(
+                "timeline {} uses the project settings at {} fps, not {}",
+                t.id, t.sheet.fps, p.settings.fps
+            ));
+        }
         if let Some(o) = t.own
             && vidcut_project::model::timeline_size(o.width, o.height) != (o.width, o.height)
         {
