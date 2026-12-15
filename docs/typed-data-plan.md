@@ -4,7 +4,8 @@ Read from the code of master at `f1b7c3775` on 2026-12-15. Nothing here is measu
 
 ## Goal
 
-- JSON comes in and goes out in one place: the edge to the command line, scripts, MCP and files.
+- JSON comes in and goes out in one place: the edge to the command line, scripts and MCP.
+- The project file keeps proper types, so that other databases than SQLite can be used too.
 - Inside the app, data passes as types, ids are numbers, and references replace copies.
 
 ## Rules
@@ -52,17 +53,18 @@ Read from the code of master at `f1b7c3775` on 2026-12-15. Nothing here is measu
 | 8 | The other ids become numbers | open |
 | 9 | The last JSON inside the app goes | open |
 | 10 | The other results become typed, one command area at a time | open |
+| 11 | The project file keeps proper types | open |
 
 ## PR 1: Clip ids become numbers
 
 Steps:
 
-- [x] A clip id is a number type, `ClipId`. Its text `c12` is made only for JSON, files, messages and labels.
+- [x] A clip id is a number type, `ClipId`. Inside the app, its text `c12` is made only for messages and labels.
 - [x] A command names a clip by `ClipRef`: an id, or a track and a time. It is read once when the command arrives.
 - [x] Keyframe commands name a clip or a subtitle cue by `HolderRef`.
 - [x] Every part of the app takes and returns `ClipId`.
 - [x] The selection keeps clip ids as numbers.
-- [x] The project file keeps clip ids as numbers.
+- [x] The clips table of the project file keeps the clip id in a number column. The JSON text in the rows still holds `c12` until PR 11.
 
 Done when:
 
@@ -86,12 +88,12 @@ Steps:
 - [ ] `Request::method` gives the name with a `match`, without JSON.
 - [ ] Jobs, `JobInfo` and the request log keep the typed request. JSON is made only to show it.
 - [ ] Step labels are made from the typed request.
-- [ ] Each step shares its typed request. Copy as Command and the history file make JSON from it.
+- [ ] Each step shares its typed request. Copy as Command makes JSON from it.
 - [ ] Layers find the clip ids of a request by type.
 
 Done when:
 
-- [ ] The engine and the editor turn a request into JSON only for files, the command line, scripts and MCP.
+- [ ] The engine and the editor turn a request into JSON only for the command line, scripts and MCP.
 
 ## PR 4: The window sends typed requests
 
@@ -123,7 +125,7 @@ Done when:
 Steps:
 
 - [ ] A step's change is kept as typed parts: clips, tracks, timelines and the rest.
-- [ ] JSON is made only when the history is written to the file, and read once when it is loaded.
+- [ ] The history file is read once when it is loaded.
 - [ ] Undo, redo and going back to a step apply typed changes.
 
 Done when:
@@ -180,11 +182,22 @@ Done when:
 
 - [ ] `Response.result` is no longer JSON inside the app.
 
+## PR 11: The project file keeps proper types
+
+Steps:
+
+- [ ] The design of the tables is shown to the owner before the work starts.
+- [ ] Each table keeps its data in typed columns: numbers as numbers, ids as numbers, no JSON text.
+- [ ] The undo history is kept in typed columns too.
+
+Done when:
+
+- [ ] No table of the project file holds JSON text.
+
 ## Owner decisions
 
 - **Checks in debug builds.** Some debug checks turn the whole project into JSON on each edit. They cost nothing in the release build, but they slow the debug build. Keep them, put them behind a switch, or remove them.
-- **The project file.** Each row keeps its data as JSON text. It can stay JSON, which SQLite tools can read, or become a binary encoding, which is faster to read. AGENTS.md rule 8 allows either.
 
 ## Changes to this plan
 
-None yet.
+- 2026-12-15: the owner ruled that the project file keeps proper types and no numbers as text. The open decision about the file became PR 11.
