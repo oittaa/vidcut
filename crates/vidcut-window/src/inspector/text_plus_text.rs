@@ -190,7 +190,7 @@ impl crate::inspector::Inspector {
             clip: clip.id,
             node: node.to_string(),
             text: rich::escape(&t.text),
-            typing: Typing::node(clip.id, press),
+            typing: Typing::node(clip.id, node, press),
         });
     }
 

@@ -671,6 +671,7 @@ mod tests {
             retime,
             placed: vec![Placed {
                 clip: Some(ClipId::new(1)),
+                transition: None,
                 picture: Picture {
                     zoom: Some([zoom, zoom]),
                     ..Picture::default()

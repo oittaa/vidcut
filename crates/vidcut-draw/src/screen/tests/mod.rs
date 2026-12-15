@@ -211,6 +211,7 @@ fn placed_with_grade(grade: Option<vidcut_project::model::Grade>) -> vidcut_plan
     };
     vidcut_plan::render::Placed {
         clip: Some(vidcut_project::model::ClipId::new(1)),
+        transition: None,
         picture,
         mapped: None,
         run: None,
