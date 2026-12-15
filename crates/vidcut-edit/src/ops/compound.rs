@@ -266,9 +266,9 @@ pub fn set_marks(
     let k = p
         .pooled_compound(id)
         .ok_or_else(|| Error::not_found(format!("no compound clip {id}")))?;
-    let open = p.checked_out_compound() == Some(id);
+    let open = p.place_compound() == Some(id);
     let frames = length(p, k);
-    let held = p.compound_sheet(k).marks;
+    let held = p.compound_contents(k).marks;
     let marks = super::merged_marks(held, part, mark_in, mark_out, frames, &k.name)?;
     match open {
         true => *p.marks_mut() = marks.clone(),
@@ -1115,7 +1115,7 @@ fn collect_ids(
             .iter()
             .flat_map(|m| m.markers.iter().map(|k| k.id.clone())),
     );
-    let open_tl = p.checked_out_timeline();
+    let open_tl = p.place_timeline();
     for t in &p.timelines {
         if Some(t.id.as_str()) == open_tl {
             continue;
@@ -1123,7 +1123,7 @@ fn collect_ids(
         scan(&t.tracks, markers);
         markers.extend(t.markers.iter().map(|k| k.id.clone()));
     }
-    let open_k = p.checked_out_compound();
+    let open_k = p.place_compound();
     for k in &p.compounds {
         if Some(k.id.as_str()) == open_k || Some(k.id.as_str()) == skip_compound {
             continue;
@@ -1337,7 +1337,7 @@ fn normalize_tracks(tracks: Vec<Track>) -> Vec<Track> {
 
 fn close_one(p: &mut Project) -> Result<()> {
     let cid = p
-        .checked_out_compound()
+        .place_compound()
         .map(str::to_string)
         .ok_or_else(|| Error::invalid("no compound clip is open"))?;
     let whole = normalize_tracks(std::mem::take(p.tracks_mut()).into_vec());
@@ -1382,7 +1382,7 @@ pub fn set(
     }
     let cid = match target {
         SetTarget::Open => p
-            .checked_out_compound()
+            .place_compound()
             .ok_or_else(|| Error::invalid("no compound clip is open"))?
             .to_string(),
         SetTarget::Pooled(query) => pooled_id(p, query)?,

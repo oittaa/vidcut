@@ -7,8 +7,8 @@ use vidcut_project::edited::{self, Held, Of};
 use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::lookup;
 use vidcut_project::model::{
-    Clip, ClipAudio, ClipId, Clips, Copied, Edited, Grab, Grade, Media, Project, SharedNode, Sheet,
-    TimelineSettings, TrackKind, TrackView,
+    Clip, ClipAudio, ClipId, Clips, Contents, Copied, Edited, Grab, Grade, Media, Project,
+    SharedNode, TimelineSettings, TrackKind, TrackView,
 };
 use vidcut_project::shared::SharedVec;
 use vidcut_project::time::Rational;
@@ -268,10 +268,10 @@ fn lengths(p: &Project) -> Vec<(&str, Rational, i64, bool)> {
 }
 
 fn closed_kept(a: &Project, b: &Project) -> bool {
-    let was: HashMap<Of<'_>, Sheet<'_>> = edited::sheets(a)
+    let was: HashMap<Of<'_>, Contents<'_>> = edited::contents(a)
         .filter_map(|(_, of, s)| Some((of?, s)))
         .collect();
-    let same = |(_, of, s): (Held, Option<Of<'_>>, Sheet<'_>)| {
+    let same = |(_, of, s): (Held, Option<Of<'_>>, Contents<'_>)| {
         of.and_then(|of| was.get(&of)).is_some_and(|w| {
             s.tracks.same(w.tracks)
                 && s.marks == w.marks
@@ -279,7 +279,7 @@ fn closed_kept(a: &Project, b: &Project) -> bool {
                 && kept(s.subtitles, w.subtitles)
         })
     };
-    edited::sheets(b).skip(1).all(same)
+    edited::contents(b).skip(1).all(same)
 }
 
 fn kept<T: PartialEq>(a: &[T], b: &[T]) -> bool {
@@ -293,8 +293,8 @@ fn edits_fit(before: &Project, p: &Project) -> bool {
     if !v.is_empty() {
         return false;
     }
-    let of = edited::sheets(p).next().and_then(|(_, of, _)| of);
-    let Some((_, _, was)) = edited::sheets(before).find(|s| s.1 == of) else {
+    let of = edited::contents(p).next().and_then(|(_, of, _)| of);
+    let Some((_, _, was)) = edited::contents(before).find(|s| s.1 == of) else {
         return false;
     };
     let places: HashMap<&str, usize> = (p.tracks().iter().enumerate())

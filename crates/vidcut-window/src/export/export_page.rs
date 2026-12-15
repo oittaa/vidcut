@@ -964,7 +964,7 @@ impl Workspace {
                         .time_context(None)
                         .range(r)
                         .map_or(0, |(a, b)| (b - a).max(0)),
-                    None => tp.sheet().end(),
+                    None => tp.contents().end(),
                 };
                 let base_dir = qj
                     .export

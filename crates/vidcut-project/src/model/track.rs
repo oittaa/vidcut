@@ -263,7 +263,7 @@ pub(super) struct CompoundOut<'a> {
 }
 
 impl<'a> CompoundOut<'a> {
-    pub(super) fn of(k: &'a Compound, s: Sheet<'a>) -> Self {
+    pub(super) fn of(k: &'a Compound, s: Contents<'a>) -> Self {
         Self {
             id: &k.id,
             name: &k.name,
@@ -286,7 +286,7 @@ impl<'a> CompoundOut<'a> {
 
 impl Serialize for Compound {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        CompoundOut::of(self, self.sheet()).serialize(s)
+        CompoundOut::of(self, self.contents()).serialize(s)
     }
 }
 
@@ -304,8 +304,8 @@ impl Compound {
         .frames_at(fps)
     }
 
-    pub(crate) fn sheet(&self) -> Sheet<'_> {
-        Sheet {
+    pub(crate) fn contents(&self) -> Contents<'_> {
+        Contents {
             tracks: &self.tracks,
             marks: &self.marks,
             markers: &self.markers,

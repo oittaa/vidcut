@@ -648,14 +648,14 @@ pub fn compound_context(p: &Project, k: &Compound, playhead: Option<i64>) -> Tim
         ..source_context(
             p,
             vidcut_project::nesting::length(p, k),
-            p.compound_sheet(k).marks,
+            p.compound_contents(k).marks,
             playhead,
         )
     }
 }
 
 pub fn timeline_context(p: &Project, id: &str, playhead: Option<i64>) -> Option<TimeContext> {
-    let (t, sheet) = p.sheets().find(|(t, _)| t.id == id)?;
+    let (t, sheet) = p.timeline_contents().find(|(t, _)| t.id == id)?;
     let own = t
         .own
         .unwrap_or_else(|| vidcut_project::model::TimelineSettings::of(&p.settings));

@@ -1080,8 +1080,11 @@ impl Live {
         let open = self.project.as_ref().ok_or_else(no_project)?;
         let p = open.project();
         let held = match (&source.compound, &source.timeline) {
-            (Some(k), _) => p.pooled_compound(k).map(|k| p.compound_sheet(k).marks),
-            (None, Some(t)) => p.sheets().find(|(tl, _)| tl.id == *t).map(|(_, s)| s.marks),
+            (Some(k), _) => p.pooled_compound(k).map(|k| p.compound_contents(k).marks),
+            (None, Some(t)) => p
+                .timeline_contents()
+                .find(|(tl, _)| tl.id == *t)
+                .map(|(_, s)| s.marks),
             (None, None) => p.media(&source.media).map(|m| &m.marks),
         };
         if held != Some(&source.marks) {
@@ -1735,7 +1738,7 @@ impl Live {
             Some(SourceContent::Compound(k)) => {
                 source["compound"] = json!(k);
                 if let (Some(c), Some(p)) = (shown_compound, p) {
-                    source["marks"] = json!(p.compound_sheet(c).marks);
+                    source["marks"] = json!(p.compound_contents(c).marks);
                 }
                 source["source_frame"] = json!(position);
                 None
@@ -1754,7 +1757,7 @@ impl Live {
                 source["timeline"] = json!(id);
                 if let (Some(t), Some(p)) = (shown_timeline, p) {
                     source["name"] = json!(t.name);
-                    if let Some((_, sheet)) = p.sheets().find(|(tl, _)| tl.id == t.id) {
+                    if let Some((_, sheet)) = p.timeline_contents().find(|(tl, _)| tl.id == t.id) {
                         source["marks"] = json!(sheet.marks);
                     }
                 }

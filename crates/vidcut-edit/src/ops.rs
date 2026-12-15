@@ -1717,7 +1717,7 @@ pub fn mark_clip_timeline(
 ) -> Result<vidcut_project::model::Marks> {
     let (a, b) = {
         let (t, sheet) = p
-            .sheets()
+            .timeline_contents()
             .find(|(t, _)| t.id == id)
             .ok_or_else(|| Error::not_found(format!("no timeline {id}")))?;
         let own = t

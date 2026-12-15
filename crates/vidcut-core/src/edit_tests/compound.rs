@@ -2310,7 +2310,7 @@ fn mark_clip_and_match_frame_on_nested_timelines() {
     let t2_marks = f
         .editor
         .project()
-        .sheets()
+        .timeline_contents()
         .find(|(t, _)| t.id == t2)
         .unwrap()
         .1

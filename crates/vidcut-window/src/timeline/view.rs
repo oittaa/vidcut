@@ -55,7 +55,7 @@ impl TrackHeights {
 }
 
 fn shown_key(p: &Project) -> Option<&str> {
-    p.checked_out_compound().or_else(|| p.open_id())
+    p.place_compound().or_else(|| p.open_id())
 }
 
 impl Workspace {

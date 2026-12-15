@@ -52,17 +52,18 @@ impl TimelinesUi {
 }
 
 fn has_clips(p: &Project, id: &str) -> bool {
-    p.sheets().any(|(t, s)| t.id == id && s.tracks.has_clips())
+    p.timeline_contents()
+        .any(|(t, s)| t.id == id && s.tracks.has_clips())
 }
 
 fn length_frames(p: &Project, id: &str) -> i64 {
-    p.sheets()
+    p.timeline_contents()
         .find(|(t, _)| t.id == id)
         .map_or(0, |(_, s)| s.end())
 }
 
 fn length(p: &Project, id: &str) -> String {
-    let Some((t, s)) = p.sheets().find(|(t, _)| t.id == id) else {
+    let Some((t, s)) = p.timeline_contents().find(|(t, _)| t.id == id) else {
         return String::new();
     };
     let f = t.own.unwrap_or_else(|| TimelineSettings::of(&p.settings));
@@ -199,7 +200,7 @@ impl Workspace {
             ui.close();
         }
         let marked = self.project().is_some_and(|p| {
-            p.sheets()
+            p.timeline_contents()
                 .find(|(t, _)| t.id == id)
                 .is_some_and(|(_, s)| !s.marks.is_empty())
         });
@@ -317,7 +318,7 @@ impl Workspace {
         on: bool,
         lit: bool,
     ) {
-        let Some((tl, sheet)) = p.sheets().find(|(t, _)| t.id == id) else {
+        let Some((tl, sheet)) = p.timeline_contents().find(|(t, _)| t.id == id) else {
             return;
         };
         let fmt = tl.own.unwrap_or_else(|| TimelineSettings::of(&p.settings));

@@ -184,11 +184,11 @@ impl Serialize for Project {
             settings: &self.settings,
             media: &self.media,
             timelines: (self.timelines.iter())
-                .map(|t| TimelineOut::of(t, t.sheet()))
+                .map(|t| TimelineOut::of(t, t.contents()))
                 .collect(),
             recent: &self.recent,
             compounds: (self.compounds.iter())
-                .map(|k| CompoundOut::of(k, k.sheet()))
+                .map(|k| CompoundOut::of(k, k.contents()))
                 .collect(),
             compound_path: &self.compound_path,
             tape_marks: &self.tape_marks,
@@ -553,7 +553,7 @@ struct TimelineOut<'a> {
 }
 
 impl<'a> TimelineOut<'a> {
-    fn of(t: &'a Timeline, s: Sheet<'a>) -> Self {
+    fn of(t: &'a Timeline, s: Contents<'a>) -> Self {
         Self {
             id: &t.id,
             name: &t.name,
@@ -579,19 +579,19 @@ impl<'a> TimelineOut<'a> {
 
 impl Serialize for Timeline {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        TimelineOut::of(self, self.sheet()).serialize(s)
+        TimelineOut::of(self, self.contents()).serialize(s)
     }
 }
 
 #[derive(Clone, Copy)]
-pub struct Sheet<'a> {
+pub struct Contents<'a> {
     pub tracks: &'a Tracks,
     pub marks: &'a Marks,
     pub markers: &'a [Marker],
     pub subtitles: &'a [SubtitleTrack],
 }
 
-impl Sheet<'_> {
+impl Contents<'_> {
     pub fn end(&self) -> i64 {
         crate::nesting::end_of(self.tracks).max(subtitles_end(self.subtitles))
     }
@@ -607,8 +607,8 @@ pub(crate) fn subtitles_end(subtitles: &[SubtitleTrack]) -> i64 {
 }
 
 impl Timeline {
-    pub(crate) fn sheet(&self) -> Sheet<'_> {
-        Sheet {
+    pub(crate) fn contents(&self) -> Contents<'_> {
+        Contents {
             tracks: &self.tracks,
             marks: &self.marks,
             markers: &self.markers,
@@ -1208,8 +1208,8 @@ impl Project {
         vec![Track::new("V1", TrackKind::Video)].into()
     }
 
-    pub fn sheet(&self) -> Sheet<'_> {
-        Sheet {
+    pub fn contents(&self) -> Contents<'_> {
+        Contents {
             tracks: self.tracks(),
             marks: self.marks(),
             markers: self.markers(),
@@ -1218,7 +1218,7 @@ impl Project {
     }
 
     fn place(&self) -> Place {
-        if let Some(id) = self.checked_out_compound()
+        if let Some(id) = self.place_compound()
             && let Some(i) = self.compounds.iter().position(|k| k.id == id)
         {
             return Place::Compound(i);
@@ -1296,19 +1296,19 @@ impl Project {
         }
     }
 
-    pub fn checked_out_timeline(&self) -> Option<&str> {
+    pub fn place_timeline(&self) -> Option<&str> {
         self.compound_path
             .is_empty()
             .then(|| self.open_id())
             .flatten()
     }
 
-    pub fn checked_out_compound(&self) -> Option<&str> {
+    pub fn place_compound(&self) -> Option<&str> {
         self.compound_path.last().map(|c| c.compound.as_str())
     }
 
     pub fn open_compound(&self) -> Option<&Compound> {
-        self.checked_out_compound().and_then(|id| self.compound(id))
+        self.place_compound().and_then(|id| self.compound(id))
     }
 
     pub fn open_name(&self) -> &str {
@@ -1381,24 +1381,21 @@ impl Project {
         }
     }
 
-    pub fn compound_sheet<'a>(&'a self, k: &'a Compound) -> Sheet<'a> {
+    pub fn compound_contents<'a>(&'a self, k: &'a Compound) -> Contents<'a> {
         let id = Some(k.id.as_str());
-        match (
-            self.checked_out_compound() == id,
-            self.checked_out_timeline() == id,
-        ) {
-            (true, _) => self.sheet(),
-            (false, true) => Sheet {
+        match (self.place_compound() == id, self.place_timeline() == id) {
+            (true, _) => self.contents(),
+            (false, true) => Contents {
                 marks: &k.marks,
                 subtitles: &[],
-                ..self.sheet()
+                ..self.contents()
             },
-            (false, false) => k.sheet(),
+            (false, false) => k.contents(),
         }
     }
 
     pub fn compound_tracks<'a>(&'a self, k: &'a Compound) -> &'a Tracks {
-        self.compound_sheet(k).tracks
+        self.compound_contents(k).tracks
     }
 
     pub fn sheet_key(&self) -> Option<String> {
@@ -1416,8 +1413,8 @@ impl Project {
         Some(key)
     }
 
-    pub fn sheets(&self) -> impl Iterator<Item = (&Timeline, Sheet<'_>)> {
-        self.timelines.iter().map(|t| (t, t.sheet()))
+    pub fn timeline_contents(&self) -> impl Iterator<Item = (&Timeline, Contents<'_>)> {
+        self.timelines.iter().map(|t| (t, t.contents()))
     }
 
     pub fn open_id(&self) -> Option<&str> {
@@ -1503,7 +1500,7 @@ impl Project {
     }
 
     pub fn set_open_fps(&mut self, fps: Rational) {
-        if let Some(id) = self.checked_out_compound().map(str::to_owned)
+        if let Some(id) = self.place_compound().map(str::to_owned)
             && let Some(k) = self.compound_mut(&id)
         {
             k.fps = fps;
@@ -1549,7 +1546,7 @@ impl Project {
         if self.find_timeline(id).is_none() {
             return Err(crate::error::Error::not_found(format!("no timeline {id}")));
         }
-        if self.checked_out_timeline() == Some(id) {
+        if self.place_timeline() == Some(id) {
             return Ok(());
         }
         self.recent.retain(|r| r != id);
@@ -1731,7 +1728,7 @@ impl Project {
     }
 
     pub fn set_start_tc(&mut self, frames: i64) {
-        if let Some(cid) = self.checked_out_compound().map(str::to_string) {
+        if let Some(cid) = self.place_compound().map(str::to_string) {
             if let Some(k) = self.compound_mut(&cid) {
                 k.start_tc = frames;
             }
@@ -1996,7 +1993,7 @@ impl Project {
     }
 
     pub fn end(&self) -> i64 {
-        self.sheet().end()
+        self.contents().end()
     }
 
     pub fn media_frames(&self, media: &Media) -> i64 {

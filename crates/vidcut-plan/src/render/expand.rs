@@ -360,7 +360,7 @@ pub(super) fn offline(p: &Project) -> Option<Project> {
         return None;
     }
     let mut out = p.clone();
-    let open = p.checked_out_compound();
+    let open = p.place_compound();
     slated(out.tracks_mut(), &gone);
     for k in out
         .compounds
@@ -380,7 +380,7 @@ pub(super) fn grouped(p: &Project) -> Option<Project> {
         return None;
     }
     let mut out = p.clone();
-    let open = p.checked_out_compound();
+    let open = p.place_compound();
     joined(p, out.tracks_mut(), p.fps());
     for k in out
         .compounds

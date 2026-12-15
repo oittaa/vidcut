@@ -218,7 +218,7 @@ impl Workspace {
         }
         let at = self.snap.timeline.position;
         let Some(key) = self.project().map(|p| crate::timeline::FollowKey {
-            timeline: p.checked_out_timeline().map(str::to_owned),
+            timeline: p.place_timeline().map(str::to_owned),
             compound_depth: p.compound_path.len(),
             at,
             clip: lookup::beside::clip_at_playhead(p, at),

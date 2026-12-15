@@ -16,7 +16,7 @@ pub fn id_of(p: &Project, query: &str) -> Result<String> {
 }
 
 fn sheet_tracks<'a>(p: &'a Project, t: &'a Timeline) -> &'a Tracks {
-    match p.checked_out_timeline() == Some(t.id.as_str()) {
+    match p.place_timeline() == Some(t.id.as_str()) {
         true => p.tracks(),
         false => &t.tracks,
     }

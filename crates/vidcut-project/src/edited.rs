@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::model::{Clip, ClipId, CompoundTarget, Edited, OpenCompound, Project, Sheet, Tracks};
+use crate::model::{Clip, ClipId, CompoundTarget, Contents, Edited, OpenCompound, Project, Tracks};
 use crate::time::Rational;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,24 +31,24 @@ impl<'a> Of<'a> {
     }
 }
 
-pub fn sheets(p: &Project) -> impl Iterator<Item = (Held, Option<Of<'_>>, Sheet<'_>)> {
-    let (open_t, open_k) = (p.checked_out_timeline(), p.checked_out_compound());
+pub fn contents(p: &Project) -> impl Iterator<Item = (Held, Option<Of<'_>>, Contents<'_>)> {
+    let (open_t, open_k) = (p.place_timeline(), p.place_compound());
     let open = open_k.map(Of::Compound).or(open_t.map(Of::Timeline));
     let timelines = p.timelines.iter().enumerate();
     let timelines = timelines.filter(move |(_, t)| Some(t.id.as_str()) != open_t);
     let compounds = p.compounds.iter().enumerate();
     let compounds = compounds.filter(move |(_, k)| Some(k.id.as_str()) != open_k);
-    std::iter::once((Held::Open, open, p.sheet()))
-        .chain(timelines.map(|(i, t)| (Held::Timeline(i), Some(Of::Timeline(&t.id)), t.sheet())))
-        .chain(compounds.map(|(i, k)| (Held::Compound(i), Some(Of::Compound(&k.id)), k.sheet())))
+    std::iter::once((Held::Open, open, p.contents()))
+        .chain(timelines.map(|(i, t)| (Held::Timeline(i), Some(Of::Timeline(&t.id)), t.contents())))
+        .chain(compounds.map(|(i, k)| (Held::Compound(i), Some(Of::Compound(&k.id)), k.contents())))
 }
 
 pub fn tracks(p: &Project) -> impl Iterator<Item = (Held, &Tracks)> {
-    sheets(p).map(|(held, _, s)| (held, s.tracks))
+    contents(p).map(|(held, _, s)| (held, s.tracks))
 }
 
 pub fn each_closed(p: &Project, mut see: impl FnMut(Of<'_>, &Project)) {
-    let closed: Vec<Of<'_>> = sheets(p).skip(1).filter_map(|(_, of, _)| of).collect();
+    let closed: Vec<Of<'_>> = contents(p).skip(1).filter_map(|(_, of, _)| of).collect();
     if closed.is_empty() {
         return;
     }
@@ -95,9 +95,9 @@ pub fn clip(p: &Project, id: ClipId) -> Option<&Clip> {
 
 pub fn clips<'a>(before: &'a Project, after: &'a Project) -> Vec<EditedClip<'a>> {
     let old: HashMap<Option<Of<'_>>, &Tracks> =
-        sheets(before).map(|(_, of, s)| (of, s.tracks)).collect();
+        contents(before).map(|(_, of, s)| (of, s.tracks)).collect();
     let mut out = Vec::new();
-    for (held, of, Sheet { tracks, .. }) in sheets(after) {
+    for (held, of, Contents { tracks, .. }) in contents(after) {
         let was = old.get(&of).copied();
         if was.is_some_and(|was| was.same(tracks)) {
             continue;

@@ -46,11 +46,11 @@ pub fn format(p: &Project, t: &Timeline) -> TimelineSettings {
 
 fn sheets(p: &Project) -> Vec<(Rational, &Tracks)> {
     let mut out = vec![(p.fps(), p.tracks())];
-    let open_t = p.checked_out_timeline();
+    let open_t = p.place_timeline();
     for t in p.timelines.iter().filter(|t| Some(t.id.as_str()) != open_t) {
         out.push((format(p, t).fps, &t.tracks));
     }
-    let open_k = p.checked_out_compound();
+    let open_k = p.place_compound();
     for k in p.compounds.iter().filter(|k| Some(k.id.as_str()) != open_k) {
         out.push((k.fps, &k.tracks));
     }
@@ -78,7 +78,7 @@ pub fn reached(p: &Project) -> HashMap<String, Vec<(Rational, i64)>> {
 }
 
 fn mirror(p: &Project, t: &Timeline, reach: Option<&Vec<(Rational, i64)>>) -> Compound {
-    let (tracks, markers, marks) = match p.checked_out_timeline() == Some(t.id.as_str()) {
+    let (tracks, markers, marks) = match p.place_timeline() == Some(t.id.as_str()) {
         true => (p.tracks().clone(), p.markers().clone(), p.marks().clone()),
         false => (t.tracks.clone(), t.markers.clone(), t.marks.clone()),
     };
@@ -163,7 +163,7 @@ pub fn end_of(whole: &Tracks) -> i64 {
 }
 
 pub fn length(p: &Project, k: &Compound) -> i64 {
-    match p.checked_out_compound() == Some(k.id.as_str()) {
+    match p.place_compound() == Some(k.id.as_str()) {
         true => k.frames.max(p.end()),
         false => k.frames,
     }

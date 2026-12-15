@@ -757,7 +757,7 @@ fn project_inside(p: &Project, t: TrackView<'_>, c: &Clip) -> Result<Option<Proj
         return Ok(Some(inner));
     }
     inner.compound_path.clear();
-    if inner.checked_out_timeline() == Some(k.id.as_str()) {
+    if inner.place_timeline() == Some(k.id.as_str()) {
         return Ok(None);
     }
     let timelines: HashSet<String> = inner.timelines.iter().map(|t| t.id.clone()).collect();

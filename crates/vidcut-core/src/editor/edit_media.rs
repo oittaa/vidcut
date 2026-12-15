@@ -337,13 +337,13 @@ pub(super) fn try_edit(
                         let k = p.pooled_compound(id).expect("found above");
                         (
                             compound_context(p, k, None),
-                            p.compound_sheet(k).marks.clone(),
+                            p.compound_contents(k).marks.clone(),
                         )
                     }
                     MarkTarget::Timeline(id) => {
                         let c = timeline_context(p, id, None).expect("found above");
                         let held = p
-                            .sheets()
+                            .timeline_contents()
                             .find(|(t, _)| t.id == *id)
                             .expect("found above")
                             .1

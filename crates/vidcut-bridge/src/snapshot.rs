@@ -621,9 +621,9 @@ impl Snapshot {
                 self.open_source_timeline(),
             ) {
                 (Some(g), _, _) => Some(&g.marks),
-                (None, Some(k), _) => self.project().map(|p| p.compound_sheet(k).marks),
+                (None, Some(k), _) => self.project().map(|p| p.compound_contents(k).marks),
                 (None, None, Some(t)) => self.project().and_then(|p| {
-                    p.sheets()
+                    p.timeline_contents()
                         .find(|(tl, _)| tl.id == t.id)
                         .map(|(_, s)| s.marks)
                 }),

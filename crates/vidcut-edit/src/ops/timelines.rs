@@ -29,7 +29,7 @@ pub fn free_name(p: &Project, name: &str, but: Option<&str>) -> Result<()> {
 }
 
 pub fn list(p: &Project) -> Value {
-    let rows: Vec<Value> = (p.sheets())
+    let rows: Vec<Value> = (p.timeline_contents())
         .map(|(t, s)| {
             let f = t.own.unwrap_or_else(|| TimelineSettings::of(&p.settings));
             let frames = s.end();
@@ -464,7 +464,7 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
             .buses
             .clone()
             .unwrap_or_else(|| vec![vidcut_project::model::Bus::first()]);
-        let tracks = if p.checked_out_timeline() == Some(t.id.as_str()) {
+        let tracks = if p.place_timeline() == Some(t.id.as_str()) {
             p.tracks()
         } else {
             &t.tracks
@@ -597,7 +597,7 @@ pub fn set_marks(
 ) -> Result<Marks> {
     let (name, frames, held) = {
         let (t, sheet) = p
-            .sheets()
+            .timeline_contents()
             .find(|(t, _)| t.id == id)
             .ok_or_else(|| Error::not_found(format!("no timeline {id}")))?;
         (
@@ -607,7 +607,7 @@ pub fn set_marks(
         )
     };
     let marks = super::merged_marks(&held, part, mark_in, mark_out, frames, &name)?;
-    match p.checked_out_timeline() == Some(id) {
+    match p.place_timeline() == Some(id) {
         true => *p.marks_mut() = marks.clone(),
         false => {
             p.timelines

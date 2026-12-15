@@ -232,7 +232,7 @@ impl<'a> Near<'a> {
 
     fn taken(mut self) -> Project {
         let mut out = self.p.clone();
-        let open = self.p.checked_out_compound();
+        let open = self.p.place_compound();
         let compounds = (self.p.compounds.iter()).filter_map(|k| {
             if Some(k.id.as_str()) == open {
                 return Some(k.clone());
