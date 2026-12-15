@@ -266,8 +266,8 @@ fn lengths(p: &Project) -> Vec<(&str, Rational, i64, bool)> {
         .collect();
     let compounds =
         (p.compounds.iter()).map(|k| (k.id.as_str(), k.sheet.fps, k.frames, k.multicam));
-    let timelines =
-        (p.timelines.iter()).map(|t| (t.id.as_str(), t.sheet.fps, nesting::frames(p, t), false));
+    let ends = nesting::lengths(p);
+    let timelines = (p.timelines.iter()).map(|t| (t.id.as_str(), t.sheet.fps, ends[&t.id], false));
     (compounds.chain(timelines))
         .filter(|(id, ..)| held.contains(id))
         .collect()
