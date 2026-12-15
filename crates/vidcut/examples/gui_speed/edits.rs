@@ -24,19 +24,22 @@ pub struct Open {
 }
 
 impl Open {
-    pub fn start(project: &Path) -> Result<Self> {
-        let (tell, news) = channel();
+    pub fn card() -> Result<Card> {
         let (adapter, device, queue) = device("gui_speed", None).map_err(|e| anyhow!(e))?;
-        let card = Card {
+        Ok(Card {
             device,
             queue,
             adapter: adapter.get_info(),
-        };
+        })
+    }
+
+    pub fn start(project: &Path, card: &Card) -> Result<Self> {
+        let (tell, news) = channel();
         let wake = Arc::new(move || {
             let _ = tell.send(());
         });
         let start = live::for_window(Some(project.to_path_buf()));
-        let started = start(&card, wake, Arc::new(super::NoWindow));
+        let started = start(card, wake, Arc::new(super::NoWindow));
         let (live, session) = (started.engine, started.session);
         while live.snapshot().project().is_none() {
             news.recv_timeout(super::PATIENCE)?;
@@ -258,7 +261,7 @@ fn edits(p: &Project) -> Result<Vec<(String, String, Value)>> {
 }
 
 pub fn time(project: &Path) -> Result<()> {
-    let open = Open::start(project)?;
+    let open = Open::start(project, &Open::card()?)?;
     let edits = edits(open.live.snapshot().project().context("no project")?)?;
     print!("{:<36}", "ms");
     for part in ["shown", "answers", "saved", "undo", "answers", "saved"] {
