@@ -41,7 +41,9 @@ fn grow(open: &Open, edits: usize) -> Result<()> {
 }
 
 pub fn time(project: &Path) -> Result<()> {
-    println!("Each edit switches one clip on or off.");
+    println!(
+        "The edits that fill the history switch one clip on or off. The timed edit zooms one clip."
+    );
     print!("{:>9}{:>9}{:>9}", "steps", "file MB", "open ms");
     for part in [
         "edit", "saved", "undo", "saved", "list", "to start", "to end",
@@ -69,13 +71,13 @@ pub fn time(project: &Path) -> Result<()> {
         let listed = ms(asked);
         let count = |key: &str| got[key].as_u64().context("history.get gives no step count");
         let (undo, redo) = (count("undo_steps")?, count("redo_steps")?);
-        let first = ms(open.show("history.go", &json!({ "step": 0 }))?);
-        let back = ms(open.show("history.go", &json!({ "step": undo }))?);
+        let to_start = ms(open.show("history.go", &json!({ "step": 0 }))?);
+        let to_end = ms(open.show("history.go", &json!({ "step": undo }))?);
         print!("{:>9}{file:>9.1}{opened:>9.0}", undo + redo);
         for ms in [edit, saved, undone, unsaved] {
             print!("{ms:>9.1}");
         }
-        println!("{listed:>9.1}{first:>9.1}{back:>9.1}");
+        println!("{listed:>9.1}{to_start:>9.1}{to_end:>9.1}");
         if let Some(next) = SIZES.get(n + 1) {
             grow(&open, next - size)?;
         }
