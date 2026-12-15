@@ -61,7 +61,6 @@ Steps:
 - [ ] The clips table keeps the id in a number column, and the id leaves the row's JSON. The other clip ids in the file's JSON stay text until PR 12.
 - [ ] OTIO files keep the text `c12`.
 - [ ] Clip ids sort as numbers.
-- [ ] Two clips never share an id. The project check no longer compares clip ids with the ids of other kinds.
 
 Done when:
 
@@ -149,7 +148,6 @@ Steps:
 - [ ] Media, timeline, compound, marker, transition, cue, still, album, color group and track ids get number types, as clip ids do.
 - [ ] `Clip.compound` holds a compound or a timeline id as a type.
 - [ ] The changes of an edit list typed ids.
-- [ ] The project check compares ids only within one kind.
 
 Done when:
 
@@ -194,10 +192,10 @@ Done when:
 
 ## Owner decisions
 
+- **The shared id check (PR 2).** Today no two things in a project may share an id text: clips, clip markers, timeline markers, transitions, cues, media items and groups. It keeps commands and answers that mix kinds clear. It becomes unnecessary when every kind of id has its own type (PR 9).
 - **Checks in debug builds.** Some debug checks turn the whole project into JSON on each edit. They cost nothing in the release build, but they slow the debug build. Keep them, put them behind a switch, or remove them.
 
 ## Changes to this plan
 
 - 2026-12-15: the owner set the goal: JSON goes only to the command line, scripts and MCP, and the project file keeps proper types.
 - 2026-12-15: the owner chose the clip id steps of PR 2.
-- 2026-12-15: the owner ruled that ids are unique within one kind, and not compared across kinds.
