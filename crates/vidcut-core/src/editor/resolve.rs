@@ -4,12 +4,14 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use vidcut_commands::{
-    ClipRef, ColorCommand, EditCommand, NewTrack, OneOrMany, ProjectCommand, Request, SourceParams,
-    SubtitlesCommand, TimelineCommand,
+    ClipRef, ColorCommand, EditCommand, HolderRef, NewTrack, OneOrMany, ProjectCommand, Request,
+    SourceParams, SubtitlesCommand, TimelineCommand, TrackAt,
 };
 use vidcut_edit::ops::{self, Source};
 use vidcut_project::error::{Error, Result};
-use vidcut_project::model::{Compound, Copied, Generator, Marks, Media, Project, TrackKind};
+use vidcut_project::model::{
+    ClipId, Compound, Copied, Generator, KeyHolder, Marks, Media, Project, TrackKind,
+};
 use vidcut_project::speech::{FindSpeech, HearFrom, SpeechModel};
 use vidcut_project::time::{DurationSpec, Rational, TimeContext, TimeSpec};
 use vidcut_project::transcript::{self, Speech};
@@ -73,7 +75,7 @@ pub(super) fn length(p: &Project, t: &TimeSpec) -> Result<i64> {
 
 pub(super) fn comp_frame(
     p: &Project,
-    id: &str,
+    id: ClipId,
     frame: Option<i64>,
     playhead: Option<i64>,
 ) -> Option<i64> {
@@ -81,20 +83,23 @@ pub(super) fn comp_frame(
     frame.or_else(|| Some(vidcut_project::composition::Frames::of(p, c).at(playhead?)))
 }
 
-pub fn resolve_clip(p: &Project, r: &ClipRef, playhead: Option<i64>) -> Result<String> {
-    if let Some((track, at)) = r.split_once('@') {
-        let t = p
-            .track(track)
-            .ok_or_else(|| Error::not_found(format!("no track {track}")))?;
-        let frame = resolve(p, &TimeSpec::parse(at)?, playhead)?;
-        let ci = t
-            .clip_at(frame)
-            .ok_or_else(|| Error::not_found(format!("no clip on {track} at frame {frame}")))?;
-        return Ok(t.clips[ci].id.clone());
-    }
-    p.clip(r)
-        .map(|c| c.id.clone())
-        .ok_or_else(|| Error::not_found(format!("no clip {r}")))
+pub fn resolve_clip(p: &Project, r: &ClipRef, playhead: Option<i64>) -> Result<ClipId> {
+    let on = match r {
+        ClipRef::Id(id) => {
+            return (p.clip(*id).map(|c| c.id))
+                .ok_or_else(|| Error::not_found(format!("no clip {id}")));
+        }
+        ClipRef::At(on) => on,
+    };
+    let track = &on.track;
+    let t = p
+        .track(track)
+        .ok_or_else(|| Error::not_found(format!("no track {track}")))?;
+    let frame = resolve(p, &on.at, playhead)?;
+    let ci = t
+        .clip_at(frame)
+        .ok_or_else(|| Error::not_found(format!("no clip on {track} at frame {frame}")))?;
+    Ok(t.clips[ci].id)
 }
 
 pub(super) fn resolve_follow_set(
@@ -160,21 +165,23 @@ pub(super) fn resolve_mask_set(
     })
 }
 
-pub fn resolve_any_clip(p: &Project, r: &ClipRef, playhead: Option<i64>) -> Result<String> {
-    if p.tracks.iter().any(|t| t.layer_of(r).is_some()) {
-        return Ok(r.clone());
+pub fn resolve_any_clip(p: &Project, r: &ClipRef, playhead: Option<i64>) -> Result<ClipId> {
+    if let ClipRef::Id(id) = *r
+        && p.tracks.iter().any(|t| t.layer_of(id).is_some())
+    {
+        return Ok(id);
     }
-    if let Some((track, at)) = r.split_once('@')
-        && let Some(t) = p.track(track)
+    if let ClipRef::At(on) = r
+        && let Some(t) = p.track(&on.track)
         && !t.layers.is_empty()
     {
-        let frame = resolve(p, &TimeSpec::parse(at)?, playhead)?;
+        let frame = resolve(p, &on.at, playhead)?;
         let shown = vidcut_project::layers::showing(t);
         if let Some(&(k, ci, ..)) = shown.iter().find(|&&(_, _, a, b)| a <= frame && frame < b)
             && k > 0
         {
             let layer = t.row(k).expect("a layer of the track");
-            return Ok(layer[ci].id.clone());
+            return Ok(layer[ci].id);
         }
     }
     resolve_clip(p, r, playhead)
@@ -184,7 +191,7 @@ pub(super) fn resolve_clips(
     p: &Project,
     refs: &[ClipRef],
     playhead: Option<i64>,
-) -> Result<Vec<String>> {
+) -> Result<Vec<ClipId>> {
     refs.iter().map(|r| resolve_clip(p, r, playhead)).collect()
 }
 
@@ -200,7 +207,7 @@ pub(super) fn flag_targets(
     }
     let refs = clips.map(OneOrMany::to_vec).unwrap_or_default();
     for id in resolve_clips(p, &refs, playhead)? {
-        let c = p.clip(&id).expect("resolved");
+        let c = p.clip(id).expect("resolved");
         let m = (p.pooled(&c.media))
             .ok_or_else(|| Error::invalid(format!("{id} has no media to flag")))?;
         ids.push(m.id.clone());
@@ -245,7 +252,7 @@ pub(super) fn gallery_targets(
     clips: Option<&OneOrMany<ClipRef>>,
     grade: vidcut_project::grade::GradeLevel,
     (at, playhead): (Option<i64>, Option<i64>),
-) -> Result<Vec<String>> {
+) -> Result<Vec<ClipId>> {
     match (clips, grade) {
         (Some(refs), _) => resolve_clips(p, &refs.to_vec(), playhead),
         (None, vidcut_project::grade::GradeLevel::Timeline) => Ok(Vec::new()),
@@ -341,7 +348,7 @@ pub(super) fn keys_sizing(
     target: &vidcut_commands::GradeKeysTarget,
     node: Option<u32>,
     playhead: Option<i64>,
-) -> Result<String> {
+) -> Result<ClipId> {
     sizing_clip(
         p,
         &target.clip,
@@ -376,7 +383,7 @@ pub(super) fn keyframe_target(
     p: &Project,
     target: &vidcut_commands::KeyframesPick,
     playhead: Option<i64>,
-) -> Result<(Vec<String>, ops::keyframes::Pick)> {
+) -> Result<(Vec<KeyHolder>, ops::keyframes::Pick)> {
     let ids = key_holders(p, &target.clips.to_vec(), playhead, target.param)?;
     let pick = key_pick(p, &target.frames, &target.at, playhead)?;
     Ok((ids, pick))
@@ -440,7 +447,7 @@ pub(super) fn grade_of(
         (Some(r), false) => {
             let id = resolve_clip(p, r, playhead)?;
             match group {
-                Some(side) => ops::color_groups::grade_of(p, &id, side),
+                Some(side) => ops::color_groups::grade_of(p, id, side),
                 None => Ok(lookup::grade::GradeOf::Clip(id, layer)),
             }
         }
@@ -454,7 +461,7 @@ pub(super) fn sizing_clip(
     clip: &Option<ClipRef>,
     (timeline, layer, node, window): SizingTarget,
     playhead: Option<i64>,
-) -> Result<String> {
+) -> Result<ClipId> {
     if timeline || layer.is_some() || node.is_some() || window.is_some() {
         return Err(Error::usage(
             "the Input Sizing takes no `timeline`, `layer`, `node` or `window`",
@@ -468,7 +475,7 @@ pub(super) fn sizing_clip(
 
 pub(super) fn shaped_keys(
     p: &mut Project,
-    id: String,
+    id: KeyHolder,
     keys: Option<&[vidcut_commands::KeyPicks]>,
     shape: ops::keyframes::Shape,
 ) -> Result<Value> {
@@ -483,26 +490,39 @@ pub(super) fn shaped_keys(
     ops::keyframes::list(p, Some(std::slice::from_ref(&id)))
 }
 
-pub(super) fn resolve_holder(p: &Project, r: &ClipRef, playhead: Option<i64>) -> Result<String> {
-    let on_subtitles = r
-        .split_once('@')
-        .is_some_and(|(track, _)| p.subtitle_track(track).is_some());
-    if on_subtitles || p.cue(r).is_some() {
-        return resolve_cue(p, r, playhead);
+pub(super) fn resolve_holder(
+    p: &Project,
+    r: &HolderRef,
+    playhead: Option<i64>,
+) -> Result<KeyHolder> {
+    match r {
+        HolderRef::Cue(id) => resolve_cue(p, id, playhead).map(KeyHolder::Cue),
+        HolderRef::Clip(ClipRef::At(on)) if p.subtitle_track(&on.track).is_some() => {
+            cue_at(p, on, playhead).map(KeyHolder::Cue)
+        }
+        HolderRef::Clip(r) => resolve_clip(p, r, playhead).map(KeyHolder::Clip),
     }
-    resolve_clip(p, r, playhead)
 }
 
 pub(super) fn key_holders(
     p: &Project,
-    refs: &[ClipRef],
+    refs: &[HolderRef],
     playhead: Option<i64>,
     param: vidcut_project::model::KeyParam,
-) -> Result<Vec<String>> {
+) -> Result<Vec<KeyHolder>> {
     let ids = resolve_holders(p, refs, playhead)?;
     Ok(match param {
         vidcut_project::model::KeyParam::Volume | vidcut_project::model::KeyParam::Pan => {
-            lookup::linked::sounds(p, &ids)
+            let mut seen = HashSet::new();
+            let sounds = |h| match h {
+                KeyHolder::Clip(id) => lookup::linked::sounds_of(p, id)
+                    .into_iter()
+                    .map(KeyHolder::Clip)
+                    .collect(),
+                cue => vec![cue],
+            };
+            let heard = ids.into_iter().flat_map(sounds);
+            heard.filter(|h| seen.insert(h.clone())).collect()
         }
         _ => ids,
     })
@@ -510,30 +530,31 @@ pub(super) fn key_holders(
 
 pub(super) fn audio_key_holders(
     p: &Project,
-    refs: &[ClipRef],
+    refs: &[HolderRef],
     playhead: Option<i64>,
     at: i64,
-) -> Result<Vec<String>> {
+) -> Result<Vec<KeyHolder>> {
     if refs.is_empty() {
         let lowest = (p.tracks.iter())
             .filter(|t| t.has_sound())
             .filter_map(|t| Some((t.number(), t.clips.get(t.clip_at(at)?)?)))
             .filter(|(_, c)| c.audio.is_some())
             .min_by_key(|(n, _)| *n);
-        return Ok(lowest.map(|(_, c)| c.id.clone()).into_iter().collect());
+        return Ok(lowest
+            .map(|(_, c)| KeyHolder::Clip(c.id))
+            .into_iter()
+            .collect());
     }
     let ids = resolve_holders(p, refs, playhead)?;
-    Ok(ids
-        .into_iter()
-        .filter(|id| p.clip(id).is_some_and(|c| c.audio.is_some()))
-        .collect())
+    let heard = |id: &KeyHolder| matches!(id, KeyHolder::Clip(id) if p.clip(*id).is_some_and(|c| c.audio.is_some()));
+    Ok(ids.into_iter().filter(heard).collect())
 }
 
 pub(super) fn resolve_holders(
     p: &Project,
-    refs: &[ClipRef],
+    refs: &[HolderRef],
     playhead: Option<i64>,
-) -> Result<Vec<String>> {
+) -> Result<Vec<KeyHolder>> {
     refs.iter()
         .map(|r| resolve_holder(p, r, playhead))
         .collect()
@@ -562,17 +583,23 @@ pub(super) fn key_pick(
 
 pub fn resolve_cue(p: &Project, r: &str, playhead: Option<i64>) -> Result<String> {
     if let Some((track, at)) = r.split_once('@') {
-        let t = p
-            .subtitle_track(track)
-            .ok_or_else(|| Error::not_found(format!("no subtitle track {track}")))?;
-        let frame = resolve(p, &TimeSpec::parse(at)?, playhead)?;
-        let ci = ops::subtitles::cue_at(t, frame)
-            .ok_or_else(|| Error::not_found(format!("no cue on {track} at frame {frame}")))?;
-        return Ok(t.cues[ci].id.clone());
+        let (track, at) = (track.to_string(), TimeSpec::parse(at)?);
+        return cue_at(p, &TrackAt { track, at }, playhead);
     }
     p.cue(r)
         .map(|c| c.id.clone())
         .ok_or_else(|| Error::not_found(format!("no cue {r}")))
+}
+
+fn cue_at(p: &Project, on: &TrackAt, playhead: Option<i64>) -> Result<String> {
+    let track = &on.track;
+    let t = p
+        .subtitle_track(track)
+        .ok_or_else(|| Error::not_found(format!("no subtitle track {track}")))?;
+    let frame = resolve(p, &on.at, playhead)?;
+    let ci = ops::subtitles::cue_at(t, frame)
+        .ok_or_else(|| Error::not_found(format!("no cue on {track} at frame {frame}")))?;
+    Ok(t.cues[ci].id.clone())
 }
 
 pub(super) fn resolve_cues(
@@ -909,8 +936,8 @@ pub(super) fn tape_sources(p: &Project, params: &SourceParams) -> Result<Vec<Sou
         .collect())
 }
 
-pub(super) fn clip_ids(ids: &[String]) -> Value {
-    let mut v = json!({ "clip": ids.first().cloned().unwrap_or_default() });
+pub(super) fn clip_ids(ids: &[ClipId]) -> Value {
+    let mut v = json!({ "clip": ids.first().map_or(json!(""), |id| json!(id)) });
     if ids.len() > 1 {
         v["clips"] = json!(ids);
     }
@@ -1325,8 +1352,8 @@ pub(super) fn by_parts(
     p: &mut Project,
     sources: &[Source],
     marked: bool,
-    edit: impl FnOnce(&mut Project) -> Result<Vec<String>>,
-) -> Result<Vec<String>> {
+    edit: impl FnOnce(&mut Project) -> Result<Vec<ClipId>>,
+) -> Result<Vec<ClipId>> {
     let held = p.marks.clone();
     p.marks = match marked {
         true => ops::parts::spanned(&held),

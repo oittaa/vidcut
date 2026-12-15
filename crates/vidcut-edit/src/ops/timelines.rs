@@ -5,7 +5,7 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup;
 use vidcut_project::lookup::timelines::find;
 use vidcut_project::model::{
-    Compound, Marks, Project, RenderRange, Settings, TimelineSettings, Track, TrackKind,
+    ClipId, Compound, Marks, Project, RenderRange, Settings, TimelineSettings, Track, TrackKind,
 };
 
 fn chosen(p: &Project, timeline: Option<&str>) -> Result<String> {
@@ -371,16 +371,16 @@ fn fresh_ids(p: &mut Project, t: &mut vidcut_project::model::Timeline) {
     let mut tracks = std::mem::take(&mut t.tracks).into_vec();
     for c in tracks.iter_mut().flat_map(Track::every_clip_mut) {
         let id = p.alloc_clip_id();
-        clips.insert(std::mem::replace(&mut c.id, id.clone()), id);
+        clips.insert(std::mem::replace(&mut c.id, id), id);
         c.rendered = false;
         for m in &mut c.markers {
             m.id = p.alloc_marker_id();
         }
     }
     t.tracks = tracks.into();
-    let renamed = |id: &mut String| {
-        if let Some(new) = clips.get(id) {
-            id.clone_from(new);
+    let renamed = |id: &mut ClipId| {
+        if let Some(&new) = clips.get(id) {
+            *id = new;
         }
     };
     if let vidcut_project::model::ClipFilter::Selected { clips: picked } = &mut t.clip_filter {

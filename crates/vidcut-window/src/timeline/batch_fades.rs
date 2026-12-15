@@ -1,6 +1,7 @@
 use eframe::egui::{self, Color32, Sense, Stroke, pos2, vec2};
 use serde_json::{Value, json};
 use vidcut_project::fades::{SHAPES, shaped};
+use vidcut_project::model::ClipId;
 
 use crate::dialog;
 use crate::export::Ask;
@@ -56,7 +57,7 @@ impl Default for Settings {
 
 #[derive(Debug)]
 pub(super) struct BatchDialog {
-    clips: Vec<String>,
+    clips: Vec<ClipId>,
     settings: Settings,
     asked: Option<Ask>,
     error: Option<String>,
@@ -76,7 +77,7 @@ fn side(s: Side, falling: bool) -> Value {
 }
 
 impl Settings {
-    fn params(&self, clips: &[String]) -> Value {
+    fn params(&self, clips: &[ClipId]) -> Value {
         let c = self.cross;
         let mut p = json!({
             "clips": clips,
@@ -230,7 +231,7 @@ impl Workspace {
 }
 
 impl crate::timeline::TimelineView {
-    pub(super) fn open_batch_fades(&mut self, clips: Vec<String>) {
+    pub(super) fn open_batch_fades(&mut self, clips: Vec<ClipId>) {
         if clips.is_empty() {
             return;
         }

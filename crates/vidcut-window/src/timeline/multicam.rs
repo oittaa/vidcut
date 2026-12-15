@@ -7,7 +7,7 @@ use vidcut_commands::{
     SmartSwitchQuality, SmartSwitchSettings, SmartSwitchTracks, ViewerMode,
 };
 use vidcut_project::model::{
-    AngleStep, AngleTracks, Clip, FindModel, MulticamGrid, Project, Subject, TrackKind,
+    AngleStep, AngleTracks, Clip, ClipId, FindModel, MulticamGrid, Project, Subject, TrackKind,
 };
 use vidcut_project::shortcuts::Action;
 use vidcut_project::time::format_timecode;
@@ -53,7 +53,7 @@ const QUALITIES: [(SmartSwitchQuality, &str); 2] = [
 
 #[derive(Debug)]
 pub(super) struct SmartSwitchDialog {
-    clips: Vec<String>,
+    clips: Vec<ClipId>,
     at: Option<i64>,
     angles: Vec<String>,
     settings: SmartSwitchSettings,
@@ -127,7 +127,7 @@ impl Workspace {
     fn switch_angles(&self) -> u32 {
         let selected = self.project().and_then(|p| {
             (self.snap.selection.clips.iter())
-                .filter_map(|id| p.clip(id).and_then(|c| angle_count(p, c)))
+                .filter_map(|&id| p.clip(id).and_then(|c| angle_count(p, c)))
                 .min()
         });
         selected.unwrap_or_else(|| self.angles_here())
@@ -146,11 +146,11 @@ impl Workspace {
     }
 
     fn switch_angle(&self, angle: Value, selected: bool) {
-        let clips: Vec<String> = match selected {
+        let clips: Vec<ClipId> = match selected {
             true => self.project().map_or_else(Vec::new, |p| {
                 (self.snap.selection.clips.iter())
-                    .filter(|id| p.clip(id).is_some_and(|c| angle_count(p, c).is_some()))
-                    .cloned()
+                    .copied()
+                    .filter(|&id| p.clip(id).is_some_and(|c| angle_count(p, c).is_some()))
                     .collect()
             }),
             false => Vec::new(),
@@ -442,13 +442,13 @@ impl Workspace {
                 .add_enabled(switch_angles >= 2, egui::Button::new("SmartSwitch\u{2026}"))
                 .clicked()
             {
-                let selected: Vec<String> = self.project().map_or_else(Vec::new, |p| {
+                let selected: Vec<ClipId> = self.project().map_or_else(Vec::new, |p| {
                     self.snap
                         .selection
                         .clips
                         .iter()
-                        .filter(|id| p.clip(id).is_some_and(|c| angle_count(p, c).is_some()))
-                        .cloned()
+                        .copied()
+                        .filter(|&id| p.clip(id).is_some_and(|c| angle_count(p, c).is_some()))
                         .collect()
                 });
                 self.open_smart_switch(selected);
@@ -480,19 +480,19 @@ impl Workspace {
             }
         });
         if names.len() >= 2 && ui.button("Multicam SmartSwitch\u{2026}").clicked() {
-            self.open_smart_switch(vec![c.id.clone()]);
+            self.open_smart_switch(vec![c.id]);
             ui.close();
         }
     }
 
-    pub(super) fn open_smart_switch(&mut self, clips: Vec<String>) {
+    pub(super) fn open_smart_switch(&mut self, clips: Vec<ClipId>) {
         let at = self.timeline_at();
         let angles = self
             .project()
             .and_then(|p| {
                 let c = clips
                     .first()
-                    .and_then(|id| p.clip(id))
+                    .and_then(|&id| p.clip(id))
                     .or_else(|| multicam_at(p, at))?;
                 Some(angle_names(p, c))
             })

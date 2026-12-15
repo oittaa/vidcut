@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 
 use crate::model::{
-    Clip, Cue, Marker, Marks, Project, Section, SoundFade, Speed, Takes, TrackClip, TrackCue,
-    TrackMut, Tracks, Transition,
+    Clip, ClipId, Cue, Marker, Marks, Project, Section, SoundFade, Speed, Takes, TrackClip,
+    TrackCue, TrackMut, Tracks, Transition,
 };
 use crate::pace::source_frame;
 use crate::renumber::Renumber;
@@ -106,7 +106,7 @@ pub(crate) fn clips(p: &Project, list: &mut [TrackClip], r: Rates) {
 pub fn track(p: &Project, mut t: TrackMut<'_>, r: Rates) {
     t.each_clip(|_| true, |c| clip(p, c, r));
     t.retain_clips(|c| c.duration > 0);
-    let held: HashSet<String> = t.view().clips.iter().map(|c| c.id.clone()).collect();
+    let held: HashSet<ClipId> = t.view().clips.iter().map(|c| c.id).collect();
     t.transitions.retain(|x| {
         [&x.from, &x.to]
             .into_iter()

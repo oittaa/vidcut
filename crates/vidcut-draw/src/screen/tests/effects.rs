@@ -117,7 +117,7 @@ fn lens_correction_negative_matches_fitzgibbon_uv() {
 #[ignore]
 fn lens_correction_compound_clip_matches_fitzgibbon_uv() {
     use vidcut_media::ffmpeg::format::Pixel;
-    use vidcut_project::model::TimelineSpace;
+    use vidcut_project::model::{ClipId, TimelineSpace};
 
     let _guard = offscreen_test_lock();
     let Ok(on) = offscreen() else {
@@ -127,7 +127,7 @@ fn lens_correction_compound_clip_matches_fitzgibbon_uv() {
     let pic = Arc::new(crate::screen::Picture::new(uv_ramp(w, h), 0, None, None));
     let inner = placed_with_grade(None);
     let mut outer = placed_with_grade(None);
-    outer.clip = "compound".into();
+    outer.clip = Some(ClipId::new(2));
     outer.picture.distortion = Some(0.5);
     let placed = [vec![inner, outer]];
     let mut screen = super::super::Screen::for_export();

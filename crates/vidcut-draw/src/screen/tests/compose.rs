@@ -9,7 +9,7 @@ fn render_comp_16(
     source: i64,
 ) -> vidcut_media::ffmpeg::frame::Video {
     use vidcut_media::ffmpeg::format::Pixel;
-    use vidcut_project::model::{AlphaMode, Picture, TimelineSpace};
+    use vidcut_project::model::{AlphaMode, ClipId, Picture, TimelineSpace};
 
     let on = offscreen().expect("offscreen");
     let pic = Arc::new(
@@ -22,7 +22,7 @@ fn render_comp_16(
         .with_alpha_mode(AlphaMode::Straight),
     );
     let placed = [vec![vidcut_plan::render::Placed {
-        clip: "c1".into(),
+        clip: Some(ClipId::new(1)),
         picture: Picture {
             composition: Some(comp),
             ..Picture::default()

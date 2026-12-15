@@ -13,9 +13,9 @@ fn ripple_respects_effect_kind_and_replaces_effect_keys_atomically() {
     let c2 = f.append("m1", 0, 24);
     let c3 = f.append("m1", 0, 24);
     let mut p = f.editor.project().clone();
-    let g1 = GradeOf::Clip(c1.clone(), 1);
-    let g2 = GradeOf::Clip(c2.clone(), 1);
-    let g3 = GradeOf::Clip(c3.clone(), 1);
+    let g1 = GradeOf::Clip(c1, 1);
+    let g2 = GradeOf::Clip(c2, 1);
+    let g3 = GradeOf::Clip(c3, 1);
     grade::effect_add(&mut p, &g1, 1, EffectType::GaussianBlur).unwrap();
     grade::effect_add(&mut p, &g2, 1, EffectType::GaussianBlur).unwrap();
     grade::effect_add(&mut p, &g3, 1, EffectType::Vignette).unwrap();
@@ -51,7 +51,7 @@ fn ripple_respects_effect_kind_and_replaces_effect_keys_atomically() {
     assert!(matches!(e2.kind, EffectKind::GaussianBlur(b) if b.strength == Some(0.8)));
     assert!(matches!(e3.kind, EffectKind::Vignette(_)));
     let before_swap = lookup::grade::copy(&p, &g1, 1).unwrap();
-    let (ti, ci) = p.find_clip(&c2).unwrap();
+    let (ti, ci) = p.find_clip(c2).unwrap();
     p.tracks
         .content_mut(ti, ci)
         .picture

@@ -1,13 +1,14 @@
 use std::collections::{HashMap, HashSet};
 
+use serde::Deserialize;
 use serde_json::Value;
 
 use vidcut_commands::{Changes, EditCommand, Request, SubtitlesCommand};
 use vidcut_project::change::{Change, ItemList};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
-    Clip, Clips, Compound, Edited, Marker, Media, MediaPool, Project, RowMut, Spot, SubtitleTrack,
-    Timeline, TrackMut, TrackView, Tracks,
+    Clip, ClipId, Clips, Compound, Edited, Marker, Media, MediaPool, Project, RowMut, Spot,
+    SubtitleTrack, Timeline, TrackMut, TrackView, Tracks,
 };
 use vidcut_project::shared::{Shared, SharedVec};
 
@@ -45,9 +46,10 @@ pub fn moved_to(request: &Request, result: &Value, p: &Project) -> Option<i64> {
     if let Some(at) = result["playhead"].as_i64() {
         return Some(at);
     }
-    let placed: Vec<&str> = match &result["clips"] {
-        Value::Array(ids) => ids.iter().filter_map(Value::as_str).collect(),
-        _ => result["clip"].as_str().into_iter().collect(),
+    let id = |v: &Value| ClipId::deserialize(v).ok();
+    let placed: Vec<ClipId> = match &result["clips"] {
+        Value::Array(ids) => ids.iter().filter_map(id).collect(),
+        _ => id(&result["clip"]).into_iter().collect(),
     };
     placed
         .into_iter()
@@ -58,7 +60,7 @@ pub fn moved_to(request: &Request, result: &Value, p: &Project) -> Option<i64> {
 
 pub(super) fn what(p: &Project, path: &[String]) -> String {
     for part in path.iter().rev() {
-        if let Some(c) = p.clip(part) {
+        if let Some(c) = part.parse().ok().and_then(|id| p.clip(id)) {
             return p.clip_name(c).unwrap_or_else(|| part.clone());
         }
         if let Some(m) = p.media(part) {
@@ -381,14 +383,14 @@ fn clips_change(track: &str, a: Clips<'_>, b: Clips<'_>, edited: &[Edited<'_>]) 
             let mut gone = gone.iter().map(|x| x.0).peekable();
             let clips = row.iter().enumerate();
             let clips = clips.filter(|(i, _)| gone.next_if_eq(i).is_none());
-            clips.map(|(_, c)| c.id.clone()).collect()
+            clips.map(|(_, c)| c.id).collect()
         };
         (left(a, &removed), left(b, &added))
     });
     let changed = (kept.iter())
         .filter_map(|&(_, j, x, y)| {
             let change = clip_change(x, y)?;
-            Some((rank(j, &added), y.id.as_str(), change))
+            Some((rank(j, &added), y.id, change))
         })
         .collect();
     let json = |list: Vec<(usize, &Clip)>| -> Vec<(usize, Value)> {
@@ -700,6 +702,8 @@ fn read<T: serde::de::DeserializeOwned>(v: Value) -> std::result::Result<T, Stri
 struct TrackList<'a>(&'a mut Tracks);
 
 impl ItemList for TrackList<'_> {
+    type Id = String;
+
     fn ids(&self) -> Vec<String> {
         self.0.iter().map(|t| t.id.clone()).collect()
     }
@@ -725,7 +729,7 @@ impl ItemList for TrackList<'_> {
         Ok(())
     }
 
-    fn keep(&mut self, keep: impl Fn(&str) -> bool) {
+    fn keep(&mut self, keep: impl Fn(&String) -> bool) {
         self.0.retain(|t| keep(&t.id));
     }
 
@@ -744,6 +748,8 @@ impl ItemList for TrackList<'_> {
 struct MediaList<'a>(&'a mut MediaPool);
 
 impl ItemList for MediaList<'_> {
+    type Id = String;
+
     fn ids(&self) -> Vec<String> {
         self.0.iter().map(|m| m.id.clone()).collect()
     }
@@ -766,7 +772,7 @@ impl ItemList for MediaList<'_> {
         vidcut_project::change::shift_json(self.0.at_mut(at), field, by)
     }
 
-    fn keep(&mut self, keep: impl Fn(&str) -> bool) {
+    fn keep(&mut self, keep: impl Fn(&String) -> bool) {
         self.0.retain(|m| keep(&m.id));
     }
 
@@ -784,8 +790,10 @@ impl ItemList for MediaList<'_> {
 struct ClipList<'a>(RowMut<'a>);
 
 impl ItemList for ClipList<'_> {
-    fn ids(&self) -> Vec<String> {
-        self.0.view().iter().map(|c| c.id.clone()).collect()
+    type Id = ClipId;
+
+    fn ids(&self) -> Vec<ClipId> {
+        self.0.view().iter().map(|c| c.id).collect()
     }
 
     fn set(&mut self, all: Value) -> std::result::Result<(), String> {
@@ -812,7 +820,7 @@ impl ItemList for ClipList<'_> {
         Ok(())
     }
 
-    fn keep(&mut self, keep: impl Fn(&str) -> bool) {
+    fn keep(&mut self, keep: impl Fn(&ClipId) -> bool) {
         self.0.retain(|c| keep(&c.id));
     }
 
@@ -1105,9 +1113,9 @@ pub(super) fn diff(before: &Project, after: &Project) -> Changes {
     let mut c = Changes::default();
     for e in edited {
         match (e.was, e.now) {
-            (None, Some(now)) => c.created.push(now.clip.id.clone()),
-            (Some(was), None) => c.deleted.push(was.clip.id.clone()),
-            (_, now) => c.modified.extend(now.map(|x| x.clip.id.clone())),
+            (None, Some(now)) => c.created.push(now.clip.id.to_string()),
+            (Some(was), None) => c.deleted.push(was.clip.id.to_string()),
+            (_, now) => c.modified.extend(now.map(|x| x.clip.id.to_string())),
         }
     }
     for (id, v) in &b {

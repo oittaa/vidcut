@@ -361,7 +361,7 @@ fn framed(p: &Project, of: &GradeOf, at: Option<i64>) -> Result<i64> {
 }
 
 fn head(p: &Project, of: &GradeOf) -> Result<i64> {
-    match of {
+    match *of {
         GradeOf::Clip(id, _) => {
             let (ti, ci) = locate(p, id)?;
             frame_of(p, of, p.tracks.at(ti).clips[ci].start)
@@ -487,7 +487,7 @@ pub fn set(
     let follow = match &c.follow {
         Some(Some(patch)) => {
             let default_clip = match of {
-                GradeOf::Clip(id, _) => Some(id.as_str()),
+                GradeOf::Clip(id, _) => Some(*id),
                 _ => None,
             };
             let current = stored(p, of)?;

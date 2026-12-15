@@ -2,7 +2,7 @@ use std::ops::RangeInclusive;
 
 use eframe::egui::{self, RichText};
 use serde_json::json;
-use vidcut_project::model::Reverb;
+use vidcut_project::model::{ClipId, Reverb};
 use vidcut_project::reverb::{
     self, BRIGHTNESS, DISTANCE_M, DRY_WET, HIGH_FREQ_HZ, LEVEL_DB, LEVEL_OFF, LOW_FREQ_HZ,
     MODULATION, PRE_DELAY_MS, REVERB_TIME_MS, ROOM_HEIGHT_M, ROOM_LENGTH_M, ROOM_WIDTH_M, TONE_DB,
@@ -77,9 +77,9 @@ fn heading(ui: &mut egui::Ui, text: &str) {
 }
 
 impl Workspace {
-    pub(super) fn open_reverb(&mut self, clips: Vec<String>) {
+    pub(super) fn open_reverb(&mut self, clips: Vec<ClipId>) {
         let stored = self.project_shared().and_then(|p| {
-            let clip = p.clip(clips.first()?)?;
+            let clip = p.clip(*clips.first()?)?;
             clip.audio.as_ref()?.reverb
         });
         let settings = stored.unwrap_or_else(reverb::first);

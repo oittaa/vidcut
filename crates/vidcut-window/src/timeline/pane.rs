@@ -9,7 +9,7 @@ use serde_json::json;
 use std::collections::HashSet;
 use std::sync::Arc;
 use vidcut_commands::{ClipView, EditTool, Page};
-use vidcut_project::model::{MAIN, Project, TrackKind, TrackView};
+use vidcut_project::model::{ClipId, MAIN, Project, TrackKind, TrackView};
 use vidcut_project::render_cache::Part;
 
 use super::board::Shown;
@@ -428,12 +428,10 @@ impl Workspace {
         let audio_trim = self.timeline.audio_trim(drawn);
         let pointer = ui.input(|i| i.pointer.hover_pos());
         let fading = match self.timeline.drag.as_ref().map(|d| &d.drag.gesture) {
-            Some(Gesture::FadeLength { clip, .. } | Gesture::FadeCurve { clip, .. }) => {
-                Some(clip.clone())
-            }
+            Some(Gesture::FadeLength { clip, .. } | Gesture::FadeCurve { clip, .. }) => Some(*clip),
             _ => None,
         };
-        let elastic_view = self.timeline.elastic_clip(drawn).map(str::to_string);
+        let elastic_view = self.timeline.elastic_clip(drawn);
         let hovered_media = match self.pool.hovered() {
             (_, Some(id)) | (Some(crate::pool::PoolHover::Media(id, _)), None) => Some(id.clone()),
             _ => None,
@@ -449,8 +447,8 @@ impl Workspace {
             audio_trim: Some(&audio_trim),
             sync: self.desk.page != Page::Cut,
             pointer,
-            fading: fading.as_deref(),
-            elastic_view: elastic_view.as_deref(),
+            fading,
+            elastic_view,
             hovered_media: hovered_media.as_deref(),
         };
         let overview = Assets {
@@ -960,9 +958,9 @@ impl Workspace {
                     })
                     .is_some();
                 if !on_transition
-                    && let Hit::AudioEdit { clip, edge } = &what
+                    && let Hit::AudioEdit { clip, edge } = what
                     && let Some(row) = track.as_deref().and_then(|t| rows.get(t))
-                    && let Some(at) = audio_edge(&p, clip, *edge)
+                    && let Some(at) = audio_edge(&p, clip, edge)
                 {
                     let x = scale.xf(at);
                     let band = egui::Rangef::new(row.rect.audio_top, row.rect.rect.bottom());
@@ -973,7 +971,7 @@ impl Workspace {
                     );
                 }
                 if tool == Some(EditTool::Blade)
-                    && let Hit::Clip(id) = &what
+                    && let Hit::Clip(id) = what
                     && let Some(row) = track.as_deref().and_then(|t| rows.get(t))
                 {
                     let Some(at) = blade_at(&p, id, scale, pos.x, self.blade_snap()) else {
@@ -998,7 +996,7 @@ impl Workspace {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
                     continue;
                 }
-                if let Hit::Clip(id) | Hit::Slip(id) = &what
+                if let Hit::Clip(id) | Hit::Slip(id) = what
                     && let Some(row) = track.as_deref().and_then(|t| rows.get(t))
                     && let Some(c) = p.clip(id)
                     && let Some(handle) = geometry::slip_handle(&row.rect, scale, c)
@@ -1020,7 +1018,7 @@ impl Workspace {
                     );
                 }
                 let green = Color32::from_rgb(90, 220, 120);
-                let ends: Vec<(f32, f32)> = match &what {
+                let ends: Vec<(f32, f32)> = match what {
                     Hit::Edge(id, edge) if !on_transition => p
                         .clip(id)
                         .map(|c| match edge {
@@ -1191,22 +1189,22 @@ impl crate::timeline::TimelineView {
         self.options.snapping != self.snap_flipped
     }
 
-    pub(super) fn audio_trim(&self, p: &Project) -> HashSet<String> {
+    pub(super) fn audio_trim(&self, p: &Project) -> HashSet<ClipId> {
         if !self.options.trim_to_audio {
             return HashSet::new();
         }
         match self.drag.as_ref().map(|d| &d.drag.gesture) {
-            Some(Gesture::Trim { clip, .. }) => HashSet::from([clip.clone()]),
+            Some(Gesture::Trim { clip, .. }) => HashSet::from([*clip]),
             Some(Gesture::Slip { clips } | Gesture::Edits { clips, .. }) => {
-                clips.iter().cloned().collect()
+                clips.iter().copied().collect()
             }
-            Some(Gesture::Roll { outgoing, .. }) => {
+            Some(&Gesture::Roll { outgoing, .. }) => {
                 let incoming = p.find_clip(outgoing).and_then(|(ti, ci)| {
                     let t = p.tracks.at(ti);
                     t.clips.starting(t.clips[ci].end())
                 });
-                std::iter::once(outgoing.clone())
-                    .chain(incoming.map(|c| c.id.clone()))
+                std::iter::once(outgoing)
+                    .chain(incoming.map(|c| c.id))
                     .collect()
             }
             _ => HashSet::new(),

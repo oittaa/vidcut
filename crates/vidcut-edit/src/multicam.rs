@@ -13,8 +13,8 @@ use vidcut_project::lookup::multicam::{
     one_hour, origin, row_camera, settle, shift_clip,
 };
 use vidcut_project::model::{
-    ADAPTIVE_MOST, AngleChoice, AngleStep, AngleSync, AngleTracks, Clip, ClipAudio, Compound,
-    GroupClip, GroupRow, Marker, Marks, Media, MulticamAudio, Project, SyncGroup, Track,
+    ADAPTIVE_MOST, AngleChoice, AngleStep, AngleSync, AngleTracks, Clip, ClipAudio, ClipId,
+    Compound, GroupClip, GroupRow, Marker, Marks, Media, MulticamAudio, Project, SyncGroup, Track,
     TrackFormat, TrackKind, TrackView,
 };
 use vidcut_project::pace::per_frame;
@@ -817,16 +817,16 @@ fn switches_part(p: &Project, c: &Clip, kind: TrackKind, tracks: AngleTracks) ->
             .is_some_and(|k| k.multicam && k.multicam_audio == MulticamAudio::All))
 }
 
-pub fn parts_at(p: &Project, at: i64, tracks: AngleTracks) -> Vec<String> {
+pub fn parts_at(p: &Project, at: i64, tracks: AngleTracks) -> Vec<ClipId> {
     p.tracks
         .iter()
         .filter(|t| !t.locked && takes(tracks, t.kind))
         .filter_map(|t| (t.clips.under(at)).filter(|c| switches_part(p, c, t.kind, tracks)))
-        .map(|c| c.id.clone())
+        .map(|c| c.id)
         .collect()
 }
 
-fn checked(p: &Project, id: &str, angle: u32) -> Result<()> {
+fn checked(p: &Project, id: ClipId, angle: u32) -> Result<()> {
     let count = p.clip(id).and_then(|c| angle_count(p, c)).unwrap_or(0);
     match (1..=count).contains(&angle) {
         true => Ok(()),
@@ -836,24 +836,24 @@ fn checked(p: &Project, id: &str, angle: u32) -> Result<()> {
     }
 }
 
-fn set_angle(p: &mut Project, id: &str, angle: u32) {
+fn set_angle(p: &mut Project, id: ClipId, angle: u32) {
     if let Some((ti, ci)) = p.find_clip(id) {
         p.tracks.clip_mut(ti, ci).angle = Some(angle);
     }
 }
 
-pub fn cut(p: &mut Project, angle: u32, at: i64, tracks: AngleTracks) -> Result<Vec<String>> {
+pub fn cut(p: &mut Project, angle: u32, at: i64, tracks: AngleTracks) -> Result<Vec<ClipId>> {
     let ids = parts_at(p, at, tracks);
     if ids.is_empty() {
         return Err(Error::invalid(format!("no multicam clip at frame {at}")));
     }
-    for id in &ids {
+    for &id in &ids {
         checked(p, id, angle)?;
     }
     let mut shown = Vec::new();
     for id in ids {
-        let piece = ops::split_clip(p, &id, &[at])?.pop().unwrap_or(id);
-        set_angle(p, &piece, angle);
+        let piece = ops::split_clip(p, id, &[at])?.pop().unwrap_or(id);
+        set_angle(p, piece, angle);
         shown.push(piece);
     }
     Ok(shown)
@@ -862,10 +862,10 @@ pub fn cut(p: &mut Project, angle: u32, at: i64, tracks: AngleTracks) -> Result<
 pub fn switch(
     p: &mut Project,
     choice: AngleChoice,
-    ids: Vec<String>,
+    ids: Vec<ClipId>,
     tracks: AngleTracks,
-) -> Result<Vec<String>> {
-    let open = |p: &Project, c: &Clip, id: &str| {
+) -> Result<Vec<ClipId>> {
+    let open = |p: &Project, c: &Clip, id: ClipId| {
         p.tracks
             .iter()
             .find(|t| t.clip(id).is_some())
@@ -873,13 +873,13 @@ pub fn switch(
     };
     let mut to = Vec::new();
     for id in ids {
-        let Some(c) = p.clip(&id) else {
+        let Some(c) = p.clip(id) else {
             continue;
         };
         let (Some(count), Some(now)) = (angle_count(p, c), c.angle) else {
             continue;
         };
-        if !open(p, c, &id) {
+        if !open(p, c, id) {
             continue;
         }
         let angle = match choice {
@@ -887,14 +887,14 @@ pub fn switch(
             AngleChoice::Step(AngleStep::Next) => now % count + 1,
             AngleChoice::Step(AngleStep::Previous) => (now + count - 2) % count + 1,
         };
-        checked(p, &id, angle)?;
+        checked(p, id, angle)?;
         to.push((id, angle));
     }
     if to.is_empty() {
         return Err(Error::invalid("no part of a multicam clip to switch"));
     }
-    for (id, angle) in &to {
-        set_angle(p, id, *angle);
+    for &(id, angle) in &to {
+        set_angle(p, id, angle);
     }
     Ok(to.into_iter().map(|(id, _)| id).collect())
 }

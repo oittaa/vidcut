@@ -8,8 +8,8 @@ use bytemuck::{Pod, Zeroable};
 use vidcut_project::keyframes::is_repeated;
 use vidcut_project::lru::Lru;
 use vidcut_project::model::{
-    Changed, Clip, ClipAudio, ClipNo, Compound, Media, MediaPool, OnRow, Order, Project, RowNo,
-    TrackKind, TrackView, Tracks,
+    Changed, Clip, ClipAudio, ClipId, ClipNo, Compound, Media, MediaPool, OnRow, Order, Project,
+    RowNo, TrackKind, TrackView, Tracks,
 };
 use vidcut_project::shared::SharedVec;
 use vidcut_project::time::Rational;
@@ -178,8 +178,8 @@ struct Seen {
 }
 
 struct Marked {
-    picked: Picked,
-    trims: HashSet<String>,
+    picked: Picked<ClipId>,
+    trims: HashSet<ClipId>,
 }
 
 pub(in crate::timeline) struct Scene {
@@ -213,13 +213,13 @@ pub(in crate::timeline) struct Shown<'a> {
     pub(in crate::timeline) missing: &'a Arc<HashSet<String>>,
     pub(in crate::timeline) transcribed: &'a Arc<HashSet<String>>,
     pub(in crate::timeline) waveforms: &'a Arc<HashMap<String, Arc<Waveform>>>,
-    pub(in crate::timeline) picked: &'a Picked,
-    pub(in crate::timeline) trims: Option<&'a HashSet<String>>,
+    pub(in crate::timeline) picked: &'a Picked<ClipId>,
+    pub(in crate::timeline) trims: Option<&'a HashSet<ClipId>>,
     pub(in crate::timeline) paired: bool,
 }
 
-fn key(x: OnRow<'_>) -> (&str, Option<u32>, RowNo) {
-    (x.clip.id.as_str(), x.clip.link, x.row)
+fn key(x: OnRow<'_>) -> (ClipId, Option<u32>, RowNo) {
+    (x.clip.id, x.clip.link, x.row)
 }
 
 fn levels(c: &Clip, a: &ClipAudio) -> Vec<[f32; 2]> {
@@ -693,7 +693,7 @@ impl Scene {
     fn mark(&mut self, gpu: &Gpu, p: &Project, shown: &Shown<'_>) {
         profiling::function_scope!();
         let was = std::mem::replace(&mut self.marks, vec![0; p.tracks.slots().div_ceil(4)]);
-        for id in shown.picked.iter() {
+        for &id in shown.picked.iter() {
             for no in p.tracks.nos(id) {
                 self.set(no, PICKED);
                 let low = self
@@ -707,7 +707,7 @@ impl Scene {
                 }
             }
         }
-        for id in shown.trims.into_iter().flatten() {
+        for &id in shown.trims.into_iter().flatten() {
             for no in p.tracks.nos(id) {
                 self.set(no, TRIMMED);
                 if let Some(sound) = self.facts[no.index()].sound.filter(|_| self.paired) {

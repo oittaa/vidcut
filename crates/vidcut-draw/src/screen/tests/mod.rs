@@ -210,7 +210,7 @@ fn placed_with_grade(grade: Option<vidcut_project::model::Grade>) -> vidcut_plan
         ..Default::default()
     };
     vidcut_plan::render::Placed {
-        clip: "c1".into(),
+        clip: Some(vidcut_project::model::ClipId::new(1)),
         picture,
         mapped: None,
         run: None,

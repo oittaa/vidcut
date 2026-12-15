@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use crate::store::Store;
 use crate::test_support::{FakeEnv, Fixture, row};
 use vidcut_commands::Envelope;
-use vidcut_project::model::{Project, Settings};
+use vidcut_project::model::{ClipId, Project, Settings};
 
 fn store(dir: &Path) -> Store {
     let path = dir.join("p.vidcut");
@@ -121,7 +121,13 @@ fn reverting_a_step_undoes_it_alone() {
     f.ok(json!({ "method": "history.revert", "params": { "step": 4 } }));
     assert_eq!(
         (f.v1(), f.editor.project().markers.len()),
-        (vec![row("c1", 0, 50, 0), row("c3", 50, 50, 100)], 1)
+        (
+            vec![
+                row(ClipId::new(1), 0, 50, 0),
+                row(ClipId::new(3), 50, 50, 100)
+            ],
+            1
+        )
     );
 }
 
@@ -155,8 +161,8 @@ fn reverting_a_move_keeps_a_clip_added_after_it() {
     f.ok(json!({ "method": "edit.move", "params": { "clips": "c1", "to": "200f" } }));
     f.append("m1", 0, 50);
     f.ok(json!({ "method": "history.revert", "params": { "step": 4 } }));
-    let ids: Vec<String> = f.v1().into_iter().map(|r| r.0).collect();
-    assert_eq!(ids, ["c1", "c3", "c5"]);
+    let ids: Vec<ClipId> = f.v1().into_iter().map(|r| r.0).collect();
+    assert_eq!(ids, [ClipId::new(1), ClipId::new(3), ClipId::new(5)]);
 }
 
 #[test]

@@ -13,11 +13,11 @@ use std::time::Instant;
 use vidcut_project::color_spaces::auto_ootf;
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::model::{
-    BlendMode, Border, CellShape, Clip, ClipRetime, ColorSpaceTransform, Composition, Ease, Effect,
-    EffectKind, EffectMask, EffectMaskShape, EffectValue, FilmGrain, FindValues, GaussianBlur,
-    Glow, GlowAlpha, GlowFraming, GlowOutput, GrainComposite, GrainPreset, MosaicBlur, Node,
-    Project, Speed, Subject, ToolType, TransformGamma, TransformGamutMapping, TransformSpace,
-    TransformToneMapping, Vignette, VignetteMode, VignetteShape,
+    BlendMode, Border, CellShape, Clip, ClipId, ClipRetime, ColorSpaceTransform, Composition, Ease,
+    Effect, EffectKind, EffectMask, EffectMaskShape, EffectValue, FilmGrain, FindValues,
+    GaussianBlur, Glow, GlowAlpha, GlowFraming, GlowOutput, GrainComposite, GrainPreset,
+    MosaicBlur, Node, Project, Speed, Subject, ToolType, TransformGamma, TransformGamutMapping,
+    TransformSpace, TransformToneMapping, Vignette, VignetteMode, VignetteShape,
 };
 
 use super::controls::{
@@ -1006,7 +1006,7 @@ pub(super) fn sharpen_folds(
 
 pub(super) fn find_rows(
     ui: &mut egui::Ui,
-    (clip, node): (&str, &str),
+    (clip, node): (ClipId, &str),
     (subject, side): (Subject, u32),
     find: &mut FindValues,
 ) {
@@ -1389,7 +1389,7 @@ pub(super) fn apply_node_tint(
     let origin = i
         .tinted
         .as_ref()
-        .filter(|t| t.clip.is_empty() && t.effect == 0 && t.since.is_none())
+        .filter(|t| t.clip.is_none() && t.effect == 0 && t.since.is_none())
         .map(|t| t.from)
         .or_else(|| stored.and_then(vignette_rgb))
         .unwrap_or(from);
@@ -1409,7 +1409,7 @@ pub(super) fn settle_node_tint(
     held: bool,
     out: &mut Vec<NodeEffectAct>,
 ) {
-    let Some(t) = i.tinted.as_mut().filter(|t| t.clip.is_empty()) else {
+    let Some(t) = i.tinted.as_mut().filter(|t| t.clip.is_none()) else {
         return;
     };
     let Some(stored_rgb) = stored.and_then(vignette_rgb) else {
@@ -1461,7 +1461,7 @@ pub(crate) fn node_effect_controls(
         next: all_frames.iter().any(|&f| f > frame),
     };
     let saved_marks = std::mem::take(&mut i.marks);
-    let saved_tint = i.tinted.take_if(|t| !t.clip.is_empty());
+    let saved_tint = i.tinted.take_if(|t| t.clip.is_some());
     i.timeline = timeline;
     if can_key {
         for c in &effect.keys {
@@ -1693,7 +1693,7 @@ pub(super) fn speed_section(
     let (speed, length) = paced[0].shown;
     let rate = paced[0].rate;
     let frozen = speed == 0.0;
-    let ids: Vec<String> = paced.iter().map(|c| c.id.clone()).collect();
+    let ids: Vec<ClipId> = paced.iter().map(|c| c.id).collect();
     let count = lookup::linked::leads(p, &ids).len();
     let turned = paced.iter().any(|c| c.shown.0 <= 0.0);
     let sped = paced
@@ -1703,7 +1703,7 @@ pub(super) fn speed_section(
     let stuck = paced.iter().any(|c| c.ramped && c.shown.0 == 0.0);
     let back = paced.iter().any(|c| c.ramped && c.shown.0 < 0.0);
     let keys = p
-        .clip(&paced[0].id)
+        .clip(paced[0].id)
         .filter(|c| count == 1 && crate::keyframe_editor::takes_speed(Some(p), c))
         .map(|c| {
             let keys = c.speed.as_ref().map(Speed::keyframes).unwrap_or_default();
@@ -1741,7 +1741,7 @@ pub(super) fn speed_section(
         }
         ui.end_row();
         let eases = p
-            .clip(&paced[0].id)
+            .clip(paced[0].id)
             .and_then(|c| bridge::ask().section_eases(c, paced[0].at));
         if let Some((now, options)) = eases {
             label(ui, "Ease", !now.is_linear());

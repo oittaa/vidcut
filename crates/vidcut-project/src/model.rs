@@ -2,6 +2,7 @@ use crate::time::Rational;
 
 mod audio;
 mod clip;
+mod clip_id;
 mod clip_table;
 mod comp;
 mod copied;
@@ -30,6 +31,7 @@ mod transitions;
 
 pub use audio::*;
 pub use clip::*;
+pub use clip_id::{ClipId, KeyHolder};
 pub(crate) use clip_table::ClipMut;
 pub use clip_table::{Changed, ClipNo, Inside, OnRow, Placed, RowNo};
 pub use comp::*;

@@ -480,8 +480,10 @@ pub struct Still {
     pub id: String,
     /// The album that holds the still.
     pub album: String,
-    /// The clip: the topmost clip on the frame that takes a grade.
-    pub clip: String,
+    /// The clip: the topmost clip on the frame that takes a grade. An
+    /// imported still has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip: Option<ClipId>,
     /// The timeline of the clip.
     pub timeline: String,
     /// The video track of the clip at the grab: the first number of the
@@ -695,8 +697,9 @@ fn xml_tag_text(xml: &str, tag: &str) -> Option<String> {
 pub struct Memory {
     /// The slot, a letter from A to Z.
     pub slot: char,
-    /// The clip of the still.
-    pub clip: String,
+    /// The clip of the still, if it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip: Option<ClipId>,
     /// The timeline of the clip.
     pub timeline: String,
     #[serde(flatten)]

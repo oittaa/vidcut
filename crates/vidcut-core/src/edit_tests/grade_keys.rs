@@ -17,7 +17,7 @@ fn grade_key_ops_include_node_effect_keyframes_and_align_y() {
     fx.put_point(EffectValue::Center, 10, [0.2, 0.3]);
     fx.put_point(EffectValue::Center, 20, [0.8, 0.7]);
     g.nodes[0].effect = Some(fx);
-    let (ti, ci) = p.find_clip(&cid).unwrap();
+    let (ti, ci) = p.find_clip(cid).unwrap();
     p.tracks.clip_mut(ti, ci).picture = Some(
         Picture {
             grade: Some(g),
@@ -25,13 +25,13 @@ fn grade_key_ops_include_node_effect_keyframes_and_align_y() {
         }
         .into(),
     );
-    let of = GradeOf::Clip(cid.clone(), 1);
+    let of = GradeOf::Clip(cid, 1);
     let at_pick = |frame: i64| Pick {
         at: Some(vec![frame]),
         ..Pick::default()
     };
     let node = |p: &Project| {
-        p.clip(&cid)
+        p.clip(cid)
             .unwrap()
             .picture
             .as_ref()

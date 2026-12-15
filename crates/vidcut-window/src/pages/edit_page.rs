@@ -2,6 +2,7 @@ use eframe::egui::{self, Rect, Sense, pos2, vec2};
 use serde_json::json;
 
 use vidcut_commands::{GuiPanel, Page, ViewerFrame};
+use vidcut_project::model::ClipId;
 
 use super::screens::{Browsers, Screen};
 use crate::bridge::Picked;
@@ -195,12 +196,12 @@ impl EditPage {
 #[derive(Debug, Default)]
 pub(super) struct PageClips {
     path: std::path::PathBuf,
-    cut: Picked,
-    edit: Picked,
+    cut: Picked<ClipId>,
+    edit: Picked<ClipId>,
 }
 
 impl PageClips {
-    fn slot(&mut self, page: Page) -> Option<&mut Picked> {
+    fn slot(&mut self, page: Page) -> Option<&mut Picked<ClipId>> {
         match page {
             Page::Cut => Some(&mut self.cut),
             Page::Edit => Some(&mut self.edit),
@@ -229,7 +230,7 @@ impl Workspace {
             return;
         };
         let mut clips = std::mem::take(slot);
-        clips.retain(|id| p.clip(id).is_some());
+        clips.retain(|&id| p.clip(id).is_some());
         if clips != self.snap.selection.clips {
             self.send("selection.set", json!({ "clips": clips }));
         }

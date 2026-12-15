@@ -56,7 +56,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use vidcut_commands::{ClipView, EditTool};
 use vidcut_project::lookup;
-use vidcut_project::model::{ClipRetime, PictureTransition, Project, Speed};
+use vidcut_project::model::{ClipId, ClipRetime, PictureTransition, Project, Speed};
 use vidcut_project::shortcuts::Action;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -80,7 +80,7 @@ impl TrackRef {
         })
     }
 
-    pub(crate) fn of_clip(p: &Project, id: &str) -> Option<Self> {
+    pub(crate) fn of_clip(p: &Project, id: ClipId) -> Option<Self> {
         let (t, _) = p.find_clip(id)?;
         Self::of(&p.tracks.at(t).id)
     }
@@ -218,8 +218,8 @@ impl ActiveDrag {
     fn new(drag: Drag, upper: bool) -> Self {
         let snap = match &drag.gesture {
             Gesture::Move { clips, .. } => Snap::besides(clips),
-            Gesture::CueMove { cues, .. } => Snap::besides(cues),
-            Gesture::CueTrim { cue, .. } => Snap::besides(std::slice::from_ref(cue)),
+            Gesture::CueMove { cues, .. } => Snap::besides_cues(cues),
+            Gesture::CueTrim { cue, .. } => Snap::besides_cues(std::slice::from_ref(cue)),
             _ => Snap::default(),
         };
         Self {
@@ -253,7 +253,7 @@ pub(crate) struct FollowKey {
     pub(crate) timeline: Option<String>,
     pub(crate) compound_depth: usize,
     pub(crate) at: i64,
-    pub(crate) clip: Option<String>,
+    pub(crate) clip: Option<ClipId>,
 }
 
 pub(crate) struct TimelineView {
@@ -271,7 +271,7 @@ pub(crate) struct TimelineView {
     edit: Option<EditSel>,
     edits: Vec<EditSel>,
     gap: Option<(TrackRef, i64, i64)>,
-    chosen: (crate::bridge::Picked, crate::bridge::Picked),
+    chosen: (crate::bridge::Picked<ClipId>, crate::bridge::Picked<String>),
     trim_open: bool,
     transition: Option<(TrackRef, i64)>,
     transition_menu: Option<bool>,
@@ -282,13 +282,13 @@ pub(crate) struct TimelineView {
     transition_frames: Option<(TrackRef, i64, i64)>,
     transition_color: Option<(TrackRef, i64, [u8; 3], egui::Id)>,
     transition_values: Option<(TrackRef, i64, PictureTransition)>,
-    clip_menu: Option<(bool, String)>,
-    keys: Vec<(String, i64)>,
-    keys_copied: Option<String>,
-    key_menu: Option<(bool, String, i64)>,
-    elastic_key: Option<(String, i64)>,
-    elastic_view: Option<(String, String)>,
-    clear_timing: Option<Vec<String>>,
+    clip_menu: Option<(bool, ClipId)>,
+    keys: Vec<(ClipId, i64)>,
+    keys_copied: Option<ClipId>,
+    key_menu: Option<(bool, ClipId, i64)>,
+    elastic_key: Option<(ClipId, i64)>,
+    elastic_view: Option<(String, ClipId)>,
+    clear_timing: Option<Vec<ClipId>>,
     scrub_sent: Option<i64>,
     swipe: Option<(f64, Instant)>,
     zoomed: Option<Instant>,
@@ -556,7 +556,7 @@ impl SpeedDialog {
         }
     }
 
-    pub(crate) fn params(&self, clips: &[String], across: bool) -> Value {
+    pub(crate) fn params(&self, clips: &[ClipId], across: bool) -> Value {
         let keyframes = if self.stretch { "stretch" } else { "maintain" };
         let mut params = json!({
             "clips": clips, "speed": self.speed(), "ripple": self.ripple, "keyframes": keyframes,
@@ -570,7 +570,7 @@ impl SpeedDialog {
 
 #[derive(Debug, Clone, PartialEq)]
 struct SectionSpeed {
-    clip: String,
+    clip: ClipId,
     at: i64,
     percent: f64,
     anchor: Rect,

@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use vidcut_project::error::{Error, Result};
-use vidcut_project::model::{AudioPlugin, PluginFormat, Project};
+use vidcut_project::model::{AudioPlugin, ClipId, PluginFormat, Project};
 use vidcut_project::plugins::PluginCatalog;
 use vidcut_project::sound_sets::AudioPluginSet;
 
@@ -77,7 +77,7 @@ pub(crate) fn patch(p: &mut AudioPlugin, change: &AudioPluginSet) -> Result<()> 
 
 pub fn add(
     p: &mut Project,
-    ids: &[String],
+    ids: &[ClipId],
     plugin: &AudioPlugin,
     at: Option<usize>,
 ) -> Result<Value> {
@@ -85,7 +85,7 @@ pub fn add(
         return Err(Error::invalid(why));
     }
     let mut out = Vec::new();
-    for id in ids {
+    for &id in ids {
         let (ti, ci) = locate(p, id)?;
         let Some(audio) = p.tracks.content_mut(ti, ci).audio.as_mut() else {
             return Err(Error::invalid(format!("{id} has no sound")));
@@ -111,7 +111,7 @@ pub fn add(
     Ok(json!(out))
 }
 
-fn plugins_of<'a>(p: &'a mut Project, id: &str, n: usize) -> Result<&'a mut Vec<AudioPlugin>> {
+fn plugins_of(p: &mut Project, id: ClipId, n: usize) -> Result<&mut Vec<AudioPlugin>> {
     let (ti, ci) = locate(p, id)?;
     let Some(audio) = p.tracks.content_mut(ti, ci).audio.as_mut() else {
         return Err(Error::invalid(format!("{id} has no sound")));
@@ -124,25 +124,25 @@ fn plugins_of<'a>(p: &'a mut Project, id: &str, n: usize) -> Result<&'a mut Vec<
     Ok(&mut audio.plugins)
 }
 
-pub fn set(p: &mut Project, id: &str, n: usize, change: &AudioPluginSet) -> Result<()> {
+pub fn set(p: &mut Project, id: ClipId, n: usize, change: &AudioPluginSet) -> Result<()> {
     let plugins = plugins_of(p, id, n)?;
     patch(&mut plugins[n], change)
 }
 
-pub fn reset(p: &mut Project, id: &str, n: usize) -> Result<()> {
+pub fn reset(p: &mut Project, id: ClipId, n: usize) -> Result<()> {
     let plugins = plugins_of(p, id, n)?;
     plugins[n].params.clear();
     plugins[n].state = None;
     Ok(())
 }
 
-pub fn remove(p: &mut Project, id: &str, n: usize) -> Result<()> {
+pub fn remove(p: &mut Project, id: ClipId, n: usize) -> Result<()> {
     let plugins = plugins_of(p, id, n)?;
     plugins.remove(n);
     Ok(())
 }
 
-pub fn shift(p: &mut Project, id: &str, n: usize, to: usize) -> Result<()> {
+pub fn shift(p: &mut Project, id: ClipId, n: usize, to: usize) -> Result<()> {
     let plugins = plugins_of(p, id, n)?;
     if to >= plugins.len() {
         return Err(Error::invalid(format!(

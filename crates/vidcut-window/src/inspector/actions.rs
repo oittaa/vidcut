@@ -13,8 +13,8 @@ use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::generators::Axis;
 use vidcut_project::keyframes::PictureValue;
 use vidcut_project::model::{
-    Clip, ClipRetime, Ease, Effect, EffectValue, Picture, PictureTool, Project, Retime, Speed,
-    TrackKind, cleared,
+    Clip, ClipId, ClipRetime, Ease, Effect, EffectValue, Picture, PictureTool, Project, Retime,
+    Speed, TrackKind, cleared,
 };
 
 use super::controls::{
@@ -30,26 +30,26 @@ use super::fields::{
 use vidcut_project::lookup;
 use vidcut_project::lookup::picture::has_picture;
 
-pub(super) fn paced_clip<'a>(p: &'a Project, id: &str) -> Option<&'a Clip> {
+pub(super) fn paced_clip(p: &Project, id: ClipId) -> Option<&Clip> {
     p.clip(id)
         .filter(|c| crate::keyframe_editor::takes_speed(Some(p), c))
 }
 
 impl Workspace {
-    pub(super) fn inspector_clip_ids(&self) -> Picked {
-        if let Some(id) = &self.inspector.pinned
+    pub(super) fn inspector_clip_ids(&self) -> Picked<ClipId> {
+        if let Some(id) = self.inspector.pinned
             && self.project().is_some_and(|p| p.clip(id).is_some())
         {
-            return vec![id.clone()].into();
+            return vec![id].into();
         }
         self.snap.selection.clips.clone()
     }
 
-    pub(super) fn inspector_selection(&self) -> (Picked, Picked) {
-        if let Some(id) = &self.inspector.pinned
+    pub(super) fn inspector_selection(&self) -> (Picked<ClipId>, Picked<String>) {
+        if let Some(id) = self.inspector.pinned
             && self.project().is_some_and(|p| p.clip(id).is_some())
         {
-            return (vec![id.clone()].into(), Picked::default());
+            return (vec![id].into(), Picked::default());
         }
         (
             self.snap.selection.clips.clone(),
@@ -61,17 +61,17 @@ impl Workspace {
         self.chosen_of(&self.inspector_clip_ids())
     }
 
-    pub(super) fn chosen_of(&self, ids: &[String]) -> Vec<Chosen> {
+    pub(super) fn chosen_of(&self, ids: &[ClipId]) -> Vec<Chosen> {
         self.first_chosen(ids, usize::MAX)
     }
 
-    fn first_chosen(&self, ids: &[String], most: usize) -> Vec<Chosen> {
+    fn first_chosen(&self, ids: &[ClipId], most: usize) -> Vec<Chosen> {
         let Some(p) = self.project_shared() else {
             return Vec::new();
         };
         let wanted = self.picture_wanted();
         ids.iter()
-            .filter_map(|id| {
+            .filter_map(|&id| {
                 let (ti, ci) = p.find_clip(id)?;
                 let c = p.tracks.at(ti).clips.at(ci);
                 (p.tracks.at(ti).kind == TrackKind::Video && has_picture(c)).then(|| {
@@ -81,7 +81,7 @@ impl Workspace {
                         .find(|(w, _)| *w == c.id)
                         .map_or_else(|| stored.clone(), |(_, x)| x.clone());
                     Chosen {
-                        id: c.id.clone(),
+                        id: c.id,
                         stored,
                         shown,
                         shape: shape(&p, c),
@@ -94,15 +94,15 @@ impl Workspace {
             .collect()
     }
 
-    pub(super) fn inspector_landed(&self) -> Vec<(String, Picture)> {
+    pub(super) fn inspector_landed(&self) -> Vec<(ClipId, Picture)> {
         let (Some(l), Some(p)) = (&self.inspector.landing, self.project()) else {
             return Vec::new();
         };
         l.pictures
             .iter()
             .filter_map(|(id, from, to)| {
-                let stored = p.clip(id)?.picture.clone().unwrap_or_default();
-                landing(to, l.since.elapsed(), from, &stored).map(|t| (id.clone(), t.clone()))
+                let stored = p.clip(*id)?.picture.clone().unwrap_or_default();
+                landing(to, l.since.elapsed(), from, &stored).map(|t| (*id, t.clone()))
             })
             .collect()
     }
@@ -114,25 +114,25 @@ impl Workspace {
         self.sounds_among(&lookup::linked::sounds(p, &self.inspector_clip_ids()))
     }
 
-    fn sounds_among(&self, ids: &[String]) -> Vec<Sound> {
+    fn sounds_among(&self, ids: &[ClipId]) -> Vec<Sound> {
         let Some(p) = self.project() else {
             return Vec::new();
         };
         let gained = self.inspector.gained.as_ref();
         let at = self.snap.timeline.position as f64;
         ids.iter()
-            .filter_map(|id| {
+            .filter_map(|&id| {
                 let c = p.clip(id)?;
                 let a = c.audio.as_ref()?;
                 let stored = c.gain_at(at)?;
                 let gain = gained
                     .and_then(|g| {
-                        let (_, from) = g.from.iter().find(|(f, _)| f == id)?;
+                        let (_, from) = g.from.iter().find(|(f, _)| *f == id)?;
                         landing(g.to, g.since.elapsed(), *from, stored)
                     })
                     .unwrap_or(stored);
                 Some(Sound {
-                    id: c.id.clone(),
+                    id: c.id,
                     stored,
                     gain,
                     muted: a.muted,
@@ -149,25 +149,25 @@ impl Workspace {
         self.paced_of(&self.inspector_clip_ids())
     }
 
-    pub(super) fn paced_of(&self, ids: &[String]) -> Vec<Paced> {
+    pub(super) fn paced_of(&self, ids: &[ClipId]) -> Vec<Paced> {
         let Some(p) = self.project() else {
             return Vec::new();
         };
         let retimed = self.inspector.retimed.as_ref();
         let position = self.snap.timeline.position;
         ids.iter()
-            .filter_map(|id| {
+            .filter_map(|&id| {
                 let c = paced_clip(p, id)?;
                 let at = position.clamp(c.start, c.end() - 1);
                 let stored = (c.speed_at(at), c.duration);
                 let shown = retimed
                     .and_then(|r| {
-                        let (_, from, to) = r.clips.iter().find(|(f, _, _)| f == id)?;
+                        let (_, from, to) = r.clips.iter().find(|(f, _, _)| *f == id)?;
                         landing(*to, r.since.elapsed(), *from, stored)
                     })
                     .unwrap_or(stored);
                 Some(Paced {
-                    id: c.id.clone(),
+                    id: c.id,
                     stored,
                     shown,
                     rate: rate(p, c),
@@ -202,7 +202,7 @@ impl Workspace {
     ) {
         let ripple = self.ripple();
         let across = self.desk.page == vidcut_commands::Page::Edit;
-        let mut groups: Vec<(SpeedDialog, Vec<String>)> = Vec::new();
+        let mut groups: Vec<(SpeedDialog, Vec<ClipId>)> = Vec::new();
         let mut sections = Vec::new();
         let mut clips = Vec::new();
         for c in paced {
@@ -228,11 +228,11 @@ impl Workspace {
                 sections.push(command);
             } else {
                 match groups.iter_mut().find(|(g, _)| g.speed() == to) {
-                    Some((_, ids)) => ids.push(c.id.clone()),
-                    None => groups.push((d, vec![c.id.clone()])),
+                    Some((_, ids)) => ids.push(c.id),
+                    None => groups.push((d, vec![c.id])),
                 }
             }
-            clips.push((c.id.clone(), c.stored, (to, length)));
+            clips.push((c.id, c.stored, (to, length)));
         }
         let mut commands: Vec<(&'static str, Value)> = groups
             .iter()
@@ -279,7 +279,7 @@ impl Workspace {
     }
 
     pub(super) fn send_freeze(&mut self, paced: &[Paced], speed: f64) {
-        let clips: Vec<&String> = paced.iter().map(|c| &c.id).collect();
+        let clips: Vec<ClipId> = paced.iter().map(|c| c.id).collect();
         let at = self.snap.timeline.position;
         let ripple = self.ripple();
         let across = self.desk.page == vidcut_commands::Page::Edit;
@@ -295,8 +295,8 @@ impl Workspace {
         );
     }
 
-    pub(crate) fn transform_tools(&mut self, ui: &mut egui::Ui, clip: Option<&str>) {
-        let ids: Vec<String> = clip.map(str::to_string).into_iter().collect();
+    pub(crate) fn transform_tools(&mut self, ui: &mut egui::Ui, clip: Option<ClipId>) {
+        let ids: Vec<ClipId> = clip.into_iter().collect();
         let chosen = self.chosen_of(&ids);
         let first = chosen.first();
         let found = first.is_some();
@@ -365,18 +365,18 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn speed_tools(&mut self, ui: &mut egui::Ui, clip: Option<&str>) {
+    pub(crate) fn speed_tools(&mut self, ui: &mut egui::Ui, clip: Option<ClipId>) {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let ids: Vec<String> = clip.map(str::to_string).into_iter().collect();
+        let ids: Vec<ClipId> = clip.into_iter().collect();
         let paced = self.paced_of(&ids);
         let at = self.snap.timeline.position;
         let first = paced.first();
         let found = first.is_some();
         let (speed, length) = first.map_or((1.0, 0), |c| c.shown);
         let ramped = first.is_some_and(|c| c.ramped);
-        let c = first.and_then(|c| p.clip(&c.id));
+        let c = first.and_then(|c| p.clip(c.id));
         let mut acts = Vec::new();
         let why = c.map_or(Some(""), |c| {
             crate::keyframe_editor::add_speed_key_why(&[c], at)
@@ -516,7 +516,7 @@ impl Workspace {
         });
     }
 
-    pub(crate) fn inspector_wanted(&self) -> Vec<(String, Picture)> {
+    pub(crate) fn inspector_wanted(&self) -> Vec<(ClipId, Picture)> {
         match self.inspector.held.as_ref().filter(|h| h.dragging) {
             Some(Held {
                 field: Key::Picture(f),
@@ -525,12 +525,7 @@ impl Workspace {
                 ..
             }) => start
                 .iter()
-                .map(|c| {
-                    (
-                        c.id.clone(),
-                        f.put_at(&c.shown, &c.shape, *value, Some(c.frame)),
-                    )
-                })
+                .map(|c| (c.id, f.put_at(&c.shown, &c.shape, *value, Some(c.frame))))
                 .collect(),
             Some(Held {
                 field: Key::Effect(n, v, axis),
@@ -539,7 +534,7 @@ impl Workspace {
                 ..
             }) => start
                 .first()
-                .and_then(|c| Some((c.id.clone(), knob_picture(c, (*n, *v, *axis), *value)?)))
+                .and_then(|c| Some((c.id, knob_picture(c, (*n, *v, *axis), *value)?)))
                 .into_iter()
                 .collect(),
             _ => self.inspector_landed(),
@@ -568,7 +563,7 @@ impl Workspace {
         self.send("effects.set", params);
         self.inspector.landing = Some(Landing {
             since: Instant::now(),
-            pictures: vec![(c.id.clone(), c.stored.clone(), to)],
+            pictures: vec![(c.id, c.stored.clone(), to)],
         });
     }
 
@@ -589,8 +584,8 @@ impl Workspace {
         let chosen = self.first_chosen(&clips, 2);
         let sound = (clips
             .iter()
-            .flat_map(|id| lookup::linked::sounds_of(&p, id)))
-        .find(|id| p.clip(id).is_some_and(|c| c.audio.is_some()));
+            .flat_map(|&id| lookup::linked::sounds_of(&p, id)))
+        .find(|&id| p.clip(id).is_some_and(|c| c.audio.is_some()));
         let sounds = self.sounds_among(sound.as_slice());
         self.inspector.settle_tabs(&chosen, &sounds);
     }
@@ -618,7 +613,7 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let Some(c) = chosen.first().and_then(|c| p.clip(&c.id)) else {
+        let Some(c) = chosen.first().and_then(|c| p.clip(c.id)) else {
             return;
         };
         if let Some(t) = next_key(effect_key_times(c, n).into_iter(), at, dir) {
@@ -631,7 +626,7 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let Some(c) = chosen.first().and_then(|c| p.clip(&c.id)) else {
+        let Some(c) = chosen.first().and_then(|c| p.clip(c.id)) else {
             return;
         };
         let times = group_values(tool).iter().flat_map(|v| value_times(c, *v));
@@ -645,7 +640,7 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let Some(c) = chosen.first().and_then(|c| p.clip(&c.id)) else {
+        let Some(c) = chosen.first().and_then(|c| p.clip(c.id)) else {
             return;
         };
         let values = group_values(tool);
@@ -681,7 +676,7 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let Some(c) = sounds.first().and_then(|s| p.clip(&s.id)) else {
+        let Some(c) = sounds.first().and_then(|s| p.clip(s.id)) else {
             return;
         };
         let times = key_times(c, Key::Volume)
@@ -697,7 +692,7 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let Some(c) = sounds.first().and_then(|s| p.clip(&s.id)) else {
+        let Some(c) = sounds.first().and_then(|s| p.clip(s.id)) else {
             return;
         };
         let keys = [Key::Volume, Key::Pan];
@@ -728,25 +723,21 @@ impl Workspace {
     }
 
     pub(super) fn reset_audio_group(&mut self, sounds: &[Sound]) {
-        let gain_keyed: Vec<&str> = sounds
-            .iter()
-            .filter(|s| s.keyed)
-            .map(|s| s.id.as_str())
-            .collect();
-        let pan_keyed: Vec<&str> = sounds
+        let gain_keyed: Vec<ClipId> = sounds.iter().filter(|s| s.keyed).map(|s| s.id).collect();
+        let pan_keyed: Vec<ClipId> = sounds
             .iter()
             .filter(|s| s.pan_keyed)
-            .map(|s| s.id.as_str())
+            .map(|s| s.id)
             .collect();
-        let gain_reset: Vec<&str> = sounds
+        let gain_reset: Vec<ClipId> = sounds
             .iter()
             .filter(|s| s.keyed || s.gain != Key::Volume.usual())
-            .map(|s| s.id.as_str())
+            .map(|s| s.id)
             .collect();
-        let pan_reset: Vec<&str> = sounds
+        let pan_reset: Vec<ClipId> = sounds
             .iter()
             .filter(|s| s.pan_keyed || s.pan != Key::Pan.usual())
-            .map(|s| s.id.as_str())
+            .map(|s| s.id)
             .collect();
         let mut commands = Vec::new();
         if !gain_keyed.is_empty() {
@@ -818,7 +809,7 @@ impl Workspace {
         chosen: &[Chosen],
         to: impl Fn(&Chosen) -> Option<Picture>,
     ) {
-        let list: Vec<(String, Picture, Picture)> = chosen
+        let list: Vec<(ClipId, Picture, Picture)> = chosen
             .iter()
             .filter_map(|c| {
                 let frame = c.frame as f64;
@@ -835,7 +826,7 @@ impl Workspace {
         let params: Vec<Value> = list
             .iter()
             .filter_map(|(id, from, to)| {
-                changed(id, from, to).map(|mut p| {
+                changed(*id, from, to).map(|mut p| {
                     p["at"] = json!(at);
                     p
                 })
@@ -866,7 +857,7 @@ impl Workspace {
         if used.is_empty() {
             return;
         }
-        let ids: Vec<&str> = used.iter().map(|c| c.id.as_str()).collect();
+        let ids: Vec<ClipId> = used.iter().map(|c| c.id).collect();
         self.end_picture_wheel();
         self.viewer.cancel_landing();
         self.send("picture.clear", json!({ "clips": ids, "tool": tool }));
@@ -874,22 +865,22 @@ impl Workspace {
             since: Instant::now(),
             pictures: used
                 .iter()
-                .map(|c| (c.id.clone(), c.stored.clone(), cleared(&c.shown, tool)))
+                .map(|c| (c.id, c.stored.clone(), cleared(&c.shown, tool)))
                 .collect(),
         });
     }
 
     pub(super) fn send_volume(&mut self, sounds: &[Sound], to: f64) {
         let to = to.clamp(*GAIN.start(), *GAIN.end());
-        let from: Vec<(String, f64)> = sounds
+        let from: Vec<(ClipId, f64)> = sounds
             .iter()
             .filter(|s| s.gain != to)
-            .map(|s| (s.id.clone(), s.stored))
+            .map(|s| (s.id, s.stored))
             .collect();
         if from.is_empty() {
             return;
         }
-        let ids: Vec<&str> = from.iter().map(|(id, _)| id.as_str()).collect();
+        let ids: Vec<ClipId> = from.iter().map(|(id, _)| *id).collect();
         let at = self.snap.timeline.position;
         self.send("clip.set", json!({ "clips": ids, "gain_db": to, "at": at }));
         self.inspector.gained = Some(Gained {
@@ -901,10 +892,10 @@ impl Workspace {
 
     pub(super) fn send_pan(&mut self, sounds: &[Sound], to: f64) {
         let to = to.clamp(*PAN.start(), *PAN.end());
-        let ids: Vec<&str> = sounds
+        let ids: Vec<ClipId> = sounds
             .iter()
             .filter(|s| s.pan != to)
-            .map(|s| s.id.as_str())
+            .map(|s| s.id)
             .collect();
         if !ids.is_empty() {
             let at = self.snap.timeline.position;
@@ -917,7 +908,7 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let Some(c) = key_clips(key, lists).first().and_then(|id| p.clip(id)) else {
+        let Some(c) = key_clips(key, lists).first().and_then(|&id| p.clip(id)) else {
             return;
         };
         let times = key_times(c, key)
@@ -937,12 +928,12 @@ impl Workspace {
             return;
         };
         let ids = key_clips(key, lists);
-        let times: Vec<(&str, Vec<i64>)> = ids
+        let times: Vec<(ClipId, Vec<i64>)> = ids
             .iter()
-            .filter_map(|id| Some((id.as_str(), key_times(p.clip(id)?, key))))
+            .filter_map(|&id| Some((id, key_times(p.clip(id)?, key))))
             .collect();
         if times.iter().any(|(_, t)| t.contains(&at)) {
-            let keyed: Vec<&str> = times
+            let keyed: Vec<ClipId> = times
                 .iter()
                 .filter(|(_, t)| !t.is_empty())
                 .map(|(id, _)| *id)
@@ -967,15 +958,15 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let ids: Vec<&str> = match key {
-            Key::Volume | Key::Pan => sounds.iter().map(|s| s.id.as_str()).collect(),
-            Key::Picture(_) => chosen.iter().map(|c| c.id.as_str()).collect(),
-            Key::Center(_) => chosen.iter().take(1).map(|c| c.id.as_str()).collect(),
+        let ids: Vec<ClipId> = match key {
+            Key::Volume | Key::Pan => sounds.iter().map(|s| s.id).collect(),
+            Key::Picture(_) => chosen.iter().map(|c| c.id).collect(),
+            Key::Center(_) => chosen.iter().take(1).map(|c| c.id).collect(),
             _ => return,
         };
-        let ids: Vec<&str> = ids
+        let ids: Vec<ClipId> = ids
             .into_iter()
-            .filter(|id| p.clip(id).is_some_and(|c| key_times(c, key).contains(&at)))
+            .filter(|&id| p.clip(id).is_some_and(|c| key_times(c, key).contains(&at)))
             .collect();
         if !ids.is_empty() {
             self.send(
@@ -989,10 +980,10 @@ impl Workspace {
         let Some(v) = field.channel() else {
             return;
         };
-        let keyed: Vec<&str> = chosen
+        let keyed: Vec<ClipId> = chosen
             .iter()
             .filter(|c| c.stored.has_keys(v))
-            .map(|c| c.id.as_str())
+            .map(|c| c.id)
             .collect();
         let at = self.snap.timeline.position;
         let sets: Vec<Value> = chosen
@@ -1009,7 +1000,7 @@ impl Workspace {
                 if v == PictureValue::Zoom {
                     to.zoom_link = None;
                 }
-                changed(&c.id, &plain, &to).map(|mut p| {
+                changed(c.id, &plain, &to).map(|mut p| {
                     p["at"] = json!(at);
                     p
                 })
@@ -1083,7 +1074,7 @@ impl Workspace {
         plain[param] = json!(key.usual());
         let keyed = self
             .project_shared()
-            .and_then(|p| p.clip(&c.id).map(|clip| !key_times(clip, key).is_empty()));
+            .and_then(|p| p.clip(c.id).map(|clip| !key_times(clip, key).is_empty()));
         if keyed == Some(true) {
             let commands = json!([
                 { "method": "keyframes.remove", "params": { "clips": [c.id], "param": param } },
@@ -1095,9 +1086,9 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn valid_pinned_clip(&self) -> Option<String> {
-        let id = self.inspector.pinned.as_ref()?;
-        self.project()?.clip(id).map(|_| id.clone())
+    pub(crate) fn valid_pinned_clip(&self) -> Option<ClipId> {
+        let id = self.inspector.pinned?;
+        self.project()?.clip(id).map(|_| id)
     }
 
     pub(crate) fn prune_pinned(&mut self) {
@@ -1109,11 +1100,11 @@ impl Workspace {
 }
 
 impl Workspace {
-    pub(crate) fn pin_inspector(&mut self, clip: Option<String>) {
+    pub(crate) fn pin_inspector(&mut self, clip: Option<ClipId>) {
         self.inspector.pinned =
-            clip.filter(|id| self.project().is_some_and(|p| p.clip(id).is_some()));
+            clip.filter(|&id| self.project().is_some_and(|p| p.clip(id).is_some()));
         self.inspector.seen = None;
-        if let Some(pinned) = self.inspector.pinned.clone() {
+        if let Some(pinned) = self.inspector.pinned {
             self.inspector.audio_track = None;
             self.close_cue_form();
             self.close_track_form();
@@ -1149,10 +1140,10 @@ impl crate::inspector::Inspector {
         }
     }
 
-    pub(crate) fn effect_in_view(&self, clip: &str, count: usize) -> Option<usize> {
+    pub(crate) fn effect_in_view(&self, clip: ClipId, count: usize) -> Option<usize> {
         let i = &self;
         match &i.effects_seen {
-            Some((id, _)) if id == clip => i.effect_picked,
+            Some((id, _)) if *id == clip => i.effect_picked,
             _ => (count > 0).then_some(0),
         }
     }
@@ -1170,13 +1161,13 @@ impl crate::inspector::Inspector {
             _ => {
                 self.effect_picked = first;
                 self.effect_shut = false;
-                self.effects_seen = Some((c.id.clone(), now.clone()));
+                self.effects_seen = Some((c.id, now.clone()));
                 return;
             }
         };
         let changed = (0..was.len().max(now.len())).find(|&k| was.get(k) != now.get(k));
         let Some(k) = changed else {
-            self.effects_seen = Some((c.id.clone(), was));
+            self.effects_seen = Some((c.id, was));
             return;
         };
         let picked = self.effect_picked.filter(|&p| p < was.len());
@@ -1206,7 +1197,7 @@ impl crate::inspector::Inspector {
         if self.effect_picked.is_some_and(|p| p >= now.len()) {
             self.effect_picked = first;
         }
-        self.effects_seen = Some((c.id.clone(), now.clone()));
+        self.effects_seen = Some((c.id, now.clone()));
     }
 
     pub(crate) fn leave_transform_tools(&mut self) {

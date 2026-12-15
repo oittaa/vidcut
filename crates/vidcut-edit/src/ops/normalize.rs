@@ -2,7 +2,7 @@ use vidcut_project::analysis::Loudness;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::fader::GAIN;
 use vidcut_project::lookup::normalize::{PEAKS, rule, targets, unit};
-use vidcut_project::model::NormalizeMode;
+use vidcut_project::model::{ClipId, NormalizeMode};
 
 fn name(mode: NormalizeMode) -> String {
     serde_json::to_value(mode)
@@ -74,7 +74,7 @@ pub fn level(mode: NormalizeMode, l: &Loudness) -> Option<f64> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Measured {
-    pub id: String,
+    pub id: ClipId,
     pub gain_db: f64,
     pub level: Option<f64>,
     pub peak: Option<f64>,
@@ -82,7 +82,7 @@ pub struct Measured {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Normalized {
-    pub id: String,
+    pub id: ClipId,
     pub level: Option<f64>,
     pub from_db: f64,
     pub gain_db: f64,
@@ -124,7 +124,7 @@ pub fn gains(
             };
             let gain_db = want.clamp(*GAIN.start(), *GAIN.end());
             Normalized {
-                id: c.id.clone(),
+                id: c.id,
                 level: c.level,
                 from_db: c.gain_db,
                 gain_db,

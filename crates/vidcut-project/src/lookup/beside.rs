@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use crate::model::{Clip, Project, TrackKind};
+use crate::model::{Clip, ClipId, Project, TrackKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Toward {
@@ -60,24 +60,24 @@ fn over<'a>(p: &'a Project, rows: &[usize], ti: usize, from: &Clip, up: bool) ->
     })
 }
 
-pub fn clip_at_playhead(p: &Project, at: i64) -> Option<String> {
+pub fn clip_at_playhead(p: &Project, at: i64) -> Option<ClipId> {
     rows(p).into_iter().find_map(|r| {
         let t = &p.tracks.at(r);
         if t.locked || !t.auto_select {
             return None;
         }
-        t.clip_at(at).map(|i| t.clips[i].id.clone())
+        t.clip_at(at).map(|i| t.clips[i].id)
     })
 }
 
 pub fn clip_beside(
     p: &Project,
-    chosen: &[String],
+    chosen: &[ClipId],
     at: i64,
     toward: Toward,
     across: bool,
     linked: bool,
-) -> Option<String> {
+) -> Option<ClipId> {
     let (rows, numbered) = (rows(p), numbered(p));
     let all: Vec<(i64, usize, &Clip)> = numbered
         .iter()
@@ -87,19 +87,19 @@ pub fn clip_beside(
     if chosen.is_empty() {
         let under = rows.iter().find_map(|&r| {
             let t = &p.tracks.at(r);
-            t.clip_at(at).map(|i| t.clips[i].id.clone())
+            t.clip_at(at).map(|i| t.clips[i].id)
         });
         return under.or_else(|| {
             (all.iter())
                 .min_by_key(|&&(s, n, c)| (gap(c, at), s, n))
-                .map(|(_, _, c)| c.id.clone())
+                .map(|(_, _, c)| c.id)
         });
     }
     let row_of = |n: usize| rows.iter().position(|&r| r == numbered[n]);
-    let chosen: HashSet<&str> = chosen.iter().map(String::as_str).collect();
+    let chosen: HashSet<ClipId> = chosen.iter().copied().collect();
     let picked: Vec<&(i64, usize, &Clip)> = all
         .iter()
-        .filter(|(_, _, c)| chosen.contains(c.id.as_str()))
+        .filter(|(_, _, c)| chosen.contains(&c.id))
         .collect();
     if let Toward::Above | Toward::Below = toward {
         let up = toward == Toward::Above;
@@ -122,14 +122,14 @@ pub fn clip_beside(
             true => froms.find_map(step),
             false => froms.next().and_then(step),
         };
-        return found.map(|c| c.id.clone());
+        return found.map(|c| c.id);
     }
     let &&(start, n, from) = match toward {
         Toward::Previous => picked.iter().min_by_key(|&&&(s, n, _)| (s, n)),
         _ => picked.iter().max_by_key(|&&&(s, n, _)| (s, n)),
     }?;
     let track = &p.tracks.at(numbered[n]);
-    let ci = track.index_of(&from.id)?;
+    let ci = track.index_of(from.id)?;
     let found = match toward {
         Toward::Previous => ci.checked_sub(1).map(|i| &track.clips[i]).or_else(|| {
             across
@@ -148,5 +148,5 @@ pub fn clip_beside(
                 .map(|&(_, _, c)| c)
         }),
     };
-    found.map(|c| c.id.clone())
+    found.map(|c| c.id)
 }

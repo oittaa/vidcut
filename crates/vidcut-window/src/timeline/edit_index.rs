@@ -6,7 +6,7 @@ use eframe::egui::{self, Align2, Color32, CursorIcon, Rect, Sense, Stroke, pos2,
 use serde_json::{Value, json};
 use vidcut_commands::IndexFilter;
 use vidcut_project::lru::Lru;
-use vidcut_project::model::{Clip, Project, TrackFormat, TrackKind, TrackView};
+use vidcut_project::model::{Clip, ClipId, Project, TrackFormat, TrackKind, TrackView};
 use vidcut_project::preferences::{IndexColumn, IndexColumnLayout};
 
 use crate::bridge;
@@ -41,10 +41,10 @@ const NARROWEST: f32 = 20.0;
 const WIDEST: f32 = 2000.0;
 const CELL_PAD: f32 = 4.0;
 
-type MarkerKey = (Option<String>, String);
+type MarkerKey = (Option<ClipId>, String);
 
 fn marker_key(k: &MarkerRow) -> MarkerKey {
-    (k.clip.clone(), k.id.clone())
+    (k.clip, k.id.clone())
 }
 
 fn track_drop_target(src_slot: usize, target_slot: usize, above_center: bool) -> Option<usize> {
@@ -387,7 +387,7 @@ impl EditRows {
     fn of_clip(&self, c: &Clip) -> Option<usize> {
         let from = self.rows.partition_point(|r| r.start < c.start);
         let mut same = self.rows[from..].iter().take_while(|r| r.start == c.start);
-        let at = same.position(|r| r.clip.as_ref() == Some(&c.id))?;
+        let at = same.position(|r| r.clip == Some(c.id))?;
         Some(from + at)
     }
 
@@ -457,7 +457,7 @@ pub(super) struct IndexView {
     saving_pdf: Option<Picked>,
     creating_layout: Option<(String, bool)>,
     applied_layout: Option<(Option<String>, Option<IndexColumnLayout>)>,
-    followed: Option<String>,
+    followed: Option<(Option<ClipId>, Option<String>)>,
 }
 
 impl Default for IndexView {
@@ -809,7 +809,8 @@ impl Workspace {
         };
         let current = shown.or_else(|| kept.under(at));
         let rows = &kept.rows;
-        let now = current.and_then(|i| rows[i].clip.clone().or_else(|| rows[i].transition.clone()));
+        let now = (current.map(|i| (rows[i].clip, rows[i].transition.clone())))
+            .filter(|n| *n != (None, None));
         let scroll_to = current.filter(|_| self.timeline.index.followed != now);
         self.timeline.index.followed = now;
         let titles: Vec<&str> = IndexColumn::ALL.iter().map(|c| c.title()).collect();

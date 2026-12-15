@@ -11,7 +11,7 @@ use std::time::Instant;
 use vidcut_commands::{CurveHistogram, GradePalette, Page, PrimariesView};
 use vidcut_project::grade::{GradeLevel, GroupGrade};
 use vidcut_project::model::{
-    Corrector, Grade, GradeNode, GradeTool, GradeWindow, MatteTransform, Picture, Project,
+    ClipId, Corrector, Grade, GradeNode, GradeTool, GradeWindow, MatteTransform, Picture, Project,
     Settings, Sizing, WindowKind,
 };
 use vidcut_project::scopes::{CurveHistWanted, ShotsOf, ShotsWanted};
@@ -51,7 +51,7 @@ pub(super) fn graded_is_stale(
 }
 
 impl Workspace {
-    pub(crate) fn graded_wanted(&self) -> Option<(String, Picture)> {
+    pub(crate) fn graded_wanted(&self) -> Option<(ClipId, Picture)> {
         if self.desk.page != Page::Color {
             return None;
         }
@@ -79,13 +79,13 @@ impl Workspace {
         let own = picture.grade.take();
         picture.grade = vidcut_project::grade::around(None, own.as_ref(), post.as_ref(), frame);
         picture.pre_clip_grade = pre;
-        Some((id.to_string(), picture))
+        Some((id, picture))
     }
 
-    pub(crate) fn with_group(&self, (id, mut picture): (String, Picture)) -> (String, Picture) {
+    pub(crate) fn with_group(&self, (id, mut picture): (ClipId, Picture)) -> (ClipId, Picture) {
         let p = self.project();
         if let Some((p, g)) =
-            p.and_then(|p| Some((p, vidcut_project::grade::acting(p, p.clip(&id)?)?)))
+            p.and_then(|p| Some((p, vidcut_project::grade::acting(p, p.clip(id)?)?)))
         {
             let own = picture.grade.take();
             let side = |side| vidcut_project::grade::side_shown(p, g, side, p.fps());
@@ -177,7 +177,7 @@ impl Workspace {
 
     pub(in crate::color) fn color_group(&self) -> Option<String> {
         let p = self.project()?;
-        let id = p.clip(&self.color_clip()?)?.color_group.clone()?;
+        let id = p.clip(self.color_clip()?)?.color_group.clone()?;
         p.color_group(&id).map(|g| g.id.clone())
     }
 
@@ -202,19 +202,19 @@ impl Workspace {
             GradeLevel::PreClip | GradeLevel::PostClip => {
                 let id = self.color_clip()?;
                 let side = level.group()?;
-                let g = color_groups::of_clip(p, &id).ok()?;
+                let g = color_groups::of_clip(p, id).ok()?;
                 let stored = vidcut_project::grade::side_shown(p, g, side, p.fps())
                     .map_or_else(|| Grade::usual(p.frame_size()), Cow::into_owned);
                 Some((GradeOf::Group(id, side), g.name.clone(), stored))
             }
             GradeLevel::Clip => {
                 let id = self.color_clip()?;
-                let c = p.clip(&id)?;
+                let c = p.clip(id)?;
                 let layer = self.shown_layer();
                 let frame = p.frame_size();
                 let whole = c.picture.as_ref().and_then(|pic| pic.grade.as_ref());
                 let stored = whole.map_or_else(|| Grade::usual(frame), |g| g.layer(layer, frame));
-                let name = p.clip_name(c).unwrap_or_else(|| id.clone());
+                let name = p.clip_name(c).unwrap_or_else(|| id.to_string());
                 Some((GradeOf::Clip(id, layer), name, stored))
             }
             GradeLevel::Timeline => {
@@ -310,14 +310,14 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn color_clip(&self) -> Option<String> {
+    pub(crate) fn color_clip(&self) -> Option<ClipId> {
         let p = self.project()?;
         lookup::gallery::color_clip(p, self.snap.timeline.position)
     }
 
     pub(super) fn sizing_palette(&mut self, ui: &mut Ui) {
         let id = self.color_clip();
-        let shown = (self.project()).zip(id.as_deref()).and_then(|(p, id)| {
+        let shown = (self.project()).zip(id).and_then(|(p, id)| {
             let c = p.clip(id)?;
             let s = c.picture.as_ref().and_then(|pic| pic.input_sizing.as_ref());
             let at = c.content_at(self.snap.timeline.position) as f64;
@@ -358,7 +358,7 @@ impl Workspace {
 
     pub(super) fn camera_raw_palette(&mut self, ui: &mut Ui) {
         let id = self.color_clip();
-        let shown = (self.project()).zip(id.as_deref()).and_then(|(p, id)| {
+        let shown = (self.project()).zip(id).and_then(|(p, id)| {
             let c = p.clip(id)?;
             let info = p
                 .media(&c.media)
@@ -814,7 +814,7 @@ impl Workspace {
             return;
         }
         let target_of = match of.clip() {
-            Some(id) => ShotsOf::Clip(id.to_string()),
+            Some(id) => ShotsOf::Clip(id),
             None => ShotsOf::Timeline,
         };
         let at = self.shot_place(of);
@@ -1130,7 +1130,7 @@ impl Workspace {
         };
         let locked = d.locked;
         if let Some(id) = of.clip() {
-            let target_of = ShotsOf::Clip(id.to_string());
+            let target_of = ShotsOf::Clip(id);
             let pixels = (MATTE_SHOT.y * ui.ctx().pixels_per_point()).ceil() as u32;
             let height = pixels.next_multiple_of(SHOT_STEP);
             let keep = self

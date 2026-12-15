@@ -3,17 +3,17 @@ use super::{Later, Refit, Tail, by_end, linked, tails_across, trim_tails};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::speed::{anchor, paced, speed_lead, speed_leads};
 use vidcut_project::lookup::{check_source, locate};
-use vidcut_project::model::{Clip, ElasticWave, Project};
+use vidcut_project::model::{Clip, ClipId, ElasticWave, Project};
 use vidcut_project::renumber::Moved;
 
 pub(super) fn repace(
     p: &mut Project,
-    ids: &[String],
+    ids: &[ClipId],
     fit: Refit,
     edit: impl Fn(&Project, &Clip) -> Result<(Clip, String)>,
     keys: impl Fn(&Clip, &mut Clip),
 ) -> Result<()> {
-    let group = |p: &Project, id: &str| -> Result<Vec<Clip>> {
+    let group = |p: &Project, id: ClipId| -> Result<Vec<Clip>> {
         let Some(old) = speed_lead(p, id) else {
             return Ok(Vec::new());
         };
@@ -35,7 +35,7 @@ pub(super) fn repace(
         }
         Ok(forms)
     };
-    let tail = |p: &mut Project, id: &str| -> Result<Option<Tail>> {
+    let tail = |p: &mut Project, id: ClipId| -> Result<Option<Tail>> {
         let mut own = group(p, id)?;
         let Some(at) = own.iter().position(|c| c.id == id) else {
             return Ok(None);
@@ -46,7 +46,7 @@ pub(super) fn repace(
         let by = std::mem::replace(&mut form.duration, was) - was;
         *p.tracks.clip_mut(ti, ci) = form;
         Ok(Some(Tail {
-            id: id.to_string(),
+            id,
             by,
             gap: 0,
             own,
@@ -54,12 +54,12 @@ pub(super) fn repace(
     };
     let ripples = matches!(fit, Refit::Ripple | Refit::RippleAcross);
     let leads = speed_leads(p, ids);
-    let anchors = leads.iter().filter_map(|id| p.clip(id));
-    let anchors: Vec<_> = anchors.map(|c| anchor(p, c, ripples).id.clone()).collect();
+    let anchors = leads.iter().filter_map(|&id| p.clip(id));
+    let anchors: Vec<_> = anchors.map(|c| anchor(p, c, ripples).id).collect();
     let groups = by_end(p, &anchors)?;
     match fit {
         Refit::Keep | Refit::Overwrite => {
-            for id in groups.iter().flatten() {
+            for &id in groups.iter().flatten() {
                 for form in group(p, id)? {
                     over(p, form)?;
                 }
@@ -73,7 +73,7 @@ pub(super) fn repace(
         Refit::RippleAcross => {
             let mut later = Later::default();
             for group in groups {
-                let tails = group.iter().filter_map(|id| tail(p, id).transpose());
+                let tails = group.iter().filter_map(|&id| tail(p, id).transpose());
                 let tails = tails.collect::<Result<_>>()?;
                 tails_across(p, tails, &mut later)?;
             }
@@ -96,8 +96,8 @@ pub(super) fn forms(
 ) -> Result<Vec<Clip>> {
     let new = in_media(p, new, how)?;
     let mut forms = Vec::new();
-    for id in p.tied(&old.id) {
-        let Some(c) = p.clip(&id) else {
+    for id in p.tied(old.id) {
+        let Some(c) = p.clip(id) else {
             continue;
         };
         forms.push(match paced(p, c) {
@@ -113,7 +113,7 @@ pub(super) fn forms(
 }
 
 pub(super) fn over(p: &mut Project, form: Clip) -> Result<()> {
-    let (ti, ci) = locate(p, &form.id)?;
+    let (ti, ci) = locate(p, form.id)?;
     let track = p.tracks.at(ti).id.clone();
     p.tracks.clips_mut(ti).remove(ci);
     linked::put(p, &track, form);

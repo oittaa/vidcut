@@ -1,6 +1,6 @@
 use eframe::egui::{self, CursorIcon, Key, Rect, RichText, Sense, pos2, vec2};
 use vidcut_commands::{Page, Request};
-use vidcut_project::model::{Clip, Project};
+use vidcut_project::model::{Clip, ClipId, Project};
 
 use crate::bridge;
 use crate::bridge::PlayerId;
@@ -39,7 +39,7 @@ fn four(c: &Clip) -> Vec<(i64, &'static str)> {
     ]
 }
 
-fn picture_track(p: &Project, clip: &str) -> Option<String> {
+fn picture_track(p: &Project, clip: ClipId) -> Option<String> {
     TrackRef::of_clip(p, clip)
         .filter(|t| !t.audio)
         .map(|t| t.id())
@@ -111,22 +111,22 @@ impl Workspace {
                 ripple: edits::Ripple::Across,
                 ..
             } => {
-                let c = q.clip(clip)?;
+                let c = q.clip(*clip)?;
                 let at = match edge {
                     Edge::Head => c.start,
                     Edge::Tail => c.end(),
                 };
-                at_edit(picture_track(&q, clip), at)
+                at_edit(picture_track(&q, *clip), at)
             }
             Gesture::Trim { clip, edge, .. } => {
-                let c = q.clip(clip)?;
+                let c = q.clip(*clip)?;
                 View::Whole(match edge {
                     Edge::Head => c.start,
                     Edge::Tail => c.end() - 1,
                 })
             }
             Gesture::Roll { outgoing, .. } => {
-                at_edit(picture_track(&q, outgoing), q.clip(outgoing)?.end())
+                at_edit(picture_track(&q, *outgoing), q.clip(*outgoing)?.end())
             }
             Gesture::Edits { lead, .. } => {
                 let at = edits::moved(&d.preview.trims, &q)
@@ -137,10 +137,10 @@ impl Workspace {
             }
             Gesture::Slip { clips } => {
                 let c = first_clip(&q, clips)?;
-                View::Cells(picture_track(&q, &c.id)?, four(c))
+                View::Cells(picture_track(&q, c.id)?, four(c))
             }
             Gesture::Slide { clip, .. } => {
-                View::Cells(picture_track(&q, clip)?, four(q.clip(clip)?))
+                View::Cells(picture_track(&q, *clip)?, four(q.clip(*clip)?))
             }
             _ => return None,
         };

@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use eframe::egui::{Pos2, Rect, pos2, vec2};
 use vidcut_project::fader::GAIN;
 use vidcut_project::model::{
-    Clip, Clips, Edge, Keyframe, MAIN, Project, RowAt, TrackKind, TrackView, Transition,
+    Clip, ClipId, Clips, Edge, Keyframe, MAIN, Project, RowAt, TrackKind, TrackView, Transition,
 };
 use vidcut_project::transitions::placed_in;
 
@@ -118,7 +118,7 @@ impl Bands {
         found.map(|(_, a)| a.as_str())
     }
 
-    pub(super) fn row<'a>(&'a self, p: &'a Project, id: &str) -> Option<&'a str> {
+    pub(super) fn row<'a>(&'a self, p: &'a Project, id: ClipId) -> Option<&'a str> {
         let at = p
             .tracks
             .find(id)
@@ -260,10 +260,7 @@ pub(super) fn band_hit(
         .map(|(c, edge, at)| (c, edge, (pos.x - scale.xf(at)).abs()))
         .filter(|&(.., away)| away <= AUDIO_EDIT)
         .min_by(|x, y| x.2.total_cmp(&y.2))
-        .map(|(c, edge, _)| Hit::AudioEdit {
-            clip: c.id.clone(),
-            edge,
-        })
+        .map(|(c, edge, _)| Hit::AudioEdit { clip: c.id, edge })
 }
 
 pub(super) const NEW_TRACK_STRIP: f32 = 14.0;
@@ -529,11 +526,11 @@ impl Rows {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Hit {
-    Clip(String),
-    Edge(String, Edge),
-    Roll { outgoing: String, incoming: String },
-    Slip(String),
-    AudioEdit { clip: String, edge: Edge },
+    Clip(ClipId),
+    Edge(ClipId, Edge),
+    Roll { outgoing: ClipId, incoming: ClipId },
+    Slip(ClipId),
+    AudioEdit { clip: ClipId, edge: Edge },
     Empty,
 }
 
@@ -600,10 +597,7 @@ pub(super) fn hit(track: TrackView<'_>, scale: &Scale, tr: &TrackRect, pos: Pos2
             .filter(|&(.., away)| away <= AUDIO_EDIT)
             .min_by(|x, y| x.2.total_cmp(&y.2));
         if let Some((c, edge, _)) = near {
-            return Hit::AudioEdit {
-                clip: c.id.clone(),
-                edge,
-            };
+            return Hit::AudioEdit { clip: c.id, edge };
         }
     }
     hit_clips(track, scale, tr, pos)
@@ -625,18 +619,18 @@ pub(super) fn hit_clips(track: TrackView<'_>, scale: &Scale, tr: &TrackRect, pos
         let d = pos.x - x;
         if d.abs() <= ROLL {
             return Hit::Roll {
-                outgoing: a.id.clone(),
-                incoming: b.id.clone(),
+                outgoing: a.id,
+                incoming: b.id,
             };
         }
         if -edge <= d && d < -ROLL {
-            return Hit::Edge(a.id.clone(), Edge::Tail);
+            return Hit::Edge(a.id, Edge::Tail);
         }
         let edge_b = EDGE
             .min((scale.xf(b.end()) - scale.xf(b.start)) / 3.0)
             .max(ROLL + 1.0);
         if ROLL < d && d <= edge_b {
-            return Hit::Edge(b.id.clone(), Edge::Head);
+            return Hit::Edge(b.id, Edge::Head);
         }
     }
     for c in clips {
@@ -646,10 +640,10 @@ pub(super) fn hit_clips(track: TrackView<'_>, scale: &Scale, tr: &TrackRect, pos
         }
         let edge = EDGE.min((x1 - x0) / 3.0);
         if pos.x - x0 <= edge && pos.x >= x0 - ROLL {
-            return Hit::Edge(c.id.clone(), Edge::Head);
+            return Hit::Edge(c.id, Edge::Head);
         }
         if x1 - pos.x <= edge && pos.x <= x1 + ROLL {
-            return Hit::Edge(c.id.clone(), Edge::Tail);
+            return Hit::Edge(c.id, Edge::Tail);
         }
         if pos.x < x0 || pos.x >= x1 {
             continue;
@@ -658,12 +652,12 @@ pub(super) fn hit_clips(track: TrackView<'_>, scale: &Scale, tr: &TrackRect, pos
             .iter()
             .any(|l| l.rect.contains(pos))
         {
-            return Hit::Clip(c.id.clone());
+            return Hit::Clip(c.id);
         }
         if slip_handle(tr, scale, c).is_some_and(|h| h.contains(pos)) {
-            return Hit::Slip(c.id.clone());
+            return Hit::Slip(c.id);
         }
-        return Hit::Clip(c.id.clone());
+        return Hit::Clip(c.id);
     }
     Hit::Empty
 }
@@ -732,21 +726,18 @@ pub(super) fn elastic_target(
     scale: &Scale,
     tr: &TrackRect,
     pos: Pos2,
-    view: Option<&str>,
-) -> Option<(String, OnElastic)> {
+    view: Option<ClipId>,
+) -> Option<(ClipId, OnElastic)> {
     let f = scale.under(pos.x);
     let near = t.clips.within(f - 1, f + 2);
-    let open = || {
-        near.iter()
-            .filter(|c| elastic(c) && view == Some(c.id.as_str()))
-    };
+    let open = || near.iter().filter(|c| elastic(c) && view == Some(c.id));
     let band = |c: &Clip, grow: f32| {
         sound_band(tr, scale, c).is_some_and(|b| b.expand2(vec2(grow, 0.0)).contains(pos))
     };
     let c = (open().find(|c| band(c, 0.0))).or_else(|| open().find(|c| band(c, ELASTIC_EDGE)))?;
     let strip = elastic_strip(tr, scale, c)?;
     if elastic_close(strip).contains(pos) {
-        return Some((c.id.clone(), OnElastic::Close));
+        return Some((c.id, OnElastic::Close));
     }
     let key = elastic_keys(c)
         .into_iter()
@@ -760,7 +751,7 @@ pub(super) fn elastic_target(
         (None, Some(e)) => OnElastic::Edge(e),
         (None, None) => OnElastic::Clip(f),
     };
-    Some((c.id.clone(), on))
+    Some((c.id, on))
 }
 
 pub(super) fn elastic_keys(c: &Clip) -> Vec<i64> {
@@ -816,7 +807,7 @@ pub(super) fn speed_label_at(
     rows: &Rows,
     scale: &Scale,
     pos: Pos2,
-) -> Option<(String, SpeedLabel)> {
+) -> Option<(ClipId, SpeedLabel)> {
     let r = rows.at(pos.y)?;
     let t = p.track(&r.track)?;
     let f = scale.under(pos.x);
@@ -824,7 +815,7 @@ pub(super) fn speed_label_at(
     speed_labels(&r.rect, scale, c)
         .into_iter()
         .find(|l| l.rect.contains(pos))
-        .map(|l| (c.id.clone(), l))
+        .map(|l| (c.id, l))
 }
 
 pub(super) fn volume_level(gain_db: f64) -> f64 {
@@ -902,7 +893,7 @@ pub(super) fn handle_point(
     band.x_range().contains(x).then_some(pos2(x, y))
 }
 
-pub(super) fn chosen_on(chosen: &[(String, i64)], c: &Clip, frame: i64) -> bool {
+pub(super) fn chosen_on(chosen: &[(ClipId, i64)], c: &Clip, frame: i64) -> bool {
     chosen.iter().any(|(id, f)| *id == c.id && *f == frame)
 }
 
@@ -911,8 +902,8 @@ pub(super) fn volume_target(
     scale: &Scale,
     tr: &TrackRect,
     pos: Pos2,
-    chosen: &[(String, i64)],
-) -> Option<(String, Rect, OnVolume)> {
+    chosen: &[(ClipId, i64)],
+) -> Option<(ClipId, Rect, OnVolume)> {
     if track.locked {
         return None;
     }
@@ -930,7 +921,7 @@ pub(super) fn volume_target(
             }
             for out in [false, true] {
                 if handle_point(band, scale, c, i, out).is_some_and(near) {
-                    return Some((c.id.clone(), band, OnVolume::Handle(k.frame, out)));
+                    return Some((c.id, band, OnVolume::Handle(k.frame, out)));
                 }
             }
         }
@@ -948,11 +939,11 @@ pub(super) fn volume_target(
                 .iter()
                 .find(|k| key_point(band, scale, c, k).is_some_and(near))
             {
-                return Some((0.0, c.id.clone(), band, OnVolume::Key(k.frame)));
+                return Some((0.0, c.id, band, OnVolume::Key(k.frame)));
             }
             let y = curve_y(band, c, scale.frame(pos.x))?;
             let off = (pos.y - y).abs();
-            (off <= VOLUME_GRAB).then(|| (off, c.id.clone(), band, OnVolume::Line))
+            (off <= VOLUME_GRAB).then_some((off, c.id, band, OnVolume::Line))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, id, band, on)| (id, band, on))
@@ -1005,13 +996,13 @@ pub(super) fn fade_target(
     scale: &Scale,
     tr: &TrackRect,
     pos: Pos2,
-) -> Option<(String, OnFade)> {
+) -> Option<(ClipId, OnFade)> {
     if track.locked {
         return None;
     }
     let frame = scale.under(pos.x);
     let near = |q: Pos2| (q - pos).length() <= KEY_GRAB;
-    let mut best: Option<(f32, String, OnFade)> = None;
+    let mut best: Option<(f32, ClipId, OnFade)> = None;
     for c in with_next(track, (frame - 1, frame + 2)) {
         let Some(band) = sound_band(tr, scale, c).filter(|b| b.height() >= VOLUME_BAND) else {
             continue;
@@ -1030,7 +1021,7 @@ pub(super) fn fade_target(
             for (q, on) in points.into_iter().flatten().filter(|(q, _)| near(*q)) {
                 let d = (q - pos).length();
                 if best.as_ref().is_none_or(|b| d < b.0) {
-                    best = Some((d, c.id.clone(), on));
+                    best = Some((d, c.id, on));
                 }
             }
         }
@@ -1180,14 +1171,14 @@ fn upper_hit(t: TrackView<'_>, k: usize, scale: &Scale, pos: Pos2) -> Hit {
     let found = t
         .row(k)
         .and_then(|l| l.get(l.covering(scale.under(pos.x))?));
-    found.map_or(Hit::Empty, |c| Hit::Clip(c.id.clone()))
+    found.map_or(Hit::Empty, |c| Hit::Clip(c.id))
 }
 
 fn shown_hit(p: &Project, t: TrackView<'_>, scale: &Scale, pos: Pos2) -> Hit {
     let f = scale.under(pos.x);
     let up = vidcut_project::layers::raised(t, f, f + 1);
     let top = up.first().map(|(c, ..)| p.tracks.by_no(c.no()));
-    top.map_or(Hit::Empty, |c| Hit::Clip(c.id.clone()))
+    top.map_or(Hit::Empty, |c| Hit::Clip(c.id))
 }
 
 pub(super) fn hit_rows(
@@ -1244,30 +1235,39 @@ fn closest(points: impl IntoIterator<Item = i64>, scale: &Scale, x: f32, px: f32
 #[derive(Debug, Clone, Default)]
 pub(super) struct Snap {
     pub(super) playhead: Option<i64>,
-    moving: HashSet<String>,
+    clips: HashSet<ClipId>,
+    cues: HashSet<String>,
 }
 
 pub(crate) const SNAP_PX: f32 = 8.0;
 
 impl Snap {
-    pub(super) fn besides(moving: &[String]) -> Self {
+    pub(super) fn besides(clips: &[ClipId]) -> Self {
+        let clips = clips.iter().copied().collect();
         Self {
-            playhead: None,
-            moving: moving.iter().cloned().collect(),
+            clips,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn besides_cues(cues: &[String]) -> Self {
+        let cues = cues.iter().cloned().collect();
+        Self {
+            cues,
+            ..Self::default()
         }
     }
 
     pub(super) fn snap(&self, p: &Project, frame: i64, scale: &Scale, px: f32) -> Option<i64> {
         let reach = ((f64::from(px) / scale.ppf).ceil() as i64).saturating_add(1);
         let (a, b) = (frame.saturating_sub(reach), frame.saturating_add(reach));
-        let stays = |id: &str| !self.moving.contains(id);
         let clips = (p.tracks.iter())
             .flat_map(|t| t.clips.within(a, b).iter())
-            .filter(|c| stays(&c.id))
+            .filter(|c| !self.clips.contains(&c.id))
             .flat_map(|c| [c.start, c.end()]);
         let cues = (p.subtitles.iter())
             .flat_map(|t| t.cues.iter().take_while(|c| c.start < b))
-            .filter(|c| c.end() > a && stays(&c.id))
+            .filter(|c| c.end() > a && !self.cues.contains(&c.id))
             .flat_map(|c| [c.start, c.end()]);
         clips
             .chain(cues)
@@ -1308,9 +1308,9 @@ mod tests {
 
     use super::*;
 
-    fn clip(id: &str, start: i64, duration: i64) -> Clip {
+    fn clip(id: u64, start: i64, duration: i64) -> Clip {
         Clip {
-            id: id.into(),
+            id: ClipId::new(id),
             media: "m1".into(),
             start,
             duration,
@@ -1346,12 +1346,7 @@ mod tests {
 
     fn track() -> Track {
         Track {
-            clips: vec![
-                clip("c1", 0, 100),
-                clip("c2", 100, 50),
-                clip("c3", 200, 100),
-            ]
-            .into(),
+            clips: vec![clip(1, 0, 100), clip(2, 100, 50), clip(3, 200, 100)].into(),
             ..Track::new("V1", TrackKind::Video)
         }
     }

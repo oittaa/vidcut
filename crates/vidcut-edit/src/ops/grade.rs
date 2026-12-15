@@ -7,10 +7,10 @@ use vidcut_project::auto_color::AutoResult;
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
-    AlphaOutput, AutoColor, COMBINER_INPUTS, Copied, CopiedNode, Corrector, DynamicsProfile, Ease,
-    Effect, EffectType, Grade, GradeLink, GradeNode, GradeTool, GradeWindow, KeyInput, KeyMix,
-    KeyOutput, MatteNode, MatteTiming, MatteTransform, Picture, Project, Qualifier, SPLIT_OUTPUTS,
-    TimelineSpace, Tracks, WindowKind,
+    AlphaOutput, AutoColor, COMBINER_INPUTS, ClipId, Copied, CopiedNode, Corrector,
+    DynamicsProfile, Ease, Effect, EffectType, Grade, GradeLink, GradeNode, GradeTool, GradeWindow,
+    KeyInput, KeyMix, KeyOutput, MatteNode, MatteTiming, MatteTransform, Picture, Project,
+    Qualifier, SPLIT_OUTPUTS, TimelineSpace, Tracks, WindowKind,
 };
 use vidcut_project::preferences::ColorPrefs;
 use vidcut_project::renumber::Moved;
@@ -442,7 +442,7 @@ pub fn frame_of(p: &Project, of: &GradeOf, at: i64) -> Result<i64> {
 pub fn store(p: &mut Project, of: &GradeOf, grade: &Grade) -> Result<()> {
     checked(grade)?;
     let frame = p.frame_size();
-    match of {
+    match *of {
         GradeOf::Timeline => {
             if !grade.layers.is_empty() || !grade.kept_layers.is_empty() {
                 return Err(Error::invalid(
@@ -462,7 +462,7 @@ pub fn store(p: &mut Project, of: &GradeOf, grade: &Grade) -> Result<()> {
             p.timeline_mut().ok_or_else(no_timeline)?.grade = grade;
         }
         GradeOf::Clip(id, layer) => {
-            let layer = layer_checked(p, *layer)?;
+            let layer = layer_checked(p, layer)?;
             let was = whole(p, id)?.unwrap_or_else(|| Grade::usual(frame));
             put_whole(p, id, was.with_layer(layer, grade.layer(1, frame), frame))?;
         }
@@ -484,17 +484,17 @@ pub fn store(p: &mut Project, of: &GradeOf, grade: &Grade) -> Result<()> {
                 return Err(Error::invalid("a group grade has no keyframes"));
             }
             let own = (!own.is_usual(frame)).then_some(own);
-            if lookup::color_groups::side_of(p, id, *side)?.as_deref() != own.as_ref() {
+            if lookup::color_groups::side_of(p, id, side)?.as_deref() != own.as_ref() {
                 let own = own.map(|g| Copied::new(g, p.fps()));
                 let g = p.color_group_mut(&gid).expect("found above");
-                *g.grade_mut(*side) = own;
+                *g.grade_mut(side) = own;
             }
         }
     }
     Ok(())
 }
 
-pub fn put_whole(p: &mut Project, id: &str, mut grade: Grade) -> Result<()> {
+pub fn put_whole(p: &mut Project, id: ClipId, mut grade: Grade) -> Result<()> {
     checked(&grade)?;
     let (ti, ci) = locate(p, id)?;
     super::grade_mattes::fit(p, &p.tracks.at(ti).clips[ci], &mut grade);
@@ -509,7 +509,7 @@ pub fn put_whole(p: &mut Project, id: &str, mut grade: Grade) -> Result<()> {
 pub fn clear_layers(p: &mut Project, of: &[GradeOf]) -> Result<()> {
     let frame = p.frame_size();
     for o in of {
-        let GradeOf::Clip(id, _) = o else {
+        let GradeOf::Clip(id, _) = *o else {
             return Err(Error::invalid("only a clip grade has node stack layers"));
         };
         if let Some(mut g) = whole(p, id)? {
@@ -1813,12 +1813,12 @@ fn lone_input(g: &Grade, m: u32) -> Option<GradeLink> {
     }
 }
 
-pub fn file_of(p: &Project, id: &str) -> Option<Rational> {
+pub fn file_of(p: &Project, id: ClipId) -> Option<Rational> {
     vidcut_project::conform::file_of(p, p.clip(id)?)
 }
 
 pub(super) fn shown_file(p: &Project, of: &GradeOf) -> Option<Rational> {
-    match of {
+    match *of {
         GradeOf::Clip(id, _) => file_of(p, id),
         GradeOf::Group(..) | GradeOf::Timeline => None,
     }
@@ -1855,7 +1855,7 @@ pub fn paste(p: &mut Project, of: &[GradeOf], n: u32, copied: &Copied<CopiedNode
     Ok(())
 }
 
-pub fn copy_whole(p: &Project, id: &str) -> Result<Copied<Grade>> {
+pub fn copy_whole(p: &Project, id: ClipId) -> Result<Copied<Grade>> {
     let grade = whole(p, id)?.unwrap_or_else(|| Grade::usual(p.frame_size()));
     Ok(Copied::new(grade, p.fps()))
 }
@@ -1920,15 +1920,15 @@ pub(crate) fn apply_layer(
     p: &mut Project,
     grade: &Grade,
     layer: usize,
-    to: &[String],
+    to: &[ClipId],
 ) -> Result<()> {
     let layer = layer_checked(p, layer)?;
     checked(grade)?;
     let frame = p.frame_size();
     let n = usize::from(p.settings.preserve_nodes);
     let own = grade.layer(1, frame);
-    for id in to {
-        let of = GradeOf::Clip(id.clone(), layer);
+    for &id in to {
+        let of = GradeOf::Clip(id, layer);
         let kept = match n {
             0 => own.clone(),
             n => preserved(&own, &stored(p, &of)?, (n, 1), frame)?,
@@ -1938,12 +1938,12 @@ pub(crate) fn apply_layer(
     Ok(())
 }
 
-pub fn apply(p: &mut Project, copied: &Copied<Grade>, to: &[String]) -> Result<()> {
+pub fn apply(p: &mut Project, copied: &Copied<Grade>, to: &[ClipId]) -> Result<()> {
     checked(copied.raw())?;
     let frame = p.frame_size();
     let layers = p.settings.node_stack_layers.len();
     let n = usize::from(p.settings.preserve_nodes);
-    for id in to {
+    for &id in to {
         let mut fitted = copied.onto(p, file_of(p, id)).into_owned();
         fitted.counted(layers, frame);
         let was = whole(p, id)?;
@@ -2146,7 +2146,7 @@ pub fn effect_set(
         let d = unlocked(g, n)?;
         values(d, n)?;
         let e = d.effect.as_mut().ok_or_else(|| no_node_effect(n))?;
-        super::effect::apply_change(e, &format!("node {n}"), change, frame, timeline)
+        super::effect::apply_change(e, format!("node {n}"), change, frame, timeline)
     })
 }
 

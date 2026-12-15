@@ -36,8 +36,8 @@ pub mod transition;
 
 use crate::error::{Error, Result};
 use crate::model::{
-    Clip, Edge, MAIN, MediaUpscaler, Project, Sharpness, TrackClip, TrackKind, TrackView, Tracks,
-    Upscaler,
+    Clip, ClipId, Edge, MAIN, MediaUpscaler, Project, Sharpness, TrackClip, TrackKind, TrackView,
+    Tracks, Upscaler,
 };
 
 pub fn main_index(p: &Project) -> usize {
@@ -54,7 +54,7 @@ pub fn unlocked(p: &Project, ti: usize) -> Result<()> {
     Ok(())
 }
 
-pub fn locate(p: &Project, id: &str) -> Result<(usize, usize)> {
+pub fn locate(p: &Project, id: ClipId) -> Result<(usize, usize)> {
     let (ti, ci) = p
         .find_clip(id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
@@ -88,19 +88,19 @@ pub fn edit_has_handles(p: &Project, e: i64) -> bool {
     !stuck(t.clips.ending(e), true) && !stuck(t.clips.starting(e), false)
 }
 
-pub fn first_start(p: &Project, ids: &[String], alone: bool) -> i64 {
+pub fn first_start(p: &Project, ids: &[ClipId], alone: bool) -> i64 {
     let gone = match alone {
         true => ids.to_vec(),
         false => linked::with_ties(p, ids),
     };
     gone.iter()
-        .filter_map(|id| p.find_clip(id))
+        .filter_map(|&id| p.find_clip(id))
         .map(|(ti, ci)| p.tracks.at(ti).clips[ci].start)
         .min()
         .unwrap_or(0)
 }
 
-pub type ClipSpans = (String, Vec<(i64, i64)>);
+pub type ClipSpans = (ClipId, Vec<(i64, i64)>);
 
 pub fn merged(mut spans: Vec<(i64, i64)>) -> Vec<(i64, i64)> {
     spans.sort_unstable();
@@ -165,19 +165,19 @@ pub fn mark_clip_span(p: &Project, at: i64, auto_select: bool) -> Option<(i64, i
 
 pub fn least_move(p: &Project, parts: &linked::Parts, stays: bool, gap: bool) -> i64 {
     let main = p.tracks.at(main_index(p));
-    let on_main = |id: &String| main.index_of(id).is_some();
+    let on_main = |&id: &ClipId| main.index_of(id).is_some();
     let along = stays && !gap && parts.leads.iter().any(on_main);
-    let goes = |lead: &String| !along || on_main(lead);
+    let goes = |lead: &ClipId| !along || on_main(lead);
     let leads = parts.leads.iter().filter(|lead| goes(lead));
     let rest = parts.rest.iter().filter(|(_, lead)| goes(lead));
-    let moved: Vec<String> = leads.chain(rest.map(|(id, _)| id)).cloned().collect();
+    let moved: Vec<ClipId> = leads.chain(rest.map(|(id, _)| id)).copied().collect();
     -first_start(p, &moved, true)
 }
 
-pub fn move_room(p: &Project, ids: &[String], stays: bool, gap: bool) -> i64 {
+pub fn move_room(p: &Project, ids: &[ClipId], stays: bool, gap: bool) -> i64 {
     let mut parts = linked::parts(p, ids);
-    let free = |id: &String| (p.find_clip(id)).is_some_and(|(ti, _)| !p.tracks.at(ti).locked);
-    parts.rest.retain(|(id, _)| free(id));
+    let free = |id: ClipId| (p.find_clip(id)).is_some_and(|(ti, _)| !p.tracks.at(ti).locked);
+    parts.rest.retain(|&(id, _)| free(id));
     least_move(p, &parts, stays, gap)
 }
 
@@ -257,23 +257,23 @@ pub struct AudioEdit {
     pub most: i64,
 }
 
-pub fn sound_clips(p: &Project, id: &str) -> Result<Vec<String>> {
+pub fn sound_clips(p: &Project, id: ClipId) -> Result<Vec<ClipId>> {
     let (ti, _) = locate(p, id)?;
     if p.tracks.at(ti).kind == TrackKind::Audio {
-        return Ok(vec![id.to_string()]);
+        return Ok(vec![id]);
     }
-    let on_audio = |x: &String| {
+    let on_audio = |&x: &ClipId| {
         p.find_clip(x)
             .is_some_and(|(t, _)| p.tracks.at(t).kind == TrackKind::Audio)
     };
-    let sounds: Vec<String> = p.tied(id).into_iter().filter(on_audio).collect();
+    let sounds: Vec<ClipId> = p.tied(id).into_iter().filter(on_audio).collect();
     if sounds.is_empty() {
         return Err(Error::invalid("no clip at this edit has sound"));
     }
     Ok(sounds)
 }
 
-pub fn audio_edit(p: &Project, id: &str, edge: Edge) -> Result<AudioEdit> {
+pub fn audio_edit(p: &Project, id: ClipId, edge: Edge) -> Result<AudioEdit> {
     let (ti, ci) = locate(p, id)?;
     let t = &p.tracks.at(ti);
     let (out, inc) = match (edit_pair(*t, ci, edge), edge) {
@@ -341,10 +341,10 @@ pub fn furthest(from: i64, dir: i64, fits: impl Fn(i64) -> bool) -> i64 {
     ok
 }
 
-pub fn audio_roll_room(p: &Project, id: &str, edge: Edge) -> Result<(i64, i64)> {
+pub fn audio_roll_room(p: &Project, id: ClipId, edge: Edge) -> Result<(i64, i64)> {
     let (mut least, mut most) = (i64::MIN, i64::MAX);
     for s in sound_clips(p, id)? {
-        let e = audio_edit(p, &s, edge)?;
+        let e = audio_edit(p, s, edge)?;
         let fits = |by: i64| (e.least..=e.most).contains(&by) && audio_moved(p, &e, by).is_ok();
         least = least.max(furthest(0, -1, fits));
         most = most.min(furthest(0, 1, fits));
@@ -447,12 +447,12 @@ pub fn clean_keywords(raw: Vec<String>) -> Vec<String> {
     out
 }
 
-pub fn copy_clips(p: &Project, ids: &[String]) -> Result<Vec<TrackClip>> {
+pub fn copy_clips(p: &Project, ids: &[ClipId]) -> Result<Vec<TrackClip>> {
     if ids.is_empty() {
         return Err(Error::usage("no clips to copy"));
     }
     let mut clips = linked::with_ties(p, ids)
-        .iter()
+        .into_iter()
         .map(|id| {
             p.find_clip(id)
                 .map(|(ti, ci)| TrackClip {

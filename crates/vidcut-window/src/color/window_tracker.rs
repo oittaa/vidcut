@@ -197,7 +197,7 @@ impl Workspace {
         }
         let Some((start, end)) = self
             .project()
-            .and_then(|p| p.clip(id))
+            .and_then(|p| p.clip(*id))
             .map(|c| (c.start, c.end() - 1))
         else {
             return;

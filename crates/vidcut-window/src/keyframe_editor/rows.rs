@@ -29,7 +29,6 @@ use serde_json::json;
 use std::time::Instant;
 use vidcut_project::keyframes::handle_point;
 use vidcut_project::keyframes::value_paired;
-use vidcut_project::model::Clip;
 use vidcut_project::model::KeyParam;
 use vidcut_project::model::Keyframe;
 
@@ -43,17 +42,17 @@ use super::lanes::{
     shown_lane, speed_section_at,
 };
 use super::model::{
-    Axis, CURVE_H, DIMMED, DOT, Drag, GROUP_H, GraphScale, Kind, Lane, Mark, PAN_W, Pending, Plot,
-    RowAct, Scaled, ShapeBox, ShapeFix, Shift, Shown, TRACK_H, TimeMap, Tool, ValueMap, fixed,
-    group_at, group_name, group_of, is_cue, lane_name, least_span, shown_value, value_text,
-    zoom_link_body,
+    Axis, CURVE_H, DIMMED, DOT, Drag, GROUP_H, GraphScale, Holder, Kind, Lane, Mark, PAN_W,
+    Pending, Plot, RowAct, Scaled, ShapeBox, ShapeFix, Shift, Shown, TRACK_H, TimeMap, Tool,
+    ValueMap, fixed, group_at, group_name, group_of, is_cue, lane_name, least_span, shown_value,
+    value_text, zoom_link_body,
 };
 
 impl Workspace {
     pub(super) fn group_row(
         &mut self,
         ui: &mut egui::Ui,
-        clip: &Clip,
+        clip: &Holder,
         members: &[&Lane],
         plot: Plot,
         shift: Option<&Shift>,
@@ -119,7 +118,7 @@ impl Workspace {
         &mut self,
         ui: &egui::Ui,
         resp: &egui::Response,
-        clip: &Clip,
+        clip: &Holder,
         map: TimeMap,
         spots: &[(Pos2, Vec<Mark>)],
     ) {
@@ -148,7 +147,7 @@ impl Workspace {
     pub(super) fn track_row(
         &mut self,
         ui: &mut egui::Ui,
-        clip: &Clip,
+        clip: &Holder,
         lane: &Lane,
         rows: &[Shown],
         plot: Plot,
@@ -173,7 +172,7 @@ impl Workspace {
             self.keys.curves.contains(&lane.param)
         };
         let keyed = !lane.keys.is_empty();
-        let active = self.keys.clip.as_deref() == Some(clip.id.as_str());
+        let active = self.keys.clip.as_ref() == Some(&clip.id);
         let picked = active && self.keys.rows.contains(&lane.param);
         let zoom_link = (lane.param == KeyParam::ZoomX && !is_cue(clip)).then(|| {
             clip.picture
@@ -332,7 +331,7 @@ impl Workspace {
     pub(super) fn graph_keys(
         &mut self,
         ui: &mut egui::Ui,
-        clip: &Clip,
+        clip: &Holder,
         lane: Option<&Lane>,
         plot: Plot,
         shift: Option<&Shift>,
@@ -354,7 +353,7 @@ impl Workspace {
         &mut self,
         ui: &mut egui::Ui,
         (rect, resp): (Rect, &egui::Response),
-        clip: &Clip,
+        clip: &Holder,
         (lane, rows): (&Lane, &[Shown]),
         plot: Plot,
         picked: bool,
@@ -362,7 +361,7 @@ impl Workspace {
         let map = TimeMap::of(plot.lo, plot.hi, rect);
         let painter = ui.painter_at(rect);
         lane_back(&painter, clip, rect, plot, picked);
-        let active = self.keys.clip.as_deref() == Some(clip.id.as_str());
+        let active = self.keys.clip.as_ref() == Some(&clip.id);
         let mut spots = Vec::new();
         let mut shown = Vec::new();
         for row in rows {
@@ -417,7 +416,7 @@ impl Workspace {
         &mut self,
         ui: &egui::Ui,
         resp: &egui::Response,
-        clip: &Clip,
+        clip: &Holder,
         param: KeyParam,
         map: TimeMap,
         spots: &[(Pos2, i64)],
@@ -446,7 +445,7 @@ impl Workspace {
 
     pub(super) fn add_key_at(
         &mut self,
-        clip: &Clip,
+        clip: &Holder,
         param: KeyParam,
         t: i64,
         before: bool,
@@ -490,7 +489,7 @@ impl Workspace {
     pub(super) fn curve_row(
         &mut self,
         ui: &mut egui::Ui,
-        clip: &Clip,
+        clip: &Holder,
         (lane, rows): (&Lane, &[Shown]),
         plot: Plot,
         frame: &Frame,
@@ -523,7 +522,7 @@ impl Workspace {
         self.use_curve(ui, &area, lane, &spots);
     }
 
-    pub(super) fn commit_shape(&mut self, clip: &Clip, rev: u64, shift: &Shift, s: &Scaled) {
+    pub(super) fn commit_shape(&mut self, clip: &Holder, rev: u64, shift: &Shift, s: &Scaled) {
         if s.time.is_none() && s.value.is_none() && s.skew.is_none() {
             return;
         }
@@ -558,7 +557,7 @@ impl Workspace {
     pub(super) fn curve_graph(
         &mut self,
         ui: &mut egui::Ui,
-        clip: &Clip,
+        clip: &Holder,
         lanes: &[Lane],
         plot: Plot,
         frame: &Frame,
@@ -861,7 +860,7 @@ impl crate::keyframe_editor::Editor {
         &mut self,
         ui: &egui::Ui,
         (painter, tray): (&egui::Painter, bool),
-        clip: &Clip,
+        clip: &Holder,
         lane: &Lane,
         at: &CurveSpots,
     ) {
@@ -909,7 +908,7 @@ impl crate::keyframe_editor::Editor {
         });
     }
 
-    pub(super) fn keep_shape(&mut self, clip: &Clip, lane: &Lane) {
+    pub(super) fn keep_shape(&mut self, clip: &Holder, lane: &Lane) {
         let editor = &self;
         let busy =
             editor.drag.is_some() || editor.pending.as_ref().is_some_and(|p| p.clip == clip.id);
@@ -970,7 +969,7 @@ impl crate::keyframe_editor::Editor {
 
     pub(super) fn shared_scale(
         &self,
-        clip: &Clip,
+        clip: &Holder,
         shown: &[(&Lane, Color32)],
         shift: Option<&Shift>,
         frame: &Frame,
@@ -1102,7 +1101,7 @@ impl crate::keyframe_editor::Editor {
             });
         }
         playhead(&painter, map, rect, plot);
-        let active = self.clip.as_deref() == Some(clip.id.as_str());
+        let active = self.clip.as_ref() == Some(&clip.id);
         let mut handles = Vec::new();
         let mut spots = Vec::new();
         for (i, row) in rows.iter().enumerate() {

@@ -2,8 +2,8 @@ use vidcut_project::lookup::grade;
 
 fn matte_key_fixture() -> (
     crate::test_support::Fixture,
-    String,
-    String,
+    vidcut_project::model::ClipId,
+    vidcut_project::model::ClipId,
     u32,
     vidcut_project::model::MatteTiming,
     vidcut_project::model::MatteTransform,
@@ -72,7 +72,7 @@ fn select_matte_keeps_key_palette_timing_and_transform() {
 
     let (mut f, a, _, n, want_timing, want_tr) = matte_key_fixture();
     f.ok(json!({ "method": "grade.set", "params": { "clips": a, "node": n, "matte": "m2" } }));
-    let m = grade::whole(f.editor.project(), &a)
+    let m = grade::whole(f.editor.project(), a)
         .unwrap()
         .unwrap()
         .node(n)
@@ -93,7 +93,7 @@ fn grade_apply_copies_matte_key_palette_timing_and_transform() {
 
     let (mut f, a, b, n, want_timing, want_tr) = matte_key_fixture();
     f.ok(json!({ "method": "grade.apply", "params": { "from": a, "clips": b } }));
-    let copied = grade::whole(f.editor.project(), &b)
+    let copied = grade::whole(f.editor.project(), b)
         .unwrap()
         .unwrap()
         .node(n)
@@ -120,7 +120,7 @@ fn grade_clear_key_palette_resets_matte_timing_and_transform() {
 
     let (mut f, a, _, n, _, _) = matte_key_fixture();
     f.ok(json!({ "method": "grade.clear", "params": { "clips": a, "node": n, "palette": "key" } }));
-    let reset = grade::whole(f.editor.project(), &a)
+    let reset = grade::whole(f.editor.project(), a)
         .unwrap()
         .unwrap()
         .node(n)
@@ -194,7 +194,7 @@ fn mattes_of_dedups_by_media_and_timing() {
         .unwrap() as u32;
     f.ok(json!({ "method": "grade.set", "params": { "clips": a, "node": n2, "lum": false } }));
     f.ok(json!({ "method": "grade.set", "params": { "clips": a, "node": n3, "matte_offset": 4, "matte_freeze": true } }));
-    let g = grade::whole(f.editor.project(), &a).unwrap();
+    let g = grade::whole(f.editor.project(), a).unwrap();
     let files = vidcut_plan::render::mattes_of(f.editor.project(), g.as_ref());
     let summary: Vec<(&str, MatteTiming, bool)> = files
         .iter()
@@ -238,7 +238,7 @@ fn qualifier_finesse_validates_blends_and_resets_via_rpc() {
             "qualifier_morph_radius": 50.0
         }
     }));
-    let q = &grade::whole(f.editor.project(), &a).unwrap().unwrap().nodes[0].qualifier;
+    let q = &grade::whole(f.editor.project(), a).unwrap().unwrap().nodes[0].qualifier;
     assert_eq!(
         (
             q.blur_radius,
@@ -280,7 +280,7 @@ fn qualifier_finesse_validates_blends_and_resets_via_rpc() {
         "method": "grade.clear",
         "params": { "clips": a, "node": 1, "palette": "qualifier" }
     }));
-    assert!(grade::whole(f.editor.project(), &a).unwrap().is_none());
+    assert!(grade::whole(f.editor.project(), a).unwrap().is_none());
 }
 
 #[test]
@@ -313,7 +313,7 @@ fn grade_set_and_clear_handle_soft_clip_and_curve_handles() {
         "method": "grade.clear",
         "params": { "clips": a, "node": 1, "palette": "primaries" }
     }));
-    let g = grade::whole(f.editor.project(), &a).unwrap().unwrap();
+    let g = grade::whole(f.editor.project(), a).unwrap().unwrap();
     let GradeTool::Corrector(c) = &g.nodes[0].tool else {
         panic!("corrector");
     };
@@ -331,7 +331,7 @@ fn grade_set_and_clear_handle_soft_clip_and_curve_handles() {
         "method": "grade.clear",
         "params": { "clips": a, "node": 1, "palette": "curves" }
     }));
-    assert!(grade::whole(f.editor.project(), &a).unwrap().is_none());
+    assert!(grade::whole(f.editor.project(), a).unwrap().is_none());
 }
 
 #[test]
@@ -400,7 +400,7 @@ fn grade_effect_add_set_reset_remove_and_refusals() {
         "params": { "clip": a, "node": 1, "strength": 0.8 }
     }));
     let fx = |f: &Fixture, n: u32| {
-        grade::whole(f.editor.project(), &a)
+        grade::whole(f.editor.project(), a)
             .unwrap()
             .and_then(|g| g.node(n)?.effect.clone())
     };
@@ -449,7 +449,7 @@ fn grade_effect_add_set_reset_remove_and_refusals() {
         "method": "grade.effect.remove",
         "params": { "clip": a, "node": 1 }
     }));
-    assert!(grade::whole(f.editor.project(), &a).unwrap().is_none());
+    assert!(grade::whole(f.editor.project(), a).unwrap().is_none());
     let added = f.ok(json!({
         "method": "grade.add",
         "params": { "clip": a, "add": "serial", "node": 1, "effect": "sharpen" }
@@ -485,7 +485,7 @@ fn grade_effect_keys_copy_paste_swap_and_otio() {
         "method": "grade.effect.set",
         "params": { "clip": a, "node": 1, "at": 10, "strength": 0.9 }
     }));
-    let g = grade::whole(f.editor.project(), &a).unwrap().unwrap();
+    let g = grade::whole(f.editor.project(), a).unwrap().unwrap();
     assert!(g.is_keyed());
     let mid = g.at(5.0);
     let EffectKind::GaussianBlur(blur) = &mid.node(1).unwrap().effect.as_ref().unwrap().kind else {
@@ -503,7 +503,7 @@ fn grade_effect_keys_copy_paste_swap_and_otio() {
         "method": "grade.paste",
         "params": { "clips": b, "node": 1, "settings": copied["settings"] }
     }));
-    let gb = grade::whole(f.editor.project(), &b).unwrap().unwrap();
+    let gb = grade::whole(f.editor.project(), b).unwrap().unwrap();
     let keys_b = gb
         .node(1)
         .unwrap()
@@ -521,7 +521,7 @@ fn grade_effect_keys_copy_paste_swap_and_otio() {
         "params": { "clip": a, "add": "serial", "node": 1, "effect": "film_grain" }
     }));
     assert!(
-        grade::whole(f.editor.project(), &a)
+        grade::whole(f.editor.project(), a)
             .unwrap()
             .unwrap()
             .moves_by_itself()
@@ -530,7 +530,7 @@ fn grade_effect_keys_copy_paste_swap_and_otio() {
         "method": "grade.swap",
         "params": { "clip": a, "node": 1, "with": 2 }
     }));
-    let swapped = grade::whole(f.editor.project(), &a).unwrap().unwrap();
+    let swapped = grade::whole(f.editor.project(), a).unwrap().unwrap();
     assert_eq!(
         swapped.node(1).unwrap().effect.as_ref().unwrap().kind(),
         EffectType::FilmGrain
@@ -593,7 +593,7 @@ fn grade_effect_shared_node_propagates_to_linked_clip() {
         "method": "grade.effect.set",
         "params": { "clip": a, "node": 1, "strength": 0.75 }
     }));
-    let gb = grade::whole(f.editor.project(), &b).unwrap().unwrap();
+    let gb = grade::whole(f.editor.project(), b).unwrap().unwrap();
     assert!(matches!(
         &gb.node(2).unwrap().effect.as_ref().unwrap().kind,
         EffectKind::GaussianBlur(blur) if blur.strength == Some(0.75)

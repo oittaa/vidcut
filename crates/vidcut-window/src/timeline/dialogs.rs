@@ -8,7 +8,7 @@ use eframe::egui::{Color32, Key, Rect};
 use serde_json::{Value, json};
 use std::time::Duration;
 use vidcut_commands::{EditTool, Page, ViewerMode};
-use vidcut_project::model::{ClipRetime, Project, TrackKind, TrackView};
+use vidcut_project::model::{ClipId, ClipRetime, Project, TrackKind, TrackView};
 use vidcut_project::shortcuts::Action;
 
 use super::edit_points::{
@@ -225,7 +225,7 @@ impl Workspace {
         let at = self.snap.timeline.position;
         let all = self.timeline.selected_edits();
         let Some(&lead) = all.last() else {
-            if let [id] = &self.snap.selection.clips[..]
+            if let &[id] = &self.snap.selection.clips[..]
                 && let Some(c) = p.clip(id)
                 && c.start < at
                 && at < c.end()
@@ -510,12 +510,12 @@ impl Workspace {
         };
         let speed = lookup::speed::changes(p, &self.snap.selection.clips)
             .first()
-            .and_then(|id| p.clip(id))
+            .and_then(|&id| p.clip(id))
             .map_or(1.0, |c| c.speed_at(c.start));
         let retime = self
             .pictured(&self.snap.selection.clips)
             .first()
-            .and_then(|id| p.clip(id))
+            .and_then(|&id| p.clip(id))
             .map_or(ClipRetime::Project, |c| c.retime);
         let ripple = match self.desk.page {
             Page::Edit => self.timeline.speed_ripple,
@@ -615,14 +615,14 @@ impl Workspace {
         }
     }
 
-    pub(super) fn pictured(&self, clips: &[String]) -> Vec<String> {
+    pub(super) fn pictured(&self, clips: &[ClipId]) -> Vec<ClipId> {
         let Some(p) = self.project() else {
             return Vec::new();
         };
         clips
             .iter()
-            .filter(|id| p.clip(id).is_some_and(|c| c.video && !c.media.is_empty()))
-            .cloned()
+            .copied()
+            .filter(|&id| p.clip(id).is_some_and(|c| c.video && !c.media.is_empty()))
             .collect()
     }
 
@@ -654,7 +654,7 @@ impl Workspace {
                 crate::dialog::row(ui, "Freeze Frame", |ui| ui.checkbox(&mut d.freeze, ""));
                 if !pictured.is_empty() {
                     let project = self.project().and_then(|p| {
-                        let c = p.clip(&pictured[0])?;
+                        let c = p.clip(pictured[0])?;
                         let m = p.media(&c.media)?;
                         let chosen = ClipRetime::Project;
                         Some(vidcut_project::pace::retime_at(
@@ -695,11 +695,11 @@ impl Workspace {
                     if self.desk.page == Page::Edit {
                         self.timeline.speed_ripple = d.ripple;
                     }
-                    let retimed: Vec<String> = self.project().map_or(Vec::new(), |p| {
+                    let retimed: Vec<ClipId> = self.project().map_or(Vec::new(), |p| {
                         pictured
                             .iter()
-                            .filter(|id| p.clip(id).is_some_and(|c| c.retime != d.retime))
-                            .cloned()
+                            .copied()
+                            .filter(|&id| p.clip(id).is_some_and(|c| c.retime != d.retime))
                             .collect()
                     });
                     let across = self.desk.page == Page::Edit;

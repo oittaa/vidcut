@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
-use vidcut_commands::{Envelope, Request, WindowCommand};
+use vidcut_commands::{ClipRef, Envelope, Request, WindowCommand};
 use vidcut_plan::render;
 use vidcut_plan::render::ducking::Unmeasured;
 use vidcut_project::Project;
@@ -283,8 +283,8 @@ fn preview_test_project() -> Project {
         .transitions
         .push(vidcut_project::model::Transition {
             id: "x1".into(),
-            from: Some("c1".into()),
-            to: Some("c2".into()),
+            from: Some(ClipId::new(1)),
+            to: Some(ClipId::new(2)),
             before: 5,
             after: 5,
             otio: json!({"transition_type": "SMPTE_Dissolve"}).into(),
@@ -522,7 +522,7 @@ fn viewer_loads_nested_timeline_clip_for_trimming_and_matches_frame() {
         .snapshot()
         .project()
         .unwrap()
-        .clip("c20")
+        .clip(ClipId::new(20))
         .unwrap()
         .clone();
     assert_eq!((trimmed.source_in, trimmed.duration), (16, 34));
@@ -682,8 +682,8 @@ fn registers_roundtrip_paste_with_undo_and_inspector_pin_dry_run() {
     let (handle, thread, _, _) = start_nested_live(&dir);
     call(&handle, "edit.split", json!({ "at": "30f" }));
     let p0 = handle.snapshot().project.as_ref().unwrap().project.clone();
-    let c1 = p0.tracks.at(0).clips[0].id.clone();
-    let c2 = p0.tracks.at(0).clips[1].id.clone();
+    let c1 = p0.tracks.at(0).clips[0].id;
+    let c2 = p0.tracks.at(0).clips[1].id;
     call(
         &handle,
         "clip.set",
@@ -713,13 +713,13 @@ fn registers_roundtrip_paste_with_undo_and_inspector_pin_dry_run() {
         json!({ "slot": 1, "scope": "project", "clips": [c2], "keyframes": "none" }),
     );
     let p1 = handle.snapshot().project.as_ref().unwrap().project.clone();
-    let pasted = p1.clip(&c2).unwrap().picture.as_ref().unwrap();
+    let pasted = p1.clip(c2).unwrap().picture.as_ref().unwrap();
     assert_eq!(pasted.opacity, Some(0.35));
     assert!(pasted.opacity_keys.is_empty());
     call(&handle, "history.undo", json!({}));
     let p2 = handle.snapshot().project.as_ref().unwrap().project.clone();
     assert_eq!(
-        p2.clip(&c2)
+        p2.clip(c2)
             .unwrap()
             .picture
             .as_ref()
@@ -733,7 +733,7 @@ fn registers_roundtrip_paste_with_undo_and_inspector_pin_dry_run() {
     );
     assert!(!handle.snapshot().registers.project[0].filled);
     let mut pin_env = Envelope::new(Request::Window(WindowCommand::GuiInspectorPin {
-        clip: Some(c1.clone()),
+        clip: Some(ClipRef::Id(c1)),
         pinned: Some(true),
     }));
     pin_env.dry_run = true;
@@ -760,8 +760,7 @@ fn registers_list_omitted_scope_and_global_clear_sync_live_snapshot() {
         .tracks
         .at(0)
         .clips[0]
-        .id
-        .clone();
+        .id;
     call(
         &handle,
         "clip.set",

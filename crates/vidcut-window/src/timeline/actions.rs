@@ -280,7 +280,7 @@ impl Workspace {
                     .and_then(|d| match &d.drag.gesture {
                         crate::timeline::gesture::Gesture::Trim { clip, ripple, .. }
                         | crate::timeline::gesture::Gesture::RateStretch { clip, ripple, .. } => {
-                            Some((clip.as_str(), *ripple))
+                            Some((*clip, *ripple))
                         }
                         _ => None,
                     }),

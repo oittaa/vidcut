@@ -4,7 +4,7 @@ use std::time::Instant;
 use eframe::egui::{self, Align, Align2, FontId, Layout, Rect, Sense, Shape, Stroke, pos2, vec2};
 use serde_json::{Value, json};
 use vidcut_project::equalizer::{self, Curve, FREQUENCY, GAIN, Q, kinds, label, response_db};
-use vidcut_project::model::{EqBand, EqKind, Equalizer, Project, TrackEqualizer};
+use vidcut_project::model::{ClipId, EqBand, EqKind, Equalizer, Project, TrackEqualizer};
 
 use crate::inspector::switched_fold;
 use crate::number::Number;
@@ -19,8 +19,8 @@ const MENU_WIDTH: f32 = 72.0;
 const HANDLE: f32 = 8.0;
 
 #[derive(Debug, Clone)]
-pub(crate) struct Draft<E = Equalizer> {
-    pub(crate) owners: Vec<String>,
+pub(crate) struct Draft<E = Equalizer, K = ClipId> {
+    pub(crate) owners: Vec<K>,
     pub(crate) from: E,
     pub(crate) to: E,
     pub(crate) since: Option<Instant>,
@@ -279,8 +279,8 @@ fn change(from: &Equalizer, to: &Equalizer) -> Option<Value> {
 }
 
 impl Workspace {
-    pub(crate) fn equalizer_section(&mut self, ui: &mut egui::Ui, p: &Project, clips: &[String]) {
-        let stored_of = |id: &String| {
+    pub(crate) fn equalizer_section(&mut self, ui: &mut egui::Ui, p: &Project, clips: &[ClipId]) {
+        let stored_of = |&id: &ClipId| {
             p.clip(id)
                 .and_then(|c| c.audio.as_ref())
                 .and_then(|a| a.equalizer.clone())
@@ -365,14 +365,14 @@ impl Workspace {
             );
             self.sound.clip_equalizer = Some(draft_of(stored, target, now));
         } else if reset {
-            let ids: Vec<&String> = clips
+            let ids: Vec<&ClipId> = clips
                 .iter()
                 .filter(|id| stored_of(id) != equalizer::usual())
                 .collect();
             self.send("clip.set", json!({ "clips": ids, "equalizer": null }));
             self.sound.clip_equalizer = Some(draft_of(stored, equalizer::usual(), now));
         } else if let Some(on) = flipped {
-            let ids: Vec<&String> = clips.iter().filter(|id| stored_of(id).on != on).collect();
+            let ids: Vec<&ClipId> = clips.iter().filter(|id| stored_of(id).on != on).collect();
             if !ids.is_empty() {
                 self.send(
                     "clip.set",

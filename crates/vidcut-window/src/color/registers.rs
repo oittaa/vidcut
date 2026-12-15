@@ -87,12 +87,12 @@ impl Workspace {
             .selection
             .clips
             .iter()
-            .find(|id| {
+            .find(|&&id| {
                 self.project()
                     .is_some_and(|p| p.clip(id).is_some_and(|c| c.video))
             })
             .or(self.snap.selection.clips.first())
-            .cloned()
+            .copied()
             .or_else(|| self.valid_pinned_clip());
         let targets = self.snap.selection.clips.clone();
         let project_open = self.snap.project.is_some();

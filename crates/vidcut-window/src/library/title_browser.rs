@@ -13,7 +13,7 @@ use vidcut_commands::Page;
 use vidcut_project::letters::Sprite;
 use vidcut_project::looks::{Look, LookKind, Styled};
 use vidcut_project::lru::Uncapped;
-use vidcut_project::model::{Clip, Project, Title, TitleAlign, TitleKind};
+use vidcut_project::model::{Clip, ClipId, Project, Title, TitleAlign, TitleKind};
 use vidcut_project::threads::{self, Work};
 
 use super::look_tiles::{Tiles, Took};
@@ -289,18 +289,18 @@ struct Thumb {
 }
 
 struct Maker {
-    asks: Sender<(String, Drawing)>,
-    made: Receiver<(String, Drawing, ColorImage)>,
+    asks: Sender<((String, ClipId), Drawing)>,
+    made: Receiver<((String, ClipId), Drawing, ColorImage)>,
 }
 
 impl Maker {
     fn start(ctx: egui::Context) -> Self {
-        let (asks, asked) = channel::<(String, Drawing)>();
+        let (asks, asked) = channel::<((String, ClipId), Drawing)>();
         let (done, made) = channel();
         let _ = threads::spawn("vidcut-title-thumbs", Work::Interactive, move || {
             while let Ok(first) = asked.recv() {
                 let all = std::iter::once(first).chain(asked.try_iter());
-                let newest: HashMap<String, Drawing> = all.collect();
+                let newest: HashMap<(String, ClipId), Drawing> = all.collect();
                 for (clip, of) in newest {
                     let image = of.drawn();
                     if done.send((clip, of, image)).is_err() {
@@ -317,7 +317,7 @@ impl Maker {
 #[derive(Default)]
 pub(crate) struct Thumbs {
     fonts: Fonts,
-    kept: RefCell<Uncapped<String, Thumb>>,
+    kept: RefCell<Uncapped<(String, ClipId), Thumb>>,
     maker: OnceCell<Maker>,
 }
 
@@ -336,7 +336,7 @@ impl Thumbs {
             }
         }
         let frame = ctx.cumulative_frame_nr();
-        let unused = |(_, t): (&String, &Thumb)| t.used + 1 < frame;
+        let unused = |(_, t): (&(String, ClipId), &Thumb)| t.used + 1 < frame;
         while kept.len() > KEPT && kept.iter().next().is_some_and(unused) {
             kept.pop_oldest();
         }
@@ -354,7 +354,7 @@ impl Thumbs {
         let width = (f64::from(THUMB_HEIGHT) * shape).round() as u32;
         let size = (width.max(1), THUMB_HEIGHT);
         let (timeline, used) = (p.height(), ctx.cumulative_frame_nr());
-        let key = format!("{sheet} {}", clip.id);
+        let key = (sheet.to_string(), clip.id);
         let mut kept = self.kept.borrow_mut();
         let was = kept.get_mut(&key).map(|thumb| {
             thumb.used = used;

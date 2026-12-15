@@ -4,15 +4,15 @@ use vidcut_commands::{EffectChange, KindChange};
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
-    ColorSpaceTransform, Ease, Effect, EffectKind, EffectType, EffectValue, FilmGrain,
+    ClipId, ColorSpaceTransform, Ease, Effect, EffectKind, EffectType, EffectValue, FilmGrain,
     GaussianBlur, Glow, GrainPreset, MosaicBlur, Project, Sharpen, TimelineSpace, Vignette,
 };
 
 use super::picture::{checked, effect_checked};
 
-pub fn add(p: &mut Project, ids: &[String], kind: EffectType) -> Result<Value> {
+pub fn add(p: &mut Project, ids: &[ClipId], kind: EffectType) -> Result<Value> {
     let mut out = Vec::new();
-    for id in ids {
+    for &id in ids {
         let (ti, ci) = locate(p, id)?;
         takes(p, ti, &p.tracks.at(ti).clips[ci])?;
         if p.tracks.at(ti).clips[ci].generates() {
@@ -31,7 +31,7 @@ pub fn add(p: &mut Project, ids: &[String], kind: EffectType) -> Result<Value> {
     Ok(json!(out))
 }
 
-fn effects_of<'a>(p: &'a mut Project, id: &str, n: usize) -> Result<&'a mut Vec<Effect>> {
+fn effects_of(p: &mut Project, id: ClipId, n: usize) -> Result<&mut Vec<Effect>> {
     let (ti, ci) = locate(p, id)?;
     takes(p, ti, &p.tracks.at(ti).clips[ci])?;
     let effects = p
@@ -48,7 +48,7 @@ fn effects_of<'a>(p: &'a mut Project, id: &str, n: usize) -> Result<&'a mut Vec<
     })
 }
 
-fn tidied(p: &mut Project, id: &str) -> Result<()> {
+fn tidied(p: &mut Project, id: ClipId) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
     let mut c = p.tracks.clip_mut(ti, ci);
     if let Some(picture) = c.picture.take() {
@@ -281,14 +281,14 @@ fn named_values(
         .collect())
 }
 
-pub(super) fn source_frame(p: &Project, id: &str, at: i64) -> Result<i64> {
+pub(super) fn source_frame(p: &Project, id: ClipId, at: i64) -> Result<i64> {
     let (ti, ci) = locate(p, id)?;
     Ok(p.tracks.at(ti).clips[ci].content_at(at))
 }
 
 pub(super) fn apply_change(
     e: &mut Effect,
-    label: &str,
+    label: impl std::fmt::Display,
     change: &EffectChange,
     frame: Option<i64>,
     timeline: TimelineSpace,
@@ -336,7 +336,7 @@ pub(super) fn toggle_key(
 
 pub fn set(
     p: &mut Project,
-    id: &str,
+    id: ClipId,
     n: usize,
     change: &EffectChange,
     mask: Option<&Option<super::motion::EffectMaskPatch>>,
@@ -365,14 +365,14 @@ pub fn set(
     apply_change(e, id, change, frame, timeline)
 }
 
-pub fn key(p: &mut Project, id: &str, n: usize, at: i64, ease: Option<Ease>) -> Result<Value> {
+pub fn key(p: &mut Project, id: ClipId, n: usize, at: i64, ease: Option<Ease>) -> Result<Value> {
     let frame = source_frame(p, id, at)?;
     let e = &mut effects_of(p, id, n)?[n];
     let keyed = toggle_key(e, &format!("effect {n} of {id}"), frame, ease)?;
     Ok(json!({ "clip": id, "effect": n, "frame": frame, "keyed": keyed }))
 }
 
-pub fn reset(p: &mut Project, id: &str, n: usize) -> Result<()> {
+pub fn reset(p: &mut Project, id: ClipId, n: usize) -> Result<()> {
     let e = &mut effects_of(p, id, n)?[n];
     if e.on {
         *e = Effect {
@@ -383,12 +383,12 @@ pub fn reset(p: &mut Project, id: &str, n: usize) -> Result<()> {
     Ok(())
 }
 
-pub fn remove(p: &mut Project, id: &str, n: usize) -> Result<()> {
+pub fn remove(p: &mut Project, id: ClipId, n: usize) -> Result<()> {
     effects_of(p, id, n)?.remove(n);
     tidied(p, id)
 }
 
-pub fn shift(p: &mut Project, id: &str, n: usize, to: usize) -> Result<()> {
+pub fn shift(p: &mut Project, id: ClipId, n: usize, to: usize) -> Result<()> {
     let effects = effects_of(p, id, n)?;
     if to >= effects.len() {
         return Err(Error::invalid(format!(

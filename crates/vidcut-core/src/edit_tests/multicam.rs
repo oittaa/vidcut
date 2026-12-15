@@ -614,7 +614,7 @@ fn multicam_all_mode_cut_and_switch_preserve_per_angle_audio_tracks() {
     assert_eq!(v1, vec![Some(1), Some(2)]);
     assert_eq!(a1, vec![Some(1)]);
     assert_eq!(a2, vec![Some(2)]);
-    let first_v1 = ed.project().track("V1").unwrap().clips[0].id.clone();
+    let first_v1 = ed.project().track("V1").unwrap().clips[0].id;
     ok(
         &mut ed,
         &env,
@@ -673,7 +673,7 @@ fn multicam_otio_unpack_restores_clip_markers_and_decompose_preserves_channels()
     assert_eq!(k2.tracks.at(0).clips[0].markers[0].name, "Cue");
     assert_eq!(k2.tracks.at(2).clips[0].markers.len(), 1);
     assert_eq!(k2.tracks.at(2).clips[0].markers[0].at, 15);
-    let v1_id = ed.project().track("V1").unwrap().clips[0].id.clone();
+    let v1_id = ed.project().track("V1").unwrap().clips[0].id;
     ok(&mut ed, &env, "edit.decompose", json!({ "clips": [v1_id] }));
     assert_eq!(
         ed.project().track("A1").unwrap().clips[0]

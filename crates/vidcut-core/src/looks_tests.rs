@@ -1,9 +1,10 @@
+use serde::Deserialize;
 use serde_json::json;
 
 use crate::test_support::{FakeEnv, Fixture};
 use vidcut_edit::ops::looks::{delete, find, read, save};
 use vidcut_project::looks::{LookKind, Styled, SubtitleLook, TitleLook, checked_name};
-use vidcut_project::model::{SubtitleStyle, TitleKind, TitleStyle};
+use vidcut_project::model::{ClipId, SubtitleStyle, TitleKind, TitleStyle};
 
 fn yellow() -> Styled {
     Styled::Subtitles(SubtitleLook {
@@ -141,12 +142,12 @@ fn a_title_look_keeps_the_titles_text() {
     let mut f = Fixture::new(&[]);
     f.env.looks = Some(dir.path().to_path_buf());
     let r = f.ok(json!({"method": "titles.add", "params": {"text": "Hello", "at": 0}}));
-    let clip = r.result["clip"].as_str().unwrap().to_string();
+    let clip = ClipId::deserialize(&r.result["clip"]).unwrap();
     f.ok(json!({"method": "titles.set", "params": {"clip": clip, "look": "Boxed"}}));
     let t = f
         .editor
         .project()
-        .clip(&clip)
+        .clip(clip)
         .unwrap()
         .title
         .clone()
@@ -160,7 +161,7 @@ fn fields_given_go_on_top_of_a_title_look() {
     let r = f.ok(json!({"method": "titles.add", "params": {
         "text": "Hi", "at": 0, "look": "Callout", "style": {"color": "red"}
     }}));
-    let clip = r.result["clip"].as_str().unwrap();
+    let clip = ClipId::deserialize(&r.result["clip"]).unwrap();
     let t = f
         .editor
         .project()

@@ -111,7 +111,7 @@ pub(super) struct Wire<K> {
 }
 
 pub(super) struct Graph<'a, K> {
-    pub(super) salt: String,
+    pub(super) salt: egui::IdSalt,
     pub(super) tiles: Vec<Tile<K>>,
     pub(super) wires: Vec<Wire<K>>,
     pub(super) selected: &'a [K],
@@ -877,7 +877,7 @@ pub(super) fn show<K: Clone + PartialEq + Hash + Debug>(
             );
             continue;
         }
-        let id = ui.scope_id().with((&graph.salt, &t.key));
+        let id = ui.scope_id().with((graph.salt, &t.key));
         let mut node_resp = ui.interact(r, id, Sense::click_and_drag());
         let selected = graph.selected.contains(&t.key);
         let active = graph.current == Some(&t.key);
@@ -1084,7 +1084,7 @@ pub(super) fn show<K: Clone + PartialEq + Hash + Debug>(
     view.naming = naming.filter(|n| graph.tiles.iter().any(|t| t.key == n.key));
     let mut started: Option<Linking<K>> = None;
     for (k, (end, at, name)) in knots.iter().enumerate() {
-        let id = ui.scope_id().with((&graph.salt, "knot", k));
+        let id = ui.scope_id().with((graph.salt, "knot", k));
         let knot_resp = ui.interact(knot_rect(*at), id, Sense::drag());
         let knot_resp = match name {
             Some(name) => knot_resp.on_hover_text(*name),

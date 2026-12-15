@@ -1,13 +1,153 @@
-use super::timeline::{ClipAttribute, PasteKeyTiming};
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
+use std::fmt;
+use std::str::FromStr;
 
-use vidcut_project::model::TrackKind;
+use super::timeline::{ClipAttribute, PasteKeyTiming};
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use serde::de::{self, Visitor};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+use vidcut_project::model::{ClipId, TrackKind};
+use vidcut_project::time::TimeSpec;
 
 pub(crate) const SMART_SWITCH_MIN_DURATION: f64 = 1.0;
 pub(crate) const SMART_SWITCH_DELAY: f64 = 0.3;
 
-pub type ClipRef = String;
+/// A clip: its id (`c12`), or the clip on a track at a time (`V1@00:01:00:00`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum ClipRef {
+    Id(ClipId),
+    At(Box<TrackAt>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrackAt {
+    pub track: String,
+    pub at: TimeSpec,
+}
+
+impl fmt::Display for ClipRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Id(id) => id.fmt(f),
+            Self::At(on) => write!(f, "{}@{}", on.track, on.at),
+        }
+    }
+}
+
+impl FromStr for ClipRef {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        match text.split_once('@') {
+            Some((track, at)) => Ok(Self::At(Box::new(TrackAt {
+                track: track.to_string(),
+                at: at.parse().map_err(|e| format!("{e}"))?,
+            }))),
+            None => text.parse().map(Self::Id).map_err(|e| e.message),
+        }
+    }
+}
+
+/// A keyframe holder: a clip reference, or a subtitle cue (`q3`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum HolderRef {
+    Clip(ClipRef),
+    Cue(String),
+}
+
+impl fmt::Display for HolderRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Clip(r) => r.fmt(f),
+            Self::Cue(id) => f.write_str(id),
+        }
+    }
+}
+
+impl FromStr for HolderRef {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        match text.starts_with('q') {
+            true => Ok(Self::Cue(text.to_string())),
+            false => text.parse().map(Self::Clip),
+        }
+    }
+}
+
+impl Serialize for HolderRef {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for HolderRef {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = Cow::<str>::deserialize(deserializer)?;
+        text.parse().map_err(de::Error::custom)
+    }
+}
+
+impl JsonSchema for HolderRef {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        "HolderRef".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "type": "string",
+            "description": "A clip id (`c12`), a subtitle cue id (`q3`), or the clip or cue on a track at a time (`V1@00:01:00:00`).",
+            "examples": ["c12", "q3", "V1@00:01:00:00"]
+        })
+    }
+}
+
+impl Serialize for ClipRef {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for ClipRef {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Text;
+        impl Visitor<'_> for Text {
+            type Value = ClipRef;
+
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a clip id like c12, or a track and a time like V1@00:01:00:00")
+            }
+
+            fn visit_str<E: de::Error>(self, text: &str) -> Result<ClipRef, E> {
+                text.parse().map_err(E::custom)
+            }
+        }
+        deserializer.deserialize_str(Text)
+    }
+}
+
+impl JsonSchema for ClipRef {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        "ClipRef".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "type": "string",
+            "description": "A clip id (`c12`), or the clip on a track at a time (`V1@00:01:00:00`).",
+            "examples": ["c12", "V1@00:01:00:00"]
+        })
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]

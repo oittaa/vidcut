@@ -1,5 +1,6 @@
 use serde_json::json;
 
+use vidcut_project::model::ClipId;
 use vidcut_project::transitions;
 
 use super::{audio_pieces, cross_fade, fixture, heard, req};
@@ -10,7 +11,7 @@ fn a_cross_fade_plays_the_sound_after_the_cut_on_another_lane() {
     let mut f = fixture();
     f.append("m1", 0, 50);
     f.append("m2", 10, 60);
-    let p = cross_fade(&f, Some("c2"), Some("c4"), 5, 5);
+    let p = cross_fade(&f, Some(ClipId::new(2)), Some(ClipId::new(4)), 5, 5);
     let plan = flatten(&p, 0, 100).unwrap();
     assert_eq!(
         heard(&plan),
@@ -35,7 +36,7 @@ fn a_fade_in_from_silence_stays_on_its_lane() {
     f.append("m1", 0, 50);
     f.append("m1", 50, 100);
     req(&mut f, "edit.delete", json!({"clips": "c1", "lift": true}));
-    let p = cross_fade(&f, None, Some("c4"), 0, 10);
+    let p = cross_fade(&f, None, Some(ClipId::new(4)), 0, 10);
     let plan = flatten(&p, 0, 100).unwrap();
     assert_eq!(
         heard(&plan),
@@ -52,7 +53,7 @@ fn a_clip_after_a_cross_fades_cut_is_heard_at_its_share_through_it() {
     let mut f = fixture();
     f.append("m1", 0, 50);
     f.append("m2", 10, 60);
-    let p = cross_fade(&f, Some("c2"), Some("c4"), 2, 2);
+    let p = cross_fade(&f, Some(ClipId::new(2)), Some(ClipId::new(4)), 2, 2);
     let t = p.track("A1").unwrap();
     let fades = transitions::cross_fades(&p, t);
     assert_eq!(transitions::heard_at(&fades, &t.clips[1], 49), Some(0.5));
@@ -194,7 +195,7 @@ fn sound_alone_clears_pan_keys() {
         "keyframes.add",
         json!({"clips": "c1", "param": "pan", "at": 0, "value": -80.0}),
     );
-    let plan = sound_alone(f.editor.project(), "c1").unwrap();
+    let plan = sound_alone(f.editor.project(), ClipId::new(1)).unwrap();
     assert!(matches!(
         plan.audio[0][0],
         AudioPiece::Source {
@@ -362,9 +363,9 @@ fn gain_keys_at_elastic_wave_off_use_clip_content_origin() {
         "speed.move",
         json!({"clips": [v], "at": "60f", "to": "80f"}),
     );
-    let a = f.editor.project().track("A1").unwrap().clips[0].id.clone();
+    let a = f.editor.project().track("A1").unwrap().clips[0].id;
     req(&mut f, "edit.split", json!({"clips": [v, a], "at": "80f"}));
-    let r_id = f.editor.project().track("A1").unwrap().clips[1].id.clone();
+    let r_id = f.editor.project().track("A1").unwrap().clips[1].id;
     req(
         &mut f,
         "keyframes.add",

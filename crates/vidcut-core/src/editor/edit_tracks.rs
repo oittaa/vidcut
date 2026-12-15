@@ -129,7 +129,7 @@ pub(super) fn try_edit(
                     note: note.clone(),
                     keywords: keywords.clone(),
                 };
-                json!({ "marker": ops::add_clip_marker(p, clip, k)? })
+                json!({ "marker": ops::add_clip_marker(p, *clip, k)? })
             }
             Request::Timeline(TimelineCommand::MarkersAdd {
                 media: None,
@@ -866,7 +866,7 @@ pub(super) fn try_edit(
                         .transpose()?,
                     line: change.line,
                 };
-                ops::titles::set(p, &id, &change, at)?;
+                ops::titles::set(p, id, &change, at)?;
                 Value::Null
             }
             Request::Picture(PictureCommand::GeneratorsAdd {
@@ -896,7 +896,7 @@ pub(super) fn try_edit(
                     Some(t) => Some(resolve(p, t, playhead)?),
                     None => playhead,
                 };
-                ops::generators::set(p, &id, settings, at)?;
+                ops::generators::set(p, id, settings, at)?;
                 Value::Null
             }
             Request::Edit(EditCommand::AdjustmentAdd {

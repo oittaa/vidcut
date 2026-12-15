@@ -3,7 +3,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use vidcut_project::conform::{self, Rates};
 use vidcut_project::layers;
 use vidcut_project::model::{
-    Clip, ClipAt, Clips, Compound, Grade, Project, Track, TrackKind, TrackView, Tracks,
+    Clip, ClipAt, ClipId, Clips, Compound, Grade, Project, Track, TrackKind, TrackView, Tracks,
 };
 use vidcut_project::nesting::{self, NESTED};
 use vidcut_project::time::Rational;
@@ -126,8 +126,8 @@ impl<'a> Near<'a> {
         let mut open = vec![ends(t.clips.within(seen.0, seen.1), seen)];
         while let Some((a, b)) = open.pop().filter(|_| !list.is_empty()) {
             let near = t.clips.within(a - list.reach() - 1, b + list.reach() + 1);
-            for &at in near.iter().flat_map(|c| list.places(&c.id)) {
-                let sides = [&list[at].from, &list[at].to].map(|id| t.clip(id.as_ref()?));
+            for &at in near.iter().flat_map(|c| list.places(c.id)) {
+                let sides = [list[at].from, list[at].to].map(|id| t.clip(id?));
                 let cut = sides[0].map(Clip::end).or(sides[1].map(|c| c.start));
                 let Some(cut) = cut.filter(|_| !done.contains(&at)) else {
                     continue;
@@ -188,8 +188,8 @@ impl<'a> Near<'a> {
         }
     }
 
-    fn followed(&mut self, sheet: Sheet<'a>, ids: &[&str]) {
-        for at in ids.iter().filter_map(|id| sheet.tracks.find(id)) {
+    fn followed(&mut self, sheet: Sheet<'a>, ids: &[ClipId]) {
+        for at in ids.iter().filter_map(|&id| sheet.tracks.find(id)) {
             if self.kept(sheet).followed.insert(at) {
                 self.keep(sheet, at);
                 let c = layers::row(sheet.tracks.at(at.track), at.layer).at(at.clip);
@@ -202,7 +202,7 @@ impl<'a> Near<'a> {
     fn graded<'g>(&mut self, sheet: Sheet<'a>, grades: impl IntoIterator<Item = &'g Grade>) {
         let mut ids = Vec::new();
         for grade in grades {
-            grade.each_follow(&mut |f| ids.push(f.clip.as_str()));
+            grade.each_follow(&mut |f| ids.push(f.clip));
         }
         self.followed(sheet, &ids);
     }

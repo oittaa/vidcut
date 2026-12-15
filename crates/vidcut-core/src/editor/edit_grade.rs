@@ -82,13 +82,13 @@ pub(super) fn try_edit(
                 let shake = env.shake(&s.media, &s.plan, s.look)?;
                 let made =
                     vidcut_project::stabilize::steadied(&shake, &s.stabilization.values, s.shot);
-                ops::picture::stabilized(p, &s.id, s.stabilization, made)?
+                ops::picture::stabilized(p, s.id, s.stabilization, made)?
             }
             Request::Picture(PictureCommand::PictureReframe { .. }) => {
                 let mut done = Vec::new();
                 for r in reframe_plans(p, request, playhead)? {
                     let moved = reframe_move(env, &r)?;
-                    done.push(ops::picture::reframed(p, &r.id, moved)?);
+                    done.push(ops::picture::reframed(p, r.id, moved)?);
                 }
                 json!({ "clips": done })
             }
@@ -96,27 +96,27 @@ pub(super) fn try_edit(
                 let mut done = Vec::new();
                 for plan in lens_plans(p, request, playhead)? {
                     let d = env.lens_distortion(&plan.media, &plan.plan, plan.frame)?;
-                    done.push(ops::picture::lens_analyzed(p, &plan.id, d, plan.at)?);
+                    done.push(ops::picture::lens_analyzed(p, plan.id, d, plan.at)?);
                 }
                 json!({ "clips": done })
             }
             Request::Media(MediaCommand::RawSet { clips, raw }) => {
                 let ids = raw_targets(p, clips.as_ref(), playhead)?;
                 for id in &ids {
-                    raw_set_clip(p, id, raw)?;
+                    raw_set_clip(p, *id, raw)?;
                 }
                 Value::Null
             }
             Request::Media(MediaCommand::RawReset { clips }) => {
                 let ids = raw_targets(p, clips.as_ref(), playhead)?;
                 for id in &ids {
-                    raw_reset_clip(p, id)?;
+                    raw_reset_clip(p, *id)?;
                 }
                 Value::Null
             }
             Request::Media(MediaCommand::RawSidecar { clip, action }) => {
                 let id = raw_target(p, clip.as_ref(), playhead)?;
-                raw_sidecar(p, &id, *action, env, dry_run)?
+                raw_sidecar(p, id, *action, env, dry_run)?
             }
             Request::Color(ColorCommand::GradeSet {
                 target,
@@ -160,7 +160,7 @@ pub(super) fn try_edit(
                     let at = time_or_playhead(p, at.as_ref(), playhead)?;
                     for one in &of {
                         if let lookup::grade::GradeOf::Clip(id, _) = one {
-                            ops::input_sizing::reset(p, id, at)?;
+                            ops::input_sizing::reset(p, *id, at)?;
                         }
                     }
                     return Ok(Value::Null);
@@ -171,7 +171,7 @@ pub(super) fn try_edit(
                     }
                     let ids = raw_targets(p, target.clips.as_ref(), playhead)?;
                     for id in &ids {
-                        raw_reset_clip(p, id)?;
+                        raw_reset_clip(p, *id)?;
                     }
                     return Ok(Value::Null);
                 }
@@ -328,14 +328,14 @@ pub(super) fn try_edit(
                 };
                 let clip = ops::gallery::graded_clip(p, t)?;
                 if grade.group().is_some() {
-                    lookup::color_groups::of_clip(p, &clip)?;
+                    lookup::color_groups::of_clip(p, clip)?;
                 }
                 let plan = still_plan(p, t)?;
                 let picture = env.still(&plan, dry_run)?;
                 if to_pg && !dry_run {
                     env.copy_still(&env.stills_dir(), &env.powergrades_dir(), &picture)?;
                 }
-                ops::gallery::grab(p, pg, (&clip, t, *grade), (to, picture))?
+                ops::gallery::grab(p, pg, (clip, t, *grade), (to, picture))?
             }
             Request::Color(ColorCommand::GalleryLabel { still, label }) => {
                 ops::gallery::label(p, pg, still, label)?;
@@ -691,7 +691,7 @@ pub(super) fn try_edit(
                         return Err(Error::usage("give `clips` or `group`, not both"));
                     }
                     (false, None) => return Err(Error::usage("give `clips` or set `group`")),
-                    (true, None) => lookup::color_groups::peers(p, &from_id)?,
+                    (true, None) => lookup::color_groups::peers(p, from_id)?,
                     (false, Some(refs)) => resolve_clips(p, &refs.to_vec(), playhead)?,
                 };
                 let from = GradeOf::Clip(from_id, layer);
@@ -759,8 +759,8 @@ pub(super) fn try_edit(
                                 None => vec![ops::gallery::graded_clip(p, at()?)?],
                             };
                             for clip in &to {
-                                let g = g.onto(p, ops::grade::file_of(p, clip));
-                                ops::grade::put_whole(p, clip, g.into_owned())?;
+                                let g = g.onto(p, ops::grade::file_of(p, *clip));
+                                ops::grade::put_whole(p, *clip, g.into_owned())?;
                             }
                             return Ok(json!({ "clips": to }));
                         }
@@ -775,7 +775,7 @@ pub(super) fn try_edit(
                     }
                     (Some(back @ 1..=2), None) => {
                         let (from, to) = ops::clip_filter::prior(p, at()?, *back)?;
-                        (Some(ops::grade::copy_whole(p, &from)?), vec![to])
+                        (Some(ops::grade::copy_whole(p, from)?), vec![to])
                     }
                     (Some(_), None) => return Err(Error::usage("give `prior` 1 or 2")),
                     (None, Some(refs)) => (None, resolve_clips(p, &refs.to_vec(), playhead)?),
@@ -785,7 +785,7 @@ pub(super) fn try_edit(
                     (Some(g), None, None) => g,
                     (None, Some(r), None) => {
                         let id = resolve_clip(p, r, playhead)?;
-                        ops::grade::copy_whole(p, &id)?
+                        ops::grade::copy_whole(p, id)?
                     }
                     (None, None, Some(g)) => g,
                     (None, None, None) => {
@@ -823,7 +823,7 @@ pub(super) fn try_edit(
                     flip_horizontal: change.flip_horizontal,
                     flip_vertical: change.flip_vertical,
                 };
-                ops::input_sizing::set(p, &id, at, &change)?;
+                ops::input_sizing::set(p, id, at, &change)?;
                 Value::Null
             }
             Request::Color(ColorCommand::GradeKeysAdd {
@@ -840,7 +840,7 @@ pub(super) fn try_edit(
                     }
                     let at = time_or_playhead(p, at.as_ref(), playhead)?
                         .ok_or_else(|| Error::usage("give `at`: there is no playhead"))?;
-                    return ops::input_sizing::add_key(p, &id, at, *kind);
+                    return ops::input_sizing::add_key(p, id, at, *kind);
                 }
                 let of = target_of(p, target, playhead)?;
                 if *edl && target.window.is_some() {
@@ -879,7 +879,7 @@ pub(super) fn try_edit(
                 match target.sizing {
                     true => {
                         let id = keys_sizing(p, target, *node, playhead)?;
-                        ops::input_sizing::set_keys(p, &id, &pick, &change)?;
+                        ops::input_sizing::set_keys(p, id, &pick, &change)?;
                     }
                     false => {
                         let of = target_of(p, target, playhead)?;
@@ -901,7 +901,7 @@ pub(super) fn try_edit(
                 match target.sizing {
                     true => {
                         let id = keys_sizing(p, target, *node, playhead)?;
-                        ops::input_sizing::shift_keys(p, &id, &pick, (*by, to))?;
+                        ops::input_sizing::shift_keys(p, id, &pick, (*by, to))?;
                     }
                     false => {
                         let of = target_of(p, target, playhead)?;
@@ -923,7 +923,7 @@ pub(super) fn try_edit(
                         return Err(Error::usage("`edl` takes no `sizing`"));
                     }
                     let pick = key_pick(p, frames, at, playhead)?;
-                    ops::input_sizing::remove_keys(p, &id, &pick)?;
+                    ops::input_sizing::remove_keys(p, id, &pick)?;
                     return Ok(Value::Null);
                 }
                 let of = target_of(p, target, playhead)?;

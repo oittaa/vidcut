@@ -2,6 +2,7 @@ use eframe::egui;
 use serde_json::{Value, json};
 
 use vidcut_commands::{ClipAttribute, PasteKeyTiming};
+use vidcut_project::model::ClipId;
 
 use crate::dialog;
 use crate::workspace::Workspace;
@@ -53,7 +54,7 @@ const AUDIO_REMOVED: [A; 5] = [
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct AttributesDialog {
-    clips: Vec<String>,
+    clips: Vec<ClipId>,
     paste: bool,
     picked: Vec<A>,
     timing: PasteKeyTiming,
@@ -70,7 +71,7 @@ pub(super) struct PasteChoice {
     hide: bool,
 }
 
-fn paste_request(clips: &[String], picked: &[A], timing: PasteKeyTiming, ripple: bool) -> Value {
+fn paste_request(clips: &[ClipId], picked: &[A], timing: PasteKeyTiming, ripple: bool) -> Value {
     json!({
         "clips": clips,
         "attributes": picked,
@@ -79,7 +80,7 @@ fn paste_request(clips: &[String], picked: &[A], timing: PasteKeyTiming, ripple:
     })
 }
 
-fn instant_paste(last: Option<&PasteChoice>, copy: u64, clips: &[String]) -> Option<Value> {
+fn instant_paste(last: Option<&PasteChoice>, copy: u64, clips: &[ClipId]) -> Option<Value> {
     let l = last.filter(|l| l.copy == copy && l.hide && !l.picked.is_empty())?;
     (!clips.is_empty()).then(|| paste_request(clips, &l.picked, l.timing, l.ripple))
 }
@@ -171,7 +172,7 @@ fn audio(ui: &mut egui::Ui, items: &[A], picked: &mut Vec<A>) {
 }
 
 impl Workspace {
-    pub(crate) fn open_paste_attributes(&mut self, clips: Vec<String>) {
+    pub(crate) fn open_paste_attributes(&mut self, clips: Vec<ClipId>) {
         let Some(copied) = self.snap.copied_clip.clone() else {
             return;
         };
@@ -201,11 +202,11 @@ impl Workspace {
         self.timeline.attributes = Some(d);
     }
 
-    fn clips_text(&self, clips: &[String]) -> String {
+    fn clips_text(&self, clips: &[ClipId]) -> String {
         let Some(p) = self.project() else {
             return String::new();
         };
-        let shown = clips.iter().filter_map(|id| p.clip(id));
+        let shown = clips.iter().filter_map(|&id| p.clip(id));
         let (video, audio) = shown.fold((0, 0), |(v, a), c| {
             (v + usize::from(c.video), a + usize::from(c.audio.is_some()))
         });
@@ -311,7 +312,7 @@ impl Workspace {
 }
 
 impl crate::timeline::TimelineView {
-    pub(crate) fn open_remove_attributes(&mut self, clips: Vec<String>) {
+    pub(crate) fn open_remove_attributes(&mut self, clips: Vec<ClipId>) {
         self.attributes = Some(AttributesDialog {
             clips,
             timing: PasteKeyTiming::Maintain,
@@ -333,7 +334,7 @@ mod tests {
             ripple: true,
             hide: true,
         };
-        let clips = vec!["c2".to_string()];
+        let clips = vec![ClipId::new(2)];
         assert_eq!(
             instant_paste(Some(&choice), 3, &clips),
             Some(json!({

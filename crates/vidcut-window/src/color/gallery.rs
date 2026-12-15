@@ -10,12 +10,12 @@ use eframe::egui::{
     RichText, Sense, Stroke, TextureOptions, pos2, vec2,
 };
 use serde_json::{Value, json};
-use vidcut_commands::{ColorCommand, OneOrMany, Page, Request};
+use vidcut_commands::{ClipRef, ColorCommand, OneOrMany, Page, Request};
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::image::Image;
 use vidcut_project::lru::Lru;
 use vidcut_project::model::{
-    Album, AlbumKind, AlbumSort, ApplyKeys, Copied, Grade, GradeLink, PowerGrades, Project,
+    Album, AlbumKind, AlbumSort, ApplyKeys, ClipId, Copied, Grade, GradeLink, PowerGrades, Project,
     Settings, SortOrder, SplitScreenMode, Still, StillFormat, WipeParams, WipeStyle, sorted_albums,
 };
 
@@ -70,7 +70,7 @@ struct ExportStills {
 #[derive(Clone)]
 pub(super) struct PreviewSnapshot {
     pub(super) level: GradeLevel,
-    pub(super) clip: Option<String>,
+    pub(super) clip: Option<ClipId>,
     pub(super) grade: Copied<Grade>,
 }
 
@@ -88,10 +88,10 @@ struct SplitKey {
     rev: u64,
     mode: SplitScreenMode,
     frame: i64,
-    active_clip: Option<String>,
+    active_clip: Option<ClipId>,
     active_node: u32,
     open_album: Option<String>,
-    selected_clips: crate::bridge::Picked,
+    selected_clips: crate::bridge::Picked<ClipId>,
     selected_stills: Vec<String>,
 }
 
@@ -443,11 +443,11 @@ impl Workspace {
                             return;
                         };
                         let g = match level.group() {
-                            Some(side) => lookup::color_groups::side_of(p, &clip, side)
+                            Some(side) => lookup::color_groups::side_of(p, clip, side)
                                 .ok()
                                 .flatten()
                                 .map_or_else(|| Grade::usual(size), Cow::into_owned),
-                            None => lookup::grade::whole(p, &clip)
+                            None => lookup::grade::whole(p, clip)
                                 .ok()
                                 .flatten()
                                 .unwrap_or_else(|| Grade::usual(size)),
@@ -1392,7 +1392,7 @@ impl Workspace {
             rev: p.rev,
             mode,
             frame,
-            active_clip: active_clip.clone(),
+            active_clip,
             active_node,
             open_album: self.shown_album(),
             selected_clips: self.snap.selection.clips.clone(),
@@ -1406,7 +1406,7 @@ impl Workspace {
                 Arc::clone(&hit.cells)
             }
             _ => {
-                let built = Arc::new(self.split_cells(&p, mode, frame, active_clip.as_deref()));
+                let built = Arc::new(self.split_cells(&p, mode, frame, active_clip));
                 self.color.gallery.split_cells.insert(
                     key,
                     SplitEntry {
@@ -1463,9 +1463,8 @@ impl Workspace {
                         pixels,
                         speed: 0.0,
                     };
-                    let overlay = overlay.as_ref().map(|(c, n)| (c.as_str(), *n));
                     players.as_mut().and_then(|players| {
-                        let frame = players.engine.graded(slot, p, (*at, overlay), look);
+                        let frame = players.engine.graded(slot, p, (*at, *overlay), look);
                         players.texture(slot, &frame)
                     })
                 }
@@ -1533,24 +1532,24 @@ impl Workspace {
         p: &Arc<Project>,
         mode: SplitScreenMode,
         frame: i64,
-        active_clip: Option<&str>,
+        active_clip: Option<ClipId>,
     ) -> Vec<SplitCell> {
         let clip_label = |c: &vidcut_project::model::Clip| -> String {
             c.name
                 .clone()
                 .or_else(|| p.media(&c.media).map(|m| m.name.clone()))
-                .unwrap_or_else(|| c.id.clone())
+                .unwrap_or_else(|| c.id.to_string())
         };
         match mode {
             SplitScreenMode::SelectedClips => {
-                let mut ids: Vec<String> = self
+                let mut ids: Vec<ClipId> = self
                     .snap
                     .selection
                     .clips
                     .iter()
-                    .filter(|id| p.clip(id).is_some())
+                    .copied()
+                    .filter(|&id| p.clip(id).is_some())
                     .take(16)
-                    .cloned()
                     .collect();
                 if ids.len() < 2 {
                     ids = p
@@ -1562,20 +1561,20 @@ impl Workspace {
                         .flat_map(vidcut_project::model::TrackView::every_clip)
                         .filter(|c| c.enabled && lookup::picture::takes_effects(c))
                         .take(16)
-                        .map(|c| c.id.clone())
+                        .map(|c| c.id)
                         .collect();
                 }
                 ids.into_iter()
                     .filter_map(|id| {
-                        let c = p.clip(&id)?;
-                        let at = if active_clip == Some(id.as_str()) {
+                        let c = p.clip(id)?;
+                        let at = if active_clip == Some(id) {
                             frame.clamp(c.start, (c.end() - 1).max(c.start))
                         } else {
                             c.start + (c.duration / 2).max(0)
                         };
                         Some(SplitCell {
                             label: clip_label(c),
-                            active: active_clip == Some(id.as_str()),
+                            active: active_clip == Some(id),
                             source: SplitSource::Frame(Arc::clone(p), at, None),
                             action: SplitAction::Seek(at),
                         })
@@ -1659,7 +1658,7 @@ impl Workspace {
                     .into_iter()
                     .map(|(label, active, vnum, q)| {
                         let action = match vnum {
-                            Some(v) => SplitAction::LoadVersion(cur.to_string(), v),
+                            Some(v) => SplitAction::LoadVersion(cur, v),
                             None => SplitAction::None,
                         };
                         SplitCell {
@@ -1733,7 +1732,7 @@ impl Workspace {
                     q.stills = [s.clone()].into();
                     let apply = Request::Color(ColorCommand::GalleryApply {
                         still: s.id.clone(),
-                        clips: Some(OneOrMany::One(cur.to_string())),
+                        clips: Some(OneOrMany::One(ClipRef::Id(cur))),
                         grade: GradeLevel::Clip,
                         layer: None,
                         keyframes: Some(ApplyKeys::None),
@@ -1766,11 +1765,7 @@ impl Workspace {
                     out.push(SplitCell {
                         label: "Highlight".into(),
                         active: false,
-                        source: SplitSource::Frame(
-                            Arc::clone(p),
-                            frame,
-                            Some((cur.to_string(), node)),
-                        ),
+                        source: SplitSource::Frame(Arc::clone(p), frame, Some((cur, node))),
                         action: SplitAction::None,
                     });
                     let mut matte = (**p).clone();
@@ -1851,7 +1846,7 @@ impl Workspace {
     }
 }
 
-fn ungraded_original(p: &Project, cur: &str) -> Project {
+fn ungraded_original(p: &Project, cur: ClipId) -> Project {
     let mut orig = p.clone();
     let size = orig.frame_size();
     let _ = bridge::ask().preview(&mut orig, &[whole_grade(Some(cur), Grade::usual(size))]);
@@ -1866,7 +1861,7 @@ fn ungraded_original(p: &Project, cur: &str) -> Project {
     orig
 }
 
-fn whole_grade(clip: Option<&str>, grade: Grade) -> Request {
+fn whole_grade(clip: Option<ClipId>, grade: Grade) -> Request {
     Request::Color(ColorCommand::GradeApply {
         from: None,
         prior: None,
@@ -1876,7 +1871,7 @@ fn whole_grade(clip: Option<&str>, grade: Grade) -> Request {
             Some(_) => GradeLevel::Clip,
             None => GradeLevel::Timeline,
         },
-        clips: clip.map(|c| OneOrMany::One(c.to_string())),
+        clips: clip.map(|c| OneOrMany::One(ClipRef::Id(c))),
         exact: true,
     })
 }
@@ -1884,7 +1879,7 @@ fn whole_grade(clip: Option<&str>, grade: Grade) -> Request {
 fn version_split_projects(
     p: &Project,
     mode: SplitScreenMode,
-    cur: &str,
+    cur: ClipId,
 ) -> Vec<(String, bool, Option<usize>, Project)> {
     let mut out = Vec::new();
     if mode == SplitScreenMode::VersionsAndOriginal {
@@ -1916,7 +1911,7 @@ fn version_split_projects(
         let vnum = i + 1;
         let mut q = p.clone();
         let load = Request::Color(ColorCommand::GradeVersionLoad {
-            clips: OneOrMany::One(cur.to_string()),
+            clips: OneOrMany::One(ClipRef::Id(cur)),
             version: vnum,
             kind: None,
         });
@@ -1927,7 +1922,7 @@ fn version_split_projects(
 }
 
 enum SplitSource {
-    Frame(Arc<Project>, i64, Option<(String, u32)>),
+    Frame(Arc<Project>, i64, Option<(ClipId, u32)>),
     Still(PathBuf),
 }
 
@@ -1935,7 +1930,7 @@ enum SplitSource {
 enum SplitAction {
     None,
     Seek(i64),
-    LoadVersion(String, usize),
+    LoadVersion(ClipId, usize),
     ApplyStill(String),
 }
 
@@ -2231,7 +2226,7 @@ mod tests {
         Clip, GradeNode, GradeVersion, GradeVersions, Media, MediaInfo, VideoInfo,
     };
 
-    fn test_project_with_clip() -> (Project, String) {
+    fn test_project_with_clip() -> (Project, ClipId) {
         let mut p = Project::new(Settings::default());
         let fps = p.fps();
         let m: Media = serde_json::from_value(json!({
@@ -2316,14 +2311,14 @@ mod tests {
     #[test]
     fn versions_and_original_bypasses_all_grade_stages_and_labels_unnamed_versions() {
         let (p, c) = test_project_with_clip();
-        let cells = version_split_projects(&p, SplitScreenMode::VersionsAndOriginal, &c);
+        let cells = version_split_projects(&p, SplitScreenMode::VersionsAndOriginal, c);
         assert_eq!(cells.len(), 3);
         assert_eq!(cells[0].0, "Original");
         assert!(!cells[0].1);
         assert_eq!(cells[0].2, None);
-        let orig_clip = cells[0].3.clip(&c).unwrap();
+        let orig_clip = cells[0].3.clip(c).unwrap();
         assert!(orig_clip.color_group.is_none());
-        assert!(lookup::grade::whole(&cells[0].3, &c).unwrap().is_none());
+        assert!(lookup::grade::whole(&cells[0].3, c).unwrap().is_none());
         assert!(cells[0].3.timeline_grade().is_none());
         assert_eq!(cells[1].0, "Version 1");
         assert!(!cells[1].1);
@@ -2349,11 +2344,11 @@ mod tests {
         }
         clip.versions.as_mut().unwrap().current = 1;
         drop(clip);
-        let plain = version_split_projects(&p, SplitScreenMode::Versions, &c);
+        let plain = version_split_projects(&p, SplitScreenMode::Versions, c);
         assert_eq!(plain.len(), 16);
         assert_eq!(plain[0].0, "V1");
         assert_eq!(plain[15].0, "V16");
-        let with_orig = version_split_projects(&p, SplitScreenMode::VersionsAndOriginal, &c);
+        let with_orig = version_split_projects(&p, SplitScreenMode::VersionsAndOriginal, c);
         assert_eq!(with_orig.len(), 16);
         assert_eq!(with_orig[0].0, "Original");
         assert_eq!(with_orig[15].0, "V15");

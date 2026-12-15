@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use vidcut_commands::{EditCommand, Page, Request, ViewerMode};
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::model::{
-    FindModel, MarkPart, Marker, PictureTool, Project, RenderCache, Subject,
+    ClipId, FindModel, MarkPart, Marker, PictureTool, Project, RenderCache, Subject,
 };
 use vidcut_project::shortcuts::{Action, Panel};
 use vidcut_project::time::{Rational, format_timecode};
@@ -383,7 +383,7 @@ impl Workspace {
                     self.open_insert(&track, n, native)?
                 }
                 bridge::GuiChange::Plugin(clip, index, native) => {
-                    self.open_clip_plugin(&clip, index, native)?
+                    self.open_clip_plugin(clip, index, native)?
                 }
                 bridge::GuiChange::Close(panel) => self.close_panel(panel),
                 bridge::GuiChange::ViewerOverlay(on) => self.viewer_overlay(on),
@@ -667,9 +667,7 @@ impl Workspace {
                 .collect(),
             hidden_overlay: self.viewer.hidden_tool(),
             automation_rows: self.timeline.automation_rows_state(),
-            elastic_view: (self.project())
-                .and_then(|p| self.timeline.elastic_clip(p))
-                .map(str::to_string),
+            elastic_view: (self.project()).and_then(|p| self.timeline.elastic_clip(p)),
             inspected_track: (self.inspector.audio_track())
                 .filter(|_| self.panel_open(GuiPanel::Inspector))
                 .filter(|id| {
@@ -2182,7 +2180,7 @@ impl Workspace {
         self.flag_keys(fired);
         if fired.pressed(Action::Ducking)
             && let Some(track) = self.project().and_then(|p| {
-                let id = self.snap.selection.clips.first()?;
+                let id = *self.snap.selection.clips.first()?;
                 p.find_clip(id).map(|(t, _)| p.tracks.at(t).id.clone())
             })
         {
@@ -2194,7 +2192,7 @@ impl Workspace {
         if fired.pressed(Action::PictureOff) && !self.snap.selection.clips.is_empty() {
             let enabled = self
                 .project()
-                .and_then(|p| p.clip(&self.snap.selection.clips[0]))
+                .and_then(|p| p.clip(self.snap.selection.clips[0]))
                 .is_none_or(|c| c.enabled);
             self.send(
                 "clip.set",
@@ -2225,7 +2223,7 @@ impl Workspace {
             let current = self.project().and_then(|p| {
                 clips
                     .iter()
-                    .find_map(|id| crate::inspector::isolation::heard(p, id))
+                    .find_map(|&id| crate::inspector::isolation::heard(p, id))
             });
             if let Some(current) = current {
                 self.isolate(
@@ -2253,9 +2251,9 @@ impl Workspace {
             };
             self.send("selection.set", json!({ "media": media }));
         } else if all || nothing {
-            let (clips, cues): (Vec<String>, Vec<String>) = match self.project() {
+            let (clips, cues): (Vec<ClipId>, Vec<String>) = match self.project() {
                 Some(p) if all => (
-                    p.tracks.low_clips().map(|c| c.id.clone()).collect(),
+                    p.tracks.low_clips().map(|c| c.id).collect(),
                     p.subtitles
                         .iter()
                         .flat_map(|t| &t.cues)
@@ -2271,12 +2269,12 @@ impl Workspace {
         }
         if fired.pressed(Action::SelectAtPlayhead) {
             let at = self.snap.timeline.position;
-            let clips: Vec<String> = self
+            let clips: Vec<ClipId> = self
                 .project()
                 .map(|p| {
                     p.tracks
                         .iter()
-                        .filter_map(|t| t.clip_at(at).map(|i| t.clips[i].id.clone()))
+                        .filter_map(|t| t.clip_at(at).map(|i| t.clips[i].id))
                         .collect()
                 })
                 .unwrap_or_default();
@@ -2287,9 +2285,9 @@ impl Workspace {
             let clip = self.project().and_then(|p| {
                 p.tracks
                     .iter()
-                    .find_map(|t| t.clip_at(at).map(|i| t.clips[i].id.clone()))
+                    .find_map(|t| t.clip_at(at).map(|i| t.clips[i].id))
             });
-            let clips: Vec<String> = clip.into_iter().collect();
+            let clips: Vec<ClipId> = clip.into_iter().collect();
             self.send("selection.set", json!({ "clips": clips }));
         }
         let steps = [
@@ -3019,18 +3017,18 @@ pub(crate) fn follow_selection(
     prev: Option<&super::timeline::FollowKey>,
     key: super::timeline::FollowKey,
     trimming: bool,
-) -> (Option<super::timeline::FollowKey>, Option<Vec<String>>) {
+) -> (Option<super::timeline::FollowKey>, Option<Vec<ClipId>>) {
     if trimming || prev == Some(&key) {
         return (Some(key), None);
     }
-    let clips = key.clip.iter().cloned().collect();
+    let clips = key.clip.into_iter().collect();
     (Some(key), Some(clips))
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::timeline::FollowKey;
-    use super::{decoding, follow_selection, vidcut_command};
+    use super::{ClipId, decoding, follow_selection, vidcut_command};
 
     #[test]
     fn a_command_for_a_project_with_a_space_quotes_both() {
@@ -3060,38 +3058,38 @@ mod tests {
 
     #[test]
     fn follow_selection_skips_while_trimming_and_holds_until_change() {
-        let key = |at, clip: Option<&str>| FollowKey {
+        let key = |at, clip: Option<u64>| FollowKey {
             timeline: Some("t1".into()),
             compound_depth: 0,
             at,
-            clip: clip.map(str::to_owned),
+            clip: clip.map(ClipId::new),
         };
-        let k1 = key(10, Some("c1"));
+        let k1 = key(10, Some(1));
         let (held, clips) = follow_selection(None, k1.clone(), true);
         assert_eq!(clips, None);
-        let (held, clips) = follow_selection(held.as_ref(), key(20, Some("c2")), true);
+        let (held, clips) = follow_selection(held.as_ref(), key(20, Some(2)), true);
         assert_eq!(clips, None);
-        let (held, clips) = follow_selection(held.as_ref(), key(20, Some("c2")), false);
+        let (held, clips) = follow_selection(held.as_ref(), key(20, Some(2)), false);
         assert_eq!(clips, None);
-        let (_, clips) = follow_selection(held.as_ref(), key(25, Some("c2")), false);
-        assert_eq!(clips, Some(vec!["c2".to_string()]));
+        let (_, clips) = follow_selection(held.as_ref(), key(25, Some(2)), false);
+        assert_eq!(clips, Some(vec![ClipId::new(2)]));
     }
 
     #[test]
     fn follow_selection_updates_on_timeline_switch_or_top_clip_change_at_same_frame() {
-        let key = |tl: &str, at, clip: Option<&str>| FollowKey {
+        let key = |tl: &str, at, clip: Option<u64>| FollowKey {
             timeline: Some(tl.into()),
             compound_depth: 0,
             at,
-            clip: clip.map(str::to_owned),
+            clip: clip.map(ClipId::new),
         };
-        let (held, clips) = follow_selection(None, key("t1", 10, Some("c1")), false);
-        assert_eq!(clips, Some(vec!["c1".to_string()]));
-        let (held, clips) = follow_selection(held.as_ref(), key("t1", 10, Some("c1")), false);
+        let (held, clips) = follow_selection(None, key("t1", 10, Some(1)), false);
+        assert_eq!(clips, Some(vec![ClipId::new(1)]));
+        let (held, clips) = follow_selection(held.as_ref(), key("t1", 10, Some(1)), false);
         assert_eq!(clips, None);
-        let (held, clips) = follow_selection(held.as_ref(), key("t1", 10, Some("c2")), false);
-        assert_eq!(clips, Some(vec!["c2".to_string()]));
-        let (_, clips) = follow_selection(held.as_ref(), key("t2", 10, Some("c2")), false);
-        assert_eq!(clips, Some(vec!["c2".to_string()]));
+        let (held, clips) = follow_selection(held.as_ref(), key("t1", 10, Some(2)), false);
+        assert_eq!(clips, Some(vec![ClipId::new(2)]));
+        let (_, clips) = follow_selection(held.as_ref(), key("t2", 10, Some(2)), false);
+        assert_eq!(clips, Some(vec![ClipId::new(2)]));
     }
 }

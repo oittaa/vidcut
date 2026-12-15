@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::model::{Clip, CompoundTarget, Edited, OpenCompound, Project, Sheet, Tracks};
+use crate::model::{Clip, ClipId, CompoundTarget, Edited, OpenCompound, Project, Sheet, Tracks};
 use crate::time::Rational;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,7 +92,7 @@ pub fn tracks_mut(p: &mut Project, held: Held) -> &mut Tracks {
     }
 }
 
-pub fn clip<'a>(p: &'a Project, id: &str) -> Option<&'a Clip> {
+pub fn clip(p: &Project, id: ClipId) -> Option<&Clip> {
     tracks(p).find_map(|(_, t)| t.clip(id))
 }
 
@@ -106,7 +106,7 @@ pub fn clips<'a>(before: &'a Project, after: &'a Project) -> Vec<EditedClip<'a>>
             continue;
         }
         let one = |now: &'a Clip, was: Option<&'a Clip>| {
-            let was = was.or_else(|| clip(before, &now.id));
+            let was = was.or_else(|| clip(before, now.id));
             EditedClip { held, was, now }
         };
         let edit = |e: Edited<'a>| Some(one(e.now?.clip, e.was.map(|x| x.clip)));

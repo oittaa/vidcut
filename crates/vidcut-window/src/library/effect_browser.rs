@@ -4,7 +4,7 @@ use eframe::egui::{
 };
 use serde_json::json;
 use vidcut_commands::Page;
-use vidcut_project::model::{Clip, EffectType};
+use vidcut_project::model::{Clip, ClipId, EffectType};
 
 use crate::library::{ADJUSTMENT_KEY, cards_area, effect_key, favorite_star, plugin_key};
 use crate::theme;
@@ -254,7 +254,7 @@ fn card_frame(
 }
 
 impl Workspace {
-    pub(super) fn pictured_selection(&self) -> Vec<String> {
+    pub(super) fn pictured_selection(&self) -> Vec<ClipId> {
         let Some(p) = self.project() else {
             return Vec::new();
         };
@@ -262,16 +262,16 @@ impl Workspace {
             .selection
             .clips
             .iter()
-            .filter(|id| {
+            .copied()
+            .filter(|&id| {
                 p.find_clip(id).is_some_and(|(ti, ci)| {
                     lookup::picture::takes_effects(p.tracks.at(ti).clips.at(ci))
                 })
             })
-            .cloned()
             .collect()
     }
 
-    pub(super) fn audio_selection(&self) -> Vec<String> {
+    pub(super) fn audio_selection(&self) -> Vec<ClipId> {
         let Some(p) = self.project() else {
             return Vec::new();
         };
@@ -279,11 +279,11 @@ impl Workspace {
             .selection
             .clips
             .iter()
-            .filter(|id| {
+            .copied()
+            .filter(|&id| {
                 p.find_clip(id)
                     .is_some_and(|(ti, ci)| p.tracks.at(ti).clips[ci].audio.is_some())
             })
-            .cloned()
             .collect()
     }
 

@@ -3,7 +3,7 @@ use std::time::Instant;
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Stroke, Vec2, vec2};
 use serde_json::json;
 use vidcut_project::effect_keys::Keyed;
-use vidcut_project::model::{Clip, Effect, EffectValue, Picture, Project, TrackKind};
+use vidcut_project::model::{Clip, ClipId, Effect, EffectValue, Picture, Project, TrackKind};
 use vidcut_project::place::OnFrame;
 
 use crate::bridge::ask;
@@ -20,7 +20,7 @@ const PLACES: i32 = 4;
 
 #[derive(Debug, Clone)]
 struct Held {
-    clip: String,
+    clip: ClipId,
     effect: usize,
     value: EffectValue,
     from: Pos2,
@@ -34,7 +34,7 @@ struct Held {
 #[derive(Debug, Default)]
 pub(super) struct Grab {
     held: Option<Held>,
-    landing: Option<(String, Picture, Instant, Picture)>,
+    landing: Option<(ClipId, Picture, Instant, Picture)>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -45,15 +45,15 @@ struct Spot {
     zoom: Vec2,
 }
 
-fn inspected<'a>(p: &'a Project, selected: &[String], at: i64) -> Option<&'a Clip> {
-    let mut shown = selected.iter().filter_map(|id| {
+fn inspected<'a>(p: &'a Project, selected: &[ClipId], at: i64) -> Option<&'a Clip> {
+    let mut shown = selected.iter().filter_map(|&id| {
         let (ti, ci) = p.find_clip(id)?;
         let c = p.tracks.at(ti).clips.at(ci);
         (p.tracks.at(ti).kind == TrackKind::Video && has_picture(c)).then_some(c)
     });
     match (shown.next(), shown.next()) {
         (Some(c), None) => Some(c),
-        (None, _) => p.clip(&topmost(p, at)?),
+        (None, _) => p.clip(topmost(p, at)?),
         _ => None,
     }
 }
@@ -112,20 +112,20 @@ fn moved(h: &Held, d: Vec2, scale: Vec2) -> Option<Picture> {
 }
 
 impl Workspace {
-    pub(super) fn effect_wanted(&self) -> Option<(String, Picture)> {
+    pub(super) fn effect_wanted(&self) -> Option<(ClipId, Picture)> {
         let g = &self.viewer.picture_grab.effect;
         if let Some(h) = &g.held {
-            return Some((h.clip.clone(), h.now.clone()));
+            return Some((h.clip, h.now.clone()));
         }
         let (clip, to, since, from) = g.landing.as_ref()?;
         let stored = self
             .project()?
-            .clip(clip)?
+            .clip(*clip)?
             .picture
             .clone()
             .unwrap_or_default();
         let landed = landing(to, since.elapsed(), from, &stored)?;
-        Some((clip.clone(), landed.clone()))
+        Some((*clip, landed.clone()))
     }
 
     pub(super) fn settle_effect_landing(&mut self) {
@@ -175,7 +175,7 @@ impl Workspace {
                 .map_or_else(|| stored.clone(), |(_, x)| x)
         };
         let shown = shown_of(self);
-        let picked = self.inspector.effect_in_view(&c.id, shown.effects.len());
+        let picked = self.inspector.effect_in_view(c.id, shown.effects.len());
         let on = ask().effect_frame(p, c, shown.clone(), at);
         let mark = picked.and_then(|k| Some((k, spot(&on, shown.effects.get(k)?, frame, screen)?)));
         let near = |q: Pos2| mark.filter(|(_, s)| (q - s.at).abs().max_elem() <= reach(s));
@@ -186,7 +186,7 @@ impl Workspace {
             && let Some((effect, s)) = near(press)
         {
             g.held = Some(Held {
-                clip: c.id.clone(),
+                clip: c.id,
                 effect,
                 value: s.value,
                 from: press,
@@ -263,7 +263,7 @@ mod tests {
         clip_at("c1", 0)
     }
 
-    fn inspected_of(selected: &[&str], at: i64) -> Option<String> {
+    fn inspected_of(selected: &[ClipId], at: i64) -> Option<ClipId> {
         let mut p = Project::new(Settings::default());
         p.tracks.remove(0);
         p.tracks.insert(
@@ -273,8 +273,7 @@ mod tests {
                 ..Track::new("V1", TrackKind::Video)
             },
         );
-        let selected: Vec<String> = selected.iter().map(|s| s.to_string()).collect();
-        inspected(&p, &selected, at).map(|c| c.id.clone())
+        inspected(&p, selected, at).map(|c| c.id)
     }
 
     fn held(e: Effect, frame: i64) -> Held {
@@ -290,7 +289,7 @@ mod tests {
         );
         let (value, point) = on.point_of(&start.effects[0].kind).expect("point");
         Held {
-            clip: "c1".into(),
+            clip: ClipId::new(1),
             effect: 0,
             value,
             from: Pos2::ZERO,
@@ -372,16 +371,16 @@ mod tests {
 
     #[test]
     fn a_selected_clip_away_from_the_playhead_keeps_its_handle() {
-        assert_eq!(inspected_of(&["c2"], 50), Some("c2".into()));
+        assert_eq!(inspected_of(&[ClipId::new(2)], 50), Some(ClipId::new(2)));
     }
 
     #[test]
     fn with_no_clip_selected_the_clip_at_the_playhead_has_the_handle() {
-        assert_eq!(inspected_of(&[], 150), Some("c2".into()));
+        assert_eq!(inspected_of(&[], 150), Some(ClipId::new(2)));
     }
 
     #[test]
     fn two_selected_clips_have_no_handle() {
-        assert_eq!(inspected_of(&["c1", "c2"], 50), None);
+        assert_eq!(inspected_of(&[ClipId::new(1), ClipId::new(2)], 50), None);
     }
 }

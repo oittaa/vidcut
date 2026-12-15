@@ -125,7 +125,7 @@ fn mixed_extent(p: &Project, c: &Clip, at: i64, frame: (f64, f64)) -> Option<Ext
             && chains
                 .get(from)
                 .and_then(|(chain, _)| chain.last())
-                .is_some_and(|l| l.clip == c.id)
+                .is_some_and(|l| l.clip == Some(c.id))
     });
     outer.map(|o| o.mix.extent)
 }

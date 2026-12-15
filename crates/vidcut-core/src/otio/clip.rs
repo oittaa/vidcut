@@ -8,7 +8,7 @@ use vidcut_project::clip_effects;
 use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::lookup;
 use vidcut_project::model::{
-    ClipAudio, ClipCache, ClipRetime, Effects, ElasticWave, Generator, Marker,
+    ClipAudio, ClipCache, ClipId, ClipRetime, Effects, ElasticWave, Generator, Marker,
 };
 use vidcut_project::otio_json::is_compound_stack;
 
@@ -90,7 +90,7 @@ pub(super) struct Items<'a> {
     pub locations: Locations<'a>,
     pub bundled: Vec<&'a Media>,
     pub drawn: &'a dyn Fn(&Title) -> titles::Drawn,
-    pub links: HashMap<&'a str, i64>,
+    pub links: HashMap<ClipId, i64>,
 }
 
 impl Items<'_> {
@@ -143,7 +143,7 @@ impl Items<'_> {
         own.start -= self.from;
         own.linked_at = own.linked_at.map(|x| x - self.from);
         own.markers.clear();
-        own.link.take_if(|_| self.links.contains_key(c.id.as_str()));
+        own.link.take_if(|_| self.links.contains_key(&c.id));
         let mut meta = with(json!({ "at": at }), [("clip", json!(own))]);
         if skipped != 0.0 {
             meta["skipped"] = json!(skipped);
@@ -244,10 +244,7 @@ impl Items<'_> {
         let channels: Option<Vec<Value>> = channels;
         let fields = [
             ("Channels", channels.map(Value::Array)),
-            (
-                "Link Group ID",
-                self.links.get(c.id.as_str()).map(|g| json!(g)),
-            ),
+            ("Link Group ID", self.links.get(&c.id).map(|g| json!(g))),
             (
                 "Media In",
                 media_in(self.project, c, m, s).map(|x| json!(x)),

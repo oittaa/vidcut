@@ -6,7 +6,7 @@ use crate::transcripts;
 use vidcut_commands::{EditCommand, MediaCommand, ProjectCommand, Request, TimelineCommand};
 use vidcut_edit::ops::{self};
 use vidcut_project::error::{Error, Result};
-use vidcut_project::model::{Media, Project, TrackView, WordsChange};
+use vidcut_project::model::{ClipId, Media, Project, TrackView, WordsChange};
 use vidcut_project::time::TimeContext;
 use vidcut_project::transcript::{self};
 
@@ -31,7 +31,7 @@ pub(super) fn try_edit(
             Request::Project(ProjectCommand::ProjectSet(set)) => {
                 project_set(p, set, env)?;
                 if set.download && !dry_run {
-                    let ids: Vec<String> = p.tracks.every_clip().map(|c| c.id.clone()).collect();
+                    let ids: Vec<ClipId> = p.tracks.every_clip().map(|c| c.id).collect();
                     ready_retimes(env, p, &ids)?;
                     let media = p.files_played(p.tracks.iter().flat_map(TrackView::every_clip));
                     let set = lookup::UpscaleSet::default();
@@ -149,7 +149,7 @@ pub(super) fn try_edit(
             Request::Edit(EditCommand::CompoundOpen { clip, compound }) => match (clip, compound) {
                 (Some(clip), None) => {
                     let id = resolve_any_clip(p, clip, playhead)?;
-                    if let Some(cid) = p.any_clip(&id).and_then(|c| c.compound.clone())
+                    if let Some(cid) = p.any_clip(id).and_then(|c| c.compound.clone())
                         && p.compound(&cid)
                             .is_some_and(|k| k.tracks.is_empty() && k.kept_otio.is_some())
                     {
@@ -157,7 +157,7 @@ pub(super) fn try_edit(
                         let mut joined = Joined::kept(p);
                         let _ = unpack_compound(p, &cid, env, at, 8, &mut joined, &mut Vec::new());
                     }
-                    ops::compound::open_clip(p, &id)?
+                    ops::compound::open_clip(p, id)?
                 }
                 (None, Some(compound)) => ops::compound::open_pooled(p, compound)?,
                 (None, None) => return Err(Error::usage("give `clip` or `compound`")),
@@ -180,7 +180,7 @@ pub(super) fn try_edit(
                     None => None,
                 };
                 let target = match (&id, compound) {
-                    (Some(id), _) => ops::compound::SetTarget::Clip(id),
+                    (Some(id), _) => ops::compound::SetTarget::Clip(*id),
                     (None, Some(compound)) => ops::compound::SetTarget::Pooled(compound),
                     (None, None) => ops::compound::SetTarget::Open,
                 };

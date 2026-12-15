@@ -3,8 +3,8 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::keyframes::{PictureValue, plain_channel, title_keys_problem};
 use vidcut_project::looks::TitleLook;
 use vidcut_project::model::{
-    EffectKeys, Generator, Keyframe, LowerThirdLine, Picture, PositionHandles, Project,
-    SubtitleBackground, Title, TitleAlign, TitleAnchor, TitleCase, TitleKind, TitleShadow,
+    ClipId, EffectKeys, Generator, KeyHolder, Keyframe, LowerThirdLine, Picture, PositionHandles,
+    Project, SubtitleBackground, Title, TitleAlign, TitleAnchor, TitleCase, TitleKind, TitleShadow,
     TitleShape, TitleStyle, TrackKind, TrackView, block_clip,
 };
 
@@ -314,7 +314,7 @@ pub fn add(
     title: &Title,
     opacity: Option<f64>,
     gap: bool,
-) -> Result<(String, String)> {
+) -> Result<(ClipId, String)> {
     let title = checked(title)?;
     let picture = faded(opacity)?;
     let (id, track) = add_block(
@@ -326,7 +326,7 @@ pub fn add(
         None,
         false,
     )?;
-    let (ti, ci) = locate(p, &id)?;
+    let (ti, ci) = locate(p, id)?;
     p.tracks.clip_mut(ti, ci).picture = picture;
     Ok((id, track))
 }
@@ -337,7 +337,7 @@ pub fn add_adjustment(
     start: i64,
     duration: i64,
     gap: bool,
-) -> Result<(String, String)> {
+) -> Result<(ClipId, String)> {
     add_block(
         p,
         "an adjustment clip",
@@ -357,7 +357,7 @@ pub(super) fn add_block(
     title: Option<Title>,
     generator: Option<Generator>,
     adjustment: bool,
-) -> Result<(String, String)> {
+) -> Result<(ClipId, String)> {
     if start < 0 {
         return Err(Error::invalid(format!("{what} can't start before 0")));
     }
@@ -393,7 +393,7 @@ pub(super) fn add_block(
     place(
         p,
         ti,
-        block_clip(id.clone(), (start, duration), title, generator, adjustment),
+        block_clip(id, (start, duration), title, generator, adjustment),
     );
     Ok((id, p.tracks.at(ti).id.clone()))
 }
@@ -498,9 +498,12 @@ impl TitleChange {
     }
 }
 
-fn line_of<'a>(p: &'a mut Project, id: &str) -> Result<&'a mut Title> {
+fn line_of<'a>(p: &'a mut Project, id: &KeyHolder) -> Result<&'a mut Title> {
     let not_one = || Error::invalid(format!("{id} is not a lower third"));
-    let (ti, ci) = p.find_clip(id).ok_or_else(not_one)?;
+    let KeyHolder::Clip(id) = id else {
+        return Err(not_one());
+    };
+    let (ti, ci) = p.find_clip(*id).ok_or_else(not_one)?;
     p.tracks
         .content_mut(ti, ci)
         .title
@@ -511,7 +514,7 @@ fn line_of<'a>(p: &'a mut Project, id: &str) -> Result<&'a mut Title> {
 
 pub(crate) fn on_line<T>(
     p: &mut Project,
-    ids: &[String],
+    ids: &[KeyHolder],
     line: Option<LowerThirdLine>,
     work: impl FnOnce(&mut Project) -> Result<T>,
 ) -> Result<T> {
@@ -535,15 +538,15 @@ pub(crate) fn on_line<T>(
     out
 }
 
-pub fn set(p: &mut Project, id: &str, change: &TitleChange, at: Option<i64>) -> Result<()> {
+pub fn set(p: &mut Project, id: ClipId, change: &TitleChange, at: Option<i64>) -> Result<()> {
     if change.line.is_some() && (change.kind.is_some() || change.look.is_some()) {
         return Err(Error::invalid("`line` does not go with `kind` or `look`"));
     }
-    let one = [id.to_string()];
+    let one = [KeyHolder::Clip(id)];
     on_line(p, &one, change.line, |p| set_values(p, id, change, at))
 }
 
-fn set_values(p: &mut Project, id: &str, change: &TitleChange, at: Option<i64>) -> Result<()> {
+fn set_values(p: &mut Project, id: ClipId, change: &TitleChange, at: Option<i64>) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
     let c = &p.tracks.at(ti).clips[ci];
     let Some(old) = c.title.as_ref() else {

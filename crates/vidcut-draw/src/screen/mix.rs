@@ -4,7 +4,7 @@ use vidcut_plan::place::{Mix, MixPart, Placing, Working};
 use vidcut_plan::render::{Moving, Placed, Shift};
 use vidcut_project::generators::timeline_code;
 use vidcut_project::image::Image;
-use vidcut_project::model::{CompositeMode, TimelineSpace, WipeParams};
+use vidcut_project::model::{ClipId, CompositeMode, TimelineSpace, WipeParams};
 use vidcut_project::place::{chain, lettered};
 
 use super::gpu::{Drawing, Gpu, PictureBind};
@@ -269,7 +269,7 @@ pub(super) fn lettered_over(
 }
 
 pub(super) struct AdjLayer {
-    pub(super) clip: String,
+    pub(super) clip: Option<ClipId>,
     pub(super) placing: Placing,
     pub(super) effects: Vec<Working>,
     pub(super) factor: f64,
@@ -287,7 +287,7 @@ pub(super) fn adj_bind(
     blurred: &mut blur::Blurred,
     (adj, adj_shot, src): (
         &blur::Texture,
-        Option<&(String, blur::Texture)>,
+        Option<&(ClipId, blur::Texture)>,
         &wgpu::Texture,
     ),
     layer: &AdjLayer,
@@ -295,7 +295,7 @@ pub(super) fn adj_bind(
     encoder: &mut wgpu::CommandEncoder,
 ) -> PictureBind {
     let shot = adj_shot
-        .filter(|(id, _)| *id == layer.clip)
+        .filter(|(id, _)| Some(*id) == layer.clip)
         .map(|(_, tex)| tex);
     let how = (&layer.placing, &layer.effects[..], kernel);
     blurred.adjust(gpu, src, adj, shot, how, encoder);
@@ -449,7 +449,7 @@ pub(super) struct MixDraw<'a, 'm> {
     pub(super) canvases: &'a [blur::Texture],
     pub(super) blurred: &'a mut blur::Blurred,
     pub(super) adj: Option<&'a blur::Texture>,
-    pub(super) adj_shot: Option<&'a (String, blur::Texture)>,
+    pub(super) adj_shot: Option<&'a (ClipId, blur::Texture)>,
     pub(super) below: Option<&'a Below>,
     pub(super) mattes: &'a [[Below; 2]],
     pub(super) size: (u32, u32),

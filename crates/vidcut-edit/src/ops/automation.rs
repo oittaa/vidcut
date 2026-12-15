@@ -8,7 +8,7 @@ use vidcut_project::lookup::automation::{
     Lift, Strip, keep_point, moving, nudged, shift_range, span, trimmed, with_drawn,
 };
 use vidcut_project::model::{
-    Clip, Copied, Head, Project, TrackClip, TrackKind, TrackView, Tracks, Vca,
+    Clip, ClipId, Copied, Head, Project, TrackClip, TrackKind, TrackView, Tracks, Vca,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -472,7 +472,7 @@ fn following(p: &Project) -> bool {
 struct Piece<'a> {
     clip: &'a Clip,
     track: &'a str,
-    origin: &'a str,
+    origin: ClipId,
     from: &'a str,
     was: (i64, i64),
 }
@@ -571,27 +571,25 @@ fn part(o: &Clip, n: &Clip) -> Option<i64> {
 }
 
 fn pieces<'a>(old: &[(&'a str, &'a Clip)], new: &[(&'a str, &'a Clip)]) -> Vec<Piece<'a>> {
-    let was: HashMap<&str, (&str, &Clip)> = (old.iter())
-        .map(|(t, c)| (c.id.as_str(), (*t, *c)))
-        .collect();
-    let now: HashMap<&str, &Clip> = (new.iter()).map(|(_, c)| (c.id.as_str(), *c)).collect();
+    let was: HashMap<ClipId, (&str, &Clip)> = (old.iter()).map(|(t, c)| (c.id, (*t, *c))).collect();
+    let now: HashMap<ClipId, &Clip> = (new.iter()).map(|(_, c)| (c.id, *c)).collect();
     let piece = |track: &'a str, n: &'a Clip, (from, o): (&'a str, &'a Clip)| {
         part(o, n).map(|k| Piece {
             clip: n,
             track,
-            origin: o.id.as_str(),
+            origin: o.id,
             from,
             was: (o.start + k, o.start + k + n.duration),
         })
     };
     let split_from = |o: &Clip, n: &Clip| {
-        now.get(o.id.as_str())
+        now.get(&o.id)
             .is_some_and(|kept| part(o, kept).is_some() && !overlaps(content(kept), content(n)))
     };
     let mut out = Vec::new();
     let mut split = Vec::new();
     for &(track, n) in new {
-        match was.get(n.id.as_str()) {
+        match was.get(&n.id) {
             Some(&o) => out.extend(piece(track, n, o)),
             None => split.extend(
                 (old.iter())
@@ -616,12 +614,12 @@ fn removed<'a>(
     new: &[(&str, &Clip)],
     pieces: &[Piece<'a>],
 ) -> Vec<Span<'a>> {
-    let kept: HashSet<&str> = (new.iter()).map(|(_, c)| c.id.as_str()).collect();
+    let kept: HashSet<ClipId> = (new.iter()).map(|(_, c)| c.id).collect();
     let mut out: Vec<Span> = (old.iter())
-        .filter(|(_, c)| !kept.contains(c.id.as_str()))
+        .filter(|(_, c)| !kept.contains(&c.id))
         .map(|(t, c)| (*t, span(c)))
         .collect();
-    let mut parts: BTreeMap<&str, Vec<&Piece>> = BTreeMap::new();
+    let mut parts: BTreeMap<ClipId, Vec<&Piece>> = BTreeMap::new();
     for q in pieces {
         parts.entry(q.origin).or_default().push(q);
     }
@@ -737,10 +735,10 @@ pub fn follow(before: &Before, p: &mut Project) {
         base.insert(id, *t);
         old.extend(t.clips.iter().map(|c| (id, c)));
     }
-    let was: HashSet<&str> = old.iter().map(|(_, c)| c.id.as_str()).collect();
+    let was: HashSet<ClipId> = old.iter().map(|(_, c)| c.id).collect();
     let new: Vec<(&str, &Clip)> = (news.iter())
         .flat_map(|t| t.every_clip().map(move |c| (t, c)))
-        .filter(|(t, c)| was.contains(c.id.as_str()) || t.clip(&c.id).is_some())
+        .filter(|(t, c)| was.contains(&c.id) || t.clip(c.id).is_some())
         .map(|(t, c)| (t.id.as_str(), c))
         .collect();
     let pieces = pieces(&old, &new);
@@ -749,12 +747,12 @@ pub fn follow(before: &Before, p: &mut Project) {
     if runs.is_empty() && gone.is_empty() {
         return;
     }
-    let moved: HashSet<&str> = (pieces.iter())
+    let moved: HashSet<ClipId> = (pieces.iter())
         .filter(|q| q.moved())
-        .map(|q| q.clip.id.as_str())
+        .map(|q| q.clip.id)
         .collect();
     let held: Vec<(String, (i64, i64))> = (new.iter())
-        .filter(|(_, c)| !moved.contains(c.id.as_str()))
+        .filter(|(_, c)| !moved.contains(&c.id))
         .map(|(t, c)| (t.to_string(), span(c)))
         .collect();
     let lost: Vec<(String, (i64, i64))> = (gone.iter()).map(|(t, s)| (t.to_string(), *s)).collect();
@@ -844,13 +842,13 @@ pub fn follow(before: &Before, p: &mut Project) {
     }
 }
 
-pub fn pasted(p: &mut Project, clips: &[TrackClip], ids: &[String]) {
+pub fn pasted(p: &mut Project, clips: &[TrackClip], ids: &[ClipId]) {
     if !following(p) {
         return;
     }
     let mut clips = clips.to_vec();
     clips.sort_by_key(|c| c.clip.start);
-    for (tc, id) in clips.iter().zip(ids) {
+    for (tc, &id) in clips.iter().zip(ids) {
         if tc.automation.is_empty() {
             continue;
         }

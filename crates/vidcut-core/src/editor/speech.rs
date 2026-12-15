@@ -13,7 +13,7 @@ use vidcut_plan::render::{
 };
 use vidcut_project::analysis::{self, SilenceSettings, Span, SpeechSettings};
 use vidcut_project::error::{Error, Result};
-use vidcut_project::model::{Clip, Media, Project};
+use vidcut_project::model::{Clip, ClipId, Media, Project};
 use vidcut_project::retime;
 use vidcut_project::speech::{Detect, FindSpeech, HearFrom};
 use vidcut_project::time::TimeSpec;
@@ -166,7 +166,7 @@ pub(super) enum Reuse {
 #[derive(Clone)]
 pub(super) struct Placed {
     pub(super) track: usize,
-    pub(super) clip: String,
+    pub(super) clip: ClipId,
     pub(super) start: i64,
     pub(super) end: i64,
     pub(super) word: transcript::Word,
@@ -360,7 +360,7 @@ pub(super) fn clip_speech(
                 let person = resolved_speakers.word(&m.id, stream, said.speakers.as_deref(), w);
                 placed.push(Placed {
                     track,
-                    clip: c.id.clone(),
+                    clip: c.id,
                     start,
                     end,
                     word: w.clone(),
@@ -715,7 +715,7 @@ impl Target<'_> {
             Target::Media(m) => extra["media"] = json!(m.id),
             Target::Clip(c) => {
                 extra["clip"] = json!(c.id);
-                let track = p.tracks.iter().find(|t| t.clip(&c.id).is_some());
+                let track = p.tracks.iter().find(|t| t.clip(c.id).is_some());
                 extra["track"] = json!(track.map(|t| t.id.clone()));
             }
         }
@@ -755,7 +755,7 @@ pub(super) fn targets<'a>(
         }
         .iter()
         .map(|id| {
-            let c = p.clip(id).expect("resolved");
+            let c = p.clip(*id).expect("resolved");
             if !takes(c) {
                 return Err(Error::invalid(format!("{id} has no media of its own")));
             }
@@ -852,11 +852,11 @@ pub(super) fn speech_settings(
 pub(super) fn given_parts(
     p: &Project,
     given: &[ClipPart],
-    ids: &[String],
+    ids: &[ClipId],
     playhead: Option<i64>,
 ) -> Result<Vec<lookup::ClipSpans>> {
-    let chosen: HashSet<&String> = ids.iter().collect();
-    let mut cuts: HashMap<String, Vec<(i64, i64)>> = HashMap::new();
+    let chosen: HashSet<ClipId> = ids.iter().copied().collect();
+    let mut cuts: HashMap<ClipId, Vec<(i64, i64)>> = HashMap::new();
     for g in given {
         let id = resolve_clip(p, &g.clip, playhead)?;
         if !chosen.contains(&id) {
@@ -866,7 +866,7 @@ pub(super) fn given_parts(
             resolve(p, &g.start, playhead)?,
             resolve(p, &g.end, playhead)?,
         );
-        let c = p.clip(&id).expect("resolved");
+        let c = p.clip(id).expect("resolved");
         if a >= b || a < c.start || b > c.end() {
             return Err(Error::usage(format!(
                 "{a}..{b} isn't inside {id} ({}..{})",
@@ -877,8 +877,8 @@ pub(super) fn given_parts(
         cuts.entry(id).or_default().push((a, b));
     }
     let mut parts: Vec<lookup::ClipSpans> = Vec::new();
-    for id in ids {
-        let Some(mut spans) = cuts.remove(id) else {
+    for &id in ids {
+        let Some(mut spans) = cuts.remove(&id) else {
             continue;
         };
         spans.sort_unstable();
@@ -888,7 +888,7 @@ pub(super) fn given_parts(
                 w[0].0, w[0].1, w[1].0, w[1].1
             )));
         }
-        parts.push((id.clone(), spans));
+        parts.push((id, spans));
     }
     Ok(parts)
 }
@@ -921,7 +921,7 @@ pub(super) fn silent_parts(
             let heard = runs
                 .filter(|(a, _)| c.pace().speed_at(a - c.start) != 0.0)
                 .map(|(a, b)| (a - c.start, b - c.start));
-            (sound_of_clip(p, &c.id)?, p.fps(), c.start, heard.collect())
+            (sound_of_clip(p, c.id)?, p.fps(), c.start, heard.collect())
         }
     };
     let mut heard = Vec::new();
@@ -1273,7 +1273,7 @@ pub(super) fn scene_cuts(
         return Err(Error::invalid(format!(
             "{} has no picture to find shots in",
             match target {
-                Target::Media(m) => &m.id,
+                Target::Media(m) => &m.id as &dyn std::fmt::Display,
                 Target::Clip(c) => &c.id,
             }
         )));

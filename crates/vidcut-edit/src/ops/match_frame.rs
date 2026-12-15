@@ -1,7 +1,7 @@
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::TrackView;
 use vidcut_project::model::Tracks;
-use vidcut_project::model::{Clip, Compound, Marks, Media, Project, TrackKind};
+use vidcut_project::model::{Clip, ClipId, Compound, Marks, Media, Project, TrackKind};
 use vidcut_project::pace::{per_frame, shown_frame};
 use vidcut_project::time::{Rational, rescale};
 
@@ -53,10 +53,10 @@ fn pick<'a>(
     under(p, ranked(tracks), at, |_| true)
 }
 
-pub fn target(p: &Project, selected: &[String], at: i64) -> Option<String> {
+pub fn target(p: &Project, selected: &[ClipId], at: i64) -> Option<ClipId> {
     under(p, ordered(&p.tracks), at, |c| selected.contains(&c.id))
         .or_else(|| pick(p, &p.tracks, at))
-        .map(|c| c.id.clone())
+        .map(|c| c.id)
 }
 
 fn media_frame(p: &Project, m: &Media, fps: Rational, source: i64) -> i64 {
@@ -122,7 +122,7 @@ fn source_in(p: &Project, c: &Clip, fps: Rational, at: i64, depth: usize) -> Res
     source_in(p, under, k.fps, inner, depth + 1)
 }
 
-pub fn source_of(p: &Project, id: &str, at: i64, inner: bool) -> Result<Source> {
+pub fn source_of(p: &Project, id: ClipId, at: i64, inner: bool) -> Result<Source> {
     let c = p
         .clip(id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;

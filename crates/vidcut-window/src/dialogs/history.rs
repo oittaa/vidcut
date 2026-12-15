@@ -13,7 +13,7 @@ use vidcut_commands::steps::{
     since_version,
 };
 use vidcut_commands::{Client, ClientKind};
-use vidcut_project::model::Project;
+use vidcut_project::model::{ClipId, Project};
 use vidcut_project::shared::Shared;
 
 use crate::bridge::PreviewAt;
@@ -121,14 +121,14 @@ impl Spans {
 }
 
 pub(crate) struct Lit {
-    pub(crate) clips: HashSet<String>,
+    pub(crate) clips: HashSet<ClipId>,
     pub(crate) range: Option<(i64, i64)>,
     everywhere: Spans,
     tracks: HashMap<String, Spans>,
 }
 
 impl Lit {
-    fn of(clips: &[String], spans: &[Span]) -> Self {
+    fn of(clips: &[ClipId], spans: &[Span]) -> Self {
         let mut everywhere = Vec::new();
         let mut tracks: HashMap<String, Vec<(i64, i64)>> = HashMap::new();
         for s in spans {
@@ -140,7 +140,7 @@ impl Lit {
         }
         let from = spans.iter().map(|s| s.from).min();
         Self {
-            clips: clips.iter().cloned().collect(),
+            clips: clips.iter().copied().collect(),
             range: from.zip(spans.iter().map(|s| s.to).max()),
             everywhere: Spans::of(everywhere),
             tracks: (tracks.into_iter())

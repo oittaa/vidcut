@@ -8,7 +8,7 @@ use vidcut_project::keyframes::PictureValue;
 use vidcut_project::model::{
     AdaptiveMode, ApplyMode, Background, BackgroundFill, BitmapMask, BlendMode, Blur, BlurClipping,
     BlurFilter, Border, BrushImage, CellShape, CharacterLevelStyling, CharacterShading,
-    CharacterStyle, CharacterStyleKey, Clip, ClipExtend, ClipResizeFilter, ClipScaling,
+    CharacterStyle, CharacterStyleKey, Clip, ClipExtend, ClipId, ClipResizeFilter, ClipScaling,
     ColorSpaceTransform, ColorType, CompositeMode, Composition, Connect, DaySky, DynamicZoom,
     Effect, EffectKeys, EffectKind, EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod,
     FindValues, FitCharacters, FollowerDelayType, FollowerModifier, FollowerOrder, FollowerRange,
@@ -2286,7 +2286,7 @@ fn stabilization_checked(s: &Stabilization) -> Result<Option<Stabilization>> {
 
 pub fn stabilizable(
     p: &Project,
-    id: &str,
+    id: ClipId,
     set: &StabilizationSet,
 ) -> Result<(Vec<vidcut_project::model::Media>, Stabilization)> {
     let (ti, ci) = locate(p, id)?;
@@ -2300,7 +2300,7 @@ pub fn stabilizable(
 
 pub fn stabilized(
     p: &mut Project,
-    id: &str,
+    id: ClipId,
     values: Stabilization,
     s: vidcut_project::stabilize::Steadied,
 ) -> Result<Value> {
@@ -2324,7 +2324,7 @@ pub fn stabilized(
 
 pub fn reframed(
     p: &mut Project,
-    id: &str,
+    id: ClipId,
     moved: vidcut_project::motion::Reframed,
 ) -> Result<Value> {
     let (ti, ci) = locate(p, id)?;
@@ -2499,13 +2499,13 @@ pub(crate) fn changed(old: &Picture, change: &PictureChange) -> Picture {
 
 const NEEDS: &str = "picture.set needs a position, zoom, rotation, anchor, pitch, yaw, flip, crop, crop softness, distortion, switch, Dynamic Zoom, composite mode, opacity, scaling, resize filter, stabilization or follow";
 
-pub fn set(p: &mut Project, ids: &[String], change: &PictureChange, at: Option<i64>) -> Result<()> {
+pub fn set(p: &mut Project, ids: &[ClipId], change: &PictureChange, at: Option<i64>) -> Result<()> {
     if change.is_empty() {
         return Err(Error::usage(NEEDS));
     }
     let mut applied = false;
     let mut missed = false;
-    for id in ids {
+    for &id in ids {
         let (ti, ci) = locate(p, id)?;
         let c = &p.tracks.at(ti).clips[ci];
         takes(p, ti, c)?;
@@ -2609,8 +2609,8 @@ pub fn set(p: &mut Project, ids: &[String], change: &PictureChange, at: Option<i
     Ok(())
 }
 
-pub fn clear(p: &mut Project, ids: &[String], tool: Option<PictureTool>) -> Result<()> {
-    for id in ids {
+pub fn clear(p: &mut Project, ids: &[ClipId], tool: Option<PictureTool>) -> Result<()> {
+    for &id in ids {
         let (ti, ci) = locate(p, id)?;
         let mut c = p.tracks.clip_mut(ti, ci);
         let Some(old) = c.picture.take() else {
@@ -2634,7 +2634,12 @@ pub fn clear(p: &mut Project, ids: &[String], tool: Option<PictureTool>) -> Resu
     Ok(())
 }
 
-pub fn lens_analyzed(p: &mut Project, id: &str, distortion: f64, at: Option<i64>) -> Result<Value> {
+pub fn lens_analyzed(
+    p: &mut Project,
+    id: ClipId,
+    distortion: f64,
+    at: Option<i64>,
+) -> Result<Value> {
     let (ti, ci) = locate(p, id)?;
     let mut c = p.tracks.clip_mut(ti, ci);
     let clamped = distortion.clamp(-Picture::DISTORTION, Picture::DISTORTION);
@@ -2653,7 +2658,7 @@ pub fn lens_analyzed(p: &mut Project, id: &str, distortion: f64, at: Option<i64>
     Ok(json!({ "clip": id, "distortion": clamped }))
 }
 
-pub fn get(p: &Project, id: &str) -> Result<Value> {
+pub fn get(p: &Project, id: ClipId) -> Result<Value> {
     let (ti, ci) = p
         .find_clip(id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;

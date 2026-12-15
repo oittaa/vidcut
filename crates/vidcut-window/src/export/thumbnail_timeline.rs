@@ -4,7 +4,7 @@ use std::sync::Arc;
 use eframe::egui::{self, Rect, RichText, Sense, pos2, vec2};
 use serde_json::json;
 use vidcut_commands::{ClipLabel, Page};
-use vidcut_project::model::{Clip, Media, Project, RenderRange};
+use vidcut_project::model::{Clip, ClipId, Media, Project, RenderRange};
 
 use crate::bridge::PlayerId;
 use crate::color::color_groups::group_items;
@@ -35,7 +35,7 @@ impl Strip {
 struct Thumb {
     number: usize,
     track: String,
-    clip: String,
+    clip: ClipId,
     start: i64,
     end: i64,
     media: String,
@@ -184,7 +184,7 @@ fn thumbs(p: &Project, filtered: bool, now: u64) -> (Vec<Thumb>, Option<u64>) {
             Thumb {
                 number: i + 1,
                 track: t.id.clone(),
-                clip: c.id.clone(),
+                clip: c.id,
                 start: c.start,
                 end: c.end(),
                 media: c.media.clone(),
@@ -239,7 +239,7 @@ impl Workspace {
         let mut action: Option<(Mark, i64, i64)> = None;
         let mut cycle = false;
         let grading = self.desk.page == Page::Color;
-        let takers = |from: &str| targets(list, selected, current, from);
+        let takers = |from: Option<ClipId>| targets(list, selected, current, from);
         let mut apply = None;
         let group = self.current_color_group();
         let clip_mode = self.shown_level().group().is_none();
@@ -340,28 +340,28 @@ impl Workspace {
                         if picture.clicked() {
                             picked = Some((i, ui.input(|input| input.modifiers)));
                         }
-                        if grading && picture.middle_clicked() && !takers(&t.clip).is_empty() {
-                            apply = Some(t.clip.clone());
+                        if grading && picture.middle_clicked() && !takers(Some(t.clip)).is_empty() {
+                            apply = Some(t.clip);
                         }
                         picture.context_menu(|ui| {
                             if grading {
                                 let mut act = None;
-                                version_items(ui, p, (&t.clip, clip_mode), &mut act);
-                                versioning = act.map(|a| (a, t.clip.clone()));
+                                version_items(ui, p, (t.clip, clip_mode), &mut act);
+                                versioning = act.map(|a| (a, t.clip));
                                 ui.separator();
                             }
                             if grading && current == Some(i) {
                                 let mut act = None;
-                                group_items(ui, p, (&t.clip, group.as_deref()), &mut act);
-                                grouping = act.map(|a| (a, t.clip.clone()));
+                                group_items(ui, p, (t.clip, group.as_deref()), &mut act);
+                                grouping = act.map(|a| (a, t.clip));
                                 ui.separator();
                             } else if grading {
-                                let can = !takers(&t.clip).is_empty();
+                                let can = !takers(Some(t.clip)).is_empty();
                                 if ui
                                     .add_enabled(can, egui::Button::new("Apply Grade"))
                                     .clicked()
                                 {
-                                    apply = Some(t.clip.clone());
+                                    apply = Some(t.clip);
                                     ui.close();
                                 }
                                 ui.separator();
@@ -389,15 +389,15 @@ impl Workspace {
         }
         let pick = picked.and_then(|(i, mods)| pick(list, selected, current, at, i, mods));
         let apply = apply.map(|from| {
-            let clips = takers(&from);
+            let clips = takers(Some(from));
             json!({ "from": from, "clips": clips })
         });
-        let grouping = grouping.map(|(act, _)| (act, takers("")));
+        let grouping = grouping.map(|(act, _)| (act, takers(None)));
         let versioning = versioning.map(|(act, clip)| {
-            let all = takers("");
+            let all = takers(None);
             let clips = match all.contains(&clip) {
                 true => all,
-                false => vec![clip.clone()],
+                false => vec![clip],
             };
             (act, (clip, clips))
         });
@@ -444,11 +444,11 @@ impl Workspace {
         let height = tiles::tile_height(PICTURE.y * ctx.pixels_per_point());
         let width = (height as f32 * aspect).round().max(1.0) as u32;
         let key = bridge::TileKey {
-            media: format!("{}@{}", t.clip, t.look),
+            of: bridge::Tiled::Graded(t.clip, t.look.clone()),
             frame: t.start,
             height,
         };
-        kept.want_graded(p, m, (&t.clip, t.start), &key, width)
+        kept.want_graded(p, m, (t.clip, t.start), &key, width)
     }
 
     fn render_clip(&self, a: i64, b: i64) {
@@ -464,22 +464,22 @@ impl Workspace {
         self.send("apply", json!({ "commands": commands }));
     }
 
-    pub(crate) fn strip_targets(&self) -> Vec<String> {
+    pub(crate) fn strip_targets(&self) -> Vec<ClipId> {
         let Some(s) = self.export.strip.as_ref() else {
             return self.color_clip().into_iter().collect();
         };
         let current = top_at(&s.thumbs, self.snap.timeline.position);
-        targets(&s.thumbs, &self.snap.selection.thumbnails, current, "")
+        targets(&s.thumbs, &self.snap.selection.thumbnails, current, None)
     }
 
-    pub(crate) fn selected_strip_clips(&self, p: &Project) -> Vec<String> {
+    pub(crate) fn selected_strip_clips(&self, p: &Project) -> Vec<ClipId> {
         let filter = (p.timeline().map(|t| &t.clip_filter)).filter(|f| !f.is_all());
         let clips = clip_filter::strip(p, filter);
         let current = clip_filter::top_at(&clips, self.snap.timeline.position);
         let selected = &self.snap.selection.thumbnails;
         (clips.iter().enumerate())
             .filter(|(i, (_, c))| current == Some(*i) || selected.contains(&c.id))
-            .map(|(_, (_, c))| c.id.clone())
+            .map(|(_, (_, c))| c.id)
             .collect()
     }
 
@@ -493,28 +493,33 @@ impl Workspace {
         clip_filter::top_at(&all, self.snap.timeline.position).map(|i| all[i].1)
     }
 
-    pub(crate) fn strip_grades(&self) -> Option<(String, Vec<String>)> {
+    pub(crate) fn strip_grades(&self) -> Option<(ClipId, Vec<ClipId>)> {
         if !self.export.strip_focus {
             return None;
         }
         let list = &self.export.strip.as_ref()?.thumbs;
         let current = top_at(list, self.snap.timeline.position)?;
-        let clip = list[current].clip.clone();
+        let clip = list[current].clip;
         let selected = &self.snap.selection.thumbnails;
-        Some((clip, targets(list, selected, Some(current), "")))
+        Some((clip, targets(list, selected, Some(current), None)))
     }
 }
 
-fn targets(list: &[Thumb], selected: &[String], current: Option<usize>, from: &str) -> Vec<String> {
+fn targets(
+    list: &[Thumb],
+    selected: &[ClipId],
+    current: Option<usize>,
+    from: Option<ClipId>,
+) -> Vec<ClipId> {
     (list.iter().enumerate())
         .filter(|(i, t)| current == Some(*i) || selected.contains(&t.clip))
-        .filter(|(_, t)| t.clip != from)
-        .map(|(_, t)| t.clip.clone())
+        .filter(|(_, t)| Some(t.clip) != from)
+        .map(|(_, t)| t.clip)
         .collect()
 }
 
 struct Pick {
-    clips: Vec<String>,
+    clips: Vec<ClipId>,
     seek: Option<i64>,
 }
 
@@ -527,7 +532,7 @@ fn top_at(list: &[Thumb], at: i64) -> Option<usize> {
 
 fn pick(
     list: &[Thumb],
-    selected: &[String],
+    selected: &[ClipId],
     current: Option<usize>,
     at: i64,
     i: usize,
@@ -539,7 +544,7 @@ fn pick(
         (true, false) => {
             let clips = (list.iter())
                 .filter(|o| selected.contains(&o.clip) != (o.clip == t.clip))
-                .map(|o| o.clip.clone())
+                .map(|o| o.clip)
                 .collect();
             Pick { clips, seek: None }
         }
@@ -551,7 +556,7 @@ fn pick(
             let (lo, hi) = (ends.iter().min(), ends.iter().max());
             let clips = (lo.zip(hi).map(|(a, b)| &list[*a..=*b]).unwrap_or_default())
                 .iter()
-                .map(|o| o.clip.clone())
+                .map(|o| o.clip)
                 .collect();
             Pick { clips, seek: None }
         }
@@ -560,7 +565,7 @@ fn pick(
             let land = if inside { at } else { t.start };
             let clips = match top_at(list, land) == Some(i) {
                 true => Vec::new(),
-                false => vec![t.clip.clone()],
+                false => vec![t.clip],
             };
             let seek = (!inside).then_some(t.start);
             Pick { clips, seek }

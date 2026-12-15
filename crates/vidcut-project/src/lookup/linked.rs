@@ -1,29 +1,29 @@
 use std::collections::HashSet;
 
 use crate::lookup::main_index;
-use crate::model::{Clip, Project, TrackKind};
+use crate::model::{Clip, ClipId, Project, TrackKind};
 
 #[derive(Debug, Default)]
 pub struct Parts {
-    pub leads: Vec<String>,
-    pub rest: Vec<(String, String)>,
+    pub leads: Vec<ClipId>,
+    pub rest: Vec<(ClipId, ClipId)>,
 }
 
-pub fn parts(p: &Project, ids: &[String]) -> Parts {
+pub fn parts(p: &Project, ids: &[ClipId]) -> Parts {
     let main = main_index(p);
-    let on_main = |id: &&String| p.find_clip(id).is_some_and(|(ti, _)| ti == main);
+    let on_main = |id: &ClipId| p.find_clip(*id).is_some_and(|(ti, _)| ti == main);
     let mut seen = HashSet::new();
     let mut parts = Parts::default();
-    for id in ids {
-        if !seen.insert(id.clone()) {
+    for &id in ids {
+        if !seen.insert(id) {
             continue;
         }
         let others = p.tied(id);
-        let lead = others.iter().find(on_main).unwrap_or(id).clone();
-        for x in std::iter::once(id).chain(&others) {
-            seen.insert(x.clone());
-            if *x != lead {
-                parts.rest.push((x.clone(), lead.clone()));
+        let lead = others.iter().copied().find(on_main).unwrap_or(id);
+        for x in std::iter::once(id).chain(others) {
+            seen.insert(x);
+            if x != lead {
+                parts.rest.push((x, lead));
             }
         }
         parts.leads.push(lead);
@@ -31,16 +31,16 @@ pub fn parts(p: &Project, ids: &[String]) -> Parts {
     parts
 }
 
-pub fn leads(p: &Project, ids: &[String]) -> Vec<String> {
+pub fn leads(p: &Project, ids: &[ClipId]) -> Vec<ClipId> {
     parts(p, ids).leads
 }
 
-pub fn with_ties(p: &Project, ids: &[String]) -> Vec<String> {
+pub fn with_ties(p: &Project, ids: &[ClipId]) -> Vec<ClipId> {
     let mut seen = HashSet::new();
     let mut all = Vec::new();
-    for id in ids {
-        for x in std::iter::once(id.clone()).chain(p.tied(id)) {
-            if seen.insert(x.clone()) {
+    for &id in ids {
+        for x in std::iter::once(id).chain(p.tied(id)) {
+            if seen.insert(x) {
                 all.push(x);
             }
         }
@@ -48,21 +48,21 @@ pub fn with_ties(p: &Project, ids: &[String]) -> Vec<String> {
     all
 }
 
-pub fn sounds_of(p: &Project, id: &str) -> Vec<String> {
-    let heard = |id: &String| p.clip(id).is_some_and(|c| c.audio.is_some());
+pub fn sounds_of(p: &Project, id: ClipId) -> Vec<ClipId> {
+    let heard = |id: &ClipId| p.clip(*id).is_some_and(|c| c.audio.is_some());
     let silent = p.clip(id).is_some_and(|c| c.audio.is_none());
     let mut tied = if silent { p.tied(id) } else { Vec::new() };
     tied.retain(heard);
     if tied.is_empty() {
-        tied.push(id.to_string());
+        tied.push(id);
     }
     tied
 }
 
-pub fn sounds(p: &Project, ids: &[String]) -> Vec<String> {
+pub fn sounds(p: &Project, ids: &[ClipId]) -> Vec<ClipId> {
     let mut seen = HashSet::new();
-    let heard = ids.iter().flat_map(|id| sounds_of(p, id));
-    heard.filter(|id| seen.insert(id.clone())).collect()
+    let heard = ids.iter().flat_map(|&id| sounds_of(p, id));
+    heard.filter(|&id| seen.insert(id)).collect()
 }
 
 pub fn beside<'a, 'b>(c: &Clip, there: &'b [&'a Clip]) -> &'b [&'a Clip] {
@@ -71,8 +71,8 @@ pub fn beside<'a, 'b>(c: &Clip, there: &'b [&'a Clip]) -> &'b [&'a Clip] {
     &there[from..to.max(from)]
 }
 
-pub fn touching(p: &Project, id: &str) -> Vec<String> {
-    let mut ids = vec![id.to_string()];
+pub fn touching(p: &Project, id: ClipId) -> Vec<ClipId> {
+    let mut ids = vec![id];
     if let Some((ti, ci)) = p.find_clip(id) {
         let clips = p.tracks.at(ti).clips;
         let c = clips.at(ci);
@@ -81,7 +81,7 @@ pub fn touching(p: &Project, id: &str) -> Vec<String> {
             before.filter(|x| x.end() == c.start),
             clips.get(ci + 1).filter(|x| x.start == c.end()),
         ];
-        ids.extend(beside.into_iter().flatten().map(|x| x.id.clone()));
+        ids.extend(beside.into_iter().flatten().map(|x| x.id));
     }
     ids
 }
@@ -116,21 +116,21 @@ pub fn offset(p: &Project, c: &Clip) -> Option<i64> {
     Some(first.1).filter(|&d| d != 0)
 }
 
-pub fn others(p: &Project, id: &str) -> Vec<(String, i64)> {
+pub fn others(p: &Project, id: ClipId) -> Vec<(ClipId, i64)> {
     let Some(c) = p.clip(id).filter(|c| offset(p, c).is_some()) else {
         return Vec::new();
     };
     p.tied(id)
         .into_iter()
         .filter_map(|o| {
-            let x = p.clip(&o)?;
+            let x = p.clip(o)?;
             let d = lag(x, c).filter(|&d| d != 0)?;
             Some((o, d))
         })
         .collect()
 }
 
-pub fn fixes(p: &Project, id: &str) -> Option<[bool; 4]> {
+pub fn fixes(p: &Project, id: ClipId) -> Option<[bool; 4]> {
     let c = p.clip(id)?;
     let d = offset(p, c)?;
     if !c.video {
@@ -139,7 +139,7 @@ pub fn fixes(p: &Project, id: &str) -> Option<[bool; 4]> {
     let sounds = p
         .tied(id)
         .iter()
-        .filter_map(|o| p.clip(o))
+        .filter_map(|&o| p.clip(o))
         .filter(|o| !o.video)
         .count();
     let others = !others(p, id).is_empty();

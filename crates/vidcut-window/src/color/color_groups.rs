@@ -1,7 +1,7 @@
 use eframe::egui;
 use egui_phosphor::regular::CHECK;
 use serde_json::json;
-use vidcut_project::model::Project;
+use vidcut_project::model::{ClipId, Project};
 
 use crate::dialog;
 use crate::workspace::Workspace;
@@ -10,14 +10,14 @@ use vidcut_project::lookup::group_versions;
 
 struct Naming {
     group: Option<String>,
-    clips: Vec<String>,
+    clips: Vec<ClipId>,
     text: String,
     focus: bool,
 }
 
 #[derive(Default)]
 pub(super) struct ColorGroups {
-    seen: Option<String>,
+    seen: Option<ClipId>,
     current: Option<String>,
     naming: Option<Naming>,
     deleting: Option<String>,
@@ -47,7 +47,7 @@ fn ticked(on: bool, text: &str) -> String {
 pub(crate) fn group_items(
     ui: &mut egui::Ui,
     p: &Project,
-    (clip, current): (&str, Option<&str>),
+    (clip, current): (ClipId, Option<&str>),
     act: &mut Option<GroupAct>,
 ) {
     let grouped = (p.clip(clip).and_then(|c| c.color_group.as_deref()))
@@ -127,12 +127,12 @@ impl Workspace {
         Ok(())
     }
 
-    pub(crate) fn group_act(&mut self, act: GroupAct, clips: Vec<String>) {
+    pub(crate) fn group_act(&mut self, act: GroupAct, clips: Vec<ClipId>) {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let grouped: Vec<&String> = (clips.iter())
-            .filter(|id| {
+        let grouped: Vec<ClipId> = (clips.iter().copied())
+            .filter(|&id| {
                 (p.clip(id).and_then(|c| c.color_group.as_deref()))
                     .is_some_and(|g| p.color_group(g).is_some())
             })

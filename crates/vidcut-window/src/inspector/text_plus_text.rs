@@ -3,7 +3,7 @@ use eframe::egui::{self, Pos2, Rect};
 use serde_json::json;
 use vidcut_project::composition::Frames;
 use vidcut_project::letters::Letters;
-use vidcut_project::model::{Clip, Composition, TextPlus, Tool};
+use vidcut_project::model::{Clip, ClipId, Composition, TextPlus, Tool};
 use vidcut_project::rich;
 
 use super::title_text::{Laid, Typing};
@@ -12,7 +12,7 @@ use crate::workspace::Workspace;
 
 #[derive(Debug)]
 struct Typed {
-    clip: String,
+    clip: ClipId,
     node: String,
     text: String,
     typing: Typing,
@@ -144,7 +144,7 @@ impl Workspace {
         };
         let stored = self
             .project()
-            .and_then(|p| p.clip(&typed.clip))
+            .and_then(|p| p.clip(typed.clip))
             .and_then(|c| c.picture.as_ref()?.composition.as_ref())
             .and_then(|c| text_of(c, &typed.node));
         let Some(mut last) = stored.map(|t| t.text) else {
@@ -165,7 +165,7 @@ impl Workspace {
 }
 
 impl crate::inspector::Inspector {
-    pub(crate) fn typed_text_plus(&self, comp: &mut Composition, clip: &str) {
+    pub(crate) fn typed_text_plus(&self, comp: &mut Composition, clip: ClipId) {
         let Some(t) = self.text_plus.typed.as_ref().filter(|t| t.clip == clip) else {
             return;
         };
@@ -187,10 +187,10 @@ impl crate::inspector::Inspector {
             return;
         };
         self.text_plus.typed = Some(Typed {
-            clip: clip.id.clone(),
+            clip: clip.id,
             node: node.to_string(),
             text: rich::escape(&t.text),
-            typing: Typing::node(&format!("{}/{node}", clip.id), press),
+            typing: Typing::node(clip.id, press),
         });
     }
 
@@ -198,7 +198,7 @@ impl crate::inspector::Inspector {
         self.text_plus.typed.is_some()
     }
 
-    pub(super) fn text_plus_selection(&self, clip: &str, node: &str) -> Option<(usize, usize)> {
+    pub(super) fn text_plus_selection(&self, clip: ClipId, node: &str) -> Option<(usize, usize)> {
         self.text_plus
             .typed
             .as_ref()

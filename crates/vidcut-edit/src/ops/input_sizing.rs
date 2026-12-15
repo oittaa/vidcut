@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use vidcut_project::error::{Error, Result};
 use vidcut_project::grade_keys::LAST_PROFILE;
-use vidcut_project::model::{Clip, GradeKeyKind, InputSizing, Picture, Project, Sizing};
+use vidcut_project::model::{Clip, ClipId, GradeKeyKind, InputSizing, Picture, Project, Sizing};
 use vidcut_project::shared::Shared;
 
 use super::grade_keys::KindChange;
@@ -102,7 +102,7 @@ pub(crate) fn checked(s: &InputSizing) -> Result<Option<InputSizing>> {
 
 fn edited<T>(
     p: &mut Project,
-    id: &str,
+    id: ClipId,
     edit: impl FnOnce(&Clip, &mut InputSizing) -> Result<T>,
 ) -> Result<T> {
     let (ti, ci) = locate(p, id)?;
@@ -128,7 +128,7 @@ fn values_at<'a>(c: &Clip, s: &'a mut InputSizing, at: Option<i64>) -> Result<&'
     }
 }
 
-pub fn set(p: &mut Project, id: &str, at: Option<i64>, change: &SizingChange) -> Result<()> {
+pub fn set(p: &mut Project, id: ClipId, at: Option<i64>, change: &SizingChange) -> Result<()> {
     if change.is_empty() {
         return Err(Error::usage(
             "grade.sizing.set needs a pan, tilt, zoom, rotate, width, height, pitch, yaw or flip",
@@ -141,14 +141,14 @@ pub fn set(p: &mut Project, id: &str, at: Option<i64>, change: &SizingChange) ->
     })
 }
 
-pub fn reset(p: &mut Project, id: &str, at: Option<i64>) -> Result<()> {
+pub fn reset(p: &mut Project, id: ClipId, at: Option<i64>) -> Result<()> {
     edited(p, id, |c, s| {
         *values_at(c, s, at)? = Sizing::default();
         Ok(())
     })
 }
 
-pub fn add_key(p: &mut Project, id: &str, at: i64, kind: GradeKeyKind) -> Result<Value> {
+pub fn add_key(p: &mut Project, id: ClipId, at: i64, kind: GradeKeyKind) -> Result<Value> {
     let profile = p.settings.dynamics_profile;
     edited(p, id, |c, s| {
         let frame = c.content_at(at);
@@ -191,7 +191,7 @@ fn picked(c: &Clip, s: &InputSizing, pick: &Pick) -> Result<Vec<i64>> {
     }
 }
 
-pub fn set_keys(p: &mut Project, id: &str, pick: &Pick, change: &KindChange) -> Result<()> {
+pub fn set_keys(p: &mut Project, id: ClipId, pick: &Pick, change: &KindChange) -> Result<()> {
     if *change == KindChange::default() {
         return Err(Error::usage("give `kind`, `start` or `end`"));
     }
@@ -208,7 +208,7 @@ pub fn set_keys(p: &mut Project, id: &str, pick: &Pick, change: &KindChange) -> 
 
 pub fn shift_keys(
     p: &mut Project,
-    id: &str,
+    id: ClipId,
     pick: &Pick,
     (by, to): (Option<i64>, Option<i64>),
 ) -> Result<()> {
@@ -247,7 +247,7 @@ pub fn shift_keys(
     })
 }
 
-pub fn remove_keys(p: &mut Project, id: &str, pick: &Pick) -> Result<()> {
+pub fn remove_keys(p: &mut Project, id: ClipId, pick: &Pick) -> Result<()> {
     edited(p, id, |c, s| {
         let frames = picked(c, s, pick)?;
         s.keys.retain(|k| !frames.contains(&k.frame));

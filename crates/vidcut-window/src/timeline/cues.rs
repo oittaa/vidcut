@@ -3,7 +3,7 @@ use eframe::egui::{
 };
 use serde_json::{Value, json};
 use vidcut_project::looks::{LookKind, Styled};
-use vidcut_project::model::{Cue, Place, Project, SubtitleTrack};
+use vidcut_project::model::{ClipId, Cue, Place, Project, SubtitleTrack};
 use vidcut_project::shared::SharedVec;
 use vidcut_project::speakers::Speakers;
 
@@ -107,7 +107,7 @@ fn in_lane(scale: &Scale, row: Rect, c: &Cue, (lane, count): (usize, usize)) -> 
 struct CuesFrom {
     cues: SharedVec<Cue>,
     shown: bool,
-    picked: Picked,
+    picked: Picked<String>,
     speakers: Speakers,
     lanes: Vec<(usize, usize)>,
     longest: i64,
@@ -173,16 +173,16 @@ fn unlocked(p: &Project, cues: &[String]) -> Vec<String> {
         .collect()
 }
 
-fn unlocked_clips(p: &Project, clips: &[String], at: Option<i64>) -> Vec<String> {
+fn unlocked_clips(p: &Project, clips: &[ClipId], at: Option<i64>) -> Vec<ClipId> {
     clips
         .iter()
-        .filter(|id| {
+        .copied()
+        .filter(|&id| {
             p.find_clip(id).is_some_and(|(t, c)| {
                 let clip = p.tracks.at(t).clips.at(c);
                 !p.tracks.at(t).locked && at.is_none_or(|at| clip.start < at && at < clip.end())
             })
         })
-        .cloned()
         .collect()
 }
 
@@ -211,7 +211,7 @@ pub(super) fn paint_track(
     scale: &Scale,
     t: &SubtitleTrack,
     speakers: &Speakers,
-    selected: &Picked,
+    selected: &Picked<String>,
     compact: bool,
     typing: &[(&str, &str)],
     stage: &mut Stage<'_>,
@@ -690,7 +690,7 @@ impl Workspace {
                 .map(|q| command("subtitles.split", json!({ "cue": q, "at": at })))
                 .collect()
         };
-        let split = |clips: &[String]| command("edit.split", json!({ "at": at, "clips": clips }));
+        let split = |clips: &[ClipId]| command("edit.split", json!({ "at": at, "clips": clips }));
         let commands = if selection.cues.is_empty() {
             vec![split(&selection.clips)]
         } else if selection.clips.is_empty() {

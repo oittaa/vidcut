@@ -2,7 +2,7 @@ use crate::bridge::{self, Fonts};
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Stroke, Vec2, pos2, vec2};
 use serde_json::{Value, json};
 use vidcut_project::lru::Lru;
-use vidcut_project::model::{Clip, Project, Title, TitleKind, TitlePart, TrackKind};
+use vidcut_project::model::{Clip, ClipId, Project, Title, TitleKind, TitlePart, TrackKind};
 use vidcut_project::nesting::Run;
 
 use crate::inspector::title_text::{Laid, Typing};
@@ -26,7 +26,7 @@ enum Hold {
 
 #[derive(Debug, Clone)]
 struct Held {
-    clip: String,
+    clip: ClipId,
     hold: Hold,
     from: Pos2,
     title: Title,
@@ -36,13 +36,13 @@ struct Held {
 
 #[derive(Debug, Default)]
 pub(super) struct Grab {
-    selected: Option<String>,
+    selected: Option<ClipId>,
     held: Option<Held>,
     typing: Option<Typing>,
     typed_shown: Option<Shown>,
     typed_outline: Option<[Pos2; 4]>,
-    landing: Option<(String, Title, std::time::Instant, Title)>,
-    sent: Option<(String, Title)>,
+    landing: Option<(ClipId, Title, std::time::Instant, Title)>,
+    sent: Option<(ClipId, Title)>,
     fonts: Fonts,
     boxes: Lru<(Title, (u32, u32)), [f32; 6], KEPT>,
     letters: Lru<(Title, (u32, u32)), Vec<vidcut_project::letters::Letters>, KEPT>,
@@ -50,7 +50,7 @@ pub(super) struct Grab {
 
 #[derive(Debug, Clone)]
 struct Shown {
-    clip: String,
+    clip: ClipId,
     title: Title,
     corners: [Pos2; 4],
     pivot: Pos2,
@@ -293,32 +293,26 @@ impl Grab {
 }
 
 impl Workspace {
-    pub(crate) fn stored_title(&self, clip: &str) -> Option<Title> {
+    pub(crate) fn stored_title(&self, clip: ClipId) -> Option<Title> {
         self.project()?.clip(clip)?.title.clone()
     }
 
-    fn title_wanted(&self) -> Option<(String, Title)> {
+    fn title_wanted(&self) -> Option<(ClipId, Title)> {
         let g = &self.viewer.title_grab;
         if let Some(h) = &g.held {
-            return Some((h.clip.clone(), h.now.clone()));
+            return Some((h.clip, h.now.clone()));
         }
         if let Some(p) = self.inspector.title_dialog().and_then(|d| d.previewing()) {
             return Some(p);
         }
         let (clip, to, since, from) = g.landing.as_ref()?;
-        landing(to, since.elapsed(), from, &self.stored_title(clip)?)
-            .map(|t| (clip.clone(), t.clone()))
+        landing(to, since.elapsed(), from, &self.stored_title(*clip)?).map(|t| (*clip, t.clone()))
     }
 
-    pub(crate) fn title_landing(&mut self, clip: &str, to: &Title) {
-        self.viewer.title_grab.landing = self.stored_title(clip).map(|from| {
-            (
-                clip.to_string(),
-                to.clone(),
-                std::time::Instant::now(),
-                from,
-            )
-        });
+    pub(crate) fn title_landing(&mut self, clip: ClipId, to: &Title) {
+        self.viewer.title_grab.landing = self
+            .stored_title(clip)
+            .map(|from| (clip, to.clone(), std::time::Instant::now(), from));
     }
 
     pub(crate) fn sync_title_preview(&mut self) {
@@ -405,7 +399,7 @@ impl Workspace {
             );
             let up = vec2(-sin, -cos) * LIFT;
             out.push(Shown {
-                clip: c.id.clone(),
+                clip: c.id,
                 title,
                 corners,
                 pivot,
@@ -505,14 +499,14 @@ impl Workspace {
         let shapes = self.title_shapes(picture);
         let pointer = ui.input(|i| i.pointer.hover_pos());
         let (shift, free) = ui.input(|i| (i.modifiers.shift, i.modifiers.alt));
-        let selected = self.viewer.title_grab.selected.clone();
+        let selected = self.viewer.title_grab.selected;
         let typed = self.viewer.typed_title();
         let grip = |p: Pos2| {
             shapes
                 .iter()
-                .filter(|s| Some(&s.clip) == selected.as_ref())
+                .filter(|s| Some(s.clip) == selected)
                 .chain(&shapes)
-                .filter(|s| Some(&s.clip) != typed.as_ref())
+                .filter(|s| Some(s.clip) != typed)
                 .find_map(|s| Some((s, s.grip(p)?)))
         };
         let cursor = match &self.viewer.title_grab.held {
@@ -532,9 +526,9 @@ impl Workspace {
             && let Some(press) = ui.input(|i| i.pointer.press_origin())
             && let Some((s, hold)) = grip(press)
         {
-            self.viewer.title_grab.selected = Some(s.clip.clone());
+            self.viewer.title_grab.selected = Some(s.clip);
             self.viewer.title_grab.held = Some(Held {
-                clip: s.clip.clone(),
+                clip: s.clip,
                 hold,
                 from: press,
                 title: s.title.clone(),
@@ -555,23 +549,23 @@ impl Workspace {
             )
         {
             self.send("titles.set", params);
-            self.title_landing(&held.clip, &held.now);
-            self.inspector.title_placed(&held.clip, &held.now);
+            self.title_landing(held.clip, &held.now);
+            self.inspector.title_placed(held.clip, &held.now);
         }
         if resp.clicked() {
             let hit = pointer.and_then(|p| shapes.iter().find(|s| s.inside(p)));
-            self.viewer.title_grab.selected = hit.map(|s| s.clip.clone());
+            self.viewer.title_grab.selected = hit.map(|s| s.clip);
         }
         if resp.double_clicked()
             && let Some(p) = pointer
             && let Some((id, part)) = self.hit_title_text(&shapes, picture, p)
-            && Some(&id) != typed.as_ref()
+            && Some(id) != typed
         {
-            self.show_title(&id, false);
+            self.show_title(id, false);
             self.viewer.title_grab.typed_outline = None;
             self.viewer.title_grab.typing = Some(match part {
-                Some(part) => Typing::line(&id, part, Some(p)),
-                None => Typing::new(&id, Some(p)),
+                Some(part) => Typing::line(id, part, Some(p)),
+                None => Typing::new(id, Some(p)),
             });
         }
         let typing = self.title_typing(ui, &shapes, picture);
@@ -630,17 +624,17 @@ impl Workspace {
         shapes: &[Shown],
         picture: Rect,
         p: Pos2,
-    ) -> Option<(String, Option<TitlePart>)> {
+    ) -> Option<(ClipId, Option<TitlePart>)> {
         for s in shapes {
             if s.title.kind == TitleKind::LowerThird {
                 let (letters, size) = self.title_letters_for(&s.title);
                 let frame = (size.0 as f32, size.1 as f32);
                 if letters.iter().any(|b| inside_line(b, picture, frame, p)) || s.inside(p) {
                     let part = pick_part(&letters, picture, frame, p).unwrap_or(TitlePart::Lower);
-                    return Some((s.clip.clone(), Some(part)));
+                    return Some((s.clip, Some(part)));
                 }
             } else if s.inside(p) {
-                return Some((s.clip.clone(), None));
+                return Some((s.clip, None));
             }
         }
         None
@@ -666,7 +660,7 @@ impl Workspace {
             .map(|d| d.text().to_string());
         let s = text
             .as_deref()
-            .and_then(|t| self.viewer.typed_shape(shapes, &clip, t));
+            .and_then(|t| self.viewer.typed_shape(shapes, clip, t));
         let (Some(s), Some(text)) = (s, text) else {
             self.stop_title_text();
             return None;
@@ -689,7 +683,7 @@ impl Workspace {
             return Some((laid, outline, None));
         };
         let shapes = self.title_shapes(picture);
-        let s = self.viewer.typed_shape(&shapes, &clip, &text)?;
+        let s = self.viewer.typed_shape(&shapes, clip, &text)?;
         let (laid, outline) = self.typed_laid(&s, part, picture);
         Some((laid, outline, Some(shapes)))
     }
@@ -741,9 +735,9 @@ impl Workspace {
             return Err("The viewer does not show the timeline".into());
         }
         let at = self.snap.player(crate::bridge::PlayerId::Timeline).position;
-        let shown: Vec<(String, Title)> = showing(&p, at)
+        let shown: Vec<(ClipId, Title)> = showing(&p, at)
             .into_iter()
-            .map(|(c, t)| (c.id.clone(), t))
+            .map(|(c, t)| (c.id, t))
             .collect();
         let (id, title) = self
             .snap
@@ -755,18 +749,18 @@ impl Workspace {
             .cloned()
             .ok_or("No title at the playhead")?;
         self.viewer.picture_grab.tool = None;
-        self.viewer.title_grab.selected = Some(id.clone());
+        self.viewer.title_grab.selected = Some(id);
         self.viewer.title_grab.typed_outline = None;
-        self.show_title(&id, false);
+        self.show_title(id, false);
         self.viewer.title_grab.typing = Some(if title.kind == TitleKind::LowerThird {
             let part = if vidcut_project::rich::plain(&title.text).contains('\n') {
                 TitlePart::Upper
             } else {
                 TitlePart::Lower
             };
-            Typing::line(&id, part, None)
+            Typing::line(id, part, None)
         } else {
-            Typing::new(&id, None)
+            Typing::new(id, None)
         });
         Ok(())
     }
@@ -801,11 +795,11 @@ fn changed(held: &Held, at: i64) -> Option<Value> {
 }
 
 impl crate::viewer::ViewerUi {
-    fn typed_title(&self) -> Option<String> {
-        self.title_grab.typing.as_ref().map(|t| t.clip.clone())
+    fn typed_title(&self) -> Option<ClipId> {
+        self.title_grab.typing.as_ref().map(|t| t.clip)
     }
 
-    fn typed_shape(&mut self, shapes: &[Shown], clip: &str, text: &str) -> Option<Shown> {
+    fn typed_shape(&mut self, shapes: &[Shown], clip: ClipId, text: &str) -> Option<Shown> {
         let g = &mut self.title_grab;
         match shapes.iter().find(|s| s.clip == clip) {
             Some(s) => {
@@ -835,13 +829,13 @@ impl crate::viewer::ViewerUi {
     ) {
         let painter = ui.painter_at(picture);
         let accent = crate::theme::colors().accent;
-        let selected = self.title_grab.selected.as_deref();
+        let selected = self.title_grab.selected;
         let held = self.title_grab.held.as_ref();
         let typed = self.typed_title();
         for s in shapes {
-            let chosen = Some(s.clip.as_str()) == selected;
+            let chosen = Some(s.clip) == selected;
             let hovered = pointer.is_some_and(|p| s.near(p));
-            let typing = Some(&s.clip) == typed.as_ref();
+            let typing = Some(s.clip) == typed;
             if !chosen && !hovered && !typing {
                 continue;
             }

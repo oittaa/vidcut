@@ -5,8 +5,8 @@ use vidcut_project::composition::composition_size;
 use vidcut_project::conform::{self, Rates};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
-    Clip, Generator, Media, Node, Picture, Project, Retime, TimelineSettings, TimelineSpace, Tool,
-    TrackKind, upscale_of,
+    Clip, ClipId, Generator, Media, Node, Picture, Project, Retime, TimelineSettings,
+    TimelineSpace, Tool, TrackKind, upscale_of,
 };
 use vidcut_project::shared::Shared;
 use vidcut_project::tape::TapeEntry;
@@ -18,11 +18,11 @@ use super::plan::{RenderPlan, flatten, flatten_video, output_colors, timeline_co
 use super::video::{VideoPiece, found, image_of, origin_of, push_video, raw_for};
 use vidcut_project::pace::{per_frame, shown_frame};
 
-pub fn composition_alone(p: &Project, clip: &str) -> Result<RenderPlan> {
+pub fn composition_alone(p: &Project, clip: ClipId) -> Result<RenderPlan> {
     alone(p, clip, None, true)
 }
 
-pub fn node_input(p: &Project, clip: &str, node: &str) -> Result<RenderPlan> {
+pub fn node_input(p: &Project, clip: ClipId, node: &str) -> Result<RenderPlan> {
     let input = node_of(p, clip, node)?.input.clone().ok_or_else(|| {
         Error::invalid(format!(
             "{node} of {clip} has no input: a track follows the picture that comes in"
@@ -31,7 +31,7 @@ pub fn node_input(p: &Project, clip: &str, node: &str) -> Result<RenderPlan> {
     alone(p, clip, Some(&input), true)
 }
 
-pub fn node_output(p: &Project, clip: &str, node: &str) -> Result<RenderPlan> {
+pub fn node_output(p: &Project, clip: ClipId, node: &str) -> Result<RenderPlan> {
     let c = p
         .clip(clip)
         .ok_or_else(|| Error::not_found(format!("no clip {clip}")))?;
@@ -47,15 +47,15 @@ pub fn node_output(p: &Project, clip: &str, node: &str) -> Result<RenderPlan> {
     alone(p, clip, (n.tool != Tool::MediaOut).then_some(node), true)
 }
 
-pub fn own_picture(p: &Project, clip: &str) -> Result<RenderPlan> {
+pub fn own_picture(p: &Project, clip: ClipId) -> Result<RenderPlan> {
     alone(p, clip, None, true)
 }
 
-pub fn lens_source(p: &Project, clip: &str) -> Result<RenderPlan> {
+pub fn lens_source(p: &Project, clip: ClipId) -> Result<RenderPlan> {
     alone(p, clip, None, false)
 }
 
-fn node_of<'a>(p: &'a Project, clip: &str, node: &str) -> Result<&'a Node> {
+fn node_of<'a>(p: &'a Project, clip: ClipId, node: &str) -> Result<&'a Node> {
     p.clip(clip)
         .ok_or_else(|| Error::not_found(format!("no clip {clip}")))?
         .picture
@@ -65,7 +65,7 @@ fn node_of<'a>(p: &'a Project, clip: &str, node: &str) -> Result<&'a Node> {
         .ok_or_else(|| Error::not_found(format!("{clip} has no node {node}")))
 }
 
-pub fn with_only<'a>(p: &'a Project, clips: impl IntoIterator<Item = &'a str>) -> Project {
+pub fn with_only(p: &Project, clips: impl IntoIterator<Item = ClipId>) -> Project {
     Project {
         tracks: p.tracks.only(clips),
         ..p.clone()
@@ -74,7 +74,7 @@ pub fn with_only<'a>(p: &'a Project, clips: impl IntoIterator<Item = &'a str>) -
 
 fn alone(
     p: &Project,
-    clip: &str,
+    clip: ClipId,
     input: Option<&str>,
     keep_composition: bool,
 ) -> Result<RenderPlan> {
@@ -101,7 +101,7 @@ fn alone(
     let length = frames.last - frames.first + 1;
     let owner = c
         .adjustment
-        .then(|| alone.tracks.iter().position(|t| t.clip(&c.id).is_some()))
+        .then(|| alone.tracks.iter().position(|t| t.clip(c.id).is_some()))
         .flatten();
     for ti in 0..alone.tracks.len() {
         let mut t = alone.tracks.track_mut(ti);
@@ -143,9 +143,7 @@ fn alone(
     if let Some(r) = rates.filter(|_| c.adjustment) {
         at_rate(p, &mut alone, r);
     }
-    let (from, to) = alone
-        .clip(&c.id)
-        .map_or((0, length), |x| (x.start, x.end()));
+    let (from, to) = alone.clip(c.id).map_or((0, length), |x| (x.start, x.end()));
     let mut plan = flatten_video(&alone, from, to)?;
     plan.bus = 0;
     plan.colors = timeline_colors(p);
@@ -161,19 +159,19 @@ pub struct ClipExport {
     pub source_resolution: bool,
 }
 
-pub fn flatten_clip(p: &Project, clip: &str) -> Result<RenderPlan> {
+pub fn flatten_clip(p: &Project, clip: ClipId) -> Result<RenderPlan> {
     flatten_clip_with(p, clip, ClipExport::default())
 }
 
-pub fn flatten_clip_with(p: &Project, clip: &str, opts: ClipExport) -> Result<RenderPlan> {
+pub fn flatten_clip_with(p: &Project, clip: ClipId, opts: ClipExport) -> Result<RenderPlan> {
     let c = p
         .any_clip(clip)
         .ok_or_else(|| Error::not_found(format!("no clip {clip}")))?
         .clone();
     let linked = c.link.into_iter().flat_map(|link| p.tracks.linked(link));
-    let linked = linked.map(|(_, x)| x.id.clone());
-    let parts: HashSet<String> = std::iter::once(c.id.clone()).chain(linked).collect();
-    let places = parts.iter().flat_map(|id| p.tracks.places_of(id));
+    let linked = linked.map(|(_, x)| x.id);
+    let parts: HashSet<ClipId> = std::iter::once(c.id).chain(linked).collect();
+    let places = parts.iter().flat_map(|&id| p.tracks.places_of(id));
     let pictures = places.filter(|at| at.layer == 0);
     let pictures = pictures.filter(|at| p.tracks.at(at.track).kind == TrackKind::Video);
     let owner = pictures.map(|at| at.track).min();
@@ -187,8 +185,8 @@ pub fn flatten_clip_with(p: &Project, clip: &str, opts: ClipExport) -> Result<Re
     let upper = upper
         .flat_map(|row| row.within(c.start, c.end()))
         .filter(|x| x.adjustment || x.title.is_some() || x.generates());
-    let kept = parts.iter().chain(upper.map(|x| &x.id));
-    let mut alone = with_only(p, kept.map(String::as_str));
+    let kept = parts.iter().copied().chain(upper.map(|x| x.id));
+    let mut alone = with_only(p, kept);
     if opts.source_resolution
         && let Some(v) = p.media(&c.media).and_then(|m| m.info.video.as_ref())
     {
@@ -197,12 +195,12 @@ pub fn flatten_clip_with(p: &Project, clip: &str, opts: ClipExport) -> Result<Re
     for ti in 0..alone.tracks.len() {
         let mut t = alone.tracks.track_mut(ti);
         if over(ti) {
-            let kept: HashSet<String> = (t.view().clips.iter()).map(|x| x.id.clone()).collect();
-            let has = |id: &Option<String>| id.as_deref().is_some_and(|id| kept.contains(id));
+            let kept: HashSet<ClipId> = (t.view().clips.iter()).map(|x| x.id).collect();
+            let has = |id: Option<ClipId>| id.is_some_and(|id| kept.contains(&id));
             t.transitions.retain(|tr| {
-                (tr.from.is_none() || has(&tr.from))
-                    && (tr.to.is_none() || has(&tr.to))
-                    && (has(&tr.from) || has(&tr.to))
+                (tr.from.is_none() || has(tr.from))
+                    && (tr.to.is_none() || has(tr.to))
+                    && (has(tr.from) || has(tr.to))
             });
         } else {
             t.transitions.clear();
@@ -213,7 +211,7 @@ pub fn flatten_clip_with(p: &Project, clip: &str, opts: ClipExport) -> Result<Re
         at_own_rate(p, &mut alone, &c, r);
     }
     let (a, b) = alone
-        .any_clip(&c.id)
+        .any_clip(c.id)
         .map_or((c.start, c.end()), |x| (x.start, x.end()));
     let (mut plan, _) = super::plan::colored(&alone, (a, b), p.height(), false)?;
     if let (Some(r), Some(g)) = (rates, plan.timeline_grade.as_mut()) {
@@ -228,7 +226,7 @@ pub fn flatten_clip_with(p: &Project, clip: &str, opts: ClipExport) -> Result<Re
         .name
         .clone()
         .or_else(|| p.media(&c.media).map(|m| stem(&m.name)))
-        .unwrap_or_else(|| c.id.clone());
+        .unwrap_or_else(|| c.id.to_string());
     Ok(plan)
 }
 
@@ -275,7 +273,7 @@ pub fn generator_tape(p: &Project, generator: &Generator, a: i64, b: i64) -> Res
         t.video_enabled = true;
     }
     let clip = vidcut_project::model::block_clip(
-        String::from("generator"),
+        ClipId::default(),
         (0, b),
         None,
         Some(generator.clone()),
@@ -296,14 +294,14 @@ pub fn generator_tape(p: &Project, generator: &Generator, a: i64, b: i64) -> Res
     Ok(plan)
 }
 
-pub fn sound_alone(p: &Project, clip: &str) -> Result<RenderPlan> {
+pub fn sound_alone(p: &Project, clip: ClipId) -> Result<RenderPlan> {
     let c = p
         .clip(clip)
         .ok_or_else(|| Error::not_found(format!("no clip {clip}")))?
         .clone();
-    let parts: Vec<&Clip> = std::iter::once(c.id.clone())
-        .chain(p.tied(&c.id))
-        .filter_map(|id| p.clip(&id))
+    let parts: Vec<&Clip> = std::iter::once(c.id)
+        .chain(p.tied(c.id))
+        .filter_map(|id| p.clip(id))
         .filter(|x| x.audio.is_some())
         .collect();
     if parts.is_empty() {
@@ -311,7 +309,7 @@ pub fn sound_alone(p: &Project, clip: &str) -> Result<RenderPlan> {
     }
     let from = parts.iter().map(|x| x.start).min().unwrap_or(0).max(0);
     let to = parts.iter().map(|x| x.end()).max().unwrap_or(0);
-    let mut alone = with_only(p, parts.iter().map(|x| x.id.as_str()));
+    let mut alone = with_only(p, parts.iter().map(|x| x.id));
     for ti in 0..alone.tracks.len() {
         let mut t = alone.tracks.track_mut(ti);
         t.transitions.clear();
@@ -362,11 +360,11 @@ pub fn sound_alone(p: &Project, clip: &str) -> Result<RenderPlan> {
     Ok(plan)
 }
 
-pub fn clip_frame(p: &Project, clip: &str, at: i64) -> Result<VideoPiece> {
+pub fn clip_frame(p: &Project, clip: ClipId, at: i64) -> Result<VideoPiece> {
     frame_alone(p, clip, at, |_| None)
 }
 
-pub fn graded_frame(p: &Project, clip: &str, at: i64) -> Result<VideoPiece> {
+pub fn graded_frame(p: &Project, clip: ClipId, at: i64) -> Result<VideoPiece> {
     frame_alone(p, clip, at, |picture| {
         Some(Shared::new(Picture {
             grade: Some(picture?.into_inner().grade?),
@@ -377,7 +375,7 @@ pub fn graded_frame(p: &Project, clip: &str, at: i64) -> Result<VideoPiece> {
 
 fn frame_alone(
     p: &Project,
-    clip: &str,
+    clip: ClipId,
     at: i64,
     kept: fn(Option<Shared<Picture>>) -> Option<Shared<Picture>>,
 ) -> Result<VideoPiece> {

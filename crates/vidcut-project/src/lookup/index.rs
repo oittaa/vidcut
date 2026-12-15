@@ -1,14 +1,14 @@
 use serde::Serialize;
 
 use crate::lookup::clip_markers;
-use crate::model::{Clip, Marker, Project, TrackKind};
+use crate::model::{Clip, ClipId, Marker, Project, TrackKind};
 use crate::preferences::IndexColumn;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct IndexRow {
     pub number: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub clip: Option<String>,
+    pub clip: Option<ClipId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transition: Option<String>,
     pub start: i64,
@@ -77,7 +77,7 @@ pub struct MarkerRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub track: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub clip: Option<String>,
+    pub clip: Option<ClipId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub media: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -146,7 +146,7 @@ pub fn marker_rows(p: &Project, color: Option<&str>, include_clips: bool) -> Vec
                             end_tc: p.timecode(on.end),
                             duration_tc: p.length_timecode(duration),
                             track: Some(t.id.clone()),
-                            clip: Some(c.id.clone()),
+                            clip: Some(c.id),
                             media: media_frame.map(|_| c.media.clone()),
                             source_frame: media_frame,
                         },

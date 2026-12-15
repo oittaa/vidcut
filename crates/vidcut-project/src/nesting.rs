@@ -155,8 +155,8 @@ pub fn end_of(whole: &Tracks) -> i64 {
         let list = &t.head.transitions;
         let near = t.clips.within(last - list.reach(), i64::MAX);
         near.into_iter().flat_map(|c| {
-            let out = |x: &&Transition| x.to.is_none() && x.from.as_ref() == Some(&c.id);
-            list.on(&c.id).filter(out).map(|x| c.end() + x.after)
+            let out = |x: &&Transition| x.to.is_none() && x.from == Some(c.id);
+            list.on(c.id).filter(out).map(|x| c.end() + x.after)
         })
     });
     fades.fold(last, i64::max)

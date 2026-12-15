@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use vidcut_project::model::ClipId;
 use vidcut_project::playback::{Glide, Levels, LoudnessMeter, StripMeter, SubtitleView};
 
 use vidcut_plan::render::{RenderPlan, Sound};
@@ -279,7 +280,7 @@ pub(crate) struct Shared {
     levels: Mutex<std::collections::VecDeque<Level>>,
     loudness: Mutex<Option<LoudnessMeter>>,
     pub(crate) subtitles: subtitles::Subtitles,
-    placing: Mutex<Vec<(String, vidcut_project::model::Picture)>>,
+    placing: Mutex<Vec<(ClipId, vidcut_project::model::Picture)>>,
     grading: Mutex<Option<vidcut_project::model::Grade>>,
 }
 
@@ -1338,7 +1339,7 @@ impl Player {
         }
     }
 
-    pub fn preview_pictures(&self, pictures: Vec<(String, vidcut_project::model::Picture)>) {
+    pub fn preview_pictures(&self, pictures: Vec<(ClipId, vidcut_project::model::Picture)>) {
         *lock(&self.shared.placing) = pictures;
     }
 

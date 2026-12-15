@@ -194,7 +194,7 @@ pub(super) fn typed(text: &str, fps: Rational, in_frames: bool) -> Option<i64> {
 fn with_sound(p: &Project, track: TrackRef, at: i64) -> Option<(Transition, bool)> {
     let t = p.track(&track.id())?;
     let x = geometry::track_transition(p, t, at)?;
-    let sound = track.audio || bridge::ask().sound_paired(p, x.from.as_deref(), x.to.as_deref());
+    let sound = track.audio || bridge::ask().sound_paired(p, x.from, x.to);
     Some((x.clone(), sound))
 }
 
@@ -813,15 +813,15 @@ mod tests {
 
     #[test]
     fn realigning_a_wipe_keeps_it_a_wipe() {
-        use vidcut_project::model::{EdgeWipe, Transition};
+        use vidcut_project::model::{ClipId, EdgeWipe, Transition};
         let wipe = EdgeWipe {
             angle: 90,
             ..EdgeWipe::PLAIN
         };
         let x = Transition {
             id: "t1".into(),
-            from: Some("c1".into()),
-            to: Some("c2".into()),
+            from: Some(ClipId::new(1)),
+            to: Some(ClipId::new(2)),
             before: 10,
             after: 10,
             otio: vidcut_project::transitions::wipe_otio(&wipe, 20).into(),
@@ -867,7 +867,7 @@ mod tests {
 
     #[test]
     fn realigning_an_audio_cross_fade_keeps_its_mixed_curves() {
-        use vidcut_project::model::{AudioTransition, FadeGain, Transition};
+        use vidcut_project::model::{AudioTransition, ClipId, FadeGain, Transition};
         let mixed = AudioTransition::CrossFade {
             curve: FadeGain::Plus3Db,
             fade_in: Some(FadeGain::ZeroDb),
@@ -875,8 +875,8 @@ mod tests {
         };
         let x = Transition {
             id: "t1".into(),
-            from: Some("c1".into()),
-            to: Some("c2".into()),
+            from: Some(ClipId::new(1)),
+            to: Some(ClipId::new(2)),
             before: 12,
             after: 12,
             otio: vidcut_project::transitions::cross_fade_otio(mixed).into(),
