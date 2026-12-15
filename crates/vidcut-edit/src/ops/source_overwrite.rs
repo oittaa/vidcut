@@ -179,7 +179,7 @@ fn first_where<'a>(
     file: &Range<i64>,
     test: impl Fn(&Clip) -> bool,
 ) -> Option<&'a Clip> {
-    l.p.tracks
+    l.p.tracks()
         .every_clip()
         .find(|c| meets(l, c, file) && test(c))
 }
@@ -200,7 +200,7 @@ fn by_marks<'a>(
 fn by_playhead<'a>(l: Lining<'a>, file: &Range<i64>, at: i64) -> Option<&'a Clip> {
     let on = |kind: TrackKind| -> Option<&'a Clip> {
         let mut clips =
-            l.p.tracks
+            l.p.tracks()
                 .iter()
                 .filter(|t| t.kind == kind)
                 .flat_map(|t| t.every_clip().map(move |c| (t, c)));
@@ -230,7 +230,7 @@ pub(crate) fn file_start_at(
 
 fn at_playhead<'a>(l: Lining<'a>, file: &Range<i64>, at: i64) -> Option<&'a Clip> {
     let here = |kind: TrackKind| {
-        l.p.tracks
+        l.p.tracks()
             .iter()
             .filter(move |t| t.kind == kind)
             .flat_map(TrackView::every_clip)
@@ -279,7 +279,7 @@ pub fn source_overwrite(
         ),
         _ => None,
     };
-    if !p.tracks.has_clips() {
+    if !p.tracks().has_clips() {
         return Err(Error::invalid("The timeline is empty"));
     }
     let group = match (by_group, m, k) {
@@ -302,7 +302,7 @@ pub fn source_overwrite(
     let base = o.floor() as i64;
     let whole = base..base + frames;
     let part = base + src.range.0..base + src.range.1;
-    let marks = (p.marks.mark_in, p.marks.mark_out);
+    let marks = (p.marks().mark_in, p.marks().mark_out);
     let reference = match marks {
         (None, None) => match lining {
             SourceLining::Grid => {
@@ -392,21 +392,21 @@ pub fn source_overwrite(
             },
         )?);
     }
-    let (tracks_before, timeline_end) = (p.tracks.len(), p.end());
+    let (tracks_before, timeline_end) = (p.tracks().len(), p.end());
     let ti = if clips[0].video {
         track_above(p, start, end)
     } else {
         new_sound_track(p, &clips[0])
     };
     unlocked(p, ti)?;
-    let stops_at_end = clips[0].video && p.tracks.len() > tracks_before;
+    let stops_at_end = clips[0].video && p.tracks().len() > tracks_before;
     let mut ids = Vec::with_capacity(kept.len());
     for (clip, range) in clips.into_iter().zip(&kept) {
         ids.extend(put(p, ti, vec![clip], place(*range), src)?);
     }
     Ok(Placed {
         clip: ids.swap_remove(0),
-        track: p.tracks.at(ti).id.clone(),
+        track: p.tracks().at(ti).id.clone(),
         reference,
         playhead: if stops_at_end && lining != SourceLining::Grid {
             end.min(timeline_end)

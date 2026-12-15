@@ -42,7 +42,7 @@ fn own_pictures(
     }
     let mut rows = Vec::new();
     for t in p
-        .tracks
+        .tracks()
         .iter()
         .filter(|t| track.is_none_or(|id| *id == t.id))
     {
@@ -97,13 +97,13 @@ pub(crate) fn query(
             "rev": p.rev,
             "settings": p.settings,
             "media": p.pool_media().count(),
-            "clips": p.tracks.every_clip().count(),
-            "tracks": p.tracks.iter().map(|t| &t.head.id).collect::<Vec<_>>(),
+            "clips": p.tracks().every_clip().count(),
+            "tracks": p.tracks().iter().map(|t| &t.head.id).collect::<Vec<_>>(),
             "duration": p.end(),
             "duration_tc": tc(p.end()),
-            "marks": p.marks,
-            "markers": p.markers.len(),
-            "subtitles": p.subtitles.iter().map(|t| json!({
+            "marks": p.marks(),
+            "markers": p.markers().len(),
+            "subtitles": p.subtitles().iter().map(|t| json!({
                 "track": t.id, "name": t.display_name(), "cues": t.cues.len(), "shown": t.shown,
             })).collect::<Vec<_>>(),
             "bins": p.bins,
@@ -197,7 +197,7 @@ pub(crate) fn query(
         Request::Timeline(TimelineCommand::TimelineAt { at }) => {
             let at = resolve(p, at, playhead)?;
             let items: Vec<Value> = p
-                .tracks
+                .tracks()
                 .iter()
                 .flat_map(|t| t.rows().map(move |row| (t, row)))
                 .filter_map(|(t, row)| Some((t, row.under(at)?)))
@@ -252,7 +252,7 @@ pub(crate) fn query(
             )
         }
         Request::Timeline(TimelineCommand::TrackList {}) => json!(
-            p.tracks
+            p.tracks()
                 .iter()
                 .map(|t| {
                     let mut v = json!({
@@ -302,7 +302,7 @@ pub(crate) fn query(
                     }
                     v
                 })
-                .chain(p.subtitles.iter().map(|t| {
+                .chain(p.subtitles().iter().map(|t| {
                     json!({
                         "id": t.id, "kind": "subtitle", "cues": t.cues.len(),
                         "locked": t.locked, "shown": t.shown, "name": t.display_name(),
@@ -432,7 +432,7 @@ pub(crate) fn query(
                     p.subtitle_track(id)
                         .ok_or_else(|| Error::not_found(format!("no subtitle track {id}")))?,
                 ],
-                None => p.subtitles.iter().collect(),
+                None => p.subtitles().iter().collect(),
             };
             json!(
                 tracks
@@ -634,7 +634,7 @@ pub(crate) fn query(
                 None => (0, i64::MAX),
             };
             let cues = vidcut_project::subtitles::collect(p, ti, span, timecode.unwrap_or(true));
-            let t = &p.subtitles[ti];
+            let t = &p.subtitles()[ti];
             let written = vidcut_project::subtitles::write(
                 &cues,
                 format,
@@ -722,7 +722,7 @@ pub(crate) fn query(
                 ops::check_marker_color(c)?;
             }
             let c = p
-                .tracks
+                .tracks()
                 .iter()
                 .flat_map(|t| t.every_clip())
                 .find(|c| c.id == *clip_id)
@@ -749,7 +749,7 @@ pub(crate) fn query(
                 ops::check_marker_color(c)?;
             }
             json!(
-                p.markers
+                p.markers()
                     .iter()
                     .filter(|k| color.as_deref().is_none_or(|want| k.color == want))
                     .map(|k| {
@@ -827,7 +827,7 @@ pub(crate) fn query(
                 }
                 v
             };
-            let mut out = pairs(&p.marks, &mark);
+            let mut out = pairs(p.marks(), &mark);
             if let Some(media) = media {
                 let m = p
                     .pooled(media)
@@ -1295,7 +1295,7 @@ pub(crate) fn query(
                     }
                 }
             }
-            for c in p.subtitles.iter().flat_map(|t| t.cues.iter()) {
+            for c in p.subtitles().iter().flat_map(|t| t.cues.iter()) {
                 let Some(person) = &c.speaker else { continue };
                 match people.iter_mut().find(|(k, ..)| k == person) {
                     Some((_, _, _, cues, _, _)) => *cues += 1,
@@ -1368,7 +1368,7 @@ pub(super) fn measured_range(
 ) -> Result<(i64, i64)> {
     let (a, b) = match range {
         Some(r) => ctx(p, playhead).range(r)?,
-        None => match (p.marks.mark_in, p.marks.mark_out) {
+        None => match (p.marks().mark_in, p.marks().mark_out) {
             (Some(a), Some(b)) => (a, b),
             _ => (0, p.end()),
         },
@@ -1600,7 +1600,7 @@ pub(crate) fn clip_json(p: &Project, c: &Clip, media: Option<&Media>, track: &st
 pub(super) fn timeline_json(p: &Project, a: i64, b: i64) -> Value {
     let fps = p.fps();
     let tracks: Vec<Value> = p
-        .tracks
+        .tracks()
         .iter()
         .map(|t| {
             let mut items = Vec::new();
@@ -1692,8 +1692,8 @@ pub(super) fn timeline_json(p: &Project, a: i64, b: i64) -> Value {
         "end": b,
         "duration": p.end(),
         "duration_tc": p.timecode(p.end()),
-        "marks": p.marks,
-        "markers": p.markers,
+        "marks": p.marks(),
+        "markers": p.markers(),
     });
     v["tracks"] = Value::Array(tracks);
     if !p.compound_path.is_empty() {

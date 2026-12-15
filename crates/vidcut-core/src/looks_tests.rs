@@ -130,7 +130,7 @@ fn a_look_sets_a_subtitle_tracks_style() {
     f.ok(json!({"method": "track.add", "params": {"kind": "subtitle"}}));
     f.ok(json!({"method": "track.set", "params": {"track": "S1", "look": "big yellow"}}));
     assert_eq!(
-        f.editor.project().subtitles[0].style.color.as_deref(),
+        f.editor.project().subtitles()[0].style.color.as_deref(),
         Some("#ffff00")
     );
 }

@@ -32,7 +32,7 @@ fn extent(c: &Clip) -> (i64, i64) {
 }
 
 fn span_of(p: &Project, ids: &HashSet<ClipId>) -> (i64, i64) {
-    p.tracks
+    p.tracks()
         .every_clip()
         .filter(|c| ids.contains(&c.id))
         .map(extent)
@@ -51,7 +51,7 @@ fn free_below(t: TrackView<'_>, (a, b): (i64, i64)) -> bool {
 
 fn lift(p: &mut Project, ids: &HashSet<ClipId>, kind: TrackKind, first: i64) -> Tracks {
     let order = p.tracks_of(kind);
-    let selected = |&i: &usize| holds(p.tracks.at(i), ids);
+    let selected = |&i: &usize| holds(p.tracks().at(i), ids);
     let (Some(lowest), Some(highest)) = (
         order.iter().position(selected),
         order.iter().rposition(selected),
@@ -60,7 +60,7 @@ fn lift(p: &mut Project, ids: &HashSet<ClipId>, kind: TrackKind, first: i64) -> 
     };
     let mut lifted = Tracks::default();
     for (n, &i) in order[lowest..=highest].iter().enumerate() {
-        let mut track = p.tracks.track_mut(i);
+        let mut track = p.tracks_mut().track_mut(i);
         let id = format!("{}{}", tracks::prefix(kind), n + 1);
         let mut inner = Track::new(id, kind);
         inner.format = track.format;
@@ -95,8 +95,8 @@ pub fn sound_tracks(whole: &Tracks) -> Tracks {
 }
 
 fn picture_target(p: &mut Project, lowest: usize, span: (i64, i64)) -> String {
-    if free(p.tracks.at(lowest), span) {
-        return p.tracks.at(lowest).id.clone();
+    if free(p.tracks().at(lowest), span) {
+        return p.tracks().at(lowest).id.clone();
     }
     tracks::insert_at(p, TrackKind::Video, lowest + 1)
 }
@@ -104,15 +104,18 @@ fn picture_target(p: &mut Project, lowest: usize, span: (i64, i64)) -> String {
 fn sound_target(p: &mut Project, lowest: Option<String>, span: (i64, i64)) -> String {
     let order = p.tracks_of(TrackKind::Audio);
     let from = lowest
-        .and_then(|id| order.iter().position(|&i| p.tracks.at(i).id == id))
+        .and_then(|id| order.iter().position(|&i| p.tracks().at(i).id == id))
         .unwrap_or(0);
     if let Some(&i) = order.get(from)
-        && free_below(p.tracks.at(i), span)
+        && free_below(p.tracks().at(i), span)
     {
-        return p.tracks.at(i).id.clone();
+        return p.tracks().at(i).id.clone();
     }
-    match order[from..].iter().find(|&&i| free(p.tracks.at(i), span)) {
-        Some(&i) => p.tracks.at(i).id.clone(),
+    match order[from..]
+        .iter()
+        .find(|&&i| free(p.tracks().at(i), span))
+    {
+        Some(&i) => p.tracks().at(i).id.clone(),
         None => tracks::add_track(p, TrackKind::Audio),
     }
 }
@@ -122,7 +125,7 @@ fn given_name(p: &Project, name: Option<&str>) -> String {
         Some(n) => n.to_string(),
         None => {
             let made = p
-                .tracks
+                .tracks()
                 .every_clip()
                 .filter(|c| c.video && c.compound.is_some())
                 .count();
@@ -199,8 +202,8 @@ pub(crate) fn landed(p: &mut Project, ids: Vec<ClipId>, src: &Source) -> Result<
     for &id in &ids {
         let (ti, ci) = locate(p, id)?;
         blocks.push((
-            p.tracks.at(ti).id.clone(),
-            p.tracks.clips_mut(ti).remove(ci),
+            p.tracks().at(ti).id.clone(),
+            p.tracks_mut().clips_mut(ti).remove(ci),
         ));
     }
     spread_blocks(p, blocks, src)
@@ -232,9 +235,10 @@ pub(crate) fn spread_blocks(
     }
     vidcut_project::transitions::prune(p);
     while p.tracks_of(TrackKind::Audio).len() > audio
-        && (p.tracks.last()).is_some_and(|t| t.kind == TrackKind::Audio && !t.has_clips())
+        && (p.tracks().last()).is_some_and(|t| t.kind == TrackKind::Audio && !t.has_clips())
     {
-        p.tracks.remove(p.tracks.len() - 1);
+        let last = p.tracks().len() - 1;
+        p.tracks_mut().remove(last);
     }
     if made.is_empty() {
         return Err(Error::invalid(
@@ -267,7 +271,7 @@ pub fn set_marks(
     let held = p.compound_sheet(k).marks;
     let marks = super::merged_marks(held, part, mark_in, mark_out, frames, &k.name)?;
     match open {
-        true => p.marks = marks.clone(),
+        true => *p.marks_mut() = marks.clone(),
         false => p.compound_mut(id).expect("found above").marks = marks.clone(),
     }
     Ok(marks)
@@ -297,8 +301,8 @@ pub fn placeable(p: &Project, id: &str) -> Result<i64> {
 }
 
 fn cut_every_track(p: &mut Project, points: [i64; 2]) {
-    for ti in 0..p.tracks.len() {
-        if p.tracks.at(ti).locked {
+    for ti in 0..p.tracks().len() {
+        if p.tracks().at(ti).locked {
             continue;
         }
         super::layers::each_row(p, ti, |p| {
@@ -326,11 +330,11 @@ pub fn nest_range(
     let within = |c: &Clip| c.start < b && c.end() > a;
     let locked = |t: TrackView<'_>| t.locked && t.every_clip().any(within);
     if !p
-        .tracks
+        .tracks()
         .iter()
         .any(|t| !t.locked && t.every_clip().any(within))
     {
-        return Err(Error::invalid(if p.tracks.iter().any(locked) {
+        return Err(Error::invalid(if p.tracks().iter().any(locked) {
             "the clips between In and Out are on locked tracks"
         } else {
             "no clips between In and Out"
@@ -338,7 +342,7 @@ pub fn nest_range(
     }
     cut_every_track(p, [a, b]);
     let ids: HashSet<ClipId> = p
-        .tracks
+        .tracks()
         .iter()
         .filter(|t| !t.locked)
         .flat_map(TrackView::every_clip)
@@ -362,12 +366,12 @@ fn build(
     let lowest_picture = p
         .tracks_of(TrackKind::Video)
         .into_iter()
-        .find(|&i| holds(p.tracks.at(i), ids));
+        .find(|&i| holds(p.tracks().at(i), ids));
     let lowest_sound = p
         .tracks_of(TrackKind::Audio)
         .into_iter()
-        .find(|&i| holds(p.tracks.at(i), ids))
-        .map(|i| p.tracks.at(i).id.clone());
+        .find(|&i| holds(p.tracks().at(i), ids))
+        .map(|i| p.tracks().at(i).id.clone());
     let mut whole = lift(p, ids, TrackKind::Video, span.0);
     whole.append(lift(p, ids, TrackKind::Audio, span.0));
     let (picture, sound) = (picture_tracks(&whole), sound_tracks(&whole));
@@ -497,7 +501,7 @@ fn target(
             false
         }
         Lay::InPlace => {
-            let t = p.tracks.at(ti);
+            let t = p.tracks().at(ti);
             let fits = free(t, span) || (host == Some(n) && free_below(t, span));
             if !fits {
                 tracks::insert_at(p, inner.kind, ti);
@@ -505,8 +509,8 @@ fn target(
             !fits
         }
     };
-    if made || p.tracks.at(ti).number() > had {
-        p.tracks.head_mut(ti).format = inner.format;
+    if made || p.tracks().at(ti).number() > had {
+        p.tracks_mut().head_mut(ti).format = inner.format;
     }
     Ok(ti)
 }
@@ -535,10 +539,10 @@ fn shows(inner: TrackView<'_>, parts: &[Clip]) -> bool {
 
 fn row_over(p: &mut Project, ti: usize, below: usize, clips: &[Clip]) -> usize {
     let k = below + 1;
-    let open = (p.tracks.at(ti).row(k))
+    let open = (p.tracks().at(ti).row(k))
         .is_some_and(|row| clips.iter().all(|c| !row.any_within(c.start, c.end())));
     if !open {
-        p.tracks.track_mut(ti).insert_layer(below, Vec::new());
+        p.tracks_mut().track_mut(ti).insert_layer(below, Vec::new());
     }
     k
 }
@@ -578,7 +582,7 @@ fn put_back(
                 }
             }
             made.push(y.id);
-            p.tracks.row_mut(ti, at).place(y);
+            p.tracks_mut().row_mut(ti, at).place(y);
         }
     }
     for x in &inner.transitions {
@@ -589,14 +593,14 @@ fn put_back(
             }
         }
         if fresh
-            || p.tracks
+            || p.tracks()
                 .iter()
                 .flat_map(|t| &t.head.transitions)
                 .any(|t| t.id == x.id)
         {
             x.id = p.alloc_transition_id();
         }
-        p.tracks.head_mut(ti).transitions.push(x);
+        p.tracks_mut().head_mut(ti).transitions.push(x);
     }
 }
 
@@ -614,8 +618,8 @@ pub fn unnest(
     for &x in &parts {
         let (ti, ci) = locate(p, x)?;
         hosts.push((
-            p.tracks.at(ti).id.clone(),
-            p.tracks.clips_mut(ti).remove(ci),
+            p.tracks().at(ti).id.clone(),
+            p.tracks_mut().clips_mut(ti).remove(ci),
         ));
     }
     let lead = hosts.iter().find(|(_, c)| c.video).unwrap_or(&hosts[0]);
@@ -802,8 +806,8 @@ fn spread(
             .map_or(ElasticWave::Voice, |a| a.elastic_wave)
     });
     for &id in &made {
-        if let Some(at) = p.tracks.find(id) {
-            let mut c = p.tracks.edit(at);
+        if let Some(at) = p.tracks().find(id) {
+            let mut c = p.tracks_mut().edit(at);
             links.clip(&mut c);
             if let (true, Some(w), Some(a)) = (keyed(&c), mode, c.audio.as_mut())
                 && a.elastic_wave.is_off()
@@ -853,14 +857,14 @@ fn spread_subtitles(
         if mapped.is_empty() {
             continue;
         }
-        let any_shown = p.subtitles.iter().any(|t| t.shown);
+        let any_shown = p.subtitles().iter().any(|t| t.shown);
         let mut fresh_track = false;
-        let si = if next_slot >= p.subtitles.len() {
-            while p.subtitles.len() <= next_slot {
-                super::subtitles::add_track(p, None);
-                p.subtitles.last_mut().expect("added").shown = false;
+        let si = if next_slot >= p.subtitles().len() {
+            while p.subtitles().len() <= next_slot {
+                super::subtitles::add_track(p, None)?;
+                p.subtitles_mut()?.last_mut().expect("added").shown = false;
             }
-            let t = &mut p.subtitles[next_slot];
+            let t = &mut p.subtitles_mut()?[next_slot];
             t.name = sub.name.clone();
             t.language = sub.language.clone();
             t.style = sub.style.clone();
@@ -875,8 +879,8 @@ fn spread_subtitles(
                     next_slot
                 }
                 Lay::InPlace => {
-                    let busy = p.subtitles[next_slot].locked
-                        || p.subtitles[next_slot]
+                    let busy = p.subtitles()[next_slot].locked
+                        || p.subtitles()[next_slot]
                             .cues
                             .iter()
                             .any(|c| c.start < block.end() && c.end() > block.start);
@@ -897,7 +901,7 @@ fn spread_subtitles(
                 }
             }
         };
-        if !fresh_track && p.subtitles[si].style != sub.style {
+        if !fresh_track && p.subtitles()[si].style != sub.style {
             for m in &mut mapped {
                 let merged = sub.style.for_cue(m.style.as_ref());
                 m.style = (!merged.is_empty()).then_some(merged);
@@ -906,7 +910,7 @@ fn spread_subtitles(
         for m in &mut mapped {
             m.id = p.alloc_cue_id();
         }
-        super::subtitles::place_cues(&mut p.subtitles[si], mapped);
+        super::subtitles::place_cues(&mut p.subtitles_mut()?[si], mapped);
         next_slot += 1;
     }
     Ok(())
@@ -1104,8 +1108,8 @@ fn collect_ids(
             );
         }
     };
-    scan(&p.tracks, markers);
-    markers.extend(p.markers.iter().map(|k| k.id.clone()));
+    scan(p.tracks(), markers);
+    markers.extend(p.markers().iter().map(|k| k.id.clone()));
     markers.extend(
         p.media
             .iter()
@@ -1229,12 +1233,10 @@ fn push_open(
         k.tracks = tracks.into();
         k.markers = markers;
     }
-    p.check_in();
     p.compound_path.push(OpenCompound {
         compound: cid,
         target,
     });
-    p.check_out();
     Ok(path_json(p))
 }
 
@@ -1338,20 +1340,17 @@ fn close_one(p: &mut Project) -> Result<()> {
         .checked_out_compound()
         .map(str::to_string)
         .ok_or_else(|| Error::invalid("no compound clip is open"))?;
-    let whole = normalize_tracks(std::mem::take(&mut p.tracks).into_vec());
+    let whole = normalize_tracks(std::mem::take(p.tracks_mut()).into_vec());
     let empty = whole.is_empty();
-    p.tracks = whole.into();
-    let inner_frames = end_of(&p.tracks);
-    p.subtitles.clear();
+    *p.tracks_mut() = whole.into();
+    let inner_frames = end_of(p.tracks());
     if let Some(k) = p.compound_mut(&cid) {
         k.frames = k.frames.max(inner_frames);
         if empty {
             k.kept_otio = None;
         }
     }
-    p.check_in();
     p.compound_path.pop();
-    p.check_out();
     Ok(())
 }
 
@@ -1389,7 +1388,7 @@ pub fn set(
         SetTarget::Pooled(query) => pooled_id(p, query)?,
         SetTarget::Clip(query_id) => {
             let (ti, ci) = locate(p, query_id)?;
-            p.tracks.at(ti).clips[ci]
+            p.tracks().at(ti).clips[ci]
                 .compound
                 .clone()
                 .ok_or_else(|| Error::invalid(format!("{query_id} isn't a compound clip")))?

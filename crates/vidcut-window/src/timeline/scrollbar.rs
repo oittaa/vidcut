@@ -157,7 +157,7 @@ fn thin_clips(inner: Rect, scale: &Scale, p: &Project, assets: &Assets) -> Vec<(
     let most = columns.len();
     let column = |x: f32| (x - inner.left()).max(0.0) as usize;
     for ti in p.tracks_of(TrackKind::Video).into_iter().rev() {
-        let clips = p.tracks.at(ti).clips;
+        let clips = p.tracks().at(ti).clips;
         for (at, k) in clips.placed().enumerate() {
             let (x0, x1) = (scale.xf(k.start), scale.xf(k.end()));
             let thin = x1 - x0 < 1.0;
@@ -202,7 +202,7 @@ fn paint_thumbnails(painter: &Painter, bar: Rect, p: &Project, total_frames: f64
     );
     let tile_h = inner.height();
     for ti in p.tracks_of(TrackKind::Video) {
-        let clips = p.tracks.at(ti).clips;
+        let clips = p.tracks().at(ti).clips;
         for (at, k) in clips.placed().enumerate() {
             let x0 = scale.xf(k.start).max(inner.left());
             let x1 = scale.xf(k.end()).min(inner.right());
@@ -240,7 +240,7 @@ fn paint_thumbnails(painter: &Painter, bar: Rect, p: &Project, total_frames: f64
 
 fn topmost_video_at(p: &Project, frame: i64) -> Option<&Clip> {
     for ti in p.tracks_of(TrackKind::Video).into_iter().rev() {
-        let track = p.tracks.at(ti);
+        let track = p.tracks().at(ti);
         let c = track.clips.under(frame).filter(|c| c.video && c.enabled);
         if c.is_some() {
             return c;

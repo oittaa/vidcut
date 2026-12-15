@@ -86,7 +86,7 @@ pub struct MarkerRow {
 
 pub fn marker_rows(p: &Project, color: Option<&str>, include_clips: bool) -> Vec<MarkerRow> {
     let mut out: Vec<(i64, u8, usize, MarkerRow)> = Vec::new();
-    for k in &p.markers {
+    for k in p.markers() {
         if color.is_some_and(|c| k.color != c) {
             continue;
         }
@@ -118,7 +118,7 @@ pub fn marker_rows(p: &Project, color: Option<&str>, include_clips: bool) -> Vec
         ));
     }
     if include_clips {
-        for t in &p.tracks {
+        for t in p.tracks() {
             let group = if t.kind == TrackKind::Video { 1 } else { 2 };
             let tnum = t.number();
             for c in t.every_clip() {
@@ -180,7 +180,7 @@ pub fn source_timecode(p: &Project, c: &Clip, frame: i64) -> String {
 
 fn markers_over<'a>(p: &'a Project, c: &'a Clip) -> impl Iterator<Item = &'a Marker> {
     let of_timeline =
-        (p.markers.iter()).filter(|k| k.at < c.end() && k.at + k.duration.max(1) > c.start);
+        (p.markers().iter()).filter(|k| k.at < c.end() && k.at + k.duration.max(1) > c.start);
     clip_markers::shown(p, c).chain(of_timeline)
 }
 

@@ -39,7 +39,7 @@ struct Grown {
 }
 
 fn longer(p: &Project, (ti, ci): (usize, usize), by: i64) -> Result<i64> {
-    let mut c = p.tracks.at(ti).clips[ci].clone();
+    let mut c = p.tracks().at(ti).clips[ci].clone();
     c.duration += by;
     check_source(p, &c)?;
     Ok(c.duration)
@@ -48,7 +48,7 @@ fn longer(p: &Project, (ti, ci): (usize, usize), by: i64) -> Result<i64> {
 fn grow(p: &mut Project, grown: Vec<Grown>) {
     for Grown { id, by } in grown {
         if let Some((ti, ci)) = p.find_clip(id) {
-            let mut c = p.tracks.clips_mut(ti).remove(ci);
+            let mut c = p.tracks_mut().clips_mut(ti).remove(ci);
             c.duration += by;
             clear_range(p, ti, c.start, c.end());
             place(p, ti, c);
@@ -107,7 +107,7 @@ fn between(c: &Clip, (from, until): (i64, i64)) -> Option<Clip> {
 }
 
 fn room(p: &Project, ti: usize, part: &Taken, later: &Later) -> (i64, i64) {
-    let row = p.tracks.at(ti);
+    let row = p.tracks().at(ti);
     let [before, after] = part.beside.map(|id| row.index_of(id?));
     let next = after.or(before.map(|k| k + 1));
     let next = next.unwrap_or(match part.beside[1] {
@@ -146,7 +146,7 @@ pub(super) fn trim_tails(
         let main = main_index(p);
         let moves_on = |&id: &ClipId| {
             let at = p.find_clip(id);
-            at.is_some_and(|(ti, ci)| ripples(p, ti, p.tracks.at(ti).clips.at(ci).start, ripple))
+            at.is_some_and(|(ti, ci)| ripples(p, ti, p.tracks().at(ti).clips.at(ci).start, ripple))
         };
         let on_main = |&id: &ClipId| p.find_clip(id).is_some_and(|(ti, _)| ti == main);
         (free, held) = held.into_iter().partition(moves_on);
@@ -172,13 +172,13 @@ pub(super) fn trim_tails(
 }
 
 fn trim_main(p: &mut Project, main: usize, mut tails: Vec<Tail>) -> Result<()> {
-    let last = p.tracks.at(main).end();
+    let last = p.tracks().at(main).end();
     let mut moves = Vec::new();
     let mut grown = Vec::new();
     let own = take_own(p, &mut tails)?;
     for Tail { id, by, gap, .. } in tails {
         let (ti, ci) = locate(p, id)?;
-        let end = p.tracks.at(ti).clips.at(ci).end();
+        let end = p.tracks().at(ti).clips.at(ci).end();
         moves.push((end, if end < last { by + gap } else { by }));
         let duration = longer(p, (ti, ci), by)?;
         for (other, _) in linked::tied_to(p, id) {
@@ -186,10 +186,10 @@ fn trim_main(p: &mut Project, main: usize, mut tails: Vec<Tail>) -> Result<()> {
             let duration = longer(p, (oti, oci), by)?;
             match by > 0 {
                 true => grown.push(Grown { id: other, by }),
-                false => p.tracks.clip_mut(oti, oci).duration = duration,
+                false => p.tracks_mut().clip_mut(oti, oci).duration = duration,
             }
         }
-        p.tracks.clip_mut(ti, ci).duration = duration;
+        p.tracks_mut().clip_mut(ti, ci).duration = duration;
     }
     moves.sort_unstable();
     let steps = follow::Steps::new(&moves, i64::MAX);
@@ -197,7 +197,7 @@ fn trim_main(p: &mut Project, main: usize, mut tails: Vec<Tail>) -> Result<()> {
         let gone = steps.cut(x).is_some();
         (!gone).then(|| steps.place(x))
     });
-    p.tracks.clips_mut(main).shift_after(&moves);
+    p.tracks_mut().clips_mut(main).shift_after(&moves);
     grow(p, grown);
     fit_beside(p, own);
     Ok(())
@@ -209,7 +209,7 @@ fn trim_free(p: &mut Project, mut tails: Vec<Tail>) -> Result<()> {
     for Tail { by, own, .. } in &tails {
         for form in own {
             let (ti, ci) = locate(p, form.id)?;
-            let end = p.tracks.at(ti).clips.at(ci).end();
+            let end = p.tracks().at(ti).clips.at(ci).end();
             trims.entry(ti).or_default().push((end, *by));
             moves.entry(ti).or_default().push((end, *by));
         }
@@ -217,20 +217,20 @@ fn trim_free(p: &mut Project, mut tails: Vec<Tail>) -> Result<()> {
     let own = take_own(p, &mut tails)?;
     for Tail { id, by, gap, .. } in tails {
         let (ti, ci) = locate(p, id)?;
-        let end = p.tracks.at(ti).clips.at(ci).end();
+        let end = p.tracks().at(ti).clips.at(ci).end();
         trims.entry(ti).or_default().push((end, by));
         gaps.entry(ti).or_default().push((end, gap));
         moves.entry(ti).or_default().push((end, by + gap));
         let duration = longer(p, (ti, ci), by)?;
         for (other, _) in linked::tied_to(p, id) {
             let (oti, oci) = locate(p, other)?;
-            let end = p.tracks.at(oti).clips.at(oci).end();
+            let end = p.tracks().at(oti).clips.at(oci).end();
             let duration = longer(p, (oti, oci), by)?;
             trims.entry(oti).or_default().push((end, by));
             moves.entry(oti).or_default().push((end, by));
-            p.tracks.clip_mut(oti, oci).duration = duration;
+            p.tracks_mut().clip_mut(oti, oci).duration = duration;
         }
-        p.tracks.clip_mut(ti, ci).duration = duration;
+        p.tracks_mut().clip_mut(ti, ci).duration = duration;
     }
     for &ti in moves.keys() {
         let listed = |all: &mut Moves| {
@@ -337,7 +337,7 @@ impl Later {
         } = std::mem::take(self);
         for (ti, moves) in rows {
             let moves: Vec<(i64, i64)> = moves.iter().rev().map(|m| (m.at, m.by)).collect();
-            p.tracks.clips_mut(ti).shift_after(&moves);
+            p.tracks_mut().clips_mut(ti).shift_after(&moves);
         }
         if !cues.is_empty() {
             cuts.settle(p);
@@ -384,8 +384,8 @@ pub(super) fn tails_across(p: &mut Project, tails: Vec<Tail>, later: &mut Later)
     };
     let least = (-sync_by).max(0);
     let mut edits: HashMap<usize, i64> = HashMap::new();
-    for ti in 0..p.tracks.len() {
-        let t = p.tracks.at(ti);
+    for ti in 0..p.tracks().len() {
+        let t = p.tracks().at(ti);
         let home = away.iter().find(|a| a.part.track == t.id);
         if t.locked || (home.is_none() && !t.sync_lock) {
             continue;
@@ -448,7 +448,7 @@ pub(super) fn gaps_across(
         let lead = parts.leads.first().copied().unwrap_or(id);
         for id in std::iter::once(lead).chain(parts.rest.iter().map(|&(id, _)| id)) {
             let (ti, ci) = locate(p, id)?;
-            let end = p.tracks.at(ti).clips[ci].end();
+            let end = p.tracks().at(ti).clips[ci].end();
             first.get_or_insert(end);
             homes.entry(ti).or_insert((end, frames));
         }
@@ -456,8 +456,8 @@ pub(super) fn gaps_across(
     let Some(first) = first else {
         return Ok(());
     };
-    for ti in 0..p.tracks.len() {
-        let t = p.tracks.at(ti);
+    for ti in 0..p.tracks().len() {
+        let t = p.tracks().at(ti);
         let home = homes.get(&ti).copied();
         if t.locked || (home.is_none() && !t.sync_lock) {
             continue;

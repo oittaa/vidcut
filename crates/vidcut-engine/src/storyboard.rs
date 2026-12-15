@@ -211,7 +211,7 @@ fn from_av(e: vidcut_media::error::Error) -> Error {
 }
 
 fn shown_clip(p: &Project, frame: i64) -> Option<(ClipId, String)> {
-    p.tracks
+    p.tracks()
         .iter()
         .rev()
         .filter(|t| t.kind == TrackKind::Video && t.video_enabled)

@@ -515,7 +515,7 @@ fn track_rows(p: &Project, kinds: [bool; 3]) -> Vec<TrackRow> {
         if !kinds[kind] {
             continue;
         }
-        let mut tracks: Vec<TrackView<'_>> = p.tracks.iter().filter(|t| t.kind == want).collect();
+        let mut tracks: Vec<TrackView<'_>> = p.tracks().iter().filter(|t| t.kind == want).collect();
         if want == TrackKind::Video {
             tracks.sort_by_key(|t| std::cmp::Reverse(t.number()));
         } else {
@@ -544,7 +544,7 @@ fn track_rows(p: &Project, kinds: [bool; 3]) -> Vec<TrackRow> {
         }
     }
     if kinds[2] {
-        let mut subs: Vec<_> = p.subtitles.iter().collect();
+        let mut subs: Vec<_> = p.subtitles().iter().collect();
         subs.sort_by_key(|s| std::cmp::Reverse(s.id[1..].parse::<usize>().unwrap_or(0)));
         let bar_color = theme::colors().text_dim;
         for s in subs {

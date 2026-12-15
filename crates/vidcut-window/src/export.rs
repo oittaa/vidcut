@@ -1238,7 +1238,7 @@ impl Workspace {
 
     fn animated_track(&self) -> Option<(String, String)> {
         let p = self.project()?;
-        let t = p.subtitles.iter().find(|t| t.shown)?;
+        let t = p.subtitles().iter().find(|t| t.shown)?;
         let words = t.style.words.is_some() && t.cues.iter().any(|c| c.has_times());
         words.then(|| (t.id.clone(), t.display_name()))
     }
@@ -1561,7 +1561,7 @@ impl Workspace {
                 .find(|p| p.unavailable.is_none())
                 .map(|p| p.name.clone());
         }
-        let range = match self.project().map(|p| (p.marks.clone(), p.end())) {
+        let range = match self.project().map(|p| (p.marks().clone(), p.end())) {
             Some((m, _)) if m.mark_in.is_some() && m.mark_out.is_some() => {
                 let (a, b) = (m.mark_in.unwrap_or(0), m.mark_out.unwrap_or(0));
                 format!(
@@ -1849,7 +1849,7 @@ impl Workspace {
 
     fn send_start(&self, ctx: &egui::Context, s: &mut Starting) {
         s.offline = self.project().map_or_else(Vec::new, |p| {
-            let clips = p.tracks.iter().flat_map(TrackView::playing);
+            let clips = p.tracks().iter().flat_map(TrackView::playing);
             p.offline_in(clips).iter().map(|m| m.name.clone()).collect()
         });
         if s.offline.is_empty() {
@@ -2360,7 +2360,7 @@ impl Workspace {
                 }
             },
             Otio::Choose(path, mut name) => {
-                let empty = self.project().is_none_or(|p| !p.tracks.has_clips());
+                let empty = self.project().is_none_or(|p| !p.tracks().has_clips());
                 let flatten = self.export.flatten;
                 let mut choice = None;
                 let modal =

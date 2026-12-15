@@ -729,7 +729,7 @@ fn drag_and_drop_edits_ignore_timeline_marks() {
         json!({"media": "m3", "range": "0f..30f", "at": 160, "use_marks": false}),
     ));
     assert_eq!(f.v1().last().unwrap(), &row(ClipId::new(10), 150, 30, 0));
-    let marks = &f.editor.project().marks;
+    let marks = &f.editor.project().marks();
     assert_eq!((marks.mark_in, marks.mark_out), (Some(10), Some(20)));
 }
 

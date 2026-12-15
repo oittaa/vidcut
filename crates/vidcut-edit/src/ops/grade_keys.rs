@@ -31,7 +31,7 @@ impl Clock {
             GradeOf::Timeline => Self::Timeline,
             GradeOf::Clip(id, _) | GradeOf::Group(id, _) => {
                 let (ti, ci) = locate(p, id)?;
-                Self::Clip(Box::new(p.tracks.at(ti).clips[ci].clone()))
+                Self::Clip(Box::new(p.tracks().at(ti).clips[ci].clone()))
             }
         })
     }
@@ -289,7 +289,7 @@ pub fn add(
 
 fn edl_frames(p: &Project) -> Vec<i64> {
     let end = p.end();
-    let frames: BTreeSet<i64> = (p.tracks.iter())
+    let frames: BTreeSet<i64> = (p.tracks().iter())
         .filter(|t| t.kind == TrackKind::Video)
         .flat_map(|t| t.edit_points())
         .filter(|f| *f > 0 && *f < end)

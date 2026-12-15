@@ -389,7 +389,7 @@ impl Live {
                 let near = p.fps().as_f64().round() as i64;
                 let solo = p.any_solo();
                 let clips = p
-                    .tracks
+                    .tracks()
                     .iter()
                     .filter(|t| p.audible(*t, solo))
                     .flat_map(vidcut_project::model::TrackView::every_clip)
@@ -596,7 +596,7 @@ impl Live {
         let moved = volume_db - (own + above);
         let restored = !silent && moved.abs() < 1e-9;
         let under = |on: &Option<String>| Vca::under(vcas, on.as_deref(), vca);
-        let tracks: Vec<(String, f64)> = (p.tracks.iter())
+        let tracks: Vec<(String, f64)> = (p.tracks().iter())
             .filter(|t| under(&t.vca))
             .map(|t| {
                 let db = if silent {

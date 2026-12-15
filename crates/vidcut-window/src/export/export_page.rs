@@ -139,13 +139,16 @@ impl Workspace {
             return (0, end);
         }
         (
-            p.marks.mark_in.unwrap_or(0),
-            p.marks.mark_out.unwrap_or(end),
+            p.marks().mark_in.unwrap_or(0),
+            p.marks().mark_out.unwrap_or(end),
         )
     }
 
     fn render_range_spec(&self) -> String {
-        let marks = self.project().map(|p| p.marks.clone()).unwrap_or_default();
+        let marks = self
+            .project()
+            .map(|p| p.marks().clone())
+            .unwrap_or_default();
         let whole = self.render_whole();
         let from = match marks.mark_in {
             Some(_) if !whole => "in",
@@ -176,8 +179,8 @@ impl Workspace {
 
     fn clip_under(&self, frame: i64) -> Option<(i64, i64)> {
         let p = self.project()?;
-        let video = (p.tracks.iter().rev()).filter(|t| t.kind == TrackKind::Video);
-        let audio = (p.tracks.iter()).filter(|t| t.kind == TrackKind::Audio);
+        let video = (p.tracks().iter().rev()).filter(|t| t.kind == TrackKind::Video);
+        let audio = (p.tracks().iter()).filter(|t| t.kind == TrackKind::Audio);
         video.chain(audio).find_map(|t| {
             (t.clips.under(frame).filter(|c| !c.is_block())).map(|c| (c.start, c.end()))
         })
@@ -201,7 +204,7 @@ impl Workspace {
 
     pub(crate) fn export_clear_marks(&self) {
         let Some(p) = self.project() else { return };
-        if self.render_whole() && p.marks.mark_in.is_none() && p.marks.mark_out.is_none() {
+        if self.render_whole() && p.marks().mark_in.is_none() && p.marks().mark_out.is_none() {
             return;
         }
         self.send("timeline.set", json!({ "render": RenderRange::Entire }));
@@ -281,7 +284,7 @@ impl Workspace {
             })
             .unwrap_or_default();
         d.sample_source = self.project().and_then(|p| {
-            p.tracks
+            p.tracks()
                 .iter()
                 .flat_map(|t| t.clips.within(span_a, span_b))
                 .filter(|c| !c.is_block())
@@ -446,7 +449,7 @@ impl Workspace {
             .project()
             .is_some_and(|p| !lookup::nested::nested_subtitles(p).is_empty());
         let tracks: Vec<(String, String, bool)> = self.project().map_or_else(Vec::new, |p| {
-            p.subtitles
+            p.subtitles()
                 .iter()
                 .map(|t| (t.id.clone(), t.display_name(), t.shown))
                 .collect()
@@ -651,7 +654,7 @@ impl Workspace {
         let Some(preset) = self.export.presets.iter().find(|p| p.name == name) else {
             return Err(format!("no preset {name}"));
         };
-        let shown = (source.subtitles.iter())
+        let shown = (source.subtitles().iter())
             .find(|t| t.shown)
             .map(|t| t.id.clone());
         let Some(d) = self.export.render.as_mut() else {
@@ -680,7 +683,7 @@ impl Workspace {
             ));
         }
         let entire = (source.timeline()).is_none_or(|t| t.render == RenderRange::Entire);
-        let marks = &source.marks;
+        let marks = source.marks();
         if a == 0 && b == end {
             if !entire || marks.mark_in.is_some() || marks.mark_out.is_some() {
                 commands.push(command(

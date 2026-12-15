@@ -37,7 +37,7 @@ pub(super) fn try_edit(
                     ops::append_block(p, &sources, lead, *across)
                 })?;
                 if !keep_marks {
-                    p.marks = Default::default();
+                    *p.marks_mut() = Default::default();
                 }
                 clip_ids(&ids)
             }
@@ -49,7 +49,7 @@ pub(super) fn try_edit(
                 let at = resolve(p, at, playhead)?;
                 let sources = resolve_sources(p, src, env)?;
                 let lead = src.lead.unwrap_or(0);
-                let marked = *use_marks && marked_any(&p.marks);
+                let marked = *use_marks && marked_any(p.marks());
                 let mut start = 0;
                 let ids = by_parts(p, &sources, marked, |p| {
                     if marked {
@@ -62,7 +62,7 @@ pub(super) fn try_edit(
                     }
                 })?;
                 if *use_marks {
-                    p.marks = Default::default();
+                    *p.marks_mut() = Default::default();
                 }
                 let edit = ids
                     .iter()
@@ -97,7 +97,7 @@ pub(super) fn try_edit(
                     }
                 })?;
                 if *use_marks {
-                    p.marks = Default::default();
+                    *p.marks_mut() = Default::default();
                 }
                 clip_ids(&ids)
             }
@@ -106,7 +106,7 @@ pub(super) fn try_edit(
                     Some(t) => Some(resolve(p, t, playhead)?),
                     None => playhead,
                 };
-                let span = p.marks.span();
+                let span = p.marks().span();
                 let marked = span.mark_in.is_some() && span.mark_out.is_some();
                 let at = if marked {
                     at.unwrap_or(0)
@@ -118,7 +118,7 @@ pub(super) fn try_edit(
                 let ids = by_parts(p, &sources, true, |p| {
                     ops::fit_to_fill_block(p, &sources, at)
                 })?;
-                p.marks = Default::default();
+                *p.marks_mut() = Default::default();
                 clip_ids(&ids)
             }
             Request::Edit(EditCommand::EditReplaceClip {
@@ -169,7 +169,7 @@ pub(super) fn try_edit(
                     None => playhead,
                 };
                 let sources = resolve_sources(p, src, env)?;
-                let marked = *use_marks && marked_any(&p.marks);
+                let marked = *use_marks && marked_any(p.marks());
                 let at = if marked {
                     at.unwrap_or(0)
                 } else {
@@ -183,7 +183,7 @@ pub(super) fn try_edit(
                     ops::layers::lift(p, before, &ids);
                 }
                 if *use_marks {
-                    p.marks = Default::default();
+                    *p.marks_mut() = Default::default();
                 }
                 clip_ids(&ids)
             }
@@ -203,7 +203,7 @@ pub(super) fn try_edit(
                     None => playhead,
                 };
                 let sources = resolve_sources(p, src, env)?;
-                let marked = *use_marks && marked_any(&p.marks);
+                let marked = *use_marks && marked_any(p.marks());
                 let at = if marked {
                     at.unwrap_or(0)
                 } else {
@@ -216,7 +216,7 @@ pub(super) fn try_edit(
                     Ok(ids)
                 })?;
                 if *use_marks {
-                    p.marks = Default::default();
+                    *p.marks_mut() = Default::default();
                 }
                 let mut v = clip_ids(&ids);
                 v["track"] = json!(track);
@@ -292,7 +292,7 @@ pub(super) fn try_edit(
                     landed.push(ops::source_overwrite(p, s, *own, lining, at, *group)?);
                 }
                 if !keep_marks {
-                    p.marks = Default::default();
+                    *p.marks_mut() = Default::default();
                 }
                 let placed = landed
                     .pop()
@@ -315,7 +315,7 @@ pub(super) fn try_edit(
                     None => playhead,
                 };
                 let sources = resolve_sources(p, src, env)?;
-                let span = p.marks.span();
+                let span = p.marks().span();
                 let marked = *use_marks && span.mark_in.is_some() && span.mark_out.is_some();
                 let at = if marked {
                     at.unwrap_or(0)
@@ -327,7 +327,7 @@ pub(super) fn try_edit(
                     ops::ripple_overwrite_block(p, &sources, at, lead)
                 })?;
                 if *use_marks && !keep_marks {
-                    p.marks = Default::default();
+                    *p.marks_mut() = Default::default();
                 }
                 clip_ids(&ids)
             }
@@ -458,7 +458,7 @@ pub(super) fn try_edit(
                     }
                     (None, Some(audio)) => {
                         let track = track.clone().unwrap_or_else(|| {
-                            p.tracks
+                            p.tracks()
                                 .iter()
                                 .find(|t| t.kind == vidcut_project::model::TrackKind::Audio)
                                 .map_or_else(|| "A1".to_string(), |t| t.id.clone())
@@ -524,9 +524,9 @@ pub(super) fn try_edit(
                     *auto_select,
                     track.as_deref(),
                 )?;
-                if moved && (p.marks.mark_in, p.marks.mark_out) == (Some(a), Some(b)) {
-                    p.marks.mark_in = None;
-                    p.marks.mark_out = None;
+                if moved && (p.marks().mark_in, p.marks().mark_out) == (Some(a), Some(b)) {
+                    p.marks_mut().mark_in = None;
+                    p.marks_mut().mark_out = None;
                 }
                 match ripple && moved {
                     true => past_cuts(playhead, &[(a, b)]),
@@ -914,7 +914,7 @@ pub(super) fn try_edit(
                     .flat_map(|id| lookup::linked::touching(p, *id))
                     .filter(|x| {
                         p.find_clip(*x)
-                            .is_some_and(|(ti, _)| !p.tracks.at(ti).locked)
+                            .is_some_and(|(ti, _)| !p.tracks().at(ti).locked)
                     })
                     .collect();
                 ops::linked::apart(p, *alone, &near, |p| ops::roll_to(p, *edge, at, &ids))?;
@@ -1234,7 +1234,7 @@ pub(super) fn try_edit(
                     let (ti, ci) = p
                         .find_clip(n.id)
                         .ok_or_else(|| Error::not_found(format!("no clip {}", n.id)))?;
-                    match p.tracks.clip_mut(ti, ci).audio.as_mut() {
+                    match p.tracks_mut().clip_mut(ti, ci).audio.as_mut() {
                         Some(a) if a.is_keyed() => a.raise(n.gain_db - n.from_db),
                         Some(a) => a.gain_db = n.gain_db,
                         None => return Err(Error::invalid(format!("{} has no audio", n.id))),
@@ -1498,8 +1498,8 @@ pub(super) fn try_edit(
                     None => need(playhead, "at")?,
                 };
                 if *clear_marks {
-                    p.marks.mark_in = None;
-                    p.marks.mark_out = None;
+                    p.marks_mut().mark_in = None;
+                    p.marks_mut().mark_out = None;
                 }
                 if let Some(cues) = cues {
                     if clips.is_some() || !compounds.is_empty() || *insert || duration.is_some() {

@@ -17,7 +17,7 @@ pub fn sounds<'a>(p: &'a Project, target: &str, d: &Duck) -> Result<Vec<(&'a Med
 }
 
 fn sources_of(p: &Project, target: &str, d: &Duck) -> Vec<String> {
-    (p.tracks.iter())
+    (p.tracks().iter())
         .filter(|t| t.id != target && d.sources.contains(&t.id))
         .map(|t| t.id.clone())
         .collect()
@@ -45,7 +45,7 @@ pub fn measure(
 pub(crate) fn planned(p: &Project, lanes: &[LaneTrack], span: (i64, i64)) -> Result<Vec<Ducking>> {
     let mut seen: Vec<&str> = Vec::new();
     let mut out = Vec::new();
-    for t in &p.tracks {
+    for t in p.tracks() {
         let Some(d) = t.duck.as_ref().filter(|d| d.on && d.amount() > 0.0) else {
             continue;
         };

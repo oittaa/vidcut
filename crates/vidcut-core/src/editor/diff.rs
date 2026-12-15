@@ -66,7 +66,7 @@ pub(super) fn what(p: &Project, path: &[String]) -> String {
         if let Some(m) = p.media(part) {
             return m.name.clone();
         }
-        if p.markers.iter().any(|k| &k.id == part) || p.track(part).is_some() {
+        if p.markers().iter().any(|k| &k.id == part) || p.track(part).is_some() {
             return part.clone();
         }
         if let Some(c) = p.cue(part) {
@@ -102,8 +102,8 @@ pub(super) fn changed(before: &mut Project, after: &mut Project) -> Option<Chang
 pub(super) fn project_change(a: &mut Project, b: &mut Project) -> Option<Change> {
     use std::mem::take;
     let media = (take(&mut a.media), take(&mut b.media));
-    let (mut tl_a, mut k_a) = a.take_sheets();
-    let (mut tl_b, mut k_b) = b.take_sheets();
+    let (mut tl_a, mut k_a) = (take(&mut a.timelines), take(&mut a.compounds));
+    let (mut tl_b, mut k_b) = (take(&mut b.timelines), take(&mut b.compounds));
     let mut stills = (take(&mut a.stills), take(&mut b.stills));
     let mut shared_nodes = (take(&mut a.shared_nodes), take(&mut b.shared_nodes));
     let mut memories = (take(&mut a.memories), take(&mut b.memories));
@@ -165,8 +165,8 @@ pub(super) fn project_change(a: &mut Project, b: &mut Project) -> Option<Change>
     (a.color_groups, b.color_groups) = color_groups;
     (a.groups, b.groups) = groups;
     (a.queue, b.queue) = queue;
-    a.put_sheets(tl_a, k_a);
-    b.put_sheets(tl_b, k_b);
+    (a.timelines, a.compounds) = (tl_a, k_a);
+    (b.timelines, b.compounds) = (tl_b, k_b);
     joined(rest, lists)
 }
 
@@ -510,7 +510,8 @@ pub(super) fn undo_step(
         return apply_json(p, change, forward);
     };
     let (lists, rest) = split_fields(fields, &["media", "timelines", "compounds"]);
-    let (mut timelines, mut compounds) = p.take_sheets();
+    let mut timelines = std::mem::take(&mut p.timelines);
+    let mut compounds = std::mem::take(&mut p.compounds);
     let mut stepped = Ok(());
     if !rest.is_empty() {
         let kept_media = std::mem::take(&mut p.media);
@@ -566,7 +567,7 @@ pub(super) fn undo_step(
             ),
         };
     }
-    p.put_sheets(timelines, compounds);
+    (p.timelines, p.compounds) = (timelines, compounds);
     vidcut_project::nesting::synced(p);
     stepped
 }
@@ -1060,11 +1061,11 @@ pub(super) fn diff(before: &Project, after: &Project) -> Changes {
             return m;
         }
         if !skip.markers {
-            for k in &p.markers {
+            for k in p.markers() {
                 m.insert(k.id.as_str(), Named::Marker(k));
             }
         }
-        for t in &p.subtitles {
+        for t in p.subtitles() {
             if skip.subs.contains(t.id.as_str()) {
                 continue;
             }
@@ -1076,19 +1077,19 @@ pub(super) fn diff(before: &Project, after: &Project) -> Changes {
     }
     let same = before.sheet_key() == after.sheet_key();
     let edited = match same {
-        true => after.tracks.edited(&before.tracks),
+        true => after.tracks().edited(before.tracks()),
         false => Vec::new(),
     };
     let mut skip_subs = HashSet::new();
     if same {
-        if SharedVec::ptr_eq(&before.subtitles, &after.subtitles) {
-            for s in &before.subtitles {
+        if std::ptr::eq(before.subtitles(), after.subtitles()) {
+            for s in before.subtitles() {
                 skip_subs.insert(s.id.as_str());
             }
         } else {
-            for bs in &before.subtitles {
+            for bs in before.subtitles() {
                 if after
-                    .subtitles
+                    .subtitles()
                     .iter()
                     .find(|as_| as_.id == bs.id)
                     .is_some_and(|as_| SharedVec::ptr_eq(&bs.cues, &as_.cues))
@@ -1105,7 +1106,7 @@ pub(super) fn diff(before: &Project, after: &Project) -> Changes {
         stills: before.stills == after.stills && before.albums == after.albums,
         color_groups: before.color_groups == after.color_groups,
         timelines: SharedVec::ptr_eq(&before.timelines, &after.timelines),
-        markers: before.markers == after.markers,
+        markers: before.markers() == after.markers(),
         subs: skip_subs,
     };
     let a = index(before, &skip);

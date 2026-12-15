@@ -60,7 +60,7 @@ fn no_picture(id: ClipId) -> Error {
 
 fn clip_of(p: &Project, id: ClipId) -> Result<&Clip> {
     let (ti, ci) = locate(p, id)?;
-    let c = p.tracks.at(ti).clips.at(ci);
+    let c = p.tracks().at(ti).clips.at(ci);
     match takes(c) {
         true => Ok(c),
         false => Err(no_picture(id)),
@@ -91,7 +91,7 @@ fn unlocked(c: &Clip, tracker: &str) -> Result<()> {
 fn tracker_mut<'a>(p: &'a mut Project, id: ClipId, tracker: &str) -> Result<&'a mut Tracker> {
     unlocked(clip_of(p, id)?, tracker)?;
     let (ti, ci) = locate(p, id)?;
-    let picture = p.tracks.content_mut(ti, ci).picture;
+    let picture = p.tracks_mut().content_mut(ti, ci).picture;
     let comp = picture.as_mut().and_then(|x| x.composition.as_mut());
     let node = comp.and_then(|x| x.nodes.iter_mut().find(|n| n.name == tracker));
     node.and_then(|n| n.tool.tracker_mut())
@@ -364,7 +364,7 @@ pub fn list(p: &Project, ids: Option<&[ClipId]>, at: Option<i64>, samples: bool)
     }
     let ids: Option<HashSet<ClipId>> = ids.map(|ids| ids.iter().copied().collect());
     let mut clips = Vec::new();
-    for track in &p.tracks {
+    for track in p.tracks() {
         for c in &track.clips {
             let wanted = match &ids {
                 Some(ids) => ids.contains(&c.id),
@@ -441,7 +441,7 @@ pub fn findable(
     replace: bool,
 ) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks.at(ti).clips[ci];
+    let c = &p.tracks().at(ti).clips[ci];
     if !takes(c) {
         return Err(no_picture(id));
     }
@@ -460,7 +460,7 @@ pub fn findable(
 
 pub fn find_values(p: &Project, id: ClipId, tracker: &str) -> Option<FindValues> {
     let (ti, ci) = locate(p, id).ok()?;
-    tracker_of(&p.tracks.at(ti).clips[ci], tracker).ok()?.find
+    tracker_of(&p.tracks().at(ti).clips[ci], tracker).ok()?.find
 }
 
 pub fn file_frames(p: &Project, c: &Clip) -> ((i64, i64), f64) {
@@ -520,7 +520,7 @@ pub fn start(
     (frame, length): (i64, Option<u32>),
 ) -> Result<Start> {
     let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks.at(ti).clips[ci];
+    let c = &p.tracks().at(ti).clips[ci];
     let media = p.media(&c.media).filter(|m| takes(c) && !m.is_still());
     if media.is_none() {
         return Err(Error::invalid(format!(
@@ -893,7 +893,7 @@ fn each_tracks_follow_mut(tracks: &mut Tracks, f: &mut impl FnMut(&mut Option<Pa
 }
 
 fn each_follow_mut(p: &mut Project, mut f: impl FnMut(&mut Option<PathFollow>)) {
-    each_tracks_follow_mut(&mut p.tracks, &mut f);
+    each_tracks_follow_mut(&mut p.draft.tracks, &mut f);
     for t in &mut p.timelines {
         each_tracks_follow_mut(&mut t.tracks, &mut f);
         if let Some(g) = t.grade.as_mut() {
@@ -973,8 +973,8 @@ pub(crate) fn retarget_split(p: &mut Project, left_id: ClipId, right_id: ClipId,
             k.clip = right_id;
         }
     };
-    for place in p.tracks.following(left_id) {
-        let mut c = p.tracks.edit(place);
+    for place in p.tracks_mut().following(left_id) {
+        let mut c = p.tracks_mut().edit(place);
         if c.id == right_id || c.start >= at {
             each_clip_follow_mut(&mut c, &mut retarget);
         }
@@ -998,7 +998,7 @@ pub fn remap_follows(
         }
     };
     let set: HashSet<ClipId> = clips.iter().copied().collect();
-    p.tracks.each_clip(
+    p.tracks_mut().each_clip(
         |c| set.contains(&c.id),
         |c| each_clip_follow_mut(c, &mut remap),
     );

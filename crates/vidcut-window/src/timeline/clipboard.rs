@@ -20,7 +20,7 @@ impl Workspace {
             return None;
         }
         let p = self.project()?;
-        let (a, b) = (p.marks.mark_in?, p.marks.mark_out?);
+        let (a, b) = (p.marks().mark_in?, p.marks().mark_out?);
         (b > a).then_some((a, b))
     }
 

@@ -12,7 +12,7 @@ pub fn to_playhead(p: &mut Project, ids: &[ClipId], fade: FadeEnd, at: i64) -> R
     let mut done = Vec::new();
     for id in linked::sounds(p, ids) {
         let (ti, ci) = locate(p, id)?;
-        let mut c = p.tracks.clip_mut(ti, ci);
+        let mut c = p.tracks_mut().clip_mut(ti, ci);
         if !(c.start < at && at < c.end()) {
             continue;
         }
@@ -104,7 +104,7 @@ pub fn batch(
         let heard: HashSet<ClipId> = heard.iter().copied().collect();
         let hears = |w: &[&Clip; 2]| w.iter().all(|c| heard.contains(&c.id));
         let edits: Vec<(usize, i64, ClipId, ClipId)> = p
-            .tracks
+            .tracks()
             .iter()
             .enumerate()
             .flat_map(|(ti, t)| {
@@ -149,7 +149,7 @@ pub fn batch(
                 continue;
             }
             let (ti, ci) = locate(p, id)?;
-            let mut c = p.tracks.clip_mut(ti, ci);
+            let mut c = p.tracks_mut().clip_mut(ti, ci);
             let duration = c.duration;
             let Some(a) = c.audio.as_mut() else {
                 continue;

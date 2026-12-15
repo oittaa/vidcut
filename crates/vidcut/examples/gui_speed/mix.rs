@@ -48,7 +48,7 @@ impl Mix {
     }
 
     fn some(&mut self, kind: TrackKind, percent: u64) -> Vec<Seen> {
-        let tracks = self.editor.project().tracks.iter();
+        let tracks = self.editor.project().tracks().iter();
         let clips: Vec<Seen> = tracks
             .filter(|t| t.kind == kind)
             .flat_map(|t| t.clips.iter().map(move |c| (t, c)))
@@ -73,7 +73,7 @@ impl Mix {
 
     fn compounds(&mut self) -> Result<()> {
         for k in 0..COMPOUNDS {
-            let clips = self.editor.project().tracks.at(0).clips;
+            let clips = self.editor.project().tracks().at(0).clips;
             let at = (k + 1) * clips.len() / (COMPOUNDS + 1);
             let held = [clips.at(at).id, clips.at(at + 1).id];
             self.run("edit.compound", json!({ "clips": held }))?;
@@ -253,7 +253,7 @@ impl Mix {
     fn texts(&mut self) -> Result<()> {
         let end = self.editor.project().end();
         let mut commands = vec![("track.add", json!({ "kind": "video", "count": 1 }))];
-        let tracks = self.editor.project().tracks.iter();
+        let tracks = self.editor.project().tracks().iter();
         let (videos, clips) = tracks.fold((0, 0), |(v, n), t| {
             (
                 v + usize::from(t.kind == TrackKind::Video),
@@ -310,8 +310,8 @@ pub fn checksum(p: &Project) -> Result<String> {
 }
 
 pub fn parts(p: &Project) -> String {
-    let clips = || p.tracks.iter().flat_map(|t| t.every_clip());
-    let transitions: usize = p.tracks.iter().map(|t| t.transitions.len()).sum();
+    let clips = || p.tracks().iter().flat_map(|t| t.every_clip());
+    let transitions: usize = p.tracks().iter().map(|t| t.transitions.len()).sum();
     let count =
         |of: &dyn Fn(&vidcut_project::model::Clip) -> bool| clips().filter(|c| of(c)).count();
     let sound = |of: &dyn Fn(&vidcut_project::model::ClipAudio) -> bool| {
@@ -332,9 +332,9 @@ pub fn parts(p: &Project) -> String {
         sound(&|a| a.fade_in.is_some() || a.fade_out.is_some()),
         sound(&|a| !a.gain_keys.is_empty()),
         sound(&|a| a.equalizer.is_some()),
-        clips().count() - p.tracks.iter().map(|t| t.clips.len()).sum::<usize>(),
-        p.markers.len() + clips().map(|c| c.markers.len()).sum::<usize>(),
-        p.subtitles.iter().map(|t| t.cues.len()).sum::<usize>(),
+        clips().count() - p.tracks().iter().map(|t| t.clips.len()).sum::<usize>(),
+        p.markers().len() + clips().map(|c| c.markers.len()).sum::<usize>(),
+        p.subtitles().iter().map(|t| t.cues.len()).sum::<usize>(),
         p.timelines.len(),
     )
 }

@@ -162,7 +162,7 @@ fn collect_subtitles(
 
 pub fn nested_subtitles(p: &Project) -> Vec<Cue> {
     let mut nested = Vec::new();
-    collect_subtitles(p, &p.tracks, p.fps(), crate::nesting::NESTED, &mut nested);
+    collect_subtitles(p, p.tracks(), p.fps(), crate::nesting::NESTED, &mut nested);
     nested.sort_by_key(|c| (c.start, c.end()));
     nested
 }
@@ -204,5 +204,5 @@ pub fn shown_subtitles_in(
 }
 
 pub fn shown_subtitles(p: &Project) -> Option<(SubtitleStyle, Vec<Cue>)> {
-    shown_subtitles_in(p, &p.tracks, &p.subtitles, p.fps())
+    shown_subtitles_in(p, p.tracks(), p.subtitles(), p.fps())
 }

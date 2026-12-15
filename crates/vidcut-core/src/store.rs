@@ -16,8 +16,8 @@ use vidcut_project::dirs::windows_absolute;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::lru::Lru;
 use vidcut_project::model::{
-    Album, Clip, ClipFilter, ClipId, ColorGroup, Compound, Cue, Grade, Kept, Marker, Marks, Media,
-    MediaPool, Memory, NextIds, OpenCompound, PathSample, Project, RenderJob, RenderRange,
+    Album, Clip, ClipFilter, ClipId, ColorGroup, Compound, Cue, Draft, Grade, Kept, Marker, Marks,
+    Media, MediaPool, Memory, NextIds, OpenCompound, PathSample, Project, RenderJob, RenderRange,
     Settings, SharedNode, Speakers, Still, SubtitleStyle, SubtitleTrack, SyncGroup, TapeMarks,
     Timeline, TimelineSettings, Tool, Track, TrackKind, TrackView, Tracks, Transition,
     VoiceIsolation,
@@ -233,14 +233,11 @@ impl<'a> MetaRow<'a> {
             edited: _,
             settings,
             media: _,
-            tracks: _,
+            draft: _,
             compounds: _,
             nested: _,
             compound_path,
-            marks: _,
             tape_marks,
-            markers: _,
-            subtitles: _,
             timelines: _,
             recent,
             next_id,
@@ -294,7 +291,7 @@ struct TimelineRow<'a> {
 }
 
 impl<'a> TimelineRow<'a> {
-    fn of(p: &'a Project, t: &'a Timeline) -> Self {
+    fn of(t: &'a Timeline) -> Self {
         let Timeline {
             id,
             name,
@@ -311,11 +308,10 @@ impl<'a> TimelineRow<'a> {
             nested_end,
             offline_ref,
             tracks: _,
-            marks: _,
-            markers: _,
+            marks,
+            markers,
             subtitles: _,
         } = t;
-        let (_, marks, markers, _) = timeline_sheet(p, t);
         Self {
             id: Cow::Borrowed(id.as_str()),
             name: Cow::Borrowed(name.as_str()),
@@ -361,7 +357,7 @@ struct CompoundRow<'a> {
 }
 
 impl<'a> CompoundRow<'a> {
-    fn of(p: &'a Project, k: &'a Compound) -> Self {
+    fn of(k: &'a Compound) -> Self {
         let Compound {
             id,
             name,
@@ -373,13 +369,12 @@ impl<'a> CompoundRow<'a> {
             start_tc,
             frames,
             tracks: _,
-            marks: _,
-            markers: _,
+            marks,
+            markers,
             kept_otio,
             multicam,
             multicam_audio,
         } = k;
-        let (_, marks, markers) = compound_sheet(p, k);
         Self {
             id: Cow::Borrowed(id.as_str()),
             name: Cow::Borrowed(name.as_str()),
@@ -1265,14 +1260,11 @@ fn load_project_from_conn(
         edited,
         settings: meta.settings.into_owned(),
         media,
-        tracks: Tracks::default(),
+        draft: Draft::default(),
         compounds: compounds.into(),
         nested: SharedVec::new(),
         compound_path: meta.compound_path.into_owned(),
-        marks: Marks::default(),
         tape_marks: meta.tape_marks.into_owned(),
-        markers: SharedVec::new(),
-        subtitles: SharedVec::new(),
         timelines: timelines.into(),
         recent: meta.recent.into_owned(),
         next_id: meta.next_id.into_owned(),
@@ -1286,7 +1278,6 @@ fn load_project_from_conn(
         color_groups: meta.color_groups.into_owned().into(),
         memories: meta.memories.into_owned().into(),
     };
-    project.check_out();
     vidcut_project::nesting::synced(&mut project);
     resolve_paths(&mut project, dir);
     let problems = vidcut_edit::validate::violations(&project);
@@ -1399,22 +1390,6 @@ fn sync_media(tx: &Connection, dir: &Path, old: Option<&MediaPool>, new: &MediaP
     Ok(())
 }
 
-fn timeline_sheet<'a>(
-    p: &'a Project,
-    t: &'a Timeline,
-) -> (
-    &'a Tracks,
-    &'a Marks,
-    &'a Vec<Marker>,
-    &'a SharedVec<SubtitleTrack>,
-) {
-    if p.checked_out_timeline() == Some(t.id.as_str()) {
-        (&p.tracks, &p.marks, &p.markers, &p.subtitles)
-    } else {
-        (&t.tracks, &t.marks, &t.markers, &t.subtitles)
-    }
-}
-
 fn sync_timelines(
     tx: &Connection,
     old: Option<&Project>,
@@ -1462,17 +1437,9 @@ fn sync_timelines(
         .unwrap_or_default();
 
     for (ord, new_t) in new.timelines.iter().enumerate() {
-        let (new_tracks, _, _, new_subs) = timeline_sheet(new, new_t);
-        let row = TimelineRow::of(new, new_t);
-        let old_entry =
-            old.zip(old_map.get(new_t.id.as_str()).copied())
-                .map(|(old, (old_ord, old_t))| {
-                    (
-                        old_ord,
-                        TimelineRow::of(old, old_t),
-                        timeline_sheet(old, old_t),
-                    )
-                });
+        let row = TimelineRow::of(new_t);
+        let old_entry = (old_map.get(new_t.id.as_str()).copied())
+            .map(|(old_ord, old_t)| (old_ord, TimelineRow::of(old_t), old_t));
         if old_entry
             .as_ref()
             .is_none_or(|(old_ord, old_row, _)| *old_ord != ord || *old_row != row)
@@ -1485,26 +1452,18 @@ fn sync_timelines(
             )
             .map_err(|e| Error::internal(e.to_string()))?;
         }
-        let old_sheet = old_entry.map(|(_, _, sheet)| sheet);
+        let old_t = old_entry.map(|(_, _, t)| t);
         let owner = format!("t:{}", new_t.id);
         sync_tracks(
             tx,
             &owner,
-            old_sheet.map(|(t, _, _, _)| t),
-            new_tracks,
+            old_t.map(|t| &t.tracks),
+            &new_t.tracks,
             blob_hashes,
         )?;
-        sync_subtitles(tx, &new_t.id, old_sheet.map(|(_, _, _, s)| s), new_subs)?;
+        sync_subtitles(tx, &new_t.id, old_t.map(|t| &t.subtitles), &new_t.subtitles)?;
     }
     Ok(())
-}
-
-fn compound_sheet<'a>(p: &'a Project, k: &'a Compound) -> (&'a Tracks, &'a Marks, &'a Vec<Marker>) {
-    if p.checked_out_compound() == Some(k.id.as_str()) {
-        (&p.tracks, &p.marks, &p.markers)
-    } else {
-        (&k.tracks, &k.marks, &k.markers)
-    }
 }
 
 fn sync_compounds(
@@ -1546,17 +1505,9 @@ fn sync_compounds(
         .unwrap_or_default();
 
     for (ord, new_k) in new.compounds.iter().enumerate() {
-        let (new_tracks, _, _) = compound_sheet(new, new_k);
-        let row = CompoundRow::of(new, new_k);
-        let old_entry =
-            old.zip(old_map.get(new_k.id.as_str()).copied())
-                .map(|(old, (old_ord, old_k))| {
-                    (
-                        old_ord,
-                        CompoundRow::of(old, old_k),
-                        compound_sheet(old, old_k).0,
-                    )
-                });
+        let row = CompoundRow::of(new_k);
+        let old_entry = (old_map.get(new_k.id.as_str()).copied())
+            .map(|(old_ord, old_k)| (old_ord, CompoundRow::of(old_k), &old_k.tracks));
         if old_entry
             .as_ref()
             .is_none_or(|(old_ord, old_row, _)| *old_ord != ord || *old_row != row)
@@ -1573,7 +1524,7 @@ fn sync_compounds(
             tx,
             &owner,
             old_entry.map(|(_, _, t)| t),
-            new_tracks,
+            &new_k.tracks,
             blob_hashes,
         )?;
     }
@@ -2754,7 +2705,7 @@ mod tests {
         let fixture = crate::test_support::Fixture::new(&[(10.0, true)]);
         let samples = sample_path();
         let mut proj = fixture.editor.project().clone();
-        proj.tracks.clips_mut(0).replace(vec![
+        proj.tracks_mut().clips_mut(0).replace(vec![
             motion_clip(ClipId::new(1), 0, samples.clone()),
             motion_clip(ClipId::new(2), 20, samples),
         ]);
@@ -2781,7 +2732,7 @@ mod tests {
         let fixture = crate::test_support::Fixture::new(&[(10.0, true)]);
         let samples = sample_path();
         let mut proj = fixture.editor.project().clone();
-        proj.tracks.clips_mut(0).replace(vec![
+        proj.tracks_mut().clips_mut(0).replace(vec![
             motion_clip(ClipId::new(1), 0, samples.clone()),
             motion_clip(ClipId::new(2), 20, samples),
         ]);
@@ -2860,7 +2811,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let fixture = crate::test_support::Fixture::new(&[(10.0, true)]);
         let mut proj = fixture.editor.project().clone();
-        proj.tracks
+        proj.tracks_mut()
             .clips_mut(0)
             .replace(vec![motion_clip(ClipId::new(1), 0, sample_path())]);
         let path = dir.path().join("p.vidcut");
@@ -2909,7 +2860,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let fixture = crate::test_support::Fixture::new(&[(10.0, true)]);
         let mut proj = fixture.editor.project().clone();
-        proj.tracks
+        proj.tracks_mut()
             .clips_mut(0)
             .replace(vec![motion_clip(ClipId::new(1), 0, sample_path())]);
         let path = dir.path().join("p.vidcut");
@@ -2938,7 +2889,7 @@ mod tests {
         let reloaded = store.load().unwrap();
         let comp = reloaded
             .project()
-            .tracks
+            .tracks()
             .at(0)
             .clips
             .at(0)
@@ -3147,7 +3098,7 @@ mod tests {
             }
             .into(),
         );
-        proj.tracks.clips_mut(0).replace(vec![clip]);
+        proj.tracks_mut().clips_mut(0).replace(vec![clip]);
         let path = dir.path().join("p.vidcut");
         let store = Store::create(&path, &proj).unwrap();
         let (blobs, raw_clip): (i64, String) = store
@@ -3164,7 +3115,7 @@ mod tests {
         let loaded = store.load().unwrap();
         let frames = &loaded
             .project()
-            .tracks
+            .tracks()
             .at(0)
             .clips
             .at(0)

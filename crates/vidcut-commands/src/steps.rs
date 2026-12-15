@@ -378,13 +378,13 @@ pub fn places(before: &Project, after: &Project) -> (Vec<ClipId>, Vec<Span>) {
     let mut spans: Vec<Span> = Vec::new();
     let mut shifted = Vec::new();
     let tracks: Vec<&str> = after
-        .tracks
+        .tracks()
         .iter()
-        .chain(&before.tracks)
+        .chain(before.tracks())
         .map(|t| t.head.id.as_str())
         .collect();
     let mut seen = Vec::new();
-    let edited = after.tracks.edited(&before.tracks);
+    let edited = after.tracks().edited(before.tracks());
     for id in tracks {
         if seen.contains(&id) {
             continue;
@@ -457,9 +457,9 @@ pub fn places(before: &Project, after: &Project) -> (Vec<ClipId>, Vec<Span>) {
             spans.push(span);
         }
     }
-    if before.markers != after.markers {
+    if before.markers() != after.markers() {
         let marked = |p: &Project| -> BTreeMap<String, (i64, i64)> {
-            p.markers
+            p.markers()
                 .iter()
                 .map(|k| (k.id.clone(), (k.at, k.at + k.duration.max(1))))
                 .collect()
@@ -477,7 +477,7 @@ pub fn places(before: &Project, after: &Project) -> (Vec<ClipId>, Vec<Span>) {
             }
         }
     }
-    if before.subtitles != after.subtitles {
+    if before.subtitles() != after.subtitles() {
         let (qa, qb) = (cues(before.sheet()), cues(after.sheet()));
         let mut hits: Vec<(&str, &Cue)> = Vec::new();
         for (id, (track, c)) in &qa {

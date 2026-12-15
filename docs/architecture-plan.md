@@ -355,7 +355,7 @@ What a clip plays is spread over five fields, so a clip could have two sources a
 
 This step is at least three PRs. First the open timeline stays in its place, then the types become one, and then each clip gets one source.
 
-- [ ] The open timeline stays in its place. The project only says which one is open.
+- [x] The open timeline stays in its place. The project only says which one is open.
 - [ ] Code that reads or changes tracks gets the timeline it works on.
 - [ ] Timelines, compound clips and multicam clips use one type for what they all hold: tracks, marks, markers, frame rate and start timecode.
 - [ ] What only one of them has, such as the buses of a timeline or the angles of a multicam clip, stays in its own type.

@@ -301,7 +301,7 @@ impl Workspace {
     ) -> Gesture {
         let sounding = |id: ClipId| {
             p.find_clip(id).is_some_and(|(ti, ci)| {
-                !p.tracks.at(ti).locked && p.tracks.at(ti).clips[ci].audio.is_some()
+                !p.tracks().at(ti).locked && p.tracks().at(ti).clips[ci].audio.is_some()
             })
         };
         let clips = if self.snap.selection.clips.contains(&clip) {
@@ -834,7 +834,7 @@ impl Workspace {
             && let Some(pos) = resp.interact_pointer_pos()
             && ruler.expand2(vec2(0.0, 2.0)).contains(pos)
         {
-            let marked = p.marks.mark_in.is_some() || p.marks.mark_out.is_some();
+            let marked = p.marks().mark_in.is_some() || p.marks().mark_out.is_some();
             self.timeline.ruler_menu = marked.then_some(upper);
             self.timeline.key_menu = None;
             self.timeline.clip_menu = None;
@@ -983,7 +983,7 @@ impl Workspace {
                 }
             } else if on_ruler {
                 if let Some(k) = p
-                    .markers
+                    .markers()
                     .iter()
                     .find(|k| (scale.xf(k.at) - pos.x).abs() <= 5.0)
                 {
@@ -1306,8 +1306,8 @@ impl crate::timeline::TimelineView {
                 .iter()
                 .filter(|&&(id, f)| {
                     p.find_clip(id).is_some_and(|(ti, ci)| {
-                        let c = p.tracks.at(ti).clips.at(ci);
-                        !p.tracks.at(ti).locked
+                        let c = p.tracks().at(ti).clips.at(ci);
+                        !p.tracks().at(ti).locked
                             && c.audio
                                 .as_ref()
                                 .is_some_and(|a| a.gain_keys.iter().any(|k| k.frame == f))

@@ -943,7 +943,7 @@ impl Workspace {
                 let Some(p) = self.project() else {
                     return Vec::new();
                 };
-                p.markers
+                p.markers()
                     .iter()
                     .map(|m| {
                         let tc = p.timecode(m.at);

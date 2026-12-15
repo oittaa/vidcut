@@ -10,7 +10,7 @@ pub fn roll_reach(p: &Project, outgoing: ClipId, alone: bool) -> (i64, i64) {
     let Some((ti, ci)) = p.find_clip(ids[0]) else {
         return (0, 0);
     };
-    let clips = p.tracks.at(ti).clips;
+    let clips = p.tracks().at(ti).clips;
     let Some(inc) = clips.starting(clips.at(ci).end()) else {
         let (least, most) = trim_reach(p, &ids, Edge::Tail, alone, false);
         return (least, gap_delta(p, ti, ci, Edge::Tail, most, false));

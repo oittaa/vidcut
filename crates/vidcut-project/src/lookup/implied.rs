@@ -68,7 +68,7 @@ fn spanned(p: &Project, media: &Media, m: &Marks) -> Marks {
 }
 
 fn located(p: &Project, media: &Media, source: &Marks) -> Option<(Implied, bool)> {
-    let t = &p.marks;
+    let t = p.marks();
     if t.audio.is_some() {
         return None;
     }
@@ -114,7 +114,7 @@ pub fn retimed(p: &Project, media: &Media, source: &Marks, dragged: Implied) -> 
         return None;
     }
     let source = &spanned(p, media, source);
-    let t = &p.marks;
+    let t = p.marks();
     match dragged {
         Implied::TimelineOut(f) => {
             let len = (f - t.mark_in?).max(1);

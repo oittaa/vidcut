@@ -298,7 +298,7 @@ fn put(
                     A::AudioEffects => {
                         sound.compressor.clone_from(&had.compressor);
                         sound.noise_reduction.clone_from(&had.noise_reduction);
-                        if p.tracks.at(ti).format.channels()
+                        if p.tracks().at(ti).format.channels()
                             <= vidcut_project::reverb::MOST_CHANNELS
                         {
                             sound.reverb = had.reverb;
@@ -381,7 +381,7 @@ fn save(p: &mut Project, ti: usize, ci: usize, mut c: Clip) -> Result<()> {
         Some(x) => super::picture::checked(x)?,
         None => None,
     };
-    *p.tracks.clip_mut(ti, ci) = c;
+    *p.tracks_mut().clip_mut(ti, ci) = c;
     Ok(())
 }
 
@@ -442,7 +442,7 @@ pub fn paste_with_flags(
     let targets = with_sounds(p, ids);
     for &id in &targets {
         let (ti, ci) = locate(p, id)?;
-        let mut c = p.tracks.at(ti).clips[ci].clone();
+        let mut c = p.tracks().at(ti).clips[ci].clone();
         put(p, ti, from, &mut c, attributes, timing);
         save(p, ti, ci, c)?;
     }
@@ -464,7 +464,7 @@ pub fn remove(
     let targets = with_sounds(p, ids);
     for &id in &targets {
         let (ti, ci) = locate(p, id)?;
-        let mut c = p.tracks.at(ti).clips[ci].clone();
+        let mut c = p.tracks().at(ti).clips[ci].clone();
         cleared(p, ti, &mut c, attributes);
         save(p, ti, ci, c)?;
     }

@@ -116,7 +116,7 @@ pub(crate) fn mark_rendered(p: &mut Project, timeline: &str, clips: &[ClipId]) {
     }
     let set: HashSet<ClipId> = clips.iter().copied().collect();
     if p.checked_out_timeline() == Some(timeline) {
-        p.tracks.each_clip(
+        p.tracks_mut().each_clip(
             |c| set.contains(&c.id),
             |c| {
                 if set.contains(&c.id) {
@@ -149,7 +149,7 @@ pub fn copy_rendered(from: &Project, to: &mut Project) {
             }
         }
     };
-    collect(&from.tracks);
+    collect(from.tracks());
     for t in &from.timelines {
         if Some(t.id.as_str()) != from_open_tl {
             collect(&t.tracks);
@@ -168,7 +168,7 @@ pub fn copy_rendered(from: &Project, to: &mut Project) {
     };
     let to_open_tl = to.checked_out_timeline().map(str::to_string);
     let to_open_k = to.checked_out_compound().map(str::to_string);
-    apply(&mut to.tracks);
+    apply(to.tracks_mut());
     for t in to.timelines.iter_mut() {
         if to_open_tl.as_deref() != Some(t.id.as_str()) {
             apply(&mut t.tracks);

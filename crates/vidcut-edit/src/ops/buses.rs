@@ -154,7 +154,11 @@ pub fn remove(p: &mut Project, id: &str) -> Result<()> {
     {
         t.monitor = None;
     }
-    for t in p.tracks.heads_mut().filter(|t| t.kind == TrackKind::Audio) {
+    for t in p
+        .tracks_mut()
+        .heads_mut()
+        .filter(|t| t.kind == TrackKind::Audio)
+    {
         t.outputs.retain(|o| *o != id);
         drop_send_target(&mut t.sends, &id);
     }
@@ -567,7 +571,7 @@ mod tests {
         let mut p = Project::new(Settings::default());
         crate::ops::timelines::new(&mut p, &Default::default()).unwrap();
         if p.track("A1").is_none() {
-            p.tracks.push(vidcut_project::model::Track::new(
+            p.tracks_mut().push(vidcut_project::model::Track::new(
                 "A1",
                 vidcut_project::model::TrackKind::Audio,
             ));

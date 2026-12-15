@@ -48,8 +48,8 @@ struct Spot {
 fn inspected<'a>(p: &'a Project, selected: &[ClipId], at: i64) -> Option<&'a Clip> {
     let mut shown = selected.iter().filter_map(|&id| {
         let (ti, ci) = p.find_clip(id)?;
-        let c = p.tracks.at(ti).clips.at(ci);
-        (p.tracks.at(ti).kind == TrackKind::Video && has_picture(c)).then_some(c)
+        let c = p.tracks().at(ti).clips.at(ci);
+        (p.tracks().at(ti).kind == TrackKind::Video && has_picture(c)).then_some(c)
     });
     match (shown.next(), shown.next()) {
         (Some(c), None) => Some(c),
@@ -265,8 +265,8 @@ mod tests {
 
     fn inspected_of(selected: &[ClipId], at: i64) -> Option<ClipId> {
         let mut p = Project::new(Settings::default());
-        p.tracks.remove(0);
-        p.tracks.insert(
+        p.tracks_mut().remove(0);
+        p.tracks_mut().insert(
             0,
             Track {
                 clips: vec![clip_at("c1", 0), clip_at("c2", 100)].into(),

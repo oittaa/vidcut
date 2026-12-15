@@ -860,14 +860,19 @@ fn expand_through_edits(p: &Project, seed: &[ClipId], switch: SmartSwitchTracks)
         let snapshot: Vec<ClipId> = wanted.iter().copied().collect();
         for id in lookup::linked::with_ties(p, &snapshot) {
             if let Some((ti, ci)) = p.find_clip(id)
-                && !p.tracks.at(ti).locked
-                && switches_part(p, &p.tracks.at(ti).clips[ci], p.tracks.at(ti).kind, switch)
+                && !p.tracks().at(ti).locked
+                && switches_part(
+                    p,
+                    &p.tracks().at(ti).clips[ci],
+                    p.tracks().at(ti).kind,
+                    switch,
+                )
                 && wanted.insert(id)
             {
                 changed = true;
             }
         }
-        for t in &p.tracks {
+        for t in p.tracks() {
             if t.locked || !switch.takes(t.kind) {
                 continue;
             }
@@ -891,8 +896,13 @@ fn expand_through_edits(p: &Project, seed: &[ClipId], switch: SmartSwitchTracks)
         .into_iter()
         .filter(|&id| {
             p.find_clip(id).is_some_and(|(ti, ci)| {
-                !p.tracks.at(ti).locked
-                    && switches_part(p, &p.tracks.at(ti).clips[ci], p.tracks.at(ti).kind, switch)
+                !p.tracks().at(ti).locked
+                    && switches_part(
+                        p,
+                        &p.tracks().at(ti).clips[ci],
+                        p.tracks().at(ti).kind,
+                        switch,
+                    )
             })
         })
         .collect()
@@ -918,11 +928,11 @@ pub fn target_groups(
         let Some((ti, ci)) = p.find_clip(id) else {
             continue;
         };
-        if p.tracks.at(ti).locked {
+        if p.tracks().at(ti).locked {
             continue;
         }
-        let c = &p.tracks.at(ti).clips[ci];
-        if switches_part(p, c, p.tracks.at(ti).kind, switch) && seen.insert(id) {
+        let c = &p.tracks().at(ti).clips[ci];
+        if switches_part(p, c, p.tracks().at(ti).kind, switch) && seen.insert(id) {
             eligible.push(id);
         }
     }
@@ -931,8 +941,8 @@ pub fn target_groups(
     }
     eligible.sort_by_key(|&id| {
         p.find_clip(id).map_or((2usize, 0i64), |(ti, ci)| {
-            let c = &p.tracks.at(ti).clips[ci];
-            let kind = match p.tracks.at(ti).kind {
+            let c = &p.tracks().at(ti).clips[ci];
+            let kind = match p.tracks().at(ti).kind {
                 TrackKind::Video => 0,
                 TrackKind::Audio => 1,
             };
@@ -963,7 +973,7 @@ pub fn target_groups(
                 }
             }
             if let Some((ti, ci)) = p.find_clip(cur) {
-                let t = &p.tracks.at(ti);
+                let t = &p.tracks().at(ti);
                 if ci > 0
                     && joined_multicam(*t, &t.clips[ci - 1], &t.clips[ci]).is_some()
                     && eligible_set.contains(&t.clips[ci - 1].id)
@@ -982,11 +992,11 @@ pub fn target_groups(
         }
         component.sort_by_key(|&id| {
             p.find_clip(id).map_or((2usize, 0i64), |(ti, ci)| {
-                let kind = match p.tracks.at(ti).kind {
+                let kind = match p.tracks().at(ti).kind {
                     TrackKind::Video => 0,
                     TrackKind::Audio => 1,
                 };
-                (kind, p.tracks.at(ti).clips[ci].start)
+                (kind, p.tracks().at(ti).clips[ci].start)
             })
         });
         let earliest = component
@@ -1008,26 +1018,26 @@ pub fn target_groups(
 
 pub fn heal_group(p: &mut Project, ids: &[ClipId]) -> Vec<ClipId> {
     let mut wanted: HashSet<ClipId> = ids.iter().copied().collect();
-    for ti in 0..p.tracks.len() {
+    for ti in 0..p.tracks().len() {
         let mut ci = 0;
-        while ci + 1 < p.tracks.at(ti).clips.len() {
-            let whole = if wanted.contains(&p.tracks.at(ti).clips[ci].id)
-                && wanted.contains(&p.tracks.at(ti).clips[ci + 1].id)
+        while ci + 1 < p.tracks().at(ti).clips.len() {
+            let whole = if wanted.contains(&p.tracks().at(ti).clips[ci].id)
+                && wanted.contains(&p.tracks().at(ti).clips[ci + 1].id)
             {
                 joined_multicam(
-                    p.tracks.at(ti),
-                    &p.tracks.at(ti).clips[ci],
-                    &p.tracks.at(ti).clips[ci + 1],
+                    p.tracks().at(ti),
+                    &p.tracks().at(ti).clips[ci],
+                    &p.tracks().at(ti).clips[ci + 1],
                 )
             } else {
                 None
             };
             if let Some(whole) = whole {
-                let left_id = p.tracks.at(ti).clips[ci].id;
-                let right = p.tracks.clips_mut(ti).remove(ci + 1);
+                let left_id = p.tracks().at(ti).clips[ci].id;
+                let right = p.tracks_mut().clips_mut(ti).remove(ci + 1);
                 wanted.remove(&right.id);
-                *p.tracks.clip_mut(ti, ci) = whole;
-                let transitions = &mut p.tracks.head_mut(ti).transitions;
+                *p.tracks_mut().clip_mut(ti, ci) = whole;
+                let transitions = &mut p.tracks_mut().head_mut(ti).transitions;
                 transitions.hand_over(right.id, left_id, false);
             } else {
                 ci += 1;
@@ -1041,11 +1051,11 @@ pub fn heal_group(p: &mut Project, ids: &[ClipId]) -> Vec<ClipId> {
         .collect();
     kept.sort_by_key(|&id| {
         p.find_clip(id).map_or((2usize, 0i64), |(ti, ci)| {
-            let kind = match p.tracks.at(ti).kind {
+            let kind = match p.tracks().at(ti).kind {
                 TrackKind::Video => 0,
                 TrackKind::Audio => 1,
             };
-            (kind, p.tracks.at(ti).clips[ci].start)
+            (kind, p.tracks().at(ti).clips[ci].start)
         })
     });
     kept
@@ -1061,13 +1071,18 @@ fn set_piece_angles(
         let Some((ti, ci)) = p.find_clip(id) else {
             continue;
         };
-        if !switches_part(p, &p.tracks.at(ti).clips[ci], p.tracks.at(ti).kind, switch) {
+        if !switches_part(
+            p,
+            &p.tracks().at(ti).clips[ci],
+            p.tracks().at(ti).kind,
+            switch,
+        ) {
             continue;
         }
-        let start = p.tracks.at(ti).clips[ci].start;
+        let start = p.tracks().at(ti).clips[ci].start;
         let seg = segments.partition_point(|s| s.end <= start);
         if let Some(seg) = segments.get(seg).filter(|s| s.start <= start) {
-            p.tracks.clip_mut(ti, ci).angle = Some(seg.angle);
+            p.tracks_mut().clip_mut(ti, ci).angle = Some(seg.angle);
         }
     }
 }
@@ -1285,8 +1300,8 @@ pub fn apply(
             let Some((ti, ci)) = p.find_clip(id) else {
                 continue;
             };
-            let c = &p.tracks.at(ti).clips[ci];
-            if !switches_part(p, c, p.tracks.at(ti).kind, settings.switch) {
+            let c = &p.tracks().at(ti).clips[ci];
+            if !switches_part(p, c, p.tracks().at(ti).kind, settings.switch) {
                 continue;
             }
             let from = cuts.partition_point(|&cut| cut <= c.start);

@@ -10,7 +10,7 @@ pub fn compound_tape(p: &Project, id: &str) -> Result<RenderPlan> {
         .ok_or_else(|| Error::not_found(format!("no compound clip {id}")))?;
     let (frames, name) = (vidcut_project::nesting::length(&alone, k), k.name.clone());
     if k.multicam {
-        alone.tracks.retain(|t| t.number() == 1);
+        alone.tracks_mut().retain(|t| t.number() == 1);
     }
     let mut plan = flatten(&alone, 0, frames)?;
     plan.timeline_grade = None;

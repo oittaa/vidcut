@@ -14,14 +14,14 @@ pub fn add(p: &mut Project, ids: &[ClipId], kind: EffectType) -> Result<Value> {
     let mut out = Vec::new();
     for &id in ids {
         let (ti, ci) = locate(p, id)?;
-        takes(p, ti, &p.tracks.at(ti).clips[ci])?;
-        if p.tracks.at(ti).clips[ci].generates() {
+        takes(p, ti, &p.tracks().at(ti).clips[ci])?;
+        if p.tracks().at(ti).clips[ci].generates() {
             return Err(Error::invalid(format!(
                 "{id} is a generator, which takes no effects"
             )));
         }
         let picture = p
-            .tracks
+            .tracks_mut()
             .content_mut(ti, ci)
             .picture
             .get_or_insert_with(Default::default);
@@ -33,9 +33,9 @@ pub fn add(p: &mut Project, ids: &[ClipId], kind: EffectType) -> Result<Value> {
 
 fn effects_of(p: &mut Project, id: ClipId, n: usize) -> Result<&mut Vec<Effect>> {
     let (ti, ci) = locate(p, id)?;
-    takes(p, ti, &p.tracks.at(ti).clips[ci])?;
+    takes(p, ti, &p.tracks().at(ti).clips[ci])?;
     let effects = p
-        .tracks
+        .tracks_mut()
         .content_mut(ti, ci)
         .picture
         .as_mut()
@@ -50,7 +50,7 @@ fn effects_of(p: &mut Project, id: ClipId, n: usize) -> Result<&mut Vec<Effect>>
 
 fn tidied(p: &mut Project, id: ClipId) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
-    let mut c = p.tracks.clip_mut(ti, ci);
+    let mut c = p.tracks_mut().clip_mut(ti, ci);
     if let Some(picture) = c.picture.take() {
         c.picture = checked(&picture)?;
     }
@@ -283,7 +283,7 @@ fn named_values(
 
 pub(super) fn source_frame(p: &Project, id: ClipId, at: i64) -> Result<i64> {
     let (ti, ci) = locate(p, id)?;
-    Ok(p.tracks.at(ti).clips[ci].content_at(at))
+    Ok(p.tracks().at(ti).clips[ci].content_at(at))
 }
 
 pub(super) fn apply_change(

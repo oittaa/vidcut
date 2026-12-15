@@ -42,9 +42,9 @@ pub(super) fn repace(
         };
         let mut form = own.remove(at);
         let (ti, ci) = locate(p, id)?;
-        let was = p.tracks.at(ti).clips.at(ci).duration;
+        let was = p.tracks().at(ti).clips.at(ci).duration;
         let by = std::mem::replace(&mut form.duration, was) - was;
-        *p.tracks.clip_mut(ti, ci) = form;
+        *p.tracks_mut().clip_mut(ti, ci) = form;
         Ok(Some(Tail {
             id,
             by,
@@ -114,8 +114,8 @@ pub(super) fn forms(
 
 pub(super) fn over(p: &mut Project, form: Clip) -> Result<()> {
     let (ti, ci) = locate(p, form.id)?;
-    let track = p.tracks.at(ti).id.clone();
-    p.tracks.clips_mut(ti).remove(ci);
+    let track = p.tracks().at(ti).id.clone();
+    p.tracks_mut().clips_mut(ti).remove(ci);
     linked::put(p, &track, form);
     Ok(())
 }

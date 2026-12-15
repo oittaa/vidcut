@@ -753,7 +753,7 @@ fn project_inside(p: &Project, t: TrackView<'_>, c: &Clip) -> Result<Option<Proj
                 compound: k.id.clone(),
             },
         }];
-        inner.tracks = tracks;
+        *inner.tracks_mut() = tracks;
         return Ok(Some(inner));
     }
     inner.compound_path.clear();
@@ -919,7 +919,7 @@ fn track_lanes(
     silent: bool,
     span: (i64, i64),
 ) -> Result<Vec<Vec<AudioPiece>>> {
-    let track = p.tracks.at(ti);
+    let track = p.tracks().at(ti);
     let mut out = Vec::new();
     for layer in 0..=track.layers.len() {
         let passes = (track.row(layer).into_iter().flatten())
@@ -1006,7 +1006,9 @@ fn clip_sound<'a>(
 
 pub fn sound_of_clip(p: &Project, id: ClipId) -> Result<SoundMix> {
     let missing = || Error::not_found(format!("no clip {id}"));
-    let track = p.tracks.at(p.tracks.find(id).ok_or_else(missing)?.track);
+    let track = p
+        .tracks()
+        .at(p.tracks().find(id).ok_or_else(missing)?.track);
     let c = p.any_clip(id).ok_or_else(missing)?;
     let sample = |t: i64| p.fps().frame_to_sample(t - c.start, p.settings.sample_rate);
     let mut lanes = Vec::new();
@@ -1037,7 +1039,7 @@ fn row_lanes(
 ) -> Result<Vec<Vec<AudioPiece>>> {
     let s = &p.flat_settings();
     let sample = |t: i64| s.fps.frame_to_sample(t - a, s.sample_rate);
-    let track = p.tracks.at(ti);
+    let track = p.tracks().at(ti);
     let clips = track.row(layer).expect("a layer");
     let over = (layer > 0).then_some(track.clips);
     let fades = transitions::playing(p, track, |t| transitions::cross_fade(t).is_some());
@@ -1167,7 +1169,7 @@ pub(super) fn lead_for(p: &Project, a: i64, fps: Rational) -> i64 {
     let any_solo = p.any_solo();
     let mut lead = 0i64;
     let mut latest_before: Option<i64> = None;
-    for track in p.tracks.iter().filter(|t| sounds(p, *t, any_solo)) {
+    for track in p.tracks().iter().filter(|t| sounds(p, *t, any_solo)) {
         let fades = transitions::playing(p, track, |t| transitions::cross_fade(t).is_some());
         let mut track_latest: Option<i64> = None;
         for c in track.every_clip() {
@@ -1235,7 +1237,7 @@ pub(super) fn planned_audio(p: &Project, span: (i64, i64)) -> Result<PlannedAudi
     let mut audio = Vec::new();
     let mut lanes = Vec::new();
     let mut strips = Vec::new();
-    for (ti, track) in p.tracks.iter().enumerate() {
+    for (ti, track) in p.tracks().iter().enumerate() {
         if !sounds(p, track, any_solo) {
             continue;
         }
@@ -1438,7 +1440,7 @@ fn sidechain_of(p: &Project, source: &str, span: (i64, i64)) -> Result<SoundMix>
         law: PanLaw::Stereo,
         gain_db: 0.0,
         format: None,
-        ..strip_for(p, p.tracks.at(ti))
+        ..strip_for(p, p.tracks().at(ti))
     };
     Ok(SoundMix {
         audio,
@@ -1452,7 +1454,7 @@ fn sidechain_of(p: &Project, source: &str, span: (i64, i64)) -> Result<SoundMix>
 pub fn levelled_tracks(p: &Project, ids: &[String], (a, b): (i64, i64)) -> Result<SoundMix> {
     let any_solo = p.any_solo();
     let mut mix = SoundMix::default();
-    for (ti, t) in p.tracks.iter().enumerate() {
+    for (ti, t) in p.tracks().iter().enumerate() {
         if !ids.contains(&t.id) || !p.audible(t, any_solo) {
             continue;
         }

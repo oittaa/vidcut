@@ -327,7 +327,7 @@ pub fn add(
         false,
     )?;
     let (ti, ci) = locate(p, id)?;
-    p.tracks.clip_mut(ti, ci).picture = picture;
+    p.tracks_mut().clip_mut(ti, ci).picture = picture;
     Ok((id, track))
 }
 
@@ -368,7 +368,7 @@ pub(super) fn add_block(
     let ti = match track {
         Some(id) => {
             let ti = tracks::resolve(p, id)?;
-            if p.tracks.at(ti).kind != TrackKind::Video {
+            if p.tracks().at(ti).kind != TrackKind::Video {
                 return Err(Error::invalid(format!(
                     "{what} goes on a video track, not {id}"
                 )));
@@ -378,13 +378,13 @@ pub(super) fn add_block(
         None => {
             let busy = |t: TrackView<'_>| t.clips.any_within(start, end);
             let video = p.tracks_of(TrackKind::Video);
-            let top = video.iter().rposition(|&i| busy(p.tracks.at(i)));
+            let top = video.iter().rposition(|&i| busy(p.tracks().at(i)));
             tracks::nth(p, TrackKind::Video, top.map_or(0, |k| k + 1))
         }
     };
     unlocked(p, ti)?;
     let start = if is_main(p, ti) && p.settings.ripple_on && !gap {
-        start.min(p.tracks.at(ti).end())
+        start.min(p.tracks().at(ti).end())
     } else {
         start
     };
@@ -395,7 +395,7 @@ pub(super) fn add_block(
         ti,
         block_clip(id, (start, duration), title, generator, adjustment),
     );
-    Ok((id, p.tracks.at(ti).id.clone()))
+    Ok((id, p.tracks().at(ti).id.clone()))
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -504,7 +504,7 @@ fn line_of<'a>(p: &'a mut Project, id: &KeyHolder) -> Result<&'a mut Title> {
         return Err(not_one());
     };
     let (ti, ci) = p.find_clip(*id).ok_or_else(not_one)?;
-    p.tracks
+    p.tracks_mut()
         .content_mut(ti, ci)
         .title
         .as_mut()
@@ -548,7 +548,7 @@ pub fn set(p: &mut Project, id: ClipId, change: &TitleChange, at: Option<i64>) -
 
 fn set_values(p: &mut Project, id: ClipId, change: &TitleChange, at: Option<i64>) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks.at(ti).clips[ci];
+    let c = &p.tracks().at(ti).clips[ci];
     let Some(old) = c.title.as_ref() else {
         return Err(Error::invalid(format!("{id} is not a title")));
     };
@@ -573,7 +573,7 @@ fn set_values(p: &mut Project, id: ClipId, change: &TitleChange, at: Option<i64>
         restyled_keys(old, &mut next, frame)?;
     }
     let t = checked(&next)?;
-    let mut c = p.tracks.clip_mut(ti, ci);
+    let mut c = p.tracks_mut().clip_mut(ti, ci);
     if let Some(l) = &change.look {
         let picture = Picture {
             opacity: l.opacity,

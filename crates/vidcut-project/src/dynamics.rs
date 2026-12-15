@@ -579,7 +579,7 @@ fn dropped(c: &mut Sidechain) {
 }
 
 pub fn renamed(p: &mut Project, names: &HashMap<String, String>) {
-    for t in p.tracks.heads_mut() {
+    for t in p.tracks_mut().heads_mut() {
         if let Some(c) = t.dynamics.as_mut().map(|d| &mut d.sidechain)
             && let Some(source) = &c.source
         {
@@ -608,12 +608,12 @@ pub fn renamed(p: &mut Project, names: &HashMap<String, String>) {
 
 pub fn tidy(p: &mut Project) {
     let sounds: Vec<String> = p
-        .tracks
+        .tracks()
         .iter()
         .filter(|t| t.has_sound())
         .map(|t| t.id.clone())
         .collect();
-    for t in p.tracks.heads_mut() {
+    for t in p.tracks_mut().heads_mut() {
         let id = t.id.clone();
         if let Some(c) = t.dynamics.as_mut().map(|d| &mut d.sidechain)
             && c.source

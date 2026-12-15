@@ -265,7 +265,7 @@ impl Workspace {
             .copied()
             .filter(|&id| {
                 p.find_clip(id).is_some_and(|(ti, ci)| {
-                    lookup::picture::takes_effects(p.tracks.at(ti).clips.at(ci))
+                    lookup::picture::takes_effects(p.tracks().at(ti).clips.at(ci))
                 })
             })
             .collect()
@@ -282,7 +282,7 @@ impl Workspace {
             .copied()
             .filter(|&id| {
                 p.find_clip(id)
-                    .is_some_and(|(ti, ci)| p.tracks.at(ti).clips[ci].audio.is_some())
+                    .is_some_and(|(ti, ci)| p.tracks().at(ti).clips[ci].audio.is_some())
             })
             .collect()
     }

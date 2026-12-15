@@ -795,7 +795,7 @@ pub(super) fn raw_set_clip(
     let (ti, ci) = p
         .find_clip(id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-    p.tracks.clip_mut(ti, ci).camera_raw = (!raw.is_default()).then_some(raw);
+    p.tracks_mut().clip_mut(ti, ci).camera_raw = (!raw.is_default()).then_some(raw);
     Ok(())
 }
 
@@ -804,7 +804,7 @@ pub(super) fn raw_reset_clip(p: &mut Project, id: ClipId) -> Result<()> {
     let (ti, ci) = p
         .find_clip(id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-    p.tracks.clip_mut(ti, ci).camera_raw = None;
+    p.tracks_mut().clip_mut(ti, ci).camera_raw = None;
     Ok(())
 }
 

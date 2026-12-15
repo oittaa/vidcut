@@ -22,14 +22,11 @@ pub struct Project {
     pub edited: Option<u64>,
     pub settings: Settings,
     pub media: MediaPool,
-    pub tracks: Tracks,
+    pub draft: Draft,
     pub compounds: SharedVec<Compound>,
     pub nested: SharedVec<Compound>,
     pub compound_path: Vec<OpenCompound>,
-    pub marks: Marks,
     pub tape_marks: TapeMarks,
-    pub markers: SharedVec<Marker>,
-    pub subtitles: SharedVec<SubtitleTrack>,
     pub timelines: SharedVec<Timeline>,
     pub recent: Vec<String>,
     pub next_id: NextIds,
@@ -42,6 +39,32 @@ pub struct Project {
     pub albums: SharedVec<Album>,
     pub color_groups: SharedVec<ColorGroup>,
     pub memories: SharedVec<Memory>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Draft {
+    pub tracks: Tracks,
+    pub marks: Marks,
+    pub markers: SharedVec<Marker>,
+    pub subtitles: SharedVec<SubtitleTrack>,
+}
+
+impl Default for Draft {
+    fn default() -> Self {
+        Self {
+            tracks: Project::fresh_tracks(),
+            marks: Marks::default(),
+            markers: SharedVec::new(),
+            subtitles: SharedVec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Place {
+    Compound(usize),
+    Timeline(usize),
+    Draft,
 }
 
 /// A whole project: its media and its timelines.
@@ -155,25 +178,17 @@ struct ProjectOut<'a> {
 
 impl Serialize for Project {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let open = self.checked_out_timeline();
-        let open_compound = self.checked_out_compound();
         ProjectOut {
             rev: self.rev,
             edited: self.edited,
             settings: &self.settings,
             media: &self.media,
             timelines: (self.timelines.iter())
-                .map(|t| match Some(t.id.as_str()) == open {
-                    true => TimelineOut::of(t, self.sheet()),
-                    false => TimelineOut::of(t, t.sheet()),
-                })
+                .map(|t| TimelineOut::of(t, t.sheet()))
                 .collect(),
             recent: &self.recent,
             compounds: (self.compounds.iter())
-                .map(|k| match Some(k.id.as_str()) == open_compound {
-                    true => CompoundOut::of(k, self.sheet()),
-                    false => CompoundOut::of(k, k.sheet()),
-                })
+                .map(|k| CompoundOut::of(k, k.sheet()))
                 .collect(),
             compound_path: &self.compound_path,
             tape_marks: &self.tape_marks,
@@ -199,14 +214,11 @@ impl From<ProjectFile> for Project {
             edited: f.edited,
             settings: f.settings,
             media: f.media,
-            tracks: Tracks::default(),
+            draft: Draft::default(),
             compounds: f.compounds.into(),
             nested: SharedVec::new(),
             compound_path: f.compound_path,
-            marks: Marks::default(),
             tape_marks: f.tape_marks,
-            markers: SharedVec::new(),
-            subtitles: SharedVec::new(),
             timelines: f.timelines.into(),
             recent: f.recent,
             next_id: f.next_id,
@@ -220,7 +232,6 @@ impl From<ProjectFile> for Project {
             color_groups: f.color_groups.into(),
             memories: f.memories.into(),
         };
-        p.check_out();
         crate::nesting::synced(&mut p);
         p
     }
@@ -1152,11 +1163,11 @@ impl Project {
                 + now.subtitles.bytes_apart_in(&was.subtitles, subtitles)
         };
         self.media.bytes_apart(&was.media)
-            + self.tracks.bytes_apart(&was.tracks)
+            + self.draft.tracks.bytes_apart(&was.draft.tracks)
             + self.compounds.bytes_apart_in(&was.compounds, compound)
             + self.nested.bytes_apart_in(&was.nested, compound)
-            + self.markers.bytes_apart(&was.markers)
-            + self.subtitles.bytes_apart_in(&was.subtitles, subtitles)
+            + self.draft.markers.bytes_apart(&was.draft.markers)
+            + (self.draft.subtitles).bytes_apart_in(&was.draft.subtitles, subtitles)
             + self.timelines.bytes_apart_in(&was.timelines, timeline)
             + self.groups.bytes_apart(&was.groups)
             + self.queue.bytes_apart(&was.queue)
@@ -1170,7 +1181,7 @@ impl Project {
     pub fn new(settings: Settings) -> Self {
         Self {
             settings,
-            tracks: Self::fresh_tracks(),
+            draft: Draft::default(),
             next_id: NextIds {
                 media: 1,
                 clip: 1,
@@ -1199,10 +1210,89 @@ impl Project {
 
     pub fn sheet(&self) -> Sheet<'_> {
         Sheet {
-            tracks: &self.tracks,
-            marks: &self.marks,
-            markers: &self.markers,
-            subtitles: &self.subtitles,
+            tracks: self.tracks(),
+            marks: self.marks(),
+            markers: self.markers(),
+            subtitles: self.subtitles(),
+        }
+    }
+
+    fn place(&self) -> Place {
+        if let Some(id) = self.checked_out_compound()
+            && let Some(i) = self.compounds.iter().position(|k| k.id == id)
+        {
+            return Place::Compound(i);
+        }
+        let open = self.open_id();
+        match open.and_then(|id| self.timelines.iter().position(|t| t.id == id)) {
+            Some(i) => Place::Timeline(i),
+            None => Place::Draft,
+        }
+    }
+
+    pub fn tracks(&self) -> &Tracks {
+        match self.place() {
+            Place::Compound(i) => &self.compounds[i].tracks,
+            Place::Timeline(i) => &self.timelines[i].tracks,
+            Place::Draft => &self.draft.tracks,
+        }
+    }
+
+    pub fn tracks_mut(&mut self) -> &mut Tracks {
+        match self.place() {
+            Place::Compound(i) => &mut self.compounds[i].tracks,
+            Place::Timeline(i) => &mut self.timelines[i].tracks,
+            Place::Draft => &mut self.draft.tracks,
+        }
+    }
+
+    pub fn marks(&self) -> &Marks {
+        match self.place() {
+            Place::Compound(i) => &self.compounds[i].marks,
+            Place::Timeline(i) => &self.timelines[i].marks,
+            Place::Draft => &self.draft.marks,
+        }
+    }
+
+    pub fn marks_mut(&mut self) -> &mut Marks {
+        match self.place() {
+            Place::Compound(i) => &mut self.compounds[i].marks,
+            Place::Timeline(i) => &mut self.timelines[i].marks,
+            Place::Draft => &mut self.draft.marks,
+        }
+    }
+
+    pub fn markers(&self) -> &SharedVec<Marker> {
+        match self.place() {
+            Place::Compound(i) => &self.compounds[i].markers,
+            Place::Timeline(i) => &self.timelines[i].markers,
+            Place::Draft => &self.draft.markers,
+        }
+    }
+
+    pub fn markers_mut(&mut self) -> &mut SharedVec<Marker> {
+        match self.place() {
+            Place::Compound(i) => &mut self.compounds[i].markers,
+            Place::Timeline(i) => &mut self.timelines[i].markers,
+            Place::Draft => &mut self.draft.markers,
+        }
+    }
+
+    pub fn subtitles(&self) -> &[SubtitleTrack] {
+        match self.place() {
+            Place::Compound(_) => &[],
+            Place::Timeline(i) => &self.timelines[i].subtitles,
+            Place::Draft => &self.draft.subtitles,
+        }
+    }
+
+    pub fn subtitles_mut(&mut self) -> crate::error::Result<&mut SharedVec<SubtitleTrack>> {
+        match self.place() {
+            Place::Compound(_) => Err(crate::error::Error::invalid(
+                "compound clips do not hold subtitles",
+            )),
+            Place::Timeline(i) => Ok(&mut self.timelines[i].subtitles),
+            Place::Draft => Ok(&mut self.draft.subtitles),
         }
     }
 
@@ -1327,13 +1417,7 @@ impl Project {
     }
 
     pub fn sheets(&self) -> impl Iterator<Item = (&Timeline, Sheet<'_>)> {
-        let open = self.checked_out_timeline();
-        self.timelines
-            .iter()
-            .map(move |t| match Some(t.id.as_str()) == open {
-                true => (t, self.sheet()),
-                false => (t, t.sheet()),
-            })
+        self.timelines.iter().map(|t| (t, t.sheet()))
     }
 
     pub fn open_id(&self) -> Option<&str> {
@@ -1373,93 +1457,49 @@ impl Project {
     }
 
     pub fn whole_timeline(&self, id: &str) -> Option<Timeline> {
-        let t = self.find_timeline(id)?;
-        Some(match self.checked_out_timeline() == Some(id) {
-            true => Timeline {
-                tracks: self.tracks.clone(),
-                marks: self.marks.clone(),
-                markers: self.markers.clone(),
-                subtitles: self.subtitles.clone(),
-                ..t.clone()
-            },
-            false => t.clone(),
-        })
+        self.find_timeline(id).cloned()
     }
 
     pub fn has_sheet(&self) -> bool {
-        self.tracks.has_clips() || self.subtitles.iter().any(|t| !t.cues.is_empty())
+        self.tracks().has_clips() || self.subtitles().iter().any(|t| !t.cues.is_empty())
     }
 
     pub fn is_fresh_sheet(&self) -> bool {
-        self.tracks == Self::fresh_tracks()
-            && self.marks.is_empty()
-            && self.markers.is_empty()
-            && self.subtitles.is_empty()
+        *self.tracks() == Self::fresh_tracks()
+            && self.marks().is_empty()
+            && self.markers().is_empty()
+            && self.subtitles().is_empty()
     }
 
     pub fn keep_sheet(&mut self) {
         let t = self.new_timeline(self.next_timeline_name(), String::new());
-        self.adopt_sheet(t);
+        debug_assert!(self.timelines.is_empty());
+        let draft = std::mem::take(&mut self.draft);
+        self.recent.insert(0, t.id.clone());
+        self.timelines.push(Timeline {
+            tracks: draft.tracks,
+            marks: draft.marks,
+            markers: draft.markers,
+            subtitles: draft.subtitles,
+            ..t
+        });
         if self.tracks_of(TrackKind::Audio).is_empty() {
-            self.tracks
+            self.tracks_mut()
                 .push(Track::new("A1".to_string(), TrackKind::Audio));
         }
     }
 
-    pub fn check_in(&mut self) {
-        use std::mem::{replace, take};
-        let tracks = replace(&mut self.tracks, Self::fresh_tracks());
-        let (marks, markers, subtitles) = (
-            take(&mut self.marks),
-            take(&mut self.markers),
-            take(&mut self.subtitles),
-        );
-        if let Some(cid) = self.checked_out_compound().map(str::to_string)
-            && let Some(k) = self.compound_mut(&cid)
-        {
-            (k.tracks, k.marks, k.markers) = (tracks, marks, markers);
-        } else if let Some(t) = self.timeline_mut() {
-            (t.tracks, t.marks, t.markers, t.subtitles) = (tracks, marks, markers, subtitles);
+    pub fn draft_open(&mut self) {
+        if let Place::Timeline(i) = self.place() {
+            let t = &self.timelines[i];
+            self.draft = Draft {
+                tracks: t.tracks.clone(),
+                marks: t.marks.clone(),
+                markers: t.markers.clone(),
+                subtitles: t.subtitles.clone(),
+            };
         }
-    }
-
-    pub fn check_out(&mut self) {
-        use std::mem::take;
-        let cid = self.checked_out_compound().map(str::to_string);
-        let body = if let Some(k) = cid.as_deref().and_then(|id| self.compound_mut(id)) {
-            Some((
-                take(&mut k.tracks),
-                take(&mut k.marks),
-                take(&mut k.markers),
-                SharedVec::new(),
-            ))
-        } else {
-            self.timeline_mut().map(|t| {
-                (
-                    take(&mut t.tracks),
-                    take(&mut t.marks),
-                    take(&mut t.markers),
-                    take(&mut t.subtitles),
-                )
-            })
-        };
-        (self.tracks, self.marks, self.markers, self.subtitles) = body.unwrap_or_else(|| {
-            (
-                Self::fresh_tracks(),
-                Marks::default(),
-                SharedVec::new(),
-                SharedVec::new(),
-            )
-        });
-    }
-
-    fn adopt_sheet(&mut self, t: Timeline) {
-        debug_assert!(self.timelines.is_empty());
-        self.recent.insert(0, t.id.clone());
-        self.timelines.push(Timeline {
-            tracks: Tracks::default(),
-            ..t
-        });
+        self.recent.clear();
     }
 
     pub fn set_open_fps(&mut self, fps: Rational) {
@@ -1505,30 +1545,6 @@ impl Project {
         }
     }
 
-    pub fn take_timelines(&mut self) -> SharedVec<Timeline> {
-        self.check_in();
-        std::mem::take(&mut self.timelines)
-    }
-
-    pub fn put_timelines(&mut self, timelines: SharedVec<Timeline>) {
-        self.timelines = timelines;
-        self.check_out();
-    }
-
-    pub fn take_sheets(&mut self) -> (SharedVec<Timeline>, SharedVec<Compound>) {
-        self.check_in();
-        (
-            std::mem::take(&mut self.timelines),
-            std::mem::take(&mut self.compounds),
-        )
-    }
-
-    pub fn put_sheets(&mut self, timelines: SharedVec<Timeline>, compounds: SharedVec<Compound>) {
-        self.timelines = timelines;
-        self.compounds = compounds;
-        self.check_out();
-    }
-
     pub fn open_timeline(&mut self, id: &str) -> crate::error::Result<()> {
         if self.find_timeline(id).is_none() {
             return Err(crate::error::Error::not_found(format!("no timeline {id}")));
@@ -1536,18 +1552,15 @@ impl Project {
         if self.checked_out_timeline() == Some(id) {
             return Ok(());
         }
-        self.check_in();
         self.recent.retain(|r| r != id);
         self.recent.insert(0, id.to_string());
-        self.check_out();
         Ok(())
     }
 
     pub fn add_timeline(&mut self, t: Timeline) {
-        self.check_in();
+        self.draft = Draft::default();
         self.recent.insert(0, t.id.clone());
         self.timelines.push(t);
-        self.check_out();
     }
 
     pub fn new_timeline(&mut self, name: String, bin: String) -> Timeline {
@@ -1692,7 +1705,7 @@ impl Project {
             return None;
         }
         let id = self.timeline()?.monitor.as_deref()?;
-        self.tracks
+        self.tracks()
             .iter()
             .find(|t| t.kind == TrackKind::Audio && t.monitor && t.id == id)
             .map(|t| t.head.id.as_str())
@@ -1752,7 +1765,7 @@ impl Project {
 
     pub fn shown_clip(&self, playhead: i64) -> Option<&Clip> {
         for ti in self.tracks_of(TrackKind::Video).into_iter().rev() {
-            let track = &self.tracks.at(ti);
+            let track = &self.tracks().at(ti);
             if !track.video_enabled {
                 continue;
             }
@@ -1768,17 +1781,17 @@ impl Project {
     }
 
     pub fn track_index(&self, id: &str) -> Option<usize> {
-        self.tracks.iter().position(|t| t.id == id)
+        self.tracks().iter().position(|t| t.id == id)
     }
 
     pub fn tracks_of(&self, kind: TrackKind) -> Vec<usize> {
-        (0..self.tracks.len())
-            .filter(|&i| self.tracks.at(i).kind == kind)
+        (0..self.tracks().len())
+            .filter(|&i| self.tracks().at(i).kind == kind)
             .collect()
     }
 
     pub fn any_solo(&self) -> bool {
-        (self.tracks.iter()).any(|t| t.solo || self.vca_level(t.vca.as_deref()).solo)
+        (self.tracks().iter()).any(|t| t.solo || self.vca_level(t.vca.as_deref()).solo)
     }
 
     pub fn vcas(&self) -> &[Vca] {
@@ -1891,16 +1904,16 @@ impl Project {
     }
 
     pub fn track(&self, id: &str) -> Option<TrackView<'_>> {
-        self.tracks.iter().find(|t| t.id == id)
+        self.tracks().iter().find(|t| t.id == id)
     }
 
     pub fn track_mut(&mut self, id: &str) -> Option<&mut Head> {
-        self.tracks.heads_mut().find(|t| t.id == id)
+        self.tracks_mut().heads_mut().find(|t| t.id == id)
     }
 
     pub fn rows_mut(&mut self, id: &str) -> Option<TrackMut<'_>> {
-        let at = self.tracks.iter().position(|t| t.id == id)?;
-        Some(self.tracks.track_mut(at))
+        let at = self.tracks().iter().position(|t| t.id == id)?;
+        Some(self.tracks_mut().track_mut(at))
     }
 
     pub fn media(&self, id: &str) -> Option<&Media> {
@@ -1947,17 +1960,17 @@ impl Project {
     }
 
     pub fn find_clip(&self, id: ClipId) -> Option<(usize, usize)> {
-        let at = self.tracks.find(id)?;
+        let at = self.tracks().find(id)?;
         (at.layer == 0).then_some((at.track, at.clip))
     }
 
     pub fn clip(&self, id: ClipId) -> Option<&Clip> {
         let (ti, ci) = self.find_clip(id)?;
-        self.tracks.at(ti).clips.get(ci)
+        self.tracks().at(ti).clips.get(ci)
     }
 
     pub fn any_clip(&self, id: ClipId) -> Option<&Clip> {
-        self.tracks.clip(id)
+        self.tracks().clip(id)
     }
 
     pub fn tied(&self, id: ClipId) -> Vec<ClipId> {
@@ -1967,7 +1980,7 @@ impl Project {
         let Some(link) = c.link else {
             return Vec::new();
         };
-        let mut tied: Vec<(RowAt, &Clip)> = (self.tracks.linked(link))
+        let mut tied: Vec<(RowAt, &Clip)> = (self.tracks().linked(link))
             .filter(|(at, o)| at.layer == 0 && o.id != id)
             .collect();
         tied.sort_by_key(|(at, o)| (at.track, o.start));
@@ -1975,7 +1988,7 @@ impl Project {
     }
 
     pub fn free_link(&self) -> u32 {
-        self.tracks.last_link() + 1
+        self.tracks().last_link() + 1
     }
 
     pub fn clip_color<'a>(&'a self, c: &'a Clip) -> Option<&'a str> {
@@ -2083,10 +2096,10 @@ impl Project {
     }
 
     pub fn marker(&self, id: &str) -> Option<&Marker> {
-        self.markers
+        self.markers()
             .iter()
             .chain(self.media.iter().flat_map(|m| &m.markers))
-            .chain((self.tracks.every_clip()).flat_map(|c| &c.markers))
+            .chain((self.tracks().every_clip()).flat_map(|c| &c.markers))
             .find(|k| k.id == id)
     }
 
@@ -2147,8 +2160,8 @@ impl Project {
             start_tc: self.start_tc(),
             drop_frame: self.counts_drop_frame(),
             end: self.end(),
-            mark_in: self.marks.mark_in,
-            mark_out: self.marks.mark_out,
+            mark_in: self.marks().mark_in,
+            mark_out: self.marks().mark_out,
             playhead,
         }
     }
@@ -2234,22 +2247,22 @@ impl Project {
     }
 
     pub fn subtitle_index(&self, id: &str) -> Option<usize> {
-        self.subtitles.iter().position(|t| t.id == id)
+        self.subtitles().iter().position(|t| t.id == id)
     }
 
     pub fn subtitle_track(&self, id: &str) -> Option<&SubtitleTrack> {
-        self.subtitles.iter().find(|t| t.id == id)
+        self.subtitles().iter().find(|t| t.id == id)
     }
 
     pub fn find_cue(&self, id: &str) -> Option<(usize, usize)> {
-        self.subtitles
+        self.subtitles()
             .iter()
             .enumerate()
             .find_map(|(ti, t)| t.cues.iter().position(|c| c.id == id).map(|ci| (ti, ci)))
     }
 
     pub fn cue(&self, id: &str) -> Option<&Cue> {
-        self.find_cue(id).map(|(t, c)| &self.subtitles[t].cues[c])
+        self.find_cue(id).map(|(t, c)| &self.subtitles()[t].cues[c])
     }
 
     pub fn key_holder(&self, holder: &KeyHolder) -> Option<KeyOwner<'_>> {

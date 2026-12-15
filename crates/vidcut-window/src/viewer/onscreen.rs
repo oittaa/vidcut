@@ -129,7 +129,7 @@ impl Shown {
 }
 
 fn showing(p: &Project, at: i64) -> Vec<(&Clip, Title)> {
-    p.tracks
+    p.tracks()
         .iter()
         .rev()
         .filter(|t| t.kind == TrackKind::Video && t.video_enabled)

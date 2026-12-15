@@ -244,7 +244,7 @@ impl Plan {
                 }
                 Cut::Roll(id) => {
                     let incoming = p.find_clip(*id).and_then(|(ti, ci)| {
-                        let clips = p.tracks.at(ti).clips;
+                        let clips = p.tracks().at(ti).clips;
                         let next = clips.starting(clips.at(ci).end());
                         next.map(|x| x.id)
                     });

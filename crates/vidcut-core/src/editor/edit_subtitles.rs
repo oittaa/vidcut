@@ -301,17 +301,17 @@ pub(super) fn try_edit(
                 } else {
                     let ti = match track {
                         Some(t) => ops::subtitles::target(p, Some(t))?,
-                        None if look.is_some() || p.subtitles.is_empty() => {
-                            ops::subtitles::add_shown_track(p, None)
+                        None if look.is_some() || p.subtitles().is_empty() => {
+                            ops::subtitles::add_shown_track(p, None)?
                         }
-                        None => p.subtitles.len() - 1,
+                        None => p.subtitles().len() - 1,
                     };
                     if let Some(s) = style {
                         ops::subtitles::unlocked(p, ti)?;
-                        p.subtitles[ti].style = s;
+                        p.subtitles_mut()?[ti].style = s;
                     }
-                    if p.subtitles[ti].language.is_none() {
-                        p.subtitles[ti].language = speech.language.clone();
+                    if p.subtitles()[ti].language.is_none() {
+                        p.subtitles_mut()?[ti].language = speech.language.clone();
                     }
                     for m in &made {
                         let (start, end) = (a + m.start, (a + m.end).min(b));
@@ -329,7 +329,7 @@ pub(super) fn try_edit(
                         ops::subtitles::set_who(p, &id, who.map(String::as_str), None)?;
                         ids.push(id);
                     }
-                    on = Some(p.subtitles[ti].id.clone());
+                    on = Some(p.subtitles()[ti].id.clone());
                 }
                 let mut v = json!({
                     "track": on,
@@ -407,7 +407,7 @@ pub(super) fn try_edit(
                     (None, false) => Some(transcribed_range(p, None, playhead)?),
                     (None, true) => None,
                 };
-                let which: Vec<usize> = p.subtitles[ti]
+                let which: Vec<usize> = p.subtitles()[ti]
                     .cues
                     .iter()
                     .enumerate()
@@ -418,11 +418,11 @@ pub(super) fn try_edit(
                 if which.is_empty() {
                     return Err(Error::invalid(format!(
                         "{} has no cues there to time",
-                        p.subtitles[ti].id
+                        p.subtitles()[ti].id
                     )));
                 }
                 let (a, b) = which.iter().fold((i64::MAX, i64::MIN), |(lo, hi), &i| {
-                    let c = &p.subtitles[ti].cues[i];
+                    let c = &p.subtitles()[ti].cues[i];
                     (lo.min(c.start), hi.max(c.end()))
                 });
                 let heard = heard_tracks(p, tracks.as_deref())?;
@@ -430,7 +430,7 @@ pub(super) fn try_edit(
                 let (speech, media, from) = hear_speech(p, env, (a, b), &heard, &asked, *hear)?;
                 let (words, matched, unmatched) = time_words(p, ti, &which, &speech.said, a);
                 json!({
-                    "track": p.subtitles[ti].id,
+                    "track": p.subtitles()[ti].id,
                     "cues": which.len(),
                     "words": words,
                     "matched": matched,
@@ -465,8 +465,8 @@ pub(super) fn try_edit(
                 };
                 let removed = ops::cut_ranges(p, &spans, *lift)?;
                 if *clear_marks {
-                    p.marks.mark_in = None;
-                    p.marks.mark_out = None;
+                    p.marks_mut().mark_in = None;
+                    p.marks_mut().mark_out = None;
                 }
                 json!({
                     "removed": removed
@@ -676,7 +676,7 @@ pub(super) fn try_edit(
                 let voiced = voices.len();
                 p.speakers.join(&from, &to, voices);
                 let mut cues = 0;
-                for t in p.subtitles.iter_mut().filter(|t| !t.locked) {
+                for t in p.subtitles_mut()?.iter_mut().filter(|t| !t.locked) {
                     for c in t
                         .cues
                         .iter_mut()

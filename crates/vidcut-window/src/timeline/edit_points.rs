@@ -21,7 +21,7 @@ pub(crate) enum Side {
 
 pub(crate) fn edit_points_on(p: &Project, auto_select: bool) -> Vec<i64> {
     let mut v: Vec<i64> = p
-        .tracks
+        .tracks()
         .iter()
         .filter(|t| !auto_select || t.auto_select)
         .flat_map(|t| t.edit_points())
@@ -36,9 +36,9 @@ pub(crate) fn edit_at_on(p: &Project, at: i64, auto_select: bool) -> Option<Edit
         .into_iter()
         .find_map(|kind| {
             let mut rows = p.tracks_of(kind);
-            rows.sort_by_key(|&i| p.tracks.at(i).number());
+            rows.sort_by_key(|&i| p.tracks().at(i).number());
             rows.into_iter().find_map(|i| {
-                let t = p.tracks.at(i);
+                let t = p.tracks().at(i);
                 if auto_select && !t.auto_select {
                     return None;
                 }
@@ -117,8 +117,8 @@ pub(super) fn gap_grab(p: &Project, rows: &Rows, scale: &Scale, pos: Pos2) -> Op
 
 pub(super) fn ripples(p: &Project, clip: ClipId) -> bool {
     p.find_clip(clip).is_some_and(|(ti, ci)| {
-        let start = p.tracks.at(ti).clips[ci].start;
-        p.tracks.at(ti).id == MAIN
+        let start = p.tracks().at(ti).clips[ci].start;
+        p.tracks().at(ti).id == MAIN
             || p.track(MAIN)
                 .and_then(|v1| v1.clips.last())
                 .is_none_or(|x| x.end() <= start)

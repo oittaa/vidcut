@@ -529,7 +529,7 @@ impl Workspace {
         let mut tracker_option = None;
         let tracker_state = self.tracker_state(&grade, (&of, n, frame));
         let marked =
-            (self.project()).is_some_and(|p| p.marks.mark_in.zip(p.marks.mark_out).is_some());
+            (self.project()).is_some_and(|p| p.marks().mark_in.zip(p.marks().mark_out).is_some());
         let strokes = !self.color.mask.hide_strokes;
         let chosen = self.color.mask_choice(&of, &grade, n).is_some();
         ui.horizontal(|ui| {

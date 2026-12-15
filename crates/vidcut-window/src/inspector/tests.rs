@@ -229,7 +229,7 @@ mod suite {
         }))
         .unwrap();
         track.clips.push(c);
-        p.tracks.push(track);
+        p.tracks_mut().push(track);
         let sound = Sound {
             id: ClipId::new(1),
             stored: 0.0,
@@ -498,7 +498,7 @@ mod suite {
             .unwrap();
             t.clips.push(c);
         }
-        p.tracks.push(t);
+        p.tracks_mut().push(t);
         assert!(paced_clip(&p, ClipId::new(1)).is_some());
         assert!(paced_clip(&p, ClipId::new(2)).is_none());
     }

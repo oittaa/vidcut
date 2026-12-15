@@ -275,10 +275,10 @@ fn preview_test_project() -> Project {
             "enabled": true,
         }))
         .unwrap();
-        p.tracks.clips_mut(0).push(c);
+        p.tracks_mut().clips_mut(0).push(c);
     }
     p.next_id.clip = 4;
-    p.tracks
+    p.tracks_mut()
         .head_mut(0)
         .transitions
         .push(vidcut_project::model::Transition {
@@ -300,7 +300,7 @@ fn source_refresh_skips_timeline_clip_picture_edit() {
         zoom: Some([1.2, 1.2]),
         ..Default::default()
     };
-    after.tracks.clip_mut(0, 0).picture = Some(pic.into());
+    after.tracks_mut().clip_mut(0, 0).picture = Some(pic.into());
     assert!(!source_needs_refresh(
         Some(&before),
         &after,
@@ -436,7 +436,7 @@ fn start_nested_live(
     let path = dir.path().join("nested.vidcut");
     let mut p = preview_test_project();
     let mut t1_tl = p.new_timeline("Main".into(), String::new());
-    t1_tl.tracks = std::mem::take(&mut p.tracks);
+    t1_tl.tracks = std::mem::take(p.tracks_mut());
     let t1 = t1_tl.id.clone();
     p.add_timeline(t1_tl);
     let t2_tl = p.new_timeline("Selects".into(), String::new());
@@ -447,14 +447,14 @@ fn start_nested_live(
         "source_in": 10, "video": true, "enabled": true,
     }))
     .unwrap();
-    p.tracks.clips_mut(0).push(c_sel);
+    p.tracks_mut().clips_mut(0).push(c_sel);
     p.open_timeline(&t1).unwrap();
     let c_nest: vidcut_project::model::Clip = serde_json::from_value(json!({
         "id": "c20", "media": "", "compound": t2, "start": 180, "duration": 40,
         "source_in": 10, "video": true, "enabled": true,
     }))
     .unwrap();
-    p.tracks.clips_mut(0).push(c_nest);
+    p.tracks_mut().clips_mut(0).push(c_nest);
     vidcut_project::nesting::synced(&mut p);
     vidcut_core::Store::create(&path, &p).unwrap();
     let (handle, thread) = start(Config {
@@ -499,7 +499,10 @@ fn viewer_swap_exchanges_source_and_open_timeline_with_playheads_and_marks() {
     assert_eq!(swapped["timeline"]["position"], json!(15));
     assert_eq!(swapped["source"]["timeline"], json!(t1));
     assert_eq!(swapped["source"]["position"], json!(25));
-    assert_eq!(handle.snapshot().project().unwrap().marks.mark_in, Some(5));
+    assert_eq!(
+        handle.snapshot().project().unwrap().marks().mark_in,
+        Some(5)
+    );
 
     call(&handle, "viewer.swap", json!({}));
     assert_eq!(
@@ -682,8 +685,8 @@ fn registers_roundtrip_paste_with_undo_and_inspector_pin_dry_run() {
     let (handle, thread, _, _) = start_nested_live(&dir);
     call(&handle, "edit.split", json!({ "at": "30f" }));
     let p0 = handle.snapshot().project.as_ref().unwrap().project.clone();
-    let c1 = p0.tracks.at(0).clips[0].id;
-    let c2 = p0.tracks.at(0).clips[1].id;
+    let c1 = p0.tracks().at(0).clips[0].id;
+    let c2 = p0.tracks().at(0).clips[1].id;
     call(
         &handle,
         "clip.set",
@@ -757,7 +760,7 @@ fn registers_list_omitted_scope_and_global_clear_sync_live_snapshot() {
         .as_ref()
         .unwrap()
         .project
-        .tracks
+        .tracks()
         .at(0)
         .clips[0]
         .id;

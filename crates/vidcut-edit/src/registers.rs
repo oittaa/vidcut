@@ -167,15 +167,15 @@ pub fn capture(
         };
     push_one(
         &mut clips,
-        p.tracks.at(ti).id.clone(),
-        p.tracks.at(ti).clips[ci].clone(),
+        p.tracks().at(ti).id.clone(),
+        p.tracks().at(ti).clips[ci].clone(),
     );
     for tied in p.tied(clip_id) {
         if let Some((tti, tci)) = p.find_clip(tied) {
             push_one(
                 &mut clips,
-                p.tracks.at(tti).id.clone(),
-                p.tracks.at(tti).clips[tci].clone(),
+                p.tracks().at(tti).id.clone(),
+                p.tracks().at(tti).clips[tci].clone(),
             );
         }
     }

@@ -53,7 +53,6 @@ pub fn each_closed(p: &Project, mut see: impl FnMut(Of<'_>, &Project)) {
         return;
     }
     let mut q = p.clone();
-    q.check_in();
     for of in closed {
         match of {
             Of::Timeline(id) => {
@@ -70,9 +69,7 @@ pub fn each_closed(p: &Project, mut see: impl FnMut(Of<'_>, &Project)) {
                 }];
             }
         }
-        q.check_out();
         see(of, &q);
-        q.check_in();
     }
 }
 
@@ -86,7 +83,7 @@ pub fn rate(p: &Project, held: Held) -> Rational {
 
 pub fn tracks_mut(p: &mut Project, held: Held) -> &mut Tracks {
     match held {
-        Held::Open => &mut p.tracks,
+        Held::Open => p.tracks_mut(),
         Held::Timeline(i) => &mut p.timelines[i].tracks,
         Held::Compound(i) => &mut p.compounds[i].tracks,
     }

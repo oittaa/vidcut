@@ -218,8 +218,8 @@ pub fn requested(request: &Request) -> Result<()> {
 }
 
 pub fn reached(p: &Project) -> Result<()> {
-    let clips = p.tracks.iter().map(|t| t.end().max(t.automation.end()));
-    let cues = p.subtitles.iter().filter_map(|t| t.cues.last());
+    let clips = p.tracks().iter().map(|t| t.end().max(t.automation.end()));
+    let cues = p.subtitles().iter().filter_map(|t| t.cues.last());
     match clips.chain(cues.map(|c| c.end())).max() {
         Some(end) if end > MOST_FRAMES => Err(Error::invalid(format!(
             "the timeline would go to frame {end}, past the limit of {MOST_FRAMES} frames"

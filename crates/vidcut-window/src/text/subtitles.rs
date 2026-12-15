@@ -339,7 +339,7 @@ fn frame_of(s: &Settings) -> [f64; 2] {
 
 fn people(p: &Project) -> Vec<(String, String)> {
     let mut keys: Vec<&String> = p
-        .subtitles
+        .subtitles()
         .iter()
         .flat_map(|t| t.cues.iter().filter_map(|c| c.speaker.as_ref()))
         .chain(p.speakers.names.keys())
@@ -357,7 +357,7 @@ fn people(p: &Project) -> Vec<(String, String)> {
 
 fn beside(p: &Project, cue: &str, by: isize) -> Option<(String, i64)> {
     let (t, c) = p.find_cue(cue)?;
-    let near = p.subtitles[t].cues.get(c.checked_add_signed(by)?)?;
+    let near = p.subtitles()[t].cues.get(c.checked_add_signed(by)?)?;
     Some((near.id.clone(), near.start))
 }
 
@@ -466,7 +466,7 @@ pub(crate) fn new_cue(p: &Project, track: Option<&str>, at: i64) -> Value {
     };
     if let Some(ti) = on {
         let end = at + lookup::subtitles::default_length(p);
-        let cues = &p.subtitles[ti].cues;
+        let cues = &p.subtitles()[ti].cues;
         commands.extend(overwrite(cues, "", (at, at), (at, end)));
         for c in cues.iter().filter(|c| c.start < at && c.end() > end) {
             commands.push(command(
@@ -1082,9 +1082,9 @@ impl Workspace {
         if let Some(p) = self.project()
             && let Some((t, c)) = p.find_cue(id)
         {
-            d.track = p.subtitles[t].style.clone();
+            d.track = p.subtitles()[t].style.clone();
             d.frame = frame_of(&p.settings);
-            d.load(&p.speakers, &p.subtitles[t].cues[c]);
+            d.load(&p.speakers, &p.subtitles()[t].cues[c]);
         }
         if let Some(l) = landing {
             d.resume(l);
@@ -1143,7 +1143,7 @@ impl Workspace {
         let Some(p) = self.project() else {
             return;
         };
-        let track = p.subtitles.iter().find(|t| t.shown);
+        let track = p.subtitles().iter().find(|t| t.shown);
         let typing: Vec<Typing> = self
             .text
             .cue_landings
@@ -1255,7 +1255,7 @@ impl Workspace {
             ui.ctx().request_repaint();
         }
         let at = p.find_cue(&d.cue);
-        let found = at.map(|(t, c)| (&p.subtitles[t], &p.subtitles[t].cues[c]));
+        let found = at.map(|(t, c)| (&p.subtitles()[t], &p.subtitles()[t].cues[c]));
         if let Some((track, _)) = found
             && d.track != track.style
         {
@@ -1565,7 +1565,7 @@ impl Workspace {
         if let Some(at) = at {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                let track = &p.subtitles[at.0];
+                let track = &p.subtitles()[at.0];
                 let free = self.text.adding.is_none();
                 if ui.add_enabled(free, egui::Button::new("Add New")).clicked() {
                     self.add_subtitle(ui.ctx(), Some(&track.id));
@@ -1676,7 +1676,7 @@ impl Workspace {
             Edge::In => (at, was.1),
             Edge::Out => (was.0, at),
         };
-        let cues = &p.subtitles[t].cues;
+        let cues = &p.subtitles()[t].cues;
         if now == was || now.0 < 0 || now.1 <= now.0 || enters_neighbor(cues, &d.cue, was, at) {
             return;
         }
@@ -1699,7 +1699,7 @@ impl Workspace {
         typed: &str,
         follow: bool,
     ) -> Option<(String, i64)> {
-        let cues = &p.subtitles[track].cues;
+        let cues = &p.subtitles()[track].cues;
         let landed: Vec<(&str, &str)> = self
             .text
             .cue_landings
@@ -1990,7 +1990,7 @@ impl Workspace {
             Some(t) => p.subtitle_index(t),
             None => lookup::subtitles::shown(p).ok(),
         };
-        let Some(t) = ti.map(|i| &p.subtitles[i]) else {
+        let Some(t) = ti.map(|i| &p.subtitles()[i]) else {
             self.say("Show a subtitle track first, or export from its header's menu");
             return;
         };

@@ -420,14 +420,12 @@ pub fn delete(p: &mut Project, timelines: &[String]) -> Result<Vec<String>> {
             .or_else(|| p.timelines[at + 1..].iter().find(left))
             .map(|t| t.id.clone())
     });
-    let mut all = p.take_timelines();
-    all.retain(|t| !ids.contains(&t.id));
+    p.timelines.retain(|t| !ids.contains(&t.id));
     p.recent.retain(|r| !ids.contains(r));
     if let Some(next) = next {
         p.recent.retain(|r| r != &next);
         p.recent.insert(0, next);
     }
-    p.put_timelines(all);
     Ok(ids)
 }
 
@@ -467,7 +465,7 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
             .clone()
             .unwrap_or_else(|| vec![vidcut_project::model::Bus::first()]);
         let tracks = if p.checked_out_timeline() == Some(t.id.as_str()) {
-            &p.tracks
+            p.tracks()
         } else {
             &t.tracks
         };
@@ -546,8 +544,7 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
         }
         None => t.start_tc,
     };
-    let mut all = p.take_timelines();
-    let t = all.iter_mut().find(|t| t.id == id).expect("found");
+    let t = p.timelines.iter_mut().find(|t| t.id == id).expect("found");
     (t.own, t.start_tc) = (own, start);
     if let Some(r) = s.render {
         t.render = r;
@@ -588,7 +585,6 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
             or.offset = vidcut_project::time::rescale(or.offset, before.fps, after.fps);
         }
     }
-    p.put_timelines(all);
     Ok(())
 }
 
@@ -612,7 +608,7 @@ pub fn set_marks(
     };
     let marks = super::merged_marks(&held, part, mark_in, mark_out, frames, &name)?;
     match p.checked_out_timeline() == Some(id) {
-        true => p.marks = marks.clone(),
+        true => *p.marks_mut() = marks.clone(),
         false => {
             p.timelines
                 .iter_mut()

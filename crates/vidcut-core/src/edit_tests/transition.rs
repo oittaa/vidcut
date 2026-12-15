@@ -86,7 +86,7 @@ fn kinds_after_a_dissolve() -> Vec<Option<vidcut_project::model::PictureTransiti
     req(&mut f, "edit.dissolve", json!({"at": 50}));
     let p = f.editor.project();
     let mut all = Vec::new();
-    for t in &p.tracks {
+    for t in p.tracks() {
         all.extend(
             t.transitions
                 .iter()
@@ -322,7 +322,7 @@ fn c2_compound() -> vidcut_project::model::Project {
     f.append("m1", 0, 50);
     f.append("m2", 10, 60);
     let mut p = f.editor.project().clone();
-    let inner = p.tracks.at(0).to_track();
+    let inner = p.tracks().at(0).to_track();
     let cid = p.alloc_compound_id();
     let (fps, drop_frame) = (p.fps(), p.counts_drop_frame());
     p.compounds.push(vidcut_project::model::Compound {
@@ -342,7 +342,7 @@ fn c2_compound() -> vidcut_project::model::Project {
         multicam: false,
         multicam_audio: Default::default(),
     });
-    p.tracks.clip_mut(0, 1).compound = Some(cid);
+    p.tracks_mut().clip_mut(0, 1).compound = Some(cid);
     p
 }
 

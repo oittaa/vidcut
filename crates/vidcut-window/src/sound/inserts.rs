@@ -229,7 +229,7 @@ impl Copied {
         let mut commands = Vec::new();
         match self {
             Self::Track(_) => {
-                for t in p.tracks.iter().filter(|t| t.has_sound()) {
+                for t in p.tracks().iter().filter(|t| t.has_sound()) {
                     if selected.iter().any(|id| id == &t.id)
                         && let Some(params) = self.track_request(Some(p), t)
                     {
@@ -675,8 +675,8 @@ mod tests {
     #[test]
     fn pasting_track_without_sidechain_explicitly_clears_target_sidechain() {
         let mut p = Project::new(Settings::default());
-        p.tracks.push(Track::new("A1", TrackKind::Audio));
-        p.tracks.push(Track::new("A2", TrackKind::Audio));
+        p.tracks_mut().push(Track::new("A1", TrackKind::Audio));
+        p.tracks_mut().push(Track::new("A2", TrackKind::Audio));
         let mut src = Track::new("A1", TrackKind::Audio);
         src.dynamics = Some(vidcut_project::dynamics::first());
         let mut dst = Track::new("A2", TrackKind::Audio);
@@ -699,8 +699,8 @@ mod tests {
     #[test]
     fn pasting_track_clears_self_sidechain_instead_of_failing() {
         let mut p = Project::new(Settings::default());
-        p.tracks.push(Track::new("A1", TrackKind::Audio));
-        p.tracks.push(Track::new("A2", TrackKind::Audio));
+        p.tracks_mut().push(Track::new("A1", TrackKind::Audio));
+        p.tracks_mut().push(Track::new("A2", TrackKind::Audio));
         let mut src = Track::new("A1", TrackKind::Audio);
         src.dynamics = Some(TrackDynamics {
             sidechain: Sidechain {
@@ -749,10 +749,10 @@ mod tests {
         let mut p = Project::new(Settings::default());
         bridge::given(&mut p, json!([{ "method": "timeline.new", "params": {} }]));
         if p.track("A1").is_none() {
-            p.tracks.push(Track::new("A1", TrackKind::Audio));
+            p.tracks_mut().push(Track::new("A1", TrackKind::Audio));
         }
-        p.tracks.push(Track::new("A2", TrackKind::Audio));
-        p.tracks.push(Track::new("A3", TrackKind::Audio));
+        p.tracks_mut().push(Track::new("A2", TrackKind::Audio));
+        p.tracks_mut().push(Track::new("A3", TrackKind::Audio));
         let mut src = Track::new("A1", TrackKind::Audio);
         src.volume_db = -6.0;
         let copied = Copied::of_track(Tracks::from(vec![src]).at(0));

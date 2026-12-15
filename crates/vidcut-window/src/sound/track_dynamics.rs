@@ -491,7 +491,7 @@ fn reset(stored: &TrackDynamics) -> TrackDynamics {
 
 fn sources(p: &Project, id: &str, bus: bool) -> SidechainSources {
     let tracks = p
-        .tracks
+        .tracks()
         .iter()
         .filter(|t| t.has_sound() && (bus || t.id != id))
         .map(|t| (t.id.clone(), t.name.clone().unwrap_or_else(|| t.id.clone())))

@@ -54,8 +54,8 @@ fn pick<'a>(
 }
 
 pub fn target(p: &Project, selected: &[ClipId], at: i64) -> Option<ClipId> {
-    under(p, ordered(&p.tracks), at, |c| selected.contains(&c.id))
-        .or_else(|| pick(p, &p.tracks, at))
+    under(p, ordered(p.tracks()), at, |c| selected.contains(&c.id))
+        .or_else(|| pick(p, p.tracks(), at))
         .map(|c| c.id)
 }
 
@@ -184,12 +184,12 @@ pub fn in_compound(p: &Project, k: &Compound, s: &Source) -> Option<i64> {
 }
 
 pub fn on_timeline(p: &Project, s: &Source, after: i64) -> Option<i64> {
-    next(showing(p, &p.tracks, p.fps(), s), after)
+    next(showing(p, p.tracks(), p.fps(), s), after)
 }
 
 pub fn compound_on_timeline(p: &Project, k: &Compound, at: i64, after: i64) -> Result<i64> {
     let host = rescale(at, k.fps, p.fps());
-    let nested: Vec<i64> = (ranked(&p.tracks).into_iter())
+    let nested: Vec<i64> = (ranked(p.tracks()).into_iter())
         .flat_map(TrackView::every_clip)
         .filter(|c| c.compound.as_deref() == Some(k.id.as_str()))
         .filter_map(|c| first_at(c, |x| x == host))

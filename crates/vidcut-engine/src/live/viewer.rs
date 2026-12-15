@@ -458,7 +458,7 @@ impl Live {
             .iter()
             .filter(|&&id| {
                 p.find_clip(id)
-                    .is_some_and(|(ti, _)| !p.tracks.at(ti).locked)
+                    .is_some_and(|(ti, _)| !p.tracks().at(ti).locked)
             })
             .copied()
             .collect();

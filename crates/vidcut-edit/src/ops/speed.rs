@@ -725,7 +725,7 @@ pub fn rate_stretch(
     let stretch = Stretch::of(p, id, edge, (false, ripples))?;
     for id in linked::with_ties(p, &[id]) {
         let (ti, ci) = locate(p, id)?;
-        let t = p.tracks.at(ti);
+        let t = p.tracks().at(ti);
         if t.locked && (id == stretch.anchor || paced(p, t.clips.at(ci))) {
             return Err(Error::invalid(format!("{} is locked", t.id)));
         }
@@ -861,7 +861,7 @@ pub fn clear(p: &mut Project, ids: &[ClipId]) -> Result<()> {
     }
     for &id in &ties {
         if let Some((ti, ci)) = p.find_clip(id)
-            && let Some(a) = p.tracks.clip_mut(ti, ci).audio.as_mut()
+            && let Some(a) = p.tracks_mut().clip_mut(ti, ci).audio.as_mut()
         {
             a.elastic_wave = ElasticWave::Off;
         }
@@ -915,8 +915,8 @@ pub(super) fn paste(
     let src_span = source_span(from);
     for id in linked::with_ties(p, &takers) {
         let (ti, ci) = locate(p, id)?;
-        if p.tracks.at(ti).clips.at(ci).unretimed() {
-            p.tracks.clip_mut(ti, ci).speed = None;
+        if p.tracks().at(ti).clips.at(ci).unretimed() {
+            p.tracks_mut().clip_mut(ti, ci).speed = None;
         }
     }
     let edit = |_: &Project, c: &Clip| {

@@ -73,8 +73,8 @@ impl Workspace {
         ids.iter()
             .filter_map(|&id| {
                 let (ti, ci) = p.find_clip(id)?;
-                let c = p.tracks.at(ti).clips.at(ci);
-                (p.tracks.at(ti).kind == TrackKind::Video && has_picture(c)).then(|| {
+                let c = p.tracks().at(ti).clips.at(ci);
+                (p.tracks().at(ti).kind == TrackKind::Video && has_picture(c)).then(|| {
                     let stored = c.picture.as_deref().cloned().unwrap_or_default();
                     let shown = wanted
                         .iter()

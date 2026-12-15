@@ -385,7 +385,7 @@ impl Scene {
                 || seen.fps != p.fps()
         });
         let fresh = fresh || self.unused > self.paths.len() / 2 + 4096;
-        let edited = fresh || (self.seen.as_ref()).is_some_and(|s| !s.tracks.same(&p.tracks));
+        let edited = fresh || (self.seen.as_ref()).is_some_and(|s| !s.tracks.same(p.tracks()));
         let louder = fresh
             || (self.seen.as_ref()).is_some_and(|s| !Arc::ptr_eq(&s.waveforms, shown.waveforms));
         let told = (self.seen.as_ref()).is_none_or(|s| {
@@ -402,7 +402,7 @@ impl Scene {
         let mut moved = false;
         if edited || louder || told {
             let seen = Seen {
-                tracks: p.tracks.clone(),
+                tracks: p.tracks().clone(),
                 media: p.media.clone(),
                 missing: shown.missing.clone(),
                 transcribed: shown.transcribed.clone(),
@@ -450,7 +450,7 @@ impl Scene {
         profiling::function_scope!();
         self.version += 1;
         let placed = std::mem::take(&mut self.on);
-        for t in &p.tracks {
+        for t in p.tracks() {
             for (layer, row) in t.rows().enumerate() {
                 let on = On {
                     layer,
@@ -474,7 +474,7 @@ impl Scene {
             self.facts.clear();
             (self.edited).extend(on.keys().map(|&row| (row, self.version)));
         }
-        let changes = p.tracks.changed(was);
+        let changes = p.tracks().changed(was);
         self.forget(p, &changes, placed != self.on);
         for change in &changes {
             for x in [change.was, change.now].into_iter().flatten() {
@@ -490,7 +490,7 @@ impl Scene {
                 (look.path, look.levels) = (NONE, NONE);
             }
         }
-        let slots = p.tracks.slots();
+        let slots = p.tracks().slots();
         self.looks.resize(slots, NO_LOOK);
         self.facts.resize(slots, NO_FACT);
         let mut range = slots..0;
@@ -528,7 +528,7 @@ impl Scene {
         self.look_store.write(gpu, &self.looks, range);
         (self.path_store).write(gpu, &self.paths, paths..self.paths.len());
         if placed != self.on {
-            for t in &p.tracks {
+            for t in p.tracks() {
                 for c in t.clips.placed() {
                     self.facts[c.no().index()].muted = t.muted;
                 }
@@ -559,7 +559,7 @@ impl Scene {
         }
         links.sort_unstable();
         links.dedup();
-        for no in links.iter().flat_map(|&link| p.tracks.group(link)) {
+        for no in links.iter().flat_map(|&link| p.tracks().group(link)) {
             self.details.remove(&no.index());
         }
     }
@@ -589,7 +589,7 @@ impl Scene {
         for fact in &mut self.facts {
             (fact.sound, fact.pictured) = (None, false);
         }
-        let mut links: Vec<u32> = (p.tracks.iter())
+        let mut links: Vec<u32> = (p.tracks().iter())
             .filter(|t| t.kind == TrackKind::Video)
             .flat_map(|t| t.clips.iter().filter_map(|c| c.link))
             .collect();
@@ -601,14 +601,14 @@ impl Scene {
     }
 
     fn pair(&mut self, p: &Project, link: u32) {
-        let group = p.tracks.group(link);
+        let group = p.tracks().group(link);
         let low = |no: &ClipNo| {
-            let on = self.on.get(&p.tracks.row_of(*no)).copied();
+            let on = self.on.get(&p.tracks().row_of(*no)).copied();
             on.filter(|on| on.layer == 0)
         };
         let sound = (group.iter())
             .filter_map(|no| low(no).filter(|on| on.audio).map(|on| (*no, on)))
-            .max_by_key(|(no, on)| (on.number, Reverse(p.tracks.by_no(*no).start)))
+            .max_by_key(|(no, on)| (on.number, Reverse(p.tracks().by_no(*no).start)))
             .map(|(no, _)| no);
         let pictured = group.iter().filter_map(low).any(|on| !on.audio);
         for no in group {
@@ -692,23 +692,23 @@ impl Scene {
 
     fn mark(&mut self, gpu: &Gpu, p: &Project, shown: &Shown<'_>) {
         profiling::function_scope!();
-        let was = std::mem::replace(&mut self.marks, vec![0; p.tracks.slots().div_ceil(4)]);
+        let was = std::mem::replace(&mut self.marks, vec![0; p.tracks().slots().div_ceil(4)]);
         for &id in shown.picked.iter() {
-            for no in p.tracks.nos(id) {
+            for no in p.tracks().nos(id) {
                 self.set(no, PICKED);
                 let low = self
                     .on
-                    .get(&p.tracks.row_of(no))
+                    .get(&p.tracks().row_of(no))
                     .is_some_and(|on| on.layer == 0);
-                if let Some(link) = p.tracks.by_no(no).link.filter(|_| low) {
-                    for &other in p.tracks.group(link) {
+                if let Some(link) = p.tracks().by_no(no).link.filter(|_| low) {
+                    for &other in p.tracks().group(link) {
                         self.set(other, BESIDE);
                     }
                 }
             }
         }
         for &id in shown.trims.into_iter().flatten() {
-            for no in p.tracks.nos(id) {
+            for no in p.tracks().nos(id) {
                 self.set(no, TRIMMED);
                 if let Some(sound) = self.facts[no.index()].sound.filter(|_| self.paired) {
                     self.set(no, OPENED);

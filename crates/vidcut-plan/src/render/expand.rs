@@ -359,23 +359,33 @@ pub(super) fn offline(p: &Project) -> Option<Project> {
         return None;
     }
     let mut out = p.clone();
-    slated(&mut out.tracks, &gone);
-    for k in &mut out.compounds {
+    let open = p.checked_out_compound();
+    slated(out.tracks_mut(), &gone);
+    for k in out
+        .compounds
+        .iter_mut()
+        .filter(|k| Some(k.id.as_str()) != open)
+    {
         slated(&mut k.tracks, &gone);
     }
     Some(out)
 }
 
 pub(super) fn grouped(p: &Project) -> Option<Project> {
-    let mut tracks = (p.tracks.iter())
+    let mut tracks = (p.tracks().iter())
         .chain(p.compounds.iter().flat_map(|k| k.tracks.iter()))
         .flat_map(|t| t.clips.iter());
     if !tracks.any(|c| vidcut_project::grade::acting(p, c).is_some()) {
         return None;
     }
     let mut out = p.clone();
-    joined(p, &mut out.tracks, p.fps());
-    for k in out.compounds.iter_mut() {
+    let open = p.checked_out_compound();
+    joined(p, out.tracks_mut(), p.fps());
+    for k in out
+        .compounds
+        .iter_mut()
+        .filter(|k| Some(k.id.as_str()) != open)
+    {
         joined(p, &mut k.tracks, k.fps);
     }
     Some(out)
@@ -417,7 +427,7 @@ pub(super) fn slated(tracks: &mut Tracks, gone: &HashSet<&str>) {
 
 pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
     let holds = |p: &Project| {
-        p.tracks
+        p.tracks()
             .iter()
             .any(|t| t.clips.iter().any(|c| plays_inside(p, c)))
     };
@@ -465,7 +475,7 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
         hollows.insert(cid, hid);
     }
     let mut within: Within = out
-        .tracks
+        .tracks()
         .iter()
         .map(|t| Inner {
             nests: vec![Nest::default(); t.clips.len()],
@@ -479,7 +489,7 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
             break;
         }
         let (mut tracks, mut placed) = (Vec::new(), Vec::new());
-        for (t, w) in out.tracks.iter().zip(&within) {
+        for (t, w) in out.tracks().iter().zip(&within) {
             let edges = edges_on(&out, t);
             let (mut host, mut host_within) = (t.without_clips(), Vec::new());
             let mut kept = Vec::new();
@@ -595,7 +605,7 @@ pub(super) fn expanded(p: &Project) -> Option<(Project, Within)> {
                 placed.push(chains);
             }
         }
-        out.tracks = tracks.into();
+        *out.tracks_mut() = tracks.into();
         within = placed;
     }
     Some((out, within))
@@ -762,7 +772,7 @@ pub(super) fn nested_flat_pieces(
     let mut track = Track::new(vidcut_project::model::MAIN, TrackKind::Video);
     track.clips = vec![clip.clone()].into();
     let mut alone = p.clone();
-    alone.tracks = vec![track].into();
+    *alone.tracks_mut() = vec![track].into();
     if let Some(t) = alone.timelines.iter_mut().find(|t| t.id == cid) {
         t.grade = None;
     }
@@ -785,7 +795,7 @@ pub(super) fn nested_flat_pieces(
             .map(|k| (p.compound_tracks(k).clone(), k.fps))
             .unwrap_or_else(|| (Tracks::default(), p.fps()));
         conform::played(p, &mut inner_tracks, Rates::new(tracks_fps, p.fps()));
-        inner_p.tracks = inner_tracks;
+        *inner_p.tracks_mut() = inner_tracks;
         let flat = vidcut_project::layers::flattened(&inner_p);
         let target = flat.as_ref().unwrap_or(&inner_p);
         super::follow::resolve_grade_follows(target, &mut grade, (lo, hi + 1), lo, None);
@@ -806,7 +816,7 @@ pub(super) fn flat_pieces(
     track.clips = vec![clip].into();
     track.transitions.clear();
     let mut alone = p.clone();
-    alone.tracks = vec![track].into();
+    *alone.tracks_mut() = vec![track].into();
     let pieces = match expanded(&alone) {
         Some((p, within)) => planned_video(&p, Some(&within), height, frames)?,
         None => planned_video(&alone, None, height, frames)?,

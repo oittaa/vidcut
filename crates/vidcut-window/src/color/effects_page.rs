@@ -2044,7 +2044,7 @@ impl Workspace {
         }
         let mut q = (*p).clone();
         if let Some((ti, ci)) = q.find_clip(c.id) {
-            let mut x = q.tracks.clip_mut(ti, ci);
+            let mut x = q.tracks_mut().clip_mut(ti, ci);
             x.picture.get_or_insert_with(Default::default).composition = Some(comp.clone());
         }
         let project = Arc::new(q);

@@ -164,7 +164,7 @@ pub fn angle_name(n: usize) -> String {
 
 pub fn multicam_at(p: &Project, at: i64) -> Option<&Clip> {
     let under = |kind: TrackKind| {
-        p.tracks
+        p.tracks()
             .iter()
             .rev()
             .filter(move |t| t.kind == kind)

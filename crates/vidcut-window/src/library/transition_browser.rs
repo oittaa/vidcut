@@ -197,7 +197,7 @@ impl Workspace {
     fn first_audio_track(&self) -> String {
         self.project()
             .and_then(|p| {
-                p.tracks
+                p.tracks()
                     .iter()
                     .find(|t| t.kind == TrackKind::Audio)
                     .map(|t| t.id.clone())

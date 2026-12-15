@@ -10,8 +10,8 @@ fn importing_srtx_sets_each_cues_speaker() {
     let (read, _, _) = parse(raw.as_bytes(), Path::new("talk.srtx")).unwrap();
     let mut p = Fixture::new(&[]).editor.project().clone();
     import(&mut p, read, None, None, None, None).unwrap();
-    assert_eq!(p.subtitles[0].cues[0].speaker.as_deref(), Some("Nikki"));
-    assert_eq!(p.subtitles[0].cues[0].text, "Hello there");
+    assert_eq!(p.subtitles()[0].cues[0].speaker.as_deref(), Some("Nikki"));
+    assert_eq!(p.subtitles()[0].cues[0].text, "Hello there");
 }
 
 #[test]

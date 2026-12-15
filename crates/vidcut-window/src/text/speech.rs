@@ -351,7 +351,7 @@ fn speakers_row(ui: &mut egui::Ui, s: &mut Settings) {
 }
 
 fn track_choice(ui: &mut egui::Ui, s: &mut Settings, p: &Project) {
-    let highest = p.subtitles.last();
+    let highest = p.subtitles().last();
     let shown = match (&s.onto, highest) {
         (Onto::Highest, Some(t)) => t.display_name(),
         (Onto::Track(id), _) => p
@@ -363,7 +363,7 @@ fn track_choice(ui: &mut egui::Ui, s: &mut Settings, p: &Project) {
         .selected_text(shown)
         .width(190.0)
         .show_ui(ui, |ui| {
-            for t in p.subtitles.iter().rev() {
+            for t in p.subtitles().iter().rev() {
                 let on = match &s.onto {
                     Onto::Highest => highest.is_some_and(|h| h.id == t.id),
                     Onto::Track(id) => *id == t.id,
@@ -546,7 +546,7 @@ pub(crate) struct Hear(HashMap<String, bool>);
 impl Hear {
     fn heard(&self, p: &Project) -> Vec<String> {
         let solo = p.any_solo();
-        p.tracks
+        p.tracks()
             .iter()
             .filter(|t| t.every_clip().any(|c| c.audio.is_some()))
             .filter(|t| self.0.get(&t.id).copied().unwrap_or(p.audible(*t, solo)))
@@ -559,7 +559,7 @@ impl Hear {
         let mut heard = Vec::new();
         ui.horizontal_wrapped(|ui| {
             let sounding: Vec<_> = p
-                .tracks
+                .tracks()
                 .iter()
                 .filter(|t| t.every_clip().any(|c| c.audio.is_some()))
                 .collect();
@@ -621,7 +621,7 @@ fn index(model: SpeechModel) -> usize {
 }
 
 fn marked(p: &Project) -> Option<(i64, i64)> {
-    match (p.marks.mark_in, p.marks.mark_out) {
+    match (p.marks().mark_in, p.marks().mark_out) {
         (Some(a), Some(b)) if b > a => Some((a, b)),
         _ => None,
     }
@@ -634,7 +634,7 @@ fn heard_files(
     skip: &HashSet<String>,
 ) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for t in p.tracks.iter().filter(|t| heard.contains(&t.id)) {
+    for t in p.tracks().iter().filter(|t| heard.contains(&t.id)) {
         for (layer, at, from, to) in vidcut_project::layers::showing(t) {
             let c = t.row(layer).expect("a layer of the track").at(at);
             let Some(sound) = &c.audio else {
@@ -1025,7 +1025,7 @@ impl Workspace {
         match &s.onto {
             Onto::Highest => {}
             Onto::Track(id) => params["track"] = json!(id),
-            Onto::New => params["track"] = json!(format!("S{}", p.subtitles.len() + 1)),
+            Onto::New => params["track"] = json!(format!("S{}", p.subtitles().len() + 1)),
         }
         if go.download {
             params["download"] = json!(true);

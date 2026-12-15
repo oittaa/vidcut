@@ -222,7 +222,7 @@ fn make(project: &Path) -> Result<String> {
         .iter()
         .map(|m| (m.id.clone(), (m.info.duration * fps) as i64))
         .collect();
-    p.tracks = LANES
+    *p.tracks_mut() = LANES
         .iter()
         .map(|l| Track::new(l.video, TrackKind::Video))
         .chain(
@@ -239,7 +239,7 @@ fn make(project: &Path) -> Result<String> {
         let _ = std::fs::remove_file(format!("{}{side}", project.display()));
     }
     Store::replace(project, &p).map_err(|e| anyhow!(e.message))?;
-    let made: usize = p.tracks.iter().map(|t| t.every_clip().count()).sum();
+    let made: usize = p.tracks().iter().map(|t| t.every_clip().count()).sum();
     anyhow::ensure!(made == CLIPS, "{made} clips were made, not {CLIPS}");
     say(&mix::parts(&p));
     mix::checksum(&p)
@@ -283,8 +283,8 @@ fn fill(p: &mut Project, sources: &[(String, i64)]) -> Result<()> {
             p.next_id.clip += 1;
             made += 1;
             let clip: Clip = serde_json::from_value(clip)?;
-            let at = (p.tracks.iter().position(|t| t.id == track)).context("no track")?;
-            p.tracks.clips_mut(at).push(clip);
+            let at = (p.tracks().iter().position(|t| t.id == track)).context("no track")?;
+            p.tracks_mut().clips_mut(at).push(clip);
         }
         ends[k] += length;
     }
@@ -366,7 +366,7 @@ impl Driven {
         self.stage = match self.stage {
             Stage::Loading => {
                 let found = (self.live.snapshot().project())
-                    .map(|p| (p.tracks.iter().map(|t| t.clips.len()).sum(), p.end() / 2));
+                    .map(|p| (p.tracks().iter().map(|t| t.clips.len()).sum(), p.end() / 2));
                 match found {
                     Some(found) => {
                         (self.clips, self.middle) = found;

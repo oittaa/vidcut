@@ -1307,7 +1307,7 @@ mod tests {
             frame: 10,
             value: -3.0,
         });
-        p.tracks.push(a1);
+        p.tracks_mut().push(a1);
         let mut v = Vca::new(1);
         v.automation.points_mut(Param::Fader).push(Point {
             frame: 20,

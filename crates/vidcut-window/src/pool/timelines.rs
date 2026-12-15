@@ -709,7 +709,7 @@ mod tests {
                 { "method": "subtitles.add", "params": { "text": "Hidden", "at": "168f", "end": "240f" } },
             ]),
         );
-        p.subtitles[0].shown = false;
+        p.subtitles_mut().unwrap()[0].shown = false;
         let t2 = p.new_timeline("Timeline 2".into(), String::new());
         let id2 = t2.id.clone();
         p.add_timeline(t2);

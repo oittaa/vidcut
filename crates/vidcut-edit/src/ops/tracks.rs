@@ -16,9 +16,9 @@ pub fn add_track(p: &mut Project, kind: TrackKind) -> String {
     match kind {
         TrackKind::Video => {
             let at = p.tracks_of(TrackKind::Video).last().map_or(0, |i| i + 1);
-            p.tracks.insert(at, track);
+            p.tracks_mut().insert(at, track);
         }
-        TrackKind::Audio => p.tracks.push(track),
+        TrackKind::Audio => p.tracks_mut().push(track),
     }
     id
 }
@@ -60,21 +60,21 @@ pub(crate) fn resolve(p: &mut Project, id: &str) -> Result<usize> {
 fn renumber(p: &mut Project) {
     for kind in [TrackKind::Video, TrackKind::Audio] {
         for (k, i) in p.tracks_of(kind).into_iter().enumerate() {
-            p.tracks.head_mut(i).id = format!("{}{}", prefix(kind), k + 1);
+            p.tracks_mut().head_mut(i).id = format!("{}{}", prefix(kind), k + 1);
         }
     }
 }
 
 pub fn insert_at(p: &mut Project, kind: TrackKind, at: usize) -> String {
-    let before: Vec<String> = p.tracks.iter().map(|t| t.id.clone()).collect();
-    p.tracks.insert(at, Track::new(String::new(), kind));
+    let before: Vec<String> = p.tracks().iter().map(|t| t.id.clone()).collect();
+    p.tracks_mut().insert(at, Track::new(String::new(), kind));
     renumber(p);
     let names: std::collections::HashMap<String, String> = before
         .into_iter()
         .enumerate()
         .map(|(i, id)| {
             let now = if i >= at { i + 1 } else { i };
-            (id, p.tracks.at(now).id.clone())
+            (id, p.tracks().at(now).id.clone())
         })
         .collect();
     if p.compound_path.is_empty()
@@ -86,14 +86,14 @@ pub fn insert_at(p: &mut Project, kind: TrackKind, at: usize) -> String {
     }
     vidcut_project::duck::renamed(p, &names);
     vidcut_project::dynamics::renamed(p, &names);
-    p.tracks.at(at).id.clone()
+    p.tracks().at(at).id.clone()
 }
 
 pub fn remove_track(p: &mut Project, id: &str, force: bool) -> Result<()> {
     let ti = p
         .track_index(id)
         .ok_or_else(|| Error::not_found(format!("no track {id}")))?;
-    let t = &p.tracks.at(ti);
+    let t = &p.tracks().at(ti);
     if last_of_kind(p, *t) {
         let kind = match t.kind {
             TrackKind::Video => "video",
@@ -117,10 +117,10 @@ pub fn remove_track(p: &mut Project, id: &str, force: bool) -> Result<()> {
 }
 
 pub fn retain_tracks(p: &mut Project, keep: impl Fn(TrackView<'_>) -> bool) {
-    p.tracks.retain(keep);
-    let before: Vec<String> = p.tracks.iter().map(|t| t.id.clone()).collect();
+    p.tracks_mut().retain(keep);
+    let before: Vec<String> = p.tracks().iter().map(|t| t.id.clone()).collect();
     renumber(p);
-    let now = p.tracks.iter().map(|t| t.id.clone());
+    let now = p.tracks().iter().map(|t| t.id.clone());
     let names: std::collections::HashMap<String, String> = before.into_iter().zip(now).collect();
     if p.compound_path.is_empty()
         && let Some(tl) = p.timeline_mut()
@@ -148,7 +148,7 @@ pub fn move_track(p: &mut Project, from: &str, to: &str) -> Result<()> {
     let ti = p
         .track_index(to)
         .ok_or_else(|| Error::not_found(format!("no track {to}")))?;
-    if p.tracks.at(fi).kind != p.tracks.at(ti).kind {
+    if p.tracks().at(fi).kind != p.tracks().at(ti).kind {
         return Err(Error::invalid(format!(
             "cannot move {from} to {to}: tracks must have the same kind"
         )));
@@ -156,17 +156,17 @@ pub fn move_track(p: &mut Project, from: &str, to: &str) -> Result<()> {
     if fi == ti {
         return Ok(());
     }
-    let before: Vec<String> = p.tracks.iter().map(|t| t.id.clone()).collect();
+    let before: Vec<String> = p.tracks().iter().map(|t| t.id.clone()).collect();
     let mut order: Vec<usize> = (0..before.len()).collect();
     let moved_idx = order.remove(fi);
     order.insert(ti, moved_idx);
-    let track = p.tracks.remove(fi);
-    p.tracks.insert(ti, track);
+    let track = p.tracks_mut().remove(fi);
+    p.tracks_mut().insert(ti, track);
     renumber(p);
     let names: std::collections::HashMap<String, String> = order
         .into_iter()
         .enumerate()
-        .map(|(new_i, old_i)| (before[old_i].clone(), p.tracks.at(new_i).id.clone()))
+        .map(|(new_i, old_i)| (before[old_i].clone(), p.tracks().at(new_i).id.clone()))
         .collect();
     if p.compound_path.is_empty()
         && let Some(tl) = p.timeline_mut()
@@ -407,7 +407,11 @@ pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
         tl.monitor = None;
     }
     if props.exclusive && props.solo == Some(true) {
-        for other in p.tracks.heads_mut().filter(|o| o.id != id && !o.solo_safe) {
+        for other in p
+            .tracks_mut()
+            .heads_mut()
+            .filter(|o| o.id != id && !o.solo_safe)
+        {
             other.solo = false;
         }
     }
@@ -424,7 +428,7 @@ mod tests {
         let mut p = Project::new(Settings::default());
         crate::ops::timelines::new(&mut p, &Default::default()).unwrap();
         if p.track("A1").is_none() {
-            p.tracks.push(vidcut_project::model::Track::new(
+            p.tracks_mut().push(vidcut_project::model::Track::new(
                 "A1",
                 vidcut_project::model::TrackKind::Audio,
             ));

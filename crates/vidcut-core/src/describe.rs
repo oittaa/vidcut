@@ -513,7 +513,7 @@ pub(crate) fn describe_at(
             d.clips("clips"),
             d.time("at")
         ),
-        "marks.set" => d.marks_set("Timeline marks".into(), project.map(|p| &p.marks), None),
+        "marks.set" => d.marks_set("Timeline marks".into(), project.map(|p| p.marks()), None),
         "marks.clear" => "Clear the timeline marks".into(),
         "marks.clip" => "Mark Clip".into(),
         "markers.add" if d.params["media"].is_string() => format!(
@@ -1572,19 +1572,19 @@ impl Words<'_> {
         let Some((t, c)) = clip_of(id).and_then(|id| p.find_clip(id)) else {
             return String::new();
         };
-        let clip = &p.tracks.at(t).clips[c];
+        let clip = &p.tracks().at(t).clips[c];
         let at = match edge {
             Some("tail") => clip.end(),
             _ => clip.start,
         };
-        format!(" at {} on {}", p.timecode(at), p.tracks.at(t).id)
+        format!(" at {} on {}", p.timecode(at), p.tracks().at(t).id)
     }
 
     fn track_of(&self, key: &str) -> Option<String> {
         let p = self.project?;
         let ids = self.ids(key);
         let (t, _) = p.find_clip(clip_of(ids.first()?)?)?;
-        Some(format!(" on {}", p.tracks.at(t).id))
+        Some(format!(" on {}", p.tracks().at(t).id))
     }
 
     fn track_or_v1(&self) -> String {
@@ -1655,7 +1655,7 @@ impl Words<'_> {
         };
         let mut groups = std::collections::HashSet::new();
         let cut: Vec<(HolderRef, &str)> = p
-            .tracks
+            .tracks()
             .iter()
             .filter(|t| !only.is_empty() || !t.locked)
             .flat_map(|t| t.every_clip().map(move |c| (c, t)))

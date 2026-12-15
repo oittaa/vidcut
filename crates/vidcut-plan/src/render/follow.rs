@@ -28,7 +28,7 @@ impl<'a> Mates<'a> {
         let Some((within, own)) = self.within else {
             return self.p.clip(id);
         };
-        let tracks = &self.p.tracks;
+        let tracks = self.p.tracks();
         let laid = |at: &ClipAt| within[at.track].laid;
         let same = tracks.places_of(id).filter(|at| laid(at).host == own.host);
         let at = same.min_by_key(|at| (laid(at).part != own.part, at.track, at.clip))?;

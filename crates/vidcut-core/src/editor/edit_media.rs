@@ -31,9 +31,9 @@ pub(super) fn try_edit(
             Request::Project(ProjectCommand::ProjectSet(set)) => {
                 project_set(p, set, env)?;
                 if set.download && !dry_run {
-                    let ids: Vec<ClipId> = p.tracks.every_clip().map(|c| c.id).collect();
+                    let ids: Vec<ClipId> = p.tracks().every_clip().map(|c| c.id).collect();
                     ready_retimes(env, p, &ids)?;
-                    let media = p.files_played(p.tracks.iter().flat_map(TrackView::every_clip));
+                    let media = p.files_played(p.tracks().iter().flat_map(TrackView::every_clip));
                     let set = lookup::UpscaleSet::default();
                     for upscaler in lookup::ai_upscalers(p, &media, &set) {
                         env.ai_upscaler(upscaler, true)?;
