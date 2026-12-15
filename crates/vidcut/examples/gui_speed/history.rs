@@ -51,13 +51,14 @@ pub fn time(project: &Path) -> Result<()> {
         print!("{part:>9}");
     }
     println!();
-    let first = Open::start(project)?;
+    let card = Open::card()?;
+    let first = Open::start(project, &card)?;
     grow(&first, SIZES[0])?;
     first.close();
     for (n, &size) in SIZES.iter().enumerate() {
         let file = megabytes(project);
         let started = Instant::now();
-        let open = Open::start(project)?;
+        let open = Open::start(project, &card)?;
         let opened = ms(started);
         let snap = open.live.snapshot();
         let v1 = snap.project().context("no project")?.tracks.at(0);
