@@ -49,7 +49,7 @@ pub(crate) fn render(
     if b <= a {
         return Err(Error::invalid("the storyboard's range is empty"));
     }
-    let plan = render::flatten(p, a, b)?;
+    let plan = render::flatten_video(p, a, b)?;
     let finish = Finish {
         lut: plan.output_lut.as_deref(),
         grade: plan.timeline_grade.as_ref(),

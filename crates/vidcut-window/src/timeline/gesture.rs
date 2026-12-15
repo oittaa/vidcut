@@ -409,7 +409,7 @@ pub(super) struct Ctx<'a> {
     pub(super) alone: bool,
     pub(super) edit_page: bool,
     pub(super) ripple: Ripple,
-    pub(super) selected: &'a [String],
+    pub(super) selected: [&'a [String]; 2],
 }
 
 impl Ctx<'_> {
@@ -428,7 +428,10 @@ impl Ctx<'_> {
     }
 
     fn snapped(&self, frame: i64) -> (i64, Option<i64>) {
-        match self.snap.and_then(|s| s.snap(frame, &self.scale, SNAP_PX)) {
+        match self
+            .snap
+            .and_then(|s| s.snap(self.project, frame, &self.scale, SNAP_PX))
+        {
             Some(t) => (t, Some(t)),
             None => (frame, None),
         }
@@ -1096,7 +1099,7 @@ fn move_preview(
     let delta = (ctx.scale.frame(pos.x) - grab).round() as i64;
     let raw = (start + delta).max(least);
     let (ghost, snapped) = match ctx.snap {
-        Some(s) => s.snap_block(raw, len, &ctx.scale, SNAP_PX),
+        Some(s) => s.snap_block(ctx.project, raw, len, &ctx.scale, SNAP_PX),
         None => (raw, None),
     };
     let ghost = ghost.max(least);
@@ -1212,7 +1215,7 @@ fn raise_preview(
     let delta = (ctx.scale.frame(pos.x) - grab).round() as i64;
     let raw = (start + delta).max(0);
     let (at, snapped) = match ctx.snap {
-        Some(s) => s.snap_block(raw, len, &ctx.scale, SNAP_PX),
+        Some(s) => s.snap_block(ctx.project, raw, len, &ctx.scale, SNAP_PX),
         None => (raw, None),
     };
     let at = at.max(0);
@@ -1266,7 +1269,7 @@ fn subtitles_preview(ctx: &Ctx, pos: Pos2, media: &str, cues: &[(i64, i64)]) -> 
     let len = cues.iter().map(|c| c.1).max().unwrap_or(1).max(1);
     let raw = ctx.scale.boundary(pos.x).max(0);
     let (at, snapped) = match ctx.snap {
-        Some(s) => s.snap_block(raw, len, &ctx.scale, SNAP_PX),
+        Some(s) => s.snap_block(ctx.project, raw, len, &ctx.scale, SNAP_PX),
         None => (raw, None),
     };
     let at = at.max(0);
@@ -1292,7 +1295,7 @@ fn block_preview(ctx: &Ctx, pos: Pos2, len: i64, method: &str, mut params: Value
     };
     let raw = ctx.scale.boundary(pos.x).max(0);
     let (at, snapped) = match ctx.snap {
-        Some(s) => s.snap_block(raw, len, &ctx.scale, SNAP_PX),
+        Some(s) => s.snap_block(ctx.project, raw, len, &ctx.scale, SNAP_PX),
         None => (raw, None),
     };
     let at = at.max(0);
@@ -1686,7 +1689,7 @@ fn page_drop(
     let len: i64 = items.iter().map(|(_, l)| l).sum();
     let raw = ctx.scale.boundary(pos.x).max(0);
     let (at, snapped) = match ctx.snap {
-        Some(s) => s.snap_block(raw, len, &ctx.scale, SNAP_PX),
+        Some(s) => s.snap_block(ctx.project, raw, len, &ctx.scale, SNAP_PX),
         None => (raw, None),
     };
     let p = ctx.project;
@@ -1796,7 +1799,7 @@ fn source_preview(
     if dest != MAIN {
         let raw = ctx.scale.boundary(pos.x).max(0);
         let (at, snapped) = match ctx.snap {
-            Some(s) => s.snap_block(raw, len, &ctx.scale, SNAP_PX),
+            Some(s) => s.snap_block(ctx.project, raw, len, &ctx.scale, SNAP_PX),
             None => (raw, None),
         };
         let at = at.max(0);
@@ -1863,7 +1866,7 @@ fn source_preview(
         }
         let raw = ctx.scale.boundary(pos.x).max(0);
         let (at, snapped) = match ctx.snap {
-            Some(s) => s.snap_block(raw, len, &ctx.scale, SNAP_PX),
+            Some(s) => s.snap_block(ctx.project, raw, len, &ctx.scale, SNAP_PX),
             None => (raw, None),
         };
         return Preview {
@@ -2490,7 +2493,7 @@ fn cue_move_preview(
         .to_string();
     let raw = (start + (ctx.scale.frame(pos.x) - grab).round() as i64).max(0);
     let (at, snapped) = match ctx.snap {
-        Some(s) => s.snap_block(raw, len, &ctx.scale, SNAP_PX),
+        Some(s) => s.snap_block(ctx.project, raw, len, &ctx.scale, SNAP_PX),
         None => (raw, None),
     };
     let by = at.max(0) - start;
@@ -2540,10 +2543,7 @@ fn marquee_preview(ctx: &Ctx, press: Pos2, pos: Pos2, additive: bool) -> Preview
     let rect = Rect::from_two_pos(press, pos);
     let (a, b) = ctx.scale.visible(rect.left(), rect.right());
     let (mut clips, mut cues): (Vec<String>, Vec<String>) = if additive {
-        ctx.selected
-            .iter()
-            .cloned()
-            .partition(|id| ctx.project.cue(id).is_none())
+        ctx.selected.map(<[String]>::to_vec).into()
     } else {
         (Vec::new(), Vec::new())
     };
@@ -2799,7 +2799,7 @@ mod tests {
         fn new() -> Self {
             let p = project();
             Self {
-                snap: Snap::new(&p, None, &[]),
+                snap: Snap::default(),
                 rows: rows(&p),
                 p,
                 snapping: false,
@@ -2817,7 +2817,7 @@ mod tests {
                 },
             );
             Self {
-                snap: Snap::new(&p, None, &[]),
+                snap: Snap::default(),
                 rows: rows(&p),
                 p,
                 snapping: false,
@@ -2835,7 +2835,7 @@ mod tests {
                 alone: false,
                 edit_page: false,
                 ripple: Ripple::Setting,
-                selected: &[],
+                selected: [&[], &[]],
             }
         }
 
@@ -3024,7 +3024,7 @@ mod tests {
     fn moves_snap_to_edges() {
         let mut w = World::new();
         w.snapping = true;
-        w.snap = Snap::new(&w.p, None, &["c2".to_string()]);
+        w.snap = Snap::besides(&["c2".to_string()]);
         let r = w.drag(
             mv(&["c2"], 250.0, 100, 50),
             pos2(250.0, 150.0),

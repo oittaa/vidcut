@@ -61,6 +61,22 @@ pub(in crate::timeline) struct Look {
     levels: u32,
 }
 
+const NO_LOOK: Look = Look {
+    kind: 0,
+    media: NONE,
+    voice: NONE,
+    path: NONE,
+    from: [0; 2],
+    per: [0; 2],
+    length: 0,
+    level: -1.0,
+    fade_in: 0.0,
+    in_power: 0.0,
+    fade_out: 0.0,
+    out_power: 0.0,
+    levels: NONE,
+};
+
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 pub(in crate::timeline) struct Place {
@@ -475,7 +491,7 @@ impl Scene {
             }
         }
         let slots = p.tracks.slots();
-        self.looks.resize(slots, Look::zeroed());
+        self.looks.resize(slots, NO_LOOK);
         self.facts.resize(slots, NO_FACT);
         let mut range = slots..0;
         let paths = self.paths.len();
@@ -621,12 +637,8 @@ impl Scene {
                 .filter(|f| f.0)
                 .fold(tint(c, media), |k, f| k | f.1),
             media: no.map_or(NONE, |no| no.index() as u32),
-            voice: NONE,
-            path: NONE,
             length: frame(c.duration),
-            level: -1.0,
-            levels: NONE,
-            ..Look::zeroed()
+            ..NO_LOOK
         };
         let Some(a) = &c.audio else {
             return look;

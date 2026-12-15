@@ -68,6 +68,7 @@ struct Decoder {
     picture_bytes: usize,
     picture_kind: Kind,
     next: Option<i64>,
+    fed: (i64, i64),
     plan: Arc<Plan>,
     plan_gen: Option<u64>,
     last_focus: Option<i64>,
@@ -247,7 +248,7 @@ impl Decoder {
 
 impl Decoder {
     fn new(shared: Arc<Shared>, first: &Snap, windows: bool) -> Self {
-        let p = &first.plan.plan;
+        let p = first.plan.head();
         Self {
             shared,
             frames: None,
@@ -256,6 +257,7 @@ impl Decoder {
             picture_bytes: (p.width as usize * p.height as usize * 3).div_ceil(2),
             picture_kind: Kind::Memory,
             next: None,
+            fed: (0, 0),
             plan: first.plan.clone(),
             plan_gen: None,
             last_focus: None,
@@ -274,9 +276,9 @@ impl Decoder {
 
     fn take(&mut self, snap: &Snap) -> Direction {
         if self.plan_gen != Some(snap.plan_gen) {
-            self.plan = snap.plan.clone();
+            let old = std::mem::replace(&mut self.plan, snap.plan.clone());
+            self.next = (self.next).filter(|&n| snap.plan.goes_on(&old, n, self.fed.1));
             self.plan_gen = Some(snap.plan_gen);
-            self.next = None;
             self.last_focus = None;
             self.back = false;
             self.forget_windows();
@@ -609,7 +611,7 @@ impl Decoder {
         self.shared.subtitles.draw(plan, *t);
         let picture = (|| {
             let mut frames = self.new_reader(plan);
-            frames.read_pieces(&plan.pieces_from(*t));
+            frames.read_pieces(&plan.pieces_from(*t).0);
             let layers = frames
                 .next_layers()?
                 .ok_or_else(|| Error::Invalid(format!("no frame {t} to prepare")))?;
@@ -666,7 +668,7 @@ impl Decoder {
 
     fn reader(&mut self) -> &mut VideoFrames {
         let plan = self.plan.clone();
-        let p = &plan.plan;
+        let p = plan.head();
         let key = (
             p.fps,
             p.width,
@@ -687,7 +689,7 @@ impl Decoder {
     }
 
     fn new_reader(&mut self, plan: &Plan) -> VideoFrames {
-        let p = &plan.plan;
+        let p = plan.head();
         let frames = VideoFrames::new(
             &[],
             p.fps,
@@ -759,8 +761,10 @@ impl Decoder {
     fn decode_from(&mut self, snap: &Snap, from: Option<i64>, t: i64, keep: Keep) -> Result<()> {
         let plan = self.plan.clone();
         if let Some(from) = from {
-            self.reader().read_pieces(&plan.pieces_from(from));
+            let (pieces, end) = plan.pieces_from(from);
+            self.reader().read_pieces(&pieces);
             self.next = Some(from);
+            self.fed = (from, end);
         }
         let r = self.next.expect("positioned");
         vidcut_project::debug!(
@@ -789,6 +793,14 @@ impl Decoder {
                         || (!made
                             && (i >= snap.focus || snap.followed)
                             && !self.shared.store.contains(&plan.id(i)))));
+            if let Some(why) = &plan.part(i).error {
+                return Err(Error::Invalid(why.clone()));
+            }
+            if i > self.fed.0 && self.fed.1 <= plan.last() {
+                let (pieces, end) = plan.pieces_from(self.fed.1);
+                self.reader().more_pieces(&pieces);
+                self.fed = (self.fed.1, end);
+            }
             let frames = self.reader();
             if kept {
                 let layers = frames

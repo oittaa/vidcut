@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 use super::clock::Marker;
@@ -10,7 +11,9 @@ use crate::export::audio::{AudioMix, Metered};
 use crate::stretch::Stretch;
 use vidcut_media::error::Result;
 use vidcut_media::sound::DECLICK_MS;
+use vidcut_plan::render::Sound;
 use vidcut_project::playback::StripMeter;
+use vidcut_project::threads::{self, Work};
 
 const SILENT_WAIT: Duration = Duration::from_secs(1);
 
@@ -61,11 +64,33 @@ impl Run {
     }
 }
 
+struct Planned {
+    plan: Arc<Plan>,
+    plan_gen: u64,
+    sound: Arc<Sound>,
+    same: bool,
+}
+
+impl Planned {
+    fn of(plan: Arc<Plan>, plan_gen: u64, old: &Arc<Sound>) -> Self {
+        let sound = plan.played.sound();
+        let same = Arc::ptr_eq(&sound, old) || sound == *old;
+        Self {
+            plan,
+            plan_gen,
+            sound,
+            same,
+        }
+    }
+}
+
 struct Producer {
     shared: Arc<Shared>,
     mix: AudioMix,
     plan: Arc<Plan>,
+    sound: Arc<Sound>,
     plan_gen: u64,
+    planning: Option<Receiver<Planned>>,
     run: Option<Run>,
     trims_gen: Option<u64>,
     muted: bool,
@@ -82,11 +107,13 @@ pub(crate) fn run(shared: Arc<Shared>) {
     let Some(first) = shared.audio_snap() else {
         return;
     };
-    let plan = &first.plan.plan;
+    let sound = first.plan.played.sound();
+    let plan = &sound.plan;
     let mut p = Producer {
         mix: AudioMix::planned(plan, plan.sample_rate, plan.channels, DECLICK_MS),
         plan: first.plan.clone(),
         plan_gen: first.plan_gen,
+        planning: None,
         run: None,
         trims_gen: None,
         muted: false,
@@ -97,13 +124,14 @@ pub(crate) fn run(shared: Arc<Shared>) {
         measured: VecDeque::new(),
         fresh: false,
         weights: vidcut_media::sound::loudness_weights(plan.channels),
+        sound,
         shared,
     };
     while let Some(snap) = p.shared.audio_snap() {
         p.sync(&snap);
         let wait = if p.waiting.is_some() {
             Duration::from_millis(1)
-        } else if p.run.is_some() {
+        } else if p.run.is_some() || p.plan_gen != snap.plan_gen {
             Duration::from_millis(5)
         } else {
             SILENT_WAIT
@@ -122,20 +150,56 @@ pub(crate) fn run(shared: Arc<Shared>) {
 }
 
 impl Producer {
-    fn sync(&mut self, snap: &AudioSnap) {
-        if snap.plan_gen != self.plan_gen {
-            let at = match &self.run {
-                Some(r) => self.read_sample(r.epoch).unwrap_or(r.cursor),
-                None => 0,
-            };
-            self.plan = snap.plan.clone();
-            self.plan_gen = snap.plan_gen;
-            self.mix.replan(&self.plan.plan, at);
-            self.trims_gen = None;
+    fn follow(&mut self, snap: &AudioSnap) {
+        if snap.plan_gen == self.plan_gen {
+            return;
+        }
+        let (plan, plan_gen, old) = (snap.plan.clone(), snap.plan_gen, self.sound.clone());
+        let playing = self.run.as_ref().map(|r| r.epoch);
+        if let Mode::Playing { epoch, .. } = snap.mode
+            && playing != Some(epoch)
+        {
+            return self.take(Planned::of(plan, plan_gen, &old));
+        }
+        match &self.planning {
+            Some(planning) => {
+                if let Ok(planned) = planning.try_recv() {
+                    self.take(planned);
+                }
+            }
+            None => {
+                let (tx, rx) = mpsc::channel();
+                let job = move || {
+                    let _ = tx.send(Planned::of(plan, plan_gen, &old));
+                };
+                let spawned = threads::spawn("vidcut-play-plan", Work::Interactive, job);
+                self.planning = spawned.is_ok().then_some(rx);
+            }
+        }
+    }
+
+    fn take(&mut self, planned: Planned) {
+        let at = match &self.run {
+            Some(r) => self.read_sample(r.epoch).unwrap_or(r.cursor),
+            None => 0,
+        };
+        self.planning = None;
+        self.plan = planned.plan;
+        self.plan_gen = planned.plan_gen;
+        self.trims_gen = None;
+        if !planned.same {
+            self.mix.replan(&planned.sound.plan, at);
+            self.sound = planned.sound;
             if self.run.is_some() {
                 self.restart(at);
             }
         }
+    }
+
+    fn sync(&mut self, snap: &AudioSnap) {
+        self.follow(snap);
+        let current = snap.plan_gen == self.plan_gen;
+        self.muted = snap.muted;
         let shuttle_changed = self.shuttle_audio != snap.shuttle_audio;
         if shuttle_changed {
             self.shuttle_audio = snap.shuttle_audio;
@@ -169,32 +233,39 @@ impl Producer {
                         speed,
                         self.shuttle_audio,
                         self.plan.rate(),
-                        usize::from(self.plan.plan.channels),
+                        usize::from(self.plan.head().channels),
                     );
                 }
             }
         }
-        if self.trims_gen != Some(snap.trims_gen) {
+        if current && self.trims_gen != Some(snap.trims_gen) {
+            let asked = &snap.previews;
             for lane in 0..self.mix.lanes() {
-                let db = snap.trims.get(lane).copied().unwrap_or(0.0);
-                let _ = self.mix.set_lane_db(lane, db);
+                let moved = self.sound.lanes.get(lane).and_then(|of| {
+                    let to = *asked.tracks.get(&of.track)?;
+                    Some(match vidcut_project::fader::fader_silent(to) {
+                        true => f64::NEG_INFINITY,
+                        false => to - of.volume_db,
+                    })
+                });
+                let db = moved.or_else(|| asked.lanes.get(&lane).copied());
+                let _ = self.mix.set_lane_db(lane, db.unwrap_or(0.0));
             }
-            for bus in 0..self.mix.buses() {
-                match snap.bus_faders.get(bus).copied().flatten() {
-                    Some(db) => {
+            for (bus, of) in self.sound.plan.buses.iter().enumerate() {
+                match asked.buses.get(&of.id) {
+                    Some(&db) => {
                         let _ = self.mix.set_bus_db(bus, db);
                     }
                     None => self.mix.clear_bus_db(bus),
                 }
             }
-            self.muted = snap.muted;
             self.trims_gen = Some(snap.trims_gen);
         }
         let plan = &self.plan;
         let in_samples = |range: Option<(i64, i64)>| {
             range
                 .map(|(a, b)| {
-                    let (first, end) = (plan.first(), plan.first() + plan.plan.frames);
+                    let (first, end) = (plan.first(), plan.first() + plan.head().frames);
                     (
                         plan.sample(a.clamp(first, end)),
                         plan.sample(b.clamp(first, end)),
@@ -211,7 +282,7 @@ impl Producer {
         }
         match snap.scrub {
             None => self.waiting.clear(),
-            Some((t, n)) if self.waiting.served != Some(n) => {
+            Some((t, n)) if current && self.waiting.served != Some(n) => {
                 self.waiting.served = Some(n);
                 if self.run.is_none() && !self.muted {
                     match snippet(&mut self.mix, &self.plan, t) {
@@ -314,7 +385,7 @@ impl Producer {
                 run.speed.abs(),
                 self.shuttle_audio,
                 self.plan.rate(),
-                usize::from(self.plan.plan.channels),
+                usize::from(self.plan.head().channels),
             )
         });
         if run.stretch.is_none() {
@@ -419,6 +490,7 @@ impl Producer {
             mix,
             lanes: std::mem::take(&mut piece.lanes),
             strips: std::mem::take(&mut piece.strips),
+            of: self.sound.clone(),
         });
         debug_assert_eq!(pushed, piece.samples.len(), "no room for a chunk");
         if !run.queued {

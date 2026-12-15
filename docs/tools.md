@@ -34,7 +34,7 @@ cargo run --release -p vidcut-media --example make_fixture -- hevc10 mkv 3840x21
 - It then times EDITS edits. A command that only reads follows each edit.
 - It prints the size of the history after each edit.
 
-**Window speed:** how fast the timeline draws with 30,000 clips, in the real window. The goal is less than 1 ms of CPU time for each frame.
+**Window speed:** how fast the timeline draws with 30,000 clips, in the real window.
 
 ```
 scripts/fetch-test-media.sh bbb-1080p30 tos-720p-mov nasa-roman-presser-medium nasa-speech-1979
@@ -48,16 +48,18 @@ cargo run --release -p vidcut --example gui_speed
 - The project also has a closed copy of the timeline.
 - The test adds them with the commands of vidcut and prints how many there are.
 - It also prints a checksum of the project. Compare two commits only if their checksums are the same.
-- It opens vidcut on the full screen of the main monitor, zooms and moves the timeline with mouse wheel events, and plays it without sound. This takes about 50 seconds, longer if vidcut freezes.
+- It opens vidcut on the full screen of the main monitor, zooms and moves the timeline with mouse wheel events, and plays it without sound.
+- Then it sends vidcut an edit five times a second. After that it moves a clip and trims a clip with the mouse.
+- The test prints about how long it takes. It takes longer if vidcut freezes.
 - If the project is new or changed, vidcut opens two times. The first window fills the cache with the thumbnails, for about 100 seconds. Only the second window gives numbers.
 - For each step, it prints the number of frames and the CPU time of a frame: usual, p99 and slowest.
 - 99% of the frames are not slower than p99. With fewer than 100 frames, p99 is the slowest frame.
 - It also prints the frames a second and the slowest frame on the screen. The screen limits these, not the CPU time.
-- It counts only frames that a wheel event moved or zoomed, and the frames while it plays, at least five for each step.
+- It counts only frames that a mouse event moved or zoomed, and the frames while it plays or edits, at least five for each step.
 - The CPU time is the time of the window thread for one frame. It does not include the wait for the screen or the hand-over to the graphics card.
 - A move also moves the playhead, as in the app with its default settings. Thus the time includes the seek.
 - It also prints the time from Ctrl+A until the selection shows.
-- Each step starts in the middle of the timeline. The test stops with an error if the timeline is not there or does not move. It also stops if the timeline is too small to show the tracks.
+- Each step starts in the middle of the timeline. Only the clip to move is near the start. The test stops with an error if the timeline is not there or does not move. It also stops if the timeline is too small to show the tracks, or if a drag did not do what its name says.
 - It saves a picture of the window before each step.
 - All its files are in the folder `vidcut-gui-speed` in the temporary folder. Delete the folder to start from nothing.
 - The numbers depend on the computer and the screen size. Compare only runs from the same computer.
@@ -68,8 +70,11 @@ To time the edits and the saving in the same project, add `edits`. This opens no
 cargo run --release -p vidcut --example gui_speed -- edits
 ```
 
-- It does each edit and its undo nine times, with saving to the disk, and prints the middle and the slowest time of each.
-- "Edit" is the time until the project in memory has the edit, with its step in the history and the check of the project.
+- It starts the part of the app that does the edits, and sends it each edit and its undo nine times.
+- It prints the middle and the slowest time of each, in milliseconds.
+- "Shown" is the time until the window gets the new project. "Undo" is the same for the undo.
+- "Answers" is the time until the app answers the next question.
+- "Saved" is the time until the project file has the edit.
 
 To see which part of a frame is slow, add `--features profile`:
 

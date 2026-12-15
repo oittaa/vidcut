@@ -1,10 +1,9 @@
-use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
-use crate::history::{Added, EntryCache, HistoryDb, StepsCache};
-use vidcut_commands::steps::{Branch, Mark, Step, Steps, Tree};
+use crate::history::{Added, EntryCache, HistoryDb, HistoryMeta};
+use vidcut_commands::steps::{Branch, Mark, Node, Step, Steps, Tree};
 use vidcut_commands::{
     Changes, Client, ClientKind, Envelope, ExportCommand, ProjectCommand, Request, Response,
     SoundCommand, SubtitlesCommand, TimelineCommand,
@@ -15,9 +14,11 @@ use vidcut_project::change::Change;
 use vidcut_project::error::{Error, ErrorCode, Result};
 use vidcut_project::lru::ByBytes;
 use vidcut_project::model::{PowerGradesDelta, Project};
+use vidcut_project::shared::Shared;
 use vidcut_project::time::now_ms;
 
-use super::diff::{changed, climb_with_pg, diff, label_of, shift, undo_step, what};
+use super::delta::Delta;
+use super::diff::{changed, climb_with_pg, diff, label_of, shift, what};
 use super::edit::{Pass, powergrades_for, run};
 use super::env::HeldPowerGrades;
 use super::query::query;
@@ -27,8 +28,8 @@ use super::*;
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Entry {
     #[serde(flatten)]
-    pub step: Step,
-    pub change: Change,
+    pub step: Shared<Step>,
+    pub change: Delta,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub powergrades: Option<Box<PowerGradesDelta>>,
 }
@@ -44,8 +45,8 @@ impl Entry {
     #[cfg(test)]
     pub(crate) fn new(label: impl Into<String>, change: Change) -> Self {
         Self {
-            step: Step::labeled(label),
-            change,
+            step: Step::labeled(label).into(),
+            change: change.into(),
             powergrades: None,
         }
     }
@@ -61,18 +62,20 @@ impl vidcut_commands::steps::Node for Entry {
     }
 }
 
+pub(crate) type Entries = Vec<Shared<Entry>>;
+
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct History {
-    pub undo: Vec<Entry>,
-    pub redo: Vec<Entry>,
+    pub undo: Vec<Shared<Entry>>,
+    pub redo: Vec<Shared<Entry>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub branches: Vec<Branch<Entry>>,
+    pub branches: Vec<Branch<Shared<Entry>>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub marks: Vec<Mark>,
 }
 
 impl History {
-    pub(crate) fn of(mut tree: Tree<Entry>) -> Self {
+    pub(crate) fn of(mut tree: Tree<Shared<Entry>>) -> Self {
         let mut redo = tree.line.split_off(tree.done.min(tree.line.len()));
         redo.reverse();
         Self {
@@ -93,11 +96,23 @@ pub(crate) struct Labels {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Moved {
-    Step(Box<Entry>),
+    Step(Shared<Entry>),
     Undo(u32),
     Redo(u32),
     Mark(Mark),
     Unmark(u64),
+}
+
+impl Moved {
+    pub(crate) fn follow<T: Node>(&self, tree: &mut Tree<T>, of: impl Fn(&Shared<Entry>) -> T) {
+        match self {
+            Self::Step(e) => tree.place(of(e)),
+            Self::Undo(n) => tree.back(*n as usize),
+            Self::Redo(n) => tree.forward(*n as usize),
+            Self::Mark(m) => tree.mark(m.clone()),
+            Self::Unmark(id) => tree.unmark(*id),
+        }
+    }
 }
 
 pub(crate) const HISTORY_CAP: usize = 1 << 17;
@@ -120,17 +135,20 @@ pub struct Editor {
     pub(crate) db: Option<HistoryDb>,
     base_counts: (usize, usize),
     db_generation: u64,
-    saved: Option<Project>,
+    next_step: u64,
+    steps: Option<Arc<Steps>>,
     entry_cache: EntryCache,
     opened: Option<u64>,
 }
 
 pub(super) type PgDeltaOp = (vidcut_project::model::PowerGradesDelta, bool);
-pub(super) type Stepped = (Project, History, Vec<Step>, Vec<PgDeltaOp>);
+pub(super) type Stepped = (Project, History, Vec<Shared<Step>>, Vec<PgDeltaOp>);
 
 impl Editor {
     pub fn new(project: Project, mut history: History) -> Self {
         history.undo.drain(..over(history.undo.len()));
+        let steps = history.undo.iter().chain(&history.redo);
+        let last = steps.filter_map(|e| e.step.id).max().unwrap_or(0);
         Self {
             project,
             history,
@@ -138,7 +156,8 @@ impl Editor {
             db: None,
             base_counts: (0, 0),
             db_generation: 0,
-            saved: None,
+            next_step: last + 1,
+            steps: None,
             entry_cache: Mutex::new(ByBytes::new()),
             opened: None,
         }
@@ -148,18 +167,12 @@ impl Editor {
         self.opened = Some(ms);
     }
 
-    pub(crate) fn on_db(
-        project: Project,
-        db: HistoryDb,
-        base_counts: (usize, usize),
-        db_generation: u64,
-        saved: Option<Project>,
-    ) -> Self {
+    pub(crate) fn on_db(project: Project, db: HistoryDb, meta: &HistoryMeta) -> Self {
         Self {
             db: Some(db),
-            base_counts,
-            db_generation,
-            saved,
+            base_counts: (meta.undo, meta.redo),
+            db_generation: meta.generation,
+            next_step: meta.next,
             ..Self::new(project, History::default())
         }
     }
@@ -174,49 +187,36 @@ impl Editor {
         &self.project
     }
 
-    pub(crate) fn saved_state(&self) -> Option<&Project> {
-        self.saved.as_ref()
-    }
-
-    pub(crate) fn has_db(&self) -> bool {
-        self.db.is_some()
-    }
-
     pub(crate) fn db_generation(&self) -> u64 {
         self.db_generation
-    }
-
-    pub(crate) fn held(&self) -> &History {
-        &self.history
     }
 
     pub(crate) fn moved(&self) -> &[Moved] {
         &self.moved
     }
 
-    pub(crate) fn commit_saved(
-        &mut self,
-        db: HistoryDb,
-        base_counts: (usize, usize),
-        db_generation: u64,
-        project: Project,
-        added: Vec<Added>,
-    ) {
-        self.moved.clear();
-        self.history = History::default();
-        if self.db.as_ref().is_none_or(|d| d.path() != db.path()) {
-            self.db = Some(db);
+    pub(crate) fn saved(&mut self, moves: usize, meta: &HistoryMeta, added: Vec<Added>) {
+        self.moved.drain(..moves);
+        self.base_counts = (meta.undo, meta.redo);
+        self.db_generation = meta.generation;
+        let mut cache = self.entry_cache.lock().unwrap_or_else(|e| e.into_inner());
+        for (seq, entry, bytes) in added {
+            cache.insert((meta.generation, seq), entry, bytes);
         }
-        self.base_counts = base_counts;
-        self.db_generation = db_generation;
-        self.saved = Some(project);
-        if !added.is_empty() {
-            let mut cache = self.entry_cache.lock().unwrap_or_else(|e| e.into_inner());
-            for (seq, entry, bytes) in added {
-                cache.insert((db_generation, seq), entry, bytes);
-            }
-            cache.fit(HISTORY_ENTRIES_BYTES);
+        cache.fit(HISTORY_ENTRIES_BYTES);
+    }
+
+    fn go(&mut self, mut moved: Moved) {
+        if let Moved::Step(e) = &mut moved
+            && e.step.id.is_none()
+        {
+            e.step.id = Some(self.next_step);
+            self.next_step += 1;
         }
+        if let Some(steps) = &mut self.steps {
+            moved.follow(Arc::make_mut(steps), |e| e.step.clone());
+        }
+        self.moved.push(moved);
     }
 
     pub(crate) fn history_counts(&self) -> (usize, usize) {
@@ -245,24 +245,44 @@ impl Editor {
         (self.project.rev, self.moved.len())
     }
 
-    pub fn on_its_file(&self) -> bool {
-        self.db.is_some() && self.moved.is_empty()
+    pub(crate) fn history_view(&self, n: usize) -> Result<(Entries, Entries)> {
+        let newest = |v: &[Shared<Entry>]| v[v.len().saturating_sub(n)..].to_vec();
+        let Some(db) = &self.db else {
+            return Ok((newest(&self.history.undo), newest(&self.history.redo)));
+        };
+        let (mut back, mut forward) = (n, n);
+        for m in &self.moved {
+            match m {
+                Moved::Undo(n) => back += *n as usize,
+                Moved::Redo(n) => forward += *n as usize,
+                Moved::Step(_) | Moved::Mark(_) | Moved::Unmark(_) => {}
+            }
+        }
+        let (mut undo, mut redo) = db.top(back, forward, Some(&self.entry_cache))?;
+        undo.reverse();
+        redo.reverse();
+        for m in &self.moved {
+            match m {
+                Moved::Step(e) => {
+                    undo.push(e.clone());
+                    redo.clear();
+                }
+                Moved::Undo(n) => shift(*n, &mut undo, &mut redo),
+                Moved::Redo(n) => shift(*n, &mut redo, &mut undo),
+                Moved::Mark(_) | Moved::Unmark(_) => {}
+            }
+        }
+        Ok((newest(&undo), newest(&redo)))
     }
 
-    pub(crate) fn history_view(&self, n: usize) -> Result<History> {
-        let (undo, redo) = self.view(
-            n,
-            |db, nu, nr| db.top(nu, nr, Some(&self.entry_cache)),
-            Entry::clone,
-        )?;
-        Ok(History {
-            undo,
-            redo,
-            ..History::default()
-        })
+    pub fn known_steps(&self) -> Option<Arc<Steps>> {
+        self.steps.clone()
     }
 
-    pub fn history_steps(&self, cache: &mut StepsCache) -> Result<Steps> {
+    pub fn history_steps(&mut self) -> Result<Arc<Steps>> {
+        if let Some(steps) = self.known_steps() {
+            return Ok(steps);
+        }
         let Some(db) = &self.db else {
             let mut steps = Steps::default();
             for e in &self.history.undo {
@@ -276,21 +296,14 @@ impl Editor {
             for m in &self.history.marks {
                 steps.mark(m.clone());
             }
-            return Ok(steps);
+            return Ok(steps.into());
         };
-        let mut steps = match db.steps_now(cache)? {
-            true => cache.steps.clone(),
-            false => Steps::default(),
-        };
+        let mut steps = db.steps()?;
         for m in &self.moved {
-            match m {
-                Moved::Step(e) => steps.place(e.step.clone()),
-                Moved::Undo(n) => steps.back(*n as usize),
-                Moved::Redo(n) => steps.forward(*n as usize),
-                Moved::Mark(m) => steps.mark(m.clone()),
-                Moved::Unmark(id) => steps.unmark(*id),
-            }
+            m.follow(&mut steps, |e| e.step.clone());
         }
+        let steps = Arc::new(steps);
+        self.steps = Some(steps.clone());
         Ok(steps)
     }
 
@@ -324,17 +337,17 @@ impl Editor {
         let mut project = start;
         if to < from {
             for e in entries.iter().rev() {
-                undo_step(&mut project, &e.change, false).map_err(fits)?;
+                e.change.step(&mut project, false).map_err(fits)?;
             }
         } else {
             for e in &entries {
-                undo_step(&mut project, &e.change, true).map_err(fits)?;
+                e.change.step(&mut project, true).map_err(fits)?;
             }
         }
         Ok(project)
     }
 
-    fn entries_between(&self, lo: usize, hi: usize, u: usize) -> Result<Vec<Entry>> {
+    fn entries_between(&self, lo: usize, hi: usize, u: usize) -> Result<Vec<Shared<Entry>>> {
         if lo == hi {
             return Ok(Vec::new());
         }
@@ -344,62 +357,20 @@ impl Editor {
             return db.between(lo, hi, Some(&self.entry_cache));
         }
         if hi <= u {
-            let h = self.history_view(u - lo)?;
-            return Ok(h.undo.into_iter().take(hi - lo).collect());
+            let (undo, _) = self.history_view(u - lo)?;
+            return Ok(undo.into_iter().take(hi - lo).collect());
         }
-        let mut redo = self.history_view(hi - u)?.redo;
+        let (_, mut redo) = self.history_view(hi - u)?;
         redo.reverse();
         Ok(redo.into_iter().skip(lo - u).collect())
     }
 
-    fn view<T: Clone>(
-        &self,
-        n: usize,
-        top: impl Fn(&HistoryDb, usize, usize) -> Result<(Vec<T>, Vec<T>)>,
-        of: impl Fn(&Entry) -> T,
-    ) -> Result<(Vec<T>, Vec<T>)> {
-        let newest = |v: &[T]| v[v.len().saturating_sub(n)..].to_vec();
-        let Some(db) = &self.db else {
-            let all = |v: &[Entry]| v.iter().map(&of).collect::<Vec<_>>();
-            return Ok((
-                newest(&all(&self.history.undo)),
-                newest(&all(&self.history.redo)),
-            ));
-        };
-        let k = n + self.moved.len();
-        let (mut undo, mut redo) = top(db, k, k)?;
-        undo.reverse();
-        redo.reverse();
-        for m in &self.moved {
-            match m {
-                Moved::Step(e) => {
-                    undo.push(of(e));
-                    redo.clear();
-                }
-                Moved::Undo(n) => shift(*n, &mut undo, &mut redo),
-                Moved::Redo(n) => shift(*n, &mut redo, &mut undo),
-                Moved::Mark(_) | Moved::Unmark(_) => {}
-            }
-        }
-        Ok((newest(&undo), newest(&redo)))
-    }
-
-    fn push(&mut self, mut entry: Entry) {
-        if self.db.is_none() && entry.step.id.is_none() {
-            let next = self
-                .history
-                .undo
-                .iter()
-                .chain(&self.history.redo)
-                .filter_map(|e| e.step.id)
-                .max()
-                .unwrap_or(0)
-                + 1;
-            entry.step.id = Some(next);
-        }
-        self.moved.push(Moved::Step(Box::new(entry.clone())));
-        if self.db.is_none() {
-            self.history.undo.push(entry);
+    fn push(&mut self, entry: Entry) {
+        self.go(Moved::Step(entry.into()));
+        if self.db.is_none()
+            && let Some(Moved::Step(entry)) = self.moved.last()
+        {
+            self.history.undo.push(entry.clone());
             self.history.redo.clear();
             let over = over(self.history.undo.len());
             self.history.undo.drain(..over);
@@ -426,7 +397,7 @@ impl Editor {
             branch,
         }) = request
         {
-            let steps = self.history_steps(&mut StepsCache::default())?;
+            let steps = self.history_steps()?;
             let mut result = vidcut_commands::steps::listing(&steps, from, limit, &self.project);
             match (since, branch) {
                 (Some(step), Some(id)) => {
@@ -554,7 +525,15 @@ impl Editor {
             ..Step::default()
         };
         let mut warnings = Vec::new();
-        let dropped = vidcut_project::transitions::prune(&mut working);
+        let dropped = match validate::same_ground(&self.project, &working) {
+            true => vidcut_project::transitions::prune_touched(&mut working, &self.project),
+            false => vidcut_project::transitions::prune(&mut working),
+        };
+        debug_assert!(
+            vidcut_project::transitions::prune(&mut working.clone()) == 0
+                || vidcut_project::transitions::prune(&mut self.project.clone()) > 0,
+            "an edit left a transition that doesn't fit"
+        );
         if dropped > 0 {
             warnings.push(vidcut_project::transitions::dropped(dropped));
         }
@@ -596,7 +575,7 @@ impl Editor {
 
     fn commit_with_pg(
         &mut self,
-        mut working: Project,
+        working: Project,
         step: Step,
         result: Value,
         warnings: Vec<String>,
@@ -615,19 +594,21 @@ impl Editor {
                 warnings,
             });
         }
+        let same = changes == Changes::default() && working == self.project;
+        debug_assert_eq!(
+            same,
+            changed(&mut self.project.clone(), &mut working.clone()).is_none()
+        );
+        if same && pg_change.is_none() {
+            return Ok(Response {
+                rev: self.project.rev,
+                changes,
+                result,
+                ..Response::default()
+            });
+        }
         let (clips, spans) = vidcut_commands::steps::places(&self.project, &working);
-        let change = match (changed(&mut self.project, &mut working), &pg_change) {
-            (Some(c), _) => c,
-            (None, Some(_)) => Change::Fields(BTreeMap::new()),
-            (None, None) => {
-                return Ok(Response {
-                    rev: self.project.rev,
-                    changes,
-                    result,
-                    ..Response::default()
-                });
-            }
-        };
+        let change = Delta::between(&self.project, &working);
         let powergrades = match pg_change {
             Some((held, delta)) => {
                 held.save(&[(delta.clone(), true)])?;
@@ -636,9 +617,11 @@ impl Editor {
             None => None,
         };
         let now = now_ms();
-        working.rev = self.project.rev + 1;
-        working.edited = Some(now);
-        self.project = working;
+        self.project = Project {
+            rev: self.project.rev + 1,
+            edited: Some(now),
+            ..working
+        };
         self.push(Entry {
             step: Step {
                 time: Some(now),
@@ -646,7 +629,8 @@ impl Editor {
                 clips,
                 spans,
                 ..step
-            },
+            }
+            .into(),
             change,
             powergrades,
         });
@@ -683,7 +667,7 @@ impl Editor {
         name: Option<String>,
         dry_run: bool,
     ) -> Result<Response> {
-        let steps = self.history_steps(&mut StepsCache::default())?;
+        let steps = self.history_steps()?;
         let at = step.unwrap_or(steps.done);
         let id = Self::step_id(&steps, at)?;
         let name = name.map(|n| n.trim().to_string());
@@ -709,7 +693,7 @@ impl Editor {
                     self.history.marks.push(m.clone());
                 }
             }
-            self.moved.push(moved);
+            self.go(moved);
         }
         Ok(Response {
             rev: self.project.rev,
@@ -773,13 +757,12 @@ impl Editor {
         project.rev = self.project.rev + 1;
         project.edited = Some(now);
         self.project = project;
-        self.moved.extend(moved.into_iter().map(|m| match m {
-            Moved::Step(mut e) => {
+        for mut m in moved {
+            if let Moved::Step(e) = &mut m {
                 e.step.restored = Some(now);
-                Moved::Step(e)
             }
-            m => m,
-        }));
+            self.go(m);
+        }
         Ok(Response {
             rev: self.project.rev,
             changes,
@@ -797,7 +780,7 @@ impl Editor {
         let Some(db) = &self.db else {
             return Err(missing());
         };
-        db.chain(id)?.ok_or_else(missing)
+        db.chain(id, &self.moved)?.ok_or_else(missing)
     }
 
     fn revert(
@@ -816,9 +799,8 @@ impl Editor {
                 "step {step} isn't done: only steps 1 to {u} can be reverted"
             )));
         }
-        let view = self.history_view(u - step + 1)?;
-        let (target, later) = view
-            .undo
+        let (done, _) = self.history_view(u - step + 1)?;
+        let (target, later) = done
             .split_first()
             .ok_or_else(|| Error::internal("the undo history is shorter than it says"))?;
         let ours = |c: &Change| -> Vec<Vec<String>> {
@@ -832,7 +814,7 @@ impl Editor {
                 })
                 .collect()
         };
-        let mine = ours(&target.change);
+        let mine = ours(&target.change.json());
         for (j, e) in later.iter().enumerate() {
             if target.powergrades.is_some() && e.powergrades.is_some() {
                 return Err(Error::conflict(format!(
@@ -841,7 +823,7 @@ impl Editor {
                     e.step.label,
                 )));
             }
-            if let Some(path) = vidcut_project::change::overlap(&mine, &ours(&e.change)) {
+            if let Some(path) = vidcut_project::change::overlap(&mine, &ours(&e.change.json())) {
                 return Err(Error::conflict(format!(
                     "can't revert step {step}: step {} (\u{201c}{}\u{201d}) changed {} since",
                     step + 1 + j,
@@ -851,7 +833,7 @@ impl Editor {
             }
         }
         let mut working = self.project.clone();
-        if let Err(e) = undo_step(&mut working, &target.change, false) {
+        if let Err(e) = target.change.step(&mut working, false) {
             let why = match self.in_the_way(&target.change, later) {
                 Some(j) => format!(
                     "step {} (\u{201c}{}\u{201d}) changed what is around it since",
@@ -901,11 +883,11 @@ impl Editor {
         )
     }
 
-    fn in_the_way(&self, change: &Change, later: &[Entry]) -> Option<usize> {
+    fn in_the_way(&self, change: &Delta, later: &[Shared<Entry>]) -> Option<usize> {
         let mut then = self.project.clone();
         for (j, e) in later.iter().enumerate().rev() {
-            undo_step(&mut then, &e.change, false).ok()?;
-            if undo_step(&mut then.clone(), change, false).is_ok() {
+            e.change.step(&mut then, false).ok()?;
+            if change.step(&mut then.clone(), false).is_ok() {
                 return Some(j);
             }
         }
@@ -934,8 +916,9 @@ impl Editor {
                 clips,
                 spans,
                 ..Step::default()
-            },
-            change,
+            }
+            .into(),
+            change: change.into(),
             powergrades: None,
         });
     }
@@ -973,7 +956,14 @@ impl Editor {
         let fits = |e: String| Error::internal(format!("the undo history doesn't fit: {e}"));
         let mut history = match self.db {
             None => self.history.clone(),
-            Some(_) => self.history_view(steps as usize)?,
+            Some(_) => {
+                let (undo, redo) = self.history_view(steps as usize)?;
+                History {
+                    undo,
+                    redo,
+                    ..History::default()
+                }
+            }
         };
         let mut moved = Vec::new();
         let mut pg_ops = Vec::new();
@@ -984,9 +974,9 @@ impl Editor {
                 (&mut history.redo, &mut history.undo)
             };
             let entry = from.pop().expect("checked");
-            undo_step(&mut project, &entry.change, !undo).map_err(fits)?;
+            entry.change.step(&mut project, !undo).map_err(fits)?;
             #[cfg(debug_assertions)]
-            entry.change.apply(&mut json, !undo).map_err(fits)?;
+            entry.change.json().apply(&mut json, !undo).map_err(fits)?;
             if let Some(pg) = &entry.powergrades {
                 pg_ops.push(((**pg).clone(), !undo));
             }
@@ -1062,7 +1052,7 @@ impl Editor {
         if self.db.is_none() {
             self.history = history;
         }
-        self.moved.push(if undo {
+        self.go(if undo {
             Moved::Undo(steps)
         } else {
             Moved::Redo(steps)

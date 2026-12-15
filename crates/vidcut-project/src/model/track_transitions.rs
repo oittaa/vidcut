@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::ops::Deref;
+use std::ops::{Deref, Range};
 
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -39,7 +39,26 @@ impl Transitions {
         self.places(clip).iter().map(|&at| &self.list[at])
     }
 
-    pub(crate) fn reach(&self) -> i64 {
+    pub fn unlike(&self, was: &Self) -> Range<usize> {
+        if SharedVec::ptr_eq(&self.list, &was.list) {
+            return 0..0;
+        }
+        let alike = |(a, b): &(&Transition, &Transition)| a == b;
+        let first = self.list.iter().zip(&was.list).take_while(alike).count();
+        let (now, was) = (&self.list[first..], &was.list[first..]);
+        let last = now.iter().rev().zip(was.iter().rev());
+        first..self.list.len() - last.take_while(alike).count()
+    }
+
+    pub(crate) fn bytes_apart(&self, was: &Self) -> usize {
+        let index = match Shared::ptr_eq(&self.index, &was.index) {
+            true => 0,
+            false => self.index.on.len() * size_of::<(String, Vec<usize>)>(),
+        };
+        self.list.bytes_apart(&was.list) + index
+    }
+
+    pub fn reach(&self) -> i64 {
         self.index.reach
     }
 

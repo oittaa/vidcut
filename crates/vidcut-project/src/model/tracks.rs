@@ -65,7 +65,7 @@ pub struct Tracks {
     table: ClipTable,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ClipAt {
     pub track: usize,
     pub layer: usize,
@@ -208,6 +208,12 @@ impl<'a> Clips<'a> {
         Some(self.table.get(placed.no))
     }
 
+    pub fn are_apart(&self) -> bool {
+        let mut end = i64::MIN;
+        self.placed()
+            .all(|c| c.start >= std::mem::replace(&mut end, c.end()))
+    }
+
     pub fn any_within(&self, a: i64, b: i64) -> bool {
         !self.range(a, b).is_empty()
     }
@@ -332,6 +338,17 @@ impl<'a> TrackView<'a> {
         (self.head.clone())
             .with_rows(SharedVec::new(), Vec::new())
             .0
+    }
+
+    pub fn picked<I: IntoIterator<Item = usize>>(self, clips: impl Fn(usize) -> I) -> Track {
+        let mut rows = self.rows().enumerate().map(|(layer, row)| {
+            let picked = clips(layer).into_iter().map(|at| row.at(at).clone());
+            picked.collect::<Vec<Clip>>()
+        });
+        let mut out = self.bare();
+        out.clips = rows.next().unwrap_or_default().into();
+        out.layers = rows.filter(|l| !l.is_empty()).map(Into::into).collect();
+        out
     }
 
     pub fn without_clips(self) -> Track {
@@ -485,6 +502,12 @@ impl Tracks {
         rows.collect()
     }
 
+    pub(crate) fn bytes_apart(&self, was: &Self) -> usize {
+        let transitions = (self.heads.iter().zip(was.heads.iter()))
+            .map(|(a, b)| a.transitions.bytes_apart(&b.transitions));
+        self.table.bytes_apart(&was.table) + transitions.sum::<usize>()
+    }
+
     pub fn may_be_masked(&self) -> bool {
         self.table.may_be_masked()
     }
@@ -581,14 +604,31 @@ impl Tracks {
     }
 
     pub fn find(&self, id: &str) -> Option<ClipAt> {
-        let mut all = self.table.all(id);
+        let mut all = self.places_of(id);
         let first = all.next()?;
-        match all.next() {
-            None => self.place(first),
-            Some(next) => ([first, next].into_iter().chain(all))
-                .filter_map(|no| self.place(no))
-                .min_by_key(|at| (at.layer, at.track, at.clip)),
-        }
+        let order = |at: &ClipAt| (at.layer, at.track, at.clip);
+        Some(all.fold(first, |a, b| if order(&b) < order(&a) { b } else { a }))
+    }
+
+    pub fn places_of<'a>(&'a self, id: &'a str) -> impl Iterator<Item = ClipAt> + 'a {
+        self.table.all(id).filter_map(|no| self.place(no))
+    }
+
+    pub fn only<'a>(&'a self, ids: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut places: Vec<ClipAt> = (ids.into_iter())
+            .flat_map(|id| self.places_of(id))
+            .collect();
+        places.sort_unstable();
+        places.dedup();
+        let tracks = self.iter().enumerate().map(|(track, t)| {
+            t.picked(|layer| {
+                let here = places
+                    .iter()
+                    .filter(move |at| (at.track, at.layer) == (track, layer));
+                here.map(|at| at.clip)
+            })
+        });
+        tracks.collect::<Vec<Track>>().into()
     }
 
     pub fn linked(&self, link: u32) -> impl Iterator<Item = (RowAt, &Clip)> {
@@ -870,6 +910,11 @@ impl RowMut<'_> {
                 change(&mut self.edit(at));
             }
         }
+    }
+
+    pub fn slide(&mut self, at: usize, by: i64) {
+        let table = &mut *self.table;
+        (self.order.clips).change(at..at + 1, |c| table.slide(c, by));
     }
 
     pub fn shift_from(&mut self, start: i64, by: i64) {

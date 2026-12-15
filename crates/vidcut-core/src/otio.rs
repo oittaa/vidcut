@@ -904,17 +904,17 @@ fn part(p: &Project, name: &str, (a, b): (i64, i64), locations: Locations) -> Re
         timelines: timelines.into(),
         next_id,
         bins: p.bins.clone(),
-        groups: Vec::new(),
+        groups: Default::default(),
         speakers: p.speakers.clone(),
-        queue: Vec::new(),
-        stills: Vec::new(),
+        queue: Default::default(),
+        stills: Default::default(),
         shared_nodes: p.shared_nodes.clone(),
         albums: Project::new(p.settings.clone()).albums,
         color_groups: (p.color_groups.iter())
             .filter(|g| groups.contains(g.id.as_str()))
             .cloned()
             .collect(),
-        memories: Vec::new(),
+        memories: Default::default(),
         settings: p.settings.clone(),
     })
 }

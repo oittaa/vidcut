@@ -6,14 +6,15 @@ use std::sync::Mutex;
 use flate2::Compression;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 
-use crate::editor::{Chain, Entry, HISTORY_CAP, HISTORY_ENTRIES_BYTES, History, Moved};
+use crate::editor::{Chain, Entries, Entry, HISTORY_CAP, HISTORY_ENTRIES_BYTES, History, Moved};
 use vidcut_commands::steps::{Branch, Mark, Node, Step, Steps, Tree};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::lru::ByBytes;
 use vidcut_project::model::Project;
+use vidcut_project::shared::Shared;
 
 const KIND_STEP: i64 = 0;
 const KIND_UNDO: i64 = 1;
@@ -31,17 +32,9 @@ pub(crate) struct HistoryMeta {
     pub(crate) external_dirty: bool,
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct StepsCache {
-    pub(crate) path: PathBuf,
-    pub(crate) generation: u64,
-    pub(crate) last_seq: i64,
-    pub(crate) steps: Steps,
-}
+pub(crate) type EntryCache = Mutex<ByBytes<(u64, i64), Shared<Entry>>>;
 
-pub(crate) type EntryCache = Mutex<ByBytes<(u64, i64), Entry>>;
-
-pub(crate) type Added = (i64, Entry, usize);
+pub(crate) type Added = (i64, Shared<Entry>, usize);
 
 pub(crate) fn due(meta: &HistoryMeta) -> bool {
     meta.steps > HISTORY_CAP
@@ -102,10 +95,6 @@ impl HistoryDb {
         }
     }
 
-    pub(crate) fn path(&self) -> &Path {
-        &self.path
-    }
-
     pub(crate) fn close(&self) {
         *self.conn.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
@@ -132,7 +121,7 @@ impl HistoryDb {
         f(conn)
     }
 
-    pub(crate) fn init_meta_in(tx: &Transaction<'_>, base: &Project) -> Result<()> {
+    pub(crate) fn init_meta_in(tx: &Connection, base: &Project) -> Result<()> {
         let raw = serde_json::to_vec(base).map_err(json_err)?;
         let blob = compress_bytes(&raw)?;
         tx.execute(
@@ -174,7 +163,7 @@ impl HistoryDb {
     }
 
     pub(crate) fn append_in(
-        tx: &Transaction<'_>,
+        tx: &Connection,
         dir: &Path,
         meta: &HistoryMeta,
         moved: &[Moved],
@@ -192,19 +181,20 @@ impl HistoryDb {
             for m in moved {
                 match m {
                     Moved::Step(e) => {
-                        let mut e = (**e).clone();
+                        let mut e = e.clone();
                         t.undo += 1;
                         t.redo = 0;
                         t.steps += 1;
+                        let id = e.step.id.unwrap_or(t.next);
+                        t.next = t.next.max(id + 1);
                         if e.step.id.is_none() {
-                            e.step.id = Some(t.next);
-                            t.next += 1;
+                            e.step.id = Some(id);
                         }
-                        let mut rel_change = e.change.clone();
+                        let mut rel_change = e.change.json().into_owned();
                         crate::store::relativize_change(&mut rel_change, dir);
                         let step_json = serde_json::to_string(&e.step).map_err(json_err)?;
                         let (change_blob, delta_len) = encode_delta(&rel_change, &e.powergrades)?;
-                        let bytes = step_json.len() + delta_len;
+                        let bytes = step_json.len() + e.change.bytes(delta_len);
                         stmt.execute(params![
                             KIND_STEP,
                             t.undo as i64,
@@ -282,14 +272,14 @@ impl HistoryDb {
     }
 
     pub(crate) fn write_whole_in(
-        tx: &Transaction<'_>,
+        tx: &Connection,
         base: &Value,
         history: &History,
         generation: u64,
         next_override: Option<u64>,
         assign: bool,
     ) -> Result<HistoryMeta> {
-        let mut line_of: Vec<Entry> = history.undo.clone();
+        let mut line_of = history.undo.clone();
         line_of.extend(history.redo.iter().rev().cloned());
         let mut next = next_override
             .unwrap_or(1)
@@ -374,7 +364,7 @@ impl HistoryDb {
         n: usize,
         m: usize,
         cache: Option<&EntryCache>,
-    ) -> Result<(Vec<Entry>, Vec<Entry>)> {
+    ) -> Result<(Entries, Entries)> {
         self.read(|conn| self.top_in(conn, n, m, cache))
     }
 
@@ -384,7 +374,7 @@ impl HistoryDb {
         n: usize,
         m: usize,
         cache: Option<&EntryCache>,
-    ) -> Result<(Vec<Entry>, Vec<Entry>)> {
+    ) -> Result<(Entries, Entries)> {
         let meta = Self::read_meta_in(conn)?;
         let n = n.min(meta.undo);
         let m = m.min(meta.redo);
@@ -467,7 +457,7 @@ impl HistoryDb {
         lo: usize,
         hi: usize,
         cache: Option<&EntryCache>,
-    ) -> Result<Vec<Entry>> {
+    ) -> Result<Vec<Shared<Entry>>> {
         self.read(|conn| {
             let d = Self::read_meta_in(conn)?.undo;
             if hi <= d {
@@ -480,38 +470,27 @@ impl HistoryDb {
         })
     }
 
-    pub(crate) fn steps_now(&self, cache: &mut StepsCache) -> Result<bool> {
+    pub(crate) fn steps(&self) -> Result<Steps> {
         self.read(|conn| {
-            let meta = Self::read_meta_in(conn)?;
-            let kept = cache.path == self.path && cache.generation == meta.generation;
-            let (mut steps, after_seq) = if kept {
-                (std::mem::take(&mut cache.steps), cache.last_seq)
-            } else {
-                (Steps::default(), 0)
-            };
+            let mut steps = Steps::default();
             let mut stmt = conn
                 .prepare_cached(
-                    "SELECT seq, kind, at_pos, step_id, step_meta \
-                     FROM history_events WHERE seq > ?1 ORDER BY seq ASC",
+                    "SELECT kind, at_pos, step_id, step_meta FROM history_events ORDER BY seq ASC",
                 )
                 .map_err(|e| db_err(&self.path, e))?;
-            let mut rows = stmt
-                .query(params![after_seq])
-                .map_err(|e| db_err(&self.path, e))?;
-            let mut last_seq = after_seq;
+            let mut rows = stmt.query([]).map_err(|e| db_err(&self.path, e))?;
             while let Some(r) = rows.next().map_err(|e| db_err(&self.path, e))? {
-                last_seq = r.get(0).map_err(|e| db_err(&self.path, e))?;
-                let kind: i64 = r.get(1).map_err(|e| db_err(&self.path, e))?;
-                let at_pos: Option<usize> = r.get(2).map_err(|e| db_err(&self.path, e))?;
-                let step_id: Option<u64> = r.get(3).map_err(|e| db_err(&self.path, e))?;
-                let step_meta: Option<String> = r.get(4).map_err(|e| db_err(&self.path, e))?;
+                let kind: i64 = r.get(0).map_err(|e| db_err(&self.path, e))?;
+                let at_pos: Option<usize> = r.get(1).map_err(|e| db_err(&self.path, e))?;
+                let step_id: Option<u64> = r.get(2).map_err(|e| db_err(&self.path, e))?;
+                let step_meta: Option<String> = r.get(3).map_err(|e| db_err(&self.path, e))?;
                 match kind {
                     KIND_STEP => {
                         let at = place(at_pos)?;
                         let json = step_meta
                             .ok_or_else(|| Error::internal("missing step metadata in history"))?;
                         let step: Step = serde_json::from_str(&json).map_err(json_err)?;
-                        steps.place_at(at, step);
+                        steps.place_at(at, step.into());
                     }
                     KIND_UNDO => steps.back(place(at_pos)?),
                     KIND_REDO => steps.forward(place(at_pos)?),
@@ -525,17 +504,16 @@ impl HistoryDb {
                     _ => {}
                 }
             }
-            *cache = StepsCache {
-                path: self.path.clone(),
-                generation: meta.generation,
-                last_seq,
-                steps,
-            };
-            Ok(true)
+            Ok(steps)
         })
     }
 
     pub(crate) fn read_all_in(conn: &Connection) -> Result<(Value, History, i64)> {
+        let (base, tree, max_seq) = Self::tree_in(conn)?;
+        Ok((base, History::of(tree), max_seq))
+    }
+
+    fn tree_in(conn: &Connection) -> Result<(Value, Tree<Shared<Entry>>, i64)> {
         let base_blob: Vec<u8> = conn
             .query_row("SELECT base_json FROM history_base WHERE id = 1", [], |r| {
                 r.get(0)
@@ -543,7 +521,7 @@ impl HistoryDb {
             .map_err(|_| Error::internal("no first project"))?;
         let base_raw = decompress_bytes(&base_blob)?;
         let base: Value = serde_json::from_slice(&base_raw).map_err(json_err)?;
-        let mut tree: Tree<Entry> = Tree::default();
+        let mut tree: Tree<Shared<Entry>> = Tree::default();
         let mut max_seq = 0i64;
         let mut stmt = conn
             .prepare_cached(
@@ -563,7 +541,7 @@ impl HistoryDb {
             match kind {
                 KIND_STEP => {
                     let (entry, _) = parse_entry(step_meta, change_delta)?;
-                    tree.place_at(place(at_pos)?, entry);
+                    tree.place_at(place(at_pos)?, entry.into());
                 }
                 KIND_UNDO => tree.back(place(at_pos)?),
                 KIND_REDO => tree.forward(place(at_pos)?),
@@ -577,30 +555,33 @@ impl HistoryDb {
                 _ => {}
             }
         }
-        Ok((base, History::of(tree), max_seq))
+        Ok((base, tree, max_seq))
     }
 
     pub(crate) fn last_saved_in(conn: &Connection, dir: &Path) -> Option<Project> {
         let (mut json, h, _) = Self::read_all_in(conn).ok()?;
         for e in &h.undo {
-            e.change.apply(&mut json, true).ok()?;
+            e.change.json().apply(&mut json, true).ok()?;
         }
         let mut project: Project = serde_json::from_value(json).ok()?;
         crate::store::resolve_paths(&mut project, dir);
         Some(project)
     }
 
-    pub(crate) fn chain(&self, id: u64) -> Result<Option<Chain>> {
-        let mut chain: Option<Chain> = self.read(|conn| {
-            let (_, h, _) = Self::read_all_in(conn)?;
-            Ok(vidcut_commands::steps::chain(&h.branches, id)
-                .map(|c| c.into_iter().map(|b| (b.after, b.steps.clone())).collect()))
-        })?;
+    pub(crate) fn chain(&self, id: u64, unsaved: &[Moved]) -> Result<Option<Chain>> {
+        let (_, mut tree, _) = self.read(Self::tree_in)?;
+        for m in unsaved {
+            m.follow(&mut tree, Shared::clone);
+        }
+        let mut chain: Option<Chain> =
+            (tree.chain(id)).map(|c| c.into_iter().map(|b| (b.after, b.steps.clone())).collect());
         if let Some(chain) = chain.as_mut() {
             let dir = self.dir();
             for (_, entries) in chain {
                 for e in entries {
-                    crate::store::resolve_change(&mut e.change, dir);
+                    if let Some(change) = e.change.json_mut() {
+                        crate::store::resolve_change(change, dir);
+                    }
                 }
             }
         }
@@ -647,7 +628,8 @@ impl HistoryDb {
         let reserve = h.branches.iter().map(size).sum::<usize>().min(limit / 10);
         let gone = h.undo.len().saturating_sub(keep - reserve);
         for e in h.undo.drain(..gone) {
-            e.change.apply(&mut base, true).map_err(Error::internal)?;
+            let change = e.change.json();
+            change.apply(&mut base, true).map_err(Error::internal)?;
         }
         h.branches.retain(|b| b.after >= gone);
         for b in &mut h.branches {
@@ -808,11 +790,11 @@ fn unmarked(step_id: Option<u64>) -> Result<u64> {
     step_id.ok_or_else(|| Error::internal("missing step id in history"))
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(serde::Deserialize)]
 struct StoredDelta {
     #[serde(flatten)]
     change: vidcut_project::change::Change,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     powergrades: Option<Box<vidcut_project::model::PowerGradesDelta>>,
 }
 
@@ -820,11 +802,18 @@ fn encode_delta(
     change: &vidcut_project::change::Change,
     powergrades: &Option<Box<vidcut_project::model::PowerGradesDelta>>,
 ) -> Result<(Vec<u8>, usize)> {
-    let raw = serde_json::to_vec(&StoredDelta {
-        change: change.clone(),
-        powergrades: powergrades.clone(),
-    })
-    .map_err(json_err)?;
+    #[derive(serde::Serialize)]
+    struct Delta<'a> {
+        #[serde(flatten)]
+        change: &'a vidcut_project::change::Change,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        powergrades: &'a Option<Box<vidcut_project::model::PowerGradesDelta>>,
+    }
+    let delta = Delta {
+        change,
+        powergrades,
+    };
+    let raw = serde_json::to_vec(&delta).map_err(json_err)?;
     let len = raw.len();
     Ok((compress_bytes(&raw)?, len))
 }
@@ -838,8 +827,8 @@ fn parse_entry(step_meta: Option<String>, change_delta: Option<Vec<u8>>) -> Resu
     let delta: StoredDelta = serde_json::from_slice(&delta_raw).map_err(json_err)?;
     Ok((
         Entry {
-            step,
-            change: delta.change,
+            step: step.into(),
+            change: delta.change.into(),
             powergrades: delta.powergrades,
         },
         json.len() + delta_raw.len(),
@@ -853,7 +842,7 @@ fn read_entry_cached(
     generation: u64,
     seq: i64,
     cache: Option<&EntryCache>,
-) -> Result<Entry> {
+) -> Result<Shared<Entry>> {
     if let Some(c) = cache
         && let Some(hit) = c
             .lock()
@@ -870,7 +859,10 @@ fn read_entry_cached(
         )
         .map_err(|e| db_err(path, e))?;
     let (mut entry, bytes) = parse_entry(step_meta, change_delta)?;
-    crate::store::resolve_change(&mut entry.change, dir);
+    if let Some(change) = entry.change.json_mut() {
+        crate::store::resolve_change(change, dir);
+    }
+    let entry = Shared::new(entry);
     if let Some(c) = cache {
         let mut c = c.lock().unwrap_or_else(|e| e.into_inner());
         c.insert((generation, seq), entry.clone(), bytes);
@@ -882,8 +874,8 @@ fn read_entry_cached(
 fn emit_steps(
     stmt: &mut rusqlite::CachedStatement<'_>,
     offset: usize,
-    steps: &[Entry],
-    branches: &[Branch<Entry>],
+    steps: &[Shared<Entry>],
+    branches: &[Branch<Shared<Entry>>],
     total: &mut usize,
     next: &mut u64,
     assign: bool,
@@ -900,7 +892,7 @@ fn emit_steps(
             }
             *total += 1;
             let step_json = serde_json::to_string(&e.step).map_err(json_err)?;
-            let (change_blob, _) = encode_delta(&e.change, &e.powergrades)?;
+            let (change_blob, _) = encode_delta(&e.change.json(), &e.powergrades)?;
             stmt.execute(params![
                 KIND_STEP,
                 (offset + i + 1) as i64,
@@ -958,11 +950,11 @@ mod tests {
         )
     }
 
-    fn made(k: i64, id: u64, time: u64) -> Box<Entry> {
+    fn made(k: i64, id: u64, time: u64) -> Shared<Entry> {
         let mut e = step(k);
         e.step.id = Some(id);
         e.step.time = Some(time);
-        Box::new(e)
+        Shared::new(e)
     }
 
     fn history(dir: &Path, n: i64) -> HistoryDb {
@@ -974,7 +966,7 @@ mod tests {
         Store::create(&path, &project).unwrap();
         let db = HistoryDb::new(path);
         let h = History {
-            undo: (1..=n).map(step).collect(),
+            undo: (1..=n).map(|k| step(k).into()).collect(),
             ..History::default()
         };
         db.with_conn_mut(|conn| {
@@ -996,7 +988,7 @@ mod tests {
         Store::create(&path, &project).unwrap();
         let db = HistoryDb::new(path);
         let h = History {
-            undo: (1..=n).map(step).collect(),
+            undo: (1..=n).map(|k| step(k).into()).collect(),
             ..History::default()
         };
         db.with_conn_mut(|conn| {
@@ -1021,12 +1013,10 @@ mod tests {
     }
 
     fn steps_of(db: &HistoryDb) -> Steps {
-        let mut cache = StepsCache::default();
-        db.steps_now(&mut cache).unwrap();
-        cache.steps
+        db.steps().unwrap()
     }
 
-    fn labels(entries: &[Entry]) -> Vec<&str> {
+    fn labels(entries: &[Shared<Entry>]) -> Vec<&str> {
         entries.iter().map(|e| e.step.label.as_str()).collect()
     }
 
@@ -1034,7 +1024,7 @@ mod tests {
     fn the_step_to_undo_is_the_newest_at_its_place() {
         let dir = tempfile::tempdir().unwrap();
         let db = history(dir.path(), 2);
-        save(&db, vec![Moved::Undo(1), Moved::Step(Box::new(step(3)))]);
+        save(&db, vec![Moved::Undo(1), Moved::Step(Shared::new(step(3)))]);
         let (undo, _) = db.top(2, 0, None).unwrap();
         assert_eq!(labels(&undo), ["step 3", "step 1"]);
     }
@@ -1065,7 +1055,7 @@ mod tests {
         let db = history(dir.path(), 11);
         let db2 = db.clone();
         db.compact_to(10, || {
-            save(&db2, vec![Moved::Step(Box::new(step(12)))]);
+            save(&db2, vec![Moved::Step(Shared::new(step(12)))]);
             Ok(())
         })
         .unwrap();
@@ -1104,23 +1094,13 @@ mod tests {
     }
 
     #[test]
-    fn steps_read_again_after_a_save_match_a_fresh_read() {
-        let dir = tempfile::tempdir().unwrap();
-        let db = history(dir.path(), 3);
-        let mut cache = StepsCache::default();
-        db.steps_now(&mut cache).unwrap();
-        save(&db, vec![Moved::Undo(1), Moved::Step(Box::new(step(4)))]);
-        db.steps_now(&mut cache).unwrap();
-        let mut fresh = StepsCache::default();
-        db.steps_now(&mut fresh).unwrap();
-        assert_eq!(cache.steps, fresh.steps);
-    }
-
-    #[test]
     fn a_compaction_keeps_a_branch() {
         let dir = tempfile::tempdir().unwrap();
         let db = history(dir.path(), 11);
-        save(&db, vec![Moved::Undo(1), Moved::Step(Box::new(step(12)))]);
+        save(
+            &db,
+            vec![Moved::Undo(1), Moved::Step(Shared::new(step(12)))],
+        );
         db.compact_to(10, || Ok(())).unwrap();
         let b = &steps_of(&db).branches[0];
         assert_eq!((b.after, b.steps[0].label.as_str()), (7, "step 11"));
@@ -1130,7 +1110,10 @@ mod tests {
     fn a_compaction_leaves_room_for_the_next_step() {
         let dir = tempfile::tempdir().unwrap();
         let db = history(dir.path(), 11);
-        save(&db, vec![Moved::Undo(1), Moved::Step(Box::new(step(12)))]);
+        save(
+            &db,
+            vec![Moved::Undo(1), Moved::Step(Shared::new(step(12)))],
+        );
         db.compact_to(10, || Ok(())).unwrap();
         assert_eq!(db.meta().unwrap().steps, 9);
     }
@@ -1139,10 +1122,10 @@ mod tests {
     fn a_compaction_gives_no_step_an_id_a_step_saved_meanwhile_has() {
         let dir = tempfile::tempdir().unwrap();
         let db = old_history(dir.path(), 11);
-        save(&db, vec![Moved::Step(Box::new(step(12)))]);
+        save(&db, vec![Moved::Step(Shared::new(step(12)))]);
         let db2 = db.clone();
         db.compact_to(10, || {
-            save(&db2, vec![Moved::Step(Box::new(step(13)))]);
+            save(&db2, vec![Moved::Step(Shared::new(step(13)))]);
             Ok(())
         })
         .unwrap();
@@ -1227,7 +1210,7 @@ mod tests {
     fn a_saved_step_gets_the_next_id() {
         let dir = tempfile::tempdir().unwrap();
         let db = history(dir.path(), 3);
-        save(&db, vec![Moved::Step(Box::new(step(4)))]);
+        save(&db, vec![Moved::Step(Shared::new(step(4)))]);
         let (undo, _) = db.top(1, 0, None).unwrap();
         assert_eq!(undo[0].step.id, Some(4));
     }

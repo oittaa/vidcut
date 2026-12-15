@@ -115,6 +115,7 @@ fn disk_backed_history_undoes_powergrade_move_without_clobbering_other_edits() {
         .unwrap()
     };
     let mut ed = store.load().unwrap();
+    let was = ed.project().clone();
     run(
         &mut ed,
         json!({ "method": "edit.append", "params": { "media": "m1", "range": "0f..50f" } }),
@@ -127,7 +128,7 @@ fn disk_backed_history_undoes_powergrade_move_without_clobbering_other_edits() {
         &mut ed,
         json!({ "method": "gallery.move", "params": { "stills": "s1", "album": "p1" } }),
     );
-    store.save(&mut ed).unwrap();
+    store.save(&mut ed, &was).unwrap();
 
     let mut other = crate::Env::load_powergrades(&f.env).unwrap();
     other.albums.push(Album {
@@ -165,6 +166,7 @@ fn disk_backed_history_restores_powergrade_branch() {
         .unwrap()
     };
     let mut ed = store.load().unwrap();
+    let was = ed.project().clone();
     run(
         &mut ed,
         json!({ "method": "edit.append", "params": { "media": "m1", "range": "0f..50f" } }),
@@ -185,7 +187,7 @@ fn disk_backed_history_restores_powergrade_branch() {
         &mut ed,
         json!({ "method": "gallery.album.add", "params": { "name": "Extra" } }),
     );
-    store.save(&mut ed).unwrap();
+    store.save(&mut ed, &was).unwrap();
 
     let mut ed = crate::store::Store::open(&path).unwrap().load().unwrap();
     let h = run(&mut ed, json!({ "method": "history.get", "params": {} })).result;

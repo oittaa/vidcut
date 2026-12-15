@@ -14,6 +14,7 @@ mod render_cache;
 mod stats;
 #[cfg(test)]
 mod tests;
+mod timeline;
 mod types;
 mod viewer;
 mod window;
@@ -49,17 +50,15 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
-use vidcut_plan::render;
+use vidcut_plan::render::TapeEntry;
 use vidcut_plan::render::ducking::Unmeasured;
-use vidcut_plan::render::{RenderPlan, TapeEntry};
 use vidcut_project::lookup::ClipSpans;
-use vidcut_project::lru::{Lru, Uncapped};
+use vidcut_project::lru::Lru;
 use vidcut_project::model::Title;
 use vidcut_project::{Error, Project, Result, disk_cache};
 
-const RELOAD_EVERY: Duration = Duration::from_millis(100);
 const OMARCHY_SETTLES: Duration = Duration::from_millis(150);
 
 const HEARS: [&str; 5] = ["subtitles", "words", "transcript", "word_times", "retime"];
@@ -196,11 +195,10 @@ struct Live {
     playing: bool,
     waits: Vec<Wait>,
     next_capture: u64,
-    timeline_due: Option<Instant>,
-    timeline_loaded_at: Option<Instant>,
+    timeline_due: bool,
     seq: u64,
     dirty: bool,
-    answers: Vec<(Reply, Result<Response>)>,
+    answers: Vec<Answering>,
     preview_error: Option<String>,
     history_preview: Option<Arc<HistoryPreview>>,
     preview_wanted: Option<(PreviewAt, u64)>,
@@ -210,21 +208,17 @@ struct Live {
     flash_seq: u64,
     duck_measuring: HashSet<Unmeasured>,
     duck_failed: HashSet<Unmeasured>,
-    duck_kept: Uncapped<crate::env::MeasureKey, vidcut_plan::render::ducking::Measured>,
+    duck_kept: timeline::DuckKept,
+    coloring: Option<Arc<Project>>,
+    uncolored: Option<Arc<Project>>,
     playheads: vidcut_project::lru::Lru<String, i64, PLAYHEADS_KEPT>,
     open_timeline: Option<(PathBuf, String)>,
-    timeline_base: Option<TimelineBase>,
+    heard: Option<Arc<timeline::Heard>>,
     source_cache: Option<SourceCache>,
     registers: Arc<RegistersSnapshot>,
     registers_dir: Arc<Path>,
     render: render_cache::Background,
     drops: drops::Drops,
-}
-
-struct TimelineBase {
-    prepared: Project,
-    plan: RenderPlan,
-    lanes: Vec<render::LaneTrack>,
 }
 
 struct SourceCache {
@@ -244,8 +238,8 @@ impl Live {
         loop {
             let wake = self.tick(Instant::now());
             self.publish(shared);
-            for (r, result) in self.answers.drain(..) {
-                let _ = r.tx.send(ReplyEvent::Done(result));
+            for a in self.answers.extract_if(.., |a| a.save.is_none()) {
+                reply(Some(a.reply), a.result);
             }
             let msg = match wake {
                 Some(at) => {
@@ -328,11 +322,9 @@ impl Live {
         for (_, _, job) in std::mem::take(&mut self.after_tracks) {
             reply(job.reply, Err(Error::no_instance("the vidcut GUI closed")));
         }
-        for (r, result) in self.answers.drain(..) {
-            let _ = r.tx.send(ReplyEvent::Done(result));
-        }
-        if let Some(open) = self.project.as_mut() {
-            open.close();
+        self.close_project();
+        for a in self.answers.drain(..) {
+            reply(Some(a.reply), a.result);
         }
         if let Some(i) = &self.instance {
             ipc::registry::unregister(i);
@@ -386,7 +378,7 @@ impl Live {
             Msg::Preview(p) => changed = self.preview(p),
             Msg::RenderCache(e) => {
                 if self.render.event(e) {
-                    self.schedule_timeline();
+                    self.recount_render_cache();
                 }
             }
             Msg::Picture => {
@@ -460,9 +452,11 @@ impl Live {
                 if let Some(e) = error {
                     self.notice(format!("The Magic Mask isn't made: {e}"), true);
                 }
-                self.timeline_base = None;
-                self.refresh_timeline();
+                self.schedule_timeline();
             }
+            Msg::Colors(of, colors) => self.colored(&of, colors),
+            Msg::SoundFailed(e) => self.notice(format!("timeline preview: {e}"), true),
+            Msg::DuckWanted(missing) => self.measure_ducking(missing),
             Msg::DuckHeard {
                 measured,
                 kept,
@@ -472,7 +466,10 @@ impl Live {
                 let heard = apply_duck_heard(
                     &mut self.duck_measuring,
                     &mut self.duck_failed,
-                    &mut self.duck_kept,
+                    &mut self
+                        .duck_kept
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner),
                     measured,
                     kept,
                     failed,
@@ -482,8 +479,7 @@ impl Live {
                     self.notice(format!("Ducking isn't heard: {e}"), true);
                 }
                 if heard.refresh {
-                    self.timeline_base = None;
-                    self.refresh_timeline();
+                    self.schedule_timeline();
                 }
             }
             Msg::LayoutUpdated { locked, active } => {
@@ -572,7 +568,7 @@ impl Live {
                 if self.post_roll_secs != prefs.editing.post_roll_secs {
                     self.post_roll_secs = prefs.editing.post_roll_secs;
                     if self.playback_post_roll {
-                        self.refresh_timeline();
+                        self.schedule_timeline();
                     }
                     changed = true;
                 }
@@ -651,7 +647,7 @@ impl Live {
                 self.follow_budget();
                 self.follow_theme(&prefs.appearance.theme);
                 if self.render.follow(&prefs) {
-                    self.schedule_timeline();
+                    self.recount_render_cache();
                 }
                 if self.project.is_some() && self.proxy_folder() != *self.proxy_dir {
                     self.project_changed(None);
@@ -662,20 +658,11 @@ impl Live {
                 self.omarchy_due = Some(Instant::now() + OMARCHY_SETTLES);
             }
             Msg::Previewed { at, rev, result } => changed = self.previewed(at, rev, result),
-            Msg::FileChanged => {
-                let refreshed = match self.project.as_mut().map(OpenProject::reload) {
-                    Some(Ok(changed)) => changed,
-                    Some(Err(e)) => {
-                        self.notice(format!("reloading the project: {}", e.message), true);
-                        false
-                    }
-                    None => false,
-                };
-                if refreshed {
-                    self.refresh_registers();
-                    self.project_changed(None);
-                }
-                changed = refreshed;
+            Msg::FileChanged => changed = self.reload(),
+            Msg::Saved => {
+                let saved = self.project.as_mut().map(OpenProject::saved);
+                let told = self.saved(saved.unwrap_or_default());
+                changed = self.reload() || told;
             }
             Msg::Thumbs { media, wanted, .. }
                 if self.thumbs_wanted.get(&media) != Some(&wanted) =>
@@ -799,7 +786,7 @@ impl Live {
             return;
         };
         if self.render.mark(open.project(), stretch) {
-            self.schedule_timeline();
+            self.recount_render_cache();
         }
     }
 
@@ -825,13 +812,8 @@ impl Live {
     pub(super) fn tick(&mut self, now: Instant) -> Option<Instant> {
         let mut next: Option<Instant> = None;
         let mut soonest = |t: Instant| next = Some(next.map_or(t, |n| n.min(t)));
-        if let Some(due) = self.timeline_due {
-            if now >= due {
-                self.timeline_due = None;
-                self.refresh_timeline();
-            } else {
-                soonest(due);
-            }
+        if self.timeline_due {
+            self.refresh_timeline(None);
         }
         if let Some(due) = self.omarchy_due {
             if now >= due {
@@ -1074,8 +1056,55 @@ impl Live {
         }
     }
 
+    fn reload(&mut self) -> bool {
+        let refreshed = match self.project.as_mut().map(OpenProject::refresh) {
+            Some(Ok(changed)) => changed,
+            Some(Err(e)) => {
+                self.notice(format!("reloading the project: {}", e.message), true);
+                false
+            }
+            None => false,
+        };
+        if refreshed {
+            self.refresh_registers();
+            self.project_changed(None);
+        }
+        refreshed
+    }
+
+    pub(super) fn close_project(&mut self) {
+        let saved = self.project.as_mut().map(OpenProject::close);
+        self.saved(saved.unwrap_or_default());
+    }
+
+    fn saved(&mut self, saved: Vec<vidcut_core::live_file::Saved>) -> bool {
+        let mut told = false;
+        for vidcut_core::live_file::Saved { no, result } in saved {
+            let waiting = |a: &&mut Answering| a.save.is_some_and(|save| save <= no);
+            let warning = result.as_ref().err().map(project::unsaved_warning);
+            for a in self.answers.iter_mut().filter(waiting) {
+                a.save = None;
+                if let (Some(warning), Ok(r)) = (&warning, &mut a.result) {
+                    if r.result.is_object() || r.result.is_null() {
+                        r.result["saved"] = json!(false);
+                    }
+                    r.warnings.push(warning.clone());
+                }
+                told = true;
+            }
+            if let Some(warning) = warning {
+                self.notice(warning, true);
+                told = true;
+            }
+            if let (Ok(true), Some(open)) = (result, &self.project) {
+                open.compact();
+            }
+        }
+        told
+    }
+
     pub(super) fn refresh_registers(&mut self) {
-        let store = self.project.as_ref().map(|o| &o.store);
+        let store = (self.project.as_ref()).map(OpenProject::store_between_saves);
         let (project, global) = crate::registers::load_summaries(store, &self.registers_dir);
         let next = RegistersSnapshot { project, global };
         if *self.registers != next {

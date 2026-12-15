@@ -421,7 +421,9 @@ impl Workspace {
         let tiles = self.desk.tiles.take();
         let (waveforms, missing) = (self.snap.waveforms.clone(), self.snap.missing.clone());
         let transcribed = self.snap.transcribed.clone();
-        let title_thumbs = self.timeline.title_thumbs.prepare(ui.ctx(), &drawn_arc);
+        let mut title_thumbs = std::mem::take(&mut self.timeline.title_thumbs);
+        title_thumbs.begin_frame(ui.ctx());
+        let sheet = drawn.sheet_key().unwrap_or_default();
         let chosen_keys = self.timeline.keys.clone();
         let audio_trim = self.timeline.audio_trim(drawn);
         let pointer = ui.input(|i| i.pointer.hover_pos());
@@ -442,6 +444,7 @@ impl Workspace {
             transcribed: &transcribed,
             pool: &drawn.media,
             titles: &title_thumbs,
+            sheet: &sheet,
             keys: &chosen_keys,
             audio_trim: Some(&audio_trim),
             sync: self.desk.page != Page::Cut,
@@ -768,6 +771,7 @@ impl Workspace {
             ui.advance_cursor_after_rect(strip);
         }
         self.desk.tiles = tiles;
+        self.timeline.title_thumbs = title_thumbs;
         drop(stage);
         self.timeline.board = board;
         let mut headers = ui.new_child(egui::UiBuilder::new().max_rect(lower_rect));

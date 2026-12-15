@@ -5,9 +5,11 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::fader::{FADER, PAN, TRIM_DB};
 use vidcut_project::lookup;
 use vidcut_project::model::{Clip, Compound, Cue, Generator, Project, TrackClip, TrackView};
+use vidcut_project::shared::Shared;
 use vidcut_project::time::{MOST_FRAMES, near};
 
-pub(crate) fn clip(c: &Clip) -> Vec<String> {
+pub(crate) fn clip(c: &Clip, was: Option<&Clip>) -> Vec<String> {
+    let checked = was.and_then(|was| was.picture.as_ref());
     let mut v = Vec::new();
     if c.duration < 1 {
         v.push(format!("duration {} < 1", c.duration));
@@ -51,6 +53,7 @@ pub(crate) fn clip(c: &Clip) -> Vec<String> {
     let checks = [
         c.picture
             .as_ref()
+            .filter(|x| checked.is_none_or(|was| !Shared::ptr_eq(was, x)))
             .and_then(|x| ops::picture::checked(x).err()),
         c.title.as_ref().and_then(|t| ops::titles::checked(t).err()),
         c.color
@@ -163,7 +166,7 @@ pub fn alone(c: &Clip) -> Option<String> {
             .as_ref()
             .and_then(ops::grade_versions::local_problem)
     };
-    (clip(c).into_iter().next())
+    (clip(c, None).into_iter().next())
         .or_else(|| ops::takes::list_problem(c))
         .or_else(|| versions().map(named))
 }

@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -23,6 +23,7 @@ use super::geometry::{
 };
 use super::gesture::{Preview, Target};
 use crate::bridge::{Picture, Strips, TileKey};
+use crate::library::title_browser::Thumbs;
 use crate::{theme, tiles};
 use vidcut_project::lookup;
 
@@ -71,7 +72,8 @@ pub(super) struct Assets<'a> {
     pub(super) missing: &'a HashSet<String>,
     pub(super) transcribed: &'a HashSet<String>,
     pub(super) pool: &'a MediaPool,
-    pub(super) titles: &'a HashMap<String, egui::TextureId>,
+    pub(super) titles: &'a Thumbs,
+    pub(super) sheet: &'a str,
     pub(super) keys: &'a [(String, i64)],
     pub(super) audio_trim: Option<&'a HashSet<String>>,
     pub(super) sync: bool,
@@ -640,7 +642,7 @@ impl<'a> Drawn<'a> {
         stage.written(self.painter, |pen| {
             laid.iter().for_each(|x| self.picture(x, &markers, pen));
         });
-        if view != ClipView::ColorStrip && !self.assets.titles.is_empty() {
+        if view != ClipView::ColorStrip {
             laid.iter().for_each(|x| self.title(x));
         }
     }
@@ -816,7 +818,8 @@ impl<'a> Drawn<'a> {
     }
 
     fn title(&self, x: &Laid<'_>) {
-        let Some(&texture) = self.assets.titles.get(x.c.id.as_str()) else {
+        let (ctx, sheet) = (self.painter.ctx(), self.assets.sheet);
+        let Some(texture) = self.assets.titles.of(ctx, self.p, sheet, x.c) else {
             return;
         };
         let inner = x.video.shrink2(vec2(1.0, 1.0));

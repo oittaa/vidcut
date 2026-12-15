@@ -13,6 +13,7 @@ use vidcut_project::image::Image;
 use vidcut_project::lookup::ClipSpans;
 use vidcut_project::model::{Grade, Picture, RenderJob, Title};
 use vidcut_project::playback::SubtitleView;
+use vidcut_project::shared::SharedVec;
 use vidcut_project::{Error, Project, Result};
 
 use crate::{PreviewAt, TwoUpStats};
@@ -519,5 +520,5 @@ pub struct ProjectQueue {
     pub project: PathBuf,
     pub name: String,
     pub timelines: HashMap<String, String>,
-    pub jobs: Vec<RenderJob>,
+    pub jobs: SharedVec<RenderJob>,
 }

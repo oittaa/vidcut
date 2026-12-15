@@ -37,8 +37,8 @@ impl Live {
             Request::Window(WindowCommand::PlayerSeek { .. } | WindowCommand::PlayerStep { .. })
                 | Request::Project(ProjectCommand::ProjectOpen { .. })
         );
-        if request.is_live() && !loads && self.timeline_due.take().is_some() {
-            self.refresh_timeline();
+        if request.is_live() && !loads && self.timeline_due {
+            self.refresh_timeline(None);
         }
         match request {
             Request::Window(WindowCommand::ViewerGuides(patch)) => {
@@ -99,11 +99,11 @@ impl Live {
             }
             Request::Project(ProjectCommand::RegistersList { scope }) => {
                 self.refresh_registers();
-                let store = self.project.as_ref().map(|o| &o.store);
+                let store = (self.project.as_ref()).map(OpenProject::store_between_saves);
                 Step::Now(crate::registers::list(store, scope, &self.registers_dir).map(answer))
             }
             Request::Project(ProjectCommand::RegistersClear { slot, scope }) => {
-                let store = self.project.as_ref().map(|o| &o.store);
+                let store = (self.project.as_ref()).map(OpenProject::store_between_saves);
                 let (reply, updated) = match crate::registers::clear(
                     store,
                     &self.registers_dir,
@@ -397,8 +397,8 @@ impl Live {
                     return Step::Now(Err(e));
                 }
                 let id = PlayerId::of(self.viewer);
-                if id == PlayerId::Timeline && self.timeline_due.take().is_some() {
-                    self.refresh_timeline();
+                if id == PlayerId::Timeline && self.timeline_due {
+                    self.refresh_timeline(None);
                 }
                 let motion = self.player.step(frames);
                 self.shown(Some(motion))
@@ -460,7 +460,7 @@ impl Live {
                 let next = on.unwrap_or(!self.playback_post_roll);
                 if next != self.playback_post_roll {
                     self.playback_post_roll = next;
-                    self.refresh_timeline();
+                    self.schedule_timeline();
                 }
                 Step::Now(Ok(self.state_response()))
             }
@@ -1482,7 +1482,7 @@ impl Live {
                     },
                 };
                 let (reply, updated) = match crate::registers::save(
-                    Some(&open.store),
+                    Some(open.store_between_saves()),
                     open.project(),
                     &self.registers_dir,
                     slot,
@@ -1517,7 +1517,7 @@ impl Live {
                 keyframes,
                 ripple,
             }) => {
-                let store = self.project.as_ref().map(|o| &o.store);
+                let store = (self.project.as_ref()).map(OpenProject::store_between_saves);
                 let (next, meta) = match crate::registers::paste_envelope(
                     store,
                     &self.registers_dir,
@@ -2410,7 +2410,7 @@ impl Live {
             return Err(no_project());
         };
         let request = envelope.request.clone();
-        let (mut result, changed) = open.apply(envelope, &env, Some(playhead));
+        let (result, changed) = open.apply(envelope, &env, Some(playhead));
         if changed
             && matches!(
                 request,
@@ -2428,16 +2428,6 @@ impl Live {
             )
         {
             self.multi_alone = false;
-        }
-        let failed = open.save_failed;
-        if let Some(warning) = open.unsaved.take() {
-            self.notice(warning.clone(), true);
-            if let Ok(r) = result.as_mut() {
-                if failed && (r.result.is_object() || r.result.is_null()) {
-                    r.result["saved"] = json!(false);
-                }
-                r.warnings.push(warning);
-            }
         }
         if changed
             && let Request::Media(MediaCommand::BinsRename { path, to }) = &request

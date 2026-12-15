@@ -1,16 +1,16 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockResult, Weak};
 use std::time::Duration;
 
-use rusqlite::{Connection, OpenFlags, Transaction, params};
+use rusqlite::{Connection, OpenFlags, params};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::editor::{Editor, Entry, History, Moved};
-use crate::history::{self, HistoryDb, HistoryMeta, compress_bytes, decompress_bytes};
+use crate::editor::{Editor, Moved};
+use crate::history::{self, Added, HistoryDb, HistoryMeta, compress_bytes, decompress_bytes};
 use vidcut_project::change::Change;
 use vidcut_project::dirs::windows_absolute;
 use vidcut_project::error::{Error, Result};
@@ -160,16 +160,10 @@ CREATE TRIGGER tr_compounds_u AFTER UPDATE ON compounds BEGIN UPDATE history_met
 CREATE TRIGGER tr_compounds_d AFTER DELETE ON compounds BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
 ";
 
-#[derive(Debug, Clone)]
-pub struct Saved {
-    pub compact: bool,
-}
-
-pub struct LiveOutcome<T> {
-    pub result: Result<T>,
-    pub refreshed: bool,
-    pub committed: bool,
-    pub saved: Option<Result<Saved>>,
+pub(crate) struct Unsaved<'a> {
+    pub project: &'a Project,
+    pub moves: &'a [Moved],
+    pub generation: u64,
 }
 
 #[cfg(unix)]
@@ -573,6 +567,9 @@ fn configure_journal(conn: &Connection, remote: bool, writable: bool) -> rusqlit
             conn.execute_batch(pragma)?;
         }
     }
+    if remote {
+        conn.execute_batch("PRAGMA cache_spill = OFF;")?;
+    }
     conn.execute_batch("PRAGMA synchronous = FULL; PRAGMA temp_store = MEMORY;")
 }
 
@@ -616,7 +613,7 @@ fn open_ro_or_rw(path: &Path) -> Result<Connection> {
     open_conn(path).or_else(|_| open_with(path, OpenFlags::SQLITE_OPEN_READ_ONLY, false))
 }
 
-fn query_data_version(conn: &Connection, path: &Path) -> Result<i64> {
+pub(crate) fn query_data_version(conn: &Connection, path: &Path) -> Result<i64> {
     conn.query_row("PRAGMA data_version", [], |r| r.get(0))
         .map_err(|e| open_err(path, e))
 }
@@ -641,7 +638,7 @@ fn open_err(path: &Path, e: rusqlite::Error) -> Error {
     }
 }
 
-fn sqlite_err(path: &Path, e: rusqlite::Error) -> Error {
+pub(crate) fn sqlite_err(path: &Path, e: rusqlite::Error) -> Error {
     Error::internal(format!("{}: {e}", path.display()))
 }
 
@@ -657,11 +654,6 @@ fn sidecar(path: &Path, suffix: &str) -> PathBuf {
     let mut os = path.as_os_str().to_owned();
     os.push(suffix);
     PathBuf::from(os)
-}
-
-struct SaveCommit {
-    meta: HistoryMeta,
-    added: Vec<history::Added>,
 }
 
 impl Store {
@@ -763,137 +755,45 @@ impl Store {
         f(conn)
     }
 
-    fn live_conn<'a>(
-        &self,
-        guard: &'a mut Option<Connection>,
-        last_id: &mut Option<FileId>,
-        last_dv: &mut Option<i64>,
-    ) -> Result<&'a mut Connection> {
-        let current_id = file_id_of(&self.path);
-        if *last_id != current_id {
-            *guard = None;
-            *last_id = current_id;
-        }
-        if guard.is_none() {
-            *guard = Some(open_conn(&self.path)?);
-            *last_dv = None;
-        }
-        Ok(guard.as_mut().expect("connection opened"))
+    pub(crate) fn conn(&self) -> MutexGuard<'_, Option<Connection>> {
+        self.conn.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn reload_if_changed(
-        &self,
-        last_id: &mut Option<FileId>,
-        last_dv: &mut Option<i64>,
-    ) -> Result<Option<Editor>> {
-        let mut guard = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let conn = self.live_conn(&mut guard, last_id, last_dv)?;
-        let read = read_tx(conn, &self.path, |tx| {
-            let dv = query_data_version(tx, &self.path)?;
-            if *last_dv == Some(dv) {
-                return Ok(None);
-            }
-            Ok(Some((self.load_in(tx)?, dv)))
-        })?;
-        Ok(read.map(|(editor, dv)| {
-            *last_dv = Some(dv);
-            editor
-        }))
+    pub(crate) fn try_conn(&self) -> TryLockResult<MutexGuard<'_, Option<Connection>>> {
+        self.conn.try_lock()
     }
 
-    pub fn load_live(
-        &self,
-        last_id: &mut Option<FileId>,
-        last_dv: &mut Option<i64>,
-    ) -> Result<Editor> {
-        let mut guard = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let conn = self.live_conn(&mut guard, last_id, last_dv)?;
-        let (editor, dv) = read_tx(conn, &self.path, |tx| {
-            let dv = query_data_version(tx, &self.path)?;
-            Ok((self.load_in(tx)?, dv))
-        })?;
-        *last_dv = Some(dv);
-        Ok(editor)
+    pub(crate) fn file_id(&self) -> Option<FileId> {
+        file_id_of(&self.path)
     }
 
-    pub fn mutate_live<T>(
+    pub(crate) fn read_in<T>(
         &self,
-        last_id: &mut Option<FileId>,
-        last_dv: &mut Option<i64>,
-        editor: &mut Editor,
-        opened: u64,
-        apply: impl FnOnce(&mut Editor) -> Result<T>,
-    ) -> Result<LiveOutcome<T>> {
-        let mut guard = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let conn = self.live_conn(&mut guard, last_id, last_dv)?;
+        conn: &Connection,
+        f: impl FnOnce(&Connection) -> Result<T>,
+    ) -> Result<T> {
         let tx = conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .unchecked_transaction()
             .map_err(|e| sqlite_err(&self.path, e))?;
-        let dv = query_data_version(&tx, &self.path)?;
-        let mut refreshed = false;
-        if *last_dv != Some(dv) {
-            let mut loaded = self.load_in(&tx)?;
-            loaded.opened_at(opened);
-            *editor = loaded;
-            *last_dv = Some(dv);
-            refreshed = true;
-        }
-        let was = editor.unsaved();
-        let result = apply(editor);
-        let committed = editor.unsaved() != was;
-        let saved = if committed {
-            let outcome = self.save_in_tx(&tx, editor).and_then(|(s, commit)| {
-                tx.commit().map_err(|e| sqlite_err(&self.path, e))?;
-                editor.commit_saved(
-                    self.history_db(),
-                    (commit.meta.undo, commit.meta.redo),
-                    commit.meta.generation,
-                    editor.project().clone(),
-                    commit.added,
-                );
-                Ok(s)
-            });
-            if outcome.is_ok() {
-                *last_dv = Some(query_data_version(conn, &self.path)?);
-                settle(conn);
-            }
-            Some(outcome)
-        } else {
-            None
-        };
-        Ok(LiveOutcome {
-            result,
-            refreshed,
-            committed,
-            saved,
-        })
+        let out = f(&tx)?;
+        tx.commit().map_err(|e| sqlite_err(&self.path, e))?;
+        Ok(out)
     }
 
     pub fn load(&self) -> Result<Editor> {
-        self.with_conn(|conn| read_tx(conn, &self.path, |tx| self.load_in(tx)))
+        self.with_conn(|conn| self.read_in(conn, |conn| Ok(self.load_in(conn)?.0)))
     }
 
-    fn load_in(&self, conn: &Connection) -> Result<Editor> {
+    pub(crate) fn load_in(&self, conn: &Connection) -> Result<(Editor, Option<Project>)> {
         let project =
             load_project_from_conn(conn, &self.path, self.dir(), Some(&self.blob_hashes))?;
         let meta = HistoryDb::read_meta_in(conn)?;
         if !meta.external_dirty {
-            return Ok(Editor::on_db(
-                project.clone(),
-                self.history_db(),
-                (meta.undo, meta.redo),
-                meta.generation,
-                Some(project),
-            ));
+            let editor = Editor::on_db(project.clone(), self.history_db(), &meta);
+            return Ok((editor, Some(project)));
         }
         let Some(mut last) = HistoryDb::last_saved_in(conn, self.dir()) else {
-            return Ok(Editor::on_db(
-                project,
-                self.history_db(),
-                (meta.undo, meta.redo),
-                meta.generation,
-                None,
-            ));
+            return Ok((Editor::on_db(project, self.history_db(), &meta), None));
         };
         for job in &mut last.queue {
             if let Some(now) = project.queue.iter().find(|j| j.id == job.id) {
@@ -901,15 +801,9 @@ impl Store {
             }
         }
         vidcut_edit::ops::clip_filter::copy_rendered(&project, &mut last);
-        let mut editor = Editor::on_db(
-            last,
-            self.history_db(),
-            (meta.undo, meta.redo),
-            meta.generation,
-            None,
-        );
+        let mut editor = Editor::on_db(last, self.history_db(), &meta);
         editor.record_external(project);
-        Ok(editor)
+        Ok((editor, None))
     }
 
     pub fn rev(&self) -> Result<u64> {
@@ -930,13 +824,7 @@ impl Store {
                 load_project_from_conn(tx, &self.path, self.dir(), Some(&self.blob_hashes))?;
             Ok((project, HistoryDb::read_meta_in(tx)?))
         })?;
-        Ok(Editor::on_db(
-            project.clone(),
-            self.history_db(),
-            (meta.undo, meta.redo),
-            meta.generation,
-            Some(project),
-        ))
+        Ok(Editor::on_db(project, self.history_db(), &meta))
     }
 
     pub fn project_at(
@@ -947,10 +835,7 @@ impl Store {
     ) -> Result<std::sync::Arc<Project>> {
         let db = self.history_db();
         let meta = db.meta()?;
-        past.project_at(
-            &Editor::on_db(current, db, (meta.undo, meta.redo), meta.generation, None),
-            step,
-        )
+        past.project_at(&Editor::on_db(current, db, &meta), step)
     }
 
     pub fn version_at(
@@ -962,11 +847,7 @@ impl Store {
     ) -> Result<std::sync::Arc<Project>> {
         let db = self.history_db();
         let meta = db.meta()?;
-        past.version_at(
-            &Editor::on_db(current, db, (meta.undo, meta.redo), meta.generation, None),
-            id,
-            k,
-        )
+        past.version_at(&Editor::on_db(current, db, &meta), id, k)
     }
 
     pub fn transact<T>(&self, f: impl FnOnce(&mut Editor) -> Result<T>) -> Result<T> {
@@ -979,16 +860,21 @@ impl Store {
             let tx = conn
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                 .map_err(|e| sqlite_err(&self.path, e))?;
-            let mut editor = self.load_in(&tx)?;
+            let (mut editor, in_file) = self.load_in(&tx)?;
             let was = editor.unsaved();
             let out = f(&mut editor)?;
             if editor.unsaved() == was {
                 return Ok(out);
             }
-            let (saved, _) = self.save_in_tx(&tx, &editor)?;
+            let unsaved = Unsaved {
+                project: editor.project(),
+                moves: editor.moved(),
+                generation: editor.db_generation(),
+            };
+            let (meta, _) = self.write(&tx, in_file.as_ref(), &unsaved)?;
             tx.commit().map_err(|e| sqlite_err(&self.path, e))?;
             settle(conn);
-            (out, saved.compact)
+            (out, history::due(&meta))
         };
         if compact {
             let _ = self.compact();
@@ -996,122 +882,70 @@ impl Store {
         Ok(out)
     }
 
-    pub fn save_if_unchanged(
-        &self,
-        last_id: &mut Option<FileId>,
-        last_dv: &mut Option<i64>,
-        editor: &mut Editor,
-    ) -> Result<bool> {
-        let mut guard = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let conn = self.live_conn(&mut guard, last_id, last_dv)?;
-        let tx = conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|e| sqlite_err(&self.path, e))?;
-        let dv = query_data_version(&tx, &self.path)?;
-        if *last_dv != Some(dv) {
-            return Ok(false);
-        }
-        let (_, commit) = self.save_in_tx(&tx, editor)?;
-        tx.commit().map_err(|e| sqlite_err(&self.path, e))?;
-        editor.commit_saved(
-            self.history_db(),
-            (commit.meta.undo, commit.meta.redo),
-            commit.meta.generation,
-            editor.project().clone(),
-            commit.added,
-        );
-        *last_dv = Some(query_data_version(conn, &self.path)?);
-        settle(conn);
-        Ok(true)
-    }
-
     #[cfg(test)]
-    pub(crate) fn save(&self, editor: &mut Editor) -> Result<Saved> {
+    pub(crate) fn save(&self, editor: &mut Editor, was: &Project) -> Result<()> {
         self.with_conn(|conn| {
             let tx = conn
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                 .map_err(|e| sqlite_err(&self.path, e))?;
-            let (saved, commit) = self.save_in_tx(&tx, editor)?;
+            let unsaved = Unsaved {
+                project: editor.project(),
+                moves: editor.moved(),
+                generation: editor.db_generation(),
+            };
+            let (meta, added) = self.write(&tx, Some(was), &unsaved)?;
             tx.commit().map_err(|e| sqlite_err(&self.path, e))?;
             settle(conn);
-            editor.commit_saved(
-                self.history_db(),
-                (commit.meta.undo, commit.meta.redo),
-                commit.meta.generation,
-                editor.project().clone(),
-                commit.added,
-            );
-            Ok(saved)
+            editor.saved(editor.moved().len(), &meta, added);
+            Ok(())
         })
     }
 
-    fn save_in_tx(&self, tx: &Transaction<'_>, editor: &Editor) -> Result<(Saved, SaveCommit)> {
+    pub(crate) fn write(
+        &self,
+        conn: &Connection,
+        was: Option<&Project>,
+        unsaved: &Unsaved<'_>,
+    ) -> Result<(HistoryMeta, Vec<Added>)> {
         sync_project(
-            tx,
+            conn,
             self.dir(),
-            editor.saved_state(),
-            editor.project(),
+            was,
+            unsaved.project,
             Some(&self.blob_hashes),
         )?;
-        let meta = HistoryDb::read_meta_in(tx)?;
-        let moved = editor.moved();
-        let mut added = Vec::new();
-        let new_meta = if editor.has_db() {
-            if moved.is_empty() {
-                meta
-            } else {
-                if editor.db_generation() != meta.generation {
-                    let mut u = meta.undo;
-                    let mut r = meta.redo;
-                    for m in moved {
-                        match m {
-                            Moved::Step(_) => {
-                                u += 1;
-                                r = 0;
-                            }
-                            Moved::Undo(n) => {
-                                if (*n as usize) > u {
-                                    return Err(Error::conflict(
-                                        "history was compacted past this undo",
-                                    ));
-                                }
-                                u -= *n as usize;
-                                r += *n as usize;
-                            }
-                            Moved::Redo(n) => {
-                                let step = (*n as usize).min(r);
-                                u += step;
-                                r -= step;
-                            }
-                            Moved::Mark(_) | Moved::Unmark(_) => {}
-                        }
+        let meta = HistoryDb::read_meta_in(conn)?;
+        if unsaved.generation != meta.generation {
+            let mut u = meta.undo;
+            let mut r = meta.redo;
+            for m in unsaved.moves {
+                match m {
+                    Moved::Step(_) => {
+                        u += 1;
+                        r = 0;
                     }
+                    Moved::Undo(n) => {
+                        if (*n as usize) > u {
+                            return Err(Error::conflict("history was compacted past this undo"));
+                        }
+                        u -= *n as usize;
+                        r += *n as usize;
+                    }
+                    Moved::Redo(n) => {
+                        let step = (*n as usize).min(r);
+                        u += step;
+                        r -= step;
+                    }
+                    Moved::Mark(_) | Moved::Unmark(_) => {}
                 }
-                let (m, inserted) = HistoryDb::append_in(tx, self.dir(), &meta, moved)?;
-                added = inserted;
-                m
             }
-        } else {
-            let mut rel_proj = editor.project().clone();
-            relativize_project(&mut rel_proj, self.dir());
-            let mut rel_h = editor.held().clone();
-            relativize_history(&mut rel_h, self.dir());
-            let mut base = serde_json::to_value(&rel_proj).map_err(json_err)?;
-            for e in rel_h.undo.iter().rev() {
-                e.change.apply(&mut base, false).map_err(Error::internal)?;
-            }
-            HistoryDb::write_whole_in(tx, &base, &rel_h, meta.generation + 1, None, true)?
+        }
+        let written = match unsaved.moves.is_empty() {
+            true => (meta, Vec::new()),
+            false => HistoryDb::append_in(conn, self.dir(), &meta, unsaved.moves)?,
         };
-        clear_dirty(tx, &self.path)?;
-        Ok((
-            Saved {
-                compact: history::due(&new_meta),
-            },
-            SaveCommit {
-                meta: new_meta,
-                added,
-            },
-        ))
+        clear_dirty(conn, &self.path)?;
+        Ok(written)
     }
 
     pub fn compact(&self) -> Result<()> {
@@ -1442,14 +1276,14 @@ fn load_project_from_conn(
         recent: meta.recent.into_owned(),
         next_id: meta.next_id.into_owned(),
         bins: meta.bins.into_owned(),
-        groups: meta.groups.into_owned(),
+        groups: meta.groups.into_owned().into(),
         speakers: meta.speakers.into_owned(),
-        queue: meta.queue.into_owned(),
-        stills: meta.stills.into_owned(),
-        shared_nodes: meta.shared_nodes.into_owned(),
-        albums: meta.albums.into_owned(),
-        color_groups: meta.color_groups.into_owned(),
-        memories: meta.memories.into_owned(),
+        queue: meta.queue.into_owned().into(),
+        stills: meta.stills.into_owned().into(),
+        shared_nodes: meta.shared_nodes.into_owned().into(),
+        albums: meta.albums.into_owned().into(),
+        color_groups: meta.color_groups.into_owned().into(),
+        memories: meta.memories.into_owned().into(),
     };
     project.check_out();
     vidcut_project::nesting::synced(&mut project);
@@ -1466,7 +1300,7 @@ fn load_project_from_conn(
 }
 
 fn sync_project(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     dir: &Path,
     old: Option<&Project>,
     new: &Project,
@@ -1495,12 +1329,7 @@ fn sync_project(
     Ok(())
 }
 
-fn sync_media(
-    tx: &Transaction<'_>,
-    dir: &Path,
-    old: Option<&MediaPool>,
-    new: &MediaPool,
-) -> Result<()> {
+fn sync_media(tx: &Connection, dir: &Path, old: Option<&MediaPool>, new: &MediaPool) -> Result<()> {
     if let Some(old) = old {
         if old == new {
             return Ok(());
@@ -1586,7 +1415,7 @@ fn timeline_sheet<'a>(
 }
 
 fn sync_timelines(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     old: Option<&Project>,
     new: &Project,
     blob_hashes: Option<&BlobHashCache>,
@@ -1678,7 +1507,7 @@ fn compound_sheet<'a>(p: &'a Project, k: &'a Compound) -> (&'a Tracks, &'a Marks
 }
 
 fn sync_compounds(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     old: Option<&Project>,
     new: &Project,
     blob_hashes: Option<&BlobHashCache>,
@@ -1750,7 +1579,7 @@ fn sync_compounds(
     Ok(())
 }
 
-fn upsert_track(tx: &Transaction<'_>, owner: &str, ord: usize, tr: TrackView<'_>) -> Result<()> {
+fn upsert_track(tx: &Connection, owner: &str, ord: usize, tr: TrackView<'_>) -> Result<()> {
     let row = TrackRow::of(tr);
     let kind = match tr.kind {
         TrackKind::Video => "video",
@@ -1774,7 +1603,7 @@ fn row_id(track: &str, layer: usize) -> Cow<'_, str> {
 }
 
 fn sync_tracks(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     owner: &str,
     old: Option<&Tracks>,
     new: &Tracks,
@@ -1852,7 +1681,7 @@ fn sync_tracks(
 }
 
 fn put_clip(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     owner: &str,
     row: &str,
     clip: &Clip,
@@ -1878,7 +1707,7 @@ fn put_clip(
 }
 
 fn upsert_subtitle_track(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     tl_id: &str,
     ord: usize,
     sr: &SubtitleTrack,
@@ -1895,7 +1724,7 @@ fn upsert_subtitle_track(
 }
 
 fn sync_subtitles(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     tl_id: &str,
     old: Option<&SharedVec<SubtitleTrack>>,
     new: &SharedVec<SubtitleTrack>,
@@ -1949,7 +1778,7 @@ fn sync_subtitles(
 }
 
 fn sync_cues(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     tl_id: &str,
     sub_id: &str,
     old: Option<&SharedVec<Cue>>,
@@ -2057,7 +1886,7 @@ fn clip_has_heavy_blobs(clip: &Clip) -> bool {
 }
 
 fn cached_blob_hash(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     blob_hashes: Option<&BlobHashCache>,
     ptr: usize,
     matches: impl FnOnce(&BlobWeak) -> bool,
@@ -2078,7 +1907,7 @@ fn cached_blob_hash(
     Ok((present != 0).then_some(hash))
 }
 
-fn write_blob(tx: &Transaction<'_>, raw: &[u8]) -> Result<String> {
+fn write_blob(tx: &Connection, raw: &[u8]) -> Result<String> {
     let hash = vidcut_project::fingerprint::digest(raw);
     let compressed = compress_bytes(raw)?;
     tx.prepare_cached("INSERT OR IGNORE INTO blobs (hash, data) VALUES (?1, ?2)")
@@ -2089,7 +1918,7 @@ fn write_blob(tx: &Transaction<'_>, raw: &[u8]) -> Result<String> {
 }
 
 fn store_arc_blob<T: Serialize>(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     arc: &Arc<Vec<T>>,
     blob_hashes: Option<&BlobHashCache>,
     matches: impl FnOnce(&BlobWeak) -> bool,
@@ -2109,7 +1938,7 @@ fn store_arc_blob<T: Serialize>(
 }
 
 fn store_samples_blob(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     samples: &Arc<Vec<PathSample>>,
     blob_hashes: Option<&BlobHashCache>,
 ) -> Result<String> {
@@ -2123,7 +1952,7 @@ fn store_samples_blob(
 }
 
 fn store_frames_blob(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     frames: &Arc<Vec<[f32; 8]>>,
     blob_hashes: Option<&BlobHashCache>,
 ) -> Result<String> {
@@ -2137,7 +1966,7 @@ fn store_frames_blob(
 }
 
 fn encode_clip(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     clip: &Clip,
     blob_hashes: Option<&BlobHashCache>,
 ) -> Result<String> {
@@ -2372,7 +2201,7 @@ fn collect_blob_refs(val: &Value, used: &mut HashSet<String>) {
     }
 }
 
-pub(crate) fn gc_blobs(tx: &Transaction<'_>) -> Result<()> {
+pub(crate) fn gc_blobs(tx: &Connection) -> Result<()> {
     let mut used = HashSet::new();
     {
         let mut stmt = tx
@@ -2594,21 +2423,6 @@ pub(crate) fn relativize_change(change: &mut Change, dir: &Path) {
 
 pub(crate) fn resolve_change(change: &mut Change, dir: &Path) {
     map_change(change, &|s| resolve_path_str(s, dir));
-}
-
-pub(crate) fn relativize_history(history: &mut History, dir: &Path) {
-    fn map_branch(branches: &mut [vidcut_commands::steps::Branch<Entry>], dir: &Path) {
-        for b in branches {
-            for e in &mut b.steps {
-                relativize_change(&mut e.change, dir);
-            }
-            map_branch(&mut b.branches, dir);
-        }
-    }
-    for e in history.undo.iter_mut().chain(&mut history.redo) {
-        relativize_change(&mut e.change, dir);
-    }
-    map_branch(&mut history.branches, dir);
 }
 
 fn relativize_media(m: &mut Media, dir: &Path) {
@@ -2870,7 +2684,7 @@ mod tests {
         let path = dir.join("p.vidcut");
         let store = Store::create(&path, &project).unwrap();
         let mut editor = store.load().unwrap();
-        store.save(&mut editor).unwrap();
+        store.save(&mut editor, &project).unwrap();
         assert_eq!(
             editor.project().media("m1").unwrap().path,
             dir.join("1.mp4")
@@ -2894,7 +2708,7 @@ mod tests {
         let store = project_in(dir.path());
         add_bin(&store, "a");
         external_flip_ripple(store.path());
-        let newest = store.load().unwrap().history_view(1).unwrap().undo;
+        let newest = store.load().unwrap().history_view(1).unwrap().0;
         assert_eq!(newest[0].step.label, crate::editor::EXTERNAL);
     }
 
@@ -2984,8 +2798,9 @@ mod tests {
             json!({"method": "clip.set", "params": {"clips": "c1", "color": "teal"}}),
         )
         .unwrap();
+        let was = ed.project().clone();
         ed.apply(req, &FakeEnv::default(), None).unwrap();
-        store.save(&mut ed).unwrap();
+        store.save(&mut ed, &was).unwrap();
         let written: Vec<String> = store
             .with_conn(|c| {
                 let mut stmt = c
@@ -3104,8 +2919,9 @@ mod tests {
             json!({"method": "clip.set", "params": {"clips": ["c1"], "name": "renamed"}}),
         )
         .unwrap();
+        let was = ed.project().clone();
         ed.apply(rename, &FakeEnv::default(), None).unwrap();
-        store.save(&mut ed).unwrap();
+        store.save(&mut ed, &was).unwrap();
         let blobs: i64 = store
             .with_conn(|c| {
                 c.query_row("SELECT COUNT(*) FROM blobs", [], |r| r.get(0))
@@ -3148,8 +2964,9 @@ mod tests {
             .unwrap();
         let add_c =
             Envelope::from_json(json!({"method": "bins.add", "params": {"path": "c"}})).unwrap();
+        let was = ed.project().clone();
         ed.apply(add_c, &FakeEnv::default(), None).unwrap();
-        store.save(&mut ed).unwrap();
+        store.save(&mut ed, &was).unwrap();
         let loaded = store.load().unwrap();
         assert_eq!(
             (loaded.history_counts(), loaded.project().bins.clone()),

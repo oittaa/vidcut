@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use vidcut_commands::{Envelope, Response, TimecodeDisplay, ViewerFrame, ViewerMode};
 use vidcut_core::editor::Env;
-use vidcut_project::lru::{Lru, Uncapped};
+use vidcut_project::lru::Lru;
 use vidcut_project::model::{Format, Marks};
 use vidcut_project::sources::Sources;
 use vidcut_project::threads::Work;
@@ -346,8 +346,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         playing: false,
         waits: Vec::new(),
         next_capture: 1,
-        timeline_due: None,
-        timeline_loaded_at: None,
+        timeline_due: false,
         seq: 0,
         dirty: true,
         answers: Vec::new(),
@@ -360,10 +359,12 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         flash_seq: 0,
         duck_measuring: HashSet::new(),
         duck_failed: HashSet::new(),
-        duck_kept: Uncapped::new(),
+        duck_kept: Default::default(),
+        coloring: None,
+        uncolored: None,
         playheads: vidcut_project::lru::Lru::new(),
         open_timeline: None,
-        timeline_base: None,
+        heard: None,
         source_cache: None,
     };
     live.watch_omarchy(&prefs.appearance.theme);
@@ -393,6 +394,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
 
 pub(super) struct Preview {
     pub(super) store: vidcut_core::Store,
+    pub(super) saving: vidcut_core::live_file::Saving,
     pub(super) project: Project,
     pub(super) at: PreviewAt,
     pub(super) rev: u64,
@@ -410,9 +412,12 @@ pub(super) fn start_previews(
             while let Ok(newer) = rx.try_recv() {
                 job = newer;
             }
-            let result = match job.at {
-                PreviewAt::Step(step) => job.store.project_at(&mut past, job.project, step),
-                PreviewAt::Version(id, k) => job.store.version_at(&mut past, job.project, id, k),
+            let result = match (job.saving.wait(), job.at) {
+                (false, _) => Err(Error::internal("the last edit isn't saved")),
+                (true, PreviewAt::Step(step)) => job.store.project_at(&mut past, job.project, step),
+                (true, PreviewAt::Version(id, k)) => {
+                    (job.store).version_at(&mut past, job.project, id, k)
+                }
             };
             let done = Msg::Previewed {
                 at: job.at,

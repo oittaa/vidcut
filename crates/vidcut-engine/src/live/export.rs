@@ -83,16 +83,14 @@ impl Live {
             && *download
             && !vidcut_ai::isolate::needed(&dirs::models()).is_empty();
         let detect = d.detect();
+        let kept = self.duck_kept.lock();
+        let kept = kept.unwrap_or_else(PoisonError::into_inner);
         let needed: Vec<(vidcut_project::model::Media, u32)> = match d.on {
             true => vidcut_plan::render::ducking::sounds(p, track, &d)
                 .ok()?
                 .into_iter()
                 .filter(|(m, _)| !self.missing.contains(&m.id))
-                .filter(|(m, s)| {
-                    !self
-                        .duck_kept
-                        .contains(&crate::env::measure_key(m, *s, detect))
-                })
+                .filter(|(m, s)| !kept.contains(&crate::env::measure_key(m, *s, detect)))
                 .map(|(m, s)| (m.clone(), s))
                 .collect(),
             false => Vec::new(),
@@ -1260,8 +1258,14 @@ impl Live {
         self.tool_notice(&job, &result);
         self.history_notice(&job, &result);
         self.auto_proxies(&job, &result);
-        if let Some(r) = job.reply {
-            self.answers.push((r, result));
+        if let Some(reply) = job.reply {
+            let edit = job.said.is_some() && !job.dry_run && matches!(job.origin, Origin::Ipc);
+            let open = self.project.as_ref().filter(|_| edit && result.is_ok());
+            self.answers.push(Answering {
+                reply,
+                result,
+                save: open.and_then(OpenProject::untold_save),
+            });
         }
     }
 
@@ -1291,7 +1295,7 @@ impl Live {
     }
 
     pub(super) fn preview_step(&mut self, at: Option<PreviewAt>) -> bool {
-        let (Some(open), Some(at)) = (&self.project, at) else {
+        let (Some(open), Some(at)) = (&mut self.project, at) else {
             self.preview_wanted = None;
             return self.history_preview.take().is_some();
         };
@@ -1305,15 +1309,17 @@ impl Live {
             return false;
         }
         self.preview_wanted = Some((at, rev));
-        if !open.editor.on_its_file() {
-            let result = match at {
-                PreviewAt::Step(step) => self.past.project_at(&open.editor, step),
-                PreviewAt::Version(id, k) => self.past.version_at(&open.editor, id, k),
-            };
+        if open.save_failed() {
+            let past = &mut self.past;
+            let result = open.read(|editor| match at {
+                PreviewAt::Step(step) => past.project_at(editor, step),
+                PreviewAt::Version(id, k) => past.version_at(editor, id, k),
+            });
             return self.previewed(at, rev, result);
         }
         let job = Preview {
-            store: open.store.clone(),
+            store: (*open.store).clone(),
+            saving: open.until_saved(),
             project: open.project().clone(),
             at,
             rev,

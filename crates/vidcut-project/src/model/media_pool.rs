@@ -58,6 +58,17 @@ impl MediaPool {
         self.no(id).map(|no| &self[no])
     }
 
+    pub(crate) fn bytes_apart(&self, was: &Self) -> usize {
+        let ids = match Shared::ptr_eq(&self.ids, &was.ids) {
+            true => 0,
+            false => self.ids.len() * size_of::<usize>(),
+        };
+        ids + (self.list).bytes_apart_in(&was.list, |now, was| match Arc::ptr_eq(now, was) {
+            true => 0,
+            false => size_of::<Media>(),
+        })
+    }
+
     pub fn get_mut(&mut self, id: &str) -> Option<&mut Media> {
         let no = self.no(id)?;
         Some(&mut self[no])

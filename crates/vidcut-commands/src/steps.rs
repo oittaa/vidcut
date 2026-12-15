@@ -8,7 +8,7 @@ use vidcut_project::model::{
     Clip, Cue, Marks, Project, Sheet, Spot, SubtitleTrack, TimelineSettings, Track, TrackView,
     Tracks, Transition, Transitions,
 };
-use vidcut_project::shared::SharedVec;
+use vidcut_project::shared::{Shared, SharedVec};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Span {
@@ -87,6 +87,16 @@ impl Node for Step {
     }
 }
 
+impl<T: Node> Node for Shared<T> {
+    fn id(&self) -> Option<u64> {
+        (**self).id()
+    }
+
+    fn placed(&self) -> Option<u64> {
+        (**self).placed()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mark {
     pub step: u64,
@@ -132,7 +142,7 @@ impl<T> Default for Tree<T> {
     }
 }
 
-pub type Steps = Tree<Step>;
+pub type Steps = Tree<Shared<Step>>;
 
 impl<T: Node> Tree<T> {
     pub fn undo(&self) -> Option<&T> {
@@ -336,7 +346,7 @@ pub struct Group {
     pub by: Client,
 }
 
-pub fn groups(line: &[Step]) -> Vec<Group> {
+pub fn groups(line: &[Shared<Step>]) -> Vec<Group> {
     let mut out: Vec<Group> = Vec::new();
     let mut opened = None;
     for (i, s) in line.iter().enumerate() {
@@ -506,7 +516,7 @@ fn cues<'a>(p: Sheet<'a>) -> HashMap<&'a str, (&'a str, &'a Cue)> {
         .collect()
 }
 
-pub fn union(steps: &[Step]) -> (Vec<String>, Vec<Span>) {
+pub fn union(steps: &[Shared<Step>]) -> (Vec<String>, Vec<Span>) {
     let mut named = HashSet::new();
     let all = steps.iter().flat_map(|s| &s.clips);
     let clips = all.filter(|c| named.insert(c.as_str())).cloned().collect();
@@ -577,13 +587,13 @@ impl SinceStep {
 }
 
 pub fn every_step(steps: &Steps) -> Vec<&Step> {
-    fn walk<'a>(branches: &'a [Branch<Step>], out: &mut Vec<&'a Step>) {
+    fn walk<'a>(branches: &'a [Branch<Shared<Step>>], out: &mut Vec<&'a Step>) {
         for b in branches {
-            out.extend(&b.steps);
+            out.extend(b.steps.iter().map(|s| &**s));
             walk(&b.branches, out);
         }
     }
-    let mut out: Vec<&Step> = steps.line.iter().collect();
+    let mut out: Vec<&Step> = steps.line.iter().map(|s| &**s).collect();
     walk(&steps.branches, &mut out);
     out
 }
@@ -909,7 +919,7 @@ pub fn listing(steps: &Steps, from: Option<usize>, limit: Option<usize>, p: &Pro
             v
         })
         .collect();
-    let label = |s: &Step| s.label.clone();
+    let label = |s: &Shared<Step>| s.label.clone();
     json!({
         "at": steps.done,
         "undo_steps": steps.done,
@@ -935,11 +945,11 @@ pub fn listing(steps: &Steps, from: Option<usize>, limit: Option<usize>, p: &Pro
     })
 }
 
-fn holds(b: &Branch<Step>, id: u64) -> bool {
+fn holds(b: &Branch<Shared<Step>>, id: u64) -> bool {
     b.steps.iter().any(|s| s.id == Some(id)) || b.branches.iter().any(|x| holds(x, id))
 }
 
-fn branch_json(b: &Branch<Step>) -> Value {
+fn branch_json(b: &Branch<Shared<Step>>) -> Value {
     json!({
         "id": b.id(),
         "after": b.after,
@@ -980,12 +990,12 @@ fn merged(mut spans: Vec<Span>) -> Vec<Span> {
 mod tests {
     use super::*;
 
-    fn step(kind: ClientKind, name: Option<&str>, opened: Option<u64>) -> Step {
-        Step {
+    fn step(kind: ClientKind, name: Option<&str>, opened: Option<u64>) -> Shared<Step> {
+        Shared::new(Step {
             by: Some(Client::new(kind, name.map(String::from))),
             opened,
             ..Step::labeled("x")
-        }
+        })
     }
 
     fn made(id: u64, time: u64) -> Step {
@@ -999,15 +1009,15 @@ mod tests {
     #[test]
     fn a_restore_says_when_it_replaced_the_steps_it_replaced() {
         let mut tree = Steps::default();
-        tree.place(made(1, 10));
-        tree.place(made(2, 20));
+        tree.place(made(1, 10).into());
+        tree.place(made(2, 20).into());
         tree.back(1);
-        tree.place(made(3, 30));
+        tree.place(made(3, 30).into());
         tree.back(1);
-        tree.place(Step {
+        tree.place(Shared::new(Step {
             restored: Some(40),
             ..made(2, 20)
-        });
+        }));
         assert_eq!(tree.branches[0].replaced, Some(40));
     }
 

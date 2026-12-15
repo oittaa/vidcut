@@ -39,7 +39,7 @@ use edit_points::{BORING_SECS, JUMP_FRAMES, SentTrim, ZOOM};
 pub(crate) use edit_points::{EditSel, Side};
 pub(crate) use edit_points::{audio_at_cut, edit_at_on, edit_points_on, repaint_in};
 use edit_points::{audio_edge, audio_edit_at, edit_exists, gap_at, nearest_edit_on, ripples};
-use geometry::{NEW_TRACK_STRIP, Rows};
+use geometry::{NEW_TRACK_STRIP, Rows, Snap};
 use widgets::{header_button, icon};
 use widgets::{label_line, track_color_menu};
 
@@ -48,7 +48,7 @@ pub(crate) use board::Board;
 use eframe::egui;
 use eframe::egui::Rect;
 use geometry::Scale;
-use gesture::{Drag, Preview};
+use gesture::{Drag, Gesture, Preview};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -209,15 +209,23 @@ fn drag_moved_with(
 pub(crate) struct ActiveDrag {
     pub(crate) drag: Drag,
     upper: bool,
+    snap: Snap,
     pub(crate) preview: Preview,
     just_started: bool,
 }
 
 impl ActiveDrag {
     fn new(drag: Drag, upper: bool) -> Self {
+        let snap = match &drag.gesture {
+            Gesture::Move { clips, .. } => Snap::besides(clips),
+            Gesture::CueMove { cues, .. } => Snap::besides(cues),
+            Gesture::CueTrim { cue, .. } => Snap::besides(std::slice::from_ref(cue)),
+            _ => Snap::default(),
+        };
         Self {
             drag,
             upper,
+            snap,
             preview: Preview::default(),
             just_started: true,
         }
@@ -441,7 +449,6 @@ impl TimelineView {
             index: std::mem::take(&mut self.index),
             automation: std::mem::take(&mut self.automation),
             vca_tracks: std::mem::take(&mut self.vca_tracks),
-            title_thumbs: std::mem::take(&mut self.title_thumbs),
             video_only: self.video_only,
             audio_only: self.audio_only,
             project,

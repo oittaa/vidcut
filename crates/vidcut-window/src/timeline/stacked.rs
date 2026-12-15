@@ -629,8 +629,10 @@ fn target_drop_position(
     }
     let raw = (geo.scale.frame(pos.x).round() as i64 - grab_offset).max(0);
     let at = if snapping {
-        let snap = Snap::new(p, playhead, &[]);
-        snap.snap(raw, &geo.scale, SNAP_PX).unwrap_or(raw).max(0)
+        let mut snap = Snap::default();
+        snap.playhead = playhead;
+        let near = snap.snap(p, raw, &geo.scale, SNAP_PX);
+        near.unwrap_or(raw).max(0)
     } else {
         raw
     };
@@ -1591,7 +1593,6 @@ impl Workspace {
         let selected = self.timeline.stacked.source_selection.clone();
         let (geo, out) = self.draw_secondary_pane(
             ui,
-            p,
             &view,
             body,
             (scroll, ppf, lift),
@@ -1647,7 +1648,6 @@ impl Workspace {
         let empty = Picked::default();
         let (geo, out) = self.draw_secondary_pane(
             ui,
-            p,
             &view,
             body,
             (
@@ -1686,7 +1686,6 @@ impl Workspace {
     fn draw_secondary_pane(
         &mut self,
         ui: &mut egui::Ui,
-        base: &Arc<Project>,
         view: &Project,
         body: Rect,
         (mut scroll, mut ppf, mut lift): (f64, f64, f32),
@@ -1750,10 +1749,8 @@ impl Workspace {
         let tiles = self.desk.tiles.take();
         let (waveforms, missing) = (self.snap.waveforms.clone(), self.snap.missing.clone());
         let transcribed = self.snap.transcribed.clone();
-        let title_thumbs =
-            self.timeline
-                .title_thumbs
-                .prepare_view(ui.ctx(), timeline_id, view, base);
+        let mut title_thumbs = std::mem::take(&mut self.timeline.title_thumbs);
+        title_thumbs.begin_frame(ui.ctx());
         let empty_keys = Vec::new();
         let assets = Assets {
             tiles: tiles.as_deref(),
@@ -1761,6 +1758,7 @@ impl Workspace {
             transcribed: &transcribed,
             pool: &view.media,
             titles: &title_thumbs,
+            sheet: timeline_id,
             keys: &empty_keys,
             audio_trim: None,
             sync: false,
@@ -1830,6 +1828,7 @@ impl Workspace {
             );
         }
         self.desk.tiles = tiles;
+        self.timeline.title_thumbs = title_thumbs;
         drop(stage);
         self.timeline.board = board;
         let bottom = rows.span().1.min(rows.area.bottom());

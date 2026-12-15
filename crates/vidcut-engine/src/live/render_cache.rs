@@ -20,6 +20,7 @@ const FAIL_STREAK: u32 = 3;
 
 pub(crate) enum Event {
     Scanned(Index),
+    Planned(u64, Option<Whole>),
     Slow {
         job: Arc<AtomicBool>,
         decodes: HashMap<PathBuf, bool>,
@@ -41,18 +42,91 @@ pub(super) struct Mark {
     pub(super) busy: bool,
 }
 
-pub(super) struct Background {
-    tx: Sender<Msg>,
+#[derive(Clone)]
+pub(super) struct Kept {
     cache: Arc<Mutex<Cache>>,
     prefs: RenderCachePrefs,
     proxies: Proxies,
+    decodes: Arc<HashMap<PathBuf, bool>>,
+}
+
+impl Kept {
+    fn lock(&self) -> MutexGuard<'_, Cache> {
+        self.cache.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn look(&self, project: &Project) -> Look {
+        Look::of(
+            project,
+            (self.proxies.size, self.proxies.codec),
+            self.prefs.codec,
+        )
+    }
+
+    fn with<T>(&self, (project, mode): (&Project, Mode), f: impl FnOnce(&Setup) -> T) -> T {
+        let look = self.look(project);
+        let slow = |id: &str| slow_media(project, &self.proxies, &self.decodes, id);
+        let setup = Setup {
+            mode,
+            prefs: &self.prefs,
+            project,
+            slow: &slow,
+            upscaled: &vidcut_ai::upscale::sizes::ai_size,
+            look: &look,
+        };
+        f(&setup)
+    }
+
+    fn parts(&self, project: &Project, plan: &RenderPlan) -> Vec<Part> {
+        let of = (project, project.settings.render_cache);
+        let mut at = plan.range.0;
+        self.with(of, |setup| {
+            let parts = plan.video.iter().filter_map(|piece| {
+                let start = at;
+                at += piece.frames();
+                self.lock().part(piece, start, plan, setup)
+            });
+            parts.collect()
+        })
+    }
+
+    pub(super) fn apply(&self, plan: &mut RenderPlan, project: &Project) {
+        let of = (project, project.settings.render_cache);
+        self.with(of, |setup| self.lock().apply(plan, setup, &Path::is_file));
+    }
+}
+
+type Planned = (Arc<RenderPlan>, BTreeMap<PathBuf, String>);
+
+fn planned(project: &Project, upscale: bool) -> vidcut_project::Result<Planned> {
+    let plan = vidcut_plan::render::flatten_video(project, 0, project.end())?;
+    let plan = super::shown(plan, upscale);
+    let luts = plan.lut_stamps();
+    Ok((plan.into(), luts))
+}
+
+pub(crate) struct Whole {
+    changed: Option<Planned>,
+    parts: Vec<Part>,
+}
+
+struct Wanted {
+    project: Project,
+    edited: bool,
+}
+
+pub(super) struct Background {
+    tx: Sender<Msg>,
+    kept: Kept,
     files: PlaybackFiles,
     project_dir: Option<PathBuf>,
     gpu: Gpu,
     index: Scan,
-    decodes: Arc<HashMap<PathBuf, bool>>,
-    base: Option<Arc<RenderPlan>>,
-    luts: BTreeMap<PathBuf, String>,
+    upscale: bool,
+    base: Option<Planned>,
+    planning: bool,
+    edits: u64,
+    next: Option<Wanted>,
     mark: Option<Mark>,
     touched: u64,
     seen: u64,
@@ -108,16 +182,21 @@ impl Background {
     pub(super) fn new(tx: Sender<Msg>, prefs: &Preferences) -> Self {
         Self {
             tx,
-            cache: Arc::default(),
-            prefs: prefs.render_cache,
-            proxies: prefs.proxies.clone(),
+            kept: Kept {
+                cache: Arc::default(),
+                prefs: prefs.render_cache,
+                proxies: prefs.proxies.clone(),
+                decodes: Arc::default(),
+            },
             files: prefs.playback_files.clone(),
             project_dir: None,
             gpu: prefs.gpu.clone(),
             index: Scan::None,
-            decodes: Arc::default(),
+            upscale: prefs.viewer.upscale,
             base: None,
-            luts: BTreeMap::new(),
+            planning: false,
+            edits: 0,
+            next: None,
             mark: None,
             touched: 0,
             seen: 0,
@@ -129,16 +208,8 @@ impl Background {
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, Cache> {
-        self.cache.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn look(&self, project: &Project) -> Look {
-        Look::of(
-            project,
-            (self.proxies.size, self.proxies.codec),
-            self.prefs.codec,
-        )
+    pub(super) fn files(&self) -> &PlaybackFiles {
+        &self.files
     }
 
     fn dir(&self) -> PathBuf {
@@ -150,9 +221,11 @@ impl Background {
     }
 
     pub(super) fn open(&mut self, project_file: &Path) {
+        self.edits += 1;
+        self.next = None;
+        self.take(None);
         let dir = project_file.parent().map(Path::to_path_buf);
         if self.project_dir != dir {
-            self.stop();
             self.project_dir = dir;
             self.moved();
         }
@@ -162,20 +235,22 @@ impl Background {
         self.index = Scan::None;
         self.done = false;
         self.error = None;
-        *self.lock().index_mut() = Index::default();
+        *self.kept.lock().index_mut() = Index::default();
     }
 
     pub(super) fn follow(&mut self, prefs: &Preferences) -> bool {
         let gpu = self.gpu != prefs.gpu;
         let folder = self.files != prefs.playback_files;
-        let changed =
-            gpu || folder || self.prefs != prefs.render_cache || self.proxies != prefs.proxies;
+        let changed = gpu
+            || folder
+            || self.kept.prefs != prefs.render_cache
+            || self.kept.proxies != prefs.proxies;
         if changed {
             self.stop();
-            self.prefs = prefs.render_cache;
-            self.proxies = prefs.proxies.clone();
+            self.kept.prefs = prefs.render_cache;
+            self.kept.proxies = prefs.proxies.clone();
             self.done = false;
-            self.lock().unblock();
+            self.kept.lock().unblock();
             self.error = None;
         }
         if folder {
@@ -187,7 +262,7 @@ impl Background {
         }
         if gpu {
             self.gpu = prefs.gpu.clone();
-            self.decodes = Arc::default();
+            self.kept.decodes = Arc::default();
         }
         changed
     }
@@ -201,21 +276,12 @@ impl Background {
     }
 
     pub(super) fn mark(&mut self, project: &Project, stretch: (i64, i64)) -> bool {
-        let Some(base) = self.base.clone() else {
+        let Some((base, _)) = self.base.clone().filter(|_| !self.planning) else {
             return false;
         };
         self.indexed();
-        let look = self.look(project);
-        let slow = |id: &str| slow_media(project, &self.proxies, &self.decodes, id);
-        let setup = Setup {
-            mode: project.settings.render_cache,
-            prefs: &self.prefs,
-            project,
-            slow: &slow,
-            upscaled: &vidcut_ai::upscale::sizes::ai_size,
-            look: &look,
-        };
-        let marked = self.lock().mark(&base, &setup, stretch);
+        let of = (project, project.settings.render_cache);
+        let marked = (self.kept).with(of, |setup| self.kept.lock().mark(&base, setup, stretch));
         if marked {
             self.done = false;
         }
@@ -240,45 +306,94 @@ impl Background {
         changed
     }
 
-    pub(super) fn apply(&mut self, plan: &mut RenderPlan, project: &Project) -> bool {
-        let luts = plan.lut_stamps();
-        if self.luts != luts || self.base.as_deref() != Some(plan) {
-            self.base = Some(Arc::new(plan.clone()));
-            self.luts = luts;
-            self.done = false;
-            self.stop();
-            self.lock().unblock();
-            self.error = None;
+    pub(super) fn plan(&mut self, project: &Project, upscale: bool) -> bool {
+        self.upscale = upscale;
+        self.edits += 1;
+        if project.settings.render_cache == Mode::Off || project.end() == 0 {
+            self.next = None;
+            return self.take(None);
         }
+        self.want(project, true);
+        false
+    }
+
+    pub(super) fn recount(&mut self, project: &Project) {
+        if self.planning || self.base.is_some() {
+            self.want(project, false);
+        }
+    }
+
+    fn want(&mut self, project: &Project, edited: bool) {
+        let edited = edited || self.next.as_ref().is_some_and(|w| w.edited);
+        self.next = Some(Wanted {
+            project: project.clone(),
+            edited,
+        });
+        self.plan_next();
+    }
+
+    pub(super) fn kept(&mut self, project: &Project) -> Option<Kept> {
         if project.settings.render_cache == Mode::Off {
-            self.stop();
-            return self.show(Vec::new());
+            return None;
         }
-        if self.index != Scan::Done {
-            if self.index == Scan::None {
-                self.scan();
-            }
-            return self.show(Vec::new());
+        if self.index == Scan::None {
+            self.scan();
         }
-        let look = self.look(project);
-        let decodes = self.decodes.clone();
-        let slow = |id: &str| slow_media(project, &self.proxies, &decodes, id);
-        let setup = Setup {
-            mode: project.settings.render_cache,
-            prefs: &self.prefs,
-            project,
-            slow: &slow,
-            upscaled: &vidcut_ai::upscale::sizes::ai_size,
-            look: &look,
+        (self.index == Scan::Done).then(|| self.kept.clone())
+    }
+
+    fn plan_next(&mut self) {
+        if self.planning {
+            return;
+        }
+        let Some(Wanted { project, edited }) = self.next.take() else {
+            return;
         };
-        let mut cache = self.lock();
-        cache.apply(plan, &setup, &Path::is_file);
-        let parts = match &self.base {
-            Some(base) => cache.parts(base, &setup),
-            None => Vec::new(),
+        let (tx, kept, held) = (self.tx.clone(), self.kept.clone(), self.base.clone());
+        let (edits, upscale) = (self.edits, self.upscale);
+        let job = move || {
+            let same = held.clone().filter(|_| !edited);
+            let base = same.map_or_else(|| planned(&project, upscale), Ok).ok();
+            let whole = base.map(|base| Whole {
+                parts: kept.parts(&project, &base.0),
+                changed: (held.as_ref() != Some(&base)).then_some(base),
+            });
+            let _ = tx.send(Msg::RenderCache(Event::Planned(edits, whole)));
         };
-        drop(cache);
+        self.planning =
+            vidcut_project::threads::spawn("vidcut-render-plan", Work::Job, job).is_ok();
+    }
+
+    fn take(&mut self, whole: Option<Whole>) -> bool {
+        let (changed, parts) = match whole {
+            Some(Whole {
+                changed: None,
+                parts,
+            }) => return self.show(parts),
+            Some(Whole { changed, parts }) => (changed, parts),
+            None => (None, Vec::new()),
+        };
+        self.base = changed;
+        self.done = false;
+        self.stop();
+        self.kept.lock().unblock();
+        self.error = None;
         self.show(parts)
+    }
+
+    fn whole(&mut self, project: &Project) -> Option<Arc<RenderPlan>> {
+        if self.planning || self.base.is_none() {
+            let mut project = project.clone();
+            vidcut_core::editor::masks_made_only(&mut project);
+            self.edits += 1;
+            self.next = None;
+            let base = planned(&project, self.upscale).ok();
+            self.take(base.map(|base| Whole {
+                parts: self.kept.parts(&project, &base.0),
+                changed: Some(base),
+            }));
+        }
+        self.base.as_ref().map(|(base, _)| base.clone())
     }
 
     fn scan(&mut self) {
@@ -297,16 +412,24 @@ impl Background {
                 if self.index == Scan::Done || index.folder() != Some(&self.dir()) {
                     return false;
                 }
-                *self.lock().index_mut() = index;
+                *self.kept.lock().index_mut() = index;
                 self.index = Scan::Done;
                 true
+            }
+            Event::Planned(edits, whole) => {
+                self.planning = false;
+                if edits == self.edits {
+                    self.take(whole);
+                }
+                self.plan_next();
+                false
             }
             Event::Slow { job, decodes } => {
                 if !self.running.as_ref().is_some_and(|r| Arc::ptr_eq(r, &job)) {
                     return false;
                 }
-                let changed = *self.decodes != decodes;
-                self.decodes = Arc::new(decodes);
+                let changed = *self.kept.decodes != decodes;
+                self.kept.decodes = Arc::new(decodes);
                 changed
             }
             Event::Written => true,
@@ -346,12 +469,13 @@ impl Background {
             self.stop();
         }
         let project = project?;
-        let off = project.settings.render_cache == Mode::Off || !self.prefs.background;
-        if off || active || self.done || self.running.is_some() || self.index != Scan::Done {
+        let off = project.settings.render_cache == Mode::Off || !self.kept.prefs.background;
+        let waits = self.done || self.planning || self.running.is_some();
+        if off || active || waits || self.index != Scan::Done {
             return None;
         }
-        let base = self.base.clone()?;
-        let due = self.quiet + Duration::from_secs(u64::from(self.prefs.after_secs));
+        let (base, _) = self.base.clone()?;
+        let due = self.quiet + Duration::from_secs(u64::from(self.kept.prefs.after_secs));
         if now < due {
             return Some(due);
         }
@@ -361,13 +485,13 @@ impl Background {
 
     fn work(&self, project: &Project, base: Arc<RenderPlan>, from: i64) -> Render {
         Render {
-            cache: self.cache.clone(),
+            cache: self.kept.cache.clone(),
             base,
             project: Arc::new(project.clone()),
-            prefs: self.prefs,
-            proxies: self.proxies.clone(),
-            decodes: self.decodes.clone(),
-            look: self.look(project),
+            prefs: self.kept.prefs,
+            proxies: self.kept.proxies.clone(),
+            decodes: self.kept.decodes.clone(),
+            look: self.kept.look(project),
             dir: self.dir(),
             from,
             cancel: Arc::new(AtomicBool::new(false)),
@@ -387,8 +511,8 @@ impl Background {
 
     pub(super) fn render_now(&mut self, project: &Project, from: i64) -> Value {
         self.stopped();
-        if let Some(base) = self.base.clone()
-            && project.settings.render_cache != Mode::Off
+        if project.settings.render_cache != Mode::Off
+            && let Some(base) = self.whole(project)
         {
             self.start(project, base, from);
         }
@@ -401,38 +525,30 @@ impl Background {
             false => self.indexed(),
         }
         let mode = project.settings.render_cache;
-        let look = self.look(project);
-        let slow = |id: &str| slow_media(project, &self.proxies, &self.decodes, id);
-        let setup = Setup {
-            mode,
-            prefs: &self.prefs,
-            project,
-            slow: &slow,
-            upscaled: &vidcut_ai::upscale::sizes::ai_size,
-            look: &look,
+        let look = self.kept.look(project);
+        let base = match mode {
+            Mode::Off => None,
+            _ => self.whole(project),
         };
-        let mut cache = self.lock();
-        let parts: Vec<Value> = match &self.base {
-            Some(base) => cache
-                .parts(base, &setup)
-                .into_iter()
-                .map(|p| {
-                    json!({
-                        "start": p.start,
-                        "frames": p.frames,
-                        "cached": p.cached_frames(),
-                        "cached_ranges": p.cached,
-                        "reasons": vidcut_bridge::reason_names(&p.reasons),
-                    })
+        let parts = base.map_or_else(Vec::new, |base| self.kept.parts(project, &base));
+        let parts: Vec<Value> = parts
+            .into_iter()
+            .map(|p| {
+                json!({
+                    "start": p.start,
+                    "frames": p.frames,
+                    "cached": p.cached_frames(),
+                    "cached_ranges": p.cached,
+                    "reasons": vidcut_bridge::reason_names(&p.reasons),
                 })
-                .collect(),
-            None => Vec::new(),
-        };
+            })
+            .collect();
+        let cache = self.kept.lock();
         let index = cache.index();
         json!({
             "mode": mode,
-            "background": self.prefs.background,
-            "after_secs": self.prefs.after_secs,
+            "background": self.kept.prefs.background,
+            "after_secs": self.kept.prefs.after_secs,
             "rendering": self.running.is_some(),
             "size": [look.width, look.height],
             "folder": self.dir(),
@@ -446,21 +562,21 @@ impl Background {
 
     fn indexed(&mut self) {
         if self.index != Scan::Done {
-            *self.lock().index_mut() = Index::scan(&self.dir());
+            *self.kept.lock().index_mut() = Index::scan(&self.dir());
             self.index = Scan::Done;
         }
     }
 
     fn read_index(&mut self) {
         if self.index != Scan::Done {
-            *self.lock().index_mut() = Index::read(&self.dir());
+            *self.kept.lock().index_mut() = Index::read(&self.dir());
         }
     }
 
     fn stopped(&mut self) {
         self.stop();
         self.done = false;
-        self.lock().unblock();
+        self.kept.lock().unblock();
         self.error = None;
         self.indexed();
     }
@@ -476,7 +592,7 @@ impl Background {
         }
         self.stopped();
         let before = crate::render_caches::videos(&dir);
-        self.lock().index_mut().clear();
+        self.kept.lock().index_mut().clear();
         crate::render_caches::empty(&dir);
         before.saturating_sub(crate::render_caches::videos(&dir))
     }
@@ -492,20 +608,13 @@ impl Background {
         } else {
             self.stopped();
         }
-        let base = self.base.clone()?;
-        let look = self.look(project);
-        let slow = |id: &str| slow_media(project, &self.proxies, &self.decodes, id);
-        let setup = Setup {
-            mode: Mode::Smart,
-            prefs: &self.prefs,
-            project,
-            slow: &slow,
-            upscaled: &vidcut_ai::upscale::sizes::ai_size,
-            look: &look,
-        };
+        let base = self.whole(project)?;
         let all = [(base.range.0, base.range.1, None)];
         let spans = spans.unwrap_or(&all);
-        Some(keys_in(&mut self.lock(), &base, &setup, spans))
+        let of = (project, Mode::Smart);
+        Some((self.kept).with(of, |setup| {
+            keys_in(&mut self.kept.lock(), &base, setup, spans)
+        }))
     }
 
     pub(super) fn delete_frames(
@@ -517,7 +626,7 @@ impl Background {
         let Some(keys) = self.keys_of(project, Some(ranges), dry_run) else {
             return 0;
         };
-        let mut cache = self.lock();
+        let mut cache = self.kept.lock();
         match dry_run {
             true => cache.index().holding(&keys),
             false => cache.index_mut().drop_with(&keys),
@@ -528,7 +637,7 @@ impl Background {
         let Some(keys) = self.keys_of(project, None, dry_run) else {
             return 0;
         };
-        let mut cache = self.lock();
+        let mut cache = self.kept.lock();
         match dry_run {
             true => cache.index().sparing(&keys),
             false => cache.index_mut().keep_only(&keys),
@@ -554,14 +663,14 @@ pub(crate) fn render_all(
     }
     let end = project.end();
     if end > 0 && project.settings.render_cache != Mode::Off {
-        let (plan, _) = vidcut_plan::render::flatten_lanes(project, 0, end)?;
-        let base = Arc::new(super::shown(plan, show_upscale));
+        let whole = planned(project, show_upscale)?;
+        let base = whole.0.clone();
         let start = base.range.0;
-        background.base = Some(base.clone());
+        background.base = Some(whole);
         let gpu = crate::preferences::gpu_decoding().own_decoder();
         let mut decodes = HashMap::new();
         find_slow(project, gpu.as_ref(), &mut decodes);
-        background.decodes = Arc::new(decodes);
+        background.kept.decodes = Arc::new(decodes);
         if !dry_run {
             let mut work = background.work(project, base, start);
             work.cancel = cancel;
@@ -760,11 +869,10 @@ mod tests {
     use std::sync::{Arc, mpsc};
 
     use vidcut_plan::render::{RenderPlan, VideoPiece};
-    use vidcut_project::model::{Project, RenderCache as Mode, Settings};
     use vidcut_project::preferences::Preferences;
     use vidcut_project::time::Rational;
 
-    use super::{Background, Event, Scan};
+    use super::{Background, Event, Scan, Whole};
 
     fn plan(frames: i64) -> RenderPlan {
         RenderPlan {
@@ -793,22 +901,22 @@ mod tests {
         }
     }
 
+    fn whole(plan: RenderPlan) -> Option<Whole> {
+        Some(Whole {
+            changed: Some((plan.into(), Default::default())),
+            parts: Vec::new(),
+        })
+    }
+
     #[test]
     fn a_new_plan_ignores_the_render_of_the_old_one() {
         let (tx, _rx) = mpsc::channel();
         let mut bg = Background::new(tx, &Preferences::default());
         bg.index = Scan::Done;
-        let project = Project::new(Settings {
-            render_cache: Mode::Smart,
-            auto_format: false,
-            ..Settings::default()
-        });
-        let mut first = plan(1);
-        bg.apply(&mut first, &project);
+        bg.take(whole(plan(1)));
         let job = Arc::new(AtomicBool::new(false));
         bg.running = Some(job.clone());
-        let mut second = plan(2);
-        bg.apply(&mut second, &project);
+        bg.take(whole(plan(2)));
         assert!(job.load(Ordering::Relaxed));
         assert!(bg.running.is_none());
         bg.event(Event::Ended {
@@ -889,27 +997,6 @@ mod tests {
         let job = Arc::new(AtomicBool::new(false));
         bg.running = Some(job.clone());
         bg.stop();
-        assert!(job.load(Ordering::Relaxed));
-        assert!(bg.running.is_none());
-    }
-
-    #[test]
-    fn apply_invalidates_and_stops_when_the_fonts_change() {
-        let (tx, _rx) = mpsc::channel();
-        let mut bg = Background::new(tx, &Preferences::default());
-        let project = Project::new(Settings::default());
-        let mut first = plan(1);
-        bg.base = Some(Arc::new(first.clone()));
-        bg.done = true;
-        first.fonts = vec![vidcut_project::model::ProjectFont {
-            path: "a.ttf".into(),
-            size: 1,
-            mtime_ns: 1,
-        }];
-        let job = Arc::new(AtomicBool::new(false));
-        bg.running = Some(job.clone());
-        let _ = bg.apply(&mut first, &project);
-        assert!(!bg.done);
         assert!(job.load(Ordering::Relaxed));
         assert!(bg.running.is_none());
     }

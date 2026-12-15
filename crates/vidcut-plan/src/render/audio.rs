@@ -1041,16 +1041,10 @@ fn row_lanes(
     let clips = track.row(layer).expect("a layer");
     let over = (layer > 0).then_some(track.clips);
     let fades = transitions::playing(p, track, |t| transitions::cross_fade(t).is_some());
-    let fade_of = |c: &Clip, into: bool| {
-        fades.iter().find(|f| {
-            let side = if into { f.after } else { f.before };
-            side.is_some_and(|x| std::ptr::eq(x, c))
-        })
-    };
     let mut two: [(Vec<AudioPiece>, i64); 2] = [(Vec::new(), a), (Vec::new(), a)];
     let mut on = 0;
     for c in clips {
-        let (into, out_of) = (fade_of(c, true), fade_of(c, false));
+        let (into, out_of) = transitions::beside(&fades, c);
         let Some(c) = pass_of(p, c, pass) else {
             continue;
         };
@@ -1180,12 +1174,7 @@ pub(super) fn lead_for(p: &Project, a: i64, fps: Rational) -> i64 {
             let Some(audio) = c.heard_audio() else {
                 continue;
             };
-            let into = fades
-                .iter()
-                .find(|f| f.after.is_some_and(|x| std::ptr::eq(x, c)));
-            let out_of = fades
-                .iter()
-                .find(|f| f.before.is_some_and(|x| std::ptr::eq(x, c)));
+            let (into, out_of) = transitions::beside(&fades, c);
             let start = into.map_or(c.start, |f| f.frames.0);
             let end = out_of.map_or(c.end(), |f| f.frames.1);
             if start >= end || start >= a {
