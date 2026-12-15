@@ -57,7 +57,7 @@ impl Handle {
                         said: None,
                         notes: Vec::new(),
                     },
-                    result: Err(Error::internal(e)),
+                    result: Err(e),
                 });
             }
         }

@@ -170,7 +170,7 @@ pub(crate) fn remove_keyframes(p: &mut Project, ids: &[ClipId], pick: &Pick) -> 
         if keys.is_empty() {
             return Err(Error::invalid(format!("{} has no speed keyframes", c.id)));
         }
-        let chosen = picked_as(c.id, c, &keys, pick, "speed")?;
+        let chosen = picked_as(c.id, c.into(), &keys, pick, "speed")?;
         let (mut map, skip) = sections(c);
         let end = skip + c.duration;
         for i in (1..map.len()).rev() {
@@ -492,7 +492,7 @@ pub(crate) fn ease_keyframes(
         let c = &changeable(p, c.id)?;
         keyed(c)?;
         let keys = c.speed.as_ref().map(Speed::keyframes).unwrap_or_default();
-        let chosen = picked_as(c.id, c, &keys, pick, "speed")?;
+        let chosen = picked_as(c.id, c.into(), &keys, pick, "speed")?;
         let (mut map, skip) = sections(c);
         let edges = [skip, skip + c.duration];
         for i in 1..map.len() {

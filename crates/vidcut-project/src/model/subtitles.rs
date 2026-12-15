@@ -585,42 +585,6 @@ impl Cue {
         }
     }
 
-    pub fn as_clip(&self) -> Clip {
-        Clip {
-            id: ClipId::default(),
-            media: String::new(),
-            start: self.start,
-            duration: self.duration,
-            source_in: 0,
-            phase: 0.0,
-            video: true,
-            audio: None,
-            enabled: true,
-            name: Some(crate::cue_text::plain(&self.text).replace('\n', " ")),
-            effects: None,
-            generator: None,
-            title: None,
-            adjustment: false,
-            picture: self.picture.clone(),
-            compound: None,
-            speed: None,
-            retime: ClipRetime::Project,
-            color: None,
-            render_cache: ClipCache::Auto,
-            link: None,
-            linked_at: None,
-            color_group: None,
-            angle: None,
-            versions: None,
-            takes: None,
-            camera_raw: None,
-            rendered: false,
-            grade_modified: None,
-            sound_channels: Vec::new(),
-            markers: Vec::new(),
-        }
-    }
-
     pub fn move_keys(&mut self, by: i64) {
         self.renumber(&crate::renumber::Moved(by));
     }

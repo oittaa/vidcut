@@ -273,7 +273,7 @@ pub fn generator_tape(p: &Project, generator: &Generator, a: i64, b: i64) -> Res
         t.video_enabled = true;
     }
     let clip = vidcut_project::model::block_clip(
-        ClipId::default(),
+        alone.alloc_clip_id(),
         (0, b),
         None,
         Some(generator.clone()),

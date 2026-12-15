@@ -8,7 +8,7 @@ use crate::*;
 #[test]
 fn an_unknown_method_names_the_method() {
     let e = Request::from_parts("no.such", None).unwrap_err();
-    assert_eq!(e, "unknown method \"no.such\"; see `vidcut schema`");
+    assert_eq!(e.message, "unknown method \"no.such\"; see `vidcut schema`");
 }
 
 #[test]
@@ -36,7 +36,8 @@ fn a_bad_panel_is_invalid_params() {
     let e =
         Request::from_parts("gui.show", Some(serde_json::json!({ "panel": "log" }))).unwrap_err();
     assert!(
-        e.starts_with("invalid params for gui.show: unknown variant `log`, expected "),
+        e.message
+            .starts_with("invalid params for gui.show: unknown variant `log`, expected "),
         "{e}"
     );
 }
@@ -55,7 +56,7 @@ fn every_parameter_given_is_known() {
     for params in [json!({ "autoo": true }), json!({ "autoo": false })] {
         let e = Request::from_parts("proxy.generate", Some(params)).unwrap_err();
         assert_eq!(
-            e,
+            e.message,
             "unknown parameter(s) autoo for proxy.generate; see `vidcut schema proxy.generate`"
         );
     }
@@ -94,7 +95,7 @@ fn a_bad_parameter_in_apply_names_the_entry() {
     )
     .unwrap_err();
     assert_eq!(
-        e,
+        e.message,
         "entry 2: unknown parameter(s) autoo for proxy.generate; see `vidcut schema proxy.generate`"
     );
 }
@@ -112,7 +113,7 @@ fn an_unknown_method_in_apply_names_the_entry() {
     )
     .unwrap_err();
     assert_eq!(
-        e,
+        e.message,
         "entry 2: unknown method \"no.such\"; see `vidcut schema`"
     );
 }

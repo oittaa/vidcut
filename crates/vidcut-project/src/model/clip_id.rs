@@ -9,7 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::error::Error;
 
 /// A clip id. Text is `c<N>`. Never reused.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ClipId(u64);
 
 impl ClipId {
@@ -28,6 +28,14 @@ impl fmt::Display for ClipId {
     }
 }
 
+const NO_CLIP: &str = "no clip ";
+
+impl ClipId {
+    pub fn is_not_found(message: &str) -> bool {
+        message.starts_with(NO_CLIP)
+    }
+}
+
 impl FromStr for ClipId {
     type Err = Error;
 
@@ -37,32 +45,47 @@ impl FromStr for ClipId {
             .filter(|n| n.bytes().all(|b| b.is_ascii_digit()))
             .filter(|n| *n == "0" || !n.is_empty() && !n.starts_with('0'));
         (digits.and_then(|n| n.parse().ok()).map(Self))
-            .ok_or_else(|| Error::not_found(format!("no clip {text}")))
+            .ok_or_else(|| Error::not_found(format!("{NO_CLIP}{text}")))
     }
 }
 
 impl Serialize for ClipId {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
+        match serializer.is_human_readable() {
+            true => serializer.collect_str(self),
+            false => serializer.serialize_u64(self.0),
+        }
     }
 }
 
 impl<'de> Deserialize<'de> for ClipId {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct Text;
-        impl Visitor<'_> for Text {
+        struct Either;
+        impl Visitor<'_> for Either {
             type Value = ClipId;
 
             fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
                 f.write_str("a clip id like c12")
             }
 
+            fn visit_u64<E: de::Error>(self, number: u64) -> Result<ClipId, E> {
+                Ok(ClipId(number))
+            }
+
+            fn visit_i64<E: de::Error>(self, number: i64) -> Result<ClipId, E> {
+                u64::try_from(number)
+                    .map(ClipId)
+                    .map_err(|_| E::invalid_value(de::Unexpected::Signed(number), &self))
+            }
+
             fn visit_str<E: de::Error>(self, text: &str) -> Result<ClipId, E> {
-                text.parse()
-                    .map_err(|_| E::custom(format!("{text} is not a clip id")))
+                text.parse().map_err(|e: Error| E::custom(e.message))
             }
         }
-        deserializer.deserialize_str(Text)
+        match deserializer.is_human_readable() {
+            true => deserializer.deserialize_any(Either),
+            false => deserializer.deserialize_u64(Either),
+        }
     }
 }
 

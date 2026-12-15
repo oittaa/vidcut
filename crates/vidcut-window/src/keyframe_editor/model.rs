@@ -4,6 +4,7 @@ use crate::timeline::geometry::SNAP_PX;
 use eframe::egui::{Color32, Pos2, Rect, Vec2};
 use serde_json::{Value, json};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 use vidcut_commands::{KeyframeFilter, LoopType, TimeRulerUnit};
 use vidcut_project::effect_keys::Keyed;
@@ -11,8 +12,8 @@ use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::generators::CENTER;
 use vidcut_project::keyframes::{ease_of, eases};
 use vidcut_project::model::{
-    Clip, Ease, EffectValue, Handle, KeyHolder, KeyParam, KeyRepeat, KeyStep, Keyframe, Media,
-    Picture, Project, Speed, TextStroke, Title, TitleShadow,
+    Clip, Ease, EffectValue, Handle, KeyHolder, KeyOwner, KeyParam, KeyRepeat, KeyStep, Keyframe,
+    Media, Picture, Project, Speed, TextStroke, Title, TitleShadow,
 };
 
 use super::tray::Tray;
@@ -403,11 +404,14 @@ pub(super) fn fixed(param: KeyParam) -> bool {
     param.is_speed()
 }
 
-pub(super) fn key_eases(clip: &Clip, lane: &Lane, i: usize) -> (Option<Ease>, Vec<Ease>) {
+pub(super) fn key_eases(clip: &Holder, lane: &Lane, i: usize) -> (Option<Ease>, Vec<Ease>) {
     if !fixed(lane.param) {
         return (ease_of(&lane.keys, i), eases(&lane.keys, i));
     }
-    match lookup::speed::key_ease(clip, lane.keys[i].frame) {
+    match clip
+        .clip()
+        .and_then(|c| lookup::speed::key_ease(c, lane.keys[i].frame))
+    {
         Some(now) => (Some(now), vec![Ease::Linear, Ease::EaseInOut]),
         None => (None, Vec::new()),
     }
@@ -416,32 +420,131 @@ pub(super) fn key_eases(clip: &Clip, lane: &Lane, i: usize) -> (Option<Ease>, Ve
 #[derive(Clone)]
 pub(super) struct Holder {
     pub(super) id: KeyHolder,
-    clip: Clip,
+    project: Arc<Project>,
+    place: Place,
+}
+
+#[derive(Clone, Copy)]
+enum Place {
+    Clip(usize, usize),
+    Cue(usize, usize),
 }
 
 #[cfg(test)]
 impl From<Clip> for Holder {
     fn from(clip: Clip) -> Self {
         let id = KeyHolder::Clip(clip.id);
-        Self { id, clip }
+        let mut p = Project::new(Default::default());
+        p.rows_mut(vidcut_project::model::MAIN)
+            .expect("a new project has V1")
+            .clips()
+            .push(clip);
+        Self::of(&Arc::new(p), &id).expect("the clip was just put on V1")
     }
 }
 
 impl Holder {
-    pub(super) fn of(p: &Project, id: &KeyHolder) -> Option<Self> {
-        let clip = p.key_holder(id)?;
+    pub(super) fn of(p: &Arc<Project>, id: &KeyHolder) -> Option<Self> {
+        let place = match id {
+            KeyHolder::Clip(clip) => {
+                let (ti, ci) = p.find_clip(*clip)?;
+                Place::Clip(ti, ci)
+            }
+            KeyHolder::Cue(cue) => {
+                let (ti, qi) = p.find_cue(cue)?;
+                Place::Cue(ti, qi)
+            }
+        };
         Some(Self {
             id: id.clone(),
-            clip,
+            project: Arc::clone(p),
+            place,
         })
     }
-}
 
-impl std::ops::Deref for Holder {
-    type Target = Clip;
+    pub(super) fn owner(&self) -> KeyOwner<'_> {
+        match self.place {
+            Place::Clip(ti, ci) => KeyOwner::Clip(self.project.tracks.at(ti).clips.at(ci)),
+            Place::Cue(ti, qi) => KeyOwner::Cue(&self.project.subtitles[ti].cues[qi]),
+        }
+    }
 
-    fn deref(&self) -> &Clip {
-        &self.clip
+    pub(super) fn clip(&self) -> Option<&Clip> {
+        self.owner().clip()
+    }
+
+    pub(super) fn picture(&self) -> Option<&Picture> {
+        self.owner().picture()
+    }
+
+    pub(super) fn title(&self) -> Option<&Title> {
+        self.owner().title()
+    }
+
+    pub(super) fn start(&self) -> i64 {
+        self.owner().start()
+    }
+
+    pub(super) fn end(&self) -> i64 {
+        self.owner().end()
+    }
+
+    pub(super) fn content_at(&self, t: i64) -> i64 {
+        self.owner().content_at(t)
+    }
+
+    pub(super) fn key_at(&self, t: f64) -> f64 {
+        self.owner().key_at(t)
+    }
+
+    pub(super) fn time_of(&self, frame: f64) -> f64 {
+        self.owner().time_of(frame)
+    }
+
+    pub(super) fn key_time(&self, frame: i64) -> f64 {
+        self.owner().key_time(frame)
+    }
+
+    pub(super) fn audio(&self) -> Option<&vidcut_project::model::ClipAudio> {
+        self.owner().audio()
+    }
+
+    pub(super) fn generator(&self) -> Option<&vidcut_project::model::Generator> {
+        self.owner().generator()
+    }
+
+    pub(super) fn speed(&self) -> Option<&Speed> {
+        self.clip()?.speed.as_ref()
+    }
+
+    pub(super) fn speed_keys(&self) -> Vec<Keyframe> {
+        self.speed().map(Speed::keyframes).unwrap_or_default()
+    }
+
+    pub(super) fn pace(&self) -> vidcut_project::pace::Pace {
+        self.clip().map(Clip::pace).unwrap_or_default()
+    }
+
+    pub(super) fn source_in(&self) -> i64 {
+        self.clip().map_or(0, |c| c.source_in)
+    }
+
+    pub(super) fn has_picture(&self) -> bool {
+        self.clip().is_none_or(lookup::picture::has_picture)
+    }
+
+    pub(super) fn shape(&self, p: &Project) -> Frame {
+        match self.clip() {
+            Some(c) => crate::inspector::shape(p, c),
+            None => crate::inspector::plain_shape(p),
+        }
+    }
+
+    pub(super) fn name(&self, p: &Project) -> String {
+        match self.owner() {
+            KeyOwner::Clip(c) => p.clip_name(c).unwrap_or_default(),
+            KeyOwner::Cue(q) => vidcut_project::cue_text::plain(&q.text).replace('\n', " "),
+        }
     }
 }
 
@@ -456,9 +559,9 @@ pub(super) struct Target {
 impl Target {
     pub(super) fn takes(&self, param: KeyParam) -> bool {
         match param {
-            KeyParam::Volume | KeyParam::Pan => self.clip.audio.is_some(),
+            KeyParam::Volume | KeyParam::Pan => self.clip.clip().is_some_and(|c| c.audio.is_some()),
             KeyParam::Speed | KeyParam::RetimeFrame => {
-                self.clip.start < self.play && self.play < self.clip.end()
+                self.clip.start() < self.play && self.play < self.clip.end()
             }
             _ => true,
         }
@@ -688,8 +791,8 @@ pub(super) fn group_of(param: KeyParam) -> Group {
     }
 }
 
-pub(super) fn groups_of(clip: &Clip) -> Vec<Group> {
-    let effects = clip.picture.as_ref().map_or(0, |p| p.effects.len());
+pub(super) fn groups_of(clip: &Holder) -> Vec<Group> {
+    let effects = clip.picture().map_or(0, |p| p.effects.len());
     let mut out = GROUPS.to_vec();
     let at = out
         .iter()
@@ -699,7 +802,7 @@ pub(super) fn groups_of(clip: &Clip) -> Vec<Group> {
     out
 }
 
-pub(super) fn group_name(group: Group, clip: &Clip) -> String {
+pub(super) fn group_name(group: Group, clip: &Holder) -> String {
     match group {
         Group::Generator => "Generator".to_string(),
         Group::Transform => "Transform".to_string(),
@@ -712,8 +815,8 @@ pub(super) fn group_name(group: Group, clip: &Clip) -> String {
     }
 }
 
-pub(super) fn effect_name(clip: &Clip, n: usize) -> String {
-    let effects = clip.picture.as_ref().map_or(&[][..], |p| &p.effects);
+pub(super) fn effect_name(clip: &Holder, n: usize) -> String {
+    let effects = clip.picture().map_or(&[][..], |p| &p.effects);
     let Some(e) = effects.get(n) else {
         return String::new();
     };
@@ -1059,7 +1162,7 @@ pub(super) fn ruler_label(p: &Project, t: i64, unit: TimeRulerUnit) -> String {
 }
 
 pub(super) fn zoom_link_body(clip: &Holder, play: i64, on: bool) -> Value {
-    let picture = clip.picture.as_deref().cloned().unwrap_or_default();
+    let picture = clip.picture().cloned().unwrap_or_default();
     let [zx, zy] = picture.sampled(clip.content_at(play) as f64).scale();
     let mut params = json!({ "clips": [clip.id], "zoom_link": on, "at": play });
     if on && zx != zy {
@@ -1117,7 +1220,7 @@ pub(super) fn linear(param: KeyParam) -> bool {
     )
 }
 
-pub(super) fn limits_of(clip: &Clip, param: KeyParam, axis: Axis) -> (f64, f64) {
+pub(super) fn limits_of(clip: &Holder, param: KeyParam, axis: Axis) -> (f64, f64) {
     match param {
         KeyParam::TextZoom | KeyParam::UpperZoom | KeyParam::LowerZoom => (0.25, 4.0),
         KeyParam::TextPosition | KeyParam::UpperPosition | KeyParam::LowerPosition
@@ -1127,14 +1230,13 @@ pub(super) fn limits_of(clip: &Clip, param: KeyParam, axis: Axis) -> (f64, f64) 
         }
         KeyParam::TextPosition | KeyParam::UpperPosition | KeyParam::LowerPosition => Title::ACROSS,
         KeyParam::Effect(q) => clip
-            .picture
-            .as_ref()
+            .picture()
             .and_then(|p| p.effects.get(q.effect))
             .and_then(|e| e.range_of(q.value))
             .unwrap_or_else(|| limits(param)),
         _ => param
             .style_value()
-            .and_then(|v| clip.title.as_ref()?.range_of(v))
+            .and_then(|v| clip.title()?.range_of(v))
             .unwrap_or_else(|| limits(param)),
     }
 }
@@ -1397,7 +1499,7 @@ pub(super) fn ease_body(id: &KeyHolder, param: KeyParam, frames: &[i64], ease: E
     json!({ "clips": [id], "param": param, "frames": frames, "ease": ease })
 }
 
-pub(super) fn takes_ease(clip: &Clip, lane: &Lane, i: usize, ease: Ease) -> bool {
+pub(super) fn takes_ease(clip: &Holder, lane: &Lane, i: usize, ease: Ease) -> bool {
     !fixed(lane.param) || key_eases(clip, lane, i).1.contains(&ease)
 }
 
@@ -1413,7 +1515,7 @@ pub(super) fn eased_keys<'a>(lanes: &'a [Lane], marks: &[Mark]) -> Vec<(&'a Lane
 }
 
 pub(super) fn marks_eases(
-    clip: &Clip,
+    clip: &Holder,
     lanes: &[Lane],
     marks: &[Mark],
 ) -> (Option<Ease>, Vec<Ease>) {
@@ -1521,7 +1623,7 @@ pub(super) fn locked(now: Option<Lock>, shift: bool, moved: Vec2) -> Option<Lock
 }
 
 pub(super) fn snapped(
-    clip: &Clip,
+    clip: &Holder,
     marks: &[Mark],
     by: i64,
     play: i64,
@@ -1550,7 +1652,13 @@ pub(super) fn d_value(span: f64, height: f32, dy: f32) -> f64 {
     }
 }
 
-pub(super) fn clamped_delta(clip: &Clip, lane: &Lane, marks: &[Mark], axis: Axis, raw: f64) -> f64 {
+pub(super) fn clamped_delta(
+    clip: &Holder,
+    lane: &Lane,
+    marks: &[Mark],
+    axis: Axis,
+    raw: f64,
+) -> f64 {
     if axis == Axis::None {
         return 0.0;
     }
@@ -1582,7 +1690,7 @@ pub(super) fn clamped_delta(clip: &Clip, lane: &Lane, marks: &[Mark], axis: Axis
 }
 
 pub(super) fn moved_handle(
-    clip: &Clip,
+    clip: &Holder,
     fix: HandleFix,
     dx: f32,
     dy: f32,

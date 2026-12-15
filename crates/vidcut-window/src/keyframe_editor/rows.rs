@@ -155,14 +155,14 @@ impl Workspace {
     ) {
         let play = plot.play;
         let speed = lane.param.is_speed();
-        let reached = |t: i64| !speed || (clip.start <= t && t < clip.end());
+        let reached = |t: i64| !speed || (clip.start() <= t && t < clip.end());
         let times: Vec<i64> = lane
             .keys
             .iter()
             .map(|k| clip.key_time(k.frame).round() as i64)
             .collect();
         let on_key = times.contains(&play);
-        let keyable = !speed || (clip.start < play && play < clip.end());
+        let keyable = !speed || (clip.start() < play && play < clip.end());
         let prev = times.iter().any(|&t| reached(t) && t < play);
         let next = times.iter().any(|&t| reached(t) && t > play);
         let graph = self.keys.graphing(plot);
@@ -174,11 +174,8 @@ impl Workspace {
         let keyed = !lane.keys.is_empty();
         let active = self.keys.clip.as_ref() == Some(&clip.id);
         let picked = active && self.keys.rows.contains(&lane.param);
-        let zoom_link = (lane.param == KeyParam::ZoomX && !is_cue(clip)).then(|| {
-            clip.picture
-                .as_ref()
-                .is_none_or(|p| p.zoom_link != Some(false))
-        });
+        let zoom_link = (lane.param == KeyParam::ZoomX && !is_cue(clip))
+            .then(|| clip.picture().is_none_or(|p| p.zoom_link != Some(false)));
         let mut act = None;
         let mut named = false;
         let label = |ui: &mut egui::Ui| {
@@ -450,7 +447,7 @@ impl Workspace {
         t: i64,
         before: bool,
     ) -> bool {
-        if t >= clip.end() || (t < clip.start && !before) {
+        if t >= clip.end() || (t < clip.start() && !before) {
             return false;
         }
         self.keys.switch_clip(&clip.id);

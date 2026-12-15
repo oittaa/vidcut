@@ -275,6 +275,28 @@ if [[ -n "$old_log" ]]; then
   exit 1
 fi
 
+step "clip ids are numbers"
+# The project file and the data model keep a clip id as a number.
+clip_id_err=$(
+  awk '
+    /^CREATE TABLE clips \(/ { t = 1; seen = 1; next }
+    t && /^\);/ { t = 0 }
+    t && /^ *id / && !/^ *id INTEGER / { printf "%s:%d: the id column of clips is not INTEGER\n", FILENAME, FNR }
+    END { if (!seen) printf "%s: no clips table\n", FILENAME }
+  ' crates/vidcut-core/src/store.rs
+  awk '
+    /^pub struct Clip \{/ { t = 1; seen = 1; next }
+    t && /^\}/ { t = 0 }
+    t && /^ *pub id: *(std::string::)?String/ { printf "%s:%d: the id of Clip is a String\n", FILENAME, FNR }
+    END { if (!seen) printf "%s: no struct Clip\n", FILENAME }
+  ' crates/vidcut-project/src/model/clip.rs
+)
+if [[ -n "$clip_id_err" ]]; then
+  echo "clip ids that are not numbers:" >&2
+  printf '%s\n' "$clip_id_err" | sed 's/^/  /' >&2
+  exit 1
+fi
+
 step "thread spawn and vidcut- naming"
 thread_err=$(
   LC_ALL=C xargs awk '

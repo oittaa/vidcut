@@ -146,10 +146,14 @@ pub(super) fn mask_input(p: &Project, of: &lookup::grade::GradeOf, n: u32) -> Re
     picture.grade = None;
     picture.pre_clip_grade = None;
     let mut clip = c.clone();
-    (clip.id, clip.start, clip.enabled, clip.picture) = (ClipId::default(), 0, true, None);
+    (clip.start, clip.enabled, clip.picture) = (0, true, None);
     (clip.name, clip.color, clip.color_group) = (None, None, None);
     (clip.link, clip.linked_at, clip.audio) = (None, None, None);
     (clip.render_cache, clip.versions) = (Default::default(), None);
+    let mut clip = serde_json::to_value(&clip).unwrap_or_default();
+    if let Some(fields) = clip.as_object_mut() {
+        fields.remove("id");
+    }
     let media = p.media(&c.media).map(|m| {
         let mut m = media_seen(m);
         m.id = String::new();

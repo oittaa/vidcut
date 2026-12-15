@@ -124,7 +124,7 @@ impl LineFields {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct TitleDialog {
     clip: ClipId,
     size: [f64; 2],
@@ -175,13 +175,32 @@ impl TitleDialog {
         let mut d = Self {
             clip,
             size,
+            at: 0,
             kind: TitleKind::Text,
             align: TitleAlign::Left,
+            text: String::new(),
+            fields: TextFields::default(),
+            shape: ShapeFields::default(),
+            line_spacing: String::new(),
+            tracking: String::new(),
             case: TitleCase::Mixed,
+            line: LineFields::default(),
+            upper: LineFields::default(),
+            error: String::new(),
+            hover_font: None,
+            shown: None,
+            loaded: false,
+            focus: true,
+            dirty: false,
+            typed: false,
+            from: None,
             selection: (0, 0),
             word_color: "#ffd700".to_string(),
-            focus: true,
-            ..Self::default()
+            word_size: String::new(),
+            word_font: String::new(),
+            base: None,
+            picker: None,
+            fade: None,
         };
         if let Some(t) = t {
             d.load(t);

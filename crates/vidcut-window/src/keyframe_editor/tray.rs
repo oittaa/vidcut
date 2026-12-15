@@ -1,5 +1,5 @@
 use crate::bridge::Picked;
-use crate::inspector::shape;
+
 use crate::workspace::Workspace;
 use eframe::egui;
 use eframe::egui::Align;
@@ -49,16 +49,16 @@ pub(super) struct Tray {
 }
 
 impl Tray {
-    fn holders<'a>(&'a self, p: &'a Project) -> impl Iterator<Item = Holder> + 'a {
+    fn holders<'a>(&'a self, p: &'a Arc<Project>) -> impl Iterator<Item = Holder> + 'a {
         self.clips.iter().filter_map(|id| Holder::of(p, id))
     }
 
-    pub(super) fn menu(&self, p: &Project) -> &ParamMenu {
+    pub(super) fn menu(&self, p: &Arc<Project>) -> &ParamMenu {
         self.menu
             .get_or_init(|| param_menu(Some(p), self.holders(p)))
     }
 
-    pub(super) fn groups(&self, p: &Project) -> Vec<Group> {
+    pub(super) fn groups(&self, p: &Arc<Project>) -> Vec<Group> {
         let mut out = Vec::new();
         for g in self.holders(p).flat_map(|c| groups_of(&c)) {
             if !out.contains(&g) {
@@ -77,7 +77,7 @@ impl Tray {
 }
 
 impl Workspace {
-    pub(super) fn tray_clip(&self, p: &Project) -> Option<Holder> {
+    pub(super) fn tray_clip(&self, p: &Arc<Project>) -> Option<Holder> {
         let order = &self.snap.selection.order;
         active_tray_clip(order, self.keys.clip.as_ref()).find_map(|id| Holder::of(p, id))
     }
@@ -156,7 +156,7 @@ impl Workspace {
     pub(super) fn tray_rows(
         &mut self,
         ui: &mut egui::Ui,
-        p: &Project,
+        p: &Arc<Project>,
         tray: &Tray,
         active: (&Holder, &[Lane], Option<&Shift>),
         plot: Plot,
@@ -185,7 +185,7 @@ impl Workspace {
                     let ui = &mut ui.new_child(place);
                     self.name_row(ui, p, &c, plot);
                     let (clip, lanes, shift) = active;
-                    let frame = shape(p, &c);
+                    let frame = c.shape(p);
                     if c.id == clip.id {
                         let held = self.keys.clip.as_ref() == Some(&c.id);
                         let shift = shift.filter(|_| held);

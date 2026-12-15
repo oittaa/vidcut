@@ -2252,10 +2252,10 @@ impl Project {
         self.find_cue(id).map(|(t, c)| &self.subtitles[t].cues[c])
     }
 
-    pub fn key_holder(&self, holder: &KeyHolder) -> Option<Clip> {
+    pub fn key_holder(&self, holder: &KeyHolder) -> Option<KeyOwner<'_>> {
         match holder {
-            KeyHolder::Clip(id) => self.clip(*id).cloned(),
-            KeyHolder::Cue(id) => self.cue(id).map(Cue::as_clip),
+            KeyHolder::Clip(id) => self.clip(*id).map(KeyOwner::Clip),
+            KeyHolder::Cue(id) => self.cue(id).map(KeyOwner::Cue),
         }
     }
 }

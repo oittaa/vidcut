@@ -10,7 +10,7 @@ use crate::shared::Shared;
 use super::*;
 
 /// A clip on the timeline.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Clip {
     pub id: ClipId,
     /// Media id.
@@ -358,7 +358,7 @@ impl MotionPath {
 
 /// A tracked motion path on a clip that a title, an overlay clip, an effect
 /// mask or a grade window follows.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PathFollow {
     /// Off, the follow stays and does nothing. Usual: on.
     #[serde(default = "on", skip_serializing_if = "is_on")]
@@ -404,8 +404,11 @@ impl PathFollow {
             node,
             pattern,
             position: true,
+            scale: false,
+            rotation: false,
+            relative: false,
             offset: [0.0, 0.0],
-            ..Self::default()
+            reference: None,
         }
     }
 
@@ -1139,6 +1142,42 @@ impl Speed {
 }
 
 impl Clip {
+    pub fn new(id: ClipId) -> Self {
+        Self {
+            id,
+            media: String::new(),
+            start: 0,
+            duration: 0,
+            source_in: 0,
+            phase: 0.0,
+            video: false,
+            audio: None,
+            enabled: false,
+            name: None,
+            effects: None,
+            generator: None,
+            title: None,
+            adjustment: false,
+            picture: None,
+            compound: None,
+            speed: None,
+            retime: ClipRetime::default(),
+            color: None,
+            render_cache: ClipCache::default(),
+            link: None,
+            linked_at: None,
+            color_group: None,
+            angle: None,
+            versions: None,
+            takes: None,
+            camera_raw: None,
+            rendered: false,
+            grade_modified: None,
+            sound_channels: Vec::new(),
+            markers: Vec::new(),
+        }
+    }
+
     pub fn heard_audio(&self) -> Option<&ClipAudio> {
         (self.audio.as_ref()).filter(|a| !a.muted && (self.enabled || self.compound.is_none()))
     }
@@ -1532,6 +1571,6 @@ pub fn block_clip(
         adjustment,
         retime: crate::model::ClipRetime::Project,
         render_cache: crate::model::ClipCache::Auto,
-        ..Clip::default()
+        ..Clip::new(id)
     }
 }

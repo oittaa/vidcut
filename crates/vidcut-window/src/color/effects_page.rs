@@ -381,7 +381,6 @@ impl Run {
     }
 }
 
-#[derive(Default)]
 struct Away {
     clip: ClipId,
     at: f64,
@@ -2792,7 +2791,9 @@ impl Workspace {
         self.color.away = Some(Away {
             clip: c.id,
             at: n as f64,
-            ..Away::default()
+            run: None,
+            landing: None,
+            on: None,
         });
     }
 

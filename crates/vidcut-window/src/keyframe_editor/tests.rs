@@ -711,8 +711,9 @@ mod suite {
             "speed": { "sections": [{ "at": 0, "from": 0.0, "speed": -2.0 }] }
         }))
         .unwrap();
-        assert_eq!(retime_frame_at(&rev, rev.key_at(10.0)), 100.0);
-        assert_eq!(retime_frame_at(&rev, rev.key_at(15.0)), 90.0);
+        let held: Holder = rev.clone().into();
+        assert_eq!(retime_frame_at(&held, rev.key_at(10.0)), 100.0);
+        assert_eq!(retime_frame_at(&held, rev.key_at(15.0)), 90.0);
         assert_eq!(rev.source_at(10), 100);
         assert_eq!(rev.source_at(15), 90);
     }

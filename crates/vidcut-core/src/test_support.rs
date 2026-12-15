@@ -545,7 +545,7 @@ impl Fixture {
     }
 
     fn try_req(&mut self, req: Value) -> Result<Response> {
-        let env = Envelope::from_json(req).map_err(Error::usage)?;
+        let env = Envelope::from_json(req)?;
         self.editor.apply(env, &self.env, None)
     }
 

@@ -276,6 +276,7 @@ pub(super) struct Place<'a> {
 
 pub(super) struct Reader<'a> {
     pub fps: Rational,
+    pub next_clip: u64,
     pub base: Option<&'a Path>,
     pub(crate) unplayed: Vec<String>,
     pub titles: Vec<String>,
@@ -283,6 +284,12 @@ pub(super) struct Reader<'a> {
 }
 
 impl Reader<'_> {
+    fn new_clip(&mut self) -> ClipId {
+        let id = ClipId::new(self.next_clip);
+        self.next_clip += 1;
+        id
+    }
+
     pub(super) fn item(&mut self, item: &Value, place: &Place) -> Result<Option<ImportedClip>> {
         let plain = plain_reference(item);
         let stack = is_compound_stack(item);
@@ -314,27 +321,13 @@ impl Reader<'_> {
                 }
             }
         };
-        let mut clip = bare(item, place);
         let own = self.own(item).filter(|own| {
             own.video == place.video && own.compound.is_some() == stack && own.is_block() == block
         });
-        let mut out = ImportedClip {
-            key: place.key,
-            track: place.track.to_string(),
-            layer: place.layer,
-            own: own.is_some(),
-            named: false,
-            color: clip.color.clone(),
-            sources: editor_sources(item),
-            link: link_group(item),
-            title_from: None,
-            compound: stack.then(|| compound_of(item, self.fps)),
-            media: pace.media.clone(),
-            counted: pace.counted,
-            clip: clip.clone(),
-        };
-        let source;
-        match own {
+        let is_own = own.is_some();
+        let compound = stack.then(|| compound_of(item, self.fps));
+        let (mut named, mut link, mut counted) = (false, link_group(item), pace.counted);
+        let (clip, source) = match own {
             Some(mut own) => {
                 let meta = &item["metadata"][VIDCUT];
                 let skipped = meta["skipped"].as_f64().unwrap_or(0.0);
@@ -343,32 +336,42 @@ impl Reader<'_> {
                     Counted::ByTimecode => was,
                     Counted::InItem | Counted::InFile { .. } => pace.source,
                 };
-                repaced(
-                    &mut own,
-                    (was, now),
-                    clip.duration,
-                    time_effect.as_ref(),
-                    &pace,
-                );
-                (own.start, own.duration) = (clip.start, clip.duration);
+                repaced(&mut own, (was, now), place.len, time_effect.as_ref(), &pace);
+                (own.start, own.duration) = (place.start, place.len);
                 turned(&mut own, item["enabled"].as_bool().unwrap_or(true));
-                out.named = own.name.is_some() && own.name.as_deref() == item["name"].as_str();
-                if !out.named {
-                    own.name = given_name(item, out.compound.as_ref());
+                named = own.name.is_some() && own.name.as_deref() == item["name"].as_str();
+                if !named {
+                    own.name = given_name(item, compound.as_ref());
                 }
-                out.link = out.link.or(own.link.map(i64::from));
+                link = link.or(own.link.map(i64::from));
                 if !block {
-                    out.counted = Counted::InFile { skipped };
+                    counted = Counted::InFile { skipped };
                 }
-                source = now - skipped;
-                out.clip = own;
+                (own, now - skipped)
             }
             None => {
-                source = pace.source;
+                let mut clip = bare(item, place, self.new_clip());
                 paced(&mut clip, &pace, block);
-                out.clip = clip;
-                self.content(&mut out, item, effects, plain.filter(|_| !adjustment));
+                (clip, pace.source)
             }
+        };
+        let mut out = ImportedClip {
+            key: place.key,
+            track: place.track.to_string(),
+            layer: place.layer,
+            own: is_own,
+            named,
+            color: clip_color(item),
+            sources: editor_sources(item),
+            link,
+            title_from: None,
+            compound,
+            media: pace.media.clone(),
+            counted,
+            clip,
+        };
+        if !is_own {
+            self.content(&mut out, item, effects, plain.filter(|_| !adjustment));
         }
         (out.clip.link, out.clip.compound) = (None, None);
         out.clip.markers = clip_markers(item, source, self.fps);
@@ -500,7 +503,7 @@ fn carried(list: Vec<Value>, from: i64) -> Option<Effects> {
     })
 }
 
-fn bare(item: &Value, place: &Place) -> Clip {
+fn bare(item: &Value, place: &Place, id: ClipId) -> Clip {
     let name = item["name"].as_str().filter(|n| !n.is_empty());
     Clip {
         start: place.start,
@@ -511,7 +514,7 @@ fn bare(item: &Value, place: &Place) -> Clip {
         retime: ClipRetime::Project,
         color: clip_color(item),
         render_cache: ClipCache::Auto,
-        ..Clip::default()
+        ..Clip::new(id)
     }
 }
 

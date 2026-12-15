@@ -33,7 +33,6 @@ pub fn changeable(p: &Project, id: ClipId) -> Result<Clip> {
     Ok(c.clone())
 }
 
-#[derive(Default)]
 pub struct Stretch {
     pub lead: Clip,
     pub anchor: ClipId,

@@ -16,7 +16,7 @@ use vidcut_project::dirs::windows_absolute;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::lru::Lru;
 use vidcut_project::model::{
-    Album, Clip, ClipFilter, ColorGroup, Compound, Cue, Grade, Kept, Marker, Marks, Media,
+    Album, Clip, ClipFilter, ClipId, ColorGroup, Compound, Cue, Grade, Kept, Marker, Marks, Media,
     MediaPool, Memory, NextIds, OpenCompound, PathSample, Project, RenderJob, RenderRange,
     Settings, SharedNode, Speakers, Still, SubtitleStyle, SubtitleTrack, SyncGroup, TapeMarks,
     Timeline, TimelineSettings, Tool, Track, TrackKind, TrackView, Tracks, Transition,
@@ -1056,22 +1056,23 @@ fn load_project_from_conn(
     let mut clips_by: HashMap<(String, String), Vec<Clip>> = HashMap::new();
     {
         let mut stmt = conn
-            .prepare_cached("SELECT owner, track_id, data, start FROM clips ORDER BY start ASC")
+            .prepare_cached("SELECT owner, id, track_id, data, start FROM clips ORDER BY start ASC")
             .map_err(|e| sqlite_err(path, e))?;
         let mut rows = stmt.query([]).map_err(|e| sqlite_err(path, e))?;
         while let Some(r) = rows.next().map_err(|e| sqlite_err(path, e))? {
             let owner: String = r.get(0).map_err(|e| sqlite_err(path, e))?;
-            let track_id: String = r.get(1).map_err(|e| sqlite_err(path, e))?;
-            let raw: String = r.get(2).map_err(|e| sqlite_err(path, e))?;
+            let id: u64 = r.get(1).map_err(|e| sqlite_err(path, e))?;
+            let track_id: String = r.get(2).map_err(|e| sqlite_err(path, e))?;
+            let raw: String = r.get(3).map_err(|e| sqlite_err(path, e))?;
             let mut clip = decode_clip(
                 conn,
                 path,
-                &raw,
+                (ClipId::new(id), &raw),
                 &mut frame_cache,
                 &mut sample_cache,
                 blob_hashes,
             )?;
-            clip.start = r.get(3).map_err(|e| sqlite_err(path, e))?;
+            clip.start = r.get(4).map_err(|e| sqlite_err(path, e))?;
             clips_by.entry((owner, track_id)).or_default().push(clip);
         }
     }
@@ -1975,7 +1976,7 @@ fn encode_clip(
         ..clip.clone()
     };
     if !clip_has_heavy_blobs(clip) {
-        return serde_json::to_string(&light).map_err(json_err);
+        return serde_json::to_string(&without_id(&light)?).map_err(json_err);
     }
     let mut stab_hash = None;
     let mut sample_hashes = Vec::new();
@@ -2008,7 +2009,7 @@ fn encode_clip(
             }
         }
     }
-    let mut val = serde_json::to_value(&light).map_err(json_err)?;
+    let mut val = without_id(&light)?;
     if let Some(pic) = val.get_mut("picture").and_then(Value::as_object_mut) {
         if let Some(hash) = stab_hash
             && let Some(frames) = pic
@@ -2087,21 +2088,27 @@ fn load_arc_blob<T: DeserializeOwned>(
     Ok(arc)
 }
 
+fn without_id(clip: &Clip) -> Result<Value> {
+    let mut val = serde_json::to_value(clip).map_err(json_err)?;
+    if let Some(fields) = val.as_object_mut() {
+        fields.remove("id");
+    }
+    Ok(val)
+}
+
 fn decode_clip(
     conn: &Connection,
     path: &Path,
-    raw: &str,
+    (id, raw): (ClipId, &str),
     frame_cache: &mut HashMap<String, Arc<Vec<[f32; 8]>>>,
     sample_cache: &mut HashMap<String, Arc<Vec<PathSample>>>,
     blob_hashes: Option<&BlobHashCache>,
 ) -> Result<Clip> {
-    if !raw.contains("\"$blob\"") {
-        return serde_json::from_str(raw).map_err(|e| {
-            Error::invalid(format!("{} is not a vidcut project: {e}", path.display()))
-        });
-    }
     let mut val: Value = serde_json::from_str(raw)
         .map_err(|e| Error::invalid(format!("{} is not a vidcut project: {e}", path.display())))?;
+    if let Some(fields) = val.as_object_mut() {
+        fields.insert("id".into(), Value::from(id.number()));
+    }
     let mut stab_hash = None;
     let mut sample_hashes = Vec::new();
     if let Some(pic) = val.get_mut("picture").and_then(Value::as_object_mut) {

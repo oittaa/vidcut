@@ -1,7 +1,7 @@
 use crate::bridge::KeyframesState;
 use crate::bridge::PlayerId;
 use crate::inspector::Shape as Frame;
-use crate::inspector::shape;
+
 use crate::library::title_browser::LeftTab;
 use crate::number::slider;
 use crate::theme;
@@ -56,7 +56,7 @@ use super::model::{
 };
 
 impl Workspace {
-    pub(super) fn first_clip(&self, p: &Project) -> Option<Holder> {
+    pub(super) fn first_clip(&self, p: &Arc<Project>) -> Option<Holder> {
         let order = &self.snap.selection.order;
         order.iter().find_map(|id| Holder::of(p, id))
     }
@@ -119,7 +119,7 @@ impl Workspace {
             snap: shift.as_ref().and_then(|s| s.snap),
             ..base
         };
-        let frame = shape(&p, &clip);
+        let frame = clip.shape(&p);
         if self.keys.tray_graph {
             let h = ui.available_height();
             let size = vec2(ui.available_width(), h);
@@ -208,7 +208,7 @@ impl Workspace {
     }
 
     pub(super) fn name_row(&self, ui: &mut egui::Ui, p: &Project, clip: &Holder, plot: Plot) {
-        let name = p.clip_name(clip).unwrap_or_default();
+        let name = clip.name(p);
         let (rect, _) = row(ui, GROUP_H, plot, |ui| {
             ui.add(egui::Label::new(RichText::new(name).small().strong()).truncate());
         });
@@ -280,7 +280,7 @@ impl Workspace {
             .then(|| self.keys.shown_shift(ui, &clip, &all_lanes))
             .flatten();
         let (lo, hi) = self.keys.view.unwrap_or_else(|| clip_span(&clip));
-        let frame = shape(&p, &clip);
+        let frame = clip.shape(&p);
         let area = ui.available_rect_before_wrap();
         let label = if self.keys.names_off { 0.0 } else { LABEL };
         let width = (area.width() - lead(label, ui.spacing().item_spacing.x)).max(48.0);
@@ -880,7 +880,7 @@ impl Workspace {
                 let names: Vec<&str> = names.iter().map(String::as_str).collect();
                 let name = self
                     .project_shared()
-                    .and_then(|p| p.clip_name(&t.clip))
+                    .map(|p| t.clip.name(&p))
                     .unwrap_or_default();
                 let keyframes = if count == 1 { "keyframe" } else { "keyframes" };
                 self.keys.deleting = Some(Deleting {
@@ -942,7 +942,7 @@ impl Workspace {
         view: (f64, f64),
         play: i64,
     ) {
-        let name = p.clip_name(clip).unwrap_or_default();
+        let name = clip.name(p);
         let (whole_lo, whole_hi) = clip_span(clip);
         let length = whole_hi - whole_lo;
         let most = (length / LEAST_FRAMES).max(1.0);
@@ -1480,7 +1480,7 @@ impl crate::keyframe_editor::Editor {
         }
         let span = plot.hi - plot.lo;
         let at = plot.lo + f64::from((pos.x - left) / plot.width) * span;
-        let longest = ((clip.end() - clip.start) as f64 * 20.0).max(100.0);
+        let longest = ((clip.end() - clip.start()) as f64 * 20.0).max(100.0);
         let next = (span / f64::from(zoom)).clamp(LEAST_FRAMES, longest);
         let k = next / span;
         let by = -f64::from(pan) / f64::from(plot.width) * next;

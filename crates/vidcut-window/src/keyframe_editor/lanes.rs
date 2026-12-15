@@ -7,30 +7,29 @@ use vidcut_project::effect_keys::Keyed;
 use vidcut_project::generators;
 use vidcut_project::keyframes::{PictureValue, keep_repeats};
 use vidcut_project::model::{
-    Clip, EffectParam, Generator, KeyParam, KeyRepeat, Keyframe, LowerThirdLine, Picture, Project,
+    EffectParam, Generator, KeyParam, KeyRepeat, Keyframe, LowerThirdLine, Picture, Project,
 };
 
 use super::model::{
     Axis, GROUPS, Group, HIT, Holder, Lane, Plot, Shift, Shown, TimeMap, effect_name, group_of,
-    is_cue, paired, speed_keys, takes_speed,
+    is_cue, paired, takes_speed,
 };
-use vidcut_project::lookup::picture::has_picture;
 
-pub(super) fn retime_frame_at(clip: &Clip, source: f64) -> f64 {
+pub(super) fn retime_frame_at(clip: &Holder, source: f64) -> f64 {
     let pace = clip.pace();
-    let k = clip.time_of(source) - clip.start as f64;
+    let k = clip.time_of(source) - clip.start() as f64;
     let x = pace.skip as f64 + k;
     let pos = if pace.map.len() == 1 && pace.map[0].speed < 0.0 {
         pace.position(x + 1.0)
     } else {
         pace.position(x)
     };
-    clip.source_in as f64 + pos - pace.shown() as f64
+    clip.source_in() as f64 + pos - pace.shown() as f64
 }
 
-pub(super) fn retime_speed_at(clip: &Clip, source: f64, legacy: bool) -> f64 {
+pub(super) fn retime_speed_at(clip: &Holder, source: f64, legacy: bool) -> f64 {
     let pace = clip.pace();
-    let k = clip.time_of(source) - clip.start as f64;
+    let k = clip.time_of(source) - clip.start() as f64;
     let x = pace.skip as f64 + k;
     if legacy {
         pace.section_speed(x)
@@ -39,8 +38,8 @@ pub(super) fn retime_speed_at(clip: &Clip, source: f64, legacy: bool) -> f64 {
     }
 }
 
-pub(super) fn retime_frame_keys(clip: &Clip) -> Vec<Keyframe> {
-    speed_keys(clip)
+pub(super) fn retime_frame_keys(clip: &Holder) -> Vec<Keyframe> {
+    clip.speed_keys()
         .into_iter()
         .map(|k| Keyframe {
             value: retime_frame_at(clip, k.frame as f64),
@@ -49,9 +48,9 @@ pub(super) fn retime_frame_keys(clip: &Clip) -> Vec<Keyframe> {
         .collect()
 }
 
-pub(super) fn speed_segments(clip: &Clip) -> Vec<(usize, f64, f64, f64)> {
+pub(super) fn speed_segments(clip: &Holder) -> Vec<(usize, f64, f64, f64)> {
     let pace = clip.pace();
-    let start = clip.start as f64;
+    let start = clip.start() as f64;
     let end = clip.end() as f64;
     let mut out = Vec::new();
     for (i, s) in pace.map.iter().enumerate() {
@@ -67,7 +66,7 @@ pub(super) fn speed_segments(clip: &Clip) -> Vec<(usize, f64, f64, f64)> {
     out
 }
 
-pub(super) fn speed_section_at(clip: &Clip, t: f64) -> Option<(usize, i64, f64)> {
+pub(super) fn speed_section_at(clip: &Holder, t: f64) -> Option<(usize, i64, f64)> {
     for (i, a, b, speed) in speed_segments(clip) {
         if t >= a && t <= b {
             let mid = ((a + b) * 0.5).floor() as i64;
@@ -78,8 +77,8 @@ pub(super) fn speed_section_at(clip: &Clip, t: f64) -> Option<(usize, i64, f64)>
     None
 }
 
-pub(super) fn clip_is_retimed(clip: &Clip) -> bool {
-    clip.speed.as_ref().is_some_and(|s| {
+pub(super) fn clip_is_retimed(clip: &Holder) -> bool {
+    clip.speed().is_some_and(|s| {
         s.sections.len() > 1
             || s.sections
                 .first()
@@ -90,7 +89,7 @@ pub(super) fn clip_is_retimed(clip: &Clip) -> bool {
 pub(super) fn curve_ends_for(
     param: KeyParam,
     rows: &[Shown],
-    clip: &Clip,
+    clip: &Holder,
     speed_drag: Option<(usize, i64, f64)>,
 ) -> (f64, f64) {
     match param {
@@ -101,7 +100,7 @@ pub(super) fn curve_ends_for(
                 lo = lo.min(v);
                 hi = hi.max(v);
             };
-            push(retime_frame_at(clip, clip.key_at(clip.start as f64)));
+            push(retime_frame_at(clip, clip.key_at(clip.start() as f64)));
             push(retime_frame_at(clip, clip.key_at(clip.end() as f64)));
             for row in rows {
                 push(row.key.value);
@@ -133,7 +132,7 @@ pub(super) fn curve_ends_for(
     }
 }
 
-pub(super) fn curve_ends(rows: &[Shown], clip: &Clip) -> (f64, f64) {
+pub(super) fn curve_ends(rows: &[Shown], clip: &Holder) -> (f64, f64) {
     let (lo, hi) = value_ends(rows);
     let last = clip.key_at(clip.end() as f64);
     let keys: Vec<&Keyframe> = rows.iter().map(|r| &r.key).collect();
@@ -183,20 +182,20 @@ pub(super) fn value_ends(rows: &[Shown]) -> (f64, f64) {
     }
 }
 
-pub(super) fn clip_span(clip: &Clip) -> (f64, f64) {
-    let lo = clip.start as f64;
+pub(super) fn clip_span(clip: &Holder) -> (f64, f64) {
+    let lo = clip.start() as f64;
     (lo, (clip.end() as f64).max(lo + 1.0))
 }
 
-pub(super) fn clip_band(map: TimeMap, clip: &Clip, rect: Rect) -> Rect {
-    let a = map.x(clip.start as f64).max(rect.left());
+pub(super) fn clip_band(map: TimeMap, clip: &Holder, rect: Rect) -> Rect {
+    let a = map.x(clip.start() as f64).max(rect.left());
     let b = map.x(clip.end() as f64).min(rect.right());
     Rect::from_x_y_ranges(a..=b.max(a), rect.y_range())
 }
 
 pub(super) fn lanes_of(p: Option<&Project>, clip: &Holder, keyed_only: bool) -> Vec<Lane> {
     let mut out = Vec::new();
-    if let Some(Generator::FourColorGradient(g)) = &clip.generator {
+    if let Some(Generator::FourColorGradient(g)) = clip.generator() {
         for (param, axis) in [
             (KeyParam::CenterX, generators::Axis::X),
             (KeyParam::CenterY, generators::Axis::Y),
@@ -211,8 +210,8 @@ pub(super) fn lanes_of(p: Option<&Project>, clip: &Holder, keyed_only: bool) -> 
             }
         }
     }
-    if has_picture(clip) {
-        let picture = clip.picture.clone().unwrap_or_default();
+    if clip.has_picture() {
+        let picture = clip.picture().cloned().unwrap_or_default();
         for v in PictureValue::TRACKS {
             if v == PictureValue::Anchor && is_cue(clip) {
                 continue;
@@ -234,7 +233,7 @@ pub(super) fn lanes_of(p: Option<&Project>, clip: &Holder, keyed_only: bool) -> 
             }
         }
     }
-    if let Some(t) = &clip.title {
+    if let Some(t) = clip.title() {
         let high = t.upper_view();
         let lines = match &t.upper {
             Some(_) => vec![
@@ -266,8 +265,11 @@ pub(super) fn lanes_of(p: Option<&Project>, clip: &Holder, keyed_only: bool) -> 
             }
         }
     }
-    let speed = speed_keys(clip);
-    if !is_cue(clip) && takes_speed(p, clip) && (!keyed_only || !speed.is_empty()) {
+    let speed = clip.speed_keys();
+    if !is_cue(clip)
+        && clip.clip().is_some_and(|c| takes_speed(p, c))
+        && (!keyed_only || !speed.is_empty())
+    {
         out.push(Lane {
             param: KeyParam::RetimeFrame,
             keys: retime_frame_keys(clip),
@@ -279,18 +281,14 @@ pub(super) fn lanes_of(p: Option<&Project>, clip: &Holder, keyed_only: bool) -> 
             extra: Vec::new(),
         });
     }
-    if let Some(audio) = clip.audio.as_ref().filter(|a| !keyed_only || a.is_keyed()) {
+    if let Some(audio) = clip.audio().filter(|a| !keyed_only || a.is_keyed()) {
         out.push(Lane {
             param: KeyParam::Volume,
             keys: audio.gain_keys.clone(),
             extra: Vec::new(),
         });
     }
-    if let Some(audio) = clip
-        .audio
-        .as_ref()
-        .filter(|a| !keyed_only || a.is_pan_keyed())
-    {
+    if let Some(audio) = clip.audio().filter(|a| !keyed_only || a.is_pan_keyed()) {
         out.push(Lane {
             param: KeyParam::Pan,
             keys: audio.pan_keys.clone(),
@@ -349,7 +347,7 @@ pub(super) fn param_menu<C: Borrow<Holder>>(
                 params.push(lane.param);
             }
         }
-        let count = clip.picture.as_ref().map_or(0, |p| p.effects.len());
+        let count = clip.picture().map_or(0, |p| p.effects.len());
         for n in 0..count {
             let params: Vec<KeyParam> = lanes
                 .iter()
@@ -401,7 +399,7 @@ pub(super) fn lane_from(picture: &Picture, v: PictureValue) -> Lane {
     Lane { param, keys, extra }
 }
 
-pub(super) fn lane_items(clip: &Clip, lanes: &[&Lane]) -> Vec<(KeyParam, i64, i64)> {
+pub(super) fn lane_items(clip: &Holder, lanes: &[&Lane]) -> Vec<(KeyParam, i64, i64)> {
     lanes
         .iter()
         .flat_map(|lane| {

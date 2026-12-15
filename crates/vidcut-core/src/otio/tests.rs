@@ -1412,11 +1412,10 @@ fn compound_markers_roundtrip_through_otio_without_becoming_outer_markers() {
 fn compound_start_tc_round_trips_in_otio_with_zero_based_source_range() {
     let mut f = Fixture::new(&[(4.0, true)]);
     let a = f.append("m1", 0, 50);
-    let r = f.ok(req(
+    f.ok(req(
         "edit.compound",
         json!({"clips": [a], "start_tc": "01:02:03:04"}),
     ));
-    let id = ClipId::deserialize(&r.result["clips"][0]).unwrap();
     let doc = written(&f);
     let stack = &doc["tracks"]["children"][0]["children"][0];
     assert_eq!(stack["source_range"]["start_time"]["value"], json!(0.0));
@@ -1442,7 +1441,6 @@ fn compound_start_tc_round_trips_in_otio_with_zero_based_source_range() {
     );
     f2.ok(req("compound.open", json!({"clip": imported_id})));
     assert_eq!(f2.editor.project().timecode(0), "01:02:03:04");
-    assert_ne!(id, ClipId::default());
 }
 
 #[test]

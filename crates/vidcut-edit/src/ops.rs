@@ -362,7 +362,7 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
         enabled: true,
         retime: vidcut_project::model::ClipRetime::Project,
         render_cache: vidcut_project::model::ClipCache::Auto,
-        ..Clip::default()
+        ..Clip::new(id)
     };
     grade_versions::for_new_clip(p, &mut c);
     Ok(c)

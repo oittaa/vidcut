@@ -6,6 +6,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::area::{ExportCommand, ProjectCommand, Request};
+use vidcut_project::model::ClipId;
+use vidcut_project::{Error, ErrorCode};
 
 /// One value or a list (`"c1"` or `["c1", "c2"]`).
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
@@ -163,21 +165,40 @@ fn past_exact(v: &serde_json::Value) -> Option<&serde_json::Number> {
     }
 }
 
-fn batch(params: serde_json::Value) -> Result<Request, String> {
+fn unreadable(method: &str, e: &serde_json::Error) -> Error {
+    let text = e.to_string();
+    match ClipId::is_not_found(&text) {
+        true => Error::not_found(text),
+        false => Error::usage(format!("invalid params for {method}: {text}")),
+    }
+}
+
+fn batch(params: serde_json::Value) -> vidcut_project::Result<Request> {
     let Batch { commands, label } =
-        serde_json::from_value(params).map_err(|e| format!("invalid params for apply: {e}"))?;
+        serde_json::from_value(params).map_err(|e| unreadable("apply", &e))?;
     let commands = commands
         .into_iter()
         .enumerate()
-        .map(|(i, command)| batched(command).map_err(|e| format!("entry {}: {e}", i + 1)))
+        .map(|(i, command)| {
+            let method = command["method"].as_str().unwrap_or_default().to_owned();
+            batched(command).map_err(|e| {
+                let entry = match e.code {
+                    ErrorCode::NotFound => format!("entry {} ({method})", i + 1),
+                    _ => format!("entry {}", i + 1),
+                };
+                Error::new(e.code, format!("{entry}: {}", e.message))
+            })
+        })
         .collect::<Result<_, _>>()?;
     Ok(Request::Project(ProjectCommand::Apply { commands, label }))
 }
 
-fn batched(command: serde_json::Value) -> Result<Request, String> {
+fn batched(command: serde_json::Value) -> vidcut_project::Result<Request> {
     let envelope = Envelope::from_json(command)?;
     if envelope.if_rev.is_some() || envelope.dry_run {
-        return Err("put dry_run and if_rev on apply, not on its commands".into());
+        return Err(Error::usage(
+            "put dry_run and if_rev on apply, not on its commands",
+        ));
     }
     Ok(envelope.request)
 }
@@ -194,9 +215,14 @@ impl Request {
         }
     }
 
-    pub fn from_parts(method: &str, params: Option<serde_json::Value>) -> Result<Self, String> {
+    pub fn from_parts(
+        method: &str,
+        params: Option<serde_json::Value>,
+    ) -> vidcut_project::Result<Self> {
         let Some(known) = method_params().get(method) else {
-            return Err(format!("unknown method {method:?}; see `vidcut schema`"));
+            return Err(Error::usage(format!(
+                "unknown method {method:?}; see `vidcut schema`"
+            )));
         };
         let params = match params {
             None | Some(serde_json::Value::Null) => serde_json::json!({}),
@@ -209,22 +235,22 @@ impl Request {
                 .map(|(key, _)| key.as_str())
                 .collect();
             if !unknown.is_empty() {
-                return Err(format!(
+                return Err(Error::usage(format!(
                     "unknown parameter(s) {} for {method}; see `vidcut schema {method}`",
                     unknown.join(", ")
-                ));
+                )));
             }
         }
         if let Some(n) = past_exact(&params) {
-            return Err(format!(
+            return Err(Error::usage(format!(
                 "invalid params for {method}: the number {n} is too large"
-            ));
+            )));
         }
         if method == "apply" {
             return batch(params);
         }
         Self::parsed(serde_json::json!({ "method": method, "params": params }))
-            .map_err(|e| format!("invalid params for {method}: {e}"))
+            .map_err(|e| unreadable(method, &e))
     }
 
     pub fn is_live(&self) -> bool {
@@ -332,18 +358,20 @@ impl Envelope {
         }
     }
 
-    pub fn from_json(value: serde_json::Value) -> Result<Self, String> {
+    pub fn from_json(value: serde_json::Value) -> vidcut_project::Result<Self> {
         let serde_json::Value::Object(mut obj) = value else {
-            return Err("a request must be a JSON object with \"method\"".into());
+            return Err(Error::usage(
+                "a request must be a JSON object with \"method\"",
+            ));
         };
         let method = obj
             .remove("method")
             .and_then(|m| m.as_str().map(str::to_string))
-            .ok_or("missing \"method\"")?;
+            .ok_or_else(|| Error::usage("missing \"method\""))?;
         let client = match obj.remove("client") {
             Some(v) => Some(
                 serde_json::from_value::<Client>(v)
-                    .map_err(|e| format!("client: {e}"))
+                    .map_err(|e| Error::usage(format!("client: {e}")))
                     .map(|c| Client::new(c.kind, c.name))?,
             ),
             None => None,
@@ -358,11 +386,16 @@ impl Envelope {
             })
         };
         let if_rev = match take("if_rev") {
-            Some(v) => Some(v.as_u64().ok_or("if_rev must be a non-negative integer")?),
+            Some(v) => Some(
+                v.as_u64()
+                    .ok_or_else(|| Error::usage("if_rev must be a non-negative integer"))?,
+            ),
             None => None,
         };
         let dry_run = match take("dry_run") {
-            Some(v) => v.as_bool().ok_or("dry_run must be a boolean")?,
+            Some(v) => v
+                .as_bool()
+                .ok_or_else(|| Error::usage("dry_run must be a boolean"))?,
             None => false,
         };
         Ok(Self {

@@ -1849,6 +1849,16 @@ fn our_str(item: &Value, key: &str) -> Option<String> {
     item["metadata"][VIDCUT][key].as_str().map(String::from)
 }
 
+fn last_written_clip(v: &Value) -> u64 {
+    let here = ClipId::deserialize(&v["metadata"][VIDCUT]["clip"]["id"]).map_or(0, ClipId::number);
+    let inner = match v {
+        Value::Object(map) => map.values().map(last_written_clip).max(),
+        Value::Array(list) => list.iter().map(last_written_clip).max(),
+        _ => None,
+    };
+    here.max(inner.unwrap_or(0))
+}
+
 pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
     let tl = find_timeline(doc).ok_or_else(|| Error::usage("no Timeline in this OTIO file"))?;
     let tracks: Vec<&Value> = tl["tracks"]["children"]
@@ -1860,6 +1870,7 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
     let start_tc = time(&tl["global_start_time"]).map_or(0, |(v, r)| frames(v, r, fps));
     let mut reader = clip::Reader {
         fps,
+        next_clip: last_written_clip(tl) + 1,
         base,
         unplayed: Vec::new(),
         titles: Vec::new(),

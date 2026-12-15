@@ -61,7 +61,6 @@ impl Ask {
             move || {
                 let mut going = |_| !halt.load(Ordering::Relaxed);
                 let result = envelope
-                    .map_err(Error::internal)
                     .and_then(|e| live.call(e, Origin::Gui { drag: false }, None, &mut going));
                 *out.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
                 ctx.request_repaint();

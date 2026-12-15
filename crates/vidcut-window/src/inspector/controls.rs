@@ -62,6 +62,15 @@ pub(super) fn rate(p: &Project, c: &Clip) -> f64 {
         .as_f64()
 }
 
+pub(crate) fn plain_shape(p: &Project) -> Shape {
+    let frame = [f64::from(p.width().max(1)), f64::from(p.height().max(1))];
+    Shape {
+        frame,
+        mapped: frame,
+        crop: frame,
+    }
+}
+
 pub(crate) fn shape(p: &Project, c: &Clip) -> Shape {
     let (w, h) = (p.width().max(1), p.height().max(1));
     let frame = [f64::from(w), f64::from(h)];
@@ -153,7 +162,7 @@ pub(super) type Lists<'a> = (&'a [Chosen], &'a [Sound], &'a [Paced]);
 
 pub(super) type Pace = (f64, i64);
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub(super) struct Paced {
     pub(super) id: ClipId,
     pub(super) stored: Pace,

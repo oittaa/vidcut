@@ -9,7 +9,6 @@ use super::{Source, make_clip, new_sound_track, put, track_above};
 use vidcut_project::lookup::titles::default_length;
 use vidcut_project::lookup::unlocked;
 
-#[derive(Default)]
 pub struct Placed {
     pub clip: ClipId,
     pub track: String,

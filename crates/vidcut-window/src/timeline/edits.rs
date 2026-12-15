@@ -301,7 +301,7 @@ pub(super) fn apply_all(
         if alone {
             workspace::alone(&method, &mut c["params"]);
         }
-        Request::from_parts(&method, Some(c["params"].take())).map_err(vidcut_project::Error::usage)
+        Request::from_parts(&method, Some(c["params"].take()))
     };
     let commands = commands(trims, ripple).into_iter().map(command);
     bridge::ask().preview(p, &commands.collect::<Result<Vec<_>, _>>()?)

@@ -816,7 +816,7 @@ pub(super) fn place_imported(
         if !fits {
             continue;
         }
-        clip.id = match keep_ids && clip.id != ClipId::default() && taken_clips.insert(clip.id) {
+        clip.id = match keep_ids && c.own && taken_clips.insert(clip.id) {
             true => clip.id,
             false => p.alloc_clip_id(),
         };

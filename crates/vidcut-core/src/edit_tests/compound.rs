@@ -1825,8 +1825,8 @@ fn placing_one_frame_high_fps_compound_on_lower_fps_refuses_zero_duration() {
 #[test]
 fn cross_project_paste_allocates_fresh_compound_id_without_future_collision() {
     let mut a = Fixture::new(&[(4.0, true)]);
-    let mut last = ClipId::default();
-    for _ in 0..11 {
+    let mut last = a.append("m1", 0, 10);
+    for _ in 1..11 {
         last = a.append("m1", 0, 10);
     }
     let hosts = nest(&mut a, &[last]);
