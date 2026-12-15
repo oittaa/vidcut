@@ -1856,6 +1856,10 @@ fn last_written_clip(v: &Value) -> u64 {
     here.max(inner.unwrap_or(0))
 }
 
+fn too_large() -> Error {
+    Error::invalid("a clip id in this OTIO file is too large")
+}
+
 pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
     let tl = find_timeline(doc).ok_or_else(|| Error::usage("no Timeline in this OTIO file"))?;
     let tracks: Vec<&Value> = tl["tracks"]["children"]
@@ -1867,7 +1871,7 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
     let start_tc = time(&tl["global_start_time"]).map_or(0, |(v, r)| frames(v, r, fps));
     let mut reader = clip::Reader {
         fps,
-        next_clip: last_written_clip(tl) + 1,
+        next_clip: (last_written_clip(&tl["tracks"]).checked_add(1)).ok_or_else(too_large)?,
         base,
         unplayed: Vec::new(),
         titles: Vec::new(),

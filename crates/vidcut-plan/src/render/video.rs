@@ -321,6 +321,7 @@ impl Smooth {
         }
         placed.extend((self.mode.is_some() || self.clear).then(|| Placed {
             clip: None,
+            transition: None,
             picture: Picture {
                 composite_mode: self.mode,
                 ..Picture::default()
@@ -376,6 +377,8 @@ pub struct CacheFrames {
 pub struct Placed {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clip: Option<ClipId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transition: Option<String>,
     pub picture: Picture,
     /// How much larger the scaling of its clip makes its picture than the
     /// fit into the frame, `[x, y]` across and down, about the middle of
@@ -685,6 +688,7 @@ impl Placed {
     pub fn after(&self, k: i64) -> Self {
         Self {
             clip: self.clip,
+            transition: self.transition.clone(),
             picture: self.picture.clone(),
             mapped: self.mapped,
             run: self.run.map(|r| r.after(k)),
@@ -715,6 +719,7 @@ impl Placed {
         }
         std::borrow::Cow::Owned(Self {
             clip: self.clip,
+            transition: self.transition.clone(),
             picture: Picture {
                 effects: self.picture.effects.clone(),
                 grade: self.picture.grade.clone(),

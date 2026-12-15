@@ -284,10 +284,10 @@ pub(super) struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    fn new_clip(&mut self) -> ClipId {
+    fn new_clip(&mut self) -> Result<ClipId> {
         let id = ClipId::new(self.next_clip);
-        self.next_clip += 1;
-        id
+        self.next_clip = self.next_clip.checked_add(1).ok_or_else(super::too_large)?;
+        Ok(id)
     }
 
     pub(super) fn item(&mut self, item: &Value, place: &Place) -> Result<Option<ImportedClip>> {
@@ -350,7 +350,7 @@ impl Reader<'_> {
                 (own, now - skipped)
             }
             None => {
-                let mut clip = bare(item, place, self.new_clip());
+                let mut clip = bare(item, place, self.new_clip()?);
                 paced(&mut clip, &pace, block);
                 (clip, pace.source)
             }

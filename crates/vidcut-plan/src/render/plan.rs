@@ -182,8 +182,8 @@ impl RenderPlan {
             .iter()
             .flat_map(VideoPiece::layers)
             .flat_map(|(layer, _)| layer.placed())
-            .find(|p| p.picture.composition.as_ref().is_some_and(|c| !c.shows()))
-            .and_then(|p| p.clip)
+            .filter(|p| p.picture.composition.as_ref().is_some_and(|c| !c.shows()))
+            .find_map(|p| p.clip)
     }
 
     pub fn changes_light(&self) -> bool {

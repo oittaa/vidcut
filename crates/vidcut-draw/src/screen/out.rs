@@ -1479,6 +1479,7 @@ mod tests {
         }
         let placed = [vec![vidcut_plan::render::Placed {
             clip: Some(ClipId::new(1)),
+            transition: None,
             picture: vidcut_project::model::Picture {
                 grade: Some(grade),
                 ..Default::default()

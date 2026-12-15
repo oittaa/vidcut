@@ -262,10 +262,10 @@ struct Step {
     anchor: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Hash)]
+#[derive(Debug, Clone, PartialEq, Hash)]
 enum Kind {
     Title,
-    Node,
+    Node(String),
 }
 
 #[derive(Debug)]
@@ -352,8 +352,8 @@ impl Typing {
         Self::of(Kind::Title, Some(part), clip, press)
     }
 
-    pub(super) fn node(clip: ClipId, press: Option<Pos2>) -> Self {
-        Self::of(Kind::Node, None, clip, press)
+    pub(super) fn node(clip: ClipId, node: &str, press: Option<Pos2>) -> Self {
+        Self::of(Kind::Node(node.to_string()), None, clip, press)
     }
 
     fn of(kind: Kind, part: Option<TitlePart>, clip: ClipId, press: Option<Pos2>) -> Self {
@@ -680,7 +680,7 @@ impl Typing {
         outline: [Pos2; 4],
         area: Option<Rect>,
     ) -> (Option<String>, bool) {
-        let id = ui.scope_id().with(("title-text", self.kind, self.clip));
+        let id = ui.scope_id().with(("title-text", &self.kind, self.clip));
         let over = Rect::from_points(&outline).expand(CARET * 2.0);
         let resp = ui.interact(area.unwrap_or(over), id, Sense::click_and_drag());
         if resp.hover_pos().is_some_and(|p| over.contains(p)) {
@@ -725,7 +725,7 @@ impl Typing {
         let ends = laid.caret_ends(self.caret);
         match self.kind {
             Kind::Title => self.paint_title(ui, &painter, laid, ends),
-            Kind::Node => {
+            Kind::Node(_) => {
                 laid.brackets(&painter, self.range(), Stroke::new(CARET / 2.0, BRACKET));
                 painter.line_segment(ends, Stroke::new(CARET, Color32::WHITE));
                 let top = Rect::from_center_size(ends[0], Vec2::splat(CARET * 2.5));

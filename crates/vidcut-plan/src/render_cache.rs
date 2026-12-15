@@ -527,6 +527,7 @@ fn plain_placed(p: &mut Placed, how: &mut Plain, one: bool) {
         }
         None => p.clip = None,
     }
+    p.transition = None;
     p.hold(one);
     let follows = !one && (p.follow.is_some() || !p.effect_follows.is_empty());
     if p.ready && !follows {

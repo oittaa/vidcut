@@ -23,6 +23,7 @@ fn render_comp_16(
     );
     let placed = [vec![vidcut_plan::render::Placed {
         clip: Some(ClipId::new(1)),
+        transition: None,
         picture: Picture {
             composition: Some(comp),
             ..Picture::default()
