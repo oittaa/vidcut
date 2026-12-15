@@ -59,9 +59,11 @@ pub(crate) fn run(saved: bool, keep_downloads: bool, dry_run: bool) -> Result<Va
     let (dirs, keep) = resolved(dirs, keep);
     let (removed, kept) = plan(&dirs, &keep)?;
     if !dry_run {
+        vidcut_log::new_file();
         for path in &removed {
             remove(path)?;
         }
+        vidcut_log::new_file();
     }
     Ok(json!({ "removed": removed, "kept": kept }))
 }

@@ -1641,4 +1641,4 @@ These facts come from imports in Resolve Studio 21.1.1, by hand and through its 
 - **ggml's Vulkan backend on a Windows without the Vulkan loader:**
   - Where `vulkan-1.dll` is missing, `transcribe::start` starts the CPU backend alone (`init_backends_with`).
 - **transcribe.cpp and ggml log to stderr** until a program says otherwise.
-  - `transcribe::init` turns that off, unless `VIDCUT_DEBUG` is set.
+  - `transcribe::start` sends their messages to the log of vidcut instead.

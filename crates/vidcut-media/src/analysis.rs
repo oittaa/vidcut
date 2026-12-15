@@ -370,7 +370,7 @@ fn stats_on(
         let handle = |decoded: &frame::Video| -> Result<()> {
             if !std::mem::replace(&mut told, true) {
                 let on = crate::decode::decoded_on(decoded, gpu);
-                vidcut_project::debug!("decoding", "{}: scene analysis on {on}", path.display());
+                vidcut_log::debug!("{}: scene analysis on {on}", path.display());
                 if gpu.is_some() && crate::decode::decoder_of(decoded).is_none() {
                     refused = true;
                     return Err(Error::Invalid("decoded in memory".into()));

@@ -186,9 +186,8 @@ fn start(dir: &Path, runtime: &Runtime) -> Result<()> {
     }
     transcribe_cpp_sys::load(&home.join(runtime.library))
         .map_err(|e| Error::Invalid(format!("transcribe.cpp's library: {e}")))?;
-    if !vidcut_project::debug() {
-        tc::disable_logging();
-    }
+    // SAFETY: sets the library's callback, which it calls with each message.
+    unsafe { transcribe_cpp_sys::transcribe_log_set(Some(library_said), std::ptr::null_mut()) };
     let allowed = match vulkan_loader() {
         true => tc::BackendMask::ALL,
         false => tc::BackendMask::CPU,
@@ -1125,6 +1124,45 @@ pub fn transcribe(plan: &RenderPlan, asked: &Asked, options: &Options) -> Result
 
 fn transcript_clock(secs: f64) -> String {
     vidcut_project::subtitles::clock(secs, '.')
+}
+
+const LIBRARY: &str = "transcribe_cpp";
+
+thread_local! {
+    static LIBRARY_LINE: std::cell::RefCell<vidcut_log::Lines> =
+        const { std::cell::RefCell::new(vidcut_log::Lines::new()) };
+}
+
+unsafe extern "C" fn library_said(
+    level: transcribe_cpp_sys::transcribe_log_level,
+    text: *const std::ffi::c_char,
+    _: *mut std::ffi::c_void,
+) {
+    use transcribe_cpp_sys::transcribe_log_level as L;
+    use vidcut_log::Level;
+    let at = match level {
+        L::TRANSCRIBE_LOG_LEVEL_ERROR => Some(Level::ERROR),
+        L::TRANSCRIBE_LOG_LEVEL_WARN => Some(Level::WARN),
+        L::TRANSCRIBE_LOG_LEVEL_INFO => Some(Level::INFO),
+        L::TRANSCRIBE_LOG_LEVEL_DEBUG => Some(Level::DEBUG),
+        L::TRANSCRIBE_LOG_LEVEL_CONT => None,
+        _ => return,
+    };
+    if text.is_null() {
+        return;
+    }
+    // SAFETY: the library gives a NUL-ended text that lasts for this call.
+    let piece = unsafe { std::ffi::CStr::from_ptr(text) }.to_string_lossy();
+    let done = LIBRARY_LINE.try_with(|l| {
+        let mut l = l.try_borrow_mut().ok()?;
+        let at = at.or(l.level()).unwrap_or(Level::INFO);
+        l.add(at, &piece)
+    });
+    if let Ok(Some((level, line))) = done
+        && vidcut_log::wanted!(level, target: LIBRARY)
+    {
+        vidcut_log::at!(level, target: LIBRARY, "{line}");
+    }
 }
 
 #[cfg(test)]

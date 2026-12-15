@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -798,7 +799,7 @@ fn ms(d: Duration) -> f64 {
     d.as_secs_f64() * 1e3
 }
 
-pub fn check_sharing() -> Result<()> {
+pub fn check_sharing(report: &mut dyn Write) -> Result<()> {
     use vidcut_media::card::held::{self, Depth, Held, RGBAF32};
     use wgpu::util::DeviceExt;
     const SIZE: (u32, u32) = (3840, 2160);
@@ -807,11 +808,16 @@ pub fn check_sharing() -> Result<()> {
     let on = vidcut_media::card::offscreen().map_err(Error::Invalid)?;
     let (device, queue) = on.card.handles();
     let info = &on.adapter;
-    println!(
+    writeln!(
+        report,
         "share: one {}x{} float picture, values {} to {}",
         SIZE.0, SIZE.1, -LEVELS[3], LEVELS[3]
-    );
-    println!("drawing device: {:?} on {}", info.backend, info.name);
+    )?;
+    writeln!(
+        report,
+        "drawing device: {:?} on {}",
+        info.backend, info.name
+    )?;
     if !vidcut_media::card::shared::possible(device) {
         return Err(failed("the drawing device can't share memory"));
     }
@@ -846,10 +852,11 @@ pub fn check_sharing() -> Result<()> {
         vidcut_media::card::device("vidcut share check", vidcut_media::gpus::in_use().as_ref())
             .map_err(Error::Invalid)?;
     let viewer_info = adapter.get_info();
-    println!(
+    writeln!(
+        report,
         "viewer device:  {:?} on {}",
         viewer_info.backend, viewer_info.name
-    );
+    )?;
     let up = viewer.create_buffer(&wgpu::BufferDescriptor {
         label: Some("vidcut share check"),
         size: bytes.len() as u64,
@@ -891,19 +898,21 @@ pub fn check_sharing() -> Result<()> {
     let imported = imported.ok_or_else(|| failed("no shared picture"))?;
     let back = Held::new(imported, (&viewer, &viewer_queue), 0).read(bytes.len())?;
     let (memory, shared) = (best(&memory), best(&shared));
-    println!(
+    writeln!(
+        report,
         "through memory: {:.1} ms (down {:.1} ms, up {:.1} ms)",
         ms(memory.1),
         ms(memory.0),
         ms(memory.1 - memory.0)
-    );
-    println!(
+    )?;
+    writeln!(
+        report,
         "on the GPU:     {:.1} ms (copy {:.1} ms, import {:.2} ms)",
         ms(shared.1),
         ms(shared.0),
         ms(shared.1 - shared.0)
-    );
-    println!("(the best of {RUNS} runs after one more)");
+    )?;
+    writeln!(report, "(the best of {RUNS} runs after one more)")?;
     let floats: Vec<f32> = back
         .as_chunks::<4>()
         .0
@@ -914,13 +923,14 @@ pub fn check_sharing() -> Result<()> {
         .iter()
         .fold((f32::MAX, f32::MIN), |(l, h), &v| (l.min(v), h.max(v)));
     let same = back.len() == bytes.len() && back == bytes;
-    println!(
+    writeln!(
+        report,
         "values on the viewer's device: {}, from {low} to {high}",
         match same {
             true => "the same as drawn",
             false => "NOT the same as drawn",
         }
-    );
+    )?;
     if !same {
         return Err(failed("the viewer's device read other values"));
     }
@@ -931,14 +941,15 @@ pub fn check_sharing() -> Result<()> {
             ms(memory.1)
         )));
     }
-    println!(
+    writeln!(
+        report,
         "PASS: the viewer's device reads the picture on the GPU, {:.1}x as fast as through memory",
         memory.1.as_secs_f64() / shared.1.as_secs_f64()
-    );
+    )?;
     Ok(())
 }
 
-pub fn check_macos(dir: &Path, clip: &Clip) -> Result<()> {
+pub fn check_macos(report: &mut dyn Write, dir: &Path, clip: &Clip) -> Result<()> {
     use vidcut_media::card::held::Depth;
     const LEVELS: [f32; 4] = [-0.25, 0.5, 4.0, 16.0];
     const SIDES: (f32, f32) = (0.2, 0.8);
@@ -946,10 +957,11 @@ pub fn check_macos(dir: &Path, clip: &Clip) -> Result<()> {
     vidcut_ai::upscale::get_ready(dir, Upscaler::Macos, false)?;
     let name = Upscaler::Macos.model_name();
     let big = FULL;
-    println!(
+    writeln!(
+        report,
         "{name}: {FRAMES} float frames to {}x{}, bands {LEVELS:?}, the 0.5 band split {SIDES:?}",
         big.0, big.1
-    );
+    )?;
     let mut drawn = None;
     let path = PathBuf::from("synthetic-float");
     for small in [SMALL, (640, 360)] {
@@ -987,12 +999,13 @@ pub fn check_macos(dir: &Path, clip: &Clip) -> Result<()> {
         let edge = (0..big.0)
             .find(|&x| px[(row + x) as usize][1] >= 0.5)
             .unwrap_or(0);
-        println!(
+        writeln!(
+            report,
             "  from {}x{}: bands {means:.4?}, sides [{left:.4}, {right:.4}], edge at x {edge} of {mid}, values {low:.4} to {high:.4}, {:.1} ms a frame",
             small.0,
             small.1,
             ms(per_frame)
-        );
+        )?;
         for (b, (mean, level)) in means.iter().zip(LEVELS).enumerate() {
             if b != 1 && (mean - level).abs() > 1e-2 {
                 return Err(failed(&format!(
@@ -1014,13 +1027,16 @@ pub fn check_macos(dir: &Path, clip: &Clip) -> Result<()> {
             )));
         }
     }
-    check_macos_retime(dir, &mut drawn, &path)?;
-    check_macos_clip(clip)?;
-    println!("PASS: the AI of macOS keeps the values outside 0..1 and the place of an edge");
+    check_macos_retime(report, dir, &mut drawn, &path)?;
+    check_macos_clip(report, clip)?;
+    writeln!(
+        report,
+        "PASS: the AI of macOS keeps the values outside 0..1 and the place of an edge"
+    )?;
     Ok(())
 }
 
-fn check_macos_clip(clip: &Clip) -> Result<()> {
+fn check_macos_clip(report: &mut dyn Write, clip: &Clip) -> Result<()> {
     use vidcut_media::card::held::{Depth, rgb};
     const FRAMES: usize = 15;
     const GAIN: f32 = 2.0;
@@ -1095,17 +1111,19 @@ fn check_macos_clip(clip: &Clip) -> Result<()> {
         }
     }
     let share = pixels as f64 / (truths.len() * size.0 as usize * size.1 as usize) as f64;
-    println!(
+    writeln!(
+        report,
         "{name}: {} at {} s, {} code values times {GAIN}, every other one of {FRAMES} frames made",
         clip.name,
         clip.start,
         coding_name(Some(coding))
-    );
-    println!(
+    )?;
+    writeln!(
+        report,
         "  {:.2}% of the pixels outside 0..1; clipped to 0..1, they are off by {:.4}",
         share * 100.0,
         clipped / samples.max(1) as f64
-    );
+    )?;
     let mut sums = [[(0.0_f64, 0_u64); 2]; 2];
     let mut spent = Duration::ZERO;
     for (j, truth) in truths.iter().enumerate() {
@@ -1137,17 +1155,19 @@ fn check_macos_clip(clip: &Clip) -> Result<()> {
         }
     }
     let mean = |(sum, n): (f64, u64)| sum / n.max(1) as f64;
-    println!(
+    writeln!(
+        report,
         "  with the optical flow: off by {:.4} outside 0..1 and {:.4} inside, {:.1} ms a frame",
         mean(sums[0][0]),
         mean(sums[0][1]),
         ms(spent / (truths.len() - 1).max(1) as u32)
-    );
-    println!(
+    )?;
+    writeln!(
+        report,
         "  the plain mix at the same pixel: off by {:.4} outside 0..1 and {:.4} inside",
         mean(sums[1][0]),
         mean(sums[1][1])
-    );
+    )?;
     if mean(sums[0][0]) > mean(sums[1][0]) {
         return Err(failed(&format!(
             "{name}: with the optical flow, the values outside 0..1 are off by {:.4}, more than {:.4} with the plain mix",
@@ -1159,6 +1179,7 @@ fn check_macos_clip(clip: &Clip) -> Result<()> {
 }
 
 fn check_macos_retime(
+    report: &mut dyn Write,
     dir: &Path,
     drawn: &mut Option<vidcut_draw::make::Single>,
     path: &Path,
@@ -1198,10 +1219,11 @@ fn check_macos_retime(
         rgb_picture(drawn, &bars(0), path, size, float)?,
         rgb_picture(drawn, &bars(MOVE), path, size, float)?,
     );
-    println!(
+    writeln!(
+        report,
         "{name}: {}x{} float pictures, still bands {LEVELS:?}, red bars {BARS:?} with a texture, that move {MOVE} px",
         size.0, size.1
-    );
+    )?;
     let clock = Instant::now();
     let key = (path.to_path_buf(), 400, 0, 1);
     let made = vidcut_ai::interpolate::between(r, &key, &still, &still, size, 0.5)?;
@@ -1228,18 +1250,21 @@ fn check_macos_retime(
         (sum / n.max(1) as f64) as f32
     };
     let places: Vec<f32> = MADE.iter().map(|&(from, to, _)| red(from..to)).collect();
-    println!(
+    writeln!(
+        report,
         "  still bands {means:.4?}, values {low:.4} to {high:.4}; {:.1} ms",
         ms(still_took)
-    );
-    println!(
+    )?;
+    writeln!(
+        report,
         "  flow {flow}; over x {FLOW_AT:?}: forward {forward:.1?}, backward {backward:.1?} px; the bars move {MOVE} px"
-    );
-    println!(
+    )?;
+    writeln!(
+        report,
         "  made frame, red at x {:?}: {places:.4?}; in place: {:?}",
         MADE.map(|(from, to, _)| from..to),
         MADE.map(|(_, _, level)| level)
-    );
+    )?;
     for (mean, level) in means.iter().zip(LEVELS) {
         if (mean - level).abs() > 1e-2 {
             return Err(failed(&format!(
@@ -1250,7 +1275,7 @@ fn check_macos_retime(
     Ok(())
 }
 
-pub fn check_float(dir: &Path) -> Result<()> {
+pub fn check_float(report: &mut dyn Write, dir: &Path) -> Result<()> {
     use vidcut_media::card::held::{Depth, is_float, picture};
     const LEVELS: [f32; 4] = [-0.25, 0.5, 4.0, 16.0];
     let size = (256_u32, 256_u32);
@@ -1304,7 +1329,10 @@ pub fn check_float(dir: &Path) -> Result<()> {
 
     let retimes = [Retime::FrameBlend, Retime::AiFast, Retime::AiSlow];
     let mut exr_frame = None;
-    println!("float static (256x256 bands: -0.25, 0.5, 4.0, 16.0) & moving bars (t=0.5):");
+    writeln!(
+        report,
+        "float static (256x256 bands: -0.25, 0.5, 4.0, 16.0) & moving bars (t=0.5):"
+    )?;
     for (idx, &r) in retimes.iter().enumerate() {
         vidcut_ai::interpolate::get_ready(dir, r, false)?;
         let model = r.model_name();
@@ -1329,10 +1357,11 @@ pub fn check_float(dir: &Path) -> Result<()> {
                 )));
             }
         }
-        println!(
+        writeln!(
+            report,
             "  {:<18} static min={:.4} max={:.4} bands=[{:.4}, {:.4}, {:.4}, {:.4}]",
             model, s_min, s_max, band_stats[0].1, band_stats[1].1, band_stats[2].1, band_stats[3].1
-        );
+        )?;
 
         let mov_key = (key_path.clone(), 200 + idx as u64, 0, 1);
         let mov_out =
@@ -1341,10 +1370,11 @@ pub fn check_float(dir: &Path) -> Result<()> {
         let (m_min, m_max) = check_finite(&mov_px, model)?;
         let hi = region_stats(&mov_px, size, 80..96, 16..240);
         let lo = region_stats(&mov_px, size, 176..192, 16..240);
-        println!(
+        writeln!(
+            report,
             "  {:<18} moving global=[{:.4}, {:.4}] hi_bar=(min {:.3}, mean {:.3}, max {:.3}) lo_bar=(min {:.3}, mean {:.3}, max {:.3})",
             model, m_min, m_max, hi.0, hi.1, hi.2, lo.0, lo.1, lo.2
-        );
+        )?;
         if m_min > -0.1 || m_max < 3.5 {
             return Err(Error::Invalid(format!(
                 "{model} moving bars clipped out-of-range values: min={m_min:.4}, max={m_max:.4}"
@@ -1372,10 +1402,11 @@ pub fn check_float(dir: &Path) -> Result<()> {
 
     let held_f = exr_frame.ok_or_else(|| Error::Invalid("missing EMA float frame".into()))?;
     let exr_bands = round_trip_exr(&held_f, size, &LEVELS, "float-retime-check")?;
-    println!(
+    writeln!(
+        report,
         "  OpenEXR round-trip (EMA-VFI) bands=[{:.4}, {:.4}, {:.4}, {:.4}]",
         exr_bands[0], exr_bands[1], exr_bands[2], exr_bands[3]
-    );
+    )?;
 
     let small_size = (64_u32, 64_u32);
     let small_bands = float_frame_from(small_size, |_, y| LEVELS[(y as usize / 16).min(3)]);
@@ -1435,7 +1466,8 @@ pub fn check_float(dir: &Path) -> Result<()> {
                 )));
             }
         }
-        println!(
+        writeln!(
+            report,
             "  {:<19} static 64->256 min={:.4} max={:.4} bands=[{:.4}, {:.4}, {:.4}, {:.4}]",
             short_label,
             u_min,
@@ -1444,7 +1476,7 @@ pub fn check_float(dir: &Path) -> Result<()> {
             scale_bands[1],
             scale_bands[2],
             scale_bands[3]
-        );
+        )?;
         let exr_scale_f = picture(
             first_held,
             size,
@@ -1452,13 +1484,14 @@ pub fn check_float(dir: &Path) -> Result<()> {
             (Depth::Float, vidcut_project::model::TimelineSpace::Sdr),
         )?;
         let exr_scale_bands = round_trip_exr(&exr_scale_f, size, &LEVELS, exr_name)?;
-        println!(
+        writeln!(
+            report,
             "  OpenEXR round-trip ({short_label}) bands=[{:.4}, {:.4}, {:.4}, {:.4}]",
             exr_scale_bands[0], exr_scale_bands[1], exr_scale_bands[2], exr_scale_bands[3]
-        );
+        )?;
     }
 
-    check_float_clips(dir)
+    check_float_clips(report, dir)
 }
 
 type FloatPair<'a> = (&'a [[f32; 4]], &'a [[f32; 3]]);
@@ -1471,13 +1504,14 @@ struct LinearEval {
 }
 
 fn score_linear_hdr(
+    report: &mut dyn Write,
     name: &str,
     label: &str,
     (w, h): (u32, u32),
     pairs: &[FloatPair<'_>],
     to_bt709: bool,
     gamut_709_to_2020: [[f64; 3]; 3],
-) -> LinearEval {
+) -> Result<LinearEval> {
     let mul3 = |m: [[f64; 3]; 3], c: [f64; 3]| -> [f64; 3] {
         [
             m[0][0] * c[0] + m[0][1] * c[1] + m[0][2] * c[2],
@@ -1550,7 +1584,8 @@ fn score_linear_hdr(
     let total_rmse = rmse(sq_all, n_all);
     let hi1_rmse = rmse(sq_hi1, n_hi1);
     let neg_rmse = rmse(sq_neg, n_neg);
-    println!(
+    writeln!(
+        report,
         "{:<18} {:<24} {:>3} {:>6.2} {:>7.4} {:>7.4} {:>7.4} {:>7.4} {:>7.4}",
         name,
         label,
@@ -1561,16 +1596,16 @@ fn score_linear_hdr(
         rmse(sq_hi4, n_hi4),
         neg_rmse,
         rmse(sq_seam, n_seam),
-    );
-    LinearEval {
+    )?;
+    Ok(LinearEval {
         total_rmse,
         hi1_rmse,
         n_hi1,
         de_per,
-    }
+    })
 }
 
-fn check_float_clips(dir: &Path) -> Result<()> {
+fn check_float_clips(report: &mut dyn Write, dir: &Path) -> Result<()> {
     use vidcut_media::card::held::Depth;
     let (w, h) = (1280_u32, 720_u32);
     let size = (w, h);
@@ -1639,21 +1674,23 @@ fn check_float_clips(dir: &Path) -> Result<()> {
         ),
     ];
 
-    println!();
-    println!(
+    writeln!(report)?;
+    writeln!(
+        report,
         "linear-HDR manifest clips (1280x720, Retime mid-frames & Upscale 320x180->1280x720, scene white = 1.0):"
-    );
-    println!(
+    )?;
+    writeln!(
+        report,
         "{:<18} {:<24} {:>3} {:>6} {:>7} {:>7} {:>7} {:>7} {:>7}",
         "clip", "model", "n", "dE", "rmse", "hi>1", "hi>4", "neg", "seam"
-    );
+    )?;
 
     let mut tested = 0usize;
     vidcut_ai::upscale::get_ready(dir, Upscaler::AiFast, false)?;
     vidcut_ai::upscale::get_ready(dir, Upscaler::AiSlow, false)?;
     for (name, path, start, coding, to_bt709) in specs {
         if !path.exists() {
-            println!("  {name:<18} skipped (missing {})", path.display());
+            writeln!(report, "  {name:<18} skipped (missing {})", path.display())?;
             continue;
         }
         tested += 1;
@@ -1722,10 +1759,10 @@ fn check_float_clips(dir: &Path) -> Result<()> {
         let gpu_clamp = upload(true)?;
         let pairs: Vec<usize> = (0..count - 2).step_by(2).collect();
 
-        let eval_retime = |label: &str,
-                           inputs: &[frame::Video],
-                           r: Retime,
-                           indices: &[usize]|
+        let mut eval_retime = |label: &str,
+                               inputs: &[frame::Video],
+                               r: Retime,
+                               indices: &[usize]|
          -> Result<LinearEval> {
             let mut outs = Vec::with_capacity(indices.len());
             for &k in indices {
@@ -1752,14 +1789,15 @@ fn check_float_clips(dir: &Path) -> Result<()> {
                 .zip(indices)
                 .map(|(rgba, &k)| (rgba.as_slice(), seq[k + 1].as_slice()))
                 .collect();
-            Ok(score_linear_hdr(
+            score_linear_hdr(
+                report,
                 name,
                 label,
                 size,
                 &scored,
                 to_bt709,
                 gamut_709_to_2020,
-            ))
+            )
         };
 
         let fb = eval_retime("Frame Blend", &gpu_full, Retime::FrameBlend, &pairs)?;
@@ -1833,15 +1871,23 @@ fn check_float_clips(dir: &Path) -> Result<()> {
                 Ok(px)
             })
             .collect::<Result<Vec<_>>>()?;
-        let score_upscale = |label: &str, frames: &[Vec<[f32; 4]>]| -> LinearEval {
+        let mut score_upscale = |label: &str, frames: &[Vec<[f32; 4]>]| -> Result<LinearEval> {
             let scored: Vec<FloatPair<'_>> = inner
                 .iter()
                 .map(|&k| (frames[k].as_slice(), seq[k].as_slice()))
                 .collect();
-            score_linear_hdr(name, label, size, &scored, to_bt709, gamut_709_to_2020)
+            score_linear_hdr(
+                report,
+                name,
+                label,
+                size,
+                &scored,
+                to_bt709,
+                gamut_709_to_2020,
+            )
         };
-        score_upscale("Classic (Upscale)", &classic_px);
-        let run_upscaler =
+        score_upscale("Classic (Upscale)", &classic_px)?;
+        let mut run_upscaler =
             |u: Upscaler, label: &str, small: &[frame::Video]| -> Result<LinearEval> {
                 let pics = upscaled_pictures_at(u, small_size, size, small)?;
                 let px = pics
@@ -1853,7 +1899,7 @@ fn check_float_clips(dir: &Path) -> Result<()> {
                         Ok(v)
                     })
                     .collect::<Result<Vec<_>>>()?;
-                Ok(score_upscale(label, &px))
+                score_upscale(label, &px)
             };
         for (u, full_label, clamp_label) in [
             (

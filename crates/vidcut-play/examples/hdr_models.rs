@@ -176,7 +176,7 @@ fn main() {
         return;
     }
     if args.get(1).is_some_and(|a| a == "share") {
-        if let Err(e) = vidcut_play::hdr_check::check_sharing() {
+        if let Err(e) = vidcut_play::hdr_check::check_sharing(&mut std::io::stdout()) {
             println!("FAIL: {e}");
             std::process::exit(1);
         }
@@ -184,14 +184,20 @@ fn main() {
     }
     if args.get(1).is_some_and(|a| a == "macos") {
         let dir = vidcut_project::dirs::models();
-        if let Err(e) = vidcut_play::hdr_check::check_macos(&dir, &clips()[0]) {
+        if let Err(e) =
+            vidcut_play::hdr_check::check_macos(&mut std::io::stdout(), &dir, &clips()[0])
+        {
             println!("FAIL: {e}");
             std::process::exit(1);
         }
         return;
     }
     if args.get(1).is_some_and(|a| a == "float") {
-        vidcut_play::hdr_check::check_float(&vidcut_project::dirs::models()).expect("float check");
+        vidcut_play::hdr_check::check_float(
+            &mut std::io::stdout(),
+            &vidcut_project::dirs::models(),
+        )
+        .expect("float check");
         return;
     }
     let only = args.get(1).map(String::as_str);

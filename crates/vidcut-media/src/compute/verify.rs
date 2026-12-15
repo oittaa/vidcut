@@ -1759,7 +1759,7 @@ fn check_deconv2_res_half(gpu: &Gpu, basic: &Kernels, rng: &mut Rng) -> Result<(
     check_guarded(gpu, &dst_g, &exp, (2.5e-2, 1.5e-2), "deconv2 res f16")
 }
 
-pub fn run_all() -> Result<()> {
+pub fn run_all(report: &mut dyn std::io::Write) -> Result<()> {
     let gpu = Gpu::start("kernel_check", crate::compute::ops::SHARED).map_err(Error::Invalid)?;
     let basic = Kernels::with_half(&gpu);
     let own = mk::Kernels::new(&gpu);
@@ -1827,10 +1827,11 @@ pub fn run_all() -> Result<()> {
     ] {
         check_conv_case(&gpu, &basic, &mut rng, dims, layout, cfg)?;
     }
-    println!(
+    writeln!(
+        report,
         "kernel_check: conv passed ({} shapes + unaligned + f32)",
         conv_shapes.len()
-    );
+    )?;
 
     let norm_cs = [64, 96, 144, 192, 256, 288, 384, 576, 768, 1152, 1280];
     for &c in &norm_cs {
@@ -1845,7 +1846,11 @@ pub fn run_all() -> Result<()> {
         }
         check_norm_case(&gpu, &basic, 3, c, "adversarial", adv, &mut rng)?;
     }
-    println!("kernel_check: norm passed ({} channels)", norm_cs.len());
+    writeln!(
+        report,
+        "kernel_check: norm passed ({} channels)",
+        norm_cs.len()
+    )?;
 
     let attend_cases = [
         ((4, 16, 64, 2, 16), false, false, false),
@@ -1884,7 +1889,10 @@ pub fn run_all() -> Result<()> {
         check_attend_half_with(&gpu, &basic, &own, &mut rng, dims, use_split, use_gemm)?;
     }
     check_scale_stride(&gpu, &basic, &own, &mut rng)?;
-    println!("kernel_check: attend + scale passed (windowed + gemm + half + stride)");
+    writeln!(
+        report,
+        "kernel_check: attend + scale passed (windowed + gemm + half + stride)"
+    )?;
 
     let conv_f16_cases = [
         Conv2dCase {
@@ -2176,7 +2184,10 @@ pub fn run_all() -> Result<()> {
     }
     check_half_ops(&gpu, &basic, &mut rng)?;
     check_analysis_ops(&gpu, &basic, &mut rng)?;
-    println!("kernel_check: f16 + 2d coop + deconv + dwconv + ops passed");
-    println!("kernel_check: ALL PASSED");
+    writeln!(
+        report,
+        "kernel_check: f16 + 2d coop + deconv + dwconv + ops passed"
+    )?;
+    writeln!(report, "kernel_check: ALL PASSED")?;
     Ok(())
 }

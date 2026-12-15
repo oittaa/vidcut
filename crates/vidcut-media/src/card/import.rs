@@ -80,8 +80,7 @@ pub(crate) fn d3d11_shared_for(
     let shared = share_d3d11(gpu, frame, formats)?;
     let image = shared.image;
     pool.insert(image, shared);
-    vidcut_project::debug!(
-        "viewer",
+    vidcut_log::debug!(
         "imported a {}x{} {:?} Direct3D 11 texture ({} in all)",
         frame.width(),
         frame.height(),

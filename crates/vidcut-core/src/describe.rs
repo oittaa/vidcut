@@ -37,6 +37,7 @@ pub(crate) fn describe_at(
             d.files("search")
         ),
         "media.rename" => format!("Rename {} to {}", d.media("media"), d.text("name")),
+        "services.set_key" => format!("Keep the key of {}", d.text("service")),
         "media.subclip" => format!("Create subclip {} of {}", d.text("name"), d.media("media")),
         "media.subclip_set" => format!("Change the limits of subclip {}", d.media("media")),
         "media.set" => d.media_set(),

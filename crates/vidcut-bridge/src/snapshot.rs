@@ -326,21 +326,6 @@ impl Selection {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct LogEntry {
-    pub seq: u64,
-    pub time: f64,
-    pub origin: String,
-    pub method: String,
-    pub params: Value,
-    pub summary: String,
-    pub ok: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-    pub rev: u64,
-    pub changed: bool,
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Notice {
     pub seq: u64,

@@ -306,11 +306,7 @@ impl Planes {
         let out = raw.data_mut().ok_or(ffmpeg::Error::InvalidData)?;
         out.fill(0);
         decode(file, self.shape, self.size, out, self.whole).map_err(|e| {
-            vidcut_project::debug!(
-                "decoding",
-                "{}: an OpenEXR frame: {e}",
-                super::thread_name()
-            );
+            vidcut_log::debug!("{}: an OpenEXR frame: {e}", super::thread_name());
             ffmpeg::Error::InvalidData
         })?;
         // SAFETY: two packets of their own; FFmpeg copies the properties, not the data.

@@ -4393,6 +4393,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sharded-slab"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f40ca3c46823713e0d4209592e8d6e826aa57e928f09752619fc696c499637f6"
+dependencies = [
+ "lazy_static",
+]
+
+[[package]]
 name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4723,7 +4732,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.5",
  "windows-sys 0.61.2",
@@ -4767,6 +4776,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.7",
+]
+
+[[package]]
+name = "thread_local"
+version = "1.1.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1ad99c4c6d32803332c548b1af0540b357b3f5fc0be8f6c6bfe8b2e6ae784070"
+dependencies = [
+ "cfg-if",
 ]
 
 [[package]]
@@ -4904,6 +4922,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
 dependencies = [
  "once_cell",
+]
+
+[[package]]
+name = "tracing-subscriber"
+version = "0.3.24"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9e98ad6ef3fc67ef03a0d0907ced80cb96de58862a9bcca4cb7b97405178c213"
+dependencies = [
+ "sharded-slab",
+ "thread_local",
+ "tracing-core",
 ]
 
 [[package]]
@@ -5337,6 +5366,7 @@ dependencies = [
  "vidcut-draw",
  "vidcut-edit",
  "vidcut-engine",
+ "vidcut-log",
  "vidcut-media",
  "vidcut-plan",
  "vidcut-play",
@@ -5371,6 +5401,7 @@ dependencies = [
  "transcribe-cpp",
  "transcribe-cpp-sys",
  "ureq",
+ "vidcut-log",
  "vidcut-media",
  "vidcut-plan",
  "vidcut-project",
@@ -5430,6 +5461,7 @@ dependencies = [
  "tempfile",
  "unicode-properties",
  "unicode-script",
+ "vidcut-log",
  "vidcut-media",
  "vidcut-plan",
  "vidcut-project",
@@ -5473,6 +5505,7 @@ dependencies = [
  "vidcut-core",
  "vidcut-draw",
  "vidcut-edit",
+ "vidcut-log",
  "vidcut-media",
  "vidcut-plan",
  "vidcut-play",
@@ -5482,6 +5515,14 @@ dependencies = [
  "windows-sys 0.101.0",
  "zbus",
  "zip",
+]
+
+[[package]]
+name = "vidcut-log"
+version = "0.1.0"
+dependencies = [
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -5508,6 +5549,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "vidcut-log",
  "vidcut-plan",
  "vidcut-project",
  "wgpu",
@@ -5542,6 +5584,7 @@ dependencies = [
  "tempfile",
  "vidcut-ai",
  "vidcut-draw",
+ "vidcut-log",
  "vidcut-media",
  "vidcut-plan",
  "vidcut-project",
@@ -5565,6 +5608,7 @@ dependencies = [
  "toml",
  "unicode-general-category",
  "unicode-segmentation",
+ "vidcut-log",
  "windows-sys 0.101.0",
 ]
 
@@ -5593,6 +5637,7 @@ dependencies = [
  "vidcut-bridge",
  "vidcut-commands",
  "vidcut-engine",
+ "vidcut-log",
  "vidcut-project",
  "wgpu",
  "windows-sys 0.101.0",

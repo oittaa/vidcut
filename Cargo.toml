@@ -23,6 +23,7 @@ vidcut-draw = { path = "crates/vidcut-draw" }
 vidcut-play = { path = "crates/vidcut-play" }
 vidcut-engine = { path = "crates/vidcut-engine" }
 vidcut-window = { path = "crates/vidcut-window" }
+vidcut-log = { path = "crates/vidcut-log" }
 
 anyhow = "1"
 thiserror = "2"
@@ -251,6 +252,7 @@ pollster = "1"
 profiling = { version = "1", default-features = false }
 # Records those names for the flame graphs of the gui_speed example.
 tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "registry"] }
 # Checks our shaders in unit tests, without a GPU. Must match the version of
 # wgpu.
 naga = { version = "30", features = ["wgsl-in"] }

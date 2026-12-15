@@ -20,9 +20,9 @@ mod viewer;
 mod window;
 mod workers;
 use handle::{
-    DUCK_KEPT, JOBS_KEPT, LOG_CAP, MASK_FAILS_KEPT, MASKS_FIRST, NOTICE_CAP, POSITIONS_KEPT,
-    Preview, SourceContent, Until, WAIT_LIMIT, Wait, chosen_name, chosen_theme, make_thumbs,
-    media_version, nested_timeline_marks, start_previews, timeline_marks,
+    DUCK_KEPT, JOBS_KEPT, MASK_FAILS_KEPT, MASKS_FIRST, NOTICE_CAP, POSITIONS_KEPT, Preview,
+    SourceContent, Until, WAIT_LIMIT, Wait, chosen_name, chosen_theme, make_thumbs, media_version,
+    nested_timeline_marks, start_previews, timeline_marks,
 };
 pub use handle::{Handle, start};
 use helpers::*;
@@ -115,8 +115,6 @@ struct Live {
     pool: PoolView,
     clipboard: clipboard::Clipboard,
     copies: u64,
-    log: VecDeque<LogEntry>,
-    log_seq: u64,
     notices: Arc<VecDeque<Notice>>,
     notice_seq: u64,
     thumbs: Arc<HashSet<String>>,
@@ -409,6 +407,7 @@ impl Live {
                 project,
                 playhead,
             } => {
+                let job = *job;
                 let open = self.open_path();
                 let measured = result.and_then(|h| still_open(project, open).map(|()| h));
                 let (job, result) = match measured {
@@ -794,11 +793,7 @@ impl Live {
         let Some(motion) = self.player.present_due(Instant::now()) else {
             return;
         };
-        vidcut_project::debug!(
-            "session",
-            "{:?}: present motion {motion}",
-            PlayerId::of(self.viewer)
-        );
+        vidcut_log::debug!("{:?}: present motion {motion}", PlayerId::of(self.viewer));
         let tx = self.tx.clone();
         let done: Presented = Box::new(move |frame| {
             let _ = tx.send(Msg::Presented { motion, frame });
@@ -1172,6 +1167,9 @@ impl Live {
     }
 
     pub(super) fn notice(&mut self, text: String, error: bool) {
+        if error {
+            vidcut_log::error!("{text}");
+        }
         self.notice_seq += 1;
         let notices = Arc::make_mut(&mut self.notices);
         notices.push_back(Notice {
@@ -1190,7 +1188,7 @@ impl Live {
             let mut i = i.clone();
             i.project = self.open_path();
             if let Err(e) = ipc::registry::register(&i) {
-                eprintln!("vidcut: can't register this instance: {e}");
+                vidcut_log::warn!("can't register this instance: {e}");
             }
         }
     }
@@ -1258,6 +1256,7 @@ impl Live {
             .is_mutation()
             .then(|| vidcut_core::describe::describe(&method, &params, before));
         let job = Job {
+            started: std::time::Instant::now(),
             method,
             params,
             origin,
@@ -1365,7 +1364,7 @@ impl Live {
                     let _guard = vidcut_media::cancel::Guard::set(cancel);
                     let result = measure();
                     let _ = tx.send(Msg::Measured {
-                        job,
+                        job: Box::new(job),
                         envelope: *then,
                         result,
                         encode: None,

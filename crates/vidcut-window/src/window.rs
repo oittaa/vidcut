@@ -45,7 +45,7 @@ fn write(file: &str, kept: &Kept) {
             vidcut_project::temp::write(&file, text.as_bytes())
         });
     if let Err(e) = written {
-        eprintln!("vidcut: {}: {e}", file.display());
+        vidcut_log::warn!("{}: {e}", file.display());
     }
 }
 

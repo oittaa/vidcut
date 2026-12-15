@@ -33,6 +33,10 @@ pub fn config() -> PathBuf {
     dir
 }
 
+pub fn logs() -> PathBuf {
+    state().join("logs")
+}
+
 pub fn models() -> PathBuf {
     cache().join("models")
 }

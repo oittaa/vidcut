@@ -42,6 +42,7 @@ pub(super) struct Answering {
 }
 
 pub(crate) struct Job {
+    pub(super) started: std::time::Instant,
     pub(super) method: String,
     pub(super) params: Value,
     pub(super) origin: Origin,
@@ -81,7 +82,7 @@ pub(crate) enum Msg {
         result: Result<(PathBuf, Vec<String>)>,
     },
     Measured {
-        job: Job,
+        job: Box<Job>,
         envelope: Envelope,
         result: Result<Handed>,
         encode: Option<String>,

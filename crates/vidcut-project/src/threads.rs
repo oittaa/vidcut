@@ -119,7 +119,7 @@ static ENDING: Mutex<&'static str> = Mutex::new("");
 
 pub fn ending(stage: &'static str) {
     *ENDING.lock().unwrap_or_else(|e| e.into_inner()) = stage;
-    crate::debug!("gui", "ending: {stage}");
+    vidcut_log::debug!("ending: {stage}");
 }
 
 fn ending_at() -> &'static str {
@@ -129,15 +129,17 @@ fn ending_at() -> &'static str {
 pub fn end_within(patience: std::time::Duration) {
     let _ = spawn("vidcut-exit-watch", Work::Interactive, move || {
         std::thread::sleep(patience);
-        eprintln!(
-            "vidcut: still ending {} after {} s; quitting",
+        let waiting: Vec<String> = threads_waiting()
+            .into_iter()
+            .map(|(name, waits_in)| format!("\n  {name:<16} {waits_in}"))
+            .collect();
+        vidcut_log::error!(
+            "still ending {} after {} s; quitting{}",
             ending_at(),
-            patience.as_secs()
+            patience.as_secs(),
+            waiting.concat()
         );
-        for (name, waits_in) in threads_waiting() {
-            eprintln!("  {name:<16} {waits_in}");
-        }
-        if crate::debug() {
+        if vidcut_log::enabled!(vidcut_log::Level::DEBUG) {
             std::process::abort();
         }
         #[cfg(unix)]

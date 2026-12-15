@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 use vidcut_commands::{
     ColorCommand, EditCommand, Envelope, ExportCommand, PictureCommand, Request, Response,
     TimelineCommand,
@@ -488,6 +488,7 @@ impl Live {
         let p = self.project.as_ref().map(|o| o.project());
         let said = vidcut_core::describe::describe(&method, &params, p);
         let first = Job {
+            started: Instant::now(),
             method,
             params,
             origin: job.origin,
@@ -900,7 +901,7 @@ impl Live {
             };
             let result = if stopped { Err(cancelled()) } else { encode() };
             let _ = tx.send(Msg::Measured {
-                job,
+                job: Box::new(job),
                 envelope: then,
                 result,
                 encode: Some(id),
@@ -1096,7 +1097,14 @@ impl Live {
         else {
             return;
         };
-        j.ended(result);
+        let took = j.ended(result);
+        vidcut_log::info!(
+            job = j.kind,
+            error = result.as_ref().err().map(|e| e.message.as_str()),
+            nanos = took.as_nanos(),
+            "{}",
+            j.title
+        );
         if j.kind == "proxy" {
             self.missing_watch.look_again();
         }
@@ -1220,21 +1228,11 @@ impl Live {
                 && matches!(job.origin, Origin::Gui { .. })
                 && job.params.get("search").is_some())
             || (matches!(job.origin, Origin::Gui { .. }) && job.dry_run);
-        if !quiet {
-            self.log_seq += 1;
-            let entry = LogEntry {
-                seq: self.log_seq,
-                time: SystemTime::now()
-                    .duration_since(SystemTime::UNIX_EPOCH)
-                    .map_or(0.0, |d| d.as_secs_f64()),
+        if !quiet || vidcut_log::enabled!(vidcut_log::Level::DEBUG) {
+            let command = vidcut_log::Command {
+                name: job.method.clone(),
                 origin: job.origin.name().into(),
-                method: job.method.clone(),
-                params: match job.method.as_str() {
-                    "services.set_key" => json!({ "service": job.params["service"] }),
-                    _ => job.params.clone(),
-                },
                 summary: self.summary(&job, &result),
-                ok: result.is_ok(),
                 error: result.as_ref().err().map(|e| e.message.clone()),
                 rev,
                 changed: !job.dry_run
@@ -1242,10 +1240,11 @@ impl Live {
                         || (result.is_ok()
                             && job.method != "project.open"
                             && job.rev.is_some_and(|before| before != rev))),
+                took: job.started.elapsed(),
             };
-            self.log.push_back(entry);
-            while self.log.len() > LOG_CAP {
-                self.log.pop_front();
+            match quiet {
+                true => vidcut_log::command!(quiet: command),
+                false => vidcut_log::command!(command),
             }
         }
         if let (Err(e), Origin::Gui { .. }) = (&result, job.origin)

@@ -115,8 +115,7 @@ impl Viewer {
             "wgpu on {:?}, {} ({:?}, driver {} {})",
             info.backend, info.name, info.device_type, info.driver, info.driver_info
         );
-        vidcut_project::debug!(
-            "viewer",
+        vidcut_log::debug!(
             "draws with {renderer}; shows {gpu_pictures:?} pictures from GPU memory, \
              uploads the rest"
         );
@@ -235,8 +234,7 @@ impl Drop for Viewer {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
-        vidcut_project::debug!(
-            "viewer",
+        vidcut_log::debug!(
             "stopped in {:.0} ms",
             started.elapsed().as_secs_f64() * 1000.0
         );
@@ -247,8 +245,7 @@ impl Drop for Viewer {
                 move || {
                     let started = Instant::now();
                     drop(engine);
-                    vidcut_project::debug!(
-                        "viewer",
+                    vidcut_log::debug!(
                         "the player ended in {:.0} ms",
                         started.elapsed().as_secs_f64() * 1000.0
                     );
@@ -573,8 +570,8 @@ fn run(shared: &Arc<Shared>, gpu: &Gpu, wake: &dyn Fn()) {
             .collect();
         let plotted = screen.scopes(gpu, &plots, scope_prefs);
         let changed = drawn != screen::Drawn::Same;
-        if changed && vidcut_project::debug() {
-            eprintln!("[viewer] drew {} at {w}x{h}", drew(shown.as_ref(), &screen));
+        if changed {
+            vidcut_log::debug!("drew {} at {w}x{h}", drew(shown.as_ref(), &screen));
         }
         if drawn == screen::Drawn::Target {
             generation += 1;

@@ -54,7 +54,7 @@ pub fn failed(what: &str, e: Retained<NSError>) -> Error {
 pub fn format_in(list: &NSArray<NSNumber>, order: &[u32], what: &str) -> Result<u32> {
     let formats = numbers(list);
     let names: Vec<String> = formats.iter().map(|f| fourcc(*f)).collect();
-    vidcut_project::debug!("ai", "{what} takes {}", names.join(", "));
+    vidcut_log::debug!("{what} takes {}", names.join(", "));
     order
         .iter()
         .copied()

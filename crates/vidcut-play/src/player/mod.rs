@@ -444,7 +444,7 @@ impl Shared {
             }
         }
         let heard = self.clock_sample(epoch, at);
-        if heard.is_some() && vidcut_project::debug() {
+        if heard.is_some() && vidcut_log::enabled!(vidcut_log::Level::DEBUG) {
             self.heard_first(ctl, epoch);
         }
         let s = heard.unwrap_or(from as f64).clamp(lo, hi);
@@ -475,8 +475,7 @@ impl Shared {
             .fetch_max(epoch, std::sync::atomic::Ordering::Relaxed)
             < epoch
         {
-            vidcut_project::debug!(
-                "audio",
+            vidcut_log::debug!(
                 "play request {epoch} heard {:.0} ms after it was made, the output's latency {:.0} ms",
                 ms(ctl.epoch_at.elapsed()),
                 ms(self.heard.latency().unwrap_or_default()),
@@ -1446,8 +1445,7 @@ impl Drop for Player {
         }
         let at = Instant::now();
         lock(&self.output).take();
-        vidcut_project::debug!(
-            "player",
+        vidcut_log::debug!(
             "player {} ended in {:.0} ms: the decode thread joined in {:.0} ms, the audio thread \
              in {:.0} ms, the audio output stopped in {:.0} ms",
             self.shared.id,

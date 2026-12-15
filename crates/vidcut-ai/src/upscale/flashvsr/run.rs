@@ -813,8 +813,7 @@ impl Stream {
                 .map(|j| 2 * u64::from(self.caches[j].keep) * window(&g))
                 .sum();
             in_ram(host, &g)?;
-            vidcut_project::debug!(
-                "flashvsr",
+            vidcut_log::debug!(
                 "chunk {}: {} MB of the GPU free and {} MB needed; cache {i} goes to main memory",
                 self.chunk,
                 room >> 20,
@@ -1096,8 +1095,7 @@ impl Stream {
             .filter(|c| matches!(c.keys, Keys::Host { .. }))
             .count();
         let ms = |d: Duration| d.as_secs_f64() * 1e3;
-        vidcut_project::debug!(
-            "flashvsr",
+        vidcut_log::debug!(
             "chunk {k} at {}x{}: input projection {:.0} ms, {} blocks {:.0} ms, decoder {:.0} ms; {host} of {} caches in main memory: {:.2} GB copied there and back, {:.0} ms waiting for the copies back",
             g.w,
             g.h,

@@ -232,10 +232,7 @@ impl AudioOutput for CpalOutput {
                 }
                 follow(stream, &turns, &received, &source, |turn| {
                     open(turn, None).map(|(stream, _, name)| {
-                        vidcut_project::debug!(
-                            "audio",
-                            "the default output moved: playing on {name}"
-                        );
+                        vidcut_log::debug!("the default output moved: playing on {name}");
                         stream
                     })
                 });
@@ -330,8 +327,7 @@ fn follow<S>(
                 if retiring.as_ref().is_some_and(|r| r.1 <= now) {
                     retiring = None;
                     if let Some(gap) = turns.gap(turn) {
-                        vidcut_project::debug!(
-                            "audio",
+                        vidcut_log::debug!(
                             "the new output's sound began {gap:+.0} ms after the old one's ended"
                         );
                     }

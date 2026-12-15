@@ -60,7 +60,7 @@ fi
 tty=()
 [[ -t 0 && -t 1 ]] && tty=(-it)
 passthrough=()
-for v in CI RUST_BACKTRACE PROPTEST_CASES VIDCUT_AV_LOG CARGO_TERM_COLOR; do
+for v in CI RUST_BACKTRACE PROPTEST_CASES VIDCUT_LOG CARGO_TERM_COLOR; do
   [[ -n "${!v:-}" ]] && passthrough+=(-e "$v")
 done
 [[ -t 1 && -z "${CARGO_TERM_COLOR:-}" ]] && passthrough+=(-e CARGO_TERM_COLOR=always)
