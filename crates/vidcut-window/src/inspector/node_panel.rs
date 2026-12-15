@@ -13,7 +13,7 @@ use egui_phosphor::regular::{
 use serde_json::{Value, json};
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::model::{
-    AdaptiveMode, ApplyMode, Blur, BlurClipping, BlurFilter, Clip, Composition, EffectKind,
+    AdaptiveMode, ApplyMode, Blur, BlurClipping, BlurFilter, Clip, ClipId, Composition, EffectKind,
     EffectValue, FillMethod, FilterMethod, FindModel, JoinStyle, MappingType, Mask, MaskChannel,
     Merge, MergeEdges, MergeOperator, Node, PaintMode, PathCenter, Pattern, PatternChannel,
     PatternKind, PivotType, ReferenceTime, ShadingElement, Subject, TextLayout, TextModifier, Tool,
@@ -459,7 +459,7 @@ pub(super) fn tracker_edge_label(e: MergeEdges) -> &'static str {
 
 pub(super) fn corner_rows(
     ui: &mut egui::Ui,
-    (slot, clip, node): (usize, &str, &str),
+    (slot, clip, node): (usize, ClipId, &str),
     t: &Tracker,
     acts: &mut Vec<Act>,
 ) {
@@ -513,7 +513,7 @@ pub(super) fn corner_rows(
 
 pub(super) fn operation_rows(
     ui: &mut egui::Ui,
-    (slot, clip, node): (usize, &str, &str),
+    (slot, clip, node): (usize, ClipId, &str),
     (t, at): (&Tracker, i64),
     acts: &mut Vec<Act>,
 ) -> Option<i64> {
@@ -767,14 +767,14 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let clip = self.effects_clip().and_then(|id| p.clip(&id).cloned());
+        let clip = self.effects_clip().and_then(|id| p.clip(id).cloned());
         let Some(clip) = clip else {
             ui.label(dim("No clip at the playhead"));
             return;
         };
         let mut comp = crate::color::effects_page::stored_composition(&clip);
         vidcut_project::text_modifiers::tag_clip_context(&mut comp, &p, &clip);
-        self.inspector.typed_text_plus(&mut comp, &clip.id);
+        self.inspector.typed_text_plus(&mut comp, clip.id);
         let picked: Vec<usize> = self
             .color
             .nodes()
@@ -789,7 +789,7 @@ impl Workspace {
         let active_name = self.color.picked().map(str::to_owned);
         let text_selection = active_name
             .as_deref()
-            .and_then(|name| self.inspector.text_plus_selection(&clip.id, name));
+            .and_then(|name| self.inspector.text_plus_selection(clip.id, name));
         let sight = Sight {
             trackers: hooks(&comp),
             pixels: {
@@ -905,7 +905,7 @@ impl Workspace {
         let on: Vec<usize> = (0..t.patterns.len())
             .filter(|&k| t.patterns[k].enabled)
             .collect();
-        let mine = |c: &String, n: &String| *c == clip.id && *n == node.name;
+        let mine = |c: &ClipId, n: &String| *c == clip.id && *n == node.name;
         let mut kept_pick = (self.inspector.pattern_picked.as_ref())
             .filter(|(c, n, _)| mine(c, n))
             .map_or(0, |x| x.2);
@@ -1073,7 +1073,7 @@ impl Workspace {
                 }
                 if field.has_focus() {
                     naming = Some(Naming {
-                        clip: clip.id.clone(),
+                        clip: clip.id,
                         node: node.name.clone(),
                         pattern: pick,
                         text,
@@ -1181,7 +1181,7 @@ impl Workspace {
                     }
                 }
             }
-            let moved = operation_rows(ui, (slot, &clip.id, &node.name), (t, at), acts);
+            let moved = operation_rows(ui, (slot, clip.id, &node.name), (t, at), acts);
             go = go.or(moved);
             node_value(
                 ui,
@@ -1269,7 +1269,7 @@ impl Workspace {
             }
             ui.end_row();
             if open {
-                find_rows(ui, (&clip.id, &node.name), (subject, side), &mut find);
+                find_rows(ui, (clip.id, &node.name), (subject, side), &mut find);
             }
         });
         let find = find.fitted();
@@ -1278,7 +1278,7 @@ impl Workspace {
         }
         self.inspector.naming = naming;
         let kept_pick = kept_pick.min(t.patterns.len());
-        self.inspector.pattern_picked = Some((clip.id.clone(), node.name.clone(), kept_pick));
+        self.inspector.pattern_picked = Some((clip.id, node.name.clone(), kept_pick));
         self.inspector.find_open = open;
         for (method, params) in sends {
             self.send(method, params);

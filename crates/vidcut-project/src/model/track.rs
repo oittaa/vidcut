@@ -330,7 +330,7 @@ impl Compound {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CompoundTarget {
-    Clip { clip: String },
+    Clip { clip: ClipId },
     Pooled { compound: String },
 }
 

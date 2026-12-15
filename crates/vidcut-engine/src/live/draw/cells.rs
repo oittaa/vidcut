@@ -5,7 +5,7 @@ use vidcut_bridge::{CellFrame, CellLook, Counts, Target, Wake};
 use vidcut_draw::screen::{Drawn, Screen, Shown};
 use vidcut_plan::render::{Placed, RenderPlan, VideoPiece};
 use vidcut_play::player::{Config, ManualOutput, Player};
-use vidcut_project::model::{Media, Project, TimelineSpace};
+use vidcut_project::model::{ClipId, Media, Project, TimelineSpace};
 
 use super::ViewerHandle;
 
@@ -25,7 +25,7 @@ struct Canvas {
 
 #[derive(Clone, PartialEq)]
 enum Of {
-    Node(String, String),
+    Node(ClipId, String),
     Frame(i64),
 }
 
@@ -35,10 +35,10 @@ struct Kept {
     plan: RenderPlan,
 }
 
-enum Draws<'a> {
+enum Draws {
     Picture,
     Placed,
-    Graded(Option<(&'a str, u32)>),
+    Graded(Option<(ClipId, u32)>),
 }
 
 pub struct Cells {
@@ -102,7 +102,7 @@ impl Cells {
         plan: &RenderPlan,
         frame: i64,
         look: CellLook,
-        draws: &Draws<'_>,
+        draws: &Draws,
     ) -> CellFrame {
         let Some(shown) = self.present(i, plan, frame, look.speed) else {
             return CellFrame::default();
@@ -174,7 +174,7 @@ impl Cells {
         i: usize,
         shown: &Shown,
         [width, height]: [u32; 2],
-        draws: &Draws<'_>,
+        draws: &Draws,
     ) -> Option<Target> {
         let gpu = self.viewer.gpu.get()?;
         if self.canvases.len() <= i {
@@ -270,7 +270,7 @@ impl vidcut_bridge::Cells for Cells {
         &mut self,
         i: usize,
         p: &Project,
-        (clip, frame): (&str, i64),
+        (clip, frame): (ClipId, i64),
         look: CellLook,
     ) -> Option<CellFrame> {
         let piece = vidcut_plan::render::clip_frame(p, clip, frame).ok()?;
@@ -288,9 +288,9 @@ impl vidcut_bridge::Cells for Cells {
         &mut self,
         i: usize,
         p: &Arc<Project>,
-        (clip, node): (&str, &str),
+        (clip, node): (ClipId, &str),
     ) -> Option<(u32, u32)> {
-        let of = Of::Node(clip.to_string(), node.to_string());
+        let of = Of::Node(clip, node.to_string());
         let kept = self.planned(i, p, of, || {
             vidcut_plan::render::node_output(p, clip, node).ok()
         })?;
@@ -312,7 +312,7 @@ impl vidcut_bridge::Cells for Cells {
         &mut self,
         i: usize,
         p: &Arc<Project>,
-        (at, overlay): (i64, Option<(&str, u32)>),
+        (at, overlay): (i64, Option<(ClipId, u32)>),
         look: CellLook,
     ) -> CellFrame {
         let planned = self.planned(i, p, Of::Frame(at), || {
@@ -336,9 +336,9 @@ impl Drop for Cells {
     }
 }
 
-fn overlaid(placed: &[Vec<Placed>], (clip, node): (&str, u32)) -> Vec<Vec<Placed>> {
+fn overlaid(placed: &[Vec<Placed>], (clip, node): (ClipId, u32)) -> Vec<Vec<Placed>> {
     let marked = |p: &Placed| Placed {
-        overlay: (p.clip == clip).then_some(node),
+        overlay: (p.clip == Some(clip)).then_some(node),
         ..p.clone()
     };
     placed

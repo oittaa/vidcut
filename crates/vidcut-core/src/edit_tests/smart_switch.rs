@@ -6,6 +6,7 @@ use vidcut_commands::SmartSwitchTracks;
 use vidcut_edit::ops::smart_switch::{heal_group, target_groups};
 use vidcut_project::analysis::Detections;
 use vidcut_project::analysis::Found;
+use vidcut_project::model::ClipId;
 
 fn face_detections(secs: f64, boxes: Vec<Found>) -> Arc<Detections> {
     let steps = (secs * 2.0).ceil() as usize + 1;
@@ -133,7 +134,7 @@ fn multicam_smart_switch_audio_only_works_without_faces() {
 #[test]
 fn multicam_smart_switch_video_only_leaves_audio_track_uncut() {
     let mut f = multicam_fixture(true);
-    let a1_id = f.editor.project().track("A1").unwrap().clips[0].id.clone();
+    let a1_id = f.editor.project().track("A1").unwrap().clips[0].id;
     f.ok(json!({
         "method": "multicam.smart_switch",
         "params": {
@@ -171,19 +172,19 @@ fn multicam_smart_switch_handles_gap_between_two_clips_without_bridging() {
         "method": "edit.split",
         "params": { "at": ["100f", "175f"] }
     }));
-    let mid_id = f.editor.project().track("V1").unwrap().clips[1].id.clone();
+    let mid_id = f.editor.project().track("V1").unwrap().clips[1].id;
     f.ok(json!({
         "method": "edit.delete",
         "params": { "clips": [mid_id], "lift": true }
     }));
-    let ids: Vec<String> = f
+    let ids: Vec<ClipId> = f
         .editor
         .project()
         .track("V1")
         .unwrap()
         .clips
         .iter()
-        .map(|c| c.id.clone())
+        .map(|c| c.id)
         .collect();
     let res = f.ok(json!({
         "method": "multicam.smart_switch",
@@ -246,22 +247,22 @@ fn multicam_smart_switch_rejects_unknown_wide_angle() {
 fn abutting_jump_cut_clips_form_separate_target_groups() {
     let mut f = multicam_fixture(false);
     let cid = f.editor.project().compounds[0].id.clone();
-    let v1_id = f.editor.project().track("V1").unwrap().clips[0].id.clone();
+    let v1_id = f.editor.project().track("V1").unwrap().clips[0].id;
     f.ok(json!({ "method": "edit.split", "params": { "at": "72f" } }));
-    let second_v1 = f.editor.project().track("V1").unwrap().clips[1].id.clone();
+    let second_v1 = f.editor.project().track("V1").unwrap().clips[1].id;
     f.ok(json!({ "method": "edit.delete", "params": { "clips": [second_v1], "lift": true } }));
     f.ok(json!({
         "method": "edit.append",
         "params": { "compound": cid, "range": "200f..272f" }
     }));
-    let all_v1: Vec<String> = f
+    let all_v1: Vec<ClipId> = f
         .editor
         .project()
         .track("V1")
         .unwrap()
         .clips
         .iter()
-        .map(|c| c.id.clone())
+        .map(|c| c.id)
         .collect();
     assert_eq!(all_v1.len(), 2);
     assert_eq!(all_v1[0], v1_id);
@@ -278,24 +279,24 @@ fn heal_group_rewrites_outgoing_transition_across_angle_cut() {
     let mut p = f.editor.project().clone();
     let (left_v, right_v) = {
         let v1 = p.track("V1").unwrap();
-        (v1.clips[0].id.clone(), v1.clips[1].id.clone())
+        (v1.clips[0].id, v1.clips[1].id)
     };
     p.tracks.clip_mut(0, 1).angle = Some(2);
     let v1 = p.track_mut("V1").unwrap();
     v1.transitions.push(vidcut_project::model::Transition {
         id: "tr1".into(),
-        from: Some(right_v.clone()),
+        from: Some(right_v),
         to: None,
         before: 12,
         after: 0,
         otio: json!({ "OTIO_SCHEMA": "Transition.1" }).into(),
     });
-    let kept = heal_group(&mut p, &[left_v.clone(), right_v]);
-    assert_eq!(kept, vec![left_v.clone()]);
+    let kept = heal_group(&mut p, &[left_v, right_v]);
+    assert_eq!(kept, vec![left_v]);
     let v1 = p.track("V1").unwrap();
     assert_eq!(v1.clips.len(), 1);
     assert_eq!(v1.clips[0].duration, 250);
-    assert_eq!(v1.transitions[0].from.as_deref(), Some(left_v.as_str()));
+    assert_eq!(v1.transitions[0].from, Some(left_v));
 }
 
 #[test]
@@ -349,7 +350,7 @@ fn multicam_smart_switch_preserves_all_mode_audio_tracks() {
         assert_eq!(tr.clips.len(), 1);
         assert_eq!(tr.clips[0].angle, Some(expected_angle));
     }
-    let explicit: Vec<String> = ["V1", "A1", "A2", "A3"]
+    let explicit: Vec<ClipId> = ["V1", "A1", "A2", "A3"]
         .into_iter()
         .flat_map(|tid| {
             f.editor
@@ -358,7 +359,7 @@ fn multicam_smart_switch_preserves_all_mode_audio_tracks() {
                 .unwrap()
                 .clips
                 .iter()
-                .map(|c| c.id.clone())
+                .map(|c| c.id)
         })
         .collect();
     let rerun = f.ok(json!({

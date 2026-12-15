@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use vidcut_project::model::{MarkPart, SubtitleStyle};
+use vidcut_project::model::{ClipId, MarkPart, SubtitleStyle};
 use vidcut_project::patch::given;
 use vidcut_project::preferences::IndexColumn;
 use vidcut_project::sound_sets::{
@@ -771,7 +771,7 @@ pub enum TimelineCommand {
         media: Option<String>,
         /// A timeline clip: its clip and source markers in its shown range.
         #[serde(default)]
-        clip: Option<String>,
+        clip: Option<ClipId>,
         /// Include timeline and clip markers as Markers Index rows.
         #[serde(default)]
         all: bool,
@@ -803,7 +803,7 @@ pub enum TimelineCommand {
         /// A timeline clip: the marker goes on this clip, and `at` is its
         /// frame on the timeline (within the clip's range).
         #[serde(default)]
-        clip: Option<String>,
+        clip: Option<ClipId>,
         at: TimeSpec,
         #[serde(default)]
         name: String,

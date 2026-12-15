@@ -509,14 +509,14 @@ fn follow_controls(
                     if ui.selectable_label(active, path_label(opt)).clicked() && !active {
                         let next = match current {
                             Some(f) => PathFollow {
-                                clip: opt.clip.clone(),
+                                clip: opt.clip,
                                 node: opt.node.clone(),
                                 pattern: opt.pattern,
                                 ..f.clone()
                             },
                             None => PathFollow {
                                 relative: true,
-                                ..PathFollow::new(opt.clip.clone(), opt.node.clone(), opt.pattern)
+                                ..PathFollow::new(opt.clip, opt.node.clone(), opt.pattern)
                             },
                         };
                         acts.push(WindowAct::Follow(i, Some(next)));

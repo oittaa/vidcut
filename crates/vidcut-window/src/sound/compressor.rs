@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use vidcut_project::compressor::{
     self, ATTACK_MS, HOLD_MS, KNEE, MAKEUP_DB, MIX, RATIO, RELEASE_MS, THRESHOLD_DB,
 };
-use vidcut_project::model::{ClipCompressor, Compressor};
+use vidcut_project::model::{ClipCompressor, ClipId, Compressor};
 
 use super::equalizer::number;
 use crate::dialog;
@@ -13,7 +13,7 @@ use crate::workspace::Workspace;
 
 #[derive(Debug, Clone)]
 pub(super) struct CompressorDialog {
-    clips: Vec<String>,
+    clips: Vec<ClipId>,
     compressor: ClipCompressor,
 }
 
@@ -62,9 +62,9 @@ pub(super) fn compressor_rows(ui: &mut egui::Ui, free: bool, c: &mut Compressor)
 }
 
 impl Workspace {
-    pub(crate) fn open_compressor(&mut self, clips: Vec<String>) {
+    pub(crate) fn open_compressor(&mut self, clips: Vec<ClipId>) {
         let stored = self.project_shared().and_then(|p| {
-            let clip = p.clip(clips.first()?)?;
+            let clip = p.clip(*clips.first()?)?;
             clip.audio.as_ref()?.compressor
         });
         let compressor = stored.unwrap_or_else(compressor::first);

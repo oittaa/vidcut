@@ -5,7 +5,7 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::clip_filter::{
     MODIFIED_HOURS, admits_at, source_of, strip, strip_at, top_at,
 };
-use vidcut_project::model::{Clip, ClipFilter, Grade, Project, Tracks};
+use vidcut_project::model::{Clip, ClipFilter, ClipId, Grade, Project, Tracks};
 use vidcut_project::shared::Shared;
 
 pub(crate) fn check(p: &Project, f: &ClipFilter) -> Result<()> {
@@ -61,15 +61,15 @@ pub fn resolve(p: &Project, f: &ClipFilter, playhead: Option<i64>) -> ClipFilter
     }
 }
 
-pub fn met(p: &Project, f: &ClipFilter, span: (i64, i64)) -> Result<Vec<String>> {
+pub fn met(p: &Project, f: &ClipFilter, span: (i64, i64)) -> Result<Vec<ClipId>> {
     met_at(p, f, span, vidcut_project::time::now_ms())
 }
 
-fn met_at(p: &Project, f: &ClipFilter, (a, b): (i64, i64), now_ms: u64) -> Result<Vec<String>> {
+fn met_at(p: &Project, f: &ClipFilter, (a, b): (i64, i64), now_ms: u64) -> Result<Vec<ClipId>> {
     check(p, f)?;
-    let ids: Vec<String> = (strip_at(p, Some(f), now_ms).into_iter())
+    let ids: Vec<ClipId> = (strip_at(p, Some(f), now_ms).into_iter())
         .filter(|(_, c)| c.start < b && c.end() > a)
-        .map(|(_, c)| c.id.clone())
+        .map(|(_, c)| c.id)
         .collect();
     match ids.is_empty() {
         true => Err(Error::invalid("no clip in the range meets the clip filter")),
@@ -97,29 +97,29 @@ pub fn admits(p: &Project, c: &Clip, f: &ClipFilter) -> bool {
     admits_at(p, c, f, vidcut_project::time::now_ms())
 }
 
-pub fn prior(p: &Project, at: i64, back: u32) -> Result<(String, String)> {
+pub fn prior(p: &Project, at: i64, back: u32) -> Result<(ClipId, ClipId)> {
     let clips = strip(p, p.timeline().map(|t| &t.clip_filter));
     let i = top_at(&clips, at)
         .ok_or_else(|| Error::not_found("no clip of the Thumbnail timeline is at the playhead"))?;
-    let current = clips[i].1.id.clone();
+    let current = clips[i].1.id;
     let from = (i.checked_sub(back as usize)).ok_or_else(|| {
         Error::not_found(format!(
             "{current} has no clip {back} places before it in the Thumbnail timeline"
         ))
     })?;
-    Ok((clips[from].1.id.clone(), current))
+    Ok((clips[from].1.id, current))
 }
 
-pub(crate) fn mark_rendered(p: &mut Project, timeline: &str, clips: &[String]) {
+pub(crate) fn mark_rendered(p: &mut Project, timeline: &str, clips: &[ClipId]) {
     if clips.is_empty() {
         return;
     }
-    let set: HashSet<&str> = clips.iter().map(String::as_str).collect();
+    let set: HashSet<ClipId> = clips.iter().copied().collect();
     if p.checked_out_timeline() == Some(timeline) {
         p.tracks.each_clip(
-            |c| set.contains(c.id.as_str()),
+            |c| set.contains(&c.id),
             |c| {
-                if set.contains(c.id.as_str()) {
+                if set.contains(&c.id) {
                     c.rendered = true;
                 }
             },
@@ -128,9 +128,9 @@ pub(crate) fn mark_rendered(p: &mut Project, timeline: &str, clips: &[String]) {
     }
     if let Some(t) = p.timelines.iter_mut().find(|t| t.id == timeline) {
         t.tracks.each_clip(
-            |c| set.contains(c.id.as_str()),
+            |c| set.contains(&c.id),
             |c| {
-                if set.contains(c.id.as_str()) {
+                if set.contains(&c.id) {
                     c.rendered = true;
                 }
             },
@@ -139,13 +139,13 @@ pub(crate) fn mark_rendered(p: &mut Project, timeline: &str, clips: &[String]) {
 }
 
 pub fn copy_rendered(from: &Project, to: &mut Project) {
-    let mut rendered: HashSet<String> = HashSet::new();
+    let mut rendered: HashSet<ClipId> = HashSet::new();
     let from_open_tl = from.checked_out_timeline();
     let from_open_k = from.checked_out_compound();
     let mut collect = |tracks: &Tracks| {
         for c in tracks.every_clip() {
             if c.rendered {
-                rendered.insert(c.id.clone());
+                rendered.insert(c.id);
             }
         }
     };
@@ -216,10 +216,10 @@ pub fn after_edit(before: &Project, after: &mut Project, now_ms: u64) {
             .is_some_and(|(was, now)| Shared::ptr_eq(was, now));
         switched || !kept && own_grades(was) != own_grades(now)
     };
-    let mut stale: Vec<(Held, String)> = edited::clips(before, after)
+    let mut stale: Vec<(Held, ClipId)> = edited::clips(before, after)
         .into_iter()
         .filter(|e| e.was.is_some_and(|was| regraded(was, e.now)))
-        .map(|e| (e.held, e.now.id.clone()))
+        .map(|e| (e.held, e.now.id))
         .collect();
     if !changed_groups.is_empty() {
         for (held, tracks) in edited::tracks(after) {
@@ -227,14 +227,14 @@ pub fn after_edit(before: &Project, after: &mut Project, now_ms: u64) {
             let grouped = clips.filter(|c| {
                 let group = c.color_group.as_ref();
                 group.is_some_and(|g| changed_groups.contains(g))
-                    && edited::clip(before, &c.id).is_some()
+                    && edited::clip(before, c.id).is_some()
             });
-            stale.extend(grouped.map(|c| (held, c.id.clone())));
+            stale.extend(grouped.map(|c| (held, c.id)));
         }
     }
     for (held, id) in stale {
         let tracks = edited::tracks_mut(after, held);
-        if let Some(at) = tracks.find(&id) {
+        if let Some(at) = tracks.find(id) {
             let mut c = tracks.edit(at);
             (c.rendered, c.grade_modified) = (false, Some(now_ms));
         }

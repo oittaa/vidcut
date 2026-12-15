@@ -2,10 +2,11 @@ use std::collections::HashMap;
 use vidcut_project::catalog::listed;
 
 use eframe::egui::{self, Color32, Painter, Pos2, Stroke};
+use serde::Deserialize;
 use serde_json::{Value, json};
-use vidcut_commands::{EditCommand, OneOrMany, Page, Request};
+use vidcut_commands::{ClipRef, EditCommand, OneOrMany, Page, Request};
 use vidcut_project::analysis;
-use vidcut_project::model::{Project, TrackKind};
+use vidcut_project::model::{ClipId, Project, TrackKind};
 use vidcut_project::shared::SharedVec;
 use vidcut_project::shortcuts::Action;
 use vidcut_project::speech::Detect;
@@ -27,7 +28,7 @@ use vidcut_project::{lookup, model};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Stripe {
-    pub(super) clip: String,
+    pub(super) clip: ClipId,
     pub(super) start: i64,
     pub(super) end: i64,
     pub(super) keep: bool,
@@ -55,7 +56,7 @@ struct Shot {
 
 #[derive(Debug, Default)]
 pub(crate) struct SilenceDialog {
-    pub(super) clips: Vec<String>,
+    pub(super) clips: Vec<ClipId>,
     pub(super) detect: Detect,
     pub(super) threshold_db: f64,
     pub(super) speech_threshold: f64,
@@ -82,7 +83,7 @@ pub(crate) struct SilenceDialog {
 }
 
 impl SilenceDialog {
-    pub(super) fn new(clips: Vec<String>) -> Self {
+    pub(super) fn new(clips: Vec<ClipId>) -> Self {
         Self {
             clips,
             detect: Detect::Level,
@@ -240,7 +241,7 @@ impl SilenceDialog {
         for s in self.cut() {
             match out.iter_mut().find(|(c, _)| *c == s.clip) {
                 Some((_, spans)) => spans.push((s.start, s.end)),
-                None => out.push((s.clip.clone(), vec![(s.start, s.end)])),
+                None => out.push((s.clip, vec![(s.start, s.end)])),
             }
         }
         out
@@ -269,7 +270,7 @@ impl SilenceDialog {
 
     fn room(&self, i: usize, p: &Project) -> Option<(i64, i64)> {
         let s = self.stripes.get(i)?;
-        let c = p.clip(&s.clip)?;
+        let c = p.clip(s.clip)?;
         let same = || {
             self.stripes
                 .iter()
@@ -296,8 +297,8 @@ struct StripesFrom {
 }
 
 fn stripe_row<'a>(p: &'a Project, rows: &'a Rows, s: &Stripe) -> Option<&'a str> {
-    let on = || Some(p.tracks.at(p.tracks.find(&s.clip)?.track).head.id.as_str());
-    rows.bands.row(p, &s.clip).or_else(on)
+    let on = || Some(p.tracks.at(p.tracks.find(s.clip)?.track).head.id.as_str());
+    rows.bands.row(p, s.clip).or_else(on)
 }
 
 fn spot<'a>(painter: &'a Painter, tr: &'a TrackRect, scale: &'a Scale) -> Spot<'a> {
@@ -390,7 +391,7 @@ impl Dynamic {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum DynamicTarget {
     Edits(Vec<EditSel>),
-    Clips(Vec<String>),
+    Clips(Vec<ClipId>),
 }
 
 impl DynamicTarget {
@@ -423,10 +424,10 @@ pub(crate) fn faster(speed: f64, dir: f64, step: f64) -> f64 {
 
 pub(crate) fn first_clip<'a>(
     p: &'a Project,
-    ids: &[String],
+    ids: &[ClipId],
 ) -> Option<&'a vidcut_project::model::Clip> {
     ids.iter()
-        .filter_map(|id| p.clip(id))
+        .filter_map(|&id| p.clip(id))
         .min_by_key(|c| c.start)
 }
 
@@ -466,8 +467,8 @@ pub(crate) fn heard(
             let out = t.clips.ending(e.at);
             let inc = t.clips.starting(e.at);
             match (e.side, out, inc) {
-                (Side::Out, Some(o), _) | (_, Some(o), None) => (o.id.clone(), true),
-                (_, _, Some(i)) => (i.id.clone(), false),
+                (Side::Out, Some(o), _) | (_, Some(o), None) => (o.id, true),
+                (_, _, Some(i)) => (i.id, false),
                 _ => return None,
             }
         }
@@ -477,15 +478,15 @@ pub(crate) fn heard(
             if mode.0 == DynamicMode::Slip {
                 return slip_heard(&now, c, end_edge, speed);
             }
-            let t = now.tracks.at(now.find_clip(&c.id)?.0);
+            let t = now.tracks.at(now.find_clip(c.id)?.0);
             let beside = match end_edge {
                 true => t.clips.starting(c.end()),
                 false => t.clips.ending(c.start),
             };
-            (beside?.id.clone(), !end_edge)
+            (beside?.id, !end_edge)
         }
     };
-    let c = now.clip(&id)?;
+    let c = now.clip(id)?;
     let edge = match out {
         true => c.end() - 1,
         false => c.start,
@@ -495,7 +496,7 @@ pub(crate) fn heard(
         true => trimmed(furthest(pending, dir, |b| trimmed(b).is_some()))?,
         false => now,
     };
-    let at = frame_hearing(q.clip(&id)?, heard)?;
+    let at = frame_hearing(q.clip(id)?, heard)?;
     Some(Audition {
         timeline: Box::new(q),
         at,
@@ -548,7 +549,7 @@ fn slip_heard(
     }
     let media = q.media(&c.media).map_or(0, |m| q.media_frames(m));
     let room = slip_room(media, c.speed_at(edge_frame), c.duration);
-    if let Some((ti, ci)) = q.find_clip(&c.id) {
+    if let Some((ti, ci)) = q.find_clip(c.id) {
         q.tracks.clip_mut(ti, ci).start += room;
     }
     let (edge, dir) = match speed > 0.0 {
@@ -557,7 +558,7 @@ fn slip_heard(
     };
     let trim = |q: &mut Project, k: i64| {
         let command = Request::Edit(EditCommand::EditTrim {
-            clip: c.id.clone(),
+            clip: ClipRef::Id(c.id),
             edge,
             by: Some(TimeSpec::Frames(dir * k)),
             to: None,
@@ -599,9 +600,9 @@ pub(crate) fn dynamic_preview(
                 .unwrap_or(lead.at))
         }
         DynamicTarget::Clips(ids) => {
-            let slip = |id: &String| {
+            let slip = |&id: &ClipId| {
                 Request::Edit(EditCommand::EditSlip {
-                    clip: id.clone(),
+                    clip: ClipRef::Id(id),
                     by: TimeSpec::Frames(-by),
                     alone,
                 })
@@ -609,7 +610,7 @@ pub(crate) fn dynamic_preview(
             let commands = match mode {
                 DynamicMode::Slip => ids.iter().map(slip).collect(),
                 DynamicMode::Slide => vec![Request::Edit(EditCommand::EditSlide {
-                    clips: OneOrMany::Many(ids.clone()),
+                    clips: OneOrMany::Many(ids.iter().copied().map(ClipRef::Id).collect()),
                     by: TimeSpec::Frames(by),
                     alone,
                     attached: matches!(ripple, super::edits::Ripple::Setting),
@@ -623,8 +624,8 @@ pub(crate) fn dynamic_preview(
     }
 }
 
-fn silence_reads(p: &Project, clips: &[String]) -> Value {
-    let read = clips.iter().filter_map(|id| p.clip(id)).map(|c| {
+fn silence_reads(p: &Project, clips: &[ClipId]) -> Value {
+    let read = clips.iter().filter_map(|&id| p.clip(id)).map(|c| {
         let media = p.media(&c.media).map(|m| (&m.path, &m.info));
         json!([c.start, c.duration, c.source_in, c.speed, c.audio, media])
     });
@@ -656,7 +657,7 @@ impl Workspace {
                         .flatten()
                         .filter_map(|p| {
                             Some(Stripe {
-                                clip: p["clip"].as_str()?.to_string(),
+                                clip: ClipId::deserialize(&p["clip"]).ok()?,
                                 start: p["start"].as_i64()?,
                                 end: p["end"].as_i64()?,
                                 keep: false,
@@ -693,7 +694,7 @@ impl Workspace {
         let (mut remove, mut select_ranges, mut cancel) = (false, false, false);
         let fps = self.fps().as_f64().max(1.0);
         let what = match d.clips.as_slice() {
-            [one] => one.clone(),
+            [one] => one.to_string(),
             many => format!("{} clips", many.len()),
         };
         let speech = d.detect == Detect::Speech;
@@ -704,7 +705,7 @@ impl Workspace {
         let edited = d.edited();
         let others = self.project().is_some_and(|p| {
             d.cut().any(|s| {
-                let own = p.find_clip(&s.clip).map(|(ti, _)| ti);
+                let own = p.find_clip(s.clip).map(|(ti, _)| ti);
                 p.tracks.iter().enumerate().any(|(ti, t)| {
                     Some(ti) != own && !t.locked && t.clips.any_within(s.start, s.end)
                 })
@@ -1337,7 +1338,7 @@ fn next_step_in(speed: f64, fps: f64, elapsed: f64) -> Option<f64> {
 }
 
 impl crate::timeline::TimelineView {
-    pub(super) fn open_silence(&mut self, clips: Vec<String>) {
+    pub(super) fn open_silence(&mut self, clips: Vec<ClipId>) {
         if clips.is_empty() {
             return;
         }
@@ -1588,10 +1589,10 @@ mod tests {
 
     #[test]
     fn forgetting_drops_the_silence_that_was_found() {
-        let mut d = SilenceDialog::new(vec!["c1".into()]);
+        let mut d = SilenceDialog::new(vec![ClipId::new(1)]);
         d.found_for = Some(d.params());
         d.stripes.push(Stripe {
-            clip: "c1".into(),
+            clip: ClipId::new(1),
             start: 0,
             end: 5,
             keep: false,

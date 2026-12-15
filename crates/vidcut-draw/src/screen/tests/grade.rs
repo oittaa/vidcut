@@ -389,7 +389,7 @@ fn matte_key_tapped_renders_grayscale_alpha_and_black_when_missing() {
 #[ignore]
 fn matte_key_unlinked_matte_thumbnail_renders_via_screen_draw() {
     use vidcut_project::model::{
-        Grade, GradeNode, GradeTool, MatteNode, MatteTiming, TimelineSpace,
+        ClipId, Grade, GradeNode, GradeTool, MatteNode, MatteTiming, TimelineSpace,
     };
 
     let _guard = offscreen_test_lock();
@@ -404,7 +404,7 @@ fn matte_key_unlinked_matte_thumbnail_renders_via_screen_draw() {
         [0.0, 1.0],
     ));
     let mut item = placed_with_grade(Some(g));
-    item.clip = "c1".into();
+    item.clip = Some(ClipId::new(1));
     let placed = [vec![item]];
     let mattes = vec![crate::screen::Matted {
         media: "m1".into(),
@@ -428,7 +428,7 @@ fn matte_key_unlinked_matte_thumbnail_renders_via_screen_draw() {
     );
     let mut screen = super::super::Screen::new();
     screen.set_shots(Some(vidcut_project::scopes::ShotsWanted {
-        of: vidcut_project::scopes::ShotsOf::Clip("c1".into()),
+        of: vidcut_project::scopes::ShotsOf::Clip(ClipId::new(1)),
         height: h,
         refresh: true,
     }));
@@ -1361,7 +1361,7 @@ fn gpu_curve_histogram_taps_node_input_and_output() {
     let placed = [vec![placed_with_grade(Some(g))]];
     let mut screen = super::super::Screen::new();
     screen.set_curve_hist(Some(vidcut_project::scopes::CurveHistWanted {
-        of: vidcut_project::scopes::ShotsOf::Clip(placed[0][0].clip.clone()),
+        of: vidcut_project::scopes::ShotsOf::Clip(placed[0][0].clip.unwrap()),
         node: 2,
         output: false,
     }));
@@ -1383,7 +1383,7 @@ fn gpu_curve_histogram_taps_node_input_and_output() {
     assert!((60..=68).contains(&peak_in), "peak_in={peak_in}");
 
     screen.set_curve_hist(Some(vidcut_project::scopes::CurveHistWanted {
-        of: vidcut_project::scopes::ShotsOf::Clip(placed[0][0].clip.clone()),
+        of: vidcut_project::scopes::ShotsOf::Clip(placed[0][0].clip.unwrap()),
         node: 2,
         output: true,
     }));

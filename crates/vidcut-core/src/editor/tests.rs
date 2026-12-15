@@ -1,9 +1,11 @@
+use serde::Deserialize;
+
 use super::diff::{moved_only, project_change, to_json, undo_step};
 use super::state::over;
 
 use vidcut_commands::WindowCommand;
 use vidcut_project::lookup;
-use vidcut_project::model::Marker;
+use vidcut_project::model::{ClipId, Marker};
 
 #[test]
 fn past_the_limit_all_but_90_percent_of_it_go() {
@@ -41,7 +43,7 @@ fn project_change_diffs_marker_and_still_and_round_trips() {
     base.stills.push(Still {
         id: "s1".into(),
         album: "a1".into(),
-        clip: "c1".into(),
+        clip: Some(ClipId::new(1)),
         timeline: "t1".into(),
         track: 1,
         shot: 1,
@@ -306,7 +308,7 @@ fn edit_paste_exact_tracks_ignores_auto_select_off() {
     }))
     .unwrap();
     let pasted = f.editor.apply(paste, &f.env, None).unwrap();
-    let id = pasted.result["clips"][0].as_str().unwrap();
+    let id = ClipId::deserialize(&pasted.result["clips"][0]).unwrap();
     let (ti, _) = f.editor.project().find_clip(id).unwrap();
     assert_eq!(f.editor.project().tracks.at(ti).id, "V2");
 }
@@ -402,7 +404,7 @@ fn edit_paste_with_at_and_duration_trims_to_range() {
             "insert": false
         }
     }));
-    let id = pasted.result["clips"][0].as_str().unwrap();
+    let id = ClipId::deserialize(&pasted.result["clips"][0]).unwrap();
     let clip = f.editor.project().clip(id).unwrap();
     assert_eq!((clip.start, clip.duration), (10, 25));
 }

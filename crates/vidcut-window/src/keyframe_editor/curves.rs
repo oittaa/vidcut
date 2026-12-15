@@ -18,11 +18,11 @@ use super::lanes::{
     retime_frame_at, retime_speed_at, shown_lane, speed_segments,
 };
 use super::model::{
-    Axis, Drag, Editor, GRAPH_ZOOM_MOST, GraphScale, HIT, HUES, HandleEdit, Kind, LEAST_SCALE,
-    LINE_HIT, Lane, Lock, Mark, Plot, Scaled, ShapeFix, Shift, Shown, TimeMap, Tool, ValueMap,
-    ZOOM_W, clamped_delta, d_value, fitted, fixed, frames_moved, lane_name, least_span, limits_of,
-    linear, marks_eases, moved_handle, paired, picked_loop, picked_steps, places, shown_value,
-    snapped, stored_value, unit, value_text,
+    Axis, Drag, Editor, GRAPH_ZOOM_MOST, GraphScale, HIT, HUES, HandleEdit, Holder, Kind,
+    LEAST_SCALE, LINE_HIT, Lane, Lock, Mark, Plot, Scaled, ShapeFix, Shift, Shown, TimeMap, Tool,
+    ValueMap, ZOOM_W, clamped_delta, d_value, fitted, fixed, frames_moved, lane_name, least_span,
+    limits_of, linear, marks_eases, moved_handle, paired, picked_loop, picked_steps, places,
+    shown_value, snapped, stored_value, unit, value_text,
 };
 use super::tray::Tray;
 use vidcut_project::lookup::keyframes::{skew_handle, skew_point, takes_shape};
@@ -421,7 +421,7 @@ pub(super) fn shown_group_time(clip: &Clip, marks: &[Mark], shift: Option<&Shift
 pub(super) struct CurveArea<'a> {
     pub(super) rect: Rect,
     pub(super) resp: &'a egui::Response,
-    pub(super) clip: &'a Clip,
+    pub(super) clip: &'a Holder,
     pub(super) plot: Plot,
     pub(super) frame: &'a Frame,
     pub(super) shared: Option<(f64, f64)>,
@@ -471,7 +471,7 @@ impl CurveSpots {
 pub(super) struct Press<'a> {
     pub(super) ui: &'a egui::Ui,
     pub(super) resp: &'a egui::Response,
-    pub(super) clip: &'a Clip,
+    pub(super) clip: &'a Holder,
     pub(super) lane: &'a Lane,
     pub(super) map: TimeMap,
     pub(super) range: bool,
@@ -604,7 +604,7 @@ pub(super) fn has_curve(lane: &Lane) -> bool {
 
 pub(super) fn graphed<'a>(
     p: Option<&Project>,
-    clip: &Clip,
+    clip: &Holder,
     lanes: &'a [Lane],
     off: &[KeyParam],
     active: Option<KeyParam>,

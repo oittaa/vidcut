@@ -5,7 +5,7 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::clip_markers;
 use vidcut_project::lookup::index::{IndexRow, keywords, notes, source_timecode};
 use vidcut_project::model::{
-    Clip, ClipFilter, Media, PictureTool, Project, TrackKind, TrackView, Transition,
+    Clip, ClipFilter, ClipId, Media, PictureTool, Project, TrackKind, TrackView, Transition,
 };
 use vidcut_project::preferences::IndexColumn;
 
@@ -51,7 +51,7 @@ pub fn rows(
             start,
             rank(t),
             x.is_none(),
-            c.map(|c| c.id.as_str()).unwrap_or_default(),
+            c.map(|c| c.id),
             x.map(|x| x.id.as_str()).unwrap_or_default(),
         )
     });
@@ -120,7 +120,7 @@ fn admits(p: &Project, t: TrackView<'_>, c: &Clip, f: &IndexFilter, gone: &[&str
 }
 
 fn through(t: TrackView<'_>, c: &Clip) -> bool {
-    let Some(i) = t.index_of(&c.id) else {
+    let Some(i) = t.index_of(c.id) else {
         return false;
     };
     let before = i
@@ -131,9 +131,9 @@ fn through(t: TrackView<'_>, c: &Clip) -> bool {
 }
 
 fn transition_span(t: TrackView<'_>, x: &Transition) -> Option<(i64, i64)> {
-    let end_of = |id: &String| t.clip(id).map(Clip::end);
-    let start_of = |id: &String| t.clip(id).map(|c| c.start);
-    let cut = (x.from.as_ref().and_then(end_of)).or_else(|| x.to.as_ref().and_then(start_of))?;
+    let end_of = |id: ClipId| t.clip(id).map(Clip::end);
+    let start_of = |id: ClipId| t.clip(id).map(|c| c.start);
+    let cut = (x.from.and_then(end_of)).or_else(|| x.to.and_then(start_of))?;
     Some((cut - x.before, cut + x.after))
 }
 
@@ -208,7 +208,7 @@ fn clip_row(p: &Project, t: TrackView<'_>, c: &Clip) -> IndexRow {
         )
     };
     IndexRow {
-        clip: Some(c.id.clone()),
+        clip: Some(c.id),
         start: c.start,
         end: c.end(),
         track: t.id.clone(),

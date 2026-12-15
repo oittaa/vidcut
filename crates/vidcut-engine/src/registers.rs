@@ -9,6 +9,7 @@ use vidcut_core::Store;
 use vidcut_edit::registers::{
     Slots, check_slot, list_json, load_global, save_global, summaries, unreadable_slots,
 };
+use vidcut_project::model::ClipId;
 use vidcut_project::{Error, Project, Result};
 
 fn load_slots(store: Option<&Store>, scope: RegisterScope, config_dir: &Path) -> Result<Slots> {
@@ -69,7 +70,7 @@ pub(crate) fn save(
     config_dir: &Path,
     slot: u8,
     scope: RegisterScope,
-    clip_id: &str,
+    clip_id: ClipId,
     name: Option<String>,
     attributes: Option<Vec<ClipAttribute>>,
     keyframes: PasteKeyTiming,

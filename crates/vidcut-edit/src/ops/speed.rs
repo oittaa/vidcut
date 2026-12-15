@@ -7,10 +7,10 @@ use vidcut_commands::{KeyTiming, PasteKeyTiming};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::speed::{Stretch, changeable, paced, speed_leads};
 use vidcut_project::lookup::{check_source, linked, locate};
-use vidcut_project::model::{Clip, Ease, Edge, ElasticWave, Project, Section, Speed};
+use vidcut_project::model::{Clip, ClipId, Ease, Edge, ElasticWave, Project, Section, Speed};
 use vidcut_project::pace::source_frame;
 
-fn under(p: &Project, id: &str, t: i64) -> Result<Clip> {
+fn under(p: &Project, id: ClipId, t: i64) -> Result<Clip> {
     let c = changeable(p, id)?;
     if !(c.start..c.end()).contains(&t) {
         return Err(Error::invalid(format!(
@@ -102,7 +102,7 @@ pub(super) fn has_keys(c: &Clip) -> bool {
     c.speed.as_ref().is_some_and(|s| s.sections.len() > 1)
 }
 
-fn takes_keyframe(p: &Project, id: &str, t: i64) -> Result<Clip> {
+fn takes_keyframe(p: &Project, id: ClipId, t: i64) -> Result<Clip> {
     let c = under(p, id, t)?;
     let tc = p.timecode(t);
     if t == c.start {
@@ -120,13 +120,13 @@ fn takes_keyframe(p: &Project, id: &str, t: i64) -> Result<Clip> {
     Ok(c)
 }
 
-pub(crate) fn add_keyframe(p: &mut Project, ids: &[String], t: i64) -> Result<Vec<(String, i64)>> {
+pub(crate) fn add_keyframe(p: &mut Project, ids: &[ClipId], t: i64) -> Result<Vec<(ClipId, i64)>> {
     let mut why = None;
     let mut out = Vec::new();
-    for lead in &speed_leads(p, ids) {
+    for lead in speed_leads(p, ids) {
         let mut under = Vec::new();
-        for id in linked::with_ties(p, std::slice::from_ref(lead)) {
-            match takes_keyframe(p, &id, t) {
+        for id in linked::with_ties(p, &[lead]) {
+            match takes_keyframe(p, id, t) {
                 Ok(c) => under.push(c),
                 Err(e) => {
                     why.get_or_insert(e);
@@ -163,14 +163,14 @@ fn merge(map: &mut Vec<Section>, i: usize, end: i64) {
     map.remove(i);
 }
 
-pub(crate) fn remove_keyframes(p: &mut Project, ids: &[String], pick: &Pick) -> Result<()> {
+pub(crate) fn remove_keyframes(p: &mut Project, ids: &[ClipId], pick: &Pick) -> Result<()> {
     let edit = |p: &Project, c: &Clip| {
-        let c = &changeable(p, &c.id)?;
+        let c = &changeable(p, c.id)?;
         let keys = c.speed.as_ref().map(Speed::keyframes).unwrap_or_default();
         if keys.is_empty() {
             return Err(Error::invalid(format!("{} has no speed keyframes", c.id)));
         }
-        let chosen = picked_as(c, &keys, pick, "speed")?;
+        let chosen = picked_as(c.id, c, &keys, pick, "speed")?;
         let (mut map, skip) = sections(c);
         let end = skip + c.duration;
         for i in (1..map.len()).rev() {
@@ -184,9 +184,7 @@ pub(crate) fn remove_keyframes(p: &mut Project, ids: &[String], pick: &Pick) -> 
 }
 
 fn freeze_from(p: &mut Project, c: &Clip, t: i64) -> Result<()> {
-    let part = split_clip(p, &c.id, &[t])?
-        .pop()
-        .unwrap_or_else(|| c.id.clone());
+    let part = split_clip(p, c.id, &[t])?.pop().unwrap_or(c.id);
     change_speed(
         p,
         &[part],
@@ -269,9 +267,9 @@ fn section_speed_edit(
     Ok((n, format!("at {}%", Speed::percent(speed))))
 }
 
-pub fn set(p: &mut Project, ids: &[String], t: i64, speed: f64, fit: Refit) -> Result<()> {
+pub fn set(p: &mut Project, ids: &[ClipId], t: i64, speed: f64, fit: Refit) -> Result<()> {
     if Speed::freezes(speed) {
-        for id in &speed_leads(p, ids) {
+        for id in speed_leads(p, ids) {
             let c = changeable(p, id)?;
             if t < c.start || has_keys(&c) {
                 under(p, id, t)?;
@@ -282,7 +280,7 @@ pub fn set(p: &mut Project, ids: &[String], t: i64, speed: f64, fit: Refit) -> R
         return Ok(());
     }
     let edit = |p: &Project, c: &Clip| {
-        let c = &under(p, &c.id, t)?;
+        let c = &under(p, c.id, t)?;
         match has_keys(c) {
             true => section_speed_edit(p, c, t, speed, fit),
             false => plain_speed_edit(c, speed, fit, Some(t)),
@@ -322,7 +320,7 @@ fn freeze_edit(c: &Clip, t: i64, hold: i64, fit: Refit) -> Clip {
 
 pub fn freeze(
     p: &mut Project,
-    ids: &[String],
+    ids: &[ClipId],
     t: i64,
     ripple: Option<bool>,
     across: bool,
@@ -330,7 +328,7 @@ pub fn freeze(
     let fit = Refit::of(p, ripple, across);
     let hold = (2.0 * p.fps().as_f64()).round() as i64;
     let edit = |p: &Project, c: &Clip| {
-        let n = freeze_edit(&under(p, &c.id, t)?, t, hold, fit);
+        let n = freeze_edit(&under(p, c.id, t)?, t, hold, fit);
         Ok((n, "with a freeze frame".into()))
     };
     repace(p, ids, fit, edit, |_, _| {})
@@ -367,10 +365,10 @@ fn turned(p: &Project, c: &Clip, t: i64) -> Result<(Clip, String)> {
     Ok((n, how.into()))
 }
 
-pub fn reverse(p: &mut Project, ids: &[String], t: i64, backward: bool) -> Result<()> {
+pub fn reverse(p: &mut Project, ids: &[ClipId], t: i64, backward: bool) -> Result<()> {
     let mut leads = Vec::new();
     for id in speed_leads(p, ids) {
-        let v = under(p, &id, t)?.speed_at(t);
+        let v = under(p, id, t)?.speed_at(t);
         if v == 0.0 {
             return Err(Error::invalid(format!(
                 "the section of {id} under {} is a freeze frame: it has no direction",
@@ -442,10 +440,10 @@ fn keyed(c: &Clip) -> Result<()> {
     Ok(())
 }
 
-pub fn ease(p: &mut Project, ids: &[String], t: i64, ease: Ease) -> Result<()> {
+pub fn ease(p: &mut Project, ids: &[ClipId], t: i64, ease: Ease) -> Result<()> {
     let (first, last) = sides(ease);
     let edit = |p: &Project, c: &Clip| {
-        let c = &under(p, &c.id, t)?;
+        let c = &under(p, c.id, t)?;
         keyed(c)?;
         let (mut map, skip) = sections(c);
         let i = index(&map, skip + t - c.start);
@@ -476,7 +474,7 @@ pub fn ease(p: &mut Project, ids: &[String], t: i64, ease: Ease) -> Result<()> {
 
 pub(crate) fn ease_keyframes(
     p: &mut Project,
-    ids: &[String],
+    ids: &[ClipId],
     pick: &Pick,
     ease: Ease,
 ) -> Result<()> {
@@ -491,10 +489,10 @@ pub(crate) fn ease_keyframes(
         }
     };
     let edit = |p: &Project, c: &Clip| {
-        let c = &changeable(p, &c.id)?;
+        let c = &changeable(p, c.id)?;
         keyed(c)?;
         let keys = c.speed.as_ref().map(Speed::keyframes).unwrap_or_default();
-        let chosen = picked_as(c, &keys, pick, "speed")?;
+        let chosen = picked_as(c.id, c, &keys, pick, "speed")?;
         let (mut map, skip) = sections(c);
         let edges = [skip, skip + c.duration];
         for i in 1..map.len() {
@@ -523,7 +521,7 @@ fn clipped(mut map: Vec<Section>, skip: i64, end: i64) -> Vec<Section> {
     map
 }
 
-fn grip(p: &Project, id: &str, t: i64, to: i64) -> Result<(Clip, Grip)> {
+fn grip(p: &Project, id: ClipId, t: i64, to: i64) -> Result<(Clip, Grip)> {
     let c = changeable(p, id)?;
     let (map, skip) = sections(&c);
     let map = clipped(map, skip, skip + c.duration);
@@ -650,14 +648,14 @@ fn moved(p: &Project, c: &Clip, grip: Grip, d: i64, slide: bool) -> Result<Clip>
     Ok(n)
 }
 
-pub fn move_keyframe(p: &mut Project, ids: &[String], t: i64, to: i64, slide: bool) -> Result<()> {
+pub fn move_keyframe(p: &mut Project, ids: &[ClipId], t: i64, to: i64, slide: bool) -> Result<()> {
     let mut why = None;
     let mut targets = Vec::new();
-    for lead in &speed_leads(p, ids) {
-        let mut all = linked::with_ties(p, std::slice::from_ref(lead));
+    for lead in speed_leads(p, ids) {
+        let mut all = linked::with_ties(p, &[lead]);
         all.sort_by_key(|id| !ids.contains(id));
         let mut held = None;
-        for id in &all {
+        for &id in &all {
             match grip(p, id, t, to) {
                 Ok(x) => held = held.or(Some(x)),
                 Err(e) => {
@@ -691,7 +689,7 @@ pub fn move_keyframe(p: &mut Project, ids: &[String], t: i64, to: i64, slide: bo
         return Ok(());
     }
     for (c, g) in targets {
-        if p.clip(&c.id).is_none() {
+        if p.clip(c.id).is_none() {
             continue;
         }
         let new = moved(p, &c, g, d, slide)?;
@@ -717,7 +715,7 @@ pub fn move_keyframe(p: &mut Project, ids: &[String], t: i64, to: i64, slide: bo
 
 pub fn rate_stretch(
     p: &mut Project,
-    id: &str,
+    id: ClipId,
     edge: Edge,
     to: i64,
     fit: Refit,
@@ -725,8 +723,8 @@ pub fn rate_stretch(
 ) -> Result<()> {
     let ripples = matches!(fit, Refit::Ripple | Refit::RippleAcross);
     let stretch = Stretch::of(p, id, edge, (false, ripples))?;
-    for id in linked::with_ties(p, &[id.to_string()]) {
-        let (ti, ci) = locate(p, &id)?;
+    for id in linked::with_ties(p, &[id]) {
+        let (ti, ci) = locate(p, id)?;
         let t = p.tracks.at(ti);
         if t.locked && (id == stretch.anchor || paced(p, t.clips.at(ci))) {
             return Err(Error::invalid(format!("{} is locked", t.id)));
@@ -803,7 +801,7 @@ fn curve_len(c: &Clip, want: f64) -> Option<i64> {
     Some(reach(lo, lo + x.ceil() as i64 + 1))
 }
 
-pub(crate) fn relength(p: &mut Project, id: &str, off: bool) -> Result<()> {
+pub(crate) fn relength(p: &mut Project, id: ClipId, off: bool) -> Result<()> {
     let c = changeable(p, id)?;
     if !has_keys(&c) || c.video {
         return Ok(());
@@ -838,16 +836,20 @@ fn flattened(c: &Clip) -> Clip {
     n
 }
 
-pub fn clear(p: &mut Project, ids: &[String]) -> Result<()> {
+pub fn clear(p: &mut Project, ids: &[ClipId]) -> Result<()> {
     let ties = linked::with_ties(p, ids);
-    let keyed = |p: &Project, id: &String| p.clip(id).is_some_and(has_keys);
-    if !ties.iter().any(|id| keyed(p, id)) {
-        let id = ties.first().map_or("", String::as_str);
+    let keyed = |p: &Project, id: ClipId| p.clip(id).is_some_and(has_keys);
+    if !ties.iter().any(|&id| keyed(p, id)) {
+        let id = ties.first().map_or(String::new(), |id| format!("{id}"));
         return Err(Error::invalid(format!("{id} has no speed keyframes")));
     }
     for lead in speed_leads(p, ids) {
         let all = linked::with_ties(p, &[lead]);
-        let Some(c) = all.iter().find(|id| keyed(p, id)).and_then(|id| p.clip(id)) else {
+        let Some(c) = all
+            .into_iter()
+            .find(|&id| keyed(p, id))
+            .and_then(|id| p.clip(id))
+        else {
             continue;
         };
         let c = c.clone();
@@ -857,7 +859,7 @@ pub fn clear(p: &mut Project, ids: &[String]) -> Result<()> {
             over(p, form)?;
         }
     }
-    for id in &ties {
+    for &id in &ties {
         if let Some((ti, ci)) = p.find_clip(id)
             && let Some(a) = p.tracks.clip_mut(ti, ci).audio.as_mut()
         {
@@ -878,14 +880,14 @@ fn source_span(c: &Clip) -> f64 {
 pub(super) fn paste(
     p: &mut Project,
     from: &Clip,
-    ids: &[String],
+    ids: &[ClipId],
     timing: PasteKeyTiming,
     ripple: bool,
 ) -> Result<()> {
-    let takers: Vec<String> = ids
+    let takers: Vec<ClipId> = ids
         .iter()
-        .filter(|id| p.clip(id).is_some_and(Clip::takes_speed))
-        .cloned()
+        .copied()
+        .filter(|&id| p.clip(id).is_some_and(Clip::takes_speed))
         .collect();
     let fit = match ripple {
         true => Refit::Ripple,
@@ -912,7 +914,7 @@ pub(super) fn paste(
     }
     let src_span = source_span(from);
     for id in linked::with_ties(p, &takers) {
-        let (ti, ci) = locate(p, &id)?;
+        let (ti, ci) = locate(p, id)?;
         if p.tracks.at(ti).clips.at(ci).unretimed() {
             p.tracks.clip_mut(ti, ci).speed = None;
         }

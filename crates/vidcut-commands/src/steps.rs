@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 
 use crate::{Client, ClientKind};
 use vidcut_project::model::{
-    Clip, Cue, Marks, Project, Sheet, Spot, SubtitleTrack, TimelineSettings, Track, TrackView,
-    Tracks, Transition, Transitions,
+    Clip, ClipId, Cue, Marks, Project, Sheet, Spot, SubtitleTrack, TimelineSettings, Track,
+    TrackView, Tracks, Transition, Transitions,
 };
 use vidcut_project::shared::{Shared, SharedVec};
 
@@ -34,7 +34,7 @@ pub struct Step {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restored: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub clips: Vec<String>,
+    pub clips: Vec<ClipId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spans: Vec<Span>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -370,7 +370,7 @@ pub fn groups(line: &[Shared<Step>]) -> Vec<Group> {
     out
 }
 
-pub fn places(before: &Project, after: &Project) -> (Vec<String>, Vec<Span>) {
+pub fn places(before: &Project, after: &Project) -> (Vec<ClipId>, Vec<Span>) {
     if before.sheet_key() != after.sheet_key() {
         return (Vec::new(), Vec::new());
     }
@@ -413,15 +413,15 @@ pub fn places(before: &Project, after: &Project) -> (Vec<String>, Vec<Span>) {
             match (was, now) {
                 (Some(c), None) => spans.push(on(c.start, c.end())),
                 (Some(c), Some(n)) if c.same_but_start(n) => {
-                    shifted.push((n.id.clone(), on(c.start, c.end())));
-                    shifted.push((n.id.clone(), on(n.start, n.end())));
+                    shifted.push((n.id, on(c.start, c.end())));
+                    shifted.push((n.id, on(n.start, n.end())));
                 }
                 (Some(c), Some(n)) => {
-                    clips.push(n.id.clone());
+                    clips.push(n.id);
                     spans.push(on(c.start.min(n.start), c.end().max(n.end())));
                 }
                 (None, Some(n)) => {
-                    clips.push(n.id.clone());
+                    clips.push(n.id);
                     spans.push(on(n.start, n.end()));
                 }
                 (None, None) => {}
@@ -451,7 +451,7 @@ pub fn places(before: &Project, after: &Project) -> (Vec<String>, Vec<Span>) {
     if spans.is_empty() && clips.is_empty() {
         let mut named = HashSet::new();
         for (id, span) in shifted {
-            if named.insert(id.clone()) {
+            if named.insert(id) {
                 clips.push(id);
             }
             spans.push(span);
@@ -516,10 +516,10 @@ fn cues<'a>(p: Sheet<'a>) -> HashMap<&'a str, (&'a str, &'a Cue)> {
         .collect()
 }
 
-pub fn union(steps: &[Shared<Step>]) -> (Vec<String>, Vec<Span>) {
+pub fn union(steps: &[Shared<Step>]) -> (Vec<ClipId>, Vec<Span>) {
     let mut named = HashSet::new();
     let all = steps.iter().flat_map(|s| &s.clips);
-    let clips = all.filter(|c| named.insert(c.as_str())).cloned().collect();
+    let clips = all.filter(|c| named.insert(**c)).copied().collect();
     let spans = merged(steps.iter().flat_map(|s| s.spans.clone()).collect());
     (clips, spans)
 }
@@ -968,10 +968,10 @@ fn transitions_on(t: Option<TrackView<'_>>) -> &[Transition] {
 }
 
 fn cut(track: TrackView<'_>, x: &Transition) -> Option<i64> {
-    let clip = |id: &Option<String>| track.clip(id.as_deref()?);
-    clip(&x.from)
+    let clip = |id: Option<ClipId>| track.clip(id?);
+    clip(x.from)
         .map(|c| c.end())
-        .or_else(|| clip(&x.to).map(|c| c.start))
+        .or_else(|| clip(x.to).map(|c| c.start))
 }
 
 fn merged(mut spans: Vec<Span>) -> Vec<Span> {

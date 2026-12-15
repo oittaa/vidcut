@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
-    Copied, CopiedNode, Corrector, KeyInput, KeyOutput, Project, Qualifier,
+    ClipId, Copied, CopiedNode, Corrector, KeyInput, KeyOutput, Project, Qualifier,
 };
 
 use super::grade;
@@ -213,7 +213,7 @@ pub fn ripple(
     n: u32,
     before: &Copied<CopiedNode>,
     to: &[GradeOf],
-) -> Result<Vec<String>> {
+) -> Result<Vec<ClipId>> {
     let timeline = |o: &GradeOf| matches!(o, GradeOf::Timeline);
     if timeline(from) || to.iter().any(timeline) {
         return Err(Error::invalid(
@@ -232,7 +232,7 @@ pub fn ripple(
         .any(|p| matches!(p.as_slice(), [Step::Key(k)] if k == "effect"));
     let mut rippled = Vec::new();
     for one in to.iter().filter(|o| *o != from) {
-        let GradeOf::Clip(id, _) = one else {
+        let GradeOf::Clip(id, _) = *one else {
             continue;
         };
         let g = lookup::grade::stored(p, one)?;
@@ -256,7 +256,7 @@ pub fn ripple(
         })?;
         let settings = Copied::new(settings, p.fps());
         grade::paste(p, std::slice::from_ref(one), n, &settings)?;
-        rippled.push(id.clone());
+        rippled.push(id);
     }
     Ok(rippled)
 }

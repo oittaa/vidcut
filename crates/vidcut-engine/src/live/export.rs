@@ -7,12 +7,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant, SystemTime};
 use vidcut_commands::{
-    ColorCommand, EditCommand, Envelope, ExportCommand, PictureCommand, Request, Response,
+    ClipRef, ColorCommand, EditCommand, Envelope, ExportCommand, PictureCommand, Request, Response,
     TimelineCommand,
 };
 use vidcut_core::editor::{Env, resolve_clip};
 use vidcut_project::export::ExportParams;
-use vidcut_project::model::RenderStatus;
+use vidcut_project::model::{ClipId, RenderStatus};
 use vidcut_project::sources::Sources;
 use vidcut_project::speech::Detect;
 use vidcut_project::threads::Work;
@@ -130,7 +130,7 @@ impl Live {
             .to_vec()
             .iter()
             .filter_map(|r| resolve_clip(p, r, playhead).ok())
-            .filter_map(|id| vidcut_plan::render::sound_alone(p, &id).ok())
+            .filter_map(|id| vidcut_plan::render::sound_alone(p, id).ok())
             .collect();
         if plans.is_empty() {
             return None;
@@ -398,7 +398,7 @@ impl Live {
                             .iter()
                             .any(|&(s, e)| c.start <= e + near && c.end() >= s - near)
                     })
-                    .map(|c| c.id.clone())
+                    .map(|c| ClipRef::Id(c.id))
                     .collect();
                 (clips, true, false, false)
             }
@@ -406,12 +406,15 @@ impl Live {
         };
         let mut needed = Vec::new();
         for r in &clips {
-            let found = || resolve_clip(p, r, playhead).ok().and_then(|id| p.clip(&id));
-            let Some(c) = p.any_clip(r).or_else(found) else {
+            let c = match r {
+                ClipRef::Id(id) => p.any_clip(*id),
+                ClipRef::At(_) => resolve_clip(p, r, playhead).ok().and_then(|id| p.clip(id)),
+            };
+            let Some(c) = c else {
                 continue;
             };
             if sound {
-                let mix = vidcut_plan::render::sound_of_clip(p, &c.id).ok()?;
+                let mix = vidcut_plan::render::sound_of_clip(p, c.id).ok()?;
                 let files = mix.files(p).into_iter();
                 needed.extend(files.map(|(m, stream)| (m.clone(), Some(stream))));
             } else if let Some(m) = p.media(&c.media).filter(|m| m.info.video.is_some()) {
@@ -970,7 +973,7 @@ impl Live {
         &mut self,
         id: String,
         result: Result<Response>,
-        rendered_clips: Vec<String>,
+        rendered_clips: Vec<ClipId>,
     ) {
         self.job_ended(&id, &result, rendered_clips);
         if let Some((job, _)) = self.job_replies.remove(&id) {
@@ -1074,7 +1077,7 @@ impl Live {
         &mut self,
         id: &str,
         result: &Result<Response>,
-        rendered_clips: Vec<String>,
+        rendered_clips: Vec<ClipId>,
     ) {
         self.job_controls.remove(id);
         self.gates.remove(id);

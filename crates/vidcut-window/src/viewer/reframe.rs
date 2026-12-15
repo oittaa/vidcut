@@ -1,7 +1,7 @@
 use crate::bridge::Model;
 use eframe::egui::{self, CursorIcon, Pos2, Rect, Stroke, Vec2, vec2};
 use serde_json::{Value, json};
-use vidcut_project::model::{FindModel, Project, Subject};
+use vidcut_project::model::{ClipId, FindModel, Project, Subject};
 use vidcut_project::motion::Reframed;
 use vidcut_project::speech::{ReframeBox, ReframeMode};
 
@@ -64,7 +64,7 @@ impl Default for Reframing {
 }
 
 impl Reframing {
-    fn params(&self, clips: &[String], at: i64) -> Value {
+    fn params(&self, clips: &[ClipId], at: i64) -> Value {
         let mut params = json!({ "clips": clips });
         if self.mode != ReframeMode::Auto {
             params["mode"] = json!(self.mode);
@@ -86,7 +86,7 @@ impl Reframing {
     }
 }
 
-fn takes(p: &Project, id: &str) -> bool {
+fn takes(p: &Project, id: ClipId) -> bool {
     lookup::picture::reframable(p, id).is_ok()
 }
 
@@ -177,8 +177,8 @@ fn rows(ui: &mut egui::Ui, r: &mut Reframing, clips: usize) -> bool {
 }
 
 impl Workspace {
-    pub(crate) fn reframe_section(&mut self, ui: &mut egui::Ui, p: &Project, ids: &[String]) {
-        let clips: Vec<String> = ids.iter().filter(|id| takes(p, id)).cloned().collect();
+    pub(crate) fn reframe_section(&mut self, ui: &mut egui::Ui, p: &Project, ids: &[ClipId]) {
+        let clips: Vec<ClipId> = ids.iter().copied().filter(|&id| takes(p, id)).collect();
         if clips.is_empty() {
             return;
         }
@@ -220,7 +220,7 @@ impl Workspace {
         self.select_shown();
     }
 
-    pub(super) fn reframe_tool_button(&mut self, ui: &mut egui::Ui, clip: Option<&str>) {
+    pub(super) fn reframe_tool_button(&mut self, ui: &mut egui::Ui, clip: Option<ClipId>) {
         let lit = self.viewer.reframe_shown();
         let dim = self.viewer.picture_grab.hidden() == Some(Overlay::Reframe);
         let found = (self.project_shared()).is_some_and(|p| clip.is_some_and(|id| takes(&p, id)));

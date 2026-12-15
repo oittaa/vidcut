@@ -1,7 +1,7 @@
 use crate::test_support::Fixture;
 use std::collections::HashMap;
 use vidcut_project::lookup::linked::offset;
-use vidcut_project::model::{Project, TrackKind};
+use vidcut_project::model::{ClipId, Project, TrackKind};
 
 fn linked_project() -> Project {
     let mut f = Fixture::new(&[(10.0, true)]);
@@ -11,7 +11,7 @@ fn linked_project() -> Project {
     }));
     let mut p = f.editor.project().clone();
     let mut a = p.tracks.at(0).clips[0].clone();
-    a.id = "c2".into();
+    a.id = ClipId::new(2);
     a.video = false;
     a.link = Some(1);
     p.tracks.clip_mut(0, 0).audio = None;
@@ -20,11 +20,9 @@ fn linked_project() -> Project {
     p
 }
 
-fn offsets(p: &Project) -> HashMap<String, i64> {
+fn offsets(p: &Project) -> HashMap<ClipId, i64> {
     let clips = p.tracks.iter().flat_map(|t| t.clips);
-    clips
-        .filter_map(|c| Some((c.id.clone(), offset(p, c)?)))
-        .collect()
+    clips.filter_map(|c| Some((c.id, offset(p, c)?))).collect()
 }
 
 #[test]
@@ -39,7 +37,7 @@ fn offsets_reports_opposite_lags_for_slipped_linked_pair() {
     p.tracks.clip_mut(1, 0).start += 12;
     assert_eq!(
         offsets(&p),
-        HashMap::from([("c1".into(), -12), ("c2".into(), 12)])
+        HashMap::from([(ClipId::new(1), -12), (ClipId::new(2), 12)])
     );
 }
 
@@ -56,7 +54,7 @@ fn offsets_ignores_unlinked_clips() {
 fn offsets_picks_first_out_of_sync_audio_partner_in_track_order() {
     let mut p = linked_project();
     let mut a2 = p.tracks.at(1).clips[0].clone();
-    a2.id = "c3".into();
+    a2.id = ClipId::new(3);
     a2.start += 7;
     p.tracks.push(vidcut_project::model::Track {
         clips: vec![a2].into(),
@@ -64,6 +62,6 @@ fn offsets_picks_first_out_of_sync_audio_partner_in_track_order() {
     });
     assert_eq!(
         offsets(&p),
-        HashMap::from([("c1".into(), -7), ("c3".into(), 7)])
+        HashMap::from([(ClipId::new(1), -7), (ClipId::new(3), 7)])
     );
 }

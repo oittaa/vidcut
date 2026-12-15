@@ -1,5 +1,5 @@
 use super::Source;
-use vidcut_project::model::{Clip, MarkPair, MarkPart, Marks, Project};
+use vidcut_project::model::{Clip, ClipId, MarkPair, MarkPart, Marks, Project};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Parts {
@@ -37,13 +37,13 @@ pub fn for_fill(sources: &mut [Source]) {
 
 pub fn trim(
     p: &mut Project,
-    ids: Vec<String>,
+    ids: Vec<ClipId>,
     sources: &[Source],
     timeline: &Marks,
-) -> Vec<String> {
+) -> Vec<ClipId> {
     let mut kept = Vec::with_capacity(ids.len());
     for id in ids {
-        let Some((ti, ci)) = p.find_clip(&id) else {
+        let Some((ti, ci)) = p.find_clip(id) else {
             continue;
         };
         let c = &p.tracks.at(ti).clips[ci];

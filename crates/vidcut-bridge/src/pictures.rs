@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use vidcut_commands::ViewerBackground;
 use vidcut_project::Result;
-use vidcut_project::model::{GroupRow, Media, Project, TimelineSpace, WipeParams};
+use vidcut_project::model::{ClipId, GroupRow, Media, Project, TimelineSpace, WipeParams};
 use vidcut_project::playback::Levels;
 use vidcut_project::preferences::{Scope, Scopes, Thumbnails};
 use vidcut_project::scopes::{CurveHistWanted, CurveHistogramBins, ShotsWanted};
@@ -60,7 +60,7 @@ pub struct Wanted {
     pub wipe: Option<(WipeSource, WipeParams)>,
     pub other_wipe: Option<(WipeSource, WipeParams)>,
     pub background: ViewerBackground,
-    pub overlay: Option<(String, u32)>,
+    pub overlay: Option<(ClipId, u32)>,
     pub scopes: Vec<(Scope, [i32; 2])>,
     pub scope_prefs: Scopes,
     pub shots: Option<ShotsWanted>,
@@ -155,17 +155,17 @@ pub trait Cells {
         &mut self,
         i: usize,
         p: &Project,
-        shown: (&str, i64),
+        shown: (ClipId, i64),
         look: CellLook,
     ) -> Option<CellFrame>;
     fn timeline(&mut self, i: usize, p: &Project, at: i64, look: CellLook) -> CellFrame;
-    fn node_size(&mut self, i: usize, p: &Arc<Project>, of: (&str, &str)) -> Option<(u32, u32)>;
+    fn node_size(&mut self, i: usize, p: &Arc<Project>, of: (ClipId, &str)) -> Option<(u32, u32)>;
     fn node(&mut self, i: usize, at: i64, look: CellLook) -> CellFrame;
     fn graded(
         &mut self,
         i: usize,
         p: &Arc<Project>,
-        shown: (i64, Option<(&str, u32)>),
+        shown: (i64, Option<(ClipId, u32)>),
         look: CellLook,
     ) -> CellFrame;
 }
@@ -187,8 +187,14 @@ pub trait SyncSound: Send {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Tiled {
+    Media(String),
+    Graded(ClipId, String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TileKey {
-    pub media: String,
+    pub of: Tiled,
     pub frame: i64,
     pub height: u32,
 }
@@ -262,7 +268,7 @@ pub trait Strips {
         &self,
         p: &Project,
         m: &Media,
-        at: (&str, i64),
+        at: (ClipId, i64),
         key: &TileKey,
         width: u32,
     ) -> Option<Picture>;

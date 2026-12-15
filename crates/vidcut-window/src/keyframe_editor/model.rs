@@ -11,8 +11,8 @@ use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::generators::CENTER;
 use vidcut_project::keyframes::{ease_of, eases};
 use vidcut_project::model::{
-    Clip, Ease, EffectValue, Handle, KeyParam, KeyRepeat, KeyStep, Keyframe, Media, Picture,
-    Project, Speed, TextStroke, Title, TitleShadow,
+    Clip, Ease, EffectValue, Handle, KeyHolder, KeyParam, KeyRepeat, KeyStep, Keyframe, Media,
+    Picture, Project, Speed, TextStroke, Title, TitleShadow,
 };
 
 use super::tray::Tray;
@@ -147,7 +147,7 @@ pub(super) struct ShapeFix {
 
 #[derive(Clone)]
 pub(super) struct ShapeBox {
-    pub(super) clip: String,
+    pub(super) clip: KeyHolder,
     pub(super) param: KeyParam,
     pub(super) t: (f64, f64),
     pub(super) v: (f64, f64),
@@ -156,7 +156,7 @@ pub(super) struct ShapeBox {
 
 #[derive(Clone, Debug)]
 pub(super) struct Drag {
-    pub(super) clip: String,
+    pub(super) clip: KeyHolder,
     pub(super) kind: Kind,
     pub(super) origin: Pos2,
     pub(super) ppf: f32,
@@ -175,7 +175,7 @@ pub(super) struct Drag {
 
 impl Drag {
     pub(super) fn new(
-        clip: &Clip,
+        clip: &Holder,
         kind: Kind,
         origin: Pos2,
         map: TimeMap,
@@ -214,7 +214,7 @@ pub(super) struct HandleFix {
 
 #[derive(Clone, Debug)]
 pub(super) struct Pending {
-    pub(super) clip: String,
+    pub(super) clip: KeyHolder,
     pub(super) rev: u64,
     pub(super) since: Instant,
     pub(super) shift: Shift,
@@ -281,7 +281,7 @@ pub(super) enum RowAct {
 
 #[derive(Clone, Debug)]
 pub(super) struct Boxing {
-    pub(super) clip: String,
+    pub(super) clip: KeyHolder,
     pub(super) origin: Pos2,
     pub(super) tray: bool,
 }
@@ -336,7 +336,7 @@ impl KeyCmd {
 
 #[derive(Clone, Debug)]
 pub(super) struct Deleting {
-    pub(super) clips: Vec<String>,
+    pub(super) clips: Vec<KeyHolder>,
     pub(super) params: Vec<KeyParam>,
     pub(super) question: String,
     pub(super) fresh: bool,
@@ -344,14 +344,13 @@ pub(super) struct Deleting {
 
 pub(crate) fn takes_speed(p: Option<&Project>, c: &Clip) -> bool {
     c.takes_speed()
-        && !is_cue(c)
         && !p
             .and_then(|p| p.media(&c.media))
             .is_some_and(Media::is_still)
 }
 
-pub(super) fn is_cue(c: &Clip) -> bool {
-    c.id.starts_with('q')
+pub(super) fn is_cue(c: &Holder) -> bool {
+    matches!(c.id, KeyHolder::Cue(_))
 }
 
 pub(super) fn speed_keys(c: &Clip) -> Vec<Keyframe> {
@@ -414,8 +413,40 @@ pub(super) fn key_eases(clip: &Clip, lane: &Lane, i: usize) -> (Option<Ease>, Ve
     }
 }
 
+#[derive(Clone)]
+pub(super) struct Holder {
+    pub(super) id: KeyHolder,
+    clip: Clip,
+}
+
+#[cfg(test)]
+impl From<Clip> for Holder {
+    fn from(clip: Clip) -> Self {
+        let id = KeyHolder::Clip(clip.id);
+        Self { id, clip }
+    }
+}
+
+impl Holder {
+    pub(super) fn of(p: &Project, id: &KeyHolder) -> Option<Self> {
+        let clip = p.key_holder(id)?;
+        Some(Self {
+            id: id.clone(),
+            clip,
+        })
+    }
+}
+
+impl std::ops::Deref for Holder {
+    type Target = Clip;
+
+    fn deref(&self) -> &Clip {
+        &self.clip
+    }
+}
+
 pub(super) struct Target {
-    pub(super) clip: Clip,
+    pub(super) clip: Holder,
     pub(super) marks: Vec<Mark>,
     pub(super) rows: Vec<KeyParam>,
     pub(super) lanes: Vec<Lane>,
@@ -468,7 +499,7 @@ pub(super) enum Tool {
 }
 
 pub(crate) struct Editor {
-    pub(super) clip: Option<String>,
+    pub(super) clip: Option<KeyHolder>,
     pub(super) selected: Vec<Mark>,
     pub(super) anchor: Option<Mark>,
     pub(super) tool: Tool,
@@ -480,7 +511,7 @@ pub(crate) struct Editor {
     pub(super) rows: Vec<KeyParam>,
     pub(super) deleting: Option<Deleting>,
     pub(super) boxing: Option<Boxing>,
-    pub(super) seen: Vec<(Pos2, String, Mark)>,
+    pub(super) seen: Vec<(Pos2, KeyHolder, Mark)>,
     pub(super) tray: bool,
     pub(super) laid: Option<Rc<Tray>>,
     pub(super) drag: Option<Drag>,
@@ -1027,7 +1058,7 @@ pub(super) fn ruler_label(p: &Project, t: i64, unit: TimeRulerUnit) -> String {
     }
 }
 
-pub(super) fn zoom_link_body(clip: &Clip, play: i64, on: bool) -> Value {
+pub(super) fn zoom_link_body(clip: &Holder, play: i64, on: bool) -> Value {
     let picture = clip.picture.as_deref().cloned().unwrap_or_default();
     let [zx, zy] = picture.sampled(clip.content_at(play) as f64).scale();
     let mut params = json!({ "clips": [clip.id], "zoom_link": on, "at": play });
@@ -1048,13 +1079,13 @@ pub(super) fn dedup_params(params: Vec<KeyParam>) -> Vec<KeyParam> {
 }
 
 pub(super) fn active_tray_clip<'a>(
-    order: &'a Picked,
-    current: Option<&'a str>,
-) -> impl Iterator<Item = &'a str> {
+    order: &'a Picked<KeyHolder>,
+    current: Option<&'a KeyHolder>,
+) -> impl Iterator<Item = &'a KeyHolder> {
     current
         .filter(|id| order.contains(id))
         .into_iter()
-        .chain(order.iter().map(String::as_str))
+        .chain(order.iter())
 }
 
 pub(super) fn paired(param: KeyParam) -> bool {
@@ -1354,15 +1385,15 @@ pub(super) fn by_value(param: KeyParam, axis: Axis, d: f64) -> Value {
     }
 }
 
-pub(super) fn by_body(id: &str, param: KeyParam, frames: &[i64], by: Value) -> Value {
+pub(super) fn by_body(id: &KeyHolder, param: KeyParam, frames: &[i64], by: Value) -> Value {
     json!({ "clips": [id], "param": param, "frames": frames, "by": by })
 }
 
-pub(super) fn move_body(id: &str, param: KeyParam, frames: &[i64], by: i64) -> Value {
+pub(super) fn move_body(id: &KeyHolder, param: KeyParam, frames: &[i64], by: i64) -> Value {
     json!({ "clips": [id], "param": param, "frames": frames, "by": by })
 }
 
-pub(super) fn ease_body(id: &str, param: KeyParam, frames: &[i64], ease: Ease) -> Value {
+pub(super) fn ease_body(id: &KeyHolder, param: KeyParam, frames: &[i64], ease: Ease) -> Value {
     json!({ "clips": [id], "param": param, "frames": frames, "ease": ease })
 }
 
@@ -1449,7 +1480,7 @@ pub(super) fn picked_loop(lanes: &[Lane], marks: &[Mark]) -> Option<LoopType> {
 }
 
 pub(super) fn ease_parts(
-    clip: &Clip,
+    clip: &Holder,
     lanes: &[Lane],
     marks: &[Mark],
     ease: Ease,
@@ -1505,7 +1536,7 @@ pub(super) fn snapped(
         .map(|wanted| (wanted, play))
 }
 
-pub(super) fn handle_body(id: &str, mark: Mark, out: bool, handle: Handle) -> Value {
+pub(super) fn handle_body(id: &KeyHolder, mark: Mark, out: bool, handle: Handle) -> Value {
     let mut v = json!({ "clips": [id], "param": mark.param, "frames": [mark.frame] });
     v[if out { "out" } else { "in" }] = json!(handle);
     v

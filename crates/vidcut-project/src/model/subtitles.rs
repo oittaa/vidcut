@@ -587,7 +587,7 @@ impl Cue {
 
     pub fn as_clip(&self) -> Clip {
         Clip {
-            id: self.id.clone(),
+            id: ClipId::default(),
             media: String::new(),
             start: self.start,
             duration: self.duration,

@@ -7,7 +7,7 @@ use hashbrown::{DefaultHashBuilder, HashTable};
 
 use super::pages::Pages;
 use super::sequence::Sequence;
-use super::{Clip, ClipAudio, Generator, Marker, Picture, Title};
+use super::{Clip, ClipAudio, ClipId, Generator, Marker, Picture, Title};
 use crate::shared::Shared;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,7 +72,7 @@ pub(super) struct ClipTable {
     last_link: u32,
     shared: Shared<BTreeMap<(RowNo, RowNo), u32>>,
     lone: Shared<BTreeSet<u32>>,
-    follows: Shared<BTreeSet<(String, u32)>>,
+    follows: Shared<BTreeSet<(ClipId, u32)>>,
     ends: Shared<BTreeSet<(String, i64, u32)>>,
     opened: Shared<BTreeSet<u32>>,
     masks: Shared<BTreeSet<u32>>,
@@ -90,7 +90,7 @@ struct Held {
     row: RowNo,
     hash: u64,
     link: Option<(u32, u32)>,
-    follows: Vec<String>,
+    follows: Vec<ClipId>,
     ends: Vec<(String, i64)>,
 }
 
@@ -165,12 +165,12 @@ impl ClipTable {
         (Arc::ptr_eq(&now.clip, &was.clip) && now.row == was.row).then_some(&*now.clip)
     }
 
-    pub(crate) fn all<'a>(&'a self, id: &'a str) -> impl Iterator<Item = ClipNo> + 'a {
+    pub(crate) fn all(&self, id: ClipId) -> impl Iterator<Item = ClipNo> + '_ {
         let same = self.ids.iter_hash(self.hasher.hash_one(id));
         same.copied().filter(move |&no| self.get(no).id == id)
     }
 
-    pub(crate) fn find_on(&self, id: &str, row: RowNo) -> Option<ClipNo> {
+    pub(crate) fn find_on(&self, id: ClipId, row: RowNo) -> Option<ClipNo> {
         self.all(id).find(|&no| self.row_of(no) == row)
     }
 
@@ -209,7 +209,7 @@ impl ClipTable {
         }
         let no = ClipNo(no);
         let placed = Placed::of(no, &clip);
-        let hash = self.hasher.hash_one(clip.id.as_str());
+        let hash = self.hasher.hash_one(clip.id);
         let held = Held {
             clip: Arc::new(clip),
             row,
@@ -276,9 +276,9 @@ impl ClipTable {
         all.into_iter().map(ClipNo).collect()
     }
 
-    pub(crate) fn following(&mut self, id: &str) -> Vec<ClipNo> {
+    pub(crate) fn following(&mut self, id: ClipId) -> Vec<ClipNo> {
         self.follow_opened();
-        let range = (id.to_string(), 0)..=(id.to_string(), u32::MAX);
+        let range = (id, 0)..=(id, u32::MAX);
         self.follows.range(range).map(|f| ClipNo(f.1)).collect()
     }
 
@@ -296,8 +296,7 @@ impl ClipTable {
         if held.follows == now {
             return;
         }
-        let now: Vec<String> = now.into_iter().map(String::from).collect();
-        self.follows.extend(now.iter().map(|id| (id.clone(), no.0)));
+        self.follows.extend(now.iter().map(|&id| (id, no.0)));
         for id in std::mem::replace(&mut self.held_mut(no).follows, now) {
             if !self.held(no).follows.contains(&id) {
                 self.follows.remove(&(id, no.0));
@@ -371,7 +370,7 @@ impl ClipTable {
 
     fn settled(&mut self, no: ClipNo) {
         let held = self.held(no);
-        let hash = self.hasher.hash_one(held.clip.id.as_str());
+        let hash = self.hasher.hash_one(held.clip.id);
         let (renamed, relinked) = (
             hash != held.hash,
             held.clip.link != held.link.map(|(link, _)| link),

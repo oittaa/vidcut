@@ -3,6 +3,7 @@ use std::time::Instant;
 
 use anyhow::{Context as _, Result};
 use serde_json::json;
+use vidcut_project::model::ClipId;
 
 use super::edits::{Open, ms, pick};
 
@@ -17,9 +18,9 @@ fn megabytes(project: &Path) -> f64 {
 fn grow(open: &Open, edits: usize) -> Result<()> {
     let snap = open.live.snapshot();
     let clips = snap.project().context("no project")?.tracks.at(0).clips;
-    let mut clips: Vec<(String, bool)> = (clips.iter())
+    let mut clips: Vec<(ClipId, bool)> = (clips.iter())
         .filter(|c| c.compound.is_none())
-        .map(|c| (c.id.clone(), c.enabled))
+        .map(|c| (c.id, c.enabled))
         .collect();
     drop(snap);
     let (mut times, started, count) = (Vec::with_capacity(edits), Instant::now(), clips.len());

@@ -1,5 +1,5 @@
 use eframe::egui::{self, Color32, CornerRadius, RichText};
-use vidcut_project::model::{Clip, ClipFilter, Project};
+use vidcut_project::model::{Clip, ClipFilter, ClipId, Project};
 
 use crate::theme;
 use crate::timeline::paint;
@@ -8,7 +8,7 @@ use vidcut_project::lookup::clip_filter::MODIFIED_HOURS;
 
 pub(crate) struct Context<'a> {
     pub(crate) project: &'a Project,
-    pub(crate) selected: Vec<String>,
+    pub(crate) selected: Vec<ClipId>,
     pub(crate) current: Option<&'a Clip>,
     pub(crate) open_bin: Option<&'a str>,
 }

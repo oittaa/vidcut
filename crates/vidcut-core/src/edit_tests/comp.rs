@@ -17,7 +17,7 @@ fn comp_set_toggles_softness_on_fill_on_shading_element() {
     let node = |f: &crate::test_support::Fixture| {
         let p = f.editor.project();
         let comp = p
-            .clip(&clip)
+            .clip(clip)
             .unwrap()
             .picture
             .as_ref()
@@ -56,7 +56,7 @@ fn comp_cst_node_supports_pre_divide_post_multiply_and_auto_ootf() {
         let comp = f
             .editor
             .project()
-            .clip(&clip)
+            .clip(clip)
             .unwrap()
             .picture
             .as_ref()
@@ -134,7 +134,7 @@ fn comp_bitmap_mask_supports_reverse_range_keys_and_map_inputs() {
     let comp = f
         .editor
         .project()
-        .clip(&clip)
+        .clip(clip)
         .unwrap()
         .picture
         .as_ref()
@@ -201,7 +201,7 @@ fn comp_background_gradient_stop_keyframes_pad_mismatched_counts() {
     let comp = f
         .editor
         .project()
-        .clip(&clip)
+        .clip(clip)
         .unwrap()
         .picture
         .as_ref()
@@ -253,7 +253,7 @@ fn comp_generator_image_tab_sets_and_validates_fields() {
     let comp = f
         .editor
         .project()
-        .clip(&clip)
+        .clip(clip)
         .unwrap()
         .picture
         .as_ref()
@@ -285,7 +285,7 @@ fn comp_generator_image_tab_sets_and_validates_fields() {
     let comp = f
         .editor
         .project()
-        .clip(&clip)
+        .clip(clip)
         .unwrap()
         .picture
         .as_ref()
@@ -334,7 +334,7 @@ fn comp_gradient_reset_clears_stop_keys_and_stops_for_background_and_fast_noise(
     let comp = f
         .editor
         .project()
-        .clip(&clip)
+        .clip(clip)
         .unwrap()
         .picture
         .as_ref()
@@ -382,7 +382,7 @@ fn comp_set_stores_validates_and_roundtrips_text_plus_tab_stops() {
     }));
     let read_tabs = |p: &vidcut_project::model::Project| {
         let comp = p
-            .clip(&clip)
+            .clip(clip)
             .unwrap()
             .picture
             .as_ref()
@@ -444,7 +444,7 @@ fn comp_set_stores_and_normalizes_clip_and_brush_image_sources() {
         let comp = f
             .editor
             .project()
-            .clip(&clip)
+            .clip(clip)
             .unwrap()
             .picture
             .as_ref()
@@ -552,7 +552,7 @@ fn text_plus_clip_image_moves_by_itself_and_tags_timeline_colors() {
     let mut f = crate::test_support::Fixture::new(&[(5.0, true)]);
     let id = f.append("m1", 0, 24);
     let mut p = f.editor.project().clone();
-    let (ti, ci) = p.find_clip(&id).unwrap();
+    let (ti, ci) = p.find_clip(id).unwrap();
     p.tracks.clip_mut(ti, ci).picture = Some(vidcut_project::shared::Shared::new(
         vidcut_project::model::Picture {
             composition: Some(comp),
@@ -648,7 +648,7 @@ fn comp_set_and_key_updates_text_modifiers() {
     let comp = f
         .editor
         .project()
-        .clip(&clip)
+        .clip(clip)
         .unwrap()
         .picture
         .as_ref()
@@ -702,7 +702,7 @@ fn text_modifiers_roundtrip_through_otio() {
     let comp = f
         .editor
         .project()
-        .clip(&clip)
+        .clip(clip)
         .unwrap()
         .picture
         .as_ref()

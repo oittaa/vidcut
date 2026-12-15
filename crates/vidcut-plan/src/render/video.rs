@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::generators::{Axis, Pattern};
 use vidcut_project::model::{
-    AlphaMode, Chart, Clip, ClipCache, ClipScaling, ColorSpace, CompositeMode, Generator, Grade,
-    Gradient, Keyframe, MatteTiming, Media, MediaFile, Picture, PictureTransition, Project,
+    AlphaMode, Chart, Clip, ClipCache, ClipId, ClipScaling, ColorSpace, CompositeMode, Generator,
+    Grade, Gradient, Keyframe, MatteTiming, Media, MediaFile, Picture, PictureTransition, Project,
     PushPreset, Retime, SlidePreset, SmoothMode, Title, Upscale,
 };
 use vidcut_project::motion::FollowedPath;
@@ -320,7 +320,7 @@ impl Smooth {
             return;
         }
         placed.extend((self.mode.is_some() || self.clear).then(|| Placed {
-            clip: String::new(),
+            clip: None,
             picture: Picture {
                 composite_mode: self.mode,
                 ..Picture::default()
@@ -374,7 +374,8 @@ pub struct CacheFrames {
 /// A clip's picture as it goes over the frame.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Placed {
-    pub clip: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip: Option<ClipId>,
     pub picture: Picture,
     /// How much larger the scaling of its clip makes its picture than the
     /// fit into the frame, `[x, y]` across and down, about the middle of
@@ -554,7 +555,7 @@ impl Placed {
     pub(crate) fn of(clip: &Clip, picture: Picture, run: Run) -> Self {
         let picture = unscaled(vidcut_project::model::working(picture));
         Self {
-            clip: clip.id.clone(),
+            clip: Some(clip.id),
             run: picture.dynamic_zoom.map(|_| run),
             picture,
             source: clip.content_at(clip.start),
@@ -568,7 +569,7 @@ impl Placed {
         let picture = unscaled(vidcut_project::model::working(picture));
         let run = picture.dynamic_zoom.map(|_| run);
         Self {
-            clip: clip.id.clone(),
+            clip: Some(clip.id),
             picture,
             run,
             source: clip.content_at(time),
@@ -683,7 +684,7 @@ impl Placed {
 
     pub fn after(&self, k: i64) -> Self {
         Self {
-            clip: self.clip.clone(),
+            clip: self.clip,
             picture: self.picture.clone(),
             mapped: self.mapped,
             run: self.run.map(|r| r.after(k)),
@@ -713,7 +714,7 @@ impl Placed {
             return std::borrow::Cow::Borrowed(self);
         }
         std::borrow::Cow::Owned(Self {
-            clip: self.clip.clone(),
+            clip: self.clip,
             picture: Picture {
                 effects: self.picture.effects.clone(),
                 grade: self.picture.grade.clone(),

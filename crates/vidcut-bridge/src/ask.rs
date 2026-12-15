@@ -21,9 +21,9 @@ use vidcut_project::lookup::multicam::{SyncOpen, SyncRow};
 use vidcut_project::lookup::transition::Shape;
 use vidcut_project::masks::Size;
 use vidcut_project::model::{
-    AudioPlugin, Clip, Compound, Ease, Effect, FindModel, GeneratorKind, Grade, GradeWindow, Media,
-    Picture, Project, ProjectFont, Retime, Subject, SubtitleStyle, TextPlus, TimelineSpace, Title,
-    TrackClip, Upscaler,
+    AudioPlugin, Clip, ClipId, Compound, Ease, Effect, FindModel, GeneratorKind, Grade,
+    GradeWindow, Media, Picture, Project, ProjectFont, Retime, Subject, SubtitleStyle, TextPlus,
+    TimelineSpace, Title, TrackClip, Upscaler,
 };
 use vidcut_project::place::{Level, OnFrame};
 use vidcut_project::playback::OutputDevice;
@@ -155,13 +155,13 @@ pub trait Edits {
         tracks: &[String],
         present: &dyn Fn(&Media) -> bool,
     ) -> Vec<IndexRow>;
-    fn slide_room(&self, p: &Project, clips: &[String], alone: bool) -> Option<(i64, i64)>;
-    fn roll_reach(&self, p: &Project, outgoing: &str, alone: bool) -> (i64, i64);
+    fn slide_room(&self, p: &Project, clips: &[ClipId], alone: bool) -> Option<(i64, i64)>;
+    fn roll_reach(&self, p: &Project, outgoing: ClipId, alone: bool) -> (i64, i64);
     fn dissolve_room(&self, p: &Project, track: &str, at: i64) -> Option<(i64, i64)>;
     fn dissolve_sides(&self, p: &Project, track: &str, at: i64, shape: Shape)
     -> Option<(i64, i64)>;
-    fn sound_paired(&self, p: &Project, from: Option<&str>, to: Option<&str>) -> bool;
-    fn timecode_target(&self, p: &Project, selected: &[String], at: i64) -> Option<String>;
+    fn sound_paired(&self, p: &Project, from: Option<ClipId>, to: Option<ClipId>) -> bool;
+    fn timecode_target(&self, p: &Project, selected: &[ClipId], at: i64) -> Option<ClipId>;
     fn section_eases(&self, c: &Clip, at: i64) -> Option<(Ease, Vec<Ease>)>;
     fn generator_pattern(&self, kind: GeneratorKind, set: &GeneratorSettings) -> Option<Pattern>;
     fn title_checked(&self, title: &Title) -> Result<Title>;

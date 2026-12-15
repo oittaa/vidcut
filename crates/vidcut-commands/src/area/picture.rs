@@ -18,8 +18,8 @@ use vidcut_project::time::{RangeSpec, Rational, TimeSpec};
 use crate::OneOrMany;
 use crate::area::Area;
 use crate::types::{
-    ClipRef, EffectChange, GeneratorSettings, KeyPicks, KeyScale, KeyframesPick, LoopType,
-    NodeChange, PictureChange, StepType, TitlesChange,
+    ClipRef, EffectChange, GeneratorSettings, HolderRef, KeyPicks, KeyScale, KeyframesPick,
+    LoopType, NodeChange, PictureChange, StepType, TitlesChange,
 };
 use vidcut_project::model::KeySkew;
 
@@ -37,7 +37,7 @@ pub enum PictureCommand {
     #[serde(rename = "keyframes.list")]
     KeyframesList {
         #[serde(default)]
-        clips: Option<OneOrMany<ClipRef>>,
+        clips: Option<OneOrMany<HolderRef>>,
     },
     /// Add a keyframe at `at` (the playhead by default) to each of `clips`,
     /// on the source frame of that clip at `at`, also with `at` outside the
@@ -56,7 +56,7 @@ pub enum PictureCommand {
     /// new keyframe.
     #[serde(rename = "keyframes.add")]
     KeyframesAdd {
-        clips: OneOrMany<ClipRef>,
+        clips: OneOrMany<HolderRef>,
         #[serde(default)]
         param: KeyParam,
         #[serde(default)]
@@ -84,7 +84,7 @@ pub enum PictureCommand {
     #[serde(rename = "keyframes.add_audio")]
     KeyframesAddAudio {
         #[serde(default)]
-        clips: Vec<ClipRef>,
+        clips: Vec<HolderRef>,
         #[serde(default)]
         at: Option<TimeSpec>,
     },
@@ -175,7 +175,7 @@ pub enum PictureCommand {
     /// `keys`, every keyframe of the clip.
     #[serde(rename = "keyframes.copy")]
     KeyframesCopy {
-        clip: ClipRef,
+        clip: HolderRef,
         #[serde(default)]
         keys: Option<Vec<KeyPicks>>,
     },
@@ -183,7 +183,7 @@ pub enum PictureCommand {
     /// `keyframes.copy` does, then remove them.
     #[serde(rename = "keyframes.cut")]
     KeyframesCut {
-        clip: ClipRef,
+        clip: HolderRef,
         #[serde(default)]
         keys: Option<Vec<KeyPicks>>,
     },
@@ -195,7 +195,7 @@ pub enum PictureCommand {
     /// Returns the `keyframes` with their clip, value and source frame.
     #[serde(rename = "keyframes.reverse")]
     KeyframesReverse {
-        clip: ClipRef,
+        clip: HolderRef,
         #[serde(default)]
         keys: Option<Vec<KeyPicks>>,
     },
@@ -214,7 +214,7 @@ pub enum PictureCommand {
     /// clip. Returns the `keyframes` with their clip, value and source frame.
     #[serde(rename = "keyframes.scale")]
     KeyframesScale {
-        clip: ClipRef,
+        clip: HolderRef,
         #[serde(default)]
         keys: Option<Vec<KeyPicks>>,
         #[serde(default)]
@@ -232,7 +232,7 @@ pub enum PictureCommand {
     /// keyframes of the clip, as `keyframes.list` does.
     #[serde(rename = "keyframes.step")]
     KeyframesStep {
-        clip: ClipRef,
+        clip: HolderRef,
         #[serde(default)]
         keys: Option<Vec<KeyPicks>>,
         step: StepType,
@@ -247,7 +247,7 @@ pub enum PictureCommand {
     /// does.
     #[serde(rename = "keyframes.loop")]
     KeyframesLoop {
-        clip: ClipRef,
+        clip: HolderRef,
         #[serde(default)]
         keys: Option<Vec<KeyPicks>>,
         loop_type: LoopType,
@@ -261,7 +261,7 @@ pub enum PictureCommand {
     /// Returns the `keyframes` with their clip, value and source frame.
     #[serde(rename = "keyframes.paste")]
     KeyframesPaste {
-        clips: OneOrMany<ClipRef>,
+        clips: OneOrMany<HolderRef>,
         #[serde(default)]
         at: Option<TimeSpec>,
         #[serde(default)]

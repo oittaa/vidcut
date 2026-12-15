@@ -181,13 +181,13 @@ impl Live {
         let p = &*project;
         let in_pool = |m: &String| p.media(m).is_some_and(|m| !m.removed);
         self.selection.media.retain(in_pool);
-        self.selection.clips.retain(|c| p.clip(c).is_some());
-        self.selection.thumbnails.retain(|c| p.clip(c).is_some());
+        self.selection.clips.retain(|&c| p.clip(c).is_some());
+        self.selection.thumbnails.retain(|&c| p.clip(c).is_some());
         self.selection.stills.retain(|s| p.still(s).is_some());
         self.selection.cues.retain(|c| p.cue(c).is_some());
         self.selection.keep_order();
         if let Some(t) = self.source_timeline.as_mut()
-            && let Some(c) = p.clip(&t.clip)
+            && let Some(c) = p.clip(t.clip)
         {
             if let Some(id) = t.timeline.as_deref()
                 && let Some(k) = p.compound(id)
@@ -684,7 +684,7 @@ impl Live {
                 let mut ranges = Vec::new();
                 for r in refs.to_vec() {
                     let id = vidcut_core::editor::resolve_clip(p, &r, playhead)?;
-                    if let Some(c) = p.clip(&id) {
+                    if let Some(c) = p.clip(id) {
                         let media = p.files_played([c]).into_iter().map(String::from);
                         ranges.push((c.start, c.end(), Some(media.collect())));
                     }
@@ -759,12 +759,12 @@ impl Live {
         let mut heard = self.heard()?;
         let mut p = heard.project.clone();
         for (id, picture) in &self.free_pictures {
-            if let Some((t, c)) = p.find_clip(id) {
+            if let Some((t, c)) = p.find_clip(*id) {
                 p.tracks.clip_mut(t, c).picture = picture.clone().stored();
             }
         }
         if let Some((id, title)) = &self.title_preview
-            && let Some((t, c)) = p.find_clip(id)
+            && let Some((t, c)) = p.find_clip(*id)
             && p.tracks.at(t).clips[c].title.is_some()
         {
             p.tracks.clip_mut(t, c).title = Some(title.clone());
@@ -780,7 +780,7 @@ impl Live {
             let len = lookup::titles::default_length(&p);
             let added = vidcut_edit::ops::titles::add(&mut p, None, *at, len, title, None, *gap);
             if let Ok((id, _)) = added
-                && let Some(c) = p.clip(&id)
+                && let Some(c) = p.clip(id)
                 && let Some(shown) = c.title.as_ref().filter(|t| t.moves())
             {
                 scrolled = Some(timeline::Scrolled {

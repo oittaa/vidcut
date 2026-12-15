@@ -1,6 +1,6 @@
 use eframe::egui::{self, Key, RichText};
 use serde_json::json;
-use vidcut_project::model::{AngleSync, MulticamAudio, Settings};
+use vidcut_project::model::{AngleSync, ClipId, MulticamAudio, Settings};
 use vidcut_project::time::{Rational, TimeSpec, format_timecode};
 
 use crate::export::Ask;
@@ -8,7 +8,7 @@ use crate::workspace::Workspace;
 
 #[derive(Debug)]
 enum Making {
-    Clips(Vec<String>),
+    Clips(Vec<ClipId>),
     Marks,
     Pool,
 }
@@ -35,7 +35,7 @@ impl NewCompound {
         }
     }
 
-    pub(crate) fn new(clips: Vec<String>, fps: Rational, drop: bool) -> Self {
+    pub(crate) fn new(clips: Vec<ClipId>, fps: Rational, drop: bool) -> Self {
         Self::of(Making::Clips(clips), fps, drop)
     }
 

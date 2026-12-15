@@ -6,7 +6,7 @@ use vidcut_commands::{ColorCommand, PictureCommand, Request};
 use vidcut_edit::ops::{self};
 use vidcut_plan::render::RenderPlan;
 use vidcut_project::error::{Error, Result};
-use vidcut_project::model::Project;
+use vidcut_project::model::{ClipId, Project};
 
 use super::looks::{solo_plan, track_start};
 use super::resolve::{resolve, resolve_clip, target_of, time_or_playhead};
@@ -25,7 +25,7 @@ pub(super) fn mask_plan(
         ));
     };
     let c = p
-        .clip(id)
+        .clip(*id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
     if t < c.start || t >= c.end() {
         return Err(Error::invalid(format!(
@@ -126,13 +126,13 @@ pub(super) fn mask_input(p: &Project, of: &lookup::grade::GradeOf, n: u32) -> Re
         ));
     };
     let c = p
-        .clip(id)
+        .clip(*id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
     let g = lookup::grade::stored(p, of)?;
     let d = g.node(n).ok_or_else(|| lookup::grade::no_node(n))?;
     let (from, nodes) = upstream(&g, d.inputs.first().copied().flatten());
     let below = match *layer > 1 {
-        true => lookup::grade::whole(p, id)?.map(|mut w| {
+        true => lookup::grade::whole(p, *id)?.map(|mut w| {
             w.layers.truncate(layer - 2);
             w.kept_layers.clear();
             w
@@ -146,7 +146,7 @@ pub(super) fn mask_input(p: &Project, of: &lookup::grade::GradeOf, n: u32) -> Re
     picture.grade = None;
     picture.pre_clip_grade = None;
     let mut clip = c.clone();
-    (clip.id, clip.start, clip.enabled, clip.picture) = (String::new(), 0, true, None);
+    (clip.id, clip.start, clip.enabled, clip.picture) = (ClipId::default(), 0, true, None);
     (clip.name, clip.color, clip.color_group) = (None, None, None);
     (clip.link, clip.linked_at, clip.audio) = (None, None, None);
     (clip.render_cache, clip.versions) = (Default::default(), None);
@@ -171,7 +171,7 @@ pub(super) fn mask_input(p: &Project, of: &lookup::grade::GradeOf, n: u32) -> Re
         "compound": compounds_seen(p, c),
         "clip": clip,
         "picture": picture,
-        "group": lookup::color_groups::of_clip(p, id).ok().and_then(|k| k.pre.as_ref()),
+        "group": lookup::color_groups::of_clip(p, *id).ok().and_then(|k| k.pre.as_ref()),
         "below": below,
         "input": from,
         "nodes": nodes,
@@ -277,14 +277,13 @@ pub fn masks_refreshed(p: &mut Project) -> bool {
             {
                 continue;
             }
-            let fresh: HashMap<&str, &vidcut_project::model::Clip> = (inside.tracks.every_clip())
-                .map(|f| (f.id.as_str(), f))
-                .collect();
+            let fresh: HashMap<ClipId, &vidcut_project::model::Clip> =
+                (inside.tracks.every_clip()).map(|f| (f.id, f)).collect();
             if let Some(k) = p.compound_mut(&id) {
                 k.tracks.each_clip(
-                    |c| fresh.contains_key(c.id.as_str()),
+                    |c| fresh.contains_key(&c.id),
                     |c| {
-                        if let Some(f) = fresh.get(c.id.as_str()) {
+                        if let Some(f) = fresh.get(&c.id) {
                             c.picture = f.picture.clone();
                         }
                     },
@@ -335,7 +334,7 @@ pub(super) fn stale_mask(
             continue;
         };
         for (i, g) in std::iter::once(whole).chain(&whole.layers).enumerate() {
-            let of = lookup::grade::GradeOf::Clip(c.id.clone(), i + 1);
+            let of = lookup::grade::GradeOf::Clip(c.id, i + 1);
             for (k, d) in g.nodes.iter().enumerate() {
                 let n = k as u32 + 1;
                 let Some(mask) = &d.magic_mask else {
@@ -736,7 +735,7 @@ pub(super) fn mask_track(
         ));
     };
     let c = p
-        .clip(id)
+        .clip(*id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
     let t = lookup::grade_masks::time_at(p, &of, frame).map_err(|_| {
         Error::invalid(format!(
@@ -863,7 +862,7 @@ pub(super) fn mask_retrack(p: &mut Project, download: bool) -> Result<(usize, Ve
             for (k, d) in g.nodes.iter().enumerate() {
                 let stale = (d.magic_mask.as_ref()).is_some_and(|m| m.stale().next().is_some());
                 if stale {
-                    found.push((c.id.clone(), i + 1, k as u32 + 1));
+                    found.push((c.id, i + 1, k as u32 + 1));
                 }
             }
         }
@@ -871,7 +870,7 @@ pub(super) fn mask_retrack(p: &mut Project, download: bool) -> Result<(usize, Ve
     let mut frames = 0;
     let mut needs = Vec::new();
     for (id, layer, node) in found {
-        let of = lookup::grade::GradeOf::Clip(id.clone(), layer);
+        let of = lookup::grade::GradeOf::Clip(id, layer);
         let Ok(mask) = ops::grade_masks::mask_of(p, &of, node) else {
             continue;
         };
@@ -895,7 +894,7 @@ pub(super) fn mask_retrack(p: &mut Project, download: bool) -> Result<(usize, Ve
             };
             let request = Request::Color(ColorCommand::GradeMaskTrack {
                 target: vidcut_commands::GradeMaskTarget {
-                    clip: Some(id.clone()),
+                    clip: Some(vidcut_commands::ClipRef::Id(id)),
                     layer: Some(layer),
                     node: Some(node),
                 },
@@ -1000,11 +999,11 @@ pub(super) fn track_remake(
     if !(missing.iter()).any(|m| lookup::grade_masks::time_at(p, of, m.frame).is_ok()) {
         return None;
     }
-    let whole = p.clip(id)?.duration;
+    let whole = p.clip(*id)?.duration;
     let lo = ours.iter().map(|m| m.frame).chain([from]).min()?;
     let hi = ours.iter().map(|m| m.frame).chain([from]).max()?;
-    let wide = widened(p, id, (lo, hi))?;
-    let c = wide.clip(id)?;
+    let wide = widened(p, *id, (lo, hi))?;
+    let c = wide.clip(*id)?;
     let plan = mask_track_plan(&wide, of, n, (c.start, c.end())).ok()?;
     let subjects = ops::grade_masks::clicked_subjects(mask, from);
     let clicked: Vec<Vec<vidcut_project::masks::Point>> = (subjects.iter())
@@ -1041,7 +1040,7 @@ pub(super) fn track_remake(
     })
 }
 
-pub(super) fn widened(p: &Project, id: &str, (lo, hi): (i64, i64)) -> Option<Project> {
+pub(super) fn widened(p: &Project, id: ClipId, (lo, hi): (i64, i64)) -> Option<Project> {
     let mut wide = p.clone();
     let (ti, ci) = wide.find_clip(id)?;
     let mut c = wide.tracks.clip_mut(ti, ci);
@@ -1062,7 +1061,7 @@ pub(super) fn sheet_remakes(p: &Project, download: bool) -> (Vec<MaskNeed>, Vec<
         };
         let layers = std::iter::once(whole).chain(&whole.layers);
         for (i, g) in layers.enumerate() {
-            let of = lookup::grade::GradeOf::Clip(c.id.clone(), i + 1);
+            let of = lookup::grade::GradeOf::Clip(c.id, i + 1);
             for (k, d) in g.nodes.iter().enumerate() {
                 let Some(stored) = &d.magic_mask else {
                     continue;
@@ -1139,7 +1138,7 @@ pub fn track_looks(p: &Project, request: &Request, playhead: Option<i64>) -> Vec
     };
     let id = resolve_clip(p, clip, playhead).ok();
     let on = (node.as_str(), pattern.unwrap_or(1), *frame);
-    let start = id.and_then(|id| track_start(p, &id, on, playhead, (*way, *length)).ok());
+    let start = id.and_then(|id| track_start(p, id, on, playhead, (*way, *length)).ok());
     start
         .map(|(media, _, plan, follow)| (media, plan, follow, *download))
         .into_iter()

@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 use vidcut_commands::GuiPanel;
 use vidcut_project::keyframes::PictureValue;
 use vidcut_project::model::{
-    AutoColor, Clip, CompositeMode, DynamicZoom, Ease, Handle, Keyframe, Picture, PictureTool,
-    Project, TrackKind, ZoomBox,
+    AutoColor, Clip, ClipId, CompositeMode, DynamicZoom, Ease, Handle, Keyframe, Picture,
+    PictureTool, Project, TrackKind, ZoomBox,
 };
 use vidcut_project::place::{Level, anchored, apply};
 use vidcut_project::shortcuts::Action;
@@ -121,7 +121,7 @@ impl Hold {
 
 #[derive(Debug, Clone)]
 struct Held {
-    clip: String,
+    clip: ClipId,
     hold: Hold,
     from: Pos2,
     start: Picture,
@@ -131,7 +131,7 @@ struct Held {
 
 #[derive(Debug, Clone)]
 struct Wheeled {
-    clip: String,
+    clip: ClipId,
     start: Picture,
     now: Picture,
     zoom: f64,
@@ -181,12 +181,12 @@ pub(super) struct Grab {
     pub(super) effect: crate::viewer::effect_overlay::Grab,
     held: Option<Held>,
     wheel: Option<Wheeled>,
-    landing: Option<(String, Picture, Instant, Picture)>,
-    sent: Vec<(String, Picture)>,
+    landing: Option<(ClipId, Picture, Instant, Picture)>,
+    sent: Vec<(ClipId, Picture)>,
     graded: Option<vidcut_project::model::Grade>,
-    pub(super) path_menu: Option<(String, i64)>,
-    path_selected: Option<(String, i64)>,
-    path_landing: Option<(String, Picture, Instant, Picture)>,
+    pub(super) path_menu: Option<(ClipId, i64)>,
+    path_selected: Option<(ClipId, i64)>,
+    path_landing: Option<(ClipId, Picture, Instant, Picture)>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -280,7 +280,7 @@ fn slopes(back: &[f64; 8], [x, y]: [f64; 2]) -> [f64; 2] {
 }
 
 struct Shown {
-    clip: String,
+    clip: ClipId,
     picture: Picture,
     place: Place,
     origin: Pos2,
@@ -586,7 +586,7 @@ fn shape_of(p: &Project, c: &Clip, shown: Picture, picture: Rect, at: i64) -> Sh
     let place = bridge::ask().place(p, c, &shown, at);
     let (w, h) = place.size;
     Shown {
-        clip: c.id.clone(),
+        clip: c.id,
         picture: shown,
         place,
         origin: picture.min,
@@ -682,7 +682,7 @@ fn stepped(r: f64, up: bool) -> f64 {
     wrapped(n * STEP)
 }
 
-pub(crate) fn target<'a>(p: &'a Project, selected: &[String], at: i64) -> Option<&'a Clip> {
+pub(crate) fn target<'a>(p: &'a Project, selected: &[ClipId], at: i64) -> Option<&'a Clip> {
     let shows = |ti: usize, c: &Clip| {
         let t = p.tracks.at(ti);
         t.kind == TrackKind::Video
@@ -692,25 +692,25 @@ pub(crate) fn target<'a>(p: &'a Project, selected: &[String], at: i64) -> Option
             && at < c.end()
             && has_picture(c)
     };
-    selected.iter().find_map(|id| {
+    selected.iter().find_map(|&id| {
         let (ti, ci) = p.find_clip(id)?;
         let c = p.tracks.at(ti).clips.at(ci);
         shows(ti, c).then_some(c)
     })
 }
 
-pub(super) fn topmost(p: &Project, at: i64) -> Option<String> {
+pub(super) fn topmost(p: &Project, at: i64) -> Option<ClipId> {
     topmost_by(p, at, has_picture)
 }
 
-pub(crate) fn topmost_by(p: &Project, at: i64, keep: fn(&Clip) -> bool) -> Option<String> {
+pub(crate) fn topmost_by(p: &Project, at: i64, keep: fn(&Clip) -> bool) -> Option<ClipId> {
     p.tracks
         .iter()
         .rev()
         .filter(|t| t.kind == TrackKind::Video && t.video_enabled)
         .filter_map(|t| t.clips.under(at))
         .find(|c| c.enabled && keep(c))
-        .map(|c| c.id.clone())
+        .map(|c| c.id)
 }
 
 fn grade_has_follow(g: &vidcut_project::model::Grade) -> bool {
@@ -722,37 +722,37 @@ fn grade_has_follow(g: &vidcut_project::model::Grade) -> bool {
 }
 
 impl Workspace {
-    fn grab_wanted(&self) -> Option<(String, Picture, Picture)> {
+    fn grab_wanted(&self) -> Option<(ClipId, Picture, Picture)> {
         let g = &self.viewer.picture_grab;
         if let Some(h) = &g.held {
-            return Some((h.clip.clone(), h.now.clone(), h.start.clone()));
+            return Some((h.clip, h.now.clone(), h.start.clone()));
         }
         if let Some(w) = &g.wheel {
-            return Some((w.clip.clone(), w.now.clone(), w.start.clone()));
+            return Some((w.clip, w.now.clone(), w.start.clone()));
         }
         let (clip, to, since, from) = g.landing.as_ref()?;
         let stored = self
             .project()?
-            .clip(clip)?
+            .clip(*clip)?
             .picture
             .clone()
             .unwrap_or_default();
         let landed = landing(to, since.elapsed(), from, &stored)?;
-        Some((clip.clone(), landed.clone(), from.clone()))
+        Some((*clip, landed.clone(), from.clone()))
     }
 
-    pub(crate) fn picture_wanted(&self) -> Vec<(String, Picture)> {
+    pub(crate) fn picture_wanted(&self) -> Vec<(ClipId, Picture)> {
         let frame = self.snap.timeline.position;
-        let preview = |id: &str, baseline: &Picture, picture: &Picture| {
+        let preview = |id: ClipId, baseline: &Picture, picture: &Picture| {
             let Some(p) = self.project() else {
-                return (id.to_string(), picture.clone());
+                return (id, picture.clone());
             };
             let Some(c) = p.clip(id) else {
-                return (id.to_string(), picture.clone());
+                return (id, picture.clone());
             };
             let stored = c.picture.clone().unwrap_or_default();
             let at = c.content_at(frame);
-            (id.to_string(), stored.preview(baseline, picture, at))
+            (id, stored.preview(baseline, picture, at))
         };
         if let Some(graded) = self.graded_wanted() {
             return vec![graded];
@@ -764,37 +764,37 @@ impl Workspace {
             return vec![self.with_group(moved)];
         }
         let wanted = match self.grab_wanted() {
-            Some((id, picture, baseline)) => vec![preview(&id, &baseline, &picture)],
+            Some((id, picture, baseline)) => vec![preview(id, &baseline, &picture)],
             None => self
                 .inspector_wanted()
                 .into_iter()
                 .map(|(id, picture)| {
                     let stored = self
                         .project()
-                        .and_then(|p| p.clip(&id))
+                        .and_then(|p| p.clip(id))
                         .and_then(|c| c.picture.clone())
                         .unwrap_or_default();
-                    preview(&id, &stored, &picture)
+                    preview(id, &stored, &picture)
                 })
                 .collect(),
         };
         wanted.into_iter().map(|w| self.with_group(w)).collect()
     }
 
-    fn path_wanted(&self) -> Option<(String, Picture)> {
+    fn path_wanted(&self) -> Option<(ClipId, Picture)> {
         let g = &self.viewer.picture_grab;
         if let Some(h) = g.held.as_ref().filter(|h| h.hold.is_path()) {
-            return Some((h.clip.clone(), h.now.clone()));
+            return Some((h.clip, h.now.clone()));
         }
         let (clip, to, since, from) = g.path_landing.as_ref()?;
         let stored = self
             .project()?
-            .clip(clip)?
+            .clip(*clip)?
             .picture
             .clone()
             .unwrap_or_default();
         let landed = landing(to, since.elapsed(), from, &stored)?;
-        Some((clip.clone(), landed.clone()))
+        Some((*clip, landed.clone()))
     }
 
     pub(crate) fn sync_picture_preview(&mut self) {
@@ -817,7 +817,7 @@ impl Workspace {
                 if !needs {
                     continue;
                 }
-                let Some(c) = p.clip(id) else {
+                let Some(c) = p.clip(*id) else {
                     continue;
                 };
                 bridge::ask().settle_picture(p, c, pic, at);
@@ -847,7 +847,7 @@ impl Workspace {
         }
     }
 
-    fn land_picture(&mut self, clip: &str, from: &Picture, to: &Picture) {
+    fn land_picture(&mut self, clip: ClipId, from: &Picture, to: &Picture) {
         if let Some(mut params) = changed(clip, from, to) {
             let keyed = self
                 .project()
@@ -858,7 +858,7 @@ impl Workspace {
             }
             self.send("picture.set", params);
             self.viewer.picture_grab.landing =
-                Some((clip.to_string(), to.clone(), Instant::now(), from.clone()));
+                Some((clip, to.clone(), Instant::now(), from.clone()));
         }
     }
 
@@ -875,7 +875,7 @@ impl Workspace {
         });
         self.send("keyframes.set", params);
         self.viewer.picture_grab.path_landing = Some((
-            held.clip.clone(),
+            held.clip,
             held.now.clone(),
             Instant::now(),
             held.start.clone(),
@@ -934,7 +934,7 @@ impl Workspace {
             _ => self.send("apply", json!({ "commands": commands })),
         }
         self.viewer.picture_grab.path_landing = Some((
-            held.clip.clone(),
+            held.clip,
             held.now.clone(),
             Instant::now(),
             held.start.clone(),
@@ -942,11 +942,11 @@ impl Workspace {
     }
 
     pub(super) fn path_menu(&mut self, ui: &mut egui::Ui) -> bool {
-        let Some((clip, frame)) = self.viewer.picture_grab.path_menu.clone() else {
+        let Some((clip, frame)) = self.viewer.picture_grab.path_menu else {
             return false;
         };
         let smoothed = (self.project())
-            .and_then(|p| p.clip(&clip)?.picture.clone())
+            .and_then(|p| p.clip(clip)?.picture.clone())
             .is_some_and(|pic| pic.smoothed(PictureValue::Position, frame));
         let param = PictureValue::Position.name();
         let mut params = json!({ "clips": [clip], "param": param, "frames": [frame] });
@@ -958,11 +958,11 @@ impl Workspace {
         if ui.radio(smoothed, "Smooth").clicked() {
             params["smooth"] = json!(true);
             method = Some("keyframes.set");
-            self.viewer.picture_grab.path_selected = Some((clip.clone(), frame));
+            self.viewer.picture_grab.path_selected = Some((clip, frame));
         }
         if ui.button("Delete Keyframe").clicked() {
             method = Some("keyframes.remove");
-            if self.viewer.picture_grab.path_selected.as_ref() == Some(&(clip.clone(), frame)) {
+            if self.viewer.picture_grab.path_selected == Some((clip, frame)) {
                 self.viewer.picture_grab.path_selected = None;
             }
         }
@@ -976,7 +976,7 @@ impl Workspace {
 
     pub(crate) fn end_picture_wheel(&mut self) {
         if let Some(w) = self.viewer.picture_grab.wheel.take() {
-            self.land_picture(&w.clip, &w.start, &w.now);
+            self.land_picture(w.clip, &w.start, &w.now);
         }
     }
 
@@ -1010,7 +1010,7 @@ impl Workspace {
         let at = self.snap.player(crate::bridge::PlayerId::Timeline).position;
         let frame = self
             .project_shared()
-            .and_then(|p| p.clip(&s.clip).map(|c| c.content_at(at)));
+            .and_then(|p| p.clip(s.clip).map(|c| c.content_at(at)));
         let adopted = frame
             .map(|f| s.picture.adopt(f as f64))
             .unwrap_or_else(|| s.picture.clone());
@@ -1020,7 +1020,7 @@ impl Workspace {
             .picture_grab
             .wheel
             .get_or_insert_with(|| Wheeled {
-                clip: s.clip.clone(),
+                clip: s.clip,
                 now: adopted.clone(),
                 start: adopted,
                 zoom: 1.0,
@@ -1141,17 +1141,14 @@ impl Workspace {
         }
     }
 
-    fn tools_clip(&self) -> Option<(String, Picture)> {
+    fn tools_clip(&self) -> Option<(ClipId, Picture)> {
         let p = self.project_shared()?;
         let at = self.snap.player(crate::bridge::PlayerId::Timeline).position;
         let c = match target(&p, &self.snap.selection.clips, at) {
             Some(c) => c,
-            None => p.clip(&topmost(&p, at)?)?,
+            None => p.clip(topmost(&p, at)?)?,
         };
-        Some((
-            c.id.clone(),
-            c.picture.as_deref().cloned().unwrap_or_default(),
-        ))
+        Some((c.id, c.picture.as_deref().cloned().unwrap_or_default()))
     }
 
     pub(super) fn picture_tools_row(&mut self, ui: &mut egui::Ui) {
@@ -1180,21 +1177,21 @@ impl Workspace {
         }
         let graded = self.graded(clip.as_ref());
         let kept = clip.as_ref().and_then(|(id, p)| {
-            let frame = self.grade_frame(&GradeOf::Clip(id.clone(), 1)) as f64;
+            let frame = self.grade_frame(&GradeOf::Clip(*id, 1)) as f64;
             let node = p.grade.as_ref()?.node(1)?;
             node.corrector_at(frame)?.auto_color.clone()
         });
         self.color_tool_button(ui, graded.is_some(), kept.as_ref());
         self.viewer.effects_overlay_button(ui, graded.is_some());
-        self.reframe_tool_button(ui, clip.as_ref().map(|(id, _)| id.as_str()));
+        self.reframe_tool_button(ui, clip.as_ref().map(|(id, _)| *id));
         let Some(tool) = self.viewer.picture_grab.tool else {
             self.inspector.leave_transform_tools();
             if self.viewer.picture_grab.speed {
                 ui.separator();
-                self.speed_tools(ui, clip.as_ref().map(|(id, _)| id.as_str()));
+                self.speed_tools(ui, clip.as_ref().map(|(id, _)| *id));
             } else if self.viewer.picture_grab.color {
                 ui.separator();
-                self.color_tools(ui, graded.as_deref(), kept);
+                self.color_tools(ui, graded, kept);
             }
             return;
         };
@@ -1226,7 +1223,7 @@ impl Workspace {
             }
         }
         if tool == PictureTool::Transform {
-            self.transform_tools(ui, clip.as_ref().map(|(id, _)| id.as_str()));
+            self.transform_tools(ui, clip.as_ref().map(|(id, _)| *id));
             use egui_phosphor::regular::{FLIP_HORIZONTAL, FLIP_VERTICAL};
             for (icon, label, key, on) in [
                 (
@@ -1254,7 +1251,7 @@ impl Workspace {
             }
         }
         if tool == PictureTool::DynamicZoom {
-            self.zoom_tools(ui, clip.as_ref().map(|(id, _)| id.as_str()), &pic);
+            self.zoom_tools(ui, clip.as_ref().map(|(id, _)| *id), &pic);
         }
         if ui.add_enabled(found, egui::Button::new("Reset")).clicked()
             && let Some((id, _)) = &clip
@@ -1265,10 +1262,10 @@ impl Workspace {
         }
     }
 
-    fn graded(&self, clip: Option<&(String, Picture)>) -> Option<String> {
-        let (id, _) = clip?;
+    fn graded(&self, clip: Option<&(ClipId, Picture)>) -> Option<ClipId> {
+        let &(id, _) = clip?;
         let p = self.project_shared()?;
-        takes_effects(p.clip(id)?).then(|| id.clone())
+        takes_effects(p.clip(id)?).then_some(id)
     }
 
     fn color_tool_button(&mut self, ui: &mut egui::Ui, graded: bool, kept: Option<&AutoColor>) {
@@ -1292,7 +1289,7 @@ impl Workspace {
         }
     }
 
-    fn color_tools(&mut self, ui: &mut egui::Ui, clip: Option<&str>, kept: Option<AutoColor>) {
+    fn color_tools(&mut self, ui: &mut egui::Ui, clip: Option<ClipId>, kept: Option<AutoColor>) {
         let on = kept.as_ref().is_none_or(|a| a.on);
         let mut switch = on;
         let used = kept.is_some();
@@ -1320,7 +1317,7 @@ impl Workspace {
         }
     }
 
-    fn zoom_tools(&mut self, ui: &mut egui::Ui, clip: Option<&str>, pic: &Picture) {
+    fn zoom_tools(&mut self, ui: &mut egui::Ui, clip: Option<ClipId>, pic: &Picture) {
         let z = pic.dynamic_zoom.unwrap_or_default();
         let mut wanted = None;
         if ui
@@ -1784,7 +1781,7 @@ impl Workspace {
                 .picture_grab
                 .path_selected
                 .as_ref()
-                .is_some_and(|(clip, _)| clip != &s.clip)
+                .is_some_and(|(clip, _)| *clip != s.clip)
         {
             self.viewer.picture_grab.path_selected = None;
         }
@@ -1793,7 +1790,7 @@ impl Workspace {
             .picture_grab
             .path_selected
             .as_ref()
-            .filter(|(clip, _)| clip == &s.clip)
+            .filter(|(clip, _)| *clip == s.clip)
             .map(|(_, f)| *f);
         let path = match tool {
             PictureTool::Transform => s.path(selected_frame),
@@ -1810,14 +1807,13 @@ impl Workspace {
             && let Some(p) = resp.interact_pointer_pos()
         {
             if let Some(f) = on_point(p) {
-                self.viewer.picture_grab.path_selected = Some((s.clip.clone(), f));
+                self.viewer.picture_grab.path_selected = Some((s.clip, f));
             } else if pick_path_grip(&path, p).is_none() {
                 self.viewer.picture_grab.path_selected = None;
             }
         }
         if resp.secondary_clicked() {
-            self.viewer.picture_grab.path_menu =
-                pointer.and_then(on_point).map(|f| (s.clip.clone(), f));
+            self.viewer.picture_grab.path_menu = pointer.and_then(on_point).map(|f| (s.clip, f));
         }
         let hover = pointer
             .filter(|_| resp.hovered())
@@ -1834,18 +1830,18 @@ impl Workspace {
             && let Some(hold) = grip(press)
         {
             if let Hold::Path(f) = hold {
-                self.viewer.picture_grab.path_selected = Some((s.clip.clone(), f));
+                self.viewer.picture_grab.path_selected = Some((s.clip, f));
             }
             let at = self.snap.player(crate::bridge::PlayerId::Timeline).position;
             let frame = self
                 .project_shared()
-                .and_then(|p| p.clip(&s.clip).map(|c| c.content_at(at)));
+                .and_then(|p| p.clip(s.clip).map(|c| c.content_at(at)));
             let start = frame
                 .filter(|_| !hold.is_path())
                 .map(|f| s.picture.adopt(f as f64))
                 .unwrap_or_else(|| s.picture.clone());
             self.viewer.picture_grab.held = Some(Held {
-                clip: s.clip.clone(),
+                clip: s.clip,
                 hold,
                 from: press,
                 now: start.clone(),
@@ -1860,7 +1856,7 @@ impl Workspace {
             self.project_shared(),
         ) && resp.dragged()
             && let Some(s0) = p
-                .clip(&held.clip)
+                .clip(held.clip)
                 .map(|c| shape_of(&p, c, held.start.clone(), picture, at))
         {
             self.viewer.picture_grab.held =
@@ -1883,7 +1879,7 @@ impl Workspace {
                 Hold::PathHandle(frame, _) | Hold::PathAccel(frame, _) => {
                     self.land_path_handle(&held, frame)
                 }
-                _ => self.land_picture(&held.clip, &held.start, &held.now),
+                _ => self.land_picture(held.clip, &held.start, &held.now),
             }
         }
         let g = &self.viewer.picture_grab;
@@ -2033,7 +2029,7 @@ pub(crate) fn follow_json(f: &vidcut_project::model::PathFollow) -> Value {
     })
 }
 
-pub(crate) fn changed(clip: &str, a: &Picture, b: &Picture) -> Option<Value> {
+pub(crate) fn changed(clip: ClipId, a: &Picture, b: &Picture) -> Option<Value> {
     let mut params = json!({ "clips": clip });
     if a.dynamic_zoom != b.dynamic_zoom {
         params["dynamic_zoom"] = b.dynamic_zoom.as_ref().map_or(Value::Null, zoom_shown);
@@ -2172,7 +2168,7 @@ impl crate::viewer::ViewerUi {
                     .picture_grab
                     .path_selected
                     .as_ref()
-                    .filter(|(clip, _)| clip == &s.clip)
+                    .filter(|(clip, _)| *clip == s.clip)
                     .map(|(_, f)| *f);
                 paint_path(&painter, &s.path(selected_frame), accent);
             }
@@ -2223,7 +2219,7 @@ mod tests {
     fn moved(hold: Hold, (from, to): (Pos2, Pos2), mods: (bool, bool)) -> Picture {
         let p = Project::new(Settings::default());
         let c = Clip {
-            id: "c1".into(),
+            id: ClipId::new(1),
             media: "m1".into(),
             start: 0,
             duration: 100,
@@ -2258,7 +2254,7 @@ mod tests {
         let picture = Rect::from_min_size(Pos2::ZERO, vec2(960.0, 540.0));
         let s = shape_of(&p, &c, Picture::default(), picture, 0);
         let held = Held {
-            clip: c.id.clone(),
+            clip: c.id,
             hold,
             from,
             start: Picture::default(),
@@ -2413,7 +2409,7 @@ mod tests {
         let out_h = path.handles.iter().find(|h| h.out).unwrap();
         assert!(out_h.accel.is_some());
         let held = Held {
-            clip: "c1".into(),
+            clip: ClipId::new(1),
             hold: Hold::PathHandle(20, true),
             from: out_h.end,
             start: start.clone(),
@@ -2440,7 +2436,7 @@ mod tests {
         let out_h = path.handles.iter().find(|h| h.out).unwrap();
         let accel = out_h.accel.unwrap();
         let held = Held {
-            clip: "c1".into(),
+            clip: ClipId::new(1),
             hold: Hold::PathAccel(20, true),
             from: accel,
             start: start.clone(),

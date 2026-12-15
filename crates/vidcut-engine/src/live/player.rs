@@ -7,6 +7,7 @@ use vidcut_play::player::{self as engine, AudioOutput, PacedOutput, Played, Play
 
 use super::draw::ViewerHandle;
 use vidcut_bridge::{PlayerId, PlayerSnap};
+use vidcut_project::model::ClipId;
 
 pub(crate) fn speakers() -> Box<dyn AudioOutput> {
     Box::new(engine::CpalOutput::on(crate::preferences::audio_device()))
@@ -137,7 +138,7 @@ impl Player {
         self.contents[id.index()].plan.is_some()
     }
 
-    pub(crate) fn preview_pictures(&self, pictures: Vec<(String, vidcut_project::model::Picture)>) {
+    pub(crate) fn preview_pictures(&self, pictures: Vec<(ClipId, vidcut_project::model::Picture)>) {
         if let Some(e) = &self.engine {
             e.preview_pictures(pictures);
         }

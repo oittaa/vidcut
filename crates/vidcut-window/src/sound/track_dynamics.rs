@@ -32,7 +32,7 @@ const METER_FLOOR_DB: f32 = -50.0;
 #[derive(Debug, Clone, Default)]
 pub(super) struct TrackDynamicsUi {
     open: Option<String>,
-    draft: Option<Draft<TrackDynamics>>,
+    draft: Option<Draft<TrackDynamics, String>>,
     users: Vec<DynamicsUserPreset>,
     save_prompt: Option<(String, bool)>,
     confirm_replace: Option<(String, TrackDynamics)>,

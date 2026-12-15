@@ -2,7 +2,7 @@ use eframe::egui::{self, RichText};
 use egui_phosphor::regular::{CARET_DOWN, FLAG};
 use serde_json::{Value, json};
 use vidcut_commands::ViewerMode;
-use vidcut_project::model::Project;
+use vidcut_project::model::{ClipId, Project};
 use vidcut_project::shortcuts::Action;
 
 use crate::shortcuts::Fired;
@@ -22,16 +22,16 @@ impl Workspace {
         (clips.clone().next().is_some()).then(|| json!({ "clips": clips.collect::<Vec<_>>() }))
     }
 
-    fn clips_to_flag(&self) -> impl Iterator<Item = &String> + Clone {
+    fn clips_to_flag(&self) -> impl Iterator<Item = ClipId> + Clone {
         let p = self.project();
-        let pooled = move |id: &&String| {
+        let pooled = move |&id: &ClipId| {
             p.is_some_and(|p| p.clip(id).is_some_and(|c| p.pooled(&c.media).is_some()))
         };
-        self.snap.selection.clips.iter().filter(pooled)
+        self.snap.selection.clips.iter().copied().filter(pooled)
     }
 
     fn flag_clips(&self, method: &str, color: Option<&str>) {
-        let clips: Vec<&String> = self.clips_to_flag().collect();
+        let clips: Vec<ClipId> = self.clips_to_flag().collect();
         if clips.is_empty() {
             return;
         }
@@ -116,11 +116,11 @@ impl Workspace {
     pub(crate) fn select_by_flag_menu(&mut self, ui: &mut egui::Ui, p: &Project) {
         for c in MARKER_COLORS {
             if ui.button(theme::color_title(c)).clicked() {
-                let clips: Vec<&str> = (p.tracks.low_clips())
+                let clips: Vec<ClipId> = (p.tracks.low_clips())
                     .filter(|k| {
                         (p.pooled(&k.media)).is_some_and(|m| m.flags.iter().any(|f| f == c))
                     })
-                    .map(|k| k.id.as_str())
+                    .map(|k| k.id)
                     .collect();
                 self.send("selection.set", json!({ "clips": clips }));
                 ui.close();

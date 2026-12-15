@@ -27,7 +27,7 @@ enum Clock {
 
 impl Clock {
     fn of(p: &Project, of: &GradeOf) -> Result<Self> {
-        Ok(match of {
+        Ok(match *of {
             GradeOf::Timeline => Self::Timeline,
             GradeOf::Clip(id, _) | GradeOf::Group(id, _) => {
                 let (ti, ci) = locate(p, id)?;

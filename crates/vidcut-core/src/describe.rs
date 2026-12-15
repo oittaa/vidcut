@@ -1,7 +1,8 @@
 use serde_json::Value;
 
+use vidcut_commands::{ClipRef, HolderRef};
 use vidcut_project::lookup;
-use vidcut_project::model::{Compound, GeneratorKind, Media, Project};
+use vidcut_project::model::{ClipId, Compound, GeneratorKind, Media, Project};
 use vidcut_project::time::{DurationSpec, Keyword, RangeSpec, TimeSpec};
 
 mod set;
@@ -1338,6 +1339,13 @@ fn compact(params: &Value) -> String {
         .join(", ")
 }
 
+fn clip_of(r: &HolderRef) -> Option<ClipId> {
+    match r {
+        HolderRef::Clip(ClipRef::Id(id)) => Some(*id),
+        _ => None,
+    }
+}
+
 fn quoted(text: &str) -> String {
     let plain = vidcut_project::cue_text::plain(text).replace('\n', " ");
     let short: String = plain.chars().take(40).collect();
@@ -1508,34 +1516,39 @@ impl Words<'_> {
         }
     }
 
-    fn ids(&self, key: &str) -> Vec<String> {
-        self.list(key)
-            .into_iter()
-            .map(|r| match self.project {
-                Some(p) if r.contains('@') => crate::editor::resolve_clip(p, &r, None).unwrap_or(r),
-                _ => r,
-            })
-            .collect()
+    fn ids(&self, key: &str) -> Vec<HolderRef> {
+        let refs = self.list(key).into_iter().filter_map(|r| r.parse().ok());
+        refs.map(|r| match (self.project, r) {
+            (Some(p), HolderRef::Clip(r @ ClipRef::At(_))) => {
+                HolderRef::Clip(crate::editor::resolve_clip(p, &r, None).map_or(r, ClipRef::Id))
+            }
+            (_, r) => r,
+        })
+        .collect()
     }
 
-    fn clip_name(&self, id: &str) -> String {
+    fn clip_name(&self, id: &HolderRef) -> String {
         let Some(p) = self.project else {
             return id.to_string();
         };
-        match p.any_clip(id) {
+        let cue = match id {
+            HolderRef::Cue(q) => p.cue(q),
+            HolderRef::Clip(_) => None,
+        };
+        match clip_of(id).and_then(|c| p.any_clip(c)) {
             Some(c) => match (&c.name, &c.title) {
                 (Some(n), _) if !n.is_empty() => n.clone(),
                 (_, Some(t)) => quoted(&t.label()),
                 _ => p.clip_name(c).unwrap_or_else(|| id.to_string()),
             },
-            None => p.cue(id).map_or_else(
+            None => cue.map_or_else(
                 || id.to_string(),
                 |q| quoted(&vidcut_project::cue_text::plain(&q.text).replace('\n', " ")),
             ),
         }
     }
 
-    fn names_of(&self, ids: &[String]) -> String {
+    fn names_of(&self, ids: &[HolderRef]) -> String {
         match ids {
             [] => "the selected clips".into(),
             [one] => self.clip_name(one),
@@ -1555,7 +1568,7 @@ impl Words<'_> {
         let (Some(p), [id]) = (self.project, ids.as_slice()) else {
             return String::new();
         };
-        let Some((t, c)) = p.find_clip(id) else {
+        let Some((t, c)) = clip_of(id).and_then(|id| p.find_clip(id)) else {
             return String::new();
         };
         let clip = &p.tracks.at(t).clips[c];
@@ -1569,7 +1582,7 @@ impl Words<'_> {
     fn track_of(&self, key: &str) -> Option<String> {
         let p = self.project?;
         let ids = self.ids(key);
-        let (t, _) = p.find_clip(ids.first()?)?;
+        let (t, _) = p.find_clip(clip_of(ids.first()?)?)?;
         Some(format!(" on {}", p.tracks.at(t).id))
     }
 
@@ -1640,24 +1653,24 @@ impl Words<'_> {
             };
         };
         let mut groups = std::collections::HashSet::new();
-        let cut: Vec<(String, &str)> = p
+        let cut: Vec<(HolderRef, &str)> = p
             .tracks
             .iter()
             .filter(|t| !only.is_empty() || !t.locked)
             .flat_map(|t| t.every_clip().map(move |c| (c, t)))
             .filter(|(c, t)| match only.is_empty() {
-                true => t.clip(&c.id).is_some(),
-                false => only.contains(&c.id),
+                true => t.clip(c.id).is_some(),
+                false => only.iter().any(|r| clip_of(r) == Some(c.id)),
             })
             .filter(|(c, _)| frames.iter().any(|&f| c.start < f && f < c.end()))
             .filter(|(c, _)| c.link.is_none_or(|l| groups.insert(l)))
-            .map(|(c, t)| (c.id.clone(), t.head.id.as_str()))
+            .map(|(c, t)| (HolderRef::Clip(ClipRef::Id(c.id)), t.head.id.as_str()))
             .collect();
         match cut.as_slice() {
             [] => format!("Split at {at}"),
             [(id, track)] => format!("Split {} at {at} on {track}", self.clip_name(id)),
             _ => {
-                let ids: Vec<String> = cut.iter().map(|(id, _)| id.clone()).collect();
+                let ids: Vec<HolderRef> = cut.iter().map(|(id, _)| id.clone()).collect();
                 format!("Split {} at {at}", self.names_of(&ids))
             }
         }

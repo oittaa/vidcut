@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 
 use crate::model::{
-    Clip, ClipFilter, Grade, GradeNode, GradeTool, Picture, PictureTool, Project, Tool, TrackKind,
-    TrackView,
+    Clip, ClipFilter, ClipId, Grade, GradeNode, GradeTool, Picture, PictureTool, Project, Tool,
+    TrackKind, TrackView,
 };
 
 pub const MODIFIED_HOURS: [u32; 5] = [1, 2, 3, 6, 24];
@@ -35,12 +35,12 @@ pub fn strip_at<'a>(
     f: Option<&ClipFilter>,
     now_ms: u64,
 ) -> Vec<(TrackView<'a>, &'a Clip)> {
-    let picked: Option<HashSet<&str>> = match f {
-        Some(ClipFilter::Selected { clips }) => Some(clips.iter().map(String::as_str).collect()),
+    let picked: Option<HashSet<ClipId>> = match f {
+        Some(ClipFilter::Selected { clips }) => Some(clips.iter().copied().collect()),
         _ => None,
     };
     let meets = |c: &Clip| match (&picked, f) {
-        (Some(ids), _) => ids.contains(c.id.as_str()),
+        (Some(ids), _) => ids.contains(&c.id),
         (None, f) => f.is_none_or(|f| admits_at(p, c, f, now_ms)),
     };
     let mut clips: Vec<_> = (p.tracks.iter())
@@ -94,7 +94,7 @@ pub fn admits_at(p: &Project, c: &Clip, f: &ClipFilter, now_ms: u64) -> bool {
     };
     match f {
         ClipFilter::All => true,
-        ClipFilter::Selected { clips } => clips.iter().any(|id| id == &c.id),
+        ClipFilter::Selected { clips } => clips.contains(&c.id),
         ClipFilter::Graded => graded(),
         ClipFilter::Ungraded => !graded(),
         ClipFilter::Composition => {

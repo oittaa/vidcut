@@ -11,7 +11,7 @@ use vidcut_commands::{
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::image::Image;
 use vidcut_project::lookup::ClipSpans;
-use vidcut_project::model::{Grade, Picture, RenderJob, Title};
+use vidcut_project::model::{ClipId, Grade, Picture, RenderJob, Title};
 use vidcut_project::playback::SubtitleView;
 use vidcut_project::shared::SharedVec;
 use vidcut_project::{Error, Project, Result};
@@ -79,7 +79,7 @@ pub enum GuiChange {
     Pan(String),
     Leveler(String),
     Insert(String, usize, Option<bool>),
-    Plugin(String, usize, Option<bool>),
+    Plugin(ClipId, usize, Option<bool>),
     Close(GuiPanel),
     ViewerOverlay(Option<bool>),
     Automation(
@@ -87,7 +87,7 @@ pub enum GuiChange {
         Option<bool>,
     ),
     MixerVca(Option<bool>),
-    ElasticView(Option<String>),
+    ElasticView(Option<ClipId>),
     Page(Page),
     Grade(GradeLevel),
     Layer(usize),
@@ -182,7 +182,7 @@ pub enum GuiChange {
     },
     LayoutDeleted(String),
     LayoutReset,
-    InspectorPin(Option<String>),
+    InspectorPin(Option<ClipId>),
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -359,7 +359,7 @@ pub struct GuiState {
     pub mask_settings: bool,
     pub mask_overlay: bool,
     pub show_strokes: bool,
-    pub clip: Option<String>,
+    pub clip: Option<ClipId>,
     pub nodes: Vec<String>,
     pub node: Option<String>,
     pub element: u8,
@@ -408,7 +408,7 @@ pub struct GuiState {
     pub automation_rows: std::collections::BTreeMap<String, vidcut_project::automation::Param>,
     pub automation_pencil: bool,
     pub mixer_vca: bool,
-    pub elastic_view: Option<String>,
+    pub elastic_view: Option<ClipId>,
     pub inspected_track: Option<String>,
     pub keyframes: KeyframesState,
     pub stacked_timelines: StackedTimelinesState,
@@ -417,7 +417,7 @@ pub struct GuiState {
     pub active_layout: String,
     pub layout_modified: bool,
     pub saved_layouts: Vec<String>,
-    pub pinned_clip: Option<String>,
+    pub pinned_clip: Option<ClipId>,
     #[serde(skip)]
     pub layout_snapshot: vidcut_commands::LayoutPreset,
 }
@@ -500,8 +500,8 @@ pub struct FreeTitle {
 pub enum Preview {
     Audition(Option<Audition>),
     Skip(Option<Vec<ClipSpans>>),
-    Title(Option<(String, Title)>),
-    Pictures(Vec<(String, Picture)>),
+    Title(Option<(ClipId, Title)>),
+    Pictures(Vec<(ClipId, Picture)>),
     Grade(Option<Grade>),
     Subtitles(Option<SubtitleView>),
     FreeTitle(Option<FreeTitle>),

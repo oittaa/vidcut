@@ -8,8 +8,8 @@ use eframe::egui::{
 };
 use vidcut_commands::ClipView;
 use vidcut_project::model::{
-    Clip, ClipNo, Clips, Marker, Media, MediaPool, Order, Project, RowNo, TrackKind, TrackView,
-    Transition, Transitions,
+    Clip, ClipId, ClipNo, Clips, Marker, Media, MediaPool, Order, Project, RowNo, TrackKind,
+    TrackView, Transition, Transitions,
 };
 use vidcut_project::render_cache::Part;
 use vidcut_project::shared::SharedVec;
@@ -22,7 +22,7 @@ use super::geometry::{
     key_point, layer_row, sound_band, sound_of, volume_level,
 };
 use super::gesture::{Preview, Target};
-use crate::bridge::{Picture, Strips, TileKey};
+use crate::bridge::{Picture, Strips, TileKey, Tiled};
 use crate::library::title_browser::Thumbs;
 use crate::{theme, tiles};
 use vidcut_project::lookup;
@@ -74,12 +74,12 @@ pub(super) struct Assets<'a> {
     pub(super) pool: &'a MediaPool,
     pub(super) titles: &'a Thumbs,
     pub(super) sheet: &'a str,
-    pub(super) keys: &'a [(String, i64)],
-    pub(super) audio_trim: Option<&'a HashSet<String>>,
+    pub(super) keys: &'a [(ClipId, i64)],
+    pub(super) audio_trim: Option<&'a HashSet<ClipId>>,
     pub(super) sync: bool,
     pub(super) pointer: Option<Pos2>,
-    pub(super) fading: Option<&'a str>,
-    pub(super) elastic_view: Option<&'a str>,
+    pub(super) fading: Option<ClipId>,
+    pub(super) elastic_view: Option<ClipId>,
     pub(super) hovered_media: Option<&'a str>,
 }
 
@@ -363,7 +363,7 @@ type CutsFrom = (u64, Transitions);
 struct KeysFrom {
     rows: Vec<RowNo>,
     edition: u64,
-    bent: Option<String>,
+    bent: Option<ClipId>,
 }
 
 struct SoundCutsFrom {
@@ -569,12 +569,12 @@ fn sound_cuts(drawn: &Drawn<'_>, under: Option<&str>, stage: &mut Stage<'_>) {
     };
     stage.items(spot, Of::SoundCuts(t.clips.order().row()), same, || {
         let cuts = tracks.iter().flat_map(|&on| {
-            let heard = move |id: &Option<String>| {
-                let sound = id.as_deref().and_then(|id| on.clip(id));
+            let heard = move |id: Option<ClipId>| {
+                let sound = id.and_then(|id| on.clip(id));
                 sound.is_some_and(|c| in_band(p, t, under, on, c))
             };
             let all = placed_in(p, on, ALL).into_iter();
-            all.filter(move |(_, x)| heard(&x.from) || heard(&x.to))
+            all.filter(move |(_, x)| heard(x.from) || heard(x.to))
                 .map(cut)
         });
         let from = SoundCutsFrom {
@@ -731,9 +731,7 @@ impl<'a> Drawn<'a> {
         let edition = rows.iter().map(|o| stage.edition(o)).max().unwrap_or(0);
         let rows: Vec<RowNo> = rows.iter().map(|o| o.row()).collect();
         let bent = self.assets.elastic_view;
-        let same = |was: &KeysFrom| {
-            was.edition == edition && was.bent.as_deref() == bent && was.rows == rows
-        };
+        let same = |was: &KeysFrom| was.edition == edition && was.bent == bent && was.rows == rows;
         stage.items(self.spot(), of, same, || {
             let clips = spans().into_iter();
             let items = clips
@@ -742,7 +740,7 @@ impl<'a> Drawn<'a> {
             let from = KeysFrom {
                 rows: rows.clone(),
                 edition,
-                bent: bent.map(str::to_string),
+                bent,
             };
             (from, items)
         });
@@ -846,12 +844,12 @@ fn key_items<'a>(
     c: &'a Clip,
     no: ClipNo,
     span: (i64, i64),
-    bent: Option<&str>,
+    bent: Option<ClipId>,
 ) -> impl Iterator<Item = Item> + 'a {
     let how = Keyed {
         pictured: c.video,
         retimed: c.speed.as_ref().is_some_and(|s| s.sections.len() > 1),
-        bent: bent == Some(c.id.as_str()) && elastic(c),
+        bent: bent == Some(c.id) && elastic(c),
     };
     let clip = is_keyed(c).then(|| Item::keyed(span, no, how, theme::KEY_ON));
     let keys = c.audio.iter().flat_map(|a| a.gain_keys.iter());
@@ -860,7 +858,7 @@ fn key_items<'a>(
     clip.into_iter().chain(keys)
 }
 
-fn chosen_keys(painter: &Painter, band: Rect, scale: &Scale, c: &Clip, chosen: &[(String, i64)]) {
+fn chosen_keys(painter: &Painter, band: Rect, scale: &Scale, c: &Clip, chosen: &[(ClipId, i64)]) {
     let Some(a) = c.audio.as_ref().filter(|a| a.is_keyed()) else {
         return;
     };
@@ -921,7 +919,7 @@ impl<'a> Strip<'a> {
         let (tiles, height) = (assets.tiles?, self.height);
         tiles.held(&c.media, height, frame).or_else(|| {
             let key = TileKey {
-                media: c.media.clone(),
+                of: Tiled::Media(c.media.clone()),
                 frame,
                 height,
             };
@@ -1197,7 +1195,7 @@ pub(super) fn preview(painter: &Painter, rows: &Rows, scale: &Scale, p: &Project
             );
         }
         Target::Replace(id) => {
-            if let Some(c) = p.clip(id) {
+            if let Some(c) = p.clip(*id) {
                 painter.rect_stroke(
                     span(c.start, c.end()),
                     CornerRadius::same(2),

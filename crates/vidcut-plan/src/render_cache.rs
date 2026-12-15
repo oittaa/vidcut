@@ -221,9 +221,7 @@ impl Setup<'_> {
     }
 
     fn piece_name(&self, piece: &VideoPiece, plan: &RenderPlan) -> Key {
-        let mut whole = piece.clone();
-        plain(&mut whole, &|m: &str, p: &Path| self.name(m, p), false);
-        let whole = serde_json::to_vec(&whole).unwrap_or_default();
+        let whole = plained(piece.clone(), &|m: &str, p: &Path| self.name(m, p), false);
         digest(&[self.stem(plan).as_bytes(), &whole])
     }
 
@@ -422,16 +420,25 @@ fn layered(piece: &VideoPiece, slow: &dyn Fn(&str) -> bool, user: bool) -> Vec<V
 }
 
 pub(crate) fn shown(piece: &VideoPiece, from: i64, frames: i64) -> Vec<u8> {
-    let mut part = piece.part(from, frames);
-    plain(
-        &mut part,
-        &|_, path| path.to_string_lossy().into_owned(),
-        false,
-    );
-    serde_json::to_vec(&part).unwrap_or_default()
+    let part = piece.part(from, frames);
+    plained(part, &|_, path| path.to_string_lossy().into_owned(), false)
 }
 
-fn plain(piece: &mut VideoPiece, name: &dyn Fn(&str, &Path) -> String, one: bool) {
+fn plained(mut piece: VideoPiece, name: &dyn Fn(&str, &Path) -> String, one: bool) -> Vec<u8> {
+    let mut how = Plain {
+        name,
+        comp_names: Vec::new(),
+    };
+    plain(&mut piece, &mut how, one);
+    serde_json::to_vec(&(piece, how.comp_names)).unwrap_or_default()
+}
+
+struct Plain<'a> {
+    name: &'a dyn Fn(&str, &Path) -> String,
+    comp_names: Vec<String>,
+}
+
+fn plain(piece: &mut VideoPiece, how: &mut Plain, one: bool) {
     let at = piece.position(0);
     match piece {
         VideoPiece::Source {
@@ -443,11 +450,11 @@ fn plain(piece: &mut VideoPiece, name: &dyn Fn(&str, &Path) -> String, one: bool
             input_lut,
             ..
         } => {
-            *media = name(media, path);
+            *media = (how.name)(media, path);
             *path = MediaFile::default();
             *cache = ClipCache::Auto;
             *excluded = false;
-            placed.iter_mut().for_each(|p| plain_placed(p, name, one));
+            placed.iter_mut().for_each(|p| plain_placed(p, how, one));
             if let Some(lut) = input_lut {
                 *lut = PathBuf::from(vidcut_project::cube::stamp(lut));
             }
@@ -460,7 +467,7 @@ fn plain(piece: &mut VideoPiece, name: &dyn Fn(&str, &Path) -> String, one: bool
             placed, excluded, ..
         } => {
             *excluded = false;
-            placed.iter_mut().for_each(|p| plain_placed(p, name, one));
+            placed.iter_mut().for_each(|p| plain_placed(p, how, one));
         }
         VideoPiece::Flat {
             pieces,
@@ -472,7 +479,7 @@ fn plain(piece: &mut VideoPiece, name: &dyn Fn(&str, &Path) -> String, one: bool
             ..
         } => {
             *excluded = false;
-            placed.iter_mut().for_each(|p| plain_placed(p, name, one));
+            placed.iter_mut().for_each(|p| plain_placed(p, how, one));
             let mut inner = pieces.to_vec();
             if one {
                 inner = Vec::from_iter(frame_of(pieces, at));
@@ -480,13 +487,13 @@ fn plain(piece: &mut VideoPiece, name: &dyn Fn(&str, &Path) -> String, one: bool
                 *grade_from += grade_pace.offset(at);
                 *grade_pace = Default::default();
             }
-            inner.iter_mut().for_each(|p| plain(p, name, one));
+            inner.iter_mut().for_each(|p| plain(p, how, one));
             *pieces = inner.into();
         }
         VideoPiece::Mix { under, over } => {
-            plain(under, name, one);
+            plain(under, how, one);
             for o in over {
-                plain(&mut o.piece, name, one);
+                plain(&mut o.piece, how, one);
             }
         }
     }
@@ -502,9 +509,9 @@ fn frame_of(pieces: &[VideoPiece], mut at: i64) -> Option<VideoPiece> {
     None
 }
 
-fn plain_placed(p: &mut Placed, name: &dyn Fn(&str, &Path) -> String, one: bool) {
+fn plain_placed(p: &mut Placed, how: &mut Plain, one: bool) {
     for piece in p.mattes.iter_mut().flat_map(MatteFile::pieces_mut) {
-        plain(piece, name, false);
+        plain(piece, how, false);
     }
     match p
         .picture
@@ -514,10 +521,11 @@ fn plain_placed(p: &mut Placed, name: &dyn Fn(&str, &Path) -> String, one: bool)
     {
         Some(c) => {
             if let Some(name) = c.comp_name_tag() {
-                p.clip = name.to_string();
+                how.comp_names.push(name.to_string());
+                p.clip = None;
             }
         }
-        None => p.clip.clear(),
+        None => p.clip = None,
     }
     p.hold(one);
     let follows = !one && (p.follow.is_some() || !p.effect_follows.is_empty());
@@ -630,9 +638,7 @@ impl Cache {
         }
         let keys: Arc<[Key]> = (0..piece.frames())
             .map(|k| {
-                let mut one = piece.part(k, 1);
-                plain(&mut one, &name, true);
-                let json = serde_json::to_vec(&one).unwrap_or_default();
+                let json = plained(piece.part(k, 1), &name, true);
                 digest(&[stem.as_bytes(), &json])
             })
             .collect();
@@ -650,9 +656,7 @@ impl Cache {
         let stem = setup.clip_stem(plan, size);
         let name = |m: &str, p: &Path| setup.name(m, p);
         let alone = alone(layer);
-        let mut whole = alone.clone();
-        plain(&mut whole, &name, false);
-        let whole = serde_json::to_vec(&whole).unwrap_or_default();
+        let whole = plained(alone.clone(), &name, false);
         let memo = digest(&[stem.as_bytes(), &whole]);
         if let Some(keys) = self.keys.get(&memo) {
             return Some(keys);
@@ -664,8 +668,7 @@ impl Cache {
                 if let VideoPiece::Source { pace, .. } = &mut one {
                     *pace = Default::default();
                 }
-                plain(&mut one, &name, true);
-                let json = serde_json::to_vec(&one).unwrap_or_default();
+                let json = plained(one, &name, true);
                 let at = ((alone.exact(k) * 1e6).round() as i64).to_le_bytes();
                 match retimed {
                     true => digest(&[stem.as_bytes(), &json, &at]),

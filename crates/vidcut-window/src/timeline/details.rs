@@ -114,7 +114,7 @@ impl Detail {
         let (rect, has_picture) = (tr.rect, c.video && video.height() > 2.0);
         let (x0, x1, width) = (video.left(), video.right(), video.width());
         self.heard(at, c, pen);
-        let controls = (look.elastic && assets.elastic_view == Some(c.id.as_str()))
+        let controls = (look.elastic && assets.elastic_view == Some(c.id))
             .then(|| elastic_strip(tr, scale, c))
             .flatten();
         let strip = look
@@ -222,7 +222,7 @@ impl Detail {
         let own = tr.rect.intersect(audio.expand(1.0));
         let own = own.intersect(at.painter.clip_rect());
         let muted = c.audio.as_ref().is_some_and(|x| x.muted) || at.silent;
-        let near = assets.fading == Some(c.id.as_str())
+        let near = assets.fading == Some(c.id)
             || (assets.pointer).is_some_and(|q| audio.expand(KEY_GRAB).contains(q));
         if look.fades && near && at.locked == Some(false) && audio.height() >= VOLUME_BAND {
             fade_handles(&at.painter.with_clip_rect(own), audio, scale, c);

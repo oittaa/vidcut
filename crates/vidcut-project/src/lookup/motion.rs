@@ -1,8 +1,8 @@
-use crate::model::{Clip, Project, Tracker};
+use crate::model::{Clip, ClipId, Project, Tracker};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PathOption {
-    pub clip: String,
+    pub clip: ClipId,
     pub clip_name: String,
     pub node: String,
     pub pattern: u32,
@@ -27,8 +27,8 @@ pub fn available_paths(p: &Project) -> Vec<PathOption> {
             for (node, t) in trackers(c) {
                 for (i, pat) in t.patterns.iter().enumerate() {
                     out.push(PathOption {
-                        clip: c.id.clone(),
-                        clip_name: p.clip_name(c).unwrap_or_else(|| c.id.clone()),
+                        clip: c.id,
+                        clip_name: p.clip_name(c).unwrap_or_else(|| c.id.to_string()),
                         node: node.to_string(),
                         pattern: i as u32 + 1,
                         pattern_name: pat.name.clone(),

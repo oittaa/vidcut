@@ -11,7 +11,7 @@ pub const CURVE_HIST_BINS: usize = 128;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShotsOf {
-    Clip(String),
+    Clip(crate::model::ClipId),
     Timeline,
 }
 

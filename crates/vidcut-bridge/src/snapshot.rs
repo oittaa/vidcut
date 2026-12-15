@@ -1,5 +1,6 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::hash::Hash;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -8,7 +9,7 @@ use serde_json::{Value, json};
 use vidcut_commands::steps::{Span, Steps};
 use vidcut_commands::{GeneratorSettings, TimecodeDisplay, ViewerFrame, ViewerMode};
 use vidcut_project::lookup::multicam::camera_order;
-use vidcut_project::model::{Clip, Compound, Generator, GeneratorKind, Marks};
+use vidcut_project::model::{Clip, ClipId, Compound, Generator, GeneratorKind, KeyHolder, Marks};
 use vidcut_project::pace::FileClock;
 use vidcut_project::tape::TapeEntry;
 use vidcut_project::time::{Rational, format_timecode, parse_counter, parse_frame_number};
@@ -127,7 +128,7 @@ pub struct HistoryPreview {
 pub struct Flash {
     pub seq: u64,
     pub rev: u64,
-    pub clips: Vec<String>,
+    pub clips: Vec<ClipId>,
     pub spans: Vec<Span>,
 }
 
@@ -217,37 +218,54 @@ pub struct CopiedClip {
     pub copy: u64,
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct Picked(Arc<PickedIds>);
+#[derive(Debug)]
+pub struct Picked<T>(Arc<PickedIds<T>>);
 
-#[derive(Debug, Default)]
-struct PickedIds {
-    ids: Vec<String>,
-    held: HashSet<String>,
+#[derive(Debug)]
+struct PickedIds<T> {
+    ids: Vec<T>,
+    held: HashSet<T>,
 }
 
-impl Picked {
+impl<T> Picked<T> {
     pub fn same(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
-    }
-
-    pub fn contains(&self, id: &str) -> bool {
-        self.0.held.contains(id)
     }
 
     pub fn clear(&mut self) {
         *self = Self::default();
     }
+}
 
-    pub fn retain(&mut self, keep: impl Fn(&String) -> bool) {
+impl<T: Eq + Hash> Picked<T> {
+    pub fn contains(&self, id: &T) -> bool {
+        self.0.held.contains(id)
+    }
+}
+
+impl<T: Clone + Eq + Hash> Picked<T> {
+    pub fn retain(&mut self, keep: impl Fn(&T) -> bool) {
         if !self.iter().all(&keep) {
             *self = self.iter().filter(|id| keep(id)).cloned().collect();
         }
     }
 }
 
-impl FromIterator<String> for Picked {
-    fn from_iter<I: IntoIterator<Item = String>>(ids: I) -> Self {
+impl<T> Clone for Picked<T> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<T> Default for Picked<T> {
+    fn default() -> Self {
+        let (ids, held) = (Vec::new(), HashSet::new());
+        Self(Arc::new(PickedIds { ids, held }))
+    }
+}
+
+impl<T: Clone + Eq + Hash> FromIterator<T> for Picked<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(ids: I) -> Self {
         let mut held = HashSet::new();
         let ids = ids.into_iter().filter(|id| held.insert(id.clone()));
         let ids = ids.collect();
@@ -255,44 +273,44 @@ impl FromIterator<String> for Picked {
     }
 }
 
-impl From<Vec<String>> for Picked {
-    fn from(ids: Vec<String>) -> Self {
+impl<T: Clone + Eq + Hash> From<Vec<T>> for Picked<T> {
+    fn from(ids: Vec<T>) -> Self {
         ids.into_iter().collect()
     }
 }
 
-impl std::ops::Deref for Picked {
-    type Target = [String];
+impl<T> std::ops::Deref for Picked<T> {
+    type Target = [T];
 
-    fn deref(&self) -> &[String] {
+    fn deref(&self) -> &[T] {
         &self.0.ids
     }
 }
 
-impl<'a> IntoIterator for &'a Picked {
-    type Item = &'a String;
-    type IntoIter = std::slice::Iter<'a, String>;
+impl<'a, T> IntoIterator for &'a Picked<T> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
     }
 }
 
-impl PartialEq for Picked {
+impl<T: PartialEq> PartialEq for Picked<T> {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0) || self.0.ids == other.0.ids
     }
 }
 
-impl Eq for Picked {}
+impl<T: Eq> Eq for Picked<T> {}
 
-impl std::hash::Hash for Picked {
+impl<T: Hash> Hash for Picked<T> {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.0.ids.hash(state);
     }
 }
 
-impl Serialize for Picked {
+impl<T: Serialize> Serialize for Picked<T> {
     fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
         self.0.ids.serialize(s)
     }
@@ -300,28 +318,29 @@ impl Serialize for Picked {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Selection {
-    pub clips: Picked,
-    pub cues: Picked,
+    pub clips: Picked<ClipId>,
+    pub cues: Picked<String>,
     pub media: Vec<String>,
-    pub thumbnails: Vec<String>,
+    pub thumbnails: Vec<ClipId>,
     pub stills: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ranges: Vec<vidcut_commands::FrameRange>,
-    pub first: Option<String>,
+    pub first: Option<KeyHolder>,
     #[serde(skip)]
-    pub order: Picked,
+    pub order: Picked<KeyHolder>,
 }
 
 impl Selection {
     pub fn keep_order(&mut self) {
         let (clips, cues) = (&self.clips, &self.cues);
-        let picked = |id: &&String| clips.contains(id) || cues.contains(id);
-        let stay = self.order.iter().filter(picked);
-        self.order = stay
-            .chain(clips.iter())
-            .chain(cues.iter())
-            .cloned()
-            .collect();
+        let picked = |h: &&KeyHolder| match h {
+            KeyHolder::Clip(id) => clips.contains(id),
+            KeyHolder::Cue(id) => cues.contains(id),
+        };
+        let stay = self.order.iter().filter(picked).cloned();
+        let clips = clips.iter().map(|&id| KeyHolder::Clip(id));
+        let cues = cues.iter().cloned().map(KeyHolder::Cue);
+        self.order = stay.chain(clips).chain(cues).collect();
         self.first = self.order.first().cloned();
     }
 }
@@ -350,7 +369,7 @@ pub struct Notice {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TimelineSource {
-    pub clip: String,
+    pub clip: ClipId,
     pub media: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timeline: Option<String>,
@@ -991,7 +1010,7 @@ mod tests {
 
     fn placed(start: i64, source_in: i64) -> Clip {
         Clip {
-            id: "c1".into(),
+            id: ClipId::new(1),
             media: "m".into(),
             start,
             duration: 20,

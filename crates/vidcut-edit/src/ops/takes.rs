@@ -3,10 +3,10 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup;
 use vidcut_project::lookup::takes::able;
 use vidcut_project::lookup::{check_source, locate};
-use vidcut_project::model::{Clip, ClipAudio, Edge, Project, Take, TakeSource, Takes};
+use vidcut_project::model::{Clip, ClipAudio, ClipId, Edge, Project, Take, TakeSource, Takes};
 use vidcut_project::renumber::Moved;
 
-fn selector(p: &Project, id: &str) -> Result<(usize, usize, Takes)> {
+fn selector(p: &Project, id: ClipId) -> Result<(usize, usize, Takes)> {
     let (ti, ci) = locate(p, id)?;
     let c = &p.tracks.at(ti).clips[ci];
     let takes =
@@ -29,13 +29,13 @@ fn numbered(takes: &Takes, n: usize) -> Result<()> {
     }
 }
 
-fn sounds(p: &Project, id: &str) -> Vec<String> {
+fn sounds(p: &Project, id: ClipId) -> Vec<ClipId> {
     (p.tied(id).into_iter())
-        .filter(|x| p.clip(x).is_some_and(|c| !c.video))
+        .filter(|&x| p.clip(x).is_some_and(|c| !c.video))
         .collect()
 }
 
-pub fn create(p: &mut Project, id: &str) -> Result<()> {
+pub fn create(p: &mut Project, id: ClipId) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
     able(p, &p.tracks.at(ti).clips[ci])?;
     let mut c = p.tracks.clip_mut(ti, ci);
@@ -155,7 +155,7 @@ fn fits(p: &Project, c: &Clip, s: &TakeSource) -> Result<bool> {
 
 fn fits_all(p: &Project, c: &Clip, s: &TakeSource) -> Result<()> {
     let sound = fits(p, c, s)?;
-    let heard_by = sounds(p, &c.id);
+    let heard_by = sounds(p, c.id);
     if c.video && !heard_by.is_empty() && !sound && s.compound.is_none() {
         return Err(Error::invalid(
             "the take has no sound for the linked sound clip",
@@ -163,7 +163,7 @@ fn fits_all(p: &Project, c: &Clip, s: &TakeSource) -> Result<()> {
     }
     let t = tried(p, c, s);
     for id in heard_by {
-        if let Some(x) = p.clip(&id) {
+        if let Some(x) = p.clip(id) {
             let x = heard(p, x, &t);
             check_source(p, &x)?;
             streamed(p, &x)?;
@@ -172,7 +172,7 @@ fn fits_all(p: &Project, c: &Clip, s: &TakeSource) -> Result<()> {
     Ok(())
 }
 
-pub fn add(p: &mut Project, id: &str, src: &Source) -> Result<usize> {
+pub fn add(p: &mut Project, id: ClipId, src: &Source) -> Result<usize> {
     if src.generator.is_some() || src.adjustment {
         return Err(Error::invalid(
             "a take is media, a compound clip or a timeline of the Media Pool",
@@ -224,12 +224,12 @@ fn settled(c: &Clip, mut t: Takes) -> Takes {
     t
 }
 
-fn follow(p: &mut Project, id: &str, offsets: &[(String, i64)]) -> Result<()> {
+fn follow(p: &mut Project, id: ClipId, offsets: &[(ClipId, i64)]) -> Result<()> {
     let c = p
         .clip(id)
         .cloned()
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-    for (s, offset) in offsets {
+    for &(s, offset) in offsets {
         let (ti, ci) = locate(p, s)?;
         let mut x = heard(p, &p.tracks.at(ti).clips[ci], &c);
         x.source_in += offset;
@@ -239,24 +239,24 @@ fn follow(p: &mut Project, id: &str, offsets: &[(String, i64)]) -> Result<()> {
     Ok(())
 }
 
-fn offsets(p: &Project, id: &str) -> Vec<(String, i64)> {
+fn offsets(p: &Project, id: ClipId) -> Vec<(ClipId, i64)> {
     let at = p.clip(id).map_or(0, |c| c.source_in);
     (sounds(p, id).into_iter())
-        .filter_map(|s| p.clip(&s).map(|x| (s.clone(), x.source_in - at)))
+        .filter_map(|s| p.clip(s).map(|x| (s, x.source_in - at)))
         .collect()
 }
 
-fn resize(p: &mut Project, id: &str, len: i64, ripple: bool) -> Result<()> {
+fn resize(p: &mut Project, id: ClipId, len: i64, ripple: bool) -> Result<()> {
     let by = len - p.clip(id).map_or(len, |c| c.duration);
     if by != 0 && ripple {
-        trim_across(p, &[(id.to_string(), Edge::Tail)], by)?;
+        trim_across(p, &[(id, Edge::Tail)], by)?;
     } else if by != 0 {
-        for x in std::iter::once(id.to_string()).chain(sounds(p, id)) {
-            trim_one(p, &x, Edge::Tail, by, Some(false), &[])?;
+        for x in std::iter::once(id).chain(sounds(p, id)) {
+            trim_one(p, x, Edge::Tail, by, Some(false), &[])?;
         }
     }
-    for x in std::iter::once(id.to_string()).chain(sounds(p, id)) {
-        if let Some(c) = p.clip(&x) {
+    for x in std::iter::once(id).chain(sounds(p, id)) {
+        if let Some(c) = p.clip(x) {
             check_source(p, c)?;
         }
     }
@@ -269,13 +269,13 @@ fn resize(p: &mut Project, id: &str, len: i64, ripple: bool) -> Result<()> {
     Ok(())
 }
 
-fn store(p: &mut Project, id: &str, takes: Takes) -> Result<()> {
+fn store(p: &mut Project, id: ClipId, takes: Takes) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
     p.tracks.clip_mut(ti, ci).takes = Some(takes);
     Ok(())
 }
 
-pub fn select(p: &mut Project, id: &str, n: usize) -> Result<()> {
+pub fn select(p: &mut Project, id: ClipId, n: usize) -> Result<()> {
     let (ti, ci, takes) = selector(p, id)?;
     numbered(&takes, n)?;
     if n == takes.current {
@@ -311,14 +311,14 @@ pub fn select(p: &mut Project, id: &str, n: usize) -> Result<()> {
     c.takes = Some(takes);
     *p.tracks.clip_mut(ti, ci) = c;
     follow(p, id, &offsets)?;
-    for (s, _) in &offsets {
+    for &(s, _) in &offsets {
         let (ti, ci) = locate(p, s)?;
         p.tracks.clip_mut(ti, ci).renumber(&Moved(by));
     }
     resize(p, id, len, ripple)
 }
 
-pub fn remove(p: &mut Project, id: &str, n: usize) -> Result<()> {
+pub fn remove(p: &mut Project, id: ClipId, n: usize) -> Result<()> {
     let (_, _, takes) = selector(p, id)?;
     numbered(&takes, n)?;
     if takes.list.len() == 1 {
@@ -335,7 +335,7 @@ pub fn remove(p: &mut Project, id: &str, n: usize) -> Result<()> {
     store(p, id, takes)
 }
 
-pub fn slip(p: &mut Project, id: &str, n: usize, by: i64) -> Result<()> {
+pub fn slip(p: &mut Project, id: ClipId, n: usize, by: i64) -> Result<()> {
     let (ti, ci, takes) = selector(p, id)?;
     numbered(&takes, n)?;
     let mut c = p.tracks.at(ti).clips[ci].clone();
@@ -365,7 +365,7 @@ pub fn slip(p: &mut Project, id: &str, n: usize, by: i64) -> Result<()> {
     store(p, id, takes)
 }
 
-pub fn set_ripple(p: &mut Project, id: &str, on: bool) -> Result<()> {
+pub fn set_ripple(p: &mut Project, id: ClipId, on: bool) -> Result<()> {
     let (ti, ci, takes) = selector(p, id)?;
     let c = p.tracks.at(ti).clips[ci].clone();
     let mut takes = settled(&c, takes);
@@ -387,13 +387,13 @@ pub fn set_ripple(p: &mut Project, id: &str, on: bool) -> Result<()> {
     Ok(())
 }
 
-fn closed(p: &mut Project, id: &str, gap: i64) -> Result<i64> {
+fn closed(p: &mut Project, id: ClipId, gap: i64) -> Result<i64> {
     if gap < 1 {
         return Ok(0);
     }
     let end = p.clip(id).map_or(0, Clip::end);
-    let homes: Vec<String> = (std::iter::once(id.to_string()).chain(sounds(p, id)))
-        .filter_map(|x| p.find_clip(&x).map(|(ti, _)| p.tracks.at(ti).id.clone()))
+    let homes: Vec<String> = (std::iter::once(id).chain(sounds(p, id)))
+        .filter_map(|x| p.find_clip(x).map(|(ti, _)| p.tracks.at(ti).id.clone()))
         .collect();
     let room = (p.tracks.iter())
         .filter(|t| homes.contains(&t.id))
@@ -411,7 +411,7 @@ fn closed(p: &mut Project, id: &str, gap: i64) -> Result<i64> {
     Ok(room)
 }
 
-pub fn finalize(p: &mut Project, id: &str) -> Result<()> {
+pub fn finalize(p: &mut Project, id: ClipId) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
     let mut c = p.tracks.clip_mut(ti, ci);
     match c.takes.as_ref().map(|t| t.list.len()) {
@@ -460,11 +460,11 @@ pub(crate) fn problem(p: &Project, c: &Clip) -> Option<String> {
 }
 
 pub fn kept(p: &mut Project, warnings: &mut Vec<String>) {
-    let bad: Vec<(String, String)> = (p.tracks.every_clip())
-        .filter_map(|c| problem(p, c).map(|e| (c.id.clone(), e)))
+    let bad: Vec<(ClipId, String)> = (p.tracks.every_clip())
+        .filter_map(|c| problem(p, c).map(|e| (c.id, e)))
         .collect();
     for (id, e) in bad {
-        if let Some(at) = p.tracks.find(&id) {
+        if let Some(at) = p.tracks.find(id) {
             p.tracks.edit(at).takes = None;
             warnings.push(format!("{id}: its other takes were dropped: {e}"));
         }

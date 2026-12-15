@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
-use vidcut_bridge::{Card, ColorStrip, Picture, Sheets, Spot, TileKey, Wake};
+use vidcut_bridge::{Card, ColorStrip, Picture, Sheets, Spot, TileKey, Tiled, Wake};
 use vidcut_project::fingerprint;
 
 use vidcut_plan::render::VideoPiece;
@@ -16,7 +16,7 @@ use vidcut_play::export::video::Sizes;
 use vidcut_project::fingerprint::Origin;
 use vidcut_project::image::Image;
 use vidcut_project::lru::Lru;
-use vidcut_project::model::{Media, Project};
+use vidcut_project::model::{ClipId, Media, Project};
 use vidcut_project::preferences::Thumbnails;
 use vidcut_project::time::Rational;
 
@@ -147,7 +147,7 @@ struct Waiting {
     jobs: Vec<Job>,
     busy: HashSet<TileKey>,
     failed: Lru<TileKey, (), FAILED_KEPT>,
-    at: HashMap<usize, (String, i64)>,
+    at: HashMap<usize, (Tiled, i64)>,
     stop: bool,
 }
 
@@ -158,8 +158,11 @@ struct Queue {
     blocks: Mutex<Blocks>,
 }
 
+type Tiles = BTreeMap<(u32, i64), Kept>;
+
 pub struct Strips {
-    kept: HashMap<String, BTreeMap<(u32, i64), Kept>>,
+    kept: HashMap<String, Tiles>,
+    graded_tiles: HashMap<Tiled, Tiles>,
     strips: RefCell<Lru<String, Arc<ColorStrip>, STRIPS_KEPT>>,
     pages: Pages,
     versions: HashMap<String, Seen>,
@@ -184,6 +187,7 @@ impl Strips {
         let (sender, results) = channel();
         Self {
             kept: HashMap::new(),
+            graded_tiles: HashMap::new(),
             strips: RefCell::new(Lru::new()),
             pages: Pages::default(),
             versions: HashMap::new(),
@@ -218,9 +222,32 @@ impl Strips {
         self.pages.show(spot, self.clock)
     }
 
+    fn tiles(&self, of: &Tiled) -> Option<&Tiles> {
+        match of {
+            Tiled::Media(media) => self.kept.get(media),
+            Tiled::Graded(..) => self.graded_tiles.get(of),
+        }
+    }
+
+    fn held_at(&self, key: &TileKey) -> Option<Picture> {
+        let kept = self.tiles(&key.of)?.get(&(key.height, key.frame))?;
+        Some(self.show(kept.spot))
+    }
+
+    fn epoch(&self, of: &Tiled) -> u64 {
+        match of {
+            Tiled::Media(media) => self.epochs.get(media).copied().unwrap_or(0),
+            Tiled::Graded(..) => 0,
+        }
+    }
+
     fn drop_tiles(&mut self, gone: &[TileKey]) {
         for key in gone {
-            let Some(tiles) = self.kept.get_mut(&key.media) else {
+            let tiles = match &key.of {
+                Tiled::Media(media) => self.kept.get_mut(media),
+                Tiled::Graded(..) => self.graded_tiles.get_mut(&key.of),
+            };
+            let Some(tiles) = tiles else {
                 continue;
             };
             let at = (key.height, key.frame);
@@ -231,7 +258,10 @@ impl Strips {
                 self.bytes -= tile.bytes;
             }
             if tiles.is_empty() {
-                self.kept.remove(&key.media);
+                match &key.of {
+                    Tiled::Media(media) => self.kept.remove(media),
+                    Tiled::Graded(..) => self.graded_tiles.remove(&key.of),
+                };
             }
         }
     }
@@ -291,7 +321,7 @@ impl Strips {
         pieces.push(piece);
         Job {
             key: key.clone(),
-            epoch: self.epochs.get(&key.media).copied().unwrap_or(0),
+            epoch: self.epoch(&key.of),
             width,
             fps: p.fps(),
             pieces,
@@ -310,7 +340,7 @@ impl Strips {
         let gone: Vec<TileKey> = w
             .failed
             .iter()
-            .filter(|(k, _)| k.media == media)
+            .filter(|(k, _)| matches!(&k.of, Tiled::Media(m) if m == media))
             .map(|(k, _)| k.clone())
             .collect();
         for k in &gone {
@@ -373,7 +403,7 @@ impl vidcut_bridge::Strips for Strips {
             let mut strips = self.strips.borrow_mut();
             for id in &newly_ready {
                 w.failed.remove(&TileKey {
-                    media: id.clone(),
+                    of: Tiled::Media(id.clone()),
                     frame: STAND_INS_JOB,
                     height: STAND_INS,
                 });
@@ -398,7 +428,7 @@ impl vidcut_bridge::Strips for Strips {
         let gone = self.pages.shrink(self.clock, sheets);
         self.drop_tiles(&gone);
         while let Ok((key, epoch, image)) = self.results.try_recv() {
-            if self.epochs.get(&key.media).copied().unwrap_or(0) != epoch {
+            if self.epoch(&key.of) != epoch {
                 continue;
             }
             let Some((spot, gone)) =
@@ -411,13 +441,14 @@ impl vidcut_bridge::Strips for Strips {
             let bytes = image.rgba.len();
             let avg = average_rgb(&image);
             let kept = Kept { spot, bytes, avg };
-            self.strips.borrow_mut().remove(&key.media);
-            if let Some(old) = self
-                .kept
-                .entry(key.media.clone())
-                .or_default()
-                .insert((key.height, key.frame), kept)
-            {
+            let tiles = match key.of {
+                Tiled::Media(media) => {
+                    self.strips.borrow_mut().remove(&media);
+                    self.kept.entry(media).or_default()
+                }
+                of => self.graded_tiles.entry(of).or_default(),
+            };
+            if let Some(old) = tiles.insert((key.height, key.frame), kept) {
                 self.bytes -= old.bytes;
             }
             self.bytes += bytes;
@@ -489,7 +520,7 @@ impl vidcut_bridge::Strips for Strips {
             }
             prev = frame;
             let key = TileKey {
-                media: m.id.clone(),
+                of: Tiled::Media(m.id.clone()),
                 frame,
                 height: h,
             };
@@ -513,7 +544,7 @@ impl vidcut_bridge::Strips for Strips {
     }
 
     fn want(&self, p: &Project, m: &Media, key: &TileKey, width: u32) -> Option<Picture> {
-        let held = self.held(&key.media, key.height, key.frame);
+        let held = self.held_at(key);
         if held.is_none() {
             let job = self.job(p, m, key, width);
             self.asked.borrow_mut().push(job);
@@ -525,11 +556,11 @@ impl vidcut_bridge::Strips for Strips {
         &self,
         p: &Project,
         m: &Media,
-        (clip, at): (&str, i64),
+        (clip, at): (ClipId, i64),
         key: &TileKey,
         width: u32,
     ) -> Option<Picture> {
-        let held = self.held(&key.media, key.height, key.frame);
+        let held = self.held_at(key);
         if held.is_none() {
             let mut graded = self.graded.borrow_mut();
             if !graded.contains(key) {
@@ -544,10 +575,7 @@ impl vidcut_bridge::Strips for Strips {
     }
 
     fn prefetch(&self, p: &Project, m: &Media, key: &TileKey, width: u32) {
-        let kept = self
-            .kept
-            .get(&key.media)
-            .is_some_and(|m| m.contains_key(&(key.height, key.frame)));
+        let kept = (self.tiles(&key.of)).is_some_and(|m| m.contains_key(&(key.height, key.frame)));
         if kept || self.bytes > AHEAD_MEMORY {
             return;
         }
@@ -603,7 +631,7 @@ impl vidcut_bridge::Strips for Strips {
         let (origin, look) = self.look_of(p, m);
         self.asked.borrow_mut().push(Job {
             key: TileKey {
-                media: m.id.clone(),
+                of: Tiled::Media(m.id.clone()),
                 frame: STAND_INS_JOB,
                 height: STAND_INS,
             },
@@ -688,7 +716,7 @@ fn work(n: usize, queue: &Queue, done: &Sender<(TileKey, u64, Image)>, wake: &dy
                 }
                 if let Some(job) = next(&mut w, n) {
                     w.busy.insert(job.key.clone());
-                    w.at.insert(n, (job.key.media.clone(), job.key.frame));
+                    w.at.insert(n, (job.key.of.clone(), job.key.frame));
                     break job;
                 }
                 if !unwritten.is_empty() {
@@ -717,7 +745,7 @@ fn work(n: usize, queue: &Queue, done: &Sender<(TileKey, u64, Image)>, wake: &dy
             }
         };
         if let Some(file) = &job.thumbs {
-            let made = stand_ins(&job.key.media, job.fps, file);
+            let made = stand_ins(&job.key.of, job.fps, file);
             let read = !made.is_empty();
             for (key, image) in made {
                 if done.send((key, job.epoch, image)).is_err() {
@@ -787,16 +815,16 @@ fn next(w: &mut Waiting, n: usize) -> Option<Job> {
     if w.jobs.is_empty() {
         return None;
     }
-    let near = |j: &Job, (media, frame): &(String, i64)| {
+    let near = |j: &Job, (of, frame): &(Tiled, i64)| {
         let reach = (j.fps.as_f64() * 4.0) as i64;
-        &j.key.media == media && (j.key.frame - frame).abs() <= reach
+        &j.key.of == of && (j.key.frame - frame).abs() <= reach
     };
-    let along = w.at.get(&n).and_then(|(media, frame)| {
+    let along = w.at.get(&n).and_then(|(of, frame)| {
         w.jobs
             .iter()
             .enumerate()
-            .filter(|(_, j)| &j.key.media == media && j.key.frame >= *frame)
-            .filter(|(_, j)| near(j, &(media.clone(), *frame)))
+            .filter(|(_, j)| &j.key.of == of && j.key.frame >= *frame)
+            .filter(|(_, j)| near(j, &(of.clone(), *frame)))
             .min_by_key(|(_, j)| j.key.frame)
             .map(|(i, _)| i)
     });
@@ -841,7 +869,7 @@ fn from_disk(
     found
 }
 
-fn stand_ins(media: &str, fps: Rational, file: &ThumbsFile) -> Vec<(TileKey, Image)> {
+fn stand_ins(of: &Tiled, fps: Rational, file: &ThumbsFile) -> Vec<(TileKey, Image)> {
     let Some((images, times)) = thumbcache::load_thumbs(&file.path, &file.origin) else {
         return Vec::new();
     };
@@ -852,7 +880,7 @@ fn stand_ins(media: &str, fps: Rational, file: &ThumbsFile) -> Vec<(TileKey, Ima
         .filter_map(|(t, image)| {
             let frame = ((t - file.skipped) * fps).round() as i64;
             let key = TileKey {
-                media: media.to_string(),
+                of: of.clone(),
                 frame,
                 height: STAND_INS,
             };
@@ -945,7 +973,7 @@ mod tests {
         }))
         .unwrap();
         let key = TileKey {
-            media: "m1".into(),
+            of: Tiled::Media("m1".into()),
             frame: 0,
             height: 36,
         };

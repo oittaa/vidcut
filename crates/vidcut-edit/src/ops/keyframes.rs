@@ -16,8 +16,8 @@ use vidcut_project::lookup;
 use vidcut_project::lookup::keyframes::{skew_handle, skew_point, takes_shape};
 use vidcut_project::lookup::locate;
 use vidcut_project::model::{
-    Clip, ClipAudio, Copied, CopiedKey, Ease, Effect, EffectParam, EffectValue, Generator,
-    Gradient, Handle, Inside, KeyParam, KeyRepeat, KeySkew, KeyStep, KeyValue, Keyframe,
+    Clip, ClipAudio, ClipId, Copied, CopiedKey, Ease, Effect, EffectParam, EffectValue, Generator,
+    Gradient, Handle, Inside, KeyHolder, KeyParam, KeyRepeat, KeySkew, KeyStep, KeyValue, Keyframe,
     LowerThirdLine, Picture, Project, Title, TitleKind,
 };
 
@@ -47,12 +47,12 @@ pub struct KeyChange {
 
 fn check_keyed_audio(
     p: &Project,
-    ids: &[String],
+    ids: &[ClipId],
     at: Option<i64>,
     name: &str,
     has: impl Fn(&ClipAudio) -> bool,
 ) -> Result<()> {
-    let clips: Vec<&Clip> = ids.iter().filter_map(|id| p.clip(id)).collect();
+    let clips: Vec<&Clip> = ids.iter().filter_map(|&id| p.clip(id)).collect();
     let all_keyed = clips.iter().all(|c| c.audio.as_ref().is_some_and(&has));
     if clips.is_empty() || !all_keyed {
         return Ok(());
@@ -66,11 +66,11 @@ fn check_keyed_audio(
     }
 }
 
-pub(crate) fn check_keyed_gain(p: &Project, ids: &[String], at: Option<i64>) -> Result<()> {
+pub(crate) fn check_keyed_gain(p: &Project, ids: &[ClipId], at: Option<i64>) -> Result<()> {
     check_keyed_audio(p, ids, at, "volume", ClipAudio::is_keyed)
 }
 
-pub(crate) fn check_keyed_pan(p: &Project, ids: &[String], at: Option<i64>) -> Result<()> {
+pub(crate) fn check_keyed_pan(p: &Project, ids: &[ClipId], at: Option<i64>) -> Result<()> {
     check_keyed_audio(p, ids, at, "pan", ClipAudio::is_pan_keyed)
 }
 
@@ -268,10 +268,10 @@ fn effect_of(c: &Clip, q: EffectParam) -> Option<&Effect> {
     c.picture.as_ref()?.effects.get(q.effect)
 }
 
-fn settled(p: &mut Project, ids: &[String], number: Number) -> Result<()> {
+fn settled(p: &mut Project, ids: &[KeyHolder], number: Number) -> Result<()> {
     if let Number::Title(_) = number {
         for id in ids {
-            let (ti, ci) = locate(p, id)?;
+            let (ti, ci) = located(p, id)?;
             if let Some(t) = p.tracks.clip_mut(ti, ci).title.as_mut() {
                 *t = super::titles::checked(t)?;
             }
@@ -282,7 +282,7 @@ fn settled(p: &mut Project, ids: &[String], number: Number) -> Result<()> {
         return Ok(());
     };
     for id in ids {
-        let (ti, ci) = locate(p, id)?;
+        let (ti, ci) = located(p, id)?;
         let picture = p.tracks.content_mut(ti, ci).picture.as_mut();
         if let Some(e) = picture.and_then(|x| x.effects.get_mut(q.effect)) {
             *e = super::picture::effect_checked(e)?;
@@ -298,8 +298,12 @@ fn gradient(c: &Clip) -> Option<&Gradient> {
     }
 }
 
-fn number_mut<'a>(p: &'a mut Project, id: &str, number: Number) -> Result<(Channel<'a>, Clip)> {
-    let (ti, ci) = locate(p, id)?;
+fn number_mut<'a>(
+    p: &'a mut Project,
+    id: &KeyHolder,
+    number: Number,
+) -> Result<(Channel<'a>, Clip)> {
+    let (ti, ci) = located(p, id)?;
     let shape = p.tracks.at(ti).clips[ci].clone();
     let channel = number
         .channel_mut(p.tracks.content_mut(ti, ci))
@@ -309,18 +313,22 @@ fn number_mut<'a>(p: &'a mut Project, id: &str, number: Number) -> Result<(Chann
 
 pub fn add(
     p: &mut Project,
-    ids: &[String],
+    ids: &[KeyHolder],
     param: KeyParam,
     at: i64,
     value: Option<KeyValue>,
     ease: Option<Ease>,
-) -> Result<Vec<(String, i64)>> {
+) -> Result<Vec<(KeyHolder, i64)>> {
     picture_only(p, ids, param)?;
     if param.is_speed() {
         if value.is_some() || ease.is_some() {
             return Err(Error::usage(SPEED_ADD));
         }
-        return super::speed::add_keyframe(p, ids, at);
+        let added = super::speed::add_keyframe(p, &clips(ids), at)?;
+        return Ok(added
+            .into_iter()
+            .map(|(id, f)| (KeyHolder::Clip(id), f))
+            .collect());
     }
     if let Some(v) = picture_param(param) {
         return add_picture(p, ids, (v, param.on_text()), at, value, ease);
@@ -334,26 +342,29 @@ pub fn add(
 
 fn add_number(
     p: &mut Project,
-    ids: &[String],
+    ids: &[KeyHolder],
     number: Number,
     at: i64,
     value: Option<[f64; 2]>,
     ease: Option<Ease>,
-) -> Result<Vec<(String, i64)>> {
+) -> Result<Vec<(KeyHolder, i64)>> {
     let value = value.map(|v| number.checked_point(v)).transpose()?;
     let takes = |c: &Clip| number.takes(c);
-    let targets: Vec<String> = ids
+    let targets: Vec<KeyHolder> = ids
         .iter()
-        .filter(|id| p.clip(id).is_some_and(takes))
+        .filter(|id| clip_id(id).and_then(|id| p.clip(id)).is_some_and(takes))
         .cloned()
         .collect();
     if targets.is_empty() {
         for id in ids {
-            locate(p, id)?;
+            located(p, id)?;
         }
         return Err(Error::invalid(format!(
             "no clip of {} {}",
-            ids.join(", "),
+            ids.iter()
+                .map(|id| format!("{id}"))
+                .collect::<Vec<_>>()
+                .join(", "),
             match number {
                 Number::Volume | Number::Pan => "has sound",
                 Number::Center(_) => "is a Four Color Gradient",
@@ -425,6 +436,7 @@ fn eased((k, mark): &mut (Keyframe, Option<Ease>), e: Ease) {
 }
 
 pub(super) fn picked_as(
+    id: impl std::fmt::Display,
     c: &Clip,
     keys: &[Keyframe],
     pick: &Pick,
@@ -438,8 +450,7 @@ pub(super) fn picked_as(
     for &f in pick.frames.iter().flatten() {
         if !keys.iter().any(|k| k.frame == f) {
             return Err(Error::not_found(format!(
-                "{} has no {name} keyframe on source frame {f}",
-                c.id
+                "{id} has no {name} keyframe on source frame {f}"
             )));
         }
         out.insert(f);
@@ -448,15 +459,17 @@ pub(super) fn picked_as(
         let k = keys
             .iter()
             .find(|k| c.key_time(k.frame).round() as i64 == t)
-            .ok_or_else(|| {
-                Error::not_found(format!("{} has no {name} keyframe at frame {t}", c.id))
-            })?;
+            .ok_or_else(|| Error::not_found(format!("{id} has no {name} keyframe at frame {t}")))?;
         out.insert(k.frame);
     }
     Ok(out)
 }
 
-fn keyed_number<'a>(p: &'a mut Project, id: &str, number: Number) -> Result<(Channel<'a>, Clip)> {
+fn keyed_number<'a>(
+    p: &'a mut Project,
+    id: &KeyHolder,
+    number: Number,
+) -> Result<(Channel<'a>, Clip)> {
     let (channel, c) = number_mut(p, id, number)?;
     if channel.0.is_empty() {
         return Err(Error::invalid(format!(
@@ -469,7 +482,7 @@ fn keyed_number<'a>(p: &'a mut Project, id: &str, number: Number) -> Result<(Cha
 
 pub fn set(
     p: &mut Project,
-    ids: &[String],
+    ids: &[KeyHolder],
     param: KeyParam,
     pick: &Pick,
     change: &KeyChange,
@@ -488,7 +501,7 @@ pub fn set(
             || change.in_handle.is_some()
             || change.out_handle.is_some();
         return match change.ease.filter(|_| !shaped) {
-            Some(e) => super::speed::ease_keyframes(p, ids, pick, e),
+            Some(e) => super::speed::ease_keyframes(p, &clips(ids), pick, e),
             None => Err(Error::usage(SPEED_SET)),
         };
     }
@@ -525,7 +538,7 @@ pub fn set(
         .transpose()?;
     for id in ids {
         let ((keys, y), c) = keyed_number(p, id, number)?;
-        let chosen = picked_as(&c, keys, pick, &number.name())?;
+        let chosen = picked_as(id, &c, keys, pick, &number.name())?;
         let tilted = change.tilt && y.is_none() && change.ease.is_some_and(|e| !e.is_linear());
         if let Some(y) = y {
             for (_, n) in keys
@@ -573,7 +586,7 @@ pub fn set(
 
 pub fn shift(
     p: &mut Project,
-    ids: &[String],
+    ids: &[KeyHolder],
     param: KeyParam,
     pick: &Pick,
     by: Option<i64>,
@@ -593,7 +606,7 @@ pub fn shift(
 
 fn shift_number(
     p: &mut Project,
-    ids: &[String],
+    ids: &[KeyHolder],
     number: Number,
     pick: &Pick,
     by: Option<i64>,
@@ -604,7 +617,7 @@ fn shift_number(
     }
     for id in ids {
         let ((keys, y), c) = keyed_number(p, id, number)?;
-        let chosen = picked_as(&c, keys, pick, &number.name())?;
+        let chosen = picked_as(id, &c, keys, pick, &number.name())?;
         if to.is_some() && chosen.len() != 1 {
             return Err(Error::usage(format!(
                 "`to` moves one keyframe; {id} has {} chosen",
@@ -655,10 +668,10 @@ fn shift_number(
     Ok(())
 }
 
-pub fn remove(p: &mut Project, ids: &[String], param: KeyParam, pick: &Pick) -> Result<()> {
+pub fn remove(p: &mut Project, ids: &[KeyHolder], param: KeyParam, pick: &Pick) -> Result<()> {
     picture_only(p, ids, param)?;
     if param.is_speed() {
-        return super::speed::remove_keyframes(p, ids, pick);
+        return super::speed::remove_keyframes(p, &clips(ids), pick);
     }
     if let Some(v) = picture_param(param) {
         return remove_picture(p, ids, (v, param.on_text()), pick);
@@ -668,10 +681,10 @@ pub fn remove(p: &mut Project, ids: &[String], param: KeyParam, pick: &Pick) -> 
     settled(p, ids, number)
 }
 
-fn remove_number(p: &mut Project, ids: &[String], number: Number, pick: &Pick) -> Result<()> {
+fn remove_number(p: &mut Project, ids: &[KeyHolder], number: Number, pick: &Pick) -> Result<()> {
     for id in ids {
         let ((keys, y), c) = keyed_number(p, id, number)?;
-        let chosen = picked_as(&c, keys, pick, &number.name())?;
+        let chosen = picked_as(id, &c, keys, pick, &number.name())?;
         let follow: Option<Vec<(i64, f64)>> = y.as_deref().map(|y| {
             keys.iter()
                 .map(|k| k.frame)
@@ -692,13 +705,14 @@ fn remove_number(p: &mut Project, ids: &[String], number: Number, pick: &Pick) -
     Ok(())
 }
 
-pub fn list(p: &Project, ids: Option<&[String]>) -> Result<Value> {
+pub fn list(p: &Project, ids: Option<&[KeyHolder]>) -> Result<Value> {
     let mut clips = Vec::new();
-    let named: Option<HashSet<&String>> = ids.map(|ids| ids.iter().collect());
-    let wants = |id: &String| named.as_ref().is_none_or(|ids| ids.contains(id));
+    let named: Option<HashSet<&KeyHolder>> = ids.map(|ids| ids.iter().collect());
+    let wants = |id: &KeyHolder| named.as_ref().is_none_or(|ids| ids.contains(id));
     for t in &p.tracks {
         for c in t.every_clip() {
-            let wanted = wants(&c.id);
+            let id = KeyHolder::Clip(c.id);
+            let wanted = wants(&id);
             if !wanted {
                 continue;
             }
@@ -772,7 +786,7 @@ pub fn list(p: &Project, ids: Option<&[String]>) -> Result<Value> {
             if let Some(title) = &c.title {
                 let lower = title.upper.is_some().then_some(LowerThirdLine::Lower);
                 let text = (&PictureValue::ALL[..], text_names(lower));
-                let rows = listed_values(p, c, &t.id, &title.as_picture(), text);
+                let rows = listed_values(p, &id, c, &t.id, &title.as_picture(), text);
                 clips.extend(rows);
                 if title.upper.is_some() {
                     let picture = title.upper_view().as_picture();
@@ -780,22 +794,23 @@ pub fn list(p: &Project, ids: Option<&[String]>) -> Result<Value> {
                         &PictureValue::ALL[..],
                         text_names(Some(LowerThirdLine::Upper)),
                     );
-                    clips.extend(listed_values(p, c, &t.id, &picture, upper));
+                    clips.extend(listed_values(p, &id, c, &t.id, &picture, upper));
                 }
             }
             if let Some(picture) = &c.picture {
                 let names = (&PictureValue::TRACKS[..], clip_names);
-                clips.extend(listed_values(p, c, &t.id, picture, names));
+                clips.extend(listed_values(p, &id, c, &t.id, picture, names));
             }
         }
     }
     for t in &p.subtitles {
         for q in &t.cues {
-            if wants(&q.id)
+            let id = KeyHolder::Cue(q.id.clone());
+            if wants(&id)
                 && let Some(picture) = &q.picture
             {
                 let names = (&PictureValue::TRACKS[..], clip_names);
-                clips.extend(listed_values(p, &q.as_clip(), &t.id, picture, names));
+                clips.extend(listed_values(p, &id, &q.as_clip(), &t.id, picture, names));
             }
         }
     }
@@ -822,7 +837,7 @@ fn text_names(line: Option<LowerThirdLine>) -> impl Fn(PictureValue) -> Option<N
 
 pub fn on_line<T>(
     p: &mut Project,
-    ids: &[String],
+    ids: &[KeyHolder],
     param: KeyParam,
     work: impl FnOnce(&mut Project, KeyParam) -> Result<T>,
 ) -> Result<T> {
@@ -842,6 +857,7 @@ fn of_line(c: &Clip, line: Option<LowerThirdLine>) -> Clip {
 
 fn listed_values(
     p: &Project,
+    id: &KeyHolder,
     c: &Clip,
     track: &str,
     picture: &Picture,
@@ -854,7 +870,7 @@ fn listed_values(
         .filter_map(|v| Some((v, named(v)?)))
         .map(|(v, (param, text))| {
             json!({
-                "clip": c.id,
+                "clip": id,
                 "track": track,
                 "param": param,
                 "keyframes": listed(p, c, picture, (v, text)),
@@ -863,15 +879,41 @@ fn listed_values(
         .collect()
 }
 
-fn holder(p: &Project, id: &str) -> Result<Clip> {
+fn holder(p: &Project, id: &KeyHolder) -> Result<Clip> {
     p.key_holder(id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))
 }
 
-fn picture_only(p: &Project, ids: &[String], param: KeyParam) -> Result<()> {
+fn clip_id(id: &KeyHolder) -> Option<ClipId> {
+    match id {
+        KeyHolder::Clip(id) => Some(*id),
+        KeyHolder::Cue(_) => None,
+    }
+}
+
+fn cue_id(id: &KeyHolder) -> Option<&str> {
+    match id {
+        KeyHolder::Cue(id) => Some(id),
+        KeyHolder::Clip(_) => None,
+    }
+}
+
+fn clips(ids: &[KeyHolder]) -> Vec<ClipId> {
+    ids.iter().filter_map(clip_id).collect()
+}
+
+fn located(p: &Project, id: &KeyHolder) -> Result<(usize, usize)> {
+    match clip_id(id) {
+        Some(clip) => locate(p, clip),
+        None => Err(Error::not_found(format!("no clip {id}"))),
+    }
+}
+
+fn picture_only(p: &Project, ids: &[KeyHolder], param: KeyParam) -> Result<()> {
     match (
         picture_param(param),
-        ids.iter().find(|id| p.cue(id).is_some()),
+        ids.iter()
+            .find(|id| cue_id(id).is_some_and(|q| p.cue(q).is_some())),
     ) {
         (None, Some(id)) => Err(Error::invalid(format!(
             "{id} is a subtitle, which has no {} keyframes",
@@ -946,7 +988,7 @@ fn listed_params(c: &Clip) -> Vec<KeyParam> {
         .collect()
 }
 
-pub fn chosen(p: &Project, id: &str, picks: Option<&[KeyPicks]>) -> Result<Vec<ChosenKeys>> {
+pub fn chosen(p: &Project, id: &KeyHolder, picks: Option<&[KeyPicks]>) -> Result<Vec<ChosenKeys>> {
     let whole = &holder(p, id)?;
     let wanted: Vec<(KeyParam, Option<Vec<i64>>)> = match picks {
         Some(picks) => picks
@@ -978,8 +1020,8 @@ pub fn chosen(p: &Project, id: &str, picks: Option<&[KeyPicks]>) -> Result<Vec<C
         }
         let pick = Pick { frames, at: None };
         let mut taken: Vec<i64> = match picture_param(value) {
-            Some(v) => picked_name(c, &keys, &pick, (v, value.on_text()))?,
-            None => picked_as(c, &keys, &pick, &Number::of(value).name())?,
+            Some(v) => picked_name(id, c, &keys, &pick, (v, value.on_text()))?,
+            None => picked_as(id, c, &keys, &pick, &Number::of(value).name())?,
         }
         .into_iter()
         .collect();
@@ -1014,11 +1056,11 @@ impl Shape {
     }
 }
 
-pub fn shape(p: &mut Project, id: &str, picks: &[ChosenKeys], shape: Shape) -> Result<()> {
-    let ids = [id.to_string()];
+pub fn shape(p: &mut Project, id: &KeyHolder, picks: &[ChosenKeys], shape: Shape) -> Result<()> {
+    let ids = std::slice::from_ref(id);
     for (param, frames) in picks {
         let chosen: HashSet<i64> = frames.iter().copied().collect();
-        on_line(p, &ids, *param, |p, param| {
+        on_line(p, ids, *param, |p, param| {
             shape_one(p, id, param, &chosen, shape)
         })?;
     }
@@ -1027,7 +1069,7 @@ pub fn shape(p: &mut Project, id: &str, picks: &[ChosenKeys], shape: Shape) -> R
 
 fn shape_one(
     p: &mut Project,
-    id: &str,
+    id: &KeyHolder,
     param: KeyParam,
     chosen: &HashSet<i64>,
     shape: Shape,
@@ -1050,11 +1092,11 @@ fn shape_one(
     Ok(())
 }
 
-pub fn copy(p: &Project, id: &str, picks: &[ChosenKeys]) -> Result<Copied<Vec<CopiedKey>>> {
+pub fn copy(p: &Project, id: &KeyHolder, picks: &[ChosenKeys]) -> Result<Copied<Vec<CopiedKey>>> {
     Ok(Copied::new(taken(p, id, picks)?, p.fps()))
 }
 
-fn taken(p: &Project, id: &str, picks: &[ChosenKeys]) -> Result<Vec<CopiedKey>> {
+fn taken(p: &Project, id: &KeyHolder, picks: &[ChosenKeys]) -> Result<Vec<CopiedKey>> {
     let whole = &holder(p, id)?;
     let mut rows = Vec::new();
     for (param, frames) in picks {
@@ -1113,19 +1155,19 @@ fn taken(p: &Project, id: &str, picks: &[ChosenKeys]) -> Result<Vec<CopiedKey>> 
         .collect())
 }
 
-pub fn reverse(p: &mut Project, id: &str, picks: &[ChosenKeys]) -> Result<Vec<Value>> {
+pub fn reverse(p: &mut Project, id: &KeyHolder, picks: &[ChosenKeys]) -> Result<Vec<Value>> {
     let whole = holder(p, id)?;
     let Some(at) = first_time(&whole, picks) else {
         return Err(Error::invalid(format!("{id} has no keyframes")));
     };
     let copied = taken(p, id, picks)?;
-    let ids = [id.to_string()];
+    let ids = std::slice::from_ref(id);
     for (param, frames) in picks {
         let pick = Pick {
             frames: Some(frames.clone()),
             at: None,
         };
-        on_line(p, &ids, *param, |p, param| remove(p, &ids, param, &pick))?;
+        on_line(p, ids, *param, |p, param| remove(p, ids, param, &pick))?;
     }
     let span = copied.iter().map(|k| k.offset).max().unwrap_or(0);
     let flip = |h: Option<Handle>| {
@@ -1146,7 +1188,7 @@ pub fn reverse(p: &mut Project, id: &str, picks: &[ChosenKeys]) -> Result<Vec<Va
             ..*k
         })
         .collect();
-    put(p, &ids, at, &reversed)
+    put(p, ids, at, &reversed)
 }
 
 fn first_time(whole: &Clip, picks: &[ChosenKeys]) -> Option<i64> {
@@ -1202,7 +1244,12 @@ fn valid_skew(skew: &KeySkew) -> Result<()> {
     Ok(())
 }
 
-fn skew_keys(p: &mut Project, id: &str, picks: &[ChosenKeys], skew: KeySkew) -> Result<Vec<Value>> {
+fn skew_keys(
+    p: &mut Project,
+    id: &KeyHolder,
+    picks: &[ChosenKeys],
+    skew: KeySkew,
+) -> Result<Vec<Value>> {
     valid_skew(&skew)?;
     let whole = holder(p, id)?;
     let Some(first) = first_time(&whole, picks) else {
@@ -1266,20 +1313,20 @@ fn skew_keys(p: &mut Project, id: &str, picks: &[ChosenKeys], skew: KeySkew) -> 
             ..*k
         });
     }
-    let ids = [id.to_string()];
+    let ids = std::slice::from_ref(id);
     for (param, frames) in picks {
         let pick = Pick {
             frames: Some(frames.clone()),
             at: None,
         };
-        on_line(p, &ids, *param, |p, param| remove(p, &ids, param, &pick))?;
+        on_line(p, ids, *param, |p, param| remove(p, ids, param, &pick))?;
     }
-    put(p, &ids, low, &skewed)
+    put(p, ids, low, &skewed)
 }
 
 pub fn scale(
     p: &mut Project,
-    id: &str,
+    id: &KeyHolder,
     picks: &[ChosenKeys],
     time: Option<KeyScale>,
     value: Option<KeyScale>,
@@ -1372,18 +1419,18 @@ pub fn scale(
             ..*k
         });
     }
-    let ids = [id.to_string()];
+    let ids = std::slice::from_ref(id);
     for (param, frames) in picks {
         let pick = Pick {
             frames: Some(frames.clone()),
             at: None,
         };
-        on_line(p, &ids, *param, |p, param| remove(p, &ids, param, &pick))?;
+        on_line(p, ids, *param, |p, param| remove(p, ids, param, &pick))?;
     }
-    put(p, &ids, low, &scaled)
+    put(p, ids, low, &scaled)
 }
 
-fn pastes_on_its_kind(c: &Clip, id: &str, k: &CopiedKey) -> Result<()> {
+fn pastes_on_its_kind(c: &Clip, id: &KeyHolder, k: &CopiedKey) -> Result<()> {
     let (KeyParam::Effect(q), Some(kind)) = (k.param.on_line().0, k.kind) else {
         return Ok(());
     };
@@ -1398,7 +1445,7 @@ fn pastes_on_its_kind(c: &Clip, id: &str, k: &CopiedKey) -> Result<()> {
 
 pub fn paste(
     p: &mut Project,
-    ids: &[String],
+    ids: &[KeyHolder],
     at: i64,
     copied: &Copied<Vec<CopiedKey>>,
 ) -> Result<Vec<Value>> {
@@ -1406,7 +1453,7 @@ pub fn paste(
     put(p, ids, at, &keys)
 }
 
-fn put(p: &mut Project, ids: &[String], at: i64, keys: &[CopiedKey]) -> Result<Vec<Value>> {
+fn put(p: &mut Project, ids: &[KeyHolder], at: i64, keys: &[CopiedKey]) -> Result<Vec<Value>> {
     let Some(first) = keys.iter().map(|k| k.offset).min() else {
         return Err(Error::usage("keyframes.paste needs keyframes"));
     };
@@ -1533,10 +1580,14 @@ fn named((v, text): Held) -> String {
     }
 }
 
-fn holds(p: &Project, id: &str, text: bool) -> bool {
+fn holds(p: &Project, id: &KeyHolder, text: bool) -> bool {
+    let clip = clip_id(id).and_then(|id| p.clip(id));
     match text {
-        true => p.clip(id).is_some_and(|c| c.title.is_some()),
-        false => p.cue(id).is_some() || p.clip(id).is_some_and(lookup::picture::has_picture),
+        true => clip.is_some_and(|c| c.title.is_some()),
+        false => {
+            cue_id(id).is_some_and(|q| p.cue(q).is_some())
+                || clip.is_some_and(lookup::picture::has_picture)
+        }
     }
 }
 
@@ -1547,8 +1598,8 @@ fn picture_of(c: &Clip, text: bool) -> Option<Picture> {
     }
 }
 
-fn owned_picture(p: &Project, id: &str, (v, text): Held) -> Result<(Picture, Clip)> {
-    if let Some(q) = p.cue(id) {
+fn owned_picture(p: &Project, id: &KeyHolder, (v, text): Held) -> Result<(Picture, Clip)> {
+    if let Some(q) = cue_id(id).and_then(|q| p.cue(q)) {
         if v == PictureValue::Anchor || text {
             return Err(Error::invalid(format!(
                 "{id} is a subtitle, which has no {} keyframes",
@@ -1560,7 +1611,7 @@ fn owned_picture(p: &Project, id: &str, (v, text): Held) -> Result<(Picture, Cli
             q.as_clip(),
         ));
     }
-    let (ti, ci) = locate(p, id)?;
+    let (ti, ci) = located(p, id)?;
     let c = &p.tracks.at(ti).clips[ci];
     if text {
         let Some(t) = c.title.as_ref() else {
@@ -1587,8 +1638,8 @@ fn owned_picture(p: &Project, id: &str, (v, text): Held) -> Result<(Picture, Cli
     ))
 }
 
-fn title_mut<'a>(p: &'a mut Project, id: &str) -> Option<&'a mut Title> {
-    let (ti, ci) = p.find_clip(id)?;
+fn title_mut<'a>(p: &'a mut Project, id: &KeyHolder) -> Option<&'a mut Title> {
+    let (ti, ci) = p.find_clip(clip_id(id)?)?;
     p.tracks.content_mut(ti, ci).title.as_mut()
 }
 
@@ -1596,7 +1647,7 @@ fn bends(c: &Clip, (v, text): Held) -> bool {
     text && v == PictureValue::Position && c.title.as_ref().is_some_and(|t| !t.moves())
 }
 
-fn ease_path(p: &mut Project, id: &str, frames: impl IntoIterator<Item = i64>, ease: Ease) {
+fn ease_path(p: &mut Project, id: &KeyHolder, frames: impl IntoIterator<Item = i64>, ease: Ease) {
     if let Some(t) = title_mut(p, id) {
         for frame in frames {
             t.ease_position(frame, ease);
@@ -1604,10 +1655,10 @@ fn ease_path(p: &mut Project, id: &str, frames: impl IntoIterator<Item = i64>, e
     }
 }
 
-fn save(p: &mut Project, id: &str, text: bool, picture: &Picture) -> Result<()> {
-    let at = locate(p, id);
+fn save(p: &mut Project, id: &KeyHolder, text: bool, picture: &Picture) -> Result<()> {
+    let at = located(p, id);
     if at.is_err()
-        && let Some((ti, ci)) = p.find_cue(id)
+        && let Some((ti, ci)) = cue_id(id).and_then(|q| p.find_cue(q))
     {
         super::subtitles::unlocked(p, ti)?;
         p.subtitles[ti].cues[ci].picture = super::picture::checked(picture)?;
@@ -1626,28 +1677,31 @@ fn save(p: &mut Project, id: &str, text: bool, picture: &Picture) -> Result<()> 
 
 fn add_picture(
     p: &mut Project,
-    ids: &[String],
+    ids: &[KeyHolder],
     (v, text): Held,
     at: i64,
     value: Option<KeyValue>,
     ease: Option<Ease>,
-) -> Result<Vec<(String, i64)>> {
+) -> Result<Vec<(KeyHolder, i64)>> {
     if v == PictureValue::Anchor && ease.is_some_and(|e| !e.is_linear()) {
         return Err(Error::invalid(ANCHOR_LINEAR));
     }
     let value = value.map(|n| numbers(v, n)).transpose()?;
-    let targets: Vec<String> = ids
+    let targets: Vec<KeyHolder> = ids
         .iter()
         .filter(|id| holds(p, id, text))
         .cloned()
         .collect();
     if targets.is_empty() {
         for id in ids {
-            locate(p, id)?;
+            located(p, id)?;
         }
         return Err(Error::invalid(format!(
             "no clip of {} {}",
-            ids.join(", "),
+            ids.iter()
+                .map(|id| format!("{id}"))
+                .collect::<Vec<_>>()
+                .join(", "),
             if text { "is a title" } else { "has a picture" }
         )));
     }
@@ -1675,7 +1729,7 @@ fn add_picture(
 
 fn set_picture(
     p: &mut Project,
-    ids: &[String],
+    ids: &[KeyHolder],
     (v, text): Held,
     pick: &Pick,
     change: &KeyChange,
@@ -1723,7 +1777,7 @@ fn set_picture(
                 named((v, text))
             )));
         }
-        let chosen = picked_name(&c, &picture.keys_of(v), pick, (v, text))?;
+        let chosen = picked_name(id, &c, &picture.keys_of(v), pick, (v, text))?;
         let path = bends(&c, (v, text));
         for frame in &chosen {
             let mut next =
@@ -1760,7 +1814,7 @@ fn set_picture(
 
 fn shift_picture(
     p: &mut Project,
-    ids: &[String],
+    ids: &[KeyHolder],
     (v, text): Held,
     pick: &Pick,
     by: Option<i64>,
@@ -1777,7 +1831,7 @@ fn shift_picture(
                 named((v, text))
             )));
         }
-        let chosen = picked_name(&c, &picture.keys_of(v), pick, (v, text))?;
+        let chosen = picked_name(id, &c, &picture.keys_of(v), pick, (v, text))?;
         if to.is_some() && chosen.len() != 1 {
             return Err(Error::usage(format!(
                 "`to` moves one keyframe; {id} has {} chosen",
@@ -1816,7 +1870,7 @@ fn shift_picture(
     Ok(())
 }
 
-fn remove_picture(p: &mut Project, ids: &[String], (v, text): Held, pick: &Pick) -> Result<()> {
+fn remove_picture(p: &mut Project, ids: &[KeyHolder], (v, text): Held, pick: &Pick) -> Result<()> {
     for id in ids {
         let (mut picture, c) = owned_picture(p, id, (v, text))?;
         if !picture.has_keys(v) {
@@ -1825,15 +1879,21 @@ fn remove_picture(p: &mut Project, ids: &[String], (v, text): Held, pick: &Pick)
                 named((v, text))
             )));
         }
-        let chosen = picked_name(&c, &picture.keys_of(v), pick, (v, text))?;
+        let chosen = picked_name(id, &c, &picture.keys_of(v), pick, (v, text))?;
         picture.drop_chosen(v, &chosen);
         save(p, id, text, &picture)?;
     }
     Ok(())
 }
 
-fn picked_name(c: &Clip, keys: &[Keyframe], pick: &Pick, held: Held) -> Result<HashSet<i64>> {
-    picked_as(c, keys, pick, &named(held))
+fn picked_name(
+    id: &KeyHolder,
+    c: &Clip,
+    keys: &[Keyframe],
+    pick: &Pick,
+    held: Held,
+) -> Result<HashSet<i64>> {
+    picked_as(id, c, keys, pick, &named(held))
 }
 
 fn shown_shape(row: &mut Value, k: &Keyframe) {

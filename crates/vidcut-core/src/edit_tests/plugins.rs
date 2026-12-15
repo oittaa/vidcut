@@ -7,16 +7,16 @@ use vidcut_edit::ops::inserts::{self, InsertChange};
 use vidcut_edit::ops::plugins::*;
 use vidcut_plan::render::{self, AudioPiece};
 use vidcut_project::model::PluginFormat;
-use vidcut_project::model::Project;
+use vidcut_project::model::{ClipId, Project};
 use vidcut_project::model::{Insert, InsertEffect, Track, TrackKind};
 use vidcut_project::plugins::{PluginCatalog, PluginInfo};
 use vidcut_project::sound_sets::AudioPluginSet;
 
-fn audio_fixture() -> (Project, String) {
+fn audio_fixture() -> (Project, ClipId) {
     let mut f = Fixture::new(&[(4.0, true)]);
     let _ = f.append("m1", 0, 48);
     let p = f.editor.project().clone();
-    let id = p.track("A1").unwrap().clips[0].id.clone();
+    let id = p.track("A1").unwrap().clips[0].id;
     (p, id)
 }
 
@@ -57,14 +57,14 @@ fn add_clip_plugin_resolves_name_and_id_into_sequential_slots() {
     let lim = resolve(&cat, "LoudMax", None, None).unwrap();
     let eq = resolve(&cat, "org.example.eq", None, None).unwrap();
     assert_eq!(
-        add(&mut p, std::slice::from_ref(&cid), &lim, None).unwrap(),
+        add(&mut p, &[cid], &lim, None).unwrap(),
         json!([{"clip": cid, "plugin": 0}])
     );
     assert_eq!(
-        add(&mut p, std::slice::from_ref(&cid), &eq, None).unwrap(),
+        add(&mut p, &[cid], &eq, None).unwrap(),
         json!([{"clip": cid, "plugin": 1}])
     );
-    let list = &p.clip(&cid).unwrap().audio.as_ref().unwrap().plugins;
+    let list = &p.clip(cid).unwrap().audio.as_ref().unwrap().plugins;
     assert_eq!(list.len(), 2);
     assert_eq!(list[0].name, "LoudMax");
     assert_eq!(list[1].name, "Clean EQ");
@@ -76,11 +76,11 @@ fn set_and_shift_clip_plugin_updates_params_state_and_order() {
     let cat = sample_catalog();
     let lim = resolve(&cat, "LoudMax", None, None).unwrap();
     let eq = resolve(&cat, "org.example.eq", None, None).unwrap();
-    add(&mut p, std::slice::from_ref(&cid), &lim, None).unwrap();
-    add(&mut p, std::slice::from_ref(&cid), &eq, None).unwrap();
+    add(&mut p, &[cid], &lim, None).unwrap();
+    add(&mut p, &[cid], &eq, None).unwrap();
     set(
         &mut p,
-        &cid,
+        cid,
         0,
         &AudioPluginSet {
             params: BTreeMap::from([(0, 0.75)]),
@@ -89,8 +89,8 @@ fn set_and_shift_clip_plugin_updates_params_state_and_order() {
         },
     )
     .unwrap();
-    shift(&mut p, &cid, 1, 0).unwrap();
-    let list = &p.clip(&cid).unwrap().audio.as_ref().unwrap().plugins;
+    shift(&mut p, cid, 1, 0).unwrap();
+    let list = &p.clip(cid).unwrap().audio.as_ref().unwrap().plugins;
     assert_eq!(list[0].name, "Clean EQ");
     assert_eq!(list[1].name, "LoudMax");
     assert_eq!(list[1].params.get(&0), Some(&0.75));
@@ -103,11 +103,11 @@ fn render_flatten_omits_bypassed_clip_plugins_and_keeps_active_ones() {
     let cat = sample_catalog();
     let lim = resolve(&cat, "LoudMax", None, None).unwrap();
     let eq = resolve(&cat, "org.example.eq", None, None).unwrap();
-    add(&mut p, std::slice::from_ref(&cid), &eq, None).unwrap();
-    add(&mut p, std::slice::from_ref(&cid), &lim, None).unwrap();
+    add(&mut p, &[cid], &eq, None).unwrap();
+    add(&mut p, &[cid], &lim, None).unwrap();
     set(
         &mut p,
-        &cid,
+        cid,
         0,
         &AudioPluginSet {
             on: Some(false),
@@ -117,7 +117,7 @@ fn render_flatten_omits_bypassed_clip_plugins_and_keeps_active_ones() {
     .unwrap();
     set(
         &mut p,
-        &cid,
+        cid,
         1,
         &AudioPluginSet {
             params: BTreeMap::from([(0, 0.75)]),
@@ -139,10 +139,10 @@ fn reset_and_remove_clip_plugin_clears_state_and_removes_slot() {
     let (mut p, cid) = audio_fixture();
     let cat = sample_catalog();
     let lim = resolve(&cat, "LoudMax", None, None).unwrap();
-    add(&mut p, std::slice::from_ref(&cid), &lim, None).unwrap();
+    add(&mut p, &[cid], &lim, None).unwrap();
     set(
         &mut p,
-        &cid,
+        cid,
         0,
         &AudioPluginSet {
             params: BTreeMap::from([(0, 0.75)]),
@@ -151,13 +151,13 @@ fn reset_and_remove_clip_plugin_clears_state_and_removes_slot() {
         },
     )
     .unwrap();
-    reset(&mut p, &cid, 0).unwrap();
-    let after_reset = &p.clip(&cid).unwrap().audio.as_ref().unwrap().plugins[0];
+    reset(&mut p, cid, 0).unwrap();
+    let after_reset = &p.clip(cid).unwrap().audio.as_ref().unwrap().plugins[0];
     assert!(after_reset.params.is_empty());
     assert_eq!(after_reset.state, None);
-    remove(&mut p, &cid, 0).unwrap();
+    remove(&mut p, cid, 0).unwrap();
     assert!(
-        p.clip(&cid)
+        p.clip(cid)
             .unwrap()
             .audio
             .as_ref()
@@ -215,7 +215,7 @@ fn otio_round_trips_clip_and_track_plugins_and_reports_unheard() {
     let (mut p, cid) = audio_fixture();
     let cat = sample_catalog();
     let lim = resolve(&cat, "LoudMax", None, None).unwrap();
-    add(&mut p, std::slice::from_ref(&cid), &lim, None).unwrap();
+    add(&mut p, &[cid], &lim, None).unwrap();
     inserts::add_plugin(&mut p, "A1", lim, None).unwrap();
     inserts::set(
         &mut p,

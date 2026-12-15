@@ -28,7 +28,7 @@ use vidcut_project::export::{
 };
 use vidcut_project::fingerprint::short_digest;
 use vidcut_project::looks::checked_name;
-use vidcut_project::model::{Clip, Cue, Generator, TrackView, padded_frame};
+use vidcut_project::model::{Clip, ClipId, Cue, Generator, TrackView, padded_frame};
 use vidcut_project::time::{TimeContext, TimeSpec};
 use vidcut_project::{Error, ErrorCode, Project, Result};
 
@@ -566,7 +566,7 @@ fn preset(name: &str) -> Result<Preset> {
 }
 
 pub(crate) struct Output {
-    pub clip: Option<String>,
+    pub clip: Option<ClipId>,
     pub plan: RenderPlan,
     pub range: (i64, i64),
     pub path: PathBuf,
@@ -936,7 +936,7 @@ fn expand_tags(text: &str, tags: &NameTags<'_>) -> String {
 struct ClipName<'a> {
     index: usize,
     name: &'a str,
-    clip: &'a str,
+    clip: ClipId,
     media: &'a str,
     source: &'a Path,
     place: String,
@@ -950,6 +950,7 @@ fn file_name(template: &str, c: &ClipName, source: &str, tags: &NameTags<'_>) ->
     let resolution = format!("{}x{}", tags.width, tags.height);
     let rate = tags.fps.decimal();
     let index = c.index.to_string();
+    let clip = c.clip.to_string();
     let tag_index = tags.index.map(|n| n.to_string()).unwrap_or_default();
     let table: [(&str, &str); 9] = [
         ("%Timeline Index", &tag_index),
@@ -983,7 +984,7 @@ fn file_name(template: &str, c: &ClipName, source: &str, tags: &NameTags<'_>) ->
         let brace = [
             ("{source}", source),
             ("{name}", c.name),
-            ("{clip}", c.clip),
+            ("{clip}", &clip),
             ("{media}", c.media),
             ("{index}", &index),
         ]
@@ -1484,7 +1485,7 @@ fn chosen_clips(
     p: &Project,
     params: &ExportParams,
     range: (i64, i64),
-) -> Result<Option<Vec<String>>> {
+) -> Result<Option<Vec<ClipId>>> {
     let some = params.clip_filter.is_some() || !params.clips.is_empty();
     if some && !params.per_clip {
         return Err(Error::usage("clips and clip_filter need per_clip"));
@@ -1495,7 +1496,7 @@ fn chosen_clips(
     if let Some(f) = &params.clip_filter {
         return vidcut_edit::ops::clip_filter::met(p, f, range).map(Some);
     }
-    for id in &params.clips {
+    for &id in &params.clips {
         let c = p
             .any_clip(id)
             .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
@@ -1665,21 +1666,21 @@ pub(crate) fn prepare(
                 let at = padded_frame(k as u64 + 1, 4);
                 let place = format!("{}-{at}", t.id);
                 let folder = format!("Event__{}_{at}", padded_frame(t.number() as u64, 4));
-                (c.start, c.id.clone(), place, folder)
+                (c.start, c.id, place, folder)
             })
             .collect();
         clips.sort();
-        offline = p.offline_in(clips.iter().filter_map(|(_, id, _, _)| p.any_clip(id)));
+        offline = p.offline_in(clips.iter().filter_map(|(_, id, _, _)| p.any_clip(*id)));
         let clip_opts = render::ClipExport {
             timeline_effects: params.timeline_effects,
             source_resolution: params.source_resolution,
         };
         for (i, (start, id, place, event)) in clips.into_iter().enumerate() {
             let range = proj
-                .any_clip(&id)
+                .any_clip(id)
                 .map_or((start, start), |c| (c.start, c.end()));
             let clip = p
-                .any_clip(&id)
+                .any_clip(id)
                 .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
             let media = p.media(&clip.media);
             let per = media.map(|m| render::per_frame(m, p.settings.fps, p.fps()));
@@ -1703,8 +1704,8 @@ pub(crate) fn prepare(
                 let (one, flat_clip) = match (&pass, &graded) {
                     (Some((kind, n, _)), Some(base)) => {
                         let mut one = base.clone();
-                        grade_versions::rendered_with(&mut one, &id, (*kind, *n))?;
-                        let on = (one.any_clip(&id))
+                        grade_versions::rendered_with(&mut one, id, (*kind, *n))?;
+                        let on = (one.any_clip(id))
                             .is_some_and(|c| grade_versions::is_flat(&one, c, flat));
                         grade_versions::flat_passed(&mut one, flat);
                         (std::borrow::Cow::Owned(one), on)
@@ -1714,7 +1715,7 @@ pub(crate) fn prepare(
                         grade_versions::is_flat(p, clip, flat),
                     ),
                 };
-                let mut plan = render::flatten_clip_with(&one, &id, clip_opts)?;
+                let mut plan = render::flatten_clip_with(&one, id, clip_opts)?;
                 if flat_clip {
                     plan.timeline_grade = None;
                 }
@@ -1759,7 +1760,7 @@ pub(crate) fn prepare(
                 let name = ClipName {
                     index: i + 1,
                     name: &plan.name,
-                    clip: &id,
+                    clip: id,
                     media: &clip.media,
                     source: source_path,
                     place: place.clone(),
@@ -1783,7 +1784,7 @@ pub(crate) fn prepare(
                 numbering.separator = separator;
                 numbering.suffix = frame_suffix;
                 outputs.push(Output {
-                    clip: Some(id.clone()),
+                    clip: Some(id),
                     path,
                     numbering,
                     plan,
@@ -2812,21 +2813,21 @@ pub(crate) fn needs_gpu_info(prepared: &Prepared) -> bool {
         .any(|v| v.encoder != EncoderChoice::Cpu)
 }
 
-fn completed_clips(prepared: &Prepared, done_outputs: usize) -> Vec<String> {
-    let mut pending: HashMap<&str, usize> = HashMap::new();
+fn completed_clips(prepared: &Prepared, done_outputs: usize) -> Vec<ClipId> {
+    let mut pending: HashMap<ClipId, usize> = HashMap::new();
     for o in &prepared.outputs {
-        if let Some(id) = o.clip.as_deref() {
+        if let Some(id) = o.clip {
             *pending.entry(id).or_default() += 1;
         }
     }
     let mut out = Vec::new();
     for o in prepared.outputs.iter().take(done_outputs) {
-        if let Some(id) = o.clip.as_deref()
-            && let Some(left) = pending.get_mut(id)
+        if let Some(id) = o.clip
+            && let Some(left) = pending.get_mut(&id)
         {
             *left = left.saturating_sub(1);
             if *left == 0 {
-                out.push(id.to_string());
+                out.push(id);
             }
         }
     }
@@ -2839,7 +2840,7 @@ pub(crate) fn run(
     decoder: Option<&vidcut_media::hw::GpuDecoder>,
     control: &vidcut_media::control::RenderControl,
     mut unfinished: Option<Box<engine::Unfinished>>,
-    completed: &mut Vec<String>,
+    completed: &mut Vec<ClipId>,
     progress: &mut dyn FnMut(usize, &Path, Progress),
 ) -> Result<engine::Ran> {
     check(prepared, available)?;
@@ -3289,7 +3290,7 @@ mod tests {
         let dir = TempDir::new("completed-clips");
         let mut p = proxy_project(false, false, false);
         let mut c2 = p.tracks.at(0).clips[0].clone();
-        c2.id = "c2".into();
+        c2.id = ClipId::new(2);
         c2.start = 24;
         p.tracks.clips_mut(0).push(c2);
         let single = prepare(
@@ -3301,14 +3302,14 @@ mod tests {
         .unwrap();
         assert_eq!(
             completed_clips(&single, single.outputs.len()),
-            Vec::<String>::new()
+            Vec::<ClipId>::new()
         );
         let per = prepare(&p, &export_params(&dir.0, &[], true), None, &dir.0).unwrap();
-        assert_eq!(completed_clips(&per, 0), Vec::<String>::new());
-        assert_eq!(completed_clips(&per, 1), vec!["c1".to_string()]);
+        assert_eq!(completed_clips(&per, 0), Vec::<ClipId>::new());
+        assert_eq!(completed_clips(&per, 1), vec![ClipId::new(1)]);
         assert_eq!(
             completed_clips(&per, 2),
-            vec!["c1".to_string(), "c2".to_string()]
+            vec![ClipId::new(1), ClipId::new(2)]
         );
     }
 
@@ -3956,13 +3957,13 @@ mod tests {
         let base = p.tracks.at(0).clips[0].clone();
         p.tracks.clips_mut(0).retain(|_| false);
         let clip_a = Clip {
-            id: "c1".into(),
+            id: ClipId::new(1),
             start: 0,
             duration: 48,
             ..base.clone()
         };
         let clip_b = Clip {
-            id: "c2".into(),
+            id: ClipId::new(2),
             start: 72,
             duration: 48,
             ..base.clone()
@@ -3970,7 +3971,7 @@ mod tests {
         p.tracks.clips_mut(0).push(clip_a);
         p.tracks.clips_mut(0).push(clip_b);
         let mut title = Clip {
-            id: "t1".into(),
+            id: ClipId::new(3),
             start: 10,
             duration: 30,
             ..base

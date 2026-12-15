@@ -5,7 +5,7 @@ use std::ops::{Deref, Range};
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use super::Transition;
+use super::{ClipId, Transition};
 use crate::shared::{Shared, SharedVec};
 
 #[derive(Debug, Clone, Default)]
@@ -16,26 +16,26 @@ pub struct Transitions {
 
 #[derive(Debug, Clone, Default)]
 struct Index {
-    on: HashMap<String, Vec<usize>>,
+    on: HashMap<ClipId, Vec<usize>>,
     reach: i64,
 }
 
 impl Index {
     fn add(&mut self, at: usize, x: &Transition) {
         self.reach = self.reach.max(x.before).max(x.after);
-        let to = x.to.as_ref().filter(|_| x.to != x.from);
-        for clip in x.from.iter().chain(to) {
-            self.on.entry(clip.clone()).or_default().push(at);
+        let to = x.to.filter(|_| x.to != x.from);
+        for clip in x.from.into_iter().chain(to) {
+            self.on.entry(clip).or_default().push(at);
         }
     }
 }
 
 impl Transitions {
-    pub fn places(&self, clip: &str) -> &[usize] {
-        self.index.on.get(clip).map_or(&[], Vec::as_slice)
+    pub fn places(&self, clip: ClipId) -> &[usize] {
+        self.index.on.get(&clip).map_or(&[], Vec::as_slice)
     }
 
-    pub fn on(&self, clip: &str) -> impl Iterator<Item = &Transition> {
+    pub fn on(&self, clip: ClipId) -> impl Iterator<Item = &Transition> {
         self.places(clip).iter().map(|&at| &self.list[at])
     }
 
@@ -53,7 +53,7 @@ impl Transitions {
     pub(crate) fn bytes_apart(&self, was: &Self) -> usize {
         let index = match Shared::ptr_eq(&self.index, &was.index) {
             true => 0,
-            false => self.index.on.len() * size_of::<(String, Vec<usize>)>(),
+            false => self.index.on.len() * size_of::<(ClipId, Vec<usize>)>(),
         };
         self.list.bytes_apart(&was.list) + index
     }
@@ -89,31 +89,29 @@ impl Transitions {
         *self = Self::default();
     }
 
-    pub fn hand_over(&mut self, from: &str, to: &str, start_too: bool) {
-        let Some(on) = self.index.on.get(from).cloned() else {
+    pub fn hand_over(&mut self, from: ClipId, to: ClipId, start_too: bool) {
+        let Some(on) = self.index.on.get(&from).cloned() else {
             return;
         };
         for at in on {
             let x = &self.list[at];
-            let ends = x.from.as_deref() == Some(from);
-            let starts = start_too && x.to.as_deref() == Some(from);
+            let ends = x.from == Some(from);
+            let starts = start_too && x.to == Some(from);
             if !ends && !starts {
                 continue;
             }
             let x = &mut self.list[at];
             if ends {
-                x.from = Some(to.to_string());
+                x.from = Some(to);
             }
             if starts {
-                x.to = Some(to.to_string());
+                x.to = Some(to);
             }
-            let left = [&x.from, &x.to]
-                .into_iter()
-                .any(|c| c.as_deref() == Some(from));
-            if !left && let Some(on) = self.index.on.get_mut(from) {
+            let left = [x.from, x.to].contains(&Some(from));
+            if !left && let Some(on) = self.index.on.get_mut(&from) {
                 on.retain(|&k| k != at);
             }
-            let on = self.index.on.entry(to.to_string()).or_default();
+            let on = self.index.on.entry(to).or_default();
             if let Err(place) = on.binary_search(&at) {
                 on.insert(place, at);
             }

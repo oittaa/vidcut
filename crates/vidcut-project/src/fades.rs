@@ -4,7 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
-use crate::model::{ClipAudio, SoundFade, USUAL_X_LEVEL, USUAL_X_POINT};
+use crate::model::{ClipAudio, ClipId, SoundFade, USUAL_X_LEVEL, USUAL_X_POINT};
 use crate::sound_sets::SoundFadeSet;
 
 pub const X_LEVEL: RangeInclusive<f64> = -120.0..=-10.0;
@@ -128,7 +128,7 @@ impl ClipAudio {
     }
 }
 
-pub fn fitted(id: &str, a: &ClipAudio, duration: i64) -> Result<()> {
+pub fn fitted(id: ClipId, a: &ClipAudio, duration: i64) -> Result<()> {
     if a.fades_fit(duration) {
         return Ok(());
     }

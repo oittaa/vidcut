@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::ops;
 use vidcut_commands::{ClipAttribute, PasteKeyTiming, RegisterScope};
 use vidcut_project::error::{Error, Result};
-use vidcut_project::model::{Project, TrackClip};
+use vidcut_project::model::{ClipId, Project, TrackClip};
 use vidcut_project::time::Rational;
 
 const SLOTS: usize = 5;
@@ -145,7 +145,7 @@ pub fn save_global(config_dir: &Path, slot: u8, reg: Option<&Register>) -> Resul
 #[allow(clippy::too_many_arguments)]
 pub fn capture(
     p: &Project,
-    clip_id: &str,
+    clip_id: ClipId,
     name: Option<String>,
     attributes: Option<Vec<ClipAttribute>>,
     keyframes: PasteKeyTiming,
@@ -171,7 +171,7 @@ pub fn capture(
         p.tracks.at(ti).clips[ci].clone(),
     );
     for tied in p.tied(clip_id) {
-        if let Some((tti, tci)) = p.find_clip(&tied) {
+        if let Some((tti, tci)) = p.find_clip(tied) {
             push_one(
                 &mut clips,
                 p.tracks.at(tti).id.clone(),

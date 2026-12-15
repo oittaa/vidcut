@@ -17,13 +17,13 @@ mod suite {
 
     use super::super::tools;
 
-    use vidcut_project::model::{Clip, ClipAudio, TrackKind};
+    use vidcut_project::model::{Clip, ClipAudio, ClipId, TrackKind};
 
     #[test]
     fn another_project_clears_what_the_timeline_held() {
         let mut t = TimelineView {
             scroll: 5.0,
-            silence: Some(tools::SilenceDialog::new(vec!["c1".into()])),
+            silence: Some(tools::SilenceDialog::new(vec![ClipId::new(1)])),
             ..TimelineView::default()
         };
         t.switch_project(Some("b.vidcut".into()));
@@ -54,9 +54,9 @@ mod suite {
         assert_eq!(delays[2], Duration::from_millis(16), "{delays:?}");
     }
 
-    fn clip(id: &str, start: i64, duration: i64, sound: bool) -> Clip {
+    fn clip(id: u64, start: i64, duration: i64, sound: bool) -> Clip {
         Clip {
-            id: id.into(),
+            id: ClipId::new(id),
             media: "m1".into(),
             start,
             duration,
@@ -94,9 +94,9 @@ mod suite {
     fn the_nearest_audio_edit_is_that_of_the_nearest_cut_with_sound() {
         let t = Track {
             clips: vec![
-                clip("c1", 0, 68, true),
-                clip("c2", 68, 52, false),
-                clip("c3", 120, 60, false),
+                clip(1, 0, 68, true),
+                clip(2, 68, 52, false),
+                clip(3, 120, 60, false),
             ]
             .into(),
             ..Track::new("A1", TrackKind::Audio)
@@ -108,7 +108,7 @@ mod suite {
     fn project_with_audio_clip() -> Arc<Project> {
         let mut p = Project::new(vidcut_project::model::Settings::default());
         p.tracks = vec![Track {
-            clips: vec![clip("c1", 0, 100, true)].into(),
+            clips: vec![clip(1, 0, 100, true)].into(),
             ..Track::new("A1", TrackKind::Audio)
         }]
         .into();
@@ -121,7 +121,7 @@ mod suite {
         let mut cache = None;
         let mut a = Preview {
             gains: Some(gesture::Gains {
-                clips: vec![("c1".into(), -6.0)],
+                clips: vec![(ClipId::new(1), -6.0)],
                 y: Some(10.0),
                 ..Default::default()
             }),
@@ -134,7 +134,13 @@ mod suite {
         let second = drag_moved_with(&mut cache, &p, &a).unwrap();
         assert!(Arc::ptr_eq(&first, &second));
         assert_eq!(
-            second.clip("c1").unwrap().audio.as_ref().unwrap().gain_db,
+            second
+                .clip(ClipId::new(1))
+                .unwrap()
+                .audio
+                .as_ref()
+                .unwrap()
+                .gain_db,
             -6.0
         );
     }
@@ -145,14 +151,14 @@ mod suite {
         let mut cache = None;
         let a = Preview {
             gains: Some(gesture::Gains {
-                clips: vec![("c1".into(), -6.0)],
+                clips: vec![(ClipId::new(1), -6.0)],
                 ..Default::default()
             }),
             ..Preview::default()
         };
         let b = Preview {
             gains: Some(gesture::Gains {
-                clips: vec![("c1".into(), -12.0)],
+                clips: vec![(ClipId::new(1), -12.0)],
                 ..Default::default()
             }),
             ..Preview::default()
@@ -161,7 +167,13 @@ mod suite {
         let second = drag_moved_with(&mut cache, &p, &b).unwrap();
         assert!(!Arc::ptr_eq(&first, &second));
         assert_eq!(
-            second.clip("c1").unwrap().audio.as_ref().unwrap().gain_db,
+            second
+                .clip(ClipId::new(1))
+                .unwrap()
+                .audio
+                .as_ref()
+                .unwrap()
+                .gain_db,
             -12.0
         );
     }
@@ -173,7 +185,7 @@ mod suite {
         let mut cache = None;
         let pv = Preview {
             gains: Some(gesture::Gains {
-                clips: vec![("c1".into(), -3.0)],
+                clips: vec![(ClipId::new(1), -3.0)],
                 ..Default::default()
             }),
             ..Preview::default()
@@ -190,9 +202,9 @@ mod suite {
         let mut p = Project::new(vidcut_project::model::Settings::default());
         let mut v1 = Track::new("V1", TrackKind::Video);
         v1.auto_select = false;
-        v1.clips = vec![clip("c1", 0, 100, false)].into();
+        v1.clips = vec![clip(1, 0, 100, false)].into();
         let mut v2 = Track::new("V2", TrackKind::Video);
-        v2.clips = vec![clip("c2", 30, 50, false)].into();
+        v2.clips = vec![clip(2, 30, 50, false)].into();
         p.tracks = vec![v1, v2].into();
         assert_eq!(edit_points_on(&p, true), vec![0, 30, 80]);
         assert_eq!(edit_at_on(&p, 0, true), None);

@@ -11,7 +11,6 @@ use eframe::egui::RichText;
 use eframe::egui::vec2;
 use serde_json::Value;
 use serde_json::json;
-use vidcut_project::model::Clip;
 use vidcut_project::model::Handle;
 use vidcut_project::model::KeyParam;
 use vidcut_project::model::Project;
@@ -19,9 +18,9 @@ use vidcut_project::model::Project;
 use super::curves::{CurveSpots, Press, across_of, ease_combo, ranged, send_eases};
 use super::lanes::{closest, lanes_of, pressed_at, speed_section_at};
 use super::model::{
-    Axis, Drag, FIELD_W, HandleFix, Held, Kind, Lane, Mark, ValueMap, choose, dragged, ease_body,
-    ease_parts, fixed, key_eases, lane_name, limits, linear, marks_eases, paired, places,
-    shown_value, stored_value, unit,
+    Axis, Drag, FIELD_W, HandleFix, Held, Holder, Kind, Lane, Mark, ValueMap, choose, dragged,
+    ease_body, ease_parts, fixed, key_eases, lane_name, limits, linear, marks_eases, paired,
+    places, shown_value, stored_value, unit,
 };
 
 impl Workspace {
@@ -29,12 +28,12 @@ impl Workspace {
         &mut self,
         ui: &mut egui::Ui,
         p: &Project,
-        clip: &Clip,
+        clip: &Holder,
         lanes: &[Lane],
         f: &Frame,
     ) {
         ui.separator();
-        if self.keys.clip.as_deref() != Some(clip.id.as_str()) {
+        if self.keys.clip.as_ref() != Some(&clip.id) {
             return;
         }
         let marks = self.keys.selected.clone();
@@ -68,7 +67,7 @@ impl Workspace {
         &mut self,
         ui: &mut egui::Ui,
         p: &Project,
-        clip: &Clip,
+        clip: &Holder,
         lanes: &[Lane],
         mark: Mark,
         f: &Frame,
@@ -377,12 +376,12 @@ impl Workspace {
     pub(super) fn show_menu(
         &mut self,
         resp: &egui::Response,
-        clip: &Clip,
+        clip: &Holder,
         lane: &Lane,
         curve: bool,
     ) {
         let e = &self.keys;
-        let open = e.clip.as_deref() == Some(clip.id.as_str())
+        let open = e.clip.as_ref() == Some(&clip.id)
             && e.menu.is_some_and(|m| {
                 m.param == lane.param && e.menu_curve == curve && e.menu_tray == e.tray
             });
@@ -552,7 +551,7 @@ impl crate::keyframe_editor::Editor {
     pub(super) fn open_menu(
         &mut self,
         resp: &egui::Response,
-        clip: &Clip,
+        clip: &Holder,
         param: KeyParam,
         spots: &[(Pos2, i64)],
         curve: bool,

@@ -13,7 +13,8 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup;
 use vidcut_project::lookup::multicam::{angle_count, angle_names, multicam_at};
 use vidcut_project::model::{
-    Clip, Compound, FindModel, Media, MulticamAudio, Project, Subject, TrackKind, TrackView, Tracks,
+    Clip, ClipId, Compound, FindModel, Media, MulticamAudio, Project, Subject, TrackKind,
+    TrackView, Tracks,
 };
 use vidcut_project::sources::Sources;
 
@@ -43,7 +44,7 @@ pub struct SmartSwitchSegment {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SmartSwitchResult {
-    pub clips: Vec<String>,
+    pub clips: Vec<ClipId>,
     pub cuts: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wide_angle: Option<u32>,
@@ -87,7 +88,7 @@ impl Run {
 
 pub struct TargetGroup {
     compound_id: String,
-    pub clips: Vec<String>,
+    pub clips: Vec<ClipId>,
 }
 
 fn percentile_floor(values: &[f32]) -> f32 {
@@ -851,14 +852,14 @@ fn joined_multicam(t: TrackView<'_>, a: &Clip, b: &Clip) -> Option<Clip> {
     ops::joined(t, a, &b_norm)
 }
 
-fn expand_through_edits(p: &Project, seed: &[String], switch: SmartSwitchTracks) -> Vec<String> {
-    let mut wanted: HashSet<String> = seed.iter().cloned().collect();
+fn expand_through_edits(p: &Project, seed: &[ClipId], switch: SmartSwitchTracks) -> Vec<ClipId> {
+    let mut wanted: HashSet<ClipId> = seed.iter().copied().collect();
     let mut changed = true;
     while changed {
         changed = false;
-        let snapshot: Vec<String> = wanted.iter().cloned().collect();
+        let snapshot: Vec<ClipId> = wanted.iter().copied().collect();
         for id in lookup::linked::with_ties(p, &snapshot) {
-            if let Some((ti, ci)) = p.find_clip(&id)
+            if let Some((ti, ci)) = p.find_clip(id)
                 && !p.tracks.at(ti).locked
                 && switches_part(p, &p.tracks.at(ti).clips[ci], p.tracks.at(ti).kind, switch)
                 && wanted.insert(id)
@@ -877,10 +878,10 @@ fn expand_through_edits(p: &Project, seed: &[String], switch: SmartSwitchTracks)
                 {
                     continue;
                 }
-                if wanted.contains(&w[0].id) && wanted.insert(w[1].id.clone()) {
+                if wanted.contains(&w[0].id) && wanted.insert(w[1].id) {
                     changed = true;
                 }
-                if wanted.contains(&w[1].id) && wanted.insert(w[0].id.clone()) {
+                if wanted.contains(&w[1].id) && wanted.insert(w[0].id) {
                     changed = true;
                 }
             }
@@ -888,7 +889,7 @@ fn expand_through_edits(p: &Project, seed: &[String], switch: SmartSwitchTracks)
     }
     wanted
         .into_iter()
-        .filter(|id| {
+        .filter(|&id| {
             p.find_clip(id).is_some_and(|(ti, ci)| {
                 !p.tracks.at(ti).locked
                     && switches_part(p, &p.tracks.at(ti).clips[ci], p.tracks.at(ti).kind, switch)
@@ -899,36 +900,36 @@ fn expand_through_edits(p: &Project, seed: &[String], switch: SmartSwitchTracks)
 
 pub fn target_groups(
     p: &Project,
-    ids: &[String],
+    ids: &[ClipId],
     at: Option<i64>,
     switch: SmartSwitchTracks,
 ) -> Result<Vec<TargetGroup>> {
-    let raw: Vec<String> = if !ids.is_empty() {
+    let raw: Vec<ClipId> = if !ids.is_empty() {
         lookup::linked::with_ties(p, ids)
     } else {
         let frame = at.ok_or_else(|| Error::usage("give `clips` or `at`"))?;
         let lead =
             multicam_at(p, frame).ok_or_else(|| Error::invalid("no multicam clip to switch"))?;
-        expand_through_edits(p, std::slice::from_ref(&lead.id), switch)
+        expand_through_edits(p, &[lead.id], switch)
     };
-    let mut eligible: Vec<String> = Vec::new();
+    let mut eligible: Vec<ClipId> = Vec::new();
     let mut seen = HashSet::new();
     for id in raw {
-        let Some((ti, ci)) = p.find_clip(&id) else {
+        let Some((ti, ci)) = p.find_clip(id) else {
             continue;
         };
         if p.tracks.at(ti).locked {
             continue;
         }
         let c = &p.tracks.at(ti).clips[ci];
-        if switches_part(p, c, p.tracks.at(ti).kind, switch) && seen.insert(id.clone()) {
+        if switches_part(p, c, p.tracks.at(ti).kind, switch) && seen.insert(id) {
             eligible.push(id);
         }
     }
     if eligible.is_empty() {
         return Err(Error::invalid("no multicam clip to switch"));
     }
-    eligible.sort_by_key(|id| {
+    eligible.sort_by_key(|&id| {
         p.find_clip(id).map_or((2usize, 0i64), |(ti, ci)| {
             let c = &p.tracks.at(ti).clips[ci];
             let kind = match p.tracks.at(ti).kind {
@@ -938,48 +939,48 @@ pub fn target_groups(
             (kind, c.start)
         })
     });
-    let eligible_set: HashSet<String> = eligible.iter().cloned().collect();
-    let mut visited: HashSet<String> = HashSet::new();
+    let eligible_set: HashSet<ClipId> = eligible.iter().copied().collect();
+    let mut visited: HashSet<ClipId> = HashSet::new();
     let mut groups: Vec<(i64, TargetGroup)> = Vec::new();
-    for seed in &eligible {
-        if !visited.insert(seed.clone()) {
+    for &seed in &eligible {
+        if !visited.insert(seed) {
             continue;
         }
         let Some(compound_id) = p.clip(seed).and_then(|c| c.compound.clone()) else {
             continue;
         };
-        let mut queue = std::collections::VecDeque::from([seed.clone()]);
+        let mut queue = std::collections::VecDeque::from([seed]);
         let mut component = Vec::new();
         while let Some(cur) = queue.pop_front() {
-            component.push(cur.clone());
-            for tied in p.tied(&cur) {
+            component.push(cur);
+            for tied in p.tied(cur) {
                 if eligible_set.contains(&tied)
-                    && p.clip(&tied)
+                    && p.clip(tied)
                         .is_some_and(|c| c.compound.as_deref() == Some(compound_id.as_str()))
-                    && visited.insert(tied.clone())
+                    && visited.insert(tied)
                 {
                     queue.push_back(tied);
                 }
             }
-            if let Some((ti, ci)) = p.find_clip(&cur) {
+            if let Some((ti, ci)) = p.find_clip(cur) {
                 let t = &p.tracks.at(ti);
                 if ci > 0
                     && joined_multicam(*t, &t.clips[ci - 1], &t.clips[ci]).is_some()
                     && eligible_set.contains(&t.clips[ci - 1].id)
-                    && visited.insert(t.clips[ci - 1].id.clone())
+                    && visited.insert(t.clips[ci - 1].id)
                 {
-                    queue.push_back(t.clips[ci - 1].id.clone());
+                    queue.push_back(t.clips[ci - 1].id);
                 }
                 if ci + 1 < t.clips.len()
                     && joined_multicam(*t, &t.clips[ci], &t.clips[ci + 1]).is_some()
                     && eligible_set.contains(&t.clips[ci + 1].id)
-                    && visited.insert(t.clips[ci + 1].id.clone())
+                    && visited.insert(t.clips[ci + 1].id)
                 {
-                    queue.push_back(t.clips[ci + 1].id.clone());
+                    queue.push_back(t.clips[ci + 1].id);
                 }
             }
         }
-        component.sort_by_key(|id| {
+        component.sort_by_key(|&id| {
             p.find_clip(id).map_or((2usize, 0i64), |(ti, ci)| {
                 let kind = match p.tracks.at(ti).kind {
                     TrackKind::Video => 0,
@@ -990,7 +991,7 @@ pub fn target_groups(
         });
         let earliest = component
             .iter()
-            .filter_map(|id| p.clip(id).map(|c| c.start))
+            .filter_map(|&id| p.clip(id).map(|c| c.start))
             .min()
             .unwrap_or(0);
         groups.push((
@@ -1005,8 +1006,8 @@ pub fn target_groups(
     Ok(groups.into_iter().map(|(_, g)| g).collect())
 }
 
-pub fn heal_group(p: &mut Project, ids: &[String]) -> Vec<String> {
-    let mut wanted: HashSet<String> = ids.iter().cloned().collect();
+pub fn heal_group(p: &mut Project, ids: &[ClipId]) -> Vec<ClipId> {
+    let mut wanted: HashSet<ClipId> = ids.iter().copied().collect();
     for ti in 0..p.tracks.len() {
         let mut ci = 0;
         while ci + 1 < p.tracks.at(ti).clips.len() {
@@ -1022,23 +1023,23 @@ pub fn heal_group(p: &mut Project, ids: &[String]) -> Vec<String> {
                 None
             };
             if let Some(whole) = whole {
-                let left_id = p.tracks.at(ti).clips[ci].id.clone();
+                let left_id = p.tracks.at(ti).clips[ci].id;
                 let right = p.tracks.clips_mut(ti).remove(ci + 1);
                 wanted.remove(&right.id);
                 *p.tracks.clip_mut(ti, ci) = whole;
                 let transitions = &mut p.tracks.head_mut(ti).transitions;
-                transitions.hand_over(&right.id, &left_id, false);
+                transitions.hand_over(right.id, left_id, false);
             } else {
                 ci += 1;
             }
         }
     }
-    let mut kept: Vec<String> = ids
+    let mut kept: Vec<ClipId> = ids
         .iter()
-        .filter(|id| wanted.contains(*id) && p.find_clip(id).is_some())
-        .cloned()
+        .copied()
+        .filter(|id| wanted.contains(id) && p.find_clip(*id).is_some())
         .collect();
-    kept.sort_by_key(|id| {
+    kept.sort_by_key(|&id| {
         p.find_clip(id).map_or((2usize, 0i64), |(ti, ci)| {
             let kind = match p.tracks.at(ti).kind {
                 TrackKind::Video => 0,
@@ -1052,11 +1053,11 @@ pub fn heal_group(p: &mut Project, ids: &[String]) -> Vec<String> {
 
 fn set_piece_angles(
     p: &mut Project,
-    pieces: &[String],
+    pieces: &[ClipId],
     segments: &[SmartSwitchSegment],
     switch: SmartSwitchTracks,
 ) {
-    for id in pieces {
+    for &id in pieces {
         let Some((ti, ci)) = p.find_clip(id) else {
             continue;
         };
@@ -1073,7 +1074,7 @@ fn set_piece_angles(
 
 pub fn looks(
     p: &Project,
-    ids: &[String],
+    ids: &[ClipId],
     at: Option<i64>,
     settings: &SmartSwitchSettings,
 ) -> SmartSwitchLooks {
@@ -1096,7 +1097,7 @@ pub fn looks(
         let piece_clips: Vec<Clip> = g
             .clips
             .iter()
-            .filter_map(|id| p.clip(id).cloned())
+            .filter_map(|&id| p.clip(id).cloned())
             .collect();
         let Some(lead) = piece_clips.first() else {
             continue;
@@ -1187,7 +1188,7 @@ pub fn looks(
 pub fn apply(
     p: &mut Project,
     env: &dyn Sources,
-    ids: &[String],
+    ids: &[ClipId],
     at: Option<i64>,
     settings: &SmartSwitchSettings,
 ) -> Result<SmartSwitchResult> {
@@ -1200,7 +1201,10 @@ pub fn apply(
     for group in groups {
         let healed = heal_group(p, &group.clips);
         ops::linked::end_lone(p);
-        let piece_clips: Vec<Clip> = healed.iter().filter_map(|id| p.clip(id).cloned()).collect();
+        let piece_clips: Vec<Clip> = healed
+            .iter()
+            .filter_map(|&id| p.clip(id).cloned())
+            .collect();
         let lead = piece_clips
             .first()
             .ok_or_else(|| Error::invalid("no multicam clip to switch"))?
@@ -1277,7 +1281,7 @@ pub fn apply(
             .collect();
         let cuts: Vec<i64> = segments[1..].iter().map(|s| s.start).collect();
         total_cuts += cuts.len();
-        for id in &healed {
+        for &id in &healed {
             let Some((ti, ci)) = p.find_clip(id) else {
                 continue;
             };
@@ -1294,7 +1298,7 @@ pub fn apply(
                 ops::split_clip(p, id, &local_cuts)?
             };
             let mut pieces = Vec::with_capacity(1 + created.len());
-            pieces.push(id.clone());
+            pieces.push(id);
             pieces.extend(created);
             set_piece_angles(p, &pieces, &segments, settings.switch);
             all_clips.extend(pieces);

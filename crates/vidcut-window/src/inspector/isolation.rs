@@ -3,6 +3,7 @@ use crate::bridge::Model;
 use eframe::egui;
 use serde_json::json;
 use vidcut_project::catalog::DPDFNET_ONNX;
+use vidcut_project::model::ClipId;
 use vidcut_project::{Project, catalog};
 
 use crate::number::Number;
@@ -11,7 +12,7 @@ use vidcut_project::lookup;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Isolate {
-    Clips(Vec<String>),
+    Clips(Vec<ClipId>),
     Track(String),
 }
 
@@ -30,7 +31,7 @@ impl Change {
     }
 }
 
-pub(crate) fn heard(p: &Project, clip: &str) -> Option<Option<f64>> {
+pub(crate) fn heard(p: &Project, clip: ClipId) -> Option<Option<f64>> {
     let (ti, ci) = p.find_clip(clip)?;
     let t = p.tracks.at(ti);
     let audio = t.clips.at(ci).audio.as_ref()?;
@@ -53,12 +54,12 @@ impl Workspace {
     pub(crate) fn isolate(&mut self, on: Isolate, change: Change) {
         let on = match on {
             Isolate::Clips(clips) => {
-                let heard: Vec<String> = self
+                let heard: Vec<ClipId> = self
                     .project()
                     .map(|p| {
                         clips
                             .into_iter()
-                            .filter(|id| p.clip(id).is_some_and(|c| c.audio.is_some()))
+                            .filter(|&id| p.clip(id).is_some_and(|c| c.audio.is_some()))
                             .collect()
                     })
                     .unwrap_or_default();

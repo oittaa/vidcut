@@ -9,7 +9,7 @@ use vidcut_bridge::{JobPlan, Origin, Preview, PreviewAt, Renderer, ReplyEvent};
 use vidcut_commands::{Envelope, Response};
 use vidcut_plan::render::ducking::Unmeasured;
 use vidcut_project::image::Image;
-use vidcut_project::model::TimelineSpace;
+use vidcut_project::model::{ClipId, TimelineSpace};
 use vidcut_project::{Project, Result};
 
 use super::draw::ViewerHandle;
@@ -143,7 +143,7 @@ pub(crate) enum Msg {
     JobDone {
         id: String,
         result: Result<Response>,
-        rendered_clips: Vec<String>,
+        rendered_clips: Vec<ClipId>,
     },
     Preview(Preview),
     RenderCache(render_cache::Event),

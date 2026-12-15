@@ -4,13 +4,15 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use vidcut_commands::{
-    ColorCommand, EditCommand, Envelope, ExportCommand, GuiPanel, MediaCommand, OneOrMany,
+    ClipRef, ColorCommand, EditCommand, Envelope, ExportCommand, GuiPanel, MediaCommand, OneOrMany,
     PictureCommand, PoolMode, ProjectCommand, RegisterScope, Request, Response, ScreenshotTarget,
     SoundCommand, SubtitlesCommand, TimelineCommand, ViewerMode, WindowCommand,
 };
 use vidcut_core::editor::{compound_context, media_context, moved_to};
 use vidcut_project::grade::GradeLevel;
-use vidcut_project::model::{AngleChoice, AngleStep, ApplyKeys, Copied, Format, Marks, TrackClip};
+use vidcut_project::model::{
+    AngleChoice, AngleStep, ApplyKeys, ClipId, Copied, Format, Marks, TrackClip,
+};
 use vidcut_project::threads::Work;
 use vidcut_project::time::{Keyword, TimeSpec};
 use vidcut_project::{Error, Result, dirs};
@@ -297,7 +299,7 @@ impl Live {
                 at,
             }) => match self.viewer_load(
                 &media,
-                clip.as_deref(),
+                clip.as_ref(),
                 compound.as_deref(),
                 timeline.as_deref(),
                 (generator, &settings),
@@ -315,7 +317,7 @@ impl Live {
                     return Step::Now(Err(e));
                 }
                 let opens = clip.is_some() || inner || self.viewer == ViewerMode::Timeline;
-                match self.match_frame(clip.as_deref(), inner) {
+                match self.match_frame(clip.as_ref(), inner) {
                     Ok(motion) if opens => self.end_multicam().shown(motion),
                     Ok(motion) => self.shown(motion),
                     Err(e) => Step::Now(Err(e)),
@@ -809,9 +811,10 @@ impl Live {
                 native,
                 ..
             }) => match (clip, plugin) {
-                (Some(c), Some(n)) => {
-                    self.gui_change(vec![GuiChange::Plugin(c, n, native)], |s| json!(s))
-                }
+                (Some(c), Some(n)) => match self.clip_of(&c) {
+                    Ok(id) => self.gui_change(vec![GuiChange::Plugin(id, n, native)], |s| json!(s)),
+                    Err(e) => Step::Now(Err(e)),
+                },
                 _ => Step::Now(Err(Error::usage(
                     "give the clip and the number of the audio plugin",
                 ))),
@@ -832,6 +835,10 @@ impl Live {
                 self.gui_change(vec![GuiChange::MixerVca(vca)], |s| json!(s))
             }
             Request::Window(WindowCommand::GuiElasticView { clip }) => {
+                let clip = match clip.map(|c| self.clip_of(&c)).transpose() {
+                    Ok(clip) => clip,
+                    Err(e) => return Step::Now(Err(e)),
+                };
                 self.gui_change(vec![GuiChange::ElasticView(clip)], |s| json!(s))
             }
             Request::Window(WindowCommand::GuiPage {
@@ -1363,9 +1370,9 @@ impl Live {
                     .renderer
                     .gui_state()
                     .and_then(|s| s.pinned_clip)
-                    .filter(|id| p.is_some_and(|p| p.clip(id).is_some()));
+                    .filter(|&id| p.is_some_and(|p| p.clip(id).is_some()));
                 let playhead = Some(self.player.position(TIMELINE));
-                let target: Option<String> = match pinned {
+                let target: Option<ClipId> = match pinned {
                     Some(false) => None,
                     Some(true) => {
                         let Some(p) = p else {
@@ -1384,9 +1391,9 @@ impl Live {
                                 .selection
                                 .clips
                                 .iter()
-                                .find(|id| p.clip(id).is_some_and(|c| c.video))
+                                .find(|&&id| p.clip(id).is_some_and(|c| c.video))
                                 .or(self.selection.clips.first())
-                                .cloned()
+                                .copied()
                             {
                                 Some(id) => Some(id),
                                 None => {
@@ -1404,11 +1411,7 @@ impl Live {
                                 Ok(id) => id,
                                 Err(e) => return Step::Now(Err(e)),
                             };
-                            if cur.as_deref() == Some(id.as_str()) {
-                                None
-                            } else {
-                                Some(id)
-                            }
+                            if cur == Some(id) { None } else { Some(id) }
                         }
                         None => {
                             if cur.is_some() {
@@ -1421,9 +1424,9 @@ impl Live {
                                     .selection
                                     .clips
                                     .iter()
-                                    .find(|id| p.clip(id).is_some_and(|c| c.video))
+                                    .find(|&&id| p.clip(id).is_some_and(|c| c.video))
                                     .or(self.selection.clips.first())
-                                    .cloned()
+                                    .copied()
                                 else {
                                     return Step::Now(Err(Error::usage("no clip selected to pin")));
                                 };
@@ -1471,9 +1474,9 @@ impl Live {
                         .selection
                         .clips
                         .iter()
-                        .find(|id| open.project().clip(id).is_some_and(|c| c.video))
+                        .find(|&&id| open.project().clip(id).is_some_and(|c| c.video))
                         .or(self.selection.clips.first())
-                        .cloned()
+                        .copied()
                     {
                         Some(id) => id,
                         None => {
@@ -1487,7 +1490,7 @@ impl Live {
                     &self.registers_dir,
                     slot,
                     scope,
-                    &clip_id,
+                    clip_id,
                     name,
                     attributes,
                     keyframes.unwrap_or_default(),
@@ -2164,10 +2167,7 @@ impl Live {
         self.edit_at(envelope, origin, playhead, Handed::new())
     }
 
-    pub(super) fn color_targets(
-        &self,
-        playhead: i64,
-    ) -> Result<OneOrMany<vidcut_commands::ClipRef>> {
+    pub(super) fn color_targets(&self, playhead: i64) -> Result<OneOrMany<ClipRef>> {
         let p = self.project.as_ref().ok_or_else(no_project)?.project();
         let mut targets = self.selection.thumbnails.clone();
         if let Some(at) = lookup::gallery::color_clip(p, playhead)
@@ -2175,7 +2175,13 @@ impl Live {
         {
             targets.push(at);
         }
-        Ok(OneOrMany::Many(targets))
+        let targets = targets.into_iter().map(ClipRef::Id);
+        Ok(OneOrMany::Many(targets.collect()))
+    }
+
+    fn clip_of(&self, r: &ClipRef) -> Result<ClipId> {
+        let p = self.project.as_ref().ok_or_else(no_project)?.project();
+        vidcut_core::editor::resolve_clip(p, r, Some(self.player.position(TIMELINE)))
     }
 
     fn copied(&mut self, clips: &Copied<Vec<TrackClip>>) -> Option<Arc<CopiedClip>> {
@@ -2208,7 +2214,7 @@ impl Live {
         if let Some(r) = clip
             && let Ok(id) = vidcut_core::editor::resolve_clip(p, r, playhead)
         {
-            *r = id;
+            *r = ClipRef::Id(id);
         }
         let frame = match at {
             Some(spec) => p.time_context(playhead).resolve(spec).ok(),
@@ -2488,7 +2494,7 @@ impl Live {
                     self.selection.ranges.clear();
                     if cues.is_none()
                         && let Ok(clips) =
-                            serde_json::from_value::<Vec<String>>(r.result["clips"].clone())
+                            serde_json::from_value::<Vec<ClipId>>(r.result["clips"].clone())
                     {
                         self.selection.clips = clips.into();
                     }

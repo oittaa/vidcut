@@ -2,10 +2,10 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, CursorIcon, FontId, Painter, Rect, Sense, Stroke,
     StrokeKind, pos2, vec2,
 };
-use vidcut_project::model::{Clip, Project};
+use vidcut_project::model::{Clip, ClipId, Project};
 
 use crate::bridge;
-use crate::bridge::TileKey;
+use crate::bridge::{TileKey, Tiled};
 use crate::timeline::{EditSel, Side, TrackRef};
 use crate::workspace::{Workspace, fit};
 use crate::{theme, tiles};
@@ -28,13 +28,13 @@ fn strip_height(area: Rect) -> f32 {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct TrimAnchor {
     track: TrackRef,
-    out: Option<(String, i64)>,
-    inc: Option<(String, i64)>,
+    out: Option<(ClipId, i64)>,
+    inc: Option<(ClipId, i64)>,
 }
 
 impl TrimAnchor {
     fn of(track: TrackRef, out: Option<&Clip>, inc: Option<&Clip>) -> Self {
-        let held = |c: Option<&Clip>| c.map(|c| (c.id.clone(), c.duration));
+        let held = |c: Option<&Clip>| c.map(|c| (c.id, c.duration));
         Self {
             track,
             out: held(out),
@@ -43,14 +43,14 @@ impl TrimAnchor {
     }
 
     fn holds(&self, track: TrackRef, out: Option<&Clip>, inc: Option<&Clip>) -> bool {
-        let id = |h: &Option<(String, i64)>| h.as_ref().map(|(id, _)| id.clone());
+        let id = |h: Option<(ClipId, i64)>| h.map(|(id, _)| id);
         self.track == track
-            && id(&self.out) == out.map(|c| c.id.clone())
-            && id(&self.inc) == inc.map(|c| c.id.clone())
+            && id(self.out) == out.map(|c| c.id)
+            && id(self.inc) == inc.map(|c| c.id)
     }
 
     fn moved(&self, out: Option<&Clip>, inc: Option<&Clip>) -> (i64, i64) {
-        let since = |h: &Option<(String, i64)>, c: Option<&Clip>| {
+        let since = |h: &Option<(ClipId, i64)>, c: Option<&Clip>| {
             h.as_ref().zip(c).map_or(0, |((_, d), c)| c.duration - d)
         };
         (since(&self.out, out), -since(&self.inc, inc))
@@ -115,13 +115,13 @@ impl Workspace {
     fn reach(&self, p: &Project, side: Side, (out, inc): Ends) -> Option<(i64, i64)> {
         let alone = !self.linked_selection();
         let trim = |c: &Clip, edge| {
-            let ripple = self.trim_ripple().rippling(p, &c.id);
-            filmstrip::trim_reach(p, std::slice::from_ref(&c.id), edge, alone, ripple)
+            let ripple = self.trim_ripple().rippling(p, c.id);
+            filmstrip::trim_reach(p, &[c.id], edge, alone, ripple)
         };
         match (side, out, inc) {
             (Side::Out, Some(o), _) => Some(trim(o, Edge::Tail)),
             (Side::In, _, Some(i)) => Some(trim(i, Edge::Head)),
-            (Side::Both, Some(o), Some(_)) => Some(bridge::ask().roll_reach(p, &o.id, alone)),
+            (Side::Both, Some(o), Some(_)) => Some(bridge::ask().roll_reach(p, o.id, alone)),
             _ => None,
         }
     }
@@ -261,7 +261,7 @@ impl Workspace {
             mark(bottom, 3.0, if shift(Side::In) <= lo { stop } else { ok });
         }
         if let Some(x) = &fade {
-            let sound = bridge::ask().sound_paired(p, x.from.as_deref(), x.to.as_deref());
+            let sound = bridge::ask().sound_paired(p, x.from, x.to);
             let room = bridge::ask()
                 .dissolve_room(p, &e.track.id(), e.at)
                 .unwrap_or((x.before, x.after));
@@ -413,7 +413,7 @@ impl Workspace {
             painter.rect_filled(cell.shrink(0.5), CornerRadius::ZERO, Color32::from_gray(18));
             let texture = media.zip(f.source).and_then(|(m, frame)| {
                 let key = TileKey {
-                    media: m.id.clone(),
+                    of: Tiled::Media(m.id.clone()),
                     frame,
                     height,
                 };

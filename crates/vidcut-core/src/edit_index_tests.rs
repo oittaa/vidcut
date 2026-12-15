@@ -1,3 +1,4 @@
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::test_support::Fixture;
@@ -5,7 +6,7 @@ use vidcut_commands::IndexFilter;
 use vidcut_edit::ops::markers_pdf::{ThumbRgb, render};
 use vidcut_project::lookup::index::MarkerRow;
 use vidcut_project::lookup::tracks::{denoise_latency_samples, track_latency_samples};
-use vidcut_project::model::{AudioInfo, Insert, MediaInfo, NoiseReduction, TrackKind};
+use vidcut_project::model::{AudioInfo, ClipId, Insert, MediaInfo, NoiseReduction, TrackKind};
 use vidcut_project::preferences::{IndexColumn, IndexColumnLayout, Preferences};
 use vidcut_project::time::Rational;
 
@@ -648,15 +649,14 @@ fn reverse_speed_clip_marker_maps_duration_and_splits_onto_matching_halves() {
 #[test]
 fn clip_marker_move_rejects_out_of_bounds_and_allows_in_bounds() {
     let mut f = Fixture::new(&[(6.0, false)]);
-    let c = f
-        .ok(req(
+    let c = ClipId::deserialize(
+        &f.ok(req(
             "edit.overwrite",
             json!({ "media": "m1", "range": "0f..40f", "at": "20f", "track": "V1" }),
         ))
-        .result["clip"]
-        .as_str()
-        .unwrap()
-        .to_string();
+        .result["clip"],
+    )
+    .unwrap();
     let id = f
         .ok(req(
             "markers.add",
@@ -734,7 +734,7 @@ fn layered_clip_markers_add_list_and_validate_duplicate_ids() {
     ));
     let mut p = f.editor.project().clone();
     let mut layered = p.tracks.at(1).clips[0].clone();
-    layered.id = "c99".into();
+    layered.id = ClipId::new(99);
     p.tracks.track_mut(1).insert_layer(0, vec![layered]);
     let mut ed = crate::Editor::new(p, Default::default());
     let run = |ed: &mut crate::Editor, r: Value| {
@@ -776,10 +776,10 @@ fn compound_track_edits_preserve_parent_timeline_monitor() {
     let c = f.append("m1", 0, 40);
     f.ok(req("track.set", json!({ "track": "A1", "monitor": true })));
     f.ok(req("timeline.set", json!({ "monitor": "A1" })));
-    let cc = f.ok(req("edit.compound", json!({ "clips": [c] }))).result["clips"][0]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let cc = ClipId::deserialize(
+        &f.ok(req("edit.compound", json!({ "clips": [c] }))).result["clips"][0],
+    )
+    .unwrap();
     f.ok(req("compound.open", json!({ "clip": cc })));
     f.ok(req("track.add", json!({ "kind": "audio" })));
     f.ok(req("track.move", json!({ "track": "A1", "to": "A2" })));

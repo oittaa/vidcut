@@ -16,8 +16,8 @@ use vidcut_commands::GuiPanel;
 use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::generators::{Axis, CENTER};
 use vidcut_project::model::{
-    Clip, ClipResizeFilter, ClipScaling, CompositeMode, DynamicZoom, Ease, EbuLevel, EffectKind,
-    Picture, PictureTool, Project, Upscaler,
+    Clip, ClipId, ClipResizeFilter, ClipScaling, CompositeMode, DynamicZoom, Ease, EbuLevel,
+    EffectKind, Picture, PictureTool, Project, Upscaler,
 };
 
 use super::controls::{
@@ -108,7 +108,7 @@ impl Workspace {
                     label(ui, row.label, rgb != row.usual);
                     if ui.color_edit_button_srgb(&mut rgb).changed() {
                         held = Some(Recolored {
-                            clip: c.id.clone(),
+                            clip: c.id,
                             param: row.param,
                             from: row.stored,
                             to: rgb,
@@ -136,7 +136,7 @@ impl Workspace {
     pub(super) fn input_lut_section(&mut self, ui: &mut egui::Ui, p: &Project, chosen: &[Chosen]) {
         let mut media: Vec<String> = chosen
             .iter()
-            .filter_map(|c| p.clip(&c.id))
+            .filter_map(|c| p.clip(c.id))
             .filter(|c| c.video && !c.media.is_empty())
             .map(|c| c.media.clone())
             .collect();
@@ -266,7 +266,7 @@ impl Workspace {
         use crate::inspector::upscale::{SHARPNESS, UPSCALERS, label_of, unfit, upscaler_text};
         let mut media: Vec<String> = chosen
             .iter()
-            .filter_map(|c| p.clip(&c.id))
+            .filter_map(|c| p.clip(c.id))
             .map(|c| c.media.clone())
             .collect();
         media.sort_unstable();
@@ -387,7 +387,7 @@ impl Workspace {
                     .iter()
                     .any(|s| s.keyed || s.gain != Key::Volume.usual());
             let volume = (set, first.gain, *GAIN.start()..=*GAIN.end());
-            let keys = p.clip(&first.id).filter(|_| count == 1).and_then(|c| {
+            let keys = p.clip(first.id).filter(|_| count == 1).and_then(|c| {
                 c.audio
                     .as_ref()
                     .map(|a| mark(c, &a.gain_keys, self.snap.timeline.position))
@@ -414,7 +414,7 @@ impl Workspace {
                 }
                 label(ui, Key::Pan.label(), panned);
             });
-            let pan_keys = p.clip(&first.id).filter(|_| count == 1).and_then(|c| {
+            let pan_keys = p.clip(first.id).filter(|_| count == 1).and_then(|c| {
                 c.audio
                     .as_ref()
                     .map(|a| mark(c, &a.pan_keys, self.snap.timeline.position))
@@ -434,62 +434,62 @@ impl Workspace {
                 acts.push(Act::Mute(on));
             }
             ui.end_row();
-            let compressor = |id: &str| {
+            let compressor = |id: ClipId| {
                 p.clip(id)
                     .and_then(|c| c.audio.as_ref())
                     .and_then(|a| a.compressor)
             };
             let compressed = sounds
                 .iter()
-                .any(|s| compressor(&s.id).is_some_and(|c| c.heard()));
+                .any(|s| compressor(s.id).is_some_and(|c| c.heard()));
             label(ui, "Compressor", compressed);
             ui.horizontal(|ui| {
-                let mut on = compressor(&first.id).is_some_and(|c| c.compressor.on);
+                let mut on = compressor(first.id).is_some_and(|c| c.compressor.on);
                 if ui.checkbox(&mut on, "").clicked() {
                     acts.push(Act::Compress(on));
                 }
                 edit_compressor = ui.button("Edit…").clicked();
             });
             ui.end_row();
-            let denoise = |id: &str| {
+            let denoise = |id: ClipId| {
                 p.clip(id)
                     .and_then(|c| c.audio.as_ref())
                     .and_then(|a| a.noise_reduction)
             };
             let denoised = sounds
                 .iter()
-                .any(|s| denoise(&s.id).is_some_and(|n| n.heard()));
+                .any(|s| denoise(s.id).is_some_and(|n| n.heard()));
             label(ui, "Noise Reduction", denoised);
             ui.horizontal(|ui| {
-                let mut on = denoise(&first.id).is_some_and(|n| n.on);
+                let mut on = denoise(first.id).is_some_and(|n| n.on);
                 if ui.checkbox(&mut on, "").clicked() {
                     acts.push(Act::Denoise(on));
                 }
                 edit_noise = ui.button("Edit…").clicked();
             });
             ui.end_row();
-            let reverb = |id: &str| {
+            let reverb = |id: ClipId| {
                 p.clip(id)
                     .and_then(|c| c.audio.as_ref())
                     .and_then(|a| a.reverb)
             };
             let reverbed = sounds
                 .iter()
-                .any(|s| reverb(&s.id).is_some_and(|r| r.heard()));
+                .any(|s| reverb(s.id).is_some_and(|r| r.heard()));
             label(ui, "Reverb", reverbed);
             ui.horizontal(|ui| {
-                let mut on = reverb(&first.id).is_some_and(|r| r.on);
+                let mut on = reverb(first.id).is_some_and(|r| r.on);
                 if ui.checkbox(&mut on, "").clicked() {
                     acts.push(Act::Reverb(on));
                 }
                 edit_reverb = ui.button("Edit…").clicked();
             });
             ui.end_row();
-            let isolated = sounds.iter().any(|s| heard(p, &s.id).flatten().is_some());
+            let isolated = sounds.iter().any(|s| heard(p, s.id).flatten().is_some());
             label(ui, "Voice Isolation", isolated);
             ui.horizontal(|ui| {
-                let on = Isolate::Clips(sounds.iter().map(|s| s.id.clone()).collect());
-                self.isolation_controls(ui, on, heard(p, &first.id).flatten(), "");
+                let on = Isolate::Clips(sounds.iter().map(|s| s.id).collect());
+                self.isolation_controls(ui, on, heard(p, first.id).flatten(), "");
             });
             ui.end_row();
         });
@@ -502,9 +502,9 @@ impl Workspace {
             Some(KeyClick::Ease(e)) => acts.push(Act::AudioGroupKey(Some(e))),
             None => {}
         }
-        let first_id = sounds[0].id.clone();
+        let first_id = sounds[0].id;
         let clip_plugins: Vec<vidcut_project::model::AudioPlugin> = p
-            .clip(&first_id)
+            .clip(first_id)
             .and_then(|c| c.audio.as_ref())
             .map(|a| a.plugins.clone())
             .unwrap_or_default();
@@ -516,7 +516,7 @@ impl Workspace {
             ui.label(RichText::new("Audio Plugins").strong());
             ui.menu_button("Add…", |ui| {
                 crate::sound::plugin_window::plugin_category_menu(ui, &plugin_groups, |info| {
-                    let ids: Vec<&str> = sounds.iter().map(|s| s.id.as_str()).collect();
+                    let ids: Vec<ClipId> = sounds.iter().map(|s| s.id).collect();
                     plugin_req = Some((
                         "plugins.add",
                         json!({ "clips": ids, "plugin": info.id, "format": info.format }),
@@ -573,20 +573,20 @@ impl Workspace {
             self.send(method, params);
         }
         if let Some(idx) = open_plugin_idx {
-            let _ = self.open_clip_plugin(&first_id, idx, None);
+            let _ = self.open_clip_plugin(first_id, idx, None);
         }
         if normalize {
             self.timeline
-                .open_normalize(sounds.iter().map(|s| s.id.clone()).collect());
+                .open_normalize(sounds.iter().map(|s| s.id).collect());
         }
         if edit_compressor {
-            self.open_compressor(sounds.iter().map(|s| s.id.clone()).collect());
+            self.open_compressor(sounds.iter().map(|s| s.id).collect());
         }
         if edit_noise {
-            self.open_noise(sounds.iter().map(|s| s.id.clone()).collect());
+            self.open_noise(sounds.iter().map(|s| s.id).collect());
         }
         if edit_reverb {
-            self.open_reverb(sounds.iter().map(|s| s.id.clone()).collect());
+            self.open_reverb(sounds.iter().map(|s| s.id).collect());
         }
     }
 
@@ -597,9 +597,9 @@ impl Workspace {
             return;
         };
         let at = self.snap.player(PlayerId::Timeline).position;
-        let ids: Vec<String> = chosen.iter().map(|c| c.id.clone()).collect();
+        let ids: Vec<ClipId> = chosen.iter().map(|c| c.id).collect();
         if target(&p, &ids, at).is_none()
-            && let Some(c) = chosen.first().and_then(|c| p.clip(&c.id))
+            && let Some(c) = chosen.first().and_then(|c| p.clip(c.id))
         {
             self.seek(PlayerId::Timeline, c.start, false);
         }
@@ -623,18 +623,18 @@ impl Workspace {
         match act {
             Act::NodeReset | Act::NodeActive | Act::ViewOn(_) | Act::Element(_) => {}
             Act::Denoise(on) => {
-                let ids: Vec<&str> = sounds.iter().map(|s| s.id.as_str()).collect();
+                let ids: Vec<ClipId> = sounds.iter().map(|s| s.id).collect();
                 self.send(
                     "clip.set",
                     json!({ "clips": ids, "noise_reduction": { "on": on } }),
                 );
             }
             Act::Reverb(on) => {
-                let ids: Vec<&str> = sounds.iter().map(|s| s.id.as_str()).collect();
+                let ids: Vec<ClipId> = sounds.iter().map(|s| s.id).collect();
                 self.send("clip.set", json!({ "clips": ids, "reverb": { "on": on } }));
             }
             Act::Compress(on) => {
-                let ids: Vec<&str> = sounds.iter().map(|s| s.id.as_str()).collect();
+                let ids: Vec<ClipId> = sounds.iter().map(|s| s.id).collect();
                 self.send(
                     "clip.set",
                     json!({ "clips": ids, "compressor": { "on": on } }),
@@ -714,7 +714,7 @@ impl Workspace {
             Act::SpeedEase(ease) => self.ease_sections(paced, ease),
             Act::Ripple(on) => self.inspector.ripple = Some(on),
             Act::Retime(r) => {
-                let ids: Vec<String> = paced.iter().map(|c| c.id.clone()).collect();
+                let ids: Vec<ClipId> = paced.iter().map(|c| c.id).collect();
                 self.set_retime(&ids, r);
             }
             Act::FullSpeed => self.send_speeds((paced, true), None, |d, _| {
@@ -825,20 +825,20 @@ impl Workspace {
                 }
             }
             Act::PanOn(on) => {
-                let ids: Vec<&str> = sounds
+                let ids: Vec<ClipId> = sounds
                     .iter()
                     .filter(|s| s.pan_on != on)
-                    .map(|s| s.id.as_str())
+                    .map(|s| s.id)
                     .collect();
                 if !ids.is_empty() {
                     self.send("clip.set", json!({ "clips": ids, "pan_on": on }));
                 }
             }
             Act::Mute(on) => {
-                let ids: Vec<&str> = sounds
+                let ids: Vec<ClipId> = sounds
                     .iter()
                     .filter(|s| s.muted != on)
-                    .map(|s| s.id.as_str())
+                    .map(|s| s.id)
                     .collect();
                 if !ids.is_empty() {
                     self.send("clip.set", json!({ "clips": ids, "muted": on }));
@@ -871,7 +871,7 @@ impl Workspace {
             Act::Tint(effect, from, to) => {
                 if let Some(c) = chosen.first() {
                     self.inspector.tinted = Some(Tinted {
-                        clip: c.id.clone(),
+                        clip: Some(c.id),
                         effect,
                         from,
                         to,
@@ -881,10 +881,10 @@ impl Workspace {
             }
             Act::Unkey(key) => {
                 let is_pan = key == Key::Pan;
-                let keyed: Vec<&str> = sounds
+                let keyed: Vec<ClipId> = sounds
                     .iter()
                     .filter(|s| if is_pan { s.pan_keyed } else { s.keyed })
-                    .map(|s| s.id.as_str())
+                    .map(|s| s.id)
                     .collect();
                 if keyed.is_empty() {
                     match key {
@@ -893,7 +893,7 @@ impl Workspace {
                     }
                     return;
                 }
-                let ids: Vec<&str> = sounds.iter().map(|s| s.id.as_str()).collect();
+                let ids: Vec<ClipId> = sounds.iter().map(|s| s.id).collect();
                 let commands = if is_pan {
                     json!([
                         { "method": "keyframes.remove", "params": { "clips": keyed, "param": "pan" } },
@@ -916,7 +916,7 @@ impl Workspace {
         };
         let stored = chosen
             .first()
-            .filter(|c| c.id == t.clip)
+            .filter(|c| Some(c.id) == t.clip)
             .and_then(|c| c.shown.effects.get(t.effect))
             .and_then(|e| match &e.kind {
                 EffectKind::Vignette(v) => Some(tint_bytes(v.tint())),
@@ -999,16 +999,16 @@ impl Workspace {
             self.inspector.audio_track = None;
         }
         let title = self.project_shared().and_then(|p| {
-            let is_title = |id: &String| p.clip(id).is_some_and(|c| c.title.is_some());
+            let is_title = |&id: &ClipId| p.clip(id).is_some_and(|c| c.title.is_some());
             let several = now.0.len() > 1 && now.1.is_empty() && now.0.iter().all(is_title);
             now.0
                 .iter()
                 .find(|id| is_title(id))
                 .filter(|_| !several)
-                .cloned()
+                .copied()
         });
         if let Some(id) = title {
-            self.inspect_title(&id, false);
+            self.inspect_title(id, false);
         } else if !pinned && let Some(id) = now.1.first().cloned() {
             self.inspect_cue(&id, false);
         } else {
@@ -1067,17 +1067,17 @@ impl Workspace {
             self.inspector.audio_track = None;
         }
         let first = shared.as_ref().and_then(|p| {
-            let top = chosen.first().map(|c| &c.id);
+            let top = chosen.first().map(|c| c.id);
             let id = top
-                .or(sounds.first().map(|s| &s.id))
-                .or(paced.first().map(|c| &c.id))?;
+                .or(sounds.first().map(|s| s.id))
+                .or(paced.first().map(|c| c.id))?;
             p.clip(id)
         });
         let clip_audio_track = shared.as_ref().and_then(|p| {
             let id = sounds
                 .first()
-                .map(|s| s.id.as_str())
-                .or_else(|| first.map(|c| c.id.as_str()))?;
+                .map(|s| s.id)
+                .or_else(|| first.map(|c| c.id))?;
             let (ti, _) = p.find_clip(id)?;
             p.tracks
                 .at(ti)
@@ -1164,7 +1164,7 @@ impl Workspace {
                         self.send(
                             "gui.inspector.pin",
                             json!({
-                                "clip": (!pinned).then_some(first.id.as_str()),
+                                "clip": (!pinned).then_some(first.id),
                                 "pinned": !pinned,
                             }),
                         );
@@ -1197,7 +1197,7 @@ impl Workspace {
                 let pinned = self.inspector.pinned.is_some();
                 let show_title = !pinned
                     || (self.inspector.title_dialog.as_ref())
-                        .is_some_and(|d| Some(d.clip()) == self.inspector.pinned.as_deref());
+                        .is_some_and(|d| Some(d.clip()) == self.inspector.pinned);
                 let titled =
                     show_title && (first.is_none() || tab == Tab::Video) && self.title_form(ui);
                 let forms = if pinned {
@@ -1230,7 +1230,7 @@ impl Workspace {
                     let at = self.snap.timeline.position;
                     transform(ui, &self.inspector, p, at, &chosen, &mut acts);
                     follow_section(ui, p, &chosen, &mut acts);
-                    let ids: Vec<String> = chosen.iter().map(|c| c.id.clone()).collect();
+                    let ids: Vec<ClipId> = chosen.iter().map(|c| c.id).collect();
                     self.reframe_section(ui, p, &ids);
                     let i = &self.inspector;
                     crop(ui, i, p, at, &chosen, &mut acts);
@@ -1255,7 +1255,7 @@ impl Workspace {
                     shut_group(ui, "Speed");
                 }
                 if tab == Tab::Video && !chosen.is_empty() {
-                    let ids: Vec<String> = chosen.iter().map(|c| c.id.clone()).collect();
+                    let ids: Vec<ClipId> = chosen.iter().map(|c| c.id).collect();
                     self.camera_raw_section(ui, p, &ids);
                     self.stabilization_section(ui, p, &ids);
                     let running =
@@ -1264,7 +1264,7 @@ impl Workspace {
                     lens_correction(ui, &self.inspector, p, at, &chosen, running, &mut acts);
                 }
                 if tab == Tab::Audio && !sounds.is_empty() {
-                    let ids: Vec<String> = sounds.iter().map(|s| s.id.clone()).collect();
+                    let ids: Vec<ClipId> = sounds.iter().map(|s| s.id).collect();
                     self.equalizer_section(ui, p, &ids);
                     self.leveler_section(ui, p, &ids);
                 }
@@ -1276,8 +1276,8 @@ impl Workspace {
         self.sync_picture_preview();
     }
 
-    pub(super) fn camera_raw_section(&mut self, ui: &mut egui::Ui, p: &Project, ids: &[String]) {
-        let Some(id) = ids.first() else {
+    pub(super) fn camera_raw_section(&mut self, ui: &mut egui::Ui, p: &Project, ids: &[ClipId]) {
+        let Some(&id) = ids.first() else {
             return;
         };
         let Some(clip) = p.clip(id) else {

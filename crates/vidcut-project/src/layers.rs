@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::model::{Clip, Clips, Placed, Project, Track, TrackView, Tracks, Transitions};
+use crate::model::{Clip, ClipId, Clips, Placed, Project, Track, TrackView, Tracks, Transitions};
 
 pub fn overlaps(c: &Clip, a: i64, b: i64) -> bool {
     c.start < b && a < c.end()
@@ -94,7 +94,7 @@ pub fn piece(c: &Clip, x: i64, y: i64) -> Clip {
     out
 }
 
-fn unlinked(mut c: Clip, id: String) -> Clip {
+fn unlinked(mut c: Clip, id: ClipId) -> Clip {
     c.id = id;
     c.link = None;
     c.linked_at = None;
@@ -141,16 +141,16 @@ fn flat(p: &mut Project, ti: usize, under: bool) -> (Vec<Clip>, Vec<Clip>) {
         todo.push(((c, x, y), below));
     }
     let (mut heard, mut lower) = (Vec::new(), Vec::new());
-    let mut last: Option<String> = None;
+    let mut last: Option<ClipId> = None;
     for ((c, x, y), below) in todo {
         let mut out = piece(&c, x, y);
-        if last.as_deref() == Some(c.id.as_str()) {
+        if last == Some(c.id) {
             out = unlinked(out, p.alloc_clip_id());
             for k in &mut out.markers {
                 k.id = p.alloc_marker_id();
             }
         }
-        last = Some(c.id.clone());
+        last = Some(c.id);
         heard.push(out);
         for (low, x, y) in below {
             let id = p.alloc_clip_id();
@@ -167,18 +167,18 @@ fn flat(p: &mut Project, ti: usize, under: bool) -> (Vec<Clip>, Vec<Clip>) {
 }
 
 fn kept(t: TrackView<'_>, heard: &[Clip]) -> Transitions {
-    let heard: HashMap<&str, &Clip> = heard.iter().map(|c| (c.id.as_str(), c)).collect();
-    let was = |id: &str| t.clip(id);
-    let now = |id: &str| heard.get(id).copied();
-    let same = |id: &Option<String>, head: bool| {
-        id.as_deref().is_none_or(|id| match (was(id), now(id)) {
+    let heard: HashMap<ClipId, &Clip> = heard.iter().map(|c| (c.id, c)).collect();
+    let was = |id: ClipId| t.clip(id);
+    let now = |id: ClipId| heard.get(&id).copied();
+    let same = |id: Option<ClipId>, head: bool| {
+        id.is_none_or(|id| match (was(id), now(id)) {
             (Some(a), Some(b)) if head => a.start == b.start,
             (Some(a), Some(b)) => a.end() == b.end(),
             _ => false,
         })
     };
     (t.transitions.iter())
-        .filter(|x| same(&x.from, false) && same(&x.to, true))
+        .filter(|x| same(x.from, false) && same(x.to, true))
         .cloned()
         .collect()
 }

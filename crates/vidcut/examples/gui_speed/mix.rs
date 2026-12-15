@@ -6,7 +6,7 @@ use vidcut_commands::Envelope;
 use vidcut_core::{Editor, History};
 use vidcut_engine::env::AvEnv;
 use vidcut_project::fingerprint;
-use vidcut_project::model::{Project, TrackKind};
+use vidcut_project::model::{ClipId, Project, TrackKind};
 
 use super::{CLIPS, Dice};
 
@@ -17,7 +17,7 @@ const SUBTITLES: usize = 2000;
 const CLOCK: [&str; 2] = ["edited", "grade_modified"];
 
 struct Seen {
-    id: String,
+    id: ClipId,
     track: String,
     media: String,
     start: i64,
@@ -54,7 +54,7 @@ impl Mix {
             .flat_map(|t| t.clips.iter().map(move |c| (t, c)))
             .filter(|(_, c)| c.compound.is_none())
             .map(|(t, c)| Seen {
-                id: c.id.clone(),
+                id: c.id,
                 track: t.id.clone(),
                 media: c.media.clone(),
                 start: c.start,
@@ -66,7 +66,7 @@ impl Mix {
             .collect()
     }
 
-    fn ids(&mut self, kind: TrackKind, percent: u64) -> Vec<String> {
+    fn ids(&mut self, kind: TrackKind, percent: u64) -> Vec<ClipId> {
         let clips = self.some(kind, percent).into_iter();
         clips.map(|c| c.id).collect()
     }
@@ -75,7 +75,7 @@ impl Mix {
         for k in 0..COMPOUNDS {
             let clips = self.editor.project().tracks.at(0).clips;
             let at = (k + 1) * clips.len() / (COMPOUNDS + 1);
-            let held = [clips.at(at).id.clone(), clips.at(at + 1).id.clone()];
+            let held = [clips.at(at).id, clips.at(at + 1).id];
             self.run("edit.compound", json!({ "clips": held }))?;
         }
         Ok(())

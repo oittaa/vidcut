@@ -3,7 +3,7 @@ use std::time::Instant;
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, RichText, Stroke, vec2};
 use serde_json::json;
 use vidcut_commands::PathTool;
-use vidcut_project::model::{Clip, Composition, MotionPath, PathBend};
+use vidcut_project::model::{Clip, ClipId, Composition, MotionPath, PathBend};
 use vidcut_project::motion;
 
 use crate::workspace::Workspace;
@@ -18,7 +18,7 @@ const CHOSEN: Color32 = Color32::from_rgb(240, 220, 40);
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct PathPick {
-    clip: String,
+    clip: ClipId,
     node: String,
     pattern: usize,
 }
@@ -131,7 +131,7 @@ impl Workspace {
         }
         let p = self.project_shared().ok_or("Open a project first")?;
         let clip = (self.effects_clip())
-            .and_then(|id| p.clip(&id))
+            .and_then(|id| p.clip(id))
             .ok_or("There is no clip at the playhead")?;
         let node = (self.color.picked())
             .ok_or("Select a tracker first")?
@@ -144,7 +144,7 @@ impl Workspace {
             return Err(format!("pattern {k} of {node} has no motion path"));
         }
         self.color.set_path_pick(Some(PathPick {
-            clip: clip.id.clone(),
+            clip: clip.id,
             node,
             pattern: k as usize - 1,
         }));
@@ -178,7 +178,7 @@ impl Workspace {
             [f64::from(d.x / size.x), f64::from(d.y / size.y)]
         };
         let painter = ui.painter_at(resp.rect);
-        let picked = self.color.path_pick_on(&clip.id);
+        let picked = self.color.path_pick_on(clip.id);
         let paths = self.color.shown_paths(clip, comp);
         let hover = ui.input(|i| i.pointer.hover_pos());
         for (pick, path) in &paths {
@@ -384,7 +384,7 @@ impl Workspace {
         let (Some(pick), Some(p)) = (self.color.path_pick.clone(), self.project_shared()) else {
             return false;
         };
-        let Some(clip) = p.clip(&pick.clip) else {
+        let Some(clip) = p.clip(pick.clip) else {
             return false;
         };
         let comp = super::effects_page::stored_composition(clip);
@@ -428,7 +428,7 @@ impl Workspace {
     }
 
     pub(super) fn path_tools(&mut self, ui: &mut egui::Ui, clip: &Clip) {
-        if self.color.path_pick_on(&clip.id).is_none() {
+        if self.color.path_pick_on(clip.id).is_none() {
             return;
         }
         let tools = [
@@ -503,7 +503,7 @@ impl crate::color::effects_page::EffectsPage {
         self.path_pick = pick;
     }
 
-    fn path_pick_on(&self, clip: &str) -> Option<PathPick> {
+    fn path_pick_on(&self, clip: ClipId) -> Option<PathPick> {
         (self.path_pick.clone()).filter(|p| p.clip == clip)
     }
 
@@ -518,7 +518,7 @@ impl crate::color::effects_page::EffectsPage {
                     continue;
                 };
                 let pick = PathPick {
-                    clip: clip.id.clone(),
+                    clip: clip.id,
                     node: name.clone(),
                     pattern: k,
                 };

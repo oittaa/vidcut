@@ -10,7 +10,7 @@ use crate::shared::SharedVec;
 
 use super::clip_table::{Changed, ClipNo, ClipTable, OnRow, RowNo};
 use super::sequence::{self, Sequence};
-use super::{Clip, ClipMut, Inside, Marker, Placed, Track};
+use super::{Clip, ClipId, ClipMut, Inside, Marker, Placed, Track};
 
 #[derive(Debug, Clone)]
 pub struct Order {
@@ -385,12 +385,12 @@ impl<'a> TrackView<'a> {
         self.rows().rev().find_map(|row| row.under(t))
     }
 
-    pub fn clip(&self, id: &str) -> Option<&'a Clip> {
+    pub fn clip(&self, id: ClipId) -> Option<&'a Clip> {
         let no = self.table.find_on(id, self.head.clips.row)?;
         Some(self.table.get(no))
     }
 
-    pub fn index_of(&self, id: &str) -> Option<usize> {
+    pub fn index_of(&self, id: ClipId) -> Option<usize> {
         let no = self.table.find_on(id, self.head.clips.row)?;
         self.clips.place_of(no)
     }
@@ -418,7 +418,7 @@ impl<'a> TrackView<'a> {
         points
     }
 
-    pub fn layer_of(&self, id: &str) -> Option<(usize, usize)> {
+    pub fn layer_of(&self, id: ClipId) -> Option<(usize, usize)> {
         (self.head.layers.iter().enumerate()).find_map(|(k, order)| {
             let no = self.table.find_on(id, order.row)?;
             let at = Clips::of(self.table, order).place_of(no)?;
@@ -477,7 +477,7 @@ impl Tracks {
         self.iter().any(TrackView::has_clips)
     }
 
-    pub fn clip(&self, id: &str) -> Option<&Clip> {
+    pub fn clip(&self, id: ClipId) -> Option<&Clip> {
         let at = self.find(id)?;
         self.at(at.track).row(at.layer)?.get(at.clip)
     }
@@ -529,13 +529,13 @@ impl Tracks {
                     out.extend((a != b).then_some(Edited { was, now }));
                 }
                 (a, b) => {
-                    gone.extend(a.map(|a| (a.clip.id.as_str(), a)));
+                    gone.extend(a.map(|a| (a.clip.id, a)));
                     come.extend(b);
                 }
             }
         }
         for now in come {
-            let (was, now) = (gone.remove(now.clip.id.as_str()), Some(now));
+            let (was, now) = (gone.remove(&now.clip.id), Some(now));
             out.extend((was != now).then_some(Edited { was, now }));
         }
         out.extend((gone.into_values()).map(|was| Edited {
@@ -561,7 +561,7 @@ impl Tracks {
         out
     }
 
-    pub fn nos<'a>(&'a self, id: &'a str) -> impl Iterator<Item = ClipNo> + 'a {
+    pub fn nos(&self, id: ClipId) -> impl Iterator<Item = ClipNo> + '_ {
         self.table.all(id)
     }
 
@@ -603,18 +603,18 @@ impl Tracks {
         self.table.inside(placed.expect("a clip of the track").no)
     }
 
-    pub fn find(&self, id: &str) -> Option<ClipAt> {
+    pub fn find(&self, id: ClipId) -> Option<ClipAt> {
         let mut all = self.places_of(id);
         let first = all.next()?;
         let order = |at: &ClipAt| (at.layer, at.track, at.clip);
         Some(all.fold(first, |a, b| if order(&b) < order(&a) { b } else { a }))
     }
 
-    pub fn places_of<'a>(&'a self, id: &'a str) -> impl Iterator<Item = ClipAt> + 'a {
+    pub fn places_of(&self, id: ClipId) -> impl Iterator<Item = ClipAt> + '_ {
         self.table.all(id).filter_map(|no| self.place(no))
     }
 
-    pub fn only<'a>(&'a self, ids: impl IntoIterator<Item = &'a str>) -> Self {
+    pub fn only(&self, ids: impl IntoIterator<Item = ClipId>) -> Self {
         let mut places: Vec<ClipAt> = (ids.into_iter())
             .flat_map(|id| self.places_of(id))
             .collect();
@@ -652,7 +652,7 @@ impl Tracks {
         places
     }
 
-    pub fn following(&mut self, id: &str) -> Vec<ClipAt> {
+    pub fn following(&mut self, id: ClipId) -> Vec<ClipAt> {
         let clips = self.table.following(id);
         let mut places = self.places(clips);
         places.retain(|at| at.layer == 0);
@@ -1020,7 +1020,7 @@ impl RowMut<'_> {
         }
     }
 
-    pub fn take_ids<'a>(&mut self, ids: impl IntoIterator<Item = &'a str>) -> Vec<Clip> {
+    pub fn take_ids(&mut self, ids: impl IntoIterator<Item = ClipId>) -> Vec<Clip> {
         let row = self.order.row;
         let mut at: Vec<usize> = (ids.into_iter())
             .filter_map(|id| self.view().place_of(self.table.find_on(id, row)?))

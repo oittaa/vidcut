@@ -1,12 +1,13 @@
 use eframe::egui::{self, RichText};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use vidcut_commands::Page;
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::keyframes::{PictureValue, ease_of, eases};
 use vidcut_project::looks::{LookKind, Styled, TitleLook};
 use vidcut_project::model::{
-    Clip, Ease, EffectValue, KeyParam, Keyframe, LowerThirdLine, Title, TitleAlign, TitleAnchor,
-    TitleCase, TitleKind, TitleLine, TitlePart,
+    Clip, ClipId, Ease, EffectValue, KeyParam, Keyframe, LowerThirdLine, Title, TitleAlign,
+    TitleAnchor, TitleCase, TitleKind, TitleLine, TitlePart,
 };
 
 use super::looks::{Parts, Picker, ShapeFields, TextFields, Usual, kept_plain, plain};
@@ -125,7 +126,7 @@ impl LineFields {
 
 #[derive(Debug, Default)]
 pub(crate) struct TitleDialog {
-    clip: String,
+    clip: ClipId,
     size: [f64; 2],
     at: i64,
     kind: TitleKind,
@@ -170,9 +171,9 @@ const ALIGNS: [(TitleAlign, &str); 3] = [
 ];
 
 impl TitleDialog {
-    fn new(clip: &str, t: Option<&Title>, size: [f64; 2]) -> Self {
+    fn new(clip: ClipId, t: Option<&Title>, size: [f64; 2]) -> Self {
         let mut d = Self {
-            clip: clip.to_string(),
+            clip,
             size,
             kind: TitleKind::Text,
             align: TitleAlign::Left,
@@ -205,12 +206,12 @@ impl TitleDialog {
 }
 
 impl TitleDialog {
-    pub(crate) fn clip(&self) -> &str {
-        &self.clip
+    pub(crate) fn clip(&self) -> ClipId {
+        self.clip
     }
 
-    pub(crate) fn previewing(&self) -> Option<(String, Title)> {
-        self.shown.clone().map(|t| (self.clip.clone(), t))
+    pub(crate) fn previewing(&self) -> Option<(ClipId, Title)> {
+        self.shown.clone().map(|t| (self.clip, t))
     }
 
     pub(crate) fn text(&self) -> &str {
@@ -424,7 +425,7 @@ fn line_changes(params: &mut Value, t: &Title, stored: &Title, part: TitlePart) 
         || t.rotation != stored.rotation
 }
 
-fn changes(clip: &str, t: &Title, stored: &Title, at: i64) -> Vec<Value> {
+fn changes(clip: ClipId, t: &Title, stored: &Title, at: i64) -> Vec<Value> {
     let mut params = json!({ "clip": clip });
     if t.text != stored.text {
         params["text"] = json!(t.text);
@@ -472,12 +473,12 @@ fn commands(d: &TitleDialog, sends: Vec<Value>) -> Vec<Value> {
 }
 
 impl Workspace {
-    fn title_changes(&self, d: &TitleDialog) -> Option<(String, Vec<Value>, Title)> {
-        let c = self.project()?.clip(&d.clip)?;
+    fn title_changes(&self, d: &TitleDialog) -> Option<(ClipId, Vec<Value>, Title)> {
+        let c = self.project()?.clip(d.clip)?;
         let stored = sampled_at(c, c.title.as_ref()?, d.at);
         let t = title_of(d, &stored).ok()?;
-        let sends = commands(d, changes(&d.clip, &t, &stored, d.at));
-        (!sends.is_empty()).then(|| (d.clip.clone(), sends, t))
+        let sends = commands(d, changes(d.clip, &t, &stored, d.at));
+        (!sends.is_empty()).then_some((d.clip, sends, t))
     }
 
     fn title_key(
@@ -639,11 +640,11 @@ impl Workspace {
         self.inspector.adding_title = Some(Ask::send(&self.live, ctx, "titles.add", params));
     }
 
-    pub(crate) fn open_title(&mut self, id: &str) {
+    pub(crate) fn open_title(&mut self, id: ClipId) {
         self.show_title(id, true);
     }
 
-    pub(crate) fn show_title(&mut self, id: &str, focus: bool) {
+    pub(crate) fn show_title(&mut self, id: ClipId, focus: bool) {
         self.open_inspector();
         self.inspect_title(id, focus);
     }
@@ -657,7 +658,7 @@ impl Workspace {
         d.typed = true;
         let stored = self
             .project()
-            .and_then(|p| p.clip(&d.clip))
+            .and_then(|p| p.clip(d.clip))
             .and_then(|c| Some(sampled_at(c, c.title.as_ref()?, d.at)));
         if let Some(s) = stored {
             d.shown = title_of(&d, &s).ok().filter(|t| *t != s);
@@ -665,8 +666,8 @@ impl Workspace {
         self.inspector.title_dialog = Some(d);
     }
 
-    pub(super) fn inspect_title(&mut self, id: &str, focus: bool) {
-        if self.inspector.pinned.as_deref().is_some_and(|p| p != id) {
+    pub(super) fn inspect_title(&mut self, id: ClipId, focus: bool) {
+        if self.inspector.pinned.is_some_and(|p| p != id) {
             return;
         }
         self.close_cue_form();
@@ -698,7 +699,7 @@ impl Workspace {
             .and_then(|d| self.title_changes(&d))
         {
             self.send_title(sends);
-            self.title_landing(&clip, &t);
+            self.title_landing(clip, &t);
         }
     }
 
@@ -708,7 +709,7 @@ impl Workspace {
         };
         let stored = self
             .project()
-            .and_then(|p| p.clip(&d.clip))
+            .and_then(|p| p.clip(d.clip))
             .and_then(|c| Some(sampled_at(c, c.title.as_ref()?, d.at)));
         if d.dirty
             && let Some(mut s) = stored
@@ -723,14 +724,14 @@ impl Workspace {
                     sent = true;
                 }
             }
-            let sends = commands(&d, changes(&d.clip, &t, &s, d.at));
+            let sends = commands(&d, changes(d.clip, &t, &s, d.at));
             d.fade = None;
             if !sends.is_empty() {
                 self.send_title(sends);
                 sent = true;
             }
             if sent {
-                self.title_landing(&d.clip, &t);
+                self.title_landing(d.clip, &t);
             } else {
                 d.loaded = false;
             }
@@ -754,9 +755,8 @@ impl Workspace {
             self.inspector.adding_title = None;
             match result {
                 Ok(r) => {
-                    if let Some(id) = r.result["clip"].as_str() {
-                        let id = id.to_string();
-                        self.open_title(&id);
+                    if let Ok(id) = ClipId::deserialize(&r.result["clip"]) {
+                        self.open_title(id);
                     }
                 }
                 Err(e) => self.say(format!("Add Title: {}", e.message)),
@@ -773,7 +773,7 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return false;
         };
-        let found = p.find_clip(&d.clip).and_then(|(t, c)| {
+        let found = p.find_clip(d.clip).and_then(|(t, c)| {
             let clip = p.tracks.at(t).clips.at(c);
             Some((p.tracks.at(t), clip, clip.title.as_ref()?))
         });
@@ -1076,13 +1076,13 @@ impl Workspace {
         {
             match title_of(&d, s) {
                 Ok(t) => {
-                    let sends = commands(&d, changes(&d.clip, &t, s, d.at));
+                    let sends = commands(&d, changes(d.clip, &t, s, d.at));
                     d.fade = None;
                     if sends.is_empty() {
                         d.loaded = false;
                     } else {
                         self.send_title(sends);
-                        self.title_landing(&d.clip, &t);
+                        self.title_landing(d.clip, &t);
                     }
                     d.dirty = false;
                     d.error.clear();
@@ -1137,7 +1137,7 @@ mod tests {
         stored.style.size = Some(100.0 / 1080.0);
         stored.style.size_in_points = true;
 
-        let mut dialog = TitleDialog::new("c1", Some(&stored), [1920.0, 1080.0]);
+        let mut dialog = TitleDialog::new(ClipId::new(1), Some(&stored), [1920.0, 1080.0]);
         dialog.text = "Edited".to_string();
         let edited = title_of(&dialog, &stored).unwrap();
         assert!(edited.style.size_in_points);

@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use vidcut_commands::{EditTool, Page};
-use vidcut_project::model::{Ease, MAIN, Project, TrackKind, USUAL_X_LEVEL, USUAL_X_POINT};
+use vidcut_project::model::{ClipId, Ease, MAIN, Project, TrackKind, USUAL_X_LEVEL, USUAL_X_POINT};
 use vidcut_project::shortcuts::Action;
 
 use super::edit_points::{
@@ -44,7 +44,7 @@ impl Workspace {
             alone: !self.linked_selection(),
             edit_page: self.desk.page == Page::Edit,
             ripple: self.trim_ripple(),
-            selected: [&self.snap.selection.clips, &self.snap.selection.cues],
+            selected: (&self.snap.selection.clips, &self.snap.selection.cues),
         }
     }
 
@@ -95,8 +95,7 @@ impl Workspace {
             let t = p.track(&r.track)?;
             let (at, end) = geometry::fade_edge_at(p, t, &scale, &r.rect, press)?;
             let x = geometry::track_transition(p, t, at)?;
-            let sound = t.kind == TrackKind::Audio
-                || bridge::ask().sound_paired(p, x.from.as_deref(), x.to.as_deref());
+            let sound = t.kind == TrackKind::Audio || bridge::ask().sound_paired(p, x.from, x.to);
             Some((r.track.clone(), at, end, x.clone(), sound))
         }) {
             if let Some(t) = TrackRef::of(&track) {
@@ -166,22 +165,18 @@ impl Workspace {
                 return;
             }
             if let Some((_, acted)) = &mut self.timeline.rate_stretch_hold {
-                let stretch = match &hit {
+                let stretch = match hit {
                     Hit::Edge(clip, edge) => p
                         .clip(clip)
                         .filter(|c| lookup::speed::paced(p, c))
                         .map(|c| {
-                            let from = if *edge == Edge::Head {
-                                c.start
-                            } else {
-                                c.end()
-                            };
-                            (clip.clone(), *edge, from)
+                            let from = if edge == Edge::Head { c.start } else { c.end() };
+                            (clip, edge, from)
                         }),
                     Hit::Roll { outgoing, .. } => p
                         .clip(outgoing)
                         .filter(|c| lookup::speed::paced(p, c))
-                        .map(|c| (outgoing.clone(), Edge::Tail, c.end())),
+                        .map(|c| (outgoing, Edge::Tail, c.end())),
                     _ => None,
                 };
                 if let Some((clip, edge, from)) = stretch {
@@ -202,14 +197,14 @@ impl Workspace {
             match hit {
                 Hit::Edge(clip, edge) => Gesture::Trim {
                     from: p
-                        .clip(&clip)
+                        .clip(clip)
                         .map_or(0, |c| if edge == Edge::Head { c.start } else { c.end() }),
                     ripple,
                     clip,
                     edge,
                 },
                 Hit::Roll { outgoing, .. } => Gesture::Roll {
-                    from: p.clip(&outgoing).map_or(0, |c| c.end()),
+                    from: p.clip(outgoing).map_or(0, |c| c.end()),
                     outgoing,
                 },
                 Hit::Slip(clip) => Gesture::Slip {
@@ -220,7 +215,7 @@ impl Workspace {
                     },
                 },
                 Hit::AudioEdit { clip, edge } => Gesture::AudioRoll {
-                    from: audio_edge(p, &clip, edge).unwrap_or(0),
+                    from: audio_edge(p, clip, edge).unwrap_or(0),
                     clip,
                     edge,
                 },
@@ -232,7 +227,7 @@ impl Workspace {
                         }
                         self.snap.selection.clips.to_vec()
                     } else {
-                        vec![clip.clone()]
+                        vec![clip]
                     };
                     Gesture::Slide {
                         room: bridge::ask().slide_room(p, &clips, !self.linked_selection()),
@@ -253,11 +248,11 @@ impl Workspace {
                         );
                         vec![id]
                     };
-                    clips.sort_by_key(|c| p.any_clip(c).map_or(0, |c| c.start));
-                    let start = (clips.first().and_then(|c| p.any_clip(c))).map_or(0, |c| c.start);
+                    clips.sort_by_key(|&c| p.any_clip(c).map_or(0, |c| c.start));
+                    let start = (clips.first().and_then(|&c| p.any_clip(c))).map_or(0, |c| c.start);
                     let len = clips
                         .iter()
-                        .filter_map(|c| p.any_clip(c))
+                        .filter_map(|&c| p.any_clip(c))
                         .map(|c| c.duration)
                         .sum();
                     let gap = self.desk.page == Page::Edit;
@@ -301,12 +296,12 @@ impl Workspace {
     pub(super) fn volume_gesture(
         &self,
         p: &Project,
-        clip: String,
+        clip: ClipId,
         band: Rect,
         press: Pos2,
         at: f64,
     ) -> Gesture {
-        let sounding = |id: &String| {
+        let sounding = |id: ClipId| {
             p.find_clip(id).is_some_and(|(ti, ci)| {
                 !p.tracks.at(ti).locked && p.tracks.at(ti).clips[ci].audio.is_some()
             })
@@ -316,13 +311,13 @@ impl Workspace {
                 .selection
                 .clips
                 .iter()
-                .filter(|id| sounding(id))
-                .cloned()
+                .copied()
+                .filter(|&id| sounding(id))
                 .collect()
         } else {
-            vec![clip.clone()]
+            vec![clip]
         };
-        let gain = p.clip(&clip).and_then(|c| c.gain_at(at)).unwrap_or(0.0);
+        let gain = p.clip(clip).and_then(|c| c.gain_at(at)).unwrap_or(0.0);
         Gesture::Volume {
             clips,
             clip,
@@ -340,7 +335,7 @@ impl Workspace {
         scale: &Scale,
         pos: Pos2,
         upper: bool,
-    ) -> Option<(String, geometry::OnElastic)> {
+    ) -> Option<(ClipId, geometry::OnElastic)> {
         if upper || self.desk.page != Page::Audio {
             return None;
         }
@@ -349,9 +344,9 @@ impl Workspace {
         geometry::elastic_target(t, scale, &r.rect, pos, self.timeline.elastic_clip(p))
     }
 
-    pub(crate) fn show_elastic(&mut self, clip: Option<String>) -> Result<(), String> {
+    pub(crate) fn show_elastic(&mut self, clip: Option<ClipId>) -> Result<(), String> {
         let p = self.project().ok_or("Open a project first")?;
-        if let Some(id) = &clip {
+        if let Some(id) = clip {
             let c = p.clip(id).ok_or_else(|| format!("there is no clip {id}"))?;
             if !geometry::elastic(c) {
                 return Err(format!("{id} has Elastic Wave off"));
@@ -397,7 +392,7 @@ impl Workspace {
         scale: &Scale,
         pos: Pos2,
         upper: bool,
-    ) -> Option<(String, geometry::OnFade)> {
+    ) -> Option<(ClipId, geometry::OnFade)> {
         if upper || !self.fades_shown() {
             return None;
         }
@@ -828,10 +823,10 @@ impl Workspace {
         }
         if resp.secondary_clicked()
             && self.timeline.elastic_key.is_none()
-            && let Some((clip, f)) = key_hit.clone()
+            && let Some((clip, f)) = key_hit
         {
-            if !self.timeline.keys.contains(&(clip.clone(), f)) {
-                self.timeline.keys = vec![(clip.clone(), f)];
+            if !self.timeline.keys.contains(&(clip, f)) {
+                self.timeline.keys = vec![(clip, f)];
             }
             self.timeline.key_menu = Some((upper, clip, f));
             self.timeline.clip_menu = None;
@@ -867,8 +862,8 @@ impl Workspace {
                     Hit::Clip(id) | Hit::Slip(id) | Hit::Edge(id, _) => Some(id),
                     _ => None,
                 };
-                if let Some(id) = &id
-                    && !self.snap.selection.clips.contains(id)
+                if let Some(id) = id
+                    && !self.snap.selection.clips.contains(&id)
                 {
                     self.send("selection.set", json!({ "clips": [id], "cues": [] }));
                 }
@@ -893,19 +888,19 @@ impl Workspace {
         {
             self.timeline.transition_menu = None;
         }
-        if let Some((on_upper, clip, f)) = self.timeline.key_menu.clone()
+        if let Some((on_upper, clip, f)) = self.timeline.key_menu
             && on_upper == upper
             && resp
-                .context_menu(|ui| self.key_menu(ui, p, &clip, f))
+                .context_menu(|ui| self.key_menu(ui, p, clip, f))
                 .is_none()
         {
             self.timeline.key_menu = None;
         }
-        if let Some((on_upper, id)) = self.timeline.clip_menu.clone()
+        if let Some((on_upper, id)) = self.timeline.clip_menu
             && on_upper == upper
         {
             let shown = p
-                .clip(&id)
+                .clip(id)
                 .cloned()
                 .and_then(|c| resp.context_menu(|ui| self.clip_menu(ui, &c)));
             if shown.is_none() {
@@ -976,7 +971,7 @@ impl Workspace {
                 };
                 let key = if falling { "fade_out" } else { "fade_in" };
                 let faded = p
-                    .clip(&clip)
+                    .clip(clip)
                     .and_then(|c| c.audio.as_ref())
                     .is_some_and(|a| {
                         if falling {
@@ -999,16 +994,16 @@ impl Workspace {
             } else if let Some((track, at)) = faded {
                 self.select_transition(track, at);
                 self.open_inspector();
-            } else if let Hit::Clip(id) | Hit::Slip(id) = &what
+            } else if let Hit::Clip(id) | Hit::Slip(id) = what
                 && p.clip(id).is_some_and(|c| c.title.is_some())
             {
                 self.open_title(id);
-            } else if let Hit::Roll { outgoing, .. } | Hit::Edge(outgoing, Edge::Tail) = &what
+            } else if let Hit::Roll { outgoing, .. } | Hit::Edge(outgoing, Edge::Tail) = what
                 && let Some(c) = p.clip(outgoing)
                 && let Some(track) = TrackRef::of_clip(p, outgoing)
             {
                 self.open_trim_editor(c.end(), track);
-            } else if let Hit::Clip(id) | Hit::Slip(id) = &what
+            } else if let Hit::Clip(id) | Hit::Slip(id) = what
                 && self.desk.page == Page::Edit
                 && let Some(c) = p
                     .clip(id)
@@ -1018,14 +1013,14 @@ impl Workspace {
             {
                 let c = c.clone();
                 self.open_takes(&c);
-            } else if let Hit::Clip(id) | Hit::Slip(id) = &what
+            } else if let Hit::Clip(id) | Hit::Slip(id) = what
                 && self.desk.page == Page::Edit
                 && ui.input(|i| i.modifiers.alt)
                 && p.clip(id)
                     .is_some_and(|c| c.compound.is_some() || !c.is_generator())
             {
                 self.send("viewer.match_frame", json!({ "clip": id }));
-            } else if let Hit::Clip(id) | Hit::Slip(id) = &what
+            } else if let Hit::Clip(id) | Hit::Slip(id) = what
                 && self.desk.page == Page::Edit
                 && p.clip(id).is_some_and(|c| {
                     !c.is_generator()
@@ -1057,7 +1052,7 @@ impl Workspace {
             }
             match on_volume(pos) {
                 Some((clip, geometry::OnVolume::Line)) if mods.alt => {
-                    self.add_key(p, &clip, scale.under(pos.x));
+                    self.add_key(p, clip, scale.under(pos.x));
                     return;
                 }
                 Some((clip, geometry::OnVolume::Key(f))) => {
@@ -1068,7 +1063,7 @@ impl Workspace {
                 _ => self.timeline.keys.clear(),
             }
             if self.edit_tool() == Some(EditTool::Blade)
-                && let Hit::Clip(id) | Hit::Slip(id) | Hit::Edge(id, _) = &what
+                && let Hit::Clip(id) | Hit::Slip(id) | Hit::Edge(id, _) = what
             {
                 if let Some(at) = blade_at(p, id, &scale, pos.x, self.blade_snap()) {
                     self.send("edit.split", json!({ "at": at, "clips": [id] }));
@@ -1078,7 +1073,7 @@ impl Workspace {
                 }
                 return;
             }
-            match &what {
+            match what {
                 Hit::Clip(id) | Hit::Slip(id) => self.click_clip(id, mods, p),
                 Hit::Edge(..) | Hit::Roll { .. } | Hit::AudioEdit { .. } => {
                     if let Some(e) = hit_edit(p, &what) {
@@ -1120,17 +1115,17 @@ impl Workspace {
         }
     }
 
-    pub(super) fn add_key(&mut self, p: &Project, clip: &str, at: i64) {
+    pub(super) fn add_key(&mut self, p: &Project, clip: ClipId, at: i64) {
         let Some(c) = p.clip(clip).filter(|c| c.sounds_at(at)) else {
             return;
         };
         self.send("keyframes.add", json!({ "clips": [clip], "at": at }));
-        self.timeline.keys = vec![(clip.to_string(), c.content_at(at))];
+        self.timeline.keys = vec![(clip, c.content_at(at))];
     }
 
-    pub(super) fn line_keys(&self, p: &Project) -> Option<(String, Vec<i64>)> {
-        let (last, _) = self.timeline.keys.last()?;
-        self.chosen_keys(p).into_iter().find(|(id, _)| id == last)
+    pub(super) fn line_keys(&self, p: &Project) -> Option<(ClipId, Vec<i64>)> {
+        let &(last, _) = self.timeline.keys.last()?;
+        self.chosen_keys(p).into_iter().find(|(id, _)| *id == last)
     }
 
     pub(crate) fn copy_line_keys(&mut self, cut: bool) -> bool {
@@ -1155,7 +1150,7 @@ impl Workspace {
     }
 
     pub(crate) fn paste_line_keys(&mut self) -> bool {
-        let Some(from) = self.timeline.keys_copied.clone() else {
+        let Some(from) = self.timeline.keys_copied else {
             return false;
         };
         if self.snap.key_clipboard == 0 || !self.volume_shown() {
@@ -1166,26 +1161,26 @@ impl Workspace {
         };
         let clip = match self.line_keys(&p) {
             Some((clip, _)) => clip,
-            None if p.clip(&from).is_some() => from,
+            None if p.clip(from).is_some() => from,
             None => return false,
         };
         self.send("keyframes.paste", json!({ "clips": [clip] }));
         true
     }
 
-    pub(super) fn chosen_keys(&self, p: &Project) -> Vec<(String, Vec<i64>)> {
-        let mut out: Vec<(String, Vec<i64>)> = Vec::new();
-        for (id, f) in self.timeline.keys.iter().filter(|_| self.volume_shown()) {
+    pub(super) fn chosen_keys(&self, p: &Project) -> Vec<(ClipId, Vec<i64>)> {
+        let mut out: Vec<(ClipId, Vec<i64>)> = Vec::new();
+        for &(id, f) in self.timeline.keys.iter().filter(|_| self.volume_shown()) {
             let there = p
                 .clip(id)
                 .and_then(|c| c.audio.as_ref())
-                .is_some_and(|a| a.gain_keys.iter().any(|k| k.frame == *f));
+                .is_some_and(|a| a.gain_keys.iter().any(|k| k.frame == f));
             if !there {
                 continue;
             }
-            match out.iter_mut().find(|(c, _)| c == id) {
-                Some((_, v)) => v.push(*f),
-                None => out.push((id.clone(), vec![*f])),
+            match out.iter_mut().find(|(c, _)| *c == id) {
+                Some((_, v)) => v.push(f),
+                None => out.push((id, vec![f])),
             }
         }
         out
@@ -1236,7 +1231,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn key_menu(&mut self, ui: &mut egui::Ui, p: &Project, clip: &str, frame: i64) {
+    pub(super) fn key_menu(&mut self, ui: &mut egui::Ui, p: &Project, clip: ClipId, frame: i64) {
         let Some(keys) = p
             .clip(clip)
             .and_then(|c| c.audio.as_ref())
@@ -1280,7 +1275,7 @@ impl Workspace {
         let times = self.grade_key_times().unwrap_or_else(|| {
             let mut times: Vec<i64> = (self.snap.selection.clips.iter())
                 .filter(|_| self.volume_shown())
-                .filter_map(|id| p.clip(id))
+                .filter_map(|&id| p.clip(id))
                 .flat_map(|c| {
                     let keys = c.audio.as_ref().map_or(&[][..], |a| &a.gain_keys[..]);
                     keys.iter()
@@ -1306,21 +1301,21 @@ impl Workspace {
 }
 
 impl crate::timeline::TimelineView {
-    pub(super) fn key_gesture(&self, p: &Project, clip: String, frame: i64) -> Gesture {
-        let pressed = (clip.clone(), frame);
+    pub(super) fn key_gesture(&self, p: &Project, clip: ClipId, frame: i64) -> Gesture {
+        let pressed = (clip, frame);
         let keys = if self.keys.contains(&pressed) {
             self.keys
                 .iter()
-                .filter(|(id, f)| {
+                .filter(|&&(id, f)| {
                     p.find_clip(id).is_some_and(|(ti, ci)| {
                         let c = p.tracks.at(ti).clips.at(ci);
                         !p.tracks.at(ti).locked
                             && c.audio
                                 .as_ref()
-                                .is_some_and(|a| a.gain_keys.iter().any(|k| k.frame == *f))
+                                .is_some_and(|a| a.gain_keys.iter().any(|k| k.frame == f))
                     })
                 })
-                .cloned()
+                .copied()
                 .collect()
         } else {
             vec![pressed]
@@ -1333,38 +1328,35 @@ impl crate::timeline::TimelineView {
         }
     }
 
-    pub(crate) fn elastic_clip(&self, p: &Project) -> Option<&str> {
+    pub(crate) fn elastic_clip(&self, p: &Project) -> Option<ClipId> {
         let (timeline, clip) = self.elastic_view.as_ref()?;
-        (p.open_id() == Some(timeline.as_str())).then_some(clip.as_str())
+        (p.open_id() == Some(timeline.as_str())).then_some(*clip)
     }
 
-    pub(super) fn view_elastic(&mut self, p: &Project, clip: Option<&str>) {
-        self.elastic_view = p
-            .open_id()
-            .zip(clip)
-            .map(|(t, c)| (t.to_string(), c.to_string()));
+    pub(super) fn view_elastic(&mut self, p: &Project, clip: Option<ClipId>) {
+        self.elastic_view = p.open_id().zip(clip).map(|(t, c)| (t.to_string(), c));
     }
 
     pub(super) fn click_key(
         &mut self,
         p: &Project,
-        clip: String,
+        clip: ClipId,
         frame: i64,
         mods: egui::Modifiers,
     ) {
         let key = (clip, frame);
         if mods.shift
             && !mods.command
-            && let Some(from) = self.keys.last().filter(|a| a.0 == key.0).cloned()
+            && let Some(from) = self.keys.last().filter(|a| a.0 == key.0).copied()
         {
             let (lo, hi) = (from.1.min(frame), from.1.max(frame));
             let frames: Vec<i64> = p
-                .clip(&key.0)
+                .clip(key.0)
                 .and_then(|c| c.audio.as_ref())
                 .map(|a| a.gain_keys.iter().map(|k| k.frame).collect())
                 .unwrap_or_default();
             for f in frames.into_iter().filter(|f| (lo..=hi).contains(f)) {
-                let k = (key.0.clone(), f);
+                let k = (key.0, f);
                 if !self.keys.contains(&k) {
                     self.keys.push(k);
                 }

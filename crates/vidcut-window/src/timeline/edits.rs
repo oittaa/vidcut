@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{Value, json};
 use vidcut_commands::Request;
-use vidcut_project::model::Project;
+use vidcut_project::model::{ClipId, Project};
 
 use crate::bridge;
 use crate::workspace;
@@ -19,7 +19,7 @@ pub(crate) enum Ripple {
 }
 
 impl Ripple {
-    pub(super) fn rippling(self, p: &Project, clip: &str) -> bool {
+    pub(super) fn rippling(self, p: &Project, clip: ClipId) -> bool {
         match self {
             Self::Setting => p.settings.ripple_on && ripples(p, clip),
             Self::Off => false,
@@ -45,13 +45,13 @@ fn edge_name(edge: Edge) -> &'static str {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Cut {
-    Roll(String),
-    Audio(String),
-    AudioHead(String),
-    Tail(String),
-    Head(String),
-    GapTail(String),
-    GapHead(String),
+    Roll(ClipId),
+    Audio(ClipId),
+    AudioHead(ClipId),
+    Tail(ClipId),
+    Head(ClipId),
+    GapTail(ClipId),
+    GapHead(ClipId),
 }
 
 impl Cut {
@@ -66,17 +66,17 @@ impl Cut {
         let out = t.clips.ending(e.at);
         let inc = t.clips.starting(e.at);
         Some(match (e.side, out, inc) {
-            (Side::Both, Some(o), Some(_)) => Self::Roll(o.id.clone()),
-            (Side::Both, Some(o), None) => Self::GapTail(o.id.clone()),
-            (Side::Both, None, Some(i)) => Self::GapHead(i.id.clone()),
-            (Side::Out, Some(o), _) => Self::Tail(o.id.clone()),
-            (Side::In, _, Some(i)) => Self::Head(i.id.clone()),
+            (Side::Both, Some(o), Some(_)) => Self::Roll(o.id),
+            (Side::Both, Some(o), None) => Self::GapTail(o.id),
+            (Side::Both, None, Some(i)) => Self::GapHead(i.id),
+            (Side::Out, Some(o), _) => Self::Tail(o.id),
+            (Side::In, _, Some(i)) => Self::Head(i.id),
             _ => return None,
         })
     }
 
-    pub(super) fn clip(&self) -> &str {
-        match self {
+    pub(super) fn clip(&self) -> ClipId {
+        match *self {
             Self::Roll(id)
             | Self::Audio(id)
             | Self::AudioHead(id)
@@ -97,8 +97,8 @@ impl Cut {
 
     fn as_trim(&self, ripple: Ripple) -> Option<Self> {
         match self {
-            Self::GapTail(id) if ripple == Ripple::Setting => Some(Self::Tail(id.clone())),
-            Self::GapHead(id) if ripple == Ripple::Setting => Some(Self::Head(id.clone())),
+            Self::GapTail(id) if ripple == Ripple::Setting => Some(Self::Tail(*id)),
+            Self::GapHead(id) if ripple == Ripple::Setting => Some(Self::Head(*id)),
             _ => None,
         }
     }
@@ -134,8 +134,8 @@ impl Cut {
     pub(super) fn at(&self, p: &Project) -> Option<i64> {
         let c = p.clip(self.clip())?;
         Some(match self {
-            Self::Audio(id) => audio_edge(p, id, Edge::Tail)?,
-            Self::AudioHead(id) => audio_edge(p, id, Edge::Head)?,
+            Self::Audio(id) => audio_edge(p, *id, Edge::Tail)?,
+            Self::AudioHead(id) => audio_edge(p, *id, Edge::Head)?,
             Self::Head(_) | Self::GapHead(..) => c.start,
             Self::Roll(_) | Self::Tail(_) | Self::GapTail(..) => c.end(),
         })
@@ -168,7 +168,7 @@ impl Plan {
         };
         let first = resolved(&lead)?;
         let mut cuts = Vec::new();
-        let mut tied: HashSet<String> = HashSet::new();
+        let mut tied: HashSet<ClipId> = HashSet::new();
         for e in edits {
             let c = resolved(e)?;
             if c.rolls() != first.rolls() && !c.by_gap() && !first.by_gap() {
@@ -177,7 +177,7 @@ impl Plan {
                 ));
             }
             if !alone {
-                if tied.contains(c.clip()) {
+                if tied.contains(&c.clip()) {
                     continue;
                 }
                 tied.extend(p.tied(c.clip()));
@@ -235,20 +235,20 @@ impl Plan {
             .collect()
     }
 
-    pub(super) fn clips(&self, p: &Project) -> Vec<String> {
+    pub(super) fn clips(&self, p: &Project) -> Vec<ClipId> {
         self.cuts
             .iter()
             .flat_map(|(_, c, _)| match c {
                 Cut::Tail(id) | Cut::Head(id) | Cut::GapTail(id) | Cut::GapHead(id) => {
-                    vec![id.clone()]
+                    vec![*id]
                 }
                 Cut::Roll(id) => {
-                    let incoming = p.find_clip(id).and_then(|(ti, ci)| {
+                    let incoming = p.find_clip(*id).and_then(|(ti, ci)| {
                         let clips = p.tracks.at(ti).clips;
                         let next = clips.starting(clips.at(ci).end());
-                        next.map(|x| x.id.clone())
+                        next.map(|x| x.id)
                     });
-                    std::iter::once(id.clone()).chain(incoming).collect()
+                    std::iter::once(*id).chain(incoming).collect()
                 }
                 Cut::Audio(_) | Cut::AudioHead(_) => Vec::new(),
             })
@@ -283,10 +283,10 @@ fn frames(trims: &[Trim], ripple: Ripple) -> Option<Vec<Vec<&Trim>>> {
     Some(out)
 }
 
-fn edges(group: &[&Trim]) -> Vec<(String, Edge)> {
+fn edges(group: &[&Trim]) -> Vec<(ClipId, Edge)> {
     group
         .iter()
-        .filter_map(|(_, c, _)| Some((c.clip().to_string(), c.edge()?)))
+        .filter_map(|(_, c, _)| Some((c.clip(), c.edge()?)))
         .collect()
 }
 

@@ -10,7 +10,7 @@ use vidcut_edit::validate;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::folder::Folder;
 use vidcut_project::model::{
-    Clip, ImageSequence, Media, MediaInfo, MediaNo, Project, Proxy, VideoInfo,
+    Clip, ClipId, ImageSequence, Media, MediaInfo, MediaNo, Project, Proxy, VideoInfo,
 };
 use vidcut_project::time::{Rational, TimeContext};
 
@@ -489,7 +489,7 @@ pub(super) fn adopt_size(p: &mut Project, v: &VideoInfo) {
     p.settings.set_size(width, height);
 }
 
-pub(super) fn ready_retimes(env: &dyn Env, p: &Project, ids: &[String]) -> Result<()> {
+pub(super) fn ready_retimes(env: &dyn Env, p: &Project, ids: &[ClipId]) -> Result<()> {
     for r in ops::ai_retimes(p, ids) {
         env.interpolator(r, true)?;
     }
@@ -717,7 +717,7 @@ pub(super) fn raw_target(
     p: &Project,
     clip: Option<&ClipRef>,
     playhead: Option<i64>,
-) -> Result<String> {
+) -> Result<ClipId> {
     match clip {
         Some(r) => resolve_clip(p, r, playhead),
         None => {
@@ -731,17 +731,17 @@ pub(super) fn raw_targets(
     p: &Project,
     clips: Option<&OneOrMany<ClipRef>>,
     playhead: Option<i64>,
-) -> Result<Vec<String>> {
+) -> Result<Vec<ClipId>> {
     match clips {
         Some(refs) => resolve_clips(p, &refs.to_vec(), playhead),
         None => Ok(vec![raw_target(p, None, playhead)?]),
     }
 }
 
-pub(super) fn clip_raw_media<'a>(
-    p: &'a Project,
-    id: &str,
-) -> Result<(&'a Clip, &'a Media, &'a vidcut_project::camera_raw::RawInfo)> {
+pub(super) fn clip_raw_media(
+    p: &Project,
+    id: ClipId,
+) -> Result<(&Clip, &Media, &vidcut_project::camera_raw::RawInfo)> {
     let clip = p
         .clip(id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
@@ -762,7 +762,7 @@ pub(super) fn clip_raw_media<'a>(
     Ok((clip, media, info))
 }
 
-pub(super) fn raw_get_clip(p: &Project, id: &str) -> Result<Value> {
+pub(super) fn raw_get_clip(p: &Project, id: ClipId) -> Result<Value> {
     let (clip, media, info) = clip_raw_media(p, id)?;
     let resolved = vidcut_project::camera_raw::ResolvedCameraRaw::resolve(
         &p.settings.camera_raw,
@@ -786,7 +786,7 @@ pub(super) fn raw_get_clip(p: &Project, id: &str) -> Result<Value> {
 
 pub(super) fn raw_set_clip(
     p: &mut Project,
-    id: &str,
+    id: ClipId,
     edits: &vidcut_project::camera_raw::ClipRawChange,
 ) -> Result<()> {
     let (clip, _, info) = clip_raw_media(p, id)?;
@@ -799,7 +799,7 @@ pub(super) fn raw_set_clip(
     Ok(())
 }
 
-pub(super) fn raw_reset_clip(p: &mut Project, id: &str) -> Result<()> {
+pub(super) fn raw_reset_clip(p: &mut Project, id: ClipId) -> Result<()> {
     let _ = clip_raw_media(p, id)?;
     let (ti, ci) = p
         .find_clip(id)
@@ -810,7 +810,7 @@ pub(super) fn raw_reset_clip(p: &mut Project, id: &str) -> Result<()> {
 
 pub(super) fn raw_sidecar(
     p: &mut Project,
-    id: &str,
+    id: ClipId,
     action: vidcut_commands::SidecarAction,
     env: &dyn Env,
     dry_run: bool,

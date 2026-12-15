@@ -5,11 +5,11 @@ use vidcut_project::model::KeyParam;
 use vidcut_project::time::TimeSpec;
 
 use crate::OneOrMany;
-use crate::types::ClipRef;
+use crate::types::HolderRef;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct KeyframesPick {
-    pub clips: OneOrMany<ClipRef>,
+    pub clips: OneOrMany<HolderRef>,
     #[serde(default)]
     pub param: KeyParam,
     #[serde(default)]

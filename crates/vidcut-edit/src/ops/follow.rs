@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use vidcut_project::model::{Clip, MAIN, Project, TrackKind};
+use vidcut_project::model::{Clip, ClipId, MAIN, Project, TrackKind};
 
 use super::{linked, split_one, subtitles, tracks};
 use vidcut_project::lookup::main_index;
@@ -136,7 +136,7 @@ impl<'a> Homes<'a> {
     }
 }
 
-fn land(p: &mut Project, place: impl Fn(usize, usize, i64) -> Option<i64>) -> HashSet<String> {
+fn land(p: &mut Project, place: impl Fn(usize, usize, i64) -> Option<i64>) -> HashSet<ClipId> {
     let homes = Homes::new(p);
     let mut changes: Vec<(usize, usize, Option<i64>)> = Vec::new();
     for &ti in &homes.rows[1..] {
@@ -158,7 +158,7 @@ fn land(p: &mut Project, place: impl Fn(usize, usize, i64) -> Option<i64>) -> Ha
                 if start < 0 {
                     row.edit(ci).move_head(-start);
                 }
-                moved.insert(row.view().at(ci).id.clone());
+                moved.insert(row.view().at(ci).id);
             }
             None => drop(p.tracks.clips_mut(ti).remove(ci)),
         }
@@ -166,7 +166,7 @@ fn land(p: &mut Project, place: impl Fn(usize, usize, i64) -> Option<i64>) -> Ha
     moved
 }
 
-pub(super) fn carry(p: &mut Project, place: impl Fn(Rider, i64) -> Option<i64>) -> HashSet<String> {
+pub(super) fn carry(p: &mut Project, place: impl Fn(Rider, i64) -> Option<i64>) -> HashSet<ClipId> {
     let mut sound = p.tracks_of(TrackKind::Audio);
     sound.retain(|&ti| !p.tracks.at(ti).locked);
     let moved = land(p, |ti, _, x| match sound.contains(&ti) {
@@ -232,7 +232,7 @@ fn move_later_markers(p: &mut Project, old_end: i64, by: i64) {
     p.markers = stayed.into();
 }
 
-pub(crate) fn settle(p: &mut Project, moved: &HashSet<String>) {
+pub(crate) fn settle(p: &mut Project, moved: &HashSet<ClipId>) {
     for kind in [TrackKind::Video, TrackKind::Audio] {
         let mut k = 0;
         while k < p.tracks_of(kind).len() {

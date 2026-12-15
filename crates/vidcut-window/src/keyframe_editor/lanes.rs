@@ -11,8 +11,8 @@ use vidcut_project::model::{
 };
 
 use super::model::{
-    Axis, GROUPS, Group, HIT, Lane, Plot, Shift, Shown, TimeMap, effect_name, group_of, is_cue,
-    paired, speed_keys, takes_speed,
+    Axis, GROUPS, Group, HIT, Holder, Lane, Plot, Shift, Shown, TimeMap, effect_name, group_of,
+    is_cue, paired, speed_keys, takes_speed,
 };
 use vidcut_project::lookup::picture::has_picture;
 
@@ -194,7 +194,7 @@ pub(super) fn clip_band(map: TimeMap, clip: &Clip, rect: Rect) -> Rect {
     Rect::from_x_y_ranges(a..=b.max(a), rect.y_range())
 }
 
-pub(super) fn lanes_of(p: Option<&Project>, clip: &Clip, keyed_only: bool) -> Vec<Lane> {
+pub(super) fn lanes_of(p: Option<&Project>, clip: &Holder, keyed_only: bool) -> Vec<Lane> {
     let mut out = Vec::new();
     if let Some(Generator::FourColorGradient(g)) = &clip.generator {
         for (param, axis) in [
@@ -267,7 +267,7 @@ pub(super) fn lanes_of(p: Option<&Project>, clip: &Clip, keyed_only: bool) -> Ve
         }
     }
     let speed = speed_keys(clip);
-    if takes_speed(p, clip) && (!keyed_only || !speed.is_empty()) {
+    if !is_cue(clip) && takes_speed(p, clip) && (!keyed_only || !speed.is_empty()) {
         out.push(Lane {
             param: KeyParam::RetimeFrame,
             keys: retime_frame_keys(clip),
@@ -302,7 +302,7 @@ pub(super) fn lanes_of(p: Option<&Project>, clip: &Clip, keyed_only: bool) -> Ve
 
 pub(super) fn filter_lanes(
     p: Option<&Project>,
-    clip: &Clip,
+    clip: &Holder,
     filter: KeyframeFilter,
     picked: &[KeyParam],
 ) -> Vec<Lane> {
@@ -332,7 +332,7 @@ impl ParamMenu {
     }
 }
 
-pub(super) fn param_menu<C: Borrow<Clip>>(
+pub(super) fn param_menu<C: Borrow<Holder>>(
     p: Option<&Project>,
     clips: impl IntoIterator<Item = C>,
 ) -> ParamMenu {

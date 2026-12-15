@@ -10,7 +10,7 @@ use super::edit_points::ZOOM;
 use super::geometry::Scale;
 use super::paint::Assets;
 use crate::bridge::PlayerId;
-use crate::bridge::TileKey;
+use crate::bridge::{TileKey, Tiled};
 use crate::workspace::Workspace;
 use crate::{theme, tiles};
 use vidcut_project::model::Media;
@@ -140,7 +140,7 @@ fn fetch_tile(
     let height = tiles::tile_height(tile_h * painter.ctx().pixels_per_point());
     let width = (height as f32 * aspect).round().max(1.0) as u32;
     let key = TileKey {
-        media: c.media.clone(),
+        of: Tiled::Media(c.media.clone()),
         frame,
         height,
     };

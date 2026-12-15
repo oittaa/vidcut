@@ -8,8 +8,9 @@ use vidcut_project::effect_keys::Keyed as _;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::grade::{GradeLevel, GroupGrade};
 use vidcut_project::model::{
-    Album, AlbumKind, ApplyKeys, Clip, Copied, Grab, Grade, GradeKey, GradeKeyKind, GradeNode,
-    GradeTool, Memory, PowerGrades, Project, Still, StillFormat, StillSidecar, StillSource,
+    Album, AlbumKind, ApplyKeys, Clip, ClipId, Copied, Grab, Grade, GradeKey, GradeKeyKind,
+    GradeNode, GradeTool, Memory, PowerGrades, Project, Still, StillFormat, StillSidecar,
+    StillSource,
 };
 use vidcut_project::renumber::Moved;
 use vidcut_project::sources::Sources;
@@ -20,7 +21,7 @@ use vidcut_project::lookup::gallery::{color_clip, number_in, numbered_in};
 use vidcut_project::lookup::grade::GradeOf;
 use vidcut_project::lookup::locate;
 
-pub fn graded_clip(p: &Project, at: i64) -> Result<String> {
+pub fn graded_clip(p: &Project, at: i64) -> Result<ClipId> {
     color_clip(p, at)
         .ok_or_else(|| Error::not_found(format!("no clip at frame {at} takes a grade")))
 }
@@ -54,7 +55,7 @@ fn origin(p: &Project, c: &Clip) -> f64 {
     frames / fps.as_f64()
 }
 
-fn source_of(p: &Project, clip: &str, frame: Option<i64>) -> Result<StillSource> {
+fn source_of(p: &Project, clip: ClipId, frame: Option<i64>) -> Result<StillSource> {
     let (ti, ci) = locate(p, clip)?;
     let c = &p.tracks.at(ti).clips[ci];
     let (a, b) = (c.content_at(c.start), c.content_at(c.end() - 1));
@@ -251,7 +252,7 @@ pub fn memory_slot(slot: char) -> Result<char> {
     }
 }
 
-fn place(p: &Project, clip: &str) -> Result<(usize, usize)> {
+fn place(p: &Project, clip: ClipId) -> Result<(usize, usize)> {
     let (ti, ci) = lookup::locate(p, clip)?;
     let t = &p.tracks.at(ti);
     let c = &t.clips[ci];
@@ -264,7 +265,7 @@ fn place(p: &Project, clip: &str) -> Result<(usize, usize)> {
 pub fn grab(
     p: &mut Project,
     pg: &mut PowerGrades,
-    (clip, frame, level): (&str, i64, GradeLevel),
+    (clip, frame, level): (ClipId, i64, GradeLevel),
     (to, picture): (Holder, String),
 ) -> Result<Value> {
     let timeline = open_timeline(p)?;
@@ -303,7 +304,7 @@ pub fn grab(
             let still = Still {
                 id: id.clone(),
                 album,
-                clip: clip.to_string(),
+                clip: Some(clip),
                 timeline,
                 track,
                 shot,
@@ -324,7 +325,7 @@ pub fn grab(
                 p,
                 Memory {
                     slot,
-                    clip: clip.to_string(),
+                    clip: Some(clip),
                     timeline,
                     grab,
                     picture,
@@ -390,7 +391,7 @@ pub fn copy_from_memory(
 ) -> Result<(Value, Option<String>)> {
     let m = memory_found(p, slot)?.clone();
     let (album, is_pg) = album_of(p, pg, album)?;
-    let (track, shot) = place(p, &m.clip).unwrap_or((1, 1));
+    let (track, shot) = (m.clip.and_then(|c| place(p, c).ok())).unwrap_or((1, 1));
     let id = match is_pg {
         true => pg.alloc_still_id(),
         false => p.alloc_still_id(),
@@ -425,7 +426,7 @@ pub fn load_memory(
     p: &mut Project,
     slot: char,
     (level, layer): (GradeLevel, usize),
-    clips: &[String],
+    clips: &[ClipId],
 ) -> Result<()> {
     let Memory { slot, grab, .. } = memory_found(p, slot)?.clone();
     let name = format!("memory {slot}");
@@ -468,9 +469,9 @@ pub fn load_memory(
             if keyed(g.raw()) {
                 return Err(refused(&name, "clip grade", "Load Memory"));
             }
-            for id in clips {
+            for &id in clips {
                 let g = g.onto(p, grade::file_of(p, id));
-                grade::store(p, &GradeOf::Clip(id.clone(), layer), &g)?;
+                grade::store(p, &GradeOf::Clip(id, layer), &g)?;
             }
             Ok(())
         }
@@ -480,7 +481,7 @@ pub fn load_memory(
 pub fn apply_memory(
     p: &mut Project,
     slot: char,
-    (level, clips, layer): (GradeLevel, &[String], Option<usize>),
+    (level, clips, layer): (GradeLevel, &[ClipId], Option<usize>),
     (keys, at): (ApplyKeys, Option<i64>),
 ) -> Result<()> {
     let grab = memory_found(p, slot)?.grab.clone();
@@ -621,7 +622,7 @@ fn stopped(mut g: Grade, at: i64) -> Grade {
     g
 }
 
-fn target(p: &Project, clip: &str, keys: ApplyKeys, at: Option<i64>) -> Result<StillSource> {
+fn target(p: &Project, clip: ClipId, keys: ApplyKeys, at: Option<i64>) -> Result<StillSource> {
     if keys != ApplyKeys::CurrentFrame {
         return source_of(p, clip, None);
     }
@@ -640,7 +641,7 @@ pub fn apply(
     p: &mut Project,
     pg: &PowerGrades,
     id: &str,
-    (level, clips, layer): (GradeLevel, &[String], Option<usize>),
+    (level, clips, layer): (GradeLevel, &[ClipId], Option<usize>),
     (keys, at): (ApplyKeys, Option<i64>),
 ) -> Result<()> {
     let grab = found(p, pg, id)?.0.grab.clone();
@@ -650,7 +651,7 @@ pub fn apply(
 fn given(
     p: &mut Project,
     grab: Copied<Grab>,
-    (level, clips, layer): (GradeLevel, &[String], Option<usize>),
+    (level, clips, layer): (GradeLevel, &[ClipId], Option<usize>),
     (keys, at): (ApplyKeys, Option<i64>),
 ) -> Result<()> {
     if matches!(level, GradeLevel::Timeline) {
@@ -684,7 +685,7 @@ fn given(
         (g.source, at_keys(grade, keys, g.source.at))
     });
     let fps = p.fps().as_f64();
-    for clip in clips {
+    for &clip in clips {
         let to = target(p, clip, keys, at)?;
         let (source, g) = picked.onto(p, grade::file_of(p, clip)).into_owned();
         let g = match shift(keys, &source, &to, fps) {
@@ -692,8 +693,8 @@ fn given(
             None => g,
         };
         match layer {
-            Some(l) => grade::apply_layer(p, &g, l, std::slice::from_ref(clip))?,
-            None => grade::apply(p, &Copied::new(g, p.fps()), std::slice::from_ref(clip))?,
+            Some(l) => grade::apply_layer(p, &g, l, &[clip])?,
+            None => grade::apply(p, &Copied::new(g, p.fps()), &[clip])?,
         }
     }
     Ok(())
@@ -702,7 +703,7 @@ fn given(
 fn to_group(
     p: &mut Project,
     grab: Copied<Grab>,
-    (side, clips): (GroupGrade, &[String]),
+    (side, clips): (GroupGrade, &[ClipId]),
 ) -> Result<()> {
     let size = p.frame_size();
     let g = grab.map(|g| frozen(p, g.clip_layer(1, size), g.source.at));
@@ -721,7 +722,7 @@ fn to_group(
 fn to_timeline(
     p: &mut Project,
     grab: Copied<Grab>,
-    clips: &[String],
+    clips: &[ClipId],
     (keys, at): (ApplyKeys, Option<i64>),
 ) -> Result<()> {
     if !clips.is_empty() {
@@ -1156,7 +1157,7 @@ pub fn import_stills(
         let still = Still {
             id: id.clone(),
             album: album_id.clone(),
-            clip: String::new(),
+            clip: None,
             timeline: timeline.clone(),
             track: 1,
             shot: 1,

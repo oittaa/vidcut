@@ -7,7 +7,7 @@ use vidcut_project::edited::{self, Held, Of};
 use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::lookup;
 use vidcut_project::model::{
-    Clip, ClipAudio, Clips, Copied, Edited, Grab, Grade, Media, Project, SharedNode, Sheet,
+    Clip, ClipAudio, ClipId, Clips, Copied, Edited, Grab, Grade, Media, Project, SharedNode, Sheet,
     TimelineSettings, TrackKind, TrackView,
 };
 use vidcut_project::shared::SharedVec;
@@ -168,6 +168,7 @@ struct Known<'a> {
 struct Names<'a, 'k> {
     known: &'k HashSet<&'k str>,
     own: HashSet<&'a str>,
+    clips: HashSet<ClipId>,
 }
 
 impl<'a, 'k> Names<'a, 'k> {
@@ -175,6 +176,7 @@ impl<'a, 'k> Names<'a, 'k> {
         Self {
             known,
             own: HashSet::new(),
+            clips: HashSet::new(),
         }
     }
 
@@ -185,8 +187,11 @@ impl<'a, 'k> Names<'a, 'k> {
     }
 
     fn clip(&mut self, c: &'a Clip, v: &mut Vec<String>) {
-        for id in std::iter::once(&c.id).chain(c.markers.iter().map(|k| &k.id)) {
-            self.add(id, v);
+        if !self.clips.insert(c.id) {
+            v.push(format!("duplicate id {}", c.id));
+        }
+        for k in &c.markers {
+            self.add(&k.id, v);
         }
     }
 }
@@ -296,21 +301,19 @@ fn edits_fit(before: &Project, p: &Project) -> bool {
         .map(|(i, t)| (t.head.id.as_str(), i))
         .collect();
     let edited = p.tracks.edited(was.tracks);
-    let names_of = |c: &'_ Clip, id: &str| c.id == id || c.markers.iter().any(|k| k.id == id);
+    let names_of = |c: &'_ Clip, id: &str| c.markers.iter().any(|k| k.id == id);
     let mut names = Names::besides(&known.ids);
     let named = |e: &Edited<'_>| {
         let Some(now) = e.now.map(|x| x.clip) else {
             return false;
         };
         let was = e.was.map(|x| x.clip);
-        let ids = std::iter::once(&now.id).chain(now.markers.iter().map(|k| &k.id));
-        ids.into_iter()
-            .any(|id| was.is_none_or(|was| !names_of(was, id)))
+        let marked = |was: &Clip| now.markers.iter().any(|k| !names_of(was, &k.id));
+        was.is_none_or(|was| was.id != now.id || marked(was))
     };
     if !same_lists(before, p) || edited.iter().any(named) {
         lists(p, &mut names, &mut v);
-        let clip_id = |id: &&str| p.tracks.find(id).is_some();
-        if !v.is_empty() || known.ids.iter().chain(&names.own).any(clip_id) {
+        if !v.is_empty() {
             return false;
         }
     }
@@ -326,7 +329,7 @@ fn edits_fit(before: &Project, p: &Project) -> bool {
         }) else {
             return false;
         };
-        if !apart(row, at) || p.tracks.nos(&c.id).count() != 1 {
+        if !apart(row, at) || p.tracks.nos(c.id).count() != 1 {
             return false;
         }
         names.clip(c, &mut v);
@@ -374,7 +377,7 @@ fn clip(
     if c.start < 0 {
         v.push(format!("{}: starts before 0 ({})", c.id, c.start));
     }
-    copies(p, ("clip", &c.id), c.grades().map(|g| (g, p.fps())), v);
+    copies(p, ("clip", c.id), c.grades().map(|g| (g, p.fps())), v);
     if let Some(e) = crate::ops::picture::violation(p, i, c) {
         v.push(e);
     }
@@ -909,7 +912,7 @@ fn shared(p: &Project, v: &mut Vec<String>) {
 
 fn copies<'a>(
     p: &Project,
-    (kind, id): (&str, &str),
+    (kind, id): (&str, impl std::fmt::Display),
     grades: impl Iterator<Item = (&'a Grade, Rational)>,
     v: &mut Vec<String>,
 ) {
@@ -1056,7 +1059,7 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
                         .map(|pk| &pk.tracks)
                 };
                 let opens = |x: &Clip| x.compound.as_deref() == Some(oc.compound.as_str());
-                let ok = tracks.and_then(|ts| ts.clip(clip)).is_some_and(opens);
+                let ok = tracks.and_then(|ts| ts.clip(*clip)).is_some_and(opens);
                 if !ok {
                     v.push(format!("open compound targets missing clip {clip}"));
                 }

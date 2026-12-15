@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use crate::test_support::Fixture;
-use vidcut_project::model::Project;
+use vidcut_project::model::{ClipId, Project};
 
 fn req(method: &str, params: Value) -> Value {
     json!({ "method": method, "params": params })
@@ -140,7 +140,10 @@ fn a_moved_clip_is_where_its_step_happened() {
         "edit.move",
         json!({"clips": "c3", "to": 200, "mode": "overwrite"}),
     ));
-    assert_eq!(steps(&mut f).undo().unwrap().clips, ["c3", "c4"]);
+    assert_eq!(
+        steps(&mut f).undo().unwrap().clips,
+        [ClipId::new(3), ClipId::new(4)]
+    );
 }
 
 #[test]

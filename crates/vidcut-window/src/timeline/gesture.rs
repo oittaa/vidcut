@@ -3,12 +3,12 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{Modifiers, Pos2, Rect};
 use serde_json::{Value, json};
-use vidcut_commands::{EditCommand, GeneratorSettings, OneOrMany, Request};
+use vidcut_commands::{ClipRef, EditCommand, GeneratorSettings, OneOrMany, Request};
 use vidcut_project::fader::GAIN;
 use vidcut_project::fades::{X_LEVEL, X_POINT};
 use vidcut_project::model::{
-    AudioTransition, Clip, EffectType, GeneratorKind, Handle, Keyframe, MAIN, MarkPart, Marks,
-    Media, PictureTransition, Project, SoundFade, Speed, TrackKind, TrackView,
+    AudioTransition, Clip, ClipId, EffectType, GeneratorKind, Handle, Keyframe, MAIN, MarkPart,
+    Marks, Media, PictureTransition, Project, SoundFade, Speed, TrackKind, TrackView,
 };
 use vidcut_project::time::TimeSpec;
 
@@ -55,7 +55,7 @@ pub(crate) enum Gesture {
         from: f64,
     },
     Move {
-        clips: Vec<String>,
+        clips: Vec<ClipId>,
         from: String,
         grab: f64,
         start: i64,
@@ -63,13 +63,13 @@ pub(crate) enum Gesture {
         least: LeastStart,
     },
     Trim {
-        clip: String,
+        clip: ClipId,
         edge: Edge,
         from: i64,
         ripple: Ripple,
     },
     RateStretch {
-        clip: String,
+        clip: ClipId,
         edge: Edge,
         from: i64,
         ripple: Ripple,
@@ -79,21 +79,21 @@ pub(crate) enum Gesture {
         additive: bool,
     },
     Roll {
-        outgoing: String,
+        outgoing: ClipId,
         from: i64,
     },
     Edits {
         edits: Vec<EditSel>,
         lead: EditSel,
-        clips: Vec<String>,
+        clips: Vec<ClipId>,
         each: bool,
     },
     Slip {
-        clips: Vec<String>,
+        clips: Vec<ClipId>,
     },
     Slide {
-        clip: String,
-        clips: Vec<String>,
+        clip: ClipId,
+        clips: Vec<ClipId>,
         room: Option<(i64, i64)>,
     },
     GapTrim {
@@ -110,7 +110,7 @@ pub(crate) enum Gesture {
         sound: bool,
     },
     AudioRoll {
-        clip: String,
+        clip: ClipId,
         edge: Edge,
         from: i64,
     },
@@ -193,38 +193,38 @@ pub(crate) enum Gesture {
         from: i64,
     },
     Volume {
-        clips: Vec<String>,
-        clip: String,
+        clips: Vec<ClipId>,
+        clip: ClipId,
         level: f64,
         last: f32,
         span: f32,
         at: f64,
     },
     Key {
-        clip: String,
+        clip: ClipId,
         frame: i64,
-        keys: Vec<(String, i64)>,
+        keys: Vec<(ClipId, i64)>,
         across: Option<bool>,
     },
     NewKey {
-        clip: String,
+        clip: ClipId,
         across: Option<bool>,
     },
     KeyHandle {
-        clip: String,
+        clip: ClipId,
         frame: i64,
         out: bool,
     },
     FadeLength {
-        clip: String,
+        clip: ClipId,
         falling: bool,
     },
     FadeCurve {
-        clip: String,
+        clip: ClipId,
         falling: bool,
     },
     Elastic {
-        clip: String,
+        clip: ClipId,
         at: i64,
         slide: bool,
     },
@@ -235,7 +235,7 @@ pub(super) enum Target {
     #[default]
     None,
     Insert(i64),
-    Replace(String),
+    Replace(ClipId),
     Overwrite(i64, i64),
     Append,
 }
@@ -273,7 +273,7 @@ pub(crate) struct LeastStart {
 }
 
 impl LeastStart {
-    pub(super) fn of(p: &Project, clips: &[String], start: i64, gap: bool) -> Self {
+    pub(super) fn of(p: &Project, clips: &[ClipId], start: i64, gap: bool) -> Self {
         let least = |stays| (start + move_room(p, clips, stays, gap)).max(0);
         Self {
             along: least(true),
@@ -284,7 +284,7 @@ impl LeastStart {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Elastic {
-    pub(super) clip: String,
+    pub(super) clip: ClipId,
     pub(super) at: i64,
     pub(super) to: i64,
     pub(super) slide: bool,
@@ -292,16 +292,16 @@ pub(super) struct Elastic {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Fades {
-    pub(super) clip: String,
+    pub(super) clip: ClipId,
     pub(super) fade_in: Option<SoundFade>,
     pub(super) fade_out: Option<SoundFade>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct Gains {
-    pub(super) clips: Vec<(String, f64)>,
-    pub(super) keys: Vec<(String, Vec<Keyframe>)>,
-    pub(super) picked: Vec<(String, i64)>,
+    pub(super) clips: Vec<(ClipId, f64)>,
+    pub(super) keys: Vec<(ClipId, Vec<Keyframe>)>,
+    pub(super) picked: Vec<(ClipId, i64)>,
     pub(super) shown: f64,
     pub(super) y: Option<f32>,
 }
@@ -345,7 +345,7 @@ impl Preview {
         if let Some(e) = &self.elastic {
             let mut moved = p.clone();
             let command = Request::Edit(EditCommand::SpeedMove {
-                clips: OneOrMany::One(e.clip.clone()),
+                clips: OneOrMany::One(ClipRef::Id(e.clip)),
                 at: TimeSpec::Frames(e.at),
                 to: TimeSpec::Frames(e.to),
                 slide: e.slide,
@@ -376,21 +376,21 @@ impl Preview {
             k.at = *to;
         }
         for (id, gain) in self.gains.iter().flat_map(|g| &g.clips) {
-            if let Some((ti, ci)) = moved.find_clip(id)
+            if let Some((ti, ci)) = moved.find_clip(*id)
                 && let Some(a) = moved.tracks.clip_mut(ti, ci).audio.as_mut()
             {
                 a.gain_db = *gain;
             }
         }
         for (id, keys) in self.gains.iter().flat_map(|g| &g.keys) {
-            if let Some((ti, ci)) = moved.find_clip(id)
+            if let Some((ti, ci)) = moved.find_clip(*id)
                 && let Some(a) = moved.tracks.clip_mut(ti, ci).audio.as_mut()
             {
                 a.gain_keys.clone_from(keys);
             }
         }
         if let Some(f) = &self.fades
-            && let Some((ti, ci)) = moved.find_clip(&f.clip)
+            && let Some((ti, ci)) = moved.find_clip(f.clip)
             && let Some(a) = moved.tracks.clip_mut(ti, ci).audio.as_mut()
         {
             a.fade_in = f.fade_in;
@@ -409,7 +409,7 @@ pub(super) struct Ctx<'a> {
     pub(super) alone: bool,
     pub(super) edit_page: bool,
     pub(super) ripple: Ripple,
-    pub(super) selected: [&'a [String]; 2],
+    pub(super) selected: (&'a [ClipId], &'a [String]),
 }
 
 impl Ctx<'_> {
@@ -417,11 +417,11 @@ impl Ctx<'_> {
         self.project.track(MAIN)
     }
 
-    fn clip(&self, id: &str) -> Option<&Clip> {
+    fn clip(&self, id: ClipId) -> Option<&Clip> {
         self.project.clip(id)
     }
 
-    fn track_of(&self, id: &str) -> Option<TrackView<'_>> {
+    fn track_of(&self, id: ClipId) -> Option<TrackView<'_>> {
         self.project
             .find_clip(id)
             .map(|(ti, _)| self.project.tracks.at(ti))
@@ -461,7 +461,7 @@ pub(crate) struct Drag {
     pub(crate) from_source_clip: bool,
     pub(super) ripple_flipped: bool,
     pub(super) selected_ranges: Vec<vidcut_commands::FrameRange>,
-    hover: Option<(String, Instant)>,
+    hover: Option<(ClipId, Instant)>,
     blocked_since: Option<Instant>,
 }
 
@@ -494,7 +494,7 @@ impl Drag {
                 let moved = f64::from(*last - pos.y) / f64::from(span.max(1.0)) * step;
                 *level = (*level + moved).clamp(0.0, 1.0);
                 *last = pos.y;
-                return volume_preview(ctx, clips, clip, *level, *at);
+                return volume_preview(ctx, clips, *clip, *level, *at);
             }
             Gesture::Key {
                 clip,
@@ -506,27 +506,27 @@ impl Drag {
                 if self.fine && across.is_none() && d.length() >= AXIS_PX {
                     *across = Some(d.x.abs() >= d.y.abs());
                 }
-                return key_preview(ctx, (self.press, pos), *across, clip, *frame, keys);
+                return key_preview(ctx, (self.press, pos), *across, *clip, *frame, keys);
             }
             Gesture::NewKey { clip, across } => {
                 let d = pos - self.press;
                 if self.fine && across.is_none() && d.length() >= AXIS_PX {
                     *across = Some(d.x.abs() >= d.y.abs());
                 }
-                return new_key_preview(ctx, (self.press, pos), *across, clip);
+                return new_key_preview(ctx, (self.press, pos), *across, *clip);
             }
             Gesture::KeyHandle { clip, frame, out } => {
-                return handle_preview(ctx, pos, clip, *frame, *out);
+                return handle_preview(ctx, pos, *clip, *frame, *out);
             }
             Gesture::FadeLength { clip, falling } => {
-                return fade_length_preview(ctx, pos, clip, *falling);
+                return fade_length_preview(ctx, pos, *clip, *falling);
             }
             Gesture::FadeCurve { clip, falling } => {
-                return fade_curve_preview(ctx, pos, clip, *falling);
+                return fade_curve_preview(ctx, pos, *clip, *falling);
             }
             Gesture::Elastic { clip, at, slide } => {
                 let to = *at + (f64::from(pos.x - self.press.x) / ctx.scale.ppf).round() as i64;
-                return elastic_preview(clip, *at, to, *slide);
+                return elastic_preview(*clip, *at, to, *slide);
             }
             _ => {}
         }
@@ -536,13 +536,13 @@ impl Drag {
         };
         match (&self.hover, &under) {
             (Some((h, _)), Some(u)) if h == u => {}
-            (_, Some(u)) => self.hover = Some((u.clone(), now)),
+            (_, Some(u)) => self.hover = Some((*u, now)),
             (_, None) => self.hover = None,
         }
-        let hovered = |id: &str| {
+        let hovered = |id: ClipId| {
             self.hover
                 .as_ref()
-                .filter(|(h, _)| h == id)
+                .filter(|(h, _)| *h == id)
                 .map_or(Duration::ZERO, |(_, since)| now.duration_since(*since))
         };
         match &self.gesture {
@@ -649,8 +649,8 @@ impl Drag {
                 from,
                 ripple,
             } => {
-                let (clip, edge, from, ripple) = (clip.clone(), *edge, *from, *ripple);
-                self.trim_preview(ctx, pos, now, &clip, edge, from, ripple)
+                let (clip, edge, from, ripple) = (*clip, *edge, *from, *ripple);
+                self.trim_preview(ctx, pos, now, clip, edge, from, ripple)
             }
             Gesture::RateStretch {
                 clip,
@@ -658,14 +658,14 @@ impl Drag {
                 from,
                 ripple,
             } => {
-                let (clip, target) = (clip.clone(), (*edge, *from, *ripple));
-                self.rate_stretch_preview(ctx, pos, now, &clip, target)
+                let (clip, target) = (*clip, (*edge, *from, *ripple));
+                self.rate_stretch_preview(ctx, pos, now, clip, target)
             }
             Gesture::RangeSelect { anchor, additive } => {
                 range_select_preview(ctx, pos, *anchor, *additive, &self.selected_ranges)
             }
             Gesture::Roll { outgoing, from } => {
-                roll_preview(ctx, *from + moved(ctx, self.press, pos), outgoing, *from)
+                roll_preview(ctx, *from + moved(ctx, self.press, pos), *outgoing, *from)
             }
             Gesture::Edits {
                 edits, lead, each, ..
@@ -675,7 +675,7 @@ impl Drag {
             }
             Gesture::Slip { clips } => slip_preview(ctx, pos, self.press, clips),
             Gesture::Slide { clip, clips, room } => {
-                slide_preview(ctx, pos, self.press, clip, clips, *room)
+                slide_preview(ctx, pos, self.press, *clip, clips, *room)
             }
             Gesture::GapTrim { track, gap, edge } => {
                 let from = if *edge == Edge::Head { gap.0 } else { gap.1 };
@@ -720,9 +720,13 @@ impl Drag {
                     ..Preview::default()
                 }
             }
-            Gesture::AudioRoll { clip, edge, from } => {
-                audio_roll_preview(ctx, *from + moved(ctx, self.press, pos), clip, *edge, *from)
-            }
+            Gesture::AudioRoll { clip, edge, from } => audio_roll_preview(
+                ctx,
+                *from + moved(ctx, self.press, pos),
+                *clip,
+                *edge,
+                *from,
+            ),
             Gesture::Marquee {
                 edits: false,
                 additive,
@@ -811,7 +815,7 @@ impl Drag {
         ctx: &Ctx,
         pos: Pos2,
         now: Instant,
-        id: &str,
+        id: ClipId,
         edge: Edge,
         from: i64,
         how: Ripple,
@@ -823,12 +827,11 @@ impl Drag {
         let ripple = how.rippling(ctx.project, id);
         let row = Some(t.id.clone());
         let (target, snapped) = ctx.snapped(from + moved(ctx, self.press, pos));
-        let one = [id.to_string()];
-        let (lo, hi) = filmstrip::trim_reach(ctx.project, &one, edge, ctx.alone, ripple);
+        let (lo, hi) = filmstrip::trim_reach(ctx.project, &[id], edge, ctx.alone, ripple);
         let mut delta = (target - from).clamp(lo, hi);
         let mut blocked = false;
         if !ripple && ctx.safe_edit {
-            let i = t.index_of(&c.id).unwrap_or(0);
+            let i = t.index_of(c.id).unwrap_or(0);
             let limit = match edge {
                 Edge::Tail => t
                     .clips
@@ -887,7 +890,7 @@ impl Drag {
         ctx: &Ctx,
         pos: Pos2,
         now: Instant,
-        id: &str,
+        id: ClipId,
         (edge, from, how): (Edge, i64, Ripple),
     ) -> Preview {
         let (Some(c), Some(t)) = (ctx.clip(id), ctx.track_of(id)) else {
@@ -906,7 +909,7 @@ impl Drag {
         };
         let mut blocked = false;
         if !ripple && ctx.safe_edit {
-            let i = t.index_of(&c.id).unwrap_or(0);
+            let i = t.index_of(c.id).unwrap_or(0);
             let limit = match edge {
                 Edge::Tail => t
                     .clips
@@ -1064,12 +1067,12 @@ fn range_select_preview(
 fn move_preview(
     ctx: &Ctx,
     pos: Pos2,
-    clips: &[String],
+    clips: &[ClipId],
     from: &str,
     grab: f64,
     (start, len, least): (i64, i64, LeastStart),
-    under: &Option<String>,
-    hovered: &dyn Fn(&str) -> Duration,
+    under: &Option<ClipId>,
+    hovered: &dyn Fn(ClipId) -> Duration,
 ) -> Preview {
     let Some(dest) = ctx
         .rows
@@ -1078,7 +1081,7 @@ fn move_preview(
     else {
         return Preview::default();
     };
-    if let [clip] = clips
+    if let &[clip] = clips
         && (dest == from || ctx.clip(clip).is_none())
         && (in_drop_row(ctx.project, ctx.rows, &dest, pos.y) || raises(ctx, clip))
     {
@@ -1086,9 +1089,9 @@ fn move_preview(
     }
     let one_track = clips
         .iter()
-        .all(|c| ctx.track_of(c).is_some_and(|t| t.id == from));
+        .all(|&c| ctx.track_of(c).is_some_and(|t| t.id == from));
     let dest = if one_track { dest } else { from.to_string() };
-    if dest.starts_with('A') && clips.iter().any(|c| ctx.clip(c).is_some_and(|c| c.video)) {
+    if dest.starts_with('A') && clips.iter().any(|&c| ctx.clip(c).is_some_and(|c| c.video)) {
         return Preview::default();
     }
     let least = if dest == from {
@@ -1130,9 +1133,8 @@ fn move_preview(
             };
         }
         let on_main = under
-            .as_ref()
             .filter(|u| !clips.contains(u))
-            .filter(|u| ctx.track_of(u).is_some_and(|t| t.id == MAIN));
+            .filter(|&u| ctx.track_of(u).is_some_and(|t| t.id == MAIN));
         if let Some(id) = on_main {
             if from == MAIN && clips.len() == 1 && hovered(id) < HOVER {
                 let target = ctx
@@ -1140,7 +1142,7 @@ fn move_preview(
                     .map_or((ghost, ghost + len), |c| (c.start, c.end()));
                 return Preview {
                     request: request("edit.replace", json!({ "clip": clips[0], "onto": id })),
-                    target: Target::Replace(id.clone()),
+                    target: Target::Replace(id),
                     ghost: Some((target.0, target.0 + len)),
                     row,
                     ..Preview::default()
@@ -1188,7 +1190,7 @@ fn move_preview(
     overwrite_move(clips, ghost, len, snapped, &dest, &elsewhere, ctx.edit_page)
 }
 
-fn raises(ctx: &Ctx, clip: &str) -> bool {
+fn raises(ctx: &Ctx, clip: ClipId) -> bool {
     let Some(c) = ctx.clip(clip) else {
         return ctx.project.any_clip(clip).is_some();
     };
@@ -1203,7 +1205,7 @@ fn raises(ctx: &Ctx, clip: &str) -> bool {
 fn raise_preview(
     ctx: &Ctx,
     pos: Pos2,
-    clip: &str,
+    clip: ClipId,
     (from, dest): (&str, &str),
     grab: f64,
     (start, len): (i64, i64),
@@ -1233,7 +1235,7 @@ fn raise_preview(
 }
 
 fn overwrite_move(
-    clips: &[String],
+    clips: &[ClipId],
     ghost: i64,
     len: i64,
     snapped: Option<i64>,
@@ -1565,8 +1567,8 @@ fn media_preview(
     all: &[(&str, (i64, i64))],
     only: (bool, bool),
     audio_stream: Option<u32>,
-    under: &Option<String>,
-    hovered: &dyn Fn(&str) -> Duration,
+    under: &Option<ClipId>,
+    hovered: &dyn Fn(ClipId) -> Duration,
 ) -> Preview {
     let (mut video_only, mut audio_only) = kinds(ctx, keys, only);
     if audio_stream.is_some() {
@@ -1628,8 +1630,8 @@ fn compound_preview(
     (pos, keys): (Pos2, Modifiers),
     (compound, nested): (&str, bool),
     len: i64,
-    under: &Option<String>,
-    hovered: &dyn Fn(&str) -> Duration,
+    under: &Option<ClipId>,
+    hovered: &dyn Fn(ClipId) -> Duration,
 ) -> Preview {
     let (video_only, audio_only) = kinds(ctx, keys, (false, false));
     let has_video = !audio_only
@@ -1773,8 +1775,8 @@ fn source_preview(
     (pos, keys): (Pos2, Modifiers),
     items: Vec<(Value, i64)>,
     has_video: bool,
-    under: &Option<String>,
-    hovered: &dyn Fn(&str) -> Duration,
+    under: &Option<ClipId>,
+    hovered: &dyn Fn(ClipId) -> Duration,
 ) -> Preview {
     let Some(mut dest) = ctx
         .rows
@@ -1847,7 +1849,7 @@ fn source_preview(
             ..Preview::default()
         };
     }
-    if let Some(id) = under
+    if let Some(id) = *under
         && let Some(c) = ctx
             .clip(id)
             .filter(|_| ctx.track_of(id).is_some_and(|t| t.id == MAIN))
@@ -1858,7 +1860,7 @@ fn source_preview(
                     "edit.ripple_overwrite",
                     with(source, json!({ "at": c.start, "use_marks": false })),
                 ),
-                target: Target::Replace(id.clone()),
+                target: Target::Replace(id),
                 ghost: Some((c.start, c.start + len)),
                 row,
                 ..Preview::default()
@@ -1904,7 +1906,7 @@ fn kept(gain_db: f64) -> f64 {
     if g == 0.0 { 0.0 } else { g }
 }
 
-fn band_of(ctx: &Ctx, clip: &str) -> Option<Rect> {
+fn band_of(ctx: &Ctx, clip: ClipId) -> Option<Rect> {
     let c = ctx.clip(clip)?;
     let r = ctx.rows.get(&ctx.track_of(clip)?.id)?;
     sound_band(&r.rect, &ctx.scale, c)
@@ -1953,7 +1955,7 @@ fn raised(keys: &[Keyframe], frames: Option<&[i64]>, by: f64) -> Vec<Keyframe> {
         .collect()
 }
 
-fn volume_preview(ctx: &Ctx, clips: &[String], clip: &str, level: f64, at: f64) -> Preview {
+fn volume_preview(ctx: &Ctx, clips: &[ClipId], clip: ClipId, level: f64, at: f64) -> Preview {
     let Some(c) = ctx.clip(clip) else {
         return Preview::default();
     };
@@ -1966,7 +1968,7 @@ fn volume_preview(ctx: &Ctx, clips: &[String], clip: &str, level: f64, at: f64) 
     let by = to - base;
     let (mut flat, mut keys, mut commands) = (Vec::new(), Vec::new(), Vec::new());
     let keyed = c.audio.as_ref().is_some_and(|a| a.is_keyed());
-    for id in clips.iter().filter(|id| *id == clip || !keyed) {
+    for &id in clips.iter().filter(|&&id| id == clip || !keyed) {
         let Some(a) = ctx.clip(id).and_then(|c| c.audio.as_ref()) else {
             continue;
         };
@@ -1975,7 +1977,7 @@ fn volume_preview(ctx: &Ctx, clips: &[String], clip: &str, level: f64, at: f64) 
                 continue;
             }
             let frames = (id == clip).then(|| segment(c, at));
-            keys.push((id.clone(), raised(&a.gain_keys, frames.as_deref(), by)));
+            keys.push((id, raised(&a.gain_keys, frames.as_deref(), by)));
             let mut params = json!({ "clips": [id], "by": kept(by) });
             if let Some(f) = frames {
                 params["frames"] = json!(f);
@@ -1988,7 +1990,7 @@ fn volume_preview(ctx: &Ctx, clips: &[String], clip: &str, level: f64, at: f64) 
             g if by == 0.0 => g,
             g => kept((g + by).clamp(*GAIN.start(), *GAIN.end())),
         };
-        flat.push((id.clone(), g));
+        flat.push((id, g));
         if g != a.gain_db {
             commands.push(command("clip.set", json!({ "clips": [id], "gain_db": g })));
         }
@@ -2011,9 +2013,9 @@ fn key_preview(
     ctx: &Ctx,
     (press, pos): (Pos2, Pos2),
     across: Option<bool>,
-    clip: &str,
+    clip: ClipId,
     frame: i64,
-    keys: &[(String, i64)],
+    keys: &[(ClipId, i64)],
 ) -> Preview {
     let (Some(c), Some(band)) = (ctx.clip(clip), band_of(ctx, clip)) else {
         return Preview::default();
@@ -2039,13 +2041,13 @@ fn key_preview(
         .unwrap_or(k.value);
     let dv = to - k.value;
     let mut per: Vec<(&Clip, Vec<i64>)> = Vec::new();
-    for (id, f) in keys {
+    for &(id, f) in keys {
         let Some(c) = ctx.clip(id) else {
             continue;
         };
-        match per.iter_mut().find(|(x, _)| x.id == *id) {
-            Some((_, v)) => v.push(*f),
-            None => per.push((c, vec![*f])),
+        match per.iter_mut().find(|(x, _)| x.id == id) {
+            Some((_, v)) => v.push(f),
+            None => per.push((c, vec![f])),
         }
     }
     let fits = |dt: i64| {
@@ -2072,7 +2074,7 @@ fn key_preview(
     }
     let (mut commands, mut shown, mut picked) = (Vec::new(), Vec::new(), Vec::new());
     for (c, moving) in &per {
-        picked.extend(moving.iter().map(|&f| (c.id.clone(), f + dt)));
+        picked.extend(moving.iter().map(|&f| (c.id, f + dt)));
         let Some(a) = c.audio.as_ref() else {
             continue;
         };
@@ -2091,7 +2093,7 @@ fn key_preview(
             let params = json!({ "clips": [c.id], "frames": moving, "by": dt });
             commands.push(command("keyframes.move", params));
         }
-        shown.push((c.id.clone(), next));
+        shown.push((c.id, next));
     }
     Preview {
         request: one_or_all(commands),
@@ -2110,7 +2112,7 @@ fn new_key_preview(
     ctx: &Ctx,
     (press, pos): (Pos2, Pos2),
     across: Option<bool>,
-    clip: &str,
+    clip: ClipId,
 ) -> Preview {
     let (Some(c), Some(band)) = (ctx.clip(clip), band_of(ctx, clip)) else {
         return Preview::default();
@@ -2151,8 +2153,8 @@ fn new_key_preview(
         ),
         gains: Some(Gains {
             clips: Vec::new(),
-            keys: vec![(c.id.clone(), next)],
-            picked: vec![(c.id.clone(), frame)],
+            keys: vec![(c.id, next)],
+            picked: vec![(c.id, frame)],
             shown: to,
             y: volume_y(band, to),
         }),
@@ -2175,7 +2177,7 @@ fn fade_set(c: &Clip, falling: bool, fade: Option<SoundFade>, set: Value) -> Pre
     Preview {
         request: (fade != old).then(|| command("clip.set", json!({ "clips": [c.id], key: set }))),
         fades: Some(Fades {
-            clip: c.id.clone(),
+            clip: c.id,
             fade_in,
             fade_out,
         }),
@@ -2183,7 +2185,7 @@ fn fade_set(c: &Clip, falling: bool, fade: Option<SoundFade>, set: Value) -> Pre
     }
 }
 
-fn fade_length_preview(ctx: &Ctx, pos: Pos2, clip: &str, falling: bool) -> Preview {
+fn fade_length_preview(ctx: &Ctx, pos: Pos2, clip: ClipId, falling: bool) -> Preview {
     let Some(c) = ctx.clip(clip) else {
         return Preview::default();
     };
@@ -2206,7 +2208,7 @@ fn fade_length_preview(ctx: &Ctx, pos: Pos2, clip: &str, falling: bool) -> Previ
     fade_set(c, falling, Some(fade), json!({ "frames": frames }))
 }
 
-fn elastic_preview(clip: &str, at: i64, to: i64, slide: bool) -> Preview {
+fn elastic_preview(clip: ClipId, at: i64, to: i64, slide: bool) -> Preview {
     if to == at {
         return Preview::default();
     }
@@ -2214,7 +2216,7 @@ fn elastic_preview(clip: &str, at: i64, to: i64, slide: bool) -> Preview {
     Preview {
         request: Some(command("speed.move", params)),
         elastic: Some(Elastic {
-            clip: clip.to_string(),
+            clip,
             at,
             to,
             slide,
@@ -2223,7 +2225,7 @@ fn elastic_preview(clip: &str, at: i64, to: i64, slide: bool) -> Preview {
     }
 }
 
-fn fade_curve_preview(ctx: &Ctx, pos: Pos2, clip: &str, falling: bool) -> Preview {
+fn fade_curve_preview(ctx: &Ctx, pos: Pos2, clip: ClipId, falling: bool) -> Preview {
     let (Some(c), Some(band)) = (ctx.clip(clip), band_of(ctx, clip)) else {
         return Preview::default();
     };
@@ -2250,7 +2252,7 @@ fn fade_curve_preview(ctx: &Ctx, pos: Pos2, clip: &str, falling: bool) -> Previe
     fade_set(c, falling, Some(fade), set)
 }
 
-fn handle_preview(ctx: &Ctx, pos: Pos2, clip: &str, frame: i64, out: bool) -> Preview {
+fn handle_preview(ctx: &Ctx, pos: Pos2, clip: ClipId, frame: i64, out: bool) -> Preview {
     let (Some(c), Some(band)) = (ctx.clip(clip), band_of(ctx, clip)) else {
         return Preview::default();
     };
@@ -2293,7 +2295,7 @@ fn handle_preview(ctx: &Ctx, pos: Pos2, clip: &str, frame: i64, out: bool) -> Pr
         request: changed.then(|| command("keyframes.set", params)),
         gains: Some(Gains {
             clips: Vec::new(),
-            keys: vec![(clip.to_string(), next)],
+            keys: vec![(clip, next)],
             picked: Vec::new(),
             shown: k.value + value,
             y: Some(pos.y),
@@ -2307,7 +2309,7 @@ fn moved(ctx: &Ctx, press: Pos2, pos: Pos2) -> i64 {
     (f64::from(pos.x - press.x) / ctx.scale.ppf).round() as i64
 }
 
-fn roll_preview(ctx: &Ctx, target: i64, outgoing: &str, from: i64) -> Preview {
+fn roll_preview(ctx: &Ctx, target: i64, outgoing: ClipId, from: i64) -> Preview {
     let (Some(t), Some(a)) = (ctx.track_of(outgoing), ctx.clip(outgoing)) else {
         return Preview::default();
     };
@@ -2373,7 +2375,7 @@ fn edits_preview(
     }
 }
 
-fn slip_preview(ctx: &Ctx, pos: Pos2, press: Pos2, clips: &[String]) -> Preview {
+fn slip_preview(ctx: &Ctx, pos: Pos2, press: Pos2, clips: &[ClipId]) -> Preview {
     let moved = (f64::from(pos.x - press.x) / ctx.scale.ppf).round() as i64;
     let clips = match ctx.alone {
         true => clips.to_vec(),
@@ -2404,8 +2406,8 @@ fn slide_preview(
     ctx: &Ctx,
     pos: Pos2,
     press: Pos2,
-    clip: &str,
-    clips: &[String],
+    clip: ClipId,
+    clips: &[ClipId],
     room: Option<(i64, i64)>,
 ) -> Preview {
     let (Some(c), Some(t)) = (ctx.clip(clip), ctx.track_of(clip)) else {
@@ -2450,7 +2452,7 @@ fn gap_preview(ctx: &Ctx, target: i64, track: &str, (a, b): (i64, i64), edge: Ed
     }
 }
 
-fn audio_roll_preview(ctx: &Ctx, target: i64, clip: &str, edge: Edge, from: i64) -> Preview {
+fn audio_roll_preview(ctx: &Ctx, target: i64, clip: ClipId, edge: Edge, from: i64) -> Preview {
     let Ok((least, most)) = lookup::audio_roll_room(ctx.project, clip, edge) else {
         return Preview::default();
     };
@@ -2542,12 +2544,12 @@ fn cue_trim_preview(ctx: &Ctx, target: i64, cue: &str, edge: Edge) -> Preview {
 fn marquee_preview(ctx: &Ctx, press: Pos2, pos: Pos2, additive: bool) -> Preview {
     let rect = Rect::from_two_pos(press, pos);
     let (a, b) = ctx.scale.visible(rect.left(), rect.right());
-    let (mut clips, mut cues): (Vec<String>, Vec<String>) = if additive {
-        ctx.selected.map(<[String]>::to_vec).into()
+    let (mut clips, mut cues): (Vec<ClipId>, Vec<String>) = if additive {
+        (ctx.selected.0.to_vec(), ctx.selected.1.to_vec())
     } else {
         (Vec::new(), Vec::new())
     };
-    let kept: HashSet<String> = clips.iter().cloned().collect();
+    let kept: HashSet<ClipId> = clips.iter().copied().collect();
     for row in &ctx.rows.rows {
         if let Some(t) = ctx.project.subtitle_track(&row.track) {
             for (c, r) in super::cues::placed(t, &ctx.scale, row.rect.rect) {
@@ -2566,7 +2568,7 @@ fn marquee_preview(ctx: &Ctx, press: Pos2, pos: Pos2, additive: bool) -> Preview
         for c in t.clips.within(a, b) {
             let (x0, x1) = (ctx.scale.xf(c.start), ctx.scale.xf(c.end()));
             if x0 < rect.right() && rect.left() < x1 && !kept.contains(&c.id) {
-                clips.push(c.id.clone());
+                clips.push(c.id);
             }
         }
     }
@@ -2697,9 +2699,9 @@ mod tests {
         }
     }
 
-    fn clip(id: &str, start: i64, duration: i64, source_in: i64) -> Clip {
+    fn clip(id: u64, start: i64, duration: i64, source_in: i64) -> Clip {
         Clip {
-            id: id.into(),
+            id: ClipId::new(id),
             media: "m1".into(),
             start,
             duration,
@@ -2746,9 +2748,9 @@ mod tests {
             0,
             Track {
                 clips: vec![
-                    clip("c1", 0, 100, 0),
-                    clip("c2", 100, 50, 200),
-                    clip("c3", 150, 100, 300),
+                    clip(1, 0, 100, 0),
+                    clip(2, 100, 50, 200),
+                    clip(3, 150, 100, 300),
                 ]
                 .into(),
                 ..Track::new("V1", TrackKind::Video)
@@ -2835,7 +2837,7 @@ mod tests {
                 alone: false,
                 edit_page: false,
                 ripple: Ripple::Setting,
-                selected: [&[], &[]],
+                selected: (&[], &[]),
             }
         }
 
@@ -2859,9 +2861,9 @@ mod tests {
         }
     }
 
-    fn mv(clips: &[&str], grab_x: f32, start: i64, len: i64) -> Gesture {
+    fn mv(clips: &[u64], grab_x: f32, start: i64, len: i64) -> Gesture {
         Gesture::Move {
-            clips: clips.iter().map(|s| s.to_string()).collect(),
+            clips: clips.iter().copied().map(ClipId::new).collect(),
             from: "V1".into(),
             grab: f64::from(grab_x) / 2.0,
             start,
@@ -2980,7 +2982,7 @@ mod tests {
     fn dropping_a_clip_on_an_edit_inserts_there() {
         let w = World::new();
         let r = w.drag(
-            mv(&["c3"], 400.0, 150, 100),
+            mv(&[3], 400.0, 150, 100),
             pos2(400.0, 150.0),
             &[pos2(250.0, 150.0), pos2(201.0, 150.0)],
             Duration::ZERO,
@@ -2997,7 +2999,7 @@ mod tests {
     fn dropping_on_a_clip_replaces_it_and_hovering_overwrites() {
         let w = World::new();
         let quick = w.drag(
-            mv(&["c3"], 400.0, 150, 100),
+            mv(&[3], 400.0, 150, 100),
             pos2(400.0, 150.0),
             &[pos2(120.0, 150.0)],
             Duration::from_millis(100),
@@ -3007,7 +3009,7 @@ mod tests {
             Some(json!({"method": "edit.replace", "params": {"clip": "c3", "onto": "c1"}}))
         );
         let slow = w.drag(
-            mv(&["c3"], 400.0, 150, 100),
+            mv(&[3], 400.0, 150, 100),
             pos2(400.0, 150.0),
             &[pos2(120.0, 150.0)],
             HOVER,
@@ -3024,9 +3026,9 @@ mod tests {
     fn moves_snap_to_edges() {
         let mut w = World::new();
         w.snapping = true;
-        w.snap = Snap::besides(&["c2".to_string()]);
+        w.snap = Snap::besides(&[ClipId::new(2)]);
         let r = w.drag(
-            mv(&["c2"], 250.0, 100, 50),
+            mv(&[2], 250.0, 100, 50),
             pos2(250.0, 150.0),
             &[pos2(546.0, 150.0)],
             HOVER,
@@ -3043,7 +3045,7 @@ mod tests {
         let mut w = World::new();
         w.safe_edit = true;
         let g = Gesture::Trim {
-            clip: "c2".into(),
+            clip: ClipId::new(2),
             edge: Edge::Tail,
             from: 150,
             ripple: Ripple::Off,
@@ -3091,11 +3093,11 @@ mod tests {
 
     #[test]
     fn a_moved_clip_shows_on_its_own_track() {
-        let w = World::with_v2(vec![clip("b1", 300, 40, 0)]);
+        let w = World::with_v2(vec![clip(21, 300, 40, 0)]);
         let ctx = w.ctx();
         let mut d = Drag::new(
             Gesture::Move {
-                clips: vec!["b1".into()],
+                clips: vec![ClipId::new(21)],
                 from: "V2".into(),
                 grab: 320.0,
                 start: 300,
@@ -3139,7 +3141,7 @@ mod tests {
 
     #[test]
     fn marquee_selects_across_rows() {
-        let w = World::with_v2(vec![clip("b1", 40, 30, 0)]);
+        let w = World::with_v2(vec![clip(21, 40, 30, 0)]);
         let r = w
             .drag(
                 Gesture::Marquee {
@@ -3151,7 +3153,7 @@ mod tests {
                 Duration::ZERO,
             )
             .unwrap();
-        assert_eq!(r["params"]["clips"], json!(["b1", "c1"]));
+        assert_eq!(r["params"]["clips"], json!(["c21", "c1"]));
     }
 
     #[test]
@@ -3181,8 +3183,8 @@ mod tests {
 
     fn audio_world() -> World {
         let mut w = World::new();
-        let mut a1 = clip("c11", 0, 100, 0);
-        let mut a2 = clip("c12", 100, 100, 200);
+        let mut a1 = clip(11, 0, 100, 0);
+        let mut a2 = clip(12, 100, 100, 200);
         a1.video = false;
         a1.audio = Some(vidcut_project::model::ClipAudio::of(0));
         a2.video = false;
@@ -3303,8 +3305,8 @@ mod tests {
     fn linked_audio_transition_beats_audio_edit_outside_roll_and_respects_lock() {
         use super::super::geometry::{fade_edge_at, transition_at};
         let mut w = audio_world();
-        for (id, link) in [("c1", 1), ("c11", 1), ("c2", 2), ("c12", 2)] {
-            let (ti, ci) = w.p.find_clip(id).unwrap();
+        for (id, link) in [(1, 1), (11, 1), (2, 2), (12, 2)] {
+            let (ti, ci) = w.p.find_clip(ClipId::new(id)).unwrap();
             w.p.tracks.clip_mut(ti, ci).link = Some(link);
         }
         w.rows.bands = super::super::geometry::Bands::of(&w.p);
@@ -3446,7 +3448,7 @@ mod tests {
         let t0 = Instant::now();
         let mut drag = Drag::new(
             Gesture::RateStretch {
-                clip: "c1".into(),
+                clip: ClipId::new(1),
                 edge: Edge::Tail,
                 from: 100,
                 ripple: Ripple::Off,
@@ -3500,7 +3502,7 @@ mod tests {
         let t0 = Instant::now();
         let mut ripple_head = Drag::new(
             Gesture::RateStretch {
-                clip: "c1".into(),
+                clip: ClipId::new(1),
                 edge: Edge::Head,
                 from: 0,
                 ripple: Ripple::Setting,
@@ -3513,7 +3515,7 @@ mod tests {
 
         let mut extreme = Drag::new(
             Gesture::RateStretch {
-                clip: "c1".into(),
+                clip: ClipId::new(1),
                 edge: Edge::Tail,
                 from: 100,
                 ripple: Ripple::Off,

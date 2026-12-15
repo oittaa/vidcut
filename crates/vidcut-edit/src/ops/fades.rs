@@ -5,13 +5,13 @@ use serde::Serialize;
 use super::transition;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::{linked, locate};
-use vidcut_project::model::{Clip, Project, SoundFade, USUAL_X_LEVEL, USUAL_X_POINT};
+use vidcut_project::model::{Clip, ClipId, Project, SoundFade, USUAL_X_LEVEL, USUAL_X_POINT};
 use vidcut_project::sound_sets::{BatchCrossFade, BatchFade, CrossFadeKind, FadeEnd};
 
-pub fn to_playhead(p: &mut Project, ids: &[String], fade: FadeEnd, at: i64) -> Result<Vec<String>> {
+pub fn to_playhead(p: &mut Project, ids: &[ClipId], fade: FadeEnd, at: i64) -> Result<Vec<ClipId>> {
     let mut done = Vec::new();
     for id in linked::sounds(p, ids) {
-        let (ti, ci) = locate(p, &id)?;
+        let (ti, ci) = locate(p, id)?;
         let mut c = p.tracks.clip_mut(ti, ci);
         if !(c.start < at && at < c.end()) {
             continue;
@@ -32,7 +32,7 @@ pub fn to_playhead(p: &mut Project, ids: &[String], fade: FadeEnd, at: i64) -> R
             Some(f) => SoundFade { frames, ..f },
             None => SoundFade::linear(frames),
         });
-        vidcut_project::fades::fitted(&id, a, duration)?;
+        vidcut_project::fades::fitted(id, a, duration)?;
         done.push(id);
     }
     if done.is_empty() {
@@ -45,14 +45,14 @@ pub fn to_playhead(p: &mut Project, ids: &[String], fade: FadeEnd, at: i64) -> R
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Batched {
-    pub faded: Vec<String>,
+    pub faded: Vec<ClipId>,
     pub cross_faded: Vec<String>,
     pub skipped: Vec<Skipped>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Skipped {
-    pub clip: String,
+    pub clip: ClipId,
     pub fade: FadeEnd,
     pub why: &'static str,
 }
@@ -80,7 +80,7 @@ fn checked(f: Option<BatchFade>) -> Result<Option<SoundFade>> {
 
 pub fn batch(
     p: &mut Project,
-    ids: &[String],
+    ids: &[ClipId],
     fade_in: Option<BatchFade>,
     fade_out: Option<BatchFade>,
     cross: Option<BatchCrossFade>,
@@ -94,16 +94,16 @@ pub fn batch(
         )));
     }
     let heard = linked::sounds(p, ids);
-    for id in &heard {
+    for &id in &heard {
         locate(p, id)?;
     }
     let mut out = Batched::default();
     let mut replaced = transition::Replaced::default();
-    let mut joined: HashSet<(String, FadeEnd)> = HashSet::new();
+    let mut joined: HashSet<(ClipId, FadeEnd)> = HashSet::new();
     if let Some(x) = cross {
-        let heard: HashSet<&String> = heard.iter().collect();
+        let heard: HashSet<ClipId> = heard.iter().copied().collect();
         let hears = |w: &[&Clip; 2]| w.iter().all(|c| heard.contains(&c.id));
-        let edits: Vec<(usize, i64, String, String)> = p
+        let edits: Vec<(usize, i64, ClipId, ClipId)> = p
             .tracks
             .iter()
             .enumerate()
@@ -112,11 +112,11 @@ pub fn batch(
                     .pairs()
                     .filter(|w| w[0].end() == w[1].start)
                     .filter(hears)
-                    .map(move |w| (ti, w[1].start, w[0].id.clone(), w[1].id.clone()))
+                    .map(move |w| (ti, w[1].start, w[0].id, w[1].id))
             })
             .collect();
         for (ti, e, from, to) in edits {
-            joined.insert((from.clone(), FadeEnd::Out));
+            joined.insert((from, FadeEnd::Out));
             joined.insert((to, FadeEnd::In));
             let why = if transition::has_transition(p, ti, e, &replaced) && !x.overwrite {
                 Some("the edit has a transition")
@@ -140,12 +140,12 @@ pub fn batch(
         }
     }
     replaced.clear(p);
-    for id in &heard {
+    for &id in &heard {
         for (k, end) in [FadeEnd::In, FadeEnd::Out].into_iter().enumerate() {
             let Some(fade) = made[k] else {
                 continue;
             };
-            if joined.contains(&(id.clone(), end)) {
+            if joined.contains(&(id, end)) {
                 continue;
             }
             let (ti, ci) = locate(p, id)?;
@@ -167,14 +167,14 @@ pub fn batch(
             };
             match why {
                 Some(why) => out.skipped.push(Skipped {
-                    clip: id.clone(),
+                    clip: id,
                     fade: end,
                     why,
                 }),
                 None => {
                     *a = next;
-                    if out.faded.last() != Some(id) {
-                        out.faded.push(id.clone());
+                    if out.faded.last() != Some(&id) {
+                        out.faded.push(id);
                     }
                 }
             }

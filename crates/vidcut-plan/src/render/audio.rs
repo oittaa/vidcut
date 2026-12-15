@@ -9,8 +9,8 @@ use vidcut_project::duck::Dip;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::fades::Curve;
 use vidcut_project::model::{
-    BusSend, Clip, ClipAudio, Clips, CompoundTarget, DuckDetect, Keyframe, Media, MediaFile,
-    OpenCompound, Project, TrackFormat, TrackKind, TrackView,
+    BusSend, Clip, ClipAudio, ClipId, Clips, CompoundTarget, DuckDetect, Keyframe, Media,
+    MediaFile, OpenCompound, Project, TrackFormat, TrackKind, TrackView,
 };
 use vidcut_project::time::Rational;
 use vidcut_project::transitions;
@@ -1004,7 +1004,7 @@ fn clip_sound<'a>(
     }))
 }
 
-pub fn sound_of_clip(p: &Project, id: &str) -> Result<SoundMix> {
+pub fn sound_of_clip(p: &Project, id: ClipId) -> Result<SoundMix> {
     let missing = || Error::not_found(format!("no clip {id}"));
     let track = p.tracks.at(p.tracks.find(id).ok_or_else(missing)?.track);
     let c = p.any_clip(id).ok_or_else(missing)?;

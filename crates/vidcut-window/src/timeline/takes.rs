@@ -2,7 +2,7 @@ use eframe::egui::{self, Align2, FontId, Rect, Sense, Stroke, StrokeKind, pos2, 
 use egui_phosphor::regular::{ARROWS_LEFT_RIGHT, TRASH, X};
 use serde_json::json;
 use vidcut_commands::Page;
-use vidcut_project::model::{Clip, Project, TakeSource, Takes};
+use vidcut_project::model::{Clip, ClipId, Project, TakeSource, Takes};
 
 use super::Layout;
 use crate::theme;
@@ -16,7 +16,7 @@ const LEAST: f32 = 160.0;
 
 #[derive(Debug, Clone)]
 pub(super) struct TakePanel {
-    pub(super) clip: String,
+    pub(super) clip: ClipId,
     pub(super) picked: Option<usize>,
     pub(super) rect: Rect,
     pub(super) slipping: Option<(usize, f32)>,
@@ -53,7 +53,7 @@ impl Workspace {
             self.send("take.create", json!({ "clip": c.id }));
         }
         self.timeline.takes = Some(TakePanel {
-            clip: c.id.clone(),
+            clip: c.id,
             picked: None,
             rect: Rect::NOTHING,
             slipping: None,
@@ -65,7 +65,7 @@ impl Workspace {
         let Some(panel) = self.timeline.takes.take() else {
             return;
         };
-        let current = (p.clip(&panel.clip))
+        let current = (p.clip(panel.clip))
             .and_then(|c| c.takes.as_ref())
             .map(|t| t.current);
         if let (Some(n), Some(picked)) = (current, panel.picked)
@@ -78,7 +78,7 @@ impl Workspace {
     pub(crate) fn take_clip_menu(&mut self, ui: &mut egui::Ui) {
         let edit = self.desk.page == Page::Edit;
         let one = match &self.snap.selection.clips[..] {
-            [id] => self.project().and_then(|p| p.clip(id).cloned()),
+            &[id] => self.project().and_then(|p| p.clip(id).cloned()),
             _ => None,
         };
         let one = one.filter(|_| edit);
@@ -110,7 +110,7 @@ impl Workspace {
             return;
         };
         let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
-        let clip = p.clip(&panel.clip);
+        let clip = p.clip(panel.clip);
         let Some(c) = clip.filter(|c| c.takes.is_some()) else {
             if clip.is_some() && !panel.seen && !escape {
                 self.timeline.takes = Some(panel);
@@ -119,7 +119,7 @@ impl Workspace {
         };
         panel.seen = true;
         let Some(row) =
-            (p.find_clip(&c.id)).and_then(|(ti, _)| layout.lower.get(&p.tracks.at(ti).id))
+            (p.find_clip(c.id)).and_then(|(ti, _)| layout.lower.get(&p.tracks.at(ti).id))
         else {
             self.timeline.takes = Some(panel);
             if escape {
@@ -256,12 +256,12 @@ impl Workspace {
 }
 
 impl crate::timeline::TimelineView {
-    pub(super) fn take_drop(&mut self, pos: egui::Pos2) -> Option<String> {
+    pub(super) fn take_drop(&mut self, pos: egui::Pos2) -> Option<ClipId> {
         let panel = self.takes.as_mut()?;
         if !panel.rect.contains(pos) {
             return None;
         }
         panel.picked = None;
-        Some(panel.clip.clone())
+        Some(panel.clip)
     }
 }
