@@ -266,6 +266,7 @@ An export does steps 1 and 2 the same way, and then writes the picture to a file
 | 5 | The other ids are numbers | yes | open |
 | 6 | A track keeps one id for life | yes | open |
 | 7 | A clip's start is kept once | no | open |
+| 7b | The frame rate can change at any time | no | open |
 | 8 | Settings, helpers and system leave the data model | no | open |
 | | **Commands and editing** | | |
 | 9 | The engine reads and keeps commands without JSON | yes | open |
@@ -406,6 +407,32 @@ Today the start of a clip is in the clip and in its track's list. The project fi
 Checked by:
 
 - `check.sh` fails if `Clip` has a field `start`.
+
+## Step 7b: The frame rate can change at any time
+
+Today the frame rate and drop-frame of a project are locked while it has a timeline. Those of a timeline with its own settings are locked while it has clips. This is copied from Resolve.
+
+vidcut can already convert clips to another rate. It does so when clips are pasted into a timeline at another rate.
+
+This step changes what vidcut does, so it is a PR of its own. It is called 7b so that the other steps keep their numbers.
+
+- [ ] The frame rate and drop-frame of a project or a timeline can change at any time, also while a compound clip is open.
+- [ ] Everything on the timeline keeps its time, to the nearest frame of the new rate. This includes transitions, keyframes, markers, In/Out marks, subtitles, track automation, the timeline grade and the offline reference.
+- [ ] Clips that touch each other still touch. The playhead stays at the same time.
+- [ ] A new project rate converts every timeline that uses the project's settings. Timelines with their own settings, compound clips and multicam clips keep their rate.
+- [ ] Turning Use Project Settings on or off converts the timeline when the two rates differ.
+- [ ] Sync groups and the ranges of jobs in the render queue are converted too. So are the marks, markers and left-out parts of stills and sound files.
+- [ ] Drop-frame changes only how the timecode is written. No clip moves.
+- [ ] A clip that is too short for one frame at the new rate goes. The answer and a notice in the window say how many went.
+- [ ] A change is one undo step, and undo brings back every frame as it was.
+- [ ] Adding a file to a project with a timeline still never changes the rate.
+- [ ] Paste, import, compound clips and this step use the same conversion.
+- [ ] The texts in the window that say when the rate is locked go. The spec tells the new behavior, and `docs/deviations.md` gets an entry.
+
+Checked by:
+
+- `check.sh` fails if `require_no_timelines` exists.
+- No program checks that everything keeps its time. The PR says how it was checked, from 25 to 30 fps and from 60 to 24 fps.
 
 ## Step 8: Settings, helpers and system leave the data model
 
