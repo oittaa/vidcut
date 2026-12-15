@@ -1490,15 +1490,20 @@ impl Project {
     }
 
     pub fn draft_open(&mut self) {
-        if let Place::Timeline(i) = self.place() {
-            let t = &self.timelines[i];
+        let subtitles = match self.place() {
+            Place::Draft => None,
+            Place::Timeline(i) => Some(self.timelines[i].subtitles.clone()),
+            Place::Compound(_) => Some(SharedVec::new()),
+        };
+        if let Some(subtitles) = subtitles {
             self.draft = Draft {
-                tracks: t.tracks.clone(),
-                marks: t.marks.clone(),
-                markers: t.markers.clone(),
-                subtitles: t.subtitles.clone(),
+                tracks: self.tracks().clone(),
+                marks: self.marks().clone(),
+                markers: self.markers().clone(),
+                subtitles,
             };
         }
+        self.compound_path.clear();
         self.recent.clear();
     }
 

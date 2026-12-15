@@ -3323,7 +3323,7 @@ mod tests {
             "tracks": [],
         }))
         .unwrap();
-        tl.tracks = std::mem::take(&mut p.draft.tracks);
+        tl.tracks = std::mem::take(&mut p.draft).tracks;
         p.timelines.push(tl);
         p.recent.push("t1".into());
         p

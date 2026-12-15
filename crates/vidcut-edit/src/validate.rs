@@ -7,8 +7,8 @@ use vidcut_project::edited::{self, Held, Of};
 use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::lookup;
 use vidcut_project::model::{
-    Clip, ClipAudio, ClipId, Clips, Copied, Edited, Grab, Grade, Media, Project, SharedNode, Sheet,
-    TimelineSettings, TrackKind, TrackView,
+    Clip, ClipAudio, ClipId, Clips, Copied, Draft, Edited, Grab, Grade, Media, Project, SharedNode,
+    Sheet, TimelineSettings, TrackKind, TrackView,
 };
 use vidcut_project::shared::SharedVec;
 use vidcut_project::time::Rational;
@@ -934,6 +934,9 @@ fn copies<'a>(
 }
 
 fn timelines(p: &Project, v: &mut Vec<String>) {
+    if !p.timelines.is_empty() && p.draft != Draft::default() {
+        v.push("the draft holds edits while the project has timelines".to_string());
+    }
     let mut ids = HashSet::new();
     for t in &p.timelines {
         if !ids.insert(t.id.as_str()) {

@@ -113,6 +113,7 @@ fn free_name(p: &Project, name: &str) -> String {
 pub fn adopted(p: &mut Project, bin: &str) -> BTreeMap<String, String> {
     let found: Vec<Compound> = (p.compounds.iter())
         .filter(|k| !k.tracks.is_empty())
+        .filter(|k| !p.compound_path.iter().any(|oc| oc.compound == k.id))
         .filter(|k| {
             (k.kept_otio.as_deref()).is_some_and(vidcut_project::otio_json::is_timeline_stack)
         })

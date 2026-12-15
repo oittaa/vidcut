@@ -235,8 +235,9 @@ pub fn flattened(p: &Project) -> Option<Project> {
     for ti in 0..out.tracks().len() {
         flatten_track(&mut out, ti, true);
     }
+    let open = p.checked_out_compound();
     for k in 0..out.compounds.len() {
-        if !any(&out.compounds[k].tracks) {
+        if Some(out.compounds[k].id.as_str()) == open || !any(&out.compounds[k].tracks) {
             continue;
         }
         let mut tracks = std::mem::take(&mut out.compounds[k].tracks);
