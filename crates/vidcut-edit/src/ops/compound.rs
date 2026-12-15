@@ -1410,12 +1410,12 @@ pub fn set(
         ));
     }
     let k = p
-        .played(&cid)
+        .compound(&cid)
         .ok_or_else(|| Error::not_found(format!("no compound clip {cid}")))?;
-    let fmt = settings_with(&p.settings, k.sheet().fps, k.sheet().counts_drop_frame());
+    let fmt = settings_with(&p.settings, k.sheet.fps, k.sheet.counts_drop_frame());
     let frames = match tc {
         Some(tc) => fmt.start_frames(tc)?,
-        None => k.sheet().start_tc,
+        None => k.sheet.start_tc,
     };
     let k = p.compound_mut(&cid).expect("found above");
     k.sheet.start_tc = frames;

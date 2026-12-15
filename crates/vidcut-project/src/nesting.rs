@@ -73,14 +73,16 @@ pub fn reached(p: &Project) -> HashMap<String, Vec<(Rational, i64)>> {
 }
 
 pub fn lowered(p: &Project) -> Option<Project> {
-    let uses = |tracks: &Tracks| tracks.compounds_held().any(|id| is_nested(p, id));
+    let unlowered = |id: &str| is_nested(p, id) && p.compound(id).is_none();
+    let uses = |tracks: &Tracks| tracks.compounds_held().any(unlowered);
     if !uses(p.tracks()) && !p.compounds.iter().any(|k| uses(&k.sheet.tracks)) {
         return None;
     }
     let reach = reached(p);
     let mut out = p.clone();
     let mut all = out.compounds.to_vec();
-    all.extend((p.timelines.iter()).map(|t| compound_of(t, length_of(t, reach.get(&t.id)))));
+    let missing = (p.timelines.iter()).filter(|t| p.compound(&t.id).is_none());
+    all.extend(missing.map(|t| compound_of(t, length_of(t, reach.get(&t.id)))));
     out.compounds = all.into();
     Some(out)
 }
