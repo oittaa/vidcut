@@ -14,7 +14,7 @@ use vidcut_plan::render::{
 };
 use vidcut_project::analysis::{self, SilenceSettings, Span, SpeechSettings};
 use vidcut_project::error::{Error, Result};
-use vidcut_project::model::{Clip, ClipId, CueId, Media, Project};
+use vidcut_project::model::{Clip, ClipId, CueId, Media, Project, SubtitleTrack};
 use vidcut_project::retime;
 use vidcut_project::speech::{Detect, FindSpeech, HearFrom};
 use vidcut_project::time::TimeSpec;
@@ -1153,7 +1153,7 @@ pub(super) fn retime_subtitles(
     };
     ops::subtitles::unlocked(p, sheet_id, ti)?;
     let fps = p.fps().as_f64();
-    let id = p.subtitles(sheet_id)[ti].id.clone();
+    let id = SubtitleTrack::place(ti);
     let cues: Vec<(f64, f64)> = p.subtitles(sheet_id)[ti]
         .cues
         .iter()

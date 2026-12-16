@@ -36,6 +36,12 @@ fn numbered_in_order(tracks: &mut Tracks) -> HashMap<TrackId, TrackId> {
     numbers
 }
 
+fn subtitles_in_order(subtitles: &mut Subtitles) {
+    for (t, n) in subtitles.iter_mut().zip(1..) {
+        t.id = SubtitleTrackId::new(n);
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(try_from = "ProjectFile")]
 pub struct Project {
@@ -66,7 +72,7 @@ pub struct Draft {
     pub tracks: Tracks,
     pub marks: Marks,
     pub markers: SharedVec<Marker>,
-    pub subtitles: SharedVec<SubtitleTrack>,
+    pub subtitles: Subtitles,
 }
 
 impl Draft {
@@ -86,7 +92,7 @@ impl Default for Draft {
             tracks: Project::fresh_tracks(),
             marks: Marks::default(),
             markers: SharedVec::new(),
-            subtitles: SharedVec::new(),
+            subtitles: Subtitles::default(),
         }
     }
 }
@@ -355,7 +361,7 @@ pub struct Timeline<S = BusOrTrack> {
     pub sheet: Sheet,
     /// Subtitle tracks `S1…`, from the one nearest the video up.
     #[serde(default)]
-    pub subtitles: SharedVec<SubtitleTrack>,
+    pub subtitles: Subtitles,
 }
 
 /// An offline reference clip linked to a timeline for synced comparison.
@@ -633,8 +639,8 @@ struct TimelineOut<'a> {
     marks: &'a Marks,
     #[serde(skip_serializing_if = "<[Marker]>::is_empty")]
     markers: &'a [Marker],
-    #[serde(skip_serializing_if = "<[SubtitleTrack]>::is_empty")]
-    subtitles: &'a [SubtitleTrack],
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    subtitles: Vec<NamedSubtitleTrack>,
 }
 
 impl<'a> TimelineOut<'a> {
@@ -663,7 +669,7 @@ impl<'a> TimelineOut<'a> {
             tracks: s.tracks,
             marks: s.marks,
             markers: s.markers,
-            subtitles: s.subtitles,
+            subtitles: SubtitleTrack::all_named(s.subtitles),
         }
     }
 }
@@ -1342,17 +1348,16 @@ impl Project {
             (now.sheet.tracks).bytes_apart(&was.sheet.tracks)
                 + (now.sheet.markers).bytes_apart(&was.sheet.markers)
         };
-        let subtitles = |now: &SubtitleTrack, was: &SubtitleTrack| now.cues.bytes_apart(&was.cues);
         let timeline = |now: &Timeline, was: &Timeline| {
             (now.sheet.tracks).bytes_apart(&was.sheet.tracks)
                 + (now.sheet.markers).bytes_apart(&was.sheet.markers)
-                + now.subtitles.bytes_apart_in(&was.subtitles, subtitles)
+                + now.subtitles.bytes_apart(&was.subtitles)
         };
         self.media.bytes_apart(&was.media)
             + self.draft.tracks.bytes_apart(&was.draft.tracks)
             + self.compounds.bytes_apart_in(&was.compounds, compound)
             + self.draft.markers.bytes_apart(&was.draft.markers)
-            + (self.draft.subtitles).bytes_apart_in(&was.draft.subtitles, subtitles)
+            + self.draft.subtitles.bytes_apart(&was.draft.subtitles)
             + self.timelines.bytes_apart_in(&was.timelines, timeline)
             + self.groups.bytes_apart(&was.groups)
             + self.queue.bytes_apart(&was.queue)
@@ -1489,10 +1494,7 @@ impl Project {
         }
     }
 
-    pub fn subtitles_mut(
-        &mut self,
-        sheet_id: &SheetId,
-    ) -> crate::error::Result<&mut SharedVec<SubtitleTrack>> {
+    pub fn subtitles_mut(&mut self, sheet_id: &SheetId) -> crate::error::Result<&mut Subtitles> {
         match (sheet_id, self.place(sheet_id)) {
             (SheetId::Compound(_), _) | (_, Place::Compound(_)) => Err(
                 crate::error::Error::invalid("compound clips do not hold subtitles"),
@@ -1708,7 +1710,7 @@ impl Project {
         let subtitles = match self.place(sheet_id) {
             Place::Draft => None,
             Place::Timeline(i) => Some(self.timelines[i].subtitles.clone()),
-            Place::Compound(_) => Some(SharedVec::new()),
+            Place::Compound(_) => Some(Subtitles::default()),
         };
         if let Some(subtitles) = subtitles {
             self.draft = Draft {
@@ -1808,7 +1810,7 @@ impl Project {
             nested_end: None,
             offline_ref: None,
             sheet: Sheet::new(s.fps, s.drop_frame, s.first_hour(), Self::fresh_tracks()),
-            subtitles: SharedVec::new(),
+            subtitles: Subtitles::default(),
         }
     }
 
@@ -1941,10 +1943,12 @@ impl Project {
     pub fn numbered_in_order(&self) -> Project {
         let mut p = self.clone();
         numbered_in_order(&mut p.draft.tracks);
+        subtitles_in_order(&mut p.draft.subtitles);
         for c in p.compounds.iter_mut() {
             numbered_in_order(&mut c.sheet.tracks);
         }
         for t in p.timelines.iter_mut() {
+            subtitles_in_order(&mut t.subtitles);
             let numbers = numbered_in_order(&mut t.sheet.tracks);
             let sources = (t.buses.iter_mut().flatten())
                 .filter_map(|b| b.dynamics.as_mut()?.sidechain.source.as_mut());
@@ -2494,12 +2498,12 @@ impl Project {
         self.memories.iter().find(|m| m.slot == slot)
     }
 
-    pub fn subtitle_index(&self, sheet_id: &SheetId, id: &str) -> Option<usize> {
-        self.subtitles(sheet_id).iter().position(|t| t.id == id)
+    pub fn subtitle_index(&self, sheet_id: &SheetId, place: &str) -> Option<usize> {
+        SubtitleTrack::at_place(self.subtitles(sheet_id), place)
     }
 
-    pub fn subtitle_track(&self, sheet_id: &SheetId, id: &str) -> Option<&SubtitleTrack> {
-        self.subtitles(sheet_id).iter().find(|t| t.id == id)
+    pub fn subtitle_track(&self, sheet_id: &SheetId, place: &str) -> Option<&SubtitleTrack> {
+        (self.subtitle_index(sheet_id, place)).map(|at| &self.subtitles(sheet_id)[at])
     }
 
     pub fn find_cue(&self, sheet_id: &SheetId, id: CueId) -> Option<(usize, usize)> {

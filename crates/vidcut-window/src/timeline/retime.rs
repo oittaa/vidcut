@@ -201,7 +201,7 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let Some(t) = p.subtitle_track(sheet_id, &d.track) else {
+        let Some(at) = p.subtitle_index(sheet_id, &d.track) else {
             return;
         };
         if let Some((key, ask)) = &d.asked
@@ -222,7 +222,7 @@ impl Workspace {
         let file = &PARAKEET_ULTRA_GGUF;
         let needs = bridge::ask()
             .missing_for_speech(&d.words.then_some(file).into_iter().collect::<Vec<_>>());
-        let name = t.display_name();
+        let name = p.subtitles(sheet_id)[at].display_name(at);
         let mut open = true;
         let (mut find, mut apply, mut cancel) = (false, false, false);
         dialog::window(ctx, "Re-time Subtitles to Speech", &mut open, |ui| {

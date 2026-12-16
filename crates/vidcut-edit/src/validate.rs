@@ -9,8 +9,8 @@ use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::lookup;
 use vidcut_project::model::{
     Canvas, Clip, ClipAudio, ClipId, Clips, ColorGroupId, Contents, Copied, CueId, Draft, Edited,
-    Grab, Grade, MarkerId, Media, Project, SharedNode, Timeline, TrackId, TrackKind, TrackView,
-    TransitionId,
+    Grab, Grade, MarkerId, Media, Project, SharedNode, SubtitleTrack, Timeline, TrackId, TrackKind,
+    TrackView, TransitionId,
 };
 use vidcut_project::nesting;
 use vidcut_project::shared::SharedVec;
@@ -724,15 +724,17 @@ fn lists(p: &Project, sheet_id: &SheetId, names: &mut Names<'_>, v: &mut Vec<Str
     for k in p.markers(sheet_id) {
         names.marker(k.id, v);
     }
+    let mut seen_subtitles = HashSet::new();
     for (i, t) in p.subtitles(sheet_id).iter().enumerate() {
-        if t.id != format!("S{}", i + 1) {
-            v.push(format!("subtitle track {} in place {}", t.id, i + 1));
+        let id = SubtitleTrack::place(i);
+        if !seen_subtitles.insert(t.id) {
+            v.push(format!("duplicate subtitle track {id}"));
         }
         if p.subtitles(sheet_id)[..i].iter().any(|o| o.shown) && t.shown {
-            v.push(format!("{} is shown with another subtitle track", t.id));
+            v.push(format!("{id} is shown with another subtitle track"));
         }
         if let Err(e) = lookup::subtitles::checked_style(&t.style) {
-            v.push(format!("{}: {}", t.id, e.message));
+            v.push(format!("{id}: {}", e.message));
         }
         let mut prev = None;
         for c in &t.cues {
@@ -742,7 +744,7 @@ fn lists(p: &Project, sheet_id: &SheetId, names: &mut Names<'_>, v: &mut Vec<Str
                 v.push(format!("{}: starts before 0 ({})", c.id, c.start));
             }
             if prev.is_some_and(|s| c.start < s) {
-                v.push(format!("{}: out of order on {}", c.id, t.id));
+                v.push(format!("{}: out of order on {id}", c.id));
             }
             prev = Some(c.start);
         }

@@ -13,7 +13,7 @@ use vidcut_commands::{
 use vidcut_edit::ops::{self};
 use vidcut_project::analysis::{self, SilenceSettings};
 use vidcut_project::error::{Error, Result};
-use vidcut_project::model::{Clip, Clips, Marks, Media, Project, TrackKind};
+use vidcut_project::model::{Clip, Clips, Marks, Media, Project, SubtitleTrack, TrackKind};
 use vidcut_project::speech::Detect;
 use vidcut_project::time::{RangeSpec, TimeSpec, format_timecode, now_ms};
 use vidcut_project::transcript::{self};
@@ -107,8 +107,9 @@ pub(crate) fn query(
             "duration_tc": tc(p.end(sheet_id)),
             "marks": p.marks(sheet_id),
             "markers": p.markers(sheet_id).len(),
-            "subtitles": p.subtitles(sheet_id).iter().map(|t| json!({
-                "track": t.id, "name": t.display_name(), "cues": t.cues.len(), "shown": t.shown,
+            "subtitles": p.subtitles(sheet_id).iter().enumerate().map(|(at, t)| json!({
+                "track": SubtitleTrack::place(at), "name": t.display_name(at),
+                "cues": t.cues.len(), "shown": t.shown,
             })).collect::<Vec<_>>(),
             "bins": p.bins,
             "groups": p.groups.len(),
@@ -305,10 +306,10 @@ pub(crate) fn query(
                     }
                     v
                 })
-                .chain(p.subtitles(sheet_id).iter().map(|t| {
+                .chain(p.subtitles(sheet_id).iter().enumerate().map(|(at, t)| {
                     json!({
-                        "id": t.id, "kind": "subtitle", "cues": t.cues.len(),
-                        "locked": t.locked, "shown": t.shown, "name": t.display_name(),
+                        "id": SubtitleTrack::place(at), "kind": "subtitle", "cues": t.cues.len(),
+                        "locked": t.locked, "shown": t.shown, "name": t.display_name(at),
                         "language": t.language,
                     })
                 }))
@@ -450,19 +451,20 @@ pub(crate) fn query(
                 Some(r) => ctx(p, sheet_id, playhead).range(r)?,
                 None => (0, i64::MAX),
             };
-            let tracks: Vec<&vidcut_project::model::SubtitleTrack> = match track {
+            let tracks: Vec<usize> = match track {
                 Some(id) => vec![
-                    p.subtitle_track(sheet_id, id)
+                    p.subtitle_index(sheet_id, id)
                         .ok_or_else(|| Error::not_found(format!("no subtitle track {id}")))?,
                 ],
-                None => p.subtitles(sheet_id).iter().collect(),
+                None => (0..p.subtitles(sheet_id).len()).collect(),
             };
             json!(
                 tracks
-                    .iter()
-                    .map(|t| json!({
-                        "track": t.id,
-                        "name": t.display_name(),
+                    .into_iter()
+                    .map(|at| (at, &p.subtitles(sheet_id)[at]))
+                    .map(|(at, t)| json!({
+                        "track": SubtitleTrack::place(at),
+                        "name": t.display_name(at),
                         "language": t.language,
                         "shown": t.shown,
                         "locked": t.locked,
@@ -674,8 +676,9 @@ pub(crate) fn query(
             if !dry_run {
                 env.write_file(out, written.text.as_bytes())?;
             }
+            let track = SubtitleTrack::place(ti);
             let mut answer =
-                json!({ "path": out, "track": t.id, "format": format, "cues": cues.len() });
+                json!({ "path": out, "track": track, "format": format, "cues": cues.len() });
             if !written.warnings.is_empty() {
                 answer["warnings"] = json!(written.warnings);
             }

@@ -1,7 +1,9 @@
+use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
+use std::ops::{Deref, DerefMut};
 
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use schemars::{JsonSchema, Schema, SchemaGenerator};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use unicode_general_category::{GeneralCategory, get_general_category};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -452,10 +454,11 @@ pub(super) fn backing_of(b: Option<&SubtitleBackground>) -> Option<([u8; 3], f64
 }
 
 /// A subtitle track: cues shown over the picture, one language or use.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct SubtitleTrack {
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "SubtitleTrack")]
+pub struct SubtitleTrack<I = SubtitleTrackId> {
     /// `S<N>`, by place: S1 is the one nearest the video.
-    pub id: String,
+    pub id: I,
     /// A name shown in the track header and used in exported file names;
     /// `Subtitle N` when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -589,25 +592,200 @@ impl Cue {
     }
 }
 
-impl SubtitleTrack {
-    pub fn new(id: impl Into<String>) -> Self {
+pub type NamedSubtitleTrack = SubtitleTrack<String>;
+
+impl<I> SubtitleTrack<I> {
+    pub fn new(id: I) -> Self {
         Self {
-            id: id.into(),
+            id,
+            name: None,
+            language: None,
+            shown: false,
             destination: true,
+            locked: false,
+            style: SubtitleStyle::default(),
             cues: SharedVec::new(),
-            ..Self::default()
         }
     }
 
-    pub fn display_name(&self) -> String {
+    pub fn with_id<J>(self, id: J) -> SubtitleTrack<J> {
+        SubtitleTrack {
+            id,
+            name: self.name,
+            language: self.language,
+            shown: self.shown,
+            destination: self.destination,
+            locked: self.locked,
+            style: self.style,
+            cues: self.cues,
+        }
+    }
+
+    pub fn display_name(&self, at: usize) -> String {
         match &self.name {
             Some(n) if !n.is_empty() => n.clone(),
-            _ => format!("Subtitle {}", self.id.trim_start_matches('S')),
+            _ => format!("Subtitle {}", at + 1),
         }
+    }
+}
+
+impl SubtitleTrack {
+    pub fn place(at: usize) -> String {
+        format!("S{}", at + 1)
+    }
+
+    pub fn at_place(tracks: &[Self], place: &str) -> Option<usize> {
+        let number = place.strip_prefix('S')?;
+        let digits = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+        let number: usize = (digits && !number.starts_with('0')).then(|| number.parse().ok())??;
+        (number <= tracks.len()).then(|| number - 1)
+    }
+
+    pub fn named(&self, at: usize) -> NamedSubtitleTrack {
+        self.clone().with_id(Self::place(at))
+    }
+
+    pub fn all_named(tracks: &[Self]) -> Vec<NamedSubtitleTrack> {
+        (tracks.iter().enumerate())
+            .map(|(at, t)| t.named(at))
+            .collect()
     }
 
     pub fn sort(&mut self) {
         self.cues.sort_by_key(|c| (c.start, c.end()));
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Subtitles {
+    tracks: SharedVec<SubtitleTrack>,
+    last: u64,
+}
+
+impl Subtitles {
+    pub fn new_id(&mut self) -> SubtitleTrackId {
+        self.last += 1;
+        SubtitleTrackId::new(self.last)
+    }
+
+    pub fn insert(&mut self, at: usize, track: SubtitleTrack) {
+        self.last = self.last.max(track.id.number());
+        self.tracks.insert(at, track);
+    }
+
+    pub fn push(&mut self, track: SubtitleTrack) {
+        self.insert(self.tracks.len(), track);
+    }
+
+    pub fn remove(&mut self, at: usize) -> SubtitleTrack {
+        self.tracks.remove(at)
+    }
+
+    pub fn clear(&mut self) {
+        self.tracks.clear();
+    }
+
+    pub fn retain(&mut self, keep: impl FnMut(&SubtitleTrack) -> bool) {
+        self.tracks.retain(keep);
+    }
+
+    pub fn arrange(&mut self, from: &[usize]) {
+        let tracks = from.iter().map(|&at| self.tracks[at].clone());
+        self.tracks = tracks.collect::<Vec<_>>().into();
+    }
+
+    pub fn index_of(&self, id: SubtitleTrackId) -> Option<usize> {
+        self.tracks.iter().position(|t| t.id == id)
+    }
+
+    pub fn same(&self, other: &Self) -> bool {
+        SharedVec::ptr_eq(&self.tracks, &other.tracks)
+    }
+
+    pub(crate) fn bytes_apart(&self, was: &Self) -> usize {
+        let cues = |now: &SubtitleTrack, was: &SubtitleTrack| now.cues.bytes_apart(&was.cues);
+        self.tracks.bytes_apart_in(&was.tracks, cues)
+    }
+
+    pub fn write(&self) -> Vec<NamedSubtitleTrack> {
+        SubtitleTrack::all_named(&self.tracks)
+    }
+
+    pub fn read(named: Vec<NamedSubtitleTrack>) -> crate::error::Result<Self> {
+        let mut out = Self::default();
+        for (at, t) in named.into_iter().enumerate() {
+            let want = SubtitleTrack::place(at);
+            if t.id != want {
+                return Err(crate::error::Error::invalid(format!(
+                    "track {} should be {want}",
+                    t.id
+                )));
+            }
+            let id = out.new_id();
+            out.push(t.with_id(id));
+        }
+        Ok(out)
+    }
+}
+
+impl FromIterator<SubtitleTrack> for Subtitles {
+    fn from_iter<T: IntoIterator<Item = SubtitleTrack>>(tracks: T) -> Self {
+        let mut out = Self::default();
+        for t in tracks {
+            out.push(t);
+        }
+        out
+    }
+}
+
+impl Deref for Subtitles {
+    type Target = [SubtitleTrack];
+
+    fn deref(&self) -> &[SubtitleTrack] {
+        &self.tracks
+    }
+}
+
+impl DerefMut for Subtitles {
+    fn deref_mut(&mut self) -> &mut [SubtitleTrack] {
+        &mut self.tracks
+    }
+}
+
+impl PartialEq for Subtitles {
+    fn eq(&self, other: &Self) -> bool {
+        self.tracks == other.tracks
+    }
+}
+
+impl Serialize for Subtitles {
+    fn serialize<S: Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        s.collect_seq((self.tracks.iter().enumerate()).map(|(at, t)| t.named(at)))
+    }
+}
+
+impl<'de> Deserialize<'de> for Subtitles {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let named = Vec::<NamedSubtitleTrack>::deserialize(d)?;
+        Self::read(named).map_err(|e| serde::de::Error::custom(e.message))
+    }
+}
+
+impl JsonSchema for Subtitles {
+    fn inline_schema() -> bool {
+        Vec::<NamedSubtitleTrack>::inline_schema()
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        Vec::<NamedSubtitleTrack>::schema_name()
+    }
+
+    fn schema_id() -> Cow<'static, str> {
+        Vec::<NamedSubtitleTrack>::schema_id()
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        Vec::<NamedSubtitleTrack>::json_schema(generator)
     }
 }
 

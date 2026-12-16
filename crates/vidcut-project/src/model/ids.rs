@@ -8,7 +8,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::error::Error;
 
-const MISSING: [&str; 12] = [
+const MISSING: [&str; 13] = [
     "no clip ",
     "no render job ",
     "no color group ",
@@ -21,6 +21,7 @@ const MISSING: [&str; 12] = [
     "no media ",
     "no timeline ",
     "no track ",
+    "no subtitle track ",
 ];
 
 pub fn is_not_found(message: &str) -> bool {
@@ -226,6 +227,8 @@ numbered!(
     "tr",
     "no track "
 );
+
+numbered!(SubtitleTrackId, "st", "no subtitle track ");
 
 numbered!(
     /// A render job id. Text is `r<N>`.

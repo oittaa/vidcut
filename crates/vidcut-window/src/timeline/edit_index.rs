@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use vidcut_commands::IndexFilter;
 use vidcut_project::lru::Lru;
 use vidcut_project::model::{
-    Clip, ClipId, MarkerId, Project, TrackFormat, TrackKind, TrackView, TransitionId,
+    Clip, ClipId, MarkerId, Project, SubtitleTrack, TrackFormat, TrackKind, TrackView, TransitionId,
 };
 use vidcut_project::preferences::{IndexColumn, IndexColumnLayout};
 
@@ -551,12 +551,10 @@ fn track_rows(p: &Project, sheet_id: &SheetId, kinds: [bool; 3]) -> Vec<TrackRow
         }
     }
     if kinds[2] {
-        let mut subs: Vec<_> = p.subtitles(sheet_id).iter().collect();
-        subs.sort_by_key(|s| std::cmp::Reverse(s.id[1..].parse::<usize>().unwrap_or(0)));
         let bar_color = theme::colors().text_dim;
-        for s in subs {
+        for (at, s) in p.subtitles(sheet_id).iter().enumerate().rev() {
             out.push(TrackRow {
-                id: s.id.clone(),
+                id: SubtitleTrack::place(at),
                 kind: 2,
                 bar_color,
                 name: s.name.clone().unwrap_or_default(),

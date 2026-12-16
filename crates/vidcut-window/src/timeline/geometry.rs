@@ -5,7 +5,8 @@ use vidcut_project::model::{CueId, SheetId};
 use eframe::egui::{Pos2, Rect, pos2, vec2};
 use vidcut_project::fader::GAIN;
 use vidcut_project::model::{
-    Clip, ClipId, Clips, Edge, Keyframe, MAIN, Project, RowAt, TrackKind, TrackView, Transition,
+    Clip, ClipId, Clips, Edge, Keyframe, MAIN, Project, RowAt, SubtitleTrack, TrackKind, TrackView,
+    Transition,
 };
 use vidcut_project::transitions::placed_in;
 
@@ -337,11 +338,9 @@ impl Rows {
     ) -> Self {
         profiling::function_scope!();
         let mut order: Vec<(String, f32, f32)> = match heights.subtitle {
-            Some(h) => p
-                .subtitles(sheet_id)
-                .iter()
+            Some(h) => (0..p.subtitles(sheet_id).len())
                 .rev()
-                .map(|t| (t.id.clone(), h, 0.0))
+                .map(|at| (SubtitleTrack::place(at), h, 0.0))
                 .collect(),
             None => Vec::new(),
         };
@@ -539,8 +538,10 @@ impl Rows {
         if let Some(r) = self.at(y) {
             return Some(if is_subtitle(&r.track) {
                 r.track.clone()
+            } else if p.subtitles(sheet_id).is_empty() {
+                next
             } else {
-                p.subtitles(sheet_id).first().map_or(next, |t| t.id.clone())
+                SubtitleTrack::place(0)
             });
         }
         let (top, _) = self.span();

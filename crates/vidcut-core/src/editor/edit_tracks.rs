@@ -7,7 +7,7 @@ use vidcut_commands::{
 };
 use vidcut_edit::ops::{self};
 use vidcut_project::error::{Error, Result};
-use vidcut_project::model::{Copied, Project, Title, TrackKind};
+use vidcut_project::model::{Copied, Project, SubtitleTrack, Title, TrackKind};
 
 use super::import::*;
 use super::resolve::*;
@@ -817,7 +817,7 @@ pub(super) fn try_edit(
                     words.clone().unwrap_or_default(),
                 )?;
                 ops::subtitles::set_who(p, sheet_id, id, speaker.as_deref(), color.as_deref())?;
-                json!({ "cue": id, "track": p.subtitles(sheet_id)[ti].id })
+                json!({ "cue": id, "track": SubtitleTrack::place(ti) })
             }
             Request::Picture(PictureCommand::TitlesAdd {
                 text,

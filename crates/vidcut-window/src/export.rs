@@ -19,7 +19,7 @@ use vidcut_project::export::{
     MoreRefused, OutputTrack, SubtitlesAs, UniqueAs, VideoCodec, VideoSettings, apply_overrides,
     validate,
 };
-use vidcut_project::model::{Bus, RenderJobId, TrackView};
+use vidcut_project::model::{Bus, RenderJobId, SubtitleTrack, TrackView};
 use vidcut_project::speech::{FindSpeech, SubtitleFormat};
 
 use super::folders::Kind;
@@ -1242,9 +1242,11 @@ impl Workspace {
 
     fn animated_track(&self) -> Option<(String, String)> {
         let p = self.project()?;
-        let t = p.subtitles(&p.open_sheet()).iter().find(|t| t.shown)?;
+        let tracks = p.subtitles(&p.open_sheet());
+        let at = tracks.iter().position(|t| t.shown)?;
+        let t = &tracks[at];
         let words = t.style.words.is_some() && t.cues.iter().any(|c| c.has_times());
-        words.then(|| (t.id.clone(), t.display_name()))
+        words.then(|| (SubtitleTrack::place(at), t.display_name(at)))
     }
 
     pub(crate) fn export_windows(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {

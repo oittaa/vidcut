@@ -956,10 +956,8 @@ fn spread_subtitles(
                             .iter()
                             .any(|c| c.start < block.end() && c.end() > block.start);
                     if busy {
-                        let mut tr = vidcut_project::model::SubtitleTrack::new(format!(
-                            "S{}",
-                            next_slot + 1
-                        ));
+                        let id = p.subtitles_mut(sheet_id)?.new_id();
+                        let mut tr = vidcut_project::model::SubtitleTrack::new(id);
                         tr.name = sub.name.clone();
                         tr.language = sub.language.clone();
                         tr.style = sub.style.clone();

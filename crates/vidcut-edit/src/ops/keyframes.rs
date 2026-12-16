@@ -19,7 +19,8 @@ use vidcut_project::lookup::locate;
 use vidcut_project::model::{
     Clip, ClipAudio, ClipId, ClipSource, Copied, CopiedKey, CueId, Ease, Effect, EffectParam,
     EffectValue, Generator, Gradient, Handle, Inside, KeyHolder, KeyOwner, KeyParam, KeyRepeat,
-    KeySkew, KeyStep, KeyValue, Keyframe, LowerThirdLine, Picture, Project, Title, TitleKind,
+    KeySkew, KeyStep, KeyValue, Keyframe, LowerThirdLine, Picture, Project, SubtitleTrack, Title,
+    TitleKind,
 };
 
 const ANCHOR_LINEAR: &str = "the anchor point's keyframes are linear: they take no ease or handles";
@@ -840,7 +841,7 @@ pub fn list(p: &Project, sheet_id: &SheetId, ids: Option<&[KeyHolder]>) -> Resul
             }
         }
     }
-    for t in p.subtitles(sheet_id) {
+    for (at, t) in p.subtitles(sheet_id).iter().enumerate() {
         for q in &t.cues {
             let id = KeyHolder::Cue(q.id);
             if wants(&id)
@@ -851,7 +852,7 @@ pub fn list(p: &Project, sheet_id: &SheetId, ids: Option<&[KeyHolder]>) -> Resul
                     p,
                     &id,
                     KeyOwner::Cue(q),
-                    &t.id,
+                    &SubtitleTrack::place(at),
                     picture,
                     names,
                 ));

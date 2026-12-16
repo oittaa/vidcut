@@ -219,7 +219,7 @@ pub(super) fn paint_track(
     painter: &Painter,
     tr: &TrackRect,
     scale: &Scale,
-    t: &SubtitleTrack,
+    (place, t): (&str, &SubtitleTrack),
     speakers: &Speakers,
     selected: &Picked<CueId>,
     compact: bool,
@@ -253,7 +253,7 @@ pub(super) fn paint_track(
             && was.picked.same(selected)
             && was.speakers == *speakers
     };
-    let from = stage.items(spot, Of::Cues(t.id.clone()), same, || {
+    let from = stage.items(spot, Of::Cues(place.to_string()), same, || {
         let from = CuesFrom {
             cues: t.cues.clone(),
             shown: t.shown,
@@ -747,7 +747,12 @@ impl Workspace {
         self.send_batch(p, sheet_id, commands);
     }
 
-    fn track_name_field(&mut self, ui: &mut egui::Ui, t: &SubtitleTrack, field: egui::Id) {
+    fn track_name_field(
+        &mut self,
+        ui: &mut egui::Ui,
+        (ti, t): (usize, &SubtitleTrack),
+        field: egui::Id,
+    ) {
         let Some((_, text)) = self.timeline.track_naming.as_mut() else {
             return;
         };
@@ -762,8 +767,9 @@ impl Workspace {
         }
         let text = text.trim().to_string();
         self.timeline.track_naming = None;
-        if !ui.input(|i| i.key_pressed(egui::Key::Escape)) && text != t.display_name() {
-            self.send("track.set", json!({ "track": t.id, "name": text }));
+        if !ui.input(|i| i.key_pressed(egui::Key::Escape)) && text != t.display_name(ti) {
+            let id = SubtitleTrack::place(ti);
+            self.send("track.set", json!({ "track": id, "name": text }));
         }
     }
 
@@ -771,21 +777,22 @@ impl Workspace {
         &mut self,
         sheet_id: &SheetId,
         ui: &mut egui::Ui,
-        t: &SubtitleTrack,
+        (ti, t): (usize, &SubtitleTrack),
         field: egui::Id,
     ) {
+        let id = SubtitleTrack::place(ti);
         let r = ui.add(
-            egui::Button::selectable(false, RichText::new(t.display_name()).strong().small())
+            egui::Button::selectable(false, RichText::new(t.display_name(ti)).strong().small())
                 .truncate(),
         );
         if r.double_clicked() {
-            self.timeline.track_naming = Some((t.id.clone(), t.display_name()));
+            self.timeline.track_naming = Some((id.clone(), t.display_name(ti)));
             ui.memory_mut(|m| m.request_focus(field));
         }
         r.context_menu(|ui| {
-            self.subtitle_track_items(sheet_id, ui, &t.id);
+            self.subtitle_track_items(sheet_id, ui, &id);
             if ui.button("Name and Style…").clicked() {
-                self.open_track_dialog(sheet_id, t);
+                self.open_track_dialog(sheet_id, ti, t);
                 ui.close();
             }
             if ui.button("Add Subtitle Track").clicked() {
@@ -800,7 +807,7 @@ impl Workspace {
                 format!("Remove Track and Its {n} Subtitle(s)")
             };
             if ui.button(text).clicked() {
-                self.send("track.remove", json!({ "track": t.id, "force": true }));
+                self.send("track.remove", json!({ "track": id, "force": true }));
                 ui.close();
             }
         });
@@ -810,30 +817,31 @@ impl Workspace {
         &mut self,
         ui: &mut egui::Ui,
         rect: Rect,
-        t: &SubtitleTrack,
+        ti: usize,
         p: &Project,
         sheet_id: &SheetId,
     ) {
+        let (t, id) = (&p.subtitles(sheet_id)[ti], SubtitleTrack::place(ti));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
         child.set_clip_rect(rect.intersect(child.clip_rect()));
         child.spacing_mut().button_padding.x = 3.0;
         let parts = header_parts(rect);
         super::label_line(&child, parts.label);
-        self.track_label(&mut child, parts.label, &t.id, p, sheet_id, false);
+        self.track_label(&mut child, parts.label, &id, p, sheet_id, false);
         let destination = parts.name.with_max_x(parts.name.left() + DESTINATION);
-        let label = format!("ST{}", t.id.trim_start_matches('S'));
+        let label = format!("ST{}", id.trim_start_matches('S'));
         let r = child.put(
             destination,
             egui::Button::selectable(t.destination, RichText::new(&label).small()),
         );
-        let what = format!("Destination {}", t.id);
+        let what = format!("Destination {id}");
         r.widget_info(|| {
             egui::WidgetInfo::selected(egui::Role::Button, true, t.destination, &what)
         });
         if r.on_hover_text("Destination").clicked() {
             self.send(
                 "track.set",
-                json!({ "track": t.id, "destination": !t.destination }),
+                json!({ "track": id, "destination": !t.destination }),
             );
         }
         let mut name = child.new_child(
@@ -841,16 +849,16 @@ impl Workspace {
                 .max_rect(parts.name.with_min_x(destination.right() + 4.0))
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
-        let field = egui::Id::unique(("subtitle-track-name", &t.id));
+        let field = egui::Id::unique(("subtitle-track-name", &id));
         if self
             .timeline
             .track_naming
             .as_ref()
-            .is_some_and(|(id, _)| *id == t.id)
+            .is_some_and(|(naming, _)| *naming == id)
         {
-            self.track_name_field(&mut name, t, field);
+            self.track_name_field(&mut name, (ti, t), field);
         } else {
-            self.track_name_button(sheet_id, &mut name, t, field);
+            self.track_name_button(sheet_id, &mut name, (ti, t), field);
         }
         let lock = if t.locked {
             icon::LOCKED
@@ -868,7 +876,7 @@ impl Workspace {
                 "Lock Track",
                 t.locked,
                 lock,
-                json!({ "track": t.id, "locked": !t.locked }),
+                json!({ "track": id, "locked": !t.locked }),
                 parts.icons[1],
             ),
             (
@@ -876,12 +884,12 @@ impl Workspace {
                 "Hide Track",
                 !t.shown,
                 shown,
-                json!({ "track": t.id, "shown": !t.shown }),
+                json!({ "track": id, "shown": !t.shown }),
                 parts.icons[4],
             ),
         ];
         for (what, tip, lit, glyph, change, at) in buttons {
-            let name = format!("{what} {}", t.id);
+            let name = format!("{what} {id}");
             if header_button(&mut child, at, glyph, &name, lit)
                 .on_hover_text(tip)
                 .clicked()

@@ -370,18 +370,19 @@ fi
 step "a track keeps one id for life"
 # Ducking, dynamics and the monitor point to a video or audio track by its
 # number, so nothing renames them after a track moves. The edit code never
-# renumbers these tracks.
+# renumbers video, audio or subtitle tracks.
 track_id_err=$(
   LC_ALL=C grep -nE '^ *(pub(\([a-z]+\))? )?fn renamed\b' crates/vidcut-project/src/duck.rs crates/vidcut-project/src/dynamics.rs || true
-  LC_ALL=C grep -nE '\bfn renumber' crates/vidcut-edit/src/ops/tracks.rs crates/vidcut-edit/src/ops/compound.rs || true
-  LC_ALL=C grep -rnE '\.id = format!\("(\{|V|A)' crates/vidcut-edit/src || true
+  LC_ALL=C grep -nE '\bfn renumber' crates/vidcut-edit/src/ops/tracks.rs crates/vidcut-edit/src/ops/compound.rs crates/vidcut-edit/src/ops/subtitles.rs || true
+  LC_ALL=C grep -rnE '\.id = format!\("(\{|V|A|S)' crates/vidcut-edit/src || true
 )
 if [[ -n "$track_id_err" ]]; then
-  echo "code that renames or renumbers video and audio tracks:" >&2
+  echo "code that renames or renumbers tracks:" >&2
   printf '%s\n' "$track_id_err" | sed 's/^/  /' >&2
   exit 1
 fi
 no_field "track ids that are not numbers" crates/vidcut-project/src/model/track.rs Track id "$text"
+no_field "subtitle track ids that are not numbers" crates/vidcut-project/src/model/subtitles.rs SubtitleTrack id "$text"
 
 step "the open timeline stays in its place"
 # Tracks are not moved out of a timeline or a compound clip when it opens.

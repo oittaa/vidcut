@@ -6,9 +6,9 @@ use serde_json::{Value, json};
 
 use crate::{Client, ClientKind};
 use vidcut_project::model::{
-    Canvas, Clip, ClipId, CompoundTarget, Contents, Cue, CueId, MarkerId, Marks, NamedTrack,
-    Project, Spot, SubtitleTrack, TimelineId, Track, TrackKind, TrackView, Tracks, Transition,
-    TransitionId, Transitions,
+    Canvas, Clip, ClipId, CompoundTarget, Contents, Cue, CueId, MarkerId, Marks,
+    NamedSubtitleTrack, NamedTrack, Project, Spot, SubtitleTrack, TimelineId, Track, TrackKind,
+    TrackView, Tracks, Transition, TransitionId, Transitions,
 };
 use vidcut_project::shared::{Shared, SharedVec};
 use vidcut_project::time::Rational;
@@ -487,7 +487,7 @@ pub fn places(before: &Project, sheet_id: &SheetId, after: &Project) -> (Vec<Cli
             cues(before.contents(sheet_id)),
             cues(after.contents(sheet_id)),
         );
-        let mut hits: Vec<(&str, &Cue)> = Vec::new();
+        let mut hits: Vec<(&usize, &Cue)> = Vec::new();
         for (id, (track, c)) in &qa {
             match qb.get(id) {
                 Some(now) if now == &(*track, *c) => {}
@@ -503,13 +503,13 @@ pub fn places(before: &Project, sheet_id: &SheetId, after: &Project) -> (Vec<Cli
                 hits.push((track, c));
             }
         }
-        let mut touched: BTreeMap<&str, (i64, i64)> = BTreeMap::new();
-        for (track, c) in hits {
+        let mut touched: BTreeMap<usize, (i64, i64)> = BTreeMap::new();
+        for (&track, c) in hits {
             let e = touched.entry(track).or_insert((c.start, c.end()));
             *e = (e.0.min(c.start), e.1.max(c.end()));
         }
         spans.extend(touched.into_iter().map(|(track, (from, to))| Span {
-            track: Some(track.to_string()),
+            track: Some(SubtitleTrack::place(track)),
             from,
             to,
         }));
@@ -517,10 +517,9 @@ pub fn places(before: &Project, sheet_id: &SheetId, after: &Project) -> (Vec<Cli
     (clips, merged(spans))
 }
 
-fn cues<'a>(p: Contents<'a>) -> HashMap<CueId, (&'a str, &'a Cue)> {
-    p.subtitles
-        .iter()
-        .flat_map(|t| t.cues.iter().map(|c| (c.id, (t.id.as_str(), c))))
+fn cues<'a>(p: Contents<'a>) -> HashMap<CueId, (usize, &'a Cue)> {
+    (p.subtitles.iter().enumerate())
+        .flat_map(|(at, t)| t.cues.iter().map(move |c| (c.id, (at, c))))
         .collect()
 }
 
@@ -893,12 +892,11 @@ fn bare(p: Contents<'_>) -> Vec<NamedTrack> {
         .collect()
 }
 
-fn bare_subtitles(p: Contents<'_>) -> Vec<SubtitleTrack> {
-    p.subtitles
-        .iter()
-        .map(|t| SubtitleTrack {
+fn bare_subtitles(p: Contents<'_>) -> Vec<NamedSubtitleTrack> {
+    (p.subtitles.iter().enumerate())
+        .map(|(at, t)| SubtitleTrack {
             cues: SharedVec::new(),
-            ..t.clone()
+            ..t.named(at)
         })
         .collect()
 }

@@ -8,7 +8,7 @@ use crate::model::SheetId;
 use std::path::Path;
 
 use crate::error::{Error, Result};
-use crate::model::{Place, SubtitleFileFormat, SubtitleStyle};
+use crate::model::{Place, SubtitleFileFormat, SubtitleStyle, SubtitleTrack};
 use crate::speech::SubtitleFormat;
 
 use crate::cue_text as text;
@@ -332,7 +332,7 @@ pub fn beside(
         let t = &p.subtitles(sheet_id)[ti];
         let tag = match (&t.language, several) {
             (Some(l), _) => Some(l.clone()),
-            (None, true) => Some(t.display_name()),
+            (None, true) => Some(t.display_name(ti)),
             (None, false) => None,
         };
         let ext = extension(format);
@@ -341,7 +341,7 @@ pub fn beside(
             None => format!("{stem}.{ext}"),
         };
         if out.iter().any(|b| b.path == dir.join(&name)) {
-            name = format!("{stem}.{}.{ext}", t.id);
+            name = format!("{stem}.{}.{ext}", SubtitleTrack::place(ti));
         }
         let cues = collect(p, sheet_id, ti, range, timeline);
         let written = write(
@@ -357,7 +357,7 @@ pub fn beside(
         );
         out.push(Beside {
             path: dir.join(name),
-            track: t.id.clone(),
+            track: SubtitleTrack::place(ti),
             cues: cues.len(),
             text: written.text,
             warnings: written.warnings,

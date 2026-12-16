@@ -10,7 +10,8 @@ use vidcut_project::fader::GAIN;
 use vidcut_project::fades::{X_LEVEL, X_POINT};
 use vidcut_project::model::{
     AudioTransition, Clip, ClipId, EffectType, GeneratorKind, Handle, Keyframe, MAIN, MarkPart,
-    Marks, Media, MediaId, PictureTransition, Project, SoundFade, Speed, TrackKind, TrackView,
+    Marks, Media, MediaId, PictureTransition, Project, SoundFade, Speed, SubtitleTrack, TrackKind,
+    TrackView,
 };
 use vidcut_project::time::TimeSpec;
 
@@ -2660,7 +2661,7 @@ fn cue_move_preview(
     let p = ctx.project;
     let one_track = cues.iter().all(|&c| {
         p.find_cue(sheet_id, c)
-            .is_some_and(|(t, _)| p.subtitles(sheet_id)[t].id == from)
+            .is_some_and(|(t, _)| SubtitleTrack::place(t) == from)
     });
     let dest = ctx
         .rows
@@ -2712,7 +2713,7 @@ fn cue_trim_preview(sheet_id: &SheetId, ctx: &Ctx, target: i64, cue: CueId, edge
         ghost: Some((start, end)),
         snapped,
         delta: Some((delta, Some(end - start))),
-        row: Some(ctx.project.subtitles(sheet_id)[ti].id.clone()),
+        row: Some(SubtitleTrack::place(ti)),
         ..Preview::default()
     }
 }

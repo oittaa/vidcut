@@ -11,10 +11,10 @@ use vidcut_edit::{ops, validate};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
     Bus, Clip, ClipFilter, ClipId, ClipSource, Compound, Format, Grade, GradeTool, Marker, Media,
-    MediaInfo, Project, Sheet, Strips, SubtitleTrack, Timeline, TimelineSettings, Transition, Vca,
+    MediaInfo, Project, Sheet, Strips, SubtitleTrack, Subtitles, Timeline, TimelineSettings,
+    Transition, Vca,
 };
 use vidcut_project::renumber::Moved;
-use vidcut_project::shared::SharedVec;
 use vidcut_project::time::{Rational, TimeSpec, rescale};
 
 use super::media::{
@@ -703,8 +703,8 @@ impl<'a> Joined<'a> {
     }
 }
 
-fn with_new_ids(p: &mut Project, tracks: &[SubtitleTrack]) -> SharedVec<SubtitleTrack> {
-    let mut tracks: SharedVec<SubtitleTrack> = tracks.iter().cloned().collect();
+fn with_new_ids(p: &mut Project, tracks: &[SubtitleTrack]) -> Subtitles {
+    let mut tracks: Subtitles = tracks.iter().cloned().collect();
     for c in tracks.iter_mut().flat_map(|t| t.cues.iter_mut()) {
         c.id = p.alloc_cue_id();
     }
