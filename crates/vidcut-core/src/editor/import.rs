@@ -231,6 +231,9 @@ pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep:
         }
         if let Some(r) = scaled {
             vidcut_project::conform::clip(p, clip, r);
+            for k in &mut c.markers {
+                vidcut_project::conform::on_clip(&mut k.at, &mut k.duration, r);
+            }
         }
         if let Some(ic) = c.compound.as_mut() {
             let shown = match keep {
