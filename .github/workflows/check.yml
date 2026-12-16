@@ -94,26 +94,32 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      # The newest FFmpeg release, as a shared build from BtbN. LLVM comes
-      # with the runner.
+      # The newest FFmpeg release, as a shared build from FFmpeg-Builds. LLVM
+      # comes with the runner.
       - name: Install FFmpeg
         run: |
           set -euo pipefail
-          base=https://github.com/BtbN/FFmpeg-Builds/releases/download/latest
+          # Both downloads come from one release, also when a new one comes out meanwhile.
+          tag=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/latest)
+          base=https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/${tag##*/}
           curl -fsSL -o checksums.sha256 "$base/checksums.sha256"
-          # Such as ffmpeg-n9.0-latest-win64-gpl-shared-9.0.zip.
-          zip=$(grep -oE 'ffmpeg-n[0-9]+\.[0-9]+-latest-win64-gpl-shared-[0-9.]+\.zip' checksums.sha256 | sort -V | tail -1)
+          # Such as ffmpeg-n9.1-53-gc00b149001-win64-gpl-shared-9.1.zip.
+          zip=$(grep -oE 'ffmpeg-n[0-9][^ ]*-win64-gpl-shared-[0-9.]+\.zip' checksums.sha256 | sort -V | tail -1)
           curl -fsSL -o "$zip" "$base/$zip"
           grep "  ${zip}\$" checksums.sha256 | sha256sum -c -
           "/c/Windows/System32/tar.exe" -xf "$zip" -C "$(cygpath -w "$RUNNER_TEMP")"
           rm "$zip" checksums.sha256
-          name=${zip%.zip}
-          dir=$(cygpath -w "$RUNNER_TEMP/$name")
+          # The folder name holds only the version. A new FFmpeg version rebuilds
+          # the bindings, and a new build of the same version does not.
+          version=${zip##*-shared-}
+          folder="$RUNNER_TEMP/ffmpeg-${version%.zip}"
+          mv "$RUNNER_TEMP/${zip%.zip}" "$folder"
+          dir=$(cygpath -w "$folder")
           {
             echo "FFMPEG_DIR=${dir}"
             echo "LIBCLANG_PATH=C:\Program Files\LLVM\bin"
           } >> "$GITHUB_ENV"
-          "$RUNNER_TEMP/$name/bin/ffmpeg.exe" -hide_banner -version | head -1
+          "$folder/bin/ffmpeg.exe" -hide_banner -version | head -1
 
       - name: Install the pinned Rust toolchain
         run: scripts/ci-pin-rust.sh
