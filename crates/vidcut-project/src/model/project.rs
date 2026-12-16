@@ -2283,11 +2283,18 @@ impl Project {
     }
 
     fn frames_from(&self, media: &Media, fps: Rational, phase: f64) -> i64 {
-        if !media.is_sound() && fps == media.rate(self.settings.fps) {
+        let secs = clip_secs(media);
+        let rate = media.rate(self.settings.fps);
+        if media.is_sound() {
+            return started(secs * fps.as_f64() - phase).max(frames_at(secs, fps));
+        }
+        if fps == rate {
             return self.clip_frames(media);
         }
-        let secs = clip_secs(media);
-        started(secs * fps.as_f64() - phase).max(frames_at(secs, fps))
+        let per = rate.over(fps);
+        let count = self.clip_frames(media) as f64;
+        let shown = (count - crate::pace::grid_slack(per)) / per.as_f64() - phase;
+        (shown.ceil().max(0.0) as i64).max(frames_at(secs, fps))
     }
 
     pub fn whole_clip_frames(&self, media: &Media) -> i64 {
