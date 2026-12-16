@@ -29,6 +29,7 @@ fn picture_analyze_lens_sets_distortion_and_enables_tool() {
         .project()
         .clip(&f.sheet(), cid)
         .unwrap()
+        .clip
         .picture
         .as_ref()
         .unwrap();
@@ -109,6 +110,7 @@ fn lens_looks_and_keyed_analyze_match_trimmed_and_middle_frames() {
         .project()
         .clip(&f.sheet(), cid)
         .unwrap()
+        .clip
         .picture
         .as_ref()
         .unwrap();

@@ -37,7 +37,7 @@ pub mod transition;
 use crate::error::{Error, Result};
 use crate::model::SheetId;
 use crate::model::{
-    Clip, ClipId, Edge, MAIN, Media, MediaId, MediaUpscaler, Project, Sharpness, TrackClip,
+    Clip, ClipId, Edge, MAIN, Media, MediaId, MediaUpscaler, Project, Sharpness, Timed, TrackClip,
     TrackKind, TrackView, Tracks, Upscaler,
 };
 
@@ -69,7 +69,7 @@ pub const AUDIO_TRACKS: u32 = 999;
 
 pub fn nearest_edit(p: &Project, sheet_id: &SheetId, playhead: i64) -> i64 {
     let main = p.track(sheet_id, MAIN);
-    let end = main.and_then(|t| t.clips.last()).map_or(0, Clip::end);
+    let end = main.and_then(|t| t.clips.last()).map_or(0, |c| c.end());
     let points = main.map_or(vec![0], |t| t.edits_beside(playhead));
     points
         .into_iter()
@@ -81,9 +81,9 @@ pub fn edit_has_handles(p: &Project, sheet_id: &SheetId, e: i64) -> bool {
     let Some(t) = p.track(sheet_id, MAIN) else {
         return true;
     };
-    let stuck = |c: Option<&Clip>, tail| {
+    let stuck = |c: Option<Timed<&Clip>>, tail| {
         c.filter(|c| !c.is_generator())
-            .and_then(|c| Some(c.room(tail, p.source_range(c)?) == 0))
+            .and_then(|c| Some(c.room(tail, p.source_range(&c)?) == 0))
             .unwrap_or(false)
     };
     !stuck(t.clips.ending(e), true) && !stuck(t.clips.starting(e), false)
@@ -96,7 +96,7 @@ pub fn first_start(p: &Project, sheet_id: &SheetId, ids: &[ClipId], alone: bool)
     };
     gone.iter()
         .filter_map(|&id| p.find_clip(sheet_id, id))
-        .map(|(ti, ci)| p.tracks(sheet_id).at(ti).clips[ci].start)
+        .map(|(ti, ci)| p.tracks(sheet_id).at(ti).clips.at(ci).start)
         .min()
         .unwrap_or(0)
 }
@@ -118,7 +118,7 @@ pub fn merged(mut spans: Vec<(i64, i64)>) -> Vec<(i64, i64)> {
 pub fn gap_at(t: TrackView<'_>, f: i64) -> Option<(i64, i64)> {
     let beside = t.rows().map(|row| {
         let next = row.partition_point(|c| c.start <= f);
-        let prev = next.checked_sub(1).map_or(0, |i| row[i].end());
+        let prev = next.checked_sub(1).map_or(0, |i| row.at(i).end());
         (prev, row.get(next).map(|c| c.start))
     });
     let (prev, next): (Vec<i64>, Vec<Option<i64>>) = beside.unzip();
@@ -257,7 +257,7 @@ pub fn edit_pair(t: TrackView<'_>, ci: usize, edge: Edge) -> Option<(usize, usiz
         Edge::Tail => (ci, ci + 1),
         Edge::Head => (ci.wrapping_sub(1), ci),
     };
-    (a < t.clips.len() && b < t.clips.len() && t.clips[a].end() == t.clips[b].start)
+    (a < t.clips.len() && b < t.clips.len() && t.clips.at(a).end() == t.clips.at(b).start)
         .then_some((a, b))
 }
 
@@ -293,7 +293,7 @@ pub fn audio_edit(p: &Project, sheet_id: &SheetId, id: ClipId, edge: Edge) -> Re
         (None, Edge::Tail) => (Some(ci), None),
         (None, Edge::Head) => (None, Some(ci)),
     };
-    let c = |i: usize| &t.clips[i];
+    let c = |i: usize| t.clips.at(i);
     let (least, most) = match (out, inc) {
         (Some(a), Some(b)) => (1 - c(a).duration, c(b).duration - 1),
         (Some(i), _) => (
@@ -303,7 +303,7 @@ pub fn audio_edit(p: &Project, sheet_id: &SheetId, id: ClipId, edge: Edge) -> Re
                 .map_or(i64::MAX, |n| n.start - c(i).end()),
         ),
         (_, Some(i)) => (
-            i.checked_sub(1).map_or(0, |k| t.clips[k].end()) - c(i).start,
+            i.checked_sub(1).map_or(0, |k| t.clips.at(k).end()) - c(i).start,
             c(i).duration - 1,
         ),
         (None, None) => (0, 0),
@@ -322,13 +322,13 @@ pub fn audio_moved(
     sheet_id: &SheetId,
     e: &AudioEdit,
     by: i64,
-) -> Result<Vec<(usize, Clip)>> {
+) -> Result<Vec<(usize, Timed)>> {
     let mut moved = Vec::new();
     for (i, tail) in [(e.out, true), (e.inc, false)] {
         let Some(i) = i else {
             continue;
         };
-        let mut c = p.tracks(sheet_id).at(e.ti).clips[i].clone();
+        let mut c = p.tracks(sheet_id).at(e.ti).clips.at(i).cloned();
         if tail {
             c.duration += by;
         } else {
@@ -494,10 +494,10 @@ pub fn copy_clips(p: &Project, sheet_id: &SheetId, ids: &[ClipId]) -> Result<Vec
             p.find_clip(sheet_id, id)
                 .map(|(ti, ci)| TrackClip {
                     track: p.tracks(sheet_id).at(ti).place(),
-                    clip: p.tracks(sheet_id).at(ti).clips[ci].clone(),
+                    clip: p.tracks(sheet_id).at(ti).clips.at(ci).cloned(),
                     automation: automation::of_clip(
                         p.tracks(sheet_id).at(ti),
-                        &p.tracks(sheet_id).at(ti).clips[ci],
+                        p.tracks(sheet_id).at(ti).clips.at(ci),
                     ),
                 })
                 .ok_or_else(|| Error::not_found(format!("no clip {id}")))

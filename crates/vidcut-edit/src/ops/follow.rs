@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use vidcut_project::model::SheetId;
 
-use vidcut_project::model::{Clip, ClipId, MAIN, Project, TrackKind};
+use vidcut_project::model::{Clip, ClipId, MAIN, Project, Timed, TrackKind};
 
 use super::{linked, split_one, subtitles, tracks};
 use vidcut_project::lookup::main_index;
@@ -105,7 +105,7 @@ pub(super) fn rows(p: &mut Project, sheet_id: &SheetId, edits: &BTreeMap<usize, 
 
 struct Homes<'a> {
     rows: Vec<usize>,
-    leads: HashMap<u32, (usize, Vec<&'a Clip>)>,
+    leads: HashMap<u32, (usize, Vec<Timed<&'a Clip>>)>,
 }
 
 impl<'a> Homes<'a> {
@@ -116,7 +116,7 @@ impl<'a> Homes<'a> {
             let others = p.tracks_of(sheet_id, kind).into_iter();
             rows.extend(others.filter(|&ti| ti != main && !p.tracks(sheet_id).at(ti).locked));
         }
-        let mut leads: HashMap<u32, (usize, Vec<&Clip>)> = HashMap::new();
+        let mut leads: HashMap<u32, (usize, Vec<Timed<&Clip>>)> = HashMap::new();
         for &ti in &rows {
             for c in p.tracks(sheet_id).at(ti).clips {
                 let Some(link) = c.link else {
@@ -131,7 +131,7 @@ impl<'a> Homes<'a> {
         Self { rows, leads }
     }
 
-    fn of(&self, ti: usize, c: &Clip) -> (usize, i64) {
+    fn of(&self, ti: usize, c: Timed<&Clip>) -> (usize, i64) {
         let lead = || {
             let (home, clips) = self.leads.get(&c.link?)?;
             let clips = (*home != ti).then_some(std::slice::from_ref(clips))?;
@@ -190,8 +190,8 @@ pub(super) fn carry(
         for k in 1..=p.tracks(sheet_id).at(ti).layers.len() {
             let mut layer = p.tracks_mut(sheet_id).row_mut(ti, k);
             layer.retain(|c| place(Rider::Sound, c.start).is_some());
-            let now = |c: &Clip| place(Rider::Sound, c.start).unwrap_or(c.start);
-            layer.each(|c| now(c) != c.start, |c| c.start = now(c));
+            let now = |c: Timed<&Clip>| place(Rider::Sound, c.start).unwrap_or(c.start);
+            layer.each(|c| now(c) != c.start, |c| c.start = now(c.view()));
         }
         p.tracks_mut(sheet_id).track_mut(ti).drop_empty_layers();
     }

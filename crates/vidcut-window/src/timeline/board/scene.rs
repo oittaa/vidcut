@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
-use vidcut_project::model::{SheetId, TimelineId};
+use vidcut_project::model::{SheetId, Timed, TimelineId};
 
 use bytemuck::{Pod, Zeroable};
 use vidcut_project::keyframes::is_repeated;
@@ -223,7 +223,7 @@ fn key(x: OnRow<'_>) -> (ClipId, Option<u32>, RowNo) {
     (x.clip.id, x.clip.link, x.row)
 }
 
-fn levels(c: &Clip, a: &ClipAudio) -> Vec<[f32; 2]> {
+fn levels(c: Timed<&Clip>, a: &ClipAudio) -> Vec<[f32; 2]> {
     let keys = &a.gain_keys;
     let length = c.duration.max(1);
     let times = keys.iter().map(|k| c.key_time(k.frame) as i64 - c.start);
@@ -626,7 +626,10 @@ impl Scene {
         };
         let sound = (group.iter())
             .filter_map(|no| low(no).filter(|on| on.audio).map(|on| (*no, on)))
-            .max_by_key(|(no, on)| (on.number, Reverse(p.tracks(sheet_id).by_no(*no).start)))
+            .max_by_key(|(no, on)| {
+                let start = p.tracks(sheet_id).timed(*no).map(|c| c.start);
+                (on.number, Reverse(start))
+            })
             .map(|(no, _)| no);
         let pictured = group.iter().filter_map(low).any(|on| !on.audio);
         for no in group {
@@ -635,7 +638,7 @@ impl Scene {
         }
     }
 
-    fn look(&mut self, p: &Project, c: &Clip) -> Look {
+    fn look(&mut self, p: &Project, c: Timed<&Clip>) -> Look {
         let seen = self.seen.as_ref().expect("set before its clips are read");
         let no = c.media().and_then(|m| p.media.no(m));
         let media = no.map(|no| &p.media[no]);
@@ -654,7 +657,7 @@ impl Scene {
             kind: flags
                 .iter()
                 .filter(|f| f.0)
-                .fold(tint(c, media), |k, f| k | f.1),
+                .fold(tint(&c, media), |k, f| k | f.1),
             media: no.map_or(NONE, |no| no.index() as u32),
             length: frame(c.duration),
             ..NO_LOOK

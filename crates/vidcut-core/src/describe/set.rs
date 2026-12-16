@@ -7,7 +7,8 @@ use super::{Words, db};
 use vidcut_project::duck::{AMOUNT_DB, HOLD_MS, LOOKAHEAD_MS, RECOVERY_MS, RISE_MS, THRESHOLD_DB};
 use vidcut_project::lookup;
 use vidcut_project::model::{
-    Clip, DynamicZoom, MarkerId, Marks, Media, Picture, Project, SubtitleStyle, Title, TitleKind,
+    Clip, DynamicZoom, MarkerId, Marks, Media, Picture, Project, SubtitleStyle, Timed, Title,
+    TitleKind,
 };
 use vidcut_project::time::{Rational, TimeSpec};
 
@@ -546,7 +547,7 @@ impl Words<'_> {
         }
     }
 
-    fn clip_list(&self, sheet_id: &SheetId, key: &str) -> Vec<&Clip> {
+    fn clip_list(&self, sheet_id: &SheetId, key: &str) -> Vec<Timed<&Clip>> {
         let Some(p) = self.project else {
             return Vec::new();
         };
@@ -979,7 +980,7 @@ impl Words<'_> {
             matches!(clips.as_slice(), [c] if c.name.as_deref().is_some_and(|n| !n.is_empty()));
         let mut s = Set::new(
             Fields::new(self.clips(sheet_id, "clips"), "Clip"),
-            clips,
+            clips.iter().collect(),
             self.params,
         );
         let audio = |c: &Clip, get: fn(&vidcut_project::model::ClipAudio) -> Value| {

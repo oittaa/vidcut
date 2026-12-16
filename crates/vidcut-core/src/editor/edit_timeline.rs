@@ -4,7 +4,7 @@ use vidcut_project::model::SheetId;
 use vidcut_commands::{EditCommand, MoveMode, PictureCommand, Request, SourceParams};
 use vidcut_edit::ops::{self, ClipProps, Source};
 use vidcut_project::error::{Error, Result};
-use vidcut_project::model::{Clip, ClipId, Copied, Project};
+use vidcut_project::model::{ClipId, Copied, Project, Timed};
 use vidcut_project::time::TimeSpec;
 
 use super::looks::*;
@@ -233,7 +233,7 @@ pub(super) fn try_edit(
                 let at = close_up_at(p, sheet_id, at.as_ref(), playhead)?;
                 match ops::close_up::target(p, sheet_id, at)? {
                     Some(clip) => {
-                        let framing = close_up_framing(env, p, &clip, zoom, *download)?;
+                        let framing = close_up_framing(env, p, clip.view(), zoom, *download)?;
                         let placed = ops::close_up(p, sheet_id, clip, framing)?;
                         json!({
                             "clip": placed.clip,
@@ -661,7 +661,7 @@ pub(super) fn try_edit(
                     ));
                 }
                 let id = resolve_clip(p, sheet_id, clip, playhead)?;
-                let c = p.clip(sheet_id, id).expect("resolved").clone();
+                let c = p.clip(sheet_id, id).expect("resolved");
                 let edge_at = match edge {
                     Edge::Head => c.start,
                     Edge::Tail => c.end(),
@@ -746,7 +746,7 @@ pub(super) fn try_edit(
                     Some(n) => *n,
                     None => p
                         .clip(sheet_id, id)
-                        .and_then(|c| c.takes.as_ref())
+                        .and_then(|c| c.clip.takes.as_ref())
                         .map_or(0, |t| t.current),
                 };
                 let delta = length(p, sheet_id, by)?;
@@ -1019,7 +1019,7 @@ pub(super) fn try_edit(
                 alone,
             }) => {
                 let id = resolve_clip(p, sheet_id, clip, playhead)?;
-                let c = p.clip(sheet_id, id).expect("resolved").clone();
+                let c = p.clip(sheet_id, id).expect("resolved");
                 let edge_at = match edge {
                     Edge::Head => c.start,
                     Edge::Tail => c.end(),
@@ -1209,12 +1209,12 @@ pub(super) fn try_edit(
                 ripple,
             }) => {
                 let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
-                let source: Vec<Clip> = match (from, copied) {
+                let source: Vec<Timed> = match (from, copied) {
                     (Some(r), None) => {
                         let id = resolve_clip(p, sheet_id, r, playhead)?;
                         std::iter::once(id)
                             .chain(p.tied(sheet_id, id))
-                            .filter_map(|x| p.clip(sheet_id, x).cloned())
+                            .filter_map(|x| p.clip(sheet_id, x).map(Timed::cloned))
                             .collect()
                     }
                     (None, Some(t)) => {
@@ -1264,7 +1264,7 @@ pub(super) fn try_edit(
                     let plan = vidcut_plan::render::sound_alone(p, sheet_id, *id)?;
                     let gain_db = p
                         .clip(sheet_id, *id)
-                        .and_then(|c| c.audio.as_ref())
+                        .and_then(|c| c.clip.audio.as_ref())
                         .map_or(0.0, |a| a.top_db());
                     let loudness = env.loudness(&plan)?;
                     measured.push(ops::normalize::Measured {

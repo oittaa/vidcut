@@ -139,7 +139,7 @@ pub fn set(
     let (ti, ci) = locate(p, sheet_id, id)?;
     unlocked(p, sheet_id, ti)?;
     let mut c = p.tracks_mut(sheet_id).clip_mut(ti, ci);
-    let frame = at.map(|t| c.content_at(t));
+    let frame = at.map(|t| c.view().content_at(t));
     match &mut c.source {
         ClipSource::Generator(Generator::SolidColor { color }) => {
             refuse(s, Generator::SOLID_COLOR, &["color"])?;

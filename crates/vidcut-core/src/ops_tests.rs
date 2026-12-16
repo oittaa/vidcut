@@ -793,7 +793,7 @@ fn a_clip_shows_its_media_color_until_it_has_its_own() {
     let p = f.editor.project();
     let shown: Vec<Option<&str>> = [1, 3, 5]
         .into_iter()
-        .map(|n| p.clip_color(p.clip(&p.open_sheet(), ClipId::new(n)).unwrap()))
+        .map(|n| p.clip_color(p.clip(&p.open_sheet(), ClipId::new(n)).unwrap().clip))
         .collect();
     assert_eq!(shown, vec![Some("teal"), None, Some("pink")]);
 }

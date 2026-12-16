@@ -237,7 +237,7 @@ impl Workspace {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 let span = (first, first + shown - 1);
-                let (rule, to) = ruler(ui, width, (&p, c), span, (frame, PARTS, 0.0));
+                let (rule, to) = ruler(ui, width, (&p, &c), span, (frame, PARTS, 0.0));
                 seek = to;
                 let (rect, resp) =
                     ui.allocate_exact_size(Vec2::new(width, GRAPH), Sense::click_and_drag());

@@ -13,7 +13,7 @@ use vidcut_edit::ops::match_frame::{self, Opens};
 use vidcut_plan::render;
 use vidcut_project::image::Image;
 use vidcut_project::model::{
-    Clip, ClipId, Generator, GeneratorKind, Marks, MediaId, Played, StillId, TimelineId,
+    ClipId, Generator, GeneratorKind, Marks, MediaId, Played, StillId, TimelineId,
 };
 use vidcut_project::threads::Work;
 use vidcut_project::time::{DurationSpec, Rational, TimeContext, TimeSpec, format_timecode};
@@ -422,7 +422,7 @@ impl Live {
                 mark_out: Some(to(hi)),
                 audio: None,
             };
-            if nested_timeline_marks(p, c, k) != whole {
+            if nested_timeline_marks(p, &c, k) != whole {
                 return Err(Error::invalid(format!(
                     "{} is longer than the viewer: trim it in the timeline",
                     t.clip
@@ -444,7 +444,7 @@ impl Live {
                 mark_out: Some(end),
                 audio: None,
             };
-            if timeline_marks(p, c, m) != whole {
+            if timeline_marks(p, &c, m) != whole {
                 return Err(Error::invalid(format!(
                     "{} is longer than the viewer: trim it in the timeline",
                     t.clip
@@ -830,7 +830,7 @@ impl Live {
             .clip(sheet_id, id)
             .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
         let timeline_name = p.timeline().map_or("", |t| t.name.as_str());
-        let name = format!("{} - {timeline_name}", p.clip_name(c).unwrap_or_default());
+        let name = format!("{} - {timeline_name}", p.clip_name(&c).unwrap_or_default());
         if let Some(tid) = c
             .compound()
             .filter(|&cid| vidcut_project::nesting::is_nested(p, cid))
@@ -838,7 +838,7 @@ impl Live {
             let k = p
                 .played(tid)
                 .ok_or_else(|| Error::invalid(format!("{id} plays no file")))?;
-            let marks = nested_timeline_marks(p, c, k);
+            let marks = nested_timeline_marks(p, &c, k);
             let mark_in = marks.mark_in.unwrap_or(0);
             let lined =
                 vidcut_project::time::rescale(c.source_at(playhead), p.fps(), k.sheet().fps);
@@ -884,7 +884,7 @@ impl Live {
         let m = (c.media().and_then(|id| p.pooled(id)))
             .filter(|_| c.compound().is_none() && !c.is_generator() && c.title().is_none())
             .ok_or_else(|| Error::invalid(format!("{id} plays no file")))?;
-        let marks = timeline_marks(p, c, m);
+        let marks = timeline_marks(p, &c, m);
         let mark_in = marks.mark_in.unwrap_or(0);
         let lined = p.clip_frame_at(m, c.source_at(playhead) as f64);
         let position = match at {
@@ -1627,7 +1627,7 @@ impl Live {
         self.project.as_ref().map_or(0, |o| {
             let p = o.project();
             lookup::multicam::multicam_at(p, sheet_id, self.player.position(TIMELINE))
-                .and_then(|c| lookup::multicam::angle_count(p, c))
+                .and_then(|c| lookup::multicam::angle_count(p, &c))
                 .unwrap_or(0)
         })
     }
@@ -1641,7 +1641,7 @@ impl Live {
         self.project.as_ref().and_then(|o| {
             let p = o.project();
             lookup::multicam::multicam_at(p, sheet_id, self.player.position(TIMELINE))
-                .and_then(Clip::compound)
+                .and_then(|c| c.compound())
         })
     }
 

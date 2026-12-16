@@ -558,7 +558,7 @@ fn set_values(
     at: Option<i64>,
 ) -> Result<()> {
     let (ti, ci) = locate(p, sheet_id, id)?;
-    let c = &p.tracks(sheet_id).at(ti).clips[ci];
+    let c = p.tracks(sheet_id).at(ti).clips.at(ci);
     let Some(old) = c.title() else {
         return Err(Error::invalid(format!("{id} is not a title")));
     };

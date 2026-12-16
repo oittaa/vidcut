@@ -21,8 +21,8 @@ use vidcut_project::lookup::picture::takes;
 
 fn comp_of<'a>(p: &'a mut Project, sheet_id: &SheetId, id: ClipId) -> Result<&'a mut Composition> {
     let (ti, ci) = locate(p, sheet_id, id)?;
-    takes(p, sheet_id, ti, &p.tracks(sheet_id).at(ti).clips[ci])?;
-    let start = Frames::of(p, &p.tracks(sheet_id).at(ti).clips[ci]).zero;
+    takes(p, sheet_id, ti, &p.tracks(sheet_id).at(ti).clips.at(ci))?;
+    let start = Frames::of(p, p.tracks(sheet_id).at(ti).clips.at(ci)).zero;
     if p.tracks(sheet_id).at(ti).clips[ci].generates() {
         return Err(Error::invalid(format!(
             "{id} is a generator, which takes no composition"
@@ -275,7 +275,9 @@ pub fn paste(
     to: Landing,
 ) -> Result<Value> {
     let nodes = nodes.iter().map(node_checked).collect::<Result<Vec<_>>>()?;
-    let takes = p.clip(sheet_id, id).is_some_and(lookup::motion::takes);
+    let takes = p
+        .clip(sheet_id, id)
+        .is_some_and(|c| lookup::motion::takes(&c));
     let c = comp_of(p, sheet_id, id)?;
     let spot = match to {
         Landing::After(a) => {
@@ -1148,7 +1150,7 @@ pub fn set(
     let pattern = change.pattern.unwrap_or(1);
     let size = p
         .clip(sheet_id, id)
-        .map(|c| vidcut_project::composition::composition_size(p, c));
+        .map(|c| vidcut_project::composition::composition_size(p, &c));
     let c = kept(p, sheet_id, id)?;
     let i = found(c, id, name)?;
     let n = &mut c.nodes[i];
@@ -1286,7 +1288,7 @@ fn handle_checked(
     let k = change.pattern.unwrap_or(1);
     let kind = p
         .clip(sheet_id, id)
-        .and_then(|c| super::motion::pattern_of(c, name, k).ok())
+        .and_then(|c| super::motion::pattern_of(c.clip, name, k).ok())
         .map(Pattern::kind);
     if kind.is_some_and(|x| x != PatternKind::Point) {
         return Err(Error::invalid(format!(
@@ -1341,7 +1343,7 @@ fn selected(
 
 fn node_of<'a>(p: &'a Project, sheet_id: &SheetId, id: ClipId, name: &str) -> Option<&'a Node> {
     p.clip(sheet_id, id)
-        .and_then(|c| c.picture.as_ref())
+        .and_then(|c| c.clip.picture.as_ref())
         .and_then(|x| x.composition.as_ref())
         .and_then(|c| c.node(name))
 }
@@ -1388,9 +1390,9 @@ fn reference_kept(n: &Node, change: &mut NodeChange, size: Option<(u32, u32)>) -
 fn shown_at(p: &Project, sheet_id: &SheetId, id: ClipId, name: &str, frame: i64) -> Option<Node> {
     let c = p.clip(sheet_id, id)?;
     let mut comp = c.picture.as_ref()?.composition.as_ref()?.clone();
-    vidcut_project::text_modifiers::tag_clip_context(&mut comp, p, c);
+    vidcut_project::text_modifiers::tag_clip_context(&mut comp, p, &c);
     let at = Frames::of(p, c).file(frame) as f64;
-    let (w, h) = vidcut_project::composition::composition_size(p, c);
+    let (w, h) = vidcut_project::composition::composition_size(p, &c);
     let size = (f64::from(w), f64::from(h));
     comp.sampled(frame as f64, at, size).node(name).cloned()
 }
@@ -1539,7 +1541,7 @@ fn path_of(
     let c = p
         .clip(sheet_id, id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-    Ok(super::motion::pattern_of(c, name, k)?.path.clone())
+    Ok(super::motion::pattern_of(c.clip, name, k)?.path.clone())
 }
 
 fn moved_path(

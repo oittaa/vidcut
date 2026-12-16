@@ -6,7 +6,7 @@ use vidcut_project::error::Result;
 use vidcut_project::lookup;
 use vidcut_project::lookup::nested::shown_subtitles_in;
 use vidcut_project::model::{
-    Clip, ClipSource, Compound, Cue, Generator, Project, SubtitleStyle, TimelineId,
+    Clip, ClipSource, Compound, Cue, Generator, Project, SubtitleStyle, Timed, TimelineId,
     TimelineSettings, TrackKind, Tracks,
 };
 use vidcut_project::nesting::{end_of, reached};
@@ -36,7 +36,7 @@ pub(crate) fn offline(p: &mut Project, ids: &[TimelineId]) {
         .filter(|t| ids.contains(&t.id))
         .map(|t| (t.id, t.name.clone()))
         .collect();
-    let gone = |c: &Clip| c.compound_refs().any(|id| names.contains_key(&id));
+    let gone = |c: Timed<&Clip>| c.compound_refs().any(|id| names.contains_key(&id));
     let held = |tracks: &Tracks| tracks.compounds_held().any(|id| names.contains_key(&id));
     if !vidcut_project::edited::tracks(p).any(|(_, t)| held(t)) {
         return;

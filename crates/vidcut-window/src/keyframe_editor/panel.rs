@@ -35,7 +35,7 @@ use vidcut_commands::{KeyframeFilter, Page, TimeRulerUnit};
 use vidcut_project::model::KeyHolder;
 use vidcut_project::model::KeyParam;
 use vidcut_project::model::Project;
-use vidcut_project::model::{Clip, ClipId};
+use vidcut_project::model::{ClipId, Timed};
 use vidcut_project::shortcuts::Action;
 use vidcut_project::shortcuts::Panel;
 
@@ -662,20 +662,20 @@ impl Workspace {
             && self.speed_clips().is_ok()
     }
 
-    pub(super) fn speed_clips(&self) -> Result<Vec<Clip>, &'static str> {
+    pub(super) fn speed_clips(&self) -> Result<Vec<Timed>, &'static str> {
         let p = self.project_shared().ok_or("Open a project first")?;
-        let picked: Vec<Clip> = self
+        let picked: Vec<Timed> = self
             .snap
             .selection
             .clips
             .iter()
             .filter_map(|&id| p.clip(&p.open_sheet(), id))
-            .cloned()
+            .map(Timed::cloned)
             .collect();
         if picked.is_empty() {
             return Err("Select a clip first");
         }
-        let clips: Vec<Clip> = picked
+        let clips: Vec<Timed> = picked
             .into_iter()
             .filter(|c| takes_speed(Some(&p), c))
             .collect();
@@ -702,16 +702,16 @@ impl Workspace {
             Err(why) => return Some(why),
         };
         let play = self.snap.timeline.position;
-        let under = |c: &&Clip| (c.start..c.end()).contains(&play);
+        let under = |c: &Timed| (c.start..c.end()).contains(&play);
         match cmd {
-            KeyCmd::Add => add_speed_key_why(&clips.iter().collect::<Vec<_>>(), play),
-            KeyCmd::Delete if !clips.iter().any(|c| under(&c)) => {
-                Some("Move the playhead over the clip")
+            KeyCmd::Add => {
+                add_speed_key_why(&clips.iter().map(Timed::view).collect::<Vec<_>>(), play)
             }
+            KeyCmd::Delete if !clips.iter().any(under) => Some("Move the playhead over the clip"),
             KeyCmd::Delete
                 if !clips
                     .iter()
-                    .any(|c| under(&c) && speed_key_upto(c, play).is_some()) =>
+                    .any(|c| under(c) && speed_key_upto(c.view(), play).is_some()) =>
             {
                 Some("No speed keyframe at or before the playhead")
             }
@@ -747,7 +747,7 @@ impl Workspace {
                 let p = self.project_shared();
                 let ids: Vec<ClipId> = clips
                     .iter()
-                    .filter(|c| adds_speed_key(p.as_deref(), c, play))
+                    .filter(|c| adds_speed_key(p.as_deref(), c.view(), play))
                     .map(|c| c.id)
                     .collect();
                 self.send(
@@ -760,14 +760,14 @@ impl Workspace {
                     .iter()
                     .filter(|c| (c.start..c.end()).contains(&play))
                     .filter_map(|c| {
-                        let frame = speed_key_upto(c, play)?;
+                        let frame = speed_key_upto(c.view(), play)?;
                         Some(json!({ "clips": [c.id], "param": speed, "frames": [frame] }))
                     })
                     .collect();
                 self.send_each("keyframes.remove", parts);
             }
             KeyCmd::DeleteAll => {
-                let held: Vec<&Clip> = clips.iter().filter(|c| speed_key_count(c) > 0).collect();
+                let held: Vec<&Timed> = clips.iter().filter(|c| speed_key_count(c) > 0).collect();
                 let count: usize = held.iter().map(|c| speed_key_count(c)).sum();
                 let whose = match held.as_slice() {
                     [one] => self

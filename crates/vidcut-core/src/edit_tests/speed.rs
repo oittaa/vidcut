@@ -248,6 +248,7 @@ fn rate_stretch_maintain_and_stretch_keyframes_on_retimed_clip() {
     let scale = &p
         .clip(&p.open_sheet(), v)
         .unwrap()
+        .clip
         .picture
         .as_ref()
         .unwrap()
@@ -255,6 +256,7 @@ fn rate_stretch_maintain_and_stretch_keyframes_on_retimed_clip() {
     let vol = &p
         .clip(&p.open_sheet(), a)
         .unwrap()
+        .clip
         .audio
         .as_ref()
         .unwrap()

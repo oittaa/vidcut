@@ -61,7 +61,7 @@ fn no_picture(id: ClipId) -> Error {
 
 fn clip_of<'a>(p: &'a Project, sheet_id: &SheetId, id: ClipId) -> Result<&'a Clip> {
     let (ti, ci) = locate(p, sheet_id, id)?;
-    let c = p.tracks(sheet_id).at(ti).clips.at(ci);
+    let c = p.tracks(sheet_id).at(ti).clips.at(ci).clip;
     match takes(c) {
         true => Ok(c),
         false => Err(no_picture(id)),
@@ -389,14 +389,14 @@ pub fn list(
         for c in &track.clips {
             let wanted = match &ids {
                 Some(ids) => ids.contains(&c.id),
-                None => trackers(c).next().is_some(),
+                None => trackers(&c).next().is_some(),
             };
             if !wanted {
                 continue;
             }
-            let clock = FileClock::of(p, c);
+            let clock = FileClock::of(p, &c);
             let frame = at.map(|t| clock.frame(c.content_at(t)));
-            let (w, h) = vidcut_project::composition::composition_size(p, c);
+            let (w, h) = vidcut_project::composition::composition_size(p, &c);
             let size = (f64::from(w), f64::from(h));
             let comp = c.picture.as_ref().and_then(|x| x.composition.as_ref());
             let seen = frame.zip(comp).map(|(f, k)| {
@@ -405,7 +405,7 @@ pub fn list(
                     (k.start, f as f64),
                 )
             });
-            let nodes: Vec<Value> = trackers(c)
+            let nodes: Vec<Value> = trackers(&c)
                 .map(|(name, t)| {
                     let patterns = t.patterns.iter().enumerate();
                     let mut patterns: Vec<Value> =
@@ -463,7 +463,7 @@ pub fn findable(
     replace: bool,
 ) -> Result<()> {
     let (ti, ci) = locate(p, sheet_id, id)?;
-    let c = &p.tracks(sheet_id).at(ti).clips[ci];
+    let c = p.tracks(sheet_id).at(ti).clips.at(ci).clip;
     if !takes(c) {
         return Err(no_picture(id));
     }
@@ -487,7 +487,7 @@ pub fn find_values(
     tracker: &str,
 ) -> Option<FindValues> {
     let (ti, ci) = locate(p, sheet_id, id).ok()?;
-    tracker_of(&p.tracks(sheet_id).at(ti).clips[ci], tracker)
+    tracker_of(p.tracks(sheet_id).at(ti).clips.at(ci).clip, tracker)
         .ok()?
         .find
 }
@@ -550,8 +550,8 @@ pub fn start(
     (frame, length): (i64, Option<u32>),
 ) -> Result<Start> {
     let (ti, ci) = locate(p, sheet_id, id)?;
-    let c = &p.tracks(sheet_id).at(ti).clips[ci];
-    let media = p.clip_media(c).filter(|m| takes(c) && !m.is_still());
+    let c = p.tracks(sheet_id).at(ti).clips.at(ci);
+    let media = p.clip_media(&c).filter(|m| takes(&c) && !m.is_still());
     if media.is_none() {
         return Err(Error::invalid(format!(
             "{id} has no moving source picture: a track follows a thing in footage or an image \
@@ -575,8 +575,8 @@ pub fn start(
         (lo, f.file((frame + n).min(f.mark_out)) + 1)
     });
     let at = f.file(frame);
-    unlocked(c, tracker)?;
-    let t = tracker_of(c, tracker)?;
+    unlocked(&c, tracker)?;
+    let t = tracker_of(&c, tracker)?;
     let pattern = &t.patterns[index(t, tracker, k)?];
     let leads = pattern.leads();
     let own = match leads {
@@ -753,7 +753,7 @@ fn follow_cycle(p: &Project, sheet_id: &SheetId, start: ClipId, target: ClipId) 
         }
         let Some(next) = p
             .clip(sheet_id, cur)
-            .and_then(|c| c.picture.as_ref())
+            .and_then(|c| c.clip.picture.as_ref())
             .and_then(|pic| pic.follow.as_ref())
             .map(|f| f.clip)
         else {
@@ -787,7 +787,7 @@ pub(crate) fn apply_follow(
         .node
         .clone()
         .or_else(|| same_clip.then(|| old.expect("checked").node.clone()))
-        .or_else(|| first_tracker(source))
+        .or_else(|| first_tracker(&source))
         .ok_or_else(|| {
             Error::invalid(format!(
                 "{clip} has no tracker node: add a Tracker to its composition first"
@@ -820,7 +820,7 @@ pub(crate) fn apply_follow(
     if let Some(why) = motion::follow_problem(&next) {
         return Err(Error::invalid(why));
     }
-    pattern_of(source, &next.node, next.pattern)?;
+    pattern_of(&source, &next.node, next.pattern)?;
     if let Some(own) = disallow_self {
         if next.clip == own {
             return Err(Error::invalid(format!(

@@ -19,11 +19,13 @@ fn at_the_end_of_its_track_the_next_clip_is_the_one_that_starts_next() {
     let (v, a) = (of(TrackKind::Video), of(TrackKind::Audio));
     let make = |first: u64, kind: TrackKind, from: &Clip, spans: &[(i64, i64)]| {
         let mut t = Track::new(TrackId::new(first), kind);
-        let clips = spans.iter().map(|&(s, e)| Clip {
-            id: ClipId::new(first + s as u64),
+        let clips = spans.iter().map(|&(s, e)| vidcut_project::model::Timed {
             start: s,
-            duration: e - s,
-            ..from.clone()
+            clip: Clip {
+                id: ClipId::new(first + s as u64),
+                duration: e - s,
+                ..from.clone()
+            },
         });
         t.clips = SharedVec::from_vec(clips.collect());
         t
@@ -67,11 +69,13 @@ fn clip_at_playhead_picks_highest_unlocked_auto_select_track() {
     let (v, a) = (of(TrackKind::Video), of(TrackKind::Audio));
     let make = |first: u64, kind: TrackKind, from: &Clip, spans: &[(i64, i64)]| {
         let mut t = Track::new(TrackId::new(first), kind);
-        let clips = spans.iter().map(|&(s, e)| Clip {
-            id: ClipId::new(first + s as u64),
+        let clips = spans.iter().map(|&(s, e)| vidcut_project::model::Timed {
             start: s,
-            duration: e - s,
-            ..from.clone()
+            clip: Clip {
+                id: ClipId::new(first + s as u64),
+                duration: e - s,
+                ..from.clone()
+            },
         });
         t.clips = SharedVec::from_vec(clips.collect());
         t

@@ -5,7 +5,7 @@ use vidcut_project::model::SheetId;
 use eframe::egui::{self, Rect, RichText, Sense, pos2, vec2};
 use serde_json::json;
 use vidcut_commands::{ClipLabel, Page};
-use vidcut_project::model::{Clip, ClipId, Media, MediaId, Project, RenderRange};
+use vidcut_project::model::{Clip, ClipId, Media, MediaId, Project, RenderRange, Timed};
 
 use crate::bridge::PlayerId;
 use crate::color::color_groups::group_items;
@@ -154,7 +154,7 @@ fn draw_clip_number(ui: &mut egui::Ui, number: usize, outline: NumberOutline) {
     painter.galley(front.center() - galley.size() * 0.5, galley, colors.text);
 }
 
-fn look(p: &Project, settings: &[u8], c: &Clip, m: Option<&Media>) -> String {
+fn look(p: &Project, settings: &[u8], c: Timed<&Clip>, m: Option<&Media>) -> String {
     let mut bytes = settings.to_vec();
     let group = c.color_group.and_then(|g| p.color_group(g));
     bytes.extend(serde_json::to_vec(&(c, m, group)).unwrap_or_default());
@@ -176,8 +176,8 @@ fn thumbs(p: &Project, sheet_id: &SheetId, filtered: bool, now: u64) -> (Vec<Thu
     let settings = serde_json::to_vec(&p.settings).unwrap_or_default();
     let list = (clips.into_iter().enumerate())
         .map(|(i, (t, c))| {
-            let media = p.clip_media(c);
-            let timecode = source_timecode(p, c, c.source_in);
+            let media = p.clip_media(&c);
+            let timecode = source_timecode(p, &c, c.source_in);
             let codec = match c.compound() {
                 Some(_) => Some(COMPOUND.to_string()),
                 None => (media.and_then(|m| m.info.video.as_ref())).map(|v| v.codec_display()),
@@ -191,13 +191,13 @@ fn thumbs(p: &Project, sheet_id: &SheetId, filtered: bool, now: u64) -> (Vec<Thu
                 media: c.media(),
                 look: look(p, &settings, c, media),
                 timecode,
-                name: p.clip_name(c).unwrap_or_default(),
+                name: p.clip_name(&c).unwrap_or_default(),
                 codec,
                 group: c.color_group,
-                version: version_label(p, c),
-                remote: remote_in_use(c),
-                graded: clip_filter::is_graded(c),
-                versions: active_version_count(p, c),
+                version: version_label(p, &c),
+                remote: remote_in_use(&c),
+                graded: clip_filter::is_graded(&c),
+                versions: active_version_count(p, &c),
             }
         })
         .collect();
@@ -494,10 +494,10 @@ impl Workspace {
         let filter = (p.timeline().map(|t| &t.clip_filter)).filter(|f| !f.is_all());
         let clips = clip_filter::strip(p, sheet_id, filter);
         if let Some(i) = clip_filter::top_at(&clips, self.snap.timeline.position) {
-            return Some(clips[i].1);
+            return Some(clips[i].1.clip);
         }
         let all = clip_filter::strip(p, sheet_id, None);
-        clip_filter::top_at(&all, self.snap.timeline.position).map(|i| all[i].1)
+        clip_filter::top_at(&all, self.snap.timeline.position).map(|i| all[i].1.clip)
     }
 
     pub(crate) fn strip_grades(&self) -> Option<(ClipId, Vec<ClipId>)> {
@@ -635,7 +635,7 @@ mod tests {
             .map(|v| vidcut_project::model::Copied::new(v, p.fps()))
             .into();
         p.media.push(m);
-        let mut c: Clip = serde_json::from_value(json!({
+        let mut c: vidcut_project::model::Timed = serde_json::from_value(json!({
             "id": "c1",
             "media": "m1",
             "start": 0,

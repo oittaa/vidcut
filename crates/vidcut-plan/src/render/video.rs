@@ -10,7 +10,7 @@ use vidcut_project::model::MediaId;
 use vidcut_project::model::{
     AlphaMode, Chart, Clip, ClipCache, ClipId, ClipScaling, ColorSpace, CompositeMode, Generator,
     Grade, Gradient, Keyframe, MatteTiming, Media, MediaFile, Picture, PictureTransition, Project,
-    PushPreset, Retime, SlidePreset, SmoothMode, Title, TransitionId, Upscale,
+    PushPreset, Retime, SlidePreset, SmoothMode, Timed, Title, TransitionId, Upscale,
 };
 use vidcut_project::motion::FollowedPath;
 use vidcut_project::nesting::Run;
@@ -557,7 +557,7 @@ pub(super) fn unscaled(picture: Picture) -> Picture {
 }
 
 impl Placed {
-    pub(crate) fn of(clip: &Clip, picture: Picture, run: Run) -> Self {
+    pub(crate) fn of(clip: Timed<&Clip>, picture: Picture, run: Run) -> Self {
         let picture = unscaled(vidcut_project::model::working(picture));
         Self {
             clip: Some(clip.id),
@@ -570,7 +570,7 @@ impl Placed {
         }
     }
 
-    pub fn at(clip: &Clip, picture: Picture, run: Run, time: i64) -> Self {
+    pub fn at(clip: Timed<&Clip>, picture: Picture, run: Run, time: i64) -> Self {
         let picture = unscaled(vidcut_project::model::working(picture));
         let run = picture.dynamic_zoom.map(|_| run);
         Self {

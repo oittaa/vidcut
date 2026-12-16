@@ -2,7 +2,9 @@ use crate::model::SheetId;
 use serde::Serialize;
 
 use crate::lookup::clip_markers;
-use crate::model::{Clip, ClipId, Marker, MarkerId, MediaId, Project, TrackKind, TransitionId};
+use crate::model::{
+    Clip, ClipId, Marker, MarkerId, MediaId, Project, Timed, TrackKind, TransitionId,
+};
 use crate::preferences::IndexColumn;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -189,14 +191,14 @@ pub fn source_timecode(p: &Project, c: &Clip, frame: i64) -> String {
 fn markers_over<'a>(
     p: &'a Project,
     sheet_id: &SheetId,
-    c: &'a Clip,
+    c: Timed<&'a Clip>,
 ) -> impl Iterator<Item = &'a Marker> {
     let of_timeline = (p.markers(sheet_id).iter())
-        .filter(|k| k.at < c.end() && k.at + k.duration.max(1) > c.start);
+        .filter(move |k| k.at < c.end() && k.at + k.duration.max(1) > c.start);
     clip_markers::shown(p, c).chain(of_timeline)
 }
 
-pub fn notes(p: &Project, sheet_id: &SheetId, c: &Clip) -> String {
+pub fn notes(p: &Project, sheet_id: &SheetId, c: Timed<&Clip>) -> String {
     markers_over(p, sheet_id, c)
         .map(|k| k.note.trim())
         .filter(|n| !n.is_empty())
@@ -204,7 +206,7 @@ pub fn notes(p: &Project, sheet_id: &SheetId, c: &Clip) -> String {
         .join("; ")
 }
 
-pub fn keywords(p: &Project, sheet_id: &SheetId, c: &Clip) -> String {
+pub fn keywords(p: &Project, sheet_id: &SheetId, c: Timed<&Clip>) -> String {
     let mut out: Vec<&str> = Vec::new();
     for kw in markers_over(p, sheet_id, c).flat_map(|k| k.keywords.iter()) {
         if !out.contains(&kw.as_str()) {

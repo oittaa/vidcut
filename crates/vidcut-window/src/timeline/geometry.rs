@@ -1,6 +1,6 @@
 use std::cmp::Reverse;
 use std::collections::HashSet;
-use vidcut_project::model::{CueId, SheetId};
+use vidcut_project::model::{CueId, SheetId, Timed};
 
 use eframe::egui::{Pos2, Rect, pos2, vec2};
 use vidcut_project::fader::GAIN;
@@ -130,9 +130,9 @@ impl Bands {
             return None;
         }
         let c = on.clips.at(at.clip);
-        match kin(p, sheet_id, c, TrackKind::Video).min_by_key(|(at, _)| at.track) {
+        match kin(p, sheet_id, &c, TrackKind::Video).min_by_key(|(at, _)| at.track) {
             Some((at, _)) => {
-                is_top(p, sheet_id, c).then(|| p.tracks(sheet_id).at(at.track).place())
+                is_top(p, sheet_id, &c).then(|| p.tracks(sheet_id).at(at.track).place())
             }
             None => {
                 let found = self.alone.iter().find(|(_, a)| *a == on.place());
@@ -147,7 +147,7 @@ fn kin<'a>(
     sheet_id: &SheetId,
     c: &Clip,
     kind: TrackKind,
-) -> impl Iterator<Item = (RowAt, &'a Clip)> + use<'a> {
+) -> impl Iterator<Item = (RowAt, Timed<&'a Clip>)> + use<'a> {
     let tracks = p.tracks(sheet_id);
     (c.link.into_iter())
         .flat_map(move |l| tracks.linked(l))
@@ -158,7 +158,7 @@ pub(super) fn sound_of<'a>(
     p: &'a Project,
     sheet_id: &SheetId,
     c: &Clip,
-) -> Option<(TrackView<'a>, &'a Clip)> {
+) -> Option<(TrackView<'a>, Timed<&'a Clip>)> {
     kin(p, sheet_id, c, TrackKind::Audio)
         .map(|(at, s)| (p.tracks(sheet_id).at(at.track), s))
         .max_by_key(|(t, s)| (t.number(), Reverse(s.start)))
@@ -187,8 +187,8 @@ pub(super) fn in_band(
 }
 
 pub(super) struct Banded<'a> {
-    pub(super) sound: &'a Clip,
-    pub(super) picture: &'a Clip,
+    pub(super) sound: Timed<&'a Clip>,
+    pub(super) picture: Timed<&'a Clip>,
 }
 
 pub(super) const ALL: (i64, i64) = (i64::MIN, i64::MAX);
@@ -208,7 +208,7 @@ pub(super) fn band<'a>(
             .iter()
             .filter(|s| is_top(p, sheet_id, s))
         {
-            let on_t = kin(p, sheet_id, sound, TrackKind::Video)
+            let on_t = kin(p, sheet_id, &sound, TrackKind::Video)
                 .filter(|(at, _)| p.tracks(sheet_id).at(at.track).id == t.id)
                 .map(|(_, picture)| Banded { sound, picture });
             out.extend(on_t);
@@ -605,11 +605,11 @@ fn with_next<'a>(track: TrackView<'a>, (a, b): (i64, i64)) -> Clips<'a> {
     (track.clips).part(r.start.saturating_sub(1)..(r.end + 1).min(track.clips.len()))
 }
 
-fn adjacent(a: &Clip, b: &Clip) -> bool {
+fn adjacent(a: Timed<&Clip>, b: Timed<&Clip>) -> bool {
     a.end() == b.start
 }
 
-pub(super) fn slip_handle(tr: &TrackRect, scale: &Scale, c: &Clip) -> Option<Rect> {
+pub(super) fn slip_handle(tr: &TrackRect, scale: &Scale, c: Timed<&Clip>) -> Option<Rect> {
     let (x0, x1) = (scale.xf(c.start), scale.xf(c.end()));
     if x1 - x0 < 48.0 {
         return None;
@@ -711,7 +711,7 @@ pub(super) fn hit_clips(track: TrackView<'_>, scale: &Scale, tr: &TrackRect, pos
     Hit::Empty
 }
 
-pub(super) fn sound_band(tr: &TrackRect, scale: &Scale, c: &Clip) -> Option<Rect> {
+pub(super) fn sound_band(tr: &TrackRect, scale: &Scale, c: Timed<&Clip>) -> Option<Rect> {
     c.audio.as_ref()?;
     let (ra, rb) = (c.start, c.end());
     let (a0, a1) = (scale.xf(ra), scale.xf(rb).max(scale.xf(ra) + 1.0));
@@ -730,7 +730,7 @@ pub(super) struct SpeedLabel {
     pub(super) rect: Rect,
 }
 
-pub(super) fn speed_strip(tr: &TrackRect, scale: &Scale, c: &Clip) -> Option<Rect> {
+pub(super) fn speed_strip(tr: &TrackRect, scale: &Scale, c: Timed<&Clip>) -> Option<Rect> {
     c.speed.as_ref().filter(|s| s.sections.len() > 1)?;
     let band = if c.video {
         let (x0, x1) = (scale.xf(c.start), scale.xf(c.end()));
@@ -746,8 +746,8 @@ pub(super) fn elastic(c: &Clip) -> bool {
     c.takes_speed() && c.audio.as_ref().is_some_and(|a| !a.elastic_wave.is_off())
 }
 
-pub(super) fn elastic_strip(tr: &TrackRect, scale: &Scale, c: &Clip) -> Option<Rect> {
-    if !elastic(c) {
+pub(super) fn elastic_strip(tr: &TrackRect, scale: &Scale, c: Timed<&Clip>) -> Option<Rect> {
+    if !elastic(&c) {
         return None;
     }
     let band = sound_band(tr, scale, c)?;
@@ -780,10 +780,10 @@ pub(super) fn elastic_target(
     let f = scale.under(pos.x);
     let near = t.clips.within(f - 1, f + 2);
     let open = || near.iter().filter(|c| elastic(c) && view == Some(c.id));
-    let band = |c: &Clip, grow: f32| {
+    let band = |c: Timed<&Clip>, grow: f32| {
         sound_band(tr, scale, c).is_some_and(|b| b.expand2(vec2(grow, 0.0)).contains(pos))
     };
-    let c = (open().find(|c| band(c, 0.0))).or_else(|| open().find(|c| band(c, ELASTIC_EDGE)))?;
+    let c = (open().find(|&c| band(c, 0.0))).or_else(|| open().find(|&c| band(c, ELASTIC_EDGE)))?;
     let strip = elastic_strip(tr, scale, c)?;
     if elastic_close(strip).contains(pos) {
         return Some((c.id, OnElastic::Close));
@@ -803,7 +803,7 @@ pub(super) fn elastic_target(
     Some((c.id, on))
 }
 
-pub(super) fn elastic_keys(c: &Clip) -> Vec<i64> {
+pub(super) fn elastic_keys(c: Timed<&Clip>) -> Vec<i64> {
     c.speed.as_ref().map_or(Vec::new(), |s| {
         s.keyframes()
             .iter()
@@ -813,7 +813,7 @@ pub(super) fn elastic_keys(c: &Clip) -> Vec<i64> {
     })
 }
 
-pub(super) fn speed_keyframes(c: &Clip) -> Vec<i64> {
+pub(super) fn speed_keyframes(c: Timed<&Clip>) -> Vec<i64> {
     c.speed.as_ref().map_or(Vec::new(), |s| {
         s.keyframes()
             .iter()
@@ -823,7 +823,7 @@ pub(super) fn speed_keyframes(c: &Clip) -> Vec<i64> {
     })
 }
 
-pub(super) fn speed_labels(tr: &TrackRect, scale: &Scale, c: &Clip) -> Vec<SpeedLabel> {
+pub(super) fn speed_labels(tr: &TrackRect, scale: &Scale, c: Timed<&Clip>) -> Vec<SpeedLabel> {
     let (Some(strip), Some(s)) = (speed_strip(tr, scale, c), c.speed.as_ref()) else {
         return Vec::new();
     };
@@ -912,11 +912,11 @@ pub(super) enum OnVolume {
     Handle(i64, bool),
 }
 
-pub(super) fn curve_y(band: Rect, c: &Clip, t: f64) -> Option<f32> {
+pub(super) fn curve_y(band: Rect, c: Timed<&Clip>, t: f64) -> Option<f32> {
     volume_y(band, c.gain_at(t)?)
 }
 
-pub(super) fn key_point(band: Rect, scale: &Scale, c: &Clip, k: &Keyframe) -> Option<Pos2> {
+pub(super) fn key_point(band: Rect, scale: &Scale, c: Timed<&Clip>, k: &Keyframe) -> Option<Pos2> {
     let x = scale.x(c.key_time(k.frame));
     band.x_range()
         .contains(x)
@@ -927,7 +927,7 @@ pub(super) fn key_point(band: Rect, scale: &Scale, c: &Clip, k: &Keyframe) -> Op
 pub(super) fn handle_point(
     band: Rect,
     scale: &Scale,
-    c: &Clip,
+    c: Timed<&Clip>,
     i: usize,
     out: bool,
 ) -> Option<Pos2> {
@@ -966,7 +966,7 @@ pub(super) fn volume_target(
         };
         let keys = c.audio.as_ref().map_or(&[][..], |a| &a.gain_keys[..]);
         for (i, k) in keys.iter().enumerate() {
-            if !chosen_on(chosen, c, k.frame) {
+            if !chosen_on(chosen, &c, k.frame) {
                 continue;
             }
             for out in [false, true] {
@@ -1013,7 +1013,7 @@ pub(super) fn fade_gain(band: Rect, y: f32) -> f64 {
     f64::from((band.bottom() - y) / band.height().max(1.0)).clamp(0.0, 1.0)
 }
 
-pub(super) fn fade_span(scale: &Scale, c: &Clip, falling: bool) -> (f64, f64) {
+pub(super) fn fade_span(scale: &Scale, c: Timed<&Clip>, falling: bool) -> (f64, f64) {
     let (into, out) = c
         .audio
         .as_ref()
@@ -1027,13 +1027,18 @@ pub(super) fn fade_span(scale: &Scale, c: &Clip, falling: bool) -> (f64, f64) {
     (f64::from(scale.x(a)), f64::from(scale.x(b)))
 }
 
-pub(super) fn fade_handle(band: Rect, scale: &Scale, c: &Clip, falling: bool) -> Pos2 {
+pub(super) fn fade_handle(band: Rect, scale: &Scale, c: Timed<&Clip>, falling: bool) -> Pos2 {
     let (a, b) = fade_span(scale, c, falling);
     let x = if falling { a } else { b };
     pos2(x as f32, band.top() + FADE_HANDLE)
 }
 
-pub(super) fn fade_point(band: Rect, scale: &Scale, c: &Clip, falling: bool) -> Option<Pos2> {
+pub(super) fn fade_point(
+    band: Rect,
+    scale: &Scale,
+    c: Timed<&Clip>,
+    falling: bool,
+) -> Option<Pos2> {
     let a = c.audio.as_ref()?;
     let f = if falling { a.fade_out } else { a.fade_in }?;
     let (x0, x1) = fade_span(scale, c, falling);
@@ -1274,7 +1279,7 @@ pub(super) fn edit_near(track: TrackView<'_>, scale: &Scale, x: f32, px: f32) ->
     }
     let (a, b) = around(scale, x, px);
     let cuts = track.clips.within(a, b);
-    let cuts = cuts.pairs().filter(|[a, b]| adjacent(a, b));
+    let cuts = cuts.pairs().filter(|&[a, b]| adjacent(a, b));
     points.extend(cuts.map(|[a, _]| a.end()));
     closest(points, scale, x, px)
 }
@@ -1376,36 +1381,38 @@ mod tests {
 
     use super::*;
 
-    fn clip(id: u64, start: i64, duration: i64) -> Clip {
-        Clip {
-            id: ClipId::new(id),
-            source: vidcut_project::model::ClipSource::Media(vidcut_project::model::MediaId::new(
-                1,
-            )),
+    fn clip(id: u64, start: i64, duration: i64) -> vidcut_project::model::Timed {
+        vidcut_project::model::Timed {
             start,
-            duration,
-            source_in: 0,
-            phase: 0.0,
-            video: true,
-            audio: None,
-            enabled: true,
-            name: None,
-            effects: None,
-            picture: None,
-            speed: None,
-            retime: vidcut_project::model::ClipRetime::Project,
-            color: None,
-            render_cache: vidcut_project::model::ClipCache::Auto,
-            link: None,
-            linked_at: None,
-            color_group: None,
-            versions: None,
-            takes: None,
-            camera_raw: None,
-            rendered: false,
-            grade_modified: None,
-            sound_channels: Vec::new(),
-            markers: Vec::new(),
+            clip: Clip {
+                id: ClipId::new(id),
+                source: vidcut_project::model::ClipSource::Media(
+                    vidcut_project::model::MediaId::new(1),
+                ),
+                duration,
+                source_in: 0,
+                phase: 0.0,
+                video: true,
+                audio: None,
+                enabled: true,
+                name: None,
+                effects: None,
+                picture: None,
+                speed: None,
+                retime: vidcut_project::model::ClipRetime::Project,
+                color: None,
+                render_cache: vidcut_project::model::ClipCache::Auto,
+                link: None,
+                linked_at: None,
+                color_group: None,
+                versions: None,
+                takes: None,
+                camera_raw: None,
+                rendered: false,
+                grade_modified: None,
+                sound_channels: Vec::new(),
+                markers: Vec::new(),
+            },
         }
     }
 

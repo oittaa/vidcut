@@ -15,7 +15,7 @@ pub fn add(p: &mut Project, sheet_id: &SheetId, ids: &[ClipId], kind: EffectType
     let mut out = Vec::new();
     for &id in ids {
         let (ti, ci) = locate(p, sheet_id, id)?;
-        takes(p, sheet_id, ti, &p.tracks(sheet_id).at(ti).clips[ci])?;
+        takes(p, sheet_id, ti, &p.tracks(sheet_id).at(ti).clips.at(ci))?;
         if p.tracks(sheet_id).at(ti).clips[ci].generates() {
             return Err(Error::invalid(format!(
                 "{id} is a generator, which takes no effects"
@@ -39,7 +39,7 @@ fn effects_of<'a>(
     n: usize,
 ) -> Result<&'a mut Vec<Effect>> {
     let (ti, ci) = locate(p, sheet_id, id)?;
-    takes(p, sheet_id, ti, &p.tracks(sheet_id).at(ti).clips[ci])?;
+    takes(p, sheet_id, ti, &p.tracks(sheet_id).at(ti).clips.at(ci))?;
     let effects = p
         .tracks_mut(sheet_id)
         .content_mut(ti, ci)
@@ -289,7 +289,7 @@ fn named_values(
 
 pub(super) fn source_frame(p: &Project, sheet_id: &SheetId, id: ClipId, at: i64) -> Result<i64> {
     let (ti, ci) = locate(p, sheet_id, id)?;
-    Ok(p.tracks(sheet_id).at(ti).clips[ci].content_at(at))
+    Ok(p.tracks(sheet_id).at(ti).clips.at(ci).content_at(at))
 }
 
 pub(super) fn apply_change(

@@ -5,7 +5,7 @@ use eframe::egui::{
 };
 use vidcut_commands::{Page, ScrollbarMode};
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{Clip, Project, TrackKind};
+use vidcut_project::model::{Clip, Project, Timed, TrackKind};
 
 use super::edit_points::ZOOM;
 use super::geometry::Scale;
@@ -177,7 +177,7 @@ fn thin_clips(
                 continue;
             }
             let color = if thin {
-                clip_bar_color(clips.at(at), assets)
+                clip_bar_color(&clips.at(at), assets)
             } else {
                 hidden
             };
@@ -226,7 +226,7 @@ fn paint_thumbnails(
             }
             let c = clips.at(at);
             let rect = Rect::from_min_max(pos2(x0, inner.top()), pos2(x1, inner.bottom()));
-            let color = clip_bar_color(c, assets);
+            let color = clip_bar_color(&c, assets);
             painter.rect_filled(rect, CornerRadius::same(1), color);
             let offline = c.media().is_some_and(|m| assets.missing.contains(&m))
                 || c.media()
@@ -236,7 +236,7 @@ fn paint_thumbnails(
             if !offline && c.enabled && rect.width() >= 6.0 {
                 let pace = c.pace();
                 let frame = tiles::tile_frame(c.source_in, &pace, 0.0, c.duration);
-                if let Some(tex) = fetch_tile(painter, p, c, assets, frame, 1, tile_h) {
+                if let Some(tex) = fetch_tile(painter, p, &c, assets, frame, 1, tile_h) {
                     let aspect = c
                         .media()
                         .and_then(|m| assets.pool.get(m))
@@ -255,7 +255,7 @@ fn paint_thumbnails(
     }
 }
 
-fn topmost_video_at<'a>(p: &'a Project, sheet_id: &SheetId, frame: i64) -> Option<&'a Clip> {
+fn topmost_video_at<'a>(p: &'a Project, sheet_id: &SheetId, frame: i64) -> Option<Timed<&'a Clip>> {
     for ti in p.tracks_of(sheet_id, TrackKind::Video).into_iter().rev() {
         let track = p.tracks(sheet_id).at(ti);
         let c = track.clips.under(frame).filter(|c| c.video && c.enabled);
@@ -293,7 +293,7 @@ fn paint_filmstrip(
         let cell = Rect::from_min_size(pos2(x, inner.top()), vec2(w, tile_h));
         let frame = scale.frame(x).floor().max(0.0) as i64;
         if let Some(c) = topmost_video_at(p, sheet_id, frame) {
-            let color = clip_bar_color(c, assets);
+            let color = clip_bar_color(&c, assets);
             painter.rect_filled(cell, CornerRadius::ZERO, color);
             let offline = c.media().is_some_and(|m| assets.missing.contains(&m))
                 || c.media()
@@ -304,7 +304,7 @@ fn paint_filmstrip(
                 let pace = c.pace();
                 let edge = (frame - c.start).max(0) as f64;
                 let tf = tiles::tile_frame(c.source_in, &pace, edge, c.duration);
-                if let Some(tex) = fetch_tile(painter, p, c, assets, tf, span, tile_h) {
+                if let Some(tex) = fetch_tile(painter, p, &c, assets, tf, span, tile_h) {
                     let full_tile = Rect::from_min_size(pos2(x, inner.top()), vec2(tile_w, tile_h));
                     let painter = painter.with_clip_rect(cell);
                     tiles::paint(&tex, &painter, full_tile, Color32::from_white_alpha(230));

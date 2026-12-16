@@ -4,7 +4,7 @@ use serde_json::json;
 use vidcut_project::composition::Frames;
 use vidcut_project::letters::Letters;
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{Clip, ClipId, Composition, TextPlus, Tool};
+use vidcut_project::model::{Clip, ClipId, Composition, TextPlus, Timed, Tool};
 use vidcut_project::rich;
 
 use super::title_text::{Laid, Typing};
@@ -42,13 +42,13 @@ impl Workspace {
         ui: &egui::Ui,
         resp: &egui::Response,
         picture: Rect,
-        (clip, comp): (&Clip, &Composition),
+        (clip, comp): (Timed<&Clip>, &Composition),
         size: (u32, u32),
     ) {
         let at = self.page_at(sheet_id);
         let mut tagged = comp.clone();
         let file = self.project_shared().map_or(at, |p| {
-            vidcut_project::text_modifiers::tag_clip_context(&mut tagged, &p, clip);
+            vidcut_project::text_modifiers::tag_clip_context(&mut tagged, &p, &clip);
             Frames::of(&p, clip).file(at)
         });
         let sampled = tagged.sampled(
@@ -64,7 +64,7 @@ impl Workspace {
                 .cloned()
         {
             self.inspector
-                .start_text_plus_text(clip, &sampled, &name, Some(p));
+                .start_text_plus_text(&clip, &sampled, &name, Some(p));
         }
         let Some(mut typed) = self.inspector.text_plus.typed.take() else {
             return;
@@ -149,7 +149,7 @@ impl Workspace {
         let stored = self
             .project()
             .and_then(|p| p.clip(sheet_id, typed.clip))
-            .and_then(|c| c.picture.as_ref()?.composition.as_ref())
+            .and_then(|c| c.clip.picture.as_ref()?.composition.as_ref())
             .and_then(|c| text_of(c, &typed.node));
         let Some(mut last) = stored.map(|t| t.text) else {
             return;

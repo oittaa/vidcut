@@ -23,8 +23,8 @@ use vidcut_project::lookup::transition::Shape;
 use vidcut_project::masks::Size;
 use vidcut_project::model::{
     AudioPlugin, Clip, ClipId, Ease, Effect, FindModel, GeneratorKind, Grade, GradeWindow, Media,
-    Picture, Played, Project, ProjectFont, Retime, Subject, SubtitleStyle, TextPlus, TimelineId,
-    TimelineSpace, Title, TrackClip, Upscaler,
+    Picture, Played, Project, ProjectFont, Retime, Subject, SubtitleStyle, TextPlus, Timed,
+    TimelineId, TimelineSpace, Title, TrackClip, Upscaler,
 };
 use vidcut_project::place::{Level, OnFrame};
 use vidcut_project::playback::OutputDevice;
@@ -224,7 +224,7 @@ pub trait Edits {
         selected: &[ClipId],
         at: i64,
     ) -> Option<ClipId>;
-    fn section_eases(&self, c: &Clip, at: i64) -> Option<(Ease, Vec<Ease>)>;
+    fn section_eases(&self, c: Timed<&Clip>, at: i64) -> Option<(Ease, Vec<Ease>)>;
     fn generator_pattern(&self, kind: GeneratorKind, set: &GeneratorSettings) -> Option<Pattern>;
     fn title_checked(&self, title: &Title) -> Result<Title>;
     fn effect_checked(&self, effect: &Effect) -> Result<Effect>;
@@ -260,23 +260,30 @@ pub trait Places {
         &self,
         p: &Project,
         sheet_id: &SheetId,
-        c: &Clip,
+        c: Timed<&Clip>,
         shown: Picture,
         at: i64,
     ) -> OnFrame;
-    fn place(&self, p: &Project, sheet_id: &SheetId, c: &Clip, shown: &Picture, at: i64) -> Place;
+    fn place(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        c: Timed<&Clip>,
+        shown: &Picture,
+        at: i64,
+    ) -> Place;
     fn grade_windows(
         &self,
         p: &Project,
         sheet_id: &SheetId,
-        clip: Option<&Clip>,
+        clip: Option<Timed<&Clip>>,
         at: i64,
     ) -> [f64; 8];
     fn window_follow(
         &self,
         p: &Project,
         sheet_id: &SheetId,
-        clip: Option<&Clip>,
+        clip: Option<Timed<&Clip>>,
         w: &GradeWindow,
         at: i64,
     ) -> Option<[f64; 9]>;
@@ -284,7 +291,7 @@ pub trait Places {
         &self,
         p: &Project,
         sheet_id: &SheetId,
-        clip: &Clip,
+        clip: Timed<&Clip>,
         pic: &mut Picture,
         at: i64,
     );

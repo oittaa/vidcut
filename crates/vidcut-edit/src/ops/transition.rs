@@ -8,7 +8,7 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::transition::Shape;
 use vidcut_project::model::{
     Align, AudioTransition, Clip, ClipId, FadeGain, Handle, Keyframe, MAX_ANGLE, MAX_BORDER,
-    MotionEase, PictureTransition, Project, TrackKind, Transition, TransitionId,
+    MotionEase, PictureTransition, Project, Timed, TrackKind, Transition, TransitionId,
 };
 use vidcut_project::transitions::{self, place};
 
@@ -195,7 +195,7 @@ impl Replaced {
 
 fn sides(p: &Project, sheet_id: &SheetId, ti: usize, e: i64) -> (Option<ClipId>, Option<ClipId>) {
     let clips = p.tracks(sheet_id).at(ti).clips;
-    let id = |c: Option<&Clip>| c.map(|c| c.id);
+    let id = |c: Option<Timed<&Clip>>| c.map(|c| c.id);
     (id(clips.ending(e)), id(clips.starting(e)))
 }
 
@@ -229,7 +229,7 @@ fn room(
     let free_before = e - ended.map_or(0, |i| clips.at(i).end());
     let later = clips.get(clips.partition_point(|c| c.start < e));
     let free_after = later.map_or(i64::MAX / 4, |c| c.start - e);
-    let media = |c: &Clip, tail: bool| match p.source_range(c) {
+    let media = |c: Timed<&Clip>, tail: bool| match p.source_range(&c) {
         _ if c.is_generator() => i64::MAX / 4,
         Some(have) => c.room(tail, have),
         None => 0,
@@ -518,7 +518,7 @@ pub fn dissolve_clips(
     checked(kind)?;
     let clips: HashSet<ClipId> = clips.iter().copied().collect();
     let beside_picture =
-        |c: &Clip| !c.video && p.tied(sheet_id, c.id).iter().any(|x| clips.contains(x));
+        |c: Timed<&Clip>| !c.video && p.tied(sheet_id, c.id).iter().any(|x| clips.contains(x));
     let mut locked = Vec::new();
     let mut points: Vec<(usize, i64)> = Vec::new();
     for (ti, t) in p.tracks(sheet_id).iter().enumerate() {

@@ -652,6 +652,7 @@ fn otio_import_remaps_picture_follow_clip_id() {
         .unwrap()
         .clips
         .at(0)
+        .clip
         .picture
         .as_ref()
         .unwrap()

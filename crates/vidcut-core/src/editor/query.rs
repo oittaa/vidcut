@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::path::Path;
-use vidcut_project::model::{MediaId, SheetId};
+use vidcut_project::model::{MediaId, SheetId, Timed};
 
 use serde_json::{Value, json};
 
@@ -50,7 +50,7 @@ fn own_pictures(
         .filter(|t| track.is_none_or(|id| *id == t.place()))
     {
         for c in t.every_clip().filter(|c| c.start < b && c.end() > a) {
-            let Some((name, value)) = shown(c) else {
+            let Some((name, value)) = shown(&c) else {
                 continue;
             };
             rows.push(json!({
@@ -206,10 +206,10 @@ pub(crate) fn query(
                 .flat_map(|t| t.rows().map(move |row| (t, row)))
                 .filter_map(|(t, row)| Some((t, row.under(at)?)))
                 .map(|(t, c)| {
-                    let mut v = clip_json(p, sheet_id, c, p.clip_media(c), &t.place());
+                    let mut v = clip_json(p, sheet_id, c, p.clip_media(&c), &t.place());
                     v["source_frame"] = json!(c.source_at(at));
-                    if lookup::motion::takes(c) {
-                        let clock = vidcut_project::pace::FileClock::of(p, c);
+                    if lookup::motion::takes(&c) {
+                        let clock = vidcut_project::pace::FileClock::of(p, &c);
                         v["file_frame"] = json!(clock.frame(c.content_at(at)));
                     }
                     v
@@ -950,7 +950,7 @@ pub(crate) fn query(
                 length(p, sheet_id, boring)?,
                 length(p, sheet_id, jump)?,
             );
-            let item = |c: &Clip| {
+            let item = |c: Timed<&Clip>| {
                 json!({
                     "clip": c.id, "start": c.start, "duration": c.duration,
                     "start_tc": tc(c.start), "duration_tc": p.length_timecode(c.duration),
@@ -1569,7 +1569,7 @@ pub(super) fn media_json(p: &Project, m: &Media, env: &dyn Env, proxies: &Path) 
 pub(crate) fn clip_json(
     p: &Project,
     sheet_id: &SheetId,
-    c: &Clip,
+    c: Timed<&Clip>,
     media: Option<&Media>,
     track: &str,
 ) -> Value {
@@ -1578,7 +1578,7 @@ pub(crate) fn clip_json(
         "id": c.id,
         "track": track,
         "media": c.media().map(|m| m.to_string()).unwrap_or_default(),
-        "name": p.clip_name(c),
+        "name": p.clip_name(&c),
         "start": c.start,
         "end": c.end(),
         "duration": c.duration,
@@ -1607,7 +1607,7 @@ pub(crate) fn clip_json(
     if let Some(t) = c.title() {
         v["title"] = json!(t);
     }
-    if let Some(k) = p.clip_played(c) {
+    if let Some(k) = p.clip_played(&c) {
         v["compound"] = json!(otio::compound_kind(k));
     }
     if let Some(n) = c.angle() {
@@ -1669,17 +1669,17 @@ pub(super) fn timeline_json(p: &Project, sheet_id: &SheetId, a: i64, b: i64) -> 
                         "start_tc": p.timecode(gs), "end_tc": p.timecode(ge) }));
                 }
                 if c.end() > a && c.start < b {
-                    items.push(clip_json(p, sheet_id, c, p.clip_media(c), &t.place()));
+                    items.push(clip_json(p, sheet_id, c, p.clip_media(&c), &t.place()));
                 }
                 at = c.end();
             }
             let mut v = json!({ "id": t.place(), "kind": t.kind, "locked": t.locked, "muted": t.muted });
             v["items"] = Value::Array(items);
             if !t.layers.is_empty() {
-                let shown = |c: &&Clip| c.end() > a && c.start < b;
+                let shown = |c: &Timed<&Clip>| c.end() > a && c.start < b;
                 let layer = |row: Clips<'_>| -> Vec<Value> {
                     (row.iter().filter(shown))
-                        .map(|c| clip_json(p, sheet_id, c, p.clip_media(c), &t.place()))
+                        .map(|c| clip_json(p, sheet_id, c, p.clip_media(&c), &t.place()))
                         .collect()
                 };
                 v["layers"] = json!(t.over().map(layer).collect::<Vec<_>>());

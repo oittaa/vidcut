@@ -5,7 +5,9 @@ use serde_json::{Value, json};
 
 use vidcut_project::error::{Error, Result};
 use vidcut_project::grade_keys::LAST_PROFILE;
-use vidcut_project::model::{Clip, ClipId, GradeKeyKind, InputSizing, Picture, Project, Sizing};
+use vidcut_project::model::{
+    Clip, ClipId, GradeKeyKind, InputSizing, Picture, Project, Sizing, Timed,
+};
 use vidcut_project::shared::Shared;
 
 use super::grade_keys::KindChange;
@@ -105,10 +107,10 @@ fn edited<T>(
     p: &mut Project,
     sheet_id: &SheetId,
     id: ClipId,
-    edit: impl FnOnce(&Clip, &mut InputSizing) -> Result<T>,
+    edit: impl FnOnce(Timed<&Clip>, &mut InputSizing) -> Result<T>,
 ) -> Result<T> {
     let (ti, ci) = locate(p, sheet_id, id)?;
-    let c = p.tracks(sheet_id).at(ti).clips[ci].clone();
+    let c = p.tracks(sheet_id).at(ti).clips.at(ci).cloned();
     lookup::picture::takes(p, sheet_id, ti, &c)?;
     let mut picture = c
         .picture
@@ -116,13 +118,17 @@ fn edited<T>(
         .map(Shared::into_inner)
         .unwrap_or_default();
     let mut s = picture.input_sizing.take().unwrap_or_default();
-    let out = edit(&c, &mut s)?;
+    let out = edit(c.view(), &mut s)?;
     picture.input_sizing = checked(&s)?;
     p.tracks_mut(sheet_id).clip_mut(ti, ci).picture = super::picture::checked(&picture)?;
     Ok(out)
 }
 
-fn values_at<'a>(c: &Clip, s: &'a mut InputSizing, at: Option<i64>) -> Result<&'a mut Sizing> {
+fn values_at<'a>(
+    c: Timed<&Clip>,
+    s: &'a mut InputSizing,
+    at: Option<i64>,
+) -> Result<&'a mut Sizing> {
     match at {
         Some(t) => Ok(s.values_at_mut(c.content_at(t))),
         None if s.keys.is_empty() => Ok(&mut s.values),
@@ -177,7 +183,7 @@ pub fn add_key(
     })
 }
 
-fn picked(c: &Clip, s: &InputSizing, pick: &Pick) -> Result<Vec<i64>> {
+fn picked(c: Timed<&Clip>, s: &InputSizing, pick: &Pick) -> Result<Vec<i64>> {
     let frames: Vec<i64> = s.keys.iter().map(|k| k.frame).collect();
     let mut wanted: Option<BTreeSet<i64>> = None;
     if let Some(f) = &pick.frames {

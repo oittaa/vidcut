@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use vidcut_project::model::{ColorGroupId, MarkerId, MediaId, SheetId, TimelineId, TransitionId};
+use vidcut_project::model::{
+    ColorGroupId, MarkerId, MediaId, SheetId, Timed, TimelineId, TransitionId,
+};
 
 use serde_json::{Value, json};
 
@@ -741,7 +743,7 @@ fn imported_sound(info: &MediaInfo, c: &otio::ImportedClip) -> (u32, Vec<u32>) {
 fn fit_media(
     p: &Project,
     c: &otio::ImportedClip,
-    clip: &mut Clip,
+    clip: &mut Timed,
     warnings: &mut Vec<String>,
 ) -> bool {
     let m = p.clip_media(clip).expect("in the pool");
@@ -1081,7 +1083,7 @@ pub(super) fn unpack_compound(
     let children: Vec<TimelineId> = inner
         .tracks(&inner.open_sheet())
         .every_clip()
-        .filter_map(Clip::compound)
+        .filter_map(|c| c.compound())
         .collect();
     let tracks = std::mem::take(inner.tracks_mut(&inner.open_sheet()));
     let inner_end = vidcut_project::nesting::end_of(&tracks);
@@ -1142,7 +1144,7 @@ pub(super) fn fill_contents(
             let cid = c.compound()?;
             let k = p.compound(cid)?;
             (k.sheet.tracks.is_empty() && k.kept_otio.is_some() && seen.insert(cid))
-                .then(|| (cid, p.clip_name(c).unwrap_or_else(|| c.id.to_string())))
+                .then(|| (cid, p.clip_name(&c).unwrap_or_else(|| c.id.to_string())))
         })
         .collect();
     for (cid, label) in pending {
@@ -1553,7 +1555,7 @@ fn own_file<'a>(from: &'a Project, c: &otio::ImportedClip) -> Option<&'a Media> 
 
 fn wanted_media(from: &Project, t: &otio::Imported, all: bool) -> HashSet<MediaId> {
     let mut moved: HashSet<MediaId> = HashSet::new();
-    let mut clips: Vec<Clip> = Vec::new();
+    let mut clips: Vec<Timed> = Vec::new();
     for c in t.clips.iter().filter(|c| c.own) {
         let mut clip = c.clip.clone();
         let own = (c.compound.as_ref()).and_then(|k| k.own.as_ref().map(|o| o.id));
@@ -1575,7 +1577,7 @@ fn wanted_media(from: &Project, t: &otio::Imported, all: bool) -> HashSet<MediaI
         }
         clips.push(clip);
     }
-    let clips: Vec<&Clip> = clips.iter().collect();
+    let clips: Vec<&Clip> = clips.iter().map(|c| &c.clip).collect();
     let held = otio::pool_of(from, &from.open_sheet(), &clips, None);
     (from.media.iter().map(|m| m.id))
         .filter(|id| held.contains(id) || all && !moved.contains(id))
@@ -1624,9 +1626,9 @@ fn put_imported(
     sheet_id: &SheetId,
     track: &str,
     from: &otio::ImportedClip,
-    clip: Clip,
+    clip: Timed,
 ) -> Result<()> {
-    if let Some(why) = vidcut_edit::values::alone(&clip) {
+    if let Some(why) = vidcut_edit::values::alone(clip.view()) {
         let name = from.label();
         return Err(Error::invalid(format!(
             "clip {name:?} of the OTIO file: {why}"

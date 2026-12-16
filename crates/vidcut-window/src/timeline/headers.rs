@@ -754,7 +754,7 @@ impl Workspace {
         let with = |want: fn(&vidcut_project::model::Clip) -> bool| {
             selected
                 .iter()
-                .any(|&id| p.clip(sheet_id, id).is_some_and(want))
+                .any(|&id| p.clip(sheet_id, id).is_some_and(|c| want(&c)))
         };
         if speech {
             self.speech_item(ui);

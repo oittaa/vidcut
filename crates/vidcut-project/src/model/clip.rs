@@ -1,5 +1,5 @@
-use std::borrow::Cow;
-use std::ops::Range;
+use std::borrow::{Borrow, BorrowMut, Cow};
+use std::ops::{Deref, DerefMut, Range};
 use std::sync::Arc;
 
 use schemars::JsonSchema;
@@ -16,8 +16,6 @@ pub struct Clip {
     /// What the clip plays.
     #[serde(flatten)]
     pub source: ClipSource,
-    /// First timeline frame.
-    pub start: i64,
     /// Length in frames.
     pub duration: i64,
     /// Source position of the clip's first frame, in project frames from the
@@ -109,6 +107,94 @@ pub struct Clip {
     /// Left out when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub markers: Vec<Marker>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "Clip")]
+pub struct Timed<C = Clip> {
+    /// First timeline frame.
+    pub start: i64,
+    #[serde(flatten)]
+    pub clip: C,
+}
+
+impl<C: Borrow<Clip>> Deref for Timed<C> {
+    type Target = Clip;
+
+    fn deref(&self) -> &Clip {
+        self.clip.borrow()
+    }
+}
+
+impl<C: BorrowMut<Clip>> DerefMut for Timed<C> {
+    fn deref_mut(&mut self) -> &mut Clip {
+        self.clip.borrow_mut()
+    }
+}
+
+impl<C: Borrow<Clip>> Timed<C> {
+    pub fn view(&self) -> Timed<&Clip> {
+        Timed {
+            start: self.start,
+            clip: self.clip.borrow(),
+        }
+    }
+
+    pub fn end(&self) -> i64 {
+        self.start + self.duration
+    }
+
+    pub fn source_at(&self, t: i64) -> i64 {
+        self.source_from(t - self.start)
+    }
+
+    pub fn runs(&self, a: i64, b: i64) -> Vec<(i64, i64)> {
+        let s = self.start;
+        let runs = self.runs_from(a - s, b - s).into_iter();
+        runs.map(|(x, y)| (x + s, y + s)).collect()
+    }
+
+    pub fn sound_at(&self, t: f64) -> f64 {
+        self.sound_from(t - self.start as f64)
+    }
+
+    pub fn content_at(&self, t: i64) -> i64 {
+        self.content_from(t - self.start)
+    }
+
+    pub fn speed_at(&self, t: i64) -> f64 {
+        self.speed_from(t - self.start)
+    }
+}
+
+impl<C: BorrowMut<Clip>> Timed<C> {
+    pub fn move_head(&mut self, k: i64) {
+        self.start += k;
+        self.clip.borrow_mut().cut_head(k);
+    }
+}
+
+impl Timed {
+    pub fn from_zero(mut self) -> Option<Self> {
+        self.move_head((-self.start).max(0));
+        (self.duration > 0).then_some(self)
+    }
+}
+
+impl<'a> Timed<&'a Clip> {
+    pub fn cloned(self) -> Timed {
+        Timed {
+            start: self.start,
+            clip: self.clip.clone(),
+        }
+    }
+
+    pub fn heard(self) -> Timed<Cow<'a, Clip>> {
+        Timed {
+            start: self.start,
+            clip: self.clip.heard(),
+        }
+    }
 }
 
 /// The takes of a take selector. The clip shows the take in use, with the
@@ -1141,7 +1227,6 @@ impl Clip {
         Self {
             id,
             source,
-            start: 0,
             duration: 0,
             source_in: 0,
             phase: 0.0,
@@ -1170,62 +1255,6 @@ impl Clip {
 
     pub fn heard_audio(&self) -> Option<&ClipAudio> {
         (self.audio.as_ref()).filter(|a| !a.muted && (self.enabled || self.compound().is_none()))
-    }
-
-    pub fn same_but_start(&self, other: &Self) -> bool {
-        let Self {
-            start: _,
-            id,
-            source,
-            duration,
-            source_in,
-            phase,
-            video,
-            audio,
-            enabled,
-            name,
-            effects,
-            picture,
-            speed,
-            retime,
-            color,
-            render_cache,
-            link,
-            linked_at,
-            color_group,
-            versions,
-            takes,
-            camera_raw,
-            rendered,
-            grade_modified,
-            sound_channels,
-            markers,
-        } = self;
-        *id == other.id
-            && *source == other.source
-            && *duration == other.duration
-            && *source_in == other.source_in
-            && *phase == other.phase
-            && *video == other.video
-            && *audio == other.audio
-            && *enabled == other.enabled
-            && *name == other.name
-            && *effects == other.effects
-            && *picture == other.picture
-            && *speed == other.speed
-            && *retime == other.retime
-            && *color == other.color
-            && *render_cache == other.render_cache
-            && *link == other.link
-            && *linked_at == other.linked_at
-            && *color_group == other.color_group
-            && *versions == other.versions
-            && *takes == other.takes
-            && *camera_raw == other.camera_raw
-            && *rendered == other.rendered
-            && *grade_modified == other.grade_modified
-            && *sound_channels == other.sound_channels
-            && *markers == other.markers
     }
 
     pub(crate) fn has_mask(&self) -> bool {
@@ -1339,10 +1368,6 @@ impl Clip {
         self.generator().is_some_and(Generator::is_offline)
     }
 
-    pub fn end(&self) -> i64 {
-        self.start + self.duration
-    }
-
     pub fn pace(&self) -> crate::pace::Pace {
         match &self.speed {
             None => crate::pace::Pace::default(),
@@ -1350,27 +1375,27 @@ impl Clip {
         }
     }
 
-    pub fn source_at(&self, t: i64) -> i64 {
+    pub fn source_from(&self, k: i64) -> i64 {
         match &self.speed {
-            None => self.source_in + t - self.start,
-            Some(_) => self.source_in + self.pace().offset(t - self.start),
+            None => self.source_in + k,
+            Some(_) => self.source_in + self.pace().offset(k),
         }
     }
 
-    pub fn runs(&self, a: i64, b: i64) -> Vec<(i64, i64)> {
+    pub fn runs_from(&self, a: i64, b: i64) -> Vec<(i64, i64)> {
         let pace = self.pace();
         let mut out = Vec::new();
         let mut x = a;
         while x < b {
-            let y = pace.steady(x - self.start).map_or(b, |n| (x + n).min(b));
+            let y = pace.steady(x).map_or(b, |n| (x + n).min(b));
             out.push((x, y));
             x = y;
         }
         out
     }
 
-    pub fn sound_at(&self, t: f64) -> f64 {
-        self.source_in as f64 + self.phase + self.pace().sound(t - self.start as f64)
+    pub fn sound_from(&self, k: f64) -> f64 {
+        self.source_in as f64 + self.phase + self.pace().sound(k)
     }
 
     pub fn walk(&mut self, k: i64) {
@@ -1383,21 +1408,15 @@ impl Clip {
         }
     }
 
-    pub fn from_zero(mut self) -> Option<Self> {
-        self.move_head((-self.start).max(0));
-        (self.duration > 0).then_some(self)
-    }
-
-    pub fn move_head(&mut self, k: i64) {
-        self.start += k;
+    pub(crate) fn cut_head(&mut self, k: i64) {
         self.duration -= k;
         self.walk(k);
     }
 
     pub fn shown(&self) -> (i64, i64) {
         let (mut lo, mut hi) = (i64::MAX, i64::MIN);
-        for (a, b) in self.runs(self.start, self.end()) {
-            for s in [self.source_at(a), self.source_at(b - 1)] {
+        for (a, b) in self.runs_from(0, self.duration) {
+            for s in [self.source_from(a), self.source_from(b - 1)] {
                 (lo, hi) = (lo.min(s), hi.max(s));
             }
         }
@@ -1421,24 +1440,23 @@ impl Clip {
 
     pub fn sound_span(&self) -> Option<(f64, f64)> {
         self.audio.as_ref()?;
-        let (a, b) = (self.start, self.end());
+        let b = self.duration;
         if self.constant_speed().is_some() {
-            if self.speed_at(self.start) == 0.0 {
+            if self.speed_from(0) == 0.0 {
                 return None;
             }
-            let (x, y) = (self.sound_at(a as f64), self.sound_at(b as f64));
+            let (x, y) = (self.sound_from(0.0), self.sound_from(b as f64));
             return Some((x.min(y), x.max(y)));
         }
         let pace = self.pace();
         let base = self.source_in as f64;
         let mut span: Option<(f64, f64)> = None;
-        for (x, y) in self.runs(a, b) {
-            let k = x - self.start;
+        for (k, y) in self.runs_from(0, b) {
             if pace.speed_at(k) == 0.0 {
                 continue;
             }
-            for t in [x, y] {
-                let s = base + pace.sound_in(k, (t - self.start) as f64);
+            for t in [k, y] {
+                let s = base + pace.sound_in(k, t as f64);
                 span = Some(span.map_or((s, s), |(lo, hi)| (lo.min(s), hi.max(s))));
             }
         }
@@ -1450,12 +1468,8 @@ impl Clip {
             return self.heard().room(tail, have);
         }
         let at = |n: i64| {
-            let t = if tail {
-                self.end() - 1 + n
-            } else {
-                self.start - n
-            };
-            have.contains(&self.source_at(t))
+            let k = if tail { self.duration - 1 + n } else { -n };
+            have.contains(&self.source_from(k))
         };
         let span = (have.end - have.start) as f64;
         let pace = self.pace();
@@ -1491,10 +1505,10 @@ impl Clip {
         lo
     }
 
-    pub fn content_at(&self, t: i64) -> i64 {
+    pub fn content_from(&self, k: i64) -> i64 {
         match &self.speed {
-            None => self.source_in + t - self.start,
-            Some(s) => s.skip + t - self.start,
+            None => self.source_in + k,
+            Some(s) => s.skip + k,
         }
     }
 
@@ -1522,12 +1536,12 @@ impl Clip {
         }
     }
 
-    pub fn speed_at(&self, t: i64) -> f64 {
+    pub fn speed_from(&self, k: i64) -> f64 {
         match &self.speed {
             None => 1.0,
             Some(s) => match s.scalar() {
                 Some(x) => x,
-                None => self.pace().speed_at(t - self.start),
+                None => self.pace().speed_at(k),
             },
         }
     }
@@ -1539,14 +1553,14 @@ impl Clip {
 
 pub const MAIN: &str = "V1";
 
-pub fn block_clip(id: ClipId, (start, duration): (i64, i64), source: ClipSource) -> Clip {
-    Clip {
-        start,
+pub fn block_clip(id: ClipId, (start, duration): (i64, i64), source: ClipSource) -> Timed {
+    let clip = Clip {
         duration,
         video: true,
         enabled: true,
         retime: crate::model::ClipRetime::Project,
         render_cache: crate::model::ClipCache::Auto,
         ..Clip::new(id, source)
-    }
+    };
+    Timed { start, clip }
 }

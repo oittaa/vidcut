@@ -10,7 +10,7 @@ fn linked_project() -> Project {
         "params": { "media": "m1" }
     }));
     let mut p = f.editor.project().clone();
-    let mut a = p.tracks(&p.open_sheet()).at(0).clips[0].clone();
+    let mut a = p.tracks(&p.open_sheet()).at(0).clips.at(0).cloned();
     a.id = ClipId::new(2);
     a.video = false;
     a.link = Some(1);
@@ -55,7 +55,7 @@ fn offsets_ignores_unlinked_clips() {
 #[test]
 fn offsets_picks_first_out_of_sync_audio_partner_in_track_order() {
     let mut p = linked_project();
-    let mut a2 = p.tracks(&p.open_sheet()).at(1).clips[0].clone();
+    let mut a2 = p.tracks(&p.open_sheet()).at(1).clips.at(0).cloned();
     a2.id = ClipId::new(3);
     a2.start += 7;
     let id = p.tracks_mut(&p.open_sheet()).new_id();

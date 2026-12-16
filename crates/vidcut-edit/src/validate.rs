@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::Path;
-use vidcut_project::model::{MediaId, SheetId, TimelineId};
+use vidcut_project::model::{MediaId, SheetId, Timed, TimelineId};
 
 use crate::values;
 use vidcut_project::edited::{self, Held, Of};
@@ -262,7 +262,7 @@ fn sheet(
             }
             let mut end: Option<i64> = None;
             for c in &row {
-                names.clip(c, v);
+                names.clip(&c, v);
                 if end.is_some_and(|e| c.start < e) {
                     v.push(format!(
                         "{} overlaps the previous clip on {}",
@@ -353,10 +353,10 @@ fn edits_fit(before: &Project, sheet_id: &SheetId, p: &Project) -> bool {
     let names_of = |c: &'_ Clip, id: MarkerId| c.markers.iter().any(|k| k.id == id);
     let mut names = Names::besides(&known.markers);
     let named = |e: &Edited<'_>| {
-        let Some(now) = e.now.map(|x| x.clip) else {
+        let Some(now) = e.now.map(|x| x.clip.clip) else {
             return false;
         };
-        let was = e.was.map(|x| x.clip);
+        let was = e.was.map(|x| x.clip.clip);
         let marked = |was: &Clip| now.markers.iter().any(|k| !names_of(was, k.id));
         was.is_none_or(|was| was.id != now.id || marked(was))
     };
@@ -381,15 +381,15 @@ fn edits_fit(before: &Project, sheet_id: &SheetId, p: &Project) -> bool {
         if !apart(row, at) || p.tracks(sheet_id).nos(c.id).count() != 1 {
             return false;
         }
-        names.clip(c, &mut v);
-        let old = e.was.map_or(&[][..], |was| &was.clip.markers);
+        names.clip(&c, &mut v);
+        let old = e.was.map_or(&[][..], |was| &was.clip.clip.markers);
         let new = (c.markers.iter()).filter(|k| !old.iter().any(|o| o.id == k.id));
         new_markers.extend(new.map(|k| k.id));
         clip(
             p,
             sheet_id,
             (i, c),
-            e.was.map(|was| was.clip),
+            e.was.map(|was| was.clip.clip),
             &known,
             &mut v,
         );
@@ -400,8 +400,8 @@ fn edits_fit(before: &Project, sheet_id: &SheetId, p: &Project) -> bool {
             return false;
         }
     }
-    let held = |c: &Clip| {
-        let markers = c.markers.iter();
+    let held = |c: Timed<&Clip>| {
+        let markers = c.clip.markers.iter();
         markers.filter(|k| new_markers.contains(&k.id)).count()
     };
     new_markers.is_empty()
@@ -417,14 +417,14 @@ fn apart(row: Clips<'_>, at: usize) -> bool {
 fn clip(
     p: &Project,
     sheet_id: &SheetId,
-    (i, c): (usize, &Clip),
+    (i, c): (usize, Timed<&Clip>),
     was: Option<&Clip>,
     known: &Known,
     v: &mut Vec<String>,
 ) {
     let t = p.tracks(sheet_id).at(i);
-    sound_of_video(t, c, v);
-    graded(p, &known.groups, (c, p.fps()), v);
+    sound_of_video(t, &c, v);
+    graded(p, &known.groups, (&c, p.fps()), v);
     let own = values::clip(c, was);
     if !own.is_empty() {
         v.extend(own);
@@ -434,7 +434,7 @@ fn clip(
         v.push(format!("{}: starts before 0 ({})", c.id, c.start));
     }
     copies(p, ("clip", c.id), c.grades().map(|g| (g, p.fps())), v);
-    if let Some(e) = crate::ops::picture::violation(p, sheet_id, i, c) {
+    if let Some(e) = crate::ops::picture::violation(p, sheet_id, i, &c) {
         v.push(e);
     }
     if c.is_block() {
@@ -469,7 +469,7 @@ fn clip(
         }
         return;
     }
-    match p.clip_media(c) {
+    match p.clip_media(&c) {
         None => v.push(format!(
             "{}: unknown media {}",
             c.id,
@@ -488,7 +488,7 @@ fn clip(
     }
 }
 
-fn lacks(p: &Project, m: &Media, c: &Clip) -> Option<String> {
+fn lacks(p: &Project, m: &Media, c: Timed<&Clip>) -> Option<String> {
     let outside = |(lo, hi): (i64, i64), have: std::ops::Range<i64>| {
         (lo < have.start || hi > have.end)
             .then(|| format!("has frames {}..{}, not {lo}..{hi}", have.start, have.end))
@@ -497,7 +497,7 @@ fn lacks(p: &Project, m: &Media, c: &Clip) -> Option<String> {
         if m.info.video.is_none() {
             return Some("has no picture".into());
         }
-        if let Some(why) = outside(c.shown(), p.media_range(m, c)) {
+        if let Some(why) = outside(c.shown(), p.media_range(m, &c)) {
             return Some(why);
         }
     }
@@ -1113,7 +1113,7 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
                     p.played(p.compound_path[i - 1].compound)
                         .map(|pk| &pk.sheet().tracks)
                 };
-                let opens = |x: &Clip| x.compound() == Some(oc.compound);
+                let opens = |x: Timed<&Clip>| x.compound() == Some(oc.compound);
                 let ok = tracks.and_then(|ts| ts.clip(clip)).is_some_and(opens);
                 if !ok {
                     v.push(format!("open compound targets missing clip {clip}"));

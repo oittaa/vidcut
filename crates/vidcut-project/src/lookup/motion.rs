@@ -25,11 +25,11 @@ pub fn available_paths(p: &Project, sheet_id: &SheetId) -> Vec<PathOption> {
     let mut out = Vec::new();
     for track in p.tracks(sheet_id) {
         for c in &track.clips {
-            for (node, t) in trackers(c) {
+            for (node, t) in trackers(&c) {
                 for (i, pat) in t.patterns.iter().enumerate() {
                     out.push(PathOption {
                         clip: c.id,
-                        clip_name: p.clip_name(c).unwrap_or_else(|| c.id.to_string()),
+                        clip_name: p.clip_name(&c).unwrap_or_else(|| c.id.to_string()),
                         node: node.to_string(),
                         pattern: i as u32 + 1,
                         pattern_name: pat.name.clone(),

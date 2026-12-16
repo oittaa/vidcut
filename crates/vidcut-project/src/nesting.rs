@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::model::{
-    Clip, Compound, Played, Project, Sheet, Timeline, TimelineId, TrackKind, TrackView, Tracks,
-    Transition,
+    Clip, Compound, Played, Project, Sheet, Timed, Timeline, TimelineId, TrackKind, TrackView,
+    Tracks, Transition,
 };
 use crate::pace::{paced, paced_keys, shown_between};
 use crate::time::{Rational, rescale};
@@ -153,8 +153,8 @@ pub fn end_of(whole: &Tracks) -> i64 {
         let list = &t.head.transitions;
         let near = t.clips.within(last - list.reach(), i64::MAX);
         near.into_iter().flat_map(|c| {
-            let out = |x: &&Transition| x.to.is_none() && x.from == Some(c.id);
-            list.on(c.id).filter(out).map(|x| c.end() + x.after)
+            let out = move |x: &&Transition| x.to.is_none() && x.from == Some(c.id);
+            list.on(c.id).filter(out).map(move |x| c.end() + x.after)
         })
     });
     fades.fold(last, i64::max)
@@ -168,7 +168,7 @@ pub fn length<'a>(p: &Project, sheet_id: &SheetId, k: impl Into<Played<'a>>) -> 
     }
 }
 
-pub fn stretches(c: &Clip, kind: TrackKind) -> Vec<Clip> {
+pub fn stretches(c: Timed<&Clip>, kind: TrackKind) -> Vec<Timed> {
     if c.constant_speed().is_some() {
         return Vec::new();
     }
@@ -191,7 +191,7 @@ pub fn stretches(c: &Clip, kind: TrackKind) -> Vec<Clip> {
     spans
         .into_iter()
         .map(|(a, b)| {
-            let mut part = c.clone();
+            let mut part = c.cloned();
             part.move_head(a - c.start);
             part.duration = b - a;
             part
@@ -199,22 +199,22 @@ pub fn stretches(c: &Clip, kind: TrackKind) -> Vec<Clip> {
         .collect()
 }
 
-pub fn inside(x: &Clip, c: &Clip) -> Option<(Clip, Run)> {
+pub fn inside(x: Timed<&Clip>, c: Timed<&Clip>) -> Option<(Timed, Run)> {
     seen(x, c, (x.start, x.end()))
 }
 
-pub fn seen(x: &Clip, c: &Clip, (lo, hi): (i64, i64)) -> Option<(Clip, Run)> {
+pub fn seen(x: Timed<&Clip>, c: Timed<&Clip>, (lo, hi): (i64, i64)) -> Option<(Timed, Run)> {
     if c.speed.is_some() {
         let speed = c.pace().rate(0);
-        let (k0, k1) = shown_between(c, lo, hi)?;
-        let mut y = x.clone();
+        let (k0, k1) = shown_between(&c, lo, hi)?;
+        let mut y = x.cloned();
         let walked = c.source_at(c.start + k0) - x.start;
         y.walk(walked);
         let first_key = y.content_at(y.start);
         (y.start, y.duration) = (c.start + k0, k1 - k0);
         let own = y.speed.take();
-        y.speed = paced(c, own.as_ref(), k0);
-        paced_keys(&mut y, c, k0, first_key);
+        y.speed = paced(&c, own.as_ref(), k0);
+        paced_keys(&mut y, &c, k0, first_key);
         let run = if speed == 0.0 {
             Run {
                 at: walked,
@@ -236,7 +236,7 @@ pub fn seen(x: &Clip, c: &Clip, (lo, hi): (i64, i64)) -> Option<(Clip, Run)> {
     if e <= s {
         return None;
     }
-    let mut y = x.clone();
+    let mut y = x.cloned();
     y.walk(s - x.start);
     y.start = c.start + s - first;
     y.duration = e - s;

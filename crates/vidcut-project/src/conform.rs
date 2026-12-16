@@ -1,7 +1,8 @@
+use std::borrow::BorrowMut;
 use std::collections::HashSet;
 
 use crate::model::{
-    Clip, ClipId, Cue, Marker, Marks, Project, Section, SoundFade, Speed, Takes, TrackClip,
+    Clip, ClipId, Cue, Marker, Marks, Project, Section, SoundFade, Speed, Takes, Timed, TrackClip,
     TrackCue, TrackMut, Tracks, Transition,
 };
 use crate::pace::source_frame;
@@ -217,9 +218,11 @@ pub(crate) fn takes(p: &Project, t: &mut Takes, r: Rates) {
     t.length = t.length.max(1);
 }
 
-pub fn clip(p: &Project, c: &mut Clip, r: Rates) {
+pub fn clip<C: BorrowMut<Clip>>(p: &Project, t: &mut Timed<C>, r: Rates) {
+    let Timed { start: at, clip: c } = t;
+    let c: &mut Clip = c.borrow_mut();
     let conv = |f: i64| r.frame(f);
-    let (was_start, was_end) = (c.start, c.end());
+    let (was_start, was_end) = (*at, *at + c.duration);
     let (start, end) = (conv(was_start), conv(was_end));
     let drift = c.linked_at.map(|at| was_start - c.source_in - at);
     let file = file_of(p, c);
@@ -239,7 +242,7 @@ pub fn clip(p: &Project, c: &mut Clip, r: Rates) {
     if let Some(s) = c.speed.as_mut() {
         speed(s, r);
     }
-    (c.start, c.duration) = (start, end - start);
+    (*at, c.duration) = (start, end - start);
     if let Some(t) = c.takes.as_mut() {
         let untrimmed = t.shown == was_end - was_start;
         takes(p, t, r);
@@ -250,7 +253,7 @@ pub fn clip(p: &Project, c: &mut Clip, r: Rates) {
     for k in &mut c.markers {
         on_clip(&mut k.at, &mut k.duration, r);
     }
-    c.linked_at = drift.map(|d| c.start - c.source_in - conv(d));
+    c.linked_at = drift.map(|d| start - c.source_in - conv(d));
     if let Some(k) = p.clip_played(c) {
         fit_compound(c, rescale(k.frames(p), k.sheet().fps, r.to));
     }

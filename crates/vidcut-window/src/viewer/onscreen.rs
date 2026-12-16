@@ -3,7 +3,7 @@ use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Stroke, Vec2, pos2, ve
 use serde_json::{Value, json};
 use vidcut_project::lru::Lru;
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{Clip, ClipId, Project, Title, TitleKind, TitlePart, TrackKind};
+use vidcut_project::model::{Clip, ClipId, Project, Timed, Title, TitleKind, TitlePart, TrackKind};
 use vidcut_project::nesting::Run;
 
 use crate::inspector::title_text::{Laid, Typing};
@@ -129,7 +129,7 @@ impl Shown {
     }
 }
 
-fn showing<'a>(p: &'a Project, sheet_id: &SheetId, at: i64) -> Vec<(&'a Clip, Title)> {
+fn showing<'a>(p: &'a Project, sheet_id: &SheetId, at: i64) -> Vec<(Timed<&'a Clip>, Title)> {
     p.tracks(sheet_id)
         .iter()
         .rev()

@@ -5,11 +5,11 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::fader::{FADER, PAN, TRIM_DB};
 use vidcut_project::lookup;
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{Clip, Compound, Cue, Generator, Project, TrackClip, TrackView};
+use vidcut_project::model::{Clip, Compound, Cue, Generator, Project, Timed, TrackClip, TrackView};
 use vidcut_project::shared::Shared;
 use vidcut_project::time::{MOST_FRAMES, near};
 
-pub(crate) fn clip(c: &Clip, was: Option<&Clip>) -> Vec<String> {
+pub(crate) fn clip(c: Timed<&Clip>, was: Option<&Clip>) -> Vec<String> {
     let checked = was.and_then(|was| was.picture.as_ref());
     let mut v = Vec::new();
     if c.duration < 1 {
@@ -55,8 +55,8 @@ pub(crate) fn clip(c: &Clip, was: Option<&Clip>) -> Vec<String> {
         .into_iter()
         .map(|why| format!("{}: {why}", c.id))
         .collect();
-    v.extend(ops::motion::violation(c));
-    v.extend(c.audio.iter().flat_map(|a| sound_problems(c, a)));
+    v.extend(ops::motion::violation(&c));
+    v.extend(c.audio.iter().flat_map(|a| sound_problems(&c, a)));
     v
 }
 
@@ -137,7 +137,7 @@ pub(crate) fn cue(c: &Cue) -> Vec<String> {
 
 fn copied(t: &TrackClip) -> Option<String> {
     let own = || t.automation.problem();
-    alone(&t.clip).or_else(|| own().map(|why| format!("{}: {why}", t.clip.id)))
+    alone(t.clip.view()).or_else(|| own().map(|why| format!("{}: {why}", t.clip.id)))
 }
 
 fn within(k: &Compound) -> Option<String> {
@@ -148,7 +148,7 @@ fn within(k: &Compound) -> Option<String> {
         .or_else(|| clips.find_map(alone))
 }
 
-pub fn alone(c: &Clip) -> Option<String> {
+pub fn alone(c: Timed<&Clip>) -> Option<String> {
     let named = |why: String| format!("{}: {why}", c.id);
     let versions = || {
         c.versions
@@ -156,11 +156,11 @@ pub fn alone(c: &Clip) -> Option<String> {
             .and_then(ops::grade_versions::local_problem)
     };
     (clip(c, None).into_iter().next())
-        .or_else(|| ops::takes::list_problem(c))
+        .or_else(|| ops::takes::list_problem(&c))
         .or_else(|| versions().map(named))
 }
 
-fn frames(c: &Clip) -> Vec<i64> {
+fn frames(c: Timed<&Clip>) -> Vec<i64> {
     let mut v = vec![c.start, c.duration, c.source_in];
     if let Some(s) = &c.speed {
         v.push(s.skip);

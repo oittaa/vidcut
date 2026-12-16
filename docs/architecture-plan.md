@@ -265,7 +265,7 @@ An export does steps 1 and 2 the same way, and then writes the picture to a file
 | 4 | One kind of timeline, and one source for each clip | yes | done |
 | 5 | The other ids are numbers | yes | done |
 | 6 | A track keeps one id for life | yes | done |
-| 7 | A clip's start is kept once | no | open |
+| 7 | A clip's start is kept once | no | done |
 | 7b | The frame rate can change at any time | no | open |
 | 8 | Settings, helpers and system leave the data model | no | open |
 | | **Commands and editing** | | |
@@ -401,10 +401,10 @@ Checked by:
 
 Today the start of a clip is in the clip and in its track's list. The project file already stores it once.
 
-- [ ] Only the track's list has the start.
-- [ ] Moving a clip does not change the clip itself.
-- [ ] Code that needs both gets the clip together with its place.
-- [ ] In JSON, a clip still has its start.
+- [x] Only the track's list has the start.
+- [x] Moving a clip does not change the clip itself.
+- [x] Code that needs both gets the clip together with its place.
+- [x] In JSON, a clip still has its start.
 
 Checked by:
 

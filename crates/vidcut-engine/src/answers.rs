@@ -22,7 +22,8 @@ use vidcut_project::lookup::multicam::{SyncOpen, SyncRow};
 use vidcut_project::lookup::transition::Shape;
 use vidcut_project::masks::Size;
 use vidcut_project::model::{
-    Clip, ClipId, Ease, Effect, GeneratorKind, Grade, Media, Played, Project, Title, TrackClip,
+    Clip, ClipId, Ease, Effect, GeneratorKind, Grade, Media, Played, Project, Timed, Title,
+    TrackClip,
 };
 use vidcut_project::transcript::{Asked, Speech};
 use vidcut_project::{Error, Result};
@@ -233,7 +234,7 @@ impl Edits for Answers {
         ops::linked::timecode_target(p, sheet_id, selected, at).ok()
     }
 
-    fn section_eases(&self, c: &Clip, at: i64) -> Option<(Ease, Vec<Ease>)> {
+    fn section_eases(&self, c: Timed<&Clip>, at: i64) -> Option<(Ease, Vec<Ease>)> {
         ops::speed::section_eases(c, at)
     }
 

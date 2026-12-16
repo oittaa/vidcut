@@ -6,7 +6,8 @@ use serde_json::json;
 
 use crate::effect_keys::Keyed as _;
 use crate::model::{
-    Clip, ClipRetime, Keyframe, Media, Picture, Project, Retime, Section, Settings, Speed, Title,
+    Clip, ClipRetime, Keyframe, Media, Picture, Project, Retime, Section, Settings, Speed, Timed,
+    Title,
 };
 use crate::renumber::Renumber;
 use crate::time::Rational;
@@ -330,7 +331,7 @@ impl Renumber for Paced<'_> {
     }
 
     fn seen(&self, frame: i64) -> f64 {
-        (self.host.source_at(self.host.start + frame - self.to) - self.from) as f64
+        (self.host.source_from(frame - self.to) - self.from) as f64
     }
 
     fn time(&self, t: i64) -> i64 {
@@ -377,13 +378,13 @@ fn each_list(
 pub(crate) fn paced_keys(y: &mut Clip, c: &Clip, k0: i64, first_key: i64) {
     let pace = c.pace();
     let steps: Vec<PaceStep> = c
-        .runs(c.start, c.end())
+        .runs_from(0, c.duration)
         .into_iter()
         .map(|(a, b)| PaceStep {
-            at: a - c.start,
-            end: b - c.start,
-            source: c.source_at(a),
-            rate: pace.rate(a - c.start),
+            at: a,
+            end: b,
+            source: c.source_from(a),
+            rate: pace.rate(a),
         })
         .collect();
     let moving: Vec<PaceStep> = (steps.iter().copied()).filter(|s| s.rate != 0.0).collect();
@@ -398,8 +399,8 @@ pub(crate) fn paced_keys(y: &mut Clip, c: &Clip, k0: i64, first_key: i64) {
     let by = Paced {
         host: c,
         moving,
-        from: c.source_at(c.start + k0) - first_key,
-        to: y.content_at(y.start) - k0,
+        from: c.source_from(k0) - first_key,
+        to: y.content_from(0) - k0,
         steps,
     };
     for s in &by.steps[1..] {
@@ -428,7 +429,7 @@ pub(crate) fn paced_keys(y: &mut Clip, c: &Clip, k0: i64, first_key: i64) {
 }
 
 pub(crate) fn shown_between(c: &Clip, a: i64, b: i64) -> Option<(i64, i64)> {
-    let shows = |k: i64| (a..b).contains(&c.source_at(c.start + k));
+    let shows = |k: i64| (a..b).contains(&c.source_from(k));
     let k0 = (0..c.duration).find(|&k| shows(k))?;
     let k1 = (k0..c.duration).find(|&k| !shows(k)).unwrap_or(c.duration);
     Some((k0, k1))
@@ -478,8 +479,7 @@ pub fn composed_over(own: &crate::model::Speed, c: &Clip, k: i64) -> crate::mode
     let on = |at: i64| own.skip as f64 + pace.exact(at) - pace.exact(k);
     let origin = position_in(&own.sections, on(k));
     let mut sections = Vec::new();
-    for (a, b) in c.runs(c.start + k, c.end()) {
-        let at = a - c.start;
+    for (at, b) in c.runs_from(k, c.duration) {
         let v = pace.rate(at);
         let from = position_in(&own.sections, on(at)) - origin;
         if v == 0.0 {
@@ -494,7 +494,7 @@ pub fn composed_over(own: &crate::model::Speed, c: &Clip, k: i64) -> crate::mode
         sections.extend(
             composed_from(own, on(at), v)
                 .into_iter()
-                .filter(|s| s.at < b - a)
+                .filter(|s| s.at < b - at)
                 .map(|s| Section {
                     at: s.at + at - k,
                     from: s.from + from,
@@ -582,7 +582,7 @@ impl FileClock {
             pace: c.pace(),
             from: c.source_in,
             phase: c.phase,
-            key: c.content_at(c.start),
+            key: c.content_from(0),
             rates: file.map(|f| [fps, f]),
         }
     }
@@ -592,7 +592,7 @@ impl FileClock {
             pace: c.pace(),
             from: c.source_in,
             phase: c.phase,
-            key: c.content_at(c.start),
+            key: c.content_from(0),
             rates: None,
         }
     }
@@ -652,7 +652,7 @@ pub fn time_effect(old: Option<&Speed>, speed: f64) -> serde_json::Value {
     }
 }
 
-pub fn retime_of(c: &Clip, t: i64, m: &Media, s: &Settings) -> Retime {
+pub fn retime_of(c: Timed<&Clip>, t: i64, m: &Media, s: &Settings) -> Retime {
     retime_at(c.retime, c.speed_at(t), m, s)
 }
 

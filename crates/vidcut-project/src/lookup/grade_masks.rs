@@ -17,7 +17,7 @@ pub fn time_at(p: &Project, sheet_id: &SheetId, of: &GradeOf, frame: i64) -> Res
         return Ok(frame);
     };
     let (ti, ci) = locate(p, sheet_id, id)?;
-    let c = &p.tracks(sheet_id).at(ti).clips[ci];
+    let c = p.tracks(sheet_id).at(ti).clips.at(ci);
     let t = c.start + frame - c.content_at(c.start);
     match t >= c.start && t < c.end() {
         true => Ok(t),

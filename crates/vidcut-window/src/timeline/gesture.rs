@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
-use vidcut_project::model::{CueId, MarkerId, SheetId, TimelineId};
+use vidcut_project::model::{CueId, MarkerId, SheetId, Timed, TimelineId};
 
 use eframe::egui::{Modifiers, Pos2, Rect};
 use serde::Deserialize;
@@ -426,7 +426,7 @@ impl Ctx<'_> {
         self.project.track(sheet_id, MAIN)
     }
 
-    fn clip(&self, sheet_id: &SheetId, id: ClipId) -> Option<&Clip> {
+    fn clip(&self, sheet_id: &SheetId, id: ClipId) -> Option<Timed<&Clip>> {
         self.project.clip(sheet_id, id)
     }
 
@@ -894,7 +894,7 @@ impl Drag {
                     .filter(|&room| delta > room),
                 Edge::Head => i
                     .checked_sub(1)
-                    .map(|p| t.clips[p].end() - c.start)
+                    .map(|p| t.clips.at(p).end() - c.start)
                     .filter(|&room| delta < room),
             };
             match limit {
@@ -955,7 +955,7 @@ impl Drag {
         let ripple = how.rippling(ctx.project, sheet_id, id);
         let stretch =
             lookup::speed::Stretch::of(ctx.project, sheet_id, id, edge, (ctx.alone, ripple)).ok();
-        let Some(stretch) = stretch.filter(|_| paced(ctx.project, c)) else {
+        let Some(stretch) = stretch.filter(|_| paced(ctx.project, &c)) else {
             return Preview::default();
         };
         let (raw, snapped) = ctx.snapped(sheet_id, from + moved(ctx, self.press, pos));
@@ -974,7 +974,7 @@ impl Drag {
                     .filter(|&room| raw_target > room),
                 Edge::Head => i
                     .checked_sub(1)
-                    .map(|p| t.clips[p].end())
+                    .map(|p| t.clips.at(p).end())
                     .filter(|&room| raw_target < room),
             };
             match limit {
@@ -1548,7 +1548,7 @@ fn effect_preview(sheet_id: &SheetId, ctx: &Ctx, pos: Pos2, kind: EffectType) ->
     };
     let Some(c) = track
         .clip_at(ctx.scale.under(pos.x))
-        .map(|i| &track.clips[i])
+        .map(|i| track.clips.at(i))
         .filter(|c| lookup::picture::takes_effects(c))
     else {
         return Preview::default();
@@ -1584,7 +1584,7 @@ fn audio_plugin_preview(
     };
     let Some(c) = track
         .clip_at(ctx.scale.under(pos.x))
-        .map(|i| &track.clips[i])
+        .map(|i| track.clips.at(i))
         .filter(|c| c.audio.is_some())
     else {
         return Preview::default();
@@ -1946,7 +1946,7 @@ fn source_preview(
             ..Preview::default()
         };
     }
-    let first = t.clips[0].start;
+    let first = t.clips.at(0).start;
     if pos.x < ctx.scale.xf(first) - DROP_EDIT_PX {
         return Preview {
             request: request("edit.insert", with(source, json!({ "at": first }))),
@@ -2041,7 +2041,7 @@ fn one_or_all(commands: Vec<Value>) -> Option<Value> {
     }
 }
 
-fn segment(c: &Clip, at: f64) -> Vec<i64> {
+fn segment(c: Timed<&Clip>, at: f64) -> Vec<i64> {
     let keys = c.audio.as_ref().map_or(&[][..], |a| &a.gain_keys[..]);
     let mut timed: Vec<(f64, i64)> = keys
         .iter()
@@ -2093,7 +2093,7 @@ fn volume_preview(
     let (mut flat, mut keys, mut commands) = (Vec::new(), Vec::new(), Vec::new());
     let keyed = c.audio.as_ref().is_some_and(|a| a.is_keyed());
     for &id in clips.iter().filter(|&&id| id == clip || !keyed) {
-        let Some(a) = ctx.clip(sheet_id, id).and_then(|c| c.audio.as_ref()) else {
+        let Some(a) = ctx.clip(sheet_id, id).and_then(|c| c.clip.audio.as_ref()) else {
             continue;
         };
         if a.is_keyed() {
@@ -2165,7 +2165,7 @@ fn key_preview(
         .filter(|&g| g != tenth(k.value))
         .unwrap_or(k.value);
     let dv = to - k.value;
-    let mut per: Vec<(&Clip, Vec<i64>)> = Vec::new();
+    let mut per: Vec<(Timed<&Clip>, Vec<i64>)> = Vec::new();
     for &(id, f) in keys {
         let Some(c) = ctx.clip(sheet_id, id) else {
             continue;
@@ -2334,10 +2334,10 @@ fn fade_length_preview(
     let frames = to.round().clamp(0.0, room.max(0.0));
     let old = if falling { a.fade_out } else { a.fade_in };
     if frames <= 0.0 {
-        return fade_set(c, falling, None, Value::Null);
+        return fade_set(&c, falling, None, Value::Null);
     }
     let fade = old.map_or(SoundFade::linear(frames), |f| SoundFade { frames, ..f });
-    fade_set(c, falling, Some(fade), json!({ "frames": frames }))
+    fade_set(&c, falling, Some(fade), json!({ "frames": frames }))
 }
 
 fn elastic_preview(clip: ClipId, at: i64, to: i64, slide: bool) -> Preview {
@@ -2387,7 +2387,7 @@ fn fade_curve_preview(
         ..old
     };
     let set = json!({ "x_level": x_level, "x_point": x_point });
-    fade_set(c, falling, Some(fade), set)
+    fade_set(&c, falling, Some(fade), set)
 }
 
 fn handle_preview(
@@ -2885,34 +2885,36 @@ mod tests {
         }
     }
 
-    fn clip(id: u64, start: i64, duration: i64, source_in: i64) -> Clip {
-        Clip {
-            id: ClipId::new(id),
-            source: vidcut_project::model::ClipSource::Media(MediaId::new(1)),
+    fn clip(id: u64, start: i64, duration: i64, source_in: i64) -> vidcut_project::model::Timed {
+        vidcut_project::model::Timed {
             start,
-            duration,
-            source_in,
-            phase: 0.0,
-            video: true,
-            audio: None,
-            enabled: true,
-            name: None,
-            effects: None,
-            picture: None,
-            speed: None,
-            retime: vidcut_project::model::ClipRetime::Project,
-            color: None,
-            render_cache: vidcut_project::model::ClipCache::Auto,
-            link: None,
-            linked_at: None,
-            color_group: None,
-            versions: None,
-            takes: None,
-            camera_raw: None,
-            rendered: false,
-            grade_modified: None,
-            sound_channels: Vec::new(),
-            markers: Vec::new(),
+            clip: Clip {
+                id: ClipId::new(id),
+                source: vidcut_project::model::ClipSource::Media(MediaId::new(1)),
+                duration,
+                source_in,
+                phase: 0.0,
+                video: true,
+                audio: None,
+                enabled: true,
+                name: None,
+                effects: None,
+                picture: None,
+                speed: None,
+                retime: vidcut_project::model::ClipRetime::Project,
+                color: None,
+                render_cache: vidcut_project::model::ClipCache::Auto,
+                link: None,
+                linked_at: None,
+                color_group: None,
+                versions: None,
+                takes: None,
+                camera_raw: None,
+                rendered: false,
+                grade_modified: None,
+                sound_channels: Vec::new(),
+                markers: Vec::new(),
+            },
         }
     }
 
@@ -2991,7 +2993,7 @@ mod tests {
             }
         }
 
-        fn with_v2(clips: Vec<Clip>) -> Self {
+        fn with_v2(clips: Vec<Timed>) -> Self {
             let mut p = project();
             let id = p.tracks_mut(&p.open_sheet()).new_id();
             p.tracks_mut(&p.open_sheet()).insert(

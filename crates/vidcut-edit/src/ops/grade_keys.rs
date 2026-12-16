@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
-    Clip, EffectKeys, Grade, GradeKey, GradeKeyKind, GradeNode, KeyStep, Keyframe, Project,
+    EffectKeys, Grade, GradeKey, GradeKeyKind, GradeNode, KeyStep, Keyframe, Project, Timed,
     TrackKind, WindowKey,
 };
 
@@ -23,7 +23,7 @@ pub struct KindChange {
 
 enum Clock {
     Timeline,
-    Clip(Box<Clip>),
+    Clip(Box<Timed>),
 }
 
 impl Clock {
@@ -32,7 +32,7 @@ impl Clock {
             GradeOf::Timeline => Self::Timeline,
             GradeOf::Clip(id, _) | GradeOf::Group(id, _) => {
                 let (ti, ci) = locate(p, sheet_id, id)?;
-                Self::Clip(Box::new(p.tracks(sheet_id).at(ti).clips[ci].clone()))
+                Self::Clip(Box::new(p.tracks(sheet_id).at(ti).clips.at(ci).cloned()))
             }
         })
     }

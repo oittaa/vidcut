@@ -97,8 +97,8 @@ impl<'a> Walk<'a> {
         };
         for t in k.contents().tracks.iter() {
             match self.files {
-                Files::Held => t.every_clip().for_each(|c| self.clip(c)),
-                Files::Played => t.playing().for_each(|c| self.clip(c)),
+                Files::Held => t.every_clip().for_each(|c| self.clip(c.clip)),
+                Files::Played => t.playing().for_each(|c| self.clip(c.clip)),
             }
         }
     }
@@ -170,5 +170,8 @@ impl Project {
 }
 
 fn sheet_clips(tracks: &Tracks) -> impl Iterator<Item = &Clip> {
-    tracks.iter().flat_map(TrackView::every_clip)
+    tracks
+        .iter()
+        .flat_map(TrackView::every_clip)
+        .map(|c| c.clip)
 }

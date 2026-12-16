@@ -6,7 +6,7 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::layers::{flatten_track, overlaps, row};
 use vidcut_project::lookup;
 use vidcut_project::model::{
-    Clip, ClipId, Order, Project, RowNo, TrackKind, TrackView, Tracks, Transitions,
+    Clip, ClipId, Order, Project, RowNo, Timed, TrackKind, TrackView, Tracks, Transitions,
 };
 
 fn free_row(t: TrackView<'_>, a: i64, b: i64) -> usize {
@@ -17,7 +17,7 @@ fn free_row(t: TrackView<'_>, a: i64, b: i64) -> usize {
         .unwrap_or(0)
 }
 
-pub(crate) fn put(p: &mut Project, sheet_id: &SheetId, ti: usize, c: Clip) {
+pub(crate) fn put(p: &mut Project, sheet_id: &SheetId, ti: usize, c: Timed) {
     let k = free_row(p.tracks(sheet_id).at(ti), c.start, c.end());
     p.tracks_mut(sheet_id).track_mut(ti).put(k, c);
 }
@@ -40,9 +40,9 @@ pub fn lift(p: &mut Project, sheet_id: &SheetId, before: Before, ids: &[ClipId])
         let Some(ti) = p.tracks(sheet_id).index_of(was.id) else {
             continue;
         };
-        let came: Vec<Clip> = (p.tracks(sheet_id).at(ti).every_clip())
+        let came: Vec<Timed> = (p.tracks(sheet_id).at(ti).every_clip())
             .filter(|c| new.contains(&c.id))
-            .cloned()
+            .map(Timed::cloned)
             .collect();
         if came.is_empty() {
             continue;
@@ -64,22 +64,22 @@ pub fn trimmed(p: &mut Project, sheet_id: &SheetId, before: Before) {
         let Some(ti) = p.tracks(sheet_id).index_of(was.id) else {
             continue;
         };
-        let old: HashMap<ClipId, &Clip> = clips.iter().map(|c| (c.id, c)).collect();
+        let old: HashMap<ClipId, Timed<&Clip>> = clips.iter().map(|c| (c.id, c)).collect();
         let t = p.tracks(sheet_id).at(ti);
-        let now: HashMap<ClipId, &Clip> = t.clips.iter().map(|c| (c.id, c)).collect();
-        let grew = |c: &Clip| (old.get(&c.id)).is_some_and(|o| c.duration > o.duration);
-        let grown: Vec<(i64, i64)> = (t.clips.iter().filter(|c| grew(c)))
+        let now: HashMap<ClipId, Timed<&Clip>> = t.clips.iter().map(|c| (c.id, c)).collect();
+        let grew = |c: Timed<&Clip>| (old.get(&c.id)).is_some_and(|o| c.duration > o.duration);
+        let grown: Vec<(i64, i64)> = (t.clips.iter().filter(|&c| grew(c)))
             .map(|c| (c.start, c.end()))
             .collect();
-        let covered = |o: &Clip| {
+        let covered = |o: Timed<&Clip>| {
             let next = grown.partition_point(|&(_, end)| end <= o.start);
             grown.get(next).is_some_and(|&(start, _)| start < o.end())
         };
-        let met: Vec<Clip> = (clips.iter())
-            .filter(|o| covered(o))
+        let met: Vec<Timed> = (clips.iter())
+            .filter(|&o| covered(o))
             .filter(|o| (now.get(&o.id)).is_none_or(|n| n.duration != o.duration))
-            .filter(|o| !now.get(&o.id).is_some_and(|n| grew(n)))
-            .cloned()
+            .filter(|o| !now.get(&o.id).is_some_and(|&n| grew(n)))
+            .map(Timed::cloned)
             .collect();
         if met.is_empty() {
             continue;
@@ -104,10 +104,15 @@ pub(crate) fn shift(p: &mut Project, sheet_id: &SheetId, ti: usize, from: i64, d
     }
 }
 
-fn moved(p: &mut Project, sheet_id: &SheetId, ti: usize, by: impl Fn(&Clip) -> i64) -> Result<()> {
+fn moved(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    ti: usize,
+    by: impl Fn(Timed<&Clip>) -> i64,
+) -> Result<()> {
     for k in 1..=p.tracks(sheet_id).at(ti).layers.len() {
         let mut layer = p.tracks_mut(sheet_id).row_mut(ti, k);
-        layer.each(|c| by(c) != 0, |c| c.start += by(c));
+        layer.each(|c| by(c) != 0, |c| c.start += by(c.view()));
         if let Some(c) = layer.view().iter().find(|c| c.start < 0) {
             return Err(Error::invalid(format!("{} would start before 0", c.id)));
         }
@@ -130,7 +135,7 @@ pub(crate) fn close(
         closed
     });
     let sums: Vec<i64> = sums.collect();
-    let by = |c: &Clip| {
+    let by = |c: Timed<&Clip>| {
         let (mut start, mut left) = (c.start, spans.len());
         loop {
             left = spans[..left].partition_point(|&(a, _)| a <= start);
@@ -155,7 +160,7 @@ pub(crate) fn spanning(
     from: i64,
     d: i64,
 ) -> Result<()> {
-    let over = |c: &Clip| c.end() > at && c.start < from;
+    let over = |c: Timed<&Clip>| c.end() > at && c.start < from;
     moved(p, sheet_id, ti, |c| if over(c) { d } else { 0 })
 }
 
@@ -226,7 +231,7 @@ fn find(p: &Project, sheet_id: &SheetId, id: ClipId) -> Option<(usize, usize, us
     Some((at.track, at.layer, at.clip))
 }
 
-pub(crate) fn take(p: &mut Project, sheet_id: &SheetId, id: ClipId) -> Option<(usize, Clip)> {
+pub(crate) fn take(p: &mut Project, sheet_id: &SheetId, id: ClipId) -> Option<(usize, Timed)> {
     let at = p.tracks(sheet_id).find(id).filter(|at| at.layer > 0)?;
     let clip = p
         .tracks_mut(sheet_id)

@@ -4,7 +4,7 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::speed::{anchor, paced, speed_lead, speed_leads};
 use vidcut_project::lookup::{check_source, locate};
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{Clip, ClipId, ElasticWave, Project};
+use vidcut_project::model::{Clip, ClipId, ElasticWave, Project, Timed};
 use vidcut_project::renumber::Moved;
 
 pub(super) fn repace(
@@ -12,23 +12,23 @@ pub(super) fn repace(
     sheet_id: &SheetId,
     ids: &[ClipId],
     fit: Refit,
-    edit: impl Fn(&Project, &Clip) -> Result<(Clip, String)>,
-    keys: impl Fn(&Clip, &mut Clip),
+    edit: impl Fn(&Project, Timed<&Clip>) -> Result<(Timed, String)>,
+    keys: impl Fn(Timed<&Clip>, &mut Timed),
 ) -> Result<()> {
-    let group = |p: &Project, id: ClipId| -> Result<Vec<Clip>> {
+    let group = |p: &Project, id: ClipId| -> Result<Vec<Timed>> {
         let Some(old) = speed_lead(p, sheet_id, id) else {
             return Ok(Vec::new());
         };
-        let (new, how) = edit(p, &old)?;
-        let range = |new: &Clip, c: &Clip| match fit {
+        let (new, how) = edit(p, old.view())?;
+        let range = |new: Timed<&Clip>, c: Timed<&Clip>| match fit {
             Refit::Keep => kept(new, c),
-            _ => edges(&old, new, c),
+            _ => edges(old.view(), new, c),
         };
-        let mut forms = forms(p, sheet_id, (&old, new), range, &keys, &how)?;
+        let mut forms = forms(p, sheet_id, (old.view(), new), range, &keys, &how)?;
         if id != old.id
             && let Some(at) = forms.iter().position(|c| c.id == id)
         {
-            let (start, end) = range(&forms[0], &forms[at]);
+            let (start, end) = range(forms[0].view(), forms[at].view());
             let by = forms[at].start - start;
             forms[at].duration = end - start;
             for c in forms.iter_mut().filter(|c| paced(p, c)) {
@@ -46,7 +46,7 @@ pub(super) fn repace(
         let (ti, ci) = locate(p, sheet_id, id)?;
         let was = p.tracks(sheet_id).at(ti).clips.at(ci).duration;
         let by = std::mem::replace(&mut form.duration, was) - was;
-        *p.tracks_mut(sheet_id).clip_mut(ti, ci) = form;
+        p.tracks_mut(sheet_id).clip_mut(ti, ci).set(form);
         Ok(Some(Tail {
             id,
             by,
@@ -87,37 +87,37 @@ pub(super) fn repace(
     }
 }
 
-pub(super) fn kept(_: &Clip, c: &Clip) -> (i64, i64) {
+pub(super) fn kept(_: Timed<&Clip>, c: Timed<&Clip>) -> (i64, i64) {
     (c.start, c.end())
 }
 
 pub(super) fn forms(
     p: &Project,
     sheet_id: &SheetId,
-    (old, new): (&Clip, Clip),
-    range: impl Fn(&Clip, &Clip) -> (i64, i64),
-    keys: impl Fn(&Clip, &mut Clip),
+    (old, new): (Timed<&Clip>, Timed),
+    range: impl Fn(Timed<&Clip>, Timed<&Clip>) -> (i64, i64),
+    keys: impl Fn(Timed<&Clip>, &mut Timed),
     how: &str,
-) -> Result<Vec<Clip>> {
+) -> Result<Vec<Timed>> {
     let new = in_media(p, new, how)?;
     let mut forms = Vec::new();
     for id in p.tied(sheet_id, old.id) {
         let Some(c) = p.clip(sheet_id, id) else {
             continue;
         };
-        forms.push(match paced(p, c) {
+        forms.push(match paced(p, &c) {
             true => {
-                let n = beside((old, &new), c, range(&new, c));
+                let n = beside((old, new.view()), c, range(new.view(), c));
                 around(p, keyed(c, n, &keys), new.start, how)?
             }
-            false => c.clone(),
+            false => c.cloned(),
         });
     }
     forms.insert(0, keyed(old, new, &keys));
     Ok(forms)
 }
 
-pub(super) fn over(p: &mut Project, sheet_id: &SheetId, form: Clip) -> Result<()> {
+pub(super) fn over(p: &mut Project, sheet_id: &SheetId, form: Timed) -> Result<()> {
     let (ti, ci) = locate(p, sheet_id, form.id)?;
     let track = p.tracks(sheet_id).at(ti).id;
     p.tracks_mut(sheet_id).clips_mut(ti).remove(ci);
@@ -125,10 +125,14 @@ pub(super) fn over(p: &mut Project, sheet_id: &SheetId, form: Clip) -> Result<()
     Ok(())
 }
 
-fn beside((old, new): (&Clip, &Clip), c: &Clip, (start, end): (i64, i64)) -> Clip {
-    let mut n = c.clone();
+fn beside(
+    (old, new): (Timed<&Clip>, Timed<&Clip>),
+    c: Timed<&Clip>,
+    (start, end): (i64, i64),
+) -> Timed {
+    let mut n = c.cloned();
     n.speed.clone_from(&new.speed);
-    voiced(c, &mut n);
+    voiced(&c, &mut n);
     let rest = c.phase + new.phase - old.phase;
     n.phase = rest - rest.floor();
     n.source_in = new.source_in + c.source_at(old.start) - old.source_in + rest.floor() as i64;
@@ -151,7 +155,7 @@ pub(super) fn voiced(c: &Clip, n: &mut Clip) {
     }
 }
 
-pub(super) fn edges(old: &Clip, new: &Clip, c: &Clip) -> (i64, i64) {
+pub(super) fn edges(old: Timed<&Clip>, new: Timed<&Clip>, c: Timed<&Clip>) -> (i64, i64) {
     let (head, tail) = (c.start - old.start, c.end() - old.end());
     let played = (played(old, old.start, head), played(old, old.end(), tail));
     let (first, last) = match backward(old) == backward(new) {
@@ -163,14 +167,14 @@ pub(super) fn edges(old: &Clip, new: &Clip, c: &Clip) -> (i64, i64) {
     (start, end.max(start + 1))
 }
 
-pub(super) fn backward(c: &Clip) -> bool {
+pub(super) fn backward(c: Timed<&Clip>) -> bool {
     match c.constant_speed() {
         Some(v) => v < 0.0,
         None => c.source_at(c.end() - 1) < c.source_at(c.start),
     }
 }
 
-fn played(c: &Clip, from: i64, by: i64) -> f64 {
+fn played(c: Timed<&Clip>, from: i64, by: i64) -> f64 {
     if c.is_frozen() {
         return by as f64;
     }
@@ -192,7 +196,7 @@ fn played(c: &Clip, from: i64, by: i64) -> f64 {
     sum * by.signum() as f64
 }
 
-fn reach(c: &Clip, from: i64, frames: f64) -> Option<i64> {
+fn reach(c: Timed<&Clip>, from: i64, frames: f64) -> Option<i64> {
     let way = if frames < 0.0 { -1 } else { 1 };
     let left = |k: i64| frames.abs() - played(c, from, way * k).abs();
     let hi = (0..42).map(|n| 1 << n).find(|&k| left(k) <= 0.0)?;
@@ -213,12 +217,12 @@ fn most(hi: i64, fits: impl Fn(i64) -> bool) -> i64 {
     lo
 }
 
-pub(super) fn in_media(p: &Project, n: Clip, how: &str) -> Result<Clip> {
+pub(super) fn in_media(p: &Project, n: Timed, how: &str) -> Result<Timed> {
     let at = n.start;
     around(p, n, at, how)
 }
 
-fn around(p: &Project, mut n: Clip, at: i64, how: &str) -> Result<Clip> {
+fn around(p: &Project, mut n: Timed, at: i64, how: &str) -> Result<Timed> {
     if check_source(p, &n).is_ok() {
         return Ok(n);
     }
@@ -243,9 +247,14 @@ fn around(p: &Project, mut n: Clip, at: i64, how: &str) -> Result<Clip> {
     Ok(n)
 }
 
-pub(super) fn keyed(c: &Clip, mut n: Clip, keys: impl Fn(&Clip, &mut Clip)) -> Clip {
+pub(super) fn keyed(
+    c: Timed<&Clip>,
+    mut n: Timed,
+    keys: impl Fn(Timed<&Clip>, &mut Timed),
+) -> Timed {
     let start = std::mem::replace(&mut n.start, c.start);
-    n.renumber(&Moved::between(c, &n));
+    let moved = Moved::between(c, n.view());
+    n.renumber(&moved);
     n.start = start;
     keys(c, &mut n);
     n

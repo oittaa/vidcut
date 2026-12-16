@@ -13,8 +13,8 @@ use vidcut_project::lookup::compound::{
 use vidcut_project::lookup::{locate, unlocked};
 use vidcut_project::model::{
     Clip, ClipAudio, ClipId, ClipSource, Clips, Compound, CompoundTarget, ElasticWave, MarkPart,
-    Marker, MarkerId, Marks, OpenCompound, Played, Project, Settings, Sheet, TimelineId, Track,
-    TrackClip, TrackKind, TrackView, Tracks, TransitionId, block_clip,
+    Marker, MarkerId, Marks, OpenCompound, Played, Project, Settings, Sheet, Timed, TimelineId,
+    Track, TrackClip, TrackKind, TrackView, Tracks, TransitionId, block_clip,
 };
 use vidcut_project::nesting::{end_of, kept, length, plays_track};
 use vidcut_project::shared::SharedVec;
@@ -30,7 +30,7 @@ fn holds(t: TrackView<'_>, ids: &HashSet<ClipId>) -> bool {
     t.every_clip().any(|c| ids.contains(&c.id))
 }
 
-fn extent(c: &Clip) -> (i64, i64) {
+fn extent(c: Timed<&Clip>) -> (i64, i64) {
     (c.start, c.end())
 }
 
@@ -236,7 +236,7 @@ pub(crate) fn landed(
 pub(crate) fn spread_blocks(
     p: &mut Project,
     sheet_id: &SheetId,
-    blocks: Vec<(String, Clip)>,
+    blocks: Vec<(String, Timed)>,
     src: &Source,
 ) -> Result<Vec<ClipId>> {
     let audio = p.tracks_of(sheet_id, TrackKind::Audio).len();
@@ -252,7 +252,7 @@ pub(crate) fn spread_blocks(
         made.extend(spread(
             p,
             sheet_id,
-            (&block, &block),
+            (block.view(), block.view()),
             hosts,
             &[],
             Lay::OnEdit,
@@ -352,7 +352,7 @@ pub fn nest_range(
     if a >= b {
         return Err(Error::usage(format!("empty range {a}..{b}")));
     }
-    let within = |c: &Clip| c.start < b && c.end() > a;
+    let within = |c: Timed<&Clip>| c.start < b && c.end() > a;
     let locked = |t: TrackView<'_>| t.locked && t.every_clip().any(within);
     if !p
         .tracks(sheet_id)
@@ -474,14 +474,14 @@ pub fn block_of(p: &Project, sheet_id: &SheetId, id: ClipId) -> Vec<ClipId> {
     let Some(c) = p.clip(sheet_id, id).filter(|c| c.compound().is_some()) else {
         return block;
     };
-    let mut kin: Vec<(usize, &Clip)> = (p.tied(sheet_id, id).iter().chain(&block))
+    let mut kin: Vec<(usize, Timed<&Clip>)> = (p.tied(sheet_id, id).iter().chain(&block))
         .filter_map(|&x| Some((p.find_clip(sheet_id, x)?.0, p.clip(sheet_id, x)?)))
         .filter(|(_, x)| x.compound() == c.compound())
         .collect();
     kin.sort_by_key(|(ti, x)| (*ti, x.start));
     let pictured = kin.iter().any(|(_, x)| x.video);
     let first = kin[0].0;
-    let leads: Vec<Vec<&Clip>> = kin
+    let leads: Vec<Vec<Timed<&Clip>>> = kin
         .chunk_by(|a, b| a.0 == b.0)
         .map(|t| {
             let leads = t.iter().filter(|(ti, x)| match pictured {
@@ -490,14 +490,14 @@ pub fn block_of(p: &Project, sheet_id: &SheetId, id: ClipId) -> Vec<ClipId> {
             });
             leads.map(|(_, x)| *x).collect()
         })
-        .filter(|t: &Vec<&Clip>| !t.is_empty())
+        .filter(|t: &Vec<Timed<&Clip>>| !t.is_empty())
         .collect();
-    let lead = |x: &Clip| match leads.iter().flatten().find(|l| l.id == x.id) {
-        Some(own) => Some(&own.id),
-        None => linked::lead_of(x, &leads).map(|l| &l.id),
+    let lead = |x: Timed<&Clip>| match leads.iter().flatten().find(|l| l.id == x.id) {
+        Some(own) => Some(own.id),
+        None => linked::lead_of(x, &leads).map(|l| l.id),
     };
     let own = lead(c);
-    let same = |x: &&Clip| x.id != id && own.is_some() && lead(x) == own;
+    let same = |x: &Timed<&Clip>| x.id != id && own.is_some() && lead(*x) == own;
     block.extend((kin.iter().map(|(_, x)| *x).filter(same)).map(|x| x.id));
     block
 }
@@ -542,29 +542,35 @@ fn target(
     Ok(ti)
 }
 
-fn pieces(block: &Clip) -> Vec<Clip> {
+fn pieces(block: Timed<&Clip>) -> Vec<Timed> {
     let cut = vidcut_project::nesting::stretches(block, TrackKind::Audio);
     match cut.is_empty() {
-        true => vec![block.clone()],
+        true => vec![block.cloned()],
         false => cut,
     }
 }
 
-fn shown(row: Clips<'_>, parts: &[Clip]) -> Vec<Clip> {
+fn shown(row: Clips<'_>, parts: &[Timed]) -> Vec<Timed> {
     let inside = row.iter().flat_map(|x| {
         let on = parts
             .iter()
-            .map(move |part| vidcut_project::nesting::inside(x, part));
+            .map(move |part| vidcut_project::nesting::inside(x, part.view()));
         on.flatten().map(|(y, _)| y)
     });
     inside.collect()
 }
 
-fn shows(inner: TrackView<'_>, parts: &[Clip]) -> bool {
+fn shows(inner: TrackView<'_>, parts: &[Timed]) -> bool {
     inner.rows().any(|row| !shown(row, parts).is_empty())
 }
 
-fn row_over(p: &mut Project, sheet_id: &SheetId, ti: usize, below: usize, clips: &[Clip]) -> usize {
+fn row_over(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    ti: usize,
+    below: usize,
+    clips: &[Timed],
+) -> usize {
     let k = below + 1;
     let open = (p.tracks(sheet_id).at(ti).row(k))
         .is_some_and(|row| clips.iter().all(|c| !row.any_within(c.start, c.end())));
@@ -581,14 +587,14 @@ fn put_back(
     sheet_id: &SheetId,
     (ti, lay): (usize, Lay),
     inner: TrackView<'_>,
-    parts: &[Clip],
+    parts: &[Timed],
     made: &mut Vec<ClipId>,
     all_renamed: &mut HashMap<ClipId, ClipId>,
 ) {
     let mut renamed = HashMap::new();
     let fresh = (parts.first().and_then(|c| c.compound()))
         .is_some_and(|id| vidcut_project::nesting::is_nested(p, id));
-    let rows: Vec<Vec<Clip>> = inner.rows().map(|row| shown(row, parts)).collect();
+    let rows: Vec<Vec<Timed>> = inner.rows().map(|row| shown(row, parts)).collect();
     if lay == Lay::OnEdit {
         for y in rows.iter().flatten() {
             clear_range(p, sheet_id, ti, y.start, y.end());
@@ -640,7 +646,7 @@ pub fn unnest(
     id: ClipId,
     lay: Lay,
     warnings: &mut Vec<String>,
-) -> Result<(Clip, Vec<ClipId>)> {
+) -> Result<(Timed, Vec<ClipId>)> {
     let parts = block_of(p, sheet_id, id);
     for &x in &parts {
         locate(p, sheet_id, x)?;
@@ -656,18 +662,18 @@ pub fn unnest(
     let lead = hosts.iter().find(|(_, c)| c.video).unwrap_or(&hosts[0]);
     let block = lead.1.clone();
     let picture = hosts.iter().find(|(_, c)| c.video).map(|(t, _)| t.as_str());
-    let audio_hosts: Vec<(&str, &Clip)> = hosts
+    let audio_hosts: Vec<(&str, Timed<&Clip>)> = hosts
         .iter()
         .filter(|(_, c)| !c.video)
-        .map(|(t, c)| (t.as_str(), c))
+        .map(|(t, c)| (t.as_str(), c.view()))
         .collect();
     let heard = audio_hosts
         .first()
-        .map_or_else(|| block.clone(), |(_, c)| (*c).clone());
+        .map_or_else(|| block.clone(), |(_, c)| c.cloned());
     let made = spread(
         p,
         sheet_id,
-        (&block, &heard),
+        (block.view(), heard.view()),
         (picture, audio_hosts.first().map(|(t, _)| *t)),
         &audio_hosts,
         lay,
@@ -682,8 +688,8 @@ pub fn unnest(
 
 fn remap_multicam_audio(p: &Project, inner: TrackView<'_>, sound_channels: &[u32]) -> Tracks {
     let rows = inner.rows().count();
-    let mut passes: Vec<(Vec<Vec<Clip>>, usize)> = Vec::new();
-    let mut put = |pass: usize, width: usize, row: usize, c: Clip| {
+    let mut passes: Vec<(Vec<Vec<Timed>>, usize)> = Vec::new();
+    let mut put = |pass: usize, width: usize, row: usize, c: Timed| {
         if passes.len() <= pass {
             passes.push((vec![Vec::new(); rows], width));
         }
@@ -696,13 +702,13 @@ fn remap_multicam_audio(p: &Project, inner: TrackView<'_>, sound_channels: &[u32
             } else {
                 &y.sound_channels
             };
-            let Some(m) = p.clip_media(y).filter(|_| !chs.is_empty()) else {
-                put(0, inner.format.channels(), row, y.clone());
+            let Some(m) = p.clip_media(&y).filter(|_| !chs.is_empty()) else {
+                put(0, inner.format.channels(), row, y.cloned());
                 continue;
             };
             let streams = vidcut_project::model::streams_of(&m.info, chs);
             for (pass, (stream, chs, _)) in streams.into_iter().enumerate() {
-                let mut cp = y.clone();
+                let mut cp = y.cloned();
                 cp.sound_channels.clear();
                 let width = chs.len();
                 if let Some(au) = cp.audio.as_mut() {
@@ -730,9 +736,9 @@ fn remap_multicam_audio(p: &Project, inner: TrackView<'_>, sound_channels: &[u32
 fn spread(
     p: &mut Project,
     sheet_id: &SheetId,
-    (block, heard): (&Clip, &Clip),
+    (block, heard): (Timed<&Clip>, Timed<&Clip>),
     (picture, sound): (Option<&str>, Option<&str>),
-    audio_hosts: &[(&str, &Clip)],
+    audio_hosts: &[(&str, Timed<&Clip>)],
     lay: Lay,
     inner_tracks: &BTreeMap<String, Option<String>>,
 ) -> Result<Vec<ClipId>> {
@@ -754,7 +760,7 @@ fn spread(
                 .sheet
                 .tracks
                 .iter()
-                .filter(|t| t.kind == TrackKind::Video && plays_track(&k, block, *t))
+                .filter(|t| t.kind == TrackKind::Video && plays_track(&k, &block, *t))
             {
                 if !shows(inner, &shown) {
                     continue;
@@ -780,14 +786,14 @@ fn spread(
             }
         }
         for &(base, host) in audio_hosts {
-            let played = pieces(&host.heard());
+            let played = pieces(host.heard().view());
             let own = slot(base);
             let mut next_slot = own;
             for inner in k
                 .sheet
                 .tracks
                 .iter()
-                .filter(|t| t.kind == TrackKind::Audio && plays_track(&k, host, *t))
+                .filter(|t| t.kind == TrackKind::Audio && plays_track(&k, &host, *t))
             {
                 let remapped = remap_multicam_audio(p, inner, &host.sound_channels);
                 for pass in &remapped {
@@ -819,10 +825,10 @@ fn spread(
             _ => t.kind == TrackKind::Audio && t.has_clips(),
         };
         let plays = |t: TrackView<'_>| match t.kind {
-            TrackKind::Video => plays_track(&k, block, t),
-            TrackKind::Audio => plays_track(&k, heard, t),
+            TrackKind::Video => plays_track(&k, &block, t),
+            TrackKind::Audio => plays_track(&k, &heard, t),
         };
-        let (shown, played) = (pieces(block), pieces(&heard.heard()));
+        let (shown, played) = (pieces(block), pieces(heard.heard().view()));
         let source = k.sheet.tracks.iter();
         for inner in source.filter(|&t| wanted(t) && (!k.multicam || plays(t))) {
             let (base, host, parts) = match inner.kind {
@@ -864,7 +870,7 @@ fn spread(
     }
     super::motion::remap_follows(p, sheet_id, &made, false, &all_renamed);
     let keyed = |c: &Clip| c.speed.as_ref().is_some_and(|s| s.sections.len() > 1);
-    let mode = keyed(heard).then(|| {
+    let mode = keyed(&heard).then(|| {
         heard
             .audio
             .as_ref()
@@ -892,7 +898,7 @@ fn spread_subtitles(
     sheet_id: &SheetId,
     cid: TimelineId,
     inner_fps: vidcut_project::time::Rational,
-    block: &Clip,
+    block: Timed<&Clip>,
     lay: Lay,
 ) -> Result<()> {
     let mut inner_subs: Vec<vidcut_project::model::SubtitleTrack> = p
@@ -915,7 +921,7 @@ fn spread_subtitles(
         let mut mapped: Vec<vidcut_project::model::Cue> = Vec::new();
         for q in &sub.cues {
             for part in &parts {
-                if let Some(m) = lookup::nested::map_cue(q, part) {
+                if let Some(m) = lookup::nested::map_cue(q, part.view()) {
                     mapped.push(m);
                 }
             }
@@ -1008,7 +1014,12 @@ pub fn check_clips_no_cycle(p: &Project, sheet_id: &SheetId, clip_ids: &[ClipId]
         return Ok(());
     }
     let clips = clip_ids.iter().filter_map(|&id| p.any_clip(sheet_id, id));
-    if any_holds(p, clips.flat_map(Clip::compound_refs), &open_ids, &open_seq) {
+    if any_holds(
+        p,
+        clips.flat_map(|c| c.clip.compound_refs()),
+        &open_ids,
+        &open_seq,
+    ) {
         return Err(Error::invalid("a compound clip cannot hold itself"));
     }
     Ok(())
@@ -1110,7 +1121,7 @@ pub fn restore_copied(
                         c.id
                     )));
                 }
-            } else if !c.is_block() && p.clip_media(c).is_none() {
+            } else if !c.is_block() && p.clip_media(&c).is_none() {
                 return Err(Error::not_found(format!(
                     "no media {} in this project",
                     c.media().map(|m| m.to_string()).unwrap_or_default()
@@ -1181,7 +1192,10 @@ fn collect_ids(
         for t in s.tracks {
             clips.extend(t.every_clip().map(|c| c.id));
             transitions.extend(t.transitions.iter().map(|x| x.id));
-            markers.extend(t.every_clip().flat_map(|c| c.markers.iter().map(|m| m.id)));
+            markers.extend(
+                t.every_clip()
+                    .flat_map(|c| c.clip.markers.iter().map(|m| m.id)),
+            );
         }
         markers.extend(s.markers.iter().map(|k| k.id));
     }

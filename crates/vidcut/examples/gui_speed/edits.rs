@@ -11,7 +11,7 @@ use vidcut_commands::Envelope;
 use vidcut_core::Store;
 use vidcut_engine::live;
 use vidcut_media::card::device;
-use vidcut_project::model::{Clip, ClipId, Project, TrackView};
+use vidcut_project::model::{Clip, ClipId, Project, Timed, TrackView};
 
 const STEP: i64 = 12;
 const EDITS: usize = 70;
@@ -112,8 +112,9 @@ pub fn pick(t: TrackView<'_>) -> Option<(ClipId, i64, i64)> {
 
 pub fn many(p: &Project, middle: i64) -> Vec<(&'static str, Value)> {
     let t = p.tracks(&p.open_sheet()).at(0);
-    let free =
-        |c: &&Clip| !joined(t, c) && c.enabled && c.compound().is_none() && c.duration > STEP * 2;
+    let free = |c: &Timed<&Clip>| {
+        !joined(t, c) && c.enabled && c.compound().is_none() && c.duration > STEP * 2
+    };
     let near = t.clips.iter().filter(|c| c.start >= middle - STEP * 100);
     let edits = near
         .filter(free)
@@ -209,7 +210,7 @@ fn edits(p: &Project) -> Result<Vec<(String, String, Value)>> {
     let dissolve = v1.transitions.get(v1.transitions.len() / 2);
     let cut = dissolve
         .and_then(|x| x.from.and_then(|id| v1.clip(id)))
-        .map(Clip::end)
+        .map(|c| c.end())
         .context("no dissolve in the middle of V1")?;
     let source = |c: &Clip| {
         plain(c) && c.media().is_some() && c.title().is_none() && c.source_in >= 4 && !joined(v1, c)

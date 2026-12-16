@@ -31,7 +31,7 @@ fn is_bare(transitions: &Transitions) -> bool {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[schemars(rename = "Track")]
-pub struct Track<C = SharedVec<Clip>, R = TrackId, S = BusOrTrack> {
+pub struct Track<C = SharedVec<Timed>, R = TrackId, S = BusOrTrack> {
     /// `V<N>` or `A<N>`, by position: video tracks count up from V1, audio
     /// tracks from A1.
     pub id: R,
@@ -412,7 +412,7 @@ pub struct Handle {
 pub struct TrackClip {
     pub track: String,
     #[serde(flatten)]
-    pub clip: Clip,
+    pub clip: Timed,
     /// The automation of its track over the clip, with frames from its
     /// first frame. A paste puts it under the pasted clip while Automation
     /// Follows Edit is on. Left out when there is none.
@@ -672,7 +672,7 @@ impl<C, R, S> Track<C, R, S> {
     }
 }
 
-impl<R, S> Track<SharedVec<Clip>, R, S> {
+impl<R, S> Track<SharedVec<Timed>, R, S> {
     pub fn new(id: R, kind: TrackKind) -> Self {
         Self {
             id,
@@ -723,13 +723,13 @@ impl Track {
         }
     }
 
-    pub(crate) fn every_clip(&self) -> impl Iterator<Item = &Clip> {
+    pub(crate) fn every_clip(&self) -> impl Iterator<Item = &Timed> {
         self.clips
             .iter()
             .chain(self.layers.iter().flat_map(|l| l.iter()))
     }
 
-    pub fn every_clip_mut(&mut self) -> impl Iterator<Item = &mut Clip> {
+    pub fn every_clip_mut(&mut self) -> impl Iterator<Item = &mut Timed> {
         self.clips
             .iter_mut()
             .chain(self.layers.iter_mut().flat_map(|l| l.iter_mut()))

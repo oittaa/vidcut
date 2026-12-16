@@ -30,7 +30,9 @@ use vidcut_project::export::{
 };
 use vidcut_project::fingerprint::short_digest;
 use vidcut_project::looks::checked_name;
-use vidcut_project::model::{Clip, ClipId, Cue, Generator, SubtitleTrack, TrackView, padded_frame};
+use vidcut_project::model::{
+    Clip, ClipId, Cue, Generator, SubtitleTrack, Timed, TrackView, padded_frame,
+};
 use vidcut_project::time::{TimeContext, TimeSpec};
 use vidcut_project::{Error, ErrorCode, Project, Result};
 
@@ -409,7 +411,7 @@ pub(crate) fn timeline(
     let clips = p
         .tracks(sheet_id)
         .every_clip()
-        .filter(|c| otio::exported(c, a, b))
+        .filter(|&c| otio::exported(c, a, b))
         .count();
     let mut summary = json!({
         "path": params.output, "format": format.name(), "range": [a, b], "frames": b - a,
@@ -1691,7 +1693,8 @@ pub(crate) fn prepare(
         offline = p.offline_in(
             clips
                 .iter()
-                .filter_map(|(_, id, _, _)| p.any_clip(sheet_id, *id)),
+                .filter_map(|(_, id, _, _)| p.any_clip(sheet_id, *id))
+                .map(|c| c.clip),
         );
         let clip_opts = render::ClipExport {
             timeline_effects: params.timeline_effects,
@@ -1704,7 +1707,7 @@ pub(crate) fn prepare(
             let clip = p
                 .any_clip(sheet_id, id)
                 .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-            let media = p.clip_media(clip);
+            let media = p.clip_media(&clip);
             let per = media.map(|m| render::per_frame(m, p.settings.fps, p.fps()));
             let tc = media.map_or(0, |m| m.timecode_at(m.rate(p.settings.fps)).round() as i64);
             let source = |x: f64| per.map_or(0, |per| tc + render::shown_frame(per, x));
@@ -1716,7 +1719,7 @@ pub(crate) fn prepare(
                 padded_frame(last.max(0) as u64, 8)
             );
             let passes = match &graded {
-                Some(_) => grade_versions::passes(p, clip)
+                Some(_) => grade_versions::passes(p, &clip)
                     .into_iter()
                     .map(Some)
                     .collect(),
@@ -1728,13 +1731,13 @@ pub(crate) fn prepare(
                         let mut one = base.clone();
                         grade_versions::rendered_with(&mut one, sheet_id, id, (*kind, *n))?;
                         let on = (one.any_clip(sheet_id, id))
-                            .is_some_and(|c| grade_versions::is_flat(&one, c, flat));
+                            .is_some_and(|c| grade_versions::is_flat(&one, &c, flat));
                         grade_versions::flat_passed(&mut one, flat);
                         (std::borrow::Cow::Owned(one), on)
                     }
                     _ => (
                         std::borrow::Cow::Borrowed(&proj),
-                        grade_versions::is_flat(p, clip, flat),
+                        grade_versions::is_flat(p, &clip, flat),
                     ),
                 };
                 let mut plan = render::flatten_clip_with(&one, sheet_id, id, clip_opts)?;
@@ -1769,7 +1772,7 @@ pub(crate) fn prepare(
                     .map(|(_, _, n)| n.clone())
                     .or_else(|| {
                         let cur = clip.versions.as_ref().map_or(1, |vs| vs.current);
-                        grade_versions::in_use(p, clip).map(|v| v.shown(cur))
+                        grade_versions::in_use(p, &clip).map(|v| v.shown(cur))
                     })
                     .unwrap_or_else(|| "Version 1".to_string());
                 let tags = NameTags {
@@ -1787,7 +1790,7 @@ pub(crate) fn prepare(
                     source: source_path,
                     place: place.clone(),
                     reel: (params.commercial && params.reel_folders).then(|| {
-                        p.clip_media(clip)
+                        p.clip_media(&clip)
                             .and_then(|m| m.reel.as_deref())
                             .map(sanitize_reel)
                             .unwrap_or_else(|| DEFAULT_REEL.to_string())
@@ -1826,13 +1829,15 @@ pub(crate) fn prepare(
     } else {
         let plan = render::flatten_led(&proj, sheet_id, a, b)?;
         let from = a - plan.lead;
-        let heard =
-            |c: &&Clip| c.start < b && (c.end() > a || (c.audio.is_some() && c.end() > from));
+        let heard = |c: &Timed<&Clip>| {
+            c.start < b && (c.end() > a || (c.audio.is_some() && c.end() > from))
+        };
         offline = p.offline_in(
             p.tracks(sheet_id)
                 .iter()
                 .flat_map(TrackView::playing)
-                .filter(heard),
+                .filter(heard)
+                .map(|c| c.clip),
         );
         let origin = match &params.start_tc {
             Some(tc) => p.flat_settings().start_frames(tc)?,
@@ -3174,7 +3179,7 @@ mod tests {
             "proxy": proxy,
         }))
         .unwrap();
-        let clip: Clip = serde_json::from_value(json!({
+        let clip: vidcut_project::model::Timed = serde_json::from_value(json!({
             "id": "c1",
             "media": "m1",
             "start": 0,
@@ -3338,7 +3343,7 @@ mod tests {
     fn completed_clips_marks_only_finished_per_clip_outputs_and_not_single_clip() {
         let dir = TempDir::new("completed-clips");
         let mut p = proxy_project(false, false, false);
-        let mut c2 = p.tracks(&p.open_sheet()).at(0).clips[0].clone();
+        let mut c2 = p.tracks(&p.open_sheet()).at(0).clips.at(0).cloned();
         c2.id = ClipId::new(2);
         c2.start = 24;
         p.tracks_mut(&p.open_sheet()).clips_mut(0).push(c2);
@@ -4022,25 +4027,31 @@ mod tests {
         let mut p = named_24fps_project("Shots");
         let base = p.tracks(&p.open_sheet()).at(0).clips[0].clone();
         p.tracks_mut(&p.open_sheet()).clips_mut(0).retain(|_| false);
-        let clip_a = Clip {
-            id: ClipId::new(1),
+        let clip_a = vidcut_project::model::Timed {
             start: 0,
-            duration: 48,
-            ..base.clone()
+            clip: Clip {
+                id: ClipId::new(1),
+                duration: 48,
+                ..base.clone()
+            },
         };
-        let clip_b = Clip {
-            id: ClipId::new(2),
+        let clip_b = vidcut_project::model::Timed {
             start: 72,
-            duration: 48,
-            ..base.clone()
+            clip: Clip {
+                id: ClipId::new(2),
+                duration: 48,
+                ..base.clone()
+            },
         };
         p.tracks_mut(&p.open_sheet()).clips_mut(0).push(clip_a);
         p.tracks_mut(&p.open_sheet()).clips_mut(0).push(clip_b);
-        let mut title = Clip {
-            id: ClipId::new(3),
+        let mut title = vidcut_project::model::Timed {
             start: 10,
-            duration: 30,
-            ..base
+            clip: Clip {
+                id: ClipId::new(3),
+                duration: 30,
+                ..base
+            },
         };
         title.source = vidcut_project::model::ClipSource::Title(Box::new(
             vidcut_project::model::Title::new("Hi"),
@@ -4070,7 +4081,7 @@ mod tests {
         let t1 = t1_tl.id;
         p.add_timeline(t1_tl);
         let mut host = p.new_timeline("Host".into(), String::new());
-        let nested: vidcut_project::model::Clip = serde_json::from_value(json!({
+        let nested: vidcut_project::model::Timed = serde_json::from_value(json!({
             "id": "c99",
             "media": "",
             "compound": t1,

@@ -207,12 +207,12 @@ mod suite {
     #[test]
     fn audio_group_mark_combines_volume_and_pan_keys() {
         use super::super::controls::{Sound, audio_group_mark};
-        use vidcut_project::model::{Clip, Project, Settings, Track, TrackKind};
+        use vidcut_project::model::{Project, Settings, Track, TrackKind};
 
         let mut p = Project::new(Settings::default());
         let id = p.tracks_mut(&p.open_sheet()).new_id();
         let mut track = Track::new(id, TrackKind::Audio);
-        let c: Clip = serde_json::from_value(json!({
+        let c: vidcut_project::model::Timed = serde_json::from_value(json!({
             "id": "c1",
             "media": "m1",
             "start": 0,
@@ -451,7 +451,7 @@ mod suite {
     #[test]
     fn still_clip_excluded_from_paced_speed_controls() {
         use super::super::actions::paced_clip;
-        use vidcut_project::model::{Clip, Media, Project, Settings, Track, TrackKind};
+        use vidcut_project::model::{Media, Project, Settings, Track, TrackKind};
 
         let mut p = Project::new(Settings::default());
         for (id, codec, still) in [("m1", "h264", false), ("m2", "png", true)] {
@@ -489,7 +489,7 @@ mod suite {
         let id = p.tracks_mut(&p.open_sheet()).new_id();
         let mut t = Track::new(id, TrackKind::Video);
         for (id, media) in [("c1", "m1"), ("c2", "m2")] {
-            let c: Clip = serde_json::from_value(json!({
+            let c: vidcut_project::model::Timed = serde_json::from_value(json!({
                 "id": id,
                 "media": media,
                 "start": 0,

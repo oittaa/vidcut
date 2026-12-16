@@ -1,6 +1,6 @@
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{Clip, Project, TrackId};
+use vidcut_project::model::{Clip, Project, Timed, TrackId};
 
 pub fn check(before: &Project, sheet_id: &SheetId, after: &Project) -> Result<()> {
     if before.open_id() != after.open_id()
@@ -29,7 +29,7 @@ pub fn check(before: &Project, sheet_id: &SheetId, after: &Project) -> Result<()
 }
 
 fn moved(
-    o: &Clip,
+    o: Timed<&Clip>,
     (track, place): (TrackId, &str),
     before: &Project,
     sheet_id: &SheetId,
@@ -49,7 +49,7 @@ fn moved(
     if n.start != o.start || n.end() >= o.end() {
         return false;
     }
-    let mut rest = o.clone();
+    let mut rest = o.cloned();
     rest.move_head(n.duration);
     after.tracks(sheet_id).every_clip().any(|c| {
         before.any_clip(sheet_id, c.id).is_none()

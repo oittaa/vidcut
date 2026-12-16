@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 use serde::Serialize;
 
 use crate::model::{
-    Clip, GroupClip, GroupRow, Marks, Media, MediaId, Project, SyncGroup, TrackKind,
+    Clip, GroupClip, GroupRow, Marks, Media, MediaId, Project, SyncGroup, Timed, TrackKind,
 };
 use crate::tape::{GridCamera, GridFile, visible};
 use crate::time::{Rational, timecode_frames};
@@ -166,7 +166,7 @@ pub fn angle_name(n: usize) -> String {
     format!("Angle {n}")
 }
 
-pub fn multicam_at<'a>(p: &'a Project, sheet_id: &SheetId, at: i64) -> Option<&'a Clip> {
+pub fn multicam_at<'a>(p: &'a Project, sheet_id: &SheetId, at: i64) -> Option<Timed<&'a Clip>> {
     let under = |kind: TrackKind| {
         p.tracks(sheet_id)
             .iter()

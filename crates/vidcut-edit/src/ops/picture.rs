@@ -2292,8 +2292,8 @@ pub fn stabilizable(
     set: &StabilizationSet,
 ) -> Result<(Vec<vidcut_project::model::Media>, Stabilization)> {
     let (ti, ci) = locate(p, sheet_id, id)?;
-    let c = &p.tracks(sheet_id).at(ti).clips[ci];
-    let media = steadies(p, sheet_id, ti, c)?;
+    let c = p.tracks(sheet_id).at(ti).clips.at(ci);
+    let media = steadies(p, sheet_id, ti, &c)?;
     let old = c.picture.as_ref().and_then(|x| x.stabilization.clone());
     let next = set.on(&old.unwrap_or_default());
     let checked = stabilization_checked(&next)?.unwrap_or_default();
@@ -2517,10 +2517,10 @@ pub fn set(
     let mut missed = false;
     for &id in ids {
         let (ti, ci) = locate(p, sheet_id, id)?;
-        let c = &p.tracks(sheet_id).at(ti).clips[ci];
-        takes(p, sheet_id, ti, c)?;
+        let c = p.tracks(sheet_id).at(ti).clips.at(ci);
+        takes(p, sheet_id, ti, &c)?;
         if change.stabilization.is_some() {
-            steadies(p, sheet_id, ti, c)?;
+            steadies(p, sheet_id, ti, &c)?;
         }
         let old = c.picture.clone().unwrap_or_default();
         let next = changed(&old, change);
@@ -2666,7 +2666,7 @@ pub fn lens_analyzed(
         let effective = at
             .filter(|&t| t >= c.start && t < c.end())
             .unwrap_or_else(|| c.start + (c.duration - 1).max(0) / 2);
-        let frame = c.content_at(effective);
+        let frame = c.view().content_at(effective);
         picture.put_channel(PictureValue::Distortion, frame, [clamped, 0.0]);
     } else {
         picture.distortion = Some(clamped).filter(|d| *d != 0.0);
@@ -2679,9 +2679,9 @@ pub fn get(p: &Project, sheet_id: &SheetId, id: ClipId) -> Result<Value> {
     let (ti, ci) = p
         .find_clip(sheet_id, id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-    let c = &p.tracks(sheet_id).at(ti).clips[ci];
-    takes(p, sheet_id, ti, c)?;
-    Ok(shown(c))
+    let c = p.tracks(sheet_id).at(ti).clips.at(ci);
+    takes(p, sheet_id, ti, &c)?;
+    Ok(shown(&c))
 }
 
 pub fn point(what: &str, raw: &[f64]) -> Result<Option<[f64; 2]>> {

@@ -168,11 +168,14 @@ fn a_retime_keeps_an_effect_key_at_its_place_in_the_clip() {
         .project()
         .clip(&f.sheet(), ClipId::new(1))
         .expect("a clip")
-        .clone();
+        .cloned();
     let mut new = old.clone();
     new.source_in = 30;
     let mut e = effect(&f);
-    e.renumber(&vidcut_project::renumber::Moved::between(&old, &new));
+    e.renumber(&vidcut_project::renumber::Moved::between(
+        old.view(),
+        new.view(),
+    ));
     assert_eq!(e.keys_of(EffectValue::Strength)[0].frame, 40);
 }
 
@@ -354,6 +357,7 @@ fn pan_keyframes_set_adds_ease_handle() {
         .project()
         .clip(&f.sheet(), ClipId::new(2))
         .unwrap()
+        .clip
         .audio
         .as_ref()
         .unwrap();
@@ -376,7 +380,7 @@ fn pan_keyframes_remove_clears_all_keys() {
         f.editor
             .project()
             .clip(&f.sheet(), ClipId::new(2))
-            .and_then(|c| c.audio.as_ref())
+            .and_then(|c| c.clip.audio.as_ref())
             .is_some_and(|a| a.pan_keys.is_empty())
     );
 }
@@ -452,6 +456,7 @@ fn clip_set_gain_db_with_at_places_keyframe_on_content_frame() {
         .project()
         .clip(&f.sheet(), ClipId::new(2))
         .unwrap()
+        .clip
         .audio
         .as_ref()
         .unwrap()
@@ -490,6 +495,7 @@ fn scale_skew_bilinearly_maps_keys_and_handles_and_rejects_collisions() {
         .project()
         .clip(&f.sheet(), ClipId::new(1))
         .unwrap()
+        .clip
         .picture
         .as_ref()
         .unwrap()

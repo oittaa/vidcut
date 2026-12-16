@@ -7,7 +7,7 @@ use super::transition;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::{linked, locate};
 use vidcut_project::model::{
-    Clip, ClipId, Project, SoundFade, TransitionId, USUAL_X_LEVEL, USUAL_X_POINT,
+    Clip, ClipId, Project, SoundFade, Timed, TransitionId, USUAL_X_LEVEL, USUAL_X_POINT,
 };
 use vidcut_project::sound_sets::{BatchCrossFade, BatchFade, CrossFadeKind, FadeEnd};
 
@@ -112,7 +112,7 @@ pub fn batch(
     let mut joined: HashSet<(ClipId, FadeEnd)> = HashSet::new();
     if let Some(x) = cross {
         let heard: HashSet<ClipId> = heard.iter().copied().collect();
-        let hears = |w: &[&Clip; 2]| w.iter().all(|c| heard.contains(&c.id));
+        let hears = |w: &[Timed<&Clip>; 2]| w.iter().all(|c| heard.contains(&c.id));
         let edits: Vec<(usize, i64, ClipId, ClipId)> = p
             .tracks(sheet_id)
             .iter()

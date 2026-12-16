@@ -1852,12 +1852,12 @@ impl Project {
     ) {
         let picked: Vec<(Held, Rational)> = (edited::tracks(self))
             .map(|(held, tracks)| (held, tracks, edited::rate(self, held)))
-            .filter(|(_, tracks, fps)| tracks.every_clip().any(|c| pick(c, *fps)))
+            .filter(|(_, tracks, fps)| tracks.every_clip().any(|c| pick(&c, *fps)))
             .map(|(held, _, fps)| (held, fps))
             .collect();
         for (held, fps) in picked {
             let tracks = edited::tracks_mut(self, held);
-            tracks.each_clip(|c| pick(c, fps), |c| change(c, fps));
+            tracks.each_clip(|c| pick(&c, fps), |c| change(c, fps));
         }
     }
 
@@ -2013,7 +2013,7 @@ impl Project {
             .find(|g| g.clips().any(|c| c.media == media))
     }
 
-    pub fn shown_clip(&self, sheet_id: &SheetId, playhead: i64) -> Option<&Clip> {
+    pub fn shown_clip(&self, sheet_id: &SheetId, playhead: i64) -> Option<Timed<&Clip>> {
         for ti in self.tracks_of(sheet_id, TrackKind::Video).into_iter().rev() {
             let track = &self.tracks(sheet_id).at(ti);
             if !track.video_enabled {
@@ -2216,12 +2216,12 @@ impl Project {
         (at.layer == 0).then_some((at.track, at.clip))
     }
 
-    pub fn clip(&self, sheet_id: &SheetId, id: ClipId) -> Option<&Clip> {
+    pub fn clip(&self, sheet_id: &SheetId, id: ClipId) -> Option<Timed<&Clip>> {
         let (ti, ci) = self.find_clip(sheet_id, id)?;
         self.tracks(sheet_id).at(ti).clips.get(ci)
     }
 
-    pub fn any_clip(&self, sheet_id: &SheetId, id: ClipId) -> Option<&Clip> {
+    pub fn any_clip(&self, sheet_id: &SheetId, id: ClipId) -> Option<Timed<&Clip>> {
         self.tracks(sheet_id).clip(id)
     }
 
@@ -2232,7 +2232,7 @@ impl Project {
         let Some(link) = c.link else {
             return Vec::new();
         };
-        let mut tied: Vec<(RowAt, &Clip)> = (self.tracks(sheet_id).linked(link))
+        let mut tied: Vec<(RowAt, Timed<&Clip>)> = (self.tracks(sheet_id).linked(link))
             .filter(|(at, o)| at.layer == 0 && o.id != id)
             .collect();
         tied.sort_by_key(|(at, o)| (at.track, o.start));
@@ -2351,7 +2351,7 @@ impl Project {
         self.markers(sheet_id)
             .iter()
             .chain(self.media.iter().flat_map(|m| &m.markers))
-            .chain((self.tracks(sheet_id).every_clip()).flat_map(|c| &c.markers))
+            .chain((self.tracks(sheet_id).every_clip()).flat_map(|c| &c.clip.markers))
             .find(|k| k.id == id)
     }
 

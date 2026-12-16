@@ -2,8 +2,8 @@ use crate::model::SheetId;
 use std::collections::HashSet;
 
 use crate::model::{
-    Clip, ClipFilter, ClipId, Grade, GradeNode, GradeTool, Picture, PictureTool, Project, Tool,
-    TrackKind, TrackView,
+    Clip, ClipFilter, ClipId, Grade, GradeNode, GradeTool, Picture, PictureTool, Project, Timed,
+    Tool, TrackKind, TrackView,
 };
 
 pub const MODIFIED_HOURS: [u32; 5] = [1, 2, 3, 6, 24];
@@ -24,7 +24,7 @@ pub fn strip<'a>(
     p: &'a Project,
     sheet_id: &SheetId,
     f: Option<&ClipFilter>,
-) -> Vec<(TrackView<'a>, &'a Clip)> {
+) -> Vec<(TrackView<'a>, Timed<&'a Clip>)> {
     strip_at(p, sheet_id, f, crate::time::now_ms())
 }
 
@@ -33,19 +33,19 @@ pub fn strip_at<'a>(
     sheet_id: &SheetId,
     f: Option<&ClipFilter>,
     now_ms: u64,
-) -> Vec<(TrackView<'a>, &'a Clip)> {
+) -> Vec<(TrackView<'a>, Timed<&'a Clip>)> {
     let picked: Option<HashSet<ClipId>> = match f {
         Some(ClipFilter::Selected { clips }) => Some(clips.iter().copied().collect()),
         _ => None,
     };
-    let meets = |c: &Clip| match (&picked, f) {
+    let meets = |c: Timed<&Clip>| match (&picked, f) {
         (Some(ids), _) => ids.contains(&c.id),
         (None, f) => f.is_none_or(|f| admits_at(p, c, f, now_ms)),
     };
     let mut clips: Vec<_> = (p.tracks(sheet_id).iter())
         .filter(|t| t.kind == TrackKind::Video && t.video_enabled)
         .flat_map(|t| t.every_clip().map(move |c| (t, c)))
-        .filter(|(_, c)| !c.is_generator() && meets(c))
+        .filter(|(_, c)| !c.is_generator() && meets(*c))
         .collect();
     clips.sort_by_key(|(t, c)| (c.start, c.end(), t.number()));
     clips
@@ -69,10 +69,10 @@ pub fn is_graded(c: &Clip) -> bool {
     clip_grades(c.picture.as_deref()).any(|g| g.is_active())
 }
 
-pub fn admits_at(p: &Project, c: &Clip, f: &ClipFilter, now_ms: u64) -> bool {
+pub fn admits_at(p: &Project, c: Timed<&Clip>, f: &ClipFilter, now_ms: u64) -> bool {
     let picture = c.picture.as_deref();
-    let media = p.clip_media(c);
-    let graded = || is_graded(c);
+    let media = p.clip_media(&c);
+    let graded = || is_graded(&c);
     let flagged = |color: Option<&str>| {
         media.is_some_and(|m| match color {
             None => !m.flags.is_empty(),
@@ -150,7 +150,7 @@ pub fn admits_at(p: &Project, c: &Clip, f: &ClipFilter, now_ms: u64) -> bool {
             (None, Some(k)) => c.compound() == Some(k),
             _ => false,
         },
-        ClipFilter::Bin { bin } => clip_bin(p, c) == Some(bin.as_str()),
+        ClipFilter::Bin { bin } => clip_bin(p, &c) == Some(bin.as_str()),
         ClipFilter::MatteNodes => clip_grades(picture)
             .any(|g| active_nodes(g).any(|d| matches!(d.tool, GradeTool::Matte(_)))),
         ClipFilter::MattesAvailable => c.media().is_some_and(|m| p.clip_mattes(m).next().is_some()),
@@ -188,7 +188,7 @@ fn clip_bin<'a>(p: &'a Project, c: &'a Clip) -> Option<&'a str> {
     }
 }
 
-pub fn top_at(clips: &[(TrackView<'_>, &Clip)], at: i64) -> Option<usize> {
+pub fn top_at(clips: &[(TrackView<'_>, Timed<&Clip>)], at: i64) -> Option<usize> {
     (clips.iter().enumerate())
         .filter(|(_, (_, c))| c.start <= at && at < c.end())
         .max_by_key(|(_, (t, _))| t.number())

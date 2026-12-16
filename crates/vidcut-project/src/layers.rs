@@ -1,9 +1,11 @@
 use crate::model::SheetId;
 use std::collections::HashMap;
 
-use crate::model::{Clip, ClipId, Clips, Placed, Project, Track, TrackView, Tracks, Transitions};
+use crate::model::{
+    Clip, ClipId, Clips, Placed, Project, Timed, Track, TrackView, Tracks, Transitions,
+};
 
-pub fn overlaps(c: &Clip, a: i64, b: i64) -> bool {
+pub fn overlaps(c: Timed<&Clip>, a: i64, b: i64) -> bool {
     c.start < b && a < c.end()
 }
 
@@ -63,7 +65,7 @@ pub fn raised(t: TrackView<'_>, a: i64, b: i64) -> Vec<(Placed, i64, i64)> {
         .collect()
 }
 
-pub fn covered(t: TrackView<'_>, c: &Clip) -> bool {
+pub fn covered(t: TrackView<'_>, c: Timed<&Clip>) -> bool {
     t.over().any(|row| row.any_within(c.start, c.end()))
 }
 
@@ -83,8 +85,8 @@ fn cut_sides(c: &mut Clip, head: bool, tail: bool) {
     crate::clip_effects::cut(&mut c.effects, head, tail);
 }
 
-pub fn piece(c: &Clip, x: i64, y: i64) -> Clip {
-    let mut out = c.clone();
+pub fn piece(c: Timed<&Clip>, x: i64, y: i64) -> Timed {
+    let mut out = c.cloned();
     if x > c.start {
         out.move_head(x - c.start);
     }
@@ -95,14 +97,14 @@ pub fn piece(c: &Clip, x: i64, y: i64) -> Clip {
     out
 }
 
-fn unlinked(mut c: Clip, id: ClipId) -> Clip {
+fn unlinked(mut c: Timed, id: ClipId) -> Timed {
     c.id = id;
     c.link = None;
     c.linked_at = None;
     c
 }
 
-fn fade_spans(c: &Clip) -> Vec<(i64, i64)> {
+fn fade_spans(c: Timed<&Clip>) -> Vec<(i64, i64)> {
     let Some(a) = c.audio.as_ref() else {
         return Vec::new();
     };
@@ -121,20 +123,20 @@ fn fade_spans(c: &Clip) -> Vec<(i64, i64)> {
     spans
 }
 
-type Part = (Clip, i64, i64);
+type Part = (Timed, i64, i64);
 
-fn flat(p: &mut Project, sheet_id: &SheetId, ti: usize, under: bool) -> (Vec<Clip>, Vec<Clip>) {
+fn flat(p: &mut Project, sheet_id: &SheetId, ti: usize, under: bool) -> (Vec<Timed>, Vec<Timed>) {
     let t = p.tracks(sheet_id).at(ti);
     let mut todo: Vec<(Part, Vec<Part>)> = Vec::new();
     for (k, ci, x, y) in showing(t) {
-        let c = row(t, k)[ci].clone();
+        let c = row(t, k).at(ci).cloned();
         let mut below = Vec::new();
         if under && k > 0 {
-            for (a, b) in fade_spans(&piece(&c, x, y)) {
+            for (a, b) in fade_spans(piece(c.view(), x, y).view()) {
                 for (k2, ci2, x2, y2) in parts(t, 0..k, (a, b)) {
-                    let low = &row(t, k2)[ci2];
+                    let low = row(t, k2).at(ci2);
                     if low.audio.is_some() {
-                        below.push((low.clone(), x2, y2));
+                        below.push((low.cloned(), x2, y2));
                     }
                 }
             }
@@ -144,7 +146,7 @@ fn flat(p: &mut Project, sheet_id: &SheetId, ti: usize, under: bool) -> (Vec<Cli
     let (mut heard, mut lower) = (Vec::new(), Vec::new());
     let mut last: Option<ClipId> = None;
     for ((c, x, y), below) in todo {
-        let mut out = piece(&c, x, y);
+        let mut out = piece(c.view(), x, y);
         if last == Some(c.id) {
             out = unlinked(out, p.alloc_clip_id());
             for k in &mut out.markers {
@@ -155,7 +157,7 @@ fn flat(p: &mut Project, sheet_id: &SheetId, ti: usize, under: bool) -> (Vec<Cli
         heard.push(out);
         for (low, x, y) in below {
             let id = p.alloc_clip_id();
-            let mut part = unlinked(piece(&low, x, y), id);
+            let mut part = unlinked(piece(low.view(), x, y), id);
             for k in &mut part.markers {
                 k.id = p.alloc_marker_id();
             }
@@ -167,8 +169,8 @@ fn flat(p: &mut Project, sheet_id: &SheetId, ti: usize, under: bool) -> (Vec<Cli
     (heard, lower)
 }
 
-fn kept(t: TrackView<'_>, heard: &[Clip]) -> Transitions {
-    let heard: HashMap<ClipId, &Clip> = heard.iter().map(|c| (c.id, c)).collect();
+fn kept(t: TrackView<'_>, heard: &[Timed]) -> Transitions {
+    let heard: HashMap<ClipId, &Timed> = heard.iter().map(|c| (c.id, c)).collect();
     let was = |id: ClipId| t.clip(id);
     let now = |id: ClipId| heard.get(&id).copied();
     let same = |id: Option<ClipId>, head: bool| {

@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use vidcut_commands::{ClipRef, EditCommand, OneOrMany, Page, Request};
 use vidcut_project::analysis;
-use vidcut_project::model::{ClipId, Project, TrackKind};
+use vidcut_project::model::{ClipId, Project, Timed, TrackKind};
 use vidcut_project::shared::SharedVec;
 use vidcut_project::shortcuts::Action;
 use vidcut_project::speech::Detect;
@@ -435,7 +435,7 @@ pub(crate) fn first_clip<'a>(
     p: &'a Project,
     sheet_id: &SheetId,
     ids: &[ClipId],
-) -> Option<&'a vidcut_project::model::Clip> {
+) -> Option<Timed<&'a vidcut_project::model::Clip>> {
     ids.iter()
         .filter_map(|&id| p.clip(sheet_id, id))
         .min_by_key(|c| c.start)
@@ -520,7 +520,7 @@ pub(crate) fn heard(
     })
 }
 
-fn frame_hearing(c: &vidcut_project::model::Clip, heard: f64) -> Option<i64> {
+fn frame_hearing(c: Timed<&vidcut_project::model::Clip>, heard: f64) -> Option<i64> {
     let (mut lo, mut hi) = (c.start, c.end().checked_sub(1)?);
     let h = c.heard();
     let at = |x: i64| h.sound_at(x as f64);
@@ -550,7 +550,7 @@ pub(super) fn slip_room(media_frames: i64, speed: f64, duration: i64) -> i64 {
 fn slip_heard(
     p: &Project,
     sheet_id: &SheetId,
-    c: &vidcut_project::model::Clip,
+    c: Timed<&vidcut_project::model::Clip>,
     end_edge: bool,
     speed: f64,
 ) -> Option<Audition> {
@@ -565,7 +565,7 @@ fn slip_heard(
             .retain(|x| x.id == c.id);
         q.tracks_mut(sheet_id).head_mut(ti).transitions.clear();
     }
-    let media = q.clip_media(c).map_or(0, |m| q.media_frames(m));
+    let media = q.clip_media(&c).map_or(0, |m| q.media_frames(m));
     let room = slip_room(media, c.speed_at(edge_frame), c.duration);
     if let Some((ti, ci)) = q.find_clip(sheet_id, c.id) {
         q.tracks_mut(sheet_id).clip_mut(ti, ci).start += room;
@@ -648,7 +648,7 @@ fn silence_reads(p: &Project, sheet_id: &SheetId, clips: &[ClipId]) -> Value {
         .iter()
         .filter_map(|&id| p.clip(sheet_id, id))
         .map(|c| {
-            let media = p.clip_media(c).map(|m| (&m.path, &m.info));
+            let media = p.clip_media(&c).map(|m| (&m.path, &m.info));
             json!([c.start, c.duration, c.source_in, c.speed, c.audio, media])
         });
     json!([p.fps(), read.collect::<Vec<_>>()])
@@ -1575,7 +1575,7 @@ impl crate::timeline::TimelineView {
             let of = Of::Boring(t.clips.order().row());
             stage.items(spot(painter, &row.rect, scale), of, same, || {
                 let items = t.clips.iter().filter_map(|c| {
-                    let color = match analysis::shot(c, boring, o.jump_frames)? {
+                    let color = match analysis::shot(&c, boring, o.jump_frames)? {
                         analysis::Shot::Long => long,
                         analysis::Shot::Short => short,
                     };

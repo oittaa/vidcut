@@ -62,13 +62,13 @@ fn source_of(
     frame: Option<i64>,
 ) -> Result<StillSource> {
     let (ti, ci) = locate(p, sheet_id, clip)?;
-    let c = &p.tracks(sheet_id).at(ti).clips[ci];
+    let c = p.tracks(sheet_id).at(ti).clips.at(ci);
     let (a, b) = (c.content_at(c.start), c.content_at(c.end() - 1));
     Ok(StillSource {
         first: a.min(b),
         last: a.max(b),
         at: c.content_at(frame.unwrap_or(c.start)),
-        origin: origin(p, c),
+        origin: origin(p, &c),
     })
 }
 
@@ -254,7 +254,7 @@ pub fn memory_slot(slot: char) -> Result<char> {
 fn place(p: &Project, sheet_id: &SheetId, clip: ClipId) -> Result<(usize, usize)> {
     let (ti, ci) = lookup::locate(p, sheet_id, clip)?;
     let t = &p.tracks(sheet_id).at(ti);
-    let c = &t.clips[ci];
+    let c = t.clips.at(ci);
     let before = (t.clips.iter())
         .filter(|o| !o.is_generator() && o.start < c.start)
         .count();
@@ -637,7 +637,7 @@ fn target(
     }
     let at = at.ok_or_else(|| Error::usage("give `at`: the frame for the grabbed frame"))?;
     let (ti, ci) = locate(p, sheet_id, clip)?;
-    let c = &p.tracks(sheet_id).at(ti).clips[ci];
+    let c = p.tracks(sheet_id).at(ti).clips.at(ci);
     if !(c.start <= at && at < c.end()) {
         return Err(Error::invalid(format!(
             "clip {clip} is not at frame {at}: the keyframes align on a frame of the clip"

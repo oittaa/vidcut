@@ -280,8 +280,8 @@ pub fn stored(p: &Project, sheet_id: &SheetId, of: &GradeOf) -> Result<Grade> {
 
 pub fn whole(p: &Project, sheet_id: &SheetId, id: ClipId) -> Result<Option<Grade>> {
     let (ti, ci) = locate(p, sheet_id, id)?;
-    let c = &p.tracks(sheet_id).at(ti).clips[ci];
-    grades(p, sheet_id, ti, c)?;
+    let c = p.tracks(sheet_id).at(ti).clips.at(ci);
+    grades(p, sheet_id, ti, &c)?;
     Ok(c.picture.as_ref().and_then(|pic| pic.grade.clone()))
 }
 
@@ -298,7 +298,7 @@ pub fn start_of(p: &Project, sheet_id: &SheetId, of: &GradeOf) -> Result<i64> {
         None => Ok(0),
         Some(id) => {
             let (ti, ci) = locate(p, sheet_id, id)?;
-            let c = &p.tracks(sheet_id).at(ti).clips[ci];
+            let c = p.tracks(sheet_id).at(ti).clips.at(ci);
             Ok(c.content_at(c.start))
         }
     }

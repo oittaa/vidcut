@@ -8,7 +8,7 @@ use vidcut_commands::GuiPanel;
 use vidcut_project::keyframes::PictureValue;
 use vidcut_project::model::{
     AutoColor, Clip, ClipId, CompositeMode, DynamicZoom, Ease, Handle, Keyframe, Picture,
-    PictureTool, Project, TrackKind, ZoomBox,
+    PictureTool, Project, Timed, TrackKind, ZoomBox,
 };
 use vidcut_project::place::{Level, anchored, apply};
 use vidcut_project::shortcuts::Action;
@@ -586,7 +586,7 @@ impl Shown {
 fn shape_of(
     p: &Project,
     sheet_id: &SheetId,
-    c: &Clip,
+    c: Timed<&Clip>,
     shown: Picture,
     picture: Rect,
     at: i64,
@@ -695,15 +695,15 @@ pub(crate) fn target<'a>(
     sheet_id: &SheetId,
     selected: &[ClipId],
     at: i64,
-) -> Option<&'a Clip> {
-    let shows = |ti: usize, c: &Clip| {
+) -> Option<Timed<&'a Clip>> {
+    let shows = |ti: usize, c: Timed<&Clip>| {
         let t = p.tracks(sheet_id).at(ti);
         t.kind == TrackKind::Video
             && t.video_enabled
             && c.enabled
             && c.start <= at
             && at < c.end()
-            && has_picture(c)
+            && has_picture(&c)
     };
     selected.iter().find_map(|&id| {
         let (ti, ci) = p.find_clip(sheet_id, id)?;
@@ -1286,7 +1286,7 @@ impl Workspace {
     fn graded(&self, clip: Option<&(ClipId, Picture)>) -> Option<ClipId> {
         let &(id, _) = clip?;
         let p = self.project_shared()?;
-        takes_effects(p.clip(&p.open_sheet(), id)?).then_some(id)
+        takes_effects(p.clip(&p.open_sheet(), id)?.clip).then_some(id)
     }
 
     fn color_tool_button(
@@ -2263,38 +2263,47 @@ mod tests {
 
     fn moved(hold: Hold, (from, to): (Pos2, Pos2), mods: (bool, bool)) -> Picture {
         let p = Project::new(Settings::default());
-        let c = Clip {
-            id: ClipId::new(1),
-            source: vidcut_project::model::ClipSource::Media(vidcut_project::model::MediaId::new(
-                1,
-            )),
+        let c = vidcut_project::model::Timed {
             start: 0,
-            duration: 100,
-            source_in: 0,
-            phase: 0.0,
-            video: true,
-            audio: None,
-            enabled: true,
-            name: None,
-            effects: None,
-            picture: None,
-            speed: None,
-            retime: ClipRetime::Project,
-            color: None,
-            render_cache: ClipCache::Auto,
-            link: None,
-            linked_at: None,
-            color_group: None,
-            versions: None,
-            takes: None,
-            camera_raw: None,
-            rendered: false,
-            grade_modified: None,
-            sound_channels: Vec::new(),
-            markers: Vec::new(),
+            clip: Clip {
+                id: ClipId::new(1),
+                source: vidcut_project::model::ClipSource::Media(
+                    vidcut_project::model::MediaId::new(1),
+                ),
+                duration: 100,
+                source_in: 0,
+                phase: 0.0,
+                video: true,
+                audio: None,
+                enabled: true,
+                name: None,
+                effects: None,
+                picture: None,
+                speed: None,
+                retime: ClipRetime::Project,
+                color: None,
+                render_cache: ClipCache::Auto,
+                link: None,
+                linked_at: None,
+                color_group: None,
+                versions: None,
+                takes: None,
+                camera_raw: None,
+                rendered: false,
+                grade_modified: None,
+                sound_channels: Vec::new(),
+                markers: Vec::new(),
+            },
         };
         let picture = Rect::from_min_size(Pos2::ZERO, vec2(960.0, 540.0));
-        let s = shape_of(&p, &p.open_sheet(), &c, Picture::default(), picture, 0);
+        let s = shape_of(
+            &p,
+            &p.open_sheet(),
+            c.view(),
+            Picture::default(),
+            picture,
+            0,
+        );
         let held = Held {
             clip: c.id,
             hold,
@@ -2427,7 +2436,7 @@ mod tests {
 
     fn path_shown(pic: Picture) -> (Rect, Shown) {
         let p = Project::new(Settings::default());
-        let c: Clip = serde_json::from_value(json!({
+        let c: vidcut_project::model::Timed = serde_json::from_value(json!({
             "id": "c1",
             "media": "m1",
             "start": 0,
@@ -2438,7 +2447,7 @@ mod tests {
         }))
         .unwrap();
         let picture = Rect::from_min_size(Pos2::ZERO, vec2(960.0, 540.0));
-        let s = shape_of(&p, &p.open_sheet(), &c, pic, picture, 20);
+        let s = shape_of(&p, &p.open_sheet(), c.view(), pic, picture, 20);
         (picture, s)
     }
 

@@ -19,8 +19,8 @@ use vidcut_project::model::{
     Album, Canvas, Clip, ClipFilter, ClipId, ColorGroup, Compound, Cue, CueId, Draft, Grade, Kept,
     Marker, Marks, Media, MediaId, MediaPool, Memory, NextIds, OpenCompound, PathSample, Project,
     RenderJob, RenderRange, Settings, SharedNode, Sheet, Speakers, Still, SubtitleStyle,
-    SubtitleTrack, SubtitleTrackId, Subtitles, SyncGroup, TapeMarks, Timeline, TimelineId, Tool,
-    Track, TrackDynamics, TrackId, TrackKind, Tracks, Transition, VoiceIsolation,
+    SubtitleTrack, SubtitleTrackId, Subtitles, SyncGroup, TapeMarks, Timed, Timeline, TimelineId,
+    Tool, Track, TrackDynamics, TrackId, TrackKind, Tracks, Transition, VoiceIsolation,
 };
 use vidcut_project::shared::SharedVec;
 
@@ -1069,7 +1069,7 @@ fn load_project_from_conn(
 
     let mut frame_cache: HashMap<String, Arc<Vec<[f32; 8]>>> = HashMap::new();
     let mut sample_cache: HashMap<String, Arc<Vec<PathSample>>> = HashMap::new();
-    let mut clips_by: HashMap<(TimelineId, TrackId, usize), Vec<Clip>> = HashMap::new();
+    let mut clips_by: HashMap<(TimelineId, TrackId, usize), Vec<Timed>> = HashMap::new();
     {
         let mut stmt = conn
             .prepare_cached(
@@ -1083,7 +1083,7 @@ fn load_project_from_conn(
             let track_id = TrackId::new(r.get(2).map_err(|e| sqlite_err(path, e))?);
             let layer: usize = r.get(3).map_err(|e| sqlite_err(path, e))?;
             let raw: String = r.get(4).map_err(|e| sqlite_err(path, e))?;
-            let mut clip = decode_clip(
+            let clip = decode_clip(
                 conn,
                 path,
                 (ClipId::new(id), &raw),
@@ -1091,11 +1091,11 @@ fn load_project_from_conn(
                 &mut sample_cache,
                 blob_hashes,
             )?;
-            clip.start = r.get(5).map_err(|e| sqlite_err(path, e))?;
+            let start = r.get(5).map_err(|e| sqlite_err(path, e))?;
             clips_by
                 .entry((owner, track_id, layer))
                 .or_default()
-                .push(clip);
+                .push(Timed { start, clip });
         }
     }
 
@@ -1616,7 +1616,7 @@ fn sync_tracks(
     }
     for e in new.edited(old) {
         match (e.was, e.now) {
-            (Some(was), Some(now)) if was.clip.same_but_start(now.clip) => {
+            (Some(was), Some(now)) if was.clip.clip == now.clip.clip => {
                 tx.prepare_cached(
                     "UPDATE clips SET track_id = ?1, layer = ?2, start = ?3 \
                      WHERE owner = ?4 AND id = ?5",
@@ -1650,10 +1650,10 @@ fn put_clip(
     tx: &Connection,
     owner: TimelineId,
     (track, layer): (TrackId, usize),
-    clip: &Clip,
+    clip: Timed<&Clip>,
     blob_hashes: Option<&BlobHashCache>,
 ) -> Result<()> {
-    let data = encode_clip(tx, clip, blob_hashes)?;
+    let data = encode_clip(tx, &clip, blob_hashes)?;
     tx.prepare_cached(
         "INSERT OR REPLACE INTO clips \
          (owner, id, track_id, layer, start, duration, media_id, data) \
@@ -1935,13 +1935,10 @@ fn encode_clip(
     clip: &Clip,
     blob_hashes: Option<&BlobHashCache>,
 ) -> Result<String> {
-    let mut light = Clip {
-        start: 0,
-        ..clip.clone()
-    };
     if !clip_has_heavy_blobs(clip) {
-        return serde_json::to_string(&without_id(&light)?).map_err(json_err);
+        return serde_json::to_string(&without_id(clip)?).map_err(json_err);
     }
+    let mut light = clip.clone();
     let mut stab_hash = None;
     let mut sample_hashes = Vec::new();
     if let Some(pic) = light.picture.as_deref_mut() {
@@ -2515,117 +2512,123 @@ mod tests {
             .unwrap();
     }
 
-    fn motion_clip(id: ClipId, start: i64, samples: Vec<PathSample>) -> Clip {
-        Clip {
-            id,
-            source: vidcut_project::model::ClipSource::Media(MediaId::new(1)),
+    fn motion_clip(
+        id: ClipId,
+        start: i64,
+        samples: Vec<PathSample>,
+    ) -> vidcut_project::model::Timed {
+        vidcut_project::model::Timed {
             start,
-            duration: 20,
-            source_in: 0,
-            phase: 0.0,
-            video: true,
-            audio: None,
-            enabled: true,
-            name: None,
-            effects: None,
-            picture: Some(
-                Picture {
-                    composition: Some(Composition {
-                        nodes: vec![Node {
-                            name: "Tracker1".into(),
-                            tool: Tool::Tracker(Tracker {
-                                patterns: vec![Pattern {
-                                    name: "Pattern 1".into(),
-                                    enabled: true,
-                                    path: Some(MotionPath {
-                                        subject: None,
-                                        tracked: true,
-                                        samples: Arc::new(samples),
-                                        tracks: Vec::new(),
-                                        bends: Vec::new(),
-                                    }),
-                                    center: None,
-                                    width: None,
-                                    height: None,
-                                    offset: None,
-                                    kind: None,
-                                    search_width: None,
-                                    search_height: None,
-                                    channel: None,
-                                    select_time: None,
-                                    placed: false,
-                                    tracked_center: None,
-                                    keys: Vec::new(),
-                                }],
-                                operation: None,
-                                merge: None,
-                                edges: None,
-                                filter_method: None,
-                                window_method: None,
-                                apply_mode: None,
-                                operator: None,
-                                subtractive_additive: None,
-                                flatten_transform: false,
-                                match_position: true,
-                                match_rotation: true,
-                                match_scaling: true,
-                                mapping_type: None,
-                                corners: None,
-                                pivot_type: None,
-                                pivot_tracker: None,
-                                pivot: None,
-                                reference_time: None,
-                                custom_time: None,
-                                intermediate_points: None,
-                                fade_frames: None,
-                                adaptive_mode: None,
-                                match_tolerance: None,
-                                path_center: None,
-                                find: None,
-                                made: None,
-                            }),
-                            input: None,
-                            foreground: None,
-                            effect_mask: None,
-                            detail_map: None,
-                            brightness_map: None,
-                            color_images: Default::default(),
-                            pass_through: false,
-                            locked: false,
-                            blend: None,
-                            blur_alpha: true,
-                            pre_divide_post_multiply: true,
-                            multiply_by_mask: false,
-                            mask_channel: None,
-                            mask_range: None,
-                            mask_clip: None,
-                            place: [0.0, 0.0],
-                            keys: Vec::new(),
-                            connect: None,
-                            connect_numbers: Vec::new(),
-                        }],
-                        loop_play: true,
-                        ping_pong: false,
-                        start: 0,
-                    }),
-                    ..Picture::default()
-                }
-                .into(),
-            ),
-            speed: None,
-            retime: ClipRetime::Project,
-            color: None,
-            render_cache: ClipCache::Auto,
-            link: None,
-            linked_at: None,
-            color_group: None,
-            versions: None,
-            takes: None,
-            camera_raw: None,
-            rendered: false,
-            grade_modified: None,
-            sound_channels: Vec::new(),
-            markers: Vec::new(),
+            clip: Clip {
+                id,
+                source: vidcut_project::model::ClipSource::Media(MediaId::new(1)),
+                duration: 20,
+                source_in: 0,
+                phase: 0.0,
+                video: true,
+                audio: None,
+                enabled: true,
+                name: None,
+                effects: None,
+                picture: Some(
+                    Picture {
+                        composition: Some(Composition {
+                            nodes: vec![Node {
+                                name: "Tracker1".into(),
+                                tool: Tool::Tracker(Tracker {
+                                    patterns: vec![Pattern {
+                                        name: "Pattern 1".into(),
+                                        enabled: true,
+                                        path: Some(MotionPath {
+                                            subject: None,
+                                            tracked: true,
+                                            samples: Arc::new(samples),
+                                            tracks: Vec::new(),
+                                            bends: Vec::new(),
+                                        }),
+                                        center: None,
+                                        width: None,
+                                        height: None,
+                                        offset: None,
+                                        kind: None,
+                                        search_width: None,
+                                        search_height: None,
+                                        channel: None,
+                                        select_time: None,
+                                        placed: false,
+                                        tracked_center: None,
+                                        keys: Vec::new(),
+                                    }],
+                                    operation: None,
+                                    merge: None,
+                                    edges: None,
+                                    filter_method: None,
+                                    window_method: None,
+                                    apply_mode: None,
+                                    operator: None,
+                                    subtractive_additive: None,
+                                    flatten_transform: false,
+                                    match_position: true,
+                                    match_rotation: true,
+                                    match_scaling: true,
+                                    mapping_type: None,
+                                    corners: None,
+                                    pivot_type: None,
+                                    pivot_tracker: None,
+                                    pivot: None,
+                                    reference_time: None,
+                                    custom_time: None,
+                                    intermediate_points: None,
+                                    fade_frames: None,
+                                    adaptive_mode: None,
+                                    match_tolerance: None,
+                                    path_center: None,
+                                    find: None,
+                                    made: None,
+                                }),
+                                input: None,
+                                foreground: None,
+                                effect_mask: None,
+                                detail_map: None,
+                                brightness_map: None,
+                                color_images: Default::default(),
+                                pass_through: false,
+                                locked: false,
+                                blend: None,
+                                blur_alpha: true,
+                                pre_divide_post_multiply: true,
+                                multiply_by_mask: false,
+                                mask_channel: None,
+                                mask_range: None,
+                                mask_clip: None,
+                                place: [0.0, 0.0],
+                                keys: Vec::new(),
+                                connect: None,
+                                connect_numbers: Vec::new(),
+                            }],
+                            loop_play: true,
+                            ping_pong: false,
+                            start: 0,
+                        }),
+                        ..Picture::default()
+                    }
+                    .into(),
+                ),
+                speed: None,
+                retime: ClipRetime::Project,
+                color: None,
+                render_cache: ClipCache::Auto,
+                link: None,
+                linked_at: None,
+                color_group: None,
+                versions: None,
+                takes: None,
+                camera_raw: None,
+                rendered: false,
+                grade_modified: None,
+                sound_channels: Vec::new(),
+                markers: Vec::new(),
+            },
         }
     }
 
@@ -2905,6 +2908,7 @@ mod tests {
             .at(0)
             .clips
             .at(0)
+            .clip
             .picture
             .as_deref()
             .unwrap()
@@ -3133,6 +3137,7 @@ mod tests {
             .at(0)
             .clips
             .at(0)
+            .clip
             .picture
             .as_deref()
             .unwrap()

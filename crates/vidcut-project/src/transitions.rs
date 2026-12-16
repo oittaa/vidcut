@@ -9,7 +9,7 @@ use crate::model::TrackView;
 use crate::model::{
     AudioTransition, Clip, ClipId, Course, EdgeWipe, FadeGain, Handle, Keyframe, MAX_ANGLE,
     MAX_BORDER, Motion, MotionEase, PictureTransition, Project, PushPreset, SlidePreset,
-    SmoothMode, SmoothProcess, TrackKind, Transition, WHITE,
+    SmoothMode, SmoothProcess, Timed, TrackKind, Transition, WHITE,
 };
 use crate::otio_json::{EDITOR, VIDCUT, gap, rt, schema};
 
@@ -749,8 +749,8 @@ fn cross_fade_in(o: &Value) -> Option<Curve> {
 pub struct Playing<'a> {
     pub transition: &'a Transition,
     pub frames: (i64, i64),
-    pub before: Option<&'a Clip>,
-    pub after: Option<&'a Clip>,
+    pub before: Option<Timed<&'a Clip>>,
+    pub after: Option<Timed<&'a Clip>>,
 }
 
 pub fn playing<'a>(
@@ -764,14 +764,14 @@ pub fn playing<'a>(
 
 type Side<'f, 'a> = Option<&'f Playing<'a>>;
 
-pub fn beside<'f, 'a>(playing: &'f [Playing<'a>], c: &Clip) -> (Side<'f, 'a>, Side<'f, 'a>) {
+pub fn beside<'f, 'a>(playing: &'f [Playing<'a>], c: Timed<&Clip>) -> (Side<'f, 'a>, Side<'f, 'a>) {
     let touching = |cut: i64| {
         let from = playing.partition_point(|x| x.frames.1 < cut);
         playing[from..]
             .iter()
             .take_while(move |x| x.frames.0 <= cut)
     };
-    let is = |x: Option<&Clip>| x.is_some_and(|x| std::ptr::eq(x, c));
+    let is = |x: Option<Timed<&Clip>>| x.is_some_and(|x| std::ptr::eq(x.clip, c.clip));
     (
         touching(c.start).find(|x| is(x.after)),
         touching(c.end()).find(|x| is(x.before)),
@@ -831,10 +831,11 @@ fn fitting<'a>(
         };
         let (a, b) = (cut - t.before, cut + t.after);
         let (before, after) = (find(t.from), find(t.to));
-        let covers =
-            |c: Option<&Clip>, x: i64, y: i64| c.is_none_or(|c| c.start <= x && c.end() >= y);
+        let covers = |c: Option<Timed<&Clip>>, x: i64, y: i64| {
+            c.is_none_or(|c| c.start <= x && c.end() >= y)
+        };
         let others_clear = track.clips.within(a, b).iter().all(|c| {
-            let side = |o: Option<&Clip>| o.is_some_and(|o| std::ptr::eq(o, c));
+            let side = |o: Option<Timed<&Clip>>| o.is_some_and(|o| std::ptr::eq(o.clip, c.clip));
             side(before) || side(after)
         });
         if b > a && covers(before, a, cut) && covers(after, cut, b) && others_clear {
@@ -901,13 +902,13 @@ pub fn cross_fades<'a>(p: &'a Project, track: TrackView<'a>) -> Vec<Playing<'a>>
     playing(p, track, |t| cross_fade(t).is_some())
 }
 
-pub fn heard_at(fades: &[Playing], c: &Clip, at: i64) -> Option<f64> {
+pub fn heard_at(fades: &[Playing], c: Timed<&Clip>, at: i64) -> Option<f64> {
     c.audio.as_ref()?;
     let (a, b) = (c.start, c.end());
     let side = |into: bool| {
         fades.iter().find(|f| {
             let s = if into { f.after } else { f.before };
-            s.is_some_and(|x| std::ptr::eq(x, c))
+            s.is_some_and(|x| std::ptr::eq(x.clip, c.clip))
         })
     };
     let (into, out_of) = (side(true), side(false));
@@ -966,20 +967,20 @@ pub fn place_span(
     }
     if let Some(g) = to.filter(|g| !g.is_generator())
         && before > 0
-        && !shows_media(g, source_range(p, g)?, cut - before, cut)
+        && !shows_media(g, source_range(p, &g)?, cut - before, cut)
     {
         return None;
     }
     if let Some(f) = from.filter(|f| !f.is_generator())
         && after > 0
-        && !shows_media(f, source_range(p, f)?, cut, cut + after)
+        && !shows_media(f, source_range(p, &f)?, cut, cut + after)
     {
         return None;
     }
     Some(cut)
 }
 
-fn shows_media(c: &Clip, have: Range<i64>, a: i64, b: i64) -> bool {
+fn shows_media(c: Timed<&Clip>, have: Range<i64>, a: i64, b: i64) -> bool {
     [a, b - 1]
         .into_iter()
         .all(|t| have.contains(&c.source_at(t)))

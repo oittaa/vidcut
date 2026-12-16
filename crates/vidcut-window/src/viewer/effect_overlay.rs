@@ -4,7 +4,9 @@ use vidcut_project::model::SheetId;
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Stroke, Vec2, vec2};
 use serde_json::json;
 use vidcut_project::effect_keys::Keyed;
-use vidcut_project::model::{Clip, ClipId, Effect, EffectValue, Picture, Project, TrackKind};
+use vidcut_project::model::{
+    Clip, ClipId, Effect, EffectValue, Picture, Project, Timed, TrackKind,
+};
 use vidcut_project::place::OnFrame;
 
 use crate::bridge::ask;
@@ -51,11 +53,11 @@ fn inspected<'a>(
     sheet_id: &SheetId,
     selected: &[ClipId],
     at: i64,
-) -> Option<&'a Clip> {
+) -> Option<Timed<&'a Clip>> {
     let mut shown = selected.iter().filter_map(|&id| {
         let (ti, ci) = p.find_clip(sheet_id, id)?;
         let c = p.tracks(sheet_id).at(ti).clips.at(ci);
-        (p.tracks(sheet_id).at(ti).kind == TrackKind::Video && has_picture(c)).then_some(c)
+        (p.tracks(sheet_id).at(ti).kind == TrackKind::Video && has_picture(&c)).then_some(c)
     });
     match (shown.next(), shown.next()) {
         (Some(c), None) => Some(c),
@@ -258,7 +260,7 @@ mod tests {
 
     use super::*;
 
-    fn clip_at(id: &str, start: i64) -> Clip {
+    fn clip_at(id: &str, start: i64) -> Timed {
         serde_json::from_value(json!({
             "id": id, "media": "m1", "start": start, "duration": 100,
             "source_in": 0, "video": true, "enabled": true
@@ -266,7 +268,7 @@ mod tests {
         .expect("clip")
     }
 
-    fn clip() -> Clip {
+    fn clip() -> Timed {
         clip_at("c1", 0)
     }
 
@@ -292,7 +294,7 @@ mod tests {
         let on = ask().effect_frame(
             &Project::new(Settings::default()),
             &vidcut_project::model::SheetId::Draft,
-            &clip(),
+            clip().view(),
             start.clone(),
             0,
         );
@@ -365,7 +367,7 @@ mod tests {
         let on = ask().effect_frame(
             &Project::new(Settings::default()),
             &vidcut_project::model::SheetId::Draft,
-            &c,
+            c.view(),
             shown.clone(),
             0,
         );
@@ -380,7 +382,7 @@ mod tests {
         let mut e = advanced();
         e.on = false;
         let p = Project::new(Settings::default());
-        let on = ask().effect_frame(&p, &p.open_sheet(), &clip(), Picture::default(), 0);
+        let on = ask().effect_frame(&p, &p.open_sheet(), clip().view(), Picture::default(), 0);
         assert!(spot(&on, &e, 0, |_| Pos2::ZERO).is_none());
     }
 

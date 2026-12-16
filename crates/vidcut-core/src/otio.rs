@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use vidcut_project::model::{ColorGroupId, MediaId, SheetId, TimelineId, TransitionId};
+use vidcut_project::model::{ColorGroupId, MediaId, SheetId, Timed, TimelineId, TransitionId};
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -249,7 +249,7 @@ fn written(m: &Media, locations: Locations) -> Media {
     }
 }
 
-pub fn exported(c: &Clip, a: i64, b: i64) -> bool {
+pub fn exported(c: Timed<&Clip>, a: i64, b: i64) -> bool {
     c.start.max(a) < c.end().min(b)
 }
 
@@ -377,12 +377,12 @@ fn collect_clip_fonts<'a>(
         && seen.insert(k.id())
     {
         for child in clips_for(files, k.contents().tracks) {
-            collect_clip_fonts(p, child, files, out, seen);
+            collect_clip_fonts(p, child.clip, files, out, seen);
         }
     }
 }
 
-fn clips_for(files: Files, tracks: &Tracks) -> Vec<&Clip> {
+fn clips_for(files: Files, tracks: &Tracks) -> Vec<Timed<&Clip>> {
     match files {
         Files::Held => tracks.iter().flat_map(TrackView::every_clip).collect(),
         Files::Played => tracks.iter().flat_map(TrackView::playing).collect(),
@@ -404,8 +404,10 @@ fn media_for(
     span: Option<(i64, i64)>,
 ) -> Vec<MediaId> {
     let (a, b) = span.unwrap_or((0, p.end(sheet_id)));
-    let mut clips = clips_for(files, p.tracks(sheet_id));
-    clips.retain(|c| exported(c, a, b));
+    let clips: Vec<&Clip> = (clips_for(files, p.tracks(sheet_id)).into_iter())
+        .filter(|&c| exported(c, a, b))
+        .map(|c| c.clip)
+        .collect();
     files_of(p, sheet_id, files, &clips, span)
 }
 
@@ -721,7 +723,7 @@ fn first_shown(start: i64, len: i64, speed: Option<&Speed>) -> (i64, i64) {
     (first, skip)
 }
 
-fn written_start(c: &Clip, s: i64, len: i64) -> f64 {
+fn written_start(c: Timed<&Clip>, s: i64, len: i64) -> f64 {
     if c.unretimed() {
         return c.source_in as f64 + c.phase + (s - c.start) as f64;
     }
@@ -736,7 +738,7 @@ fn written_start(c: &Clip, s: i64, len: i64) -> f64 {
     }
 }
 
-fn media_in(p: &Project, c: &Clip, m: Option<&Media>, s: i64) -> Option<f64> {
+fn media_in(p: &Project, c: Timed<&Clip>, m: Option<&Media>, s: i64) -> Option<f64> {
     let x = c.constant_speed()?;
     if x >= 0.0 {
         return None;
@@ -888,13 +890,15 @@ fn part(
 ) -> Result<Project> {
     let clips: Vec<&Clip> = (p.tracks(sheet_id).iter())
         .flat_map(TrackView::every_clip)
-        .filter(|c| exported(c, a, b))
+        .filter(|&c| exported(c, a, b))
+        .map(|c| c.clip)
         .collect();
     let compounds = p.compounds_held(clips.iter().copied());
     let pool = pool_of(p, sheet_id, &clips, Some((a, b)));
     let inner = (compounds.iter())
         .filter_map(|&id| p.played(id))
-        .flat_map(|k| k.contents().tracks.iter().flat_map(TrackView::every_clip));
+        .flat_map(|k| k.contents().tracks.iter().flat_map(TrackView::every_clip))
+        .map(|c| c.clip);
     let open = p.timeline().filter(|_| p.compound_path.is_empty());
     let nested: Vec<&Timeline> = (p.timelines.iter())
         .filter(|t| compounds.contains(&t.id))
@@ -998,7 +1002,8 @@ fn tracks_of(
         Locations::Bundle(names) => {
             let clips = (whole.tracks(sheet_id).iter())
                 .flat_map(TrackView::every_clip)
-                .filter(|c| c.compound().is_some() && exported(c, a, b));
+                .filter(|&c| c.compound().is_some() && exported(c, a, b))
+                .map(|c| c.clip);
             (p.files_held(clips).into_iter())
                 .filter(|id| names.contains_key(id))
                 .filter_map(|id| p.media(id))
@@ -1033,10 +1038,10 @@ fn tracks_of(
                 row.push(gap(s - end, rate));
             }
             row.extend(vidcut_project::transitions::head(
-                p, &edits, c, s, &row, rate,
+                p, &edits, &c, s, &row, rate,
             ));
             row.push(items.item(c, (s, e), stacks)?);
-            row.extend(vidcut_project::transitions::tail(p, &edits, c, e, rate));
+            row.extend(vidcut_project::transitions::tail(p, &edits, &c, e, rate));
             end = e;
         }
         vidcut_project::transitions::close(&mut row, rate);
@@ -1315,12 +1320,12 @@ fn plain_reference(item: &Value) -> Option<Value> {
 }
 
 fn ties(p: &Project, sheet_id: &SheetId, a: i64, b: i64) -> HashMap<ClipId, i64> {
-    let mut by_link: HashMap<u32, Vec<&Clip>> = HashMap::new();
+    let mut by_link: HashMap<u32, Vec<Timed<&Clip>>> = HashMap::new();
     for c in p
         .tracks(sheet_id)
         .iter()
         .flat_map(|t| t.clips)
-        .filter(|c| exported(c, a, b))
+        .filter(|&c| exported(c, a, b))
     {
         if let Some(l) = c.link {
             by_link.entry(l).or_default().push(c);
@@ -2195,7 +2200,7 @@ pub fn unheard(
                     .filter(|c| {
                         c.audio.as_ref().is_some_and(|au| {
                             au.voice_isolation.is_some_and(|v| v.heard().is_some())
-                        }) && exported(c, a, b)
+                        }) && exported(*c, a, b)
                     })
                     .map(|c| c.id.to_string()),
             );
@@ -2232,7 +2237,7 @@ pub fn unheard(
             .tracks(sheet_id)
             .iter()
             .flat_map(|t| t.clips)
-            .filter(|c| c.audio.as_ref().is_some_and(heard) && exported(c, a, b))
+            .filter(|&c| c.audio.as_ref().is_some_and(heard) && exported(c, a, b))
             .map(|c| c.id)
             .collect();
         if let Some(message) = metadata_note(what, &named) {

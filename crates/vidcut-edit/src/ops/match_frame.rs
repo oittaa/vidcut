@@ -3,7 +3,9 @@ use vidcut_project::model::MediaId;
 use vidcut_project::model::SheetId;
 use vidcut_project::model::TrackView;
 use vidcut_project::model::Tracks;
-use vidcut_project::model::{Clip, ClipId, Marks, Media, Played, Project, TimelineId, TrackKind};
+use vidcut_project::model::{
+    Clip, ClipId, Marks, Media, Played, Project, Timed, TimelineId, TrackKind,
+};
 use vidcut_project::pace::{per_frame, shown_frame};
 use vidcut_project::time::{Rational, rescale};
 
@@ -46,7 +48,7 @@ fn under<'a>(
     tracks: Vec<TrackView<'a>>,
     at: i64,
     take: impl Fn(&Clip) -> bool,
-) -> Option<&'a Clip> {
+) -> Option<Timed<&'a Clip>> {
     tracks
         .into_iter()
         .find_map(|t| (t.clips.under(at)).filter(|c| matchable(p, c) && take(c)))
@@ -56,7 +58,7 @@ fn pick<'a>(
     p: &Project,
     tracks: impl IntoIterator<Item = TrackView<'a>>,
     at: i64,
-) -> Option<&'a Clip> {
+) -> Option<Timed<&'a Clip>> {
     under(p, ranked(tracks), at, |_| true)
 }
 
@@ -72,7 +74,7 @@ fn media_frame(p: &Project, m: &Media, fps: Rational, source: i64) -> i64 {
     shown_frame(per_frame(m, p.settings.fps, fps), source as f64)
 }
 
-fn file_source(p: &Project, c: &Clip, m: &Media, fps: Rational, at: i64) -> Source {
+fn file_source(p: &Project, c: Timed<&Clip>, m: &Media, fps: Rational, at: i64) -> Source {
     let end = p.clip_frames(m).max(1);
     let (lo, hi) = c.shown();
     let mark_in = media_frame(p, m, fps, lo).clamp(0, end - 1);
@@ -88,7 +90,7 @@ fn file_source(p: &Project, c: &Clip, m: &Media, fps: Rational, at: i64) -> Sour
     }
 }
 
-fn compound_source(p: &Project, c: &Clip, k: Played<'_>, at: i64) -> Source {
+fn compound_source(p: &Project, c: Timed<&Clip>, k: Played<'_>, at: i64) -> Source {
     let to = |x: i64| rescale(x, p.fps(), k.sheet().fps);
     let end = k.frames(p).max(1);
     let (lo, hi) = c.shown();
@@ -109,9 +111,9 @@ fn compound_source(p: &Project, c: &Clip, k: Played<'_>, at: i64) -> Source {
     }
 }
 
-fn source_in(p: &Project, c: &Clip, fps: Rational, at: i64, depth: usize) -> Result<Source> {
-    let Some(k) = p.clip_played(c) else {
-        let m = (p.clip_media(c))
+fn source_in(p: &Project, c: Timed<&Clip>, fps: Rational, at: i64, depth: usize) -> Result<Source> {
+    let Some(k) = p.clip_played(&c) else {
+        let m = (p.clip_media(&c))
             .filter(|_| !c.is_generator())
             .ok_or_else(|| Error::invalid(format!("{} plays no file", c.id)))?;
         return Ok(file_source(p, c, m, fps, at));
@@ -121,7 +123,7 @@ fn source_in(p: &Project, c: &Clip, fps: Rational, at: i64, depth: usize) -> Res
     }
     let inner = rescale(c.source_at(at), fps, k.sheet().fps);
     let tracks =
-        (k.contents().tracks.iter()).filter(|t| vidcut_project::nesting::plays_track(k, c, *t));
+        (k.contents().tracks.iter()).filter(|t| vidcut_project::nesting::plays_track(k, &c, *t));
     let under = pick(p, tracks, inner)
         .ok_or_else(|| Error::not_found(format!("{} has no clip at that frame", k.name())))?;
     source_in(p, under, k.sheet().fps, inner, depth + 1)
@@ -137,7 +139,7 @@ pub fn source_of(
     let c = p
         .clip(sheet_id, id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-    let pooled = (p.clip_played(c)).filter(|k| {
+    let pooled = (p.clip_played(&c)).filter(|k| {
         !inner
             && (p.pooled_compound(k.id()).is_some()
                 || vidcut_project::nesting::is_nested(p, k.id()))
@@ -155,7 +157,7 @@ pub fn inside<'a>(p: &Project, k: impl Into<Played<'a>>, at: i64) -> Result<Sour
     source_in(p, under, k.sheet().fps, at, 0)
 }
 
-fn first_at(c: &Clip, hit: impl Fn(i64) -> bool) -> Option<i64> {
+fn first_at(c: Timed<&Clip>, hit: impl Fn(i64) -> bool) -> Option<i64> {
     let pace = c.pace();
     (c.start..c.end()).find(|&t| {
         hit(match &c.speed {

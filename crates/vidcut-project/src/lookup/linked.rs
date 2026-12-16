@@ -2,7 +2,7 @@ use crate::model::SheetId;
 use std::collections::HashSet;
 
 use crate::lookup::main_index;
-use crate::model::{Clip, ClipId, Project, TrackKind};
+use crate::model::{Clip, ClipId, Project, Timed, TrackKind};
 
 #[derive(Debug, Default)]
 pub struct Parts {
@@ -70,7 +70,7 @@ pub fn sounds(p: &Project, sheet_id: &SheetId, ids: &[ClipId]) -> Vec<ClipId> {
     heard.filter(|&id| seen.insert(id)).collect()
 }
 
-pub fn beside<'a, 'b>(c: &Clip, there: &'b [&'a Clip]) -> &'b [&'a Clip] {
+pub fn beside<'a, 'b>(c: Timed<&Clip>, there: &'b [Timed<&'a Clip>]) -> &'b [Timed<&'a Clip>] {
     let from = there.partition_point(|x| x.end() <= c.start);
     let to = there.partition_point(|x| x.start < c.end());
     &there[from..to.max(from)]
@@ -96,19 +96,19 @@ fn same_source(a: &Clip, b: &Clip) -> bool {
     heard(a) && a.media() == b.media() && a.compound() == b.compound()
 }
 
-fn lag(c: &Clip, of: &Clip) -> Option<i64> {
+fn lag(c: Timed<&Clip>, of: Timed<&Clip>) -> Option<i64> {
     if c.speed.is_some() || of.speed.is_some() {
         return None;
     }
-    let at = |x: &Clip| x.start - x.source_in;
+    let at = |x: Timed<&Clip>| x.start - x.source_in;
     match (c.linked_at, of.linked_at) {
         (Some(a), Some(b)) => Some((at(c) - a) - (at(of) - b)),
-        (None, None) if same_source(c, of) => Some(at(c) - at(of)),
+        (None, None) if same_source(&c, &of) => Some(at(c) - at(of)),
         _ => None,
     }
 }
 
-pub fn offset(p: &Project, sheet_id: &SheetId, c: &Clip) -> Option<i64> {
+pub fn offset(p: &Project, sheet_id: &SheetId, c: Timed<&Clip>) -> Option<i64> {
     let kin = (p.tracks(sheet_id).linked(c.link?))
         .filter(|(at, o)| at.layer == 0 && o.video != c.video && o.id != c.id)
         .filter_map(|(at, o)| {
@@ -124,7 +124,7 @@ pub fn offset(p: &Project, sheet_id: &SheetId, c: &Clip) -> Option<i64> {
 pub fn others(p: &Project, sheet_id: &SheetId, id: ClipId) -> Vec<(ClipId, i64)> {
     let Some(c) = p
         .clip(sheet_id, id)
-        .filter(|c| offset(p, sheet_id, c).is_some())
+        .filter(|c| offset(p, sheet_id, *c).is_some())
     else {
         return Vec::new();
     };

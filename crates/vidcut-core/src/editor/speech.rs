@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use vidcut_project::model::{MediaId, SheetId, TrackId};
+use vidcut_project::model::{MediaId, SheetId, Timed, TrackId};
 
 use serde_json::{Value, json};
 
@@ -664,7 +664,7 @@ pub(super) fn differences_json(
 
 pub(super) enum Target<'a> {
     Media(&'a Media),
-    Clip(&'a Clip),
+    Clip(Timed<&'a Clip>),
 }
 
 impl Target<'_> {
@@ -692,7 +692,7 @@ impl Target<'_> {
             }
             Target::Clip(c) => {
                 let (_, origin) = vidcut_plan::render::media_origin(p, self.media(p)?.id)?;
-                Span::of_clip(c, origin, fps)
+                Span::of_clip(*c, origin, fps)
             }
         })
     }
@@ -770,7 +770,7 @@ pub(super) fn targets<'a>(
         .iter()
         .map(|id| {
             let c = p.clip(sheet_id, *id).expect("resolved");
-            if !takes(c) {
+            if !takes(&c) {
                 return Err(Error::invalid(format!("{id} has no media of its own")));
             }
             Ok(Target::Clip(c))

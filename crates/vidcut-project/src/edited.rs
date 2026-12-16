@@ -109,7 +109,7 @@ pub fn tracks_mut(p: &mut Project, held: Held) -> &mut Tracks {
 }
 
 pub fn clip(p: &Project, id: ClipId) -> Option<&Clip> {
-    tracks(p).find_map(|(_, t)| t.clip(id))
+    tracks(p).find_map(|(_, t)| t.clip(id)).map(|c| c.clip)
 }
 
 pub fn clips<'a>(before: &'a Project, after: &'a Project) -> Vec<EditedClip<'a>> {
@@ -125,10 +125,10 @@ pub fn clips<'a>(before: &'a Project, after: &'a Project) -> Vec<EditedClip<'a>>
             let was = was.or_else(|| clip(before, now.id));
             EditedClip { held, was, now }
         };
-        let edit = |e: Edited<'a>| Some(one(e.now?.clip, e.was.map(|x| x.clip)));
+        let edit = |e: Edited<'a>| Some(one(e.now?.clip.clip, e.was.map(|x| x.clip.clip)));
         match was {
             Some(was) => out.extend(tracks.edited(was).into_iter().filter_map(edit)),
-            None => out.extend(tracks.every_clip().map(|now| one(now, None))),
+            None => out.extend(tracks.every_clip().map(|now| one(now.clip, None))),
         }
     }
     out

@@ -11,7 +11,7 @@ use vidcut_commands::steps::{Span, Steps};
 use vidcut_commands::{GeneratorSettings, TimecodeDisplay, ViewerFrame, ViewerMode};
 use vidcut_project::lookup::multicam::camera_order;
 use vidcut_project::model::{
-    Clip, ClipId, Compound, CueId, Generator, GeneratorKind, KeyHolder, Marks, StillId,
+    Clip, ClipId, Compound, CueId, Generator, GeneratorKind, KeyHolder, Marks, StillId, Timed,
 };
 use vidcut_project::pace::FileClock;
 use vidcut_project::tape::TapeEntry;
@@ -750,7 +750,7 @@ impl Timer1Origin {
 }
 
 fn source_frame_at(
-    (project, clip): (Option<&Project>, Option<&Clip>),
+    (project, clip): (Option<&Project>, Option<Timed<&Clip>>),
     viewer: ViewerMode,
     playhead: i64,
     tape: &[TapeEntry],
@@ -767,7 +767,7 @@ fn source_frame_at(
         }
         ViewerMode::Timeline => {
             let c = clip?;
-            Some(FileClock::of(project?, c).frame(c.content_at(playhead)))
+            Some(FileClock::of(project?, &c).frame(c.content_at(playhead)))
         }
     }
 }
@@ -787,7 +787,7 @@ pub struct TimecodeView<'a> {
     pub(crate) tape_start: i64,
     pub(crate) tape_frames: Option<i64>,
     pub(crate) tape_per: Rational,
-    pub clip: Option<&'a Clip>,
+    pub clip: Option<Timed<&'a Clip>>,
     pub clock: Option<FileClock>,
 }
 
@@ -840,7 +840,7 @@ pub fn timecode_view<'a>(
         tape_frames: entry.map(|e| e.frames),
         tape_per,
         clip,
-        clock: project.zip(clip).map(|(p, c)| FileClock::of(p, c)),
+        clock: project.zip(clip).map(|(p, c)| FileClock::of(p, &c)),
     }
 }
 
@@ -951,7 +951,10 @@ fn source_playhead(n: i64, view: &TimecodeView<'_>) -> Result<i64, Error> {
             let clip = view
                 .clip
                 .ok_or_else(|| Error::usage("no source frame here"))?;
-            let clock = view.clock.clone().unwrap_or_else(|| FileClock::plain(clip));
+            let clock = view
+                .clock
+                .clone()
+                .unwrap_or_else(|| FileClock::plain(&clip));
             let shown = |t: i64| clock.frame(clip.content_at(t));
             let frames = (clip.start..clip.end()).map(shown);
             let (lo, hi) = (frames.clone().min(), frames.max());
@@ -994,11 +997,10 @@ mod tests {
         }
     }
 
-    fn placed(start: i64, source_in: i64) -> Clip {
-        Clip {
+    fn placed(start: i64, source_in: i64) -> Timed {
+        let clip = Clip {
             id: ClipId::new(1),
             source: vidcut_project::model::ClipSource::Media(MediaId::new(1)),
-            start,
             duration: 20,
             source_in,
             phase: 0.0,
@@ -1022,7 +1024,8 @@ mod tests {
             grade_modified: None,
             sound_channels: Vec::new(),
             markers: Vec::new(),
-        }
+        };
+        Timed { start, clip }
     }
 
     #[test]
@@ -1096,7 +1099,7 @@ mod tests {
     fn a_timeline_source_frame_seeks_that_clip() {
         let clip = placed(10, 5);
         let mut view = view(TimecodeDisplay::SourceFrame, ViewerMode::Timeline);
-        view.clip = Some(&clip);
+        view.clip = Some(clip.view());
         assert_eq!(seek_frame("8", &view).unwrap(), 13);
     }
 }

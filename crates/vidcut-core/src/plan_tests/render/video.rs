@@ -29,7 +29,7 @@ fn sections_of_an_inner_clip_end_with_the_run_of_the_compound_clip() {
     };
     let mut f = fixture();
     let id = f.append("m1", 0, 70);
-    let mut c = f.editor.project().clip(&f.sheet(), id).unwrap().clone();
+    let mut c = f.editor.project().clip(&f.sheet(), id).unwrap().cloned();
     c.speed = Some(speed(&[(0, 0.0, 2.0), (10, 20.0, 1.0)]));
     let own = speed(&[(0, 0.0, 1.0), (20, 20.0, 2.0), (40, 60.0, 1.0)]);
     let made = composed_over(&own, &c, 0);

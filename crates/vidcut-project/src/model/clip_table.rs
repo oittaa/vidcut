@@ -7,10 +7,10 @@ use hashbrown::{DefaultHashBuilder, HashTable};
 
 use super::pages::Pages;
 use super::sequence::Sequence;
-use super::{Clip, ClipAudio, ClipId, ClipSource, Marker, Picture, TimelineId};
+use super::{Clip, ClipAudio, ClipId, ClipSource, Marker, Picture, Timed, TimelineId};
 use crate::shared::Shared;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ClipNo(u32);
 
 impl ClipNo {
@@ -24,7 +24,7 @@ pub struct RowNo(u32);
 
 #[derive(Debug, Clone, Copy)]
 pub struct OnRow<'a> {
-    pub clip: &'a Clip,
+    pub clip: Timed<&'a Clip>,
     pub row: RowNo,
 }
 
@@ -43,11 +43,11 @@ pub struct Placed {
 }
 
 impl Placed {
-    fn of(no: ClipNo, clip: &Clip) -> Self {
+    fn of(no: ClipNo, start: i64, clip: &Clip) -> Self {
         Self {
             no,
-            start: clip.start,
-            end: clip.end(),
+            start,
+            end: start + clip.duration,
         }
     }
 
@@ -57,6 +57,11 @@ impl Placed {
 
     pub fn end(&self) -> i64 {
         self.end
+    }
+
+    pub(crate) fn slide(&mut self, by: i64) {
+        self.start += by;
+        self.end += by;
     }
 }
 
@@ -130,21 +135,15 @@ impl ClipTable {
         self.slots as usize
     }
 
-    pub(crate) fn changed<'a>(&'a self, was: &'a Self) -> Vec<Changed<'a>> {
+    pub(crate) fn apart(&self, was: &Self) -> Vec<ClipNo> {
         let mut out = Vec::new();
         self.clips.each_apart(&was.clips, |no, now, was| {
-            let held = |slot: Option<&'a Slot>| match slot {
-                Some(Slot::Held(held)) => Some(OnRow {
-                    clip: &held.clip,
-                    row: held.row,
-                }),
+            let key = |slot: Option<&Slot>| match slot {
+                Some(Slot::Held(held)) => Some((Arc::as_ptr(&held.clip), held.row)),
                 _ => None,
             };
-            let (was, now) = (held(was), held(now));
-            let key = |x: Option<OnRow<'_>>| x.map(|x| (std::ptr::from_ref(x.clip), x.row));
             if key(was) != key(now) {
-                let no = ClipNo(no);
-                out.push(Changed { no, was, now });
+                out.push(ClipNo(no));
             }
         });
         out
@@ -155,14 +154,14 @@ impl ClipTable {
             true => 0,
             false => self.ids.len() * size_of::<ClipNo>(),
         };
-        ids + self.clips.bytes_apart(&was.clips) + self.changed(was).len() * size_of::<Clip>()
+        ids + self.clips.bytes_apart(&was.clips) + self.apart(was).len() * size_of::<Clip>()
     }
 
-    pub(crate) fn kept(&self, was: &Self, no: ClipNo) -> Option<&Clip> {
-        let (now, Some(Slot::Held(was))) = (self.held(no), was.clips.get(no.0)) else {
-            return None;
-        };
-        (Arc::ptr_eq(&now.clip, &was.clip) && now.row == was.row).then_some(&*now.clip)
+    pub(crate) fn held_by(&self, no: ClipNo) -> Option<(&Clip, RowNo)> {
+        match self.clips.get(no.0)? {
+            Slot::Held(held) => Some((&held.clip, held.row)),
+            Slot::Free(_) => None,
+        }
     }
 
     pub(crate) fn all(&self, id: ClipId) -> impl Iterator<Item = ClipNo> + '_ {
@@ -178,11 +177,9 @@ impl ClipTable {
         &self.held(no).clip
     }
 
-    pub(crate) fn at(&self, at: usize) -> Option<&Clip> {
-        match self.clips.get(u32::try_from(at).ok()?)? {
-            Slot::Held(held) => Some(&held.clip),
-            Slot::Free(_) => None,
-        }
+    pub(crate) fn no_at(&self, at: usize) -> Option<ClipNo> {
+        let no = ClipNo(u32::try_from(at).ok()?);
+        self.held_by(no).map(|_| no)
     }
 
     pub(crate) fn row_of(&self, no: ClipNo) -> RowNo {
@@ -201,17 +198,17 @@ impl ClipTable {
         self.shared.contains_key(&pair(a, b))
     }
 
-    pub(crate) fn put(&mut self, clip: Clip, row: RowNo) -> Placed {
+    pub(crate) fn put(&mut self, clip: Timed, row: RowNo) -> Placed {
         let no = self.free.unwrap_or(self.slots);
         match self.clips.get(no) {
             Some(Slot::Free(next)) => self.free = *next,
             _ => self.slots += 1,
         }
         let no = ClipNo(no);
-        let placed = Placed::of(no, &clip);
+        let placed = Placed::of(no, clip.start, &clip);
         let hash = self.hasher.hash_one(clip.id);
         let held = Held {
-            clip: Arc::new(clip),
+            clip: Arc::new(clip.clip),
             row,
             hash,
             link: None,
@@ -248,19 +245,14 @@ impl ClipTable {
         clips: &'a mut Sequence<Placed>,
         at: usize,
     ) -> ClipMut<'a> {
-        let no = clips.get(at).expect(HELD).no;
+        let placed = clips.get(at).expect(HELD);
         ClipMut {
             table: self,
             clips,
             at,
-            no,
+            no: placed.no,
+            start: placed.start,
         }
-    }
-
-    pub(crate) fn slide(&mut self, placed: &mut Placed, by: i64) {
-        Arc::make_mut(&mut self.held_mut(placed.no).clip).start += by;
-        placed.start += by;
-        placed.end += by;
     }
 
     pub(crate) fn lone(&self) -> Vec<ClipNo> {
@@ -491,6 +483,30 @@ pub struct ClipMut<'a> {
     clips: &'a mut Sequence<Placed>,
     at: usize,
     no: ClipNo,
+    pub start: i64,
+}
+
+impl ClipMut<'_> {
+    pub fn view(&self) -> Timed<&Clip> {
+        Timed {
+            start: self.start,
+            clip: self.table.get(self.no),
+        }
+    }
+
+    pub fn end(&self) -> i64 {
+        self.start + self.duration
+    }
+
+    pub fn move_head(&mut self, k: i64) {
+        self.start += k;
+        self.cut_head(k);
+    }
+
+    pub fn set(&mut self, c: Timed) {
+        self.start = c.start;
+        **self = c.clip;
+    }
 }
 
 impl Deref for ClipMut<'_> {
@@ -509,7 +525,7 @@ impl DerefMut for ClipMut<'_> {
 
 impl Drop for ClipMut<'_> {
     fn drop(&mut self) {
-        let now = Placed::of(self.no, self.table.get(self.no));
+        let now = Placed::of(self.no, self.start, self.table.get(self.no));
         if self.clips.get(self.at) != Some(now) {
             self.clips.set(self.at, now);
         }

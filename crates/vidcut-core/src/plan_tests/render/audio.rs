@@ -56,7 +56,7 @@ fn a_clip_after_a_cross_fades_cut_is_heard_at_its_share_through_it() {
     let p = cross_fade(&f, Some(ClipId::new(2)), Some(ClipId::new(4)), 2, 2);
     let t = p.track(&p.open_sheet(), "A1").unwrap();
     let fades = transitions::cross_fades(&p, t);
-    assert_eq!(transitions::heard_at(&fades, &t.clips[1], 49), Some(0.5));
+    assert_eq!(transitions::heard_at(&fades, t.clips.at(1), 49), Some(0.5));
 }
 
 #[test]

@@ -430,6 +430,10 @@ step "a clip plays one source"
 # Media, a timeline, a title, a generator or an adjustment is one ClipSource.
 no_field "fields that belong in ClipSource" crates/vidcut-project/src/model/clip.rs Clip 'media|compound|title|generator|adjustment|angle'
 
+step "a clip's start is kept once"
+# Only the track's list of placed clips keeps a clip's start.
+no_field "clip starts kept twice" crates/vidcut-project/src/model/clip.rs Clip start
+
 step "thread spawn and vidcut- naming"
 thread_err=$(
   LC_ALL=C xargs awk '

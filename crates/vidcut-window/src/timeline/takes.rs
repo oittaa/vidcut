@@ -72,7 +72,7 @@ impl Workspace {
             return;
         };
         let current = (p.clip(sheet_id, panel.clip))
-            .and_then(|c| c.takes.as_ref())
+            .and_then(|c| c.clip.takes.as_ref())
             .map(|t| t.current);
         if let (Some(n), Some(picked)) = (current, panel.picked)
             && n != picked
@@ -84,7 +84,9 @@ impl Workspace {
     pub(crate) fn take_clip_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         let edit = self.desk.page == Page::Edit;
         let one = match &self.snap.selection.clips[..] {
-            &[id] => self.project().and_then(|p| p.clip(sheet_id, id).cloned()),
+            &[id] => self
+                .project()
+                .and_then(|p| p.clip(sheet_id, id).map(|c| c.clip.clone())),
             _ => None,
         };
         let one = one.filter(|_| edit);
@@ -141,7 +143,7 @@ impl Workspace {
             return;
         };
         let takes = c.takes.as_ref().expect("a take selector");
-        let all = sources(c, takes);
+        let all = sources(&c, takes);
         let n = all.len();
         panel.picked = panel.picked.filter(|&i| (1..=n).contains(&i));
         let picked = panel.picked.unwrap_or(takes.current);

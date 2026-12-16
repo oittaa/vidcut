@@ -1,7 +1,7 @@
 use crate::error::{Error, Result};
 use crate::model::SheetId;
 use crate::model::{
-    Clip, Cue, Played, Project, SubtitleStyle, SubtitleTrack, TimelineId, TrackKind, Tracks,
+    Clip, Cue, Played, Project, SubtitleStyle, SubtitleTrack, Timed, TimelineId, TrackKind, Tracks,
 };
 use crate::nesting::{end_of, is_nested};
 use crate::time::Rational;
@@ -53,14 +53,14 @@ pub fn span<'a>(k: impl Into<Played<'a>>) -> (i64, i64) {
     )
 }
 
-pub fn map_cue(cue: &Cue, c: &Clip) -> Option<Cue> {
+pub fn map_cue(cue: &Cue, c: Timed<&Clip>) -> Option<Cue> {
     let (lo, hi) = (cue.start, cue.end());
     if hi <= lo {
         return None;
     }
     let mut y = cue.clone();
     if c.speed.is_some() {
-        let (k0, k1) = crate::pace::shown_between(c, lo, hi)?;
+        let (k0, k1) = crate::pace::shown_between(&c, lo, hi)?;
         let speed = c.pace().rate(0);
         let walked = c.source_at(c.start + k0) - cue.start;
         y.start = c.start + k0;
@@ -133,9 +133,9 @@ fn collect_subtitles(
             };
             let rates = crate::conform::Rates::new(k.sheet().fps, fps);
             let cut = crate::nesting::stretches(c, TrackKind::Audio);
-            let parts = match cut.is_empty() {
-                true => std::slice::from_ref(c),
-                false => cut.as_slice(),
+            let parts: Vec<Timed<&Clip>> = match cut.is_empty() {
+                true => vec![c],
+                false => cut.iter().map(Timed::view).collect(),
             };
             let mut inner = Vec::new();
             if is_nested(p, cid)
@@ -147,13 +147,13 @@ fn collect_subtitles(
                 }
             }
             let mut inner_tracks = k.contents().tracks.clone();
-            inner_tracks.retain(|n| crate::nesting::plays_track(k, c, n));
+            inner_tracks.retain(|n| crate::nesting::plays_track(k, &c, n));
             collect_subtitles(p, &inner_tracks, k.sheet().fps, depth - 1, &mut inner);
             for mut q in inner {
                 if let Some(r) = rates {
                     crate::conform::cue(&mut q, r);
                 }
-                for part in parts {
+                for &part in &parts {
                     if let Some(mapped) = map_cue(&q, part) {
                         out.push(mapped);
                     }

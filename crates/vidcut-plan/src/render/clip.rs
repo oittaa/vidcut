@@ -7,8 +7,8 @@ use vidcut_project::conform::{self, Rates};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::MediaId;
 use vidcut_project::model::{
-    Canvas, Clip, ClipId, Generator, Media, Node, Picture, Project, Retime, TimelineSpace, Tool,
-    TrackKind, upscale_of,
+    Canvas, Clip, ClipId, Generator, Media, Node, Picture, Project, Retime, Timed, TimelineSpace,
+    Tool, TrackKind, upscale_of,
 };
 use vidcut_project::shared::Shared;
 use vidcut_project::tape::TapeEntry;
@@ -74,6 +74,7 @@ pub fn lens_source(p: &Project, sheet_id: &SheetId, clip: ClipId) -> Result<Rend
 fn node_of<'a>(p: &'a Project, sheet_id: &SheetId, clip: ClipId, node: &str) -> Result<&'a Node> {
     p.clip(sheet_id, clip)
         .ok_or_else(|| Error::not_found(format!("no clip {clip}")))?
+        .clip
         .picture
         .as_ref()
         .and_then(|x| x.composition.as_ref())
@@ -101,8 +102,8 @@ fn alone(
     let c = p
         .clip(sheet_id, clip)
         .ok_or_else(|| Error::not_found(format!("no clip {clip}")))?
-        .clone();
-    let frames = vidcut_project::composition::Frames::of(p, &c);
+        .cloned();
+    let frames = vidcut_project::composition::Frames::of(p, c.view());
     let clock = &frames.clock;
     let mut alone = match c.is_adjustment() {
         true => near(p, sheet_id, (c.start, c.end())),
@@ -200,7 +201,7 @@ pub fn flatten_clip_with(
     let c = p
         .any_clip(sheet_id, clip)
         .ok_or_else(|| Error::not_found(format!("no clip {clip}")))?
-        .clone();
+        .cloned();
     let linked = c
         .link
         .into_iter()
@@ -340,8 +341,8 @@ pub fn sound_alone(p: &Project, sheet_id: &SheetId, clip: ClipId) -> Result<Rend
     let c = p
         .clip(sheet_id, clip)
         .ok_or_else(|| Error::not_found(format!("no clip {clip}")))?
-        .clone();
-    let parts: Vec<&Clip> = std::iter::once(c.id)
+        .cloned();
+    let parts: Vec<Timed<&Clip>> = std::iter::once(c.id)
         .chain(p.tied(sheet_id, c.id))
         .filter_map(|id| p.clip(sheet_id, id))
         .filter(|x| x.audio.is_some())

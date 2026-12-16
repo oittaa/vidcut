@@ -7,7 +7,7 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::clip_markers;
 use vidcut_project::lookup::index::{IndexRow, keywords, notes, source_timecode};
 use vidcut_project::model::{
-    Clip, ClipFilter, ClipId, Media, PictureTool, Project, TrackKind, TrackView, Transition,
+    Clip, ClipFilter, ClipId, Media, PictureTool, Project, Timed, TrackKind, TrackView, Transition,
 };
 use vidcut_project::preferences::IndexColumn;
 
@@ -37,7 +37,7 @@ pub fn rows(
             .collect(),
         _ => Vec::new(),
     };
-    let mut events: Vec<(TrackView<'_>, Option<&Clip>, Option<&Transition>, i64)> = Vec::new();
+    let mut events: Vec<(TrackView<'_>, _, Option<&Transition>, i64)> = Vec::new();
     for t in p.tracks(sheet_id) {
         for c in t.every_clip() {
             events.push((t, Some(c), None, c.start));
@@ -85,9 +85,15 @@ fn keeps_transitions(t: TrackView<'_>, f: &IndexFilter) -> bool {
     }
 }
 
-fn admits(p: &Project, t: TrackView<'_>, c: &Clip, f: &IndexFilter, gone: &[MediaId]) -> bool {
-    let picture = c.picture.as_ref();
-    let media = p.clip_media(c);
+fn admits(
+    p: &Project,
+    t: TrackView<'_>,
+    c: Timed<&Clip>,
+    f: &IndexFilter,
+    gone: &[MediaId],
+) -> bool {
+    let picture = c.clip.picture.as_ref();
+    let media = p.clip_media(&c);
     let filtered = |x: ClipFilter| super::clip_filter::admits(p, c, &x);
     match f {
         IndexFilter::All => true,
@@ -105,7 +111,7 @@ fn admits(p: &Project, t: TrackView<'_>, c: &Clip, f: &IndexFilter, gone: &[Medi
         IndexFilter::ThroughEdits => through(t, c),
         IndexFilter::Offline => {
             c.is_offline()
-                || !gone.is_empty() && p.files_played([c]).iter().any(|id| gone.contains(id))
+                || !gone.is_empty() && p.files_played([c.clip]).iter().any(|id| gone.contains(id))
         }
         IndexFilter::Speed => {
             c.is_frozen()
@@ -122,26 +128,26 @@ fn admits(p: &Project, t: TrackView<'_>, c: &Clip, f: &IndexFilter, gone: &[Medi
     }
 }
 
-fn through(t: TrackView<'_>, c: &Clip) -> bool {
+fn through(t: TrackView<'_>, c: Timed<&Clip>) -> bool {
     let Some(i) = t.index_of(c.id) else {
         return false;
     };
     let before = i
         .checked_sub(1)
-        .is_some_and(|b| super::joined(t, &t.clips[b], c).is_some());
+        .is_some_and(|b| super::joined(t, t.clips.at(b), c).is_some());
     let after = (t.clips.get(i + 1)).is_some_and(|n| super::joined(t, c, n).is_some());
     before || after
 }
 
 fn transition_span(t: TrackView<'_>, x: &Transition) -> Option<(i64, i64)> {
-    let end_of = |id: ClipId| t.clip(id).map(Clip::end);
+    let end_of = |id: ClipId| t.clip(id).map(|c| c.end());
     let start_of = |id: ClipId| t.clip(id).map(|c| c.start);
     let cut = (x.from.and_then(end_of)).or_else(|| x.to.and_then(start_of))?;
     Some((cut - x.before, cut + x.after))
 }
 
-fn clip_row(p: &Project, sheet_id: &SheetId, t: TrackView<'_>, c: &Clip) -> IndexRow {
-    let m = p.clip_media(c);
+fn clip_row(p: &Project, sheet_id: &SheetId, t: TrackView<'_>, c: Timed<&Clip>) -> IndexRow {
+    let m = p.clip_media(&c);
     let record_in = p.timecode(c.start);
     let record_out = p.timecode(c.end());
     let record_duration = p.length_timecode(c.duration);
@@ -177,10 +183,10 @@ fn clip_row(p: &Project, sheet_id: &SheetId, t: TrackView<'_>, c: &Clip) -> Inde
             .unwrap_or_default();
         let fps = format!("{:.3}", m.rate(p.fps()).as_f64());
         (
-            source_timecode(p, c, lo),
-            source_timecode(p, c, hi),
-            source_timecode(p, c, 0),
-            source_timecode(p, c, length),
+            source_timecode(p, &c, lo),
+            source_timecode(p, &c, hi),
+            source_timecode(p, &c, 0),
+            source_timecode(p, &c, length),
             p.length_timecode(length),
             codec,
             fps,
@@ -189,8 +195,8 @@ fn clip_row(p: &Project, sheet_id: &SheetId, t: TrackView<'_>, c: &Clip) -> Inde
     } else if c.compound().is_some() {
         let (lo, hi) = c.shown();
         (
-            source_timecode(p, c, lo),
-            source_timecode(p, c, hi),
+            source_timecode(p, &c, lo),
+            source_timecode(p, &c, hi),
             String::new(),
             String::new(),
             String::new(),
@@ -221,7 +227,7 @@ fn clip_row(p: &Project, sheet_id: &SheetId, t: TrackView<'_>, c: &Clip) -> Inde
         record_duration,
         record_in,
         record_out,
-        name: p.clip_name(c).unwrap_or_default(),
+        name: p.clip_name(&c).unwrap_or_default(),
         source_start,
         source_end,
         source_duration,
@@ -235,8 +241,8 @@ fn clip_row(p: &Project, sheet_id: &SheetId, t: TrackView<'_>, c: &Clip) -> Inde
     }
 }
 
-fn colors(p: &Project, c: &Clip) -> String {
-    let flags = (p.clip_media(c).into_iter()).flat_map(|m| m.flags.iter());
+fn colors(p: &Project, c: Timed<&Clip>) -> String {
+    let flags = (p.clip_media(&c).into_iter()).flat_map(|m| m.flags.iter());
     let mut out: Vec<&str> = Vec::new();
     for color in flags.chain(clip_markers::shown(p, c).map(|k| &k.color)) {
         if !out.contains(&color.as_str()) {
