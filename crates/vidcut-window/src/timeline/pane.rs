@@ -86,7 +86,10 @@ impl Workspace {
     pub(crate) fn shown_project(&mut self) -> Option<Arc<Project>> {
         let p = self.project_shared()?;
         if let Some(s) = &self.timeline.sent_trim {
-            if p.rev < s.until && s.since.elapsed() < std::time::Duration::from_secs(1) {
+            if p.rev < s.until
+                && s.since.elapsed() < std::time::Duration::from_secs(1)
+                && s.project.open_sheet() == p.open_sheet()
+            {
                 return Some(s.project.clone());
             }
             self.timeline.sent_trim = None;
@@ -162,7 +165,7 @@ impl Workspace {
         let hbar = self.scrollbar_height();
         let hbar = if hbar > 0.0 { hbar + 2.0 } else { 0.0 };
         Some(
-            tracks_least(&p, &p.open_sheet(), one)
+            tracks_least(&p, sheet_id, one)
                 + bar
                 + hbar
                 + if tray > 0.0 { tray + TRAY_GAP } else { 0.0 },
@@ -502,7 +505,7 @@ impl Workspace {
             paired: self.paired_rows(),
         };
         let linked = self.linked_selection();
-        let mut stage = board.stage(sheet_id, ui.ctx(), 0, &shown, linked, look.wave.style);
+        let mut stage = board.stage(drawn_sheet, ui.ctx(), 0, &shown, linked, look.wave.style);
         let typing: Vec<(&str, &str)> = self.text.typed_cues().collect();
         if !one {
             profiling::scope!("overview");
@@ -590,7 +593,7 @@ impl Workspace {
                 smart::flash(&painter, &layout.upper, &upper_scale, s);
             }
             self.paint_edit_selection(
-                sheet_id,
+                (sheet_id, drawn_sheet),
                 ui.ctx(),
                 &painter,
                 &layout.upper,
@@ -734,7 +737,7 @@ impl Workspace {
             }
             self.paint_gap(&painter, &layout.lower, &lower_scale, drawn, drawn_sheet);
             self.paint_edit_selection(
-                sheet_id,
+                (sheet_id, drawn_sheet),
                 ui.ctx(),
                 &painter,
                 &layout.lower,

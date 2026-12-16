@@ -757,10 +757,10 @@ fn project_inside(p: &Project, t: TrackView<'_>, c: &Clip) -> Result<Option<Proj
         *inner.tracks_mut(&inner.open_sheet()) = tracks;
         return Ok(Some(inner));
     }
-    inner.compound_path.clear();
-    if inner.place_timeline() == Some(k.id()) {
+    if p.place_timeline() == Some(k.id()) {
         return Ok(None);
     }
+    inner.compound_path.clear();
     let timelines: HashSet<String> = inner.timelines.iter().map(|t| t.id.clone()).collect();
     inner.compounds.retain(|k| !timelines.contains(&k.id));
     inner.open_timeline(k.id())?;

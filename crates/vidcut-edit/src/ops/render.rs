@@ -1,5 +1,4 @@
 use serde_json::{Value, json};
-use vidcut_project::model::SheetId;
 
 use vidcut_commands::{ExportCommand, Request};
 use vidcut_project::error::{Error, Result};
@@ -135,7 +134,6 @@ fn clear_status(p: &mut Project, jobs: Option<&[String]>) -> Result<()> {
 
 pub(crate) fn ended(
     p: &mut Project,
-    sheet_id: &SheetId,
     job: &str,
     status: RenderStatus,
     rendered_clips: &[ClipId],
@@ -143,11 +141,11 @@ pub(crate) fn ended(
     let i = find(p, job)?;
     let timeline = p.queue[i].timeline.clone();
     p.queue[i].status = Some(status);
-    super::clip_filter::mark_rendered(p, sheet_id, &timeline, rendered_clips);
+    super::clip_filter::mark_rendered(p, &timeline, rendered_clips);
     Ok(())
 }
 
-pub fn change(p: &mut Project, sheet_id: &SheetId, request: &Request) -> Result<Value> {
+pub fn change(p: &mut Project, request: &Request) -> Result<Value> {
     Ok(match request {
         Request::Export(ExportCommand::RenderAdd(export)) => {
             json!({ "id": add(p, export.clone())? })
@@ -177,7 +175,7 @@ pub fn change(p: &mut Project, sheet_id: &SheetId, request: &Request) -> Result<
             status,
             rendered_clips,
         }) => {
-            ended(p, sheet_id, job, status.clone(), rendered_clips)?;
+            ended(p, job, status.clone(), rendered_clips)?;
             Value::Null
         }
         other => {

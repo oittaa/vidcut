@@ -1054,8 +1054,8 @@ pub(super) fn track_remake(
     let lo = ours.iter().map(|m| m.frame).chain([from]).min()?;
     let hi = ours.iter().map(|m| m.frame).chain([from]).max()?;
     let wide = widened(p, sheet_id, *id, (lo, hi))?;
-    let c = wide.clip(&wide.open_sheet(), *id)?;
-    let plan = mask_track_plan(&wide, &wide.open_sheet(), of, n, (c.start, c.end())).ok()?;
+    let c = wide.clip(sheet_id, *id)?;
+    let plan = mask_track_plan(&wide, sheet_id, of, n, (c.start, c.end())).ok()?;
     let subjects = ops::grade_masks::clicked_subjects(mask, from);
     let clicked: Vec<Vec<vidcut_project::masks::Point>> = (subjects.iter())
         .map(|s| ops::grade_masks::points(mask, from, *s))

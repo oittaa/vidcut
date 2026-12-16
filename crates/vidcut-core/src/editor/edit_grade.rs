@@ -129,7 +129,8 @@ pub(super) fn try_edit(
                 node_change,
                 change,
             }) => {
-                let of = targets_of(p, sheet_id, target, playhead)?;
+                let (sheet, of) = targets_of(p, sheet_id, target, playhead)?;
+                let sheet_id = &sheet;
                 let at = time_or_playhead(p, sheet_id, at.as_ref(), playhead)?;
                 ops::grade::set(
                     p,
@@ -167,7 +168,9 @@ pub(super) fn try_edit(
                             "the `sizing` palette takes only `clips` and `at`",
                         ));
                     }
-                    let of = grades_of(p, sheet_id, &target.clips, (false, None, None), playhead)?;
+                    let (sheet, of) =
+                        grades_of(p, sheet_id, &target.clips, (false, None, None), playhead)?;
+                    let sheet_id = &sheet;
                     let at = time_or_playhead(p, sheet_id, at.as_ref(), playhead)?;
                     for one in &of {
                         if let lookup::grade::GradeOf::Clip(id, _) = one {
@@ -193,11 +196,14 @@ pub(super) fn try_edit(
                             "`all_layers` goes alone: not with `timeline`, `group`, `node`, `keep_nodes`, `layer` or `auto_color`",
                         ));
                     }
-                    let of = grades_of(p, sheet_id, &target.clips, (false, None, None), playhead)?;
+                    let (sheet, of) =
+                        grades_of(p, sheet_id, &target.clips, (false, None, None), playhead)?;
+                    let sheet_id = &sheet;
                     ops::grade::clear_layers(p, sheet_id, &of)?;
                     return Ok(Value::Null);
                 }
-                let of = targets_of(p, sheet_id, target, playhead)?;
+                let (sheet, of) = targets_of(p, sheet_id, target, playhead)?;
+                let sheet_id = &sheet;
                 let at = time_or_playhead(p, sheet_id, at.as_ref(), playhead)?;
                 match auto_color {
                     true => {
@@ -216,7 +222,8 @@ pub(super) fn try_edit(
                 color,
                 points,
             }) => {
-                let of = targets_of(p, sheet_id, target, playhead)?;
+                let (sheet, of) = targets_of(p, sheet_id, target, playhead)?;
+                let sheet_id = &sheet;
                 let lights = env.printer_lights();
                 let at = time_or_playhead(p, sheet_id, at.as_ref(), playhead)?;
                 let n = (node.unwrap_or(1), at);
@@ -342,7 +349,7 @@ pub(super) fn try_edit(
                 let t = time_or_playhead(p, sheet_id, at.as_ref(), playhead)?.ok_or_else(|| {
                     Error::usage("gallery.grab needs `at` (--at): there is no playhead")
                 })?;
-                need_timeline(p, sheet_id)?;
+                let sheet_id = &need_timeline(p, sheet_id)?;
                 ops::gallery::open_timeline(p)?;
                 let (to, to_pg) = match (album, memory) {
                     (Some(_), Some(_)) => {
@@ -688,7 +695,8 @@ pub(super) fn try_edit(
                 settings,
                 fps,
             }) => {
-                let of = targets_of(p, sheet_id, target, playhead)?;
+                let (sheet, of) = targets_of(p, sheet_id, target, playhead)?;
+                let sheet_id = &sheet;
                 let settings = settings
                     .clone()
                     .ok_or_else(|| Error::usage("give `settings`: the clipboard has no node"))?;

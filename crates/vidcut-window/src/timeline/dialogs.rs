@@ -756,7 +756,7 @@ impl Workspace {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn paint_edit_selection(
         &self,
-        sheet_id: &SheetId,
+        (sheet_id, drawn_sheet): (&SheetId, &SheetId),
         ctx: &egui::Context,
         painter: &egui::Painter,
         rows: &Rows,
@@ -772,15 +772,15 @@ impl Workspace {
         let stopped = self.dynamic_stopped(sheet_id).is_some();
         let glow = paint::pulse(ctx.input(|i| i.time));
         for e in edits {
-            let at = edits::Cut::of(p, sheet_id, &e)
-                .and_then(|c| c.at(drawn, sheet_id))
+            let at = edits::Cut::of(p, drawn_sheet, &e)
+                .and_then(|c| c.at(drawn, drawn_sheet))
                 .unwrap_or(e.at);
             self.paint_edit(
                 painter,
                 rows,
                 scale,
                 drawn,
-                sheet_id,
+                drawn_sheet,
                 (e, at),
                 (stopped, glow, reach),
             );

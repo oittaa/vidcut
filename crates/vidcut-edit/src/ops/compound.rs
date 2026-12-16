@@ -294,14 +294,10 @@ pub fn set_marks(
     let k = p
         .pooled_compound(id)
         .ok_or_else(|| Error::not_found(format!("no compound clip {id}")))?;
-    let open = p.place_compound() == Some(id);
     let frames = length(p, sheet_id, k);
     let held = k.contents().marks;
     let marks = super::merged_marks(held, part, mark_in, mark_out, frames, &k.name)?;
-    match open {
-        true => *p.marks_mut(sheet_id) = marks.clone(),
-        false => p.compound_mut(id).expect("found above").sheet.marks = marks.clone(),
-    }
+    p.compound_mut(id).expect("found above").sheet.marks = marks.clone();
     Ok(marks)
 }
 

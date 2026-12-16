@@ -1861,7 +1861,6 @@ pub fn mark_clip(
 
 pub fn mark_clip_timeline(
     p: &mut Project,
-    sheet_id: &SheetId,
     id: &str,
     at: i64,
     auto_select: bool,
@@ -1882,7 +1881,7 @@ pub fn mark_clip_timeline(
             Error::invalid(format!("no clip or gap under {tc}"))
         })?
     };
-    timelines::set_marks(p, sheet_id, id, None, Some(Some(a)), Some(Some(b)))
+    timelines::set_marks(p, id, None, Some(Some(a)), Some(Some(b)))
 }
 
 pub fn delete_gaps(p: &mut Project, sheet_id: &SheetId) -> Result<Vec<(i64, i64)>> {
@@ -3593,8 +3592,7 @@ pub fn set_marks(
         }
     }
     *p.marks_mut(sheet_id) = marks;
-    if p.compound_path.is_empty()
-        && let Some(t) = p.timeline_mut()
+    if let Some(t) = p.timeline_of_mut(sheet_id)
         && t.render == vidcut_project::model::RenderRange::Filtered
     {
         t.render = vidcut_project::model::RenderRange::InOut;

@@ -337,10 +337,20 @@ step "code that reads tracks names its timeline"
 # The project hands out tracks, marks, markers and subtitles only for a SheetId.
 sheet_err=$(
   awk '
-    /^impl Project \{/ { t = 1; next }
+    FNR == 1 { t = 0; sig = "" }
+    /^impl Project \{/ { t = 1; seen = 1; next }
     t && /^\}/ { t = 0 }
-    t && /fn (tracks|tracks_mut|marks|marks_mut|markers|markers_mut|subtitles|subtitles_mut|contents)\(&(mut )?self\)/ { printf "%s:%d: %s\n", FILENAME, FNR, $0 }
-  ' crates/vidcut-project/src/model/project.rs
+    t && sig == "" && /fn (tracks|tracks_mut|marks|marks_mut|markers|markers_mut|subtitles|subtitles_mut|contents)(<[^>]*>)?\(/ { sig = " "; at = FNR }
+    sig != "" { sig = sig $0 }
+    sig != "" && /(\{|;) *$/ {
+      if (sig ~ /SheetId/) { named++ } else { printf "%s:%d: %s\n", FILENAME, at, sig }
+      sig = ""
+    }
+    END {
+      if (!seen) print "crates/vidcut-project/src/model: no impl Project"
+      if (!named) print "crates/vidcut-project/src/model: no track accessor that takes a SheetId"
+    }
+  ' crates/vidcut-project/src/model/*.rs
 )
 if [[ -n "$sheet_err" ]]; then
   echo "tracks read from the open timeline without naming it:" >&2

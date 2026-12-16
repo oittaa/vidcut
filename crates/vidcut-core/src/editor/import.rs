@@ -1307,8 +1307,7 @@ pub(super) fn import_timeline(
         ops::timelines::free_name(p, &new_name, None)?;
     }
     let source = t.project.take();
-    let wanted =
-        (source.as_ref()).map(|s| wanted_media(s, sheet_id, &t, mode == ImportMode::Media));
+    let wanted = (source.as_ref()).map(|s| wanted_media(s, &t, mode == ImportMode::Media));
     if mode == ImportMode::Compound {
         let warnings = std::mem::take(&mut t.warnings);
         t = otio::import(&otio::as_compound(&doc, &name)?, base)?;
@@ -1544,12 +1543,7 @@ fn own_file<'a>(from: &'a Project, c: &otio::ImportedClip) -> Option<&'a Media> 
     (from.clip_media(&c.clip)).filter(|m| c.own && same_file(&c.media, m))
 }
 
-fn wanted_media<'a>(
-    from: &'a Project,
-    sheet_id: &SheetId,
-    t: &otio::Imported,
-    all: bool,
-) -> HashSet<&'a str> {
+fn wanted_media<'a>(from: &'a Project, t: &otio::Imported, all: bool) -> HashSet<&'a str> {
     let mut moved: HashSet<&str> = HashSet::new();
     let mut clips: Vec<Clip> = Vec::new();
     for c in t.clips.iter().filter(|c| c.own) {
@@ -1574,7 +1568,7 @@ fn wanted_media<'a>(
         clips.push(clip);
     }
     let clips: Vec<&Clip> = clips.iter().collect();
-    let held = otio::pool_of(from, sheet_id, &clips, None);
+    let held = otio::pool_of(from, &from.open_sheet(), &clips, None);
     (from.media.iter().map(|m| m.id.as_str()))
         .filter(|id| held.contains(*id) || all && !moved.contains(id))
         .collect()

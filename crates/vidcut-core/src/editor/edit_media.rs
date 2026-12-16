@@ -407,7 +407,7 @@ pub(super) fn try_edit(
                         ops::compound::set_marks(p, sheet_id, id, *part, i.map(Some), o.map(Some))?
                     }
                     MarkTarget::Timeline(id) => {
-                        ops::timelines::set_marks(p, sheet_id, id, *part, i.map(Some), o.map(Some))?
+                        ops::timelines::set_marks(p, id, *part, i.map(Some), o.map(Some))?
                     }
                     MarkTarget::Media => {
                         ops::set_media_marks(p, media, *part, i.map(Some), o.map(Some))?;
@@ -427,7 +427,7 @@ pub(super) fn try_edit(
                         ops::compound::set_marks(p, sheet_id, &id, *part, Some(None), Some(None))?;
                     }
                     MarkTarget::Timeline(id) => {
-                        ops::timelines::set_marks(p, sheet_id, &id, *part, Some(None), Some(None))?;
+                        ops::timelines::set_marks(p, &id, *part, Some(None), Some(None))?;
                     }
                     MarkTarget::Media => {
                         ops::set_media_marks(p, media, *part, Some(None), Some(None))?

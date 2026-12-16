@@ -749,7 +749,7 @@ impl Workspace {
             return Err("The viewer does not show the timeline".into());
         }
         let at = self.snap.player(crate::bridge::PlayerId::Timeline).position;
-        let shown: Vec<(ClipId, Title)> = showing(&p, &p.open_sheet(), at)
+        let shown: Vec<(ClipId, Title)> = showing(&p, sheet_id, at)
             .into_iter()
             .map(|(c, t)| (c.id, t))
             .collect();

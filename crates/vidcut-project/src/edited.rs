@@ -63,36 +63,34 @@ pub fn tracks(p: &Project) -> impl Iterator<Item = (Held, &Tracks)> {
     contents(p).map(|(held, _, s)| (held, s.tracks))
 }
 
-pub fn each_closed(
-    p: &Project,
-    sheet_id: &SheetId,
-    mut see: impl FnMut(Of<'_>, &Project, &SheetId),
-) {
-    let open = sheet_id.of();
-    let closed: Vec<Of<'_>> = (contents(p).filter_map(|(_, of, _)| of))
-        .filter(|of| Some(*of) != open)
+pub fn each_closed(p: &Project, sheet_id: &SheetId, mut see: impl FnMut(&Project, &SheetId)) {
+    let draft = p.timelines.is_empty().then_some(SheetId::Draft);
+    let closed: Vec<SheetId> = (draft.into_iter())
+        .chain(contents(p).filter_map(|(_, of, _)| Some(of?.sheet_id())))
+        .filter(|s| s != sheet_id)
         .collect();
     if closed.is_empty() {
         return;
     }
     let mut q = p.clone();
-    for of in closed {
-        match of {
-            Of::Timeline(id) => {
+    for s in &closed {
+        match s {
+            SheetId::Draft => q.compound_path.clear(),
+            SheetId::Timeline(id) => {
                 q.compound_path.clear();
                 q.recent.retain(|r| r != id);
-                q.recent.insert(0, id.to_string());
+                q.recent.insert(0, id.clone());
             }
-            Of::Compound(id) => {
+            SheetId::Compound(id) => {
                 q.compound_path = vec![OpenCompound {
-                    compound: id.to_string(),
+                    compound: id.clone(),
                     target: CompoundTarget::Pooled {
-                        compound: id.to_string(),
+                        compound: id.clone(),
                     },
                 }];
             }
         }
-        see(of, &q, &of.sheet_id());
+        see(&q, s);
     }
 }
 

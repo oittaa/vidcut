@@ -32,6 +32,7 @@ enum Of {
 
 struct Kept {
     project: Arc<Project>,
+    sheet: SheetId,
     of: Of,
     plan: RenderPlan,
 }
@@ -70,7 +71,7 @@ impl Cells {
     fn planned(
         &mut self,
         i: usize,
-        p: &Arc<Project>,
+        (p, sheet_id): (&Arc<Project>, &SheetId),
         of: Of,
         plan: impl FnOnce() -> Option<RenderPlan>,
     ) -> Option<&Kept> {
@@ -79,10 +80,11 @@ impl Cells {
         }
         let held = self.kept[i]
             .as_ref()
-            .is_some_and(|k| Arc::ptr_eq(&k.project, p) && k.of == of);
+            .is_some_and(|k| Arc::ptr_eq(&k.project, p) && k.sheet == *sheet_id && k.of == of);
         if !held {
             self.kept[i] = plan().map(|plan| Kept {
                 project: p.clone(),
+                sheet: sheet_id.clone(),
                 of,
                 plan,
             });
@@ -300,7 +302,7 @@ impl vidcut_bridge::Cells for Cells {
         (clip, node): (ClipId, &str),
     ) -> Option<(u32, u32)> {
         let of = Of::Node(clip, node.to_string());
-        let kept = self.planned(i, p, of, || {
+        let kept = self.planned(i, (p, sheet_id), of, || {
             vidcut_plan::render::node_output(p, sheet_id, clip, node).ok()
         })?;
         Some((kept.plan.width, kept.plan.height))
@@ -325,7 +327,7 @@ impl vidcut_bridge::Cells for Cells {
         (at, overlay): (i64, Option<(ClipId, u32)>),
         look: CellLook,
     ) -> CellFrame {
-        let planned = self.planned(i, p, Of::Frame(at), || {
+        let planned = self.planned(i, (p, sheet_id), Of::Frame(at), || {
             vidcut_plan::render::flatten_video(p, sheet_id, at, at + 1).ok()
         });
         if planned.is_none() {
