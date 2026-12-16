@@ -1,4 +1,5 @@
 use std::path::Path;
+use vidcut_project::model::SheetId;
 use vidcut_project::threads::Work;
 
 use serde_json::{Value, json};
@@ -32,8 +33,10 @@ fn is_shot(piece: &VideoPiece) -> bool {
         })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn render(
     p: &Project,
+    sheet_id: &SheetId,
     out: &Path,
     columns: u32,
     width: u32,
@@ -41,15 +44,15 @@ pub(crate) fn render(
     range: Option<&RangeSpec>,
     playhead: Option<i64>,
 ) -> Result<Value> {
-    let ctx = p.time_context(playhead);
+    let ctx = p.time_context(sheet_id, playhead);
     let (a, b) = match range {
         Some(r) => ctx.range(r)?,
-        None => (0, p.end()),
+        None => (0, p.end(sheet_id)),
     };
     if b <= a {
         return Err(Error::invalid("the storyboard's range is empty"));
     }
-    let plan = render::flatten_video(p, a, b)?;
+    let plan = render::flatten_video(p, sheet_id, a, b)?;
     let finish = Finish {
         lut: plan.output_lut.as_deref(),
         grade: plan.timeline_grade.as_ref(),
@@ -127,7 +130,7 @@ pub(crate) fn render(
             canvas[dst..dst + w * 4].copy_from_slice(&rgba[row * w * 4..(row + 1) * w * 4]);
         }
         let tc = p.timecode(cell.frame);
-        let clip = shown_clip(p, cell.frame);
+        let clip = shown_clip(p, sheet_id, cell.frame);
         let label = match &clip {
             Some((id, track)) if track != "V1" => format!("{tc} {id} {track}"),
             Some((id, _)) => format!("{tc} {id}"),
@@ -210,8 +213,8 @@ fn from_av(e: vidcut_media::error::Error) -> Error {
     }
 }
 
-fn shown_clip(p: &Project, frame: i64) -> Option<(ClipId, String)> {
-    p.tracks()
+fn shown_clip(p: &Project, sheet_id: &SheetId, frame: i64) -> Option<(ClipId, String)> {
+    p.tracks(sheet_id)
         .iter()
         .rev()
         .filter(|t| t.kind == TrackKind::Video && t.video_enabled)

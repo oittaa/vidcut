@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use vidcut_project::model::SheetId;
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -387,23 +388,29 @@ fn clips_for(files: Files, tracks: &Tracks) -> Vec<&Clip> {
     }
 }
 
-pub fn used_media(p: &Project, span: Option<(i64, i64)>) -> Vec<String> {
-    media_for(p, Files::Held, span)
+pub fn used_media(p: &Project, sheet_id: &SheetId, span: Option<(i64, i64)>) -> Vec<String> {
+    media_for(p, sheet_id, Files::Held, span)
 }
 
-pub fn played_media(p: &Project, span: Option<(i64, i64)>) -> Vec<String> {
-    media_for(p, Files::Played, span)
+pub fn played_media(p: &Project, sheet_id: &SheetId, span: Option<(i64, i64)>) -> Vec<String> {
+    media_for(p, sheet_id, Files::Played, span)
 }
 
-fn media_for(p: &Project, files: Files, span: Option<(i64, i64)>) -> Vec<String> {
-    let (a, b) = span.unwrap_or((0, p.end()));
-    let mut clips = clips_for(files, p.tracks());
+fn media_for(
+    p: &Project,
+    sheet_id: &SheetId,
+    files: Files,
+    span: Option<(i64, i64)>,
+) -> Vec<String> {
+    let (a, b) = span.unwrap_or((0, p.end(sheet_id)));
+    let mut clips = clips_for(files, p.tracks(sheet_id));
     clips.retain(|c| exported(c, a, b));
-    files_of(p, files, &clips, span)
+    files_of(p, sheet_id, files, &clips, span)
 }
 
 fn files_of<'a>(
     p: &'a Project,
+    sheet_id: &SheetId,
     files: Files,
     clips: &[&'a Clip],
     span: Option<(i64, i64)>,
@@ -413,7 +420,7 @@ fn files_of<'a>(
     for c in clips {
         collect_clip_fonts(p, c, files, &mut families, &mut seen);
     }
-    for st in p.subtitles().iter() {
+    for st in p.subtitles(sheet_id).iter() {
         collect_subtitle_track_fonts(st, span, &mut families);
     }
     let named = |m: &&Media| {
@@ -440,10 +447,13 @@ fn files_of<'a>(
 
 pub(crate) fn pool_of<'a>(
     p: &'a Project,
+    sheet_id: &SheetId,
     clips: &[&'a Clip],
     span: Option<(i64, i64)>,
 ) -> HashSet<String> {
-    let mut pool: HashSet<String> = files_of(p, Files::Held, clips, span).into_iter().collect();
+    let mut pool: HashSet<String> = files_of(p, sheet_id, Files::Held, clips, span)
+        .into_iter()
+        .collect();
     let owners: Vec<String> = (p.media.iter().filter(|m| pool.contains(&m.id)))
         .filter_map(|m| m.matte.as_ref()?.of.clone())
         .collect();
@@ -752,40 +762,53 @@ fn with_speed(c: &Clip, end: Option<i64>, fps: f64, mut effects: Vec<Value>) -> 
 #[cfg(test)]
 pub(crate) fn export(
     p: &Project,
+    sheet_id: &SheetId,
     name: &str,
     span: Option<(i64, i64)>,
     locations: Locations,
 ) -> Result<Value> {
-    export_drawn(p, name, span, locations, &|_| titles::Drawn::default())
+    export_drawn(p, sheet_id, name, span, locations, &|_| {
+        titles::Drawn::default()
+    })
 }
 
 pub fn export_drawn(
     p: &Project,
+    sheet_id: &SheetId,
     name: &str,
     span: Option<(i64, i64)>,
     locations: Locations,
     drawn: &dyn Fn(&Title) -> titles::Drawn,
 ) -> Result<Value> {
-    export_with(p, name, span, locations, drawn, &mut HashMap::new())
+    export_with(
+        p,
+        sheet_id,
+        name,
+        span,
+        locations,
+        drawn,
+        &mut HashMap::new(),
+    )
 }
 
 fn export_with(
     p: &Project,
+    sheet_id: &SheetId,
     name: &str,
     span: Option<(i64, i64)>,
     locations: Locations,
     drawn: &dyn Fn(&Title) -> titles::Drawn,
     stacks: &mut HashMap<String, Value>,
 ) -> Result<Value> {
-    let (a, b) = span.unwrap_or((0, p.end()));
+    let (a, b) = span.unwrap_or((0, p.end(sheet_id)));
     if b <= a {
         return Err(Error::invalid("nothing to export: the range is empty"));
     }
     let project = match span {
-        None if p.compound_path.is_empty() => whole(p, locations),
-        _ => part(p, name, (a, b), locations)?,
+        None if p.compound_path.is_empty() => whole(p, sheet_id, locations),
+        _ => part(p, sheet_id, name, (a, b), locations)?,
     };
-    let tracks = tracks_of(p, (a, b), span, locations, drawn, stacks)?;
+    let tracks = tracks_of(p, sheet_id, (a, b), span, locations, drawn, stacks)?;
     let ours = json!({ "fps": p.fps(), "project": project });
     Ok(with(
         json!({
@@ -806,11 +829,11 @@ fn export_with(
     ))
 }
 
-fn whole(p: &Project, locations: Locations) -> Project {
+fn whole(p: &Project, sheet_id: &SheetId, locations: Locations) -> Project {
     let mut out = p.clone();
     (out.rev, out.edited) = (0, None);
-    *out.tracks_mut() = Tracks::default();
-    out.markers_mut().clear();
+    *out.tracks_mut(sheet_id) = Tracks::default();
+    out.markers_mut(sheet_id).clear();
     out.media
         .iter_mut()
         .for_each(|m| *m = written(m, locations));
@@ -820,13 +843,19 @@ fn whole(p: &Project, locations: Locations) -> Project {
     out
 }
 
-fn part(p: &Project, name: &str, (a, b): (i64, i64), locations: Locations) -> Result<Project> {
-    let clips: Vec<&Clip> = (p.tracks().iter())
+fn part(
+    p: &Project,
+    sheet_id: &SheetId,
+    name: &str,
+    (a, b): (i64, i64),
+    locations: Locations,
+) -> Result<Project> {
+    let clips: Vec<&Clip> = (p.tracks(sheet_id).iter())
         .flat_map(TrackView::every_clip)
         .filter(|c| exported(c, a, b))
         .collect();
     let compounds = p.compounds_held(clips.iter().copied());
-    let pool = pool_of(p, &clips, Some((a, b)));
+    let pool = pool_of(p, sheet_id, &clips, Some((a, b)));
     let inner = (compounds.iter())
         .filter_map(|id| p.played(id))
         .flat_map(|k| k.contents().tracks.iter().flat_map(TrackView::every_clip));
@@ -879,10 +908,10 @@ fn part(p: &Project, name: &str, (a, b): (i64, i64), locations: Locations) -> Re
         nested_end: None,
         offline_ref: p.offline_ref().cloned(),
         sheet: Sheet {
-            marks: p.marks().within((a, b)),
+            marks: p.marks(sheet_id).within((a, b)),
             ..Sheet::new(f.fps, f.drop_frame, p.start_tc() + a, Tracks::default())
         },
-        subtitles: vidcut_edit::ops::subtitles::within(p.subtitles(), (a, b)),
+        subtitles: vidcut_edit::ops::subtitles::within(p.subtitles(sheet_id), (a, b)),
     };
     let timelines: Vec<Timeline> = std::iter::once(timeline)
         .chain(nested.into_iter().cloned())
@@ -919,18 +948,19 @@ fn part(p: &Project, name: &str, (a, b): (i64, i64), locations: Locations) -> Re
 
 fn tracks_of(
     p: &Project,
+    sheet_id: &SheetId,
     (a, b): (i64, i64),
     span: Option<(i64, i64)>,
     locations: Locations,
     drawn: &dyn Fn(&Title) -> titles::Drawn,
     stacks: &mut HashMap<String, Value>,
 ) -> Result<Value> {
-    let heard = vidcut_project::layers::heard(p);
+    let heard = vidcut_project::layers::heard(p, sheet_id);
     let (whole, p) = (p, heard.as_ref().unwrap_or(p));
     let rate = p.fps().as_f64();
     let bundled: Vec<&Media> = match locations {
         Locations::Bundle(names) => {
-            let clips = (whole.tracks().iter())
+            let clips = (whole.tracks(sheet_id).iter())
                 .flat_map(TrackView::every_clip)
                 .filter(|c| c.compound().is_some() && exported(c, a, b));
             (p.files_held(clips).into_iter())
@@ -947,11 +977,11 @@ fn tracks_of(
         locations,
         bundled,
         drawn,
-        links: ties(p, a, b),
+        links: ties(p, sheet_id, a, b),
     };
     let (mut video_tracks, mut audio_tracks) = (Vec::new(), Vec::new());
     let mut layered: HashMap<&str, Vec<Value>> = HashMap::new();
-    let over: Vec<(&str, Tracks)> = (whole.tracks().iter())
+    let over: Vec<(&str, Tracks)> = (whole.tracks(sheet_id).iter())
         .map(|t| (t.head.id.as_str(), vidcut_project::layers::rows(t)))
         .collect();
     let mut row = |t: TrackView<'_>| -> Result<Vec<Value>> {
@@ -982,7 +1012,7 @@ fn tracks_of(
             layered.entry(id).or_default().push(made);
         }
     }
-    for t in p.tracks() {
+    for t in p.tracks(sheet_id) {
         let mut own = t.bare();
         own.transitions.clear();
         if span.is_some() {
@@ -1009,7 +1039,7 @@ fn tracks_of(
         into.push(otio_track(&name, t.kind, row(t)?, on, meta));
     }
     let markers: Vec<Value> = p
-        .markers()
+        .markers(sheet_id)
         .iter()
         .filter(|k| span.is_none() || (a..b).contains(&k.at))
         .map(|k| {
@@ -1156,8 +1186,8 @@ fn stack_for(
         drop_frame: k.sheet.counts_drop_frame(),
         ..p.flat_settings()
     });
-    *inner.tracks_mut() = tracks.clone();
-    *inner.marks_mut() = k.sheet.marks.clone();
+    *inner.tracks_mut(&inner.open_sheet()) = tracks.clone();
+    *inner.marks_mut(&inner.open_sheet()) = k.sheet.marks.clone();
     inner.media = p.media.clone();
     inner.compounds = p
         .compounds
@@ -1169,6 +1199,7 @@ fn stack_for(
     let mut stack = if !tracks.is_empty() && frames > 0 {
         tracks_of(
             &inner,
+            &inner.open_sheet(),
             (0, frames),
             Some((0, frames)),
             Locations::Absolute,
@@ -1246,10 +1277,10 @@ fn plain_reference(item: &Value) -> Option<Value> {
     Some(plain)
 }
 
-fn ties(p: &Project, a: i64, b: i64) -> HashMap<ClipId, i64> {
+fn ties(p: &Project, sheet_id: &SheetId, a: i64, b: i64) -> HashMap<ClipId, i64> {
     let mut by_link: HashMap<u32, Vec<&Clip>> = HashMap::new();
     for c in p
-        .tracks()
+        .tracks(sheet_id)
         .iter()
         .flat_map(|t| t.clips)
         .filter(|c| exported(c, a, b))
@@ -2098,12 +2129,16 @@ fn metadata_note(what: &str, named: &[impl std::fmt::Display]) -> Option<String>
     })
 }
 
-pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, String)> {
+pub fn unheard(
+    p: &Project,
+    sheet_id: &SheetId,
+    span: Option<(i64, i64)>,
+) -> Vec<(&'static str, String)> {
     use vidcut_project::model::{AudioPlugin, ClipAudio, FIRST_BUS, Insert};
-    let (a, b) = span.unwrap_or((0, p.end()));
+    let (a, b) = span.unwrap_or((0, p.end(sheet_id)));
     let mut notes = Vec::new();
     let mut isolated: Vec<&dyn std::fmt::Display> = Vec::new();
-    for t in p.tracks() {
+    for t in p.tracks(sheet_id) {
         let track_heard = t.voice_isolation.and_then(|v| v.heard()).is_some()
             && t.clips
                 .iter()
@@ -2130,7 +2165,7 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
     type TrackCheck = (
         &'static str,
         &'static str,
-        fn(&Project, TrackView<'_>) -> bool,
+        fn(&Project, &SheetId, TrackView<'_>) -> bool,
     );
     let clips: &[ClipCheck] = &[
         ("dialogue_leveler_kept", "The Dialogue Leveler", |au| {
@@ -2151,7 +2186,7 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
     ];
     for &(code, what, heard) in clips {
         let named: Vec<ClipId> = p
-            .tracks()
+            .tracks(sheet_id)
             .iter()
             .flat_map(|t| t.clips)
             .filter(|c| c.audio.as_ref().is_some_and(heard) && exported(c, a, b))
@@ -2164,9 +2199,9 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
     let push_tracks = |notes: &mut Vec<(&'static str, String)>, checks: &[TrackCheck]| {
         for &(code, what, heard) in checks {
             let named: Vec<&str> = p
-                .tracks()
+                .tracks(sheet_id)
                 .iter()
-                .filter(|t| heard(p, *t))
+                .filter(|t| heard(p, sheet_id, *t))
                 .filter(|t| {
                     t.clips
                         .iter()
@@ -2179,19 +2214,19 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
             }
         }
     };
-    let has_audio = p.tracks().iter().any(|t| {
+    let has_audio = p.tracks(sheet_id).iter().any(|t| {
         t.clips
             .iter()
             .any(|c| c.audio.is_some() && exported(c, a, b))
     });
     push_tracks(
         &mut notes,
-        &[("ducking_kept", "Ducking", |_, t| {
+        &[("ducking_kept", "Ducking", |_, _, t| {
             t.duck.as_ref().is_some_and(|d| d.on)
         })],
     );
     let mut dyn_named: Vec<String> = p
-        .tracks()
+        .tracks(sheet_id)
         .iter()
         .filter(|t| t.dynamics.as_ref().is_some_and(|d| d.heard()))
         .filter(|t| {
@@ -2213,7 +2248,7 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
         notes.push(("track_dynamics_kept", message));
     }
     let mut fx_named: Vec<String> = p
-        .tracks()
+        .tracks(sheet_id)
         .iter()
         .filter(|t| {
             (t.effects_in && t.inserts.iter().any(Insert::heard))
@@ -2244,27 +2279,27 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
     push_tracks(
         &mut notes,
         &[
-            ("track_equalizer_kept", "The track equalizer", |_, t| {
+            ("track_equalizer_kept", "The track equalizer", |_, _, t| {
                 t.equalizer.as_ref().is_some_and(|e| e.heard())
             }),
             (
                 "track_dialogue_leveler_kept",
                 "The Dialogue Leveler of a track",
-                |_, t| {
+                |_, _, t| {
                     t.dialogue_leveler.is_some_and(|l| l.heard())
                         && vidcut_project::leveler::fits(t.format)
                 },
             ),
-            ("track_fader_kept", "The track fader", |_, t| {
+            ("track_fader_kept", "The track fader", |_, _, t| {
                 t.volume_db != 0.0
             }),
-            ("track_pan_kept", "The track pan", |_, t| {
+            ("track_pan_kept", "The track pan", |_, _, t| {
                 t.heard_pan() != 0.0
             }),
         ],
     );
     let mut auto_named: Vec<String> = p
-        .tracks()
+        .tracks(sheet_id)
         .iter()
         .filter(|t| !p.followed(*t).is_empty())
         .filter(|t| {
@@ -2286,7 +2321,7 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
         notes.push(("track_automation_kept", message));
     }
     let layered: Vec<&str> = p
-        .tracks()
+        .tracks(sheet_id)
         .iter()
         .filter(|t| t.over().flatten().any(|c| exported(c, a, b)))
         .map(|t| t.head.id.as_str())
@@ -2303,16 +2338,16 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
     push_tracks(
         &mut notes,
         &[
-            ("solo_safe_kept", "Solo Safe", |p, t| {
-                t.solo_safe && !t.solo && !t.muted && p.any_solo()
+            ("solo_safe_kept", "Solo Safe", |p, sheet_id, t| {
+                t.solo_safe && !t.solo && !t.muted && p.any_solo(sheet_id)
             }),
-            ("bus_outputs_kept", "Bus Outputs", |_, t| {
+            ("bus_outputs_kept", "Bus Outputs", |_, _, t| {
                 t.outputs != [FIRST_BUS]
             }),
         ],
     );
     let mut send_named: Vec<String> = p
-        .tracks()
+        .tracks(sheet_id)
         .iter()
         .filter(|t| !t.sends.is_empty())
         .filter(|t| {
@@ -2335,7 +2370,7 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
     }
     push_tracks(
         &mut notes,
-        &[("vca_kept", "The VCA", |_, t| t.vca.is_some())],
+        &[("vca_kept", "The VCA", |_, _, t| t.vca.is_some())],
     );
     notes
 }
@@ -2350,20 +2385,22 @@ mod unheard_tests {
         let mut f = Fixture::new(&[(4.0, true)]);
         f.append("m1", 0, 48);
         let mut p = f.editor.project().clone();
-        let a1 = p.track_index("A1").unwrap();
-        p.tracks_mut().head_mut(a1).volume_db = -3.0;
-        p.tracks_mut().head_mut(a1).solo_safe = true;
-        p.tracks_mut()
+        let a1 = p.track_index(&p.open_sheet(), "A1").unwrap();
+        p.tracks_mut(&p.open_sheet()).head_mut(a1).volume_db = -3.0;
+        p.tracks_mut(&p.open_sheet()).head_mut(a1).solo_safe = true;
+        p.tracks_mut(&p.open_sheet())
             .clip_mut(a1, 0)
             .audio
             .as_mut()
             .unwrap()
             .reverb = Some(vidcut_project::reverb::first());
-        let a2_id = vidcut_edit::ops::add_track(&mut p, vidcut_project::model::TrackKind::Audio);
-        let a2 = p.track_index(&a2_id).unwrap();
-        p.tracks_mut().head_mut(a2).solo = true;
+        let p_sheet = &p.open_sheet();
+        let a2_id =
+            vidcut_edit::ops::add_track(&mut p, p_sheet, vidcut_project::model::TrackKind::Audio);
+        let a2 = p.track_index(&p.open_sheet(), &a2_id).unwrap();
+        p.tracks_mut(&p.open_sheet()).head_mut(a2).solo = true;
         assert_eq!(
-            unheard(&p, None),
+            unheard(&p, &p.open_sheet(), None),
             vec![
                 (
                     "reverb_kept",
@@ -2387,8 +2424,8 @@ mod unheard_tests {
         let mut f = Fixture::new(&[(4.0, true)]);
         f.append("m1", 0, 48);
         let mut p = f.editor.project().clone();
-        let a1 = p.track_index("A1").unwrap();
-        p.tracks_mut().head_mut(a1).volume_db = -6.0;
-        assert!(unheard(&p, Some((48, 96))).is_empty());
+        let a1 = p.track_index(&p.open_sheet(), "A1").unwrap();
+        p.tracks_mut(&p.open_sheet()).head_mut(a1).volume_db = -6.0;
+        assert!(unheard(&p, &p.open_sheet(), Some((48, 96))).is_empty());
     }
 }

@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use std::time::Instant;
 use vidcut_commands::{GradeAdd, GradePalette, Page};
 use vidcut_project::grade::GradeLevel;
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     ClipId, Grade, GradeNode, Project, QualifierMode, QualifierPickOp, WindowKind,
 };
@@ -26,7 +27,7 @@ use vidcut_project::lookup::grade::GradeOf;
 use vidcut_project::lookup::grade_mattes;
 
 impl Workspace {
-    pub(in crate::color) fn settle_grade(&mut self, of: &GradeOf, g: &Grade) {
+    pub(in crate::color) fn settle_grade(&mut self, sheet_id: &SheetId, of: &GradeOf, g: &Grade) {
         let open = (self.project().and_then(|p| p.sheet_key())).unwrap_or_default();
         let clip = matches!(of, GradeOf::Timeline)
             .then(|| self.color_clip())
@@ -67,10 +68,10 @@ impl Workspace {
         if page.grade_nodes.is_empty() && before > 0 {
             page.pick_grade(last_corrector(g, |_| true).into_iter().collect(), false);
         }
-        self.keep_ripple_base(of, g);
+        self.keep_ripple_base(sheet_id, of, g);
     }
 
-    pub(super) fn keep_ripple_base(&mut self, of: &GradeOf, g: &Grade) {
+    pub(super) fn keep_ripple_base(&mut self, sheet_id: &SheetId, of: &GradeOf, g: &Grade) {
         let n = self
             .color
             .current_grade_node(g)
@@ -82,14 +83,14 @@ impl Workspace {
             return;
         }
         let base = key.and_then(|(of, n)| {
-            let copied = lookup::grade::copy(self.project()?, &of, n).ok()?;
+            let copied = lookup::grade::copy(self.project()?, sheet_id, &of, n).ok()?;
             Some(((of, n), copied))
         });
         self.color.ripple_base = base;
     }
 
-    pub(super) fn ripple_params(&self) -> Option<Value> {
-        let (of, _, g) = self.grade_shown()?;
+    pub(super) fn ripple_params(&self, sheet_id: &SheetId) -> Option<Value> {
+        let (of, _, g) = self.grade_shown(sheet_id)?;
         let GradeOf::Clip(clip, layer) = &of else {
             return None;
         };
@@ -109,8 +110,8 @@ impl Workspace {
         })
     }
 
-    pub(super) fn ripple_group_params(&self) -> Option<Value> {
-        let (of, _, g) = self.grade_shown()?;
+    pub(super) fn ripple_group_params(&self, sheet_id: &SheetId) -> Option<Value> {
+        let (of, _, g) = self.grade_shown(sheet_id)?;
         let GradeOf::Clip(clip, layer) = &of else {
             return None;
         };
@@ -120,7 +121,7 @@ impl Workspace {
             return None;
         }
         let p = self.project()?;
-        let peers = lookup::color_groups::peers(p, *clip).ok()?;
+        let peers = lookup::color_groups::peers(p, sheet_id, *clip).ok()?;
         (!peers.is_empty()).then(|| {
             json!({
                 "clip": clip, "layer": layer, "node": n,
@@ -129,8 +130,8 @@ impl Workspace {
         })
     }
 
-    pub(super) fn append_node_params(&self) -> Option<Value> {
-        let (of, _, g) = self.grade_shown()?;
+    pub(super) fn append_node_params(&self, sheet_id: &SheetId) -> Option<Value> {
+        let (of, _, g) = self.grade_shown(sheet_id)?;
         let GradeOf::Clip(clip, layer) = &of else {
             return None;
         };
@@ -154,12 +155,18 @@ impl Workspace {
         self.color.grade_coming = Some((n, Instant::now()));
     }
 
-    pub(crate) fn qualifier_controls(&mut self, ui: &Ui, resp: &Response, picture: Rect) -> bool {
+    pub(crate) fn qualifier_controls(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &Ui,
+        resp: &Response,
+        picture: Rect,
+    ) -> bool {
         if self.desk.page != Page::Color || self.color.palette != GradePalette::Qualifier {
             self.color.pick_drag = None;
             return false;
         }
-        let Some((of, _, stored)) = self.grade_shown() else {
+        let Some((of, _, stored)) = self.grade_shown(sheet_id) else {
             self.color.pick_drag = None;
             return false;
         };
@@ -167,7 +174,7 @@ impl Workspace {
             self.color.pick_drag = None;
             return false;
         };
-        let frame = self.grade_frame(&of);
+        let frame = self.grade_frame(sheet_id, &of);
         let grade = self.color.held_grade(&of, n).unwrap_or(&stored);
         let corrector = grade
             .node(n)
@@ -284,13 +291,16 @@ impl Workspace {
 
     pub(crate) fn pick_grade_nodes(
         &mut self,
+        sheet_id: &SheetId,
         nodes: Vec<u32>,
         current: Option<u32>,
     ) -> Result<(), String> {
-        let (of, _, g) = self.grade_shown().ok_or(match self.shown_level() {
-            GradeLevel::Timeline => "There is no timeline",
-            _ => "There is no clip at the playhead",
-        })?;
+        let (of, _, g) = self
+            .grade_shown(sheet_id)
+            .ok_or(match self.shown_level(sheet_id) {
+                GradeLevel::Timeline => "There is no timeline",
+                _ => "There is no clip at the playhead",
+            })?;
         if let Some(missing) = (nodes.iter().chain(&current)).find(|n| g.node(**n).is_none()) {
             return Err(format!("the grade has no node {missing}"));
         }
@@ -304,7 +314,7 @@ impl Workspace {
                 "node {c}: a splitter or a combiner is never current"
             ));
         }
-        self.settle_grade(&of, &g);
+        self.settle_grade(sheet_id, &of, &g);
         let was = self.color.current_grade_node(&g);
         let current = (current.or(kept.iter().rev().copied().find(|n| leads(&g, *n)))).or(was);
         let (kept, loose) = grade_pick(kept, current);
@@ -312,7 +322,7 @@ impl Workspace {
         Ok(())
     }
 
-    pub(crate) fn color_keys(&mut self, ctx: &egui::Context) {
+    pub(crate) fn color_keys(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         if self.desk.page != Page::Color || self.project().is_none() {
             return;
         }
@@ -335,39 +345,39 @@ impl Workspace {
                 keep(own.or_else(app))
             })
         });
-        self.grade_keys_struck(&mine);
+        self.grade_keys_struck(sheet_id, &mine);
     }
 
-    pub(crate) fn grade_keys_struck(&mut self, mine: &[Action]) {
+    pub(crate) fn grade_keys_struck(&mut self, sheet_id: &SheetId, mine: &[Action]) {
         let struck = |a: Action| mine.contains(&a);
         for (action, add) in ADDS {
             if struck(action) {
-                self.add_grade_node(add, None);
+                self.add_grade_node(sheet_id, add, None);
             }
         }
         for (action, kind) in WINDOW_ADDS {
             if struck(action) {
-                self.add_grade_node(GradeAdd::Serial, Some(kind));
+                self.add_grade_node(sheet_id, GradeAdd::Serial, Some(kind));
             }
         }
         if struck(Action::AddStaticKeyframe) {
-            self.add_grade_key(vidcut_project::model::GradeKeyKind::Static);
+            self.add_grade_key(sheet_id, vidcut_project::model::GradeKeyKind::Static);
         }
         if struck(Action::GrabStill) {
-            self.grab_still();
+            self.grab_still(sheet_id);
         }
         for (action, slot) in MEMORY_KEYS {
             if struck(action) {
-                self.save_memory(slot);
+                self.save_memory(sheet_id, slot);
             }
         }
         for (action, slot) in LOAD_MEMORY_KEYS {
             if struck(action) {
-                self.load_memory(slot);
+                self.load_memory(sheet_id, slot);
             }
         }
         if struck(Action::PreviewMemory) {
-            self.toggle_preview_memory();
+            self.toggle_preview_memory(sheet_id);
         }
         if struck(Action::ImageWipe) {
             self.toggle_wipe();
@@ -394,7 +404,7 @@ impl Workspace {
         }
         for (action, go, _) in crate::color::window_tracker::TRACK_KEYS {
             if struck(action) {
-                self.window_track_go(go);
+                self.window_track_go(sheet_id, go);
             }
         }
         for action in [
@@ -404,7 +414,7 @@ impl Workspace {
             Action::GradeVersionDefault,
         ] {
             if struck(action) {
-                self.grade_version_key(action);
+                self.grade_version_key(sheet_id, action);
             }
         }
         let whole = self.strip_grades();
@@ -416,10 +426,10 @@ impl Workspace {
                 self.send("grade.apply", json!({ "clips": clips }));
             }
         }
-        let Some((of, _, g)) = self.grade_shown() else {
+        let Some((of, _, g)) = self.grade_shown(sheet_id) else {
             return;
         };
-        self.settle_grade(&of, &g);
+        self.settle_grade(sheet_id, &of, &g);
         let current = self.color.current_grade_node(&g);
         let corrector = current.filter(|n| g.corrector(*n).is_some());
         let extractable = current.filter(|n| {
@@ -449,7 +459,10 @@ impl Workspace {
                 self.send("grade.paste", params(&of, "clips", json!({ "node": n })));
             }
         }
-        if struck(Action::DeleteNode) && !self.delete_window_points() && !self.delete_mask_click() {
+        if struck(Action::DeleteNode)
+            && !self.delete_window_points(sheet_id)
+            && !self.delete_mask_click(sheet_id)
+        {
             let picked: Vec<u32> = (self.color.picked_grade().iter())
                 .copied()
                 .filter(|n| g.node(*n).is_some())
@@ -554,11 +567,16 @@ impl Workspace {
         self.send_all(commands, "Delete Node");
     }
 
-    pub(super) fn add_grade_node(&mut self, add: GradeAdd, window: Option<WindowKind>) {
-        let Some((of, _, g)) = self.grade_shown() else {
+    pub(super) fn add_grade_node(
+        &mut self,
+        sheet_id: &SheetId,
+        add: GradeAdd,
+        window: Option<WindowKind>,
+    ) {
+        let Some((of, _, g)) = self.grade_shown(sheet_id) else {
             return;
         };
-        self.settle_grade(&of, &g);
+        self.settle_grade(sheet_id, &of, &g);
         let node = self.color.current_grade_node(&g);
         let d = node.and_then(|n| g.node(n));
         let mixer = d.is_some_and(|d| d.tool.is_mixer());
@@ -591,14 +609,21 @@ impl Workspace {
         self.send("grade.add", params(of, "clip", more));
     }
 
-    pub(super) fn grade_dropped(&mut self, of: &GradeOf, dropped: Dropped<Port>) {
+    pub(super) fn grade_dropped(
+        &mut self,
+        sheet_id: &SheetId,
+        of: &GradeOf,
+        dropped: Dropped<Port>,
+    ) {
         match dropped {
             Dropped::Swap(Port::Node(a), Port::Node(b)) => {
                 let more = json!({ "node": a, "with": b });
                 self.send("grade.swap", params(of, "clip", more));
             }
             Dropped::Copy(Port::Node(a), Port::Node(b)) => {
-                let copied = self.project().map(|p| lookup::grade::copy(p, of, a));
+                let copied = self
+                    .project()
+                    .map(|p| lookup::grade::copy(p, sheet_id, of, a));
                 if let Some(Ok(copied)) = copied {
                     let mut more = copied.reply("settings");
                     more["node"] = json!(b);
@@ -636,7 +661,13 @@ impl Workspace {
             let GradeOf::Clip(id, _) = of else {
                 return None;
             };
-            Some(grade_mattes::choices(p, *id)?.all().nth(i)?.id.clone())
+            Some(
+                grade_mattes::choices(p, &p.open_sheet(), *id)?
+                    .all()
+                    .nth(i)?
+                    .id
+                    .clone(),
+            )
         };
         let matte = match act {
             NodeAct::AddMatte(i) | NodeAct::SelectMatte(i) => match matte(i) {
@@ -775,18 +806,18 @@ impl Workspace {
         self.send(method, params(of, field, more));
     }
 
-    pub(crate) fn grade_nodes_panel(&mut self, ui: &mut Ui) {
-        let Some((of, _, stored)) = self.grade_shown() else {
+    pub(crate) fn grade_nodes_panel(&mut self, sheet_id: &SheetId, ui: &mut Ui) {
+        let Some((of, _, stored)) = self.grade_shown(sheet_id) else {
             node_editor::empty(
                 ui,
-                match self.shown_level() {
+                match self.shown_level(sheet_id) {
                     GradeLevel::Timeline => "No Timeline",
                     _ => "No Clip at the Playhead",
                 },
             );
             return;
         };
-        self.settle_grade(&of, &stored);
+        self.settle_grade(sheet_id, &of, &stored);
         let switching = self.snap.switching_clips;
         let mut switch_to = None;
         let listed = self.color.grade_list;
@@ -869,7 +900,8 @@ impl Workspace {
             salt,
             tiles: tiles(
                 &stored,
-                (self.snap.show_thumbnails).then(|| (&self.color.node_shots, self.shot_place(&of))),
+                (self.snap.show_thumbnails)
+                    .then(|| (&self.color.node_shots, self.shot_place(sheet_id, &of))),
             ),
             wires: wires(&stored),
             selected: &selected,
@@ -882,7 +914,9 @@ impl Workspace {
         let shared_nodes = self.project_shared();
         let group = matches!(of, GradeOf::Group(..));
         let mattes = match &of {
-            GradeOf::Clip(id, _) => (self.project()).and_then(|p| grade_mattes::choices(p, *id)),
+            GradeOf::Clip(id, _) => {
+                (self.project()).and_then(|p| grade_mattes::choices(p, sheet_id, *id))
+            }
             _ => None,
         };
         let menu = |ui: &mut Ui, p: &Port| {
@@ -909,7 +943,7 @@ impl Workspace {
                 field_menu(ui, &mut field_act, (clip, alpha))
             }),
         };
-        if let Some(to) = layer_dots(ui, room, &self.grade_choice()) {
+        if let Some(to) = layer_dots(ui, room, &self.grade_choice(sheet_id)) {
             self.switch_grade(to);
         }
         if let Some((inside, off)) = done.band {
@@ -949,13 +983,13 @@ impl Workspace {
             .collect();
         self.send_all(moves, "Move Nodes");
         if let Some(d) = done.dropped {
-            self.grade_dropped(&of, d);
+            self.grade_dropped(sheet_id, &of, d);
         }
         if let Some(drop) = done.still_drop {
             let target = drop
                 .target
                 .and_then(|(to, slot)| to_number(to).map(|n| (n, slot)));
-            self.append_still_at(&drop.still, target, drop.compound);
+            self.append_still_at(sheet_id, &drop.still, target, drop.compound);
         }
         if let Some(Port::Node(n)) = done.pointed {
             self.color.pick_grade(vec![n], false);

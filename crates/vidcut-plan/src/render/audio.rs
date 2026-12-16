@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::Arc;
+use vidcut_project::model::SheetId;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -753,13 +754,13 @@ fn project_inside(p: &Project, t: TrackView<'_>, c: &Clip) -> Result<Option<Proj
                 compound: k.id().to_string(),
             },
         }];
-        *inner.tracks_mut() = tracks;
+        *inner.tracks_mut(&inner.open_sheet()) = tracks;
         return Ok(Some(inner));
     }
-    inner.compound_path.clear();
-    if inner.place_timeline() == Some(k.id()) {
+    if p.place_timeline() == Some(k.id()) {
         return Ok(None);
     }
+    inner.compound_path.clear();
     let timelines: HashSet<String> = inner.timelines.iter().map(|t| t.id.clone()).collect();
     inner.compounds.retain(|k| !timelines.contains(&k.id));
     inner.open_timeline(k.id())?;
@@ -795,7 +796,7 @@ fn mix_inside(
     let frame = |sample: i64| sample as f64 * fps.as_f64() / f64::from(s.sample_rate);
     let a = (frame(first).floor() as i64).max(0);
     let b = (frame(last).ceil() as i64).max(a + 1);
-    let (mut mix, lead) = super::plan::sound_mix(&inner, a, b)?;
+    let (mut mix, lead) = super::plan::sound_mix(&inner, &inner.open_sheet(), a, b)?;
     if mix.audio.is_empty() {
         return Ok(None);
     }
@@ -914,18 +915,19 @@ fn under_fades(
 
 fn track_lanes(
     p: &Project,
+    sheet_id: &SheetId,
     ti: usize,
     silent: bool,
     span: (i64, i64),
 ) -> Result<Vec<Vec<AudioPiece>>> {
-    let track = p.tracks().at(ti);
+    let track = p.tracks(sheet_id).at(ti);
     let mut out = Vec::new();
     for layer in 0..=track.layers.len() {
         let passes = (track.row(layer).into_iter().flatten())
             .filter_map(|c| Some(mapped_streams(p, c)?.len()))
             .fold(1, usize::max);
         for pass in 0..passes {
-            out.extend(row_lanes(p, (ti, layer), pass, silent, span)?);
+            out.extend(row_lanes(p, sheet_id, (ti, layer), pass, silent, span)?);
         }
     }
     Ok(out)
@@ -1003,12 +1005,12 @@ fn clip_sound<'a>(
     }))
 }
 
-pub fn sound_of_clip(p: &Project, id: ClipId) -> Result<SoundMix> {
+pub fn sound_of_clip(p: &Project, sheet_id: &SheetId, id: ClipId) -> Result<SoundMix> {
     let missing = || Error::not_found(format!("no clip {id}"));
     let track = p
-        .tracks()
-        .at(p.tracks().find(id).ok_or_else(missing)?.track);
-    let c = p.any_clip(id).ok_or_else(missing)?;
+        .tracks(sheet_id)
+        .at(p.tracks(sheet_id).find(id).ok_or_else(missing)?.track);
+    let c = p.any_clip(sheet_id, id).ok_or_else(missing)?;
     let sample = |t: i64| p.fps().frame_to_sample(t - c.start, p.settings.sample_rate);
     let mut lanes = Vec::new();
     for pass in 0..mapped_streams(p, c).map_or(1, |s| s.len()) {
@@ -1031,6 +1033,7 @@ pub fn sound_of_clip(p: &Project, id: ClipId) -> Result<SoundMix> {
 
 fn row_lanes(
     p: &Project,
+    sheet_id: &SheetId,
     (ti, layer): (usize, usize),
     pass: usize,
     silent_fader: bool,
@@ -1038,7 +1041,7 @@ fn row_lanes(
 ) -> Result<Vec<Vec<AudioPiece>>> {
     let s = &p.flat_settings();
     let sample = |t: i64| s.fps.frame_to_sample(t - a, s.sample_rate);
-    let track = p.tracks().at(ti);
+    let track = p.tracks(sheet_id).at(ti);
     let clips = track.row(layer).expect("a layer");
     let over = (layer > 0).then_some(track.clips);
     let fades = transitions::playing(p, track, |t| transitions::cross_fade(t).is_some());
@@ -1149,26 +1152,30 @@ fn row_lanes(
     Ok(out)
 }
 
-fn sounds(p: &Project, t: TrackView<'_>, any_solo: bool) -> bool {
+fn sounds(p: &Project, sheet_id: &SheetId, t: TrackView<'_>, any_solo: bool) -> bool {
     if t.every_clip().all(|c| c.audio.is_none()) {
         return false;
     }
     let routed = p.compound_path.is_empty();
     let cued = routed && t.sends.iter().any(|s| s.pre && s.heard());
-    let monitored = routed && p.monitor_track() == Some(t.id.as_str());
+    let monitored = routed && p.monitor_track(sheet_id) == Some(t.id.as_str());
     let reaches =
         !routed || monitored || !t.outputs.is_empty() || t.sends.iter().any(BusSend::heard);
     reaches && (cued || p.in_mix(t, any_solo))
 }
 
-pub(super) fn lead_for(p: &Project, a: i64, fps: Rational) -> i64 {
+pub(super) fn lead_for(p: &Project, sheet_id: &SheetId, a: i64, fps: Rational) -> i64 {
     if a <= 0 {
         return 0;
     }
-    let any_solo = p.any_solo();
+    let any_solo = p.any_solo(sheet_id);
     let mut lead = 0i64;
     let mut latest_before: Option<i64> = None;
-    for track in p.tracks().iter().filter(|t| sounds(p, *t, any_solo)) {
+    for track in p
+        .tracks(sheet_id)
+        .iter()
+        .filter(|t| sounds(p, sheet_id, *t, any_solo))
+    {
         let fades = transitions::playing(p, track, |t| transitions::cross_fade(t).is_some());
         let mut track_latest: Option<i64> = None;
         for c in track.every_clip() {
@@ -1229,20 +1236,30 @@ pub(super) fn lead_for(p: &Project, a: i64, fps: Rational) -> i64 {
 
 pub(super) type PlannedAudio = (Vec<Vec<AudioPiece>>, Vec<LaneTrack>, Vec<Strip>);
 
-pub(super) fn planned_audio(p: &Project, span: (i64, i64)) -> Result<PlannedAudio> {
-    let any_solo = p.any_solo();
+pub(super) fn planned_audio(
+    p: &Project,
+    sheet_id: &SheetId,
+    span: (i64, i64),
+) -> Result<PlannedAudio> {
+    let any_solo = p.any_solo(sheet_id);
     let routed = p.compound_path.is_empty();
     let buses = p.buses();
     let mut audio = Vec::new();
     let mut lanes = Vec::new();
     let mut strips = Vec::new();
-    for (ti, track) in p.tracks().iter().enumerate() {
-        if !sounds(p, track, any_solo) {
+    for (ti, track) in p.tracks(sheet_id).iter().enumerate() {
+        if !sounds(p, sheet_id, track, any_solo) {
             continue;
         }
         let cued = routed && track.sends.iter().any(|s| s.pre && s.heard());
         let first = audio.len();
-        audio.extend(track_lanes(p, ti, !cued && p.fader_silent(track), span)?);
+        audio.extend(track_lanes(
+            p,
+            sheet_id,
+            ti,
+            !cued && p.fader_silent(track),
+            span,
+        )?);
         if audio.len() == first {
             continue;
         }
@@ -1258,7 +1275,9 @@ pub(super) fn planned_audio(p: &Project, span: (i64, i64)) -> Result<PlannedAudi
         let source = (strip.dynamics.as_ref())
             .filter(|d| d.compressor.on)
             .and_then(|d| d.sidechain.source());
-        strip.key = source.map(|id| sidechain_of(p, id, span)).transpose()?;
+        strip.key = source
+            .map(|id| sidechain_of(p, sheet_id, id, span))
+            .transpose()?;
         let live = p.in_mix(track, any_solo);
         strip.muted = !live;
         automated(p, track, &mut strip, span.0);
@@ -1268,7 +1287,7 @@ pub(super) fn planned_audio(p: &Project, span: (i64, i64)) -> Result<PlannedAudi
                     .filter(|_| live)
                     .filter_map(|o| vidcut_project::model::Bus::position(&buses, o))
                     .collect();
-                if live && p.monitor_track() == Some(track.id.as_str()) {
+                if live && p.monitor_track(sheet_id) == Some(track.id.as_str()) {
                     outs.push(buses.len());
                 }
                 outs
@@ -1354,7 +1373,11 @@ fn automated(p: &Project, t: TrackView<'_>, strip: &mut Strip, from: i64) {
     strip.vca_mutes = vca_mutes;
 }
 
-pub(super) fn planned_buses(p: &Project, span: (i64, i64)) -> Result<Vec<BusMix>> {
+pub(super) fn planned_buses(
+    p: &Project,
+    sheet_id: &SheetId,
+    span: (i64, i64),
+) -> Result<Vec<BusMix>> {
     let buses = p.buses();
     let mut out = Vec::with_capacity(buses.len());
     for b in buses.iter() {
@@ -1370,7 +1393,7 @@ pub(super) fn planned_buses(p: &Project, span: (i64, i64)) -> Result<Vec<BusMix>
         let (key, key_bus) = match source.as_deref() {
             Some(src) => match vidcut_project::model::Bus::position(&buses, src) {
                 Some(idx) => (None, Some(idx)),
-                None => (Some(sidechain_of(p, src, span)?), None),
+                None => (Some(sidechain_of(p, sheet_id, src, span)?), None),
             },
             None => (None, None),
         };
@@ -1420,11 +1443,16 @@ pub(super) fn planned_buses(p: &Project, span: (i64, i64)) -> Result<Vec<BusMix>
     Ok(out)
 }
 
-fn sidechain_of(p: &Project, source: &str, span: (i64, i64)) -> Result<SoundMix> {
-    let Some(ti) = p.track_index(source) else {
+fn sidechain_of(
+    p: &Project,
+    sheet_id: &SheetId,
+    source: &str,
+    span: (i64, i64),
+) -> Result<SoundMix> {
+    let Some(ti) = p.track_index(sheet_id, source) else {
         return Ok(SoundMix::of_lanes(Vec::new()));
     };
-    let audio = track_lanes(p, ti, false, span)?;
+    let audio = track_lanes(p, sheet_id, ti, false, span)?;
     let lanes = vec![
         LaneTrack {
             track: source.to_string(),
@@ -1439,26 +1467,32 @@ fn sidechain_of(p: &Project, source: &str, span: (i64, i64)) -> Result<SoundMix>
         law: PanLaw::Stereo,
         gain_db: 0.0,
         format: None,
-        ..strip_for(p, p.tracks().at(ti))
+        ..strip_for(p, p.tracks(sheet_id).at(ti))
     };
     Ok(SoundMix {
         audio,
         strips: vec![strip],
         buses: Vec::new(),
-        ducking: crate::render::ducking::planned(p, &lanes, span)?,
+        ducking: crate::render::ducking::planned(p, sheet_id, &lanes, span)?,
         lead: 0,
     })
 }
 
-pub fn levelled_tracks(p: &Project, ids: &[String], (a, b): (i64, i64)) -> Result<SoundMix> {
-    let any_solo = p.any_solo();
+pub fn levelled_tracks(
+    p: &Project,
+    sheet_id: &SheetId,
+    ids: &[String],
+    (a, b): (i64, i64),
+) -> Result<SoundMix> {
+    let any_solo = p.any_solo(sheet_id);
     let mut mix = SoundMix::default();
-    for (ti, t) in p.tracks().iter().enumerate() {
+    for (ti, t) in p.tracks(sheet_id).iter().enumerate() {
         if !ids.contains(&t.id) || !p.audible(t, any_solo) {
             continue;
         }
         let first = mix.audio.len();
-        mix.audio.extend(track_lanes(p, ti, false, (a, b))?);
+        mix.audio
+            .extend(track_lanes(p, sheet_id, ti, false, (a, b))?);
         let mut strip = strip_for(p, t);
         strip.lanes.extend(first..mix.audio.len());
         automated(p, t, &mut strip, a);

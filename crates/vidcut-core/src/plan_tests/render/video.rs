@@ -28,7 +28,7 @@ fn sections_of_an_inner_clip_end_with_the_run_of_the_compound_clip() {
     };
     let mut f = fixture();
     let id = f.append("m1", 0, 70);
-    let mut c = f.editor.project().clip(id).unwrap().clone();
+    let mut c = f.editor.project().clip(&f.sheet(), id).unwrap().clone();
     c.speed = Some(speed(&[(0, 0.0, 2.0), (10, 20.0, 1.0)]));
     let own = speed(&[(0, 0.0, 1.0), (20, 20.0, 2.0), (40, 60.0, 1.0)]);
     let made = composed_over(&own, &c, 0);
@@ -108,7 +108,7 @@ fn a_dip_to_red_brings_the_color_up_then_down() {
         "edit.dissolve",
         json!({"at": 50, "transition": dip}),
     );
-    let plan = flatten(f.editor.project(), 0, 100).unwrap();
+    let plan = flatten(f.editor.project(), &f.sheet(), 0, 100).unwrap();
     let halves: Vec<([u8; 3], bool)> = plan
         .video
         .iter()
@@ -132,7 +132,7 @@ fn a_fade_from_black_shows_the_clip_over_black() {
     f.append("m1", 50, 100);
     req(&mut f, "edit.delete", json!({"clips": "c1", "lift": true}));
     let p = dissolve(&f, None, Some(ClipId::new(3)), 5, 5);
-    let plan = flatten(&p, 0, 100).unwrap();
+    let plan = flatten(&p, &p.open_sheet(), 0, 100).unwrap();
     assert_eq!(
         shown(&plan),
         ["black+45", "m1@45+10 at 0/10 over black+10", "m1@55+45"]
@@ -146,7 +146,7 @@ fn a_fade_to_black_shows_the_clip_falling_over_black() {
     f.append("m1", 50, 100);
     req(&mut f, "edit.delete", json!({"clips": "c3", "lift": true}));
     let p = dissolve(&f, Some(ClipId::new(1)), None, 0, 10);
-    let plan = flatten(&p, 0, 60).unwrap();
+    let plan = flatten(&p, &p.open_sheet(), 0, 60).unwrap();
     assert_eq!(
         shown(&plan),
         ["m1@0+50", "m1@50+10 at 0/10 falling over black+10"]
@@ -159,7 +159,7 @@ fn a_cross_dissolve_shows_the_clip_after_the_cut_over_the_one_before() {
     f.append("m1", 0, 50);
     f.append("m2", 10, 60);
     let p = dissolve(&f, Some(ClipId::new(1)), Some(ClipId::new(3)), 5, 5);
-    let plan = flatten(&p, 0, 100).unwrap();
+    let plan = flatten(&p, &p.open_sheet(), 0, 100).unwrap();
     assert_eq!(
         shown(&plan),
         [
@@ -176,7 +176,7 @@ fn a_plan_starting_inside_a_dissolve_starts_its_ramp_there() {
     f.append("m1", 0, 50);
     f.append("m2", 10, 60);
     let p = dissolve(&f, Some(ClipId::new(1)), Some(ClipId::new(3)), 5, 5);
-    let plan = flatten(&p, 48, 52).unwrap();
+    let plan = flatten(&p, &p.open_sheet(), 48, 52).unwrap();
     assert_eq!(
         shown(&plan),
         ["m1@48+4 at 3/10 falling, m2@8+4 at 3/10 over black+4"]
@@ -190,7 +190,7 @@ fn a_dissolve_whose_frames_hold_another_clip_plays_as_a_cut() {
     f.append("m2", 10, 13);
     f.append("m1", 60, 100);
     let p = dissolve(&f, Some(ClipId::new(1)), Some(ClipId::new(2)), 5, 5);
-    let plan = flatten(&p, 0, 93).unwrap();
+    let plan = flatten(&p, &p.open_sheet(), 0, 93).unwrap();
     assert_eq!(shown(&plan), ["m1@0+50", "m2@10+3", "m1@60+40"]);
 }
 
@@ -201,9 +201,9 @@ fn a_wipe_plays_as_a_cut() {
     f.append("m2", 10, 60);
     let mut p = dissolve(&f, Some(ClipId::new(1)), Some(ClipId::new(2)), 5, 5);
     let wipe = json!({"OTIO_SCHEMA": "Transition.1", "transition_type": "SMPTE_Wipe"});
-    let track = p.track_mut("V1").unwrap();
+    let track = p.track_mut(&p.open_sheet(), "V1").unwrap();
     track.transitions.change(|list| list[0].otio = wipe.into());
-    let plan = flatten(&p, 0, 100).unwrap();
+    let plan = flatten(&p, &p.open_sheet(), 0, 100).unwrap();
     assert_eq!(shown(&plan), ["m1@0+50", "m2@10+50"]);
 }
 
@@ -215,7 +215,7 @@ fn video_pieces_follow_clips_gaps_and_disabled_clips() {
     f.append("m1", 100, 150);
     req(&mut f, "edit.delete", json!({"clips": "c3", "lift": true}));
     req(&mut f, "clip.set", json!({"clips": "c4", "enabled": false}));
-    let plan = flatten(f.editor.project(), 0, 200).unwrap();
+    let plan = flatten(f.editor.project(), &f.sheet(), 0, 200).unwrap();
     let kinds: Vec<(String, i64)> = plan
         .video
         .iter()
@@ -242,7 +242,7 @@ fn contiguous_source_pieces_merge() {
     let mut f = fixture();
     f.append("m1", 0, 100);
     req(&mut f, "edit.split", json!({"at": [30, 60]}));
-    let plan = flatten(f.editor.project(), 0, 100).unwrap();
+    let plan = flatten(f.editor.project(), &f.sheet(), 0, 100).unwrap();
     assert_eq!(plan.video.len(), 1, "a split clip renders as one read");
     assert_eq!(plan.audio[0].len(), 1);
 }
@@ -273,7 +273,7 @@ fn per_clip_plans_leave_out_neighbors() {
         "edit.audio_roll",
         json!({"clip": "c1", "edge": "tail", "by": 5}),
     );
-    let plan = flatten_clip(f.editor.project(), ClipId::new(3)).unwrap();
+    let plan = flatten_clip(f.editor.project(), &f.sheet(), ClipId::new(3)).unwrap();
     assert_eq!(plan.range, (100, 150));
     assert!(matches!(
         plan.video[0],
@@ -301,16 +301,16 @@ fn edge_dissolve_on_compound_clip_applies_ramps_to_both_sides() {
     let mut f = fixture();
     let a = f.append("m1", 0, 60);
     req(&mut f, "edit.compound", json!({"clips": [a]}));
-    let comp = f.editor.project().tracks().at(0).clips[0].id;
+    let comp = f.editor.project().tracks(&f.sheet()).at(0).clips[0].id;
     req(
         &mut f,
         "edit.trim",
         json!({"clip": comp, "edge": "tail", "to": "50f", "ripple": true}),
     );
     f.append("m2", 10, 60);
-    let right = f.editor.project().tracks().at(0).clips[1].id;
+    let right = f.editor.project().tracks(&f.sheet()).at(0).clips[1].id;
     let p = dissolve(&f, Some(comp), Some(right), 5, 5);
-    let plan = flatten(&p, 0, 100).unwrap();
+    let plan = flatten(&p, &p.open_sheet(), 0, 100).unwrap();
     assert_eq!(plan.video.len(), 3);
     let VideoPiece::Mix { under, over } = &plan.video[1] else {
         panic!("expected mix across edge dissolve");
@@ -335,7 +335,7 @@ fn smooth_cut_on_compound_clip_keeps_smooth_transition() {
     let mut f = fixture();
     let a = f.append("m1", 0, 60);
     req(&mut f, "edit.compound", json!({"clips": [a]}));
-    let comp = f.editor.project().tracks().at(0).clips[0].id;
+    let comp = f.editor.project().tracks(&f.sheet()).at(0).clips[0].id;
     req(
         &mut f,
         "edit.trim",
@@ -353,7 +353,7 @@ fn smooth_cut_on_compound_clip_keeps_smooth_transition() {
             "transition": {"type": "smooth_cut"},
         }),
     );
-    let plan = flatten(f.editor.project(), 45, 55).unwrap();
+    let plan = flatten(f.editor.project(), &f.sheet(), 45, 55).unwrap();
     assert!(plan.video.iter().any(|v| {
         matches!(v, VideoPiece::Mix { over, .. } if over.iter().any(|o| o.smooth.is_some()))
     }));
@@ -373,7 +373,7 @@ fn flatten_layers_adjustment_over_video_and_gap() {
         "adjustment.add",
         json!({"at": "25f", "duration": "25f", "track": "V3"}),
     );
-    let plan = flatten(f.editor.project(), 0, 75).unwrap();
+    let plan = flatten(f.editor.project(), &f.sheet(), 0, 75).unwrap();
     assert_eq!(
         shown(&plan),
         vec![
@@ -393,8 +393,8 @@ fn composition_alone_keeps_below_for_adjustment() {
         "adjustment.add",
         json!({"at": "20f", "duration": "30f", "track": "V2"}),
     );
-    let id = f.editor.project().track("V2").unwrap().clips[0].id;
-    let alone = composition_alone(f.editor.project(), id).unwrap();
+    let id = f.editor.project().track(&f.sheet(), "V2").unwrap().clips[0].id;
+    let alone = composition_alone(f.editor.project(), &f.sheet(), id).unwrap();
     assert_eq!(alone.range, (20, 50));
     assert_eq!(shown(&alone), vec!["adjustment+30 over m1@20+30"]);
 }
@@ -403,7 +403,7 @@ fn composition_alone_keeps_below_for_adjustment() {
 fn sdr_timeline_colors_omit_colors_in_json() {
     let mut f = fixture();
     f.append("m1", 0, 30);
-    let sdr = flatten(f.editor.project(), 0, 30).unwrap();
+    let sdr = flatten(f.editor.project(), &f.sheet(), 0, 30).unwrap();
     assert_eq!(sdr.colors, TimelineSpace::Sdr);
     assert!(serde_json::to_value(&sdr).unwrap().get("colors").is_none());
 }
@@ -417,7 +417,7 @@ fn davinci_wide_gamut_project_timeline_colors_resolve_and_serialize() {
         "project.set",
         json!({"timeline_colors": "davinci_wide_gamut"}),
     );
-    let dwg = flatten(f.editor.project(), 0, 30).unwrap();
+    let dwg = flatten(f.editor.project(), &f.sheet(), 0, 30).unwrap();
     assert_eq!(dwg.colors, TimelineSpace::DaVinciWideGamut);
     assert_eq!(
         serde_json::to_value(&dwg).unwrap()["colors"],
@@ -435,7 +435,7 @@ fn timeline_own_davinci_wide_gamut_overrides_project_sdr() {
         "timeline.set",
         json!({"timeline": tid, "own": {"timeline_colors": "davinci_wide_gamut"}}),
     );
-    let own = flatten(f.editor.project(), 0, 30).unwrap();
+    let own = flatten(f.editor.project(), &f.sheet(), 0, 30).unwrap();
     assert_eq!(own.colors, TimelineSpace::DaVinciWideGamut);
 }
 
@@ -451,7 +451,7 @@ fn p3_and_rec2020_timeline_and_output_colors_round_trip() {
         ("rec2020", TimelineSpace::Rec2020),
     ] {
         req(&mut f, "project.set", json!({"timeline_colors": wire}));
-        let plan = flatten(f.editor.project(), 0, 30).unwrap();
+        let plan = flatten(f.editor.project(), &f.sheet(), 0, 30).unwrap();
         assert_eq!(plan.colors, space);
         assert_eq!(plan.output_colors, None);
         assert_eq!(plan.output_space(None), space);
@@ -462,7 +462,7 @@ fn p3_and_rec2020_timeline_and_output_colors_round_trip() {
         "project.set",
         json!({"timeline_colors": "rec2020", "output_colors": "sdr"}),
     );
-    let plan = flatten(f.editor.project(), 0, 30).unwrap();
+    let plan = flatten(f.editor.project(), &f.sheet(), 0, 30).unwrap();
     assert_eq!(plan.colors, TimelineSpace::Rec2020);
     assert_eq!(plan.output_colors, Some(TimelineSpace::Sdr));
     assert_eq!(plan.output_space(None), TimelineSpace::Sdr);
@@ -473,7 +473,7 @@ fn p3_and_rec2020_timeline_and_output_colors_round_trip() {
         "timeline.set",
         json!({"timeline": tid, "own": {"timeline_colors": "sdr", "output_colors": "p3_dci"}}),
     );
-    let own = flatten(f.editor.project(), 0, 30).unwrap();
+    let own = flatten(f.editor.project(), &f.sheet(), 0, 30).unwrap();
     assert_eq!(own.colors, TimelineSpace::Sdr);
     assert_eq!(own.output_colors, Some(TimelineSpace::P3Dci));
     assert_eq!(own.output_space(None), TimelineSpace::P3Dci);
@@ -484,7 +484,10 @@ fn auto_colors_returns_sdr_when_no_media_is_hdr() {
     let mut f = Fixture::new(&[(10.0, true), (10.0, true)]);
     f.append("m1", 0, 20);
     f.append("m2", 0, 40);
-    assert_eq!(auto_colors(f.editor.project()), TimelineSpace::Sdr);
+    assert_eq!(
+        auto_colors(f.editor.project(), &f.sheet()),
+        TimelineSpace::Sdr
+    );
 }
 
 #[test]
@@ -501,7 +504,7 @@ fn auto_colors_returns_pq_for_majority_pq_media() {
         .as_mut()
         .unwrap()
         .hdr = Some(vidcut_project::model::Hdr::Pq);
-    assert_eq!(auto_colors(&p), TimelineSpace::Pq);
+    assert_eq!(auto_colors(&p, &p.open_sheet()), TimelineSpace::Pq);
 }
 
 #[test]
@@ -519,7 +522,7 @@ fn auto_colors_uses_bt709_override_over_pq_stream() {
         .unwrap()
         .hdr = Some(vidcut_project::model::Hdr::Pq);
     p.media.get_mut("m2").unwrap().color_space = ColorSpace::Bt709;
-    assert_eq!(auto_colors(&p), TimelineSpace::Sdr);
+    assert_eq!(auto_colors(&p, &p.open_sheet()), TimelineSpace::Sdr);
 }
 
 #[test]
@@ -537,7 +540,7 @@ fn auto_colors_uses_hlg_override_over_pq_stream() {
         .unwrap()
         .hdr = Some(vidcut_project::model::Hdr::Pq);
     p.media.get_mut("m2").unwrap().color_space = ColorSpace::Hlg;
-    assert_eq!(auto_colors(&p), TimelineSpace::Hlg);
+    assert_eq!(auto_colors(&p, &p.open_sheet()), TimelineSpace::Hlg);
 }
 
 #[test]
@@ -545,8 +548,8 @@ fn flatten_video_in_colors_matches_flatten_video_and_skips_audio() {
     let mut f = Fixture::new(&[(10.0, true)]);
     f.append("m1", 0, 50);
     let p = f.editor.project();
-    let full = flatten(p, 10, 11).unwrap();
-    let fast = flatten_video_in_colors(p, 10, 11, TimelineSpace::Pq).unwrap();
+    let full = flatten(p, &p.open_sheet(), 10, 11).unwrap();
+    let fast = flatten_video_in_colors(p, &p.open_sheet(), 10, 11, TimelineSpace::Pq).unwrap();
     assert_eq!(fast.video, full.video);
     assert_eq!(fast.colors, TimelineSpace::Pq);
     assert!(fast.audio.is_empty());
@@ -584,6 +587,7 @@ fn flatten_clip_with_source_resolution_uses_media_size_and_keeps_edit_sizing() {
     v.height = 180;
     let timeline_plan = flatten_clip_with(
         &p,
+        &p.open_sheet(),
         c,
         ClipExport {
             timeline_effects: false,
@@ -594,6 +598,7 @@ fn flatten_clip_with_source_resolution_uses_media_size_and_keeps_edit_sizing() {
     assert_eq!((timeline_plan.width, timeline_plan.height), (1920, 1080));
     let source_plan = flatten_clip_with(
         &p,
+        &p.open_sheet(),
         c,
         ClipExport {
             timeline_effects: false,
@@ -623,7 +628,7 @@ fn flatten_clip_with_timeline_effects_toggles_upper_overlays_and_keeps_timeline_
         "adjustment.add",
         json!({"track": "V2", "at": "12f", "duration": "24f"}),
     );
-    let adj = f.editor.project().track("V2").unwrap().clips[0].id;
+    let adj = f.editor.project().track(&f.sheet(), "V2").unwrap().clips[0].id;
     req(
         &mut f,
         "grade.set",
@@ -637,6 +642,7 @@ fn flatten_clip_with_timeline_effects_toggles_upper_overlays_and_keeps_timeline_
     p.timelines[0].grade = Some(tl_grade);
     let off = flatten_clip_with(
         &p,
+        &p.open_sheet(),
         c,
         ClipExport {
             timeline_effects: false,
@@ -648,6 +654,7 @@ fn flatten_clip_with_timeline_effects_toggles_upper_overlays_and_keeps_timeline_
     assert!(off.timeline_grade.is_some());
     let on = flatten_clip_with(
         &p,
+        &p.open_sheet(),
         c,
         ClipExport {
             timeline_effects: true,
@@ -666,7 +673,7 @@ fn flatten_clip_with_timeline_effects_toggles_upper_overlays_and_keeps_timeline_
 fn flatten_clip_with_timeline_effects_keeps_upper_transitions_from_linked_audio() {
     let mut f = Fixture::new(&[(10.0, true)]);
     let _v = f.append("m1", 0, 48);
-    let a = f.editor.project().track("A1").unwrap().clips[0].id;
+    let a = f.editor.project().track(&f.sheet(), "A1").unwrap().clips[0].id;
     req(&mut f, "track.add", json!({"kind": "video"}));
     req(
         &mut f,
@@ -680,6 +687,7 @@ fn flatten_clip_with_timeline_effects_keeps_upper_transitions_from_linked_audio(
     );
     let plan = flatten_clip_with(
         f.editor.project(),
+        &f.sheet(),
         a,
         ClipExport {
             timeline_effects: true,
@@ -720,8 +728,8 @@ fn nested_timeline_grade_emits_flat_and_subtitles_stay_ungraded() {
         json!({"timeline": t1, "range": "4f..36f"}),
     );
     let p = f.editor.project();
-    assert!(p.subtitles().is_empty());
-    let plan = flatten_video(p, 0, 32).unwrap();
+    assert!(p.subtitles(&p.open_sheet()).is_empty());
+    let plan = flatten_video(p, &p.open_sheet(), 0, 32).unwrap();
     assert!(plan.changes_light());
     let flat = match &plan.video[0] {
         VideoPiece::Flat { .. } => &plan.video[0],
@@ -740,7 +748,7 @@ fn nested_timeline_grade_emits_flat_and_subtitles_stay_ungraded() {
         }
         other => panic!("expected Flat with inner timeline grade, got {other:?}"),
     }
-    let (_, cues) = lookup::nested::shown_subtitles(p).unwrap();
+    let (_, cues) = lookup::nested::shown_subtitles(p, &p.open_sheet()).unwrap();
     assert_eq!(cues.len(), 1);
     assert_eq!(
         (cues[0].text.as_str(), cues[0].start, cues[0].duration),
@@ -764,7 +772,7 @@ fn nested_timeline_of_other_frame_size_fills_uhd_without_bars() {
         json!({"name": "UHD", "own": {"width": 3840, "height": 2160}}),
     );
     req(&mut f, "edit.append", json!({"timeline": vert}));
-    let clip = f.editor.project().track("V1").unwrap().clips[0].id;
+    let clip = f.editor.project().track(&f.sheet(), "V1").unwrap().clips[0].id;
 
     let unmapped_of = |plan: &RenderPlan| -> Vec<bool> {
         let src = match &plan.video[0] {
@@ -777,7 +785,7 @@ fn nested_timeline_of_other_frame_size_fills_uhd_without_bars() {
         };
         src.iter().map(|p| p.mapped.is_none()).collect()
     };
-    let fit = flatten_video(f.editor.project(), 0, 24).unwrap();
+    let fit = flatten_video(f.editor.project(), &f.sheet(), 0, 24).unwrap();
     assert_eq!((fit.width, fit.height), (3840, 2160));
     assert_eq!(unmapped_of(&fit), vec![true, true]);
     req(
@@ -785,7 +793,7 @@ fn nested_timeline_of_other_frame_size_fills_uhd_without_bars() {
         "picture.set",
         json!({"clips": [clip], "scaling": "stretch"}),
     );
-    let stretch = flatten_video(f.editor.project(), 0, 24).unwrap();
+    let stretch = flatten_video(f.editor.project(), &f.sheet(), 0, 24).unwrap();
     assert_eq!(unmapped_of(&stretch), vec![true, true]);
 
     req(&mut f, "timeline.open", json!({"timeline": vert}));
@@ -795,7 +803,7 @@ fn nested_timeline_of_other_frame_size_fills_uhd_without_bars() {
         json!({"timeline": true, "gain": [1.2, 1.0, 1.0, 1.0]}),
     );
     req(&mut f, "timeline.open", json!({"timeline": "UHD"}));
-    let graded = flatten_video(f.editor.project(), 0, 24).unwrap();
+    let graded = flatten_video(f.editor.project(), &f.sheet(), 0, 24).unwrap();
     let outer = match &graded.video[0] {
         VideoPiece::Flat { .. } => &graded.video[0],
         VideoPiece::Mix { over, .. } => &over[0].piece,
@@ -838,7 +846,7 @@ fn nested_timeline_audio_is_a_mix_with_its_buses() {
     req(&mut f, "timeline.set", json!({"monitor": "B2"}));
     req(&mut f, "timeline.new", json!({"name": "Host"}));
     req(&mut f, "edit.append", json!({"timeline": t1}));
-    let plan = flatten(f.editor.project(), 0, 24).unwrap();
+    let plan = flatten(f.editor.project(), &f.sheet(), 0, 24).unwrap();
     let mix = plan.audio[0][0].mix().expect("a nested mix");
     assert_eq!(mix.buses.len(), 2);
 }
@@ -860,15 +868,15 @@ fn video_piece_source_tags_text_plus_comp_name_and_fps() {
         })),
         [0.0, 0.0],
     ));
-    let (ti, ci) = p.find_clip(id).unwrap();
-    p.tracks_mut().clip_mut(ti, ci).picture = Some(
+    let (ti, ci) = p.find_clip(&p.open_sheet(), id).unwrap();
+    p.tracks_mut(&p.open_sheet()).clip_mut(ti, ci).picture = Some(
         Picture {
             composition: Some(comp),
             ..Picture::default()
         }
         .into(),
     );
-    let plan = flatten(&p, 0, 24).unwrap();
+    let plan = flatten(&p, &p.open_sheet(), 0, 24).unwrap();
     let placed = match &plan.video[0] {
         VideoPiece::Source { placed, .. } => placed,
         VideoPiece::Mix { over, .. } => match &over[0].piece {
@@ -946,9 +954,9 @@ fn nested_timeline_grade_transition_handles_render_inner_frames_not_black() {
             other => panic!("expected Flat, got {other:?}"),
         }
     };
-    let out_handle = flatten_video(f.editor.project(), 24, 29).unwrap();
+    let out_handle = flatten_video(f.editor.project(), &f.sheet(), 24, 29).unwrap();
     assert_eq!(flat_inner(&out_handle), (34, 34, 5));
-    let in_handle = flatten_video(f.editor.project(), 43, 48).unwrap();
+    let in_handle = flatten_video(f.editor.project(), &f.sheet(), 43, 48).unwrap();
     assert_eq!(flat_inner(&in_handle), (5, 5, 5));
 
     req(
@@ -962,7 +970,7 @@ fn nested_timeline_grade_transition_handles_render_inner_frames_not_black() {
             "transition": {"type": "smooth_cut", "mode": "faster"},
         }),
     );
-    let smooth_tail = flatten_video(f.editor.project(), 24, 29).unwrap();
+    let smooth_tail = flatten_video(f.editor.project(), &f.sheet(), 24, 29).unwrap();
     assert_eq!(flat_inner(&smooth_tail), (29, 29, 1));
 }
 
@@ -1011,10 +1019,10 @@ fn nested_timeline_grade_retimed_tracks_pace_and_inner_follows() {
         "edit.append",
         json!({"timeline": t1, "range": "0f..40f"}),
     );
-    let host_c = f.editor.project().track("V1").unwrap().clips[0].id;
+    let host_c = f.editor.project().track(&f.sheet(), "V1").unwrap().clips[0].id;
 
     let inspect = |p: &Project| -> (Vec<i64>, i64, usize, [f64; 9], [f64; 9]) {
-        let plan = flatten_video(p, 0, 10).unwrap();
+        let plan = flatten_video(p, &p.open_sheet(), 0, 10).unwrap();
         let flat = match &plan.video[0] {
             VideoPiece::Flat { .. } => &plan.video[0],
             VideoPiece::Mix { over, .. } => &over[0].piece,

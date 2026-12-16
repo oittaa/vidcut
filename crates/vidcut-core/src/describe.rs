@@ -1,4 +1,5 @@
 use serde_json::Value;
+use vidcut_project::model::SheetId;
 
 use vidcut_commands::{ClipRef, HolderRef};
 use vidcut_project::lookup;
@@ -7,11 +8,17 @@ use vidcut_project::time::{DurationSpec, Keyword, RangeSpec, TimeSpec};
 
 mod set;
 
-pub fn describe(method: &str, params: &Value, project: Option<&Project>) -> String {
-    describe_at(method, params, project, None)
+pub fn describe(
+    sheet_id: &SheetId,
+    method: &str,
+    params: &Value,
+    project: Option<&Project>,
+) -> String {
+    describe_at(sheet_id, method, params, project, None)
 }
 
 pub(crate) fn describe_at(
+    sheet_id: &SheetId,
     method: &str,
     params: &Value,
     project: Option<&Project>,
@@ -45,6 +52,7 @@ pub(crate) fn describe_at(
         "media.marks.set" if params["compound"].is_string() => {
             let k = d.pooled_compound();
             d.marks_set(
+                sheet_id,
                 format!("Source marks of {}", d.source_name()),
                 k.map(|k| k.contents().marks),
                 None,
@@ -58,7 +66,12 @@ pub(crate) fn describe_at(
                     .find(|(t, _)| t.id == id)
                     .map(|(_, s)| s.marks)
             });
-            d.marks_set(format!("Source marks of {}", d.source_name()), marks, None)
+            d.marks_set(
+                sheet_id,
+                format!("Source marks of {}", d.source_name()),
+                marks,
+                None,
+            )
         }
         "media.marks.clear" if params["compound"].is_string() || params["timeline"].is_string() => {
             format!("Clear the source marks of {}", d.source_name())
@@ -66,6 +79,7 @@ pub(crate) fn describe_at(
         "media.marks.set" => {
             let media = set::source_media(project, &d.list("media"));
             d.marks_set(
+                sheet_id,
                 format!("Source marks of {}", d.media("media")),
                 media.map(|m| &m.marks),
                 media,
@@ -78,12 +92,16 @@ pub(crate) fn describe_at(
         "speakers.match" => "Match speakers by voice".into(),
         "speakers.reset" => "Reset speaker data".into(),
         "media.marks.clear" => format!("Clear the source marks of {}", d.media("media")),
-        "media.flags.add" => format!("Flag {} {}", d.flagged(), d.text("color")),
+        "media.flags.add" => format!("Flag {} {}", d.flagged(sheet_id), d.text("color")),
         "media.flags.clear" if d.params["color"].is_string() => {
-            format!("Clear the {} flag of {}", d.text("color"), d.flagged())
+            format!(
+                "Clear the {} flag of {}",
+                d.text("color"),
+                d.flagged(sheet_id)
+            )
         }
-        "media.flags.clear" => format!("Clear the flags of {}", d.flagged()),
-        "tape.marks.set" => format!("Source Tape marks: {}", d.in_out()),
+        "media.flags.clear" => format!("Clear the flags of {}", d.flagged(sheet_id)),
+        "tape.marks.set" => format!("Source Tape marks: {}", d.in_out(sheet_id)),
         "tape.marks.clear" => "Clear the Source Tape marks".into(),
         "media.move" => format!("Move {} to bin {}", d.media("media"), d.bin("bin")),
         "multicam.create" => format!("Sync {}", d.media("media")),
@@ -101,7 +119,7 @@ pub(crate) fn describe_at(
             d.text("group"),
             d.text("name")
         ),
-        "viewer.marks.set" => format!("Multi Source marks: {}", d.in_out()),
+        "viewer.marks.set" => format!("Multi Source marks: {}", d.in_out(sheet_id)),
         "viewer.marks.clear" => "Clear the Multi Source marks".to_string(),
         "multicam.pick" => format!("Choose camera {}", d.text("media")),
         "multicam.set" => format!("Set the places in synced group {}", d.text("group")),
@@ -173,25 +191,30 @@ pub(crate) fn describe_at(
         },
         "edit.append" => format!("Append {}", d.source()),
         "edit.smart_insert" => format!("Smart Insert {}", d.source()),
-        "edit.insert" => format!("Insert {} at {}", d.source(), d.time("at")),
-        "edit.overwrite" => format!("Overwrite {} at {}", d.source(), d.time("at")),
+        "edit.insert" => format!("Insert {} at {}", d.source(), d.time(sheet_id, "at")),
+        "edit.overwrite" => format!("Overwrite {} at {}", d.source(), d.time(sheet_id, "at")),
         "edit.ripple_overwrite" => format!("Ripple Overwrite {}", d.source()),
         "edit.fit_to_fill" => format!("Fit to Fill {}", d.source()),
-        "edit.replace_clip" => format!("Replace {} at {}", d.source(), d.time("at")),
-        "edit.place_on_top" => format!("Place On Top {} at {}", d.source(), d.time("at")),
-        "edit.close_up" => format!("Close Up at {}", d.time("at")),
+        "edit.replace_clip" => format!("Replace {} at {}", d.source(), d.time(sheet_id, "at")),
+        "edit.place_on_top" => format!("Place On Top {} at {}", d.source(), d.time(sheet_id, "at")),
+        "edit.close_up" => format!("Close Up at {}", d.time(sheet_id, "at")),
         "edit.source_overwrite" => format!("Source Overwrite {}", d.source()),
-        "edit.split" => d.split(),
-        "edit.join" if d.list("clips").len() > 1 => format!("Join {}", d.clips("clips")),
-        "edit.join" => format!("Join the clips at {}", d.time("at")),
+        "edit.split" => d.split(sheet_id),
+        "edit.join" if d.list("clips").len() > 1 => format!("Join {}", d.clips(sheet_id, "clips")),
+        "edit.join" => format!("Join the clips at {}", d.time(sheet_id, "at")),
         "edit.dissolve" if d.flag("all") => format!("Add {} to all edits", asked(&d).1),
         "edit.dissolve" if !d.list("clips").is_empty() => {
-            format!("Add {} to {}", asked(&d).1, d.clips("clips"))
+            format!("Add {} to {}", asked(&d).1, d.clips(sheet_id, "clips"))
         }
-        "edit.dissolve" => format!("Add {} at {}{}", asked(&d).0, d.time("at"), d.track_or_v1()),
+        "edit.dissolve" => format!(
+            "Add {} at {}{}",
+            asked(&d).0,
+            d.time(sheet_id, "at"),
+            d.track_or_v1()
+        ),
         "edit.transition" => format!(
             "Make the transition at {}{} {}",
-            d.time("at"),
+            d.time(sheet_id, "at"),
             d.track_or(
                 if !d.params["audio_transition"].is_null() && d.params["transition"].is_null() {
                     "A1"
@@ -205,37 +228,51 @@ pub(crate) fn describe_at(
             "Clear the transitions from all edits".to_string()
         }
         "edit.remove_transition" => {
-            format!("Make the edit at {}{} a cut", d.time("at"), d.track_or_v1())
+            format!(
+                "Make the edit at {}{} a cut",
+                d.time(sheet_id, "at"),
+                d.track_or_v1()
+            )
         }
         "edit.delete" if d.flag("lift") => format!(
             "Delete {}{}, leaving a gap",
-            d.clips("clips"),
-            d.place("clips", None)
+            d.clips(sheet_id, "clips"),
+            d.place(sheet_id, "clips", None)
         ),
-        "edit.delete" => format!("Delete {}{}", d.clips("clips"), d.place("clips", None)),
-        "edit.delete_range" => format!("Delete {}", d.range("range")),
+        "edit.delete" => format!(
+            "Delete {}{}",
+            d.clips(sheet_id, "clips"),
+            d.place(sheet_id, "clips", None)
+        ),
+        "edit.delete_range" => format!("Delete {}", d.range(sheet_id, "range")),
         "edit.delete_ranges" => "Delete selected ranges".into(),
-        "edit.close_gap" => format!("Close the gap at {}", d.time("at")),
+        "edit.close_gap" => format!("Close the gap at {}", d.time(sheet_id, "at")),
         "edit.delete_gaps" => "Delete Gaps".into(),
         "edit.move" => format!(
             "Move {} to {}{}",
-            d.clips("clips"),
-            d.time("to"),
+            d.clips(sheet_id, "clips"),
+            d.time(sheet_id, "to"),
             d.on_track()
-                .or_else(|| d.track_of("clips"))
+                .or_else(|| d.track_of(sheet_id, "clips"))
                 .unwrap_or_default()
         ),
-        "edit.nudge" => format!("Nudge {} {}", d.clips("clips"), d.by()),
-        "edit.replace" => format!("Replace {} with {}", d.clips("onto"), d.clips("clip")),
-        "edit.raise" if d.flag("keep_row") => format!("Move {} on Its Layer", d.clips("clip")),
-        "edit.raise" => format!("Put {} on Top", d.clips("clip")),
+        "edit.nudge" => format!("Nudge {} {}", d.clips(sheet_id, "clips"), d.by(sheet_id)),
+        "edit.replace" => format!(
+            "Replace {} with {}",
+            d.clips(sheet_id, "onto"),
+            d.clips(sheet_id, "clip")
+        ),
+        "edit.raise" if d.flag("keep_row") => {
+            format!("Move {} on Its Layer", d.clips(sheet_id, "clip"))
+        }
+        "edit.raise" => format!("Put {} on Top", d.clips(sheet_id, "clip")),
         "edit.flatten_layers" => "Flatten Audio Track Layers".into(),
         "edit.trim" => format!(
             "Trim the {} of {} {}{}",
             d.edge(),
-            d.clips("clip"),
-            d.by(),
-            d.place("clip", d.params["edge"].as_str())
+            d.clips(sheet_id, "clip"),
+            d.by(sheet_id),
+            d.place(sheet_id, "clip", d.params["edge"].as_str())
         ),
         "edit.roll" => format!(
             "Roll the cut {} {} {}{}",
@@ -243,33 +280,45 @@ pub(crate) fn describe_at(
                 Some("head") => "before",
                 _ => "after",
             },
-            d.clips("clip"),
-            d.by(),
-            d.place("clip", d.params["edge"].as_str())
+            d.clips(sheet_id, "clip"),
+            d.by(sheet_id),
+            d.place(sheet_id, "clip", d.params["edge"].as_str())
         ),
         "edit.slip" => format!(
             "Slip {} {}{}",
-            d.clips("clip"),
-            d.by(),
-            d.place("clip", None)
+            d.clips(sheet_id, "clip"),
+            d.by(sheet_id),
+            d.place(sheet_id, "clip", None)
         ),
-        "edit.compound" => format!("New Compound Clip of {}", d.clips("clips")),
-        "take.create" => format!("Take Selector on {}", d.clips("clip")),
-        "take.add" => format!("Add a take to {}", d.clips("clip")),
-        "take.select" => format!("Use take {} of {}", d.text("take"), d.clips("clip")),
-        "take.remove" => format!("Delete take {} of {}", d.text("take"), d.clips("clip")),
-        "take.slip" => format!("Slip a take of {} {}", d.clips("clip"), d.by()),
+        "edit.compound" => format!("New Compound Clip of {}", d.clips(sheet_id, "clips")),
+        "take.create" => format!("Take Selector on {}", d.clips(sheet_id, "clip")),
+        "take.add" => format!("Add a take to {}", d.clips(sheet_id, "clip")),
+        "take.select" => format!(
+            "Use take {} of {}",
+            d.text("take"),
+            d.clips(sheet_id, "clip")
+        ),
+        "take.remove" => format!(
+            "Delete take {} of {}",
+            d.text("take"),
+            d.clips(sheet_id, "clip")
+        ),
+        "take.slip" => format!(
+            "Slip a take of {} {}",
+            d.clips(sheet_id, "clip"),
+            d.by(sheet_id)
+        ),
         "take.ripple" => match d.params["on"].as_bool() {
-            Some(true) => format!("Ripple Take on for {}", d.clips("clip")),
-            _ => format!("Ripple Take off for {}", d.clips("clip")),
+            Some(true) => format!("Ripple Take on for {}", d.clips(sheet_id, "clip")),
+            _ => format!("Ripple Take off for {}", d.clips(sheet_id, "clip")),
         },
-        "take.finalize" => format!("Finalize Take of {}", d.clips("clip")),
+        "take.finalize" => format!("Finalize Take of {}", d.clips(sheet_id, "clip")),
         "edit.compound_range" => "New Compound Clip of In to Out".to_string(),
         "media.compound" => "Create Compound Clip of In to Out".to_string(),
         "media.compound_remove" => "Delete Compound Clip".to_string(),
-        "edit.decompose" => format!("Decompose {}", d.clips("clips")),
+        "edit.decompose" => format!("Decompose {}", d.clips(sheet_id, "clips")),
         "compound.open" => match d.text("compound").as_str() {
-            "" => format!("Open Compound Clip {}", d.clips("clip")),
+            "" => format!("Open Compound Clip {}", d.clips(sheet_id, "clip")),
             id => format!("Open Compound Clip {id}"),
         },
         "compound.close" => "Close Compound Clip".to_string(),
@@ -279,75 +328,81 @@ pub(crate) fn describe_at(
         },
         "edit.slide" => format!(
             "Slide {} {}{}",
-            d.clips("clips"),
-            d.by(),
-            d.place("clips", None)
+            d.clips(sheet_id, "clips"),
+            d.by(sheet_id),
+            d.place(sheet_id, "clips", None)
         ),
         "edit.ripple_gap" => format!(
             "Ripple the {} of the gap on {} {}",
             d.edge(),
             d.text("track"),
-            d.by()
+            d.by(sheet_id)
         ),
         "edit.audio_roll" => format!(
             "Move the audio cut at the {} of {} {}{}",
             d.edge(),
-            d.clips("clip"),
-            d.by(),
-            d.place("clip", d.params["edge"].as_str())
+            d.clips(sheet_id, "clip"),
+            d.by(sheet_id),
+            d.place(sheet_id, "clip", d.params["edge"].as_str())
         ),
-        "edit.ripple_delete_silence" => format!("Ripple Delete Silence in {}", d.clips("clips")),
-        "edit.detect_scene_cuts" => format!("Detect Scene Cuts in {}", d.clips("clips")),
+        "edit.ripple_delete_silence" => {
+            format!("Ripple Delete Silence in {}", d.clips(sheet_id, "clips"))
+        }
+        "edit.detect_scene_cuts" => format!("Detect Scene Cuts in {}", d.clips(sheet_id, "clips")),
         "edit.trim_to_playhead" => format!(
             "Trim the {} of {} to the playhead",
             d.edge(),
-            d.clips("clips")
+            d.clips(sheet_id, "clips")
         ),
         "edit.roll_to_playhead" => format!(
             "Roll the {} of {} to the playhead",
             d.edge(),
-            d.clips("clips")
+            d.clips(sheet_id, "clips")
         ),
         "edit.change_duration" => format!(
             "Change the duration of {} to {}",
-            d.clips("clips"),
-            d.length("duration")
+            d.clips(sheet_id, "clips"),
+            d.length(sheet_id, "duration")
         ),
         "edit.change_speed" => format!(
             "Change the speed of {} to {}",
-            d.clips("clips"),
+            d.clips(sheet_id, "clips"),
             match d.params["speed"].as_f64() {
                 Some(0.0) => "a freeze frame".to_string(),
                 Some(x) => format!("{}%", vidcut_project::model::Speed::percent(x)),
                 None => "?".to_string(),
             }
         ),
-        "edit.rate_stretch" => format!("Rate stretch {}", d.clips("clip")),
+        "edit.rate_stretch" => format!("Rate stretch {}", d.clips(sheet_id, "clip")),
         "speed.set" => format!(
             "Speed of {} at {} to {}",
-            d.clips("clips"),
-            d.time("at"),
+            d.clips(sheet_id, "clips"),
+            d.time(sheet_id, "at"),
             match d.params["speed"].as_f64() {
                 Some(x) if vidcut_project::model::Speed::freezes(x) => "a freeze frame".to_string(),
                 Some(x) => format!("{}%", vidcut_project::model::Speed::percent(x)),
                 None => "?".to_string(),
             }
         ),
-        "speed.freeze" => format!("Freeze frame in {} at {}", d.clips("clips"), d.time("at")),
+        "speed.freeze" => format!(
+            "Freeze frame in {} at {}",
+            d.clips(sheet_id, "clips"),
+            d.time(sheet_id, "at")
+        ),
         "speed.reverse" => format!(
             "Play {} {} at {}",
-            d.clips("clips"),
+            d.clips(sheet_id, "clips"),
             if d.params["backward"] == false {
                 "forward"
             } else {
                 "backward"
             },
-            d.time("at")
+            d.time(sheet_id, "at")
         ),
         "speed.ease" => format!(
             "Ease of {} at {} to {}",
-            d.clips("clips"),
-            d.time("at"),
+            d.clips(sheet_id, "clips"),
+            d.time(sheet_id, "at"),
             match d.params["ease"].as_str() {
                 Some("ease_in") => "Ease In",
                 Some("ease_out") => "Ease Out",
@@ -362,19 +417,21 @@ pub(crate) fn describe_at(
             } else {
                 "Move"
             },
-            d.clips("clips"),
-            d.time("at"),
-            d.time("to")
+            d.clips(sheet_id, "clips"),
+            d.time(sheet_id, "at"),
+            d.time(sheet_id, "to")
         ),
-        "speed.clear" => format!("Clear Timing Points of {}", d.clips("clips")),
-        "edit.copy" if !params["cues"].is_null() => format!("Copy {}", d.cues("cues")),
-        "edit.copy" => format!("Copy {}", d.clips("clips")),
+        "speed.clear" => format!("Clear Timing Points of {}", d.clips(sheet_id, "clips")),
+        "edit.copy" if !params["cues"].is_null() => format!("Copy {}", d.cues(sheet_id, "cues")),
+        "edit.copy" => format!("Copy {}", d.clips(sheet_id, "clips")),
         "edit.copy_ranges" => "Copy selected ranges".into(),
-        "edit.cut" if d.params["range"].is_string() => format!("Cut {}", d.range("range")),
+        "edit.cut" if d.params["range"].is_string() => {
+            format!("Cut {}", d.range(sheet_id, "range"))
+        }
         "edit.cut" if !params["ranges"].is_null() => "Cut selected ranges".into(),
-        "edit.cut" if !params["cues"].is_null() => format!("Cut {}", d.cues("cues")),
-        "edit.cut" => format!("Cut {}", d.clips("clips")),
-        "edit.paste" => format!("Paste at {}", d.time("at")),
+        "edit.cut" if !params["cues"].is_null() => format!("Cut {}", d.cues(sheet_id, "cues")),
+        "edit.cut" => format!("Cut {}", d.clips(sheet_id, "clips")),
+        "edit.paste" => format!("Paste at {}", d.time(sheet_id, "at")),
         "track.add" => {
             let n = params["count"].as_u64().unwrap_or(1);
             let kind = d.text("kind");
@@ -386,7 +443,7 @@ pub(crate) fn describe_at(
         }
         "track.remove" => format!("Remove track {}", d.text("track")),
         "track.move" => format!("Move track {} to {}", d.text("track"), d.text("to")),
-        "track.set" => d.track_set(),
+        "track.set" => d.track_set(sheet_id),
         "bus.add" => format!("Add Bus {}", d.text("format")),
         "bus.set" => d.bus_set(),
         "bus.remove" => format!("Delete Bus {}", d.text("bus")),
@@ -464,130 +521,191 @@ pub(crate) fn describe_at(
             None => format!("No VCA for {}", d.text("strip")),
         },
         "vca.set" => d.vca_set(),
-        "clip.set" => d.clip_set(),
-        "clip.normalize" => format!("Normalize the audio levels of {}", d.clips("clips")),
-        "clip.link" => format!("Link {}", d.clips("clips")),
-        "clip.unlink" => format!("Unlink {}", d.clips("clips")),
+        "clip.set" => d.clip_set(sheet_id),
+        "clip.normalize" => format!(
+            "Normalize the audio levels of {}",
+            d.clips(sheet_id, "clips")
+        ),
+        "clip.link" => format!("Link {}", d.clips(sheet_id, "clips")),
+        "clip.unlink" => format!("Unlink {}", d.clips(sheet_id, "clips")),
         "edit.resync" => match d.text("how").as_str() {
-            "slip" => format!("Slip {} into place", d.clips("clip")),
-            "move" => format!("Move {} into place", d.clips("clip")),
-            "slip_others" => format!("Slip the clips linked to {} into place", d.clips("clip")),
-            "timecode" if d.ids("clip").is_empty() => "Resync Clip".to_string(),
-            "timecode" => format!("Resync {}", d.clips("clip")),
-            _ => format!("Move the clips linked to {} into place", d.clips("clip")),
+            "slip" => format!("Slip {} into place", d.clips(sheet_id, "clip")),
+            "move" => format!("Move {} into place", d.clips(sheet_id, "clip")),
+            "slip_others" => format!(
+                "Slip the clips linked to {} into place",
+                d.clips(sheet_id, "clip")
+            ),
+            "timecode" if d.ids(sheet_id, "clip").is_empty() => "Resync Clip".to_string(),
+            "timecode" => format!("Resync {}", d.clips(sheet_id, "clip")),
+            _ => format!(
+                "Move the clips linked to {} into place",
+                d.clips(sheet_id, "clip")
+            ),
         },
         "clip.fade_to_playhead" if d.text("fade") == "out" => {
-            format!("Fade Out to Playhead on {}", d.clips("clips"))
+            format!("Fade Out to Playhead on {}", d.clips(sheet_id, "clips"))
         }
-        "clip.fade_to_playhead" => format!("Fade In to Playhead on {}", d.clips("clips")),
-        "clip.batch_fades" => format!("Batch Fades on {}", d.clips("clips")),
-        "clip.paste_attributes" => format!("Paste Attributes to {}", d.clips("clips")),
-        "clip.remove_attributes" => format!("Remove Attributes of {}", d.clips("clips")),
+        "clip.fade_to_playhead" => format!("Fade In to Playhead on {}", d.clips(sheet_id, "clips")),
+        "clip.batch_fades" => format!("Batch Fades on {}", d.clips(sheet_id, "clips")),
+        "clip.paste_attributes" => format!("Paste Attributes to {}", d.clips(sheet_id, "clips")),
+        "clip.remove_attributes" => format!("Remove Attributes of {}", d.clips(sheet_id, "clips")),
         "keyframes.add" => format!(
             "{} keyframe on {} at {}{}",
             set::title_case(&d.key_param()),
-            d.clips("clips"),
-            d.time("at"),
+            d.clips(sheet_id, "clips"),
+            d.time(sheet_id, "at"),
             match &d.params["value"] {
                 Value::Null => String::new(),
                 v => format!(", {}", d.key_value(v)),
             }
         ),
-        "keyframes.add_audio" => format!("Add Audio Keyframe at {}", d.time("at")),
+        "keyframes.add_audio" => format!("Add Audio Keyframe at {}", d.time(sheet_id, "at")),
         "keyframes.set" => format!(
             "Change {} of {}: {}",
-            d.keyframes(),
-            d.clips("clips"),
+            d.keyframes(sheet_id),
+            d.clips(sheet_id, "clips"),
             d.key_change()
         ),
-        "keyframes.move" => format!("Move {} of {} {}", d.keyframes(), d.clips("clips"), d.by()),
-        "keyframes.remove" => format!("Remove {} of {}", d.keyframes(), d.clips("clips")),
-        "keyframes.cut" => format!("Cut keyframes of {}", d.clips("clip")),
-        "keyframes.reverse" => format!("Reverse keyframes of {}", d.clips("clip")),
+        "keyframes.move" => format!(
+            "Move {} of {} {}",
+            d.keyframes(sheet_id),
+            d.clips(sheet_id, "clips"),
+            d.by(sheet_id)
+        ),
+        "keyframes.remove" => format!(
+            "Remove {} of {}",
+            d.keyframes(sheet_id),
+            d.clips(sheet_id, "clips")
+        ),
+        "keyframes.cut" => format!("Cut keyframes of {}", d.clips(sheet_id, "clip")),
+        "keyframes.reverse" => format!("Reverse keyframes of {}", d.clips(sheet_id, "clip")),
         "keyframes.scale" if d.params.get("skew").is_some() => {
-            format!("Skew keyframes of {}", d.clips("clip"))
+            format!("Skew keyframes of {}", d.clips(sheet_id, "clip"))
         }
-        "keyframes.scale" => format!("Scale keyframes of {}", d.clips("clip")),
-        "keyframes.step" => format!("Step keyframes of {}", d.clips("clip")),
-        "keyframes.loop" => format!("Loop keyframes of {}", d.clips("clip")),
+        "keyframes.scale" => format!("Scale keyframes of {}", d.clips(sheet_id, "clip")),
+        "keyframes.step" => format!("Step keyframes of {}", d.clips(sheet_id, "clip")),
+        "keyframes.loop" => format!("Loop keyframes of {}", d.clips(sheet_id, "clip")),
         "keyframes.paste" => format!(
             "Paste keyframes on {} at {}",
-            d.clips("clips"),
-            d.time("at")
+            d.clips(sheet_id, "clips"),
+            d.time(sheet_id, "at")
         ),
-        "marks.set" => d.marks_set("Timeline marks".into(), project.map(|p| p.marks()), None),
+        "marks.set" => d.marks_set(
+            sheet_id,
+            "Timeline marks".into(),
+            project.map(|p| p.marks(sheet_id)),
+            None,
+        ),
         "marks.clear" => "Clear the timeline marks".into(),
         "marks.clip" => "Mark Clip".into(),
         "markers.add" if d.params["media"].is_string() => format!(
             "Marker on {} at {}{}",
             d.media("media"),
-            d.on_media(project.and_then(|p| p.media(&d.text("media"))), "at"),
+            d.on_media(
+                sheet_id,
+                project.and_then(|p| p.media(&d.text("media"))),
+                "at"
+            ),
             d.named()
         ),
         "markers.add" if d.params["clip"].is_string() => format!(
             "Marker on {} at {}{}",
-            d.clips("clip"),
-            d.time("at"),
+            d.clips(sheet_id, "clip"),
+            d.time(sheet_id, "at"),
             d.named()
         ),
-        "markers.add" => format!("Marker at {}{}", d.time("at"), d.named()),
+        "markers.add" => format!("Marker at {}{}", d.time(sheet_id, "at"), d.named()),
         "markers.move" => format!(
             "Move marker {} to {}",
             d.text("marker"),
-            d.on_media(d.marker_media(&d.text("marker")), "to")
+            d.on_media(sheet_id, d.marker_media(&d.text("marker")), "to")
         ),
-        "markers.set" => d.marker_set(),
+        "markers.set" => d.marker_set(sheet_id),
         "markers.remove" => format!("Remove marker {}", d.text("marker")),
-        "subtitles.add" => format!("Subtitle {} at {}", quoted(&d.text("text")), d.time("at")),
-        "subtitles.set" => d.cue_set(),
+        "subtitles.add" => format!(
+            "Subtitle {} at {}",
+            quoted(&d.text("text")),
+            d.time(sheet_id, "at")
+        ),
+        "subtitles.set" => d.cue_set(sheet_id),
         "subtitles.set_word" => format!(
             "Style word {} of {}",
             d.params["word"].as_u64().unwrap_or(0) + 1,
-            d.cues("cue")
+            d.cues(sheet_id, "cue")
         ),
         "subtitles.move" if d.params["track"].is_string() => {
-            format!("Move {} to {}", d.cues("cues"), d.text("track"))
+            format!("Move {} to {}", d.cues(sheet_id, "cues"), d.text("track"))
         }
-        "subtitles.move" => format!("Move {} {}", d.cues("cues"), d.by()),
-        "subtitles.remove" => format!("Remove {}", d.cues("cues")),
-        "subtitles.split" => format!("Split {} at {}", d.cues("cue"), d.time("at")),
-        "subtitles.join" => format!("Join {}", d.cues("cues")),
-        "subtitles.match_speaker" => format!("Match the speaker's cues to {}", d.cues("cue")),
-        "titles.add" => format!("Title {} at {}", quoted(&d.text("text")), d.time("at")),
-        "titles.set" => d.title_set(),
-        "generators.add" => format!("Generator at {}", d.time("at")),
-        "generators.set" => format!("Change generator {}", d.clips("clip")),
-        "adjustment.add" => format!("Adjustment clip at {}", d.time("at")),
+        "subtitles.move" => format!("Move {} {}", d.cues(sheet_id, "cues"), d.by(sheet_id)),
+        "subtitles.remove" => format!("Remove {}", d.cues(sheet_id, "cues")),
+        "subtitles.split" => format!(
+            "Split {} at {}",
+            d.cues(sheet_id, "cue"),
+            d.time(sheet_id, "at")
+        ),
+        "subtitles.join" => format!("Join {}", d.cues(sheet_id, "cues")),
+        "subtitles.match_speaker" => {
+            format!("Match the speaker's cues to {}", d.cues(sheet_id, "cue"))
+        }
+        "titles.add" => format!(
+            "Title {} at {}",
+            quoted(&d.text("text")),
+            d.time(sheet_id, "at")
+        ),
+        "titles.set" => d.title_set(sheet_id),
+        "generators.add" => format!("Generator at {}", d.time(sheet_id, "at")),
+        "generators.set" => format!("Change generator {}", d.clips(sheet_id, "clip")),
+        "adjustment.add" => format!("Adjustment clip at {}", d.time(sheet_id, "at")),
         "grade.mask.retrack" => "Track the red frames of the Magic Masks".into(),
-        "picture.set" => d.picture_set(),
-        "effects.add" => format!("Add {} to {}", d.effect_name(), d.clips("clips")),
-        "effects.set" => format!("Change effect {} of {}", d.effect(), d.clips("clip")),
-        "effects.key" => format!("Key effect {} of {}", d.effect(), d.clips("clip")),
-        "effects.reset" => format!("Reset effect {} of {}", d.effect(), d.clips("clip")),
-        "effects.remove" => format!("Remove effect {} of {}", d.effect(), d.clips("clip")),
+        "picture.set" => d.picture_set(sheet_id),
+        "effects.add" => format!("Add {} to {}", d.effect_name(), d.clips(sheet_id, "clips")),
+        "effects.set" => format!(
+            "Change effect {} of {}",
+            d.effect(),
+            d.clips(sheet_id, "clip")
+        ),
+        "effects.key" => format!("Key effect {} of {}", d.effect(), d.clips(sheet_id, "clip")),
+        "effects.reset" => format!(
+            "Reset effect {} of {}",
+            d.effect(),
+            d.clips(sheet_id, "clip")
+        ),
+        "effects.remove" => format!(
+            "Remove effect {} of {}",
+            d.effect(),
+            d.clips(sheet_id, "clip")
+        ),
         "effects.move" => format!(
             "Move effect {} of {} to {}",
             d.effect(),
-            d.clips("clip"),
+            d.clips(sheet_id, "clip"),
             d.params["to"].as_u64().unwrap_or(0) + 1
         ),
         "comp.add" => format!(
             "Add {} to the composition of {}",
             d.text("tool").replace('_', " "),
-            d.clips("clip")
+            d.clips(sheet_id, "clip")
         ),
-        "comp.set" => format!("Change {} of {}", d.text("node"), d.clips("clip")),
+        "comp.set" => format!("Change {} of {}", d.text("node"), d.clips(sheet_id, "clip")),
         "comp.connect" => match d.params["from"].as_str() {
-            Some(from) => format!("Join {from} to {} of {}", d.text("node"), d.clips("clip")),
-            None => format!("Part an input of {} of {}", d.text("node"), d.clips("clip")),
+            Some(from) => format!(
+                "Join {from} to {} of {}",
+                d.text("node"),
+                d.clips(sheet_id, "clip")
+            ),
+            None => format!(
+                "Part an input of {} of {}",
+                d.text("node"),
+                d.clips(sheet_id, "clip")
+            ),
         },
         "comp.rename" => format!(
             "Rename {} of {} to {}",
             d.text("node"),
-            d.clips("clip"),
+            d.clips(sheet_id, "clip"),
             d.text("to")
         ),
-        "comp.remove" => format!("Remove {} of {}", d.text("node"), d.clips("clip")),
+        "comp.remove" => format!("Remove {} of {}", d.text("node"), d.clips(sheet_id, "clip")),
         "comp.paste" => {
             let copies = d.params["copy"].as_array().map_or(0, Vec::len);
             let what = match (d.params["node"].as_str(), copies) {
@@ -599,93 +717,114 @@ pub(crate) fn describe_at(
                 (None, n) if n > 1 => format!("{n} nodes"),
                 _ => "a node".to_string(),
             };
-            format!("Paste {what} into {}", d.clips("clip"))
+            format!("Paste {what} into {}", d.clips(sheet_id, "clip"))
         }
         "comp.key" => match d.params["value"].as_str() {
             Some(v) => format!(
                 "Key {} of {} of {}",
                 v.replace('_', " "),
                 d.text("node"),
-                d.clips("clip")
+                d.clips(sheet_id, "clip")
             ),
-            None => format!("Key {} of {}", d.text("node"), d.clips("clip")),
+            None => format!("Key {} of {}", d.text("node"), d.clips(sheet_id, "clip")),
         },
-        "comp.reset" => format!("Reset {} of {}", d.text("node"), d.clips("clip")),
+        "comp.reset" => format!("Reset {} of {}", d.text("node"), d.clips(sheet_id, "clip")),
         "comp.loop" => match (d.params["on"].as_bool(), d.params["ping_pong"].as_bool()) {
-            (Some(false), _) => format!("Turn off the loop of {}", d.clips("clip")),
-            (_, Some(true)) => format!("Loop {} with Ping Pong", d.clips("clip")),
-            (_, Some(false)) => format!("Loop {} without Ping Pong", d.clips("clip")),
-            (Some(true), None) => format!("Loop {}", d.clips("clip")),
-            (None, None) => format!("Turn the loop of {} on or off", d.clips("clip")),
+            (Some(false), _) => format!("Turn off the loop of {}", d.clips(sheet_id, "clip")),
+            (_, Some(true)) => format!("Loop {} with Ping Pong", d.clips(sheet_id, "clip")),
+            (_, Some(false)) => format!("Loop {} without Ping Pong", d.clips(sheet_id, "clip")),
+            (Some(true), None) => format!("Loop {}", d.clips(sheet_id, "clip")),
+            (None, None) => format!("Turn the loop of {} on or off", d.clips(sheet_id, "clip")),
         },
         "motion.add" => format!(
             "Add a motion path to {} of {}",
             d.params["node"].as_str().unwrap_or("a tracker"),
-            d.clips("clip")
+            d.clips(sheet_id, "clip")
         ),
         "motion.set" => format!(
             "Change the motion path of pattern {} of {} of {}",
             d.params["pattern"].as_u64().unwrap_or(1),
             d.params["node"].as_str().unwrap_or("a tracker"),
-            d.clips("clip")
+            d.clips(sheet_id, "clip")
         ),
         "motion.remove" => format!(
             "Remove motion paths of {} of {}",
             d.params["node"].as_str().unwrap_or("a tracker"),
-            d.clips("clip")
+            d.clips(sheet_id, "clip")
         ),
         "motion.find" => format!(
             "Find {} paths in {} of {}",
             d.params["subject"].as_str().unwrap_or("face"),
             d.params["node"].as_str().unwrap_or("a tracker"),
-            d.clips("clip")
+            d.clips(sheet_id, "clip")
         ),
         "motion.track" => format!(
             "Track {} of {}",
             d.params["node"].as_str().unwrap_or("a mask"),
-            d.clips("clip")
+            d.clips(sheet_id, "clip")
         ),
-        "picture.stabilize" => format!("Stabilize {}", d.clips("clip")),
-        "picture.reframe" => format!("Smart Reframe {}", d.clips("clips")),
-        "picture.analyze_lens" => format!("Analyze lens distortion of {}", d.clips("clips")),
+        "picture.stabilize" => format!("Stabilize {}", d.clips(sheet_id, "clip")),
+        "picture.reframe" => format!("Smart Reframe {}", d.clips(sheet_id, "clips")),
+        "picture.analyze_lens" => {
+            format!("Analyze lens distortion of {}", d.clips(sheet_id, "clips"))
+        }
         "picture.clear" => match d.params["tool"].as_str() {
-            Some("crop") => format!("Reset the crop of {}", d.clips("clips")),
+            Some("crop") => format!("Reset the crop of {}", d.clips(sheet_id, "clips")),
             Some("lens_correction") => {
-                format!("Reset the lens correction of {}", d.clips("clips"))
+                format!(
+                    "Reset the lens correction of {}",
+                    d.clips(sheet_id, "clips")
+                )
             }
-            Some("dynamic_zoom") => format!("Reset the Dynamic Zoom of {}", d.clips("clips")),
-            Some("composite") => format!("Reset the composite of {}", d.clips("clips")),
-            Some("composition") => format!("Remove the composition of {}", d.clips("clips")),
+            Some("dynamic_zoom") => {
+                format!("Reset the Dynamic Zoom of {}", d.clips(sheet_id, "clips"))
+            }
+            Some("composite") => format!("Reset the composite of {}", d.clips(sheet_id, "clips")),
+            Some("composition") => {
+                format!("Remove the composition of {}", d.clips(sheet_id, "clips"))
+            }
             Some("stabilization") => {
-                format!("Reset the stabilization of {}", d.clips("clips"))
+                format!("Reset the stabilization of {}", d.clips(sheet_id, "clips"))
             }
-            Some(_) => format!("Reset the transform of {}", d.clips("clips")),
-            None => format!("Reset the picture of {}", d.clips("clips")),
+            Some(_) => format!("Reset the transform of {}", d.clips(sheet_id, "clips")),
+            None => format!("Reset the picture of {}", d.clips(sheet_id, "clips")),
         },
         "grade.set" if d.flag("timeline") => "Change the timeline grade".into(),
         "grade.set" if group_grade(&d).is_some() => format!(
             "Change the {} grade of the color group of {}",
             group_grade(&d).unwrap_or_default(),
-            d.clips("clips")
+            d.clips(sheet_id, "clips")
         ),
-        "grade.sizing.set" => format!("Change the Input Sizing of {}", d.clips("clip")),
+        "grade.sizing.set" => format!("Change the Input Sizing of {}", d.clips(sheet_id, "clip")),
         "grade.keys.add" if d.flag("sizing") => {
-            format!("Add an Input Sizing keyframe to {}", d.clips("clip"))
+            format!(
+                "Add an Input Sizing keyframe to {}",
+                d.clips(sheet_id, "clip")
+            )
         }
         "grade.keys.set" if d.flag("sizing") => {
-            format!("Change Input Sizing keyframes of {}", d.clips("clip"))
+            format!(
+                "Change Input Sizing keyframes of {}",
+                d.clips(sheet_id, "clip")
+            )
         }
         "grade.keys.move" if d.flag("sizing") => {
-            format!("Move Input Sizing keyframes of {}", d.clips("clip"))
+            format!(
+                "Move Input Sizing keyframes of {}",
+                d.clips(sheet_id, "clip")
+            )
         }
         "grade.keys.remove" if d.flag("sizing") => {
-            format!("Remove Input Sizing keyframes of {}", d.clips("clip"))
+            format!(
+                "Remove Input Sizing keyframes of {}",
+                d.clips(sheet_id, "clip")
+            )
         }
         "grade.clear" if d.params["palette"] == "sizing" => {
-            format!("Reset the Input Sizing of {}", d.clips("clips"))
+            format!("Reset the Input Sizing of {}", d.clips(sheet_id, "clips"))
         }
         "grade.clear" if d.params["palette"] == "camera_raw" => {
-            format!("Reset Camera Raw of {}", d.clips("clips"))
+            format!("Reset Camera Raw of {}", d.clips(sheet_id, "clips"))
         }
         "grade.clear" if d.params["palette"] == "effects" && d.flag("timeline") => {
             "Reset the effect of the timeline grade".into()
@@ -693,37 +832,46 @@ pub(crate) fn describe_at(
         "grade.clear" if d.params["palette"] == "effects" && group_grade(&d).is_some() => format!(
             "Reset the effect of the {} grade of the color group of {}",
             group_grade(&d).unwrap_or_default(),
-            d.clips("clips")
+            d.clips(sheet_id, "clips")
         ),
         "grade.clear" if d.params["palette"] == "effects" => {
-            format!("Reset the effect of {}", d.clips("clips"))
+            format!("Reset the effect of {}", d.clips(sheet_id, "clips"))
         }
-        "raw.set" => format!("Change Camera Raw of {}", d.clips("clips")),
-        "raw.reset" => format!("Reset Camera Raw of {}", d.clips("clips")),
+        "raw.set" => format!("Change Camera Raw of {}", d.clips(sheet_id, "clips")),
+        "raw.reset" => format!("Reset Camera Raw of {}", d.clips(sheet_id, "clips")),
         "raw.sidecar" if d.params["action"] == "save" => {
-            format!("Update Sidecar of {}", d.clips("clip"))
+            format!("Update Sidecar of {}", d.clips(sheet_id, "clip"))
         }
-        "raw.sidecar" => format!("Reload Sidecar of {}", d.clips("clip")),
-        "grade.set" => format!("Change the grade of {}", d.clips("clips")),
+        "raw.sidecar" => format!("Reload Sidecar of {}", d.clips(sheet_id, "clip")),
+        "grade.set" => format!("Change the grade of {}", d.clips(sheet_id, "clips")),
         "grade.clear" if d.flag("auto_color") => {
-            format!("Reset the Auto Color of {}", d.clips("clips"))
+            format!("Reset the Auto Color of {}", d.clips(sheet_id, "clips"))
         }
         "grade.clear" if d.flag("all_layers") => {
-            format!("Reset all node stack layers of {}", d.clips("clips"))
+            format!(
+                "Reset all node stack layers of {}",
+                d.clips(sheet_id, "clips")
+            )
         }
         "grade.clear" if d.flag("timeline") => "Reset the timeline grade".into(),
         "grade.clear" if group_grade(&d).is_some() => format!(
             "Reset the {} grade of the color group of {}",
             group_grade(&d).unwrap_or_default(),
-            d.clips("clips")
+            d.clips(sheet_id, "clips")
         ),
-        "grade.clear" => format!("Reset the grade of {}", d.clips("clips")),
-        "grade.auto_color" => format!("Auto Color on {}", d.clips("clip")),
-        "grade.qualifier.pick" => format!("Pick the qualifier range of {}", d.clips("clip")),
-        "gallery.grab" if d.params["memory"].is_string() => {
-            format!("Save Memory {} at {}", d.text("memory"), d.time("at"))
+        "grade.clear" => format!("Reset the grade of {}", d.clips(sheet_id, "clips")),
+        "grade.auto_color" => format!("Auto Color on {}", d.clips(sheet_id, "clip")),
+        "grade.qualifier.pick" => {
+            format!("Pick the qualifier range of {}", d.clips(sheet_id, "clip"))
         }
-        "gallery.grab" => format!("Grab Still at {}", d.time("at")),
+        "gallery.grab" if d.params["memory"].is_string() => {
+            format!(
+                "Save Memory {} at {}",
+                d.text("memory"),
+                d.time(sheet_id, "at")
+            )
+        }
+        "gallery.grab" => format!("Grab Still at {}", d.time(sheet_id, "at")),
         "gallery.label" => format!("Change the label of still {}", d.text("still")),
         "gallery.memory.copy" => format!(
             "Copy still {} to memory {}",
@@ -736,7 +884,11 @@ pub(crate) fn describe_at(
             format!("Load the timeline grade of memory {}", d.text("memory"))
         }
         "gallery.memory.load" => {
-            format!("Load Memory {} to {}", d.text("memory"), d.clips("clips"))
+            format!(
+                "Load Memory {} to {}",
+                d.text("memory"),
+                d.clips(sheet_id, "clips")
+            )
         }
         "gallery.memory.apply" if d.text("grade") == "timeline" => {
             format!("Apply the timeline grade of memory {}", d.text("memory"))
@@ -745,12 +897,12 @@ pub(crate) fn describe_at(
             "Apply layer {} of memory {} to {}",
             d.text("layer"),
             d.text("memory"),
-            d.clips("clips")
+            d.clips(sheet_id, "clips")
         ),
         "gallery.memory.apply" => format!(
             "Apply the grade of memory {} to {}",
             d.text("memory"),
-            d.clips("clips")
+            d.clips(sheet_id, "clips")
         ),
         "gallery.move" => match d.list("stills").as_slice() {
             [one] => format!("Move still {one} to album {}", d.text("album")),
@@ -763,18 +915,23 @@ pub(crate) fn describe_at(
         "gallery.export" => "Export stills".into(),
         "gallery.album.add" if d.text("kind") == "powergrade" => "Add PowerGrade Album".into(),
         "gallery.album.add" => "Add Still Album".into(),
-        "color_group.add" => format!("Add {} into a new color group", d.clips("clips")),
+        "color_group.add" => format!("Add {} into a new color group", d.clips(sheet_id, "clips")),
         "color_group.assign" => {
             format!(
                 "Assign {} to color group {}",
-                d.clips("clips"),
+                d.clips(sheet_id, "clips"),
                 d.text("group")
             )
         }
-        "color_group.unassign" => format!("Remove {} from its color group", d.clips("clips")),
+        "color_group.unassign" => {
+            format!("Remove {} from its color group", d.clips(sheet_id, "clips"))
+        }
         "color_group.rename" => format!("Rename color group {}", d.text("group")),
         "color_group.remove" => format!("Delete color group {}", d.text("group")),
-        "color_group.collapse" => format!("Collapse the group grades of {}", d.clips("clips")),
+        "color_group.collapse" => format!(
+            "Collapse the group grades of {}",
+            d.clips(sheet_id, "clips")
+        ),
         "color_group.version.add" => format!("Add a version to color group {}", d.text("group")),
         "color_group.version.load" => format!(
             "Load version {} of color group {}",
@@ -805,48 +962,57 @@ pub(crate) fn describe_at(
         "grade.version.add" => format!(
             "Add a {}grade version to {}",
             kind_word(&d),
-            d.clips("clips")
+            d.clips(sheet_id, "clips")
         ),
         "grade.version.load" => format!(
             "Load {}grade version {} of {}",
             kind_word(&d),
             d.text("version"),
-            d.clips("clips")
+            d.clips(sheet_id, "clips")
         ),
         "grade.version.rename" => format!(
             "Rename {}grade version {} of {}",
             kind_word(&d),
             d.text("version"),
-            d.clips("clips")
+            d.clips(sheet_id, "clips")
         ),
         "grade.version.set" => format!(
             "Set the render flags of {}grade version {} of {}",
             kind_word(&d),
             d.text("version"),
-            d.clips("clips")
+            d.clips(sheet_id, "clips")
         ),
         "grade.version.remove" => match d.params["version"].as_u64() {
             None => format!(
                 "Delete the other {}grade versions of {}",
                 kind_word(&d),
-                d.clips("clips")
+                d.clips(sheet_id, "clips")
             ),
             Some(n) => format!(
                 "Delete {}grade version {n} of {}",
                 kind_word(&d),
-                d.clips("clips")
+                d.clips(sheet_id, "clips")
             ),
         },
-        "grade.version.next" => format!("Load the next grade version of {}", d.clips("clips")),
+        "grade.version.next" => format!(
+            "Load the next grade version of {}",
+            d.clips(sheet_id, "clips")
+        ),
         "grade.version.previous" => {
-            format!("Load the previous grade version of {}", d.clips("clips"))
+            format!(
+                "Load the previous grade version of {}",
+                d.clips(sheet_id, "clips")
+            )
         }
         "grade.version.remove_unused" => {
-            format!("Delete the unused grade versions of {}", d.clips("clips"))
+            format!(
+                "Delete the unused grade versions of {}",
+                d.clips(sheet_id, "clips")
+            )
         }
         "grade.version.to_local" => format!(
             "Copy a remote grade version of {} to local",
-            d.clips("clips")
+            d.clips(sheet_id, "clips")
         ),
         "grade.version.use" => match d.text("kind").as_str() {
             "remote" => "Use remote grades".to_string(),
@@ -869,12 +1035,12 @@ pub(crate) fn describe_at(
             "Apply layer {} of still {} to {}",
             d.text("layer"),
             d.text("still"),
-            d.clips("clips")
+            d.clips(sheet_id, "clips")
         ),
         "gallery.apply" => format!(
             "Apply the grade of still {} to {}",
             d.text("still"),
-            d.clips("clips")
+            d.clips(sheet_id, "clips")
         ),
         "gallery.append" if d.text("grade") == "timeline" => format!(
             "Append the nodes of still {} to the timeline grade",
@@ -883,33 +1049,39 @@ pub(crate) fn describe_at(
         "gallery.append" if d.flag("compound") => format!(
             "Append still {} as a compound node to {}",
             d.text("still"),
-            d.clips("clips")
+            d.clips(sheet_id, "clips")
         ),
         "gallery.append" => format!(
             "Append the nodes of still {} to {}",
             d.text("still"),
-            d.clips("clips")
+            d.clips(sheet_id, "clips")
         ),
         "grade.paste" if d.flag("timeline") => "Paste a node into the timeline grade".into(),
-        "grade.paste" => format!("Paste a node into the grade of {}", d.clips("clips")),
-        "grade.share" => format!("Save a node of {} as a shared node", d.clips("clip")),
+        "grade.paste" => format!(
+            "Paste a node into the grade of {}",
+            d.clips(sheet_id, "clips")
+        ),
+        "grade.share" => format!(
+            "Save a node of {} as a shared node",
+            d.clips(sheet_id, "clip")
+        ),
         "grade.unshare" => format!(
             "Convert a shared node of {} to a corrector",
-            d.clips("clip")
+            d.clips(sheet_id, "clip")
         ),
         "grade.shared.add" => format!(
             "Add shared node {} to {}",
             d.text("shared"),
-            d.clips("clip")
+            d.clips(sheet_id, "clip")
         ),
         "grade.shared.delete" => format!("Delete shared node {}", d.text("shared")),
         "grade.ripple" if d.flag("group") => "Ripple Node Changes to Current Group".into(),
-        "grade.ripple" => format!("Ripple Node Changes to {}", d.clips("clips")),
-        "grade.append_node" => format!("Append Node to {}", d.clips("clips")),
+        "grade.ripple" => format!("Ripple Node Changes to {}", d.clips(sheet_id, "clips")),
+        "grade.append_node" => format!("Append Node to {}", d.clips(sheet_id, "clips")),
         "grade.apply" if d.params["prior"] == 1 => "Apply Grade From One Clip Prior".into(),
         "grade.apply" if d.params["prior"] == 2 => "Apply Grade From Two Clips Prior".into(),
         "grade.apply" if d.params["clips"].is_null() => "Apply Grade".into(),
-        "grade.apply" => format!("Apply Grade to {}", d.clips("clips")),
+        "grade.apply" => format!("Apply Grade to {}", d.clips(sheet_id, "clips")),
         "grade.add"
         | "grade.remove"
         | "grade.connect"
@@ -1001,7 +1173,7 @@ pub(crate) fn describe_at(
             },
             match d.flag("timeline") {
                 true => "the timeline grade".into(),
-                false => format!("the grade of {}", d.clips("clip")),
+                false => format!("the grade of {}", d.clips(sheet_id, "clip")),
             }
         ),
         "grade.printer" => format!(
@@ -1010,7 +1182,7 @@ pub(crate) fn describe_at(
             d.params["points"].as_f64().unwrap_or(0.0),
             match d.flag("timeline") {
                 true => "the timeline grade".into(),
-                false => d.clips("clips"),
+                false => d.clips(sheet_id, "clips"),
             }
         ),
         "subtitles.import" if d.params["media"].is_string() => {
@@ -1019,7 +1191,7 @@ pub(crate) fn describe_at(
         "subtitles.import" => format!("Import subtitles {}", d.file("path")),
         "subtitles.export" => format!("Export subtitles to {}", d.file("out")),
         "analyze.words" if d.params["range"].is_string() => {
-            format!("Words in {}", d.range("range"))
+            format!("Words in {}", d.range(sheet_id, "range"))
         }
         "analyze.words" => "Words in the speech".into(),
         "media.transcribe" => format!("Transcribe {}", d.media("media")),
@@ -1053,7 +1225,10 @@ pub(crate) fn describe_at(
             words => format!("Ripple Delete {} word(s)", words.map_or(0, <[Value]>::len)),
         },
         "subtitles.transcribe" if d.params["range"].is_string() => {
-            format!("Create Subtitles from Audio in {}", d.range("range"))
+            format!(
+                "Create Subtitles from Audio in {}",
+                d.range(sheet_id, "range")
+            )
         }
         "subtitles.transcribe" => "Create Subtitles from Audio".into(),
         "subtitles.retime" if d.params["track"].is_string() => {
@@ -1061,7 +1236,7 @@ pub(crate) fn describe_at(
         }
         "subtitles.retime" => "Re-time subtitles to the speech".into(),
         "subtitles.time_words" if !d.list("cues").is_empty() => {
-            format!("Update Word Timings on {}", d.cues("cues"))
+            format!("Update Word Timings on {}", d.cues(sheet_id, "cues"))
         }
         "subtitles.time_words" if d.params["track"].is_string() => {
             format!("Synchronize Word Timings on {}", d.text("track"))
@@ -1069,11 +1244,11 @@ pub(crate) fn describe_at(
         "subtitles.time_words" => "Synchronize Word Timings".into(),
         "export.start" => format!("Export {}", d.file("output")),
         "export.plan" => format!("Plan an export to {}", d.file("output")),
-        "frame.render" => format!("Render the frame at {}", d.time("at")),
+        "frame.render" => format!("Render the frame at {}", d.time(sheet_id, "at")),
         "frame.scope" => format!(
             "Render the {} of the frame at {}",
             params["scope"].as_str().unwrap_or("scope"),
-            d.time("at")
+            d.time(sheet_id, "at")
         ),
         "storyboard.render" => format!("Storyboard {}", d.file("out")),
         "presets.save" => format!("Save preset {}", d.text("name")),
@@ -1124,7 +1299,7 @@ pub(crate) fn describe_at(
         "player.play" => "Play".into(),
         "player.pause" => "Pause".into(),
         "player.toggle" => "Play or pause".into(),
-        "player.seek" => format!("Go to {}", d.time("at")),
+        "player.seek" => format!("Go to {}", d.time(sheet_id, "at")),
         "player.step" => match params["frames"].as_i64() {
             Some(n) => format!("Step {}", frames(n)),
             None => format!("Step {} frames", params["frames"]),
@@ -1189,7 +1364,7 @@ pub(crate) fn describe_at(
                 "Select"
             },
             edit_side(&params["side"]),
-            d.time("edit"),
+            d.time(sheet_id, "edit"),
             params["track"].as_str().unwrap_or("V1")
         ),
         "selection.set" if !params["side"].is_null() => {
@@ -1203,7 +1378,7 @@ pub(crate) fn describe_at(
         {
             match d.list("thumbnails").is_empty() {
                 true => "Select only the current thumbnail".into(),
-                false => format!("Select thumbnails {}", d.clips("thumbnails")),
+                false => format!("Select thumbnails {}", d.clips(sheet_id, "thumbnails")),
             }
         }
         "selection.set"
@@ -1237,8 +1412,8 @@ pub(crate) fn describe_at(
                     }
                 }
                 (true, true, true, false) => "Select nothing".into(),
-                (false, _, _, _) => format!("Select {}", d.clips("clips")),
-                (true, false, _, _) => format!("Select {}", d.cues("cues")),
+                (false, _, _, _) => format!("Select {}", d.clips(sheet_id, "clips")),
+                (true, false, _, _) => format!("Select {}", d.cues(sheet_id, "cues")),
                 (true, true, false, _) => format!("Select {}", d.media("media")),
             }
         }
@@ -1265,7 +1440,7 @@ pub(crate) fn describe_at(
         "jobs.cancel" => format!("Cancel job {}", d.text("job")),
         "jobs.pause" => format!("Pause job {}", d.text("job")),
         "jobs.resume" => format!("Resume job {}", d.text("job")),
-        "jobs.rewind" => format!("Rewind job {} to {}", d.text("job"), d.time("to")),
+        "jobs.rewind" => format!("Rewind job {} to {}", d.text("job"), d.time(sheet_id, "to")),
         "render.add" => format!("Add {} to the render queue", d.file("output")),
         "render.update" => format!("Update render job {}", d.text("job")),
         "render.remove" => format!("Delete render jobs {}", d.list("jobs").join(", ")),
@@ -1401,7 +1576,7 @@ impl Words<'_> {
         }
     }
 
-    fn time(&self, key: &str) -> String {
+    fn time(&self, sheet_id: &SheetId, key: &str) -> String {
         let one = |v: &Value| match v {
             Value::Number(n) => match (n.as_i64(), self.project) {
                 (Some(f), Some(p)) => p.timecode(f),
@@ -1410,7 +1585,7 @@ impl Words<'_> {
             },
             Value::String(s) => match (TimeSpec::parse(s), self.project) {
                 (Ok(t), Some(p)) => p
-                    .time_context(self.playhead)
+                    .time_context(sheet_id, self.playhead)
                     .resolve(&t)
                     .map_or_else(|_| self.unresolved(s), |f| p.timecode(f)),
                 _ => self.unresolved(s),
@@ -1426,12 +1601,12 @@ impl Words<'_> {
         }
     }
 
-    fn length(&self, key: &str) -> String {
+    fn length(&self, sheet_id: &SheetId, key: &str) -> String {
         let frames = match (&self.params[key], self.project) {
             (Value::Number(n), _) => n.as_i64(),
             (Value::String(s), Some(p)) => TimeSpec::parse(s)
                 .ok()
-                .and_then(|t| p.time_context(None).duration(&t).ok()),
+                .and_then(|t| p.time_context(sheet_id, None).duration(&t).ok()),
             _ => None,
         };
         match (frames, self.project) {
@@ -1440,11 +1615,11 @@ impl Words<'_> {
         }
     }
 
-    fn range(&self, key: &str) -> String {
+    fn range(&self, sheet_id: &SheetId, key: &str) -> String {
         match (&self.params[key], self.project) {
             (Value::String(s), Some(p)) => RangeSpec::parse(s)
                 .ok()
-                .and_then(|r| p.time_context(None).range(&r).ok())
+                .and_then(|r| p.time_context(sheet_id, None).range(&r).ok())
                 .map_or_else(
                     || s.clone(),
                     |(a, b)| format!("{}\u{2013}{}", p.timecode(a), p.timecode(b)),
@@ -1486,9 +1661,9 @@ impl Words<'_> {
         }
     }
 
-    fn flagged(&self) -> String {
+    fn flagged(&self, sheet_id: &SheetId) -> String {
         match self.list("media").is_empty() {
-            true => self.clips("clips"),
+            true => self.clips(sheet_id, "clips"),
             false => self.media("media"),
         }
     }
@@ -1519,26 +1694,26 @@ impl Words<'_> {
         }
     }
 
-    fn ids(&self, key: &str) -> Vec<HolderRef> {
+    fn ids(&self, sheet_id: &SheetId, key: &str) -> Vec<HolderRef> {
         let refs = self.list(key).into_iter().filter_map(|r| r.parse().ok());
         refs.map(|r| match (self.project, r) {
-            (Some(p), HolderRef::Clip(r @ ClipRef::At(_))) => {
-                HolderRef::Clip(crate::editor::resolve_clip(p, &r, None).map_or(r, ClipRef::Id))
-            }
+            (Some(p), HolderRef::Clip(r @ ClipRef::At(_))) => HolderRef::Clip(
+                crate::editor::resolve_clip(p, sheet_id, &r, None).map_or(r, ClipRef::Id),
+            ),
             (_, r) => r,
         })
         .collect()
     }
 
-    fn clip_name(&self, id: &HolderRef) -> String {
+    fn clip_name(&self, sheet_id: &SheetId, id: &HolderRef) -> String {
         let Some(p) = self.project else {
             return id.to_string();
         };
         let cue = match id {
-            HolderRef::Cue(q) => p.cue(q),
+            HolderRef::Cue(q) => p.cue(sheet_id, q),
             HolderRef::Clip(_) => None,
         };
-        match clip_of(id).and_then(|c| p.any_clip(c)) {
+        match clip_of(id).and_then(|c| p.any_clip(sheet_id, c)) {
             Some(c) => match (&c.name, &c.title()) {
                 (Some(n), _) if !n.is_empty() => n.clone(),
                 (_, Some(t)) => quoted(&t.label()),
@@ -1551,42 +1726,46 @@ impl Words<'_> {
         }
     }
 
-    fn names_of(&self, ids: &[HolderRef]) -> String {
+    fn names_of(&self, sheet_id: &SheetId, ids: &[HolderRef]) -> String {
         match ids {
             [] => "the selected clips".into(),
-            [one] => self.clip_name(one),
-            [a, b] if self.clip_name(a) != self.clip_name(b) => {
-                format!("{} and {}", self.clip_name(a), self.clip_name(b))
+            [one] => self.clip_name(sheet_id, one),
+            [a, b] if self.clip_name(sheet_id, a) != self.clip_name(sheet_id, b) => {
+                format!(
+                    "{} and {}",
+                    self.clip_name(sheet_id, a),
+                    self.clip_name(sheet_id, b)
+                )
             }
             _ => format!("{} clips", ids.len()),
         }
     }
 
-    fn clips(&self, key: &str) -> String {
-        self.names_of(&self.ids(key))
+    fn clips(&self, sheet_id: &SheetId, key: &str) -> String {
+        self.names_of(sheet_id, &self.ids(sheet_id, key))
     }
 
-    fn place(&self, key: &str, edge: Option<&str>) -> String {
-        let ids = self.ids(key);
+    fn place(&self, sheet_id: &SheetId, key: &str, edge: Option<&str>) -> String {
+        let ids = self.ids(sheet_id, key);
         let (Some(p), [id]) = (self.project, ids.as_slice()) else {
             return String::new();
         };
-        let Some((t, c)) = clip_of(id).and_then(|id| p.find_clip(id)) else {
+        let Some((t, c)) = clip_of(id).and_then(|id| p.find_clip(sheet_id, id)) else {
             return String::new();
         };
-        let clip = &p.tracks().at(t).clips[c];
+        let clip = &p.tracks(sheet_id).at(t).clips[c];
         let at = match edge {
             Some("tail") => clip.end(),
             _ => clip.start,
         };
-        format!(" at {} on {}", p.timecode(at), p.tracks().at(t).id)
+        format!(" at {} on {}", p.timecode(at), p.tracks(sheet_id).at(t).id)
     }
 
-    fn track_of(&self, key: &str) -> Option<String> {
+    fn track_of(&self, sheet_id: &SheetId, key: &str) -> Option<String> {
         let p = self.project?;
-        let ids = self.ids(key);
-        let (t, _) = p.find_clip(clip_of(ids.first()?)?)?;
-        Some(format!(" on {}", p.tracks().at(t).id))
+        let ids = self.ids(sheet_id, key);
+        let (t, _) = p.find_clip(sheet_id, clip_of(ids.first()?)?)?;
+        Some(format!(" on {}", p.tracks(sheet_id).at(t).id))
     }
 
     fn track_or_v1(&self) -> String {
@@ -1597,9 +1776,9 @@ impl Words<'_> {
         format!(" on {}", self.params["track"].as_str().unwrap_or(default))
     }
 
-    fn on_media(&self, media: Option<&Media>, key: &str) -> String {
+    fn on_media(&self, sheet_id: &SheetId, media: Option<&Media>, key: &str) -> String {
         let (Some(m), Some(p)) = (media, self.project) else {
-            return self.time(key);
+            return self.time(sheet_id, key);
         };
         match &self.params[key] {
             Value::Number(n) => n
@@ -1611,7 +1790,7 @@ impl Words<'_> {
                     .map_or_else(|_| self.unresolved(s), |f| p.clip_timecode(m, f)),
                 Err(_) => self.unresolved(s),
             },
-            _ => self.time(key),
+            _ => self.time(sheet_id, key),
         }
     }
 
@@ -1629,12 +1808,12 @@ impl Words<'_> {
         }
     }
 
-    fn frame(&self, v: &Value) -> Option<i64> {
+    fn frame(&self, sheet_id: &SheetId, v: &Value) -> Option<i64> {
         match v {
             Value::Number(n) => n.as_i64(),
             Value::String(s) => self
                 .project?
-                .time_context(self.playhead)
+                .time_context(sheet_id, self.playhead)
                 .resolve(&TimeSpec::parse(s).ok()?)
                 .ok(),
             Value::Null => self.playhead,
@@ -1642,22 +1821,22 @@ impl Words<'_> {
         }
     }
 
-    fn split(&self) -> String {
-        let at = self.time("at");
-        let only = self.ids("clips");
+    fn split(&self, sheet_id: &SheetId) -> String {
+        let at = self.time(sheet_id, "at");
+        let only = self.ids(sheet_id, "clips");
         let frames: Option<Vec<i64>> = match &self.params["at"] {
-            Value::Array(a) => a.iter().map(|v| self.frame(v)).collect(),
-            v => self.frame(v).map(|f| vec![f]),
+            Value::Array(a) => a.iter().map(|v| self.frame(sheet_id, v)).collect(),
+            v => self.frame(sheet_id, v).map(|f| vec![f]),
         };
         let (Some(p), Some(frames)) = (self.project, frames) else {
             return match only.as_slice() {
                 [] => format!("Split at {at}"),
-                ids => format!("Split {} at {at}", self.names_of(ids)),
+                ids => format!("Split {} at {at}", self.names_of(sheet_id, ids)),
             };
         };
         let mut groups = std::collections::HashSet::new();
         let cut: Vec<(HolderRef, &str)> = p
-            .tracks()
+            .tracks(sheet_id)
             .iter()
             .filter(|t| !only.is_empty() || !t.locked)
             .flat_map(|t| t.every_clip().map(move |c| (c, t)))
@@ -1671,10 +1850,10 @@ impl Words<'_> {
             .collect();
         match cut.as_slice() {
             [] => format!("Split at {at}"),
-            [(id, track)] => format!("Split {} at {at} on {track}", self.clip_name(id)),
+            [(id, track)] => format!("Split {} at {at} on {track}", self.clip_name(sheet_id, id)),
             _ => {
                 let ids: Vec<HolderRef> = cut.iter().map(|(id, _)| id.clone()).collect();
-                format!("Split {} at {at}", self.names_of(&ids))
+                format!("Split {} at {at}", self.names_of(sheet_id, &ids))
             }
         }
     }
@@ -1769,14 +1948,14 @@ impl Words<'_> {
         format!("{what}{only}{}", self.on_track().unwrap_or_default())
     }
 
-    fn in_out(&self) -> String {
+    fn in_out(&self, sheet_id: &SheetId) -> String {
         let part = |key: &str, label: &str| match &self.params[key] {
             Value::Null => None,
-            _ => Some(format!("{label} {}", self.time(key))),
+            _ => Some(format!("{label} {}", self.time(sheet_id, key))),
         };
         let duration = match &self.params["duration"] {
             Value::Null => None,
-            _ => Some(format!("Duration {}", self.marked_duration(None))),
+            _ => Some(format!("Duration {}", self.marked_duration(sheet_id, None))),
         };
         let parts: Vec<String> = [part("in", "In"), part("out", "Out"), duration]
             .into_iter()
@@ -1789,7 +1968,7 @@ impl Words<'_> {
         }
     }
 
-    fn marked_duration(&self, media: Option<&Media>) -> String {
+    fn marked_duration(&self, sheet_id: &SheetId, media: Option<&Media>) -> String {
         let spec = match &self.params["duration"] {
             Value::Number(n) => n.as_i64().map(|n| DurationSpec(TimeSpec::Frames(n))),
             Value::String(s) => DurationSpec::parse(s).ok(),
@@ -1800,7 +1979,7 @@ impl Words<'_> {
         };
         let context = match media {
             Some(m) => crate::editor::media_context(p, m, None),
-            None => p.time_context(None),
+            None => p.time_context(sheet_id, None),
         };
         match context.duration(&spec) {
             Ok(n) if spec.is_relative() && n > 0 => format!("+{}", frames(n)),
@@ -1822,10 +2001,10 @@ impl Words<'_> {
         }
     }
 
-    fn by(&self) -> String {
+    fn by(&self, sheet_id: &SheetId) -> String {
         let n = match &self.params["by"] {
             Value::String(s) => match (vidcut_project::time::TimeSpec::parse(s), self.project) {
-                (Ok(t), Some(p)) => p.time_context(None).duration(&t).ok(),
+                (Ok(t), Some(p)) => p.time_context(sheet_id, None).duration(&t).ok(),
                 _ => return format!("by {s}"),
             },
             v => v.as_i64(),
@@ -1833,7 +2012,7 @@ impl Words<'_> {
         match n {
             Some(n) if n > 0 => format!("by +{}", frames(n)),
             Some(n) => format!("by {}", frames(n)),
-            None => format!("to {}", self.time("to")),
+            None => format!("to {}", self.time(sheet_id, "to")),
         }
     }
 
@@ -1846,7 +2025,7 @@ impl Words<'_> {
         self.params["effect"].as_u64().unwrap_or(0) + 1
     }
 
-    fn keyframes(&self) -> String {
+    fn keyframes(&self, sheet_id: &SheetId) -> String {
         let count = |key: &str| match &self.params[key] {
             Value::Array(a) => a.len(),
             Value::Null => 0,
@@ -1855,7 +2034,7 @@ impl Words<'_> {
         let name = self.key_param();
         match (count("frames") + count("at"), count("at")) {
             (0, _) => format!("the {name} keyframes"),
-            (1, 1) => format!("the {name} keyframe at {}", self.time("at")),
+            (1, 1) => format!("the {name} keyframe at {}", self.time(sheet_id, "at")),
             (1, _) => format!("a {name} keyframe"),
             (n, _) => format!("{n} {name} keyframes"),
         }
@@ -1904,14 +2083,14 @@ impl Words<'_> {
         parts.join(", ")
     }
 
-    fn cues(&self, key: &str) -> String {
+    fn cues(&self, sheet_id: &SheetId, key: &str) -> String {
         let names: Vec<String> = self
             .list(key)
             .iter()
             .map(|r| {
                 let cue = self.project.and_then(|p| {
-                    let id = crate::editor::resolve_cue(p, r, self.playhead).ok()?;
-                    p.cue(&id)
+                    let id = crate::editor::resolve_cue(p, sheet_id, r, self.playhead).ok()?;
+                    p.cue(sheet_id, &id)
                 });
                 match cue {
                     Some(c) => quoted(&c.text),
@@ -2009,19 +2188,21 @@ mod tests {
 
         assert_eq!(
             describe_at(
+                &p.open_sheet(),
                 "media.marks.set",
                 &json!({ "timeline": id, "in": "10f", "out": "40f" }),
                 Some(&p),
-                None,
+                None
             ),
             "Source marks of Source Cut: In none → 01:00:00:10, Out none → 01:00:01:10"
         );
         assert_eq!(
             describe_at(
+                &p.open_sheet(),
                 "media.marks.clear",
                 &json!({ "timeline": id }),
                 Some(&p),
-                None,
+                None
             ),
             "Clear the source marks of Source Cut"
         );
@@ -2030,40 +2211,72 @@ mod tests {
     #[test]
     fn grade_effect_requests_and_effects_palette_clear_describe_cleanly() {
         assert_eq!(
-            describe_at("grade.effect.add", &json!({ "clip": "c1" }), None, None),
+            describe_at(
+                &vidcut_project::model::SheetId::Draft,
+                "grade.effect.add",
+                &json!({ "clip": "c1" }),
+                None,
+                None
+            ),
             "Add an effect to the grade of c1"
         );
         assert_eq!(
-            describe_at("grade.effect.set", &json!({ "timeline": true }), None, None),
+            describe_at(
+                &vidcut_project::model::SheetId::Draft,
+                "grade.effect.set",
+                &json!({ "timeline": true }),
+                None,
+                None
+            ),
             "Change an effect of the timeline grade"
         );
         assert_eq!(
-            describe_at("grade.effect.key", &json!({ "clip": "c1" }), None, None),
+            describe_at(
+                &vidcut_project::model::SheetId::Draft,
+                "grade.effect.key",
+                &json!({ "clip": "c1" }),
+                None,
+                None
+            ),
             "Change an effect keyframe of the grade of c1"
         );
         assert_eq!(
-            describe_at("grade.effect.reset", &json!({ "clip": "c1" }), None, None),
+            describe_at(
+                &vidcut_project::model::SheetId::Draft,
+                "grade.effect.reset",
+                &json!({ "clip": "c1" }),
+                None,
+                None
+            ),
             "Reset an effect of the grade of c1"
         );
         assert_eq!(
-            describe_at("grade.effect.remove", &json!({ "clip": "c1" }), None, None),
+            describe_at(
+                &vidcut_project::model::SheetId::Draft,
+                "grade.effect.remove",
+                &json!({ "clip": "c1" }),
+                None,
+                None
+            ),
             "Remove an effect from the grade of c1"
         );
         assert_eq!(
             describe_at(
+                &vidcut_project::model::SheetId::Draft,
                 "grade.clear",
                 &json!({ "clips": ["c1"], "palette": "effects" }),
                 None,
-                None,
+                None
             ),
             "Reset the effect of c1"
         );
         assert_eq!(
             describe_at(
+                &vidcut_project::model::SheetId::Draft,
                 "grade.clear",
                 &json!({ "timeline": true, "palette": "effects" }),
                 None,
-                None,
+                None
             ),
             "Reset the effect of the timeline grade"
         );

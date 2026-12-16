@@ -1,5 +1,6 @@
 use crate::bridge;
 use std::time::{SystemTime, UNIX_EPOCH};
+use vidcut_project::model::SheetId;
 
 use eframe::egui;
 use eframe::egui::RichText;
@@ -78,6 +79,7 @@ pub(super) fn replace_modifier(
 }
 
 pub(super) fn modifier_section(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     i: &Inspector,
     (slot, n, t, stored_t): (usize, &Node, &TextPlus, &TextPlus),
@@ -159,6 +161,7 @@ pub(super) fn modifier_section(
         }
         (TextModifier::TextScramble(ts), TextModifier::TextScramble(stored_ts)) => {
             scramble_rows(
+                sheet_id,
                 ui,
                 i,
                 (slot, &n.name, picked, m_num),
@@ -168,6 +171,7 @@ pub(super) fn modifier_section(
         }
         (TextModifier::Follower(f), TextModifier::Follower(stored_f)) => {
             follower_rows(
+                sheet_id,
                 ui,
                 i,
                 (slot, &n.name, picked, m_num),
@@ -468,6 +472,7 @@ fn text_timer_rows(
 }
 
 fn scramble_rows(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     i: &Inspector,
     (slot, name, idx, m_num): (usize, &str, usize, u32),
@@ -480,6 +485,7 @@ fn scramble_rows(
             ..Look::default()
         };
         keyed_row(
+            sheet_id,
             ui,
             i,
             (slot, ts, Some(Part::Modifier(m_num))),
@@ -563,6 +569,7 @@ fn follower_usual(v: EffectValue) -> [f64; 2] {
 }
 
 fn follower_rows(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     i: &Inspector,
     (slot, name, idx, m_num): (usize, &str, usize, u32),
@@ -596,6 +603,7 @@ fn follower_rows(
                     node_speed(v)
                 };
                 keyed_row(
+                    sheet_id,
                     ui,
                     i,
                     (slot, f, Some(Part::Modifier(m_num))),
@@ -628,6 +636,7 @@ fn follower_rows(
                         (V::CharacterOffsetZ, "Offset Z"),
                     ] {
                         keyed_row(
+                            sheet_id,
                             ui,
                             i,
                             (slot, f, Some(Part::Modifier(m_num))),
@@ -680,6 +689,7 @@ fn follower_rows(
                 };
                 for (v, title) in list.into_iter().zip(TRANSFORM_ROWS) {
                     keyed_row(
+                        sheet_id,
                         ui,
                         i,
                         (slot, f, Some(Part::Modifier(m_num))),
@@ -727,6 +737,7 @@ fn follower_rows(
                     (V::Priority, "Priority", [usual.usual_rank(), 0.0]),
                 ] {
                     keyed_row(
+                        sheet_id,
                         ui,
                         i,
                         (slot, &s, part),

@@ -4,6 +4,7 @@ mod srt;
 mod ttml;
 mod vtt;
 
+use crate::model::SheetId;
 use std::path::Path;
 
 use crate::error::{Error, Result};
@@ -264,6 +265,7 @@ pub(crate) fn origin(p: &crate::model::Project) -> f64 {
 
 pub fn collect(
     p: &crate::model::Project,
+    sheet_id: &SheetId,
     ti: usize,
     range: (i64, i64),
     timecode: bool,
@@ -271,7 +273,7 @@ pub fn collect(
     let fps = p.fps().as_f64();
     let (a, b) = range;
     let (zero, base) = if timecode { (0, origin(p)) } else { (a, 0.0) };
-    p.subtitles()[ti]
+    p.subtitles(sheet_id)[ti]
         .cues
         .iter()
         .filter(|c| c.start < b && c.end() > a && !c.text.trim().is_empty())
@@ -298,6 +300,7 @@ pub struct Beside {
 
 pub fn beside(
     p: &crate::model::Project,
+    sheet_id: &SheetId,
     output: &Path,
     range: (i64, i64),
     tracks: Option<&[String]>,
@@ -309,12 +312,12 @@ pub fn beside(
         Some(ids) => ids
             .iter()
             .map(|id| {
-                p.subtitle_index(id)
+                p.subtitle_index(sheet_id, id)
                     .ok_or_else(|| Error::not_found(format!("no subtitle track {id}")))
             })
             .collect::<Result<_>>()?,
-        None if timeline => (0..p.subtitles().len())
-            .filter(|&i| !p.subtitles()[i].cues.is_empty())
+        None if timeline => (0..p.subtitles(sheet_id).len())
+            .filter(|&i| !p.subtitles(sheet_id)[i].cues.is_empty())
             .collect(),
         None => Vec::new(),
     };
@@ -326,7 +329,7 @@ pub fn beside(
     let several = chosen.len() > 1;
     let mut out: Vec<Beside> = Vec::new();
     for ti in chosen {
-        let t = &p.subtitles()[ti];
+        let t = &p.subtitles(sheet_id)[ti];
         let tag = match (&t.language, several) {
             (Some(l), _) => Some(l.clone()),
             (None, true) => Some(t.display_name()),
@@ -340,7 +343,7 @@ pub fn beside(
         if out.iter().any(|b| b.path == dir.join(&name)) {
             name = format!("{stem}.{}.{ext}", t.id);
         }
-        let cues = collect(p, ti, range, timeline);
+        let cues = collect(p, sheet_id, ti, range, timeline);
         let written = write(
             &cues,
             format,

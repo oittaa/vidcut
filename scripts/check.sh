@@ -333,6 +333,31 @@ sheet_fields='tracks|marks|markers|fps|drop_frame|start_tc'
 no_field "fields that belong in Sheet" crates/vidcut-project/src/model/project.rs Timeline "$sheet_fields"
 no_field "fields that belong in Sheet" crates/vidcut-project/src/model/track.rs Compound "$sheet_fields"
 
+step "code that reads tracks names its timeline"
+# The project hands out tracks, marks, markers and subtitles only for a SheetId.
+sheet_err=$(
+  awk '
+    FNR == 1 { t = 0; sig = "" }
+    /^impl Project \{/ { t = 1; seen = 1; next }
+    t && /^\}/ { t = 0 }
+    t && sig == "" && /fn (tracks|tracks_mut|marks|marks_mut|markers|markers_mut|subtitles|subtitles_mut|contents)(<[^>]*>)?\(/ { sig = " "; at = FNR }
+    sig != "" { sig = sig $0 }
+    sig != "" && /(\{|;) *$/ {
+      if (sig ~ /SheetId/) { named++ } else { printf "%s:%d: %s\n", FILENAME, at, sig }
+      sig = ""
+    }
+    END {
+      if (!seen) print "crates/vidcut-project/src/model: no impl Project"
+      if (!named) print "crates/vidcut-project/src/model: no track accessor that takes a SheetId"
+    }
+  ' crates/vidcut-project/src/model/*.rs
+)
+if [[ -n "$sheet_err" ]]; then
+  echo "tracks read from the open timeline without naming it:" >&2
+  printf '%s\n' "$sheet_err" | sed 's/^/  /' >&2
+  exit 1
+fi
+
 step "a clip plays one source"
 # Media, a timeline, a title, a generator or an adjustment is one ClipSource.
 no_field "fields that belong in ClipSource" crates/vidcut-project/src/model/clip.rs Clip 'media|compound|title|generator|adjustment|angle'

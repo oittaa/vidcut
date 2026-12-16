@@ -229,7 +229,7 @@ mod suite {
         }))
         .unwrap();
         track.clips.push(c);
-        p.tracks_mut().push(track);
+        p.tracks_mut(&p.open_sheet()).push(track);
         let sound = Sound {
             id: ClipId::new(1),
             stored: 0.0,
@@ -240,13 +240,13 @@ mod suite {
             pan_on: true,
             pan_keyed: true,
         };
-        let at10 = audio_group_mark(&p, 10, std::slice::from_ref(&sound)).unwrap();
+        let at10 = audio_group_mark(&p, &p.open_sheet(), 10, std::slice::from_ref(&sound)).unwrap();
         assert!((at10.on, at10.prev, at10.next) == (true, false, true));
-        let at20 = audio_group_mark(&p, 20, std::slice::from_ref(&sound)).unwrap();
+        let at20 = audio_group_mark(&p, &p.open_sheet(), 20, std::slice::from_ref(&sound)).unwrap();
         assert!((at20.on, at20.prev, at20.next) == (false, true, true));
-        let at30 = audio_group_mark(&p, 30, std::slice::from_ref(&sound)).unwrap();
+        let at30 = audio_group_mark(&p, &p.open_sheet(), 30, std::slice::from_ref(&sound)).unwrap();
         assert!((at30.on, at30.prev, at30.next) == (true, true, false));
-        assert!(audio_group_mark(&p, 20, &[sound.clone(), sound]).is_none());
+        assert!(audio_group_mark(&p, &p.open_sheet(), 20, &[sound.clone(), sound]).is_none());
     }
 
     #[test]
@@ -332,6 +332,7 @@ mod suite {
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
                 modifier_section(
+                    &vidcut_project::model::SheetId::Draft,
                     ui,
                     &inspector,
                     (node_slot(0), &node, &tp, &tp),
@@ -498,8 +499,8 @@ mod suite {
             .unwrap();
             t.clips.push(c);
         }
-        p.tracks_mut().push(t);
-        assert!(paced_clip(&p, ClipId::new(1)).is_some());
-        assert!(paced_clip(&p, ClipId::new(2)).is_none());
+        p.tracks_mut(&p.open_sheet()).push(t);
+        assert!(paced_clip(&p, &p.open_sheet(), ClipId::new(1)).is_some());
+        assert!(paced_clip(&p, &p.open_sheet(), ClipId::new(2)).is_none());
     }
 }

@@ -1,4 +1,5 @@
 use crate::lookup::locate;
+use crate::model::SheetId;
 use crate::model::{ClipId, Media, Project};
 
 pub struct Item {
@@ -61,9 +62,9 @@ fn items<'a>(mattes: impl Iterator<Item = &'a Media>) -> Vec<Item> {
         .collect()
 }
 
-pub fn choices(p: &Project, clip: ClipId) -> Option<Choices> {
-    let (ti, ci) = locate(p, clip).ok()?;
-    let c = &p.tracks().at(ti).clips[ci];
+pub fn choices(p: &Project, sheet_id: &SheetId, clip: ClipId) -> Option<Choices> {
+    let (ti, ci) = locate(p, sheet_id, clip).ok()?;
+    let c = &p.tracks(sheet_id).at(ti).clips[ci];
     if c.compound().is_some() || c.generator().is_some() {
         return None;
     }

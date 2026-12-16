@@ -1,5 +1,6 @@
 use crate::bridge;
 use std::sync::Arc;
+use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Rect, RichText, Sense, pos2, vec2};
 use serde_json::json;
@@ -168,10 +169,10 @@ pub(crate) fn source_timecode(p: &Project, c: &Clip, frame: i64) -> String {
     lookup::index::source_timecode(p, c, frame)
 }
 
-fn thumbs(p: &Project, filtered: bool, now: u64) -> (Vec<Thumb>, Option<u64>) {
+fn thumbs(p: &Project, sheet_id: &SheetId, filtered: bool, now: u64) -> (Vec<Thumb>, Option<u64>) {
     let filter = (p.timeline().map(|t| &t.clip_filter)).filter(|f| filtered && !f.is_all());
-    let clips = clip_filter::strip_at(p, filter, now);
-    let expires = filter.and_then(|f| clip_filter::next_expiry(p, f, now));
+    let clips = clip_filter::strip_at(p, sheet_id, filter, now);
+    let expires = filter.and_then(|f| clip_filter::next_expiry(p, sheet_id, f, now));
     let settings = serde_json::to_vec(&p.settings).unwrap_or_default();
     let list = (clips.into_iter().enumerate())
         .map(|(i, (t, c))| {
@@ -204,7 +205,7 @@ fn thumbs(p: &Project, filtered: bool, now: u64) -> (Vec<Thumb>, Option<u64>) {
 }
 
 impl Workspace {
-    pub(crate) fn thumbnail_timeline(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn thumbnail_timeline(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         let Some(project) = self.project_shared() else {
             return;
         };
@@ -220,7 +221,7 @@ impl Workspace {
                 s
             }
             _ => {
-                let (thumbs, expires) = thumbs(&project, filtered, now);
+                let (thumbs, expires) = thumbs(&project, sheet_id, filtered, now);
                 Strip {
                     thumbs,
                     filtered,
@@ -242,7 +243,7 @@ impl Workspace {
         let takers = |from: Option<ClipId>| targets(list, selected, current, from);
         let mut apply = None;
         let group = self.current_color_group();
-        let clip_mode = self.shown_level().group().is_none();
+        let clip_mode = self.shown_level(sheet_id).group().is_none();
         let mut grouping = None;
         let mut versioning = None;
         let tied = (current.map(|i| &list[i])).and_then(|t| Some((t.media.as_str(), t.remote?)));
@@ -273,7 +274,8 @@ impl Workspace {
                             painter.rect_filled(rect, 2.0, colors.panel_dark);
                             if ui.is_rect_visible(rect)
                                 && let Some(m) = p.media(&t.media)
-                                && let Some(texture) = self.clip_picture(ui.ctx(), p, m, t)
+                                && let Some(texture) =
+                                    self.clip_picture(ui.ctx(), p, sheet_id, m, t)
                             {
                                 let aspect = m.aspect().unwrap_or(PICTURE.x / PICTURE.y);
                                 let shown = Rect::from_center_size(rect.center(), fit(aspect));
@@ -346,13 +348,13 @@ impl Workspace {
                         picture.context_menu(|ui| {
                             if grading {
                                 let mut act = None;
-                                version_items(ui, p, (t.clip, clip_mode), &mut act);
+                                version_items(ui, p, sheet_id, (t.clip, clip_mode), &mut act);
                                 versioning = act.map(|a| (a, t.clip));
                                 ui.separator();
                             }
                             if grading && current == Some(i) {
                                 let mut act = None;
-                                group_items(ui, p, (t.clip, group.as_deref()), &mut act);
+                                group_items(ui, p, sheet_id, (t.clip, group.as_deref()), &mut act);
                                 grouping = act.map(|a| (a, t.clip));
                                 ui.separator();
                             } else if grading {
@@ -406,10 +408,10 @@ impl Workspace {
             self.send("grade.apply", params);
         }
         if let Some((act, clips)) = grouping {
-            self.group_act(act, clips);
+            self.group_act(sheet_id, act, clips);
         }
         if let Some((act, clips)) = versioning {
-            self.version_act(act, clips);
+            self.version_act(sheet_id, act, clips);
         }
         if cycle {
             self.export.clip_label = match label {
@@ -436,6 +438,7 @@ impl Workspace {
         &self,
         ctx: &egui::Context,
         p: &Project,
+        sheet_id: &SheetId,
         m: &Media,
         t: &Thumb,
     ) -> Option<bridge::Picture> {
@@ -448,7 +451,7 @@ impl Workspace {
             frame: t.start,
             height,
         };
-        kept.want_graded(p, m, (t.clip, t.start), &key, width)
+        kept.want_graded(p, sheet_id, m, (t.clip, t.start), &key, width)
     }
 
     fn render_clip(&self, a: i64, b: i64) {
@@ -472,9 +475,9 @@ impl Workspace {
         targets(&s.thumbs, &self.snap.selection.thumbnails, current, None)
     }
 
-    pub(crate) fn selected_strip_clips(&self, p: &Project) -> Vec<ClipId> {
+    pub(crate) fn selected_strip_clips(&self, p: &Project, sheet_id: &SheetId) -> Vec<ClipId> {
         let filter = (p.timeline().map(|t| &t.clip_filter)).filter(|f| !f.is_all());
-        let clips = clip_filter::strip(p, filter);
+        let clips = clip_filter::strip(p, sheet_id, filter);
         let current = clip_filter::top_at(&clips, self.snap.timeline.position);
         let selected = &self.snap.selection.thumbnails;
         (clips.iter().enumerate())
@@ -483,13 +486,17 @@ impl Workspace {
             .collect()
     }
 
-    pub(crate) fn current_strip_clip<'a>(&self, p: &'a Project) -> Option<&'a Clip> {
+    pub(crate) fn current_strip_clip<'a>(
+        &self,
+        p: &'a Project,
+        sheet_id: &SheetId,
+    ) -> Option<&'a Clip> {
         let filter = (p.timeline().map(|t| &t.clip_filter)).filter(|f| !f.is_all());
-        let clips = clip_filter::strip(p, filter);
+        let clips = clip_filter::strip(p, sheet_id, filter);
         if let Some(i) = clip_filter::top_at(&clips, self.snap.timeline.position) {
             return Some(clips[i].1);
         }
-        let all = clip_filter::strip(p, None);
+        let all = clip_filter::strip(p, sheet_id, None);
         clip_filter::top_at(&all, self.snap.timeline.position).map(|i| all[i].1)
     }
 

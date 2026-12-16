@@ -17,7 +17,8 @@ fn megabytes(project: &Path) -> f64 {
 
 fn grow(open: &Open, edits: usize) -> Result<()> {
     let snap = open.live.snapshot();
-    let clips = snap.project().context("no project")?.tracks().at(0).clips;
+    let p = snap.project().context("no project")?;
+    let clips = p.tracks(&p.open_sheet()).at(0).clips;
     let mut clips: Vec<(ClipId, bool)> = (clips.iter())
         .filter(|c| c.compound().is_none())
         .map(|c| (c.id, c.enabled))
@@ -62,7 +63,8 @@ pub fn time(project: &Path) -> Result<()> {
         let open = Open::start(project, &card)?;
         let opened = ms(started);
         let snap = open.live.snapshot();
-        let v1 = snap.project().context("no project")?.tracks().at(0);
+        let p = snap.project().context("no project")?;
+        let v1 = p.tracks(&p.open_sheet()).at(0);
         let (one, ..) = pick(v1).context("no clip on V1 fits the edits")?;
         drop(snap);
         let [edit, _, saved] =

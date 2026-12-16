@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::io::Write;
+use vidcut_project::model::SheetId;
 
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
@@ -180,6 +181,7 @@ fn draw_table_header(stream: &mut String, y_top: f32) -> f32 {
 
 pub fn render(
     p: &Project,
+    sheet_id: &SheetId,
     project_name: &str,
     rows: &[MarkerRow],
     thumbs: &[Option<ThumbRgb>],
@@ -189,7 +191,7 @@ pub fn render(
     let created = format_utc_timestamp(created_ms);
     let fps = format!("{:.3}", p.fps().as_f64());
     let marker_count = rows.len().to_string();
-    let duration = p.length_timecode(p.end());
+    let duration = p.length_timecode(p.end(sheet_id));
 
     let mut color_counts: BTreeMap<&str, usize> = BTreeMap::new();
     for r in rows {

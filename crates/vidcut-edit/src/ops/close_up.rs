@@ -1,5 +1,6 @@
 use vidcut_project::analysis::Found;
 use vidcut_project::error::{Error, Result};
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{Clip, Picture, Project, Subject, TrackKind};
 
 use super::{Placed, place, track_above, tracks};
@@ -16,19 +17,19 @@ pub struct Framing {
     pub position: [f64; 2],
 }
 
-pub fn target(p: &Project, playhead: i64) -> Result<Option<Clip>> {
-    let (mark_in, mark_out) = (p.marks().mark_in, p.marks().mark_out);
+pub fn target(p: &Project, sheet_id: &SheetId, playhead: i64) -> Result<Option<Clip>> {
+    let (mark_in, mark_out) = (p.marks(sheet_id).mark_in, p.marks(sheet_id).mark_out);
     let at = mark_in.or(mark_out.map(|o| o - 1)).unwrap_or(playhead);
-    let found = (p.tracks_of(TrackKind::Video).into_iter().rev()).find_map(|i| {
-        let ci = p.tracks().at(i).clip_at(at)?;
-        let c = &p.tracks().at(i).clips[ci];
+    let found = (p.tracks_of(sheet_id, TrackKind::Video).into_iter().rev()).find_map(|i| {
+        let ci = p.tracks(sheet_id).at(i).clip_at(at)?;
+        let c = &p.tracks(sheet_id).at(i).clips[ci];
         let made = c.generator().is_some() || c.title().is_some() || c.is_adjustment();
         (c.enabled && c.video && !made).then_some((i, ci))
     });
     let Some((ti, ci)) = found else {
         return Ok(None);
     };
-    let mut clip = p.tracks().at(ti).clips[ci].clone();
+    let mut clip = p.tracks(sheet_id).at(ti).clips[ci].clone();
     let (start, end) = match (mark_in, mark_out) {
         (Some(a), Some(b)) => (a, b.min(clip.end() + p.handles(&clip).1)),
         (Some(a), None) => (a, clip.end()),
@@ -89,7 +90,12 @@ pub fn framing(faces: &[Found], fit: [f64; 4], [w, h]: [f64; 2], zoom: f64) -> F
     }
 }
 
-pub fn close_up(p: &mut Project, mut clip: Clip, framing: Framing) -> Result<Placed> {
+pub fn close_up(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    mut clip: Clip,
+    framing: Framing,
+) -> Result<Placed> {
     let reference = std::mem::replace(&mut clip.id, p.alloc_clip_id());
     let (start, end) = (clip.start, clip.end());
     clip.audio = None;
@@ -105,15 +111,15 @@ pub fn close_up(p: &mut Project, mut clip: Clip, framing: Framing) -> Result<Pla
         grade,
         ..Picture::default()
     })?;
-    let video = p.tracks_of(TrackKind::Video).len();
-    let to = track_above(p, start, end);
-    for _ in video..p.tracks_of(TrackKind::Video).len() {
-        tracks::add_track(p, TrackKind::Audio);
+    let video = p.tracks_of(sheet_id, TrackKind::Video).len();
+    let to = track_above(p, sheet_id, start, end);
+    for _ in video..p.tracks_of(sheet_id, TrackKind::Video).len() {
+        tracks::add_track(p, sheet_id, TrackKind::Audio);
     }
-    unlocked(p, to)?;
-    let (id, track) = (clip.id, p.tracks().at(to).id.clone());
-    place(p, to, clip);
-    *p.marks_mut() = Default::default();
+    unlocked(p, sheet_id, to)?;
+    let (id, track) = (clip.id, p.tracks(sheet_id).at(to).id.clone());
+    place(p, sheet_id, to, clip);
+    *p.marks_mut(sheet_id) = Default::default();
     Ok(Placed {
         clip: id,
         track,

@@ -1,4 +1,5 @@
 use vidcut_project::error::{Error, Result};
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{Clip, Grade, GradeTool, MatteNode, Media, Project, has_alpha};
 
 use vidcut_project::lookup::grade::GradeOf;
@@ -44,12 +45,17 @@ pub(crate) fn fit(p: &Project, c: &Clip, g: &mut Grade) {
     });
 }
 
-pub fn node_of(p: &Project, of: &GradeOf, media: &str) -> Result<(MatteNode, String)> {
+pub fn node_of(
+    p: &Project,
+    sheet_id: &SheetId,
+    of: &GradeOf,
+    media: &str,
+) -> Result<(MatteNode, String)> {
     let GradeOf::Clip(id, _) = *of else {
         return Err(Error::invalid("only a clip grade has a matte node"));
     };
-    let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks().at(ti).clips[ci];
+    let (ti, ci) = locate(p, sheet_id, id)?;
+    let c = &p.tracks(sheet_id).at(ti).clips[ci];
     if c.compound().is_some() || c.generator().is_some() {
         return Err(Error::invalid("only a clip of a file has a matte node"));
     }

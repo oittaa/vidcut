@@ -27,7 +27,7 @@ fn set_dynamics(f: &mut Fixture, track: &str, dynamics: Value) {
 }
 
 fn dynamics_of(f: &Fixture, track: &str) -> TrackDynamics {
-    let t = f.editor.project().track(track).unwrap();
+    let t = f.editor.project().track(&f.sheet(), track).unwrap();
     t.dynamics.clone().unwrap()
 }
 
@@ -132,7 +132,7 @@ fn a_muted_source_track_still_keys_the_compressor() {
     let dynamics = json!({ "compressor": { "on": true }, "sidechain": sidechain });
     set_dynamics(&mut f, "A1", dynamics);
     f.ok(req("track.set", json!({ "track": "A2", "muted": true })));
-    let plan = vidcut_plan::render::flatten(f.editor.project(), 0, 100).unwrap();
+    let plan = vidcut_plan::render::flatten(f.editor.project(), &f.sheet(), 0, 100).unwrap();
     let key = plan.strips[0].key.clone().unwrap();
     let sources = key.audio[0]
         .iter()
@@ -147,13 +147,13 @@ fn a_compound_clip_on_the_source_track_keys_the_compressor() {
     f.ok(req("track.add", json!({ "kind": "audio", "count": 2 })));
     f.append_on("m1", "A1", 0, 100);
     f.append_on("m2", "A2", 0, 100);
-    let inner = f.editor.project().track("A2").unwrap().clips[0].id;
+    let inner = f.editor.project().track(&f.sheet(), "A2").unwrap().clips[0].id;
     f.ok(req("edit.compound", json!({ "clips": [inner] })));
     let sidechain = json!({ "on": true, "source": "A2" });
     let dynamics = json!({ "compressor": { "on": true }, "sidechain": sidechain });
     set_dynamics(&mut f, "A1", dynamics);
     f.ok(req("track.set", json!({ "track": "A2", "muted": true })));
-    let plan = vidcut_plan::render::flatten(f.editor.project(), 0, 100).unwrap();
+    let plan = vidcut_plan::render::flatten(f.editor.project(), &f.sheet(), 0, 100).unwrap();
     let key = plan.strips[0].key.clone().unwrap();
     let inner = key.audio[0][0].mix().expect("the mix of the compound clip");
     assert_eq!((key.audio.len(), key.strips.len()), (1, 1));
@@ -219,7 +219,7 @@ fn the_telephone_preset_sets_earth_its_gain_and_a_low_pass() {
         "track.set",
         json!({ "track": "A1", "equalizer": { "preset": "general_telephone_effect" } }),
     ));
-    let t = f.editor.project().track("A1").unwrap();
+    let t = f.editor.project().track(&f.sheet(), "A1").unwrap();
     let eq = t.equalizer.clone().unwrap();
     let low_pass = &eq.bands[5];
     assert_eq!((eq.on, eq.r#type, eq.gain_db), (true, EqType::Earth, 12.4));
@@ -243,7 +243,7 @@ fn the_equalizer_gain_adds_at_all_frequencies() {
 fn a_new_track_equalizer_has_the_type_fire() {
     let mut f = three_audio_tracks();
     f.ok(req("track.set", json!({ "track": "A1", "equalizer": {} })));
-    let t = f.editor.project().track("A1").unwrap();
+    let t = f.editor.project().track(&f.sheet(), "A1").unwrap();
     assert_eq!(t.equalizer.as_ref().unwrap().r#type, EqType::Fire);
 }
 
@@ -255,7 +255,7 @@ fn a_typed_band_gain_past_20_db_goes_to_20_db() {
         "track.set",
         json!({ "track": "A1", "equalizer": { "bands": bands } }),
     ));
-    let t = f.editor.project().track("A1").unwrap();
+    let t = f.editor.project().track(&f.sheet(), "A1").unwrap();
     let eq = t.equalizer.as_ref().unwrap();
     assert_eq!((eq.bands[1].gain, eq.bands[2].gain), (20.0, -20.0));
 }
@@ -266,9 +266,9 @@ fn a_stored_sidechain_source_is_another_audio_track() {
     set_dynamics(&mut f, "A1", json!({ "compressor": { "on": true } }));
     let mut p = f.editor.project().clone();
     let mut keyed = |source: &str| {
-        let t = p.track_mut("A1").unwrap();
+        let t = p.track_mut(&p.open_sheet(), "A1").unwrap();
         t.dynamics.as_mut().unwrap().sidechain.source = Some(source.into());
-        vidcut_edit::validate::violations(&p)
+        vidcut_edit::validate::violations(&p, &p.open_sheet())
     };
     assert_eq!(
         [keyed("A1"), keyed("V1"), keyed("A99")],

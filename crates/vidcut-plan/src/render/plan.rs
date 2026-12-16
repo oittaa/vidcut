@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use vidcut_project::model::SheetId;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -92,8 +93,8 @@ pub struct RenderPlan {
     pub fonts: Vec<ProjectFont>,
 }
 
-pub fn timeline_colors(p: &Project) -> TimelineSpace {
-    unpictured_colors(p).unwrap_or_else(|| pictured_colors(p))
+pub fn timeline_colors(p: &Project, sheet_id: &SheetId) -> TimelineSpace {
+    unpictured_colors(p).unwrap_or_else(|| pictured_colors(p, sheet_id))
 }
 
 pub fn unpictured_colors(p: &Project) -> Option<TimelineSpace> {
@@ -129,15 +130,15 @@ fn may_be_hdr(p: &Project) -> bool {
     })
 }
 
-pub fn auto_colors(p: &Project) -> TimelineSpace {
+pub fn auto_colors(p: &Project, sheet_id: &SheetId) -> TimelineSpace {
     match may_be_hdr(p) {
-        true => pictured_colors(p),
+        true => pictured_colors(p, sheet_id),
         false => TimelineSpace::Sdr,
     }
 }
 
-fn pictured_colors(p: &Project) -> TimelineSpace {
-    match video_span(p, 0, p.end()) {
+fn pictured_colors(p: &Project, sheet_id: &SheetId) -> TimelineSpace {
+    match video_span(p, sheet_id, 0, p.end(sheet_id)) {
         Ok(video) => colors_in(p, &video),
         Err(_) => TimelineSpace::Sdr,
     }
@@ -260,8 +261,8 @@ impl RenderPlan {
     }
 }
 
-pub fn flatten(p: &Project, a: i64, b: i64) -> Result<RenderPlan> {
-    flatten_lanes(p, a, b).map(|(plan, _)| plan)
+pub fn flatten(p: &Project, sheet_id: &SheetId, a: i64, b: i64) -> Result<RenderPlan> {
+    flatten_lanes(p, sheet_id, a, b).map(|(plan, _)| plan)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -276,19 +277,24 @@ pub struct Sound {
     pub lanes: Vec<LaneTrack>,
 }
 
-pub fn flatten_lanes(p: &Project, a: i64, b: i64) -> Result<(RenderPlan, Vec<LaneTrack>)> {
-    colored(p, (a, b), p.height(), false)
+pub fn flatten_lanes(
+    p: &Project,
+    sheet_id: &SheetId,
+    a: i64,
+    b: i64,
+) -> Result<(RenderPlan, Vec<LaneTrack>)> {
+    colored(p, sheet_id, (a, b), p.height(), false)
 }
 
-pub fn flatten_led(p: &Project, a: i64, b: i64) -> Result<RenderPlan> {
-    colored(p, (a, b), p.height(), true).map(|(plan, _)| plan)
+pub fn flatten_led(p: &Project, sheet_id: &SheetId, a: i64, b: i64) -> Result<RenderPlan> {
+    colored(p, sheet_id, (a, b), p.height(), true).map(|(plan, _)| plan)
 }
 
-pub fn flatten_video(p: &Project, a: i64, b: i64) -> Result<RenderPlan> {
-    let mut plan = flatten_video_in_colors(p, a, b, TimelineSpace::Sdr)?;
+pub fn flatten_video(p: &Project, sheet_id: &SheetId, a: i64, b: i64) -> Result<RenderPlan> {
+    let mut plan = flatten_video_in_colors(p, sheet_id, a, b, TimelineSpace::Sdr)?;
     plan.colors = match p.timeline_colors() {
-        TimelineColors::Auto if (a, b) == (0, p.end()) => colors_in(p, &plan.video),
-        _ => timeline_colors(p),
+        TimelineColors::Auto if (a, b) == (0, p.end(sheet_id)) => colors_in(p, &plan.video),
+        _ => timeline_colors(p, sheet_id),
     };
     tag_text_clip_colors(&mut plan.video, plan.colors);
     Ok(plan)
@@ -296,6 +302,7 @@ pub fn flatten_video(p: &Project, a: i64, b: i64) -> Result<RenderPlan> {
 
 pub fn flatten_video_in_colors(
     p: &Project,
+    sheet_id: &SheetId,
     a: i64,
     b: i64,
     colors: TimelineSpace,
@@ -303,21 +310,23 @@ pub fn flatten_video_in_colors(
     if a < 0 || b <= a {
         return Err(Error::invalid(format!("nothing to render in {a}..{b}")));
     }
-    with_near(p, (a, b), |p| {
+    with_near(p, sheet_id, (a, b), |p| {
         let mut plan = framed(p, (a, b));
-        (plan.video, plan.timeline_grade) = planned_picture(p, (a, b), p.height())?;
+        (plan.video, plan.timeline_grade) = planned_picture(p, sheet_id, (a, b), p.height())?;
         plan.colors = colors;
         tag_text_clip_colors(&mut plan.video, colors);
         Ok(plan)
     })
 }
 
-pub fn video_span(p: &Project, a: i64, b: i64) -> Result<Vec<VideoPiece>> {
+pub fn video_span(p: &Project, sheet_id: &SheetId, a: i64, b: i64) -> Result<Vec<VideoPiece>> {
     if a < 0 || b <= a {
         return Err(Error::invalid(format!("nothing to render in {a}..{b}")));
     }
-    with_near(p, (a, b), |p| {
-        with_expanded(p, |p, within| planned_video(p, within, p.height(), (a, b)))
+    with_near(p, sheet_id, (a, b), |p| {
+        with_expanded(p, sheet_id, |p, within| {
+            planned_video(p, sheet_id, within, p.height(), (a, b))
+        })
     })
 }
 
@@ -365,44 +374,51 @@ pub fn tag_text_clip_colors(pieces: &mut [VideoPiece], colors: TimelineSpace) {
 
 pub(super) fn colored(
     p: &Project,
+    sheet_id: &SheetId,
     (a, b): (i64, i64),
     height: u32,
     led: bool,
 ) -> Result<(RenderPlan, Vec<LaneTrack>)> {
-    let (mut plan, lanes) = plan_lanes(p, (a, b), height, led)?;
+    let (mut plan, lanes) = plan_lanes(p, sheet_id, (a, b), height, led)?;
     plan.colors = match p.timeline_colors() {
-        TimelineColors::Auto if (a, b) == (0, p.end()) => colors_in(p, &plan.video),
-        _ => timeline_colors(p),
+        TimelineColors::Auto if (a, b) == (0, p.end(sheet_id)) => colors_in(p, &plan.video),
+        _ => timeline_colors(p, sheet_id),
     };
     tag_text_clip_colors(&mut plan.video, plan.colors);
     Ok((plan, lanes))
 }
 
-pub fn with_prepared<T>(p: &Project, f: impl FnOnce(&Project) -> Result<T>) -> Result<T> {
-    let lowered = vidcut_project::nesting::lowered(p);
+pub fn with_prepared<T>(
+    p: &Project,
+    sheet_id: &SheetId,
+    f: impl FnOnce(&Project) -> Result<T>,
+) -> Result<T> {
+    let lowered = vidcut_project::nesting::lowered(p, sheet_id);
     let p = lowered.as_ref().unwrap_or(p);
-    let flat = vidcut_project::layers::flattened(p);
+    let flat = vidcut_project::layers::flattened(p, sheet_id);
     let p = flat.as_ref().unwrap_or(p);
-    let offline = offline(p);
+    let offline = offline(p, sheet_id);
     let p = offline.as_ref().unwrap_or(p);
-    let grouped = grouped(p);
+    let grouped = grouped(p, sheet_id);
     f(grouped.as_ref().unwrap_or(p))
 }
 
 pub(super) fn with_near<T>(
     p: &Project,
+    sheet_id: &SheetId,
     (a, b): (i64, i64),
     f: impl FnOnce(&Project) -> Result<T>,
 ) -> Result<T> {
-    let near = (a > 0 || b < p.end()).then(|| super::near::near(p, (a, b)));
-    with_prepared(near.as_ref().unwrap_or(p), f)
+    let near = (a > 0 || b < p.end(sheet_id)).then(|| super::near::near(p, sheet_id, (a, b)));
+    with_prepared(near.as_ref().unwrap_or(p), sheet_id, f)
 }
 
 pub(super) fn with_expanded<T>(
     p: &Project,
+    sheet_id: &SheetId,
     f: impl FnOnce(&Project, Option<&Within>) -> Result<T>,
 ) -> Result<T> {
-    match &expanded(p) {
+    match &expanded(p, sheet_id) {
         Some((q, w)) => f(q, Some(w)),
         None => f(p, None),
     }
@@ -410,30 +426,36 @@ pub(super) fn with_expanded<T>(
 
 fn planned_picture(
     p: &Project,
+    sheet_id: &SheetId,
     (a, b): (i64, i64),
     height: u32,
 ) -> Result<(Vec<VideoPiece>, Option<Grade>)> {
-    with_expanded(p, |p, within| {
-        let video = planned_video(p, within, height, (a, b))?;
+    with_expanded(p, sheet_id, |p, within| {
+        let video = planned_video(p, sheet_id, within, height, (a, b))?;
         let grade = p.timeline_grade().cloned().map(|mut g| {
-            resolve_grade_follows(p, &mut g, (a, b), a, None);
+            resolve_grade_follows(p, sheet_id, &mut g, (a, b), a, None);
             g
         });
         Ok((video, grade))
     })
 }
 
-pub(super) fn sound_mix(p: &Project, a: i64, b: i64) -> Result<(SoundMix, i64)> {
-    with_prepared(p, |p| {
+pub(super) fn sound_mix(
+    p: &Project,
+    sheet_id: &SheetId,
+    a: i64,
+    b: i64,
+) -> Result<(SoundMix, i64)> {
+    with_prepared(p, sheet_id, |p| {
         let s = p.flat_settings();
-        let lead = lead_for(p, a, s.fps);
+        let lead = lead_for(p, sheet_id, a, s.fps);
         let span = (a - lead, b);
-        let (audio, lanes, strips) = planned_audio(p, span)?;
+        let (audio, lanes, strips) = planned_audio(p, sheet_id, span)?;
         let mix = SoundMix {
             audio,
             strips,
-            buses: planned_buses(p, span)?,
-            ducking: crate::render::ducking::planned(p, &lanes, span)?,
+            buses: planned_buses(p, sheet_id, span)?,
+            ducking: crate::render::ducking::planned(p, sheet_id, &lanes, span)?,
             lead: s.fps.frame_to_sample(a, s.sample_rate)
                 - s.fps.frame_to_sample(a - lead, s.sample_rate),
         };
@@ -469,26 +491,29 @@ pub fn framed(p: &Project, (a, b): (i64, i64)) -> RenderPlan {
     }
 }
 
-fn heard(p: &Project, plan: &mut RenderPlan) -> Result<Vec<LaneTrack>> {
+fn heard(p: &Project, sheet_id: &SheetId, plan: &mut RenderPlan) -> Result<Vec<LaneTrack>> {
     let span = (plan.range.0 - plan.lead, plan.range.1);
-    let (audio, lanes, strips) = planned_audio(p, span)?;
+    let (audio, lanes, strips) = planned_audio(p, sheet_id, span)?;
     plan.audio = audio;
     plan.strips = strips;
-    plan.buses = planned_buses(p, span)?;
-    if let Some(id) = p.monitor_track() {
+    plan.buses = planned_buses(p, sheet_id, span)?;
+    if let Some(id) = p.monitor_track(sheet_id) {
         plan.bus = plan.buses.len();
         plan.buses.push(BusMix {
             id: id.to_string(),
-            format: p.track(id).map_or(TrackFormat::Stereo, |t| t.format),
+            format: p
+                .track(sheet_id, id)
+                .map_or(TrackFormat::Stereo, |t| t.format),
             ..BusMix::default()
         });
     }
-    plan.ducking = crate::render::ducking::planned(p, &lanes, span)?;
+    plan.ducking = crate::render::ducking::planned(p, sheet_id, &lanes, span)?;
     Ok(lanes)
 }
 
 fn plan_lanes(
     p: &Project,
+    sheet_id: &SheetId,
     (a, b): (i64, i64),
     height: u32,
     led: bool,
@@ -496,21 +521,21 @@ fn plan_lanes(
     if a < 0 || b <= a {
         return Err(Error::invalid(format!("nothing to render in {a}..{b}")));
     }
-    with_prepared(p, |p| {
+    with_prepared(p, sheet_id, |p| {
         let mut plan = framed(p, (a, b));
-        (plan.video, plan.timeline_grade) = planned_picture(p, (a, b), height)?;
+        (plan.video, plan.timeline_grade) = planned_picture(p, sheet_id, (a, b), height)?;
         if led {
-            plan.lead = lead_for(p, a, plan.fps);
+            plan.lead = lead_for(p, sheet_id, a, plan.fps);
         }
-        let lanes = heard(p, &mut plan)?;
+        let lanes = heard(p, sheet_id, &mut plan)?;
         Ok((plan, lanes))
     })
 }
 
-pub fn flatten_sound(p: &Project, a: i64, b: i64) -> Result<Sound> {
-    with_prepared(p, |p| {
+pub fn flatten_sound(p: &Project, sheet_id: &SheetId, a: i64, b: i64) -> Result<Sound> {
+    with_prepared(p, sheet_id, |p| {
         let mut plan = framed(p, (a, b));
-        let lanes = heard(p, &mut plan)?;
+        let lanes = heard(p, sheet_id, &mut plan)?;
         Ok(Sound {
             plan: plan.into(),
             lanes,

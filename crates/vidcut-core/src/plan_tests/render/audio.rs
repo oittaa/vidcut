@@ -12,7 +12,7 @@ fn a_cross_fade_plays_the_sound_after_the_cut_on_another_lane() {
     f.append("m1", 0, 50);
     f.append("m2", 10, 60);
     let p = cross_fade(&f, Some(ClipId::new(2)), Some(ClipId::new(4)), 5, 5);
-    let plan = flatten(&p, 0, 100).unwrap();
+    let plan = flatten(&p, &p.open_sheet(), 0, 100).unwrap();
     assert_eq!(
         heard(&plan),
         [
@@ -37,7 +37,7 @@ fn a_fade_in_from_silence_stays_on_its_lane() {
     f.append("m1", 50, 100);
     req(&mut f, "edit.delete", json!({"clips": "c1", "lift": true}));
     let p = cross_fade(&f, None, Some(ClipId::new(4)), 0, 10);
-    let plan = flatten(&p, 0, 100).unwrap();
+    let plan = flatten(&p, &p.open_sheet(), 0, 100).unwrap();
     assert_eq!(
         heard(&plan),
         [vec![
@@ -54,7 +54,7 @@ fn a_clip_after_a_cross_fades_cut_is_heard_at_its_share_through_it() {
     f.append("m1", 0, 50);
     f.append("m2", 10, 60);
     let p = cross_fade(&f, Some(ClipId::new(2)), Some(ClipId::new(4)), 2, 2);
-    let t = p.track("A1").unwrap();
+    let t = p.track(&p.open_sheet(), "A1").unwrap();
     let fades = transitions::cross_fades(&p, t);
     assert_eq!(transitions::heard_at(&fades, &t.clips[1], 49), Some(0.5));
 }
@@ -195,7 +195,7 @@ fn sound_alone_clears_pan_keys() {
         "keyframes.add",
         json!({"clips": "c1", "param": "pan", "at": 0, "value": -80.0}),
     );
-    let plan = sound_alone(f.editor.project(), ClipId::new(1)).unwrap();
+    let plan = sound_alone(f.editor.project(), &f.sheet(), ClipId::new(1)).unwrap();
     assert!(matches!(
         plan.audio[0][0],
         AudioPiece::Source {
@@ -363,9 +363,9 @@ fn gain_keys_at_elastic_wave_off_use_clip_content_origin() {
         "speed.move",
         json!({"clips": [v], "at": "60f", "to": "80f"}),
     );
-    let a = f.editor.project().track("A1").unwrap().clips[0].id;
+    let a = f.editor.project().track(&f.sheet(), "A1").unwrap().clips[0].id;
     req(&mut f, "edit.split", json!({"clips": [v, a], "at": "80f"}));
-    let r_id = f.editor.project().track("A1").unwrap().clips[1].id;
+    let r_id = f.editor.project().track(&f.sheet(), "A1").unwrap().clips[1].id;
     req(
         &mut f,
         "keyframes.add",
@@ -381,7 +381,7 @@ fn gain_keys_at_elastic_wave_off_use_clip_content_origin() {
         "clip.set",
         json!({"clips": [r_id], "elastic_wave": "off"}),
     );
-    let built = flatten(f.editor.project(), 80, 120).unwrap();
+    let built = flatten(f.editor.project(), &f.sheet(), 80, 120).unwrap();
     let keyed = built.audio[0]
         .iter()
         .filter_map(|p| match p {
@@ -406,24 +406,24 @@ fn flatten_led_prerolls_track_plugin_strictly_under_one_second_across_fps() {
         "test.echo",
         "Echo",
     );
-    p.track_mut("A1")
+    p.track_mut(&p.open_sheet(), "A1")
         .unwrap()
         .inserts
         .push(vidcut_project::model::Insert::Plugin(plug));
 
-    let hit_24 = flatten_led(&p, 43, 80).unwrap();
+    let hit_24 = flatten_led(&p, &p.open_sheet(), 43, 80).unwrap();
     assert_eq!(hit_24.lead, 23);
     assert_eq!(hit_24.audio.len(), 1);
     assert_eq!(hit_24.strips.len(), 1);
-    let miss_24 = flatten_led(&p, 44, 80).unwrap();
+    let miss_24 = flatten_led(&p, &p.open_sheet(), 44, 80).unwrap();
     assert_eq!(miss_24.lead, 0);
     assert!(miss_24.audio.is_empty());
 
     p.set_open_fps(vidcut_project::time::Rational::new(30, 1).unwrap());
-    let hit_30 = flatten_led(&p, 49, 80).unwrap();
+    let hit_30 = flatten_led(&p, &p.open_sheet(), 49, 80).unwrap();
     assert_eq!(hit_30.lead, 29);
     assert_eq!(hit_30.audio.len(), 1);
-    let miss_30 = flatten_led(&p, 50, 80).unwrap();
+    let miss_30 = flatten_led(&p, &p.open_sheet(), 50, 80).unwrap();
     assert_eq!(miss_30.lead, 0);
     assert!(miss_30.audio.is_empty());
 }
@@ -443,7 +443,7 @@ fn flatten_led_prerolls_bus_plugin_when_source_clip_ends_before_mark_in() {
         .inserts
         .push(vidcut_project::model::Insert::Plugin(plug));
 
-    let plan = flatten_led(&p, 40, 80).unwrap();
+    let plan = flatten_led(&p, &p.open_sheet(), 40, 80).unwrap();
     assert_eq!(plan.lead, 23);
     assert_eq!(plan.audio.len(), 1);
     assert_eq!(plan.strips.len(), 1);
@@ -461,7 +461,7 @@ fn flatten_led_prerolls_clip_plugin_only_when_clip_spans_mark_in() {
         "test.echo",
         "Echo",
     );
-    p.rows_mut("A1")
+    p.rows_mut(&p.open_sheet(), "A1")
         .unwrap()
         .clips()
         .edit(0)
@@ -471,13 +471,17 @@ fn flatten_led_prerolls_clip_plugin_only_when_clip_spans_mark_in() {
         .plugins
         .push(plug);
 
-    let spanning = flatten_led(&p, 40, 80).unwrap();
+    let spanning = flatten_led(&p, &p.open_sheet(), 40, 80).unwrap();
     assert_eq!(spanning.lead, 23);
-    let short_head = flatten_led(&p, 10, 80).unwrap();
+    let short_head = flatten_led(&p, &p.open_sheet(), 10, 80).unwrap();
     assert_eq!(short_head.lead, 10);
 
-    p.rows_mut("A1").unwrap().clips().edit(0).duration = 25;
-    let ended = flatten_led(&p, 40, 80).unwrap();
+    p.rows_mut(&p.open_sheet(), "A1")
+        .unwrap()
+        .clips()
+        .edit(0)
+        .duration = 25;
+    let ended = flatten_led(&p, &p.open_sheet(), 40, 80).unwrap();
     assert_eq!(ended.lead, 0);
 }
 
@@ -503,7 +507,7 @@ fn a_cross_fade_with_mixed_fade_in_and_fade_out_applies_each_curve() {
         }),
     );
     let p = f.editor.project();
-    let plan = flatten(p, 0, p.end()).unwrap();
+    let plan = flatten(p, &p.open_sheet(), 0, p.end(&p.open_sheet())).unwrap();
     let fades: Vec<(bool, Curve)> = plan
         .audio
         .iter()

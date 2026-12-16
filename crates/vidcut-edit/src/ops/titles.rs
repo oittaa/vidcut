@@ -2,6 +2,7 @@ use vidcut_project::effect_keys::Keyed;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::keyframes::{PictureValue, plain_channel, title_keys_problem};
 use vidcut_project::looks::TitleLook;
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     ClipId, ClipSource, EffectKeys, KeyHolder, Keyframe, LowerThirdLine, Picture, PositionHandles,
     Project, SubtitleBackground, Title, TitleAlign, TitleAnchor, TitleCase, TitleKind, TitleShadow,
@@ -306,8 +307,10 @@ pub(crate) fn faded(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn add(
     p: &mut Project,
+    sheet_id: &SheetId,
     track: Option<&str>,
     start: i64,
     duration: i64,
@@ -319,18 +322,20 @@ pub fn add(
     let picture = faded(opacity)?;
     let (id, track) = add_block(
         p,
+        sheet_id,
         "a title",
         track,
         (start, duration, gap),
         ClipSource::Title(Box::new(title)),
     )?;
-    let (ti, ci) = locate(p, id)?;
-    p.tracks_mut().clip_mut(ti, ci).picture = picture;
+    let (ti, ci) = locate(p, sheet_id, id)?;
+    p.tracks_mut(sheet_id).clip_mut(ti, ci).picture = picture;
     Ok((id, track))
 }
 
 pub fn add_adjustment(
     p: &mut Project,
+    sheet_id: &SheetId,
     track: Option<&str>,
     start: i64,
     duration: i64,
@@ -338,6 +343,7 @@ pub fn add_adjustment(
 ) -> Result<(ClipId, String)> {
     add_block(
         p,
+        sheet_id,
         "an adjustment clip",
         track,
         (start, duration, gap),
@@ -347,6 +353,7 @@ pub fn add_adjustment(
 
 pub(super) fn add_block(
     p: &mut Project,
+    sheet_id: &SheetId,
     what: &str,
     track: Option<&str>,
     (start, duration, gap): (i64, i64, bool),
@@ -361,8 +368,8 @@ pub(super) fn add_block(
     let end = start + duration;
     let ti = match track {
         Some(id) => {
-            let ti = tracks::resolve(p, id)?;
-            if p.tracks().at(ti).kind != TrackKind::Video {
+            let ti = tracks::resolve(p, sheet_id, id)?;
+            if p.tracks(sheet_id).at(ti).kind != TrackKind::Video {
                 return Err(Error::invalid(format!(
                     "{what} goes on a video track, not {id}"
                 )));
@@ -371,21 +378,21 @@ pub(super) fn add_block(
         }
         None => {
             let busy = |t: TrackView<'_>| t.clips.any_within(start, end);
-            let video = p.tracks_of(TrackKind::Video);
-            let top = video.iter().rposition(|&i| busy(p.tracks().at(i)));
-            tracks::nth(p, TrackKind::Video, top.map_or(0, |k| k + 1))
+            let video = p.tracks_of(sheet_id, TrackKind::Video);
+            let top = video.iter().rposition(|&i| busy(p.tracks(sheet_id).at(i)));
+            tracks::nth(p, sheet_id, TrackKind::Video, top.map_or(0, |k| k + 1))
         }
     };
-    unlocked(p, ti)?;
-    let start = if is_main(p, ti) && p.settings.ripple_on && !gap {
-        start.min(p.tracks().at(ti).end())
+    unlocked(p, sheet_id, ti)?;
+    let start = if is_main(p, sheet_id, ti) && p.settings.ripple_on && !gap {
+        start.min(p.tracks(sheet_id).at(ti).end())
     } else {
         start
     };
-    clear_range(p, ti, start, start + duration);
+    clear_range(p, sheet_id, ti, start, start + duration);
     let id = p.alloc_clip_id();
-    place(p, ti, block_clip(id, (start, duration), source));
-    Ok((id, p.tracks().at(ti).id.clone()))
+    place(p, sheet_id, ti, block_clip(id, (start, duration), source));
+    Ok((id, p.tracks(sheet_id).at(ti).id.clone()))
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -488,13 +495,13 @@ impl TitleChange {
     }
 }
 
-fn line_of<'a>(p: &'a mut Project, id: &KeyHolder) -> Result<&'a mut Title> {
+fn line_of<'a>(p: &'a mut Project, sheet_id: &SheetId, id: &KeyHolder) -> Result<&'a mut Title> {
     let not_one = || Error::invalid(format!("{id} is not a lower third"));
     let KeyHolder::Clip(id) = id else {
         return Err(not_one());
     };
-    let (ti, ci) = p.find_clip(*id).ok_or_else(not_one)?;
-    match p.tracks_mut().content_mut(ti, ci).source {
+    let (ti, ci) = p.find_clip(sheet_id, *id).ok_or_else(not_one)?;
+    match p.tracks_mut(sheet_id).content_mut(ti, ci).source {
         ClipSource::Title(t) if t.kind == TitleKind::LowerThird => Ok(&mut **t),
         _ => Err(not_one()),
     }
@@ -502,6 +509,7 @@ fn line_of<'a>(p: &'a mut Project, id: &KeyHolder) -> Result<&'a mut Title> {
 
 pub(crate) fn on_line<T>(
     p: &mut Project,
+    sheet_id: &SheetId,
     ids: &[KeyHolder],
     line: Option<LowerThirdLine>,
     work: impl FnOnce(&mut Project) -> Result<T>,
@@ -510,12 +518,12 @@ pub(crate) fn on_line<T>(
         return work(p);
     };
     for id in ids {
-        line_of(p, id)?.part_lines();
+        line_of(p, sheet_id, id)?.part_lines();
     }
     let swap = |p: &mut Project| -> Result<()> {
         if line == LowerThirdLine::Upper {
             for id in ids {
-                line_of(p, id)?.swap_lines();
+                line_of(p, sheet_id, id)?.swap_lines();
             }
         }
         Ok(())
@@ -526,17 +534,31 @@ pub(crate) fn on_line<T>(
     out
 }
 
-pub fn set(p: &mut Project, id: ClipId, change: &TitleChange, at: Option<i64>) -> Result<()> {
+pub fn set(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    id: ClipId,
+    change: &TitleChange,
+    at: Option<i64>,
+) -> Result<()> {
     if change.line.is_some() && (change.kind.is_some() || change.look.is_some()) {
         return Err(Error::invalid("`line` does not go with `kind` or `look`"));
     }
     let one = [KeyHolder::Clip(id)];
-    on_line(p, &one, change.line, |p| set_values(p, id, change, at))
+    on_line(p, sheet_id, &one, change.line, |p| {
+        set_values(p, sheet_id, id, change, at)
+    })
 }
 
-fn set_values(p: &mut Project, id: ClipId, change: &TitleChange, at: Option<i64>) -> Result<()> {
-    let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks().at(ti).clips[ci];
+fn set_values(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    id: ClipId,
+    change: &TitleChange,
+    at: Option<i64>,
+) -> Result<()> {
+    let (ti, ci) = locate(p, sheet_id, id)?;
+    let c = &p.tracks(sheet_id).at(ti).clips[ci];
     let Some(old) = c.title() else {
         return Err(Error::invalid(format!("{id} is not a title")));
     };
@@ -561,7 +583,7 @@ fn set_values(p: &mut Project, id: ClipId, change: &TitleChange, at: Option<i64>
         restyled_keys(old, &mut next, frame)?;
     }
     let t = checked(&next)?;
-    let mut c = p.tracks_mut().clip_mut(ti, ci);
+    let mut c = p.tracks_mut(sheet_id).clip_mut(ti, ci);
     if let Some(l) = &change.look {
         let picture = Picture {
             opacity: l.opacity,

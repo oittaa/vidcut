@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
+use vidcut_project::model::SheetId;
 
 use serde_json::{Value, json};
 
@@ -47,12 +48,13 @@ pub struct KeyChange {
 
 fn check_keyed_audio(
     p: &Project,
+    sheet_id: &SheetId,
     ids: &[ClipId],
     at: Option<i64>,
     name: &str,
     has: impl Fn(&ClipAudio) -> bool,
 ) -> Result<()> {
-    let clips: Vec<&Clip> = ids.iter().filter_map(|&id| p.clip(id)).collect();
+    let clips: Vec<&Clip> = ids.iter().filter_map(|&id| p.clip(sheet_id, id)).collect();
     let all_keyed = clips.iter().all(|c| c.audio.as_ref().is_some_and(&has));
     if clips.is_empty() || !all_keyed {
         return Ok(());
@@ -66,12 +68,22 @@ fn check_keyed_audio(
     }
 }
 
-pub(crate) fn check_keyed_gain(p: &Project, ids: &[ClipId], at: Option<i64>) -> Result<()> {
-    check_keyed_audio(p, ids, at, "volume", ClipAudio::is_keyed)
+pub(crate) fn check_keyed_gain(
+    p: &Project,
+    sheet_id: &SheetId,
+    ids: &[ClipId],
+    at: Option<i64>,
+) -> Result<()> {
+    check_keyed_audio(p, sheet_id, ids, at, "volume", ClipAudio::is_keyed)
 }
 
-pub(crate) fn check_keyed_pan(p: &Project, ids: &[ClipId], at: Option<i64>) -> Result<()> {
-    check_keyed_audio(p, ids, at, "pan", ClipAudio::is_pan_keyed)
+pub(crate) fn check_keyed_pan(
+    p: &Project,
+    sheet_id: &SheetId,
+    ids: &[ClipId],
+    at: Option<i64>,
+) -> Result<()> {
+    check_keyed_audio(p, sheet_id, ids, at, "pan", ClipAudio::is_pan_keyed)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -269,11 +281,11 @@ fn effect_of(c: KeyOwner<'_>, q: EffectParam) -> Option<&Effect> {
     c.picture()?.effects.get(q.effect)
 }
 
-fn settled(p: &mut Project, ids: &[KeyHolder], number: Number) -> Result<()> {
+fn settled(p: &mut Project, sheet_id: &SheetId, ids: &[KeyHolder], number: Number) -> Result<()> {
     if let Number::Title(_) = number {
         for id in ids {
-            let (ti, ci) = located(p, id)?;
-            if let Some(t) = p.tracks_mut().clip_mut(ti, ci).title_mut() {
+            let (ti, ci) = located(p, sheet_id, id)?;
+            if let Some(t) = p.tracks_mut(sheet_id).clip_mut(ti, ci).title_mut() {
                 *t = super::titles::checked(t)?;
             }
         }
@@ -283,8 +295,8 @@ fn settled(p: &mut Project, ids: &[KeyHolder], number: Number) -> Result<()> {
         return Ok(());
     };
     for id in ids {
-        let (ti, ci) = located(p, id)?;
-        let picture = p.tracks_mut().content_mut(ti, ci).picture.as_mut();
+        let (ti, ci) = located(p, sheet_id, id)?;
+        let picture = p.tracks_mut(sheet_id).content_mut(ti, ci).picture.as_mut();
         if let Some(e) = picture.and_then(|x| x.effects.get_mut(q.effect)) {
             *e = super::picture::effect_checked(e)?;
         }
@@ -301,48 +313,51 @@ fn gradient(c: KeyOwner<'_>) -> Option<&Gradient> {
 
 fn number_mut<'a>(
     p: &'a mut Project,
+    sheet_id: &SheetId,
     id: &KeyHolder,
     number: Number,
 ) -> Result<(Channel<'a>, Clip)> {
-    let (ti, ci) = located(p, id)?;
-    let shape = p.tracks().at(ti).clips[ci].clone();
+    let (ti, ci) = located(p, sheet_id, id)?;
+    let shape = p.tracks(sheet_id).at(ti).clips[ci].clone();
     let channel = number
-        .channel_mut(p.tracks_mut().content_mut(ti, ci))
+        .channel_mut(p.tracks_mut(sheet_id).content_mut(ti, ci))
         .ok_or_else(|| Error::invalid(format!("{id} {}", number.missing())))?;
     Ok((channel, shape))
 }
 
 pub fn add(
     p: &mut Project,
+    sheet_id: &SheetId,
     ids: &[KeyHolder],
     param: KeyParam,
     at: i64,
     value: Option<KeyValue>,
     ease: Option<Ease>,
 ) -> Result<Vec<(KeyHolder, i64)>> {
-    picture_only(p, ids, param)?;
+    picture_only(p, sheet_id, ids, param)?;
     if param.is_speed() {
         if value.is_some() || ease.is_some() {
             return Err(Error::usage(SPEED_ADD));
         }
-        let added = super::speed::add_keyframe(p, &clips(ids), at)?;
+        let added = super::speed::add_keyframe(p, sheet_id, &clips(ids), at)?;
         return Ok(added
             .into_iter()
             .map(|(id, f)| (KeyHolder::Clip(id), f))
             .collect());
     }
     if let Some(v) = picture_param(param) {
-        return add_picture(p, ids, (v, param.on_text()), at, value, ease);
+        return add_picture(p, sheet_id, ids, (v, param.on_text()), at, value, ease);
     }
     let number = Number::of(param);
     let value = number_value(param, number, value)?;
-    let added = add_number(p, ids, number, at, value, ease)?;
-    settled(p, ids, number)?;
+    let added = add_number(p, sheet_id, ids, number, at, value, ease)?;
+    settled(p, sheet_id, ids, number)?;
     Ok(added)
 }
 
 fn add_number(
     p: &mut Project,
+    sheet_id: &SheetId,
     ids: &[KeyHolder],
     number: Number,
     at: i64,
@@ -353,12 +368,16 @@ fn add_number(
     let takes = |c: &Clip| number.takes(c.into());
     let targets: Vec<KeyHolder> = ids
         .iter()
-        .filter(|id| clip_id(id).and_then(|id| p.clip(id)).is_some_and(takes))
+        .filter(|id| {
+            clip_id(id)
+                .and_then(|id| p.clip(sheet_id, id))
+                .is_some_and(takes)
+        })
         .cloned()
         .collect();
     if targets.is_empty() {
         for id in ids {
-            located(p, id)?;
+            located(p, sheet_id, id)?;
         }
         return Err(Error::invalid(format!(
             "no clip of {} {}",
@@ -383,14 +402,14 @@ fn add_number(
     if number == Number::Title(EffectValue::TextSize) {
         let height = p.height();
         for id in &targets {
-            if let Some(t) = title_mut(p, id) {
+            if let Some(t) = title_mut(p, sheet_id, id) {
                 t.style.size = Some(t.text_fraction(height));
             }
         }
     }
     let mut added = Vec::new();
     for id in &targets {
-        let ((keys, y), c) = number_mut(p, id, number)?;
+        let ((keys, y), c) = number_mut(p, sheet_id, id, number)?;
         let frame = c.content_at(at);
         let point = value.unwrap_or_else(|| number.point_at(KeyOwner::Clip(&c), frame as f64));
         if let Some(y) = y {
@@ -468,10 +487,11 @@ pub(super) fn picked_as(
 
 fn keyed_number<'a>(
     p: &'a mut Project,
+    sheet_id: &SheetId,
     id: &KeyHolder,
     number: Number,
 ) -> Result<(Channel<'a>, Clip)> {
-    let (channel, c) = number_mut(p, id, number)?;
+    let (channel, c) = number_mut(p, sheet_id, id, number)?;
     if channel.0.is_empty() {
         return Err(Error::invalid(format!(
             "{id} has no {} keyframes",
@@ -483,12 +503,13 @@ fn keyed_number<'a>(
 
 pub fn set(
     p: &mut Project,
+    sheet_id: &SheetId,
     ids: &[KeyHolder],
     param: KeyParam,
     pick: &Pick,
     change: &KeyChange,
 ) -> Result<()> {
-    picture_only(p, ids, param)?;
+    picture_only(p, sheet_id, ids, param)?;
     let position = matches!(
         picture_param(param),
         Some(PictureValue::Position | PictureValue::PositionX | PictureValue::PositionY)
@@ -502,12 +523,12 @@ pub fn set(
             || change.in_handle.is_some()
             || change.out_handle.is_some();
         return match change.ease.filter(|_| !shaped) {
-            Some(e) => super::speed::ease_keyframes(p, &clips(ids), pick, e),
+            Some(e) => super::speed::ease_keyframes(p, sheet_id, &clips(ids), pick, e),
             None => Err(Error::usage(SPEED_SET)),
         };
     }
     if let Some(v) = picture_param(param) {
-        return set_picture(p, ids, (v, param.on_text()), pick, change);
+        return set_picture(p, sheet_id, ids, (v, param.on_text()), pick, change);
     }
     let number = Number::of(param);
     let value = number_value(param, number, change.value)?
@@ -538,7 +559,7 @@ pub fn set(
         .map(|h| h.map(|h| checked_handle(h, false)).transpose())
         .transpose()?;
     for id in ids {
-        let ((keys, y), c) = keyed_number(p, id, number)?;
+        let ((keys, y), c) = keyed_number(p, sheet_id, id, number)?;
         let chosen = picked_as(id, KeyOwner::Clip(&c), keys, pick, &number.name())?;
         let tilted = change.tilt && y.is_none() && change.ease.is_some_and(|e| !e.is_linear());
         if let Some(y) = y {
@@ -582,31 +603,33 @@ pub fn set(
             }
         }
     }
-    settled(p, ids, number)
+    settled(p, sheet_id, ids, number)
 }
 
 pub fn shift(
     p: &mut Project,
+    sheet_id: &SheetId,
     ids: &[KeyHolder],
     param: KeyParam,
     pick: &Pick,
     by: Option<i64>,
     to: Option<i64>,
 ) -> Result<()> {
-    picture_only(p, ids, param)?;
+    picture_only(p, sheet_id, ids, param)?;
     if param.is_speed() {
         return Err(Error::invalid("speed keyframes don't move"));
     }
     if let Some(v) = picture_param(param) {
-        return shift_picture(p, ids, (v, param.on_text()), pick, by, to);
+        return shift_picture(p, sheet_id, ids, (v, param.on_text()), pick, by, to);
     }
     let number = Number::of(param);
-    shift_number(p, ids, number, pick, by, to)?;
-    settled(p, ids, number)
+    shift_number(p, sheet_id, ids, number, pick, by, to)?;
+    settled(p, sheet_id, ids, number)
 }
 
 fn shift_number(
     p: &mut Project,
+    sheet_id: &SheetId,
     ids: &[KeyHolder],
     number: Number,
     pick: &Pick,
@@ -617,7 +640,7 @@ fn shift_number(
         return Err(Error::usage("give `by` or `to`"));
     }
     for id in ids {
-        let ((keys, y), c) = keyed_number(p, id, number)?;
+        let ((keys, y), c) = keyed_number(p, sheet_id, id, number)?;
         let chosen = picked_as(id, KeyOwner::Clip(&c), keys, pick, &number.name())?;
         if to.is_some() && chosen.len() != 1 {
             return Err(Error::usage(format!(
@@ -669,22 +692,34 @@ fn shift_number(
     Ok(())
 }
 
-pub fn remove(p: &mut Project, ids: &[KeyHolder], param: KeyParam, pick: &Pick) -> Result<()> {
-    picture_only(p, ids, param)?;
+pub fn remove(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    ids: &[KeyHolder],
+    param: KeyParam,
+    pick: &Pick,
+) -> Result<()> {
+    picture_only(p, sheet_id, ids, param)?;
     if param.is_speed() {
-        return super::speed::remove_keyframes(p, &clips(ids), pick);
+        return super::speed::remove_keyframes(p, sheet_id, &clips(ids), pick);
     }
     if let Some(v) = picture_param(param) {
-        return remove_picture(p, ids, (v, param.on_text()), pick);
+        return remove_picture(p, sheet_id, ids, (v, param.on_text()), pick);
     }
     let number = Number::of(param);
-    remove_number(p, ids, number, pick)?;
-    settled(p, ids, number)
+    remove_number(p, sheet_id, ids, number, pick)?;
+    settled(p, sheet_id, ids, number)
 }
 
-fn remove_number(p: &mut Project, ids: &[KeyHolder], number: Number, pick: &Pick) -> Result<()> {
+fn remove_number(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    ids: &[KeyHolder],
+    number: Number,
+    pick: &Pick,
+) -> Result<()> {
     for id in ids {
-        let ((keys, y), c) = keyed_number(p, id, number)?;
+        let ((keys, y), c) = keyed_number(p, sheet_id, id, number)?;
         let chosen = picked_as(id, KeyOwner::Clip(&c), keys, pick, &number.name())?;
         let follow: Option<Vec<(i64, f64)>> = y.as_deref().map(|y| {
             keys.iter()
@@ -706,11 +741,11 @@ fn remove_number(p: &mut Project, ids: &[KeyHolder], number: Number, pick: &Pick
     Ok(())
 }
 
-pub fn list(p: &Project, ids: Option<&[KeyHolder]>) -> Result<Value> {
+pub fn list(p: &Project, sheet_id: &SheetId, ids: Option<&[KeyHolder]>) -> Result<Value> {
     let mut clips = Vec::new();
     let named: Option<HashSet<&KeyHolder>> = ids.map(|ids| ids.iter().collect());
     let wants = |id: &KeyHolder| named.as_ref().is_none_or(|ids| ids.contains(id));
-    for t in p.tracks() {
+    for t in p.tracks(sheet_id) {
         for c in t.every_clip() {
             let id = KeyHolder::Clip(c.id);
             let wanted = wants(&id);
@@ -805,7 +840,7 @@ pub fn list(p: &Project, ids: Option<&[KeyHolder]>) -> Result<Value> {
             }
         }
     }
-    for t in p.subtitles() {
+    for t in p.subtitles(sheet_id) {
         for q in &t.cues {
             let id = KeyHolder::Cue(q.id.clone());
             if wants(&id)
@@ -825,7 +860,7 @@ pub fn list(p: &Project, ids: Option<&[KeyHolder]>) -> Result<Value> {
     }
     if let Some(ids) = ids {
         for id in ids {
-            holder(p, id)?;
+            holder(p, sheet_id, id)?;
         }
     }
     Ok(json!({ "clips": clips }))
@@ -846,12 +881,13 @@ fn text_names(line: Option<LowerThirdLine>) -> impl Fn(PictureValue) -> Option<N
 
 pub fn on_line<T>(
     p: &mut Project,
+    sheet_id: &SheetId,
     ids: &[KeyHolder],
     param: KeyParam,
     work: impl FnOnce(&mut Project, KeyParam) -> Result<T>,
 ) -> Result<T> {
     let (value, line) = param.on_line();
-    super::titles::on_line(p, ids, line, |p| work(p, value))
+    super::titles::on_line(p, sheet_id, ids, line, |p| work(p, value))
 }
 
 struct OnLine<'a> {
@@ -903,8 +939,8 @@ fn listed_values(
         .collect()
 }
 
-fn holder<'a>(p: &'a Project, id: &KeyHolder) -> Result<KeyOwner<'a>> {
-    p.key_holder(id)
+fn holder<'a>(p: &'a Project, sheet_id: &SheetId, id: &KeyHolder) -> Result<KeyOwner<'a>> {
+    p.key_holder(sheet_id, id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))
 }
 
@@ -926,18 +962,18 @@ fn clips(ids: &[KeyHolder]) -> Vec<ClipId> {
     ids.iter().filter_map(clip_id).collect()
 }
 
-fn located(p: &Project, id: &KeyHolder) -> Result<(usize, usize)> {
+fn located(p: &Project, sheet_id: &SheetId, id: &KeyHolder) -> Result<(usize, usize)> {
     match clip_id(id) {
-        Some(clip) => locate(p, clip),
+        Some(clip) => locate(p, sheet_id, clip),
         None => Err(Error::not_found(format!("no clip {id}"))),
     }
 }
 
-fn picture_only(p: &Project, ids: &[KeyHolder], param: KeyParam) -> Result<()> {
+fn picture_only(p: &Project, sheet_id: &SheetId, ids: &[KeyHolder], param: KeyParam) -> Result<()> {
     match (
         picture_param(param),
         ids.iter()
-            .find(|id| cue_id(id).is_some_and(|q| p.cue(q).is_some())),
+            .find(|id| cue_id(id).is_some_and(|q| p.cue(sheet_id, q).is_some())),
     ) {
         (None, Some(id)) => Err(Error::invalid(format!(
             "{id} is a subtitle, which has no {} keyframes",
@@ -1010,8 +1046,13 @@ fn listed_params(c: KeyOwner<'_>) -> Vec<KeyParam> {
         .collect()
 }
 
-pub fn chosen(p: &Project, id: &KeyHolder, picks: Option<&[KeyPicks]>) -> Result<Vec<ChosenKeys>> {
-    let whole = holder(p, id)?;
+pub fn chosen(
+    p: &Project,
+    sheet_id: &SheetId,
+    id: &KeyHolder,
+    picks: Option<&[KeyPicks]>,
+) -> Result<Vec<ChosenKeys>> {
+    let whole = holder(p, sheet_id, id)?;
     let wanted: Vec<(KeyParam, Option<Vec<i64>>)> = match picks {
         Some(picks) => picks
             .iter()
@@ -1079,12 +1120,18 @@ impl Shape {
     }
 }
 
-pub fn shape(p: &mut Project, id: &KeyHolder, picks: &[ChosenKeys], shape: Shape) -> Result<()> {
+pub fn shape(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    id: &KeyHolder,
+    picks: &[ChosenKeys],
+    shape: Shape,
+) -> Result<()> {
     let ids = std::slice::from_ref(id);
     for (param, frames) in picks {
         let chosen: HashSet<i64> = frames.iter().copied().collect();
-        on_line(p, ids, *param, |p, param| {
-            shape_one(p, id, param, &chosen, shape)
+        on_line(p, sheet_id, ids, *param, |p, param| {
+            shape_one(p, sheet_id, id, param, &chosen, shape)
         })?;
     }
     Ok(())
@@ -1092,6 +1139,7 @@ pub fn shape(p: &mut Project, id: &KeyHolder, picks: &[ChosenKeys], shape: Shape
 
 fn shape_one(
     p: &mut Project,
+    sheet_id: &SheetId,
     id: &KeyHolder,
     param: KeyParam,
     chosen: &HashSet<i64>,
@@ -1105,22 +1153,32 @@ fn shape_one(
                 named(held)
             )));
         }
-        let (mut picture, _) = owned_picture(p, id, held)?;
+        let (mut picture, _) = owned_picture(p, sheet_id, id, held)?;
         picture.shape_keys(v, |keys| shape.apply(keys, chosen));
-        return save(p, id, held.1, &picture);
+        return save(p, sheet_id, id, held.1, &picture);
     }
     let number = Number::of(param);
-    let ((keys, _), _) = keyed_number(p, id, number)?;
+    let ((keys, _), _) = keyed_number(p, sheet_id, id, number)?;
     shape.apply(keys, chosen);
     Ok(())
 }
 
-pub fn copy(p: &Project, id: &KeyHolder, picks: &[ChosenKeys]) -> Result<Copied<Vec<CopiedKey>>> {
-    Ok(Copied::new(taken(p, id, picks)?, p.fps()))
+pub fn copy(
+    p: &Project,
+    sheet_id: &SheetId,
+    id: &KeyHolder,
+    picks: &[ChosenKeys],
+) -> Result<Copied<Vec<CopiedKey>>> {
+    Ok(Copied::new(taken(p, sheet_id, id, picks)?, p.fps()))
 }
 
-fn taken(p: &Project, id: &KeyHolder, picks: &[ChosenKeys]) -> Result<Vec<CopiedKey>> {
-    let whole = holder(p, id)?;
+fn taken(
+    p: &Project,
+    sheet_id: &SheetId,
+    id: &KeyHolder,
+    picks: &[ChosenKeys],
+) -> Result<Vec<CopiedKey>> {
+    let whole = holder(p, sheet_id, id)?;
     let mut rows = Vec::new();
     for (param, frames) in picks {
         let (plain, line) = param.on_line();
@@ -1178,19 +1236,26 @@ fn taken(p: &Project, id: &KeyHolder, picks: &[ChosenKeys]) -> Result<Vec<Copied
         .collect())
 }
 
-pub fn reverse(p: &mut Project, id: &KeyHolder, picks: &[ChosenKeys]) -> Result<Vec<Value>> {
-    let whole = holder(p, id)?;
+pub fn reverse(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    id: &KeyHolder,
+    picks: &[ChosenKeys],
+) -> Result<Vec<Value>> {
+    let whole = holder(p, sheet_id, id)?;
     let Some(at) = first_time(whole, picks) else {
         return Err(Error::invalid(format!("{id} has no keyframes")));
     };
-    let copied = taken(p, id, picks)?;
+    let copied = taken(p, sheet_id, id, picks)?;
     let ids = std::slice::from_ref(id);
     for (param, frames) in picks {
         let pick = Pick {
             frames: Some(frames.clone()),
             at: None,
         };
-        on_line(p, ids, *param, |p, param| remove(p, ids, param, &pick))?;
+        on_line(p, sheet_id, ids, *param, |p, param| {
+            remove(p, sheet_id, ids, param, &pick)
+        })?;
     }
     let span = copied.iter().map(|k| k.offset).max().unwrap_or(0);
     let flip = |h: Option<Handle>| {
@@ -1211,7 +1276,7 @@ pub fn reverse(p: &mut Project, id: &KeyHolder, picks: &[ChosenKeys]) -> Result<
             ..*k
         })
         .collect();
-    put(p, ids, at, &reversed)
+    put(p, sheet_id, ids, at, &reversed)
 }
 
 fn first_time(whole: KeyOwner<'_>, picks: &[ChosenKeys]) -> Option<i64> {
@@ -1270,16 +1335,17 @@ fn valid_skew(skew: &KeySkew) -> Result<()> {
 
 fn skew_keys(
     p: &mut Project,
+    sheet_id: &SheetId,
     id: &KeyHolder,
     picks: &[ChosenKeys],
     skew: KeySkew,
 ) -> Result<Vec<Value>> {
     valid_skew(&skew)?;
-    let whole = holder(p, id)?;
+    let whole = holder(p, sheet_id, id)?;
     let Some(first) = first_time(whole, picks) else {
         return Err(Error::invalid(format!("{id} has no keyframes")));
     };
-    let copied = taken(p, id, picks)?;
+    let copied = taken(p, sheet_id, id, picks)?;
     let far = (i64::MAX / 4) as f64;
     let mapped = copied
         .iter()
@@ -1343,13 +1409,16 @@ fn skew_keys(
             frames: Some(frames.clone()),
             at: None,
         };
-        on_line(p, ids, *param, |p, param| remove(p, ids, param, &pick))?;
+        on_line(p, sheet_id, ids, *param, |p, param| {
+            remove(p, sheet_id, ids, param, &pick)
+        })?;
     }
-    put(p, ids, low, &skewed)
+    put(p, sheet_id, ids, low, &skewed)
 }
 
 pub fn scale(
     p: &mut Project,
+    sheet_id: &SheetId,
     id: &KeyHolder,
     picks: &[ChosenKeys],
     time: Option<KeyScale>,
@@ -1360,7 +1429,7 @@ pub fn scale(
         if time.is_some() || value.is_some() {
             return Err(Error::usage("give `skew` without `time` or `value`"));
         }
-        return skew_keys(p, id, picks, skew);
+        return skew_keys(p, sheet_id, id, picks, skew);
     }
     if [time, value]
         .into_iter()
@@ -1376,11 +1445,11 @@ pub fn scale(
             "give `time` or `value` with a `by` other than 1",
         ));
     }
-    let whole = holder(p, id)?;
+    let whole = holder(p, sheet_id, id)?;
     let Some(first) = first_time(whole, picks) else {
         return Err(Error::invalid(format!("{id} has no keyframes")));
     };
-    let copied = taken(p, id, picks)?;
+    let copied = taken(p, sheet_id, id, picks)?;
     let far = (i64::MAX / 4) as f64;
     let moved = copied
         .iter()
@@ -1451,9 +1520,11 @@ pub fn scale(
             frames: Some(frames.clone()),
             at: None,
         };
-        on_line(p, ids, *param, |p, param| remove(p, ids, param, &pick))?;
+        on_line(p, sheet_id, ids, *param, |p, param| {
+            remove(p, sheet_id, ids, param, &pick)
+        })?;
     }
-    put(p, ids, low, &scaled)
+    put(p, sheet_id, ids, low, &scaled)
 }
 
 fn pastes_on_its_kind(c: KeyOwner<'_>, id: &KeyHolder, k: &CopiedKey) -> Result<()> {
@@ -1471,38 +1542,45 @@ fn pastes_on_its_kind(c: KeyOwner<'_>, id: &KeyHolder, k: &CopiedKey) -> Result<
 
 pub fn paste(
     p: &mut Project,
+    sheet_id: &SheetId,
     ids: &[KeyHolder],
     at: i64,
     copied: &Copied<Vec<CopiedKey>>,
 ) -> Result<Vec<Value>> {
     let keys = copied.onto(p, None);
-    put(p, ids, at, &keys)
+    put(p, sheet_id, ids, at, &keys)
 }
 
-fn put(p: &mut Project, ids: &[KeyHolder], at: i64, keys: &[CopiedKey]) -> Result<Vec<Value>> {
+fn put(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    ids: &[KeyHolder],
+    at: i64,
+    keys: &[CopiedKey],
+) -> Result<Vec<Value>> {
     let Some(first) = keys.iter().map(|k| k.offset).min() else {
         return Err(Error::usage("keyframes.paste needs keyframes"));
     };
     let mut starts = Vec::new();
     for id in ids {
-        starts.push(holder(p, id)?.start());
+        starts.push(holder(p, sheet_id, id)?.start());
     }
     let Some(earliest) = starts.iter().copied().min() else {
         return Err(Error::usage("keyframes.paste needs clips"));
     };
     for (id, k) in ids.iter().flat_map(|id| keys.iter().map(move |k| (id, k))) {
-        pastes_on_its_kind(holder(p, id)?, id, k)?;
+        pastes_on_its_kind(holder(p, sheet_id, id)?, id, k)?;
     }
     let mut out = Vec::new();
     for (id, start) in ids.iter().zip(starts) {
         let one = std::slice::from_ref(id);
         let mut placed = Vec::new();
-        let thirds = title_mut(p, id).is_some_and(|t| t.kind == TitleKind::LowerThird);
+        let thirds = title_mut(p, sheet_id, id).is_some_and(|t| t.kind == TitleKind::LowerThird);
         for k in keys {
             let t = start + at - earliest + k.offset - first;
             let param = if thirds { k.param } else { k.param.on_line().0 };
-            let added = on_line(p, one, param, |p, param| {
-                add(p, one, param, t, Some(k.value), None)
+            let added = on_line(p, sheet_id, one, param, |p, param| {
+                add(p, sheet_id, one, param, t, Some(k.value), None)
             })?;
             for (_, frame) in added {
                 placed.push((*k, frame));
@@ -1525,10 +1603,10 @@ fn put(p: &mut Project, ids: &[KeyHolder], at: i64, keys: &[CopiedKey]) -> Resul
                 },
             };
             let param = if thirds { k.param } else { k.param.on_line().0 };
-            on_line(p, one, param, |p, param| {
-                set(p, one, param, &pick, &change)?;
+            on_line(p, sheet_id, one, param, |p, param| {
+                set(p, sheet_id, one, param, &pick, &change)?;
                 if param == KeyParam::TextPosition
-                    && let Some(t) = title_mut(p, id).filter(|t| !t.moves())
+                    && let Some(t) = title_mut(p, sheet_id, id).filter(|t| !t.moves())
                 {
                     t.put_handles(frame, k.in_point, k.out_point);
                 }
@@ -1606,12 +1684,12 @@ fn named((v, text): Held) -> String {
     }
 }
 
-fn holds(p: &Project, id: &KeyHolder, text: bool) -> bool {
-    let clip = clip_id(id).and_then(|id| p.clip(id));
+fn holds(p: &Project, sheet_id: &SheetId, id: &KeyHolder, text: bool) -> bool {
+    let clip = clip_id(id).and_then(|id| p.clip(sheet_id, id));
     match text {
         true => clip.is_some_and(|c| c.title().is_some()),
         false => {
-            cue_id(id).is_some_and(|q| p.cue(q).is_some())
+            cue_id(id).is_some_and(|q| p.cue(sheet_id, q).is_some())
                 || clip.is_some_and(lookup::picture::has_picture)
         }
     }
@@ -1626,10 +1704,11 @@ fn picture_of(c: KeyOwner<'_>, text: bool) -> Option<Picture> {
 
 fn owned_picture<'a>(
     p: &'a Project,
+    sheet_id: &SheetId,
     id: &KeyHolder,
     (v, text): Held,
 ) -> Result<(Picture, KeyOwner<'a>)> {
-    if let Some(q) = cue_id(id).and_then(|q| p.cue(q)) {
+    if let Some(q) = cue_id(id).and_then(|q| p.cue(sheet_id, q)) {
         if v == PictureValue::Anchor || text {
             return Err(Error::invalid(format!(
                 "{id} is a subtitle, which has no {} keyframes",
@@ -1641,8 +1720,8 @@ fn owned_picture<'a>(
             KeyOwner::Cue(q),
         ));
     }
-    let (ti, ci) = located(p, id)?;
-    let Some(c) = p.tracks().at(ti).clips.get(ci) else {
+    let (ti, ci) = located(p, sheet_id, id)?;
+    let Some(c) = p.tracks(sheet_id).at(ti).clips.get(ci) else {
         return Err(Error::not_found(format!("no clip {id}")));
     };
     if text {
@@ -1667,9 +1746,9 @@ fn owned_picture<'a>(
     ))
 }
 
-fn title_mut<'a>(p: &'a mut Project, id: &KeyHolder) -> Option<&'a mut Title> {
-    let (ti, ci) = p.find_clip(clip_id(id)?)?;
-    match p.tracks_mut().content_mut(ti, ci).source {
+fn title_mut<'a>(p: &'a mut Project, sheet_id: &SheetId, id: &KeyHolder) -> Option<&'a mut Title> {
+    let (ti, ci) = p.find_clip(sheet_id, clip_id(id)?)?;
+    match p.tracks_mut(sheet_id).content_mut(ti, ci).source {
         ClipSource::Title(t) => Some(&mut **t),
         _ => None,
     }
@@ -1679,25 +1758,37 @@ fn bends(c: KeyOwner<'_>, (v, text): Held) -> bool {
     text && v == PictureValue::Position && c.title().is_some_and(|t| !t.moves())
 }
 
-fn ease_path(p: &mut Project, id: &KeyHolder, frames: impl IntoIterator<Item = i64>, ease: Ease) {
-    if let Some(t) = title_mut(p, id) {
+fn ease_path(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    id: &KeyHolder,
+    frames: impl IntoIterator<Item = i64>,
+    ease: Ease,
+) {
+    if let Some(t) = title_mut(p, sheet_id, id) {
         for frame in frames {
             t.ease_position(frame, ease);
         }
     }
 }
 
-fn save(p: &mut Project, id: &KeyHolder, text: bool, picture: &Picture) -> Result<()> {
-    let at = located(p, id);
+fn save(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    id: &KeyHolder,
+    text: bool,
+    picture: &Picture,
+) -> Result<()> {
+    let at = located(p, sheet_id, id);
     if at.is_err()
-        && let Some((ti, ci)) = cue_id(id).and_then(|q| p.find_cue(q))
+        && let Some((ti, ci)) = cue_id(id).and_then(|q| p.find_cue(sheet_id, q))
     {
-        super::subtitles::unlocked(p, ti)?;
-        p.subtitles_mut()?[ti].cues[ci].picture = super::picture::checked(picture)?;
+        super::subtitles::unlocked(p, sheet_id, ti)?;
+        p.subtitles_mut(sheet_id)?[ti].cues[ci].picture = super::picture::checked(picture)?;
         return Ok(());
     }
     let (ti, ci) = at?;
-    let mut c = p.tracks_mut().clip_mut(ti, ci);
+    let mut c = p.tracks_mut(sheet_id).clip_mut(ti, ci);
     let Some(mut t) = c.title().cloned().filter(|_| text) else {
         c.picture = super::picture::checked(picture)?;
         return Ok(());
@@ -1709,6 +1800,7 @@ fn save(p: &mut Project, id: &KeyHolder, text: bool, picture: &Picture) -> Resul
 
 fn add_picture(
     p: &mut Project,
+    sheet_id: &SheetId,
     ids: &[KeyHolder],
     (v, text): Held,
     at: i64,
@@ -1721,12 +1813,12 @@ fn add_picture(
     let value = value.map(|n| numbers(v, n)).transpose()?;
     let targets: Vec<KeyHolder> = ids
         .iter()
-        .filter(|id| holds(p, id, text))
+        .filter(|id| holds(p, sheet_id, id, text))
         .cloned()
         .collect();
     if targets.is_empty() {
         for id in ids {
-            located(p, id)?;
+            located(p, sheet_id, id)?;
         }
         return Err(Error::invalid(format!(
             "no clip of {} {}",
@@ -1739,7 +1831,7 @@ fn add_picture(
     }
     let mut added = Vec::new();
     for id in &targets {
-        let (mut picture, c) = owned_picture(p, id, (v, text))?;
+        let (mut picture, c) = owned_picture(p, sheet_id, id, (v, text))?;
         let frame = c.content_at(at);
         let n = value.unwrap_or_else(|| match (v, c.title().filter(|_| text)) {
             (PictureValue::Position, Some(t)) => t.place_at(frame as f64),
@@ -1750,9 +1842,9 @@ fn add_picture(
         if let Some(e) = ease.filter(|_| !path) {
             picture.mark_ease(v, frame, e);
         }
-        save(p, id, text, &picture)?;
+        save(p, sheet_id, id, text, &picture)?;
         if let Some(e) = ease.filter(|_| path) {
-            ease_path(p, id, [frame], e);
+            ease_path(p, sheet_id, id, [frame], e);
         }
         added.push((id.clone(), frame));
     }
@@ -1761,6 +1853,7 @@ fn add_picture(
 
 fn set_picture(
     p: &mut Project,
+    sheet_id: &SheetId,
     ids: &[KeyHolder],
     (v, text): Held,
     pick: &Pick,
@@ -1802,7 +1895,7 @@ fn set_picture(
         .map(|h| h.map(|h| checked_handle(h, false)).transpose())
         .transpose()?;
     for id in ids {
-        let (mut picture, c) = owned_picture(p, id, (v, text))?;
+        let (mut picture, c) = owned_picture(p, sheet_id, id, (v, text))?;
         if !picture.has_keys(v) {
             return Err(Error::invalid(format!(
                 "{id} has no {} keyframes",
@@ -1836,9 +1929,9 @@ fn set_picture(
                 picture.smooth_mark(v, *frame);
             }
         }
-        save(p, id, text, &picture)?;
+        save(p, sheet_id, id, text, &picture)?;
         if let Some(e) = change.ease.filter(|_| path) {
-            ease_path(p, id, chosen, e);
+            ease_path(p, sheet_id, id, chosen, e);
         }
     }
     Ok(())
@@ -1846,6 +1939,7 @@ fn set_picture(
 
 fn shift_picture(
     p: &mut Project,
+    sheet_id: &SheetId,
     ids: &[KeyHolder],
     (v, text): Held,
     pick: &Pick,
@@ -1856,7 +1950,7 @@ fn shift_picture(
         return Err(Error::usage("give `by` or `to`"));
     }
     for id in ids {
-        let (mut picture, c) = owned_picture(p, id, (v, text))?;
+        let (mut picture, c) = owned_picture(p, sheet_id, id, (v, text))?;
         if !picture.has_keys(v) {
             return Err(Error::invalid(format!(
                 "{id} has no {} keyframes",
@@ -1894,18 +1988,24 @@ fn shift_picture(
         picture.move_chosen(v, &chosen, moved);
         if text
             && v == PictureValue::Position
-            && let Some(t) = title_mut(p, id)
+            && let Some(t) = title_mut(p, sheet_id, id)
         {
             t.move_handles(|f| if chosen.contains(&f) { moved(f) } else { f });
         }
-        save(p, id, text, &picture)?;
+        save(p, sheet_id, id, text, &picture)?;
     }
     Ok(())
 }
 
-fn remove_picture(p: &mut Project, ids: &[KeyHolder], (v, text): Held, pick: &Pick) -> Result<()> {
+fn remove_picture(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    ids: &[KeyHolder],
+    (v, text): Held,
+    pick: &Pick,
+) -> Result<()> {
     for id in ids {
-        let (mut picture, c) = owned_picture(p, id, (v, text))?;
+        let (mut picture, c) = owned_picture(p, sheet_id, id, (v, text))?;
         if !picture.has_keys(v) {
             return Err(Error::invalid(format!(
                 "{id} has no {} keyframes",
@@ -1914,7 +2014,7 @@ fn remove_picture(p: &mut Project, ids: &[KeyHolder], (v, text): Held, pick: &Pi
         }
         let chosen = picked_name(id, c, &picture.keys_of(v), pick, (v, text))?;
         picture.drop_chosen(v, &chosen);
-        save(p, id, text, &picture)?;
+        save(p, sheet_id, id, text, &picture)?;
     }
     Ok(())
 }

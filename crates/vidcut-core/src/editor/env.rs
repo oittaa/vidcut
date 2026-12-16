@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use vidcut_project::model::SheetId;
 
 use vidcut_edit::ops::{self};
 use vidcut_plan::render::RenderPlan;
@@ -308,9 +309,10 @@ pub trait Env: Sources {
     fn marker_thumbs(
         &self,
         project: &Project,
+        sheet_id: &SheetId,
         rows: &[lookup::index::MarkerRow],
     ) -> Vec<Option<ops::markers_pdf::ThumbRgb>> {
-        let _ = (project, rows);
+        let _ = (project, sheet_id, rows);
         Vec::new()
     }
 

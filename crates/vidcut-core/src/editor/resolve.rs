@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
+use vidcut_project::model::SheetId;
 
 use serde_json::{Value, json};
 
@@ -20,8 +21,8 @@ use super::speech::{clip_speech, hearing, pool_item, reuse};
 use super::*;
 use vidcut_project::lookup;
 
-pub(super) fn ctx(p: &Project, playhead: Option<i64>) -> TimeContext {
-    p.time_context(playhead)
+pub(super) fn ctx(p: &Project, sheet_id: &SheetId, playhead: Option<i64>) -> TimeContext {
+    p.time_context(sheet_id, playhead)
 }
 
 pub(super) fn marks_json(marks: &Marks) -> Value {
@@ -53,49 +54,61 @@ pub fn mark_duration(
     Ok((Some(start), Some(start + length)))
 }
 
-pub(super) fn resolve(p: &Project, t: &TimeSpec, playhead: Option<i64>) -> Result<i64> {
-    Ok(ctx(p, playhead).resolve(t)?)
+pub(super) fn resolve(
+    p: &Project,
+    sheet_id: &SheetId,
+    t: &TimeSpec,
+    playhead: Option<i64>,
+) -> Result<i64> {
+    Ok(ctx(p, sheet_id, playhead).resolve(t)?)
 }
 
 pub(super) fn speed_at(
     p: &Project,
+    sheet_id: &SheetId,
     at: Option<&TimeSpec>,
     playhead: Option<i64>,
     method: &str,
 ) -> Result<i64> {
     match at {
-        Some(t) => resolve(p, t, playhead),
+        Some(t) => resolve(p, sheet_id, t, playhead),
         None => playhead.ok_or_else(|| Error::usage(format!("{method} needs `at` (no playhead)"))),
     }
 }
 
-pub(super) fn length(p: &Project, t: &TimeSpec) -> Result<i64> {
-    Ok(ctx(p, None).duration(t)?)
+pub(super) fn length(p: &Project, sheet_id: &SheetId, t: &TimeSpec) -> Result<i64> {
+    Ok(ctx(p, sheet_id, None).duration(t)?)
 }
 
 pub(super) fn comp_frame(
     p: &Project,
+    sheet_id: &SheetId,
     id: ClipId,
     frame: Option<i64>,
     playhead: Option<i64>,
 ) -> Option<i64> {
-    let c = p.clip(id)?;
+    let c = p.clip(sheet_id, id)?;
     frame.or_else(|| Some(vidcut_project::composition::Frames::of(p, c).at(playhead?)))
 }
 
-pub fn resolve_clip(p: &Project, r: &ClipRef, playhead: Option<i64>) -> Result<ClipId> {
+pub fn resolve_clip(
+    p: &Project,
+    sheet_id: &SheetId,
+    r: &ClipRef,
+    playhead: Option<i64>,
+) -> Result<ClipId> {
     let on = match r {
         ClipRef::Id(id) => {
-            return (p.clip(*id).map(|c| c.id))
+            return (p.clip(sheet_id, *id).map(|c| c.id))
                 .ok_or_else(|| Error::not_found(format!("no clip {id}")));
         }
         ClipRef::At(on) => on,
     };
     let track = &on.track;
     let t = p
-        .track(track)
+        .track(sheet_id, track)
         .ok_or_else(|| Error::not_found(format!("no track {track}")))?;
-    let frame = resolve(p, &on.at, playhead)?;
+    let frame = resolve(p, sheet_id, &on.at, playhead)?;
     let ci = t
         .clip_at(frame)
         .ok_or_else(|| Error::not_found(format!("no clip on {track} at frame {frame}")))?;
@@ -104,18 +117,23 @@ pub fn resolve_clip(p: &Project, r: &ClipRef, playhead: Option<i64>) -> Result<C
 
 pub(super) fn resolve_follow_set(
     p: &Project,
+    sheet_id: &SheetId,
     s: &vidcut_commands::PathFollowSet,
     playhead: Option<i64>,
 ) -> Result<ops::motion::PathFollowPatch> {
     let clip = s
         .clip
         .as_ref()
-        .map(|c| resolve_clip(p, c, playhead))
+        .map(|c| resolve_clip(p, sheet_id, c, playhead))
         .transpose()?;
     let reference = s
         .reference
         .as_ref()
-        .map(|o| o.as_ref().map(|t| resolve(p, t, playhead)).transpose())
+        .map(|o| {
+            o.as_ref()
+                .map(|t| resolve(p, sheet_id, t, playhead))
+                .transpose()
+        })
         .transpose()?;
     Ok(ops::motion::PathFollowPatch {
         on: s.on,
@@ -133,6 +151,7 @@ pub(super) fn resolve_follow_set(
 
 pub(super) fn resolve_follow_opt(
     p: &Project,
+    sheet_id: &SheetId,
     follow: &Option<Option<Box<vidcut_commands::PathFollowSet>>>,
     playhead: Option<i64>,
 ) -> Result<Option<Option<ops::motion::PathFollowPatch>>> {
@@ -140,7 +159,7 @@ pub(super) fn resolve_follow_opt(
         .as_ref()
         .map(|o| {
             o.as_deref()
-                .map(|s| resolve_follow_set(p, s, playhead))
+                .map(|s| resolve_follow_set(p, sheet_id, s, playhead))
                 .transpose()
         })
         .transpose()
@@ -148,10 +167,11 @@ pub(super) fn resolve_follow_opt(
 
 pub(super) fn resolve_mask_set(
     p: &Project,
+    sheet_id: &SheetId,
     m: &vidcut_commands::EffectMaskSet,
     playhead: Option<i64>,
 ) -> Result<ops::motion::EffectMaskPatch> {
-    let follow = resolve_follow_opt(p, &m.follow, playhead)?;
+    let follow = resolve_follow_opt(p, sheet_id, &m.follow, playhead)?;
     Ok(ops::motion::EffectMaskPatch {
         on: m.on,
         shape: m.shape,
@@ -165,17 +185,22 @@ pub(super) fn resolve_mask_set(
     })
 }
 
-pub fn resolve_any_clip(p: &Project, r: &ClipRef, playhead: Option<i64>) -> Result<ClipId> {
+pub fn resolve_any_clip(
+    p: &Project,
+    sheet_id: &SheetId,
+    r: &ClipRef,
+    playhead: Option<i64>,
+) -> Result<ClipId> {
     if let ClipRef::Id(id) = *r
-        && p.tracks().iter().any(|t| t.layer_of(id).is_some())
+        && p.tracks(sheet_id).iter().any(|t| t.layer_of(id).is_some())
     {
         return Ok(id);
     }
     if let ClipRef::At(on) = r
-        && let Some(t) = p.track(&on.track)
+        && let Some(t) = p.track(sheet_id, &on.track)
         && !t.layers.is_empty()
     {
-        let frame = resolve(p, &on.at, playhead)?;
+        let frame = resolve(p, sheet_id, &on.at, playhead)?;
         let shown = vidcut_project::layers::showing(t);
         if let Some(&(k, ci, ..)) = shown.iter().find(|&&(_, _, a, b)| a <= frame && frame < b)
             && k > 0
@@ -184,19 +209,23 @@ pub fn resolve_any_clip(p: &Project, r: &ClipRef, playhead: Option<i64>) -> Resu
             return Ok(layer[ci].id);
         }
     }
-    resolve_clip(p, r, playhead)
+    resolve_clip(p, sheet_id, r, playhead)
 }
 
 pub(super) fn resolve_clips(
     p: &Project,
+    sheet_id: &SheetId,
     refs: &[ClipRef],
     playhead: Option<i64>,
 ) -> Result<Vec<ClipId>> {
-    refs.iter().map(|r| resolve_clip(p, r, playhead)).collect()
+    refs.iter()
+        .map(|r| resolve_clip(p, sheet_id, r, playhead))
+        .collect()
 }
 
 pub(super) fn flag_targets(
     p: &Project,
+    sheet_id: &SheetId,
     media: Option<&OneOrMany<String>>,
     clips: Option<&OneOrMany<ClipRef>>,
     playhead: Option<i64>,
@@ -206,8 +235,8 @@ pub(super) fn flag_targets(
         ids.push(pool_item(p, &id)?.id.clone());
     }
     let refs = clips.map(OneOrMany::to_vec).unwrap_or_default();
-    for id in resolve_clips(p, &refs, playhead)? {
-        let c = p.clip(id).expect("resolved");
+    for id in resolve_clips(p, sheet_id, &refs, playhead)? {
+        let c = p.clip(sheet_id, id).expect("resolved");
         let m = (p.pooled(c.media().unwrap_or_default()))
             .ok_or_else(|| Error::invalid(format!("{id} has no media to flag")))?;
         ids.push(m.id.clone());
@@ -249,30 +278,34 @@ pub(super) fn group_of(
 
 pub(super) fn gallery_targets(
     p: &Project,
+    sheet_id: &SheetId,
     clips: Option<&OneOrMany<ClipRef>>,
     grade: vidcut_project::grade::GradeLevel,
     (at, playhead): (Option<i64>, Option<i64>),
 ) -> Result<Vec<ClipId>> {
     match (clips, grade) {
-        (Some(refs), _) => resolve_clips(p, &refs.to_vec(), playhead),
+        (Some(refs), _) => resolve_clips(p, sheet_id, &refs.to_vec(), playhead),
         (None, vidcut_project::grade::GradeLevel::Timeline) => Ok(Vec::new()),
         (None, _) => {
             let t = at.or(playhead);
             let t = t.ok_or_else(|| Error::usage("give `clips`: there is no playhead"))?;
-            Ok(vec![ops::gallery::graded_clip(p, t)?])
+            Ok(vec![ops::gallery::graded_clip(p, sheet_id, t)?])
         }
     }
 }
 
 pub(super) fn gallery_keys(
     p: &Project,
+    sheet_id: &SheetId,
     keyframes: Option<vidcut_project::model::ApplyKeys>,
     at: Option<&TimeSpec>,
     playhead: Option<i64>,
 ) -> Result<(vidcut_project::model::ApplyKeys, Option<i64>)> {
     let keys = keyframes.unwrap_or(p.settings.apply_keys);
     let at = match keys {
-        vidcut_project::model::ApplyKeys::CurrentFrame => time_or_playhead(p, at, playhead)?,
+        vidcut_project::model::ApplyKeys::CurrentFrame => {
+            time_or_playhead(p, sheet_id, at, playhead)?
+        }
         _ => None,
     };
     Ok((keys, at))
@@ -306,20 +339,23 @@ impl_grade_ref! {
 
 pub(super) fn target_of(
     p: &Project,
+    sheet_id: &SheetId,
     target: &impl GradeRef,
     playhead: Option<i64>,
 ) -> Result<lookup::grade::GradeOf> {
     let (clip, spec) = target.grade_ref();
-    grade_of(p, clip, spec, playhead)
+    grade_of(p, sheet_id, clip, spec, playhead)
 }
 
 pub(super) fn targets_of(
     p: &mut Project,
+    sheet_id: &SheetId,
     target: &vidcut_commands::GradeTargets,
     playhead: Option<i64>,
-) -> Result<Vec<lookup::grade::GradeOf>> {
+) -> Result<(SheetId, Vec<lookup::grade::GradeOf>)> {
     grades_of(
         p,
+        sheet_id,
         &target.clips,
         (target.timeline, target.layer, target.group),
         playhead,
@@ -345,12 +381,14 @@ pub(super) fn parakeet_asked(
 
 pub(super) fn keys_sizing(
     p: &Project,
+    sheet_id: &SheetId,
     target: &vidcut_commands::GradeKeysTarget,
     node: Option<u32>,
     playhead: Option<i64>,
 ) -> Result<ClipId> {
     sizing_clip(
         p,
+        sheet_id,
         &target.clip,
         (target.timeline, target.layer, node, target.window),
         playhead,
@@ -359,6 +397,7 @@ pub(super) fn keys_sizing(
 
 pub(super) fn hear_speech(
     p: &Project,
+    sheet_id: &SheetId,
     env: &dyn Env,
     span: (i64, i64),
     heard: &[String],
@@ -368,11 +407,12 @@ pub(super) fn hear_speech(
     let from = hearing(hear, asked)?;
     let (speech, media) = match from {
         HearFrom::Media | HearFrom::Transcript => {
-            let (s, media, _) = clip_speech(p, env, span, heard, asked, reuse(from), None)?;
+            let (s, media, _) =
+                clip_speech(p, sheet_id, env, span, heard, asked, reuse(from), None)?;
             (Arc::new(s), json!(media))
         }
         HearFrom::Mix => (
-            env.transcribe(&sound_plan(p, span.0, span.1, heard)?, asked)?,
+            env.transcribe(&sound_plan(p, sheet_id, span.0, span.1, heard)?, asked)?,
             Value::Null,
         ),
     };
@@ -381,20 +421,22 @@ pub(super) fn hear_speech(
 
 pub(super) fn keyframe_target(
     p: &Project,
+    sheet_id: &SheetId,
     target: &vidcut_commands::KeyframesPick,
     playhead: Option<i64>,
 ) -> Result<(Vec<KeyHolder>, ops::keyframes::Pick)> {
-    let ids = key_holders(p, &target.clips.to_vec(), playhead, target.param)?;
-    let pick = key_pick(p, &target.frames, &target.at, playhead)?;
+    let ids = key_holders(p, sheet_id, &target.clips.to_vec(), playhead, target.param)?;
+    let pick = key_pick(p, sheet_id, &target.frames, &target.at, playhead)?;
     Ok((ids, pick))
 }
 
 pub(super) fn grades_of(
     p: &mut Project,
+    sheet_id: &SheetId,
     clips: &Option<OneOrMany<ClipRef>>,
     (timeline, layer, group): GradeTarget,
     playhead: Option<i64>,
-) -> Result<Vec<lookup::grade::GradeOf>> {
+) -> Result<(SheetId, Vec<lookup::grade::GradeOf>)> {
     let group = group_of((timeline, layer, group))?;
     let layer = layer_of(timeline, layer)?;
     match (clips, timeline) {
@@ -403,35 +445,37 @@ pub(super) fn grades_of(
             "give `clips`, or `timeline` for the timeline grade",
         )),
         (None, true) => {
-            need_timeline(p)?;
-            Ok(vec![lookup::grade::GradeOf::Timeline])
+            let sheet_id = need_timeline(p, sheet_id)?;
+            Ok((sheet_id, vec![lookup::grade::GradeOf::Timeline]))
         }
         (Some(refs), false) => {
-            let ids = resolve_clips(p, &refs.to_vec(), playhead)?;
-            match group {
-                Some(side) => ops::color_groups::grades_of(p, &ids, side),
-                None => Ok(ids
-                    .into_iter()
+            let ids = resolve_clips(p, sheet_id, &refs.to_vec(), playhead)?;
+            let of = match group {
+                Some(side) => ops::color_groups::grades_of(p, sheet_id, &ids, side)?,
+                None => (ids.into_iter())
                     .map(|id| lookup::grade::GradeOf::Clip(id, layer))
-                    .collect()),
-            }
+                    .collect(),
+            };
+            Ok((sheet_id.clone(), of))
         }
     }
 }
 
 pub(super) fn time_or_playhead(
     p: &Project,
+    sheet_id: &SheetId,
     at: Option<&TimeSpec>,
     playhead: Option<i64>,
 ) -> Result<Option<i64>> {
     match at {
-        Some(t) => resolve(p, t, playhead).map(Some),
+        Some(t) => resolve(p, sheet_id, t, playhead).map(Some),
         None => Ok(playhead),
     }
 }
 
 pub(super) fn grade_of(
     p: &Project,
+    sheet_id: &SheetId,
     clip: &Option<ClipRef>,
     (timeline, layer, group): GradeTarget,
     playhead: Option<i64>,
@@ -445,9 +489,9 @@ pub(super) fn grade_of(
         )),
         (None, true) => Ok(lookup::grade::GradeOf::Timeline),
         (Some(r), false) => {
-            let id = resolve_clip(p, r, playhead)?;
+            let id = resolve_clip(p, sheet_id, r, playhead)?;
             match group {
-                Some(side) => ops::color_groups::grade_of(p, id, side),
+                Some(side) => ops::color_groups::grade_of(p, sheet_id, id, side),
                 None => Ok(lookup::grade::GradeOf::Clip(id, layer)),
             }
         }
@@ -458,6 +502,7 @@ pub(super) type SizingTarget = (bool, Option<usize>, Option<u32>, Option<usize>)
 
 pub(super) fn sizing_clip(
     p: &Project,
+    sheet_id: &SheetId,
     clip: &Option<ClipRef>,
     (timeline, layer, node, window): SizingTarget,
     playhead: Option<i64>,
@@ -470,11 +515,12 @@ pub(super) fn sizing_clip(
     let Some(r) = clip else {
         return Err(Error::usage("give the `clip` of the Input Sizing"));
     };
-    resolve_clip(p, r, playhead)
+    resolve_clip(p, sheet_id, r, playhead)
 }
 
 pub(super) fn shaped_keys(
     p: &mut Project,
+    sheet_id: &SheetId,
     id: KeyHolder,
     keys: Option<&[vidcut_commands::KeyPicks]>,
     shape: ops::keyframes::Shape,
@@ -482,40 +528,42 @@ pub(super) fn shaped_keys(
     if keys.into_iter().flatten().any(|k| k.param.is_speed()) {
         return Err(Error::invalid("speed keyframes take no step or loop"));
     }
-    let mut picks = ops::keyframes::chosen(p, &id, keys)?;
+    let mut picks = ops::keyframes::chosen(p, sheet_id, &id, keys)?;
     if keys.is_none() {
         picks.retain(|(param, _)| lookup::keyframes::takes_shape(*param));
     }
-    ops::keyframes::shape(p, &id, &picks, shape)?;
-    ops::keyframes::list(p, Some(std::slice::from_ref(&id)))
+    ops::keyframes::shape(p, sheet_id, &id, &picks, shape)?;
+    ops::keyframes::list(p, sheet_id, Some(std::slice::from_ref(&id)))
 }
 
 pub(super) fn resolve_holder(
     p: &Project,
+    sheet_id: &SheetId,
     r: &HolderRef,
     playhead: Option<i64>,
 ) -> Result<KeyHolder> {
     match r {
-        HolderRef::Cue(id) => resolve_cue(p, id, playhead).map(KeyHolder::Cue),
-        HolderRef::Clip(ClipRef::At(on)) if p.subtitle_track(&on.track).is_some() => {
-            cue_at(p, on, playhead).map(KeyHolder::Cue)
+        HolderRef::Cue(id) => resolve_cue(p, sheet_id, id, playhead).map(KeyHolder::Cue),
+        HolderRef::Clip(ClipRef::At(on)) if p.subtitle_track(sheet_id, &on.track).is_some() => {
+            cue_at(p, sheet_id, on, playhead).map(KeyHolder::Cue)
         }
-        HolderRef::Clip(r) => resolve_clip(p, r, playhead).map(KeyHolder::Clip),
+        HolderRef::Clip(r) => resolve_clip(p, sheet_id, r, playhead).map(KeyHolder::Clip),
     }
 }
 
 pub(super) fn key_holders(
     p: &Project,
+    sheet_id: &SheetId,
     refs: &[HolderRef],
     playhead: Option<i64>,
     param: vidcut_project::model::KeyParam,
 ) -> Result<Vec<KeyHolder>> {
-    let ids = resolve_holders(p, refs, playhead)?;
+    let ids = resolve_holders(p, sheet_id, refs, playhead)?;
     Ok(match param {
         vidcut_project::model::KeyParam::Volume | vidcut_project::model::KeyParam::Pan => {
             let mut seen = HashSet::new();
             let sounds = |h| match h {
-                KeyHolder::Clip(id) => lookup::linked::sounds_of(p, id)
+                KeyHolder::Clip(id) => lookup::linked::sounds_of(p, sheet_id, id)
                     .into_iter()
                     .map(KeyHolder::Clip)
                     .collect(),
@@ -530,12 +578,13 @@ pub(super) fn key_holders(
 
 pub(super) fn audio_key_holders(
     p: &Project,
+    sheet_id: &SheetId,
     refs: &[HolderRef],
     playhead: Option<i64>,
     at: i64,
 ) -> Result<Vec<KeyHolder>> {
     if refs.is_empty() {
-        let lowest = (p.tracks().iter())
+        let lowest = (p.tracks(sheet_id).iter())
             .filter(|t| t.has_sound())
             .filter_map(|t| Some((t.number(), t.clips.get(t.clip_at(at)?)?)))
             .filter(|(_, c)| c.audio.is_some())
@@ -545,23 +594,25 @@ pub(super) fn audio_key_holders(
             .into_iter()
             .collect());
     }
-    let ids = resolve_holders(p, refs, playhead)?;
-    let heard = |id: &KeyHolder| matches!(id, KeyHolder::Clip(id) if p.clip(*id).is_some_and(|c| c.audio.is_some()));
+    let ids = resolve_holders(p, sheet_id, refs, playhead)?;
+    let heard = |id: &KeyHolder| matches!(id, KeyHolder::Clip(id) if p.clip(sheet_id, *id).is_some_and(|c| c.audio.is_some()));
     Ok(ids.into_iter().filter(heard).collect())
 }
 
 pub(super) fn resolve_holders(
     p: &Project,
+    sheet_id: &SheetId,
     refs: &[HolderRef],
     playhead: Option<i64>,
 ) -> Result<Vec<KeyHolder>> {
     refs.iter()
-        .map(|r| resolve_holder(p, r, playhead))
+        .map(|r| resolve_holder(p, sheet_id, r, playhead))
         .collect()
 }
 
 pub(super) fn key_pick(
     p: &Project,
+    sheet_id: &SheetId,
     frames: &Option<OneOrMany<i64>>,
     at: &Option<OneOrMany<TimeSpec>>,
     playhead: Option<i64>,
@@ -571,7 +622,7 @@ pub(super) fn key_pick(
         .map(|a| {
             a.to_vec()
                 .iter()
-                .map(|t| resolve(p, t, playhead))
+                .map(|t| resolve(p, sheet_id, t, playhead))
                 .collect::<Result<Vec<_>>>()
         })
         .transpose()?;
@@ -581,22 +632,27 @@ pub(super) fn key_pick(
     })
 }
 
-pub fn resolve_cue(p: &Project, r: &str, playhead: Option<i64>) -> Result<String> {
+pub fn resolve_cue(
+    p: &Project,
+    sheet_id: &SheetId,
+    r: &str,
+    playhead: Option<i64>,
+) -> Result<String> {
     if let Some((track, at)) = r.split_once('@') {
         let (track, at) = (track.to_string(), TimeSpec::parse(at)?);
-        return cue_at(p, &TrackAt { track, at }, playhead);
+        return cue_at(p, sheet_id, &TrackAt { track, at }, playhead);
     }
-    p.cue(r)
+    p.cue(sheet_id, r)
         .map(|c| c.id.clone())
         .ok_or_else(|| Error::not_found(format!("no cue {r}")))
 }
 
-fn cue_at(p: &Project, on: &TrackAt, playhead: Option<i64>) -> Result<String> {
+fn cue_at(p: &Project, sheet_id: &SheetId, on: &TrackAt, playhead: Option<i64>) -> Result<String> {
     let track = &on.track;
     let t = p
-        .subtitle_track(track)
+        .subtitle_track(sheet_id, track)
         .ok_or_else(|| Error::not_found(format!("no subtitle track {track}")))?;
-    let frame = resolve(p, &on.at, playhead)?;
+    let frame = resolve(p, sheet_id, &on.at, playhead)?;
     let ci = ops::subtitles::cue_at(t, frame)
         .ok_or_else(|| Error::not_found(format!("no cue on {track} at frame {frame}")))?;
     Ok(t.cues[ci].id.clone())
@@ -604,13 +660,14 @@ fn cue_at(p: &Project, on: &TrackAt, playhead: Option<i64>) -> Result<String> {
 
 pub(super) fn resolve_cues(
     p: &Project,
+    sheet_id: &SheetId,
     refs: &[String],
     playhead: Option<i64>,
 ) -> Result<Vec<String>> {
-    let places = lookup::subtitles::places(p, refs);
+    let places = lookup::subtitles::places(p, sheet_id, refs);
     let one = |r: &String| match places.contains_key(r.as_str()) {
         true => Ok(r.clone()),
-        false => resolve_cue(p, r, playhead),
+        false => resolve_cue(p, sheet_id, r, playhead),
     };
     refs.iter().map(one).collect()
 }
@@ -643,6 +700,7 @@ pub fn media_context(p: &Project, media: &Media, playhead: Option<i64>) -> TimeC
 
 pub fn compound_context<'a>(
     p: &Project,
+    sheet_id: &SheetId,
     k: impl Into<Played<'a>>,
     playhead: Option<i64>,
 ) -> TimeContext {
@@ -652,7 +710,7 @@ pub fn compound_context<'a>(
         drop_frame: k.sheet().counts_drop_frame(),
         ..source_context(
             p,
-            vidcut_project::nesting::length(p, k),
+            vidcut_project::nesting::length(p, sheet_id, k),
             k.contents().marks,
             playhead,
         )
@@ -676,6 +734,7 @@ pub fn timeline_context(p: &Project, id: &str, playhead: Option<i64>) -> Option<
 
 pub(super) fn resolve_sources(
     p: &Project,
+    sheet_id: &SheetId,
     params: &SourceParams,
     env: &dyn Env,
 ) -> Result<Vec<Source>> {
@@ -704,7 +763,7 @@ pub(super) fn resolve_sources(
                  for the Source Tape span)",
             ));
         }
-        vec![source(p, params)?]
+        vec![source(p, sheet_id, params)?]
     };
     let kept: Vec<Source> = sources
         .into_iter()
@@ -727,7 +786,7 @@ pub(super) fn resolve_sources(
     routed(params, &kept)?;
     let fixed = !env.create_tracks_on_edit();
     kept.into_iter()
-        .map(|s| source_rows(p, params, fixed, s))
+        .map(|s| source_rows(p, sheet_id, params, fixed, s))
         .collect()
 }
 
@@ -757,6 +816,7 @@ pub(super) fn audio_number(track: &str) -> Option<usize> {
 
 pub(super) fn source_rows(
     p: &Project,
+    sheet_id: &SheetId,
     params: &SourceParams,
     fixed: bool,
     s: Source,
@@ -820,7 +880,10 @@ pub(super) fn source_rows(
         if from == "V1" && picture {
             match to {
                 None => s.audio_only = true,
-                Some(t) if p.track(t).is_some_and(|x| x.kind == TrackKind::Video) => {
+                Some(t)
+                    if p.track(sheet_id, t)
+                        .is_some_and(|x| x.kind == TrackKind::Video) =>
+                {
                     if s.track.as_ref().is_some_and(|given| given != t) {
                         return Err(Error::usage(format!(
                             "track and source_tracks V1 name two tracks: {} and {t}",
@@ -867,7 +930,7 @@ pub(super) fn source_rows(
             Some(Some(row)) => row.clone(),
             None => format!("A{}", base + k),
         };
-        let kept = !fixed || row == "A1" || p.track(&row).is_some();
+        let kept = !fixed || row == "A1" || p.track(sheet_id, &row).is_some();
         kept.then_some((k, row))
     });
     let Some((k, row)) = lead else {
@@ -1194,22 +1257,39 @@ pub(super) fn mark_target(
     Ok(MarkTarget::Media)
 }
 
-pub(super) fn compound_source(p: &Project, params: &SourceParams, query: &str) -> Result<Source> {
+pub(super) fn compound_source(
+    p: &Project,
+    sheet_id: &SheetId,
+    params: &SourceParams,
+    query: &str,
+) -> Result<Source> {
     let id = ops::compound::pooled_id(p, query)?;
     ops::compound::placeable(p, &id)?;
     let k = p.pooled_compound(&id).expect("placeable finds it");
-    block_source(p, params, k.into(), lookup::compound::marked(p, k))
+    block_source(
+        p,
+        sheet_id,
+        params,
+        k.into(),
+        lookup::compound::marked(p, sheet_id, k),
+    )
 }
 
-pub(super) fn nested_source(p: &Project, params: &SourceParams, query: &str) -> Result<Source> {
+pub(super) fn nested_source(
+    p: &Project,
+    sheet_id: &SheetId,
+    params: &SourceParams,
+    query: &str,
+) -> Result<Source> {
     let id = ops::nested::id_of(p, query)?;
     lookup::nested::placeable(p, &id)?;
     let k = p.played(&id).expect("placeable finds it");
-    block_source(p, params, k, lookup::nested::span(k))
+    block_source(p, sheet_id, params, k, lookup::nested::span(k))
 }
 
 pub(super) fn block_source(
     p: &Project,
+    sheet_id: &SheetId,
     params: &SourceParams,
     k: Played<'_>,
     marked: (i64, i64),
@@ -1237,7 +1317,7 @@ pub(super) fn block_source(
             }
             ab => ab,
         },
-        Some(r) => compound_context(p, k, None).range(r)?,
+        Some(r) => compound_context(p, sheet_id, k, None).range(r)?,
     };
     let range = lookup::compound::host_span(p, k, (a, b));
     if b > a && range.1 <= range.0 {
@@ -1251,13 +1331,14 @@ pub(super) fn block_source(
         audio_only: params.audio_only,
         track: params.track.clone(),
         compound: Some(id),
-        inner_tracks: inner_tracks(p, k, &params.inner_tracks)?,
+        inner_tracks: inner_tracks(p, sheet_id, k, &params.inner_tracks)?,
         ..Source::default()
     })
 }
 
 pub(super) fn inner_tracks(
     p: &Project,
+    sheet_id: &SheetId,
     k: Played<'_>,
     asked: &BTreeMap<String, Option<String>>,
 ) -> Result<BTreeMap<String, Option<String>>> {
@@ -1271,7 +1352,7 @@ pub(super) fn inner_tracks(
         let Some(to) = to else {
             continue;
         };
-        match p.track(to) {
+        match p.track(sheet_id, to) {
             None => return Err(Error::not_found(format!("no track {to}"))),
             Some(x) if x.kind != t.kind => {
                 return Err(Error::usage(format!("{inner} cannot go on {to}")));
@@ -1282,12 +1363,12 @@ pub(super) fn inner_tracks(
     Ok(asked.clone())
 }
 
-pub(super) fn source(p: &Project, params: &SourceParams) -> Result<Source> {
+pub(super) fn source(p: &Project, sheet_id: &SheetId, params: &SourceParams) -> Result<Source> {
     if let Some(query) = &params.timeline {
-        return nested_source(p, params, query);
+        return nested_source(p, sheet_id, params, query);
     }
     if let Some(query) = &params.compound {
-        return compound_source(p, params, query);
+        return compound_source(p, sheet_id, params, query);
     }
     if params.adjustment {
         return adjustment_source(p, params);
@@ -1356,38 +1437,40 @@ pub(super) fn marked_any(marks: &Marks) -> bool {
 
 pub(super) fn by_parts(
     p: &mut Project,
+    sheet_id: &SheetId,
     sources: &[Source],
     marked: bool,
     edit: impl FnOnce(&mut Project) -> Result<Vec<ClipId>>,
 ) -> Result<Vec<ClipId>> {
-    let held = p.marks().clone();
-    *p.marks_mut() = match marked {
+    let held = p.marks(sheet_id).clone();
+    *p.marks_mut(sheet_id) = match marked {
         true => ops::parts::spanned(&held),
         false => Marks::default(),
     };
     let ids = edit(p);
-    *p.marks_mut() = held.clone();
+    *p.marks_mut(sheet_id) = held.clone();
     let timeline = match marked {
         true => held,
         false => Marks::default(),
     };
-    Ok(ops::parts::trim(p, ids?, sources, &timeline))
+    Ok(ops::parts::trim(p, sheet_id, ids?, sources, &timeline))
 }
 
 pub(super) fn need(at: Option<i64>, what: &str) -> Result<i64> {
     at.ok_or_else(|| Error::usage(format!("{what} is required (no live playhead)")))
 }
 
-pub(super) fn need_timeline(p: &mut Project) -> Result<()> {
-    if p.timelines.is_empty() && p.compound_path.is_empty() && !p.is_fresh_sheet() {
-        if !p.has_sheet() {
+#[must_use = "the draft may have become a timeline: use the returned sheet"]
+pub(super) fn need_timeline(p: &mut Project, sheet_id: &SheetId) -> Result<SheetId> {
+    if p.timelines.is_empty() && p.compound_path.is_empty() && !p.is_fresh_sheet(sheet_id) {
+        if !p.has_sheet(sheet_id) {
             return Err(Error::invalid(
                 "the project has no timeline: make one with timeline.new",
             ));
         }
-        p.keep_sheet();
+        return Ok(p.keep_sheet());
     }
-    Ok(())
+    Ok(sheet_id.clone())
 }
 
 pub(super) fn uses_powergrades(request: &Request) -> bool {
@@ -1455,7 +1538,7 @@ mod tests {
             track: Some("A2".into()),
             ..Source::default()
         };
-        let out = source_rows(&p, &params, false, src).unwrap();
+        let out = source_rows(&p, &p.open_sheet(), &params, false, src).unwrap();
         assert!(out.audio_only);
         assert_eq!(out.lead_sound, 1);
         assert_eq!(out.sound_rows.get(&0), Some(&None));

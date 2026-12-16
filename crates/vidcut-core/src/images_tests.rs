@@ -45,7 +45,12 @@ fn a_centered_dissolve_into_a_still_at_its_source_start_is_centered() {
         "edit.dissolve",
         json!({"at": 50, "length": "30f", "sound": false}),
     ));
-    let t = &f.editor.project().track("V1").unwrap().transitions[0];
+    let t = &f
+        .editor
+        .project()
+        .track(&f.sheet(), "V1")
+        .unwrap()
+        .transitions[0];
     assert_eq!((t.before, t.after), (15, 15));
 }
 

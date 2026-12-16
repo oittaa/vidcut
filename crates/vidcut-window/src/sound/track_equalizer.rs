@@ -1,4 +1,5 @@
 use std::time::Instant;
+use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Sense, Shape, Stroke, vec2};
 use serde_json::{Value, json};
@@ -93,15 +94,17 @@ fn preset_row(ui: &mut egui::Ui, eq: &mut TrackEqualizer) {
     });
 }
 
-fn stored(p: &Project, id: &str) -> Option<TrackEqualizer> {
-    p.track(id)
+fn stored(p: &Project, sheet_id: &SheetId, id: &str) -> Option<TrackEqualizer> {
+    p.track(sheet_id, id)
         .map(|t| t.equalizer.clone().unwrap_or_else(track::usual))
 }
 
 impl Workspace {
     pub(crate) fn open_track_equalizer(&mut self, id: &str) -> Result<(), String> {
         let p = self.project_shared().ok_or("Open a project first")?;
-        let t = p.track(id).ok_or_else(|| format!("no track {id}"))?;
+        let t = p
+            .track(&p.open_sheet(), id)
+            .ok_or_else(|| format!("no track {id}"))?;
         if !t.has_sound() {
             return Err(format!("{id} has no sound"));
         }
@@ -169,14 +172,14 @@ impl Workspace {
         });
     }
 
-    pub(crate) fn track_equalizer_window(&mut self, ctx: &egui::Context) {
+    pub(crate) fn track_equalizer_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let Some(id) = self.sound.track_equalizer.open.clone() else {
             return;
         };
         let Some(p) = self.project_shared() else {
             return;
         };
-        let (Some(stored), Some(t)) = (stored(&p, &id), p.track(&id)) else {
+        let (Some(stored), Some(t)) = (stored(&p, sheet_id, &id), p.track(sheet_id, &id)) else {
             self.sound.track_equalizer = TrackEqualizerUi::default();
             return;
         };

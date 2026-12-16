@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
+use vidcut_project::model::SheetId;
 
 use eframe::egui::{
     self, Color32, FontId, Galley, Key, Pos2, Rect, RichText, Sense, Shape, Stroke, Vec2, pos2,
@@ -436,9 +437,9 @@ fn differences(entry: &Value, at: impl Fn(u64) -> Option<usize>) -> Vec<Differen
         .collect()
 }
 
-fn holes(p: &Project) -> Vec<(i64, i64)> {
+fn holes(p: &Project, sheet_id: &SheetId) -> Vec<(i64, i64)> {
     let mut spans: Vec<(i64, i64)> = p
-        .tracks()
+        .tracks(sheet_id)
         .every_clip()
         .map(|c| (c.start, c.end()))
         .collect();
@@ -766,10 +767,10 @@ fn speaker_name(
 }
 
 impl Workspace {
-    pub(crate) fn transcription_window(&mut self, ctx: &egui::Context) {
+    pub(crate) fn transcription_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let mut t = std::mem::take(&mut self.text.transcription);
         if t.open {
-            self.transcription_frame(ctx, &mut t);
+            self.transcription_frame(sheet_id, ctx, &mut t);
         } else {
             t.over = false;
             t.keys.clear();
@@ -779,11 +780,15 @@ impl Workspace {
         self.text.transcription = t;
     }
 
-    fn shown_source(&self, p: &Project) -> (Option<Shown>, Vec<ClipId>, Vec<String>) {
+    fn shown_source(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+    ) -> (Option<Shown>, Vec<ClipId>, Vec<String>) {
         if self.snap.viewer == ViewerMode::Timeline {
             let mut clips: Vec<(i64, ClipId)> = Vec::new();
             let mut missing: Vec<String> = Vec::new();
-            for c in p.tracks().low_clips() {
+            for c in p.tracks(sheet_id).low_clips() {
                 if c.audio.is_none()
                     || c.is_block()
                     || p.pooled(c.media().unwrap_or_default()).is_none()
@@ -816,7 +821,12 @@ impl Workspace {
         }
     }
 
-    fn transcription_frame(&mut self, ctx: &egui::Context, t: &mut TranscriptionUi) {
+    fn transcription_frame(
+        &mut self,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+        t: &mut TranscriptionUi,
+    ) {
         let owner = self.desk.main_window;
         let Some(p) = self.project_shared() else {
             crate::dialog::separate_window(ctx, &mut t.window, owner, &WINDOW, &mut t.open, |ui| {
@@ -824,7 +834,7 @@ impl Workspace {
             });
             return;
         };
-        let (shown, clips, missing) = self.shown_source(&p);
+        let (shown, clips, missing) = self.shown_source(&p, sheet_id);
         let fps = p.fps().as_f64();
         let pause = (fps * PAUSE).round() as i64;
         let preferred = self.snap.fillers.clone();
@@ -868,7 +878,7 @@ impl Workspace {
         {
             let (bounds, gaps) = match &asked.shown {
                 Shown::Media(m) => (p.media(m).map(|m| (0, p.clip_frames(m))), Vec::new()),
-                Shown::Timeline => (None, holes(&p)),
+                Shown::Timeline => (None, holes(&p, sheet_id)),
             };
             if let Ok(r) = &answer {
                 t.detected = r
@@ -1577,7 +1587,7 @@ impl Workspace {
         if let Some(read) = &read {
             for act in acts {
                 let m = media.as_ref().map(|m| m.id.as_str());
-                self.transcription_act(ctx, act, t, read, m, &left_out);
+                self.transcription_act(sheet_id, ctx, act, t, read, m, &left_out);
             }
         } else {
             for act in acts {
@@ -1630,8 +1640,10 @@ impl Workspace {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn transcription_act(
         &mut self,
+        sheet_id: &SheetId,
         ctx: &egui::Context,
         act: Act,
         t: &mut TranscriptionUi,
@@ -1800,7 +1812,8 @@ impl Workspace {
                     ),
                     None => {
                         let marked = self.project().is_some_and(|p| {
-                            p.marks().mark_in == Some(a) && p.marks().mark_out == Some(b)
+                            p.marks(sheet_id).mark_in == Some(a)
+                                && p.marks(sheet_id).mark_out == Some(b)
                         });
                         let ripple = self.desk.page == Page::Edit
                             || self.project().is_some_and(|p| p.settings.ripple_on);
@@ -1875,7 +1888,7 @@ impl Workspace {
                 if method == "edit.append" {
                     source["keep_marks"] = json!(true);
                 }
-                self.edit_from(method, vec![source]);
+                self.edit_from(sheet_id, method, vec![source]);
             }
         }
     }

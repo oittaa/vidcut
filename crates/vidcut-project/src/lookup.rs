@@ -35,30 +35,31 @@ pub mod tracks;
 pub mod transition;
 
 use crate::error::{Error, Result};
+use crate::model::SheetId;
 use crate::model::{
     Clip, ClipId, Edge, MAIN, MediaUpscaler, Project, Sharpness, TrackClip, TrackKind, TrackView,
     Tracks, Upscaler,
 };
 
-pub fn main_index(p: &Project) -> usize {
-    p.track_index(MAIN).expect("every project has V1")
+pub fn main_index(p: &Project, sheet_id: &SheetId) -> usize {
+    p.track_index(sheet_id, MAIN).expect("every project has V1")
 }
 
-pub fn unlocked(p: &Project, ti: usize) -> Result<()> {
-    if p.tracks().at(ti).locked {
+pub fn unlocked(p: &Project, sheet_id: &SheetId, ti: usize) -> Result<()> {
+    if p.tracks(sheet_id).at(ti).locked {
         return Err(Error::invalid(format!(
             "track {} is locked",
-            p.tracks().at(ti).id
+            p.tracks(sheet_id).at(ti).id
         )));
     }
     Ok(())
 }
 
-pub fn locate(p: &Project, id: ClipId) -> Result<(usize, usize)> {
+pub fn locate(p: &Project, sheet_id: &SheetId, id: ClipId) -> Result<(usize, usize)> {
     let (ti, ci) = p
-        .find_clip(id)
+        .find_clip(sheet_id, id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-    unlocked(p, ti)?;
+    unlocked(p, sheet_id, ti)?;
     Ok((ti, ci))
 }
 
@@ -66,8 +67,8 @@ pub const VIDEO_TRACKS: u32 = 99;
 
 pub const AUDIO_TRACKS: u32 = 999;
 
-pub fn nearest_edit(p: &Project, playhead: i64) -> i64 {
-    let main = p.track(MAIN);
+pub fn nearest_edit(p: &Project, sheet_id: &SheetId, playhead: i64) -> i64 {
+    let main = p.track(sheet_id, MAIN);
     let end = main.and_then(|t| t.clips.last()).map_or(0, Clip::end);
     let points = main.map_or(vec![0], |t| t.edits_beside(playhead));
     points
@@ -76,8 +77,8 @@ pub fn nearest_edit(p: &Project, playhead: i64) -> i64 {
         .unwrap_or(0)
 }
 
-pub fn edit_has_handles(p: &Project, e: i64) -> bool {
-    let Some(t) = p.track(MAIN) else {
+pub fn edit_has_handles(p: &Project, sheet_id: &SheetId, e: i64) -> bool {
+    let Some(t) = p.track(sheet_id, MAIN) else {
         return true;
     };
     let stuck = |c: Option<&Clip>, tail| {
@@ -88,14 +89,14 @@ pub fn edit_has_handles(p: &Project, e: i64) -> bool {
     !stuck(t.clips.ending(e), true) && !stuck(t.clips.starting(e), false)
 }
 
-pub fn first_start(p: &Project, ids: &[ClipId], alone: bool) -> i64 {
+pub fn first_start(p: &Project, sheet_id: &SheetId, ids: &[ClipId], alone: bool) -> i64 {
     let gone = match alone {
         true => ids.to_vec(),
-        false => linked::with_ties(p, ids),
+        false => linked::with_ties(p, sheet_id, ids),
     };
     gone.iter()
-        .filter_map(|&id| p.find_clip(id))
-        .map(|(ti, ci)| p.tracks().at(ti).clips[ci].start)
+        .filter_map(|&id| p.find_clip(sheet_id, id))
+        .map(|(ti, ci)| p.tracks(sheet_id).at(ti).clips[ci].start)
         .min()
         .unwrap_or(0)
 }
@@ -125,9 +126,9 @@ pub fn gap_at(t: TrackView<'_>, f: i64) -> Option<(i64, i64)> {
     (prev <= f.max(0)).then_some((prev, next.into_iter().flatten().min()?))
 }
 
-pub fn gaps_on(p: &Project, auto_select: bool) -> Vec<(i64, i64)> {
+pub fn gaps_on(p: &Project, sheet_id: &SheetId, auto_select: bool) -> Vec<(i64, i64)> {
     let filled = merged(
-        p.tracks()
+        p.tracks(sheet_id)
             .iter()
             .filter(|t| !auto_select || t.auto_select)
             .flat_map(TrackView::every_clip)
@@ -159,26 +160,39 @@ pub fn mark_clip_span_on(tracks: &Tracks, at: i64, auto_select: bool) -> Option<
         .or_else(|| tracks.iter().find_map(|t| gap_at(*t, at)))
 }
 
-pub fn mark_clip_span(p: &Project, at: i64, auto_select: bool) -> Option<(i64, i64)> {
-    mark_clip_span_on(p.tracks(), at, auto_select)
+pub fn mark_clip_span(
+    p: &Project,
+    sheet_id: &SheetId,
+    at: i64,
+    auto_select: bool,
+) -> Option<(i64, i64)> {
+    mark_clip_span_on(p.tracks(sheet_id), at, auto_select)
 }
 
-pub fn least_move(p: &Project, parts: &linked::Parts, stays: bool, gap: bool) -> i64 {
-    let main = p.tracks().at(main_index(p));
+pub fn least_move(
+    p: &Project,
+    sheet_id: &SheetId,
+    parts: &linked::Parts,
+    stays: bool,
+    gap: bool,
+) -> i64 {
+    let main = p.tracks(sheet_id).at(main_index(p, sheet_id));
     let on_main = |&id: &ClipId| main.index_of(id).is_some();
     let along = stays && !gap && parts.leads.iter().any(on_main);
     let goes = |lead: &ClipId| !along || on_main(lead);
     let leads = parts.leads.iter().filter(|lead| goes(lead));
     let rest = parts.rest.iter().filter(|(_, lead)| goes(lead));
     let moved: Vec<ClipId> = leads.chain(rest.map(|(id, _)| id)).copied().collect();
-    -first_start(p, &moved, true)
+    -first_start(p, sheet_id, &moved, true)
 }
 
-pub fn move_room(p: &Project, ids: &[ClipId], stays: bool, gap: bool) -> i64 {
-    let mut parts = linked::parts(p, ids);
-    let free = |id: ClipId| (p.find_clip(id)).is_some_and(|(ti, _)| !p.tracks().at(ti).locked);
+pub fn move_room(p: &Project, sheet_id: &SheetId, ids: &[ClipId], stays: bool, gap: bool) -> i64 {
+    let mut parts = linked::parts(p, sheet_id, ids);
+    let free = |id: ClipId| {
+        (p.find_clip(sheet_id, id)).is_some_and(|(ti, _)| !p.tracks(sheet_id).at(ti).locked)
+    };
     parts.rest.retain(|&(id, _)| free(id));
-    least_move(p, &parts, stays, gap)
+    least_move(p, sheet_id, &parts, stays, gap)
 }
 
 pub fn check_source(p: &Project, c: &Clip) -> Result<()> {
@@ -257,25 +271,25 @@ pub struct AudioEdit {
     pub most: i64,
 }
 
-pub fn sound_clips(p: &Project, id: ClipId) -> Result<Vec<ClipId>> {
-    let (ti, _) = locate(p, id)?;
-    if p.tracks().at(ti).kind == TrackKind::Audio {
+pub fn sound_clips(p: &Project, sheet_id: &SheetId, id: ClipId) -> Result<Vec<ClipId>> {
+    let (ti, _) = locate(p, sheet_id, id)?;
+    if p.tracks(sheet_id).at(ti).kind == TrackKind::Audio {
         return Ok(vec![id]);
     }
     let on_audio = |&x: &ClipId| {
-        p.find_clip(x)
-            .is_some_and(|(t, _)| p.tracks().at(t).kind == TrackKind::Audio)
+        p.find_clip(sheet_id, x)
+            .is_some_and(|(t, _)| p.tracks(sheet_id).at(t).kind == TrackKind::Audio)
     };
-    let sounds: Vec<ClipId> = p.tied(id).into_iter().filter(on_audio).collect();
+    let sounds: Vec<ClipId> = p.tied(sheet_id, id).into_iter().filter(on_audio).collect();
     if sounds.is_empty() {
         return Err(Error::invalid("no clip at this edit has sound"));
     }
     Ok(sounds)
 }
 
-pub fn audio_edit(p: &Project, id: ClipId, edge: Edge) -> Result<AudioEdit> {
-    let (ti, ci) = locate(p, id)?;
-    let t = &p.tracks().at(ti);
+pub fn audio_edit(p: &Project, sheet_id: &SheetId, id: ClipId, edge: Edge) -> Result<AudioEdit> {
+    let (ti, ci) = locate(p, sheet_id, id)?;
+    let t = &p.tracks(sheet_id).at(ti);
     let (out, inc) = match (edit_pair(*t, ci, edge), edge) {
         (Some((a, b)), _) => (Some(a), Some(b)),
         (None, Edge::Tail) => (Some(ci), None),
@@ -305,13 +319,18 @@ pub fn audio_edit(p: &Project, id: ClipId, edge: Edge) -> Result<AudioEdit> {
     })
 }
 
-pub fn audio_moved(p: &Project, e: &AudioEdit, by: i64) -> Result<Vec<(usize, Clip)>> {
+pub fn audio_moved(
+    p: &Project,
+    sheet_id: &SheetId,
+    e: &AudioEdit,
+    by: i64,
+) -> Result<Vec<(usize, Clip)>> {
     let mut moved = Vec::new();
     for (i, tail) in [(e.out, true), (e.inc, false)] {
         let Some(i) = i else {
             continue;
         };
-        let mut c = p.tracks().at(e.ti).clips[i].clone();
+        let mut c = p.tracks(sheet_id).at(e.ti).clips[i].clone();
         if tail {
             c.duration += by;
         } else {
@@ -341,11 +360,17 @@ pub fn furthest(from: i64, dir: i64, fits: impl Fn(i64) -> bool) -> i64 {
     ok
 }
 
-pub fn audio_roll_room(p: &Project, id: ClipId, edge: Edge) -> Result<(i64, i64)> {
+pub fn audio_roll_room(
+    p: &Project,
+    sheet_id: &SheetId,
+    id: ClipId,
+    edge: Edge,
+) -> Result<(i64, i64)> {
     let (mut least, mut most) = (i64::MIN, i64::MAX);
-    for s in sound_clips(p, id)? {
-        let e = audio_edit(p, s, edge)?;
-        let fits = |by: i64| (e.least..=e.most).contains(&by) && audio_moved(p, &e, by).is_ok();
+    for s in sound_clips(p, sheet_id, id)? {
+        let e = audio_edit(p, sheet_id, s, edge)?;
+        let fits =
+            |by: i64| (e.least..=e.most).contains(&by) && audio_moved(p, sheet_id, &e, by).is_ok();
         least = least.max(furthest(0, -1, fits));
         most = most.min(furthest(0, 1, fits));
     }
@@ -447,20 +472,20 @@ pub fn clean_keywords(raw: Vec<String>) -> Vec<String> {
     out
 }
 
-pub fn copy_clips(p: &Project, ids: &[ClipId]) -> Result<Vec<TrackClip>> {
+pub fn copy_clips(p: &Project, sheet_id: &SheetId, ids: &[ClipId]) -> Result<Vec<TrackClip>> {
     if ids.is_empty() {
         return Err(Error::usage("no clips to copy"));
     }
-    let mut clips = linked::with_ties(p, ids)
+    let mut clips = linked::with_ties(p, sheet_id, ids)
         .into_iter()
         .map(|id| {
-            p.find_clip(id)
+            p.find_clip(sheet_id, id)
                 .map(|(ti, ci)| TrackClip {
-                    track: p.tracks().at(ti).id.clone(),
-                    clip: p.tracks().at(ti).clips[ci].clone(),
+                    track: p.tracks(sheet_id).at(ti).id.clone(),
+                    clip: p.tracks(sheet_id).at(ti).clips[ci].clone(),
                     automation: automation::of_clip(
-                        p.tracks().at(ti),
-                        &p.tracks().at(ti).clips[ci],
+                        p.tracks(sheet_id).at(ti),
+                        &p.tracks(sheet_id).at(ti).clips[ci],
                     ),
                 })
                 .ok_or_else(|| Error::not_found(format!("no clip {id}")))

@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::Hash;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use vidcut_project::model::SheetId;
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -683,9 +684,10 @@ impl Snapshot {
         }
     }
 
-    pub fn timecode_view(&self) -> TimecodeView<'_> {
+    pub fn timecode_view(&self, sheet_id: &SheetId) -> TimecodeView<'_> {
         let playhead = self.active().position;
         let mut view = timecode_view(
+            sheet_id,
             self.project(),
             self.viewer,
             playhead,
@@ -704,8 +706,8 @@ impl Snapshot {
         view
     }
 
-    pub fn timecode_text(&self) -> String {
-        format_timecode_field(&self.timecode_view()).unwrap_or_else(|| "-".into())
+    pub fn timecode_text(&self, sheet_id: &SheetId) -> String {
+        format_timecode_field(&self.timecode_view(sheet_id)).unwrap_or_else(|| "-".into())
     }
 }
 
@@ -748,7 +750,7 @@ impl Timer1Origin {
 }
 
 fn source_frame_at(
-    project: Option<&Project>,
+    (project, clip): (Option<&Project>, Option<&Clip>),
     viewer: ViewerMode,
     playhead: i64,
     tape: &[TapeEntry],
@@ -764,9 +766,8 @@ fn source_frame_at(
             })
         }
         ViewerMode::Timeline => {
-            let p = project?;
-            let c = p.shown_clip(playhead)?;
-            Some(FileClock::of(p, c).frame(c.content_at(playhead)))
+            let c = clip?;
+            Some(FileClock::of(project?, c).frame(c.content_at(playhead)))
         }
     }
 }
@@ -790,7 +791,9 @@ pub struct TimecodeView<'a> {
     pub clock: Option<FileClock>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn timecode_view<'a>(
+    sheet_id: &SheetId,
     project: Option<&'a Project>,
     viewer: ViewerMode,
     playhead: i64,
@@ -805,7 +808,7 @@ pub fn timecode_view<'a>(
         None => (Rational::new(30, 1).expect("valid"), false, 0),
     };
     let clip = match viewer {
-        ViewerMode::Timeline => project.and_then(|p| p.shown_clip(playhead)),
+        ViewerMode::Timeline => project.and_then(|p| p.shown_clip(sheet_id, playhead)),
         ViewerMode::SourceClip | ViewerMode::SourceTape | ViewerMode::MultiSource => None,
     };
     let media = match viewer {
@@ -832,7 +835,7 @@ pub fn timecode_view<'a>(
         source_drop,
         source_tc,
         timer_zero,
-        source_frame: source_frame_at(project, viewer, playhead, tape),
+        source_frame: source_frame_at((project, clip), viewer, playhead, tape),
         tape_start: entry.map_or(0, |e| e.start),
         tape_frames: entry.map(|e| e.frames),
         tape_per,
@@ -1031,7 +1034,7 @@ mod tests {
 
     #[test]
     fn auto_on_a_source_ignores_the_timeline_start() {
-        let n = source_frame_at(None, ViewerMode::SourceClip, 24, &[]).unwrap();
+        let n = source_frame_at((None, None), ViewerMode::SourceClip, 24, &[]).unwrap();
         let mut view = view(TimecodeDisplay::Auto, ViewerMode::SourceClip);
         view.playhead = 24;
         view.start_tc = 86400;
@@ -1069,7 +1072,7 @@ mod tests {
             start: 900,
             frames: 500,
         }];
-        let n = source_frame_at(None, ViewerMode::SourceTape, 1000, &tape).unwrap();
+        let n = source_frame_at((None, None), ViewerMode::SourceTape, 1000, &tape).unwrap();
         let mut view = view(TimecodeDisplay::SourceFrame, ViewerMode::SourceTape);
         view.playhead = 1000;
         view.source_frame = Some(n);

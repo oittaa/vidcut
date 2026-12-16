@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use vidcut_commands::GuiPanel;
+use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, RichText};
 use serde_json::{Value, json};
@@ -1238,12 +1239,12 @@ impl Workspace {
 
     fn animated_track(&self) -> Option<(String, String)> {
         let p = self.project()?;
-        let t = p.subtitles().iter().find(|t| t.shown)?;
+        let t = p.subtitles(&p.open_sheet()).iter().find(|t| t.shown)?;
         let words = t.style.words.is_some() && t.cues.iter().any(|c| c.has_times());
         words.then(|| (t.id.clone(), t.display_name()))
     }
 
-    pub(crate) fn export_windows(&mut self, ctx: &egui::Context) {
+    pub(crate) fn export_windows(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         if let Some(ask) = &self.export.presets_ask
             && let Some(r) = ask.take()
         {
@@ -1310,12 +1311,12 @@ impl Workspace {
         if std::mem::take(&mut self.export.refresh_wanted) {
             self.refresh_render_queue(ctx);
         }
-        self.quick_window(ctx);
-        self.starting(ctx);
+        self.quick_window(sheet_id, ctx);
+        self.starting(sheet_id, ctx);
         self.jobs_window(ctx);
         self.review_window(ctx);
         self.media_storage_window(ctx);
-        self.otio_windows(ctx);
+        self.otio_windows(sheet_id, ctx);
         self.quit_window(ctx);
     }
 
@@ -1543,7 +1544,7 @@ impl Workspace {
         }
     }
 
-    fn quick_window(&mut self, ctx: &egui::Context) {
+    fn quick_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let Some(mut q) = self.export.quick.take() else {
             return;
         };
@@ -1561,7 +1562,10 @@ impl Workspace {
                 .find(|p| p.unavailable.is_none())
                 .map(|p| p.name.clone());
         }
-        let range = match self.project().map(|p| (p.marks().clone(), p.end())) {
+        let range = match self
+            .project()
+            .map(|p| (p.marks(sheet_id).clone(), p.end(sheet_id)))
+        {
             Some((m, _)) if m.mark_in.is_some() && m.mark_out.is_some() => {
                 let (a, b) = (m.mark_in.unwrap_or(0), m.mark_out.unwrap_or(0));
                 format!(
@@ -1695,7 +1699,7 @@ impl Workspace {
         }
     }
 
-    fn starting(&mut self, ctx: &egui::Context) {
+    fn starting(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let Some(mut s) = self.export.starting.take() else {
             return;
         };
@@ -1708,7 +1712,7 @@ impl Workspace {
                 Some(path) => {
                     self.desk.folders.remember(Kind::Exports, &path);
                     s.params["output"] = json!(path);
-                    self.send_start(ctx, &mut s);
+                    self.send_start(sheet_id, ctx, &mut s);
                 }
             }
         }
@@ -1716,7 +1720,7 @@ impl Workspace {
             match ask_offline(ctx, &s.offline) {
                 Some(true) => {
                     s.offline.clear();
-                    self.send_checked(ctx, &mut s);
+                    self.send_checked(sheet_id, ctx, &mut s);
                 }
                 Some(false) => return,
                 None => {}
@@ -1731,7 +1735,7 @@ impl Workspace {
                     let files = r.result["existing"].as_array().into_iter().flatten();
                     s.existing = files.filter_map(Value::as_str).map(String::from).collect();
                     if s.existing.is_empty() {
-                        self.send_now(ctx, &mut s);
+                        self.send_now(sheet_id, ctx, &mut s);
                     }
                 }
                 Err(e) => {
@@ -1748,7 +1752,7 @@ impl Workspace {
                 Some(AddChoice::Replace) => {
                     s.existing.clear();
                     s.params["overwrite"] = json!(true);
-                    self.send_now(ctx, &mut s);
+                    self.send_now(sheet_id, ctx, &mut s);
                 }
                 Some(AddChoice::Rename) => {
                     s.existing.clear();
@@ -1783,10 +1787,10 @@ impl Workspace {
                     d.folder = folder.to_string_lossy().to_string();
                 }
             }
-            self.send_now(ctx, &mut s);
+            self.send_now(sheet_id, ctx, &mut s);
         }
         if s.weights {
-            let (retimes, upscalers) = self.ai_models();
+            let (retimes, upscalers) = self.ai_models(sheet_id);
             let needs = crate::inspector::upscale::needed(&retimes, &upscalers);
             let answer = if needs.is_empty() {
                 Some(false)
@@ -1841,32 +1845,32 @@ impl Workspace {
         self.export.starting = Some(s);
     }
 
-    fn ai_models(&self) -> bridge::Models {
+    fn ai_models(&self, sheet_id: &SheetId) -> bridge::Models {
         self.project()
-            .map(|p| bridge::ask().models_used(p))
+            .map(|p| bridge::ask().models_used(p, sheet_id))
             .unwrap_or_default()
     }
 
-    fn send_start(&self, ctx: &egui::Context, s: &mut Starting) {
+    fn send_start(&self, sheet_id: &SheetId, ctx: &egui::Context, s: &mut Starting) {
         s.offline = self.project().map_or_else(Vec::new, |p| {
-            let clips = p.tracks().iter().flat_map(TrackView::playing);
+            let clips = p.tracks(sheet_id).iter().flat_map(TrackView::playing);
             p.offline_in(clips).iter().map(|m| m.name.clone()).collect()
         });
         if s.offline.is_empty() {
-            self.send_checked(ctx, s);
+            self.send_checked(sheet_id, ctx, s);
         }
     }
 
-    fn send_checked(&self, ctx: &egui::Context, s: &mut Starting) {
+    fn send_checked(&self, sheet_id: &SheetId, ctx: &egui::Context, s: &mut Starting) {
         if s.from == From::Page && s.params["overwrite"] != json!(true) {
             s.check = Some(Ask::send_dry(&self.live, ctx, s.method(), s.params.clone()));
             return;
         }
-        self.send_now(ctx, s);
+        self.send_now(sheet_id, ctx, s);
     }
 
-    fn send_now(&self, ctx: &egui::Context, s: &mut Starting) {
-        let (retimes, upscalers) = self.ai_models();
+    fn send_now(&self, sheet_id: &SheetId, ctx: &egui::Context, s: &mut Starting) {
+        let (retimes, upscalers) = self.ai_models(sheet_id);
         if !crate::inspector::upscale::needed(&retimes, &upscalers).is_empty() {
             s.weights = true;
         } else {
@@ -1874,7 +1878,13 @@ impl Workspace {
         }
     }
 
-    fn start_render(&mut self, ctx: &egui::Context, d: &mut Render, update: Option<Update>) {
+    fn start_render(
+        &mut self,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+        d: &mut Render,
+        update: Option<Update>,
+    ) {
         let sub = (!d.per_clip && !d.subfolder.trim().is_empty()).then_some(d.subfolder.trim());
         if vidcut_project::export::written_twice_in(&d.output(), sub, &d.more).is_some() {
             self.export.duplicate_paths = true;
@@ -1898,7 +1908,7 @@ impl Workspace {
             existing: Vec::new(),
             rename: None,
         };
-        self.send_start(ctx, &mut s);
+        self.send_start(sheet_id, ctx, &mut s);
         self.export.starting = Some(s);
     }
 
@@ -2305,7 +2315,7 @@ impl Workspace {
         ));
     }
 
-    fn otio_windows(&mut self, ctx: &egui::Context) {
+    fn otio_windows(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         if let Some((name, warnings)) = self.export.warnings.clone() {
             let mut open = true;
             let mut close = false;
@@ -2360,7 +2370,9 @@ impl Workspace {
                 }
             },
             Otio::Choose(path, mut name) => {
-                let empty = self.project().is_none_or(|p| !p.tracks().has_clips());
+                let empty = self
+                    .project()
+                    .is_none_or(|p| !p.tracks(sheet_id).has_clips());
                 let flatten = self.export.flatten;
                 let mut choice = None;
                 let modal =

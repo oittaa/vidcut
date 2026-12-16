@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 use vidcut_bridge::{CellFrame, CellLook, Counts, Target, Wake};
+use vidcut_project::model::SheetId;
 
 use vidcut_draw::screen::{Drawn, Screen, Shown};
 use vidcut_plan::render::{Placed, RenderPlan, VideoPiece};
@@ -31,6 +32,7 @@ enum Of {
 
 struct Kept {
     project: Arc<Project>,
+    sheet: SheetId,
     of: Of,
     plan: RenderPlan,
 }
@@ -69,7 +71,7 @@ impl Cells {
     fn planned(
         &mut self,
         i: usize,
-        p: &Arc<Project>,
+        (p, sheet_id): (&Arc<Project>, &SheetId),
         of: Of,
         plan: impl FnOnce() -> Option<RenderPlan>,
     ) -> Option<&Kept> {
@@ -78,10 +80,11 @@ impl Cells {
         }
         let held = self.kept[i]
             .as_ref()
-            .is_some_and(|k| Arc::ptr_eq(&k.project, p) && k.of == of);
+            .is_some_and(|k| Arc::ptr_eq(&k.project, p) && k.sheet == *sheet_id && k.of == of);
         if !held {
             self.kept[i] = plan().map(|plan| Kept {
                 project: p.clone(),
+                sheet: sheet_id.clone(),
                 of,
                 plan,
             });
@@ -269,15 +272,23 @@ impl vidcut_bridge::Cells for Cells {
         &mut self,
         i: usize,
         p: &Project,
+        sheet_id: &SheetId,
         (clip, frame): (ClipId, i64),
         look: CellLook,
     ) -> Option<CellFrame> {
-        let piece = vidcut_plan::render::clip_frame(p, clip, frame).ok()?;
+        let piece = vidcut_plan::render::clip_frame(p, sheet_id, clip, frame).ok()?;
         Some(self.piece(i, p, &piece, look))
     }
 
-    fn timeline(&mut self, i: usize, p: &Project, at: i64, look: CellLook) -> CellFrame {
-        match vidcut_plan::render::flatten_video_in_colors(p, at, at + 1, look.colors) {
+    fn timeline(
+        &mut self,
+        i: usize,
+        p: &Project,
+        sheet_id: &SheetId,
+        at: i64,
+        look: CellLook,
+    ) -> CellFrame {
+        match vidcut_plan::render::flatten_video_in_colors(p, sheet_id, at, at + 1, look.colors) {
             Ok(plan) => self.draw(i, &plan, at, look, &Draws::Placed),
             Err(_) => CellFrame::default(),
         }
@@ -287,11 +298,12 @@ impl vidcut_bridge::Cells for Cells {
         &mut self,
         i: usize,
         p: &Arc<Project>,
+        sheet_id: &SheetId,
         (clip, node): (ClipId, &str),
     ) -> Option<(u32, u32)> {
         let of = Of::Node(clip, node.to_string());
-        let kept = self.planned(i, p, of, || {
-            vidcut_plan::render::node_output(p, clip, node).ok()
+        let kept = self.planned(i, (p, sheet_id), of, || {
+            vidcut_plan::render::node_output(p, sheet_id, clip, node).ok()
         })?;
         Some((kept.plan.width, kept.plan.height))
     }
@@ -311,11 +323,12 @@ impl vidcut_bridge::Cells for Cells {
         &mut self,
         i: usize,
         p: &Arc<Project>,
+        sheet_id: &SheetId,
         (at, overlay): (i64, Option<(ClipId, u32)>),
         look: CellLook,
     ) -> CellFrame {
-        let planned = self.planned(i, p, Of::Frame(at), || {
-            vidcut_plan::render::flatten_video(p, at, at + 1).ok()
+        let planned = self.planned(i, (p, sheet_id), Of::Frame(at), || {
+            vidcut_plan::render::flatten_video(p, sheet_id, at, at + 1).ok()
         });
         if planned.is_none() {
             return CellFrame::default();

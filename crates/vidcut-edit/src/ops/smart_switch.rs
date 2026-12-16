@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
+use vidcut_project::model::SheetId;
 
 use serde::Serialize;
 
@@ -854,19 +855,24 @@ fn joined_multicam(t: TrackView<'_>, a: &Clip, b: &Clip) -> Option<Clip> {
     ops::joined(t, a, &b_norm)
 }
 
-fn expand_through_edits(p: &Project, seed: &[ClipId], switch: SmartSwitchTracks) -> Vec<ClipId> {
+fn expand_through_edits(
+    p: &Project,
+    sheet_id: &SheetId,
+    seed: &[ClipId],
+    switch: SmartSwitchTracks,
+) -> Vec<ClipId> {
     let mut wanted: HashSet<ClipId> = seed.iter().copied().collect();
     let mut changed = true;
     while changed {
         changed = false;
         let snapshot: Vec<ClipId> = wanted.iter().copied().collect();
-        for id in lookup::linked::with_ties(p, &snapshot) {
-            if let Some((ti, ci)) = p.find_clip(id)
-                && !p.tracks().at(ti).locked
+        for id in lookup::linked::with_ties(p, sheet_id, &snapshot) {
+            if let Some((ti, ci)) = p.find_clip(sheet_id, id)
+                && !p.tracks(sheet_id).at(ti).locked
                 && switches_part(
                     p,
-                    &p.tracks().at(ti).clips[ci],
-                    p.tracks().at(ti).kind,
+                    &p.tracks(sheet_id).at(ti).clips[ci],
+                    p.tracks(sheet_id).at(ti).kind,
                     switch,
                 )
                 && wanted.insert(id)
@@ -874,7 +880,7 @@ fn expand_through_edits(p: &Project, seed: &[ClipId], switch: SmartSwitchTracks)
                 changed = true;
             }
         }
-        for t in p.tracks() {
+        for t in p.tracks(sheet_id) {
             if t.locked || !switch.takes(t.kind) {
                 continue;
             }
@@ -897,12 +903,12 @@ fn expand_through_edits(p: &Project, seed: &[ClipId], switch: SmartSwitchTracks)
     wanted
         .into_iter()
         .filter(|&id| {
-            p.find_clip(id).is_some_and(|(ti, ci)| {
-                !p.tracks().at(ti).locked
+            p.find_clip(sheet_id, id).is_some_and(|(ti, ci)| {
+                !p.tracks(sheet_id).at(ti).locked
                     && switches_part(
                         p,
-                        &p.tracks().at(ti).clips[ci],
-                        p.tracks().at(ti).kind,
+                        &p.tracks(sheet_id).at(ti).clips[ci],
+                        p.tracks(sheet_id).at(ti).kind,
                         switch,
                     )
             })
@@ -912,29 +918,30 @@ fn expand_through_edits(p: &Project, seed: &[ClipId], switch: SmartSwitchTracks)
 
 pub fn target_groups(
     p: &Project,
+    sheet_id: &SheetId,
     ids: &[ClipId],
     at: Option<i64>,
     switch: SmartSwitchTracks,
 ) -> Result<Vec<TargetGroup>> {
     let raw: Vec<ClipId> = if !ids.is_empty() {
-        lookup::linked::with_ties(p, ids)
+        lookup::linked::with_ties(p, sheet_id, ids)
     } else {
         let frame = at.ok_or_else(|| Error::usage("give `clips` or `at`"))?;
-        let lead =
-            multicam_at(p, frame).ok_or_else(|| Error::invalid("no multicam clip to switch"))?;
-        expand_through_edits(p, &[lead.id], switch)
+        let lead = multicam_at(p, sheet_id, frame)
+            .ok_or_else(|| Error::invalid("no multicam clip to switch"))?;
+        expand_through_edits(p, sheet_id, &[lead.id], switch)
     };
     let mut eligible: Vec<ClipId> = Vec::new();
     let mut seen = HashSet::new();
     for id in raw {
-        let Some((ti, ci)) = p.find_clip(id) else {
+        let Some((ti, ci)) = p.find_clip(sheet_id, id) else {
             continue;
         };
-        if p.tracks().at(ti).locked {
+        if p.tracks(sheet_id).at(ti).locked {
             continue;
         }
-        let c = &p.tracks().at(ti).clips[ci];
-        if switches_part(p, c, p.tracks().at(ti).kind, switch) && seen.insert(id) {
+        let c = &p.tracks(sheet_id).at(ti).clips[ci];
+        if switches_part(p, c, p.tracks(sheet_id).at(ti).kind, switch) && seen.insert(id) {
             eligible.push(id);
         }
     }
@@ -942,14 +949,15 @@ pub fn target_groups(
         return Err(Error::invalid("no multicam clip to switch"));
     }
     eligible.sort_by_key(|&id| {
-        p.find_clip(id).map_or((2usize, 0i64), |(ti, ci)| {
-            let c = &p.tracks().at(ti).clips[ci];
-            let kind = match p.tracks().at(ti).kind {
-                TrackKind::Video => 0,
-                TrackKind::Audio => 1,
-            };
-            (kind, c.start)
-        })
+        p.find_clip(sheet_id, id)
+            .map_or((2usize, 0i64), |(ti, ci)| {
+                let c = &p.tracks(sheet_id).at(ti).clips[ci];
+                let kind = match p.tracks(sheet_id).at(ti).kind {
+                    TrackKind::Video => 0,
+                    TrackKind::Audio => 1,
+                };
+                (kind, c.start)
+            })
     });
     let eligible_set: HashSet<ClipId> = eligible.iter().copied().collect();
     let mut visited: HashSet<ClipId> = HashSet::new();
@@ -958,24 +966,27 @@ pub fn target_groups(
         if !visited.insert(seed) {
             continue;
         }
-        let Some(compound_id) = p.clip(seed).and_then(|c| c.compound().map(String::from)) else {
+        let Some(compound_id) = p
+            .clip(sheet_id, seed)
+            .and_then(|c| c.compound().map(String::from))
+        else {
             continue;
         };
         let mut queue = std::collections::VecDeque::from([seed]);
         let mut component = Vec::new();
         while let Some(cur) = queue.pop_front() {
             component.push(cur);
-            for tied in p.tied(cur) {
+            for tied in p.tied(sheet_id, cur) {
                 if eligible_set.contains(&tied)
-                    && p.clip(tied)
+                    && p.clip(sheet_id, tied)
                         .is_some_and(|c| c.compound() == Some(compound_id.as_str()))
                     && visited.insert(tied)
                 {
                     queue.push_back(tied);
                 }
             }
-            if let Some((ti, ci)) = p.find_clip(cur) {
-                let t = &p.tracks().at(ti);
+            if let Some((ti, ci)) = p.find_clip(sheet_id, cur) {
+                let t = &p.tracks(sheet_id).at(ti);
                 if ci > 0
                     && joined_multicam(*t, &t.clips[ci - 1], &t.clips[ci]).is_some()
                     && eligible_set.contains(&t.clips[ci - 1].id)
@@ -993,17 +1004,18 @@ pub fn target_groups(
             }
         }
         component.sort_by_key(|&id| {
-            p.find_clip(id).map_or((2usize, 0i64), |(ti, ci)| {
-                let kind = match p.tracks().at(ti).kind {
-                    TrackKind::Video => 0,
-                    TrackKind::Audio => 1,
-                };
-                (kind, p.tracks().at(ti).clips[ci].start)
-            })
+            p.find_clip(sheet_id, id)
+                .map_or((2usize, 0i64), |(ti, ci)| {
+                    let kind = match p.tracks(sheet_id).at(ti).kind {
+                        TrackKind::Video => 0,
+                        TrackKind::Audio => 1,
+                    };
+                    (kind, p.tracks(sheet_id).at(ti).clips[ci].start)
+                })
         });
         let earliest = component
             .iter()
-            .filter_map(|&id| p.clip(id).map(|c| c.start))
+            .filter_map(|&id| p.clip(sheet_id, id).map(|c| c.start))
             .min()
             .unwrap_or(0);
         groups.push((
@@ -1018,28 +1030,28 @@ pub fn target_groups(
     Ok(groups.into_iter().map(|(_, g)| g).collect())
 }
 
-pub fn heal_group(p: &mut Project, ids: &[ClipId]) -> Vec<ClipId> {
+pub fn heal_group(p: &mut Project, sheet_id: &SheetId, ids: &[ClipId]) -> Vec<ClipId> {
     let mut wanted: HashSet<ClipId> = ids.iter().copied().collect();
-    for ti in 0..p.tracks().len() {
+    for ti in 0..p.tracks(sheet_id).len() {
         let mut ci = 0;
-        while ci + 1 < p.tracks().at(ti).clips.len() {
-            let whole = if wanted.contains(&p.tracks().at(ti).clips[ci].id)
-                && wanted.contains(&p.tracks().at(ti).clips[ci + 1].id)
+        while ci + 1 < p.tracks(sheet_id).at(ti).clips.len() {
+            let whole = if wanted.contains(&p.tracks(sheet_id).at(ti).clips[ci].id)
+                && wanted.contains(&p.tracks(sheet_id).at(ti).clips[ci + 1].id)
             {
                 joined_multicam(
-                    p.tracks().at(ti),
-                    &p.tracks().at(ti).clips[ci],
-                    &p.tracks().at(ti).clips[ci + 1],
+                    p.tracks(sheet_id).at(ti),
+                    &p.tracks(sheet_id).at(ti).clips[ci],
+                    &p.tracks(sheet_id).at(ti).clips[ci + 1],
                 )
             } else {
                 None
             };
             if let Some(whole) = whole {
-                let left_id = p.tracks().at(ti).clips[ci].id;
-                let right = p.tracks_mut().clips_mut(ti).remove(ci + 1);
+                let left_id = p.tracks(sheet_id).at(ti).clips[ci].id;
+                let right = p.tracks_mut(sheet_id).clips_mut(ti).remove(ci + 1);
                 wanted.remove(&right.id);
-                *p.tracks_mut().clip_mut(ti, ci) = whole;
-                let transitions = &mut p.tracks_mut().head_mut(ti).transitions;
+                *p.tracks_mut(sheet_id).clip_mut(ti, ci) = whole;
+                let transitions = &mut p.tracks_mut(sheet_id).head_mut(ti).transitions;
                 transitions.hand_over(right.id, left_id, false);
             } else {
                 ci += 1;
@@ -1049,42 +1061,44 @@ pub fn heal_group(p: &mut Project, ids: &[ClipId]) -> Vec<ClipId> {
     let mut kept: Vec<ClipId> = ids
         .iter()
         .copied()
-        .filter(|id| wanted.contains(id) && p.find_clip(*id).is_some())
+        .filter(|id| wanted.contains(id) && p.find_clip(sheet_id, *id).is_some())
         .collect();
     kept.sort_by_key(|&id| {
-        p.find_clip(id).map_or((2usize, 0i64), |(ti, ci)| {
-            let kind = match p.tracks().at(ti).kind {
-                TrackKind::Video => 0,
-                TrackKind::Audio => 1,
-            };
-            (kind, p.tracks().at(ti).clips[ci].start)
-        })
+        p.find_clip(sheet_id, id)
+            .map_or((2usize, 0i64), |(ti, ci)| {
+                let kind = match p.tracks(sheet_id).at(ti).kind {
+                    TrackKind::Video => 0,
+                    TrackKind::Audio => 1,
+                };
+                (kind, p.tracks(sheet_id).at(ti).clips[ci].start)
+            })
     });
     kept
 }
 
 fn set_piece_angles(
     p: &mut Project,
+    sheet_id: &SheetId,
     pieces: &[ClipId],
     segments: &[SmartSwitchSegment],
     switch: SmartSwitchTracks,
 ) {
     for &id in pieces {
-        let Some((ti, ci)) = p.find_clip(id) else {
+        let Some((ti, ci)) = p.find_clip(sheet_id, id) else {
             continue;
         };
         if !switches_part(
             p,
-            &p.tracks().at(ti).clips[ci],
-            p.tracks().at(ti).kind,
+            &p.tracks(sheet_id).at(ti).clips[ci],
+            p.tracks(sheet_id).at(ti).kind,
             switch,
         ) {
             continue;
         }
-        let start = p.tracks().at(ti).clips[ci].start;
+        let start = p.tracks(sheet_id).at(ti).clips[ci].start;
         let seg = segments.partition_point(|s| s.end <= start);
         if let Some(seg) = segments.get(seg).filter(|s| s.start <= start)
-            && let Some(a) = p.tracks_mut().clip_mut(ti, ci).angle_mut()
+            && let Some(a) = p.tracks_mut(sheet_id).clip_mut(ti, ci).angle_mut()
         {
             *a = Some(seg.angle);
         }
@@ -1093,6 +1107,7 @@ fn set_piece_angles(
 
 pub fn looks(
     p: &Project,
+    sheet_id: &SheetId,
     ids: &[ClipId],
     at: Option<i64>,
     settings: &SmartSwitchSettings,
@@ -1101,7 +1116,7 @@ pub fn looks(
     if settings.checked().is_err() {
         return out;
     }
-    let Ok(groups) = target_groups(p, ids, at, settings.switch) else {
+    let Ok(groups) = target_groups(p, sheet_id, ids, at, settings.switch) else {
         return out;
     };
     let better = settings.better_audio();
@@ -1116,7 +1131,7 @@ pub fn looks(
         let piece_clips: Vec<Clip> = g
             .clips
             .iter()
-            .filter_map(|&id| p.clip(id).cloned())
+            .filter_map(|&id| p.clip(sheet_id, id).cloned())
             .collect();
         let Some(lead) = piece_clips.first() else {
             continue;
@@ -1207,23 +1222,24 @@ pub fn looks(
 
 pub fn apply(
     p: &mut Project,
+    sheet_id: &SheetId,
     env: &dyn Sources,
     ids: &[ClipId],
     at: Option<i64>,
     settings: &SmartSwitchSettings,
 ) -> Result<SmartSwitchResult> {
     settings.checked()?;
-    let groups = target_groups(p, ids, at, settings.switch)?;
+    let groups = target_groups(p, sheet_id, ids, at, settings.switch)?;
     let mut all_clips = Vec::new();
     let mut all_segments = Vec::new();
     let mut total_cuts = 0usize;
     let mut first_wide: Option<u32> = None;
     for group in groups {
-        let healed = heal_group(p, &group.clips);
-        ops::linked::end_lone(p);
+        let healed = heal_group(p, sheet_id, &group.clips);
+        ops::linked::end_lone(p, sheet_id);
         let piece_clips: Vec<Clip> = healed
             .iter()
-            .filter_map(|&id| p.clip(id).cloned())
+            .filter_map(|&id| p.clip(sheet_id, id).cloned())
             .collect();
         let lead = piece_clips
             .first()
@@ -1302,11 +1318,11 @@ pub fn apply(
         let cuts: Vec<i64> = segments[1..].iter().map(|s| s.start).collect();
         total_cuts += cuts.len();
         for &id in &healed {
-            let Some((ti, ci)) = p.find_clip(id) else {
+            let Some((ti, ci)) = p.find_clip(sheet_id, id) else {
                 continue;
             };
-            let c = &p.tracks().at(ti).clips[ci];
-            if !switches_part(p, c, p.tracks().at(ti).kind, settings.switch) {
+            let c = &p.tracks(sheet_id).at(ti).clips[ci];
+            if !switches_part(p, c, p.tracks(sheet_id).at(ti).kind, settings.switch) {
                 continue;
             }
             let from = cuts.partition_point(|&cut| cut <= c.start);
@@ -1315,12 +1331,12 @@ pub fn apply(
             let created = if local_cuts.is_empty() {
                 Vec::new()
             } else {
-                ops::split_clip(p, id, &local_cuts)?
+                ops::split_clip(p, sheet_id, id, &local_cuts)?
             };
             let mut pieces = Vec::with_capacity(1 + created.len());
             pieces.push(id);
             pieces.extend(created);
-            set_piece_angles(p, &pieces, &segments, settings.switch);
+            set_piece_angles(p, sheet_id, &pieces, &segments, settings.switch);
             all_clips.extend(pieces);
         }
         all_segments.extend(segments);

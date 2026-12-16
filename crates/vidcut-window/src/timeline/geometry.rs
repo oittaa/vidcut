@@ -1,5 +1,6 @@
 use std::cmp::Reverse;
 use std::collections::HashSet;
+use vidcut_project::model::SheetId;
 
 use eframe::egui::{Pos2, Rect, pos2, vec2};
 use vidcut_project::fader::GAIN;
@@ -99,11 +100,11 @@ pub(super) struct Bands {
 }
 
 impl Bands {
-    pub(super) fn of(p: &Project) -> Self {
+    pub(super) fn of(p: &Project, sheet_id: &SheetId) -> Self {
         let mut alone: Vec<(String, String)> = Vec::new();
-        for i in p.tracks_of(TrackKind::Video) {
-            let t = p.tracks().at(i);
-            if let Some(a) = over(p, t).filter(|a| alone.iter().all(|(_, b)| b != a)) {
+        for i in p.tracks_of(sheet_id, TrackKind::Video) {
+            let t = p.tracks(sheet_id).at(i);
+            if let Some(a) = over(p, sheet_id, t).filter(|a| alone.iter().all(|(_, b)| b != a)) {
                 alone.push((t.id.clone(), a));
             }
         }
@@ -118,18 +119,25 @@ impl Bands {
         found.map(|(_, a)| a.as_str())
     }
 
-    pub(super) fn row<'a>(&'a self, p: &'a Project, id: ClipId) -> Option<&'a str> {
+    pub(super) fn row<'a>(
+        &'a self,
+        p: &'a Project,
+        sheet_id: &SheetId,
+        id: ClipId,
+    ) -> Option<&'a str> {
         let at = p
-            .tracks()
+            .tracks(sheet_id)
             .find(id)
             .filter(|at| self.paired && at.layer == 0)?;
-        let on = p.tracks().at(at.track);
+        let on = p.tracks(sheet_id).at(at.track);
         if on.kind != TrackKind::Audio {
             return None;
         }
         let c = on.clips.at(at.clip);
-        match kin(p, c, TrackKind::Video).min_by_key(|(at, _)| at.track) {
-            Some((at, _)) => is_top(p, c).then(|| p.tracks().at(at.track).head.id.as_str()),
+        match kin(p, sheet_id, c, TrackKind::Video).min_by_key(|(at, _)| at.track) {
+            Some((at, _)) => {
+                is_top(p, sheet_id, c).then(|| p.tracks(sheet_id).at(at.track).head.id.as_str())
+            }
             None => {
                 let found = self.alone.iter().find(|(_, a)| *a == on.id);
                 found.map(|(v, _)| v.as_str())
@@ -140,35 +148,45 @@ impl Bands {
 
 fn kin<'a>(
     p: &'a Project,
+    sheet_id: &SheetId,
     c: &Clip,
     kind: TrackKind,
 ) -> impl Iterator<Item = (RowAt, &'a Clip)> + use<'a> {
+    let tracks = p.tracks(sheet_id);
     (c.link.into_iter())
-        .flat_map(|l| p.tracks().linked(l))
-        .filter(move |(at, _)| at.layer == 0 && p.tracks().at(at.track).kind == kind)
+        .flat_map(move |l| tracks.linked(l))
+        .filter(move |(at, _)| at.layer == 0 && tracks.at(at.track).kind == kind)
 }
 
-pub(super) fn sound_of<'a>(p: &'a Project, c: &Clip) -> Option<(TrackView<'a>, &'a Clip)> {
-    kin(p, c, TrackKind::Audio)
-        .map(|(at, s)| (p.tracks().at(at.track), s))
+pub(super) fn sound_of<'a>(
+    p: &'a Project,
+    sheet_id: &SheetId,
+    c: &Clip,
+) -> Option<(TrackView<'a>, &'a Clip)> {
+    kin(p, sheet_id, c, TrackKind::Audio)
+        .map(|(at, s)| (p.tracks(sheet_id).at(at.track), s))
         .max_by_key(|(t, s)| (t.number(), Reverse(s.start)))
 }
 
-fn is_top(p: &Project, sound: &Clip) -> bool {
-    sound_of(p, sound).is_some_and(|(_, s)| s.id == sound.id)
+fn is_top(p: &Project, sheet_id: &SheetId, sound: &Clip) -> bool {
+    sound_of(p, sheet_id, sound).is_some_and(|(_, s)| s.id == sound.id)
 }
 
 pub(super) fn in_band(
     p: &Project,
+    sheet_id: &SheetId,
     t: TrackView<'_>,
     under: Option<&str>,
     on: TrackView<'_>,
     sound: &Clip,
 ) -> bool {
-    let mut pictures = kin(p, sound, TrackKind::Video).peekable();
+    let mut pictures = kin(p, sheet_id, sound, TrackKind::Video).peekable();
     match pictures.peek() {
         None => under == Some(on.id.as_str()),
-        Some(_) => is_top(p, sound) && pictures.any(|(at, _)| p.tracks().at(at.track).id == t.id),
+        Some(_) => {
+            is_top(p, sheet_id, sound)
+                && pictures.any(|(at, _)| p.tracks(sheet_id).at(at.track).id == t.id)
+        }
     }
 }
 
@@ -179,13 +197,23 @@ pub(super) struct Banded<'a> {
 
 pub(super) const ALL: (i64, i64) = (i64::MIN, i64::MAX);
 
-pub(super) fn band<'a>(p: &'a Project, t: TrackView<'a>, (a, b): (i64, i64)) -> Vec<Banded<'a>> {
+pub(super) fn band<'a>(
+    p: &'a Project,
+    sheet_id: &SheetId,
+    t: TrackView<'a>,
+    (a, b): (i64, i64),
+) -> Vec<Banded<'a>> {
     profiling::function_scope!();
     let mut out: Vec<Banded<'a>> = Vec::new();
-    for track in heard_on(p, t) {
-        for sound in track.clips.within(a, b).iter().filter(|s| is_top(p, s)) {
-            let on_t = kin(p, sound, TrackKind::Video)
-                .filter(|(at, _)| p.tracks().at(at.track).id == t.id)
+    for track in heard_on(p, sheet_id, t) {
+        for sound in track
+            .clips
+            .within(a, b)
+            .iter()
+            .filter(|s| is_top(p, sheet_id, s))
+        {
+            let on_t = kin(p, sheet_id, sound, TrackKind::Video)
+                .filter(|(at, _)| p.tracks(sheet_id).at(at.track).id == t.id)
                 .map(|(_, picture)| Banded { sound, picture });
             out.extend(on_t);
         }
@@ -198,37 +226,48 @@ pub(super) fn sounds(c: &Clip) -> bool {
     c.audio.is_some() || c.is_sound_block()
 }
 
-fn audio_tracks(p: &Project) -> impl Iterator<Item = TrackView<'_>> {
-    p.tracks().iter().filter(|t| t.kind == TrackKind::Audio)
+fn audio_tracks<'a>(p: &'a Project, sheet_id: &SheetId) -> impl Iterator<Item = TrackView<'a>> {
+    p.tracks(sheet_id)
+        .iter()
+        .filter(|t| t.kind == TrackKind::Audio)
 }
 
-pub(super) fn heard_on<'a>(p: &'a Project, t: TrackView<'_>) -> Vec<TrackView<'a>> {
-    audio_tracks(p)
+pub(super) fn heard_on<'a>(
+    p: &'a Project,
+    sheet_id: &SheetId,
+    t: TrackView<'_>,
+) -> Vec<TrackView<'a>> {
+    audio_tracks(p, sheet_id)
         .filter(|a| t.kind == TrackKind::Video && a.linked_with(&t))
         .collect()
 }
 
-pub(super) fn over(p: &Project, t: TrackView<'_>) -> Option<String> {
-    let lowest = heard_on(p, t).into_iter().min_by_key(|a| a.number());
+pub(super) fn over(p: &Project, sheet_id: &SheetId, t: TrackView<'_>) -> Option<String> {
+    let lowest = heard_on(p, sheet_id, t)
+        .into_iter()
+        .min_by_key(|a| a.number());
     let first = || {
-        audio_tracks(p)
+        audio_tracks(p, sheet_id)
             .filter(|_| t.id == MAIN)
             .min_by_key(|a| a.number())
     };
     lowest.or_else(first).map(|a| a.id.clone())
 }
 
-fn own_rows(p: &Project) -> HashSet<&str> {
+fn own_rows<'a>(p: &'a Project, sheet_id: &SheetId) -> HashSet<&'a str> {
     let label = p
-        .track(MAIN)
-        .and_then(|v| over(p, v))
-        .and_then(|a| p.track(&a))
+        .track(sheet_id, MAIN)
+        .and_then(|v| over(p, sheet_id, v))
+        .and_then(|a| p.track(sheet_id, &a))
         .map_or(0, |a| a.number());
     let pictured = |a: &TrackView<'_>| {
-        let mut videos = p.tracks().iter().filter(|v| v.kind == TrackKind::Video);
+        let mut videos = p
+            .tracks(sheet_id)
+            .iter()
+            .filter(|v| v.kind == TrackKind::Video);
         videos.any(|v| v.linked_with(a))
     };
-    audio_tracks(p)
+    audio_tracks(p, sheet_id)
         .filter(|t| t.number() > label && !t.clips.is_empty() && !pictured(t))
         .map(|t| t.head.id.as_str())
         .collect()
@@ -236,6 +275,7 @@ fn own_rows(p: &Project) -> HashSet<&str> {
 
 pub(super) fn band_hit(
     p: &Project,
+    sheet_id: &SheetId,
     rows: &Rows,
     t: TrackView<'_>,
     scale: &Scale,
@@ -249,7 +289,7 @@ pub(super) fn band_hit(
     {
         return None;
     }
-    band(p, t, around(scale, pos.x, AUDIO_EDIT))
+    band(p, sheet_id, t, around(scale, pos.x, AUDIO_EDIT))
         .into_iter()
         .flat_map(|b| {
             [
@@ -291,6 +331,7 @@ impl Rows {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn layout(
         p: &Project,
+        sheet_id: &SheetId,
         area: Rect,
         heights: Heights,
         min: f32,
@@ -302,7 +343,7 @@ impl Rows {
         profiling::function_scope!();
         let mut order: Vec<(&str, f32, f32)> = match heights.subtitle {
             Some(h) => p
-                .subtitles()
+                .subtitles(sheet_id)
                 .iter()
                 .rev()
                 .map(|t| (t.id.as_str(), h, 0.0))
@@ -316,16 +357,16 @@ impl Rows {
             TrackKind::Video => 0.3,
         };
         let (bands, rowed) = if linked {
-            (Bands::of(p), own_rows(p))
+            (Bands::of(p, sheet_id), own_rows(p, sheet_id))
         } else {
             (Bands::default(), HashSet::new())
         };
         order.extend(
-            p.tracks_of(TrackKind::Video)
+            p.tracks_of(sheet_id, TrackKind::Video)
                 .into_iter()
                 .rev()
-                .chain(p.tracks_of(TrackKind::Audio))
-                .map(|i| p.tracks().at(i))
+                .chain(p.tracks_of(sheet_id, TrackKind::Audio))
+                .map(|i| p.tracks(sheet_id).at(i))
                 .filter(|t| !linked || t.kind != TrackKind::Audio || rowed.contains(t.id.as_str()))
                 .map(|t| (t.head.id.as_str(), (heights.of)(t), share(t))),
         );
@@ -335,11 +376,18 @@ impl Rows {
         Self { bands, ..rows }
     }
 
-    pub(super) fn audio_page(p: &Project, area: Rect, height: f32, strip: f32, lift: f32) -> Self {
+    pub(super) fn audio_page(
+        p: &Project,
+        sheet_id: &SheetId,
+        area: Rect,
+        height: f32,
+        strip: f32,
+        lift: f32,
+    ) -> Self {
         let order: Vec<(&str, f32, f32)> = p
-            .tracks_of(TrackKind::Audio)
+            .tracks_of(sheet_id, TrackKind::Audio)
             .into_iter()
-            .map(|i| (p.tracks().at(i).head.id.as_str(), height, 1.0))
+            .map(|i| (p.tracks(sheet_id).at(i).head.id.as_str(), height, 1.0))
             .collect();
         let mut rows = Self::stack(&order, area, height, strip, None, true);
         let over = (rows.used() - (area.height() - strip).max(1.0)).max(0.0);
@@ -471,12 +519,12 @@ impl Rows {
         .contains(pos)
     }
 
-    pub(super) fn target(&self, p: &Project, y: f32) -> Option<String> {
+    pub(super) fn target(&self, p: &Project, sheet_id: &SheetId, y: f32) -> Option<String> {
         if let Some(r) = self.at(y) {
             return (!is_subtitle(&r.track)).then(|| r.track.clone());
         }
         let (top, bottom) = self.span();
-        let count = |k| p.tracks_of(k).len() + 1;
+        let count = |k| p.tracks_of(sheet_id, k).len() + 1;
         if y < top && y >= self.area.top() - 4.0 && !self.audio_page {
             Some(format!("V{}", count(TrackKind::Video)))
         } else if y > bottom && y <= self.area.bottom() + 24.0 {
@@ -486,13 +534,18 @@ impl Rows {
         }
     }
 
-    pub(super) fn subtitle_target(&self, p: &Project, y: f32) -> Option<String> {
-        let next = format!("S{}", p.subtitles().len() + 1);
+    pub(super) fn subtitle_target(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        y: f32,
+    ) -> Option<String> {
+        let next = format!("S{}", p.subtitles(sheet_id).len() + 1);
         if let Some(r) = self.at(y) {
             return Some(if is_subtitle(&r.track) {
                 r.track.clone()
             } else {
-                p.subtitles().first().map_or(next, |t| t.id.clone())
+                p.subtitles(sheet_id).first().map_or(next, |t| t.id.clone())
             });
         }
         let (top, _) = self.span();
@@ -804,12 +857,13 @@ pub(super) fn speed_labels(tr: &TrackRect, scale: &Scale, c: &Clip) -> Vec<Speed
 
 pub(super) fn speed_label_at(
     p: &Project,
+    sheet_id: &SheetId,
     rows: &Rows,
     scale: &Scale,
     pos: Pos2,
 ) -> Option<(ClipId, SpeedLabel)> {
     let r = rows.at(pos.y)?;
-    let t = p.track(&r.track)?;
+    let t = p.track(sheet_id, &r.track)?;
     let f = scale.under(pos.x);
     let c = t.clips.within(f, f + 1).first()?;
     speed_labels(&r.rect, scale, c)
@@ -1140,8 +1194,14 @@ pub(super) fn shows_layers(rows: &Rows, t: TrackView<'_>) -> bool {
     rows.layers && t.kind == TrackKind::Audio
 }
 
-pub(super) fn in_drop_row(p: &Project, rows: &Rows, track: &str, y: f32) -> bool {
-    let (Some(t), Some(r)) = (p.track(track), rows.get(track)) else {
+pub(super) fn in_drop_row(
+    p: &Project,
+    sheet_id: &SheetId,
+    rows: &Rows,
+    track: &str,
+    y: f32,
+) -> bool {
+    let (Some(t), Some(r)) = (p.track(sheet_id, track), rows.get(track)) else {
         return false;
     };
     shows_layers(rows, t) && layer_at(t, &r.rect, y) == 0
@@ -1149,6 +1209,7 @@ pub(super) fn in_drop_row(p: &Project, rows: &Rows, track: &str, y: f32) -> bool
 
 fn hit_top(
     p: &Project,
+    sheet_id: &SheetId,
     rows: &Rows,
     t: TrackView<'_>,
     scale: &Scale,
@@ -1157,7 +1218,7 @@ fn hit_top(
 ) -> Hit {
     match rows.audio_page {
         true => hit_clips(t, scale, tr, pos),
-        false => band_hit(p, rows, t, scale, tr, pos).unwrap_or_else(|| {
+        false => band_hit(p, sheet_id, rows, t, scale, tr, pos).unwrap_or_else(|| {
             if t.kind == TrackKind::Audio && transition_at(p, t, scale, tr, pos).is_some() {
                 hit_clips(t, scale, tr, pos)
             } else {
@@ -1174,32 +1235,33 @@ fn upper_hit(t: TrackView<'_>, k: usize, scale: &Scale, pos: Pos2) -> Hit {
     found.map_or(Hit::Empty, |c| Hit::Clip(c.id))
 }
 
-fn shown_hit(p: &Project, t: TrackView<'_>, scale: &Scale, pos: Pos2) -> Hit {
+fn shown_hit(p: &Project, sheet_id: &SheetId, t: TrackView<'_>, scale: &Scale, pos: Pos2) -> Hit {
     let f = scale.under(pos.x);
     let up = vidcut_project::layers::raised(t, f, f + 1);
-    let top = up.first().map(|(c, ..)| p.tracks().by_no(c.no()));
+    let top = up.first().map(|(c, ..)| p.tracks(sheet_id).by_no(c.no()));
     top.map_or(Hit::Empty, |c| Hit::Clip(c.id))
 }
 
 pub(super) fn hit_rows(
     p: &Project,
+    sheet_id: &SheetId,
     rows: &Rows,
     scale: &Scale,
     pos: Pos2,
 ) -> (Option<String>, Hit) {
     match rows.at(pos.y) {
         Some(r) => {
-            let what = match p.track(&r.track) {
+            let what = match p.track(sheet_id, &r.track) {
                 None => Hit::Empty,
                 Some(t) if shows_layers(rows, t) => match layer_at(t, &r.rect, pos.y) {
                     0 => Hit::Empty,
                     s => match t.layers.len() + 1 - s {
-                        0 => hit_top(p, rows, t, scale, &layer_row(t, &r.rect, s), pos),
+                        0 => hit_top(p, sheet_id, rows, t, scale, &layer_row(t, &r.rect, s), pos),
                         k => upper_hit(t, k, scale, pos),
                     },
                 },
-                Some(t) => match shown_hit(p, t, scale, pos) {
-                    Hit::Empty => hit_top(p, rows, t, scale, &r.rect, pos),
+                Some(t) => match shown_hit(p, sheet_id, t, scale, pos) {
+                    Hit::Empty => hit_top(p, sheet_id, rows, t, scale, &r.rect, pos),
                     h => h,
                 },
             };
@@ -1258,22 +1320,29 @@ impl Snap {
         }
     }
 
-    pub(super) fn snap(&self, p: &Project, frame: i64, scale: &Scale, px: f32) -> Option<i64> {
+    pub(super) fn snap(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        frame: i64,
+        scale: &Scale,
+        px: f32,
+    ) -> Option<i64> {
         let reach = ((f64::from(px) / scale.ppf).ceil() as i64).saturating_add(1);
         let (a, b) = (frame.saturating_sub(reach), frame.saturating_add(reach));
-        let clips = (p.tracks().iter())
+        let clips = (p.tracks(sheet_id).iter())
             .flat_map(|t| t.clips.within(a, b).iter())
             .filter(|c| !self.clips.contains(&c.id))
             .flat_map(|c| [c.start, c.end()]);
-        let cues = (p.subtitles().iter())
+        let cues = (p.subtitles(sheet_id).iter())
             .flat_map(|t| t.cues.iter().take_while(|c| c.start < b))
             .filter(|c| c.end() > a && !self.cues.contains(&c.id))
             .flat_map(|c| [c.start, c.end()]);
         clips
             .chain(cues)
-            .chain(p.markers().iter().map(|k| k.at))
-            .chain(p.marks().mark_in)
-            .chain(p.marks().mark_out)
+            .chain(p.markers(sheet_id).iter().map(|k| k.at))
+            .chain(p.marks(sheet_id).mark_in)
+            .chain(p.marks(sheet_id).mark_out)
             .chain(self.playhead)
             .chain(std::iter::once(0))
             .filter(|&t| ((t - frame) as f64 * scale.ppf).abs() <= f64::from(px))
@@ -1283,14 +1352,17 @@ impl Snap {
     pub(super) fn snap_block(
         &self,
         p: &Project,
+        sheet_id: &SheetId,
         start: i64,
         len: i64,
         scale: &Scale,
         px: f32,
     ) -> (i64, Option<i64>) {
-        let head = self.snap(p, start, scale, px).map(|t| (t - start, t));
+        let head = self
+            .snap(p, sheet_id, start, scale, px)
+            .map(|t| (t - start, t));
         let tail = self
-            .snap(p, start + len, scale, px)
+            .snap(p, sheet_id, start + len, scale, px)
             .map(|t| (t - start - len, t));
         match (head, tail) {
             (Some(h), Some(t)) if t.0.abs() < h.0.abs() => (start + t.0, Some(t.1)),

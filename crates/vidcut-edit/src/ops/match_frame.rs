@@ -1,4 +1,5 @@
 use vidcut_project::error::{Error, Result};
+use vidcut_project::model::SheetId;
 use vidcut_project::model::TrackView;
 use vidcut_project::model::Tracks;
 use vidcut_project::model::{Clip, ClipId, Marks, Media, Played, Project, TrackKind};
@@ -53,10 +54,12 @@ fn pick<'a>(
     under(p, ranked(tracks), at, |_| true)
 }
 
-pub fn target(p: &Project, selected: &[ClipId], at: i64) -> Option<ClipId> {
-    under(p, ordered(p.tracks()), at, |c| selected.contains(&c.id))
-        .or_else(|| pick(p, p.tracks(), at))
-        .map(|c| c.id)
+pub fn target(p: &Project, sheet_id: &SheetId, selected: &[ClipId], at: i64) -> Option<ClipId> {
+    under(p, ordered(p.tracks(sheet_id)), at, |c| {
+        selected.contains(&c.id)
+    })
+    .or_else(|| pick(p, p.tracks(sheet_id), at))
+    .map(|c| c.id)
 }
 
 fn media_frame(p: &Project, m: &Media, fps: Rational, source: i64) -> i64 {
@@ -122,9 +125,15 @@ fn source_in(p: &Project, c: &Clip, fps: Rational, at: i64, depth: usize) -> Res
     source_in(p, under, k.sheet().fps, inner, depth + 1)
 }
 
-pub fn source_of(p: &Project, id: ClipId, at: i64, inner: bool) -> Result<Source> {
+pub fn source_of(
+    p: &Project,
+    sheet_id: &SheetId,
+    id: ClipId,
+    at: i64,
+    inner: bool,
+) -> Result<Source> {
     let c = p
-        .clip(id)
+        .clip(sheet_id, id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
     let pooled = (p.clip_played(c)).filter(|k| {
         !inner
@@ -190,19 +199,20 @@ pub fn in_compound<'a>(p: &Project, k: impl Into<Played<'a>>, s: &Source) -> Opt
         .min()
 }
 
-pub fn on_timeline(p: &Project, s: &Source, after: i64) -> Option<i64> {
-    next(showing(p, p.tracks(), p.fps(), s), after)
+pub fn on_timeline(p: &Project, sheet_id: &SheetId, s: &Source, after: i64) -> Option<i64> {
+    next(showing(p, p.tracks(sheet_id), p.fps(), s), after)
 }
 
 pub fn compound_on_timeline<'a>(
     p: &Project,
+    sheet_id: &SheetId,
     k: impl Into<Played<'a>>,
     at: i64,
     after: i64,
 ) -> Result<i64> {
     let k = k.into();
     let host = rescale(at, k.sheet().fps, p.fps());
-    let nested: Vec<i64> = (ranked(p.tracks()).into_iter())
+    let nested: Vec<i64> = (ranked(p.tracks(sheet_id)).into_iter())
         .flat_map(TrackView::every_clip)
         .filter(|c| c.compound() == Some(k.id()))
         .filter_map(|c| first_at(c, |x| x == host))
@@ -211,7 +221,7 @@ pub fn compound_on_timeline<'a>(
         return Ok(t);
     }
     let s = inside(p, k, at)?;
-    on_timeline(p, &s, after).ok_or_else(unmatched)
+    on_timeline(p, sheet_id, &s, after).ok_or_else(unmatched)
 }
 
 pub fn unmatched() -> Error {

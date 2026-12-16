@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use vidcut_project::model::SheetId;
 
 use vidcut_commands::ViewerBackground;
 use vidcut_project::Result;
@@ -155,16 +156,31 @@ pub trait Cells {
         &mut self,
         i: usize,
         p: &Project,
+        sheet_id: &SheetId,
         shown: (ClipId, i64),
         look: CellLook,
     ) -> Option<CellFrame>;
-    fn timeline(&mut self, i: usize, p: &Project, at: i64, look: CellLook) -> CellFrame;
-    fn node_size(&mut self, i: usize, p: &Arc<Project>, of: (ClipId, &str)) -> Option<(u32, u32)>;
+    fn timeline(
+        &mut self,
+        i: usize,
+        p: &Project,
+        sheet_id: &SheetId,
+        at: i64,
+        look: CellLook,
+    ) -> CellFrame;
+    fn node_size(
+        &mut self,
+        i: usize,
+        p: &Arc<Project>,
+        sheet_id: &SheetId,
+        of: (ClipId, &str),
+    ) -> Option<(u32, u32)>;
     fn node(&mut self, i: usize, at: i64, look: CellLook) -> CellFrame;
     fn graded(
         &mut self,
         i: usize,
         p: &Arc<Project>,
+        sheet_id: &SheetId,
         shown: (i64, Option<(ClipId, u32)>),
         look: CellLook,
     ) -> CellFrame;
@@ -267,6 +283,7 @@ pub trait Strips {
     fn want_graded(
         &self,
         p: &Project,
+        sheet_id: &SheetId,
         m: &Media,
         at: (ClipId, i64),
         key: &TileKey,

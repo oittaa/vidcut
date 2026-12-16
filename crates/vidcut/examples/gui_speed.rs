@@ -222,7 +222,7 @@ fn make(project: &Path) -> Result<String> {
         .iter()
         .map(|m| (m.id.clone(), (m.info.duration * fps) as i64))
         .collect();
-    *p.tracks_mut() = LANES
+    *p.tracks_mut(&p.open_sheet()) = LANES
         .iter()
         .map(|l| Track::new(l.video, TrackKind::Video))
         .chain(
@@ -239,7 +239,11 @@ fn make(project: &Path) -> Result<String> {
         let _ = std::fs::remove_file(format!("{}{side}", project.display()));
     }
     Store::replace(project, &p).map_err(|e| anyhow!(e.message))?;
-    let made: usize = p.tracks().iter().map(|t| t.every_clip().count()).sum();
+    let made: usize = p
+        .tracks(&p.open_sheet())
+        .iter()
+        .map(|t| t.every_clip().count())
+        .sum();
     anyhow::ensure!(made == CLIPS, "{made} clips were made, not {CLIPS}");
     say(&mix::parts(&p));
     mix::checksum(&p)
@@ -283,8 +287,9 @@ fn fill(p: &mut Project, sources: &[(String, i64)]) -> Result<()> {
             p.next_id.clip += 1;
             made += 1;
             let clip: Clip = serde_json::from_value(clip)?;
-            let at = (p.tracks().iter().position(|t| t.id == track)).context("no track")?;
-            p.tracks_mut().clips_mut(at).push(clip);
+            let at = (p.tracks(&p.open_sheet()).iter().position(|t| t.id == track))
+                .context("no track")?;
+            p.tracks_mut(&p.open_sheet()).clips_mut(at).push(clip);
         }
         ends[k] += length;
     }
@@ -365,8 +370,15 @@ impl Driven {
         raw.events.push(Event::PointerMoved(self.spot));
         self.stage = match self.stage {
             Stage::Loading => {
-                let found = (self.live.snapshot().project())
-                    .map(|p| (p.tracks().iter().map(|t| t.clips.len()).sum(), p.end() / 2));
+                let found = (self.live.snapshot().project()).map(|p| {
+                    (
+                        p.tracks(&p.open_sheet())
+                            .iter()
+                            .map(|t| t.clips.len())
+                            .sum(),
+                        p.end(&p.open_sheet()) / 2,
+                    )
+                });
                 match found {
                     Some(found) => {
                         (self.clips, self.middle) = found;
@@ -484,7 +496,7 @@ impl Driven {
         let snap = self.live.snapshot();
         let (step, (track, down)) = (&STEPS[self.at], TRACK);
         let under = snap.active().position;
-        let track = snap.project().and_then(|p| p.track(track));
+        let track = snap.project().and_then(|p| p.track(&p.open_sheet(), track));
         let head = track.and_then(|t| {
             let clips = t.clips.iter().filter(|c| c.start > under);
             let joined = |c: &Clip| t.transitions.iter().any(|x| x.to.as_ref() == Some(&c.id));

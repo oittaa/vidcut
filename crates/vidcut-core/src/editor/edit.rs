@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use vidcut_project::model::SheetId;
 
 use vidcut_commands::{EditCommand, ProjectCommand, Request};
 use vidcut_edit::ops::{self};
@@ -82,14 +83,14 @@ pub(super) fn batch(
         }
         let r = if cmd.is_mutation() {
             if let Some(labels) = labels.as_deref_mut() {
-                labels.push(label_of(cmd, p, playhead));
+                labels.push(label_of(cmd, p, &p.open_sheet(), playhead));
             }
             if cmd.method().starts_with("grade.version.") {
                 ops::grade_versions::stores_filled(p);
             }
             let was = vidcut_project::nesting::lengths(p);
             let r = mutate(p, pg, cmd, env, playhead, pass == Pass::DryRun)
-                .and_then(|v| need_timeline(p).map(|()| v));
+                .and_then(|v| need_timeline(p, &p.open_sheet()).map(|_| v));
             ops::nested::ends_kept(p, &was);
             r
         } else {
@@ -113,8 +114,17 @@ pub fn preview(p: &mut Project, requests: &[Request], env: &dyn Env) -> Result<(
             continue;
         }
         vidcut_edit::values::requested(request)?;
-        on_layer(p, &mut PowerGrades::default(), request, env, None, true)?;
-        vidcut_edit::values::reached(p)?;
+        let sheet_id = &p.open_sheet();
+        on_layer(
+            p,
+            sheet_id,
+            &mut PowerGrades::default(),
+            request,
+            env,
+            None,
+            true,
+        )?;
+        vidcut_edit::values::reached(p, &p.open_sheet())?;
     }
     Ok(())
 }
@@ -140,36 +150,40 @@ pub(super) fn mutate(
     dry_run: bool,
 ) -> Result<Value> {
     vidcut_edit::values::requested(request)?;
+    let sheet_id = &p.open_sheet();
     let before = match request {
         Request::Edit(EditCommand::EditPaste { .. }) => None,
-        _ => ops::automation::Before::of(p),
+        _ => ops::automation::Before::of(p, sheet_id),
     };
-    let out = on_layer(p, pg, request, env, playhead, dry_run)?;
+    let out = on_layer(p, sheet_id, pg, request, env, playhead, dry_run)?;
     if let Some(before) = before {
-        ops::automation::follow(&before, p);
+        let now = p.open_sheet();
+        ops::automation::follow(&before, p, &now);
     }
-    vidcut_edit::values::reached(p)?;
+    vidcut_edit::values::reached(p, &p.open_sheet())?;
     Ok(out)
 }
 
 fn on_layer(
     p: &mut Project,
+    sheet_id: &SheetId,
     pg: &mut PowerGrades,
     request: &Request,
     env: &dyn Env,
     playhead: Option<i64>,
     dry_run: bool,
 ) -> Result<Value> {
-    let swapped = ops::layers::swap_in(p, request)?;
-    let out = edited(p, pg, request, env, playhead, dry_run);
+    let swapped = ops::layers::swap_in(p, sheet_id, request)?;
+    let out = edited(p, sheet_id, pg, request, env, playhead, dry_run);
     if let Some(s) = swapped {
-        ops::layers::swap_out(p, s);
+        ops::layers::swap_out(p, &p.open_sheet(), s);
     }
     out
 }
 
 pub(super) fn edited(
     p: &mut Project,
+    sheet_id: &SheetId,
     pg: &mut PowerGrades,
     request: &Request,
     env: &dyn Env,
@@ -179,25 +193,35 @@ pub(super) fn edited(
     if !p.compound_path.is_empty() && subtitle_mutation(request) {
         return Err(Error::invalid("compound clips do not hold subtitles"));
     }
-    if let Some(res) = super::edit_media::try_edit(p, pg, request, env, playhead, dry_run) {
+    if let Some(res) = super::edit_media::try_edit(p, sheet_id, pg, request, env, playhead, dry_run)
+    {
         return res;
     }
-    if let Some(res) = super::edit_timeline::try_edit(p, pg, request, env, playhead, dry_run) {
+    if let Some(res) =
+        super::edit_timeline::try_edit(p, sheet_id, pg, request, env, playhead, dry_run)
+    {
         return res;
     }
-    if let Some(res) = super::edit_tracks::try_edit(p, pg, request, env, playhead, dry_run) {
+    if let Some(res) =
+        super::edit_tracks::try_edit(p, sheet_id, pg, request, env, playhead, dry_run)
+    {
         return res;
     }
-    if let Some(res) = super::edit_grade::try_edit(p, pg, request, env, playhead, dry_run) {
+    if let Some(res) = super::edit_grade::try_edit(p, sheet_id, pg, request, env, playhead, dry_run)
+    {
         return res;
     }
     if let Some(res) = super::edit_gallery::try_edit(p, pg, request, env, dry_run) {
         return res;
     }
-    if let Some(res) = super::edit_effects::try_edit(p, pg, request, env, playhead, dry_run) {
+    if let Some(res) =
+        super::edit_effects::try_edit(p, sheet_id, pg, request, env, playhead, dry_run)
+    {
         return res;
     }
-    if let Some(res) = super::edit_subtitles::try_edit(p, pg, request, env, playhead, dry_run) {
+    if let Some(res) =
+        super::edit_subtitles::try_edit(p, sheet_id, pg, request, env, playhead, dry_run)
+    {
         return res;
     }
     Ok(match request {

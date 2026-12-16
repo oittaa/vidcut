@@ -32,8 +32,8 @@ fn spoken(text: &str, start: f64) -> Spoken {
 }
 
 fn words_of(f: &Fixture, cue: &str) -> Vec<i64> {
-    let (ti, ci) = f.editor.project().find_cue(cue).unwrap();
-    f.editor.project().subtitles()[ti].cues[ci].times()
+    let (ti, ci) = f.editor.project().find_cue(&f.sheet(), cue).unwrap();
+    f.editor.project().subtitles(&f.sheet())[ti].cues[ci].times()
 }
 
 fn one_cue(f: &mut Fixture) {
@@ -296,6 +296,7 @@ fn describe_names_update_word_timings_when_cues_are_given() {
     ));
     assert_eq!(
         crate::describe::describe(
+            &f.sheet(),
             "subtitles.time_words",
             &json!({"cues": ["q1"]}),
             Some(f.editor.project())
@@ -309,6 +310,7 @@ fn describe_names_synchronize_word_timings_for_a_track() {
     let f = Fixture::new(&[]);
     assert_eq!(
         crate::describe::describe(
+            &f.sheet(),
             "subtitles.time_words",
             &json!({"track": "S1"}),
             Some(f.editor.project())

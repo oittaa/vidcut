@@ -1,4 +1,5 @@
 use vidcut_project::error::Result;
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     Clip, ClipRetime, ClipScaling, Media, Picture, Project, Retime, SmoothMode, TrackKind,
     TrackView, upscale_of,
@@ -93,16 +94,27 @@ impl VideoLane<'_> {
 
 pub(super) fn planned_video(
     p: &Project,
+    sheet_id: &SheetId,
     within: Option<&Within>,
     height: u32,
     (a, b): (i64, i64),
 ) -> Result<Vec<VideoPiece>> {
-    let lanes = lanes_of(p, within);
-    pieces_between((p, within), &lanes, height, &cuts_of(p, &lanes, (a, b)))
+    let lanes = lanes_of(p, sheet_id, within);
+    pieces_between(
+        sheet_id,
+        (p, within),
+        &lanes,
+        height,
+        &cuts_of(p, &lanes, (a, b)),
+    )
 }
 
-pub(super) fn lanes_of<'a>(p: &'a Project, within: Option<&'a Within>) -> Vec<VideoLane<'a>> {
-    (p.tracks().iter().enumerate())
+pub(super) fn lanes_of<'a>(
+    p: &'a Project,
+    sheet_id: &SheetId,
+    within: Option<&'a Within>,
+) -> Vec<VideoLane<'a>> {
+    (p.tracks(sheet_id).iter().enumerate())
         .filter(|(_, t)| t.kind == TrackKind::Video)
         .map(|(i, t)| VideoLane {
             track: t,
@@ -113,6 +125,7 @@ pub(super) fn lanes_of<'a>(p: &'a Project, within: Option<&'a Within>) -> Vec<Vi
 }
 
 pub(super) fn pieces_between(
+    sheet_id: &SheetId,
     (p, within): (&Project, Option<&Within>),
     lanes: &[VideoLane],
     height: u32,
@@ -136,7 +149,7 @@ pub(super) fn pieces_between(
                 now: window.held.unwrap_or(x),
                 held: window.held.is_some(),
             };
-            drawn.push((lane, span.pictures()?));
+            drawn.push((lane, span.pictures(sheet_id)?));
         }
         push_video(&mut video, piece_of(uncovered(drawn), y - x));
     }
@@ -241,28 +254,36 @@ impl VideoPlan<'_> {
         vidcut_project::place::map_of(v, own.or(self.p.scaling()), frame)
     }
 
-    fn finish_placed(&self, (c, laid): (&Clip, Laid), placed: &mut [Placed], span: (i64, i64)) {
+    fn finish_placed(
+        &self,
+        sheet_id: &SheetId,
+        (c, laid): (&Clip, Laid),
+        placed: &mut [Placed],
+        span: (i64, i64),
+    ) {
         if let Some(own) = placed.first_mut().filter(|o| o.clip == Some(c.id)) {
             let within = self.within.map(|within| (within, laid));
-            attach_beside(Mates { p: self.p, within }, c, own, span);
+            attach_beside(sheet_id, Mates { p: self.p, within }, c, own, span);
         }
     }
 
     fn picture(
         &self,
+        sheet_id: &SheetId,
         (c, laid): (&Clip, Laid),
         (nest, crossed): Nesting,
         x: i64,
         y: i64,
     ) -> Result<VideoPiece> {
         if graded_nested(self.p, c) {
-            let (pieces, grade, grade_from, grade_pace) = nested_flat_pieces(self.p, c, (x, y))?;
+            let (pieces, grade, grade_from, grade_pace) =
+                nested_flat_pieces(self.p, sheet_id, c, (x, y))?;
             let mut placed = placed_of(c, nest, true, crossed, x);
             if let Some(own) = placed.first_mut().filter(|o| o.clip == Some(c.id)) {
                 let g = c.picture.as_ref().and_then(|p| p.grade.as_ref());
                 own.mattes = mattes_of(self.p, g);
             }
-            self.finish_placed((c, laid), &mut placed, (x, y));
+            self.finish_placed(sheet_id, (c, laid), &mut placed, (x, y));
             return Ok(VideoPiece::Flat {
                 frames: y - x,
                 pieces,
@@ -276,7 +297,7 @@ impl VideoPlan<'_> {
         }
         if c.is_adjustment() {
             let mut placed = placed_of(c, nest, false, crossed, x);
-            self.finish_placed((c, laid), &mut placed, (x, y));
+            self.finish_placed(sheet_id, (c, laid), &mut placed, (x, y));
             return Ok(VideoPiece::Adjustment {
                 frames: y - x,
                 placed,
@@ -304,7 +325,7 @@ impl VideoPlan<'_> {
                 source_in: if keyed { c.source_in } else { 0 },
             };
             let mut placed = placed_of(c, nest, fills, crossed, x);
-            self.finish_placed((c, laid), &mut placed, (x, y));
+            self.finish_placed(sheet_id, (c, laid), &mut placed, (x, y));
             return Ok(VideoPiece::Generated {
                 frames: y - x,
                 picture: Generated::Title(Box::new(shown)),
@@ -315,7 +336,7 @@ impl VideoPlan<'_> {
         let drawn = c.generator();
         if let Some(picture) = drawn.and_then(|g| Generated::of(g, c.content_at(x))) {
             let mut placed = placed_of(c, nest, fills, crossed, x);
-            self.finish_placed((c, laid), &mut placed, (x, y));
+            self.finish_placed(sheet_id, (c, laid), &mut placed, (x, y));
             return Ok(VideoPiece::Generated {
                 frames: y - x,
                 picture,
@@ -339,7 +360,7 @@ impl VideoPlan<'_> {
             let grade = c.picture.as_ref().and_then(|p| p.grade.as_ref());
             own.mattes = mattes_of(self.p, grade);
         }
-        self.finish_placed((c, laid), &mut placed, (x, y));
+        self.finish_placed(sheet_id, (c, laid), &mut placed, (x, y));
         Ok(VideoPiece::Source {
             media: m.id.clone(),
             path,
@@ -384,9 +405,16 @@ impl<'a> Span<'a> {
         played.get(at).filter(|d| d.frames.0 <= self.now)
     }
 
-    fn laid(&self, c: &Clip, nest: Option<&Nest>, crossed: &[Placed]) -> Result<VideoPiece> {
+    fn laid(
+        &self,
+        sheet_id: &SheetId,
+        c: &Clip,
+        nest: Option<&Nest>,
+        crossed: &[Placed],
+    ) -> Result<VideoPiece> {
         let laid = self.lane.inner.map_or_else(Laid::default, |i| i.laid);
-        let mut piece = (self.plan).picture((c, laid), (nest, crossed), self.x, self.y)?;
+        let mut piece =
+            (self.plan).picture(sheet_id, (c, laid), (nest, crossed), self.x, self.y)?;
         if let VideoPiece::Source { excluded: e, .. }
         | VideoPiece::Generated { excluded: e, .. }
         | VideoPiece::Adjustment { excluded: e, .. }
@@ -432,6 +460,7 @@ impl<'a> Span<'a> {
 
     fn flat(
         &self,
+        sheet_id: &SheetId,
         c: &Clip,
         whole: &Clip,
         (at, mode): (i64, SmoothMode),
@@ -449,7 +478,7 @@ impl<'a> Span<'a> {
         let bare = without_mode(whole);
         let drawn = bare.as_ref().unwrap_or(whole);
         let height = self.plan.height(self.nest_of(c));
-        let pieces = flat_pieces(p, t, drawn, (a.max(0), b.max(1)), height)?;
+        let pieces = flat_pieces(p, sheet_id, t, drawn, (a.max(0), b.max(1)), height)?;
         Ok(Some(VideoPiece::Flat {
             frames: y - x,
             pieces,
@@ -472,6 +501,7 @@ impl<'a> Span<'a> {
 
     fn smoothed(
         &self,
+        sheet_id: &SheetId,
         d: &transitions::Playing,
     ) -> Result<Option<(VideoPiece, VideoPiece, Smooth)>> {
         let (p, t, x) = (self.plan.p, self.lane.track, self.x);
@@ -483,20 +513,20 @@ impl<'a> Span<'a> {
         let side = |c: &Clip, at: i64| -> Result<Option<VideoPiece>> {
             let nest = self.nest_of(c);
             if let Some(whole) = nest.and_then(|n| n.flat.as_deref()) {
-                return self.flat(c, whole, (at, mode));
+                return self.flat(sheet_id, c, whole, (at, mode));
             }
             if !shows(&c) {
                 return Ok(None);
             }
             let bare = without_mode(c);
             let drawn = bare.as_ref().unwrap_or(c);
-            let mut piece = self.laid(drawn, nest, &[])?;
+            let mut piece = self.laid(sheet_id, drawn, nest, &[])?;
             let moved = |p: &Placed| !fills(drawn) || !p.picture.is_usual();
             let backward = mode != SmoothMode::Faster && c.pace().speed() < 0.0;
             if backward || piece.placed().first().is_some_and(moved) {
                 let mut wide = widened(c, d.frames);
                 wide.retime = ClipRetime::Nearest;
-                return self.flat(c, &wide, (at, mode));
+                return self.flat(sheet_id, c, &wide, (at, mode));
             }
             match &mut piece {
                 VideoPiece::Source {
@@ -531,7 +561,7 @@ impl<'a> Span<'a> {
                         }
                         .max(0);
                         let (held, grade, from, _) =
-                            nested_flat_pieces(p, drawn, (hold_at, hold_at + 1))?;
+                            nested_flat_pieces(p, sheet_id, drawn, (hold_at, hold_at + 1))?;
                         *pieces = held;
                         *skip = 0;
                         *timeline_grade = Some(Box::new(grade));
@@ -571,13 +601,13 @@ impl<'a> Span<'a> {
         )
     }
 
-    fn pictures(&self) -> Result<Drawn> {
+    fn pictures(&self, sheet_id: &SheetId) -> Result<Drawn> {
         let Some(d) = self.playing() else {
-            return self.plain();
+            return self.plain(sheet_id);
         };
-        match self.smoothed(d)? {
+        match self.smoothed(sheet_id, d)? {
             Some(sides) => Ok(self.smooth_cut(d, sides)),
-            None => self.crossing(d),
+            None => self.crossing(sheet_id, d),
         }
     }
 
@@ -610,7 +640,7 @@ impl<'a> Span<'a> {
         }
     }
 
-    fn crossing(&self, d: &transitions::Playing) -> Result<Drawn> {
+    fn crossing(&self, sheet_id: &SheetId, d: &transitions::Playing) -> Result<Drawn> {
         let (p, t, (x, y), now) = (self.plan.p, self.lane.track, (self.x, self.y), self.now);
         let shows = |c: &&Clip| visible(p, t, c);
         let fills = |c: &Clip| self.plan.fills(c);
@@ -631,7 +661,7 @@ impl<'a> Span<'a> {
             let bare = without_mode(c).filter(|_| !chain.is_empty() || matte);
             let drawn = bare.as_ref().unwrap_or(c);
             layers.push(Layer::Picture(
-                self.laid(drawn, self.nest_of(c), &chain)?,
+                self.laid(sheet_id, drawn, self.nest_of(c), &chain)?,
                 ramp,
             ));
         }
@@ -666,13 +696,13 @@ impl<'a> Span<'a> {
         })
     }
 
-    fn plain(&self) -> Result<Drawn> {
+    fn plain(&self, sheet_id: &SheetId) -> Result<Drawn> {
         let (p, t, now) = (self.plan.p, self.lane.track, self.now);
         let covering = t.clip_at(now).map(|ci| &t.clips[ci]);
         let Some(c) = covering.filter(|c| visible(p, t, c)) else {
             return Ok(Drawn::default());
         };
-        let piece = self.laid(c, self.nest_of(c), &[])?;
+        let piece = self.laid(sheet_id, c, self.nest_of(c), &[])?;
         Ok(Drawn {
             hides: self.plan.fills(c).then(|| around(&piece)),
             layers: vec![Layer::Picture(piece, None)],

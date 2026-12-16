@@ -2,6 +2,7 @@ use vidcut_commands::GeneratorSettings;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::generators::{Axis, checked_center, name};
 use vidcut_project::keyframes::put_value;
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{ClipId, ClipSource, Generator, GeneratorKind, Gradient, Project};
 
 use super::titles::add_block;
@@ -111,6 +112,7 @@ pub fn source_of(kind: Option<GeneratorKind>, s: &GeneratorSettings) -> Result<O
 
 pub fn add(
     p: &mut Project,
+    sheet_id: &SheetId,
     track: Option<&str>,
     start: i64,
     duration: i64,
@@ -119,6 +121,7 @@ pub fn add(
 ) -> Result<(ClipId, String)> {
     add_block(
         p,
+        sheet_id,
         "a generator",
         track,
         (start, duration, gap),
@@ -126,10 +129,16 @@ pub fn add(
     )
 }
 
-pub fn set(p: &mut Project, id: ClipId, s: &GeneratorSettings, at: Option<i64>) -> Result<()> {
-    let (ti, ci) = locate(p, id)?;
-    unlocked(p, ti)?;
-    let mut c = p.tracks_mut().clip_mut(ti, ci);
+pub fn set(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    id: ClipId,
+    s: &GeneratorSettings,
+    at: Option<i64>,
+) -> Result<()> {
+    let (ti, ci) = locate(p, sheet_id, id)?;
+    unlocked(p, sheet_id, ti)?;
+    let mut c = p.tracks_mut(sheet_id).clip_mut(ti, ci);
     let frame = at.map(|t| c.content_at(t));
     match &mut c.source {
         ClipSource::Generator(Generator::SolidColor { color }) => {

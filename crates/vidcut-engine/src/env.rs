@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
+use vidcut_project::model::SheetId;
 
 use vidcut_core::editor::GeneratedProxy;
 use vidcut_core::transcripts::Kept;
@@ -1141,6 +1142,7 @@ impl Env for AvEnv {
     fn marker_thumbs(
         &self,
         p: &vidcut_project::model::Project,
+        sheet_id: &SheetId,
         rows: &[lookup::index::MarkerRow],
     ) -> Vec<Option<vidcut_edit::ops::markers_pdf::ThumbRgb>> {
         let fps = p.fps();
@@ -1160,7 +1162,7 @@ impl Env for AvEnv {
         };
         rows.iter()
             .map(|r| {
-                let pieces = vidcut_plan::render::video_span(p, r.at, r.at + 1).ok()?;
+                let pieces = vidcut_plan::render::video_span(p, sheet_id, r.at, r.at + 1).ok()?;
                 let img = pieces
                     .iter()
                     .filter(|piece| !matches!(piece, vidcut_plan::render::VideoPiece::Black { .. }))

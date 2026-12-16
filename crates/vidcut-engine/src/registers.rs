@@ -1,4 +1,5 @@
 use std::path::Path;
+use vidcut_project::model::SheetId;
 
 use serde_json::{Value, json};
 use vidcut_commands::{
@@ -67,6 +68,7 @@ pub(crate) fn list(
 pub(crate) fn save(
     store: Option<&Store>,
     project: &Project,
+    sheet_id: &SheetId,
     config_dir: &Path,
     slot: u8,
     scope: RegisterScope,
@@ -80,6 +82,7 @@ pub(crate) fn save(
     check_slot(slot)?;
     let reg = vidcut_edit::registers::capture(
         project,
+        sheet_id,
         clip_id,
         name,
         attributes,

@@ -1,4 +1,5 @@
 use crate::lookup::linked;
+use crate::model::SheetId;
 use crate::model::{Clip, ClipId, Edge, Project, TrackView};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,27 +67,35 @@ pub fn least(reaches: impl Iterator<Item = (i64, i64)>) -> (i64, i64) {
 
 fn least_of(
     p: &Project,
+    sheet_id: &SheetId,
     ids: &[ClipId],
     alone: bool,
     reach: impl Fn(&Clip) -> (i64, i64),
 ) -> (i64, i64) {
     let ids = match alone {
         true => ids.to_vec(),
-        false => linked::with_ties(p, ids),
+        false => linked::with_ties(p, sheet_id, ids),
     };
-    least(ids.into_iter().filter_map(|id| p.clip(id)).map(reach))
+    least(
+        ids.into_iter()
+            .filter_map(|id| p.clip(sheet_id, id))
+            .map(reach),
+    )
 }
 
 pub fn trim_reach(
     p: &Project,
+    sheet_id: &SheetId,
     ids: &[ClipId],
     edge: Edge,
     alone: bool,
     ripple: bool,
 ) -> (i64, i64) {
-    least_of(p, ids, alone, |c| side_reach(p, c, edge, ripple))
+    least_of(p, sheet_id, ids, alone, |c| side_reach(p, c, edge, ripple))
 }
 
-pub fn slip_reach(p: &Project, ids: &[ClipId], alone: bool) -> (i64, i64) {
-    least_of(p, ids, alone, |c| (-room(p, c, false), room(p, c, true)))
+pub fn slip_reach(p: &Project, sheet_id: &SheetId, ids: &[ClipId], alone: bool) -> (i64, i64) {
+    least_of(p, sheet_id, ids, alone, |c| {
+        (-room(p, c, false), room(p, c, true))
+    })
 }

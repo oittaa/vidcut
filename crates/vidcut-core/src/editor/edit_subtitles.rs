@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use vidcut_project::model::SheetId;
 
 use serde_json::{Value, json};
 
@@ -22,6 +23,7 @@ use vidcut_project::lookup;
 
 pub(super) fn try_edit(
     p: &mut Project,
+    sheet_id: &SheetId,
     pg: &mut vidcut_project::model::PowerGrades,
     request: &Request,
     env: &dyn Env,
@@ -42,14 +44,18 @@ pub(super) fn try_edit(
                 color,
                 style,
             }) => {
-                let id = resolve_cue(p, cue, playhead)?;
+                let id = resolve_cue(p, sheet_id, cue, playhead)?;
                 let start = start
                     .as_ref()
-                    .map(|t| resolve(p, t, playhead))
+                    .map(|t| resolve(p, sheet_id, t, playhead))
                     .transpose()?;
-                let end = end.as_ref().map(|t| resolve(p, t, playhead)).transpose()?;
+                let end = end
+                    .as_ref()
+                    .map(|t| resolve(p, sheet_id, t, playhead))
+                    .transpose()?;
                 let how = ops::subtitles::set_cue(
                     p,
+                    sheet_id,
                     &id,
                     text.as_deref(),
                     start,
@@ -58,22 +64,22 @@ pub(super) fn try_edit(
                     words.clone(),
                 )?;
                 if how == ops::subtitles::Words::Spread {
-                    time_from_kept(p, env, &id)?;
+                    time_from_kept(p, sheet_id, env, &id)?;
                 }
-                ops::subtitles::set_who(p, &id, speaker.as_deref(), color.as_deref())?;
+                ops::subtitles::set_who(p, sheet_id, &id, speaker.as_deref(), color.as_deref())?;
                 if let Some(style) = style {
-                    ops::subtitles::set_style(p, &id, style.clone())?;
+                    ops::subtitles::set_style(p, sheet_id, &id, style.clone())?;
                 }
                 Value::Null
             }
             Request::Subtitles(SubtitlesCommand::SubtitlesSetWord { cue, word, style }) => {
-                let id = resolve_cue(p, cue, playhead)?;
-                ops::subtitles::set_word_style(p, &id, *word, style.clone())?;
+                let id = resolve_cue(p, sheet_id, cue, playhead)?;
+                ops::subtitles::set_word_style(p, sheet_id, &id, *word, style.clone())?;
                 Value::Null
             }
             Request::Subtitles(SubtitlesCommand::SubtitlesMatchSpeaker { cue }) => {
-                let id = resolve_cue(p, cue, playhead)?;
-                json!({ "cues": ops::subtitles::match_speaker(p, &id)? })
+                let id = resolve_cue(p, sheet_id, cue, playhead)?;
+                json!({ "cues": ops::subtitles::match_speaker(p, sheet_id, &id)? })
             }
             Request::Subtitles(SubtitlesCommand::SubtitlesMove {
                 cues,
@@ -81,28 +87,31 @@ pub(super) fn try_edit(
                 to,
                 track,
             }) => {
-                let ids = resolve_cues(p, &cues.to_vec(), playhead)?;
-                let by = by.as_ref().map(|d| length(p, d)).transpose()?;
-                let to = to.as_ref().map(|t| resolve(p, t, playhead)).transpose()?;
-                ops::subtitles::move_cues(p, &ids, by, to, track.as_deref())?;
+                let ids = resolve_cues(p, sheet_id, &cues.to_vec(), playhead)?;
+                let by = by.as_ref().map(|d| length(p, sheet_id, d)).transpose()?;
+                let to = to
+                    .as_ref()
+                    .map(|t| resolve(p, sheet_id, t, playhead))
+                    .transpose()?;
+                ops::subtitles::move_cues(p, sheet_id, &ids, by, to, track.as_deref())?;
                 Value::Null
             }
             Request::Subtitles(SubtitlesCommand::SubtitlesRemove { cues }) => {
-                let ids = resolve_cues(p, &cues.to_vec(), playhead)?;
-                ops::subtitles::remove_cues(p, &ids)?;
+                let ids = resolve_cues(p, sheet_id, &cues.to_vec(), playhead)?;
+                ops::subtitles::remove_cues(p, sheet_id, &ids)?;
                 Value::Null
             }
             Request::Subtitles(SubtitlesCommand::SubtitlesSplit { cue, at }) => {
-                let id = resolve_cue(p, cue, playhead)?;
+                let id = resolve_cue(p, sheet_id, cue, playhead)?;
                 let at = match at {
-                    Some(t) => resolve(p, t, playhead)?,
+                    Some(t) => resolve(p, sheet_id, t, playhead)?,
                     None => need(playhead, "at")?,
                 };
-                json!({ "cue": ops::subtitles::split_cue(p, &id, at)? })
+                json!({ "cue": ops::subtitles::split_cue(p, sheet_id, &id, at)? })
             }
             Request::Subtitles(SubtitlesCommand::SubtitlesJoin { cues }) => {
-                let ids = resolve_cues(p, &cues.to_vec(), playhead)?;
-                json!({ "cue": ops::subtitles::join_cues(p, &ids)? })
+                let ids = resolve_cues(p, sheet_id, &cues.to_vec(), playhead)?;
+                json!({ "cue": ops::subtitles::join_cues(p, sheet_id, &ids)? })
             }
             Request::Subtitles(SubtitlesCommand::SubtitlesImport {
                 path,
@@ -127,10 +136,20 @@ pub(super) fn try_edit(
                 };
                 let bytes = env.read_file(&path)?;
                 let (read, format, encoding) = vidcut_project::subtitles::parse(&bytes, &path)?;
-                let at = at.as_ref().map(|t| resolve(p, t, playhead)).transpose()?;
+                let at = at
+                    .as_ref()
+                    .map(|t| resolve(p, sheet_id, t, playhead))
+                    .transpose()?;
                 let mut warnings = read.warnings.clone();
-                let placed =
-                    ops::subtitles::import(p, read, track.as_deref(), at, *timecode, *time_base)?;
+                let placed = ops::subtitles::import(
+                    p,
+                    sheet_id,
+                    read,
+                    track.as_deref(),
+                    at,
+                    *timecode,
+                    *time_base,
+                )?;
                 if placed.before_start > 0 {
                     warnings.push(format!(
                         "{} cue(s) start before the timeline starts, left out",
@@ -186,10 +205,10 @@ pub(super) fn try_edit(
                 if *gap > 10 {
                     return Err(Error::usage("gap: 0 to 10 frames"));
                 }
-                let (a, b) = transcribed_range(p, range.as_ref(), playhead)?;
-                let heard = heard_tracks(p, tracks.as_deref())?;
+                let (a, b) = transcribed_range(p, sheet_id, range.as_ref(), playhead)?;
+                let heard = heard_tracks(p, sheet_id, tracks.as_deref())?;
                 let asked = speech.to_asked();
-                let part = a > 0 || b < p.end();
+                let part = a > 0 || b < p.end(sheet_id);
                 let from = match hear {
                     None if part => HearFrom::Mix,
                     _ => hearing(*hear, &asked)?,
@@ -199,6 +218,7 @@ pub(super) fn try_edit(
                         let mut sp = p.speakers.clone();
                         let (s, media, people) = clip_speech(
                             p,
+                            sheet_id,
                             env,
                             (a, b),
                             &heard,
@@ -213,7 +233,7 @@ pub(super) fn try_edit(
                     }
                     HearFrom::Mix => {
                         upload_check(&asked, &[((b - a) as f64 / p.fps().as_f64(), 1)], "The mix")?;
-                        let s = env.transcribe(&sound_plan(p, a, b, &heard)?, &asked)?;
+                        let s = env.transcribe(&sound_plan(p, sheet_id, a, b, &heard)?, &asked)?;
                         let people = match &s.speakers {
                             Some(run) => {
                                 let count = transcript::speaker_count(&s.said);
@@ -300,23 +320,24 @@ pub(super) fn try_edit(
                     warnings.push("no speech found".into());
                 } else {
                     let ti = match track {
-                        Some(t) => ops::subtitles::target(p, Some(t))?,
-                        None if look.is_some() || p.subtitles().is_empty() => {
-                            ops::subtitles::add_shown_track(p, None)?
+                        Some(t) => ops::subtitles::target(p, sheet_id, Some(t))?,
+                        None if look.is_some() || p.subtitles(sheet_id).is_empty() => {
+                            ops::subtitles::add_shown_track(p, sheet_id, None)?
                         }
-                        None => p.subtitles().len() - 1,
+                        None => p.subtitles(sheet_id).len() - 1,
                     };
                     if let Some(s) = style {
-                        ops::subtitles::unlocked(p, ti)?;
-                        p.subtitles_mut()?[ti].style = s;
+                        ops::subtitles::unlocked(p, sheet_id, ti)?;
+                        p.subtitles_mut(sheet_id)?[ti].style = s;
                     }
-                    if p.subtitles()[ti].language.is_none() {
-                        p.subtitles_mut()?[ti].language = speech.language.clone();
+                    if p.subtitles(sheet_id)[ti].language.is_none() {
+                        p.subtitles_mut(sheet_id)?[ti].language = speech.language.clone();
                     }
                     for m in &made {
                         let (start, end) = (a + m.start, (a + m.end).min(b));
                         let id = ops::subtitles::add_cue(
                             p,
+                            sheet_id,
                             ti,
                             start,
                             Some(end.max(start + 1)),
@@ -326,16 +347,16 @@ pub(super) fn try_edit(
                             m.words.clone(),
                         )?;
                         let who = m.speaker.and_then(|n| people.get(n as usize - 1));
-                        ops::subtitles::set_who(p, &id, who.map(String::as_str), None)?;
+                        ops::subtitles::set_who(p, sheet_id, &id, who.map(String::as_str), None)?;
                         ids.push(id);
                     }
-                    on = Some(p.subtitles()[ti].id.clone());
+                    on = Some(p.subtitles(sheet_id)[ti].id.clone());
                 }
                 let mut v = json!({
                     "track": on,
                     "cues": ids,
                     "from": a, "to": b,
-                    "heard": sounding(p, &heard),
+                    "heard": sounding(p, sheet_id, &heard),
                     "hear": from,
                     "media": media,
                     "model": speech.model,
@@ -366,7 +387,7 @@ pub(super) fn try_edit(
             }) => {
                 let named = match cues {
                     Some(c) => {
-                        let ids = resolve_cues(p, &c.to_vec(), playhead)?;
+                        let ids = resolve_cues(p, sheet_id, &c.to_vec(), playhead)?;
                         if ids.is_empty() {
                             return Err(Error::usage("cues: name at least one cue"));
                         }
@@ -377,9 +398,9 @@ pub(super) fn try_edit(
                 let ti = match (track, &named) {
                     (Some(id), Some(ids)) => {
                         let ti = p
-                            .subtitle_index(id)
+                            .subtitle_index(sheet_id, id)
                             .ok_or_else(|| Error::not_found(format!("no subtitle track {id}")))?;
-                        let at = lookup::subtitles::places(p, ids);
+                        let at = lookup::subtitles::places(p, sheet_id, ids);
                         let on = |id: &&String| at.get(id.as_str()).is_some_and(|x| x.0 == ti);
                         if let Some(other) = ids.iter().find(|id| !on(id)) {
                             return Err(Error::invalid(format!("{other} is not on {id}")));
@@ -387,10 +408,10 @@ pub(super) fn try_edit(
                         ti
                     }
                     (Some(id), None) => p
-                        .subtitle_index(id)
+                        .subtitle_index(sheet_id, id)
                         .ok_or_else(|| Error::not_found(format!("no subtitle track {id}")))?,
                     (None, Some(ids)) => {
-                        let at = lookup::subtitles::places(p, ids);
+                        let at = lookup::subtitles::places(p, sheet_id, ids);
                         let on = |id: &String| at.get(id.as_str()).map(|x| x.0);
                         let first = on(&ids[0])
                             .ok_or_else(|| Error::not_found(format!("no cue {}", ids[0])))?;
@@ -399,15 +420,15 @@ pub(super) fn try_edit(
                         }
                         first
                     }
-                    (None, None) => lookup::subtitles::shown(p)?,
+                    (None, None) => lookup::subtitles::shown(p, sheet_id)?,
                 };
-                ops::subtitles::unlocked(p, ti)?;
+                ops::subtitles::unlocked(p, sheet_id, ti)?;
                 let span = match (range.as_ref(), named.is_some()) {
-                    (Some(r), _) => Some(transcribed_range(p, Some(r), playhead)?),
-                    (None, false) => Some(transcribed_range(p, None, playhead)?),
+                    (Some(r), _) => Some(transcribed_range(p, sheet_id, Some(r), playhead)?),
+                    (None, false) => Some(transcribed_range(p, sheet_id, None, playhead)?),
                     (None, true) => None,
                 };
-                let which: Vec<usize> = p.subtitles()[ti]
+                let which: Vec<usize> = p.subtitles(sheet_id)[ti]
                     .cues
                     .iter()
                     .enumerate()
@@ -418,24 +439,26 @@ pub(super) fn try_edit(
                 if which.is_empty() {
                     return Err(Error::invalid(format!(
                         "{} has no cues there to time",
-                        p.subtitles()[ti].id
+                        p.subtitles(sheet_id)[ti].id
                     )));
                 }
                 let (a, b) = which.iter().fold((i64::MAX, i64::MIN), |(lo, hi), &i| {
-                    let c = &p.subtitles()[ti].cues[i];
+                    let c = &p.subtitles(sheet_id)[ti].cues[i];
                     (lo.min(c.start), hi.max(c.end()))
                 });
-                let heard = heard_tracks(p, tracks.as_deref())?;
+                let heard = heard_tracks(p, sheet_id, tracks.as_deref())?;
                 let asked = parakeet_asked(language.clone(), *download, *find, *sound_db);
-                let (speech, media, from) = hear_speech(p, env, (a, b), &heard, &asked, *hear)?;
-                let (words, matched, unmatched) = time_words(p, ti, &which, &speech.said, a);
+                let (speech, media, from) =
+                    hear_speech(p, sheet_id, env, (a, b), &heard, &asked, *hear)?;
+                let (words, matched, unmatched) =
+                    time_words(p, sheet_id, ti, &which, &speech.said, a);
                 json!({
-                    "track": p.subtitles()[ti].id,
+                    "track": p.subtitles(sheet_id)[ti].id,
                     "cues": which.len(),
                     "words": words,
                     "matched": matched,
                     "unmatched": unmatched,
-                    "heard": sounding(p, &heard),
+                    "heard": sounding(p, sheet_id, &heard),
                     "hear": from,
                     "media": media,
                     "model": speech.model,
@@ -455,18 +478,18 @@ pub(super) fn try_edit(
                 }
                 let mut spans = Vec::with_capacity(words.len());
                 for w in words {
-                    let start = resolve(p, &w.start, playhead)?;
-                    let end = resolve(p, &w.end, playhead)?;
+                    let start = resolve(p, sheet_id, &w.start, playhead)?;
+                    let end = resolve(p, sheet_id, &w.end, playhead)?;
                     spans.push((start, end));
                 }
                 let spans = match quiet {
-                    true => quiet_edges(p, env, &spans)?,
+                    true => quiet_edges(p, sheet_id, env, &spans)?,
                     false => spans,
                 };
-                let removed = ops::cut_ranges(p, &spans, *lift)?;
+                let removed = ops::cut_ranges(p, sheet_id, &spans, *lift)?;
                 if *clear_marks {
-                    p.marks_mut().mark_in = None;
-                    p.marks_mut().mark_out = None;
+                    p.marks_mut(sheet_id).mark_in = None;
+                    p.marks_mut(sheet_id).mark_out = None;
                 }
                 json!({
                     "removed": removed
@@ -488,6 +511,7 @@ pub(super) fn try_edit(
                 sound_db,
             }) => retime_subtitles(
                 p,
+                sheet_id,
                 env,
                 &Retime {
                     track: track.as_deref(),
@@ -512,6 +536,7 @@ pub(super) fn try_edit(
                 flatten,
             }) => import_timeline(
                 p,
+                sheet_id,
                 &Import {
                     path: path.as_deref(),
                     doc: otio.as_ref(),
@@ -533,14 +558,15 @@ pub(super) fn try_edit(
                 start_tc,
                 alone,
             }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+                let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
                 let start_tc = match start_tc {
                     Some(tc) => p.flat_settings().start_frames(tc)?,
                     None => 0,
                 };
-                let nested = ops::linked::apart(p, *alone, &ids, |p| {
+                let nested = ops::linked::apart(p, sheet_id, *alone, &ids, |p| {
                     ops::compound::nest(
                         p,
+                        sheet_id,
                         &ids,
                         name.as_deref(),
                         bin.as_deref().unwrap_or(""),
@@ -555,13 +581,14 @@ pub(super) fn try_edit(
                 bin,
                 start_tc,
             }) => {
-                let span = marked_span(p, playhead, range.as_ref())?;
+                let span = marked_span(p, sheet_id, playhead, range.as_ref())?;
                 let bin = bin.as_deref().unwrap_or("");
                 let start_tc = match start_tc {
                     Some(tc) => p.flat_settings().start_frames(tc)?,
                     None => 0,
                 };
-                let nested = ops::compound::nest_range(p, span, name.as_deref(), bin, start_tc)?;
+                let nested =
+                    ops::compound::nest_range(p, sheet_id, span, name.as_deref(), bin, start_tc)?;
                 json!({ "clips": nested.clips, "warnings": nested.warnings })
             }
             Request::Media(MediaCommand::MediaCompound {
@@ -570,14 +597,14 @@ pub(super) fn try_edit(
                 bin,
                 start_tc,
             }) => {
-                let span = marked_span(p, playhead, range.as_ref())?;
+                let span = marked_span(p, sheet_id, playhead, range.as_ref())?;
                 let bin = bin.as_deref().unwrap_or("");
                 let start_tc = match start_tc {
                     Some(tc) => p.flat_settings().start_frames(tc)?,
                     None => 0,
                 };
                 let (id, warnings) =
-                    ops::compound::pool_range(p, span, name.as_deref(), bin, start_tc)?;
+                    ops::compound::pool_range(p, sheet_id, span, name.as_deref(), bin, start_tc)?;
                 json!({ "compound": id, "warnings": warnings })
             }
             Request::Media(MediaCommand::MediaCompoundRemove { compound }) => {
@@ -585,16 +612,17 @@ pub(super) fn try_edit(
                 json!({ "removed": compound })
             }
             Request::Edit(EditCommand::EditDecompose { clips }) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
-                let ids = ops::compound::leads(p, &ids);
+                let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
+                let ids = ops::compound::leads(p, sheet_id, &ids);
                 let (mut made, mut warnings, mut played) = (Vec::new(), Vec::new(), Vec::new());
                 let mut joined = Joined::kept(p);
                 for &id in &ids {
-                    if let Some(k) = p.clip(id).and_then(|c| p.clip_played(c)) {
+                    if let Some(k) = p.clip(sheet_id, id).and_then(|c| p.clip_played(c)) {
                         played.extend(p.compound_files(k).into_iter().map(String::from));
                     }
                     made.extend(decompose(
                         p,
+                        sheet_id,
                         id,
                         env,
                         (Lookup::default(), false),
@@ -606,7 +634,7 @@ pub(super) fn try_edit(
                     played: &played,
                     ..Lookup::default()
                 };
-                fill_contents(p, &made, env, at, &mut joined, &mut warnings);
+                fill_contents(p, sheet_id, &made, env, at, &mut joined, &mut warnings);
                 json!({ "clips": made, "warnings": warnings })
             }
             Request::Project(ProjectCommand::Apply { commands, .. }) => {
@@ -676,7 +704,10 @@ pub(super) fn try_edit(
                 let voiced = voices.len();
                 p.speakers.join(&from, &to, voices);
                 let mut cues = 0;
-                let tracks = p.subtitles_mut().into_iter().flat_map(|t| t.iter_mut());
+                let tracks = p
+                    .subtitles_mut(sheet_id)
+                    .into_iter()
+                    .flat_map(|t| t.iter_mut());
                 for t in tracks.filter(|t| !t.locked) {
                     for c in t
                         .cues
@@ -763,7 +794,7 @@ pub(super) fn try_edit(
                 };
                 let (report, signed) = match_project_voices(p, &mut sp, env, &opts)?;
                 p.speakers = sp;
-                let cues = relink_cues(p, &report.relinked);
+                let cues = relink_cues(p, sheet_id, &report.relinked);
                 json!({
                     "known": report.known,
                     "matched": report.matched,

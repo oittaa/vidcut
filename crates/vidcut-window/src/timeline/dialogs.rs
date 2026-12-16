@@ -8,6 +8,7 @@ use eframe::egui::{Color32, Key, Rect};
 use serde_json::{Value, json};
 use std::time::Duration;
 use vidcut_commands::{EditTool, Page, ViewerMode};
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{ClipId, ClipRetime, Project, TrackKind, TrackView};
 use vidcut_project::shortcuts::Action;
 
@@ -23,7 +24,7 @@ use super::{
 use vidcut_project::lookup;
 
 impl Workspace {
-    pub(crate) fn timeline_keys(&mut self, fired: &Fired) {
+    pub(crate) fn timeline_keys(&mut self, sheet_id: &SheetId, fired: &Fired) {
         let Some(p) = self.project_shared() else {
             return;
         };
@@ -38,14 +39,15 @@ impl Workspace {
         }
         if fired.pressed(Action::LinkClips)
             && !cut
-            && let Some((_, method, ids)) = self.link_action(&p, &self.snap.selection.clips)
+            && let Some((_, method, ids)) =
+                self.link_action(&p, sheet_id, &self.snap.selection.clips)
         {
             self.send(method, json!({ "clips": ids }));
         }
         if fired.pressed(Action::NearestCut) {
             let now = self.snap.timeline.position;
             let edit = self.desk.page == Page::Edit;
-            if let Some((at, sel)) = nearest_edit_on(&p, now, edit) {
+            if let Some((at, sel)) = nearest_edit_on(&p, sheet_id, now, edit) {
                 self.timeline.set_edit(Some(sel));
                 self.timeline.transition = None;
                 self.send("player.seek", json!({ "at": at }));
@@ -86,17 +88,17 @@ impl Workspace {
                 .as_ref()
                 .is_some_and(tools::Dynamic::running)
             {
-                self.dynamic_stop();
+                self.dynamic_stop(sheet_id);
             }
             let all = self.timeline.selected_edits();
-            self.trim_edits(&all, nudge);
-        } else if nudge != 0 && self.nudge_automation(nudge) {
+            self.trim_edits(sheet_id, &all, nudge);
+        } else if nudge != 0 && self.nudge_automation(sheet_id, nudge) {
         } else if nudge != 0 && matches!(self.desk.page, Page::Cut | Page::Edit) {
             self.nudge_clips(nudge);
         }
         if self.desk.page == Page::Edit {
             if fired.pressed(Action::ExtendEdit) {
-                self.extend_edit();
+                self.extend_edit(sheet_id);
             }
             for (action, edge, ripple) in [
                 (Action::TrimStart, "head", None),
@@ -112,26 +114,26 @@ impl Workspace {
         if fired.pressed(Action::ChangeDuration) {
             if !self.snap.selection.clips.is_empty() {
                 self.timeline.duration_dialog = Some(String::new());
-            } else if self.selected_transition().is_some() {
-                self.open_fade_dialog();
+            } else if self.selected_transition(sheet_id).is_some() {
+                self.open_fade_dialog(sheet_id);
             }
         }
         if fired.pressed(Action::DynamicTrim) {
-            self.toggle_dynamic();
+            self.toggle_dynamic(sheet_id);
         }
         if self.timeline.silence.is_none() {
             if fired.pressed(Action::PreviousKeyframe) {
-                self.step_keys(-1);
+                self.step_keys(sheet_id, -1);
             }
             if fired.pressed(Action::NextKeyframe) {
-                self.step_keys(1);
+                self.step_keys(sheet_id, 1);
             }
         }
-        self.track_shortcut_keys(fired, &p);
+        self.track_shortcut_keys(fired, &p, sheet_id);
         self.silence_keys(fired);
     }
 
-    fn track_shortcut_keys(&mut self, fired: &Fired, p: &Project) {
+    fn track_shortcut_keys(&mut self, fired: &Fired, p: &Project, sheet_id: &SheetId) {
         if self.active_tab_empty() {
             return;
         }
@@ -157,7 +159,7 @@ impl Workspace {
                 )));
             for (action, kind, track) in video.chain(audio) {
                 if fired.pressed(action) {
-                    let (change, label) = track_toggle_plan(p, kind, track, true);
+                    let (change, label) = track_toggle_plan(p, sheet_id, kind, track, true);
                     let refs: Vec<(&str, bool)> =
                         change.iter().map(|(id, on)| (id.as_str(), *on)).collect();
                     self.set_tracks(&refs, "auto_select", label);
@@ -185,7 +187,7 @@ impl Workspace {
                 )));
             for (action, kind, track) in video.chain(audio) {
                 if fired.pressed(action) {
-                    let (change, label) = track_toggle_plan(p, kind, track, false);
+                    let (change, label) = track_toggle_plan(p, sheet_id, kind, track, false);
                     let refs: Vec<(&str, bool)> =
                         change.iter().map(|(id, on)| (id.as_str(), *on)).collect();
                     self.set_tracks(&refs, "locked", label);
@@ -201,13 +203,18 @@ impl Workspace {
         self.send("edit.trim_to_playhead", params);
     }
 
-    pub(super) fn marquee_edits(&mut self, found: Vec<EditSel>, additive: bool) {
+    pub(super) fn marquee_edits(
+        &mut self,
+        sheet_id: &SheetId,
+        found: Vec<EditSel>,
+        additive: bool,
+    ) {
         if !additive {
             self.timeline.set_edit(None);
         }
         self.send("selection.set", json!({ "clips": [], "cues": [] }));
         let found = match self.shown_project() {
-            Some(p) if self.linked_selection() => linked_edits(&p, found),
+            Some(p) if self.linked_selection() => linked_edits(&p, sheet_id, found),
             _ => found,
         };
         for e in found {
@@ -218,7 +225,7 @@ impl Workspace {
         self.timeline.transition = None;
     }
 
-    pub(super) fn extend_edit(&mut self) {
+    pub(super) fn extend_edit(&mut self, sheet_id: &SheetId) {
         let Some(p) = self.shown_project() else {
             return;
         };
@@ -226,7 +233,7 @@ impl Workspace {
         let all = self.timeline.selected_edits();
         let Some(&lead) = all.last() else {
             if let &[id] = &self.snap.selection.clips[..]
-                && let Some(c) = p.clip(id)
+                && let Some(c) = p.clip(sheet_id, id)
                 && c.start < at
                 && at < c.end()
             {
@@ -236,13 +243,13 @@ impl Workspace {
         };
         let ripple = self.trim_ripple();
         let alone = !self.linked_selection();
-        let Ok(plan) = edits::Plan::new(&p, &all, lead, alone) else {
+        let Ok(plan) = edits::Plan::new(&p, sheet_id, &all, lead, alone) else {
             return;
         };
         let trims: Vec<edits::Trim> = (plan.each(1).into_iter())
             .map(|(e, c, _)| (e, c, at - e.at))
             .collect();
-        let Some(r) = self.extend_request(&p, &trims, ripple) else {
+        let Some(r) = self.extend_request(&p, sheet_id, &trims, ripple) else {
             return;
         };
         let method = r["method"].as_str().unwrap_or_default().to_string();
@@ -254,7 +261,7 @@ impl Workspace {
         let Some(q) = tried else {
             return;
         };
-        let moved = edits::moved(&trims, &q);
+        let moved = edits::moved(&trims, &q, sheet_id);
         self.trim_sent(q);
         let place = |x: &EditSel| {
             moved
@@ -270,6 +277,7 @@ impl Workspace {
     pub(super) fn extend_request(
         &self,
         p: &Project,
+        sheet_id: &SheetId,
         trims: &[edits::Trim],
         ripple: edits::Ripple,
     ) -> Option<Value> {
@@ -280,7 +288,10 @@ impl Workspace {
         {
             return edits::request(trims, ripple);
         }
-        let picks = |e: &EditSel| p.track(&e.track.id()).is_some_and(|t| t.auto_select);
+        let picks = |e: &EditSel| {
+            p.track(sheet_id, &e.track.id())
+                .is_some_and(|t| t.auto_select)
+        };
         let lead = trims
             .iter()
             .min_by_key(|(e, ..)| (e.track.audio, !picks(e), e.track.n))?
@@ -320,24 +331,24 @@ impl Workspace {
         );
     }
 
-    pub(crate) fn nudge_edit(&mut self, side: Side, by: i64) {
+    pub(crate) fn nudge_edit(&mut self, sheet_id: &SheetId, side: Side, by: i64) {
         if let Some(e) = self.timeline.edit {
-            self.trim_edits(&[EditSel { side, ..e }], by);
+            self.trim_edits(sheet_id, &[EditSel { side, ..e }], by);
         }
     }
 
-    pub(super) fn nudge_edits(&mut self, by: i64) {
+    pub(super) fn nudge_edits(&mut self, sheet_id: &SheetId, by: i64) {
         let all = self.timeline.selected_edits();
-        self.trim_edits(&all, by);
+        self.trim_edits(sheet_id, &all, by);
     }
 
-    pub(super) fn trim_edits(&mut self, all: &[EditSel], by: i64) {
+    pub(super) fn trim_edits(&mut self, sheet_id: &SheetId, all: &[EditSel], by: i64) {
         let (Some(&lead), Some(p)) = (all.last(), self.shown_project()) else {
             return;
         };
         let ripple = self.trim_ripple();
         let alone = !self.linked_selection();
-        let Ok(plan) = edits::Plan::new(&p, all, lead, alone) else {
+        let Ok(plan) = edits::Plan::new(&p, sheet_id, all, lead, alone) else {
             return;
         };
         let trims = plan.each(by);
@@ -352,7 +363,7 @@ impl Workspace {
         let Ok(q) = tried else {
             return;
         };
-        let moved = edits::moved(&trims, &q);
+        let moved = edits::moved(&trims, &q, sheet_id);
         self.trim_sent(q);
         let place = |x: &EditSel| {
             moved
@@ -504,18 +515,18 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn open_speed_dialog(&mut self) {
+    pub(crate) fn open_speed_dialog(&mut self, sheet_id: &SheetId) {
         let Some(p) = self.project() else {
             return;
         };
-        let speed = lookup::speed::changes(p, &self.snap.selection.clips)
+        let speed = lookup::speed::changes(p, sheet_id, &self.snap.selection.clips)
             .first()
-            .and_then(|&id| p.clip(id))
+            .and_then(|&id| p.clip(sheet_id, id))
             .map_or(1.0, |c| c.speed_at(c.start));
         let retime = self
-            .pictured(&self.snap.selection.clips)
+            .pictured(sheet_id, &self.snap.selection.clips)
             .first()
-            .and_then(|&id| p.clip(id))
+            .and_then(|&id| p.clip(sheet_id, id))
             .map_or(ClipRetime::Project, |c| c.retime);
         let ripple = match self.desk.page {
             Page::Edit => self.timeline.speed_ripple,
@@ -527,7 +538,7 @@ impl Workspace {
         });
     }
 
-    pub(super) fn section_list(&mut self, ui: &egui::Ui) {
+    pub(super) fn section_list(&mut self, sheet_id: &SheetId, ui: &egui::Ui) {
         let Some(s) = self.timeline.section_list.clone() else {
             return;
         };
@@ -554,7 +565,7 @@ impl Workspace {
             }
         });
         match chosen {
-            Some(Some(percent)) => self.set_section(&s, percent),
+            Some(Some(percent)) => self.set_section(sheet_id, &s, percent),
             Some(None) => self.timeline.section_dialog = Some(s),
             None => {}
         }
@@ -563,10 +574,10 @@ impl Workspace {
         }
     }
 
-    pub(super) fn set_section(&mut self, s: &SectionSpeed, percent: f64) {
+    pub(super) fn set_section(&mut self, sheet_id: &SheetId, s: &SectionSpeed, percent: f64) {
         let mut params = json!({ "clips": [s.clip], "at": s.at, "speed": percent / 100.0 });
         self.retime_fit(&mut params);
-        self.send_asking("speed.set", params);
+        self.send_asking(sheet_id, "speed.set", params);
     }
 
     pub(crate) fn retime_fit(&self, params: &mut Value) {
@@ -580,7 +591,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn section_window(&mut self, ctx: &egui::Context) {
+    pub(super) fn section_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let Some(mut s) = self.timeline.section_dialog.take() else {
             return;
         };
@@ -602,7 +613,7 @@ impl Workspace {
                 let set = crate::dialog::main_button(ui, "Set", true)
                     || (!asking && ui.input(|i| i.key_pressed(Key::Enter)));
                 if set {
-                    self.set_section(&s, s.percent);
+                    self.set_section(sheet_id, &s, s.percent);
                     done = true;
                 }
                 if ui.button("Cancel").clicked() {
@@ -615,24 +626,27 @@ impl Workspace {
         }
     }
 
-    pub(super) fn pictured(&self, clips: &[ClipId]) -> Vec<ClipId> {
+    pub(super) fn pictured(&self, sheet_id: &SheetId, clips: &[ClipId]) -> Vec<ClipId> {
         let Some(p) = self.project() else {
             return Vec::new();
         };
         clips
             .iter()
             .copied()
-            .filter(|&id| p.clip(id).is_some_and(|c| c.video && c.media().is_some()))
+            .filter(|&id| {
+                p.clip(sheet_id, id)
+                    .is_some_and(|c| c.video && c.media().is_some())
+            })
             .collect()
     }
 
-    pub(super) fn speed_window(&mut self, ctx: &egui::Context) {
+    pub(super) fn speed_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let Some(mut d) = self.timeline.speed_dialog.take() else {
             return;
         };
         let asking = self.desk.asked;
         let clips = self.snap.selection.clips.clone();
-        let pictured = self.pictured(&clips);
+        let pictured = self.pictured(sheet_id, &clips);
         let mut open = !clips.is_empty();
         let mut done = false;
         crate::dialog::window(ctx, "Change Clip Speed", &mut open, |ui| {
@@ -654,7 +668,7 @@ impl Workspace {
                 crate::dialog::row(ui, "Freeze Frame", |ui| ui.checkbox(&mut d.freeze, ""));
                 if !pictured.is_empty() {
                     let project = self.project().and_then(|p| {
-                        let c = p.clip(pictured[0])?;
+                        let c = p.clip(sheet_id, pictured[0])?;
                         let m = p.clip_media(c)?;
                         let chosen = ClipRetime::Project;
                         Some(vidcut_project::pace::retime_at(
@@ -699,20 +713,22 @@ impl Workspace {
                         pictured
                             .iter()
                             .copied()
-                            .filter(|&id| p.clip(id).is_some_and(|c| c.retime != d.retime))
+                            .filter(|&id| {
+                                p.clip(sheet_id, id).is_some_and(|c| c.retime != d.retime)
+                            })
                             .collect()
                     });
                     let across = self.desk.page == Page::Edit;
                     let params = d.params(&clips, across);
                     if d.freeze || retimed.is_empty() {
-                        self.send_asking("edit.change_speed", params);
+                        self.send_asking(sheet_id, "edit.change_speed", params);
                     } else {
                         let set = json!({ "clips": retimed, "retime": d.retime });
                         let commands = json!([
                             { "method": "edit.change_speed", "params": params },
                             { "method": "clip.set", "params": set },
                         ]);
-                        self.send_asking("apply", json!({ "commands": commands }));
+                        self.send_asking(sheet_id, "apply", json!({ "commands": commands }));
                     }
                     done = true;
                 }
@@ -737,8 +753,10 @@ impl Workspace {
         self.show_timeline();
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn paint_edit_selection(
         &self,
+        (sheet_id, drawn_sheet): (&SheetId, &SheetId),
         ctx: &egui::Context,
         painter: &egui::Painter,
         rows: &Rows,
@@ -751,23 +769,33 @@ impl Workspace {
         if edits.is_empty() {
             return;
         }
-        let stopped = self.dynamic_stopped().is_some();
+        let stopped = self.dynamic_stopped(sheet_id).is_some();
         let glow = paint::pulse(ctx.input(|i| i.time));
         for e in edits {
-            let at = edits::Cut::of(p, &e)
-                .and_then(|c| c.at(drawn))
+            let at = edits::Cut::of(p, drawn_sheet, &e)
+                .and_then(|c| c.at(drawn, drawn_sheet))
                 .unwrap_or(e.at);
-            self.paint_edit(painter, rows, scale, drawn, (e, at), (stopped, glow, reach));
+            self.paint_edit(
+                painter,
+                rows,
+                scale,
+                drawn,
+                drawn_sheet,
+                (e, at),
+                (stopped, glow, reach),
+            );
         }
         repaint_in(ctx, paint::PULSE_STEP);
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn paint_edit(
         &self,
         painter: &egui::Painter,
         rows: &Rows,
         scale: &Scale,
         p: &Project,
+        sheet_id: &SheetId,
         (e, at): (EditSel, i64),
         (stopped, glow, reach): (bool, f32, f32),
     ) {
@@ -780,7 +808,7 @@ impl Workspace {
         } else {
             row.rect.rect.y_range()
         };
-        let (out_ok, in_ok) = match (e.side, p.track(&e.track.id())) {
+        let (out_ok, in_ok) = match (e.side, p.track(sheet_id, &e.track.id())) {
             (Side::Audio, _) | (_, None) => (true, true),
             (_, Some(t)) => lookup::filmstrip::extends(p, t, at),
         };
@@ -860,9 +888,10 @@ impl Workspace {
     pub(super) fn trim_transition(
         &self,
         p: &Project,
+        sheet_id: &SheetId,
         e: EditSel,
     ) -> Option<vidcut_project::model::Transition> {
-        geometry::track_transition(p, p.track(&e.track.id())?, e.at).cloned()
+        geometry::track_transition(p, p.track(sheet_id, &e.track.id())?, e.at).cloned()
     }
 
     pub(crate) fn drawn_playhead(&self) -> i64 {
@@ -922,7 +951,7 @@ impl Workspace {
         (stopped && shown && self.snap.viewer == ViewerMode::Timeline).then_some(e)
     }
 
-    pub(crate) fn trim_editor_request(&mut self, r: crate::bridge::TrimEditor) {
+    pub(crate) fn trim_editor_request(&mut self, sheet_id: &SheetId, r: crate::bridge::TrimEditor) {
         let crate::bridge::TrimEditor::Open {
             at,
             track,
@@ -938,7 +967,7 @@ impl Workspace {
             return;
         };
         let nearest = |at: i64| {
-            p.track(&track).and_then(|tr| {
+            p.track(sheet_id, &track).and_then(|tr| {
                 tr.clips
                     .iter()
                     .flat_map(|c| {
@@ -974,7 +1003,7 @@ impl Workspace {
                 track: t,
             }));
             if self.set_edit_side(side.into()).is_ok() {
-                self.nudge_edit(side.into(), by);
+                self.nudge_edit(sheet_id, side.into(), by);
             }
         }
     }
@@ -989,10 +1018,10 @@ impl Workspace {
         let t = TrackRef::of(track).ok_or_else(|| format!("There is no {track}"))?;
         let p = self.shown_project().ok_or("No project is open")?;
         let tr = p
-            .track(track)
+            .track(&p.open_sheet(), track)
             .ok_or_else(|| format!("There is no {track}"))?;
         let at = match side {
-            Side::Audio => closest_cut(audio_points(&p, tr), near),
+            Side::Audio => closest_cut(audio_points(&p, &p.open_sheet(), tr), near),
             _ => nearest_edit(tr, near, side),
         };
         let at = at.ok_or_else(|| match side {
@@ -1016,15 +1045,15 @@ impl Workspace {
         let p = self.shown_project().ok_or("No project is open")?;
         let sided = |e: &EditSel| -> Result<EditSel, String> {
             let t = p
-                .track(&e.track.id())
+                .track(&p.open_sheet(), &e.track.id())
                 .ok_or_else(|| format!("There is no {}", e.track.id()))?;
             let at = match (e.side, side) {
                 (Side::Audio, Side::Audio) => e.at,
-                (Side::Audio, _) => audio_points(&p, t)
+                (Side::Audio, _) => audio_points(&p, &p.open_sheet(), t)
                     .into_iter()
                     .find(|&(_, at)| at == e.at)
                     .map_or(e.at, |(cut, _)| cut),
-                (_, Side::Audio) => audio_points(&p, t)
+                (_, Side::Audio) => audio_points(&p, &p.open_sheet(), t)
                     .into_iter()
                     .find(|&(cut, _)| cut == e.at)
                     .map(|(_, at)| at)
@@ -1047,6 +1076,7 @@ impl Workspace {
 
     pub(crate) fn set_timeline_options(
         &mut self,
+        sheet_id: &SheetId,
         set: &vidcut_commands::TimelineOptions,
     ) -> Result<(), String> {
         if set.zoom.is_some_and(|z| !ZOOM.contains(&z)) {
@@ -1058,7 +1088,7 @@ impl Workspace {
         if set.jump_frames.is_some_and(|f| !JUMP_FRAMES.contains(&f)) {
             return Err("Jump Cuts goes from 1 to 120 frames".into());
         }
-        self.check_view(set)?;
+        self.check_view(sheet_id, set)?;
         let mut colors = (set.flag_color.iter()).chain(set.hidden_flags.iter().flatten());
         if let Some(c) = colors.find(|c| !lookup::MARKER_COLORS.contains(&c.as_str())) {
             return Err(format!(
@@ -1108,7 +1138,7 @@ impl Workspace {
         if *o != before {
             o.save();
         }
-        self.set_view_options(set);
+        self.set_view_options(sheet_id, set);
         Ok(())
     }
 
@@ -1160,6 +1190,7 @@ impl Workspace {
 
 pub(super) fn track_toggle_plan(
     p: &Project,
+    sheet_id: &SheetId,
     kind: TrackKind,
     track: Option<usize>,
     auto_select: bool,
@@ -1171,7 +1202,7 @@ pub(super) fn track_toggle_plan(
     let current = |t: TrackView<'_>| if auto_select { t.auto_select } else { t.locked };
     if let Some(n) = track {
         let Some(t) = p
-            .tracks()
+            .tracks(sheet_id)
             .iter()
             .find(|t| t.kind == kind && t.number() == n)
         else {
@@ -1187,7 +1218,11 @@ pub(super) fn track_toggle_plan(
         };
         return (vec![(t.id.clone(), on)], label);
     }
-    let matching: Vec<TrackView<'_>> = p.tracks().iter().filter(|t| t.kind == kind).collect();
+    let matching: Vec<TrackView<'_>> = p
+        .tracks(sheet_id)
+        .iter()
+        .filter(|t| t.kind == kind)
+        .collect();
     if matching.is_empty() {
         return (Vec::new(), String::new());
     }
@@ -1209,8 +1244,8 @@ pub(super) fn track_toggle_plan(
 }
 
 impl crate::timeline::TimelineView {
-    pub(crate) fn open_marker(&mut self, id: String, p: &Project) {
-        if let Some(k) = p.marker(&id) {
+    pub(crate) fn open_marker(&mut self, id: String, p: &Project, sheet_id: &SheetId) {
+        if let Some(k) = p.marker(sheet_id, &id) {
             self.marker_dialog = Some(MarkerDialog {
                 id,
                 name: k.name.clone(),

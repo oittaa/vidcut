@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use vidcut_project::model::SheetId;
 
 use serde_json::{Value, json};
 
@@ -19,6 +20,7 @@ use vidcut_project::lookup;
 
 pub(super) fn try_edit(
     p: &mut Project,
+    sheet_id: &SheetId,
     _pg: &mut vidcut_project::model::PowerGrades,
     request: &Request,
     env: &dyn Env,
@@ -31,9 +33,10 @@ pub(super) fn try_edit(
             Request::Project(ProjectCommand::ProjectSet(set)) => {
                 project_set(p, set, env)?;
                 if set.download && !dry_run {
-                    let ids: Vec<ClipId> = p.tracks().every_clip().map(|c| c.id).collect();
-                    ready_retimes(env, p, &ids)?;
-                    let media = p.files_played(p.tracks().iter().flat_map(TrackView::every_clip));
+                    let ids: Vec<ClipId> = p.tracks(sheet_id).every_clip().map(|c| c.id).collect();
+                    ready_retimes(env, p, sheet_id, &ids)?;
+                    let media =
+                        p.files_played(p.tracks(sheet_id).iter().flat_map(TrackView::every_clip));
                     let set = lookup::UpscaleSet::default();
                     for upscaler in lookup::ai_upscalers(p, &media, &set) {
                         env.ai_upscaler(upscaler, true)?;
@@ -67,8 +70,9 @@ pub(super) fn try_edit(
                             path.display()
                         )));
                     }
-                    let still = still_secs(p, env)?;
-                    let (id, subclips) = add_media(p, &mut files, (probed, matte.as_ref()), still);
+                    let still = still_secs(p, sheet_id, env)?;
+                    let (id, subclips) =
+                        add_media(p, sheet_id, &mut files, (probed, matte.as_ref()), still);
                     for id in std::iter::once(id).chain(subclips) {
                         if named.insert(id.clone()) {
                             ids.push(id);
@@ -115,7 +119,7 @@ pub(super) fn try_edit(
                     ..FolderImport::default()
                 };
                 let mut files = PoolFiles::of(p);
-                add_folder(p, env, &mut files, &folder, &top, &mut out)?;
+                add_folder(p, sheet_id, env, &mut files, &folder, &top, &mut out)?;
                 if out.media.is_empty() {
                     return Err(Error::media(no_media(path, &out.skipped)));
                 }
@@ -148,16 +152,27 @@ pub(super) fn try_edit(
             }
             Request::Edit(EditCommand::CompoundOpen { clip, compound }) => match (clip, compound) {
                 (Some(clip), None) => {
-                    let id = resolve_any_clip(p, clip, playhead)?;
-                    if let Some(cid) = p.any_clip(id).and_then(|c| c.compound().map(String::from))
+                    let id = resolve_any_clip(p, sheet_id, clip, playhead)?;
+                    if let Some(cid) = p
+                        .any_clip(sheet_id, id)
+                        .and_then(|c| c.compound().map(String::from))
                         && p.compound(&cid)
                             .is_some_and(|k| k.sheet.tracks.is_empty() && k.kept_otio.is_some())
                     {
                         let at = Lookup::default();
                         let mut joined = Joined::kept(p);
-                        let _ = unpack_compound(p, &cid, env, at, 8, &mut joined, &mut Vec::new());
+                        let _ = unpack_compound(
+                            p,
+                            sheet_id,
+                            &cid,
+                            env,
+                            at,
+                            8,
+                            &mut joined,
+                            &mut Vec::new(),
+                        );
                     }
-                    ops::compound::open_clip(p, id)?
+                    ops::compound::open_clip(p, sheet_id, id)?
                 }
                 (None, Some(compound)) => ops::compound::open_pooled(p, compound)?,
                 (None, None) => return Err(Error::usage("give `clip` or `compound`")),
@@ -176,7 +191,7 @@ pub(super) fn try_edit(
                     return Err(Error::usage("give `clip` or `compound`, not both"));
                 }
                 let id = match clip {
-                    Some(clip) => Some(resolve_clip(p, clip, playhead)?),
+                    Some(clip) => Some(resolve_clip(p, sheet_id, clip, playhead)?),
                     None => None,
                 };
                 let target = match (&id, compound) {
@@ -184,7 +199,7 @@ pub(super) fn try_edit(
                     (None, Some(compound)) => ops::compound::SetTarget::Pooled(compound),
                     (None, None) => ops::compound::SetTarget::Open,
                 };
-                ops::compound::set(p, target, name.as_deref(), start_tc.as_ref())?
+                ops::compound::set(p, sheet_id, target, name.as_deref(), start_tc.as_ref())?
             }
             Request::Media(MediaCommand::BinsAdd { path }) => {
                 ops::add_bin(p, path)?;
@@ -250,8 +265,8 @@ pub(super) fn try_edit(
                 v
             }
             Request::Timeline(TimelineCommand::MulticamCut { angle, at, tracks }) => {
-                let at = speed_at(p, at.as_ref(), playhead, "multicam.cut")?;
-                json!({ "clips": vidcut_edit::multicam::cut(p, *angle, at, *tracks)? })
+                let at = speed_at(p, sheet_id, at.as_ref(), playhead, "multicam.cut")?;
+                json!({ "clips": vidcut_edit::multicam::cut(p, sheet_id, *angle, at, *tracks)? })
             }
             Request::Timeline(TimelineCommand::MulticamSwitch {
                 angle,
@@ -260,18 +275,24 @@ pub(super) fn try_edit(
                 tracks,
             }) => {
                 let ids = match clips.is_empty() {
-                    false => lookup::linked::with_ties(p, &resolve_clips(p, clips, playhead)?),
+                    false => lookup::linked::with_ties(
+                        p,
+                        sheet_id,
+                        &resolve_clips(p, sheet_id, clips, playhead)?,
+                    ),
                     true => {
-                        let at = speed_at(p, at.as_ref(), playhead, "multicam.switch")?;
-                        vidcut_edit::multicam::parts_at(p, at, *tracks)
+                        let at = speed_at(p, sheet_id, at.as_ref(), playhead, "multicam.switch")?;
+                        vidcut_edit::multicam::parts_at(p, sheet_id, at, *tracks)
                     }
                 };
-                json!({ "clips": vidcut_edit::multicam::switch(p, *angle, ids, *tracks)? })
+                json!({ "clips": vidcut_edit::multicam::switch(p, sheet_id, *angle, ids, *tracks)? })
             }
             Request::Timeline(TimelineCommand::MulticamSmartSwitch { .. }) => {
-                let asked = super::looks::smart_switch_asked(p, request, playhead);
+                let asked = super::looks::smart_switch_asked(p, sheet_id, request, playhead);
                 let (ids, at, settings) = asked.expect("matched")?;
-                json!(ops::smart_switch::apply(p, env, &ids, at, &settings)?)
+                json!(ops::smart_switch::apply(
+                    p, sheet_id, env, &ids, at, &settings
+                )?)
             }
             Request::Timeline(TimelineCommand::MulticamSet { group, rows }) => {
                 vidcut_edit::multicam::set_rows(p, group, rows)?;
@@ -297,10 +318,15 @@ pub(super) fn try_edit(
             }
             Request::Timeline(TimelineCommand::MulticamPick { media, at }) => {
                 let at = match at {
-                    Some(t) => Some(resolve(p, t, playhead)?),
+                    Some(t) => Some(resolve(p, sheet_id, t, playhead)?),
                     None => playhead,
                 };
-                json!(vidcut_edit::multicam::pick(p, media, need(at, "at")?)?)
+                json!(vidcut_edit::multicam::pick(
+                    p,
+                    sheet_id,
+                    media,
+                    need(at, "at")?
+                )?)
             }
             Request::Media(MediaCommand::MediaRemove { media }) => {
                 let media = media.to_vec();
@@ -315,7 +341,15 @@ pub(super) fn try_edit(
                 media,
                 path,
                 search,
-            }) => relink(p, env, media.as_ref(), path.as_deref(), search, dry_run)?,
+            }) => relink(
+                p,
+                sheet_id,
+                env,
+                media.as_ref(),
+                path.as_deref(),
+                search,
+                dry_run,
+            )?,
             Request::Media(MediaCommand::ProxyGenerate { media, width, auto }) => {
                 proxy_generate(p, env, media.as_ref(), *width, *auto, dry_run)?
             }
@@ -335,7 +369,10 @@ pub(super) fn try_edit(
                 let (c, held) = match &target {
                     MarkTarget::Compound(id) => {
                         let k = p.pooled_compound(id).expect("found above");
-                        (compound_context(p, k, None), k.contents().marks.clone())
+                        (
+                            compound_context(p, sheet_id, k, None),
+                            k.contents().marks.clone(),
+                        )
                     }
                     MarkTarget::Timeline(id) => {
                         let c = timeline_context(p, id, None).expect("found above");
@@ -367,7 +404,7 @@ pub(super) fn try_edit(
                 }
                 let marks = match &target {
                     MarkTarget::Compound(id) => {
-                        ops::compound::set_marks(p, id, *part, i.map(Some), o.map(Some))?
+                        ops::compound::set_marks(p, sheet_id, id, *part, i.map(Some), o.map(Some))?
                     }
                     MarkTarget::Timeline(id) => {
                         ops::timelines::set_marks(p, id, *part, i.map(Some), o.map(Some))?
@@ -387,7 +424,7 @@ pub(super) fn try_edit(
             }) => {
                 match mark_target(p, media, compound.as_deref(), timeline.as_deref())? {
                     MarkTarget::Compound(id) => {
-                        ops::compound::set_marks(p, &id, *part, Some(None), Some(None))?;
+                        ops::compound::set_marks(p, sheet_id, &id, *part, Some(None), Some(None))?;
                     }
                     MarkTarget::Timeline(id) => {
                         ops::timelines::set_marks(p, &id, *part, Some(None), Some(None))?;
@@ -403,7 +440,7 @@ pub(super) fn try_edit(
                 clips,
                 color,
             }) => {
-                let ids = flag_targets(p, media.as_ref(), clips.as_ref(), playhead)?;
+                let ids = flag_targets(p, sheet_id, media.as_ref(), clips.as_ref(), playhead)?;
                 ops::add_flag(p, &ids, color)?;
                 json!({ "media": ids })
             }
@@ -412,7 +449,7 @@ pub(super) fn try_edit(
                 clips,
                 color,
             }) => {
-                let ids = flag_targets(p, media.as_ref(), clips.as_ref(), playhead)?;
+                let ids = flag_targets(p, sheet_id, media.as_ref(), clips.as_ref(), playhead)?;
                 ops::clear_flags(p, &ids, color.as_deref())?;
                 json!({ "media": ids })
             }
@@ -487,7 +524,7 @@ pub(super) fn try_edit(
                 };
                 let id = ops::create_subclip(p, media, span, name, bin.as_deref())?;
                 if *full_extents {
-                    ops::use_full_extents(p, &id)?;
+                    ops::use_full_extents(p, sheet_id, &id)?;
                 }
                 json!({ "media": id })
             }
@@ -501,7 +538,7 @@ pub(super) fn try_edit(
                         return Err(Error::usage("give range or full_extents, not both"));
                     }
                     (None, false) => return Err(Error::usage("give range or full_extents")),
-                    (None, true) => ops::use_full_extents(p, media)?,
+                    (None, true) => ops::use_full_extents(p, sheet_id, media)?,
                     (Some(r), false) => {
                         let m = p
                             .pooled(media)
@@ -513,7 +550,7 @@ pub(super) fn try_edit(
                             ..media_context(p, m, None)
                         };
                         let span = whole.range(r)?;
-                        ops::set_subclip_limits(p, media, span)?;
+                        ops::set_subclip_limits(p, sheet_id, media, span)?;
                     }
                 }
                 forget_tape_marks(p, media);

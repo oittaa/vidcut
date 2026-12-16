@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use vidcut_commands::Page;
 use vidcut_commands::ViewerMode;
+use vidcut_project::model::SheetId;
 
 const OVERLAY_WIDTH: f32 = 150.0;
 const OVERLAY_ROW: f32 = 34.0;
@@ -91,7 +92,7 @@ impl Workspace {
         )
     }
 
-    pub(crate) fn overlay_drop(&mut self, item: usize, g: &Gesture) {
+    pub(crate) fn overlay_drop(&mut self, sheet_id: &SheetId, item: usize, g: &Gesture) {
         if OVERLAY[item].1 == Some("edit.replace_clip") {
             if let Some((media, range)) = dragged(g) {
                 let frame = match self.snap.source_at() {
@@ -99,7 +100,7 @@ impl Workspace {
                     _ => range.0,
                 };
                 let source = json!({ "media": media, "source_at": format!("{frame}f") });
-                self.edit_from("edit.replace_clip", vec![source]);
+                self.edit_from(sheet_id, "edit.replace_clip", vec![source]);
             }
             return;
         }
@@ -118,7 +119,7 @@ impl Workspace {
                     s.remove("range");
                 }
             }
-            self.edit_from(method, vec![source]);
+            self.edit_from(sheet_id, method, vec![source]);
         }
     }
 
@@ -153,14 +154,14 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn edit_viewers(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn edit_viewers(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         profiling::function_scope!();
         self.viewer.overlay_area = None;
         self.viewer.source_area = None;
         if !self.two_viewers()
             || (self.snap.trim_editor_single_viewer && self.trim_editor_edit().is_some())
         {
-            self.viewer_panel(ui);
+            self.viewer_panel(sheet_id, ui);
             return;
         }
         let all = ui.available_rect_before_wrap();
@@ -177,16 +178,22 @@ impl Workspace {
             false => (timeline, source),
         };
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(active).id_salt("active"));
-        self.viewer_panel(&mut child);
+        self.viewer_panel(sheet_id, &mut child);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(other).id_salt("idle"));
         match self.multicam_in_source() {
-            true => self.multicam_source(&mut child),
-            false => self.idle_viewer(&mut child, idle, other),
+            true => self.multicam_source(sheet_id, &mut child),
+            false => self.idle_viewer(sheet_id, &mut child, idle, other),
         }
         ui.allocate_rect(all, Sense::hover());
     }
 
-    pub(super) fn idle_viewer(&mut self, ui: &mut egui::Ui, mode: ViewerMode, rect: Rect) {
+    pub(super) fn idle_viewer(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        mode: ViewerMode,
+        rect: Rect,
+    ) {
         profiling::function_scope!();
         let real = self.snap.clone();
         let typing = (
@@ -197,7 +204,7 @@ impl Workspace {
             viewer: mode,
             ..(*real).clone()
         });
-        self.viewer_body(ui, true);
+        self.viewer_body(sheet_id, ui, true);
         self.snap = real;
         (self.viewer.timecode, self.viewer.duration_text) = typing;
         let hit = ui.interact(rect, ui.scope_id().with("wake"), Sense::click_and_drag());

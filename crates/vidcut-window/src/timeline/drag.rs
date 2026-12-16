@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use vidcut_commands::{EditTool, Page};
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{ClipId, Ease, MAIN, Project, TrackKind, USUAL_X_LEVEL, USUAL_X_POINT};
 use vidcut_project::shortcuts::Action;
 
@@ -48,7 +49,14 @@ impl Workspace {
         }
     }
 
-    pub(super) fn start_drag(&mut self, ui: &egui::Ui, p: &Project, upper: bool, layout: &Layout) {
+    pub(super) fn start_drag(
+        &mut self,
+        ui: &egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
+        upper: bool,
+        layout: &Layout,
+    ) {
         let Some(press) = ui.input(|i| i.pointer.press_origin()) else {
             return;
         };
@@ -63,39 +71,48 @@ impl Workspace {
         };
         let fixed = !upper && self.timeline.options.fixed_playhead;
         let playhead = self.drawn_playhead();
-        let (track, what) = hit_rows(p, rows, &scale, press);
+        let (track, what) = hit_rows(p, sheet_id, rows, &scale, press);
         let gesture = if ruler.expand2(vec2(0.0, 2.0)).contains(press) || track.is_none() && !upper
         {
-            mark_grab(p, ruler, &scale, press, self.preview_mark(p).as_ref()).unwrap_or(
-                Gesture::Scrub {
-                    drag_content: fixed,
-                    from: playhead as f64,
-                },
+            mark_grab(
+                p,
+                sheet_id,
+                ruler,
+                &scale,
+                press,
+                self.preview_mark(p, sheet_id).as_ref(),
             )
-        } else if let Some(g) = self.cue_gesture(p, rows, &scale, press, upper, mods.command) {
-            g
+            .unwrap_or(Gesture::Scrub {
+                drag_content: fixed,
+                from: playhead as f64,
+            })
         } else if let Some(g) =
-            self.elastic_on(p, rows, &scale, press, upper)
-                .and_then(|(clip, on)| match on {
-                    geometry::OnElastic::Key(at) => Some(Gesture::Elastic {
-                        clip,
-                        at,
-                        slide: mods.command,
-                    }),
-                    geometry::OnElastic::Edge(at) => Some(Gesture::Elastic {
-                        clip,
-                        at,
-                        slide: false,
-                    }),
-                    geometry::OnElastic::Close | geometry::OnElastic::Clip(_) => None,
-                })
+            self.cue_gesture(p, sheet_id, rows, &scale, press, upper, mods.command)
+        {
+            g
+        } else if let Some(g) = self
+            .elastic_on(p, sheet_id, rows, &scale, press, upper)
+            .and_then(|(clip, on)| match on {
+                geometry::OnElastic::Key(at) => Some(Gesture::Elastic {
+                    clip,
+                    at,
+                    slide: mods.command,
+                }),
+                geometry::OnElastic::Edge(at) => Some(Gesture::Elastic {
+                    clip,
+                    at,
+                    slide: false,
+                }),
+                geometry::OnElastic::Close | geometry::OnElastic::Clip(_) => None,
+            })
         {
             g
         } else if let Some((track, at, end, x, sound)) = rows.at(press.y).and_then(|r| {
-            let t = p.track(&r.track)?;
+            let t = p.track(sheet_id, &r.track)?;
             let (at, end) = geometry::fade_edge_at(p, t, &scale, &r.rect, press)?;
             let x = geometry::track_transition(p, t, at)?;
-            let sound = t.kind == TrackKind::Audio || bridge::ask().sound_paired(p, x.from, x.to);
+            let sound =
+                t.kind == TrackKind::Audio || bridge::ask().sound_paired(p, sheet_id, x.from, x.to);
             Some((r.track.clone(), at, end, x.clone(), sound))
         }) {
             if let Some(t) = TrackRef::of(&track) {
@@ -109,7 +126,7 @@ impl Workspace {
                 after: x.after,
                 sound,
             }
-        } else if let Some((clip, on)) = self.fade_on(p, rows, &scale, press, upper) {
+        } else if let Some((clip, on)) = self.fade_on(p, sheet_id, rows, &scale, press, upper) {
             match on {
                 geometry::OnFade::Length(falling) => Gesture::FadeLength { clip, falling },
                 geometry::OnFade::Curve(falling) => Gesture::FadeCurve { clip, falling },
@@ -118,19 +135,21 @@ impl Workspace {
             .at(press.y)
             .filter(|_| self.volume_shown())
             .and_then(|r| {
-                let t = p.track(&r.track)?;
+                let t = p.track(sheet_id, &r.track)?;
                 geometry::volume_target(t, &scale, &r.rect, press, &self.timeline.keys)
             })
         {
             match on {
                 geometry::OnVolume::Line if mods.alt => Gesture::NewKey { clip, across: None },
                 geometry::OnVolume::Line => {
-                    self.volume_gesture(p, clip, band, press, scale.frame(press.x))
+                    self.volume_gesture(p, sheet_id, clip, band, press, scale.frame(press.x))
                 }
-                geometry::OnVolume::Key(frame) => self.timeline.key_gesture(p, clip, frame),
+                geometry::OnVolume::Key(frame) => {
+                    self.timeline.key_gesture(p, sheet_id, clip, frame)
+                }
                 geometry::OnVolume::Handle(frame, out) => Gesture::KeyHandle { clip, frame, out },
             }
-        } else if let Some(g) = self.edits_gesture(p, &what, mods.command) {
+        } else if let Some(g) = self.edits_gesture(p, sheet_id, &what, mods.command) {
             g
         } else {
             let track = track.unwrap_or_else(|| MAIN.to_string());
@@ -142,7 +161,7 @@ impl Workspace {
             let hit = self.tool_hit(rows, press, what);
             let open = matches!(hit, Hit::Empty | Hit::AudioEdit { .. });
             let gap = (tool == Some(EditTool::Trim) && !upper && open)
-                .then(|| gap_grab(p, rows, &scale, press))
+                .then(|| gap_grab(p, sheet_id, rows, &scale, press))
                 .flatten();
             if let Some(g) = gap {
                 self.start_gesture(g, press, upper);
@@ -167,14 +186,14 @@ impl Workspace {
             if let Some((_, acted)) = &mut self.timeline.rate_stretch_hold {
                 let stretch = match hit {
                     Hit::Edge(clip, edge) => p
-                        .clip(clip)
+                        .clip(sheet_id, clip)
                         .filter(|c| lookup::speed::paced(p, c))
                         .map(|c| {
                             let from = if edge == Edge::Head { c.start } else { c.end() };
                             (clip, edge, from)
                         }),
                     Hit::Roll { outgoing, .. } => p
-                        .clip(outgoing)
+                        .clip(sheet_id, outgoing)
                         .filter(|c| lookup::speed::paced(p, c))
                         .map(|c| (outgoing, Edge::Tail, c.end())),
                     _ => None,
@@ -197,14 +216,14 @@ impl Workspace {
             match hit {
                 Hit::Edge(clip, edge) => Gesture::Trim {
                     from: p
-                        .clip(clip)
+                        .clip(sheet_id, clip)
                         .map_or(0, |c| if edge == Edge::Head { c.start } else { c.end() }),
                     ripple,
                     clip,
                     edge,
                 },
                 Hit::Roll { outgoing, .. } => Gesture::Roll {
-                    from: p.clip(outgoing).map_or(0, |c| c.end()),
+                    from: p.clip(sheet_id, outgoing).map_or(0, |c| c.end()),
                     outgoing,
                 },
                 Hit::Slip(clip) => Gesture::Slip {
@@ -215,7 +234,7 @@ impl Workspace {
                     },
                 },
                 Hit::AudioEdit { clip, edge } => Gesture::AudioRoll {
-                    from: audio_edge(p, clip, edge).unwrap_or(0),
+                    from: audio_edge(p, sheet_id, clip, edge).unwrap_or(0),
                     clip,
                     edge,
                 },
@@ -230,7 +249,12 @@ impl Workspace {
                         vec![clip]
                     };
                     Gesture::Slide {
-                        room: bridge::ask().slide_room(p, &clips, !self.linked_selection()),
+                        room: bridge::ask().slide_room(
+                            p,
+                            sheet_id,
+                            &clips,
+                            !self.linked_selection(),
+                        ),
                         clip,
                         clips,
                     }
@@ -248,16 +272,17 @@ impl Workspace {
                         );
                         vec![id]
                     };
-                    clips.sort_by_key(|&c| p.any_clip(c).map_or(0, |c| c.start));
-                    let start = (clips.first().and_then(|&c| p.any_clip(c))).map_or(0, |c| c.start);
+                    clips.sort_by_key(|&c| p.any_clip(sheet_id, c).map_or(0, |c| c.start));
+                    let start = (clips.first().and_then(|&c| p.any_clip(sheet_id, c)))
+                        .map_or(0, |c| c.start);
                     let len = clips
                         .iter()
-                        .filter_map(|&c| p.any_clip(c))
+                        .filter_map(|&c| p.any_clip(sheet_id, c))
                         .map(|c| c.duration)
                         .sum();
                     let gap = self.desk.page == Page::Edit;
                     let least = match self.linked_selection() {
-                        true => LeastStart::of(p, &clips, start, gap),
+                        true => LeastStart::of(p, sheet_id, &clips, start, gap),
                         false => LeastStart::default(),
                     };
                     Gesture::Move {
@@ -294,14 +319,16 @@ impl Workspace {
     pub(super) fn volume_gesture(
         &self,
         p: &Project,
+        sheet_id: &SheetId,
         clip: ClipId,
         band: Rect,
         press: Pos2,
         at: f64,
     ) -> Gesture {
         let sounding = |id: ClipId| {
-            p.find_clip(id).is_some_and(|(ti, ci)| {
-                !p.tracks().at(ti).locked && p.tracks().at(ti).clips[ci].audio.is_some()
+            p.find_clip(sheet_id, id).is_some_and(|(ti, ci)| {
+                !p.tracks(sheet_id).at(ti).locked
+                    && p.tracks(sheet_id).at(ti).clips[ci].audio.is_some()
             })
         };
         let clips = if self.snap.selection.clips.contains(&clip) {
@@ -315,7 +342,10 @@ impl Workspace {
         } else {
             vec![clip]
         };
-        let gain = p.clip(clip).and_then(|c| c.gain_at(at)).unwrap_or(0.0);
+        let gain = p
+            .clip(sheet_id, clip)
+            .and_then(|c| c.gain_at(at))
+            .unwrap_or(0.0);
         Gesture::Volume {
             clips,
             clip,
@@ -329,6 +359,7 @@ impl Workspace {
     pub(super) fn elastic_on(
         &self,
         p: &Project,
+        sheet_id: &SheetId,
         rows: &Rows,
         scale: &Scale,
         pos: Pos2,
@@ -338,14 +369,16 @@ impl Workspace {
             return None;
         }
         let r = rows.at(pos.y)?;
-        let t = p.track(&r.track)?;
+        let t = p.track(sheet_id, &r.track)?;
         geometry::elastic_target(t, scale, &r.rect, pos, self.timeline.elastic_clip(p))
     }
 
     pub(crate) fn show_elastic(&mut self, clip: Option<ClipId>) -> Result<(), String> {
         let p = self.project().ok_or("Open a project first")?;
         if let Some(id) = clip {
-            let c = p.clip(id).ok_or_else(|| format!("there is no clip {id}"))?;
+            let c = p
+                .clip(&p.open_sheet(), id)
+                .ok_or_else(|| format!("there is no clip {id}"))?;
             if !geometry::elastic(c) {
                 return Err(format!("{id} has Elastic Wave off"));
             }
@@ -386,6 +419,7 @@ impl Workspace {
     pub(super) fn fade_on(
         &self,
         p: &Project,
+        sheet_id: &SheetId,
         rows: &Rows,
         scale: &Scale,
         pos: Pos2,
@@ -395,17 +429,18 @@ impl Workspace {
             return None;
         }
         let r = rows.at(pos.y)?;
-        let t = p.track(&r.track)?;
+        let t = p.track(sheet_id, &r.track)?;
         geometry::fade_target(t, scale, &r.rect, pos)
     }
 
     pub(super) fn edits_gesture(
         &mut self,
         p: &Project,
+        sheet_id: &SheetId,
         what: &Hit,
         command: bool,
     ) -> Option<Gesture> {
-        let hit = hit_edit(p, what)?;
+        let hit = hit_edit(p, sheet_id, what)?;
         let edits = self.timeline.selected_edits();
         if edits.len() < 2 {
             return None;
@@ -415,8 +450,8 @@ impl Workspace {
             return None;
         };
         let alone = !self.linked_selection();
-        let plan = edits::Plan::new(p, &edits, lead, alone);
-        let clips = plan.map_or_else(|_| Vec::new(), |x| x.clips(p));
+        let plan = edits::Plan::new(p, sheet_id, &edits, lead, alone);
+        let clips = plan.map_or_else(|_| Vec::new(), |x| x.clips(p, sheet_id));
         let each = command && self.edit_tool() == Some(EditTool::Trim);
         Some(Gesture::Edits {
             edits,
@@ -547,6 +582,7 @@ impl Workspace {
 
     pub(super) fn run_drag(
         &mut self,
+        sheet_id: &SheetId,
         ui: &egui::Ui,
         p: &Arc<Project>,
         layout: &Layout,
@@ -582,6 +618,7 @@ impl Workspace {
         } = &d.drag.gesture
             && self.cross_pane_drop_from_active(
                 p,
+                sheet_id,
                 clips,
                 from,
                 ((*grab - *start as f64).max(0.0), *len),
@@ -599,7 +636,7 @@ impl Workspace {
         }
         if let Some(item) = self.overlay_item(pos, &d.drag.gesture) {
             if released {
-                self.overlay_drop(item, &d.drag.gesture);
+                self.overlay_drop(sheet_id, item, &d.drag.gesture);
                 self.timeline.snap_flipped = false;
                 return;
             }
@@ -635,9 +672,9 @@ impl Workspace {
             .clone_from(&self.snap.selection.ranges);
         let (preview, request) = {
             let ctx = self.ctx_for(p, d.upper, layout, Some(&d.snap));
-            let preview = d.drag.update(pos, now, &ctx);
+            let preview = d.drag.update(sheet_id, pos, now, &ctx);
             let request = if released {
-                d.drag.finish(pos, now, &ctx)
+                d.drag.finish(sheet_id, pos, now, &ctx)
             } else {
                 None
             };
@@ -658,14 +695,17 @@ impl Workspace {
                     method.as_str(),
                     params["transition"]["type"] == "smooth_cut",
                 ) {
-                    ("edit.dissolve", true) => self.send_asking("edit.dissolve", params),
-                    ("edit.transition", true) => self.send_asking("edit.transition", params),
+                    ("edit.dissolve", true) => self.send_asking(sheet_id, "edit.dissolve", params),
+                    ("edit.transition", true) => {
+                        self.send_asking(sheet_id, "edit.transition", params)
+                    }
                     _ => self.send_drag(&method, params),
                 }
                 if (d.preview.gains.is_some()
                     || d.preview.fades.is_some()
                     || !d.preview.trims.is_empty())
-                    && let Some(q) = drag_moved_with(&mut self.timeline.drag_cache, p, &d.preview)
+                    && let Some(q) =
+                        drag_moved_with(sheet_id, &mut self.timeline.drag_cache, p, &d.preview)
                 {
                     self.trim_sent_shared(q);
                 }
@@ -683,7 +723,7 @@ impl Workspace {
             if let (Some(found), Gesture::Marquee { additive, .. }) =
                 (d.preview.edits.clone(), &d.drag.gesture)
             {
-                self.marquee_edits(found, *additive);
+                self.marquee_edits(sheet_id, found, *additive);
             }
             self.timeline.snap_flipped = false;
             self.timeline.ripple_flipped = false;
@@ -693,11 +733,13 @@ impl Workspace {
         repaint_in(ui.ctx(), HELD_FRAME);
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn wheel(
         &mut self,
         ui: &egui::Ui,
         resp: &egui::Response,
         p: &Project,
+        sheet_id: &SheetId,
         upper: bool,
         layout: &Layout,
         now: Instant,
@@ -705,7 +747,7 @@ impl Workspace {
         if !resp.hovered() || self.timeline.drag.is_some() {
             return;
         }
-        if !upper && self.height_wheel(ui, p, layout) {
+        if !upper && self.height_wheel(ui, p, sheet_id, layout) {
             return;
         }
         let speed = ui.ctx().options(|o| o.input_options.scroll_zoom_speed);
@@ -760,7 +802,7 @@ impl Workspace {
             .timeline
             .swipe
             .map_or(self.drawn_playhead() as f64, |(f, _)| f);
-        let to = swipe(from, scroll.x, ppf, !upper, p.end());
+        let to = swipe(from, scroll.x, ppf, !upper, p.end(sheet_id));
         if to.round() != from.round() {
             self.seek(PlayerId::Timeline, to.round() as i64, true);
         }
@@ -785,6 +827,7 @@ impl Workspace {
         ui: &mut egui::Ui,
         resp: &egui::Response,
         p: &Project,
+        sheet_id: &SheetId,
         upper: bool,
         layout: &Layout,
     ) {
@@ -797,7 +840,7 @@ impl Workspace {
         let volume = self.volume_shown();
         let on_volume = |pos: Pos2| {
             rows.at(pos.y).filter(|_| volume).and_then(|r| {
-                let t = p.track(&r.track)?;
+                let t = p.track(sheet_id, &r.track)?;
                 geometry::volume_target(t, &scale, &r.rect, pos, &keys)
                     .map(|(clip, _, on)| (clip, on))
             })
@@ -813,7 +856,7 @@ impl Workspace {
             self.timeline.range_menu = None;
             self.timeline.elastic_key = resp
                 .interact_pointer_pos()
-                .and_then(|pos| self.elastic_on(p, rows, &scale, pos, upper))
+                .and_then(|pos| self.elastic_on(p, sheet_id, rows, &scale, pos, upper))
                 .and_then(|(clip, on)| match on {
                     geometry::OnElastic::Key(at) => Some((clip, at)),
                     _ => None,
@@ -834,7 +877,8 @@ impl Workspace {
             && let Some(pos) = resp.interact_pointer_pos()
             && ruler.expand2(vec2(0.0, 2.0)).contains(pos)
         {
-            let marked = p.marks().mark_in.is_some() || p.marks().mark_out.is_some();
+            let marked =
+                p.marks(sheet_id).mark_in.is_some() || p.marks(sheet_id).mark_out.is_some();
             self.timeline.ruler_menu = marked.then_some(upper);
             self.timeline.key_menu = None;
             self.timeline.clip_menu = None;
@@ -842,12 +886,13 @@ impl Workspace {
             self.timeline.cue_menu = None;
         } else if resp.secondary_clicked()
             && let Some(pos) = resp.interact_pointer_pos()
-            && !self.cue_secondary(p, rows, &scale, pos, upper)
+            && !self.cue_secondary(p, sheet_id, rows, &scale, pos, upper)
         {
             self.timeline.key_menu = None;
             self.timeline.cue_menu = None;
             let faded = rows.at(pos.y).and_then(|r| {
-                let at = geometry::transition_at(p, p.track(&r.track)?, &scale, &r.rect, pos)?;
+                let at =
+                    geometry::transition_at(p, p.track(sheet_id, &r.track)?, &scale, &r.rect, pos)?;
                 Some((TrackRef::of(&r.track)?, at))
             });
             if let Some((track, at)) = faded {
@@ -856,7 +901,7 @@ impl Workspace {
                 self.timeline.clip_menu = None;
             } else {
                 self.timeline.transition_menu = None;
-                let id = match hit_rows(p, rows, &scale, pos).1 {
+                let id = match hit_rows(p, sheet_id, rows, &scale, pos).1 {
                     Hit::Clip(id) | Hit::Slip(id) | Hit::Edge(id, _) => Some(id),
                     _ => None,
                 };
@@ -872,7 +917,9 @@ impl Workspace {
             }
         }
         if self.timeline.range_menu == Some(upper)
-            && resp.context_menu(|ui| self.range_menu(ui)).is_none()
+            && resp
+                .context_menu(|ui| self.range_menu(sheet_id, ui))
+                .is_none()
         {
             self.timeline.range_menu = None;
         }
@@ -882,14 +929,16 @@ impl Workspace {
             self.timeline.ruler_menu = None;
         }
         if self.timeline.transition_menu == Some(upper)
-            && resp.context_menu(|ui| self.transition_menu(ui)).is_none()
+            && resp
+                .context_menu(|ui| self.transition_menu(sheet_id, ui))
+                .is_none()
         {
             self.timeline.transition_menu = None;
         }
         if let Some((on_upper, clip, f)) = self.timeline.key_menu
             && on_upper == upper
             && resp
-                .context_menu(|ui| self.key_menu(ui, p, clip, f))
+                .context_menu(|ui| self.key_menu(ui, p, sheet_id, clip, f))
                 .is_none()
         {
             self.timeline.key_menu = None;
@@ -898,27 +947,27 @@ impl Workspace {
             && on_upper == upper
         {
             let shown = p
-                .clip(id)
+                .clip(sheet_id, id)
                 .cloned()
-                .and_then(|c| resp.context_menu(|ui| self.clip_menu(ui, &c)));
+                .and_then(|c| resp.context_menu(|ui| self.clip_menu(sheet_id, ui, &c)));
             if shown.is_none() {
                 self.timeline.clip_menu = None;
             }
         }
-        self.cue_menus(resp, p, upper);
+        self.cue_menus(resp, p, sheet_id, upper);
         let Some(pos) = resp.interact_pointer_pos() else {
             return;
         };
         let mods = ui.input(|i| i.modifiers);
         let on_ruler = ruler.expand2(vec2(0.0, 2.0)).contains(pos);
-        if !on_ruler && self.cue_click(resp, p, (rows, &scale), pos, upper, mods) {
+        if !on_ruler && self.cue_click(resp, p, sheet_id, (rows, &scale), pos, upper, mods) {
             return;
         }
         if !on_ruler
             && resp.clicked()
             && self.timeline.options.speed_keyframes
-            && let Some((clip, l)) =
-                geometry::speed_label_at(p, rows, &scale, pos).filter(|(_, l)| l.speed > 0.0)
+            && let Some((clip, l)) = geometry::speed_label_at(p, sheet_id, rows, &scale, pos)
+                .filter(|(_, l)| l.speed > 0.0)
         {
             self.timeline.section_list = Some(SectionSpeed {
                 clip,
@@ -930,7 +979,7 @@ impl Workspace {
         }
         if !on_ruler
             && resp.clicked()
-            && let Some((clip, on)) = self.elastic_on(p, rows, &scale, pos, upper)
+            && let Some((clip, on)) = self.elastic_on(p, sheet_id, rows, &scale, pos, upper)
         {
             match on {
                 geometry::OnElastic::Close => {
@@ -947,17 +996,18 @@ impl Workspace {
                 _ => {}
             }
         }
-        let what = hit_rows(p, rows, &scale, pos).1;
+        let what = hit_rows(p, sheet_id, rows, &scale, pos).1;
         let faded = rows
             .at(pos.y)
             .filter(|_| !on_ruler && !matches!(what, Hit::Roll { .. }))
             .and_then(|r| {
-                let at = geometry::transition_at(p, p.track(&r.track)?, &scale, &r.rect, pos)?;
+                let at =
+                    geometry::transition_at(p, p.track(sheet_id, &r.track)?, &scale, &r.rect, pos)?;
                 Some((TrackRef::of(&r.track)?, at))
             });
         if resp.double_clicked() || resp.triple_clicked() {
             let fade = self
-                .fade_on(p, rows, &scale, pos, upper)
+                .fade_on(p, sheet_id, rows, &scale, pos, upper)
                 .filter(|_| !on_ruler);
             if let Some((clip, on)) = fade {
                 let (falling, set) = match on {
@@ -969,7 +1019,7 @@ impl Workspace {
                 };
                 let key = if falling { "fade_out" } else { "fade_in" };
                 let faded = p
-                    .clip(clip)
+                    .clip(sheet_id, clip)
                     .and_then(|c| c.audio.as_ref())
                     .is_some_and(|a| {
                         if falling {
@@ -983,28 +1033,28 @@ impl Workspace {
                 }
             } else if on_ruler {
                 if let Some(k) = p
-                    .markers()
+                    .markers(sheet_id)
                     .iter()
                     .find(|k| (scale.xf(k.at) - pos.x).abs() <= 5.0)
                 {
-                    self.timeline.open_marker(k.id.clone(), p);
+                    self.timeline.open_marker(k.id.clone(), p, sheet_id);
                 }
             } else if let Some((track, at)) = faded {
                 self.select_transition(track, at);
                 self.open_inspector();
             } else if let Hit::Clip(id) | Hit::Slip(id) = what
-                && p.clip(id).is_some_and(|c| c.title().is_some())
+                && p.clip(sheet_id, id).is_some_and(|c| c.title().is_some())
             {
-                self.open_title(id);
+                self.open_title(sheet_id, id);
             } else if let Hit::Roll { outgoing, .. } | Hit::Edge(outgoing, Edge::Tail) = what
-                && let Some(c) = p.clip(outgoing)
-                && let Some(track) = TrackRef::of_clip(p, outgoing)
+                && let Some(c) = p.clip(sheet_id, outgoing)
+                && let Some(track) = TrackRef::of_clip(p, sheet_id, outgoing)
             {
                 self.open_trim_editor(c.end(), track);
             } else if let Hit::Clip(id) | Hit::Slip(id) = what
                 && self.desk.page == Page::Edit
                 && let Some(c) = p
-                    .clip(id)
+                    .clip(sheet_id, id)
                     .filter(|c| c.takes.is_some() && c.speed.is_none())
                 && let Some(row) = rows.at(pos.y)
                 && on_badge(c, &row.rect, pos, scale.xf(c.start))
@@ -1014,13 +1064,13 @@ impl Workspace {
             } else if let Hit::Clip(id) | Hit::Slip(id) = what
                 && self.desk.page == Page::Edit
                 && ui.input(|i| i.modifiers.alt)
-                && p.clip(id)
+                && p.clip(sheet_id, id)
                     .is_some_and(|c| c.compound().is_some() || !c.is_generator())
             {
                 self.send("viewer.match_frame", json!({ "clip": id }));
             } else if let Hit::Clip(id) | Hit::Slip(id) = what
                 && self.desk.page == Page::Edit
-                && p.clip(id).is_some_and(|c| {
+                && p.clip(sheet_id, id).is_some_and(|c| {
                     !c.is_generator()
                         && c.title().is_none()
                         && (c
@@ -1037,7 +1087,7 @@ impl Workspace {
         if resp.clicked() {
             self.show_timeline();
             if on_ruler {
-                let f = scale.under(pos.x).clamp(0, p.end());
+                let f = scale.under(pos.x).clamp(0, p.end(sheet_id));
                 if upper || !self.timeline.options.fixed_playhead {
                     self.seek(PlayerId::Timeline, f, false);
                 }
@@ -1050,11 +1100,11 @@ impl Workspace {
             }
             match on_volume(pos) {
                 Some((clip, geometry::OnVolume::Line)) if mods.alt => {
-                    self.add_key(p, clip, scale.under(pos.x));
+                    self.add_key(p, sheet_id, clip, scale.under(pos.x));
                     return;
                 }
                 Some((clip, geometry::OnVolume::Key(f))) => {
-                    self.timeline.click_key(p, clip, f, mods);
+                    self.timeline.click_key(p, sheet_id, clip, f, mods);
                     return;
                 }
                 Some((_, geometry::OnVolume::Handle(..))) => return,
@@ -1063,7 +1113,7 @@ impl Workspace {
             if self.edit_tool() == Some(EditTool::Blade)
                 && let Hit::Clip(id) | Hit::Slip(id) | Hit::Edge(id, _) = what
             {
-                if let Some(at) = blade_at(p, id, &scale, pos.x, self.blade_snap()) {
+                if let Some(at) = blade_at(p, sheet_id, id, &scale, pos.x, self.blade_snap()) {
                     self.send("edit.split", json!({ "at": at, "clips": [id] }));
                     if let Some(hold) = &mut self.timeline.tool_hold {
                         hold.acted = true;
@@ -1072,9 +1122,9 @@ impl Workspace {
                 return;
             }
             match what {
-                Hit::Clip(id) | Hit::Slip(id) => self.click_clip(id, mods, p),
+                Hit::Clip(id) | Hit::Slip(id) => self.click_clip(id, mods, p, sheet_id),
                 Hit::Edge(..) | Hit::Roll { .. } | Hit::AudioEdit { .. } => {
-                    if let Some(e) = hit_edit(p, &what) {
+                    if let Some(e) = hit_edit(p, sheet_id, &what) {
                         if !self.snap.selection.clips.is_empty()
                             || !self.snap.selection.ranges.is_empty()
                         {
@@ -1098,13 +1148,13 @@ impl Workspace {
                             json!({ "clips": [], "cues": [], "ranges": [] }),
                         );
                         if !upper {
-                            self.timeline.gap = self.gap_under(p, rows, &scale, pos);
+                            self.timeline.gap = self.gap_under(p, sheet_id, rows, &scale, pos);
                         }
                     }
                     if upper {
                         self.seek(
                             PlayerId::Timeline,
-                            scale.under(pos.x).clamp(0, p.end()),
+                            scale.under(pos.x).clamp(0, p.end(sheet_id)),
                             false,
                         );
                     }
@@ -1113,24 +1163,26 @@ impl Workspace {
         }
     }
 
-    pub(super) fn add_key(&mut self, p: &Project, clip: ClipId, at: i64) {
-        let Some(c) = p.clip(clip).filter(|c| c.sounds_at(at)) else {
+    pub(super) fn add_key(&mut self, p: &Project, sheet_id: &SheetId, clip: ClipId, at: i64) {
+        let Some(c) = p.clip(sheet_id, clip).filter(|c| c.sounds_at(at)) else {
             return;
         };
         self.send("keyframes.add", json!({ "clips": [clip], "at": at }));
         self.timeline.keys = vec![(clip, c.content_at(at))];
     }
 
-    pub(super) fn line_keys(&self, p: &Project) -> Option<(ClipId, Vec<i64>)> {
+    pub(super) fn line_keys(&self, p: &Project, sheet_id: &SheetId) -> Option<(ClipId, Vec<i64>)> {
         let &(last, _) = self.timeline.keys.last()?;
-        self.chosen_keys(p).into_iter().find(|(id, _)| *id == last)
+        self.chosen_keys(p, sheet_id)
+            .into_iter()
+            .find(|(id, _)| *id == last)
     }
 
-    pub(crate) fn copy_line_keys(&mut self, cut: bool) -> bool {
+    pub(crate) fn copy_line_keys(&mut self, sheet_id: &SheetId, cut: bool) -> bool {
         let Some(p) = self.project_shared() else {
             return false;
         };
-        let Some((clip, frames)) = self.line_keys(&p) else {
+        let Some((clip, frames)) = self.line_keys(&p, sheet_id) else {
             return false;
         };
         let method = if cut {
@@ -1147,7 +1199,7 @@ impl Workspace {
         true
     }
 
-    pub(crate) fn paste_line_keys(&mut self) -> bool {
+    pub(crate) fn paste_line_keys(&mut self, sheet_id: &SheetId) -> bool {
         let Some(from) = self.timeline.keys_copied else {
             return false;
         };
@@ -1157,20 +1209,20 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return false;
         };
-        let clip = match self.line_keys(&p) {
+        let clip = match self.line_keys(&p, sheet_id) {
             Some((clip, _)) => clip,
-            None if p.clip(from).is_some() => from,
+            None if p.clip(sheet_id, from).is_some() => from,
             None => return false,
         };
         self.send("keyframes.paste", json!({ "clips": [clip] }));
         true
     }
 
-    pub(super) fn chosen_keys(&self, p: &Project) -> Vec<(ClipId, Vec<i64>)> {
+    pub(super) fn chosen_keys(&self, p: &Project, sheet_id: &SheetId) -> Vec<(ClipId, Vec<i64>)> {
         let mut out: Vec<(ClipId, Vec<i64>)> = Vec::new();
         for &(id, f) in self.timeline.keys.iter().filter(|_| self.volume_shown()) {
             let there = p
-                .clip(id)
+                .clip(sheet_id, id)
                 .and_then(|c| c.audio.as_ref())
                 .is_some_and(|a| a.gain_keys.iter().any(|k| k.frame == f));
             if !there {
@@ -1198,11 +1250,11 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn delete_keys(&mut self) -> bool {
+    pub(crate) fn delete_keys(&mut self, sheet_id: &SheetId) -> bool {
         let Some(p) = self.project_shared() else {
             return false;
         };
-        let chosen = self.chosen_keys(&p);
+        let chosen = self.chosen_keys(&p, sheet_id);
         self.timeline.keys.clear();
         if chosen.is_empty() {
             return false;
@@ -1229,9 +1281,16 @@ impl Workspace {
         }
     }
 
-    pub(super) fn key_menu(&mut self, ui: &mut egui::Ui, p: &Project, clip: ClipId, frame: i64) {
+    pub(super) fn key_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
+        clip: ClipId,
+        frame: i64,
+    ) {
         let Some(keys) = p
-            .clip(clip)
+            .clip(sheet_id, clip)
             .and_then(|c| c.audio.as_ref())
             .map(|a| a.gain_keys.clone())
         else {
@@ -1250,7 +1309,7 @@ impl Workspace {
             };
             if ui.selectable_label(current == Some(e), label).clicked() {
                 let commands = self
-                    .chosen_keys(p)
+                    .chosen_keys(p, sheet_id)
                     .into_iter()
                     .map(|(id, frames)| json!({ "clips": [id], "frames": frames, "ease": e }))
                     .collect();
@@ -1260,20 +1319,20 @@ impl Workspace {
         }
         ui.separator();
         if ui.button("Delete Keyframes").clicked() {
-            self.delete_keys();
+            self.delete_keys(sheet_id);
             ui.close();
         }
     }
 
-    pub(super) fn step_keys(&mut self, dir: i64) {
+    pub(super) fn step_keys(&mut self, sheet_id: &SheetId, dir: i64) {
         let Some(p) = self.shown_project() else {
             return;
         };
         let at = self.drawn_playhead();
-        let times = self.grade_key_times().unwrap_or_else(|| {
+        let times = self.grade_key_times(sheet_id).unwrap_or_else(|| {
             let mut times: Vec<i64> = (self.snap.selection.clips.iter())
                 .filter(|_| self.volume_shown())
-                .filter_map(|&id| p.clip(id))
+                .filter_map(|&id| p.clip(sheet_id, id))
                 .flat_map(|c| {
                     let keys = c.audio.as_ref().map_or(&[][..], |a| &a.gain_keys[..]);
                     keys.iter()
@@ -1299,15 +1358,21 @@ impl Workspace {
 }
 
 impl crate::timeline::TimelineView {
-    pub(super) fn key_gesture(&self, p: &Project, clip: ClipId, frame: i64) -> Gesture {
+    pub(super) fn key_gesture(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        clip: ClipId,
+        frame: i64,
+    ) -> Gesture {
         let pressed = (clip, frame);
         let keys = if self.keys.contains(&pressed) {
             self.keys
                 .iter()
                 .filter(|&&(id, f)| {
-                    p.find_clip(id).is_some_and(|(ti, ci)| {
-                        let c = p.tracks().at(ti).clips.at(ci);
-                        !p.tracks().at(ti).locked
+                    p.find_clip(sheet_id, id).is_some_and(|(ti, ci)| {
+                        let c = p.tracks(sheet_id).at(ti).clips.at(ci);
+                        !p.tracks(sheet_id).at(ti).locked
                             && c.audio
                                 .as_ref()
                                 .is_some_and(|a| a.gain_keys.iter().any(|k| k.frame == f))
@@ -1338,6 +1403,7 @@ impl crate::timeline::TimelineView {
     pub(super) fn click_key(
         &mut self,
         p: &Project,
+        sheet_id: &SheetId,
         clip: ClipId,
         frame: i64,
         mods: egui::Modifiers,
@@ -1349,7 +1415,7 @@ impl crate::timeline::TimelineView {
         {
             let (lo, hi) = (from.1.min(frame), from.1.max(frame));
             let frames: Vec<i64> = p
-                .clip(key.0)
+                .clip(sheet_id, key.0)
                 .and_then(|c| c.audio.as_ref())
                 .map(|a| a.gain_keys.iter().map(|k| k.frame).collect())
                 .unwrap_or_default();

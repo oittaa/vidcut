@@ -1,5 +1,6 @@
 use eframe::egui;
 use serde_json::{Value, json};
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{MediaUpscaler, ProjectUpscaler, Retime, Sharpness, Upscale, Upscaler};
 
 use crate::bridge::{self, Model};
@@ -143,7 +144,7 @@ fn with_download(method: &str, params: &mut Value) {
 }
 
 impl Workspace {
-    fn models_of(&self, method: &str, params: &Value) -> bridge::Models {
+    fn models_of(&self, sheet_id: &SheetId, method: &str, params: &Value) -> bridge::Models {
         let Some(p) = self.project_shared() else {
             return Default::default();
         };
@@ -158,12 +159,12 @@ impl Workspace {
         }
         serde_json::from_value(json!({ "method": method, "params": params }))
             .ok()
-            .and_then(|r| bridge::ask().models_after(&p, &r).ok())
+            .and_then(|r| bridge::ask().models_after(&p, sheet_id, &r).ok())
             .unwrap_or_default()
     }
 
-    pub(crate) fn send_asking(&mut self, method: &'static str, params: Value) {
-        let (retimes, upscalers) = self.models_of(method, &params);
+    pub(crate) fn send_asking(&mut self, sheet_id: &SheetId, method: &'static str, params: Value) {
+        let (retimes, upscalers) = self.models_of(sheet_id, method, &params);
         let needs = needed(&retimes, &upscalers);
         if needs.is_empty() {
             self.send(method, params);
@@ -188,8 +189,8 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn set_upscale(&mut self, media: &[String], mut params: Value) {
+    pub(crate) fn set_upscale(&mut self, sheet_id: &SheetId, media: &[String], mut params: Value) {
         params["media"] = json!(media);
-        self.send_asking("media.set", params);
+        self.send_asking(sheet_id, "media.set", params);
     }
 }

@@ -4,6 +4,7 @@ use eframe::egui::{
 };
 use serde_json::json;
 use vidcut_commands::Page;
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{Clip, ClipId, EffectType};
 
 use crate::library::{ADJUSTMENT_KEY, cards_area, effect_key, favorite_star, plugin_key};
@@ -254,7 +255,7 @@ fn card_frame(
 }
 
 impl Workspace {
-    pub(super) fn pictured_selection(&self) -> Vec<ClipId> {
+    pub(super) fn pictured_selection(&self, sheet_id: &SheetId) -> Vec<ClipId> {
         let Some(p) = self.project() else {
             return Vec::new();
         };
@@ -264,14 +265,14 @@ impl Workspace {
             .iter()
             .copied()
             .filter(|&id| {
-                p.find_clip(id).is_some_and(|(ti, ci)| {
-                    lookup::picture::takes_effects(p.tracks().at(ti).clips.at(ci))
+                p.find_clip(sheet_id, id).is_some_and(|(ti, ci)| {
+                    lookup::picture::takes_effects(p.tracks(sheet_id).at(ti).clips.at(ci))
                 })
             })
             .collect()
     }
 
-    pub(super) fn audio_selection(&self) -> Vec<ClipId> {
+    pub(super) fn audio_selection(&self, sheet_id: &SheetId) -> Vec<ClipId> {
         let Some(p) = self.project() else {
             return Vec::new();
         };
@@ -281,13 +282,13 @@ impl Workspace {
             .iter()
             .copied()
             .filter(|&id| {
-                p.find_clip(id)
-                    .is_some_and(|(ti, ci)| p.tracks().at(ti).clips[ci].audio.is_some())
+                p.find_clip(sheet_id, id)
+                    .is_some_and(|(ti, ci)| p.tracks(sheet_id).at(ti).clips[ci].audio.is_some())
             })
             .collect()
     }
 
-    pub(crate) fn effects_panel(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn effects_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         if self.project_shared().is_none() {
             ui.label(dim("Open a project to add effects"));
             return;
@@ -308,7 +309,7 @@ impl Workspace {
             }
         });
         if self.library.effects_tab == EffectsTab::Audio {
-            self.audio_plugin_cards(ui, false);
+            self.audio_plugin_cards(sheet_id, ui, false);
             return;
         }
         if self.library.effects_tab == EffectsTab::Generators {
@@ -316,24 +317,25 @@ impl Workspace {
             return;
         }
         if self.library.effects_tab == EffectsTab::Favorites {
-            self.favorites_cards(ui, false);
+            self.favorites_cards(sheet_id, ui, false);
             return;
         }
-        self.effect_cards(ui, false, (true, true));
+        self.effect_cards(sheet_id, ui, false, (true, true));
     }
 
-    pub(super) fn audio_plugin_cards(&mut self, ui: &mut egui::Ui, flat: bool) {
-        self.audio_plugin_cards_filtered(ui, flat, false);
+    pub(super) fn audio_plugin_cards(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, flat: bool) {
+        self.audio_plugin_cards_filtered(sheet_id, ui, flat, false);
     }
 
     pub(super) fn audio_plugin_cards_filtered(
         &mut self,
+        sheet_id: &SheetId,
         ui: &mut egui::Ui,
         flat: bool,
         favorites_only: bool,
     ) -> bool {
         let groups = self.sound.plugins_by_category();
-        let selected = self.audio_selection();
+        let selected = self.audio_selection(sheet_id);
         let cell = vec2(
             CARD_WIDTH,
             CARD_HEIGHT + ui.spacing().item_spacing.y + ui.text_style_height(&TextStyle::Body),
@@ -427,15 +429,17 @@ impl Workspace {
 
     pub(super) fn effect_cards(
         &mut self,
+        sheet_id: &SheetId,
         ui: &mut egui::Ui,
         flat: bool,
         (adjustment, filters): (bool, bool),
     ) {
-        self.effect_cards_filtered(ui, flat, (adjustment, filters), false);
+        self.effect_cards_filtered(sheet_id, ui, flat, (adjustment, filters), false);
     }
 
     pub(super) fn effect_cards_filtered(
         &mut self,
+        sheet_id: &SheetId,
         ui: &mut egui::Ui,
         flat: bool,
         (adjustment, filters): (bool, bool),
@@ -445,7 +449,7 @@ impl Workspace {
             CARD_WIDTH,
             CARD_HEIGHT + ui.spacing().item_spacing.y + ui.text_style_height(&TextStyle::Body),
         );
-        let selected = self.pictured_selection();
+        let selected = self.pictured_selection(sheet_id);
         let mut adj_grab = None;
         let mut adj_smart = false;
         let mut adj_top = false;

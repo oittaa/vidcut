@@ -176,7 +176,7 @@ fn matching_a_speaker_gives_their_other_cues_its_place() {
     }
     f.ok(req("subtitles.set", json!({"cue": "q2", "place": "top"})));
     f.ok(req("subtitles.match_speaker", json!({"cue": "q2"})));
-    let places: Vec<Place> = f.editor.project().subtitles()[0]
+    let places: Vec<Place> = f.editor.project().subtitles(&f.sheet())[0]
         .cues
         .iter()
         .map(|c| c.place)
@@ -196,9 +196,9 @@ fn matching_a_speaker_leaves_other_peoples_cues() {
         json!({"text": "hi", "at": "50f", "duration": "25f", "speaker": "Will"}),
     ));
     f.ok(req("subtitles.match_speaker", json!({"cue": "q1"})));
-    let (ti, ci) = f.editor.project().find_cue("q2").unwrap();
+    let (ti, ci) = f.editor.project().find_cue(&f.sheet(), "q2").unwrap();
     assert_eq!(
-        f.editor.project().subtitles()[ti].cues[ci].place,
+        f.editor.project().subtitles(&f.sheet())[ti].cues[ci].place,
         Place::Bottom
     );
 }
@@ -230,8 +230,11 @@ fn applying_to_all_takes_away_the_speakers_own_cue_colors() {
         json!({"text": "hi", "at": "50f", "duration": "25f", "speaker": "Nikki", "color": "red"}),
     ));
     f.ok(req("subtitles.match_speaker", json!({"cue": "q1"})));
-    let (ti, ci) = f.editor.project().find_cue("q2").unwrap();
-    assert_eq!(f.editor.project().subtitles()[ti].cues[ci].color, None);
+    let (ti, ci) = f.editor.project().find_cue(&f.sheet(), "q2").unwrap();
+    assert_eq!(
+        f.editor.project().subtitles(&f.sheet())[ti].cues[ci].color,
+        None
+    );
 }
 
 #[test]
@@ -247,7 +250,7 @@ fn joining_gives_a_persons_cues_to_the_other() {
         "speakers.join",
         json!({"person": "r1/5", "into": "r1/2"}),
     ));
-    let who: Vec<Option<String>> = f.editor.project().subtitles()[0]
+    let who: Vec<Option<String>> = f.editor.project().subtitles(&f.sheet())[0]
         .cues
         .iter()
         .map(|c| c.speaker.clone())

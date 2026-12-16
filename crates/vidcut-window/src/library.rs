@@ -7,6 +7,7 @@ pub(crate) mod title_browser;
 pub(crate) mod transition_browser;
 
 use std::hash::Hash;
+use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Align2, Color32, FontId, Rect, RichText, Sense, pos2, vec2};
 use serde_json::json;
@@ -200,7 +201,7 @@ impl Workspace {
             && (e.bin.parts().contains(&Bin::Titles) || e.bin == Bin::Favorites)
     }
 
-    pub(crate) fn library_panel(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn library_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         self.pool.unfocus();
         if self.project_shared().is_none() {
             ui.label(dim("Open a project to add effects"));
@@ -226,7 +227,7 @@ impl Workspace {
         }
         let rest = Rect::from_min_max(pos2(split + 6.0, area.top()), area.max);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rest).id_salt("bin"));
-        self.bin_cards(&mut child);
+        self.bin_cards(sheet_id, &mut child);
         ui.allocate_rect(area, egui::Sense::hover());
     }
 
@@ -246,55 +247,55 @@ impl Workspace {
         }
     }
 
-    fn bin_cards(&mut self, ui: &mut egui::Ui) {
+    fn bin_cards(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         let parts = self.pages.edit().bin.parts();
         if let [one] = parts {
-            self.bin_part(ui, *one, false);
+            self.bin_part(sheet_id, ui, *one, false);
             return;
         }
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 for part in parts {
-                    self.bin_part(ui, *part, true);
+                    self.bin_part(sheet_id, ui, *part, true);
                     ui.add_space(10.0);
                 }
             });
     }
 
-    fn bin_part(&mut self, ui: &mut egui::Ui, part: Bin, flat: bool) {
+    fn bin_part(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, part: Bin, flat: bool) {
         match part {
             Bin::VideoTransitions => {
                 if flat {
                     ui.label(RichText::new("Video Transitions").strong());
                 }
-                self.transitions_cards(ui, flat);
+                self.transitions_cards(sheet_id, ui, flat);
             }
             Bin::AudioTransitions => {
                 if flat {
                     ui.label(RichText::new("Audio Transitions").strong());
                 }
-                self.audio_transitions_cards(ui, flat);
+                self.audio_transitions_cards(sheet_id, ui, flat);
             }
             Bin::Titles => self.titles_cards(ui, flat),
             Bin::Generators => self.generators_cards(ui, flat),
-            Bin::Effects => self.effect_cards(ui, flat, (true, false)),
-            Bin::Filters => self.effect_cards(ui, flat, (false, true)),
-            Bin::AudioFx => self.audio_plugin_cards(ui, flat),
-            Bin::Favorites => self.favorites_cards(ui, flat),
+            Bin::Effects => self.effect_cards(sheet_id, ui, flat, (true, false)),
+            Bin::Filters => self.effect_cards(sheet_id, ui, flat, (false, true)),
+            Bin::AudioFx => self.audio_plugin_cards(sheet_id, ui, flat),
+            Bin::Favorites => self.favorites_cards(sheet_id, ui, flat),
             Bin::Toolbox | Bin::OpenFx => {}
         }
     }
 
-    fn favorites_cards(&mut self, ui: &mut egui::Ui, flat: bool) {
+    fn favorites_cards(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, flat: bool) {
         let mut any = false;
         cards_area(ui, flat, |ui| {
-            any |= self.transitions_cards_filtered(ui, true, true);
-            any |= self.audio_transitions_cards_filtered(ui, true, true);
+            any |= self.transitions_cards_filtered(sheet_id, ui, true, true);
+            any |= self.audio_transitions_cards_filtered(sheet_id, ui, true, true);
             any |= self.titles_cards_filtered(ui, true, true);
             any |= self.generators_cards_filtered(ui, true, true);
-            any |= self.effect_cards_filtered(ui, true, (true, true), true);
-            any |= self.audio_plugin_cards_filtered(ui, true, true);
+            any |= self.effect_cards_filtered(sheet_id, ui, true, (true, true), true);
+            any |= self.audio_plugin_cards_filtered(sheet_id, ui, true, true);
             if !any {
                 ui.label(dim("No Favorites"));
             }

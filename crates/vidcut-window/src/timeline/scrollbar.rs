@@ -4,6 +4,7 @@ use eframe::egui::{
     vec2,
 };
 use vidcut_commands::{Page, ScrollbarMode};
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{Clip, Project, TrackKind};
 
 use super::edit_points::ZOOM;
@@ -152,13 +153,19 @@ fn fetch_tile(
     })
 }
 
-fn thin_clips(inner: Rect, scale: &Scale, p: &Project, assets: &Assets) -> Vec<(Rect, Color32)> {
+fn thin_clips(
+    inner: Rect,
+    scale: &Scale,
+    p: &Project,
+    sheet_id: &SheetId,
+    assets: &Assets,
+) -> Vec<(Rect, Color32)> {
     let hidden = Color32::TRANSPARENT;
     let mut columns: Vec<Option<Color32>> = vec![None; inner.width().ceil() as usize];
     let most = columns.len();
     let column = |x: f32| (x - inner.left()).max(0.0) as usize;
-    for ti in p.tracks_of(TrackKind::Video).into_iter().rev() {
-        let clips = p.tracks().at(ti).clips;
+    for ti in p.tracks_of(sheet_id, TrackKind::Video).into_iter().rev() {
+        let clips = p.tracks(sheet_id).at(ti).clips;
         for (at, k) in clips.placed().enumerate() {
             let (x0, x1) = (scale.xf(k.start), scale.xf(k.end()));
             let thin = x1 - x0 < 1.0;
@@ -191,7 +198,14 @@ fn thin_clips(inner: Rect, scale: &Scale, p: &Project, assets: &Assets) -> Vec<(
     out
 }
 
-fn paint_thumbnails(painter: &Painter, bar: Rect, p: &Project, total_frames: f64, assets: &Assets) {
+fn paint_thumbnails(
+    painter: &Painter,
+    bar: Rect,
+    p: &Project,
+    sheet_id: &SheetId,
+    total_frames: f64,
+    assets: &Assets,
+) {
     let inner = bar.shrink2(vec2(1.0, 2.0));
     if inner.height() < 4.0 {
         return;
@@ -202,8 +216,8 @@ fn paint_thumbnails(painter: &Painter, bar: Rect, p: &Project, total_frames: f64
         total_frames.ceil().max(1.0) as i64,
     );
     let tile_h = inner.height();
-    for ti in p.tracks_of(TrackKind::Video) {
-        let clips = p.tracks().at(ti).clips;
+    for ti in p.tracks_of(sheet_id, TrackKind::Video) {
+        let clips = p.tracks(sheet_id).at(ti).clips;
         for (at, k) in clips.placed().enumerate() {
             let x0 = scale.xf(k.start).max(inner.left());
             let x1 = scale.xf(k.end()).min(inner.right());
@@ -237,14 +251,14 @@ fn paint_thumbnails(painter: &Painter, bar: Rect, p: &Project, total_frames: f64
             }
         }
     }
-    for (rect, color) in thin_clips(inner, &scale, p, assets) {
+    for (rect, color) in thin_clips(inner, &scale, p, sheet_id, assets) {
         painter.rect_filled(rect, CornerRadius::ZERO, color);
     }
 }
 
-fn topmost_video_at(p: &Project, frame: i64) -> Option<&Clip> {
-    for ti in p.tracks_of(TrackKind::Video).into_iter().rev() {
-        let track = p.tracks().at(ti);
+fn topmost_video_at<'a>(p: &'a Project, sheet_id: &SheetId, frame: i64) -> Option<&'a Clip> {
+    for ti in p.tracks_of(sheet_id, TrackKind::Video).into_iter().rev() {
+        let track = p.tracks(sheet_id).at(ti);
         let c = track.clips.under(frame).filter(|c| c.video && c.enabled);
         if c.is_some() {
             return c;
@@ -253,7 +267,14 @@ fn topmost_video_at(p: &Project, frame: i64) -> Option<&Clip> {
     None
 }
 
-fn paint_filmstrip(painter: &Painter, bar: Rect, p: &Project, total_frames: f64, assets: &Assets) {
+fn paint_filmstrip(
+    painter: &Painter,
+    bar: Rect,
+    p: &Project,
+    sheet_id: &SheetId,
+    total_frames: f64,
+    assets: &Assets,
+) {
     let inner = bar.shrink2(vec2(1.0, 2.0));
     if inner.height() < 4.0 {
         return;
@@ -272,7 +293,7 @@ fn paint_filmstrip(painter: &Painter, bar: Rect, p: &Project, total_frames: f64,
         let w = tile_w.min(inner.right() - x);
         let cell = Rect::from_min_size(pos2(x, inner.top()), vec2(w, tile_h));
         let frame = scale.frame(x).floor().max(0.0) as i64;
-        if let Some(c) = topmost_video_at(p, frame) {
+        if let Some(c) = topmost_video_at(p, sheet_id, frame) {
             let color = clip_bar_color(c, assets);
             painter.rect_filled(cell, CornerRadius::ZERO, color);
             let offline = assets.missing.contains(c.media().unwrap_or_default())
@@ -320,12 +341,14 @@ impl Workspace {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn horizontal_scrollbar(
         &mut self,
         ui: &egui::Ui,
         (bar, content): (Rect, Rect),
         scale: &Scale,
         p: &Project,
+        sheet_id: &SheetId,
         playhead: f64,
         assets: &Assets,
     ) {
@@ -334,7 +357,14 @@ impl Workspace {
             return;
         }
         let mode = self.timeline.options.scrollbar_mode;
-        let geo = geometry(bar, content, scale, p.end(), playhead, p.fps().as_f64());
+        let geo = geometry(
+            bar,
+            content,
+            scale,
+            p.end(sheet_id),
+            playhead,
+            p.fps().as_f64(),
+        );
         let id = ui.scope_id().with("timeline-h-scrollbar");
         let resp = ui.interact(bar, id, Sense::click_and_drag());
         let left_handle = Rect::from_min_max(
@@ -380,7 +410,7 @@ impl Workspace {
                 let visible = geo.view_end - geo.view_start;
                 let start_view =
                     (target - visible * 0.5).clamp(0.0, (geo.total_frames - visible).max(0.0));
-                self.scroll_to_view_start(start_view, visible, p.end());
+                self.scroll_to_view_start(start_view, visible, p.end(sheet_id));
                 Grab::Thumb {
                     start_x: press.x,
                     start_view,
@@ -403,7 +433,7 @@ impl Workspace {
                         * geo.total_frames;
                     let max_start = (geo.total_frames - visible).max(0.0);
                     let next = (start_view + delta).clamp(0.0, max_start);
-                    self.scroll_to_view_start(next, visible, p.end());
+                    self.scroll_to_view_start(next, visible, p.end(sheet_id));
                 }
                 Grab::LeftEdge { anchor_end } => {
                     let target_start = bar_frame_at(bar, geo.total_frames, pos.x);
@@ -436,7 +466,7 @@ impl Workspace {
                     bar_frame_at(bar, geo.total_frames, pos.x)
                 };
             let next = (target - visible * 0.5).clamp(0.0, (geo.total_frames - visible).max(0.0));
-            self.scroll_to_view_start(next, visible, p.end());
+            self.scroll_to_view_start(next, visible, p.end(sheet_id));
         }
         if resp.drag_stopped() {
             if matches!(held, Some(Grab::LeftEdge { .. } | Grab::RightEdge { .. })) {
@@ -469,10 +499,10 @@ impl Workspace {
             ScrollbarMode::Thumbnail | ScrollbarMode::Filmstrip => {
                 match mode {
                     ScrollbarMode::Thumbnail => {
-                        paint_thumbnails(&painter, bar, p, geo.total_frames, assets);
+                        paint_thumbnails(&painter, bar, p, sheet_id, geo.total_frames, assets);
                     }
                     ScrollbarMode::Filmstrip => {
-                        paint_filmstrip(&painter, bar, p, geo.total_frames, assets);
+                        paint_filmstrip(&painter, bar, p, sheet_id, geo.total_frames, assets);
                     }
                     ScrollbarMode::Standard => {}
                 }

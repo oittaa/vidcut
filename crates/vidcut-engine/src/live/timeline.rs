@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use vidcut_project::model::SheetId;
 
 use vidcut_plan::render::ducking::{self, Measured, Unmeasured};
 use vidcut_plan::render::{self, AudioPiece, RenderPlan, Sound, VideoPiece};
@@ -62,6 +63,7 @@ pub(super) fn lengthen(plan: &mut RenderPlan, frames: i64) {
 
 pub(super) struct Heard {
     pub(super) project: Project,
+    pub(super) sheet: SheetId,
     pub(super) end: i64,
     pub(super) tail: i64,
     ducks: DuckKept,
@@ -70,10 +72,17 @@ pub(super) struct Heard {
 }
 
 impl Heard {
-    pub(super) fn of(project: Project, tail: i64, ducks: DuckKept, tx: Sender<Msg>) -> Self {
+    pub(super) fn of(
+        sheet_id: &SheetId,
+        project: Project,
+        tail: i64,
+        ducks: DuckKept,
+        tx: Sender<Msg>,
+    ) -> Self {
         Self {
-            end: project.end(),
+            end: project.end(sheet_id),
             project,
+            sheet: sheet_id.clone(),
             tail,
             ducks,
             tx,
@@ -82,8 +91,8 @@ impl Heard {
     }
 
     fn make(&self) -> Arc<Sound> {
-        let p = &self.project;
-        let (mut plan, lanes) = match render::flatten_sound(p, 0, self.end) {
+        let (p, sheet_id) = (&self.project, &self.sheet);
+        let (mut plan, lanes) = match render::flatten_sound(p, sheet_id, 0, self.end) {
             Ok(sound) => (Arc::unwrap_or_clone(sound.plan), sound.lanes),
             Err(e) => {
                 let _ = self.tx.send(Msg::SoundFailed(e.message));
@@ -122,7 +131,7 @@ pub(super) struct Shown {
 impl player::Timeline for Shown {
     fn pictures(&self, frame: i64) -> Result<RenderPlan> {
         let (p, end) = (&self.project, self.end);
-        let near = render::stretch(p, end, frame.min(end - 1))?;
+        let near = render::stretch(p, &self.heard.sheet, end, frame.min(end - 1))?;
         let frames: i64 = near.pieces.iter().map(VideoPiece::frames).sum();
         let mut plan = RenderPlan {
             frames,

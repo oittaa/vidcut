@@ -5,6 +5,7 @@ use eframe::egui::{
 use serde_json::json;
 use vidcut_commands::ViewerMode;
 use vidcut_project::model::Project;
+use vidcut_project::model::SheetId;
 use vidcut_project::time::{Rational, rescale};
 
 use crate::bridge::PlayerId;
@@ -63,8 +64,13 @@ impl Workspace {
             .unwrap_or(self.snap.timeline.position)
     }
 
-    fn sync_rows_at(&self, p: &Project, at: i64) -> vidcut_project::Result<Vec<SyncRow>> {
-        ask().sync_rows(p, &self.snap.pool.bin, at)
+    fn sync_rows_at(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        at: i64,
+    ) -> vidcut_project::Result<Vec<SyncRow>> {
+        ask().sync_rows(p, sheet_id, &self.snap.pool.bin, at)
     }
 
     pub(crate) fn sync_tick(&mut self) {
@@ -132,7 +138,7 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn sync_numbers(&mut self, ctx: &egui::Context) {
+    pub(crate) fn sync_numbers(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         if self.desk.left != LeftTab::SyncBin {
             return;
         }
@@ -144,7 +150,7 @@ impl Workspace {
         let (Some(number), Some(p)) = (number, self.project_shared()) else {
             return;
         };
-        let rows = self.sync_rows_at(&p, self.sync_at());
+        let rows = self.sync_rows_at(&p, sheet_id, self.sync_at());
         match rows {
             Ok(rows) => {
                 if let Some(row) = rows.get(number) {
@@ -168,7 +174,7 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn sync_grid(&mut self, ui: &mut egui::Ui, area: Rect) {
+    pub(crate) fn sync_grid(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, area: Rect) {
         let Some(p) = self.shown_project() else {
             return;
         };
@@ -179,7 +185,7 @@ impl Workspace {
             0.0
         };
         let rows = self
-            .sync_rows_at(&p, self.sync_at())
+            .sync_rows_at(&p, sheet_id, self.sync_at())
             .map_err(|e| e.message)
             .and_then(|rows| {
                 if rows.is_empty() {
@@ -223,11 +229,11 @@ impl Workspace {
             }
         }
         ui.add_space(4.0);
-        self.clip_edge_hint(ui);
-        self.transport(ui, PlayerId::Timeline, None);
+        self.clip_edge_hint(sheet_id, ui);
+        self.transport(sheet_id, ui, PlayerId::Timeline, None);
     }
 
-    pub(super) fn sync_bin_panel(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn sync_bin_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         self.pool.hover = None;
         self.pool.focus = false;
         let Some(p) = self.project_shared() else {
@@ -244,7 +250,7 @@ impl Workspace {
         let height = (ui.available_height() - self.pool.buttons).max(0.0);
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-        match self.sync_rows_at(&p, at) {
+        match self.sync_rows_at(&p, sheet_id, at) {
             Ok(rows) if rows.is_empty() => {
                 inside.label(dim("No Files in This Bin"));
             }
@@ -255,7 +261,7 @@ impl Workspace {
         }
         let top = ui.cursor().top();
         ui.separator();
-        self.edit_buttons(ui);
+        self.edit_buttons(sheet_id, ui);
         let buttons = ui.cursor().top() - top;
         if (buttons - self.pool.buttons).abs() > 0.5 {
             self.pool.buttons = buttons;

@@ -15,6 +15,7 @@ use crate::bridge;
 use std::ops::Range;
 use std::sync::Arc;
 use vidcut_commands::GuiPanel;
+use vidcut_project::model::SheetId;
 
 use eframe::egui::{
     self, Color32, CornerRadius, Pos2, Rangef, Rect, RichText, Sense, Stroke, UiBuilder, Vec2,
@@ -142,10 +143,10 @@ fn can_expand(p: &Project, id: &str) -> bool {
     p.clip_mattes(id).next().is_some() || p.media(id).is_some_and(|m| m.info.audio.len() > 1)
 }
 
-fn media_usage(p: &Project) -> std::collections::HashMap<String, usize> {
+fn media_usage(p: &Project, sheet_id: &SheetId) -> std::collections::HashMap<String, usize> {
     let mut counts = std::collections::HashMap::new();
     let mut seen_links: std::collections::HashSet<(u32, String)> = std::collections::HashSet::new();
-    for track in p.tracks() {
+    for track in p.tracks(sheet_id) {
         for clip in track.every_clip() {
             if clip.media().is_none() {
                 continue;
@@ -166,6 +167,7 @@ fn media_usage(p: &Project) -> std::collections::HashMap<String, usize> {
 impl BinsUi {
     fn usage_map(
         &mut self,
+        sheet_id: &SheetId,
         project: &Arc<Project>,
     ) -> Arc<std::collections::HashMap<String, usize>> {
         let tl_id = project.timeline().map_or("", |t| t.id.as_str());
@@ -175,7 +177,7 @@ impl BinsUi {
         {
             return Arc::clone(counts);
         }
-        let counts = Arc::new(media_usage(project));
+        let counts = Arc::new(media_usage(project, sheet_id));
         self.usage = Some((project.clone(), tl_id.to_string(), Arc::clone(&counts)));
         counts
     }
@@ -713,7 +715,7 @@ impl Workspace {
             }
     }
 
-    pub(crate) fn pool_panel(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn pool_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         profiling::function_scope!();
         if self.pool.focus {
             let top = ui.max_rect();
@@ -882,7 +884,7 @@ impl Workspace {
                             ui.close();
                         }
                         if ui.button("Create New Timeline…").clicked() {
-                            self.open_new_timeline();
+                            self.open_new_timeline(sheet_id);
                             ui.close();
                         }
                         if ui.button("Import Media…").clicked() {
@@ -901,8 +903,8 @@ impl Workspace {
                 }
                 let mut items = false;
                 if let Some(p) = project {
-                    items = self.pooled_timelines(ui, p, &view.bin);
-                    items |= self.pooled_compounds(ui, p, &view.bin);
+                    items = self.pooled_timelines(ui, p, sheet_id, &view.bin);
+                    items |= self.pooled_compounds(ui, p, sheet_id, &view.bin);
                 }
                 if folders.is_empty() && media.is_empty() && !items {
                     ui.add_space(20.0);
@@ -927,10 +929,10 @@ impl Workspace {
                 }
                 let Some(p) = project else { return };
                 match snap.pool.view {
-                    PoolMode::Thumbnail => self.grid(ui, viewport, p, &folders, &media),
-                    PoolMode::Filmstrip => self.strips(ui, viewport, p, &folders, &media),
-                    PoolMode::List => self.list(ui, viewport, p, &folders, &media),
-                    PoolMode::Metadata => self.cards(ui, viewport, p, &folders, &media),
+                    PoolMode::Thumbnail => self.grid(ui, viewport, p, sheet_id, &folders, &media),
+                    PoolMode::Filmstrip => self.strips(ui, viewport, p, sheet_id, &folders, &media),
+                    PoolMode::List => self.list(ui, viewport, p, sheet_id, &folders, &media),
+                    PoolMode::Metadata => self.cards(ui, viewport, p, sheet_id, &folders, &media),
                 }
                 self.pool_box(ui, &background, &media);
             });
@@ -939,7 +941,7 @@ impl Workspace {
         }
         let top = ui.cursor().top();
         ui.separator();
-        self.edit_buttons(ui);
+        self.edit_buttons(sheet_id, ui);
         let buttons = ui.cursor().top() - top;
         if (buttons - self.pool.buttons).abs() > 0.5 {
             self.pool.buttons = buttons;
@@ -951,7 +953,13 @@ impl Workspace {
         }
     }
 
-    fn pooled_compounds(&mut self, ui: &mut egui::Ui, p: &Project, bin: &str) -> bool {
+    fn pooled_compounds(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
+        bin: &str,
+    ) -> bool {
         let needle = self.pool.search.to_lowercase();
         let shown: Vec<_> = p
             .pool_compounds()
@@ -1043,7 +1051,8 @@ impl Workspace {
                     && let Some(press) = r.ctx.input(|i| i.pointer.press_origin())
                 {
                     self.pool.compound_click = None;
-                    let (a, b) = lookup::compound::host_span(p, k, lookup::compound::marked(p, k));
+                    let (a, b) =
+                        lookup::compound::host_span(p, k, lookup::compound::marked(p, sheet_id, k));
                     self.timeline
                         .start_compound_drag((&k.id, false), &k.name, b - a, press);
                 }
@@ -1058,7 +1067,7 @@ impl Workspace {
                     }
                     if ui.button("Create Timeline Using Selected Clips…").clicked() {
                         let clips = self.selected_timeline_sources(Some(("compound", &k.id)));
-                        self.open_new_timeline_with(clips);
+                        self.open_new_timeline_with(sheet_id, clips);
                         ui.close();
                     }
                     ui.separator();
@@ -1340,6 +1349,7 @@ impl Workspace {
         ui: &mut egui::Ui,
         viewport: Rect,
         p: &Project,
+        sheet_id: &SheetId,
         folders: &[String],
         media: &[&Media],
     ) {
@@ -1359,7 +1369,7 @@ impl Workspace {
                 let rect = place(k);
                 match k.checked_sub(folders.len()) {
                     None => self.folder_tile(ui, rect, p, &folders[k]),
-                    Some(i) => self.tile(ui, rect, media[i]),
+                    Some(i) => self.tile(sheet_id, ui, rect, media[i]),
                 }
             }
         }
@@ -1384,11 +1394,12 @@ impl Workspace {
         ui: &mut egui::Ui,
         viewport: Rect,
         p: &Project,
+        sheet_id: &SheetId,
         folders: &[String],
         media: &[&Media],
     ) {
         for b in folders {
-            self.folder_row(ui, p, b);
+            self.folder_row(ui, p, sheet_id, b);
         }
         let origin = ui.cursor().min;
         let size = vec2(ui.available_width(), STRIP_HEIGHT + HEADER);
@@ -1398,7 +1409,7 @@ impl Workspace {
             |i: usize| Rect::from_min_size(origin + vec2(0.0, i as f32 * (size.y + gap)), size);
         let visible = shown(viewport.y_range(), top, size.y + gap, media.len());
         for i in visible.clone() {
-            self.filmstrip(ui, place(i), media[i]);
+            self.filmstrip(sheet_id, ui, place(i), media[i]);
             self.pool_thumbs(media[i], true);
         }
         for i in shown(
@@ -1450,11 +1461,11 @@ impl Workspace {
         self.bin_interaction(&resp, path);
     }
 
-    fn folder_row(&mut self, ui: &mut egui::Ui, p: &Project, path: &str) {
+    fn folder_row(&mut self, ui: &mut egui::Ui, p: &Project, sheet_id: &SheetId, path: &str) {
         let count = p.pool_media().filter(|m| within(&m.bin, path)).count();
         let used = self
             .project_shared()
-            .map(|proj| self.pool.bins.usage_map(&proj))
+            .map(|proj| self.pool.bins.usage_map(sheet_id, &proj))
             .unwrap_or_default();
         let used_clips: usize = p
             .pool_media()
@@ -1622,11 +1633,12 @@ impl Workspace {
         ui: &mut egui::Ui,
         viewport: Rect,
         p: &Project,
+        sheet_id: &SheetId,
         folders: &[String],
         media: &[&Media],
     ) {
         for b in folders {
-            self.folder_row(ui, p, b);
+            self.folder_row(ui, p, sheet_id, b);
         }
         let origin = ui.cursor().min;
         let top = origin.y - ui.max_rect().top();
@@ -1670,7 +1682,7 @@ impl Workspace {
                     continue;
                 }
                 for i in cells {
-                    self.card(ui, place(i), media[first + i]);
+                    self.card(sheet_id, ui, place(i), media[first + i]);
                     seen.push(media[first + i]);
                 }
             }
@@ -1684,7 +1696,7 @@ impl Workspace {
         }
     }
 
-    fn card(&mut self, ui: &mut egui::Ui, rect: Rect, m: &Media) {
+    fn card(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, rect: Rect, m: &Media) {
         let resp = ui.interact(
             rect,
             ui.scope_id().with(("media", &m.id)),
@@ -1738,10 +1750,10 @@ impl Workspace {
                 row(CARD_LINES[2], &[name, note(&m.comment)]);
             }
         }
-        self.media_interaction(&resp, m);
+        self.media_interaction(sheet_id, &resp, m);
     }
 
-    fn tile(&mut self, ui: &mut egui::Ui, rect: Rect, m: &Media) {
+    fn tile(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, rect: Rect, m: &Media) {
         let resp = ui.interact(
             rect,
             ui.scope_id().with(("media", &m.id)),
@@ -1776,7 +1788,7 @@ impl Workspace {
             second,
             theme::colors().text_dim,
         );
-        self.media_interaction(&resp, m);
+        self.media_interaction(sheet_id, &resp, m);
         if resp.hovered() || ui.rect_contains_pointer(picture) {
             let at = Rect::from_min_size(
                 picture.right_bottom() + vec2(-40.0, -22.0),
@@ -1791,7 +1803,7 @@ impl Workspace {
         }
     }
 
-    fn filmstrip(&mut self, ui: &mut egui::Ui, rect: Rect, m: &Media) {
+    fn filmstrip(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, rect: Rect, m: &Media) {
         let width = rect.width();
         let resp = ui.interact(
             rect,
@@ -1868,7 +1880,7 @@ impl Workspace {
         marks(&painter, film, self.project(), m, frames, hovered_frame);
         self.outline(&painter, film, m);
         self.badges(&painter, film, m);
-        self.media_interaction(&resp, m);
+        self.media_interaction(sheet_id, &resp, m);
     }
 
     fn pool_picture(
@@ -2041,13 +2053,14 @@ impl Workspace {
         ui: &mut egui::Ui,
         viewport: Rect,
         p: &Project,
+        sheet_id: &SheetId,
         folders: &[String],
         media: &[&Media],
     ) {
         let Some(project) = self.project_shared() else {
             return;
         };
-        let usage = self.pool.bins.usage_map(&project);
+        let usage = self.pool.bins.usage_map(sheet_id, &project);
         let (bin, search) = (self.snap.pool.bin.clone(), self.pool.search.clone());
         let sort = (self.snap.pool.sort, self.snap.pool.descending);
         let open_now = self.pool.bins.open.clone();
@@ -2123,7 +2136,9 @@ impl Workspace {
                     .max_rect(cell)
                     .layout(egui::Layout::left_to_right(egui::Align::Center));
                 let rect = ui
-                    .scope_builder(builder, |ui| self.list_cell(ui, p, row, c, &usage))
+                    .scope_builder(builder, |ui| {
+                        self.list_cell(ui, p, sheet_id, row, c, &usage)
+                    })
                     .response
                     .rect;
                 measured.columns[c] = measured.columns[c].max(rect.width());
@@ -2152,6 +2167,7 @@ impl Workspace {
         &mut self,
         ui: &mut egui::Ui,
         p: &Project,
+        sheet_id: &SheetId,
         row: ListRow,
         c: usize,
         usage: &std::collections::HashMap<String, usize>,
@@ -2211,7 +2227,7 @@ impl Workspace {
                     ui.label("");
                 }
             },
-            ListRow::Media(m) => self.media_cell(ui, m, c, usage),
+            ListRow::Media(m) => self.media_cell(sheet_id, ui, m, c, usage),
             ListRow::AudioStream(m, s) => self.stream_cell(ui, p, m, s, c),
         }
     }
@@ -2255,6 +2271,7 @@ impl Workspace {
 
     fn media_cell(
         &mut self,
+        sheet_id: &SheetId,
         ui: &mut egui::Ui,
         m: &Media,
         c: usize,
@@ -2293,7 +2310,7 @@ impl Workspace {
                         }
                     }
                     let resp = ui.selectable_label(selected, name).interact(Sense::drag());
-                    self.media_interaction(&resp, m);
+                    self.media_interaction(sheet_id, &resp, m);
                 });
             }
             1 => {
@@ -2393,7 +2410,7 @@ impl Workspace {
         }
     }
 
-    fn media_interaction(&mut self, resp: &egui::Response, m: &Media) {
+    fn media_interaction(&mut self, sheet_id: &SheetId, resp: &egui::Response, m: &Media) {
         if resp.hovered() {
             self.pool.hovered_media = Some(m.id.clone());
         }
@@ -2497,7 +2514,7 @@ impl Workspace {
                     ui.close();
                 }
                 ui.separator();
-                self.pool_item_menu(ui, m);
+                self.pool_item_menu(sheet_id, ui, m);
                 return;
             }
             if m.subtitles.is_some() {
@@ -2513,7 +2530,7 @@ impl Workspace {
                     ui.close();
                 }
                 ui.separator();
-                self.pool_item_menu(ui, m);
+                self.pool_item_menu(sheet_id, ui, m);
                 return;
             }
             if m.matte.as_ref().is_some_and(|x| x.of.is_some()) {
@@ -2539,7 +2556,7 @@ impl Workspace {
                 && ui.button("Create Timeline Using Selected Clips…").clicked()
             {
                 let clips = self.selected_timeline_sources(Some(("media", &m.id)));
-                self.open_new_timeline_with(clips);
+                self.open_new_timeline_with(sheet_id, clips);
                 ui.close();
             }
             if m.matte.is_none()
@@ -2634,7 +2651,7 @@ impl Workspace {
                 ui.close();
             }
             ui.separator();
-            self.pool_item_menu(ui, m);
+            self.pool_item_menu(sheet_id, ui, m);
         });
     }
 
@@ -2696,7 +2713,7 @@ impl Workspace {
         }
     }
 
-    fn pool_item_menu(&mut self, ui: &mut egui::Ui, m: &Media) {
+    fn pool_item_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, m: &Media) {
         let ids = if self.snap.selection.media.contains(&m.id) {
             self.snap.selection.media.clone()
         } else {
@@ -2800,7 +2817,7 @@ impl Workspace {
                 }
             });
             if let Some(params) = put {
-                self.set_upscale(&ids, params);
+                self.set_upscale(sheet_id, &ids, params);
             }
         }
         if let Some(p) = self.project_shared() {
@@ -2906,7 +2923,7 @@ impl Workspace {
         }
     }
 
-    fn edit_buttons(&mut self, ui: &mut egui::Ui) {
+    fn edit_buttons(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let spare = ui.available_width() - EDIT_ICONS * (EDIT_ICON + EDIT_ICON_GAP);
             let spacing = ui.spacing_mut();
@@ -2927,28 +2944,32 @@ impl Workspace {
             ];
             for (glyph, name, method) in buttons {
                 if edit_icon(ui, glyph, name) {
-                    self.edit_function(method);
+                    self.edit_function(sheet_id, method);
                 }
             }
             if edit_icon(ui, icon::CLOSE_UP, "Close Up") {
-                self.close_up();
+                self.close_up(sheet_id);
             }
             if edit_icon(ui, icon::PLACE_ON_TOP, "Place On Top") {
-                self.edit_function("edit.place_on_top");
+                self.edit_function(sheet_id, "edit.place_on_top");
             }
             if edit_icon(ui, icon::SOURCE_OVERWRITE, "Source Overwrite") {
                 if self.desk.left == LeftTab::SyncBin && self.snap.viewer == ViewerMode::SourceClip
                 {
                     self.sync_overwrite(ui.ctx());
                 } else {
-                    self.edit_function("edit.source_overwrite");
+                    self.edit_function(sheet_id, "edit.source_overwrite");
                 }
             }
             let at = self.snap.timeline.position;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if edit_icon(ui, icon::SMOOTH_CUT, "Smooth Cut") {
                     let smooth = json!({ "type": "smooth_cut" });
-                    self.send_asking("edit.dissolve", json!({ "at": at, "transition": smooth }));
+                    self.send_asking(
+                        sheet_id,
+                        "edit.dissolve",
+                        json!({ "at": at, "transition": smooth }),
+                    );
                 }
                 if edit_icon(ui, icon::DISSOLVE, "Dissolve") {
                     self.send("edit.dissolve", json!({ "at": at }));
@@ -2969,8 +2990,11 @@ impl Workspace {
                 }
                 None if sources[0]["compound"].is_string() => {
                     let shown = self.project().zip(self.snap.open_compound()).map(|(p, k)| {
-                        let (a, b) =
-                            lookup::compound::host_span(p, k, lookup::compound::marked(p, k));
+                        let (a, b) = lookup::compound::host_span(
+                            p,
+                            k,
+                            lookup::compound::marked(p, sheet_id, k),
+                        );
                         (k.name.clone(), b - a)
                     });
                     let (name, len) = shown.unwrap_or_default();
@@ -3009,15 +3033,15 @@ impl Workspace {
         ui.label(dim(text).small());
     }
 
-    pub(crate) fn left_content(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn left_content(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         profiling::function_scope!();
         self.pool.bins.area = None;
         match self.desk.left {
-            LeftTab::Pool => self.pool_panel(ui),
-            LeftTab::SyncBin => self.sync_bin_panel(ui),
+            LeftTab::Pool => self.pool_panel(sheet_id, ui),
+            LeftTab::SyncBin => self.sync_bin_panel(sheet_id, ui),
             LeftTab::Transitions => {
                 self.pool.focus = false;
-                self.transitions_panel(ui);
+                self.transitions_panel(sheet_id, ui);
             }
             LeftTab::Titles => {
                 self.pool.focus = false;
@@ -3025,15 +3049,15 @@ impl Workspace {
             }
             LeftTab::Effects => {
                 self.pool.focus = false;
-                self.effects_panel(ui);
+                self.effects_panel(sheet_id, ui);
             }
             LeftTab::Inspector => {
                 self.pool.focus = false;
-                self.inspector_panel(ui);
+                self.inspector_panel(sheet_id, ui);
             }
             LeftTab::Keyframes => {
                 self.pool.focus = false;
-                self.keyframe_panel(ui);
+                self.keyframe_panel(sheet_id, ui);
             }
             LeftTab::Hidden => self.pool.pool_gone(ui.ctx()),
         }
@@ -3368,21 +3392,21 @@ mod tests {
     #[test]
     fn media_usage_counts_active_timeline_clips() {
         let mut p = Project::new(vidcut_project::model::Settings::default());
-        p.tracks_mut().clips_mut(0).push(
+        p.tracks_mut(&p.open_sheet()).clips_mut(0).push(
             serde_json::from_value(json!({
                 "id": "c1", "media": "m1", "start": 0, "duration": 24,
                 "source_in": 0, "video": true, "enabled": true
             }))
             .unwrap(),
         );
-        p.tracks_mut().clips_mut(0).push(
+        p.tracks_mut(&p.open_sheet()).clips_mut(0).push(
             serde_json::from_value(json!({
                 "id": "c2", "media": "m1", "start": 24, "duration": 24,
                 "source_in": 0, "video": true, "enabled": true
             }))
             .unwrap(),
         );
-        let usage = media_usage(&p);
+        let usage = media_usage(&p, &p.open_sheet());
         assert_eq!(usage.get("m1"), Some(&2));
         assert_eq!(usage.get("m2"), None);
     }

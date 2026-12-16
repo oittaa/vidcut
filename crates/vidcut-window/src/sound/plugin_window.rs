@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
+use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, RichText};
 use serde_json::json;
@@ -381,14 +382,14 @@ impl PluginDialog {
         matches!(self.target, PluginTarget::Clip { .. })
     }
 
-    fn current<'a>(&self, p: &'a Project) -> Option<&'a AudioPlugin> {
+    fn current<'a>(&self, p: &'a Project, sheet_id: &SheetId) -> Option<&'a AudioPlugin> {
         match &self.target {
             PluginTarget::Clip { clip, index } => p
-                .clip(*clip)
+                .clip(sheet_id, *clip)
                 .and_then(|c| c.audio.as_ref())
                 .and_then(|a| a.plugins.get(*index)),
             PluginTarget::Insert { track, n } => p
-                .track(track)
+                .track(sheet_id, track)
                 .map(|t| t.head.inserts.as_slice())
                 .or_else(|| p.stored_bus(track).map(|b| b.inserts.as_slice()))
                 .and_then(|list| n.checked_sub(1).and_then(|k| list.get(k)))
@@ -501,7 +502,9 @@ impl Workspace {
         native: Option<bool>,
     ) -> Result<(), String> {
         let p = self.project_shared().ok_or("Open a project first")?;
-        let c = p.clip(clip).ok_or_else(|| format!("no clip {clip}"))?;
+        let c = p
+            .clip(&p.open_sheet(), clip)
+            .ok_or_else(|| format!("no clip {clip}"))?;
         let plug = c
             .audio
             .as_ref()
@@ -519,8 +522,10 @@ impl Workspace {
             return Ok(());
         }
         let rate = p.flat_settings().sample_rate.max(8_000);
-        let ch = (p.find_clip(clip))
-            .map_or(2, |(ti, _)| p.tracks().at(ti).format.channels() as u16)
+        let ch = (p.find_clip(&p.open_sheet(), clip))
+            .map_or(2, |(ti, _)| {
+                p.tracks(&p.open_sheet()).at(ti).format.channels() as u16
+            })
             .max(1);
         self.sound.plugin = Some(PluginDialog::open(
             target,
@@ -534,11 +539,14 @@ impl Workspace {
         Ok(())
     }
 
-    pub(crate) fn plugin_window(&mut self, ctx: &egui::Context) {
+    pub(crate) fn plugin_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let Some(mut d) = self.sound.plugin.take() else {
             return;
         };
-        let Some(latest) = self.project_shared().and_then(|p| d.current(&p).cloned()) else {
+        let Some(latest) = self
+            .project_shared()
+            .and_then(|p| d.current(&p, sheet_id).cloned())
+        else {
             return;
         };
         if !d.same_plugin(&latest) {

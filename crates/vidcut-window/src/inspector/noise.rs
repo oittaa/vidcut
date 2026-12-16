@@ -1,5 +1,6 @@
 use eframe::egui;
 use serde_json::{Value, json};
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{ClipId, NoiseReduction};
 use vidcut_project::noise_reduction::{
     self, ATTACK_MS, DRY_WET, FREQUENCY_SMOOTHING, LEVEL_DB, RATIO, SENSITIVITY_DB, THRESHOLD_DB,
@@ -60,9 +61,9 @@ fn number(
 }
 
 impl Workspace {
-    pub(super) fn open_noise(&mut self, clips: Vec<ClipId>) {
+    pub(super) fn open_noise(&mut self, sheet_id: &SheetId, clips: Vec<ClipId>) {
         let stored = self.project_shared().and_then(|p| {
-            let clip = p.clip(*clips.first()?)?;
+            let clip = p.clip(sheet_id, *clips.first()?)?;
             clip.audio.as_ref()?.noise_reduction
         });
         let settings = stored.unwrap_or_else(noise_reduction::first);
@@ -70,11 +71,11 @@ impl Workspace {
             .open_noise_with(Applies::Clips(clips), settings);
     }
 
-    pub(crate) fn noise_window(&mut self, ctx: &egui::Context) {
+    pub(crate) fn noise_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let Some(mut d) = self.inspector.noise.take() else {
             return;
         };
-        if d.applies.gone(self.project_shared().as_deref()) {
+        if d.applies.gone(sheet_id, self.project_shared().as_deref()) {
             return;
         }
         let (mut open, mut done, mut apply) = (true, false, false);

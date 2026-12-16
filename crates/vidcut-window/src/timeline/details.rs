@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use vidcut_project::model::SheetId;
 
 use eframe::egui::{Align2, Color32, CornerRadius, Painter, Rect, Stroke, StrokeKind, pos2, vec2};
 use vidcut_project::model::{Clip, Media, Project, Speed, Title};
@@ -46,7 +47,13 @@ pub(super) struct Placed<'a> {
 }
 
 impl Detail {
-    pub(super) fn of(p: &Project, c: &Clip, assets: &Assets<'_>, texts: &mut Texts) -> Self {
+    pub(super) fn of(
+        p: &Project,
+        sheet_id: &SheetId,
+        c: &Clip,
+        assets: &Assets<'_>,
+        texts: &mut Texts,
+    ) -> Self {
         use egui_phosphor::regular::{CHAT_TEXT, FILM_STRIP, SQUARES_FOUR, STACK};
         let media = assets.pool.get(c.media().unwrap_or_default());
         let compound = p.clip_played(c);
@@ -75,7 +82,7 @@ impl Detail {
         let lead: String = badges.clone().map(|b| format!("{b} ")).collect();
         let second = p.fps().as_f64().round().max(1.0) as i64;
         let length = format!("{}:{:02}", c.duration / second, c.duration % second);
-        let late = lookup::linked::offset(p, c).map(|d| late_text(d, p.fps()));
+        let late = lookup::linked::offset(p, sheet_id, c).map(|d| late_text(d, p.fps()));
         let mut effects = |names: Vec<String>| {
             let listed = format!("fx {}", names.join(", "));
             (!names.is_empty()).then(|| texts.of(SMALL, &listed))

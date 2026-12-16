@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::path::Path;
+use vidcut_project::model::SheetId;
 
 use serde_json::{Value, json};
 
@@ -26,23 +27,25 @@ use vidcut_project::lookup;
 
 fn own_pictures(
     p: &Project,
+    sheet_id: &SheetId,
     track: Option<&str>,
     range: Option<&RangeSpec>,
     playhead: Option<i64>,
     shown: impl Fn(&Clip) -> Option<(&'static str, Value)>,
 ) -> Result<Value> {
     let (a, b) = match range {
-        Some(r) => ctx(p, playhead).range(r)?,
+        Some(r) => ctx(p, sheet_id, playhead).range(r)?,
         None => (0, i64::MAX),
     };
     if let Some(id) = track
-        && p.track(id).is_none_or(|t| t.kind != TrackKind::Video)
+        && p.track(sheet_id, id)
+            .is_none_or(|t| t.kind != TrackKind::Video)
     {
         return Err(Error::not_found(format!("no video track {id}")));
     }
     let mut rows = Vec::new();
     for t in p
-        .tracks()
+        .tracks(sheet_id)
         .iter()
         .filter(|t| track.is_none_or(|id| *id == t.id))
     {
@@ -86,7 +89,8 @@ pub(crate) fn query(
     playhead: Option<i64>,
     dry_run: bool,
 ) -> Result<Value> {
-    let swapped = ops::layers::swapped(p, request)?;
+    let sheet_id = &p.open_sheet();
+    let swapped = ops::layers::swapped(p, sheet_id, request)?;
     let p = swapped.as_ref().unwrap_or(p);
     let tc = |f: i64| p.timecode(f);
     Ok(match request {
@@ -97,13 +101,13 @@ pub(crate) fn query(
             "rev": p.rev,
             "settings": p.settings,
             "media": p.pool_media().count(),
-            "clips": p.tracks().every_clip().count(),
-            "tracks": p.tracks().iter().map(|t| &t.head.id).collect::<Vec<_>>(),
-            "duration": p.end(),
-            "duration_tc": tc(p.end()),
-            "marks": p.marks(),
-            "markers": p.markers().len(),
-            "subtitles": p.subtitles().iter().map(|t| json!({
+            "clips": p.tracks(sheet_id).every_clip().count(),
+            "tracks": p.tracks(sheet_id).iter().map(|t| &t.head.id).collect::<Vec<_>>(),
+            "duration": p.end(sheet_id),
+            "duration_tc": tc(p.end(sheet_id)),
+            "marks": p.marks(sheet_id),
+            "markers": p.markers(sheet_id).len(),
+            "subtitles": p.subtitles(sheet_id).iter().map(|t| json!({
                 "track": t.id, "name": t.display_name(), "cues": t.cues.len(), "shown": t.shown,
             })).collect::<Vec<_>>(),
             "bins": p.bins,
@@ -155,11 +159,12 @@ pub(crate) fn query(
         }
         Request::Timeline(TimelineCommand::MulticamRows { bin, at }) => {
             let at = match at {
-                Some(t) => Some(resolve(p, t, playhead)?),
+                Some(t) => Some(resolve(p, sheet_id, t, playhead)?),
                 None => playhead,
             };
             json!(vidcut_edit::multicam::sync_rows(
                 p,
+                sheet_id,
                 bin.as_deref().unwrap_or_default(),
                 need(at, "at")?
             )?)
@@ -173,7 +178,7 @@ pub(crate) fn query(
             let pooled = p
                 .pool_compounds()
                 .filter(|k| p.compound_files(*k).contains(&media.as_str()));
-            let users = p.clips_using(media).map(|c| json!(c.id));
+            let users = p.clips_using(sheet_id, media).map(|c| json!(c.id));
             let timelines = p.timelines_using(media).map(|t| json!(t.id));
             v["used_by"] = json!(
                 users
@@ -189,20 +194,20 @@ pub(crate) fn query(
         }
         Request::Timeline(TimelineCommand::TimelineGet { range }) => {
             let (a, b) = match range {
-                Some(r) => ctx(p, playhead).range(r)?,
-                None => (0, p.end()),
+                Some(r) => ctx(p, sheet_id, playhead).range(r)?,
+                None => (0, p.end(sheet_id)),
             };
-            timeline_json(p, a, b)
+            timeline_json(p, sheet_id, a, b)
         }
         Request::Timeline(TimelineCommand::TimelineAt { at }) => {
-            let at = resolve(p, at, playhead)?;
+            let at = resolve(p, sheet_id, at, playhead)?;
             let items: Vec<Value> = p
-                .tracks()
+                .tracks(sheet_id)
                 .iter()
                 .flat_map(|t| t.rows().map(move |row| (t, row)))
                 .filter_map(|(t, row)| Some((t, row.under(at)?)))
                 .map(|(t, c)| {
-                    let mut v = clip_json(p, c, p.clip_media(c), &t.id);
+                    let mut v = clip_json(p, sheet_id, c, p.clip_media(c), &t.id);
                     v["source_frame"] = json!(c.source_at(at));
                     if lookup::motion::takes(c) {
                         let clock = vidcut_project::pace::FileClock::of(p, c);
@@ -216,9 +221,9 @@ pub(crate) fn query(
         Request::Picture(PictureCommand::KeyframesList { clips }) => {
             let ids = clips
                 .as_ref()
-                .map(|c| resolve_holders(p, &c.to_vec(), playhead))
+                .map(|c| resolve_holders(p, sheet_id, &c.to_vec(), playhead))
                 .transpose()?;
-            ops::keyframes::list(p, ids.as_deref())?
+            ops::keyframes::list(p, sheet_id, ids.as_deref())?
         }
         Request::Sound(SoundCommand::AutomationCopy {
             track,
@@ -226,22 +231,22 @@ pub(crate) fn query(
             at,
             range,
         }) => {
-            let pick = automation_pick(p, playhead, at.as_ref(), range.as_ref())?;
-            let copied = ops::automation::copy(p, track, *param, &pick)?;
+            let pick = automation_pick(p, sheet_id, playhead, at.as_ref(), range.as_ref())?;
+            let copied = ops::automation::copy(p, sheet_id, track, *param, &pick)?;
             let mut out = copied.reply("automation");
             out["track"] = json!(track);
             out
         }
         Request::Picture(PictureCommand::KeyframesCopy { clip, keys }) => {
-            let id = resolve_holder(p, clip, playhead)?;
-            let picks = ops::keyframes::chosen(p, &id, keys.as_deref())?;
-            let mut out = ops::keyframes::copy(p, &id, &picks)?.reply("keyframes");
+            let id = resolve_holder(p, sheet_id, clip, playhead)?;
+            let picks = ops::keyframes::chosen(p, sheet_id, &id, keys.as_deref())?;
+            let mut out = ops::keyframes::copy(p, sheet_id, &id, &picks)?.reply("keyframes");
             out["clip"] = json!(id);
             out
         }
         Request::Timeline(TimelineCommand::TimelineEditPoints {}) => {
             let points = p
-                .track(vidcut_project::model::MAIN)
+                .track(sheet_id, vidcut_project::model::MAIN)
                 .map(|t| t.edit_points())
                 .unwrap_or_default();
             json!(
@@ -252,7 +257,7 @@ pub(crate) fn query(
             )
         }
         Request::Timeline(TimelineCommand::TrackList {}) => json!(
-            p.tracks()
+            p.tracks(sheet_id)
                 .iter()
                 .map(|t| {
                     let mut v = json!({
@@ -302,7 +307,7 @@ pub(crate) fn query(
                     }
                     v
                 })
-                .chain(p.subtitles().iter().map(|t| {
+                .chain(p.subtitles(sheet_id).iter().map(|t| {
                     json!({
                         "id": t.id, "kind": "subtitle", "cues": t.cues.len(),
                         "locked": t.locked, "shown": t.shown, "name": t.display_name(),
@@ -311,10 +316,10 @@ pub(crate) fn query(
                 }))
                 .collect::<Vec<_>>()
         ),
-        Request::Sound(SoundCommand::BusList {}) => lookup::buses::list(p),
-        Request::Sound(SoundCommand::VcaList {}) => ops::vcas::list(p),
+        Request::Sound(SoundCommand::BusList {}) => lookup::buses::list(p, sheet_id),
+        Request::Sound(SoundCommand::VcaList {}) => ops::vcas::list(p, sheet_id),
         Request::Sound(SoundCommand::AutomationList { track }) => {
-            ops::automation::list(p, track.as_deref())?
+            ops::automation::list(p, sheet_id, track.as_deref())?
         }
         Request::Media(MediaCommand::BinsList {}) => json!(p.bins),
         Request::Timeline(TimelineCommand::TimelineList {}) => ops::timelines::list(p),
@@ -323,8 +328,8 @@ pub(crate) fn query(
         }) => ops::render::list(p),
         Request::Color(ColorCommand::GradeCopy { target, node }) => match node {
             Some(n) => {
-                let of = target_of(p, target, playhead)?;
-                lookup::grade::copy(p, &of, *n)?.reply("settings")
+                let of = target_of(p, sheet_id, target, playhead)?;
+                lookup::grade::copy(p, sheet_id, &of, *n)?.reply("settings")
             }
             None => {
                 let r = match (&target.clip, target.timeline, target.layer, target.group) {
@@ -335,8 +340,8 @@ pub(crate) fn query(
                         ));
                     }
                 };
-                let id = resolve_clip(p, r, playhead)?;
-                let mut out = ops::grade::copy_whole(p, id)?.reply("grade");
+                let id = resolve_clip(p, sheet_id, r, playhead)?;
+                let mut out = ops::grade::copy_whole(p, sheet_id, id)?.reply("grade");
                 out["clip"] = json!(id);
                 out
             }
@@ -347,18 +352,21 @@ pub(crate) fn query(
             window,
             at,
         }) => {
-            let of = target_of(p, target, playhead)?;
-            let at = time_or_playhead(p, at.as_ref(), playhead)?;
-            json!({ "settings": ops::grade_windows::copy(p, &of, (*node, *window), at)? })
+            let of = target_of(p, sheet_id, target, playhead)?;
+            let at = time_or_playhead(p, sheet_id, at.as_ref(), playhead)?;
+            json!({ "settings": ops::grade_windows::copy(p, sheet_id, &of, (*node, *window), at)? })
         }
         Request::Media(MediaCommand::RawGet { clip }) => {
-            let id = raw_target(p, clip.as_ref(), playhead)?;
-            raw_get_clip(p, id)?
+            let id = raw_target(p, sheet_id, clip.as_ref(), playhead)?;
+            raw_get_clip(p, sheet_id, id)?
         }
         Request::Color(ColorCommand::GradeGet { target, at }) => {
-            let of = target_of(p, target, playhead)?;
-            let at = at.as_ref().map(|t| resolve(p, t, playhead)).transpose()?;
-            ops::grade::get(p, &of, at)?
+            let of = target_of(p, sheet_id, target, playhead)?;
+            let at = at
+                .as_ref()
+                .map(|t| resolve(p, sheet_id, t, playhead))
+                .transpose()?;
+            ops::grade::get(p, sheet_id, &of, at)?
         }
         Request::Color(ColorCommand::GalleryGet {}) => {
             let pg = env.load_powergrades()?;
@@ -395,44 +403,61 @@ pub(crate) fn query(
             let pg = env.load_powergrades()?;
             ops::gallery::albums(p, &pg)
         }
-        Request::Color(ColorCommand::ColorGroupGet {}) => ops::color_groups::get(p),
+        Request::Color(ColorCommand::ColorGroupGet {}) => ops::color_groups::get(p, sheet_id),
         Request::Color(ColorCommand::GalleryMemoryList {}) => {
             ops::gallery::memories(p, &env.stills_dir())
         }
         Request::Picture(PictureCommand::PictureGet { clip }) => {
-            let id = resolve_clip(p, clip, playhead)?;
-            ops::picture::get(p, id)?
+            let id = resolve_clip(p, sheet_id, clip, playhead)?;
+            ops::picture::get(p, sheet_id, id)?
         }
         Request::Picture(PictureCommand::MotionList { clips, at, samples }) => {
             let ids = clips
                 .as_ref()
-                .map(|c| resolve_clips(p, &c.to_vec(), playhead))
+                .map(|c| resolve_clips(p, sheet_id, &c.to_vec(), playhead))
                 .transpose()?;
-            let at = at.as_ref().map(|t| resolve(p, t, playhead)).transpose()?;
-            ops::motion::list(p, ids.as_deref(), at, *samples)?
+            let at = at
+                .as_ref()
+                .map(|t| resolve(p, sheet_id, t, playhead))
+                .transpose()?;
+            ops::motion::list(p, sheet_id, ids.as_deref(), at, *samples)?
         }
         Request::Picture(PictureCommand::TitlesList { track, range }) => {
             let title = |c: &Clip| Some(("title", json!(c.title()?)));
-            own_pictures(p, track.as_deref(), range.as_ref(), playhead, title)?
+            own_pictures(
+                p,
+                sheet_id,
+                track.as_deref(),
+                range.as_ref(),
+                playhead,
+                title,
+            )?
         }
         Request::Picture(PictureCommand::GeneratorsList { track, range }) => {
             let made = |c: &Clip| {
                 let g = c.generator()?;
                 Some(("generator", json!(vidcut_project::generators::shown(g))))
             };
-            own_pictures(p, track.as_deref(), range.as_ref(), playhead, made)?
+            own_pictures(
+                p,
+                sheet_id,
+                track.as_deref(),
+                range.as_ref(),
+                playhead,
+                made,
+            )?
         }
         Request::Subtitles(SubtitlesCommand::SubtitlesList { track, range }) => {
             let (a, b) = match range {
-                Some(r) => ctx(p, playhead).range(r)?,
+                Some(r) => ctx(p, sheet_id, playhead).range(r)?,
                 None => (0, i64::MAX),
             };
             let tracks: Vec<&vidcut_project::model::SubtitleTrack> = match track {
                 Some(id) => vec![
-                    p.subtitle_track(id)
+                    p.subtitle_track(sheet_id, id)
                         .ok_or_else(|| Error::not_found(format!("no subtitle track {id}")))?,
                 ],
-                None => p.subtitles().iter().collect(),
+                None => p.subtitles(sheet_id).iter().collect(),
             };
             json!(
                 tracks
@@ -488,7 +513,7 @@ pub(crate) fn query(
                     ));
                 }
                 let mut out = Vec::new();
-                for target in targets(p, media, clips, playhead, Needs::Words)? {
+                for target in targets(p, sheet_id, media, clips, playhead, Needs::Words)? {
                     let m = target.media(p)?;
                     let stream = match &target {
                         Target::Media(m) => match stream {
@@ -537,6 +562,7 @@ pub(crate) fn query(
                         .collect();
                     out.push(target.json(
                         p,
+                        sheet_id,
                         json!({
                             "media": m.id,
                             "stream": stream,
@@ -554,11 +580,11 @@ pub(crate) fn query(
                 }
                 return Ok(json!(out));
             }
-            let (a, b) = transcribed_range(p, range.as_ref(), playhead)?;
-            let heard = heard_tracks(p, tracks.as_deref())?;
+            let (a, b) = transcribed_range(p, sheet_id, range.as_ref(), playhead)?;
+            let heard = heard_tracks(p, sheet_id, tracks.as_deref())?;
             let asked = speech.to_asked();
             upload_check(&asked, &[((b - a) as f64 / p.fps().as_f64(), 1)], "The mix")?;
-            let speech = env.transcribe(&sound_plan(p, a, b, &heard)?, &asked)?;
+            let speech = env.transcribe(&sound_plan(p, sheet_id, a, b, &heard)?, &asked)?;
             let timed = transcript::spoken(&speech).map_err(Error::invalid)?;
             let tongue = filler_language(&None, &speech);
             let (fillers, fillers_from) = filler_words(p, env, tongue.as_deref());
@@ -587,7 +613,7 @@ pub(crate) fn query(
                 "words": words,
                 "from": a,
                 "to": b,
-                "heard": sounding(p, &heard),
+                "heard": sounding(p, sheet_id, &heard),
                 "model": speech.model,
                 "device": speech.device,
                 "language": speech.language,
@@ -611,9 +637,9 @@ pub(crate) fn query(
         }) => {
             let ti = match track {
                 Some(id) => p
-                    .subtitle_index(id)
+                    .subtitle_index(sheet_id, id)
                     .ok_or_else(|| Error::not_found(format!("no subtitle track {id}")))?,
-                None => lookup::subtitles::shown(p)?,
+                None => lookup::subtitles::shown(p, sheet_id)?,
             };
             let format = format
                 .or_else(|| vidcut_project::subtitles::format_of(out))
@@ -630,11 +656,12 @@ pub(crate) fn query(
                 )));
             }
             let span = match range {
-                Some(r) => ctx(p, playhead).range(r)?,
+                Some(r) => ctx(p, sheet_id, playhead).range(r)?,
                 None => (0, i64::MAX),
             };
-            let cues = vidcut_project::subtitles::collect(p, ti, span, timecode.unwrap_or(true));
-            let t = &p.subtitles()[ti];
+            let cues =
+                vidcut_project::subtitles::collect(p, sheet_id, ti, span, timecode.unwrap_or(true));
+            let t = &p.subtitles(sheet_id)[ti];
             let written = vidcut_project::subtitles::write(
                 &cues,
                 format,
@@ -664,7 +691,7 @@ pub(crate) fn query(
             layout,
             overwrite,
         }) => {
-            ops::index::check(p, filter, tracks)?;
+            ops::index::check(p, sheet_id, filter, tracks)?;
             if layout.is_some() && !columns.is_empty() {
                 return Err(Error::usage("give columns or layout, not both"));
             }
@@ -676,7 +703,7 @@ pub(crate) fn query(
                 ),
                 None => None,
             };
-            let rows = ops::index::rows(p, filter, tracks, &|m| env.present(m));
+            let rows = ops::index::rows(p, sheet_id, filter, tracks, &|m| env.present(m));
             if let Some(out) = out {
                 let sep = ops::index::separator(out)?;
                 if !overwrite && env.exists(out) {
@@ -710,7 +737,12 @@ pub(crate) fn query(
             if let Some(c) = color {
                 ops::check_marker_color(c)?;
             }
-            json!(lookup::index::marker_rows(p, color.as_deref(), true))
+            json!(lookup::index::marker_rows(
+                p,
+                sheet_id,
+                color.as_deref(),
+                true
+            ))
         }
         Request::Timeline(TimelineCommand::MarkersList {
             media: None,
@@ -722,7 +754,7 @@ pub(crate) fn query(
                 ops::check_marker_color(c)?;
             }
             let c = p
-                .tracks()
+                .tracks(sheet_id)
                 .iter()
                 .flat_map(|t| t.every_clip())
                 .find(|c| c.id == *clip_id)
@@ -749,7 +781,7 @@ pub(crate) fn query(
                 ops::check_marker_color(c)?;
             }
             json!(
-                p.markers()
+                p.markers(sheet_id)
                     .iter()
                     .filter(|k| color.as_deref().is_none_or(|want| k.color == want))
                     .map(|k| {
@@ -809,11 +841,12 @@ pub(crate) fn query(
                     out.display()
                 )));
             }
-            let rows = lookup::index::marker_rows(p, color.as_deref(), *clips);
+            let rows = lookup::index::marker_rows(p, sheet_id, color.as_deref(), *clips);
             if !dry_run {
-                let thumbs = env.marker_thumbs(p, &rows);
+                let thumbs = env.marker_thumbs(p, sheet_id, &rows);
                 let project_name = env.project_title().unwrap_or_else(|| "Untitled".into());
-                let pdf = ops::markers_pdf::render(p, &project_name, &rows, &thumbs, now_ms());
+                let pdf =
+                    ops::markers_pdf::render(p, sheet_id, &project_name, &rows, &thumbs, now_ms());
                 env.write_file(out, &pdf)?;
             }
             json!({ "out": out, "markers": rows.len() })
@@ -827,7 +860,7 @@ pub(crate) fn query(
                 }
                 v
             };
-            let mut out = pairs(p.marks(), &mark);
+            let mut out = pairs(p.marks(sheet_id), &mark);
             if let Some(media) = media {
                 let m = p
                     .pooled(media)
@@ -835,7 +868,7 @@ pub(crate) fn query(
                 let clip =
                     |f: Option<i64>| f.map(|f| json!({ "frame": f, "tc": p.clip_timecode(m, f) }));
                 out["source"] = pairs(&m.marks, &clip);
-                out["preview"] = match lookup::implied::implied(p, m, &m.marks) {
+                out["preview"] = match lookup::implied::implied(p, sheet_id, m, &m.marks) {
                     Some(i) => {
                         let (name, at) = match i {
                             lookup::implied::Implied::TimelineIn(f) => ("timeline_in", tc(f)),
@@ -867,22 +900,23 @@ pub(crate) fn query(
         }) => {
             let (src, at) = &shown_timeline(p, timeline.as_deref(), playhead)?;
             let at = *at;
+            let sheet_id = &src.open_sheet();
             match (clips, range, cues) {
                 (Some(clips), None, None) => {
-                    let ids = resolve_clips(src, &clips.to_vec(), at)?;
-                    let copied = lookup::copy_clips(src, &ids)?;
+                    let ids = resolve_clips(src, sheet_id, &clips.to_vec(), at)?;
+                    let copied = lookup::copy_clips(src, sheet_id, &ids)?;
                     let compounds = lookup::compound::copied_compounds(src, &copied);
                     copied_json(src, copied, compounds)
                 }
                 (None, Some(range), None) => {
-                    let (a, b) = ctx(src, at).range(range)?;
-                    let copied = ops::copy_range_on(src, a, b, *auto_select)?;
+                    let (a, b) = ctx(src, sheet_id, at).range(range)?;
+                    let copied = ops::copy_range_on(src, sheet_id, a, b, *auto_select)?;
                     let compounds = lookup::compound::copied_compounds(src, &copied);
                     copied_json(src, copied, compounds)
                 }
                 (None, None, Some(cues)) => {
-                    let ids = resolve_cues(src, &cues.to_vec(), at)?;
-                    lookup::subtitles::copy_cues(src, &ids)?.reply("cues")
+                    let ids = resolve_cues(src, sheet_id, &cues.to_vec(), at)?;
+                    lookup::subtitles::copy_cues(src, sheet_id, &ids)?.reply("cues")
                 }
                 _ => return Err(Error::usage("give `clips`, `range` or `cues`")),
             }
@@ -894,13 +928,14 @@ pub(crate) fn query(
         }) => {
             let (src, at) = &shown_timeline(p, timeline.as_deref(), playhead)?;
             let at = *at;
-            let c = ctx(src, at);
+            let sheet_id = &src.open_sheet();
+            let c = ctx(src, sheet_id, at);
             let mut resolved = Vec::with_capacity(ranges.len());
             for r in ranges {
                 let (a, b) = c.range(r)?;
                 resolved.push(vidcut_commands::FrameRange { start: a, end: b });
             }
-            let copied = ops::copy_ranges_on(src, &resolved, *auto_select)?;
+            let copied = ops::copy_ranges_on(src, sheet_id, &resolved, *auto_select)?;
             let compounds = lookup::compound::copied_compounds(src, &copied);
             copied_json(src, copied, compounds)
         }
@@ -912,7 +947,12 @@ pub(crate) fn query(
             )));
         }
         Request::Timeline(TimelineCommand::TimelineBoring { boring, jump }) => {
-            let (long, short) = analysis::boring(p, length(p, boring)?, length(p, jump)?);
+            let (long, short) = analysis::boring(
+                p,
+                sheet_id,
+                length(p, sheet_id, boring)?,
+                length(p, sheet_id, jump)?,
+            );
             let item = |c: &Clip| {
                 json!({
                     "clip": c.id, "start": c.start, "duration": c.duration,
@@ -935,10 +975,10 @@ pub(crate) fn query(
             download,
         }) => {
             let least = match (min, *detect) {
-                (Some(t), _) => length(p, t)?.max(1),
+                (Some(t), _) => length(p, sheet_id, t)?.max(1),
                 (None, Detect::Level) => analysis::SILENCE_MIN,
                 (None, Detect::Speech) => {
-                    length(p, &TimeSpec::Seconds(analysis::SPEECH_MIN))?.max(1)
+                    length(p, sheet_id, &TimeSpec::Seconds(analysis::SPEECH_MIN))?.max(1)
                 }
             };
             let settings = SilenceSettings {
@@ -947,11 +987,19 @@ pub(crate) fn query(
                 post_tail: 0,
                 min: least,
             };
-            let speech = speech_settings(p, *detect, *speech_threshold, min_speech)?;
+            let speech = speech_settings(p, sheet_id, *detect, *speech_threshold, min_speech)?;
             let mut out = Vec::new();
-            for target in targets(p, media, clips, playhead, Needs::Sound)? {
-                let ranges = silent_parts(p, env, &target, &settings, speech.as_ref(), *download)?;
-                out.push(target.json(p, json!({ "ranges": target.ranges(p, &ranges) })));
+            for target in targets(p, sheet_id, media, clips, playhead, Needs::Sound)? {
+                let ranges = silent_parts(
+                    p,
+                    sheet_id,
+                    env,
+                    &target,
+                    &settings,
+                    speech.as_ref(),
+                    *download,
+                )?;
+                out.push(target.json(p, sheet_id, json!({ "ranges": target.ranges(p, &ranges) })));
             }
             json!(out)
         }
@@ -961,12 +1009,12 @@ pub(crate) fn query(
             threshold,
         }) => {
             let mut out = Vec::new();
-            for target in targets(p, media, clips, playhead, Needs::Picture)? {
+            for target in targets(p, sheet_id, media, clips, playhead, Needs::Picture)? {
                 let cuts: Vec<Value> = scene_cuts(p, env, &target, *threshold)?
                     .into_iter()
                     .map(|(f, score)| json!({ "frame": f, "tc": target.tc(p, f), "score": score }))
                     .collect();
-                out.push(target.json(p, json!({ "cuts": cuts })));
+                out.push(target.json(p, sheet_id, json!({ "cuts": cuts })));
             }
             json!(out)
         }
@@ -976,21 +1024,21 @@ pub(crate) fn query(
             share,
             min,
         }) => {
-            let min = length(p, min)?.max(1);
+            let min = length(p, sheet_id, min)?.max(1);
             let mut out = Vec::new();
-            for target in targets(p, media, clips, playhead, Needs::Picture)? {
+            for target in targets(p, sheet_id, media, clips, playhead, Needs::Picture)? {
                 let m = target.media(p)?;
                 let stats = env.picture_stats(m)?;
                 let ranges = analysis::joined(&target.spans(p)?, |span| {
                     analysis::black_parts(span, &stats, *share, min)
                 });
-                out.push(target.json(p, json!({ "ranges": target.ranges(p, &ranges) })));
+                out.push(target.json(p, sheet_id, json!({ "ranges": target.ranges(p, &ranges) })));
             }
             json!(out)
         }
         Request::Media(MediaCommand::AnalyzeLoudness { range }) => {
-            let (a, b) = measured_range(p, playhead, range.as_ref())?;
-            let mut plan = vidcut_plan::render::flatten(p, a, b)?;
+            let (a, b) = measured_range(p, sheet_id, playhead, range.as_ref())?;
+            let mut plan = vidcut_plan::render::flatten(p, sheet_id, a, b)?;
             vidcut_plan::render::ducking::hear_with(&mut plan, p, env, false)?;
             let l = env.loudness(&plan)?;
             json!({
@@ -1001,9 +1049,14 @@ pub(crate) fn query(
             })
         }
         Request::Media(MediaCommand::AnalyzeDucking { track, range, duck }) => {
-            let (a, b) = measured_range(p, playhead, range.as_ref())?;
-            let d = vidcut_project::duck::patched(p, track, &duck.clone().unwrap_or_default())?;
-            let g = vidcut_plan::render::ducking::graph(p, track, &d, (a, b), env)?;
+            let (a, b) = measured_range(p, sheet_id, playhead, range.as_ref())?;
+            let d = vidcut_project::duck::patched(
+                p,
+                sheet_id,
+                track,
+                &duck.clone().unwrap_or_default(),
+            )?;
+            let g = vidcut_plan::render::ducking::graph(p, sheet_id, track, &d, (a, b), env)?;
             json!({
                 "track": track, "from": a, "to": b, "from_tc": tc(a), "to_tc": tc(b),
                 "per_second": vidcut_plan::render::ducking::GRAPH_POINTS_PER_SECOND,
@@ -1073,7 +1126,7 @@ pub(crate) fn query(
                     .unwrap_or_else(vidcut_project::dynamics::first)
             } else {
                 let t = p
-                    .track(target)
+                    .track(sheet_id, target)
                     .ok_or_else(|| Error::not_found(format!("no track or bus {target}")))?;
                 if !t.has_sound() {
                     return Err(Error::invalid(format!(
@@ -1295,7 +1348,7 @@ pub(crate) fn query(
                     }
                 }
             }
-            for c in p.subtitles().iter().flat_map(|t| t.cues.iter()) {
+            for c in p.subtitles(sheet_id).iter().flat_map(|t| t.cues.iter()) {
                 let Some(person) = &c.speaker else { continue };
                 match people.iter_mut().find(|(k, ..)| k == person) {
                     Some((_, _, _, cues, _, _)) => *cues += 1,
@@ -1363,14 +1416,15 @@ pub(crate) fn query(
 
 pub(super) fn measured_range(
     p: &Project,
+    sheet_id: &SheetId,
     playhead: Option<i64>,
     range: Option<&vidcut_project::time::RangeSpec>,
 ) -> Result<(i64, i64)> {
     let (a, b) = match range {
-        Some(r) => ctx(p, playhead).range(r)?,
-        None => match (p.marks().mark_in, p.marks().mark_out) {
+        Some(r) => ctx(p, sheet_id, playhead).range(r)?,
+        None => match (p.marks(sheet_id).mark_in, p.marks(sheet_id).mark_out) {
             (Some(a), Some(b)) => (a, b),
-            _ => (0, p.end()),
+            _ => (0, p.end(sheet_id)),
         },
     };
     if b <= a {
@@ -1515,7 +1569,13 @@ pub(super) fn media_json(p: &Project, m: &Media, env: &dyn Env, proxies: &Path) 
     v
 }
 
-pub(crate) fn clip_json(p: &Project, c: &Clip, media: Option<&Media>, track: &str) -> Value {
+pub(crate) fn clip_json(
+    p: &Project,
+    sheet_id: &SheetId,
+    c: &Clip,
+    media: Option<&Media>,
+    track: &str,
+) -> Value {
     let mut v = json!({
         "type": "clip",
         "id": c.id,
@@ -1535,7 +1595,7 @@ pub(crate) fn clip_json(p: &Project, c: &Clip, media: Option<&Media>, track: &st
     if let Some(link) = c.link {
         v["link"] = json!(link);
     }
-    if let Some(sync) = lookup::linked::offset(p, c) {
+    if let Some(sync) = lookup::linked::offset(p, sheet_id, c) {
         v["sync"] = json!(sync);
     }
     if let Some(color) = c.shown_color(media) {
@@ -1597,10 +1657,10 @@ pub(crate) fn clip_json(p: &Project, c: &Clip, media: Option<&Media>, track: &st
     v
 }
 
-pub(super) fn timeline_json(p: &Project, a: i64, b: i64) -> Value {
+pub(super) fn timeline_json(p: &Project, sheet_id: &SheetId, a: i64, b: i64) -> Value {
     let fps = p.fps();
     let tracks: Vec<Value> = p
-        .tracks()
+        .tracks(sheet_id)
         .iter()
         .map(|t| {
             let mut items = Vec::new();
@@ -1612,7 +1672,7 @@ pub(super) fn timeline_json(p: &Project, a: i64, b: i64) -> Value {
                         "start_tc": p.timecode(gs), "end_tc": p.timecode(ge) }));
                 }
                 if c.end() > a && c.start < b {
-                    items.push(clip_json(p, c, p.clip_media(c), &t.id));
+                    items.push(clip_json(p, sheet_id, c, p.clip_media(c), &t.id));
                 }
                 at = c.end();
             }
@@ -1622,7 +1682,7 @@ pub(super) fn timeline_json(p: &Project, a: i64, b: i64) -> Value {
                 let shown = |c: &&Clip| c.end() > a && c.start < b;
                 let layer = |row: Clips<'_>| -> Vec<Value> {
                     (row.iter().filter(shown))
-                        .map(|c| clip_json(p, c, p.clip_media(c), &t.id))
+                        .map(|c| clip_json(p, sheet_id, c, p.clip_media(c), &t.id))
                         .collect()
                 };
                 v["layers"] = json!(t.over().map(layer).collect::<Vec<_>>());
@@ -1690,10 +1750,10 @@ pub(super) fn timeline_json(p: &Project, a: i64, b: i64) -> Value {
         "fps": fps.to_string(),
         "start": a,
         "end": b,
-        "duration": p.end(),
-        "duration_tc": p.timecode(p.end()),
-        "marks": p.marks(),
-        "markers": p.markers(),
+        "duration": p.end(sheet_id),
+        "duration_tc": p.timecode(p.end(sheet_id)),
+        "marks": p.marks(sheet_id),
+        "markers": p.markers(sheet_id),
     });
     v["tracks"] = Value::Array(tracks);
     if !p.compound_path.is_empty() {

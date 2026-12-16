@@ -25,12 +25,18 @@ use vidcut_project::lookup;
 
 impl Live {
     pub(super) fn models_missing(&self, request: &Request) -> vidcut_core::editor::Models {
+        let sheet_id = &self.sheet();
         let Some(open) = self.project.as_ref() else {
             return Default::default();
         };
         let playhead = Some(self.player.position(TIMELINE));
-        let after =
-            vidcut_core::editor::models_after(open.project(), request, &AvEnv::new(), playhead);
+        let after = vidcut_core::editor::models_after(
+            open.project(),
+            sheet_id,
+            request,
+            &AvEnv::new(),
+            playhead,
+        );
         let (retimes, upscalers) = after.unwrap_or_default();
         let dir = dirs::models();
         (
@@ -66,6 +72,7 @@ impl Live {
     }
 
     pub(super) fn duck_measure(&self, envelope: &Envelope) -> Option<Measure> {
+        let sheet_id = &self.sheet();
         let p = self.project.as_ref()?.project();
         let Request::Timeline(TimelineCommand::TrackSet {
             track,
@@ -78,7 +85,7 @@ impl Live {
         else {
             return None;
         };
-        let d = vidcut_project::duck::patched(p, track, set).ok()?;
+        let d = vidcut_project::duck::patched(p, sheet_id, track, set).ok()?;
         let isolate = lookup::isolation_runs(*voice_isolation_on, *voice_isolation)
             && *download
             && !vidcut_ai::isolate::needed(&dirs::models()).is_empty();
@@ -86,7 +93,7 @@ impl Live {
         let kept = self.duck_kept.lock();
         let kept = kept.unwrap_or_else(PoisonError::into_inner);
         let needed: Vec<(vidcut_project::model::Media, u32)> = match d.on {
-            true => vidcut_plan::render::ducking::sounds(p, track, &d)
+            true => vidcut_plan::render::ducking::sounds(p, sheet_id, track, &d)
                 .ok()?
                 .into_iter()
                 .filter(|(m, _)| !self.missing.contains(&m.id))
@@ -121,6 +128,7 @@ impl Live {
     }
 
     pub(super) fn loudness_measure(&self, envelope: &Envelope) -> Option<Measure> {
+        let sheet_id = &self.sheet();
         let p = self.project.as_ref()?.project();
         let Request::Edit(EditCommand::ClipNormalize { clips, .. }) = &envelope.request else {
             return None;
@@ -129,8 +137,8 @@ impl Live {
         let plans: Vec<_> = clips
             .to_vec()
             .iter()
-            .filter_map(|r| resolve_clip(p, r, playhead).ok())
-            .filter_map(|id| vidcut_plan::render::sound_alone(p, id).ok())
+            .filter_map(|r| resolve_clip(p, sheet_id, r, playhead).ok())
+            .filter_map(|id| vidcut_plan::render::sound_alone(p, sheet_id, id).ok())
             .collect();
         if plans.is_empty() {
             return None;
@@ -145,14 +153,17 @@ impl Live {
     }
 
     pub(super) fn measuring(&self, envelope: &Envelope) -> Option<Measure> {
+        let sheet_id = &self.sheet();
         let p = self.project.as_ref()?.project();
         let playhead = Some(self.player.position(TIMELINE));
         if let Request::Picture(PictureCommand::MotionFind { .. })
         | Request::Edit(EditCommand::EditCloseUp { .. }) = &envelope.request
         {
-            let mut looks = vidcut_core::editor::subject_looks(p, &envelope.request, playhead);
+            let mut looks =
+                vidcut_core::editor::subject_looks(p, sheet_id, &envelope.request, playhead);
             looks.extend(vidcut_core::editor::close_up_looks(
                 p,
+                sheet_id,
                 &envelope.request,
                 playhead,
             ));
@@ -164,7 +175,8 @@ impl Live {
             }));
         }
         if let Request::Timeline(TimelineCommand::MulticamSmartSwitch { .. }) = &envelope.request {
-            let looks = vidcut_core::editor::smart_switch_looks(p, &envelope.request, playhead);
+            let looks =
+                vidcut_core::editor::smart_switch_looks(p, sheet_id, &envelope.request, playhead);
             if looks.envelopes.is_empty() && looks.faces.is_empty() {
                 return None;
             }
@@ -187,7 +199,7 @@ impl Live {
             }));
         }
         if let Request::Color(ColorCommand::GalleryGrab { .. }) = &envelope.request {
-            let looks = vidcut_core::editor::still_looks(p, &envelope.request, playhead);
+            let looks = vidcut_core::editor::still_looks(p, sheet_id, &envelope.request, playhead);
             if looks.is_empty() {
                 return None;
             }
@@ -204,8 +216,13 @@ impl Live {
         if let Request::Color(ColorCommand::GradeAutoColor { .. }) = &envelope.request {
             let use_legacy =
                 crate::preferences::load().is_ok_and(|p| p.color.use_legacy_auto_color);
-            let looks =
-                vidcut_core::editor::auto_color_looks(p, &envelope.request, playhead, use_legacy);
+            let looks = vidcut_core::editor::auto_color_looks(
+                p,
+                sheet_id,
+                &envelope.request,
+                playhead,
+                use_legacy,
+            );
             if looks.is_empty() {
                 return None;
             }
@@ -225,7 +242,8 @@ impl Live {
                 pts.push(*p0);
             }
             pts.extend_from_slice(places);
-            let looks = vidcut_core::editor::qualifier_pick_looks(p, &envelope.request, playhead);
+            let looks =
+                vidcut_core::editor::qualifier_pick_looks(p, sheet_id, &envelope.request, playhead);
             if looks.is_empty() || pts.is_empty() {
                 return None;
             }
@@ -243,7 +261,7 @@ impl Live {
             | ColorCommand::GradeMaskClear { .. },
         ) = &envelope.request
         {
-            let looks = vidcut_core::editor::mask_looks(p, &envelope.request, playhead);
+            let looks = vidcut_core::editor::mask_looks(p, sheet_id, &envelope.request, playhead);
             if looks.is_empty() {
                 return None;
             }
@@ -256,7 +274,7 @@ impl Live {
             }));
         }
         if let Request::Color(ColorCommand::GradeMaskRetrack { download }) = &envelope.request {
-            let (_, looks) = vidcut_core::editor::mask_retrack_looks(p, *download);
+            let (_, looks) = vidcut_core::editor::mask_retrack_looks(p, sheet_id, *download);
             if looks.is_empty() {
                 return None;
             }
@@ -269,7 +287,8 @@ impl Live {
             }));
         }
         if let Request::Color(ColorCommand::GradeMaskTrack { .. }) = &envelope.request {
-            let looks = vidcut_core::editor::mask_track_looks(p, &envelope.request, playhead);
+            let looks =
+                vidcut_core::editor::mask_track_looks(p, sheet_id, &envelope.request, playhead);
             if looks.is_empty() {
                 return None;
             }
@@ -282,7 +301,8 @@ impl Live {
             }));
         }
         if let Request::Picture(PictureCommand::PictureStabilize { .. }) = &envelope.request {
-            let looks = vidcut_core::editor::stabilize_looks(p, &envelope.request, playhead);
+            let looks =
+                vidcut_core::editor::stabilize_looks(p, sheet_id, &envelope.request, playhead);
             if looks.is_empty() {
                 return None;
             }
@@ -295,7 +315,7 @@ impl Live {
             }));
         }
         if let Request::Picture(PictureCommand::PictureAnalyzeLens { .. }) = &envelope.request {
-            let looks = vidcut_core::editor::lens_looks(p, &envelope.request, playhead);
+            let looks = vidcut_core::editor::lens_looks(p, sheet_id, &envelope.request, playhead);
             if looks.is_empty() {
                 return None;
             }
@@ -309,7 +329,8 @@ impl Live {
         }
         if let Request::Picture(PictureCommand::PictureReframe { .. }) = &envelope.request {
             use vidcut_core::editor::ReframeLook;
-            let looks = vidcut_core::editor::reframe_looks(p, &envelope.request, playhead);
+            let looks =
+                vidcut_core::editor::reframe_looks(p, sheet_id, &envelope.request, playhead);
             if looks.is_empty() {
                 return None;
             }
@@ -336,7 +357,7 @@ impl Live {
             }));
         }
         if let Request::Picture(PictureCommand::MotionTrack { .. }) = &envelope.request {
-            let looks = vidcut_core::editor::track_looks(p, &envelope.request, playhead);
+            let looks = vidcut_core::editor::track_looks(p, sheet_id, &envelope.request, playhead);
             return Some(Box::new(move || {
                 let env = AvEnv::new();
                 let found = looks.iter().map(|(media, plan, follow, download)| {
@@ -347,7 +368,8 @@ impl Live {
             }));
         }
         if let Request::Color(ColorCommand::GradeWindowTrackRun { .. }) = &envelope.request {
-            let looks = vidcut_core::editor::window_track_looks(p, &envelope.request, playhead);
+            let looks =
+                vidcut_core::editor::window_track_looks(p, sheet_id, &envelope.request, playhead);
             if looks.is_empty() {
                 return None;
             }
@@ -376,7 +398,7 @@ impl Live {
             Request::Edit(EditCommand::EditRippleDeleteWords {
                 words, quiet: true, ..
             }) => {
-                let context = p.time_context(playhead);
+                let context = p.time_context(sheet_id, playhead);
                 let spans: Vec<(i64, i64)> = words
                     .iter()
                     .filter_map(|w| {
@@ -387,9 +409,9 @@ impl Live {
                     })
                     .collect();
                 let near = p.fps().as_f64().round() as i64;
-                let solo = p.any_solo();
+                let solo = p.any_solo(sheet_id);
                 let clips = p
-                    .tracks()
+                    .tracks(sheet_id)
                     .iter()
                     .filter(|t| p.audible(*t, solo))
                     .flat_map(vidcut_project::model::TrackView::every_clip)
@@ -407,14 +429,16 @@ impl Live {
         let mut needed = Vec::new();
         for r in &clips {
             let c = match r {
-                ClipRef::Id(id) => p.any_clip(*id),
-                ClipRef::At(_) => resolve_clip(p, r, playhead).ok().and_then(|id| p.clip(id)),
+                ClipRef::Id(id) => p.any_clip(sheet_id, *id),
+                ClipRef::At(_) => resolve_clip(p, sheet_id, r, playhead)
+                    .ok()
+                    .and_then(|id| p.clip(sheet_id, id)),
             };
             let Some(c) = c else {
                 continue;
             };
             if sound {
-                let mix = vidcut_plan::render::sound_of_clip(p, c.id).ok()?;
+                let mix = vidcut_plan::render::sound_of_clip(p, sheet_id, c.id).ok()?;
                 let files = mix.files(p).into_iter();
                 needed.extend(files.map(|(m, stream)| (m.clone(), Some(stream))));
             } else if let Some(m) = p.clip_media(c).filter(|m| m.info.video.is_some()) {
@@ -435,6 +459,7 @@ impl Live {
     }
 
     pub(super) fn masks_first(&self, envelope: &Envelope) -> Option<Request> {
+        let sheet_id = &self.sheet();
         let picture = matches!(
             envelope.request,
             Request::Export(ExportCommand::ExportStart(_) | ExportCommand::RenderStart { .. })
@@ -444,19 +469,19 @@ impl Live {
         }
         let open = self.project.as_ref()?;
         let p = open.project();
-        if !vidcut_core::editor::masked(p) {
+        if !vidcut_core::editor::masked(p, sheet_id) {
             return None;
         }
         let proxies = AvEnv::for_project(open.store.path()).proxy_dir();
         match &envelope.request {
             Request::Export(ExportCommand::ExportStart(_)) => {
-                let context = p.time_context(Some(self.player.position(TIMELINE)));
+                let context = p.time_context(sheet_id, Some(self.player.position(TIMELINE)));
                 let Request::Export(ExportCommand::ExportStart(params)) =
                     bind_playhead(envelope.clone(), &context).request
                 else {
                     return None;
                 };
-                crate::session::masks_first(p, &proxies, std::iter::once((p, &params)))
+                crate::session::masks_first(p, sheet_id, &proxies, std::iter::once((p, &params)))
             }
             Request::Export(ExportCommand::RenderStart {
                 jobs,
@@ -467,13 +492,14 @@ impl Live {
                 let plan = crate::queue::plan(p, &proxies, jobs.as_deref(), *again, *replace);
                 let plan = plan.ok()?;
                 let exports = plan.render.iter().map(|j| (&j.project, &j.params));
-                crate::session::masks_first(p, &proxies, exports)
+                crate::session::masks_first(p, sheet_id, &proxies, exports)
             }
             _ => None,
         }
     }
 
     pub(super) fn track_first(&mut self, first: Request, then: Envelope, job: Job) {
+        let sheet_id = &self.sheet();
         let envelope = Envelope {
             request: first,
             if_rev: None,
@@ -489,7 +515,7 @@ impl Live {
             .unwrap_or(Value::Null);
         let method = envelope.request.method();
         let p = self.project.as_ref().map(|o| o.project());
-        let said = vidcut_core::describe::describe(&method, &params, p);
+        let said = vidcut_core::describe::describe(sheet_id, &method, &params, p);
         let first = Job {
             started: Instant::now(),
             method,
@@ -514,6 +540,7 @@ impl Live {
     }
 
     pub(super) fn start_export(&mut self, envelope: Envelope, job: Job) {
+        let sheet_id = &self.sheet();
         let Some(open) = &self.project else {
             return self.finish(job, Err(no_project()));
         };
@@ -521,7 +548,7 @@ impl Live {
         let project_path = open.store.path().to_path_buf();
         let context = open
             .project()
-            .time_context(Some(self.player.position(TIMELINE)));
+            .time_context(sheet_id, Some(self.player.position(TIMELINE)));
         let Request::Export(ExportCommand::ExportStart(mut params)) =
             bind_playhead(envelope, &context).request
         else {
@@ -579,6 +606,7 @@ impl Live {
     }
 
     pub(super) fn preview_vca(&mut self, vca: &str, volume_db: f64) -> Option<bool> {
+        let sheet_id = &self.sheet();
         use vidcut_project::automation::Param;
         use vidcut_project::model::Vca;
         let at = self.player.position(TIMELINE) as f64;
@@ -596,7 +624,7 @@ impl Live {
         let moved = volume_db - (own + above);
         let restored = !silent && moved.abs() < 1e-9;
         let under = |on: &Option<String>| Vca::under(vcas, on.as_deref(), vca);
-        let tracks: Vec<(String, f64)> = (p.tracks().iter())
+        let tracks: Vec<(String, f64)> = (p.tracks(sheet_id).iter())
             .filter(|t| under(&t.vca))
             .map(|t| {
                 let db = if silent {
@@ -767,6 +795,7 @@ impl Live {
             let mut rendered_clips = Vec::new();
             let result = crate::session::export_media(
                 &project,
+                &project.open_sheet(),
                 &project_path,
                 &params,
                 &mut crate::session::Hooks {
@@ -1050,7 +1079,9 @@ impl Live {
         let on_same = open.project().compound_path.is_empty()
             && open.project().open_id() == snapshot.open_id();
         let playhead = on_same.then(|| self.player.position(TIMELINE));
-        let resolved = snapshot.time_context(playhead).resolve(to)?;
+        let resolved = snapshot
+            .time_context(&snapshot.open_sheet(), playhead)
+            .resolve(to)?;
         let Some(j) = Arc::make_mut(&mut self.jobs)
             .iter_mut()
             .find(|j| j.id == id)
@@ -1272,9 +1303,10 @@ impl Live {
     }
 
     pub(super) fn summary(&self, job: &Job, result: &Result<Response>) -> String {
+        let sheet_id = &self.sheet();
         let said = job.said.clone().unwrap_or_else(|| {
             let project = self.project.as_ref().map(|o| o.project());
-            vidcut_core::describe::describe(&job.method, &job.params, project)
+            vidcut_core::describe::describe(sheet_id, &job.method, &job.params, project)
         });
         let steps = |key: &str| {
             result

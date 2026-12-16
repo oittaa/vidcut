@@ -3,18 +3,20 @@ use super::{Later, Refit, Tail, by_end, linked, tails_across, trim_tails};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::speed::{anchor, paced, speed_lead, speed_leads};
 use vidcut_project::lookup::{check_source, locate};
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{Clip, ClipId, ElasticWave, Project};
 use vidcut_project::renumber::Moved;
 
 pub(super) fn repace(
     p: &mut Project,
+    sheet_id: &SheetId,
     ids: &[ClipId],
     fit: Refit,
     edit: impl Fn(&Project, &Clip) -> Result<(Clip, String)>,
     keys: impl Fn(&Clip, &mut Clip),
 ) -> Result<()> {
     let group = |p: &Project, id: ClipId| -> Result<Vec<Clip>> {
-        let Some(old) = speed_lead(p, id) else {
+        let Some(old) = speed_lead(p, sheet_id, id) else {
             return Ok(Vec::new());
         };
         let (new, how) = edit(p, &old)?;
@@ -22,7 +24,7 @@ pub(super) fn repace(
             Refit::Keep => kept(new, c),
             _ => edges(&old, new, c),
         };
-        let mut forms = forms(p, (&old, new), range, &keys, &how)?;
+        let mut forms = forms(p, sheet_id, (&old, new), range, &keys, &how)?;
         if id != old.id
             && let Some(at) = forms.iter().position(|c| c.id == id)
         {
@@ -41,10 +43,10 @@ pub(super) fn repace(
             return Ok(None);
         };
         let mut form = own.remove(at);
-        let (ti, ci) = locate(p, id)?;
-        let was = p.tracks().at(ti).clips.at(ci).duration;
+        let (ti, ci) = locate(p, sheet_id, id)?;
+        let was = p.tracks(sheet_id).at(ti).clips.at(ci).duration;
         let by = std::mem::replace(&mut form.duration, was) - was;
-        *p.tracks_mut().clip_mut(ti, ci) = form;
+        *p.tracks_mut(sheet_id).clip_mut(ti, ci) = form;
         Ok(Some(Tail {
             id,
             by,
@@ -53,31 +55,33 @@ pub(super) fn repace(
         }))
     };
     let ripples = matches!(fit, Refit::Ripple | Refit::RippleAcross);
-    let leads = speed_leads(p, ids);
-    let anchors = leads.iter().filter_map(|&id| p.clip(id));
-    let anchors: Vec<_> = anchors.map(|c| anchor(p, c, ripples).id).collect();
-    let groups = by_end(p, &anchors)?;
+    let leads = speed_leads(p, sheet_id, ids);
+    let anchors = leads.iter().filter_map(|&id| p.clip(sheet_id, id));
+    let anchors: Vec<_> = anchors
+        .map(|c| anchor(p, sheet_id, c, ripples).id)
+        .collect();
+    let groups = by_end(p, sheet_id, &anchors)?;
     match fit {
         Refit::Keep | Refit::Overwrite => {
             for &id in groups.iter().flatten() {
                 for form in group(p, id)? {
-                    over(p, form)?;
+                    over(p, sheet_id, form)?;
                 }
             }
             Ok(())
         }
         Refit::Ripple => {
             let ids = groups.into_iter().flatten().collect();
-            trim_tails(p, ids, Some(true), tail)
+            trim_tails(p, sheet_id, ids, Some(true), tail)
         }
         Refit::RippleAcross => {
             let mut later = Later::default();
             for group in groups {
                 let tails = group.iter().filter_map(|&id| tail(p, id).transpose());
                 let tails = tails.collect::<Result<_>>()?;
-                tails_across(p, tails, &mut later)?;
+                tails_across(p, sheet_id, tails, &mut later)?;
             }
-            later.settle(p);
+            later.settle(p, sheet_id);
             Ok(())
         }
     }
@@ -89,6 +93,7 @@ pub(super) fn kept(_: &Clip, c: &Clip) -> (i64, i64) {
 
 pub(super) fn forms(
     p: &Project,
+    sheet_id: &SheetId,
     (old, new): (&Clip, Clip),
     range: impl Fn(&Clip, &Clip) -> (i64, i64),
     keys: impl Fn(&Clip, &mut Clip),
@@ -96,8 +101,8 @@ pub(super) fn forms(
 ) -> Result<Vec<Clip>> {
     let new = in_media(p, new, how)?;
     let mut forms = Vec::new();
-    for id in p.tied(old.id) {
-        let Some(c) = p.clip(id) else {
+    for id in p.tied(sheet_id, old.id) {
+        let Some(c) = p.clip(sheet_id, id) else {
             continue;
         };
         forms.push(match paced(p, c) {
@@ -112,11 +117,11 @@ pub(super) fn forms(
     Ok(forms)
 }
 
-pub(super) fn over(p: &mut Project, form: Clip) -> Result<()> {
-    let (ti, ci) = locate(p, form.id)?;
-    let track = p.tracks().at(ti).id.clone();
-    p.tracks_mut().clips_mut(ti).remove(ci);
-    linked::put(p, &track, form);
+pub(super) fn over(p: &mut Project, sheet_id: &SheetId, form: Clip) -> Result<()> {
+    let (ti, ci) = locate(p, sheet_id, form.id)?;
+    let track = p.tracks(sheet_id).at(ti).id.clone();
+    p.tracks_mut(sheet_id).clips_mut(ti).remove(ci);
+    linked::put(p, sheet_id, &track, form);
     Ok(())
 }
 

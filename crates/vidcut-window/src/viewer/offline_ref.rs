@@ -4,6 +4,7 @@ use eframe::egui::{
 };
 use serde_json::json;
 use vidcut_commands::{OfflineCompare, Page, ViewerMode};
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{Media, Project, WipeParams, WipeStyle};
 
 use crate::bridge::{CellLook, OfflineFrame, WipeSource};
@@ -217,11 +218,18 @@ impl Workspace {
         true
     }
 
-    pub(super) fn offline_body(&mut self, ui: &mut egui::Ui, area: Rect, id: PlayerId, idle: bool) {
+    pub(super) fn offline_body(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        area: Rect,
+        id: PlayerId,
+        idle: bool,
+    ) {
         self.offline_view(ui, area, idle);
         ui.add_space(4.0);
         self.offline_controls_row(ui);
-        self.transport(ui, id, None);
+        self.transport(sheet_id, ui, id, None);
     }
 
     pub(super) fn offline_view(&mut self, ui: &mut egui::Ui, area: Rect, idle: bool) {

@@ -35,10 +35,13 @@ fn style() -> SubtitleStyle {
 #[test]
 fn a_track_style_is_stored_in_canonical_form() {
     let mut p = Project::new(Settings::default());
-    let id = add_track(&mut p, None).unwrap();
+    let p_sheet = &p.open_sheet();
+    let id = add_track(&mut p, p_sheet, None).unwrap();
     let style = checked_style(&style()).unwrap();
+    let p_sheet = &p.open_sheet();
     set_track(
         &mut p,
+        p_sheet,
         &id,
         &TrackProps {
             style: Some(style),
@@ -47,7 +50,7 @@ fn a_track_style_is_stored_in_canonical_form() {
     )
     .unwrap();
     assert_eq!(
-        p.subtitles()[0].style,
+        p.subtitles(&p.open_sheet())[0].style,
         SubtitleStyle {
             font: Some("Arial".into()),
             size: Some(0.04),
@@ -114,10 +117,11 @@ fn an_outline_wider_than_sixteen_pixels_is_refused() {
 #[test]
 fn a_project_file_refuses_a_style_track_set_would_refuse() {
     let mut p = Project::new(Settings::default());
-    add_track(&mut p, None).unwrap();
-    p.subtitles_mut().unwrap()[0].style.size = Some(40.0);
+    let p_sheet = &p.open_sheet();
+    add_track(&mut p, p_sheet, None).unwrap();
+    p.subtitles_mut(&p.open_sheet()).unwrap()[0].style.size = Some(40.0);
     assert_eq!(
-        vidcut_edit::validate::violations(&p),
+        vidcut_edit::validate::violations(&p, &p.open_sheet()),
         vec![
             "S1: a subtitle size is a fraction of the picture height, from 1/1080 to 400/1080"
                 .to_string()
@@ -335,7 +339,7 @@ fn setting_one_cue_leaves_the_other_on_the_track_style() {
             "style": {"align": "left", "position": [0.25, 0.4], "size": 0.04}
         }),
     ));
-    let cues = &f.editor.project().subtitles()[0].cues;
+    let cues = &f.editor.project().subtitles(&f.sheet())[0].cues;
     assert_eq!(
         cues[0].style,
         Some(SubtitleStyle {
@@ -382,7 +386,7 @@ fn setting_one_word_leaves_the_other_on_the_cue_style() {
         "subtitles.set_word",
         json!({"cue": "q1", "word": 0, "style": {"color": "#ff0000", "size": 0.04}}),
     ));
-    let cue = &f.editor.project().subtitles()[0].cues[0];
+    let cue = &f.editor.project().subtitles(&f.sheet())[0].cues[0];
     assert_eq!(
         cue.words[0].style,
         Some(SubtitleStyle {
@@ -397,10 +401,25 @@ fn setting_one_word_leaves_the_other_on_the_cue_style() {
 #[test]
 fn a_bold_cue_stores_a_word_that_is_not_bold() {
     let mut p = Project::new(Settings::default());
-    add_track(&mut p, None).unwrap();
-    let id = add_cue(&mut p, 0, 0, None, Some(10), "one", None, Vec::new()).unwrap();
+    let p_sheet = &p.open_sheet();
+    add_track(&mut p, p_sheet, None).unwrap();
+    let p_sheet = &p.open_sheet();
+    let id = add_cue(
+        &mut p,
+        p_sheet,
+        0,
+        0,
+        None,
+        Some(10),
+        "one",
+        None,
+        Vec::new(),
+    )
+    .unwrap();
+    let p_sheet = &p.open_sheet();
     set_style(
         &mut p,
+        p_sheet,
         &id,
         SubtitleStyle {
             bold: Some(true),
@@ -408,8 +427,10 @@ fn a_bold_cue_stores_a_word_that_is_not_bold() {
         },
     )
     .unwrap();
+    let p_sheet = &p.open_sheet();
     set_word_style(
         &mut p,
+        p_sheet,
         &id,
         0,
         SubtitleStyle {
@@ -418,7 +439,7 @@ fn a_bold_cue_stores_a_word_that_is_not_bold() {
         },
     )
     .unwrap();
-    let cue = &p.subtitles()[0].cues[0];
+    let cue = &p.subtitles(&p.open_sheet())[0].cues[0];
     let stored = cue
         .words
         .first()
@@ -428,7 +449,9 @@ fn a_bold_cue_stores_a_word_that_is_not_bold() {
     let text = cue.text.clone();
     let times = cue.times();
     let word_styles: Vec<_> = cue.words.iter().map(|w| w.style.clone()).collect();
-    let style = p.subtitles()[0].style.for_cue(cue_style.as_ref());
+    let style = p.subtitles(&p.open_sheet())[0]
+        .style
+        .for_cue(cue_style.as_ref());
     let shown = vidcut_project::subtitles::shown(
         &text,
         &times,
@@ -450,9 +473,12 @@ fn a_bold_cue_stores_a_word_that_is_not_bold() {
 #[test]
 fn a_bold_track_stores_a_cue_that_is_not_bold() {
     let mut p = Project::new(Settings::default());
-    let track = add_track(&mut p, None).unwrap();
+    let p_sheet = &p.open_sheet();
+    let track = add_track(&mut p, p_sheet, None).unwrap();
+    let p_sheet = &p.open_sheet();
     set_track(
         &mut p,
+        p_sheet,
         &track,
         &TrackProps {
             style: Some(SubtitleStyle {
@@ -463,9 +489,23 @@ fn a_bold_track_stores_a_cue_that_is_not_bold() {
         },
     )
     .unwrap();
-    let id = add_cue(&mut p, 0, 0, None, Some(10), "one", None, Vec::new()).unwrap();
+    let p_sheet = &p.open_sheet();
+    let id = add_cue(
+        &mut p,
+        p_sheet,
+        0,
+        0,
+        None,
+        Some(10),
+        "one",
+        None,
+        Vec::new(),
+    )
+    .unwrap();
+    let p_sheet = &p.open_sheet();
     set_style(
         &mut p,
+        p_sheet,
         &id,
         SubtitleStyle {
             bold: Some(false),
@@ -473,13 +513,15 @@ fn a_bold_track_stores_a_cue_that_is_not_bold() {
         },
     )
     .unwrap();
-    let cue = &p.subtitles()[0].cues[0];
+    let cue = &p.subtitles(&p.open_sheet())[0].cues[0];
     let stored = cue.style.as_ref().and_then(|s| s.bold);
     let cue_style = cue.style.clone();
     let text = cue.text.clone();
     let times = cue.times();
     let word_styles: Vec<_> = cue.words.iter().map(|w| w.style.clone()).collect();
-    let style = p.subtitles()[0].style.for_cue(cue_style.as_ref());
+    let style = p.subtitles(&p.open_sheet())[0]
+        .style
+        .for_cue(cue_style.as_ref());
     let shown = vidcut_project::subtitles::shown(
         &text,
         &times,

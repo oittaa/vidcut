@@ -262,7 +262,7 @@ An export does steps 1 and 2 the same way, and then writes the picture to a file
 | 2 | One log | no | done |
 | | **The data model** | | |
 | 3 | Clip ids are numbers | yes | done |
-| 4 | One kind of timeline, and one source for each clip | yes | open |
+| 4 | One kind of timeline, and one source for each clip | yes | done |
 | 5 | The other ids are numbers | yes | open |
 | 6 | A track keeps one id for life | yes | open |
 | 7 | A clip's start is kept once | no | open |
@@ -357,16 +357,17 @@ What a clip plays is spread over five fields, so a clip could have two sources a
 This step is at least three PRs. First the open timeline stays in its place, then the types become one, and then each clip gets one source.
 
 - [x] The open timeline stays in its place. The project only says which one is open.
-- [ ] Code that reads or changes tracks gets the timeline it works on.
+- [x] Code that reads or changes tracks gets the timeline it works on.
 - [x] Timelines, compound clips and multicam clips use one type for what they all hold: tracks, marks, markers, frame rate and start timecode.
 - [x] What only one of them has stays in its own type, such as a timeline's buses or a multicam clip's angles.
 - [x] A clip that plays a timeline points to that timeline. The copy goes.
 - [x] What a clip plays is one value: media, a timeline, a title, a generator or an adjustment. Compound and multicam clips count as timelines here, and the angle is kept with the timeline.
-- [ ] Opening a timeline stays an undo step, as today.
+- [x] Opening a timeline stays an undo step, as today.
 
 Checked by:
 
 - `check.sh` fails if `check_in` or `check_out` exists, or if `Project` has a field `tracks` or `nested`.
+- `check.sh` fails if `Project` hands out tracks, marks, markers or subtitles without a `SheetId`.
 - `check.sh` fails if `Timeline` or `Compound` has its own field `tracks`, `marks`, `markers`, `fps`, `drop_frame` or `start_tc`.
 - `check.sh` fails if `Clip` has a field `media`, `compound`, `title`, `generator` or `adjustment`.
 

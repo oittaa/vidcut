@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use vidcut_project::model::SheetId;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -516,6 +517,10 @@ pub(crate) struct Fixture {
 }
 
 impl Fixture {
+    pub(crate) fn sheet(&self) -> SheetId {
+        self.editor.project().open_sheet()
+    }
+
     pub(crate) fn new(media: &[(f64, bool)]) -> Self {
         let fps = Rational::new(25, 1).unwrap();
         let mut env = FakeEnv::default();
@@ -572,7 +577,7 @@ impl Fixture {
     pub(crate) fn v1(&self) -> Vec<(ClipId, i64, i64, i64)> {
         self.editor
             .project()
-            .track("V1")
+            .track(&self.sheet(), "V1")
             .unwrap()
             .clips
             .iter()
@@ -583,7 +588,7 @@ impl Fixture {
     pub(crate) fn track(&self, id: &str) -> Vec<(ClipId, i64, i64, i64)> {
         self.editor
             .project()
-            .track(id)
+            .track(&self.sheet(), id)
             .map(|t| {
                 t.clips
                     .iter()
@@ -596,10 +601,12 @@ impl Fixture {
     pub(crate) fn sound(&self, id: ClipId) -> Option<(i64, i64)> {
         let p = self.editor.project();
         std::iter::once(id)
-            .chain(p.tied(id))
-            .filter_map(|x| p.find_clip(x))
-            .filter(|&(ti, _)| p.tracks().at(ti).kind == vidcut_project::model::TrackKind::Audio)
-            .map(|(ti, ci)| p.tracks().at(ti).clips[ci].clone())
+            .chain(p.tied(&p.open_sheet(), id))
+            .filter_map(|x| p.find_clip(&p.open_sheet(), x))
+            .filter(|&(ti, _)| {
+                p.tracks(&p.open_sheet()).at(ti).kind == vidcut_project::model::TrackKind::Audio
+            })
+            .map(|(ti, ci)| p.tracks(&p.open_sheet()).at(ti).clips[ci].clone())
             .map(|c| (c.start, c.end()))
             .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
     }

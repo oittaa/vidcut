@@ -1,5 +1,6 @@
 use eframe::egui::{self, Rect, Sense, pos2, vec2};
 use serde_json::json;
+use vidcut_project::model::SheetId;
 
 use vidcut_commands::{GuiPanel, Page, ViewerFrame};
 use vidcut_project::model::ClipId;
@@ -230,7 +231,7 @@ impl Workspace {
             return;
         };
         let mut clips = std::mem::take(slot);
-        clips.retain(|&id| p.clip(id).is_some());
+        clips.retain(|&id| p.clip(&p.open_sheet(), id).is_some());
         if clips != self.snap.selection.clips {
             self.send("selection.set", json!({ "clips": clips }));
         }
@@ -256,7 +257,7 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn edit_page_ui(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn edit_page_ui(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         profiling::function_scope!();
         let ctx = ui.ctx().clone();
         let page = self.pages.edit;
@@ -264,8 +265,8 @@ impl Workspace {
         let mut hint = None;
         match second {
             Some(second) if !super::screens::split(&ctx) => {
-                self.edit_screen(ui, first, &mut hint);
-                self.second_screen(&ctx, second);
+                self.edit_screen(sheet_id, ui, first, &mut hint);
+                self.second_screen(sheet_id, &ctx, second);
             }
             Some(second) => {
                 let all = ui.available_rect_before_wrap();
@@ -278,16 +279,16 @@ impl Workspace {
                 ] {
                     let builder = egui::UiBuilder::new().max_rect(rect).id_salt(salt);
                     let mut child = ui.new_child(builder);
-                    self.edit_screen(&mut child, screen, &mut hint);
+                    self.edit_screen(sheet_id, &mut child, screen, &mut hint);
                 }
                 ui.allocate_rect(all, Sense::hover());
             }
-            None => self.edit_screen(ui, first, &mut hint),
+            None => self.edit_screen(sheet_id, ui, first, &mut hint),
         }
         if !page.inspector {
-            self.leave_inspector();
-            self.watch_inspector();
-            self.settle_transition_drafts(None, &ctx);
+            self.leave_inspector(sheet_id);
+            self.watch_inspector(sheet_id);
+            self.settle_transition_drafts(sheet_id, None, &ctx);
         }
         if !page.visible(EditLeft::Media) {
             self.pool.pool_gone(&ctx);
@@ -299,7 +300,7 @@ impl Workspace {
             self.keys.leave();
         }
         self.sync_tick();
-        self.settle_picture_wheel(&ctx);
+        self.settle_picture_wheel(sheet_id, &ctx);
         self.media_drag_overlay(&ctx);
         if let Some(hint) = hint {
             self.drop_hint(&ctx, hint);
@@ -308,6 +309,7 @@ impl Workspace {
 
     pub(super) fn edit_screen(
         &mut self,
+        sheet_id: &SheetId,
         ui: &mut egui::Ui,
         screen: Screen,
         hint: &mut Option<Rect>,
@@ -316,19 +318,20 @@ impl Workspace {
         let docked = page.keyframes && !page.key_window;
         let shown = match screen {
             Screen::Whole => {
-                self.edit_timeline(ui);
-                self.edit_mixer(ui, Side::Right);
-                self.edit_inspector(ui);
+                self.edit_timeline(sheet_id, ui);
+                self.edit_mixer(sheet_id, ui, Side::Right);
+                self.edit_inspector(sheet_id, ui);
                 let media = page.left.map(|left| {
-                    let add: fn(&mut Self, &mut egui::Ui) = match left {
+                    let add: fn(&mut Self, &SheetId, &mut egui::Ui) = match left {
                         EditLeft::Media => Self::pool_panel,
                         EditLeft::Effects => Self::library_panel,
                         EditLeft::Index => Self::index_panel,
                     };
-                    self.edit_side(ui, Side::Left, "edit-media", SIDE_WIDTH, add)
+                    self.edit_side(sheet_id, ui, Side::Left, "edit-media", SIDE_WIDTH, add)
                 });
                 if docked {
                     self.edit_side(
+                        sheet_id,
                         ui,
                         Side::Left,
                         "edit-keyframes",
@@ -336,20 +339,20 @@ impl Workspace {
                         Self::keyframe_panel,
                     );
                 }
-                let viewers = self.edit_viewers_panel(ui);
+                let viewers = self.edit_viewers_panel(sheet_id, ui);
                 media.unwrap_or(viewers)
             }
             Screen::Primary => {
-                self.edit_timeline(ui);
-                self.edit_inspector(ui);
-                self.edit_viewers_panel(ui)
+                self.edit_timeline(sheet_id, ui);
+                self.edit_inspector(sheet_id, ui);
+                self.edit_viewers_panel(sheet_id, ui)
             }
             Screen::Timeline => {
-                self.edit_inspector(ui);
+                self.edit_inspector(sheet_id, ui);
                 egui::CentralPanel::default()
                     .frame(theme::card(theme::colors().panel))
                     .show(ui, |ui| {
-                        theme::decorated(ui, Deco::Card, |ui| self.timeline_panel(ui))
+                        theme::decorated(ui, Deco::Card, |ui| self.timeline_panel(sheet_id, ui))
                     })
                     .response
                     .rect
@@ -368,13 +371,15 @@ impl Workspace {
                     (b.media, Side::Right, Part::Pool),
                 ]);
                 let rows = !lower.is_empty() || !top.is_empty();
-                let column = self.edit_row(ui, &column, !rows);
+                let column = self.edit_row(sheet_id, ui, &column, !rows);
                 let lower = match (lower.is_empty(), top.is_empty()) {
                     (true, _) => None,
-                    (false, true) => self.edit_row(ui, &lower, true),
-                    (false, false) => self.edit_lower(ui, |ws, ui| ws.edit_row(ui, &lower, true)),
+                    (false, true) => self.edit_row(sheet_id, ui, &lower, true),
+                    (false, false) => {
+                        self.edit_lower(ui, |ws, ui| ws.edit_row(sheet_id, ui, &lower, true))
+                    }
                 };
-                let top = self.edit_row(ui, &top, true);
+                let top = self.edit_row(sheet_id, ui, &top, true);
                 column.or(lower).or(top).unwrap_or(area)
             }
             Screen::SecondaryViewers => {
@@ -389,12 +394,12 @@ impl Workspace {
                 ]);
                 let pool = match lower.is_empty() {
                     true => None,
-                    false => self.edit_lower(ui, |ws, ui| ws.edit_row(ui, &lower, true)),
+                    false => self.edit_lower(ui, |ws, ui| ws.edit_row(sheet_id, ui, &lower, true)),
                 };
                 if b.effects {
-                    self.edit_part(ui, Some(Side::Right), Part::Library);
+                    self.edit_part(sheet_id, ui, Some(Side::Right), Part::Library);
                 }
-                self.edit_viewers_panel(ui);
+                self.edit_viewers_panel(sheet_id, ui);
                 pool.unwrap_or(area)
             }
         };
@@ -407,14 +412,16 @@ impl Workspace {
         }
     }
 
-    fn edit_timeline(&mut self, ui: &mut egui::Ui) {
+    fn edit_timeline(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let frame = theme::card(theme::colors().panel);
         let spacing = ctx.global_style().spacing.clone();
         let chrome =
             frame.total_margin().sum().y + spacing.interact_size.y + spacing.item_spacing.y;
         let wanted = self.timeline_wanted().unwrap_or(300.0) + chrome;
-        let least = self.timeline_least(&spacing).map_or(140.0, |h| h + chrome);
+        let least = self
+            .timeline_least(sheet_id, &spacing)
+            .map_or(140.0, |h| h + chrome);
         let room = ui.available_rect_before_wrap().height();
         let bottom = (ctx.content_rect().height() * BOTTOM_SHARE).min(room - VIEWERS_LEAST);
         let tl = self
@@ -430,16 +437,17 @@ impl Workspace {
             .frame(frame);
         let rect = tl
             .show(ui, |ui| {
-                theme::decorated(ui, Deco::Card, |ui| self.timeline_panel(ui))
+                theme::decorated(ui, Deco::Card, |ui| self.timeline_panel(sheet_id, ui))
             })
             .response
             .rect;
         self.pages.panel_note(ui, "edit-timeline", true, rect);
     }
 
-    fn edit_inspector(&mut self, ui: &mut egui::Ui) {
+    fn edit_inspector(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         if self.pages.edit.inspector {
             self.edit_side(
+                sheet_id,
                 ui,
                 Side::Right,
                 "edit-inspector",
@@ -449,29 +457,42 @@ impl Workspace {
         }
     }
 
-    fn edit_part(&mut self, ui: &mut egui::Ui, side: Option<Side>, part: Part) -> Rect {
-        let (id, width, add): (&'static str, f32, fn(&mut Self, &mut egui::Ui)) = match part {
-            Part::Pool => ("edit-media", SIDE_WIDTH, Self::pool_panel),
-            Part::Library => ("edit-library", SIDE_WIDTH, Self::library_panel),
-            Part::Index => ("edit-index", ui.available_width() / 2.0, Self::index_panel),
-            Part::Mixer => ("edit-mixer", MIXER_WIDTH, Self::mixer_panel),
-            Part::Keys => ("edit-keyframes", KEYS_WIDTH, Self::keyframe_panel),
-        };
+    fn edit_part(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        side: Option<Side>,
+        part: Part,
+    ) -> Rect {
+        let (id, width, add): (&'static str, f32, fn(&mut Self, &SheetId, &mut egui::Ui)) =
+            match part {
+                Part::Pool => ("edit-media", SIDE_WIDTH, Self::pool_panel),
+                Part::Library => ("edit-library", SIDE_WIDTH, Self::library_panel),
+                Part::Index => ("edit-index", ui.available_width() / 2.0, Self::index_panel),
+                Part::Mixer => ("edit-mixer", MIXER_WIDTH, Self::mixer_panel),
+                Part::Keys => ("edit-keyframes", KEYS_WIDTH, Self::keyframe_panel),
+            };
         match side {
-            None => self.edit_center(ui, add),
+            None => self.edit_center(sheet_id, ui, add),
             Some(side) if part == Part::Mixer => {
                 let panel = self.pages.side_panel(ui, side, id, width);
-                self.show_side(ui, id, panel, add)
+                self.show_side(sheet_id, ui, id, panel, add)
             }
-            Some(side) => self.edit_side(ui, side, id, width, add),
+            Some(side) => self.edit_side(sheet_id, ui, side, id, width, add),
         }
     }
 
-    fn edit_row(&mut self, ui: &mut egui::Ui, row: &[(Side, Part)], fill: bool) -> Option<Rect> {
+    fn edit_row(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        row: &[(Side, Part)],
+        fill: bool,
+    ) -> Option<Rect> {
         let mut pool = None;
         for (k, &(side, part)) in row.iter().enumerate() {
             let side = (!fill || k + 1 < row.len()).then_some(side);
-            let rect = self.edit_part(ui, side, part);
+            let rect = self.edit_part(sheet_id, ui, side, part);
             if part == Part::Pool {
                 pool = Some(rect);
             }
@@ -481,19 +502,20 @@ impl Workspace {
 
     fn show_side(
         &mut self,
+        sheet_id: &SheetId,
         ui: &mut egui::Ui,
         id: &'static str,
         panel: egui::Panel,
-        add: fn(&mut Self, &mut egui::Ui),
+        add: fn(&mut Self, &SheetId, &mut egui::Ui),
     ) -> Rect {
         let index = !self.pages.edit.dual && self.pages.edit.shows(EditLeft::Index);
         let rect = panel
             .show(ui, |ui| {
                 theme::decorated(ui, Deco::Card, |ui| match id {
-                    "edit-mixer" => add(self, ui),
-                    "edit-library" => self.kept(ui, id, (), add),
-                    "edit-media" if !index => self.kept(ui, id, (), add),
-                    _ => self.kept(ui, id, self.positions(), add),
+                    "edit-mixer" => add(self, sheet_id, ui),
+                    "edit-library" => self.kept(ui, id, (), |s, ui| add(s, sheet_id, ui)),
+                    "edit-media" if !index => self.kept(ui, id, (), |s, ui| add(s, sheet_id, ui)),
+                    _ => self.kept(ui, id, self.positions(), |s, ui| add(s, sheet_id, ui)),
                 })
             })
             .response
@@ -504,30 +526,36 @@ impl Workspace {
 
     fn edit_side(
         &mut self,
+        sheet_id: &SheetId,
         ui: &mut egui::Ui,
         side: Side,
         id: &'static str,
         width: f32,
-        add: fn(&mut Self, &mut egui::Ui),
+        add: fn(&mut Self, &SheetId, &mut egui::Ui),
     ) -> Rect {
         let panel = self
             .pages
             .side_panel(ui, side, id, width)
             .min_size(SIDE_LEAST.min(width));
-        self.show_side(ui, id, panel, add)
+        self.show_side(sheet_id, ui, id, panel, add)
     }
 
-    fn edit_mixer(&mut self, ui: &mut egui::Ui, side: Side) {
+    fn edit_mixer(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, side: Side) {
         if self.pages.mixer {
-            self.edit_part(ui, Some(side), Part::Mixer);
+            self.edit_part(sheet_id, ui, Some(side), Part::Mixer);
         }
     }
 
-    fn edit_center(&mut self, ui: &mut egui::Ui, add: fn(&mut Self, &mut egui::Ui)) -> Rect {
+    fn edit_center(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        add: fn(&mut Self, &SheetId, &mut egui::Ui),
+    ) -> Rect {
         egui::CentralPanel::default()
             .frame(theme::card(theme::colors().panel))
             .show(ui, |ui| {
-                theme::decorated(ui, Deco::Card, |ui| add(self, ui))
+                theme::decorated(ui, Deco::Card, |ui| add(self, sheet_id, ui))
             })
             .response
             .rect
@@ -556,11 +584,11 @@ impl Workspace {
         resp.inner
     }
 
-    fn edit_viewers_panel(&mut self, ui: &mut egui::Ui) -> Rect {
+    fn edit_viewers_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) -> Rect {
         egui::CentralPanel::default()
             .frame(theme::card(theme::colors().panel_dark))
             .show(ui, |ui| {
-                theme::decorated(ui, Deco::Viewer, |ui| self.edit_viewers(ui))
+                theme::decorated(ui, Deco::Viewer, |ui| self.edit_viewers(sheet_id, ui))
             })
             .response
             .rect

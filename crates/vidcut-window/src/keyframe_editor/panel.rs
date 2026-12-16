@@ -1,6 +1,7 @@
 use crate::bridge::KeyframesState;
 use crate::bridge::PlayerId;
 use crate::inspector::Shape as Frame;
+use vidcut_project::model::SheetId;
 
 use crate::library::title_browser::LeftTab;
 use crate::number::slider;
@@ -56,13 +57,14 @@ use super::model::{
 };
 
 impl Workspace {
-    pub(super) fn first_clip(&self, p: &Arc<Project>) -> Option<Holder> {
+    pub(super) fn first_clip(&self, sheet_id: &SheetId, p: &Arc<Project>) -> Option<Holder> {
         let order = &self.snap.selection.order;
-        order.iter().find_map(|id| Holder::of(p, id))
+        order.iter().find_map(|id| Holder::of(sheet_id, p, id))
     }
 
     pub(crate) fn keyframe_tray(
         &mut self,
+        sheet_id: &SheetId,
         ui: &mut egui::Ui,
         rect: Rect,
         label: f32,
@@ -93,8 +95,8 @@ impl Workspace {
         };
         self.keys.tray = true;
         self.keys.seen.clear();
-        let Some(clip) = self.tray_clip(&p) else {
-            self.tray_header(ui, &p, base, None);
+        let Some(clip) = self.tray_clip(sheet_id, &p) else {
+            self.tray_header(sheet_id, ui, &p, base, None);
             ui.label(dim(SELECT_ONE));
             return;
         };
@@ -102,7 +104,7 @@ impl Workspace {
         let filter = self.keys.tray_filter;
         let picked = self.keys.picked_params.clone();
         let lanes = filter_lanes(Some(&p), &clip, filter, &picked);
-        self.tray_header(ui, &p, base, Some((&clip, &lanes)));
+        self.tray_header(sheet_id, ui, &p, base, Some((&clip, &lanes)));
         let filter = self.keys.tray_filter;
         let picked = self.keys.picked_params.clone();
         let lanes = filter_lanes(Some(&p), &clip, filter, &picked);
@@ -141,10 +143,17 @@ impl Workspace {
                 });
             });
         } else {
-            let tray = self.tray(&p);
-            self.tray_rows(ui, &p, &tray, (&clip, &lanes, shift.as_ref()), plot);
+            let tray = self.tray(sheet_id, &p);
+            self.tray_rows(
+                sheet_id,
+                ui,
+                &p,
+                &tray,
+                (&clip, &lanes, shift.as_ref()),
+                plot,
+            );
         }
-        let active_after = self.tray_clip(&p).unwrap_or_else(|| clip.clone());
+        let active_after = self.tray_clip(sheet_id, &p).unwrap_or_else(|| clip.clone());
         let (active_lanes, active_shift) = if active_after.id == clip.id {
             (all_lanes, shift)
         } else {
@@ -153,17 +162,18 @@ impl Workspace {
         self.keys.box_select(ui, rect, &active_after);
         let live = live_marks(&active_lanes, active_shift.as_ref());
         self.keys.selected.retain(|m| live.contains(m));
-        self.finish_drag(ui, &active_after, &active_lanes, p.rev);
+        self.finish_drag(sheet_id, ui, &active_after, &active_lanes, p.rev);
     }
 
     pub(super) fn tray_header(
         &mut self,
+        sheet_id: &SheetId,
         ui: &mut egui::Ui,
         p: &Arc<Project>,
         plot: Plot,
         shown: Option<(&Holder, &[Lane])>,
     ) {
-        let tray = self.tray(p);
+        let tray = self.tray(sheet_id, p);
         let marks = self.keys.selected.clone();
         let state = shown.map(|(clip, lanes)| curve_state(clip, lanes, &marks));
         let mut acts = CurveActs::default();
@@ -190,7 +200,7 @@ impl Workspace {
                             ui.separator();
                             reset_ui_item(ui, editor);
                         }
-                        _ => tray_display_menu(ui, editor, p, &tray),
+                        _ => tray_display_menu(sheet_id, ui, editor, p, &tray),
                     });
                 });
             });
@@ -219,13 +229,13 @@ impl Workspace {
         playhead(&painter, map, rect, plot);
     }
 
-    pub(crate) fn keyframe_panel(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn keyframe_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         self.keys.panel_area = Some(ui.max_rect());
         let Some(p) = self.project_shared() else {
             ui.label(dim(SELECT_ONE));
             return;
         };
-        let Some(clip) = self.first_clip(&p) else {
+        let Some(clip) = self.first_clip(sheet_id, &p) else {
             ui.label(dim(SELECT_ONE));
             return;
         };
@@ -234,7 +244,7 @@ impl Workspace {
         let order = &self.snap.selection.order;
         let tray_keeps = self.pages.key_tray()
             && (self.keys.clip.as_ref())
-                .is_some_and(|id| order.contains(id) && p.key_holder(id).is_some());
+                .is_some_and(|id| order.contains(id) && p.key_holder(sheet_id, id).is_some());
         if !tray_keeps {
             self.keys.switch_clip(&clip.id);
         }
@@ -332,10 +342,10 @@ impl Workspace {
             self.keys.selected.retain(|m| live.contains(m));
         }
         self.keys.key_scroll(ui, &clip, &lanes, plot);
-        self.key_bar(ui, &p, &clip, &lanes, &frame);
+        self.key_bar(ui, &p, sheet_id, &clip, &lanes, &frame);
         self.keys.zoom_view(ui, area, &clip, plot);
         if active_after {
-            self.finish_drag(ui, &clip, &all_lanes, rev);
+            self.finish_drag(sheet_id, ui, &clip, &all_lanes, rev);
         }
     }
 
@@ -390,7 +400,7 @@ impl Workspace {
         self.tab_shown() && !(self.desk.page == Page::Edit && self.pages.edit().key_window)
     }
 
-    pub(crate) fn keyframe_keys(&mut self, ctx: &egui::Context) {
+    pub(crate) fn keyframe_keys(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         if self.snap.project.is_none() || !self.keys.focused || !self.keys_in_view() {
             return;
         }
@@ -409,10 +419,10 @@ impl Workspace {
                 false
             });
         });
-        self.keyframe_actions(&mine);
+        self.keyframe_actions(sheet_id, &mine);
     }
 
-    pub(crate) fn keyframe_actions(&mut self, mine: &[Action]) {
+    pub(crate) fn keyframe_actions(&mut self, sheet_id: &SheetId, mine: &[Action]) {
         if self.snap.project.is_none() || !self.keys_in_view() {
             return;
         }
@@ -424,19 +434,19 @@ impl Workspace {
             self.copy_editor_keys(true);
         }
         if struck(Action::PasteKeyframes) {
-            self.paste_editor_keys();
+            self.paste_editor_keys(sheet_id);
         }
         if struck(Action::DeleteKeyframes) {
             self.delete_editor_keys();
         }
     }
 
-    pub(super) fn keyframe_window(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn keyframe_window(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         if ui.input(|i| i.pointer.any_pressed()) {
             self.keys.focused = true;
             self.pool.unfocus();
         }
-        self.keyframe_panel(ui);
+        self.keyframe_panel(sheet_id, ui);
     }
 
     pub(crate) fn key_focus(&mut self, ctx: &egui::Context) {
@@ -450,7 +460,7 @@ impl Workspace {
             at.is_some_and(|at| tray.into_iter().chain(panel).any(|r| r.contains(at)));
     }
 
-    pub(crate) fn select_editor_keys(&mut self, all: bool) -> bool {
+    pub(crate) fn select_editor_keys(&mut self, sheet_id: &SheetId, all: bool) -> bool {
         if !self.keys.focused || !self.keys_in_view() {
             return false;
         }
@@ -460,7 +470,7 @@ impl Workspace {
                 .project_shared()
                 .and_then(|p| {
                     let id = self.keys.clip.as_ref()?;
-                    let clip = Holder::of(&p, id)?;
+                    let clip = Holder::of(sheet_id, &p, id)?;
                     Some(live_marks(&lanes_of(Some(&p), &clip, false), None))
                 })
                 .unwrap_or_default(),
@@ -495,7 +505,7 @@ impl Workspace {
         self.timeline.forget_copied_keys();
     }
 
-    pub(super) fn paste_editor_keys(&mut self) {
+    pub(super) fn paste_editor_keys(&mut self, sheet_id: &SheetId) {
         if self.snap.key_clipboard == 0 {
             return;
         }
@@ -505,16 +515,21 @@ impl Workspace {
         let selection = &self.snap.selection;
         let clips: Vec<KeyHolder> = (selection.clips.iter().copied().map(KeyHolder::Clip))
             .chain(selection.cues.iter().cloned().map(KeyHolder::Cue))
-            .filter(|id| p.key_holder(id).is_some())
+            .filter(|id| p.key_holder(sheet_id, id).is_some())
             .collect();
         self.send("keyframes.paste", json!({ "clips": clips }));
     }
 
-    pub(crate) fn nudge_keys(&mut self, step: Nudge) {
+    pub(crate) fn nudge_keys(&mut self, sheet_id: &SheetId, step: Nudge) {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let Some(clip) = self.keys.clip.as_ref().and_then(|id| Holder::of(&p, id)) else {
+        let Some(clip) = self
+            .keys
+            .clip
+            .as_ref()
+            .and_then(|id| Holder::of(sheet_id, &p, id))
+        else {
             return;
         };
         let marks: Vec<Mark> = self
@@ -546,7 +561,7 @@ impl Workspace {
                     scaled: None,
                     speed_drag: None,
                 };
-                self.commit(&clip, p.rev, &shift);
+                self.commit(sheet_id, &clip, p.rev, &shift);
             }
             return;
         }
@@ -599,11 +614,11 @@ impl Workspace {
         self.send_each("keyframes.remove", parts);
     }
 
-    pub(super) fn key_target(&self) -> Result<Target, &'static str> {
+    pub(super) fn key_target(&self, sheet_id: &SheetId) -> Result<Target, &'static str> {
         let p = self.project_shared().ok_or("Open a project first")?;
         let clip = match self.pages.key_tray() {
-            true => self.tray_clip(&p),
-            false => self.first_clip(&p),
+            true => self.tray_clip(sheet_id, &p),
+            false => self.first_clip(sheet_id, &p),
         }
         .ok_or("Select a clip or a subtitle first")?;
         let e = &self.keys;
@@ -654,7 +669,7 @@ impl Workspace {
             .selection
             .clips
             .iter()
-            .filter_map(|&id| p.clip(id))
+            .filter_map(|&id| p.clip(&p.open_sheet(), id))
             .cloned()
             .collect();
         if picked.is_empty() {
@@ -670,12 +685,12 @@ impl Workspace {
         Ok(clips)
     }
 
-    pub(crate) fn key_menu_why(&self) -> Option<&'static str> {
+    pub(crate) fn key_menu_why(&self, sheet_id: &SheetId) -> Option<&'static str> {
         if self.desk.page == vidcut_commands::Page::Color {
             return None;
         }
         if self.keys_in_view() {
-            self.key_target().err()
+            self.key_target(sheet_id).err()
         } else {
             self.speed_clips().err()
         }
@@ -775,14 +790,14 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn key_cmd_why(&self, cmd: KeyCmd) -> Option<&'static str> {
+    pub(crate) fn key_cmd_why(&self, sheet_id: &SheetId, cmd: KeyCmd) -> Option<&'static str> {
         if self.desk.page == vidcut_commands::Page::Color {
-            return self.grade_key_cmd_why(cmd);
+            return self.grade_key_cmd_why(sheet_id, cmd);
         }
         if !self.keys_in_view() {
             return self.speed_cmd_why(cmd);
         }
-        let t = match self.key_target() {
+        let t = match self.key_target(sheet_id) {
             Ok(t) => t,
             Err(why) => return Some(why),
         };
@@ -828,19 +843,19 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn key_cmd(&mut self, cmd: KeyCmd) {
+    pub(crate) fn key_cmd(&mut self, sheet_id: &SheetId, cmd: KeyCmd) {
         if self.desk.page == vidcut_commands::Page::Color {
-            self.grade_key_cmd(cmd);
+            self.grade_key_cmd(sheet_id, cmd);
             return;
         }
-        if self.key_cmd_why(cmd).is_some() {
+        if self.key_cmd_why(sheet_id, cmd).is_some() {
             return;
         }
         if !self.keys_in_view() {
             self.speed_cmd(cmd);
             return;
         }
-        let Ok(t) = self.key_target() else {
+        let Ok(t) = self.key_target(sheet_id) else {
             return;
         };
         if self.tray_adds_speed(cmd, &t) {
@@ -1172,7 +1187,14 @@ impl Workspace {
         }
     }
 
-    pub(super) fn finish_drag(&mut self, ui: &egui::Ui, clip: &Holder, lanes: &[Lane], rev: u64) {
+    pub(super) fn finish_drag(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &egui::Ui,
+        clip: &Holder,
+        lanes: &[Lane],
+        rev: u64,
+    ) {
         let (released, pos) = ui.input(|i| (i.pointer.any_released(), i.pointer.latest_pos()));
         if released
             && let Some(drag) = self.keys.drag.clone()
@@ -1180,18 +1202,18 @@ impl Workspace {
             && let Some(pos) = pos
         {
             let shift = shift_of(clip, lanes, &drag, pos);
-            self.commit(clip, rev, &shift);
+            self.commit(sheet_id, clip, rev, &shift);
             self.keys.drag = None;
         } else if self.keys.drag.is_some() {
             ui.ctx().request_repaint();
         }
     }
 
-    pub(super) fn commit(&mut self, clip: &Holder, rev: u64, shift: &Shift) {
+    pub(super) fn commit(&mut self, sheet_id: &SheetId, clip: &Holder, rev: u64, shift: &Shift) {
         if let Some((_, at, speed)) = shift.speed_drag {
             let mut params = json!({ "clips": [clip.id], "at": at, "speed": speed });
             self.retime_fit(&mut params);
-            self.send_asking("speed.set", params);
+            self.send_asking(sheet_id, "speed.set", params);
             return;
         }
         if let Some(s) = &shift.scaled {
@@ -1242,7 +1264,7 @@ impl Workspace {
 }
 
 impl Workspace {
-    pub(crate) fn key_own_window(&mut self, ctx: &egui::Context) {
+    pub(crate) fn key_own_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let edit = self.pages.edit();
         if edit.keyframes
             && edit.key_window
@@ -1258,7 +1280,7 @@ impl Workspace {
                 owner,
                 &crate::keyframe_editor::WINDOW,
                 &mut open,
-                |ui| self.keyframe_window(ui),
+                |ui| self.keyframe_window(sheet_id, ui),
             );
             self.keys.window = window;
             if !open {

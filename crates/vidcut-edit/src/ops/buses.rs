@@ -1,5 +1,6 @@
 use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::buses::{order, send_count};
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     BUS_CHANNELS_MOST, BUSES_MOST, Bus, BusSend, FIRST_BUS, Head, OUTPUTS_MOST, Project,
     SENDS_MOST, TrackFormat, TrackKind, Tracks,
@@ -56,7 +57,7 @@ pub struct BusProps {
     pub color: Option<Option<String>>,
 }
 
-pub fn set(p: &mut Project, id: &str, props: &BusProps) -> Result<()> {
+pub fn set(p: &mut Project, sheet_id: &SheetId, id: &str, props: &BusProps) -> Result<()> {
     if let Some(v) = props.volume_db
         && !vidcut_project::fader::FADER.contains(&v)
     {
@@ -75,7 +76,7 @@ pub fn set(p: &mut Project, id: &str, props: &BusProps) -> Result<()> {
             .as_ref()
             .and_then(|c| c.source.as_ref())
             .and_then(Option::as_deref);
-        vidcut_project::dynamics::checked_bus_source(p, &buses, id, source)?;
+        vidcut_project::dynamics::checked_bus_source(p, sheet_id, &buses, id, source)?;
     }
     if let Some(list) = &props.inserts {
         super::inserts::checked_strip(id, props.format.unwrap_or(buses[i].format), list)?;
@@ -132,7 +133,7 @@ pub fn set(p: &mut Project, id: &str, props: &BusProps) -> Result<()> {
     Ok(())
 }
 
-pub fn remove(p: &mut Project, id: &str) -> Result<()> {
+pub fn remove(p: &mut Project, sheet_id: &SheetId, id: &str) -> Result<()> {
     let buses = p.buses_mut()?;
     let gone = index_in(buses, id)?;
     if gone == 0 {
@@ -155,7 +156,7 @@ pub fn remove(p: &mut Project, id: &str) -> Result<()> {
         t.monitor = None;
     }
     for t in p
-        .tracks_mut()
+        .tracks_mut(sheet_id)
         .heads_mut()
         .filter(|t| t.kind == TrackKind::Audio)
     {
@@ -180,7 +181,13 @@ pub struct SendProps {
     pub mute: Option<bool>,
 }
 
-pub fn add_send(p: &mut Project, strip: &str, targets: &[String], props: &SendProps) -> Result<()> {
+pub fn add_send(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    strip: &str,
+    targets: &[String],
+    props: &SendProps,
+) -> Result<()> {
     if !p.compound_path.is_empty() {
         return Err(Error::invalid(
             "a track of a compound clip goes to the track that holds the clip",
@@ -226,7 +233,7 @@ pub fn add_send(p: &mut Project, strip: &str, targets: &[String], props: &SendPr
         *p.buses_mut()? = buses;
         return Ok(());
     }
-    let t = audio_track(p, strip)?;
+    let t = audio_track(p, sheet_id, strip)?;
     for bus in targets {
         if t.outputs.iter().any(|o| o == bus) {
             return Err(Error::invalid(format!(
@@ -248,7 +255,13 @@ pub fn add_send(p: &mut Project, strip: &str, targets: &[String], props: &SendPr
     Ok(())
 }
 
-pub fn set_send(p: &mut Project, strip: &str, bus: &str, props: &SendProps) -> Result<()> {
+pub fn set_send(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    strip: &str,
+    bus: &str,
+    props: &SendProps,
+) -> Result<()> {
     if !p.compound_path.is_empty() {
         return Err(Error::invalid(
             "a track of a compound clip goes to the track that holds the clip",
@@ -265,7 +278,7 @@ pub fn set_send(p: &mut Project, strip: &str, bus: &str, props: &SendProps) -> R
         *p.buses_mut()? = buses;
         return Ok(());
     }
-    let t = audio_track(p, strip)?;
+    let t = audio_track(p, sheet_id, strip)?;
     let format = t.format;
     let send = (t.sends.iter_mut())
         .find(|s| s.targets(bus))
@@ -273,7 +286,13 @@ pub fn set_send(p: &mut Project, strip: &str, bus: &str, props: &SendProps) -> R
     changed(send, format, props)
 }
 
-pub fn remove_send(p: &mut Project, strip: &str, bus: &str, only: bool) -> Result<()> {
+pub fn remove_send(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    strip: &str,
+    bus: &str,
+    only: bool,
+) -> Result<()> {
     if !p.compound_path.is_empty() {
         return Err(Error::invalid(
             "a track of a compound clip goes to the track that holds the clip",
@@ -286,7 +305,7 @@ pub fn remove_send(p: &mut Project, strip: &str, bus: &str, only: bool) -> Resul
         *p.buses_mut()? = buses;
         return Ok(());
     }
-    let t = audio_track(p, strip)?;
+    let t = audio_track(p, sheet_id, strip)?;
     remove_send_from(&mut t.sends, strip, bus, only)
 }
 
@@ -379,14 +398,14 @@ fn sends_problem_of(
     None
 }
 
-fn audio_track<'a>(p: &'a mut Project, track: &str) -> Result<&'a mut Head> {
+fn audio_track<'a>(p: &'a mut Project, sheet_id: &SheetId, track: &str) -> Result<&'a mut Head> {
     if !p.compound_path.is_empty() {
         return Err(Error::invalid(
             "a track of a compound clip goes to the track that holds the clip",
         ));
     }
     let t = p
-        .track_mut(track)
+        .track_mut(sheet_id, track)
         .ok_or_else(|| Error::not_found(format!("no track {track}")))?;
     if t.kind != TrackKind::Audio {
         return Err(Error::invalid(format!(
@@ -396,9 +415,14 @@ fn audio_track<'a>(p: &'a mut Project, track: &str) -> Result<&'a mut Head> {
     Ok(t)
 }
 
-pub fn set_outputs(p: &mut Project, track: &str, outputs: &[String]) -> Result<()> {
+pub fn set_outputs(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    track: &str,
+    outputs: &[String],
+) -> Result<()> {
     let buses = p.buses().into_owned();
-    let t = audio_track(p, track)?;
+    let t = audio_track(p, sheet_id, track)?;
     if let Some(why) = outputs_problem(&buses, outputs, None) {
         return Err(Error::invalid(format!("{track}: {why}")));
     }
@@ -570,11 +594,12 @@ mod tests {
     fn project() -> Project {
         let mut p = Project::new(Settings::default());
         crate::ops::timelines::new(&mut p, &Default::default()).unwrap();
-        if p.track("A1").is_none() {
-            p.tracks_mut().push(vidcut_project::model::Track::new(
-                "A1",
-                vidcut_project::model::TrackKind::Audio,
-            ));
+        if p.track(&p.open_sheet(), "A1").is_none() {
+            p.tracks_mut(&p.open_sheet())
+                .push(vidcut_project::model::Track::new(
+                    "A1",
+                    vidcut_project::model::TrackKind::Audio,
+                ));
         }
         p
     }
@@ -592,16 +617,20 @@ mod tests {
             }))),
             ..Default::default()
         };
-        assert!(set(&mut p, "B1", &props).is_err());
+        let p_sheet = &p.open_sheet();
+        assert!(set(&mut p, p_sheet, "B1", &props).is_err());
     }
 
     #[test]
     fn bus_sidechain_accepts_track_and_other_bus_but_refuses_self() {
         let mut p = project();
         let b2 = add(&mut p, None, Some("Sub"), None).unwrap();
-        assert!(set(&mut p, "B1", &sidechain_props("A1")).is_ok());
-        assert!(set(&mut p, "B1", &sidechain_props(&b2)).is_ok());
-        assert!(set(&mut p, "B1", &sidechain_props("B1")).is_err());
+        let p_sheet = &p.open_sheet();
+        assert!(set(&mut p, p_sheet, "B1", &sidechain_props("A1")).is_ok());
+        let p_sheet = &p.open_sheet();
+        assert!(set(&mut p, p_sheet, "B1", &sidechain_props(&b2)).is_ok());
+        let p_sheet = &p.open_sheet();
+        assert!(set(&mut p, p_sheet, "B1", &sidechain_props("B1")).is_err());
     }
 
     #[test]
@@ -612,16 +641,20 @@ mod tests {
             outputs: Some(vec!["B1".into()]),
             ..Default::default()
         };
-        set(&mut p, &b2, &route).unwrap();
-        assert!(set(&mut p, &b2, &sidechain_props("B1")).is_err());
+        let p_sheet = &p.open_sheet();
+        set(&mut p, p_sheet, &b2, &route).unwrap();
+        let p_sheet = &p.open_sheet();
+        assert!(set(&mut p, p_sheet, &b2, &sidechain_props("B1")).is_err());
     }
 
     #[test]
     fn removing_source_bus_clears_dependent_bus_sidechain() {
         let mut p = project();
         let b2 = add(&mut p, None, Some("Sub"), None).unwrap();
-        set(&mut p, "B1", &sidechain_props(&b2)).unwrap();
-        remove(&mut p, &b2).unwrap();
+        let p_sheet = &p.open_sheet();
+        set(&mut p, p_sheet, "B1", &sidechain_props(&b2)).unwrap();
+        let p_sheet = &p.open_sheet();
+        remove(&mut p, p_sheet, &b2).unwrap();
         let sc = p.bus("B1").unwrap().dynamics.unwrap().sidechain;
         assert!(!sc.on);
         assert_eq!(sc.source, None);
@@ -631,11 +664,13 @@ mod tests {
     fn bus_color_sets_clears_and_refuses_unknown_color() {
         let mut p = project();
         let b2 = add(&mut p, None, Some("Music"), Some("teal")).unwrap();
-        let rows = lookup::buses::list(&p);
+        let rows = lookup::buses::list(&p, &p.open_sheet());
         assert!(rows[0].get("color").is_none());
         assert_eq!(rows[1]["color"], "teal");
+        let p_sheet = &p.open_sheet();
         set(
             &mut p,
+            p_sheet,
             &b2,
             &BusProps {
                 color: Some(Some("purple".into())),
@@ -644,8 +679,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(p.bus(&b2).unwrap().color.as_deref(), Some("purple"));
+        let p_sheet = &p.open_sheet();
         set(
             &mut p,
+            p_sheet,
             &b2,
             &BusProps {
                 color: Some(None),
@@ -654,9 +691,15 @@ mod tests {
         )
         .unwrap();
         assert_eq!(p.bus(&b2).unwrap().color, None);
-        assert!(lookup::buses::list(&p)[1].get("color").is_none());
+        assert!(
+            lookup::buses::list(&p, &p.open_sheet())[1]
+                .get("color")
+                .is_none()
+        );
+        let p_sheet = &p.open_sheet();
         let err = set(
             &mut p,
+            p_sheet,
             &b2,
             &BusProps {
                 color: Some(Some("neon".into())),

@@ -344,7 +344,7 @@ fn apply_active_layer_replaces_only_requested_layer() {
         "params": { "still": "s1", "clips": [b], "layer": 2 }
     }));
     let size = f.editor.project().frame_size();
-    let whole = lookup::grade::whole(f.editor.project(), b)
+    let whole = lookup::grade::whole(f.editor.project(), &f.sheet(), b)
         .unwrap()
         .unwrap();
     assert_eq!(whole.layer(1, size).corrector(1).unwrap().contrast, 1.3);
@@ -377,7 +377,7 @@ fn align_keyframes_to_current_frame_shifts_all_nodes_uniformly_on_m_2n() {
             "at": "90f"
         }
     }));
-    let g = lookup::grade::whole(f.editor.project(), b)
+    let g = lookup::grade::whole(f.editor.project(), &f.sheet(), b)
         .unwrap()
         .unwrap();
     assert_eq!(g.node(1).unwrap().key_frames(), vec![320, 340]);
@@ -401,7 +401,7 @@ fn align_keyframes_to_current_frame_matches_m_a10_and_m_a50() {
         "method": "gallery.apply",
         "params": { "still": "s1", "clips": [b], "keyframes": "current_frame", "at": "90f" }
     }));
-    let g1 = lookup::grade::whole(f.editor.project(), b)
+    let g1 = lookup::grade::whole(f.editor.project(), &f.sheet(), b)
         .unwrap()
         .unwrap();
     assert_eq!(g1.node(1).unwrap().key_frames(), vec![340, 360]);
@@ -409,7 +409,7 @@ fn align_keyframes_to_current_frame_matches_m_a10_and_m_a50() {
         "method": "gallery.apply",
         "params": { "still": "s2", "clips": [b], "keyframes": "current_frame", "at": "90f" }
     }));
-    let g2 = lookup::grade::whole(f.editor.project(), b)
+    let g2 = lookup::grade::whole(f.editor.project(), &f.sheet(), b)
         .unwrap()
         .unwrap();
     assert_eq!(g2.node(1).unwrap().key_frames(), vec![300, 320]);
@@ -436,7 +436,7 @@ fn gallery_append_splices_onto_picture_link_and_keeps_keyframes() {
         "method": "gallery.append",
         "params": { "still": "s1", "clips": [b], "to_node": 2, "to_input": 0 }
     }));
-    let g = lookup::grade::whole(f.editor.project(), b)
+    let g = lookup::grade::whole(f.editor.project(), &f.sheet(), b)
         .unwrap()
         .unwrap();
     assert_eq!(g.nodes.len(), 3);
@@ -483,7 +483,7 @@ fn gallery_append_compound_wraps_still_and_stacked_flattens_or_bypasses() {
         "method": "gallery.append",
         "params": { "still": "s1", "clips": [b], "compound": true }
     }));
-    let g = lookup::grade::whole(f.editor.project(), b)
+    let g = lookup::grade::whole(f.editor.project(), &f.sheet(), b)
         .unwrap()
         .unwrap();
     assert_eq!(g.nodes.len(), 2);
@@ -495,7 +495,7 @@ fn gallery_append_compound_wraps_still_and_stacked_flattens_or_bypasses() {
     assert_eq!(evaluated.corrector(2).unwrap().contrast, 1.9);
     assert_eq!(evaluated.corrector(3).unwrap().saturation, 80.0);
     f.ok(json!({ "method": "grade.set", "params": { "clips": b, "node": 2, "on": false } }));
-    let bypassed = lookup::grade::whole(f.editor.project(), b)
+    let bypassed = lookup::grade::whole(f.editor.project(), &f.sheet(), b)
         .unwrap()
         .unwrap()
         .stacked()
@@ -551,7 +551,7 @@ fn grade_ripple_to_current_group_ripples_peers_and_refuses_ungrouped() {
     }));
     assert_eq!(r.result["clips"], json!([b, c]));
     let sat = |id: ClipId| {
-        lookup::grade::whole(f.editor.project(), id)
+        lookup::grade::whole(f.editor.project(), &f.sheet(), id)
             .unwrap()
             .map_or(50.0, |g| g.corrector(1).unwrap().saturation)
     };
@@ -614,7 +614,7 @@ fn grade_set_mixer_rejects_compound_and_matte_nodes() {
         .message,
         format!("node {matte_node} is a matte node")
     );
-    let g = lookup::grade::whole(f.editor.project(), b)
+    let g = lookup::grade::whole(f.editor.project(), &f.sheet(), b)
         .unwrap()
         .unwrap();
     assert!(g.node(2).unwrap().tool.compound().is_some());
@@ -642,7 +642,7 @@ fn compound_inner_keys_do_not_break_grade_key_frames_and_remove() {
         "method": "gallery.append",
         "params": { "still": "s1", "clips": b, "compound": true }
     }));
-    let g = lookup::grade::whole(f.editor.project(), b)
+    let g = lookup::grade::whole(f.editor.project(), &f.sheet(), b)
         .unwrap()
         .unwrap();
     assert!(g.is_keyed());
@@ -651,7 +651,7 @@ fn compound_inner_keys_do_not_break_grade_key_frames_and_remove() {
         "method": "grade.keys.remove",
         "params": { "clip": b, "frames": g.key_frames() }
     }));
-    let after = lookup::grade::whole(f.editor.project(), b)
+    let after = lookup::grade::whole(f.editor.project(), &f.sheet(), b)
         .unwrap()
         .unwrap();
     assert!(after.key_frames().is_empty());
@@ -667,7 +667,7 @@ fn clip_filter_finds_matte_and_tracked_nodes_inside_compound() {
         "method": "grade.add",
         "params": { "clip": a, "add": "matte", "matte": "m1" }
     }));
-    let mut g = lookup::grade::whole(f.editor.project(), a)
+    let mut g = lookup::grade::whole(f.editor.project(), &f.sheet(), a)
         .unwrap()
         .unwrap();
     g.nodes[0].windows[0].track = Some(vidcut_project::model::WindowTrack {
@@ -684,7 +684,7 @@ fn clip_filter_finds_matte_and_tracked_nodes_inside_compound() {
         "params": { "still": "s1", "clips": b, "compound": true }
     }));
     let p = f.editor.project();
-    let clip_b = p.clip(b).unwrap();
+    let clip_b = p.clip(&p.open_sheet(), b).unwrap();
     assert!(vidcut_edit::ops::clip_filter::admits(
         p,
         clip_b,
@@ -781,7 +781,7 @@ fn gallery_apply_freezes_and_shifts_keyed_node_effect() {
     let frozen_fx = f
         .editor
         .project()
-        .clip(c2)
+        .clip(&f.sheet(), c2)
         .unwrap()
         .picture
         .as_ref()
@@ -811,7 +811,7 @@ fn gallery_apply_freezes_and_shifts_keyed_node_effect() {
     let shifted_fx = f
         .editor
         .project()
-        .clip(c2)
+        .clip(&f.sheet(), c2)
         .unwrap()
         .picture
         .as_ref()
@@ -970,7 +970,7 @@ fn gallery_export_drx_creates_parent_dir_and_strips_shared_nodes() {
         "method": "gallery.apply",
         "params": { "still": id, "clips": [c] }
     }));
-    assert!(vidcut_edit::validate::violations(f.editor.project()).is_empty());
+    assert!(vidcut_edit::validate::violations(f.editor.project(), &f.sheet()).is_empty());
 }
 
 #[test]

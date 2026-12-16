@@ -1,11 +1,14 @@
 use std::collections::HashMap;
 
-use crate::model::{Clip, ClipId, CompoundTarget, Contents, Edited, OpenCompound, Project, Tracks};
+use crate::model::{
+    Clip, ClipId, CompoundTarget, Contents, Edited, OpenCompound, Project, SheetId,
+    TimelineSettings, Tracks,
+};
 use crate::time::Rational;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Held {
-    Open,
+    Draft,
     Timeline(usize),
     Compound(usize),
 }
@@ -29,16 +32,29 @@ impl<'a> Of<'a> {
             Self::Timeline(id) | Self::Compound(id) => id,
         }
     }
+
+    pub fn sheet_id(self) -> SheetId {
+        match self {
+            Self::Timeline(id) => SheetId::Timeline(id.to_string()),
+            Self::Compound(id) => SheetId::Compound(id.to_string()),
+        }
+    }
+}
+
+impl SheetId {
+    pub fn of(&self) -> Option<Of<'_>> {
+        match self {
+            Self::Draft => None,
+            Self::Timeline(id) => Some(Of::Timeline(id)),
+            Self::Compound(id) => Some(Of::Compound(id)),
+        }
+    }
 }
 
 pub fn contents(p: &Project) -> impl Iterator<Item = (Held, Option<Of<'_>>, Contents<'_>)> {
-    let (open_t, open_k) = (p.place_timeline(), p.place_compound());
-    let open = open_k.map(Of::Compound).or(open_t.map(Of::Timeline));
     let timelines = p.timelines.iter().enumerate();
-    let timelines = timelines.filter(move |(_, t)| Some(t.id.as_str()) != open_t);
     let compounds = p.compounds.iter().enumerate();
-    let compounds = compounds.filter(move |(_, k)| Some(k.id.as_str()) != open_k);
-    std::iter::once((Held::Open, open, p.contents()))
+    std::iter::once((Held::Draft, None, p.draft.contents()))
         .chain(timelines.map(|(i, t)| (Held::Timeline(i), Some(Of::Timeline(&t.id)), t.contents())))
         .chain(compounds.map(|(i, k)| (Held::Compound(i), Some(Of::Compound(&k.id)), k.contents())))
 }
@@ -47,35 +63,40 @@ pub fn tracks(p: &Project) -> impl Iterator<Item = (Held, &Tracks)> {
     contents(p).map(|(held, _, s)| (held, s.tracks))
 }
 
-pub fn each_closed(p: &Project, mut see: impl FnMut(Of<'_>, &Project)) {
-    let closed: Vec<Of<'_>> = contents(p).skip(1).filter_map(|(_, of, _)| of).collect();
+pub fn each_closed(p: &Project, sheet_id: &SheetId, mut see: impl FnMut(&Project, &SheetId)) {
+    let draft = p.timelines.is_empty().then_some(SheetId::Draft);
+    let closed: Vec<SheetId> = (draft.into_iter())
+        .chain(contents(p).filter_map(|(_, of, _)| Some(of?.sheet_id())))
+        .filter(|s| s != sheet_id)
+        .collect();
     if closed.is_empty() {
         return;
     }
     let mut q = p.clone();
-    for of in closed {
-        match of {
-            Of::Timeline(id) => {
+    for s in &closed {
+        match s {
+            SheetId::Draft => q.compound_path.clear(),
+            SheetId::Timeline(id) => {
                 q.compound_path.clear();
                 q.recent.retain(|r| r != id);
-                q.recent.insert(0, id.to_string());
+                q.recent.insert(0, id.clone());
             }
-            Of::Compound(id) => {
+            SheetId::Compound(id) => {
                 q.compound_path = vec![OpenCompound {
-                    compound: id.to_string(),
+                    compound: id.clone(),
                     target: CompoundTarget::Pooled {
-                        compound: id.to_string(),
+                        compound: id.clone(),
                     },
                 }];
             }
         }
-        see(of, &q);
+        see(&q, s);
     }
 }
 
 pub fn rate(p: &Project, held: Held) -> Rational {
     match held {
-        Held::Open => p.fps(),
+        Held::Draft => TimelineSettings::of(&p.settings).fps,
         Held::Timeline(i) => p.timelines[i].sheet.fps,
         Held::Compound(i) => p.compounds[i].sheet.fps,
     }
@@ -83,7 +104,7 @@ pub fn rate(p: &Project, held: Held) -> Rational {
 
 pub fn tracks_mut(p: &mut Project, held: Held) -> &mut Tracks {
     match held {
-        Held::Open => p.tracks_mut(),
+        Held::Draft => &mut p.draft.tracks,
         Held::Timeline(i) => &mut p.timelines[i].sheet.tracks,
         Held::Compound(i) => &mut p.compounds[i].sheet.tracks,
     }

@@ -40,6 +40,7 @@ pub(crate) use edit_points::{EditSel, Side};
 pub(crate) use edit_points::{audio_at_cut, edit_at_on, edit_points_on, repaint_in};
 use edit_points::{audio_edge, audio_edit_at, edit_exists, gap_at, nearest_edit_on, ripples};
 use geometry::{NEW_TRACK_STRIP, Rows, Snap};
+use vidcut_project::model::SheetId;
 use widgets::{header_button, icon};
 use widgets::{label_line, track_color_menu};
 
@@ -80,9 +81,9 @@ impl TrackRef {
         })
     }
 
-    pub(crate) fn of_clip(p: &Project, id: ClipId) -> Option<Self> {
-        let (t, _) = p.find_clip(id)?;
-        Self::of(&p.tracks().at(t).id)
+    pub(crate) fn of_clip(p: &Project, sheet_id: &SheetId, id: ClipId) -> Option<Self> {
+        let (t, _) = p.find_clip(sheet_id, id)?;
+        Self::of(&p.tracks(sheet_id).at(t).id)
     }
 
     pub(crate) fn id(self) -> String {
@@ -182,6 +183,7 @@ pub(super) struct DragPreviewCache {
 }
 
 fn drag_moved_with(
+    sheet_id: &SheetId,
     cache: &mut Option<DragPreviewCache>,
     p: &Arc<Project>,
     preview: &Preview,
@@ -196,7 +198,7 @@ fn drag_moved_with(
     {
         return c.moved.clone();
     }
-    let moved = preview.moved(p).map(Arc::new);
+    let moved = preview.moved(p, sheet_id).map(Arc::new);
     *cache = Some(DragPreviewCache {
         base: p.clone(),
         preview: preview.clone(),
@@ -504,12 +506,12 @@ impl TimelineView {
         self.edit.or_else(|| self.edits.last().copied())
     }
 
-    fn drag_moved(&mut self, p: &Arc<Project>) -> Option<Arc<Project>> {
+    fn drag_moved(&mut self, sheet_id: &SheetId, p: &Arc<Project>) -> Option<Arc<Project>> {
         let Some(d) = &self.drag else {
             self.drag_cache = None;
             return None;
         };
-        drag_moved_with(&mut self.drag_cache, p, &d.preview)
+        drag_moved_with(sheet_id, &mut self.drag_cache, p, &d.preview)
     }
 }
 

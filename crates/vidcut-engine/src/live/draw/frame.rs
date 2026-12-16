@@ -1,6 +1,7 @@
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use vidcut_project::model::SheetId;
 
 use serde_json::{Value, json};
 use vidcut_draw::screen::scope::{LARGEST, SMALLEST, marks};
@@ -26,12 +27,12 @@ struct Frame {
 }
 
 impl Frame {
-    fn of(p: &Project, at: &TimeSpec, playhead: Option<i64>) -> Result<Self> {
-        let t = p.time_context(playhead).resolve(at)?;
-        if t < 0 || t >= p.end().max(1) {
+    fn of(p: &Project, sheet_id: &SheetId, at: &TimeSpec, playhead: Option<i64>) -> Result<Self> {
+        let t = p.time_context(sheet_id, playhead).resolve(at)?;
+        if t < 0 || t >= p.end(sheet_id).max(1) {
             return Err(Error::invalid(format!(
                 "frame {t} is outside the timeline (0..{})",
-                p.end()
+                p.end(sheet_id)
             )));
         }
         vidcut_media::card::retry_lost();
@@ -42,7 +43,7 @@ impl Frame {
             info.device,
             &info.device_pci_bus_id,
         ));
-        let plan = vidcut_plan::render::flatten_video(p, t, t + 1)?;
+        let plan = vidcut_plan::render::flatten_video(p, sheet_id, t, t + 1)?;
         if let Some(lut) = &plan.output_lut {
             vidcut_draw::screen::load_lut(lut).map_err(|e| Error::invalid(e.to_string()))?;
         }
@@ -55,7 +56,8 @@ impl Frame {
         let player = Player::new(plan, config, Box::new(ManualOutput::new()))
             .map_err(|e| failed(&e.to_string()))?;
         player.set_subtitles(
-            lookup::nested::shown_subtitles(p).map(|(style, cues)| SubtitleView { style, cues }),
+            lookup::nested::shown_subtitles(p, sheet_id)
+                .map(|(style, cues)| SubtitleView { style, cues }),
         );
         player.follow(t, 0.0);
         let started = Instant::now();
@@ -116,12 +118,13 @@ fn write_png(out: &Path, image: &vidcut_project::image::Image) -> Result<()> {
 
 pub(crate) fn render(
     p: &Project,
+    sheet_id: &SheetId,
     at: &TimeSpec,
     out: &Path,
     width: Option<u32>,
     playhead: Option<i64>,
 ) -> Result<Value> {
-    let frame = Frame::of(p, at, playhead)?;
+    let frame = Frame::of(p, sheet_id, at, playhead)?;
     let s = &p.settings;
     let w = width.unwrap_or(s.width).max(2);
     let h = ((u64::from(w) * u64::from(s.height) / u64::from(s.width.max(1))) as u32).max(2);
@@ -168,13 +171,14 @@ fn scope_size(scope: Scope, (width, height): (Option<u32>, Option<u32>)) -> Resu
 
 pub(crate) fn scope(
     p: &Project,
+    sheet_id: &SheetId,
     at: &TimeSpec,
     out: &Path,
     scope: Scope,
     size: (Option<u32>, Option<u32>),
 ) -> Result<Value> {
     let size = scope_size(scope, size)?;
-    let frame = Frame::of(p, at, None)?;
+    let frame = Frame::of(p, sheet_id, at, None)?;
     let gpu = drawing(&frame.offscreen);
     let lut = p
         .settings

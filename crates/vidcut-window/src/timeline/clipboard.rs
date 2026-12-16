@@ -1,6 +1,7 @@
 use eframe::egui;
 use serde_json::json;
 use vidcut_commands::Page;
+use vidcut_project::model::SheetId;
 use vidcut_project::shortcuts::Action;
 
 use crate::bridge;
@@ -20,11 +21,19 @@ impl Workspace {
             return None;
         }
         let p = self.project()?;
-        let (a, b) = (p.marks().mark_in?, p.marks().mark_out?);
+        let (a, b) = (
+            p.marks(&p.open_sheet()).mark_in?,
+            p.marks(&p.open_sheet()).mark_out?,
+        );
         (b > a).then_some((a, b))
     }
 
-    pub(crate) fn clip_selection(&mut self, ctx: &egui::Context, how: Clipping) {
+    pub(crate) fn clip_selection(
+        &mut self,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+        how: Clipping,
+    ) {
         if self.source_timeline_focused() {
             if how == Clipping::Copy {
                 let _ = self.copy_source_timeline_selection(ctx);
@@ -48,8 +57,12 @@ impl Workspace {
                 .collect();
             let auto_select = self.desk.page == Page::Edit;
             if let Some(p) = self.project()
-                && let Ok(data) =
-                    bridge::ask().copied_ranges(p, &self.snap.selection.ranges, auto_select)
+                && let Ok(data) = bridge::ask().copied_ranges(
+                    p,
+                    sheet_id,
+                    &self.snap.selection.ranges,
+                    auto_select,
+                )
             {
                 ctx.copy_text(json!(data).to_string());
             }
@@ -76,7 +89,7 @@ impl Workspace {
         }
         if let Some((a, b)) = self.in_out_range() {
             if let Some(p) = self.project()
-                && let Ok(data) = bridge::ask().copied_range(p, (a, b))
+                && let Ok(data) = bridge::ask().copied_range(p, sheet_id, (a, b))
             {
                 ctx.copy_text(json!(data).to_string());
             }
@@ -95,7 +108,7 @@ impl Workspace {
         if !self.snap.selection.clips.is_empty() {
             let clips = self.snap.selection.clips.clone();
             if let Some(p) = self.project()
-                && let Ok(data) = lookup::copy_clips(p, &clips)
+                && let Ok(data) = lookup::copy_clips(p, sheet_id, &clips)
             {
                 ctx.copy_text(json!(data).to_string());
             }
@@ -109,7 +122,7 @@ impl Workspace {
         } else if !self.snap.selection.cues.is_empty() {
             let cues = self.snap.selection.cues.clone();
             if let Some(p) = self.project()
-                && let Ok(data) = lookup::subtitles::copy_cues(p, &cues)
+                && let Ok(data) = lookup::subtitles::copy_cues(p, sheet_id, &cues)
             {
                 ctx.copy_text(json!(data).to_string());
             }
@@ -137,7 +150,7 @@ impl Workspace {
         self.send("edit.paste", params);
     }
 
-    pub(crate) fn clipboard_menu(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn clipboard_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         let open =
             self.snap.project.is_some() && !matches!(self.desk.page, Page::Export | Page::Effects);
         let edit = open && self.desk.page == Page::Edit;
@@ -172,9 +185,9 @@ impl Workspace {
                 continue;
             }
             match action {
-                Action::Copy => self.clip_selection(ui.ctx(), Clipping::Copy),
-                Action::Cut => self.clip_selection(ui.ctx(), Clipping::Cut),
-                Action::RippleCut => self.clip_selection(ui.ctx(), Clipping::RippleCut),
+                Action::Copy => self.clip_selection(sheet_id, ui.ctx(), Clipping::Copy),
+                Action::Cut => self.clip_selection(sheet_id, ui.ctx(), Clipping::Cut),
+                Action::RippleCut => self.clip_selection(sheet_id, ui.ctx(), Clipping::RippleCut),
                 Action::Paste => self.paste_clips(false),
                 _ => self.paste_clips(true),
             }

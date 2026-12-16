@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use vidcut_project::model::SheetId;
 
 use serde::Serialize;
 
@@ -8,11 +9,17 @@ use vidcut_project::lookup::{linked, locate};
 use vidcut_project::model::{Clip, ClipId, Project, SoundFade, USUAL_X_LEVEL, USUAL_X_POINT};
 use vidcut_project::sound_sets::{BatchCrossFade, BatchFade, CrossFadeKind, FadeEnd};
 
-pub fn to_playhead(p: &mut Project, ids: &[ClipId], fade: FadeEnd, at: i64) -> Result<Vec<ClipId>> {
+pub fn to_playhead(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    ids: &[ClipId],
+    fade: FadeEnd,
+    at: i64,
+) -> Result<Vec<ClipId>> {
     let mut done = Vec::new();
-    for id in linked::sounds(p, ids) {
-        let (ti, ci) = locate(p, id)?;
-        let mut c = p.tracks_mut().clip_mut(ti, ci);
+    for id in linked::sounds(p, sheet_id, ids) {
+        let (ti, ci) = locate(p, sheet_id, id)?;
+        let mut c = p.tracks_mut(sheet_id).clip_mut(ti, ci);
         if !(c.start < at && at < c.end()) {
             continue;
         }
@@ -80,6 +87,7 @@ fn checked(f: Option<BatchFade>) -> Result<Option<SoundFade>> {
 
 pub fn batch(
     p: &mut Project,
+    sheet_id: &SheetId,
     ids: &[ClipId],
     fade_in: Option<BatchFade>,
     fade_out: Option<BatchFade>,
@@ -93,9 +101,9 @@ pub fn batch(
             x.frames
         )));
     }
-    let heard = linked::sounds(p, ids);
+    let heard = linked::sounds(p, sheet_id, ids);
     for &id in &heard {
-        locate(p, id)?;
+        locate(p, sheet_id, id)?;
     }
     let mut out = Batched::default();
     let mut replaced = transition::Replaced::default();
@@ -104,7 +112,7 @@ pub fn batch(
         let heard: HashSet<ClipId> = heard.iter().copied().collect();
         let hears = |w: &[&Clip; 2]| w.iter().all(|c| heard.contains(&c.id));
         let edits: Vec<(usize, i64, ClipId, ClipId)> = p
-            .tracks()
+            .tracks(sheet_id)
             .iter()
             .enumerate()
             .flat_map(|(ti, t)| {
@@ -118,11 +126,19 @@ pub fn batch(
         for (ti, e, from, to) in edits {
             joined.insert((from, FadeEnd::Out));
             joined.insert((to, FadeEnd::In));
-            let why = if transition::has_transition(p, ti, e, &replaced) && !x.overwrite {
+            let why = if transition::has_transition(p, sheet_id, ti, e, &replaced) && !x.overwrite {
                 Some("the edit has a transition")
             } else {
                 let gain = x.kind == CrossFadeKind::EqualGain;
-                match transition::batch_cross_fade(p, ti, e, x.frames, gain, &mut replaced) {
+                match transition::batch_cross_fade(
+                    p,
+                    sheet_id,
+                    ti,
+                    e,
+                    x.frames,
+                    gain,
+                    &mut replaced,
+                ) {
                     Some(m) => {
                         out.cross_faded.push(m.id);
                         None
@@ -139,7 +155,7 @@ pub fn batch(
             }
         }
     }
-    replaced.clear(p);
+    replaced.clear(p, sheet_id);
     for &id in &heard {
         for (k, end) in [FadeEnd::In, FadeEnd::Out].into_iter().enumerate() {
             let Some(fade) = made[k] else {
@@ -148,8 +164,8 @@ pub fn batch(
             if joined.contains(&(id, end)) {
                 continue;
             }
-            let (ti, ci) = locate(p, id)?;
-            let mut c = p.tracks_mut().clip_mut(ti, ci);
+            let (ti, ci) = locate(p, sheet_id, id)?;
+            let mut c = p.tracks_mut(sheet_id).clip_mut(ti, ci);
             let duration = c.duration;
             let Some(a) = c.audio.as_mut() else {
                 continue;

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use vidcut_project::model::SheetId;
 
 use serde_json::{Value, json};
 
@@ -15,6 +16,7 @@ use vidcut_project::lookup;
 
 pub(super) fn mask_plan(
     p: &Project,
+    sheet_id: &SheetId,
     of: &lookup::grade::GradeOf,
     n: u32,
     t: i64,
@@ -25,22 +27,24 @@ pub(super) fn mask_plan(
         ));
     };
     let c = p
-        .clip(*id)
+        .clip(sheet_id, *id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
     if t < c.start || t >= c.end() {
         return Err(Error::invalid(format!(
             "{id} is not at frame {t}: the Magic Mask reads a frame of the clip"
         )));
     }
-    let frame = ops::grade::frame_of(p, of, t)?;
-    let mut g = lookup::grade::stored(p, of)?.at(frame as f64).into_owned();
+    let frame = ops::grade::frame_of(p, sheet_id, of, t)?;
+    let mut g = lookup::grade::stored(p, sheet_id, of)?
+        .at(frame as f64)
+        .into_owned();
     let d = g.node_mut(n).ok_or_else(|| lookup::grade::no_node(n))?;
     d.magic_mask = None;
     let input = (d.inputs.first().copied().flatten())
         .ok_or_else(|| Error::invalid(format!("nothing comes into node {n}")))?;
     g.output = Some(input);
     g.alpha = None;
-    solo_plan(p, of, (Some(frame), (t, t + 1)), g)
+    solo_plan(p, sheet_id, of, (Some(frame), (t, t + 1)), g)
 }
 
 pub(super) fn upstream(
@@ -119,20 +123,25 @@ pub(super) fn upstream(
     (from.map(renamed), nodes)
 }
 
-pub(super) fn mask_input(p: &Project, of: &lookup::grade::GradeOf, n: u32) -> Result<String> {
+pub(super) fn mask_input(
+    p: &Project,
+    sheet_id: &SheetId,
+    of: &lookup::grade::GradeOf,
+    n: u32,
+) -> Result<String> {
     let lookup::grade::GradeOf::Clip(id, layer) = of else {
         return Err(Error::invalid(
             "the Magic Mask works on the grade of a clip",
         ));
     };
     let c = p
-        .clip(*id)
+        .clip(sheet_id, *id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-    let g = lookup::grade::stored(p, of)?;
+    let g = lookup::grade::stored(p, sheet_id, of)?;
     let d = g.node(n).ok_or_else(|| lookup::grade::no_node(n))?;
     let (from, nodes) = upstream(&g, d.inputs.first().copied().flatten());
     let below = match *layer > 1 {
-        true => lookup::grade::whole(p, *id)?.map(|mut w| {
+        true => lookup::grade::whole(p, sheet_id, *id)?.map(|mut w| {
             w.layers.truncate(layer - 2);
             w.kept_layers.clear();
             w
@@ -175,7 +184,7 @@ pub(super) fn mask_input(p: &Project, of: &lookup::grade::GradeOf, n: u32) -> Re
         "compound": compounds_seen(p, c),
         "clip": clip,
         "picture": picture,
-        "group": lookup::color_groups::of_clip(p, *id).ok().and_then(|k| k.pre.as_ref()),
+        "group": lookup::color_groups::of_clip(p, sheet_id, *id).ok().and_then(|k| k.pre.as_ref()),
         "below": below,
         "input": from,
         "nodes": nodes,
@@ -237,10 +246,11 @@ pub(super) fn compounds_seen(p: &Project, c: &vidcut_project::model::Clip) -> Va
 
 pub(super) fn mask_names(
     p: &Project,
+    sheet_id: &SheetId,
     (of, n): (&lookup::grade::GradeOf, u32),
     mask: &vidcut_project::model::MagicMask,
 ) -> Option<Vec<String>> {
-    let input = mask_input(p, of, n).ok()?;
+    let input = mask_input(p, sheet_id, of, n).ok()?;
     let model = vidcut_project::masks::Size::of(mask.quality).model().id;
     let names = (mask.maps.iter()).map(|m| {
         let (seen, clicks) = match m.from {
@@ -263,26 +273,31 @@ pub(super) fn mask_count(tracks: &vidcut_project::model::Tracks) -> usize {
     nodes.filter(|d| d.magic_mask.is_some()).count()
 }
 
-pub fn masked(p: &Project) -> bool {
-    let mut sheets = std::iter::once(p.tracks()).chain(p.compounds.iter().map(|k| &k.sheet.tracks));
+pub fn masked(p: &Project, sheet_id: &SheetId) -> bool {
+    let mut sheets =
+        std::iter::once(p.tracks(sheet_id)).chain(p.compounds.iter().map(|k| &k.sheet.tracks));
     sheets.any(vidcut_project::model::Tracks::may_be_masked)
 }
 
-pub fn masks_refreshed(p: &mut Project) -> bool {
-    if !masked(p) {
+pub fn masks_refreshed(p: &mut Project, sheet_id: &SheetId) -> bool {
+    if !masked(p, sheet_id) {
         return false;
     }
     let mut changed = false;
     for _ in 0..=p.compounds.len() {
-        let mut renamed = sheet_refreshed(p);
-        for id in played_compounds(p) {
+        let mut renamed = sheet_refreshed(p, sheet_id);
+        for id in played_compounds(p, sheet_id) {
             let mut inside = p.clone();
-            if ops::compound::open_alone(&mut inside, &id).is_err() || !sheet_refreshed(&mut inside)
+            let compound = &SheetId::Compound(id.clone());
+            if ops::compound::open_alone(&mut inside, &id).is_err()
+                || !sheet_refreshed(&mut inside, compound)
             {
                 continue;
             }
             let fresh: HashMap<ClipId, &vidcut_project::model::Clip> =
-                (inside.tracks().every_clip()).map(|f| (f.id, f)).collect();
+                (inside.tracks(compound).every_clip())
+                    .map(|f| (f.id, f))
+                    .collect();
             if let Some(k) = p.compound_mut(&id) {
                 k.sheet.tracks.each_clip(
                     |c| fresh.contains_key(&c.id),
@@ -303,18 +318,18 @@ pub fn masks_refreshed(p: &mut Project) -> bool {
     changed
 }
 
-pub(super) fn sheet_refreshed(p: &mut Project) -> bool {
-    let count = mask_count(p.tracks());
+pub(super) fn sheet_refreshed(p: &mut Project, sheet_id: &SheetId) -> bool {
+    let count = mask_count(p.tracks(sheet_id));
     let mut failed: Vec<(lookup::grade::GradeOf, u32)> = Vec::new();
     let mut renamed = false;
     for _ in 0..count * count + count {
-        let Some((of, n, mut mask, names)) = stale_mask(p, &failed) else {
+        let Some((of, n, mut mask, names)) = stale_mask(p, sheet_id, &failed) else {
             break;
         };
         for (m, name) in mask.maps.iter_mut().zip(names) {
             m.name = name;
         }
-        match ops::grade_masks::put(p, &of, n, mask) {
+        match ops::grade_masks::put(p, sheet_id, &of, n, mask) {
             Ok(()) => renamed = true,
             Err(_) => failed.push((of, n)),
         }
@@ -331,9 +346,10 @@ pub(super) type StaleMask = (
 
 pub(super) fn stale_mask(
     p: &Project,
+    sheet_id: &SheetId,
     failed: &[(lookup::grade::GradeOf, u32)],
 ) -> Option<StaleMask> {
-    for c in p.tracks().every_clip() {
+    for c in p.tracks(sheet_id).every_clip() {
         let Some(whole) = graded(c) else {
             continue;
         };
@@ -347,7 +363,7 @@ pub(super) fn stale_mask(
                 if failed.iter().any(|(o, m)| *o == of && *m == n) {
                     continue;
                 }
-                let Some(names) = mask_names(p, (&of, n), mask) else {
+                let Some(names) = mask_names(p, sheet_id, (&of, n), mask) else {
                     continue;
                 };
                 if !(mask.maps.iter().map(|m| &m.name)).eq(&names) {
@@ -379,6 +395,7 @@ pub fn masks_made_only(p: &mut Project) {
 
 pub(super) fn mask_track_plan(
     p: &Project,
+    sheet_id: &SheetId,
     of: &lookup::grade::GradeOf,
     n: u32,
     frames: (i64, i64),
@@ -388,14 +405,14 @@ pub(super) fn mask_track_plan(
             "the Magic Mask works on the grade of a clip",
         ));
     };
-    let mut g = lookup::grade::stored(p, of)?;
+    let mut g = lookup::grade::stored(p, sheet_id, of)?;
     let d = g.node_mut(n).ok_or_else(|| lookup::grade::no_node(n))?;
     d.magic_mask = None;
     let input = (d.inputs.first().copied().flatten())
         .ok_or_else(|| Error::invalid(format!("nothing comes into node {n}")))?;
     g.output = Some(input);
     g.alpha = None;
-    solo_plan(p, of, (None, frames), g)
+    solo_plan(p, sheet_id, of, (None, frames), g)
 }
 
 #[derive(Debug, Clone)]
@@ -414,12 +431,17 @@ pub(super) struct MaskEdit {
     pub(super) out: Value,
 }
 
-pub(super) fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -> Result<MaskEdit> {
+pub(super) fn mask_edit(
+    p: &Project,
+    sheet_id: &SheetId,
+    request: &Request,
+    playhead: Option<i64>,
+) -> Result<MaskEdit> {
     use ops::grade_masks::{ClickChange, click_changed, click_removed, clicked, mask_of};
     let opened = |target: &vidcut_commands::GradeMaskTarget| {
-        let of = target_of(p, target, playhead)?;
+        let of = target_of(p, sheet_id, target, playhead)?;
         let n = target.node.unwrap_or(1);
-        let mask = mask_of(p, &of, n)?;
+        let mask = mask_of(p, sheet_id, &of, n)?;
         Ok::<_, Error>((of, n, mask))
     };
     let (of, n, mut mask, touched, out, download) = match request {
@@ -432,10 +454,10 @@ pub(super) fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -
             download,
         }) => {
             let (of, n, mut mask) = opened(target)?;
-            let t = time_or_playhead(p, at.as_ref(), playhead)?.ok_or_else(|| {
+            let t = time_or_playhead(p, sheet_id, at.as_ref(), playhead)?.ok_or_else(|| {
                 Error::usage("grade.mask.click needs `at` (--at): there is no playhead")
             })?;
-            let frame = ops::grade::frame_of(p, &of, t)?;
+            let frame = ops::grade::frame_of(p, sheet_id, &of, t)?;
             let (s, click) = clicked(&mut mask, frame, (*place, *negative), *subject)?;
             let out = json!({ "subject": s, "click": click });
             (of, n, mask, vec![(frame, s)], out, *download)
@@ -463,10 +485,10 @@ pub(super) fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -
                     vidcut_project::masks::MOST_STROKES
                 )));
             }
-            let t = time_or_playhead(p, at.as_ref(), playhead)?.ok_or_else(|| {
+            let t = time_or_playhead(p, sheet_id, at.as_ref(), playhead)?.ok_or_else(|| {
                 Error::usage("grade.mask.paint needs `at` (--at): there is no playhead")
             })?;
-            let frame = ops::grade::frame_of(p, &of, t)?;
+            let frame = ops::grade::frame_of(p, sheet_id, &of, t)?;
             mask.strokes.push(vidcut_project::model::MaskStroke {
                 frame,
                 points: points.clone(),
@@ -559,10 +581,13 @@ pub(super) fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -
             let touched = match (click, at, range) {
                 (Some(k), None, None) => vec![click_removed(&mut mask, *k)?],
                 (None, None, Some((a, b))) => {
-                    let (a, b) = (resolve(p, a, playhead)?, resolve(p, b, playhead)?);
+                    let (a, b) = (
+                        resolve(p, sheet_id, a, playhead)?,
+                        resolve(p, sheet_id, b, playhead)?,
+                    );
                     let gone: Vec<usize> = (mask.clicks.iter().enumerate())
                         .filter(|(_, c)| {
-                            lookup::grade_masks::time_at(p, &of, c.frame)
+                            lookup::grade_masks::time_at(p, sheet_id, &of, c.frame)
                                 .is_ok_and(|t| a <= t && t < b)
                         })
                         .map(|(i, _)| i + 1)
@@ -578,9 +603,9 @@ pub(super) fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -
                     removed?
                 }
                 (None, Some(at), None) => {
-                    let t = time_or_playhead(p, Some(at), playhead)?
+                    let t = time_or_playhead(p, sheet_id, Some(at), playhead)?
                         .ok_or_else(|| Error::usage("grade.mask.clear needs a frame for `at`"))?;
-                    let frame = ops::grade::frame_of(p, &of, t)?;
+                    let frame = ops::grade::frame_of(p, sheet_id, &of, t)?;
                     let gone: Vec<usize> = (mask.clicks.iter().enumerate())
                         .filter(|(_, c)| c.frame == frame)
                         .map(|(i, _)| i + 1)
@@ -607,7 +632,7 @@ pub(super) fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -
         }
         _ => return Err(Error::invalid("not a Magic Mask request")),
     };
-    let needs = mask_maps(p, (&of, n), &mut mask, &touched, download)?;
+    let needs = mask_maps(p, sheet_id, (&of, n), &mut mask, &touched, download)?;
     Ok(MaskEdit {
         of,
         n,
@@ -619,6 +644,7 @@ pub(super) fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -
 
 pub(super) fn mask_maps(
     p: &Project,
+    sheet_id: &SheetId,
     (of, n): (&lookup::grade::GradeOf, u32),
     mask: &mut vidcut_project::model::MagicMask,
     touched: &[(i64, u32)],
@@ -630,11 +656,12 @@ pub(super) fn mask_maps(
     let current = mask.current;
     mask.maps
         .retain(|m| m.from.is_none() || current.is_some_and(|[a, b]| (a..=b).contains(&m.frame)));
-    click_maps(p, (of, n), mask, touched, download)
+    click_maps(p, sheet_id, (of, n), mask, touched, download)
 }
 
 pub(super) fn click_maps(
     p: &Project,
+    sheet_id: &SheetId,
     (of, n): (&lookup::grade::GradeOf, u32),
     mask: &mut vidcut_project::model::MagicMask,
     touched: &[(i64, u32)],
@@ -644,16 +671,16 @@ pub(super) fn click_maps(
     let mut frames: Vec<i64> = touched.iter().map(|v| v.0).collect();
     frames.sort_unstable();
     frames.dedup();
-    let input = mask_input(p, of, n)?;
+    let input = mask_input(p, sheet_id, of, n)?;
     let mut needs = Vec::new();
     for frame in frames {
-        let Ok(t) = lookup::grade_masks::time_at(p, of, frame) else {
+        let Ok(t) = lookup::grade_masks::time_at(p, sheet_id, of, frame) else {
             let gone: Vec<u32> = (touched.iter().filter(|v| v.0 == frame).map(|v| v.1)).collect();
             mask.maps
                 .retain(|m| m.frame != frame || !gone.contains(&m.subject));
             continue;
         };
-        let plan = mask_plan(p, of, n, t)?;
+        let plan = mask_plan(p, sheet_id, of, n, t)?;
         let seen = format!("{input}\nframe {frame}");
         let mut subjects: Vec<(String, Vec<vidcut_project::masks::Point>)> = Vec::new();
         for &(_, s) in touched.iter().filter(|v| v.0 == frame) {
@@ -712,6 +739,7 @@ pub(super) struct TrackEdit {
 
 pub(super) fn mask_track(
     p: &Project,
+    sheet_id: &SheetId,
     request: &Request,
     playhead: Option<i64>,
 ) -> Result<TrackEdit> {
@@ -724,9 +752,9 @@ pub(super) fn mask_track(
     else {
         return Err(Error::invalid("not a grade.mask.track request"));
     };
-    let of = target_of(p, target, playhead)?;
+    let of = target_of(p, sheet_id, target, playhead)?;
     let n = target.node.unwrap_or(1);
-    let mut mask = ops::grade_masks::mask_of(p, &of, n)?;
+    let mut mask = ops::grade_masks::mask_of(p, sheet_id, &of, n)?;
     let size = vidcut_project::masks::Size::of(mask.quality);
     let frame = mask.reference.ok_or_else(|| {
         Error::invalid(format!(
@@ -739,9 +767,9 @@ pub(super) fn mask_track(
         ));
     };
     let c = p
-        .clip(*id)
+        .clip(sheet_id, *id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-    let t = lookup::grade_masks::time_at(p, &of, frame).map_err(|_| {
+    let t = lookup::grade_masks::time_at(p, sheet_id, &of, frame).map_err(|_| {
         Error::invalid(format!(
             "{id} does not show frame {frame}, the reference frame of the Magic Mask"
         ))
@@ -762,12 +790,12 @@ pub(super) fn mask_track(
         false => t + 1,
     };
     let source = (p.clip_media(c).map(|m| m.path.clone())).unwrap_or_default();
-    let plan = mask_track_plan(p, &of, n, (t0, t1))?;
-    let input = mask_input(p, &of, n)?;
+    let plan = mask_track_plan(p, sheet_id, &of, n, (t0, t1))?;
+    let input = mask_input(p, sheet_id, &of, n)?;
     let mut seen = std::collections::BTreeSet::from([frame]);
     let mut reached = Vec::new();
     for u in (t + 1..t1).chain((t0..t).rev()) {
-        let f = ops::grade::frame_of(p, &of, u)?;
+        let f = ops::grade::frame_of(p, sheet_id, &of, u)?;
         if seen.insert(f) {
             reached.push((u - t0, f));
         }
@@ -785,7 +813,7 @@ pub(super) fn mask_track(
         .collect();
     bare.sort_unstable();
     bare.dedup();
-    let needs = click_maps(p, (&of, n), &mut mask, &bare, *download)?;
+    let needs = click_maps(p, sheet_id, (&of, n), &mut mask, &bare, *download)?;
     let mut names = Vec::new();
     let mut made = Vec::new();
     let mut later = Vec::new();
@@ -856,9 +884,13 @@ pub(super) fn mask_track(
     })
 }
 
-pub(super) fn mask_retrack(p: &mut Project, download: bool) -> Result<(usize, Vec<TrackNeed>)> {
+pub(super) fn mask_retrack(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    download: bool,
+) -> Result<(usize, Vec<TrackNeed>)> {
     let mut found = Vec::new();
-    for c in p.tracks().every_clip().filter(|c| c.enabled) {
+    for c in p.tracks(sheet_id).every_clip().filter(|c| c.enabled) {
         let Some(whole) = graded(c) else {
             continue;
         };
@@ -875,7 +907,7 @@ pub(super) fn mask_retrack(p: &mut Project, download: bool) -> Result<(usize, Ve
     let mut needs = Vec::new();
     for (id, layer, node) in found {
         let of = lookup::grade::GradeOf::Clip(id, layer);
-        let Ok(mask) = ops::grade_masks::mask_of(p, &of, node) else {
+        let Ok(mask) = ops::grade_masks::mask_of(p, sheet_id, &of, node) else {
             continue;
         };
         let Some(r) = mask.reference else {
@@ -906,20 +938,25 @@ pub(super) fn mask_retrack(p: &mut Project, download: bool) -> Result<(usize, Ve
                 length: Some(length),
                 download,
             });
-            let Ok(edit) = mask_track(p, &request, None) else {
+            let Ok(edit) = mask_track(p, sheet_id, &request, None) else {
                 continue;
             };
             needs.extend(edit.need);
-            ops::grade_masks::put(p, &edit.of, edit.n, edit.mask)?;
+            ops::grade_masks::put(p, sheet_id, &edit.of, edit.n, edit.mask)?;
         }
-        let after = ops::grade_masks::mask_of(p, &of, node).map_or(before, |m| m.stale().count());
+        let after =
+            ops::grade_masks::mask_of(p, sheet_id, &of, node).map_or(before, |m| m.stale().count());
         frames += before.saturating_sub(after);
     }
     Ok((frames, needs))
 }
 
-pub fn mask_retrack_looks(p: &Project, download: bool) -> (usize, Vec<TrackNeed>) {
-    mask_retrack(&mut p.clone(), download).unwrap_or_default()
+pub fn mask_retrack_looks(
+    p: &Project,
+    sheet_id: &SheetId,
+    download: bool,
+) -> (usize, Vec<TrackNeed>) {
+    mask_retrack(&mut p.clone(), sheet_id, download).unwrap_or_default()
 }
 
 pub fn mask_tracked(env: &dyn Env, need: &TrackNeed) -> Result<()> {
@@ -940,8 +977,13 @@ pub fn mask_tracked(env: &dyn Env, need: &TrackNeed) -> Result<()> {
     })
 }
 
-pub fn mask_track_looks(p: &Project, request: &Request, playhead: Option<i64>) -> Vec<TrackNeed> {
-    mask_track(p, request, playhead)
+pub fn mask_track_looks(
+    p: &Project,
+    sheet_id: &SheetId,
+    request: &Request,
+    playhead: Option<i64>,
+) -> Vec<TrackNeed> {
+    mask_track(p, sheet_id, request, playhead)
         .ok()
         .and_then(|e| e.need)
         .into_iter()
@@ -958,9 +1000,9 @@ pub fn mask_made(env: &dyn Env, need: &MaskNeed) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn played_compounds(p: &Project) -> Vec<String> {
+pub(super) fn played_compounds(p: &Project, sheet_id: &SheetId) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
-    let mut sheets: Vec<&vidcut_project::model::Tracks> = vec![p.tracks()];
+    let mut sheets: Vec<&vidcut_project::model::Tracks> = vec![p.tracks(sheet_id)];
     while let Some(tracks) = sheets.pop() {
         let clips = tracks.every_clip().filter(|c| c.enabled);
         for k in clips.filter_map(|c| p.clip_played(c)) {
@@ -973,12 +1015,16 @@ pub(super) fn played_compounds(p: &Project) -> Vec<String> {
     found
 }
 
-pub fn mask_remakes(p: &Project, download: bool) -> (Vec<MaskNeed>, Vec<TrackNeed>) {
-    let mut needs = sheet_remakes(p, download);
-    for id in played_compounds(p) {
+pub fn mask_remakes(
+    p: &Project,
+    sheet_id: &SheetId,
+    download: bool,
+) -> (Vec<MaskNeed>, Vec<TrackNeed>) {
+    let mut needs = sheet_remakes(p, sheet_id, download);
+    for id in played_compounds(p, sheet_id) {
         let mut inside = p.clone();
         if ops::compound::open_alone(&mut inside, &id).is_ok() {
-            let (clicks, tracks) = sheet_remakes(&inside, download);
+            let (clicks, tracks) = sheet_remakes(&inside, &SheetId::Compound(id.clone()), download);
             needs.0.extend(clicks);
             needs.1.extend(tracks);
         }
@@ -988,6 +1034,7 @@ pub fn mask_remakes(p: &Project, download: bool) -> (Vec<MaskNeed>, Vec<TrackNee
 
 pub(super) fn track_remake(
     p: &Project,
+    sheet_id: &SheetId,
     (of, n): (&lookup::grade::GradeOf, u32),
     mask: &vidcut_project::model::MagicMask,
     (from, download): (i64, bool),
@@ -1000,15 +1047,15 @@ pub(super) fn track_remake(
     let missing: Vec<&vidcut_project::model::MaskMap> = (ours.iter().copied())
         .filter(|m| !vidcut_project::masks::has(&m.name))
         .collect();
-    if !(missing.iter()).any(|m| lookup::grade_masks::time_at(p, of, m.frame).is_ok()) {
+    if !(missing.iter()).any(|m| lookup::grade_masks::time_at(p, sheet_id, of, m.frame).is_ok()) {
         return None;
     }
-    let whole = p.clip(*id)?.duration;
+    let whole = p.clip(sheet_id, *id)?.duration;
     let lo = ours.iter().map(|m| m.frame).chain([from]).min()?;
     let hi = ours.iter().map(|m| m.frame).chain([from]).max()?;
-    let wide = widened(p, *id, (lo, hi))?;
-    let c = wide.clip(*id)?;
-    let plan = mask_track_plan(&wide, of, n, (c.start, c.end())).ok()?;
+    let wide = widened(p, sheet_id, *id, (lo, hi))?;
+    let c = wide.clip(sheet_id, *id)?;
+    let plan = mask_track_plan(&wide, sheet_id, of, n, (c.start, c.end())).ok()?;
     let subjects = ops::grade_masks::clicked_subjects(mask, from);
     let clicked: Vec<Vec<vidcut_project::masks::Point>> = (subjects.iter())
         .map(|s| ops::grade_masks::points(mask, from, *s))
@@ -1044,10 +1091,15 @@ pub(super) fn track_remake(
     })
 }
 
-pub(super) fn widened(p: &Project, id: ClipId, (lo, hi): (i64, i64)) -> Option<Project> {
+pub(super) fn widened(
+    p: &Project,
+    sheet_id: &SheetId,
+    id: ClipId,
+    (lo, hi): (i64, i64),
+) -> Option<Project> {
     let mut wide = p.clone();
-    let (ti, ci) = wide.find_clip(id)?;
-    let mut c = wide.tracks_mut().clip_mut(ti, ci);
+    let (ti, ci) = wide.find_clip(sheet_id, id)?;
+    let mut c = wide.tracks_mut(sheet_id).clip_mut(ti, ci);
     let by = lo - c.content_at(c.start);
     c.walk(by);
     c.duration = hi - lo + 1;
@@ -1055,10 +1107,14 @@ pub(super) fn widened(p: &Project, id: ClipId, (lo, hi): (i64, i64)) -> Option<P
     Some(wide)
 }
 
-pub(super) fn sheet_remakes(p: &Project, download: bool) -> (Vec<MaskNeed>, Vec<TrackNeed>) {
+pub(super) fn sheet_remakes(
+    p: &Project,
+    sheet_id: &SheetId,
+    download: bool,
+) -> (Vec<MaskNeed>, Vec<TrackNeed>) {
     let mut needs = Vec::new();
     let mut tracks = Vec::new();
-    let clips = p.tracks().every_clip().filter(|c| c.enabled);
+    let clips = p.tracks(sheet_id).every_clip().filter(|c| c.enabled);
     for c in clips {
         let Some(whole) = c.picture.as_ref().and_then(|v| v.grade.as_ref()) else {
             continue;
@@ -1071,7 +1127,7 @@ pub(super) fn sheet_remakes(p: &Project, download: bool) -> (Vec<MaskNeed>, Vec<
                     continue;
                 };
                 let on = (&of, k as u32 + 1);
-                let names = mask_names(p, on, stored).unwrap_or_default();
+                let names = mask_names(p, sheet_id, on, stored).unwrap_or_default();
                 let mut mask = stored.clone();
                 mask.maps = (mask.maps.into_iter().zip(names))
                     .filter(|(m, v)| m.name == *v)
@@ -1086,7 +1142,7 @@ pub(super) fn sheet_remakes(p: &Project, download: bool) -> (Vec<MaskNeed>, Vec<
                 froms.dedup();
                 let remade = froms
                     .into_iter()
-                    .filter_map(|f| track_remake(p, on, mask, (f, download)));
+                    .filter_map(|f| track_remake(p, sheet_id, on, mask, (f, download)));
                 tracks.extend(remade);
                 let missing: Vec<&vidcut_project::model::MaskMap> = (mask.maps.iter())
                     .filter(|m| m.from.is_none() && !vidcut_project::masks::has(&m.name))
@@ -1095,10 +1151,10 @@ pub(super) fn sheet_remakes(p: &Project, download: bool) -> (Vec<MaskNeed>, Vec<
                 frames.sort_unstable();
                 frames.dedup();
                 for frame in frames {
-                    let Ok(t) = lookup::grade_masks::time_at(p, &of, frame) else {
+                    let Ok(t) = lookup::grade_masks::time_at(p, sheet_id, &of, frame) else {
                         continue;
                     };
-                    let Ok(plan) = mask_plan(p, &of, k as u32 + 1, t) else {
+                    let Ok(plan) = mask_plan(p, sheet_id, &of, k as u32 + 1, t) else {
                         continue;
                     };
                     let mut subjects: Vec<(String, Vec<vidcut_project::masks::Point>)> = Vec::new();
@@ -1123,11 +1179,21 @@ pub(super) fn sheet_remakes(p: &Project, download: bool) -> (Vec<MaskNeed>, Vec<
     (needs, tracks)
 }
 
-pub fn mask_looks(p: &Project, request: &Request, playhead: Option<i64>) -> Vec<MaskNeed> {
-    mask_edit(p, request, playhead).map_or_else(|_| Vec::new(), |e| e.needs)
+pub fn mask_looks(
+    p: &Project,
+    sheet_id: &SheetId,
+    request: &Request,
+    playhead: Option<i64>,
+) -> Vec<MaskNeed> {
+    mask_edit(p, sheet_id, request, playhead).map_or_else(|_| Vec::new(), |e| e.needs)
 }
 
-pub fn track_looks(p: &Project, request: &Request, playhead: Option<i64>) -> Vec<TrackLook> {
+pub fn track_looks(
+    p: &Project,
+    sheet_id: &SheetId,
+    request: &Request,
+    playhead: Option<i64>,
+) -> Vec<TrackLook> {
     let Request::Picture(PictureCommand::MotionTrack {
         clip,
         node,
@@ -1140,9 +1206,9 @@ pub fn track_looks(p: &Project, request: &Request, playhead: Option<i64>) -> Vec
     else {
         return Vec::new();
     };
-    let id = resolve_clip(p, clip, playhead).ok();
+    let id = resolve_clip(p, sheet_id, clip, playhead).ok();
     let on = (node.as_str(), pattern.unwrap_or(1), *frame);
-    let start = id.and_then(|id| track_start(p, id, on, playhead, (*way, *length)).ok());
+    let start = id.and_then(|id| track_start(p, sheet_id, id, on, playhead, (*way, *length)).ok());
     start
         .map(|(media, _, plan, follow)| (media, plan, follow, *download))
         .into_iter()

@@ -3,9 +3,10 @@ use serde_json::json;
 use vidcut_commands::Page;
 use vidcut_commands::ViewerMode;
 use vidcut_project::lookup;
+use vidcut_project::model::SheetId;
 
 impl Workspace {
-    pub(crate) fn mark_clip(&self) {
+    pub(crate) fn mark_clip(&self, sheet_id: &SheetId) {
         if self.desk.page == Page::Export {
             return;
         }
@@ -56,7 +57,7 @@ impl Workspace {
             None => {
                 let auto_select = self.desk.page == Page::Edit;
                 let Some(p) = self.project() else { return };
-                if lookup::mark_clip_span(p, frame, auto_select).is_none() {
+                if lookup::mark_clip_span(p, sheet_id, frame, auto_select).is_none() {
                     return;
                 }
                 let params = json!({ "at": frame, "auto_select": auto_select });
@@ -141,9 +142,9 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn clear_marks(&self) {
+    pub(crate) fn clear_marks(&self, sheet_id: &SheetId) {
         if self.desk.page == Page::Export {
-            self.export_clear_marks();
+            self.export_clear_marks(sheet_id);
             return;
         }
         match &self.pool.hover {
@@ -172,7 +173,9 @@ impl Workspace {
         match self.snap.source_at() {
             Some((media, _)) => self.send("media.marks.clear", json!({ "media": media })),
             None if self.active_tab_empty() => {}
-            None if matches!(self.desk.page, Page::Cut | Page::Edit) => self.export_clear_marks(),
+            None if matches!(self.desk.page, Page::Cut | Page::Edit) => {
+                self.export_clear_marks(sheet_id)
+            }
             None => self.send("marks.clear", json!({})),
         }
     }

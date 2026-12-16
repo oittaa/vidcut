@@ -1,6 +1,7 @@
 use eframe::egui;
 use egui_phosphor::regular::CHECK;
 use serde_json::json;
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{ClipId, Project};
 
 use crate::dialog;
@@ -47,11 +48,14 @@ fn ticked(on: bool, text: &str) -> String {
 pub(crate) fn group_items(
     ui: &mut egui::Ui,
     p: &Project,
+    sheet_id: &SheetId,
     (clip, current): (ClipId, Option<&str>),
     act: &mut Option<GroupAct>,
 ) {
-    let grouped = (p.clip(clip).and_then(|c| c.color_group.as_deref()))
-        .is_some_and(|g| p.color_group(g).is_some());
+    let grouped = (p
+        .clip(sheet_id, clip)
+        .and_then(|c| c.color_group.as_deref()))
+    .is_some_and(|g| p.color_group(g).is_some());
     let mut pick = |ui: &mut egui::Ui, on: bool, text: &str, a: GroupAct| {
         if ui.add_enabled(on, egui::Button::new(text)).clicked() {
             *act = Some(a);
@@ -107,13 +111,13 @@ impl Workspace {
         p.color_group(id).map(|g| g.id.clone())
     }
 
-    pub(crate) fn keep_color_group(&mut self) {
+    pub(crate) fn keep_color_group(&mut self, sheet_id: &SheetId) {
         let clip = self.color_clip();
         if clip == self.color.groups.seen {
             return;
         }
         self.color.groups.seen = clip;
-        if let Some(id) = self.color_group() {
+        if let Some(id) = self.color_group(sheet_id) {
             self.color.groups.current = Some(id);
         }
     }
@@ -127,13 +131,13 @@ impl Workspace {
         Ok(())
     }
 
-    pub(crate) fn group_act(&mut self, act: GroupAct, clips: Vec<ClipId>) {
+    pub(crate) fn group_act(&mut self, sheet_id: &SheetId, act: GroupAct, clips: Vec<ClipId>) {
         let Some(p) = self.project_shared() else {
             return;
         };
         let grouped: Vec<ClipId> = (clips.iter().copied())
             .filter(|&id| {
-                (p.clip(id).and_then(|c| c.color_group.as_deref()))
+                (p.clip(sheet_id, id).and_then(|c| c.color_group.as_deref()))
                     .is_some_and(|g| p.color_group(g).is_some())
             })
             .collect();

@@ -14,6 +14,7 @@ use serde_json::json;
 use vidcut_project::model::Handle;
 use vidcut_project::model::KeyParam;
 use vidcut_project::model::Project;
+use vidcut_project::model::SheetId;
 
 use super::curves::{CurveSpots, Press, across_of, ease_combo, ranged, send_eases};
 use super::lanes::{closest, lanes_of, pressed_at, speed_section_at};
@@ -28,6 +29,7 @@ impl Workspace {
         &mut self,
         ui: &mut egui::Ui,
         p: &Project,
+        sheet_id: &SheetId,
         clip: &Holder,
         lanes: &[Lane],
         f: &Frame,
@@ -40,7 +42,7 @@ impl Workspace {
         let mut gone = false;
         match marks.as_slice() {
             [] => {}
-            [one] => gone = self.one_key(ui, p, clip, lanes, *one, f),
+            [one] => gone = self.one_key(ui, p, sheet_id, clip, lanes, *one, f),
             many => {
                 let (now, options) = marks_eases(clip, lanes, many);
                 let mut ease = None;
@@ -63,10 +65,12 @@ impl Workspace {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn one_key(
         &mut self,
         ui: &mut egui::Ui,
         p: &Project,
+        sheet_id: &SheetId,
         clip: &Holder,
         lanes: &[Lane],
         mark: Mark,
@@ -146,7 +150,7 @@ impl Workspace {
                 let at = clip.key_time(key.frame).round() as i64;
                 let mut params = json!({ "clips": [clip.id], "at": at, "speed": value });
                 self.retime_fit(&mut params);
-                self.send_asking("speed.set", params);
+                self.send_asking(sheet_id, "speed.set", params);
             } else {
                 self.send(
                     "keyframes.set",

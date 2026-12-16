@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use vidcut_project::model::SheetId;
 
 use serde_json::{Value, json};
 
@@ -58,9 +59,9 @@ fn no_picture(id: ClipId) -> Error {
     ))
 }
 
-fn clip_of(p: &Project, id: ClipId) -> Result<&Clip> {
-    let (ti, ci) = locate(p, id)?;
-    let c = p.tracks().at(ti).clips.at(ci);
+fn clip_of<'a>(p: &'a Project, sheet_id: &SheetId, id: ClipId) -> Result<&'a Clip> {
+    let (ti, ci) = locate(p, sheet_id, id)?;
+    let c = p.tracks(sheet_id).at(ti).clips.at(ci);
     match takes(c) {
         true => Ok(c),
         false => Err(no_picture(id)),
@@ -88,10 +89,15 @@ fn unlocked(c: &Clip, tracker: &str) -> Result<()> {
     }
 }
 
-fn tracker_mut<'a>(p: &'a mut Project, id: ClipId, tracker: &str) -> Result<&'a mut Tracker> {
-    unlocked(clip_of(p, id)?, tracker)?;
-    let (ti, ci) = locate(p, id)?;
-    let picture = p.tracks_mut().content_mut(ti, ci).picture;
+fn tracker_mut<'a>(
+    p: &'a mut Project,
+    sheet_id: &SheetId,
+    id: ClipId,
+    tracker: &str,
+) -> Result<&'a mut Tracker> {
+    unlocked(clip_of(p, sheet_id, id)?, tracker)?;
+    let (ti, ci) = locate(p, sheet_id, id)?;
+    let picture = p.tracks_mut(sheet_id).content_mut(ti, ci).picture;
     let comp = picture.as_mut().and_then(|x| x.composition.as_mut());
     let node = comp.and_then(|x| x.nodes.iter_mut().find(|n| n.name == tracker));
     node.and_then(|n| n.tool.tracker_mut())
@@ -120,11 +126,12 @@ pub(super) fn pattern_of<'a>(c: &'a Clip, tracker: &str, k: u32) -> Result<&'a P
 
 pub fn pattern_mut<'a>(
     p: &'a mut Project,
+    sheet_id: &SheetId,
     id: ClipId,
     tracker: &str,
     k: u32,
 ) -> Result<&'a mut Pattern> {
-    let t = tracker_mut(p, id, tracker)?;
+    let t = tracker_mut(p, sheet_id, id, tracker)?;
     let i = index(t, tracker, k)?;
     Ok(&mut t.patterns[i])
 }
@@ -140,6 +147,7 @@ fn paths(c: &Clip) -> impl Iterator<Item = &MotionPath> {
 
 pub fn add(
     p: &mut Project,
+    sheet_id: &SheetId,
     id: ClipId,
     tracker: &str,
     name: Option<&str>,
@@ -148,7 +156,7 @@ pub fn add(
     if let Some(why) = motion::samples_problem(samples) {
         return Err(Error::invalid(why));
     }
-    let t = tracker_mut(p, id, tracker)?;
+    let t = tracker_mut(p, sheet_id, id, tracker)?;
     if t.patterns.len() >= Tracker::PATTERNS_KEPT {
         return Err(Error::invalid(format!(
             "{tracker} of {id} has {} patterns, the most a tracker takes",
@@ -171,6 +179,7 @@ pub fn add(
 
 pub fn set(
     p: &mut Project,
+    sheet_id: &SheetId,
     id: ClipId,
     (tracker, k): (&str, u32),
     change: PathChange,
@@ -194,7 +203,7 @@ pub fn set(
     {
         return Err(Error::invalid(why));
     }
-    let pattern = pattern_mut(p, id, tracker, k)?;
+    let pattern = pattern_mut(p, sheet_id, id, tracker, k)?;
     let mut path = pattern.path.clone().unwrap_or_default();
     let mut samples = path.samples.to_vec();
     if let Some([first, last]) = change.clear {
@@ -231,8 +240,14 @@ pub fn set(
     Ok(())
 }
 
-pub fn remove(p: &mut Project, id: ClipId, tracker: &str, patterns: Option<&[u32]>) -> Result<()> {
-    let t = tracker_mut(p, id, tracker)?;
+pub fn remove(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    id: ClipId,
+    tracker: &str,
+    patterns: Option<&[u32]>,
+) -> Result<()> {
+    let t = tracker_mut(p, sheet_id, id, tracker)?;
     let picked: Vec<usize> = match patterns {
         Some(ks) => (ks.iter().map(|k| index(t, tracker, *k))).collect::<Result<_>>()?,
         None => (0..t.patterns.len())
@@ -356,15 +371,21 @@ fn outputs_of(
     }
 }
 
-pub fn list(p: &Project, ids: Option<&[ClipId]>, at: Option<i64>, samples: bool) -> Result<Value> {
+pub fn list(
+    p: &Project,
+    sheet_id: &SheetId,
+    ids: Option<&[ClipId]>,
+    at: Option<i64>,
+    samples: bool,
+) -> Result<Value> {
     for &id in ids.into_iter().flatten() {
-        if p.clip(id).is_none() {
+        if p.clip(sheet_id, id).is_none() {
             return Err(Error::not_found(format!("no clip {id}")));
         }
     }
     let ids: Option<HashSet<ClipId>> = ids.map(|ids| ids.iter().copied().collect());
     let mut clips = Vec::new();
-    for track in p.tracks() {
+    for track in p.tracks(sheet_id) {
         for c in &track.clips {
             let wanted = match &ids {
                 Some(ids) => ids.contains(&c.id),
@@ -435,13 +456,14 @@ fn of_subject(t: &Tracker, subject: Subject) -> Vec<usize> {
 
 pub fn findable(
     p: &Project,
+    sheet_id: &SheetId,
     id: ClipId,
     tracker: &str,
     subject: Subject,
     replace: bool,
 ) -> Result<()> {
-    let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks().at(ti).clips[ci];
+    let (ti, ci) = locate(p, sheet_id, id)?;
+    let c = &p.tracks(sheet_id).at(ti).clips[ci];
     if !takes(c) {
         return Err(no_picture(id));
     }
@@ -458,9 +480,16 @@ pub fn findable(
     Ok(())
 }
 
-pub fn find_values(p: &Project, id: ClipId, tracker: &str) -> Option<FindValues> {
-    let (ti, ci) = locate(p, id).ok()?;
-    tracker_of(&p.tracks().at(ti).clips[ci], tracker).ok()?.find
+pub fn find_values(
+    p: &Project,
+    sheet_id: &SheetId,
+    id: ClipId,
+    tracker: &str,
+) -> Option<FindValues> {
+    let (ti, ci) = locate(p, sheet_id, id).ok()?;
+    tracker_of(&p.tracks(sheet_id).at(ti).clips[ci], tracker)
+        .ok()?
+        .find
 }
 
 pub fn file_frames(p: &Project, c: &Clip) -> ((i64, i64), f64) {
@@ -515,12 +544,13 @@ pub struct Start {
 
 pub fn start(
     p: &Project,
+    sheet_id: &SheetId,
     id: ClipId,
     (tracker, k): (&str, u32),
     (frame, length): (i64, Option<u32>),
 ) -> Result<Start> {
-    let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks().at(ti).clips[ci];
+    let (ti, ci) = locate(p, sheet_id, id)?;
+    let c = &p.tracks(sheet_id).at(ti).clips[ci];
     let media = p.clip_media(c).filter(|m| takes(c) && !m.is_still());
     if media.is_none() {
         return Err(Error::invalid(format!(
@@ -600,14 +630,15 @@ fn appended(pattern: &Pattern, samples: &mut [PathSample], (at, select): (i64, O
 
 pub fn tracked(
     p: &mut Project,
+    sheet_id: &SheetId,
     id: ClipId,
     (tracker, k): (&str, u32),
     mut samples: Vec<PathSample>,
     start: (i64, Option<i64>),
 ) -> Result<Value> {
-    let c = clip_of(p, id)?;
+    let c = clip_of(p, sheet_id, id)?;
     let append = tracker_of(c, tracker)?.path_center() == PathCenter::TrackCenter;
-    let pattern = pattern_mut(p, id, tracker, k)?;
+    let pattern = pattern_mut(p, sheet_id, id, tracker, k)?;
     if append {
         appended(pattern, &mut samples, start);
     }
@@ -650,11 +681,12 @@ pub fn tracked(
 
 pub fn found(
     p: &mut Project,
+    sheet_id: &SheetId,
     id: ClipId,
     (subject, tracker): (Subject, &str),
     tracks: Vec<motion::FoundPath>,
 ) -> Result<Value> {
-    let t = tracker_mut(p, id, tracker)?;
+    let t = tracker_mut(p, sheet_id, id, tracker)?;
     let old = of_subject(t, subject);
     let mut fresh = Vec::new();
     for track in tracks {
@@ -712,7 +744,7 @@ fn first_tracker(c: &Clip) -> Option<String> {
     trackers(c).next().map(|(name, _)| name.to_string())
 }
 
-fn follow_cycle(p: &Project, start: ClipId, target: ClipId) -> bool {
+fn follow_cycle(p: &Project, sheet_id: &SheetId, start: ClipId, target: ClipId) -> bool {
     let mut seen = HashSet::from([start]);
     let mut cur = target;
     loop {
@@ -720,7 +752,7 @@ fn follow_cycle(p: &Project, start: ClipId, target: ClipId) -> bool {
             return true;
         }
         let Some(next) = p
-            .clip(cur)
+            .clip(sheet_id, cur)
             .and_then(|c| c.picture.as_ref())
             .and_then(|pic| pic.follow.as_ref())
             .map(|f| f.clip)
@@ -733,6 +765,7 @@ fn follow_cycle(p: &Project, start: ClipId, target: ClipId) -> bool {
 
 pub(crate) fn apply_follow(
     p: &Project,
+    sheet_id: &SheetId,
     old: Option<&PathFollow>,
     patch: &PathFollowPatch,
     default_clip: Option<ClipId>,
@@ -747,7 +780,7 @@ pub(crate) fn apply_follow(
             Error::usage("follow needs `clip`: the clip whose tracker holds the path")
         })?;
     let source = p
-        .clip(clip)
+        .clip(sheet_id, clip)
         .ok_or_else(|| Error::not_found(format!("no clip {clip}")))?;
     let same_clip = old.is_some_and(|f| f.clip == clip);
     let node = patch
@@ -794,7 +827,7 @@ pub(crate) fn apply_follow(
                 "{own} cannot follow its own motion path: follow another clip, or use an effect mask or grade window"
             )));
         }
-        if follow_cycle(p, own, next.clip) {
+        if follow_cycle(p, sheet_id, own, next.clip) {
             return Err(Error::invalid(format!(
                 "following {} from {own} makes a cycle",
                 next.clip
@@ -806,6 +839,7 @@ pub(crate) fn apply_follow(
 
 pub(crate) fn apply_mask(
     p: &Project,
+    sheet_id: &SheetId,
     clip_id: ClipId,
     old: Option<&EffectMask>,
     patch: &EffectMaskPatch,
@@ -847,6 +881,7 @@ pub(crate) fn apply_mask(
             None => None,
             Some(fp) => Some(apply_follow(
                 p,
+                sheet_id,
                 next.follow.as_ref(),
                 fp,
                 Some(clip_id),
@@ -964,14 +999,20 @@ pub(crate) fn remap_follows_in_tracks(
     }
 }
 
-pub(crate) fn retarget_split(p: &mut Project, left_id: ClipId, right_id: ClipId, at: i64) {
+pub(crate) fn retarget_split(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    left_id: ClipId,
+    right_id: ClipId,
+    at: i64,
+) {
     let mut retarget = |slot: &mut Option<PathFollow>| {
         if let Some(k) = slot.as_mut().filter(|k| k.clip == left_id) {
             k.clip = right_id;
         }
     };
-    for place in p.tracks_mut().following(left_id) {
-        let mut c = p.tracks_mut().edit(place);
+    for place in p.tracks_mut(sheet_id).following(left_id) {
+        let mut c = p.tracks_mut(sheet_id).edit(place);
         if c.id == right_id || c.start >= at {
             each_clip_follow_mut(&mut c, &mut retarget);
         }
@@ -980,6 +1021,7 @@ pub(crate) fn retarget_split(p: &mut Project, left_id: ClipId, right_id: ClipId,
 
 pub fn remap_follows(
     p: &mut Project,
+    sheet_id: &SheetId,
     clips: &[ClipId],
     timeline_grade: bool,
     map: &HashMap<ClipId, ClipId>,
@@ -995,11 +1037,11 @@ pub fn remap_follows(
         }
     };
     let set: HashSet<ClipId> = clips.iter().copied().collect();
-    p.tracks_mut().each_clip(
+    p.tracks_mut(sheet_id).each_clip(
         |c| set.contains(&c.id),
         |c| each_clip_follow_mut(c, &mut remap),
     );
-    if timeline_grade && let Some(g) = p.timeline_mut().and_then(|t| t.grade.as_mut()) {
+    if timeline_grade && let Some(g) = p.timeline_of_mut(sheet_id).and_then(|t| t.grade.as_mut()) {
         each_grade_follow_mut(g, &mut remap);
     }
 }

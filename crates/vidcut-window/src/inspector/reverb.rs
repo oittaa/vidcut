@@ -1,4 +1,5 @@
 use std::ops::RangeInclusive;
+use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, RichText};
 use serde_json::json;
@@ -77,9 +78,9 @@ fn heading(ui: &mut egui::Ui, text: &str) {
 }
 
 impl Workspace {
-    pub(super) fn open_reverb(&mut self, clips: Vec<ClipId>) {
+    pub(super) fn open_reverb(&mut self, sheet_id: &SheetId, clips: Vec<ClipId>) {
         let stored = self.project_shared().and_then(|p| {
-            let clip = p.clip(*clips.first()?)?;
+            let clip = p.clip(sheet_id, *clips.first()?)?;
             clip.audio.as_ref()?.reverb
         });
         let settings = stored.unwrap_or_else(reverb::first);
@@ -87,11 +88,11 @@ impl Workspace {
             .open_reverb_with(Applies::Clips(clips), settings);
     }
 
-    pub(crate) fn reverb_window(&mut self, ctx: &egui::Context) {
+    pub(crate) fn reverb_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let Some(mut d) = self.inspector.reverb.take() else {
             return;
         };
-        if d.applies.gone(self.project_shared().as_deref()) {
+        if d.applies.gone(sheet_id, self.project_shared().as_deref()) {
             return;
         }
         let (mut open, mut done, mut apply) = (true, false, false);

@@ -1,6 +1,7 @@
 use crate::bridge::{GuiChange, GuiState};
 use std::sync::Arc;
 use std::time::Instant;
+use vidcut_project::model::SheetId;
 use vidcut_project::model::WindowFind;
 
 use eframe::egui::{
@@ -1232,16 +1233,21 @@ fn draw_grips(painter: &egui::Painter, f: &Figure, spots: &[(Grip, Pos2)], turni
 impl Workspace {
     pub(crate) fn effects_clip(&self) -> Option<ClipId> {
         let p = self.project()?;
-        crate::viewer::placing::topmost_by(p, self.snap.timeline.position, takes_effects)
+        crate::viewer::placing::topmost_by(
+            p,
+            &p.open_sheet(),
+            self.snap.timeline.position,
+            takes_effects,
+        )
     }
 
-    pub(crate) fn set_page(&mut self, page: Page) {
+    pub(crate) fn set_page(&mut self, sheet_id: &SheetId, page: Page) {
         if page == self.desk.page {
             return;
         }
         self.timeline.leave_page(self.desk.page, page);
         self.pool.unhover();
-        self.leave_inspector();
+        self.leave_inspector(sheet_id);
         if page != Page::Effects {
             self.color.leave();
         }
@@ -1262,15 +1268,15 @@ impl Workspace {
         }
         self.keep_page_clips(self.desk.page, page);
         self.desk.page = page;
-        self.sync_grade_preview();
-        self.sync_bounds();
+        self.sync_grade_preview(sheet_id);
+        self.sync_bounds(sheet_id);
     }
 
     pub(crate) fn pick_nodes(&mut self, nodes: Vec<String>, active: bool) -> Result<(), String> {
         let p = self.project_shared().ok_or("Open a project first")?;
         let clip = self
             .effects_clip()
-            .and_then(|id| p.clip(id))
+            .and_then(|id| p.clip(&p.open_sheet(), id))
             .ok_or("There is no clip at the playhead")?;
         let c = stored_composition(clip);
         if let Some(missing) = nodes.iter().find(|n| c.node(n).is_none()) {
@@ -1288,18 +1294,19 @@ impl Workspace {
         Ok(())
     }
 
-    pub(super) fn page_composition(&self, clip: &Clip) -> Composition {
+    pub(super) fn page_composition(&self, sheet_id: &SheetId, clip: &Clip) -> Composition {
         if let Some(h) = self.color.held.as_ref().filter(|h| h.clip == clip.id) {
             return h.composition.clone();
         }
         let mut c = stored_composition(clip);
-        self.inspector.node_preview(&mut c, self.page_at() as f64);
+        self.inspector
+            .node_preview(&mut c, self.page_at(sheet_id) as f64);
         self.inspector.typed_text_plus(&mut c, clip.id);
         c
     }
 
-    pub(crate) fn viewers_now(&self) -> [Option<String>; 2] {
-        let Some((clip, comp)) = self.page_clip() else {
+    pub(crate) fn viewers_now(&self, sheet_id: &SheetId) -> [Option<String>; 2] {
+        let Some((clip, comp)) = self.page_clip(sheet_id) else {
             return [None, None];
         };
         let Some(viewed) = self.color.viewed.peek(&clip.id) else {
@@ -1312,8 +1319,8 @@ impl Workspace {
             .map(|v| v.filter(|n| waiting || comp.node(n).is_some()))
     }
 
-    pub(crate) fn viewer_state(&self) -> crate::bridge::ViewerState {
-        let [left, right] = self.viewers_now();
+    pub(crate) fn viewer_state(&self, sheet_id: &SheetId) -> crate::bridge::ViewerState {
+        let [left, right] = self.viewers_now(sheet_id);
         crate::bridge::ViewerState {
             left,
             right,
@@ -1323,11 +1330,12 @@ impl Workspace {
 
     pub(crate) fn set_viewers(
         &mut self,
+        sheet_id: &SheetId,
         names: [Option<String>; 2],
         shown: Option<Viewers>,
     ) -> Result<(), String> {
-        let mut viewed = self.viewers_now();
-        match self.page_clip() {
+        let mut viewed = self.viewers_now(sheet_id);
+        match self.page_clip(sheet_id) {
             Some((clip, comp)) => {
                 let wanted = names.iter().flatten().filter(|n| !n.is_empty());
                 if let Some(missing) = wanted.into_iter().find(|n| comp.node(n).is_none()) {
@@ -1364,16 +1372,16 @@ impl Workspace {
         self.send("gui.viewers", params);
     }
 
-    fn toggle_view(&mut self, node: &str, side: usize) {
-        let on = self.viewers_now()[side].as_deref() == Some(node);
+    fn toggle_view(&mut self, sheet_id: &SheetId, node: &str, side: usize) {
+        let on = self.viewers_now(sheet_id)[side].as_deref() == Some(node);
         self.set_view(side, if on { "" } else { node });
     }
 
-    pub(crate) fn view_on(&mut self, node: &str, side: Option<usize>) {
+    pub(crate) fn view_on(&mut self, sheet_id: &SheetId, node: &str, side: Option<usize>) {
         match side {
-            Some(side) => self.toggle_view(node, side),
+            Some(side) => self.toggle_view(sheet_id, node, side),
             None => {
-                let viewed = self.viewers_now();
+                let viewed = self.viewers_now(sheet_id);
                 let mut params = json!({});
                 for (side, v) in viewed.iter().enumerate() {
                     if v.as_deref() == Some(node) {
@@ -1399,7 +1407,7 @@ impl Workspace {
         self.send("gui.viewers", params);
     }
 
-    fn settle_page(&mut self, ctx: &egui::Context) {
+    fn settle_page(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let rev = self.project().map_or(0, |p| p.rev);
         let clip = self.effects_clip();
         if clip != self.color.seen {
@@ -1410,15 +1418,15 @@ impl Workspace {
             self.color.replacing = None;
             self.color.spot = None;
             self.color.view = (0.0, 1.0);
-            self.leave_inspector();
+            self.leave_inspector(sheet_id);
         }
         if let Some(id) = self.color.seen {
-            let now = self.viewers_now();
+            let now = self.viewers_now(sheet_id);
             if self.color.viewed.peek(&id) != Some(&now) {
                 self.color.viewed.insert(id, now);
             }
         }
-        self.sync_bounds();
+        self.sync_bounds(sheet_id);
         if let Some((at, since)) = self.color.held.as_ref().and_then(|h| h.sent)
             && (at != rev || since.elapsed().as_secs_f64() > SETTLE)
         {
@@ -1485,15 +1493,15 @@ impl Workspace {
         self.color.asked.push((answer, Then::Select));
     }
 
-    pub(crate) fn page_clip(&self) -> Option<(Clip, Composition)> {
+    pub(crate) fn page_clip(&self, sheet_id: &SheetId) -> Option<(Clip, Composition)> {
         let p = self.project()?;
-        let c = p.clip(self.effects_clip()?)?.clone();
+        let c = p.clip(sheet_id, self.effects_clip()?)?.clone();
         let comp = stored_composition(&c);
         Some((c, comp))
     }
 
-    fn delete_nodes(&mut self, gone: Vec<String>) {
-        let Some((clip, comp)) = self.page_clip() else {
+    fn delete_nodes(&mut self, sheet_id: &SheetId, gone: Vec<String>) {
+        let Some((clip, comp)) = self.page_clip(sheet_id) else {
             return;
         };
         let gone: Vec<String> = gone
@@ -1508,7 +1516,7 @@ impl Workspace {
             .map(|n| command("comp.remove", json!({ "clip": clip.id, "node": n })))
             .collect();
         let mut views = json!({});
-        for (side, v) in self.viewers_now().iter().enumerate() {
+        for (side, v) in self.viewers_now(sheet_id).iter().enumerate() {
             if let Some(v) = v.as_ref().filter(|v| gone.contains(v)) {
                 views[SIDES[side]] = json!(kept_input(&comp, v, &gone).unwrap_or_default());
             }
@@ -1521,8 +1529,8 @@ impl Workspace {
         }
     }
 
-    fn pass_through(&mut self) {
-        let Some((clip, comp)) = self.page_clip() else {
+    fn pass_through(&mut self, sheet_id: &SheetId) {
+        let Some((clip, comp)) = self.page_clip(sheet_id) else {
             return;
         };
         let commands = self
@@ -1543,8 +1551,8 @@ impl Workspace {
         self.send_all(commands, "Pass Through");
     }
 
-    fn lock_nodes(&mut self) {
-        let Some((clip, comp)) = self.page_clip() else {
+    fn lock_nodes(&mut self, sheet_id: &SheetId) {
+        let Some((clip, comp)) = self.page_clip(sheet_id) else {
             return;
         };
         let picked: Vec<&Node> = (self.color.nodes.iter())
@@ -1578,8 +1586,8 @@ impl Workspace {
         });
     }
 
-    pub(crate) fn open_select_tool(&mut self) {
-        self.set_page(Page::Effects);
+    pub(crate) fn open_select_tool(&mut self, sheet_id: &SheetId) {
+        self.set_page(sheet_id, Page::Effects);
         let s = &mut self.color.select_tool;
         s.open = true;
         s.focus = true;
@@ -1694,8 +1702,8 @@ impl Workspace {
         }
     }
 
-    fn copy_node(&mut self, cut: bool) {
-        let Some((_, comp)) = self.page_clip() else {
+    fn copy_node(&mut self, sheet_id: &SheetId, cut: bool) {
+        let Some((_, comp)) = self.page_clip(sheet_id) else {
             return;
         };
         let copied: Vec<Node> = comp
@@ -1711,7 +1719,7 @@ impl Workspace {
         let names = copied.iter().map(|n| n.name.clone()).collect();
         self.color.copied = copied;
         if cut {
-            self.delete_nodes(names);
+            self.delete_nodes(sheet_id, names);
         }
     }
 
@@ -1762,44 +1770,44 @@ impl Workspace {
         }
     }
 
-    fn node_key_step(&mut self, dir: i64) {
-        let Some((_, comp)) = self.page_clip() else {
+    fn node_key_step(&mut self, sheet_id: &SheetId, dir: i64) {
+        let Some((_, comp)) = self.page_clip(sheet_id) else {
             return;
         };
         let Some(n) = self.color.picked().and_then(|n| comp.node(n)) else {
             return;
         };
         let times = n.keys.iter().flat_map(|k| k.keys.iter()).map(|k| k.frame);
-        if let Some(t) = crate::inspector::next_key(times, self.page_at(), dir) {
+        if let Some(t) = crate::inspector::next_key(times, self.page_at(sheet_id), dir) {
             self.page_ask(json!({ "at": t }));
         }
     }
 
-    fn select_all(&mut self, on: bool) {
-        let all = match (on, self.page_clip()) {
+    fn select_all(&mut self, sheet_id: &SheetId, on: bool) {
+        let all = match (on, self.page_clip(sheet_id)) {
             (true, Some((_, comp))) => comp.nodes.iter().map(|n| n.name.clone()).collect(),
             _ => Vec::new(),
         };
         self.color.select(all);
     }
 
-    fn menu_act(&mut self, act: MenuAct, node: String) {
+    fn menu_act(&mut self, sheet_id: &SheetId, act: MenuAct, node: String) {
         match act {
-            MenuAct::View(side) => self.view_on(&node, side),
+            MenuAct::View(side) => self.view_on(sheet_id, &node, side),
             MenuAct::Rename => self.start_rename(),
-            MenuAct::PassThrough => self.pass_through(),
-            MenuAct::Lock => self.lock_nodes(),
-            MenuAct::Copy => self.copy_node(false),
+            MenuAct::PassThrough => self.pass_through(sheet_id),
+            MenuAct::Lock => self.lock_nodes(sheet_id),
+            MenuAct::Copy => self.copy_node(sheet_id, false),
             MenuAct::Paste => {
                 let clip = self.effects_clip();
                 self.color.replacing = clip.map(|c| (c, node));
             }
-            MenuAct::Delete => self.delete_nodes(self.color.nodes.clone()),
+            MenuAct::Delete => self.delete_nodes(sheet_id, self.color.nodes.clone()),
         }
     }
 
-    pub(crate) fn effects_page_ui(&mut self, ui: &mut egui::Ui) {
-        self.settle_page(ui.ctx());
+    pub(crate) fn effects_page_ui(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        self.settle_page(sheet_id, ui.ctx());
         self.rename_window(ui.ctx());
         self.replace_window(ui.ctx());
         self.select_tool_window(ui.ctx());
@@ -1836,7 +1844,7 @@ impl Workspace {
             .frame(theme::card(panel));
         let insp_rect = insp_panel
             .show(ui, |ui| {
-                theme::decorated(ui, Deco::Card, |ui| self.node_inspector(ui))
+                theme::decorated(ui, Deco::Card, |ui| self.node_inspector(sheet_id, ui))
             })
             .response
             .rect;
@@ -1855,7 +1863,7 @@ impl Workspace {
             .frame(theme::card(panel));
         let node_rect = node_panel
             .show(ui, |ui| {
-                theme::decorated(ui, Deco::Card, |ui| self.node_editor(ui))
+                theme::decorated(ui, Deco::Card, |ui| self.node_editor(sheet_id, ui))
             })
             .response
             .rect;
@@ -1863,7 +1871,7 @@ impl Workspace {
         egui::CentralPanel::default()
             .frame(theme::card(theme::colors().panel_dark))
             .show(ui, |ui| {
-                theme::decorated(ui, Deco::Viewer, |ui| self.effects_viewer(ui))
+                theme::decorated(ui, Deco::Viewer, |ui| self.effects_viewer(sheet_id, ui))
             });
     }
 
@@ -1883,11 +1891,11 @@ impl Workspace {
         });
     }
 
-    fn effects_viewer(&mut self, ui: &mut egui::Ui) {
+    fn effects_viewer(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         let p = self.project_shared();
         let clip = self
             .effects_clip()
-            .and_then(|id| p.as_ref().and_then(|p| p.clip(id)).cloned());
+            .and_then(|id| p.as_ref().and_then(|p| p.clip(sheet_id, id)).cloned());
         if let (Some(p), Some(c)) = (&p, &clip) {
             self.page_tick(ui.ctx(), p, c);
         }
@@ -1908,14 +1916,14 @@ impl Workspace {
         };
         let count = sides.len() as f32;
         let width = (all.width() - VIEWER_GAP * (count - 1.0)) / count;
-        let viewed = self.viewers_now();
+        let viewed = self.viewers_now(sheet_id);
         let mut rects = [None, None];
         for (k, side) in sides.iter().copied().enumerate() {
             let at = all.min + vec2(k as f32 * (width + VIEWER_GAP), 0.0);
             let r = Rect::from_min_size(at, vec2(width, all.height()));
             rects[side] = Some(r);
             let shown = (p.as_deref(), clip.as_ref());
-            self.one_viewer(ui, (side, r), shown, viewed[side].as_deref());
+            self.one_viewer(sheet_id, ui, (side, r), shown, viewed[side].as_deref());
         }
         self.color.viewer_rects = rects;
         if let Some(press) = ui.input(|i| {
@@ -1930,13 +1938,14 @@ impl Workspace {
             self.color.active_viewer = self.color.viewer_at(press);
         }
         ui.add_space(4.0);
-        self.time_ruler(ui, p.as_deref(), clip.as_ref());
-        self.page_transport(ui, p.as_deref(), clip.as_ref());
+        self.time_ruler(sheet_id, ui, p.as_deref(), clip.as_ref());
+        self.page_transport(sheet_id, ui, p.as_deref(), clip.as_ref());
         self.tool_row(ui);
     }
 
     fn one_viewer(
         &mut self,
+        sheet_id: &SheetId,
         ui: &mut egui::Ui,
         (side, r): (usize, Rect),
         (p, clip): (Option<&Project>, Option<&Clip>),
@@ -2013,7 +2022,7 @@ impl Workspace {
         painter.rect_filled(area, CornerRadius::ZERO, Color32::from_rgb(12, 12, 13));
         match (p, clip, node) {
             (Some(p), Some(c), Some(node)) => {
-                self.effects_picture(ui, (side, &area_resp), area, (p, c), node)
+                self.effects_picture(sheet_id, ui, (side, &area_resp), area, (p, c), node)
             }
             (Some(_), None, _) => {
                 painter.text(
@@ -2043,8 +2052,8 @@ impl Workspace {
             return Some(a.project.clone());
         }
         let mut q = (*p).clone();
-        if let Some((ti, ci)) = q.find_clip(c.id) {
-            let mut x = q.tracks_mut().clip_mut(ti, ci);
+        if let Some((ti, ci)) = q.find_clip(&q.open_sheet(), c.id) {
+            let mut x = q.tracks_mut(&q.open_sheet()).clip_mut(ti, ci);
             x.picture.get_or_insert_with(Default::default).composition = Some(comp.clone());
         }
         let project = Arc::new(q);
@@ -2059,18 +2068,19 @@ impl Workspace {
 
     fn effects_picture(
         &mut self,
+        sheet_id: &SheetId,
         ui: &mut egui::Ui,
         (side, area_resp): (usize, &egui::Response),
         area: Rect,
         (p, c): (&Project, &Clip),
         node: &str,
     ) {
-        let comp = self.page_composition(c);
+        let comp = self.page_composition(sheet_id, c);
         let (Some(shown), Some(drawer)) = (self.alone(c, &comp, side), &self.desk.drawer) else {
             return;
         };
         let cells = drawer.cells(&mut self.color.cells, ui.ctx());
-        let Some(size) = cells.engine.node_size(side, &shown, (c.id, node)) else {
+        let Some(size) = cells.engine.node_size(side, &shown, sheet_id, (c.id, node)) else {
             return;
         };
         let ppp = ui.ctx().pixels_per_point();
@@ -2083,7 +2093,7 @@ impl Workspace {
             pixels: [picture.width(), picture.height()].map(|x| (x * ppp).round() as u32),
             speed: self.page_speed(),
         };
-        let at = self.page_at() - Frames::of(p, c).first;
+        let at = self.page_at(sheet_id) - Frames::of(p, c).first;
         let texture = (self.color.cells.as_mut()).and_then(|cells| {
             let frame = cells.engine.node(side, at, look);
             cells.texture(side, &frame)
@@ -2105,14 +2115,15 @@ impl Workspace {
             FontId::proportional(11.0),
             theme::colors().text_dim,
         );
-        self.pattern_handles(ui, area_resp, picture, (c, &comp));
-        self.node_handles(ui, area_resp, picture, c, &comp, size);
+        self.pattern_handles(sheet_id, ui, area_resp, picture, (c, &comp));
+        self.node_handles(sheet_id, ui, area_resp, picture, c, &comp, size);
         self.tracker_paths(ui, area_resp, picture, (c, &comp));
-        self.text_plus_typing(ui, area_resp, picture, (c, &comp), size);
+        self.text_plus_typing(sheet_id, ui, area_resp, picture, (c, &comp), size);
     }
 
     fn pattern_handles(
         &mut self,
+        sheet_id: &SheetId,
         ui: &mut egui::Ui,
         resp: &egui::Response,
         picture: Rect,
@@ -2124,7 +2135,7 @@ impl Workspace {
         {
             self.color.boxed = None;
         }
-        let at = self.page_at();
+        let at = self.page_at(sheet_id);
         let frame = self
             .project_shared()
             .map_or(at, |p| Frames::of(&p, clip).file(at)) as f64;
@@ -2390,8 +2401,10 @@ impl Workspace {
         self.send("comp.set", params);
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn node_handles(
         &mut self,
+        sheet_id: &SheetId,
         ui: &mut egui::Ui,
         resp: &egui::Response,
         picture: Rect,
@@ -2399,7 +2412,7 @@ impl Workspace {
         comp: &Composition,
         (w, h): (u32, u32),
     ) {
-        let at = self.page_at();
+        let at = self.page_at(sheet_id);
         let source = at as f64;
         let frame = self
             .project_shared()
@@ -2692,11 +2705,11 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn page_at(&self) -> i64 {
+    pub(crate) fn page_at(&self, sheet_id: &SheetId) -> i64 {
         match &self.color.away {
             Some(a) if self.color.seen.as_ref() == Some(&a.clip) => a.at.floor() as i64,
             _ => self
-                .page_frames()
+                .page_frames(sheet_id)
                 .map_or(0, |(_, _, f)| self.played_frame(&f)),
         }
     }
@@ -2708,8 +2721,8 @@ impl Workspace {
         a + ((b - a) as f64 * part).floor() as i64
     }
 
-    fn page_frames(&self) -> Option<(Arc<Project>, Clip, Frames)> {
-        let (p, c) = self.page_source()?;
+    fn page_frames(&self, sheet_id: &SheetId) -> Option<(Arc<Project>, Clip, Frames)> {
+        let (p, c) = self.page_source(sheet_id)?;
         let f = Frames::of(&p, &c);
         Some((p, c, f))
     }
@@ -2726,20 +2739,20 @@ impl Workspace {
         if p.playing { p.speed } else { 0.0 }
     }
 
-    fn page_source(&self) -> Option<(Arc<Project>, Clip)> {
+    fn page_source(&self, sheet_id: &SheetId) -> Option<(Arc<Project>, Clip)> {
         let p = self.project_shared()?;
-        let c = p.clip(self.effects_clip()?)?.clone();
+        let c = p.clip(sheet_id, self.effects_clip()?)?.clone();
         Some((p, c))
     }
 
-    pub(crate) fn page_clock(&self) -> Option<PageClock> {
+    pub(crate) fn page_clock(&self, sheet_id: &SheetId) -> Option<PageClock> {
         if self.desk.page != Page::Effects {
             return None;
         }
-        let (_, c, f) = self.page_frames()?;
+        let (_, c, f) = self.page_frames(sheet_id)?;
         let comp = stored_composition(&c);
         Some(PageClock {
-            at: self.page_at(),
+            at: self.page_at(sheet_id),
             first: f.first,
             last: f.last,
             mark_in: f.mark_in,
@@ -2750,18 +2763,18 @@ impl Workspace {
         })
     }
 
-    pub(crate) fn page_time(&mut self, t: PageTime) -> Result<(), String> {
+    pub(crate) fn page_time(&mut self, sheet_id: &SheetId, t: PageTime) -> Result<(), String> {
         if self.desk.page != Page::Effects {
             return Err("Show the effects page first".into());
         }
         let (_, c, f) = self
-            .page_frames()
+            .page_frames(sheet_id)
             .ok_or("There is no clip at the playhead")?;
         if let Some(at) = t.at {
             self.page_go(&c, &f, at.clamp(f.first, f.last), t.fast);
         }
         if let Some(speed) = t.speed {
-            self.page_play(&c, &f, speed);
+            self.page_play(sheet_id, &c, &f, speed);
         }
         Ok(())
     }
@@ -2797,8 +2810,8 @@ impl Workspace {
         });
     }
 
-    fn page_play(&mut self, c: &Clip, f: &Frames, speed: f64) {
-        let at = self.page_at();
+    fn page_play(&mut self, sheet_id: &SheetId, c: &Clip, f: &Frames, speed: f64) {
+        let at = self.page_at(sheet_id);
         let paced = !f.clock.pace.is_normal();
         if speed == 0.0 {
             let rate = self.page_rate(f);
@@ -2953,9 +2966,9 @@ impl Workspace {
         self.hand_off(c, &f, edge, r.speed);
     }
 
-    fn sync_bounds(&mut self) {
+    fn sync_bounds(&mut self, sheet_id: &SheetId) {
         let want = (self.desk.page == Page::Effects)
-            .then(|| self.page_source())
+            .then(|| self.page_source(sheet_id))
             .flatten()
             .map(|(_, c)| {
                 let comp = stored_composition(&c);
@@ -2977,7 +2990,13 @@ impl Workspace {
         self.send("player.bounds", params);
     }
 
-    fn time_ruler(&mut self, ui: &mut egui::Ui, p: Option<&Project>, clip: Option<&Clip>) {
+    fn time_ruler(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        p: Option<&Project>,
+        clip: Option<&Clip>,
+    ) {
         let (rect, resp) =
             ui.allocate_exact_size(vec2(ui.available_width(), RULER), Sense::click_and_drag());
         let painter = ui.painter_at(rect);
@@ -3058,7 +3077,7 @@ impl Workspace {
                 }
             }
         }
-        let x = x_of(self.page_at() as f64);
+        let x = x_of(self.page_at(sheet_id) as f64);
         if rect.x_range().contains(x) {
             painter.line_segment(
                 [pos2(x, rect.top()), pos2(x, rect.bottom())],
@@ -3075,14 +3094,20 @@ impl Workspace {
         {
             let t = (a + f64::from(pos.x - rect.left()) / width * span).round() as i64;
             let t = t.clamp(first, last);
-            if t != self.page_at() {
+            if t != self.page_at(sheet_id) {
                 self.page_ask(json!({ "at": t, "fast": resp.dragged() }));
             }
         }
         self.color.zoom_bar(ui, whole);
     }
 
-    fn page_transport(&mut self, ui: &mut egui::Ui, p: Option<&Project>, clip: Option<&Clip>) {
+    fn page_transport(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        p: Option<&Project>,
+        clip: Option<&Clip>,
+    ) {
         ui.allocate_ui(vec2(ui.available_width(), TRANSPORT), |ui| {
             ui.horizontal_centered(|ui| {
                 let (Some(p), Some(c)) = (p, clip) else {
@@ -3141,10 +3166,10 @@ impl Workspace {
                     {
                         self.color.move_offsets = !on;
                     }
-                    self.path_tools(ui, c);
+                    self.path_tools(sheet_id, ui, c);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let mut n = self.page_at();
+                    let mut n = self.page_at(sheet_id);
                     let field = Number::new(&mut n).range(first..=last).speed(0.25);
                     let r = ui.add(field);
                     if r.changed() {
@@ -3175,7 +3200,7 @@ impl Workspace {
         });
     }
 
-    fn node_editor(&mut self, ui: &mut egui::Ui) {
+    fn node_editor(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         if !self.tracks_running().is_empty() {
             self.color.graph.calm();
             ui.disable();
@@ -3183,13 +3208,13 @@ impl Workspace {
         let p = self.project_shared();
         let clip = self
             .effects_clip()
-            .and_then(|id| p.as_ref().and_then(|p| p.clip(id)).cloned());
+            .and_then(|id| p.as_ref().and_then(|p| p.clip(sheet_id, id)).cloned());
         let Some(clip) = clip else {
             node_editor::empty(ui, "No clip at the playhead");
             return;
         };
-        let comp = self.page_composition(&clip);
-        let viewed = self.viewers_now();
+        let comp = self.page_composition(sheet_id, &clip);
+        let viewed = self.viewers_now(sheet_id);
         let keys = view_keys(&self.snap.bindings);
         let one_copied = self.color.copied.len() == 1;
         let can_paste = !self.color.copied.is_empty();
@@ -3283,14 +3308,14 @@ impl Workspace {
             self.color.select(vec![name]);
         }
         if let Some((name, side)) = done.viewed {
-            self.toggle_view(&name, side);
+            self.toggle_view(sheet_id, &name, side);
         }
         if let Some((name, side)) = done.flung {
             self.set_view(side, &name);
             self.send("gui.nodes", json!({ "nodes": [] }));
         }
         if let Some((act, node)) = menu {
-            self.menu_act(act, node);
+            self.menu_act(sheet_id, act, node);
         }
         match done.picked {
             Some((name, Pick::Active)) => {
@@ -3346,12 +3371,12 @@ impl Workspace {
         })
     }
 
-    fn node_keys(&mut self, fired: &Fired, mine: &Fired) {
+    fn node_keys(&mut self, sheet_id: &SheetId, fired: &Fired, mine: &Fired) {
         if mine.pressed(Action::PassThrough) {
-            self.pass_through();
+            self.pass_through(sheet_id);
         }
         if mine.pressed(Action::LockNode) {
-            self.lock_nodes();
+            self.lock_nodes(sheet_id);
         }
         for (side, action) in [Action::ViewLeft, Action::ViewRight]
             .into_iter()
@@ -3360,7 +3385,7 @@ impl Workspace {
             if mine.struck(action)
                 && let Some(node) = self.color.picked().map(str::to_string)
             {
-                self.toggle_view(&node, side);
+                self.toggle_view(sheet_id, &node, side);
             }
         }
         if mine.struck(Action::ClearViewers) {
@@ -3370,43 +3395,45 @@ impl Workspace {
             self.start_rename();
         }
         if (fired.struck(Action::Delete) || fired.struck(Action::DeleteSelected))
-            && !self.delete_path_points()
+            && !self.delete_path_points(sheet_id)
         {
-            self.delete_nodes(self.color.nodes.clone());
+            self.delete_nodes(sheet_id, self.color.nodes.clone());
         }
         if fired.struck(Action::Copy) {
-            self.copy_node(false);
+            self.copy_node(sheet_id, false);
         }
         if fired.struck(Action::Cut) {
-            self.copy_node(true);
+            self.copy_node(sheet_id, true);
         }
         if fired.pressed(Action::Paste) {
             self.paste_node();
         }
         if fired.pressed(Action::SelectAll) {
-            self.select_all(true);
+            self.select_all(sheet_id, true);
         }
         if fired.pressed(Action::SelectNothing) {
-            self.select_all(false);
+            self.select_all(sheet_id, false);
         }
         if mine.pressed(Action::SelectTool) {
-            self.open_select_tool();
+            self.open_select_tool(sheet_id);
         }
     }
 
     pub(crate) fn effects_keys(
         &mut self,
+        sheet_id: &SheetId,
         ctx: &egui::Context,
         fired: &Fired,
         input: &egui::InputState,
     ) {
         let bindings = self.snap.bindings.clone();
         let mine = Fired::of_panel(&bindings, input, Panel::Effects);
-        self.effects_fired(ctx, fired, &mine, input);
+        self.effects_fired(sheet_id, ctx, fired, &mine, input);
     }
 
     pub(crate) fn effects_fired(
         &mut self,
+        sheet_id: &SheetId,
         ctx: &egui::Context,
         fired: &Fired,
         mine: &Fired,
@@ -3414,10 +3441,10 @@ impl Workspace {
     ) {
         let bindings = self.snap.bindings.clone();
         if mine.pressed(Action::PreviousNodeKeyframe) {
-            self.node_key_step(-1);
+            self.node_key_step(sheet_id, -1);
         }
         if mine.pressed(Action::NextNodeKeyframe) {
-            self.node_key_step(1);
+            self.node_key_step(sheet_id, 1);
         }
         if mine.pressed(Action::NodeOriginalSize) {
             self.color.graph.ask(vidcut_commands::NodeZoom::Original);
@@ -3433,19 +3460,19 @@ impl Workspace {
             }
         }
         if self.tracks_running().is_empty() {
-            self.node_keys(fired, mine);
+            self.node_keys(sheet_id, fired, mine);
         }
         if input.key_pressed(egui::Key::Escape) && !self.inspector.stopping() {
             self.stop_tracks();
         }
-        self.register_and_pin_keys(fired);
-        let Some((_, _, f)) = self.page_frames() else {
+        self.register_and_pin_keys(sheet_id, fired);
+        let Some((_, _, f)) = self.page_frames(sheet_id) else {
             return;
         };
         let (first, last) = (f.first, f.last);
         let fps = self.page_rate(&f).round().max(1.0) as i64;
         let speed = self.page_speed();
-        let at = self.page_at();
+        let at = self.page_at(sheet_id);
         let to = |t: i64| json!({ "at": t.clamp(first, last) });
         let mut asks = Vec::new();
         if fired.pressed(Action::PlayOrStop) {

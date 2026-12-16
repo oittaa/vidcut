@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
+use vidcut_project::model::SheetId;
 use vidcut_project::threads::Work;
 
 use serde_json::{Value, json};
@@ -98,8 +99,12 @@ impl Kept {
 
 type Planned = (Arc<RenderPlan>, BTreeMap<PathBuf, String>);
 
-fn planned(project: &Project, upscale: bool) -> vidcut_project::Result<Planned> {
-    let plan = vidcut_plan::render::flatten_video(project, 0, project.end())?;
+fn planned(
+    project: &Project,
+    sheet_id: &SheetId,
+    upscale: bool,
+) -> vidcut_project::Result<Planned> {
+    let plan = vidcut_plan::render::flatten_video(project, sheet_id, 0, project.end(sheet_id))?;
     let plan = super::shown(plan, upscale);
     let luts = plan.lut_stamps();
     Ok((plan.into(), luts))
@@ -306,10 +311,10 @@ impl Background {
         changed
     }
 
-    pub(super) fn plan(&mut self, project: &Project, upscale: bool) -> bool {
+    pub(super) fn plan(&mut self, project: &Project, sheet_id: &SheetId, upscale: bool) -> bool {
         self.upscale = upscale;
         self.edits += 1;
-        if project.settings.render_cache == Mode::Off || project.end() == 0 {
+        if project.settings.render_cache == Mode::Off || project.end(sheet_id) == 0 {
             self.next = None;
             return self.take(None);
         }
@@ -353,7 +358,9 @@ impl Background {
         let (edits, upscale) = (self.edits, self.upscale);
         let job = move || {
             let same = held.clone().filter(|_| !edited);
-            let base = same.map_or_else(|| planned(&project, upscale), Ok).ok();
+            let base = same
+                .map_or_else(|| planned(&project, &project.open_sheet(), upscale), Ok)
+                .ok();
             let whole = base.map(|base| Whole {
                 parts: kept.parts(&project, &base.0),
                 changed: (held.as_ref() != Some(&base)).then_some(base),
@@ -381,13 +388,13 @@ impl Background {
         self.show(parts)
     }
 
-    fn whole(&mut self, project: &Project) -> Option<Arc<RenderPlan>> {
+    fn whole(&mut self, project: &Project, sheet_id: &SheetId) -> Option<Arc<RenderPlan>> {
         if self.planning || self.base.is_none() {
             let mut project = project.clone();
             vidcut_core::editor::masks_made_only(&mut project);
             self.edits += 1;
             self.next = None;
-            let base = planned(&project, self.upscale).ok();
+            let base = planned(&project, sheet_id, self.upscale).ok();
             self.take(base.map(|base| Whole {
                 parts: self.kept.parts(&project, &base.0),
                 changed: Some(base),
@@ -509,17 +516,17 @@ impl Background {
         }
     }
 
-    pub(super) fn render_now(&mut self, project: &Project, from: i64) -> Value {
+    pub(super) fn render_now(&mut self, project: &Project, sheet_id: &SheetId, from: i64) -> Value {
         self.stopped();
         if project.settings.render_cache != Mode::Off
-            && let Some(base) = self.whole(project)
+            && let Some(base) = self.whole(project, sheet_id)
         {
             self.start(project, base, from);
         }
-        self.status(project, false)
+        self.status(project, sheet_id, false)
     }
 
-    pub(super) fn status(&mut self, project: &Project, dry_run: bool) -> Value {
+    pub(super) fn status(&mut self, project: &Project, sheet_id: &SheetId, dry_run: bool) -> Value {
         match dry_run {
             true => self.read_index(),
             false => self.indexed(),
@@ -528,7 +535,7 @@ impl Background {
         let look = self.kept.look(project);
         let base = match mode {
             Mode::Off => None,
-            _ => self.whole(project),
+            _ => self.whole(project, sheet_id),
         };
         let parts = base.map_or_else(Vec::new, |base| self.kept.parts(project, &base));
         let parts: Vec<Value> = parts
@@ -600,6 +607,7 @@ impl Background {
     fn keys_of(
         &mut self,
         project: &Project,
+        sheet_id: &SheetId,
         spans: Option<&[Span]>,
         dry_run: bool,
     ) -> Option<HashSet<Key>> {
@@ -608,7 +616,7 @@ impl Background {
         } else {
             self.stopped();
         }
-        let base = self.whole(project)?;
+        let base = self.whole(project, sheet_id)?;
         let all = [(base.range.0, base.range.1, None)];
         let spans = spans.unwrap_or(&all);
         let of = (project, Mode::Smart);
@@ -620,10 +628,11 @@ impl Background {
     pub(super) fn delete_frames(
         &mut self,
         project: &Project,
+        sheet_id: &SheetId,
         ranges: &[Span],
         dry_run: bool,
     ) -> usize {
-        let Some(keys) = self.keys_of(project, Some(ranges), dry_run) else {
+        let Some(keys) = self.keys_of(project, sheet_id, Some(ranges), dry_run) else {
             return 0;
         };
         let mut cache = self.kept.lock();
@@ -633,8 +642,13 @@ impl Background {
         }
     }
 
-    pub(super) fn delete_unused(&mut self, project: &Project, dry_run: bool) -> usize {
-        let Some(keys) = self.keys_of(project, None, dry_run) else {
+    pub(super) fn delete_unused(
+        &mut self,
+        project: &Project,
+        sheet_id: &SheetId,
+        dry_run: bool,
+    ) -> usize {
+        let Some(keys) = self.keys_of(project, sheet_id, None, dry_run) else {
             return 0;
         };
         let mut cache = self.kept.lock();
@@ -661,9 +675,10 @@ pub(crate) fn render_all(
         crate::render_caches::remember(file);
         background.indexed();
     }
-    let end = project.end();
+    let sheet_id = &project.open_sheet();
+    let end = project.end(sheet_id);
     if end > 0 && project.settings.render_cache != Mode::Off {
-        let whole = planned(project, show_upscale)?;
+        let whole = planned(project, sheet_id, show_upscale)?;
         let base = whole.0.clone();
         let start = base.range.0;
         background.base = Some(whole);
@@ -687,7 +702,7 @@ pub(crate) fn render_all(
             }
         }
     }
-    Ok(background.status(project, dry_run))
+    Ok(background.status(project, sheet_id, dry_run))
 }
 
 fn keys_in(cache: &mut Cache, base: &RenderPlan, setup: &Setup, spans: &[Span]) -> HashSet<Key> {

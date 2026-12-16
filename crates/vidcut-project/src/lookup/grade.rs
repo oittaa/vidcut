@@ -1,3 +1,4 @@
+use crate::model::SheetId;
 use serde_json::{Value, json};
 use std::borrow::Cow;
 
@@ -237,8 +238,8 @@ pub fn layer_checked(p: &Project, layer: usize) -> Result<usize> {
     }
 }
 
-fn grades(p: &Project, ti: usize, c: &Clip) -> Result<()> {
-    takes(p, ti, c)?;
+fn grades(p: &Project, sheet_id: &SheetId, ti: usize, c: &Clip) -> Result<()> {
+    takes(p, sheet_id, ti, c)?;
     if c.generates() {
         return Err(Error::invalid(format!(
             "{} is a generator, which takes no grade",
@@ -252,7 +253,7 @@ pub fn no_timeline() -> Error {
     Error::invalid("the project has no timeline: make one with timeline.new")
 }
 
-pub fn stored(p: &Project, of: &GradeOf) -> Result<Grade> {
+pub fn stored(p: &Project, sheet_id: &SheetId, of: &GradeOf) -> Result<Grade> {
     let frame = p.frame_size();
     match of {
         GradeOf::Timeline => {
@@ -264,23 +265,23 @@ pub fn stored(p: &Project, of: &GradeOf) -> Result<Grade> {
         }
         GradeOf::Clip(id, layer) => {
             let layer = layer_checked(p, *layer)?;
-            Ok(match whole(p, *id)? {
+            Ok(match whole(p, sheet_id, *id)? {
                 Some(g) => g.layer(layer, frame),
                 None => Grade::usual(frame),
             })
         }
         GradeOf::Group(id, side) => {
-            whole(p, *id)?;
-            let g = super::color_groups::side_of(p, *id, *side)?;
+            whole(p, sheet_id, *id)?;
+            let g = super::color_groups::side_of(p, sheet_id, *id, *side)?;
             Ok(g.map_or_else(|| Grade::usual(frame), Cow::into_owned))
         }
     }
 }
 
-pub fn whole(p: &Project, id: ClipId) -> Result<Option<Grade>> {
-    let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks().at(ti).clips[ci];
-    grades(p, ti, c)?;
+pub fn whole(p: &Project, sheet_id: &SheetId, id: ClipId) -> Result<Option<Grade>> {
+    let (ti, ci) = locate(p, sheet_id, id)?;
+    let c = &p.tracks(sheet_id).at(ti).clips[ci];
+    grades(p, sheet_id, ti, c)?;
     Ok(c.picture.as_ref().and_then(|pic| pic.grade.clone()))
 }
 
@@ -292,12 +293,12 @@ pub fn locked(n: u32) -> Error {
     Error::invalid(format!("node {n} is locked"))
 }
 
-pub fn start_of(p: &Project, of: &GradeOf) -> Result<i64> {
+pub fn start_of(p: &Project, sheet_id: &SheetId, of: &GradeOf) -> Result<i64> {
     match of.clip() {
         None => Ok(0),
         Some(id) => {
-            let (ti, ci) = locate(p, id)?;
-            let c = &p.tracks().at(ti).clips[ci];
+            let (ti, ci) = locate(p, sheet_id, id)?;
+            let c = &p.tracks(sheet_id).at(ti).clips[ci];
             Ok(c.content_at(c.start))
         }
     }
@@ -310,11 +311,11 @@ pub fn values(d: &GradeNode, n: u32) -> Result<&Corrector> {
     }
 }
 
-pub fn copy(p: &Project, of: &GradeOf, n: u32) -> Result<Copied<CopiedNode>> {
-    let g = stored(p, of)?;
+pub fn copy(p: &Project, sheet_id: &SheetId, of: &GradeOf, n: u32) -> Result<Copied<CopiedNode>> {
+    let g = stored(p, sheet_id, of)?;
     let mut d = g.node(n).ok_or_else(|| no_node(n))?.clone();
     let (values, animated) = (values(&d, n)?.clone(), d.is_animated());
-    d.renumber(&Moved(-start_of(p, of)?));
+    d.renumber(&Moved(-start_of(p, sheet_id, of)?));
     let GradeNode {
         tool: _,
         inputs: _,

@@ -5,6 +5,7 @@ use eframe::egui::Pos2;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::Duration;
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{Clip, ClipId, MAIN, Project, TrackKind, TrackView};
 
 use super::{TrackRef, geometry};
@@ -19,9 +20,9 @@ pub(crate) enum Side {
     Audio,
 }
 
-pub(crate) fn edit_points_on(p: &Project, auto_select: bool) -> Vec<i64> {
+pub(crate) fn edit_points_on(p: &Project, sheet_id: &SheetId, auto_select: bool) -> Vec<i64> {
     let mut v: Vec<i64> = p
-        .tracks()
+        .tracks(sheet_id)
         .iter()
         .filter(|t| !auto_select || t.auto_select)
         .flat_map(|t| t.edit_points())
@@ -31,14 +32,19 @@ pub(crate) fn edit_points_on(p: &Project, auto_select: bool) -> Vec<i64> {
     v
 }
 
-pub(crate) fn edit_at_on(p: &Project, at: i64, auto_select: bool) -> Option<EditSel> {
+pub(crate) fn edit_at_on(
+    p: &Project,
+    sheet_id: &SheetId,
+    at: i64,
+    auto_select: bool,
+) -> Option<EditSel> {
     [TrackKind::Video, TrackKind::Audio]
         .into_iter()
         .find_map(|kind| {
-            let mut rows = p.tracks_of(kind);
-            rows.sort_by_key(|&i| p.tracks().at(i).number());
+            let mut rows = p.tracks_of(sheet_id, kind);
+            rows.sort_by_key(|&i| p.tracks(sheet_id).at(i).number());
             rows.into_iter().find_map(|i| {
-                let t = p.tracks().at(i);
+                let t = p.tracks(sheet_id).at(i);
                 if auto_select && !t.auto_select {
                     return None;
                 }
@@ -57,10 +63,15 @@ pub(crate) fn edit_at_on(p: &Project, at: i64, auto_select: bool) -> Option<Edit
         })
 }
 
-pub(super) fn nearest_edit_on(p: &Project, now: i64, auto_select: bool) -> Option<(i64, EditSel)> {
-    let candidates: Vec<(i64, EditSel)> = edit_points_on(p, auto_select)
+pub(super) fn nearest_edit_on(
+    p: &Project,
+    sheet_id: &SheetId,
+    now: i64,
+    auto_select: bool,
+) -> Option<(i64, EditSel)> {
+    let candidates: Vec<(i64, EditSel)> = edit_points_on(p, sheet_id, auto_select)
         .into_iter()
-        .filter_map(|at| edit_at_on(p, at, auto_select).map(|sel| (at, sel)))
+        .filter_map(|at| edit_at_on(p, sheet_id, at, auto_select).map(|sel| (at, sel)))
         .collect();
     if candidates.is_empty() && !auto_select {
         return Some((
@@ -98,9 +109,15 @@ pub(super) fn gap_at(t: TrackView<'_>, f: i64) -> Option<(i64, i64)> {
 
 pub(super) const GAP_EDGE: f32 = 10.0;
 
-pub(super) fn gap_grab(p: &Project, rows: &Rows, scale: &Scale, pos: Pos2) -> Option<Gesture> {
+pub(super) fn gap_grab(
+    p: &Project,
+    sheet_id: &SheetId,
+    rows: &Rows,
+    scale: &Scale,
+    pos: Pos2,
+) -> Option<Gesture> {
     let row = rows.at(pos.y)?;
-    let t = p.track(&row.track)?;
+    let t = p.track(sheet_id, &row.track)?;
     let (a, b) = gap_at(t, scale.frame(pos.x).floor() as i64)?;
     let near = |x: i64| (pos.x - scale.xf(x)).abs() <= GAP_EDGE;
     let edge = match (near(a), near(b)) {
@@ -115,11 +132,11 @@ pub(super) fn gap_grab(p: &Project, rows: &Rows, scale: &Scale, pos: Pos2) -> Op
     })
 }
 
-pub(super) fn ripples(p: &Project, clip: ClipId) -> bool {
-    p.find_clip(clip).is_some_and(|(ti, ci)| {
-        let start = p.tracks().at(ti).clips[ci].start;
-        p.tracks().at(ti).id == MAIN
-            || p.track(MAIN)
+pub(super) fn ripples(p: &Project, sheet_id: &SheetId, clip: ClipId) -> bool {
+    p.find_clip(sheet_id, clip).is_some_and(|(ti, ci)| {
+        let start = p.tracks(sheet_id).at(ti).clips[ci].start;
+        p.tracks(sheet_id).at(ti).id == MAIN
+            || p.track(sheet_id, MAIN)
                 .and_then(|v1| v1.clips.last())
                 .is_none_or(|x| x.end() <= start)
     })
@@ -127,6 +144,7 @@ pub(super) fn ripples(p: &Project, clip: ClipId) -> bool {
 
 pub(super) fn blade_at(
     p: &Project,
+    sheet_id: &SheetId,
     id: ClipId,
     scale: &Scale,
     x: f32,
@@ -136,23 +154,25 @@ pub(super) fn blade_at(
     let at = playhead
         .filter(|&h| ((h - under) as f64 * scale.ppf).abs() <= f64::from(geometry::SNAP_PX))
         .unwrap_or(under);
-    p.clip(id)
+    p.clip(sheet_id, id)
         .filter(|c| c.start < at && at < c.end())
         .map(|_| at)
 }
 
-pub(super) fn linked_edits(p: &Project, found: Vec<EditSel>) -> Vec<EditSel> {
+pub(super) fn linked_edits(p: &Project, sheet_id: &SheetId, found: Vec<EditSel>) -> Vec<EditSel> {
     let mut out = found.clone();
     for e in &found {
-        let Some(t) = p.track(&e.track.id()) else {
+        let Some(t) = p.track(sheet_id, &e.track.id()) else {
             continue;
         };
         for c in (t.clips.within(e.at - 1, e.at + 1).iter())
             .filter(|c| c.start == e.at || c.end() == e.at)
         {
             let head = c.start == e.at;
-            for id in p.tied(c.id) {
-                let (Some(x), Some(track)) = (p.clip(id), TrackRef::of_clip(p, id)) else {
+            for id in p.tied(sheet_id, c.id) {
+                let (Some(x), Some(track)) =
+                    (p.clip(sheet_id, id), TrackRef::of_clip(p, sheet_id, id))
+                else {
                     continue;
                 };
                 let at = if head { x.start } else { x.end() };
@@ -170,15 +190,15 @@ pub(super) fn linked_edits(p: &Project, found: Vec<EditSel>) -> Vec<EditSel> {
     out
 }
 
-pub(super) fn hit_edit(p: &Project, what: &Hit) -> Option<EditSel> {
+pub(super) fn hit_edit(p: &Project, sheet_id: &SheetId, what: &Hit) -> Option<EditSel> {
     let (id, at, side) = match *what {
-        Hit::Edge(id, Edge::Head) => (id, p.clip(id)?.start, Side::In),
-        Hit::Edge(id, Edge::Tail) => (id, p.clip(id)?.end(), Side::Out),
-        Hit::Roll { outgoing, .. } => (outgoing, p.clip(outgoing)?.end(), Side::Both),
-        Hit::AudioEdit { clip, edge } => (clip, audio_edge(p, clip, edge)?, Side::Audio),
+        Hit::Edge(id, Edge::Head) => (id, p.clip(sheet_id, id)?.start, Side::In),
+        Hit::Edge(id, Edge::Tail) => (id, p.clip(sheet_id, id)?.end(), Side::Out),
+        Hit::Roll { outgoing, .. } => (outgoing, p.clip(sheet_id, outgoing)?.end(), Side::Both),
+        Hit::AudioEdit { clip, edge } => (clip, audio_edge(p, sheet_id, clip, edge)?, Side::Audio),
         _ => return None,
     };
-    let track = TrackRef::of_clip(p, id)?;
+    let track = TrackRef::of_clip(p, sheet_id, id)?;
     Some(EditSel { at, side, track })
 }
 
@@ -186,19 +206,24 @@ pub(crate) fn repaint_in(ctx: &egui::Context, wait: Duration) {
     ctx.request_repaint_after(wait);
 }
 
-pub(super) fn audio_edge(p: &Project, id: ClipId, edge: Edge) -> Option<i64> {
-    let c = p.clip(id)?;
+pub(super) fn audio_edge(p: &Project, sheet_id: &SheetId, id: ClipId, edge: Edge) -> Option<i64> {
+    let c = p.clip(sheet_id, id)?;
     let s = if geometry::sounds(c) {
         c
     } else {
-        geometry::sound_of(p, c)?.1
+        geometry::sound_of(p, sheet_id, c)?.1
     };
     Some(if edge == Edge::Tail { s.end() } else { s.start })
 }
 
-pub(super) fn audio_edit_at(p: &Project, t: TrackView<'_>, at: i64) -> Option<(ClipId, Edge)> {
+pub(super) fn audio_edit_at(
+    p: &Project,
+    sheet_id: &SheetId,
+    t: TrackView<'_>,
+    at: i64,
+) -> Option<(ClipId, Edge)> {
     let edges: Vec<(&Clip, i64, i64)> = if t.kind == TrackKind::Video {
-        geometry::band(p, t, (at - 1, at + 1))
+        geometry::band(p, sheet_id, t, (at - 1, at + 1))
             .into_iter()
             .map(|b| (b.picture, b.sound.start, b.sound.end()))
             .collect()
@@ -223,26 +248,26 @@ pub(super) struct SentTrim {
     pub(super) since: std::time::Instant,
 }
 
-pub(super) fn edit_exists(p: &Project, e: &EditSel) -> bool {
-    let Some(t) = p.track(&e.track.id()) else {
+pub(super) fn edit_exists(p: &Project, sheet_id: &SheetId, e: &EditSel) -> bool {
+    let Some(t) = p.track(sheet_id, &e.track.id()) else {
         return false;
     };
     match e.side {
-        Side::Audio => audio_edit_at(p, t, e.at).is_some(),
+        Side::Audio => audio_edit_at(p, sheet_id, t, e.at).is_some(),
         _ => t.clips.starting(e.at).is_some() || t.clips.ending(e.at).is_some(),
     }
 }
 
-pub(crate) fn audio_at_cut(p: &Project, t: TrackView<'_>, picture: i64) -> i64 {
-    audio_points(p, t)
+pub(crate) fn audio_at_cut(p: &Project, sheet_id: &SheetId, t: TrackView<'_>, picture: i64) -> i64 {
+    audio_points(p, sheet_id, t)
         .into_iter()
         .find(|&(cut, _)| cut == picture)
         .map_or(picture, |(_, at)| at)
 }
 
-pub(super) fn audio_points(p: &Project, t: TrackView<'_>) -> Vec<(i64, i64)> {
+pub(super) fn audio_points(p: &Project, sheet_id: &SheetId, t: TrackView<'_>) -> Vec<(i64, i64)> {
     if t.kind == TrackKind::Video {
-        return geometry::band(p, t, geometry::ALL)
+        return geometry::band(p, sheet_id, t, geometry::ALL)
             .iter()
             .flat_map(|b| {
                 [

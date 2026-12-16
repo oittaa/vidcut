@@ -17,8 +17,8 @@ fn grade_key_ops_include_node_effect_keyframes_and_align_y() {
     fx.put_point(EffectValue::Center, 10, [0.2, 0.3]);
     fx.put_point(EffectValue::Center, 20, [0.8, 0.7]);
     g.nodes[0].effect = Some(fx);
-    let (ti, ci) = p.find_clip(cid).unwrap();
-    p.tracks_mut().clip_mut(ti, ci).picture = Some(
+    let (ti, ci) = p.find_clip(&p.open_sheet(), cid).unwrap();
+    p.tracks_mut(&p.open_sheet()).clip_mut(ti, ci).picture = Some(
         Picture {
             grade: Some(g),
             ..Picture::default()
@@ -31,7 +31,7 @@ fn grade_key_ops_include_node_effect_keyframes_and_align_y() {
         ..Pick::default()
     };
     let node = |p: &Project| {
-        p.clip(cid)
+        p.clip(&p.open_sheet(), cid)
             .unwrap()
             .picture
             .as_ref()
@@ -50,11 +50,21 @@ fn grade_key_ops_include_node_effect_keyframes_and_align_y() {
         start: None,
         end: None,
     };
-    set(&mut p, &of, (Some(1), None), &at_pick(10), &change).unwrap();
+    let p_sheet = &p.open_sheet();
+    set(&mut p, p_sheet, &of, (Some(1), None), &at_pick(10), &change).unwrap();
     assert_eq!(node(&p).marks(), vec![(10, false), (20, true)]);
     assert_eq!(node(&p).keys_on(10), vec![(GradeKeyKind::Static, 0, 0)]);
 
-    shift(&mut p, &of, (Some(1), None), &at_pick(10), (None, Some(25))).unwrap();
+    let p_sheet = &p.open_sheet();
+    shift(
+        &mut p,
+        p_sheet,
+        &of,
+        (Some(1), None),
+        &at_pick(10),
+        (None, Some(25)),
+    )
+    .unwrap();
     let ch = &node(&p).effect.unwrap().keys[0];
     let frames: Vec<i64> = ch.keys.iter().map(|k| k.frame).collect();
     let xs: Vec<f64> = ch.keys.iter().map(|k| k.value).collect();
@@ -62,7 +72,8 @@ fn grade_key_ops_include_node_effect_keyframes_and_align_y() {
     assert_eq!(xs, vec![0.8, 0.2]);
     assert_eq!(ch.y, vec![0.7, 0.3]);
 
-    remove(&mut p, &of, (Some(1), None), &at_pick(20)).unwrap();
+    let p_sheet = &p.open_sheet();
+    remove(&mut p, p_sheet, &of, (Some(1), None), &at_pick(20)).unwrap();
     let ch = &node(&p).effect.unwrap().keys[0];
     assert_eq!(ch.keys.len(), 1);
     assert_eq!(ch.keys[0].frame, 25);

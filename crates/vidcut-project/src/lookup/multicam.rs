@@ -1,3 +1,4 @@
+use crate::model::SheetId;
 use std::cmp::Ordering;
 
 use serde::Serialize;
@@ -162,9 +163,9 @@ pub fn angle_name(n: usize) -> String {
     format!("Angle {n}")
 }
 
-pub fn multicam_at(p: &Project, at: i64) -> Option<&Clip> {
+pub fn multicam_at<'a>(p: &'a Project, sheet_id: &SheetId, at: i64) -> Option<&'a Clip> {
     let under = |kind: TrackKind| {
-        p.tracks()
+        p.tracks(sheet_id)
             .iter()
             .rev()
             .filter(move |t| t.kind == kind)

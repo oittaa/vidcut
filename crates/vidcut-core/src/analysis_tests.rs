@@ -61,7 +61,7 @@ fn ripple_delete_silence_ripples_even_with_ripple_off() {
         "edit.ripple_delete_silence",
         json!({"clips": "c1", "pre_head": "5f", "post_tail": "5f", "min": "0.7s"}),
     ));
-    assert_eq!(f.editor.project().end(), 73);
+    assert_eq!(f.editor.project().end(&f.sheet()), 73);
 }
 
 #[test]

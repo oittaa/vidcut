@@ -1,6 +1,7 @@
 use eframe::egui::{self, Sense, Stroke, pos2, vec2};
 use serde_json::{Value, json};
 use vidcut_project::fader::PAN;
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{Bus, Project, TrackView};
 
 use crate::dialog;
@@ -64,7 +65,7 @@ impl PanOf {
         }
     }
 
-    fn of(p: &Project, id: &str) -> Result<Self, String> {
+    fn of(p: &Project, sheet_id: &SheetId, id: &str) -> Result<Self, String> {
         if Bus::number_of(id).is_some() {
             let buses = p.buses();
             let b = (buses.iter().find(|b| b.id() == id)).ok_or_else(|| format!("no bus {id}"))?;
@@ -73,7 +74,9 @@ impl PanOf {
                 false => Ok(Self::bus(b)),
             };
         }
-        let t = p.track(id).ok_or_else(|| format!("no track {id}"))?;
+        let t = p
+            .track(sheet_id, id)
+            .ok_or_else(|| format!("no track {id}"))?;
         match t.has_sound() {
             true => Ok(Self::track(t)),
             false => Err(format!("{id} has no sound")),
@@ -139,7 +142,7 @@ fn pan_field(ui: &mut egui::Ui, value: f64) -> Option<f64> {
 impl Workspace {
     pub(crate) fn open_track_pan(&mut self, id: &str) -> Result<(), String> {
         let p = self.project_shared().ok_or("Open a project first")?;
-        PanOf::of(&p, id)?;
+        PanOf::of(&p, &p.open_sheet(), id)?;
         self.sound.track_pan = TrackPanUi {
             open: Some(id.to_string()),
             dragging: None,
@@ -213,14 +216,14 @@ impl Workspace {
         .inner
     }
 
-    pub(crate) fn track_pan_window(&mut self, ctx: &egui::Context) {
+    pub(crate) fn track_pan_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let Some(id) = self.sound.track_pan.open.clone() else {
             return;
         };
         let Some(p) = self.project_shared() else {
             return;
         };
-        let Ok(it) = PanOf::of(&p, &id) else {
+        let Ok(it) = PanOf::of(&p, sheet_id, &id) else {
             self.sound.track_pan = TrackPanUi::default();
             return;
         };

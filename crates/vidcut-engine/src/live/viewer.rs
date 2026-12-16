@@ -26,6 +26,7 @@ use vidcut_project::model::Edge;
 
 impl Live {
     pub(super) fn refresh_source(&mut self) -> Option<u64> {
+        let sheet_id = &self.sheet();
         let project = match self.project_snap.as_ref() {
             Some(s) => s.project.clone(),
             None => Arc::new(self.project.as_ref()?.project().clone()),
@@ -142,7 +143,7 @@ impl Live {
                 .source_generator
                 .as_ref()
                 .ok_or_else(|| Error::invalid("no generator is open"))
-                .and_then(|g| render::generator_tape(p, &g.generator, 0, g.frames))
+                .and_then(|g| render::generator_tape(p, sheet_id, &g.generator, 0, g.frames))
                 .map(|plan| (plan, Vec::new())),
             SourceContent::Compound(k) => {
                 vidcut_core::editor::compound_tape(p, k).map(|plan| (plan, Vec::new()))
@@ -369,6 +370,7 @@ impl Live {
         (mark_in, out, duration): (Option<&TimeSpec>, Option<&TimeSpec>, Option<&DurationSpec>),
         (ripple, slip, alone): (bool, bool, bool),
     ) -> Result<Response> {
+        let sheet_id = &self.sheet();
         if slip && ripple {
             return Err(Error::usage("a slip takes no `ripple`"));
         }
@@ -391,7 +393,7 @@ impl Live {
         };
         let p = self.project.as_ref().ok_or_else(no_project)?.project();
         let c = p
-            .clip(t.clip)
+            .clip(sheet_id, t.clip)
             .ok_or_else(|| Error::not_found(format!("{} is no longer in the timeline", t.clip)))?;
         if c.speed.is_some() {
             return Err(Error::invalid(format!(
@@ -452,13 +454,17 @@ impl Live {
             )
         };
         let parts: Vec<ClipId> = std::iter::once(t.clip)
-            .chain(if alone { Vec::new() } else { p.tied(t.clip) })
+            .chain(if alone {
+                Vec::new()
+            } else {
+                p.tied(sheet_id, t.clip)
+            })
             .collect();
         let free: Vec<ClipId> = parts
             .iter()
             .filter(|&&id| {
-                p.find_clip(id)
-                    .is_some_and(|(ti, _)| !p.tracks().at(ti).locked)
+                p.find_clip(sheet_id, id)
+                    .is_some_and(|(ti, _)| !p.tracks(sheet_id).at(ti).locked)
             })
             .copied()
             .collect();
@@ -467,13 +473,13 @@ impl Live {
         } else {
             (free, true)
         };
-        let reach = |edge| filmstrip::trim_reach(p, &targets, edge, alone, ripple);
+        let reach = |edge| filmstrip::trim_reach(p, sheet_id, &targets, edge, alone, ripple);
         let stop = |by: Option<i64>, (least, most): (i64, i64)| {
             by.map(|n| n.clamp(least, most)).filter(|&n| n != 0)
         };
         let tail = stop(tail, reach(Edge::Tail));
         let (least, most) = match slip {
-            true => filmstrip::slip_reach(p, &targets, alone),
+            true => filmstrip::slip_reach(p, sheet_id, &targets, alone),
             false => reach(Edge::Head),
         };
         let head = stop(head, (least, most + tail.unwrap_or(0)));
@@ -609,6 +615,7 @@ impl Live {
         angle: Option<String>,
         alone: Option<bool>,
     ) -> Step {
+        let sheet_id = &self.sheet();
         if mode.is_none()
             && display.is_none()
             && !reset_timer1
@@ -651,6 +658,7 @@ impl Live {
         };
         let target = if let Some(text) = &paste {
             let mut view = timecode_view(
+                sheet_id,
                 self.project.as_ref().map(|open| open.project()),
                 viewer,
                 playhead,
@@ -804,12 +812,13 @@ impl Live {
         clip: &ClipRef,
         at: Option<&TimeSpec>,
     ) -> Result<Option<u64>> {
+        let sheet_id = &self.sheet();
         let open = self.project.as_ref().ok_or_else(no_project)?;
         let p = open.project();
         let playhead = self.player.position(TIMELINE);
-        let id = resolve_clip(p, clip, Some(playhead))?;
+        let id = resolve_clip(p, sheet_id, clip, Some(playhead))?;
         let c = p
-            .clip(id)
+            .clip(sheet_id, id)
             .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
         let timeline_name = p.timeline().map_or("", |t| t.name.as_str());
         let name = format!("{} - {timeline_name}", p.clip_name(c).unwrap_or_default());
@@ -1016,6 +1025,7 @@ impl Live {
         clip: Option<&ClipRef>,
         inner: bool,
     ) -> Result<Option<u64>> {
+        let sheet_id = &self.sheet();
         if clip.is_none() && self.viewer != ViewerMode::Timeline {
             return match inner {
                 true => self.match_inside(),
@@ -1026,11 +1036,11 @@ impl Live {
         let p = open.project();
         let playhead = self.player.position(TIMELINE);
         let id = match clip {
-            Some(c) => resolve_clip(p, c, Some(playhead))?,
-            None => match_frame::target(p, &self.selection.clips, playhead)
+            Some(c) => resolve_clip(p, sheet_id, c, Some(playhead))?,
+            None => match_frame::target(p, sheet_id, &self.selection.clips, playhead)
                 .ok_or_else(|| Error::not_found("no clip at the playhead to match"))?,
         };
-        let source = match_frame::source_of(p, id, playhead, inner)?;
+        let source = match_frame::source_of(p, sheet_id, id, playhead, inner)?;
         let compound = (self.last_source == ViewerMode::SourceClip && self.source_media.is_none())
             .then(|| {
                 self.source_compound
@@ -1107,12 +1117,13 @@ impl Live {
     }
 
     pub(super) fn match_to_timeline(&mut self) -> Result<Option<u64>> {
+        let sheet_id = &self.sheet();
         let open = self.project.as_ref().ok_or_else(no_project)?;
         let p = open.project();
         let after = self.player.position(TIMELINE);
         let at = self.player.position(SOURCE);
         let found = match self.open_source_compound(p) {
-            Some(k) => match_frame::compound_on_timeline(p, k, at, after)?,
+            Some(k) => match_frame::compound_on_timeline(p, sheet_id, k, at, after)?,
             None => {
                 let media = (self.source_media.clone())
                     .filter(|_| self.viewer == ViewerMode::SourceClip)
@@ -1124,7 +1135,8 @@ impl Live {
                     frame: at,
                     marks: Marks::default(),
                 };
-                match_frame::on_timeline(p, &source, after).ok_or_else(match_frame::unmatched)?
+                match_frame::on_timeline(p, sheet_id, &source, after)
+                    .ok_or_else(match_frame::unmatched)?
             }
         };
         Ok(self.seek(TIMELINE, found, true))
@@ -1135,6 +1147,7 @@ impl Live {
         query: &str,
         at: Option<&TimeSpec>,
     ) -> Result<Option<u64>> {
+        let sheet_id = &self.sheet();
         let open = self.project.as_ref().ok_or_else(no_project)?;
         let p = open.project();
         let id = vidcut_edit::ops::compound::pooled_id(p, query)?;
@@ -1142,7 +1155,7 @@ impl Live {
         let position = match at {
             Some(t) => {
                 let current = self.source_positions.peek(&id).copied().unwrap_or(0);
-                Some(compound_context(p, k, Some(current)).resolve_from(t, current)?)
+                Some(compound_context(p, sheet_id, k, Some(current)).resolve_from(t, current)?)
             }
             None => None,
         };
@@ -1267,10 +1280,11 @@ impl Live {
     }
 
     pub(super) fn viewer_context(&self) -> Result<TimeContext> {
+        let sheet_id = &self.sheet();
         let open = self.project.as_ref().ok_or_else(no_project)?;
         let p = open.project();
         Ok(match self.viewer {
-            ViewerMode::Timeline => p.time_context(Some(self.player.position(TIMELINE))),
+            ViewerMode::Timeline => p.time_context(sheet_id, Some(self.player.position(TIMELINE))),
             ViewerMode::SourceClip => {
                 let position = self.player.position(SOURCE);
                 match (
@@ -1290,7 +1304,7 @@ impl Live {
                             None => context,
                         }
                     }
-                    (None, Some(k), _, _) => compound_context(p, k, Some(position)),
+                    (None, Some(k), _, _) => compound_context(p, sheet_id, k, Some(position)),
                     (None, None, Some(id), _) => {
                         vidcut_core::editor::timeline_context(p, id, Some(position))
                             .ok_or_else(|| Error::usage("no source timeline is open"))?
@@ -1413,6 +1427,7 @@ impl Live {
         (thumbnails, stills): (Option<OneOrMany<ClipRef>>, Option<OneOrMany<String>>),
         ranges: Option<Vec<vidcut_project::time::RangeSpec>>,
     ) -> Result<()> {
+        let sheet_id = &self.sheet();
         let open = self.project.as_ref().ok_or_else(no_project)?;
         let p = open.project();
         let playhead = Some(self.player.position(TIMELINE));
@@ -1420,14 +1435,14 @@ impl Live {
             refs.map(|c| {
                 c.to_vec()
                     .iter()
-                    .map(|r| resolve_clip(p, r, playhead))
+                    .map(|r| resolve_clip(p, sheet_id, r, playhead))
                     .collect::<Result<Vec<_>>>()
             })
             .transpose()
         };
         let clips = (clips.map(|c| {
             (c.to_vec().iter())
-                .map(|r| resolve_any_clip(p, r, playhead))
+                .map(|r| resolve_any_clip(p, sheet_id, r, playhead))
                 .collect::<Result<Vec<_>>>()
         }))
         .transpose()?;
@@ -1436,7 +1451,7 @@ impl Live {
             .map(|c| {
                 c.to_vec()
                     .iter()
-                    .map(|r| resolve_cue(p, r, playhead))
+                    .map(|r| resolve_cue(p, sheet_id, r, playhead))
                     .collect::<Result<Vec<_>>>()
             })
             .transpose()?;
@@ -1454,7 +1469,7 @@ impl Live {
         }
         let ranges = ranges
             .map(|list| {
-                let tc = p.time_context(playhead);
+                let tc = p.time_context(sheet_id, playhead);
                 let mut out = Vec::with_capacity(list.len());
                 for r in list {
                     let (a, b) = tc.range(&r)?;
@@ -1591,9 +1606,10 @@ impl Live {
     }
 
     pub(super) fn grid_angles(&self) -> u32 {
+        let sheet_id = &self.sheet();
         self.project.as_ref().map_or(0, |o| {
             let p = o.project();
-            lookup::multicam::multicam_at(p, self.player.position(TIMELINE))
+            lookup::multicam::multicam_at(p, sheet_id, self.player.position(TIMELINE))
                 .and_then(|c| lookup::multicam::angle_count(p, c))
                 .unwrap_or(0)
         })
@@ -1604,9 +1620,10 @@ impl Live {
     }
 
     pub(super) fn held_now(&self) -> Option<String> {
+        let sheet_id = &self.sheet();
         self.project.as_ref().and_then(|o| {
             let p = o.project();
-            lookup::multicam::multicam_at(p, self.player.position(TIMELINE))
+            lookup::multicam::multicam_at(p, sheet_id, self.player.position(TIMELINE))
                 .and_then(|c| c.compound().map(String::from))
         })
     }
@@ -1643,10 +1660,12 @@ impl Live {
     }
 
     pub(super) fn state_json(&self) -> Value {
+        let sheet_id = &self.sheet();
         let (late, skipped) = self.player.misses();
         let p = self.project.as_ref().map(|o| o.project());
         let id = PlayerId::of(self.viewer);
         let timecode = format_timecode_field(&timecode_view(
+            sheet_id,
             p,
             self.viewer,
             self.player.position(id),

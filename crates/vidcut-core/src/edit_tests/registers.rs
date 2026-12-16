@@ -22,6 +22,7 @@ fn capture_bakes_media_color_and_flags_and_roundtrips_global() {
     let p = f.editor.project();
     let reg = capture(
         p,
+        &p.open_sheet(),
         a,
         Some("Grade Look".into()),
         Some(vec![
@@ -61,6 +62,7 @@ fn capture_includes_speed_when_retimed_and_rejects_remove_only_attributes() {
     }));
     let normal = capture(
         f.editor.project(),
+        &f.sheet(),
         b,
         None,
         None,
@@ -78,6 +80,7 @@ fn capture_includes_speed_when_retimed_and_rejects_remove_only_attributes() {
     }));
     let retimed = capture(
         f.editor.project(),
+        &f.sheet(),
         a,
         None,
         None,
@@ -95,6 +98,7 @@ fn capture_includes_speed_when_retimed_and_rejects_remove_only_attributes() {
     ] {
         let err = capture(
             f.editor.project(),
+            &f.sheet(),
             b,
             None,
             Some(vec![bad]),

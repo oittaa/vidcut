@@ -1,6 +1,7 @@
 use eframe::egui::{self, Key, RichText};
 use egui_phosphor::regular::{ARROW_COUNTER_CLOCKWISE, CARET_LEFT, CARET_RIGHT};
 use serde_json::{Value, json};
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     AudioTransition, FadeGain, MAX_ANGLE, MAX_BORDER, MotionEase, PictureTransition, Project,
     PushPreset, SlidePreset, SmoothMode, SmoothProcess, Transition,
@@ -191,25 +192,33 @@ pub(super) fn typed(text: &str, fps: Rational, in_frames: bool) -> Option<i64> {
     (frames > 0).then_some(frames)
 }
 
-fn with_sound(p: &Project, track: TrackRef, at: i64) -> Option<(Transition, bool)> {
-    let t = p.track(&track.id())?;
+fn with_sound(
+    p: &Project,
+    sheet_id: &SheetId,
+    track: TrackRef,
+    at: i64,
+) -> Option<(Transition, bool)> {
+    let t = p.track(sheet_id, &track.id())?;
     let x = geometry::track_transition(p, t, at)?;
-    let sound = track.audio || bridge::ask().sound_paired(p, x.from, x.to);
+    let sound = track.audio || bridge::ask().sound_paired(p, sheet_id, x.from, x.to);
     Some((x.clone(), sound))
 }
 
 impl Workspace {
-    pub(super) fn selected_transition(&self) -> Option<(EditSel, Transition)> {
+    pub(super) fn selected_transition(&self, sheet_id: &SheetId) -> Option<(EditSel, Transition)> {
         let e = self
             .timeline
             .edit
             .filter(|e| self.timeline.transition == Some((e.track, e.at)))?;
-        let x = self.trim_transition(self.project()?, e)?;
+        let x = self.trim_transition(self.project()?, sheet_id, e)?;
         Some((e, x))
     }
 
-    fn realign_transition(&self, track: TrackRef, at: i64, align: &str) {
-        let Some((x, sound)) = self.project().and_then(|p| with_sound(p, track, at)) else {
+    fn realign_transition(&self, sheet_id: &SheetId, track: TrackRef, at: i64, align: &str) {
+        let Some((x, sound)) = self
+            .project()
+            .and_then(|p| with_sound(p, sheet_id, track, at))
+        else {
             return;
         };
         let params = match track.audio {
@@ -219,15 +228,15 @@ impl Workspace {
         self.send("edit.dissolve", params);
     }
 
-    fn resize_transition(&self, track: TrackRef, at: i64, length: i64) {
+    fn resize_transition(&self, sheet_id: &SheetId, track: TrackRef, at: i64, length: i64) {
         let Some(p) = self.project() else {
             return;
         };
-        let Some((x, sound)) = with_sound(p, track, at) else {
+        let Some((x, sound)) = with_sound(p, sheet_id, track, at) else {
             return;
         };
         let room = bridge::ask()
-            .dissolve_room(p, &track.id(), at)
+            .dissolve_room(p, sheet_id, &track.id(), at)
             .unwrap_or((x.before, x.after));
         let (before, after) = changed(x.before, x.after, length, room);
         if (before, after) == (x.before, x.after) {
@@ -240,8 +249,8 @@ impl Workspace {
         self.send("edit.dissolve", params);
     }
 
-    pub(crate) fn delete_transition(&self) -> bool {
-        let Some((e, _)) = self.selected_transition() else {
+    pub(crate) fn delete_transition(&self, sheet_id: &SheetId) -> bool {
+        let Some((e, _)) = self.selected_transition(sheet_id) else {
             return false;
         };
         self.send(
@@ -251,8 +260,8 @@ impl Workspace {
         true
     }
 
-    pub(super) fn open_fade_dialog(&mut self) {
-        let Some((e, x)) = self.selected_transition() else {
+    pub(super) fn open_fade_dialog(&mut self, sheet_id: &SheetId) {
+        let Some((e, x)) = self.selected_transition(sheet_id) else {
             return;
         };
         let Some(fps) = self.project().map(|p| p.fps()) else {
@@ -265,20 +274,20 @@ impl Workspace {
         });
     }
 
-    pub(super) fn transition_menu(&mut self, ui: &mut egui::Ui) {
-        let Some((e, x)) = self.selected_transition() else {
+    pub(super) fn transition_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let Some((e, x)) = self.selected_transition(sheet_id) else {
             ui.close();
             return;
         };
         let locked = self
             .project()
-            .and_then(|p| p.track(&e.track.id()))
+            .and_then(|p| p.track(sheet_id, &e.track.id()))
             .is_some_and(|t| t.locked);
         if ui
             .add_enabled(!locked, egui::Button::new("Change Transition Duration…"))
             .clicked()
         {
-            self.open_fade_dialog();
+            self.open_fade_dialog(sheet_id);
             ui.close();
         }
         ui.separator();
@@ -288,7 +297,7 @@ impl Workspace {
                 .add_enabled(!locked && now != align, egui::Button::new(label))
                 .clicked()
             {
-                self.realign_transition(e.track, e.at, align);
+                self.realign_transition(sheet_id, e.track, e.at, align);
                 ui.close();
             }
         }
@@ -296,6 +305,7 @@ impl Workspace {
 
     pub(crate) fn settle_transition_drafts(
         &mut self,
+        sheet_id: &SheetId,
         showing: Option<(TrackRef, i64)>,
         ctx: &egui::Context,
     ) {
@@ -303,42 +313,49 @@ impl Workspace {
             && showing != Some((track, at))
         {
             self.timeline.transition_frames = None;
-            self.resize_transition(track, at, f);
+            self.resize_transition(sheet_id, track, at, f);
         }
         if let Some((track, at, color, id)) = self.timeline.transition_color
             && showing != Some((track, at))
         {
             self.timeline.transition_color = None;
             egui::Popup::close_id(ctx, id);
-            self.recolor_transition(track, at, color);
+            self.recolor_transition(sheet_id, track, at, color);
         }
         if let Some((track, at, k)) = self.timeline.transition_values.take() {
             if showing == Some((track, at)) {
                 self.timeline.transition_values = Some((track, at, k));
             } else {
-                self.set_transition(track, at, &k);
+                self.set_transition(sheet_id, track, at, &k);
             }
         }
     }
 
     fn transition_kind(&self, track: TrackRef, at: i64) -> Option<PictureTransition> {
         let p = self.project()?;
-        p.track(&track.id())
+        p.track(&p.open_sheet(), &track.id())
             .and_then(|t| geometry::picture_transition(p, t, at))
             .and_then(vidcut_project::transitions::kind_of)
     }
 
-    fn set_transition(&mut self, track: TrackRef, at: i64, k: &PictureTransition) {
+    fn set_transition(
+        &mut self,
+        sheet_id: &SheetId,
+        track: TrackRef,
+        at: i64,
+        k: &PictureTransition,
+    ) {
         if self.transition_kind(track, at).as_ref() == Some(k) {
             return;
         }
         self.send_asking(
+            sheet_id,
             "edit.transition",
             json!({ "at": at, "track": track.id(), "transition": k }),
         );
     }
 
-    fn recolor_transition(&mut self, track: TrackRef, at: i64, color: [u8; 3]) {
+    fn recolor_transition(&mut self, sheet_id: &SheetId, track: TrackRef, at: i64, color: [u8; 3]) {
         let Some(mut now) = self.transition_kind(track, at) else {
             return;
         };
@@ -350,12 +367,12 @@ impl Workspace {
                 None => return,
             },
         }
-        self.set_transition(track, at, &now);
+        self.set_transition(sheet_id, track, at, &now);
     }
 
     fn audio_transition_kind(&self, track: TrackRef, at: i64) -> Option<AudioTransition> {
         let p = self.project()?;
-        p.track(&track.id())
+        p.track(&p.open_sheet(), &track.id())
             .and_then(|t| geometry::track_transition(p, t, at))
             .and_then(vidcut_project::transitions::audio_kind_of)
     }
@@ -373,6 +390,7 @@ impl Workspace {
 
     fn audio_transition_form(
         &mut self,
+        sheet_id: &SheetId,
         ui: &mut egui::Ui,
         e: EditSel,
         x: &Transition,
@@ -439,22 +457,26 @@ impl Workspace {
             self.timeline.transition_frames = Some((e.track, e.at, frames));
         }
         if commit && let Some((track, at, f)) = self.timeline.transition_frames.take() {
-            self.resize_transition(track, at, f);
+            self.resize_transition(sheet_id, track, at, f);
         }
         if let Some(k) = set {
             self.set_audio_transition(e.track, e.at, k);
         }
         if let Some(a) = align {
-            self.realign_transition(e.track, e.at, a);
+            self.realign_transition(sheet_id, e.track, e.at, a);
         }
         true
     }
 
-    pub(crate) fn transition_form(&mut self, ui: &mut egui::Ui) -> bool {
+    pub(crate) fn transition_form(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) -> bool {
         use super::super::dialog;
         use super::super::workspace::dim;
-        let selected = self.selected_transition();
-        self.settle_transition_drafts(selected.as_ref().map(|(e, _)| (e.track, e.at)), ui.ctx());
+        let selected = self.selected_transition(sheet_id);
+        self.settle_transition_drafts(
+            sheet_id,
+            selected.as_ref().map(|(e, _)| (e.track, e.at)),
+            ui.ctx(),
+        );
         let Some((e, x)) = selected else {
             return false;
         };
@@ -465,7 +487,7 @@ impl Workspace {
             return false;
         };
         if e.track.audio {
-            return self.audio_transition_form(ui, e, &x, fps);
+            return self.audio_transition_form(sheet_id, ui, e, &x, fps);
         }
         let kind = vidcut_project::transitions::kind_of(&x);
         let mut values = match &self.timeline.transition_values {
@@ -550,7 +572,7 @@ impl Workspace {
             self.timeline.transition_values = Some((e.track, e.at, k));
         }
         if committed && let Some((track, at, k)) = self.timeline.transition_values.take() {
-            self.set_transition(track, at, &k);
+            self.set_transition(sheet_id, track, at, &k);
         }
         if let Some(f) = seek {
             self.seek(PlayerId::Timeline, start + f, false);
@@ -559,7 +581,7 @@ impl Workspace {
             self.timeline.transition_frames = Some((e.track, e.at, frames));
         }
         if commit && let Some((track, at, f)) = self.timeline.transition_frames.take() {
-            self.resize_transition(track, at, f);
+            self.resize_transition(sheet_id, track, at, f);
         }
         if let (Some(c), Some(id)) = (picked, picker) {
             self.timeline.transition_color = Some((e.track, e.at, c, id));
@@ -568,18 +590,18 @@ impl Workspace {
             && !egui::Popup::is_id_open(ui.ctx(), id)
         {
             self.timeline.transition_color = None;
-            self.recolor_transition(track, at, color);
+            self.recolor_transition(sheet_id, track, at, color);
         }
         if let Some(k) = set {
-            self.set_transition(e.track, e.at, &k);
+            self.set_transition(sheet_id, e.track, e.at, &k);
         }
         if let Some(a) = align {
-            self.realign_transition(e.track, e.at, a);
+            self.realign_transition(sheet_id, e.track, e.at, a);
         }
         true
     }
 
-    pub(super) fn fade_window(&mut self, ctx: &egui::Context) {
+    pub(super) fn fade_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let Some(mut d) = self.timeline.fade_dialog.take() else {
             return;
         };
@@ -645,7 +667,7 @@ impl Workspace {
         });
         self.timeline.fade_in_frames = in_frames;
         if let Some(f) = apply {
-            self.resize_transition(d.track, d.at, f);
+            self.resize_transition(sheet_id, d.track, d.at, f);
         }
         if open && !done {
             self.timeline.fade_dialog = Some(d);

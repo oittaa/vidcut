@@ -275,10 +275,10 @@ fn preview_test_project() -> Project {
             "enabled": true,
         }))
         .unwrap();
-        p.tracks_mut().clips_mut(0).push(c);
+        p.tracks_mut(&p.open_sheet()).clips_mut(0).push(c);
     }
     p.next_id.clip = 4;
-    p.tracks_mut()
+    p.tracks_mut(&p.open_sheet())
         .head_mut(0)
         .transitions
         .push(vidcut_project::model::Transition {
@@ -300,7 +300,7 @@ fn source_refresh_skips_timeline_clip_picture_edit() {
         zoom: Some([1.2, 1.2]),
         ..Default::default()
     };
-    after.tracks_mut().clip_mut(0, 0).picture = Some(pic.into());
+    after.tracks_mut(&after.open_sheet()).clip_mut(0, 0).picture = Some(pic.into());
     assert!(!source_needs_refresh(
         Some(&before),
         &after,
@@ -374,7 +374,8 @@ fn source_refresh_skips_color_change_without_open_generator() {
 #[test]
 fn a_post_roll_lengthens_the_sound_with_silence() {
     let p = preview_test_project();
-    let (mut plan, _) = render::flatten_lanes(&p, 0, p.end()).unwrap();
+    let (mut plan, _) =
+        render::flatten_lanes(&p, &p.open_sheet(), 0, p.end(&p.open_sheet())).unwrap();
     plan.audio.push(vec![render::AudioPiece::Silence {
         samples: plan.samples(),
     }]);
@@ -436,7 +437,7 @@ fn start_nested_live(
     let path = dir.path().join("nested.vidcut");
     let mut p = preview_test_project();
     let mut t1_tl = p.new_timeline("Main".into(), String::new());
-    t1_tl.sheet.tracks = std::mem::take(p.tracks_mut());
+    t1_tl.sheet.tracks = std::mem::take(p.tracks_mut(&p.open_sheet()));
     let t1 = t1_tl.id.clone();
     p.add_timeline(t1_tl);
     let t2_tl = p.new_timeline("Selects".into(), String::new());
@@ -447,14 +448,14 @@ fn start_nested_live(
         "source_in": 10, "video": true, "enabled": true,
     }))
     .unwrap();
-    p.tracks_mut().clips_mut(0).push(c_sel);
+    p.tracks_mut(&p.open_sheet()).clips_mut(0).push(c_sel);
     p.open_timeline(&t1).unwrap();
     let c_nest: vidcut_project::model::Clip = serde_json::from_value(json!({
         "id": "c20", "media": "", "compound": t2, "start": 180, "duration": 40,
         "source_in": 10, "video": true, "enabled": true,
     }))
     .unwrap();
-    p.tracks_mut().clips_mut(0).push(c_nest);
+    p.tracks_mut(&p.open_sheet()).clips_mut(0).push(c_nest);
     vidcut_core::Store::create(&path, &p).unwrap();
     let (handle, thread) = start(Config {
         project: Some(path),
@@ -499,7 +500,12 @@ fn viewer_swap_exchanges_source_and_open_timeline_with_playheads_and_marks() {
     assert_eq!(swapped["source"]["timeline"], json!(t1));
     assert_eq!(swapped["source"]["position"], json!(25));
     assert_eq!(
-        handle.snapshot().project().unwrap().marks().mark_in,
+        handle
+            .snapshot()
+            .project()
+            .unwrap()
+            .marks(&handle.snapshot().project().unwrap().open_sheet())
+            .mark_in,
         Some(5)
     );
 
@@ -524,7 +530,10 @@ fn viewer_loads_nested_timeline_clip_for_trimming_and_matches_frame() {
         .snapshot()
         .project()
         .unwrap()
-        .clip(ClipId::new(20))
+        .clip(
+            &handle.snapshot().project().unwrap().open_sheet(),
+            ClipId::new(20),
+        )
         .unwrap()
         .clone();
     assert_eq!((trimmed.source_in, trimmed.duration), (16, 34));
@@ -684,8 +693,8 @@ fn registers_roundtrip_paste_with_undo_and_inspector_pin_dry_run() {
     let (handle, thread, _, _) = start_nested_live(&dir);
     call(&handle, "edit.split", json!({ "at": "30f" }));
     let p0 = handle.snapshot().project.as_ref().unwrap().project.clone();
-    let c1 = p0.tracks().at(0).clips[0].id;
-    let c2 = p0.tracks().at(0).clips[1].id;
+    let c1 = p0.tracks(&p0.open_sheet()).at(0).clips[0].id;
+    let c2 = p0.tracks(&p0.open_sheet()).at(0).clips[1].id;
     call(
         &handle,
         "clip.set",
@@ -715,13 +724,18 @@ fn registers_roundtrip_paste_with_undo_and_inspector_pin_dry_run() {
         json!({ "slot": 1, "scope": "project", "clips": [c2], "keyframes": "none" }),
     );
     let p1 = handle.snapshot().project.as_ref().unwrap().project.clone();
-    let pasted = p1.clip(c2).unwrap().picture.as_ref().unwrap();
+    let pasted = p1
+        .clip(&p1.open_sheet(), c2)
+        .unwrap()
+        .picture
+        .as_ref()
+        .unwrap();
     assert_eq!(pasted.opacity, Some(0.35));
     assert!(pasted.opacity_keys.is_empty());
     call(&handle, "history.undo", json!({}));
     let p2 = handle.snapshot().project.as_ref().unwrap().project.clone();
     assert_eq!(
-        p2.clip(c2)
+        p2.clip(&p2.open_sheet(), c2)
             .unwrap()
             .picture
             .as_ref()
@@ -759,7 +773,15 @@ fn registers_list_omitted_scope_and_global_clear_sync_live_snapshot() {
         .as_ref()
         .unwrap()
         .project
-        .tracks()
+        .tracks(
+            &handle
+                .snapshot()
+                .project
+                .as_ref()
+                .unwrap()
+                .project
+                .open_sheet(),
+        )
         .at(0)
         .clips[0]
         .id;

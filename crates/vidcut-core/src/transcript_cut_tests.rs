@@ -191,7 +191,7 @@ fn subtitles_from_the_transcript_take_its_words_without_hearing() {
     f.ok(
         json!({"method": "subtitles.transcribe", "params": {"hear": "transcript", "model": "xai"}}),
     );
-    let texts: Vec<&str> = f.editor.project().subtitles()[0]
+    let texts: Vec<&str> = f.editor.project().subtitles(&f.sheet())[0]
         .cues
         .iter()
         .map(|c| c.text.as_str())

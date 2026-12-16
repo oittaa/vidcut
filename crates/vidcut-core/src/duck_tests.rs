@@ -95,7 +95,7 @@ fn ducked(set: serde_json::Value) -> Duck {
     f.ok(json!({"method": "track.set", "params": {"track": "A2", "duck": duck}}));
     f.editor
         .project()
-        .track("A2")
+        .track(&f.sheet(), "A2")
         .unwrap()
         .duck
         .clone()
@@ -164,7 +164,7 @@ fn sources_of_new(audio_tracks: usize, duck: serde_json::Value) -> Vec<String> {
     f.ok(json!({"method": "track.set", "params": {"track": "A2", "duck": duck}}));
     f.editor
         .project()
-        .track("A2")
+        .track(&f.sheet(), "A2")
         .unwrap()
         .duck
         .clone()

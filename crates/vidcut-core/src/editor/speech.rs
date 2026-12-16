@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use vidcut_project::model::SheetId;
 
 use serde_json::{Value, json};
 
@@ -25,14 +26,15 @@ use vidcut_project::lookup;
 
 pub(super) fn transcribed_range(
     p: &Project,
+    sheet_id: &SheetId,
     range: Option<&vidcut_project::time::RangeSpec>,
     playhead: Option<i64>,
 ) -> Result<(i64, i64)> {
     let (a, b) = match range {
-        Some(r) => ctx(p, playhead).range(r)?,
-        None => match (p.marks().mark_in, p.marks().mark_out) {
+        Some(r) => ctx(p, sheet_id, playhead).range(r)?,
+        None => match (p.marks(sheet_id).mark_in, p.marks(sheet_id).mark_out) {
             (Some(a), Some(b)) => (a, b),
-            _ => (0, p.end()),
+            _ => (0, p.end(sheet_id)),
         },
     };
     if b <= a {
@@ -41,11 +43,15 @@ pub(super) fn transcribed_range(
     Ok((a, b))
 }
 
-pub(super) fn heard_tracks(p: &Project, tracks: Option<&[String]>) -> Result<Vec<String>> {
+pub(super) fn heard_tracks(
+    p: &Project,
+    sheet_id: &SheetId,
+    tracks: Option<&[String]>,
+) -> Result<Vec<String>> {
     let Some(list) = tracks else {
-        let solo = p.any_solo();
+        let solo = p.any_solo(sheet_id);
         return Ok(p
-            .tracks()
+            .tracks(sheet_id)
             .iter()
             .filter(|t| p.audible(*t, solo))
             .map(|t| t.id.clone())
@@ -54,25 +60,31 @@ pub(super) fn heard_tracks(p: &Project, tracks: Option<&[String]>) -> Result<Vec
     if list.is_empty() {
         return Err(Error::usage("tracks: name at least one track to hear"));
     }
-    if let Some(id) = list.iter().find(|id| p.track(id).is_none()) {
+    if let Some(id) = list.iter().find(|id| p.track(sheet_id, id).is_none()) {
         return Err(Error::not_found(format!("tracks: no track {id}")));
     }
-    Ok(p.tracks()
+    Ok(p.tracks(sheet_id)
         .iter()
         .filter(|t| list.contains(&t.id))
         .map(|t| t.id.clone())
         .collect())
 }
 
-pub(super) fn sounding(p: &Project, heard: &[String]) -> Vec<String> {
-    p.tracks()
+pub(super) fn sounding(p: &Project, sheet_id: &SheetId, heard: &[String]) -> Vec<String> {
+    p.tracks(sheet_id)
         .iter()
         .filter(|t| heard.contains(&t.id) && t.every_clip().any(|c| c.audio.is_some()))
         .map(|t| t.id.clone())
         .collect()
 }
 
-pub(crate) fn sound_plan(p: &Project, a: i64, b: i64, heard: &[String]) -> Result<RenderPlan> {
+pub(crate) fn sound_plan(
+    p: &Project,
+    sheet_id: &SheetId,
+    a: i64,
+    b: i64,
+    heard: &[String],
+) -> Result<RenderPlan> {
     let mut q = p.clone();
     q.settings.sample_rate = transcript::RATE;
     q.settings.channels = 1;
@@ -83,12 +95,12 @@ pub(crate) fn sound_plan(p: &Project, a: i64, b: i64, heard: &[String]) -> Resul
             (v.muted, v.solo) = (false, false);
         }
     }
-    for t in q.tracks_mut().heads_mut() {
+    for t in q.tracks_mut(sheet_id).heads_mut() {
         t.muted = !heard.contains(&t.id);
         t.solo = false;
         t.outputs = vec![vidcut_project::model::FIRST_BUS.to_string()];
     }
-    vidcut_plan::render::flatten(&q, a, b)
+    vidcut_plan::render::flatten(&q, sheet_id, a, b)
 }
 
 pub(super) fn hearing(hear: Option<HearFrom>, asked: &transcript::Asked) -> Result<HearFrom> {
@@ -174,8 +186,10 @@ pub(super) struct Placed {
     pub(super) person: Option<String>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn clip_speech(
     p: &Project,
+    sheet_id: &SheetId,
     env: &dyn Env,
     (a, b): (i64, i64),
     heard: &[String],
@@ -201,7 +215,7 @@ pub(super) fn clip_speech(
         notes: Vec::new(),
     };
     let mut clips = Vec::new();
-    for (track, t) in p.tracks().iter().enumerate() {
+    for (track, t) in p.tracks(sheet_id).iter().enumerate() {
         if !heard.contains(&t.id) {
             continue;
         }
@@ -475,19 +489,22 @@ pub(super) const QUIET_REACH: f64 = 0.12;
 
 pub(super) fn quiet_edges(
     p: &Project,
+    sheet_id: &SheetId,
     env: &dyn Env,
     spans: &[(i64, i64)],
 ) -> Result<Vec<(i64, i64)>> {
     let fps = p.fps();
     let reach = ((fps.as_f64() * QUIET_REACH).round() as i64).max(1);
-    let solo = p.any_solo();
-    let heard: Vec<String> = (p.tracks().iter())
+    let solo = p.any_solo(sheet_id);
+    let heard: Vec<String> = (p.tracks(sheet_id).iter())
         .filter(|t| p.audible(*t, solo))
         .map(|t| t.id.clone())
         .collect();
     let from = spans.iter().map(|s| s.0 - reach).min().unwrap_or(0).max(0);
     let to = spans.iter().map(|s| s.1 + reach).max().unwrap_or(0);
-    let mix = with_prepared(p, |p| levelled_tracks(p, &heard, (from, to.max(from))))?;
+    let mix = with_prepared(p, sheet_id, |p| {
+        levelled_tracks(p, sheet_id, &heard, (from, to.max(from)))
+    })?;
     let mut sounds = Vec::new();
     let mut known: Vec<(i64, i64)> = Vec::new();
     for sound in mix.parts().sounds(p.settings.sample_rate) {
@@ -711,12 +728,12 @@ impl Target<'_> {
             .collect()
     }
 
-    pub(super) fn json(&self, p: &Project, mut extra: Value) -> Value {
+    pub(super) fn json(&self, p: &Project, sheet_id: &SheetId, mut extra: Value) -> Value {
         match self {
             Target::Media(m) => extra["media"] = json!(m.id),
             Target::Clip(c) => {
                 extra["clip"] = json!(c.id);
-                let track = p.tracks().iter().find(|t| t.clip(c.id).is_some());
+                let track = p.tracks(sheet_id).iter().find(|t| t.clip(c.id).is_some());
                 extra["track"] = json!(track.map(|t| t.id.clone()));
             }
         }
@@ -733,6 +750,7 @@ pub(super) enum Needs {
 
 pub(super) fn targets<'a>(
     p: &'a Project,
+    sheet_id: &SheetId,
     media: &Option<String>,
     clips: &Option<OneOrMany<ClipRef>>,
     playhead: Option<i64>,
@@ -748,15 +766,15 @@ pub(super) fn targets<'a>(
             Ok(vec![Target::Media(m)])
         }
         (None, Some(refs)) => {
-            let ids = resolve_clips(p, &refs.to_vec(), playhead)?;
+            let ids = resolve_clips(p, sheet_id, &refs.to_vec(), playhead)?;
             match needs {
                 Needs::Picture => ids,
-                Needs::Words | Needs::Sound => lookup::linked::sounds(p, &ids),
+                Needs::Words | Needs::Sound => lookup::linked::sounds(p, sheet_id, &ids),
             }
         }
         .iter()
         .map(|id| {
-            let c = p.clip(*id).expect("resolved");
+            let c = p.clip(sheet_id, *id).expect("resolved");
             if !takes(c) {
                 return Err(Error::invalid(format!("{id} has no media of its own")));
             }
@@ -764,7 +782,7 @@ pub(super) fn targets<'a>(
         })
         .collect(),
         (None, None) => Ok(p
-            .tracks()
+            .tracks(sheet_id)
             .every_clip()
             .filter(|c| takes(c))
             .filter(|c| match needs {
@@ -778,17 +796,18 @@ pub(super) fn targets<'a>(
 
 pub(super) fn silence_settings(
     p: &Project,
+    sheet_id: &SheetId,
     detect: Detect,
     threshold_db: f64,
     pre_head: Option<&TimeSpec>,
     post_tail: Option<&TimeSpec>,
     min: Option<&TimeSpec>,
 ) -> Result<SilenceSettings> {
-    let frames = |t: Option<&TimeSpec>| t.map(|t| length(p, t)).transpose();
+    let frames = |t: Option<&TimeSpec>| t.map(|t| length(p, sheet_id, t)).transpose();
     let (pre, post, least) = (frames(pre_head)?, frames(post_tail)?, frames(min)?);
     if detect == Detect::Speech {
-        let margin = length(p, &TimeSpec::Seconds(analysis::SPEECH_MARGIN))?;
-        let usual = length(p, &TimeSpec::Seconds(analysis::SPEECH_MIN))?;
+        let margin = length(p, sheet_id, &TimeSpec::Seconds(analysis::SPEECH_MARGIN))?;
+        let usual = length(p, sheet_id, &TimeSpec::Seconds(analysis::SPEECH_MIN))?;
         return Ok(SilenceSettings {
             threshold_db,
             pre_head: pre.unwrap_or(margin).max(0),
@@ -834,6 +853,7 @@ pub(super) fn silence_settings(
 
 pub(super) fn speech_settings(
     p: &Project,
+    sheet_id: &SheetId,
     detect: Detect,
     threshold: f64,
     min_speech: &TimeSpec,
@@ -846,12 +866,13 @@ pub(super) fn speech_settings(
     }
     Ok(Some(SpeechSettings {
         threshold,
-        min_speech: length(p, min_speech)?.max(0),
+        min_speech: length(p, sheet_id, min_speech)?.max(0),
     }))
 }
 
 pub(super) fn given_parts(
     p: &Project,
+    sheet_id: &SheetId,
     given: &[ClipPart],
     ids: &[ClipId],
     playhead: Option<i64>,
@@ -859,15 +880,15 @@ pub(super) fn given_parts(
     let chosen: HashSet<ClipId> = ids.iter().copied().collect();
     let mut cuts: HashMap<ClipId, Vec<(i64, i64)>> = HashMap::new();
     for g in given {
-        let id = resolve_clip(p, &g.clip, playhead)?;
+        let id = resolve_clip(p, sheet_id, &g.clip, playhead)?;
         if !chosen.contains(&id) {
             return Err(Error::usage(format!("{id} isn't one of `clips`")));
         }
         let (a, b) = (
-            resolve(p, &g.start, playhead)?,
-            resolve(p, &g.end, playhead)?,
+            resolve(p, sheet_id, &g.start, playhead)?,
+            resolve(p, sheet_id, &g.end, playhead)?,
         );
-        let c = p.clip(id).expect("resolved");
+        let c = p.clip(sheet_id, id).expect("resolved");
         if a >= b || a < c.start || b > c.end() {
             return Err(Error::usage(format!(
                 "{a}..{b} isn't inside {id} ({}..{})",
@@ -896,6 +917,7 @@ pub(super) fn given_parts(
 
 pub(super) fn silent_parts(
     p: &Project,
+    sheet_id: &SheetId,
     env: &dyn Env,
     target: &Target<'_>,
     settings: &SilenceSettings,
@@ -922,7 +944,12 @@ pub(super) fn silent_parts(
             let heard = runs
                 .filter(|(a, _)| c.pace().speed_at(a - c.start) != 0.0)
                 .map(|(a, b)| (a - c.start, b - c.start));
-            (sound_of_clip(p, c.id)?, p.fps(), c.start, heard.collect())
+            (
+                sound_of_clip(p, sheet_id, c.id)?,
+                p.fps(),
+                c.start,
+                heard.collect(),
+            )
         }
     };
     let mut heard = Vec::new();
@@ -953,11 +980,14 @@ pub(super) fn silent_parts(
 
 pub(super) fn heard_speech(
     p: &Project,
+    sheet_id: &SheetId,
     env: &dyn Env,
     heard: &[String],
     download: bool,
 ) -> Result<Vec<(f64, f64)>> {
-    let mix = with_prepared(p, |p| levelled_tracks(p, heard, (0, p.end())))?;
+    let mix = with_prepared(p, sheet_id, |p| {
+        levelled_tracks(p, sheet_id, heard, (0, p.end(sheet_id)))
+    })?;
     let seconds = |x: i64| x as f64 / f64::from(p.settings.sample_rate);
     let speech = vidcut_plan::render::ducking::speech_in(p, &mix, env, download)?;
     Ok((speech.into_iter())
@@ -1023,6 +1053,7 @@ pub(super) fn unclear(track: &str, lined: &retime::Lined, matched: Option<usize>
 
 pub(super) fn time_words(
     p: &mut Project,
+    sheet_id: &SheetId,
     ti: usize,
     which: &[usize],
     said: &[transcript::Said],
@@ -1031,12 +1062,12 @@ pub(super) fn time_words(
     let fps = p.fps().as_f64();
     let texts: Vec<Vec<String>> = which
         .iter()
-        .map(|&ci| vidcut_project::subtitles::words(&p.subtitles()[ti].cues[ci].text))
+        .map(|&ci| vidcut_project::subtitles::words(&p.subtitles(sheet_id)[ti].cues[ci].text))
         .collect();
     let known = retime::word_starts(&texts, &retime::spoken(said));
     let (mut total, mut matched, mut unmatched) = (0, 0, Vec::new());
     for ((&ci, words), known) in which.iter().zip(&texts).zip(known) {
-        let c = &p.subtitles()[ti].cues[ci];
+        let c = &p.subtitles(sheet_id)[ti].cues[ci];
         let hits = known.iter().flatten().count();
         total += words.len();
         matched += hits;
@@ -1052,26 +1083,33 @@ pub(super) fn time_words(
             .into_iter()
             .map(|t| a + (t * fps).round() as i64 - c.start)
             .collect();
-        ops::subtitles::set_words(p, ti, ci, starts);
+        ops::subtitles::set_words(p, sheet_id, ti, ci, starts);
     }
     (total, matched, unmatched)
 }
 
-pub(super) fn time_from_kept(p: &mut Project, env: &dyn Env, id: &str) -> Result<()> {
-    let Some((ti, ci)) = p.find_cue(id) else {
+pub(super) fn time_from_kept(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    env: &dyn Env,
+    id: &str,
+) -> Result<()> {
+    let Some((ti, ci)) = p.find_cue(sheet_id, id) else {
         return Ok(());
     };
     let (a, b) = {
-        let c = &p.subtitles()[ti].cues[ci];
+        let c = &p.subtitles(sheet_id)[ti].cues[ci];
         (c.start, c.end())
     };
-    let heard = heard_tracks(p, None)?;
+    let heard = heard_tracks(p, sheet_id, None)?;
     let asked = parakeet_asked(None, false, None, None);
-    let Ok((speech, _, _)) = clip_speech(p, env, (a, b), &heard, &asked, Reuse::Made, None) else {
+    let Ok((speech, _, _)) =
+        clip_speech(p, sheet_id, env, (a, b), &heard, &asked, Reuse::Made, None)
+    else {
         return Ok(());
     };
     if !speech.said.is_empty() {
-        time_words(p, ti, &[ci], &speech.said, a);
+        time_words(p, sheet_id, ti, &[ci], &speech.said, a);
     }
     Ok(())
 }
@@ -1106,17 +1144,22 @@ pub(super) fn plan_json(plan: &retime::Plan, cues: &[(f64, f64)]) -> Value {
     })
 }
 
-pub(super) fn retime_subtitles(p: &mut Project, env: &dyn Env, r: &Retime<'_>) -> Result<Value> {
+pub(super) fn retime_subtitles(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    env: &dyn Env,
+    r: &Retime<'_>,
+) -> Result<Value> {
     let ti = match r.track {
         Some(id) => p
-            .subtitle_index(id)
+            .subtitle_index(sheet_id, id)
             .ok_or_else(|| Error::not_found(format!("no subtitle track {id}")))?,
-        None => lookup::subtitles::shown(p)?,
+        None => lookup::subtitles::shown(p, sheet_id)?,
     };
-    ops::subtitles::unlocked(p, ti)?;
+    ops::subtitles::unlocked(p, sheet_id, ti)?;
     let fps = p.fps().as_f64();
-    let id = p.subtitles()[ti].id.clone();
-    let cues: Vec<(f64, f64)> = p.subtitles()[ti]
+    let id = p.subtitles(sheet_id)[ti].id.clone();
+    let cues: Vec<(f64, f64)> = p.subtitles(sheet_id)[ti]
         .cues
         .iter()
         .map(|c| (c.start as f64 / fps, c.end() as f64 / fps))
@@ -1125,24 +1168,32 @@ pub(super) fn retime_subtitles(p: &mut Project, env: &dyn Env, r: &Retime<'_>) -
         return Err(Error::invalid(format!("{id} has no cues to re-time")));
     }
     let max = match r.max_offset {
-        Some(t) => length(p, t)? as f64 / fps,
+        Some(t) => length(p, sheet_id, t)? as f64 / fps,
         None => retime::MAX_OFFSET,
     };
     if max <= 0.0 {
         return Err(Error::usage("max_offset: longer than 0"));
     }
-    let heard = heard_tracks(p, r.tracks)?;
-    let speech = heard_speech(p, env, &heard, r.download)?;
-    let lined = retime::line_up(&speech, (0.0, p.end() as f64 / fps), &cues, max);
+    let heard = heard_tracks(p, sheet_id, r.tracks)?;
+    let speech = heard_speech(p, sheet_id, env, &heard, r.download)?;
+    let lined = retime::line_up(&speech, (0.0, p.end(sheet_id) as f64 / fps), &cues, max);
     let clear = lined.ok().filter(|l| l.clear);
     let mut warnings = Vec::new();
     let mut words = Value::Null;
     let mut chosen_errors = None;
     let plan = if r.words {
         let asked = parakeet_asked(r.language.cloned(), r.download, r.find, r.sound_db);
-        let (heard, media, _) = hear_speech(p, env, (0, p.end()), &heard, &asked, r.hear)?;
+        let (heard, media, _) = hear_speech(
+            p,
+            sheet_id,
+            env,
+            (0, p.end(sheet_id)),
+            &heard,
+            &asked,
+            r.hear,
+        )?;
         warnings.extend(heard.warnings.iter().cloned());
-        let texts: Vec<String> = p.subtitles()[ti]
+        let texts: Vec<String> = p.subtitles(sheet_id)[ti]
             .cues
             .iter()
             .map(|c| vidcut_project::cue_text::plain(&c.text))
@@ -1164,7 +1215,7 @@ pub(super) fn retime_subtitles(p: &mut Project, env: &dyn Env, r: &Retime<'_>) -
             "device": device_json(&heard),
             "language": heard.language,
             "matched": anchors.len(),
-            "unmatched": p.subtitles()[ti].cues.iter().enumerate()
+            "unmatched": p.subtitles(sheet_id)[ti].cues.iter().enumerate()
                 .filter(|(i, _)| !matched.contains(i))
                 .map(|(_, c)| c.id.clone())
                 .collect::<Vec<_>>(),
@@ -1202,7 +1253,7 @@ pub(super) fn retime_subtitles(p: &mut Project, env: &dyn Env, r: &Retime<'_>) -
             None => return Err(unclear(&id, &lined, None)),
         }
     };
-    let old: Vec<(String, i64, i64, Vec<i64>)> = p.subtitles()[ti]
+    let old: Vec<(String, i64, i64, Vec<i64>)> = p.subtitles(sheet_id)[ti]
         .cues
         .iter()
         .map(|c| (c.id.clone(), c.start, c.end(), c.times()))
@@ -1222,7 +1273,7 @@ pub(super) fn retime_subtitles(p: &mut Project, env: &dyn Env, r: &Retime<'_>) -
         let e = e.max(s + 1);
         if (s, e) != (s0, e0) {
             let words = ops::subtitles::scaled_words(&words, e0 - s0, e - s);
-            ops::subtitles::set_cue(p, &cue, None, Some(s), Some(e), None, Some(words))?;
+            ops::subtitles::set_cue(p, sheet_id, &cue, None, Some(s), Some(e), None, Some(words))?;
             moved += 1;
         }
     }
@@ -1231,7 +1282,7 @@ pub(super) fn retime_subtitles(p: &mut Project, env: &dyn Env, r: &Retime<'_>) -
             "{} cue(s) would end before the timeline starts, removed",
             removed.len()
         ));
-        ops::subtitles::remove_cues(p, &removed)?;
+        ops::subtitles::remove_cues(p, sheet_id, &removed)?;
     }
     if cut > 0 {
         warnings.push(format!(
@@ -1243,7 +1294,7 @@ pub(super) fn retime_subtitles(p: &mut Project, env: &dyn Env, r: &Retime<'_>) -
     Ok(json!({
         "track": id,
         "cues": cues.len(),
-        "heard": sounding(p, &heard),
+        "heard": sounding(p, sheet_id, &heard),
         "speech": lined.ok().map(|l| json!({
             "offset": rounded(l.offset),
             "speed": l.speed,
@@ -1506,9 +1557,13 @@ pub(super) fn match_project_voices(
     Ok((report, signed))
 }
 
-pub(super) fn relink_cues(p: &mut Project, relinked: &[(String, String)]) -> usize {
+pub(super) fn relink_cues(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    relinked: &[(String, String)],
+) -> usize {
     let mut cues = 0;
-    let Ok(tracks) = p.subtitles_mut() else {
+    let Ok(tracks) = p.subtitles_mut(sheet_id) else {
         return 0;
     };
     for (old_person, new_person) in relinked {

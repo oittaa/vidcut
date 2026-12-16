@@ -135,8 +135,12 @@ impl Project {
             .collect()
     }
 
-    pub fn clips_using<'a>(&'a self, media: &'a str) -> impl Iterator<Item = &'a Clip> {
-        sheet_clips(self.tracks()).filter(move |c| self.files_held([*c]).contains(&media))
+    pub fn clips_using<'a>(
+        &'a self,
+        sheet_id: &SheetId,
+        media: &'a str,
+    ) -> impl Iterator<Item = &'a Clip> {
+        sheet_clips(self.tracks(sheet_id)).filter(move |c| self.files_held([*c]).contains(&media))
     }
 
     pub fn timelines_using<'a>(&'a self, media: &'a str) -> impl Iterator<Item = &'a Timeline> {
@@ -151,9 +155,7 @@ impl Project {
     }
 
     pub fn files_used(&self) -> HashSet<&str> {
-        let compounds = (self.compounds.iter()).map(|k| k.contents().tracks);
-        let sheets = (self.timeline_contents().map(|(_, s)| s.tracks)).chain([self.tracks()]);
-        let clips = sheets.chain(compounds).flat_map(sheet_clips);
+        let clips = crate::edited::tracks(self).flat_map(|(_, t)| sheet_clips(t));
         (self.files_held(clips).into_iter())
             .chain(
                 (self.timelines.iter())

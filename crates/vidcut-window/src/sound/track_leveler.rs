@@ -3,6 +3,7 @@ use serde_json::{Map, Value, json};
 use vidcut_project::automation::Param;
 use vidcut_project::fader::{FADER, PAN};
 use vidcut_project::leveler::{OUTPUT_DB, PRESETS, fits, label, switched_on};
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{DialogueLeveler, Project, TrackView};
 
 use super::mixer::fader_text;
@@ -462,7 +463,9 @@ fn audio_track_controls(
 impl Workspace {
     pub(crate) fn open_track_leveler(&mut self, id: &str) -> Result<(), String> {
         let p = self.project_shared().ok_or("Open a project first")?;
-        let t = p.track(id).ok_or_else(|| format!("no track {id}"))?;
+        let t = p
+            .track(&p.open_sheet(), id)
+            .ok_or_else(|| format!("no track {id}"))?;
         if !t.has_sound() {
             return Err(format!("{id} has no sound"));
         }
@@ -521,6 +524,7 @@ impl Workspace {
         &mut self,
         ui: &mut egui::Ui,
         p: &Project,
+        sheet_id: &SheetId,
         t: TrackView<'_>,
     ) {
         if t.locked {
@@ -564,13 +568,19 @@ impl Workspace {
                         let amount = t.voice_isolation.filter(|v| v.on).map(|v| v.amount);
                         row_label(ui, "Voice Isolation", amount.is_some());
                         ui.horizontal(|ui| {
-                            self.isolation_controls(ui, Isolate::Track(id.clone()), amount, "");
+                            self.isolation_controls(
+                                sheet_id,
+                                ui,
+                                Isolate::Track(id.clone()),
+                                amount,
+                                "",
+                            );
                         });
                         ui.end_row();
                     }
                     row_label(ui, "Ducking", t.duck.as_ref().is_some_and(|d| d.on));
                     ui.horizontal(|ui| {
-                        self.ducking_controls(ui, p, t);
+                        self.ducking_controls(ui, p, sheet_id, t);
                     });
                     ui.end_row();
                 },
@@ -628,14 +638,17 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn track_leveler_window(&mut self, ctx: &egui::Context) {
+    pub(crate) fn track_leveler_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let Some(id) = self.sound.track_leveler.open.clone() else {
             return;
         };
         let Some(p) = self.project_shared() else {
             return;
         };
-        let Some(t) = p.track(&id).filter(|t| t.has_sound() && fits(t.format)) else {
+        let Some(t) = p
+            .track(sheet_id, &id)
+            .filter(|t| t.has_sound() && fits(t.format))
+        else {
             self.sound.close_track_leveler();
             return;
         };

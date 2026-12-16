@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use vidcut_project::model::SheetId;
 
 use serde_json::{Value, json};
 use vidcut_bridge::ProjectQueue;
@@ -45,7 +46,8 @@ pub(crate) fn plan(
         params.background = false;
         params.overwrite |= replace || (done && again == Some(true));
         if !params.overwrite {
-            out.existing.extend(taken(&project, &params, proxies)?);
+            out.existing
+                .extend(taken(&project, &project.open_sheet(), &params, proxies)?);
         }
         out.render.push(Picked {
             job: id,
@@ -104,7 +106,8 @@ pub(crate) fn existing(
             render::add(&mut changed, params.clone())?;
         }
     }
-    let files = taken(&lookup::render::top(p), params, proxies)?;
+    let top = lookup::render::top(p);
+    let files = taken(&top, &top.open_sheet(), params, proxies)?;
     Ok(if params.overwrite { Vec::new() } else { files })
 }
 
@@ -118,7 +121,12 @@ pub(crate) fn refuse_existing(files: &[PathBuf]) -> Result<()> {
     }
 }
 
-fn taken(p: &Project, params: &ExportParams, proxies: &Path) -> Result<Vec<PathBuf>> {
+fn taken(
+    p: &Project,
+    sheet_id: &SheetId,
+    params: &ExportParams,
+    proxies: &Path,
+) -> Result<Vec<PathBuf>> {
     if crate::export::timeline_format(&params.output).is_some() {
         return Ok(params
             .output
@@ -131,9 +139,9 @@ fn taken(p: &Project, params: &ExportParams, proxies: &Path) -> Result<Vec<PathB
         overwrite: true,
         ..params.clone()
     };
-    let prepared = crate::export::prepare(p, &probe, None, proxies)?;
+    let prepared = crate::export::prepare(p, sheet_id, &probe, None, proxies)?;
     let mut files: Vec<PathBuf> = prepared.outputs.iter().flat_map(|o| o.taken()).collect();
-    let beside = crate::export::subtitles_beside(p, &prepared, &probe)?;
+    let beside = crate::export::subtitles_beside(p, sheet_id, &prepared, &probe)?;
     files.extend(
         beside
             .into_iter()

@@ -1,3 +1,4 @@
+use crate::model::SheetId;
 use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
@@ -7,8 +8,13 @@ use crate::model::{
     ZoomBox,
 };
 
-pub fn steadies(p: &Project, ti: usize, c: &Clip) -> Result<Vec<crate::model::Media>> {
-    takes(p, ti, c)?;
+pub fn steadies(
+    p: &Project,
+    sheet_id: &SheetId,
+    ti: usize,
+    c: &Clip,
+) -> Result<Vec<crate::model::Media>> {
+    takes(p, sheet_id, ti, c)?;
     let shown = match p.clip_played(c) {
         Some(_) if !c.is_generator() => {
             let mut all = Vec::new();
@@ -45,10 +51,10 @@ fn inside(p: &Project, c: &Clip, all: &mut Vec<crate::model::Media>) {
     }
 }
 
-pub fn reframable(p: &Project, id: ClipId) -> Result<crate::model::Media> {
-    let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks().at(ti).clips[ci];
-    takes(p, ti, c)?;
+pub fn reframable(p: &Project, sheet_id: &SheetId, id: ClipId) -> Result<crate::model::Media> {
+    let (ti, ci) = locate(p, sheet_id, id)?;
+    let c = &p.tracks(sheet_id).at(ti).clips[ci];
+    takes(p, sheet_id, ti, c)?;
     let media = p
         .clip_media(c)
         .filter(|m| !c.is_block() && m.info.video.is_some() && !m.is_still());
@@ -68,14 +74,14 @@ pub fn takes_effects(c: &Clip) -> bool {
     has_picture(c) && !c.generates()
 }
 
-pub fn takes(p: &Project, ti: usize, c: &Clip) -> Result<()> {
+pub fn takes(p: &Project, sheet_id: &SheetId, ti: usize, c: &Clip) -> Result<()> {
     if c.generator().is_some() && !c.draws() {
         return Err(Error::invalid(format!(
             "{} is a block from another editor's file, which plays as a gap",
             c.id
         )));
     }
-    if !c.video || p.tracks().at(ti).kind != TrackKind::Video {
+    if !c.video || p.tracks(sheet_id).at(ti).kind != TrackKind::Video {
         return Err(Error::invalid(format!("{} has no picture", c.id)));
     }
     Ok(())
@@ -115,10 +121,14 @@ pub fn shown(c: &Clip) -> Value {
     })
 }
 
-pub fn lens_analyzable(p: &Project, id: ClipId) -> Result<Vec<crate::model::Media>> {
-    let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks().at(ti).clips[ci];
-    steadies(p, ti, c).map_err(|_| {
+pub fn lens_analyzable(
+    p: &Project,
+    sheet_id: &SheetId,
+    id: ClipId,
+) -> Result<Vec<crate::model::Media>> {
+    let (ti, ci) = locate(p, sheet_id, id)?;
+    let c = &p.tracks(sheet_id).at(ti).clips[ci];
+    steadies(p, sheet_id, ti, c).map_err(|_| {
         Error::invalid(format!(
             "{id} takes no Lens Correction analysis: only a clip of a file or a compound clip does"
         ))

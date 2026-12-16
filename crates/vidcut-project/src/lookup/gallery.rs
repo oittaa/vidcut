@@ -1,7 +1,8 @@
+use crate::model::SheetId;
 use crate::model::{ClipId, Project, Still, TrackKind, TrackView};
 
-pub fn color_clip(p: &Project, at: i64) -> Option<ClipId> {
-    p.tracks()
+pub fn color_clip(p: &Project, sheet_id: &SheetId, at: i64) -> Option<ClipId> {
+    p.tracks(sheet_id)
         .iter()
         .rev()
         .filter(|t| t.kind == TrackKind::Video && t.video_enabled)

@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use vidcut_project::model::SheetId;
 
 use crate::bridge::{self, FontNames, Fonts};
 use eframe::egui::{self, Key, RichText};
@@ -337,9 +338,9 @@ fn frame_of(s: &Settings) -> [f64; 2] {
     [f64::from(s.width), f64::from(s.height)]
 }
 
-fn people(p: &Project) -> Vec<(String, String)> {
+fn people(p: &Project, sheet_id: &SheetId) -> Vec<(String, String)> {
     let mut keys: Vec<&String> = p
-        .subtitles()
+        .subtitles(sheet_id)
         .iter()
         .flat_map(|t| t.cues.iter().filter_map(|c| c.speaker.as_ref()))
         .chain(p.speakers.names.keys())
@@ -355,9 +356,11 @@ fn people(p: &Project) -> Vec<(String, String)> {
     out
 }
 
-fn beside(p: &Project, cue: &str, by: isize) -> Option<(String, i64)> {
-    let (t, c) = p.find_cue(cue)?;
-    let near = p.subtitles()[t].cues.get(c.checked_add_signed(by)?)?;
+fn beside(p: &Project, sheet_id: &SheetId, cue: &str, by: isize) -> Option<(String, i64)> {
+    let (t, c) = p.find_cue(sheet_id, cue)?;
+    let near = p.subtitles(sheet_id)[t]
+        .cues
+        .get(c.checked_add_signed(by)?)?;
     Some((near.id.clone(), near.start))
 }
 
@@ -399,7 +402,13 @@ fn edge_field(
     (!esc).then_some(typed)
 }
 
-fn typed_frame(p: &Project, text: &str, base: i64, (playhead, dropped): (i64, i64)) -> Option<i64> {
+fn typed_frame(
+    p: &Project,
+    sheet_id: &SheetId,
+    text: &str,
+    base: i64,
+    (playhead, dropped): (i64, i64),
+) -> Option<i64> {
     let shown = p.timecode(base);
     let digits = p.fps().frame_digits();
     let spec = crate::viewer::timecode_input(text, &shown, dropped, digits)?;
@@ -408,7 +417,7 @@ fn typed_frame(p: &Project, text: &str, base: i64, (playhead, dropped): (i64, i6
         _ => String::new(),
     };
     let spec = TimeSpec::parse(&format!("{sign}{spec}")).ok()?;
-    p.time_context(Some(playhead))
+    p.time_context(sheet_id, Some(playhead))
         .resolve_from(&spec, base)
         .ok()
 }
@@ -453,20 +462,20 @@ fn overwrite(cues: &[Cue], id: &str, was: (i64, i64), now: (i64, i64)) -> Vec<Va
     commands
 }
 
-pub(crate) fn new_cue(p: &Project, track: Option<&str>, at: i64) -> Value {
+pub(crate) fn new_cue(p: &Project, sheet_id: &SheetId, track: Option<&str>, at: i64) -> Value {
     let mut params = json!({ "text": NEW_TEXT, "at": at });
     if let Some(t) = track {
         params["track"] = json!(t);
     }
-    let label = bridge::ask().label("subtitles.add", &params, p);
+    let label = bridge::ask().label("subtitles.add", &params, p, sheet_id);
     let mut commands = vec![command("subtitles.add", params)];
     let on = match track {
-        Some(t) => p.subtitle_index(t),
-        None => lookup::subtitles::usual_track(p),
+        Some(t) => p.subtitle_index(sheet_id, t),
+        None => lookup::subtitles::usual_track(p, sheet_id),
     };
     if let Some(ti) = on {
         let end = at + lookup::subtitles::default_length(p);
-        let cues = &p.subtitles()[ti].cues;
+        let cues = &p.subtitles(sheet_id)[ti].cues;
         commands.extend(overwrite(cues, "", (at, at), (at, end)));
         for c in cues.iter().filter(|c| c.start < at && c.end() > end) {
             commands.push(command(
@@ -924,10 +933,14 @@ pub(crate) fn font_list(
 }
 
 impl Workspace {
-    fn typed(&self, d: &CueDialog) -> Result<Option<serde_json::Value>, String> {
+    fn typed(
+        &self,
+        sheet_id: &SheetId,
+        d: &CueDialog,
+    ) -> Result<Option<serde_json::Value>, String> {
         let cue = self
             .project()
-            .and_then(|p| p.cue(&d.cue).cloned())
+            .and_then(|p| p.cue(sheet_id, &d.cue).cloned())
             .ok_or_else(String::new)?;
         let mut params = json!({ "cue": d.cue });
         if vidcut_project::subtitles::normalize(&d.text) != cue.text {
@@ -956,9 +969,9 @@ impl Workspace {
             .then_some(params))
     }
 
-    fn save_cue(&mut self, d: &mut CueDialog) -> Vec<Answer> {
+    fn save_cue(&mut self, sheet_id: &SheetId, d: &mut CueDialog) -> Vec<Answer> {
         let mut sent = Vec::new();
-        match self.typed(d) {
+        match self.typed(sheet_id, d) {
             Ok(Some(params)) => {
                 d.error.clear();
                 sent.push(self.live.request_answered("subtitles.set", params));
@@ -973,7 +986,7 @@ impl Workspace {
         {
             let stored = self
                 .project()
-                .and_then(|p| p.cue(&d.cue))
+                .and_then(|p| p.cue(sheet_id, &d.cue))
                 .and_then(|c| c.words.get(index).and_then(|w| w.style.clone()));
             if style != stored {
                 sent.push(self.live.request_answered(
@@ -1002,17 +1015,17 @@ impl Workspace {
         sent
     }
 
-    pub(crate) fn open_cue(&mut self, id: &str) {
+    pub(crate) fn open_cue(&mut self, sheet_id: &SheetId, id: &str) {
         self.open_inspector();
-        self.inspect_cue(id, true);
+        self.inspect_cue(sheet_id, id, true);
     }
 
-    pub(crate) fn close_cue_form(&mut self) {
+    pub(crate) fn close_cue_form(&mut self, sheet_id: &SheetId) {
         let Some(mut d) = self.text.cue_dialog.take() else {
             return;
         };
         if d.dirty {
-            let sent = self.save_cue(&mut d);
+            let sent = self.save_cue(sheet_id, &mut d);
             d.pending.sent.extend(sent);
         }
         let rev = self.project().map_or(0, |p| p.rev);
@@ -1035,7 +1048,9 @@ impl Workspace {
 
     fn track_params(&self, d: &TrackDialog) -> Result<Option<Value>, String> {
         let p = self.project().ok_or_else(String::new)?;
-        let t = p.subtitle_track(&d.track).ok_or_else(String::new)?;
+        let t = p
+            .subtitle_track(&p.open_sheet(), &d.track)
+            .ok_or_else(String::new)?;
         let mut params = json!({ "track": d.track });
         if d.name.trim() != t.name.as_deref().unwrap_or_default() {
             params["name"] = json!(d.name.trim());
@@ -1053,20 +1068,20 @@ impl Workspace {
             .then_some(params))
     }
 
-    pub(crate) fn inspect_cue(&mut self, id: &str, focus: bool) {
+    pub(crate) fn inspect_cue(&mut self, sheet_id: &SheetId, id: &str, focus: bool) {
         if self.inspector.is_pinned() {
             return;
         }
-        self.close_title_form();
+        self.close_title_form(sheet_id);
         self.close_track_form();
-        self.inspector_saw_selection();
+        self.inspector_saw_selection(sheet_id);
         if let Some(d) = &mut self.text.cue_dialog
             && d.cue == id
         {
             d.focus |= focus;
             return;
         }
-        self.close_cue_form();
+        self.close_cue_form(sheet_id);
         let landing = self
             .text
             .cue_landings
@@ -1080,11 +1095,11 @@ impl Workspace {
             ..CueDialog::default()
         };
         if let Some(p) = self.project()
-            && let Some((t, c)) = p.find_cue(id)
+            && let Some((t, c)) = p.find_cue(sheet_id, id)
         {
-            d.track = p.subtitles()[t].style.clone();
+            d.track = p.subtitles(sheet_id)[t].style.clone();
             d.frame = frame_of(&p.settings);
-            d.load(&p.speakers, &p.subtitles()[t].cues[c]);
+            d.load(&p.speakers, &p.subtitles(sheet_id)[t].cues[c]);
         }
         if let Some(l) = landing {
             d.resume(l);
@@ -1092,13 +1107,13 @@ impl Workspace {
         self.text.cue_dialog = Some(d);
     }
 
-    pub(crate) fn open_track_dialog(&mut self, t: &SubtitleTrack) {
+    pub(crate) fn open_track_dialog(&mut self, sheet_id: &SheetId, t: &SubtitleTrack) {
         if self.inspector.is_pinned() {
             return;
         }
         self.open_inspector();
-        self.close_forms();
-        self.inspector_saw_selection();
+        self.close_forms(sheet_id);
+        self.inspector_saw_selection(sheet_id);
         self.inspector.reread_looks();
         let styled = Styled::Subtitles(SubtitleLook {
             style: t.style.clone(),
@@ -1139,11 +1154,11 @@ impl Workspace {
         self.text.track_dialog = Some(d);
     }
 
-    pub(crate) fn sync_subtitles(&mut self) {
+    pub(crate) fn sync_subtitles(&mut self, sheet_id: &SheetId) {
         let Some(p) = self.project() else {
             return;
         };
-        let track = p.subtitles().iter().find(|t| t.shown);
+        let track = p.subtitles(sheet_id).iter().find(|t| t.shown);
         let typing: Vec<Typing> = self
             .text
             .cue_landings
@@ -1166,7 +1181,7 @@ impl Workspace {
         if self.text.subtitles_sent.as_ref() == Some(&key) {
             return;
         }
-        let nested = lookup::nested::nested_subtitles(p);
+        let nested = lookup::nested::nested_subtitles(p, sheet_id);
         let view = match track {
             Some(t) => {
                 let mut cues = t.cues.to_vec();
@@ -1215,7 +1230,7 @@ impl Workspace {
         self.live.preview(crate::bridge::Preview::Subtitles(view));
     }
 
-    pub(crate) fn subtitle_windows(&mut self, ctx: &egui::Context) {
+    pub(crate) fn subtitle_windows(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let rev = self.project().map_or(0, |p| p.rev);
         self.text
             .cue_landings
@@ -1229,7 +1244,7 @@ impl Workspace {
                 Ok(r) => {
                     if let Some(id) = r.result["results"][0]["cue"].as_str() {
                         let id = id.to_string();
-                        self.open_cue(&id);
+                        self.open_cue(sheet_id, &id);
                         if let Some(d) = &mut self.text.cue_dialog {
                             d.select = true;
                         }
@@ -1239,10 +1254,10 @@ impl Workspace {
             }
         }
         self.subtitle_files(ctx);
-        self.retime_window(ctx);
+        self.retime_window(sheet_id, ctx);
     }
 
-    pub(crate) fn cue_form(&mut self, ui: &mut egui::Ui) -> bool {
+    pub(crate) fn cue_form(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) -> bool {
         let Some(mut d) = self.text.cue_dialog.take() else {
             self.text.cue_listed = None;
             return false;
@@ -1254,8 +1269,8 @@ impl Workspace {
         if waiting {
             ui.ctx().request_repaint();
         }
-        let at = p.find_cue(&d.cue);
-        let found = at.map(|(t, c)| (&p.subtitles()[t], &p.subtitles()[t].cues[c]));
+        let at = p.find_cue(sheet_id, &d.cue);
+        let found = at.map(|(t, c)| (&p.subtitles(sheet_id)[t], &p.subtitles(sheet_id)[t].cues[c]));
         if let Some((track, _)) = found
             && d.track != track.style
         {
@@ -1273,12 +1288,12 @@ impl Workspace {
             None if d.loaded => return false,
             _ => {}
         }
-        let everyone = people(&p);
+        let everyone = people(&p, sheet_id);
         let mut done = false;
         let mut step = None;
         ui.label(RichText::new("Subtitle").strong());
         match found {
-            Some((_, cue)) => self.cue_times(ui, &mut d, &p, cue, waiting),
+            Some((_, cue)) => self.cue_times(ui, &mut d, &p, sheet_id, cue, waiting),
             None => {
                 ui.label(dim("Adding…"));
             }
@@ -1313,7 +1328,7 @@ impl Workspace {
             )
             .clicked()
         {
-            let sent = self.save_cue(&mut d);
+            let sent = self.save_cue(sheet_id, &mut d);
             if d.error.is_empty() {
                 d.pending.sent.extend(sent);
                 d.dirty = false;
@@ -1538,7 +1553,7 @@ impl Workspace {
             if let Some(k) = d.speaker.clone().filter(|_| found.is_some()) {
                 let label = format!("Apply to All of {}'s", p.speakers.name(&k));
                 if ui.button(label).clicked() {
-                    let sent = self.save_cue(&mut d);
+                    let sent = self.save_cue(sheet_id, &mut d);
                     if d.error.is_empty() {
                         d.pending.sent.extend(sent);
                         d.pending.sent.push(
@@ -1556,7 +1571,7 @@ impl Workspace {
             d.dirty = true;
         }
         if !done && cue_saves(d.dirty, self.inspector.inspector_commits()) {
-            let sent = self.save_cue(&mut d);
+            let sent = self.save_cue(sheet_id, &mut d);
             d.pending.sent.extend(sent);
             if d.error.is_empty() {
                 d.dirty = false;
@@ -1565,14 +1580,14 @@ impl Workspace {
         if let Some(at) = at {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                let track = &p.subtitles()[at.0];
+                let track = &p.subtitles(sheet_id)[at.0];
                 let free = self.text.adding.is_none();
                 if ui.add_enabled(free, egui::Button::new("Add New")).clicked() {
-                    self.add_subtitle(ui.ctx(), Some(&track.id));
+                    self.add_subtitle(sheet_id, ui.ctx(), Some(&track.id));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     for (label, by) in [("Next", 1), ("Prev", -1)] {
-                        let to = beside(&p, &d.cue, by);
+                        let to = beside(&p, sheet_id, &d.cue, by);
                         if ui
                             .add_enabled(to.is_some(), egui::Button::new(label))
                             .clicked()
@@ -1584,7 +1599,7 @@ impl Workspace {
                 });
             });
             let follow = self.text.cue_listed.as_deref() != Some(d.cue.as_str());
-            if let Some(to) = self.cue_list(ui, &p, at, &d.text, follow) {
+            if let Some(to) = self.cue_list(ui, &p, sheet_id, at, &d.text, follow) {
                 step = Some(to);
             }
             self.text.cue_listed = Some(d.cue.clone());
@@ -1594,13 +1609,13 @@ impl Workspace {
             self.text.cue_dialog = Some(d);
         }
         if let Some((id, start)) = step {
-            self.step_cue(&id, start);
+            self.step_cue(sheet_id, &id, start);
         }
         true
     }
 
-    fn step_cue(&mut self, id: &str, start: i64) {
-        self.inspect_cue(id, false);
+    fn step_cue(&mut self, sheet_id: &SheetId, id: &str, start: i64) {
+        self.inspect_cue(sheet_id, id, false);
         self.send("selection.set", json!({ "cues": [id], "clips": [] }));
         self.seek(PlayerId::Timeline, start, false);
     }
@@ -1610,6 +1625,7 @@ impl Workspace {
         ui: &mut egui::Ui,
         d: &mut CueDialog,
         p: &Project,
+        sheet_id: &SheetId,
         cue: &Cue,
         waiting: bool,
     ) {
@@ -1650,7 +1666,7 @@ impl Workspace {
             ui.add(egui::Label::new(dim(counted)).extend());
         });
         if let Some((edge, text)) = put {
-            self.put_edge(d, p, (edge, &text), (start, end));
+            self.put_edge(d, p, sheet_id, (edge, &text), (start, end));
         }
     }
 
@@ -1658,10 +1674,11 @@ impl Workspace {
         &self,
         d: &mut CueDialog,
         p: &Project,
+        sheet_id: &SheetId,
         (edge, text): (Edge, &str),
         was: (i64, i64),
     ) {
-        let Some((t, _)) = p.find_cue(&d.cue) else {
+        let Some((t, _)) = p.find_cue(sheet_id, &d.cue) else {
             return;
         };
         let (base, key) = match edge {
@@ -1669,19 +1686,19 @@ impl Workspace {
             Edge::Out => (was.1, "end"),
         };
         let context = (self.snap.timeline.position, self.dropped());
-        let Some(at) = typed_frame(p, text, base, context) else {
+        let Some(at) = typed_frame(p, sheet_id, text, base, context) else {
             return;
         };
         let now = match edge {
             Edge::In => (at, was.1),
             Edge::Out => (was.0, at),
         };
-        let cues = &p.subtitles()[t].cues;
+        let cues = &p.subtitles(sheet_id)[t].cues;
         if now == was || now.0 < 0 || now.1 <= now.0 || enters_neighbor(cues, &d.cue, was, at) {
             return;
         }
         let params = json!({ "cue": d.cue, key: at });
-        let label = bridge::ask().label("subtitles.set", &params, p);
+        let label = bridge::ask().label("subtitles.set", &params, p, sheet_id);
         let mut commands = vec![command("subtitles.set", params)];
         commands.extend(overwrite(cues, &d.cue, was, now));
         let batch = json!({ "commands": commands, "label": label });
@@ -1695,11 +1712,12 @@ impl Workspace {
         &self,
         ui: &mut egui::Ui,
         p: &Project,
+        sheet_id: &SheetId,
         (track, open): (usize, usize),
         typed: &str,
         follow: bool,
     ) -> Option<(String, i64)> {
-        let cues = &p.subtitles()[track].cues;
+        let cues = &p.subtitles(sheet_id)[track].cues;
         let landed: Vec<(&str, &str)> = self
             .text
             .cue_landings
@@ -1768,14 +1786,16 @@ impl Workspace {
         picked
     }
 
-    pub(crate) fn track_form(&mut self, ui: &mut egui::Ui) -> bool {
+    pub(crate) fn track_form(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) -> bool {
         let Some(mut d) = self.text.track_dialog.take() else {
             return false;
         };
-        let Some((t, frame)) = self
-            .project()
-            .and_then(|p| Some((p.subtitle_track(&d.track)?.clone(), frame_of(&p.settings))))
-        else {
+        let Some((t, frame)) = self.project().and_then(|p| {
+            Some((
+                p.subtitle_track(sheet_id, &d.track)?.clone(),
+                frame_of(&p.settings),
+            ))
+        }) else {
             return false;
         };
         let now = (t.name.clone(), t.language.clone(), t.style);
@@ -1982,15 +2002,20 @@ impl Workspace {
         })));
     }
 
-    pub(crate) fn export_subtitle(&mut self, ctx: &egui::Context, track: Option<&str>) {
+    pub(crate) fn export_subtitle(
+        &mut self,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+        track: Option<&str>,
+    ) {
         let Some(p) = self.project() else {
             return;
         };
         let ti = match track {
-            Some(t) => p.subtitle_index(t),
-            None => lookup::subtitles::shown(p).ok(),
+            Some(t) => p.subtitle_index(sheet_id, t),
+            None => lookup::subtitles::shown(p, sheet_id).ok(),
         };
-        let Some(t) = ti.map(|i| &p.subtitles()[i]) else {
+        let Some(t) = ti.map(|i| &p.subtitles(sheet_id)[i]) else {
             self.say("Show a subtitle track first, or export from its header's menu");
             return;
         };

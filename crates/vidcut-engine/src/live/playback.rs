@@ -9,6 +9,7 @@ use vidcut_plan::render;
 use vidcut_plan::render::RenderPlan;
 use vidcut_plan::render::ducking::Unmeasured;
 use vidcut_project::disk_cache::Kind;
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{Media, TimelineSpace};
 use vidcut_project::sources::Sources;
 use vidcut_project::threads::Work;
@@ -103,6 +104,7 @@ impl Live {
     }
 
     pub(super) fn project_changed(&mut self, response: Option<&Response>) {
+        let sheet_id = &self.sheet();
         let Some(open) = &self.project else {
             self.project_snap = None;
             self.missing_watch.watch(Vec::new(), Vec::new());
@@ -148,7 +150,7 @@ impl Live {
         }
         self.proxy_dir = Arc::from(folder);
         let mut fresh = p.clone();
-        vidcut_core::editor::masks_refreshed(&mut fresh);
+        vidcut_core::editor::masks_refreshed(&mut fresh, sheet_id);
         let project = Arc::new(fresh);
         let path = open.store.path().to_path_buf();
         if let Some(msg) = pg_err {
@@ -168,7 +170,7 @@ impl Live {
         let prev_project = self.project_snap.as_ref().map(|s| s.project.clone());
         let was = self.project_snap.as_ref().filter(|s| s.path == path);
         let prev_colors = was.map(|s| s.colors);
-        let colors = self.colors_of(&project, prev_colors);
+        let colors = self.colors_of(sheet_id, &project, prev_colors);
         self.history_preview = None;
         self.preview_wanted = None;
         self.project_snap = Some(ProjectSnap {
@@ -181,13 +183,17 @@ impl Live {
         let p = &*project;
         let in_pool = |m: &String| p.media(m).is_some_and(|m| !m.removed);
         self.selection.media.retain(in_pool);
-        self.selection.clips.retain(|&c| p.clip(c).is_some());
-        self.selection.thumbnails.retain(|&c| p.clip(c).is_some());
+        self.selection
+            .clips
+            .retain(|&c| p.clip(sheet_id, c).is_some());
+        self.selection
+            .thumbnails
+            .retain(|&c| p.clip(sheet_id, c).is_some());
         self.selection.stills.retain(|s| p.still(s).is_some());
-        self.selection.cues.retain(|c| p.cue(c).is_some());
+        self.selection.cues.retain(|c| p.cue(sheet_id, c).is_some());
         self.selection.keep_order();
         if let Some(t) = self.source_timeline.as_mut()
-            && let Some(c) = p.clip(t.clip)
+            && let Some(c) = p.clip(sheet_id, t.clip)
         {
             if let Some(id) = t.timeline.as_deref()
                 && let Some(k) = p.played(id)
@@ -239,7 +245,12 @@ impl Live {
         self.dirty = true;
     }
 
-    fn colors_of(&mut self, p: &Arc<Project>, was: Option<TimelineSpace>) -> TimelineSpace {
+    fn colors_of(
+        &mut self,
+        sheet_id: &SheetId,
+        p: &Arc<Project>,
+        was: Option<TimelineSpace>,
+    ) -> TimelineSpace {
         self.uncolored = None;
         if was.is_none() {
             self.coloring = None;
@@ -248,7 +259,7 @@ impl Live {
             return colors;
         }
         let Some(was) = was else {
-            return render::timeline_colors(p);
+            return render::timeline_colors(p, sheet_id);
         };
         self.uncolored = Some(p.clone());
         self.color_next();
@@ -264,7 +275,7 @@ impl Live {
         };
         let (tx, of) = (self.tx.clone(), p.clone());
         let job = move || {
-            let colors = render::timeline_colors(&of);
+            let colors = render::timeline_colors(&of, &of.open_sheet());
             let _ = tx.send(Msg::Colors(of, colors));
         };
         let spawned = vidcut_project::threads::spawn("vidcut-colors", Work::Job, job);
@@ -486,6 +497,7 @@ impl Live {
     }
 
     pub(super) fn reviewed_frames(&self) -> i64 {
+        let sheet_id = &self.sheet();
         let Some(open) = &self.project else {
             return 0;
         };
@@ -493,7 +505,7 @@ impl Live {
         match self.viewer {
             ViewerMode::Timeline => {
                 let at = self.player.position(TIMELINE);
-                p.tracks()
+                p.tracks(sheet_id)
                     .iter()
                     .rev()
                     .filter(|t| {
@@ -514,7 +526,7 @@ impl Live {
                     .source_compound
                     .as_ref()
                     .and_then(|k| p.pooled_compound(k))
-                    .map(|k| vidcut_project::nesting::length(p, k)))
+                    .map(|k| vidcut_project::nesting::length(p, sheet_id, k)))
                 .or(self
                     .source_loaded_timeline
                     .as_deref()
@@ -530,12 +542,13 @@ impl Live {
     }
 
     pub(super) fn play_skipping(&mut self, speed: f64) -> bool {
+        let sheet_id = &self.sheet();
         let (Some(parts), Some(open)) = (&self.skipping, &self.project) else {
             return false;
         };
         let p = open.project();
         let mut q = p.clone();
-        if vidcut_edit::ops::remove_parts(&mut q, parts).is_err() {
+        if vidcut_edit::ops::remove_parts(&mut q, sheet_id, parts).is_err() {
             return false;
         }
         let skips = vidcut_edit::ops::removed_time(parts);
@@ -567,7 +580,8 @@ impl Live {
             return self.player.end_audition().is_some();
         };
         let q = &a.timeline;
-        let Ok((mut plan, _)) = render::flatten_lanes(q, 0, q.end()) else {
+        let sheet_id = &q.open_sheet();
+        let Ok((mut plan, _)) = render::flatten_lanes(q, sheet_id, 0, q.end(sheet_id)) else {
             return false;
         };
         let missing = timeline::hear(&mut plan, q, &self.duck_kept);
@@ -580,15 +594,15 @@ impl Live {
         heard
     }
 
-    pub(super) fn make_masks(&mut self, p: &mut Project) {
-        if !vidcut_core::editor::masked(p) {
+    pub(super) fn make_masks(&mut self, p: &mut Project, sheet_id: &SheetId) {
+        if !vidcut_core::editor::masked(p, sheet_id) {
             return;
         }
-        vidcut_core::editor::masks_refreshed(p);
+        vidcut_core::editor::masks_refreshed(p, sheet_id);
         if self.masks_making {
             return;
         }
-        let (clicks, tracks) = vidcut_core::editor::mask_remakes(p, false);
+        let (clicks, tracks) = vidcut_core::editor::mask_remakes(p, sheet_id, false);
         let failed = &self.masks_failed;
         let clicks: Vec<_> = (clicks.into_iter())
             .filter(|n| !n.subjects.iter().any(|(v, _)| failed.contains(v)))
@@ -674,22 +688,23 @@ impl Live {
         clips: Option<vidcut_commands::OneOrMany<vidcut_commands::ClipRef>>,
         dry_run: bool,
     ) -> Result<Response> {
+        let sheet_id = &self.sheet();
         use vidcut_commands::CacheDelete;
         let p = self.project.as_ref().ok_or_else(no_project)?.project();
         let playhead = Some(self.player.position(TIMELINE));
         let deleted = match (what, clips) {
             (CacheDelete::All, None) => self.render.delete_all(dry_run),
-            (CacheDelete::Unused, None) => self.render.delete_unused(p, dry_run),
+            (CacheDelete::Unused, None) => self.render.delete_unused(p, sheet_id, dry_run),
             (CacheDelete::Clips, Some(refs)) => {
                 let mut ranges = Vec::new();
                 for r in refs.to_vec() {
-                    let id = vidcut_core::editor::resolve_clip(p, &r, playhead)?;
-                    if let Some(c) = p.clip(id) {
+                    let id = vidcut_core::editor::resolve_clip(p, sheet_id, &r, playhead)?;
+                    if let Some(c) = p.clip(sheet_id, id) {
                         let media = p.files_played([c]).into_iter().map(String::from);
                         ranges.push((c.start, c.end(), Some(media.collect())));
                     }
                 }
-                self.render.delete_frames(p, &ranges, dry_run)
+                self.render.delete_frames(p, sheet_id, &ranges, dry_run)
             }
             (CacheDelete::Clips, None) => {
                 return Err(Error::usage("cache.delete clips needs the clips"));
@@ -741,15 +756,16 @@ impl Live {
             return Some(heard.clone());
         }
         let mut p = self.project.as_ref()?.project().clone();
-        self.make_masks(&mut p);
+        let sheet_id = &p.open_sheet();
+        self.make_masks(&mut p, sheet_id);
         vidcut_core::editor::masks_made_only(&mut p);
-        self.dirty |= self.render.plan(&p, self.show_upscale);
+        self.dirty |= self.render.plan(&p, sheet_id, self.show_upscale);
         let roll = match self.playback_post_roll {
             true => (self.post_roll_secs * p.fps().as_f64()).round() as i64,
             false => 0,
         };
         let (ducks, tx) = (self.duck_kept.clone(), self.tx.clone());
-        let heard = Arc::new(timeline::Heard::of(p, roll.max(0) + 1, ducks, tx));
+        let heard = Arc::new(timeline::Heard::of(sheet_id, p, roll.max(0) + 1, ducks, tx));
         self.heard = Some(heard.clone());
         Some(heard)
     }
@@ -758,16 +774,17 @@ impl Live {
         self.timeline_due = false;
         let mut heard = self.heard()?;
         let mut p = heard.project.clone();
+        let sheet_id = &heard.sheet.clone();
         for (id, picture) in &self.free_pictures {
-            if let Some((t, c)) = p.find_clip(*id) {
-                p.tracks_mut().clip_mut(t, c).picture = picture.clone().stored();
+            if let Some((t, c)) = p.find_clip(sheet_id, *id) {
+                p.tracks_mut(sheet_id).clip_mut(t, c).picture = picture.clone().stored();
             }
         }
         if let Some((id, title)) = &self.title_preview
-            && let Some((t, c)) = p.find_clip(*id)
-            && p.tracks().at(t).clips[c].title().is_some()
+            && let Some((t, c)) = p.find_clip(sheet_id, *id)
+            && p.tracks(sheet_id).at(t).clips[c].title().is_some()
         {
-            p.tracks_mut().clip_mut(t, c).source =
+            p.tracks_mut(sheet_id).clip_mut(t, c).source =
                 vidcut_project::model::ClipSource::Title(Box::new(title.clone()));
         }
         let mut scrolled = None;
@@ -779,9 +796,10 @@ impl Live {
         }) = &self.free_title
         {
             let len = lookup::titles::default_length(&p);
-            let added = vidcut_edit::ops::titles::add(&mut p, None, *at, len, title, None, *gap);
+            let added =
+                vidcut_edit::ops::titles::add(&mut p, sheet_id, None, *at, len, title, None, *gap);
             if let Ok((id, _)) = added
-                && let Some(c) = p.clip(id)
+                && let Some(c) = p.clip(sheet_id, id)
                 && let Some(shown) = c.title().filter(|t| t.moves())
             {
                 scrolled = Some(timeline::Scrolled {
@@ -790,9 +808,9 @@ impl Live {
                     off: (fraction * len as f64).round() as i64 - (at - c.start),
                 });
             }
-            if p.end() != heard.end {
+            if p.end(sheet_id) != heard.end {
                 let (ducks, tx) = (self.duck_kept.clone(), self.tx.clone());
-                let longer = timeline::Heard::of(p.clone(), heard.tail, ducks, tx);
+                let longer = timeline::Heard::of(sheet_id, p.clone(), heard.tail, ducks, tx);
                 heard = Arc::new(longer);
             }
         }
@@ -805,8 +823,8 @@ impl Live {
             return None;
         }
         let mut head = render::framed(&p, (0, end + heard.tail));
-        head.colors =
-            (self.project_snap.as_ref()).map_or_else(|| render::timeline_colors(&p), |s| s.colors);
+        head.colors = (self.project_snap.as_ref())
+            .map_or_else(|| render::timeline_colors(&p, sheet_id), |s| s.colors);
         let shown = timeline::Shown {
             end,
             scrolled,

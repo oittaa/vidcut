@@ -4,6 +4,7 @@ use vidcut_commands::{EditCommand, Request};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::fader::{FADER, PAN, TRIM_DB};
 use vidcut_project::lookup;
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{Clip, Compound, Cue, Generator, Project, TrackClip, TrackView};
 use vidcut_project::shared::Shared;
 use vidcut_project::time::{MOST_FRAMES, near};
@@ -208,9 +209,12 @@ pub fn requested(request: &Request) -> Result<()> {
     }
 }
 
-pub fn reached(p: &Project) -> Result<()> {
-    let clips = p.tracks().iter().map(|t| t.end().max(t.automation.end()));
-    let cues = p.subtitles().iter().filter_map(|t| t.cues.last());
+pub fn reached(p: &Project, sheet_id: &SheetId) -> Result<()> {
+    let clips = p
+        .tracks(sheet_id)
+        .iter()
+        .map(|t| t.end().max(t.automation.end()));
+    let cues = p.subtitles(sheet_id).iter().filter_map(|t| t.cues.last());
     match clips.chain(cues.map(|c| c.end())).max() {
         Some(end) if end > MOST_FRAMES => Err(Error::invalid(format!(
             "the timeline would go to frame {end}, past the limit of {MOST_FRAMES} frames"

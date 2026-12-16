@@ -1,4 +1,5 @@
 use std::time::Instant;
+use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Stroke, Vec2, vec2};
 use serde_json::json;
@@ -45,15 +46,20 @@ struct Spot {
     zoom: Vec2,
 }
 
-fn inspected<'a>(p: &'a Project, selected: &[ClipId], at: i64) -> Option<&'a Clip> {
+fn inspected<'a>(
+    p: &'a Project,
+    sheet_id: &SheetId,
+    selected: &[ClipId],
+    at: i64,
+) -> Option<&'a Clip> {
     let mut shown = selected.iter().filter_map(|&id| {
-        let (ti, ci) = p.find_clip(id)?;
-        let c = p.tracks().at(ti).clips.at(ci);
-        (p.tracks().at(ti).kind == TrackKind::Video && has_picture(c)).then_some(c)
+        let (ti, ci) = p.find_clip(sheet_id, id)?;
+        let c = p.tracks(sheet_id).at(ti).clips.at(ci);
+        (p.tracks(sheet_id).at(ti).kind == TrackKind::Video && has_picture(c)).then_some(c)
     });
     match (shown.next(), shown.next()) {
         (Some(c), None) => Some(c),
-        (None, _) => p.clip(topmost(p, at)?),
+        (None, _) => p.clip(sheet_id, topmost(p, sheet_id, at)?),
         _ => None,
     }
 }
@@ -112,7 +118,7 @@ fn moved(h: &Held, d: Vec2, scale: Vec2) -> Option<Picture> {
 }
 
 impl Workspace {
-    pub(super) fn effect_wanted(&self) -> Option<(ClipId, Picture)> {
+    pub(super) fn effect_wanted(&self, sheet_id: &SheetId) -> Option<(ClipId, Picture)> {
         let g = &self.viewer.picture_grab.effect;
         if let Some(h) = &g.held {
             return Some((h.clip, h.now.clone()));
@@ -120,7 +126,7 @@ impl Workspace {
         let (clip, to, since, from) = g.landing.as_ref()?;
         let stored = self
             .project()?
-            .clip(*clip)?
+            .clip(sheet_id, *clip)?
             .picture
             .clone()
             .unwrap_or_default();
@@ -128,8 +134,8 @@ impl Workspace {
         Some((*clip, landed.clone()))
     }
 
-    pub(super) fn settle_effect_landing(&mut self) {
-        if self.effect_wanted().is_none() {
+    pub(super) fn settle_effect_landing(&mut self, sheet_id: &SheetId) {
+        if self.effect_wanted(sheet_id).is_none() {
             self.viewer.picture_grab.effect.landing = None;
         }
     }
@@ -149,6 +155,7 @@ impl Workspace {
 
     pub(super) fn effect_controls(
         &mut self,
+        sheet_id: &SheetId,
         ui: &egui::Ui,
         resp: &egui::Response,
         picture: Rect,
@@ -157,7 +164,7 @@ impl Workspace {
         let at = self.snap.player(crate::bridge::PlayerId::Timeline).position;
         let found = p
             .as_deref()
-            .and_then(|p| Some((p, inspected(p, &self.snap.selection.clips, at)?)));
+            .and_then(|p| Some((p, inspected(p, sheet_id, &self.snap.selection.clips, at)?)));
         let sized = picture.width() > 0.0 && picture.height() > 0.0;
         let (Some((p, c)), true, true) = (found, sized, self.viewer.effects_overlay_shown()) else {
             self.viewer.picture_grab.effect.held = None;
@@ -169,14 +176,14 @@ impl Workspace {
         let frame = c.content_at(at);
         let stored = c.picture.as_deref().cloned().unwrap_or_default();
         let shown_of = |ws: &Self| {
-            ws.picture_wanted()
+            ws.picture_wanted(sheet_id)
                 .into_iter()
                 .find(|(id, _)| *id == c.id)
                 .map_or_else(|| stored.clone(), |(_, x)| x)
         };
         let shown = shown_of(self);
         let picked = self.inspector.effect_in_view(c.id, shown.effects.len());
-        let on = ask().effect_frame(p, c, shown.clone(), at);
+        let on = ask().effect_frame(p, sheet_id, c, shown.clone(), at);
         let mark = picked.and_then(|k| Some((k, spot(&on, shown.effects.get(k)?, frame, screen)?)));
         let near = |q: Pos2| mark.filter(|(_, s)| (q - s.at).abs().max_elem() <= reach(s));
         let pointer = ui.input(|i| i.pointer.hover_pos());
@@ -214,9 +221,9 @@ impl Workspace {
             busy = true;
             self.land_effect(h);
         }
-        self.sync_picture_preview();
+        self.sync_picture_preview(sheet_id);
         let shown = shown_of(self);
-        let on = ask().effect_frame(p, c, shown.clone(), at);
+        let on = ask().effect_frame(p, sheet_id, c, shown.clone(), at);
         if let Some(s) = picked.and_then(|k| spot(&on, shown.effects.get(k)?, frame, screen)) {
             asterisk(&ui.painter_at(picture), &s);
         }
@@ -265,15 +272,15 @@ mod tests {
 
     fn inspected_of(selected: &[ClipId], at: i64) -> Option<ClipId> {
         let mut p = Project::new(Settings::default());
-        p.tracks_mut().remove(0);
-        p.tracks_mut().insert(
+        p.tracks_mut(&p.open_sheet()).remove(0);
+        p.tracks_mut(&p.open_sheet()).insert(
             0,
             Track {
                 clips: vec![clip_at("c1", 0), clip_at("c2", 100)].into(),
                 ..Track::new("V1", TrackKind::Video)
             },
         );
-        inspected(&p, selected, at).map(|c| c.id)
+        inspected(&p, &p.open_sheet(), selected, at).map(|c| c.id)
     }
 
     fn held(e: Effect, frame: i64) -> Held {
@@ -283,6 +290,7 @@ mod tests {
         };
         let on = ask().effect_frame(
             &Project::new(Settings::default()),
+            &vidcut_project::model::SheetId::Draft,
             &clip(),
             start.clone(),
             0,
@@ -353,7 +361,13 @@ mod tests {
             effects: vec![e],
             ..Picture::default()
         };
-        let on = ask().effect_frame(&Project::new(Settings::default()), &c, shown.clone(), 0);
+        let on = ask().effect_frame(
+            &Project::new(Settings::default()),
+            &vidcut_project::model::SheetId::Draft,
+            &c,
+            shown.clone(),
+            0,
+        );
         assert_eq!(
             on.point_of(&shown.effects[0].kind),
             Some((EffectValue::Position, [1440.0, 540.0]))
@@ -365,7 +379,7 @@ mod tests {
         let mut e = advanced();
         e.on = false;
         let p = Project::new(Settings::default());
-        let on = ask().effect_frame(&p, &clip(), Picture::default(), 0);
+        let on = ask().effect_frame(&p, &p.open_sheet(), &clip(), Picture::default(), 0);
         assert!(spot(&on, &e, 0, |_| Pos2::ZERO).is_none());
     }
 

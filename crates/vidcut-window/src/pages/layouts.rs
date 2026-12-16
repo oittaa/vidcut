@@ -2,6 +2,7 @@ use eframe::egui;
 use serde_json::json;
 use vidcut_commands::GuiPanel;
 use vidcut_commands::LayoutPreset;
+use vidcut_project::model::SheetId;
 
 use super::edit_page::EditLeft;
 use crate::bridge;
@@ -148,9 +149,9 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn apply_layout(&mut self, preset: &LayoutPreset, live: bool) {
+    pub(crate) fn apply_layout(&mut self, sheet_id: &SheetId, preset: &LayoutPreset, live: bool) {
         let preset = preset.clone().sanitized();
-        self.set_page(preset.page);
+        self.set_page(sheet_id, preset.page);
         self.desk.left = left_tab_from(&preset.left);
         self.pages.mixer = preset.show_mixer;
         self.pages.key_tray = preset.key_tray;
@@ -171,7 +172,7 @@ impl Workspace {
         self.pages.audio.inspector = preset.audio_inspector;
         self.export.hide_clips(preset.hide_clips);
         self.color.show_nodes(preset.grade_wide, preset.grade_list);
-        let _ = self.set_viewers([None, None], Some(preset.effects_viewers));
+        let _ = self.set_viewers(sheet_id, [None, None], Some(preset.effects_viewers));
         self.timeline.set_vca_height(preset.vca_height);
         self.timeline.set_weights(preset.stacked_weights.clone());
         self.pages.panel_ratios = known_panels(&preset.panels);
@@ -206,8 +207,8 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn reset_layout(&mut self) {
-        self.apply_layout(&LayoutPreset::default(), true);
+    pub(crate) fn reset_layout(&mut self, sheet_id: &SheetId) {
+        self.apply_layout(sheet_id, &LayoutPreset::default(), true);
         self.pages.active_layout.clear();
         self.pages.active_preset = None;
         self.pages.edit.key_window = false;
@@ -225,7 +226,7 @@ impl Workspace {
             .is_some_and(|p| !self.capture_layout().approx_eq(p, 0.015))
     }
 
-    pub(crate) fn sync_layout_prefs(&mut self) {
+    pub(crate) fn sync_layout_prefs(&mut self, sheet_id: &SheetId) {
         match sync_layout_prefs_step(
             &mut self.pages.layout_prefs_rev,
             &mut self.pages.layout_locked,
@@ -238,7 +239,7 @@ impl Workspace {
             LayoutSync::ClearPreset => self.pages.active_preset = None,
             LayoutSync::LoadPreset(name) => match bridge::ask().layout(&name) {
                 Ok(preset) => {
-                    self.apply_layout(&preset, true);
+                    self.apply_layout(sheet_id, &preset, true);
                     self.pages.active_preset = Some(preset_with_known_panels(&preset));
                 }
                 Err(_) => self.pages.active_preset = None,
@@ -369,9 +370,9 @@ pub(super) fn sync_layout_prefs_step(
 }
 
 impl Workspace {
-    pub(crate) fn load_layout(&mut self, name: String, preset: &LayoutPreset) {
+    pub(crate) fn load_layout(&mut self, sheet_id: &SheetId, name: String, preset: &LayoutPreset) {
         self.pages.active_layout = name;
-        self.apply_layout(preset, true);
+        self.apply_layout(sheet_id, preset, true);
         self.pages.active_preset = Some(preset_with_known_panels(preset));
         self.pages.layout_pool_sync = self.project().is_none();
     }

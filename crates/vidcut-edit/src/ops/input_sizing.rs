@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use vidcut_project::model::SheetId;
 
 use serde_json::{Value, json};
 
@@ -102,12 +103,13 @@ pub(crate) fn checked(s: &InputSizing) -> Result<Option<InputSizing>> {
 
 fn edited<T>(
     p: &mut Project,
+    sheet_id: &SheetId,
     id: ClipId,
     edit: impl FnOnce(&Clip, &mut InputSizing) -> Result<T>,
 ) -> Result<T> {
-    let (ti, ci) = locate(p, id)?;
-    let c = p.tracks().at(ti).clips[ci].clone();
-    lookup::picture::takes(p, ti, &c)?;
+    let (ti, ci) = locate(p, sheet_id, id)?;
+    let c = p.tracks(sheet_id).at(ti).clips[ci].clone();
+    lookup::picture::takes(p, sheet_id, ti, &c)?;
     let mut picture = c
         .picture
         .clone()
@@ -116,7 +118,7 @@ fn edited<T>(
     let mut s = picture.input_sizing.take().unwrap_or_default();
     let out = edit(&c, &mut s)?;
     picture.input_sizing = checked(&s)?;
-    p.tracks_mut().clip_mut(ti, ci).picture = super::picture::checked(&picture)?;
+    p.tracks_mut(sheet_id).clip_mut(ti, ci).picture = super::picture::checked(&picture)?;
     Ok(out)
 }
 
@@ -128,29 +130,41 @@ fn values_at<'a>(c: &Clip, s: &'a mut InputSizing, at: Option<i64>) -> Result<&'
     }
 }
 
-pub fn set(p: &mut Project, id: ClipId, at: Option<i64>, change: &SizingChange) -> Result<()> {
+pub fn set(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    id: ClipId,
+    at: Option<i64>,
+    change: &SizingChange,
+) -> Result<()> {
     if change.is_empty() {
         return Err(Error::usage(
             "grade.sizing.set needs a pan, tilt, zoom, rotate, width, height, pitch, yaw or flip",
         ));
     }
-    edited(p, id, |c, s| {
+    edited(p, sheet_id, id, |c, s| {
         let v = values_at(c, s, at)?;
         *v = change.on(v);
         Ok(())
     })
 }
 
-pub fn reset(p: &mut Project, id: ClipId, at: Option<i64>) -> Result<()> {
-    edited(p, id, |c, s| {
+pub fn reset(p: &mut Project, sheet_id: &SheetId, id: ClipId, at: Option<i64>) -> Result<()> {
+    edited(p, sheet_id, id, |c, s| {
         *values_at(c, s, at)? = Sizing::default();
         Ok(())
     })
 }
 
-pub fn add_key(p: &mut Project, id: ClipId, at: i64, kind: GradeKeyKind) -> Result<Value> {
+pub fn add_key(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    id: ClipId,
+    at: i64,
+    kind: GradeKeyKind,
+) -> Result<Value> {
     let profile = p.settings.dynamics_profile;
-    edited(p, id, |c, s| {
+    edited(p, sheet_id, id, |c, s| {
         let frame = c.content_at(at);
         match s.keys.iter_mut().find(|k| k.frame == frame) {
             Some(k) => k.kind = kind,
@@ -191,11 +205,17 @@ fn picked(c: &Clip, s: &InputSizing, pick: &Pick) -> Result<Vec<i64>> {
     }
 }
 
-pub fn set_keys(p: &mut Project, id: ClipId, pick: &Pick, change: &KindChange) -> Result<()> {
+pub fn set_keys(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    id: ClipId,
+    pick: &Pick,
+    change: &KindChange,
+) -> Result<()> {
     if *change == KindChange::default() {
         return Err(Error::usage("give `kind`, `start` or `end`"));
     }
-    edited(p, id, |c, s| {
+    edited(p, sheet_id, id, |c, s| {
         let frames = picked(c, s, pick)?;
         for k in s.keys.iter_mut().filter(|k| frames.contains(&k.frame)) {
             k.kind = change.kind.unwrap_or(k.kind);
@@ -208,6 +228,7 @@ pub fn set_keys(p: &mut Project, id: ClipId, pick: &Pick, change: &KindChange) -
 
 pub fn shift_keys(
     p: &mut Project,
+    sheet_id: &SheetId,
     id: ClipId,
     pick: &Pick,
     (by, to): (Option<i64>, Option<i64>),
@@ -215,7 +236,7 @@ pub fn shift_keys(
     if by.is_some() == to.is_some() {
         return Err(Error::usage("give `by` or `to`"));
     }
-    edited(p, id, |c, s| {
+    edited(p, sheet_id, id, |c, s| {
         let frames = picked(c, s, pick)?;
         if to.is_some() && frames.len() != 1 {
             return Err(Error::usage(format!(
@@ -247,8 +268,8 @@ pub fn shift_keys(
     })
 }
 
-pub fn remove_keys(p: &mut Project, id: ClipId, pick: &Pick) -> Result<()> {
-    edited(p, id, |c, s| {
+pub fn remove_keys(p: &mut Project, sheet_id: &SheetId, id: ClipId, pick: &Pick) -> Result<()> {
+    edited(p, sheet_id, id, |c, s| {
         let frames = picked(c, s, pick)?;
         s.keys.retain(|k| !frames.contains(&k.frame));
         Ok(())

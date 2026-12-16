@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use vidcut_project::model::SheetId;
 
 use vidcut_project::error::{Error, Result};
 use vidcut_project::masks::{self, MOST_CLICKS, MOST_STROKES, Point};
@@ -100,9 +101,9 @@ fn clip_only(of: &GradeOf) -> Result<()> {
     }
 }
 
-pub fn mask_of(p: &Project, of: &GradeOf, n: u32) -> Result<MagicMask> {
+pub fn mask_of(p: &Project, sheet_id: &SheetId, of: &GradeOf, n: u32) -> Result<MagicMask> {
     clip_only(of)?;
-    let mut g = stored(p, of)?;
+    let mut g = stored(p, sheet_id, of)?;
     let d = unlocked(&mut g, n)?;
     match &d.tool {
         GradeTool::Corrector(_) => Ok(d.magic_mask.clone().unwrap_or_default()),
@@ -129,9 +130,15 @@ fn kept(mask: MagicMask) -> Option<MagicMask> {
     (settings != MagicMask::default()).then_some(settings)
 }
 
-pub fn put(p: &mut Project, of: &GradeOf, n: u32, mask: MagicMask) -> Result<()> {
+pub fn put(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    of: &GradeOf,
+    n: u32,
+    mask: MagicMask,
+) -> Result<()> {
     let mask = kept(mask);
-    edited(p, of, |g| {
+    edited(p, sheet_id, of, |g| {
         let d = node(g, n)?;
         d.magic_mask = mask;
         Ok(())

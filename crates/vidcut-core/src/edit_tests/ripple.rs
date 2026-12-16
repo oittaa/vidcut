@@ -16,14 +16,19 @@ fn ripple_respects_effect_kind_and_replaces_effect_keys_atomically() {
     let g1 = GradeOf::Clip(c1, 1);
     let g2 = GradeOf::Clip(c2, 1);
     let g3 = GradeOf::Clip(c3, 1);
-    grade::effect_add(&mut p, &g1, 1, EffectType::GaussianBlur).unwrap();
-    grade::effect_add(&mut p, &g2, 1, EffectType::GaussianBlur).unwrap();
-    grade::effect_add(&mut p, &g3, 1, EffectType::Vignette).unwrap();
-    let before = lookup::grade::copy(&p, &g1, 1).unwrap();
+    let p_sheet = &p.open_sheet();
+    grade::effect_add(&mut p, p_sheet, &g1, 1, EffectType::GaussianBlur).unwrap();
+    let p_sheet = &p.open_sheet();
+    grade::effect_add(&mut p, p_sheet, &g2, 1, EffectType::GaussianBlur).unwrap();
+    let p_sheet = &p.open_sheet();
+    grade::effect_add(&mut p, p_sheet, &g3, 1, EffectType::Vignette).unwrap();
+    let before = lookup::grade::copy(&p, &p.open_sheet(), &g1, 1).unwrap();
     let mut blur_change = vidcut_commands::EffectChange::default();
     blur_change.values.strength = Some(0.8);
+    let p_sheet = &p.open_sheet();
     grade::effect_set(
         &mut p,
+        p_sheet,
         &g1,
         1,
         &blur_change,
@@ -31,8 +36,9 @@ fn ripple_respects_effect_kind_and_replaces_effect_keys_atomically() {
         vidcut_project::model::TimelineSpace::Sdr,
     )
     .unwrap();
-    ripple(&mut p, &g1, 1, &before, &[g2.clone(), g3.clone()]).unwrap();
-    let e2 = lookup::grade::stored(&p, &g2)
+    let p_sheet = &p.open_sheet();
+    ripple(&mut p, p_sheet, &g1, 1, &before, &[g2.clone(), g3.clone()]).unwrap();
+    let e2 = lookup::grade::stored(&p, &p.open_sheet(), &g2)
         .unwrap()
         .node(1)
         .unwrap()
@@ -40,7 +46,7 @@ fn ripple_respects_effect_kind_and_replaces_effect_keys_atomically() {
         .as_ref()
         .unwrap()
         .clone();
-    let e3 = lookup::grade::stored(&p, &g3)
+    let e3 = lookup::grade::stored(&p, &p.open_sheet(), &g3)
         .unwrap()
         .node(1)
         .unwrap()
@@ -50,9 +56,9 @@ fn ripple_respects_effect_kind_and_replaces_effect_keys_atomically() {
         .clone();
     assert!(matches!(e2.kind, EffectKind::GaussianBlur(b) if b.strength == Some(0.8)));
     assert!(matches!(e3.kind, EffectKind::Vignette(_)));
-    let before_swap = lookup::grade::copy(&p, &g1, 1).unwrap();
-    let (ti, ci) = p.find_clip(c2).unwrap();
-    p.tracks_mut()
+    let before_swap = lookup::grade::copy(&p, &p.open_sheet(), &g1, 1).unwrap();
+    let (ti, ci) = p.find_clip(&p.open_sheet(), c2).unwrap();
+    p.tracks_mut(&p.open_sheet())
         .content_mut(ti, ci)
         .picture
         .as_mut()
@@ -65,9 +71,19 @@ fn ripple_respects_effect_kind_and_replaces_effect_keys_atomically() {
         .as_mut()
         .unwrap()
         .put_point(EffectValue::Strength, 5, [0.4, 0.0]);
-    grade::effect_add(&mut p, &g1, 1, EffectType::Glow).unwrap();
-    ripple(&mut p, &g1, 1, &before_swap, std::slice::from_ref(&g2)).unwrap();
-    let e2_after = lookup::grade::stored(&p, &g2)
+    let p_sheet = &p.open_sheet();
+    grade::effect_add(&mut p, p_sheet, &g1, 1, EffectType::Glow).unwrap();
+    let p_sheet = &p.open_sheet();
+    ripple(
+        &mut p,
+        p_sheet,
+        &g1,
+        1,
+        &before_swap,
+        std::slice::from_ref(&g2),
+    )
+    .unwrap();
+    let e2_after = lookup::grade::stored(&p, &p.open_sheet(), &g2)
         .unwrap()
         .node(1)
         .unwrap()

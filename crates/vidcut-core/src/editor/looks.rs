@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use vidcut_project::model::SheetId;
 
 use serde_json::{Value, json};
 
@@ -24,11 +25,11 @@ pub type Models = (
     Vec<vidcut_project::model::Upscaler>,
 );
 
-pub fn models_used(p: &Project) -> Models {
-    let clips: Vec<ClipId> = p.tracks().every_clip().map(|c| c.id).collect();
-    let media = p.files_played(p.tracks().every_clip());
-    let mut retimes = ops::ai_retimes(p, &clips);
-    for r in ops::smooth_retimes(p) {
+pub fn models_used(p: &Project, sheet_id: &SheetId) -> Models {
+    let clips: Vec<ClipId> = p.tracks(sheet_id).every_clip().map(|c| c.id).collect();
+    let media = p.files_played(p.tracks(sheet_id).every_clip());
+    let mut retimes = ops::ai_retimes(p, sheet_id, &clips);
+    for r in ops::smooth_retimes(p, sheet_id) {
         if !retimes.contains(&r) {
             retimes.push(r);
         }
@@ -41,6 +42,7 @@ pub fn models_used(p: &Project) -> Models {
 
 pub fn models_after(
     p: &Project,
+    sheet_id: &SheetId,
     request: &Request,
     env: &dyn Env,
     playhead: Option<i64>,
@@ -56,8 +58,8 @@ pub fn models_after(
         Pass::DryRun,
         None,
     )?;
-    let (retimes, upscalers) = models_used(p);
-    let (after, scaled) = models_used(&working);
+    let (retimes, upscalers) = models_used(p, sheet_id);
+    let (after, scaled) = models_used(&working, &working.open_sheet());
     Ok((
         after.into_iter().filter(|r| !retimes.contains(r)).collect(),
         scaled
@@ -71,14 +73,15 @@ pub(crate) type SubjectLook = (Media, Subject, Look, bool);
 
 pub(super) fn close_up_at(
     p: &Project,
+    sheet_id: &SheetId,
     at: Option<&TimeSpec>,
     playhead: Option<i64>,
 ) -> Result<i64> {
     let at = match at {
-        Some(t) => Some(resolve(p, t, playhead)?),
+        Some(t) => Some(resolve(p, sheet_id, t, playhead)?),
         None => playhead,
     };
-    match p.marks().is_empty() {
+    match p.marks(sheet_id).is_empty() {
         true => need(at, "at"),
         false => Ok(at.unwrap_or(0)),
     }
@@ -113,12 +116,17 @@ pub(super) fn close_up_framing(
     Ok(ops::close_up::framing(faces, fit, size, zoom))
 }
 
-pub fn close_up_looks(p: &Project, request: &Request, playhead: Option<i64>) -> Vec<SubjectLook> {
+pub fn close_up_looks(
+    p: &Project,
+    sheet_id: &SheetId,
+    request: &Request,
+    playhead: Option<i64>,
+) -> Vec<SubjectLook> {
     let Request::Edit(EditCommand::EditCloseUp { at, download, .. }) = request else {
         return Vec::new();
     };
-    let at = close_up_at(p, at.as_ref(), playhead).ok();
-    let clip = at.and_then(|at| ops::close_up::target(p, at).ok().flatten());
+    let at = close_up_at(p, sheet_id, at.as_ref(), playhead).ok();
+    let clip = at.and_then(|at| ops::close_up::target(p, sheet_id, at).ok().flatten());
     let look = clip.and_then(|c| close_up_look(p, &c));
     look.map(|(media, look, _)| (media, Subject::Face, look, *download))
         .into_iter()
@@ -132,6 +140,7 @@ pub(super) fn subject_look(media: &Media, fps: f64, frames: (i64, i64)) -> Look 
 
 pub(super) fn track_start(
     p: &Project,
+    sheet_id: &SheetId,
     id: ClipId,
     (tracker, k, frame): (&str, u32, Option<i64>),
     playhead: Option<i64>,
@@ -142,13 +151,13 @@ pub(super) fn track_start(
     RenderPlan,
     vidcut_project::analysis::Follow,
 )> {
-    let frame = comp_frame(p, id, frame, playhead).ok_or_else(|| {
+    let frame = comp_frame(p, sheet_id, id, frame, playhead).ok_or_else(|| {
         Error::usage("motion.track needs `frame` (--frame): there is no playhead")
     })?;
-    let start = ops::motion::start(p, id, (tracker, k), (frame, length))?;
-    let media = p.clip(id).and_then(|c| p.clip_media(c)).cloned();
+    let start = ops::motion::start(p, sheet_id, id, (tracker, k), (frame, length))?;
+    let media = p.clip(sheet_id, id).and_then(|c| p.clip_media(c)).cloned();
     let media = media.ok_or_else(|| Error::not_found(format!("{id} has no media")))?;
-    let plan = vidcut_plan::render::node_input(p, id, tracker)?;
+    let plan = vidcut_plan::render::node_input(p, sheet_id, id, tracker)?;
     let (lo, hi) = start.reach.unwrap_or(start.frames);
     let follow = vidcut_project::analysis::Follow {
         at: start.frame - start.base,
@@ -166,22 +175,32 @@ pub(super) fn track_start(
 
 pub(crate) type TrackLook = (Media, RenderPlan, vidcut_project::analysis::Follow, bool);
 
-pub fn still_looks(p: &Project, request: &Request, playhead: Option<i64>) -> Vec<RenderPlan> {
+pub fn still_looks(
+    p: &Project,
+    sheet_id: &SheetId,
+    request: &Request,
+    playhead: Option<i64>,
+) -> Vec<RenderPlan> {
     let Request::Color(ColorCommand::GalleryGrab { at, .. }) = request else {
         return Vec::new();
     };
-    let t = time_or_playhead(p, at.as_ref(), playhead).ok().flatten();
-    let t = t.filter(|t| lookup::gallery::color_clip(p, *t).is_some());
+    let t = time_or_playhead(p, sheet_id, at.as_ref(), playhead)
+        .ok()
+        .flatten();
+    let t = t.filter(|t| lookup::gallery::color_clip(p, sheet_id, *t).is_some());
     let t = t.filter(|_| p.compound_path.is_empty());
-    t.and_then(|t| still_plan(p, t).ok()).into_iter().collect()
+    t.and_then(|t| still_plan(p, sheet_id, t).ok())
+        .into_iter()
+        .collect()
 }
 
-pub(super) fn still_plan(p: &Project, t: i64) -> Result<RenderPlan> {
-    vidcut_plan::render::flatten_video(p, t, t + 1)
+pub(super) fn still_plan(p: &Project, sheet_id: &SheetId, t: i64) -> Result<RenderPlan> {
+    vidcut_plan::render::flatten_video(p, sheet_id, t, t + 1)
 }
 
 pub fn auto_color_looks(
     p: &Project,
+    sheet_id: &SheetId,
     request: &Request,
     playhead: Option<i64>,
     use_legacy: bool,
@@ -195,15 +214,17 @@ pub fn auto_color_looks(
     else {
         return Vec::new();
     };
-    let of = target_of(p, target, playhead);
-    let at = time_or_playhead(p, at.as_ref(), playhead);
+    let of = target_of(p, sheet_id, target, playhead);
+    let at = time_or_playhead(p, sheet_id, at.as_ref(), playhead);
     let legacy = !*tool && use_legacy;
-    let plan = of.and_then(|of| auto_color_plan(p, &of, (node.unwrap_or(1), legacy), at?));
+    let plan =
+        of.and_then(|of| auto_color_plan(p, sheet_id, &of, (node.unwrap_or(1), legacy), at?));
     plan.into_iter().map(|p| (p, legacy)).collect()
 }
 
 pub fn qualifier_pick_looks(
     p: &Project,
+    sheet_id: &SheetId,
     request: &Request,
     playhead: Option<i64>,
 ) -> Vec<RenderPlan> {
@@ -213,20 +234,21 @@ pub fn qualifier_pick_looks(
     else {
         return Vec::new();
     };
-    let of = target_of(p, target, playhead);
-    let at = time_or_playhead(p, at.as_ref(), playhead);
-    let plan = of.and_then(|of| pick_plan(p, &of, node.unwrap_or(1), at?));
+    let of = target_of(p, sheet_id, target, playhead);
+    let at = time_or_playhead(p, sheet_id, at.as_ref(), playhead);
+    let plan = of.and_then(|of| pick_plan(p, sheet_id, &of, node.unwrap_or(1), at?));
     plan.into_iter().collect()
 }
 
 pub(super) fn pick_plan(
     p: &Project,
+    sheet_id: &SheetId,
     of: &lookup::grade::GradeOf,
     n: u32,
     at: Option<i64>,
 ) -> Result<RenderPlan> {
     let reads = ("the picker", "grade.qualifier.pick");
-    node_input_plan(p, of, (n, at, reads), |c, q| {
+    node_input_plan(p, sheet_id, of, (n, at, reads), |c, q| {
         if q.mode == vidcut_project::model::QualifierMode::Hsl {
             return Err(Error::invalid(format!(
                 "node {n} has the HSL qualifier: the picker works in RGB, LUM and 3D"
@@ -239,12 +261,13 @@ pub(super) fn pick_plan(
 
 pub(super) fn auto_color_plan(
     p: &Project,
+    sheet_id: &SheetId,
     of: &lookup::grade::GradeOf,
     (n, legacy): (u32, bool),
     at: Option<i64>,
 ) -> Result<RenderPlan> {
     let reads = ("Auto Color", "grade.auto_color");
-    node_input_plan(p, of, (n, at, reads), |c, _| {
+    node_input_plan(p, sheet_id, of, (n, at, reads), |c, _| {
         match legacy {
             false => *c = vidcut_project::model::Corrector::default(),
             true => {
@@ -258,6 +281,7 @@ pub(super) fn auto_color_plan(
 
 pub(super) fn node_input_plan(
     p: &Project,
+    sheet_id: &SheetId,
     of: &lookup::grade::GradeOf,
     (n, at, (what, method)): (u32, Option<i64>, (&str, &str)),
     reset: impl FnOnce(
@@ -273,15 +297,17 @@ pub(super) fn node_input_plan(
     let t = at
         .ok_or_else(|| Error::usage(format!("{method} needs `at` (--at): there is no playhead")))?;
     let c = p
-        .clip(id)
+        .clip(sheet_id, id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
     if t < c.start || t >= c.end() {
         return Err(Error::invalid(format!(
             "{id} is not at frame {t}: {what} reads a frame of the clip"
         )));
     }
-    let frame = ops::grade::frame_of(p, of, t)?;
-    let mut g = lookup::grade::stored(p, of)?.at(frame as f64).into_owned();
+    let frame = ops::grade::frame_of(p, sheet_id, of, t)?;
+    let mut g = lookup::grade::stored(p, sheet_id, of)?
+        .at(frame as f64)
+        .into_owned();
     let d = g.node_mut(n).ok_or_else(|| lookup::grade::no_node(n))?;
     if d.locked {
         return Err(lookup::grade::locked(n));
@@ -293,11 +319,12 @@ pub(super) fn node_input_plan(
     }
     g.output = Some(vidcut_project::model::GradeLink::picture(n));
     g.alpha = None;
-    solo_plan(p, of, (Some(frame), (t, t + 1)), g)
+    solo_plan(p, sheet_id, of, (Some(frame), (t, t + 1)), g)
 }
 
 pub(super) fn solo_plan(
     p: &Project,
+    sheet_id: &SheetId,
     of: &lookup::grade::GradeOf,
     (frame, (t0, t1)): (Option<i64>, (i64, i64)),
     g: vidcut_project::model::Grade,
@@ -310,8 +337,8 @@ pub(super) fn solo_plan(
         Some(f) => w.at(f as f64).into_owned(),
         None => w.clone(),
     };
-    let own = lookup::grade::whole(p, id)?.map(|w| at(&w));
-    let group = lookup::color_groups::side_of(p, id, GroupGrade::Pre).ok();
+    let own = lookup::grade::whole(p, sheet_id, id)?.map(|w| at(&w));
+    let group = lookup::color_groups::side_of(p, sheet_id, id, GroupGrade::Pre).ok();
     let pre = group.flatten().map(|g| at(&g));
     let (pre, g) = match of {
         GradeOf::Clip(_, layer) => {
@@ -326,15 +353,21 @@ pub(super) fn solo_plan(
         ),
     };
     let first = matches!(of, GradeOf::Group(_, GroupGrade::Pre));
-    solo_render(p, id, (pre, g, first), (t0, t1))
+    solo_render(p, sheet_id, id, (pre, g, first), (t0, t1))
 }
 
-pub(super) fn ungraded_plan(p: &Project, id: ClipId, frames: (i64, i64)) -> Result<RenderPlan> {
-    solo_render(p, id, (None, None, true), frames)
+pub(super) fn ungraded_plan(
+    p: &Project,
+    sheet_id: &SheetId,
+    id: ClipId,
+    frames: (i64, i64),
+) -> Result<RenderPlan> {
+    solo_render(p, sheet_id, id, (None, None, true), frames)
 }
 
 pub(super) fn solo_render(
     p: &Project,
+    sheet_id: &SheetId,
     id: ClipId,
     (pre, g, first): (
         Option<vidcut_project::model::Grade>,
@@ -343,12 +376,12 @@ pub(super) fn solo_render(
     ),
     (t0, t1): (i64, i64),
 ) -> Result<RenderPlan> {
-    let mut solo = vidcut_plan::render::with_only(p, [id]);
-    if let Ok(subtitles) = solo.subtitles_mut() {
+    let mut solo = vidcut_plan::render::with_only(p, sheet_id, [id]);
+    if let Ok(subtitles) = solo.subtitles_mut(sheet_id) {
         subtitles.clear();
     }
-    for track in 0..solo.tracks().len() {
-        let mut track = solo.tracks_mut().track_mut(track);
+    for track in 0..solo.tracks(sheet_id).len() {
+        let mut track = solo.tracks_mut(sheet_id).track_mut(track);
         track.transitions.clear();
         track.video_enabled = true;
         track.each_clip(
@@ -359,8 +392,9 @@ pub(super) fn solo_render(
             },
         );
     }
-    let (ti, ci) = (solo.find_clip(id)).ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-    let mut clip = solo.tracks_mut().clip_mut(ti, ci);
+    let (ti, ci) =
+        (solo.find_clip(sheet_id, id)).ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
+    let mut clip = solo.tracks_mut(sheet_id).clip_mut(ti, ci);
     let picture = clip.picture.get_or_insert_with(Default::default);
     picture.opacity = None;
     picture.opacity_keys.clear();
@@ -371,7 +405,7 @@ pub(super) fn solo_render(
         picture.effects.clear();
     }
     drop(clip);
-    let mut plan = vidcut_plan::render::flatten(&solo, t0, t1)?;
+    let mut plan = vidcut_plan::render::flatten(&solo, sheet_id, t0, t1)?;
     plan.timeline_grade = None;
     Ok(plan)
 }
@@ -386,7 +420,12 @@ pub(super) struct FindPlan {
     pub(super) look: Look,
 }
 
-pub(super) fn find_plan(p: &Project, request: &Request, playhead: Option<i64>) -> Result<FindPlan> {
+pub(super) fn find_plan(
+    p: &Project,
+    sheet_id: &SheetId,
+    request: &Request,
+    playhead: Option<i64>,
+) -> Result<FindPlan> {
     let Request::Picture(PictureCommand::MotionFind {
         clip,
         node,
@@ -416,8 +455,8 @@ pub(super) fn find_plan(p: &Project, request: &Request, playhead: Option<i64>) -
         shortest: *shortest,
         steady: *steady,
     };
-    let id = resolve_clip(p, clip, playhead)?;
-    let kept = ops::motion::find_values(p, id, node).unwrap_or_default();
+    let id = resolve_clip(p, sheet_id, clip, playhead)?;
+    let kept = ops::motion::find_values(p, sheet_id, id, node).unwrap_or_default();
     let values = asked.over(kept);
     let subject = values.subject.unwrap_or_default();
     let rules = vidcut_project::motion::Join::of(subject).with(&values);
@@ -429,8 +468,8 @@ pub(super) fn find_plan(p: &Project, request: &Request, playhead: Option<i64>) -
         None => kept.model.unwrap_or_default().for_subject(subject),
     };
     finder_checked(model, subject, values.size)?;
-    ops::motion::findable(p, id, node, subject, *replace)?;
-    let c = p.clip(id);
+    ops::motion::findable(p, sheet_id, id, node, subject, *replace)?;
+    let c = p.clip(sheet_id, id);
     let media = c.and_then(|c| Some((p.clip_media(c).cloned()?, c)));
     let (media, c) = media.ok_or_else(|| Error::not_found(format!("{id} has no media")))?;
     let (frames, rate) = ops::motion::file_frames(p, c);
@@ -450,11 +489,16 @@ pub(super) fn find_plan(p: &Project, request: &Request, playhead: Option<i64>) -
     })
 }
 
-pub fn subject_looks(p: &Project, request: &Request, playhead: Option<i64>) -> Vec<SubjectLook> {
+pub fn subject_looks(
+    p: &Project,
+    sheet_id: &SheetId,
+    request: &Request,
+    playhead: Option<i64>,
+) -> Vec<SubjectLook> {
     let Request::Picture(PictureCommand::MotionFind { download, .. }) = request else {
         return Vec::new();
     };
-    let plan = find_plan(p, request, playhead).ok();
+    let plan = find_plan(p, sheet_id, request, playhead).ok();
     plan.map(|f| (f.media, f.subject, f.look, *download))
         .into_iter()
         .collect()
@@ -462,11 +506,12 @@ pub fn subject_looks(p: &Project, request: &Request, playhead: Option<i64>) -> V
 
 pub fn smart_switch_looks(
     p: &Project,
+    sheet_id: &SheetId,
     request: &Request,
     playhead: Option<i64>,
 ) -> ops::smart_switch::SmartSwitchLooks {
-    match smart_switch_asked(p, request, playhead) {
-        Some(Ok((ids, at, settings))) => ops::smart_switch::looks(p, &ids, at, &settings),
+    match smart_switch_asked(p, sheet_id, request, playhead) {
+        Some(Ok((ids, at, settings))) => ops::smart_switch::looks(p, sheet_id, &ids, at, &settings),
         _ => Default::default(),
     }
 }
@@ -479,6 +524,7 @@ type SmartSwitchAsked = (
 
 pub(super) fn smart_switch_asked(
     p: &Project,
+    sheet_id: &SheetId,
     request: &Request,
     playhead: Option<i64>,
 ) -> Option<Result<SmartSwitchAsked>> {
@@ -514,15 +560,22 @@ pub(super) fn smart_switch_asked(
         download: *download,
     };
     let asked = match clips.is_empty() {
-        true => speed_at(p, at.as_ref(), playhead, "multicam.smart_switch")
+        true => speed_at(p, sheet_id, at.as_ref(), playhead, "multicam.smart_switch")
             .map(|at| (Vec::new(), Some(at))),
-        false => resolve_clips(p, clips, playhead).map(|ids| (ids, None)),
+        false => resolve_clips(p, sheet_id, clips, playhead).map(|ids| (ids, None)),
     };
     Some(asked.map(|(ids, at)| (ids, at, settings)))
 }
 
-pub fn find_subject(p: &Project, request: &Request, playhead: Option<i64>) -> Option<Subject> {
-    find_plan(p, request, playhead).ok().map(|f| f.subject)
+pub fn find_subject(
+    p: &Project,
+    sheet_id: &SheetId,
+    request: &Request,
+    playhead: Option<i64>,
+) -> Option<Subject> {
+    find_plan(p, sheet_id, request, playhead)
+        .ok()
+        .map(|f| f.subject)
 }
 
 pub(super) struct StabilizePlan {
@@ -536,6 +589,7 @@ pub(super) struct StabilizePlan {
 
 pub(super) fn stabilize_plan(
     p: &Project,
+    sheet_id: &SheetId,
     request: &Request,
     playhead: Option<i64>,
 ) -> Result<StabilizePlan> {
@@ -551,7 +605,7 @@ pub(super) fn stabilize_plan(
     else {
         return Err(Error::invalid("not a picture.stabilize request"));
     };
-    let id = resolve_clip(p, clip, playhead)?;
+    let id = resolve_clip(p, sheet_id, clip, playhead)?;
     let set = vidcut_commands::StabilizationSet {
         mode: *mode,
         camera_lock: *camera_lock,
@@ -561,12 +615,12 @@ pub(super) fn stabilize_plan(
         strength: *strength,
         on: None,
     };
-    let (media, stabilization) = ops::picture::stabilizable(p, id, &set)?;
+    let (media, stabilization) = ops::picture::stabilizable(p, sheet_id, id, &set)?;
     let c = p
-        .clip(id)
+        .clip(sheet_id, id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
     let frames = vidcut_project::composition::Frames::of(p, c);
-    let plan = vidcut_plan::render::own_picture(p, id)?;
+    let plan = vidcut_plan::render::own_picture(p, sheet_id, id)?;
     let look = vidcut_project::analysis::Shaky {
         mode: stabilization.values.mode,
         frames: (
@@ -601,22 +655,23 @@ pub(super) struct LensPlan {
 
 pub(super) fn lens_plans(
     p: &Project,
+    sheet_id: &SheetId,
     request: &Request,
     playhead: Option<i64>,
 ) -> Result<Vec<LensPlan>> {
     let Request::Picture(PictureCommand::PictureAnalyzeLens { clips, at }) = request else {
         return Err(Error::invalid("not a picture.analyze_lens request"));
     };
-    let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
-    let at = time_or_playhead(p, at.as_ref(), playhead)?;
+    let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
+    let at = time_or_playhead(p, sheet_id, at.as_ref(), playhead)?;
     let mut out = Vec::with_capacity(ids.len());
     for id in ids {
-        let media = lookup::picture::lens_analyzable(p, id)?;
+        let media = lookup::picture::lens_analyzable(p, sheet_id, id)?;
         let c = p
-            .clip(id)
+            .clip(sheet_id, id)
             .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
         let frames = vidcut_project::composition::Frames::of(p, c);
-        let plan = vidcut_plan::render::lens_source(p, id)?;
+        let plan = vidcut_plan::render::lens_source(p, sheet_id, id)?;
         let max_frame = (frames.last - frames.first).max(0);
         let effective_at = at
             .filter(|&t| t >= c.start && t < c.end())
@@ -636,8 +691,13 @@ pub(super) fn lens_plans(
 
 pub(crate) type LensLook = (Vec<Media>, RenderPlan, i64);
 
-pub fn lens_looks(p: &Project, request: &Request, playhead: Option<i64>) -> Vec<LensLook> {
-    lens_plans(p, request, playhead)
+pub fn lens_looks(
+    p: &Project,
+    sheet_id: &SheetId,
+    request: &Request,
+    playhead: Option<i64>,
+) -> Vec<LensLook> {
+    lens_plans(p, sheet_id, request, playhead)
         .unwrap_or_default()
         .into_iter()
         .map(|l| (l.media, l.plan, l.frame))
@@ -656,6 +716,7 @@ pub(super) struct WindowRun {
 
 pub(super) fn window_run(
     p: &Project,
+    sheet_id: &SheetId,
     request: &Request,
     playhead: Option<i64>,
 ) -> Result<WindowRun> {
@@ -678,21 +739,21 @@ pub(super) fn window_run(
             "give at least one move in `finds`: pan, tilt, zoom, rotate or perspective",
         ));
     }
-    let of = grade_of(p, clip, (false, *layer, None), playhead)?;
+    let of = grade_of(p, sheet_id, clip, (false, *layer, None), playhead)?;
     let lookup::grade::GradeOf::Clip(id, _) = &of else {
         return Err(Error::invalid("the tracker works on the grade of a clip"));
     };
     let c = p
-        .clip(*id)
+        .clip(sheet_id, *id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-    let t = time_or_playhead(p, at.as_ref(), playhead)?
+    let t = time_or_playhead(p, sheet_id, at.as_ref(), playhead)?
         .ok_or_else(|| Error::usage("give `at`, the frame where the run starts"))?;
     if t < c.start || t >= c.end() {
         return Err(Error::invalid(format!(
             "{id} is not at frame {t}: the run starts on a frame of the clip"
         )));
     }
-    let g = lookup::grade::stored(p, &of)?;
+    let g = lookup::grade::stored(p, sheet_id, &of)?;
     let d = g.node(*node).ok_or_else(|| lookup::grade::no_node(*node))?;
     if d.locked {
         return Err(lookup::grade::locked(*node));
@@ -720,7 +781,7 @@ pub(super) fn window_run(
             "the run from frame {t} reaches no other frame of {id}"
         )));
     }
-    let start = ops::grade::frame_of(p, &of, t)?;
+    let start = ops::grade::frame_of(p, sheet_id, &of, t)?;
     let shown = vidcut_project::model::GradeWindow {
         track: w.track.as_ref().and_then(|k| k.held(start)),
         ..w.placed_at(start as f64).bounded()
@@ -731,7 +792,7 @@ pub(super) fn window_run(
             "window {window} of node {node} has no area to track"
         )));
     }
-    let plan = ungraded_plan(p, *id, (t0, t1))?;
+    let plan = ungraded_plan(p, sheet_id, *id, (t0, t1))?;
     let media = p.clip_media(c).cloned().into_iter().collect();
     let look = vidcut_project::analysis::WindowLook {
         at: t - t0,
@@ -756,25 +817,27 @@ pub(crate) type WindowTrackLook = (Vec<Media>, RenderPlan, vidcut_project::analy
 
 pub fn window_track_looks(
     p: &Project,
+    sheet_id: &SheetId,
     request: &Request,
     playhead: Option<i64>,
 ) -> Vec<WindowTrackLook> {
-    let run = window_run(p, request, playhead).ok();
+    let run = window_run(p, sheet_id, request, playhead).ok();
     run.map(|r| (r.media, r.plan, r.look)).into_iter().collect()
 }
 
 pub(super) fn window_tracked(
     p: &mut Project,
+    sheet_id: &SheetId,
     request: &Request,
     env: &dyn Env,
     playhead: Option<i64>,
 ) -> Result<Value> {
-    let run = window_run(p, request, playhead)?;
+    let run = window_run(p, sheet_id, request, playhead)?;
     let flow = env.window_flow(&run.media, &run.plan, run.look.clone())?;
     let size = p.frame_size();
     let at = run.start + run.look.at;
-    let first = ops::grade::frame_of(p, &run.of, at)?;
-    let g = lookup::grade::stored(p, &run.of)?;
+    let first = ops::grade::frame_of(p, sheet_id, &run.of, at)?;
+    let g = lookup::grade::stored(p, sheet_id, &run.of)?;
     let held = (g.node(run.n).and_then(|d| d.windows.get(run.i)))
         .and_then(|w| w.track.as_ref())
         .and_then(|k| k.at(first))
@@ -786,23 +849,25 @@ pub(super) fn window_tracked(
         let Some(m) = flow.matrices.get(k as usize) else {
             continue;
         };
-        let f = ops::grade::frame_of(p, &run.of, run.start + flow.first + k)?;
+        let f = ops::grade::frame_of(p, sheet_id, &run.of, run.start + flow.first + k)?;
         if put.iter().any(|v| v.0 == f) {
             continue;
         }
         let moved = vidcut_project::window_key::on_middle(m, size);
         put.push((f, vidcut_project::stabilize::times(&moved, &held)));
     }
-    let [lo, hi] = ops::grade_windows::track_run(p, &run.of, (run.n, run.i), (first, &put))?;
+    let [lo, hi] =
+        ops::grade_windows::track_run(p, sheet_id, &run.of, (run.n, run.i), (first, &put))?;
     Ok(json!({ "first": lo, "last": hi, "whole": flow.whole }))
 }
 
 pub fn stabilize_looks(
     p: &Project,
+    sheet_id: &SheetId,
     request: &Request,
     playhead: Option<i64>,
 ) -> Vec<StabilizeLook> {
-    let plan = stabilize_plan(p, request, playhead).ok();
+    let plan = stabilize_plan(p, sheet_id, request, playhead).ok();
     plan.map(|s| (s.media, s.plan, s.look))
         .into_iter()
         .collect()
@@ -945,6 +1010,7 @@ pub(super) fn reframe_shape(p: &Project, c: &Clip, media: &Media) -> vidcut_plan
 
 pub(super) fn reframe_reference(
     p: &Project,
+    sheet_id: &SheetId,
     c: &Clip,
     (shape, frames): (&vidcut_plan::reframe::Shape, &[vidcut_plan::reframe::Frame]),
     area: &vidcut_project::speech::ReframeBox,
@@ -985,12 +1051,13 @@ pub(super) fn reframe_reference(
         point: None,
         from: None,
     };
-    let plan = Box::new(vidcut_plan::render::own_picture(p, c.id)?);
+    let plan = Box::new(vidcut_plan::render::own_picture(p, sheet_id, c.id)?);
     Ok(Follows::Reference { plan, follow, base })
 }
 
 pub(super) fn reframe_plans(
     p: &Project,
+    sheet_id: &SheetId,
     request: &Request,
     playhead: Option<i64>,
 ) -> Result<Vec<ReframePlan>> {
@@ -1027,7 +1094,7 @@ pub(super) fn reframe_plans(
         }
         None => {}
     }
-    let mut ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+    let mut ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
     let mut seen = HashSet::new();
     ids.retain(|id| seen.insert(*id));
     if reference.is_some() && ids.len() != 1 {
@@ -1037,19 +1104,19 @@ pub(super) fn reframe_plans(
     }
     let mut out = Vec::new();
     for id in ids {
-        let media = lookup::picture::reframable(p, id)?;
+        let media = lookup::picture::reframable(p, sheet_id, id)?;
         let c = p
-            .clip(id)
+            .clip(sheet_id, id)
             .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
         let (files, frames) = reframe_frames(p, c);
         let shape = reframe_shape(p, c, &media);
         let follows = match reference {
             Some(area) => {
                 let at = match at {
-                    Some(t) => resolve(p, t, playhead)?,
+                    Some(t) => resolve(p, sheet_id, t, playhead)?,
                     None => need(playhead, "at")?,
                 };
-                reframe_reference(p, c, (&shape, &frames), area, at)?
+                reframe_reference(p, sheet_id, c, (&shape, &frames), area, at)?
             }
             None => {
                 let (span, rate) = ops::motion::file_frames(p, c);
@@ -1136,8 +1203,13 @@ pub enum ReframeLook {
     Track(Box<TrackLook>),
 }
 
-pub fn reframe_looks(p: &Project, request: &Request, playhead: Option<i64>) -> Vec<ReframeLook> {
-    let plans = reframe_plans(p, request, playhead).unwrap_or_default();
+pub fn reframe_looks(
+    p: &Project,
+    sheet_id: &SheetId,
+    request: &Request,
+    playhead: Option<i64>,
+) -> Vec<ReframeLook> {
+    let plans = reframe_plans(p, sheet_id, request, playhead).unwrap_or_default();
     plans
         .into_iter()
         .map(|r| match r.follows {

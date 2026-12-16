@@ -1,5 +1,6 @@
 use crate::bridge;
 use std::f64::consts::TAU;
+use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Color32, CursorIcon, PointerButton, Pos2, Response, Shape, Stroke, Vec2};
 use vidcut_commands::{GradePalette, Page};
@@ -1034,6 +1035,7 @@ fn with_points(grade: &Grade, n: u32, at: (i64, usize), points: Vec<CurvePoint>)
 impl Workspace {
     pub(crate) fn window_controls(
         &mut self,
+        sheet_id: &SheetId,
         ui: &egui::Ui,
         resp: &Response,
         picture: egui::Rect,
@@ -1046,7 +1048,7 @@ impl Workspace {
             self.color.window_points = None;
             return false;
         }
-        let Some((of, _, stored)) = self.grade_shown() else {
+        let Some((of, _, stored)) = self.grade_shown(sheet_id) else {
             return true;
         };
         let Some(n) = self.color.current_grade_node(&stored) else {
@@ -1056,10 +1058,10 @@ impl Workspace {
         let Some(node) = grade.node(n) else {
             return true;
         };
-        let Some(base) = self.window_framing(&of, picture) else {
+        let Some(base) = self.window_framing(sheet_id, &of, picture) else {
             return true;
         };
-        let keyed = self.grade_frame(&of);
+        let keyed = self.grade_frame(sheet_id, &of);
         let placed = placed_windows(node, keyed);
         let windows: Vec<GradeWindow> = placed.iter().map(|(w, _)| w.bounded()).collect();
         let locked = node.locked;
@@ -1085,8 +1087,8 @@ impl Workspace {
             .filter(|(_, w)| w.on)
             .map(|(index, w)| {
                 let followed = shared.as_deref().and_then(|p| {
-                    let clip = of.clip().and_then(|id| p.clip(id));
-                    bridge::ask().window_follow(p, clip, w, playhead)
+                    let clip = of.clip().and_then(|id| p.clip(sheet_id, id));
+                    bridge::ask().window_follow(p, sheet_id, clip, w, playhead)
                 });
                 let framing =
                     base.tracked(followed.or_else(|| w.track.as_ref().and_then(|t| t.at(keyed))));
@@ -1244,7 +1246,7 @@ impl Workspace {
                         node: n,
                         index: current,
                     });
-                    self.hold_grade(&of, n, next.clone());
+                    self.hold_grade(sheet_id, &of, n, next.clone());
                     (current, Grip::Pull(made), next)
                 }
                 None => (current, Grip::Move, grade.clone()),
@@ -1291,7 +1293,7 @@ impl Workspace {
                 })
             });
             if let Some(next) = next {
-                self.hold_grade(&of, n, next);
+                self.hold_grade(sheet_id, &of, n, next);
             }
             if let Some(band) = band {
                 let bound = ordered([framing.window(band.min), framing.window(band.max)]);
@@ -1314,8 +1316,16 @@ impl Workspace {
         }
         if let Some(p) = clicked.filter(|p| on_picks(*p).is_none()) {
             match adding {
-                true => self.curve_click(&of, n, (&grade, current), (own(p), p, &framing)),
-                false => self.window_click(&of, n, (&grade, current, locked), (&seen, p, &framing)),
+                true => {
+                    self.curve_click(sheet_id, &of, n, (&grade, current), (own(p), p, &framing))
+                }
+                false => self.window_click(
+                    sheet_id,
+                    &of,
+                    n,
+                    (&grade, current, locked),
+                    (&seen, p, &framing),
+                ),
             }
             if adding && self.color.window_drawing.is_none() {
                 ui.ctx().request_repaint();
@@ -1347,7 +1357,12 @@ impl Workspace {
             let mut next = points.clone();
             next[i] = [t[1]; 3];
             self.color.window = index;
-            self.hold_grade(&of, n, with_points(&grade, n, (keyed, index), next));
+            self.hold_grade(
+                sheet_id,
+                &of,
+                n,
+                with_points(&grade, n, (keyed, index), next),
+            );
         }
         if resp.clicked_by(PointerButton::Middle)
             && !locked
@@ -1381,11 +1396,11 @@ impl Workspace {
             if removed {
                 self.color.window = index;
                 self.color.window_points = None;
-                self.hold_grade(&of, n, next);
+                self.hold_grade(sheet_id, &of, n, next);
             }
         }
         if self.color.grade_unsent() {
-            self.sync_picture_preview();
+            self.sync_picture_preview(sheet_id);
             if !ui.input(|i| i.pointer.any_down()) {
                 ui.ctx().request_repaint();
             }
@@ -1393,14 +1408,14 @@ impl Workspace {
         true
     }
 
-    pub(super) fn delete_window_points(&mut self) -> bool {
+    pub(super) fn delete_window_points(&mut self, sheet_id: &SheetId) -> bool {
         if !on_palette(self.color.palette) {
             return false;
         }
         let Some(pick) = self.color.window_points.take() else {
             return false;
         };
-        let Some((of, _, stored)) = self.grade_shown() else {
+        let Some((of, _, stored)) = self.grade_shown(sheet_id) else {
             return false;
         };
         let n = pick.node;
@@ -1414,7 +1429,7 @@ impl Workspace {
         if node.locked {
             return true;
         }
-        let keyed = self.grade_frame(&of);
+        let keyed = self.grade_frame(sheet_id, &of);
         let mut gone = pick.points;
         gone.sort_unstable_by(|a, b| b.cmp(a));
         gone.dedup();
@@ -1440,19 +1455,20 @@ impl Workspace {
             }
         });
         if removed {
-            self.hold_grade(&of, n, next);
+            self.hold_grade(sheet_id, &of, n, next);
         }
         removed
     }
 
     fn curve_click(
         &mut self,
+        sheet_id: &SheetId,
         of: &GradeOf,
         n: u32,
         (grade, current): (&Grade, usize),
         (hit, p, framing): (Option<(usize, Grip)>, Pos2, &Framing),
     ) {
-        let keyed = self.grade_frame(of);
+        let keyed = self.grade_frame(sheet_id, of);
         let Some((w, _)) =
             (grade.node(n)).and_then(|d| placed_windows(d, keyed).into_iter().nth(current))
         else {
@@ -1476,20 +1492,26 @@ impl Workspace {
                     node: n,
                     index: current,
                 });
-                self.hold_grade(of, n, with_points(grade, n, (keyed, current), next));
+                self.hold_grade(
+                    sheet_id,
+                    of,
+                    n,
+                    with_points(grade, n, (keyed, current), next),
+                );
             }
         }
     }
 
     fn window_click(
         &mut self,
+        sheet_id: &SheetId,
         of: &GradeOf,
         n: u32,
         (grade, current, locked): (&Grade, usize, bool),
         (seen, p, framing): (&[Seen], Pos2, &Framing),
     ) {
         let frame = framing.frame;
-        let keyed = self.grade_frame(of);
+        let keyed = self.grade_frame(sheet_id, of);
         let windows: Vec<GradeWindow> = (grade.node(n))
             .map_or_else(Vec::new, |d| placed_windows(d, keyed))
             .into_iter()
@@ -1516,7 +1538,7 @@ impl Workspace {
                                 points.insert(i + 1, point);
                             }
                         });
-                        self.hold_grade(of, n, next);
+                        self.hold_grade(sheet_id, of, n, next);
                         return;
                     }
                 }
@@ -1524,7 +1546,12 @@ impl Workspace {
                     if let Some(at) = curve_split(controls, framing, p)
                         && let Some(next) = curve_inserted(w, &s.shaped, frame, at)
                     {
-                        self.hold_grade(of, n, with_shape(grade, n, (keyed, s.index), next));
+                        self.hold_grade(
+                            sheet_id,
+                            of,
+                            n,
+                            with_shape(grade, n, (keyed, s.index), next),
+                        );
                         return;
                     }
                 }

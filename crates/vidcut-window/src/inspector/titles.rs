@@ -5,6 +5,7 @@ use vidcut_commands::Page;
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::keyframes::{PictureValue, ease_of, eases};
 use vidcut_project::looks::{LookKind, Styled, TitleLook};
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     Clip, ClipId, Ease, EffectValue, KeyParam, Keyframe, LowerThirdLine, Title, TitleAlign,
     TitleAnchor, TitleCase, TitleKind, TitleLine, TitlePart,
@@ -492,8 +493,12 @@ fn commands(d: &TitleDialog, sends: Vec<Value>) -> Vec<Value> {
 }
 
 impl Workspace {
-    fn title_changes(&self, d: &TitleDialog) -> Option<(ClipId, Vec<Value>, Title)> {
-        let c = self.project()?.clip(d.clip)?;
+    fn title_changes(
+        &self,
+        sheet_id: &SheetId,
+        d: &TitleDialog,
+    ) -> Option<(ClipId, Vec<Value>, Title)> {
+        let c = self.project()?.clip(sheet_id, d.clip)?;
         let stored = sampled_at(c, c.title()?, d.at);
         let t = title_of(d, &stored).ok()?;
         let sends = commands(d, changes(d.clip, &t, &stored, d.at));
@@ -659,16 +664,16 @@ impl Workspace {
         self.inspector.adding_title = Some(Ask::send(&self.live, ctx, "titles.add", params));
     }
 
-    pub(crate) fn open_title(&mut self, id: ClipId) {
-        self.show_title(id, true);
+    pub(crate) fn open_title(&mut self, sheet_id: &SheetId, id: ClipId) {
+        self.show_title(sheet_id, id, true);
     }
 
-    pub(crate) fn show_title(&mut self, id: ClipId, focus: bool) {
+    pub(crate) fn show_title(&mut self, sheet_id: &SheetId, id: ClipId, focus: bool) {
         self.open_inspector();
-        self.inspect_title(id, focus);
+        self.inspect_title(sheet_id, id, focus);
     }
 
-    pub(crate) fn retype_title(&mut self, text: String) {
+    pub(crate) fn retype_title(&mut self, sheet_id: &SheetId, text: String) {
         let Some(mut d) = self.inspector.title_dialog.take() else {
             return;
         };
@@ -677,7 +682,7 @@ impl Workspace {
         d.typed = true;
         let stored = self
             .project()
-            .and_then(|p| p.clip(d.clip))
+            .and_then(|p| p.clip(sheet_id, d.clip))
             .and_then(|c| Some(sampled_at(c, c.title()?, d.at)));
         if let Some(s) = stored {
             d.shown = title_of(&d, &s).ok().filter(|t| *t != s);
@@ -685,21 +690,21 @@ impl Workspace {
         self.inspector.title_dialog = Some(d);
     }
 
-    pub(super) fn inspect_title(&mut self, id: ClipId, focus: bool) {
+    pub(super) fn inspect_title(&mut self, sheet_id: &SheetId, id: ClipId, focus: bool) {
         if self.inspector.pinned.is_some_and(|p| p != id) {
             return;
         }
-        self.close_cue_form();
+        self.close_cue_form(sheet_id);
         self.close_track_form();
-        self.inspector_saw_selection();
+        self.inspector_saw_selection(sheet_id);
         if let Some(d) = &mut self.inspector.title_dialog
             && d.clip == id
         {
             d.focus |= focus;
             return;
         }
-        self.close_title_form();
-        let found = self.stored_title(id);
+        self.close_title_form(sheet_id);
+        let found = self.stored_title(sheet_id, id);
         self.inspector.looks.reread();
         let size = self.project().map_or([1.0, 1.0], |p| {
             [f64::from(p.width()), f64::from(p.height())]
@@ -709,26 +714,26 @@ impl Workspace {
         self.inspector.title_dialog = Some(d);
     }
 
-    pub(crate) fn close_title_form(&mut self) {
+    pub(crate) fn close_title_form(&mut self, sheet_id: &SheetId) {
         if let Some((clip, sends, t)) = self
             .inspector
             .title_dialog
             .take()
             .filter(|d| d.dirty)
-            .and_then(|d| self.title_changes(&d))
+            .and_then(|d| self.title_changes(sheet_id, &d))
         {
             self.send_title(sends);
-            self.title_landing(clip, &t);
+            self.title_landing(sheet_id, clip, &t);
         }
     }
 
-    pub(crate) fn commit_title_form(&mut self, passed: Vec<String>) {
+    pub(crate) fn commit_title_form(&mut self, sheet_id: &SheetId, passed: Vec<String>) {
         let Some(mut d) = self.inspector.title_dialog.take() else {
             return;
         };
         let stored = self
             .project()
-            .and_then(|p| p.clip(d.clip))
+            .and_then(|p| p.clip(sheet_id, d.clip))
             .and_then(|c| Some(sampled_at(c, c.title()?, d.at)));
         if d.dirty
             && let Some(mut s) = stored
@@ -750,7 +755,7 @@ impl Workspace {
                 sent = true;
             }
             if sent {
-                self.title_landing(d.clip, &t);
+                self.title_landing(sheet_id, d.clip, &t);
             } else {
                 d.loaded = false;
             }
@@ -769,22 +774,22 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn title_tick(&mut self) {
+    pub(crate) fn title_tick(&mut self, sheet_id: &SheetId) {
         if let Some(result) = self.inspector.adding_title.as_ref().and_then(Ask::take) {
             self.inspector.adding_title = None;
             match result {
                 Ok(r) => {
                     if let Ok(id) = ClipId::deserialize(&r.result["clip"]) {
-                        self.open_title(id);
+                        self.open_title(sheet_id, id);
                     }
                 }
                 Err(e) => self.say(format!("Add Title: {}", e.message)),
             }
         }
-        self.sync_title_preview();
+        self.sync_title_preview(sheet_id);
     }
 
-    pub(super) fn title_form(&mut self, ui: &mut egui::Ui) -> bool {
+    pub(super) fn title_form(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) -> bool {
         let Some(mut d) = self.inspector.title_dialog.take() else {
             return false;
         };
@@ -792,9 +797,9 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return false;
         };
-        let found = p.find_clip(d.clip).and_then(|(t, c)| {
-            let clip = p.tracks().at(t).clips.at(c);
-            Some((p.tracks().at(t), clip, clip.title()?))
+        let found = p.find_clip(sheet_id, d.clip).and_then(|(t, c)| {
+            let clip = p.tracks(sheet_id).at(t).clips.at(c);
+            Some((p.tracks(sheet_id).at(t), clip, clip.title()?))
         });
         let position = self.snap.timeline.position;
         if !d.dirty {
@@ -1101,7 +1106,7 @@ impl Workspace {
                         d.loaded = false;
                     } else {
                         self.send_title(sends);
-                        self.title_landing(d.clip, &t);
+                        self.title_landing(sheet_id, d.clip, &t);
                     }
                     d.dirty = false;
                     d.error.clear();
@@ -1140,7 +1145,7 @@ impl Workspace {
             }
         }
         self.inspector.title_dialog = Some(d);
-        self.sync_title_preview();
+        self.sync_title_preview(sheet_id);
         true
     }
 }

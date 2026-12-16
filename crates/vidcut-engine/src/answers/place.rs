@@ -3,6 +3,7 @@ use vidcut_bridge::{Place, Places};
 use vidcut_plan::place::{Mixes, Placing};
 use vidcut_plan::render::{self, Placed, VideoPiece};
 use vidcut_project::keyframes::PictureValue;
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     Clip, ClipScaling, DynamicZoom, Grade, GradeWindow, Picture, Project, ZoomBox,
 };
@@ -24,7 +25,7 @@ struct Spot<'a> {
 }
 
 impl<'a> Spot<'a> {
-    fn new(p: &Project, c: &'a Clip, shown: &Picture, at: i64) -> Self {
+    fn new(p: &Project, sheet_id: &SheetId, c: &'a Clip, shown: &Picture, at: i64) -> Self {
         let size = (f64::from(p.width()), f64::from(p.height()));
         let fit = mapped_content(p, c, shown.scaling, size);
         let pixels = pixels_of(p, c.media().unwrap_or_default(), size);
@@ -38,13 +39,13 @@ impl<'a> Spot<'a> {
                 rect: fit,
                 grid: pixels,
             },
-            follow: render::follow_for(p, c, shown.follow.as_ref(), at),
+            follow: render::follow_for(p, sheet_id, c, shown.follow.as_ref(), at),
         }
     }
 
-    fn mixed(p: &Project, c: &'a Clip, shown: &Picture, at: i64) -> Self {
-        let mut spot = Self::new(p, c, shown, at);
-        if let Some(extent) = mixed_extent(p, c, at, spot.size) {
+    fn mixed(p: &Project, sheet_id: &SheetId, c: &'a Clip, shown: &Picture, at: i64) -> Self {
+        let mut spot = Self::new(p, sheet_id, c, shown, at);
+        if let Some(extent) = mixed_extent(p, sheet_id, c, at, spot.size) {
             spot.extent = extent;
         }
         spot
@@ -102,13 +103,19 @@ fn pixels_of(p: &Project, media: &str, frame: (f64, f64)) -> (f64, f64) {
         .map_or(frame, |v| upright_pixels((v.width, v.height), v.rotation))
 }
 
-fn mixed_extent(p: &Project, c: &Clip, at: i64, frame: (f64, f64)) -> Option<Extent> {
+fn mixed_extent(
+    p: &Project,
+    sheet_id: &SheetId,
+    c: &Clip,
+    at: i64,
+    frame: (f64, f64),
+) -> Option<Extent> {
     p.clip_played(c)?;
     let own = |media: &str| Extent {
         rect: content(p, media, frame),
         grid: pixels_of(p, media, frame),
     };
-    let video = render::video_span(p, at, at + 1).ok()?;
+    let video = render::video_span(p, sheet_id, at, at + 1).ok()?;
     let piece = video.first()?;
     let chains: Vec<(&[Placed], Extent)> = piece
         .layers()
@@ -131,8 +138,15 @@ fn mixed_extent(p: &Project, c: &Clip, at: i64, frame: (f64, f64)) -> Option<Ext
 }
 
 impl Places for Answers {
-    fn effect_frame(&self, p: &Project, c: &Clip, shown: Picture, at: i64) -> OnFrame {
-        let spot = Spot::mixed(p, c, &shown, at);
+    fn effect_frame(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        c: &Clip,
+        shown: Picture,
+        at: i64,
+    ) -> OnFrame {
+        let spot = Spot::mixed(p, sheet_id, c, &shown, at);
         let placed = spot.placed(Picture {
             effects: Vec::new(),
             composition: None,
@@ -143,8 +157,8 @@ impl Places for Answers {
         spot.placing(&placed.for_effects()).on
     }
 
-    fn place(&self, p: &Project, c: &Clip, shown: &Picture, at: i64) -> Place {
-        let spot = Spot::mixed(p, c, shown, at);
+    fn place(&self, p: &Project, sheet_id: &SheetId, c: &Clip, shown: &Picture, at: i64) -> Place {
+        let spot = Spot::mixed(p, sheet_id, c, shown, at);
         let placed = spot.placed(shown.clone());
         let mut unzoomed = Picture {
             zoom: None,
@@ -180,13 +194,19 @@ impl Places for Answers {
         }
     }
 
-    fn grade_windows(&self, p: &Project, clip: Option<&Clip>, at: i64) -> [f64; 8] {
+    fn grade_windows(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        clip: Option<&Clip>,
+        at: i64,
+    ) -> [f64; 8] {
         let size = (f64::from(p.width()), f64::from(p.height()));
         let Some(c) = clip else {
             return frame_back(size);
         };
         let shown = c.picture.as_deref().cloned().unwrap_or_default();
-        let spot = Spot::new(p, c, &shown, at);
+        let spot = Spot::new(p, sheet_id, c, &shown, at);
         let placed = spot.placed(shown);
         window_back(
             &spot.placing(&placed.for_effects()).level.back,
@@ -198,25 +218,33 @@ impl Places for Answers {
     fn window_follow(
         &self,
         p: &Project,
+        sheet_id: &SheetId,
         clip: Option<&Clip>,
         w: &GradeWindow,
         at: i64,
     ) -> Option<[f64; 9]> {
-        render::window_follow_matrix(p, clip, w, at)
+        render::window_follow_matrix(p, sheet_id, clip, w, at)
     }
 
-    fn settle_picture(&self, p: &Project, clip: &Clip, pic: &mut Picture, at: i64) {
+    fn settle_picture(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        clip: &Clip,
+        pic: &mut Picture,
+        at: i64,
+    ) {
         let mut c = clip.clone();
         c.picture = Some(pic.clone().into());
-        let follow = render::follow_for(p, &c, pic.follow.as_ref(), at);
+        let follow = render::follow_for(p, sheet_id, &c, pic.follow.as_ref(), at);
         let (key, target) = (c.content_at(at), Some((&c, follow.as_ref())));
         for g in [pic.grade.as_mut(), pic.pre_clip_grade.as_mut()] {
             let Some(g) = g else { continue };
-            render::resolve_grade_follows(p, g, (at, at + 1), key, target);
+            render::resolve_grade_follows(p, sheet_id, g, (at, at + 1), key, target);
         }
     }
 
-    fn settle_grade(&self, p: &Project, g: &mut Grade, at: i64) {
-        render::resolve_grade_follows(p, g, (at, at + 1), at, None);
+    fn settle_grade(&self, p: &Project, sheet_id: &SheetId, g: &mut Grade, at: i64) {
+        render::resolve_grade_follows(p, sheet_id, g, (at, at + 1), at, None);
     }
 }

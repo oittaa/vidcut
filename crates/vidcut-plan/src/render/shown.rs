@@ -87,7 +87,8 @@ mod tests {
 
     #[test]
     fn a_range_start_color_or_field_change_changes_every_frame() {
-        let mut base = flatten_video(&Project::new(Settings::default()), 0, 48).unwrap();
+        let p = Project::new(Settings::default());
+        let mut base = flatten_video(&p, &p.open_sheet(), 0, 48).unwrap();
         base.video = vec![VideoPiece::black(48)];
         let same = |change: &dyn Fn(&mut RenderPlan)| {
             let mut changed = base.clone();

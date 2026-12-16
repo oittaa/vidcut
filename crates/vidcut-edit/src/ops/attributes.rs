@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use vidcut_project::model::SheetId;
 
 use vidcut_commands::{ClipAttribute, KeyTiming, PasteKeyTiming};
 use vidcut_project::error::{Error, Result};
@@ -55,11 +56,11 @@ fn heard(from: &[Clip]) -> Option<&Clip> {
     from.iter().find(|c| c.audio.is_some())
 }
 
-fn with_sounds(p: &Project, ids: &[ClipId]) -> Vec<ClipId> {
+fn with_sounds(p: &Project, sheet_id: &SheetId, ids: &[ClipId]) -> Vec<ClipId> {
     let mut all = ids.to_vec();
     let held: HashSet<ClipId> = ids.iter().copied().collect();
     let mut seen = HashSet::new();
-    let sounds = linked::sounds(p, ids).into_iter();
+    let sounds = linked::sounds(p, sheet_id, ids).into_iter();
     all.extend(sounds.filter(|&id| !held.contains(&id) && seen.insert(id)));
     all
 }
@@ -207,6 +208,7 @@ fn baked_picture(p: &Project, from: &Clip) -> Picture {
 
 fn put(
     p: &Project,
+    sheet_id: &SheetId,
     ti: usize,
     from: &[Clip],
     to: &mut Clip,
@@ -222,7 +224,7 @@ fn put(
         _ => from.0.picture.as_deref().cloned().unwrap_or_default(),
     };
     moved.renumber(&Pasted::between(from.0, to, timing));
-    let shows = takes(p, ti, to).is_ok();
+    let shows = takes(p, sheet_id, ti, to).is_ok();
     let made = shows && !to.generates();
     let rate = (to.media().is_none())
         .then(|| FileClock::of(p, from.0).rates.map(|[_, file]| file))
@@ -298,7 +300,7 @@ fn put(
                     A::AudioEffects => {
                         sound.compressor.clone_from(&had.compressor);
                         sound.noise_reduction.clone_from(&had.noise_reduction);
-                        if p.tracks().at(ti).format.channels()
+                        if p.tracks(sheet_id).at(ti).format.channels()
                             <= vidcut_project::reverb::MOST_CHANNELS
                         {
                             sound.reverb = had.reverb;
@@ -313,9 +315,9 @@ fn put(
     }
 }
 
-fn cleared(p: &Project, ti: usize, to: &mut Clip, attributes: &[A]) {
+fn cleared(p: &Project, sheet_id: &SheetId, ti: usize, to: &mut Clip, attributes: &[A]) {
     let usual = Picture::default();
-    let shows = takes(p, ti, to).is_ok();
+    let shows = takes(p, sheet_id, ti, to).is_ok();
     let both_zooms = attributes.contains(&A::ZoomX) && attributes.contains(&A::ZoomY);
     for &attribute in attributes {
         if picture_only(attribute) && !shows {
@@ -360,9 +362,15 @@ fn cleared(p: &Project, ti: usize, to: &mut Clip, attributes: &[A]) {
     }
 }
 
-fn speeds(p: &mut Project, ids: &[ClipId], speed: f64, ripple: bool) -> Result<()> {
+fn speeds(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    ids: &[ClipId],
+    speed: f64,
+    ripple: bool,
+) -> Result<()> {
     let takers: Vec<ClipId> = (ids.iter().copied())
-        .filter(|&id| p.clip(id).is_some_and(Clip::takes_speed))
+        .filter(|&id| p.clip(sheet_id, id).is_some_and(Clip::takes_speed))
         .collect();
     match takers.is_empty() {
         true => Ok(()),
@@ -371,24 +379,31 @@ fn speeds(p: &mut Project, ids: &[ClipId], speed: f64, ripple: bool) -> Result<(
                 true => super::Refit::Ripple,
                 false => super::Refit::Keep,
             };
-            super::change_speed(p, &takers, speed, (fit, None), KeyTiming::Maintain)
+            super::change_speed(
+                p,
+                sheet_id,
+                &takers,
+                speed,
+                (fit, None),
+                KeyTiming::Maintain,
+            )
         }
     }
 }
 
-fn save(p: &mut Project, ti: usize, ci: usize, mut c: Clip) -> Result<()> {
+fn save(p: &mut Project, sheet_id: &SheetId, ti: usize, ci: usize, mut c: Clip) -> Result<()> {
     c.picture = match &c.picture {
         Some(x) => super::picture::checked(x)?,
         None => None,
     };
-    *p.tracks_mut().clip_mut(ti, ci) = c;
+    *p.tracks_mut(sheet_id).clip_mut(ti, ci) = c;
     Ok(())
 }
 
-fn set_flags(p: &mut Project, ids: &[ClipId], flags: &[String]) {
+fn set_flags(p: &mut Project, sheet_id: &SheetId, ids: &[ClipId], flags: &[String]) {
     let media_ids: HashSet<String> = ids
         .iter()
-        .filter_map(|&id| p.clip(id)?.media().map(String::from))
+        .filter_map(|&id| p.clip(sheet_id, id)?.media().map(String::from))
         .collect();
     p.media.each(
         |m| !m.removed && media_ids.contains(&m.id),
@@ -408,8 +423,10 @@ fn normalize_flags(raw: &[String]) -> Result<Vec<String>> {
     Ok(out)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn paste_with_flags(
     p: &mut Project,
+    sheet_id: &SheetId,
     from: &[Clip],
     ids: &[ClipId],
     attributes: &[ClipAttribute],
@@ -436,39 +453,40 @@ pub fn paste_with_flags(
         .flatten();
     let norm_flags = src_flags.as_deref().map(normalize_flags).transpose()?;
     if attributes.contains(&A::Speed) && first.takes_speed() {
-        super::speed::paste(p, first, ids, timing, ripple)?;
+        super::speed::paste(p, sheet_id, first, ids, timing, ripple)?;
     }
-    let targets = with_sounds(p, ids);
+    let targets = with_sounds(p, sheet_id, ids);
     for &id in &targets {
-        let (ti, ci) = locate(p, id)?;
-        let mut c = p.tracks().at(ti).clips[ci].clone();
-        put(p, ti, from, &mut c, attributes, timing);
-        save(p, ti, ci, c)?;
+        let (ti, ci) = locate(p, sheet_id, id)?;
+        let mut c = p.tracks(sheet_id).at(ti).clips[ci].clone();
+        put(p, sheet_id, ti, from, &mut c, attributes, timing);
+        save(p, sheet_id, ti, ci, c)?;
     }
     if let Some(flags) = norm_flags {
-        set_flags(p, &targets, &flags);
+        set_flags(p, sheet_id, &targets, &flags);
     }
     Ok(())
 }
 
 pub fn remove(
     p: &mut Project,
+    sheet_id: &SheetId,
     ids: &[ClipId],
     attributes: &[ClipAttribute],
     ripple: bool,
 ) -> Result<()> {
     if attributes.contains(&A::Speed) {
-        speeds(p, ids, 1.0, ripple)?;
+        speeds(p, sheet_id, ids, 1.0, ripple)?;
     }
-    let targets = with_sounds(p, ids);
+    let targets = with_sounds(p, sheet_id, ids);
     for &id in &targets {
-        let (ti, ci) = locate(p, id)?;
-        let mut c = p.tracks().at(ti).clips[ci].clone();
-        cleared(p, ti, &mut c, attributes);
-        save(p, ti, ci, c)?;
+        let (ti, ci) = locate(p, sheet_id, id)?;
+        let mut c = p.tracks(sheet_id).at(ti).clips[ci].clone();
+        cleared(p, sheet_id, ti, &mut c, attributes);
+        save(p, sheet_id, ti, ci, c)?;
     }
     if attributes.contains(&A::Flags) {
-        set_flags(p, &targets, &[]);
+        set_flags(p, sheet_id, &targets, &[]);
     }
     Ok(())
 }

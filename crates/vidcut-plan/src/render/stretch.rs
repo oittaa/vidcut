@@ -1,4 +1,5 @@
 use vidcut_project::error::{Error, Result};
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{Grade, Project};
 
 use super::follow::resolve_grade_follows;
@@ -19,7 +20,7 @@ pub fn block_of(frame: i64) -> i64 {
     frame.div_euclid(BLOCK)
 }
 
-pub fn stretch(p: &Project, end: i64, frame: i64) -> Result<Stretch> {
+pub fn stretch(p: &Project, sheet_id: &SheetId, end: i64, frame: i64) -> Result<Stretch> {
     if frame < 0 || frame >= end {
         return Err(Error::invalid(format!("nothing to render at {frame}")));
     }
@@ -28,7 +29,7 @@ pub fn stretch(p: &Project, end: i64, frame: i64) -> Result<Stretch> {
     let mut more = BLOCK / 4;
     loop {
         let wide = ((first - more).max(0), (last + more).min(end));
-        if let Some(found) = between_cuts(p, (first, last), wide, end)? {
+        if let Some(found) = between_cuts(p, sheet_id, (first, last), wide, end)? {
             return Ok(found);
         }
         more *= 2;
@@ -37,19 +38,20 @@ pub fn stretch(p: &Project, end: i64, frame: i64) -> Result<Stretch> {
 
 fn between_cuts(
     p: &Project,
+    sheet_id: &SheetId,
     (first, last): (i64, i64),
     (a, b): (i64, i64),
     end: i64,
 ) -> Result<Option<Stretch>> {
-    with_near(p, (a, b), |p| {
-        with_expanded(p, |p, within| {
-            let lanes = lanes_of(p, within);
+    with_near(p, sheet_id, (a, b), |p| {
+        with_expanded(p, sheet_id, |p, within| {
+            let lanes = lanes_of(p, sheet_id, within);
             let cuts = cuts_of(p, &lanes, (a, b));
             let inner = &cuts[usize::from(a > 0)..cuts.len() - usize::from(b < end)];
             if inner.len() < 2 {
                 return Ok(None);
             }
-            let mut pieces = pieces_between((p, within), &lanes, p.height(), inner)?;
+            let mut pieces = pieces_between(sheet_id, (p, within), &lanes, p.height(), inner)?;
             let mut starts = vec![inner[0]];
             starts.extend(pieces.iter().scan(inner[0], |at, piece| {
                 *at += piece.frames();
@@ -65,7 +67,7 @@ fn between_cuts(
             pieces.drain(..from);
             let span = (starts[from], starts[to]);
             let grade = p.timeline_grade().cloned().map(|mut g| {
-                resolve_grade_follows(p, &mut g, span, span.0, None);
+                resolve_grade_follows(p, sheet_id, &mut g, span, span.0, None);
                 g
             });
             Ok(Some(Stretch {

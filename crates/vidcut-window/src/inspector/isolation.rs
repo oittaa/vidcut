@@ -4,6 +4,7 @@ use eframe::egui;
 use serde_json::json;
 use vidcut_project::catalog::DPDFNET_ONNX;
 use vidcut_project::model::ClipId;
+use vidcut_project::model::SheetId;
 use vidcut_project::{Project, catalog};
 
 use crate::number::Number;
@@ -31,9 +32,9 @@ impl Change {
     }
 }
 
-pub(crate) fn heard(p: &Project, clip: ClipId) -> Option<Option<f64>> {
-    let (ti, ci) = p.find_clip(clip)?;
-    let t = p.tracks().at(ti);
+pub(crate) fn heard(p: &Project, sheet_id: &SheetId, clip: ClipId) -> Option<Option<f64>> {
+    let (ti, ci) = p.find_clip(sheet_id, clip)?;
+    let t = p.tracks(sheet_id).at(ti);
     let audio = t.clips.at(ci).audio.as_ref()?;
     Some(
         audio
@@ -51,7 +52,7 @@ pub(super) struct IsolationUi {
 }
 
 impl Workspace {
-    pub(crate) fn isolate(&mut self, on: Isolate, change: Change) {
+    pub(crate) fn isolate(&mut self, sheet_id: &SheetId, on: Isolate, change: Change) {
         let on = match on {
             Isolate::Clips(clips) => {
                 let heard: Vec<ClipId> = self
@@ -59,7 +60,7 @@ impl Workspace {
                     .map(|p| {
                         clips
                             .into_iter()
-                            .filter(|&id| p.clip(id).is_some_and(|c| c.audio.is_some()))
+                            .filter(|&id| p.clip(sheet_id, id).is_some_and(|c| c.audio.is_some()))
                             .collect()
                     })
                     .unwrap_or_default();
@@ -106,6 +107,7 @@ impl Workspace {
 
     pub(crate) fn isolation_controls(
         &mut self,
+        sheet_id: &SheetId,
         ui: &mut egui::Ui,
         on: Isolate,
         amount: Option<f64>,
@@ -114,13 +116,13 @@ impl Workspace {
         let mut checked = amount.is_some();
         let toggled = ui.checkbox(&mut checked, label).clicked();
         if toggled {
-            self.isolate(on.clone(), Change::Switch(checked));
+            self.isolate(sheet_id, on.clone(), Change::Switch(checked));
         }
         if let Some(stored) = amount {
             if !bridge::ask().missing(Model::Isolation).is_empty() {
                 let size = catalog::size(DPDFNET_ONNX.bytes);
                 if ui.button(format!("Download Model ({size})")).clicked() {
-                    self.isolate(on, Change::Switch(true));
+                    self.isolate(sheet_id, on, Change::Switch(true));
                 }
                 return toggled;
             }
@@ -143,7 +145,7 @@ impl Workspace {
                 && let Some((o, v)) = self.inspector.isolation.dragging.take()
                 && v != stored
             {
-                self.isolate(o, Change::Amount(v));
+                self.isolate(sheet_id, o, Change::Amount(v));
             }
         }
         toggled

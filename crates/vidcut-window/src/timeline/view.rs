@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
 use std::time::Instant;
+use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, CursorIcon, Rect, Sense, pos2};
 use vidcut_commands::{
@@ -120,7 +121,11 @@ impl Workspace {
         }
     }
 
-    pub(super) fn check_view(&mut self, set: &TimelineOptions) -> Result<(), String> {
+    pub(super) fn check_view(
+        &mut self,
+        sheet_id: &SheetId,
+        set: &TimelineOptions,
+    ) -> Result<(), String> {
         let mut heights = [set.video_height, set.audio_height]
             .into_iter()
             .flatten()
@@ -135,14 +140,14 @@ impl Workspace {
             return Err("The waveform zoom goes from 0.25 to 8".into());
         }
         let p = self.shown_project();
-        let gone = |id: &String| p.as_ref().is_none_or(|p| p.track(id).is_none());
+        let gone = |id: &String| p.as_ref().is_none_or(|p| p.track(sheet_id, id).is_none());
         match set.track_heights.keys().find(|id| gone(id)) {
             Some(id) => Err(format!("no track {id}")),
             None => Ok(()),
         }
     }
 
-    pub(super) fn set_view_options(&mut self, set: &TimelineOptions) {
+    pub(super) fn set_view_options(&mut self, sheet_id: &SheetId, set: &TimelineOptions) {
         let o = &mut self.timeline.options;
         let before = o.clone();
         o.subtitle_tracks = set.subtitle_tracks.unwrap_or(o.subtitle_tracks);
@@ -159,10 +164,10 @@ impl Workspace {
             self.viewer.compare_offline(cmp);
         }
         if let Some(h) = set.video_height {
-            self.kind_height(TrackKind::Video, h);
+            self.kind_height(sheet_id, TrackKind::Video, h);
         }
         if let Some(h) = set.audio_height {
-            self.kind_height(TrackKind::Audio, h);
+            self.kind_height(sheet_id, TrackKind::Audio, h);
         }
         if let Some(heights) = self.heights_mut() {
             let set = set.track_heights.iter().map(|(id, h)| (id.clone(), *h));
@@ -176,7 +181,7 @@ impl Workspace {
         }
     }
 
-    fn kind_height(&mut self, kind: TrackKind, h: f32) {
+    fn kind_height(&mut self, sheet_id: &SheetId, kind: TrackKind, h: f32) {
         let p = self.shown_project();
         let Some(heights) = self.heights_mut() else {
             return;
@@ -187,13 +192,13 @@ impl Workspace {
         }
         let other = |id: &String| {
             p.as_ref()
-                .and_then(|p| p.track(id))
+                .and_then(|p| p.track(sheet_id, id))
                 .is_some_and(|t| t.kind != kind)
         };
         heights.tracks.retain(|id, _| other(id));
     }
 
-    pub(super) fn view_options_menu(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn view_options_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         let o = &mut self.timeline.options;
         let before = o.clone();
         ui.checkbox(&mut o.stacked_timelines, "Display Stacked Timelines");
@@ -257,18 +262,18 @@ impl Workspace {
             };
             let mut h = self.kind_row(kind);
             if ui.add(slider(&mut h, ROWS).text(name)).changed() {
-                self.kind_height(kind, h);
+                self.kind_height(sheet_id, kind, h);
             }
         }
     }
 
-    pub(crate) fn page_step(&mut self, forward: bool) {
+    pub(crate) fn page_step(&mut self, sheet_id: &SheetId, forward: bool) {
         let Some(width) = self.timeline.layout.as_ref().map(|l| l.lower_ruler.width()) else {
             return;
         };
         let page = f64::from(width) / self.timeline.options.ppf;
         let by = if forward { page } else { -page };
-        let end = self.shown_project().map_or(0, |p| p.end());
+        let end = self.shown_project().map_or(0, |p| p.end(sheet_id));
         let at = self.snap.timeline.position;
         let to = ((at as f64 + by).round() as i64).clamp(0, end.max(0));
         if !self.timeline.options.fixed_playhead {
@@ -277,7 +282,14 @@ impl Workspace {
         self.seek(PlayerId::Timeline, to, false);
     }
 
-    pub(super) fn track_dividers(&mut self, ui: &egui::Ui, header: Rect, rows: &Rows, p: &Project) {
+    pub(super) fn track_dividers(
+        &mut self,
+        ui: &egui::Ui,
+        header: Rect,
+        rows: &Rows,
+        p: &Project,
+        sheet_id: &SheetId,
+    ) {
         if !self.edit_rows() || self.pages.locked() {
             self.timeline.resizing = None;
             return;
@@ -288,11 +300,13 @@ impl Workspace {
         let kept = |k: &String| all.find_timeline(k).is_some() || all.compound(k).is_some();
         self.timeline.heights.retain(|k, _| kept(k));
         if let Some(heights) = self.heights_mut() {
-            heights.tracks.retain(|id, _| p.track(id).is_some());
+            heights
+                .tracks
+                .retain(|id, _| p.track(sheet_id, id).is_some());
         }
         let press = ui.input(|i| i.pointer.press_origin());
         for row in &rows.rows {
-            let Some(t) = p.track(&row.track) else {
+            let Some(t) = p.track(sheet_id, &row.track) else {
                 continue;
             };
             let top = row.rect.rect.top();
@@ -331,7 +345,13 @@ impl Workspace {
         }
     }
 
-    pub(super) fn height_wheel(&mut self, ui: &egui::Ui, p: &Project, layout: &Layout) -> bool {
+    pub(super) fn height_wheel(
+        &mut self,
+        ui: &egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
+        layout: &Layout,
+    ) -> bool {
         if !self.edit_rows() || self.pages.locked() {
             return false;
         }
@@ -349,7 +369,7 @@ impl Workspace {
         }
         let kind = pos
             .and_then(|q| layout.lower.at(q.y))
-            .and_then(|r| p.track(&r.track))
+            .and_then(|r| p.track(sheet_id, &r.track))
             .map(|t| t.kind);
         let Some(kind) = kind.filter(|_| dy != 0.0) else {
             return true;
@@ -357,7 +377,7 @@ impl Workspace {
         let now = self.kind_row(kind);
         let h = (now + dy * WHEEL_HEIGHT).clamp(LEAST_ROW, TALLEST_ROW);
         if h != now {
-            self.kind_height(kind, h);
+            self.kind_height(sheet_id, kind, h);
         }
         true
     }
@@ -367,6 +387,7 @@ impl Workspace {
         ui: &egui::Ui,
         resp: &egui::Response,
         p: &Project,
+        sheet_id: &SheetId,
         layout: &Layout,
         now: Instant,
     ) -> bool {
@@ -383,7 +404,7 @@ impl Workspace {
             )
         });
         if middle && (resp.dragged() || resp.drag_started()) {
-            self.pan(ui, resp, p, layout, now);
+            self.pan(ui, resp, p, sheet_id, layout, now);
             return true;
         }
         let ruler = layout.lower_ruler;
@@ -418,6 +439,7 @@ impl Workspace {
         ui: &egui::Ui,
         resp: &egui::Response,
         p: &Project,
+        sheet_id: &SheetId,
         layout: &Layout,
         now: Instant,
     ) {
@@ -439,14 +461,20 @@ impl Workspace {
             .timeline
             .swipe
             .map_or(self.drawn_playhead() as f64, |(f, _)| f);
-        let to = (from - f64::from(d.x) / ppf).clamp(0.0, p.end() as f64);
+        let to = (from - f64::from(d.x) / ppf).clamp(0.0, p.end(sheet_id) as f64);
         if to.round() != from.round() {
             self.seek(PlayerId::Timeline, to.round() as i64, true);
         }
         self.timeline.swipe = Some((to, now));
     }
 
-    pub(super) fn pointer_playhead(&mut self, ui: &egui::Ui, p: &Project, layout: &Layout) {
+    pub(super) fn pointer_playhead(
+        &mut self,
+        ui: &egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
+        layout: &Layout,
+    ) {
         if !self.edit_rows() || ui.ctx().egui_wants_keyboard_input() || self.asking() {
             return;
         }
@@ -464,7 +492,10 @@ impl Workspace {
         if self.timeline.drag.is_some() {
             return;
         }
-        let to = layout.lower_scale.under(q.x).clamp(0, p.end().max(0));
+        let to = layout
+            .lower_scale
+            .under(q.x)
+            .clamp(0, p.end(sheet_id).max(0));
         if to != self.snap.timeline.position {
             self.seek(PlayerId::Timeline, to, false);
         }

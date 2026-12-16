@@ -55,7 +55,7 @@ fn raw_set_reset_and_undo_update_render_plan_and_force_full_res() {
     assert_eq!(got["resolved"]["decode_quality"], "quarter");
     assert_eq!(got["resolved"]["params"]["exposure"], 1.25);
 
-    let mut plan = vidcut_plan::render::flatten(f.editor.project(), 0, 24).unwrap();
+    let mut plan = vidcut_plan::render::flatten(f.editor.project(), &f.sheet(), 0, 24).unwrap();
     let vidcut_plan::render::VideoPiece::Source { camera_raw, .. } = &plan.video[0] else {
         panic!("expected Source");
     };

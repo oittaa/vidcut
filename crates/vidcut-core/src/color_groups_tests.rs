@@ -21,7 +21,7 @@ fn four_in_two_groups() -> (Fixture, Vec<ClipId>) {
 fn groups_of(f: &Fixture, clips: &[ClipId]) -> Vec<Option<String>> {
     let p = f.editor.project();
     (clips.iter())
-        .map(|&id| p.clip(id).unwrap().color_group.clone())
+        .map(|&id| p.clip(&p.open_sheet(), id).unwrap().color_group.clone())
         .collect()
 }
 
@@ -32,7 +32,7 @@ fn group_grade(f: &Fixture, pre: bool) -> Grade {
 }
 
 fn clip_grade(f: &Fixture, id: ClipId) -> Grade {
-    let c = f.editor.project().clip(id).unwrap();
+    let c = f.editor.project().clip(&f.sheet(), id).unwrap();
     c.picture.as_ref().unwrap().grade.clone().unwrap()
 }
 
@@ -200,7 +200,7 @@ fn an_old_group_copy_of_a_shared_node_is_a_violation() {
         c.saturation = 30.0;
     }
     assert_eq!(
-        vidcut_edit::validate::violations(&p),
+        vidcut_edit::validate::violations(&p, &p.open_sheet()),
         ["color group cg1 has an old copy of shared node 1"]
     );
 }

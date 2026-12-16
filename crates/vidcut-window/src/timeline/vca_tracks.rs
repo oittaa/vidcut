@@ -1,6 +1,7 @@
 use eframe::egui::{self, Color32, Rect, RichText, Sense, Stroke, pos2, vec2};
 use serde_json::json;
 use vidcut_project::automation::Param;
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{Project, Vca};
 
 use super::automation::Lane;
@@ -21,9 +22,9 @@ pub(super) struct VcaTracksUi {
     pub(super) panel_height: Option<f32>,
 }
 
-fn member_count(p: &Project, id: &str) -> usize {
+fn member_count(p: &Project, sheet_id: &SheetId, id: &str) -> usize {
     let tracks = p
-        .tracks()
+        .tracks(sheet_id)
         .iter()
         .filter(|t| t.has_sound() && t.vca.as_deref() == Some(id))
         .count();
@@ -41,7 +42,7 @@ fn member_count(p: &Project, id: &str) -> usize {
 }
 
 impl Workspace {
-    pub(crate) fn vca_tracks_panel(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn vca_tracks_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         let Some(p) = self.project_shared() else {
             return;
         };
@@ -84,13 +85,21 @@ impl Workspace {
                     let header_rect =
                         Rect::from_min_max(row_rect.min, pos2(split, row_rect.bottom()));
                     let lane_rect = Rect::from_min_max(pos2(split, row_rect.top()), row_rect.max);
-                    self.vca_track_header(ui, &p, v, header_rect, playhead);
+                    self.vca_track_header(ui, &p, sheet_id, v, header_rect, playhead);
                     self.vca_track_lane(ui, &p, v, lane_rect, scale, playhead, playhead_color);
                 }
             });
     }
 
-    fn vca_track_header(&mut self, ui: &mut egui::Ui, p: &Project, v: &Vca, rect: Rect, now: f64) {
+    fn vca_track_header(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
+        v: &Vca,
+        rect: Rect,
+        now: f64,
+    ) {
         let id = v.id();
         let c = theme::colors();
         let painter = ui.painter();
@@ -278,7 +287,7 @@ impl Workspace {
                     self.send("vca.set", json!({ "vca": id, "automation_armed": armed }));
                 }
             } else {
-                let n = member_count(p, &id);
+                let n = member_count(p, sheet_id, &id);
                 let summary = match n {
                     1 => "1 strip".to_string(),
                     _ => format!("{n} strips"),

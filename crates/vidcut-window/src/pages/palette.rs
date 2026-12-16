@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 use std::path::Path;
 use vidcut_commands::GuiPanel;
+use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Key, Modifiers, RichText, text::LayoutJob};
 use serde_json::{Value, json};
@@ -341,7 +342,7 @@ impl Workspace {
             Some(Ask::send(&self.live, ctx, "preferences.get", json!({})));
     }
 
-    fn action_available(&self, action: Action) -> bool {
+    fn action_available(&self, sheet_id: &SheetId, action: Action) -> bool {
         if matches!(
             action,
             Action::Preferences | Action::Help | Action::CommandPalette
@@ -353,13 +354,15 @@ impl Workspace {
         }
         if matches!(action, Action::SaveToRegister) {
             return self.desk.page != Page::Export
-                && (!self.snap.selection.clips.is_empty() || self.valid_pinned_clip().is_some());
+                && (!self.snap.selection.clips.is_empty()
+                    || self.valid_pinned_clip(sheet_id).is_some());
         }
         if matches!(action, Action::PasteFromRegister) {
             return self.desk.page != Page::Export && !self.snap.selection.clips.is_empty();
         }
         if matches!(action, Action::PinInspector) {
-            return self.valid_pinned_clip().is_some() || !self.snap.selection.clips.is_empty();
+            return self.valid_pinned_clip(sheet_id).is_some()
+                || !self.snap.selection.clips.is_empty();
         }
         match action.panel() {
             Panel::Color => self.desk.page == Page::Color,
@@ -370,7 +373,7 @@ impl Workspace {
         }
     }
 
-    fn build_root_entries(&self) -> Vec<PaletteEntry> {
+    fn build_root_entries(&self, sheet_id: &SheetId) -> Vec<PaletteEntry> {
         let mut out = Vec::new();
         let has_project = self.project().is_some();
         for picker in SubPicker::ALL {
@@ -387,7 +390,7 @@ impl Workspace {
                 kind: EntryKind::Picker { picker },
             });
         }
-        self.push_settings_entries(&mut out);
+        self.push_settings_entries(sheet_id, &mut out);
         let bindings = &self.snap.bindings;
         for s in SHORTCUTS {
             let Keys::Own(action, _) = s.keys else {
@@ -399,7 +402,7 @@ impl Workspace {
                 label: s.title.to_string(),
                 category: s.group.title(),
                 filter: PaletteFilter::Actions,
-                available: self.action_available(action),
+                available: self.action_available(sheet_id, action),
                 kind: EntryKind::Action {
                     action,
                     shortcut: keys.join(" / "),
@@ -410,7 +413,7 @@ impl Workspace {
         out
     }
 
-    fn push_settings_entries(&self, out: &mut Vec<PaletteEntry>) {
+    fn push_settings_entries(&self, sheet_id: &SheetId, out: &mut Vec<PaletteEntry>) {
         let tl = self.timeline.options();
         let prefs = self.pages.palette.prefs_state.as_ref();
         let toggles: Vec<(&str, &str, bool, &str, Value, bool)> = vec![
@@ -423,7 +426,7 @@ impl Workspace {
                 true,
             ),
             {
-                let pinned = self.valid_pinned_clip().is_some();
+                let pinned = self.valid_pinned_clip(sheet_id).is_some();
                 (
                     "set:pin_inspector",
                     "Pin Inspector",
@@ -822,11 +825,11 @@ impl Workspace {
         });
     }
 
-    fn recent_picks(&self) -> Vec<PaletteEntry> {
+    fn recent_picks(&self, sheet_id: &SheetId) -> Vec<PaletteEntry> {
         let recent = &self.pages.palette.recent;
         (SubPicker::ALL.into_iter())
             .filter(|p| recent.iter().any(|key| key.starts_with(p.prefix())))
-            .flat_map(|p| self.build_picker_entries(p))
+            .flat_map(|p| self.build_picker_entries(sheet_id, p))
             .filter(|e| self.pages.palette.recent_rank(&e.key).is_some())
             .collect()
     }
@@ -836,7 +839,7 @@ impl Workspace {
         picker.key(&project.map_or_else(String::new, |path| format!("{path}:{id}")))
     }
 
-    fn build_picker_entries(&self, picker: SubPicker) -> Vec<PaletteEntry> {
+    fn build_picker_entries(&self, sheet_id: &SheetId, picker: SubPicker) -> Vec<PaletteEntry> {
         match picker {
             SubPicker::Pages => [
                 (Page::Cut, "Cut"),
@@ -943,7 +946,7 @@ impl Workspace {
                 let Some(p) = self.project() else {
                     return Vec::new();
                 };
-                p.markers()
+                p.markers(sheet_id)
                     .iter()
                     .map(|m| {
                         let tc = p.timecode(m.at);
@@ -970,7 +973,7 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn palette_window(&mut self, ctx: &egui::Context) {
+    pub(crate) fn palette_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         if let Some(answer) = self.pages.palette.prefs_ask.as_ref().and_then(Ask::take) {
             self.pages.palette.prefs_ask = None;
             if let Ok(r) = answer {
@@ -987,10 +990,10 @@ impl Workspace {
             return;
         }
         let entries = match self.pages.palette.picker {
-            Some(p) => self.build_picker_entries(p),
+            Some(p) => self.build_picker_entries(sheet_id, p),
             None => {
-                let mut entries = self.build_root_entries();
-                entries.extend(self.recent_picks());
+                let mut entries = self.build_root_entries(sheet_id);
+                entries.extend(self.recent_picks(sheet_id));
                 entries
             }
         };
@@ -1277,11 +1280,11 @@ impl Workspace {
         if let Some(idx) = run_index
             && let Some(item) = results.get(idx)
         {
-            self.run_palette_entry(ctx, &item.entry);
+            self.run_palette_entry(sheet_id, ctx, &item.entry);
         }
     }
 
-    fn run_palette_entry(&mut self, ctx: &egui::Context, entry: &PaletteEntry) {
+    fn run_palette_entry(&mut self, sheet_id: &SheetId, ctx: &egui::Context, entry: &PaletteEntry) {
         if !entry.available {
             return;
         }
@@ -1289,7 +1292,7 @@ impl Workspace {
         match &entry.kind {
             EntryKind::Action { action, .. } => {
                 self.pages.close_palette();
-                self.execute_action(ctx, *action);
+                self.execute_action(sheet_id, ctx, *action);
             }
             EntryKind::Toggle { method, params, .. } => {
                 if *method == "preferences.set" {

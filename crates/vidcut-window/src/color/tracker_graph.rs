@@ -1,6 +1,7 @@
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, Vec2};
 use egui_phosphor::regular as icon;
 use serde_json::{Map, Value, json};
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{Grade, GradeWindow, WindowTrack};
 
 use super::magic_mask::{clip_frames, ruler, time_of};
@@ -193,6 +194,7 @@ impl Workspace {
 
     pub(super) fn tracker_graph(
         &mut self,
+        sheet_id: &SheetId,
         ui: &mut Ui,
         grade: &Grade,
         (of, n, frame): (&GradeOf, u32, i64),
@@ -200,7 +202,7 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let Some(c) = of.clip().and_then(|id| p.clip(id)) else {
+        let Some(c) = of.clip().and_then(|id| p.clip(sheet_id, id)) else {
             return;
         };
         let i = self.color.window;
@@ -325,7 +327,7 @@ impl Workspace {
                 .show_value(false);
             ui.add(wide).on_hover_text("Time Zoom");
         });
-        if let Some(t) = seek.and_then(|f| time_of(&p, of, f)) {
+        if let Some(t) = seek.and_then(|f| time_of(&p, sheet_id, of, f)) {
             self.send("player.seek", json!({ "at": t }));
         }
     }

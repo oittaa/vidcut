@@ -5,6 +5,7 @@ use vidcut_project::dirs;
 use vidcut_project::export::names::{
     DEFAULT_REEL, kept_levels, sanitize, sanitize_reel, sanitize_suffix,
 };
+use vidcut_project::model::SheetId;
 
 use serde_json::{Value, json};
 use vidcut_core::editor::{media_context, source_context};
@@ -327,6 +328,7 @@ pub(crate) struct Writing<'a> {
 
 pub(crate) fn timeline(
     p: &Project,
+    sheet_id: &SheetId,
     name: &str,
     params: &ExportParams,
     playhead: Option<i64>,
@@ -373,15 +375,16 @@ pub(crate) fn timeline(
         )));
     }
     let span = match &params.range {
-        Some(r) => Some(p.time_context(playhead).range(r)?),
+        Some(r) => Some(p.time_context(sheet_id, playhead).range(r)?),
         None => None,
     };
-    let (a, b) = span.unwrap_or((0, p.end()));
+    let (a, b) = span.unwrap_or((0, p.end(sheet_id)));
     if b <= a {
         return Err(Error::invalid("nothing to export: the range is empty"));
     }
     let subtitles = vidcut_project::subtitles::beside(
         p,
+        sheet_id,
         &params.output,
         (a, b),
         params.subtitles.as_deref(),
@@ -389,10 +392,10 @@ pub(crate) fn timeline(
         true,
     )?;
     refuse_existing(&subtitles, params.overwrite)?;
-    let ids = otio::used_media(p, span);
+    let ids = otio::used_media(p, sheet_id, span);
     let (items, absent) = match format {
         TimelineFormat::Otio => (Vec::new(), Vec::new()),
-        TimelineFormat::Bundle(_) => bundle::plan(p, &ids, &otio::played_media(p, span))?,
+        TimelineFormat::Bundle(_) => bundle::plan(p, &ids, &otio::played_media(p, sheet_id, span))?,
     };
     let names: HashMap<String, String> = items
         .iter()
@@ -403,7 +406,7 @@ pub(crate) fn timeline(
         TimelineFormat::Bundle(_) => Locations::Bundle(&names),
     };
     let clips = p
-        .tracks()
+        .tracks(sheet_id)
         .every_clip()
         .filter(|c| otio::exported(c, a, b))
         .count();
@@ -421,7 +424,7 @@ pub(crate) fn timeline(
     let mut note = |code: &str, message: String| {
         notes.push(json!({ "code": code, "message": message }));
     };
-    for (code, message) in otio::unheard(p, span) {
+    for (code, message) in otio::unheard(p, sheet_id, span) {
         note(code, message);
     }
     if !absent.is_empty() {
@@ -460,7 +463,7 @@ pub(crate) fn timeline(
         family: family.clone(),
         backing: vidcut_draw::burn::backing_box(&fonts, t, p.width(), p.height()),
     };
-    let doc = otio::export_drawn(p, name, span, locations, &drawn)?;
+    let doc = otio::export_drawn(p, sheet_id, name, span, locations, &drawn)?;
     let text =
         serde_json::to_string_pretty(&doc).map_err(|e| Error::internal(e.to_string()))? + "\n";
     match format {
@@ -535,6 +538,7 @@ pub(crate) fn write_subtitles(files: &[vidcut_project::subtitles::Beside]) -> Re
 
 pub(crate) fn subtitles_beside(
     p: &Project,
+    sheet_id: &SheetId,
     prepared: &Prepared,
     params: &ExportParams,
 ) -> Result<Vec<vidcut_project::subtitles::Beside>> {
@@ -548,6 +552,7 @@ pub(crate) fn subtitles_beside(
     for o in &prepared.outputs {
         all.extend(vidcut_project::subtitles::beside(
             p,
+            sheet_id,
             &o.path,
             o.range,
             params.subtitles.as_deref(),
@@ -596,17 +601,22 @@ impl More {
     }
 }
 
-fn subtitle_tracks(p: &Project, params: &ExportParams, how: SubtitlesAs) -> Result<Vec<usize>> {
+fn subtitle_tracks(
+    p: &Project,
+    sheet_id: &SheetId,
+    params: &ExportParams,
+    how: SubtitlesAs,
+) -> Result<Vec<usize>> {
     let chosen: Vec<usize> = match &params.subtitles {
         Some(ids) => ids
             .iter()
             .map(|id| {
-                p.subtitle_index(id)
+                p.subtitle_index(sheet_id, id)
                     .ok_or_else(|| Error::not_found(format!("no subtitle track {id}")))
             })
             .collect::<Result<_>>()?,
         None => p
-            .subtitles()
+            .subtitles(sheet_id)
             .iter()
             .position(|t| t.shown)
             .into_iter()
@@ -619,7 +629,7 @@ fn subtitle_tracks(p: &Project, params: &ExportParams, how: SubtitlesAs) -> Resu
     if chosen.is_empty()
         && !(how == SubtitlesAs::Burn
             && params.subtitles.is_none()
-            && !lookup::nested::nested_subtitles(p).is_empty())
+            && !lookup::nested::nested_subtitles(p, sheet_id).is_empty())
     {
         return Err(Error::invalid(format!(
             "no subtitle track is shown to {what}; name one in subtitles"
@@ -670,11 +680,12 @@ fn export_cues(
 
 fn subtitle_track(
     p: &Project,
+    sheet_id: &SheetId,
     ti: usize,
     range: (i64, i64),
     rates: Option<Rates>,
 ) -> engine::subtitles::Track {
-    let t = &p.subtitles()[ti];
+    let t = &p.subtitles(sheet_id)[ti];
     engine::subtitles::Track {
         id: t.id.clone(),
         name: t.display_name(),
@@ -687,15 +698,16 @@ fn subtitle_track(
 
 fn burn_track(
     p: &Project,
+    sheet_id: &SheetId,
     ti: Option<usize>,
     range: (i64, i64),
     rates: Option<Rates>,
 ) -> Option<engine::subtitles::Track> {
-    let nested = lookup::nested::nested_subtitles(p);
+    let nested = lookup::nested::nested_subtitles(p, sheet_id);
     match ti {
-        Some(ti) if nested.is_empty() => Some(subtitle_track(p, ti, range, rates)),
+        Some(ti) if nested.is_empty() => Some(subtitle_track(p, sheet_id, ti, range, rates)),
         Some(ti) => {
-            let t = &p.subtitles()[ti];
+            let t = &p.subtitles(sheet_id)[ti];
             let (style, cues) = lookup::nested::merge_subtitles(p, &t.style, &t.cues, nested);
             Some(engine::subtitles::Track {
                 id: t.id.clone(),
@@ -718,6 +730,7 @@ fn burn_track(
 
 fn add_subtitles(
     p: &Project,
+    sheet_id: &SheetId,
     params: &ExportParams,
     settings: &ExportSettings,
     outputs: &mut [Output],
@@ -731,7 +744,7 @@ fn add_subtitles(
             "subtitle_format is for subtitle files; a stream takes the container's format",
         ));
     }
-    let tracks = subtitle_tracks(p, params, how)?;
+    let tracks = subtitle_tracks(p, sheet_id, params, how)?;
     match how {
         SubtitlesAs::Stream if settings.container.subtitle_codec().is_none() => {
             let burn = if settings.video.is_some() {
@@ -758,12 +771,12 @@ fn add_subtitles(
         o.subtitles = match how {
             SubtitlesAs::Burn => engine::subtitles::Subtitles {
                 streams: Vec::new(),
-                burn: burn_track(p, tracks.first().copied(), range, rates),
+                burn: burn_track(p, sheet_id, tracks.first().copied(), range, rates),
             },
             _ => engine::subtitles::Subtitles {
                 streams: tracks
                     .iter()
-                    .map(|&ti| subtitle_track(p, ti, range, rates))
+                    .map(|&ti| subtitle_track(p, sheet_id, ti, range, rates))
                     .collect(),
                 burn: None,
             },
@@ -1484,6 +1497,7 @@ fn more_outputs(
 
 fn chosen_clips(
     p: &Project,
+    sheet_id: &SheetId,
     params: &ExportParams,
     range: (i64, i64),
 ) -> Result<Option<Vec<ClipId>>> {
@@ -1495,11 +1509,11 @@ fn chosen_clips(
         return Err(Error::usage("give clips or clip_filter, not both"));
     }
     if let Some(f) = &params.clip_filter {
-        return vidcut_edit::ops::clip_filter::met(p, f, range).map(Some);
+        return vidcut_edit::ops::clip_filter::met(p, sheet_id, f, range).map(Some);
     }
     for &id in &params.clips {
         let c = p
-            .any_clip(id)
+            .any_clip(sheet_id, id)
             .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
         if c.start >= range.1 || c.end() <= range.0 {
             return Err(Error::invalid(format!(
@@ -1512,6 +1526,7 @@ fn chosen_clips(
 
 pub(crate) fn prepare(
     p: &Project,
+    sheet_id: &SheetId,
     params: &ExportParams,
     playhead: Option<i64>,
     proxies: &Path,
@@ -1581,14 +1596,14 @@ pub(crate) fn prepare(
         )));
     }
 
-    let end = p.end();
+    let end = p.end(sheet_id);
     if end == 0 {
         return Err(Error::invalid("the timeline is empty: nothing to export"));
     }
-    let ctx: TimeContext = p.time_context(playhead);
+    let ctx: TimeContext = p.time_context(sheet_id, playhead);
     let (a, b) = match &params.range {
         Some(r) => ctx.range(r)?,
-        None => match (p.marks().mark_in, p.marks().mark_out) {
+        None => match (p.marks(sheet_id).mark_in, p.marks(sheet_id).mark_out) {
             (Some(i), Some(o)) => (i, o),
             _ => (0, end),
         },
@@ -1635,7 +1650,7 @@ pub(crate) fn prepare(
     let drop_frame = p.counts_drop_frame();
     let mut outputs = Vec::new();
     let offline;
-    let only = chosen_clips(p, params, (a, b))?;
+    let only = chosen_clips(p, sheet_id, params, (a, b))?;
     let tl_title = p.open_name();
     let codec_title = settings.video.as_ref().map_or("", |v| v.codec.title());
     let format_name = settings.container.extension().to_ascii_uppercase();
@@ -1658,7 +1673,7 @@ pub(crate) fn prepare(
     let mut single_info = None;
     if params.per_clip {
         let mut clips: Vec<_> = proj
-            .tracks()
+            .tracks(sheet_id)
             .iter()
             .flat_map(|t| t.every_clip().enumerate().map(move |(k, c)| (t, k, c)))
             .filter(|(_, _, c)| c.start < b && c.end() > a && !c.is_block())
@@ -1671,17 +1686,21 @@ pub(crate) fn prepare(
             })
             .collect();
         clips.sort();
-        offline = p.offline_in(clips.iter().filter_map(|(_, id, _, _)| p.any_clip(*id)));
+        offline = p.offline_in(
+            clips
+                .iter()
+                .filter_map(|(_, id, _, _)| p.any_clip(sheet_id, *id)),
+        );
         let clip_opts = render::ClipExport {
             timeline_effects: params.timeline_effects,
             source_resolution: params.source_resolution,
         };
         for (i, (start, id, place, event)) in clips.into_iter().enumerate() {
             let range = proj
-                .any_clip(id)
+                .any_clip(sheet_id, id)
                 .map_or((start, start), |c| (c.start, c.end()));
             let clip = p
-                .any_clip(id)
+                .any_clip(sheet_id, id)
                 .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
             let media = p.clip_media(clip);
             let per = media.map(|m| render::per_frame(m, p.settings.fps, p.fps()));
@@ -1705,8 +1724,8 @@ pub(crate) fn prepare(
                 let (one, flat_clip) = match (&pass, &graded) {
                     (Some((kind, n, _)), Some(base)) => {
                         let mut one = base.clone();
-                        grade_versions::rendered_with(&mut one, id, (*kind, *n))?;
-                        let on = (one.any_clip(id))
+                        grade_versions::rendered_with(&mut one, sheet_id, id, (*kind, *n))?;
+                        let on = (one.any_clip(sheet_id, id))
                             .is_some_and(|c| grade_versions::is_flat(&one, c, flat));
                         grade_versions::flat_passed(&mut one, flat);
                         (std::borrow::Cow::Owned(one), on)
@@ -1716,7 +1735,7 @@ pub(crate) fn prepare(
                         grade_versions::is_flat(p, clip, flat),
                     ),
                 };
-                let mut plan = render::flatten_clip_with(&one, id, clip_opts)?;
+                let mut plan = render::flatten_clip_with(&one, sheet_id, id, clip_opts)?;
                 if flat_clip {
                     plan.timeline_grade = None;
                 }
@@ -1803,11 +1822,16 @@ pub(crate) fn prepare(
             return Err(Error::invalid("no clips in the export range"));
         }
     } else {
-        let plan = render::flatten_led(&proj, a, b)?;
+        let plan = render::flatten_led(&proj, sheet_id, a, b)?;
         let from = a - plan.lead;
         let heard =
             |c: &&Clip| c.start < b && (c.end() > a || (c.audio.is_some() && c.end() > from));
-        offline = p.offline_in(p.tracks().iter().flat_map(TrackView::playing).filter(heard));
+        offline = p.offline_in(
+            p.tracks(sheet_id)
+                .iter()
+                .flat_map(TrackView::playing)
+                .filter(heard),
+        );
         let origin = match &params.start_tc {
             Some(tc) => p.flat_settings().start_frames(tc)?,
             None => p.start_tc(),
@@ -1843,7 +1867,7 @@ pub(crate) fn prepare(
     for o in &mut outputs {
         o.plan.bus = bus;
     }
-    add_subtitles(p, params, &settings, &mut outputs)?;
+    add_subtitles(p, sheet_id, params, &settings, &mut outputs)?;
     if let Some(first) = outputs.first_mut() {
         first.more = more_outputs(params, &settings, &first.numbering, single_info.as_ref())?;
     }
@@ -1968,6 +1992,7 @@ pub(crate) struct Measuring<'a> {
 pub(crate) fn choose_colors(
     prepared: &mut Prepared,
     p: &Project,
+    sheet_id: &SheetId,
     available: &Availability,
     measure: Option<Measuring<'_>>,
 ) -> Result<()> {
@@ -1980,17 +2005,17 @@ pub(crate) fn choose_colors(
         measure_spans(&todo, &lights, &mut m)?;
         choose_once(prepared, p, available, &lights, true);
     }
-    measure_outputs(prepared, p, available, &mut m)
+    measure_outputs(prepared, p, sheet_id, available, &mut m)
 }
 
-fn primary_shots(p: &Project, range: (i64, i64)) -> Vec<(i64, i64)> {
+fn primary_shots(p: &Project, sheet_id: &SheetId, range: (i64, i64)) -> Vec<(i64, i64)> {
     let (start, end) = range;
     if end <= start {
         return Vec::new();
     }
     let len = end - start;
     let mut cuts = vec![0i64, len];
-    for t in p.tracks() {
+    for t in p.tracks(sheet_id) {
         if t.kind != vidcut_project::model::TrackKind::Video || !t.video_enabled {
             continue;
         }
@@ -2016,6 +2041,7 @@ fn primary_shots(p: &Project, range: (i64, i64)) -> Vec<(i64, i64)> {
 fn measure_outputs(
     prepared: &mut Prepared,
     p: &Project,
+    sheet_id: &SheetId,
     available: &Availability,
     m: &mut Measuring<'_>,
 ) -> Result<()> {
@@ -2099,7 +2125,7 @@ fn measure_outputs(
                 let ranges = if clip_mode {
                     vec![(0, plan.frames)]
                 } else {
-                    primary_shots(p, range)
+                    primary_shots(p, sheet_id, range)
                 };
                 let measured = engine::output_hdr10plus_shots(
                     plan,
@@ -2935,8 +2961,10 @@ pub(crate) fn av_error(e: &vidcut_media::error::Error, code: ErrorCode, prefix: 
     Error::new(code, format!("{prefix}{e}"))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn frame(
     p: &Project,
+    sheet_id: &SheetId,
     at: &TimeSpec,
     out: &Path,
     media: Option<&str>,
@@ -2957,7 +2985,7 @@ pub(crate) fn frame(
                     "frame {t} is outside the generator (0..{frames})"
                 )));
             }
-            let plan = render::generator_tape(p, generator, t, t + 1)?;
+            let plan = render::generator_tape(p, sheet_id, generator, t, t + 1)?;
             (
                 plan.video[0].clone(),
                 (p.width(), p.height()),
@@ -2969,14 +2997,14 @@ pub(crate) fn frame(
             )
         }
         (None, None) => {
-            let t = p.time_context(playhead).resolve(at)?;
-            if t < 0 || t >= p.end().max(1) {
+            let t = p.time_context(sheet_id, playhead).resolve(at)?;
+            if t < 0 || t >= p.end(sheet_id).max(1) {
                 return Err(Error::invalid(format!(
                     "frame {t} is outside the timeline (0..{})",
-                    p.end()
+                    p.end(sheet_id)
                 )));
             }
-            let plan = render::flatten_video(p, t, t + 1)?;
+            let plan = render::flatten_video(p, sheet_id, t, t + 1)?;
             (
                 plan.video[0].clone(),
                 (p.width(), p.height()),
@@ -3144,7 +3172,7 @@ mod tests {
         }))
         .unwrap();
         p.media.push(media);
-        p.tracks_mut().clips_mut(0).push(clip);
+        p.tracks_mut(&p.open_sheet()).clips_mut(0).push(clip);
         p
     }
 
@@ -3181,7 +3209,7 @@ mod tests {
         std::fs::write(&proxy_file, b"proxy").unwrap();
         let p = proxy_project(true, true, false);
         let params = export_params(&dir.0.join("out.mov"), &[], false);
-        let prepared = prepare(&p, &params, None, &dir.0).unwrap();
+        let prepared = prepare(&p, &p.open_sheet(), &params, None, &dir.0).unwrap();
         assert!(prepared.proxies_used.is_empty());
         assert!(notes(&prepared, &Default::default()).is_empty());
         match &prepared.outputs[0].plan.video[0] {
@@ -3203,7 +3231,7 @@ mod tests {
             &["video.use_proxy_media=true"],
             false,
         );
-        let prepared = prepare(&p, &params, None, &dir.0).unwrap();
+        let prepared = prepare(&p, &p.open_sheet(), &params, None, &dir.0).unwrap();
         assert_eq!(prepared.proxies_used, vec!["Clip One".to_string()]);
         assert_eq!(
             notes(&prepared, &Default::default()),
@@ -3227,7 +3255,7 @@ mod tests {
             &["video.use_proxy_media=true"],
             false,
         );
-        let prepared = prepare(&p, &params, None, &dir.0).unwrap();
+        let prepared = prepare(&p, &p.open_sheet(), &params, None, &dir.0).unwrap();
         assert!(prepared.proxies_used.is_empty());
         assert_eq!(
             notes(&prepared, &Default::default()),
@@ -3251,7 +3279,7 @@ mod tests {
         std::fs::write(&proxy_file, b"proxy").unwrap();
         let p = proxy_project(false, true, false);
         let params = export_params(&dir.0, &["video.use_proxy_media=true"], true);
-        let prepared = prepare(&p, &params, None, &dir.0).unwrap();
+        let prepared = prepare(&p, &p.open_sheet(), &params, None, &dir.0).unwrap();
         assert_eq!(prepared.proxies_used, vec!["Clip One".to_string()]);
         match &prepared.outputs[0].plan.video[0] {
             render::VideoPiece::Source { path, .. } => assert_eq!(**path, *proxy_file),
@@ -3273,8 +3301,15 @@ mod tests {
             &["video.use_proxy_media=true"],
             false,
         );
-        let mut prepared = prepare(&p, &params, None, &dir.0).unwrap();
-        choose_colors(&mut prepared, &p, &Default::default(), None).unwrap();
+        let mut prepared = prepare(&p, &p.open_sheet(), &params, None, &dir.0).unwrap();
+        choose_colors(
+            &mut prepared,
+            &p,
+            &p.open_sheet(),
+            &Default::default(),
+            None,
+        )
+        .unwrap();
         assert_eq!(
             prepared.outputs[0].color.as_ref().unwrap().picture,
             PictureShare {
@@ -3290,12 +3325,13 @@ mod tests {
     fn completed_clips_marks_only_finished_per_clip_outputs_and_not_single_clip() {
         let dir = TempDir::new("completed-clips");
         let mut p = proxy_project(false, false, false);
-        let mut c2 = p.tracks().at(0).clips[0].clone();
+        let mut c2 = p.tracks(&p.open_sheet()).at(0).clips[0].clone();
         c2.id = ClipId::new(2);
         c2.start = 24;
-        p.tracks_mut().clips_mut(0).push(c2);
+        p.tracks_mut(&p.open_sheet()).clips_mut(0).push(c2);
         let single = prepare(
             &p,
+            &p.open_sheet(),
             &export_params(&dir.0.join("out.mov"), &[], false),
             None,
             &dir.0,
@@ -3305,7 +3341,14 @@ mod tests {
             completed_clips(&single, single.outputs.len()),
             Vec::<ClipId>::new()
         );
-        let per = prepare(&p, &export_params(&dir.0, &[], true), None, &dir.0).unwrap();
+        let per = prepare(
+            &p,
+            &p.open_sheet(),
+            &export_params(&dir.0, &[], true),
+            None,
+            &dir.0,
+        )
+        .unwrap();
         assert_eq!(completed_clips(&per, 0), Vec::<ClipId>::new());
         assert_eq!(completed_clips(&per, 1), vec![ClipId::new(1)]);
         assert_eq!(
@@ -3341,7 +3384,7 @@ mod tests {
             "overwrite": true,
         }))
         .unwrap();
-        let prepared = prepare(&p, &params, None, &dir.0).unwrap();
+        let prepared = prepare(&p, &p.open_sheet(), &params, None, &dir.0).unwrap();
         assert_eq!(
             prepared.outputs[0].path,
             dir.0.join("sub_a/sub_b").join("Reel A_v2.mov")
@@ -3363,7 +3406,7 @@ mod tests {
             "overwrite": true,
         }))
         .unwrap();
-        let prepared = prepare(&p, &params, None, &dir.0).unwrap();
+        let prepared = prepare(&p, &p.open_sheet(), &params, None, &dir.0).unwrap();
         assert_eq!(
             prepared.outputs[0].path,
             dir.0.join("Show_1920x1080_24_100%_H.264_MP4.mp4")
@@ -3374,7 +3417,7 @@ mod tests {
     fn single_clip_start_tc_adds_in_out_offset_for_movie_and_exr() {
         let dir = TempDir::new("start-tc");
         let mut p = named_24fps_project("Show");
-        p.tracks_mut().clip_mut(0, 0).duration = 300;
+        p.tracks_mut(&p.open_sheet()).clip_mut(0, 0).duration = 300;
         let mov_params: ExportParams = serde_json::from_value(json!({
             "output": dir.0.join("out.mov"),
             "preset": "h264-master",
@@ -3383,7 +3426,7 @@ mod tests {
             "overwrite": true,
         }))
         .unwrap();
-        let mov = prepare(&p, &mov_params, None, &dir.0).unwrap();
+        let mov = prepare(&p, &p.open_sheet(), &mov_params, None, &dir.0).unwrap();
         assert_eq!(mov.outputs[0].numbering.record, 173040);
         assert!(mov.outputs[0].numbering.timecode);
 
@@ -3396,7 +3439,7 @@ mod tests {
             "overwrite": true,
         }))
         .unwrap();
-        let exr = prepare(&p, &exr_params, None, &dir.0).unwrap();
+        let exr = prepare(&p, &p.open_sheet(), &exr_params, None, &dir.0).unwrap();
         assert_eq!(
             exr.outputs[0].written(),
             dir.0.join("tc_exr_io10s00173040.exr")
@@ -3415,7 +3458,7 @@ mod tests {
             "overwrite": true,
         }))
         .unwrap();
-        let prepared = prepare(&p, &params, None, &dir.0).unwrap();
+        let prepared = prepare(&p, &p.open_sheet(), &params, None, &dir.0).unwrap();
         let first = dir.0.join("stem1_00086400_v2.exr");
         assert_eq!(prepared.outputs[0].written(), first);
         std::fs::write(&first, b"exr").unwrap();
@@ -3436,7 +3479,7 @@ mod tests {
             "overwrite": true,
         }))
         .unwrap();
-        let prepared = prepare(&p, &params, None, &dir.0).unwrap();
+        let prepared = prepare(&p, &p.open_sheet(), &params, None, &dir.0).unwrap();
         assert_eq!(
             prepared.outputs[0].written(),
             dir.0.join("clip_o0.00000000.exr")
@@ -3457,7 +3500,10 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(
-            prepare(&p, &suffixed, None, &dir.0).unwrap().outputs[0].written(),
+            prepare(&p, &p.open_sheet(), &suffixed, None, &dir.0)
+                .unwrap()
+                .outputs[0]
+                .written(),
             dir.0.join("Untitled00000000_rsfx.exr")
         );
 
@@ -3471,7 +3517,10 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(
-            prepare(&p, &unique_suffix, None, &dir.0).unwrap().outputs[0].written(),
+            prepare(&p, &p.open_sheet(), &unique_suffix, None, &dir.0)
+                .unwrap()
+                .outputs[0]
+                .written(),
             dir.0.join("V1-0001_Untitled.00000000.exr")
         );
 
@@ -3485,7 +3534,10 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(
-            prepare(&p, &no_fc, None, &dir.0).unwrap().outputs[0].written(),
+            prepare(&p, &p.open_sheet(), &no_fc, None, &dir.0)
+                .unwrap()
+                .outputs[0]
+                .written(),
             dir.0.join("Event__0001_0001").join("Untitled0001.exr")
         );
     }
@@ -3506,7 +3558,7 @@ mod tests {
             "overwrite": true,
         }))
         .unwrap();
-        let prepared = prepare(&p, &params, None, &dir.0).unwrap();
+        let prepared = prepare(&p, &p.open_sheet(), &params, None, &dir.0).unwrap();
         let out = &prepared.outputs[0];
         assert_eq!((out.plan.width, out.plan.height), (640, 360));
         let v = out.settings.video.as_ref().unwrap();
@@ -3527,7 +3579,7 @@ mod tests {
             "overwrite": true,
         }))
         .unwrap();
-        let prepared = prepare(&p, &params, None, &dir.0).unwrap();
+        let prepared = prepare(&p, &p.open_sheet(), &params, None, &dir.0).unwrap();
         assert_eq!(
             prepared.outputs[0].path,
             dir.0
@@ -3552,7 +3604,7 @@ mod tests {
             "overwrite": true,
         }))
         .unwrap();
-        let prepared = prepare(&p, &params, None, &dir.0).unwrap();
+        let prepared = prepare(&p, &p.open_sheet(), &params, None, &dir.0).unwrap();
         assert_eq!(
             prepared.outputs[0].path,
             dir.0
@@ -3561,7 +3613,7 @@ mod tests {
                 .join("orig00000000.mov")
         );
         p.media.iter_mut().next().unwrap().reel = Some("...".into());
-        let fallback = prepare(&p, &params, None, &dir.0).unwrap();
+        let fallback = prepare(&p, &p.open_sheet(), &params, None, &dir.0).unwrap();
         assert_eq!(
             fallback.outputs[0].path,
             dir.0
@@ -3581,7 +3633,7 @@ mod tests {
             "source_resolution": true,
         }))
         .unwrap();
-        assert!(prepare(&p, &single_with_per_clip, None, &dir.0).is_err());
+        assert!(prepare(&p, &p.open_sheet(), &single_with_per_clip, None, &dir.0).is_err());
 
         let per_clip_with_start_tc: ExportParams = serde_json::from_value(json!({
             "output": dir.0,
@@ -3590,7 +3642,7 @@ mod tests {
             "start_tc": "02:00:00:00",
         }))
         .unwrap();
-        assert!(prepare(&p, &per_clip_with_start_tc, None, &dir.0).is_err());
+        assert!(prepare(&p, &p.open_sheet(), &per_clip_with_start_tc, None, &dir.0).is_err());
 
         let reel_without_commercial: ExportParams = serde_json::from_value(json!({
             "output": dir.0,
@@ -3599,7 +3651,7 @@ mod tests {
             "reel_folders": true,
         }))
         .unwrap();
-        assert!(prepare(&p, &reel_without_commercial, None, &dir.0).is_err());
+        assert!(prepare(&p, &p.open_sheet(), &reel_without_commercial, None, &dir.0).is_err());
     }
 
     #[test]
@@ -3613,7 +3665,7 @@ mod tests {
             "overwrite": true,
         }))
         .unwrap();
-        let tl_prep = prepare(&p, &tl_params, None, &dir.0).unwrap();
+        let tl_prep = prepare(&p, &p.open_sheet(), &tl_params, None, &dir.0).unwrap();
         assert_eq!(tl_prep.outputs[0].path, dotted_dir.join("Reel A.mov"));
 
         let ep_params: ExportParams = serde_json::from_value(json!({
@@ -3623,7 +3675,7 @@ mod tests {
             "overwrite": true,
         }))
         .unwrap();
-        let ep_prep = prepare(&p, &ep_params, None, &dir.0).unwrap();
+        let ep_prep = prepare(&p, &p.open_sheet(), &ep_params, None, &dir.0).unwrap();
         assert_eq!(ep_prep.outputs[0].path, dir.0.join("Episode 1.2_v2.mov"));
     }
 
@@ -3658,7 +3710,7 @@ mod tests {
             "overwrite": true,
         }))
         .unwrap();
-        let prepared = prepare(&p, &params, None, &dir.0).unwrap();
+        let prepared = prepare(&p, &p.open_sheet(), &params, None, &dir.0).unwrap();
         assert_eq!(
             prepared.outputs[0].path,
             dir.0.join("shot_%Resolution_{name}_MOV.mov")
@@ -3669,11 +3721,14 @@ mod tests {
         let mut p = proxy_project(false, false, false);
         p.settings.fps = vidcut_project::time::Rational::new(24, 1).unwrap();
         if !with_clip {
-            p.tracks_mut().clips_mut(0).retain(|_| false);
+            p.tracks_mut(&p.open_sheet()).clips_mut(0).retain(|_| false);
         }
-        vidcut_edit::ops::subtitles::add_track(&mut p, None).unwrap();
+        let p_sheet = &p.open_sheet();
+        vidcut_edit::ops::subtitles::add_track(&mut p, p_sheet, None).unwrap();
+        let p_sheet = &p.open_sheet();
         vidcut_edit::ops::subtitles::add_cue(
             &mut p,
+            p_sheet,
             0,
             168,
             Some(240),
@@ -3683,7 +3738,7 @@ mod tests {
             vec![],
         )
         .unwrap();
-        p.subtitles_mut().unwrap()[0].shown = shown;
+        p.subtitles_mut(&p.open_sheet()).unwrap()[0].shown = shown;
         p
     }
 
@@ -3692,7 +3747,7 @@ mod tests {
         let dir = TempDir::new("trailing-sub-shown");
         let p = trailing_subtitle_project(true, true);
         let params = export_params(&dir.0.join("out.mov"), &[], false);
-        let prepared = prepare(&p, &params, None, &dir.0).unwrap();
+        let prepared = prepare(&p, &p.open_sheet(), &params, None, &dir.0).unwrap();
         let o = &prepared.outputs[0];
         assert_eq!((o.plan.frames, o.plan.range), (240, (0, 240)));
         assert_eq!(
@@ -3707,7 +3762,7 @@ mod tests {
         let dir = TempDir::new("trailing-sub-hidden");
         let p = trailing_subtitle_project(true, false);
         let params = export_params(&dir.0.join("out.mov"), &[], false);
-        let prepared = prepare(&p, &params, None, &dir.0).unwrap();
+        let prepared = prepare(&p, &p.open_sheet(), &params, None, &dir.0).unwrap();
         let o = &prepared.outputs[0];
         assert_eq!((o.plan.frames, o.plan.range), (240, (0, 240)));
         assert_eq!(
@@ -3728,7 +3783,7 @@ mod tests {
             "overwrite": true,
         }))
         .unwrap();
-        let prepared = prepare(&p, &params, None, &dir.0).unwrap();
+        let prepared = prepare(&p, &p.open_sheet(), &params, None, &dir.0).unwrap();
         let o = &prepared.outputs[0];
         assert_eq!(o.plan.frames, 240);
         let burn = o.subtitles.burn.as_ref().unwrap();
@@ -3754,9 +3809,9 @@ mod tests {
             "overwrite": true,
         }))
         .unwrap();
-        let prepared = prepare(&p, &params, None, &dir.0).unwrap();
+        let prepared = prepare(&p, &p.open_sheet(), &params, None, &dir.0).unwrap();
         assert_eq!(prepared.outputs[0].plan.frames, 240);
-        let beside = subtitles_beside(&p, &prepared, &params).unwrap();
+        let beside = subtitles_beside(&p, &p.open_sheet(), &prepared, &params).unwrap();
         assert_eq!(beside.len(), 1);
         assert_eq!(beside[0].cues, 1);
         assert!(beside[0].text.contains("00:00:07,000 --> 00:00:10,000"));
@@ -3773,7 +3828,7 @@ mod tests {
             "overwrite": true,
         }))
         .unwrap();
-        let prepared = prepare(&p, &params, None, &dir.0).unwrap();
+        let prepared = prepare(&p, &p.open_sheet(), &params, None, &dir.0).unwrap();
         let o = &prepared.outputs[0];
         assert_eq!(o.plan.frames, 240);
         assert_eq!(
@@ -3806,13 +3861,13 @@ mod tests {
         ] {
             let mut p = proxy_project(false, false, true);
             p.settings.timeline_colors = space;
-            let mut prepared = prepare(&p, &params, None, &dir.0).unwrap();
+            let mut prepared = prepare(&p, &p.open_sheet(), &params, None, &dir.0).unwrap();
             let todo = choose_once(&mut prepared, &p, &Default::default(), &lights, false);
             assert!(todo.is_empty(), "{space:?}: {todo:?}");
         }
         let mut p = proxy_project(false, false, true);
         p.settings.timeline_colors = TimelineColors::Pq;
-        let mut prepared = prepare(&p, &params, None, &dir.0).unwrap();
+        let mut prepared = prepare(&p, &p.open_sheet(), &params, None, &dir.0).unwrap();
         let todo = choose_once(&mut prepared, &p, &Default::default(), &lights, false);
         assert_eq!(todo.len(), 1);
     }
@@ -3871,7 +3926,7 @@ mod tests {
             ]
         }))
         .unwrap();
-        let prepared = prepare(&p, &params, None, &dir.0).unwrap();
+        let prepared = prepare(&p, &p.open_sheet(), &params, None, &dir.0).unwrap();
         let plan = describe(&prepared, &Availability::default());
         let main = &plan["outputs"][0];
         let clean = &main["more"][0];
@@ -3951,8 +4006,8 @@ mod tests {
     #[test]
     fn primary_shots_splits_by_video_cuts_and_ignores_titles() {
         let mut p = named_24fps_project("Shots");
-        let base = p.tracks().at(0).clips[0].clone();
-        p.tracks_mut().clips_mut(0).retain(|_| false);
+        let base = p.tracks(&p.open_sheet()).at(0).clips[0].clone();
+        p.tracks_mut(&p.open_sheet()).clips_mut(0).retain(|_| false);
         let clip_a = Clip {
             id: ClipId::new(1),
             start: 0,
@@ -3965,8 +4020,8 @@ mod tests {
             duration: 48,
             ..base.clone()
         };
-        p.tracks_mut().clips_mut(0).push(clip_a);
-        p.tracks_mut().clips_mut(0).push(clip_b);
+        p.tracks_mut(&p.open_sheet()).clips_mut(0).push(clip_a);
+        p.tracks_mut(&p.open_sheet()).clips_mut(0).push(clip_b);
         let mut title = Clip {
             id: ClipId::new(3),
             start: 10,
@@ -3979,14 +4034,14 @@ mod tests {
         let mut v2 =
             vidcut_project::model::Track::new("V2", vidcut_project::model::TrackKind::Video);
         v2.clips.push(title);
-        p.tracks_mut().push(v2);
+        p.tracks_mut(&p.open_sheet()).push(v2);
 
         assert_eq!(
-            primary_shots(&p, (0, 120)),
+            primary_shots(&p, &p.open_sheet(), (0, 120)),
             vec![(0, 48), (48, 72), (72, 120)]
         );
         assert_eq!(
-            primary_shots(&p, (10, 90)),
+            primary_shots(&p, &p.open_sheet(), (10, 90)),
             vec![(0, 38), (38, 62), (62, 80)]
         );
     }
@@ -3996,8 +4051,8 @@ mod tests {
         let dir = TempDir::new("nested-sub-burn");
         let mut p = trailing_subtitle_project(true, true);
         let mut t1_tl = p.new_timeline("Inner".into(), String::new());
-        t1_tl.sheet.tracks = std::mem::take(p.tracks_mut());
-        t1_tl.subtitles = std::mem::take(p.subtitles_mut().unwrap());
+        t1_tl.sheet.tracks = std::mem::take(p.tracks_mut(&p.open_sheet()));
+        t1_tl.subtitles = std::mem::take(p.subtitles_mut(&p.open_sheet()).unwrap());
         let t1 = t1_tl.id.clone();
         p.add_timeline(t1_tl);
         let mut host = p.new_timeline("Host".into(), String::new());
@@ -4014,7 +4069,7 @@ mod tests {
         .unwrap();
         host.sheet.tracks.clips_mut(0).push(nested);
         p.add_timeline(host);
-        assert!(p.subtitles().is_empty());
+        assert!(p.subtitles(&p.open_sheet()).is_empty());
 
         let off_params: ExportParams = serde_json::from_value(json!({
             "output": dir.0.join("no_burn.mp4"),
@@ -4022,7 +4077,7 @@ mod tests {
             "overwrite": true,
         }))
         .unwrap();
-        let off = prepare(&p, &off_params, None, &dir.0).unwrap();
+        let off = prepare(&p, &p.open_sheet(), &off_params, None, &dir.0).unwrap();
         assert!(off.outputs[0].subtitles.burn.is_none());
 
         let burn_params: ExportParams = serde_json::from_value(json!({
@@ -4032,7 +4087,7 @@ mod tests {
             "overwrite": true,
         }))
         .unwrap();
-        let burned = prepare(&p, &burn_params, None, &dir.0).unwrap();
+        let burned = prepare(&p, &p.open_sheet(), &burn_params, None, &dir.0).unwrap();
         let track = burned.outputs[0].subtitles.burn.as_ref().unwrap();
         assert_eq!(track.cues.len(), 1);
         assert_eq!(track.cues[0].text, "After clip");

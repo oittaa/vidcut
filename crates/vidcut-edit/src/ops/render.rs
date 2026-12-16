@@ -11,10 +11,13 @@ fn fixed(p: &Project, mut export: ExportParams) -> Result<(String, ExportParams)
     let timeline =
         (p.open_id().map(str::to_string)).ok_or_else(|| Error::not_found("no timeline is open"))?;
     let top = top(p);
-    let end = top.end();
+    let end = top.end(&top.open_sheet());
     let (a, b) = match &export.range {
-        Some(r) => top.time_context(None).range(r)?,
-        None => match (top.marks().mark_in, top.marks().mark_out) {
+        Some(r) => top.time_context(&top.open_sheet(), None).range(r)?,
+        None => match (
+            top.marks(&top.open_sheet()).mark_in,
+            top.marks(&top.open_sheet()).mark_out,
+        ) {
             (Some(i), Some(o)) => (i, o),
             _ => (0, end),
         },
@@ -30,7 +33,7 @@ fn fixed(p: &Project, mut export: ExportParams) -> Result<(String, ExportParams)
     if export.per_clip
         && let Some(f) = export.clip_filter.take()
     {
-        export.clips = super::clip_filter::met(&top, &f, (a, b))?;
+        export.clips = super::clip_filter::met(&top, &top.open_sheet(), &f, (a, b))?;
     }
     export.background = false;
     Ok((timeline, export))

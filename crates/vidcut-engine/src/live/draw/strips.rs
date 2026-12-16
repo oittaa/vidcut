@@ -1,3 +1,4 @@
+use vidcut_project::model::SheetId;
 mod sheets;
 
 use std::cell::RefCell;
@@ -555,6 +556,7 @@ impl vidcut_bridge::Strips for Strips {
     fn want_graded(
         &self,
         p: &Project,
+        sheet_id: &SheetId,
         m: &Media,
         (clip, at): (ClipId, i64),
         key: &TileKey,
@@ -564,7 +566,7 @@ impl vidcut_bridge::Strips for Strips {
         if held.is_none() {
             let mut graded = self.graded.borrow_mut();
             if !graded.contains(key) {
-                let piece = vidcut_plan::render::graded_frame(p, clip, at).ok();
+                let piece = vidcut_plan::render::graded_frame(p, sheet_id, clip, at).ok();
                 graded.insert(key.clone(), piece);
             }
             let piece = graded.get(key)?.clone()?;
