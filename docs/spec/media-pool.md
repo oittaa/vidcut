@@ -102,7 +102,7 @@
     - Each command of a batch (`apply`) follows this rule as it does alone.
   - The frame rate and drop-frame setting of the project and of each timeline can change at any time, also with a compound clip open. Resolve locks them ([gotchas](../gotchas.md#resolves-edits)).
     - Media in the pool never change them. The first video of a project with a timeline sets only the picture size (D37).
-    - A clip of a file at another frame rate shows each timeline frame that starts inside its source. So a clip of a whole file ends with the file's last frame.
+    - A clip of a file at another frame rate shows each timeline frame that starts inside its source. So at a higher frame rate, a clip of a whole file ends with the file's last frame.
     - A new project frame rate converts each timeline that uses the project settings. A timeline with its own settings, a compound clip and a multicam clip keep their frame rate. Turning Use Project Settings on or off converts a timeline when the two frame rates differ.
     - In a converted timeline, everything keeps its time, rounded to the nearest frame of the new rate. Clips that touch still touch, with the exceptions below.
       - This covers clips and their sources, transitions, keyframes, markers, In/Out marks, subtitles, track automation, the timeline grade and the offline reference.
@@ -114,7 +114,8 @@
     - In and Out marks stay at least one frame apart. Subtitle word times stay inside their subtitle.
     - A take that is not in use moves back inside its source. A take with no frame left is removed.
     - A clip gets shorter at an end where its source has no frame at the new rate. The cut moves with it: the clip on the other side gets longer when its source has frames there.
-    - A second change can leave a one-frame gap between two clips with no spare frames at their cut, since each keeps its In frame.
+    - When no shorter clip fits its source, as with a freeze frame, its source moves back inside its media instead.
+    - A change can leave a one-frame gap between two clips with no spare frames at their cut, since each keeps its In frame. Whole files at another frame rate than the project often have none.
     - A clip that plays a timeline or compound clip to its end can get one frame shorter, since that timeline's own end was rounded too. The clip after it gets longer to meet it when it has a spare frame. Otherwise a one-frame gap stays.
     - A dissolve that lacks spare media at the new rate gets shorter on that side.
     - Revert This Step refuses a step made before a frame rate change. It also refuses a frame rate change that later steps came after.

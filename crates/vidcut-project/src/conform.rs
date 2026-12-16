@@ -210,36 +210,52 @@ fn fitted<C: BorrowMut<Clip>>(limits: Limits<'_>, t: &mut Timed<C>) {
         c.duration = 0;
         return;
     }
-    loop {
-        let c: &Clip = t.clip.borrow();
-        let lo = reach(c).0;
-        if lo >= 0 || c.duration <= 0 {
-            break;
-        }
-        let k = if c.speed.is_none() { -lo } else { 1 };
-        t.move_head(k.min(c.duration));
+    let out = |c: &Clip| {
+        let (lo, hi) = reach(c);
+        lo < 0 || hi > limit
+    };
+    if !out(t.clip.borrow()) {
+        return;
     }
-    let c: &mut Clip = t.clip.borrow_mut();
-    loop {
-        let hi = reach(c).1;
-        if hi <= limit || c.duration <= 0 {
+    let mut cut = Timed {
+        start: t.start,
+        clip: t.clip.borrow().clone(),
+    };
+    while cut.duration > 0 && out(&cut.clip) {
+        let (lo, hi) = reach(&cut.clip);
+        let mut head = cut.clip.clone();
+        head.duration = 1;
+        if out(&head) {
+            let k = if cut.speed.is_none() { -lo } else { 1 };
+            let k = k.clamp(1, cut.duration);
+            cut.move_head(k);
+            continue;
+        }
+        let mut tail = cut.clip.clone();
+        tail.cut_head(cut.duration - 1);
+        if !out(&tail) {
             break;
         }
-        if c.speed.is_none() {
-            c.duration = (c.duration - (hi - limit)).max(0);
-            break;
-        }
-        c.duration -= 1;
+        let k = if cut.speed.is_none() { hi - limit } else { 1 };
+        cut.duration -= k.clamp(1, cut.duration);
+    }
+    if cut.duration > 0 && !out(&cut.clip) {
+        t.start = cut.start;
+        *t.clip.borrow_mut() = cut.clip;
+    } else {
+        fit(t.clip.borrow_mut(), limit);
     }
 }
 
 fn joined(limits: Limits<'_>, row: &mut [Timed], cuts: &HashMap<ClipId, (i64, i64)>) -> Vec<usize> {
+    let live: Vec<usize> = (0..row.len()).filter(|&k| row[k].duration > 0).collect();
     let mut changed = Vec::new();
-    for at in 1..row.len() {
-        let (done, rest) = row.split_at_mut(at);
-        let (a, b) = (&mut done[at - 1], &mut rest[0]);
-        let shared = cuts.get(&a.id).map(|x| x.1);
-        if shared.is_none() || shared != cuts.get(&b.id).map(|x| x.0) {
+    for pair in live.windows(2) {
+        let (x, y) = (pair[0], pair[1]);
+        let (done, rest) = row.split_at_mut(y);
+        let (a, b) = (&mut done[x], &mut rest[0]);
+        let shared = cuts.get(&a.id).map(|c| c.1);
+        if shared.is_none() || shared != cuts.get(&b.id).map(|c| c.0) {
             continue;
         }
         let was = (a.duration, b.start);
@@ -249,7 +265,7 @@ fn joined(limits: Limits<'_>, row: &mut [Timed], cuts: &HashMap<ClipId, (i64, i6
             }
         }
         if (a.duration, b.start) != was {
-            changed.extend([at - 1, at]);
+            changed.extend([x, y]);
         }
     }
     changed
@@ -407,7 +423,7 @@ fn takes(p: &Project, c: &Clip, t: &mut Takes, follow: f64, r: Rates) {
         );
         let lead = m
             .filter(|m| !m.is_still())
-            .map_or(0.0, |_| follow * c.speed_from(0));
+            .map_or(0.0, |_| follow * c.heard().speed_from(0));
         (s.source_in, s.phase) = source(file, sound, (s.source_in, s.phase), lead, r);
         s.duration = r.frame(s.duration).max(1);
         let mut tried = c.clone();
@@ -467,9 +483,9 @@ fn converted<C: BorrowMut<Clip>>(
         _ => 0.0,
     };
     let still = p.clip_media(c).is_some_and(Media::is_still);
-    let lead = match c.is_generator() || still || c.compound().is_some() {
+    let lead = match c.is_generator() || still {
         true => 0.0,
-        false => follow * c.speed_from(0),
+        false => follow * c.heard().speed_from(0),
     };
     let drift = c.linked_at.map(|at| was_start - c.source_in - at);
     let file = file_of(p, c);
