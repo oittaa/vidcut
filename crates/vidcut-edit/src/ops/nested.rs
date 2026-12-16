@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde_json::json;
 
+use std::collections::HashSet;
 use vidcut_project::error::Result;
 use vidcut_project::lookup;
 use vidcut_project::lookup::nested::shown_subtitles_in;
@@ -9,7 +10,7 @@ use vidcut_project::model::{
     Clip, ClipSource, Compound, Cue, Generator, Project, SubtitleStyle, Timed, TimelineId,
     TimelineSettings, TrackKind, Tracks,
 };
-use vidcut_project::nesting::{end_of, reached};
+use vidcut_project::nesting::{end_of, is_nested};
 use vidcut_project::time::{Rational, rescale};
 
 pub fn id_of(p: &Project, query: &str) -> Result<TimelineId> {
@@ -17,14 +18,18 @@ pub fn id_of(p: &Project, query: &str) -> Result<TimelineId> {
 }
 
 pub fn ends_kept(p: &mut Project, was: &HashMap<TimelineId, (i64, Rational)>) {
-    let reach = reached(p);
+    let referenced: HashSet<TimelineId> = p
+        .sets()
+        .flat_map(|(tracks, _)| tracks.compounds_held())
+        .filter(|id| is_nested(p, *id))
+        .collect();
     let ends: Vec<Option<i64>> = (p.timelines.iter())
         .map(|t| {
             let end = end_of(&t.sheet.tracks);
             let before = (was.get(&t.id))
                 .map(|&(n, fps)| rescale(n, fps, t.sheet.fps))
                 .max(t.nested_end)?;
-            (reach.contains_key(&t.id) && before > end).then_some(before)
+            (referenced.contains(&t.id) && before > end).then_some(before)
         })
         .collect();
     if (p.timelines.iter().zip(&ends)).any(|(t, e)| t.nested_end != *e) {

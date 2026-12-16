@@ -443,6 +443,23 @@ if [[ -n "$rate_lock_err" ]]; then
   exit 1
 fi
 
+step "one way to work out frames"
+# One calculation (ClipPlay) says which frame and sound a clip plays at any moment.
+# Old divergent helpers and Step 7b conform repair code stay out.
+frame_calc_err=$(
+  {
+    LC_ALL=C xargs grep -nE 'FRAME_SLACK|grid_slack|pace::(shown_frame|source_frame)|\bfn (heard_frames|frames_from|rescale_started)\b|conform::(fitted|joined|grown|fit|cuts|reach|pictures|Limits|played)\b|nesting::at_least' < "$tmp_check/rs_files" || true
+    LC_ALL=C grep -nE '\bfn (source_frame|shown_frame)\b' crates/vidcut-project/src/pace.rs || true
+    LC_ALL=C grep -nE '\bfn (fitted|joined|grown|fit|cuts|reach|pictures|played)\b|struct Limits\b' crates/vidcut-project/src/conform.rs || true
+    LC_ALL=C grep -nE '\bfn at_least\b' crates/vidcut-project/src/nesting.rs || true
+  } | sort -u
+)
+if [[ -n "$frame_calc_err" ]]; then
+  echo "removed frame calculation helpers or conform repair code returned:" >&2
+  printf '%s\n' "$frame_calc_err" | sed 's/^/  /' >&2
+  exit 1
+fi
+
 step "thread spawn and vidcut- naming"
 thread_err=$(
   LC_ALL=C xargs awk '

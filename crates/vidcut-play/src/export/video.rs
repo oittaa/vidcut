@@ -2621,8 +2621,14 @@ impl VideoFrames {
             .as_ref()
             .filter(|g| g.is_keyed() || g.is_tracked())
             .map(|g| {
-                g.at((self.graded_from + self.grade_pace.offset(j)) as f64)
-                    .into_owned()
+                let f = vidcut_project::pace::ClipPlay::new(
+                    self.graded_from,
+                    0.0,
+                    self.grade_pace.clone(),
+                    vidcut_project::time::Rational::ONE,
+                )
+                .raw_media_frame(j);
+                g.at(f as f64).into_owned()
             });
         let placed = piece
             .filter(|_| !self.colors)
@@ -4544,7 +4550,7 @@ mod tests {
         };
         assert_eq!(sample_gains(0, Pace::of(2.0, 0)), vec![1.0, 1.2, 1.4, 1.6]);
         assert_eq!(
-            sample_gains(10, Pace::of(-1.0, 0)),
+            sample_gains(11, Pace::of(-1.0, 0)),
             vec![2.0, 1.9, 1.8, 1.7]
         );
         assert_eq!(sample_gains(5, Pace::of(0.0, 0)), vec![1.5, 1.5, 1.5, 1.5]);

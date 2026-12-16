@@ -999,12 +999,11 @@ fn color_strip(
         let step = 3.0f32;
         let mut x = rect.left().max(clip_rect.left());
         let right = rect.right().min(clip_rect.right());
-        let pace = c.pace();
         while x < right {
             let x_end = (x + step).min(right);
             let t_frame = (scale.frame(0.5 * (x + x_end)).round() as i64)
                 .clamp(c.start, (c.end() - 1).max(c.start));
-            let src_frame = c.source_in + pace.offset(t_frame - c.start);
+            let src_frame = c.source_at(t_frame);
             if let Some([r, g, b]) = strip.sample_color(src_frame) {
                 let band = Rect::from_x_y_ranges(x..=x_end, rect.y_range());
                 pen.fill(own, band, 0.0, Color32::from_rgb(r, g, b));

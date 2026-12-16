@@ -467,8 +467,9 @@ pub(super) fn replace_file(
 ) -> Result<()> {
     let old = p
         .media(id)
-        .ok_or_else(|| Error::not_found(format!("no media {id}")))?;
-    let frames = p.media_frames(old);
+        .ok_or_else(|| Error::not_found(format!("no media {id}")))?
+        .clone();
+    let frames = p.media_frames(&old);
     let m = p.media.get_mut(id).expect("found above");
     let proxy = m.proxy.take();
     m.path = probed.path;
@@ -480,7 +481,7 @@ pub(super) fn replace_file(
     m.subtitles = probed.subtitles;
     m.font = probed.font;
     let file = m.path.display().to_string();
-    if let Some(why) = validate::lacking(p, sheet_id, id) {
+    if let Some(why) = validate::lacking(p, sheet_id, &old, id) {
         return Err(Error::invalid(format!(
             "{file} {why}: choose another file, or remove the clip first"
         )));

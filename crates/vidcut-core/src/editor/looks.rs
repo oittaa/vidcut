@@ -967,7 +967,7 @@ pub(super) fn reframe_frames(
         size: 1.0,
     };
     let file = |t: i64| f.file(f.at(t)) as f64;
-    let source = |t: i64| (c.source_in as f64 + c.phase + pace.exact(t - c.start)) / fps;
+    let source = |t: i64| (c.source_pos() + pace.walk((t - c.start) as f64)) / fps;
     let (first, last) = (c.start, c.end() - 1);
     let (file_from, file_to) = (file(first), file(last));
     let (source_from, source_to) = (source(first), source(last));

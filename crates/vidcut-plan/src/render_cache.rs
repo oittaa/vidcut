@@ -497,7 +497,13 @@ fn plain(piece: &mut VideoPiece, how: &mut Plain, one: bool) {
             if one {
                 inner = Vec::from_iter(frame_of(pieces, at));
                 *skip = 0;
-                *grade_from += grade_pace.offset(at);
+                *grade_from = vidcut_project::pace::ClipPlay::new(
+                    *grade_from,
+                    0.0,
+                    grade_pace.clone(),
+                    vidcut_project::time::Rational::ONE,
+                )
+                .raw_media_frame(at);
                 *grade_pace = Default::default();
             }
             inner.iter_mut().for_each(|p| plain(p, how, one));
@@ -989,6 +995,7 @@ fn cached(file: &Path, at: u32, frames: i64) -> VideoPiece {
         source_frame: i64::from(at),
         phase: 0.0,
         per_frame: vidcut_project::time::Rational::ONE,
+        media_frames: None,
         frames,
         image: None,
         pace: Default::default(),

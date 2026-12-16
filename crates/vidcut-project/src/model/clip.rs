@@ -1,5 +1,5 @@
 use std::borrow::{Borrow, BorrowMut, Cow};
-use std::ops::{Deref, DerefMut, Range};
+use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
 use schemars::JsonSchema;
@@ -18,8 +18,8 @@ pub struct Clip {
     pub source: ClipSource,
     /// Length in frames.
     pub duration: i64,
-    /// Source position of the clip's first frame, in project frames from the
-    /// media's first video frame.
+    /// Source edge of the clip's first frame, in project frames from the
+    /// media's first frame (right edge when running backward).
     pub source_in: i64,
     /// The part of a project frame from `source_in` to the exact source
     /// position of the clip's first frame, from 0 up to 1. A clip that starts
@@ -1379,11 +1379,29 @@ impl Clip {
         }
     }
 
+    pub fn source_pos(&self) -> f64 {
+        self.source_in as f64 + self.phase
+    }
+
+    pub fn set_source_pos(&mut self, exact: f64) {
+        (self.source_in, self.phase) = crate::pace::split_source_pos(exact);
+    }
+
+    pub fn source_pos_at(&self, k: f64) -> f64 {
+        self.play().exact_pos(k)
+    }
+
+    pub fn play(&self) -> crate::pace::ClipPlay {
+        crate::pace::ClipPlay::new(
+            self.source_in,
+            self.phase,
+            self.pace(),
+            crate::time::Rational::ONE,
+        )
+    }
+
     pub fn source_from(&self, k: i64) -> i64 {
-        match &self.speed {
-            None => self.source_in + k,
-            Some(_) => self.source_in + self.pace().offset(k),
-        }
+        self.play().raw_media_frame(k)
     }
 
     pub fn runs_from(&self, a: i64, b: i64) -> Vec<(i64, i64)> {
@@ -1399,14 +1417,15 @@ impl Clip {
     }
 
     pub fn sound_from(&self, k: f64) -> f64 {
-        self.source_in as f64 + self.phase + self.pace().sound(k)
+        self.play().exact_pos(k)
     }
 
     pub fn walk(&mut self, k: i64) {
-        self.source_in += match self.unretimed() {
-            true => k,
-            false => self.pace().offset(k),
+        let d = match self.unretimed() {
+            true => k as f64,
+            false => self.pace().walk(k as f64),
         };
+        (self.source_in, self.phase) = crate::pace::add_to_pos(self.source_in, self.phase, d);
         if let Some(s) = self.speed.as_mut() {
             s.skip += k;
         }
@@ -1418,13 +1437,7 @@ impl Clip {
     }
 
     pub fn shown(&self) -> (i64, i64) {
-        let (mut lo, mut hi) = (i64::MAX, i64::MIN);
-        for (a, b) in self.runs_from(0, self.duration) {
-            for s in [self.source_from(a), self.source_from(b - 1)] {
-                (lo, hi) = (lo.min(s), hi.max(s));
-            }
-        }
-        (lo, hi + 1)
+        self.play().shown_range(self.duration, None)
     }
 
     pub fn unretimed(&self) -> bool {
@@ -1442,79 +1455,6 @@ impl Clip {
         std::borrow::Cow::Owned(n)
     }
 
-    pub fn heard_frames(&self) -> Option<(i64, i64)> {
-        let (s, e) = self.heard().sound_span()?;
-        let (s, e) = (s - self.phase, e - self.phase);
-        Some(((s + 1e-6).floor() as i64, (e - 1e-6).ceil() as i64))
-    }
-
-    pub fn sound_span(&self) -> Option<(f64, f64)> {
-        self.audio.as_ref()?;
-        let b = self.duration;
-        if self.constant_speed().is_some() {
-            if self.speed_from(0) == 0.0 {
-                return None;
-            }
-            let (x, y) = (self.sound_from(0.0), self.sound_from(b as f64));
-            return Some((x.min(y), x.max(y)));
-        }
-        let pace = self.pace();
-        let base = self.source_in as f64 + self.phase;
-        let mut span: Option<(f64, f64)> = None;
-        for (k, y) in self.runs_from(0, b) {
-            if pace.speed_at(k) == 0.0 {
-                continue;
-            }
-            for t in [k, y] {
-                let s = base + pace.sound_in(k, t as f64);
-                span = Some(span.map_or((s, s), |(lo, hi)| (lo.min(s), hi.max(s))));
-            }
-        }
-        span
-    }
-
-    pub fn room(&self, tail: bool, have: Range<i64>) -> i64 {
-        if self.unretimed() {
-            return self.heard().room(tail, have);
-        }
-        let at = |n: i64| {
-            let k = if tail { self.duration - 1 + n } else { -n };
-            have.contains(&self.source_from(k))
-        };
-        let span = (have.end - have.start) as f64;
-        let pace = self.pace();
-        let (reach, edge) = if tail {
-            let last = pace.map.last().expect("a section");
-            ((last.at - pace.skip - self.duration + 1).max(0), last.speed)
-        } else {
-            let reach = pace.map.get(1).map_or(0, |s| (pace.skip - s.at + 1).max(0));
-            (reach, pace.map[0].speed)
-        };
-        if edge == 0.0 && (reach == 0 || at(reach)) {
-            return i64::MAX / 4;
-        }
-        let slow = pace
-            .map
-            .iter()
-            .map(|s| s.speed.abs())
-            .filter(|&v| v > 0.0)
-            .fold(f64::INFINITY, f64::min);
-        let far = ((span + 2.0) / slow).min((i64::MAX / 4) as f64);
-        let (mut lo, mut hi) = (0, (far as i64 + 2).saturating_add(reach));
-        if !at(lo) {
-            return 0;
-        }
-        while hi - lo > 1 {
-            let mid = lo + (hi - lo) / 2;
-            if at(mid) {
-                lo = mid;
-            } else {
-                hi = mid;
-            }
-        }
-        lo
-    }
-
     pub fn content_from(&self, k: i64) -> i64 {
         match &self.speed {
             None => self.source_in + k,
@@ -1523,20 +1463,20 @@ impl Clip {
     }
 
     pub fn in_step(&self, other: &Clip) -> bool {
-        if self.phase != other.phase || self.unretimed() != other.unretimed() {
+        if self.unretimed() != other.unretimed() {
             return false;
         }
-        match (&self.speed, &other.speed) {
-            (None, None) => true,
-            (Some(a), Some(b)) => {
-                let step = match self.unretimed() {
-                    true => b.skip - a.skip,
-                    false => self.pace().offset(b.skip - a.skip),
-                };
-                a.sections == b.sections && other.source_in == self.source_in + step
+        let step = match (&self.speed, &other.speed) {
+            (None, None) => {
+                return (self.phase - other.phase).abs() <= crate::pace::TIME_EPS;
             }
-            _ => false,
-        }
+            (Some(a), Some(b)) if a.sections == b.sections => match self.unretimed() {
+                true => (b.skip - a.skip) as f64,
+                false => self.pace().walk((b.skip - a.skip) as f64),
+            },
+            _ => return false,
+        };
+        (other.source_pos() - (self.source_pos() + step)).abs() <= crate::pace::TIME_EPS
     }
 
     pub fn constant_speed(&self) -> Option<f64> {

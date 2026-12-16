@@ -530,11 +530,9 @@ fn paced(c: &mut Clip, pace: &Pace, block: bool) {
         c.source_in = pace.source as i64;
         return;
     }
-    let (first, skip) = first_shown(pace.source.round() as i64, c.duration, c.speed.as_ref());
+    let (first, phase, skip) = first_shown(pace.source, c.duration, c.speed.as_ref());
     c.source_in = first;
-    if c.constant_speed().is_some_and(|x| x >= 0.0) {
-        c.phase = pace.source - first as f64;
-    }
+    c.phase = phase;
     if let Some(s) = c.speed.as_mut() {
         s.skip = skip;
     }

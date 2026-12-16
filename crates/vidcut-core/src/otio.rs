@@ -643,13 +643,15 @@ fn exact_start(item: &Value, fps: Rational) -> Option<f64> {
 
 fn kept_ramp(c: &Clip, effect: &Value, fps: f64) -> bool {
     let pace = c.pace();
-    c.source_in == pace.shown() && ramp(effect, fps).is_some_and(|s| s[..] == pace.map[..])
+    let shown = (pace.position(pace.skip as f64) + vidcut_project::pace::TIME_EPS).floor() as i64;
+    c.source_in == shown && ramp(effect, fps).is_some_and(|s| s[..] == pace.map[..])
 }
 
 fn ramp_effect(c: &Clip, end: Option<i64>, fps: f64) -> Value {
     let pace = c.pace();
     let map = &pace.map;
-    let d = (c.source_in - pace.shown()) as f64;
+    let shown = (pace.position(pace.skip as f64) + vidcut_project::pace::TIME_EPS).floor() as i64;
+    let d = (c.source_in - shown) as f64;
     let abs = |u: f64| d + pace.position(u);
     let lo = pace.skip.min(map[0].at) as f64;
     let mut keys = vec![(0.0, 0.0, None)];
@@ -705,36 +707,30 @@ fn scalar(speed: Option<&Speed>) -> f64 {
     speed.and_then(Speed::scalar).unwrap_or(1.0)
 }
 
-fn first_shown(start: i64, len: i64, speed: Option<&Speed>) -> (i64, i64) {
+fn first_shown(start: f64, len: i64, speed: Option<&Speed>) -> (i64, f64, i64) {
     if let Some(s) = speed.filter(|s| s.scalar().is_none()) {
         let pace = vidcut_project::pace::Pace::mapped(s.sections.clone(), s.skip);
-        return (pace.shown(), s.skip);
+        let (src, ph) = vidcut_project::pace::split_source_pos(pace.position(s.skip as f64));
+        return (src, ph, s.skip);
     }
     let speed = scalar(speed);
-    if speed >= 0.0 {
-        return (start, 0);
-    }
-    let bottom = start as f64 + (len - 1) as f64 * -speed;
-    let first = vidcut_project::pace::source_frame(bottom);
-    let phase = (bottom - first as f64).max(0.0);
-    let skip = (0..1000)
-        .find(|&k| (vidcut_project::pace::Pace::of(speed, k).phase() - phase).abs() < 1e-6)
-        .unwrap_or(0);
-    (first, skip)
+    let exact = if speed < 0.0 {
+        start + len as f64 * (-speed)
+    } else {
+        start
+    };
+    let (src, ph) = vidcut_project::pace::split_source_pos(exact);
+    (src, ph, 0)
 }
 
 fn written_start(c: Timed<&Clip>, s: i64, len: i64) -> f64 {
     if c.unretimed() {
-        return c.source_in as f64 + c.phase + (s - c.start) as f64;
+        return c.source_pos() + (s - c.start) as f64;
     }
-    let first = c.source_at(s);
+    let pos = c.sound_at(s as f64);
     match c.constant_speed() {
-        None => c.source_in as f64 + c.phase + c.pace().exact(s - c.start),
-        Some(x) if x < 0.0 => {
-            let top = first as f64 + c.pace().after(s - c.start).sound(0.0);
-            (top + c.phase + len as f64 * x).round()
-        }
-        Some(_) => first as f64 + c.phase,
+        Some(x) if x < 0.0 => pos + len as f64 * x,
+        _ => pos,
     }
 }
 
@@ -743,7 +739,7 @@ fn media_in(p: &Project, c: Timed<&Clip>, m: Option<&Media>, s: i64) -> Option<f
     if x >= 0.0 {
         return None;
     }
-    let top = c.source_at(s) as f64 + c.pace().after(s - c.start).sound(0.0);
+    let top = c.sound_at(s as f64);
     let frames = p.media_limit(m?) as f64;
     Some((frames - top) / -x / p.fps().as_f64())
 }

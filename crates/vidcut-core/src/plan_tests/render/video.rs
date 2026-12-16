@@ -256,18 +256,22 @@ fn contiguous_source_pieces_merge() {
 
 #[test]
 fn paces_show_where_each_frame_begins() {
-    let offsets = |speed, skip| {
+    let at = |start: f64, speed, skip| {
+        let (src, ph) = vidcut_project::pace::split_source_pos(start);
         (0..6)
-            .map(|k| Pace::of(speed, skip).offset(k))
+            .map(|k| {
+                vidcut_project::pace::ClipPlay::new(src, ph, Pace::of(speed, skip), Rational::ONE)
+                    .raw_media_frame(k)
+            })
             .collect::<Vec<_>>()
     };
-    assert_eq!(offsets(0.5, 0), [0, 0, 1, 1, 2, 2]);
-    assert_eq!(offsets(0.5, 1), [0, 1, 1, 2, 2, 3]);
-    assert_eq!(offsets(-0.5, 0), [0, 0, -1, -1, -2, -2]);
-    assert_eq!(offsets(-0.5, 1), [0, -1, -1, -2, -2, -3]);
-    assert_eq!(offsets(-2.0, 0), [0, -2, -4, -6, -8, -10]);
-    assert_eq!(offsets(1.0 / 3.0, 0), [0, 0, 0, 1, 1, 1]);
-    assert_eq!(offsets(0.0, 4), [0; 6]);
+    assert_eq!(at(0.0, 0.5, 0), [0, 0, 1, 1, 2, 2]);
+    assert_eq!(at(0.5, 0.5, 1), [0, 1, 1, 2, 2, 3]);
+    assert_eq!(at(10.0, -0.5, 0), [9, 9, 8, 8, 7, 7]);
+    assert_eq!(at(9.5, -0.5, 1), [9, 8, 8, 7, 7, 6]);
+    assert_eq!(at(12.0, -2.0, 0), [10, 8, 6, 4, 2, 0]);
+    assert_eq!(at(0.0, 1.0 / 3.0, 0), [0, 0, 0, 1, 1, 1]);
+    assert_eq!(at(4.0, 0.0, 0), [4; 6]);
 }
 
 #[test]
@@ -1051,7 +1055,17 @@ fn nested_timeline_grade_retimed_tracks_pace_and_inner_follows() {
         else {
             unreachable!();
         };
-        let sampled: Vec<i64> = (0..5).map(|k| *grade_from + grade_pace.offset(k)).collect();
+        let sampled: Vec<i64> = (0..5)
+            .map(|k| {
+                vidcut_project::pace::ClipPlay::new(
+                    *grade_from,
+                    0.0,
+                    grade_pace.clone(),
+                    Rational::ONE,
+                )
+                .raw_media_frame(k)
+            })
+            .collect();
         let w = &timeline_grade.as_ref().unwrap().node(1).unwrap().windows[1];
         let tr = w.track.as_ref().expect("resolved inner tracker follow");
         let first_m = tr.matrices.first().unwrap().unwrap();

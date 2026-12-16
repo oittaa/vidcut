@@ -267,7 +267,7 @@ An export does steps 1 and 2 the same way, and then writes the picture to a file
 | 6 | A track keeps one id for life | yes | done |
 | 7 | A clip's start is kept once | no | done |
 | 7b | The frame rate can change at any time | no | done |
-| 7c | One way to work out frames | yes | open |
+| 7c | One way to work out frames | yes | done |
 | 8 | Settings, helpers and system leave the data model | no | open |
 | | **Commands and editing** | | |
 | 9 | The engine reads and keeps commands without JSON | yes | open |
@@ -444,12 +444,12 @@ Checked by:
 
 Today several places work out which frame a clip shows, and each rounds in its own way. A frame rate change then has to repair what no longer fits. This step changes what vidcut does.
 
-- [ ] One calculation says which frame and sound a clip plays at any moment. Playback, edits, export and frame rate changes all use it.
-- [ ] Picture and sound use the same exact time, so they can't slip apart.
-- [ ] Clips that touch still touch after a frame rate change, with no black frames.
-- [ ] The repair code from step 7b is removed.
-- [ ] The spec no longer lists exceptions for clips that touch.
-- [ ] A short design comes before any code, and it must handle every case below.
+- [x] One calculation says which frame and sound a clip plays at any moment. Playback, edits, export and frame rate changes all use it.
+- [x] Picture and sound use the same exact time, so they can't slip apart.
+- [x] Clips that touch still touch after a frame rate change, with no black frames.
+- [x] The repair code from step 7b is removed.
+- [x] The spec no longer lists exceptions for clips that touch.
+- [x] A short design comes before any code, and it must handle every case below.
 
 Step 7b still gets these wrong:
 

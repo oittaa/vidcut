@@ -58,6 +58,7 @@ fn main() {
                 source_frame: at,
                 phase: 0.0,
                 per_frame: vidcut_project::time::Rational::ONE,
+                media_frames: None,
                 frames: 1,
                 image: None,
                 color_space: Default::default(),

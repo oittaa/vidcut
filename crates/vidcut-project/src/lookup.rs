@@ -83,7 +83,7 @@ pub fn edit_has_handles(p: &Project, sheet_id: &SheetId, e: i64) -> bool {
     };
     let stuck = |c: Option<Timed<&Clip>>, tail| {
         c.filter(|c| !c.is_generator())
-            .and_then(|c| Some(c.room(tail, p.source_range(&c)?) == 0))
+            .and_then(|c| Some(p.clip_room(&c, tail, p.fps())? == 0))
             .unwrap_or(false)
     };
     !stuck(t.clips.ending(e), true) && !stuck(t.clips.starting(e), false)
@@ -207,47 +207,153 @@ pub fn check_source(p: &Project, c: &Clip) -> Result<()> {
     if c.is_generator() {
         return Ok(());
     }
-    let (lo, hi) = c.shown();
     if let Some(cid) = c.compound() {
         let k = p
             .played(cid)
             .ok_or_else(|| Error::not_found(format!("no compound clip {cid}")))?;
-        let frames = p.compound_frames(k);
-        if lo < 0 || hi > frames {
+        let frames = k.frames(p);
+        let play = crate::pace::ClipPlay::of(p, c);
+        if !play.fits_source(c.duration, frames as f64) {
+            let (lo, hi) = play.shown_range(c.duration, None);
+            let show_frames = p.compound_frames(k);
             return Err(Error::invalid(format!(
-                "{} would need frames {lo}..{hi} of its compound, which has 0..{frames}",
+                "{} would need frames {lo}..{hi} of its compound, which has 0..{show_frames}",
                 c.id
             )));
         }
         return Ok(());
     }
     let m = media_of(p, c.media())?;
-    let have = p.media_range(m, c);
-    if lo < have.start || hi > have.end {
-        return Err(Error::invalid(if m.is_still() {
-            format!(
-                "{} would show {} frames of {}, but a still lasts at most {}",
+    let fps = p.fps();
+    if m.is_still() {
+        let (lo, hi) = c.shown();
+        let limit = p.media_limit(m);
+        if hi - lo > limit {
+            return Err(Error::invalid(format!(
+                "{} would show {} frames of {}, but a still lasts at most {limit}",
                 c.id,
                 hi - lo,
-                m.id,
-                p.media_limit(m)
-            )
-        } else {
-            format!(
-                "{} would need source frames {lo}..{hi}, but {} has 0..{}",
-                c.id, m.id, have.end
-            )
-        }));
+                m.id
+            )));
+        }
+        return Ok(());
     }
-    if let Some((s, e)) = c.audio.as_ref().and(c.heard_frames())
-        && (s < have.start || e > have.end)
-    {
+    let (_, limit) = p.media_limit_at(m, fps);
+    let play = crate::pace::ClipPlay::of(p, c);
+    if !play.fits_source(c.duration, limit) {
+        let (lo, hi) = play.shown_range(c.duration, None);
+        let have_end = p.media_range(m, c).end;
         return Err(Error::invalid(format!(
-            "{}'s audio would need source frames {s}..{e}, but {} has 0..{}",
-            c.id, m.id, have.end
+            "{} would need source frames {lo}..{hi}, but {} has 0..{have_end}",
+            c.id, m.id
         )));
     }
+    if c.audio.is_some() {
+        let audio_play = crate::pace::ClipPlay::heard_of(p, c);
+        if !audio_play.fits_source(c.duration, limit) {
+            let (s, e) = audio_play.shown_range(c.duration, None);
+            let have_end = p.media_range(m, c).end;
+            return Err(Error::invalid(format!(
+                "{}'s audio would need source frames {s}..{e}, but {} has 0..{have_end}",
+                c.id, m.id
+            )));
+        }
+    }
     Ok(())
+}
+
+pub fn check_pasted(p: &Project, c: &Clip) -> Result<()> {
+    let heard = c.heard();
+    let c: &Clip = &heard;
+    if c.duration < 1 {
+        return Err(Error::invalid(format!(
+            "{} would be shorter than one frame",
+            c.id
+        )));
+    }
+    if c.is_generator() {
+        return Ok(());
+    }
+    if let Some(cid) = c.compound() {
+        let k = p
+            .played(cid)
+            .ok_or_else(|| Error::not_found(format!("no compound clip {cid}")))?;
+        if k.frames(p) <= 0 {
+            return Err(Error::invalid(format!("{} has no frames", k.name())));
+        }
+        return Ok(());
+    }
+    let m = media_of(p, c.media())?;
+    if m.is_still() {
+        let (lo, hi) = c.shown();
+        let limit = p.media_limit(m);
+        if hi - lo > limit {
+            return Err(Error::invalid(format!(
+                "{} would show {} frames of {}, but a still lasts at most {limit}",
+                c.id,
+                hi - lo,
+                m.id
+            )));
+        }
+        return Ok(());
+    }
+    let (_, limit) = p.media_limit_at(m, p.fps());
+    if limit <= crate::pace::TIME_EPS {
+        return Err(Error::invalid(format!("{} has no frames", m.id)));
+    }
+    Ok(())
+}
+
+fn exact_span(play: &crate::pace::ClipPlay, dur: i64) -> (f64, f64) {
+    if play.pace.map.len() == 1 {
+        let a = play.exact_media_pos(0.0);
+        let b = play.exact_media_pos(dur as f64);
+        return (a.min(b), a.max(b));
+    }
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for k in 0..=dur {
+        let x = play.exact_media_pos(k as f64);
+        lo = lo.min(x);
+        hi = hi.max(x);
+    }
+    (lo, hi)
+}
+
+pub fn check_trimmed(p: &Project, old: &Clip, new: &Clip) -> Result<()> {
+    let Err(err) = check_source(p, new) else {
+        return Ok(());
+    };
+    if new.duration < 1
+        || old.source != new.source
+        || p.clip_media(new).is_some_and(Media::is_still)
+    {
+        return Err(err);
+    }
+    let fps = p.fps();
+    let Some((_, limit)) = p.source_limit_at(new, fps) else {
+        return Err(err);
+    };
+    let old_play = p.clip_play_at(old, fps);
+    let new_play = p.clip_play_at(new, fps);
+    let (old_lo, old_hi) = exact_span(&old_play, old.duration);
+    let eps = crate::pace::TIME_EPS;
+    let edge_ok = |k: i64| {
+        if new_play.frame_overlaps(k, limit) {
+            return true;
+        }
+        let x = new_play.exact_media_pos(k as f64);
+        let y = new_play.exact_media_pos((k + 1) as f64);
+        x.min(y) >= old_lo - eps && x.max(y) <= old_hi + eps
+    };
+    let fits = if new_play.pace.map.len() == 1 {
+        edge_ok(0) && edge_ok(new.duration - 1)
+    } else {
+        (0..new.duration).all(edge_ok)
+    };
+    if fits {
+        return Ok(());
+    }
+    Err(err)
 }
 
 pub fn edit_pair(t: TrackView<'_>, ci: usize, edge: Edge) -> Option<(usize, usize)> {
@@ -327,12 +433,13 @@ pub fn audio_moved(
             continue;
         };
         let mut c = p.tracks(sheet_id).at(e.ti).clips.at(i).cloned();
+        let was = c.clone();
         if tail {
             c.duration += by;
         } else {
             c.move_head(by);
         }
-        check_source(p, &c)?;
+        check_trimmed(p, &was, &c)?;
         moved.push((i, c));
     }
     Ok(moved)

@@ -220,7 +220,9 @@ fn track_channels(p: &Project, t: TrackView<'_>, at: i64, waveforms: &Waves) -> 
         let (Some(m), Some(src)) = (p.clip_media(&c), w.sources.get(audio.stream as usize)) else {
             continue;
         };
-        let s = (c.source_at(at) as f64 + c.phase) / fps + m.origin();
+        let s = vidcut_project::pace::ClipPlay::heard_of(p, &c).exact_pos((at - c.start) as f64)
+            / fps
+            + m.origin();
         let mut played = m.info.heard(audio);
         played.truncate(t.format.channels());
         let peaks: Vec<f32> = played

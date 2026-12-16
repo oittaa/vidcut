@@ -1710,9 +1710,20 @@ pub(crate) fn prepare(
             let media = p.clip_media(&clip);
             let per = media.map(|m| render::per_frame(m, p.settings.fps, p.fps()));
             let tc = media.map_or(0, |m| m.timecode_at(m.rate(p.settings.fps)).round() as i64);
-            let source = |x: f64| per.map_or(0, |per| tc + render::shown_frame(per, x));
-            let count = source(clip.source_in as f64 + clip.phase);
-            let last = source((clip.shown().1 - 1) as f64 + clip.phase);
+            let play = render::ClipPlay::of(p, &clip);
+            let (lo, hi) = play.shown_range(clip.duration, None);
+            let count = tc
+                + if clip.pace().speed() < 0.0 {
+                    (hi - 1).max(lo)
+                } else {
+                    lo
+                };
+            let last = tc
+                + if clip.pace().speed() < 0.0 {
+                    lo
+                } else {
+                    (hi - 1).max(lo)
+                };
             let span = format!(
                 "{}_{}",
                 padded_frame(count.max(0) as u64, 8),
@@ -1745,7 +1756,10 @@ pub(crate) fn prepare(
                     plan.timeline_grade = None;
                 }
                 let moved = j as i64 * offset;
-                let count = count + per.map_or(0, |per| render::shown_frame(per, moved as f64));
+                let count = count
+                    + per.map_or(0, |per| {
+                        (render::at_rate(moved as f64, per) + render::TIME_EPS).floor() as i64
+                    });
                 let seq_dup_folder = settings.container.image_sequence()
                     && params.no_frame_count
                     && !params.source_names;

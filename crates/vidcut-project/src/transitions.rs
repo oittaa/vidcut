@@ -1,6 +1,5 @@
 use crate::model::SheetId;
 use std::collections::{BTreeSet, HashMap};
-use std::ops::Range;
 
 use serde_json::{Value, json};
 
@@ -933,15 +932,17 @@ pub fn heard_at(fades: &[Playing], c: Timed<&Clip>, at: i64) -> Option<f64> {
     })
 }
 
-fn source_range(p: &Project, c: &Clip, fps: Rational) -> Option<Range<i64>> {
-    if c.is_block() {
-        return p.source_range_at(c, fps);
-    }
-    p.clip_media(c).map(|m| p.media_range_at(m, c, fps))
-}
-
 pub fn place(p: &Project, track: TrackView<'_>, t: &Transition) -> Option<i64> {
     place_at(p, p.fps(), track, t)
+}
+
+pub fn place_on_fps(
+    p: &Project,
+    fps: Rational,
+    track: TrackView<'_>,
+    t: &Transition,
+) -> Option<i64> {
+    place_at(p, fps, track, t)
 }
 
 fn place_at(p: &Project, fps: Rational, track: TrackView<'_>, t: &Transition) -> Option<i64> {
@@ -982,23 +983,30 @@ fn span_at(
     }
     if let Some(g) = to.filter(|g| !g.is_generator())
         && before > 0
-        && !shows_media(g, source_range(p, &g, fps)?, cut - before, cut)
+        && !shows_media(p, fps, g, cut - before, cut)
     {
         return None;
     }
     if let Some(f) = from.filter(|f| !f.is_generator())
         && after > 0
-        && !shows_media(f, source_range(p, &f, fps)?, cut, cut + after)
+        && !shows_media(p, fps, f, cut, cut + after)
     {
         return None;
     }
     Some(cut)
 }
 
-fn shows_media(c: Timed<&Clip>, have: Range<i64>, a: i64, b: i64) -> bool {
+fn shows_media(p: &Project, fps: Rational, c: Timed<&Clip>, a: i64, b: i64) -> bool {
+    let Some((_, limit)) = p.source_limit_at(&c, fps) else {
+        return false;
+    };
+    if p.clip_media(&c).is_some_and(crate::model::Media::is_still) {
+        return (b - a) as f64 <= limit;
+    }
+    let play = p.clip_play_at(&c, fps);
     [a, b - 1]
         .into_iter()
-        .all(|t| have.contains(&c.source_at(t)))
+        .all(|t| play.frame_overlaps(t - c.start, limit))
 }
 
 pub fn shorten(p: &mut Project, sheet_id: &SheetId) {

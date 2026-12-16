@@ -52,6 +52,7 @@ fn main() {
         source_frame: start,
         phase: 0.0,
         per_frame: Rational::ONE,
+        media_frames: None,
         frames,
         image: None,
         color_space: Default::default(),

@@ -133,14 +133,13 @@ fn beside(
     let mut n = c.cloned();
     n.speed.clone_from(&new.speed);
     voiced(&c, &mut n);
-    let rest = c.phase + new.phase - old.phase;
-    n.phase = rest - rest.floor();
-    n.source_in = new.source_in + c.source_at(old.start) - old.source_in + rest.floor() as i64;
+    n.set_source_pos(c.sound_at(old.start as f64) + new.source_pos() - old.source_pos());
     n.start = new.start;
     n.move_head(start - new.start);
     n.duration = end - start;
     if n.unretimed() {
         n.source_in = c.source_in;
+        n.phase = c.phase;
     }
     n
 }

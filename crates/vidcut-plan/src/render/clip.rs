@@ -18,7 +18,7 @@ use super::audio::{AudioPiece, SoundFile, SoundMix, SoundSource, push_audio};
 use super::near::near;
 use super::plan::{RenderPlan, flatten, flatten_video, output_colors, timeline_colors};
 use super::video::{VideoPiece, file, image_of, origin_of, push_video, raw_for};
-use vidcut_project::pace::{per_frame, shown_frame};
+use vidcut_project::pace::{TIME_EPS, at_rate as scale_rate, per_frame, split_source_pos};
 
 pub fn composition_alone(p: &Project, sheet_id: &SheetId, clip: ClipId) -> Result<RenderPlan> {
     alone(p, sheet_id, clip, None, true)
@@ -282,16 +282,17 @@ fn own_rates(p: &Project, c: &Clip) -> Option<(Option<Rates>, bool)> {
 
 fn at_own_rate(p: &Project, alone: &mut Project, own: &SheetId, c: &Clip, r: Rates) {
     let per = r.to.over(r.from);
-    let x = c.source_in as f64 + c.phase;
-    let lead = x - shown_frame(per, x) as f64 / per.as_f64();
+    let x = c.source_pos();
+    let shown = (scale_rate(x, per) + TIME_EPS).floor();
+    let lead = x - shown / per.as_f64();
     for ti in 0..alone.tracks(own).len() {
         let mut t = alone.tracks_mut(own).track_mut(ti);
         t.each_clip(
             |_| true,
             |q| {
                 if !q.is_block() {
-                    let at = (q.source_in as f64 + q.phase - lead).max(0.0);
-                    (q.source_in, q.phase) = (at.floor() as i64, at - at.floor());
+                    let at = (q.source_pos() - lead).max(0.0);
+                    (q.source_in, q.phase) = split_source_pos(at);
                 }
             },
         );
@@ -301,7 +302,7 @@ fn at_own_rate(p: &Project, alone: &mut Project, own: &SheetId, c: &Clip, r: Rat
 
 fn at_rate(p: &Project, alone: &mut Project, own: &SheetId, r: Rates) {
     alone.set_open_fps(r.to);
-    conform::played(p, alone.tracks_mut(own), Some(r));
+    conform::content(p, alone.tracks_mut(own), r);
 }
 
 pub fn generator_tape(
@@ -451,6 +452,7 @@ pub fn media_frame(p: &Project, m: &Media, at: i64) -> VideoPiece {
             source_frame: at,
             phase: 0.0,
             per_frame: per_frame(m, p.settings.fps, p.fps()),
+            media_frames: (!m.is_still()).then(|| p.clip_frames(m).max(1)),
             frames: 1,
             image: image_of(m),
             color_space: m.color_space,
@@ -543,6 +545,7 @@ pub fn camera_tape(
                 source_frame: from,
                 phase: 0.0,
                 per_frame: per_frame(m, p.settings.fps, fps),
+                media_frames: (!m.is_still()).then(|| p.clip_frames(m).max(1)),
                 frames: b - a,
                 image: image_of(m),
                 color_space: m.color_space,
@@ -718,6 +721,7 @@ fn laid_out(p: &Project, media: &[MediaId], fps: Rational) -> Result<(RenderPlan
                     source_frame: 0,
                     phase: 0.0,
                     per_frame: per_frame(m, p.settings.fps, fps),
+                    media_frames: (!m.is_still()).then(|| p.clip_frames(m).max(1)),
                     frames,
                     image: image_of(m),
                     color_space: m.color_space,

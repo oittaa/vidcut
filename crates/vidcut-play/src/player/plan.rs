@@ -662,6 +662,7 @@ mod tests {
             source_frame: 0,
             phase: 0.0,
             per_frame: Rational::ONE,
+            media_frames: None,
             frames: 10,
             image: None,
             pace: Default::default(),

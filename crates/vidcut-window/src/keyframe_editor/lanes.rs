@@ -16,15 +16,8 @@ use super::model::{
 };
 
 pub(super) fn retime_frame_at(clip: &Holder, source: f64) -> f64 {
-    let pace = clip.pace();
     let k = clip.time_of(source) - clip.start() as f64;
-    let x = pace.skip as f64 + k;
-    let pos = if pace.map.len() == 1 && pace.map[0].speed < 0.0 {
-        pace.position(x + 1.0)
-    } else {
-        pace.position(x)
-    };
-    clip.source_in() as f64 + pos - pace.shown() as f64
+    clip.clip().map_or(k, |c| c.play().exact_pos(k))
 }
 
 pub(super) fn retime_speed_at(clip: &Holder, source: f64, legacy: bool) -> f64 {

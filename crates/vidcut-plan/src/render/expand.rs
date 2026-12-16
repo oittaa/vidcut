@@ -12,7 +12,7 @@ use vidcut_project::model::{
     Clip, ClipId, CompositeMode, Compound, Picture, PictureTransition, Project, Section, Sheet,
     Timed, Track, TrackKind, Transition, Transitions,
 };
-use vidcut_project::nesting::{NESTED, Run, inside, seen, stretches};
+use vidcut_project::nesting::{NESTED, Run, inside_at, seen_at, stretches};
 use vidcut_project::shared::Shared;
 use vidcut_project::time::Rational;
 use vidcut_project::transitions;
@@ -20,7 +20,7 @@ use vidcut_project::transitions;
 use super::follow::{Mates, attach_beside};
 use super::video::{Move, Placed, Ramp, VideoPiece, plays_inside};
 use super::video_plan::{middle, planned_video};
-use vidcut_project::pace::{FRAME_SLACK, Pace};
+use vidcut_project::pace::{ClipPlay, Pace, at_rate};
 
 #[derive(Debug, Clone)]
 pub(super) struct Edge {
@@ -171,8 +171,9 @@ pub(super) fn visible(p: &Project, t: TrackView<'_>, c: &Clip) -> bool {
         && (!c.is_block() || c.generates() || c.is_adjustment() || graded_nested(p, c))
 }
 
-pub(super) fn pictures_at<'a>(
+fn pictures_at_on<'a>(
     p: &'a Project,
+    outer_fps: Rational,
     c: &Clip,
     t: i64,
     depth: usize,
@@ -180,6 +181,7 @@ pub(super) fn pictures_at<'a>(
     if depth == 0 {
         return Vec::new();
     }
+    let _ = outer_fps;
     p.clip_played(c)
         .into_iter()
         .flat_map(|k| {
@@ -187,24 +189,33 @@ pub(super) fn pictures_at<'a>(
                 .tracks
                 .iter()
                 .filter(move |n| vidcut_project::nesting::plays_track(k, c, *n))
+                .map(move |n| (k.sheet().fps, n))
         })
-        .filter(|n| n.kind == TrackKind::Video)
-        .filter_map(|n| {
+        .filter(|(_, n)| n.kind == TrackKind::Video)
+        .filter_map(|(inner_fps, n)| {
             let x = n.clips.get(n.clip_at(t)?)?;
-            shown_inside(p, n, x, t, depth).then_some(x)
+            shown_inside_on(p, inner_fps, n, x, t, depth).then_some(x)
         })
         .collect()
 }
 
-pub(super) fn shown_inside(
+fn shown_inside_on(
     p: &Project,
+    fps: Rational,
     n: TrackView<'_>,
     x: Timed<&Clip>,
     t: i64,
     depth: usize,
 ) -> bool {
-    let holds =
-        n.video_enabled && x.enabled && !pictures_at(p, &x, x.source_at(t), depth - 1).is_empty();
+    let holds = n.video_enabled && x.enabled && {
+        if let Some(k) = p.clip_played(&x) {
+            let play = ClipPlay::new(x.source_in, x.phase, x.pace(), k.sheet().fps.over(fps));
+            let inner = play.media_frame(t - x.start, k.frames(p).max(1));
+            !pictures_at_on(p, k.sheet().fps, &x, inner, depth - 1).is_empty()
+        } else {
+            false
+        }
+    };
     visible(p, n, &x) || holds
 }
 
@@ -216,14 +227,15 @@ pub(super) fn crosses_inside(p: &Project, c: &Clip, t: i64) -> bool {
                 .tracks
                 .iter()
                 .filter(move |n| vidcut_project::nesting::plays_track(k, c, *n))
+                .map(move |n| (k.sheet().fps, n))
         })
-        .filter(|n| n.kind == TrackKind::Video && !n.transitions.is_empty())
-        .any(|n| {
+        .filter(|(_, n)| n.kind == TrackKind::Video && !n.transitions.is_empty())
+        .any(|(inner_fps, n)| {
             transitions::playing(p, n, transitions::mixes)
                 .iter()
                 .any(|d| {
                     let side = |x: &Option<Timed<&Clip>>| {
-                        x.is_some_and(|x| shown_inside(p, n, x, t, NESTED))
+                        x.is_some_and(|x| shown_inside_on(p, inner_fps, n, x, t, NESTED))
                     };
                     d.frames.0 <= t && t < d.frames.1 && (side(&d.before) || side(&d.after))
                 })
@@ -231,14 +243,23 @@ pub(super) fn crosses_inside(p: &Project, c: &Clip, t: i64) -> bool {
 }
 
 pub(super) fn mode_at(p: &Project, c: Timed<&Clip>, t: i64) -> CompositeMode {
+    mode_at_on(p, p.fps(), c, t)
+}
+
+fn mode_at_on(p: &Project, fps: Rational, c: Timed<&Clip>, t: i64) -> CompositeMode {
     let own = c
         .picture
         .as_ref()
         .map_or(CompositeMode::Normal, |x| x.mode());
-    let inner = c.source_at(t);
-    match pictures_at(p, &c, inner, NESTED).as_slice() {
+    let Some(k) = p.clip_played(&c) else {
+        return own;
+    };
+    let inner_fps = k.sheet().fps;
+    let play = ClipPlay::new(c.source_in, c.phase, c.pace(), inner_fps.over(fps));
+    let inner = play.media_frame(t - c.start, k.frames(p).max(1));
+    match pictures_at_on(p, fps, &c, inner, NESTED).as_slice() {
         [only] if own == CompositeMode::Normal && !crosses_inside(p, &c, inner) => {
-            mode_at(p, *only, inner)
+            mode_at_on(p, inner_fps, *only, inner)
         }
         _ => own,
     }
@@ -457,12 +478,7 @@ pub(super) fn expanded(p: &Project, sheet_id: &SheetId) -> Option<(Project, With
     let mut compounds = std::mem::take(&mut out.compounds);
     let open = sheet_id.compound();
     for k in compounds.iter_mut().filter(|k| Some(k.id) != open) {
-        let rates = Rates::new(k.sheet.fps, host_fps);
-        conform::played(p, &mut k.sheet.tracks, rates);
-        if let Some(r) = rates {
-            k.frames = r.frame(k.frames);
-            k.sheet.fps = host_fps;
-        }
+        (k.sheet.tracks).each_clip(|c| c.versions.is_some(), |c| c.versions = None);
     }
     out.compounds = compounds;
     let mut hollows = HashMap::new();
@@ -565,6 +581,8 @@ pub(super) fn expanded(p: &Project, sheet_id: &SheetId) -> Option<(Project, With
                     },
                 });
                 let k = out.clip_played(&c).expect("plays inside");
+                let inner_fps = k.sheet().fps;
+                let inner_frames = k.frames(&out);
                 let height = vidcut_project::nesting::height(&out, k.id()).or(nest.height);
                 let cut = stretches(wide.view(), TrackKind::Video);
                 let parts: Vec<Timed<&Clip>> = match cut.is_empty() {
@@ -582,7 +600,7 @@ pub(super) fn expanded(p: &Project, sheet_id: &SheetId) -> Option<(Project, With
                     v.id = t.id;
                     v.video_enabled &= t.video_enabled;
                     v.render_cache &= t.render_cache;
-                    let layout = inner_layout(&out, n, part);
+                    let layout = inner_layout(&out, (host_fps, inner_fps, inner_frames), n, part);
                     let mut clips = layout.clips;
                     clips.sort_by_key(|(y, _)| y.start);
                     let (clips, nests) = (clips.into_iter())
@@ -639,12 +657,20 @@ struct Layout {
     held: bool,
 }
 
-fn inner_layout(p: &Project, n: TrackView<'_>, c: Timed<&Clip>) -> Layout {
-    let (first, last) = c.shown();
+fn inner_layout(
+    p: &Project,
+    (host_fps, inner_fps, inner_frames): (Rational, Rational, i64),
+    n: TrackView<'_>,
+    c: Timed<&Clip>,
+) -> Layout {
+    let to_inner = inner_fps.over(host_fps);
+    let to_host = host_fps.over(inner_fps);
+    let play = ClipPlay::new(c.source_in, c.phase, c.pace(), to_inner);
+    let (first, last) = play.shown_range(c.duration, (inner_frames > 0).then_some(inner_frames));
     let reached: Vec<(&Transition, i64)> = n
         .transitions
         .iter()
-        .filter_map(|t| Some((t, transitions::place(p, n, t)?)))
+        .filter_map(|t| Some((t, transitions::place_on_fps(p, inner_fps, n, t)?)))
         .filter(|(t, cut)| cut - t.before < last && cut + t.after > first)
         .collect();
     let pace = c.pace();
@@ -656,9 +682,13 @@ fn inner_layout(p: &Project, n: TrackView<'_>, c: Timed<&Clip>) -> Layout {
     let speed = rates.iter().copied().find(|v| *v != 0.0).unwrap_or(0.0);
     if speed == 0.0 {
         return match reached.first() {
-            Some(&(t, cut)) => held_on(n, c, t, cut),
+            Some(&(t, cut)) => held_on(n, c, t, cut, (host_fps, inner_fps, inner_frames)),
             None => Layout {
-                clips: n.clips.iter().filter_map(|x| inside(x, c)).collect(),
+                clips: n
+                    .clips
+                    .iter()
+                    .flat_map(|x| inside_at(x, c, host_fps, inner_fps, inner_frames))
+                    .collect(),
                 transitions: Transitions::default(),
                 held: false,
             },
@@ -667,28 +697,27 @@ fn inner_layout(p: &Project, n: TrackView<'_>, c: Timed<&Clip>) -> Layout {
     let (lo, hi) = reached.iter().fold((first, last), |(lo, hi), (t, cut)| {
         (lo.min(cut - t.before), hi.max(cut + t.after))
     });
-    let room =
-        |frames: i64, part: f64, rate: Option<&f64>| match (frames, rate.copied().unwrap_or(speed))
-        {
-            (0, _) | (_, 0.0) => 0,
-            (n, v) => ((n as f64 + part) / v.abs()).ceil() as i64,
-        };
-    let (early, late) = (rates.first(), rates.last());
-    let (near, far) = match speed > 0.0 {
-        true => {
-            let past = |k: i64| {
-                let u = pace.skip + k;
-                let rest = pace.position(u as f64) - pace.frame(u) as f64;
-                if rest > FRAME_SLACK { rest } else { 0.0 }
-            };
-            let step = late.copied().unwrap_or(speed);
-            (past(0), (1.0 - past(c.duration - 1) - step).max(0.0))
+    let room = |frames: i64, part: f64, rate: Option<&f64>| {
+        let v = at_rate(rate.copied().unwrap_or(speed).abs(), to_inner);
+        if frames == 0 || v == 0.0 {
+            0
+        } else {
+            ((frames as f64 + part) / v).ceil() as i64
         }
-        false => (0.0, 0.0),
+    };
+    let (early, late) = (rates.first(), rates.last());
+    let (near, far) = if speed > 0.0 {
+        let a = (play.exact_media_pos(0.0) - first as f64).max(0.0);
+        let b = (last as f64 - play.exact_media_pos(c.duration as f64)).max(0.0);
+        (a, b)
+    } else {
+        let a = (last as f64 - play.exact_media_pos(0.0)).max(0.0);
+        let b = (play.exact_media_pos(c.duration as f64) - first as f64).max(0.0);
+        (a, b)
     };
     let (head, tail) = match speed > 0.0 {
         true => (room(first - lo, near, early), room(hi - last, far, late)),
-        false => (room(hi - last, 0.0, early), room(first - lo, 0.0, late)),
+        false => (room(hi - last, near, early), room(first - lo, far, late)),
     };
     let wide = (head > 0 || tail > 0).then(|| {
         let mut wide = c.cloned();
@@ -704,14 +733,19 @@ fn inner_layout(p: &Project, n: TrackView<'_>, c: Timed<&Clip>) -> Layout {
         wide
     });
     let wide = wide.as_ref().map_or(c, Timed::view);
-    let shown = |frames: i64| (frames as f64 / speed.abs()).floor() as i64;
+    let play_wide = ClipPlay::new(wide.source_in, wide.phase, wide.pace(), to_inner);
+    let shown = |frames: i64| (at_rate(frames as f64, to_host) / speed.abs()).floor() as i64;
     let seen_in = |a: i64, b: i64| {
         (0..wide.duration)
-            .filter(|&k| (a..b).contains(&wide.source_at(wide.start + k)))
+            .filter(|&k| (a..b).contains(&play_wide.raw_media_frame(k)))
             .count() as i64
     };
     Layout {
-        clips: n.clips.iter().filter_map(|x| inside(x, wide)).collect(),
+        clips: n
+            .clips
+            .iter()
+            .flat_map(|x| inside_at(x, wide, host_fps, inner_fps, inner_frames))
+            .collect(),
         transitions: reached
             .into_iter()
             .map(|(t, cut)| {
@@ -756,26 +790,51 @@ fn at_own_speed(c: &mut Clip, back: bool, on: bool, reach: i64) {
     s.sections = sections.into();
 }
 
-fn held_on(n: TrackView<'_>, c: Timed<&Clip>, t: &Transition, cut: i64) -> Layout {
-    let on = c.source_at(c.start);
-    let a = c.start - (on - (cut - t.before));
-    let m = a + t.before;
-    let side = |id: Option<ClipId>, (s, e): (i64, i64)| {
-        let x = n.clip(id?)?;
+fn held_on(
+    n: TrackView<'_>,
+    c: Timed<&Clip>,
+    t: &Transition,
+    cut: i64,
+    (host_fps, inner_fps, inner_frames): (Rational, Rational, i64),
+) -> Layout {
+    let play = ClipPlay::new(c.source_in, c.phase, c.pace(), inner_fps.over(host_fps));
+    let on = play.media_frame(0, inner_frames.max(1));
+    let to_host = host_fps.over(inner_fps);
+    let before = at_rate(t.before as f64, to_host).round() as i64;
+    let after = at_rate(t.after as f64, to_host).round() as i64;
+    let into = at_rate((on - (cut - t.before)) as f64, to_host).round() as i64;
+    let a = c.start - into;
+    let m = a + before;
+    let side = |id: Option<ClipId>, (s, e): (i64, i64)| -> Vec<(Timed, Run)> {
+        let Some(x) = id.and_then(|id| n.clip(id)) else {
+            return Vec::new();
+        };
         let mut at = c.cloned();
         (at.start, at.duration) = (s, e - s);
         if let Some(speed) = at.speed.as_mut() {
             speed.sections = vidcut_project::model::Speed::constant(0.0).sections;
         }
-        seen(x, at.view(), (on, on + 1))
+        seen_at(
+            x,
+            at.view(),
+            (on, on + 1),
+            host_fps,
+            inner_fps,
+            inner_frames,
+        )
     };
-    let clips = [
+    let clips: Vec<_> = [
         side(t.from, (a.min(m - 1), m)),
-        side(t.to, (m, (m + t.after).max(m + 1))),
-    ];
+        side(t.to, (m, (m + after).max(m + 1))),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let mut tr = t.clone();
+    (tr.before, tr.after) = (before, after);
     Layout {
-        clips: clips.into_iter().flatten().collect(),
-        transitions: vec![t.clone()].into(),
+        clips,
+        transitions: vec![tr].into(),
         held: true,
     }
 }
@@ -805,7 +864,7 @@ pub(super) fn nested_flat_pieces(
     if let Some(r) = Rates::new(inner_fps, p.fps()) {
         grade.renumber(&r);
     }
-    let grade_from = clip.source_at(frames.0);
+    let grade_from = vidcut_project::pace::split_source_pos(clip.sound_at(frames.0 as f64)).0;
     let grade_pace = clip.pace().after(frames.0 - clip.start);
     let (mut lo, mut hi) = (i64::MAX, i64::MIN);
     for (a, b) in clip.runs(frames.0, frames.1) {
@@ -819,7 +878,10 @@ pub(super) fn nested_flat_pieces(
             .clip_played(&clip)
             .map(|k| (k.contents().tracks.clone(), k.sheet().fps))
             .unwrap_or_else(|| (Tracks::default(), p.fps()));
-        conform::played(p, &mut inner_tracks, Rates::new(tracks_fps, p.fps()));
+        inner_tracks.each_clip(|c| c.versions.is_some(), |c| c.versions = None);
+        if let Some(r) = Rates::new(tracks_fps, p.fps()) {
+            conform::content(p, &mut inner_tracks, r);
+        }
         *inner_p.tracks_mut(sheet_id) = inner_tracks;
         let flat = vidcut_project::layers::flattened(&inner_p, sheet_id);
         let target = flat.as_ref().unwrap_or(&inner_p);

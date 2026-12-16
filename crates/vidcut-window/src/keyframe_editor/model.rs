@@ -528,10 +528,6 @@ impl Holder {
         self.clip().map(Clip::pace).unwrap_or_default()
     }
 
-    pub(super) fn source_in(&self) -> i64 {
-        self.clip().map_or(0, |c| c.source_in)
-    }
-
     pub(super) fn has_picture(&self) -> bool {
         self.clip().is_none_or(lookup::picture::has_picture)
     }

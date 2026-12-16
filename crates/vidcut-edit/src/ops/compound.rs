@@ -1107,15 +1107,9 @@ pub fn restore_copied(
                 let child = p
                     .played(cid)
                     .ok_or_else(|| Error::invalid(format!("{}: unknown compound {cid}", c.id)))?;
-                let (lo, hi) = c.shown();
-                let frames = vidcut_project::time::rescale(
-                    child.frames(p),
-                    child.sheet().fps,
-                    k.sheet().fps,
-                );
-                if lo < 0 || hi > frames {
+                if child.frames(p) <= 0 {
                     return Err(Error::invalid(format!(
-                        "{}: source {lo}..{hi} outside its compound (0..{frames})",
+                        "{}: compound {cid} has no frames",
                         c.id
                     )));
                 }

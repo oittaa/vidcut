@@ -181,9 +181,10 @@ pub fn source_timecode(p: &Project, c: &Clip, frame: i64) -> String {
     };
     let source_rate = p.settings.fps;
     let rate = m.rate(source_rate);
-    let per = crate::pace::per_frame(m, source_rate, p.fps());
+    let per = m.rate(source_rate).over(p.fps());
     let start = m.timecode_at(rate).round() as i64;
-    let first = crate::pace::shown_frame(per, frame as f64 + c.phase);
+    let first =
+        (crate::pace::at_rate(frame as f64 + c.phase, per) + crate::pace::TIME_EPS).floor() as i64;
     let drop = m.info.timecode.as_ref().is_some_and(|tc| tc.drop_frame);
     crate::time::format_timecode(first, rate, start, drop)
 }

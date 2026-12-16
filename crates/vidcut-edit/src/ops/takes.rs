@@ -2,7 +2,7 @@ use super::{Source, lead_sound, take_out, trim_across, trim_one};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup;
 use vidcut_project::lookup::takes::able;
-use vidcut_project::lookup::{check_source, locate};
+use vidcut_project::lookup::{check_pasted, check_source, locate};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     Clip, ClipAudio, ClipId, Edge, Project, Take, TakeSource, Takes, Timed, TrackId,
@@ -110,6 +110,19 @@ fn heard(p: &Project, sound: &Clip, picture: &Clip) -> Clip {
 }
 
 fn fits(p: &Project, c: &Clip, s: &TakeSource) -> Result<bool> {
+    fits_with(p, c, s, check_source)
+}
+
+fn fits_valid(p: &Project, c: &Clip, s: &TakeSource) -> Result<bool> {
+    fits_with(p, c, s, check_pasted)
+}
+
+fn fits_with(
+    p: &Project,
+    c: &Clip,
+    s: &TakeSource,
+    check: fn(&Project, &Clip) -> Result<()>,
+) -> Result<bool> {
     let t = tried(p, c, s);
     let (picture, sound) = match (s.compound, s.adjustment) {
         (_, true) => (true, false),
@@ -150,7 +163,7 @@ fn fits(p: &Project, c: &Clip, s: &TakeSource) -> Result<bool> {
             name()
         )));
     }
-    check_source(p, &t)?;
+    check(p, &t)?;
     streamed(p, &t)?;
     Ok(sound)
 }
@@ -470,7 +483,7 @@ pub(crate) fn problem(p: &Project, c: &Clip) -> Option<String> {
     list_problem(c).or_else(|| {
         let list = c.takes.iter().flat_map(|t| &t.list).enumerate();
         let sources = list.filter_map(|(i, t)| Some((i + 1, t.source.as_ref()?)));
-        (sources.map(|(n, s)| (n, fits(p, c, s))))
+        (sources.map(|(n, s)| (n, fits_valid(p, c, s))))
             .find_map(|(n, r)| Some(format!("{}: take {n}: {}", c.id, r.err()?)))
     })
 }

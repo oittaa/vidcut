@@ -145,11 +145,11 @@ pub fn is_zero_f64(n: &f64) -> bool {
     *n == 0.0
 }
 
-fn frames_at(secs: f64, rate: Rational) -> i64 {
+pub(crate) fn frames_at(secs: f64, rate: Rational) -> i64 {
     (secs * rate.as_f64() + 0.05).floor().max(0.0) as i64
 }
 
-fn clip_secs(media: &Media) -> f64 {
+pub(crate) fn clip_secs(media: &Media) -> f64 {
     media.subclip.map_or_else(
         || file_secs(media),
         |s| s.rate.frames_to_secs(s.end - s.start),

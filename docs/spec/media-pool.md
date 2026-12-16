@@ -104,19 +104,15 @@
     - Media in the pool never change them. The first video of a project with a timeline sets only the picture size (D37).
     - A clip of a file at another frame rate shows each timeline frame that starts inside its source. So at a higher frame rate, a clip of a whole file ends with the file's last frame.
     - A new project frame rate converts each timeline that uses the project settings. A timeline with its own settings, a compound clip and a multicam clip keep their frame rate. Turning Use Project Settings on or off converts a timeline when the two frame rates differ.
-    - In a converted timeline, everything keeps its time, rounded to the nearest frame of the new rate. Clips that touch still touch, with the exceptions below.
+    - In a converted timeline, everything keeps its time, rounded to the nearest frame of the new rate. Clips that touch still touch.
       - This covers clips and their sources, transitions, keyframes, markers, In/Out marks, subtitles, track automation, the timeline grade and the offline reference.
       - Sync groups, the In/Out marks of the source tape and the ranges of render jobs keep their time too.
       - So do the marks, markers and left-out parts of stills and sound files.
-      - What a clip shows moves with its rounded start, by less than half a frame. So its first frame stays the frame of its In. Sound linked to a picture moves with that picture instead. So linked picture and sound stay lined up, also in J and L cuts.
-      - A clip of a sound file keeps the exact start of its sound, also inside a frame. So sound recorded apart stays lined up with its picture when the two are linked or start on the same frame.
+      - Every clip keeps its exact source time at its rounded start. Both linked audio in J and L cuts and sound recorded apart stay lined up.
     - A clip shorter than one frame at the new rate is removed. The command's answer and a message in the window say how many clips and transitions were removed.
     - In and Out marks stay at least one frame apart. Subtitle word times stay inside their subtitle.
-    - A take that is not in use moves back inside its source. A take with no frame left is removed.
-    - A clip gets shorter at an end where its source has no frame at the new rate. The cut moves with it: the clip on the other side gets longer when its source has frames there.
-    - When no shorter clip fits its source, as with a freeze frame, its source moves back inside its media instead.
-    - A change can leave a one-frame gap between two clips with no spare frames at their cut, since each keeps its In frame. Whole files at another frame rate than the project often have none.
-    - A clip that plays a timeline or compound clip to its end can get one frame shorter, since that timeline's own end was rounded too. The clip after it gets longer to meet it when it has a spare frame. Otherwise a one-frame gap stays.
+    - A take that is not in use keeps its source time. A take with no frame left is removed.
+    - An end that moves past a file's or nested timeline's frames by rounding repeats its edge frame.
     - A dissolve that lacks spare media at the new rate gets shorter on that side.
     - Revert This Step refuses a step made before a frame rate change. It also refuses a frame rate change that later steps came after.
     - A timeline used inside another timeline keeps its place and length there.

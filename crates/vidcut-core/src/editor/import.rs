@@ -131,7 +131,7 @@ pub(super) fn kept_frames_note(from: Rational, to: Rational) -> String {
 pub(super) fn faster(
     speed: Option<&vidcut_project::model::Speed>,
     ratio: f64,
-) -> (vidcut_project::model::Speed, i64, i64) {
+) -> (vidcut_project::model::Speed, f64, f64) {
     use vidcut_project::model::{Section, Speed};
     use vidcut_project::pace::Pace;
     let old = speed.cloned().unwrap_or_else(|| Speed::constant(1.0));
@@ -148,10 +148,10 @@ pub(super) fn faster(
         effect: None,
     };
     let was = match speed {
-        Some(_) => Pace::mapped(old.sections.clone(), old.skip).shown(),
-        None => 0,
+        Some(_) => Pace::mapped(old.sections.clone(), old.skip).position(old.skip as f64),
+        None => 0.0,
     };
-    let now = Pace::mapped(new.sections.clone(), new.skip).shown();
+    let now = Pace::mapped(new.sections.clone(), new.skip).position(new.skip as f64);
     (new, was, now)
 }
 
@@ -178,9 +178,6 @@ pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep:
     let scaled = vidcut_project::conform::Rates::new(from, to).filter(|_| !keep);
     let keep = keep && from != to;
     let ratio = to.as_f64() / from.as_f64();
-    let pictures = scaled.map_or_else(HashMap::new, |r| {
-        vidcut_project::conform::pictures(t.clips.iter().map(|c| c.clip.view()), r)
-    });
     for c in &mut t.clips {
         let m = match c.is_block() {
             true => None,
@@ -209,9 +206,9 @@ pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep:
         }
         if keep && plays {
             let (speed, was, now) = faster(clip.speed.as_ref(), ratio);
-            let exact = ((clip.source_in - was) as f64 + clip.phase - tc) * ratio;
+            let exact = (clip.source_pos() - was - tc) * ratio + now;
             let (whole, rest) = exact_parts(exact, den);
-            (clip.source_in, clip.phase) = (whole + now, rest);
+            (clip.source_in, clip.phase) = (whole, rest);
             clip.speed = (speed.scalar() != Some(1.0)).then_some(speed);
         } else {
             let exact = clip.source_in as f64 + clip.phase - tc;
@@ -225,7 +222,7 @@ pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep:
             clip.renumber(&Moved(by));
         }
         if let Some(r) = scaled {
-            vidcut_project::conform::clip(p, clip, r, &pictures);
+            vidcut_project::conform::clip(p, clip, r);
             for k in &mut c.markers {
                 vidcut_project::conform::on_clip(&mut k.at, &mut k.duration, r);
             }
@@ -756,14 +753,15 @@ fn fit_media(
         clip.start -= clip.source_in;
         clip.source_in = 0;
     }
-    let (pace, whole) = (clip.pace(), end - clip.start);
-    let inside = |k: i64| (0..frames).contains(&(clip.source_in + pace.offset(k)));
+    let play = clip.play();
+    let whole = end - clip.start;
+    let inside = |k: i64| (0..frames).contains(&play.raw_media_frame(k));
     let duration = match still {
         true => whole.min(frames),
         false => reach(whole, |d| d < 1 || inside(d - 1)),
     };
     if duration < whole {
-        let side = match pace.speed() < 0.0 {
+        let side = match clip.pace().speed() < 0.0 {
             true => "before the start",
             false => "past the end",
         };

@@ -452,19 +452,13 @@ fn clip(
                 t.place()
             ));
         }
-        let (lo, hi) = c.shown();
         if let Some(cid) = c.compound() {
             match p.played(cid) {
                 None => v.push(format!("{}: unknown compound {cid}", c.id)),
-                Some(k) => {
-                    let frames = p.compound_frames(k);
-                    if lo < 0 || hi > frames {
-                        v.push(format!(
-                            "{}: source {lo}..{hi} outside its compound (0..{frames})",
-                            c.id
-                        ));
-                    }
+                Some(k) if k.frames(p) <= 0 => {
+                    v.push(format!("{}: compound {cid} has no frames", c.id));
                 }
+                Some(_) => {}
             }
         }
         return;
@@ -489,16 +483,25 @@ fn clip(
 }
 
 fn lacks(p: &Project, m: &Media, c: Timed<&Clip>) -> Option<String> {
-    let outside = |(lo, hi): (i64, i64), have: std::ops::Range<i64>| {
-        (lo < have.start || hi > have.end)
-            .then(|| format!("has frames {}..{}, not {lo}..{hi}", have.start, have.end))
-    };
+    let fps = p.fps();
     if c.video {
         if m.info.video.is_none() {
             return Some("has no picture".into());
         }
-        if let Some(why) = outside(c.shown(), p.media_range(m, &c)) {
-            return Some(why);
+        if m.is_still() {
+            let (lo, hi) = c.shown();
+            let have = p.media_range(m, &c);
+            if lo < have.start || hi > have.end {
+                return Some(format!(
+                    "has frames {}..{}, not {lo}..{hi}",
+                    have.start, have.end
+                ));
+            }
+        } else {
+            let (_, limit) = p.media_limit_at(m, fps);
+            if limit <= vidcut_project::pace::TIME_EPS {
+                return Some("has no frames".into());
+            }
         }
     }
     let a = c.audio.as_ref()?;
@@ -516,14 +519,66 @@ fn lacks(p: &Project, m: &Media, c: Timed<&Clip>) -> Option<String> {
             a.stream + 1
         ));
     }
-    outside(c.heard_frames().unwrap_or((0, 1)), p.media_range(m, &c))
+    if m.is_still() {
+        let (lo, hi) = c.shown();
+        let have = p.media_range(m, &c);
+        return (lo < have.start || hi > have.end)
+            .then(|| format!("has frames {}..{}, not {lo}..{hi}", have.start, have.end));
+    }
+    let (_, limit) = p.media_limit_at(m, fps);
+    (limit <= vidcut_project::pace::TIME_EPS).then(|| "has no frames".into())
 }
 
-pub fn lacking(p: &Project, sheet_id: &SheetId, media: MediaId) -> Option<String> {
+fn relink_lacks(p: &Project, old: &Media, new: &Media, c: Timed<&Clip>) -> Option<String> {
+    if let Some(why) = lacks(p, new, c) {
+        return Some(why);
+    }
+    if new.is_still() {
+        return None;
+    }
+    let fps = p.fps();
+    let (_, old_limit) = p.media_limit_at(old, fps);
+    let (_, new_limit) = p.media_limit_at(new, fps);
+    let old_rate = if old.is_sound() {
+        Rational::ONE
+    } else {
+        old.rate(p.settings.fps).over(fps)
+    };
+    let old_play =
+        |x: &Clip| vidcut_project::pace::ClipPlay::new(x.source_in, x.phase, x.pace(), old_rate);
+    if c.video {
+        let old_clip_play = old_play(&c);
+        let new_clip_play = vidcut_project::pace::ClipPlay::of(p, &c);
+        if (0..c.duration).any(|k| {
+            old_clip_play.frame_overlaps(k, old_limit)
+                && !new_clip_play.frame_overlaps(k, new_limit)
+        }) {
+            let (lo, hi) = new_clip_play.shown_range(c.duration, None);
+            let end = p.media_range(new, &c).end;
+            return Some(format!("has frames 0..{end}, not {lo}..{hi}"));
+        }
+    }
+    c.audio.as_ref()?;
+    let heard = c.heard();
+    let old_audio_play = old_play(&heard);
+    let new_audio_play = vidcut_project::pace::ClipPlay::heard_of(p, &c);
+    (0..c.duration)
+        .any(|k| {
+            old_audio_play.frame_overlaps(k, old_limit)
+                && !new_audio_play.frame_overlaps(k, new_limit)
+        })
+        .then(|| {
+            let (s, e) = new_audio_play.shown_range(c.duration, None);
+            let end = p.media_range(new, &c).end;
+            format!("has frames 0..{end}, not {s}..{e}")
+        })
+}
+
+pub fn lacking(p: &Project, sheet_id: &SheetId, old: &Media, media: MediaId) -> Option<String> {
     let first = |p: &Project, sheet_id: &SheetId| {
         let m = p.media(media)?;
         let mut users = (p.tracks(sheet_id).every_clip()).filter(|c| c.media() == Some(media));
-        let (c, what) = users.find_map(|c| Some((c, lacks(p, m, c)?)))?;
+        let (c, what) = users.find_map(|c| Some((c, relink_lacks(p, old, m, c)?)))?;
         Some(format!("{what}, and {} on {} uses it", c.id, p.open_name()))
     };
     let mut found = first(p, sheet_id);

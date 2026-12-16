@@ -530,15 +530,20 @@ pub struct Span {
 
 impl Span {
     pub fn of_clip(c: Timed<&Clip>, origin: f64, fps: Rational) -> Vec<Self> {
+        let base = c.play();
         c.runs(c.start, c.end())
             .into_iter()
-            .map(|(a, b)| Self {
-                start: a,
-                end: b,
-                source_in: c.source_at(a),
-                origin: origin + c.phase / fps.as_f64(),
-                fps,
-                pace: c.pace().after(a - c.start),
+            .map(|(a, b)| {
+                let off = base.at_offset(a - c.start, Rational::ONE);
+                let (source_in, phase) = crate::pace::split_source_pos(off.start);
+                Self {
+                    start: a,
+                    end: b,
+                    source_in,
+                    origin: origin + phase / fps.as_f64(),
+                    fps,
+                    pace: off.pace,
+                }
             })
             .collect()
     }
@@ -549,11 +554,14 @@ impl Span {
 
     fn frame(&self, x: f64) -> f64 {
         let pos = (x - self.origin) * self.fps.as_f64() - self.source_in as f64;
-        self.start as f64 + (pos - self.pace.sound(0.0)) / self.pace.speed()
+        self.start as f64 + pos / self.pace.speed()
     }
 
     fn shown_time(&self, t: i64) -> f64 {
-        self.at((self.source_in + self.pace.offset(t - self.start)) as f64)
+        let frame =
+            crate::pace::ClipPlay::new(self.source_in, 0.0, self.pace.clone(), Rational::ONE)
+                .raw_media_frame(t - self.start);
+        self.at(frame as f64)
     }
 }
 

@@ -17,7 +17,7 @@ use super::video::{
     Generated, Over, Placed, Ramp, ShownTitle, Smooth, VideoPiece, clip_file, image_of, mattes_of,
     origin_of, push_video, raw_for,
 };
-use vidcut_project::pace::{Pace, per_frame, retime_of};
+use vidcut_project::pace::{Pace, per_frame, retime_of, split_source_pos};
 
 enum Layer {
     Picture(VideoPiece, Option<Ramp>),
@@ -361,16 +361,21 @@ impl VideoPlan<'_> {
             own.mattes = mattes_of(self.p, grade);
         }
         self.finish_placed(sheet_id, (c, laid), &mut placed, (x, y));
+        let per = per_frame(m, self.p.settings.fps, s.fps);
+        let off = c.play().at_offset(x - c.start, per);
+        let (source_frame, phase) = split_source_pos(off.start);
+        let media_frames = (!m.is_still()).then(|| self.p.clip_frames(m).max(1));
         Ok(VideoPiece::Source {
             media: Some(m.id),
             path,
             origin,
-            source_frame: c.source_at(x),
-            phase: c.phase,
-            per_frame: per_frame(m, self.p.settings.fps, s.fps),
+            source_frame,
+            phase,
+            per_frame: per,
+            media_frames,
             frames: y - x,
             image: image_of(m),
-            pace: c.pace().after(x - c.start),
+            pace: off.pace,
             color_space: m.color_space,
             alpha_mode: m.alpha_mode,
             upscale: upscale_of(m.upscale, s),
@@ -529,13 +534,15 @@ impl<'a> Span<'a> {
             match &mut piece {
                 VideoPiece::Source {
                     source_frame,
+                    phase,
                     pace,
                     retime,
                     ..
                 } => {
                     *retime = Retime::Nearest;
                     if mode == SmoothMode::Faster {
-                        *source_frame = c.source_at(at);
+                        (*source_frame, *phase) =
+                            split_source_pos(c.play().frame_pos(at - c.start));
                         *pace = Pace::of(0.0, 0);
                     }
                 }

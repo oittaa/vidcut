@@ -927,12 +927,7 @@ fn multicam_copied_markers_rescale_duration_across_fps_and_conform() {
         Rational::new(48, 1).unwrap(),
     )
     .unwrap();
-    vidcut_project::conform::clip(
-        ed.project(),
-        &mut clip,
-        r,
-        &std::collections::HashMap::new(),
-    );
+    vidcut_project::conform::clip(ed.project(), &mut clip, r);
     assert_eq!((clip.markers[0].at, clip.markers[0].duration), (4, 4));
 }
 
