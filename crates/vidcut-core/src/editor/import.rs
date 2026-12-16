@@ -178,6 +178,9 @@ pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep:
     let scaled = vidcut_project::conform::Rates::new(from, to).filter(|_| !keep);
     let keep = keep && from != to;
     let ratio = to.as_f64() / from.as_f64();
+    let pictures = scaled.map_or_else(HashMap::new, |r| {
+        vidcut_project::conform::pictures(t.clips.iter().map(|c| c.clip.view()), r)
+    });
     for c in &mut t.clips {
         let m = match c.is_block() {
             true => None,
@@ -222,7 +225,7 @@ pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep:
             clip.renumber(&Moved(by));
         }
         if let Some(r) = scaled {
-            vidcut_project::conform::clip(p, clip, r);
+            vidcut_project::conform::clip(p, clip, r, &pictures);
             for k in &mut c.markers {
                 vidcut_project::conform::on_clip(&mut k.at, &mut k.duration, r);
             }

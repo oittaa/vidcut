@@ -123,8 +123,9 @@ impl Limits<'_> {
 }
 
 pub(crate) fn clips(p: &Project, list: &mut [TrackClip], r: Rates) {
+    let pictures = pictures(list.iter().map(|c| c.clip.view()), r);
     for c in list.iter_mut() {
-        converted(p, &mut c.clip, r);
+        converted(p, &mut c.clip, r, &pictures);
         c.automation.retimed(|f| r.frame(f));
     }
     let cuts = cuts(list.iter().map(|c| Timed {
@@ -160,7 +161,8 @@ pub fn content(p: &Project, list: &mut Tracks, r: Rates) {
 
 fn conformed(p: &Project, list: &mut Tracks, r: Rates, along: &HashMap<TimelineId, Rates>) {
     let limits = Limits { p, to: r.to, along };
-    list.each_clip(|_| true, |c| converted(p, c, r));
+    let pictures = pictures(list.every_clip(), r);
+    list.each_clip(|_| true, |c| converted(p, c, r, &pictures));
     let cuts = cuts(list.every_clip());
     list.each_clip(|_| true, |c| fitted(limits, c));
     for ti in 0..list.len() {
@@ -175,6 +177,20 @@ fn conformed(p: &Project, list: &mut Tracks, r: Rates, along: &HashMap<TimelineI
         settle(t, r);
     }
     unlinked(list);
+}
+
+pub fn pictures<'a>(list: impl Iterator<Item = Timed<&'a Clip>>, r: Rates) -> HashMap<u32, f64> {
+    let mut out = HashMap::new();
+    for c in list.filter(|c| c.video) {
+        if let Some(link) = c.link {
+            out.entry(link).or_insert(rounding(c.start, r));
+        }
+    }
+    out
+}
+
+fn rounding(at: i64, r: Rates) -> f64 {
+    r.frame(at) as f64 - at as f64 * r.scale()
 }
 
 fn cuts<'a>(list: impl Iterator<Item = Timed<&'a Clip>>) -> HashMap<ClipId, (i64, i64)> {
@@ -377,7 +393,7 @@ pub(crate) fn fades<'a>(list: impl IntoIterator<Item = &'a mut Option<SoundFade>
     }
 }
 
-fn takes(p: &Project, c: &Clip, t: &mut Takes, shift: f64, r: Rates) {
+fn takes(p: &Project, c: &Clip, t: &mut Takes, follow: f64, r: Rates) {
     let (mut n, was) = (0, t.current);
     t.list.retain_mut(|x| {
         n += 1;
@@ -391,7 +407,7 @@ fn takes(p: &Project, c: &Clip, t: &mut Takes, shift: f64, r: Rates) {
         );
         let lead = m
             .filter(|m| !m.is_still())
-            .map_or(0.0, |_| shift * c.speed_from(0));
+            .map_or(0.0, |_| follow * c.speed_from(0));
         (s.source_in, s.phase) = source(file, sound, (s.source_in, s.phase), lead, r);
         s.duration = r.frame(s.duration).max(1);
         let mut tried = c.clone();
@@ -419,8 +435,13 @@ fn takes(p: &Project, c: &Clip, t: &mut Takes, shift: f64, r: Rates) {
     t.length = t.length.max(1);
 }
 
-pub fn clip<C: BorrowMut<Clip>>(p: &Project, t: &mut Timed<C>, r: Rates) {
-    converted(p, t, r);
+pub fn clip<C: BorrowMut<Clip>>(
+    p: &Project,
+    t: &mut Timed<C>,
+    r: Rates,
+    pictures: &HashMap<u32, f64>,
+) {
+    converted(p, t, r, pictures);
     let none = HashMap::new();
     let limits = Limits {
         p,
@@ -430,17 +451,25 @@ pub fn clip<C: BorrowMut<Clip>>(p: &Project, t: &mut Timed<C>, r: Rates) {
     fitted(limits, t);
 }
 
-fn converted<C: BorrowMut<Clip>>(p: &Project, t: &mut Timed<C>, r: Rates) {
+fn converted<C: BorrowMut<Clip>>(
+    p: &Project,
+    t: &mut Timed<C>,
+    r: Rates,
+    pictures: &HashMap<u32, f64>,
+) {
     let Timed { start: at, clip: c } = t;
     let c: &mut Clip = c.borrow_mut();
     let conv = |f: i64| r.frame(f);
     let (was_start, was_end) = (*at, *at + c.duration);
     let (start, end) = (conv(was_start), conv(was_end));
-    let shift = start as f64 - was_start as f64 * r.scale();
+    let follow = match (c.video, c.link.and_then(|l| pictures.get(&l))) {
+        (false, Some(&by)) => rounding(was_start, r) - by,
+        _ => 0.0,
+    };
     let still = p.clip_media(c).is_some_and(Media::is_still);
     let lead = match c.is_generator() || still || c.compound().is_some() {
         true => 0.0,
-        false => shift * c.speed_from(0),
+        false => follow * c.speed_from(0),
     };
     let drift = c.linked_at.map(|at| was_start - c.source_in - at);
     let file = file_of(p, c);
@@ -464,7 +493,7 @@ fn converted<C: BorrowMut<Clip>>(p: &Project, t: &mut Timed<C>, r: Rates) {
     (*at, c.duration) = (start, end - start);
     if let Some(mut t) = c.takes.take() {
         let untrimmed = t.shown == was_end - was_start;
-        takes(p, c, &mut t, shift, r);
+        takes(p, c, &mut t, follow, r);
         if untrimmed {
             t.shown = c.duration;
         }
