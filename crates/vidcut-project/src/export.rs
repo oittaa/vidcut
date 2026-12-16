@@ -1049,8 +1049,7 @@ pub struct AudioSettings {
     pub loudness: Option<f64>,
 }
 
-/// "must be 48000", or "is not one of 44100, 48000".
-pub fn rate_list(ok: &[u32]) -> String {
+fn rate_list(ok: &[u32]) -> String {
     match ok {
         [only] => format!("must be {only}"),
         _ => {

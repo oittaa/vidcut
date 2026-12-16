@@ -874,18 +874,10 @@ pub fn resolve_audio(a: &AudioSettings, rate: u32, channels: u16) -> Result<Audi
             name,
         ));
     }
-    let rate = a.rate(rate);
-    if let Some(ok) = a.codec.rates().filter(|ok| !ok.contains(&rate)) {
-        return Err(Error::Invalid(format!(
-            "the project's sample rate {rate} for {} {}",
-            a.codec.name(),
-            vidcut_project::export::rate_list(ok)
-        )));
-    }
     Ok(AudioEncoder {
         name: name.into(),
         sample,
-        rate,
+        rate: a.rate(rate),
         channels,
         bitrate: a.bitrate.or(default_kbps.map(|k| k * 1000)),
     })
