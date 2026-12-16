@@ -262,7 +262,7 @@ An export does steps 1 and 2 the same way, and then writes the picture to a file
 | 2 | One log | no | done |
 | | **The data model** | | |
 | 3 | Clip ids are numbers | yes | done |
-| 4 | One kind of timeline, and one source for each clip | yes | open |
+| 4 | One kind of timeline, and one source for each clip | yes | done |
 | 5 | The other ids are numbers | yes | open |
 | 6 | A track keeps one id for life | yes | open |
 | 7 | A clip's start is kept once | no | open |
