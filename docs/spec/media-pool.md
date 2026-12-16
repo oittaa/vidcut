@@ -114,7 +114,7 @@
     - A clip that would run past the end of its source moves back first, then gets shorter. Its linked picture and sound move together.
     - A clip that plays a timeline or compound clip to its end can get one frame shorter, since that timeline's own end was rounded too.
     - A dissolve that lacks spare media at the new rate gets shorter on that side.
-    - Revert This Step refuses a step made before a frame rate change.
+    - Revert This Step refuses a step made before a frame rate change. It also refuses a frame rate change that later steps came after.
     - A timeline used inside another timeline keeps its place and length there.
     - The start timecode stays the same. The playhead stays at the same time, also in timelines that are not open.
     - Changing only drop-frame changes how timecode is written. No clip moves.
