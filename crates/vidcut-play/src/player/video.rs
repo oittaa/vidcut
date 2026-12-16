@@ -865,12 +865,13 @@ impl Decoder {
                 .max(1);
             return Ok((t - n + 1).max(piece_start));
         }
-        let floor = pos - (t - piece_start);
+        let pos_clamped = pos.max(0);
+        let floor = (pos_clamped - (t - piece_start)).max(0);
         let frames = self.reader();
         let start = window(
             frames,
-            &at(&piece, pos, 1),
-            pos,
+            &at(&piece, pos_clamped, 1),
+            pos_clamped,
             floor,
             plan.fps(),
             min,
@@ -878,7 +879,7 @@ impl Decoder {
             true,
         )?;
         self.next = None;
-        Ok(t - (pos - start))
+        Ok(t - (pos_clamped - start))
     }
 }
 

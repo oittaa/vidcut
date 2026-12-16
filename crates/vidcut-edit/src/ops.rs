@@ -80,8 +80,8 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup;
 use vidcut_project::lookup::{
     AUDIO_TRACKS, CLIP_COLORS, ClipSpans, ISOLATION, MARKER_COLORS, UpscaleSet, VIDEO_TRACKS,
-    audio_edit, audio_moved, audio_roll_room, check_pasted, check_source, check_trimmed,
-    clean_keywords, edit_pair, first_start, gap_at, least_move, locate, main_index, mark_clip_span,
+    audio_edit, audio_moved, audio_roll_room, check_pasted, check_trimmed, clean_keywords,
+    edit_pair, first_start, gap_at, least_move, locate, main_index, mark_clip_span,
     mark_clip_span_on, media_of, merged, nearest_edit, sound_clips, track_colors, unlocked,
 };
 use vidcut_project::model::{
@@ -131,7 +131,7 @@ fn right_link(p: &Project, sheet_id: &SheetId, ti: usize, link: u32, t: i64) -> 
         let continues = (x.end() == t && y.start == t)
             && y.link.is_some_and(|l| l != link)
             && (&x.media(), &x.compound()) == (&y.media(), &y.compound())
-            && y.source_in == x.source_at(t);
+            && (y.source_pos() - x.sound_at(t as f64)).abs() <= vidcut_project::pace::TIME_EPS;
         Some((at.track, y.link.filter(|_| continues)?))
     };
     (p.tracks(sheet_id).linked_at(link))
@@ -1086,6 +1086,9 @@ pub(crate) fn joined(t: TrackView<'_>, a: Timed<&Clip>, b: Timed<&Clip>) -> Opti
         r.effects.clone_from(&y.effects);
         r.fade_in = y.fade_in;
         r.fade_out = y.fade_out;
+    }
+    if (rest.phase - b.phase).abs() <= vidcut_project::pace::TIME_EPS {
+        rest.phase = b.phase;
     }
     if rest.view() != b {
         return None;
@@ -2616,13 +2619,14 @@ fn ripple_across(
         x => Some(x),
     });
     for (track, mut x, edge) in taken {
+        let was = x.clone();
         let start = x.start;
         match edge {
             Edge::Tail => x.duration += by,
             Edge::Head => x.move_head(-by),
         }
         x.start = start;
-        check_source(p, &x)?;
+        check_trimmed(p, &was, &x)?;
         linked::put(p, sheet_id, track, x);
     }
     Ok(())
@@ -2837,11 +2841,12 @@ fn short_of_source(p: &Project, sheet_id: &SheetId, id: ClipId, edge: Edge, delt
         .chain(movable(p, sheet_id, &run, true))
         .filter_map(|(x, lead)| Some((p.clip(sheet_id, x)?.cloned(), heads(lead))))
         .any(|(mut c, head)| {
+            let was = c.clone();
             match head {
                 true => c.move_head(delta),
                 false => c.duration += delta,
             }
-            c.duration >= 1 && check_source(p, &c).is_err()
+            c.duration >= 1 && check_trimmed(p, &was, &c).is_err()
         })
 }
 
@@ -3204,14 +3209,12 @@ fn stretch_picture_keys(old: Timed<&Clip>, new: &mut Timed, speed: f64) {
     let Some(mut pic) = new.picture.clone().filter(|pic| pic.is_keyed()) else {
         return;
     };
-    let (from, to) = (old.source_in as f64, new.source_in as f64);
+    let to = new.source_pos();
     let was = |k: i64| new.key_time(k) - (new.start - old.start) as f64;
-    let source = |t: f64| match old.constant_speed() {
-        Some(v) => from + (t - old.start as f64) * v,
-        None => old.source_at(t.round() as i64) as f64,
-    };
+    let source = |t: f64| old.sound_at(t).min(old.sound_at(t + 1.0));
+    let shift = if speed < 0.0 { 1.0 } else { 0.0 };
     let conv = |k: i64| {
-        new.key_at(new.start as f64 + (source(was(k)) - to) / speed)
+        new.key_at(new.start as f64 + (source(was(k)) - to) / speed - shift)
             .round() as i64
     };
     let ratio = |k: i64| old.speed_at(was(k).round() as i64) / speed;
@@ -3981,7 +3984,7 @@ pub fn add_clip_marker(
             c.end()
         )));
     }
-    k.at = c.source_at(k.at);
+    k.at = c.source_at(k.at).max(0);
     let marker = new_marker(p, k, &HashSet::new())?;
     let id = marker.id;
     let mut c = p.tracks_mut(sheet_id).edit(at);
@@ -4134,11 +4137,26 @@ pub fn is_date(text: &str) -> bool {
     (1..=last).contains(&day)
 }
 
+fn exact_clip_span(c: &Clip) -> (f64, f64) {
+    let play = c.play();
+    if play.pace.map.len() == 1 {
+        let a = play.exact_pos(0.0);
+        let b = play.exact_pos(c.duration as f64);
+        return (a.min(b), a.max(b));
+    }
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for k in 0..=c.duration {
+        let x = play.exact_pos(k as f64);
+        lo = lo.min(x);
+        hi = hi.max(x);
+    }
+    (lo, hi)
+}
+
 fn clip_outside(tracks: &Tracks, media: MediaId, part: (f64, f64)) -> Option<ClipId> {
     for c in tracks.every_clip() {
         if c.media() == Some(media) {
-            let (lo, hi) = c.shown();
-            let (lo, hi) = (lo as f64 + c.phase, hi as f64 + c.phase);
+            let (lo, hi) = exact_clip_span(&c);
             if lo < part.0 || hi > part.1 {
                 return Some(c.id);
             }
@@ -4148,12 +4166,10 @@ fn clip_outside(tracks: &Tracks, media: MediaId, part: (f64, f64)) -> Option<Cli
 }
 
 fn shift_source(c: &mut Clip, (per, file_by): (vidcut_project::time::Rational, i64)) {
-    let den = per.den();
-    let at = c.source_in * den + (c.phase * den as f64).round() as i64 + file_by * per.num();
-    let first = at.div_euclid(den);
-    let by = first - c.source_in;
-    c.source_in = first;
-    c.phase = at.rem_euclid(den) as f64 / den as f64;
+    let old_in = c.source_in;
+    let delta = vidcut_project::pace::at_rate(file_by as f64, per);
+    c.set_source_pos(c.source_pos() + delta);
+    let by = c.source_in - old_in;
     motion::shift(c, file_by);
     if let Some(k) = c.picture.as_mut().and_then(|x| x.composition.as_mut()) {
         k.start += file_by;

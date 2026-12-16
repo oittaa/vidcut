@@ -488,6 +488,7 @@ fn plain(piece: &mut VideoPiece, how: &mut Plain, one: bool) {
             placed,
             excluded,
             grade_from,
+            grade_phase,
             grade_pace,
             ..
         } => {
@@ -499,11 +500,12 @@ fn plain(piece: &mut VideoPiece, how: &mut Plain, one: bool) {
                 *skip = 0;
                 *grade_from = vidcut_project::pace::ClipPlay::new(
                     *grade_from,
-                    0.0,
+                    *grade_phase,
                     grade_pace.clone(),
                     vidcut_project::time::Rational::ONE,
                 )
                 .raw_media_frame(at);
+                *grade_phase = 0.0;
                 *grade_pace = Default::default();
             }
             inner.iter_mut().for_each(|p| plain(p, how, one));
@@ -685,14 +687,28 @@ impl Cache {
         let keys: Arc<[Key]> = (0..alone.frames())
             .map(|k| {
                 let mut one = alone.part(k, 1);
-                if let VideoPiece::Source { pace, .. } = &mut one {
+                if !retimed
+                    && let VideoPiece::Source {
+                        source_frame,
+                        phase,
+                        per_frame,
+                        pace,
+                        ..
+                    } = &mut one
+                {
+                    *source_frame = alone.position(k);
+                    *phase = 0.0;
+                    *per_frame = vidcut_project::time::Rational::ONE;
+                    *pace = Default::default();
+                } else if let VideoPiece::Source { pace, .. } = &mut one {
                     *pace = Default::default();
                 }
                 let json = plained(one, &name, true);
+                let field = [u8::from(alone.late_half(k))];
                 let at = ((alone.exact(k) * 1e6).round() as i64).to_le_bytes();
                 match retimed {
                     true => digest(&[stem.as_bytes(), &json, &at]),
-                    false => digest(&[stem.as_bytes(), &json]),
+                    false => digest(&[stem.as_bytes(), &json, &field]),
                 }
             })
             .collect();
@@ -1530,5 +1546,97 @@ mod tests {
             setup.clip_stem(&sharper, (320, 180)),
             setup.clip_stem(&faster, (320, 180))
         );
+    }
+
+    fn source_layer(
+        source_frame: i64,
+        speed: f64,
+        per_frame: Rational,
+        media_frames: i64,
+        frames: i64,
+    ) -> VideoPiece {
+        use std::path::Path;
+        use vidcut_project::model::{AlphaMode, ClipCache, ColorSpace, MediaFile, Retime};
+        use vidcut_project::pace::Pace;
+
+        VideoPiece::Source {
+            media: Some(MediaId::new(1)),
+            path: MediaFile::from(Path::new("/tmp/a.mp4")),
+            origin: 0.0,
+            source_frame,
+            phase: 0.0,
+            per_frame,
+            media_frames: Some(media_frames),
+            frames,
+            image: None,
+            pace: Pace::of(speed, 0),
+            color_space: ColorSpace::default(),
+            alpha_mode: AlphaMode::Straight,
+            upscale: Upscale::default(),
+            retime: Retime::Nearest,
+            placed: Vec::new(),
+            cache: ClipCache::Auto,
+            excluded: false,
+            made: None,
+            input_lut: None,
+            camera_raw: None,
+        }
+    }
+
+    fn test_plan(fps: i64, fields: bool) -> RenderPlan {
+        RenderPlan {
+            fps: Rational::new(fps, 1).unwrap(),
+            width: 320,
+            height: 180,
+            sample_rate: 48_000,
+            channels: 2,
+            frames: 20,
+            video: Vec::new(),
+            audio: Vec::new(),
+            ducking: Vec::new(),
+            strips: Vec::new(),
+            buses: Vec::new(),
+            bus: 0,
+            range: (0, 20),
+            lead: 0,
+            name: "stem".into(),
+            colors: vidcut_project::model::TimelineSpace::Sdr,
+            output_colors: None,
+            resize_filter: Default::default(),
+            output_lut: None,
+            timeline_grade: None,
+            fields,
+            fonts: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn nearest_keys_distinguish_reverse_boundaries_and_interlaced_fields() {
+        let project = Project::new(Settings::default());
+        let prefs = RenderCachePrefs::default();
+        let look = Look::of(&project, (1920, ProxyCodec::Auto), CacheCodec::Auto);
+        let slow = |_: MediaId| false;
+        let up = |_: Shape, _: (u32, u32), _: &[Placed], _: Upscale| None;
+        let setup = Setup {
+            mode: RenderCache::Smart,
+            prefs: &prefs,
+            project: &project,
+            slow: &slow,
+            upscaled: &up,
+            look: &look,
+        };
+        let mut cache = Cache::default();
+        let plan = test_plan(24, false);
+        let k_fwd = cache.keys(&source_layer(5, 1.0, Rational::ONE, 10, 1), &setup, &plan);
+        let k_rev1 = cache.keys(&source_layer(5, -1.0, Rational::ONE, 10, 1), &setup, &plan);
+        let k_rev2 = cache.keys(&source_layer(5, -2.0, Rational::ONE, 10, 1), &setup, &plan);
+        assert_ne!(k_fwd[0], k_rev1[0]);
+        assert_ne!(k_rev1[0], k_rev2[0]);
+
+        let interlaced = source_layer(0, 1.0, Rational::new(1, 2).unwrap(), 10, 20);
+        assert!(!interlaced.late_half(18));
+        assert!(interlaced.late_half(19));
+        let keys = cache.keys(&interlaced, &setup, &test_plan(50, true));
+        assert_ne!(keys[18], keys[19]);
     }
 }

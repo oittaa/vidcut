@@ -231,7 +231,7 @@ pub(super) fn crosses_inside(p: &Project, c: &Clip, t: i64) -> bool {
         })
         .filter(|(_, n)| n.kind == TrackKind::Video && !n.transitions.is_empty())
         .any(|(inner_fps, n)| {
-            transitions::playing(p, n, transitions::mixes)
+            transitions::playing_on_fps(p, n, inner_fps, transitions::mixes)
                 .iter()
                 .any(|d| {
                     let side = |x: &Option<Timed<&Clip>>| {
@@ -595,12 +595,16 @@ pub(super) fn expanded(p: &Project, sheet_id: &SheetId) -> Option<(Project, With
                     .copied()
                     .enumerate()
                     .flat_map(|part| derived.iter().map(move |n| (part, n)));
+                let mut pending = Vec::new();
                 for ((at, part), n) in playing {
                     let mut v = n.without_clips();
                     v.id = t.id;
                     v.video_enabled &= t.video_enabled;
                     v.render_cache &= t.render_cache;
                     let layout = inner_layout(&out, (host_fps, inner_fps, inner_frames), n, part);
+                    pending.push((v, layout, at, part.start, part.end()));
+                }
+                for (mut v, layout, at, part_start, part_end) in pending {
                     let mut clips = layout.clips;
                     clips.sort_by_key(|(y, _)| y.start);
                     let (clips, nests) = (clips.into_iter())
@@ -615,12 +619,12 @@ pub(super) fn expanded(p: &Project, sheet_id: &SheetId) -> Option<(Project, With
                             (y, nest)
                         })
                         .unzip::<Timed, Nest, Vec<_>, Vec<_>>();
-                    let held = layout.held.then_some(part.start).or(w.shown.held);
+                    let held = layout.held.then_some(part_start).or(w.shown.held);
                     let shown = match w.shown.held {
                         Some(_) => Shown { held, ..w.shown },
                         None => Shown {
-                            from: w.shown.from.max(from).max(part.start),
-                            to: w.shown.to.min(to).min(part.end()),
+                            from: w.shown.from.max(from).max(part_start),
+                            to: w.shown.to.min(to).min(part_end),
                             held,
                         },
                     };
@@ -645,6 +649,9 @@ pub(super) fn expanded(p: &Project, sheet_id: &SheetId) -> Option<(Project, With
                 placed.push(chains);
             }
         }
+        for (track, inner) in tracks.iter_mut().zip(&placed) {
+            unique_track_clip_ids(track, inner, || out.alloc_clip_id());
+        }
         *out.tracks_mut(sheet_id) = tracks.into();
         within = placed;
     }
@@ -655,6 +662,31 @@ struct Layout {
     clips: Vec<(Timed, Run)>,
     transitions: Transitions,
     held: bool,
+}
+
+fn unique_track_clip_ids(track: &mut Track, inner: &Inner, mut fresh: impl FnMut() -> ClipId) {
+    let mut seen = HashSet::new();
+    if track.clips.iter().all(|c| seen.insert(c.id)) {
+        return;
+    }
+    let mut clips = track.clips.to_vec();
+    let mut keep = HashMap::<ClipId, usize>::new();
+    for (i, c) in clips.iter().enumerate() {
+        let held = inner.nests[i].run.is_some_and(|r| r.held);
+        keep.entry(c.id)
+            .and_modify(|prev| {
+                if inner.nests[*prev].run.is_some_and(|r| r.held) && !held {
+                    *prev = i;
+                }
+            })
+            .or_insert(i);
+    }
+    for (i, c) in clips.iter_mut().enumerate() {
+        if keep.get(&c.id).copied() != Some(i) {
+            c.id = fresh();
+        }
+    }
+    track.clips = clips.into();
 }
 
 fn inner_layout(
@@ -800,9 +832,17 @@ fn held_on(
     let play = ClipPlay::new(c.source_in, c.phase, c.pace(), inner_fps.over(host_fps));
     let on = play.media_frame(0, inner_frames.max(1));
     let to_host = host_fps.over(inner_fps);
-    let before = at_rate(t.before as f64, to_host).round() as i64;
-    let after = at_rate(t.after as f64, to_host).round() as i64;
-    let into = at_rate((on - (cut - t.before)) as f64, to_host).round() as i64;
+    let mut before = at_rate(t.before as f64, to_host).round() as i64;
+    let mut after = at_rate(t.after as f64, to_host).round() as i64;
+    if before + after < 1 {
+        if t.after > 0 || t.before == 0 {
+            after = 1;
+        } else {
+            before = 1;
+        }
+    }
+    let into = (at_rate((on - (cut - t.before)) as f64, to_host).round() as i64)
+        .clamp(0, before + after - 1);
     let a = c.start - into;
     let m = a + before;
     let side = |id: Option<ClipId>, (s, e): (i64, i64)| -> Vec<(Timed, Run)> {
@@ -839,12 +879,20 @@ fn held_on(
     }
 }
 
+pub(super) struct NestedFlat {
+    pub(super) pieces: Arc<[VideoPiece]>,
+    pub(super) grade: vidcut_project::model::Grade,
+    pub(super) grade_from: i64,
+    pub(super) grade_phase: f64,
+    pub(super) grade_pace: Pace,
+}
+
 pub(super) fn nested_flat_pieces(
     p: &Project,
     sheet_id: &SheetId,
     whole: Timed<&Clip>,
     frames: (i64, i64),
-) -> Result<(Arc<[VideoPiece]>, vidcut_project::model::Grade, i64, Pace)> {
+) -> Result<NestedFlat> {
     let cid = whole.compound().expect("nested timeline clip");
     let (mut grade, inner_fps) =
         vidcut_project::nesting::active_grade(p, cid).expect("active timeline grade");
@@ -864,7 +912,8 @@ pub(super) fn nested_flat_pieces(
     if let Some(r) = Rates::new(inner_fps, p.fps()) {
         grade.renumber(&r);
     }
-    let grade_from = vidcut_project::pace::split_source_pos(clip.sound_at(frames.0 as f64)).0;
+    let (grade_from, grade_phase) =
+        vidcut_project::pace::split_source_pos(clip.sound_at(frames.0 as f64));
     let grade_pace = clip.pace().after(frames.0 - clip.start);
     let (mut lo, mut hi) = (i64::MAX, i64::MIN);
     for (a, b) in clip.runs(frames.0, frames.1) {
@@ -887,7 +936,13 @@ pub(super) fn nested_flat_pieces(
         let target = flat.as_ref().unwrap_or(&inner_p);
         super::follow::resolve_grade_follows(target, sheet_id, &mut grade, (lo, hi + 1), lo, None);
     }
-    Ok((pieces.into(), grade, grade_from, grade_pace))
+    Ok(NestedFlat {
+        pieces: pieces.into(),
+        grade,
+        grade_from,
+        grade_phase,
+        grade_pace,
+    })
 }
 
 pub(super) fn flat_pieces(
@@ -937,4 +992,57 @@ pub(super) fn placed_of(
         .chain(crossed.iter().cloned())
         .chain(outer)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vidcut_project::model::{ClipSource, MediaId, Settings};
+    use vidcut_project::nesting::Run;
+
+    #[test]
+    fn unique_track_clip_ids_keeps_live_id_and_renames_held_duplicate() {
+        let mut inner = Track::new(vidcut_project::model::TrackId::new(1), TrackKind::Video);
+        let mut hold = Clip::new(ClipId::new(10), ClipSource::Media(MediaId::new(1)));
+        hold.duration = 2;
+        let mut live = Clip::new(ClipId::new(10), ClipSource::Media(MediaId::new(1)));
+        live.duration = 10;
+        inner.clips = vec![
+            Timed {
+                start: 0,
+                clip: hold,
+            },
+            Timed {
+                start: 2,
+                clip: live,
+            },
+        ]
+        .into();
+        let w = Inner {
+            nests: vec![
+                Nest {
+                    run: Some(Run {
+                        at: 0,
+                        of: 10,
+                        held: true,
+                    }),
+                    ..Nest::default()
+                },
+                Nest {
+                    run: Some(Run {
+                        at: 0,
+                        of: 10,
+                        held: false,
+                    }),
+                    ..Nest::default()
+                },
+            ],
+            shown: EVERY_FRAME,
+            laid: Laid::default(),
+        };
+        let mut p = Project::new(Settings::default());
+        unique_track_clip_ids(&mut inner, &w, || p.alloc_clip_id());
+        assert_ne!(inner.clips[0].id, ClipId::new(10));
+        assert_eq!(inner.clips[1].id, ClipId::new(10));
+    }
 }

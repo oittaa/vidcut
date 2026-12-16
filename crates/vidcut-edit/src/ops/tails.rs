@@ -9,7 +9,7 @@ use super::{
 };
 use vidcut_project::error::Result;
 use vidcut_project::lookup;
-use vidcut_project::lookup::{check_source, locate, main_index};
+use vidcut_project::lookup::{check_trimmed, locate, main_index};
 use vidcut_project::model::{Clip, ClipId, Edge, Project, Timed};
 
 pub(super) struct Tail {
@@ -26,7 +26,7 @@ impl Tail {
             if let Some(c) = p.clip(sheet_id, id).filter(|_| by > 0) {
                 let mut form = c.cloned();
                 form.duration += by;
-                form = in_media(p, form, "at this length").unwrap_or_else(|_| c.cloned());
+                form = in_media(p, &c, form, "at this length").unwrap_or_else(|_| c.cloned());
                 own.extend((form.duration < c.duration + by).then_some(form));
             }
         }
@@ -40,9 +40,10 @@ struct Grown {
 }
 
 fn longer(p: &Project, sheet_id: &SheetId, (ti, ci): (usize, usize), by: i64) -> Result<i64> {
-    let mut c = p.tracks(sheet_id).at(ti).clips.at(ci).cloned();
+    let was = p.tracks(sheet_id).at(ti).clips.at(ci);
+    let mut c = was.cloned();
     c.duration += by;
-    check_source(p, &c)?;
+    check_trimmed(p, was.clip, &c)?;
     Ok(c.duration)
 }
 
@@ -364,6 +365,7 @@ impl Later {
 
 struct Away {
     part: Taken,
+    was: Clip,
     end: i64,
     shift: i64,
 }
@@ -392,13 +394,19 @@ pub(super) fn tails_across(
     let mut away = Vec::new();
     for mut part in linked::take(p, sheet_id, &ids)? {
         let end = part.clip.end();
+        let was = part.clip.clip.clone();
         let tail = active.iter().find(|t| t.id == part.lead).expect("taken");
         match tail.own.iter().find(|form| form.id == part.clip.id) {
             Some(form) => part.clip.clone_from(form),
             None => part.clip.duration += tail.by,
         }
         let shift = tail.by;
-        away.push(Away { part, end, shift });
+        away.push(Away {
+            part,
+            was,
+            end,
+            shift,
+        });
     }
     let Some((first, sync_by)) = away.first().map(|a| (a.end, a.shift)) else {
         return Ok(());
@@ -431,12 +439,12 @@ pub(super) fn tails_across(
         later.row(ti, (at, row), by);
     }
     later.cues(p, sheet_id, first, sync_by);
-    for Away { part, end, .. } in away {
+    for Away { part, was, end, .. } in away {
         let ti = p
             .tracks(sheet_id)
             .index_of(part.track)
             .expect("tracks stay");
-        check_source(p, &part.clip)?;
+        check_trimmed(p, &was, &part.clip)?;
         let here = between(part.clip.view(), room(p, sheet_id, ti, &part, later));
         match here.filter(|c| c.start < end && edits.get(&ti) == Some(&end)) {
             Some(clip) => place(p, sheet_id, ti, clip),

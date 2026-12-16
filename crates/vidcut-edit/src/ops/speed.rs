@@ -6,7 +6,7 @@ use super::{Refit, change_speed, plain_speed_edit, split_clip, stretch_clip_keys
 use vidcut_commands::{KeyTiming, PasteKeyTiming};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::speed::{Stretch, changeable, paced, speed_leads};
-use vidcut_project::lookup::{check_source, linked, locate};
+use vidcut_project::lookup::{check_trimmed, linked, locate};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     Clip, ClipId, Ease, Edge, ElasticWave, Project, Section, Speed, Timed,
@@ -26,15 +26,7 @@ fn under(p: &Project, sheet_id: &SheetId, id: ClipId, t: i64) -> Result<Timed> {
 
 fn sections(c: &Clip) -> (Vec<Section>, i64) {
     match &c.speed {
-        Some(s) => {
-            let mut map = s.sections.to_vec();
-            if let [one] = map.as_mut_slice()
-                && one.speed < 0.0
-            {
-                one.from += one.speed;
-            }
-            (map, s.skip)
-        }
+        Some(s) => (s.sections.to_vec(), s.skip),
         None => (Speed::constant(1.0).sections.to_vec(), c.source_in),
     }
 }
@@ -317,7 +309,10 @@ pub fn set(
 
 fn freeze_edit(c: Timed<&Clip>, t: i64, hold: i64, fit: Refit) -> Timed {
     let (mut map, skip) = sections(&c);
-    let u = skip + t - c.start;
+    let mut u = skip + t - c.start;
+    if c.pace().speed_at(t - c.start) < 0.0 {
+        u += 1;
+    }
     let i = split(&mut map, u);
     let s = map[i];
     map[i] = Section {
@@ -382,7 +377,7 @@ fn turned(p: &Project, c: Timed<&Clip>, t: i64) -> Result<(Timed, String)> {
     map[i].speed = speed;
     let n = with(c, map, skip);
     let how = if speed < 0.0 { "backward" } else { "forward" };
-    if check_source(p, &n).is_err() {
+    if check_trimmed(p, &c, &n).is_err() {
         return Err(Error::invalid(format!(
             "{} has no media to play this section {how}: the turn needs frames \
              the media doesn't have",
@@ -865,21 +860,20 @@ pub(crate) fn relength(p: &mut Project, sheet_id: &SheetId, id: ClipId, off: boo
     let mut n = c.clone();
     let len = if off {
         let first = c.sound_at(c.start as f64);
-        n.set_source_pos(first.max(0.0));
+        n.set_source_pos(first);
         (c.sound_at(c.end() as f64) - first).abs().round() as i64
     } else {
-        n.set_source_pos(c.source_pos().max(0.0));
         curve_len(n.view(), c.duration as f64).unwrap_or(c.duration)
     };
     n.duration = len.max(1);
-    let n = in_media(p, n, "with this mode")?;
+    let n = in_media(p, &c, n, "with this mode")?;
     over(p, sheet_id, rekeyed(c.view(), n, |_, _| {}))
 }
 
 fn flattened(c: Timed<&Clip>) -> Timed {
     let h = c.heard();
     let (a, b) = (h.sound_at(h.start as f64), h.sound_at(h.end() as f64));
-    let lo = a.min(b).max(0.0);
+    let lo = a.min(b);
     let mut n = c.cloned();
     n.speed = None;
     n.set_source_pos(lo);
@@ -1024,10 +1018,9 @@ pub(super) fn paste(
             });
         }
         let mut n = c.cloned();
-        n.source_in = match (map[0].speed < 0.0) == backward(c) {
-            true => c.source_in,
-            false => c.source_at(c.end() - 1),
-        };
+        if (map[0].speed < 0.0) != backward(c) {
+            n.set_source_pos(c.sound_at(c.end() as f64));
+        }
         let speed = Speed {
             sections: map.into(),
             skip: 0,

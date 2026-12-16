@@ -493,10 +493,13 @@ pub fn find_values(
 }
 
 pub fn file_frames(p: &Project, c: &Clip) -> ((i64, i64), f64) {
-    let clock = FileClock::of(p, c);
-    let (lo, hi) = c.shown();
-    let rate = clock.rate(p.fps().as_f64());
-    ((clock.file(lo), clock.file(hi)), rate)
+    let media_frames = p
+        .clip_media(c)
+        .filter(|m| !m.is_still())
+        .map(|m| p.clip_frames(m));
+    let span = vidcut_project::pace::ClipPlay::of(p, c).shown_range(c.duration, media_frames);
+    let rate = FileClock::of(p, c).rate(p.fps().as_f64());
+    (span, rate)
 }
 
 const SAME_THING: f64 = 0.5;

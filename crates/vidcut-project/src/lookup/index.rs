@@ -175,18 +175,21 @@ pub fn marker_rows(
         .collect()
 }
 
+pub fn media_timecode(p: &Project, m: &crate::model::Media, frame: i64) -> String {
+    let rate = m.rate(p.settings.fps);
+    let start = m.timecode_at(rate).round() as i64;
+    let drop = m.info.timecode.as_ref().is_some_and(|tc| tc.drop_frame);
+    crate::time::format_timecode(frame, rate, start, drop)
+}
+
 pub fn source_timecode(p: &Project, c: &Clip, frame: i64) -> String {
     let Some(m) = p.clip_media(c) else {
         return crate::time::format_timecode(frame, p.fps(), 0, false);
     };
-    let source_rate = p.settings.fps;
-    let rate = m.rate(source_rate);
-    let per = m.rate(source_rate).over(p.fps());
-    let start = m.timecode_at(rate).round() as i64;
-    let first =
-        (crate::pace::at_rate(frame as f64 + c.phase, per) + crate::pace::TIME_EPS).floor() as i64;
-    let drop = m.info.timecode.as_ref().is_some_and(|tc| tc.drop_frame);
-    crate::time::format_timecode(first, rate, start, drop)
+    let rate = m.rate(p.settings.fps);
+    let per = rate.over(p.fps());
+    let first = (crate::pace::at_rate(frame as f64, per) + crate::pace::TIME_EPS).floor() as i64;
+    media_timecode(p, m, first)
 }
 
 fn markers_over<'a>(

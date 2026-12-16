@@ -458,7 +458,17 @@ fn clip(
                 Some(k) if k.frames(p) <= 0 => {
                     v.push(format!("{}: compound {cid} has no frames", c.id));
                 }
-                Some(_) => {}
+                Some(k) => {
+                    let frames = k.frames(p);
+                    let play = vidcut_project::pace::ClipPlay::of(p, &c);
+                    if !play.fits_clamped(c.duration, frames as f64, p.fps()) {
+                        let (lo, hi) = play.shown_range(c.duration, None);
+                        v.push(format!(
+                            "{}: compound {cid} has frames 0..{frames}, not {lo}..{hi}",
+                            c.id
+                        ));
+                    }
+                }
             }
         }
         return;
@@ -502,6 +512,12 @@ fn lacks(p: &Project, m: &Media, c: Timed<&Clip>) -> Option<String> {
             if limit <= vidcut_project::pace::TIME_EPS {
                 return Some("has no frames".into());
             }
+            let play = vidcut_project::pace::ClipPlay::of(p, &c);
+            if !play.fits_clamped(c.duration, limit, fps) {
+                let (lo, hi) = play.shown_range(c.duration, None);
+                let end = limit.ceil() as i64;
+                return Some(format!("has frames 0..{end}, not {lo}..{hi}"));
+            }
         }
     }
     let a = c.audio.as_ref()?;
@@ -526,7 +542,15 @@ fn lacks(p: &Project, m: &Media, c: Timed<&Clip>) -> Option<String> {
             .then(|| format!("has frames {}..{}, not {lo}..{hi}", have.start, have.end));
     }
     let (_, limit) = p.media_limit_at(m, fps);
-    (limit <= vidcut_project::pace::TIME_EPS).then(|| "has no frames".into())
+    if limit <= vidcut_project::pace::TIME_EPS {
+        return Some("has no frames".into());
+    }
+    let play = vidcut_project::pace::ClipPlay::heard_of(p, &c);
+    (!play.fits_clamped(c.duration, limit, fps)).then(|| {
+        let (s, e) = play.shown_range(c.duration, None);
+        let end = limit.ceil() as i64;
+        format!("has frames 0..{end}, not {s}..{e}")
+    })
 }
 
 fn relink_lacks(p: &Project, old: &Media, new: &Media, c: Timed<&Clip>) -> Option<String> {
@@ -539,7 +563,7 @@ fn relink_lacks(p: &Project, old: &Media, new: &Media, c: Timed<&Clip>) -> Optio
     let fps = p.fps();
     let (_, old_limit) = p.media_limit_at(old, fps);
     let (_, new_limit) = p.media_limit_at(new, fps);
-    let old_rate = if old.is_sound() {
+    let old_rate = if old.is_sound() || old.is_still() {
         Rational::ONE
     } else {
         old.rate(p.settings.fps).over(fps)
@@ -554,7 +578,7 @@ fn relink_lacks(p: &Project, old: &Media, new: &Media, c: Timed<&Clip>) -> Optio
                 && !new_clip_play.frame_overlaps(k, new_limit)
         }) {
             let (lo, hi) = new_clip_play.shown_range(c.duration, None);
-            let end = p.media_range(new, &c).end;
+            let end = new_limit.ceil() as i64;
             return Some(format!("has frames 0..{end}, not {lo}..{hi}"));
         }
     }
@@ -569,7 +593,7 @@ fn relink_lacks(p: &Project, old: &Media, new: &Media, c: Timed<&Clip>) -> Optio
         })
         .then(|| {
             let (s, e) = new_audio_play.shown_range(c.duration, None);
-            let end = p.media_range(new, &c).end;
+            let end = new_limit.ceil() as i64;
             format!("has frames 0..{end}, not {s}..{e}")
         })
 }

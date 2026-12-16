@@ -215,9 +215,8 @@ pub fn check_source(p: &Project, c: &Clip) -> Result<()> {
         let play = crate::pace::ClipPlay::of(p, c);
         if !play.fits_source(c.duration, frames as f64) {
             let (lo, hi) = play.shown_range(c.duration, None);
-            let show_frames = p.compound_frames(k);
             return Err(Error::invalid(format!(
-                "{} would need frames {lo}..{hi} of its compound, which has 0..{show_frames}",
+                "{} would need frames {lo}..{hi} of its compound, which has 0..{frames}",
                 c.id
             )));
         }
@@ -239,10 +238,10 @@ pub fn check_source(p: &Project, c: &Clip) -> Result<()> {
         return Ok(());
     }
     let (_, limit) = p.media_limit_at(m, fps);
+    let have_end = limit.ceil() as i64;
     let play = crate::pace::ClipPlay::of(p, c);
     if !play.fits_source(c.duration, limit) {
         let (lo, hi) = play.shown_range(c.duration, None);
-        let have_end = p.media_range(m, c).end;
         return Err(Error::invalid(format!(
             "{} would need source frames {lo}..{hi}, but {} has 0..{have_end}",
             c.id, m.id
@@ -252,7 +251,6 @@ pub fn check_source(p: &Project, c: &Clip) -> Result<()> {
         let audio_play = crate::pace::ClipPlay::heard_of(p, c);
         if !audio_play.fits_source(c.duration, limit) {
             let (s, e) = audio_play.shown_range(c.duration, None);
-            let have_end = p.media_range(m, c).end;
             return Err(Error::invalid(format!(
                 "{}'s audio would need source frames {s}..{e}, but {} has 0..{have_end}",
                 c.id, m.id
@@ -278,8 +276,17 @@ pub fn check_pasted(p: &Project, c: &Clip) -> Result<()> {
         let k = p
             .played(cid)
             .ok_or_else(|| Error::not_found(format!("no compound clip {cid}")))?;
-        if k.frames(p) <= 0 {
+        let frames = k.frames(p);
+        if frames <= 0 {
             return Err(Error::invalid(format!("{} has no frames", k.name())));
+        }
+        let play = crate::pace::ClipPlay::of(p, c);
+        if !play.fits_clamped(c.duration, frames as f64, p.fps()) {
+            let (lo, hi) = play.shown_range(c.duration, None);
+            return Err(Error::invalid(format!(
+                "{} would need frames {lo}..{hi} of its compound, which has 0..{frames}",
+                c.id
+            )));
         }
         return Ok(());
     }
@@ -297,9 +304,29 @@ pub fn check_pasted(p: &Project, c: &Clip) -> Result<()> {
         }
         return Ok(());
     }
-    let (_, limit) = p.media_limit_at(m, p.fps());
+    let fps = p.fps();
+    let (_, limit) = p.media_limit_at(m, fps);
     if limit <= crate::pace::TIME_EPS {
         return Err(Error::invalid(format!("{} has no frames", m.id)));
+    }
+    let have_end = limit.ceil() as i64;
+    let play = crate::pace::ClipPlay::of(p, c);
+    if !play.fits_clamped(c.duration, limit, fps) {
+        let (lo, hi) = play.shown_range(c.duration, None);
+        return Err(Error::invalid(format!(
+            "{} would need source frames {lo}..{hi}, but {} has 0..{have_end}",
+            c.id, m.id
+        )));
+    }
+    if c.audio.is_some() {
+        let audio_play = crate::pace::ClipPlay::heard_of(p, c);
+        if !audio_play.fits_clamped(c.duration, limit, fps) {
+            let (s, e) = audio_play.shown_range(c.duration, None);
+            return Err(Error::invalid(format!(
+                "{}'s audio would need source frames {s}..{e}, but {} has 0..{have_end}",
+                c.id, m.id
+            )));
+        }
     }
     Ok(())
 }
@@ -320,6 +347,9 @@ fn exact_span(play: &crate::pace::ClipPlay, dur: i64) -> (f64, f64) {
 }
 
 pub fn check_trimmed(p: &Project, old: &Clip, new: &Clip) -> Result<()> {
+    let old_h = old.heard();
+    let new_h = new.heard();
+    let (old, new): (&Clip, &Clip) = (&old_h, &new_h);
     let Err(err) = check_source(p, new) else {
         return Ok(());
     };
@@ -333,24 +363,30 @@ pub fn check_trimmed(p: &Project, old: &Clip, new: &Clip) -> Result<()> {
     let Some((_, limit)) = p.source_limit_at(new, fps) else {
         return Err(err);
     };
-    let old_play = p.clip_play_at(old, fps);
-    let new_play = p.clip_play_at(new, fps);
-    let (old_lo, old_hi) = exact_span(&old_play, old.duration);
     let eps = crate::pace::TIME_EPS;
-    let edge_ok = |k: i64| {
-        if new_play.frame_overlaps(k, limit) {
-            return true;
+    let within_old = |old_play: &crate::pace::ClipPlay, new_play: &crate::pace::ClipPlay| {
+        let (old_lo, old_hi) = exact_span(old_play, old.duration);
+        let edge_ok = |k: i64| {
+            if new_play.frame_overlaps(k, limit) {
+                return true;
+            }
+            let x = new_play.exact_media_pos(k as f64);
+            let y = new_play.exact_media_pos((k + 1) as f64);
+            x.min(y) >= old_lo - eps && x.max(y) <= old_hi + eps
+        };
+        if new_play.pace.map.len() == 1 {
+            edge_ok(0) && edge_ok(new.duration - 1)
+        } else {
+            (0..new.duration).all(edge_ok)
         }
-        let x = new_play.exact_media_pos(k as f64);
-        let y = new_play.exact_media_pos((k + 1) as f64);
-        x.min(y) >= old_lo - eps && x.max(y) <= old_hi + eps
     };
-    let fits = if new_play.pace.map.len() == 1 {
-        edge_ok(0) && edge_ok(new.duration - 1)
-    } else {
-        (0..new.duration).all(edge_ok)
-    };
-    if fits {
+    let video_ok = within_old(&p.clip_play_at(old, fps), &p.clip_play_at(new, fps));
+    let audio_ok = new.audio.is_none()
+        || within_old(
+            &crate::pace::ClipPlay::heard_of(p, old),
+            &crate::pace::ClipPlay::heard_of(p, new),
+        );
+    if video_ok && audio_ok {
         return Ok(());
     }
     Err(err)

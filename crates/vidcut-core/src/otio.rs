@@ -616,16 +616,17 @@ fn ramp(effect: &Value, fps: f64) -> Option<Vec<Section>> {
 }
 
 fn ramp_skip(map: &[Section], at: f64) -> Option<i64> {
+    let eps = vidcut_project::pace::TIME_EPS;
     for (i, s) in map.iter().enumerate() {
         let next = map.get(i + 1).map_or(f64::INFINITY, |n| n.at as f64);
         if s.speed == 0.0 {
-            if (s.from - at).abs() < 1e-6 {
+            if (s.from - at).abs() < eps {
                 return Some(s.at);
             }
             continue;
         }
         let u = s.at as f64 + (at - s.from) / s.speed;
-        if (i == 0 || u >= s.at as f64 - 1e-6) && u < next - 1e-6 {
+        if (i == 0 || u >= s.at as f64 - eps) && u < next - eps {
             return Some(u.round() as i64);
         }
     }
@@ -643,15 +644,14 @@ fn exact_start(item: &Value, fps: Rational) -> Option<f64> {
 
 fn kept_ramp(c: &Clip, effect: &Value, fps: f64) -> bool {
     let pace = c.pace();
-    let shown = (pace.position(pace.skip as f64) + vidcut_project::pace::TIME_EPS).floor() as i64;
-    c.source_in == shown && ramp(effect, fps).is_some_and(|s| s[..] == pace.map[..])
+    (c.source_pos() - pace.position(pace.skip as f64)).abs() <= vidcut_project::pace::TIME_EPS
+        && ramp(effect, fps).is_some_and(|s| s[..] == pace.map[..])
 }
 
 fn ramp_effect(c: &Clip, end: Option<i64>, fps: f64) -> Value {
     let pace = c.pace();
     let map = &pace.map;
-    let shown = (pace.position(pace.skip as f64) + vidcut_project::pace::TIME_EPS).floor() as i64;
-    let d = (c.source_in - shown) as f64;
+    let d = c.source_pos() - pace.position(pace.skip as f64);
     let abs = |u: f64| d + pace.position(u);
     let lo = pace.skip.min(map[0].at) as f64;
     let mut keys = vec![(0.0, 0.0, None)];
@@ -740,8 +740,9 @@ fn media_in(p: &Project, c: Timed<&Clip>, m: Option<&Media>, s: i64) -> Option<f
         return None;
     }
     let top = c.sound_at(s as f64);
-    let frames = p.media_limit(m?) as f64;
-    Some((frames - top) / -x / p.fps().as_f64())
+    let (rate, limit) = p.media_limit_at(m?, p.fps());
+    let frames = vidcut_project::pace::at_rate(limit, p.fps().over(rate));
+    Some(((frames - top) / -x / p.fps().as_f64()).max(0.0))
 }
 
 fn with_speed(c: &Clip, end: Option<i64>, fps: f64, mut effects: Vec<Value>) -> Vec<Value> {
@@ -1184,11 +1185,20 @@ fn compound_of(item: &Value, host_fps: Rational) -> ImportedCompound {
         })
         .max()
         .unwrap_or(0);
+    let speed_factor = item["effects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find_map(|e| e["time_scalar"].as_f64())
+        .map_or(1.0, |v| v.abs().max(1.0));
     let source_end = match (
         time(&item["source_range"]["start_time"]),
         time(&item["source_range"]["duration"]),
     ) {
-        (Some((sv, sr)), Some((dv, dr))) => frames(sv, sr, fps) + frames(dv, dr, fps),
+        (Some((sv, sr)), Some((dv, dr))) => {
+            exact_frames(sv, sr, fps).ceil() as i64
+                + (exact_frames(dv, dr, fps) * speed_factor).ceil() as i64
+        }
         _ => 0,
     };
     let sequence_id = item["metadata"][EDITOR]["Sequence ID"]

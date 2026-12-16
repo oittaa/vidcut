@@ -2,7 +2,7 @@ use super::speed::has_keys;
 use super::{Later, Refit, Tail, by_end, linked, tails_across, trim_tails};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::speed::{anchor, paced, speed_lead, speed_leads};
-use vidcut_project::lookup::{check_source, locate};
+use vidcut_project::lookup::{check_trimmed, locate};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{Clip, ClipId, ElasticWave, Project, Timed};
 use vidcut_project::renumber::Moved;
@@ -99,7 +99,7 @@ pub(super) fn forms(
     keys: impl Fn(Timed<&Clip>, &mut Timed),
     how: &str,
 ) -> Result<Vec<Timed>> {
-    let new = in_media(p, new, how)?;
+    let new = in_media(p, &old, new, how)?;
     let mut forms = Vec::new();
     for id in p.tied(sheet_id, old.id) {
         let Some(c) = p.clip(sheet_id, id) else {
@@ -108,7 +108,7 @@ pub(super) fn forms(
         forms.push(match paced(p, &c) {
             true => {
                 let n = beside((old, new.view()), c, range(new.view(), c));
-                around(p, keyed(c, n, &keys), new.start, how)?
+                around(p, &c, keyed(c, n, &keys), new.start, how)?
             }
             false => c.cloned(),
         });
@@ -216,13 +216,13 @@ fn most(hi: i64, fits: impl Fn(i64) -> bool) -> i64 {
     lo
 }
 
-pub(super) fn in_media(p: &Project, n: Timed, how: &str) -> Result<Timed> {
+pub(super) fn in_media(p: &Project, old: &Clip, n: Timed, how: &str) -> Result<Timed> {
     let at = n.start;
-    around(p, n, at, how)
+    around(p, old, n, at, how)
 }
 
-fn around(p: &Project, mut n: Timed, at: i64, how: &str) -> Result<Timed> {
-    if check_source(p, &n).is_ok() {
+fn around(p: &Project, old: &Clip, mut n: Timed, at: i64, how: &str) -> Result<Timed> {
+    if check_trimmed(p, old, &n).is_ok() {
         return Ok(n);
     }
     let (start, end) = (n.start, n.end().max(n.start + 1));
@@ -231,7 +231,7 @@ fn around(p: &Project, mut n: Timed, at: i64, how: &str) -> Result<Timed> {
         let mut x = n.clone();
         x.move_head(a - start);
         x.duration = b - a;
-        check_source(p, &x).is_ok()
+        check_trimmed(p, old, &x).is_ok()
     };
     if !fits(at, at + 1) {
         return Err(Error::invalid(format!(

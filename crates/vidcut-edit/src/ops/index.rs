@@ -5,7 +5,7 @@ use vidcut_project::model::SheetId;
 use vidcut_commands::IndexFilter;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::clip_markers;
-use vidcut_project::lookup::index::{IndexRow, keywords, notes, source_timecode};
+use vidcut_project::lookup::index::{IndexRow, keywords, media_timecode, notes};
 use vidcut_project::model::{
     Clip, ClipFilter, ClipId, Media, PictureTool, Project, Timed, TrackKind, TrackView, Transition,
 };
@@ -173,35 +173,43 @@ fn clip_row(p: &Project, sheet_id: &SheetId, t: TrackView<'_>, c: Timed<&Clip>) 
             String::new(),
         )
     } else if let Some(m) = m {
-        let (lo, hi) = c.shown();
+        let h = c.heard();
+        let play = vidcut_project::pace::ClipPlay::of(p, &h);
+        let limit = (!m.is_still()).then(|| p.clip_frames(m));
+        let (lo, hi) = play.shown_range(h.duration, limit);
         let video = m.info.video.as_ref();
         let length = p.clip_frames(m);
+        let rate = m.rate(p.settings.fps);
         let codec = video.map(|v| v.codec_display()).unwrap_or_default();
         let resolution = (t.kind == TrackKind::Video)
             .then(|| video.map(|v| format!("{}x{}", v.width, v.height)))
             .flatten()
             .unwrap_or_default();
-        let fps = format!("{:.3}", m.rate(p.fps()).as_f64());
+        let fps = format!("{:.3}", rate.as_f64());
+        let drop = m.info.timecode.as_ref().is_some_and(|tc| tc.drop_frame);
         (
-            source_timecode(p, &c, lo),
-            source_timecode(p, &c, hi),
-            source_timecode(p, &c, 0),
-            source_timecode(p, &c, length),
-            p.length_timecode(length),
+            media_timecode(p, m, lo),
+            media_timecode(p, m, hi),
+            media_timecode(p, m, 0),
+            media_timecode(p, m, length),
+            vidcut_project::time::format_timecode(length, rate, 0, drop),
             codec,
             fps,
             resolution,
         )
-    } else if c.compound().is_some() {
-        let (lo, hi) = c.shown();
+    } else if let Some(k) = p.clip_played(&c) {
+        let play = vidcut_project::pace::ClipPlay::of(p, &c);
+        let (lo, hi) = play.shown_range(c.duration, Some(k.frames(p).max(1)));
+        let inner_fps = k.sheet().fps;
+        let drop = k.sheet().counts_drop_frame();
         (
-            source_timecode(p, &c, lo),
-            source_timecode(p, &c, hi),
+            vidcut_project::time::format_timecode(lo, inner_fps, 0, drop),
+            vidcut_project::time::format_timecode(hi, inner_fps, 0, drop),
             String::new(),
             String::new(),
             String::new(),
             String::new(),
-            format!("{:.3}", p.fps().as_f64()),
+            format!("{:.3}", inner_fps.as_f64()),
             String::new(),
         )
     } else {

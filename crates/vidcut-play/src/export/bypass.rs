@@ -536,7 +536,7 @@ struct Span {
 
 impl Span {
     fn target(&self, j: i64) -> f64 {
-        self.clock.target(self.piece.position(j - self.first))
+        self.clock.target(self.piece.raw_position(j - self.first))
     }
 
     fn at(&self, t: f64) -> i64 {
@@ -1034,6 +1034,8 @@ fn copyable(
         path,
         origin,
         per_frame,
+        frames,
+        media_frames,
         image,
         pace,
         color_space,
@@ -1049,7 +1051,10 @@ fn copyable(
     else {
         return None;
     };
-    let plain = image.is_none()
+    let in_bounds = piece.raw_position(0) >= 0
+        && media_frames.is_none_or(|n| *frames <= 0 || piece.raw_position(*frames - 1) < n);
+    let plain = in_bounds
+        && image.is_none()
         && pace.is_normal()
         && color_space.is_tagged()
         && upscale.is_off()
@@ -1143,5 +1148,58 @@ impl Drop for FramesRef {
     fn drop(&mut self) {
         // SAFETY: the reference that `new` took.
         unsafe { ffi::av_buffer_unref(&mut self.0) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vidcut_project::model::{AlphaMode, ClipCache, ColorSpace, MediaFile, Retime, Upscale};
+    use vidcut_project::pace::Pace;
+
+    fn piece(source_frame: i64, media_frames: i64, frames: i64) -> VideoPiece {
+        VideoPiece::Source {
+            media: None,
+            path: MediaFile::from(Path::new("/tmp/a.mp4")),
+            origin: 0.0,
+            source_frame,
+            phase: 0.0,
+            per_frame: Rational::ONE,
+            media_frames: Some(media_frames),
+            frames,
+            image: None,
+            pace: Pace::default(),
+            color_space: ColorSpace::default(),
+            alpha_mode: AlphaMode::Straight,
+            upscale: Upscale::default(),
+            retime: Retime::Nearest,
+            placed: Vec::new(),
+            cache: ClipCache::Auto,
+            excluded: false,
+            made: None,
+            input_lut: None,
+            camera_raw: None,
+        }
+    }
+
+    #[test]
+    fn span_at_terminates_on_overhang_and_copyable_refuses_out_of_bounds() {
+        let fps = Rational::new(24, 1).unwrap();
+        let src = piece(0, 10, 10);
+        let clock = Clock::of(fps, 0.0, Rational::ONE);
+        let span = Span {
+            from: 0,
+            to: 10,
+            first: 0,
+            piece: Arc::new(src.clone()),
+            clock,
+            rate: fps.as_f64(),
+            file: 0,
+        };
+        assert_eq!(span.at(-5.0), -120);
+        assert!((span.target(span.to) - clock.target(10)).abs() < 1e-9);
+        assert!(copyable(&src, fps, None).is_some());
+        assert!(copyable(&piece(-1, 10, 10), fps, None).is_none());
+        assert!(copyable(&piece(1, 10, 10), fps, None).is_none());
     }
 }

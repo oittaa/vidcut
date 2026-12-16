@@ -20,10 +20,11 @@ impl<'a> Sheet<'a> {
 
     fn of_media(p: &'a Project, clip: Timed<&'a Clip>) -> Option<Self> {
         let m = p.clip_media(clip.clip)?;
+        let per_frame = crate::pace::per_frame(m, p.settings.fps, p.fps());
         Some(Self {
             clip,
             markers: &m.markers,
-            play: ClipPlay::of(p, clip.clip),
+            play: ClipPlay::new(clip.source_in, clip.phase, clip.pace(), per_frame),
         })
     }
 

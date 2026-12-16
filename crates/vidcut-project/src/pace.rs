@@ -38,6 +38,7 @@ impl Default for Pace {
 }
 
 pub const TIME_EPS: f64 = 1e-7;
+pub const OVERHANG_SECS: f64 = 0.15;
 
 pub fn split_source_pos(exact: f64) -> (i64, f64) {
     if !exact.is_finite() {
@@ -348,6 +349,34 @@ impl ClipPlay {
         (0..duration).all(|k| self.frame_overlaps(k, limit))
     }
 
+    pub fn fits_clamped(&self, duration: i64, limit: f64, fps: Rational) -> bool {
+        if duration <= 0 {
+            return true;
+        }
+        if limit <= TIME_EPS {
+            return false;
+        }
+        let max_speed = (self.pace.map.iter())
+            .map(|s| s.speed.abs())
+            .fold(1.0_f64, f64::max);
+        let per = self.per_frame.as_f64().abs().max(TIME_EPS);
+        let step = max_speed * per;
+        let media_fps = (self.per_frame.as_f64() * fps.as_f64()).abs();
+        let margin = (OVERHANG_SECS * media_fps * max_speed)
+            .max(2.0 * step)
+            .max(2.0);
+        let ok = |k: i64| {
+            let a = self.exact_media_pos(k as f64);
+            let b = self.exact_media_pos((k + 1) as f64);
+            let (lo, hi) = (a.min(b), a.max(b));
+            lo >= -margin - TIME_EPS && hi <= limit + margin + TIME_EPS
+        };
+        if self.pace.map.len() == 1 {
+            return ok(0) && ok(duration - 1);
+        }
+        (0..duration).all(ok)
+    }
+
     pub fn room(&self, duration: i64, tail: bool, limit: f64, max_step: i64) -> i64 {
         if limit <= TIME_EPS || max_step <= 0 {
             return 0;
@@ -356,17 +385,24 @@ impl ClipPlay {
         let (reach, edge) = if self.pace.map.len() == 1 {
             (0, self.pace.speed())
         } else if tail {
-            let last = self.pace.map.last().expect("a section");
+            let last_idx = self.pace.map.len() - 1;
+            let last = &self.pace.map[last_idx];
+            let bend_after = self
+                .pace
+                .bend(last_idx)
+                .map_or(0, |[_, c]| c.ceil().max(0.0) as i64);
             (
-                (last.at - self.pace.skip - duration).clamp(0, max_step),
+                (last.at + bend_after - self.pace.skip - duration).clamp(0, max_step),
                 last.speed,
             )
         } else {
-            let r = self
+            let bend_before = self
                 .pace
-                .map
-                .get(1)
-                .map_or(0, |s| (self.pace.skip - s.at).clamp(0, max_step));
+                .bend(1)
+                .map_or(0, |[a, _]| (-a).ceil().max(0.0) as i64);
+            let r = self.pace.map.get(1).map_or(0, |s| {
+                (self.pace.skip - (s.at - bend_before)).clamp(0, max_step)
+            });
             (r, self.pace.map[0].speed)
         };
         let mut count = 0;
@@ -674,7 +710,7 @@ fn composed_from(own: &crate::model::Speed, u0: f64, v: f64) -> Vec<Section> {
         }
     } else {
         for i in (1..=i0).rev() {
-            let at = ((u0 - map[i].at as f64) / -v + 1e-9).floor() as i64 + 1;
+            let at = ((u0 - map[i].at as f64) / -v - 1e-9).ceil() as i64;
             bounds.push((at, i - 1));
         }
     }
@@ -857,5 +893,56 @@ mod tests {
         assert!((pace.instantaneous_speed(20.0) - 2.0).abs() < 1e-6);
         assert_eq!(pace.section_speed(19.0), 1.0);
         assert_eq!(pace.section_speed(20.0), 3.0);
+    }
+
+    #[test]
+    fn composed_from_reversed_inner_ramp_has_continuous_seam() {
+        let own = crate::model::Speed {
+            sections: Arc::from([
+                Section {
+                    at: 0,
+                    from: 0.0,
+                    speed: 1.0,
+                    ease: None,
+                },
+                Section {
+                    at: 25,
+                    from: 25.0,
+                    speed: 2.0,
+                    ease: None,
+                },
+            ]),
+            skip: 0,
+            effect: None,
+        };
+        let composed = composed_from(&own, 30.0, -1.0);
+        assert_eq!(composed.len(), 2);
+        assert_eq!((composed[0].at, composed[0].speed), (0, -2.0));
+        assert_eq!((composed[1].at, composed[1].speed), (5, -1.0));
+        assert!((composed[1].from - (-10.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn clip_room_with_eased_bend_walks_past_bend_before_freeze() {
+        let pace = Pace::mapped(
+            Arc::from([
+                Section {
+                    at: 0,
+                    from: 0.0,
+                    speed: 1.0,
+                    ease: None,
+                },
+                Section {
+                    at: 10,
+                    from: 10.0,
+                    speed: 0.0,
+                    ease: Some([-4.0, 4.0]),
+                },
+            ]),
+            0,
+        );
+        let play = ClipPlay::new(0, 0.0, pace, Rational::ONE);
+        assert_eq!(play.room(10, true, 100.0, 500), 500);
+        assert_eq!(play.room(10, true, 9.75, 500), 1);
     }
 }

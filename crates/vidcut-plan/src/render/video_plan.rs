@@ -276,8 +276,7 @@ impl VideoPlan<'_> {
         y: i64,
     ) -> Result<VideoPiece> {
         if graded_nested(self.p, &c) {
-            let (pieces, grade, grade_from, grade_pace) =
-                nested_flat_pieces(self.p, sheet_id, c, (x, y))?;
+            let nested = nested_flat_pieces(self.p, sheet_id, c, (x, y))?;
             let mut placed = placed_of(c, nest, true, crossed, x);
             if let Some(own) = placed.first_mut().filter(|o| o.clip == Some(c.id)) {
                 let g = c.picture.as_ref().and_then(|p| p.grade.as_ref());
@@ -286,13 +285,14 @@ impl VideoPlan<'_> {
             self.finish_placed(sheet_id, (c, laid), &mut placed, (x, y));
             return Ok(VideoPiece::Flat {
                 frames: y - x,
-                pieces,
+                pieces: nested.pieces,
                 skip: 0,
                 placed,
                 excluded: false,
-                timeline_grade: Some(Box::new(grade)),
-                grade_from,
-                grade_pace,
+                timeline_grade: Some(Box::new(nested.grade)),
+                grade_from: nested.grade_from,
+                grade_phase: nested.grade_phase,
+                grade_pace: nested.grade_pace,
             });
         }
         if c.is_adjustment() {
@@ -492,6 +492,7 @@ impl<'a> Span<'a> {
             excluded,
             timeline_grade: None,
             grade_from: 0,
+            grade_phase: 0.0,
             grade_pace: Pace::default(),
         }))
     }
@@ -556,6 +557,7 @@ impl<'a> Span<'a> {
                     skip,
                     timeline_grade,
                     grade_from,
+                    grade_phase,
                     grade_pace,
                     ..
                 } => {
@@ -565,13 +567,21 @@ impl<'a> Span<'a> {
                             false => at,
                         }
                         .max(0);
-                        let (held, grade, from, _) =
+                        let nested =
                             nested_flat_pieces(p, sheet_id, drawn, (hold_at, hold_at + 1))?;
-                        *pieces = held;
+                        let held_from = vidcut_project::pace::ClipPlay::new(
+                            nested.grade_from,
+                            nested.grade_phase,
+                            nested.grade_pace,
+                            vidcut_project::time::Rational::ONE,
+                        )
+                        .raw_media_frame(0);
+                        *pieces = nested.pieces;
                         *skip = 0;
-                        *timeline_grade = Some(Box::new(grade));
-                        *grade_from = from;
-                        *grade_pace = Pace::default();
+                        *timeline_grade = Some(Box::new(nested.grade));
+                        *grade_from = held_from;
+                        *grade_phase = 0.0;
+                        *grade_pace = Pace::of(0.0, 0);
                     }
                 }
                 _ => return Ok(None),
@@ -589,6 +599,7 @@ impl<'a> Span<'a> {
             excluded: false,
             timeline_grade: None,
             grade_from: 0,
+            grade_phase: 0.0,
             grade_pace: Pace::default(),
         };
         let either = |c: Option<Timed<&Clip>>, at: i64| match c {

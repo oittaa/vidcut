@@ -1049,6 +1049,7 @@ fn nested_timeline_grade_retimed_tracks_pace_and_inner_follows() {
         let VideoPiece::Flat {
             timeline_grade,
             grade_from,
+            grade_phase,
             grade_pace,
             ..
         } = flat
@@ -1059,7 +1060,7 @@ fn nested_timeline_grade_retimed_tracks_pace_and_inner_follows() {
             .map(|k| {
                 vidcut_project::pace::ClipPlay::new(
                     *grade_from,
-                    0.0,
+                    *grade_phase,
                     grade_pace.clone(),
                     Rational::ONE,
                 )

@@ -1707,6 +1707,7 @@ pub struct VideoFrames {
     output_lut: Option<vidcut_draw::screen::Lut>,
     timeline_grade: Option<Grade>,
     graded_from: i64,
+    graded_phase: f64,
     grade_pace: Pace,
     fields: bool,
     timeline_size: (u32, u32),
@@ -2266,6 +2267,7 @@ impl VideoFrames {
             output_lut: None,
             timeline_grade: None,
             graded_from: 0,
+            graded_phase: 0.0,
             grade_pace: Pace::default(),
             fields: false,
             timeline_size: sizes.timeline,
@@ -2335,6 +2337,11 @@ impl VideoFrames {
 
     pub(crate) fn grading_from(mut self, frame: i64) -> Self {
         self.graded_from = frame;
+        self
+    }
+
+    pub(crate) fn grading_phase(mut self, phase: f64) -> Self {
+        self.graded_phase = phase;
         self
     }
 
@@ -2623,7 +2630,7 @@ impl VideoFrames {
             .map(|g| {
                 let f = vidcut_project::pace::ClipPlay::new(
                     self.graded_from,
-                    0.0,
+                    self.graded_phase,
                     self.grade_pace.clone(),
                     vidcut_project::time::Rational::ONE,
                 )
@@ -2788,12 +2795,13 @@ impl VideoFrames {
                                 pieces,
                                 timeline_grade,
                                 grade_from,
+                                grade_phase,
                                 grade_pace,
                                 ..
                             } => {
                                 let grade = timeline_grade
                                     .as_deref()
-                                    .map(|g| (g, *grade_from, grade_pace));
+                                    .map(|g| (g, *grade_from, *grade_phase, grade_pace));
                                 let made = self.flat_picture(pieces, grade, layer.position(k))?;
                                 (made, Made::Generated)
                             }
@@ -3812,12 +3820,16 @@ impl VideoFrames {
                 pieces,
                 timeline_grade,
                 grade_from,
+                grade_phase,
                 grade_pace,
                 ..
             } => {
                 let mut hash = std::hash::DefaultHasher::new();
-                format!("{pieces:?}|{timeline_grade:?}|{grade_from}|{grade_pace:?}")
-                    .hash(&mut hash);
+                format!(
+                    "{pieces:?}|{timeline_grade:?}|{grade_from}|{}|{grade_pace:?}",
+                    grade_phase.to_bits()
+                )
+                .hash(&mut hash);
                 Some(Side::Flat(hash.finish(), layer.position(k)))
             }
             _ => None,
@@ -3827,14 +3839,14 @@ impl VideoFrames {
     fn flat_picture(
         &mut self,
         pieces: &std::sync::Arc<[VideoPiece]>,
-        grade: Option<(&Grade, i64, &Pace)>,
+        grade: Option<(&Grade, i64, f64, &Pace)>,
         at: i64,
     ) -> Result<frame::Video> {
         let (w, h) = self.made_size();
         let mut hash = std::hash::DefaultHasher::new();
         (std::sync::Arc::as_ptr(pieces).cast::<()>() as usize).hash(&mut hash);
-        if let Some((g, from, pace)) = grade {
-            format!("{g:?}|{from}|{pace:?}").hash(&mut hash);
+        if let Some((g, from, phase, pace)) = grade {
+            format!("{g:?}|{from}|{}|{pace:?}", phase.to_bits()).hash(&mut hash);
         }
         let key = (hash.finish(), (w, h));
         if self.flats.peek(&key).is_some_and(|f| !f.on_offscreen()) {
@@ -3847,10 +3859,11 @@ impl VideoFrames {
                     .writing_alpha(Some(AlphaOut::Premultiplied))
                     .with_resize_filter(self.resize_filter)
                     .with_fonts(&self.fonts);
-            if let Some((g, from, pace)) = grade {
+            if let Some((g, from, phase, pace)) = grade {
                 reader = reader
                     .with_timeline_grade(Some(g))
                     .grading_from(from)
+                    .grading_phase(phase)
                     .grading_pace(pace.clone());
             }
             reader.timeline = self.timeline;
@@ -3927,6 +3940,7 @@ impl VideoFrames {
             pieces,
             timeline_grade,
             grade_from,
+            grade_phase,
             grade_pace,
             ..
         } = layer
@@ -3936,7 +3950,7 @@ impl VideoFrames {
         let k = (self.k - 1).max(0);
         let grade = timeline_grade
             .as_deref()
-            .map(|g| (g, *grade_from, grade_pace));
+            .map(|g| (g, *grade_from, *grade_phase, grade_pace));
         self.flat_picture(pieces, grade, layer.position(k))
             .map(Some)
     }

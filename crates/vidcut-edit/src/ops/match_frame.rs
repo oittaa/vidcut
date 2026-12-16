@@ -71,19 +71,23 @@ pub fn target(p: &Project, sheet_id: &SheetId, selected: &[ClipId], at: i64) -> 
 }
 
 fn file_source(p: &Project, c: Timed<&Clip>, m: &Media, fps: Rational, at: i64) -> Source {
+    let h = c.heard();
     let end = p.clip_frames(m).max(1);
-    let play = ClipPlay::new(
-        c.source_in,
-        c.phase,
-        c.pace(),
-        m.rate(p.settings.fps).over(fps),
-    );
-    let (lo, hi) = play.shown_range(c.duration, Some(end));
+    let per = if m.is_still() {
+        Rational::ONE
+    } else {
+        m.rate(p.settings.fps).over(fps)
+    };
+    let play = ClipPlay::new(h.source_in, h.phase, h.pace(), per);
+    let (lo, hi) = play.shown_range(h.duration, (!m.is_still()).then_some(end));
     let mark_in = lo.clamp(0, end - 1);
     let mark_out = hi.clamp(mark_in + 1, end);
     Source {
         opens: Opens::Media(m.id),
-        frame: play.media_frame(at - c.start, end),
+        frame: match m.is_still() {
+            true => play.raw_media_frame(at - h.start),
+            false => play.media_frame(at - h.start, end),
+        },
         marks: Marks {
             mark_in: Some(mark_in),
             mark_out: Some(mark_out),
@@ -160,9 +164,16 @@ pub fn inside<'a>(p: &Project, k: impl Into<Played<'a>>, at: i64) -> Result<Sour
     source_in(p, under, k.sheet().fps, at, 0)
 }
 
-fn first_at(c: Timed<&Clip>, per_frame: Rational, target: i64) -> Option<i64> {
-    let play = ClipPlay::new(c.source_in, c.phase, c.pace(), per_frame);
-    (c.start..c.end()).find(|&t| play.raw_media_frame(t - c.start) == target)
+fn first_at(c: Timed<&Clip>, per_frame: Rational, end: Option<i64>, target: i64) -> Option<i64> {
+    let h = c.heard();
+    let play = ClipPlay::new(h.source_in, h.phase, h.pace(), per_frame);
+    (h.start..h.end()).find(|&t| {
+        let f = match end {
+            Some(n) => play.media_frame(t - h.start, n),
+            None => play.raw_media_frame(t - h.start),
+        };
+        f == target
+    })
 }
 
 fn showing(p: &Project, tracks: &Tracks, fps: Rational, s: &Source) -> Vec<i64> {
@@ -173,25 +184,27 @@ fn showing(p: &Project, tracks: &Tracks, fps: Rational, s: &Source) -> Vec<i64> 
                 return Vec::new();
             };
             let per = k.sheet().fps.over(fps);
+            let end = k.frames(p).max(1);
             return (ranked(tracks).into_iter())
                 .flat_map(TrackView::every_clip)
                 .filter(|c| c.compound() == Some(cid))
-                .filter_map(|c| first_at(c, per, s.frame))
+                .filter_map(|c| first_at(c, per, Some(end), s.frame))
                 .collect();
         }
     };
     let Some(m) = p.media(media) else {
         return Vec::new();
     };
-    let per = if m.is_still() || m.is_sound() {
+    let per = if m.is_still() {
         Rational::ONE
     } else {
         m.rate(p.settings.fps).over(fps)
     };
+    let end = (!m.is_still()).then(|| p.clip_frames(m).max(1));
     (ranked(tracks).into_iter())
         .flat_map(TrackView::every_clip)
         .filter(|c| c.media() == Some(m.id) && c.compound().is_none() && !c.is_generator())
-        .filter_map(|c| first_at(c, per, s.frame))
+        .filter_map(|c| first_at(c, per, end, s.frame))
         .collect()
 }
 
@@ -220,10 +233,11 @@ pub fn compound_on_timeline<'a>(
 ) -> Result<i64> {
     let k = k.into();
     let per = k.sheet().fps.over(p.fps());
+    let end = k.frames(p).max(1);
     let nested: Vec<i64> = (ranked(p.tracks(sheet_id)).into_iter())
         .flat_map(TrackView::every_clip)
         .filter(|c| c.compound() == Some(k.id()))
-        .filter_map(|c| first_at(c, per, at))
+        .filter_map(|c| first_at(c, per, Some(end), at))
         .collect();
     if let Some(t) = next(nested, after) {
         return Ok(t);

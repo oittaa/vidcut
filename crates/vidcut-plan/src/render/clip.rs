@@ -146,6 +146,7 @@ fn alone(
                     x.start = 0;
                     x.duration = length;
                     x.source_in = frames.zero + frames.first;
+                    x.phase = 0.0;
                     x.speed = None;
                 }
                 x.audio = None;

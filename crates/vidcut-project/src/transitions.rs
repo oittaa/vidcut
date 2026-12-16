@@ -758,8 +758,17 @@ pub fn playing<'a>(
     track: TrackView<'a>,
     plays: impl Fn(&Transition) -> bool,
 ) -> Vec<Playing<'a>> {
+    playing_on_fps(p, track, p.fps(), plays)
+}
+
+pub fn playing_on_fps<'a>(
+    p: &'a Project,
+    track: TrackView<'a>,
+    fps: Rational,
+    plays: impl Fn(&Transition) -> bool,
+) -> Vec<Playing<'a>> {
     let all = track.head.transitions.iter().filter(|t| plays(t));
-    first_come(&fitting(p, track, all))
+    first_come(&fitting_on_fps(p, fps, track, all))
 }
 
 type Side<'f, 'a> = Option<&'f Playing<'a>>;
@@ -823,10 +832,19 @@ fn fitting<'a>(
     track: TrackView<'a>,
     list: impl Iterator<Item = &'a Transition>,
 ) -> Vec<Playing<'a>> {
+    fitting_on_fps(p, p.fps(), track, list)
+}
+
+fn fitting_on_fps<'a>(
+    p: &'a Project,
+    fps: Rational,
+    track: TrackView<'a>,
+    list: impl Iterator<Item = &'a Transition>,
+) -> Vec<Playing<'a>> {
     let find = |id: Option<ClipId>| track.clip(id?);
     let mut found: Vec<Playing<'a>> = Vec::new();
     for t in list {
-        let Some(cut) = place(p, track, t) else {
+        let Some(cut) = place_on_fps(p, fps, track, t) else {
             continue;
         };
         let (a, b) = (cut - t.before, cut + t.after);
@@ -997,16 +1015,17 @@ fn span_at(
 }
 
 fn shows_media(p: &Project, fps: Rational, c: Timed<&Clip>, a: i64, b: i64) -> bool {
-    let Some((_, limit)) = p.source_limit_at(&c, fps) else {
+    let h = c.heard();
+    let Some((_, limit)) = p.source_limit_at(&h, fps) else {
         return false;
     };
-    if p.clip_media(&c).is_some_and(crate::model::Media::is_still) {
+    if p.clip_media(&h).is_some_and(crate::model::Media::is_still) {
         return (b - a) as f64 <= limit;
     }
-    let play = p.clip_play_at(&c, fps);
+    let play = p.clip_play_at(&h, fps);
     [a, b - 1]
         .into_iter()
-        .all(|t| play.frame_overlaps(t - c.start, limit))
+        .all(|t| play.frame_overlaps(t - h.start, limit))
 }
 
 pub fn shorten(p: &mut Project, sheet_id: &SheetId) {

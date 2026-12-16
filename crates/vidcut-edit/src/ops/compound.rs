@@ -550,18 +550,26 @@ fn pieces(block: Timed<&Clip>) -> Vec<Timed> {
     }
 }
 
-fn shown(row: Clips<'_>, parts: &[Timed]) -> Vec<Timed> {
+fn shown(row: Clips<'_>, parts: &[Timed], inner_frames: i64) -> Vec<Timed> {
     let inside = row.iter().flat_map(|x| {
-        let on = parts
-            .iter()
-            .map(move |part| vidcut_project::nesting::inside(x, part.view()));
+        let on = parts.iter().map(move |part| {
+            vidcut_project::nesting::inside_at(
+                x,
+                part.view(),
+                Rational::ONE,
+                Rational::ONE,
+                inner_frames,
+            )
+        });
         on.flatten().map(|(y, _)| y)
     });
     inside.collect()
 }
 
-fn shows(inner: TrackView<'_>, parts: &[Timed]) -> bool {
-    inner.rows().any(|row| !shown(row, parts).is_empty())
+fn shows(inner: TrackView<'_>, parts: &[Timed], inner_frames: i64) -> bool {
+    inner
+        .rows()
+        .any(|row| !shown(row, parts, inner_frames).is_empty())
 }
 
 fn row_over(
@@ -587,14 +595,17 @@ fn put_back(
     sheet_id: &SheetId,
     (ti, lay): (usize, Lay),
     inner: TrackView<'_>,
-    parts: &[Timed],
+    (parts, inner_frames): (&[Timed], i64),
     made: &mut Vec<ClipId>,
     all_renamed: &mut HashMap<ClipId, ClipId>,
 ) {
     let mut renamed = HashMap::new();
     let fresh = (parts.first().and_then(|c| c.compound()))
         .is_some_and(|id| vidcut_project::nesting::is_nested(p, id));
-    let rows: Vec<Vec<Timed>> = inner.rows().map(|row| shown(row, parts)).collect();
+    let rows: Vec<Vec<Timed>> = inner
+        .rows()
+        .map(|row| shown(row, parts, inner_frames))
+        .collect();
     if lay == Lay::OnEdit {
         for y in rows.iter().flatten() {
             clear_range(p, sheet_id, ti, y.start, y.end());
@@ -743,6 +754,7 @@ fn spread(
     inner_tracks: &BTreeMap<String, Option<String>>,
 ) -> Result<Vec<ClipId>> {
     let cid = block.compound().expect("a compound clip");
+    let inner_frames = p.compound_frames(p.played(cid).expect("compound exists"));
     let mut k = p.played(cid).expect("compound exists").owned(p);
     if let Some(r) = vidcut_project::conform::Rates::new(k.sheet.fps, p.fps()) {
         vidcut_project::conform::content(p, &mut k.sheet.tracks, r);
@@ -760,7 +772,7 @@ fn spread(
                 .iter()
                 .filter(|t| t.kind == TrackKind::Video && plays_track(&k, &block, *t))
             {
-                if !shows(inner, &shown) {
+                if !shows(inner, &shown, inner_frames) {
                     continue;
                 }
                 let n = slot(base);
@@ -777,7 +789,7 @@ fn spread(
                     sheet_id,
                     (ti, lay),
                     inner,
-                    &shown,
+                    (&shown, inner_frames),
                     &mut made,
                     &mut all_renamed,
                 );
@@ -795,7 +807,7 @@ fn spread(
             {
                 let remapped = remap_multicam_audio(p, inner, &host.sound_channels);
                 for pass in &remapped {
-                    if !shows(pass, &played) {
+                    if !shows(pass, &played, inner_frames) {
                         continue;
                     }
                     while !taken.insert((false, next_slot)) {
@@ -808,7 +820,7 @@ fn spread(
                         sheet_id,
                         (ti, lay),
                         pass,
-                        &played,
+                        (&played, inner_frames),
                         &mut made,
                         &mut all_renamed,
                     );
@@ -833,7 +845,7 @@ fn spread(
                 TrackKind::Video => (picture, block, &shown),
                 TrackKind::Audio => (sound, heard, &played),
             };
-            if !shows(inner, parts) {
+            if !shows(inner, parts, inner_frames) {
                 continue;
             }
             let (number, place) = match k.multicam {
@@ -860,7 +872,7 @@ fn spread(
                 sheet_id,
                 (ti, lay),
                 inner,
-                parts,
+                (parts, inner_frames),
                 &mut made,
                 &mut all_renamed,
             );
@@ -1102,22 +1114,52 @@ pub fn restore_copied(
     }
     for &id in &added {
         let k = p.played(id).expect("added above");
+        let fps = k.sheet().fps;
         for c in k.sheet().tracks.every_clip() {
             if let Some(cid) = c.compound() {
                 let child = p
                     .played(cid)
                     .ok_or_else(|| Error::invalid(format!("{}: unknown compound {cid}", c.id)))?;
-                if child.frames(p) <= 0 {
+                let frames = child.frames(p);
+                if frames <= 0 {
                     return Err(Error::invalid(format!(
                         "{}: compound {cid} has no frames",
                         c.id
                     )));
                 }
-            } else if !c.is_block() && p.clip_media(&c).is_none() {
-                return Err(Error::not_found(format!(
-                    "no media {} in this project",
-                    c.media().map(|m| m.to_string()).unwrap_or_default()
-                )));
+                let play = vidcut_project::pace::ClipPlay::new(
+                    c.source_in,
+                    c.phase,
+                    c.pace(),
+                    child.sheet().fps.over(fps),
+                );
+                if !play.fits_clamped(c.duration, frames as f64, fps) {
+                    let (lo, hi) = play.shown_range(c.duration, None);
+                    return Err(Error::invalid(format!(
+                        "{}: compound {cid} has frames 0..{frames}, not {lo}..{hi}",
+                        c.id
+                    )));
+                }
+            } else if !c.is_block() {
+                let Some(m) = p.clip_media(&c) else {
+                    return Err(Error::not_found(format!(
+                        "no media {} in this project",
+                        c.media().map(|m| m.to_string()).unwrap_or_default()
+                    )));
+                };
+                if !m.is_still() {
+                    let (_, limit) = p.media_limit_at(m, fps);
+                    let have_end = limit.ceil() as i64;
+                    let h = c.heard();
+                    let play = p.clip_play_at(&h, fps);
+                    if !play.fits_clamped(h.duration, limit, fps) {
+                        let (lo, hi) = play.shown_range(h.duration, None);
+                        return Err(Error::invalid(format!(
+                            "{}: {} has frames 0..{have_end}, not {lo}..{hi}",
+                            c.id, m.id
+                        )));
+                    }
+                }
             }
         }
     }

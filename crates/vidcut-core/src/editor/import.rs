@@ -195,7 +195,10 @@ pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep:
             clip.source = ClipSource::Media(m.id);
         }
         let origin = clip.content_at(clip.start);
-        let den = m.map_or(1, |m| to.over(m.rate(to)).den());
+        let den = m.map_or(1, |m| {
+            let at = if keep { to } else { from };
+            at.over(m.rate(at)).den()
+        });
         let plays = c.compound.is_some() || m.is_some_and(|m| !m.is_still());
         let scale = if keep && plays { ratio } else { 1.0 };
         let marked = |frame: i64| ((frame as f64 - tc) * scale).round() as i64;
@@ -212,10 +215,7 @@ pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep:
             clip.speed = (speed.scalar() != Some(1.0)).then_some(speed);
         } else {
             let exact = clip.source_in as f64 + clip.phase - tc;
-            (clip.source_in, clip.phase) = match m.is_some_and(Media::is_sound) {
-                true => exact_parts(exact, den),
-                false => on_grid(exact, den),
-            };
+            (clip.source_in, clip.phase) = exact_parts(exact, den);
         }
         let by = clip.content_at(clip.start) - origin;
         if by != 0 {
@@ -228,11 +228,14 @@ pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep:
             }
         }
         if let Some(ic) = c.compound.as_mut() {
-            let shown = match keep {
-                true => (clip.duration as f64 * ratio).ceil() as i64,
-                false => clip.duration,
-            };
-            ic.frames = ic.frames.max(rescale(clip.source_in + shown, to, ic.fps));
+            let play = vidcut_project::pace::ClipPlay::new(
+                clip.source_in,
+                clip.phase,
+                clip.pace(),
+                ic.fps.over(to),
+            );
+            let (_, hi) = play.shown_range(clip.duration, None);
+            ic.frames = ic.frames.max(hi);
         }
     }
     if let Some(r) = scaled {
@@ -743,34 +746,55 @@ fn fit_media(
         warnings.push(format!("{label}: {} has no video; left out", m.name));
         return false;
     }
-    let end = clip.end();
     let still = m.is_still();
-    if clip.source_in < 0 && !still {
-        warnings.push(format!(
-            "{label}: {} frame(s) before the start of {} were left out",
-            -clip.source_in, m.name
-        ));
-        clip.start -= clip.source_in;
-        clip.source_in = 0;
-    }
-    let play = clip.play();
-    let whole = end - clip.start;
-    let inside = |k: i64| (0..frames).contains(&play.raw_media_frame(k));
-    let duration = match still {
-        true => whole.min(frames),
-        false => reach(whole, |d| d < 1 || inside(d - 1)),
+    let duration = if still {
+        let whole = clip.duration;
+        let d = whole.min(frames);
+        if d < whole {
+            warnings.push(format!(
+                "{label}: {} frame(s) past the end of {} were left out",
+                whole - d.max(0),
+                m.name
+            ));
+        }
+        d
+    } else {
+        let (_, limit) = p.media_limit_at(m, p.fps());
+        let whole = clip.duration;
+        let play = vidcut_project::pace::ClipPlay::heard_of(p, clip);
+        let head = (0..whole)
+            .find(|&k| play.frame_overlaps(k, limit))
+            .unwrap_or(whole);
+        if head > 0 {
+            let side = match play.frame_pos(0) < 0.0 {
+                true => "before the start",
+                false => "past the end",
+            };
+            warnings.push(format!(
+                "{label}: {head} frame(s) {side} of {} were left out",
+                m.name
+            ));
+            clip.move_head(head);
+        }
+        if clip.duration < 1 {
+            return false;
+        }
+        let whole = clip.duration;
+        let play = vidcut_project::pace::ClipPlay::heard_of(p, clip);
+        let d = reach(whole, |d| d < 1 || play.frame_overlaps(d - 1, limit));
+        if d < whole {
+            let side = match play.frame_pos(whole - 1) < 0.0 {
+                true => "before the start",
+                false => "past the end",
+            };
+            warnings.push(format!(
+                "{label}: {} frame(s) {side} of {} were left out",
+                whole - d.max(0),
+                m.name
+            ));
+        }
+        d
     };
-    if duration < whole {
-        let side = match clip.pace().speed() < 0.0 {
-            true => "before the start",
-            false => "past the end",
-        };
-        warnings.push(format!(
-            "{label}: {} frame(s) {side} of {} were left out",
-            whole - duration.max(0),
-            m.name
-        ));
-    }
     clip.duration = duration;
     if duration < 1 {
         return false;

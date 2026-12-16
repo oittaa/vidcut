@@ -126,15 +126,21 @@ pub(crate) fn window(
     let VideoPiece::Source { origin, .. } = piece else {
         return Ok(pos);
     };
+    if pos <= 0 {
+        return Ok(0);
+    }
     let rate = fps.as_f64();
     let (mut probe, mut start) = (pos, pos);
     for i in 0..64 {
+        if probe <= 0 {
+            break;
+        }
         let Some(key) = frames.keyframe_time(&at(piece, probe, 1))? else {
             start = pos - min + 1;
             break;
         };
         let first = ((key - origin) * rate + 0.5 + 1e-6).ceil() as i64;
-        let first = first.clamp(0, probe);
+        let first = first.clamp(0, probe.max(0));
         if whole_gops && i > 0 && pos - first.max(floor) + 1 > max {
             break;
         }
@@ -167,4 +173,49 @@ pub(crate) fn at(piece: &VideoPiece, pos: i64, frames: i64) -> VideoPiece {
         | VideoPiece::Flat { frames: n, .. } => *n = frames,
     }
     p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vidcut_project::model::{AlphaMode, ClipCache, ColorSpace, MediaFile, Retime, Upscale};
+    use vidcut_project::pace::Pace;
+
+    #[test]
+    fn window_handles_negative_pos_without_panicking() {
+        let piece = VideoPiece::Source {
+            media: None,
+            path: MediaFile::from(Path::new("/tmp/missing.mp4")),
+            origin: 0.0,
+            source_frame: -1,
+            phase: 0.75,
+            per_frame: Rational::ONE,
+            media_frames: Some(10),
+            frames: 5,
+            image: None,
+            pace: Pace::default(),
+            color_space: ColorSpace::default(),
+            alpha_mode: AlphaMode::Straight,
+            upscale: Upscale::default(),
+            retime: Retime::Nearest,
+            placed: Vec::new(),
+            cache: ClipCache::Auto,
+            excluded: false,
+            made: None,
+            input_lut: None,
+            camera_raw: None,
+        };
+        let fps = Rational::new(24, 1).unwrap();
+        let mut vf = VideoFrames::new(
+            &[],
+            fps,
+            Sizes::whole((16, 16)),
+            format::Pixel::RGBA,
+            TimelineSpace::Sdr,
+        );
+        assert_eq!(
+            window(&mut vf, &piece, -1, -1, fps, 10, 30, true).unwrap(),
+            0
+        );
+    }
 }

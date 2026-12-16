@@ -18,7 +18,7 @@ use vidcut_project::time::Rational;
 use vidcut_project::transitions;
 
 use super::expand::mode_at;
-use vidcut_project::pace::{ClipPlay, FileClock, Pace, TIME_EPS, at_rate, split_source_pos};
+use vidcut_project::pace::{ClipPlay, FileClock, Pace, TIME_EPS, split_source_pos};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -135,6 +135,9 @@ pub enum VideoPiece {
         /// `timeline_grade`.
         #[serde(default, skip_serializing_if = "zero_i64")]
         grade_from: i64,
+        /// Sub-frame offset of `grade_from`.
+        #[serde(default, skip_serializing_if = "vidcut_project::model::is_zero_f64")]
+        grade_phase: f64,
         /// How `timeline_grade` walks frames of the nested timeline from
         /// `grade_from`. Left out at 1x forward.
         #[serde(default, skip_serializing_if = "Pace::is_normal")]
@@ -1322,6 +1325,7 @@ impl VideoPiece {
                 excluded,
                 timeline_grade,
                 grade_from,
+                grade_phase,
                 grade_pace,
                 ..
             } => Self::Flat {
@@ -1332,6 +1336,7 @@ impl VideoPiece {
                 excluded: *excluded,
                 timeline_grade: timeline_grade.clone(),
                 grade_from: *grade_from,
+                grade_phase: *grade_phase,
                 grade_pace: grade_pace.clone(),
             },
             Self::Mix { under, over } => Self::Mix {
@@ -1472,6 +1477,20 @@ impl VideoPiece {
 }
 
 impl VideoPiece {
+    pub fn raw_position(&self, k: i64) -> i64 {
+        match self {
+            VideoPiece::Source {
+                source_frame,
+                phase,
+                per_frame,
+                pace,
+                ..
+            } => ClipPlay::new(*source_frame, *phase, pace.clone(), *per_frame).raw_media_frame(k),
+            VideoPiece::Mix { under, .. } => under.raw_position(k),
+            _ => self.position(k),
+        }
+    }
+
     pub fn position(&self, k: i64) -> i64 {
         match self {
             VideoPiece::Source {
@@ -1501,9 +1520,21 @@ impl VideoPiece {
 
     pub fn late_half(&self, k: i64) -> bool {
         match self {
-            VideoPiece::Source { per_frame, .. } => {
-                let at = at_rate(self.exact(k), *per_frame) + TIME_EPS;
-                at - at.floor() >= 0.5
+            VideoPiece::Source {
+                source_frame,
+                phase,
+                per_frame,
+                media_frames,
+                pace,
+                ..
+            } => {
+                let play = ClipPlay::new(*source_frame, *phase, pace.clone(), *per_frame);
+                let at = play.frame_pos(k) + TIME_EPS;
+                match media_frames {
+                    Some(n) if *n > 0 && at >= *n as f64 => true,
+                    _ if at < 0.0 => false,
+                    _ => at - at.floor() >= 0.5,
+                }
             }
             _ => false,
         }

@@ -192,7 +192,7 @@ pub(super) fn try_edit(
                                 c.end()
                             )));
                         }
-                        c.source_at(tl)
+                        c.source_at(tl).max(0)
                     }
                     (None, None) => resolve(p, sheet_id, to, playhead)?,
                 };

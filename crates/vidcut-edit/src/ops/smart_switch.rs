@@ -630,11 +630,12 @@ fn covering_clip(clips: &[Timed], frame: i64) -> Option<&Timed> {
 }
 
 fn face_look_for(
+    p: &Project,
     media: &Media,
     vc: Timed<&Clip>,
     inner_lo: i64,
     inner_hi: i64,
-    k_fps: f64,
+    k_fps: vidcut_project::time::Rational,
     every: f64,
 ) -> Option<Look> {
     media.info.video.as_ref()?;
@@ -644,9 +645,14 @@ fn face_look_for(
         return None;
     }
     let origin = media.origin();
-    let s0 = origin + vc.source_at(a) as f64 / k_fps;
-    let s1 = origin + vc.source_at(b - 1) as f64 / k_fps + 1.0 / k_fps;
-    let (from, to) = (s0.min(s1).max(0.0), s0.max(s1));
+    let media_frames = p.clip_frames(media).max(1);
+    let m_fps = media.rate(p.settings.fps).as_f64().max(1.0);
+    let play = p
+        .clip_play_at(&vc, k_fps)
+        .at_offset(a - vc.start, media.rate(p.settings.fps).over(k_fps));
+    let (lo, hi) = play.shown_range(b - a, Some(media_frames));
+    let from = (origin + lo as f64 / m_fps).max(0.0);
+    let to = origin + hi as f64 / m_fps;
     if to <= from {
         return None;
     }
@@ -700,12 +706,15 @@ fn sample_angles(
                 e.insert(env.smart_switch_envelope(media, stream, better)?);
             }
         }
+        let k_frames = k.frames.max(1);
         for (f, slot) in series.iter_mut().enumerate() {
             let t = span_start + f as i64;
             let Some(outer) = covering_clip(piece_clips, t) else {
                 continue;
             };
-            let inner = vidcut_project::time::rescale(outer.source_at(t), host_fps, k.sheet.fps);
+            let inner = p
+                .clip_play_at(outer, host_fps)
+                .media_frame(t - outer.start, k_frames);
             let Some(ac) = track.top_at(inner) else {
                 continue;
             };
@@ -720,8 +729,9 @@ fn sample_angles(
                 continue;
             };
             let origin = media.origin();
-            let t0 = origin + ac.sound_at(inner as f64) / k_fps;
-            let t1 = origin + ac.sound_at(inner as f64 + step) / k_fps;
+            let heard = ac.heard();
+            let t0 = origin + heard.sound_at(inner as f64) / k_fps;
+            let t1 = origin + heard.sound_at(inner as f64 + step) / k_fps;
             let gain = clip_linear_gain(track, ac, inner);
             *slot = envelope_peak(e, t0.min(t1), t0.max(t1)) * gain;
         }
@@ -742,13 +752,15 @@ fn sample_faces(
     let count = angle_count(p, lead).unwrap_or(0) as usize;
     let tracks = k.contents().tracks;
     let host_fps = p.fps();
-    let k_fps = k.sheet.fps.as_f64().max(1.0);
+    let k_frames = k.frames.max(1);
     let every = face_step(settings);
     let (mut inner_lo, mut inner_hi) = (i64::MAX, i64::MIN);
     for f in 0..span_frames {
         let t = span_start + f as i64;
         if let Some(outer) = covering_clip(piece_clips, t) {
-            let inner = vidcut_project::time::rescale(outer.source_at(t), host_fps, k.sheet.fps);
+            let inner = p
+                .clip_play_at(outer, host_fps)
+                .media_frame(t - outer.start, k_frames);
             inner_lo = inner_lo.min(inner);
             inner_hi = inner_hi.max(inner + 1);
         }
@@ -779,7 +791,8 @@ fn sample_faces(
             let Some(media) = p.clip_media(&vc) else {
                 continue;
             };
-            let Some(look) = face_look_for(media, vc, inner_lo, inner_hi, k_fps, every) else {
+            let Some(look) = face_look_for(p, media, vc, inner_lo, inner_hi, k.sheet.fps, every)
+            else {
                 continue;
             };
             let key = (media.id, look.from.to_bits(), look.to.to_bits());
@@ -798,7 +811,9 @@ fn sample_faces(
             let Some(outer) = covering_clip(piece_clips, t) else {
                 continue;
             };
-            let inner = vidcut_project::time::rescale(outer.source_at(t), host_fps, k.sheet.fps);
+            let inner = p
+                .clip_play_at(outer, host_fps)
+                .media_frame(t - outer.start, k_frames);
             let Some(ci) = track.clip_at(inner) else {
                 continue;
             };
@@ -810,7 +825,11 @@ fn sample_faces(
                 continue;
             };
             af.frames_checked += 1;
-            let src_t = media.origin() + vc.source_at(inner) as f64 / k_fps;
+            let m_fps = media.rate(p.settings.fps).as_f64().max(1.0);
+            let f_media = p
+                .clip_play_at(&vc, k.sheet.fps)
+                .media_frame(inner - vc.start, p.clip_frames(media).max(1));
+            let src_t = media.origin() + f_media as f64 / m_fps;
             let good: Vec<_> = det
                 .shown(src_t - 0.5 * every)
                 .iter()
@@ -1176,13 +1195,14 @@ pub fn looks(
             .max()
             .unwrap_or_else(|| lead.end());
         let span_frames = (span_end - span_start).max(0) as usize;
-        let k_fps = k.sheet().fps.as_f64().max(1.0);
+        let k_frames = k.frames(p).max(1);
         let (mut inner_lo, mut inner_hi) = (i64::MAX, i64::MIN);
         for f in 0..span_frames {
             let t = span_start + f as i64;
             if let Some(outer) = covering_clip(&piece_clips, t) {
-                let inner =
-                    vidcut_project::time::rescale(outer.source_at(t), host_fps, k.sheet().fps);
+                let inner = p
+                    .clip_play_at(outer, host_fps)
+                    .media_frame(t - outer.start, k_frames);
                 inner_lo = inner_lo.min(inner);
                 inner_hi = inner_hi.max(inner + 1);
             }
@@ -1204,7 +1224,9 @@ pub fn looks(
                 let Some(media) = p.clip_media(&vc) else {
                     continue;
                 };
-                let Some(look) = face_look_for(media, vc, inner_lo, inner_hi, k_fps, every) else {
+                let Some(look) =
+                    face_look_for(p, media, vc, inner_lo, inner_hi, k.sheet().fps, every)
+                else {
                     continue;
                 };
                 let key = (media.id, look.from.to_bits(), look.to.to_bits());

@@ -177,7 +177,15 @@ fn thumbs(p: &Project, sheet_id: &SheetId, filtered: bool, now: u64) -> (Vec<Thu
     let list = (clips.into_iter().enumerate())
         .map(|(i, (t, c))| {
             let media = p.clip_media(&c);
-            let timecode = source_timecode(p, &c, c.source_in);
+            let timecode = match media {
+                Some(m) if !m.is_still() => {
+                    let h = c.heard();
+                    let f = vidcut_project::pace::ClipPlay::of(p, &h)
+                        .media_frame(0, p.clip_frames(m).max(1));
+                    lookup::index::media_timecode(p, m, f)
+                }
+                _ => source_timecode(p, &c, c.source_at(c.start).max(0)),
+            };
             let codec = match c.compound() {
                 Some(_) => Some(COMPOUND.to_string()),
                 None => (media.and_then(|m| m.info.video.as_ref())).map(|v| v.codec_display()),

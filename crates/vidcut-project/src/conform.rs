@@ -207,6 +207,9 @@ pub(crate) fn speed(s: &mut Speed, was_start: i64, start: i64, r: Rates) {
             mapped.push(next);
         }
     }
+    if let Some(first) = mapped.first_mut() {
+        first.ease = None;
+    }
     for i in 1..mapped.len() {
         let (left, right) = mapped.split_at_mut(i);
         let prev = &left[i - 1];

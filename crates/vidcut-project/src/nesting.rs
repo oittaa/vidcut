@@ -251,7 +251,7 @@ pub fn seen_at(
                 conform::speed(s, x.start, r.frame(x.start), r);
             }
         }
-        let held = hold.is_some() || c.pace().rate(k0) == 0.0;
+        let held = hold.is_some() || (k0..k1).all(|k| c.pace().rate(k) == 0.0);
         if held {
             let f_ref = hold.unwrap_or_else(|| play.raw_media_frame(k0));
             let u_freeze = f_ref - x.start;
@@ -261,7 +261,10 @@ pub fn seen_at(
             } else {
                 x.play().frame_pos(u_freeze)
             };
-            let first_key = y.content_from(walked);
+            let first_key = match rates {
+                Some(r) => r.frame(x.content_from(u_freeze)),
+                None => x.content_from(u_freeze),
+            };
             y.set_source_pos(at_rate(pos_inner, to_host));
             if let Some(s) = y.speed.as_mut() {
                 s.skip += walked;
@@ -291,9 +294,11 @@ pub fn seen_at(
         }
         let u_inner = play.exact_media_pos(k0 as f64) - x.start as f64;
         let walked = at_rate(u_inner, to_host).round() as i64;
-        let first_key = y.content_from(
-            at_rate((play.raw_media_frame(k0) - x.start) as f64, to_host).round() as i64,
-        );
+        let u_frame = play.raw_media_frame(k0) - x.start;
+        let first_key = match rates {
+            Some(r) => r.frame(x.content_from(u_frame)),
+            None => x.content_from(u_frame),
+        };
         let pos_inner = x.source_pos()
             + if x.unretimed() {
                 u_inner
@@ -305,15 +310,16 @@ pub fn seen_at(
             s.skip += walked;
         }
         (y.start, y.duration) = (c.start + k0, k1 - k0);
-        if c.speed.is_some() || y.speed.is_some() {
+        if c.speed.is_some() {
             let own = y.speed.take();
             y.speed = paced(&c, own.as_ref(), k0);
-            if c.speed.is_some() {
-                paced_keys(&mut y, &c, k0, first_key);
-            }
+            paced_keys(&mut y, &c, k0, first_key);
         }
         let run = if c.speed.is_some() {
-            let speed = c.pace().rate(k0);
+            let speed = (k0..k1)
+                .map(|k| c.pace().rate(k))
+                .find(|&v| v.abs() > TIME_EPS)
+                .unwrap_or(0.0);
             if (speed).abs() <= TIME_EPS {
                 Run {
                     at: walked,
@@ -359,5 +365,106 @@ impl Run {
         } else {
             self.at as f64 / self.of as f64
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::model::{ClipId, ClipSource, MediaId, Section, Speed};
+
+    #[test]
+    fn seen_at_keeps_inner_speed_skip_and_moving_ramp_starting_at_zero() {
+        let mut inner = Clip::new(ClipId::new(1), ClipSource::Media(MediaId::new(1)));
+        inner.duration = 20;
+        inner.source_in = 10;
+        inner.speed = Some(Speed {
+            sections: Arc::from([
+                Section {
+                    at: 0,
+                    from: 0.0,
+                    speed: 1.0,
+                    ease: None,
+                },
+                Section {
+                    at: 10,
+                    from: 10.0,
+                    speed: 2.0,
+                    ease: None,
+                },
+            ]),
+            skip: 5,
+            effect: None,
+        });
+        let mut outer = Clip::new(
+            ClipId::new(2),
+            ClipSource::Timeline {
+                id: TimelineId::new(1),
+                angle: None,
+            },
+        );
+        outer.duration = 10;
+        let kept = seen_at(
+            Timed {
+                start: 0,
+                clip: &inner,
+            },
+            Timed {
+                start: 0,
+                clip: &outer,
+            },
+            (0, 20),
+            Rational::new(24, 1).unwrap(),
+            Rational::new(24, 1).unwrap(),
+            20,
+        );
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].0.speed.as_ref().unwrap().skip, 5);
+        assert!(!kept[0].1.held);
+
+        let mut ramp_outer = Clip::new(
+            ClipId::new(3),
+            ClipSource::Timeline {
+                id: TimelineId::new(1),
+                angle: None,
+            },
+        );
+        ramp_outer.duration = 10;
+        ramp_outer.speed = Some(Speed {
+            sections: Arc::from([
+                Section {
+                    at: 0,
+                    from: 0.0,
+                    speed: 0.0,
+                    ease: None,
+                },
+                Section {
+                    at: 5,
+                    from: 0.0,
+                    speed: 1.0,
+                    ease: None,
+                },
+            ]),
+            skip: 0,
+            effect: None,
+        });
+        let ramped = seen_at(
+            Timed {
+                start: 0,
+                clip: &inner,
+            },
+            Timed {
+                start: 0,
+                clip: &ramp_outer,
+            },
+            (0, 20),
+            Rational::new(24, 1).unwrap(),
+            Rational::new(24, 1).unwrap(),
+            20,
+        );
+        assert_eq!(ramped.len(), 1);
+        assert!(!ramped[0].1.held);
     }
 }

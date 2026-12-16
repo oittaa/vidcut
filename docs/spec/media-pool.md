@@ -112,7 +112,7 @@
     - A clip shorter than one frame at the new rate is removed. The command's answer and a message in the window say how many clips and transitions were removed.
     - In and Out marks stay at least one frame apart. Subtitle word times stay inside their subtitle.
     - A take that is not in use keeps its source time. A take with no frame left is removed.
-    - An end that moves past a file's or nested timeline's frames by rounding repeats its edge frame.
+    - An end that moves past a file's or nested timeline's frames by rounding repeats its edge frame. Sound outside a file's range plays silence.
     - A dissolve that lacks spare media at the new rate gets shorter on that side.
     - Revert This Step refuses a step made before a frame rate change. It also refuses a frame rate change that later steps came after.
     - A timeline used inside another timeline keeps its place and length there.
@@ -529,7 +529,7 @@
     - Both are vidcut's own choice. The manual says nothing about the size of the first clip, and Resolve is not measured for it.
   - The size can change at any time.
   - The rate can change at any time too.
-  - A file at another frame rate than the timeline, and a sound file, has each timeline frame that starts inside it. The sound is silent after the file ends.
+  - A file at another frame rate than the timeline, and a sound file, has each timeline frame that starts inside it. Sound outside the file's range is silent.
 - **D38. Stills** (§3; pp. 114, 1194).
   - The manual gives two standard still durations: 5 s (p. 114) and 10 s (p. 1194).
   - vidcut takes 5 s by default. Preferences > Editing > Standard Still Duration sets it, in seconds or frames (p. 114).

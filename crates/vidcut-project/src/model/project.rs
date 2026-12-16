@@ -2317,7 +2317,7 @@ impl Project {
         let start = a * num;
         let first = start.div_euclid(den);
         let phase = start.rem_euclid(den) as f64 / den as f64;
-        let frames = crate::pace::started_frames(phase + crate::pace::at_rate((b - a) as f64, per));
+        let frames = crate::pace::started_frames(crate::pace::at_rate((b - a) as f64, per));
         ((first, first + frames), phase)
     }
 
@@ -2435,7 +2435,8 @@ impl Project {
     pub fn clip_room(&self, c: &Clip, tail: bool, fps: Rational) -> Option<i64> {
         let (rate, limit) = self.source_limit_at(c, fps)?;
         if self.clip_media(c).is_some_and(Media::is_still) {
-            return Some(frames_at(STILL_LIMIT_SECS, fps));
+            let (lo, hi) = c.shown();
+            return Some((frames_at(STILL_LIMIT_SECS, fps) - (hi - lo)).max(0));
         }
         let mut play = self.clip_play_at(c, fps);
         if !c.video && c.audio.is_some() && c.unretimed() {

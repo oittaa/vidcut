@@ -1585,7 +1585,7 @@ pub(crate) fn clip_json(
         "start_tc": p.timecode(c.start),
         "end_tc": p.timecode(c.end()),
         "source_in": c.source_in,
-        "source_out": c.source_at(c.end()),
+        "source_out": vidcut_project::pace::split_source_pos(c.sound_at(c.end() as f64)).0,
         "source_in_tc": p.length_timecode(c.source_in),
         "enabled": c.enabled,
     });
