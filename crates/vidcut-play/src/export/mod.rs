@@ -2706,9 +2706,13 @@ fn open_audio(
     if global_header {
         ctx.set_flags(ffmpeg::codec::Flags::GLOBAL_HEADER);
     }
-    let encoder = ctx
-        .open_as(codec)
-        .ctx(|| format!("opening {} with {} channels", spec.name, spec.channels))?;
+    let encoder = ctx.open_as(codec).ctx(|| {
+        format!(
+            "opening {} with {} channels",
+            spec.name,
+            layout.count_ones()
+        )
+    })?;
     let mut ost = octx
         .add_stream(codec)
         .ctx(|| "adding audio stream".into())?;
