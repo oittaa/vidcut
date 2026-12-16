@@ -362,7 +362,7 @@ This step is at least three PRs. First the open timeline stays in its place, the
 - [x] What only one of them has stays in its own type, such as a timeline's buses or a multicam clip's angles.
 - [x] A clip that plays a timeline points to that timeline. The copy goes.
 - [x] What a clip plays is one value: media, a timeline, a title, a generator or an adjustment. Compound and multicam clips count as timelines here, and the angle is kept with the timeline.
-- [ ] Opening a timeline stays an undo step, as today.
+- [x] Opening a timeline stays an undo step, as today.
 
 Checked by:
 
