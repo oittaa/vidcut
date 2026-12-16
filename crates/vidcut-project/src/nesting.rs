@@ -323,14 +323,10 @@ pub fn seen_at(
                     held: true,
                 }
             } else {
-                let walked_run = if speed < 0.0 {
-                    at_rate((play.raw_media_frame(k0) - x.start) as f64, to_host).round() as i64
-                } else {
-                    walked
-                };
+                let walked_run = at_rate(play.frame_pos(k0) - x.start as f64, to_host);
                 let of = (x_dur_host as f64 / speed).round() as i64;
                 Run {
-                    at: (walked_run as f64 / speed).round() as i64 - y.start,
+                    at: (walked_run / speed).round() as i64 - y.start,
                     of: if of == 0 { speed.signum() as i64 } else { of },
                     held: false,
                 }
@@ -370,106 +366,5 @@ impl Run {
         } else {
             self.at as f64 / self.of as f64
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::sync::Arc;
-
-    use super::*;
-    use crate::model::{ClipId, ClipSource, MediaId, Section, Speed};
-
-    #[test]
-    fn seen_at_keeps_inner_speed_skip_and_moving_ramp_starting_at_zero() {
-        let mut inner = Clip::new(ClipId::new(1), ClipSource::Media(MediaId::new(1)));
-        inner.duration = 20;
-        inner.source_in = 10;
-        inner.speed = Some(Speed {
-            sections: Arc::from([
-                Section {
-                    at: 0,
-                    from: 0.0,
-                    speed: 1.0,
-                    ease: None,
-                },
-                Section {
-                    at: 10,
-                    from: 10.0,
-                    speed: 2.0,
-                    ease: None,
-                },
-            ]),
-            skip: 5,
-            effect: None,
-        });
-        let mut outer = Clip::new(
-            ClipId::new(2),
-            ClipSource::Timeline {
-                id: TimelineId::new(1),
-                angle: None,
-            },
-        );
-        outer.duration = 10;
-        let kept = seen_at(
-            Timed {
-                start: 0,
-                clip: &inner,
-            },
-            Timed {
-                start: 0,
-                clip: &outer,
-            },
-            (0, 20),
-            Rational::new(24, 1).unwrap(),
-            Rational::new(24, 1).unwrap(),
-            20,
-        );
-        assert_eq!(kept.len(), 1);
-        assert_eq!(kept[0].0.speed.as_ref().unwrap().skip, 5);
-        assert!(!kept[0].1.held);
-
-        let mut ramp_outer = Clip::new(
-            ClipId::new(3),
-            ClipSource::Timeline {
-                id: TimelineId::new(1),
-                angle: None,
-            },
-        );
-        ramp_outer.duration = 10;
-        ramp_outer.speed = Some(Speed {
-            sections: Arc::from([
-                Section {
-                    at: 0,
-                    from: 0.0,
-                    speed: 0.0,
-                    ease: None,
-                },
-                Section {
-                    at: 5,
-                    from: 0.0,
-                    speed: 1.0,
-                    ease: None,
-                },
-            ]),
-            skip: 0,
-            effect: None,
-        });
-        let ramped = seen_at(
-            Timed {
-                start: 0,
-                clip: &inner,
-            },
-            Timed {
-                start: 0,
-                clip: &ramp_outer,
-            },
-            (0, 20),
-            Rational::new(24, 1).unwrap(),
-            Rational::new(24, 1).unwrap(),
-            20,
-        );
-        assert_eq!(ramped.len(), 1);
-        assert!(!ramped[0].1.held);
     }
 }

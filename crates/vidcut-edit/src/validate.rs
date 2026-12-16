@@ -461,10 +461,7 @@ fn clip(
                 Some(k) => {
                     let frames = k.frames(p);
                     let play = vidcut_project::pace::ClipPlay::of(p, &c);
-                    let audio_ok = !(c.video && c.audio.is_some() && c.unretimed())
-                        || vidcut_project::pace::ClipPlay::heard_of(p, &c)
-                            .fits_clamped(c.duration, frames as f64);
-                    if !play.fits_clamped(c.duration, frames as f64) || !audio_ok {
+                    if !play.fits_clamped(c.duration, frames as f64) {
                         let (lo, hi) = play.shown_range(c.duration, None);
                         v.push(format!(
                             "{}: compound {cid} has frames 0..{frames}, not {lo}..{hi}",

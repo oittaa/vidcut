@@ -309,7 +309,10 @@ pub fn set(
 
 fn freeze_edit(c: Timed<&Clip>, t: i64, hold: i64, fit: Refit) -> Timed {
     let (mut map, skip) = sections(&c);
-    let u = skip + t - c.start;
+    let mut u = skip + t - c.start;
+    if map[index(&map, u)].speed < 0.0 {
+        u += 1;
+    }
     let i = split(&mut map, u);
     let s = map[i];
     map[i] = Section {

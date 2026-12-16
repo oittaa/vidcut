@@ -2428,7 +2428,7 @@ impl Project {
         let per_frame = rate
             .filter(|f| f.num() > 0 && *f != fps)
             .map_or(Rational::ONE, |f| f.over(fps));
-        let pace = if !c.video && c.audio.is_some() && c.unretimed() {
+        let pace = if c.unretimed() {
             crate::pace::Pace::default()
         } else {
             c.pace()

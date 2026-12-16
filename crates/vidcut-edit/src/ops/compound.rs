@@ -624,16 +624,18 @@ fn put_back(
             );
         }
         for (mut y, held) in clips {
+            let orig = y.id;
             if fresh || p.any_clip(sheet_id, y.id).is_some() {
-                let orig = y.id;
-                let id = p.alloc_clip_id();
-                if !renamed.contains_key(&orig) || (renamed_held.get(&orig) == Some(&true) && !held)
-                {
-                    renamed.insert(orig, id);
-                    renamed_held.insert(orig, held);
-                    all_renamed.insert(orig, id);
+                y.id = p.alloc_clip_id();
+            }
+            if !renamed.contains_key(&orig) || (renamed_held.get(&orig) == Some(&true) && !held) {
+                renamed.insert(orig, y.id);
+                renamed_held.insert(orig, held);
+                if y.id != orig {
+                    all_renamed.insert(orig, y.id);
+                } else {
+                    all_renamed.remove(&orig);
                 }
-                y.id = id;
             }
             for k in &mut y.markers {
                 if fresh || p.marker(sheet_id, k.id).is_some() {
@@ -1146,15 +1148,7 @@ pub fn restore_copied(
                     h.pace(),
                     child.sheet().fps.over(fps),
                 );
-                let audio_ok = !(c.video && c.audio.is_some() && c.unretimed())
-                    || vidcut_project::pace::ClipPlay::new(
-                        c.source_in,
-                        c.phase,
-                        vidcut_project::pace::Pace::default(),
-                        child.sheet().fps.over(fps),
-                    )
-                    .fits_clamped(c.duration, frames as f64);
-                if !play.fits_clamped(c.duration, frames as f64) || !audio_ok {
+                if !play.fits_clamped(c.duration, frames as f64) {
                     let (lo, hi) = play.shown_range(c.duration, None);
                     return Err(Error::invalid(format!(
                         "{}: compound {cid} has frames 0..{frames}, not {lo}..{hi}",

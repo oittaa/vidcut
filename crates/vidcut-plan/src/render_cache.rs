@@ -211,10 +211,11 @@ impl Setup<'_> {
 
     pub fn stem(&self, plan: &RenderPlan) -> String {
         let base = format!(
-            "{}x{}|{}|{:?}|{:?}|{}|{}",
+            "{}x{}|{}|{}|{:?}|{:?}|{}|{}",
             self.look.width,
             self.look.height,
             plan.fps,
+            plan.fields,
             plan.colors,
             plan.resize_filter,
             self.look.codec,
@@ -230,8 +231,9 @@ impl Setup<'_> {
 
     pub fn clip_stem(&self, plan: &RenderPlan, (w, h): (u32, u32)) -> String {
         let base = format!(
-            "clip|{w}x{h}|{}|{:?}|{:?}|{}|{}",
+            "clip|{w}x{h}|{}|{}|{:?}|{:?}|{}|{}",
             plan.fps,
+            plan.fields,
             plan.colors,
             plan.resize_filter,
             self.look.codec,

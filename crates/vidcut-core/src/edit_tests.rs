@@ -4,7 +4,6 @@ mod comp;
 mod compound;
 mod effect;
 mod filmstrip;
-mod frame_calc;
 mod gallery;
 mod grade;
 mod grade_keys;

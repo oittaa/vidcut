@@ -4230,26 +4230,18 @@ pub fn set_subclip_limits(
                 vidcut_project::pace::split_source_pos(c.source_pos() + delta);
             let old_play = vidcut_project::pace::ClipPlay::new(c.source_in, c.phase, c.pace(), per);
             let new_play = vidcut_project::pace::ClipPlay::new(new_in, new_phase, c.pace(), per);
-            if old_play.pace.map.len() == 1 {
-                [0, c.duration - 1].into_iter().any(|k| {
+            (old_play.fits_clamped(c.duration, old_limit)
+                && !new_play.fits_clamped(c.duration, new_limit))
+                || (0..c.duration).any(|k| {
                     old_play.frame_overlaps(k, old_limit) && !new_play.frame_overlaps(k, new_limit)
                 })
-            } else {
-                (0..c.duration).any(|k| {
-                    old_play.frame_overlaps(k, old_limit) && !new_play.frame_overlaps(k, new_limit)
-                })
-            }
         };
         for c in tracks.every_clip() {
             if c.media() != Some(media) {
                 continue;
             }
             let h = c.heard();
-            let mut audio_c = c.clip.clone();
-            audio_c.video = false;
-            if shifted(&h)
-                || (c.video && c.audio.is_some() && c.unretimed() && shifted(&audio_c.heard()))
-            {
+            if shifted(&h) {
                 return Some(c.id);
             }
         }
