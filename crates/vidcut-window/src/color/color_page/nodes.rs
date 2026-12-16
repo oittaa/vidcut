@@ -28,7 +28,7 @@ use vidcut_project::lookup::grade_mattes;
 
 impl Workspace {
     pub(in crate::color) fn settle_grade(&mut self, sheet_id: &SheetId, of: &GradeOf, g: &Grade) {
-        let open = (self.project().and_then(|p| p.sheet_key())).unwrap_or_default();
+        let open = self.project().and_then(|p| p.sheet_key());
         let clip = matches!(of, GradeOf::Timeline)
             .then(|| self.color_clip())
             .flatten();

@@ -5,7 +5,7 @@ use vidcut_project::dirs;
 use vidcut_project::export::names::{
     DEFAULT_REEL, kept_levels, sanitize, sanitize_reel, sanitize_suffix,
 };
-use vidcut_project::model::{MediaId, SheetId};
+use vidcut_project::model::{MediaId, SheetId, TimelineId};
 
 use serde_json::{Value, json};
 use vidcut_core::editor::{media_context, source_context};
@@ -1206,7 +1206,7 @@ fn single_paths(
 
 pub(crate) fn resolved_job_target(
     params: &ExportParams,
-    timeline_id: &str,
+    timeline_id: TimelineId,
     timeline_name: Option<&str>,
     project: Option<&Project>,
     recorded: Option<&[PathBuf]>,
@@ -3376,7 +3376,7 @@ mod tests {
         let mut tl = p.new_timeline(title.to_string(), String::new());
         tl.sheet.start_tc = 86400;
         tl.sheet.tracks = std::mem::take(&mut p.draft).tracks;
-        p.recent.push(tl.id.clone());
+        p.recent.push(tl.id);
         p.timelines.push(tl);
         p
     }
@@ -3994,13 +3994,13 @@ mod tests {
             "subfolder": "deliver/day1"
         }))
         .unwrap();
-        let (path, is_dir) = resolved_job_target(&single, "t1", None, Some(&p), None);
+        let (path, is_dir) = resolved_job_target(&single, TimelineId::new(1), None, Some(&p), None);
         assert!(!is_dir);
         assert_eq!(path, dir.0.join("deliver/day1/Main Cut_v2.mov"));
 
         let recorded = vec![dir.0.join("actual/rendered.mov")];
         let (rec_path, rec_dir) =
-            resolved_job_target(&single, "t1", None, Some(&p), Some(&recorded));
+            resolved_job_target(&single, TimelineId::new(1), None, Some(&p), Some(&recorded));
         assert!(!rec_dir);
         assert_eq!(rec_path, dir.0.join("actual/rendered.mov"));
 
@@ -4011,7 +4011,8 @@ mod tests {
             "subfolder": "vfx"
         }))
         .unwrap();
-        let (clip_dir, clip_is_dir) = resolved_job_target(&per_clip, "t1", None, Some(&p), None);
+        let (clip_dir, clip_is_dir) =
+            resolved_job_target(&per_clip, TimelineId::new(1), None, Some(&p), None);
         assert!(clip_is_dir);
         assert_eq!(clip_dir, dir.0.join("uncreated-clips/vfx"));
     }
@@ -4066,7 +4067,7 @@ mod tests {
         let mut t1_tl = p.new_timeline("Inner".into(), String::new());
         t1_tl.sheet.tracks = std::mem::take(p.tracks_mut(&p.open_sheet()));
         t1_tl.subtitles = std::mem::take(p.subtitles_mut(&p.open_sheet()).unwrap());
-        let t1 = t1_tl.id.clone();
+        let t1 = t1_tl.id;
         p.add_timeline(t1_tl);
         let mut host = p.new_timeline("Host".into(), String::new());
         let nested: vidcut_project::model::Clip = serde_json::from_value(json!({

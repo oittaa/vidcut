@@ -383,8 +383,7 @@ impl Workspace {
                 return Err(format!("{id} has Elastic Wave off"));
             }
         }
-        let open = p.open_id().map(str::to_string);
-        self.timeline.elastic_view = open.zip(clip);
+        self.timeline.elastic_view = p.open_id().zip(clip);
         Ok(())
     }
 
@@ -1392,12 +1391,12 @@ impl crate::timeline::TimelineView {
     }
 
     pub(crate) fn elastic_clip(&self, p: &Project) -> Option<ClipId> {
-        let (timeline, clip) = self.elastic_view.as_ref()?;
-        (p.open_id() == Some(timeline.as_str())).then_some(*clip)
+        let (timeline, clip) = self.elastic_view?;
+        (p.open_id() == Some(timeline)).then_some(clip)
     }
 
     pub(super) fn view_elastic(&mut self, p: &Project, clip: Option<ClipId>) {
-        self.elastic_view = p.open_id().zip(clip).map(|(t, c)| (t.to_string(), c));
+        self.elastic_view = p.open_id().zip(clip);
     }
 
     pub(super) fn click_key(

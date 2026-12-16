@@ -11,7 +11,8 @@ use vidcut_commands::{
 use vidcut_edit::ops::{self, Source};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
-    ClipId, Compound, Copied, CueId, Generator, KeyHolder, Marks, Media, Played, Project, TrackKind,
+    ClipId, Compound, Copied, CueId, Generator, KeyHolder, Marks, Media, Played, Project,
+    TimelineId, TrackKind,
 };
 use vidcut_project::speech::{FindSpeech, HearFrom, SpeechModel};
 use vidcut_project::time::{DurationSpec, Rational, TimeContext, TimeSpec};
@@ -456,7 +457,7 @@ pub(super) fn grades_of(
                     .map(|id| lookup::grade::GradeOf::Clip(id, layer))
                     .collect(),
             };
-            Ok((sheet_id.clone(), of))
+            Ok((*sheet_id, of))
         }
     }
 }
@@ -726,7 +727,7 @@ pub fn compound_context<'a>(
     }
 }
 
-pub fn timeline_context(p: &Project, id: &str, playhead: Option<i64>) -> Option<TimeContext> {
+pub fn timeline_context(p: &Project, id: TimelineId, playhead: Option<i64>) -> Option<TimeContext> {
     let (t, sheet) = p.timeline_contents().find(|(t, _)| t.id == id)?;
     let own = t.format(&p.settings);
     let end = vidcut_project::nesting::end_of(sheet.tracks);
@@ -802,7 +803,7 @@ pub(super) fn source_parts(p: &Project, s: &Source) -> (bool, usize) {
     if s.generator.is_some() || s.adjustment {
         return (true, 0);
     }
-    if let Some(k) = s.compound.as_deref().and_then(|id| p.played(id)) {
+    if let Some(k) = s.compound.and_then(|id| p.played(id)) {
         let audio = match k.multicam() {
             true => vidcut_edit::multicam::audio_layout(p, k).len(),
             false => usize::from(k.has_sound()),
@@ -1106,7 +1107,7 @@ pub(super) fn drop_unused_removed(p: &mut Project) {
     while let Some(pos) = p
         .compounds
         .iter()
-        .position(|k| k.removed && !p.is_compound_used(&k.id))
+        .position(|k| k.removed && !p.is_compound_used(k.id))
     {
         p.compounds.remove(pos);
     }
@@ -1237,10 +1238,11 @@ pub(super) fn marked_parts(
     }
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum MarkTarget {
     Media(MediaId),
-    Compound(String),
-    Timeline(String),
+    Compound(TimelineId),
+    Timeline(TimelineId),
 }
 
 pub(super) fn mark_target(
@@ -1275,8 +1277,8 @@ pub(super) fn compound_source(
     query: &str,
 ) -> Result<Source> {
     let id = ops::compound::pooled_id(p, query)?;
-    ops::compound::placeable(p, &id)?;
-    let k = p.pooled_compound(&id).expect("placeable finds it");
+    ops::compound::placeable(p, id)?;
+    let k = p.pooled_compound(id).expect("placeable finds it");
     block_source(
         p,
         sheet_id,
@@ -1293,8 +1295,8 @@ pub(super) fn nested_source(
     query: &str,
 ) -> Result<Source> {
     let id = ops::nested::id_of(p, query)?;
-    lookup::nested::placeable(p, &id)?;
-    let k = p.played(&id).expect("placeable finds it");
+    lookup::nested::placeable(p, id)?;
+    let k = p.played(id).expect("placeable finds it");
     block_source(p, sheet_id, params, k, lookup::nested::span(k))
 }
 
@@ -1317,7 +1319,7 @@ pub(super) fn block_source(
             "give one of media, generator, compound, timeline or adjustment",
         ));
     }
-    let id = k.id().to_string();
+    let id = k.id();
     let (a, b) = match &params.range {
         None => match marked {
             (a, b) if a >= b => {
@@ -1479,7 +1481,7 @@ pub(super) fn need_timeline(p: &mut Project, sheet_id: &SheetId) -> Result<Sheet
         }
         return Ok(p.keep_sheet());
     }
-    Ok(sheet_id.clone())
+    Ok(*sheet_id)
 }
 
 pub(super) fn uses_powergrades(request: &Request) -> bool {

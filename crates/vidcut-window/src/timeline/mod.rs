@@ -252,7 +252,7 @@ impl ToolHold {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FollowKey {
-    pub(crate) timeline: Option<String>,
+    pub(crate) timeline: Option<vidcut_project::model::TimelineId>,
     pub(crate) compound_depth: usize,
     pub(crate) at: i64,
     pub(crate) clip: Option<ClipId>,
@@ -266,7 +266,7 @@ pub(crate) struct TimelineView {
     scroll: f64,
     last_playhead: Option<i64>,
     rows_lift: f32,
-    heights: HashMap<String, view::TrackHeights>,
+    heights: HashMap<vidcut_project::model::TimelineId, view::TrackHeights>,
     resizing: Option<(String, f32)>,
     placing_playhead: bool,
     drag: Option<ActiveDrag>,
@@ -292,7 +292,7 @@ pub(crate) struct TimelineView {
     keys_copied: Option<ClipId>,
     key_menu: Option<(bool, ClipId, i64)>,
     elastic_key: Option<(ClipId, i64)>,
-    elastic_view: Option<(String, ClipId)>,
+    elastic_view: Option<(vidcut_project::model::TimelineId, ClipId)>,
     clear_timing: Option<Vec<ClipId>>,
     scrub_sent: Option<i64>,
     swipe: Option<(f64, Instant)>,

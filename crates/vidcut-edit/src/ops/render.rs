@@ -4,12 +4,13 @@ use vidcut_commands::{ExportCommand, Request};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::export::ExportParams;
 use vidcut_project::lookup::render::top;
-use vidcut_project::model::{ClipId, Project, RenderJob, RenderJobId, RenderStatus};
+use vidcut_project::model::{ClipId, Project, RenderJob, RenderJobId, RenderStatus, TimelineId};
 use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
 
-fn fixed(p: &Project, mut export: ExportParams) -> Result<(String, ExportParams)> {
-    let timeline =
-        (p.open_id().map(str::to_string)).ok_or_else(|| Error::not_found("no timeline is open"))?;
+fn fixed(p: &Project, mut export: ExportParams) -> Result<(TimelineId, ExportParams)> {
+    let timeline = p
+        .open_id()
+        .ok_or_else(|| Error::not_found("no timeline is open"))?;
     let top = top(p);
     let end = top.end(&top.open_sheet());
     let (a, b) = match &export.range {
@@ -135,9 +136,9 @@ pub(crate) fn ended(
     rendered_clips: &[ClipId],
 ) -> Result<()> {
     let i = find(p, job)?;
-    let timeline = p.queue[i].timeline.clone();
+    let timeline = p.queue[i].timeline;
     p.queue[i].status = Some(status);
-    super::clip_filter::mark_rendered(p, &timeline, rendered_clips);
+    super::clip_filter::mark_rendered(p, timeline, rendered_clips);
     Ok(())
 }
 

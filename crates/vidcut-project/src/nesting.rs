@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::model::{
-    Clip, Compound, Played, Project, Sheet, Timeline, TrackKind, TrackView, Tracks, Transition,
+    Clip, Compound, Played, Project, Sheet, Timeline, TimelineId, TrackKind, TrackView, Tracks,
+    Transition,
 };
 use crate::pace::{paced, paced_keys, shown_between};
 use crate::time::{Rational, rescale};
@@ -26,17 +27,17 @@ pub struct Run {
     pub held: bool,
 }
 
-pub fn is_nested(p: &Project, id: &str) -> bool {
+pub fn is_nested(p: &Project, id: TimelineId) -> bool {
     p.timelines.iter().any(|t| t.id == id)
 }
 
-pub fn active_grade(p: &Project, id: &str) -> Option<(crate::model::Grade, Rational)> {
+pub fn active_grade(p: &Project, id: TimelineId) -> Option<(crate::model::Grade, Rational)> {
     let t = p.whole_timeline(id)?;
     let grade = t.grade.filter(|g| g.is_active())?;
     Some((grade, t.sheet.fps))
 }
 
-pub fn height(p: &Project, id: &str) -> Option<u32> {
+pub fn height(p: &Project, id: TimelineId) -> Option<u32> {
     p.find_timeline(id).map(|t| t.format(&p.settings).height)
 }
 
@@ -48,12 +49,12 @@ fn at_least(hi: i64, from: Rational, to: Rational) -> i64 {
     f
 }
 
-pub fn reached(p: &Project) -> HashMap<String, Vec<(Rational, i64)>> {
-    let mut out: HashMap<String, Vec<(Rational, i64)>> = HashMap::new();
+pub fn reached(p: &Project) -> HashMap<TimelineId, Vec<(Rational, i64)>> {
+    let mut out: HashMap<TimelineId, Vec<(Rational, i64)>> = HashMap::new();
     for (tracks, fps) in p.sets() {
         for (id, end) in tracks.compound_ends() {
             if is_nested(p, id) {
-                out.entry(id.to_string()).or_default().push((fps, end));
+                out.entry(id).or_default().push((fps, end));
             }
         }
     }
@@ -61,7 +62,7 @@ pub fn reached(p: &Project) -> HashMap<String, Vec<(Rational, i64)>> {
 }
 
 pub fn lowered(p: &Project, sheet_id: &SheetId) -> Option<Project> {
-    let unlowered = |id: &str| is_nested(p, id) && p.compound(id).is_none();
+    let unlowered = |id: TimelineId| is_nested(p, id) && p.compound(id).is_none();
     let uses = |tracks: &Tracks| tracks.compounds_held().any(unlowered);
     if !uses(p.tracks(sheet_id)) && !p.compounds.iter().any(|k| uses(&k.sheet.tracks)) {
         return None;
@@ -69,7 +70,7 @@ pub fn lowered(p: &Project, sheet_id: &SheetId) -> Option<Project> {
     let reach = reached(p);
     let mut out = p.clone();
     let mut all = out.compounds.to_vec();
-    let missing = (p.timelines.iter()).filter(|t| p.compound(&t.id).is_none());
+    let missing = (p.timelines.iter()).filter(|t| p.compound(t.id).is_none());
     all.extend(missing.map(|t| compound_of(t, length_of(t, reach.get(&t.id)))));
     out.compounds = all.into();
     Some(out)
@@ -85,7 +86,7 @@ pub fn as_compound(p: &Project, t: &Timeline) -> Compound {
 
 fn compound_of(t: &Timeline, frames: i64) -> Compound {
     Compound {
-        id: t.id.clone(),
+        id: t.id,
         name: t.name.clone(),
         bin: String::new(),
         removed: false,
@@ -105,10 +106,10 @@ pub fn frames(p: &Project, t: &Timeline) -> i64 {
     length_of(t, reached(p).get(&t.id))
 }
 
-pub fn lengths(p: &Project) -> HashMap<String, i64> {
+pub fn lengths(p: &Project) -> HashMap<TimelineId, i64> {
     let reach = reached(p);
     (p.timelines.iter())
-        .map(|t| (t.id.clone(), length_of(t, reach.get(&t.id))))
+        .map(|t| (t.id, length_of(t, reach.get(&t.id))))
         .collect()
 }
 

@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
-use vidcut_project::model::{MediaId, SheetId};
+use vidcut_project::model::{MediaId, SheetId, TimelineId};
 
 use serde::Serialize;
 
@@ -88,7 +88,7 @@ impl Run {
 }
 
 pub struct TargetGroup {
-    compound_id: String,
+    compound_id: TimelineId,
     pub clips: Vec<ClipId>,
 }
 
@@ -966,10 +966,7 @@ pub fn target_groups(
         if !visited.insert(seed) {
             continue;
         }
-        let Some(compound_id) = p
-            .clip(sheet_id, seed)
-            .and_then(|c| c.compound().map(String::from))
-        else {
+        let Some(compound_id) = p.clip(sheet_id, seed).and_then(|c| c.compound()) else {
             continue;
         };
         let mut queue = std::collections::VecDeque::from([seed]);
@@ -979,7 +976,7 @@ pub fn target_groups(
             for tied in p.tied(sheet_id, cur) {
                 if eligible_set.contains(&tied)
                     && p.clip(sheet_id, tied)
-                        .is_some_and(|c| c.compound() == Some(compound_id.as_str()))
+                        .is_some_and(|c| c.compound() == Some(compound_id))
                     && visited.insert(tied)
                 {
                     queue.push_back(tied);
@@ -1125,7 +1122,7 @@ pub fn looks(
     let mut seen_env: HashSet<(MediaId, u32)> = HashSet::new();
     let mut seen_face: HashSet<(MediaId, u64, u64)> = HashSet::new();
     for g in groups {
-        let Some(k) = p.played(&g.compound_id).filter(|k| k.multicam()) else {
+        let Some(k) = p.played(g.compound_id).filter(|k| k.multicam()) else {
             continue;
         };
         let piece_clips: Vec<Clip> = g
@@ -1250,7 +1247,7 @@ pub fn apply(
             return Err(Error::invalid("SmartSwitch needs two angles or more"));
         }
         let k = p
-            .compound(&group.compound_id)
+            .compound(group.compound_id)
             .filter(|k| k.multicam)
             .ok_or_else(|| Error::invalid("no multicam clip to switch"))?
             .clone();

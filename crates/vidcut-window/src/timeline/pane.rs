@@ -447,7 +447,7 @@ impl Workspace {
         let transcribed = self.snap.transcribed.clone();
         let mut title_thumbs = std::mem::take(&mut self.timeline.title_thumbs);
         title_thumbs.begin_frame(ui.ctx());
-        let sheet = drawn.sheet_key().unwrap_or_default();
+        let sheet = drawn.sheet_key();
         let chosen_keys = self.timeline.keys.clone();
         let audio_trim = self.timeline.audio_trim(drawn, drawn_sheet);
         let pointer = ui.input(|i| i.pointer.hover_pos());
@@ -466,7 +466,7 @@ impl Workspace {
             transcribed: &transcribed,
             pool: &drawn.media,
             titles: &title_thumbs,
-            sheet: &sheet,
+            sheet: sheet.as_ref(),
             keys: &chosen_keys,
             audio_trim: Some(&audio_trim),
             sync: self.desk.page != Page::Cut,
@@ -659,7 +659,7 @@ impl Workspace {
                     j.kind == "export"
                         && j.for_project(open_path)
                         && j.timeline.is_some()
-                        && j.timeline.as_deref() == drawn.open_id()
+                        && j.timeline == drawn.open_id()
                         && matches!(
                             j.state,
                             crate::bridge::JobState::Running | crate::bridge::JobState::Paused
@@ -1230,7 +1230,7 @@ impl Workspace {
                         self.send("compound.close", json!({ "to": 0 }));
                     }
                     for (i, oc) in p.compound_path.iter().enumerate() {
-                        let name = p.played(&oc.compound).map_or("Compound Clip", |k| k.name());
+                        let name = p.played(oc.compound).map_or("Compound Clip", |k| k.name());
                         ui.label(dim("›"));
                         if i + 1 == p.compound_path.len() {
                             ui.label(RichText::new(name).strong());

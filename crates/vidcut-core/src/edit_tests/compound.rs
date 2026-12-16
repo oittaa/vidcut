@@ -1,8 +1,8 @@
 use crate::test_support::Fixture;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use vidcut_project::model::MediaId;
 use vidcut_project::model::{Clip, ClipId};
+use vidcut_project::model::{MediaId, TimelineId};
 
 fn req(method: &str, params: Value) -> Value {
     json!({"method": method, "params": params})
@@ -74,7 +74,7 @@ fn a_media_replace_takes_the_sound_of_the_compound_clip() {
     f.ok(req("edit.ripple_overwrite", replace));
     assert_eq!(
         f.track("A1"),
-        vec![crate::test_support::row(ClipId::new(7), 0, 10, 0)]
+        vec![crate::test_support::row(ClipId::new(6), 0, 10, 0)]
     );
 }
 
@@ -176,7 +176,7 @@ fn a_replace_by_a_pooled_compound_clip_leaves_the_clip_above_where_it_is() {
     let moved = json!({"clips": [above], "to": 50, "mode": "overwrite", "track": "V2"});
     f.ok(req("edit.move", moved));
     f.ok(req("media.compound", json!({"range": "0f..12f"})));
-    let id = f.editor.project().compounds[0].id.clone();
+    let id = f.editor.project().compounds[0].id;
     let place = json!({"compound": id, "at": "45f", "use_marks": false});
     f.ok(req("edit.ripple_overwrite", place));
     assert_eq!(
@@ -191,7 +191,7 @@ fn a_pooled_compound_clip_inserts_at_an_edit_and_moves_the_clips_after_it() {
     let _ = f.append("m1", 0, 30);
     let after = f.append("m1", 30, 60);
     f.ok(req("media.compound", json!({"range": "0f..12f"})));
-    let id = f.editor.project().compounds[0].id.clone();
+    let id = f.editor.project().compounds[0].id;
     let place = json!({"compound": id, "at": "30f"});
     f.ok(req("edit.insert", place));
     assert_eq!(
@@ -232,7 +232,7 @@ fn a_pooled_compound_clip_lands_on_v1_and_a1_linked() {
     let mut f = Fixture::new(&[(4.0, true)]);
     f.append("m1", 0, 60);
     f.ok(req("media.compound", json!({"range": "10f..40f"})));
-    let id = f.editor.project().compounds[0].id.clone();
+    let id = f.editor.project().compounds[0].id;
     let r = f.ok(req("edit.append", json!({"compound": id})));
     let hosts = r.result["clips"].as_array().unwrap().len();
     assert_eq!((hosts, f.track("V1")[1].1), (2, 60));
@@ -520,7 +520,7 @@ fn media_used_by_lists_the_compound_clip_that_holds_it() {
     let a = f.append("m1", 0, 50);
     let hosts = nest(&mut f, &[a]);
     let r = f.ok(req("media.get", json!({"media": "m1"})));
-    let pooled = f.editor.project().compounds[0].id.clone();
+    let pooled = f.editor.project().compounds[0].id;
     assert_eq!(r.result["used_by"], json!([hosts[0], hosts[1], pooled]));
 }
 
@@ -672,7 +672,7 @@ fn editing_one_compound_updates_siblings_other_timelines_and_pool() {
     let mut f = Fixture::new(&[(4.0, true)]);
     let a = f.append("m1", 0, 40);
     let hosts = nest(&mut f, &[a]);
-    let pool = f.editor.project().compounds[0].id.clone();
+    let pool = f.editor.project().compounds[0].id;
     let placed: Vec<ClipId> = serde_json::from_value(
         f.ok(req("edit.append", json!({"compound": pool}))).result["clips"].clone(),
     )
@@ -781,7 +781,7 @@ fn opening_pooled_compound_with_timeline_updates_placement() {
     let mut f = Fixture::new(&[(4.0, true)]);
     let a = f.append("m1", 0, 40);
     let hosts = nest(&mut f, &[a]);
-    let pool = f.editor.project().compounds[0].id.clone();
+    let pool = f.editor.project().compounds[0].id;
     f.ok(req("compound.open", json!({"compound": pool})));
     f.ok(req("picture.set", json!({"clips": [a], "zoom": 2.0})));
     f.ok(req("compound.close", json!({})));
@@ -802,7 +802,7 @@ fn opening_pooled_compound_without_timelines_saves_to_pool() {
     let mut f = Fixture::new(&[(4.0, true)]);
     let a = f.append("m1", 0, 40);
     let hosts = nest(&mut f, &[a]);
-    let pool = f.editor.project().compounds[0].id.clone();
+    let pool = f.editor.project().compounds[0].id;
     f.ok(req("edit.delete", json!({"clips": hosts})));
     f.ok(req("timeline.delete", json!({"timeline": "t1"})));
     assert!(f.editor.project().timelines.is_empty());
@@ -887,7 +887,7 @@ fn placing_or_pasting_a_compound_inside_itself_is_refused() {
     let mut f = Fixture::new(&[(4.0, true)]);
     let a = f.append("m1", 0, 30);
     let hosts = nest(&mut f, &[a]);
-    let pool = f.editor.project().compounds[0].id.clone();
+    let pool = f.editor.project().compounds[0].id;
     let copied = f.ok(req("edit.copy", json!({"clips": hosts}))).result["clips"].clone();
     f.ok(req("compound.open", json!({"clip": hosts[0]})));
     let e1 = f.err(req("edit.append", json!({"compound": pool})));
@@ -1017,7 +1017,7 @@ fn removing_open_pooled_compound_auto_closes_it() {
     let mut f = Fixture::new(&[(4.0, true)]);
     let a = f.append("m1", 0, 40);
     let _hosts = nest(&mut f, &[a]);
-    let pool = f.editor.project().compounds[0].id.clone();
+    let pool = f.editor.project().compounds[0].id;
     f.ok(req("compound.open", json!({"compound": pool})));
     f.ok(req("media.compound_remove", json!({"compound": pool})));
     let p = f.editor.project();
@@ -1035,7 +1035,7 @@ fn nested_copy_updates_even_when_clip_id_matches_top_level_clip() {
     let mut f = Fixture::new(&[(4.0, true)]);
     let a = f.append("m1", 0, 30);
     let x_hosts = nest(&mut f, &[a]);
-    let pool_x = f.editor.project().compounds[0].id.clone();
+    let pool_x = f.editor.project().compounds[0].id;
     let x_placed: Vec<ClipId> = serde_json::from_value(
         f.ok(req("edit.append", json!({"compound": pool_x}))).result["clips"].clone(),
     )
@@ -1343,7 +1343,7 @@ fn compound_set_from_media_pool_updates_placed_copies() {
     let mut f = Fixture::new(&[(4.0, true)]);
     let a = f.append("m1", 0, 50);
     nest(&mut f, &[a]);
-    let kid = f.editor.project().compounds[0].id.clone();
+    let kid = f.editor.project().compounds[0].id;
     let placed = f.ok(req("edit.overwrite", json!({"compound": kid, "at": 60})));
     let placed_id = ClipId::deserialize(&placed.result["clip"]).unwrap();
     let r = f.ok(req(
@@ -1361,7 +1361,7 @@ fn compound_set_keeps_placed_position_and_trim() {
     let mut f = Fixture::new(&[(4.0, true)]);
     let a = f.append("m1", 0, 50);
     nest(&mut f, &[a]);
-    let kid = f.editor.project().compounds[0].id.clone();
+    let kid = f.editor.project().compounds[0].id;
     let placed = f.ok(req("edit.overwrite", json!({"compound": kid, "at": 50})));
     let placed_id = ClipId::deserialize(&placed.result["clip"]).unwrap();
     f.ok(req(
@@ -1404,7 +1404,7 @@ fn compound_set_updates_already_open_compound_when_targeted_by_pool_id() {
     let mut f = Fixture::new(&[(4.0, true)]);
     let a = f.append("m1", 0, 30);
     nest(&mut f, &[a]);
-    let kid = f.editor.project().compounds[0].id.clone();
+    let kid = f.editor.project().compounds[0].id;
     f.ok(req("compound.open", json!({"compound": kid})));
     f.ok(req(
         "compound.set",
@@ -1449,7 +1449,7 @@ fn compound_start_tc_preserves_canonical_rate_when_placed_on_different_fps_timel
     let mut f = Fixture::new(&[(4.0, true)]);
     let a = f.append("m1", 0, 25);
     nest(&mut f, &[a]);
-    let kid = f.editor.project().compounds[0].id.clone();
+    let kid = f.editor.project().compounds[0].id;
     f.ok(req(
         "compound.set",
         json!({"compound": kid, "start_tc": "01:00:00:00"}),
@@ -1475,7 +1475,7 @@ fn compound_set_updates_nested_compound_start_tc_in_parent_otio_stack() {
     let mut f = Fixture::new(&[(4.0, true)]);
     let a = f.append("m1", 0, 30);
     let inner_hosts = nest(&mut f, &[a]);
-    let inner_kid = f.editor.project().compounds[0].id.clone();
+    let inner_kid = f.editor.project().compounds[0].id;
     nest(&mut f, &[inner_hosts[0]]);
     f.ok(req(
         "compound.set",
@@ -1503,7 +1503,7 @@ fn compound_set_updates_nested_start_tc_inside_imported_otio_compound() {
     let mut f = Fixture::new(&[(4.0, true)]);
     let a = f.append("m1", 0, 30);
     let inner_hosts = nest(&mut f, &[a]);
-    let inner_kid = f.editor.project().compounds[0].id.clone();
+    let inner_kid = f.editor.project().compounds[0].id;
     nest(&mut f, &[inner_hosts[0]]);
     f.ok(req("edit.append", json!({"compound": inner_kid})));
     let doc = crate::otio::export(
@@ -1541,7 +1541,7 @@ fn pooled_drop_frame_compound_opens_as_drop_frame_from_non_drop_timeline() {
         "edit.compound",
         json!({"clips": [a], "start_tc": "01:00:00;00"}),
     ));
-    let kid = f.editor.project().compounds[0].id.clone();
+    let kid = f.editor.project().compounds[0].id;
     f.ok(req(
         "timeline.new",
         json!({"name": "NDF", "own": {"fps": "30000/1001", "drop_frame": false}}),
@@ -1558,7 +1558,7 @@ fn placing_drop_frame_compound_on_non_drop_timeline_preserves_drop_frame() {
         "edit.compound",
         json!({"clips": [a], "start_tc": "01:00:00;00"}),
     ));
-    let kid = f.editor.project().compounds[0].id.clone();
+    let kid = f.editor.project().compounds[0].id;
     assert_eq!(f.editor.project().compounds[0].sheet.start_tc, 107_892);
     f.ok(req(
         "timeline.new",
@@ -1583,7 +1583,7 @@ fn placing_drop_frame_compound_on_different_fps_preserves_drop_frame() {
         "edit.compound",
         json!({"clips": [a], "start_tc": "01:00:00;00"}),
     ));
-    let kid = f.editor.project().compounds[0].id.clone();
+    let kid = f.editor.project().compounds[0].id;
     f.ok(req(
         "timeline.new",
         json!({"name": "PAL", "own": {"fps": "25"}}),
@@ -1614,8 +1614,8 @@ fn closing_compound_from_drop_frame_timeline_preserves_non_drop_start_tc() {
         .iter()
         .map(|v| v.as_str().unwrap().to_string())
         .collect::<Vec<_>>();
-    let kid = f.editor.project().compounds[0].id.clone();
-    let t1_id = f.editor.project().open_id().unwrap().to_string();
+    let kid = f.editor.project().compounds[0].id;
+    let t1_id = f.editor.project().open_id().unwrap();
     f.ok(req(
         "timeline.new",
         json!({"name": "DF", "own": {"fps": "30000/1001", "drop_frame": true}}),
@@ -1636,7 +1636,7 @@ fn compound_set_from_pool_uses_compounds_own_drop_frame() {
     let mut f = ntsc_fixture(true);
     let a = f.append("m1", 0, 30);
     nest(&mut f, &[a]);
-    let kid = f.editor.project().compounds[0].id.clone();
+    let kid = f.editor.project().compounds[0].id;
     f.ok(req(
         "timeline.new",
         json!({"name": "NDF", "own": {"fps": "30000/1001", "drop_frame": false}}),
@@ -1665,7 +1665,7 @@ fn removing_placed_compound_from_pool_keeps_playback_and_drops_when_last_copy_go
     let mut f = Fixture::new(&[(4.0, true)]);
     let a = f.append("m1", 0, 40);
     let hosts = nest(&mut f, &[a]);
-    let kid = f.editor.project().compounds[0].id.clone();
+    let kid = f.editor.project().compounds[0].id;
     f.ok(req("media.compound_remove", json!({"compound": kid})));
     let p = f.editor.project();
     assert_eq!(p.pool_compounds().count(), 0);
@@ -1689,7 +1689,7 @@ fn cross_rate_compound_conforms_on_playback_and_decompose() {
     let mut f = Fixture::new(&[(4.0, true)]);
     let a = f.append("m1", 0, 25);
     nest(&mut f, &[a]);
-    let kid = f.editor.project().compounds[0].id.clone();
+    let kid = f.editor.project().compounds[0].id;
     f.ok(req(
         "timeline.new",
         json!({"name": "50fps", "own": {"fps": "50"}}),
@@ -1723,7 +1723,7 @@ fn cut_and_paste_of_removed_compound_restores_definition() {
     let mut f = Fixture::new(&[(4.0, true)]);
     let a = f.append("m1", 0, 40);
     let hosts = nest(&mut f, &[a]);
-    let kid = f.editor.project().compounds[0].id.clone();
+    let kid = f.editor.project().compounds[0].id;
     f.ok(req("media.compound_remove", json!({"compound": kid})));
     let cut = f.ok(req("edit.cut", json!({"clips": [hosts[0]]})));
     assert!(f.editor.project().compounds.is_empty());
@@ -1743,7 +1743,7 @@ fn cut_and_paste_of_removed_compound_restores_definition() {
     assert_ne!(p.compounds[0].id, kid);
     assert_eq!(
         p.clip(&p.open_sheet(), pasted_id).unwrap().compound(),
-        Some(p.compounds[0].id.as_str())
+        Some(p.compounds[0].id)
     );
     assert_eq!(p.pool_compounds().count(), 0);
     assert_eq!(
@@ -1768,13 +1768,7 @@ fn cut_and_paste_of_nested_removed_compounds_restores_hierarchy() {
     let a = f.append("m1", 0, 40);
     let inner_hosts = nest(&mut f, &[a]);
     let outer_hosts = nest(&mut f, &[inner_hosts[0]]);
-    let ids: Vec<String> = f
-        .editor
-        .project()
-        .compounds
-        .iter()
-        .map(|k| k.id.clone())
-        .collect();
+    let ids: Vec<TimelineId> = f.editor.project().compounds.iter().map(|k| k.id).collect();
     for kid in &ids {
         f.ok(req("media.compound_remove", json!({"compound": kid})));
     }
@@ -1803,7 +1797,7 @@ fn cut_and_paste_of_otio_imported_compound_restores_definition() {
     let mut f = Fixture::new(&[(4.0, true)]);
     let a = f.append("m1", 0, 40);
     nest(&mut f, &[a]);
-    let pooled = f.editor.project().compounds[0].id.clone();
+    let pooled = f.editor.project().compounds[0].id;
     f.ok(req("media.compound_remove", json!({"compound": pooled})));
     let doc = crate::otio::export(
         f.editor.project(),
@@ -1841,7 +1835,7 @@ fn cross_rate_paste_clamps_full_compound_rounding_overshoot() {
     let mut f = Fixture::new(&[(4.0, true)]);
     let a = f.append("m1", 0, 12);
     nest(&mut f, &[a]);
-    let kid = f.editor.project().compounds[0].id.clone();
+    let kid = f.editor.project().compounds[0].id;
     f.ok(req(
         "timeline.new",
         json!({"name": "24fps", "own": {"fps": "24"}}),
@@ -1853,7 +1847,7 @@ fn cross_rate_paste_clamps_full_compound_rounding_overshoot() {
         12
     );
     let copied = f.ok(req("edit.copy", json!({"clips": [on_24]})));
-    let t1 = f.editor.project().timelines[0].id.clone();
+    let t1 = f.editor.project().timelines[0].id;
     f.ok(req("timeline.open", json!({"timeline": t1})));
     let pasted = f.ok(req(
         "edit.paste",
@@ -1884,8 +1878,8 @@ fn cross_rate_paste_clamps_trimmed_compound_rounding_overshoot() {
     f.ok(req("media.add", json!({"paths": ["/media/r30.mp4"]})));
     let a = f.append("m1", 0, 100);
     nest(&mut f, &[a]);
-    let kid = f.editor.project().compounds[0].id.clone();
-    let t1 = f.editor.project().timelines[0].id.clone();
+    let kid = f.editor.project().compounds[0].id;
+    let t1 = f.editor.project().timelines[0].id;
     f.ok(req(
         "timeline.new",
         json!({"name": "24fps", "own": {"fps": "24"}}),
@@ -1926,8 +1920,8 @@ fn nested_cross_rate_decompose_clamps_inner_compound_rounding_overshoot() {
     let mut f = Fixture::new(&[(4.0, true)]);
     let a = f.append("m1", 0, 12);
     nest(&mut f, &[a]);
-    let kid_b = f.editor.project().compounds[0].id.clone();
-    let t1 = f.editor.project().timelines[0].id.clone();
+    let kid_b = f.editor.project().compounds[0].id;
+    let t1 = f.editor.project().timelines[0].id;
     f.ok(req(
         "timeline.new",
         json!({"name": "24fps", "own": {"fps": "24"}}),
@@ -1942,8 +1936,7 @@ fn nested_cross_rate_decompose_clamps_inner_compound_rounding_overshoot() {
         .iter()
         .find(|k| k.id != kid_b)
         .unwrap()
-        .id
-        .clone();
+        .id;
     f.ok(req("timeline.open", json!({"timeline": t1})));
     let r_a = f.ok(req("edit.overwrite", json!({"compound": kid_a, "at": 20})));
     let c_a = ClipId::deserialize(&r_a.result["clip"]).unwrap();
@@ -1951,7 +1944,7 @@ fn nested_cross_rate_decompose_clamps_inner_compound_rounding_overshoot() {
     let out_b = ClipId::deserialize(&dec.result["clips"][0]).unwrap();
     let p = f.editor.project();
     let c = p.clip(&p.open_sheet(), out_b).unwrap();
-    assert_eq!(c.compound(), Some(kid_b.as_str()));
+    assert_eq!(c.compound(), Some(kid_b));
     assert_eq!((c.duration, c.shown()), (12, (0, 12)));
     assert_eq!(
         vidcut_edit::validate::violations(p, &p.open_sheet()),
@@ -1969,7 +1962,7 @@ fn placing_one_frame_high_fps_compound_on_lower_fps_refuses_zero_duration() {
     f.ok(req("media.add", json!({"paths": ["/media/r60.mp4"]})));
     let a = f.append("m1", 0, 1);
     nest(&mut f, &[a]);
-    let kid = f.editor.project().compounds[0].id.clone();
+    let kid = f.editor.project().compounds[0].id;
     f.ok(req(
         "timeline.new",
         json!({"name": "24fps", "own": {"fps": "24"}}),
@@ -1990,8 +1983,8 @@ fn cross_project_paste_allocates_fresh_compound_id_without_future_collision() {
         last = a.append("m1", 0, 10);
     }
     let hosts = nest(&mut a, &[last]);
-    let src_kid = a.editor.project().compounds[0].id.clone();
-    assert_eq!(src_kid, "k23");
+    let src_kid = a.editor.project().compounds[0].id;
+    assert_eq!(src_kid, TimelineId::new(2));
     let copied = a.ok(req("edit.copy", json!({"clips": [hosts[0]]})));
 
     let mut b = Fixture::new(&[(4.0, true)]);
@@ -2029,7 +2022,7 @@ fn cross_project_paste_with_same_compound_id_keeps_both_definitions() {
             .clone(),
     )
     .unwrap();
-    let kid_a = a.editor.project().compounds[0].id.clone();
+    let kid_a = a.editor.project().compounds[0].id;
     let copied = a.ok(req("edit.copy", json!({"clips": [hosts_a[0]]})));
 
     let mut b = Fixture::new(&[(4.0, true)]);
@@ -2038,7 +2031,7 @@ fn cross_project_paste_with_same_compound_id_keeps_both_definitions() {
         "edit.compound",
         json!({"clips": [cb], "name": "From B"}),
     ));
-    let kid_b = b.editor.project().compounds[0].id.clone();
+    let kid_b = b.editor.project().compounds[0].id;
     assert_eq!(kid_b, kid_a);
 
     let pasted = b.ok(req(
@@ -2053,7 +2046,7 @@ fn cross_project_paste_with_same_compound_id_keeps_both_definitions() {
     let pasted_id = ClipId::deserialize(&pasted.result["clips"][0]).unwrap();
     let p = b.editor.project();
     assert_eq!(p.compounds.len(), 2);
-    let b_def = p.compound(&kid_b).unwrap();
+    let b_def = p.compound(kid_b).unwrap();
     assert_eq!(
         (b_def.name.as_str(), b_def.frames, b_def.removed),
         ("From B", 50, false)
@@ -2078,7 +2071,7 @@ fn repeated_paste_of_removed_compound_shares_restored_definition() {
     let mut f = Fixture::new(&[(4.0, true)]);
     let a = f.append("m1", 0, 20);
     let hosts = nest(&mut f, &[a]);
-    let kid = f.editor.project().compounds[0].id.clone();
+    let kid = f.editor.project().compounds[0].id;
     f.ok(req("media.compound_remove", json!({"compound": kid})));
     let cut = f.ok(req("edit.cut", json!({"clips": [hosts[0]]})));
     let p1 = f.ok(req(
@@ -2383,18 +2376,15 @@ fn empty_imported_compound_stack_opens_without_missing_clips_error() {
 #[test]
 fn timeline_as_take_selector_and_refuses_self_nesting() {
     let mut f = Fixture::new(&[(10.0, true), (10.0, false)]);
-    let t1 = f.editor.project().open_id().unwrap().to_string();
+    let t1 = f.editor.project().open_id().unwrap();
     let c1 = f.append("m1", 0, 40);
     f.ok(req("timeline.new", json!({"name": "Insert"})));
-    let t2 = f.editor.project().open_id().unwrap().to_string();
+    let t2 = f.editor.project().open_id().unwrap();
     f.append("m2", 0, 30);
     f.ok(req("timeline.open", json!({"timeline": t1})));
     f.ok(req("take.add", json!({"clip": c1, "timeline": t2})));
     let p = f.editor.project();
-    assert_eq!(
-        p.clip(&p.open_sheet(), c1).unwrap().compound(),
-        Some(t2.as_str())
-    );
+    assert_eq!(p.clip(&p.open_sheet(), c1).unwrap().compound(), Some(t2));
     assert_eq!(
         p.clip(&p.open_sheet(), c1)
             .unwrap()
@@ -2406,7 +2396,7 @@ fn timeline_as_take_selector_and_refuses_self_nesting() {
         2
     );
     let a1 = &p.track(&p.open_sheet(), "A1").unwrap().clips[0];
-    assert_eq!(a1.compound(), Some(t2.as_str()));
+    assert_eq!(a1.compound(), Some(t2));
     let err = f.err(req("take.add", json!({"clip": c1, "timeline": t1})));
     assert!(err.message.contains("itself"));
     f.ok(req("take.select", json!({"clip": c1, "take": 1})));
@@ -2432,11 +2422,11 @@ fn timeline_as_take_selector_and_refuses_self_nesting() {
 #[test]
 fn create_timeline_using_selected_clips_mixes_timelines_compounds_and_media() {
     let mut f = Fixture::new(&[(10.0, true)]);
-    let t1 = f.editor.project().open_id().unwrap().to_string();
+    let t1 = f.editor.project().open_id().unwrap();
     let c1 = f.append("m1", 0, 60);
     let c2 = f.append("m1", 0, 40);
     nest(&mut f, &[c2]);
-    let kid = f.editor.project().compounds[0].id.clone();
+    let kid = f.editor.project().compounds[0].id;
     f.ok(req("marks.set", json!({"in": "10f", "out": "40f"})));
     f.ok(req(
         "media.marks.set",
@@ -2459,11 +2449,11 @@ fn create_timeline_using_selected_clips_mixes_timelines_compounds_and_media() {
     assert_eq!(v1.len(), 3);
     assert_eq!(
         (v1[0].compound(), v1[0].start, v1[0].duration),
-        (Some(t1.as_str()), 0, 30)
+        (Some(t1), 0, 30)
     );
     assert_eq!(
         (v1[1].compound(), v1[1].start, v1[1].duration),
-        (Some(kid.as_str()), 30, 20)
+        (Some(kid), 30, 20)
     );
     assert_eq!(
         (v1[2].media(), v1[2].start, v1[2].duration),
@@ -2490,10 +2480,10 @@ fn create_timeline_using_selected_clips_mixes_timelines_compounds_and_media() {
 #[test]
 fn mark_clip_and_match_frame_on_nested_timelines() {
     let mut f = Fixture::new(&[(10.0, true)]);
-    let t1 = f.editor.project().open_id().unwrap().to_string();
+    let t1 = f.editor.project().open_id().unwrap();
     f.append("m1", 10, 40);
     f.ok(req("timeline.new", json!({"name": "Mid"})));
-    let t2 = f.editor.project().open_id().unwrap().to_string();
+    let t2 = f.editor.project().open_id().unwrap();
     f.ok(req("edit.append", json!({"timeline": t1})));
     f.ok(req("timeline.new", json!({"name": "Host"})));
     f.ok(req(
@@ -2526,7 +2516,7 @@ fn mark_clip_and_match_frame_on_nested_timelines() {
     .unwrap();
     assert_eq!(
         outer.opens,
-        vidcut_edit::ops::match_frame::Opens::Timeline(t2.clone())
+        vidcut_edit::ops::match_frame::Opens::Timeline(t2)
     );
     assert_eq!(outer.frame, 12);
     assert_eq!(
@@ -2548,7 +2538,7 @@ fn mark_clip_and_match_frame_on_nested_timelines() {
     );
     assert_eq!(leaf.frame, 22);
 
-    let k2 = f.editor.project().played(&t2).unwrap();
+    let k2 = f.editor.project().played(t2).unwrap();
     assert_eq!(
         vidcut_edit::ops::match_frame::compound_on_timeline(
             f.editor.project(),
@@ -2565,7 +2555,7 @@ fn mark_clip_and_match_frame_on_nested_timelines() {
 #[test]
 fn decompose_nested_timeline_places_subtitles_and_inserts_on_collision() {
     let mut f = Fixture::new(&[(10.0, true)]);
-    let t1 = f.editor.project().open_id().unwrap().to_string();
+    let t1 = f.editor.project().open_id().unwrap();
     f.append("m1", 0, 60);
     f.ok(req(
         "subtitles.add",

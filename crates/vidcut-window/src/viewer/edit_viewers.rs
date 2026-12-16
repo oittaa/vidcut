@@ -71,7 +71,9 @@ pub(crate) fn overlay_source(g: &Gesture) -> Option<Value> {
     match g {
         Gesture::Compound {
             compound, nested, ..
-        } => Some(crate::timeline::gesture::compound_source(compound, *nested)),
+        } => Some(crate::timeline::gesture::compound_source(
+            *compound, *nested,
+        )),
         _ => None,
     }
 }

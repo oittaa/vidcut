@@ -9,7 +9,7 @@ use vidcut_project::lookup::automation::{
     Lift, Strip, keep_point, moving, nudged, shift_range, span, trimmed, with_drawn,
 };
 use vidcut_project::model::{
-    Clip, ClipId, Copied, Head, Project, TrackClip, TrackKind, TrackView, Tracks, Vca,
+    Clip, ClipId, Copied, Head, Project, TimelineId, TrackClip, TrackKind, TrackView, Tracks, Vca,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -503,14 +503,14 @@ pub fn clear(p: &mut Project, sheet_id: &SheetId, track: &str, how: Clear) -> Re
 }
 
 pub struct Before {
-    timeline: Option<String>,
+    timeline: Option<TimelineId>,
     tracks: Tracks,
 }
 
 impl Before {
     pub fn of(p: &Project, sheet_id: &SheetId) -> Option<Self> {
         following(p).then(|| Self {
-            timeline: p.timeline().map(|t| t.id.clone()),
+            timeline: p.timeline().map(|t| t.id),
             tracks: p.tracks(sheet_id).clone(),
         })
     }
@@ -766,9 +766,9 @@ fn left(
 }
 
 pub fn follow(before: &Before, p: &mut Project, sheet_id: &SheetId) {
-    let open = p.timeline().map(|t| t.id.as_str());
+    let open = p.timeline().map(|t| t.id);
     if !following(p)
-        || open != before.timeline.as_deref()
+        || open != before.timeline
         || before.tracks.iter().all(|t| t.automation.is_empty())
         || before.tracks.unmoved(p.tracks(sheet_id))
     {

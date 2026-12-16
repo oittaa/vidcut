@@ -7,7 +7,7 @@ use eframe::egui::{self, CursorIcon, Rect, Sense, pos2};
 use vidcut_commands::{
     ClipView, Page, ScrollbarMode, TimelineOptions, ViewerBackground, WaveformStyle,
 };
-use vidcut_project::model::{Project, TrackKind, TrackView};
+use vidcut_project::model::{Project, TimelineId, TrackKind, TrackView};
 use vidcut_project::shortcuts::Action;
 
 use super::paint::Wave;
@@ -55,18 +55,18 @@ impl TrackHeights {
     }
 }
 
-fn shown_key(p: &Project) -> Option<&str> {
+fn shown_key(p: &Project) -> Option<TimelineId> {
     p.place_compound().or_else(|| p.open_id())
 }
 
 impl Workspace {
     pub(super) fn shown_heights(&self) -> Option<&TrackHeights> {
         let key = shown_key(self.project()?)?;
-        self.timeline.heights.get(key)
+        self.timeline.heights.get(&key)
     }
 
     fn heights_mut(&mut self) -> Option<&mut TrackHeights> {
-        let key = shown_key(self.project()?)?.to_string();
+        let key = shown_key(self.project()?)?;
         Some(self.timeline.heights.entry(key).or_default())
     }
 
@@ -297,7 +297,7 @@ impl Workspace {
         let Some(all) = self.project_shared() else {
             return;
         };
-        let kept = |k: &String| all.find_timeline(k).is_some() || all.compound(k).is_some();
+        let kept = |&k: &TimelineId| all.find_timeline(k).is_some() || all.compound(k).is_some();
         self.timeline.heights.retain(|k, _| kept(k));
         if let Some(heights) = self.heights_mut() {
             heights
@@ -514,11 +514,11 @@ pub(super) fn clip_view_items(ui: &mut egui::Ui, view: &mut ClipView) {
 }
 
 impl crate::timeline::TimelineView {
-    pub(super) fn row_height_for(&self, key: Option<&str>, t: TrackView<'_>) -> f32 {
+    pub(super) fn row_height_for(&self, key: Option<TimelineId>, t: TrackView<'_>) -> f32 {
         if t.kind == TrackKind::Audio && !self.options.waveforms {
             return LEAST_ROW;
         }
-        let heights = key.and_then(|k| self.heights.get(k));
+        let heights = key.and_then(|k| self.heights.get(&k));
         heights
             .and_then(|h| h.tracks.get(&t.id).copied())
             .unwrap_or_else(|| {

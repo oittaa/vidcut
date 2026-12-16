@@ -6,7 +6,7 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::clip_filter::{
     MODIFIED_HOURS, admits_at, source_of, strip, strip_at, top_at,
 };
-use vidcut_project::model::{Clip, ClipFilter, ClipId, ColorGroupId, Grade, Project};
+use vidcut_project::model::{Clip, ClipFilter, ClipId, ColorGroupId, Grade, Project, TimelineId};
 use vidcut_project::shared::Shared;
 
 pub(crate) fn check(p: &Project, f: &ClipFilter) -> Result<()> {
@@ -35,7 +35,7 @@ pub(crate) fn check(p: &Project, f: &ClipFilter) -> Result<()> {
         ClipFilter::CommonSource {
             media: None,
             compound: Some(id),
-        } if p.played(id).is_none() => Err(Error::not_found(format!("no compound {id}"))),
+        } if p.played(*id).is_none() => Err(Error::not_found(format!("no compound {id}"))),
         ClipFilter::Bin { bin } if !bin.is_empty() && !super::has_bin(p, bin) => {
             Err(Error::not_found(format!("no bin {bin:?}")))
         }
@@ -125,7 +125,7 @@ pub fn prior(p: &Project, sheet_id: &SheetId, at: i64, back: u32) -> Result<(Cli
     Ok((clips[from].1.id, current))
 }
 
-pub(crate) fn mark_rendered(p: &mut Project, timeline: &str, clips: &[ClipId]) {
+pub(crate) fn mark_rendered(p: &mut Project, timeline: TimelineId, clips: &[ClipId]) {
     if clips.is_empty() {
         return;
     }

@@ -220,7 +220,7 @@ fn multicam_smart_switch_handles_gap_between_two_clips_without_bridging() {
 #[test]
 fn multicam_smart_switch_respects_inner_track_solo() {
     let mut f = multicam_fixture(false);
-    let cid = f.editor.project().compounds[0].id.clone();
+    let cid = f.editor.project().compounds[0].id;
     f.ok(json!({ "method": "compound.open", "params": { "compound": cid } }));
     f.ok(json!({ "method": "track.set", "params": { "track": "A1", "solo": true } }));
     f.ok(json!({ "method": "compound.close", "params": {} }));
@@ -265,7 +265,7 @@ fn multicam_smart_switch_rejects_unknown_wide_angle() {
 #[test]
 fn abutting_jump_cut_clips_form_separate_target_groups() {
     let mut f = multicam_fixture(false);
-    let cid = f.editor.project().compounds[0].id.clone();
+    let cid = f.editor.project().compounds[0].id;
     let v1_id = f.editor.project().track(&f.sheet(), "V1").unwrap().clips[0].id;
     f.ok(json!({ "method": "edit.split", "params": { "at": "72f" } }));
     let second_v1 = f.editor.project().track(&f.sheet(), "V1").unwrap().clips[1].id;

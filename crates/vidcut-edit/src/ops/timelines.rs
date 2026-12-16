@@ -6,23 +6,24 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup;
 use vidcut_project::lookup::timelines::find;
 use vidcut_project::model::{
-    ClipId, Marks, Played, Project, RenderRange, Settings, TimelineSettings, Track, TrackKind,
+    ClipId, Marks, Played, Project, RenderRange, Settings, TimelineId, TimelineSettings, Track,
+    TrackKind,
 };
 
-fn chosen(p: &Project, timeline: Option<&str>) -> Result<String> {
+fn chosen(p: &Project, timeline: Option<&str>) -> Result<TimelineId> {
     match timeline {
         Some(t) => find(p, t),
-        None => {
-            (p.open_id().map(str::to_string)).ok_or_else(|| Error::not_found("no timeline is open"))
-        }
+        None => p
+            .open_id()
+            .ok_or_else(|| Error::not_found("no timeline is open")),
     }
 }
 
-pub fn free_name(p: &Project, name: &str, but: Option<&str>) -> Result<()> {
+pub fn free_name(p: &Project, name: &str, but: Option<TimelineId>) -> Result<()> {
     if name.trim().is_empty() {
         return Err(Error::usage("a timeline needs a name"));
     }
-    let taken = (p.timelines.iter()).any(|t| t.name == name && Some(t.id.as_str()) != but);
+    let taken = (p.timelines.iter()).any(|t| t.name == name && Some(t.id) != but);
     match taken {
         true => Err(Error::invalid(format!("a timeline is named {name:?}"))),
         false => Ok(()),
@@ -122,7 +123,7 @@ fn settings_with(p: &Project, f: TimelineSettings) -> Settings {
     }
 }
 
-pub fn new(p: &mut Project, n: &TimelineNew) -> Result<String> {
+pub fn new(p: &mut Project, n: &TimelineNew) -> Result<TimelineId> {
     let name = n.name.clone().unwrap_or_else(|| p.next_timeline_name());
     free_name(p, &name, None)?;
     let bin = n.bin.clone().unwrap_or_default();
@@ -160,9 +161,9 @@ pub fn new(p: &mut Project, n: &TimelineNew) -> Result<String> {
         t.set_format(f);
     }
     t.sheet.start_tc = start;
-    let id = t.id.clone();
+    let id = t.id;
     p.add_timeline(t);
-    let sheet_id = &SheetId::Timeline(id.clone());
+    let sheet_id = &SheetId::Timeline(id);
     for _ in 1..video {
         super::add_track(p, sheet_id, TrackKind::Video);
     }
@@ -181,7 +182,12 @@ pub fn new(p: &mut Project, n: &TimelineNew) -> Result<String> {
     Ok(id)
 }
 
-fn placed_whole(p: &Project, k: Played<'_>, span: (i64, i64), id: String) -> Result<super::Source> {
+fn placed_whole(
+    p: &Project,
+    k: Played<'_>,
+    span: (i64, i64),
+    id: TimelineId,
+) -> Result<super::Source> {
     if span.0 >= span.1 {
         return Err(Error::invalid(format!(
             "the In of {} is past its end",
@@ -237,13 +243,11 @@ fn source_for_new(
     if let Some(query) = &item.timeline {
         let tid = super::nested::id_of(p, query)?;
         let k = p
-            .played(&tid)
+            .played(tid)
             .ok_or_else(|| Error::not_found(format!("no timeline {query}")))?;
         let open = lookup::compound::open_ids(p);
         let seq = lookup::compound::open_sequence_ids(p);
-        if p.open_id() == Some(tid.as_str())
-            || lookup::compound::holds_compound(p, &tid, &open, &seq)
-        {
+        if p.open_id() == Some(tid) || lookup::compound::holds_compound(p, tid, &open, &seq) {
             return Err(Error::invalid(format!(
                 "{} cannot go into this timeline",
                 k.name()
@@ -261,8 +265,8 @@ fn source_for_new(
     }
     if let Some(query) = &item.compound {
         let cid = super::compound::pooled_id(p, query)?;
-        super::compound::placeable(p, &cid)?;
-        let k = Played::Compound(p.pooled_compound(&cid).expect("placeable finds it"));
+        super::compound::placeable(p, cid)?;
+        let k = Played::Compound(p.pooled_compound(cid).expect("placeable finds it"));
         let span = match use_marks {
             true => lookup::compound::marked(p, sheet_id, k),
             false => (0, vidcut_project::nesting::length(p, sheet_id, k)),
@@ -331,16 +335,20 @@ fn source_for_new(
     })
 }
 
-pub fn open(p: &mut Project, timeline: &str) -> Result<String> {
+pub fn open(p: &mut Project, timeline: &str) -> Result<TimelineId> {
     let id = find(p, timeline)?;
-    super::compound::close_all(p)?;
-    p.open_timeline(&id)?;
+    open_id(p, id)?;
     Ok(id)
+}
+
+pub fn open_id(p: &mut Project, id: TimelineId) -> Result<()> {
+    super::compound::close_all(p)?;
+    p.open_timeline(id)
 }
 
 pub fn rename(p: &mut Project, timeline: &str, name: &str) -> Result<()> {
     let id = find(p, timeline)?;
-    free_name(p, name, Some(&id))?;
+    free_name(p, name, Some(id))?;
     let t = p.timelines.iter_mut().find(|t| t.id == id).expect("found");
     t.name = name.to_string();
     Ok(())
@@ -358,12 +366,12 @@ pub(crate) fn copy_name(p: &Project, name: &str) -> String {
         .expect("a free name")
 }
 
-pub fn duplicate(p: &mut Project, timeline: Option<&str>) -> Result<String> {
+pub fn duplicate(p: &mut Project, timeline: Option<&str>) -> Result<TimelineId> {
     let id = chosen(p, timeline)?;
     super::compound::close_all(p)?;
-    let source = p.whole_timeline(&id).expect("found");
+    let source = p.whole_timeline(id).expect("found");
     let fresh = p.new_timeline(copy_name(p, &source.name), source.bin.clone());
-    let new_id = fresh.id.clone();
+    let new_id = fresh.id;
     let mut copy = vidcut_project::model::Timeline {
         id: fresh.id,
         name: fresh.name,
@@ -412,35 +420,40 @@ fn fresh_ids(p: &mut Project, t: &mut vidcut_project::model::Timeline) {
     }
 }
 
-pub fn delete(p: &mut Project, timelines: &[String]) -> Result<Vec<String>> {
-    let ids: Vec<String> = timelines
+pub fn delete(p: &mut Project, timelines: &[String]) -> Result<Vec<TimelineId>> {
+    let ids: Vec<TimelineId> = timelines
         .iter()
         .map(|t| find(p, t))
         .collect::<Result<_>>()?;
+    delete_ids(p, &ids)?;
+    Ok(ids)
+}
+
+pub(crate) fn delete_ids(p: &mut Project, ids: &[TimelineId]) -> Result<()> {
     if !ids.is_empty() {
         super::compound::close_all(p)?;
     }
-    super::nested::offline(p, &ids);
-    let open = p.open_id().map(str::to_string);
-    let next = open.as_ref().filter(|o| ids.contains(o)).and_then(|o| {
-        let at = p.timelines.iter().position(|t| &t.id == o)?;
+    super::nested::offline(p, ids);
+    let open = p.open_id();
+    let next = open.filter(|o| ids.contains(o)).and_then(|o| {
+        let at = p.timelines.iter().position(|t| t.id == o)?;
         let left = |t: &&vidcut_project::model::Timeline| !ids.contains(&t.id);
         (p.timelines[..at].iter().rev().find(left))
             .or_else(|| p.timelines[at + 1..].iter().find(left))
-            .map(|t| t.id.clone())
+            .map(|t| t.id)
     });
     p.timelines.retain(|t| !ids.contains(&t.id));
     p.recent.retain(|r| !ids.contains(r));
     if let Some(next) = next {
-        p.recent.retain(|r| r != &next);
+        p.recent.retain(|&r| r != next);
         p.recent.insert(0, next);
     }
-    Ok(ids)
+    Ok(())
 }
 
 pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()> {
     let id = chosen(p, s.timeline.as_deref())?;
-    let t = p.whole_timeline(&id).expect("found");
+    let t = p.whole_timeline(id).expect("found");
     let before = t.format(&p.settings);
     let mut own = match s.use_project {
         Some(true) => None,
@@ -461,7 +474,7 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
     let resolved = match &s.clip_filter {
         Some(f) => {
             let mut q = lookup::render::top(p);
-            q.open_timeline(&id)?;
+            q.open_timeline(id)?;
             let r = super::clip_filter::resolve(&q, &q.open_sheet(), f, playhead);
             super::clip_filter::check(&q, &r)?;
             Some(r)
@@ -484,7 +497,7 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
         Some(RenderRange::Filtered) => {
             let filter = resolved.as_ref().unwrap_or(&t.clip_filter);
             let mut q = lookup::render::top(p);
-            q.open_timeline(&id)?;
+            q.open_timeline(id)?;
             Some(super::clip_filter::span(&q, &q.open_sheet(), filter)?)
         }
         _ => None,
@@ -593,7 +606,7 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
 
 pub fn set_marks(
     p: &mut Project,
-    id: &str,
+    id: TimelineId,
     part: Option<vidcut_project::model::MarkPart>,
     mark_in: Option<Option<i64>>,
     mark_out: Option<Option<i64>>,

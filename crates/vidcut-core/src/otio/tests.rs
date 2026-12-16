@@ -1524,7 +1524,7 @@ fn nested_cross_rate_compounds_round_trip_through_otio() {
             .clone(),
     )
     .unwrap();
-    let b_id = f.editor.project().compounds[0].id.clone();
+    let b_id = f.editor.project().compounds[0].id;
     f.ok(req(
         "timeline.new",
         json!({"name": "A24", "own": {"fps": "24"}}),
@@ -1541,8 +1541,7 @@ fn nested_cross_rate_compounds_round_trip_through_otio() {
         .iter()
         .find(|k| k.id != b_id)
         .unwrap()
-        .id
-        .clone();
+        .id;
     f.ok(req(
         "timeline.new",
         json!({"name": "H30", "own": {"fps": "30"}}),

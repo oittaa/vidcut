@@ -84,7 +84,7 @@ impl Cells {
         if !held {
             self.kept[i] = plan().map(|plan| Kept {
                 project: p.clone(),
-                sheet: sheet_id.clone(),
+                sheet: *sheet_id,
                 of,
                 plan,
             });

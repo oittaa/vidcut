@@ -484,8 +484,10 @@ pub struct Still {
     /// imported still has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clip: Option<ClipId>,
-    /// The timeline of the clip.
-    pub timeline: String,
+    /// The timeline of the clip. Left out on a still imported while no
+    /// timeline was open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<TimelineId>,
     /// The video track of the clip at the grab: the first number of the
     /// still ID.
     pub track: usize,
@@ -700,8 +702,9 @@ pub struct Memory {
     /// The clip of the still, if it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clip: Option<ClipId>,
-    /// The timeline of the clip.
-    pub timeline: String,
+    /// The timeline of the clip. Left out when its still has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<TimelineId>,
     #[serde(flatten)]
     pub grab: Copied<Grab>,
     /// The file name of the picture in the `stills` folder.

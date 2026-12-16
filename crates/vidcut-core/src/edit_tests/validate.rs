@@ -4,6 +4,7 @@ use serde_json::json;
 use vidcut_edit::validate::violations;
 use vidcut_project::model::ClipId;
 use vidcut_project::model::MediaId;
+use vidcut_project::model::TimelineId;
 
 #[test]
 fn gains_out_of_range_make_a_project_inconsistent() {
@@ -30,11 +31,8 @@ fn a_compound_clip_of_unknown_media_makes_a_project_inconsistent() {
     let a = f.append("m1", 0, 50);
     f.ok(json!({"method": "edit.compound", "params": {"clips": [a]}}));
     let mut p = f.editor.project().clone();
-    let cid = p.tracks(&p.open_sheet()).at(0).clips[0]
-        .compound()
-        .map(String::from)
-        .unwrap();
-    let mut inner = p.compound_mut(&cid).unwrap().sheet.tracks.clip_mut(0, 0);
+    let cid = p.tracks(&p.open_sheet()).at(0).clips[0].compound().unwrap();
+    let mut inner = p.compound_mut(cid).unwrap().sheet.tracks.clip_mut(0, 0);
     inner.source = vidcut_project::model::ClipSource::Media(MediaId::new(999));
     let want = format!("{cid}: {}: unknown media m999", inner.id);
     drop(inner);
@@ -87,13 +85,13 @@ fn unknown_compound_id_on_clip_is_reported() {
     p.tracks_mut(&p.open_sheet()).clip_mut(0, 0).audio = None;
     p.tracks_mut(&p.open_sheet()).clip_mut(0, 0).source =
         vidcut_project::model::ClipSource::Timeline {
-            id: "k99".into(),
+            id: TimelineId::new(99),
             angle: None,
         };
     assert!(
         violations(&p, &p.open_sheet())
             .iter()
-            .any(|e| e.contains("unknown compound k99"))
+            .any(|e| e.contains("unknown compound t99"))
     );
 }
 
@@ -105,7 +103,7 @@ fn cyclic_compounds_are_reported() {
     let inner_id = ClipId::deserialize(&inner.result["clips"][0]).unwrap();
     f.ok(json!({"method": "edit.compound", "params": {"clips": [inner_id]}}));
     let mut p = f.editor.project().clone();
-    let outer_kid = p.compounds[1].id.clone();
+    let outer_kid = p.compounds[1].id;
     let mut c = p.compounds[0].sheet.tracks.clip_mut(0, 0);
     c.audio = None;
     c.source = vidcut_project::model::ClipSource::Timeline {

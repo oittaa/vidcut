@@ -263,7 +263,7 @@ impl Live {
             Request::Window(WindowCommand::ViewerMarksClear {})
                 if self.open_compound().is_some() =>
             {
-                let compound = self.open_compound().map(str::to_string);
+                let compound = self.open_compound().map(|k| k.to_string());
                 let clear = Request::Media(MediaCommand::MediaMarksClear {
                     media: None,
                     compound,
@@ -275,7 +275,7 @@ impl Live {
             Request::Window(WindowCommand::ViewerMarksClear {})
                 if self.open_source_timeline().is_some() =>
             {
-                let timeline = self.open_source_timeline().map(str::to_string);
+                let timeline = self.open_source_timeline().map(|t| t.to_string());
                 let clear = Request::Media(MediaCommand::MediaMarksClear {
                     media: None,
                     compound: None,
@@ -2385,7 +2385,7 @@ impl Live {
                 let shown = timeline.as_ref().and_then(|q| {
                     let p = self.project.as_ref()?.project();
                     let id = lookup::timelines::find(p, q).ok()?;
-                    (self.open_source_timeline() == Some(id.as_str())).then_some(id)
+                    (self.open_source_timeline() == Some(id)).then_some(id)
                 });
                 if shown.is_some() {
                     *at = Some(TimeSpec::Frames(self.player.position(SOURCE)));
@@ -2402,12 +2402,12 @@ impl Live {
                 let shown_compound = compound.as_ref().and_then(|q| {
                     let p = self.project.as_ref()?.project();
                     let id = vidcut_edit::ops::compound::pooled_id(p, q).ok()?;
-                    (self.open_compound() == Some(id.as_str())).then_some(id)
+                    (self.open_compound() == Some(id)).then_some(id)
                 });
                 let shown_timeline = timeline.as_ref().and_then(|q| {
                     let p = self.project.as_ref()?.project();
                     let id = lookup::timelines::find(p, q).ok()?;
-                    (self.open_source_timeline() == Some(id.as_str())).then_some(id)
+                    (self.open_source_timeline() == Some(id)).then_some(id)
                 });
                 let base = match (compound, &shown_compound, timeline, &shown_timeline) {
                     (Some(_), Some(_), _, _) | (_, _, Some(_), Some(_)) => {
@@ -2425,7 +2425,7 @@ impl Live {
                     {
                         let resolved = self.project.as_ref().and_then(|p| {
                             let p = p.project();
-                            let c = match (&shown_compound, &shown_timeline) {
+                            let c = match (shown_compound, shown_timeline) {
                                 (Some(id), _) => compound_context(
                                     p,
                                     sheet_id,

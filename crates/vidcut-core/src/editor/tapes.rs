@@ -1,10 +1,10 @@
 use vidcut_plan::render::{RenderPlan, flatten};
 use vidcut_project::error::{Error, Result};
-use vidcut_project::model::Project;
+use vidcut_project::model::{Project, TimelineId};
 
-pub fn compound_tape(p: &Project, id: &str) -> Result<RenderPlan> {
+pub fn compound_tape(p: &Project, id: TimelineId) -> Result<RenderPlan> {
     let mut alone = p.clone();
-    vidcut_edit::ops::compound::open_pooled(&mut alone, id)?;
+    vidcut_edit::ops::compound::open_pooled_id(&mut alone, id)?;
     let sheet_id = &alone.open_sheet();
     let k = alone
         .pooled_compound(id)
@@ -22,13 +22,13 @@ pub fn compound_tape(p: &Project, id: &str) -> Result<RenderPlan> {
     Ok(plan)
 }
 
-pub fn timeline_tape(p: &Project, id: &str) -> Result<RenderPlan> {
+pub fn timeline_tape(p: &Project, id: TimelineId) -> Result<RenderPlan> {
     let mut alone = p.clone();
-    let tid = vidcut_edit::ops::timelines::open(&mut alone, id)?;
+    vidcut_edit::ops::timelines::open_id(&mut alone, id)?;
     let sheet_id = &alone.open_sheet();
     let name = alone
-        .find_timeline(&tid)
-        .map_or_else(|| tid.clone(), |t| t.name.clone());
+        .find_timeline(id)
+        .map_or_else(|| id.to_string(), |t| t.name.clone());
     let frames = alone.end(sheet_id);
     let mut plan = flatten(&alone, sheet_id, 0, frames)?;
     plan.name = name;

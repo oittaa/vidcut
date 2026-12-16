@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::Hash;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use vidcut_project::model::{MediaId, SheetId};
+use vidcut_project::model::{MediaId, SheetId, SheetKey, TimelineId};
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -361,7 +361,7 @@ pub struct TimelineSource {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub media: Option<MediaId>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub timeline: Option<String>,
+    pub timeline: Option<TimelineId>,
     pub name: String,
     pub marks: Marks,
     pub position: i64,
@@ -418,11 +418,11 @@ pub struct Snapshot {
     pub timeline: PlayerSnap,
     pub source_media: Option<MediaId>,
     pub source_generator: Option<SourceGenerator>,
-    pub source_compound: Option<String>,
-    pub source_loaded_timeline: Option<String>,
+    pub source_compound: Option<TimelineId>,
+    pub source_loaded_timeline: Option<TimelineId>,
     pub timeline_open_seq: u64,
     pub source_timeline: Option<TimelineSource>,
-    pub playheads: Arc<HashMap<String, i64>>,
+    pub playheads: Arc<HashMap<SheetKey, i64>>,
     pub source_grid: Arc<vidcut_project::lookup::multicam::SourceGrid>,
     pub multi_marks: Marks,
     pub multi_alone: bool,
@@ -581,13 +581,13 @@ impl Snapshot {
     }
 
     pub fn open_compound(&self) -> Option<&Compound> {
-        let id = self.source_compound.as_deref()?;
+        let id = self.source_compound?;
         let shown = self.viewer == ViewerMode::SourceClip && self.source_media.is_none();
         self.project()?.pooled_compound(id).filter(|_| shown)
     }
 
     pub fn loaded_source_timeline(&self) -> Option<&vidcut_project::model::Timeline> {
-        let id = self.source_loaded_timeline.as_deref()?;
+        let id = self.source_loaded_timeline?;
         let shown = self.last_source == ViewerMode::SourceClip
             && self.source_media.is_none()
             && self.source_compound.is_none()
@@ -604,12 +604,12 @@ impl Snapshot {
     pub fn open_timeline_clip(&self) -> Option<&TimelineSource> {
         self.source_timeline.as_ref().filter(|t| {
             self.viewer == ViewerMode::SourceClip
-                && match &t.timeline {
+                && match t.timeline {
                     Some(id) => {
                         self.source_media.is_none()
                             && self.source_compound.is_none()
                             && self.source_generator.is_none()
-                            && self.source_loaded_timeline.as_deref() == Some(id.as_str())
+                            && self.source_loaded_timeline == Some(id)
                     }
                     None => self.source_media.is_some_and(|m| t.media == Some(m)),
                 }
@@ -672,7 +672,7 @@ impl Snapshot {
         let p = self.project();
         let fps = p.map_or(Rational::new(30, 1).expect("valid"), |p| p.fps());
         let tl = self.open_source_timeline().or_else(|| {
-            let id = self.open_timeline_clip()?.timeline.as_deref()?;
+            let id = self.open_timeline_clip()?.timeline?;
             p?.find_timeline(id)
         });
         if let Some(t) = tl {
@@ -697,7 +697,7 @@ impl Snapshot {
             self.source_media,
         );
         let tl = self.open_source_timeline().or_else(|| {
-            let id = self.open_timeline_clip()?.timeline.as_deref()?;
+            let id = self.open_timeline_clip()?.timeline?;
             self.project()?.find_timeline(id)
         });
         if let (Some(p), Some(t)) = (self.project(), tl) {

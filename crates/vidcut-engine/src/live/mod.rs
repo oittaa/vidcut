@@ -37,7 +37,7 @@ use vidcut_commands::{
     Client, ClientKind, Envelope, ExportCommand, Request, Response, TimecodeDisplay, ViewerFrame,
     ViewerMode,
 };
-use vidcut_project::model::{MediaId, SheetId};
+use vidcut_project::model::{MediaId, SheetId, SheetKey, TimelineId};
 use vidcut_project::sources::Sources;
 use vidcut_project::threads::Work;
 pub use window::for_window;
@@ -86,8 +86,8 @@ struct Live {
     last_source: ViewerMode,
     source_media: Option<MediaId>,
     source_generator: Option<vidcut_bridge::SourceGenerator>,
-    source_compound: Option<String>,
-    source_loaded_timeline: Option<String>,
+    source_compound: Option<TimelineId>,
+    source_loaded_timeline: Option<TimelineId>,
     timeline_open_seq: u64,
     source_timeline: Option<vidcut_bridge::TimelineSource>,
     generator_position: i64,
@@ -98,7 +98,7 @@ struct Live {
     angle_tracks: vidcut_project::model::AngleTracks,
     multicam_grid: vidcut_project::model::MulticamGrid,
     multicam_page: u32,
-    multicam_held: Option<String>,
+    multicam_held: Option<TimelineId>,
     multi_bin: Option<String>,
     multi_position: i64,
     multi_media: Option<MediaId>,
@@ -210,8 +210,8 @@ struct Live {
     duck_kept: timeline::DuckKept,
     coloring: Option<Arc<Project>>,
     uncolored: Option<Arc<Project>>,
-    playheads: vidcut_project::lru::Lru<String, i64, PLAYHEADS_KEPT>,
-    open_timeline: Option<(PathBuf, String)>,
+    playheads: vidcut_project::lru::Lru<SheetKey, i64, PLAYHEADS_KEPT>,
+    open_timeline: Option<(PathBuf, SheetKey)>,
     heard: Option<Arc<timeline::Heard>>,
     source_cache: Option<SourceCache>,
     registers: Arc<RegistersSnapshot>,
@@ -963,8 +963,8 @@ impl Live {
             timeline: self.player.snap(TIMELINE),
             source_media: self.source_media,
             source_generator: self.source_generator.clone(),
-            source_compound: self.source_compound.clone(),
-            source_loaded_timeline: self.source_loaded_timeline.clone(),
+            source_compound: self.source_compound,
+            source_loaded_timeline: self.source_loaded_timeline,
             timeline_open_seq: self.timeline_open_seq,
             source_timeline: self.source_timeline.clone(),
             playheads: Arc::new(

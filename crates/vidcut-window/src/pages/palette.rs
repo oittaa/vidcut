@@ -834,7 +834,7 @@ impl Workspace {
             .collect()
     }
 
-    fn own_key(&self, picker: SubPicker, id: &str) -> String {
+    fn own_key(&self, picker: SubPicker, id: impl std::fmt::Display) -> String {
         let project = self.snap.project.as_ref().map(|p| p.path.display());
         picker.key(&project.map_or_else(String::new, |path| format!("{path}:{id}")))
     }
@@ -925,11 +925,11 @@ impl Workspace {
                 let Some(p) = self.project() else {
                     return Vec::new();
                 };
-                let cur_id = p.timeline().map(|c| c.id.as_str()).unwrap_or("");
+                let cur_id = p.timeline().map(|c| c.id);
                 p.timelines
                     .iter()
                     .map(|t| PaletteEntry {
-                        key: self.own_key(picker, &t.id),
+                        key: self.own_key(picker, t.id),
                         label: t.name.clone(),
                         category: "Timeline",
                         filter: PaletteFilter::Navigate,
@@ -937,7 +937,7 @@ impl Workspace {
                         kind: EntryKind::Command {
                             method: "timeline.open",
                             params: json!({ "timeline": t.id }),
-                            active: t.id == cur_id,
+                            active: Some(t.id) == cur_id,
                         },
                     })
                     .collect()
@@ -956,7 +956,7 @@ impl Workspace {
                             format!("{} ({tc})", m.name)
                         };
                         PaletteEntry {
-                            key: self.own_key(picker, &m.id.to_string()),
+                            key: self.own_key(picker, m.id),
                             label: name,
                             category: "Marker",
                             filter: PaletteFilter::Navigate,

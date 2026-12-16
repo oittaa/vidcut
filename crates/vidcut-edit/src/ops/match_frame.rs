@@ -3,15 +3,15 @@ use vidcut_project::model::MediaId;
 use vidcut_project::model::SheetId;
 use vidcut_project::model::TrackView;
 use vidcut_project::model::Tracks;
-use vidcut_project::model::{Clip, ClipId, Marks, Media, Played, Project, TrackKind};
+use vidcut_project::model::{Clip, ClipId, Marks, Media, Played, Project, TimelineId, TrackKind};
 use vidcut_project::pace::{per_frame, shown_frame};
 use vidcut_project::time::{Rational, rescale};
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Opens {
     Media(MediaId),
-    Compound(String),
-    Timeline(String),
+    Compound(TimelineId),
+    Timeline(TimelineId),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -95,8 +95,8 @@ fn compound_source(p: &Project, c: &Clip, k: Played<'_>, at: i64) -> Source {
     let mark_in = to(lo).clamp(0, end - 1);
     let mark_out = to(hi).clamp(mark_in + 1, end);
     let opens = match vidcut_project::nesting::is_nested(p, k.id()) {
-        true => Opens::Timeline(k.id().to_string()),
-        false => Opens::Compound(k.id().to_string()),
+        true => Opens::Timeline(k.id()),
+        false => Opens::Compound(k.id()),
     };
     Source {
         opens,
@@ -166,8 +166,8 @@ fn first_at(c: &Clip, hit: impl Fn(i64) -> bool) -> Option<i64> {
 }
 
 fn showing(p: &Project, tracks: &Tracks, fps: Rational, s: &Source) -> Vec<i64> {
-    let media = match &s.opens {
-        Opens::Media(id) => *id,
+    let media = match s.opens {
+        Opens::Media(id) => id,
         Opens::Compound(cid) | Opens::Timeline(cid) => {
             let Some(k) = p.played(cid) else {
                 return Vec::new();
@@ -175,7 +175,7 @@ fn showing(p: &Project, tracks: &Tracks, fps: Rational, s: &Source) -> Vec<i64> 
             let host = rescale(s.frame, k.sheet().fps, fps);
             return (ranked(tracks).into_iter())
                 .flat_map(TrackView::every_clip)
-                .filter(|c| c.compound() == Some(cid.as_str()))
+                .filter(|c| c.compound() == Some(cid))
                 .filter_map(|c| first_at(c, |x| x == host))
                 .collect();
         }

@@ -571,9 +571,9 @@ impl Live {
         let timeline = project
             .compound_path
             .is_empty()
-            .then(|| project.open_id().map(str::to_string))
+            .then(|| project.open_id())
             .flatten();
-        info.timeline = timeline.clone();
+        info.timeline = timeline;
         info.project_path = Some(project_path.clone());
         let title = info.title.clone();
         let export_ctrl = jobs::ExportControl {
@@ -718,9 +718,9 @@ impl Live {
             let cancel = Arc::new(AtomicBool::new(false));
             let params = serde_json::to_value(&picked.params).unwrap_or_default();
             let mut info = JobInfo::new(id.clone(), job.origin.name(), params);
-            let timeline = picked.project.open_id().map(str::to_string);
+            let timeline = picked.project.open_id();
             info.render = Some(picked.job);
-            info.timeline = timeline.clone();
+            info.timeline = timeline;
             info.project_path = Some(project_path.clone());
             let title = info.title.clone();
             let export_ctrl = jobs::ExportControl {
@@ -1071,10 +1071,10 @@ impl Live {
             )));
         }
         let mut snapshot = lookup::render::top(open.project());
-        if let Some(tid) = exp.timeline.as_deref()
+        if let Some(tid) = exp.timeline
             && snapshot.open_id() != Some(tid)
         {
-            vidcut_edit::ops::timelines::open(&mut snapshot, tid)?;
+            vidcut_edit::ops::timelines::open_id(&mut snapshot, tid)?;
         }
         let on_same = open.project().compound_path.is_empty()
             && open.project().open_id() == snapshot.open_id();
@@ -1192,7 +1192,7 @@ impl Live {
     pub(super) fn rendered_from(&self, job: RenderJobId) -> Option<i64> {
         let p = self.project.as_ref()?.project();
         let q = p.queue.iter().find(|q| q.id == job)?;
-        if p.open_id() != Some(q.timeline.as_str()) {
+        if p.open_id() != Some(q.timeline) {
             return None;
         }
         match q.export.range.as_ref()?.start {

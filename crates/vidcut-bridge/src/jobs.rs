@@ -10,7 +10,7 @@ use vidcut_project::export::notes::{
     AudioNote, Note, Progress, SourceNote, SpeechNote, Stage, Tried, UpscaleNote, VideoNote,
 };
 use vidcut_project::export::{Copied, Rounded};
-use vidcut_project::model::RenderJobId;
+use vidcut_project::model::{RenderJobId, TimelineId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -66,7 +66,7 @@ pub struct JobInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub render: Option<RenderJobId>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub timeline: Option<String>,
+    pub timeline: Option<TimelineId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub range: Option<(i64, i64)>,
     #[serde(default)]

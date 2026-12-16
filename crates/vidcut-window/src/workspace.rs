@@ -2452,7 +2452,7 @@ impl Workspace {
         markers.into_iter().flatten().map(|k| k.at).collect()
     }
 
-    pub(crate) fn timeline_frames(&self, id: &str) -> i64 {
+    pub(crate) fn timeline_frames(&self, id: vidcut_project::model::TimelineId) -> i64 {
         self.project()
             .and_then(|p| {
                 p.timeline_contents()
@@ -3093,6 +3093,7 @@ pub(crate) fn follow_selection(
 mod tests {
     use super::super::timeline::FollowKey;
     use super::{ClipId, decoding, follow_selection, vidcut_command};
+    use vidcut_project::model::TimelineId;
 
     #[test]
     fn a_command_for_a_project_with_a_space_quotes_both() {
@@ -3123,7 +3124,7 @@ mod tests {
     #[test]
     fn follow_selection_skips_while_trimming_and_holds_until_change() {
         let key = |at, clip: Option<u64>| FollowKey {
-            timeline: Some("t1".into()),
+            timeline: Some(TimelineId::new(1)),
             compound_depth: 0,
             at,
             clip: clip.map(ClipId::new),
@@ -3141,19 +3142,19 @@ mod tests {
 
     #[test]
     fn follow_selection_updates_on_timeline_switch_or_top_clip_change_at_same_frame() {
-        let key = |tl: &str, at, clip: Option<u64>| FollowKey {
-            timeline: Some(tl.into()),
+        let key = |tl: u64, at, clip: Option<u64>| FollowKey {
+            timeline: Some(TimelineId::new(tl)),
             compound_depth: 0,
             at,
             clip: clip.map(ClipId::new),
         };
-        let (held, clips) = follow_selection(None, key("t1", 10, Some(1)), false);
+        let (held, clips) = follow_selection(None, key(1, 10, Some(1)), false);
         assert_eq!(clips, Some(vec![ClipId::new(1)]));
-        let (held, clips) = follow_selection(held.as_ref(), key("t1", 10, Some(1)), false);
+        let (held, clips) = follow_selection(held.as_ref(), key(1, 10, Some(1)), false);
         assert_eq!(clips, None);
-        let (held, clips) = follow_selection(held.as_ref(), key("t1", 10, Some(2)), false);
+        let (held, clips) = follow_selection(held.as_ref(), key(1, 10, Some(2)), false);
         assert_eq!(clips, Some(vec![ClipId::new(2)]));
-        let (_, clips) = follow_selection(held.as_ref(), key("t2", 10, Some(2)), false);
+        let (_, clips) = follow_selection(held.as_ref(), key(2, 10, Some(2)), false);
         assert_eq!(clips, Some(vec![ClipId::new(2)]));
     }
 }

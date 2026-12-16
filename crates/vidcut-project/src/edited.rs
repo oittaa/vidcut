@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::model::{
-    Clip, ClipId, CompoundTarget, Contents, Edited, OpenCompound, Project, SheetId,
+    Clip, ClipId, CompoundTarget, Contents, Edited, OpenCompound, Project, SheetId, TimelineId,
     TimelineSettings, Tracks,
 };
 use crate::time::Rational;
@@ -21,13 +21,13 @@ pub struct EditedClip<'a> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Of<'a> {
-    Timeline(&'a str),
-    Compound(&'a str),
+pub enum Of {
+    Timeline(TimelineId),
+    Compound(TimelineId),
 }
 
-impl<'a> Of<'a> {
-    pub fn id(self) -> &'a str {
+impl Of {
+    pub fn id(self) -> TimelineId {
         match self {
             Self::Timeline(id) | Self::Compound(id) => id,
         }
@@ -35,15 +35,15 @@ impl<'a> Of<'a> {
 
     pub fn sheet_id(self) -> SheetId {
         match self {
-            Self::Timeline(id) => SheetId::Timeline(id.to_string()),
-            Self::Compound(id) => SheetId::Compound(id.to_string()),
+            Self::Timeline(id) => SheetId::Timeline(id),
+            Self::Compound(id) => SheetId::Compound(id),
         }
     }
 }
 
 impl SheetId {
-    pub fn of(&self) -> Option<Of<'_>> {
-        match self {
+    pub fn of(&self) -> Option<Of> {
+        match *self {
             Self::Draft => None,
             Self::Timeline(id) => Some(Of::Timeline(id)),
             Self::Compound(id) => Some(Of::Compound(id)),
@@ -51,12 +51,12 @@ impl SheetId {
     }
 }
 
-pub fn contents(p: &Project) -> impl Iterator<Item = (Held, Option<Of<'_>>, Contents<'_>)> {
+pub fn contents(p: &Project) -> impl Iterator<Item = (Held, Option<Of>, Contents<'_>)> {
     let timelines = p.timelines.iter().enumerate();
     let compounds = p.compounds.iter().enumerate();
     std::iter::once((Held::Draft, None, p.draft.contents()))
-        .chain(timelines.map(|(i, t)| (Held::Timeline(i), Some(Of::Timeline(&t.id)), t.contents())))
-        .chain(compounds.map(|(i, k)| (Held::Compound(i), Some(Of::Compound(&k.id)), k.contents())))
+        .chain(timelines.map(|(i, t)| (Held::Timeline(i), Some(Of::Timeline(t.id)), t.contents())))
+        .chain(compounds.map(|(i, k)| (Held::Compound(i), Some(Of::Compound(k.id)), k.contents())))
 }
 
 pub fn tracks(p: &Project) -> impl Iterator<Item = (Held, &Tracks)> {
@@ -74,19 +74,17 @@ pub fn each_closed(p: &Project, sheet_id: &SheetId, mut see: impl FnMut(&Project
     }
     let mut q = p.clone();
     for s in &closed {
-        match s {
+        match *s {
             SheetId::Draft => q.compound_path.clear(),
             SheetId::Timeline(id) => {
                 q.compound_path.clear();
-                q.recent.retain(|r| r != id);
-                q.recent.insert(0, id.clone());
+                q.recent.retain(|&r| r != id);
+                q.recent.insert(0, id);
             }
             SheetId::Compound(id) => {
                 q.compound_path = vec![OpenCompound {
-                    compound: id.clone(),
-                    target: CompoundTarget::Pooled {
-                        compound: id.clone(),
-                    },
+                    compound: id,
+                    target: CompoundTarget::Pooled { compound: id },
                 }];
             }
         }
@@ -115,7 +113,7 @@ pub fn clip(p: &Project, id: ClipId) -> Option<&Clip> {
 }
 
 pub fn clips<'a>(before: &'a Project, after: &'a Project) -> Vec<EditedClip<'a>> {
-    let old: HashMap<Option<Of<'_>>, &Tracks> =
+    let old: HashMap<Option<Of>, &Tracks> =
         contents(before).map(|(_, of, s)| (of, s.tracks)).collect();
     let mut out = Vec::new();
     for (held, of, Contents { tracks, .. }) in contents(after) {

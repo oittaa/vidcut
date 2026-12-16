@@ -7,7 +7,7 @@ pub(crate) struct ExportControl {
     pub(crate) render: Arc<vidcut_media::control::RenderControl>,
     pub(crate) latest_project: Arc<Mutex<Option<vidcut_project::Project>>>,
     pub(crate) project_path: PathBuf,
-    pub(crate) timeline: Option<String>,
+    pub(crate) timeline: Option<vidcut_project::model::TimelineId>,
 }
 
 pub(crate) struct JobControl {

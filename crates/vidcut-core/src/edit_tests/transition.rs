@@ -341,7 +341,7 @@ fn c2_compound() -> vidcut_project::model::Project {
     let cid = p.alloc_compound_id();
     let (fps, drop_frame) = (p.fps(), p.counts_drop_frame());
     p.compounds.push(vidcut_project::model::Compound {
-        id: cid.clone(),
+        id: cid,
         name: "Compound Clip 1".into(),
         bin: String::new(),
         removed: false,

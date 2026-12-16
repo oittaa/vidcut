@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
-use vidcut_project::model::SheetId;
+use vidcut_project::model::{SheetId, SheetKey};
 
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, pos2,
@@ -74,7 +74,7 @@ pub(super) struct Assets<'a> {
     pub(super) transcribed: &'a HashSet<MediaId>,
     pub(super) pool: &'a MediaPool,
     pub(super) titles: &'a Thumbs,
-    pub(super) sheet: &'a str,
+    pub(super) sheet: Option<&'a SheetKey>,
     pub(super) keys: &'a [(ClipId, i64)],
     pub(super) audio_trim: Option<&'a HashSet<ClipId>>,
     pub(super) sync: bool,

@@ -3,7 +3,9 @@ use vidcut_project::model::SheetId;
 
 use vidcut_commands::{ClipRef, HolderRef};
 use vidcut_project::lookup;
-use vidcut_project::model::{ClipId, Compound, GeneratorKind, MarkerId, Media, Project};
+use vidcut_project::model::{
+    ClipId, Compound, GeneratorKind, MarkerId, Media, Project, TimelineId,
+};
 use vidcut_project::time::{DurationSpec, Keyword, RangeSpec, TimeSpec};
 
 mod set;
@@ -1652,7 +1654,10 @@ impl Words<'_> {
         let name = |id: &String| {
             let p = self.project;
             (p.and_then(|p| media_named(p, id)).map(|m| m.name.clone()))
-                .or_else(|| p.and_then(|p| p.find_timeline(id)).map(|t| t.name.clone()))
+                .or_else(|| {
+                    let t = p.zip(id.parse().ok()).and_then(|(p, t)| p.find_timeline(t));
+                    t.map(|t| t.name.clone())
+                })
                 .unwrap_or_else(|| id.clone())
         };
         match ids.len() {
@@ -1675,7 +1680,7 @@ impl Words<'_> {
                 .and_then(|p| {
                     lookup::timelines::find(p, id)
                         .ok()
-                        .and_then(|t| p.find_timeline(&t).map(|t| t.name.clone()))
+                        .and_then(|t| p.find_timeline(t).map(|t| t.name.clone()))
                 })
                 .unwrap_or_else(|| id.clone())
         };
@@ -1897,7 +1902,7 @@ impl Words<'_> {
         let p = self.project?;
         let id =
             vidcut_edit::ops::compound::pooled_id(p, self.params["compound"].as_str()?).ok()?;
-        p.pooled_compound(&id)
+        p.pooled_compound(id)
     }
 
     fn source_name(&self) -> String {
@@ -1905,12 +1910,13 @@ impl Words<'_> {
             return vidcut_project::model::Clip::ADJUSTMENT_CLIP.to_string();
         }
         if let Some(q) = self.params["timeline"].as_str() {
+            let id = q.parse::<TimelineId>().ok();
             return self
                 .project
                 .and_then(|p| {
                     p.timelines
                         .iter()
-                        .find(|t| t.id == q || t.name.eq_ignore_ascii_case(q))
+                        .find(|t| Some(t.id) == id || t.name.eq_ignore_ascii_case(q))
                 })
                 .map_or_else(|| q.to_string(), |t| t.name.clone());
         }
@@ -2189,7 +2195,7 @@ mod tests {
     fn media_marks_describe_names_timeline_target() {
         let mut p = Project::new(Settings::default());
         let tl = p.new_timeline("Source Cut".into(), String::new());
-        let id = tl.id.clone();
+        let id = tl.id;
         p.add_timeline(tl);
 
         assert_eq!(

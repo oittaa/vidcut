@@ -24,7 +24,7 @@ use eframe::egui::{
 use serde::Deserialize;
 use serde_json::json;
 use vidcut_commands::{Page, PoolMode, PoolSort, ViewerMode};
-use vidcut_project::model::{Compound, CompoundTarget, Media, MediaId, Project};
+use vidcut_project::model::{Compound, CompoundTarget, Media, MediaId, Project, TimelineId};
 use vidcut_project::shortcuts::Action;
 
 use super::workspace::{Workspace, dim, fit};
@@ -37,7 +37,7 @@ use vidcut_project::lookup;
 #[derive(Clone)]
 pub(crate) enum PoolHover {
     Media(MediaId, i64),
-    Timeline(String, i64),
+    Timeline(TimelineId, i64),
 }
 
 #[derive(Default)]
@@ -112,7 +112,7 @@ const NO_VALUE: &str = "---";
 
 type UsageCache = (
     Arc<Project>,
-    String,
+    Option<TimelineId>,
     Arc<std::collections::HashMap<MediaId, usize>>,
 );
 
@@ -120,8 +120,8 @@ type UsageCache = (
 pub(super) struct BinsUi {
     pub(super) targets: Vec<(Rect, String)>,
     pub(super) area: Option<Rect>,
-    pub(super) selected_timelines: Vec<String>,
-    pub(super) selected_compounds: Vec<String>,
+    pub(super) selected_timelines: Vec<TimelineId>,
+    pub(super) selected_compounds: Vec<TimelineId>,
     order: Vec<MediaId>,
     open: Vec<MediaId>,
     rename: Option<Rename>,
@@ -170,15 +170,15 @@ impl BinsUi {
         sheet_id: &SheetId,
         project: &Arc<Project>,
     ) -> Arc<std::collections::HashMap<MediaId, usize>> {
-        let tl_id = project.timeline().map_or("", |t| t.id.as_str());
+        let tl_id = project.timeline().map(|t| t.id);
         if let Some((cached_p, cached_tl, counts)) = &self.usage
             && Arc::ptr_eq(cached_p, project)
-            && cached_tl == tl_id
+            && *cached_tl == tl_id
         {
             return Arc::clone(counts);
         }
         let counts = Arc::new(media_usage(project, sheet_id));
-        self.usage = Some((project.clone(), tl_id.to_string(), Arc::clone(&counts)));
+        self.usage = Some((project.clone(), tl_id, Arc::clone(&counts)));
         counts
     }
 }
@@ -990,8 +990,8 @@ impl Workspace {
         if shown.is_empty() {
             return false;
         }
-        let open_id = match p.compound_path.first().map(|c| &c.target) {
-            Some(CompoundTarget::Pooled { compound }) => Some(compound.as_str()),
+        let open_id = match p.compound_path.first().map(|c| c.target) {
+            Some(CompoundTarget::Pooled { compound }) => Some(compound),
             _ => None,
         };
         let mut on_name = false;
@@ -1006,7 +1006,7 @@ impl Workspace {
                     self.compound_name_field(ui, k);
                     continue;
                 }
-                let on = open_id == Some(k.id.as_str());
+                let on = open_id == Some(k.id);
                 let frames = p.compound_frames(k);
                 let length = p.length_timecode(frames);
                 let label = match k.multicam {
@@ -1030,15 +1030,15 @@ impl Workspace {
                             .bins
                             .selected_compounds
                             .iter()
-                            .position(|x| x == &k.id)
+                            .position(|x| *x == k.id)
                         {
                             self.pool.bins.selected_compounds.remove(i);
                         } else {
-                            self.pool.bins.selected_compounds.push(k.id.clone());
+                            self.pool.bins.selected_compounds.push(k.id);
                         }
                     } else {
                         self.pool.bins.selected_timelines.clear();
-                        self.pool.bins.selected_compounds = vec![k.id.clone()];
+                        self.pool.bins.selected_compounds = vec![k.id];
                         self.pool.compound_name_clicked(ui, k, frame);
                     }
                 }
@@ -1053,7 +1053,7 @@ impl Workspace {
                     let (a, b) =
                         lookup::compound::host_span(p, k, lookup::compound::marked(p, sheet_id, k));
                     self.timeline
-                        .start_compound_drag((&k.id, false), &k.name, b - a, press);
+                        .start_compound_drag((k.id, false), &k.name, b - a, press);
                 }
                 r.context_menu(|ui| {
                     if ui.button("Open in Viewer").clicked() {
@@ -1066,7 +1066,7 @@ impl Workspace {
                     }
                     if ui.button("Create Timeline Using Selected Clips…").clicked() {
                         let clips = self
-                            .selected_timeline_sources(Some(timelines::Clicked::Compound(&k.id)));
+                            .selected_timeline_sources(Some(timelines::Clicked::Compound(k.id)));
                         self.open_new_timeline_with(sheet_id, clips);
                         ui.close();
                     }
@@ -1100,7 +1100,7 @@ impl Workspace {
                             drop,
                         );
                         self.pool.compound_tc = Some(crate::pool::compound::CompoundStartTc::new(
-                            &k.id,
+                            k.id,
                             &k.name,
                             tc,
                             k.sheet.fps,
@@ -2998,7 +2998,7 @@ impl Workspace {
                             .zip(self.snap.open_source_timeline())
                             .map(|(p, t)| {
                                 let len = p
-                                    .played(&t.id)
+                                    .played(t.id)
                                     .map(|k| {
                                         let (a, b) = lookup::nested::span(k);
                                         let (a, b) = lookup::compound::host_span(p, k, (a, b));
@@ -3159,7 +3159,7 @@ impl PoolUi {
         self.new_compound = Some(compound);
     }
 
-    pub(crate) fn rename_timeline(&mut self, id: String, name: String) {
+    pub(crate) fn rename_timeline(&mut self, id: TimelineId, name: String) {
         self.timelines.start_rename(id, name);
     }
 
@@ -3194,13 +3194,13 @@ impl crate::pool::PoolUi {
         if again {
             self.compound_click = None;
             self.compound_rename = Some(crate::pool::compound::CompoundRename {
-                id: k.id.clone(),
+                id: k.id,
                 text: k.name.clone(),
                 focus: true,
             });
         } else {
             self.compound_click = Some(crate::pool::compound::CompoundClick {
-                id: k.id.clone(),
+                id: k.id,
                 at: now,
                 frame,
             });

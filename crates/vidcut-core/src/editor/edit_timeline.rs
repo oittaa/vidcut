@@ -281,7 +281,7 @@ pub(super) fn try_edit(
                 routed(src, sources.iter().map(|(s, _)| s))?;
                 let mut landed = Vec::with_capacity(sources.len());
                 for (s, own) in &sources {
-                    let marks = match s.compound.as_deref().and_then(|id| p.source_compound(id)) {
+                    let marks = match s.compound.and_then(|id| p.source_compound(id)) {
                         Some(k) => Some(k.contents().marks),
                         None => s.media.and_then(|id| p.media(id)).map(|m| &m.marks),
                     };

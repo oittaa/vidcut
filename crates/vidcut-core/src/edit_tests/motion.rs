@@ -1,6 +1,6 @@
 use serde::Deserialize;
 use std::sync::Arc;
-use vidcut_project::model::{ClipId, MotionPath, PathSample};
+use vidcut_project::model::{ClipId, MotionPath, PathSample, TimelineId};
 
 fn sample(frame: i64, center: [f64; 2]) -> PathSample {
     PathSample {
@@ -590,7 +590,7 @@ fn timeline_duplicate_remaps_follow_clip_ids() {
         "method": "timeline.duplicate",
         "params": {}
     }));
-    let tid = dup.result["id"].as_str().unwrap();
+    let tid: TimelineId = dup.result["id"].as_str().unwrap().parse().unwrap();
     let copy = f.editor.project().whole_timeline(tid).unwrap();
     let mut video = copy
         .sheet

@@ -9,7 +9,7 @@ pub fn top(p: &Project) -> Project {
 
 pub fn source(p: &Project, job: &RenderJob) -> Result<Project> {
     let mut q = top(p);
-    q.open_timeline(&job.timeline)
+    q.open_timeline(job.timeline)
         .map_err(|_| Error::not_found(format!("no timeline {} for {}", job.timeline, job.id)))?;
     Ok(q)
 }

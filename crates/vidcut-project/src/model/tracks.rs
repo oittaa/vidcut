@@ -10,7 +10,7 @@ use crate::shared::SharedVec;
 
 use super::clip_table::{Changed, ClipNo, ClipTable, OnRow, RowNo};
 use super::sequence::{self, Sequence};
-use super::{Clip, ClipId, ClipMut, Inside, Marker, MarkerId, Placed, Track};
+use super::{Clip, ClipId, ClipMut, Inside, Marker, MarkerId, Placed, TimelineId, Track};
 
 #[derive(Debug, Clone)]
 pub struct Order {
@@ -590,11 +590,11 @@ impl Tracks {
         self.len() == other.len() && self.heads.iter().zip(other.heads.iter()).all(same)
     }
 
-    pub(crate) fn compound_ends(&self) -> Vec<(&str, i64)> {
+    pub(crate) fn compound_ends(&self) -> Vec<(TimelineId, i64)> {
         self.table.compound_ends()
     }
 
-    pub fn compounds_held(&self) -> impl Iterator<Item = &str> {
+    pub fn compounds_held(&self) -> impl Iterator<Item = TimelineId> {
         self.compound_ends().into_iter().map(|(id, _)| id)
     }
 

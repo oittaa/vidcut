@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use vidcut_project::model::MediaId;
 use vidcut_project::model::SheetId;
+use vidcut_project::model::TimelineId;
 
 use vidcut_project::conform::{self, Rates};
 use vidcut_project::error::Result;
@@ -330,12 +331,12 @@ pub(super) fn whole<'a>(nest: Option<&'a Nest>, c: &'a Clip) -> &'a Clip {
     nest.and_then(|n| n.flat.as_deref()).unwrap_or(c)
 }
 
-pub(super) fn hollow(p: &Project, c: &Clip, hollows: &HashMap<String, String>) -> Clip {
+pub(super) fn hollow(p: &Project, c: &Clip, hollows: &HashMap<TimelineId, TimelineId>) -> Clip {
     let mut hollow = c.clone();
     if let Some(id) = hollow.compound_mut()
-        && let Some(h) = hollows.get(id.as_str())
+        && let Some(&h) = hollows.get(id)
     {
-        id.clone_from(h);
+        *id = h;
     }
     let mode = mode_at(p, c, c.end() - 1);
     if mode != CompositeMode::Normal {
@@ -365,11 +366,7 @@ pub(super) fn offline(p: &Project, sheet_id: &SheetId) -> Option<Project> {
     let mut out = p.clone();
     let open = sheet_id.compound();
     slated(out.tracks_mut(sheet_id), &gone);
-    for k in out
-        .compounds
-        .iter_mut()
-        .filter(|k| Some(k.id.as_str()) != open)
-    {
+    for k in out.compounds.iter_mut().filter(|k| Some(k.id) != open) {
         slated(&mut k.sheet.tracks, &gone);
     }
     Some(out)
@@ -385,11 +382,7 @@ pub(super) fn grouped(p: &Project, sheet_id: &SheetId) -> Option<Project> {
     let mut out = p.clone();
     let open = sheet_id.compound();
     joined(p, out.tracks_mut(sheet_id), p.fps());
-    for k in out
-        .compounds
-        .iter_mut()
-        .filter(|k| Some(k.id.as_str()) != open)
-    {
+    for k in out.compounds.iter_mut().filter(|k| Some(k.id) != open) {
         joined(p, &mut k.sheet.tracks, k.sheet.fps);
     }
     Some(out)
@@ -442,7 +435,7 @@ pub(super) fn expanded(p: &Project, sheet_id: &SheetId) -> Option<(Project, With
     let host_fps = out.fps();
     let mut compounds = std::mem::take(&mut out.compounds);
     let open = sheet_id.compound();
-    for k in compounds.iter_mut().filter(|k| Some(k.id.as_str()) != open) {
+    for k in compounds.iter_mut().filter(|k| Some(k.id) != open) {
         let rates = Rates::new(k.sheet.fps, host_fps);
         conform::played(p, &mut k.sheet.tracks, rates);
         if let Some(r) = rates {
@@ -458,7 +451,7 @@ pub(super) fn expanded(p: &Project, sheet_id: &SheetId) -> Option<(Project, With
         .filter(|k| !k.sheet.tracks.is_empty())
         .map(|k| {
             (
-                k.id.clone(),
+                k.id,
                 k.sheet.fps,
                 k.sheet.drop_frame,
                 k.sheet.start_tc,
@@ -469,11 +462,11 @@ pub(super) fn expanded(p: &Project, sheet_id: &SheetId) -> Option<(Project, With
     for (cid, fps, drop_frame, start_tc, frames) in existing {
         let hid = out.alloc_compound_id();
         out.compounds.push(Compound {
-            id: hid.clone(),
+            id: hid,
             name: String::new(),
             bin: String::new(),
             removed: true,
-            sequence_id: hid.clone(),
+            sequence_id: hid.to_string(),
             frames,
             sheet: Sheet::new(fps, drop_frame, start_tc, Tracks::default()),
             kept_otio: None,

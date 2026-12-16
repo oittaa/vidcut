@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use vidcut_commands::PoolMode;
 use vidcut_project::Project;
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{MediaId, TimelineSettings, TrackKind};
+use vidcut_project::model::{MediaId, TimelineId, TimelineSettings, TrackKind};
 use vidcut_project::time::format_timecode;
 
 use crate::dialogs::project::Format;
@@ -20,13 +20,13 @@ const STRIP_HEADER: f32 = 20.0;
 const STRIP_BODY: f32 = 54.0;
 
 #[derive(Clone, Copy)]
-pub(crate) enum Clicked<'a> {
-    Timeline(&'a str),
-    Compound(&'a str),
+pub(crate) enum Clicked {
+    Timeline(TimelineId),
+    Compound(TimelineId),
     Media(MediaId),
 }
 
-impl Clicked<'_> {
+impl Clicked {
     fn source(self) -> Value {
         match self {
             Clicked::Timeline(id) => json!({ "timeline": id }),
@@ -48,7 +48,7 @@ struct NewTimeline {
 }
 
 struct EditTimeline {
-    id: String,
+    id: TimelineId,
     use_project: bool,
     format: Format,
     offline_ref: Option<MediaId>,
@@ -59,28 +59,28 @@ struct EditTimeline {
 pub(super) struct TimelinesUi {
     new: Option<NewTimeline>,
     settings: Option<EditTimeline>,
-    rename: Option<(String, String)>,
-    delete: Option<String>,
+    rename: Option<(TimelineId, String)>,
+    delete: Option<TimelineId>,
 }
 
 impl TimelinesUi {
-    pub(super) fn start_rename(&mut self, id: String, name: String) {
+    pub(super) fn start_rename(&mut self, id: TimelineId, name: String) {
         self.rename = Some((id, name));
     }
 }
 
-fn has_clips(p: &Project, id: &str) -> bool {
+fn has_clips(p: &Project, id: TimelineId) -> bool {
     p.timeline_contents()
         .any(|(t, s)| t.id == id && s.tracks.has_clips())
 }
 
-fn length_frames(p: &Project, id: &str) -> i64 {
+fn length_frames(p: &Project, id: TimelineId) -> i64 {
     p.timeline_contents()
         .find(|(t, _)| t.id == id)
         .map_or(0, |(_, s)| s.end())
 }
 
-fn length(p: &Project, id: &str) -> String {
+fn length(p: &Project, id: TimelineId) -> String {
     let Some((t, s)) = p.timeline_contents().find(|(t, _)| t.id == id) else {
         return String::new();
     };
@@ -89,7 +89,7 @@ fn length(p: &Project, id: &str) -> String {
     format_timecode(frames, f.fps, 0, f.counts_drop_frame())
 }
 
-fn name_of(p: &Project, id: &str) -> Option<String> {
+fn name_of(p: &Project, id: TimelineId) -> Option<String> {
     let t = p.timelines.iter().find(|t| t.id == id)?;
     Some(t.name.clone())
 }
@@ -121,17 +121,13 @@ impl Workspace {
         });
     }
 
-    pub(super) fn selected_timeline_sources(&self, clicked: Option<Clicked<'_>>) -> Vec<Value> {
+    pub(super) fn selected_timeline_sources(&self, clicked: Option<Clicked>) -> Vec<Value> {
         let Some(p) = self.project() else {
             return Vec::new();
         };
         let in_selection = match clicked {
-            Some(Clicked::Timeline(id)) => {
-                self.pool.bins.selected_timelines.iter().any(|x| x == id)
-            }
-            Some(Clicked::Compound(id)) => {
-                self.pool.bins.selected_compounds.iter().any(|x| x == id)
-            }
+            Some(Clicked::Timeline(id)) => self.pool.bins.selected_timelines.contains(&id),
+            Some(Clicked::Compound(id)) => self.pool.bins.selected_compounds.contains(&id),
             Some(Clicked::Media(id)) => self.snap.selection.media.contains(&id),
             None => true,
         };
@@ -145,7 +141,7 @@ impl Workspace {
             true => t.bin == bin,
             false => t.name.to_lowercase().contains(&needle),
         }) {
-            if self.pool.bins.selected_timelines.iter().any(|x| x == &t.id) {
+            if self.pool.bins.selected_timelines.contains(&t.id) {
                 out.push(json!({ "timeline": t.id }));
             }
         }
@@ -153,7 +149,7 @@ impl Workspace {
             true => k.bin == bin,
             false => k.name.to_lowercase().contains(&needle),
         }) {
-            if self.pool.bins.selected_compounds.iter().any(|x| x == &k.id) {
+            if self.pool.bins.selected_compounds.contains(&k.id) {
                 out.push(json!({ "compound": k.id }));
             }
         }
@@ -182,18 +178,18 @@ impl Workspace {
         out
     }
 
-    pub(super) fn open_timeline_settings(&mut self, id: &str) {
+    pub(super) fn open_timeline_settings(&mut self, id: TimelineId) {
         let Some(p) = self.project() else { return };
         let Some(t) = p.timelines.iter().find(|t| t.id == id) else {
             return;
         };
         let own = t.format(&p.settings);
-        let sheet_id = &SheetId::Timeline(id.to_string());
+        let sheet_id = &SheetId::Timeline(id);
         let format = Format::of_timeline(p, sheet_id, own, Some(t.sheet.start_tc));
         let use_project = t.own.is_none();
         let offline_ref = t.offline_ref.as_ref().map(|r| r.media);
         self.pool.timelines.settings = Some(EditTimeline {
-            id: id.to_string(),
+            id,
             use_project,
             format: format.clone(),
             offline_ref,
@@ -201,7 +197,7 @@ impl Workspace {
         });
     }
 
-    pub(super) fn timeline_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, id: &str) {
+    pub(super) fn timeline_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, id: TimelineId) {
         let Some(name) = self.project().and_then(|p| name_of(p, id)) else {
             return;
         };
@@ -240,7 +236,7 @@ impl Workspace {
             ui.close();
         }
         if ui.button("Rename…").clicked() {
-            self.pool.timelines.rename = Some((id.to_string(), name));
+            self.pool.timelines.rename = Some((id, name));
             ui.close();
         }
         if ui.button("Timeline Settings…").clicked() {
@@ -249,7 +245,7 @@ impl Workspace {
         }
         ui.separator();
         if ui.button("Delete Timeline…").clicked() {
-            self.pool.timelines.delete = Some(id.to_string());
+            self.pool.timelines.delete = Some(id);
             ui.close();
         }
     }
@@ -262,46 +258,42 @@ impl Workspace {
         bin: &str,
     ) -> bool {
         let needle = self.pool.search.to_lowercase();
-        let shown: Vec<(String, String)> = (p.timelines.iter())
+        let shown: Vec<(TimelineId, String)> = (p.timelines.iter())
             .filter(|t| match needle.is_empty() {
                 true => t.bin == bin,
                 false => t.name.to_lowercase().contains(&needle),
             })
-            .map(|t| (t.id.clone(), t.name.clone()))
+            .map(|t| (t.id, t.name.clone()))
             .collect();
         if shown.is_empty() {
             return false;
         }
-        let open = p.open_id().map(str::to_string);
-        let highlighted = self.timeline.stacked().highlighted_timeline.clone();
+        let open = p.open_id();
+        let highlighted = self.timeline.stacked().highlighted_timeline;
         let stacked = self.stacked_active();
-        let active_tab = self
-            .timeline
-            .stacked()
-            .active_timeline()
-            .map(str::to_string);
+        let active_tab = self.timeline.stacked().active_timeline();
         if self.snap.pool.view == PoolMode::Filmstrip {
             for (id, name) in shown {
-                let on = open.as_deref() == Some(id.as_str())
+                let on = open == Some(id)
                     && p.compound_path.is_empty()
-                    && (!stacked || active_tab.as_deref() == Some(id.as_str()));
-                let lit = highlighted.as_deref() == Some(id.as_str());
-                self.timeline_filmstrip(ui, p, sheet_id, &id, &name, on, lit);
+                    && (!stacked || active_tab == Some(id));
+                let lit = highlighted == Some(id);
+                self.timeline_filmstrip(ui, p, sheet_id, id, &name, on, lit);
             }
             ui.separator();
             return true;
         }
         ui.horizontal_wrapped(|ui| {
             for (id, name) in shown {
-                let on = open.as_deref() == Some(id.as_str())
+                let on = open == Some(id)
                     && p.compound_path.is_empty()
-                    && (!stacked || active_tab.as_deref() == Some(id.as_str()));
-                let lit = highlighted.as_deref() == Some(id.as_str());
+                    && (!stacked || active_tab == Some(id));
+                let lit = highlighted == Some(id);
                 let picked = self.pool.bins.selected_timelines.contains(&id);
                 let text = format!(
                     "{}  {name}  {}",
                     egui_phosphor::regular::FILM_STRIP,
-                    length(p, &id)
+                    length(p, id)
                 );
                 let label = if lit {
                     RichText::new(text)
@@ -317,21 +309,21 @@ impl Workspace {
                     if lit {
                         self.timeline.unhighlight();
                     }
-                    self.pool.click_pool_timeline(ui, &id);
+                    self.pool.click_pool_timeline(ui, id);
                 }
                 if r.double_clicked() && !on {
                     self.timeline.unhighlight();
-                    self.open_timeline_from_ui(&id);
+                    self.open_timeline_from_ui(id);
                 }
                 if r.drag_started()
                     && let Some(press) = r.ctx.input(|i| i.pointer.press_origin())
                 {
-                    let len = lookup::nested::placeable(p, &id)
-                        .unwrap_or_else(|_| length_frames(p, &id).max(1));
+                    let len = lookup::nested::placeable(p, id)
+                        .unwrap_or_else(|_| length_frames(p, id).max(1));
                     self.timeline
-                        .start_compound_drag((&id, true), &name, len, press);
+                        .start_compound_drag((id, true), &name, len, press);
                 }
-                r.context_menu(|ui| self.timeline_menu(sheet_id, ui, &id));
+                r.context_menu(|ui| self.timeline_menu(sheet_id, ui, id));
             }
         });
         ui.separator();
@@ -344,7 +336,7 @@ impl Workspace {
         ui: &mut egui::Ui,
         p: &Project,
         sheet_id: &SheetId,
-        id: &str,
+        id: TimelineId,
         name: &str,
         on: bool,
         lit: bool,
@@ -365,7 +357,7 @@ impl Workspace {
                 .clamp(0.0, (frames - 1).max(0) as f64) as i64
         });
         if let Some(f) = hovered_frame {
-            self.pool.hover = Some(PoolHover::Timeline(id.to_string(), f));
+            self.pool.hover = Some(PoolHover::Timeline(id, f));
         }
         let painter = ui.painter_at(rect);
         let c = theme::colors();
@@ -433,7 +425,7 @@ impl Workspace {
                 );
             }
         }
-        let picked = self.pool.bins.selected_timelines.iter().any(|x| x == id);
+        let picked = self.pool.bins.selected_timelines.contains(&id);
         if on || lit || picked {
             let color = match lit {
                 true => crate::timeline::stacked::ACTIVE_ORANGE,
@@ -474,27 +466,21 @@ impl Workspace {
         let Some(p) = self.project() else {
             return ui.label(shown("Timeline".into()));
         };
-        let open = p.open_id().map(str::to_string);
-        let recent: Vec<(String, String)> = (p.recent.iter())
+        let open = p.open_id();
+        let recent: Vec<(TimelineId, String)> = (p.recent.iter())
             .take(lookup::timelines::RECENT_SHOWN)
-            .filter_map(|id| Some((id.clone(), name_of(p, id)?)))
+            .filter_map(|&id| Some((id, name_of(p, id)?)))
             .collect();
         let title = timeline_title(p);
         let stacked = self.stacked_active();
-        let active_tab = self
-            .timeline
-            .stacked()
-            .active_timeline()
-            .map(str::to_string);
+        let active_tab = self.timeline.stacked().active_timeline();
         let compound_empty = p.compound_path.is_empty();
         ui.menu_button(shown(title), |ui| {
             for (id, name) in recent {
-                let on = open.as_deref() == Some(id.as_str())
-                    && compound_empty
-                    && (!stacked || active_tab.as_deref() == Some(id.as_str()));
+                let on = open == Some(id) && compound_empty && (!stacked || active_tab == Some(id));
                 if ui.selectable_label(on, name).clicked() {
                     if !on {
-                        self.open_timeline_from_ui(&id);
+                        self.open_timeline_from_ui(id);
                     }
                     ui.close();
                 }
@@ -571,10 +557,10 @@ impl Workspace {
             return;
         };
         let Some(p) = self.project() else { return };
-        let Some(name) = name_of(p, &e.id) else {
+        let Some(name) = name_of(p, e.id) else {
             return;
         };
-        let locked = has_clips(p, &e.id);
+        let locked = has_clips(p, e.id);
         let (mut open, mut apply, mut cancel) = (true, None, false);
         dialog::window(ctx, "Timeline Settings", &mut open, |ui| {
             ui.label(RichText::new(&name).strong());
@@ -584,7 +570,7 @@ impl Workspace {
                 .changed()
             {
                 let project = TimelineSettings::of(&p.settings);
-                let sheet_id = &SheetId::Timeline(e.id.clone());
+                let sheet_id = &SheetId::Timeline(e.id);
                 e.format = Format::of_timeline(p, sheet_id, project, None).with_start_of(&e.format);
             }
             ui.add_enabled_ui(!e.use_project, |ui| {
@@ -661,7 +647,7 @@ impl Workspace {
         let Some(id) = self.pool.timelines.delete.take() else {
             return;
         };
-        let Some(name) = self.project().and_then(|p| name_of(p, &id)) else {
+        let Some(name) = self.project().and_then(|p| name_of(p, id)) else {
             return;
         };
         let (mut open, mut delete, mut cancel) = (true, false, false);
@@ -704,16 +690,16 @@ fn changes(e: &EditTimeline) -> Value {
 }
 
 impl crate::pool::PoolUi {
-    fn click_pool_timeline(&mut self, ui: &egui::Ui, id: &str) {
+    fn click_pool_timeline(&mut self, ui: &egui::Ui, id: TimelineId) {
         if ui.input(|i| i.modifiers.command) {
-            if let Some(i) = self.bins.selected_timelines.iter().position(|x| x == id) {
+            if let Some(i) = self.bins.selected_timelines.iter().position(|&x| x == id) {
                 self.bins.selected_timelines.remove(i);
             } else {
-                self.bins.selected_timelines.push(id.to_string());
+                self.bins.selected_timelines.push(id);
             }
         } else {
             self.bins.selected_compounds.clear();
-            self.bins.selected_timelines = vec![id.to_string()];
+            self.bins.selected_timelines = vec![id];
         }
     }
 }
@@ -733,7 +719,7 @@ mod tests {
             ..Settings::default()
         });
         let t1 = p.new_timeline("Timeline 1".into(), String::new());
-        let id1 = t1.id.clone();
+        let id1 = t1.id;
         p.add_timeline(t1);
         bridge::given(
             &mut p,
@@ -743,7 +729,7 @@ mod tests {
         );
         p.subtitles_mut(&p.open_sheet()).unwrap()[0].shown = false;
         let t2 = p.new_timeline("Timeline 2".into(), String::new());
-        let id2 = t2.id.clone();
+        let id2 = t2.id;
         p.add_timeline(t2);
         bridge::given(
             &mut p,
@@ -751,7 +737,7 @@ mod tests {
                 { "method": "subtitles.add", "params": { "text": "Shown", "at": "48f", "end": "120f" } },
             ]),
         );
-        assert_eq!(super::length(&p, &id1), "00:00:10:00");
-        assert_eq!(super::length(&p, &id2), "00:00:05:00");
+        assert_eq!(super::length(&p, id1), "00:00:10:00");
+        assert_eq!(super::length(&p, id2), "00:00:05:00");
     }
 }

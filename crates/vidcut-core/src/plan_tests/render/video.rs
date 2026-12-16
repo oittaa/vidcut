@@ -436,7 +436,7 @@ fn davinci_wide_gamut_project_timeline_colors_resolve_and_serialize() {
 fn timeline_own_davinci_wide_gamut_overrides_project_sdr() {
     let mut f = fixture();
     f.append("m1", 0, 30);
-    let tid = f.editor.project().timelines[0].id.clone();
+    let tid = f.editor.project().timelines[0].id;
     req(
         &mut f,
         "timeline.set",
@@ -474,7 +474,7 @@ fn p3_and_rec2020_timeline_and_output_colors_round_trip() {
     assert_eq!(plan.output_colors, Some(TimelineSpace::Sdr));
     assert_eq!(plan.output_space(None), TimelineSpace::Sdr);
     assert_eq!(plan.output_space(Some(Hdr::Pq)), TimelineSpace::Pq);
-    let tid = f.editor.project().timelines[0].id.clone();
+    let tid = f.editor.project().timelines[0].id;
     req(
         &mut f,
         "timeline.set",
@@ -567,16 +567,16 @@ fn flatten_video_in_colors_matches_flatten_video_and_skips_audio() {
 fn timeline_tape_flattens_inactive_timeline_without_changing_open_timeline() {
     let mut f = Fixture::new(&[(10.0, true)]);
     f.append("m1", 0, 40);
-    let t1 = f.editor.project().open_id().unwrap().to_string();
+    let t1 = f.editor.project().open_id().unwrap();
     req(&mut f, "timeline.new", json!({ "name": "Selects" }));
     f.append("m1", 0, 25);
-    let t2 = f.editor.project().open_id().unwrap().to_string();
+    let t2 = f.editor.project().open_id().unwrap();
     req(&mut f, "timeline.open", json!({ "timeline": t1 }));
 
-    let plan = timeline_tape(f.editor.project(), &t2).unwrap();
+    let plan = timeline_tape(f.editor.project(), t2).unwrap();
     assert_eq!(plan.name, "Selects");
     assert_eq!(plan.frames, 25);
-    assert_eq!(f.editor.project().open_id(), Some(t1.as_str()));
+    assert_eq!(f.editor.project().open_id(), Some(t1));
 }
 
 #[test]
@@ -723,7 +723,7 @@ fn flatten_clip_with_timeline_effects_keeps_upper_transitions_from_linked_audio(
 #[test]
 fn nested_timeline_grade_emits_flat_and_subtitles_stay_ungraded() {
     let mut f = Fixture::new(&[(10.0, true)]);
-    let t1 = f.editor.project().open_id().unwrap().to_string();
+    let t1 = f.editor.project().open_id().unwrap();
     f.append("m1", 0, 48);
     req(
         &mut f,
@@ -778,7 +778,7 @@ fn nested_timeline_of_other_frame_size_fills_uhd_without_bars() {
         "timeline.new",
         json!({"name": "Vertical", "own": {"width": 1080, "height": 1920}}),
     );
-    let vert = f.editor.project().open_id().unwrap().to_string();
+    let vert = f.editor.project().open_id().unwrap();
     f.append("m1", 0, 24);
     req(
         &mut f,
@@ -840,7 +840,7 @@ fn nested_timeline_of_other_frame_size_fills_uhd_without_bars() {
 #[test]
 fn nested_timeline_audio_is_a_mix_with_its_buses() {
     let mut f = Fixture::new(&[(10.0, true)]);
-    let t1 = f.editor.project().open_id().unwrap().to_string();
+    let t1 = f.editor.project().open_id().unwrap();
     f.append("m1", 0, 24);
     req(
         &mut f,
@@ -910,7 +910,7 @@ fn video_piece_source_tags_text_plus_comp_name_and_fps() {
 #[test]
 fn nested_timeline_grade_transition_handles_render_inner_frames_not_black() {
     let mut f = Fixture::new(&[(10.0, false)]);
-    let t1 = f.editor.project().open_id().unwrap().to_string();
+    let t1 = f.editor.project().open_id().unwrap();
     f.append("m1", 0, 60);
     req(
         &mut f,
@@ -991,7 +991,7 @@ fn nested_timeline_grade_transition_handles_render_inner_frames_not_black() {
 #[test]
 fn nested_timeline_grade_retimed_tracks_pace_and_inner_follows() {
     let mut f = Fixture::new(&[(10.0, false)]);
-    let t1 = f.editor.project().open_id().unwrap().to_string();
+    let t1 = f.editor.project().open_id().unwrap();
     let inner_c = f.append("m1", 0, 60);
     req(
         &mut f,

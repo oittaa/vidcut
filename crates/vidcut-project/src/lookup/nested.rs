@@ -1,10 +1,12 @@
 use crate::error::{Error, Result};
 use crate::model::SheetId;
-use crate::model::{Clip, Cue, Played, Project, SubtitleStyle, SubtitleTrack, TrackKind, Tracks};
+use crate::model::{
+    Clip, Cue, Played, Project, SubtitleStyle, SubtitleTrack, TimelineId, TrackKind, Tracks,
+};
 use crate::nesting::{end_of, is_nested};
 use crate::time::Rational;
 
-pub fn placeable(p: &Project, id: &str) -> Result<i64> {
+pub fn placeable(p: &Project, id: TimelineId) -> Result<i64> {
     let t = p
         .find_timeline(id)
         .ok_or_else(|| Error::not_found(format!("no timeline {id}")))?;

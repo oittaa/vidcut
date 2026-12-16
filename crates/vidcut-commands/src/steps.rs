@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 
 use crate::{Client, ClientKind};
 use vidcut_project::model::{
-    Canvas, Clip, ClipId, Contents, Cue, CueId, MarkerId, Marks, Project, Spot, SubtitleTrack,
-    Track, TrackView, Tracks, Transition, TransitionId, Transitions,
+    Canvas, Clip, ClipId, CompoundTarget, Contents, Cue, CueId, MarkerId, Marks, Project, Spot,
+    SubtitleTrack, TimelineId, Track, TrackView, Tracks, Transition, TransitionId, Transitions,
 };
 use vidcut_project::shared::{Shared, SharedVec};
 use vidcut_project::time::Rational;
@@ -704,9 +704,7 @@ pub fn since(before: &Project, after: &Project) -> Since {
         markers: &[],
         subtitles: &[],
     };
-    let mut ids: Vec<&str> = a.iter().chain(&b).map(|(id, _)| id.as_str()).collect();
-    ids.sort_unstable();
-    ids.dedup();
+    let ids: HashSet<SheetAt> = a.iter().chain(&b).map(|(id, _)| *id).collect();
     let mut out = ids.into_iter().fold(Since::default(), |acc, id| {
         acc.plus(sheet_since(
             sheet_in(&a, id).unwrap_or(none),
@@ -727,8 +725,8 @@ pub fn since(before: &Project, after: &Project) -> Since {
     );
     let (ha, hb) = (heads(before), heads(after));
     out.timelines = Counts::of(
-        ha.iter().map(|(id, h)| (id.as_str(), h)),
-        hb.iter().map(|(id, h)| (id.as_str(), h)),
+        ha.iter().map(|(id, h)| (*id, h)),
+        hb.iter().map(|(id, h)| (*id, h)),
     );
     out.marks |= before.tape_marks != after.tape_marks;
     out.settings = before.settings != after.settings;
@@ -744,11 +742,11 @@ type Head = (
     Option<vidcut_project::model::OfflineRef>,
 );
 
-fn heads(p: &Project) -> Vec<(String, Head)> {
+fn heads(p: &Project) -> Vec<(TimelineId, Head)> {
     (p.timelines.iter())
         .map(|t| {
             (
-                t.id.clone(),
+                t.id,
                 (
                     t.name.clone(),
                     t.bin.clone(),
@@ -762,29 +760,36 @@ fn heads(p: &Project) -> Vec<(String, Head)> {
         .collect()
 }
 
-fn sheet_in<'a>(list: &[(String, Contents<'a>)], id: &str) -> Option<Contents<'a>> {
-    list.iter().find(|(t, _)| t == id).map(|(_, s)| *s)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum SheetAt {
+    Draft,
+    Timeline(TimelineId),
+    Open(CompoundTarget),
 }
 
-fn sheets_of(p: &Project) -> Vec<(String, Contents<'_>)> {
-    let mut out: Vec<(String, Contents<'_>)> = match p.timelines.is_empty() {
-        true if p.compound_path.is_empty() => vec![(String::new(), p.contents(&SheetId::Draft))],
+fn sheet_in<'a>(list: &[(SheetAt, Contents<'a>)], id: SheetAt) -> Option<Contents<'a>> {
+    list.iter().find(|(t, _)| *t == id).map(|(_, s)| *s)
+}
+
+fn sheets_of(p: &Project) -> Vec<(SheetAt, Contents<'_>)> {
+    let mut out: Vec<(SheetAt, Contents<'_>)> = match p.timelines.is_empty() {
+        true if p.compound_path.is_empty() => vec![(SheetAt::Draft, p.contents(&SheetId::Draft))],
         true => Vec::new(),
         false => p
             .timeline_contents()
-            .map(|(t, s)| (t.id.clone(), s))
+            .map(|(t, s)| (SheetAt::Timeline(t.id), s))
             .collect(),
     };
     let depth = p.compound_path.len();
     for (i, oc) in p.compound_path.iter().enumerate() {
         let sheet = if i + 1 == depth {
-            p.contents(&SheetId::Compound(oc.compound.clone()))
-        } else if let Some(k) = p.played(&oc.compound) {
+            p.contents(&SheetId::Compound(oc.compound))
+        } else if let Some(k) = p.played(oc.compound) {
             k.contents()
         } else {
             continue;
         };
-        out.push((format!("compound:{}", oc.target.key()), sheet));
+        out.push((SheetAt::Open(oc.target), sheet));
     }
     out
 }

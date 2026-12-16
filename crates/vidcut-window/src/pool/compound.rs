@@ -1,6 +1,6 @@
 use eframe::egui::{self, Key, RichText};
 use serde_json::json;
-use vidcut_project::model::{AngleSync, ClipId, MediaId, MulticamAudio, Settings};
+use vidcut_project::model::{AngleSync, ClipId, MediaId, MulticamAudio, Settings, TimelineId};
 use vidcut_project::time::{Rational, TimeSpec, format_timecode};
 
 use crate::export::Ask;
@@ -50,21 +50,21 @@ impl NewCompound {
 
 #[derive(Debug)]
 pub(super) struct CompoundClick {
-    pub(super) id: String,
+    pub(super) id: TimelineId,
     pub(super) at: f64,
     pub(super) frame: u64,
 }
 
 #[derive(Debug)]
 pub(super) struct CompoundRename {
-    pub(super) id: String,
+    pub(super) id: TimelineId,
     pub(super) text: String,
     pub(super) focus: bool,
 }
 
 #[derive(Debug)]
 pub(super) struct CompoundStartTc {
-    id: String,
+    id: TimelineId,
     name: String,
     start_tc: String,
     fps: Rational,
@@ -73,9 +73,15 @@ pub(super) struct CompoundStartTc {
 }
 
 impl CompoundStartTc {
-    pub(super) fn new(id: &str, name: &str, start_tc: String, fps: Rational, drop: bool) -> Self {
+    pub(super) fn new(
+        id: TimelineId,
+        name: &str,
+        start_tc: String,
+        fps: Rational,
+        drop: bool,
+    ) -> Self {
         Self {
-            id: id.to_string(),
+            id,
             name: name.to_string(),
             start_tc,
             fps,

@@ -27,7 +27,7 @@ pub struct Project {
     pub compound_path: Vec<OpenCompound>,
     pub tape_marks: TapeMarks,
     pub timelines: SharedVec<Timeline>,
-    pub recent: Vec<String>,
+    pub recent: Vec<TimelineId>,
     pub next_id: NextIds,
     pub bins: Vec<String>,
     pub groups: SharedVec<SyncGroup>,
@@ -77,18 +77,33 @@ enum Place {
     Draft,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SheetId {
     Draft,
-    Timeline(String),
-    Compound(String),
+    Timeline(TimelineId),
+    Compound(TimelineId),
 }
 
 impl SheetId {
-    pub fn compound(&self) -> Option<&str> {
+    pub fn compound(&self) -> Option<TimelineId> {
         match self {
-            Self::Compound(id) => Some(id),
+            Self::Compound(id) => Some(*id),
             Self::Draft | Self::Timeline(_) => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SheetKey {
+    pub timeline: Option<TimelineId>,
+    pub path: Vec<CompoundTarget>,
+}
+
+impl From<TimelineId> for SheetKey {
+    fn from(id: TimelineId) -> Self {
+        Self {
+            timeline: Some(id),
+            path: Vec::new(),
         }
     }
 }
@@ -114,7 +129,7 @@ pub struct ProjectFile {
     /// The ids of the timelines, the open one first, then the others from
     /// the one open most recently. Left out when there are no timelines.
     #[serde(default)]
-    pub recent: Vec<String>,
+    pub recent: Vec<TimelineId>,
     /// Compound clip definitions, in pool order. Left out when there are none.
     #[serde(default)]
     pub compounds: Vec<Compound>,
@@ -174,8 +189,8 @@ struct ProjectOut<'a> {
     media: &'a MediaPool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     timelines: Vec<TimelineOut<'a>>,
-    #[serde(skip_serializing_if = "<[String]>::is_empty")]
-    recent: &'a [String],
+    #[serde(skip_serializing_if = "<[TimelineId]>::is_empty")]
+    recent: &'a [TimelineId],
     #[serde(skip_serializing_if = "Vec::is_empty")]
     compounds: Vec<CompoundOut<'a>>,
     #[serde(skip_serializing_if = "<[OpenCompound]>::is_empty")]
@@ -265,7 +280,7 @@ impl From<ProjectFile> for Project {
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Timeline {
     /// `t<N>`, never reused.
-    pub id: String,
+    pub id: TimelineId,
     pub name: String,
     /// The bin it is in (a path from `bins`); empty: the top level.
     #[serde(default)]
@@ -423,14 +438,14 @@ pub enum ClipFilter {
     Sizing,
     /// The clips with a changed Input Sizing, on a keyframe or not.
     InputSizing,
-    /// The clips sharing this media (`m<N>`) or compound clip (`k<N>` /
-    /// `t<N>`). When both are left out in `timeline.set`, uses the current
+    /// The clips sharing this media (`m<N>`) or compound clip or timeline
+    /// (`t<N>`). When both are left out in `timeline.set`, uses the current
     /// clip at the playhead.
     CommonSource {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         media: Option<MediaId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        compound: Option<String>,
+        compound: Option<TimelineId>,
     },
     /// The clips whose pool item lies directly in this bin path. Empty: the
     /// top-level Master bin.
@@ -461,7 +476,7 @@ pub struct RenderJob {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// The timeline that it renders.
-    pub timeline: String,
+    pub timeline: TimelineId,
     /// What it renders and how. Its `range` is in frames of the timeline,
     /// as the range was when the job was added.
     pub export: crate::export::ExportParams,
@@ -558,7 +573,7 @@ impl TimelineSettings {
 
 #[derive(Serialize)]
 struct TimelineOut<'a> {
-    id: &'a str,
+    id: TimelineId,
     name: &'a str,
     #[serde(skip_serializing_if = "str::is_empty")]
     bin: &'a str,
@@ -598,7 +613,7 @@ struct TimelineOut<'a> {
 impl<'a> TimelineOut<'a> {
     fn of(t: &'a Timeline, s: Contents<'a>) -> Self {
         Self {
-            id: &t.id,
+            id: t.id,
             name: &t.name,
             bin: &t.bin,
             fps: t.sheet.fps,
@@ -1282,21 +1297,21 @@ impl Project {
         if let Some(id) = self.place_compound()
             && self.compound(id).is_some()
         {
-            return SheetId::Compound(id.to_string());
+            return SheetId::Compound(id);
         }
         match self.timeline() {
-            Some(t) => SheetId::Timeline(t.id.clone()),
+            Some(t) => SheetId::Timeline(t.id),
             None => SheetId::Draft,
         }
     }
 
     fn place(&self, sheet_id: &SheetId) -> Place {
-        let found = match sheet_id {
+        let found = match *sheet_id {
             SheetId::Compound(id) => {
-                (self.compounds.iter().position(|k| &k.id == id)).map(Place::Compound)
+                (self.compounds.iter().position(|k| k.id == id)).map(Place::Compound)
             }
             SheetId::Timeline(id) => {
-                (self.timelines.iter().position(|t| &t.id == id)).map(Place::Timeline)
+                (self.timelines.iter().position(|t| t.id == id)).map(Place::Timeline)
             }
             SheetId::Draft => None,
         };
@@ -1376,15 +1391,15 @@ impl Project {
         }
     }
 
-    pub fn place_timeline(&self) -> Option<&str> {
+    pub fn place_timeline(&self) -> Option<TimelineId> {
         self.compound_path
             .is_empty()
             .then(|| self.open_id())
             .flatten()
     }
 
-    pub fn place_compound(&self) -> Option<&str> {
-        self.compound_path.last().map(|c| c.compound.as_str())
+    pub fn place_compound(&self) -> Option<TimelineId> {
+        self.compound_path.last().map(|c| c.compound)
     }
 
     pub fn open_compound(&self) -> Option<&Compound> {
@@ -1397,16 +1412,16 @@ impl Project {
         compound.or_else(timeline).unwrap_or("Timeline")
     }
 
-    pub fn compound(&self, id: &str) -> Option<&Compound> {
+    pub fn compound(&self, id: TimelineId) -> Option<&Compound> {
         self.compounds.iter().find(|k| k.id == id)
     }
 
-    pub fn played(&self, id: &str) -> Option<Played<'_>> {
+    pub fn played(&self, id: TimelineId) -> Option<Played<'_>> {
         let timeline = || self.find_timeline(id).map(Played::Timeline);
         self.compound(id).map(Played::Compound).or_else(timeline)
     }
 
-    pub fn compound_mut(&mut self, id: &str) -> Option<&mut Compound> {
+    pub fn compound_mut(&mut self, id: TimelineId) -> Option<&mut Compound> {
         self.compounds.iter_mut().find(|k| k.id == id)
     }
 
@@ -1414,11 +1429,11 @@ impl Project {
         self.compounds.iter().filter(|k| !k.removed)
     }
 
-    pub fn pooled_compound(&self, id: &str) -> Option<&Compound> {
+    pub fn pooled_compound(&self, id: TimelineId) -> Option<&Compound> {
         self.pool_compounds().find(|k| k.id == id)
     }
 
-    pub fn source_compound(&self, id: &str) -> Option<Played<'_>> {
+    pub fn source_compound(&self, id: TimelineId) -> Option<Played<'_>> {
         self.played(id)
             .filter(|k| k.compound().is_none_or(|k| !k.removed))
     }
@@ -1475,27 +1490,20 @@ impl Project {
         }
     }
 
-    pub fn sheet_key(&self) -> Option<String> {
-        if self.compound_path.is_empty() {
-            return self.open_id().map(str::to_string);
-        }
-        let mut key = self.open_id().unwrap_or_default().to_string();
-        key.push_str("::");
-        for (i, c) in self.compound_path.iter().enumerate() {
-            if i > 0 {
-                key.push('/');
-            }
-            key.push_str(&c.target.key());
-        }
-        Some(key)
+    pub fn sheet_key(&self) -> Option<SheetKey> {
+        let timeline = self.open_id();
+        (timeline.is_some() || !self.compound_path.is_empty()).then(|| SheetKey {
+            timeline,
+            path: self.compound_path.iter().map(|c| c.target).collect(),
+        })
     }
 
     pub fn timeline_contents(&self) -> impl Iterator<Item = (&Timeline, Contents<'_>)> {
         self.timelines.iter().map(|t| (t, t.contents()))
     }
 
-    pub fn open_id(&self) -> Option<&str> {
-        self.recent.first().map(String::as_str)
+    pub fn open_id(&self) -> Option<TimelineId> {
+        self.recent.first().copied()
     }
 
     pub fn timeline(&self) -> Option<&Timeline> {
@@ -1504,24 +1512,24 @@ impl Project {
     }
 
     pub fn timeline_mut(&mut self) -> Option<&mut Timeline> {
-        let id = self.recent.first()?;
-        self.timelines.iter_mut().find(|t| t.id == *id)
+        let id = self.open_id()?;
+        self.timelines.iter_mut().find(|t| t.id == id)
     }
 
-    pub fn find_timeline(&self, id: &str) -> Option<&Timeline> {
+    pub fn find_timeline(&self, id: TimelineId) -> Option<&Timeline> {
         self.timelines.iter().find(|t| t.id == id)
     }
 
     pub fn timeline_of(&self, sheet_id: &SheetId) -> Option<&Timeline> {
-        match sheet_id {
+        match *sheet_id {
             SheetId::Timeline(id) => self.find_timeline(id),
             SheetId::Draft | SheetId::Compound(_) => None,
         }
     }
 
     pub fn timeline_of_mut(&mut self, sheet_id: &SheetId) -> Option<&mut Timeline> {
-        match sheet_id {
-            SheetId::Timeline(id) => self.timelines.iter_mut().find(|t| t.id == *id),
+        match *sheet_id {
+            SheetId::Timeline(id) => self.timelines.iter_mut().find(|t| t.id == id),
             SheetId::Draft | SheetId::Compound(_) => None,
         }
     }
@@ -1544,7 +1552,7 @@ impl Project {
         Some((m, timeline_frame + base + r.offset))
     }
 
-    pub fn whole_timeline(&self, id: &str) -> Option<Timeline> {
+    pub fn whole_timeline(&self, id: TimelineId) -> Option<Timeline> {
         self.find_timeline(id).cloned()
     }
 
@@ -1563,11 +1571,11 @@ impl Project {
     #[must_use]
     pub fn keep_sheet(&mut self) -> SheetId {
         let t = self.new_timeline(self.next_timeline_name(), String::new());
-        let kept = SheetId::Timeline(t.id.clone());
+        let kept = SheetId::Timeline(t.id);
         let sheet_id = &kept;
         debug_assert!(self.timelines.is_empty());
         let draft = std::mem::take(&mut self.draft);
-        self.recent.insert(0, t.id.clone());
+        self.recent.insert(0, t.id);
         self.timelines.push(Timeline {
             sheet: Sheet {
                 tracks: draft.tracks,
@@ -1604,8 +1612,8 @@ impl Project {
     }
 
     pub fn set_open_fps(&mut self, fps: Rational) {
-        if let Some(id) = self.place_compound().map(str::to_owned)
-            && let Some(k) = self.compound_mut(&id)
+        if let Some(id) = self.place_compound()
+            && let Some(k) = self.compound_mut(id)
         {
             k.sheet.fps = fps;
             return;
@@ -1652,26 +1660,26 @@ impl Project {
         }
     }
 
-    pub fn open_timeline(&mut self, id: &str) -> crate::error::Result<()> {
+    pub fn open_timeline(&mut self, id: TimelineId) -> crate::error::Result<()> {
         if self.find_timeline(id).is_none() {
             return Err(crate::error::Error::not_found(format!("no timeline {id}")));
         }
         if self.place_timeline() == Some(id) {
             return Ok(());
         }
-        self.recent.retain(|r| r != id);
-        self.recent.insert(0, id.to_string());
+        self.recent.retain(|&r| r != id);
+        self.recent.insert(0, id);
         Ok(())
     }
 
     pub fn add_timeline(&mut self, t: Timeline) {
         self.draft = Draft::default();
-        self.recent.insert(0, t.id.clone());
+        self.recent.insert(0, t.id);
         self.timelines.push(t);
     }
 
     pub fn new_timeline(&mut self, name: String, bin: String) -> Timeline {
-        let id = format!("t{}", self.next_id.timeline);
+        let id = TimelineId::new(self.next_id.timeline);
         self.next_id.timeline += 1;
         let s = &self.settings;
         Timeline {
@@ -1841,8 +1849,8 @@ impl Project {
     }
 
     pub fn set_start_tc(&mut self, frames: i64) {
-        if let Some(cid) = self.place_compound().map(str::to_string) {
-            if let Some(k) = self.compound_mut(&cid) {
+        if let Some(cid) = self.place_compound() {
+            if let Some(k) = self.compound_mut(cid) {
                 k.sheet.start_tc = frames;
             }
             return;
@@ -2062,7 +2070,7 @@ impl Project {
             .filter(move |m| m.matte.as_ref().and_then(|x| x.of) == Some(of))
     }
 
-    pub fn is_compound_used(&self, compound_id: &str) -> bool {
+    pub fn is_compound_used(&self, compound_id: TimelineId) -> bool {
         self.compound_path
             .iter()
             .any(|oc| oc.compound == compound_id)
@@ -2276,9 +2284,9 @@ impl Project {
         }
     }
 
-    pub fn alloc_compound_id(&mut self) -> String {
-        let id = format!("k{}", self.next_id.clip);
-        self.next_id.clip += 1;
+    pub fn alloc_compound_id(&mut self) -> TimelineId {
+        let id = TimelineId::new(self.next_id.timeline);
+        self.next_id.timeline += 1;
         id
     }
 

@@ -12,7 +12,8 @@ use vidcut_project::grade::GradeLevel;
 use vidcut_project::image::Image;
 use vidcut_project::lookup::ClipSpans;
 use vidcut_project::model::{
-    AlbumId, ClipId, ColorGroupId, Grade, Picture, RenderJob, RenderJobId, StillId, Title,
+    AlbumId, ClipId, ColorGroupId, Grade, Picture, RenderJob, RenderJobId, StillId, TimelineId,
+    Title,
 };
 use vidcut_project::playback::SubtitleView;
 use vidcut_project::shared::SharedVec;
@@ -245,7 +246,7 @@ pub struct StackedTimelinesChange {
 
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
 pub struct StackedPaneState {
-    pub tabs: Vec<Option<String>>,
+    pub tabs: Vec<Option<TimelineId>>,
     pub active_tab: usize,
 }
 
@@ -254,7 +255,7 @@ pub struct StackedTimelinesState {
     pub active_pane: usize,
     pub panes: Vec<StackedPaneState>,
     pub source_open: bool,
-    pub source_timeline: Option<String>,
+    pub source_timeline: Option<TimelineId>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
@@ -521,6 +522,6 @@ pub struct Audition {
 pub struct ProjectQueue {
     pub project: PathBuf,
     pub name: String,
-    pub timelines: HashMap<String, String>,
+    pub timelines: HashMap<TimelineId, String>,
     pub jobs: SharedVec<RenderJob>,
 }

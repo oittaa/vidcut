@@ -458,7 +458,7 @@ impl Holder {
         Some(Self {
             id: *id,
             project: Arc::clone(p),
-            sheet: sheet_id.clone(),
+            sheet: *sheet_id,
             place,
         })
     }

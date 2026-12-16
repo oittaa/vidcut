@@ -9,8 +9,8 @@ use vidcut_plan::render;
 use vidcut_plan::render::RenderPlan;
 use vidcut_plan::render::ducking::Unmeasured;
 use vidcut_project::disk_cache::Kind;
-use vidcut_project::model::SheetId;
 use vidcut_project::model::{Media, MediaId, TimelineSpace};
+use vidcut_project::model::{SheetId, SheetKey};
 use vidcut_project::sources::Sources;
 use vidcut_project::threads::Work;
 use vidcut_project::{Error, Project, Result, dirs, disk_cache, fingerprint};
@@ -195,7 +195,7 @@ impl Live {
         if let Some(t) = self.source_timeline.as_mut()
             && let Some(c) = p.clip(sheet_id, t.clip)
         {
-            if let Some(id) = t.timeline.as_deref()
+            if let Some(id) = t.timeline
                 && let Some(k) = p.played(id)
             {
                 t.marks = nested_timeline_marks(p, c, k);
@@ -211,7 +211,6 @@ impl Live {
         let compound_open = self.source_compound.is_some();
         if self
             .source_compound
-            .as_ref()
             .is_some_and(|k| p.pooled_compound(k).is_none())
         {
             self.source_compound = None;
@@ -219,7 +218,6 @@ impl Live {
         let source_timeline_open = self.source_loaded_timeline.is_some();
         if self
             .source_loaded_timeline
-            .as_ref()
             .is_some_and(|id| p.find_timeline(id).is_none())
         {
             self.source_loaded_timeline = None;
@@ -313,14 +311,14 @@ impl Live {
             self.playheads.clear();
         }
         let active_key = p.sheet_key();
-        let stale: Vec<String> = self
+        let stale: Vec<SheetKey> = self
             .playheads
             .iter()
-            .filter_map(|(id, _)| {
-                let keep = p.timelines.iter().any(|t| t.id == *id)
-                    || active_key.as_deref() == Some(id.as_str())
-                    || id.contains("::");
-                (!keep).then(|| id.clone())
+            .filter_map(|(key, _)| {
+                let keep = !key.path.is_empty()
+                    || active_key.as_ref() == Some(key)
+                    || key.timeline.is_some_and(|t| p.find_timeline(t).is_some());
+                (!keep).then(|| key.clone())
             })
             .collect();
         for id in stale {
@@ -524,12 +522,10 @@ impl Live {
                 .or(self.source_generator.as_ref().map(|g| g.frames))
                 .or(self
                     .source_compound
-                    .as_ref()
                     .and_then(|k| p.pooled_compound(k))
                     .map(|k| vidcut_project::nesting::length(p, sheet_id, k)))
                 .or(self
                     .source_loaded_timeline
-                    .as_deref()
                     .and_then(|id| timeline_source_length(p, id)))
                 .unwrap_or(0),
             ViewerMode::SourceTape | ViewerMode::MultiSource => {
@@ -773,7 +769,8 @@ impl Live {
         self.timeline_due = false;
         let mut heard = self.heard()?;
         let mut p = heard.project.clone();
-        let sheet_id = &heard.sheet.clone();
+        let sheet = heard.sheet;
+        let sheet_id = &sheet;
         for (id, picture) in &self.free_pictures {
             if let Some((t, c)) = p.find_clip(sheet_id, *id) {
                 p.tracks_mut(sheet_id).clip_mut(t, c).picture = picture.clone().stored();

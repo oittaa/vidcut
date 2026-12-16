@@ -241,7 +241,7 @@ pub(super) fn no_project() -> Error {
     Error::usage("no project is open in this vidcut GUI (project.open opens one)")
 }
 
-pub(super) fn timeline_source_length(p: &Project, id: &str) -> Option<i64> {
+pub(super) fn timeline_source_length(p: &Project, id: TimelineId) -> Option<i64> {
     let (_, sheet) = p.timeline_contents().find(|(t, _)| t.id == id)?;
     Some(vidcut_project::nesting::end_of(sheet.tracks))
 }

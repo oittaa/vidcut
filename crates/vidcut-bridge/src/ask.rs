@@ -23,8 +23,8 @@ use vidcut_project::lookup::transition::Shape;
 use vidcut_project::masks::Size;
 use vidcut_project::model::{
     AudioPlugin, Clip, ClipId, Ease, Effect, FindModel, GeneratorKind, Grade, GradeWindow, Media,
-    Picture, Played, Project, ProjectFont, Retime, Subject, SubtitleStyle, TextPlus, TimelineSpace,
-    Title, TrackClip, Upscaler,
+    Picture, Played, Project, ProjectFont, Retime, Subject, SubtitleStyle, TextPlus, TimelineId,
+    TimelineSpace, Title, TrackClip, Upscaler,
 };
 use vidcut_project::place::{Level, OnFrame};
 use vidcut_project::playback::OutputDevice;
@@ -295,7 +295,7 @@ pub trait Exports {
     fn job_target(
         &self,
         params: &ExportParams,
-        timeline: (&str, Option<&str>),
+        timeline: (TimelineId, Option<&str>),
         project: Option<&Project>,
         recorded: Option<&[PathBuf]>,
     ) -> (PathBuf, bool);

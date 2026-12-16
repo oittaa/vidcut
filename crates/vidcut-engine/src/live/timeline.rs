@@ -82,7 +82,7 @@ impl Heard {
         Self {
             end: project.end(sheet_id),
             project,
-            sheet: sheet_id.clone(),
+            sheet: *sheet_id,
             tail,
             ducks,
             tx,

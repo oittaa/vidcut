@@ -9,6 +9,7 @@ use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::lookup;
 use vidcut_project::model::{
     ClipAudio, ClipCache, ClipId, ClipRetime, ClipSource, Effects, ElasticWave, Generator, Marker,
+    TimelineId,
 };
 use vidcut_project::otio_json::is_compound_stack;
 
@@ -99,7 +100,7 @@ impl Items<'_> {
         &self,
         c: &Clip,
         (s, e): (i64, i64),
-        stacks: &mut HashMap<String, Value>,
+        stacks: &mut HashMap<TimelineId, Value>,
     ) -> Result<Value> {
         let (p, rate) = (self.project, self.rate);
         let fps = p.fps();
@@ -374,9 +375,6 @@ impl Reader<'_> {
             self.content(&mut out, item, effects, plain.filter(|_| !adjustment));
         }
         out.clip.link = None;
-        if let Some(id) = out.clip.compound_mut() {
-            id.clear();
-        }
         out.markers = clip_markers(item, source, self.fps);
         Ok(Some(out))
     }

@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::Path;
-use vidcut_project::model::{MediaId, SheetId};
+use vidcut_project::model::{MediaId, SheetId, TimelineId};
 
 use crate::values;
 use vidcut_project::edited::{self, Held, Of};
@@ -120,8 +120,18 @@ pub(crate) fn sound_problems(c: &Clip, a: &ClipAudio) -> Vec<String> {
 fn compounds(p: &Project, v: &mut Vec<String>) {
     let mut ids = HashSet::new();
     for k in &p.compounds {
-        if !ids.insert(k.id.as_str()) {
+        if !ids.insert(k.id) {
             v.push(format!("duplicate compound {}", k.id));
+        }
+        if p.find_timeline(k.id).is_some() {
+            v.push(format!("compound {} has the id of a timeline", k.id));
+        }
+        if !(1..p.next_id.timeline).contains(&k.id.number()) {
+            v.push(format!(
+                "compound id {} is not t1 to t{}",
+                k.id,
+                p.next_id.timeline.saturating_sub(1)
+            ));
         }
         v.extend(values::compound(k));
         if k.removed && !k.bin.is_empty() {
@@ -134,20 +144,20 @@ fn compounds(p: &Project, v: &mut Vec<String>) {
 }
 
 fn cycles(p: &Project, v: &mut Vec<String>) {
-    let mut state: HashMap<&str, u8> = HashMap::new();
-    let ids = (p.compounds.iter().map(|k| &k.id)).chain(p.timelines.iter().map(|t| &t.id));
+    let mut state: HashMap<TimelineId, u8> = HashMap::new();
+    let ids = (p.compounds.iter().map(|k| k.id)).chain(p.timelines.iter().map(|t| t.id));
     for id in ids {
         compound_cycle(p, id, &mut state, v);
     }
 }
 
-fn compound_cycle<'a>(
-    p: &'a Project,
-    cid: &'a str,
-    state: &mut HashMap<&'a str, u8>,
+fn compound_cycle(
+    p: &Project,
+    cid: TimelineId,
+    state: &mut HashMap<TimelineId, u8>,
     v: &mut Vec<String>,
 ) {
-    match state.get(cid).copied() {
+    match state.get(&cid).copied() {
         Some(1) => {
             v.push(format!("compound {cid} holds itself"));
             return;
@@ -224,9 +234,9 @@ pub fn violations(p: &Project, sheet_id: &SheetId) -> Vec<String> {
     let renamed_to_open = HashSet::new();
     edited::each_closed(p, sheet_id, |q, sheet_id| {
         let (names, name) = match sheet_id {
-            SheetId::Draft => (&known.markers, "draft"),
-            SheetId::Timeline(id) => (&known.markers, id.as_str()),
-            SheetId::Compound(id) => (&renamed_to_open, id.as_str()),
+            SheetId::Draft => (&known.markers, "draft".to_string()),
+            SheetId::Timeline(id) => (&known.markers, id.to_string()),
+            SheetId::Compound(id) => (&renamed_to_open, id.to_string()),
         };
         let mut inside = Vec::new();
         sheet(q, sheet_id, Names::besides(names), &known, &mut inside);
@@ -271,8 +281,8 @@ pub fn after_edit(before: &Project, sheet_id: &SheetId, p: &Project) -> Vec<Stri
 }
 
 pub fn same_ground(a: &Project, sheet_id: &SheetId, b: &Project) -> bool {
-    let own = |p: &Project| -> Vec<(String, Option<Canvas>, Rational, bool)> {
-        let own = |t: &Timeline| (t.id.clone(), t.own, t.sheet.fps, t.sheet.drop_frame);
+    let own = |p: &Project| -> Vec<(TimelineId, Option<Canvas>, Rational, bool)> {
+        let own = |t: &Timeline| (t.id, t.own, t.sheet.fps, t.sheet.drop_frame);
         p.timelines.iter().map(own).collect()
     };
     a.open_sheet() == *sheet_id
@@ -287,24 +297,23 @@ pub fn same_ground(a: &Project, sheet_id: &SheetId, b: &Project) -> bool {
         && closed_kept(a, b, sheet_id)
 }
 
-fn lengths(p: &Project) -> Vec<(&str, Rational, i64, bool)> {
-    let held: HashSet<&str> = edited::tracks(p)
+fn lengths(p: &Project) -> Vec<(TimelineId, Rational, i64, bool)> {
+    let held: HashSet<TimelineId> = edited::tracks(p)
         .flat_map(|(_, t)| t.compounds_held())
         .collect();
-    let compounds =
-        (p.compounds.iter()).map(|k| (k.id.as_str(), k.sheet.fps, k.frames, k.multicam));
+    let compounds = (p.compounds.iter()).map(|k| (k.id, k.sheet.fps, k.frames, k.multicam));
     let ends = nesting::lengths(p);
-    let timelines = (p.timelines.iter()).map(|t| (t.id.as_str(), t.sheet.fps, ends[&t.id], false));
+    let timelines = (p.timelines.iter()).map(|t| (t.id, t.sheet.fps, ends[&t.id], false));
     (compounds.chain(timelines))
         .filter(|(id, ..)| held.contains(id))
         .collect()
 }
 
 fn closed_kept(a: &Project, b: &Project, sheet_id: &SheetId) -> bool {
-    let was: HashMap<Option<Of<'_>>, Contents<'_>> =
+    let was: HashMap<Option<Of>, Contents<'_>> =
         edited::contents(a).map(|(_, of, s)| (of, s)).collect();
     let open = sheet_id.of();
-    let same = |(_, of, s): (Held, Option<Of<'_>>, Contents<'_>)| {
+    let same = |(_, of, s): (Held, Option<Of>, Contents<'_>)| {
         was.get(&of).is_some_and(|w| {
             s.tracks.same(w.tracks)
                 && s.marks == w.marks
@@ -379,7 +388,7 @@ fn edits_fit(before: &Project, sheet_id: &SheetId, p: &Project) -> bool {
             &known,
             &mut v,
         );
-        let held: Vec<&str> = e
+        let held: Vec<TimelineId> = e
             .was
             .map_or(Vec::new(), |was| was.clip.compound_refs().collect());
         if c.compound_refs().any(|id| !held.contains(&id)) || !v.is_empty() {
@@ -1004,11 +1013,10 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
     }
     let mut ids = HashSet::new();
     for t in &p.timelines {
-        if !ids.insert(t.id.as_str()) {
+        if !ids.insert(t.id) {
             v.push(format!("duplicate timeline {}", t.id));
         }
-        let n = t.id.strip_prefix('t').and_then(|n| n.parse::<u64>().ok());
-        if n.is_none_or(|n| n == 0 || n >= p.next_id.timeline) {
+        if !(1..p.next_id.timeline).contains(&t.id.number()) {
             v.push(format!(
                 "timeline id {} is not t1 to t{}",
                 t.id,
@@ -1084,9 +1092,9 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
             ));
         }
     }
-    let mut recent: Vec<&str> = p.recent.iter().map(String::as_str).collect();
+    let mut recent = p.recent.clone();
     recent.sort_unstable();
-    let mut all: Vec<&str> = ids.into_iter().collect();
+    let mut all: Vec<TimelineId> = ids.into_iter().collect();
     all.sort_unstable();
     if recent != all {
         v.push("the recent timelines are not the timelines".into());
@@ -1096,19 +1104,19 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
     }
     let mut open_seen = HashSet::new();
     for (i, oc) in p.compound_path.iter().enumerate() {
-        if !open_seen.insert(oc.compound.as_str()) {
+        if !open_seen.insert(oc.compound) {
             v.push(format!("open compound {} is in path twice", oc.compound));
         }
-        let Some(k) = p.played(&oc.compound) else {
+        let Some(k) = p.played(oc.compound) else {
             v.push(format!("open compound {i} has unknown id {}", oc.compound));
             continue;
         };
         if k.name().trim().is_empty() {
             v.push(format!("open compound {i} has no name"));
         }
-        match &oc.target {
+        match oc.target {
             vidcut_project::model::CompoundTarget::Pooled { compound } => {
-                if i != 0 || compound != &oc.compound || p.pooled_compound(compound).is_none() {
+                if i != 0 || compound != oc.compound || p.pooled_compound(compound).is_none() {
                     v.push(format!("open compound targets missing pooled {compound}"));
                 }
             }
@@ -1116,11 +1124,11 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
                 let tracks: Option<&vidcut_project::model::Tracks> = if i == 0 {
                     Some(p.timeline().map_or(&p.draft.tracks, |t| &t.sheet.tracks))
                 } else {
-                    p.played(&p.compound_path[i - 1].compound)
+                    p.played(p.compound_path[i - 1].compound)
                         .map(|pk| &pk.sheet().tracks)
                 };
-                let opens = |x: &Clip| x.compound() == Some(oc.compound.as_str());
-                let ok = tracks.and_then(|ts| ts.clip(*clip)).is_some_and(opens);
+                let opens = |x: &Clip| x.compound() == Some(oc.compound);
+                let ok = tracks.and_then(|ts| ts.clip(clip)).is_some_and(opens);
                 if !ok {
                     v.push(format!("open compound targets missing clip {clip}"));
                 }

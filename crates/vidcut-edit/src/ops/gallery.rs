@@ -11,7 +11,7 @@ use vidcut_project::grade::{GradeLevel, GroupGrade};
 use vidcut_project::model::{
     Album, AlbumId, AlbumKind, ApplyKeys, Clip, ClipId, Copied, Grab, Grade, GradeKey,
     GradeKeyKind, GradeNode, GradeTool, Memory, PowerGrades, Project, Still, StillFormat, StillId,
-    StillSidecar, StillSource,
+    StillSidecar, StillSource, TimelineId,
 };
 use vidcut_project::renumber::Moved;
 use vidcut_project::sources::Sources;
@@ -41,9 +41,8 @@ fn found<'a>(p: &'a Project, pg: &'a PowerGrades, id: StillId) -> Result<(&'a St
     Err(Error::not_found(format!("no still {id}")))
 }
 
-pub fn open_timeline(p: &Project) -> Result<String> {
+pub fn open_timeline(p: &Project) -> Result<TimelineId> {
     p.place_timeline()
-        .map(str::to_string)
         .ok_or_else(|| Error::invalid("a still is of a timeline: close the compound clip first"))
 }
 
@@ -306,7 +305,7 @@ pub fn grab(
                 id,
                 album,
                 clip: Some(clip),
-                timeline,
+                timeline: Some(timeline),
                 track,
                 shot,
                 grab,
@@ -327,7 +326,7 @@ pub fn grab(
                 Memory {
                     slot,
                     clip: Some(clip),
-                    timeline,
+                    timeline: Some(timeline),
                     grab,
                     picture,
                 },
@@ -1133,7 +1132,7 @@ pub fn import_stills(
         true => env.powergrades_dir(),
         false => env.stills_dir(),
     };
-    let timeline = p.place_timeline().unwrap_or_default().to_string();
+    let timeline = p.place_timeline();
     let mut prepared = Vec::with_capacity(groups.len());
     for g in groups {
         let drx = g.drx.or_else(|| {
@@ -1177,7 +1176,7 @@ pub fn import_stills(
             id,
             album: album_id,
             clip: None,
-            timeline: timeline.clone(),
+            timeline,
             track: 1,
             shot: 1,
             grab,

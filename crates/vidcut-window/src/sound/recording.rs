@@ -2,7 +2,7 @@ use eframe::egui::{self, Color32};
 use serde_json::json;
 use vidcut_project::automation::{Move, OnStop, Param, Point, RecordMode, Touch, line_at};
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{OpenCompound, Project};
+use vidcut_project::model::{OpenCompound, Project, TimelineId};
 
 use crate::theme;
 use crate::workspace::Workspace;
@@ -10,7 +10,7 @@ use vidcut_project::lookup;
 use vidcut_project::lookup::automation::Strip;
 use vidcut_project::lookup::recording::Pass;
 
-type Owner = (std::path::PathBuf, Option<String>, Vec<OpenCompound>);
+type Owner = (std::path::PathBuf, Option<TimelineId>, Vec<OpenCompound>);
 
 #[derive(Debug, Default)]
 pub(crate) struct Recorder {
@@ -118,7 +118,7 @@ impl Workspace {
     fn pass_owner(&self) -> Option<Owner> {
         let s = self.snap.project.as_ref()?;
         let p = &s.project;
-        let timeline = p.timeline().map(|t| t.id.clone());
+        let timeline = p.timeline().map(|t| t.id);
         Some((s.path.clone(), timeline, p.compound_path.clone()))
     }
 

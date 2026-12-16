@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use vidcut_project::model::MarkPart;
 use vidcut_project::model::MediaId;
+use vidcut_project::model::TimelineId;
 use vidcut_project::sound_sets::DuckSet;
 use vidcut_project::speech::{Detect, SpeechParams, SpokenWord};
 use vidcut_project::time::{DurationSpec, RangeSpec, Rational, TimeSpec};
@@ -612,7 +613,7 @@ pub enum MediaCommand {
     /// Delete a compound clip from the Media tab. Copies on the timeline
     /// stay.
     #[serde(rename = "media.compound_remove")]
-    MediaCompoundRemove { compound: String },
+    MediaCompoundRemove { compound: TimelineId },
     /// The Camera Raw settings of a RAW clip (`c3`, or `V1@15s`), or the
     /// clip at the playhead: its format, probed camera metadata, clip
     /// overrides, resolved effective settings and sidecar path.
