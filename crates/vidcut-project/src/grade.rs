@@ -1911,8 +1911,7 @@ pub fn around(
 }
 
 pub fn acting<'a>(p: &'a Project, c: &Clip) -> Option<&'a ColorGroup> {
-    p.color_group(c.color_group.as_deref()?)
-        .filter(|g| g.acts())
+    p.color_group(c.color_group?).filter(|g| g.acts())
 }
 
 pub fn shared_part(s: &SharedNode, fps: Rational) -> Cow<'_, GradeNode> {

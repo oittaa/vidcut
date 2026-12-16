@@ -643,12 +643,12 @@ impl Counts {
         }
     }
 
-    fn of<'a, T: PartialEq + 'a>(
-        before: impl IntoIterator<Item = (&'a str, &'a T)>,
-        after: impl IntoIterator<Item = (&'a str, &'a T)>,
+    fn of<'a, K: Eq + std::hash::Hash, T: PartialEq + 'a>(
+        before: impl IntoIterator<Item = (K, &'a T)>,
+        after: impl IntoIterator<Item = (K, &'a T)>,
     ) -> Self {
-        let a: HashMap<&str, &T> = before.into_iter().collect();
-        let b: HashMap<&str, &T> = after.into_iter().collect();
+        let a: HashMap<K, &T> = before.into_iter().collect();
+        let b: HashMap<K, &T> = after.into_iter().collect();
         Self {
             added: b.keys().filter(|k| !a.contains_key(*k)).count(),
             deleted: a.keys().filter(|k| !b.contains_key(*k)).count(),
@@ -718,8 +718,8 @@ pub fn since(before: &Project, after: &Project) -> Since {
         after.media.iter().map(|m| (m.id.as_str(), m)),
     )
     .plus(Counts::of(
-        before.groups.iter().map(|g| (g.id.as_str(), g)),
-        after.groups.iter().map(|g| (g.id.as_str(), g)),
+        before.groups.iter().map(|g| (g.id, g)),
+        after.groups.iter().map(|g| (g.id, g)),
     ));
     out.bins = Counts::of(
         before.bins.iter().map(|b| (b.as_str(), b)),

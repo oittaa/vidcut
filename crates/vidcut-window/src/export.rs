@@ -19,7 +19,7 @@ use vidcut_project::export::{
     MoreRefused, OutputTrack, SubtitlesAs, UniqueAs, VideoCodec, VideoSettings, apply_overrides,
     validate,
 };
-use vidcut_project::model::{Bus, TrackView};
+use vidcut_project::model::{Bus, RenderJobId, TrackView};
 use vidcut_project::speech::{FindSpeech, SubtitleFormat};
 
 use super::folders::Kind;
@@ -212,9 +212,9 @@ pub(crate) struct ExportUi {
     render: Option<Box<Render>>,
     render_wanted: bool,
     viewer_before: Option<vidcut_commands::ViewerMode>,
-    selected: Vec<String>,
-    editing: Option<String>,
-    edit_wanted: Option<String>,
+    selected: Vec<RenderJobId>,
+    editing: Option<RenderJobId>,
+    edit_wanted: Option<RenderJobId>,
     leave_edit: Option<crate::export::export_page::LeaveEdit>,
     duplicate_paths: bool,
     filter_prompt: Option<crate::export::export_page::FilterPrompt>,
@@ -326,7 +326,7 @@ struct Quick {
 
 #[derive(Debug, Clone)]
 pub(super) struct ReviewJob {
-    pub(super) job: String,
+    pub(super) job: RenderJobId,
     pub(super) title: String,
     pub(super) outputs: Vec<PathBuf>,
 }
@@ -467,8 +467,8 @@ struct Starting {
 }
 
 pub(super) struct Update {
-    pub(super) job: String,
-    pub(super) next: Option<String>,
+    pub(super) job: RenderJobId,
+    pub(super) next: Option<RenderJobId>,
 }
 
 impl Starting {
@@ -828,7 +828,7 @@ fn show_location(path: &Path, is_dir: bool) {
 
 fn approve_pending_reviews(
     pending: &mut Vec<ReviewJob>,
-    job: Option<&str>,
+    job: Option<RenderJobId>,
 ) -> std::result::Result<(), String> {
     match job {
         None => {
@@ -1363,7 +1363,7 @@ impl Workspace {
             .jobs
             .iter()
             .rev()
-            .find(|info| info.render.as_deref() == Some(j.id.as_str()) && !info.outputs.is_empty())
+            .find(|info| info.render == Some(j.id) && !info.outputs.is_empty())
             .map(|info| info.outputs.iter().map(|o| o.path.clone()).collect());
         let mut params = j.export.clone();
         if params.output.is_relative()
@@ -1379,7 +1379,7 @@ impl Workspace {
         )
     }
 
-    pub(crate) fn reveal_queue_job(&mut self, job: &str) -> std::result::Result<(), String> {
+    pub(crate) fn reveal_queue_job(&mut self, job: RenderJobId) -> std::result::Result<(), String> {
         let Some(p) = self.project() else {
             return Err("Open a project first".into());
         };
@@ -1398,7 +1398,7 @@ impl Workspace {
         let items = self.export.pending_review.clone();
         let mut open = true;
         let mut close = false;
-        let mut approve: Vec<String> = Vec::new();
+        let mut approve: Vec<RenderJobId> = Vec::new();
         let mut approve_all = false;
         let mut reveal: Option<PathBuf> = None;
         super::dialog::window(ctx, "Review Before Upload", &mut open, |ui| {
@@ -1424,7 +1424,7 @@ impl Workspace {
                                     }
                                 }
                                 if ui.small_button("Approve").clicked() {
-                                    approve.push(item.job.clone());
+                                    approve.push(item.job);
                                 }
                             });
                         });
@@ -1812,15 +1812,15 @@ impl Workspace {
                 Ok(r) => match s.from {
                     From::Quick => self.export.quick = None,
                     From::Page => {
-                        if let Some(id) = r.result["id"].as_str() {
-                            self.export.selected = vec![id.to_string()];
+                        if let Some(id) = r.result["id"].as_str().and_then(|id| id.parse().ok()) {
+                            self.export.selected = vec![id];
                         }
                         if let Some(d) = &mut self.export.render {
                             d.output_tab = 0;
                         }
                         self.export.editing = None;
                         if let Some(job) = s.update.and_then(|u| u.next)
-                            && let Err(e) = self.edit_job(&job)
+                            && let Err(e) = self.edit_job(job)
                             && let Some(d) = &mut self.export.render
                         {
                             d.error = Some(e);
@@ -2166,7 +2166,7 @@ impl Workspace {
                     && self.own_render_job(j)
                     && self.export.review_before_upload
                 {
-                    let id = j.render.clone().unwrap_or_else(|| j.id.clone());
+                    let id = j.render.expect("a render queue job");
                     if !self.export.pending_review.iter().any(|r| r.job == id) {
                         let outputs = j
                             .outputs
@@ -4853,7 +4853,7 @@ impl ExportUi {
         s.review_before_upload = self.review_before_upload;
         s.pending_review = (self.pending_review.iter())
             .map(|r| crate::bridge::PendingReview {
-                job: r.job.clone(),
+                job: r.job,
                 title: r.title.clone(),
                 outputs: r.outputs.clone(),
             })
@@ -4862,7 +4862,7 @@ impl ExportUi {
             .map(|m| m.selected.clone().unwrap_or_else(|| m.folder.clone()));
         s.clips = !self.hide_clips;
         s.clip_label = self.clip_label;
-        s.edit_job = self.editing.clone();
+        s.edit_job = self.editing;
     }
 
     pub(crate) fn clips_hidden(&self) -> bool {
@@ -4892,7 +4892,10 @@ impl crate::export::ExportUi {
         self.media_storage = Some(MediaStorage::open(folder, selected));
     }
 
-    pub(crate) fn approve_review(&mut self, job: Option<&str>) -> std::result::Result<(), String> {
+    pub(crate) fn approve_review(
+        &mut self,
+        job: Option<RenderJobId>,
+    ) -> std::result::Result<(), String> {
         approve_pending_reviews(&mut self.pending_review, job)
     }
 
@@ -5167,21 +5170,31 @@ mod tests {
     fn approve_pending_reviews_approves_one_rejects_unknown_and_clears_all() {
         let mut pending = vec![
             super::ReviewJob {
-                job: "r1".into(),
+                job: vidcut_project::model::RenderJobId::new(1),
                 title: "Job 1".into(),
                 outputs: vec![std::path::PathBuf::from("a.mov")],
             },
             super::ReviewJob {
-                job: "r2".into(),
+                job: vidcut_project::model::RenderJobId::new(2),
                 title: "Job 2".into(),
                 outputs: vec![std::path::PathBuf::from("b.mov")],
             },
         ];
-        assert!(super::approve_pending_reviews(&mut pending, Some("r9")).is_err());
+        assert!(
+            super::approve_pending_reviews(
+                &mut pending,
+                Some(vidcut_project::model::RenderJobId::new(9))
+            )
+            .is_err()
+        );
         assert_eq!(pending.len(), 2);
-        super::approve_pending_reviews(&mut pending, Some("r1")).unwrap();
+        super::approve_pending_reviews(
+            &mut pending,
+            Some(vidcut_project::model::RenderJobId::new(1)),
+        )
+        .unwrap();
         assert_eq!(pending.len(), 1);
-        assert_eq!(pending[0].job, "r2");
+        assert_eq!(pending[0].job.to_string(), "r2");
         super::approve_pending_reviews(&mut pending, None).unwrap();
         assert!(pending.is_empty());
     }

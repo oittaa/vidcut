@@ -115,7 +115,7 @@ pub fn admits_at(p: &Project, c: &Clip, f: &ClipFilter, now_ms: u64) -> bool {
         ClipFilter::Flagged { color } => flagged(color.as_deref()),
         ClipFilter::NoMarker => !marked(None),
         ClipFilter::Marked { color } => marked(color.as_deref()),
-        ClipFilter::Grouped { group } => c.color_group.as_deref() == Some(group.as_str()),
+        ClipFilter::Grouped { group } => c.color_group == Some(*group),
         ClipFilter::Tracked => {
             let stabilized = picture
                 .and_then(|x| x.stabilization.as_ref())

@@ -21,7 +21,12 @@ fn four_in_two_groups() -> (Fixture, Vec<ClipId>) {
 fn groups_of(f: &Fixture, clips: &[ClipId]) -> Vec<Option<String>> {
     let p = f.editor.project();
     (clips.iter())
-        .map(|&id| p.clip(&p.open_sheet(), id).unwrap().color_group.clone())
+        .map(|&id| {
+            p.clip(&p.open_sheet(), id)
+                .unwrap()
+                .color_group
+                .map(|g| g.to_string())
+        })
         .collect()
 }
 

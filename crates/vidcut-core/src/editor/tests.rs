@@ -41,8 +41,8 @@ fn project_change_diffs_marker_and_still_and_round_trips() {
     base.add_timeline(tl);
     let fps = base.fps();
     base.stills.push(Still {
-        id: "s1".into(),
-        album: "a1".into(),
+        id: vidcut_project::model::StillId::Project(1),
+        album: vidcut_project::model::AlbumId::Project(1),
         clip: Some(ClipId::new(1)),
         timeline: "t1".into(),
         track: 1,
@@ -60,7 +60,7 @@ fn project_change_diffs_marker_and_still_and_round_trips() {
         ),
     });
     base.color_groups.push(ColorGroup {
-        id: "cg1".into(),
+        id: vidcut_project::model::ColorGroupId::new(1),
         name: "G1".into(),
         pre: None,
         post: None,

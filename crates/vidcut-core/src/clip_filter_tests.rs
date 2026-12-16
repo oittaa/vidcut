@@ -424,9 +424,10 @@ fn grouped_filter_matches_members_and_resets_when_group_removed() {
     let g1 = req(&mut f, "color_group.add", json!({ "clips": [c1, c3] }))["group"]
         .as_str()
         .unwrap()
-        .to_string();
+        .parse::<vidcut_project::model::ColorGroupId>()
+        .unwrap();
     req(&mut f, "color_group.add", json!({ "clips": [c2] }));
-    let filter = ClipFilter::Grouped { group: g1.clone() };
+    let filter = ClipFilter::Grouped { group: g1 };
     req(
         &mut f,
         "timeline.set",
@@ -463,7 +464,8 @@ fn creating_ungraded_color_group_keeps_rendered_and_does_not_mark_modified() {
     let g1 = req(&mut f, "color_group.add", json!({ "clips": [c1] }))["group"]
         .as_str()
         .unwrap()
-        .to_string();
+        .parse::<vidcut_project::model::ColorGroupId>()
+        .unwrap();
     assert!(f.editor.project().clip(&f.sheet(), c1).unwrap().rendered);
     assert!(
         f.editor

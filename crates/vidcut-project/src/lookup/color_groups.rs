@@ -8,22 +8,18 @@ use crate::model::{ClipId, ColorGroup, Grade, Project, TrackView};
 
 pub fn of_clip<'a>(p: &'a Project, sheet_id: &SheetId, clip: ClipId) -> Result<&'a ColorGroup> {
     let (ti, ci) = locate(p, sheet_id, clip)?;
-    (p.tracks(sheet_id).at(ti).clips[ci].color_group.as_deref())
+    (p.tracks(sheet_id).at(ti).clips[ci].color_group)
         .and_then(|g| p.color_group(g))
         .ok_or_else(|| Error::invalid(format!("{clip} is in no color group")))
 }
 
 pub fn peers(p: &Project, sheet_id: &SheetId, clip: ClipId) -> Result<Vec<ClipId>> {
-    let gid = of_clip(p, sheet_id, clip)?.id.clone();
+    let gid = of_clip(p, sheet_id, clip)?.id;
     Ok(p.tracks(sheet_id)
         .iter()
         .filter(|t| t.kind == crate::model::TrackKind::Video)
         .flat_map(TrackView::every_clip)
-        .filter(|c| {
-            c.id != clip
-                && c.color_group.as_deref() == Some(gid.as_str())
-                && super::picture::takes_effects(c)
-        })
+        .filter(|c| c.id != clip && c.color_group == Some(gid) && super::picture::takes_effects(c))
         .map(|c| c.id)
         .collect())
 }

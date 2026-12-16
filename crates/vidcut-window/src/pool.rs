@@ -2541,14 +2541,11 @@ impl Workspace {
                 self.send("viewer.load", json!({ "media": m.id }));
                 ui.close();
             }
-            let group = self
-                .project()
-                .and_then(|p| p.group_of(&m.id))
-                .map(|g| g.id.clone());
+            let group = self.project().and_then(|p| p.group_of(&m.id)).map(|g| g.id);
             if let Some(group) = group
                 && ui.button("Open Sync Group…").clicked()
             {
-                self.open_sync_group(&group);
+                self.open_sync_group(group);
                 ui.close();
             }
             if m.matte.is_none()

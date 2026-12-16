@@ -1,8 +1,8 @@
 use eframe::egui;
 use egui_phosphor::regular::CHECK;
 use serde_json::json;
-use vidcut_project::model::SheetId;
 use vidcut_project::model::{Clip, ClipId, GradeVersion, Project, VersionKind};
+use vidcut_project::model::{ColorGroupId, SheetId};
 
 use crate::dialog;
 use crate::workspace::Workspace;
@@ -10,7 +10,7 @@ use vidcut_project::lookup::grade_versions::{fresh_name, remote};
 use vidcut_project::lookup::group_versions;
 
 struct Naming {
-    group: Option<String>,
+    group: Option<ColorGroupId>,
     clips: Vec<ClipId>,
     kind: VersionKind,
     version: Option<usize>,
@@ -254,8 +254,8 @@ impl Workspace {
         }
     }
 
-    pub(super) fn name_group_version(&mut self, group: String, version: Option<usize>) {
-        let Some(g) = self.project().and_then(|p| p.color_group(&group)) else {
+    pub(super) fn name_group_version(&mut self, group: ColorGroupId, version: Option<usize>) {
+        let Some(g) = self.project().and_then(|p| p.color_group(group)) else {
             return;
         };
         let v = group_versions::listed(g);

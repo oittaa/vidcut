@@ -989,7 +989,7 @@ impl Workspace {
             let target = drop
                 .target
                 .and_then(|(to, slot)| to_number(to).map(|n| (n, slot)));
-            self.append_still_at(sheet_id, &drop.still, target, drop.compound);
+            self.append_still_at(sheet_id, drop.still, target, drop.compound);
         }
         if let Some(Port::Node(n)) = done.pointed {
             self.color.pick_grade(vec![n], false);

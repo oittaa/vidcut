@@ -1,13 +1,13 @@
 use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::group_versions::{FIRST, fresh_name, listed};
-use vidcut_project::model::{ColorGroup, GroupVersion, GroupVersions, Project};
+use vidcut_project::model::{ColorGroup, ColorGroupId, GroupVersion, GroupVersions, Project};
 
 fn put(g: &mut ColorGroup, v: GroupVersions) {
     let alone = v.list.len() == 1 && v.list[0].name == FIRST;
     g.versions = (!alone).then_some(v);
 }
 
-fn found<'a>(p: &'a mut Project, id: &str) -> Result<&'a mut ColorGroup> {
+fn found(p: &mut Project, id: ColorGroupId) -> Result<&mut ColorGroup> {
     p.color_group_mut(id)
         .ok_or_else(|| Error::not_found(format!("no color group {id}")))
 }
@@ -42,7 +42,7 @@ fn switched(g: &mut ColorGroup, v: &mut GroupVersions, i: usize) {
     v.current = i + 1;
 }
 
-pub fn add(p: &mut Project, group: &str, name: Option<&str>) -> Result<()> {
+pub fn add(p: &mut Project, group: ColorGroupId, name: Option<&str>) -> Result<()> {
     let name = name.map(named).transpose()?;
     let g = found(p, group)?;
     let mut v = listed(g);
@@ -59,7 +59,7 @@ pub fn add(p: &mut Project, group: &str, name: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-pub fn load(p: &mut Project, group: &str, n: usize) -> Result<()> {
+pub fn load(p: &mut Project, group: ColorGroupId, n: usize) -> Result<()> {
     let g = found(p, group)?;
     let mut v = listed(g);
     let i = index(g, &v, n)?;
@@ -68,7 +68,7 @@ pub fn load(p: &mut Project, group: &str, n: usize) -> Result<()> {
     Ok(())
 }
 
-pub fn rename(p: &mut Project, group: &str, n: usize, name: &str) -> Result<()> {
+pub fn rename(p: &mut Project, group: ColorGroupId, n: usize, name: &str) -> Result<()> {
     let name = named(name)?;
     let g = found(p, group)?;
     let mut v = listed(g);
@@ -78,7 +78,7 @@ pub fn rename(p: &mut Project, group: &str, n: usize, name: &str) -> Result<()> 
     Ok(())
 }
 
-pub fn remove(p: &mut Project, group: &str, n: Option<usize>) -> Result<()> {
+pub fn remove(p: &mut Project, group: ColorGroupId, n: Option<usize>) -> Result<()> {
     let g = found(p, group)?;
     let mut v = listed(g);
     match n {
@@ -104,7 +104,7 @@ pub fn remove(p: &mut Project, group: &str, n: Option<usize>) -> Result<()> {
     Ok(())
 }
 
-pub fn step(p: &mut Project, group: &str, forward: bool) -> Result<()> {
+pub fn step(p: &mut Project, group: ColorGroupId, forward: bool) -> Result<()> {
     let g = found(p, group)?;
     let mut v = listed(g);
     let len = v.list.len();

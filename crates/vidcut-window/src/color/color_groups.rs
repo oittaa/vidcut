@@ -2,7 +2,7 @@ use eframe::egui;
 use egui_phosphor::regular::CHECK;
 use serde_json::json;
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{ClipId, Project};
+use vidcut_project::model::{ClipId, ColorGroupId, Project};
 
 use crate::dialog;
 use crate::workspace::Workspace;
@@ -10,7 +10,7 @@ use vidcut_project::lookup::color_groups::proposed_name;
 use vidcut_project::lookup::group_versions;
 
 struct Naming {
-    group: Option<String>,
+    group: Option<ColorGroupId>,
     clips: Vec<ClipId>,
     text: String,
     focus: bool,
@@ -19,10 +19,10 @@ struct Naming {
 #[derive(Default)]
 pub(super) struct ColorGroups {
     seen: Option<ClipId>,
-    current: Option<String>,
+    current: Option<ColorGroupId>,
     naming: Option<Naming>,
-    deleting: Option<String>,
-    deleting_version: Option<(String, Option<usize>)>,
+    deleting: Option<ColorGroupId>,
+    deleting_version: Option<(ColorGroupId, Option<usize>)>,
 }
 
 pub(crate) enum GroupAct {
@@ -30,15 +30,15 @@ pub(crate) enum GroupAct {
     AddCurrent,
     AddNew,
     Remove,
-    Assign(String),
-    Load(String),
-    Rename(String),
-    Delete(String),
-    CreateVersion(String),
-    DeleteVersions(String),
-    LoadVersion(String, usize),
-    RenameVersion(String, usize),
-    DeleteVersion(String, usize),
+    Assign(ColorGroupId),
+    Load(ColorGroupId),
+    Rename(ColorGroupId),
+    Delete(ColorGroupId),
+    CreateVersion(ColorGroupId),
+    DeleteVersions(ColorGroupId),
+    LoadVersion(ColorGroupId, usize),
+    RenameVersion(ColorGroupId, usize),
+    DeleteVersion(ColorGroupId, usize),
 }
 
 fn ticked(on: bool, text: &str) -> String {
@@ -49,13 +49,11 @@ pub(crate) fn group_items(
     ui: &mut egui::Ui,
     p: &Project,
     sheet_id: &SheetId,
-    (clip, current): (ClipId, Option<&str>),
+    (clip, current): (ClipId, Option<ColorGroupId>),
     act: &mut Option<GroupAct>,
 ) {
-    let grouped = (p
-        .clip(sheet_id, clip)
-        .and_then(|c| c.color_group.as_deref()))
-    .is_some_and(|g| p.color_group(g).is_some());
+    let grouped = (p.clip(sheet_id, clip).and_then(|c| c.color_group))
+        .is_some_and(|g| p.color_group(g).is_some());
     let mut pick = |ui: &mut egui::Ui, on: bool, text: &str, a: GroupAct| {
         if ui.add_enabled(on, egui::Button::new(text)).clicked() {
             *act = Some(a);
@@ -74,9 +72,9 @@ pub(crate) fn group_items(
     ui.add_enabled_ui(!p.color_groups.is_empty(), |ui| {
         ui.menu_button("Groups", |ui| {
             for g in &p.color_groups {
-                let on = current == Some(g.id.as_str());
+                let on = current == Some(g.id);
                 ui.menu_button(ticked(on, &g.name), |ui| {
-                    let id = || g.id.clone();
+                    let id = || g.id;
                     pick(ui, true, "Assign to Group", GroupAct::Assign(id()));
                     pick(ui, true, "Load", GroupAct::Load(id()));
                     pick(ui, true, "Rename", GroupAct::Rename(id()));
@@ -105,10 +103,10 @@ pub(crate) fn group_items(
 }
 
 impl Workspace {
-    pub(crate) fn current_color_group(&self) -> Option<String> {
+    pub(crate) fn current_color_group(&self) -> Option<ColorGroupId> {
         let p = self.project()?;
-        let id = self.color.groups.current.as_deref()?;
-        p.color_group(id).map(|g| g.id.clone())
+        let id = self.color.groups.current?;
+        p.color_group(id).map(|g| g.id)
     }
 
     pub(crate) fn keep_color_group(&mut self, sheet_id: &SheetId) {
@@ -122,8 +120,8 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn set_color_group(&mut self, id: String) -> Result<(), String> {
-        let known = self.project().is_some_and(|p| p.color_group(&id).is_some());
+    pub(crate) fn set_color_group(&mut self, id: ColorGroupId) -> Result<(), String> {
+        let known = self.project().is_some_and(|p| p.color_group(id).is_some());
         if !known {
             return Err(format!("No color group {id}"));
         }
@@ -137,7 +135,7 @@ impl Workspace {
         };
         let grouped: Vec<ClipId> = (clips.iter().copied())
             .filter(|&id| {
-                (p.clip(sheet_id, id).and_then(|c| c.color_group.as_deref()))
+                (p.clip(sheet_id, id).and_then(|c| c.color_group))
                     .is_some_and(|g| p.color_group(g).is_some())
             })
             .collect();
@@ -171,7 +169,7 @@ impl Workspace {
                 });
             }
             GroupAct::Rename(group) => {
-                let Some(g) = p.color_group(&group) else {
+                let Some(g) = p.color_group(group) else {
                     return;
                 };
                 self.color.groups.naming = Some(Naming {
@@ -209,7 +207,7 @@ impl Workspace {
             return;
         };
         let Some(v) =
-            (self.project()).and_then(|p| Some(group_versions::listed(p.color_group(&id)?)))
+            (self.project()).and_then(|p| Some(group_versions::listed(p.color_group(id)?)))
         else {
             return;
         };
@@ -273,9 +271,7 @@ impl Workspace {
                 );
             }
             None => {
-                let next = self
-                    .project()
-                    .map(|p| format!("cg{}", p.next_id.color_group));
+                let next = (self.project()).map(|p| ColorGroupId::new(p.next_id.color_group));
                 self.send("color_group.add", json!({ "clips": n.clips, "name": name }));
                 self.color.groups.current = next;
             }
@@ -286,7 +282,7 @@ impl Workspace {
         let Some(id) = self.color.groups.deleting.take() else {
             return;
         };
-        let Some(name) = (self.project()).and_then(|p| Some(p.color_group(&id)?.name.clone()))
+        let Some(name) = (self.project()).and_then(|p| Some(p.color_group(id)?.name.clone()))
         else {
             return;
         };

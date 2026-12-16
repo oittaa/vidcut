@@ -10,7 +10,9 @@ use serde_json::{Value, json};
 use vidcut_commands::steps::{Span, Steps};
 use vidcut_commands::{GeneratorSettings, TimecodeDisplay, ViewerFrame, ViewerMode};
 use vidcut_project::lookup::multicam::camera_order;
-use vidcut_project::model::{Clip, ClipId, Compound, Generator, GeneratorKind, KeyHolder, Marks};
+use vidcut_project::model::{
+    Clip, ClipId, Compound, Generator, GeneratorKind, KeyHolder, Marks, StillId,
+};
 use vidcut_project::pace::FileClock;
 use vidcut_project::tape::TapeEntry;
 use vidcut_project::time::{Rational, format_timecode, parse_counter, parse_frame_number};
@@ -323,7 +325,7 @@ pub struct Selection {
     pub cues: Picked<String>,
     pub media: Vec<String>,
     pub thumbnails: Vec<ClipId>,
-    pub stills: Vec<String>,
+    pub stills: Vec<StillId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ranges: Vec<vidcut_commands::FrameRange>,
     pub first: Option<KeyHolder>,

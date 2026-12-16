@@ -8,8 +8,8 @@ use vidcut_project::edited::{self, Held, Of};
 use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::lookup;
 use vidcut_project::model::{
-    Canvas, Clip, ClipAudio, ClipId, Clips, Contents, Copied, Draft, Edited, Grab, Grade, Media,
-    Project, SharedNode, Timeline, TrackKind, TrackView,
+    Canvas, Clip, ClipAudio, ClipId, Clips, ColorGroupId, Contents, Copied, Draft, Edited, Grab,
+    Grade, Media, Project, SharedNode, Timeline, TrackKind, TrackView,
 };
 use vidcut_project::nesting;
 use vidcut_project::shared::SharedVec;
@@ -165,7 +165,7 @@ fn compound_cycle<'a>(
 
 struct Known<'a> {
     ids: HashSet<&'a str>,
-    groups: HashSet<&'a str>,
+    groups: HashSet<ColorGroupId>,
 }
 
 struct Names<'a, 'k> {
@@ -536,8 +536,9 @@ fn whole<'a>(p: &'a Project, v: &mut Vec<String>) -> Known<'a> {
             v.push(format!("{}: {why}", m.id));
         }
     }
+    let mut groups = HashSet::new();
     for g in &p.groups {
-        if !ids.insert(g.id.as_str()) {
+        if !groups.insert(g.id) {
             v.push(format!("duplicate id {}", g.id));
         }
         if !g.bin.is_empty() && !p.bins.contains(&g.bin) {
@@ -608,7 +609,7 @@ fn whole<'a>(p: &'a Project, v: &mut Vec<String>) -> Known<'a> {
     stills(p, v);
     color_groups(p, v);
     shared(p, v);
-    let groups = p.color_groups.iter().map(|g| g.id.as_str()).collect();
+    let groups = p.color_groups.iter().map(|g| g.id).collect();
     Known { ids, groups }
 }
 
@@ -758,11 +759,11 @@ fn same_lists(a: &Project, sheet_id: &SheetId, b: &Project) -> bool {
 fn color_groups(p: &Project, v: &mut Vec<String>) {
     let mut ids = HashSet::new();
     for g in &p.color_groups {
-        if !ids.insert(g.id.as_str()) {
+        if !ids.insert(g.id) {
             v.push(format!("duplicate color group {}", g.id));
         }
-        let n = g.id.strip_prefix("cg").and_then(|n| n.parse::<u64>().ok());
-        if n.is_none_or(|n| n == 0 || n >= p.next_id.color_group) {
+        let n = g.id.number();
+        if n == 0 || n >= p.next_id.color_group {
             v.push(format!(
                 "color group id {} is not cg1 to cg{}",
                 g.id,
@@ -803,9 +804,13 @@ fn color_groups(p: &Project, v: &mut Vec<String>) {
     }
 }
 
-fn graded(p: &Project, groups: &HashSet<&str>, (c, fps): (&Clip, Rational), v: &mut Vec<String>) {
-    let group = c.color_group.as_deref();
-    if let Some(g) = group.filter(|g| !groups.contains(g)) {
+fn graded(
+    p: &Project,
+    groups: &HashSet<ColorGroupId>,
+    (c, fps): (&Clip, Rational),
+    v: &mut Vec<String>,
+) {
+    if let Some(g) = c.color_group.filter(|g| !groups.contains(g)) {
         v.push(format!("{} is in unknown color group {g}", c.id));
     }
     let picture = c.picture.as_ref();
@@ -825,10 +830,10 @@ fn albums(p: &Project, v: &mut Vec<String>) {
     }
     let mut ids = HashSet::new();
     for a in &p.albums {
-        if !ids.insert(a.id.as_str()) {
+        if !ids.insert(a.id) {
             v.push(format!("duplicate album {}", a.id));
         }
-        let n = a.id.strip_prefix('a').and_then(|n| n.parse::<u64>().ok());
+        let n = a.id.project();
         if n.is_none_or(|n| n == 0 || n >= p.next_id.album) {
             v.push(format!(
                 "album id {} is not a1 to a{}",
@@ -846,13 +851,13 @@ fn stills(p: &Project, v: &mut Vec<String>) {
     albums(p, v);
     let mut ids = HashSet::new();
     for s in &p.stills {
-        if !ids.insert(s.id.as_str()) {
+        if !ids.insert(s.id) {
             v.push(format!("duplicate still {}", s.id));
         }
-        if p.album(&s.album).is_none() {
+        if p.album(s.album).is_none() {
             v.push(format!("still {} is in unknown album {}", s.id, s.album));
         }
-        let n = s.id.strip_prefix('s').and_then(|n| n.parse::<u64>().ok());
+        let n = s.id.project();
         if n.is_none_or(|n| n == 0 || n >= p.next_id.still) {
             v.push(format!(
                 "still id {} is not s1 to s{}",

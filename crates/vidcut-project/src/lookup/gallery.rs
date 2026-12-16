@@ -1,5 +1,5 @@
 use crate::model::SheetId;
-use crate::model::{ClipId, Project, Still, TrackKind, TrackView};
+use crate::model::{AlbumId, ClipId, Project, Still, StillId, TrackKind, TrackView};
 
 pub fn color_clip(p: &Project, sheet_id: &SheetId, at: i64) -> Option<ClipId> {
     p.tracks(sheet_id)
@@ -11,18 +11,18 @@ pub fn color_clip(p: &Project, sheet_id: &SheetId, at: i64) -> Option<ClipId> {
         .map(|c| c.id)
 }
 
-pub fn is_powergrade_album(id: &str) -> bool {
-    id.starts_with('p')
+pub fn is_powergrade_album(id: AlbumId) -> bool {
+    id.powergrade().is_some()
 }
 
 pub fn number_in(stills: &[Still], s: &Still) -> String {
     if s.imported {
         return "1.Still".to_string();
     }
-    let at = |id: &str| stills.iter().position(|o| o.id == id);
+    let at = |id: StillId| stills.iter().position(|o| o.id == id);
     let key = |o: &Still| {
         let secs = o.grab.raw().frame as f64 / o.grab.fps().as_f64();
-        (secs, at(&o.id))
+        (secs, at(o.id))
     };
     let same = |o: &&Still| {
         !o.imported
@@ -37,7 +37,7 @@ pub fn number_in(stills: &[Still], s: &Still) -> String {
     }
 }
 
-pub fn numbered_in<'a>(stills: &'a [Still], album: &str) -> Vec<(&'a Still, String)> {
+pub fn numbered_in(stills: &[Still], album: AlbumId) -> Vec<(&Still, String)> {
     (stills.iter())
         .filter(|s| s.album == album)
         .map(|s| (s, number_in(stills, s)))

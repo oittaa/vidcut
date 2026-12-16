@@ -231,7 +231,7 @@ fn render_queue_entire_timeline_range_includes_hidden_trailing_cue() {
     p.subtitles_mut(&p.open_sheet()).unwrap()[0].shown = false;
     let export: ExportParams = serde_json::from_value(json!({"output": "out.mp4"})).unwrap();
     let id = vidcut_edit::ops::render::add(&mut p, export).unwrap();
-    assert_eq!(id, "r1");
+    assert_eq!(id.to_string(), "r1");
     assert_eq!(
         p.queue[0].export.range,
         Some(RangeSpec {

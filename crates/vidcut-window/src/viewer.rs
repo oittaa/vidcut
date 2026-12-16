@@ -917,7 +917,7 @@ impl Workspace {
             if let Some(dragged) = area_resp.dnd_release_payload::<crate::color::gallery::Dragged>()
                 && let Some(still) = dragged.0.first()
             {
-                self.apply_still(sheet_id, still);
+                self.apply_still(sheet_id, *still);
             }
         }
         self.sync_close_button(ui, picture);
@@ -977,7 +977,7 @@ impl Workspace {
                             ("Align Keyframes to Current Frame", ApplyKeys::CurrentFrame),
                         ] {
                             if ui.button(label).clicked() {
-                                self.apply_still_keys(sheet_id, &still, keys);
+                                self.apply_still_keys(sheet_id, still, keys);
                                 ui.close();
                             }
                         }

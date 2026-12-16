@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use vidcut_project::model::{ClipId, MarkPart, SubtitleStyle};
+use vidcut_project::model::{ClipId, MarkPart, StillId, SubtitleStyle, SyncGroupId};
 use vidcut_project::patch::given;
 use vidcut_project::preferences::IndexColumn;
 use vidcut_project::sound_sets::{
@@ -233,7 +233,7 @@ pub enum TimelineCommand {
     /// clips on the timeline and the group's start do not change.
     #[serde(rename = "multicam.set")]
     MulticamSet {
-        group: String,
+        group: SyncGroupId,
         rows: Vec<vidcut_project::model::GroupRow>,
     },
     /// Move one file of a synced group, as a drag in the Sync Clips window
@@ -244,7 +244,7 @@ pub enum TimelineCommand {
     /// it. Returns the group. It refuses a file on a row with the sync lock.
     #[serde(rename = "multicam.place")]
     MulticamPlace {
-        group: String,
+        group: SyncGroupId,
         media: String,
         /// The new place of its first visible frame, in real time: `at` plus
         /// `hidden` as `multicam.list` gives them. A place before the group's
@@ -257,11 +257,11 @@ pub enum TimelineCommand {
     MulticamList {},
     /// Remove a synced group from the pool. Its files stay.
     #[serde(rename = "multicam.remove")]
-    MulticamRemove { group: String },
+    MulticamRemove { group: SyncGroupId },
     #[serde(rename = "multicam.rename")]
-    MulticamRename { group: String, name: String },
+    MulticamRename { group: SyncGroupId, name: String },
     #[serde(rename = "multicam.move")]
-    MulticamMove { group: String, bin: String },
+    MulticamMove { group: SyncGroupId, bin: String },
     /// The Sync Bin at a time: the rows of a bin and its subfolders. With a
     /// synced group in the bin, they are its stored rows, and other files of
     /// the bin do not show. With two groups or more, the group of the clip at
@@ -871,7 +871,7 @@ pub enum TimelineCommand {
         thumbnails: Option<OneOrMany<ClipRef>>,
         /// The stills selected in the Gallery of the Color page (`s1`).
         #[serde(default)]
-        stills: Option<OneOrMany<String>>,
+        stills: Option<OneOrMany<StillId>>,
         /// Select the edit point of `track` nearest this time, as V does
         /// at the playhead (`playhead`) and a click on an edit does.
         #[serde(default)]

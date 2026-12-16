@@ -1,0 +1,281 @@
+use std::borrow::Cow;
+use std::fmt;
+use std::str::FromStr;
+
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use serde::de::{self, Visitor};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+use crate::error::Error;
+
+const MISSING: [&str; 6] = [
+    "no clip ",
+    "no render job ",
+    "no color group ",
+    "no synced group ",
+    "no album ",
+    "no still ",
+];
+
+pub fn is_not_found(message: &str) -> bool {
+    MISSING.iter().any(|m| message.starts_with(m))
+}
+
+fn number(text: &str, prefix: &str) -> Option<u64> {
+    text.strip_prefix(prefix)
+        .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        .filter(|n| *n == "0" || !n.starts_with('0'))
+        .and_then(|n| n.parse().ok())
+}
+
+struct Either<T>(fn(u64) -> T, &'static str);
+
+impl<T: FromStr<Err = Error>> Visitor<'_> for Either<T> {
+    type Value = T;
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(self.1)
+    }
+
+    fn visit_u64<E: de::Error>(self, number: u64) -> Result<T, E> {
+        Ok((self.0)(number))
+    }
+
+    fn visit_i64<E: de::Error>(self, number: i64) -> Result<T, E> {
+        u64::try_from(number)
+            .map(self.0)
+            .map_err(|_| E::invalid_value(de::Unexpected::Signed(number), &self))
+    }
+
+    fn visit_str<E: de::Error>(self, text: &str) -> Result<T, E> {
+        text.parse().map_err(|e: Error| E::custom(e.message))
+    }
+}
+
+macro_rules! numbered {
+    ($(#[$doc:meta])* $name:ident, $prefix:literal, $missing:literal) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub struct $name(u64);
+
+        impl $name {
+            pub const fn new(number: u64) -> Self {
+                Self(number)
+            }
+
+            pub const fn number(self) -> u64 {
+                self.0
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                write!(f, concat!($prefix, "{}"), self.0)
+            }
+        }
+
+        impl FromStr for $name {
+            type Err = Error;
+
+            fn from_str(text: &str) -> Result<Self, Error> {
+                number(text, $prefix)
+                    .map(Self)
+                    .ok_or_else(|| Error::not_found(format!(concat!($missing, "{}"), text)))
+            }
+        }
+
+        impl Serialize for $name {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                match serializer.is_human_readable() {
+                    true => serializer.collect_str(self),
+                    false => serializer.serialize_u64(self.0),
+                }
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let either = Either(Self, concat!("an id like ", $prefix, "12"));
+                match deserializer.is_human_readable() {
+                    true => deserializer.deserialize_any(either),
+                    false => deserializer.deserialize_u64(either),
+                }
+            }
+        }
+
+        impl JsonSchema for $name {
+            fn inline_schema() -> bool {
+                true
+            }
+
+            fn schema_name() -> Cow<'static, str> {
+                stringify!($name).into()
+            }
+
+            fn json_schema(_: &mut SchemaGenerator) -> Schema {
+                json_schema!({ "type": "string", "pattern": concat!("^", $prefix, "[0-9]+$") })
+            }
+        }
+    };
+}
+
+macro_rules! numbered_two {
+    ($(#[$doc:meta])* $name:ident, $a:ident $pa:literal, $b:ident $pb:literal, $missing:literal) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub enum $name {
+            $a(u64),
+            $b(u64),
+        }
+
+        impl $name {
+            pub fn project(self) -> Option<u64> {
+                match self {
+                    Self::$a(n) => Some(n),
+                    Self::$b(_) => None,
+                }
+            }
+
+            pub fn powergrade(self) -> Option<u64> {
+                match self {
+                    Self::$b(n) => Some(n),
+                    Self::$a(_) => None,
+                }
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                match self {
+                    Self::$a(n) => write!(f, concat!($pa, "{}"), n),
+                    Self::$b(n) => write!(f, concat!($pb, "{}"), n),
+                }
+            }
+        }
+
+        impl FromStr for $name {
+            type Err = Error;
+
+            fn from_str(text: &str) -> Result<Self, Error> {
+                (number(text, $pa).map(Self::$a))
+                    .or_else(|| number(text, $pb).map(Self::$b))
+                    .ok_or_else(|| Error::not_found(format!(concat!($missing, "{}"), text)))
+            }
+        }
+
+        impl Serialize for $name {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.collect_str(self)
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let text = Cow::<str>::deserialize(deserializer)?;
+                text.parse().map_err(|e: Error| de::Error::custom(e.message))
+            }
+        }
+
+        impl JsonSchema for $name {
+            fn inline_schema() -> bool {
+                true
+            }
+
+            fn schema_name() -> Cow<'static, str> {
+                stringify!($name).into()
+            }
+
+            fn json_schema(_: &mut SchemaGenerator) -> Schema {
+                let pattern = concat!("^(", $pa, "|", $pb, ")[0-9]+$");
+                json_schema!({ "type": "string", "pattern": pattern })
+            }
+        }
+    };
+}
+
+numbered!(
+    /// A clip id. Text is `c<N>`. Never reused.
+    ClipId,
+    "c",
+    "no clip "
+);
+
+numbered!(
+    /// A render job id. Text is `r<N>`.
+    RenderJobId,
+    "r",
+    "no render job "
+);
+
+numbered!(
+    /// A color group id. Text is `cg<N>`. Never reused.
+    ColorGroupId,
+    "cg",
+    "no color group "
+);
+
+numbered!(
+    /// A sync group id. Text is `g<N>`. Never reused.
+    SyncGroupId,
+    "g",
+    "no synced group "
+);
+
+numbered_two!(
+    /// A Gallery album id: `a<N>` for a still album of the project, `p<N>`
+    /// for a PowerGrade album. Never reused.
+    AlbumId,
+    Project "a",
+    PowerGrade "p",
+    "no album "
+);
+
+numbered_two!(
+    /// A Gallery still id: `s<N>` for a still of the project, `pg<N>` for a
+    /// PowerGrade still. Never reused.
+    StillId,
+    Project "s",
+    PowerGrade "pg",
+    "no still "
+);
+
+/// What holds keyframes: a clip (`c12`) or a subtitle cue (`q3`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum KeyHolder {
+    Clip(ClipId),
+    Cue(String),
+}
+
+impl fmt::Display for KeyHolder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Clip(id) => id.fmt(f),
+            Self::Cue(id) => f.write_str(id),
+        }
+    }
+}
+
+impl FromStr for KeyHolder {
+    type Err = Error;
+
+    fn from_str(text: &str) -> Result<Self, Error> {
+        match text.starts_with('q') {
+            true => Ok(Self::Cue(text.to_string())),
+            false => text.parse().map(Self::Clip),
+        }
+    }
+}
+
+impl Serialize for KeyHolder {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for KeyHolder {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = Cow::<str>::deserialize(deserializer)?;
+        text.parse()
+            .map_err(|e: Error| de::Error::custom(e.message))
+    }
+}

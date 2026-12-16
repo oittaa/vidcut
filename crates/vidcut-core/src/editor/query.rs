@@ -389,7 +389,7 @@ pub(crate) fn query(
                 env,
                 ops::gallery::StillExportParams {
                     stills: &ids,
-                    album: album.as_deref(),
+                    album: *album,
                     path,
                     format: *format,
                     prefix: prefix.as_deref(),

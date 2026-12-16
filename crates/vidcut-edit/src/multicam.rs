@@ -1,6 +1,6 @@
 use std::ops::Range;
 use vidcut_project::lookup::multicam::{SourceGrid, camera_order};
-use vidcut_project::model::SheetId;
+use vidcut_project::model::{SheetId, SyncGroupId};
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -437,8 +437,8 @@ pub struct NewGroup<'a> {
     pub bin: &'a str,
 }
 
-pub struct Created {
-    pub id: String,
+pub struct Created<Id> {
+    pub id: Id,
     pub unmatched: Vec<String>,
 }
 
@@ -447,7 +447,7 @@ pub fn create(
     env: &dyn Sources,
     ids: &[String],
     new: NewGroup<'_>,
-) -> Result<Created> {
+) -> Result<Created<SyncGroupId>> {
     let NewGroup {
         sync,
         rows,
@@ -474,7 +474,7 @@ pub fn create(
     let dropped = ids.iter().filter(|id| !holds(&rows, id)).cloned().collect();
     let id = p.new_group_id();
     p.groups.push(SyncGroup {
-        id: id.clone(),
+        id,
         name,
         bin: bin.to_string(),
         start,
@@ -731,7 +731,7 @@ pub fn new_clip(
     env: &dyn Sources,
     ids: &[String],
     new: NewClip<'_>,
-) -> Result<Created> {
+) -> Result<Created<String>> {
     if !has_bin(p, new.bin) {
         return Err(Error::not_found(format!(
             "no bin {:?}; add it with bins.add",
@@ -931,7 +931,7 @@ fn store_rows(g: &mut SyncGroup, rows: Vec<GroupRow>) {
     g.rows = rows;
 }
 
-pub fn set_rows(p: &mut Project, id: &str, rows: &[GroupRow]) -> Result<()> {
+pub fn set_rows(p: &mut Project, id: SyncGroupId, rows: &[GroupRow]) -> Result<()> {
     let g = group_mut(p, id)?;
     let ids: Vec<String> = g.clips().map(|c| c.media.clone()).collect();
     let placed = by_hand(p, &ids, rows)?;
@@ -939,7 +939,7 @@ pub fn set_rows(p: &mut Project, id: &str, rows: &[GroupRow]) -> Result<()> {
     Ok(())
 }
 
-pub fn place(p: &mut Project, id: &str, media: &str, at: i64) -> Result<()> {
+pub fn place(p: &mut Project, id: SyncGroupId, media: &str, at: i64) -> Result<()> {
     let mut rows = group_mut(p, id)?.rows.clone();
     let row = rows
         .iter()
@@ -956,20 +956,20 @@ pub fn place(p: &mut Project, id: &str, media: &str, at: i64) -> Result<()> {
     Ok(())
 }
 
-pub fn group_mut<'a>(p: &'a mut Project, id: &str) -> Result<&'a mut SyncGroup> {
+pub fn group_mut(p: &mut Project, id: SyncGroupId) -> Result<&mut SyncGroup> {
     p.groups
         .iter_mut()
         .find(|g| g.id == id)
         .ok_or_else(|| Error::not_found(format!("no synced group {id}")))
 }
 
-pub fn remove(p: &mut Project, id: &str) -> Result<()> {
+pub fn remove(p: &mut Project, id: SyncGroupId) -> Result<()> {
     group_mut(p, id)?;
     p.groups.retain(|g| g.id != id);
     Ok(())
 }
 
-pub fn move_to_bin(p: &mut Project, id: &str, bin: &str) -> Result<()> {
+pub fn move_to_bin(p: &mut Project, id: SyncGroupId, bin: &str) -> Result<()> {
     if !has_bin(p, bin) {
         return Err(Error::not_found(format!(
             "no bin {bin:?}; add it with bins.add"

@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use vidcut_project::error::{Error, Result};
 use vidcut_project::grade::GroupGrade;
-use vidcut_project::model::{Clip, ClipId, ColorGroup, Grade, Project, Tracks};
+use vidcut_project::model::{Clip, ClipId, ColorGroup, ColorGroupId, Grade, Project, Tracks};
 
 use super::grade;
 use vidcut_project::lookup;
@@ -32,7 +32,7 @@ pub fn grades_of(
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for &id in clips {
-        if seen.insert(of_clip(p, sheet_id, id)?.id.clone()) {
+        if seen.insert(of_clip(p, sheet_id, id)?.id) {
             out.push(GradeOf::Group(id, side));
         }
     }
@@ -46,12 +46,17 @@ fn named(name: &str) -> Result<String> {
     }
 }
 
-fn found<'a>(p: &'a Project, id: &str) -> Result<&'a ColorGroup> {
+fn found(p: &Project, id: ColorGroupId) -> Result<&ColorGroup> {
     p.color_group(id)
         .ok_or_else(|| Error::not_found(format!("no color group {id}")))
 }
 
-fn joined(p: &mut Project, sheet_id: &SheetId, clips: &[ClipId], group: &str) -> Result<()> {
+fn joined(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    clips: &[ClipId],
+    group: ColorGroupId,
+) -> Result<()> {
     if clips.is_empty() {
         return Err(Error::usage("give the clips"));
     }
@@ -59,10 +64,8 @@ fn joined(p: &mut Project, sheet_id: &SheetId, clips: &[ClipId], group: &str) ->
         lookup::grade::whole(p, sheet_id, id)?;
     }
     let clips: HashSet<ClipId> = clips.iter().copied().collect();
-    p.tracks_mut(sheet_id).each_clip(
-        |c| clips.contains(&c.id),
-        |c| c.color_group = Some(group.to_string()),
-    );
+    p.tracks_mut(sheet_id)
+        .each_clip(|c| clips.contains(&c.id), |c| c.color_group = Some(group));
     Ok(())
 }
 
@@ -71,7 +74,7 @@ pub fn add(
     sheet_id: &SheetId,
     clips: &[ClipId],
     name: Option<&str>,
-) -> Result<String> {
+) -> Result<ColorGroupId> {
     if clips.is_empty() {
         return Err(Error::usage("give the clips"));
     }
@@ -84,15 +87,22 @@ pub fn add(
     }
     let id = p.alloc_color_group_id();
     p.color_groups.push(ColorGroup {
-        id: id.clone(),
+        id,
         name,
-        ..ColorGroup::default()
+        pre: None,
+        post: None,
+        versions: None,
     });
-    joined(p, sheet_id, clips, &id)?;
+    joined(p, sheet_id, clips, id)?;
     Ok(id)
 }
 
-pub fn assign(p: &mut Project, sheet_id: &SheetId, group: &str, clips: &[ClipId]) -> Result<()> {
+pub fn assign(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    group: ColorGroupId,
+    clips: &[ClipId],
+) -> Result<()> {
     found(p, group)?;
     joined(p, sheet_id, clips, group)
 }
@@ -110,7 +120,7 @@ pub fn unassign(p: &mut Project, sheet_id: &SheetId, clips: &[ClipId]) -> Result
     Ok(())
 }
 
-pub fn rename(p: &mut Project, group: &str, name: &str) -> Result<()> {
+pub fn rename(p: &mut Project, group: ColorGroupId, name: &str) -> Result<()> {
     let name = named(name)?;
     found(p, group)?;
     if let Some(g) = p.color_group_mut(group) {
@@ -119,20 +129,17 @@ pub fn rename(p: &mut Project, group: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
-fn left(tracks: &mut Tracks, group: &str) {
-    tracks.each_clip(
-        |c| c.color_group.as_deref() == Some(group),
-        |c| c.color_group = None,
-    );
+fn left(tracks: &mut Tracks, group: ColorGroupId) {
+    tracks.each_clip(|c| c.color_group == Some(group), |c| c.color_group = None);
 }
 
-pub fn remove(p: &mut Project, group: &str) -> Result<()> {
+pub fn remove(p: &mut Project, group: ColorGroupId) -> Result<()> {
     found(p, group)?;
     p.color_groups.retain(|g| g.id != group);
     left(&mut p.draft.tracks, group);
     for t in p.timelines.iter_mut() {
         left(&mut t.sheet.tracks, group);
-        if matches!(&t.clip_filter, vidcut_project::model::ClipFilter::Grouped { group: g } if g == group)
+        if matches!(&t.clip_filter, vidcut_project::model::ClipFilter::Grouped { group: g } if *g == group)
         {
             t.clip_filter = vidcut_project::model::ClipFilter::All;
             if t.render == vidcut_project::model::RenderRange::Filtered {
@@ -187,7 +194,7 @@ pub fn get(p: &Project, sheet_id: &SheetId) -> Value {
     let groups: Vec<Value> = (p.color_groups.iter())
         .map(|g| {
             let members: Vec<ClipId> = (clips.iter())
-                .filter(|c| c.color_group.as_deref() == Some(g.id.as_str()))
+                .filter(|c| c.color_group == Some(g.id))
                 .map(|c| c.id)
                 .collect();
             let v = lookup::group_versions::listed(g);

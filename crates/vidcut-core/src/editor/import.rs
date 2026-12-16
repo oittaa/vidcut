@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use vidcut_project::model::SheetId;
+use vidcut_project::model::{ColorGroupId, SheetId};
 
 use serde_json::{Value, json};
 
@@ -350,7 +350,7 @@ pub(super) struct Joined<'a> {
     from: Option<&'a Project>,
     bin: String,
     media: HashMap<String, String>,
-    groups: HashMap<String, String>,
+    groups: HashMap<ColorGroupId, ColorGroupId>,
     compounds: HashMap<String, String>,
     nested: HashMap<String, &'a Timeline>,
     clips: HashMap<ClipId, ClipId>,
@@ -494,15 +494,15 @@ impl<'a> Joined<'a> {
         });
     }
 
-    fn group(&mut self, p: &mut Project, id: &str) -> Option<String> {
-        if let Some(made) = self.groups.get(id) {
-            return Some(made.clone());
+    fn group(&mut self, p: &mut Project, id: ColorGroupId) -> Option<ColorGroupId> {
+        if let Some(made) = self.groups.get(&id) {
+            return Some(*made);
         }
         let mut g = self.from?.color_group(id)?.clone();
         g.id = p.alloc_color_group_id();
         g.grades_mut().for_each(|g| self.grade(g.raw_mut()));
-        self.groups.insert(id.to_string(), g.id.clone());
-        let made = g.id.clone();
+        self.groups.insert(id, g.id);
+        let made = g.id;
         p.color_groups.push(g);
         Some(made)
     }
@@ -510,7 +510,7 @@ impl<'a> Joined<'a> {
     fn clip(&mut self, p: &mut Project, c: &mut Clip) {
         c.rendered = false;
         if let Some(id) = c.color_group.take() {
-            c.color_group = self.group(p, &id);
+            c.color_group = self.group(p, id);
             if c.color_group.is_none() {
                 self.lost.insert("color groups");
             }
@@ -603,7 +603,7 @@ impl<'a> Joined<'a> {
             self.grade(g);
         }
         let grade = grade.filter(|g| !g.is_usual(p.frame_size()));
-        if let ClipFilter::Grouped { group } = &clip_filter {
+        if let ClipFilter::Grouped { group } = clip_filter {
             clip_filter = match self.group(p, group) {
                 Some(group) => ClipFilter::Grouped { group },
                 None => ClipFilter::All,

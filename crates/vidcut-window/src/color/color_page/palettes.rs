@@ -10,11 +10,11 @@ use std::borrow::Cow;
 use std::time::Instant;
 use vidcut_commands::{CurveHistogram, GradePalette, Page, PrimariesView};
 use vidcut_project::grade::{GradeLevel, GroupGrade};
-use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     ClipId, Corrector, Grade, GradeNode, GradeTool, GradeWindow, MatteTransform, Picture, Project,
     Settings, Sizing, WindowKind,
 };
+use vidcut_project::model::{ColorGroupId, SheetId};
 use vidcut_project::scopes::{CurveHistWanted, ShotsOf, ShotsWanted};
 use vidcut_project::shortcuts::Action;
 
@@ -63,7 +63,7 @@ impl Workspace {
         let mut picture = c.picture.as_deref().cloned().unwrap_or_default();
         bridge::ask().grade_checked(&h.grade).ok()?;
         let frame = p.frame_size();
-        let group = c.color_group.as_deref().and_then(|g| p.color_group(g));
+        let group = c.color_group.and_then(|g| p.color_group(g));
         let side =
             |side| vidcut_project::grade::side_shown(p, group?, side, p.fps()).map(Cow::into_owned);
         let (mut pre, mut post) = (side(GroupGrade::Pre), side(GroupGrade::Post));
@@ -183,10 +183,10 @@ impl Workspace {
         }
     }
 
-    pub(in crate::color) fn color_group(&self, sheet_id: &SheetId) -> Option<String> {
+    pub(in crate::color) fn color_group(&self, sheet_id: &SheetId) -> Option<ColorGroupId> {
         let p = self.project()?;
-        let id = p.clip(sheet_id, self.color_clip()?)?.color_group.clone()?;
-        p.color_group(&id).map(|g| g.id.clone())
+        let id = p.clip(sheet_id, self.color_clip()?)?.color_group?;
+        p.color_group(id).map(|g| g.id)
     }
 
     pub(crate) fn shown_level(&self, sheet_id: &SheetId) -> GradeLevel {

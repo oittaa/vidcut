@@ -6,11 +6,11 @@ use vidcut_bridge::ProjectQueue;
 use vidcut_commands::{ExportCommand, Request};
 use vidcut_edit::ops::render;
 use vidcut_project::export::ExportParams;
-use vidcut_project::model::{Project, RenderStatus};
+use vidcut_project::model::{Project, RenderJobId, RenderStatus};
 use vidcut_project::{Error, Result, lookup};
 
 pub(crate) struct Picked {
-    pub job: String,
+    pub job: RenderJobId,
     pub project: Project,
     pub params: ExportParams,
 }
@@ -18,24 +18,24 @@ pub(crate) struct Picked {
 #[derive(Default)]
 pub(crate) struct Plan {
     pub render: Vec<Picked>,
-    pub skipped: Vec<String>,
-    pub completed: Vec<String>,
+    pub skipped: Vec<RenderJobId>,
+    pub completed: Vec<RenderJobId>,
     pub existing: Vec<PathBuf>,
 }
 
 pub(crate) fn plan(
     p: &Project,
     proxies: &Path,
-    jobs: Option<&[String]>,
+    jobs: Option<&[RenderJobId]>,
     again: Option<bool>,
     replace: bool,
 ) -> Result<Plan> {
     let mut out = Plan::default();
     for id in render::chosen(p, jobs)? {
-        let job = &p.queue[render::find(p, &id)?];
+        let job = &p.queue[render::find(p, id)?];
         let done = matches!(job.status, Some(RenderStatus::Completed { .. }));
         if done {
-            out.completed.push(id.clone());
+            out.completed.push(id);
             if again == Some(false) {
                 out.skipped.push(id);
                 continue;
@@ -63,7 +63,9 @@ impl Plan {
         if again.is_none() && !self.completed.is_empty() {
             return Err(Error::invalid(format!(
                 "{} rendered already; pass again true to render it again, or false to skip it",
-                self.completed.join(", ")
+                (self.completed.iter().map(ToString::to_string))
+                    .collect::<Vec<_>>()
+                    .join(", ")
             )));
         }
         if let Some(f) = self.existing.first() {
@@ -85,16 +87,16 @@ impl Plan {
     }
 }
 
-pub(crate) fn updated(request: &Request) -> Option<&str> {
+pub(crate) fn updated(request: &Request) -> Option<RenderJobId> {
     match request {
-        Request::Export(ExportCommand::RenderUpdate { job, .. }) => Some(job),
+        Request::Export(ExportCommand::RenderUpdate { job, .. }) => Some(*job),
         _ => None,
     }
 }
 
 pub(crate) fn existing(
     p: &Project,
-    job: Option<&str>,
+    job: Option<RenderJobId>,
     params: &ExportParams,
     proxies: &Path,
 ) -> Result<Vec<PathBuf>> {
@@ -262,7 +264,7 @@ mod tests {
 
     fn job(id: &str, out: &str) -> RenderJob {
         RenderJob {
-            id: id.into(),
+            id: id.parse().unwrap(),
             name: None,
             timeline: "t1".into(),
             export: serde_json::from_value(json!({ "output": out })).unwrap(),

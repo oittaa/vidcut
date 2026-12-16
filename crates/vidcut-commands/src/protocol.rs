@@ -6,7 +6,6 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::area::{ExportCommand, ProjectCommand, Request};
-use vidcut_project::model::ClipId;
 use vidcut_project::{Error, ErrorCode};
 
 /// One value or a list (`"c1"` or `["c1", "c2"]`).
@@ -45,6 +44,39 @@ impl<T> OneOrMany<T> {
         match self {
             Self::One(v) => std::slice::from_mut(v).iter_mut(),
             Self::Many(v) => v.iter_mut(),
+        }
+    }
+}
+
+/// An id, or `""` for none. Left out is `None`, `""` is `Some(None)`.
+pub mod or_blank {
+    use std::borrow::Cow;
+    use std::fmt::Display;
+    use std::str::FromStr;
+
+    use serde::{Deserialize, Deserializer, Serializer, de};
+    use vidcut_project::Error;
+
+    pub fn serialize<T: Display, S: Serializer>(
+        value: &Option<Option<T>>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        match value {
+            Some(Some(id)) => serializer.collect_str(id),
+            _ => serializer.serialize_str(""),
+        }
+    }
+
+    pub fn deserialize<'de, T: FromStr<Err = Error>, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Option<T>>, D::Error> {
+        let Some(text) = Option::<Cow<str>>::deserialize(deserializer)? else {
+            return Ok(None);
+        };
+        match text.is_empty() {
+            true => Ok(Some(None)),
+            false => (text.parse().map(|id| Some(Some(id))))
+                .map_err(|e: Error| de::Error::custom(e.message)),
         }
     }
 }
@@ -167,7 +199,7 @@ fn past_exact(v: &serde_json::Value) -> Option<&serde_json::Number> {
 
 fn unreadable(method: &str, e: &serde_json::Error) -> Error {
     let text = e.to_string();
-    match ClipId::is_not_found(&text) {
+    match vidcut_project::model::is_not_found(&text) {
         true => Error::not_found(text),
         false => Error::usage(format!("invalid params for {method}: {text}")),
     }

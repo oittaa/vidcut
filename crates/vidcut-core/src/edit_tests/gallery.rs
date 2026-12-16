@@ -132,7 +132,7 @@ fn disk_backed_history_undoes_powergrade_move_without_clobbering_other_edits() {
 
     let mut other = crate::Env::load_powergrades(&f.env).unwrap();
     other.albums.push(Album {
-        id: "p9".into(),
+        id: vidcut_project::model::AlbumId::PowerGrade(9),
         name: "Other Project".into(),
     });
     crate::Env::save_powergrades(&f.env, &other).unwrap();
@@ -144,7 +144,7 @@ fn disk_backed_history_undoes_powergrade_move_without_clobbering_other_edits() {
     );
     let pg = crate::Env::load_powergrades(&f.env).unwrap();
     assert!(pg.stills.is_empty());
-    assert!(pg.album("p9").is_some());
+    assert!(pg.album("p9".parse().unwrap()).is_some());
     assert_eq!(
         run(&mut ed, json!({ "method": "gallery.get", "params": {} })).result[0]["id"],
         "s1"
@@ -918,7 +918,7 @@ fn gallery_import_reads_standalone_drx_and_external_xml_label() {
     }));
     let _ = std::fs::remove_dir_all(&dir);
     let id = imp.result["stills"][0].as_str().unwrap();
-    let still = f.editor.project().still(id).unwrap();
+    let still = f.editor.project().still(id.parse().unwrap()).unwrap();
     assert_eq!(still.label, "Daylight & Cool");
     assert!(still.imported);
     assert_eq!(
