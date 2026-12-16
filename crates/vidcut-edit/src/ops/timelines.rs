@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use vidcut_project::model::SheetId;
 
 use vidcut_commands::{TimelineFormat, TimelineNew, TimelineSet};
 use vidcut_project::error::{Error, Result};
@@ -161,19 +162,20 @@ pub fn new(p: &mut Project, n: &TimelineNew) -> Result<String> {
     t.sheet.start_tc = start;
     let id = t.id.clone();
     p.add_timeline(t);
+    let sheet_id = &SheetId::Timeline(id.clone());
     for _ in 1..video {
-        super::add_track(p, TrackKind::Video);
+        super::add_track(p, sheet_id, TrackKind::Video);
     }
     for _ in 0..audio {
-        super::add_track(p, TrackKind::Audio);
+        super::add_track(p, sheet_id, TrackKind::Audio);
     }
     if let Some(items) = n.clips.as_deref()
         && !items.is_empty()
     {
         let use_marks = n.use_marks.unwrap_or(true);
         for item in items {
-            let src = source_for_new(p, item, use_marks)?;
-            super::append_block(p, &[src], 0, true)?;
+            let src = source_for_new(p, sheet_id, item, use_marks)?;
+            super::append_block(p, sheet_id, &[src], 0, true)?;
         }
     }
     Ok(id)
@@ -215,6 +217,7 @@ fn placed_whole(p: &Project, k: Played<'_>, span: (i64, i64), id: String) -> Res
 
 fn source_for_new(
     p: &Project,
+    sheet_id: &SheetId,
     item: &vidcut_commands::TimelineSource,
     use_marks: bool,
 ) -> Result<super::Source> {
@@ -261,8 +264,8 @@ fn source_for_new(
         super::compound::placeable(p, &cid)?;
         let k = Played::Compound(p.pooled_compound(&cid).expect("placeable finds it"));
         let span = match use_marks {
-            true => lookup::compound::marked(p, k),
-            false => (0, vidcut_project::nesting::length(p, k)),
+            true => lookup::compound::marked(p, sheet_id, k),
+            false => (0, vidcut_project::nesting::length(p, sheet_id, k)),
         };
         return placed_whole(p, k, span, cid);
     }
@@ -458,7 +461,7 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
         Some(f) => {
             let mut q = lookup::render::top(p);
             q.open_timeline(&id)?;
-            let r = super::clip_filter::resolve(&q, f, playhead);
+            let r = super::clip_filter::resolve(&q, &q.open_sheet(), f, playhead);
             super::clip_filter::check(&q, &r)?;
             Some(r)
         }
@@ -481,7 +484,7 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
             let filter = resolved.as_ref().unwrap_or(&t.clip_filter);
             let mut q = lookup::render::top(p);
             q.open_timeline(&id)?;
-            Some(super::clip_filter::span(&q, filter)?)
+            Some(super::clip_filter::span(&q, &q.open_sheet(), filter)?)
         }
         _ => None,
     };
@@ -593,6 +596,7 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
 
 pub fn set_marks(
     p: &mut Project,
+    sheet_id: &SheetId,
     id: &str,
     part: Option<vidcut_project::model::MarkPart>,
     mark_in: Option<Option<i64>>,
@@ -611,7 +615,7 @@ pub fn set_marks(
     };
     let marks = super::merged_marks(&held, part, mark_in, mark_out, frames, &name)?;
     match p.place_timeline() == Some(id) {
-        true => *p.marks_mut() = marks.clone(),
+        true => *p.marks_mut(sheet_id) = marks.clone(),
         false => {
             p.timelines
                 .iter_mut()

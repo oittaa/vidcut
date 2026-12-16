@@ -1,3 +1,4 @@
+use crate::model::SheetId;
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
@@ -525,7 +526,12 @@ fn patched_with(
     Ok(d)
 }
 
-pub fn checked_source(p: &Project, target: &str, source: Option<&str>) -> Result<()> {
+pub fn checked_source(
+    p: &Project,
+    sheet_id: &SheetId,
+    target: &str,
+    source: Option<&str>,
+) -> Result<()> {
     let Some(source) = source else {
         return Ok(());
     };
@@ -534,7 +540,7 @@ pub fn checked_source(p: &Project, target: &str, source: Option<&str>) -> Result
             "{target} can't be the sidechain source of itself"
         )));
     }
-    match p.track(source) {
+    match p.track(sheet_id, source) {
         None => Err(Error::not_found(format!(
             "no track {source} for the sidechain of {target}"
         ))),
@@ -547,6 +553,7 @@ pub fn checked_source(p: &Project, target: &str, source: Option<&str>) -> Result
 
 pub fn checked_bus_source(
     p: &Project,
+    sheet_id: &SheetId,
     buses: &[Bus],
     target: &str,
     source: Option<&str>,
@@ -562,7 +569,7 @@ pub fn checked_bus_source(
     if Bus::position(buses, source).is_some() {
         return Ok(());
     }
-    match p.track(source) {
+    match p.track(sheet_id, source) {
         Some(t) if t.has_sound() => Ok(()),
         Some(_) => Err(Error::invalid(format!(
             "{source} is not an audio track: it can't be the sidechain source of {target}"
@@ -578,8 +585,8 @@ fn dropped(c: &mut Sidechain) {
     c.on = false;
 }
 
-pub fn renamed(p: &mut Project, names: &HashMap<String, String>) {
-    for t in p.tracks_mut().heads_mut() {
+pub fn renamed(p: &mut Project, sheet_id: &SheetId, names: &HashMap<String, String>) {
+    for t in p.tracks_mut(sheet_id).heads_mut() {
         if let Some(c) = t.dynamics.as_mut().map(|d| &mut d.sidechain)
             && let Some(source) = &c.source
         {
@@ -606,14 +613,14 @@ pub fn renamed(p: &mut Project, names: &HashMap<String, String>) {
     }
 }
 
-pub fn tidy(p: &mut Project) {
+pub fn tidy(p: &mut Project, sheet_id: &SheetId) {
     let sounds: Vec<String> = p
-        .tracks()
+        .tracks(sheet_id)
         .iter()
         .filter(|t| t.has_sound())
         .map(|t| t.id.clone())
         .collect();
-    for t in p.tracks_mut().heads_mut() {
+    for t in p.tracks_mut(sheet_id).heads_mut() {
         let id = t.id.clone();
         if let Some(c) = t.dynamics.as_mut().map(|d| &mut d.sidechain)
             && c.source

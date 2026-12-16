@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use vidcut_project::model::SheetId;
 
 use vidcut_project::automation::{Move, Param};
 use vidcut_project::error::{Error, Result};
@@ -6,7 +7,13 @@ use vidcut_project::lookup::automation::Strip;
 use vidcut_project::lookup::recording::{Pass, latched, written};
 use vidcut_project::model::Project;
 
-pub fn record(p: &mut Project, moves: &[Move], stop: i64, glide_ms: u32) -> Result<Value> {
+pub fn record(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    moves: &[Move],
+    stop: i64,
+    glide_ms: u32,
+) -> Result<Value> {
     if moves.is_empty() {
         return Err(Error::usage("give the moves of the pass"));
     }
@@ -24,18 +31,18 @@ pub fn record(p: &mut Project, moves: &[Move], stop: i64, glide_ms: u32) -> Resu
     }
     let mut out = Vec::new();
     for &(track, param) in &controls {
-        super::automation::check_shown(p, track, param)?;
+        super::automation::check_shown(p, sheet_id, track, param)?;
         let mine: Vec<&Move> = (moves.iter())
             .filter(|m| m.track == track && m.param == param)
             .collect();
-        let strip = Strip::of(p, track).expect("found");
+        let strip = Strip::of(p, sheet_id, track).expect("found");
         let latch = latched(p, strip, param)?;
         let (points, span) = written(strip, param, &mine, &pass, latch, stop)?;
         out.push((track, param, points, span));
     }
     let mut spans = Vec::new();
     for (track, param, points, (from, to)) in out {
-        *super::automation::points_mut_shown(p, track, param)? = points;
+        *super::automation::points_mut_shown(p, sheet_id, track, param)? = points;
         let mut v = json!({ "track": track, "param": param, "from": from });
         if let Some(to) = to {
             v["to"] = json!(to);

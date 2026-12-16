@@ -3,6 +3,7 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use vidcut_project::model::SheetId;
 use vidcut_project::threads::Work;
 
 use eframe::egui::{
@@ -328,8 +329,10 @@ impl Workspace {
         Some((path, self.color.gallery.wipe))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn set_gallery(
         &mut self,
+        sheet_id: &SheetId,
         album: Option<String>,
         albums: Option<bool>,
         memories: Option<bool>,
@@ -351,7 +354,7 @@ impl Workspace {
         self.color.gallery.album_sort_order =
             album_sort_order.unwrap_or(self.color.gallery.album_sort_order);
         if let Some(on) = preview_memory {
-            self.set_preview_memory(on);
+            self.set_preview_memory(sheet_id, on);
         }
         Ok(())
     }
@@ -415,12 +418,12 @@ impl Workspace {
         self.color.gallery.split_screen_on = false;
     }
 
-    pub(super) fn toggle_preview_memory(&mut self) {
+    pub(super) fn toggle_preview_memory(&mut self, sheet_id: &SheetId) {
         let on = self.color.gallery.preview_memory.is_none();
-        self.set_preview_memory(on);
+        self.set_preview_memory(sheet_id, on);
     }
 
-    pub(super) fn set_preview_memory(&mut self, on: bool) {
+    pub(super) fn set_preview_memory(&mut self, sheet_id: &SheetId, on: bool) {
         match on {
             true => {
                 if self.color.gallery.preview_memory.is_some() {
@@ -429,7 +432,7 @@ impl Workspace {
                 let Some(p) = self.project() else {
                     return;
                 };
-                let level = self.shown_level();
+                let level = self.shown_level(sheet_id);
                 let size = p.frame_size();
                 let (clip, grade) = match level {
                     GradeLevel::Timeline => (
@@ -443,11 +446,11 @@ impl Workspace {
                             return;
                         };
                         let g = match level.group() {
-                            Some(side) => lookup::color_groups::side_of(p, clip, side)
+                            Some(side) => lookup::color_groups::side_of(p, sheet_id, clip, side)
                                 .ok()
                                 .flatten()
                                 .map_or_else(|| Grade::usual(size), Cow::into_owned),
-                            None => lookup::grade::whole(p, clip)
+                            None => lookup::grade::whole(p, sheet_id, clip)
                                 .ok()
                                 .flatten()
                                 .unwrap_or_else(|| Grade::usual(size)),
@@ -528,11 +531,11 @@ impl Workspace {
         }
     }
 
-    pub(super) fn keep_preview_memory_if_moved(&mut self) {
+    pub(super) fn keep_preview_memory_if_moved(&mut self, sheet_id: &SheetId) {
         let Some(snap) = &self.color.gallery.preview_memory else {
             return;
         };
-        let level = self.shown_level();
+        let level = self.shown_level(sheet_id);
         let clip = match level {
             GradeLevel::Timeline => None,
             _ => self.color_clip(),
@@ -542,8 +545,8 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn gallery_panel(&mut self, ui: &mut egui::Ui) {
-        self.keep_preview_memory_if_moved();
+    pub(crate) fn gallery_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        self.keep_preview_memory_if_moved(sheet_id);
         self.take_gallery_replies();
         let mut act = None;
         ui.horizontal(|ui| {
@@ -585,15 +588,15 @@ impl Workspace {
             }
             ui.vertical(|ui| {
                 if self.color.gallery.memories {
-                    self.memory_bank(ui, &p, &mut act);
+                    self.memory_bank(ui, &p, sheet_id, &mut act);
                     ui.separator();
                 }
-                self.still_grid(ui, &p, shown.as_deref(), &mut act);
+                self.still_grid(ui, &p, sheet_id, shown.as_deref(), &mut act);
             });
         });
         self.remove_album_window(ui.ctx(), &p);
         self.export_stills_window(ui.ctx(), &p);
-        self.gallery_act(act);
+        self.gallery_act(sheet_id, act);
     }
 
     fn album_list(
@@ -631,7 +634,13 @@ impl Workspace {
         });
     }
 
-    fn memory_bank(&mut self, ui: &mut egui::Ui, p: &Project, act: &mut Option<Act>) {
+    fn memory_bank(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
+        act: &mut Option<Act>,
+    ) {
         let dir = self.snap.still_dir.clone();
         let height = (PICTURE.y * ui.ctx().pixels_per_point()).round().max(1.0) as u32;
         let colors = theme::colors();
@@ -680,7 +689,7 @@ impl Workspace {
                 if r.middle_clicked() {
                     *act = Some(Act::ApplyMemory(slot));
                 }
-                let clip_mode = self.shown_level() == GradeLevel::Clip;
+                let clip_mode = self.shown_level(sheet_id) == GradeLevel::Clip;
                 r.context_menu(|ui| {
                     if ui.button("Apply Grade").clicked() {
                         *act = Some(Act::ApplyMemory(slot));
@@ -712,6 +721,7 @@ impl Workspace {
         &mut self,
         ui: &mut egui::Ui,
         p: &Project,
+        sheet_id: &SheetId,
         shown: Option<&str>,
         act: &mut Option<Act>,
     ) {
@@ -832,7 +842,7 @@ impl Workspace {
                         if picture.secondary_clicked() && !chosen {
                             *act = Some(Act::Pick(s.id.clone(), false));
                         }
-                        let level = self.shown_level();
+                        let level = self.shown_level(sheet_id);
                         let clip_mode = level == GradeLevel::Clip;
                         let timeline_mode = level == GradeLevel::Timeline;
                         picture.context_menu(|ui| {
@@ -1002,7 +1012,7 @@ impl Workspace {
         }
     }
 
-    fn gallery_act(&mut self, act: Option<Act>) {
+    fn gallery_act(&mut self, sheet_id: &SheetId, act: Option<Act>) {
         match act {
             Some(Act::Pick(id, true)) => {
                 let mut stills = self.snap.selection.stills.clone();
@@ -1017,8 +1027,8 @@ impl Workspace {
             Some(Act::Pick(id, false)) => {
                 self.send("selection.set", json!({ "stills": [id] }));
             }
-            Some(Act::Apply(id)) => self.apply_still(&id),
-            Some(Act::ApplyLayer(id)) if self.shown_level() == GradeLevel::Clip => {
+            Some(Act::Apply(id)) => self.apply_still(sheet_id, &id),
+            Some(Act::ApplyLayer(id)) if self.shown_level(sheet_id) == GradeLevel::Clip => {
                 self.send(
                     "gallery.apply",
                     json!({
@@ -1035,7 +1045,7 @@ impl Workspace {
                     json!({ "still": id, "grade": GradeLevel::Clip }),
                 );
             }
-            Some(Act::Append(id)) => self.append_still(&id),
+            Some(Act::Append(id)) => self.append_still(sheet_id, &id),
             Some(Act::WipeStill(id)) => {
                 let same = self.color.gallery.wipe_on
                     && self.active_wipe_still_id().as_deref() == Some(id.as_str());
@@ -1082,7 +1092,7 @@ impl Workspace {
                 self.send("gui.gallery", json!({ "album_sort_order": order }))
             }
             Some(Act::Memories(on)) => self.send("gui.gallery", json!({ "memories": on })),
-            Some(Act::PreviewMemory) => self.toggle_preview_memory(),
+            Some(Act::PreviewMemory) => self.toggle_preview_memory(sheet_id),
             Some(Act::ToMemory(still, slot)) => {
                 self.send(
                     "gallery.memory.copy",
@@ -1096,13 +1106,13 @@ impl Workspace {
                 );
             }
             Some(Act::ApplyMemory(slot)) => {
-                let grade = self.shown_level();
+                let grade = self.shown_level(sheet_id);
                 self.send(
                     "gallery.memory.apply",
                     json!({ "memory": slot, "grade": grade }),
                 );
             }
-            Some(Act::ApplyMemoryLayer(slot)) if self.shown_level() == GradeLevel::Clip => {
+            Some(Act::ApplyMemoryLayer(slot)) if self.shown_level(sheet_id) == GradeLevel::Clip => {
                 self.send(
                     "gallery.memory.apply",
                     json!({
@@ -1175,22 +1185,22 @@ impl Workspace {
         }
     }
 
-    pub(super) fn save_memory(&self, slot: char) {
+    pub(super) fn save_memory(&self, sheet_id: &SheetId, slot: char) {
         let at = self.snap.timeline.position;
         let mut params = json!({ "at": at, "memory": slot });
-        if self.shown_level() != GradeLevel::Clip {
-            params["grade"] = json!(self.shown_level());
+        if self.shown_level(sheet_id) != GradeLevel::Clip {
+            params["grade"] = json!(self.shown_level(sheet_id));
         }
         self.send("gallery.grab", params);
     }
 
-    pub(crate) fn apply_still(&self, id: &str) {
-        let grade = self.shown_level();
+    pub(crate) fn apply_still(&self, sheet_id: &SheetId, id: &str) {
+        let grade = self.shown_level(sheet_id);
         self.send("gallery.apply", json!({ "still": id, "grade": grade }));
     }
 
-    pub(crate) fn apply_still_keys(&self, id: &str, keys: ApplyKeys) {
-        let grade = self.shown_level();
+    pub(crate) fn apply_still_keys(&self, sheet_id: &SheetId, id: &str, keys: ApplyKeys) {
+        let grade = self.shown_level(sheet_id);
         let mut params = json!({ "still": id, "grade": grade, "keyframes": keys });
         if keys == ApplyKeys::CurrentFrame {
             params["at"] = json!(self.snap.timeline.position);
@@ -1198,11 +1208,11 @@ impl Workspace {
         self.send("gallery.apply", params);
     }
 
-    pub(super) fn load_memory(&self, slot: char) {
+    pub(super) fn load_memory(&self, sheet_id: &SheetId, slot: char) {
         if self.project().is_none_or(|p| p.memory(slot).is_none()) {
             return;
         }
-        let grade = self.shown_level();
+        let grade = self.shown_level(sheet_id);
         let mut params = json!({ "memory": slot, "grade": grade });
         if matches!(grade, GradeLevel::Clip) {
             params["layer"] = json!(self.shown_layer());
@@ -1210,14 +1220,20 @@ impl Workspace {
         self.send("gallery.memory.load", params);
     }
 
-    fn append_still(&self, id: &str) {
-        self.append_still_at(id, None, false);
+    fn append_still(&self, sheet_id: &SheetId, id: &str) {
+        self.append_still_at(sheet_id, id, None, false);
     }
 
-    pub(super) fn append_still_at(&self, id: &str, target: Option<(u32, usize)>, compound: bool) {
-        let grade = self.shown_level();
+    pub(super) fn append_still_at(
+        &self,
+        sheet_id: &SheetId,
+        id: &str,
+        target: Option<(u32, usize)>,
+        compound: bool,
+    ) {
+        let grade = self.shown_level(sheet_id);
         let mut params = json!({ "still": id, "grade": grade });
-        match self.grade_shown() {
+        match self.grade_shown(sheet_id) {
             Some((GradeOf::Clip(clip, layer), _, _)) => {
                 params["clips"] = json!([clip]);
                 params["layer"] = json!(layer);
@@ -1235,11 +1251,11 @@ impl Workspace {
         self.send("gallery.append", params);
     }
 
-    pub(crate) fn grab_still(&self) {
+    pub(crate) fn grab_still(&self, sheet_id: &SheetId) {
         let at = self.snap.timeline.position;
         let mut params = json!({ "at": at });
-        if self.shown_level() != GradeLevel::Clip {
-            params["grade"] = json!(self.shown_level());
+        if self.shown_level(sheet_id) != GradeLevel::Clip {
+            params["grade"] = json!(self.shown_level(sheet_id));
         }
         if let Some(album) = self.shown_album() {
             params["album"] = json!(album);
@@ -1375,7 +1391,7 @@ impl Workspace {
         true
     }
 
-    pub(crate) fn split_screen_view(&mut self, ui: &mut egui::Ui, area: Rect) {
+    pub(crate) fn split_screen_view(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, area: Rect) {
         let Some(p) = self.shown_project() else {
             return;
         };
@@ -1406,7 +1422,7 @@ impl Workspace {
                 Arc::clone(&hit.cells)
             }
             _ => {
-                let built = Arc::new(self.split_cells(&p, mode, frame, active_clip));
+                let built = Arc::new(self.split_cells(sheet_id, &p, mode, frame, active_clip));
                 self.color.gallery.split_cells.insert(
                     key,
                     SplitEntry {
@@ -1464,7 +1480,9 @@ impl Workspace {
                         speed: 0.0,
                     };
                     players.as_mut().and_then(|players| {
-                        let frame = players.engine.graded(slot, p, (*at, *overlay), look);
+                        let frame = players
+                            .engine
+                            .graded(slot, p, sheet_id, (*at, *overlay), look);
                         players.texture(slot, &frame)
                     })
                 }
@@ -1518,17 +1536,18 @@ impl Workspace {
             r.context_menu(|ui| self.split_screen_menu(ui));
         }
         if let Some(act) = double_clicked {
-            self.run_split_action(act, true);
+            self.run_split_action(sheet_id, act, true);
         } else if let Some(act) = clicked {
-            self.run_split_action(act, false);
+            self.run_split_action(sheet_id, act, false);
         }
         ui.add_space(4.0);
-        self.clip_edge_hint(ui);
-        self.transport(ui, crate::bridge::PlayerId::Timeline, None);
+        self.clip_edge_hint(sheet_id, ui);
+        self.transport(sheet_id, ui, crate::bridge::PlayerId::Timeline, None);
     }
 
     fn split_cells(
         &self,
+        sheet_id: &SheetId,
         p: &Arc<Project>,
         mode: SplitScreenMode,
         frame: i64,
@@ -1548,12 +1567,12 @@ impl Workspace {
                     .clips
                     .iter()
                     .copied()
-                    .filter(|&id| p.clip(id).is_some())
+                    .filter(|&id| p.clip(sheet_id, id).is_some())
                     .take(16)
                     .collect();
                 if ids.len() < 2 {
                     ids = p
-                        .tracks()
+                        .tracks(sheet_id)
                         .iter()
                         .filter(|t| {
                             t.kind == vidcut_project::model::TrackKind::Video && t.video_enabled
@@ -1566,7 +1585,7 @@ impl Workspace {
                 }
                 ids.into_iter()
                     .filter_map(|id| {
-                        let c = p.clip(id)?;
+                        let c = p.clip(sheet_id, id)?;
                         let at = if active_clip == Some(id) {
                             frame.clamp(c.start, (c.end() - 1).max(c.start))
                         } else {
@@ -1586,7 +1605,7 @@ impl Workspace {
                     return Vec::new();
                 };
                 let all: Vec<&vidcut_project::model::Clip> = p
-                    .tracks()
+                    .tracks(sheet_id)
                     .iter()
                     .filter(|t| {
                         t.kind == vidcut_project::model::TrackKind::Video && t.video_enabled
@@ -1624,10 +1643,11 @@ impl Workspace {
                 let Some(cur) = active_clip else {
                     return Vec::new();
                 };
-                let Some(group) = p.clip(cur).and_then(|c| c.color_group.as_deref()) else {
+                let Some(group) = p.clip(sheet_id, cur).and_then(|c| c.color_group.as_deref())
+                else {
                     return Vec::new();
                 };
-                p.tracks()
+                p.tracks(sheet_id)
                     .iter()
                     .filter(|t| {
                         t.kind == vidcut_project::model::TrackKind::Video && t.video_enabled
@@ -1654,7 +1674,7 @@ impl Workspace {
                 let Some(cur) = active_clip else {
                     return Vec::new();
                 };
-                version_split_projects(p, mode, cur)
+                version_split_projects(p, sheet_id, mode, cur)
                     .into_iter()
                     .map(|(label, active, vnum, q)| {
                         let action = match vnum {
@@ -1769,7 +1789,8 @@ impl Workspace {
                         action: SplitAction::None,
                     });
                     let mut matte = (**p).clone();
-                    if let Ok(Some(mut g)) = lookup::grade::whole(&matte, cur) {
+                    if let Ok(Some(mut g)) = lookup::grade::whole(&matte, &matte.open_sheet(), cur)
+                    {
                         g.output = Some(GradeLink::key(node));
                         let _ = bridge::ask().preview(&mut matte, &[whole_grade(Some(cur), g)]);
                     }
@@ -1779,7 +1800,7 @@ impl Workspace {
                         source: SplitSource::Frame(Arc::new(matte), frame, None),
                         action: SplitAction::None,
                     });
-                    let orig = ungraded_original(p, cur);
+                    let orig = ungraded_original(p, sheet_id, cur);
                     out.push(SplitCell {
                         label: "Original".into(),
                         active: false,
@@ -1792,7 +1813,7 @@ impl Workspace {
         }
     }
 
-    fn run_split_action(&mut self, action: SplitAction, double: bool) {
+    fn run_split_action(&mut self, sheet_id: &SheetId, action: SplitAction, double: bool) {
         match action {
             SplitAction::None => {}
             SplitAction::Seek(at) => {
@@ -1805,7 +1826,7 @@ impl Workspace {
                 );
             }
             SplitAction::ApplyStill(still) if double => {
-                let grade = self.shown_level();
+                let grade = self.shown_level(sheet_id);
                 self.send("gallery.apply", json!({ "still": still, "grade": grade }));
             }
             SplitAction::LoadVersion(..) | SplitAction::ApplyStill(_) => {}
@@ -1846,12 +1867,12 @@ impl Workspace {
     }
 }
 
-fn ungraded_original(p: &Project, cur: ClipId) -> Project {
+fn ungraded_original(p: &Project, sheet_id: &SheetId, cur: ClipId) -> Project {
     let mut orig = p.clone();
     let size = orig.frame_size();
     let _ = bridge::ask().preview(&mut orig, &[whole_grade(Some(cur), Grade::usual(size))]);
-    if let Some((ti, ci)) = orig.find_clip(cur) {
-        let mut c = orig.tracks_mut().clip_mut(ti, ci);
+    if let Some((ti, ci)) = orig.find_clip(sheet_id, cur) {
+        let mut c = orig.tracks_mut(sheet_id).clip_mut(ti, ci);
         c.color_group = None;
         if let Some(pic) = c.picture.as_deref_mut() {
             pic.pre_clip_grade = None;
@@ -1878,14 +1899,20 @@ fn whole_grade(clip: Option<ClipId>, grade: Grade) -> Request {
 
 fn version_split_projects(
     p: &Project,
+    sheet_id: &SheetId,
     mode: SplitScreenMode,
     cur: ClipId,
 ) -> Vec<(String, bool, Option<usize>, Project)> {
     let mut out = Vec::new();
     if mode == SplitScreenMode::VersionsAndOriginal {
-        out.push(("Original".into(), false, None, ungraded_original(p, cur)));
+        out.push((
+            "Original".into(),
+            false,
+            None,
+            ungraded_original(p, sheet_id, cur),
+        ));
     }
-    let clip_ref = p.clip(cur);
+    let clip_ref = p.clip(sheet_id, cur);
     let (active_ver, names): (usize, Vec<String>) = match clip_ref.and_then(|c| c.versions.as_ref())
     {
         Some(v) => {
@@ -2303,7 +2330,7 @@ mod tests {
                 },
             ],
         });
-        p.tracks_mut().clips_mut(0).push(c);
+        p.tracks_mut(&p.open_sheet()).clips_mut(0).push(c);
         let _ = bridge::ask().preview(&mut p, &[whole_grade(None, g)]);
         (p, clip_id)
     }
@@ -2311,14 +2338,19 @@ mod tests {
     #[test]
     fn versions_and_original_bypasses_all_grade_stages_and_labels_unnamed_versions() {
         let (p, c) = test_project_with_clip();
-        let cells = version_split_projects(&p, SplitScreenMode::VersionsAndOriginal, c);
+        let cells =
+            version_split_projects(&p, &p.open_sheet(), SplitScreenMode::VersionsAndOriginal, c);
         assert_eq!(cells.len(), 3);
         assert_eq!(cells[0].0, "Original");
         assert!(!cells[0].1);
         assert_eq!(cells[0].2, None);
-        let orig_clip = cells[0].3.clip(c).unwrap();
+        let orig_clip = cells[0].3.clip(&cells[0].3.open_sheet(), c).unwrap();
         assert!(orig_clip.color_group.is_none());
-        assert!(lookup::grade::whole(&cells[0].3, c).unwrap().is_none());
+        assert!(
+            lookup::grade::whole(&cells[0].3, &cells[0].3.open_sheet(), c)
+                .unwrap()
+                .is_none()
+        );
         assert!(cells[0].3.timeline_grade().is_none());
         assert_eq!(cells[1].0, "Version 1");
         assert!(!cells[1].1);
@@ -2331,7 +2363,7 @@ mod tests {
     #[test]
     fn versions_split_caps_at_sixteen_or_fifteen_plus_original() {
         let (mut p, c) = test_project_with_clip();
-        let mut clip = p.tracks_mut().clip_mut(0, 0);
+        let mut clip = p.tracks_mut(&p.open_sheet()).clip_mut(0, 0);
         let list = &mut clip.versions.as_mut().unwrap().local;
         list.clear();
         for i in 1..=18 {
@@ -2344,11 +2376,12 @@ mod tests {
         }
         clip.versions.as_mut().unwrap().current = 1;
         drop(clip);
-        let plain = version_split_projects(&p, SplitScreenMode::Versions, c);
+        let plain = version_split_projects(&p, &p.open_sheet(), SplitScreenMode::Versions, c);
         assert_eq!(plain.len(), 16);
         assert_eq!(plain[0].0, "V1");
         assert_eq!(plain[15].0, "V16");
-        let with_orig = version_split_projects(&p, SplitScreenMode::VersionsAndOriginal, c);
+        let with_orig =
+            version_split_projects(&p, &p.open_sheet(), SplitScreenMode::VersionsAndOriginal, c);
         assert_eq!(with_orig.len(), 16);
         assert_eq!(with_orig[0].0, "Original");
         assert_eq!(with_orig[15].0, "V15");

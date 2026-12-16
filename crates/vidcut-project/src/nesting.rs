@@ -1,3 +1,4 @@
+use crate::model::SheetId;
 use std::collections::HashMap;
 
 use schemars::JsonSchema;
@@ -39,19 +40,6 @@ pub fn height(p: &Project, id: &str) -> Option<u32> {
     p.find_timeline(id).map(|t| t.format(&p.settings).height)
 }
 
-fn sheets(p: &Project) -> Vec<(Rational, &Tracks)> {
-    let mut out = vec![(p.fps(), p.tracks())];
-    let open_t = p.place_timeline();
-    for t in p.timelines.iter().filter(|t| Some(t.id.as_str()) != open_t) {
-        out.push((t.sheet.fps, &t.sheet.tracks));
-    }
-    let open_k = p.place_compound();
-    for k in p.compounds.iter().filter(|k| Some(k.id.as_str()) != open_k) {
-        out.push((k.sheet.fps, &k.sheet.tracks));
-    }
-    out
-}
-
 fn at_least(hi: i64, from: Rational, to: Rational) -> i64 {
     let mut f = rescale(hi, from, to);
     while rescale(f, to, from) < hi {
@@ -62,7 +50,7 @@ fn at_least(hi: i64, from: Rational, to: Rational) -> i64 {
 
 pub fn reached(p: &Project) -> HashMap<String, Vec<(Rational, i64)>> {
     let mut out: HashMap<String, Vec<(Rational, i64)>> = HashMap::new();
-    for (fps, tracks) in sheets(p) {
+    for (tracks, fps) in p.sets() {
         for (id, end) in tracks.compound_ends() {
             if is_nested(p, id) {
                 out.entry(id.to_string()).or_default().push((fps, end));
@@ -72,10 +60,10 @@ pub fn reached(p: &Project) -> HashMap<String, Vec<(Rational, i64)>> {
     out
 }
 
-pub fn lowered(p: &Project) -> Option<Project> {
+pub fn lowered(p: &Project, sheet_id: &SheetId) -> Option<Project> {
     let unlowered = |id: &str| is_nested(p, id) && p.compound(id).is_none();
     let uses = |tracks: &Tracks| tracks.compounds_held().any(unlowered);
-    if !uses(p.tracks()) && !p.compounds.iter().any(|k| uses(&k.sheet.tracks)) {
+    if !uses(p.tracks(sheet_id)) && !p.compounds.iter().any(|k| uses(&k.sheet.tracks)) {
         return None;
     }
     let reach = reached(p);
@@ -171,10 +159,10 @@ pub fn end_of(whole: &Tracks) -> i64 {
     fades.fold(last, i64::max)
 }
 
-pub fn length<'a>(p: &Project, k: impl Into<Played<'a>>) -> i64 {
+pub fn length<'a>(p: &Project, sheet_id: &SheetId, k: impl Into<Played<'a>>) -> i64 {
     let k = k.into();
     match p.place_compound() == Some(k.id()) {
-        true => k.frames(p).max(p.end()),
+        true => k.frames(p).max(p.end(sheet_id)),
         false => k.frames(p),
     }
 }

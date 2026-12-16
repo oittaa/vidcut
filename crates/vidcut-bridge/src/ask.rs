@@ -4,6 +4,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
+use vidcut_project::model::SheetId;
 
 use serde_json::Value;
 use vidcut_commands::{
@@ -122,11 +123,23 @@ pub struct FontNames {
 pub trait Edits {
     fn preview(&self, p: &mut Project, commands: &[Request]) -> Result<()>;
     fn outcome(&self, p: &Project, command: &Request) -> Result<Project>;
-    fn label(&self, method: &str, params: &Value, p: &Project) -> String;
-    fn models_used(&self, p: &Project) -> Models;
-    fn models_after(&self, p: &Project, command: &Request) -> Result<Models>;
-    fn mask_size(&self, p: &Project, command: &Request, at: i64) -> Option<Size>;
-    fn close_up_finds_face(&self, p: &Project, command: &Request, at: i64) -> bool;
+    fn label(&self, method: &str, params: &Value, p: &Project, sheet_id: &SheetId) -> String;
+    fn models_used(&self, p: &Project, sheet_id: &SheetId) -> Models;
+    fn models_after(&self, p: &Project, sheet_id: &SheetId, command: &Request) -> Result<Models>;
+    fn mask_size(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        command: &Request,
+        at: i64,
+    ) -> Option<Size>;
+    fn close_up_finds_face(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        command: &Request,
+        at: i64,
+    ) -> bool;
     fn transcript(&self, m: &Media, stream: u32) -> Option<Arc<Speech>>;
     fn transcribed(&self, m: &Media, stream: u32, asked: &Asked) -> bool;
     fn otio_file(&self, path: &Path) -> Result<OtioFile>;
@@ -134,34 +147,83 @@ pub trait Edits {
     fn saved_layouts(&self) -> Vec<String>;
     fn layout(&self, name: &str) -> Result<LayoutPreset>;
     fn looks(&self, kind: LookKind) -> Vec<Look>;
-    fn sync_rows(&self, p: &Project, bin: &str, at: i64) -> Result<Vec<SyncRow>>;
+    fn sync_rows(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        bin: &str,
+        at: i64,
+    ) -> Result<Vec<SyncRow>>;
     fn sync_clips_files<'a>(
         &self,
         p: &'a Project,
         bin: &str,
         selected: &[String],
     ) -> Result<SyncOpen<'a>>;
-    fn copied_range(&self, p: &Project, range: (i64, i64)) -> Result<Vec<TrackClip>>;
+    fn copied_range(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        range: (i64, i64),
+    ) -> Result<Vec<TrackClip>>;
     fn copied_ranges(
         &self,
         p: &Project,
+        sheet_id: &SheetId,
         ranges: &[FrameRange],
         auto_select: bool,
     ) -> Result<Vec<TrackClip>>;
     fn index_rows(
         &self,
         p: &Project,
+        sheet_id: &SheetId,
         filter: &IndexFilter,
         tracks: &[String],
         present: &dyn Fn(&Media) -> bool,
     ) -> Vec<IndexRow>;
-    fn slide_room(&self, p: &Project, clips: &[ClipId], alone: bool) -> Option<(i64, i64)>;
-    fn roll_reach(&self, p: &Project, outgoing: ClipId, alone: bool) -> (i64, i64);
-    fn dissolve_room(&self, p: &Project, track: &str, at: i64) -> Option<(i64, i64)>;
-    fn dissolve_sides(&self, p: &Project, track: &str, at: i64, shape: Shape)
-    -> Option<(i64, i64)>;
-    fn sound_paired(&self, p: &Project, from: Option<ClipId>, to: Option<ClipId>) -> bool;
-    fn timecode_target(&self, p: &Project, selected: &[ClipId], at: i64) -> Option<ClipId>;
+    fn slide_room(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        clips: &[ClipId],
+        alone: bool,
+    ) -> Option<(i64, i64)>;
+    fn roll_reach(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        outgoing: ClipId,
+        alone: bool,
+    ) -> (i64, i64);
+    fn dissolve_room(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        track: &str,
+        at: i64,
+    ) -> Option<(i64, i64)>;
+    fn dissolve_sides(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        track: &str,
+        at: i64,
+        shape: Shape,
+    ) -> Option<(i64, i64)>;
+    fn sound_paired(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        from: Option<ClipId>,
+        to: Option<ClipId>,
+    ) -> bool;
+    fn timecode_target(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        selected: &[ClipId],
+        at: i64,
+    ) -> Option<ClipId>;
     fn section_eases(&self, c: &Clip, at: i64) -> Option<(Ease, Vec<Ease>)>;
     fn generator_pattern(&self, kind: GeneratorKind, set: &GeneratorSettings) -> Option<Pattern>;
     fn title_checked(&self, title: &Title) -> Result<Title>;
@@ -194,18 +256,39 @@ pub trait AiModels {
 }
 
 pub trait Places {
-    fn effect_frame(&self, p: &Project, c: &Clip, shown: Picture, at: i64) -> OnFrame;
-    fn place(&self, p: &Project, c: &Clip, shown: &Picture, at: i64) -> Place;
-    fn grade_windows(&self, p: &Project, clip: Option<&Clip>, at: i64) -> [f64; 8];
+    fn effect_frame(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        c: &Clip,
+        shown: Picture,
+        at: i64,
+    ) -> OnFrame;
+    fn place(&self, p: &Project, sheet_id: &SheetId, c: &Clip, shown: &Picture, at: i64) -> Place;
+    fn grade_windows(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        clip: Option<&Clip>,
+        at: i64,
+    ) -> [f64; 8];
     fn window_follow(
         &self,
         p: &Project,
+        sheet_id: &SheetId,
         clip: Option<&Clip>,
         w: &GradeWindow,
         at: i64,
     ) -> Option<[f64; 9]>;
-    fn settle_picture(&self, p: &Project, clip: &Clip, pic: &mut Picture, at: i64);
-    fn settle_grade(&self, p: &Project, g: &mut Grade, at: i64);
+    fn settle_picture(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        clip: &Clip,
+        pic: &mut Picture,
+        at: i64,
+    );
+    fn settle_grade(&self, p: &Project, sheet_id: &SheetId, g: &mut Grade, at: i64);
 }
 
 pub trait Exports {
@@ -232,7 +315,7 @@ pub trait System {
         shown: (TimelineSpace, Scopes),
         size: (u32, u32),
     ) -> Vec<Mark>;
-    fn auto_colors(&self, p: &Project) -> TimelineSpace;
+    fn auto_colors(&self, p: &Project, sheet_id: &SheetId) -> TimelineSpace;
     fn ffmpeg_version(&self) -> String;
     fn ffmpeg_release(&self) -> String;
     fn pixel_depth(&self, format: &str) -> u8;

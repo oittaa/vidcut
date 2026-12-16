@@ -9,6 +9,7 @@ use eframe::egui::{Align2, Color32, FontId, Pos2, Rect, pos2, vec2};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use vidcut_commands::{Page, Request};
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{ClipCache, ClipId, ElasticWave, PictureTool, Project};
 use vidcut_project::shortcuts::Action;
 
@@ -20,6 +21,7 @@ impl Workspace {
     pub(super) fn gap_under(
         &self,
         p: &Project,
+        sheet_id: &SheetId,
         rows: &Rows,
         scale: &Scale,
         pos: Pos2,
@@ -29,17 +31,21 @@ impl Workspace {
         if self.desk.page != Page::Edit && track != TrackRef::MAIN {
             return None;
         }
-        let t = p.track(&r.track).filter(|t| !t.locked)?;
+        let t = p.track(sheet_id, &r.track).filter(|t| !t.locked)?;
         let (a, b) = gap_at(t, scale.under(pos.x))?;
         Some((track, a, b))
     }
 
-    pub(super) fn selected_gap(&self, p: &Project) -> Option<(TrackRef, i64, i64)> {
+    pub(super) fn selected_gap(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+    ) -> Option<(TrackRef, i64, i64)> {
         let (track, a, b) = self.timeline.gap?;
         let sel = &self.snap.selection;
         let alone =
             sel.clips.is_empty() && sel.cues.is_empty() && self.timeline.lead_edit().is_none();
-        let t = p.track(&track.id())?;
+        let t = p.track(sheet_id, &track.id())?;
         (alone && !t.locked && gap_at(t, a) == Some((a, b))).then_some((track, a, b))
     }
 
@@ -49,8 +55,9 @@ impl Workspace {
         rows: &Rows,
         scale: &Scale,
         p: &Project,
+        sheet_id: &SheetId,
     ) {
-        let Some((track, a, b)) = self.selected_gap(p) else {
+        let Some((track, a, b)) = self.selected_gap(p, sheet_id) else {
             return;
         };
         let Some(row) = rows.get(&track.id()) else {
@@ -68,7 +75,7 @@ impl Workspace {
         };
     }
 
-    pub(crate) fn delete_edit(&mut self, lift: bool, clears: bool) -> bool {
+    pub(crate) fn delete_edit(&mut self, sheet_id: &SheetId, lift: bool, clears: bool) -> bool {
         let edits = self.timeline.selected_edits();
         if edits.is_empty() {
             return false;
@@ -82,7 +89,7 @@ impl Workspace {
             return true;
         };
         let join = |q: &Project, e: &EditSel| {
-            let t = q.track(&e.track.id())?;
+            let t = q.track(sheet_id, &e.track.id())?;
             let clips = [t.clips.ending(e.at), t.clips.starting(e.at)];
             let clips: Vec<ClipId> = (clips.into_iter().flatten()).map(|c| c.id).collect();
             Some(json!({ "at": e.at, "clips": clips }))
@@ -103,11 +110,11 @@ impl Workspace {
         true
     }
 
-    pub(crate) fn delete_gap(&self, lift: bool) -> bool {
+    pub(crate) fn delete_gap(&self, sheet_id: &SheetId, lift: bool) -> bool {
         let Some(p) = self.project() else {
             return false;
         };
-        let Some((track, a, b)) = self.selected_gap(p) else {
+        let Some((track, a, b)) = self.selected_gap(p, sheet_id) else {
             return false;
         };
         let edit = self.desk.page == Page::Edit;
@@ -124,7 +131,13 @@ impl Workspace {
         true
     }
 
-    pub(super) fn click_clip(&mut self, id: ClipId, mods: egui::Modifiers, p: &Project) {
+    pub(super) fn click_clip(
+        &mut self,
+        id: ClipId,
+        mods: egui::Modifiers,
+        p: &Project,
+        sheet_id: &SheetId,
+    ) {
         self.timeline.gap = None;
         let mut sel = self.snap.selection.clips.to_vec();
         if mods.command {
@@ -136,8 +149,8 @@ impl Workspace {
             }
         } else if mods.shift
             && let Some(&last) = sel.last()
-            && let Some((ti, _)) = p.find_clip(id)
-            && let Some(t) = p.tracks().get(ti)
+            && let Some((ti, _)) = p.find_clip(sheet_id, id)
+            && let Some(t) = p.tracks(sheet_id).get(ti)
         {
             if let (Some(a), Some(b)) = (t.index_of(last), t.index_of(id)) {
                 let between = t.clips.part(a.min(b)..a.max(b) + 1);
@@ -158,10 +171,11 @@ impl Workspace {
     pub(super) fn link_action(
         &self,
         p: &Project,
+        sheet_id: &SheetId,
         clips: &[ClipId],
     ) -> Option<(bool, &'static str, Vec<ClipId>)> {
         let ids = if self.linked_selection() {
-            lookup::linked::with_ties(p, clips)
+            lookup::linked::with_ties(p, sheet_id, clips)
         } else {
             clips.to_vec()
         };
@@ -169,7 +183,7 @@ impl Workspace {
         if chosen.len() < 2 {
             return None;
         }
-        let tied = p.tied(*ids.first()?);
+        let tied = p.tied(sheet_id, *ids.first()?);
         let whole = tied.len() + 1 == chosen.len() && tied.iter().all(|o| chosen.contains(o));
         Some(if whole {
             (true, "clip.unlink", ids)
@@ -187,7 +201,7 @@ impl Workspace {
             .collect()
     }
 
-    pub(super) fn range_menu(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn range_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         let specs = self.range_specs();
         if specs.is_empty() {
             return;
@@ -208,7 +222,11 @@ impl Workspace {
             ui.close();
         }
         if ui.button("Copy Ranges").clicked() {
-            self.clip_selection(ui.ctx(), crate::timeline::clipboard::Clipping::Copy);
+            self.clip_selection(
+                sheet_id,
+                ui.ctx(),
+                crate::timeline::clipboard::Clipping::Copy,
+            );
             ui.close();
         }
         if ui.button("Clear Ranges").clicked() {
@@ -217,9 +235,14 @@ impl Workspace {
         }
     }
 
-    pub(super) fn clip_menu(&mut self, ui: &mut egui::Ui, c: &vidcut_project::model::Clip) {
+    pub(super) fn clip_menu(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        c: &vidcut_project::model::Clip,
+    ) {
         if !self.snap.selection.ranges.is_empty() {
-            self.range_menu(ui);
+            self.range_menu(sheet_id, ui);
             ui.separator();
         }
         let clips = if self.snap.selection.clips.contains(&c.id) {
@@ -230,18 +253,18 @@ impl Workspace {
         let sounding: Vec<ClipId> = self
             .project()
             .map(|p| {
-                lookup::linked::sounds(p, &clips)
+                lookup::linked::sounds(p, sheet_id, &clips)
                     .into_iter()
-                    .filter(|&id| p.clip(id).is_some_and(|x| x.audio.is_some()))
+                    .filter(|&id| p.clip(sheet_id, id).is_some_and(|x| x.audio.is_some()))
                     .collect()
             })
             .unwrap_or_default();
         let muted = self.project().and_then(|p| {
-            let first = p.clip(*sounding.first()?)?;
+            let first = p.clip(sheet_id, *sounding.first()?)?;
             first.audio.as_ref().map(|a| a.muted)
         });
         if c.title().is_some() && ui.button("Edit Title…").clicked() {
-            self.open_title(c.id);
+            self.open_title(sheet_id, c.id);
             ui.close();
         }
         let subclip = self
@@ -279,7 +302,7 @@ impl Workspace {
         let current = self.project().and_then(|p| {
             let shown = clips
                 .iter()
-                .map(|&id| p.clip(id).and_then(|c| p.clip_color(c)));
+                .map(|&id| p.clip(sheet_id, id).and_then(|c| p.clip_color(c)));
             theme::same_color(shown).map(str::to_string)
         });
         ui.menu_button("Clip Color", |ui| {
@@ -325,8 +348,8 @@ impl Workspace {
             json!({ "clips": clips, "lift": true }),
         );
         let linkable = self.project().filter(|_| self.desk.page != Page::Cut);
-        let linking = linkable.and_then(|p| self.link_action(p, &clips));
-        let fixes = linkable.and_then(|p| lookup::linked::fixes(p, c.id));
+        let linking = linkable.and_then(|p| self.link_action(p, sheet_id, &clips));
+        let fixes = linkable.and_then(|p| lookup::linked::fixes(p, sheet_id, c.id));
         if linking.is_some() || fixes.is_some() {
             ui.separator();
         }
@@ -371,9 +394,9 @@ impl Workspace {
                 self.send("edit.decompose", json!({ "clips": [c.id] }));
                 ui.close();
             }
-            self.clip_angle_menu(ui, c);
+            self.clip_angle_menu(sheet_id, ui, c);
         }
-        let able = (self.project()).is_some_and(|p| lookup::takes::able(p, c).is_ok());
+        let able = (self.project()).is_some_and(|p| lookup::takes::able(p, sheet_id, c).is_ok());
         if self.desk.page == Page::Edit && able {
             ui.separator();
             if ui.button("Take Selector").clicked() {
@@ -394,7 +417,7 @@ impl Workspace {
         ui.separator();
         let nestable = self
             .project()
-            .is_some_and(|p| !lookup::compound::nestable(p, &clips).is_empty());
+            .is_some_and(|p| !lookup::compound::nestable(p, sheet_id, &clips).is_empty());
         if ui
             .add_enabled(nestable, egui::Button::new("New Compound Clip…"))
             .clicked()
@@ -454,7 +477,7 @@ impl Workspace {
             ui.add_enabled(false, egui::Button::new(change_speed));
             ui.add_enabled(false, egui::Button::new("Add Speed Point"));
         } else if c.takes_speed() && ui.button(change_speed).clicked() {
-            self.open_speed_dialog();
+            self.open_speed_dialog(sheet_id);
             ui.close();
         }
         if crate::keyframe_editor::takes_speed(self.project(), c) {
@@ -474,16 +497,16 @@ impl Workspace {
             }
         }
         if self.desk.page == Page::Audio && c.takes_speed() && !sounding.is_empty() {
-            self.elastic_menu(ui, &sounding);
+            self.elastic_menu(sheet_id, ui, &sounding);
         }
         if let Some(&first) = sounding.first() {
             let heard = self
                 .project()
-                .and_then(|p| crate::inspector::isolation::heard(p, first))
+                .and_then(|p| crate::inspector::isolation::heard(p, sheet_id, first))
                 .flatten();
             let on = crate::inspector::isolation::Isolate::Clips(sounding.clone());
             let label = bindings.named("Voice Isolation", Action::VoiceIsolation);
-            if self.isolation_controls(ui, on, heard, &label) {
+            if self.isolation_controls(sheet_id, ui, on, heard, &label) {
                 ui.close();
             }
             ui.menu_button("Audio Operations", |ui| {
@@ -521,17 +544,22 @@ impl Workspace {
         let media: Vec<String> = self.project().map_or(Vec::new(), |p| {
             clips
                 .iter()
-                .filter_map(|&id| p.clip(id))
+                .filter_map(|&id| p.clip(sheet_id, id))
                 .map(|c| c.media().unwrap_or_default().to_string())
                 .collect()
         });
         self.alpha_mode_menu(ui, &media);
-        self.render_cache_menu(ui, &clips);
+        self.render_cache_menu(sheet_id, ui, &clips);
         self.cached_effects_menu(ui, c);
         self.audio_channel_menu(ui, c);
     }
 
-    pub(super) fn elastic_menu(&mut self, ui: &mut egui::Ui, sounding: &[ClipId]) {
+    pub(super) fn elastic_menu(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        sounding: &[ClipId],
+    ) {
         let Some(p) = self.project_shared() else {
             return;
         };
@@ -540,7 +568,7 @@ impl Workspace {
         };
         let waves: Vec<ElasticWave> = sounding
             .iter()
-            .filter_map(|&id| p.clip(id)?.audio.as_ref().map(|a| a.elastic_wave))
+            .filter_map(|&id| p.clip(sheet_id, id)?.audio.as_ref().map(|a| a.elastic_wave))
             .collect();
         let current = waves
             .first()
@@ -552,7 +580,7 @@ impl Workspace {
             .is_some_and(|v| sounding.contains(&v));
         let keyed = sounding
             .iter()
-            .filter_map(|&id| p.clip(id))
+            .filter_map(|&id| p.clip(sheet_id, id))
             .any(|c| !geometry::elastic_keys(c).is_empty());
         let key = self
             .timeline
@@ -602,13 +630,18 @@ impl Workspace {
         });
     }
 
-    pub(super) fn render_cache_menu(&mut self, ui: &mut egui::Ui, clips: &[ClipId]) {
+    pub(super) fn render_cache_menu(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        clips: &[ClipId],
+    ) {
         let Some(p) = self.project_shared() else {
             return;
         };
         let pictured: Vec<&vidcut_project::model::Clip> = clips
             .iter()
-            .filter_map(|&id| p.clip(id))
+            .filter_map(|&id| p.clip(sheet_id, id))
             .filter(|c| c.video && c.media().is_some())
             .collect();
         let Some(first) = pictured.first() else {

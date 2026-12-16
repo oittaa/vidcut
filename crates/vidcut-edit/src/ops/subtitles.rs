@@ -1,5 +1,6 @@
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use vidcut_project::model::SheetId;
 
 use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup;
@@ -13,8 +14,8 @@ use vidcut_project::shared::SharedVec;
 use vidcut_project::speech::SubtitleTimeBase;
 use vidcut_project::subtitles::{self, Read, Timed};
 
-fn renumber(p: &mut Project) {
-    let Ok(tracks) = p.subtitles_mut() else {
+fn renumber(p: &mut Project, sheet_id: &SheetId) {
+    let Ok(tracks) = p.subtitles_mut(sheet_id) else {
         return;
     };
     for (i, t) in tracks.iter_mut().enumerate() {
@@ -22,8 +23,8 @@ fn renumber(p: &mut Project) {
     }
 }
 
-pub fn add_track(p: &mut Project, name: Option<String>) -> Result<String> {
-    let tracks = p.subtitles_mut()?;
+pub fn add_track(p: &mut Project, sheet_id: &SheetId, name: Option<String>) -> Result<String> {
+    let tracks = p.subtitles_mut(sheet_id)?;
     let id = format!("S{}", tracks.len() + 1);
     let mut t = SubtitleTrack::new(id.clone());
     t.name = name;
@@ -32,15 +33,15 @@ pub fn add_track(p: &mut Project, name: Option<String>) -> Result<String> {
     Ok(id)
 }
 
-pub fn add_shown_track(p: &mut Project, name: Option<String>) -> Result<usize> {
-    add_track(p, name)?;
-    let ti = p.subtitles().len() - 1;
-    show_only(p, ti);
+pub fn add_shown_track(p: &mut Project, sheet_id: &SheetId, name: Option<String>) -> Result<usize> {
+    add_track(p, sheet_id, name)?;
+    let ti = p.subtitles(sheet_id).len() - 1;
+    show_only(p, sheet_id, ti);
     Ok(ti)
 }
 
-fn show_only(p: &mut Project, ti: usize) {
-    let Ok(tracks) = p.subtitles_mut() else {
+fn show_only(p: &mut Project, sheet_id: &SheetId, ti: usize) {
+    let Ok(tracks) = p.subtitles_mut(sheet_id) else {
         return;
     };
     for (i, t) in tracks.iter_mut().enumerate() {
@@ -48,29 +49,34 @@ fn show_only(p: &mut Project, ti: usize) {
     }
 }
 
-fn index(p: &Project, id: &str) -> Result<usize> {
-    p.subtitle_index(id)
+fn index(p: &Project, sheet_id: &SheetId, id: &str) -> Result<usize> {
+    p.subtitle_index(sheet_id, id)
         .ok_or_else(|| Error::not_found(format!("no subtitle track {id}")))
 }
 
-pub fn unlocked(p: &Project, ti: usize) -> Result<()> {
-    let t = &p.subtitles()[ti];
+pub fn unlocked(p: &Project, sheet_id: &SheetId, ti: usize) -> Result<()> {
+    let t = &p.subtitles(sheet_id)[ti];
     if t.locked {
         return Err(Error::invalid(format!("subtitle track {} is locked", t.id)));
     }
     Ok(())
 }
 
-fn find(p: &Project, id: &str) -> Result<(usize, usize)> {
-    p.find_cue(id)
+fn find(p: &Project, sheet_id: &SheetId, id: &str) -> Result<(usize, usize)> {
+    p.find_cue(sheet_id, id)
         .ok_or_else(|| Error::not_found(format!("no cue {id}")))
 }
 
-pub(crate) fn insert_track_at(p: &mut Project, at: usize, track: SubtitleTrack) -> Result<usize> {
-    let tracks = p.subtitles_mut()?;
+pub(crate) fn insert_track_at(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    at: usize,
+    track: SubtitleTrack,
+) -> Result<usize> {
+    let tracks = p.subtitles_mut(sheet_id)?;
     let at = at.min(tracks.len());
     tracks.insert(at, track);
-    renumber(p);
+    renumber(p, sheet_id);
     Ok(at)
 }
 
@@ -150,30 +156,30 @@ impl Row {
     }
 }
 
-pub fn remove_track(p: &mut Project, id: &str, force: bool) -> Result<()> {
-    let ti = index(p, id)?;
-    unlocked(p, ti)?;
-    let n = p.subtitles()[ti].cues.len();
+pub fn remove_track(p: &mut Project, sheet_id: &SheetId, id: &str, force: bool) -> Result<()> {
+    let ti = index(p, sheet_id, id)?;
+    unlocked(p, sheet_id, ti)?;
+    let n = p.subtitles(sheet_id)[ti].cues.len();
     if n > 0 && !force {
         return Err(Error::invalid(format!(
             "{id} has {n} cue(s); pass force to delete them too"
         )));
     }
-    p.subtitles_mut()?.remove(ti);
-    renumber(p);
+    p.subtitles_mut(sheet_id)?.remove(ti);
+    renumber(p, sheet_id);
     Ok(())
 }
 
-pub fn move_track(p: &mut Project, from: &str, to: &str) -> Result<()> {
-    let fi = index(p, from)?;
-    let ti = index(p, to)?;
+pub fn move_track(p: &mut Project, sheet_id: &SheetId, from: &str, to: &str) -> Result<()> {
+    let fi = index(p, sheet_id, from)?;
+    let ti = index(p, sheet_id, to)?;
     if fi == ti {
         return Ok(());
     }
-    let tracks = p.subtitles_mut()?;
+    let tracks = p.subtitles_mut(sheet_id)?;
     let track = tracks.remove(fi);
     tracks.insert(ti, track);
-    renumber(p);
+    renumber(p, sheet_id);
     Ok(())
 }
 
@@ -187,24 +193,29 @@ pub struct TrackProps {
     pub style: Option<SubtitleStyle>,
 }
 
-pub fn set_style(p: &mut Project, id: &str, style: SubtitleStyle) -> Result<()> {
-    let (ti, ci) = find(p, id)?;
-    unlocked(p, ti)?;
+pub fn set_style(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    id: &str,
+    style: SubtitleStyle,
+) -> Result<()> {
+    let (ti, ci) = find(p, sheet_id, id)?;
+    unlocked(p, sheet_id, ti)?;
     let bold = style.bold;
     let mut style = checked_style(&style)?;
     style.bold = bold;
-    p.subtitles_mut()?[ti].cues[ci].style = (!style.is_empty()).then_some(style);
+    p.subtitles_mut(sheet_id)?[ti].cues[ci].style = (!style.is_empty()).then_some(style);
     Ok(())
 }
 
-pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
-    let ti = index(p, id)?;
+pub fn set_track(p: &mut Project, sheet_id: &SheetId, id: &str, props: &TrackProps) -> Result<()> {
+    let ti = index(p, sheet_id, id)?;
     match props.shown {
-        Some(true) => show_only(p, ti),
-        Some(false) => p.subtitles_mut()?[ti].shown = false,
+        Some(true) => show_only(p, sheet_id, ti),
+        Some(false) => p.subtitles_mut(sheet_id)?[ti].shown = false,
         None => {}
     }
-    let t = &mut p.subtitles_mut()?[ti];
+    let t = &mut p.subtitles_mut(sheet_id)?[ti];
     if let Some(d) = props.destination {
         t.destination = d;
     }
@@ -223,23 +234,23 @@ pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
     Ok(())
 }
 
-pub fn target(p: &mut Project, track: Option<&str>) -> Result<usize> {
+pub fn target(p: &mut Project, sheet_id: &SheetId, track: Option<&str>) -> Result<usize> {
     if let Some(id) = track {
-        if let Some(i) = p.subtitle_index(id) {
+        if let Some(i) = p.subtitle_index(sheet_id, id) {
             return Ok(i);
         }
-        if id == format!("S{}", p.subtitles().len() + 1) {
-            return add_shown_track(p, None);
+        if id == format!("S{}", p.subtitles(sheet_id).len() + 1) {
+            return add_shown_track(p, sheet_id, None);
         }
         return Err(Error::not_found(format!(
             "no subtitle track {id} (the next new one is S{})",
-            p.subtitles().len() + 1
+            p.subtitles(sheet_id).len() + 1
         )));
     }
-    if let Some(i) = lookup::subtitles::usual_track(p) {
+    if let Some(i) = lookup::subtitles::usual_track(p, sheet_id) {
         return Ok(i);
     }
-    add_shown_track(p, None)
+    add_shown_track(p, sheet_id, None)
 }
 
 pub fn cue_at(t: &SubtitleTrack, frame: i64) -> Option<usize> {
@@ -278,6 +289,7 @@ fn fitted(text: &str, duration: i64, words: Vec<i64>) -> Vec<i64> {
 #[allow(clippy::too_many_arguments)]
 pub fn add_cue(
     p: &mut Project,
+    sheet_id: &SheetId,
     ti: usize,
     start: i64,
     end: Option<i64>,
@@ -286,7 +298,7 @@ pub fn add_cue(
     place: Option<Place>,
     words: Vec<i64>,
 ) -> Result<String> {
-    unlocked(p, ti)?;
+    unlocked(p, sheet_id, ti)?;
     if start < 0 {
         return Err(Error::invalid("a cue can't start before 0"));
     }
@@ -302,7 +314,7 @@ pub fn add_cue(
     let words = fitted(&text, duration, words);
     let id = p.alloc_cue_id();
     place_cue(
-        &mut p.subtitles_mut()?[ti],
+        &mut p.subtitles_mut(sheet_id)?[ti],
         Cue {
             id: id.clone(),
             start,
@@ -318,12 +330,13 @@ pub fn add_cue(
 
 pub fn set_who(
     p: &mut Project,
+    sheet_id: &SheetId,
     id: &str,
     speaker: Option<&str>,
     color: Option<&str>,
 ) -> Result<()> {
-    let (ti, ci) = find(p, id)?;
-    unlocked(p, ti)?;
+    let (ti, ci) = find(p, sheet_id, id)?;
+    unlocked(p, sheet_id, ti)?;
     let color = match color.map(str::trim) {
         None => None,
         Some("") => Some(None),
@@ -332,7 +345,7 @@ pub fn set_who(
     let speaker = speaker
         .map(str::trim)
         .map(|s| (!s.is_empty()).then(|| p.speakers.key_for(s)));
-    let c = &mut p.subtitles_mut()?[ti].cues[ci];
+    let c = &mut p.subtitles_mut(sheet_id)?[ti].cues[ci];
     if let Some(s) = speaker {
         c.speaker = s;
     }
@@ -342,10 +355,10 @@ pub fn set_who(
     Ok(())
 }
 
-pub fn match_speaker(p: &mut Project, id: &str) -> Result<Vec<String>> {
-    let (ti, ci) = find(p, id)?;
-    unlocked(p, ti)?;
-    let like = p.subtitles()[ti].cues[ci].clone();
+pub fn match_speaker(p: &mut Project, sheet_id: &SheetId, id: &str) -> Result<Vec<String>> {
+    let (ti, ci) = find(p, sheet_id, id)?;
+    unlocked(p, sheet_id, ti)?;
+    let like = p.subtitles(sheet_id)[ti].cues[ci].clone();
     let Some(who) = like.speaker.clone() else {
         return Err(Error::invalid(format!("{id} has no speaker")));
     };
@@ -353,7 +366,7 @@ pub fn match_speaker(p: &mut Project, id: &str) -> Result<Vec<String>> {
         p.speakers.colors.insert(who.clone(), color.clone());
     }
     let mut changed = Vec::new();
-    for c in &mut p.subtitles_mut()?[ti].cues {
+    for c in &mut p.subtitles_mut(sheet_id)?[ti].cues {
         if c.speaker.as_deref() == Some(who.as_str())
             && (c.place != like.place || c.color.is_some())
         {
@@ -373,8 +386,8 @@ pub fn scaled_words(words: &[i64], from: i64, to: i64) -> Vec<i64> {
     clamped(&scaled, 0, to)
 }
 
-pub fn set_words(p: &mut Project, ti: usize, ci: usize, words: Vec<i64>) {
-    let Ok(tracks) = p.subtitles_mut() else {
+pub fn set_words(p: &mut Project, sheet_id: &SheetId, ti: usize, ci: usize, words: Vec<i64>) {
+    let Ok(tracks) = p.subtitles_mut(sheet_id) else {
         return;
     };
     let c = &mut tracks[ti].cues[ci];
@@ -387,14 +400,20 @@ pub fn set_words(p: &mut Project, ti: usize, ci: usize, words: Vec<i64>) {
     c.words = store_times(&next, &keep);
 }
 
-pub fn set_word_style(p: &mut Project, id: &str, index: usize, style: SubtitleStyle) -> Result<()> {
-    let (ti, ci) = find(p, id)?;
-    unlocked(p, ti)?;
+pub fn set_word_style(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    id: &str,
+    index: usize,
+    style: SubtitleStyle,
+) -> Result<()> {
+    let (ti, ci) = find(p, sheet_id, id)?;
+    unlocked(p, sheet_id, ti)?;
     let bold = style.bold;
     let mut style = checked_style(&style)?;
     style.bold = bold;
     let style = (!style.is_empty()).then_some(style);
-    let c = &mut p.subtitles_mut()?[ti].cues[ci];
+    let c = &mut p.subtitles_mut(sheet_id)?[ti].cues[ci];
     let n = subtitles::words(&c.text).len();
     if index >= n {
         return Err(Error::invalid(format!("{id} has {n} word(s)")));
@@ -426,8 +445,10 @@ pub enum Words {
     Spread,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn set_cue(
     p: &mut Project,
+    sheet_id: &SheetId,
     id: &str,
     text: Option<&str>,
     start: Option<i64>,
@@ -435,9 +456,9 @@ pub fn set_cue(
     place: Option<Place>,
     words: Option<Vec<i64>>,
 ) -> Result<Words> {
-    let (ti, ci) = find(p, id)?;
-    unlocked(p, ti)?;
-    let c = &mut p.subtitles_mut()?[ti].cues[ci];
+    let (ti, ci) = find(p, sheet_id, id)?;
+    unlocked(p, sheet_id, ti)?;
+    let c = &mut p.subtitles_mut(sheet_id)?[ti].cues[ci];
     let (s, e) = (start.unwrap_or(c.start), end.unwrap_or(c.end()));
     if s < 0 {
         return Err(Error::invalid("a cue can't start before 0"));
@@ -473,7 +494,7 @@ pub fn set_cue(
     if let Some(pl) = place {
         c.place = pl;
     }
-    p.subtitles_mut()?[ti].sort();
+    p.subtitles_mut(sheet_id)?[ti].sort();
     Ok(how)
 }
 
@@ -495,14 +516,14 @@ fn retime(c: &mut Cue, s: i64, e: i64) {
     moved(c, s, e);
 }
 
-fn take(p: &mut Project, ids: &[String]) -> Result<Vec<(usize, Cue)>> {
-    let at = places(p, ids);
+fn take(p: &mut Project, sheet_id: &SheetId, ids: &[String]) -> Result<Vec<(usize, Cue)>> {
+    let at = places(p, sheet_id, ids);
     for id in ids {
-        unlocked(p, find_in(&at, id)?.0)?;
+        unlocked(p, sheet_id, find_in(&at, id)?.0)?;
     }
     let doomed: HashSet<&str> = at.into_keys().collect();
     let mut taken = Vec::new();
-    for (ti, t) in p.subtitles_mut()?.iter_mut().enumerate() {
+    for (ti, t) in p.subtitles_mut(sheet_id)?.iter_mut().enumerate() {
         let (out, keep): (Vec<Cue>, Vec<Cue>) = std::mem::take(&mut t.cues)
             .into_iter()
             .partition(|c| doomed.contains(c.id.as_str()));
@@ -514,6 +535,7 @@ fn take(p: &mut Project, ids: &[String]) -> Result<Vec<(usize, Cue)>> {
 
 pub fn move_cues(
     p: &mut Project,
+    sheet_id: &SheetId,
     ids: &[String],
     by: Option<i64>,
     to: Option<i64>,
@@ -524,17 +546,17 @@ pub fn move_cues(
     }
     let dest = match track {
         Some(id) => {
-            let i = index(p, id)?;
-            unlocked(p, i)?;
+            let i = index(p, sheet_id, id)?;
+            unlocked(p, sheet_id, i)?;
             Some(i)
         }
         None => None,
     };
     let mut first = i64::MAX;
-    let at = places(p, ids);
+    let at = places(p, sheet_id, ids);
     for id in ids {
         let (ti, ci) = find_in(&at, id)?;
-        first = first.min(p.subtitles()[ti].cues[ci].start);
+        first = first.min(p.subtitles(sheet_id)[ti].cues[ci].start);
     }
     let delta = match (by, to) {
         (Some(b), None) => b,
@@ -546,43 +568,53 @@ pub fn move_cues(
         return Err(Error::invalid("the cues would start before 0"));
     }
     let mut landing: BTreeMap<usize, Vec<Cue>> = BTreeMap::new();
-    for (ti, mut c) in take(p, ids)? {
+    for (ti, mut c) in take(p, sheet_id, ids)? {
         c.start += delta;
         landing.entry(dest.unwrap_or(ti)).or_default().push(c);
     }
     for (ti, cues) in landing {
-        place_cues(&mut p.subtitles_mut()?[ti], cues);
+        place_cues(&mut p.subtitles_mut(sheet_id)?[ti], cues);
     }
     Ok(())
 }
 
-fn paste_track(p: &mut Project, from: &str) -> Result<usize> {
+fn paste_track(p: &mut Project, sheet_id: &SheetId, from: &str) -> Result<usize> {
     if let Some(i) = p
-        .subtitle_index(from)
-        .filter(|&i| p.subtitles()[i].destination)
+        .subtitle_index(sheet_id, from)
+        .filter(|&i| p.subtitles(sheet_id)[i].destination)
     {
         return Ok(i);
     }
-    if let Some(i) = p.subtitles().iter().position(|t| t.destination) {
+    if let Some(i) = p.subtitles(sheet_id).iter().position(|t| t.destination) {
         return Ok(i);
     }
-    add_shown_track(p, None)
+    add_shown_track(p, sheet_id, None)
 }
 
-pub(crate) fn overwrite(p: &mut Project, ti: usize, parts: impl IntoIterator<Item = (i64, i64)>) {
-    let Ok(tracks) = p.subtitles_mut() else {
+pub(crate) fn overwrite(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    ti: usize,
+    parts: impl IntoIterator<Item = (i64, i64)>,
+) {
+    let Ok(tracks) = p.subtitles_mut(sheet_id) else {
         return;
     };
     let mut row = Row::take(&mut tracks[ti]);
     for (from, to) in parts {
         row.clear(p, from, to);
     }
-    if let Ok(tracks) = p.subtitles_mut() {
+    if let Ok(tracks) = p.subtitles_mut(sheet_id) {
         row.back(&mut tracks[ti]);
     }
 }
 
-pub fn paste_cues(p: &mut Project, copied: &Copied<Vec<TrackCue>>, at: i64) -> Result<Vec<String>> {
+pub fn paste_cues(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    copied: &Copied<Vec<TrackCue>>,
+    at: i64,
+) -> Result<Vec<String>> {
     let cues = copied.onto(p, None);
     let Some(first) = cues.iter().map(|c| c.cue.start).min() else {
         return Err(Error::usage("no cues to paste"));
@@ -593,12 +625,12 @@ pub fn paste_cues(p: &mut Project, copied: &Copied<Vec<TrackCue>>, at: i64) -> R
     let mut ids = Vec::new();
     let mut rows: HashMap<usize, Row> = HashMap::new();
     for c in cues.iter() {
-        let ti = paste_track(p, &c.track)?;
-        unlocked(p, ti)?;
+        let ti = paste_track(p, sheet_id, &c.track)?;
+        unlocked(p, sheet_id, ti)?;
         let start = at + c.cue.start - first;
         let row = match rows.entry(ti) {
             Entry::Occupied(e) => e.into_mut(),
-            Entry::Vacant(e) => e.insert(Row::take(&mut p.subtitles_mut()?[ti])),
+            Entry::Vacant(e) => e.insert(Row::take(&mut p.subtitles_mut(sheet_id)?[ti])),
         };
         row.clear(p, start, start + c.cue.duration);
         let id = p.alloc_cue_id();
@@ -609,21 +641,21 @@ pub fn paste_cues(p: &mut Project, copied: &Copied<Vec<TrackCue>>, at: i64) -> R
         ids.push(id);
     }
     for (ti, row) in rows {
-        row.back(&mut p.subtitles_mut()?[ti]);
+        row.back(&mut p.subtitles_mut(sheet_id)?[ti]);
     }
     Ok(ids)
 }
 
-pub fn remove_cues(p: &mut Project, ids: &[String]) -> Result<()> {
+pub fn remove_cues(p: &mut Project, sheet_id: &SheetId, ids: &[String]) -> Result<()> {
     if ids.is_empty() {
         return Err(Error::usage("no cues to remove"));
     }
-    take(p, ids).map(drop)
+    take(p, sheet_id, ids).map(drop)
 }
 
-pub(crate) fn cut_all(p: &mut Project, at: i64) {
-    for ti in 0..p.subtitles().len() {
-        let t = &p.subtitles()[ti];
+pub(crate) fn cut_all(p: &mut Project, sheet_id: &SheetId, at: i64) {
+    for ti in 0..p.subtitles(sheet_id).len() {
+        let t = &p.subtitles(sheet_id)[ti];
         if t.locked {
             continue;
         }
@@ -633,22 +665,22 @@ pub(crate) fn cut_all(p: &mut Project, at: i64) {
             .collect();
         let mut rights = Vec::new();
         for ci in across {
-            let mut left = p.subtitles()[ti].cues[ci].clone();
+            let mut left = p.subtitles(sheet_id)[ti].cues[ci].clone();
             rights.push(halve(p, &mut left, at));
-            if let Ok(tracks) = p.subtitles_mut() {
+            if let Ok(tracks) = p.subtitles_mut(sheet_id) {
                 tracks[ti].cues[ci] = left;
             }
         }
-        if let Ok(tracks) = p.subtitles_mut() {
+        if let Ok(tracks) = p.subtitles_mut(sheet_id) {
             place_cues(&mut tracks[ti], rights);
         }
     }
 }
 
-pub fn split_cue(p: &mut Project, id: &str, at: i64) -> Result<String> {
-    let (ti, ci) = find(p, id)?;
-    unlocked(p, ti)?;
-    let c = &p.subtitles()[ti].cues[ci];
+pub fn split_cue(p: &mut Project, sheet_id: &SheetId, id: &str, at: i64) -> Result<String> {
+    let (ti, ci) = find(p, sheet_id, id)?;
+    unlocked(p, sheet_id, ti)?;
+    let c = &p.subtitles(sheet_id)[ti].cues[ci];
     if !(c.start < at && at < c.end()) {
         return Err(Error::invalid(format!(
             "{id} runs from frame {} to {}; it can't be split at {at}",
@@ -659,7 +691,7 @@ pub fn split_cue(p: &mut Project, id: &str, at: i64) -> Result<String> {
     let mut left = c.clone();
     let right = halve(p, &mut left, at);
     let id = right.id.clone();
-    let t = &mut p.subtitles_mut()?[ti];
+    let t = &mut p.subtitles_mut(sheet_id)?[ti];
     t.cues[ci] = left;
     place_cue(t, right);
     Ok(id)
@@ -679,10 +711,10 @@ fn halve(p: &mut Project, left: &mut Cue, at: i64) -> Cue {
     right
 }
 
-pub fn join_cues(p: &mut Project, ids: &[String]) -> Result<String> {
+pub fn join_cues(p: &mut Project, sheet_id: &SheetId, ids: &[String]) -> Result<String> {
     let mut seen = HashSet::new();
     let mut found = Vec::new();
-    let all = places(p, ids);
+    let all = places(p, sheet_id, ids);
     for id in ids {
         let at = find_in(&all, id)?;
         if seen.insert(at) {
@@ -696,10 +728,10 @@ pub fn join_cues(p: &mut Project, ids: &[String]) -> Result<String> {
     if found.iter().any(|(t, _)| *t != ti) {
         return Err(Error::invalid("the cues to join are on different tracks"));
     }
-    unlocked(p, ti)?;
+    unlocked(p, sheet_id, ti)?;
     let mut cues: Vec<Cue> = found
         .iter()
-        .map(|(_, ci)| p.subtitles()[ti].cues[*ci].clone())
+        .map(|(_, ci)| p.subtitles(sheet_id)[ti].cues[*ci].clone())
         .collect();
     cues.sort_by_key(|c| (c.start, c.end()));
     if cues.windows(2).any(|w| w[0].end() != w[1].start) {
@@ -711,9 +743,9 @@ pub fn join_cues(p: &mut Project, ids: &[String]) -> Result<String> {
     let mut joined = cues[0].clone();
     joined.duration = end - joined.start;
     let ids: Vec<String> = cues.iter().map(|c| c.id.clone()).collect();
-    take(p, &ids)?;
+    take(p, sheet_id, &ids)?;
     let id = joined.id.clone();
-    place_cue(&mut p.subtitles_mut()?[ti], joined);
+    place_cue(&mut p.subtitles_mut(sheet_id)?[ti], joined);
     Ok(id)
 }
 
@@ -810,6 +842,7 @@ fn read_style(
 
 pub fn import(
     p: &mut Project,
+    sheet_id: &SheetId,
     read: Read,
     track: Option<&str>,
     at: Option<i64>,
@@ -860,14 +893,15 @@ pub fn import(
         return Ok(imported);
     }
     let existing = match track {
-        Some(id) => p.subtitle_index(id),
-        None => p.subtitles().iter().position(|t| t.shown),
+        Some(id) => p.subtitle_index(sheet_id, id),
+        None => p.subtitles(sheet_id).iter().position(|t| t.shown),
     };
     let ti = match existing {
         Some(ti) => {
-            unlocked(p, ti)?;
+            unlocked(p, sheet_id, ti)?;
             overwrite(
                 p,
+                sheet_id,
                 ti,
                 kept.iter().map(|&(_, (s, duration))| (s, s + duration)),
             );
@@ -875,11 +909,11 @@ pub fn import(
         }
         None => {
             let ti = match track {
-                Some(id) => target(p, Some(id))?,
-                None => add_shown_track(p, None)?,
+                Some(id) => target(p, sheet_id, Some(id))?,
+                None => add_shown_track(p, sheet_id, None)?,
             };
-            p.subtitles_mut()?[ti].language = read.language.clone();
-            let style = &mut p.subtitles_mut()?[ti].style;
+            p.subtitles_mut(sheet_id)?[ti].language = read.language.clone();
+            let style = &mut p.subtitles_mut(sheet_id)?[ti].style;
             if shared.is_some_and(|a| a != style.line_align()) {
                 style.align = shared;
             }
@@ -896,7 +930,7 @@ pub fn import(
             .collect();
         let id = p.alloc_cue_id();
         let speaker = c.speaker.as_deref().map(|n| p.speakers.key_for(n));
-        let style = read_style(&p.subtitles()[ti].style, c.place, c.style);
+        let style = read_style(&p.subtitles(sheet_id)[ti].style, c.place, c.style);
         cues.push(Cue {
             id,
             start: s,
@@ -910,8 +944,8 @@ pub fn import(
             picture: None,
         });
     }
-    place_cues(&mut p.subtitles_mut()?[ti], cues);
-    imported.track = Some(p.subtitles()[ti].id.clone());
+    place_cues(&mut p.subtitles_mut(sheet_id)?[ti], cues);
+    imported.track = Some(p.subtitles(sheet_id)[ti].id.clone());
     Ok(imported)
 }
 
@@ -928,9 +962,9 @@ fn runs_of(mut frames: Vec<i64>) -> Vec<(i64, i64)> {
     runs
 }
 
-pub(crate) fn remap(p: &mut Project, map: impl Fn(i64) -> Option<i64>) {
+pub(crate) fn remap(p: &mut Project, sheet_id: &SheetId, map: impl Fn(i64) -> Option<i64>) {
     let mut extra: Vec<(usize, Cue)> = Vec::new();
-    let Ok(tracks) = p.subtitles_mut() else {
+    let Ok(tracks) = p.subtitles_mut(sheet_id) else {
         return;
     };
     for (ti, t) in tracks.iter_mut().enumerate() {
@@ -946,11 +980,11 @@ pub(crate) fn remap(p: &mut Project, map: impl Fn(i64) -> Option<i64>) {
         t.cues = kept.into();
         t.sort();
     }
-    placed_extra(p, extra);
+    placed_extra(p, sheet_id, extra);
 }
 
-pub(crate) fn shifted(p: &mut Project, map: impl Fn(i64) -> i64) {
-    let Ok(tracks) = p.subtitles_mut() else {
+pub(crate) fn shifted(p: &mut Project, sheet_id: &SheetId, map: impl Fn(i64) -> i64) {
+    let Ok(tracks) = p.subtitles_mut(sheet_id) else {
         return;
     };
     for t in tracks.iter_mut().filter(|t| !t.locked) {
@@ -972,25 +1006,25 @@ struct Open {
 }
 
 impl Cuts {
-    pub(crate) fn cut(&mut self, p: &mut Project, (a, b): (i64, i64)) {
+    pub(crate) fn cut(&mut self, p: &mut Project, sheet_id: &SheetId, (a, b): (i64, i64)) {
         if a < b {
-            self.part(p, (a, b));
+            self.part(p, sheet_id, (a, b));
         }
     }
 
-    pub(crate) fn split(&mut self, p: &mut Project, at: i64) {
-        self.part(p, (at, at));
+    pub(crate) fn split(&mut self, p: &mut Project, sheet_id: &SheetId, at: i64) {
+        self.part(p, sheet_id, (at, at));
     }
 
-    fn part(&mut self, p: &mut Project, span: (i64, i64)) {
+    fn part(&mut self, p: &mut Project, sheet_id: &SheetId, span: (i64, i64)) {
         if self.0.is_empty() {
-            self.0 = p.subtitles().iter().map(Open::of).collect();
+            self.0 = p.subtitles(sheet_id).iter().map(Open::of).collect();
         }
         for (ti, open) in self.0.iter_mut().enumerate() {
-            if p.subtitles()[ti].locked {
+            if p.subtitles(sheet_id)[ti].locked {
                 continue;
             }
-            let Ok(tracks) = p.subtitles_mut() else {
+            let Ok(tracks) = p.subtitles_mut(sheet_id) else {
                 return;
             };
             for mut c in open.part(&mut tracks[ti].cues, span) {
@@ -1000,8 +1034,8 @@ impl Cuts {
         }
     }
 
-    pub(crate) fn settle(self, p: &mut Project) {
-        let Ok(tracks) = p.subtitles_mut() else {
+    pub(crate) fn settle(self, p: &mut Project, sheet_id: &SheetId) {
+        let Ok(tracks) = p.subtitles_mut(sheet_id) else {
             return;
         };
         for (t, open) in tracks.iter_mut().zip(self.0) {
@@ -1104,10 +1138,10 @@ fn sliced(c: &Cue, (a, b): (i64, i64)) -> (Option<Cue>, Option<Cue>) {
     }
 }
 
-fn placed_extra(p: &mut Project, extra: Vec<(usize, Cue)>) {
+fn placed_extra(p: &mut Project, sheet_id: &SheetId, extra: Vec<(usize, Cue)>) {
     for (ti, mut c) in extra {
         c.id = p.alloc_cue_id();
-        if let Ok(tracks) = p.subtitles_mut() {
+        if let Ok(tracks) = p.subtitles_mut(sheet_id) {
             place_cue(&mut tracks[ti], c);
         }
     }

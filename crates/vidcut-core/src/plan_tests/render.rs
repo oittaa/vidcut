@@ -24,7 +24,7 @@ pub(super) fn dissolve(
     after: i64,
 ) -> Project {
     let mut p = f.editor.project().clone();
-    p.track_mut("V1")
+    p.track_mut(&p.open_sheet(), "V1")
         .unwrap()
         .transitions
         .push(vidcut_project::model::Transition {
@@ -47,7 +47,7 @@ pub(super) fn cross_fade(
     after: i64,
 ) -> Project {
     let mut p = f.editor.project().clone();
-    p.track_mut("A1")
+    p.track_mut(&p.open_sheet(), "A1")
         .unwrap()
         .transitions
         .push(vidcut_project::model::Transition {
@@ -98,7 +98,10 @@ pub(super) fn heard(plan: &RenderPlan) -> Vec<Vec<String>> {
 }
 
 pub(super) fn audio_pieces(f: &Fixture) -> Vec<AudioPiece> {
-    flatten(f.editor.project(), 0, 100).unwrap().audio[0].clone()
+    flatten(f.editor.project(), &f.sheet(), 0, 100)
+        .unwrap()
+        .audio[0]
+        .clone()
 }
 
 pub(super) fn shown(plan: &RenderPlan) -> Vec<String> {

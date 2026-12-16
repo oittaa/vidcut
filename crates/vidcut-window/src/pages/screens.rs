@@ -1,4 +1,5 @@
 use eframe::egui::{self, Pos2, Rect, Vec2, ViewportId};
+use vidcut_project::model::SheetId;
 
 use vidcut_commands::Page;
 
@@ -354,7 +355,12 @@ impl Workspace {
         });
     }
 
-    pub(super) fn second_screen(&mut self, ctx: &egui::Context, screen: Screen) {
+    pub(super) fn second_screen(
+        &mut self,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+        screen: Screen,
+    ) {
         let owner = self.desk.main_window;
         let mut window = std::mem::take(&mut self.pages.second_window);
         let mut open = true;
@@ -362,7 +368,7 @@ impl Workspace {
         crate::dialog::separate_window(ctx, &mut window, owner, &SECOND, &mut open, |ui| {
             let idle = self.timeline.drag().is_none();
             let mut hint = None;
-            self.edit_screen(ui, screen, &mut hint);
+            self.edit_screen(sheet_id, ui, screen, &mut hint);
             self.media_drag_overlay(ui.ctx());
             self.take_dropped(ui.ctx());
             if let Some(hint) = hint {

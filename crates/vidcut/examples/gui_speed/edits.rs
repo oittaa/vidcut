@@ -111,7 +111,7 @@ pub fn pick(t: TrackView<'_>) -> Option<(ClipId, i64, i64)> {
 }
 
 pub fn many(p: &Project, middle: i64) -> Vec<(&'static str, Value)> {
-    let t = p.tracks().at(0);
+    let t = p.tracks(&p.open_sheet()).at(0);
     let free =
         |c: &&Clip| !joined(t, c) && c.enabled && c.compound().is_none() && c.duration > STEP * 2;
     let near = t.clips.iter().filter(|c| c.start >= middle - STEP * 100);
@@ -196,10 +196,10 @@ fn fill(v: &mut Value, with: &Value) -> Result<()> {
 }
 
 fn edits(p: &Project) -> Result<Vec<(String, String, Value)>> {
-    let v1 = p.tracks().at(0);
+    let v1 = p.tracks(&p.open_sheet()).at(0);
     let (one, start, length) = pick(v1).context("no clip on V1 fits the edits")?;
     let a1 = p
-        .tracks()
+        .tracks(&p.open_sheet())
         .iter()
         .find(|t| t.id == "A1")
         .context("no track A1")?;
@@ -235,19 +235,23 @@ fn edits(p: &Project) -> Result<Vec<(String, String, Value)>> {
         .map(|c| c.id)
         .collect();
     let marker = &p
-        .markers()
-        .get(p.markers().len() / 2)
+        .markers(&p.open_sheet())
+        .get(p.markers(&p.open_sheet()).len() / 2)
         .context("no markers")?
         .id;
-    let cues = &p.subtitles().first().context("no subtitles")?.cues;
+    let cues = &p
+        .subtitles(&p.open_sheet())
+        .first()
+        .context("no subtitles")?
+        .cues;
     let cue = &cues.get(cues.len() / 2).context("no cues")?.id;
     let last = p
-        .subtitles()
+        .subtitles(&p.open_sheet())
         .iter()
         .flat_map(|s| s.cues.iter().map(|c| c.end()))
         .max();
     let media = &v1.clip(one).context("no clip")?.media();
-    let all: Vec<ClipId> = (p.tracks().iter())
+    let all: Vec<ClipId> = (p.tracks(&p.open_sheet()).iter())
         .flat_map(|t| t.clips)
         .map(|c| c.id)
         .collect();

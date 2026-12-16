@@ -1,3 +1,4 @@
+use crate::model::SheetId;
 use crate::model::{Marks, Media, Project};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,8 +68,13 @@ fn spanned(p: &Project, media: &Media, m: &Marks) -> Marks {
     }
 }
 
-fn located(p: &Project, media: &Media, source: &Marks) -> Option<(Implied, bool)> {
-    let t = p.marks();
+fn located(
+    p: &Project,
+    sheet_id: &SheetId,
+    media: &Media,
+    source: &Marks,
+) -> Option<(Implied, bool)> {
+    let t = p.marks(sheet_id);
     if t.audio.is_some() {
         return None;
     }
@@ -95,26 +101,32 @@ fn located(p: &Project, media: &Media, source: &Marks) -> Option<(Implied, bool)
     }
 }
 
-pub fn implied(p: &Project, media: &Media, source: &Marks) -> Option<Implied> {
-    located(p, media, source)
+pub fn implied(p: &Project, sheet_id: &SheetId, media: &Media, source: &Marks) -> Option<Implied> {
+    located(p, sheet_id, media, source)
         .filter(|&(_, shown)| shown)
         .map(|(i, _)| i)
 }
 
-pub fn reached(p: &Project, media: &Media, source: &Marks) -> Option<Implied> {
+pub fn reached(p: &Project, sheet_id: &SheetId, media: &Media, source: &Marks) -> Option<Implied> {
     let last = p.clip_frames(media) - 1;
-    located(p, media, source).map(|(i, _)| match i {
+    located(p, sheet_id, media, source).map(|(i, _)| match i {
         Implied::SourceOut(f) => Implied::SourceOut(f.min(last)),
         i => i,
     })
 }
 
-pub fn retimed(p: &Project, media: &Media, source: &Marks, dragged: Implied) -> Option<Implied> {
+pub fn retimed(
+    p: &Project,
+    sheet_id: &SheetId,
+    media: &Media,
+    source: &Marks,
+    dragged: Implied,
+) -> Option<Implied> {
     if source.audio.is_some() && dragged.on_timeline() {
         return None;
     }
     let source = &spanned(p, media, source);
-    let t = p.marks();
+    let t = p.marks(sheet_id);
     match dragged {
         Implied::TimelineOut(f) => {
             let len = (f - t.mark_in?).max(1);

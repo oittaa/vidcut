@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use vidcut_project::model::SheetId;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -209,6 +210,7 @@ fn took(target: &mut Value, now: &Value, path: &[Step]) {
 
 pub fn ripple(
     p: &mut Project,
+    sheet_id: &SheetId,
     from: &GradeOf,
     n: u32,
     before: &Copied<CopiedNode>,
@@ -220,8 +222,11 @@ pub fn ripple(
             "a ripple goes from a clip grade to clip grades",
         ));
     }
-    let now = json(lookup::grade::copy(p, from, n)?.raw())?;
-    let paths = changed(&json(&*before.onto(p, grade::shown_file(p, from)))?, &now);
+    let now = json(lookup::grade::copy(p, sheet_id, from, n)?.raw())?;
+    let paths = changed(
+        &json(&*before.onto(p, grade::shown_file(p, sheet_id, from)))?,
+        &now,
+    );
     if paths.is_empty() {
         return Ok(Vec::new());
     }
@@ -235,11 +240,11 @@ pub fn ripple(
         let GradeOf::Clip(id, _) = *one else {
             continue;
         };
-        let g = lookup::grade::stored(p, one)?;
+        let g = lookup::grade::stored(p, sheet_id, one)?;
         if g.corrector(n).is_none() || g.node(n).is_some_and(|d| d.locked) {
             continue;
         }
-        let mut v = json(lookup::grade::copy(p, one, n)?.raw())?;
+        let mut v = json(lookup::grade::copy(p, sheet_id, one, n)?.raw())?;
         let skip_effect = !effect_whole && effect_type(&v) != src_effect;
         for path in &paths {
             if skip_effect && part(path) == Some("effect") {
@@ -255,7 +260,7 @@ pub fn ripple(
             Error::invalid(format!("node {n} of {id} does not take the changes: {e}"))
         })?;
         let settings = Copied::new(settings, p.fps());
-        grade::paste(p, std::slice::from_ref(one), n, &settings)?;
+        grade::paste(p, sheet_id, std::slice::from_ref(one), n, &settings)?;
         rippled.push(id);
     }
     Ok(rippled)

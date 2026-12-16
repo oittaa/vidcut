@@ -1,6 +1,7 @@
 use eframe::egui::{self, RichText, Ui};
 use egui_phosphor::regular as icon;
 use serde_json::{Value, json};
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{Grade, WindowFind, WindowShape};
 
 use super::tracker_graph::{Boxed, COLORS};
@@ -84,6 +85,7 @@ impl Workspace {
 
     pub(super) fn tracker_body(
         &mut self,
+        sheet_id: &SheetId,
         ui: &mut Ui,
         grade: &Grade,
         (of, n, frame): (&GradeOf, u32, i64),
@@ -150,23 +152,23 @@ impl Workspace {
                 }
             });
         });
-        self.tracker_graph(ui, grade, (of, n, frame));
+        self.tracker_graph(sheet_id, ui, grade, (of, n, frame));
         if let Some(g) = go {
-            self.window_track_go(g);
+            self.window_track_go(sheet_id, g);
         }
     }
 
-    pub(super) fn tracker_menu(&mut self, ui: &mut Ui) {
+    pub(super) fn tracker_menu(&mut self, sheet_id: &SheetId, ui: &mut Ui) {
         for (action, go, text) in TRACK_KEYS {
             let key = self.snap.bindings.first(action).unwrap_or_default();
             if ui.add(egui::Button::new(text).shortcut_text(key)).clicked() {
-                self.window_track_go(go);
+                self.window_track_go(sheet_id, go);
                 ui.close();
             }
         }
     }
 
-    pub(super) fn window_track_go(&mut self, go: TrackGo) {
+    pub(super) fn window_track_go(&mut self, sheet_id: &SheetId, go: TrackGo) {
         if go == TrackGo::Stop {
             for id in self.window_tracks_running() {
                 self.send("jobs.cancel", json!({ "job": id }));
@@ -176,7 +178,7 @@ impl Workspace {
         if !self.window_tracks_running().is_empty() {
             return;
         }
-        let Some((of, _, stored)) = self.grade_shown() else {
+        let Some((of, _, stored)) = self.grade_shown(sheet_id) else {
             return;
         };
         let Some(n) = self.color.current_grade_node(&stored) else {
@@ -197,7 +199,7 @@ impl Workspace {
         }
         let Some((start, end)) = self
             .project()
-            .and_then(|p| p.clip(*id))
+            .and_then(|p| p.clip(sheet_id, *id))
             .map(|c| (c.start, c.end() - 1))
         else {
             return;

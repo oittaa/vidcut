@@ -12,7 +12,7 @@ fn two_clips() -> Fixture {
 }
 
 fn clip(f: &Fixture, id: ClipId) -> &Clip {
-    f.editor.project().clip(id).unwrap()
+    f.editor.project().clip(&f.sheet(), id).unwrap()
 }
 
 #[test]
@@ -49,7 +49,10 @@ fn an_incoming_strip_has_no_frame_before_its_media() {
 fn a_cut_extends_on_the_side_whose_clip_has_media_past_it() {
     let f = two_clips();
     let p = f.editor.project();
-    assert_eq!(extends(p, p.track("V1").unwrap(), 50), (true, true));
+    assert_eq!(
+        extends(p, p.track(&p.open_sheet(), "V1").unwrap(), 50),
+        (true, true)
+    );
 }
 
 #[test]
@@ -57,12 +60,18 @@ fn a_clip_ending_on_its_medias_last_frame_cannot_extend_its_out() {
     let mut f = Fixture::new(&[(2.0, true)]);
     f.append("m1", 0, 50);
     let p = f.editor.project();
-    assert_eq!(extends(p, p.track("V1").unwrap(), 50), (false, false));
+    assert_eq!(
+        extends(p, p.track(&p.open_sheet(), "V1").unwrap(), 50),
+        (false, false)
+    );
 }
 
 #[test]
 fn a_roll_reaches_as_far_as_both_clips_media_allow() {
     let f = two_clips();
     let p = f.editor.project();
-    assert_eq!(roll_reach(p, ClipId::new(1), false), (-10, 49));
+    assert_eq!(
+        roll_reach(p, &p.open_sheet(), ClipId::new(1), false),
+        (-10, 49)
+    );
 }

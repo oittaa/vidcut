@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use vidcut_project::model::SheetId;
 
 use serde_json::{Value, json};
 
@@ -536,30 +537,32 @@ impl Words<'_> {
         }
     }
 
-    fn frame_at(&self, key: &str) -> Value {
+    fn frame_at(&self, sheet_id: &SheetId, key: &str) -> Value {
         match &self.params[key] {
             Value::Null => Value::Null,
-            v => self.frame(v).map_or_else(|| v.clone(), |n| json!(n)),
+            v => self
+                .frame(sheet_id, v)
+                .map_or_else(|| v.clone(), |n| json!(n)),
         }
     }
 
-    fn clip_list(&self, key: &str) -> Vec<&Clip> {
+    fn clip_list(&self, sheet_id: &SheetId, key: &str) -> Vec<&Clip> {
         let Some(p) = self.project else {
             return Vec::new();
         };
-        let ids = self.ids(key);
+        let ids = self.ids(sheet_id, key);
         ids.iter()
-            .filter_map(|id| p.clip(super::clip_of(id)?))
+            .filter_map(|id| p.clip(sheet_id, super::clip_of(id)?))
             .collect()
     }
 
-    pub(super) fn title_set(&self) -> String {
-        let clips = self.clip_list("clip");
+    pub(super) fn title_set(&self, sheet_id: &SheetId) -> String {
+        let clips = self.clip_list(sheet_id, "clip");
         let unnamed = clips
             .iter()
             .all(|c| c.name.as_deref().is_none_or(str::is_empty));
         let titles = clips.iter().filter_map(|c| c.title()).collect();
-        let fields = Fields::new(format!("Title {}", self.clips("clip")), "Title");
+        let fields = Fields::new(format!("Title {}", self.clips(sheet_id, "clip")), "Title");
         let mut s = Set::new(fields, titles, self.params);
         if s.put("text", "Text", &text, |t| json!(t.text)) && unnamed {
             s.f.naming();
@@ -599,13 +602,17 @@ impl Words<'_> {
         s.f.text()
     }
 
-    pub(super) fn cue_set(&self) -> String {
+    pub(super) fn cue_set(&self, sheet_id: &SheetId) -> String {
         let p = self.params;
         let cue = self.project.and_then(|pr| {
-            let id = crate::editor::resolve_cue(pr, p["cue"].as_str()?, self.playhead).ok()?;
-            pr.cue(&id)
+            let id =
+                crate::editor::resolve_cue(pr, sheet_id, p["cue"].as_str()?, self.playhead).ok()?;
+            pr.cue(sheet_id, &id)
         });
-        let fields = Fields::new(format!("Subtitle {}", self.cues("cue")), "Subtitle");
+        let fields = Fields::new(
+            format!("Subtitle {}", self.cues(sheet_id, "cue")),
+            "Subtitle",
+        );
         let mut s = Set::new(fields, cue.into_iter().collect(), p);
         if s.put("text", "Text", &text, |c| json!(c.text)) {
             s.f.naming();
@@ -614,7 +621,7 @@ impl Words<'_> {
         for key in ["start", "end"] {
             if !p[key].is_null() {
                 let name = title_case(key);
-                let at = self.frame_at(key);
+                let at = self.frame_at(sheet_id, key);
                 s.add(name, &at, &tc, Value::Null, |c| {
                     json!(if key == "start" { c.start } else { c.end() })
                 });
@@ -633,10 +640,10 @@ impl Words<'_> {
         s.f.text()
     }
 
-    pub(super) fn picture_set(&self) -> String {
+    pub(super) fn picture_set(&self, sheet_id: &SheetId) -> String {
         let p = self.params;
         let pictures: Vec<Picture> = self
-            .clip_list("clips")
+            .clip_list(sheet_id, "clips")
             .iter()
             .map(|c| c.picture.as_deref().cloned().unwrap_or_default())
             .collect();
@@ -644,7 +651,7 @@ impl Words<'_> {
             (f64::from(pr.width()), f64::from(pr.height()))
         });
         let mut s = Set::new(
-            Fields::new(self.clips("clips"), "Clip"),
+            Fields::new(self.clips(sheet_id, "clips"), "Clip"),
             pictures.iter().collect(),
             p,
         );
@@ -788,12 +795,11 @@ impl Words<'_> {
         s.f.text()
     }
 
-    pub(super) fn track_set(&self) -> String {
+    pub(super) fn track_set(&self, sheet_id: &SheetId) -> String {
         let p = self.params;
         let id = self.text("track");
-        let old = self
-            .project
-            .and_then(|pr| match (pr.track(&id), pr.subtitle_track(&id)) {
+        let old = self.project.and_then(|pr| {
+            match (pr.track(sheet_id, &id), pr.subtitle_track(sheet_id, &id)) {
                 (Some(t), _) => Some(json!({
                     "locked": t.locked,
                     "muted": t.muted,
@@ -833,7 +839,8 @@ impl Words<'_> {
                     "style": t.style,
                 })),
                 _ => None,
-            });
+            }
+        });
         let mut s = Set::new(Fields::new(id.clone(), "Track"), old.iter().collect(), p);
         s.put("locked", "Lock", &raw, |t| t["locked"].clone());
         s.put("position_lock", "Position Lock", &raw, |t| {
@@ -843,7 +850,7 @@ impl Words<'_> {
         s.put("auto_select", "Auto Select", &raw, |t| {
             t["auto_select"].clone()
         });
-        let usual = (self.project.and_then(|pr| pr.track(&id)))
+        let usual = (self.project.and_then(|pr| pr.track(sheet_id, &id)))
             .map_or(Value::Null, |t| json!(lookup::usual_track_color(t.kind)));
         s.usual("color", "Color", &raw, usual, |t| t["color"].clone());
         s.put("muted", "Mute", &raw, |t| t["muted"].clone());
@@ -966,17 +973,21 @@ impl Words<'_> {
         s.f.text()
     }
 
-    pub(super) fn clip_set(&self) -> String {
-        let clips = self.clip_list("clips");
+    pub(super) fn clip_set(&self, sheet_id: &SheetId) -> String {
+        let clips = self.clip_list(sheet_id, "clips");
         let named =
             matches!(clips.as_slice(), [c] if c.name.as_deref().is_some_and(|n| !n.is_empty()));
-        let mut s = Set::new(Fields::new(self.clips("clips"), "Clip"), clips, self.params);
+        let mut s = Set::new(
+            Fields::new(self.clips(sheet_id, "clips"), "Clip"),
+            clips,
+            self.params,
+        );
         let audio = |c: &Clip, get: fn(&vidcut_project::model::ClipAudio) -> Value| {
             c.audio.as_ref().map_or(Value::Null, get)
         };
         s.put("enabled", "Enabled", &raw, |c| json!(c.enabled));
         s.put("muted", "Mute", &raw, |c| audio(c, |a| json!(a.muted)));
-        let at = self.frame(&self.params["at"]);
+        let at = self.frame(sheet_id, &self.params["at"]);
         s.put("gain_db", "Volume", &decibels, |c| match (&c.audio, at) {
             (Some(a), Some(t)) if a.is_keyed() => json!(c.gain_at(t as f64)),
             _ => audio(c, |a| json!(a.gain_db)),
@@ -1086,12 +1097,14 @@ impl Words<'_> {
         s.f.text()
     }
 
-    pub(super) fn marker_set(&self) -> String {
+    pub(super) fn marker_set(&self, sheet_id: &SheetId) -> String {
         let id = self.text("marker");
-        let found = self.project.and_then(|pr| pr.marker(&id).map(|m| (pr, m)));
+        let found = self
+            .project
+            .and_then(|pr| pr.marker(sheet_id, &id).map(|m| (pr, m)));
         let media = self.marker_media(&id);
         let clip_at = self.project.and_then(|pr| {
-            pr.tracks()
+            pr.tracks(sheet_id)
                 .iter()
                 .flat_map(|t| t.every_clip())
                 .find_map(|c| {
@@ -1128,7 +1141,7 @@ impl Words<'_> {
                         Some(media) => crate::editor::media_context(pr, media, None)
                             .duration(&t)
                             .ok(),
-                        None => pr.time_context(None).duration(&t).ok(),
+                        None => pr.time_context(sheet_id, None).duration(&t).ok(),
                     })
                     .map_or_else(|| json!(t), |n| json!(n)),
                 (v, _) => v.clone(),
@@ -1286,6 +1299,7 @@ impl Words<'_> {
 
     pub(super) fn marks_set(
         &self,
+        sheet_id: &SheetId,
         thing: String,
         marks: Option<&Marks>,
         media: Option<&Media>,
@@ -1309,13 +1323,13 @@ impl Words<'_> {
                 })
                 .into_iter()
                 .collect();
-            f.shown(name, old, Shown::of(self.on_media(media, key)));
+            f.shown(name, old, Shown::of(self.on_media(sheet_id, media, key)));
         }
         if !self.params["duration"].is_null() {
             f.shown(
                 "Duration",
                 Vec::new(),
-                Shown::of(self.marked_duration(media)),
+                Shown::of(self.marked_duration(sheet_id, media)),
             );
         }
         f.text()

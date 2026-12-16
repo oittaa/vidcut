@@ -68,7 +68,7 @@ fn project_change_diffs_marker_and_still_and_round_trips() {
     });
 
     let mut edited = base.clone();
-    edited.markers_mut().push(Marker {
+    edited.markers_mut(&edited.open_sheet()).push(Marker {
         id: "k1".into(),
         at: 12,
         duration: 1,
@@ -309,8 +309,8 @@ fn edit_paste_exact_tracks_ignores_auto_select_off() {
     .unwrap();
     let pasted = f.editor.apply(paste, &f.env, None).unwrap();
     let id = ClipId::deserialize(&pasted.result["clips"][0]).unwrap();
-    let (ti, _) = f.editor.project().find_clip(id).unwrap();
-    assert_eq!(f.editor.project().tracks().at(ti).id, "V2");
+    let (ti, _) = f.editor.project().find_clip(&f.sheet(), id).unwrap();
+    assert_eq!(f.editor.project().tracks(&f.sheet()).at(ti).id, "V2");
 }
 
 #[test]
@@ -343,8 +343,20 @@ fn edit_copy_and_cut_range_respect_auto_select_and_across() {
     }));
     assert_eq!(cut.result["clips"].as_array().unwrap().len(), 1);
     let p = f.editor.project();
-    let v1_end = p.track("V1").unwrap().clips.iter().map(|c| c.end()).max();
-    let v2_end = p.track("V2").unwrap().clips.iter().map(|c| c.end()).max();
+    let v1_end = p
+        .track(&p.open_sheet(), "V1")
+        .unwrap()
+        .clips
+        .iter()
+        .map(|c| c.end())
+        .max();
+    let v2_end = p
+        .track(&p.open_sheet(), "V2")
+        .unwrap()
+        .clips
+        .iter()
+        .map(|c| c.end())
+        .max();
     assert_eq!((v1_end, v2_end), (Some(40), Some(60)));
 }
 
@@ -370,14 +382,14 @@ fn edit_cut_range_lifts_only_auto_select_tracks() {
     }));
     let p = f.editor.project();
     let v1: Vec<(i64, i64)> = p
-        .track("V1")
+        .track(&p.open_sheet(), "V1")
         .unwrap()
         .clips
         .iter()
         .map(|c| (c.start, c.end()))
         .collect();
     let v2: Vec<(i64, i64)> = p
-        .track("V2")
+        .track(&p.open_sheet(), "V2")
         .unwrap()
         .clips
         .iter()
@@ -405,7 +417,7 @@ fn edit_paste_with_at_and_duration_trims_to_range() {
         }
     }));
     let id = ClipId::deserialize(&pasted.result["clips"][0]).unwrap();
-    let clip = f.editor.project().clip(id).unwrap();
+    let clip = f.editor.project().clip(&f.sheet(), id).unwrap();
     assert_eq!((clip.start, clip.duration), (10, 25));
 }
 
@@ -428,7 +440,7 @@ fn edit_cut_range_across_respects_position_lock_and_lift() {
     let v1: Vec<(i64, i64)> = f
         .editor
         .project()
-        .track("V1")
+        .track(&f.sheet(), "V1")
         .unwrap()
         .clips
         .iter()
@@ -453,7 +465,7 @@ fn edit_cut_range_across_respects_position_lock_and_lift() {
     let v1: Vec<(i64, i64)> = f2
         .editor
         .project()
-        .track("V1")
+        .track(&f2.sheet(), "V1")
         .unwrap()
         .clips
         .iter()
@@ -479,7 +491,7 @@ fn project_and_timeline_resize_filter_round_trip() {
     .unwrap();
     let _ = f.editor.apply(set_proj, &f.env, None).unwrap();
     assert_eq!(f.editor.project().resize_filter(), ResizeFilter::Lanczos);
-    let plan = vidcut_plan::render::flatten_video(f.editor.project(), 0, 1).unwrap();
+    let plan = vidcut_plan::render::flatten_video(f.editor.project(), &f.sheet(), 0, 1).unwrap();
     assert_eq!(plan.resize_filter, ResizeFilter::Lanczos);
     let new_tl = Envelope::from_json(json!({
         "method": "timeline.new",
@@ -488,7 +500,8 @@ fn project_and_timeline_resize_filter_round_trip() {
     .unwrap();
     let _ = f.editor.apply(new_tl, &f.env, None).unwrap();
     assert_eq!(f.editor.project().resize_filter(), ResizeFilter::Box);
-    let own_plan = vidcut_plan::render::flatten_video(f.editor.project(), 0, 1).unwrap();
+    let own_plan =
+        vidcut_plan::render::flatten_video(f.editor.project(), &f.sheet(), 0, 1).unwrap();
     assert_eq!(own_plan.resize_filter, ResizeFilter::Box);
 }
 
@@ -598,11 +611,17 @@ fn offline_ref_round_trips_through_otio_and_sqlite_store() {
     .unwrap();
     f.editor.apply(link, &f.env, None).unwrap();
 
-    let used = otio::used_media(f.editor.project(), None);
+    let used = otio::used_media(f.editor.project(), &f.sheet(), None);
     assert_eq!(used, vec!["m1".to_string(), "m2".to_string()]);
 
-    let exported =
-        otio::export(f.editor.project(), "Timeline 1", None, Locations::Absolute).unwrap();
+    let exported = otio::export(
+        f.editor.project(),
+        &f.sheet(),
+        "Timeline 1",
+        None,
+        Locations::Absolute,
+    )
+    .unwrap();
     let imported = otio::import(&exported, None).unwrap();
     let project = imported.project.unwrap();
     let or = project.offline_ref().unwrap();
@@ -716,13 +735,13 @@ fn removing_media_linked_only_as_offline_ref_keeps_it_valid_until_unlinked() {
     assert_eq!(info.result["used_by"], json!([open]));
 
     send_req(&mut f, "media.remove", json!({ "media": "m1" })).unwrap();
-    assert!(f.editor.project().files_used().contains("m1"));
+    assert!(f.editor.project().files_used(&f.sheet()).contains("m1"));
     assert!(f.editor.project().media("m1").unwrap().removed);
-    assert!(vidcut_edit::validate::violations(f.editor.project()).is_empty());
+    assert!(vidcut_edit::validate::violations(f.editor.project(), &f.sheet()).is_empty());
 
     send_req(&mut f, "timeline.new", json!({ "name": "Timeline 2" })).unwrap();
-    assert!(f.editor.project().files_used().contains("m1"));
-    assert!(vidcut_edit::validate::violations(f.editor.project()).is_empty());
+    assert!(f.editor.project().files_used(&f.sheet()).contains("m1"));
+    assert!(vidcut_edit::validate::violations(f.editor.project(), &f.sheet()).is_empty());
 
     send_req(
         &mut f,
@@ -731,7 +750,7 @@ fn removing_media_linked_only_as_offline_ref_keeps_it_valid_until_unlinked() {
     )
     .unwrap();
     assert!(f.editor.project().media("m1").is_none());
-    assert!(vidcut_edit::validate::violations(f.editor.project()).is_empty());
+    assert!(vidcut_edit::validate::violations(f.editor.project(), &f.sheet()).is_empty());
 }
 
 #[test]
@@ -745,8 +764,14 @@ fn otio_import_offline_ref_skips_matte_pool_items() {
     let mut f = Fixture::new(&[(10.0, true), (10.0, true)]);
     let _ = f.append("m1", 0, 60);
     send_req(&mut f, "timeline.set", json!({ "offline_ref": "m2" })).unwrap();
-    let exported =
-        otio::export(f.editor.project(), "Timeline 1", None, Locations::Absolute).unwrap();
+    let exported = otio::export(
+        f.editor.project(),
+        &f.sheet(),
+        "Timeline 1",
+        None,
+        Locations::Absolute,
+    )
+    .unwrap();
 
     let mut dest = Fixture::new(&[(10.0, true), (10.0, true)]);
     let mut p = dest.editor.project().clone();

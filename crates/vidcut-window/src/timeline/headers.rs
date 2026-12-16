@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use vidcut_commands::GuiPanel;
 use vidcut_commands::{EditTool, Page};
 use vidcut_project::automation::Param;
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     ADAPTIVE_MOST, Clip, MAIN, Project, TrackFormat, TrackKind, TrackView,
 };
@@ -24,7 +25,7 @@ use super::{BOX_CONTROL, HEADER, geometry, tools, view};
 use vidcut_project::lookup;
 
 impl Workspace {
-    pub(super) fn timeline_toolbar(&mut self, ui: &mut egui::Ui, p: &Project) {
+    pub(super) fn timeline_toolbar(&mut self, ui: &mut egui::Ui, p: &Project, sheet_id: &SheetId) {
         profiling::function_scope!();
         use Toolbar as T;
         let page = self.desk.page;
@@ -100,13 +101,13 @@ impl Workspace {
                 T::Title => ui.label(RichText::new("Timeline").strong()),
                 T::ViewOptions => {
                     let glyph = RichText::new(icon::VIEW_OPTIONS).size(15.0);
-                    let r = ui.menu_button(glyph, |ui| ws.view_options_menu(ui));
+                    let r = ui.menu_button(glyph, |ui| ws.view_options_menu(sheet_id, ui));
                     r.response.on_hover_text("Timeline View Options")
                 }
                 T::Insert | T::Overwrite | T::Replace | T::Snap | T::Linked | T::PositionLock => {
-                    ws.edit_tools(ui, p, t)
+                    ws.edit_tools(ui, p, sheet_id, t)
                 }
-                T::Flag => ws.flag_tool(ui),
+                T::Flag => ws.flag_tool(sheet_id, ui),
                 T::Render => ws.render_range_menu(ui),
                 T::Clips => {
                     let r = ui.selectable_label(!ws.export.clips_hidden(), "Clips");
@@ -122,8 +123,8 @@ impl Workspace {
                     let mut to = None;
                     let ctx = crate::pool::clip_filter::Context {
                         project: p,
-                        selected: ws.selected_strip_clips(p),
-                        current: ws.current_strip_clip(p),
+                        selected: ws.selected_strip_clips(p, sheet_id),
+                        current: ws.current_strip_clip(p, sheet_id),
                         open_bin: (ws.desk.left == crate::library::title_browser::LeftTab::Pool)
                             .then_some(ws.snap.pool.bin.as_str()),
                     };
@@ -135,7 +136,7 @@ impl Workspace {
                     }
                     r.response
                 }
-                T::Monitor => ws.monitor_menu(ui, p),
+                T::Monitor => ws.monitor_menu(ui, p, sheet_id),
                 T::BusAssign => {
                     let can = p.compound_path.is_empty();
                     let r = ui.add_enabled(
@@ -177,8 +178,11 @@ impl Workspace {
                 T::Recording => ws.recording_menu(ui, p),
                 T::Summary => ui.label(dim(format!(
                     "{} clips, {}",
-                    p.tracks().iter().map(TrackView::clip_count).sum::<usize>(),
-                    ws.tc(p.end())
+                    p.tracks(sheet_id)
+                        .iter()
+                        .map(TrackView::clip_count)
+                        .sum::<usize>(),
+                    ws.tc(p.end(sheet_id))
                 ))),
                 T::ZoomIn => {
                     let r = ui.small_button("+");
@@ -199,7 +203,7 @@ impl Workspace {
                     r
                 }
                 T::Marks => {
-                    let marks = match (p.marks().mark_in, p.marks().mark_out) {
+                    let marks = match (p.marks(sheet_id).mark_in, p.marks(sheet_id).mark_out) {
                         (None, None) => "no In/Out".to_string(),
                         (a, b) => format!(
                             "In {}  Out {}",
@@ -220,30 +224,37 @@ impl Workspace {
         lower: Rect,
         rows: &Rows,
         p: &Project,
+        sheet_id: &SheetId,
     ) {
         profiling::function_scope!();
         if self.one_timeline() {
             let area = lower.shrink2(vec2(3.0, 0.0));
             let split = area.left() + area.width() * 3.0 / (3 + self.tool_count()) as f32;
             let menus = Rect::from_min_max(area.min, pos2(split, area.bottom()));
-            self.timeline_menus(ui, menus, p);
+            self.timeline_menus(ui, menus, p, sheet_id);
             let tools = Rect::from_min_max(pos2(split, area.top()), area.max);
-            self.timeline_tools(ui, tools, p);
+            self.timeline_tools(ui, tools, p, sheet_id);
             return;
         }
         let strip = upper.right() - geometry::HEADER_LABEL;
         label_line(ui, Rect::from_min_max(pos2(strip, upper.top()), upper.max));
         let menus = Rect::from_min_max(upper.min, pos2(strip, upper.bottom()));
-        self.timeline_menus(ui, menus, p);
+        self.timeline_menus(ui, menus, p, sheet_id);
         for row in &rows.rows {
             let r = row.rect.rect;
             let at = Rect::from_min_max(pos2(strip, r.top()), pos2(upper.right(), r.bottom()));
-            self.track_label(ui, at, &row.track, p, true);
+            self.track_label(ui, at, &row.track, p, sheet_id, true);
         }
-        self.timeline_tools(ui, lower.shrink2(vec2(3.0, 0.0)), p);
+        self.timeline_tools(ui, lower.shrink2(vec2(3.0, 0.0)), p, sheet_id);
     }
 
-    pub(super) fn timeline_menus(&mut self, ui: &mut egui::Ui, menus: Rect, p: &Project) {
+    pub(super) fn timeline_menus(
+        &mut self,
+        ui: &mut egui::Ui,
+        menus: Rect,
+        p: &Project,
+        sheet_id: &SheetId,
+    ) {
         let mut slots = spread(menus, 3).into_iter();
         let named = |r: egui::Response, name: &str| {
             r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
@@ -258,10 +269,12 @@ impl Workspace {
         let r = menu(ui).menu_button(glyph(icon::TIMELINE_OPTIONS), |ui| self.options_menu(ui, p));
         named(r.response, "Timeline Options");
         let r = menu(ui).menu_button(glyph(icon::TIMELINE_ACTIONS), |ui| {
-            self.timeline_actions_menu(ui, p, true)
+            self.timeline_actions_menu(ui, p, sheet_id, true)
         });
         named(r.response, "Timeline Actions");
-        let r = menu(ui).menu_button(glyph(icon::EDIT_ACTIONS), |ui| self.edit_actions_menu(ui));
+        let r = menu(ui).menu_button(glyph(icon::EDIT_ACTIONS), |ui| {
+            self.edit_actions_menu(sheet_id, ui)
+        });
         named(r.response, "Edit Actions");
     }
 
@@ -312,7 +325,11 @@ impl Workspace {
         Some((m.info.video.is_some(), formats))
     }
 
-    pub(super) fn source_rows(&self, p: &Project) -> (Vec<TrackFormat>, Vec<(String, String)>) {
+    pub(super) fn source_rows(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+    ) -> (Vec<TrackFormat>, Vec<(String, String)>) {
         let Some((picture, formats)) = self.source_shape(p) else {
             return (Vec::new(), Vec::new());
         };
@@ -320,7 +337,7 @@ impl Workspace {
             .timeline
             .target
             .as_deref()
-            .filter(|t| p.track(t).is_some());
+            .filter(|t| p.track(sheet_id, t).is_some());
         let rows = self.timeline.source_controls.rows_of(
             picture,
             formats.len(),
@@ -391,19 +408,20 @@ impl Workspace {
         lower_rect: Rect,
         rows: &Rows,
         p: &Project,
+        sheet_id: &SheetId,
         source: &(Vec<TrackFormat>, Vec<(String, String)>),
     ) {
         let (formats, all) = source;
         let mut lone: Vec<(usize, &String, &String)> = all
             .iter()
-            .filter(|(id, row)| id.starts_with('A') && p.track(row).is_none())
+            .filter(|(id, row)| id.starts_with('A') && p.track(sheet_id, row).is_none())
             .filter_map(|(id, row)| Some((row[1..].parse().ok()?, id, row)))
             .collect();
         lone.sort();
         let Some(bottom) = rows
             .rows
             .iter()
-            .filter(|r| p.track(&r.track).is_some())
+            .filter(|r| p.track(sheet_id, &r.track).is_some())
             .map(|r| r.rect.rect.bottom())
             .reduce(f32::max)
         else {
@@ -478,7 +496,13 @@ impl Workspace {
         }
     }
 
-    pub(super) fn timeline_tools(&mut self, ui: &mut egui::Ui, area: Rect, p: &Project) {
+    pub(super) fn timeline_tools(
+        &mut self,
+        ui: &mut egui::Ui,
+        area: Rect,
+        p: &Project,
+        sheet_id: &SheetId,
+    ) {
         let mut slots = spread(area, self.tool_count()).into_iter();
         let mut tool = |ui: &mut egui::Ui| {
             let mut child = slot(ui, slots.next().unwrap_or(area));
@@ -523,7 +547,7 @@ impl Workspace {
         )
         .on_hover_text(mode);
         if r.clicked() {
-            self.toggle_dynamic();
+            self.toggle_dynamic(sheet_id);
         }
         r.context_menu(|ui| {
             let o = &mut self.timeline.options;
@@ -547,7 +571,7 @@ impl Workspace {
                     .on_hover_text("Split")
                     .clicked()
                 {
-                    self.split_at_playhead();
+                    self.split_at_playhead(sheet_id);
                 }
             }
         }
@@ -583,6 +607,7 @@ impl Workspace {
         &mut self,
         ui: &mut egui::Ui,
         p: &Project,
+        sheet_id: &SheetId,
         which: Toolbar,
     ) -> egui::Response {
         let named = |ws: &Self, name: &str, action: Action| ws.snap.bindings.named(name, action);
@@ -591,7 +616,7 @@ impl Workspace {
                 let tip = named(self, "Insert Clip", Action::SmartInsert);
                 let r = icon_toggle(ui, icon::INSERT_CLIP, "Insert Clip", false).on_hover_text(tip);
                 if r.clicked() {
-                    self.edit_function("edit.insert");
+                    self.edit_function(sheet_id, "edit.insert");
                 }
                 r
             }
@@ -600,7 +625,7 @@ impl Workspace {
                 let r = icon_toggle(ui, icon::OVERWRITE_CLIP, "Overwrite Clip", false)
                     .on_hover_text(tip);
                 if r.clicked() {
-                    self.edit_function("edit.overwrite");
+                    self.edit_function(sheet_id, "edit.overwrite");
                 }
                 r
             }
@@ -609,7 +634,7 @@ impl Workspace {
                 let r =
                     icon_toggle(ui, icon::REPLACE_CLIP, "Replace Clip", false).on_hover_text(tip);
                 if r.clicked() {
-                    self.replace_clip();
+                    self.replace_clip(sheet_id);
                 }
                 r
             }
@@ -718,10 +743,18 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn timeline_actions_menu(&mut self, ui: &mut egui::Ui, p: &Project, speech: bool) {
+    pub(crate) fn timeline_actions_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
+        speech: bool,
+    ) {
         let selected = self.snap.selection.clips.clone();
         let with = |want: fn(&vidcut_project::model::Clip) -> bool| {
-            selected.iter().any(|&id| p.clip(id).is_some_and(want))
+            selected
+                .iter()
+                .any(|&id| p.clip(sheet_id, id).is_some_and(want))
         };
         if speech {
             self.speech_item(ui);
@@ -757,7 +790,7 @@ impl Workspace {
             .button(bindings.named("Split Clips", Action::Split))
             .clicked()
         {
-            self.split_at_playhead();
+            self.split_at_playhead(sheet_id);
             ui.close();
         }
         if ui.button("Join Match Edit Clips").clicked() {
@@ -789,12 +822,12 @@ impl Workspace {
             ui.close();
         }
         if ui.button("Add Subtitle").clicked() {
-            self.add_subtitle(ui.ctx(), None);
+            self.add_subtitle(sheet_id, ui.ctx(), None);
             ui.close();
         }
-        let shown = lookup::subtitles::shown(p)
+        let shown = lookup::subtitles::shown(p, sheet_id)
             .ok()
-            .map(|i| &p.subtitles()[i])
+            .map(|i| &p.subtitles(sheet_id)[i])
             .filter(|t| !t.cues.is_empty());
         if ui
             .add_enabled(
@@ -810,9 +843,9 @@ impl Workspace {
         if shown.is_none() {
             crate::dialog::why(ui, "the shown subtitle track has no subtitles");
         }
-        let sound = lookup::linked::sounds(p, &selected)
+        let sound = lookup::linked::sounds(p, sheet_id, &selected)
             .into_iter()
-            .any(|id| p.clip(id).is_some_and(|c| c.audio.is_some()));
+            .any(|id| p.clip(sheet_id, id).is_some_and(|c| c.audio.is_some()));
         if ui
             .add_enabled(sound, egui::Button::new("Ripple Delete Silence…"))
             .clicked()
@@ -825,7 +858,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn edit_actions_menu(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn edit_actions_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         let at = self.snap.timeline.position;
         for (label, edge) in [
             ("Trim Start to Playhead", "head"),
@@ -842,8 +875,9 @@ impl Workspace {
                 ui.close();
             }
         }
-        let target = (self.project())
-            .and_then(|p| bridge::ask().timecode_target(p, &self.snap.selection.clips, at));
+        let target = (self.project()).and_then(|p| {
+            bridge::ask().timecode_target(p, sheet_id, &self.snap.selection.clips, at)
+        });
         if ui
             .add_enabled(target.is_some(), egui::Button::new("Resync Clip"))
             .on_disabled_hover_text("Select or put the playhead on a clip off its timecode")
@@ -883,7 +917,7 @@ impl Workspace {
             )
             .clicked()
         {
-            self.open_speed_dialog();
+            self.open_speed_dialog(sheet_id);
             ui.close();
         }
         if self.snap.selection.clips.is_empty() {
@@ -897,6 +931,7 @@ impl Workspace {
         at: Rect,
         track: &str,
         p: &Project,
+        sheet_id: &SheetId,
         upper: bool,
     ) -> egui::Response {
         let r = ui.interact(
@@ -904,9 +939,9 @@ impl Workspace {
             egui::Id::unique(("track-label", track, upper)),
             Sense::click(),
         );
-        let subtitle = p.subtitle_track(track);
+        let subtitle = p.subtitle_track(sheet_id, track);
         let auto = p
-            .track(track)
+            .track(sheet_id, track)
             .filter(|_| self.desk.page == Page::Edit && !upper);
         let (on, text) = match (subtitle, auto) {
             (Some(s), _) => (false, format!("ST{}", s.id.trim_start_matches('S'))),
@@ -937,9 +972,9 @@ impl Workspace {
         };
         let font = egui::TextStyle::Small.resolve(ui.style());
         let under = p
-            .track(track)
+            .track(sheet_id, track)
             .filter(|_| self.paired_rows())
-            .and_then(|t| geometry::over(p, t));
+            .and_then(|t| geometry::over(p, sheet_id, t));
         let lines = |s: String| ui.painter().layout_no_wrap(s, font.clone(), color);
         let mut galley = lines(match &under {
             Some(a) => format!("{text}\n{a}"),
@@ -958,10 +993,10 @@ impl Workspace {
         }
         if r.clicked() {
             match (subtitle, auto) {
-                (Some(s), _) => self.open_track_dialog(s),
+                (Some(s), _) => self.open_track_dialog(sheet_id, s),
                 (None, Some(t)) => {
                     let keys = ui.input(|i| i.modifiers);
-                    self.auto_select_click(p, t, keys);
+                    self.auto_select_click(p, sheet_id, t, keys);
                 }
                 (None, None) => self.timeline.target = (track != MAIN).then(|| track.to_string()),
             }
@@ -972,18 +1007,19 @@ impl Workspace {
     pub(super) fn auto_select_click(
         &mut self,
         p: &Project,
+        sheet_id: &SheetId,
         t: TrackView<'_>,
         keys: egui::Modifiers,
     ) {
         let kind = |x: &TrackView<'_>| x.kind == t.kind;
         let (change, label): (Vec<(&str, bool)>, String) = if keys.alt {
-            let all = p.tracks().iter().filter(kind);
+            let all = p.tracks(sheet_id).iter().filter(kind);
             let change = all.map(|x| (x.head.id.as_str(), x.id == t.id)).collect();
             (change, format!("Auto Select Only {}", t.id))
         } else if keys.shift {
             let on = !t.auto_select;
             let change = p
-                .tracks()
+                .tracks(sheet_id)
                 .iter()
                 .filter(kind)
                 .map(|x| (x.head.id.as_str(), on))
@@ -999,7 +1035,7 @@ impl Workspace {
         };
         let change: Vec<(&str, bool)> = change
             .into_iter()
-            .filter(|(id, on)| p.track(id).is_some_and(|x| x.auto_select != *on))
+            .filter(|(id, on)| p.track(sheet_id, id).is_some_and(|x| x.auto_select != *on))
             .collect();
         self.set_tracks(&change, "auto_select", label);
     }
@@ -1029,9 +1065,10 @@ impl Workspace {
         lower_rect: Rect,
         rows: &Rows,
         p: &Project,
+        sheet_id: &SheetId,
     ) {
         profiling::function_scope!();
-        let source = self.source_rows(p);
+        let source = self.source_rows(p, sheet_id);
         for row in &rows.rows {
             let r = row.rect.rect;
             if !r.intersects(rows.area) {
@@ -1041,11 +1078,11 @@ impl Workspace {
                 pos2(lower_rect.left() + 2.0, r.top()),
                 pos2(lower_rect.left() + HEADER - 4.0, r.bottom()),
             );
-            if let Some(s) = p.subtitle_track(&row.track) {
-                self.subtitle_header(ui, rect, s, p);
+            if let Some(s) = p.subtitle_track(sheet_id, &row.track) {
+                self.subtitle_header(ui, rect, s, p, sheet_id);
                 continue;
             }
-            let Some(t) = p.track(&row.track) else {
+            let Some(t) = p.track(sheet_id, &row.track) else {
                 continue;
             };
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
@@ -1120,7 +1157,7 @@ impl Workspace {
             if t.has_sound() {
                 format_label(&child, parts.name, t);
             }
-            let pick = self.track_label(&mut child, parts.label, &t.id, p, false);
+            let pick = self.track_label(&mut child, parts.label, &t.id, p, sheet_id, false);
             let cut = self.desk.page == Page::Cut;
             let sound_row = cut && t.kind == TrackKind::Audio;
             area.union(pick).context_menu(|ui| {
@@ -1138,9 +1175,9 @@ impl Workspace {
                 }
                 let pair: Vec<TrackView<'_>> = std::iter::once(t)
                     .chain(
-                        geometry::over(p, t)
+                        geometry::over(p, sheet_id, t)
                             .filter(|a| rows.rows.iter().all(|r| &r.track != a))
-                            .and_then(|a| p.track(&a))
+                            .and_then(|a| p.track(sheet_id, &a))
                             .filter(|a| a.number() == t.number()),
                     )
                     .collect();
@@ -1150,7 +1187,9 @@ impl Workspace {
                 } else {
                     format!("Delete Track and Its {n} Clip(s)")
                 };
-                let kept = pair.iter().any(|x| lookup::tracks::last_of_kind(p, *x));
+                let kept = pair
+                    .iter()
+                    .any(|x| lookup::tracks::last_of_kind(p, sheet_id, *x));
                 if ui.add_enabled(!kept, egui::Button::new(text)).clicked() {
                     let commands: Vec<Value> = pair
                         .iter()
@@ -1224,8 +1263,10 @@ impl Workspace {
             let locks = match (shift, t.locked) {
                 _ if command => json!({ "track": t.id, "position_lock": true }),
                 _ if edit && t.position_lock => json!({ "track": t.id, "position_lock": false }),
-                (true, false) => every_track(p, None, "locked", true, "Lock All Tracks"),
-                (true, true) => every_track(p, None, "locked", false, "Unlock All Tracks"),
+                (true, false) => every_track(p, sheet_id, None, "locked", true, "Lock All Tracks"),
+                (true, true) => {
+                    every_track(p, sheet_id, None, "locked", false, "Unlock All Tracks")
+                }
                 (false, _) => json!({ "track": t.id, "locked": !t.locked }),
             };
             let tip = if held { "Position Lock" } else { "Lock Track" };
@@ -1234,7 +1275,7 @@ impl Workspace {
                 let syncs = match shift {
                     true => {
                         let label = format!("Sync Lock {}", kind_title(t.kind));
-                        every_track(p, Some(t.kind), "sync_lock", !t.sync_lock, &label)
+                        every_track(p, sheet_id, Some(t.kind), "sync_lock", !t.sync_lock, &label)
                     }
                     false => json!({ "track": t.id, "sync_lock": !t.sync_lock }),
                 };
@@ -1253,11 +1294,16 @@ impl Workspace {
                     (Some(t.id.clone()), vec![t.id.clone()])
                 } else {
                     (
-                        geometry::over(p, t),
-                        (geometry::heard_on(p, t).iter().map(|a| a.id.clone())).collect(),
+                        geometry::over(p, sheet_id, t),
+                        (geometry::heard_on(p, sheet_id, t)
+                            .iter()
+                            .map(|a| a.id.clone()))
+                        .collect(),
                     )
                 };
-                let muted = shown.and_then(|id| p.track(&id)).is_some_and(|a| a.muted);
+                let muted = shown
+                    .and_then(|id| p.track(sheet_id, &id))
+                    .is_some_and(|a| a.muted);
                 let sound = if muted {
                     icon::AUDIO_OFF
                 } else {
@@ -1317,9 +1363,9 @@ impl Workspace {
                     self.send(method, change);
                 }
             }
-            let paired = geometry::over(p, t)
+            let paired = geometry::over(p, sheet_id, t)
                 .filter(|_| self.paired_rows())
-                .and_then(|id| p.track(&id));
+                .and_then(|id| p.track(sheet_id, &id));
             let solo = if t.kind == TrackKind::Audio {
                 Some(t)
             } else {
@@ -1334,7 +1380,7 @@ impl Workspace {
                 self.solo_button(&mut child, parts.icons[2], a, p, tip);
             }
         }
-        self.source_only_rows(ui, lower_rect, rows, p, &source);
+        self.source_only_rows(ui, lower_rect, rows, p, sheet_id, &source);
     }
 
     pub(super) fn solo_button(
@@ -1362,15 +1408,16 @@ impl Workspace {
         lower_rect: Rect,
         rows: &Rows,
         p: &Project,
+        sheet_id: &SheetId,
     ) {
-        let meters = self.timeline_levels();
+        let meters = self.timeline_levels(sheet_id);
         let width = self.viewer_meter_width();
         for row in &rows.rows {
             let r = row.rect.rect;
             if !r.intersects(rows.area) {
                 continue;
             }
-            let Some(t) = p.track(&row.track) else {
+            let Some(t) = p.track(sheet_id, &row.track) else {
                 continue;
             };
             let rect = Rect::from_min_max(
@@ -1395,9 +1442,9 @@ impl Workspace {
                 self.timeline.target = (t.id != MAIN).then(|| t.id.clone());
                 self.timeline.automation.focus = None;
             }
-            let pick = self.track_label(&mut child, parts.label, &t.id, p, false);
+            let pick = self.track_label(&mut child, parts.label, &t.id, p, sheet_id, false);
             area.union(pick)
-                .context_menu(|ui| self.audio_header_menu(ui, p, t));
+                .context_menu(|ui| self.audio_header_menu(ui, p, sheet_id, t));
             if let Some(at) = parts.name {
                 format_label(&child, at, t);
             }
@@ -1559,7 +1606,13 @@ impl Workspace {
         }
     }
 
-    pub(super) fn audio_header_menu(&mut self, ui: &mut egui::Ui, p: &Project, t: TrackView<'_>) {
+    pub(super) fn audio_header_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
+        t: TrackView<'_>,
+    ) {
         if ui.button("Add Audio Track").clicked() {
             self.send("track.add", json!({ "kind": "audio" }));
             ui.close();
@@ -1572,27 +1625,27 @@ impl Workspace {
             n => format!("Delete Track and Its {n} Clip(s)"),
         };
         if ui.button(text).clicked() {
-            match (lookup::tracks::last_of_kind(p, t), t.has_clips()) {
+            match (lookup::tracks::last_of_kind(p, sheet_id, t), t.has_clips()) {
                 (true, _) => {}
                 (false, true) => self.timeline.delete_track = Some(t.id.clone()),
-                (false, false) => self.remove_track(&t.id),
+                (false, false) => self.remove_track(sheet_id, &t.id),
             }
             ui.close();
         }
     }
 
-    pub(super) fn remove_track(&mut self, id: &str) {
+    pub(super) fn remove_track(&mut self, sheet_id: &SheetId, id: &str) {
         self.send("track.remove", json!({ "track": id, "force": true }));
         let locked = self
             .project()
-            .and_then(|p| p.track(id))
+            .and_then(|p| p.track(sheet_id, id))
             .is_some_and(|t| t.locked);
         if !locked {
             self.timeline.renumber_after(id);
         }
     }
 
-    pub(super) fn delete_track_window(&mut self, ctx: &egui::Context) {
+    pub(super) fn delete_track_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let Some(id) = self.timeline.delete_track.take() else {
             return;
         };
@@ -1605,7 +1658,7 @@ impl Workspace {
             });
         });
         if delete {
-            self.remove_track(&id);
+            self.remove_track(sheet_id, &id);
         } else if open && !cancel {
             self.timeline.delete_track = Some(id);
         }

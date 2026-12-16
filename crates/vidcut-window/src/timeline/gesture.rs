@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
+use vidcut_project::model::SheetId;
 
 use eframe::egui::{Modifiers, Pos2, Rect};
 use serde_json::{Value, json};
@@ -273,8 +274,14 @@ pub(crate) struct LeastStart {
 }
 
 impl LeastStart {
-    pub(super) fn of(p: &Project, clips: &[ClipId], start: i64, gap: bool) -> Self {
-        let least = |stays| (start + move_room(p, clips, stays, gap)).max(0);
+    pub(super) fn of(
+        p: &Project,
+        sheet_id: &SheetId,
+        clips: &[ClipId],
+        start: i64,
+        gap: bool,
+    ) -> Self {
+        let least = |stays| (start + move_room(p, sheet_id, clips, stays, gap)).max(0);
         Self {
             along: least(true),
             across: least(false),
@@ -338,7 +345,7 @@ impl Preview {
             && self.fades == other.fades
     }
 
-    pub(crate) fn moved(&self, p: &Project) -> Option<Project> {
+    pub(crate) fn moved(&self, p: &Project, sheet_id: &SheetId) -> Option<Project> {
         if !self.trims.is_empty() {
             return applied(p, &self.trims, self.alone, self.ripple).ok();
         }
@@ -363,7 +370,7 @@ impl Preview {
         }
         let mut moved = p.clone();
         if let Some(m) = &self.marks {
-            *moved.marks_mut() = m.clone();
+            *moved.marks_mut(sheet_id) = m.clone();
         }
         if let Some((id, marks)) = &self.source_marks
             && let Some(m) = moved.media.get_mut(id)
@@ -371,27 +378,27 @@ impl Preview {
             m.marks = marks.clone();
         }
         if let Some((id, to)) = &self.marker
-            && let Some(k) = moved.markers_mut().iter_mut().find(|k| &k.id == id)
+            && let Some(k) = moved.markers_mut(sheet_id).iter_mut().find(|k| &k.id == id)
         {
             k.at = *to;
         }
         for (id, gain) in self.gains.iter().flat_map(|g| &g.clips) {
-            if let Some((ti, ci)) = moved.find_clip(*id)
-                && let Some(a) = moved.tracks_mut().clip_mut(ti, ci).audio.as_mut()
+            if let Some((ti, ci)) = moved.find_clip(sheet_id, *id)
+                && let Some(a) = moved.tracks_mut(sheet_id).clip_mut(ti, ci).audio.as_mut()
             {
                 a.gain_db = *gain;
             }
         }
         for (id, keys) in self.gains.iter().flat_map(|g| &g.keys) {
-            if let Some((ti, ci)) = moved.find_clip(*id)
-                && let Some(a) = moved.tracks_mut().clip_mut(ti, ci).audio.as_mut()
+            if let Some((ti, ci)) = moved.find_clip(sheet_id, *id)
+                && let Some(a) = moved.tracks_mut(sheet_id).clip_mut(ti, ci).audio.as_mut()
             {
                 a.gain_keys.clone_from(keys);
             }
         }
         if let Some(f) = &self.fades
-            && let Some((ti, ci)) = moved.find_clip(f.clip)
-            && let Some(a) = moved.tracks_mut().clip_mut(ti, ci).audio.as_mut()
+            && let Some((ti, ci)) = moved.find_clip(sheet_id, f.clip)
+            && let Some(a) = moved.tracks_mut(sheet_id).clip_mut(ti, ci).audio.as_mut()
         {
             a.fade_in = f.fade_in;
             a.fade_out = f.fade_out;
@@ -413,24 +420,24 @@ pub(super) struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
-    fn v1(&self) -> Option<TrackView<'_>> {
-        self.project.track(MAIN)
+    fn v1(&self, sheet_id: &SheetId) -> Option<TrackView<'_>> {
+        self.project.track(sheet_id, MAIN)
     }
 
-    fn clip(&self, id: ClipId) -> Option<&Clip> {
-        self.project.clip(id)
+    fn clip(&self, sheet_id: &SheetId, id: ClipId) -> Option<&Clip> {
+        self.project.clip(sheet_id, id)
     }
 
-    fn track_of(&self, id: ClipId) -> Option<TrackView<'_>> {
+    fn track_of(&self, sheet_id: &SheetId, id: ClipId) -> Option<TrackView<'_>> {
         self.project
-            .find_clip(id)
-            .map(|(ti, _)| self.project.tracks().at(ti))
+            .find_clip(sheet_id, id)
+            .map(|(ti, _)| self.project.tracks(sheet_id).at(ti))
     }
 
-    fn snapped(&self, frame: i64) -> (i64, Option<i64>) {
+    fn snapped(&self, sheet_id: &SheetId, frame: i64) -> (i64, Option<i64>) {
         match self
             .snap
-            .and_then(|s| s.snap(self.project, frame, &self.scale, SNAP_PX))
+            .and_then(|s| s.snap(self.project, sheet_id, frame, &self.scale, SNAP_PX))
         {
             Some(t) => (t, Some(t)),
             None => (frame, None),
@@ -480,7 +487,13 @@ impl Drag {
         }
     }
 
-    pub(super) fn update(&mut self, pos: Pos2, now: Instant, ctx: &Ctx) -> Preview {
+    pub(super) fn update(
+        &mut self,
+        sheet_id: &SheetId,
+        pos: Pos2,
+        now: Instant,
+        ctx: &Ctx,
+    ) -> Preview {
         match &mut self.gesture {
             Gesture::Volume {
                 clips,
@@ -494,7 +507,7 @@ impl Drag {
                 let moved = f64::from(*last - pos.y) / f64::from(span.max(1.0)) * step;
                 *level = (*level + moved).clamp(0.0, 1.0);
                 *last = pos.y;
-                return volume_preview(ctx, clips, *clip, *level, *at);
+                return volume_preview(sheet_id, ctx, clips, *clip, *level, *at);
             }
             Gesture::Key {
                 clip,
@@ -506,23 +519,31 @@ impl Drag {
                 if self.fine && across.is_none() && d.length() >= AXIS_PX {
                     *across = Some(d.x.abs() >= d.y.abs());
                 }
-                return key_preview(ctx, (self.press, pos), *across, *clip, *frame, keys);
+                return key_preview(
+                    sheet_id,
+                    ctx,
+                    (self.press, pos),
+                    *across,
+                    *clip,
+                    *frame,
+                    keys,
+                );
             }
             Gesture::NewKey { clip, across } => {
                 let d = pos - self.press;
                 if self.fine && across.is_none() && d.length() >= AXIS_PX {
                     *across = Some(d.x.abs() >= d.y.abs());
                 }
-                return new_key_preview(ctx, (self.press, pos), *across, *clip);
+                return new_key_preview(sheet_id, ctx, (self.press, pos), *across, *clip);
             }
             Gesture::KeyHandle { clip, frame, out } => {
-                return handle_preview(ctx, pos, *clip, *frame, *out);
+                return handle_preview(sheet_id, ctx, pos, *clip, *frame, *out);
             }
             Gesture::FadeLength { clip, falling } => {
-                return fade_length_preview(ctx, pos, *clip, *falling);
+                return fade_length_preview(sheet_id, ctx, pos, *clip, *falling);
             }
             Gesture::FadeCurve { clip, falling } => {
-                return fade_curve_preview(ctx, pos, *clip, *falling);
+                return fade_curve_preview(sheet_id, ctx, pos, *clip, *falling);
             }
             Gesture::Elastic { clip, at, slide } => {
                 let to = *at + (f64::from(pos.x - self.press.x) / ctx.scale.ppf).round() as i64;
@@ -530,7 +551,7 @@ impl Drag {
             }
             _ => {}
         }
-        let under = match hit_rows(ctx.project, ctx.rows, &ctx.scale, pos).1 {
+        let under = match hit_rows(ctx.project, sheet_id, ctx.rows, &ctx.scale, pos).1 {
             Hit::Clip(id) | Hit::Slip(id) | Hit::Edge(id, _) => Some(id),
             _ => None,
         };
@@ -547,13 +568,13 @@ impl Drag {
         };
         match &self.gesture {
             Gesture::Scrub { drag_content, from } => {
-                let end = ctx.project.end();
+                let end = ctx.project.end(sheet_id);
                 let frame = if *drag_content {
                     (from + f64::from(self.press.x - pos.x) / ctx.scale.ppf).round() as i64
                 } else {
                     ctx.scale.under(pos.x)
                 };
-                let (frame, snapped) = ctx.snapped(frame.clamp(0, end));
+                let (frame, snapped) = ctx.snapped(sheet_id, frame.clamp(0, end));
                 Preview {
                     seek: Some(frame.clamp(0, end)),
                     snapped,
@@ -568,6 +589,7 @@ impl Drag {
                 len,
                 least,
             } => move_preview(
+                sheet_id,
                 ctx,
                 pos,
                 clips,
@@ -590,6 +612,7 @@ impl Drag {
                     .chain(rest.iter().map(|(m, r)| (m.as_str(), *r)))
                     .collect();
                 media_preview(
+                    sheet_id,
                     ctx,
                     (pos, self.keys),
                     &all,
@@ -605,6 +628,7 @@ impl Drag {
                 nested,
                 ..
             } => compound_preview(
+                sheet_id,
                 ctx,
                 (pos, self.keys),
                 (compound, *nested),
@@ -621,9 +645,11 @@ impl Drag {
             | Gesture::FadeCurve { .. }
             | Gesture::Elastic { .. } => Preview::default(),
 
-            Gesture::Subtitles { media, cues } => subtitles_preview(ctx, pos, media, cues),
+            Gesture::Subtitles { media, cues } => {
+                subtitles_preview(sheet_id, ctx, pos, media, cues)
+            }
             Gesture::Title { template, len } => {
-                block_preview(ctx, pos, *len, "titles.add", template.params())
+                block_preview(sheet_id, ctx, pos, *len, "titles.add", template.params())
             }
             Gesture::Generator {
                 kind,
@@ -633,16 +659,20 @@ impl Drag {
             } => {
                 let mut params = json!(settings);
                 params["kind"] = json!(kind);
-                block_preview(ctx, pos, *len, "generators.add", params)
+                block_preview(sheet_id, ctx, pos, *len, "generators.add", params)
             }
             Gesture::Adjustment { len } => {
-                block_preview(ctx, pos, *len, "adjustment.add", json!({}))
+                block_preview(sheet_id, ctx, pos, *len, "adjustment.add", json!({}))
             }
-            Gesture::Transition { kind, .. } => transition_preview(ctx, pos, kind),
-            Gesture::AudioTransition { kind, .. } => audio_transition_preview(ctx, pos, *kind),
-            Gesture::Effect { kind, .. } => effect_preview(ctx, pos, *kind),
-            Gesture::AudioPlugin { format, id, .. } => audio_plugin_preview(ctx, pos, *format, id),
-            Gesture::Look { name } => look_preview(ctx, pos, name),
+            Gesture::Transition { kind, .. } => transition_preview(sheet_id, ctx, pos, kind),
+            Gesture::AudioTransition { kind, .. } => {
+                audio_transition_preview(sheet_id, ctx, pos, *kind)
+            }
+            Gesture::Effect { kind, .. } => effect_preview(sheet_id, ctx, pos, *kind),
+            Gesture::AudioPlugin { format, id, .. } => {
+                audio_plugin_preview(sheet_id, ctx, pos, *format, id)
+            }
+            Gesture::Look { name } => look_preview(sheet_id, ctx, pos, name),
             Gesture::Trim {
                 clip,
                 edge,
@@ -650,7 +680,7 @@ impl Drag {
                 ripple,
             } => {
                 let (clip, edge, from, ripple) = (*clip, *edge, *from, *ripple);
-                self.trim_preview(ctx, pos, now, clip, edge, from, ripple)
+                self.trim_preview(sheet_id, ctx, pos, now, clip, edge, from, ripple)
             }
             Gesture::RateStretch {
                 clip,
@@ -659,27 +689,43 @@ impl Drag {
                 ripple,
             } => {
                 let (clip, target) = (*clip, (*edge, *from, *ripple));
-                self.rate_stretch_preview(ctx, pos, now, clip, target)
+                self.rate_stretch_preview(sheet_id, ctx, pos, now, clip, target)
             }
-            Gesture::RangeSelect { anchor, additive } => {
-                range_select_preview(ctx, pos, *anchor, *additive, &self.selected_ranges)
-            }
-            Gesture::Roll { outgoing, from } => {
-                roll_preview(ctx, *from + moved(ctx, self.press, pos), *outgoing, *from)
-            }
+            Gesture::RangeSelect { anchor, additive } => range_select_preview(
+                sheet_id,
+                ctx,
+                pos,
+                *anchor,
+                *additive,
+                &self.selected_ranges,
+            ),
+            Gesture::Roll { outgoing, from } => roll_preview(
+                sheet_id,
+                ctx,
+                *from + moved(ctx, self.press, pos),
+                *outgoing,
+                *from,
+            ),
             Gesture::Edits {
                 edits, lead, each, ..
             } => {
                 let target = lead.at + moved(ctx, self.press, pos);
-                edits_preview(ctx, target, (edits, *lead), *each)
+                edits_preview(sheet_id, ctx, target, (edits, *lead), *each)
             }
-            Gesture::Slip { clips } => slip_preview(ctx, pos, self.press, clips),
+            Gesture::Slip { clips } => slip_preview(sheet_id, ctx, pos, self.press, clips),
             Gesture::Slide { clip, clips, room } => {
-                slide_preview(ctx, pos, self.press, *clip, clips, *room)
+                slide_preview(sheet_id, ctx, pos, self.press, *clip, clips, *room)
             }
             Gesture::GapTrim { track, gap, edge } => {
                 let from = if *edge == Edge::Head { gap.0 } else { gap.1 };
-                gap_preview(ctx, from + moved(ctx, self.press, pos), track, *gap, *edge)
+                gap_preview(
+                    sheet_id,
+                    ctx,
+                    from + moved(ctx, self.press, pos),
+                    track,
+                    *gap,
+                    *edge,
+                )
             }
             Gesture::Fade {
                 track,
@@ -692,11 +738,11 @@ impl Drag {
                 let d = moved(ctx, self.press, pos);
                 let grow = if *end { d } else { -d };
                 let room = bridge::ask()
-                    .dissolve_room(ctx.project, track, *at)
+                    .dissolve_room(ctx.project, sheet_id, track, *at)
                     .unwrap_or((*before, *after));
                 let (b, a) = crate::timeline::trim_strips::grown(*before, *after, grow, room);
                 let edge = if *end { a - after } else { before - b };
-                let track_obj = ctx.project.track(track);
+                let track_obj = ctx.project.track(sheet_id, track);
                 let is_audio = track_obj.is_some_and(|t| t.kind == TrackKind::Audio);
                 let existing =
                     track_obj.and_then(|t| super::geometry::track_transition(ctx.project, t, *at));
@@ -721,6 +767,7 @@ impl Drag {
                 }
             }
             Gesture::AudioRoll { clip, edge, from } => audio_roll_preview(
+                sheet_id,
                 ctx,
                 *from + moved(ctx, self.press, pos),
                 *clip,
@@ -730,20 +777,24 @@ impl Drag {
             Gesture::Marquee {
                 edits: false,
                 additive,
-            } => marquee_preview(ctx, self.press, pos, *additive),
-            Gesture::Marquee { edits: true, .. } => edits_marquee(ctx, self.press, pos),
+            } => marquee_preview(sheet_id, ctx, self.press, pos, *additive),
+            Gesture::Marquee { edits: true, .. } => edits_marquee(sheet_id, ctx, self.press, pos),
             Gesture::CueMove {
                 cues,
                 from,
                 grab,
                 start,
                 len,
-            } => cue_move_preview(ctx, pos, cues, from, *grab, (*start, *len)),
-            Gesture::CueTrim { cue, edge, from } => {
-                cue_trim_preview(ctx, *from + moved(ctx, self.press, pos), cue, *edge)
-            }
+            } => cue_move_preview(sheet_id, ctx, pos, cues, from, *grab, (*start, *len)),
+            Gesture::CueTrim { cue, edge, from } => cue_trim_preview(
+                sheet_id,
+                ctx,
+                *from + moved(ctx, self.press, pos),
+                cue,
+                *edge,
+            ),
             Gesture::Marker { id, from } => {
-                let (to, snapped) = ctx.snapped(ctx.scale.boundary(pos.x).max(0));
+                let (to, snapped) = ctx.snapped(sheet_id, ctx.scale.boundary(pos.x).max(0));
                 Preview {
                     request: (to != *from)
                         .then(|| request("markers.move", json!({ "marker": id, "to": to })))
@@ -755,11 +806,11 @@ impl Drag {
                 }
             }
             Gesture::PreviewMark { media, implied } => {
-                let (f, snapped) = ctx.snapped(ctx.scale.boundary(pos.x).max(0));
+                let (f, snapped) = ctx.snapped(sheet_id, ctx.scale.boundary(pos.x).max(0));
                 let Some(m) = ctx.project.media(media) else {
                     return Preview::default();
                 };
-                let Some(set) = retimed(ctx.project, m, &m.marks, implied.at(f)) else {
+                let Some(set) = retimed(ctx.project, sheet_id, m, &m.marks, implied.at(f)) else {
                     return Preview::default();
                 };
                 let mut marks = m.marks.clone();
@@ -782,8 +833,8 @@ impl Drag {
                 }
             }
             Gesture::Mark { is_in, from, part } => {
-                let (f, snapped) = ctx.snapped(ctx.scale.boundary(pos.x).max(0));
-                let marks = ctx.project.marks();
+                let (f, snapped) = ctx.snapped(sheet_id, ctx.scale.boundary(pos.x).max(0));
+                let marks = ctx.project.marks(sheet_id);
                 let pair = marks.of(part.unwrap_or(MarkPart::Video));
                 let f = if *is_in {
                     pair.mark_out.map_or(f, |o| f.min(o - 1))
@@ -812,6 +863,7 @@ impl Drag {
     #[allow(clippy::too_many_arguments)]
     fn trim_preview(
         &mut self,
+        sheet_id: &SheetId,
         ctx: &Ctx,
         pos: Pos2,
         now: Instant,
@@ -820,14 +872,14 @@ impl Drag {
         from: i64,
         how: Ripple,
     ) -> Preview {
-        let (Some(c), Some(t)) = (ctx.clip(id), ctx.track_of(id)) else {
+        let (Some(c), Some(t)) = (ctx.clip(sheet_id, id), ctx.track_of(sheet_id, id)) else {
             return Preview::default();
         };
         let how = effective_ripple(ctx.project, how, self.ripple_flipped);
-        let ripple = how.rippling(ctx.project, id);
+        let ripple = how.rippling(ctx.project, sheet_id, id);
         let row = Some(t.id.clone());
-        let (target, snapped) = ctx.snapped(from + moved(ctx, self.press, pos));
-        let (lo, hi) = filmstrip::trim_reach(ctx.project, &[id], edge, ctx.alone, ripple);
+        let (target, snapped) = ctx.snapped(sheet_id, from + moved(ctx, self.press, pos));
+        let (lo, hi) = filmstrip::trim_reach(ctx.project, sheet_id, &[id], edge, ctx.alone, ripple);
         let mut delta = (target - from).clamp(lo, hi);
         let mut blocked = false;
         if !ripple && ctx.safe_edit {
@@ -887,22 +939,24 @@ impl Drag {
 
     fn rate_stretch_preview(
         &mut self,
+        sheet_id: &SheetId,
         ctx: &Ctx,
         pos: Pos2,
         now: Instant,
         id: ClipId,
         (edge, from, how): (Edge, i64, Ripple),
     ) -> Preview {
-        let (Some(c), Some(t)) = (ctx.clip(id), ctx.track_of(id)) else {
+        let (Some(c), Some(t)) = (ctx.clip(sheet_id, id), ctx.track_of(sheet_id, id)) else {
             return Preview::default();
         };
         let how = effective_ripple(ctx.project, how, self.ripple_flipped);
-        let ripple = how.rippling(ctx.project, id);
-        let stretch = lookup::speed::Stretch::of(ctx.project, id, edge, (ctx.alone, ripple)).ok();
+        let ripple = how.rippling(ctx.project, sheet_id, id);
+        let stretch =
+            lookup::speed::Stretch::of(ctx.project, sheet_id, id, edge, (ctx.alone, ripple)).ok();
         let Some(stretch) = stretch.filter(|_| paced(ctx.project, c)) else {
             return Preview::default();
         };
-        let (raw, snapped) = ctx.snapped(from + moved(ctx, self.press, pos));
+        let (raw, snapped) = ctx.snapped(sheet_id, from + moved(ctx, self.press, pos));
         let mut raw_target = match edge {
             Edge::Head if !ripple => raw.max(0),
             _ => raw,
@@ -978,8 +1032,14 @@ impl Drag {
         }
     }
 
-    pub(super) fn finish(&mut self, pos: Pos2, now: Instant, ctx: &Ctx) -> Option<Value> {
-        self.update(pos, now, ctx).request
+    pub(super) fn finish(
+        &mut self,
+        sheet_id: &SheetId,
+        pos: Pos2,
+        now: Instant,
+        ctx: &Ctx,
+    ) -> Option<Value> {
+        self.update(sheet_id, pos, now, ctx).request
     }
 }
 
@@ -1028,13 +1088,14 @@ pub(super) fn effective_ripple(p: &Project, how: Ripple, flipped: bool) -> Rippl
 }
 
 fn range_select_preview(
+    sheet_id: &SheetId,
     ctx: &Ctx,
     pos: Pos2,
     anchor: i64,
     additive: bool,
     existing: &[vidcut_commands::FrameRange],
 ) -> Preview {
-    let (to, snapped) = ctx.snapped(ctx.scale.boundary(pos.x).max(0));
+    let (to, snapped) = ctx.snapped(sheet_id, ctx.scale.boundary(pos.x).max(0));
     let (start, end) = if anchor <= to {
         (anchor, to)
     } else {
@@ -1065,6 +1126,7 @@ fn range_select_preview(
 
 #[allow(clippy::too_many_arguments)]
 fn move_preview(
+    sheet_id: &SheetId,
     ctx: &Ctx,
     pos: Pos2,
     clips: &[ClipId],
@@ -1076,22 +1138,27 @@ fn move_preview(
 ) -> Preview {
     let Some(dest) = ctx
         .rows
-        .target(ctx.project, pos.y)
+        .target(ctx.project, sheet_id, pos.y)
         .filter(|_| ctx.rows.reaches(pos))
     else {
         return Preview::default();
     };
     if let &[clip] = clips
-        && (dest == from || ctx.clip(clip).is_none())
-        && (in_drop_row(ctx.project, ctx.rows, &dest, pos.y) || raises(ctx, clip))
+        && (dest == from || ctx.clip(sheet_id, clip).is_none())
+        && (in_drop_row(ctx.project, sheet_id, ctx.rows, &dest, pos.y)
+            || raises(sheet_id, ctx, clip))
     {
-        return raise_preview(ctx, pos, clip, (from, &dest), grab, (start, len));
+        return raise_preview(sheet_id, ctx, pos, clip, (from, &dest), grab, (start, len));
     }
     let one_track = clips
         .iter()
-        .all(|&c| ctx.track_of(c).is_some_and(|t| t.id == from));
+        .all(|&c| ctx.track_of(sheet_id, c).is_some_and(|t| t.id == from));
     let dest = if one_track { dest } else { from.to_string() };
-    if dest.starts_with('A') && clips.iter().any(|&c| ctx.clip(c).is_some_and(|c| c.video)) {
+    if dest.starts_with('A')
+        && clips
+            .iter()
+            .any(|&c| ctx.clip(sheet_id, c).is_some_and(|c| c.video))
+    {
         return Preview::default();
     }
     let least = if dest == from {
@@ -1102,7 +1169,7 @@ fn move_preview(
     let delta = (ctx.scale.frame(pos.x) - grab).round() as i64;
     let raw = (start + delta).max(least);
     let (ghost, snapped) = match ctx.snap {
-        Some(s) => s.snap_block(ctx.project, raw, len, &ctx.scale, SNAP_PX),
+        Some(s) => s.snap_block(ctx.project, sheet_id, raw, len, &ctx.scale, SNAP_PX),
         None => (raw, None),
     };
     let ghost = ghost.max(least);
@@ -1114,7 +1181,7 @@ fn move_preview(
         }
         params
     };
-    let Some(t) = ctx.v1() else {
+    let Some(t) = ctx.v1(sheet_id) else {
         return Preview::default();
     };
     if dest == MAIN && !ctx.edit_page {
@@ -1134,11 +1201,11 @@ fn move_preview(
         }
         let on_main = under
             .filter(|u| !clips.contains(u))
-            .filter(|&u| ctx.track_of(u).is_some_and(|t| t.id == MAIN));
+            .filter(|&u| ctx.track_of(sheet_id, u).is_some_and(|t| t.id == MAIN));
         if let Some(id) = on_main {
             if from == MAIN && clips.len() == 1 && hovered(id) < HOVER {
                 let target = ctx
-                    .clip(id)
+                    .clip(sheet_id, id)
                     .map_or((ghost, ghost + len), |c| (c.start, c.end()));
                 return Preview {
                     request: request("edit.replace", json!({ "clip": clips[0], "onto": id })),
@@ -1190,11 +1257,11 @@ fn move_preview(
     overwrite_move(clips, ghost, len, snapped, &dest, &elsewhere, ctx.edit_page)
 }
 
-fn raises(ctx: &Ctx, clip: ClipId) -> bool {
-    let Some(c) = ctx.clip(clip) else {
-        return ctx.project.any_clip(clip).is_some();
+fn raises(sheet_id: &SheetId, ctx: &Ctx, clip: ClipId) -> bool {
+    let Some(c) = ctx.clip(sheet_id, clip) else {
+        return ctx.project.any_clip(sheet_id, clip).is_some();
     };
-    let Some(t) = ctx.track_of(clip) else {
+    let Some(t) = ctx.track_of(sheet_id, clip) else {
         return false;
     };
     let lone = c.link.is_none() || ctx.alone;
@@ -1203,6 +1270,7 @@ fn raises(ctx: &Ctx, clip: ClipId) -> bool {
 }
 
 fn raise_preview(
+    sheet_id: &SheetId,
     ctx: &Ctx,
     pos: Pos2,
     clip: ClipId,
@@ -1210,14 +1278,14 @@ fn raise_preview(
     grab: f64,
     (start, len): (i64, i64),
 ) -> Preview {
-    let keep_row = ctx.rows.layers && !in_drop_row(ctx.project, ctx.rows, dest, pos.y);
+    let keep_row = ctx.rows.layers && !in_drop_row(ctx.project, sheet_id, ctx.rows, dest, pos.y);
     if dest != from {
         return Preview::default();
     }
     let delta = (ctx.scale.frame(pos.x) - grab).round() as i64;
     let raw = (start + delta).max(0);
     let (at, snapped) = match ctx.snap {
-        Some(s) => s.snap_block(ctx.project, raw, len, &ctx.scale, SNAP_PX),
+        Some(s) => s.snap_block(ctx.project, sheet_id, raw, len, &ctx.scale, SNAP_PX),
         None => (raw, None),
     };
     let at = at.max(0);
@@ -1260,10 +1328,16 @@ fn overwrite_move(
     }
 }
 
-fn subtitles_preview(ctx: &Ctx, pos: Pos2, media: &str, cues: &[(i64, i64)]) -> Preview {
+fn subtitles_preview(
+    sheet_id: &SheetId,
+    ctx: &Ctx,
+    pos: Pos2,
+    media: &str,
+    cues: &[(i64, i64)],
+) -> Preview {
     let Some(dest) = ctx
         .rows
-        .subtitle_target(ctx.project, pos.y)
+        .subtitle_target(ctx.project, sheet_id, pos.y)
         .filter(|_| ctx.rows.reaches(pos))
     else {
         return Preview::default();
@@ -1271,7 +1345,7 @@ fn subtitles_preview(ctx: &Ctx, pos: Pos2, media: &str, cues: &[(i64, i64)]) -> 
     let len = cues.iter().map(|c| c.1).max().unwrap_or(1).max(1);
     let raw = ctx.scale.boundary(pos.x).max(0);
     let (at, snapped) = match ctx.snap {
-        Some(s) => s.snap_block(ctx.project, raw, len, &ctx.scale, SNAP_PX),
+        Some(s) => s.snap_block(ctx.project, sheet_id, raw, len, &ctx.scale, SNAP_PX),
         None => (raw, None),
     };
     let at = at.max(0);
@@ -1286,10 +1360,17 @@ fn subtitles_preview(ctx: &Ctx, pos: Pos2, media: &str, cues: &[(i64, i64)]) -> 
     }
 }
 
-fn block_preview(ctx: &Ctx, pos: Pos2, len: i64, method: &str, mut params: Value) -> Preview {
+fn block_preview(
+    sheet_id: &SheetId,
+    ctx: &Ctx,
+    pos: Pos2,
+    len: i64,
+    method: &str,
+    mut params: Value,
+) -> Preview {
     let Some(dest) = ctx
         .rows
-        .target(ctx.project, pos.y)
+        .target(ctx.project, sheet_id, pos.y)
         .filter(|_| ctx.rows.reaches(pos))
         .filter(|d| d.starts_with('V'))
     else {
@@ -1297,7 +1378,7 @@ fn block_preview(ctx: &Ctx, pos: Pos2, len: i64, method: &str, mut params: Value
     };
     let raw = ctx.scale.boundary(pos.x).max(0);
     let (at, snapped) = match ctx.snap {
-        Some(s) => s.snap_block(ctx.project, raw, len, &ctx.scale, SNAP_PX),
+        Some(s) => s.snap_block(ctx.project, sheet_id, raw, len, &ctx.scale, SNAP_PX),
         None => (raw, None),
     };
     let at = at.max(0);
@@ -1306,7 +1387,7 @@ fn block_preview(ctx: &Ctx, pos: Pos2, len: i64, method: &str, mut params: Value
     if ctx.edit_page {
         params["gap"] = json!(true);
     }
-    if ctx.project.track(&dest).is_some() {
+    if ctx.project.track(sheet_id, &dest).is_some() {
         params["track"] = json!(dest);
     }
     Preview {
@@ -1319,7 +1400,12 @@ fn block_preview(ctx: &Ctx, pos: Pos2, len: i64, method: &str, mut params: Value
     }
 }
 
-fn transition_preview(ctx: &Ctx, pos: Pos2, kind: &PictureTransition) -> Preview {
+fn transition_preview(
+    sheet_id: &SheetId,
+    ctx: &Ctx,
+    pos: Pos2,
+    kind: &PictureTransition,
+) -> Preview {
     let Some(row) = ctx
         .rows
         .at(pos.y)
@@ -1327,7 +1413,7 @@ fn transition_preview(ctx: &Ctx, pos: Pos2, kind: &PictureTransition) -> Preview
     else {
         return Preview::default();
     };
-    let Some(track) = ctx.project.track(&row.track) else {
+    let Some(track) = ctx.project.track(sheet_id, &row.track) else {
         return Preview::default();
     };
     let id = row.track.clone();
@@ -1355,7 +1441,8 @@ fn transition_preview(ctx: &Ctx, pos: Pos2, kind: &PictureTransition) -> Preview
     };
     let length = lookup::transition::default_length(ctx.project, kind);
     let shape = lookup::transition::Shape::Length(length, align);
-    let Some((before, after)) = bridge::ask().dissolve_sides(ctx.project, &id, at, shape) else {
+    let Some((before, after)) = bridge::ask().dissolve_sides(ctx.project, sheet_id, &id, at, shape)
+    else {
         return Preview::default();
     };
     Preview {
@@ -1375,7 +1462,12 @@ fn transition_preview(ctx: &Ctx, pos: Pos2, kind: &PictureTransition) -> Preview
     }
 }
 
-fn audio_transition_preview(ctx: &Ctx, pos: Pos2, kind: AudioTransition) -> Preview {
+fn audio_transition_preview(
+    sheet_id: &SheetId,
+    ctx: &Ctx,
+    pos: Pos2,
+    kind: AudioTransition,
+) -> Preview {
     let Some(row) = ctx
         .rows
         .at(pos.y)
@@ -1383,7 +1475,11 @@ fn audio_transition_preview(ctx: &Ctx, pos: Pos2, kind: AudioTransition) -> Prev
     else {
         return Preview::default();
     };
-    let Some(track) = ctx.project.track(&row.track).filter(|t| !t.locked) else {
+    let Some(track) = ctx
+        .project
+        .track(sheet_id, &row.track)
+        .filter(|t| !t.locked)
+    else {
         return Preview::default();
     };
     let id = row.track.clone();
@@ -1411,7 +1507,8 @@ fn audio_transition_preview(ctx: &Ctx, pos: Pos2, kind: AudioTransition) -> Prev
     };
     let length = lookup::transition::default_audio_length(ctx.project);
     let shape = lookup::transition::Shape::Length(length, align);
-    let Some((before, after)) = bridge::ask().dissolve_sides(ctx.project, &id, at, shape) else {
+    let Some((before, after)) = bridge::ask().dissolve_sides(ctx.project, sheet_id, &id, at, shape)
+    else {
         return Preview::default();
     };
     Preview {
@@ -1432,7 +1529,7 @@ fn audio_transition_preview(ctx: &Ctx, pos: Pos2, kind: AudioTransition) -> Prev
     }
 }
 
-fn effect_preview(ctx: &Ctx, pos: Pos2, kind: EffectType) -> Preview {
+fn effect_preview(sheet_id: &SheetId, ctx: &Ctx, pos: Pos2, kind: EffectType) -> Preview {
     let Some(row) = ctx
         .rows
         .at(pos.y)
@@ -1440,7 +1537,11 @@ fn effect_preview(ctx: &Ctx, pos: Pos2, kind: EffectType) -> Preview {
     else {
         return Preview::default();
     };
-    let Some(track) = ctx.project.track(&row.track).filter(|t| !t.locked) else {
+    let Some(track) = ctx
+        .project
+        .track(sheet_id, &row.track)
+        .filter(|t| !t.locked)
+    else {
         return Preview::default();
     };
     let Some(c) = track
@@ -1459,6 +1560,7 @@ fn effect_preview(ctx: &Ctx, pos: Pos2, kind: EffectType) -> Preview {
 }
 
 fn audio_plugin_preview(
+    sheet_id: &SheetId,
     ctx: &Ctx,
     pos: Pos2,
     format: vidcut_project::model::PluginFormat,
@@ -1471,7 +1573,11 @@ fn audio_plugin_preview(
     else {
         return Preview::default();
     };
-    let Some(track) = ctx.project.track(&row.track).filter(|t| !t.locked) else {
+    let Some(track) = ctx
+        .project
+        .track(sheet_id, &row.track)
+        .filter(|t| !t.locked)
+    else {
         return Preview::default();
     };
     let Some(c) = track
@@ -1492,7 +1598,7 @@ fn audio_plugin_preview(
     }
 }
 
-fn look_preview(ctx: &Ctx, pos: Pos2, name: &str) -> Preview {
+fn look_preview(sheet_id: &SheetId, ctx: &Ctx, pos: Pos2, name: &str) -> Preview {
     let Some(row) = ctx.rows.at(pos.y).filter(|r| {
         is_subtitle(&r.track)
             && (ctx.rows.area.left() - super::HEADER..ctx.rows.area.left()).contains(&pos.x)
@@ -1501,7 +1607,7 @@ fn look_preview(ctx: &Ctx, pos: Pos2, name: &str) -> Preview {
     };
     if ctx
         .project
-        .subtitle_track(&row.track)
+        .subtitle_track(sheet_id, &row.track)
         .is_none_or(|t| t.locked)
     {
         return Preview::default();
@@ -1561,7 +1667,9 @@ pub(super) fn media_mismatch_note(
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn media_preview(
+    sheet_id: &SheetId,
     ctx: &Ctx,
     (pos, keys): (Pos2, Modifiers),
     all: &[(&str, (i64, i64))],
@@ -1617,7 +1725,7 @@ fn media_preview(
     let has_video = !audio_only
         && (all.iter())
             .any(|(media, _)| (ctx.project.media(media)).is_some_and(|m| m.info.video.is_some()));
-    let mut pv = source_preview(ctx, (pos, keys), items, has_video, under, hovered);
+    let mut pv = source_preview(sheet_id, ctx, (pos, keys), items, has_video, under, hovered);
     pv.note = all
         .first()
         .and_then(|(id, _)| ctx.project.media(id))
@@ -1626,6 +1734,7 @@ fn media_preview(
 }
 
 fn compound_preview(
+    sheet_id: &SheetId,
     ctx: &Ctx,
     (pos, keys): (Pos2, Modifiers),
     (compound, nested): (&str, bool),
@@ -1647,6 +1756,7 @@ fn compound_preview(
         source["audio_only"] = json!(true);
     }
     source_preview(
+        sheet_id,
         ctx,
         (pos, keys),
         vec![(source, len)],
@@ -1680,6 +1790,7 @@ fn picture_and_sound(p: &Project, source: &Value) -> bool {
 }
 
 fn page_drop(
+    sheet_id: &SheetId,
     ctx: &Ctx,
     (pos, keys): (Pos2, Modifiers),
     items: Vec<(Value, i64)>,
@@ -1691,7 +1802,7 @@ fn page_drop(
     let len: i64 = items.iter().map(|(_, l)| l).sum();
     let raw = ctx.scale.boundary(pos.x).max(0);
     let (at, snapped) = match ctx.snap {
-        Some(s) => s.snap_block(ctx.project, raw, len, &ctx.scale, SNAP_PX),
+        Some(s) => s.snap_block(ctx.project, sheet_id, raw, len, &ctx.scale, SNAP_PX),
         None => (raw, None),
     };
     let p = ctx.project;
@@ -1708,11 +1819,11 @@ fn page_drop(
         });
     let at = at.max(0) - lead;
     let insert = keys.command && keys.shift;
-    let layered = !insert && ctx.rows.layered && in_drop_row(p, ctx.rows, &dest, pos.y);
+    let layered = !insert && ctx.rows.layered && in_drop_row(p, sheet_id, ctx.rows, &dest, pos.y);
     let number = dest[1..].to_string();
-    let on_top = dest == format!("V{}", p.tracks_of(TrackKind::Video).len() + 1);
-    let paired = p.track(&format!("A{number}")).is_some();
-    let after = format!("A{}", p.tracks_of(TrackKind::Audio).len() + 1);
+    let on_top = dest == format!("V{}", p.tracks_of(sheet_id, TrackKind::Video).len() + 1);
+    let paired = p.track(sheet_id, &format!("A{number}")).is_some();
+    let after = format!("A{}", p.tracks_of(sheet_id, TrackKind::Audio).len() + 1);
     let mut next = at;
     let commands = (items.into_iter())
         .map(|(source, l)| {
@@ -1771,6 +1882,7 @@ pub(crate) fn compound_source(compound: &str, nested: bool) -> Value {
 }
 
 fn source_preview(
+    sheet_id: &SheetId,
     ctx: &Ctx,
     (pos, keys): (Pos2, Modifiers),
     items: Vec<(Value, i64)>,
@@ -1780,34 +1892,34 @@ fn source_preview(
 ) -> Preview {
     let Some(mut dest) = ctx
         .rows
-        .target(ctx.project, pos.y)
+        .target(ctx.project, sheet_id, pos.y)
         .filter(|_| ctx.rows.reaches(pos))
     else {
         return Preview::default();
     };
     if !has_video && dest.starts_with('V') {
-        let audio = ctx.project.tracks_of(TrackKind::Audio);
-        dest = audio
-            .first()
-            .map_or("A1".to_string(), |&i| ctx.project.tracks().at(i).id.clone());
+        let audio = ctx.project.tracks_of(sheet_id, TrackKind::Audio);
+        dest = audio.first().map_or("A1".to_string(), |&i| {
+            ctx.project.tracks(sheet_id).at(i).id.clone()
+        });
     }
     if ctx.edit_page {
-        return page_drop(ctx, (pos, keys), items, dest);
+        return page_drop(sheet_id, ctx, (pos, keys), items, dest);
     }
-    let (Some(t), Some((source, len))) = (ctx.v1(), items.into_iter().next()) else {
+    let (Some(t), Some((source, len))) = (ctx.v1(sheet_id), items.into_iter().next()) else {
         return Preview::default();
     };
     let row = Some(dest.clone());
     if dest != MAIN {
         let raw = ctx.scale.boundary(pos.x).max(0);
         let (at, snapped) = match ctx.snap {
-            Some(s) => s.snap_block(ctx.project, raw, len, &ctx.scale, SNAP_PX),
+            Some(s) => s.snap_block(ctx.project, sheet_id, raw, len, &ctx.scale, SNAP_PX),
             None => (raw, None),
         };
         let at = at.max(0);
         let mut place = json!({ "at": at, "use_marks": false, "track": dest });
         if ctx.rows.layered
-            && (ctx.rows.audio_page || in_drop_row(ctx.project, ctx.rows, &dest, pos.y))
+            && (ctx.rows.audio_page || in_drop_row(ctx.project, sheet_id, ctx.rows, &dest, pos.y))
         {
             place["layered"] = json!(true);
         }
@@ -1851,8 +1963,8 @@ fn source_preview(
     }
     if let Some(id) = *under
         && let Some(c) = ctx
-            .clip(id)
-            .filter(|_| ctx.track_of(id).is_some_and(|t| t.id == MAIN))
+            .clip(sheet_id, id)
+            .filter(|_| ctx.track_of(sheet_id, id).is_some_and(|t| t.id == MAIN))
     {
         if !ctx.edit_page && hovered(id) < HOVER {
             return Preview {
@@ -1868,7 +1980,7 @@ fn source_preview(
         }
         let raw = ctx.scale.boundary(pos.x).max(0);
         let (at, snapped) = match ctx.snap {
-            Some(s) => s.snap_block(ctx.project, raw, len, &ctx.scale, SNAP_PX),
+            Some(s) => s.snap_block(ctx.project, sheet_id, raw, len, &ctx.scale, SNAP_PX),
             None => (raw, None),
         };
         return Preview {
@@ -1906,9 +2018,9 @@ fn kept(gain_db: f64) -> f64 {
     if g == 0.0 { 0.0 } else { g }
 }
 
-fn band_of(ctx: &Ctx, clip: ClipId) -> Option<Rect> {
-    let c = ctx.clip(clip)?;
-    let r = ctx.rows.get(&ctx.track_of(clip)?.id)?;
+fn band_of(sheet_id: &SheetId, ctx: &Ctx, clip: ClipId) -> Option<Rect> {
+    let c = ctx.clip(sheet_id, clip)?;
+    let r = ctx.rows.get(&ctx.track_of(sheet_id, clip)?.id)?;
     sound_band(&r.rect, &ctx.scale, c)
 }
 
@@ -1955,8 +2067,15 @@ fn raised(keys: &[Keyframe], frames: Option<&[i64]>, by: f64) -> Vec<Keyframe> {
         .collect()
 }
 
-fn volume_preview(ctx: &Ctx, clips: &[ClipId], clip: ClipId, level: f64, at: f64) -> Preview {
-    let Some(c) = ctx.clip(clip) else {
+fn volume_preview(
+    sheet_id: &SheetId,
+    ctx: &Ctx,
+    clips: &[ClipId],
+    clip: ClipId,
+    level: f64,
+    at: f64,
+) -> Preview {
+    let Some(c) = ctx.clip(sheet_id, clip) else {
         return Preview::default();
     };
     let Some(base) = c.gain_at(at) else {
@@ -1969,7 +2088,7 @@ fn volume_preview(ctx: &Ctx, clips: &[ClipId], clip: ClipId, level: f64, at: f64
     let (mut flat, mut keys, mut commands) = (Vec::new(), Vec::new(), Vec::new());
     let keyed = c.audio.as_ref().is_some_and(|a| a.is_keyed());
     for &id in clips.iter().filter(|&&id| id == clip || !keyed) {
-        let Some(a) = ctx.clip(id).and_then(|c| c.audio.as_ref()) else {
+        let Some(a) = ctx.clip(sheet_id, id).and_then(|c| c.audio.as_ref()) else {
             continue;
         };
         if a.is_keyed() {
@@ -1995,7 +2114,7 @@ fn volume_preview(ctx: &Ctx, clips: &[ClipId], clip: ClipId, level: f64, at: f64
             commands.push(command("clip.set", json!({ "clips": [id], "gain_db": g })));
         }
     }
-    let y = band_of(ctx, clip).and_then(|band| volume_y(band, to));
+    let y = band_of(sheet_id, ctx, clip).and_then(|band| volume_y(band, to));
     Preview {
         request: one_or_all(commands),
         gains: Some(Gains {
@@ -2010,6 +2129,7 @@ fn volume_preview(ctx: &Ctx, clips: &[ClipId], clip: ClipId, level: f64, at: f64
 }
 
 fn key_preview(
+    sheet_id: &SheetId,
     ctx: &Ctx,
     (press, pos): (Pos2, Pos2),
     across: Option<bool>,
@@ -2017,7 +2137,7 @@ fn key_preview(
     frame: i64,
     keys: &[(ClipId, i64)],
 ) -> Preview {
-    let (Some(c), Some(band)) = (ctx.clip(clip), band_of(ctx, clip)) else {
+    let (Some(c), Some(band)) = (ctx.clip(sheet_id, clip), band_of(sheet_id, ctx, clip)) else {
         return Preview::default();
     };
     let Some(k) = c
@@ -2042,7 +2162,7 @@ fn key_preview(
     let dv = to - k.value;
     let mut per: Vec<(&Clip, Vec<i64>)> = Vec::new();
     for &(id, f) in keys {
-        let Some(c) = ctx.clip(id) else {
+        let Some(c) = ctx.clip(sheet_id, id) else {
             continue;
         };
         match per.iter_mut().find(|(x, _)| x.id == id) {
@@ -2109,12 +2229,13 @@ fn key_preview(
 }
 
 fn new_key_preview(
+    sheet_id: &SheetId,
     ctx: &Ctx,
     (press, pos): (Pos2, Pos2),
     across: Option<bool>,
     clip: ClipId,
 ) -> Preview {
-    let (Some(c), Some(band)) = (ctx.clip(clip), band_of(ctx, clip)) else {
+    let (Some(c), Some(band)) = (ctx.clip(sheet_id, clip), band_of(sheet_id, ctx, clip)) else {
         return Preview::default();
     };
     let Some(a) = c.audio.as_ref() else {
@@ -2185,8 +2306,14 @@ fn fade_set(c: &Clip, falling: bool, fade: Option<SoundFade>, set: Value) -> Pre
     }
 }
 
-fn fade_length_preview(ctx: &Ctx, pos: Pos2, clip: ClipId, falling: bool) -> Preview {
-    let Some(c) = ctx.clip(clip) else {
+fn fade_length_preview(
+    sheet_id: &SheetId,
+    ctx: &Ctx,
+    pos: Pos2,
+    clip: ClipId,
+    falling: bool,
+) -> Preview {
+    let Some(c) = ctx.clip(sheet_id, clip) else {
         return Preview::default();
     };
     let Some(a) = c.audio.as_ref() else {
@@ -2225,8 +2352,14 @@ fn elastic_preview(clip: ClipId, at: i64, to: i64, slide: bool) -> Preview {
     }
 }
 
-fn fade_curve_preview(ctx: &Ctx, pos: Pos2, clip: ClipId, falling: bool) -> Preview {
-    let (Some(c), Some(band)) = (ctx.clip(clip), band_of(ctx, clip)) else {
+fn fade_curve_preview(
+    sheet_id: &SheetId,
+    ctx: &Ctx,
+    pos: Pos2,
+    clip: ClipId,
+    falling: bool,
+) -> Preview {
+    let (Some(c), Some(band)) = (ctx.clip(sheet_id, clip), band_of(sheet_id, ctx, clip)) else {
         return Preview::default();
     };
     let Some(old) = c
@@ -2252,8 +2385,15 @@ fn fade_curve_preview(ctx: &Ctx, pos: Pos2, clip: ClipId, falling: bool) -> Prev
     fade_set(c, falling, Some(fade), set)
 }
 
-fn handle_preview(ctx: &Ctx, pos: Pos2, clip: ClipId, frame: i64, out: bool) -> Preview {
-    let (Some(c), Some(band)) = (ctx.clip(clip), band_of(ctx, clip)) else {
+fn handle_preview(
+    sheet_id: &SheetId,
+    ctx: &Ctx,
+    pos: Pos2,
+    clip: ClipId,
+    frame: i64,
+    out: bool,
+) -> Preview {
+    let (Some(c), Some(band)) = (ctx.clip(sheet_id, clip), band_of(sheet_id, ctx, clip)) else {
         return Preview::default();
     };
     let keys = c.audio.as_ref().map_or(&[][..], |a| &a.gain_keys[..]);
@@ -2309,15 +2449,24 @@ fn moved(ctx: &Ctx, press: Pos2, pos: Pos2) -> i64 {
     (f64::from(pos.x - press.x) / ctx.scale.ppf).round() as i64
 }
 
-fn roll_preview(ctx: &Ctx, target: i64, outgoing: ClipId, from: i64) -> Preview {
-    let (Some(t), Some(a)) = (ctx.track_of(outgoing), ctx.clip(outgoing)) else {
+fn roll_preview(
+    sheet_id: &SheetId,
+    ctx: &Ctx,
+    target: i64,
+    outgoing: ClipId,
+    from: i64,
+) -> Preview {
+    let (Some(t), Some(a)) = (
+        ctx.track_of(sheet_id, outgoing),
+        ctx.clip(sheet_id, outgoing),
+    ) else {
         return Preview::default();
     };
     if t.clips.starting(a.end()).is_none() {
         return Preview::default();
     }
-    let (target, snapped) = ctx.snapped(target);
-    let (lo, hi) = bridge::ask().roll_reach(ctx.project, outgoing, ctx.alone);
+    let (target, snapped) = ctx.snapped(sheet_id, target);
+    let (lo, hi) = bridge::ask().roll_reach(ctx.project, sheet_id, outgoing, ctx.alone);
     let delta = (target - from).clamp(lo, hi);
     Preview {
         request: (delta != 0)
@@ -2337,19 +2486,20 @@ fn roll_preview(ctx: &Ctx, target: i64, outgoing: ClipId, from: i64) -> Preview 
 }
 
 fn edits_preview(
+    sheet_id: &SheetId,
     ctx: &Ctx,
     target: i64,
     (edits, lead): (&[EditSel], EditSel),
     each: bool,
 ) -> Preview {
-    let Ok(plan) = Plan::new(ctx.project, edits, lead, ctx.alone) else {
+    let Ok(plan) = Plan::new(ctx.project, sheet_id, edits, lead, ctx.alone) else {
         return Preview::default();
     };
-    let (target, snapped) = ctx.snapped(target);
+    let (target, snapped) = ctx.snapped(sheet_id, target);
     let want = target - lead.at;
     let share = |by: i64| match each {
         true => plan.each(by),
-        false => plan.shared(ctx.project, by, ctx.ripple),
+        false => plan.shared(ctx.project, sheet_id, by, ctx.ripple),
     };
     let fits = |by: i64| {
         by.abs() <= want.abs() && applied(ctx.project, &share(by), ctx.alone, ctx.ripple).is_ok()
@@ -2375,13 +2525,19 @@ fn edits_preview(
     }
 }
 
-fn slip_preview(ctx: &Ctx, pos: Pos2, press: Pos2, clips: &[ClipId]) -> Preview {
+fn slip_preview(
+    sheet_id: &SheetId,
+    ctx: &Ctx,
+    pos: Pos2,
+    press: Pos2,
+    clips: &[ClipId],
+) -> Preview {
     let moved = (f64::from(pos.x - press.x) / ctx.scale.ppf).round() as i64;
     let clips = match ctx.alone {
         true => clips.to_vec(),
-        false => lookup::linked::leads(ctx.project, clips),
+        false => lookup::linked::leads(ctx.project, sheet_id, clips),
     };
-    let (lo, hi) = filmstrip::slip_reach(ctx.project, &clips, ctx.alone);
+    let (lo, hi) = filmstrip::slip_reach(ctx.project, sheet_id, &clips, ctx.alone);
     let by = (-moved).clamp(lo, hi);
     let req = match clips.as_slice() {
         [] => None,
@@ -2403,6 +2559,7 @@ fn slip_preview(ctx: &Ctx, pos: Pos2, press: Pos2, clips: &[ClipId]) -> Preview 
 }
 
 fn slide_preview(
+    sheet_id: &SheetId,
     ctx: &Ctx,
     pos: Pos2,
     press: Pos2,
@@ -2410,7 +2567,7 @@ fn slide_preview(
     clips: &[ClipId],
     room: Option<(i64, i64)>,
 ) -> Preview {
-    let (Some(c), Some(t)) = (ctx.clip(clip), ctx.track_of(clip)) else {
+    let (Some(c), Some(t)) = (ctx.clip(sheet_id, clip), ctx.track_of(sheet_id, clip)) else {
         return Preview::default();
     };
     let Some((least, most)) = room else {
@@ -2429,8 +2586,15 @@ fn slide_preview(
     }
 }
 
-fn gap_preview(ctx: &Ctx, target: i64, track: &str, (a, b): (i64, i64), edge: Edge) -> Preview {
-    let (target, snapped) = ctx.snapped(target);
+fn gap_preview(
+    sheet_id: &SheetId,
+    ctx: &Ctx,
+    target: i64,
+    track: &str,
+    (a, b): (i64, i64),
+    edge: Edge,
+) -> Preview {
+    let (target, snapped) = ctx.snapped(sheet_id, target);
     let by = match edge {
         Edge::Head => (target - a).min(b - a),
         Edge::Tail => (target - b).max(a - b),
@@ -2452,11 +2616,18 @@ fn gap_preview(ctx: &Ctx, target: i64, track: &str, (a, b): (i64, i64), edge: Ed
     }
 }
 
-fn audio_roll_preview(ctx: &Ctx, target: i64, clip: ClipId, edge: Edge, from: i64) -> Preview {
-    let Ok((least, most)) = lookup::audio_roll_room(ctx.project, clip, edge) else {
+fn audio_roll_preview(
+    sheet_id: &SheetId,
+    ctx: &Ctx,
+    target: i64,
+    clip: ClipId,
+    edge: Edge,
+    from: i64,
+) -> Preview {
+    let Ok((least, most)) = lookup::audio_roll_room(ctx.project, sheet_id, clip, edge) else {
         return Preview::default();
     };
-    let (target, snapped) = ctx.snapped(target);
+    let (target, snapped) = ctx.snapped(sheet_id, target);
     let delta = (target - from).clamp(least, most);
     Preview {
         request: (delta != 0)
@@ -2474,6 +2645,7 @@ fn audio_roll_preview(ctx: &Ctx, target: i64, clip: ClipId, edge: Edge, from: i6
 }
 
 fn cue_move_preview(
+    sheet_id: &SheetId,
     ctx: &Ctx,
     pos: Pos2,
     cues: &[String],
@@ -2483,19 +2655,19 @@ fn cue_move_preview(
 ) -> Preview {
     let p = ctx.project;
     let one_track = cues.iter().all(|c| {
-        p.find_cue(c)
-            .is_some_and(|(t, _)| p.subtitles()[t].id == from)
+        p.find_cue(sheet_id, c)
+            .is_some_and(|(t, _)| p.subtitles(sheet_id)[t].id == from)
     });
     let dest = ctx
         .rows
         .at(pos.y)
         .map(|r| r.track.as_str())
-        .filter(|t| one_track && p.subtitle_track(t).is_some_and(|s| !s.locked))
+        .filter(|t| one_track && p.subtitle_track(sheet_id, t).is_some_and(|s| !s.locked))
         .unwrap_or(from)
         .to_string();
     let raw = (start + (ctx.scale.frame(pos.x) - grab).round() as i64).max(0);
     let (at, snapped) = match ctx.snap {
-        Some(s) => s.snap_block(ctx.project, raw, len, &ctx.scale, SNAP_PX),
+        Some(s) => s.snap_block(ctx.project, sheet_id, raw, len, &ctx.scale, SNAP_PX),
         None => (raw, None),
     };
     let by = at.max(0) - start;
@@ -2515,12 +2687,12 @@ fn cue_move_preview(
     }
 }
 
-fn cue_trim_preview(ctx: &Ctx, target: i64, cue: &str, edge: Edge) -> Preview {
-    let Some((ti, ci)) = ctx.project.find_cue(cue) else {
+fn cue_trim_preview(sheet_id: &SheetId, ctx: &Ctx, target: i64, cue: &str, edge: Edge) -> Preview {
+    let Some((ti, ci)) = ctx.project.find_cue(sheet_id, cue) else {
         return Preview::default();
     };
-    let c = &ctx.project.subtitles()[ti].cues[ci];
-    let (target, snapped) = ctx.snapped(target);
+    let c = &ctx.project.subtitles(sheet_id)[ti].cues[ci];
+    let (target, snapped) = ctx.snapped(sheet_id, target);
     let (start, end) = match edge {
         Edge::Head => (target.clamp(0, c.end() - 1), c.end()),
         Edge::Tail => (c.start, target.max(c.start + 1)),
@@ -2536,12 +2708,18 @@ fn cue_trim_preview(ctx: &Ctx, target: i64, cue: &str, edge: Edge) -> Preview {
         ghost: Some((start, end)),
         snapped,
         delta: Some((delta, Some(end - start))),
-        row: Some(ctx.project.subtitles()[ti].id.clone()),
+        row: Some(ctx.project.subtitles(sheet_id)[ti].id.clone()),
         ..Preview::default()
     }
 }
 
-fn marquee_preview(ctx: &Ctx, press: Pos2, pos: Pos2, additive: bool) -> Preview {
+fn marquee_preview(
+    sheet_id: &SheetId,
+    ctx: &Ctx,
+    press: Pos2,
+    pos: Pos2,
+    additive: bool,
+) -> Preview {
     let rect = Rect::from_two_pos(press, pos);
     let (a, b) = ctx.scale.visible(rect.left(), rect.right());
     let (mut clips, mut cues): (Vec<ClipId>, Vec<String>) = if additive {
@@ -2551,7 +2729,7 @@ fn marquee_preview(ctx: &Ctx, press: Pos2, pos: Pos2, additive: bool) -> Preview
     };
     let kept: HashSet<ClipId> = clips.iter().copied().collect();
     for row in &ctx.rows.rows {
-        if let Some(t) = ctx.project.subtitle_track(&row.track) {
+        if let Some(t) = ctx.project.subtitle_track(sheet_id, &row.track) {
             for (c, r) in super::cues::placed(t, &ctx.scale, row.rect.rect) {
                 if r.intersects(rect) && !cues.contains(&c.id) {
                     cues.push(c.id.clone());
@@ -2559,7 +2737,7 @@ fn marquee_preview(ctx: &Ctx, press: Pos2, pos: Pos2, additive: bool) -> Preview
             }
             continue;
         }
-        let Some(t) = ctx.project.track(&row.track) else {
+        let Some(t) = ctx.project.track(sheet_id, &row.track) else {
             continue;
         };
         if !rect.intersects(row.rect.rect) {
@@ -2579,12 +2757,14 @@ fn marquee_preview(ctx: &Ctx, press: Pos2, pos: Pos2, additive: bool) -> Preview
     }
 }
 
-fn edits_marquee(ctx: &Ctx, press: Pos2, pos: Pos2) -> Preview {
+fn edits_marquee(sheet_id: &SheetId, ctx: &Ctx, press: Pos2, pos: Pos2) -> Preview {
     let rect = Rect::from_two_pos(press, pos);
     let mut found: Vec<EditSel> = Vec::new();
     for row in &ctx.rows.rows {
-        let (Some(t), Some(track)) = (ctx.project.track(&row.track), TrackRef::of(&row.track))
-        else {
+        let (Some(t), Some(track)) = (
+            ctx.project.track(sheet_id, &row.track),
+            TrackRef::of(&row.track),
+        ) else {
             continue;
         };
         if !rect.intersects(row.rect.rect) {
@@ -2738,8 +2918,8 @@ mod tests {
         });
         p.media.push(media("m1", 500));
         p.media.push(media("m2", 300));
-        p.tracks_mut().remove(0);
-        p.tracks_mut().insert(
+        p.tracks_mut(&p.open_sheet()).remove(0);
+        p.tracks_mut(&p.open_sheet()).insert(
             0,
             Track {
                 clips: vec![
@@ -2770,7 +2950,7 @@ mod tests {
                 0.3,
             ),
         }];
-        if p.track("V2").is_some() {
+        if p.track(&p.open_sheet(), "V2").is_some() {
             rows.insert(
                 0,
                 super::super::geometry::Row {
@@ -2806,7 +2986,7 @@ mod tests {
 
         fn with_v2(clips: Vec<Clip>) -> Self {
             let mut p = project();
-            p.tracks_mut().insert(
+            p.tracks_mut(&p.open_sheet()).insert(
                 1,
                 Track {
                     clips: clips.into(),
@@ -2849,10 +3029,10 @@ mod tests {
             let mut now = t0;
             for p in path {
                 now += Duration::from_millis(16);
-                d.update(*p, now, &ctx);
+                d.update(&ctx.project.open_sheet(), *p, now, &ctx);
             }
             let end = *path.last().unwrap_or(&from);
-            d.finish(end, now + pause, &ctx)
+            d.finish(&ctx.project.open_sheet(), end, now + pause, &ctx)
         }
     }
 
@@ -3048,10 +3228,15 @@ mod tests {
         let ctx = w.ctx();
         let t0 = Instant::now();
         let mut d = Drag::new(g, pos2(300.0, 150.0));
-        let p = d.update(pos2(330.0, 150.0), t0, &ctx);
+        let p = d.update(&ctx.project.open_sheet(), pos2(330.0, 150.0), t0, &ctx);
         assert!(p.blocked);
         assert_eq!(p.request, None);
-        let p = d.update(pos2(330.0, 150.0), t0 + SAFE_EDIT_HOLD, &ctx);
+        let p = d.update(
+            &ctx.project.open_sheet(),
+            pos2(330.0, 150.0),
+            t0 + SAFE_EDIT_HOLD,
+            &ctx,
+        );
         assert!(!p.blocked);
         assert_eq!(p.request.unwrap()["params"]["by"], json!(15));
     }
@@ -3101,7 +3286,12 @@ mod tests {
             },
             pos2(640.0, 60.0),
         );
-        let pv = d.update(pos2(700.0, 60.0), Instant::now(), &ctx);
+        let pv = d.update(
+            &ctx.project.open_sheet(),
+            pos2(700.0, 60.0),
+            Instant::now(),
+            &ctx,
+        );
         assert_eq!(
             (pv.row.as_deref(), pv.ghost),
             (Some("V2"), Some((330, 370)))
@@ -3184,7 +3374,7 @@ mod tests {
         a1.audio = Some(vidcut_project::model::ClipAudio::of(0));
         a2.video = false;
         a2.audio = Some(vidcut_project::model::ClipAudio::of(0));
-        w.p.tracks_mut().push(Track {
+        w.p.tracks_mut(&w.p.open_sheet()).push(Track {
             clips: vec![a1, a2].into(),
             ..Track::new("A1", TrackKind::Audio)
         });
@@ -3301,10 +3491,10 @@ mod tests {
         use super::super::geometry::{fade_edge_at, transition_at};
         let mut w = audio_world();
         for (id, link) in [(1, 1), (11, 1), (2, 2), (12, 2)] {
-            let (ti, ci) = w.p.find_clip(ClipId::new(id)).unwrap();
-            w.p.tracks_mut().clip_mut(ti, ci).link = Some(link);
+            let (ti, ci) = w.p.find_clip(&w.p.open_sheet(), ClipId::new(id)).unwrap();
+            w.p.tracks_mut(&w.p.open_sheet()).clip_mut(ti, ci).link = Some(link);
         }
-        w.rows.bands = super::super::geometry::Bands::of(&w.p);
+        w.rows.bands = super::super::geometry::Bands::of(&w.p, &w.p.open_sheet());
         bridge::given(
             &mut w.p,
             json!([{ "method": "edit.dissolve", "params": {
@@ -3313,15 +3503,15 @@ mod tests {
             }}]),
         );
         let scale = Scale::fit(0.0, 1000.0, 1000);
-        let a1 = w.p.track("A1").unwrap();
+        let a1 = w.p.track(&w.p.open_sheet(), "A1").unwrap();
         let a1_row = w.rows.get("A1").unwrap();
-        let v1 = w.p.track("V1").unwrap();
+        let v1 = w.p.track(&w.p.open_sheet(), "V1").unwrap();
         let v1_row = w.rows.get("V1").unwrap();
         let cut_x = scale.xf(100);
         let at_cut = pos2(cut_x + 1.0, 230.0);
         assert_eq!(transition_at(&w.p, a1, &scale, &a1_row.rect, at_cut), None);
         assert!(matches!(
-            hit_rows(&w.p, &w.rows, &scale, at_cut).1,
+            hit_rows(&w.p, &w.p.open_sheet(), &w.rows, &scale, at_cut).1,
             Hit::AudioEdit { .. }
         ));
         let in_body = pos2(cut_x + 6.0, 230.0);
@@ -3330,7 +3520,7 @@ mod tests {
             Some(100)
         );
         assert!(!matches!(
-            hit_rows(&w.p, &w.rows, &scale, in_body).1,
+            hit_rows(&w.p, &w.p.open_sheet(), &w.rows, &scale, in_body).1,
             Hit::AudioEdit { .. }
         ));
         let v1_audio_band = pos2(cut_x + 6.0, v1_row.rect.audio_top + 2.0);
@@ -3339,7 +3529,7 @@ mod tests {
             None
         );
         assert!(matches!(
-            hit_rows(&w.p, &w.rows, &scale, v1_audio_band).1,
+            hit_rows(&w.p, &w.p.open_sheet(), &w.rows, &scale, v1_audio_band).1,
             Hit::AudioEdit { .. }
         ));
         let at_edge = pos2(scale.xf(110), 230.0);
@@ -3348,11 +3538,11 @@ mod tests {
             Some((100, true))
         );
         let mut locked = w.p.clone();
-        locked.track_mut("A1").unwrap().locked = true;
+        locked.track_mut(&locked.open_sheet(), "A1").unwrap().locked = true;
         assert_eq!(
             fade_edge_at(
                 &locked,
-                locked.track("A1").unwrap(),
+                locked.track(&locked.open_sheet(), "A1").unwrap(),
                 &scale,
                 &a1_row.rect,
                 at_edge
@@ -3450,7 +3640,7 @@ mod tests {
             },
             pos2(200.0, 150.0),
         );
-        let preview = drag.update(pos2(400.0, 150.0), t0, &ctx);
+        let preview = drag.update(&ctx.project.open_sheet(), pos2(400.0, 150.0), t0, &ctx);
         assert_eq!(preview.note.as_deref(), Some("50%"));
         assert_eq!(
             preview.request,
@@ -3479,7 +3669,7 @@ mod tests {
             pos2(40.0, 150.0),
         );
         drag.selected_ranges = vec![vidcut_commands::FrameRange { start: 10, end: 30 }];
-        let preview = drag.update(pos2(200.0, 150.0), t0, &ctx);
+        let preview = drag.update(&ctx.project.open_sheet(), pos2(200.0, 150.0), t0, &ctx);
         assert_eq!(
             preview.request,
             Some(json!({
@@ -3504,7 +3694,7 @@ mod tests {
             },
             pos2(200.0, 150.0),
         );
-        let p = ripple_head.update(pos2(100.0, 150.0), t0, &ctx);
+        let p = ripple_head.update(&ctx.project.open_sheet(), pos2(100.0, 150.0), t0, &ctx);
         assert_eq!(p.ghost, Some((0, 150)));
         assert_eq!(p.request.unwrap()["params"]["to"], json!(-50));
 
@@ -3517,7 +3707,7 @@ mod tests {
             },
             pos2(200.0, 150.0),
         );
-        let clamped = extreme.update(pos2(5000000.0, 150.0), t0, &ctx);
+        let clamped = extreme.update(&ctx.project.open_sheet(), pos2(5000000.0, 150.0), t0, &ctx);
         assert!(clamped.request.unwrap()["params"]["to"].as_i64().unwrap() <= 1_000_000);
     }
 }

@@ -3,6 +3,7 @@ use eframe::egui::{self, Pos2, Rect};
 use serde_json::json;
 use vidcut_project::composition::Frames;
 use vidcut_project::letters::Letters;
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{Clip, ClipId, Composition, TextPlus, Tool};
 use vidcut_project::rich;
 
@@ -37,13 +38,14 @@ impl Workspace {
 
     pub(crate) fn text_plus_typing(
         &mut self,
+        sheet_id: &SheetId,
         ui: &egui::Ui,
         resp: &egui::Response,
         picture: Rect,
         (clip, comp): (&Clip, &Composition),
         size: (u32, u32),
     ) {
-        let at = self.page_at();
+        let at = self.page_at(sheet_id);
         let mut tagged = comp.clone();
         let file = self.project_shared().map_or(at, |p| {
             vidcut_project::text_modifiers::tag_clip_context(&mut tagged, &p, clip);
@@ -69,13 +71,13 @@ impl Workspace {
         };
         let Some(mut t) = text_of(&sampled, &typed.node).filter(|_| typed.clip == clip.id) else {
             self.inspector.text_plus.typed = Some(typed);
-            self.stop_text_plus_text();
+            self.stop_text_plus_text(sheet_id);
             return;
         };
         t.text = rich::plain(&typed.text);
         let Some((laid, placed)) = self.text_plus_laid(&t, picture, size) else {
             self.inspector.text_plus.typed = Some(typed);
-            self.stop_text_plus_text();
+            self.stop_text_plus_text(sheet_id);
             return;
         };
         let area = Some(resp.rect);
@@ -85,7 +87,7 @@ impl Workspace {
         }
         self.inspector.text_plus.typed = Some(typed);
         if done {
-            self.stop_text_plus_text();
+            self.stop_text_plus_text(sheet_id);
             return;
         }
         let shown = match changed {
@@ -120,8 +122,10 @@ impl Workspace {
         Some((laid, placed))
     }
 
-    pub(crate) fn type_text_plus_text(&mut self) -> Result<(), String> {
-        let (clip, comp) = self.page_clip().ok_or("No clip on the effects page")?;
+    pub(crate) fn type_text_plus_text(&mut self, sheet_id: &SheetId) -> Result<(), String> {
+        let (clip, comp) = self
+            .page_clip(sheet_id)
+            .ok_or("No clip on the effects page")?;
         let node = (self.color.nodes().iter().rev())
             .find(|n| text_of(&comp, n).is_some())
             .cloned()
@@ -129,7 +133,7 @@ impl Workspace {
         let open = (self.inspector.text_plus.typed.as_ref())
             .filter(|t| t.clip == clip.id && t.node == node)
             .map(|t| t.text.clone());
-        self.stop_text_plus_text();
+        self.stop_text_plus_text(sheet_id);
         self.inspector
             .start_text_plus_text(&clip, &comp, &node, None);
         if let (Some(text), Some(t)) = (open, self.inspector.text_plus.typed.as_mut()) {
@@ -138,19 +142,19 @@ impl Workspace {
         Ok(())
     }
 
-    pub(crate) fn stop_text_plus_text(&mut self) {
+    pub(crate) fn stop_text_plus_text(&mut self, sheet_id: &SheetId) {
         let Some(typed) = self.inspector.text_plus.typed.take() else {
             return;
         };
         let stored = self
             .project()
-            .and_then(|p| p.clip(typed.clip))
+            .and_then(|p| p.clip(sheet_id, typed.clip))
             .and_then(|c| c.picture.as_ref()?.composition.as_ref())
             .and_then(|c| text_of(c, &typed.node));
         let Some(mut last) = stored.map(|t| t.text) else {
             return;
         };
-        let frame = self.page_at();
+        let frame = self.page_at(sheet_id);
         for text in typed.typing.passed().into_iter().chain([typed.text]) {
             let text = rich::plain(&text);
             if text == last {

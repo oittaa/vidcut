@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use vidcut_commands::Page;
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::grade_keys::{Dissolve, LAST_PROFILE};
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{Clip, Grade, GradeKeyKind, GradeNode, InputSizing, Project};
 use vidcut_project::shortcuts::Action;
 
@@ -142,10 +143,10 @@ struct Span {
 }
 
 impl Span {
-    fn of(p: &Project, of: &GradeOf) -> Option<Self> {
+    fn of(p: &Project, sheet_id: &SheetId, of: &GradeOf) -> Option<Self> {
         match of.clip() {
             Some(id) => {
-                let c = p.clip(id)?;
+                let c = p.clip(sheet_id, id)?;
                 let sizing = (c.picture.as_ref())
                     .and_then(|x| x.input_sizing.clone())
                     .filter(|_| matches!(of, GradeOf::Clip(..)));
@@ -157,7 +158,7 @@ impl Span {
                 })
             }
             None => Some(Self {
-                hi: p.end().max(1) as f64,
+                hi: p.end(sheet_id).max(1) as f64,
                 ..Self::default()
             }),
         }
@@ -343,22 +344,26 @@ fn curve(ui: &mut Ui, start: u8, end: u8) {
 }
 
 impl Workspace {
-    fn no_grade(&self) -> &'static str {
-        match self.shown_level() {
+    fn no_grade(&self, sheet_id: &SheetId) -> &'static str {
+        match self.shown_level(sheet_id) {
             GradeLevel::Timeline => "Open a timeline",
             _ => "Move the playhead over a clip",
         }
     }
 
-    pub(crate) fn grade_key_cmd_why(&self, cmd: KeyCmd) -> Option<&'static str> {
-        let Some((of, _, g)) = self.grade_shown() else {
-            return Some(self.no_grade());
+    pub(crate) fn grade_key_cmd_why(
+        &self,
+        sheet_id: &SheetId,
+        cmd: KeyCmd,
+    ) -> Option<&'static str> {
+        let Some((of, _, g)) = self.grade_shown(sheet_id) else {
+            return Some(self.no_grade(sheet_id));
         };
         if matches!(of, GradeOf::Group(..)) {
             return Some("A group grade has no keyframes");
         }
-        let Some(span) = self.project().and_then(|p| Span::of(p, &of)) else {
-            return Some(self.no_grade());
+        let Some(span) = self.project().and_then(|p| Span::of(p, sheet_id, &of)) else {
+            return Some(self.no_grade(sheet_id));
         };
         let play = self.snap.timeline.position as f64;
         let mut frames = g.key_frames();
@@ -373,12 +378,12 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn grade_key_times(&self) -> Option<Vec<i64>> {
+    pub(crate) fn grade_key_times(&self, sheet_id: &SheetId) -> Option<Vec<i64>> {
         if self.desk.page != Page::Color {
             return None;
         }
-        let (of, _, g) = self.grade_shown()?;
-        let span = Span::of(self.project()?, &of)?;
+        let (of, _, g) = self.grade_shown(sheet_id)?;
+        let span = Span::of(self.project()?, sheet_id, &of)?;
         let mut times: Vec<i64> = (g.key_frames().into_iter())
             .chain(sizing_frames(span.sizing()))
             .map(|f| span.time(f).round())
@@ -390,14 +395,14 @@ impl Workspace {
         Some(times)
     }
 
-    pub(crate) fn grade_key_cmd(&mut self, cmd: KeyCmd) {
-        if self.grade_key_cmd_why(cmd).is_some() {
+    pub(crate) fn grade_key_cmd(&mut self, sheet_id: &SheetId, cmd: KeyCmd) {
+        if self.grade_key_cmd_why(sheet_id, cmd).is_some() {
             return;
         }
-        let Some((of, _, g)) = self.grade_shown() else {
+        let Some((of, _, g)) = self.grade_shown(sheet_id) else {
             return;
         };
-        let Some(span) = self.project().and_then(|p| Span::of(p, &of)) else {
+        let Some(span) = self.project().and_then(|p| Span::of(p, sheet_id, &of)) else {
             return;
         };
         let mut frames = g.key_frames();
@@ -406,7 +411,7 @@ impl Workspace {
         frames.dedup();
         let play = self.snap.timeline.position as f64;
         let chosen: Vec<i64> = match cmd {
-            KeyCmd::Add => return self.add_grade_key(GradeKeyKind::Dynamic),
+            KeyCmd::Add => return self.add_grade_key(sheet_id, GradeKeyKind::Dynamic),
             KeyCmd::Delete => (frames.into_iter())
                 .filter(|f| span.time(*f).round() == play)
                 .collect(),
@@ -419,18 +424,18 @@ impl Workspace {
         self.color.grade_keys.forget();
     }
 
-    pub(super) fn add_grade_key(&mut self, kind: GradeKeyKind) {
-        if self.grade_key_cmd_why(KeyCmd::Add).is_some() {
+    pub(super) fn add_grade_key(&mut self, sheet_id: &SheetId, kind: GradeKeyKind) {
+        if self.grade_key_cmd_why(sheet_id, KeyCmd::Add).is_some() {
             return;
         }
-        let Some((of, _, g)) = self.grade_shown() else {
+        let Some((of, _, g)) = self.grade_shown(sheet_id) else {
             return;
         };
-        self.settle_grade(&of, &g);
+        self.settle_grade(sheet_id, &of, &g);
         let Ok(node) = self.color.grade_key_node(&of, &g) else {
             return;
         };
-        let Some(span) = self.project().and_then(|p| Span::of(p, &of)) else {
+        let Some(span) = self.project().and_then(|p| Span::of(p, sheet_id, &of)) else {
             return;
         };
         let at = self.snap.timeline.position;
@@ -440,11 +445,11 @@ impl Workspace {
         self.send_all(commands, "Add Keyframe");
     }
 
-    pub(crate) fn static_key_item(&mut self, ui: &mut Ui) {
+    pub(crate) fn static_key_item(&mut self, sheet_id: &SheetId, ui: &mut Ui) {
         if self.desk.page != Page::Color {
             return;
         }
-        let why = self.grade_key_cmd_why(KeyCmd::Add);
+        let why = self.grade_key_cmd_why(sheet_id, KeyCmd::Add);
         let mut button = egui::Button::new("Make Static Keyframe");
         if let Some(key) = self.snap.bindings.first(Action::AddStaticKeyframe) {
             button = button.shortcut_text(key);
@@ -455,23 +460,23 @@ impl Workspace {
             None => r,
         };
         if r.clicked() {
-            self.add_grade_key(GradeKeyKind::Static);
+            self.add_grade_key(sheet_id, GradeKeyKind::Static);
             ui.close();
         }
     }
 
-    pub(super) fn grade_keys_panel(&mut self, ui: &mut Ui) {
-        self.dynamics_window(ui.ctx());
-        let Some((of, _, g)) = self.grade_shown() else {
+    pub(super) fn grade_keys_panel(&mut self, sheet_id: &SheetId, ui: &mut Ui) {
+        self.dynamics_window(sheet_id, ui.ctx());
+        let Some((of, _, g)) = self.grade_shown(sheet_id) else {
             ui.strong("Keyframes");
             return;
         };
-        self.settle_grade(&of, &g);
+        self.settle_grade(sheet_id, &of, &g);
         if matches!(of, GradeOf::Group(..)) {
             ui.add_enabled_ui(false, |ui| ui.strong("Keyframes"));
             return;
         }
-        let Some(span) = self.project().and_then(|p| Span::of(p, &of)) else {
+        let Some(span) = self.project().and_then(|p| Span::of(p, sheet_id, &of)) else {
             return;
         };
         let mut mode = self.color.grade_keys.mode;
@@ -834,7 +839,7 @@ impl Workspace {
         self.send(method, target(of, more));
     }
 
-    fn dynamics_window(&mut self, ctx: &egui::Context) {
+    fn dynamics_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let Some(mut d) = self.color.grade_keys.dynamics.take() else {
             return;
         };
@@ -857,8 +862,8 @@ impl Workspace {
         });
         if ok {
             let more = json!({ "start": d.start, "end": d.end });
-            let shown = self.grade_shown().filter(|(of, ..)| *of == d.of);
-            let span = self.project().and_then(|p| Span::of(p, &d.of));
+            let shown = self.grade_shown(sheet_id).filter(|(of, ..)| *of == d.of);
+            let span = self.project().and_then(|p| Span::of(p, sheet_id, &d.of));
             if let (Some((of, _, g)), Some(span)) = (shown, span) {
                 let set = ("grade.keys.set", d.key.node);
                 let frames = [d.key.frame];

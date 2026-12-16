@@ -1,6 +1,7 @@
 use eframe::egui;
 use egui_phosphor::regular::CHECK;
 use serde_json::json;
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{Clip, ClipId, GradeVersion, Project, VersionKind};
 
 use crate::dialog;
@@ -156,10 +157,11 @@ fn kind_items(ui: &mut egui::Ui, l: &Listed, kind: VersionKind, act: &mut Option
 pub(crate) fn version_items(
     ui: &mut egui::Ui,
     p: &Project,
+    sheet_id: &SheetId,
     (clip, clip_mode): (ClipId, bool),
     act: &mut Option<VersionAct>,
 ) {
-    let Some(c) = p.clip(clip) else {
+    let Some(c) = p.clip(sheet_id, clip) else {
         return;
     };
     let l = listed(p, c);
@@ -187,11 +189,16 @@ pub(crate) fn version_items(
 }
 
 impl Workspace {
-    pub(crate) fn version_act(&mut self, act: VersionAct, (clip, clips): (ClipId, Vec<ClipId>)) {
+    pub(crate) fn version_act(
+        &mut self,
+        sheet_id: &SheetId,
+        act: VersionAct,
+        (clip, clips): (ClipId, Vec<ClipId>),
+    ) {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let Some(c) = p.clip(clip) else {
+        let Some(c) = p.clip(sheet_id, clip) else {
             return;
         };
         let l = listed(&p, c);
@@ -354,7 +361,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn grade_version_menu(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn grade_version_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         use vidcut_project::shortcuts::Action;
         for (action, text) in [
             (Action::GradeVersionPrevious, "Previous Version"),
@@ -365,15 +372,21 @@ impl Workspace {
             let key = self.snap.bindings.first(action).unwrap_or_default();
             let button = egui::Button::new(text).shortcut_text(key);
             if ui.add(button).clicked() {
-                self.grade_version_key(action);
+                self.grade_version_key(sheet_id, action);
                 ui.close();
             }
         }
     }
 
-    pub(super) fn grade_version_key(&mut self, action: vidcut_project::shortcuts::Action) {
+    pub(super) fn grade_version_key(
+        &mut self,
+        sheet_id: &SheetId,
+        action: vidcut_project::shortcuts::Action,
+    ) {
         use vidcut_project::shortcuts::Action;
-        if let Some(group) = (self.shown_level().group()).and_then(|_| self.color_group()) {
+        if let Some(group) =
+            (self.shown_level(sheet_id).group()).and_then(|_| self.color_group(sheet_id))
+        {
             match action {
                 Action::GradeVersionPrevious => {
                     self.send("color_group.version.previous", json!({ "group": group }));

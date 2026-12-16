@@ -19,7 +19,7 @@ fn use_proxies_does_not_change_the_export_plan() {
     f.ok(req("proxy.generate", json!({"media": "m1"})));
     f.ok(req("project.set", json!({"use_proxies": true})));
     f.append("m1", 0, 25);
-    let plan = flatten(f.editor.project(), 0, 25).unwrap();
+    let plan = flatten(f.editor.project(), &f.sheet(), 0, 25).unwrap();
     match &plan.video[0] {
         VideoPiece::Source {
             path,
@@ -107,7 +107,7 @@ fn use_proxies_replaces_video_even_when_project_use_proxies_is_off() {
     let mut f = Fixture::new(&[(4.0, true)]);
     f.ok(req("proxy.generate", json!({"media": "m1"})));
     f.append("m1", 0, 25);
-    let mut plan = flatten(f.editor.project(), 0, 25).unwrap();
+    let mut plan = flatten(f.editor.project(), &f.sheet(), 0, 25).unwrap();
     let used = vidcut_plan::preview::use_proxies(
         &mut plan,
         f.editor.project(),
@@ -138,7 +138,7 @@ fn use_proxies_keeps_original_when_proxy_file_is_missing() {
     let mut f = Fixture::new(&[(4.0, true)]);
     f.ok(req("proxy.generate", json!({"media": "m1"})));
     f.append("m1", 0, 25);
-    let mut plan = flatten(f.editor.project(), 0, 25).unwrap();
+    let mut plan = flatten(f.editor.project(), &f.sheet(), 0, 25).unwrap();
     let used = vidcut_plan::preview::use_proxies(
         &mut plan,
         f.editor.project(),
@@ -160,7 +160,7 @@ fn use_proxies_skips_stale_proxy() {
     f.append("m1", 0, 25);
     let mut p = f.editor.project().clone();
     p.media.get_mut("m1").unwrap().size += 1;
-    let mut plan = flatten(&p, 0, 25).unwrap();
+    let mut plan = flatten(&p, &p.open_sheet(), 0, 25).unwrap();
     let used = vidcut_plan::preview::use_proxies(
         &mut plan,
         &p,
@@ -181,7 +181,7 @@ fn use_proxies_replaces_sources_inside_compound_clip() {
     f.ok(req("proxy.generate", json!({"media": "m1"})));
     let c = f.append("m1", 0, 25);
     f.ok(req("edit.compound", json!({"clips": [c]})));
-    let mut plan = flatten(f.editor.project(), 0, 25).unwrap();
+    let mut plan = flatten(f.editor.project(), &f.sheet(), 0, 25).unwrap();
     let used = vidcut_plan::preview::use_proxies(
         &mut plan,
         f.editor.project(),

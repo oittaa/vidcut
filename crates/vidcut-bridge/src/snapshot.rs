@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::Hash;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use vidcut_project::model::SheetId;
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -683,9 +684,10 @@ impl Snapshot {
         }
     }
 
-    pub fn timecode_view(&self) -> TimecodeView<'_> {
+    pub fn timecode_view(&self, sheet_id: &SheetId) -> TimecodeView<'_> {
         let playhead = self.active().position;
         let mut view = timecode_view(
+            sheet_id,
             self.project(),
             self.viewer,
             playhead,
@@ -704,8 +706,8 @@ impl Snapshot {
         view
     }
 
-    pub fn timecode_text(&self) -> String {
-        format_timecode_field(&self.timecode_view()).unwrap_or_else(|| "-".into())
+    pub fn timecode_text(&self, sheet_id: &SheetId) -> String {
+        format_timecode_field(&self.timecode_view(sheet_id)).unwrap_or_else(|| "-".into())
     }
 }
 
@@ -765,7 +767,7 @@ fn source_frame_at(
         }
         ViewerMode::Timeline => {
             let p = project?;
-            let c = p.shown_clip(playhead)?;
+            let c = p.shown_clip(&p.open_sheet(), playhead)?;
             Some(FileClock::of(p, c).frame(c.content_at(playhead)))
         }
     }
@@ -790,7 +792,9 @@ pub struct TimecodeView<'a> {
     pub clock: Option<FileClock>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn timecode_view<'a>(
+    sheet_id: &SheetId,
     project: Option<&'a Project>,
     viewer: ViewerMode,
     playhead: i64,
@@ -805,7 +809,7 @@ pub fn timecode_view<'a>(
         None => (Rational::new(30, 1).expect("valid"), false, 0),
     };
     let clip = match viewer {
-        ViewerMode::Timeline => project.and_then(|p| p.shown_clip(playhead)),
+        ViewerMode::Timeline => project.and_then(|p| p.shown_clip(sheet_id, playhead)),
         ViewerMode::SourceClip | ViewerMode::SourceTape | ViewerMode::MultiSource => None,
     };
     let media = match viewer {

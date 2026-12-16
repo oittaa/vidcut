@@ -1,3 +1,4 @@
+use crate::model::SheetId;
 use std::collections::HashSet;
 
 use crate::lookup::linked;
@@ -5,20 +6,20 @@ use crate::model::{ClipId, Compound, Played, Project, TrackClip};
 use crate::nesting::length;
 use crate::time::rescale;
 
-pub fn nestable(p: &Project, ids: &[ClipId]) -> HashSet<ClipId> {
-    linked::with_ties(p, ids)
+pub fn nestable(p: &Project, sheet_id: &SheetId, ids: &[ClipId]) -> HashSet<ClipId> {
+    linked::with_ties(p, sheet_id, ids)
         .into_iter()
         .filter(|&id| {
-            p.find_clip(id)
-                .is_some_and(|(ti, _)| !p.tracks().at(ti).locked)
+            p.find_clip(sheet_id, id)
+                .is_some_and(|(ti, _)| !p.tracks(sheet_id).at(ti).locked)
         })
         .collect()
 }
 
-pub fn marked<'a>(p: &Project, k: impl Into<Played<'a>>) -> (i64, i64) {
+pub fn marked<'a>(p: &Project, sheet_id: &SheetId, k: impl Into<Played<'a>>) -> (i64, i64) {
     let k = k.into();
     let marks = k.contents().marks;
-    let len = length(p, k);
+    let len = length(p, sheet_id, k);
     (
         marks.mark_in.unwrap_or(0).min(len),
         marks.mark_out.unwrap_or(len).min(len),

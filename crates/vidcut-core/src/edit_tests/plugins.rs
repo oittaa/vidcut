@@ -16,7 +16,7 @@ fn audio_fixture() -> (Project, ClipId) {
     let mut f = Fixture::new(&[(4.0, true)]);
     let _ = f.append("m1", 0, 48);
     let p = f.editor.project().clone();
-    let id = p.track("A1").unwrap().clips[0].id;
+    let id = p.track(&p.open_sheet(), "A1").unwrap().clips[0].id;
     (p, id)
 }
 
@@ -56,15 +56,23 @@ fn add_clip_plugin_resolves_name_and_id_into_sequential_slots() {
     let cat = sample_catalog();
     let lim = resolve(&cat, "LoudMax", None, None).unwrap();
     let eq = resolve(&cat, "org.example.eq", None, None).unwrap();
+    let p_sheet = &p.open_sheet();
     assert_eq!(
-        add(&mut p, &[cid], &lim, None).unwrap(),
+        add(&mut p, p_sheet, &[cid], &lim, None).unwrap(),
         json!([{"clip": cid, "plugin": 0}])
     );
+    let p_sheet = &p.open_sheet();
     assert_eq!(
-        add(&mut p, &[cid], &eq, None).unwrap(),
+        add(&mut p, p_sheet, &[cid], &eq, None).unwrap(),
         json!([{"clip": cid, "plugin": 1}])
     );
-    let list = &p.clip(cid).unwrap().audio.as_ref().unwrap().plugins;
+    let list = &p
+        .clip(&p.open_sheet(), cid)
+        .unwrap()
+        .audio
+        .as_ref()
+        .unwrap()
+        .plugins;
     assert_eq!(list.len(), 2);
     assert_eq!(list[0].name, "LoudMax");
     assert_eq!(list[1].name, "Clean EQ");
@@ -76,10 +84,14 @@ fn set_and_shift_clip_plugin_updates_params_state_and_order() {
     let cat = sample_catalog();
     let lim = resolve(&cat, "LoudMax", None, None).unwrap();
     let eq = resolve(&cat, "org.example.eq", None, None).unwrap();
-    add(&mut p, &[cid], &lim, None).unwrap();
-    add(&mut p, &[cid], &eq, None).unwrap();
+    let p_sheet = &p.open_sheet();
+    add(&mut p, p_sheet, &[cid], &lim, None).unwrap();
+    let p_sheet = &p.open_sheet();
+    add(&mut p, p_sheet, &[cid], &eq, None).unwrap();
+    let p_sheet = &p.open_sheet();
     set(
         &mut p,
+        p_sheet,
         cid,
         0,
         &AudioPluginSet {
@@ -89,8 +101,15 @@ fn set_and_shift_clip_plugin_updates_params_state_and_order() {
         },
     )
     .unwrap();
-    shift(&mut p, cid, 1, 0).unwrap();
-    let list = &p.clip(cid).unwrap().audio.as_ref().unwrap().plugins;
+    let p_sheet = &p.open_sheet();
+    shift(&mut p, p_sheet, cid, 1, 0).unwrap();
+    let list = &p
+        .clip(&p.open_sheet(), cid)
+        .unwrap()
+        .audio
+        .as_ref()
+        .unwrap()
+        .plugins;
     assert_eq!(list[0].name, "Clean EQ");
     assert_eq!(list[1].name, "LoudMax");
     assert_eq!(list[1].params.get(&0), Some(&0.75));
@@ -103,10 +122,14 @@ fn render_flatten_omits_bypassed_clip_plugins_and_keeps_active_ones() {
     let cat = sample_catalog();
     let lim = resolve(&cat, "LoudMax", None, None).unwrap();
     let eq = resolve(&cat, "org.example.eq", None, None).unwrap();
-    add(&mut p, &[cid], &eq, None).unwrap();
-    add(&mut p, &[cid], &lim, None).unwrap();
+    let p_sheet = &p.open_sheet();
+    add(&mut p, p_sheet, &[cid], &eq, None).unwrap();
+    let p_sheet = &p.open_sheet();
+    add(&mut p, p_sheet, &[cid], &lim, None).unwrap();
+    let p_sheet = &p.open_sheet();
     set(
         &mut p,
+        p_sheet,
         cid,
         0,
         &AudioPluginSet {
@@ -115,8 +138,10 @@ fn render_flatten_omits_bypassed_clip_plugins_and_keeps_active_ones() {
         },
     )
     .unwrap();
+    let p_sheet = &p.open_sheet();
     set(
         &mut p,
+        p_sheet,
         cid,
         1,
         &AudioPluginSet {
@@ -125,7 +150,7 @@ fn render_flatten_omits_bypassed_clip_plugins_and_keeps_active_ones() {
         },
     )
     .unwrap();
-    let plan = render::flatten(&p, 0, 48).unwrap();
+    let plan = render::flatten(&p, &p.open_sheet(), 0, 48).unwrap();
     let AudioPiece::Source { plugins, .. } = &plan.audio[0][0] else {
         panic!("expected audio source piece");
     };
@@ -139,9 +164,12 @@ fn reset_and_remove_clip_plugin_clears_state_and_removes_slot() {
     let (mut p, cid) = audio_fixture();
     let cat = sample_catalog();
     let lim = resolve(&cat, "LoudMax", None, None).unwrap();
-    add(&mut p, &[cid], &lim, None).unwrap();
+    let p_sheet = &p.open_sheet();
+    add(&mut p, p_sheet, &[cid], &lim, None).unwrap();
+    let p_sheet = &p.open_sheet();
     set(
         &mut p,
+        p_sheet,
         cid,
         0,
         &AudioPluginSet {
@@ -151,13 +179,21 @@ fn reset_and_remove_clip_plugin_clears_state_and_removes_slot() {
         },
     )
     .unwrap();
-    reset(&mut p, cid, 0).unwrap();
-    let after_reset = &p.clip(cid).unwrap().audio.as_ref().unwrap().plugins[0];
+    let p_sheet = &p.open_sheet();
+    reset(&mut p, p_sheet, cid, 0).unwrap();
+    let after_reset = &p
+        .clip(&p.open_sheet(), cid)
+        .unwrap()
+        .audio
+        .as_ref()
+        .unwrap()
+        .plugins[0];
     assert!(after_reset.params.is_empty());
     assert_eq!(after_reset.state, None);
-    remove(&mut p, cid, 0).unwrap();
+    let p_sheet = &p.open_sheet();
+    remove(&mut p, p_sheet, cid, 0).unwrap();
     assert!(
-        p.clip(cid)
+        p.clip(&p.open_sheet(), cid)
             .unwrap()
             .audio
             .as_ref()
@@ -172,9 +208,12 @@ fn insert_plugin_copies_between_tracks_and_replaces_with_reverb() {
     let (mut p, _) = audio_fixture();
     let cat = sample_catalog();
     let lim = resolve(&cat, "LoudMax", None, None).unwrap();
-    inserts::add_plugin(&mut p, "A1", lim, None).unwrap();
+    let p_sheet = &p.open_sheet();
+    inserts::add_plugin(&mut p, p_sheet, "A1", lim, None).unwrap();
+    let p_sheet = &p.open_sheet();
     inserts::set(
         &mut p,
+        p_sheet,
         "A1",
         1,
         &InsertChange {
@@ -187,14 +226,18 @@ fn insert_plugin_copies_between_tracks_and_replaces_with_reverb() {
         &cat,
     )
     .unwrap();
-    p.tracks_mut().push(Track::new("A2", TrackKind::Audio));
-    inserts::moved(&mut p, "A1", 1, (Some("A2"), None), true).unwrap();
+    p.tracks_mut(&p.open_sheet())
+        .push(Track::new("A2", TrackKind::Audio));
+    let p_sheet = &p.open_sheet();
+    inserts::moved(&mut p, p_sheet, "A1", 1, (Some("A2"), None), true).unwrap();
     assert!(matches!(
-        p.track("A2").unwrap().inserts[0],
+        p.track(&p.open_sheet(), "A2").unwrap().inserts[0],
         Insert::Plugin(ref x) if x.params.get(&0) == Some(&0.5)
     ));
+    let p_sheet = &p.open_sheet();
     inserts::set(
         &mut p,
+        p_sheet,
         "A2",
         1,
         &InsertChange {
@@ -205,7 +248,7 @@ fn insert_plugin_copies_between_tracks_and_replaces_with_reverb() {
     )
     .unwrap();
     assert!(matches!(
-        p.track("A2").unwrap().inserts[0],
+        p.track(&p.open_sheet(), "A2").unwrap().inserts[0],
         Insert::Reverb(_)
     ));
 }
@@ -215,10 +258,14 @@ fn otio_round_trips_clip_and_track_plugins_and_reports_unheard() {
     let (mut p, cid) = audio_fixture();
     let cat = sample_catalog();
     let lim = resolve(&cat, "LoudMax", None, None).unwrap();
-    add(&mut p, &[cid], &lim, None).unwrap();
-    inserts::add_plugin(&mut p, "A1", lim, None).unwrap();
+    let p_sheet = &p.open_sheet();
+    add(&mut p, p_sheet, &[cid], &lim, None).unwrap();
+    let p_sheet = &p.open_sheet();
+    inserts::add_plugin(&mut p, p_sheet, "A1", lim, None).unwrap();
+    let p_sheet = &p.open_sheet();
     inserts::set(
         &mut p,
+        p_sheet,
         "A1",
         1,
         &InsertChange {
@@ -231,13 +278,13 @@ fn otio_round_trips_clip_and_track_plugins_and_reports_unheard() {
         &cat,
     )
     .unwrap();
-    let codes: Vec<&str> = otio::unheard(&p, None)
+    let codes: Vec<&str> = otio::unheard(&p, &p.open_sheet(), None)
         .into_iter()
         .map(|(c, _)| c)
         .collect();
     assert!(codes.contains(&"audio_plugins_kept"));
     assert!(codes.contains(&"track_effects_kept"));
-    let doc = otio::export(&p, "test", None, otio::Locations::Absolute).unwrap();
+    let doc = otio::export(&p, &p.open_sheet(), "test", None, otio::Locations::Absolute).unwrap();
     let imported = otio::import(&doc, None).unwrap();
     let sound = (imported.clips.iter()).find_map(|c| c.clip.audio.as_ref());
     let plugins = &sound.unwrap().plugins;

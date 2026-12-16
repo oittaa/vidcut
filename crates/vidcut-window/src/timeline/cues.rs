@@ -3,6 +3,7 @@ use eframe::egui::{
 };
 use serde_json::{Value, json};
 use vidcut_project::looks::{LookKind, Styled};
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{ClipId, Cue, Place, Project, SubtitleTrack};
 use vidcut_project::shared::SharedVec;
 use vidcut_project::speakers::Speakers;
@@ -166,21 +167,30 @@ fn command(method: &str, params: Value) -> Value {
     json!({ "method": method, "params": params })
 }
 
-fn unlocked(p: &Project, cues: &[String]) -> Vec<String> {
+fn unlocked(p: &Project, sheet_id: &SheetId, cues: &[String]) -> Vec<String> {
     cues.iter()
-        .filter(|q| p.find_cue(q).is_some_and(|(t, _)| !p.subtitles()[t].locked))
+        .filter(|q| {
+            p.find_cue(sheet_id, q)
+                .is_some_and(|(t, _)| !p.subtitles(sheet_id)[t].locked)
+        })
         .cloned()
         .collect()
 }
 
-fn unlocked_clips(p: &Project, clips: &[ClipId], at: Option<i64>) -> Vec<ClipId> {
+fn unlocked_clips(
+    p: &Project,
+    sheet_id: &SheetId,
+    clips: &[ClipId],
+    at: Option<i64>,
+) -> Vec<ClipId> {
     clips
         .iter()
         .copied()
         .filter(|&id| {
-            p.find_clip(id).is_some_and(|(t, c)| {
-                let clip = p.tracks().at(t).clips.at(c);
-                !p.tracks().at(t).locked && at.is_none_or(|at| clip.start < at && at < clip.end())
+            p.find_clip(sheet_id, id).is_some_and(|(t, c)| {
+                let clip = p.tracks(sheet_id).at(t).clips.at(c);
+                !p.tracks(sheet_id).at(t).locked
+                    && at.is_none_or(|at| clip.start < at && at < clip.end())
             })
         })
         .collect()
@@ -290,9 +300,11 @@ pub(super) fn paint_track(
 }
 
 impl Workspace {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn cue_gesture(
         &mut self,
         p: &Project,
+        sheet_id: &SheetId,
         rows: &Rows,
         scale: &Scale,
         press: Pos2,
@@ -300,11 +312,11 @@ impl Workspace {
         additive: bool,
     ) -> Option<Gesture> {
         let row = rows.at(press.y).filter(|r| is_subtitle(&r.track))?;
-        let t = p.subtitle_track(&row.track)?;
+        let t = p.subtitle_track(sheet_id, &row.track)?;
         let under = hit(t, scale, row.rect.rect, press).filter(|_| !t.locked);
         Some(match under {
             Some(CueHit::Edge(cue, edge)) => {
-                let c = p.cue(&cue)?;
+                let c = p.cue(sheet_id, &cue)?;
                 Gesture::CueTrim {
                     from: if edge == Edge::Head { c.start } else { c.end() },
                     cue,
@@ -318,13 +330,17 @@ impl Workspace {
                     self.send("selection.set", json!({ "cues": [id], "clips": [] }));
                     vec![id]
                 };
-                cues.retain(|c| p.cue(c).is_some());
+                cues.retain(|c| p.cue(sheet_id, c).is_some());
                 let start = cues
                     .iter()
-                    .filter_map(|c| p.cue(c))
+                    .filter_map(|c| p.cue(sheet_id, c))
                     .map(|c| c.start)
                     .min()?;
-                let end = cues.iter().filter_map(|c| p.cue(c)).map(Cue::end).max()?;
+                let end = cues
+                    .iter()
+                    .filter_map(|c| p.cue(sheet_id, c))
+                    .map(Cue::end)
+                    .max()?;
                 Gesture::CueMove {
                     cues,
                     from: row.track.clone(),
@@ -348,17 +364,18 @@ impl Workspace {
         &self,
         ui: &egui::Ui,
         p: &Project,
+        sheet_id: &SheetId,
         row: &Row,
         scale: &Scale,
         pos: Pos2,
     ) {
-        let Some(t) = p.subtitle_track(&row.track).filter(|t| !t.locked) else {
+        let Some(t) = p.subtitle_track(sheet_id, &row.track).filter(|t| !t.locked) else {
             return;
         };
         let Some(CueHit::Edge(id, edge)) = hit(t, scale, row.rect.rect, pos) else {
             return;
         };
-        let Some(c) = p.cue(&id) else {
+        let Some(c) = p.cue(sheet_id, &id) else {
             return;
         };
         let (x, side, kind) = match edge {
@@ -385,6 +402,7 @@ impl Workspace {
     pub(super) fn cue_secondary(
         &mut self,
         p: &Project,
+        sheet_id: &SheetId,
         rows: &Rows,
         scale: &Scale,
         pos: Pos2,
@@ -394,7 +412,7 @@ impl Workspace {
             return false;
         };
         let cue = p
-            .subtitle_track(&row.track)
+            .subtitle_track(sheet_id, &row.track)
             .and_then(|t| hit(t, scale, row.rect.rect, pos))
             .map(|h| h.cue().to_string());
         if let Some(id) = &cue {
@@ -414,19 +432,30 @@ impl Workspace {
         true
     }
 
-    pub(super) fn cue_menus(&mut self, resp: &egui::Response, p: &Project, upper: bool) {
+    pub(super) fn cue_menus(
+        &mut self,
+        resp: &egui::Response,
+        p: &Project,
+        sheet_id: &SheetId,
+        upper: bool,
+    ) {
         let Some(m) = self.timeline.cue_menu.clone().filter(|m| m.upper == upper) else {
             return;
         };
-        if resp.context_menu(|ui| self.cue_menu(ui, p, &m)).is_none() {
+        if resp
+            .context_menu(|ui| self.cue_menu(ui, p, sheet_id, &m))
+            .is_none()
+        {
             self.timeline.cue_menu = None;
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn cue_click(
         &mut self,
         resp: &egui::Response,
         p: &Project,
+        sheet_id: &SheetId,
         (rows, scale): (&Rows, &Scale),
         pos: Pos2,
         upper: bool,
@@ -436,12 +465,12 @@ impl Workspace {
             return false;
         };
         let under = p
-            .subtitle_track(&row.track)
+            .subtitle_track(sheet_id, &row.track)
             .and_then(|t| hit(t, scale, row.rect.rect, pos))
             .map(|h| h.cue().to_string());
         if resp.double_clicked() || resp.triple_clicked() {
             if let Some(id) = under {
-                self.open_cue(&id);
+                self.open_cue(sheet_id, &id);
             }
             return true;
         }
@@ -452,7 +481,7 @@ impl Workspace {
         self.timeline.transition = None;
         self.timeline.set_edit(None);
         match under {
-            Some(id) => self.click_cue(&id, mods, p),
+            Some(id) => self.click_cue(&id, mods, p, sheet_id),
             None => {
                 if !mods.command {
                     self.send("selection.set", json!({ "clips": [], "cues": [] }));
@@ -460,7 +489,7 @@ impl Workspace {
                 if upper {
                     self.seek(
                         crate::bridge::PlayerId::Timeline,
-                        scale.under(pos.x).clamp(0, p.end()),
+                        scale.under(pos.x).clamp(0, p.end(sheet_id)),
                         false,
                     );
                 }
@@ -469,7 +498,7 @@ impl Workspace {
         true
     }
 
-    fn click_cue(&mut self, id: &str, mods: egui::Modifiers, p: &Project) {
+    fn click_cue(&mut self, id: &str, mods: egui::Modifiers, p: &Project, sheet_id: &SheetId) {
         let mut sel = self.snap.selection.cues.to_vec();
         if mods.command {
             match sel.iter().position(|c| c == id) {
@@ -483,10 +512,11 @@ impl Workspace {
         }
         if mods.shift
             && let Some(last) = sel.last()
-            && let (Some((ta, a)), Some((tb, b))) = (p.find_cue(last), p.find_cue(id))
+            && let (Some((ta, a)), Some((tb, b))) =
+                (p.find_cue(sheet_id, last), p.find_cue(sheet_id, id))
             && ta == tb
         {
-            sel = p.subtitles()[ta].cues[a.min(b)..=a.max(b)]
+            sel = p.subtitles(sheet_id)[ta].cues[a.min(b)..=a.max(b)]
                 .iter()
                 .map(|c| c.id.clone())
                 .collect();
@@ -496,10 +526,10 @@ impl Workspace {
         self.send("selection.set", json!({ "cues": sel, "clips": [] }));
     }
 
-    fn cue_menu(&mut self, ui: &mut egui::Ui, p: &Project, m: &CueMenu) {
+    fn cue_menu(&mut self, ui: &mut egui::Ui, p: &Project, sheet_id: &SheetId, m: &CueMenu) {
         let at = self.snap.timeline.position;
         if let Some(id) = &m.cue
-            && let Some(c) = p.cue(id)
+            && let Some(c) = p.cue(sheet_id, id)
         {
             let cues = if self.snap.selection.cues.contains(id) {
                 self.snap.selection.cues.to_vec()
@@ -507,7 +537,7 @@ impl Workspace {
                 vec![id.clone()]
             };
             if ui.button("Edit Subtitle…").clicked() {
-                self.open_cue(id);
+                self.open_cue(sheet_id, id);
                 ui.close();
             }
             ui.menu_button("Position", |ui| {
@@ -518,7 +548,7 @@ impl Workspace {
                 ] {
                     if ui.radio(c.place == place, label).clicked() {
                         self.send_all(
-                            unlocked(p, &cues)
+                            unlocked(p, sheet_id, &cues)
                                 .iter()
                                 .map(|q| {
                                     command("subtitles.set", json!({ "cue": q, "place": place }))
@@ -544,15 +574,17 @@ impl Workspace {
                 )
                 .clicked()
             {
-                self.split_at_playhead();
+                self.split_at_playhead(sheet_id);
                 ui.close();
             }
             if !inside {
                 super::super::dialog::why(ui, "the playhead isn't inside it");
             }
-            let track = p.find_cue(id).map(|(t, _)| t);
-            let joinable =
-                cues.len() > 1 && cues.iter().all(|q| p.find_cue(q).map(|(t, _)| t) == track);
+            let track = p.find_cue(sheet_id, id).map(|(t, _)| t);
+            let joinable = cues.len() > 1
+                && cues
+                    .iter()
+                    .all(|q| p.find_cue(sheet_id, q).map(|(t, _)| t) == track);
             let join = ui.add_enabled(joinable, egui::Button::new("Join Subtitles"));
             if !joinable {
                 super::super::dialog::why(ui, "select two or more on one track");
@@ -565,21 +597,21 @@ impl Workspace {
                 .button(bindings.named("Delete", Action::Delete))
                 .clicked()
             {
-                self.delete_key(false, false);
+                self.delete_key(sheet_id, false, false);
                 ui.close();
             }
             ui.separator();
         }
-        self.subtitle_track_items(ui, &m.track);
+        self.subtitle_track_items(sheet_id, ui, &m.track);
     }
 
-    fn subtitle_track_items(&mut self, ui: &mut egui::Ui, track: &str) {
+    fn subtitle_track_items(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, track: &str) {
         if ui.button("Add Subtitle").clicked() {
-            self.add_subtitle(ui.ctx(), Some(track));
+            self.add_subtitle(sheet_id, ui.ctx(), Some(track));
             ui.close();
         }
         if ui.button("Export Subtitle…").clicked() {
-            self.export_subtitle(ui.ctx(), Some(track));
+            self.export_subtitle(sheet_id, ui.ctx(), Some(track));
             ui.close();
         }
         if ui.button("Re-time to Speech…").clicked() {
@@ -592,7 +624,7 @@ impl Workspace {
         }
         let style = self
             .project()
-            .and_then(|p| p.subtitle_track(track))
+            .and_then(|p| p.subtitle_track(sheet_id, track))
             .map(|t| t.style.clone());
         let looks = self.inspector.looks(LookKind::Subtitles).to_vec();
         ui.menu_button("Apply Look", |ui| {
@@ -623,13 +655,13 @@ impl Workspace {
         }
     }
 
-    fn send_batch(&self, p: &Project, commands: Vec<Value>) {
+    fn send_batch(&self, p: &Project, sheet_id: &SheetId, commands: Vec<Value>) {
         let names: Vec<String> = commands
             .iter()
             .enumerate()
             .map(|(i, c)| {
                 let method = c["method"].as_str().unwrap_or_default();
-                let name = bridge::ask().label(method, &c["params"], p);
+                let name = bridge::ask().label(method, &c["params"], p, sheet_id);
                 match (i, name.chars().next()) {
                     (0, _) | (_, None) => name,
                     (_, Some(first)) => first.to_lowercase().chain(name.chars().skip(1)).collect(),
@@ -643,18 +675,18 @@ impl Workspace {
         self.send_all(commands, &label);
     }
 
-    pub(crate) fn delete_selected(&self, lift: bool, across: bool) {
+    pub(crate) fn delete_selected(&self, sheet_id: &SheetId, lift: bool, across: bool) {
         let Some(p) = self.project() else {
             return;
         };
         let selection = &self.snap.selection;
-        let cues = unlocked(p, &selection.cues);
+        let cues = unlocked(p, sheet_id, &selection.cues);
         let (cues, clips) = if selection.clips.is_empty() {
             (selection.cues.to_vec(), Vec::new())
         } else if cues.is_empty() {
             (Vec::new(), selection.clips.to_vec())
         } else {
-            (cues, unlocked_clips(p, &selection.clips, None))
+            (cues, unlocked_clips(p, sheet_id, &selection.clips, None))
         };
         let mut commands = Vec::new();
         if !cues.is_empty() {
@@ -666,19 +698,24 @@ impl Workspace {
                 json!({ "clips": clips, "lift": lift, "across": across }),
             ));
         }
-        self.send_batch(p, commands);
+        self.send_batch(p, sheet_id, commands);
     }
 
-    pub(crate) fn add_subtitle(&mut self, ctx: &egui::Context, track: Option<&str>) {
+    pub(crate) fn add_subtitle(
+        &mut self,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+        track: Option<&str>,
+    ) {
         let at = self.snap.timeline.position;
-        let Some(batch) = self.project().map(|p| new_cue(p, track, at)) else {
+        let Some(batch) = self.project().map(|p| new_cue(p, sheet_id, track, at)) else {
             return;
         };
         self.text
             .add_after(Ask::send(&self.live, ctx, "apply", batch));
     }
 
-    pub(crate) fn split_at_playhead(&self) {
+    pub(crate) fn split_at_playhead(&self, sheet_id: &SheetId) {
         let Some(p) = self.project() else {
             return;
         };
@@ -686,7 +723,10 @@ impl Workspace {
         let selection = &self.snap.selection;
         let under = |cues: &[String]| -> Vec<Value> {
             cues.iter()
-                .filter(|q| p.cue(q).is_some_and(|c| c.start < at && at < c.end()))
+                .filter(|q| {
+                    p.cue(sheet_id, q)
+                        .is_some_and(|c| c.start < at && at < c.end())
+                })
                 .map(|q| command("subtitles.split", json!({ "cue": q, "at": at })))
                 .collect()
         };
@@ -696,15 +736,15 @@ impl Workspace {
         } else if selection.clips.is_empty() {
             under(&selection.cues)
         } else {
-            let cues = under(&unlocked(p, &selection.cues));
-            let clips = unlocked_clips(p, &selection.clips, Some(at));
+            let cues = under(&unlocked(p, sheet_id, &selection.cues));
+            let clips = unlocked_clips(p, sheet_id, &selection.clips, Some(at));
             match (cues.is_empty(), clips.is_empty()) {
                 (true, _) => vec![split(&selection.clips)],
                 (false, true) => cues,
                 (false, false) => std::iter::once(split(&clips)).chain(cues).collect(),
             }
         };
-        self.send_batch(p, commands);
+        self.send_batch(p, sheet_id, commands);
     }
 
     fn track_name_field(&mut self, ui: &mut egui::Ui, t: &SubtitleTrack, field: egui::Id) {
@@ -727,7 +767,13 @@ impl Workspace {
         }
     }
 
-    fn track_name_button(&mut self, ui: &mut egui::Ui, t: &SubtitleTrack, field: egui::Id) {
+    fn track_name_button(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        t: &SubtitleTrack,
+        field: egui::Id,
+    ) {
         let r = ui.add(
             egui::Button::selectable(false, RichText::new(t.display_name()).strong().small())
                 .truncate(),
@@ -737,9 +783,9 @@ impl Workspace {
             ui.memory_mut(|m| m.request_focus(field));
         }
         r.context_menu(|ui| {
-            self.subtitle_track_items(ui, &t.id);
+            self.subtitle_track_items(sheet_id, ui, &t.id);
             if ui.button("Name and Style…").clicked() {
-                self.open_track_dialog(t);
+                self.open_track_dialog(sheet_id, t);
                 ui.close();
             }
             if ui.button("Add Subtitle Track").clicked() {
@@ -766,13 +812,14 @@ impl Workspace {
         rect: Rect,
         t: &SubtitleTrack,
         p: &Project,
+        sheet_id: &SheetId,
     ) {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
         child.set_clip_rect(rect.intersect(child.clip_rect()));
         child.spacing_mut().button_padding.x = 3.0;
         let parts = header_parts(rect);
         super::label_line(&child, parts.label);
-        self.track_label(&mut child, parts.label, &t.id, p, false);
+        self.track_label(&mut child, parts.label, &t.id, p, sheet_id, false);
         let destination = parts.name.with_max_x(parts.name.left() + DESTINATION);
         let label = format!("ST{}", t.id.trim_start_matches('S'));
         let r = child.put(
@@ -803,7 +850,7 @@ impl Workspace {
         {
             self.track_name_field(&mut name, t, field);
         } else {
-            self.track_name_button(&mut name, t, field);
+            self.track_name_button(sheet_id, &mut name, t, field);
         }
         let lock = if t.locked {
             icon::LOCKED

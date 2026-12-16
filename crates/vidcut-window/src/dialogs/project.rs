@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, RichText};
 use serde_json::{Value, json};
@@ -146,7 +147,7 @@ fn colors_name(space: TimelineSpace) -> &'static str {
 }
 
 impl Format {
-    fn of(p: &Project) -> Self {
+    fn of(p: &Project, sheet_id: &SheetId) -> Self {
         let s = &p.settings;
         Self {
             width: s.width,
@@ -158,7 +159,7 @@ impl Format {
             output_colors: s.output_colors,
             scaling: s.scaling,
             resize_filter: s.resize_filter,
-            auto: bridge::ask().auto_colors(p),
+            auto: bridge::ask().auto_colors(p, sheet_id),
             retime: p.settings.retime,
             upscaler: p.settings.upscaler,
             input_lut: p.settings.input_lut.clone(),
@@ -176,7 +177,12 @@ impl Format {
         }
     }
 
-    pub(crate) fn of_timeline(p: &Project, own: TimelineSettings, start_tc: Option<i64>) -> Self {
+    pub(crate) fn of_timeline(
+        p: &Project,
+        sheet_id: &SheetId,
+        own: TimelineSettings,
+        start_tc: Option<i64>,
+    ) -> Self {
         let drop = own.counts_drop_frame();
         let tc = match start_tc {
             Some(tc) => vidcut_project::time::format_timecode(0, own.fps, tc, drop),
@@ -195,7 +201,7 @@ impl Format {
             output_colors: own.output_colors,
             scaling: own.scaling,
             resize_filter: own.resize_filter,
-            ..Self::of(p)
+            ..Self::of(p, sheet_id)
         }
     }
 
@@ -885,16 +891,16 @@ impl Workspace {
         };
     }
 
-    pub(crate) fn open_project_settings(&mut self) {
+    pub(crate) fn open_project_settings(&mut self, sheet_id: &SheetId) {
         if let Some(p) = self.project() {
-            let now = Format::of(p);
+            let now = Format::of(p, sheet_id);
             self.dialogs.project.settings = Some((now.clone(), now));
         }
     }
 
-    pub(crate) fn project_windows(&mut self, ctx: &egui::Context) {
+    pub(crate) fn project_windows(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         self.new_project_window(ctx);
-        self.project_settings_window(ctx);
+        self.project_settings_window(sheet_id, ctx);
         self.open_otio_window(ctx);
     }
 
@@ -971,7 +977,7 @@ impl Workspace {
         }
     }
 
-    fn project_settings_window(&mut self, ctx: &egui::Context) {
+    fn project_settings_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let Some((mut format, was)) = self.dialogs.project.settings.take() else {
             return;
         };
@@ -1035,7 +1041,7 @@ impl Workspace {
             None => {}
         }
         if let Some(changes) = apply {
-            self.send_asking("project.set", changes);
+            self.send_asking(sheet_id, "project.set", changes);
         } else if open && !cancel {
             self.dialogs.project.settings = Some((format, was));
         }

@@ -4,6 +4,7 @@ use crate::theme;
 use eframe::egui;
 use eframe::egui::{Align2, Pos2, Rect, RichText, Sense, pos2, vec2};
 use serde_json::{Value, json};
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{Clip, MarkPart, Project, TrackKind, TrackView};
 
 use super::{
@@ -30,19 +31,19 @@ pub(super) mod icon {
     };
 }
 
-pub(super) fn upper_others(p: &Project) -> f32 {
-    (p.tracks().len().saturating_sub(1) + p.subtitles().len()).min(6) as f32
+pub(super) fn upper_others(p: &Project, sheet_id: &SheetId) -> f32 {
+    (p.tracks(sheet_id).len().saturating_sub(1) + p.subtitles(sheet_id).len()).min(6) as f32
 }
 
-pub(super) fn upper_height(p: &Project, one: bool) -> f32 {
+pub(super) fn upper_height(p: &Project, sheet_id: &SheetId, one: bool) -> f32 {
     match one {
         true => 0.0,
-        false => UPPER_RULER + UPPER_TRACK + UPPER_OTHER * upper_others(p) + 6.0,
+        false => UPPER_RULER + UPPER_TRACK + UPPER_OTHER * upper_others(p, sheet_id) + 6.0,
     }
 }
 
-pub(super) fn tracks_least(p: &Project, one: bool) -> f32 {
-    upper_height(p, one) + LOWER_RULER + 2.0 + LOWER_ROWS[0]
+pub(super) fn tracks_least(p: &Project, sheet_id: &SheetId, one: bool) -> f32 {
+    upper_height(p, sheet_id, one) + LOWER_RULER + 2.0 + LOWER_ROWS[0]
 }
 
 pub(super) fn icon_toggle(ui: &mut egui::Ui, icon: &str, name: &str, on: bool) -> egui::Response {
@@ -127,12 +128,13 @@ pub(super) fn track_title(t: TrackView<'_>) -> String {
 
 pub(super) fn every_track(
     p: &Project,
+    sheet_id: &SheetId,
     kind: Option<TrackKind>,
     field: &str,
     on: bool,
     label: &str,
 ) -> Value {
-    let commands: Vec<Value> = (p.tracks().iter())
+    let commands: Vec<Value> = (p.tracks(sheet_id).iter())
         .filter(|x| kind.is_none_or(|k| x.kind == k))
         .map(|x| {
             let mut params = json!({ "track": x.id });
@@ -238,12 +240,13 @@ pub(super) fn on_badge(c: &Clip, r: &geometry::TrackRect, pos: Pos2, x0: f32) ->
 
 pub(super) fn mark_grab(
     p: &Project,
+    sheet_id: &SheetId,
     ruler: Rect,
     scale: &Scale,
     pos: Pos2,
     preview: Option<&(String, Implied)>,
 ) -> Option<Gesture> {
-    let split = p.marks().audio.is_some();
+    let split = p.marks(sheet_id).audio.is_some();
     let top = match split {
         true => ruler.top(),
         false => ruler.bottom() - MARK_BAND,
@@ -253,7 +256,7 @@ pub(super) fn mark_grab(
         return None;
     }
     let near = |f: i64| (scale.xf(f) - pos.x).abs() <= 5.0;
-    if let Some(k) = p.markers().iter().find(|k| near(k.at)) {
+    if let Some(k) = p.markers(sheet_id).iter().find(|k| near(k.at)) {
         return Some(Gesture::Marker {
             id: k.id.clone(),
             from: k.at,
@@ -263,7 +266,7 @@ pub(super) fn mark_grab(
         true => MarkPart::Audio,
         false => MarkPart::Video,
     });
-    let pair = p.marks().of(part.unwrap_or(MarkPart::Video));
+    let pair = p.marks(sheet_id).of(part.unwrap_or(MarkPart::Video));
     let (is_in, from) = match (pair.mark_in, pair.mark_out) {
         (Some(i), _) if near(i) => (true, i),
         (_, Some(o)) if near(o) => (false, o),

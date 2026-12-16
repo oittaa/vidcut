@@ -1,4 +1,5 @@
 use std::time::Instant;
+use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, RichText, Stroke, vec2};
 use serde_json::json;
@@ -131,7 +132,7 @@ impl Workspace {
         }
         let p = self.project_shared().ok_or("Open a project first")?;
         let clip = (self.effects_clip())
-            .and_then(|id| p.clip(id))
+            .and_then(|id| p.clip(&p.open_sheet(), id))
             .ok_or("There is no clip at the playhead")?;
         let node = (self.color.picked())
             .ok_or("Select a tracker first")?
@@ -376,7 +377,7 @@ impl Workspace {
         }))
     }
 
-    pub(super) fn delete_path_points(&mut self) -> bool {
+    pub(super) fn delete_path_points(&mut self, sheet_id: &SheetId) -> bool {
         if self.color.path_points.is_empty() || self.picked_path().is_none() {
             return false;
         }
@@ -384,7 +385,7 @@ impl Workspace {
         let (Some(pick), Some(p)) = (self.color.path_pick.clone(), self.project_shared()) else {
             return false;
         };
-        let Some(clip) = p.clip(pick.clip) else {
+        let Some(clip) = p.clip(sheet_id, pick.clip) else {
             return false;
         };
         let comp = super::effects_page::stored_composition(clip);
@@ -427,7 +428,7 @@ impl Workspace {
         true
     }
 
-    pub(super) fn path_tools(&mut self, ui: &mut egui::Ui, clip: &Clip) {
+    pub(super) fn path_tools(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, clip: &Clip) {
         if self.color.path_pick_on(clip.id).is_none() {
             return;
         }
@@ -458,7 +459,7 @@ impl Workspace {
             .on_disabled_hover_text("Delete Points")
             .clicked()
         {
-            self.delete_path_points();
+            self.delete_path_points(sheet_id);
         }
     }
 }

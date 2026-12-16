@@ -1,4 +1,5 @@
 use std::time::Instant;
+use vidcut_project::model::SheetId;
 
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Shape, Stroke, StrokeKind,
@@ -464,13 +465,13 @@ fn limiter_column(ui: &mut egui::Ui, d: &mut TrackDynamics) -> bool {
     held
 }
 
-fn stored(p: &Project, id: &str) -> Option<(TrackDynamics, String, bool)> {
+fn stored(p: &Project, sheet_id: &SheetId, id: &str) -> Option<(TrackDynamics, String, bool)> {
     if let Some(b) = p.bus(id) {
         let mut d = b.dynamics.clone().unwrap_or_else(dynamics::first);
         d.expander.on = false;
         return Some((d, b.name.clone(), true));
     }
-    p.track(id).filter(|t| t.has_sound()).map(|t| {
+    p.track(sheet_id, id).filter(|t| t.has_sound()).map(|t| {
         (
             t.dynamics.clone().unwrap_or_else(dynamics::first),
             t.name.clone().unwrap_or_else(|| t.id.clone()),
@@ -489,9 +490,9 @@ fn reset(stored: &TrackDynamics) -> TrackDynamics {
     }
 }
 
-fn sources(p: &Project, id: &str, bus: bool) -> SidechainSources {
+fn sources(p: &Project, sheet_id: &SheetId, id: &str, bus: bool) -> SidechainSources {
     let tracks = p
-        .tracks()
+        .tracks(sheet_id)
         .iter()
         .filter(|t| t.has_sound() && (bus || t.id != id))
         .map(|t| (t.id.clone(), t.name.clone().unwrap_or_else(|| t.id.clone())))
@@ -512,7 +513,9 @@ impl Workspace {
     pub(crate) fn open_track_dynamics(&mut self, id: &str) -> Result<(), String> {
         let p = self.project_shared().ok_or("Open a project first")?;
         if p.bus(id).is_none() {
-            let t = p.track(id).ok_or_else(|| format!("no track or bus {id}"))?;
+            let t = p
+                .track(&p.open_sheet(), id)
+                .ok_or_else(|| format!("no track or bus {id}"))?;
             if !t.has_sound() {
                 return Err(format!("{id} has no sound"));
             }
@@ -592,14 +595,14 @@ impl Workspace {
         out
     }
 
-    pub(crate) fn track_dynamics_window(&mut self, ctx: &egui::Context) {
+    pub(crate) fn track_dynamics_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let Some(id) = self.sound.track_dynamics.open.clone() else {
             return;
         };
         let Some(p) = self.project_shared() else {
             return;
         };
-        let Some((stored, name, bus)) = stored(&p, &id) else {
+        let Some((stored, name, bus)) = stored(&p, sheet_id, &id) else {
             self.sound.track_dynamics = TrackDynamicsUi::default();
             return;
         };
@@ -612,7 +615,7 @@ impl Workspace {
             .as_ref()
             .map_or_else(|| stored.clone(), |d| d.to.clone());
         let mut d = shown.clone();
-        let sources = sources(&p, &id, bus);
+        let sources = sources(&p, sheet_id, &id, bus);
         let users = self.sound.track_dynamics.users.clone();
         let meters = self.live_dynamics_meters(&p, &id, d.sidechain.source.as_deref());
         let mut open = true;

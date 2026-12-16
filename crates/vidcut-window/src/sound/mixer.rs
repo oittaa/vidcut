@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::time::Instant;
 use vidcut_commands::GuiPanel;
+use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Color32, CornerRadius, Rect, RichText, Stroke, StrokeKind, pos2, vec2};
 use serde::{Deserialize, Serialize};
@@ -263,12 +264,12 @@ impl TimelineMeters {
     }
 }
 
-fn timeline_meters(p: &Project, at: i64, waveforms: &Waves) -> TimelineMeters {
+fn timeline_meters(p: &Project, sheet_id: &SheetId, at: i64, waveforms: &Waves) -> TimelineMeters {
     let n = project_channels(p);
-    let any_solo = p.any_solo();
+    let any_solo = p.any_solo(sheet_id);
     let mut audible = Vec::new();
     let tracks = p
-        .tracks()
+        .tracks(sheet_id)
         .iter()
         .map(|t| {
             let raw = track_channels(p, t, at, waveforms);
@@ -284,10 +285,14 @@ fn timeline_meters(p: &Project, at: i64, waveforms: &Waves) -> TimelineMeters {
     TimelineMeters { tracks, mix }
 }
 
-fn heard_meters(p: &Project, levels: &vidcut_project::playback::Levels) -> TimelineMeters {
+fn heard_meters(
+    p: &Project,
+    sheet_id: &SheetId,
+    levels: &vidcut_project::playback::Levels,
+) -> TimelineMeters {
     let n = project_channels(p);
     let tracks = p
-        .tracks()
+        .tracks(sheet_id)
         .iter()
         .map(|t| {
             let heard = levels.tracks.get(&t.id);
@@ -346,7 +351,7 @@ fn held_level(prev: Option<(f32, f32)>, level: f32) -> f32 {
 }
 
 impl Workspace {
-    pub(crate) fn timeline_levels(&self) -> TimelineMeters {
+    pub(crate) fn timeline_levels(&self, sheet_id: &SheetId) -> TimelineMeters {
         let Some(p) = self.project() else {
             return TimelineMeters {
                 tracks: Vec::new(),
@@ -360,14 +365,19 @@ impl Workspace {
             .as_ref()
             .filter(|_| self.snap.viewer == ViewerMode::Timeline && timeline.playing)
         {
-            return heard_meters(p, levels);
+            return heard_meters(p, sheet_id, levels);
         }
         if self.sound.mixer.dragging.is_empty() {
-            return timeline_meters(p, self.snap.timeline.position, &self.snap.waveforms);
+            return timeline_meters(
+                p,
+                sheet_id,
+                self.snap.timeline.position,
+                &self.snap.waveforms,
+            );
         }
         let mut p = p.clone();
         let at = self.snap.timeline.position as f64;
-        for t in p.tracks_mut().heads_mut() {
+        for t in p.tracks_mut(&p.open_sheet()).heads_mut() {
             if let Some(v) = self.sound.mixer.dragging.get(&t.id) {
                 t.volume_db = *v;
             }
@@ -385,10 +395,15 @@ impl Workspace {
                 }
             }
         }
-        timeline_meters(&p, self.snap.timeline.position, &self.snap.waveforms)
+        timeline_meters(
+            &p,
+            &p.open_sheet(),
+            self.snap.timeline.position,
+            &self.snap.waveforms,
+        )
     }
 
-    fn viewer_channels(&self) -> Vec<f32> {
+    fn viewer_channels(&self, sheet_id: &SheetId) -> Vec<f32> {
         let Some(p) = self.project() else {
             return vec![0.0; 2];
         };
@@ -397,7 +412,7 @@ impl Workspace {
             return vec![0.0; n];
         }
         if self.snap.viewer == ViewerMode::Timeline {
-            return self.timeline_levels().mix;
+            return self.timeline_levels(sheet_id).mix;
         }
         if let Some(levels) = self
             .sound
@@ -570,18 +585,18 @@ impl Workspace {
         r
     }
 
-    pub(crate) fn meter_row(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn meter_row(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let meters = self.timeline_levels();
+        let meters = self.timeline_levels(sheet_id);
         let full = ui.available_height();
         let gap = ui.spacing().item_spacing.y;
         let label = ui.text_style_height(&egui::TextStyle::Small) + gap;
         let height = (full - label).max(1.0);
         egui::ScrollArea::horizontal().show(ui, |ui| {
             ui.horizontal_top(|ui| {
-                for t in p.tracks().iter().filter(|t| t.has_sound()) {
+                for t in p.tracks(sheet_id).iter().filter(|t| t.has_sound()) {
                     self.labeled_meter(ui, &t.id, &t.id, &meters.of(&t.id), height);
                 }
                 ui.separator();
@@ -603,7 +618,7 @@ impl Workspace {
         });
     }
 
-    pub(crate) fn mixer_panel(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn mixer_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         profiling::function_scope!();
         let Some(p) = self.project_shared() else {
             return;
@@ -648,7 +663,7 @@ impl Workspace {
         });
         ui.separator();
         let mut order: Vec<String> = p
-            .tracks()
+            .tracks(sheet_id)
             .iter()
             .filter(|t| t.has_sound())
             .map(|t| t.id.clone())
@@ -667,14 +682,14 @@ impl Workspace {
         {
             self.sound.mixer.last_selected = None;
         }
-        let meters = self.timeline_levels();
+        let meters = self.timeline_levels(sheet_id);
         egui::ScrollArea::both().show(ui, |ui| {
             let s = &ui.spacing().scroll;
             let bar = s.bar_inner_margin + s.bar_width + s.bar_outer_margin;
             let line = ui.cursor().top() + ui.available_height() - bar - self.sound.mixer.rows;
             let mut rows = 0.0f32;
             ui.horizontal_top(|ui| {
-                for t in p.tracks().iter() {
+                for t in p.tracks(sheet_id).iter() {
                     if !t.has_sound() {
                         continue;
                     }
@@ -684,16 +699,16 @@ impl Workspace {
                         .find(|(id, _)| id == &t.id)
                         .map(|l| l.1.clone())
                         .unwrap_or_else(|| vec![0.0; project_channels(&p)]);
-                    rows = rows.max(self.strip(ui, &p, t, &level, line, &order));
+                    rows = rows.max(self.strip(ui, &p, sheet_id, t, &level, line, &order));
                     ui.separator();
                 }
                 if p.compound_path.is_empty() {
                     for i in 0..p.buses().len() {
-                        rows = rows.max(self.bus_strip(ui, &p, i, line, &order));
+                        rows = rows.max(self.bus_strip(ui, &p, sheet_id, i, line, &order));
                         ui.separator();
                     }
                     for v in p.vcas() {
-                        rows = rows.max(self.vca_strip(ui, &p, v, line, &order));
+                        rows = rows.max(self.vca_strip(ui, &p, sheet_id, v, line, &order));
                         ui.separator();
                     }
                 }
@@ -719,10 +734,12 @@ impl Workspace {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn strip(
         &mut self,
         ui: &mut egui::Ui,
         p: &Project,
+        sheet_id: &SheetId,
         t: TrackView<'_>,
         level: &[f32],
         line: f32,
@@ -768,7 +785,7 @@ impl Workspace {
                         ui.ctx().request_repaint();
                     }
                 }
-                r.context_menu(|ui| self.strip_menu(ui, t));
+                r.context_menu(|ui| self.strip_menu(sheet_id, ui, t));
                 if p.automation_on() && p.compound_path.is_empty() {
                     let arm = RichText::new("Arm").small();
                     if ui.selectable_label(t.automation_armed, arm).clicked() {
@@ -845,9 +862,9 @@ impl Workspace {
             });
             let on = crate::inspector::isolation::Isolate::Track(t.id.clone());
             let amount = t.voice_isolation.filter(|v| v.on).map(|v| v.amount);
-            self.isolation_controls(ui, on, amount, "Voice Isolation");
+            self.isolation_controls(sheet_id, ui, on, amount, "Voice Isolation");
             self.leveler_controls(ui, t);
-            self.ducking_controls(ui, p, t);
+            self.ducking_controls(ui, p, sheet_id, t);
             let trim_active = t.polarity || t.trim_db != 0.0;
             if ui
                 .selectable_label(trim_active, RichText::new("Input").small())
@@ -877,9 +894,9 @@ impl Workspace {
             }
             self.outputs_row(ui, p, Fader::Track(&t.id), &t.outputs);
             if self.sound.mixer.options.vca {
-                self.vca_row(ui, p, &t.id, t.vca.as_deref());
+                self.vca_row(ui, p, sheet_id, &t.id, t.vca.as_deref());
             }
-            self.strip_sends_row(ui, p, &t.id);
+            self.strip_sends_row(ui, p, sheet_id, &t.id);
             ui.min_rect().bottom() - row.response.rect.bottom()
         })
         .inner
@@ -989,6 +1006,7 @@ impl Workspace {
         &mut self,
         ui: &mut egui::Ui,
         p: &Project,
+        sheet_id: &SheetId,
         i: usize,
         line: f32,
         order: &[String],
@@ -1019,7 +1037,7 @@ impl Workspace {
                     mods.shift,
                 );
             }
-            r.context_menu(|ui| self.bus_strip_menu(ui, b));
+            r.context_menu(|ui| self.bus_strip_menu(sheet_id, ui, b));
             let (number, _) = ui.allocate_exact_size(
                 vec2(
                     ui.available_width(),
@@ -1050,9 +1068,9 @@ impl Workspace {
             }
             self.outputs_row(ui, p, Fader::Bus(&id), &b.outputs);
             if self.sound.mixer.options.vca {
-                self.vca_row(ui, p, &id, b.vca.as_deref());
+                self.vca_row(ui, p, sheet_id, &id, b.vca.as_deref());
             }
-            self.strip_sends_row(ui, p, &id);
+            self.strip_sends_row(ui, p, sheet_id, &id);
             ui.min_rect().bottom() - row.response.rect.bottom()
         })
         .inner
@@ -1084,6 +1102,7 @@ impl Workspace {
         &mut self,
         ui: &mut egui::Ui,
         p: &Project,
+        sheet_id: &SheetId,
         v: &Vca,
         line: f32,
         order: &[String],
@@ -1197,14 +1216,21 @@ impl Workspace {
                 }
             });
             if self.sound.mixer.options.vca {
-                self.vca_row(ui, p, &id, v.vca.as_deref());
+                self.vca_row(ui, p, sheet_id, &id, v.vca.as_deref());
             }
             ui.min_rect().bottom() - row.response.rect.bottom()
         })
         .inner
     }
 
-    fn vca_row(&mut self, ui: &mut egui::Ui, p: &Project, strip: &str, on: Option<&str>) {
+    fn vca_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
+        strip: &str,
+        on: Option<&str>,
+    ) {
         if !p.compound_path.is_empty() {
             return;
         }
@@ -1223,6 +1249,7 @@ impl Workspace {
         if let Some((vca, alt, ctrl_alt)) = chosen {
             let targets = vca_assign_targets(
                 p,
+                sheet_id,
                 strip,
                 &self.sound.mixer.selected,
                 vca.as_deref(),
@@ -1279,11 +1306,17 @@ impl Workspace {
         }
     }
 
-    fn strip_sends_row(&mut self, ui: &mut egui::Ui, p: &Project, owner_id: &str) {
+    fn strip_sends_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
+        owner_id: &str,
+    ) {
         if !p.compound_path.is_empty() {
             return;
         }
-        let Ok(owner) = SendOwner::of(p, owner_id) else {
+        let Ok(owner) = SendOwner::of(p, sheet_id, owner_id) else {
             return;
         };
         let buses = p.buses();
@@ -1455,8 +1488,8 @@ impl Workspace {
         .rect
     }
 
-    pub(crate) fn viewer_meter(&mut self, ui: &mut egui::Ui, rect: Rect) {
-        let level = self.viewer_channels();
+    pub(crate) fn viewer_meter(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, rect: Rect) {
+        let level = self.viewer_channels(sheet_id);
         let held = self.hold_channels("viewer", &level);
         let bar = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - 22.0));
         paint_meters(ui.painter(), bar, &level, &held);
@@ -1560,8 +1593,8 @@ fn vca_menu(
     }
 }
 
-fn strip_current_vca(p: &Project, strip: &str) -> Option<String> {
-    if let Some(t) = p.track(strip) {
+fn strip_current_vca(p: &Project, sheet_id: &SheetId, strip: &str) -> Option<String> {
+    if let Some(t) = p.track(sheet_id, strip) {
         return t.vca.clone();
     }
     let buses = p.buses();
@@ -1573,6 +1606,7 @@ fn strip_current_vca(p: &Project, strip: &str) -> Option<String> {
 
 pub(super) fn vca_assign_targets(
     p: &Project,
+    sheet_id: &SheetId,
     clicked: &str,
     selected: &[String],
     target: Option<&str>,
@@ -1581,7 +1615,7 @@ pub(super) fn vca_assign_targets(
 ) -> Vec<String> {
     let mut candidates: Vec<String> = if ctrl_alt {
         let mut all: Vec<String> = p
-            .tracks()
+            .tracks(sheet_id)
             .iter()
             .filter(|t| t.has_sound())
             .map(|t| t.id.clone())
@@ -1600,7 +1634,7 @@ pub(super) fn vca_assign_targets(
     } else {
         vec![clicked.to_string()]
     };
-    candidates.retain(|id| strip_current_vca(p, id).as_deref() != target);
+    candidates.retain(|id| strip_current_vca(p, sheet_id, id).as_deref() != target);
     let mut sim = p.clone();
     let mut out = Vec::new();
     for id in candidates {
@@ -1995,11 +2029,11 @@ mod tests {
     fn vca_assign_targets_and_commands_cover_plain_alt_and_ctrl_alt() {
         let mut p = Project::new(vidcut_project::model::Settings::default());
         bridge::given(&mut p, json!([{ "method": "timeline.new", "params": {} }]));
-        if p.track("A1").is_none() {
-            p.tracks_mut()
+        if p.track(&p.open_sheet(), "A1").is_none() {
+            p.tracks_mut(&p.open_sheet())
                 .push(Track::new("A1", vidcut_project::model::TrackKind::Audio));
         }
-        p.tracks_mut()
+        p.tracks_mut(&p.open_sheet())
             .push(Track::new("A2", vidcut_project::model::TrackKind::Audio));
         bridge::given(
             &mut p,
@@ -2009,7 +2043,7 @@ mod tests {
             ]),
         );
 
-        let plain = vca_assign_targets(&p, "A2", &[], Some("VCA1"), false, false);
+        let plain = vca_assign_targets(&p, &p.open_sheet(), "A2", &[], Some("VCA1"), false, false);
         assert_eq!(plain, vec!["A2"]);
         assert_eq!(
             vca_assign_command(&plain, Some("VCA1")),
@@ -2017,16 +2051,25 @@ mod tests {
         );
 
         let selected = vec!["A2".into(), "B2".into()];
-        let alt = vca_assign_targets(&p, "A1", &selected, Some("VCA1"), true, false);
+        let alt = vca_assign_targets(
+            &p,
+            &p.open_sheet(),
+            "A1",
+            &selected,
+            Some("VCA1"),
+            true,
+            false,
+        );
         assert_eq!(alt, vec!["A2", "B2"]);
         let (method, params) = vca_assign_command(&alt, Some("VCA1")).unwrap();
         assert_eq!(method, "apply");
         assert_eq!(params["commands"].as_array().unwrap().len(), 2);
 
-        let fallback = vca_assign_targets(&p, "A2", &[], Some("VCA1"), true, false);
+        let fallback =
+            vca_assign_targets(&p, &p.open_sheet(), "A2", &[], Some("VCA1"), true, false);
         assert_eq!(fallback, vec!["A2"]);
 
-        let all = vca_assign_targets(&p, "A1", &[], Some("VCA2"), false, true);
+        let all = vca_assign_targets(&p, &p.open_sheet(), "A1", &[], Some("VCA2"), false, true);
         assert_eq!(all, vec!["A1", "A2", "B1", "B2"]);
     }
 }

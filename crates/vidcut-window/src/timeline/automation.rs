@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, pos2, vec2};
 use serde_json::json;
@@ -590,7 +591,10 @@ impl Workspace {
         let p = self.project().ok_or("Open a project first")?;
         for (id, row) in &tracks {
             let pan = row.param() == Some(Param::Pan);
-            match (Strip::of(p, id), p.track(id)) {
+            match (
+                Strip::of(p, &p.open_sheet(), id),
+                p.track(&p.open_sheet(), id),
+            ) {
                 (Some(Strip::Vca(_)), _) if pan => {
                     return Err(format!("{id} has no pan: a VCA automates fader and mute"));
                 }
@@ -667,11 +671,14 @@ impl Workspace {
         rows: &Rows,
         scale: &Scale,
         p: &Project,
+        sheet_id: &SheetId,
         stage: &mut Stage<'_>,
     ) {
         for row in &rows.rows {
-            let (Some(param), Some(t)) = (self.automation_row(&row.track), p.track(&row.track))
-            else {
+            let (Some(param), Some(t)) = (
+                self.automation_row(&row.track),
+                p.track(sheet_id, &row.track),
+            ) else {
                 continue;
             };
             let lane = Lane::new(t.into(), param, row.rect.rect, *scale);
@@ -707,26 +714,34 @@ impl Workspace {
         }
     }
 
-    fn selects_range(&self, p: &Project, rows: &Rows, scale: &Scale, pos: Pos2) -> bool {
+    fn selects_range(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        rows: &Rows,
+        scale: &Scale,
+        pos: Pos2,
+    ) -> bool {
         let Some(row) = rows.at(pos.y) else {
             return false;
         };
         let on_clip_part = matches!(
-            super::geometry::hit_rows(p, rows, scale, pos).1,
+            super::geometry::hit_rows(p, sheet_id, rows, scale, pos).1,
             Hit::Edge(..) | Hit::Roll { .. } | Hit::AudioEdit { .. } | Hit::Slip(_)
         );
-        let on_volume = p.track(&row.track).is_some_and(|t| {
+        let on_volume = p.track(sheet_id, &row.track).is_some_and(|t| {
             super::geometry::volume_target(t, scale, &row.rect, pos, &self.timeline.keys).is_some()
         });
         pos.y < row.rect.rect.center().y
             && !on_clip_part
             && !on_volume
-            && self.fade_on(p, rows, scale, pos, false).is_none()
+            && self.fade_on(p, sheet_id, rows, scale, pos, false).is_none()
     }
 
     fn lane<'a>(
         &self,
         p: &'a Project,
+        sheet_id: &SheetId,
         rows: &Rows,
         scale: &Scale,
         track: &str,
@@ -734,7 +749,7 @@ impl Workspace {
     ) -> Option<Lane<'a>> {
         let row = rows.get(track)?;
         Some(Lane::new(
-            p.track(track)?.into(),
+            p.track(sheet_id, track)?.into(),
             param,
             row.rect.rect,
             *scale,
@@ -745,16 +760,17 @@ impl Workspace {
         &self,
         ui: &egui::Ui,
         p: &Project,
+        sheet_id: &SheetId,
         rows: &Rows,
         scale: &Scale,
         pos: Pos2,
     ) -> bool {
         let shown = rows.at(pos.y).filter(|_| rows.audio_page).and_then(|row| {
             let param = self.automation_row(&row.track)?;
-            self.lane(p, rows, scale, &row.track, param)
+            self.lane(p, sheet_id, rows, scale, &row.track, param)
         });
         let icon = shown.and_then(|lane| {
-            let selects = || self.selects_range(p, rows, scale, pos);
+            let selects = || self.selects_range(p, sheet_id, rows, scale, pos);
             (self.timeline.automation).hover_icon(ui, &lane, pos, selects)
         });
         if let Some(icon) = icon {
@@ -768,12 +784,13 @@ impl Workspace {
         ui: &egui::Ui,
         resp: &egui::Response,
         p: &Project,
+        sheet_id: &SheetId,
         layout: &Layout,
     ) -> bool {
         let (rows, scale) = (&layout.lower, &layout.lower_scale);
         let drag = self.timeline.automation.drag.clone();
         if let Some(m) = drag.filter(|m| Vca::number_of(&m.track).is_none()) {
-            match self.lane(p, rows, scale, &m.track, m.param) {
+            match self.lane(p, sheet_id, rows, scale, &m.track, m.param) {
                 Some(lane) => self.follow_automation(ui, resp, p, &lane, m),
                 None => self.timeline.automation.drag = None,
             }
@@ -787,7 +804,7 @@ impl Workspace {
         };
         let shown = rows.at(pos.y).and_then(|row| {
             let param = self.automation_row(&row.track)?;
-            Some((row, self.lane(p, rows, scale, &row.track, param)?))
+            Some((row, self.lane(p, sheet_id, rows, scale, &row.track, param)?))
         });
         let Some((row, lane)) = shown else {
             if resp.clicked() {
@@ -799,10 +816,10 @@ impl Workspace {
         if !resp.clicked() && !resp.drag_started() {
             return false;
         }
-        let t = p.track(&row.track).expect("found");
+        let t = p.track(sheet_id, &row.track).expect("found");
         let on_volume =
             super::geometry::volume_target(t, scale, &row.rect, pos, &self.timeline.keys).is_some();
-        let selects = !on_volume && self.selects_range(p, rows, scale, pos);
+        let selects = !on_volume && self.selects_range(p, sheet_id, rows, scale, pos);
         self.press_automation(ui, resp, &lane, pos, (on_volume, selects))
     }
 
@@ -1022,7 +1039,7 @@ impl Workspace {
         self.send(method, params);
     }
 
-    pub(crate) fn select_automation(&mut self, all: bool) -> bool {
+    pub(crate) fn select_automation(&mut self, sheet_id: &SheetId, all: bool) -> bool {
         let Some((track, param)) = self.timeline.automation.focus.clone() else {
             return false;
         };
@@ -1033,7 +1050,7 @@ impl Workspace {
         self.timeline.automation.picked = match all {
             true => self
                 .project()
-                .and_then(|p| target_points(p, &track, param))
+                .and_then(|p| target_points(p, sheet_id, &track, param))
                 .map(|pts| {
                     pts.iter()
                         .map(|k| (track.clone(), param, k.frame))
@@ -1045,7 +1062,7 @@ impl Workspace {
         true
     }
 
-    pub(super) fn nudge_automation(&mut self, by: i64) -> bool {
+    pub(super) fn nudge_automation(&mut self, sheet_id: &SheetId, by: i64) -> bool {
         if self.desk.page != Page::Audio {
             return false;
         }
@@ -1056,7 +1073,10 @@ impl Workspace {
             return false;
         }
         let frames = self.timeline.automation.picked_on(&track, param);
-        let Some(points) = self.project().and_then(|p| target_points(p, &track, param)) else {
+        let Some(points) = self
+            .project()
+            .and_then(|p| target_points(p, sheet_id, &track, param))
+        else {
             return false;
         };
         if let Some(s) = self.timeline.automation.range.clone() {
@@ -1124,7 +1144,7 @@ impl Workspace {
         true
     }
 
-    pub(crate) fn paste_automation(&mut self) -> bool {
+    pub(crate) fn paste_automation(&mut self, sheet_id: &SheetId) -> bool {
         if self.desk.page != Page::Audio {
             return false;
         }
@@ -1136,6 +1156,7 @@ impl Workspace {
         };
         let Some((track, param)) = paste_target(
             p,
+            sheet_id,
             self.timeline
                 .automation
                 .focus
@@ -1160,7 +1181,7 @@ impl Workspace {
         true
     }
 
-    pub(crate) fn automation_edit_menu(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn automation_edit_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         let bindings = self.snap.bindings.clone();
         let on = (self.project()).is_some_and(|p| p.automation_on() && p.compound_path.is_empty());
         let audio = on && self.desk.page == Page::Audio;
@@ -1178,8 +1199,8 @@ impl Workspace {
                 match action {
                     Action::Copy => self.copy_automation(false),
                     Action::Cut => self.copy_automation(true),
-                    Action::Paste => self.paste_automation(),
-                    _ => self.delete_automation_points(false),
+                    Action::Paste => self.paste_automation(sheet_id),
+                    _ => self.delete_automation_points(sheet_id, false),
                 };
                 ui.close();
             }
@@ -1192,7 +1213,7 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn delete_automation_points(&mut self, ripple: bool) -> bool {
+    pub(crate) fn delete_automation_points(&mut self, sheet_id: &SheetId, ripple: bool) -> bool {
         if self.desk.page != Page::Audio {
             return false;
         }
@@ -1214,7 +1235,7 @@ impl Workspace {
         };
         let mut by: BTreeMap<(String, &'static str), (Param, Vec<String>)> = BTreeMap::new();
         let found = |(track, param, frame): &(String, Param, i64)| {
-            followed_target_points(p, track, *param)
+            followed_target_points(p, sheet_id, track, *param)
                 .is_some_and(|pts| pts.binary_search_by_key(frame, |k| k.frame).is_ok())
         };
         for (track, param, frame) in picked.into_iter().filter(found) {
@@ -1234,8 +1255,13 @@ impl Workspace {
     }
 }
 
-fn target_points<'a>(p: &'a Project, id: &str, param: Param) -> Option<&'a [Point]> {
-    if let Some(t) = p.track(id) {
+fn target_points<'a>(
+    p: &'a Project,
+    sheet_id: &SheetId,
+    id: &str,
+    param: Param,
+) -> Option<&'a [Point]> {
+    if let Some(t) = p.track(sheet_id, id) {
         return Some(t.head.automation.points(param));
     }
     (param != Param::Pan)
@@ -1243,8 +1269,13 @@ fn target_points<'a>(p: &'a Project, id: &str, param: Param) -> Option<&'a [Poin
         .flatten()
 }
 
-fn followed_target_points<'a>(p: &'a Project, id: &str, param: Param) -> Option<&'a [Point]> {
-    if let Some(t) = p.track(id) {
+fn followed_target_points<'a>(
+    p: &'a Project,
+    sheet_id: &SheetId,
+    id: &str,
+    param: Param,
+) -> Option<&'a [Point]> {
+    if let Some(t) = p.track(sheet_id, id) {
         return Some(p.followed(t).points(param));
     }
     (param != Param::Pan)
@@ -1254,6 +1285,7 @@ fn followed_target_points<'a>(p: &'a Project, id: &str, param: Param) -> Option<
 
 fn paste_target(
     p: &Project,
+    sheet_id: &SheetId,
     focus: Option<&str>,
     target: Option<&str>,
     copied: &str,
@@ -1261,7 +1293,7 @@ fn paste_target(
     row: impl Fn(&str) -> Option<Param>,
 ) -> Option<(String, Param)> {
     let valid = |id: &str| {
-        p.track(id)
+        p.track(sheet_id, id)
             .is_some_and(|t| t.kind == vidcut_project::model::TrackKind::Audio)
             || p.vca(id).is_some()
     };
@@ -1307,28 +1339,54 @@ mod tests {
             frame: 10,
             value: -3.0,
         });
-        p.tracks_mut().push(a1);
+        p.tracks_mut(&p.open_sheet()).push(a1);
         let mut v = Vca::new(1);
         v.automation.points_mut(Param::Fader).push(Point {
             frame: 20,
             value: -6.0,
         });
         p.vcas_mut().unwrap().push(v);
-        assert_eq!(target_points(&p, "A1", Param::Fader).unwrap().len(), 1);
-        assert_eq!(target_points(&p, "VCA1", Param::Fader).unwrap().len(), 1);
-        assert!(target_points(&p, "VCA1", Param::Pan).is_none());
         assert_eq!(
-            paste_target(&p, Some("VCA1"), Some("A1"), "A1", Param::Fader, |_| None),
+            target_points(&p, &p.open_sheet(), "A1", Param::Fader)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            target_points(&p, &p.open_sheet(), "VCA1", Param::Fader)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(target_points(&p, &p.open_sheet(), "VCA1", Param::Pan).is_none());
+        assert_eq!(
+            paste_target(
+                &p,
+                &p.open_sheet(),
+                Some("VCA1"),
+                Some("A1"),
+                "A1",
+                Param::Fader,
+                |_| None
+            ),
             Some(("VCA1".into(), Param::Fader))
         );
         assert_eq!(
-            paste_target(&p, None, Some("A1"), "VCA1", Param::Mute, |_| Some(
-                Param::Fader
-            )),
+            paste_target(
+                &p,
+                &p.open_sheet(),
+                None,
+                Some("A1"),
+                "VCA1",
+                Param::Mute,
+                |_| Some(Param::Fader)
+            ),
             Some(("A1".into(), Param::Fader))
         );
         assert_eq!(
-            paste_target(&p, None, None, "VCA1", Param::Mute, |_| None),
+            paste_target(&p, &p.open_sheet(), None, None, "VCA1", Param::Mute, |_| {
+                None
+            }),
             Some(("VCA1".into(), Param::Mute))
         );
     }

@@ -1,3 +1,4 @@
+use crate::model::SheetId;
 use std::collections::HashSet;
 
 use crate::model::{
@@ -19,12 +20,17 @@ pub fn source_of(c: Option<&Clip>) -> Option<ClipFilter> {
     Some(ClipFilter::CommonSource { media, compound })
 }
 
-pub fn strip<'a>(p: &'a Project, f: Option<&ClipFilter>) -> Vec<(TrackView<'a>, &'a Clip)> {
-    strip_at(p, f, crate::time::now_ms())
+pub fn strip<'a>(
+    p: &'a Project,
+    sheet_id: &SheetId,
+    f: Option<&ClipFilter>,
+) -> Vec<(TrackView<'a>, &'a Clip)> {
+    strip_at(p, sheet_id, f, crate::time::now_ms())
 }
 
 pub fn strip_at<'a>(
     p: &'a Project,
+    sheet_id: &SheetId,
     f: Option<&ClipFilter>,
     now_ms: u64,
 ) -> Vec<(TrackView<'a>, &'a Clip)> {
@@ -36,7 +42,7 @@ pub fn strip_at<'a>(
         (Some(ids), _) => ids.contains(&c.id),
         (None, f) => f.is_none_or(|f| admits_at(p, c, f, now_ms)),
     };
-    let mut clips: Vec<_> = (p.tracks().iter())
+    let mut clips: Vec<_> = (p.tracks(sheet_id).iter())
         .filter(|t| t.kind == TrackKind::Video && t.video_enabled)
         .flat_map(|t| t.every_clip().map(move |c| (t, c)))
         .filter(|(_, c)| !c.is_generator() && meets(c))
@@ -45,12 +51,12 @@ pub fn strip_at<'a>(
     clips
 }
 
-pub fn next_expiry(p: &Project, f: &ClipFilter, now_ms: u64) -> Option<u64> {
+pub fn next_expiry(p: &Project, sheet_id: &SheetId, f: &ClipFilter, now_ms: u64) -> Option<u64> {
     let ClipFilter::Modified { hours } = f else {
         return None;
     };
     let window = u64::from(*hours).saturating_mul(HOUR_MS);
-    strip_at(p, Some(f), now_ms)
+    strip_at(p, sheet_id, Some(f), now_ms)
         .into_iter()
         .filter_map(|(_, c)| {
             c.grade_modified

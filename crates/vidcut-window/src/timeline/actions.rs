@@ -20,6 +20,7 @@ use vidcut_project::lookup::implied::Implied;
 use vidcut_project::model::AudioTransition;
 use vidcut_project::model::PictureTransition;
 use vidcut_project::model::Project;
+use vidcut_project::model::SheetId;
 use vidcut_project::shortcuts::Action;
 use vidcut_project::shortcuts::Bindings;
 
@@ -47,8 +48,12 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn preview_mark(&self, p: &Project) -> Option<(String, Implied)> {
-        self.implied_mark(p)
+    pub(crate) fn preview_mark(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+    ) -> Option<(String, Implied)> {
+        self.implied_mark(p, sheet_id)
             .filter(|_| self.timeline.options.preview_marks)
     }
 
@@ -98,7 +103,7 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn edit_from(&mut self, method: &str, sources: Vec<Value>) {
+    pub(crate) fn edit_from(&mut self, sheet_id: &SheetId, method: &str, sources: Vec<Value>) {
         if self.active_tab_empty() {
             return;
         }
@@ -149,7 +154,10 @@ impl Workspace {
                     "edit.append" | "edit.place_on_top" | "edit.source_overwrite"
                 )
             })
-            .filter(|t| self.project().is_some_and(|p| p.track(t).is_some()));
+            .filter(|t| {
+                self.project()
+                    .is_some_and(|p| p.track(sheet_id, t).is_some())
+            });
         let sources: Vec<Value> = sources
             .into_iter()
             .map(|mut s| {
@@ -207,7 +215,7 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn sync_selection_follow(&mut self) {
+    pub(crate) fn sync_selection_follow(&mut self, sheet_id: &SheetId) {
         if !self.timeline.options.selection_follows_playhead
             || self.desk.page != Page::Edit
             || self.timeline.drag.is_some()
@@ -221,7 +229,7 @@ impl Workspace {
             timeline: p.place_timeline().map(str::to_owned),
             compound_depth: p.compound_path.len(),
             at,
-            clip: lookup::beside::clip_at_playhead(p, at),
+            clip: lookup::beside::clip_at_playhead(p, sheet_id, at),
         }) else {
             self.timeline.follow_key = None;
             return;
@@ -238,7 +246,7 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn status_modes(&self, ui: &mut egui::Ui) -> egui::Response {
+    pub(crate) fn status_modes(&self, sheet_id: &SheetId, ui: &mut egui::Ui) -> egui::Response {
         let colors = theme::colors();
         let chip = |ui: &mut egui::Ui, label: String, active: bool| {
             let text = RichText::new(label).small().color(if active {
@@ -292,7 +300,7 @@ impl Workspace {
                         how,
                         self.timeline.ripple_flipped,
                     );
-                    let on = eff.rippling(p, clip);
+                    let on = eff.rippling(p, sheet_id, clip);
                     let base = p.settings.ripple_on;
                     (on, self.timeline.ripple_flipped || on != base)
                 }
@@ -487,7 +495,7 @@ impl TimelineView {
         s.automation_pencil = self.automation.pencil;
     }
 
-    fn follow(&mut self, snap: &Snapshot) -> bool {
+    fn follow(&mut self, sheet_id: &SheetId, snap: &Snapshot) -> bool {
         let sel = &snap.selection;
         if sel.clips != self.chosen.0 || sel.cues != self.chosen.1 {
             if !sel.clips.is_empty() || !sel.cues.is_empty() {
@@ -495,7 +503,7 @@ impl TimelineView {
             }
             self.chosen = (sel.clips.clone(), sel.cues.clone());
         }
-        let tracks = snap.project().map_or(0, |p| p.tracks().len());
+        let tracks = snap.project().map_or(0, |p| p.tracks(sheet_id).len());
         if tracks < self.tracks {
             self.set_edit(None);
             self.dynamic = None;
@@ -510,15 +518,15 @@ impl TimelineView {
         changed
     }
 
-    fn keep_existing(&mut self, p: &Project) {
-        let exists = |e: &EditSel| crate::timeline::edit_exists(p, e);
+    fn keep_existing(&mut self, p: &Project, sheet_id: &SheetId) {
+        let exists = |e: &EditSel| crate::timeline::edit_exists(p, sheet_id, e);
         if !self.selected_edits().iter().all(exists) {
             self.edit = self.edit.filter(exists);
             self.edits.retain(exists);
             self.dynamic = None;
         }
         self.gap = self.gap.filter(|&(track, a, b)| {
-            p.track(&track.id())
+            p.track(sheet_id, &track.id())
                 .is_some_and(|t| crate::timeline::gap_at(t, a) == Some((a, b)))
         });
     }
@@ -546,15 +554,20 @@ impl TimelineView {
 }
 
 impl Workspace {
-    pub(crate) fn follow_project(&mut self) {
-        if self.timeline.follow(&self.snap)
+    pub(crate) fn follow_project(&mut self, sheet_id: &SheetId) {
+        if self.timeline.follow(sheet_id, &self.snap)
             && let Some(p) = self.shown_project()
         {
-            self.timeline.keep_existing(&p);
+            self.timeline.keep_existing(&p, sheet_id);
         }
     }
 
-    pub(crate) fn tool_keys(&mut self, fired: &Fired, input: &egui::InputState) {
+    pub(crate) fn tool_keys(
+        &mut self,
+        sheet_id: &SheetId,
+        fired: &Fired,
+        input: &egui::InputState,
+    ) {
         let bindings = self.snap.bindings.clone();
         if self.desk.page == Page::Edit {
             self.timeline.hold_tools(&bindings, fired, input);
@@ -577,7 +590,7 @@ impl Workspace {
             if crate::shortcuts::held_with_extras(&bindings, input, Action::ChangeSpeed) {
                 self.timeline.rate_stretch_hold = Some((std::time::Instant::now(), false));
             } else if !self.snap.selection.clips.is_empty() {
-                self.trigger_change_speed();
+                self.trigger_change_speed(sheet_id);
             }
         }
         if let Some((pressed, mut acted)) = self.timeline.rate_stretch_hold {
@@ -596,7 +609,7 @@ impl Workspace {
                     && pressed.elapsed() < crate::timeline::ToolHold::THRESHOLD
                     && !self.snap.selection.clips.is_empty()
                 {
-                    self.trigger_change_speed();
+                    self.trigger_change_speed(sheet_id);
                 }
             }
         }

@@ -1,6 +1,7 @@
 use eframe::egui::{self, Color32};
 use serde_json::json;
 use vidcut_project::automation::{Move, OnStop, Param, Point, RecordMode, Touch, line_at};
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{OpenCompound, Project};
 
 use crate::theme;
@@ -121,7 +122,7 @@ impl Workspace {
         Some((s.path.clone(), timeline, p.compound_path.clone()))
     }
 
-    pub(crate) fn follow_pass(&mut self) {
+    pub(crate) fn follow_pass(&mut self, sheet_id: &SheetId) {
         let owner = self.pass_owner();
         if self.sound.recording.moves.is_empty() {
             self.sound.recording.owner = owner;
@@ -133,17 +134,17 @@ impl Workspace {
         }
         let now = self.pass_frame();
         match (now, self.sound.recording.last) {
-            (Some(now), Some(last)) if now < last => self.end_pass(last),
-            (None, Some(last)) => self.end_pass(self.snap.timeline.position.max(last)),
+            (Some(now), Some(last)) if now < last => self.end_pass(sheet_id, last),
+            (None, Some(last)) => self.end_pass(sheet_id, self.snap.timeline.position.max(last)),
             _ => {}
         }
         self.sound.recording.last = now;
         if let Some(now) = now {
-            self.hear_pass(now);
+            self.hear_pass(sheet_id, now);
         }
     }
 
-    fn end_pass(&mut self, stop: i64) {
+    fn end_pass(&mut self, sheet_id: &SheetId, stop: i64) {
         self.sound.recording.holding.clear();
         let moves = std::mem::take(&mut self.sound.recording.moves);
         let heard = std::mem::take(&mut self.sound.recording.heard);
@@ -152,7 +153,7 @@ impl Workspace {
         };
         let moves: Vec<Move> = (moves.into_iter())
             .filter(|m| {
-                Strip::of(&p, &m.track)
+                Strip::of(&p, sheet_id, &m.track)
                     .is_some_and(|s| lookup::recording::latched(&p, s, m.param).is_ok())
             })
             .collect();
@@ -162,7 +163,7 @@ impl Workspace {
             return;
         }
         for (track, _) in heard {
-            if let Some(t) = p.track(&track) {
+            if let Some(t) = p.track(sheet_id, &track) {
                 let level = p.fader_db(t);
                 self.send(
                     "mixer.preview",
@@ -201,7 +202,7 @@ impl Workspace {
         Some(points)
     }
 
-    fn hear_pass(&mut self, now: i64) {
+    fn hear_pass(&mut self, sheet_id: &SheetId, now: i64) {
         let Some(p) = self.project_shared() else {
             return;
         };
@@ -218,12 +219,12 @@ impl Workspace {
         let mut levels = Vec::new();
         for track in tracks {
             let silent = *vidcut_project::fader::FADER.start();
-            let Some(strip) = Strip::of(&p, &track) else {
+            let Some(strip) = Strip::of(&p, sheet_id, &track) else {
                 continue;
             };
             let (fader, above) = match strip {
                 Strip::Track(t) => {
-                    let t = p.track(&t.id).expect("found");
+                    let t = p.track(sheet_id, &t.id).expect("found");
                     let fader = p.followed(t).at(Param::Fader, at).unwrap_or(t.volume_db);
                     (fader, p.fader_db(t) - fader)
                 }

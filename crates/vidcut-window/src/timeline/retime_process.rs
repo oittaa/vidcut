@@ -1,4 +1,5 @@
 use serde_json::json;
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{ClipId, ClipRetime, ProjectRetime, Retime};
 
 use crate::workspace::Workspace;
@@ -69,7 +70,11 @@ fn does(r: Retime) -> &'static str {
 }
 
 impl Workspace {
-    pub(crate) fn set_retime(&mut self, clips: &[ClipId], retime: ClipRetime) {
-        self.send_asking("clip.set", json!({ "clips": clips, "retime": retime }));
+    pub(crate) fn set_retime(&mut self, sheet_id: &SheetId, clips: &[ClipId], retime: ClipRetime) {
+        self.send_asking(
+            sheet_id,
+            "clip.set",
+            json!({ "clips": clips, "retime": retime }),
+        );
     }
 }

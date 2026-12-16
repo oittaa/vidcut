@@ -1,3 +1,4 @@
+use crate::model::SheetId;
 use std::collections::HashMap;
 
 use crate::model::{Clip, ClipId, Clips, Placed, Project, Track, TrackView, Tracks, Transitions};
@@ -122,8 +123,8 @@ fn fade_spans(c: &Clip) -> Vec<(i64, i64)> {
 
 type Part = (Clip, i64, i64);
 
-fn flat(p: &mut Project, ti: usize, under: bool) -> (Vec<Clip>, Vec<Clip>) {
-    let t = p.tracks().at(ti);
+fn flat(p: &mut Project, sheet_id: &SheetId, ti: usize, under: bool) -> (Vec<Clip>, Vec<Clip>) {
+    let t = p.tracks(sheet_id).at(ti);
     let mut todo: Vec<(Part, Vec<Part>)> = Vec::new();
     for (k, ci, x, y) in showing(t) {
         let c = row(t, k)[ci].clone();
@@ -183,13 +184,13 @@ fn kept(t: TrackView<'_>, heard: &[Clip]) -> Transitions {
         .collect()
 }
 
-pub fn flatten_track(p: &mut Project, ti: usize, under: bool) {
-    if p.tracks().at(ti).layers.is_empty() {
+pub fn flatten_track(p: &mut Project, sheet_id: &SheetId, ti: usize, under: bool) {
+    if p.tracks(sheet_id).at(ti).layers.is_empty() {
         return;
     }
-    let (heard, lower) = flat(p, ti, under);
-    let transitions = kept(p.tracks().at(ti), &heard);
-    let mut t = p.tracks_mut().track_mut(ti);
+    let (heard, lower) = flat(p, sheet_id, ti, under);
+    let transitions = kept(p.tracks(sheet_id).at(ti), &heard);
+    let mut t = p.tracks_mut(sheet_id).track_mut(ti);
     t.set_layers(Vec::new());
     t.clips().replace(heard);
     if !lower.is_empty() {
@@ -198,13 +199,13 @@ pub fn flatten_track(p: &mut Project, ti: usize, under: bool) {
     t.transitions = transitions;
 }
 
-pub fn heard(p: &Project) -> Option<Project> {
-    if p.tracks().iter().all(|t| t.layers.is_empty()) {
+pub fn heard(p: &Project, sheet_id: &SheetId) -> Option<Project> {
+    if p.tracks(sheet_id).iter().all(|t| t.layers.is_empty()) {
         return None;
     }
     let mut out = p.clone();
-    for ti in 0..out.tracks().len() {
-        flatten_track(&mut out, ti, false);
+    for ti in 0..out.tracks(sheet_id).len() {
+        flatten_track(&mut out, sheet_id, ti, false);
     }
     Some(out)
 }
@@ -226,27 +227,23 @@ pub fn rows(t: TrackView<'_>) -> Tracks {
     rows.into()
 }
 
-pub fn flattened(p: &Project) -> Option<Project> {
+pub fn flattened(p: &Project, sheet_id: &SheetId) -> Option<Project> {
     let any = |ts: &Tracks| ts.iter().any(|t| !t.layers.is_empty());
-    if !any(p.tracks()) && !p.compounds.iter().any(|k| any(&k.sheet.tracks)) {
+    if !any(p.tracks(sheet_id)) && !p.compounds.iter().any(|k| any(&k.sheet.tracks)) {
         return None;
     }
     let mut out = p.clone();
-    for ti in 0..out.tracks().len() {
-        flatten_track(&mut out, ti, true);
+    for ti in 0..out.tracks(sheet_id).len() {
+        flatten_track(&mut out, sheet_id, ti, true);
     }
-    let open = p.place_compound();
     for k in 0..out.compounds.len() {
-        if Some(out.compounds[k].id.as_str()) == open || !any(&out.compounds[k].sheet.tracks) {
+        let compound = SheetId::Compound(out.compounds[k].id.clone());
+        if compound == *sheet_id || !any(&out.compounds[k].sheet.tracks) {
             continue;
         }
-        let mut tracks = std::mem::take(&mut out.compounds[k].sheet.tracks);
-        std::mem::swap(out.tracks_mut(), &mut tracks);
-        for ti in 0..out.tracks().len() {
-            flatten_track(&mut out, ti, true);
+        for ti in 0..out.compounds[k].sheet.tracks.len() {
+            flatten_track(&mut out, &compound, ti, true);
         }
-        std::mem::swap(out.tracks_mut(), &mut tracks);
-        out.compounds[k].sheet.tracks = tracks;
     }
     Some(out)
 }

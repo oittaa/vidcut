@@ -1,3 +1,4 @@
+use crate::model::SheetId;
 use serde::Serialize;
 
 use crate::lookup::clip_markers;
@@ -84,15 +85,20 @@ pub struct MarkerRow {
     pub source_frame: Option<i64>,
 }
 
-pub fn marker_rows(p: &Project, color: Option<&str>, include_clips: bool) -> Vec<MarkerRow> {
+pub fn marker_rows(
+    p: &Project,
+    sheet_id: &SheetId,
+    color: Option<&str>,
+    include_clips: bool,
+) -> Vec<MarkerRow> {
     let mut out: Vec<(i64, u8, usize, MarkerRow)> = Vec::new();
-    for k in p.markers() {
+    for k in p.markers(sheet_id) {
         if color.is_some_and(|c| k.color != c) {
             continue;
         }
         let dur = k.duration.max(1);
         let end = k.at + dur;
-        let media_at = p.shown_clip(k.at).and_then(|c| {
+        let media_at = p.shown_clip(sheet_id, k.at).and_then(|c| {
             Some((
                 c.media()?.to_string(),
                 clip_markers::media_frame(p, c, k.at)?,
@@ -121,7 +127,7 @@ pub fn marker_rows(p: &Project, color: Option<&str>, include_clips: bool) -> Vec
         ));
     }
     if include_clips {
-        for t in p.tracks() {
+        for t in p.tracks(sheet_id) {
             let group = if t.kind == TrackKind::Video { 1 } else { 2 };
             let tnum = t.number();
             for c in t.every_clip() {
@@ -181,23 +187,27 @@ pub fn source_timecode(p: &Project, c: &Clip, frame: i64) -> String {
     crate::time::format_timecode(first, rate, start, drop)
 }
 
-fn markers_over<'a>(p: &'a Project, c: &'a Clip) -> impl Iterator<Item = &'a Marker> {
-    let of_timeline =
-        (p.markers().iter()).filter(|k| k.at < c.end() && k.at + k.duration.max(1) > c.start);
+fn markers_over<'a>(
+    p: &'a Project,
+    sheet_id: &SheetId,
+    c: &'a Clip,
+) -> impl Iterator<Item = &'a Marker> {
+    let of_timeline = (p.markers(sheet_id).iter())
+        .filter(|k| k.at < c.end() && k.at + k.duration.max(1) > c.start);
     clip_markers::shown(p, c).chain(of_timeline)
 }
 
-pub fn notes(p: &Project, c: &Clip) -> String {
-    markers_over(p, c)
+pub fn notes(p: &Project, sheet_id: &SheetId, c: &Clip) -> String {
+    markers_over(p, sheet_id, c)
         .map(|k| k.note.trim())
         .filter(|n| !n.is_empty())
         .collect::<Vec<_>>()
         .join("; ")
 }
 
-pub fn keywords(p: &Project, c: &Clip) -> String {
+pub fn keywords(p: &Project, sheet_id: &SheetId, c: &Clip) -> String {
     let mut out: Vec<&str> = Vec::new();
-    for kw in markers_over(p, c).flat_map(|k| k.keywords.iter()) {
+    for kw in markers_over(p, sheet_id, c).flat_map(|k| k.keywords.iter()) {
         if !out.contains(&kw.as_str()) {
             out.push(kw);
         }

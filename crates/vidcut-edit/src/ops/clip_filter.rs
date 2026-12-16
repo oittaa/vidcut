@@ -1,11 +1,12 @@
 use std::collections::HashSet;
+use vidcut_project::model::SheetId;
 
 use vidcut_project::edited::{self, Held};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::clip_filter::{
     MODIFIED_HOURS, admits_at, source_of, strip, strip_at, top_at,
 };
-use vidcut_project::model::{Clip, ClipFilter, ClipId, Grade, Project, Tracks};
+use vidcut_project::model::{Clip, ClipFilter, ClipId, Grade, Project};
 use vidcut_project::shared::Shared;
 
 pub(crate) fn check(p: &Project, f: &ClipFilter) -> Result<()> {
@@ -42,7 +43,12 @@ pub(crate) fn check(p: &Project, f: &ClipFilter) -> Result<()> {
     }
 }
 
-pub fn resolve(p: &Project, f: &ClipFilter, playhead: Option<i64>) -> ClipFilter {
+pub fn resolve(
+    p: &Project,
+    sheet_id: &SheetId,
+    f: &ClipFilter,
+    playhead: Option<i64>,
+) -> ClipFilter {
     match (f, playhead) {
         (
             ClipFilter::CommonSource {
@@ -51,7 +57,7 @@ pub fn resolve(p: &Project, f: &ClipFilter, playhead: Option<i64>) -> ClipFilter
             },
             Some(at),
         ) => {
-            let clips = strip(p, None);
+            let clips = strip(p, sheet_id, None);
             let current = top_at(&clips, at).map(|i| clips[i].1);
             source_of(current).unwrap_or_else(|| f.clone())
         }
@@ -59,13 +65,24 @@ pub fn resolve(p: &Project, f: &ClipFilter, playhead: Option<i64>) -> ClipFilter
     }
 }
 
-pub fn met(p: &Project, f: &ClipFilter, span: (i64, i64)) -> Result<Vec<ClipId>> {
-    met_at(p, f, span, vidcut_project::time::now_ms())
+pub fn met(
+    p: &Project,
+    sheet_id: &SheetId,
+    f: &ClipFilter,
+    span: (i64, i64),
+) -> Result<Vec<ClipId>> {
+    met_at(p, sheet_id, f, span, vidcut_project::time::now_ms())
 }
 
-fn met_at(p: &Project, f: &ClipFilter, (a, b): (i64, i64), now_ms: u64) -> Result<Vec<ClipId>> {
+fn met_at(
+    p: &Project,
+    sheet_id: &SheetId,
+    f: &ClipFilter,
+    (a, b): (i64, i64),
+    now_ms: u64,
+) -> Result<Vec<ClipId>> {
     check(p, f)?;
-    let ids: Vec<ClipId> = (strip_at(p, Some(f), now_ms).into_iter())
+    let ids: Vec<ClipId> = (strip_at(p, sheet_id, Some(f), now_ms).into_iter())
         .filter(|(_, c)| c.start < b && c.end() > a)
         .map(|(_, c)| c.id)
         .collect();
@@ -75,16 +92,16 @@ fn met_at(p: &Project, f: &ClipFilter, (a, b): (i64, i64), now_ms: u64) -> Resul
     }
 }
 
-pub(crate) fn span(p: &Project, f: &ClipFilter) -> Result<(i64, i64)> {
-    span_at(p, f, vidcut_project::time::now_ms())
+pub(crate) fn span(p: &Project, sheet_id: &SheetId, f: &ClipFilter) -> Result<(i64, i64)> {
+    span_at(p, sheet_id, f, vidcut_project::time::now_ms())
 }
 
-fn span_at(p: &Project, f: &ClipFilter, now_ms: u64) -> Result<(i64, i64)> {
+fn span_at(p: &Project, sheet_id: &SheetId, f: &ClipFilter, now_ms: u64) -> Result<(i64, i64)> {
     if f.is_all() {
         return Err(Error::usage("render filtered needs a clip filter"));
     }
     check(p, f)?;
-    let clips = strip_at(p, Some(f), now_ms);
+    let clips = strip_at(p, sheet_id, Some(f), now_ms);
     let a = clips.iter().map(|(_, c)| c.start).min();
     let b = clips.iter().map(|(_, c)| c.end()).max();
     a.zip(b)
@@ -95,8 +112,8 @@ pub fn admits(p: &Project, c: &Clip, f: &ClipFilter) -> bool {
     admits_at(p, c, f, vidcut_project::time::now_ms())
 }
 
-pub fn prior(p: &Project, at: i64, back: u32) -> Result<(ClipId, ClipId)> {
-    let clips = strip(p, p.timeline().map(|t| &t.clip_filter));
+pub fn prior(p: &Project, sheet_id: &SheetId, at: i64, back: u32) -> Result<(ClipId, ClipId)> {
+    let clips = strip(p, sheet_id, p.timeline().map(|t| &t.clip_filter));
     let i = top_at(&clips, at)
         .ok_or_else(|| Error::not_found("no clip of the Thumbnail timeline is at the playhead"))?;
     let current = clips[i].1.id;
@@ -108,13 +125,13 @@ pub fn prior(p: &Project, at: i64, back: u32) -> Result<(ClipId, ClipId)> {
     Ok((clips[from].1.id, current))
 }
 
-pub(crate) fn mark_rendered(p: &mut Project, timeline: &str, clips: &[ClipId]) {
+pub(crate) fn mark_rendered(p: &mut Project, sheet_id: &SheetId, timeline: &str, clips: &[ClipId]) {
     if clips.is_empty() {
         return;
     }
     let set: HashSet<ClipId> = clips.iter().copied().collect();
     if p.place_timeline() == Some(timeline) {
-        p.tracks_mut().each_clip(
+        p.tracks_mut(sheet_id).each_clip(
             |c| set.contains(&c.id),
             |c| {
                 if set.contains(&c.id) {
@@ -137,45 +154,17 @@ pub(crate) fn mark_rendered(p: &mut Project, timeline: &str, clips: &[ClipId]) {
 }
 
 pub fn copy_rendered(from: &Project, to: &mut Project) {
-    let mut rendered: HashSet<ClipId> = HashSet::new();
-    let from_open_tl = from.place_timeline();
-    let from_open_k = from.place_compound();
-    let mut collect = |tracks: &Tracks| {
-        for c in tracks.every_clip() {
-            if c.rendered {
-                rendered.insert(c.id);
-            }
-        }
-    };
-    collect(from.tracks());
-    for t in &from.timelines {
-        if Some(t.id.as_str()) != from_open_tl {
-            collect(&t.sheet.tracks);
-        }
-    }
-    for k in &from.compounds {
-        if Some(k.id.as_str()) != from_open_k {
-            collect(&k.sheet.tracks);
-        }
-    }
-    let apply = |tracks: &mut Tracks| {
-        tracks.each_clip(
+    let rendered: HashSet<ClipId> = (edited::tracks(from))
+        .flat_map(|(_, tracks)| tracks.every_clip())
+        .filter(|c| c.rendered)
+        .map(|c| c.id)
+        .collect();
+    let held: Vec<Held> = edited::tracks(to).map(|(held, _)| held).collect();
+    for held in held {
+        edited::tracks_mut(to, held).each_clip(
             |c| c.rendered != rendered.contains(&c.id),
             |c| c.rendered = !c.rendered,
         );
-    };
-    let to_open_tl = to.place_timeline().map(str::to_string);
-    let to_open_k = to.place_compound().map(str::to_string);
-    apply(to.tracks_mut());
-    for t in to.timelines.iter_mut() {
-        if to_open_tl.as_deref() != Some(t.id.as_str()) {
-            apply(&mut t.sheet.tracks);
-        }
-    }
-    for k in to.compounds.iter_mut() {
-        if to_open_k.as_deref() != Some(k.id.as_str()) {
-            apply(&mut k.sheet.tracks);
-        }
     }
 }
 

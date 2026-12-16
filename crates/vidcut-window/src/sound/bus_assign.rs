@@ -1,5 +1,6 @@
 use eframe::egui::{self, Align, Layout, Rect, RichText, UiBuilder, vec2};
 use serde_json::{Value, json};
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     Bus, BusSend, FIRST_BUS, OUTPUTS_MOST, Project, SENDS_MOST, TrackView,
 };
@@ -172,12 +173,13 @@ fn toggle_bus_command(
 
 pub(super) fn assign_all_commands(
     p: &Project,
+    sheet_id: &SheetId,
     bus: &str,
     mode: AssignMode,
     assign: bool,
 ) -> Vec<Value> {
     let mut commands = Vec::new();
-    for t in p.tracks().iter().filter(|t| t.has_sound()) {
+    for t in p.tracks(sheet_id).iter().filter(|t| t.has_sound()) {
         match mode {
             AssignMode::Out => {
                 let has = t.outputs.iter().any(|o| o == bus);
@@ -310,7 +312,7 @@ impl Workspace {
         Ok(())
     }
 
-    pub(crate) fn bus_assign_window(&mut self, ctx: &egui::Context) {
+    pub(crate) fn bus_assign_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let Some(mut d) = self.sound.mixer.bus_assign.take() else {
             return;
         };
@@ -376,7 +378,11 @@ impl Workspace {
                 });
             ui.separator();
             ui.strong("Available Tracks");
-            let tracks: Vec<TrackView<'_>> = p.tracks().iter().filter(|t| t.has_sound()).collect();
+            let tracks: Vec<TrackView<'_>> = p
+                .tracks(sheet_id)
+                .iter()
+                .filter(|t| t.has_sound())
+                .collect();
             egui::ScrollArea::vertical()
                 .id_salt("bus-assign-tracks")
                 .max_height(TRACKS_HEIGHT)
@@ -477,8 +483,8 @@ impl Workspace {
                         });
                     }
                 });
-            let to_assign = assign_all_commands(&p, &d.bus, d.mode, true);
-            let to_unassign = assign_all_commands(&p, &d.bus, d.mode, false);
+            let to_assign = assign_all_commands(&p, sheet_id, &d.bus, d.mode, true);
+            let to_unassign = assign_all_commands(&p, sheet_id, &d.bus, d.mode, false);
             ui.horizontal(|ui| {
                 if ui
                     .add_enabled(!to_assign.is_empty(), egui::Button::new("Assign All"))
@@ -600,10 +606,12 @@ mod tests {
     fn project_with_buses() -> Project {
         let mut p = Project::new(Settings::default());
         bridge::given(&mut p, json!([{ "method": "timeline.new", "params": {} }]));
-        if p.track("A1").is_none() {
-            p.tracks_mut().push(Track::new("A1", TrackKind::Audio));
+        if p.track(&p.open_sheet(), "A1").is_none() {
+            p.tracks_mut(&p.open_sheet())
+                .push(Track::new("A1", TrackKind::Audio));
         }
-        p.tracks_mut().push(Track::new("A2", TrackKind::Audio));
+        p.tracks_mut(&p.open_sheet())
+            .push(Track::new("A2", TrackKind::Audio));
         bridge::given(
             &mut p,
             json!([
@@ -635,7 +643,7 @@ mod tests {
                 { "method": "send.add", "params": { "track": "A1", "bus": "B3" } },
             ]),
         );
-        let a1 = p.track("A1").unwrap();
+        let a1 = p.track(&p.open_sheet(), "A1").unwrap();
         assert!(!can_assign_track(a1, "B3", AssignMode::Out));
         assert!(!can_assign_track(a1, "B1", AssignMode::Send));
         assert!(can_assign_track(a1, "B2", AssignMode::Out));
@@ -655,7 +663,7 @@ mod tests {
                 { "method": "send.add", "params": { "track": "A1", "bus": "B2" } },
             ]),
         );
-        let out_cmds = assign_all_commands(&p, "B2", AssignMode::Out, true);
+        let out_cmds = assign_all_commands(&p, &p.open_sheet(), "B2", AssignMode::Out, true);
         assert_eq!(
             out_cmds,
             vec![
@@ -664,7 +672,7 @@ mod tests {
                 json!({ "method": "bus.set", "params": { "bus": "B3", "outputs": ["B2"] } }),
             ]
         );
-        let send_cmds = assign_all_commands(&p, "B2", AssignMode::Send, true);
+        let send_cmds = assign_all_commands(&p, &p.open_sheet(), "B2", AssignMode::Send, true);
         assert_eq!(
             send_cmds,
             vec![
@@ -673,7 +681,7 @@ mod tests {
                 json!({ "method": "send.add", "params": { "track": "B3", "bus": "B2" } }),
             ]
         );
-        let clear_sends = assign_all_commands(&p, "B2", AssignMode::Send, false);
+        let clear_sends = assign_all_commands(&p, &p.open_sheet(), "B2", AssignMode::Send, false);
         assert_eq!(
             clear_sends,
             vec![json!({ "method": "send.remove", "params": { "track": "A1", "bus": "B2" } })]

@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use vidcut_project::model::SheetId;
 
 use vidcut_commands::{EffectChange, KindChange};
 use vidcut_project::effect_keys::Keyed;
@@ -10,18 +11,18 @@ use vidcut_project::model::{
 
 use super::picture::{checked, effect_checked};
 
-pub fn add(p: &mut Project, ids: &[ClipId], kind: EffectType) -> Result<Value> {
+pub fn add(p: &mut Project, sheet_id: &SheetId, ids: &[ClipId], kind: EffectType) -> Result<Value> {
     let mut out = Vec::new();
     for &id in ids {
-        let (ti, ci) = locate(p, id)?;
-        takes(p, ti, &p.tracks().at(ti).clips[ci])?;
-        if p.tracks().at(ti).clips[ci].generates() {
+        let (ti, ci) = locate(p, sheet_id, id)?;
+        takes(p, sheet_id, ti, &p.tracks(sheet_id).at(ti).clips[ci])?;
+        if p.tracks(sheet_id).at(ti).clips[ci].generates() {
             return Err(Error::invalid(format!(
                 "{id} is a generator, which takes no effects"
             )));
         }
         let picture = p
-            .tracks_mut()
+            .tracks_mut(sheet_id)
             .content_mut(ti, ci)
             .picture
             .get_or_insert_with(Default::default);
@@ -31,11 +32,16 @@ pub fn add(p: &mut Project, ids: &[ClipId], kind: EffectType) -> Result<Value> {
     Ok(json!(out))
 }
 
-fn effects_of(p: &mut Project, id: ClipId, n: usize) -> Result<&mut Vec<Effect>> {
-    let (ti, ci) = locate(p, id)?;
-    takes(p, ti, &p.tracks().at(ti).clips[ci])?;
+fn effects_of<'a>(
+    p: &'a mut Project,
+    sheet_id: &SheetId,
+    id: ClipId,
+    n: usize,
+) -> Result<&'a mut Vec<Effect>> {
+    let (ti, ci) = locate(p, sheet_id, id)?;
+    takes(p, sheet_id, ti, &p.tracks(sheet_id).at(ti).clips[ci])?;
     let effects = p
-        .tracks_mut()
+        .tracks_mut(sheet_id)
         .content_mut(ti, ci)
         .picture
         .as_mut()
@@ -48,9 +54,9 @@ fn effects_of(p: &mut Project, id: ClipId, n: usize) -> Result<&mut Vec<Effect>>
     })
 }
 
-fn tidied(p: &mut Project, id: ClipId) -> Result<()> {
-    let (ti, ci) = locate(p, id)?;
-    let mut c = p.tracks_mut().clip_mut(ti, ci);
+fn tidied(p: &mut Project, sheet_id: &SheetId, id: ClipId) -> Result<()> {
+    let (ti, ci) = locate(p, sheet_id, id)?;
+    let mut c = p.tracks_mut(sheet_id).clip_mut(ti, ci);
     if let Some(picture) = c.picture.take() {
         c.picture = checked(&picture)?;
     }
@@ -281,9 +287,9 @@ fn named_values(
         .collect())
 }
 
-pub(super) fn source_frame(p: &Project, id: ClipId, at: i64) -> Result<i64> {
-    let (ti, ci) = locate(p, id)?;
-    Ok(p.tracks().at(ti).clips[ci].content_at(at))
+pub(super) fn source_frame(p: &Project, sheet_id: &SheetId, id: ClipId, at: i64) -> Result<i64> {
+    let (ti, ci) = locate(p, sheet_id, id)?;
+    Ok(p.tracks(sheet_id).at(ti).clips[ci].content_at(at))
 }
 
 pub(super) fn apply_change(
@@ -334,8 +340,10 @@ pub(super) fn toggle_key(
     Ok(keyed)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn set(
     p: &mut Project,
+    sheet_id: &SheetId,
     id: ClipId,
     n: usize,
     change: &EffectChange,
@@ -346,34 +354,42 @@ pub fn set(
     if *change == EffectChange::default() && mask.is_none() {
         return Err(Error::usage("effects.set needs a value to change"));
     }
-    let frame = at.map(|t| source_frame(p, id, t)).transpose()?;
-    let old_mask = effects_of(p, id, n)?[n].mask.clone();
+    let frame = at.map(|t| source_frame(p, sheet_id, id, t)).transpose()?;
+    let old_mask = effects_of(p, sheet_id, id, n)?[n].mask.clone();
     let next_mask = match mask {
         Some(None) => Some(None),
         Some(Some(mp)) => Some(Some(super::motion::apply_mask(
             p,
+            sheet_id,
             id,
             old_mask.as_ref(),
             mp,
         )?)),
         None => None,
     };
-    let e = &mut effects_of(p, id, n)?[n];
+    let e = &mut effects_of(p, sheet_id, id, n)?[n];
     if let Some(m) = next_mask {
         e.mask = m;
     }
     apply_change(e, id, change, frame, timeline)
 }
 
-pub fn key(p: &mut Project, id: ClipId, n: usize, at: i64, ease: Option<Ease>) -> Result<Value> {
-    let frame = source_frame(p, id, at)?;
-    let e = &mut effects_of(p, id, n)?[n];
+pub fn key(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    id: ClipId,
+    n: usize,
+    at: i64,
+    ease: Option<Ease>,
+) -> Result<Value> {
+    let frame = source_frame(p, sheet_id, id, at)?;
+    let e = &mut effects_of(p, sheet_id, id, n)?[n];
     let keyed = toggle_key(e, &format!("effect {n} of {id}"), frame, ease)?;
     Ok(json!({ "clip": id, "effect": n, "frame": frame, "keyed": keyed }))
 }
 
-pub fn reset(p: &mut Project, id: ClipId, n: usize) -> Result<()> {
-    let e = &mut effects_of(p, id, n)?[n];
+pub fn reset(p: &mut Project, sheet_id: &SheetId, id: ClipId, n: usize) -> Result<()> {
+    let e = &mut effects_of(p, sheet_id, id, n)?[n];
     if e.on {
         *e = Effect {
             render_cache: e.render_cache,
@@ -383,13 +399,13 @@ pub fn reset(p: &mut Project, id: ClipId, n: usize) -> Result<()> {
     Ok(())
 }
 
-pub fn remove(p: &mut Project, id: ClipId, n: usize) -> Result<()> {
-    effects_of(p, id, n)?.remove(n);
-    tidied(p, id)
+pub fn remove(p: &mut Project, sheet_id: &SheetId, id: ClipId, n: usize) -> Result<()> {
+    effects_of(p, sheet_id, id, n)?.remove(n);
+    tidied(p, sheet_id, id)
 }
 
-pub fn shift(p: &mut Project, id: ClipId, n: usize, to: usize) -> Result<()> {
-    let effects = effects_of(p, id, n)?;
+pub fn shift(p: &mut Project, sheet_id: &SheetId, id: ClipId, n: usize, to: usize) -> Result<()> {
+    let effects = effects_of(p, sheet_id, id, n)?;
     if to >= effects.len() {
         return Err(Error::invalid(format!(
             "{id} has {} effects; `to` counts from 0",

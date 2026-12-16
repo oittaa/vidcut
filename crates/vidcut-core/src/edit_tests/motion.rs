@@ -18,7 +18,8 @@ fn a_removed_sample_keeps_its_frame_in_the_tracked_part() {
     let add = serde_json::json!({"clip": clip, "tool": "tracker"});
     f.ok(serde_json::json!({"method": "comp.add", "params": add}));
     let mut p = f.editor.project().clone();
-    let pattern = vidcut_edit::ops::motion::pattern_mut(&mut p, clip, "Tracker1", 1);
+    let p_sheet = &p.open_sheet();
+    let pattern = vidcut_edit::ops::motion::pattern_mut(&mut p, p_sheet, clip, "Tracker1", 1);
     let pattern = pattern.unwrap();
     pattern.path = Some(MotionPath {
         subject: None,
@@ -35,8 +36,10 @@ fn a_removed_sample_keeps_its_frame_in_the_tracked_part() {
         remove: Some(&[4]),
         ..Default::default()
     };
-    vidcut_edit::ops::motion::set(&mut p, clip, ("Tracker1", 1), change).unwrap();
-    let pattern = vidcut_edit::ops::motion::pattern_mut(&mut p, clip, "Tracker1", 1);
+    let p_sheet = &p.open_sheet();
+    vidcut_edit::ops::motion::set(&mut p, p_sheet, clip, ("Tracker1", 1), change).unwrap();
+    let p_sheet = &p.open_sheet();
+    let pattern = vidcut_edit::ops::motion::pattern_mut(&mut p, p_sheet, clip, "Tracker1", 1);
     let path = pattern.unwrap().path.clone().unwrap();
     let frames: Vec<i64> = path.samples.iter().map(|s| s.frame).collect();
     let center = path.area_at(4.0).unwrap().center;
@@ -73,7 +76,7 @@ fn placed_with_follows(
     p: &vidcut_project::model::Project,
     id: ClipId,
 ) -> vidcut_plan::render::Placed {
-    let clip = p.clip(id).unwrap();
+    let clip = p.clip(&p.open_sheet(), id).unwrap();
     let mut placed = vidcut_plan::render::Placed::at(
         clip,
         clip.picture.as_deref().cloned().unwrap_or_default(),
@@ -84,7 +87,13 @@ fn placed_with_follows(
         },
         clip.start,
     );
-    vidcut_plan::render::attach_follows(p, clip, &mut placed, (clip.start, clip.end()));
+    vidcut_plan::render::attach_follows(
+        p,
+        &p.open_sheet(),
+        clip,
+        &mut placed,
+        (clip.start, clip.end()),
+    );
     placed
 }
 
@@ -93,7 +102,8 @@ fn find_fixture() -> (crate::test_support::Fixture, ClipId) {
     let c1 = f.append("m1", 0, 30);
     f.ok(serde_json::json!({"method": "comp.add", "params": {"clip": c1, "tool": "tracker"}}));
     let mut p = f.editor.project().clone();
-    let pat = vidcut_edit::ops::motion::pattern_mut(&mut p, c1, "Tracker1", 1).unwrap();
+    let p_sheet = &p.open_sheet();
+    let pat = vidcut_edit::ops::motion::pattern_mut(&mut p, p_sheet, c1, "Tracker1", 1).unwrap();
     pat.path = Some(MotionPath {
         subject: None,
         tracked: false,
@@ -252,7 +262,7 @@ fn timeline_grade_window_follows_tracked_path() {
             "follow": {"clip": c1, "node": "Tracker1", "pattern": 1}
         }
     }));
-    let plan = vidcut_plan::render::flatten(f.editor.project(), 0, 50).unwrap();
+    let plan = vidcut_plan::render::flatten(f.editor.project(), &f.sheet(), 0, 50).unwrap();
     let tw = &plan
         .timeline_grade
         .as_ref()
@@ -289,7 +299,7 @@ fn zoomed_clip_grade_window_compensates_edit_zoom() {
         }
     }));
     let p = f.editor.project();
-    let c = p.clip(c1).unwrap();
+    let c = p.clip(&p.open_sheet(), c1).unwrap();
     let cw = &c
         .picture
         .as_ref()
@@ -300,7 +310,8 @@ fn zoomed_clip_grade_window_compensates_edit_zoom() {
         .node(1)
         .unwrap()
         .windows[2];
-    let m10 = vidcut_plan::render::window_follow_matrix(p, Some(c), cw, 10).unwrap();
+    let m10 =
+        vidcut_plan::render::window_follow_matrix(p, &p.open_sheet(), Some(c), cw, 10).unwrap();
     assert_eq!(win_center(cw, m10, [1920.0, 1080.0]), [0.7, 0.6]);
 }
 
@@ -325,7 +336,7 @@ fn retimed_clip_grade_window_follows_at_double_speed() {
             "follow": {"clip": c1, "node": "Tracker1", "pattern": 1, "relative": false}
         }
     }));
-    let plan = vidcut_plan::render::flatten(f.editor.project(), 0, 20).unwrap();
+    let plan = vidcut_plan::render::flatten(f.editor.project(), &f.sheet(), 0, 20).unwrap();
     let placed = plan.video[0]
         .layers()
         .into_iter()
@@ -374,7 +385,7 @@ fn reversed_clip_grade_window_follows_in_reverse() {
             "follow": {"clip": c1, "node": "Tracker1", "pattern": 1, "relative": false}
         }
     }));
-    let plan = vidcut_plan::render::flatten(f.editor.project(), 0, 11).unwrap();
+    let plan = vidcut_plan::render::flatten(f.editor.project(), &f.sheet(), 0, 11).unwrap();
     let placed = plan.video[0]
         .layers()
         .into_iter()
@@ -486,7 +497,7 @@ fn tracker_remove_clears_follow_on_other_clip() {
     assert_eq!(
         f.editor
             .project()
-            .clip(c2)
+            .clip(&f.sheet(), c2)
             .unwrap()
             .picture
             .as_ref()
@@ -515,7 +526,7 @@ fn pattern_delete_shifts_follow_index_and_undo_restores_it() {
     let after = f
         .editor
         .project()
-        .clip(c2)
+        .clip(&f.sheet(), c2)
         .unwrap()
         .picture
         .as_ref()
@@ -528,7 +539,7 @@ fn pattern_delete_shifts_follow_index_and_undo_restores_it() {
     let undone = f
         .editor
         .project()
-        .clip(c2)
+        .clip(&f.sheet(), c2)
         .unwrap()
         .picture
         .as_ref()
@@ -553,7 +564,7 @@ fn split_retargets_self_following_mask_on_right_half() {
         }
     }));
     f.ok(serde_json::json!({"method": "edit.split", "params": {"at": "20f"}}));
-    let right = &f.editor.project().track("V1").unwrap().clips[1];
+    let right = &f.editor.project().track(&f.sheet(), "V1").unwrap().clips[1];
     let target = right.picture.as_ref().unwrap().effects[0]
         .mask
         .as_ref()
@@ -616,6 +627,7 @@ fn otio_import_remaps_picture_follow_clip_id() {
     }));
     let otio = crate::otio::export(
         f.editor.project(),
+        &f.sheet(),
         "Tracked",
         None,
         crate::otio::Locations::Absolute,
@@ -633,9 +645,9 @@ fn otio_import_remaps_picture_follow_clip_id() {
     }));
     let _ = std::fs::remove_dir_all(&dir);
     let p2 = f2.editor.project();
-    let v1_id = p2.track("V1").unwrap().clips.at(0).id;
+    let v1_id = p2.track(&p2.open_sheet(), "V1").unwrap().clips.at(0).id;
     let pf = p2
-        .track("V2")
+        .track(&p2.open_sheet(), "V2")
         .unwrap()
         .clips
         .at(0)
@@ -665,6 +677,7 @@ fn otio_import_remaps_effect_mask_follow_clip_id() {
     }));
     let otio = crate::otio::export(
         f.editor.project(),
+        &f.sheet(),
         "Masked",
         None,
         crate::otio::Locations::Absolute,
@@ -682,7 +695,7 @@ fn otio_import_remaps_effect_mask_follow_clip_id() {
     }));
     let _ = std::fs::remove_dir_all(&dir);
     let p2 = f2.editor.project();
-    let v1 = &p2.track("V1").unwrap().clips.at(0);
+    let v1 = &p2.track(&p2.open_sheet(), "V1").unwrap().clips.at(0);
     let mf = v1.picture.as_ref().unwrap().effects[0]
         .mask
         .as_ref()

@@ -1,5 +1,6 @@
 use std::ops::Range;
 use vidcut_project::lookup::multicam::{SourceGrid, camera_order};
+use vidcut_project::model::SheetId;
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -822,8 +823,8 @@ fn switches_part(p: &Project, c: &Clip, kind: TrackKind, tracks: AngleTracks) ->
             .is_some_and(|k| k.multicam() && k.multicam_audio() == MulticamAudio::All))
 }
 
-pub fn parts_at(p: &Project, at: i64, tracks: AngleTracks) -> Vec<ClipId> {
-    p.tracks()
+pub fn parts_at(p: &Project, sheet_id: &SheetId, at: i64, tracks: AngleTracks) -> Vec<ClipId> {
+    p.tracks(sheet_id)
         .iter()
         .filter(|t| !t.locked && takes(tracks, t.kind))
         .filter_map(|t| (t.clips.under(at)).filter(|c| switches_part(p, c, t.kind, tracks)))
@@ -831,8 +832,11 @@ pub fn parts_at(p: &Project, at: i64, tracks: AngleTracks) -> Vec<ClipId> {
         .collect()
 }
 
-fn checked(p: &Project, id: ClipId, angle: u32) -> Result<()> {
-    let count = p.clip(id).and_then(|c| angle_count(p, c)).unwrap_or(0);
+fn checked(p: &Project, sheet_id: &SheetId, id: ClipId, angle: u32) -> Result<()> {
+    let count = p
+        .clip(sheet_id, id)
+        .and_then(|c| angle_count(p, c))
+        .unwrap_or(0);
     match (1..=count).contains(&angle) {
         true => Ok(()),
         false => Err(Error::invalid(format!(
@@ -841,26 +845,32 @@ fn checked(p: &Project, id: ClipId, angle: u32) -> Result<()> {
     }
 }
 
-fn set_angle(p: &mut Project, id: ClipId, angle: u32) {
-    if let Some((ti, ci)) = p.find_clip(id)
-        && let Some(a) = p.tracks_mut().clip_mut(ti, ci).angle_mut()
+fn set_angle(p: &mut Project, sheet_id: &SheetId, id: ClipId, angle: u32) {
+    if let Some((ti, ci)) = p.find_clip(sheet_id, id)
+        && let Some(a) = p.tracks_mut(sheet_id).clip_mut(ti, ci).angle_mut()
     {
         *a = Some(angle);
     }
 }
 
-pub fn cut(p: &mut Project, angle: u32, at: i64, tracks: AngleTracks) -> Result<Vec<ClipId>> {
-    let ids = parts_at(p, at, tracks);
+pub fn cut(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    angle: u32,
+    at: i64,
+    tracks: AngleTracks,
+) -> Result<Vec<ClipId>> {
+    let ids = parts_at(p, sheet_id, at, tracks);
     if ids.is_empty() {
         return Err(Error::invalid(format!("no multicam clip at frame {at}")));
     }
     for &id in &ids {
-        checked(p, id, angle)?;
+        checked(p, sheet_id, id, angle)?;
     }
     let mut shown = Vec::new();
     for id in ids {
-        let piece = ops::split_clip(p, id, &[at])?.pop().unwrap_or(id);
-        set_angle(p, piece, angle);
+        let piece = ops::split_clip(p, sheet_id, id, &[at])?.pop().unwrap_or(id);
+        set_angle(p, sheet_id, piece, angle);
         shown.push(piece);
     }
     Ok(shown)
@@ -868,19 +878,20 @@ pub fn cut(p: &mut Project, angle: u32, at: i64, tracks: AngleTracks) -> Result<
 
 pub fn switch(
     p: &mut Project,
+    sheet_id: &SheetId,
     choice: AngleChoice,
     ids: Vec<ClipId>,
     tracks: AngleTracks,
 ) -> Result<Vec<ClipId>> {
     let open = |p: &Project, c: &Clip, id: ClipId| {
-        p.tracks()
+        p.tracks(sheet_id)
             .iter()
             .find(|t| t.clip(id).is_some())
             .is_some_and(|t| !t.locked && switches_part(p, c, t.kind, tracks))
     };
     let mut to = Vec::new();
     for id in ids {
-        let Some(c) = p.clip(id) else {
+        let Some(c) = p.clip(sheet_id, id) else {
             continue;
         };
         let (Some(count), Some(now)) = (angle_count(p, c), c.angle()) else {
@@ -894,14 +905,14 @@ pub fn switch(
             AngleChoice::Step(AngleStep::Next) => now % count + 1,
             AngleChoice::Step(AngleStep::Previous) => (now + count - 2) % count + 1,
         };
-        checked(p, id, angle)?;
+        checked(p, sheet_id, id, angle)?;
         to.push((id, angle));
     }
     if to.is_empty() {
         return Err(Error::invalid("no part of a multicam clip to switch"));
     }
     for &(id, angle) in &to {
-        set_angle(p, id, angle);
+        set_angle(p, sheet_id, id, angle);
     }
     Ok(to.into_iter().map(|(id, _)| id).collect())
 }
@@ -1036,6 +1047,7 @@ pub fn sync_clips_files<'a>(
 
 fn sync_row(
     p: &Project,
+    sheet_id: &SheetId,
     rows: &[GroupRow],
     i: usize,
     at: i64,
@@ -1049,12 +1061,13 @@ fn sync_row(
         let Some(m) = p.media(&c.media) else {
             continue;
         };
-        let start = ops::file_start_at(p, m, at, group);
+        let start = ops::file_start_at(p, sheet_id, m, at, group);
         let head = timeline_frames(p, c.head);
         let frames = timeline_frames(p, c.head + visible(p, c)) - head;
         let shown = c.head..c.head + visible(p, c);
         if under.is_none()
-            && let Some(s) = ops::synced_at(p, m, at, group).filter(|s| shown.contains(&s.offset))
+            && let Some(s) =
+                ops::synced_at(p, sheet_id, m, at, group).filter(|s| shown.contains(&s.offset))
         {
             let per = m.rate(p.settings.fps).over(p.fps()).as_f64();
             under = Some((c.media.clone(), s.frame, s.frame as f64 / per));
@@ -1085,28 +1098,34 @@ fn sync_row(
     }
 }
 
-fn group_at_playhead(p: &Project, at: i64) -> Option<&SyncGroup> {
-    p.shown_clip(at).and_then(|c| p.group_of(c.media()?))
+fn group_at_playhead<'a>(p: &'a Project, sheet_id: &SheetId, at: i64) -> Option<&'a SyncGroup> {
+    p.shown_clip(sheet_id, at)
+        .and_then(|c| p.group_of(c.media()?))
 }
 
-fn group_of_bin<'a>(p: &'a Project, files: &[&Media], at: i64) -> Option<&'a SyncGroup> {
+fn group_of_bin<'a>(
+    p: &'a Project,
+    sheet_id: &SheetId,
+    files: &[&Media],
+    at: i64,
+) -> Option<&'a SyncGroup> {
     let groups = groups_of(p, files);
     let listed = |g: &SyncGroup| groups.iter().any(|seen| seen.id == g.id);
-    group_at_playhead(p, at)
+    group_at_playhead(p, sheet_id, at)
         .filter(|g| listed(g))
         .or_else(|| p.groups.iter().rev().find(|g| listed(g)))
 }
 
-pub fn sync_rows(p: &Project, bin: &str, at: i64) -> Result<Vec<SyncRow>> {
+pub fn sync_rows(p: &Project, sheet_id: &SheetId, bin: &str, at: i64) -> Result<Vec<SyncRow>> {
     if !bin.is_empty() && !has_bin(p, bin) {
         return Err(Error::not_found(format!("no bin {bin:?}")));
     }
-    let shown = p.shown_clip(at).and_then(|c| c.media());
+    let shown = p.shown_clip(sheet_id, at).and_then(|c| c.media());
     let files: Vec<&Media> = p
         .pool_media()
         .filter(|m| !m.is_still() && (bin.is_empty() || ops::within(&m.bin, bin)))
         .collect();
-    let group = group_of_bin(p, &files, at);
+    let group = group_of_bin(p, sheet_id, &files, at);
     let rows: Vec<GroupRow> = match group {
         Some(g) => g
             .rows
@@ -1125,23 +1144,23 @@ pub fn sync_rows(p: &Project, bin: &str, at: i64) -> Result<Vec<SyncRow>> {
         None => ruled_rows(p, &whole_files(p, &files), AngleSync::Timecode).0,
     };
     Ok((0..rows.len())
-        .map(|i| sync_row(p, &rows, i, at, shown, group))
+        .map(|i| sync_row(p, sheet_id, &rows, i, at, shown, group))
         .collect())
 }
 
-pub fn pick(p: &mut Project, media: &str, at: i64) -> Result<Marks> {
+pub fn pick(p: &mut Project, sheet_id: &SheetId, media: &str, at: i64) -> Result<Marks> {
     let m = p
         .pooled(media)
         .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
     let frames = p.clip_frames(m);
-    let group = group_at_playhead(p, at)
+    let group = group_at_playhead(p, sheet_id, at)
         .filter(|g| g.at_of(media).is_some())
         .or_else(|| p.group_of(media));
-    let own = |t: i64| ops::synced_at(p, m, t, group).map(|s| s.frame);
+    let own = |t: i64| ops::synced_at(p, sheet_id, m, t, group).map(|s| s.frame);
     let here = own(at)
         .filter(|f| (0..frames).contains(f))
         .ok_or_else(|| Error::invalid(format!("{} has no frame at the playhead", m.name)))?;
-    let end = p.end();
+    let end = p.end(sheet_id);
     let (a, b) = if at > end {
         let a = own(end).unwrap_or(here);
         (a, own(at - 1).map_or(here, |f| f + 1))

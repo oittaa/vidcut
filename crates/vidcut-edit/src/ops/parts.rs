@@ -1,4 +1,5 @@
 use super::Source;
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{Clip, ClipId, MarkPair, MarkPart, Marks, Project};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,16 +38,17 @@ pub fn for_fill(sources: &mut [Source]) {
 
 pub fn trim(
     p: &mut Project,
+    sheet_id: &SheetId,
     ids: Vec<ClipId>,
     sources: &[Source],
     timeline: &Marks,
 ) -> Vec<ClipId> {
     let mut kept = Vec::with_capacity(ids.len());
     for id in ids {
-        let Some((ti, ci)) = p.find_clip(id) else {
+        let Some((ti, ci)) = p.find_clip(sheet_id, id) else {
             continue;
         };
-        let c = &p.tracks().at(ti).clips[ci];
+        let c = &p.tracks(sheet_id).at(ti).clips[ci];
         let part = match c.video {
             true => MarkPart::Video,
             false => MarkPart::Audio,
@@ -70,10 +72,10 @@ pub fn trim(
             continue;
         }
         if lo >= hi {
-            p.tracks_mut().clips_mut(ti).remove(ci);
+            p.tracks_mut(sheet_id).clips_mut(ti).remove(ci);
             continue;
         }
-        let mut c = p.tracks_mut().clip_mut(ti, ci);
+        let mut c = p.tracks_mut(sheet_id).clip_mut(ti, ci);
         let by = lo - c.start;
         c.move_head(by);
         c.duration = hi - c.start;

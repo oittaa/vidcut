@@ -2,6 +2,7 @@ use eframe::egui::{self, Align2, FontId, Rect, Sense, Stroke, StrokeKind, pos2, 
 use egui_phosphor::regular::{ARROWS_LEFT_RIGHT, TRASH, X};
 use serde_json::json;
 use vidcut_commands::Page;
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{Clip, ClipId, Project, TakeSource, Takes};
 
 use super::Layout;
@@ -63,11 +64,11 @@ impl Workspace {
         });
     }
 
-    pub(super) fn close_takes(&mut self, p: &Project) {
+    pub(super) fn close_takes(&mut self, p: &Project, sheet_id: &SheetId) {
         let Some(panel) = self.timeline.takes.take() else {
             return;
         };
-        let current = (p.clip(panel.clip))
+        let current = (p.clip(sheet_id, panel.clip))
             .and_then(|c| c.takes.as_ref())
             .map(|t| t.current);
         if let (Some(n), Some(picked)) = (current, panel.picked)
@@ -77,15 +78,16 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn take_clip_menu(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn take_clip_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         let edit = self.desk.page == Page::Edit;
         let one = match &self.snap.selection.clips[..] {
-            &[id] => self.project().and_then(|p| p.clip(id).cloned()),
+            &[id] => self.project().and_then(|p| p.clip(sheet_id, id).cloned()),
             _ => None,
         };
         let one = one.filter(|_| edit);
-        let able = (one.as_ref())
-            .is_some_and(|c| (self.project()).is_some_and(|p| lookup::takes::able(p, c).is_ok()));
+        let able = (one.as_ref()).is_some_and(|c| {
+            (self.project()).is_some_and(|p| lookup::takes::able(p, sheet_id, c).is_ok())
+        });
         if ui
             .add_enabled(able, egui::Button::new("Take Selector"))
             .clicked()
@@ -107,12 +109,18 @@ impl Workspace {
         }
     }
 
-    pub(super) fn take_panel(&mut self, ui: &egui::Ui, p: &Project, layout: &Layout) {
+    pub(super) fn take_panel(
+        &mut self,
+        ui: &egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
+        layout: &Layout,
+    ) {
         let Some(mut panel) = self.timeline.takes.take() else {
             return;
         };
         let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
-        let clip = p.clip(panel.clip);
+        let clip = p.clip(sheet_id, panel.clip);
         let Some(c) = clip.filter(|c| c.takes.is_some()) else {
             if clip.is_some() && !panel.seen && !escape {
                 self.timeline.takes = Some(panel);
@@ -120,12 +128,12 @@ impl Workspace {
             return;
         };
         panel.seen = true;
-        let Some(row) =
-            (p.find_clip(c.id)).and_then(|(ti, _)| layout.lower.get(&p.tracks().at(ti).id))
+        let Some(row) = (p.find_clip(sheet_id, c.id))
+            .and_then(|(ti, _)| layout.lower.get(&p.tracks(sheet_id).at(ti).id))
         else {
             self.timeline.takes = Some(panel);
             if escape {
-                self.close_takes(p);
+                self.close_takes(p, sheet_id);
             }
             return;
         };
@@ -252,7 +260,7 @@ impl Workspace {
         }
         self.timeline.takes = Some(panel);
         if close {
-            self.close_takes(p);
+            self.close_takes(p, sheet_id);
         }
     }
 }

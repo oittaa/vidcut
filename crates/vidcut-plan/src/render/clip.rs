@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::path::Path;
+use vidcut_project::model::SheetId;
 
 use vidcut_project::composition::composition_size;
 use vidcut_project::conform::{self, Rates};
@@ -18,22 +19,30 @@ use super::plan::{RenderPlan, flatten, flatten_video, output_colors, timeline_co
 use super::video::{VideoPiece, found, image_of, origin_of, push_video, raw_for};
 use vidcut_project::pace::{per_frame, shown_frame};
 
-pub fn composition_alone(p: &Project, clip: ClipId) -> Result<RenderPlan> {
-    alone(p, clip, None, true)
+pub fn composition_alone(p: &Project, sheet_id: &SheetId, clip: ClipId) -> Result<RenderPlan> {
+    alone(p, sheet_id, clip, None, true)
 }
 
-pub fn node_input(p: &Project, clip: ClipId, node: &str) -> Result<RenderPlan> {
-    let input = node_of(p, clip, node)?.input.clone().ok_or_else(|| {
-        Error::invalid(format!(
-            "{node} of {clip} has no input: a track follows the picture that comes in"
-        ))
-    })?;
-    alone(p, clip, Some(&input), true)
+pub fn node_input(p: &Project, sheet_id: &SheetId, clip: ClipId, node: &str) -> Result<RenderPlan> {
+    let input = node_of(p, sheet_id, clip, node)?
+        .input
+        .clone()
+        .ok_or_else(|| {
+            Error::invalid(format!(
+                "{node} of {clip} has no input: a track follows the picture that comes in"
+            ))
+        })?;
+    alone(p, sheet_id, clip, Some(&input), true)
 }
 
-pub fn node_output(p: &Project, clip: ClipId, node: &str) -> Result<RenderPlan> {
+pub fn node_output(
+    p: &Project,
+    sheet_id: &SheetId,
+    clip: ClipId,
+    node: &str,
+) -> Result<RenderPlan> {
     let c = p
-        .clip(clip)
+        .clip(sheet_id, clip)
         .ok_or_else(|| Error::not_found(format!("no clip {clip}")))?;
     let plain = vidcut_project::model::Composition::plain();
     let comp = c
@@ -44,19 +53,25 @@ pub fn node_output(p: &Project, clip: ClipId, node: &str) -> Result<RenderPlan> 
     let n = comp
         .node(node)
         .ok_or_else(|| Error::not_found(format!("{clip} has no node {node}")))?;
-    alone(p, clip, (n.tool != Tool::MediaOut).then_some(node), true)
+    alone(
+        p,
+        sheet_id,
+        clip,
+        (n.tool != Tool::MediaOut).then_some(node),
+        true,
+    )
 }
 
-pub fn own_picture(p: &Project, clip: ClipId) -> Result<RenderPlan> {
-    alone(p, clip, None, true)
+pub fn own_picture(p: &Project, sheet_id: &SheetId, clip: ClipId) -> Result<RenderPlan> {
+    alone(p, sheet_id, clip, None, true)
 }
 
-pub fn lens_source(p: &Project, clip: ClipId) -> Result<RenderPlan> {
-    alone(p, clip, None, false)
+pub fn lens_source(p: &Project, sheet_id: &SheetId, clip: ClipId) -> Result<RenderPlan> {
+    alone(p, sheet_id, clip, None, false)
 }
 
-fn node_of<'a>(p: &'a Project, clip: ClipId, node: &str) -> Result<&'a Node> {
-    p.clip(clip)
+fn node_of<'a>(p: &'a Project, sheet_id: &SheetId, clip: ClipId, node: &str) -> Result<&'a Node> {
+    p.clip(sheet_id, clip)
         .ok_or_else(|| Error::not_found(format!("no clip {clip}")))?
         .picture
         .as_ref()
@@ -65,30 +80,36 @@ fn node_of<'a>(p: &'a Project, clip: ClipId, node: &str) -> Result<&'a Node> {
         .ok_or_else(|| Error::not_found(format!("{clip} has no node {node}")))
 }
 
-pub fn with_only(p: &Project, clips: impl IntoIterator<Item = ClipId>) -> Project {
+pub fn with_only(
+    p: &Project,
+    sheet_id: &SheetId,
+    clips: impl IntoIterator<Item = ClipId>,
+) -> Project {
     let mut q = p.clone();
-    *q.tracks_mut() = p.tracks().only(clips);
+    *q.tracks_mut(sheet_id) = p.tracks(sheet_id).only(clips);
     q
 }
 
 fn alone(
     p: &Project,
+    sheet_id: &SheetId,
     clip: ClipId,
     input: Option<&str>,
     keep_composition: bool,
 ) -> Result<RenderPlan> {
     let c = p
-        .clip(clip)
+        .clip(sheet_id, clip)
         .ok_or_else(|| Error::not_found(format!("no clip {clip}")))?
         .clone();
     let frames = vidcut_project::composition::Frames::of(p, &c);
     let clock = &frames.clock;
     let mut alone = match c.is_adjustment() {
-        true => near(p, (c.start, c.end())),
-        false => with_only(p, [clip]),
+        true => near(p, sheet_id, (c.start, c.end())),
+        false => with_only(p, sheet_id, [clip]),
     };
     alone.settings = p.flat_settings();
-    alone.draft_open();
+    alone.draft_open(sheet_id);
+    let own = &SheetId::Draft;
     for t in alone.timelines.iter_mut() {
         t.own.get_or_insert(Canvas::of(&p.settings));
     }
@@ -100,10 +121,15 @@ fn alone(
     let length = frames.last - frames.first + 1;
     let owner = c
         .is_adjustment()
-        .then(|| alone.tracks().iter().position(|t| t.clip(c.id).is_some()))
+        .then(|| {
+            alone
+                .tracks(own)
+                .iter()
+                .position(|t| t.clip(c.id).is_some())
+        })
         .flatten();
-    for ti in 0..alone.tracks().len() {
-        let mut t = alone.tracks_mut().track_mut(ti);
+    for ti in 0..alone.tracks(own).len() {
+        let mut t = alone.tracks_mut(own).track_mut(ti);
         if owner.is_some_and(|at| ti < at && t.kind == TrackKind::Video) {
             continue;
         }
@@ -140,12 +166,14 @@ fn alone(
         );
     }
     if let Some(r) = rates.filter(|_| c.is_adjustment()) {
-        at_rate(p, &mut alone, r);
+        at_rate(p, &mut alone, own, r);
     }
-    let (from, to) = alone.clip(c.id).map_or((0, length), |x| (x.start, x.end()));
-    let mut plan = flatten_video(&alone, from, to)?;
+    let (from, to) = alone
+        .clip(own, c.id)
+        .map_or((0, length), |x| (x.start, x.end()));
+    let mut plan = flatten_video(&alone, own, from, to)?;
     plan.bus = 0;
-    plan.colors = timeline_colors(p);
+    plan.colors = timeline_colors(p, sheet_id);
     super::plan::tag_text_clip_colors(&mut plan.video, plan.colors);
     plan.output_colors = output_colors(p);
     plan.resize_filter = p.resize_filter();
@@ -158,41 +186,51 @@ pub struct ClipExport {
     pub source_resolution: bool,
 }
 
-pub fn flatten_clip(p: &Project, clip: ClipId) -> Result<RenderPlan> {
-    flatten_clip_with(p, clip, ClipExport::default())
+pub fn flatten_clip(p: &Project, sheet_id: &SheetId, clip: ClipId) -> Result<RenderPlan> {
+    flatten_clip_with(p, sheet_id, clip, ClipExport::default())
 }
 
-pub fn flatten_clip_with(p: &Project, clip: ClipId, opts: ClipExport) -> Result<RenderPlan> {
+pub fn flatten_clip_with(
+    p: &Project,
+    sheet_id: &SheetId,
+    clip: ClipId,
+    opts: ClipExport,
+) -> Result<RenderPlan> {
     let c = p
-        .any_clip(clip)
+        .any_clip(sheet_id, clip)
         .ok_or_else(|| Error::not_found(format!("no clip {clip}")))?
         .clone();
-    let linked = c.link.into_iter().flat_map(|link| p.tracks().linked(link));
+    let linked = c
+        .link
+        .into_iter()
+        .flat_map(|link| p.tracks(sheet_id).linked(link));
     let linked = linked.map(|(_, x)| x.id);
     let parts: HashSet<ClipId> = std::iter::once(c.id).chain(linked).collect();
-    let places = parts.iter().flat_map(|&id| p.tracks().places_of(id));
+    let places = parts
+        .iter()
+        .flat_map(|&id| p.tracks(sheet_id).places_of(id));
     let pictures = places.filter(|at| at.layer == 0);
-    let pictures = pictures.filter(|at| p.tracks().at(at.track).kind == TrackKind::Video);
+    let pictures = pictures.filter(|at| p.tracks(sheet_id).at(at.track).kind == TrackKind::Video);
     let owner = pictures.map(|at| at.track).min();
     let over = |track: usize| {
-        let t = p.tracks().at(track);
+        let t = p.tracks(sheet_id).at(track);
         let shows = t.kind == TrackKind::Video && t.video_enabled;
         opts.timeline_effects && shows && owner.is_some_and(|at| track > at)
     };
-    let upper = (0..p.tracks().len()).filter(|&track| over(track));
-    let upper = upper.flat_map(|track| p.tracks().at(track).rows());
+    let upper = (0..p.tracks(sheet_id).len()).filter(|&track| over(track));
+    let upper = upper.flat_map(|track| p.tracks(sheet_id).at(track).rows());
     let upper = upper
         .flat_map(|row| row.within(c.start, c.end()))
         .filter(|x| x.is_adjustment() || x.title().is_some() || x.generates());
     let kept = parts.iter().copied().chain(upper.map(|x| x.id));
-    let mut alone = with_only(p, kept);
+    let mut alone = with_only(p, sheet_id, kept);
     if opts.source_resolution
         && let Some(v) = p.clip_media(&c).and_then(|m| m.info.video.as_ref())
     {
         alone.set_open_size(v.display_size());
     }
-    for ti in 0..alone.tracks().len() {
-        let mut t = alone.tracks_mut().track_mut(ti);
+    for ti in 0..alone.tracks(sheet_id).len() {
+        let mut t = alone.tracks_mut(sheet_id).track_mut(ti);
         if over(ti) {
             let kept: HashSet<ClipId> = (t.view().clips.iter()).map(|x| x.id).collect();
             let has = |id: Option<ClipId>| id.is_some_and(|id| kept.contains(&id));
@@ -207,16 +245,16 @@ pub fn flatten_clip_with(p: &Project, clip: ClipId, opts: ClipExport) -> Result<
     }
     let (rates, fields) = own_rates(p, &c).unwrap_or_default();
     if let Some(r) = rates {
-        at_own_rate(p, &mut alone, &c, r);
+        at_own_rate(p, &mut alone, sheet_id, &c, r);
     }
     let (a, b) = alone
-        .any_clip(c.id)
+        .any_clip(sheet_id, c.id)
         .map_or((c.start, c.end()), |x| (x.start, x.end()));
-    let (mut plan, _) = super::plan::colored(&alone, (a, b), p.height(), false)?;
+    let (mut plan, _) = super::plan::colored(&alone, sheet_id, (a, b), p.height(), false)?;
     if let (Some(r), Some(g)) = (rates, plan.timeline_grade.as_mut()) {
         g.renumber(&r);
     }
-    plan.colors = timeline_colors(p);
+    plan.colors = timeline_colors(p, sheet_id);
     super::plan::tag_text_clip_colors(&mut plan.video, plan.colors);
     plan.output_colors = output_colors(p);
     plan.resize_filter = p.resize_filter();
@@ -240,12 +278,12 @@ fn own_rates(p: &Project, c: &Clip) -> Option<(Option<Rates>, bool)> {
     Some((Rates::new(p.fps(), rate), fields))
 }
 
-fn at_own_rate(p: &Project, alone: &mut Project, c: &Clip, r: Rates) {
+fn at_own_rate(p: &Project, alone: &mut Project, own: &SheetId, c: &Clip, r: Rates) {
     let per = r.to.over(r.from);
     let x = c.source_in as f64 + c.phase;
     let lead = x - shown_frame(per, x) as f64 / per.as_f64();
-    for ti in 0..alone.tracks().len() {
-        let mut t = alone.tracks_mut().track_mut(ti);
+    for ti in 0..alone.tracks(own).len() {
+        let mut t = alone.tracks_mut(own).track_mut(ti);
         t.each_clip(
             |_| true,
             |q| {
@@ -256,18 +294,24 @@ fn at_own_rate(p: &Project, alone: &mut Project, c: &Clip, r: Rates) {
             },
         );
     }
-    at_rate(p, alone, r);
+    at_rate(p, alone, own, r);
 }
 
-fn at_rate(p: &Project, alone: &mut Project, r: Rates) {
+fn at_rate(p: &Project, alone: &mut Project, own: &SheetId, r: Rates) {
     alone.set_open_fps(r.to);
-    conform::played(p, alone.tracks_mut(), Some(r));
+    conform::played(p, alone.tracks_mut(own), Some(r));
 }
 
-pub fn generator_tape(p: &Project, generator: &Generator, a: i64, b: i64) -> Result<RenderPlan> {
-    let mut alone = with_only(p, []);
-    for ti in 0..alone.tracks().len() {
-        let mut t = alone.tracks_mut().track_mut(ti);
+pub fn generator_tape(
+    p: &Project,
+    sheet_id: &SheetId,
+    generator: &Generator,
+    a: i64,
+    b: i64,
+) -> Result<RenderPlan> {
+    let mut alone = with_only(p, sheet_id, []);
+    for ti in 0..alone.tracks(sheet_id).len() {
+        let mut t = alone.tracks_mut(sheet_id).track_mut(ti);
         t.transitions.clear();
         t.video_enabled = true;
     }
@@ -277,12 +321,12 @@ pub fn generator_tape(p: &Project, generator: &Generator, a: i64, b: i64) -> Res
         vidcut_project::model::ClipSource::Generator(generator.clone()),
     );
     alone
-        .rows_mut(vidcut_project::model::MAIN)
+        .rows_mut(sheet_id, vidcut_project::model::MAIN)
         .expect("every project has V1")
         .clips()
         .push(clip);
-    let mut plan = flatten(&alone, a, b)?;
-    plan.colors = timeline_colors(p);
+    let mut plan = flatten(&alone, sheet_id, a, b)?;
+    plan.colors = timeline_colors(p, sheet_id);
     super::plan::tag_text_clip_colors(&mut plan.video, plan.colors);
     plan.output_colors = output_colors(p);
     plan.resize_filter = p.resize_filter();
@@ -291,14 +335,14 @@ pub fn generator_tape(p: &Project, generator: &Generator, a: i64, b: i64) -> Res
     Ok(plan)
 }
 
-pub fn sound_alone(p: &Project, clip: ClipId) -> Result<RenderPlan> {
+pub fn sound_alone(p: &Project, sheet_id: &SheetId, clip: ClipId) -> Result<RenderPlan> {
     let c = p
-        .clip(clip)
+        .clip(sheet_id, clip)
         .ok_or_else(|| Error::not_found(format!("no clip {clip}")))?
         .clone();
     let parts: Vec<&Clip> = std::iter::once(c.id)
-        .chain(p.tied(c.id))
-        .filter_map(|id| p.clip(id))
+        .chain(p.tied(sheet_id, c.id))
+        .filter_map(|id| p.clip(sheet_id, id))
         .filter(|x| x.audio.is_some())
         .collect();
     if parts.is_empty() {
@@ -306,9 +350,9 @@ pub fn sound_alone(p: &Project, clip: ClipId) -> Result<RenderPlan> {
     }
     let from = parts.iter().map(|x| x.start).min().unwrap_or(0).max(0);
     let to = parts.iter().map(|x| x.end()).max().unwrap_or(0);
-    let mut alone = with_only(p, parts.iter().map(|x| x.id));
-    for ti in 0..alone.tracks().len() {
-        let mut t = alone.tracks_mut().track_mut(ti);
+    let mut alone = with_only(p, sheet_id, parts.iter().map(|x| x.id));
+    for ti in 0..alone.tracks(sheet_id).len() {
+        let mut t = alone.tracks_mut(sheet_id).track_mut(ti);
         t.transitions.clear();
         t.muted = false;
         t.solo = false;
@@ -351,18 +395,18 @@ pub fn sound_alone(p: &Project, clip: ClipId) -> Result<RenderPlan> {
             },
         );
     }
-    let mut plan = flatten(&alone, from, to)?;
+    let mut plan = flatten(&alone, sheet_id, from, to)?;
     plan.buses.clear();
     plan.bus = 0;
     Ok(plan)
 }
 
-pub fn clip_frame(p: &Project, clip: ClipId, at: i64) -> Result<VideoPiece> {
-    frame_alone(p, clip, at, |_| None)
+pub fn clip_frame(p: &Project, sheet_id: &SheetId, clip: ClipId, at: i64) -> Result<VideoPiece> {
+    frame_alone(p, sheet_id, clip, at, |_| None)
 }
 
-pub fn graded_frame(p: &Project, clip: ClipId, at: i64) -> Result<VideoPiece> {
-    frame_alone(p, clip, at, |picture| {
+pub fn graded_frame(p: &Project, sheet_id: &SheetId, clip: ClipId, at: i64) -> Result<VideoPiece> {
+    frame_alone(p, sheet_id, clip, at, |picture| {
         Some(Shared::new(Picture {
             grade: Some(picture?.into_inner().grade?),
             ..Picture::default()
@@ -372,13 +416,14 @@ pub fn graded_frame(p: &Project, clip: ClipId, at: i64) -> Result<VideoPiece> {
 
 fn frame_alone(
     p: &Project,
+    sheet_id: &SheetId,
     clip: ClipId,
     at: i64,
     kept: fn(Option<Shared<Picture>>) -> Option<Shared<Picture>>,
 ) -> Result<VideoPiece> {
-    let mut alone = with_only(p, [clip]);
-    for ti in 0..alone.tracks().len() {
-        let mut t = alone.tracks_mut().track_mut(ti);
+    let mut alone = with_only(p, sheet_id, [clip]);
+    for ti in 0..alone.tracks(sheet_id).len() {
+        let mut t = alone.tracks_mut(sheet_id).track_mut(ti);
         t.transitions.clear();
         t.each_clip(
             |_| true,
@@ -387,7 +432,7 @@ fn frame_alone(
             },
         );
     }
-    flatten_video(&alone, at, at + 1)?
+    flatten_video(&alone, sheet_id, at, at + 1)?
         .video
         .into_iter()
         .next()

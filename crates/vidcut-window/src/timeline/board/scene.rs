@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
+use vidcut_project::model::SheetId;
 
 use bytemuck::{Pod, Zeroable};
 use vidcut_project::keyframes::is_repeated;
@@ -372,7 +373,13 @@ impl Scene {
         self.edited.get(&row).copied().unwrap_or(0)
     }
 
-    pub(in crate::timeline) fn show(&mut self, gpu: &Gpu, waves: &Waves, shown: &Shown<'_>) {
+    pub(in crate::timeline) fn show(
+        &mut self,
+        sheet_id: &SheetId,
+        gpu: &Gpu,
+        waves: &Waves,
+        shown: &Shown<'_>,
+    ) {
         profiling::function_scope!();
         if self.moved != waves.moved {
             self.moved = waves.moved;
@@ -385,7 +392,8 @@ impl Scene {
                 || seen.fps != p.fps()
         });
         let fresh = fresh || self.unused > self.paths.len() / 2 + 4096;
-        let edited = fresh || (self.seen.as_ref()).is_some_and(|s| !s.tracks.same(p.tracks()));
+        let edited =
+            fresh || (self.seen.as_ref()).is_some_and(|s| !s.tracks.same(p.tracks(sheet_id)));
         let louder = fresh
             || (self.seen.as_ref()).is_some_and(|s| !Arc::ptr_eq(&s.waveforms, shown.waveforms));
         let told = (self.seen.as_ref()).is_none_or(|s| {
@@ -402,7 +410,7 @@ impl Scene {
         let mut moved = false;
         if edited || louder || told {
             let seen = Seen {
-                tracks: p.tracks().clone(),
+                tracks: p.tracks(sheet_id).clone(),
                 media: p.media.clone(),
                 missing: shown.missing.clone(),
                 transcribed: shown.transcribed.clone(),
@@ -416,14 +424,14 @@ impl Scene {
             let was = self.seen.replace(seen);
             if edited {
                 let was = was.filter(|_| !fresh).map(|s| s.tracks).unwrap_or_default();
-                moved = self.edited(gpu, p, &was, fresh);
+                moved = self.edited(gpu, p, sheet_id, &was, fresh);
             }
             if louder {
                 self.louder();
             }
         }
         if pairs {
-            self.pair_all(p);
+            self.pair_all(p, sheet_id);
             self.version += 1;
         }
         let marked = self.marked.as_ref().is_some_and(|m| {
@@ -434,7 +442,7 @@ impl Scene {
                 }
         });
         if moved || pairs || !marked {
-            self.mark(gpu, p, shown);
+            self.mark(gpu, p, sheet_id, shown);
         }
     }
 
@@ -446,11 +454,18 @@ impl Scene {
         }
     }
 
-    fn edited(&mut self, gpu: &Gpu, p: &Project, was: &Tracks, fresh: bool) -> bool {
+    fn edited(
+        &mut self,
+        gpu: &Gpu,
+        p: &Project,
+        sheet_id: &SheetId,
+        was: &Tracks,
+        fresh: bool,
+    ) -> bool {
         profiling::function_scope!();
         self.version += 1;
         let placed = std::mem::take(&mut self.on);
-        for t in p.tracks() {
+        for t in p.tracks(sheet_id) {
             for (layer, row) in t.rows().enumerate() {
                 let on = On {
                     layer,
@@ -474,8 +489,8 @@ impl Scene {
             self.facts.clear();
             (self.edited).extend(on.keys().map(|&row| (row, self.version)));
         }
-        let changes = p.tracks().changed(was);
-        self.forget(p, &changes, placed != self.on);
+        let changes = p.tracks(sheet_id).changed(was);
+        self.forget(p, sheet_id, &changes, placed != self.on);
         for change in &changes {
             for x in [change.was, change.now].into_iter().flatten() {
                 self.edited.insert(x.row, self.version);
@@ -490,7 +505,7 @@ impl Scene {
                 (look.path, look.levels) = (NONE, NONE);
             }
         }
-        let slots = p.tracks().slots();
+        let slots = p.tracks(sheet_id).slots();
         self.looks.resize(slots, NO_LOOK);
         self.facts.resize(slots, NO_FACT);
         let mut range = slots..0;
@@ -528,25 +543,25 @@ impl Scene {
         self.look_store.write(gpu, &self.looks, range);
         (self.path_store).write(gpu, &self.paths, paths..self.paths.len());
         if placed != self.on {
-            for t in p.tracks() {
+            for t in p.tracks(sheet_id) {
                 for c in t.clips.placed() {
                     self.facts[c.no().index()].muted = t.muted;
                 }
             }
             if self.paired {
-                self.pair_all(p);
+                self.pair_all(p, sheet_id);
             }
             return true;
         }
         links.sort_unstable();
         links.dedup();
         for link in links {
-            self.pair(p, link);
+            self.pair(p, sheet_id, link);
         }
         moved
     }
 
-    fn forget(&mut self, p: &Project, changes: &[Changed<'_>], all: bool) {
+    fn forget(&mut self, p: &Project, sheet_id: &SheetId, changes: &[Changed<'_>], all: bool) {
         if all || changes.len() > DETAILS {
             self.details.clear();
             return;
@@ -559,7 +574,10 @@ impl Scene {
         }
         links.sort_unstable();
         links.dedup();
-        for no in links.iter().flat_map(|&link| p.tracks().group(link)) {
+        for no in links
+            .iter()
+            .flat_map(|&link| p.tracks(sheet_id).group(link))
+        {
             self.details.remove(&no.index());
         }
     }
@@ -585,30 +603,30 @@ impl Scene {
         detail
     }
 
-    fn pair_all(&mut self, p: &Project) {
+    fn pair_all(&mut self, p: &Project, sheet_id: &SheetId) {
         for fact in &mut self.facts {
             (fact.sound, fact.pictured) = (None, false);
         }
-        let mut links: Vec<u32> = (p.tracks().iter())
+        let mut links: Vec<u32> = (p.tracks(sheet_id).iter())
             .filter(|t| t.kind == TrackKind::Video)
             .flat_map(|t| t.clips.iter().filter_map(|c| c.link))
             .collect();
         links.sort_unstable();
         links.dedup();
         for link in links {
-            self.pair(p, link);
+            self.pair(p, sheet_id, link);
         }
     }
 
-    fn pair(&mut self, p: &Project, link: u32) {
-        let group = p.tracks().group(link);
+    fn pair(&mut self, p: &Project, sheet_id: &SheetId, link: u32) {
+        let group = p.tracks(sheet_id).group(link);
         let low = |no: &ClipNo| {
-            let on = self.on.get(&p.tracks().row_of(*no)).copied();
+            let on = self.on.get(&p.tracks(sheet_id).row_of(*no)).copied();
             on.filter(|on| on.layer == 0)
         };
         let sound = (group.iter())
             .filter_map(|no| low(no).filter(|on| on.audio).map(|on| (*no, on)))
-            .max_by_key(|(no, on)| (on.number, Reverse(p.tracks().by_no(*no).start)))
+            .max_by_key(|(no, on)| (on.number, Reverse(p.tracks(sheet_id).by_no(*no).start)))
             .map(|(no, _)| no);
         let pictured = group.iter().filter_map(low).any(|on| !on.audio);
         for no in group {
@@ -691,25 +709,28 @@ impl Scene {
         look
     }
 
-    fn mark(&mut self, gpu: &Gpu, p: &Project, shown: &Shown<'_>) {
+    fn mark(&mut self, gpu: &Gpu, p: &Project, sheet_id: &SheetId, shown: &Shown<'_>) {
         profiling::function_scope!();
-        let was = std::mem::replace(&mut self.marks, vec![0; p.tracks().slots().div_ceil(4)]);
+        let was = std::mem::replace(
+            &mut self.marks,
+            vec![0; p.tracks(sheet_id).slots().div_ceil(4)],
+        );
         for &id in shown.picked.iter() {
-            for no in p.tracks().nos(id) {
+            for no in p.tracks(sheet_id).nos(id) {
                 self.set(no, PICKED);
                 let low = self
                     .on
-                    .get(&p.tracks().row_of(no))
+                    .get(&p.tracks(sheet_id).row_of(no))
                     .is_some_and(|on| on.layer == 0);
-                if let Some(link) = p.tracks().by_no(no).link.filter(|_| low) {
-                    for &other in p.tracks().group(link) {
+                if let Some(link) = p.tracks(sheet_id).by_no(no).link.filter(|_| low) {
+                    for &other in p.tracks(sheet_id).group(link) {
                         self.set(other, BESIDE);
                     }
                 }
             }
         }
         for &id in shown.trims.into_iter().flatten() {
-            for no in p.tracks().nos(id) {
+            for no in p.tracks(sheet_id).nos(id) {
                 self.set(no, TRIMMED);
                 if let Some(sound) = self.facts[no.index()].sound.filter(|_| self.paired) {
                     self.set(no, OPENED);

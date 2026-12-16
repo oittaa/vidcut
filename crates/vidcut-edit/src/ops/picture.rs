@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use vidcut_project::model::SheetId;
 
 use vidcut_commands::{DynamicZoomSet, StabilizationSet};
 use vidcut_project::composition::{Corner, NodeInput, named_well};
@@ -2286,12 +2287,13 @@ fn stabilization_checked(s: &Stabilization) -> Result<Option<Stabilization>> {
 
 pub fn stabilizable(
     p: &Project,
+    sheet_id: &SheetId,
     id: ClipId,
     set: &StabilizationSet,
 ) -> Result<(Vec<vidcut_project::model::Media>, Stabilization)> {
-    let (ti, ci) = locate(p, id)?;
-    let c = &p.tracks().at(ti).clips[ci];
-    let media = steadies(p, ti, c)?;
+    let (ti, ci) = locate(p, sheet_id, id)?;
+    let c = &p.tracks(sheet_id).at(ti).clips[ci];
+    let media = steadies(p, sheet_id, ti, c)?;
     let old = c.picture.as_ref().and_then(|x| x.stabilization.clone());
     let next = set.on(&old.unwrap_or_default());
     let checked = stabilization_checked(&next)?.unwrap_or_default();
@@ -2300,12 +2302,13 @@ pub fn stabilizable(
 
 pub fn stabilized(
     p: &mut Project,
+    sheet_id: &SheetId,
     id: ClipId,
     values: Stabilization,
     s: vidcut_project::stabilize::Steadied,
 ) -> Result<Value> {
-    let (ti, ci) = locate(p, id)?;
-    let mut c = p.tracks_mut().clip_mut(ti, ci);
+    let (ti, ci) = locate(p, sheet_id, id)?;
+    let mut c = p.tracks_mut(sheet_id).clip_mut(ti, ci);
     let mut picture = c.picture.clone().unwrap_or_default();
     picture.stabilization = Some(Stabilization {
         made: Some(s.made),
@@ -2324,11 +2327,12 @@ pub fn stabilized(
 
 pub fn reframed(
     p: &mut Project,
+    sheet_id: &SheetId,
     id: ClipId,
     moved: vidcut_project::motion::Reframed,
 ) -> Result<Value> {
-    let (ti, ci) = locate(p, id)?;
-    let mut c = p.tracks_mut().clip_mut(ti, ci);
+    let (ti, ci) = locate(p, sheet_id, id)?;
+    let mut c = p.tracks_mut(sheet_id).clip_mut(ti, ci);
     let frames = c.duration.max(1) as f64;
     let mut picture = c.picture.clone().unwrap_or_default();
     picture.position_y_keys = vidcut_project::keyframes::y_keys(&moved.keys, &moved.y);
@@ -2499,18 +2503,24 @@ pub(crate) fn changed(old: &Picture, change: &PictureChange) -> Picture {
 
 const NEEDS: &str = "picture.set needs a position, zoom, rotation, anchor, pitch, yaw, flip, crop, crop softness, distortion, switch, Dynamic Zoom, composite mode, opacity, scaling, resize filter, stabilization or follow";
 
-pub fn set(p: &mut Project, ids: &[ClipId], change: &PictureChange, at: Option<i64>) -> Result<()> {
+pub fn set(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    ids: &[ClipId],
+    change: &PictureChange,
+    at: Option<i64>,
+) -> Result<()> {
     if change.is_empty() {
         return Err(Error::usage(NEEDS));
     }
     let mut applied = false;
     let mut missed = false;
     for &id in ids {
-        let (ti, ci) = locate(p, id)?;
-        let c = &p.tracks().at(ti).clips[ci];
-        takes(p, ti, c)?;
+        let (ti, ci) = locate(p, sheet_id, id)?;
+        let c = &p.tracks(sheet_id).at(ti).clips[ci];
+        takes(p, sheet_id, ti, c)?;
         if change.stabilization.is_some() {
-            steadies(p, ti, c)?;
+            steadies(p, sheet_id, ti, c)?;
         }
         let old = c.picture.clone().unwrap_or_default();
         let next = changed(&old, change);
@@ -2583,6 +2593,7 @@ pub fn set(p: &mut Project, ids: &[ClipId], change: &PictureChange, at: Option<i
                 None => None,
                 Some(fp) => Some(super::motion::apply_follow(
                     p,
+                    sheet_id,
                     old.follow.as_ref(),
                     fp,
                     None,
@@ -2597,7 +2608,7 @@ pub fn set(p: &mut Project, ids: &[ClipId], change: &PictureChange, at: Option<i
         }
         applied = true;
         let picture = checked(&picture)?;
-        p.tracks_mut().clip_mut(ti, ci).picture = picture;
+        p.tracks_mut(sheet_id).clip_mut(ti, ci).picture = picture;
     }
     if !applied {
         return Err(if missed {
@@ -2609,10 +2620,15 @@ pub fn set(p: &mut Project, ids: &[ClipId], change: &PictureChange, at: Option<i
     Ok(())
 }
 
-pub fn clear(p: &mut Project, ids: &[ClipId], tool: Option<PictureTool>) -> Result<()> {
+pub fn clear(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    ids: &[ClipId],
+    tool: Option<PictureTool>,
+) -> Result<()> {
     for &id in ids {
-        let (ti, ci) = locate(p, id)?;
-        let mut c = p.tracks_mut().clip_mut(ti, ci);
+        let (ti, ci) = locate(p, sheet_id, id)?;
+        let mut c = p.tracks_mut(sheet_id).clip_mut(ti, ci);
         let Some(old) = c.picture.take() else {
             continue;
         };
@@ -2636,12 +2652,13 @@ pub fn clear(p: &mut Project, ids: &[ClipId], tool: Option<PictureTool>) -> Resu
 
 pub fn lens_analyzed(
     p: &mut Project,
+    sheet_id: &SheetId,
     id: ClipId,
     distortion: f64,
     at: Option<i64>,
 ) -> Result<Value> {
-    let (ti, ci) = locate(p, id)?;
-    let mut c = p.tracks_mut().clip_mut(ti, ci);
+    let (ti, ci) = locate(p, sheet_id, id)?;
+    let mut c = p.tracks_mut(sheet_id).clip_mut(ti, ci);
     let clamped = distortion.clamp(-Picture::DISTORTION, Picture::DISTORTION);
     let mut picture = c.picture.clone().unwrap_or_default();
     picture.lens_correction_off = false;
@@ -2658,12 +2675,12 @@ pub fn lens_analyzed(
     Ok(json!({ "clip": id, "distortion": clamped }))
 }
 
-pub fn get(p: &Project, id: ClipId) -> Result<Value> {
+pub fn get(p: &Project, sheet_id: &SheetId, id: ClipId) -> Result<Value> {
     let (ti, ci) = p
-        .find_clip(id)
+        .find_clip(sheet_id, id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-    let c = &p.tracks().at(ti).clips[ci];
-    takes(p, ti, c)?;
+    let c = &p.tracks(sheet_id).at(ti).clips[ci];
+    takes(p, sheet_id, ti, c)?;
     Ok(shown(c))
 }
 
@@ -2687,16 +2704,16 @@ pub fn zoom(raw: &[f64], what: &str) -> Result<[f64; 2]> {
     }
 }
 
-pub(crate) fn violation(p: &Project, ti: usize, c: &Clip) -> Option<String> {
+pub(crate) fn violation(p: &Project, sheet_id: &SheetId, ti: usize, c: &Clip) -> Option<String> {
     let picture = c.picture.as_ref()?;
-    if let Err(e) = takes(p, ti, c) {
+    if let Err(e) = takes(p, sheet_id, ti, c) {
         return Some(e.message);
     }
     if c.generates() && picture.composition.is_some() {
         return Some(format!("{} is a generator, which has no composition", c.id));
     }
     if picture.stabilization.is_some()
-        && let Err(e) = steadies(p, ti, c)
+        && let Err(e) = steadies(p, sheet_id, ti, c)
     {
         return Some(e.message);
     }

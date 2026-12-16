@@ -43,7 +43,7 @@ fn the_smart_indicator_is_red_without_media_past_the_edit() {
     let p = f.editor.project();
     let red: Vec<i64> = [0, 100, 150, 200, 300, 350]
         .into_iter()
-        .filter(|&e| !lookup::edit_has_handles(p, e))
+        .filter(|&e| !lookup::edit_has_handles(p, &p.open_sheet(), e))
         .collect();
     assert_eq!(red, vec![0, 200, 300]);
 }
@@ -263,7 +263,7 @@ fn a_film_stock_stays_custom_when_its_value_comes_back() {
             json!({"clip": "c1", "effect": 0, "texture": texture}),
         ));
     }
-    let kind = (f.editor.project().clip(ClipId::new(1)))
+    let kind = (f.editor.project().clip(&f.sheet(), ClipId::new(1)))
         .and_then(|c| c.picture.clone())
         .map(|p| p.effects[0].kind.clone());
     let Some(vidcut_project::model::EffectKind::FilmGrain(g)) = kind else {
@@ -303,7 +303,12 @@ fn a_portrait_phone_clip_makes_a_portrait_project() {
 
 fn pan_of(f: &Fixture, clip: ClipId) -> f64 {
     let p = f.editor.project();
-    p.clip(clip).unwrap().audio.as_ref().unwrap().pan
+    p.clip(&p.open_sheet(), clip)
+        .unwrap()
+        .audio
+        .as_ref()
+        .unwrap()
+        .pan
 }
 
 #[test]
@@ -322,7 +327,7 @@ fn clip_set_puts_a_pan_past_the_edge_at_the_edge() {
 
 fn equalizer_of(f: &Fixture, clip: ClipId) -> Option<vidcut_project::model::Equalizer> {
     let p = f.editor.project();
-    p.clip(clip)
+    p.clip(&p.open_sheet(), clip)
         .unwrap()
         .audio
         .as_ref()
@@ -383,7 +388,7 @@ fn clip_set_refuses_a_band_seven_and_changes_nothing() {
 
 fn leveler_of(f: &Fixture, clip: ClipId) -> Option<vidcut_project::model::DialogueLeveler> {
     let p = f.editor.project();
-    p.clip(clip)
+    p.clip(&p.open_sheet(), clip)
         .unwrap()
         .audio
         .as_ref()
@@ -429,7 +434,7 @@ fn clip_set_refuses_an_output_gain_past_six_db() {
 fn compressor_of(f: &Fixture, clip: ClipId) -> Option<vidcut_project::model::ClipCompressor> {
     f.editor
         .project()
-        .clip(clip)
+        .clip(&f.sheet(), clip)
         .unwrap()
         .audio
         .as_ref()
@@ -465,7 +470,7 @@ fn clip_set_refuses_a_ratio_past_twenty() {
 fn noise_of(f: &Fixture, clip: ClipId) -> Option<vidcut_project::model::NoiseReduction> {
     f.editor
         .project()
-        .clip(clip)
+        .clip(&f.sheet(), clip)
         .unwrap()
         .audio
         .as_ref()
@@ -520,7 +525,7 @@ fn splitting_inside_an_l_cut_resets_it() {
     f.ok(req("edit.split", json!({"at": 105})));
     let p = f.editor.project();
     assert_eq!(f.sound(ClipId::new(1)), Some((0, 105)));
-    assert!(vidcut_edit::validate::violations(p).is_empty());
+    assert!(vidcut_edit::validate::violations(p, &p.open_sheet()).is_empty());
 }
 
 #[test]
@@ -572,7 +577,12 @@ fn parts_with_an_l_cut_between_them_join() {
         json!({"clip": "c1", "edge": "tail", "by": 10}),
     ));
     f.ok(req("edit.join", json!({"at": 50})));
-    let c1 = f.editor.project().clip(ClipId::new(1)).unwrap().duration;
+    let c1 = f
+        .editor
+        .project()
+        .clip(&f.sheet(), ClipId::new(1))
+        .unwrap()
+        .duration;
     assert_eq!((c1, f.sound(ClipId::new(1))), (100, Some((0, 100))));
 }
 
@@ -687,7 +697,7 @@ fn a_tape_span_fills_the_timeline_marks() {
     assert_eq!(r.result["clips"], json!(["c7", "c8", "c11", "c14"]));
     let p = f.editor.project();
     let placed = |id: ClipId| {
-        let c = p.clip(id).unwrap();
+        let c = p.clip(&p.open_sheet(), id).unwrap();
         (c.media(), c.start, c.duration, c.source_in)
     };
     assert_eq!(placed(ClipId::new(7)), ("m1".into(), 10, 50, 200));
@@ -729,7 +739,7 @@ fn drag_and_drop_edits_ignore_timeline_marks() {
         json!({"media": "m3", "range": "0f..30f", "at": 160, "use_marks": false}),
     ));
     assert_eq!(f.v1().last().unwrap(), &row(ClipId::new(10), 150, 30, 0));
-    let marks = &f.editor.project().marks();
+    let marks = &f.editor.project().marks(&f.sheet());
     assert_eq!((marks.mark_in, marks.mark_out), (Some(10), Some(20)));
 }
 
@@ -756,7 +766,12 @@ fn an_edit_that_changes_nothing_is_no_undo_step() {
     assert!(same.changes.is_empty());
     let undo = f.ok(json!({"method": "history.undo", "params": {}}));
     assert_eq!(undo.rev, rev + 1);
-    let a1 = f.editor.project().track("A1").unwrap().volume_db;
+    let a1 = f
+        .editor
+        .project()
+        .track(&f.sheet(), "A1")
+        .unwrap()
+        .volume_db;
     assert_eq!(a1, 0.0, "the undo took back the real change");
 }
 
@@ -768,7 +783,7 @@ fn a_clip_shows_its_media_color_until_it_has_its_own() {
     let p = f.editor.project();
     let shown: Vec<Option<&str>> = [1, 3, 5]
         .into_iter()
-        .map(|n| p.clip_color(p.clip(ClipId::new(n)).unwrap()))
+        .map(|n| p.clip_color(p.clip(&p.open_sheet(), ClipId::new(n)).unwrap()))
         .collect();
     assert_eq!(shown, vec![Some("teal"), None, Some("pink")]);
 }
@@ -798,7 +813,11 @@ fn an_anchor_in_the_middle_leaves_the_picture_usual() {
         json!({"clips": "c1", "anchor": [0.5, 0.5]}),
     ));
     assert_eq!(
-        f.editor.project().clip(ClipId::new(1)).unwrap().picture,
+        f.editor
+            .project()
+            .clip(&f.sheet(), ClipId::new(1))
+            .unwrap()
+            .picture,
         None
     );
 }
@@ -821,7 +840,7 @@ fn a_compound_clip_takes_a_stabilization() {
     let k = f.v1()[0].0;
     let set = json!({"clips": k, "stabilization": {"strength": 0.5}});
     f.ok(req("picture.set", set));
-    let picture = &f.editor.project().clip(k).unwrap().picture;
+    let picture = &f.editor.project().clip(&f.sheet(), k).unwrap().picture;
     let stabilization = picture.as_ref().and_then(|x| x.stabilization.as_ref());
     let strength = stabilization.map(|s| s.values.strength);
     assert_eq!(strength, Some(Some(0.5)));
@@ -853,13 +872,17 @@ fn a_pitch_of_zero_leaves_the_picture_usual() {
     let mut f = three_clips();
     f.ok(req("picture.set", json!({"clips": "c1", "pitch": 0.0})));
     assert_eq!(
-        f.editor.project().clip(ClipId::new(1)).unwrap().picture,
+        f.editor
+            .project()
+            .clip(&f.sheet(), ClipId::new(1))
+            .unwrap()
+            .picture,
         None
     );
 }
 
 fn tracked_pattern(f: &Fixture, clip: ClipId, k: usize) -> vidcut_project::model::Pattern {
-    let c = f.editor.project().clip(clip).unwrap();
+    let c = f.editor.project().clip(&f.sheet(), clip).unwrap();
     let comp = c.picture.as_ref().and_then(|x| x.composition.as_ref());
     let node = comp.unwrap().node("Tracker1").unwrap();
     node.tool.tracker().unwrap().patterns[k].clone()
@@ -903,7 +926,7 @@ fn a_mask_that_follows_a_pattern_takes_the_keyed_offset_of_the_frame() {
         let set = json!({"clip": clip, "node": "Tracker1", "frame": frame, "pattern": 1, "pattern_offset": [0.0, y]});
         f.ok(req("comp.set", set));
     }
-    let c = f.editor.project().clip(clip).unwrap();
+    let c = f.editor.project().clip(&f.sheet(), clip).unwrap();
     let comp = c
         .picture
         .as_ref()
@@ -981,7 +1004,7 @@ fn a_delete_of_a_path_keeps_the_value_of_its_frame() {
     let delete =
         json!({"clip": clip, "node": "Tracker1", "frame": 60, "pattern": 2, "pattern_trim": "all"});
     f.ok(req("comp.set", delete));
-    let c = f.editor.project().clip(clip).unwrap();
+    let c = f.editor.project().clip(&f.sheet(), clip).unwrap();
     let comp = c.picture.as_ref().and_then(|x| x.composition.as_ref());
     let node = comp.unwrap().node("Tracker1").unwrap();
     let p = &node.tool.tracker().unwrap().patterns[1];
@@ -990,7 +1013,7 @@ fn a_delete_of_a_path_keeps_the_value_of_its_frame() {
 }
 
 fn merge_of(f: &Fixture, clip: ClipId, node: &str) -> vidcut_project::model::Merge {
-    let c = f.editor.project().clip(clip).unwrap();
+    let c = f.editor.project().clip(&f.sheet(), clip).unwrap();
     let comp = c.picture.as_ref().and_then(|x| x.composition.as_ref());
     let tool = &comp.unwrap().node(node).unwrap().tool;
     match tool {
@@ -1051,7 +1074,7 @@ fn the_blend_of_a_tracker_with_fg_only_mixes_with_the_foreground() {
     let set = json!({"clip": clip, "node": "Tracker1", "operation": "match_move",
         "merge": "fg_only", "blend": 0.5});
     f.ok(req("comp.set", set));
-    let c = f.editor.project().clip(clip).unwrap();
+    let c = f.editor.project().clip(&f.sheet(), clip).unwrap();
     let comp = c.picture.as_ref().and_then(|x| x.composition.as_ref());
     let program = vidcut_plan::place::composed(comp.unwrap(), (1920.0, 1080.0), (0, 0.0), &[]);
     let merges: Vec<&vidcut_plan::place::Stage> = (program.stages.iter())
@@ -1106,7 +1129,7 @@ fn a_sample_put_in_a_gap_takes_its_bends_away() {
 fn spans_of(f: &Fixture, track: &str) -> Vec<(i64, i64)> {
     f.editor
         .project()
-        .track(track)
+        .track(&f.sheet(), track)
         .unwrap()
         .clips
         .iter()
@@ -1264,16 +1287,22 @@ fn gaps_on_respects_auto_select_tracks() {
         "edit.overwrite",
         json!({"media": "m3", "range": "0f..120f", "at": 0, "track": "V2"}),
     ));
-    assert_eq!(lookup::gaps_on(f.editor.project(), true), vec![]);
+    assert_eq!(
+        lookup::gaps_on(f.editor.project(), &f.sheet(), true),
+        vec![]
+    );
     f.ok(req(
         "track.set",
         json!({"track": "V2", "auto_select": false}),
     ));
     assert_eq!(
-        lookup::gaps_on(f.editor.project(), true),
+        lookup::gaps_on(f.editor.project(), &f.sheet(), true),
         vec![(0, 20), (50, 80)]
     );
-    assert_eq!(lookup::gaps_on(f.editor.project(), false), vec![]);
+    assert_eq!(
+        lookup::gaps_on(f.editor.project(), &f.sheet(), false),
+        vec![]
+    );
 }
 
 #[test]

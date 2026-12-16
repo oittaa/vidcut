@@ -1,5 +1,6 @@
 use eframe::egui;
 use serde_json::json;
+use vidcut_project::model::SheetId;
 
 use vidcut_commands::{Page, PasteKeyTiming, RegisterScope};
 
@@ -67,7 +68,7 @@ impl Workspace {
         });
     }
 
-    pub(crate) fn registers_window(&mut self, ctx: &egui::Context) {
+    pub(crate) fn registers_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let Some(mut d) = self.color.registers.take() else {
             return;
         };
@@ -89,11 +90,11 @@ impl Workspace {
             .iter()
             .find(|&&id| {
                 self.project()
-                    .is_some_and(|p| p.clip(id).is_some_and(|c| c.video))
+                    .is_some_and(|p| p.clip(sheet_id, id).is_some_and(|c| c.video))
             })
             .or(self.snap.selection.clips.first())
             .copied()
-            .or_else(|| self.valid_pinned_clip());
+            .or_else(|| self.valid_pinned_clip(sheet_id));
         let targets = self.snap.selection.clips.clone();
         let project_open = self.snap.project.is_some();
         let can_apply = project_open && self.desk.page != Page::Export;

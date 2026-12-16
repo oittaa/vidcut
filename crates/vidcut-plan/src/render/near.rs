@@ -1,4 +1,5 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
+use vidcut_project::model::SheetId;
 
 use vidcut_project::conform::{self, Rates};
 use vidcut_project::layers;
@@ -55,8 +56,8 @@ struct Near<'a> {
     sheets: HashMap<Option<&'a str>, Kept>,
 }
 
-pub(super) fn near(p: &Project, frames: Frames) -> Project {
-    let lowered = nesting::lowered(p);
+pub(super) fn near(p: &Project, sheet_id: &SheetId, frames: Frames) -> Project {
+    let lowered = nesting::lowered(p, sheet_id);
     let p = lowered.as_ref().unwrap_or(p);
     let mut near = Near {
         p,
@@ -64,14 +65,14 @@ pub(super) fn near(p: &Project, frames: Frames) -> Project {
     };
     let open = Sheet {
         compound: None,
-        tracks: p.tracks(),
+        tracks: p.tracks(sheet_id),
         fps: p.fps(),
         host: p.fps(),
         depth: NESTED,
     };
     near.shown(open, frames);
     near.graded(open, p.timeline_grade());
-    near.taken()
+    near.taken(sheet_id)
 }
 
 impl<'a> Near<'a> {
@@ -230,9 +231,9 @@ impl<'a> Near<'a> {
         }
     }
 
-    fn taken(mut self) -> Project {
+    fn taken(mut self, sheet_id: &SheetId) -> Project {
         let mut out = self.p.clone();
-        let open = self.p.place_compound();
+        let open = sheet_id.compound();
         let compounds = (self.p.compounds.iter()).filter_map(|k| {
             if Some(k.id.as_str()) == open {
                 return Some(k.clone());
@@ -243,8 +244,8 @@ impl<'a> Near<'a> {
             Some(k)
         });
         out.compounds = compounds.collect();
-        *out.tracks_mut() = cropped(
-            self.p.tracks(),
+        *out.tracks_mut(sheet_id) = cropped(
+            self.p.tracks(sheet_id),
             &self.sheets.remove(&None).unwrap_or_default(),
         );
         out

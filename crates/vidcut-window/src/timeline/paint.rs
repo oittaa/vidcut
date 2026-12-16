@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
+use vidcut_project::model::SheetId;
 
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, pos2,
@@ -247,6 +248,7 @@ pub(super) fn ruler(
     rect: Rect,
     scale: &Scale,
     p: &Project,
+    sheet_id: &SheetId,
     smart: Option<&super::smart::Smart>,
     preview: Option<i64>,
     compact: bool,
@@ -279,16 +281,24 @@ pub(super) fn ruler(
         t += s;
     }
     let colors = theme::colors();
-    if p.marks().audio.is_some() {
+    if p.marks(sheet_id).audio.is_some() {
         for (pair, color, y) in [
-            (p.marks().video(), marker_color("blue"), rect.center().y),
-            (p.marks().audio(), marker_color("green"), rect.bottom()),
+            (
+                p.marks(sheet_id).video(),
+                marker_color("blue"),
+                rect.center().y,
+            ),
+            (
+                p.marks(sheet_id).audio(),
+                marker_color("green"),
+                rect.bottom(),
+            ),
         ] {
             if pair.mark_in.is_none() && pair.mark_out.is_none() {
                 continue;
             }
             let x0 = scale.xf(pair.mark_in.unwrap_or(0));
-            let x1 = scale.xf(pair.mark_out.unwrap_or(p.end()));
+            let x1 = scale.xf(pair.mark_out.unwrap_or(p.end(sheet_id)));
             painter.rect_filled(
                 Rect::from_x_y_ranges(x0..=x1, (y - 3.0)..=y),
                 CornerRadius::ZERO,
@@ -307,17 +317,17 @@ pub(super) fn ruler(
                 }
             }
         }
-    } else if p.marks().mark_in.is_some() || p.marks().mark_out.is_some() {
-        let x0 = scale.xf(p.marks().mark_in.unwrap_or(0));
-        let x1 = scale.xf(p.marks().mark_out.unwrap_or(p.end()));
+    } else if p.marks(sheet_id).mark_in.is_some() || p.marks(sheet_id).mark_out.is_some() {
+        let x0 = scale.xf(p.marks(sheet_id).mark_in.unwrap_or(0));
+        let x1 = scale.xf(p.marks(sheet_id).mark_out.unwrap_or(p.end(sheet_id)));
         painter.rect_filled(
             Rect::from_x_y_ranges(x0..=x1, (rect.bottom() - 6.0)..=rect.bottom()),
             CornerRadius::ZERO,
             colors.text_dim.gamma_multiply(0.8),
         );
         for (x, left) in [
-            (p.marks().mark_in.map(|_| x0), true),
-            (p.marks().mark_out.map(|_| x1), false),
+            (p.marks(sheet_id).mark_in.map(|_| x0), true),
+            (p.marks(sheet_id).mark_out.map(|_| x1), false),
         ] {
             if let Some(x) = x {
                 let w = if left { 7.0 } else { -7.0 };
@@ -334,7 +344,7 @@ pub(super) fn ruler(
         let top = rect.bottom() - super::geometry::MARK_BAND;
         preview_mark(painter, scale.xf(f), top, rect.bottom() - 1.0);
     }
-    if let Some(stage) = stage.filter(|_| !p.markers().is_empty()) {
+    if let Some(stage) = stage.filter(|_| !p.markers(sheet_id).is_empty()) {
         let spot = Spot {
             painter,
             tr: &TrackRect::new(rect, 1.0),
@@ -342,11 +352,11 @@ pub(super) fn ruler(
             trims: false,
             flags: if compact { board::COMPACT } else { 0 },
         };
-        let same = |was: &SharedVec<Marker>| SharedVec::ptr_eq(was, p.markers());
+        let same = |was: &SharedVec<Marker>| SharedVec::ptr_eq(was, p.markers(sheet_id));
         stage.items(spot, Of::Markers, same, || {
-            let items = (p.markers().iter())
+            let items = (p.markers(sheet_id).iter())
                 .map(|k| Item::marker(k.at, marker_color(&k.color), !k.note.is_empty()));
-            (p.markers().clone(), items.collect())
+            (p.markers(sheet_id).clone(), items.collect())
         });
     }
     if let Some(s) = smart {
@@ -382,6 +392,7 @@ pub(super) fn track(
     tr: &TrackRect,
     scale: &Scale,
     p: &Project,
+    sheet_id: &SheetId,
     t: TrackView<'_>,
     assets: &Assets,
     look: Look,
@@ -439,10 +450,10 @@ pub(super) fn track(
                 ..drawn
             };
             let seen = wide(stage.clips_in(list, (a, b)), least);
-            let laid = drawn.lay(stage, seen);
-            drawn.pictures(stage, &laid);
-            drawn.keys(stage, list);
-            drawn.chosen(stage.clips_in(list, (a, b)));
+            let laid = drawn.lay(sheet_id, stage, seen);
+            drawn.pictures(sheet_id, stage, &laid);
+            drawn.keys(sheet_id, stage, list);
+            drawn.chosen(sheet_id, stage.clips_in(list, (a, b)));
             drawn.details(stage, &laid);
             stage.outlines(spread, t, list, how);
         }
@@ -452,13 +463,13 @@ pub(super) fn track(
         let under = bands.alone_under(&t.id);
         stage.sounds(spread, t, t, Kind::Sounds);
         let sounds = heard(stage.sounds_in(t, Kind::Sounds, (a, b)), least);
-        drawn.sounds(stage, &sounds);
-        if let Some(under) = under.and_then(|id| p.track(id)) {
+        drawn.sounds(sheet_id, stage, &sounds);
+        if let Some(under) = under.and_then(|id| p.track(sheet_id, id)) {
             stage.sounds(spread, t, under, Kind::Alone);
             let alone = heard(stage.sounds_in(under, Kind::Alone, (a, b)), least);
-            drawn.sounds(stage, &alone);
+            drawn.sounds(sheet_id, stage, &alone);
         }
-        sound_cuts(&drawn, under, stage);
+        sound_cuts(sheet_id, &drawn, under, stage);
     }
     let how = How {
         merged: true,
@@ -466,10 +477,10 @@ pub(super) fn track(
     };
     stage.clips(spread, t, t.clips, how);
     let seen = wide(stage.clips_in(t.clips, (a, b)), least);
-    let laid = drawn.lay(stage, seen);
-    drawn.pictures(stage, &laid);
-    drawn.keys(stage, t.clips);
-    drawn.chosen(stage.clips_in(t.clips, (a, b)));
+    let laid = drawn.lay(sheet_id, stage, seen);
+    drawn.pictures(sheet_id, stage, &laid);
+    drawn.keys(sheet_id, stage, t.clips);
+    drawn.chosen(sheet_id, stage.clips_in(t.clips, (a, b)));
     drawn.details(stage, &laid);
     stage.outlines(spread, t, t.clips, how);
     if !t.transitions.is_empty() && rect.height() >= CUT_LEAST {
@@ -498,14 +509,17 @@ pub(super) fn track(
                     heard: false,
                     ..drawn
                 };
-                (shown, shown.lay(stage, vec![*clip]))
+                (shown, shown.lay(sheet_id, stage, vec![*clip]))
             })
             .collect();
         for (shown, laid) in &laid {
-            shown.pictures(stage, laid);
+            shown.pictures(sheet_id, stage, laid);
         }
-        drawn.part_keys(stage);
-        drawn.chosen(stage.parts_in(t, (a, b)).iter().map(|[_, part]| part));
+        drawn.part_keys(sheet_id, stage);
+        drawn.chosen(
+            sheet_id,
+            stage.parts_in(t, (a, b)).iter().map(|[_, part]| part),
+        );
         for (shown, laid) in &laid {
             shown.details(stage, laid);
         }
@@ -539,14 +553,14 @@ fn heard(places: &[Place], least: i32) -> Vec<(usize, bool)> {
     wide.map(|x| (x.clip(), x.silent())).collect()
 }
 
-fn sound_cuts(drawn: &Drawn<'_>, under: Option<&str>, stage: &mut Stage<'_>) {
+fn sound_cuts(sheet_id: &SheetId, drawn: &Drawn<'_>, under: Option<&str>, stage: &mut Stage<'_>) {
     let Drawn { tr, p, t, .. } = *drawn;
     let strip = TrackRect::new(tr.rect.with_min_y(tr.audio_top), 1.0);
     if strip.rect.height() < CUT_LEAST {
         return;
     }
-    let mut tracks = heard_on(p, t);
-    let below = under.and_then(|id| p.track(id));
+    let mut tracks = heard_on(p, sheet_id, t);
+    let below = under.and_then(|id| p.track(sheet_id, id));
     if let Some(below) = below.filter(|x| tracks.iter().all(|t| t.id != x.id)) {
         tracks.push(below);
     }
@@ -571,7 +585,7 @@ fn sound_cuts(drawn: &Drawn<'_>, under: Option<&str>, stage: &mut Stage<'_>) {
         let cuts = tracks.iter().flat_map(|&on| {
             let heard = move |id: Option<ClipId>| {
                 let sound = id.and_then(|id| on.clip(id));
-                sound.is_some_and(|c| in_band(p, t, under, on, c))
+                sound.is_some_and(|c| in_band(p, sheet_id, t, under, on, c))
             };
             let all = placed_in(p, on, ALL).into_iter();
             all.filter(move |(_, x)| heard(x.from) || heard(x.to))
@@ -607,17 +621,21 @@ struct Drawn<'a> {
 }
 
 impl<'a> Drawn<'a> {
-    fn lay(&self, stage: &mut Stage<'_>, clips: Vec<usize>) -> Vec<Laid<'a>> {
-        let found = |no| Some((no, self.p.tracks().numbered(no)?));
+    fn lay(&self, sheet_id: &SheetId, stage: &mut Stage<'_>, clips: Vec<usize>) -> Vec<Laid<'a>> {
+        let found = |no| Some((no, self.p.tracks(sheet_id).numbered(no)?));
         let clips = clips.into_iter().filter_map(found);
-        clips.map(|(no, c)| self.laid(stage, no, c)).collect()
+        clips
+            .map(|(no, c)| self.laid(sheet_id, stage, no, c))
+            .collect()
     }
 
-    fn detail(&self, stage: &mut Stage<'_>, no: usize, c: &Clip) -> Rc<Detail> {
-        stage.detail(no, |texts| Detail::of(self.p, c, self.assets, texts))
+    fn detail(&self, sheet_id: &SheetId, stage: &mut Stage<'_>, no: usize, c: &Clip) -> Rc<Detail> {
+        stage.detail(no, |texts| {
+            Detail::of(self.p, sheet_id, c, self.assets, texts)
+        })
     }
 
-    fn pictures(&self, stage: &mut Stage<'_>, laid: &[Laid<'_>]) {
+    fn pictures(&self, sheet_id: &SheetId, stage: &mut Stage<'_>, laid: &[Laid<'_>]) {
         profiling::function_scope!();
         let view = self.look.clip_view;
         if view == ClipView::None || !self.t.video_enabled {
@@ -636,7 +654,7 @@ impl<'a> Drawn<'a> {
         );
         let near = |k: &&Marker| (a..=b).contains(&k.at);
         let markers: Vec<&Marker> = match view {
-            ClipView::ColorStrip => self.p.markers().iter().filter(near).collect(),
+            ClipView::ColorStrip => self.p.markers(sheet_id).iter().filter(near).collect(),
             _ => Vec::new(),
         };
         stage.written(self.painter, |pen| {
@@ -669,13 +687,13 @@ impl<'a> Drawn<'a> {
         });
     }
 
-    fn sounds(&self, stage: &mut Stage<'_>, sounds: &[(usize, bool)]) {
+    fn sounds(&self, sheet_id: &SheetId, stage: &mut Stage<'_>, sounds: &[(usize, bool)]) {
         if !self.look.status {
             return;
         }
-        let found = |&(no, silent)| Some((no, silent, self.p.tracks().numbered(no)?));
+        let found = |&(no, silent)| Some((no, silent, self.p.tracks(sheet_id).numbered(no)?));
         let sounds: Vec<_> = (sounds.iter().filter_map(found))
-            .map(|(no, silent, c)| (self.detail(stage, no, c), silent, c))
+            .map(|(no, silent, c)| (self.detail(sheet_id, stage, no, c), silent, c))
             .collect();
         stage.written(self.painter, |pen| {
             for (detail, silent, c) in &sounds {
@@ -699,16 +717,22 @@ impl<'a> Drawn<'a> {
         }
     }
 
-    fn keys(&self, stage: &mut Stage<'_>, row: Clips<'_>) {
+    fn keys(&self, sheet_id: &SheetId, stage: &mut Stage<'_>, row: Clips<'_>) {
         let spans = || {
             (row.placed())
                 .map(|c| (c.no(), (c.start, c.end())))
                 .collect()
         };
-        self.keys_of(stage, Of::Keys(row.order().row()), vec![row.order()], spans);
+        self.keys_of(
+            sheet_id,
+            stage,
+            Of::Keys(row.order().row()),
+            vec![row.order()],
+            spans,
+        );
     }
 
-    fn part_keys(&self, stage: &mut Stage<'_>) {
+    fn part_keys(&self, sheet_id: &SheetId, stage: &mut Stage<'_>) {
         let rows: Vec<&Order> = self.t.rows().map(|r| r.order()).collect();
         let spans = || {
             let parts = vidcut_project::layers::raised(self.t, i64::MIN, i64::MAX);
@@ -718,11 +742,12 @@ impl<'a> Drawn<'a> {
                 .collect()
         };
         let of = Of::PartKeys(self.t.clips.order().row());
-        self.keys_of(stage, of, rows, spans);
+        self.keys_of(sheet_id, stage, of, rows, spans);
     }
 
     fn keys_of(
         &self,
+        sheet_id: &SheetId,
         stage: &mut Stage<'_>,
         of: Of,
         rows: Vec<&Order>,
@@ -735,7 +760,7 @@ impl<'a> Drawn<'a> {
         stage.items(self.spot(), of, same, || {
             let clips = spans().into_iter();
             let items = clips
-                .flat_map(|(no, span)| key_items(self.p.tracks().by_no(no), no, span, bent))
+                .flat_map(|(no, span)| key_items(self.p.tracks(sheet_id).by_no(no), no, span, bent))
                 .collect();
             let from = KeysFrom {
                 rows: rows.clone(),
@@ -746,7 +771,7 @@ impl<'a> Drawn<'a> {
         });
     }
 
-    fn chosen<'b>(&self, places: impl IntoIterator<Item = &'b Place>) {
+    fn chosen<'b>(&self, sheet_id: &SheetId, places: impl IntoIterator<Item = &'b Place>) {
         let (keys, scale) = (self.assets.keys, self.scale);
         if !self.look.volume || keys.is_empty() {
             return;
@@ -754,10 +779,10 @@ impl<'a> Drawn<'a> {
         let least = (LEAST_NARROW / scale.ppf).ceil() as i32;
         for x in places.into_iter().filter(|x| x.end - x.start >= least) {
             let keyed = |c: &&Clip| c.audio.as_ref().is_some_and(|a| a.is_keyed());
-            let Some(c) = self.p.tracks().numbered(x.clip()).filter(keyed) else {
+            let Some(c) = self.p.tracks(sheet_id).numbered(x.clip()).filter(keyed) else {
                 continue;
             };
-            let Some(band) = sound_band(&self.room(c), scale, c) else {
+            let Some(band) = sound_band(&self.room(sheet_id, c), scale, c) else {
                 continue;
             };
             let [left, right] = [x.start, x.end].map(|at| scale.xf(i64::from(at)));
@@ -768,9 +793,9 @@ impl<'a> Drawn<'a> {
         }
     }
 
-    fn room(&self, c: &Clip) -> TrackRect {
+    fn room(&self, sheet_id: &SheetId, c: &Clip) -> TrackRect {
         let rect = self.tr.rect;
-        let heard = || c.audio.is_some() || self.heard && sound_of(self.p, c).is_some();
+        let heard = || c.audio.is_some() || self.heard && sound_of(self.p, sheet_id, c).is_some();
         let sound_only = self.assets.trims_sound(c) && heard();
         let audio_top = match sound_only {
             true => rect.top(),
@@ -779,15 +804,15 @@ impl<'a> Drawn<'a> {
         TrackRect { rect, audio_top }
     }
 
-    fn laid(&self, stage: &mut Stage<'_>, no: usize, c: &'a Clip) -> Laid<'a> {
-        let (tr, scale) = (self.room(c), self.scale);
+    fn laid(&self, sheet_id: &SheetId, stage: &mut Stage<'_>, no: usize, c: &'a Clip) -> Laid<'a> {
+        let (tr, scale) = (self.room(sheet_id, c), self.scale);
         let TrackRect { rect, audio_top } = tr;
         let x0 = scale.xf(c.start);
         let x1 = scale.xf(c.end()).max(x0 + 1.0);
         let seen = Rect::from_x_y_ranges((x0 - 1.0)..=(x1 + 1.0), rect.y_range());
         Laid {
             c,
-            detail: self.detail(stage, no, c),
+            detail: self.detail(sheet_id, stage, no, c),
             tr,
             video: Rect::from_x_y_ranges(x0..=x1, rect.top()..=audio_top - 1.0),
             own: self.painter.clip_rect().intersect(rect).intersect(seen),
@@ -1167,7 +1192,14 @@ pub(crate) fn playhead(painter: &Painter, x: f32, ruler: Rect, bottom: f32, colo
     ));
 }
 
-pub(super) fn preview(painter: &Painter, rows: &Rows, scale: &Scale, p: &Project, pv: &Preview) {
+pub(super) fn preview(
+    painter: &Painter,
+    rows: &Rows,
+    scale: &Scale,
+    p: &Project,
+    sheet_id: &SheetId,
+    pv: &Preview,
+) {
     let track = pv.row.as_deref().unwrap_or(vidcut_project::model::MAIN);
     let tr = rows.rect_of(track);
     let rect = tr.rect;
@@ -1197,7 +1229,7 @@ pub(super) fn preview(painter: &Painter, rows: &Rows, scale: &Scale, p: &Project
             );
         }
         Target::Replace(id) => {
-            if let Some(c) = p.clip(*id) {
+            if let Some(c) = p.clip(sheet_id, *id) {
                 painter.rect_stroke(
                     span(c.start, c.end()),
                     CornerRadius::same(2),
@@ -1348,6 +1380,7 @@ pub(super) fn marks(
     rows: &Rows,
     scale: &Scale,
     p: &Project,
+    sheet_id: &SheetId,
     m: &crate::dialogs::history::Marks,
 ) {
     let accent = theme::colors().accent;
@@ -1364,7 +1397,7 @@ pub(super) fn marks(
         for span in m.lit.everywhere(a - 1, b + 1).chain(own) {
             painter.rect_filled(band(span), CornerRadius::ZERO, fill);
         }
-        let Some(t) = p.track(&row.track) else {
+        let Some(t) = p.track(sheet_id, &row.track) else {
             continue;
         };
         let shown = t.clips.within(a - 1, b + 1);

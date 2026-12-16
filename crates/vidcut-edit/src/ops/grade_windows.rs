@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use vidcut_project::model::SheetId;
 
 use vidcut_project::error::{Error, Result};
 use vidcut_project::grade_keys::corners;
@@ -59,10 +60,16 @@ fn window(d: &mut GradeNode, n: u32, i: usize) -> Result<&mut GradeWindow> {
     })
 }
 
-pub fn add(p: &mut Project, of: &GradeOf, n: u32, kind: WindowKind) -> Result<usize> {
+pub fn add(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    of: &GradeOf,
+    n: u32,
+    kind: WindowKind,
+) -> Result<usize> {
     let frame = p.frame_size();
     let mut made = 0;
-    edited(p, of, |g| {
+    edited(p, sheet_id, of, |g| {
         let d = corrector(g, n)?;
         d.windows.push(GradeWindow::new(kind, frame));
         made = d.windows.len() - 1;
@@ -354,17 +361,17 @@ fn moves_checked(moves: &[WindowMove]) -> Result<()> {
     }
 }
 
-fn framed(p: &Project, of: &GradeOf, at: Option<i64>) -> Result<i64> {
-    key_frame(p, of, at)?.ok_or_else(|| {
+fn framed(p: &Project, sheet_id: &SheetId, of: &GradeOf, at: Option<i64>) -> Result<i64> {
+    key_frame(p, sheet_id, of, at)?.ok_or_else(|| {
         Error::usage("Frame mode needs a frame of the grade of a clip or of the timeline")
     })
 }
 
-fn head(p: &Project, of: &GradeOf) -> Result<i64> {
+fn head(p: &Project, sheet_id: &SheetId, of: &GradeOf) -> Result<i64> {
     match *of {
         GradeOf::Clip(id, _) => {
-            let (ti, ci) = locate(p, id)?;
-            frame_of(p, of, p.tracks().at(ti).clips[ci].start)
+            let (ti, ci) = locate(p, sheet_id, id)?;
+            frame_of(p, sheet_id, of, p.tracks(sheet_id).at(ti).clips[ci].start)
         }
         _ => Ok(0),
     }
@@ -474,6 +481,7 @@ fn keyed(
 
 pub fn set(
     p: &mut Project,
+    sheet_id: &SheetId,
     of: &GradeOf,
     (n, i): (u32, usize),
     c: &WindowChange,
@@ -482,7 +490,7 @@ pub fn set(
     if *c == WindowChange::default() {
         return Err(Error::usage("give a value to change"));
     }
-    let frame = key_frame(p, of, at)?;
+    let frame = key_frame(p, sheet_id, of, at)?;
     let profile = p.settings.dynamics_profile;
     let follow = match &c.follow {
         Some(Some(patch)) => {
@@ -490,13 +498,14 @@ pub fn set(
                 GradeOf::Clip(id, _) => Some(*id),
                 _ => None,
             };
-            let current = stored(p, of)?;
+            let current = stored(p, sheet_id, of)?;
             let old = current.node(n).and_then(|d| d.windows.get(i));
             if old.is_some_and(|w| matches!(w.shape, WindowShape::Gradient { .. })) {
                 return Err(Error::invalid(GRADIENT_UNTRACKED));
             }
             Some(Some(super::motion::apply_follow(
                 p,
+                sheet_id,
                 old.and_then(|w| w.follow.as_ref()),
                 patch,
                 default_clip,
@@ -512,7 +521,7 @@ pub fn set(
         follow: None,
         ..c.clone()
     };
-    edited(p, of, |g| {
+    edited(p, sheet_id, of, |g| {
         if let Some(auto) = c.auto_key {
             window(corrector(g, n)?, n, i)?.auto_key = auto;
         }
@@ -532,6 +541,7 @@ pub fn set(
 
 pub fn set_frame(
     p: &mut Project,
+    sheet_id: &SheetId,
     of: &GradeOf,
     (n, i): (u32, usize),
     c: &WindowChange,
@@ -555,10 +565,10 @@ pub fn set_frame(
             "Frame mode takes the numbers of a window only: `size`, `aspect`, `pan`, `tilt`, `rotate`, `opacity`, `soft`, `inside`, `outside` and `points`",
         ));
     }
-    let frame = framed(p, of, at)?;
-    let head = head(p, of)?;
+    let frame = framed(p, sheet_id, of, at)?;
+    let head = head(p, sheet_id, of)?;
     let profile = p.settings.dynamics_profile;
-    edited(p, of, |g| {
+    edited(p, sheet_id, of, |g| {
         let shape = window(corrector(g, n)?, n, i)?
             .placed_at(frame as f64)
             .shape;
@@ -598,13 +608,14 @@ pub fn set_frame(
 
 pub fn move_add(
     p: &mut Project,
+    sheet_id: &SheetId,
     of: &GradeOf,
     (n, i): (u32, usize),
     at: Option<i64>,
 ) -> Result<()> {
-    let frame = framed(p, of, at)?;
-    let head = head(p, of)?;
-    edited(p, of, |g| {
+    let frame = framed(p, sheet_id, of, at)?;
+    let head = head(p, sheet_id, of)?;
+    edited(p, sheet_id, of, |g| {
         let w = window(corrector(g, n)?, n, i)?;
         if w.moves.iter().any(|m| m.frame == frame) {
             return Err(Error::invalid(format!(
@@ -619,12 +630,13 @@ pub fn move_add(
 
 pub fn move_remove(
     p: &mut Project,
+    sheet_id: &SheetId,
     of: &GradeOf,
     (n, i): (u32, usize),
     at: Option<i64>,
 ) -> Result<()> {
-    let frame = framed(p, of, at)?;
-    edited(p, of, |g| {
+    let frame = framed(p, sheet_id, of, at)?;
+    edited(p, sheet_id, of, |g| {
         let w = window(corrector(g, n)?, n, i)?;
         let k = (w.moves.iter().position(|m| m.frame == frame)).ok_or_else(|| {
             Error::invalid(format!(
@@ -638,12 +650,13 @@ pub fn move_remove(
 
 pub fn copy(
     p: &Project,
+    sheet_id: &SheetId,
     of: &GradeOf,
     (n, i): (u32, usize),
     at: Option<i64>,
 ) -> Result<GradeWindow> {
-    let frame = key_frame(p, of, at)?;
-    let g = stored(p, of)?;
+    let frame = key_frame(p, sheet_id, of, at)?;
+    let g = stored(p, sheet_id, of)?;
     let d = g.node(n).ok_or_else(|| no_node(n))?;
     if d.tool.is_mixer() {
         return Err(Error::invalid(format!(
@@ -661,6 +674,7 @@ pub fn copy(
 
 pub fn paste(
     p: &mut Project,
+    sheet_id: &SheetId,
     of: &GradeOf,
     n: u32,
     (to, append): (Option<usize>, bool),
@@ -668,10 +682,10 @@ pub fn paste(
     at: Option<i64>,
 ) -> Result<usize> {
     checked(copied)?;
-    let frame = key_frame(p, of, at)?;
+    let frame = key_frame(p, sheet_id, of, at)?;
     let profile = p.settings.dynamics_profile;
     let mut made = 0;
-    edited(p, of, |g| {
+    edited(p, sheet_id, of, |g| {
         let d = corrector(g, n)?;
         let onto = match (append, to) {
             (true, _) => None,
@@ -713,6 +727,7 @@ const GRADIENT_UNTRACKED: &str = "a gradient window takes no track";
 
 pub fn track(
     p: &mut Project,
+    sheet_id: &SheetId,
     of: &GradeOf,
     (n, i): (u32, usize),
     t: Option<&WindowTrack>,
@@ -720,8 +735,8 @@ pub fn track(
     if let Some(t) = t {
         track_checked(t)?;
     }
-    let head = head(p, of)?;
-    edited(p, of, |g| {
+    let head = head(p, sheet_id, of)?;
+    edited(p, sheet_id, of, |g| {
         let d = corrector(g, n)?;
         let w = window(d, n, i)?;
         match t {
@@ -754,17 +769,18 @@ pub fn track(
 
 pub fn track_run(
     p: &mut Project,
+    sheet_id: &SheetId,
     of: &GradeOf,
     (n, i): (u32, usize),
     (start, put): (i64, &[(i64, [f64; 9])]),
 ) -> Result<[i64; 2]> {
-    let head = head(p, of)?;
+    let head = head(p, sheet_id, of)?;
     let frames = put.iter().map(|v| v.0);
     let reached = [
         frames.clone().min().unwrap_or(start),
         frames.max().unwrap_or(start),
     ];
-    edited(p, of, |g| {
+    edited(p, sheet_id, of, |g| {
         let d = corrector(g, n)?;
         let w = window(d, n, i)?;
         if matches!(w.shape, WindowShape::Gradient { .. }) {
@@ -804,6 +820,7 @@ pub fn track_run(
 
 pub fn track_cut(
     p: &mut Project,
+    sheet_id: &SheetId,
     of: &GradeOf,
     (n, i): (u32, usize),
     [from, to]: [i64; 2],
@@ -811,7 +828,7 @@ pub fn track_cut(
     if from > to {
         return Err(Error::invalid(format!("`from` {from} is after `to` {to}")));
     }
-    edited(p, of, |g| {
+    edited(p, sheet_id, of, |g| {
         let d = corrector(g, n)?;
         let w = window(d, n, i)?;
         let Some(t) = w.track.as_ref() else {
@@ -839,8 +856,8 @@ pub fn track_cut(
     })
 }
 
-pub fn remove(p: &mut Project, of: &GradeOf, n: u32, i: usize) -> Result<()> {
-    edited(p, of, |g| {
+pub fn remove(p: &mut Project, sheet_id: &SheetId, of: &GradeOf, n: u32, i: usize) -> Result<()> {
+    edited(p, sheet_id, of, |g| {
         let d = corrector(g, n)?;
         window(d, n, i)?;
         if i < WindowKind::ALL.len() {
@@ -894,10 +911,16 @@ fn curve_points(w: &GradeWindow, [fw, fh]: [f64; 2]) -> Result<(Vec<CurvePoint>,
     }
 }
 
-pub fn convert(p: &mut Project, of: &GradeOf, n: u32, i: usize) -> Result<usize> {
+pub fn convert(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    of: &GradeOf,
+    n: u32,
+    i: usize,
+) -> Result<usize> {
     let frame = p.frame_size();
     let mut made = 0;
-    edited(p, of, |g| {
+    edited(p, sheet_id, of, |g| {
         let d = corrector(g, n)?;
         window(d, n, i)?;
         let curve = |w: &GradeWindow| -> Result<GradeWindow> {

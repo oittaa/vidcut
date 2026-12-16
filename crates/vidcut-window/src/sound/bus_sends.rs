@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Align, Layout, RichText};
 use egui_phosphor::regular::{CHECK, PLUS, X};
@@ -35,7 +36,7 @@ pub(super) struct SendOwner {
 }
 
 impl SendOwner {
-    pub(super) fn of(p: &Project, id: &str) -> Result<Self, String> {
+    pub(super) fn of(p: &Project, sheet_id: &SheetId, id: &str) -> Result<Self, String> {
         if Bus::number_of(id).is_some() {
             let buses = p.buses();
             let i = Bus::position(&buses, id).ok_or_else(|| format!("no bus {id}"))?;
@@ -49,7 +50,9 @@ impl SendOwner {
                 is_bus: true,
             });
         }
-        let t = p.track(id).ok_or_else(|| format!("no track {id}"))?;
+        let t = p
+            .track(sheet_id, id)
+            .ok_or_else(|| format!("no track {id}"))?;
         if !t.has_sound() {
             return Err(format!("{id} has no sound"));
         }
@@ -141,7 +144,7 @@ impl Workspace {
         if !p.compound_path.is_empty() {
             return Err("Close the compound clip first".into());
         }
-        SendOwner::of(&p, id)?;
+        SendOwner::of(&p, &p.open_sheet(), id)?;
         self.sound.mixer.bus_sends = BusSendsUi {
             open: Some(id.to_string()),
             dragging: HashMap::new(),
@@ -150,7 +153,7 @@ impl Workspace {
         Ok(())
     }
 
-    pub(crate) fn bus_sends_window(&mut self, ctx: &egui::Context) {
+    pub(crate) fn bus_sends_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let Some(id) = self.sound.mixer.bus_sends.open.clone() else {
             return;
         };
@@ -161,7 +164,7 @@ impl Workspace {
             self.sound.mixer.bus_sends = BusSendsUi::default();
             return;
         }
-        let Ok(owner) = SendOwner::of(&p, &id) else {
+        let Ok(owner) = SendOwner::of(&p, sheet_id, &id) else {
             self.sound.mixer.bus_sends = BusSendsUi::default();
             return;
         };

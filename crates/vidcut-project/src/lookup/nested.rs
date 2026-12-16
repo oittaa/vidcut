@@ -1,4 +1,5 @@
 use crate::error::{Error, Result};
+use crate::model::SheetId;
 use crate::model::{Clip, Cue, Played, Project, SubtitleStyle, SubtitleTrack, TrackKind, Tracks};
 use crate::nesting::{end_of, is_nested};
 use crate::time::Rational;
@@ -160,9 +161,15 @@ fn collect_subtitles(
     }
 }
 
-pub fn nested_subtitles(p: &Project) -> Vec<Cue> {
+pub fn nested_subtitles(p: &Project, sheet_id: &SheetId) -> Vec<Cue> {
     let mut nested = Vec::new();
-    collect_subtitles(p, p.tracks(), p.fps(), crate::nesting::NESTED, &mut nested);
+    collect_subtitles(
+        p,
+        p.tracks(sheet_id),
+        p.fps(),
+        crate::nesting::NESTED,
+        &mut nested,
+    );
     nested.sort_by_key(|c| (c.start, c.end()));
     nested
 }
@@ -203,6 +210,6 @@ pub fn shown_subtitles_in(
     }
 }
 
-pub fn shown_subtitles(p: &Project) -> Option<(SubtitleStyle, Vec<Cue>)> {
-    shown_subtitles_in(p, p.tracks(), p.subtitles(), p.fps())
+pub fn shown_subtitles(p: &Project, sheet_id: &SheetId) -> Option<(SubtitleStyle, Vec<Cue>)> {
+    shown_subtitles_in(p, p.tracks(sheet_id), p.subtitles(sheet_id), p.fps())
 }

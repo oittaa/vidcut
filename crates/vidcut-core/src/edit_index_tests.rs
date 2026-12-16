@@ -48,7 +48,13 @@ fn edit_index_orders_by_record_in_then_video_before_audio_with_three_digit_numbe
         "edit.overwrite",
         json!({ "media": "m1", "range": "0f..23f", "at": "0f", "track": "A1", "audio_only": true }),
     ));
-    let rows = vidcut_edit::ops::index::rows(f.editor.project(), &IndexFilter::All, &[], &|_| true);
+    let rows = vidcut_edit::ops::index::rows(
+        f.editor.project(),
+        &f.sheet(),
+        &IndexFilter::All,
+        &[],
+        &|_| true,
+    );
     let summary: Vec<(String, String)> = rows
         .iter()
         .map(|r| (r.cell(IndexColumn::Number), r.track.clone()))
@@ -78,7 +84,13 @@ fn edit_index_transition_uses_record_tc_and_sorts_before_second_clip() {
         "edit.dissolve",
         json!({ "at": "48f", "track": "V1", "length": "24f" }),
     ));
-    let rows = vidcut_edit::ops::index::rows(f.editor.project(), &IndexFilter::All, &[], &|_| true);
+    let rows = vidcut_edit::ops::index::rows(
+        f.editor.project(),
+        &f.sheet(),
+        &IndexFilter::All,
+        &[],
+        &|_| true,
+    );
     assert_eq!(rows.len(), 3);
     assert_eq!(rows[0].cell(IndexColumn::Number), "001");
     assert_eq!(rows[0].kind, "C");
@@ -109,7 +121,13 @@ fn edit_index_generator_and_title_use_record_tc_and_zero_source_fps() {
         "titles.add",
         json!({ "text": "Intro", "at": "24f", "duration": "24f", "track": "V1" }),
     ));
-    let rows = vidcut_edit::ops::index::rows(f.editor.project(), &IndexFilter::All, &[], &|_| true);
+    let rows = vidcut_edit::ops::index::rows(
+        f.editor.project(),
+        &f.sheet(),
+        &IndexFilter::All,
+        &[],
+        &|_| true,
+    );
     assert_eq!(rows.len(), 2);
     for r in &rows {
         assert_eq!(r.kind, "C");
@@ -145,8 +163,13 @@ fn edit_index_audio_rows_show_av_video_codec_and_wav_timeline_fps() {
         "edit.overwrite",
         json!({ "media": "m2", "range": "0f..25f", "at": "25f", "track": "A1" }),
     ));
-    let rows =
-        vidcut_edit::ops::index::rows(f.editor.project(), &IndexFilter::Audio, &[], &|_| true);
+    let rows = vidcut_edit::ops::index::rows(
+        f.editor.project(),
+        &f.sheet(),
+        &IndexFilter::Audio,
+        &[],
+        &|_| true,
+    );
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].codec, "H.264");
     assert_eq!(rows[0].resolution, "");
@@ -172,12 +195,14 @@ fn edit_index_show_flags_filters_all_and_by_color() {
     ));
     let all = vidcut_edit::ops::index::rows(
         f.editor.project(),
+        &f.sheet(),
         &IndexFilter::Flags { color: None },
         &[],
         &|_| true,
     );
     let red = vidcut_edit::ops::index::rows(
         f.editor.project(),
+        &f.sheet(),
         &IndexFilter::Flags {
             color: Some("red".into()),
         },
@@ -200,7 +225,13 @@ fn edit_index_marker_keywords_lists_unique_clip_and_timeline_keywords() {
         "markers.add",
         json!({ "at": "20f", "keywords": ["review", "audio"] }),
     ));
-    let rows = vidcut_edit::ops::index::rows(f.editor.project(), &IndexFilter::All, &[], &|_| true);
+    let rows = vidcut_edit::ops::index::rows(
+        f.editor.project(),
+        &f.sheet(),
+        &IndexFilter::All,
+        &[],
+        &|_| true,
+    );
     assert_eq!(
         rows[0].cell(IndexColumn::MarkerKeywords),
         "vfx, review, audio"
@@ -243,11 +274,11 @@ fn track_move_reorders_video_tracks_while_keeping_fixed_ids() {
     ));
     f.ok(req("track.move", json!({ "track": "V1", "to": "V2" })));
     assert_eq!(
-        f.editor.project().track("V1").unwrap().clips[0].media(),
+        f.editor.project().track(&f.sheet(), "V1").unwrap().clips[0].media(),
         Some("m2")
     );
     assert_eq!(
-        f.editor.project().track("V2").unwrap().clips[0].media(),
+        f.editor.project().track(&f.sheet(), "V2").unwrap().clips[0].media(),
         Some("m1")
     );
 }
@@ -272,17 +303,17 @@ fn track_move_reorders_audio_tracks_and_remaps_duck_and_monitor() {
     f.ok(req("timeline.set", json!({ "monitor": "A1" })));
     f.ok(req("track.move", json!({ "track": "A1", "to": "A2" })));
     assert_eq!(
-        f.editor.project().track("A1").unwrap().clips[0].media(),
+        f.editor.project().track(&f.sheet(), "A1").unwrap().clips[0].media(),
         Some("m2")
     );
     assert_eq!(
-        f.editor.project().track("A2").unwrap().clips[0].media(),
+        f.editor.project().track(&f.sheet(), "A2").unwrap().clips[0].media(),
         Some("m1")
     );
     assert_eq!(
         f.editor
             .project()
-            .track("A2")
+            .track(&f.sheet(), "A2")
             .unwrap()
             .duck
             .as_ref()
@@ -290,7 +321,7 @@ fn track_move_reorders_audio_tracks_and_remaps_duck_and_monitor() {
             .sources,
         vec!["A1".to_string()]
     );
-    assert_eq!(f.editor.project().monitor_track(), Some("A2"));
+    assert_eq!(f.editor.project().monitor_track(&f.sheet()), Some("A2"));
 }
 
 #[test]
@@ -323,11 +354,11 @@ fn monitor_track_gates_timeline_monitor_and_routes_plan_audio() {
     f.err(req("timeline.set", json!({ "monitor": "A1" })));
     f.ok(req("track.set", json!({ "track": "A1", "monitor": true })));
     f.ok(req("timeline.set", json!({ "monitor": "A1" })));
-    assert_eq!(f.editor.project().monitor_track(), Some("A1"));
-    let plan = vidcut_plan::render::flatten(f.editor.project(), 0, 25).unwrap();
+    assert_eq!(f.editor.project().monitor_track(&f.sheet()), Some("A1"));
+    let plan = vidcut_plan::render::flatten(f.editor.project(), &f.sheet(), 0, 25).unwrap();
     assert!(plan.buses.iter().any(|b| b.id == "A1"));
     f.ok(req("track.set", json!({ "track": "A1", "monitor": false })));
-    assert_eq!(f.editor.project().monitor_track(), None);
+    assert_eq!(f.editor.project().monitor_track(&f.sheet()), None);
 }
 
 #[test]
@@ -389,7 +420,7 @@ fn clip_marker_add_list_filter_and_split_partition() {
     assert_eq!(rows[0]["clip"], "c1");
     assert_eq!(rows[0]["keywords"], json!(["music", "beat"]));
     f.ok(req("edit.split", json!({ "at": "20f" })));
-    let clips = &f.editor.project().track("V1").unwrap().clips;
+    let clips = &f.editor.project().track(&f.sheet(), "V1").unwrap().clips;
     assert_eq!(clips[0].markers.len(), 1);
     assert_eq!(clips[0].markers[0].name, "Beat");
     assert_eq!(clips[1].markers.len(), 1);
@@ -483,7 +514,14 @@ fn markers_pdf_embeds_compressed_rgb_thumbnail_and_paginates_many_rows() {
         height: 4,
         rgb: vec![128u8; 4 * 4 * 3],
     })];
-    let bytes = render(&p, "Demo Project", &rows, &thumbs, 1_700_000_000_000);
+    let bytes = render(
+        &p,
+        &p.open_sheet(),
+        "Demo Project",
+        &rows,
+        &thumbs,
+        1_700_000_000_000,
+    );
     let text = String::from_utf8_lossy(&bytes);
     assert!(text.contains("/Type /XObject /Subtype /Image /Width 4 /Height 4 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode"));
     assert!(text.contains("/Count 2"));
@@ -577,15 +615,20 @@ fn insert_at_remaps_timeline_monitor_without_violations() {
     f.ok(req("track.set", json!({ "track": "A2", "monitor": true })));
     f.ok(req("timeline.set", json!({ "monitor": "A2" })));
     let mut p = f.editor.project().clone();
-    let a2_idx = p.track_index("A2").unwrap();
-    let inserted =
-        vidcut_edit::ops::insert_track_at(&mut p, vidcut_project::model::TrackKind::Audio, a2_idx);
+    let a2_idx = p.track_index(&p.open_sheet(), "A2").unwrap();
+    let p_sheet = &p.open_sheet();
+    let inserted = vidcut_edit::ops::insert_track_at(
+        &mut p,
+        p_sheet,
+        vidcut_project::model::TrackKind::Audio,
+        a2_idx,
+    );
     assert_eq!(inserted, "A2");
     assert_eq!(
         p.timeline().and_then(|tl| tl.monitor.as_deref()),
         Some("A3")
     );
-    assert!(vidcut_edit::validate::violations(&p).is_empty());
+    assert!(vidcut_edit::validate::violations(&p, &p.open_sheet()).is_empty());
 }
 
 #[test]
@@ -602,7 +645,9 @@ fn sound_plan_clears_monitored_track_so_other_track_is_heard() {
     ));
     f.ok(req("track.set", json!({ "track": "A1", "monitor": true })));
     f.ok(req("timeline.set", json!({ "monitor": "A1" })));
-    let plan = crate::editor::sound_plan(f.editor.project(), 0, 40, &["A2".to_string()]).unwrap();
+    let plan =
+        crate::editor::sound_plan(f.editor.project(), &f.sheet(), 0, 40, &["A2".to_string()])
+            .unwrap();
     let has_source = plan.audio.iter().any(|lane| {
         lane.iter()
             .any(|p| matches!(p, vidcut_plan::render::AudioPiece::Source { .. }))
@@ -635,7 +680,7 @@ fn reverse_speed_clip_marker_maps_duration_and_splits_onto_matching_halves() {
     let left_names: Vec<&str> = f
         .editor
         .project()
-        .tracks()
+        .tracks(&f.sheet())
         .at(0)
         .clips
         .at(0)
@@ -646,7 +691,7 @@ fn reverse_speed_clip_marker_maps_duration_and_splits_onto_matching_halves() {
     let right_names: Vec<&str> = f
         .editor
         .project()
-        .tracks()
+        .tracks(&f.sheet())
         .at(0)
         .clips
         .at(1)
@@ -715,6 +760,7 @@ fn otio_round_trip_preserves_clip_markers_without_flattening() {
     ));
     let doc = crate::otio::export(
         f.editor.project(),
+        &f.sheet(),
         "Reel",
         None,
         crate::otio::Locations::Absolute,
@@ -724,9 +770,9 @@ fn otio_round_trip_preserves_clip_markers_without_flattening() {
         "timeline.import",
         json!({ "otio": doc, "mode": "replace" }),
     ));
-    assert_eq!(f.editor.project().markers().len(), 1);
-    assert_eq!(f.editor.project().markers()[0].name, "Timeline");
-    let vclip = &f.editor.project().tracks().at(0).clips[0];
+    assert_eq!(f.editor.project().markers(&f.sheet()).len(), 1);
+    assert_eq!(f.editor.project().markers(&f.sheet())[0].name, "Timeline");
+    let vclip = &f.editor.project().tracks(&f.sheet()).at(0).clips[0];
     assert_eq!(vclip.markers.len(), 1);
     let cm = &vclip.markers[0];
     assert_eq!(cm.at, 30);
@@ -745,9 +791,11 @@ fn layered_clip_markers_add_list_and_validate_duplicate_ids() {
         json!({ "media": "m1", "range": "0f..40f" }),
     ));
     let mut p = f.editor.project().clone();
-    let mut layered = p.tracks().at(1).clips[0].clone();
+    let mut layered = p.tracks(&p.open_sheet()).at(1).clips[0].clone();
     layered.id = ClipId::new(99);
-    p.tracks_mut().track_mut(1).insert_layer(0, vec![layered]);
+    p.tracks_mut(&p.open_sheet())
+        .track_mut(1)
+        .insert_layer(0, vec![layered]);
     let mut ed = crate::Editor::new(p, Default::default());
     let run = |ed: &mut crate::Editor, r: Value| {
         ed.apply(
@@ -771,12 +819,12 @@ fn layered_clip_markers_add_list_and_validate_duplicate_ids() {
     let listed = run(&mut ed, req("markers.list", json!({ "clip": "c99" }))).result;
     assert_eq!(listed.as_array().unwrap().len(), 1);
     assert_eq!(listed[0]["name"], "LayerMark");
-    assert!(vidcut_edit::validate::violations(ed.project()).is_empty());
+    assert!(vidcut_edit::validate::violations(ed.project(), &ed.project().open_sheet()).is_empty());
     let mut bad = ed.project().clone();
-    let dup = bad.tracks().at(1).row(1).unwrap()[0].markers[0].clone();
-    bad.markers_mut().push(dup);
+    let dup = bad.tracks(&bad.open_sheet()).at(1).row(1).unwrap()[0].markers[0].clone();
+    bad.markers_mut(&bad.open_sheet()).push(dup);
     assert!(
-        vidcut_edit::validate::violations(&bad)
+        vidcut_edit::validate::violations(&bad, &bad.open_sheet())
             .iter()
             .any(|v| v.contains(&format!("duplicate id {id}")))
     );
@@ -816,13 +864,19 @@ fn compound_track_edits_preserve_parent_timeline_monitor() {
         "close the open compound clip first: monitoring is on the tracks of a timeline"
     );
     let mut cloned = f.editor.project().clone();
-    let a1_idx = cloned.track_index("A1").unwrap();
-    vidcut_edit::ops::insert_track_at(&mut cloned, vidcut_project::model::TrackKind::Audio, a1_idx);
+    let a1_idx = cloned.track_index(&cloned.open_sheet(), "A1").unwrap();
+    let cloned_sheet = &cloned.open_sheet();
+    vidcut_edit::ops::insert_track_at(
+        &mut cloned,
+        cloned_sheet,
+        vidcut_project::model::TrackKind::Audio,
+        a1_idx,
+    );
     assert_eq!(
         cloned.timeline().and_then(|tl| tl.monitor.as_deref()),
         Some("A1")
     );
-    assert!(vidcut_edit::validate::violations(&cloned).is_empty());
+    assert!(vidcut_edit::validate::violations(&cloned, &cloned.open_sheet()).is_empty());
     f.ok(req("compound.close", json!({})));
     assert_eq!(
         f.editor

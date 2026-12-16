@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use vidcut_project::model::SheetId;
 
 use vidcut_project::model::{Clip, ClipId, MAIN, Project, TrackKind};
 
@@ -61,28 +62,32 @@ pub(super) fn over<T: Copy>(spans: &[((i64, i64), T)], x: i64) -> Option<T> {
     (*start <= x).then_some(*over)
 }
 
-pub(super) fn ripple(p: &mut Project, edits: &[(i64, i64)]) {
-    let main = main_index(p);
-    let steps = Steps::new(edits, p.tracks().at(main).end());
-    follow(p, |rider, x| {
+pub(super) fn ripple(p: &mut Project, sheet_id: &SheetId, edits: &[(i64, i64)]) {
+    let main = main_index(p, sheet_id);
+    let steps = Steps::new(edits, p.tracks(sheet_id).at(main).end());
+    follow(p, sheet_id, |rider, x| {
         let gone = rider == Rider::Cue && steps.cut(x).is_some();
         (!gone).then(|| steps.place(x))
     });
-    p.tracks_mut().clips_mut(main).shift_after(edits);
+    p.tracks_mut(sheet_id).clips_mut(main).shift_after(edits);
 }
 
-pub(super) fn follow(p: &mut Project, place: impl Fn(Rider, i64) -> Option<i64>) {
-    let moved = carry(p, place);
-    settle(p, &moved);
+pub(super) fn follow(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    place: impl Fn(Rider, i64) -> Option<i64>,
+) {
+    let moved = carry(p, sheet_id, place);
+    settle(p, sheet_id, &moved);
 }
 
-pub(super) fn rows(p: &mut Project, edits: &BTreeMap<usize, Vec<(i64, i64)>>) {
+pub(super) fn rows(p: &mut Project, sheet_id: &SheetId, edits: &BTreeMap<usize, Vec<(i64, i64)>>) {
     let steps = |(&ti, edits): (&usize, &Vec<(i64, i64)>)| (ti, Steps::new(edits, i64::MAX));
     let all: BTreeMap<usize, Steps> = edits.iter().map(steps).collect();
-    let homes = Homes::new(p);
+    let homes = Homes::new(p, sheet_id);
     let mut groups: HashMap<(usize, i64), i64> = HashMap::new();
     for (&ti, steps) in &all {
-        for c in p.tracks().at(ti).clips {
+        for c in p.tracks(sheet_id).at(ti).clips {
             let (home, x) = homes.of(ti, c);
             let mut by = steps.shift(c.start);
             if !all.contains_key(&home) {
@@ -92,10 +97,10 @@ pub(super) fn rows(p: &mut Project, edits: &BTreeMap<usize, Vec<(i64, i64)>>) {
             *most = by.max(*most);
         }
     }
-    let moved = land(p, |_, home, x| {
+    let moved = land(p, sheet_id, |_, home, x| {
         Some(x + groups.get(&(home, x)).copied().unwrap_or(0))
     });
-    settle(p, &moved);
+    settle(p, sheet_id, &moved);
 }
 
 struct Homes<'a> {
@@ -104,16 +109,16 @@ struct Homes<'a> {
 }
 
 impl<'a> Homes<'a> {
-    fn new(p: &'a Project) -> Self {
-        let main = main_index(p);
+    fn new(p: &'a Project, sheet_id: &SheetId) -> Self {
+        let main = main_index(p, sheet_id);
         let mut rows = vec![main];
         for kind in [TrackKind::Video, TrackKind::Audio] {
-            let others = p.tracks_of(kind).into_iter();
-            rows.extend(others.filter(|&ti| ti != main && !p.tracks().at(ti).locked));
+            let others = p.tracks_of(sheet_id, kind).into_iter();
+            rows.extend(others.filter(|&ti| ti != main && !p.tracks(sheet_id).at(ti).locked));
         }
         let mut leads: HashMap<u32, (usize, Vec<&Clip>)> = HashMap::new();
         for &ti in &rows {
-            for c in p.tracks().at(ti).clips {
+            for c in p.tracks(sheet_id).at(ti).clips {
                 let Some(link) = c.link else {
                     continue;
                 };
@@ -136,11 +141,15 @@ impl<'a> Homes<'a> {
     }
 }
 
-fn land(p: &mut Project, place: impl Fn(usize, usize, i64) -> Option<i64>) -> HashSet<ClipId> {
-    let homes = Homes::new(p);
+fn land(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    place: impl Fn(usize, usize, i64) -> Option<i64>,
+) -> HashSet<ClipId> {
+    let homes = Homes::new(p, sheet_id);
     let mut changes: Vec<(usize, usize, Option<i64>)> = Vec::new();
     for &ti in &homes.rows[1..] {
-        for (ci, c) in p.tracks().at(ti).clips.iter().enumerate() {
+        for (ci, c) in p.tracks(sheet_id).at(ti).clips.iter().enumerate() {
             let (home, under) = homes.of(ti, c);
             let start = place(ti, home, under).map(|x| c.start + x - under);
             let start = start.filter(|start| start + c.duration > 0);
@@ -153,43 +162,47 @@ fn land(p: &mut Project, place: impl Fn(usize, usize, i64) -> Option<i64>) -> Ha
     for (ti, ci, start) in changes.into_iter().rev() {
         match start {
             Some(start) => {
-                let mut row = p.tracks_mut().clips_mut(ti);
+                let mut row = p.tracks_mut(sheet_id).clips_mut(ti);
                 row.slide(ci, start - row.view().at(ci).start);
                 if start < 0 {
                     row.edit(ci).move_head(-start);
                 }
                 moved.insert(row.view().at(ci).id);
             }
-            None => drop(p.tracks_mut().clips_mut(ti).remove(ci)),
+            None => drop(p.tracks_mut(sheet_id).clips_mut(ti).remove(ci)),
         }
     }
     moved
 }
 
-pub(super) fn carry(p: &mut Project, place: impl Fn(Rider, i64) -> Option<i64>) -> HashSet<ClipId> {
-    let mut sound = p.tracks_of(TrackKind::Audio);
-    sound.retain(|&ti| !p.tracks().at(ti).locked);
-    let moved = land(p, |ti, _, x| match sound.contains(&ti) {
+pub(super) fn carry(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    place: impl Fn(Rider, i64) -> Option<i64>,
+) -> HashSet<ClipId> {
+    let mut sound = p.tracks_of(sheet_id, TrackKind::Audio);
+    sound.retain(|&ti| !p.tracks(sheet_id).at(ti).locked);
+    let moved = land(p, sheet_id, |ti, _, x| match sound.contains(&ti) {
         true => place(Rider::Sound, x),
         false => place(Rider::Picture, x),
     });
     for ti in sound {
-        for k in 1..=p.tracks().at(ti).layers.len() {
-            let mut layer = p.tracks_mut().row_mut(ti, k);
+        for k in 1..=p.tracks(sheet_id).at(ti).layers.len() {
+            let mut layer = p.tracks_mut(sheet_id).row_mut(ti, k);
             layer.retain(|c| place(Rider::Sound, c.start).is_some());
             let now = |c: &Clip| place(Rider::Sound, c.start).unwrap_or(c.start);
             layer.each(|c| now(c) != c.start, |c| c.start = now(c));
         }
-        p.tracks_mut().track_mut(ti).drop_empty_layers();
+        p.tracks_mut(sheet_id).track_mut(ti).drop_empty_layers();
     }
-    subtitles::remap(p, |x| place(Rider::Cue, x));
+    subtitles::remap(p, sheet_id, |x| place(Rider::Cue, x));
     moved
 }
 
-pub(super) fn replace_to(p: &mut Project, old_end: i64, by: i64) {
+pub(super) fn replace_to(p: &mut Project, sheet_id: &SheetId, old_end: i64, by: i64) {
     let steps = Steps::new(&[(old_end, by)], i64::MAX);
     let mut landings = Vec::new();
-    for (ti, t) in p.tracks().iter().enumerate() {
+    for (ti, t) in p.tracks(sheet_id).iter().enumerate() {
         let later = t.clips.partition_point(|c| c.start < old_end);
         if by < 0
             && t.id != MAIN
@@ -199,27 +212,27 @@ pub(super) fn replace_to(p: &mut Project, old_end: i64, by: i64) {
             landings.push((ti, first.start + by));
         }
     }
-    let moved = carry(p, |rider, x| match (steps.cut(x), rider) {
+    let moved = carry(p, sheet_id, |rider, x| match (steps.cut(x), rider) {
         (None, _) | (_, Rider::Sound) => Some(steps.place(x)),
         (_, Rider::Picture) => None,
         (cut, Rider::Cue) => cut,
     });
     for (ti, at) in landings {
-        let clips = p.tracks().at(ti).clips;
+        let clips = p.tracks(sheet_id).at(ti).clips;
         let over = clips.placed().position(|c| c.start < at && at < c.end());
         if let Some(ci) = over {
-            split_one(p, (ti, ci), at);
+            split_one(p, sheet_id, (ti, ci), at);
         }
-        p.tracks_mut()
+        p.tracks_mut(sheet_id)
             .clips_mut(ti)
             .retain(|c| c.start < at || moved.contains(&c.id));
     }
-    settle(p, &moved);
-    move_later_markers(p, old_end, by);
+    settle(p, sheet_id, &moved);
+    move_later_markers(p, sheet_id, old_end, by);
 }
 
-fn move_later_markers(p: &mut Project, old_end: i64, by: i64) {
-    let (mut later, mut stayed): (Vec<_>, Vec<_>) = std::mem::take(p.markers_mut())
+fn move_later_markers(p: &mut Project, sheet_id: &SheetId, old_end: i64, by: i64) {
+    let (mut later, mut stayed): (Vec<_>, Vec<_>) = std::mem::take(p.markers_mut(sheet_id))
         .into_iter()
         .partition(|m| m.at >= old_end);
     for m in &mut later {
@@ -229,19 +242,19 @@ fn move_later_markers(p: &mut Project, old_end: i64, by: i64) {
     stayed.retain(|m| !landed.contains(&m.at));
     stayed.append(&mut later);
     stayed.sort_by_key(|m| m.at);
-    *p.markers_mut() = stayed.into();
+    *p.markers_mut(sheet_id) = stayed.into();
 }
 
-pub(crate) fn settle(p: &mut Project, moved: &HashSet<ClipId>) {
+pub(crate) fn settle(p: &mut Project, sheet_id: &SheetId, moved: &HashSet<ClipId>) {
     for kind in [TrackKind::Video, TrackKind::Audio] {
         let mut k = 0;
-        while k < p.tracks_of(kind).len() {
-            let ti = p.tracks_of(kind)[k];
-            if p.tracks().at(ti).id == MAIN {
+        while k < p.tracks_of(sheet_id, kind).len() {
+            let ti = p.tracks_of(sheet_id, kind)[k];
+            if p.tracks(sheet_id).at(ti).id == MAIN {
                 k += 1;
                 continue;
             }
-            let mut keep = p.tracks_mut().clips_mut(ti);
+            let mut keep = p.tracks_mut(sheet_id).clips_mut(ti);
             keep.sort();
             if keep.view().are_apart() {
                 k += 1;
@@ -257,10 +270,10 @@ pub(crate) fn settle(p: &mut Project, moved: &HashSet<ClipId>) {
             if !bumped.is_empty() {
                 let mut n = k + 1;
                 loop {
-                    let to = tracks::nth(p, kind, n);
-                    if !p.tracks().at(to).locked {
-                        p.tracks_mut().clips_mut(to).extend(bumped);
-                        p.tracks_mut().clips_mut(to).sort();
+                    let to = tracks::nth(p, sheet_id, kind, n);
+                    if !p.tracks(sheet_id).at(to).locked {
+                        p.tracks_mut(sheet_id).clips_mut(to).extend(bumped);
+                        p.tracks_mut(sheet_id).clips_mut(to).sort();
                         break;
                     }
                     n += 1;

@@ -1,3 +1,4 @@
+use crate::model::SheetId;
 use std::collections::{HashMap, HashSet};
 
 use crate::error::{Error, Result};
@@ -9,10 +10,14 @@ use crate::subtitles;
 
 const DEFAULT_SECS: f64 = 3.0;
 
-pub fn places<'a>(p: &Project, ids: &'a [String]) -> HashMap<&'a str, (usize, usize)> {
+pub fn places<'a>(
+    p: &Project,
+    sheet_id: &SheetId,
+    ids: &'a [String],
+) -> HashMap<&'a str, (usize, usize)> {
     let wanted: HashSet<&'a str> = ids.iter().map(String::as_str).collect();
     let mut at = HashMap::new();
-    for (ti, t) in p.subtitles().iter().enumerate() {
+    for (ti, t) in p.subtitles(sheet_id).iter().enumerate() {
         for (ci, c) in t.cues.iter().enumerate() {
             if let Some(&id) = wanted.get(c.id.as_str()) {
                 at.entry(id).or_insert((ti, ci));
@@ -192,13 +197,13 @@ fn checked_words_style(w: &SubtitleWords) -> Result<SubtitleWords> {
     })
 }
 
-pub fn shown(p: &Project) -> Result<usize> {
-    p.subtitles()
+pub fn shown(p: &Project, sheet_id: &SheetId) -> Result<usize> {
+    p.subtitles(sheet_id)
         .iter()
         .position(|t| t.shown)
-        .or_else(|| (p.subtitles().len() == 1).then_some(0))
+        .or_else(|| (p.subtitles(sheet_id).len() == 1).then_some(0))
         .ok_or_else(|| {
-            Error::usage(if p.subtitles().is_empty() {
+            Error::usage(if p.subtitles(sheet_id).is_empty() {
                 "the project has no subtitle track".to_string()
             } else {
                 "no subtitle track is shown; name one with track".to_string()
@@ -240,15 +245,15 @@ pub fn clamped(words: &[i64], shift: i64, duration: i64) -> Vec<i64> {
         .collect()
 }
 
-pub fn copy_cues(p: &Project, ids: &[String]) -> Result<Copied<Vec<TrackCue>>> {
+pub fn copy_cues(p: &Project, sheet_id: &SheetId, ids: &[String]) -> Result<Copied<Vec<TrackCue>>> {
     if ids.is_empty() {
         return Err(Error::usage("no cues to copy"));
     }
-    let at = places(p, ids);
+    let at = places(p, sheet_id, ids);
     let cues = (ids.iter())
         .map(|id| {
             let (ti, ci) = find_in(&at, id)?;
-            let t = &p.subtitles()[ti];
+            let t = &p.subtitles(sheet_id)[ti];
             Ok(TrackCue {
                 track: t.id.clone(),
                 cue: t.cues[ci].clone(),
@@ -258,11 +263,11 @@ pub fn copy_cues(p: &Project, ids: &[String]) -> Result<Copied<Vec<TrackCue>>> {
     Ok(Copied::new(cues, p.fps()))
 }
 
-pub fn usual_track(p: &Project) -> Option<usize> {
-    p.subtitles()
+pub fn usual_track(p: &Project, sheet_id: &SheetId) -> Option<usize> {
+    p.subtitles(sheet_id)
         .iter()
         .position(|t| t.shown)
-        .or((!p.subtitles().is_empty()).then_some(0))
+        .or((!p.subtitles(sheet_id).is_empty()).then_some(0))
 }
 
 pub fn default_length(p: &Project) -> i64 {

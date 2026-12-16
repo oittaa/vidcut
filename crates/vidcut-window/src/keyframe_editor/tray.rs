@@ -1,4 +1,5 @@
 use crate::bridge::Picked;
+use vidcut_project::model::SheetId;
 
 use crate::workspace::Workspace;
 use eframe::egui;
@@ -49,18 +50,24 @@ pub(super) struct Tray {
 }
 
 impl Tray {
-    fn holders<'a>(&'a self, p: &'a Arc<Project>) -> impl Iterator<Item = Holder> + 'a {
-        self.clips.iter().filter_map(|id| Holder::of(p, id))
+    fn holders<'a>(
+        &'a self,
+        sheet_id: &'a SheetId,
+        p: &'a Arc<Project>,
+    ) -> impl Iterator<Item = Holder> + 'a {
+        self.clips
+            .iter()
+            .filter_map(|id| Holder::of(sheet_id, p, id))
     }
 
-    pub(super) fn menu(&self, p: &Arc<Project>) -> &ParamMenu {
+    pub(super) fn menu(&self, sheet_id: &SheetId, p: &Arc<Project>) -> &ParamMenu {
         self.menu
-            .get_or_init(|| param_menu(Some(p), self.holders(p)))
+            .get_or_init(|| param_menu(Some(p), self.holders(sheet_id, p)))
     }
 
-    pub(super) fn groups(&self, p: &Arc<Project>) -> Vec<Group> {
+    pub(super) fn groups(&self, sheet_id: &SheetId, p: &Arc<Project>) -> Vec<Group> {
         let mut out = Vec::new();
-        for g in self.holders(p).flat_map(|c| groups_of(&c)) {
+        for g in self.holders(sheet_id, p).flat_map(|c| groups_of(&c)) {
             if !out.contains(&g) {
                 out.push(g);
             }
@@ -77,12 +84,12 @@ impl Tray {
 }
 
 impl Workspace {
-    pub(super) fn tray_clip(&self, p: &Arc<Project>) -> Option<Holder> {
+    pub(super) fn tray_clip(&self, sheet_id: &SheetId, p: &Arc<Project>) -> Option<Holder> {
         let order = &self.snap.selection.order;
-        active_tray_clip(order, self.keys.clip.as_ref()).find_map(|id| Holder::of(p, id))
+        active_tray_clip(order, self.keys.clip.as_ref()).find_map(|id| Holder::of(sheet_id, p, id))
     }
 
-    pub(super) fn tray(&mut self, p: &Arc<Project>) -> Rc<Tray> {
+    pub(super) fn tray(&mut self, sheet_id: &SheetId, p: &Arc<Project>) -> Rc<Tray> {
         let order = &self.snap.selection.order;
         let e = &mut self.keys;
         let kept = e.laid.as_ref().filter(|t| {
@@ -109,7 +116,7 @@ impl Workspace {
         let (mut at, mut rows) = (Rows::default(), 0);
         let (mut clips, mut before) = (Vec::new(), vec![at]);
         for id in order {
-            let Some(clip) = Holder::of(p, id) else {
+            let Some(clip) = Holder::of(sheet_id, p, id) else {
                 continue;
             };
             let groups = count(&clip);
@@ -139,14 +146,20 @@ impl Workspace {
         tray
     }
 
-    pub(crate) fn tray_height(&mut self, spacing: &egui::style::Spacing) -> f32 {
+    pub(crate) fn tray_height(
+        &mut self,
+        sheet_id: &SheetId,
+        spacing: &egui::style::Spacing,
+    ) -> f32 {
         if !self.pages.key_tray() {
             return 0.0;
         }
         let rows = if self.keys.tray_graph {
             TRAY_ROWS
         } else {
-            let rows = self.project_shared().map_or(0, |p| self.tray(&p).rows);
+            let rows = self
+                .project_shared()
+                .map_or(0, |p| self.tray(sheet_id, &p).rows);
             (rows + 1).clamp(2, TRAY_ROWS)
         };
         let gap = spacing.item_spacing.y;
@@ -155,6 +168,7 @@ impl Workspace {
 
     pub(super) fn tray_rows(
         &mut self,
+        sheet_id: &SheetId,
         ui: &mut egui::Ui,
         p: &Arc<Project>,
         tray: &Tray,
@@ -174,7 +188,7 @@ impl Workspace {
                     .and_then(|b| tray.clips.iter().position(|id| *id == b.clip))
                     .filter(|i| !shown.contains(i));
                 for i in shown.chain(boxed) {
-                    let Some(c) = Holder::of(p, &tray.clips[i]) else {
+                    let Some(c) = Holder::of(sheet_id, p, &tray.clips[i]) else {
                         continue;
                     };
                     let rows = Rangef::new(area.top() + top(i), area.top() + top(i + 1));

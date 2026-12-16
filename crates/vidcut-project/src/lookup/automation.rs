@@ -1,6 +1,7 @@
 use crate::automation::{Automation, Param, Point};
 use crate::error::{Error, Result};
 use crate::fader::{FADER_TRAVEL, fader_db, fader_px};
+use crate::model::SheetId;
 use crate::model::{Clip, Head, Project, TrackView, Vca};
 
 const VCA_PARAMS: [Param; 2] = [Param::Fader, Param::Mute];
@@ -24,8 +25,8 @@ impl<'a> From<&'a Vca> for Strip<'a> {
 }
 
 impl<'a> Strip<'a> {
-    pub fn of(p: &'a Project, id: &str) -> Option<Self> {
-        (p.track(id).map(Self::from)).or_else(|| p.vca(id).map(Self::Vca))
+    pub fn of(p: &'a Project, sheet_id: &SheetId, id: &str) -> Option<Self> {
+        (p.track(sheet_id, id).map(Self::from)).or_else(|| p.vca(id).map(Self::Vca))
     }
 
     pub fn id(self) -> String {

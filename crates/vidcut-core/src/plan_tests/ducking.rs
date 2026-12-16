@@ -22,10 +22,10 @@ fn hear_and_any_cover_bus_sidechain_ducking() {
         }}
     }));
     let mut p = f.editor.project().clone();
-    let a1 = p.track_mut("A1").unwrap();
+    let a1 = p.track_mut(&p.open_sheet(), "A1").unwrap();
     a1.duck = Some(Duck::new(vec!["A2".into()]));
     a1.muted = true;
-    let mut plan = flatten(&p, 0, 48).unwrap();
+    let mut plan = flatten(&p, &p.open_sheet(), 0, 48).unwrap();
     assert!(plan.ducking.is_empty());
     assert!(any(&plan));
     let speech = Arc::new(VoiceActivity {

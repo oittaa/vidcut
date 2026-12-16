@@ -497,24 +497,31 @@ impl Editor {
             Pass::edit(dry_run),
             Some(&mut parts),
         )?;
-        ops::linked::end_lone(&mut working);
+        let sheet_id = &working.open_sheet();
+        ops::linked::end_lone(&mut working, sheet_id);
         ops::shared::after_edit(&self.project, &mut working);
-        if masked(&working) {
-            masks_refreshed(&mut working);
+        if masked(&working, sheet_id) {
+            masks_refreshed(&mut working, sheet_id);
         }
         ops::grade_versions::linked(&self.project, &mut working);
         ops::clip_filter::after_edit(&self.project, &mut working, now_ms());
-        need_timeline(&mut working)?;
+        need_timeline(&mut working, sheet_id)?;
+        let sheet_id = &working.open_sheet();
         let label = match (&request, parts.as_slice()) {
             (Request::Project(ProjectCommand::Apply { label: None, .. }), [one]) => one.clone(),
             (Request::Project(ProjectCommand::Apply { label: None, .. }), [first, rest @ ..]) => {
                 format!("{first} and {} more", rest.len())
             }
-            _ => label_of(&request, &self.project, playhead),
+            _ => label_of(
+                &request,
+                &self.project,
+                &self.project.open_sheet(),
+                playhead,
+            ),
         };
         let moved = playhead
             .filter(|_| env.follows_edits())
-            .zip(moved_to(&request, &result, &working));
+            .zip(moved_to(&request, &result, &working, sheet_id));
         let step = Step {
             label,
             kind: Some(request.method()),
@@ -525,13 +532,18 @@ impl Editor {
             ..Step::default()
         };
         let mut warnings = Vec::new();
-        let dropped = match validate::same_ground(&self.project, &working) {
-            true => vidcut_project::transitions::prune_touched(&mut working, &self.project),
-            false => vidcut_project::transitions::prune(&mut working),
+        let dropped = match validate::same_ground(&self.project, sheet_id, &working) {
+            true => {
+                vidcut_project::transitions::prune_touched(&mut working, sheet_id, &self.project)
+            }
+            false => vidcut_project::transitions::prune(&mut working, sheet_id),
         };
         debug_assert!(
-            vidcut_project::transitions::prune(&mut working.clone()) == 0
-                || vidcut_project::transitions::prune(&mut self.project.clone()) > 0,
+            vidcut_project::transitions::prune(&mut working.clone(), sheet_id) == 0
+                || vidcut_project::transitions::prune(
+                    &mut self.project.clone(),
+                    &self.project.open_sheet()
+                ) > 0,
             "an edit left a transition that doesn't fit"
         );
         if dropped > 0 {
@@ -541,9 +553,9 @@ impl Editor {
             &mut working,
             &vidcut_project::nesting::lengths(&self.project),
         );
-        ops::layers::settle(&mut working);
-        drop_unused_removed(&mut working);
-        let problems = validate::after_edit(&self.project, &working);
+        ops::layers::settle(&mut working, sheet_id);
+        drop_unused_removed(&mut working, sheet_id);
+        let problems = validate::after_edit(&self.project, sheet_id, &working);
         if !problems.is_empty() {
             return Err(Error::internal(format!(
                 "{} would break project invariants (a vidcut bug): {}",
@@ -584,8 +596,9 @@ impl Editor {
         dry_run: bool,
         pg_change: Option<(HeldPowerGrades, PowerGradesDelta)>,
     ) -> Result<Response> {
-        ops::position_lock::check(&self.project, &working)?;
-        let changes = diff(&self.project, &working);
+        let sheet_id = &working.open_sheet();
+        ops::position_lock::check(&self.project, sheet_id, &working)?;
+        let changes = diff(&self.project, sheet_id, &working);
         if dry_run {
             return Ok(Response {
                 rev: self.project.rev,
@@ -609,7 +622,7 @@ impl Editor {
                 ..Response::default()
             });
         }
-        let (clips, spans) = vidcut_commands::steps::places(&self.project, &working);
+        let (clips, spans) = vidcut_commands::steps::places(&self.project, sheet_id, &working);
         let change = Delta::between(&self.project, &working);
         let powergrades = match pg_change {
             Some((held, delta)) => {
@@ -742,7 +755,7 @@ impl Editor {
             .iter()
             .flat_map(|(_, entries)| entries.iter().map(|e| e.step.label.as_str()))
             .collect();
-        let changes = diff(&self.project, &project);
+        let changes = diff(&self.project, &project.open_sheet(), &project);
         let result = json!({ "restored": labels, "at": at });
         if dry_run {
             return Ok(Response {
@@ -830,7 +843,7 @@ impl Editor {
                     "can't revert step {step}: step {} (\u{201c}{}\u{201d}) changed {} since",
                     step + 1 + j,
                     e.step.label,
-                    what(&self.project, path)
+                    what(&self.project, &self.project.open_sheet(), path)
                 )));
             }
         }
@@ -847,13 +860,14 @@ impl Editor {
             return Err(Error::conflict(format!("can't revert step {step}: {why}")));
         }
         working.next_id = self.project.next_id.clone();
+        let sheet_id = &working.open_sheet();
         let mut warnings = Vec::new();
-        let dropped = vidcut_project::transitions::prune(&mut working);
+        let dropped = vidcut_project::transitions::prune(&mut working, sheet_id);
         if dropped > 0 {
             warnings.push(vidcut_project::transitions::dropped(dropped));
         }
-        drop_unused_removed(&mut working);
-        let problems = validate::violations(&working);
+        drop_unused_removed(&mut working, sheet_id);
+        let problems = validate::violations(&working, sheet_id);
         if !problems.is_empty() {
             return Err(Error::conflict(format!(
                 "can't revert step {step}: the project would be broken: {}",
@@ -896,8 +910,9 @@ impl Editor {
     }
 
     pub(crate) fn record_external(&mut self, project: Project) {
+        let sheet_id = &project.open_sheet();
         let mut project = project;
-        let (clips, spans) = vidcut_commands::steps::places(&self.project, &project);
+        let (clips, spans) = vidcut_commands::steps::places(&self.project, sheet_id, &project);
         let kind = Some("file".to_string());
         let change = changed(&mut self.project, &mut project)
             .unwrap_or_else(|| Change::Fields(Default::default()));
@@ -994,8 +1009,9 @@ impl Editor {
 
     fn recorded(&mut self, request: &Request, dry_run: bool) -> Result<Response> {
         let mut working = self.project.clone();
-        let result = ops::render::change(&mut working, request)?;
-        let changes = diff(&self.project, &working);
+        let sheet_id = &working.open_sheet();
+        let result = ops::render::change(&mut working, sheet_id, request)?;
+        let changes = diff(&self.project, sheet_id, &working);
         if !dry_run {
             working.rev = self.project.rev + 1;
             self.project = working;
@@ -1018,7 +1034,7 @@ impl Editor {
         env: &dyn Env,
     ) -> Result<Response> {
         let (mut project, history, moved, pg_ops) = self.stepped(steps, undo)?;
-        let changes = diff(&self.project, &project);
+        let changes = diff(&self.project, &project.open_sheet(), &project);
         let (u, _) = self.history_counts();
         let at = if undo {
             u - steps as usize

@@ -1,4 +1,5 @@
 use std::sync::mpsc::{self, Receiver};
+use vidcut_project::model::SheetId;
 use vidcut_project::threads;
 use vidcut_project::threads::Work;
 
@@ -44,8 +45,8 @@ impl System for Answers {
         vidcut_draw::screen::scope::marks(scope, shown, size)
     }
 
-    fn auto_colors(&self, p: &Project) -> TimelineSpace {
-        vidcut_plan::render::auto_colors(p)
+    fn auto_colors(&self, p: &Project, sheet_id: &SheetId) -> TimelineSpace {
+        vidcut_plan::render::auto_colors(p, sheet_id)
     }
 
     fn ffmpeg_version(&self) -> String {

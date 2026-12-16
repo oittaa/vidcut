@@ -1,5 +1,6 @@
 use eframe::egui;
 use serde_json::{Value, json};
+use vidcut_project::model::SheetId;
 
 use vidcut_commands::{ClipAttribute, PasteKeyTiming};
 use vidcut_project::model::ClipId;
@@ -202,18 +203,18 @@ impl Workspace {
         self.timeline.attributes = Some(d);
     }
 
-    fn clips_text(&self, clips: &[ClipId]) -> String {
+    fn clips_text(&self, sheet_id: &SheetId, clips: &[ClipId]) -> String {
         let Some(p) = self.project() else {
             return String::new();
         };
-        let shown = clips.iter().filter_map(|&id| p.clip(id));
+        let shown = clips.iter().filter_map(|&id| p.clip(sheet_id, id));
         let (video, audio) = shown.fold((0, 0), |(v, a), c| {
             (v + usize::from(c.video), a + usize::from(c.audio.is_some()))
         });
         format!("{video} Video and {audio} Audio Clips")
     }
 
-    pub(crate) fn attributes_window(&mut self, ctx: &egui::Context) {
+    pub(crate) fn attributes_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let Some(mut d) = self.timeline.attributes.take() else {
             return;
         };
@@ -221,7 +222,7 @@ impl Workspace {
         if d.paste && from.is_none() {
             return;
         }
-        let to = self.clips_text(&d.clips);
+        let to = self.clips_text(sheet_id, &d.clips);
         let name = if d.paste {
             "Paste Attributes"
         } else {

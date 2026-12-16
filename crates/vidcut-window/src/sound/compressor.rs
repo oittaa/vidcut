@@ -1,4 +1,5 @@
 use std::ops::RangeInclusive;
+use vidcut_project::model::SheetId;
 
 use eframe::egui;
 use serde_json::{Value, json};
@@ -62,9 +63,9 @@ pub(super) fn compressor_rows(ui: &mut egui::Ui, free: bool, c: &mut Compressor)
 }
 
 impl Workspace {
-    pub(crate) fn open_compressor(&mut self, clips: Vec<ClipId>) {
+    pub(crate) fn open_compressor(&mut self, sheet_id: &SheetId, clips: Vec<ClipId>) {
         let stored = self.project_shared().and_then(|p| {
-            let clip = p.clip(*clips.first()?)?;
+            let clip = p.clip(sheet_id, *clips.first()?)?;
             clip.audio.as_ref()?.compressor
         });
         let compressor = stored.unwrap_or_else(compressor::first);

@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use std::time::Instant;
 use vidcut_project::color_spaces::auto_ootf;
 use vidcut_project::effect_keys::Keyed;
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     BlendMode, Border, CellShape, Clip, ClipId, ClipRetime, ColorSpaceTransform, Composition, Ease,
     Effect, EffectKind, EffectMask, EffectMaskShape, EffectValue, FilmGrain, FindValues,
@@ -55,26 +56,29 @@ pub(super) fn icon(ui: &mut egui::Ui, text: &str, name: &str, on: bool) -> bool 
 }
 
 pub(super) fn knob(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     i: &Inspector,
     (n, v, text): (usize, EffectValue, &str),
     e: &Effect,
     acts: &mut Vec<Act>,
 ) {
-    knob_axis(ui, i, (n, v, 0, text, true), e, acts);
+    knob_axis(sheet_id, ui, i, (n, v, 0, text, true), e, acts);
 }
 
 pub(super) fn knob_if(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     i: &Inspector,
     (n, v, text, active): (usize, EffectValue, &str, bool),
     e: &Effect,
     acts: &mut Vec<Act>,
 ) {
-    knob_axis(ui, i, (n, v, 0, text, active), e, acts);
+    knob_axis(sheet_id, ui, i, (n, v, 0, text, active), e, acts);
 }
 
 pub(super) fn knob_axis(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     i: &Inspector,
     (n, v, axis, text, active): (usize, EffectValue, usize, &str, bool),
@@ -96,7 +100,7 @@ pub(super) fn knob_axis(
         if !active {
             ui.disable();
         }
-        drag(ui, f, i, (shown, range), &Look::default(), acts);
+        drag(sheet_id, ui, f, i, (shown, range), &Look::default(), acts);
         if let Some(keys) = keys {
             key_acts(ui, f, &keys, acts);
         }
@@ -160,6 +164,7 @@ pub(super) fn border_row(ui: &mut egui::Ui, n: usize, now: Border, acts: &mut Ve
 }
 
 pub(super) fn gaussian_main(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     i: &Inspector,
     (n, e, g): (usize, &Effect, &GaussianBlur),
@@ -176,6 +181,7 @@ pub(super) fn gaussian_main(
     ui.end_row();
     if g.split {
         knob(
+            sheet_id,
             ui,
             i,
             (n, EffectValue::Strength, "Horizontal Strength"),
@@ -183,6 +189,7 @@ pub(super) fn gaussian_main(
             acts,
         );
         knob(
+            sheet_id,
             ui,
             i,
             (n, EffectValue::VerticalStrength, "Vertical Strength"),
@@ -190,11 +197,19 @@ pub(super) fn gaussian_main(
             acts,
         );
     } else {
-        knob(ui, i, (n, EffectValue::Strength, "Strength"), e, acts);
+        knob(
+            sheet_id,
+            ui,
+            i,
+            (n, EffectValue::Strength, "Strength"),
+            e,
+            acts,
+        );
     }
 }
 
 pub(super) fn gaussian_folds(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     i: &Inspector,
     (n, e, g): (usize, &Effect, &GaussianBlur),
@@ -208,7 +223,7 @@ pub(super) fn gaussian_folds(
             (V::HorizontalBlue, "Blue"),
             (V::HorizontalAlpha, "Alpha"),
         ] {
-            knob(ui, i, (n, v, name), e, acts);
+            knob(sheet_id, ui, i, (n, v, name), e, acts);
         }
     });
     fold(ui, (n, "Vertical Channel Adjustment"), |ui| {
@@ -218,7 +233,7 @@ pub(super) fn gaussian_folds(
             (V::VerticalBlue, "Blue"),
             (V::VerticalAlpha, "Alpha"),
         ] {
-            knob(ui, i, (n, v, name), e, acts);
+            knob(sheet_id, ui, i, (n, v, name), e, acts);
         }
     });
     fold(ui, (n, "Advanced Controls"), |ui| {
@@ -235,12 +250,14 @@ pub(super) fn cell_label(s: CellShape) -> &'static str {
 }
 
 pub(super) fn mosaic_main(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     i: &Inspector,
     (n, e, m): (usize, &Effect, &MosaicBlur),
     acts: &mut Vec<Act>,
 ) {
     knob(
+        sheet_id,
         ui,
         i,
         (n, EffectValue::PixelFrequency, "Pixel Frequency"),
@@ -248,6 +265,7 @@ pub(super) fn mosaic_main(
         acts,
     );
     knob(
+        sheet_id,
         ui,
         i,
         (n, EffectValue::SmoothStrength, "Smooth Strength"),
@@ -268,10 +286,18 @@ pub(super) fn mosaic_main(
         acts.push(Act::EffectSet(n, json!({ "cell_shape": s })));
     }
     ui.end_row();
-    knob(ui, i, (n, EffectValue::Aliasing, "Aliasing"), e, acts);
+    knob(
+        sheet_id,
+        ui,
+        i,
+        (n, EffectValue::Aliasing, "Aliasing"),
+        e,
+        acts,
+    );
 }
 
 pub(super) fn mosaic_folds(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     i: &Inspector,
     (n, e, m): (usize, &Effect, &MosaicBlur),
@@ -286,7 +312,7 @@ pub(super) fn mosaic_folds(
             (V::Position, 0, "Position X"),
             (V::Position, 1, "Position Y"),
         ] {
-            knob_axis(ui, i, (n, v, axis, name, true), e, acts);
+            knob_axis(sheet_id, ui, i, (n, v, axis, name, true), e, acts);
         }
         border_row(ui, n, m.edge(), acts);
         check(
@@ -377,6 +403,7 @@ pub(super) fn glow_framing_label(f: GlowFraming) -> &'static str {
 }
 
 pub(super) fn glow_main(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     i: &Inspector,
     (n, e, g): (usize, &Effect, &Glow),
@@ -397,6 +424,7 @@ pub(super) fn glow_main(
         acts,
     );
     knob(
+        sheet_id,
         ui,
         i,
         (n, EffectValue::Threshold, "Shine Threshold"),
@@ -404,6 +432,7 @@ pub(super) fn glow_main(
         acts,
     );
     knob(
+        sheet_id,
         ui,
         i,
         (n, EffectValue::AlphaThreshold, "Alpha Level Threshold"),
@@ -413,6 +442,7 @@ pub(super) fn glow_main(
 }
 
 pub(super) fn glow_folds(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     i: &Inspector,
     (n, e, g): (usize, &Effect, &Glow),
@@ -420,8 +450,8 @@ pub(super) fn glow_folds(
 ) {
     use EffectValue as V;
     fold(ui, (n, "Shape And Spread"), |ui| {
-        knob(ui, i, (n, V::Spread, "Spread"), e, acts);
-        knob(ui, i, (n, V::HvRatio, "H vs V Ratio"), e, acts);
+        knob(sheet_id, ui, i, (n, V::Spread, "Spread"), e, acts);
+        knob(sheet_id, ui, i, (n, V::HvRatio, "H vs V Ratio"), e, acts);
         label(ui, "Relative Spread", false);
         ui.end_row();
         for (v, name) in [
@@ -429,13 +459,13 @@ pub(super) fn glow_folds(
             (V::RelativeSpreadGreen, "Green"),
             (V::RelativeSpreadBlue, "Blue"),
         ] {
-            knob(ui, i, (n, v, name), e, acts);
+            knob(sheet_id, ui, i, (n, v, name), e, acts);
         }
     });
     fold(ui, (n, "Color and Composite"), |ui| {
-        knob(ui, i, (n, V::Gain, "Gain"), e, acts);
-        knob(ui, i, (n, V::Gamma, "Gamma"), e, acts);
-        knob(ui, i, (n, V::Saturation, "Saturation"), e, acts);
+        knob(sheet_id, ui, i, (n, V::Gain, "Gain"), e, acts);
+        knob(sheet_id, ui, i, (n, V::Gamma, "Gamma"), e, acts);
+        knob(sheet_id, ui, i, (n, V::Saturation, "Saturation"), e, acts);
         label(ui, "Color Filter", false);
         ui.end_row();
         for (v, name) in [
@@ -443,7 +473,7 @@ pub(super) fn glow_folds(
             (V::ColorFilterGreen, "Green"),
             (V::ColorFilterBlue, "Blue"),
         ] {
-            knob(ui, i, (n, v, name), e, acts);
+            knob(sheet_id, ui, i, (n, v, name), e, acts);
         }
     });
     fold(ui, (n, "Secondary Glow"), |ui| {
@@ -453,14 +483,14 @@ pub(super) fn glow_folds(
             "secondary",
             acts,
         );
-        knob(ui, i, (n, V::SecondaryGain, "Gain"), e, acts);
-        knob(ui, i, (n, V::SecondarySpread, "Spread"), e, acts);
+        knob(sheet_id, ui, i, (n, V::SecondaryGain, "Gain"), e, acts);
+        knob(sheet_id, ui, i, (n, V::SecondarySpread, "Spread"), e, acts);
         for (v, name) in [
             (V::SecondaryColorRed, "Red"),
             (V::SecondaryColorGreen, "Green"),
             (V::SecondaryColorBlue, "Blue"),
         ] {
-            knob(ui, i, (n, v, name), e, acts);
+            knob(sheet_id, ui, i, (n, v, name), e, acts);
         }
     });
     fold(ui, (n, "Atmosphere"), |ui| {
@@ -478,7 +508,7 @@ pub(super) fn glow_folds(
             (V::AtmosphereEvolution, "Evolution"),
             (V::AtmosphereSeethe, "Seethe"),
         ] {
-            knob(ui, i, (n, v, name), e, acts);
+            knob(sheet_id, ui, i, (n, v, name), e, acts);
         }
         check(
             ui,
@@ -502,9 +532,16 @@ pub(super) fn glow_folds(
             (&BlendMode::ALL, blend_label),
             acts,
         );
-        knob(ui, i, (n, V::Opacity, "Opacity"), e, acts);
+        knob(sheet_id, ui, i, (n, V::Opacity, "Opacity"), e, acts);
         check(ui, (n, "Invert Effect", g.invert, false), "invert", acts);
-        knob(ui, i, (n, V::Recovery, "Source Recovery"), e, acts);
+        knob(
+            sheet_id,
+            ui,
+            i,
+            (n, V::Recovery, "Source Recovery"),
+            e,
+            acts,
+        );
     });
 }
 
@@ -543,6 +580,7 @@ pub(super) fn grain_composite_label(c: GrainComposite) -> &'static str {
 }
 
 pub(super) fn grain_main(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     i: &Inspector,
     (n, e, g): (usize, &Effect, &FilmGrain),
@@ -562,7 +600,14 @@ pub(super) fn grain_main(
         (&GrainComposite::ALL, grain_composite_label),
         acts,
     );
-    knob(ui, i, (n, EffectValue::Opacity, "Opacity"), e, acts);
+    knob(
+        sheet_id,
+        ui,
+        i,
+        (n, EffectValue::Opacity, "Opacity"),
+        e,
+        acts,
+    );
     check(
         ui,
         (n, "Grain Only", g.grain_only, false),
@@ -573,6 +618,7 @@ pub(super) fn grain_main(
 }
 
 pub(super) fn grain_folds(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     i: &Inspector,
     (n, e, g): (usize, &Effect, &FilmGrain),
@@ -591,7 +637,7 @@ pub(super) fn grain_folds(
             (V::Saturation, "Saturation"),
             (V::DetailLoss, "Detail Loss"),
         ] {
-            knob(ui, i, (n, v, name), e, acts);
+            knob(sheet_id, ui, i, (n, v, name), e, acts);
         }
     });
     fold(ui, (n, "Advanced Controls"), |ui| {
@@ -603,7 +649,7 @@ pub(super) fn grain_folds(
             (V::Midtones, "Midtones"),
             (V::Highlights, "Highlights"),
         ] {
-            knob(ui, i, (n, v, name), e, acts);
+            knob(sheet_id, ui, i, (n, v, name), e, acts);
         }
         check(
             ui,
@@ -637,6 +683,7 @@ pub(super) fn tint_bytes(color: [f64; 3]) -> [u8; 3] {
 }
 
 pub(super) fn vignette_center(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     i: &Inspector,
     (n, e, v): (usize, &Effect, &Vignette),
@@ -650,6 +697,7 @@ pub(super) fn vignette_center(
     ui.horizontal(|ui| {
         for (axis, shown) in point.into_iter().enumerate() {
             drag(
+                sheet_id,
                 ui,
                 Key::Effect(n, EffectValue::Center, axis),
                 i,
@@ -669,6 +717,7 @@ pub(super) fn vignette_center(
 }
 
 pub(super) fn vignette_main(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     i: &Inspector,
     (n, e, v): (usize, &Effect, &Vignette),
@@ -713,20 +762,41 @@ pub(super) fn vignette_main(
         }
         ui.end_row();
     }
-    knob(ui, i, (n, V::Size, "Size"), e, acts);
+    knob(sheet_id, ui, i, (n, V::Size, "Size"), e, acts);
     if advanced {
-        knob(ui, i, (n, V::Rotation, "Rotation"), e, acts);
+        knob(sheet_id, ui, i, (n, V::Rotation, "Rotation"), e, acts);
     }
-    knob(ui, i, (n, V::Anamorphism, "Anamorphism"), e, acts);
+    knob(sheet_id, ui, i, (n, V::Anamorphism, "Anamorphism"), e, acts);
     if advanced && slot_node(n).is_some() {
-        vignette_center(ui, i, (n, e, v), acts);
+        vignette_center(sheet_id, ui, i, (n, e, v), acts);
     } else if advanced {
-        knob_axis(ui, i, (n, V::Center, 0, "Center X", true), e, acts);
-        knob_axis(ui, i, (n, V::Center, 1, "Center Y", true), e, acts);
+        knob_axis(
+            sheet_id,
+            ui,
+            i,
+            (n, V::Center, 0, "Center X", true),
+            e,
+            acts,
+        );
+        knob_axis(
+            sheet_id,
+            ui,
+            i,
+            (n, V::Center, 1, "Center Y", true),
+            e,
+            acts,
+        );
     }
-    knob(ui, i, (n, V::Softness, "Softness"), e, acts);
+    knob(sheet_id, ui, i, (n, V::Softness, "Softness"), e, acts);
     if advanced {
-        knob(ui, i, (n, V::Transparency, "Transparency"), e, acts);
+        knob(
+            sheet_id,
+            ui,
+            i,
+            (n, V::Transparency, "Transparency"),
+            e,
+            acts,
+        );
     }
     let stored = tint_bytes(v.tint());
     let held = i.tinted.as_ref().filter(|t| t.effect == n);
@@ -762,23 +832,25 @@ pub(super) fn vignette_main(
 }
 
 pub(super) fn effect_main(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     i: &Inspector,
     (n, e): (usize, &Effect),
     acts: &mut Vec<Act>,
 ) {
     match &e.kind {
-        EffectKind::GaussianBlur(g) => gaussian_main(ui, i, (n, e, g), acts),
-        EffectKind::MosaicBlur(m) => mosaic_main(ui, i, (n, e, m), acts),
-        EffectKind::Glow(g) => glow_main(ui, i, (n, e, g), acts),
-        EffectKind::FilmGrain(g) => grain_main(ui, i, (n, e, g), acts),
-        EffectKind::Vignette(v) => vignette_main(ui, i, (n, e, v), acts),
-        EffectKind::Sharpen(_) => sharpen_main(ui, i, (n, e), acts),
-        EffectKind::ColorSpaceTransform(t) => transform_main(ui, i, (n, e, t), acts),
+        EffectKind::GaussianBlur(g) => gaussian_main(sheet_id, ui, i, (n, e, g), acts),
+        EffectKind::MosaicBlur(m) => mosaic_main(sheet_id, ui, i, (n, e, m), acts),
+        EffectKind::Glow(g) => glow_main(sheet_id, ui, i, (n, e, g), acts),
+        EffectKind::FilmGrain(g) => grain_main(sheet_id, ui, i, (n, e, g), acts),
+        EffectKind::Vignette(v) => vignette_main(sheet_id, ui, i, (n, e, v), acts),
+        EffectKind::Sharpen(_) => sharpen_main(sheet_id, ui, i, (n, e), acts),
+        EffectKind::ColorSpaceTransform(t) => transform_main(sheet_id, ui, i, (n, e, t), acts),
     }
 }
 
 pub(super) fn transform_main(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     i: &Inspector,
     (n, e, t): (usize, &Effect, &ColorSpaceTransform),
@@ -825,6 +897,7 @@ pub(super) fn transform_main(
             let shown = (n, "Use Custom Max. Output", t.custom_max(), false);
             check(ui, shown, "custom_max_output", acts);
             knob_if(
+                sheet_id,
                 ui,
                 i,
                 (n, EffectValue::MaxOutput, "Max. Output", t.custom_max()),
@@ -838,6 +911,7 @@ pub(super) fn transform_main(
             let shown = (n, "Use Custom Max. Input", t.custom_max_in(), false);
             check(ui, shown, "custom_max_input", acts);
             knob_if(
+                sheet_id,
                 ui,
                 i,
                 (n, EffectValue::MaxInput, "Max. Input", t.custom_max_in()),
@@ -847,15 +921,24 @@ pub(super) fn transform_main(
             let shown = (n, "Use Custom Max. Output", t.custom_max(), false);
             check(ui, shown, "custom_max_output", acts);
             knob_if(
+                sheet_id,
                 ui,
                 i,
                 (n, EffectValue::MaxOutput, "Max. Output", t.custom_max()),
                 e,
                 acts,
             );
-            knob(ui, i, (n, EffectValue::Adaptation, "Adaptation"), e, acts);
+            knob(
+                sheet_id,
+                ui,
+                i,
+                (n, EffectValue::Adaptation, "Adaptation"),
+                e,
+                acts,
+            );
             if t.tone() == TransformToneMapping::SaturationPreserving {
                 knob(
+                    sheet_id,
                     ui,
                     i,
                     (n, EffectValue::SatRolloffStart, "Sat. Rolloff Start"),
@@ -863,6 +946,7 @@ pub(super) fn transform_main(
                     acts,
                 );
                 knob(
+                    sheet_id,
                     ui,
                     i,
                     (n, EffectValue::SatRolloffLimit, "Sat. Rolloff Limit"),
@@ -880,6 +964,7 @@ pub(super) fn transform_main(
     transform_menu(ui, shown, (t.gamut(), maps), acts);
     if t.gamut() == TransformGamutMapping::SaturationCompression {
         knob(
+            sheet_id,
             ui,
             i,
             (n, EffectValue::SaturationKnee, "Saturation Knee"),
@@ -887,6 +972,7 @@ pub(super) fn transform_main(
             acts,
         );
         knob(
+            sheet_id,
             ui,
             i,
             (n, EffectValue::SaturationMax, "Saturation Max."),
@@ -951,29 +1037,32 @@ pub(super) fn transform_menu<T: Copy + PartialEq + Default + serde::Serialize>(
 }
 
 pub(super) fn effect_folds(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     i: &Inspector,
     (n, e): (usize, &Effect),
     acts: &mut Vec<Act>,
 ) {
     match &e.kind {
-        EffectKind::GaussianBlur(g) => gaussian_folds(ui, i, (n, e, g), acts),
-        EffectKind::MosaicBlur(m) => mosaic_folds(ui, i, (n, e, m), acts),
-        EffectKind::Glow(g) => glow_folds(ui, i, (n, e, g), acts),
-        EffectKind::FilmGrain(g) => grain_folds(ui, i, (n, e, g), acts),
+        EffectKind::GaussianBlur(g) => gaussian_folds(sheet_id, ui, i, (n, e, g), acts),
+        EffectKind::MosaicBlur(m) => mosaic_folds(sheet_id, ui, i, (n, e, m), acts),
+        EffectKind::Glow(g) => glow_folds(sheet_id, ui, i, (n, e, g), acts),
+        EffectKind::FilmGrain(g) => grain_folds(sheet_id, ui, i, (n, e, g), acts),
         EffectKind::Vignette(_) => {}
-        EffectKind::Sharpen(_) => sharpen_folds(ui, i, (n, e), acts),
+        EffectKind::Sharpen(_) => sharpen_folds(sheet_id, ui, i, (n, e), acts),
         EffectKind::ColorSpaceTransform(t) => transform_folds(ui, i, (n, t), acts),
     }
 }
 
 pub(super) fn sharpen_main(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     i: &Inspector,
     (n, e): (usize, &Effect),
     acts: &mut Vec<Act>,
 ) {
     knob(
+        sheet_id,
         ui,
         i,
         (n, EffectValue::SharpenAmount, "Sharpen Amount"),
@@ -983,6 +1072,7 @@ pub(super) fn sharpen_main(
 }
 
 pub(super) fn sharpen_folds(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     i: &Inspector,
     (n, e): (usize, &Effect),
@@ -996,11 +1086,18 @@ pub(super) fn sharpen_folds(
             (V::MediumDetails, "Medium Details"),
             (V::LargeDetails, "Large Details"),
         ] {
-            knob(ui, i, (n, v, name), e, acts);
+            knob(sheet_id, ui, i, (n, v, name), e, acts);
         }
     });
     fold(ui, (n, "Chroma"), |ui| {
-        knob(ui, i, (n, V::SharpenChroma, "Sharpen Chroma"), e, acts);
+        knob(
+            sheet_id,
+            ui,
+            i,
+            (n, V::SharpenChroma, "Sharpen Chroma"),
+            e,
+            acts,
+        );
     });
 }
 
@@ -1141,11 +1238,12 @@ pub(super) fn page_blur(
 pub(super) fn effect_mask_fold(
     ui: &mut egui::Ui,
     p: &Project,
+    sheet_id: &SheetId,
     (n, e): (usize, &Effect),
     acts: &mut Vec<Act>,
 ) {
     let shape_label = |s: Option<EffectMaskShape>| s.map_or("None", EffectMaskShape::label);
-    let paths = available_paths(p);
+    let paths = available_paths(p, sheet_id);
     fold(ui, (n, "Mask"), |ui| {
         let current = e.mask.as_ref();
         let shape = current.map(|m| m.shape);
@@ -1269,6 +1367,7 @@ pub(super) fn effect_block(
     ui: &mut egui::Ui,
     i: &Inspector,
     p: &Project,
+    sheet_id: &SheetId,
     (n, count): (usize, usize),
     (e, marks): (&Effect, &KeyMark),
     acts: &mut Vec<Act>,
@@ -1324,11 +1423,13 @@ pub(super) fn effect_block(
         egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, open);
     state.set_open(open);
     let (toggle, header, _) = state.show_header(ui, header).body(|ui| {
-        rows(ui, (n, "main"), |ui| effect_main(ui, i, (n, e), acts));
-        effect_folds(ui, i, (n, e), acts);
-        effect_mask_fold(ui, p, (n, e), acts);
+        rows(ui, (n, "main"), |ui| {
+            effect_main(sheet_id, ui, i, (n, e), acts)
+        });
+        effect_folds(sheet_id, ui, i, (n, e), acts);
+        effect_mask_fold(ui, p, sheet_id, (n, e), acts);
         fold(ui, (n, "Global Blend"), |ui| {
-            knob(ui, i, (n, EffectValue::Blend, "Blend"), e, acts);
+            knob(sheet_id, ui, i, (n, EffectValue::Blend, "Blend"), e, acts);
             check(ui, (n, "Use Alpha", e.use_alpha, true), "use_alpha", acts);
         });
     });
@@ -1435,6 +1536,7 @@ pub(super) fn settle_node_tint(
 }
 
 pub(crate) fn node_effect_controls(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     i: &mut Inspector,
     (stored, effect): (Option<&Effect>, &Effect),
@@ -1507,11 +1609,18 @@ pub(crate) fn node_effect_controls(
         .auto_shrink([false, false])
         .show(ui, |ui| {
             rows(ui, (0, "node-main"), |ui| {
-                effect_main(ui, i, (0, &shown), &mut acts)
+                effect_main(sheet_id, ui, i, (0, &shown), &mut acts)
             });
-            effect_folds(ui, i, (0, &shown), &mut acts);
+            effect_folds(sheet_id, ui, i, (0, &shown), &mut acts);
             fold(ui, (0, "Global Blend"), |ui| {
-                knob(ui, i, (0, EffectValue::Blend, "Blend"), &shown, &mut acts);
+                knob(
+                    sheet_id,
+                    ui,
+                    i,
+                    (0, EffectValue::Blend, "Blend"),
+                    &shown,
+                    &mut acts,
+                );
                 check(
                     ui,
                     (0, "Use Alpha", shown.use_alpha, true),
@@ -1630,6 +1739,7 @@ pub(super) fn effects(
     ui: &mut egui::Ui,
     i: &Inspector,
     p: &Project,
+    sheet_id: &SheetId,
     c: &Chosen,
     acts: &mut Vec<Act>,
 ) {
@@ -1637,7 +1747,7 @@ pub(super) fn effects(
     for (n, e) in c.shown.effects.iter().enumerate() {
         let shown = e.adopted(c.frame as f64);
         let marks = c.effect_keys.get(n).cloned().unwrap_or_default();
-        effect_block(ui, i, p, (n, count), (&shown, &marks), acts);
+        effect_block(ui, i, p, sheet_id, (n, count), (&shown, &marks), acts);
     }
 }
 
@@ -1684,6 +1794,7 @@ pub(super) fn speed_keys(ui: &mut egui::Ui, (keys, inside): (KeyMark, bool)) -> 
 }
 
 pub(super) fn speed_section(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     (i, p, dropped): (&Inspector, &Project, i64),
     (paced, at): (&[Paced], i64),
@@ -1694,7 +1805,7 @@ pub(super) fn speed_section(
     let rate = paced[0].rate;
     let frozen = speed == 0.0;
     let ids: Vec<ClipId> = paced.iter().map(|c| c.id).collect();
-    let count = lookup::linked::leads(p, &ids).len();
+    let count = lookup::linked::leads(p, sheet_id, &ids).len();
     let turned = paced.iter().any(|c| c.shown.0 <= 0.0);
     let sped = paced
         .iter()
@@ -1703,7 +1814,7 @@ pub(super) fn speed_section(
     let stuck = paced.iter().any(|c| c.ramped && c.shown.0 == 0.0);
     let back = paced.iter().any(|c| c.ramped && c.shown.0 < 0.0);
     let keys = p
-        .clip(paced[0].id)
+        .clip(sheet_id, paced[0].id)
         .filter(|c| count == 1 && crate::keyframe_editor::takes_speed(Some(p), c))
         .map(|c| {
             let keys = c.speed.as_ref().map(Speed::keyframes).unwrap_or_default();
@@ -1741,7 +1852,7 @@ pub(super) fn speed_section(
         }
         ui.end_row();
         let eases = p
-            .clip(paced[0].id)
+            .clip(sheet_id, paced[0].id)
             .and_then(|c| bridge::ask().section_eases(c, paced[0].at));
         if let Some((now, options)) = eases {
             label(ui, "Ease", !now.is_linear());
@@ -1772,9 +1883,9 @@ pub(super) fn speed_section(
         );
         let typed_range = f64::NEG_INFINITY..=*SpeedDialog::PERCENT.end();
         let percent = (sped, speed.abs() * 100.0, typed_range);
-        field(ui, Key::Speed, i, percent, moving, None, acts);
+        field(sheet_id, ui, Key::Speed, i, percent, moving, None, acts);
         let fps = (false, speed.abs() * rate, least * rate..=most * rate);
-        field(ui, Key::Rate, i, fps, moving, None, acts);
+        field(sheet_id, ui, Key::Rate, i, fps, moving, None, acts);
         let span = length as f64 * speed.abs();
         let lengths = (span / most).ceil().max(1.0)..=(span / least).floor().max(1.0);
         let timed = Look {
@@ -1788,6 +1899,7 @@ pub(super) fn speed_section(
             ..Look::default()
         };
         field(
+            sheet_id,
             ui,
             Key::Length,
             i,

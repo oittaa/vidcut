@@ -374,7 +374,14 @@ fn multicam_deep_copies_source_markers_to_video_and_audio_subtracks() {
     assert_eq!(v_marks, vec![("Sync", 10), ("Note", 40)]);
     assert_eq!(a_marks, vec![("Sync", 10), ("Note", 40)]);
     ok(&mut ed, &env, "edit.append", json!({ "compound": &cid }));
-    let doc = export(ed.project(), "T", None, Locations::Absolute).unwrap();
+    let doc = export(
+        ed.project(),
+        &ed.project().open_sheet(),
+        "T",
+        None,
+        Locations::Absolute,
+    )
+    .unwrap();
     let stack = &doc["tracks"]["children"][0]["children"][0];
     let v_otio_marks = stack["children"][0]["children"][0]["markers"]
         .as_array()
@@ -410,7 +417,14 @@ fn multicam_otio_stack_names_channels_and_round_trip() {
         .unwrap()
         .to_string();
     ok(&mut ed, &env, "edit.append", json!({ "compound": &all_id }));
-    let doc = export(ed.project(), "T", None, Locations::Absolute).unwrap();
+    let doc = export(
+        ed.project(),
+        &ed.project().open_sheet(),
+        "T",
+        None,
+        Locations::Absolute,
+    )
+    .unwrap();
     let tracks = doc["tracks"]["children"].as_array().unwrap();
     let v_stack = &tracks[0]["children"][0];
     let a1_stack = &tracks[1]["children"][0];
@@ -512,7 +526,13 @@ fn multicam_adaptive_multistream_plan_routes_streams_to_distinct_slots() {
         .unwrap()
         .to_string();
     ok(&mut ed, &env, "edit.append", json!({ "compound": &cid }));
-    let plan = vidcut_plan::render::flatten(ed.project(), 0, ed.project().end()).unwrap();
+    let plan = vidcut_plan::render::flatten(
+        ed.project(),
+        &ed.project().open_sheet(),
+        0,
+        ed.project().end(&ed.project().open_sheet()),
+    )
+    .unwrap();
     let mix = plan.audio[0][0].mix().expect("the mix of the angle");
     let heard: Vec<(u32, Vec<u32>, Vec<u32>)> = mix
         .audio
@@ -555,7 +575,11 @@ fn multicam_direct_audio_track_placement_populates_angle_and_channels() {
         "edit.append",
         json!({ "compound": &cid, "track": "A1" }),
     );
-    let c = &ed.project().track("A1").unwrap().clips[0];
+    let c = &ed
+        .project()
+        .track(&ed.project().open_sheet(), "A1")
+        .unwrap()
+        .clips[0];
     assert!(!c.video);
     assert_eq!(c.angle(), Some(2));
     assert_eq!(c.sound_channels, vec![0, 1]);
@@ -593,7 +617,7 @@ fn multicam_all_mode_cut_and_switch_preserve_per_angle_audio_tracks() {
     );
     let v1: Vec<Option<u32>> = ed
         .project()
-        .track("V1")
+        .track(&ed.project().open_sheet(), "V1")
         .unwrap()
         .clips
         .iter()
@@ -601,7 +625,7 @@ fn multicam_all_mode_cut_and_switch_preserve_per_angle_audio_tracks() {
         .collect();
     let a1: Vec<Option<u32>> = ed
         .project()
-        .track("A1")
+        .track(&ed.project().open_sheet(), "A1")
         .unwrap()
         .clips
         .iter()
@@ -609,7 +633,7 @@ fn multicam_all_mode_cut_and_switch_preserve_per_angle_audio_tracks() {
         .collect();
     let a2: Vec<Option<u32>> = ed
         .project()
-        .track("A2")
+        .track(&ed.project().open_sheet(), "A2")
         .unwrap()
         .clips
         .iter()
@@ -618,16 +642,42 @@ fn multicam_all_mode_cut_and_switch_preserve_per_angle_audio_tracks() {
     assert_eq!(v1, vec![Some(1), Some(2)]);
     assert_eq!(a1, vec![Some(1)]);
     assert_eq!(a2, vec![Some(2)]);
-    let first_v1 = ed.project().track("V1").unwrap().clips[0].id;
+    let first_v1 = ed
+        .project()
+        .track(&ed.project().open_sheet(), "V1")
+        .unwrap()
+        .clips[0]
+        .id;
     ok(
         &mut ed,
         &env,
         "multicam.switch",
         json!({ "angle": 2, "clips": [first_v1] }),
     );
-    assert_eq!(ed.project().track("V1").unwrap().clips[0].angle(), Some(2));
-    assert_eq!(ed.project().track("A1").unwrap().clips[0].angle(), Some(1));
-    assert_eq!(ed.project().track("A2").unwrap().clips[0].angle(), Some(2));
+    assert_eq!(
+        ed.project()
+            .track(&ed.project().open_sheet(), "V1")
+            .unwrap()
+            .clips[0]
+            .angle(),
+        Some(2)
+    );
+    assert_eq!(
+        ed.project()
+            .track(&ed.project().open_sheet(), "A1")
+            .unwrap()
+            .clips[0]
+            .angle(),
+        Some(1)
+    );
+    assert_eq!(
+        ed.project()
+            .track(&ed.project().open_sheet(), "A2")
+            .unwrap()
+            .clips[0]
+            .angle(),
+        Some(2)
+    );
 }
 
 #[test]
@@ -663,7 +713,14 @@ fn multicam_otio_unpack_restores_clip_markers_and_decompose_preserves_channels()
         .unwrap()
         .to_string();
     ok(&mut ed, &env, "edit.append", json!({ "compound": &cid }));
-    let mut doc = export(ed.project(), "T", None, Locations::Absolute).unwrap();
+    let mut doc = export(
+        ed.project(),
+        &ed.project().open_sheet(),
+        "T",
+        None,
+        Locations::Absolute,
+    )
+    .unwrap();
     doc["metadata"]["vidcut"]
         .as_object_mut()
         .unwrap()
@@ -677,10 +734,18 @@ fn multicam_otio_unpack_restores_clip_markers_and_decompose_preserves_channels()
     assert_eq!(k2.sheet.tracks.at(0).clips[0].markers[0].name, "Cue");
     assert_eq!(k2.sheet.tracks.at(2).clips[0].markers.len(), 1);
     assert_eq!(k2.sheet.tracks.at(2).clips[0].markers[0].at, 15);
-    let v1_id = ed.project().track("V1").unwrap().clips[0].id;
+    let v1_id = ed
+        .project()
+        .track(&ed.project().open_sheet(), "V1")
+        .unwrap()
+        .clips[0]
+        .id;
     ok(&mut ed, &env, "edit.decompose", json!({ "clips": [v1_id] }));
     assert_eq!(
-        ed.project().track("A1").unwrap().clips[0]
+        ed.project()
+            .track(&ed.project().open_sheet(), "A1")
+            .unwrap()
+            .clips[0]
             .audio
             .as_ref()
             .unwrap()
@@ -688,7 +753,10 @@ fn multicam_otio_unpack_restores_clip_markers_and_decompose_preserves_channels()
         vec![0]
     );
     assert_eq!(
-        ed.project().track("A2").unwrap().clips[0]
+        ed.project()
+            .track(&ed.project().open_sheet(), "A2")
+            .unwrap()
+            .clips[0]
             .audio
             .as_ref()
             .unwrap()
@@ -737,7 +805,13 @@ fn multicam_source_mixed_uses_outer_mono_format_and_compound_tape_plays_all_stre
         vec![(0, vec![0], vec![0]), (1, vec![0], vec![1])]
     );
     ok(&mut ed, &env, "edit.append", json!({ "compound": &cid }));
-    let plan = vidcut_plan::render::flatten(ed.project(), 0, ed.project().end()).unwrap();
+    let plan = vidcut_plan::render::flatten(
+        ed.project(),
+        &ed.project().open_sheet(),
+        0,
+        ed.project().end(&ed.project().open_sheet()),
+    )
+    .unwrap();
     let a2_inner = plan.audio[1][0].mix().expect("the mix of the angle");
     assert_eq!(a2_inner.strips[0].format, Some(TrackFormat::Mono));
     let a2_strip = plan.strips.iter().find(|s| s.lanes == [1]).unwrap();
@@ -777,8 +851,18 @@ fn multicam_source_tracks_patching_respects_audio_layout_and_lead_sound() {
             "source_tracks": { "V1": null, "A1": null, "A2": "A1" }
         }),
     );
-    assert!(ed.project().track("V1").unwrap().clips.is_empty());
-    let a1 = &ed.project().track("A1").unwrap().clips[0];
+    assert!(
+        ed.project()
+            .track(&ed.project().open_sheet(), "V1")
+            .unwrap()
+            .clips
+            .is_empty()
+    );
+    let a1 = &ed
+        .project()
+        .track(&ed.project().open_sheet(), "A1")
+        .unwrap()
+        .clips[0];
     assert!(!a1.video);
     assert_eq!(a1.angle(), Some(2));
     assert_eq!(a1.sound_channels, vec![0]);

@@ -3,6 +3,7 @@ use vidcut_project::edited;
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::grade::{current, shared_part};
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{Copied, Grade, GradeNode, GradeVersion, Media, Project, SharedNode};
 use vidcut_project::time::Rational;
 
@@ -35,8 +36,8 @@ fn labels_free<'a>(p: &Project, parts: impl IntoIterator<Item = (u64, &'a str)>)
     Ok(())
 }
 
-pub fn share(p: &mut Project, of: &GradeOf, n: u32) -> Result<u64> {
-    let g = lookup::grade::stored(p, of)?;
+pub fn share(p: &mut Project, sheet_id: &SheetId, of: &GradeOf, n: u32) -> Result<u64> {
+    let g = lookup::grade::stored(p, sheet_id, of)?;
     let d = g.node(n).ok_or_else(|| lookup::grade::no_node(n))?;
     if d.tool.is_mixer() {
         return Err(Error::invalid(format!("node {n} is a mixer")));
@@ -60,7 +61,7 @@ pub fn share(p: &mut Project, of: &GradeOf, n: u32) -> Result<u64> {
     };
     let node = Copied::new(node, p.fps());
     p.shared_nodes.push(SharedNode { number, node });
-    grade::edited(p, of, |g| {
+    grade::edited(p, sheet_id, of, |g| {
         let d = grade::node(g, n)?;
         d.shared = Some(number);
         d.locked = true;
@@ -70,8 +71,8 @@ pub fn share(p: &mut Project, of: &GradeOf, n: u32) -> Result<u64> {
     Ok(number)
 }
 
-pub fn unshare(p: &mut Project, of: &GradeOf, n: u32) -> Result<()> {
-    grade::edited(p, of, |g| {
+pub fn unshare(p: &mut Project, sheet_id: &SheetId, of: &GradeOf, n: u32) -> Result<()> {
+    grade::edited(p, sheet_id, of, |g| {
         let d = grade::node(g, n)?;
         if d.shared.take().is_none() {
             return Err(Error::invalid(format!("node {n} is not a shared node")));
@@ -81,10 +82,17 @@ pub fn unshare(p: &mut Project, of: &GradeOf, n: u32) -> Result<()> {
     })
 }
 
-pub fn add(p: &mut Project, of: &GradeOf, after: u32, number: u64) -> Result<u32> {
+pub fn add(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    of: &GradeOf,
+    after: u32,
+    number: u64,
+) -> Result<u32> {
     let part = shared_part(found(p, number)?, p.fps()).into_owned();
     let added = grade::add(
         p,
+        sheet_id,
         of,
         GradeAdd::Serial,
         (Some(after), None),
@@ -93,7 +101,7 @@ pub fn add(p: &mut Project, of: &GradeOf, after: u32, number: u64) -> Result<u32
     let made = (added["node"].as_u64())
         .and_then(|n| u32::try_from(n).ok())
         .ok_or_else(|| Error::internal("the new node has no number"))?;
-    grade::edited(p, of, |g| {
+    grade::edited(p, sheet_id, of, |g| {
         let d = grade::node(g, made)?;
         d.take_shared(&part);
         d.shared = Some(number);

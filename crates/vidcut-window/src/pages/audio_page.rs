@@ -1,4 +1,5 @@
 use eframe::egui;
+use vidcut_project::model::SheetId;
 
 use vidcut_commands::GuiPanel;
 
@@ -49,7 +50,7 @@ impl AudioPage {
 }
 
 impl Workspace {
-    pub(crate) fn audio_page_ui(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn audio_page_ui(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let panel = theme::colors().panel;
         let page = self.pages.audio;
@@ -67,7 +68,7 @@ impl Workspace {
                 .frame(theme::card(panel));
             let rect = p
                 .show(ui, |ui| {
-                    theme::decorated(ui, Deco::Card, |ui| self.meter_panel(ui))
+                    theme::decorated(ui, Deco::Card, |ui| self.meter_panel(sheet_id, ui))
                 })
                 .response
                 .rect;
@@ -87,7 +88,7 @@ impl Workspace {
                 .frame(theme::card(panel));
             let rect = p
                 .show(ui, |ui| {
-                    theme::decorated(ui, Deco::Card, |ui| self.pool_panel(ui))
+                    theme::decorated(ui, Deco::Card, |ui| self.pool_panel(sheet_id, ui))
                 })
                 .response
                 .rect;
@@ -111,15 +112,15 @@ impl Workspace {
                 .frame(theme::card(panel));
             let rect = p
                 .show(ui, |ui| {
-                    theme::decorated(ui, Deco::Card, |ui| self.inspector_panel(ui))
+                    theme::decorated(ui, Deco::Card, |ui| self.inspector_panel(sheet_id, ui))
                 })
                 .response
                 .rect;
             self.pages.panel_note(ui, "audio-inspector", false, rect);
         } else {
-            self.leave_inspector();
-            self.watch_inspector();
-            self.settle_transition_drafts(None, &ctx);
+            self.leave_inspector(sheet_id);
+            self.watch_inspector(sheet_id);
+            self.settle_transition_drafts(sheet_id, None, &ctx);
         }
         self.end_title_hover();
         if !self.pages.key_tray {
@@ -139,7 +140,7 @@ impl Workspace {
                 .frame(theme::card(panel));
             let rect = p
                 .show(ui, |ui| {
-                    theme::decorated(ui, Deco::Card, |ui| self.mixer_panel(ui))
+                    theme::decorated(ui, Deco::Card, |ui| self.mixer_panel(sheet_id, ui))
                 })
                 .response
                 .rect;
@@ -180,7 +181,7 @@ impl Workspace {
                             egui::Rect::from_min_max(egui::pos2(avail.left(), split_y), avail.max);
                         let mut top_ui = ui.new_child(egui::UiBuilder::new().max_rect(top_rect));
                         top_ui.set_clip_rect(top_rect.intersect(top_ui.clip_rect()));
-                        self.timeline_panel(&mut top_ui);
+                        self.timeline_panel(sheet_id, &mut top_ui);
 
                         let locked = self.pages.layout_locked;
                         let sense = if locked {
@@ -209,21 +210,21 @@ impl Workspace {
 
                         let mut bot_ui = ui.new_child(egui::UiBuilder::new().max_rect(bot_rect));
                         bot_ui.set_clip_rect(bot_rect.intersect(bot_ui.clip_rect()));
-                        self.vca_tracks_panel(&mut bot_ui);
+                        self.vca_tracks_panel(sheet_id, &mut bot_ui);
                         ui.advance_cursor_after_rect(avail);
                     } else {
-                        self.timeline_panel(ui);
+                        self.timeline_panel(sheet_id, ui);
                     }
                 })
             })
             .response
             .rect;
-        self.settle_picture_wheel(&ctx);
+        self.settle_picture_wheel(sheet_id, &ctx);
         self.media_drag_overlay(&ctx);
         self.drop_hint(&ctx, media.unwrap_or(rows));
     }
 
-    fn meter_panel(&mut self, ui: &mut egui::Ui) {
+    fn meter_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         let p = self
             .pages
             .panel_prep(
@@ -237,13 +238,13 @@ impl Workspace {
             .frame(theme::card(theme::colors().panel_dark));
         let rect = p
             .show(ui, |ui| {
-                theme::decorated(ui, Deco::Viewer, |ui| self.viewer_panel(ui))
+                theme::decorated(ui, Deco::Viewer, |ui| self.viewer_panel(sheet_id, ui))
             })
             .response
             .rect;
         self.pages.panel_note(ui, "audio-viewer", false, rect);
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
-            .show(ui, |ui| self.meter_row(ui));
+            .show(ui, |ui| self.meter_row(sheet_id, ui));
     }
 }

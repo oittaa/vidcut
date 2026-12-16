@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use vidcut_project::model::SheetId;
 
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, FontId, Key, Layout as EguiLayout, Pos2, Rect,
@@ -615,9 +616,11 @@ fn tab_name(p: &Project, id: Option<&str>) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn target_drop_position(
     geo: &PaneGeo,
     p: &Project,
+    sheet_id: &SheetId,
     pos: Pos2,
     grab_offset: i64,
     lead_track: TrackRef,
@@ -631,7 +634,7 @@ fn target_drop_position(
     let at = if snapping {
         let mut snap = Snap::default();
         snap.playhead = playhead;
-        let near = snap.snap(p, raw, &geo.scale, SNAP_PX);
+        let near = snap.snap(p, sheet_id, raw, &geo.scale, SNAP_PX);
         near.unwrap_or(raw).max(0)
     } else {
         raw
@@ -764,6 +767,7 @@ impl Workspace {
 
     pub(super) fn find_timeline_in_pool(
         &mut self,
+        sheet_id: &SheetId,
         id: &str,
         ctx: &egui::Context,
     ) -> Result<(), String> {
@@ -772,7 +776,7 @@ impl Workspace {
             .and_then(|p| p.find_timeline(id))
             .map(|t| t.bin.clone())
             .ok_or_else(|| format!("No timeline {id}"))?;
-        self.show_panel(GuiPanel::Media, ctx);
+        self.show_panel(sheet_id, GuiPanel::Media, ctx);
         self.pool.clear_search();
         self.timeline.stacked.highlighted_timeline = Some(id.to_string());
         self.send("pool.set", json!({ "bin": bin }));
@@ -789,7 +793,7 @@ impl Workspace {
         let clips = self.timeline.stacked.source_selection.clone();
         if let Some(p) = self.project()
             && let Some(src) = project_for_timeline(p, &tl_id)
-            && let Ok(data) = lookup::copy_clips(&src, &clips)
+            && let Ok(data) = lookup::copy_clips(&src, &src.open_sheet(), &clips)
         {
             ctx.copy_text(json!(data).to_string());
         }
@@ -799,6 +803,7 @@ impl Workspace {
 
     pub(crate) fn apply_stacked_action(
         &mut self,
+        sheet_id: &SheetId,
         change: StackedTimelinesChange,
         ctx: &egui::Context,
     ) -> Result<(), String> {
@@ -920,7 +925,7 @@ impl Workspace {
                         .map(str::to_string)
                         .ok_or_else(|| "No timeline in active tab".to_string())?,
                 };
-                self.find_timeline_in_pool(&id, ctx)?;
+                self.find_timeline_in_pool(sheet_id, &id, ctx)?;
             }
             StackedTimelineAction::SourceTimeline => {
                 let want = change.source.unwrap_or(!self.timeline.stacked.source_open);
@@ -951,6 +956,7 @@ impl Workspace {
     pub(super) fn cross_pane_drop_from_active(
         &mut self,
         p: &Project,
+        sheet_id: &SheetId,
         clips: &[ClipId],
         from_track: &str,
         (grab, len): (f64, i64),
@@ -988,6 +994,7 @@ impl Workspace {
         let Some((dst_track, dst_at)) = target_drop_position(
             &geo,
             &dst_proj,
+            &dst_proj.open_sheet(),
             pos,
             dst_grab,
             lead_track,
@@ -999,7 +1006,7 @@ impl Workspace {
         };
         if released {
             self.timeline.stacked.active_cross_preview = None;
-            if let Ok(mut copied) = lookup::copy_clips(p, clips) {
+            if let Ok(mut copied) = lookup::copy_clips(p, sheet_id, clips) {
                 let compounds = lookup::compound::copied_compounds(p, &copied);
                 shift_track_clips(&mut copied, lead_track, dst_track);
                 self.commit_cross_pane_drop(
@@ -1075,6 +1082,7 @@ impl Workspace {
 
     pub(super) fn stacked_timeline_body(
         &mut self,
+        sheet_id: &SheetId,
         ui: &mut egui::Ui,
         p: &Arc<Project>,
         full: Rect,
@@ -1132,7 +1140,7 @@ impl Workspace {
             let rect = rects[slot + pi];
             let bar = Rect::from_min_size(rect.min, vec2(rect.width(), TAB_BAR_H));
             let body = Rect::from_min_max(pos2(rect.left(), bar.bottom()), rect.max);
-            self.editable_tab_bar(ui, p, pi, bar);
+            self.editable_tab_bar(ui, p, sheet_id, pi, bar);
             let selected = self
                 .timeline
                 .stacked
@@ -1161,7 +1169,7 @@ impl Workspace {
                             .max_rect(body)
                             .id_salt(("stacked-active", pi)),
                     );
-                    self.timeline_pane_body(&mut child, &active_p, body);
+                    self.timeline_pane_body(&active_p.open_sheet(), &mut child, &active_p, body);
                     if let Some(layout) = self.timeline.layout.clone() {
                         let content =
                             Rect::from_min_max(pos2(body.left() + HEADER, body.top()), body.max);
@@ -1254,7 +1262,14 @@ impl Workspace {
         }
     }
 
-    fn editable_tab_bar(&mut self, ui: &mut egui::Ui, p: &Project, pi: usize, bar: Rect) {
+    fn editable_tab_bar(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
+        pi: usize,
+        bar: Rect,
+    ) {
         let c = theme::colors();
         let active_pane = pi == self.timeline.stacked.active_pane;
         ui.painter().rect_filled(bar, 0.0, c.panel_dark);
@@ -1506,7 +1521,7 @@ impl Workspace {
                 self.pool.rename_timeline(id, name);
             }
             Some(BarClick::FindInPool(id)) => {
-                let _ = self.find_timeline_in_pool(&id, &ctx);
+                let _ = self.find_timeline_in_pool(sheet_id, &id, &ctx);
             }
             Some(BarClick::Duplicate(id)) => {
                 self.timeline.save_active_view();
@@ -1594,6 +1609,7 @@ impl Workspace {
         let (geo, out) = self.draw_secondary_pane(
             ui,
             &view,
+            &view.open_sheet(),
             body,
             (scroll, ppf, lift),
             playhead,
@@ -1618,7 +1634,7 @@ impl Workspace {
                 false => Picked::default(),
             };
             let group = if self.linked_selection() {
-                lookup::linked::with_ties(&view, &[clip])
+                lookup::linked::with_ties(&view, &view.open_sheet(), &[clip])
             } else {
                 vec![clip]
             };
@@ -1649,6 +1665,7 @@ impl Workspace {
         let (geo, out) = self.draw_secondary_pane(
             ui,
             &view,
+            &view.open_sheet(),
             body,
             (
                 pane.scroll,
@@ -1687,6 +1704,7 @@ impl Workspace {
         &mut self,
         ui: &mut egui::Ui,
         view: &Project,
+        sheet_id: &SheetId,
         body: Rect,
         (mut scroll, mut ppf, mut lift): (f64, f64, f32),
         playhead: i64,
@@ -1704,6 +1722,7 @@ impl Workspace {
         let edit_height = |t: TrackView<'_>| self.timeline.row_height_for(Some(timeline_id), t);
         let rows = Rows::layout(
             view,
+            sheet_id,
             rows_area,
             Heights {
                 of: &edit_height,
@@ -1735,7 +1754,7 @@ impl Workspace {
             );
             rows_painter.rect_filled(band, 2.0, c.panel);
             let label = view
-                .track(&row.track)
+                .track(sheet_id, &row.track)
                 .map(|t| t.head.id.as_str())
                 .unwrap_or(&row.track);
             rows_painter.text(
@@ -1779,12 +1798,13 @@ impl Workspace {
             paired: false,
         };
         let key = 1 + pane_idx.map_or(0, |pane| pane + 1);
-        let mut stage = board.stage(ui.ctx(), key, &shown, false, look.wave.style);
+        let mut stage = board.stage(sheet_id, ui.ctx(), key, &shown, false, look.wave.style);
         paint::ruler(
             &painter,
             ruler,
             &scale,
             view,
+            sheet_id,
             None,
             None,
             false,
@@ -1795,7 +1815,7 @@ impl Workspace {
             let Some(stage) = &mut stage else {
                 continue;
             };
-            if let Some(s) = view.subtitle_track(&row.track) {
+            if let Some(s) = view.subtitle_track(sheet_id, &row.track) {
                 cues::paint_track(
                     &rows_painter,
                     &row.rect,
@@ -1809,7 +1829,7 @@ impl Workspace {
                 );
                 continue;
             }
-            let Some(t) = view.track(&row.track) else {
+            let Some(t) = view.track(sheet_id, &row.track) else {
                 continue;
             };
             paint::track(
@@ -1817,6 +1837,7 @@ impl Workspace {
                 &row.rect,
                 &scale,
                 view,
+                sheet_id,
                 t,
                 &assets,
                 Look {
@@ -1897,15 +1918,15 @@ impl Workspace {
                 && let Some(press) = ui.input(|i| i.pointer.press_origin())
                 && !ruler.contains(press)
             {
-                let (track, hit) = hit_rows(view, &rows, &scale, press);
+                let (track, hit) = hit_rows(view, sheet_id, &rows, &scale, press);
                 if let Hit::Clip(cid) = hit
                     && let Some(lead_track) = track.as_deref().and_then(TrackRef::of)
-                    && let Some(c) = view.clip(cid)
+                    && let Some(c) = view.clip(sheet_id, cid)
                 {
                     let mut clips = if read_only && selected_ids.contains(&cid) {
                         self.timeline.stacked.source_selection.to_vec()
                     } else if self.linked_selection() {
-                        lookup::linked::with_ties(view, &[cid])
+                        lookup::linked::with_ties(view, sheet_id, &[cid])
                     } else {
                         vec![cid]
                     };
@@ -1914,13 +1935,13 @@ impl Workspace {
                     }
                     let start = clips
                         .iter()
-                        .filter_map(|&x| view.clip(x))
+                        .filter_map(|&x| view.clip(sheet_id, x))
                         .map(|x| x.start)
                         .min()
                         .unwrap_or(c.start);
                     let end = clips
                         .iter()
-                        .filter_map(|&x| view.clip(x))
+                        .filter_map(|&x| view.clip(sheet_id, x))
                         .map(vidcut_project::model::Clip::end)
                         .max()
                         .unwrap_or(c.end());
@@ -1934,7 +1955,7 @@ impl Workspace {
                     });
                 }
             } else if resp.clicked() {
-                let (_, hit) = hit_rows(view, &rows, &scale, pos);
+                let (_, hit) = hit_rows(view, sheet_id, &rows, &scale, pos);
                 let add = ui.input(|i| i.modifiers.shift || i.modifiers.command);
                 match hit {
                     Hit::Clip(cid) => out.clicked_clip = Some((cid, add)),
@@ -2083,6 +2104,7 @@ impl Workspace {
             if let Some((dst_track, dst_at)) = target_drop_position(
                 &geo,
                 &dst_proj,
+                &dst_proj.open_sheet(),
                 pos,
                 dst_grab,
                 drag.lead_track,
@@ -2092,7 +2114,8 @@ impl Workspace {
                 if released {
                     self.timeline.stacked.cross_drag = None;
                     if let Some(src_proj) = project_for_timeline(p, &drag.source_timeline)
-                        && let Ok(mut copied) = lookup::copy_clips(&src_proj, &drag.clips)
+                        && let Ok(mut copied) =
+                            lookup::copy_clips(&src_proj, &src_proj.open_sheet(), &drag.clips)
                     {
                         let compounds = lookup::compound::copied_compounds(&src_proj, &copied);
                         shift_track_clips(&mut copied, drag.lead_track, dst_track);

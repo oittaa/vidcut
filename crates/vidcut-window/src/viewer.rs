@@ -13,6 +13,7 @@ pub(crate) use onscreen::line_outline;
 use std::collections::HashSet;
 use vidcut_commands::{GuiPanel, ViewerBackground};
 use vidcut_project::model::PictureTool;
+use vidcut_project::model::SheetId;
 
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, FontId, Key, Pos2, Rect, RichText, Sense, Stroke,
@@ -348,6 +349,7 @@ impl MarkHandles {
 
 fn offline_name(
     p: &Project,
+    sheet_id: &SheetId,
     missing: &HashSet<String>,
     mode: ViewerMode,
     position: i64,
@@ -356,7 +358,7 @@ fn offline_name(
     let media = match mode {
         ViewerMode::Timeline => {
             let c = p
-                .tracks()
+                .tracks(sheet_id)
                 .iter()
                 .rev()
                 .filter(|t| t.kind == TrackKind::Video && t.video_enabled)
@@ -401,7 +403,7 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn viewer_panel(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn viewer_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         profiling::function_scope!();
         if self.desk.page != Page::Edit {
             self.viewer.source_area = None;
@@ -410,7 +412,7 @@ impl Workspace {
         let frame = self.snap.viewer_frame;
         super::window::show_fullscreen(ui.ctx(), frame == ViewerFrame::FullScreen);
         if frame == ViewerFrame::Page {
-            self.viewer_body(ui, false);
+            self.viewer_body(sheet_id, ui, false);
             return;
         }
         let ctx = ui.ctx().clone();
@@ -425,7 +427,7 @@ impl Workspace {
                     .rect_filled(rect, CornerRadius::ZERO, theme::colors().panel_dark);
                 let _cover = ui.interact(rect, ui.scope_id().with("cover"), Sense::click());
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(8.0)));
-                self.viewer_body(&mut child, false);
+                self.viewer_body(sheet_id, &mut child, false);
             });
     }
 
@@ -461,7 +463,7 @@ impl Workspace {
         self.send("viewer.frame", json!({ "mode": mode }));
     }
 
-    fn viewer_body(&mut self, ui: &mut egui::Ui, idle: bool) {
+    fn viewer_body(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, idle: bool) {
         let mode = self.snap.viewer;
         let id = PlayerId::of(mode);
         let modes = [
@@ -659,14 +661,14 @@ impl Workspace {
                     }
                     r
                 }
-                Header::Duration => ui.scope(|ui| ws.duration_field(ui)).response,
+                Header::Duration => ui.scope(|ui| ws.duration_field(sheet_id, ui)).response,
             });
         };
         self.kept(ui, name, own, |ws, ui| {
             ui.horizontal(|ui| header(ws, ui));
         });
         if export {
-            self.render_range_row(ui);
+            self.render_range_row(sheet_id, ui);
         }
 
         let dynamic = !idle
@@ -674,7 +676,7 @@ impl Workspace {
                 .timeline
                 .dynamic()
                 .is_some_and(crate::timeline::tools::Dynamic::running)
-            && self.dynamic_target().is_some();
+            && self.dynamic_target(sheet_id).is_some();
         let trim = self.trim_editor_edit().filter(|_| !idle);
         let shift = ui.input(|i| i.modifiers.shift);
         let multiview = match !idle && !dynamic && mode == ViewerMode::Timeline {
@@ -721,15 +723,15 @@ impl Workspace {
             Pos2::new(avail.max.x, area.bottom()),
         );
         if !idle {
-            self.viewer_meter(ui, meter);
+            self.viewer_meter(sheet_id, ui, meter);
         }
         if self.desk.page == Page::Color && self.color.nodes_wide() {
             let mut nodes = ui.new_child(egui::UiBuilder::new().max_rect(area));
-            self.grade_nodes_panel(&mut nodes);
+            self.grade_nodes_panel(sheet_id, &mut nodes);
             ui.allocate_rect(area, Sense::hover());
             ui.add_space(4.0);
-            self.clip_edge_hint(ui);
-            self.transport(ui, id, None);
+            self.clip_edge_hint(sheet_id, ui);
+            self.transport(sheet_id, ui, id, None);
             return;
         }
         let aspect = self
@@ -761,26 +763,26 @@ impl Workspace {
             (picture.height() * ppp).round() as i32,
         ];
         if idle && self.audio_track_on(mode) {
-            self.audio_track_body(ui, area, id, true);
+            self.audio_track_body(sheet_id, ui, area, id, true);
             return;
         }
         if idle && self.offline_on(mode) {
-            self.offline_body(ui, area, id, true);
+            self.offline_body(sheet_id, ui, area, id, true);
             return;
         }
         if idle {
             self.viewer.other_want = Some(want);
             ui.allocate_rect(area, Sense::hover());
-            self.paint_picture(ui, area, picture, self.viewer.other_picture);
+            self.paint_picture(sheet_id, ui, area, picture, self.viewer.other_picture);
             if mode == ViewerMode::Timeline {
                 self.paint_offline_wipe_guide(ui, picture);
             }
             ui.add_space(4.0);
             match mode.is_source() {
-                true => self.source_scroll_row(ui),
-                false => self.clip_edge_hint(ui),
+                true => self.source_scroll_row(sheet_id, ui),
+                false => self.clip_edge_hint(sheet_id, ui),
             }
-            self.transport(ui, id, None);
+            self.transport(sheet_id, ui, id, None);
             return;
         }
         self.viewer.want = want;
@@ -806,42 +808,42 @@ impl Workspace {
             return;
         }
         if dynamic {
-            self.dynamic_view(ui, area);
+            self.dynamic_view(sheet_id, ui, area);
             return;
         }
         if let Some(m) = &multiview {
-            self.multiview_view(ui, area, m);
+            self.multiview_view(sheet_id, ui, area, m);
             return;
         }
         if let Some(e) = trim {
             match self.desk.page {
-                Page::Edit => self.edit_trim_editor(ui, area, e),
-                _ => self.trim_editor_view(ui, area, e),
+                Page::Edit => self.edit_trim_editor(sheet_id, ui, area, e),
+                _ => self.trim_editor_view(sheet_id, ui, area, e),
             }
             return;
         }
         if self.audio_track_on(mode) {
-            self.audio_track_body(ui, area, id, false);
+            self.audio_track_body(sheet_id, ui, area, id, false);
             return;
         }
         if self.offline_on(mode) {
-            self.offline_body(ui, area, id, false);
+            self.offline_body(sheet_id, ui, area, id, false);
             return;
         }
         if mode == ViewerMode::MultiSource && !self.snap.multi_alone {
-            self.multi_view(ui, area);
+            self.multi_view(sheet_id, ui, area);
             return;
         }
         if sync_grid {
-            self.sync_grid(ui, area);
+            self.sync_grid(sheet_id, ui, area);
             return;
         }
         if multicam {
-            self.multicam_view(ui, area);
+            self.multicam_view(sheet_id, ui, area);
             return;
         }
         if split_screen {
-            self.split_screen_view(ui, area);
+            self.split_screen_view(sheet_id, ui, area);
             return;
         }
         let area_resp = ui.allocate_rect(area, Sense::click_and_drag());
@@ -875,7 +877,7 @@ impl Workspace {
             && let Some(k) = self.snap.open_compound()
             && let Some(press) = ui.input(|i| i.pointer.press_origin())
         {
-            let (a, b) = host_span(&p, k, marked(&p, k));
+            let (a, b) = host_span(&p, k, marked(&p, sheet_id, k));
             let (id, name) = (k.id.clone(), k.name.clone());
             self.timeline
                 .start_compound_drag((&id, false), &name, b - a, press);
@@ -892,8 +894,13 @@ impl Workspace {
                 .start_compound_drag((&id, true), &name, len, press);
         }
         let video = self.viewer.picture;
-        let (played, offline) =
-            self.paint_picture(ui, area, picture, video.texture.filter(|_| video.has_frame));
+        let (played, offline) = self.paint_picture(
+            sheet_id,
+            ui,
+            area,
+            picture,
+            video.texture.filter(|_| video.has_frame),
+        );
         if self.desk.page == Page::Color && mode == ViewerMode::Timeline {
             if area_resp
                 .dnd_hover_payload::<crate::color::gallery::Dragged>()
@@ -910,7 +917,7 @@ impl Workspace {
             if let Some(dragged) = area_resp.dnd_release_payload::<crate::color::gallery::Dragged>()
                 && let Some(still) = dragged.0.first()
             {
-                self.apply_still(still);
+                self.apply_still(sheet_id, still);
             }
         }
         self.sync_close_button(ui, picture);
@@ -924,7 +931,7 @@ impl Workspace {
             }
         }
         if mode == ViewerMode::Timeline {
-            self.sync_subtitles();
+            self.sync_subtitles(sheet_id);
         }
         if area_resp.secondary_clicked() {
             self.viewer.picture_grab.path_menu = None;
@@ -932,19 +939,19 @@ impl Workspace {
         if mode == ViewerMode::Timeline
             && !offline
             && played
-            && !self.window_controls(ui, &area_resp, picture)
-            && !self.mask_controls(ui, &area_resp, picture)
-            && !self.qualifier_controls(ui, &area_resp, picture)
+            && !self.window_controls(sheet_id, ui, &area_resp, picture)
+            && !self.mask_controls(sheet_id, ui, &area_resp, picture)
+            && !self.qualifier_controls(sheet_id, ui, &area_resp, picture)
             && !self.wipe_controls(ui, &area_resp, picture)
             && !self.offline_wipe_controls(ui, &area_resp, picture)
             && !self.viewer.reframe_controls(ui, &area_resp, picture)
-            && !self.picture_controls(ui, &area_resp, picture)
-            && !self.effect_controls(ui, &area_resp, picture)
+            && !self.picture_controls(sheet_id, ui, &area_resp, picture)
+            && !self.effect_controls(sheet_id, ui, &area_resp, picture)
         {
-            self.title_controls(ui, &area_resp, picture);
+            self.title_controls(sheet_id, ui, &area_resp, picture);
         }
         area_resp.context_menu(|ui| {
-            if self.path_menu(ui) {
+            if self.path_menu(sheet_id, ui) {
                 return;
             }
             if self.desk.page == Page::Color && mode == ViewerMode::Timeline {
@@ -953,7 +960,7 @@ impl Workspace {
                     .add(egui::Button::new("Grab Still").shortcut_text(key))
                     .clicked()
                 {
-                    self.grab_still();
+                    self.grab_still(sheet_id);
                     ui.close();
                 }
                 if self.color.wipe().0
@@ -970,7 +977,7 @@ impl Workspace {
                             ("Align Keyframes to Current Frame", ApplyKeys::CurrentFrame),
                         ] {
                             if ui.button(label).clicked() {
-                                self.apply_still_keys(&still, keys);
+                                self.apply_still_keys(sheet_id, &still, keys);
                                 ui.close();
                             }
                         }
@@ -1026,29 +1033,37 @@ impl Workspace {
                         egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
                     )
                     .show(ui, |ui| {
-                        ui.horizontal_centered(|ui| self.picture_tools_row(ui));
+                        ui.horizontal_centered(|ui| self.picture_tools_row(sheet_id, ui));
                     });
             });
         } else {
             self.inspector.leave_transform_tools();
         }
         if mode.is_source() {
-            self.source_scroll_row(ui);
+            self.source_scroll_row(sheet_id, ui);
         } else {
-            self.clip_edge_hint(ui);
+            self.clip_edge_hint(sheet_id, ui);
         }
-        self.transport(ui, id, None);
+        self.transport(sheet_id, ui, id, None);
     }
 
-    fn audio_track_body(&mut self, ui: &mut egui::Ui, area: Rect, id: PlayerId, idle: bool) {
+    fn audio_track_body(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        area: Rect,
+        id: PlayerId,
+        idle: bool,
+    ) {
         self.audio_track_view(ui, area, idle);
         ui.add_space(4.0);
-        self.source_scroll_row(ui);
-        self.transport(ui, id, None);
+        self.source_scroll_row(sheet_id, ui);
+        self.transport(sheet_id, ui, id, None);
     }
 
     fn paint_picture(
         &mut self,
+        sheet_id: &SheetId,
         ui: &mut egui::Ui,
         area: Rect,
         picture: Rect,
@@ -1100,7 +1115,14 @@ impl Workspace {
         paint_guides(&painter, picture, &self.snap.guides);
         let offline = self.project().and_then(|p| {
             let source = self.snap.source_at().map(|(m, _)| m);
-            offline_name(p, &self.snap.missing, mode, player.position, source)
+            offline_name(
+                p,
+                sheet_id,
+                &self.snap.missing,
+                mode,
+                player.position,
+                source,
+            )
         });
         if let Some((name, false)) = &offline {
             painter.rect_filled(picture, CornerRadius::ZERO, theme::colors().offline);
@@ -1125,16 +1147,16 @@ impl Workspace {
         (played.is_some(), offline.is_some())
     }
 
-    fn source_scroll_row(&mut self, ui: &mut egui::Ui) {
+    fn source_scroll_row(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             self.jog_edge(ui, true);
             let width = (ui.available_width() - 88.0).max(40.0);
-            ui.allocate_ui(vec2(width, 28.0), |ui| self.scroll_bar(ui));
+            ui.allocate_ui(vec2(width, 28.0), |ui| self.scroll_bar(sheet_id, ui));
             self.jog_edge(ui, false);
         });
     }
 
-    fn multi_view(&mut self, ui: &mut egui::Ui, area: Rect) {
+    fn multi_view(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, area: Rect) {
         let Some(p) = self.shown_project() else {
             return;
         };
@@ -1167,8 +1189,8 @@ impl Workspace {
             );
         }
         ui.add_space(4.0);
-        self.source_scroll_row(ui);
-        self.transport(ui, PlayerId::Source, None);
+        self.source_scroll_row(sheet_id, ui);
+        self.transport(sheet_id, ui, PlayerId::Source, None);
     }
 
     fn multi_keys(&mut self, ctx: &egui::Context) {
@@ -1335,7 +1357,13 @@ impl Workspace {
         picked
     }
 
-    fn trim_editor_view(&mut self, ui: &mut egui::Ui, area: Rect, e: crate::timeline::EditSel) {
+    fn trim_editor_view(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        area: Rect,
+        e: crate::timeline::EditSel,
+    ) {
         use crate::timeline::Side;
         let Some(p) = self.shown_project() else {
             return;
@@ -1346,7 +1374,7 @@ impl Workspace {
         }
         let band = crate::timeline::trim_strips::band_height(area);
         let pictures = Rect::from_min_max(area.min, pos2(area.right(), area.bottom() - band - 6.0));
-        let dragged = self.strip_drawn(&p);
+        let dragged = self.strip_drawn(&p, sheet_id);
         let (drawn, at) = match &dragged {
             Some((q, at)) => (q, *at),
             None => (&*p, e.at),
@@ -1355,12 +1383,13 @@ impl Workspace {
             ui,
             pictures,
             drawn,
+            sheet_id,
             &e.track.id(),
             TwoUpMode::TrimEditor,
             &[(at - 1, "Out (outgoing)"), (at, "In (incoming)")],
         );
         let strips = Rect::from_min_max(pos2(area.left(), area.bottom() - band), area.max);
-        self.trim_strips(ui, strips, &p, e);
+        self.trim_strips(ui, strips, &p, sheet_id, e);
         ui.add_space(4.0);
         let side = match e.side {
             Side::Out => "the Out",
@@ -1392,7 +1421,7 @@ impl Workspace {
                 self.fit_row(ui, row, |ws, ui, t| match t {
                     TrimRow::Status => {
                         ui.horizontal(|ui| {
-                            if let Some(why) = ws.dynamic_stopped() {
+                            if let Some(why) = ws.dynamic_stopped(sheet_id) {
                                 ui.add(
                                     egui::Label::new(
                                         RichText::new(format!("Stopped here: {why}."))
@@ -1415,18 +1444,19 @@ impl Workspace {
                 });
             });
         });
-        self.transport(ui, PlayerId::Timeline, Some(e));
+        self.transport(sheet_id, ui, PlayerId::Timeline, Some(e));
     }
 
-    fn dynamic_view(&mut self, ui: &mut egui::Ui, area: Rect) {
+    fn dynamic_view(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, area: Rect) {
         use crate::timeline::tools::{DynamicTarget, dynamic_preview, first_clip};
-        let (Some(target), Some(p)) = (self.dynamic_target(), self.shown_project()) else {
+        let (Some(target), Some(p)) = (self.dynamic_target(sheet_id), self.shown_project()) else {
             return;
         };
         let mut p = Project::clone(&p);
         let pending = self.timeline.dynamic().map_or(0, |d| d.pending);
         let mode = self.dynamic_way();
-        let Ok(at) = dynamic_preview(&mut p, &target, mode, pending) else {
+        let shown = p.open_sheet();
+        let Ok(at) = dynamic_preview(&mut p, &shown, &target, mode, pending) else {
             return;
         };
         let pictures = Rect::from_min_max(area.min, pos2(area.right(), area.bottom() - 28.0));
@@ -1435,22 +1465,26 @@ impl Workspace {
                 ui,
                 pictures,
                 &p,
+                &p.open_sheet(),
                 &e.track.id(),
                 TwoUpMode::DynamicTrim,
                 &[(at - 1, "Out (outgoing)"), (at, "In (incoming)")],
             ),
             (DynamicTarget::Edits(_), None) => {}
             (DynamicTarget::Clips(ids), None) => {
-                let Some((track, start, end)) = first_clip(&p, ids).and_then(|c| {
-                    let track = crate::timeline::TrackRef::of_clip(&p, c.id)?;
-                    Some((track.id(), c.start, c.end()))
-                }) else {
+                let Some((track, start, end)) =
+                    first_clip(&p, &p.open_sheet(), ids).and_then(|c| {
+                        let track = crate::timeline::TrackRef::of_clip(&p, &p.open_sheet(), c.id)?;
+                        Some((track.id(), c.start, c.end()))
+                    })
+                else {
                     return;
                 };
                 self.draw_two_up(
                     ui,
                     pictures,
                     &p,
+                    &p.open_sheet(),
                     &track,
                     TwoUpMode::DynamicTrim,
                     &[
@@ -1481,7 +1515,14 @@ impl Workspace {
         });
     }
 
-    fn draw_whole(&mut self, ui: &mut egui::Ui, area: Rect, p: &Project, at: i64) {
+    fn draw_whole(
+        &mut self,
+        ui: &mut egui::Ui,
+        area: Rect,
+        p: &Project,
+        sheet_id: &SheetId,
+        at: i64,
+    ) {
         ui.allocate_rect(area, Sense::hover());
         self.viewer.two_up = None;
         let painter = ui.painter_at(area);
@@ -1500,7 +1541,7 @@ impl Workspace {
         let texture = self.desk.drawer.as_ref().and_then(|drawer| {
             let cells = drawer.cells(&mut self.desk.cells, ui.ctx());
             cells.engine.keep(1);
-            let frame = cells.engine.timeline(0, p, at, look);
+            let frame = cells.engine.timeline(0, p, sheet_id, at, look);
             cells.texture(0, &frame)
         });
         if let Some(texture) = texture {
@@ -1513,11 +1554,13 @@ impl Workspace {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn draw_two_up(
         &mut self,
         ui: &mut egui::Ui,
         area: Rect,
         p: &vidcut_project::model::Project,
+        sheet_id: &SheetId,
         track: &str,
         mode: TwoUpMode,
         cells: &[(i64, &str)],
@@ -1542,7 +1585,7 @@ impl Workspace {
         if let Some(players) = &mut players {
             players.engine.keep(cells.len());
         }
-        let track = p.track(track);
+        let track = p.track(sheet_id, track);
         let mut shown = vec![None; cells.len()];
         for (i, &(frame, label)) in cells.iter().enumerate() {
             let cell = Rect::from_min_size(
@@ -1568,7 +1611,7 @@ impl Workspace {
                 speed,
             };
             let got = (players.as_mut()).and_then(|players| {
-                let got = players.engine.clip(i, p, (c.id, frame), look)?;
+                let got = players.engine.clip(i, p, sheet_id, (c.id, frame), look)?;
                 Some((players.texture(i, &got), got.exact))
             });
             if let Some((texture, exact)) = got {
@@ -1677,7 +1720,7 @@ impl Workspace {
         }
     }
 
-    fn scroll_bar(&mut self, ui: &mut egui::Ui) {
+    fn scroll_bar(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         let (rect, resp) =
             ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click_and_drag());
         let painter = ui.painter_at(rect);
@@ -1815,7 +1858,7 @@ impl Workspace {
             if split.is_none() {
                 self.mark_handles(&painter, rect, x(at(a)), x(at(b)));
             }
-            preview = (self.preview_mark(&p))
+            preview = (self.preview_mark(&p, sheet_id))
                 .filter(|(pm, i)| pm == media && !i.on_timeline())
                 .map(|(_, i)| (i, x(at(i.frame()))));
             let drawn_at = match &self.viewer.drag {
@@ -1877,7 +1920,7 @@ impl Workspace {
             Stroke::new(2.0, theme::colors().playhead),
         );
         if let (Some(id), Some(p)) = (opened, self.project_shared()) {
-            self.timeline.open_marker(id, &p);
+            self.timeline.open_marker(id, &p, sheet_id);
         }
 
         if resp.drag_started()
@@ -2000,7 +2043,7 @@ impl Workspace {
                 }) => {
                     let set = self.project_shared().and_then(|p| {
                         let m = p.media(&media)?;
-                        retimed(&p, m, &m.marks, implied.at(frame))
+                        retimed(&p, sheet_id, m, &m.marks, implied.at(frame))
                     });
                     if let Some(set) = set.filter(|_| frame != implied.frame()) {
                         let key = if set.is_in() { "in" } else { "out" };
@@ -2038,11 +2081,11 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn clip_edge_hint(&self, ui: &mut egui::Ui) {
+    pub(crate) fn clip_edge_hint(&self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         let at = self.snap.timeline.position;
         let text = self
             .project()
-            .and_then(|p| p.track("V1"))
+            .and_then(|p| p.track(sheet_id, "V1"))
             .and_then(|t| t.clip_at(at).map(|i| t.clips.at(i)))
             .map(|c| {
                 let first = c.start == at;
@@ -2055,7 +2098,7 @@ impl Workspace {
                 }
             })
             .unwrap_or_default();
-        let text = match self.dynamic_stopped() {
+        let text = match self.dynamic_stopped(sheet_id) {
             Some(why) => {
                 RichText::new(format!("Stopped here: {why}.")).color(theme::colors().error)
             }
@@ -2203,6 +2246,7 @@ impl Workspace {
 
     pub(crate) fn transport(
         &mut self,
+        sheet_id: &SheetId,
         ui: &mut egui::Ui,
         id: PlayerId,
         trim: Option<crate::timeline::EditSel>,
@@ -2212,16 +2256,23 @@ impl Workspace {
             PlayerId::Timeline => "timeline-transport",
         };
         let typing = self.viewer.timecode.is_some();
-        let own = (trim.is_some(), typing, self.snap.timecode_text().len());
-        self.kept(ui, name, own, |ws, ui| ws.transport_row(ui, id, trim));
+        let own = (
+            trim.is_some(),
+            typing,
+            self.snap.timecode_text(sheet_id).len(),
+        );
+        self.kept(ui, name, own, |ws, ui| {
+            ws.transport_row(sheet_id, ui, id, trim)
+        });
         if let Some(at) = self.viewer.timecode_at[id.index()].filter(|_| !typing) {
             let builder = egui::UiBuilder::new().max_rect(at).id_salt("timecode");
-            self.timecode_field(&mut ui.new_child(builder));
+            self.timecode_field(sheet_id, &mut ui.new_child(builder));
         }
     }
 
     fn transport_row(
         &mut self,
+        sheet_id: &SheetId,
         ui: &mut egui::Ui,
         id: PlayerId,
         trim: Option<crate::timeline::EditSel>,
@@ -2309,14 +2360,14 @@ impl Workspace {
                     }
                     T::TrimOut | T::TrimIn => {
                         let e = trim.expect("trimming");
-                        ui.horizontal(|ui| ws.trim_pair(ui, e, t == T::TrimOut))
+                        ui.horizontal(|ui| ws.trim_pair(sheet_id, ui, e, t == T::TrimOut))
                             .response
                     }
                     T::Jog => ws.jog_control(ui, id),
                     T::Previous => {
                         let r = ui.button(big("⏮"));
                         if r.clicked() {
-                            ws.jump_edit(id, false);
+                            ws.jump_edit(sheet_id, id, false);
                         }
                         r
                     }
@@ -2346,7 +2397,7 @@ impl Workspace {
                     T::Next => {
                         let r = ui.button(big("⏭"));
                         if r.clicked() {
-                            ws.jump_edit(id, true);
+                            ws.jump_edit(sheet_id, id, true);
                         }
                         r
                     }
@@ -2395,7 +2446,7 @@ impl Workspace {
                     T::Clear => {
                         let r = ui.button("Clear");
                         if r.clicked() {
-                            ws.clear_marks();
+                            ws.clear_marks(sheet_id);
                         }
                         r
                     }
@@ -2407,7 +2458,7 @@ impl Workspace {
                     T::Timecode => {
                         ui.scope(|ui| {
                             ui.add_space(12.0);
-                            ws.timecode_space(ui, id);
+                            ws.timecode_space(sheet_id, ui, id);
                         })
                         .response
                     }
@@ -2416,13 +2467,19 @@ impl Workspace {
         });
     }
 
-    fn trim_pair(&mut self, ui: &mut egui::Ui, e: crate::timeline::EditSel, outgoing: bool) {
+    fn trim_pair(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        e: crate::timeline::EditSel,
+        outgoing: bool,
+    ) {
         use crate::timeline::Side;
         let mine = if outgoing { Side::Out } else { Side::In };
         let (has_out, has_in) = self
             .project()
             .and_then(|p| {
-                p.track(&e.track.id()).map(|t| {
+                p.track(sheet_id, &e.track.id()).map(|t| {
                     (
                         t.clips.ending(e.at).is_some(),
                         t.clips.starting(e.at).is_some(),
@@ -2447,7 +2504,7 @@ impl Workspace {
             let r = ui.add_enabled(enabled, egui::Button::new(RichText::new(icon).size(14.0)));
             r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &tip));
             if r.clicked() {
-                self.nudge_edit(side, by);
+                self.nudge_edit(sheet_id, side, by);
             }
         }
         if !enabled {
@@ -2527,12 +2584,12 @@ impl Workspace {
         }
     }
 
-    fn jump_edit(&self, id: PlayerId, next: bool) {
+    fn jump_edit(&self, sheet_id: &SheetId, id: PlayerId, next: bool) {
         let pos = self.snap.player(id).position;
         let points: Vec<i64> = match id {
             PlayerId::Timeline => self
                 .project()
-                .and_then(|p| p.track("V1"))
+                .and_then(|p| p.track(sheet_id, "V1"))
                 .map(|t| t.edit_points())
                 .unwrap_or_default(),
             PlayerId::Source => self.snap.tape.iter().map(|e| e.start).collect(),
@@ -2546,19 +2603,19 @@ impl Workspace {
         self.seek(id, target, false);
     }
 
-    fn timecode_space(&mut self, ui: &mut egui::Ui, id: PlayerId) {
+    fn timecode_space(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, id: PlayerId) {
         if self.viewer.timecode.is_some() {
-            return self.timecode_field(ui);
+            return self.timecode_field(sheet_id, ui);
         }
-        let text = RichText::new(self.snap.timecode_text()).font(TIMECODE_FONT);
+        let text = RichText::new(self.snap.timecode_text(sheet_id)).font(TIMECODE_FONT);
         let (_, _, space) = egui::Label::new(text).selectable(false).layout_in_ui(ui);
         if !ui.is_sizing_pass() {
             self.viewer.timecode_at[id.index()] = Some(space.rect);
         }
     }
 
-    fn timecode_field(&mut self, ui: &mut egui::Ui) {
-        let current = self.snap.timecode_text();
+    fn timecode_field(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let current = self.snap.timecode_text(sheet_id);
         let font = TIMECODE_FONT;
         if let Some(entry) = &mut self.viewer.timecode {
             let r = ui.add(
@@ -2580,7 +2637,7 @@ impl Workspace {
                 let submit = ui.input(|i| i.key_pressed(Key::Enter));
                 let entry = self.viewer.timecode.take().expect("editing");
                 if submit {
-                    self.submit_timecode(&entry);
+                    self.submit_timecode(sheet_id, &entry);
                 }
             }
         } else {
@@ -2633,12 +2690,12 @@ impl Workspace {
         }
     }
 
-    fn submit_timecode(&self, entry: &TimecodeEntry) {
+    fn submit_timecode(&self, sheet_id: &SheetId, entry: &TimecodeEntry) {
         let raw = entry.text.trim();
         if raw.is_empty() {
             return;
         }
-        let view = self.snap.timecode_view();
+        let view = self.snap.timecode_view(sheet_id);
         let dropped = if view.drop {
             view.fps.dropped_per_minute()
         } else {
@@ -2657,7 +2714,7 @@ impl Workspace {
             self.send("player.seek", json!({ "at": at }));
             return;
         }
-        let shown = self.snap.timecode_text();
+        let shown = self.snap.timecode_text(sheet_id);
         if view.display == TimecodeDisplay::Auto && !view.viewer.is_source() {
             let Some(spec) = timecode_input(raw, &shown, dropped, digits) else {
                 return;
@@ -2697,7 +2754,7 @@ impl Workspace {
         }
     }
 
-    fn duration_field(&mut self, ui: &mut egui::Ui) {
+    fn duration_field(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         let Some(p) = self.project() else { return };
         let held = self.snap.viewer_marks().cloned();
         let multi = held.is_some();
@@ -2708,7 +2765,7 @@ impl Workspace {
                 self.clip_frames(media),
                 Some(media.to_string()),
             ),
-            (None, None) => (p.marks().clone(), p.end(), None),
+            (None, None) => (p.marks(sheet_id).clone(), p.end(sheet_id), None),
         };
         let length = marks.mark_out.unwrap_or(end) - marks.mark_in.unwrap_or(0);
         let file = media
@@ -2811,7 +2868,7 @@ impl Workspace {
         };
     }
 
-    pub(crate) fn viewer_wanted(&self) -> bridge::Wanted {
+    pub(crate) fn viewer_wanted(&self, sheet_id: &SheetId) -> bridge::Wanted {
         let (wipe, other_wipe) = self.viewer_wipe_targets();
         let (scopes, shots, curve_hist) = self.color.wanted();
         bridge::Wanted {
@@ -2823,7 +2880,7 @@ impl Workspace {
             wipe,
             other_wipe,
             background: self.viewer.background,
-            overlay: self.mask_overlay(),
+            overlay: self.mask_overlay(sheet_id),
             scopes,
             scope_prefs: self.snap.scopes,
             shots,

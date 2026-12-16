@@ -1,5 +1,6 @@
 use eframe::egui::{self, Align, Layout, Rect, RichText, vec2};
 use serde_json::{Value, json};
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{Bus, Project, TrackView, VCAS_MOST, Vca};
 
 use crate::workspace::Workspace;
@@ -60,8 +61,8 @@ pub(super) fn can_assign_vca_strip(p: &Project, strip: &str, target: Option<&str
     false
 }
 
-fn current_vca(p: &Project, strip: &str) -> Option<String> {
-    if let Some(t) = p.track(strip) {
+fn current_vca(p: &Project, sheet_id: &SheetId, strip: &str) -> Option<String> {
+    if let Some(t) = p.track(sheet_id, strip) {
         return t.vca.clone();
     }
     let buses = p.buses();
@@ -73,10 +74,11 @@ fn current_vca(p: &Project, strip: &str) -> Option<String> {
 
 pub(super) fn toggle_vca_command(
     p: &Project,
+    sheet_id: &SheetId,
     strip: &str,
     vca: &str,
 ) -> Option<(&'static str, Value)> {
-    let on = current_vca(p, strip).as_deref() == Some(vca);
+    let on = current_vca(p, sheet_id, strip).as_deref() == Some(vca);
     let next = (!on).then_some(vca);
     if !can_assign_vca_strip(p, strip, next) {
         return None;
@@ -84,9 +86,9 @@ pub(super) fn toggle_vca_command(
     Some(("vca.assign", json!({ "strip": strip, "vca": next })))
 }
 
-pub(super) fn unassign_all_vca_commands(p: &Project, vca: &str) -> Vec<Value> {
+pub(super) fn unassign_all_vca_commands(p: &Project, sheet_id: &SheetId, vca: &str) -> Vec<Value> {
     let mut commands = Vec::new();
-    for t in p.tracks().iter().filter(|t| t.has_sound()) {
+    for t in p.tracks(sheet_id).iter().filter(|t| t.has_sound()) {
         if t.vca.as_deref() == Some(vca) {
             commands.push(json!({
                 "method": "vca.assign",
@@ -128,9 +130,9 @@ struct StripRow {
     accent: Option<egui::Color32>,
 }
 
-fn available_strips(p: &Project) -> Vec<StripRow> {
+fn available_strips(p: &Project, sheet_id: &SheetId) -> Vec<StripRow> {
     let mut rows = Vec::new();
-    for t in p.tracks().iter().filter(|t| t.has_sound()) {
+    for t in p.tracks(sheet_id).iter().filter(|t| t.has_sound()) {
         rows.push(StripRow {
             id: t.id.clone(),
             name: track_label(t),
@@ -204,7 +206,7 @@ impl Workspace {
         Ok(())
     }
 
-    pub(crate) fn vca_assign_window(&mut self, ctx: &egui::Context) {
+    pub(crate) fn vca_assign_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let Some(mut d) = self.sound.mixer.vca_assign.take() else {
             return;
         };
@@ -262,7 +264,7 @@ impl Workspace {
                 });
             ui.separator();
             ui.strong("Available Tracks");
-            let strips = available_strips(&p);
+            let strips = available_strips(&p, sheet_id);
             egui::ScrollArea::vertical()
                 .id_salt("vca-assign-tracks")
                 .max_height(TRACKS_HEIGHT)
@@ -281,7 +283,7 @@ impl Workspace {
                                     let can = on || can_assign_vca_strip(&p, &row.id, Some(&d.vca));
                                     let btn = egui::Button::selectable(on, &row.name);
                                     if ui.add_enabled(can, btn).clicked() {
-                                        asked = toggle_vca_command(&p, &row.id, &d.vca);
+                                        asked = toggle_vca_command(&p, sheet_id, &row.id, &d.vca);
                                     }
                                     ui.label(row.kind);
                                     ui.label(vca_badge(row.vca.as_deref()));
@@ -295,14 +297,14 @@ impl Workspace {
                                 let on = row.vca.as_deref() == Some(d.vca.as_str());
                                 let can = on || can_assign_vca_strip(&p, &row.id, Some(&d.vca));
                                 if strip_tile(ui, row, on, can).clicked() {
-                                    asked = toggle_vca_command(&p, &row.id, &d.vca);
+                                    asked = toggle_vca_command(&p, sheet_id, &row.id, &d.vca);
                                 }
                             }
                         });
                     }
                 });
             ui.separator();
-            let to_unassign = unassign_all_vca_commands(&p, &d.vca);
+            let to_unassign = unassign_all_vca_commands(&p, sheet_id, &d.vca);
             ui.horizontal(|ui| {
                 if ui
                     .add_enabled(!to_unassign.is_empty(), egui::Button::new("Unassign All"))
@@ -349,8 +351,9 @@ mod tests {
     fn project() -> Project {
         let mut p = Project::new(Settings::default());
         bridge::given(&mut p, json!([{ "method": "timeline.new", "params": {} }]));
-        if p.track("A1").is_none() {
-            p.tracks_mut().push(Track::new("A1", TrackKind::Audio));
+        if p.track(&p.open_sheet(), "A1").is_none() {
+            p.tracks_mut(&p.open_sheet())
+                .push(Track::new("A1", TrackKind::Audio));
         }
         bridge::given(
             &mut p,
@@ -379,23 +382,26 @@ mod tests {
     fn toggle_and_unassign_all_build_expected_commands() {
         let p = project();
         assert_eq!(
-            toggle_vca_command(&p, "A1", "VCA1"),
+            toggle_vca_command(&p, &p.open_sheet(), "A1", "VCA1"),
             Some(("vca.assign", json!({ "strip": "A1", "vca": Value::Null })))
         );
         assert_eq!(
-            toggle_vca_command(&p, "B2", "VCA1"),
+            toggle_vca_command(&p, &p.open_sheet(), "B2", "VCA1"),
             Some(("vca.assign", json!({ "strip": "B2", "vca": "VCA1" })))
         );
-        assert_eq!(toggle_vca_command(&p, "VCA2", "VCA1"), None);
         assert_eq!(
-            unassign_all_vca_commands(&p, "VCA1"),
+            toggle_vca_command(&p, &p.open_sheet(), "VCA2", "VCA1"),
+            None
+        );
+        assert_eq!(
+            unassign_all_vca_commands(&p, &p.open_sheet(), "VCA1"),
             vec![
                 json!({ "method": "vca.assign", "params": { "strip": "A1", "vca": Value::Null } }),
                 json!({ "method": "vca.assign", "params": { "strip": "B1", "vca": Value::Null } }),
             ]
         );
         assert_eq!(
-            unassign_all_vca_commands(&p, "VCA2"),
+            unassign_all_vca_commands(&p, &p.open_sheet(), "VCA2"),
             vec![
                 json!({ "method": "vca.assign", "params": { "strip": "VCA1", "vca": Value::Null } })
             ]

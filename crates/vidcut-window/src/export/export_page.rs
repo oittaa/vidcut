@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, RichText};
 use egui_phosphor::regular::PENCIL_SIMPLE;
@@ -30,7 +31,7 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn export_page_ui(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn export_page_ui(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         if self.export.render.is_none() {
             self.want_render_settings(&ctx);
@@ -51,7 +52,9 @@ impl Workspace {
             .frame(theme::card(panel));
         let rs_rect = rs_panel
             .show(ui, |ui| {
-                theme::decorated(ui, Deco::Card, |ui| self.render_settings_panel(ui))
+                theme::decorated(ui, Deco::Card, |ui| {
+                    self.render_settings_panel(sheet_id, ui)
+                })
             })
             .response
             .rect;
@@ -61,7 +64,9 @@ impl Workspace {
         let chrome =
             frame.total_margin().sum().y + spacing.interact_size.y + spacing.item_spacing.y;
         let wanted = self.timeline_wanted().unwrap_or(300.0) + chrome;
-        let least = self.timeline_least(&spacing).map_or(140.0, |h| h + chrome);
+        let least = self
+            .timeline_least(sheet_id, &spacing)
+            .map_or(140.0, |h| h + chrome);
         let room = ui.available_rect_before_wrap().height();
         let bottom = (ctx.content_rect().height() * BOTTOM_SHARE).min(room);
         let tl_panel = self
@@ -77,7 +82,7 @@ impl Workspace {
             .frame(frame);
         let tl_rect = tl_panel
             .show(ui, |ui| {
-                theme::decorated(ui, Deco::Card, |ui| self.timeline_panel(ui))
+                theme::decorated(ui, Deco::Card, |ui| self.timeline_panel(sheet_id, ui))
             })
             .response
             .rect;
@@ -88,7 +93,7 @@ impl Workspace {
                 .exact_size(super::thumbnail_timeline::CLIPS_HEIGHT)
                 .frame(theme::card(panel))
                 .show(ui, |ui| {
-                    theme::decorated(ui, Deco::Card, |ui| self.thumbnail_timeline(ui))
+                    theme::decorated(ui, Deco::Card, |ui| self.thumbnail_timeline(sheet_id, ui))
                 });
         }
         let rq_panel = self
@@ -104,7 +109,7 @@ impl Workspace {
             .frame(theme::card(panel));
         let rq_rect = rq_panel
             .show(ui, |ui| {
-                theme::decorated(ui, Deco::Card, |ui| self.render_queue_panel(ui))
+                theme::decorated(ui, Deco::Card, |ui| self.render_queue_panel(sheet_id, ui))
             })
             .response
             .rect;
@@ -112,9 +117,9 @@ impl Workspace {
         egui::CentralPanel::default()
             .frame(theme::card(theme::colors().panel_dark))
             .show(ui, |ui| {
-                theme::decorated(ui, Deco::Viewer, |ui| self.viewer_panel(ui))
+                theme::decorated(ui, Deco::Viewer, |ui| self.viewer_panel(sheet_id, ui))
             });
-        self.settle_picture_wheel(&ctx);
+        self.settle_picture_wheel(sheet_id, &ctx);
     }
 
     pub(crate) fn render_mode(&self) -> RenderRange {
@@ -130,24 +135,24 @@ impl Workspace {
         (!t.clip_filter.is_all()).then(|| t.clip_filter.clone())
     }
 
-    pub(super) fn render_span(&self) -> (i64, i64) {
+    pub(super) fn render_span(&self, sheet_id: &SheetId) -> (i64, i64) {
         let Some(p) = self.project() else {
             return (0, 0);
         };
-        let end = p.end();
+        let end = p.end(sheet_id);
         if self.render_whole() {
             return (0, end);
         }
         (
-            p.marks().mark_in.unwrap_or(0),
-            p.marks().mark_out.unwrap_or(end),
+            p.marks(sheet_id).mark_in.unwrap_or(0),
+            p.marks(sheet_id).mark_out.unwrap_or(end),
         )
     }
 
-    fn render_range_spec(&self) -> String {
+    fn render_range_spec(&self, sheet_id: &SheetId) -> String {
         let marks = self
             .project()
-            .map(|p| p.marks().clone())
+            .map(|p| p.marks(sheet_id).clone())
             .unwrap_or_default();
         let whole = self.render_whole();
         let from = match marks.mark_in {
@@ -179,8 +184,8 @@ impl Workspace {
 
     fn clip_under(&self, frame: i64) -> Option<(i64, i64)> {
         let p = self.project()?;
-        let video = (p.tracks().iter().rev()).filter(|t| t.kind == TrackKind::Video);
-        let audio = (p.tracks().iter()).filter(|t| t.kind == TrackKind::Audio);
+        let video = (p.tracks(&p.open_sheet()).iter().rev()).filter(|t| t.kind == TrackKind::Video);
+        let audio = (p.tracks(&p.open_sheet()).iter()).filter(|t| t.kind == TrackKind::Audio);
         video.chain(audio).find_map(|t| {
             (t.clips.under(frame).filter(|c| !c.is_block())).map(|c| (c.start, c.end()))
         })
@@ -202,9 +207,12 @@ impl Workspace {
         self.send("apply", json!({ "commands": commands }));
     }
 
-    pub(crate) fn export_clear_marks(&self) {
+    pub(crate) fn export_clear_marks(&self, sheet_id: &SheetId) {
         let Some(p) = self.project() else { return };
-        if self.render_whole() && p.marks().mark_in.is_none() && p.marks().mark_out.is_none() {
+        if self.render_whole()
+            && p.marks(sheet_id).mark_in.is_none()
+            && p.marks(sheet_id).mark_out.is_none()
+        {
             return;
         }
         self.send("timeline.set", json!({ "render": RenderRange::Entire }));
@@ -249,8 +257,8 @@ impl Workspace {
         response
     }
 
-    pub(crate) fn render_range_row(&self, ui: &mut egui::Ui) {
-        let (a, b) = self.render_span();
+    pub(crate) fn render_range_row(&self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let (a, b) = self.render_span(sheet_id);
         ui.horizontal(|ui| {
             ui.label(dim("IN"));
             ui.monospace(self.tc(a));
@@ -263,7 +271,7 @@ impl Workspace {
         });
     }
 
-    fn render_settings_panel(&mut self, ui: &mut egui::Ui) {
+    fn render_settings_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let Some(mut d) = self.export.render.take() else {
             ui.label(RichText::new("Render Settings").strong());
@@ -271,9 +279,9 @@ impl Workspace {
             crate::dialog::note(ui, "Loading presets…");
             return;
         };
-        d.range = self.render_range_spec();
+        d.range = self.render_range_spec(sheet_id);
         d.filter = self.clip_filter();
-        let (span_a, span_b) = self.render_span();
+        let (span_a, span_b) = self.render_span(sheet_id);
         d.timeline = self
             .project()
             .map(|p| {
@@ -284,7 +292,7 @@ impl Workspace {
             })
             .unwrap_or_default();
         d.sample_source = self.project().and_then(|p| {
-            p.tracks()
+            p.tracks(sheet_id)
                 .iter()
                 .flat_map(|t| t.clips.within(span_a, span_b))
                 .filter(|c| !c.is_block())
@@ -447,9 +455,9 @@ impl Workspace {
         );
         let has_nested_subtitles = self
             .project()
-            .is_some_and(|p| !lookup::nested::nested_subtitles(p).is_empty());
+            .is_some_and(|p| !lookup::nested::nested_subtitles(p, sheet_id).is_empty());
         let tracks: Vec<(String, String, bool)> = self.project().map_or_else(Vec::new, |p| {
-            p.subtitles()
+            p.subtitles(sheet_id)
                 .iter()
                 .map(|t| (t.id.clone(), t.display_name(), t.shown))
                 .collect()
@@ -595,10 +603,10 @@ impl Workspace {
         self.preset_transfer(&ctx, &mut d, size);
         self.refresh_plan(&ctx, &mut d);
         if add {
-            self.start_render(&ctx, &mut d, None);
+            self.start_render(sheet_id, &ctx, &mut d, None);
         }
         if update && let Some(job) = editing {
-            self.start_render(&ctx, &mut d, Some(Update { job, next: None }));
+            self.start_render(sheet_id, &ctx, &mut d, Some(Update { job, next: None }));
         }
         if cancel {
             self.export.editing = None;
@@ -654,7 +662,7 @@ impl Workspace {
         let Some(preset) = self.export.presets.iter().find(|p| p.name == name) else {
             return Err(format!("no preset {name}"));
         };
-        let shown = (source.subtitles().iter())
+        let shown = (source.subtitles(&source.open_sheet()).iter())
             .find(|t| t.shown)
             .map(|t| t.id.clone());
         let Some(d) = self.export.render.as_mut() else {
@@ -665,7 +673,7 @@ impl Workspace {
             &job.export,
             shown,
         )?;
-        let end = source.end();
+        let end = source.end(&source.open_sheet());
         let (a, b) = match &job.export.range {
             Some(r) => match (&r.start, &r.end) {
                 (TimeSpec::Frames(a), RangeEnd::At(TimeSpec::Frames(b))) => (*a, *b),
@@ -683,7 +691,7 @@ impl Workspace {
             ));
         }
         let entire = (source.timeline()).is_none_or(|t| t.render == RenderRange::Entire);
-        let marks = source.marks();
+        let marks = source.marks(&source.open_sheet());
         if a == 0 && b == end {
             if !entire || marks.mark_in.is_some() || marks.mark_out.is_some() {
                 commands.push(command(
@@ -789,7 +797,7 @@ impl Workspace {
         }
     }
 
-    fn leave_edit_prompt(&mut self, ctx: &egui::Context) {
+    fn leave_edit_prompt(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let Some(leave) = self.export.leave_edit.take() else {
             return;
         };
@@ -816,7 +824,7 @@ impl Workspace {
                         job,
                         next: Some(leave.next),
                     };
-                    self.start_render(ctx, &mut d, Some(update));
+                    self.start_render(sheet_id, ctx, &mut d, Some(update));
                     self.export.render = Some(d);
                 }
             }
@@ -857,7 +865,7 @@ impl Workspace {
             .any(|j| self.own_render_job(j) && j.unfinished())
     }
 
-    fn render_queue_panel(&mut self, ui: &mut egui::Ui) {
+    fn render_queue_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let queue = self.project().map(|p| p.queue.clone()).unwrap_or_default();
         self.export
@@ -961,10 +969,10 @@ impl Workspace {
                 };
                 let frames = match &qj.export.range {
                     Some(r) => tp
-                        .time_context(None)
+                        .time_context(&tp.open_sheet(), None)
                         .range(r)
                         .map_or(0, |(a, b)| (b - a).max(0)),
-                    None => tp.contents().end(),
+                    None => tp.contents(&tp.open_sheet()).end(),
                 };
                 let base_dir = qj
                     .export
@@ -1106,7 +1114,7 @@ impl Workspace {
             };
         }
         self.queue_prompts(&ctx);
-        self.leave_edit_prompt(&ctx);
+        self.leave_edit_prompt(sheet_id, &ctx);
         if self.export.duplicate_paths && ask_duplicate_paths(&ctx) {
             self.export.duplicate_paths = false;
         }

@@ -1,4 +1,5 @@
 use std::time::Instant;
+use vidcut_project::model::SheetId;
 
 use eframe::egui;
 use serde_json::json;
@@ -19,7 +20,9 @@ pub(super) struct PathSettingsUi {
 impl Workspace {
     pub(crate) fn open_path_settings(&mut self, id: &str) -> Result<(), String> {
         let p = self.project_shared().ok_or("Open a project first")?;
-        let t = p.track(id).ok_or_else(|| format!("no track {id}"))?;
+        let t = p
+            .track(&p.open_sheet(), id)
+            .ok_or_else(|| format!("no track {id}"))?;
         if !t.has_sound() {
             return Err(format!("{id} has no sound"));
         }
@@ -30,14 +33,14 @@ impl Workspace {
         Ok(())
     }
 
-    pub(crate) fn path_settings_window(&mut self, ctx: &egui::Context) {
+    pub(crate) fn path_settings_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let Some(id) = self.inspector.path_settings.open.clone() else {
             return;
         };
         let Some(p) = self.project_shared() else {
             return;
         };
-        let Some(t) = p.track(&id).filter(|t| t.has_sound()) else {
+        let Some(t) = p.track(sheet_id, &id).filter(|t| t.has_sound()) else {
             self.inspector.path_settings = PathSettingsUi::default();
             return;
         };

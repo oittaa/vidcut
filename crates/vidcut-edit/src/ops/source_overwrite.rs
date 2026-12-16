@@ -1,4 +1,5 @@
 use std::ops::Range;
+use vidcut_project::model::SheetId;
 
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
@@ -158,6 +159,7 @@ pub(crate) struct Synced {
 
 pub(crate) fn synced_at(
     p: &Project,
+    sheet_id: &SheetId,
     m: &Media,
     at: i64,
     group: Option<&SyncGroup>,
@@ -165,7 +167,7 @@ pub(crate) fn synced_at(
     let l = Lining { p, group };
     let base = l.origin(m).unwrap_or_default().floor() as i64;
     let whole = base..base + p.media_frames(m);
-    let grid = Grid::of(l, at_playhead(l, &whole, at)?);
+    let grid = Grid::of(l, at_playhead(sheet_id, l, &whole, at)?);
     let spot = Spot::of(l, m)?;
     let place = grid.place(at);
     Some(Synced {
@@ -175,32 +177,43 @@ pub(crate) fn synced_at(
 }
 
 fn first_where<'a>(
+    sheet_id: &SheetId,
     l: Lining<'a>,
     file: &Range<i64>,
     test: impl Fn(&Clip) -> bool,
 ) -> Option<&'a Clip> {
-    l.p.tracks()
+    l.p.tracks(sheet_id)
         .every_clip()
         .find(|c| meets(l, c, file) && test(c))
 }
 
 fn by_marks<'a>(
+    sheet_id: &SheetId,
     l: Lining<'a>,
     file: &Range<i64>,
     a: Option<i64>,
     b: Option<i64>,
 ) -> Option<&'a Clip> {
-    a.and_then(|a| first_where(l, file, |c| c.start <= a && a < c.end()))
+    a.and_then(|a| first_where(sheet_id, l, file, |c| c.start <= a && a < c.end()))
         .or_else(|| {
-            b.and_then(|b| first_where(l, file, |c| a.is_none_or(|a| a < c.end()) && c.start < b))
+            b.and_then(|b| {
+                first_where(sheet_id, l, file, |c| {
+                    a.is_none_or(|a| a < c.end()) && c.start < b
+                })
+            })
         })
-        .or_else(|| first_where(l, file, |_| true))
+        .or_else(|| first_where(sheet_id, l, file, |_| true))
 }
 
-fn by_playhead<'a>(l: Lining<'a>, file: &Range<i64>, at: i64) -> Option<&'a Clip> {
+fn by_playhead<'a>(
+    sheet_id: &SheetId,
+    l: Lining<'a>,
+    file: &Range<i64>,
+    at: i64,
+) -> Option<&'a Clip> {
     let on = |kind: TrackKind| -> Option<&'a Clip> {
         let mut clips =
-            l.p.tracks()
+            l.p.tracks(sheet_id)
                 .iter()
                 .filter(|t| t.kind == kind)
                 .flat_map(|t| t.every_clip().map(move |c| (t, c)));
@@ -212,11 +225,12 @@ fn by_playhead<'a>(l: Lining<'a>, file: &Range<i64>, at: i64) -> Option<&'a Clip
     };
     on(TrackKind::Video)
         .or_else(|| on(TrackKind::Audio))
-        .or_else(|| first_where(l, file, |_| true))
+        .or_else(|| first_where(sheet_id, l, file, |_| true))
 }
 
 pub(crate) fn file_start_at(
     p: &Project,
+    sheet_id: &SheetId,
     m: &Media,
     at: i64,
     group: Option<&SyncGroup>,
@@ -225,12 +239,17 @@ pub(crate) fn file_start_at(
     let o = l.origin(m).unwrap_or_default();
     let base = o.floor() as i64;
     let whole = base..base + p.media_frames(m);
-    at_playhead(l, &whole, at).map(|reference| lag(l, reference) + o)
+    at_playhead(sheet_id, l, &whole, at).map(|reference| lag(l, reference) + o)
 }
 
-fn at_playhead<'a>(l: Lining<'a>, file: &Range<i64>, at: i64) -> Option<&'a Clip> {
+fn at_playhead<'a>(
+    sheet_id: &SheetId,
+    l: Lining<'a>,
+    file: &Range<i64>,
+    at: i64,
+) -> Option<&'a Clip> {
     let here = |kind: TrackKind| {
-        l.p.tracks()
+        l.p.tracks(sheet_id)
             .iter()
             .filter(move |t| t.kind == kind)
             .flat_map(TrackView::every_clip)
@@ -244,7 +263,7 @@ fn at_playhead<'a>(l: Lining<'a>, file: &Range<i64>, at: i64) -> Option<&'a Clip
                 .chain(here(TrackKind::Audio))
                 .find(|c| shown(l, c).is_some())
         })
-        .or_else(|| first_where(l, file, |_| true))
+        .or_else(|| first_where(sheet_id, l, file, |_| true))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -256,6 +275,7 @@ pub enum SourceLining {
 
 pub fn source_overwrite(
     p: &mut Project,
+    sheet_id: &SheetId,
     src: &Source,
     own: Option<(i64, i64)>,
     lining: SourceLining,
@@ -279,7 +299,7 @@ pub fn source_overwrite(
         ),
         _ => None,
     };
-    if !p.tracks().has_clips() {
+    if !p.tracks(sheet_id).has_clips() {
         return Err(Error::invalid("The timeline is empty"));
     }
     let group = match (by_group, m, k) {
@@ -302,23 +322,23 @@ pub fn source_overwrite(
     let base = o.floor() as i64;
     let whole = base..base + frames;
     let part = base + src.range.0..base + src.range.1;
-    let marks = (p.marks().mark_in, p.marks().mark_out);
+    let marks = (p.marks(sheet_id).mark_in, p.marks(sheet_id).mark_out);
     let reference = match marks {
         (None, None) => match lining {
             SourceLining::Grid => {
                 let at = needs_playhead(playhead)?;
-                first_where(l, &part, |c| c.start <= at && at < c.end())
-                    .or_else(|| first_where(l, &part, |_| true))
+                first_where(sheet_id, l, &part, |c| c.start <= at && at < c.end())
+                    .or_else(|| first_where(sheet_id, l, &part, |_| true))
             }
-            SourceLining::Marked => match first_where(l, &part, |_| true) {
-                None if playhead.is_some_and(|at| at >= p.end()) => {
-                    first_where(l, &whole, |_| true)
+            SourceLining::Marked => match first_where(sheet_id, l, &part, |_| true) {
+                None if playhead.is_some_and(|at| at >= p.end(sheet_id)) => {
+                    first_where(sheet_id, l, &whole, |_| true)
                 }
                 found => found,
             },
-            SourceLining::Playhead => by_playhead(l, &whole, needs_playhead(playhead)?),
+            SourceLining::Playhead => by_playhead(sheet_id, l, &whole, needs_playhead(playhead)?),
         },
-        (a, b) => by_marks(l, &whole, a, b),
+        (a, b) => by_marks(sheet_id, l, &whole, a, b),
     }
     .ok_or_else(no_common_time)?;
     let grid = Grid::of(l, reference);
@@ -392,21 +412,21 @@ pub fn source_overwrite(
             },
         )?);
     }
-    let (tracks_before, timeline_end) = (p.tracks().len(), p.end());
+    let (tracks_before, timeline_end) = (p.tracks(sheet_id).len(), p.end(sheet_id));
     let ti = if clips[0].video {
-        track_above(p, start, end)
+        track_above(p, sheet_id, start, end)
     } else {
-        new_sound_track(p, &clips[0])
+        new_sound_track(p, sheet_id, &clips[0])
     };
-    unlocked(p, ti)?;
-    let stops_at_end = clips[0].video && p.tracks().len() > tracks_before;
+    unlocked(p, sheet_id, ti)?;
+    let stops_at_end = clips[0].video && p.tracks(sheet_id).len() > tracks_before;
     let mut ids = Vec::with_capacity(kept.len());
     for (clip, range) in clips.into_iter().zip(&kept) {
-        ids.extend(put(p, ti, vec![clip], place(*range), src)?);
+        ids.extend(put(p, sheet_id, ti, vec![clip], place(*range), src)?);
     }
     Ok(Placed {
         clip: ids.swap_remove(0),
-        track: p.tracks().at(ti).id.clone(),
+        track: p.tracks(sheet_id).at(ti).id.clone(),
         reference,
         playhead: if stops_at_end && lining != SourceLining::Grid {
             end.min(timeline_end)

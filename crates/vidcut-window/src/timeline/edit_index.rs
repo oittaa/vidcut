@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Align2, Color32, CursorIcon, Rect, Sense, Stroke, pos2, vec2};
 use serde_json::{Value, json};
@@ -507,7 +508,7 @@ struct TrackRow {
     vca: Option<String>,
 }
 
-fn track_rows(p: &Project, kinds: [bool; 3]) -> Vec<TrackRow> {
+fn track_rows(p: &Project, sheet_id: &SheetId, kinds: [bool; 3]) -> Vec<TrackRow> {
     let mut out = Vec::new();
     let sample_rate = p.flat_settings().sample_rate;
     for want in [TrackKind::Video, TrackKind::Audio] {
@@ -515,7 +516,11 @@ fn track_rows(p: &Project, kinds: [bool; 3]) -> Vec<TrackRow> {
         if !kinds[kind] {
             continue;
         }
-        let mut tracks: Vec<TrackView<'_>> = p.tracks().iter().filter(|t| t.kind == want).collect();
+        let mut tracks: Vec<TrackView<'_>> = p
+            .tracks(sheet_id)
+            .iter()
+            .filter(|t| t.kind == want)
+            .collect();
         if want == TrackKind::Video {
             tracks.sort_by_key(|t| std::cmp::Reverse(t.number()));
         } else {
@@ -544,7 +549,7 @@ fn track_rows(p: &Project, kinds: [bool; 3]) -> Vec<TrackRow> {
         }
     }
     if kinds[2] {
-        let mut subs: Vec<_> = p.subtitles().iter().collect();
+        let mut subs: Vec<_> = p.subtitles(sheet_id).iter().collect();
         subs.sort_by_key(|s| std::cmp::Reverse(s.id[1..].parse::<usize>().unwrap_or(0)));
         let bar_color = theme::colors().text_dim;
         for s in subs {
@@ -626,9 +631,9 @@ fn column_layouts_submenu(
 }
 
 impl Workspace {
-    pub(crate) fn index_panel(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn index_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         self.pool.unfocus();
-        self.index_export_done();
+        self.index_export_done(sheet_id);
         self.marker_pdf_done();
         self.sync_column_layout();
         self.column_layout_window(ui.ctx());
@@ -701,9 +706,9 @@ impl Workspace {
             self.export_markers_pdf(ui.ctx());
         }
         match self.pages.edit().index {
-            IndexTab::Edits => self.edit_index(ui, &p),
-            IndexTab::Tracks => self.track_index(ui, &p),
-            IndexTab::Markers => self.marker_index(ui, &p),
+            IndexTab::Edits => self.edit_index(sheet_id, ui, &p),
+            IndexTab::Tracks => self.track_index(sheet_id, ui, &p),
+            IndexTab::Markers => self.marker_index(sheet_id, ui, &p),
         }
     }
 
@@ -779,7 +784,12 @@ impl Workspace {
         }
     }
 
-    fn index_rows(&mut self, p: &Arc<Project>, tracks: &[String]) -> Arc<EditRows> {
+    fn index_rows(
+        &mut self,
+        sheet_id: &SheetId,
+        p: &Arc<Project>,
+        tracks: &[String],
+    ) -> Arc<EditRows> {
         let filter = self.timeline.index.filter.clone();
         let missing = self.snap.missing.clone();
         let key = (
@@ -793,19 +803,19 @@ impl Workspace {
             return rows.clone();
         }
         let present = |m: &vidcut_project::model::Media| !missing.contains(&m.id);
-        let rows = bridge::ask().index_rows(p, &key.3, tracks, &present);
+        let rows = bridge::ask().index_rows(p, sheet_id, &key.3, tracks, &present);
         let rows = Arc::new(EditRows::of(rows));
         self.timeline.index.kept.insert(key, rows.clone());
         rows
     }
 
-    fn edit_index(&mut self, ui: &mut egui::Ui, p: &Arc<Project>) {
-        let tracks = self.timeline.active_tracks(p);
-        let kept = self.index_rows(p, &tracks);
+    fn edit_index(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, p: &Arc<Project>) {
+        let tracks = self.timeline.active_tracks(p, sheet_id);
+        let kept = self.index_rows(sheet_id, p, &tracks);
         let at = self.snap.timeline.position;
         let shown = match self.timeline.index.filter {
             IndexFilter::Audio => None,
-            _ => p.shown_clip(at).and_then(|c| kept.of_clip(c)),
+            _ => p.shown_clip(sheet_id, at).and_then(|c| kept.of_clip(c)),
         };
         let current = shown.or_else(|| kept.under(at));
         let rows = &kept.rows;
@@ -860,7 +870,7 @@ impl Workspace {
         }));
     }
 
-    fn index_export_done(&mut self) {
+    fn index_export_done(&mut self, sheet_id: &SheetId) {
         let Some(picked) = &self.timeline.index.saving else {
             return;
         };
@@ -879,7 +889,7 @@ impl Workspace {
             "columns": columns,
             "overwrite": true,
         });
-        let tracks = self.timeline.active_tracks(&p);
+        let tracks = self.timeline.active_tracks(&p, sheet_id);
         if !tracks.is_empty() {
             params["tracks"] = json!(tracks);
         }
@@ -922,8 +932,8 @@ impl Workspace {
         self.send("markers.export", params);
     }
 
-    fn track_index(&mut self, ui: &mut egui::Ui, p: &Arc<Project>) {
-        let rows = track_rows(p, self.timeline.index.kinds);
+    fn track_index(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, p: &Arc<Project>) {
+        let rows = track_rows(p, sheet_id, self.timeline.index.kinds);
         let mut sets: Vec<Value> = Vec::new();
         let mut menu_sets: Vec<Value> = Vec::new();
         let mut renamed = None;
@@ -1156,14 +1166,14 @@ impl Workspace {
         }
     }
 
-    fn marker_index(&mut self, ui: &mut egui::Ui, p: &Arc<Project>) {
+    fn marker_index(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, p: &Arc<Project>) {
         ui.horizontal(|ui| {
             ui.label(dim("Search"));
             ui.add(
                 egui::TextEdit::singleline(&mut self.timeline.index.search).desired_width(160.0),
             );
         });
-        let rows = self.timeline.marker_rows(p);
+        let rows = self.timeline.marker_rows(sheet_id, p);
         match self.timeline.index.marker_mode {
             MarkerMode::List => self.marker_list(ui, p, &rows),
             MarkerMode::Thumbnails => self.marker_grid(ui, p, &rows),
@@ -1494,7 +1504,7 @@ impl crate::timeline::TimelineView {
         pdf
     }
 
-    fn active_tracks(&self, p: &Project) -> Vec<String> {
+    fn active_tracks(&self, p: &Project, sheet_id: &SheetId) -> Vec<String> {
         if !self.index.active {
             return Vec::new();
         }
@@ -1502,14 +1512,14 @@ impl crate::timeline::TimelineView {
         let rows = self.source_controls.rows_of(true, 1, false, target);
         let mut tracks = vec![target.unwrap_or(vidcut_project::model::MAIN).to_string()];
         for (_, to) in rows {
-            if p.track(&to).is_some() && !tracks.contains(&to) {
+            if p.track(sheet_id, &to).is_some() && !tracks.contains(&to) {
                 tracks.push(to);
             }
         }
         tracks
     }
 
-    fn marker_rows(&mut self, p: &Arc<Project>) -> Arc<Vec<MarkerRow>> {
+    fn marker_rows(&mut self, sheet_id: &SheetId, p: &Arc<Project>) -> Arc<Vec<MarkerRow>> {
         let key = (
             Arc::as_ptr(p) as usize,
             p.rev,
@@ -1522,7 +1532,7 @@ impl crate::timeline::TimelineView {
         }
         let search = &key.3;
         let mut rows: Vec<MarkerRow> =
-            lookup::index::marker_rows(p, self.index.marker_color.as_deref(), true)
+            lookup::index::marker_rows(p, sheet_id, self.index.marker_color.as_deref(), true)
                 .into_iter()
                 .filter(|k| k.name.to_lowercase().contains(search))
                 .collect();

@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::Path;
+use vidcut_project::model::SheetId;
 
 use crate::values;
 use vidcut_project::edited::{self, Held, Of};
@@ -198,28 +199,34 @@ impl<'a, 'k> Names<'a, 'k> {
     }
 }
 
-pub fn violations(p: &Project) -> Vec<String> {
+pub fn violations(p: &Project, sheet_id: &SheetId) -> Vec<String> {
     let mut v = Vec::new();
     let known = whole(p, &mut v);
     cycles(p, &mut v);
-    sheet(p, Names::besides(&known.ids), &known, &mut v);
+    sheet(p, sheet_id, Names::besides(&known.ids), &known, &mut v);
     let renamed_to_open = HashSet::new();
-    edited::each_closed(p, |of, q| {
+    edited::each_closed(p, sheet_id, |of, q, sheet_id| {
         let names = Names::besides(match of {
             Of::Timeline(_) => &known.ids,
             Of::Compound(_) => &renamed_to_open,
         });
         let mut inside = Vec::new();
-        sheet(q, names, &known, &mut inside);
+        sheet(q, sheet_id, names, &known, &mut inside);
         v.extend(inside.into_iter().map(|e| format!("{}: {e}", of.id())));
     });
     v
 }
 
-fn sheet<'a>(p: &'a Project, mut names: Names<'a, '_>, known: &Known<'_>, v: &mut Vec<String>) {
-    heads(p, v);
-    lists(p, &mut names, v);
-    for (i, t) in p.tracks().iter().enumerate() {
+fn sheet<'a>(
+    p: &'a Project,
+    sheet_id: &SheetId,
+    mut names: Names<'a, '_>,
+    known: &Known<'_>,
+    v: &mut Vec<String>,
+) {
+    heads(p, sheet_id, v);
+    lists(p, sheet_id, &mut names, v);
+    for (i, t) in p.tracks(sheet_id).iter().enumerate() {
         for (layer, row) in t.rows().enumerate() {
             if layer > 0 && row.is_empty() {
                 v.push(format!("an empty layer on {}", t.id));
@@ -231,21 +238,21 @@ fn sheet<'a>(p: &'a Project, mut names: Names<'a, '_>, known: &Known<'_>, v: &mu
                     v.push(format!("{} overlaps the previous clip on {}", c.id, t.id));
                 }
                 end = Some(c.end());
-                clip(p, (i, c), None, known, v);
+                clip(p, sheet_id, (i, c), None, known, v);
             }
         }
     }
 }
 
-pub fn after_edit(before: &Project, p: &Project) -> Vec<String> {
-    if !(same_ground(before, p) && edits_fit(before, p)) {
-        return violations(p);
+pub fn after_edit(before: &Project, sheet_id: &SheetId, p: &Project) -> Vec<String> {
+    if !(same_ground(before, sheet_id, p) && edits_fit(before, sheet_id, p)) {
+        return violations(p, sheet_id);
     }
-    debug_assert_eq!(violations(p), Vec::<String>::new());
+    debug_assert_eq!(violations(p, sheet_id), Vec::<String>::new());
     Vec::new()
 }
 
-pub fn same_ground(a: &Project, b: &Project) -> bool {
+pub fn same_ground(a: &Project, sheet_id: &SheetId, b: &Project) -> bool {
     let own = |p: &Project| -> Vec<(String, Option<Canvas>, Rational, bool)> {
         let own = |t: &Timeline| (t.id.clone(), t.own, t.sheet.fps, t.sheet.drop_frame);
         p.timelines.iter().map(own).collect()
@@ -257,7 +264,7 @@ pub fn same_ground(a: &Project, b: &Project) -> bool {
         && a.shared_nodes == b.shared_nodes
         && own(a) == own(b)
         && lengths(a) == lengths(b)
-        && closed_kept(a, b)
+        && closed_kept(a, b, sheet_id)
 }
 
 fn lengths(p: &Project) -> Vec<(&str, Rational, i64, bool)> {
@@ -273,40 +280,42 @@ fn lengths(p: &Project) -> Vec<(&str, Rational, i64, bool)> {
         .collect()
 }
 
-fn closed_kept(a: &Project, b: &Project) -> bool {
-    let was: HashMap<Of<'_>, Contents<'_>> = edited::contents(a)
-        .filter_map(|(_, of, s)| Some((of?, s)))
-        .collect();
+fn closed_kept(a: &Project, b: &Project, sheet_id: &SheetId) -> bool {
+    let was: HashMap<Option<Of<'_>>, Contents<'_>> =
+        edited::contents(a).map(|(_, of, s)| (of, s)).collect();
+    let open = sheet_id.of();
     let same = |(_, of, s): (Held, Option<Of<'_>>, Contents<'_>)| {
-        of.and_then(|of| was.get(&of)).is_some_and(|w| {
+        was.get(&of).is_some_and(|w| {
             s.tracks.same(w.tracks)
                 && s.marks == w.marks
                 && kept(s.markers, w.markers)
                 && kept(s.subtitles, w.subtitles)
         })
     };
-    edited::contents(b).skip(1).all(same)
+    edited::contents(b)
+        .filter(|(_, of, _)| *of != open)
+        .all(same)
 }
 
 fn kept<T: PartialEq>(a: &[T], b: &[T]) -> bool {
     std::ptr::eq(a, b) || a == b
 }
 
-fn edits_fit(before: &Project, p: &Project) -> bool {
+fn edits_fit(before: &Project, sheet_id: &SheetId, p: &Project) -> bool {
     let mut v = Vec::new();
     let known = whole(p, &mut v);
-    heads(p, &mut v);
+    heads(p, sheet_id, &mut v);
     if !v.is_empty() {
         return false;
     }
-    let of = edited::contents(p).next().and_then(|(_, of, _)| of);
+    let of = sheet_id.of();
     let Some((_, _, was)) = edited::contents(before).find(|s| s.1 == of) else {
         return false;
     };
-    let places: HashMap<&str, usize> = (p.tracks().iter().enumerate())
+    let places: HashMap<&str, usize> = (p.tracks(sheet_id).iter().enumerate())
         .map(|(i, t)| (t.head.id.as_str(), i))
         .collect();
-    let edited = p.tracks().edited(was.tracks);
+    let edited = p.tracks(sheet_id).edited(was.tracks);
     let names_of = |c: &'_ Clip, id: &str| c.markers.iter().any(|k| k.id == id);
     let mut names = Names::besides(&known.ids);
     let named = |e: &Edited<'_>| {
@@ -317,8 +326,8 @@ fn edits_fit(before: &Project, p: &Project) -> bool {
         let marked = |was: &Clip| now.markers.iter().any(|k| !names_of(was, &k.id));
         was.is_none_or(|was| was.id != now.id || marked(was))
     };
-    if !same_lists(before, p) || edited.iter().any(named) {
-        lists(p, &mut names, &mut v);
+    if !same_lists(before, sheet_id, p) || edited.iter().any(named) {
+        lists(p, sheet_id, &mut names, &mut v);
         if !v.is_empty() {
             return false;
         }
@@ -330,19 +339,26 @@ fn edits_fit(before: &Project, p: &Project) -> bool {
         };
         let c = now.clip;
         let Some((i, row, at)) = places.get(now.track).and_then(|&i| {
-            let row = p.tracks().at(i).row(now.layer)?;
+            let row = p.tracks(sheet_id).at(i).row(now.layer)?;
             Some((i, row, row.position_of(c)?))
         }) else {
             return false;
         };
-        if !apart(row, at) || p.tracks().nos(c.id).count() != 1 {
+        if !apart(row, at) || p.tracks(sheet_id).nos(c.id).count() != 1 {
             return false;
         }
         names.clip(c, &mut v);
         let old = e.was.map_or(&[][..], |was| &was.clip.markers);
         let new = (c.markers.iter()).filter(|k| !old.iter().any(|o| o.id == k.id));
         new_markers.extend(new.map(|k| k.id.as_str()));
-        clip(p, (i, c), e.was.map(|was| was.clip), &known, &mut v);
+        clip(
+            p,
+            sheet_id,
+            (i, c),
+            e.was.map(|was| was.clip),
+            &known,
+            &mut v,
+        );
         let held: Vec<&str> = e
             .was
             .map_or(Vec::new(), |was| was.clip.compound_refs().collect());
@@ -356,7 +372,8 @@ fn edits_fit(before: &Project, p: &Project) -> bool {
             .filter(|k| new_markers.contains(k.id.as_str()))
             .count()
     };
-    new_markers.is_empty() || p.tracks().every_clip().map(held).sum::<usize>() == new_markers.len()
+    new_markers.is_empty()
+        || p.tracks(sheet_id).every_clip().map(held).sum::<usize>() == new_markers.len()
 }
 
 fn apart(row: Clips<'_>, at: usize) -> bool {
@@ -367,12 +384,13 @@ fn apart(row: Clips<'_>, at: usize) -> bool {
 
 fn clip(
     p: &Project,
+    sheet_id: &SheetId,
     (i, c): (usize, &Clip),
     was: Option<&Clip>,
     known: &Known<'_>,
     v: &mut Vec<String>,
 ) {
-    let t = p.tracks().at(i);
+    let t = p.tracks(sheet_id).at(i);
     sound_of_video(t, c, v);
     graded(p, &known.groups, (c, p.fps()), v);
     let own = values::clip(c, was);
@@ -384,7 +402,7 @@ fn clip(
         v.push(format!("{}: starts before 0 ({})", c.id, c.start));
     }
     copies(p, ("clip", c.id), c.grades().map(|g| (g, p.fps())), v);
-    if let Some(e) = crate::ops::picture::violation(p, i, c) {
+    if let Some(e) = crate::ops::picture::violation(p, sheet_id, i, c) {
         v.push(e);
     }
     if c.is_block() {
@@ -470,15 +488,17 @@ fn lacks(p: &Project, m: &Media, c: &Clip) -> Option<String> {
     outside(span, 0..p.media_limit(m))
 }
 
-pub fn lacking(p: &Project, media: &str) -> Option<String> {
-    let first = |p: &Project| {
+pub fn lacking(p: &Project, sheet_id: &SheetId, media: &str) -> Option<String> {
+    let first = |p: &Project, sheet_id: &SheetId| {
         let m = p.media(media)?;
-        let mut users = p.tracks().every_clip().filter(|c| c.media() == Some(media));
+        let mut users = (p.tracks(sheet_id).every_clip()).filter(|c| c.media() == Some(media));
         let (c, what) = users.find_map(|c| Some((c, lacks(p, m, c)?)))?;
         Some(format!("{what}, and {} on {} uses it", c.id, p.open_name()))
     };
-    let mut found = first(p);
-    edited::each_closed(p, |_, q| found = found.take().or_else(|| first(q)));
+    let mut found = first(p, sheet_id);
+    edited::each_closed(p, sheet_id, |_, q, sheet_id| {
+        found = found.take().or_else(|| first(q, sheet_id))
+    });
     found
 }
 
@@ -589,13 +609,14 @@ fn whole<'a>(p: &'a Project, v: &mut Vec<String>) -> Known<'a> {
     Known { ids, groups }
 }
 
-fn heads(p: &Project, v: &mut Vec<String>) {
+fn heads(p: &Project, sheet_id: &SheetId, v: &mut Vec<String>) {
     let mut seen_tracks = HashSet::new();
     let buses = p.buses();
     for b in buses.iter() {
         if let Some(d) = &b.dynamics
             && let Err(e) = vidcut_project::dynamics::checked_bus_source(
                 p,
+                sheet_id,
                 &buses,
                 &b.id(),
                 d.sidechain.source.as_deref(),
@@ -604,7 +625,7 @@ fn heads(p: &Project, v: &mut Vec<String>) {
             v.push(format!("bus {}: {}", b.id(), e.message));
         }
     }
-    for (i, t) in p.tracks().iter().enumerate() {
+    for (i, t) in p.tracks(sheet_id).iter().enumerate() {
         if !seen_tracks.insert(t.head.id.as_str()) {
             v.push(format!("duplicate track {}", t.id));
         }
@@ -615,7 +636,10 @@ fn heads(p: &Project, v: &mut Vec<String>) {
         if !t.id.starts_with(expected_prefix) {
             v.push(format!("track {} has kind {:?}", t.id, t.kind));
         }
-        if i > 0 && t.kind == TrackKind::Video && p.tracks().at(i - 1).kind == TrackKind::Audio {
+        if i > 0
+            && t.kind == TrackKind::Video
+            && p.tracks(sheet_id).at(i - 1).kind == TrackKind::Audio
+        {
             v.push(format!("video track {} after audio tracks", t.id));
         }
         sound_on_video(t, v);
@@ -641,13 +665,17 @@ fn heads(p: &Project, v: &mut Vec<String>) {
         }
         v.extend(values::track(t));
         if let Some(d) = &t.duck
-            && let Err(e) = vidcut_project::duck::checked(p, &t.id, d)
+            && let Err(e) = vidcut_project::duck::checked(p, sheet_id, &t.id, d)
         {
             v.push(format!("track {}: {}", t.id, e.message));
         }
         if let Some(d) = &t.dynamics
-            && let Err(e) =
-                vidcut_project::dynamics::checked_source(p, &t.id, d.sidechain.source.as_deref())
+            && let Err(e) = vidcut_project::dynamics::checked_source(
+                p,
+                sheet_id,
+                &t.id,
+                d.sidechain.source.as_deref(),
+            )
         {
             v.push(format!("track {}: {}", t.id, e.message));
         }
@@ -656,35 +684,38 @@ fn heads(p: &Project, v: &mut Vec<String>) {
         }
     }
     for (kind, prefix) in [(TrackKind::Video, 'V'), (TrackKind::Audio, 'A')] {
-        for (n, i) in p.tracks_of(kind).into_iter().enumerate() {
+        for (n, i) in p.tracks_of(sheet_id, kind).into_iter().enumerate() {
             let want = format!("{prefix}{}", n + 1);
-            if p.tracks().at(i).id != want {
-                v.push(format!("track {} should be {want}", p.tracks().at(i).id));
+            if p.tracks(sheet_id).at(i).id != want {
+                v.push(format!(
+                    "track {} should be {want}",
+                    p.tracks(sheet_id).at(i).id
+                ));
             }
         }
     }
-    if p.compound_path.is_empty() && p.track("V1").is_none() {
+    if p.compound_path.is_empty() && p.track(sheet_id, "V1").is_none() {
         v.push("no track V1".into());
     }
-    if let (Some(i), Some(o)) = (p.marks().mark_in, p.marks().mark_out)
+    if let (Some(i), Some(o)) = (p.marks(sheet_id).mark_in, p.marks(sheet_id).mark_out)
         && i >= o
     {
         v.push(format!("timeline In {i} is not before Out {o}"));
     }
 }
 
-fn lists<'a>(p: &'a Project, names: &mut Names<'a, '_>, v: &mut Vec<String>) {
-    for x in p.tracks().iter().flat_map(|t| &t.head.transitions) {
+fn lists<'a>(p: &'a Project, sheet_id: &SheetId, names: &mut Names<'a, '_>, v: &mut Vec<String>) {
+    for x in p.tracks(sheet_id).iter().flat_map(|t| &t.head.transitions) {
         names.add(&x.id, v);
     }
-    for k in p.markers() {
+    for k in p.markers(sheet_id) {
         names.add(&k.id, v);
     }
-    for (i, t) in p.subtitles().iter().enumerate() {
+    for (i, t) in p.subtitles(sheet_id).iter().enumerate() {
         if t.id != format!("S{}", i + 1) {
             v.push(format!("subtitle track {} in place {}", t.id, i + 1));
         }
-        if p.subtitles()[..i].iter().any(|o| o.shown) && t.shown {
+        if p.subtitles(sheet_id)[..i].iter().any(|o| o.shown) && t.shown {
             v.push(format!("{} is shown with another subtitle track", t.id));
         }
         if let Err(e) = lookup::subtitles::checked_style(&t.style) {
@@ -705,18 +736,18 @@ fn lists<'a>(p: &'a Project, names: &mut Names<'a, '_>, v: &mut Vec<String>) {
     }
 }
 
-fn same_lists(a: &Project, b: &Project) -> bool {
+fn same_lists(a: &Project, sheet_id: &SheetId, b: &Project) -> bool {
     let transitions = |p: &Project| {
-        p.tracks()
+        p.tracks(sheet_id)
             .iter()
             .map(|t| t.transitions.len())
             .sum::<usize>()
     };
-    SharedVec::ptr_eq(a.markers(), b.markers())
-        && std::ptr::eq(a.subtitles(), b.subtitles())
+    SharedVec::ptr_eq(a.markers(sheet_id), b.markers(sheet_id))
+        && std::ptr::eq(a.subtitles(sheet_id), b.subtitles(sheet_id))
         && transitions(a) == transitions(b)
-        && b.tracks().iter().all(|t| {
-            let was = a.track(&t.id);
+        && b.tracks(sheet_id).iter().all(|t| {
+            let was = a.track(sheet_id, &t.id);
             was.is_some_and(|w| t.transitions.unlike(&w.head.transitions).is_empty())
         })
 }

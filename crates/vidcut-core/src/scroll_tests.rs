@@ -80,8 +80,10 @@ fn otio_scroll_in_points_round_trips_raw_size_and_unit() {
         size_in_points: true,
         ..TitleStyle::default()
     };
+    let p_sheet = &p.open_sheet();
     vidcut_edit::ops::titles::add(
         &mut p,
+        p_sheet,
         Some(vidcut_project::model::MAIN),
         0,
         120,
@@ -90,7 +92,7 @@ fn otio_scroll_in_points_round_trips_raw_size_and_unit() {
         false,
     )
     .unwrap();
-    let exported = export(&p, "T1", None, Locations::Absolute).unwrap();
+    let exported = export(&p, &p.open_sheet(), "T1", None, Locations::Absolute).unwrap();
     let imported = import(&exported, None).unwrap();
     let clip = imported.clips[0].clip.title().unwrap();
     assert!(clip.style.size_in_points);
@@ -132,8 +134,10 @@ fn otio_scroll_without_vidcut_metadata_reads_point_size_and_unit() {
             size_in_points: in_points,
             ..TitleStyle::default()
         };
+        let p_sheet = &p.open_sheet();
         vidcut_edit::ops::titles::add(
             &mut p,
+            p_sheet,
             Some(vidcut_project::model::MAIN),
             0,
             120,
@@ -142,7 +146,7 @@ fn otio_scroll_without_vidcut_metadata_reads_point_size_and_unit() {
             false,
         )
         .unwrap();
-        let mut exported = export(&p, "T1", None, Locations::Absolute).unwrap();
+        let mut exported = export(&p, &p.open_sheet(), "T1", None, Locations::Absolute).unwrap();
         strip_vidcut(&mut exported);
         let imported = import(&exported, None).unwrap();
         let clip = imported.clips[0].clip.title().unwrap();

@@ -1,6 +1,7 @@
 use eframe::egui;
 use serde_json::json;
 use vidcut_commands::Page;
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     AudioTransition, Clip, ClipId, EffectType, GeneratorKind, GradeTool, PictureTransition,
     PluginFormat, TrackKind,
@@ -184,33 +185,33 @@ impl Workspace {
         s.at = 0;
     }
 
-    fn color_effect_target(&self) -> Option<(GradeOf, u32)> {
+    fn color_effect_target(&self, sheet_id: &SheetId) -> Option<(GradeOf, u32)> {
         if self.desk.page != Page::Color {
             return None;
         }
-        let (of, _, stored) = self.grade_shown()?;
+        let (of, _, stored) = self.grade_shown(sheet_id)?;
         let n = self.color.current_grade_node(&stored).or(Some(1))?;
         let d = stored.node(n)?;
         (!d.locked && matches!(d.tool, GradeTool::Corrector(_))).then_some((of, n))
     }
 
-    fn effects_search_clips(&self) -> Vec<ClipId> {
+    fn effects_search_clips(&self, sheet_id: &SheetId) -> Vec<ClipId> {
         let under = || {
             let p = self.project()?;
-            lookup::gallery::color_clip(p, self.snap.timeline.position)
+            lookup::gallery::color_clip(p, &p.open_sheet(), self.snap.timeline.position)
         };
         match self.desk.page {
             Page::Color => self.color_clip().into_iter().collect(),
             Page::Cut | Page::Edit if self.snap.selection.clips.is_empty() => {
                 under().into_iter().collect()
             }
-            Page::Cut | Page::Edit => self.pictured_selection(),
+            Page::Cut | Page::Edit => self.pictured_selection(sheet_id),
             Page::Audio | Page::Effects | Page::Export => Vec::new(),
         }
     }
 
-    fn audio_search_clips(&self) -> Vec<ClipId> {
-        let selected = self.audio_selection();
+    fn audio_search_clips(&self, sheet_id: &SheetId) -> Vec<ClipId> {
+        let selected = self.audio_selection(sheet_id);
         if !selected.is_empty() {
             return selected;
         }
@@ -221,7 +222,7 @@ impl Workspace {
             return Vec::new();
         };
         let at = self.snap.timeline.position;
-        p.tracks()
+        p.tracks(sheet_id)
             .iter()
             .filter(|t| t.kind == TrackKind::Audio && !t.locked)
             .filter_map(|t| t.clips.under(at))
@@ -230,7 +231,7 @@ impl Workspace {
             .unwrap_or_default()
     }
 
-    fn reverb_clips(&self, audio_clips: &[ClipId]) -> Vec<ClipId> {
+    fn reverb_clips(&self, sheet_id: &SheetId, audio_clips: &[ClipId]) -> Vec<ClipId> {
         let Some(p) = self.project() else {
             return Vec::new();
         };
@@ -238,8 +239,9 @@ impl Workspace {
             .iter()
             .copied()
             .filter(|&id| {
-                p.find_clip(id).is_some_and(|(ti, _)| {
-                    p.tracks().at(ti).format.channels() <= vidcut_project::reverb::MOST_CHANNELS
+                p.find_clip(sheet_id, id).is_some_and(|(ti, _)| {
+                    p.tracks(sheet_id).at(ti).format.channels()
+                        <= vidcut_project::reverb::MOST_CHANNELS
                 })
             })
             .collect()
@@ -267,7 +269,7 @@ impl Workspace {
         })
     }
 
-    pub(crate) fn effects_search_window(&mut self, ctx: &egui::Context) {
+    pub(crate) fn effects_search_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         if !self.library.effects_search.open {
             return;
         }
@@ -276,26 +278,26 @@ impl Workspace {
             self.library.effects_search.open = false;
             return;
         }
-        let color_target = self.color_effect_target();
-        let clips = self.effects_search_clips();
+        let color_target = self.color_effect_target(sheet_id);
+        let clips = self.effects_search_clips(sheet_id);
         let audio_clips = if page == Page::Color {
             Vec::new()
         } else {
-            self.audio_search_clips()
+            self.audio_search_clips(sheet_id)
         };
-        let reverb_clips = self.reverb_clips(&audio_clips);
+        let reverb_clips = self.reverb_clips(sheet_id, &audio_clips);
         let plugins = if audio_clips.is_empty() {
             Vec::new()
         } else {
             self.sound.enabled_plugins()
         };
         let has_video_track = self.project().is_some_and(|p| {
-            p.tracks()
+            p.tracks(sheet_id)
                 .iter()
                 .any(|t| t.kind == TrackKind::Video && t.has_clips())
         });
         let has_audio_track = self.project().is_some_and(|p| {
-            p.tracks()
+            p.tracks(sheet_id)
                 .iter()
                 .any(|t| t.kind == TrackKind::Audio && t.has_clips())
         });
@@ -468,13 +470,13 @@ impl Workspace {
                 let p = self
                     .selected_transition_params(&kind)
                     .unwrap_or_else(|| json!({ "at": at, "transition": kind, "sound": false }));
-                self.send_asking("edit.dissolve", p);
+                self.send_asking(sheet_id, "edit.dissolve", p);
             }
             Some(SearchHit::AudioTransition(_, kind)) => {
                 let p = self
                     .selected_audio_transition_params(kind)
                     .unwrap_or_else(|| self.audio_dissolve_params(&audio_clips, kind));
-                self.send_asking("edit.dissolve", p);
+                self.send_asking(sheet_id, "edit.dissolve", p);
             }
             Some(SearchHit::BuiltInAudio(_, "reverb")) if !reverb_clips.is_empty() => {
                 self.send(

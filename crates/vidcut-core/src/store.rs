@@ -1295,7 +1295,7 @@ fn load_project_from_conn(
         memories: meta.memories.into_owned().into(),
     };
     resolve_paths(&mut project, dir);
-    let problems = vidcut_edit::validate::violations(&project);
+    let problems = vidcut_edit::validate::violations(&project, &project.open_sheet());
     if !problems.is_empty() {
         return Err(Error::invalid(format!(
             "{} is inconsistent: {}",
@@ -2715,10 +2715,12 @@ mod tests {
         let fixture = crate::test_support::Fixture::new(&[(10.0, true)]);
         let samples = sample_path();
         let mut proj = fixture.editor.project().clone();
-        proj.tracks_mut().clips_mut(0).replace(vec![
-            motion_clip(ClipId::new(1), 0, samples.clone()),
-            motion_clip(ClipId::new(2), 20, samples),
-        ]);
+        proj.tracks_mut(&proj.open_sheet())
+            .clips_mut(0)
+            .replace(vec![
+                motion_clip(ClipId::new(1), 0, samples.clone()),
+                motion_clip(ClipId::new(2), 20, samples),
+            ]);
         let path = dir.path().join("p.vidcut");
         let store = Store::create(&path, &proj).unwrap();
         let (count, row_data): (i64, String) = store
@@ -2742,10 +2744,12 @@ mod tests {
         let fixture = crate::test_support::Fixture::new(&[(10.0, true)]);
         let samples = sample_path();
         let mut proj = fixture.editor.project().clone();
-        proj.tracks_mut().clips_mut(0).replace(vec![
-            motion_clip(ClipId::new(1), 0, samples.clone()),
-            motion_clip(ClipId::new(2), 20, samples),
-        ]);
+        proj.tracks_mut(&proj.open_sheet())
+            .clips_mut(0)
+            .replace(vec![
+                motion_clip(ClipId::new(1), 0, samples.clone()),
+                motion_clip(ClipId::new(2), 20, samples),
+            ]);
         let path = dir.path().join("p.vidcut");
         let store = Store::create(&path, &proj).unwrap();
         let mut ed = store.load().unwrap();
@@ -2821,7 +2825,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let fixture = crate::test_support::Fixture::new(&[(10.0, true)]);
         let mut proj = fixture.editor.project().clone();
-        proj.tracks_mut()
+        proj.tracks_mut(&proj.open_sheet())
             .clips_mut(0)
             .replace(vec![motion_clip(ClipId::new(1), 0, sample_path())]);
         let path = dir.path().join("p.vidcut");
@@ -2870,7 +2874,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let fixture = crate::test_support::Fixture::new(&[(10.0, true)]);
         let mut proj = fixture.editor.project().clone();
-        proj.tracks_mut()
+        proj.tracks_mut(&proj.open_sheet())
             .clips_mut(0)
             .replace(vec![motion_clip(ClipId::new(1), 0, sample_path())]);
         let path = dir.path().join("p.vidcut");
@@ -2899,7 +2903,7 @@ mod tests {
         let reloaded = store.load().unwrap();
         let comp = reloaded
             .project()
-            .tracks()
+            .tracks(&reloaded.project().open_sheet())
             .at(0)
             .clips
             .at(0)
@@ -3108,7 +3112,9 @@ mod tests {
             }
             .into(),
         );
-        proj.tracks_mut().clips_mut(0).replace(vec![clip]);
+        proj.tracks_mut(&proj.open_sheet())
+            .clips_mut(0)
+            .replace(vec![clip]);
         let path = dir.path().join("p.vidcut");
         let store = Store::create(&path, &proj).unwrap();
         let (blobs, raw_clip): (i64, String) = store
@@ -3125,7 +3131,7 @@ mod tests {
         let loaded = store.load().unwrap();
         let frames = &loaded
             .project()
-            .tracks()
+            .tracks(&loaded.project().open_sheet())
             .at(0)
             .clips
             .at(0)

@@ -1,3 +1,4 @@
+use vidcut_project::model::SheetId;
 mod exports;
 mod models;
 mod place;
@@ -47,29 +48,41 @@ impl Edits for Answers {
         editor::outcome(p, command, &AvEnv::new())
     }
 
-    fn label(&self, method: &str, params: &Value, p: &Project) -> String {
-        vidcut_core::describe::describe(method, params, Some(p))
+    fn label(&self, method: &str, params: &Value, p: &Project, sheet_id: &SheetId) -> String {
+        vidcut_core::describe::describe(sheet_id, method, params, Some(p))
     }
 
-    fn models_used(&self, p: &Project) -> Models {
-        editor::models_used(p)
+    fn models_used(&self, p: &Project, sheet_id: &SheetId) -> Models {
+        editor::models_used(p, sheet_id)
     }
 
-    fn models_after(&self, p: &Project, command: &Request) -> Result<Models> {
-        editor::models_after(p, command, &AvEnv::new(), None)
+    fn models_after(&self, p: &Project, sheet_id: &SheetId, command: &Request) -> Result<Models> {
+        editor::models_after(p, sheet_id, command, &AvEnv::new(), None)
     }
 
-    fn mask_size(&self, p: &Project, command: &Request, at: i64) -> Option<Size> {
+    fn mask_size(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        command: &Request,
+        at: i64,
+    ) -> Option<Size> {
         if let Request::Color(ColorCommand::GradeMaskTrack { .. }) = command {
-            let tracks = editor::mask_track_looks(p, command, Some(at));
+            let tracks = editor::mask_track_looks(p, sheet_id, command, Some(at));
             return tracks.first().map(|l| l.size);
         }
-        let looks = editor::mask_looks(p, command, Some(at));
+        let looks = editor::mask_looks(p, sheet_id, command, Some(at));
         looks.first().map(|l| l.size)
     }
 
-    fn close_up_finds_face(&self, p: &Project, command: &Request, at: i64) -> bool {
-        !editor::close_up_looks(p, command, Some(at)).is_empty()
+    fn close_up_finds_face(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        command: &Request,
+        at: i64,
+    ) -> bool {
+        !editor::close_up_looks(p, sheet_id, command, Some(at)).is_empty()
     }
 
     fn transcript(&self, m: &Media, stream: u32) -> Option<std::sync::Arc<Speech>> {
@@ -110,8 +123,14 @@ impl Edits for Answers {
         ops::looks::all(&AvEnv::new(), kind).looks
     }
 
-    fn sync_rows(&self, p: &Project, bin: &str, at: i64) -> Result<Vec<SyncRow>> {
-        multicam::sync_rows(p, bin, at)
+    fn sync_rows(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        bin: &str,
+        at: i64,
+    ) -> Result<Vec<SyncRow>> {
+        multicam::sync_rows(p, sheet_id, bin, at)
     }
 
     fn sync_clips_files<'a>(
@@ -123,57 +142,95 @@ impl Edits for Answers {
         multicam::sync_clips_files(p, bin, selected)
     }
 
-    fn copied_range(&self, p: &Project, range: (i64, i64)) -> Result<Vec<TrackClip>> {
-        ops::copy_range_on(p, range.0, range.1, true)
+    fn copied_range(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        range: (i64, i64),
+    ) -> Result<Vec<TrackClip>> {
+        ops::copy_range_on(p, sheet_id, range.0, range.1, true)
     }
 
     fn copied_ranges(
         &self,
         p: &Project,
+        sheet_id: &SheetId,
         ranges: &[FrameRange],
         auto_select: bool,
     ) -> Result<Vec<TrackClip>> {
-        ops::copy_ranges_on(p, ranges, auto_select)
+        ops::copy_ranges_on(p, sheet_id, ranges, auto_select)
     }
 
     fn index_rows(
         &self,
         p: &Project,
+        sheet_id: &SheetId,
         filter: &IndexFilter,
         tracks: &[String],
         present: &dyn Fn(&Media) -> bool,
     ) -> Vec<IndexRow> {
-        ops::index::rows(p, filter, tracks, present)
+        ops::index::rows(p, sheet_id, filter, tracks, present)
     }
 
-    fn slide_room(&self, p: &Project, clips: &[ClipId], alone: bool) -> Option<(i64, i64)> {
-        ops::slide_room(p, clips, alone)
+    fn slide_room(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        clips: &[ClipId],
+        alone: bool,
+    ) -> Option<(i64, i64)> {
+        ops::slide_room(p, sheet_id, clips, alone)
     }
 
-    fn roll_reach(&self, p: &Project, outgoing: ClipId, alone: bool) -> (i64, i64) {
-        ops::filmstrip::roll_reach(p, outgoing, alone)
+    fn roll_reach(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        outgoing: ClipId,
+        alone: bool,
+    ) -> (i64, i64) {
+        ops::filmstrip::roll_reach(p, sheet_id, outgoing, alone)
     }
 
-    fn dissolve_room(&self, p: &Project, track: &str, at: i64) -> Option<(i64, i64)> {
-        ops::dissolve_room(p, track, at)
+    fn dissolve_room(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        track: &str,
+        at: i64,
+    ) -> Option<(i64, i64)> {
+        ops::dissolve_room(p, sheet_id, track, at)
     }
 
     fn dissolve_sides(
         &self,
         p: &Project,
+        sheet_id: &SheetId,
         track: &str,
         at: i64,
         shape: Shape,
     ) -> Option<(i64, i64)> {
-        ops::dissolve_sides(p, track, at, shape)
+        ops::dissolve_sides(p, sheet_id, track, at, shape)
     }
 
-    fn sound_paired(&self, p: &Project, from: Option<ClipId>, to: Option<ClipId>) -> bool {
-        ops::sound_paired(p, from, to)
+    fn sound_paired(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        from: Option<ClipId>,
+        to: Option<ClipId>,
+    ) -> bool {
+        ops::sound_paired(p, sheet_id, from, to)
     }
 
-    fn timecode_target(&self, p: &Project, selected: &[ClipId], at: i64) -> Option<ClipId> {
-        ops::linked::timecode_target(p, selected, at).ok()
+    fn timecode_target(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        selected: &[ClipId],
+        at: i64,
+    ) -> Option<ClipId> {
+        ops::linked::timecode_target(p, sheet_id, selected, at).ok()
     }
 
     fn section_eases(&self, c: &Clip, at: i64) -> Option<(Ease, Vec<Ease>)> {

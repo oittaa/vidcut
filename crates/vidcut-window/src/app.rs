@@ -195,7 +195,9 @@ impl App {
     }
 
     fn publish(&self) {
-        *self.port.gui.lock().unwrap_or_else(|e| e.into_inner()) = Some(self.ws.gui_state());
+        let sheet_id = &self.ws.shown_sheet();
+        *self.port.gui.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(self.ws.gui_state(sheet_id));
     }
 }
 
@@ -247,12 +249,15 @@ impl eframe::App for App {
                 }
                 UiTask::Gui(changes, done) => {
                     self.ws.sync_snapshot();
-                    let made = self.ws.gui_change(changes, ctx);
+                    let made = self.ws.gui_change(&self.ws.shown_sheet(), changes, ctx);
                     self.publish();
-                    done(made.map(|()| self.ws.gui_state()));
+                    done(made.map(|()| self.ws.gui_state(&self.ws.shown_sheet())));
                 }
-                UiTask::TrimEditor(r) => self.ws.trim_editor_request(r),
-                UiTask::DynamicTrim(r) => self.ws.dynamic_trim_request(r, ctx.input(|i| i.time)),
+                UiTask::TrimEditor(r) => self.ws.trim_editor_request(&self.ws.shown_sheet(), r),
+                UiTask::DynamicTrim(r) => {
+                    let at = ctx.input(|i| i.time);
+                    self.ws.dynamic_trim_request(&self.ws.shown_sheet(), r, at)
+                }
                 UiTask::Quit => {
                     self.ws.export.confirm_quit();
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -266,7 +271,9 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let _open = Open::new(&self.viewer.engine);
-        let shown = self.viewer.draw(self.ws.viewer_wanted());
+        let shown = self
+            .viewer
+            .draw(self.ws.viewer_wanted(&self.ws.shown_sheet()));
         if let Some(why) = self.viewer.engine.lut_failed() {
             self.ws.say(why);
         }

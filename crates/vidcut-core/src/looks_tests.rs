@@ -130,7 +130,10 @@ fn a_look_sets_a_subtitle_tracks_style() {
     f.ok(json!({"method": "track.add", "params": {"kind": "subtitle"}}));
     f.ok(json!({"method": "track.set", "params": {"track": "S1", "look": "big yellow"}}));
     assert_eq!(
-        f.editor.project().subtitles()[0].style.color.as_deref(),
+        f.editor.project().subtitles(&f.sheet())[0]
+            .style
+            .color
+            .as_deref(),
         Some("#ffff00")
     );
 }
@@ -147,7 +150,7 @@ fn a_title_look_keeps_the_titles_text() {
     let t = f
         .editor
         .project()
-        .clip(clip)
+        .clip(&f.sheet(), clip)
         .unwrap()
         .title()
         .cloned()
@@ -165,7 +168,7 @@ fn fields_given_go_on_top_of_a_title_look() {
     let t = f
         .editor
         .project()
-        .clip(clip)
+        .clip(&f.sheet(), clip)
         .unwrap()
         .title()
         .cloned()

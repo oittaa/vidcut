@@ -1,4 +1,5 @@
 use std::path::Path;
+use vidcut_project::model::SheetId;
 
 use vidcut_commands::IndexFilter;
 use vidcut_project::error::{Error, Result};
@@ -9,8 +10,8 @@ use vidcut_project::model::{
 };
 use vidcut_project::preferences::IndexColumn;
 
-pub fn check(p: &Project, f: &IndexFilter, tracks: &[String]) -> Result<()> {
-    if let Some(id) = tracks.iter().find(|id| p.track(id).is_none()) {
+pub fn check(p: &Project, sheet_id: &SheetId, f: &IndexFilter, tracks: &[String]) -> Result<()> {
+    if let Some(id) = tracks.iter().find(|id| p.track(sheet_id, id).is_none()) {
         return Err(Error::not_found(format!("no track {id}")));
     }
     match f {
@@ -23,6 +24,7 @@ pub fn check(p: &Project, f: &IndexFilter, tracks: &[String]) -> Result<()> {
 
 pub fn rows(
     p: &Project,
+    sheet_id: &SheetId,
     f: &IndexFilter,
     tracks: &[String],
     present: &dyn Fn(&Media) -> bool,
@@ -35,7 +37,7 @@ pub fn rows(
         _ => Vec::new(),
     };
     let mut events: Vec<(TrackView<'_>, Option<&Clip>, Option<&Transition>, i64)> = Vec::new();
-    for t in p.tracks() {
+    for t in p.tracks(sheet_id) {
         for c in t.every_clip() {
             events.push((t, Some(c), None, c.start));
         }
@@ -61,7 +63,7 @@ pub fn rows(
             continue;
         }
         let row = match (c, x) {
-            (Some(c), _) if admits(p, t, c, f, &gone) => clip_row(p, t, c),
+            (Some(c), _) if admits(p, t, c, f, &gone) => clip_row(p, sheet_id, t, c),
             (_, Some(x)) if keeps_transitions(t, f) => transition_row(p, t, x),
             _ => continue,
         };
@@ -137,7 +139,7 @@ fn transition_span(t: TrackView<'_>, x: &Transition) -> Option<(i64, i64)> {
     Some((cut - x.before, cut + x.after))
 }
 
-fn clip_row(p: &Project, t: TrackView<'_>, c: &Clip) -> IndexRow {
+fn clip_row(p: &Project, sheet_id: &SheetId, t: TrackView<'_>, c: &Clip) -> IndexRow {
     let m = p.clip_media(c);
     let record_in = p.timecode(c.start);
     let record_out = p.timecode(c.end());
@@ -226,8 +228,8 @@ fn clip_row(p: &Project, t: TrackView<'_>, c: &Clip) -> IndexRow {
         source_fps,
         resolution,
         color: colors(p, c),
-        notes: notes(p, c),
-        keywords: keywords(p, c),
+        notes: notes(p, sheet_id, c),
+        keywords: keywords(p, sheet_id, c),
         ..IndexRow::default()
     }
 }

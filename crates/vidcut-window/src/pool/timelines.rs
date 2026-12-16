@@ -4,6 +4,7 @@ use eframe::egui::{
 use serde_json::{Value, json};
 use vidcut_commands::PoolMode;
 use vidcut_project::Project;
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{TimelineSettings, TrackKind};
 use vidcut_project::time::format_timecode;
 
@@ -84,11 +85,11 @@ pub(crate) fn timeline_title(p: &Project) -> String {
 }
 
 impl Workspace {
-    pub(crate) fn open_new_timeline(&mut self) {
-        self.open_new_timeline_with(Vec::new());
+    pub(crate) fn open_new_timeline(&mut self, sheet_id: &SheetId) {
+        self.open_new_timeline_with(sheet_id, Vec::new());
     }
 
-    pub(super) fn open_new_timeline_with(&mut self, clips: Vec<Value>) {
+    pub(super) fn open_new_timeline_with(&mut self, sheet_id: &SheetId, clips: Vec<Value>) {
         let Some(p) = self.project() else { return };
         let own = TimelineSettings::of(&p.settings);
         self.pool.timelines.new = Some(NewTimeline {
@@ -97,7 +98,7 @@ impl Workspace {
             video: 1,
             audio: 1,
             use_project: true,
-            format: Format::of_timeline(p, own, None),
+            format: Format::of_timeline(p, sheet_id, own, None),
             clips,
             use_marks: true,
         });
@@ -160,13 +161,13 @@ impl Workspace {
         out
     }
 
-    pub(super) fn open_timeline_settings(&mut self, id: &str) {
+    pub(super) fn open_timeline_settings(&mut self, sheet_id: &SheetId, id: &str) {
         let Some(p) = self.project() else { return };
         let Some(t) = p.timelines.iter().find(|t| t.id == id) else {
             return;
         };
         let own = t.format(&p.settings);
-        let format = Format::of_timeline(p, own, Some(t.sheet.start_tc));
+        let format = Format::of_timeline(p, sheet_id, own, Some(t.sheet.start_tc));
         let use_project = t.own.is_none();
         let offline_ref = t.offline_ref.as_ref().map(|r| r.media.clone());
         self.pool.timelines.settings = Some(EditTimeline {
@@ -178,7 +179,7 @@ impl Workspace {
         });
     }
 
-    pub(super) fn timeline_menu(&mut self, ui: &mut egui::Ui, id: &str) {
+    pub(super) fn timeline_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, id: &str) {
         let Some(name) = self.project().and_then(|p| name_of(p, id)) else {
             return;
         };
@@ -196,7 +197,7 @@ impl Workspace {
         }
         if ui.button("Create Timeline Using Selected Clips…").clicked() {
             let clips = self.selected_timeline_sources(Some(("timeline", id)));
-            self.open_new_timeline_with(clips);
+            self.open_new_timeline_with(sheet_id, clips);
             ui.close();
         }
         let marked = self.project().is_some_and(|p| {
@@ -221,7 +222,7 @@ impl Workspace {
             ui.close();
         }
         if ui.button("Timeline Settings…").clicked() {
-            self.open_timeline_settings(id);
+            self.open_timeline_settings(sheet_id, id);
             ui.close();
         }
         ui.separator();
@@ -231,7 +232,13 @@ impl Workspace {
         }
     }
 
-    pub(super) fn pooled_timelines(&mut self, ui: &mut egui::Ui, p: &Project, bin: &str) -> bool {
+    pub(super) fn pooled_timelines(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
+        bin: &str,
+    ) -> bool {
         let needle = self.pool.search.to_lowercase();
         let shown: Vec<(String, String)> = (p.timelines.iter())
             .filter(|t| match needle.is_empty() {
@@ -257,7 +264,7 @@ impl Workspace {
                     && p.compound_path.is_empty()
                     && (!stacked || active_tab.as_deref() == Some(id.as_str()));
                 let lit = highlighted.as_deref() == Some(id.as_str());
-                self.timeline_filmstrip(ui, p, &id, &name, on, lit);
+                self.timeline_filmstrip(ui, p, sheet_id, &id, &name, on, lit);
             }
             ui.separator();
             return true;
@@ -302,17 +309,19 @@ impl Workspace {
                     self.timeline
                         .start_compound_drag((&id, true), &name, len, press);
                 }
-                r.context_menu(|ui| self.timeline_menu(ui, &id));
+                r.context_menu(|ui| self.timeline_menu(sheet_id, ui, &id));
             }
         });
         ui.separator();
         true
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn timeline_filmstrip(
         &mut self,
         ui: &mut egui::Ui,
         p: &Project,
+        sheet_id: &SheetId,
         id: &str,
         name: &str,
         on: bool,
@@ -432,7 +441,7 @@ impl Workspace {
             self.timeline
                 .start_compound_drag((id, true), name, len, press);
         }
-        resp.context_menu(|ui| self.timeline_menu(ui, id));
+        resp.context_menu(|ui| self.timeline_menu(sheet_id, ui, id));
     }
 
     pub(crate) fn timeline_selection(&mut self, ui: &mut egui::Ui, lit: bool) -> egui::Response {
@@ -472,9 +481,9 @@ impl Workspace {
         .response
     }
 
-    pub(crate) fn timeline_windows(&mut self, ctx: &egui::Context) {
+    pub(crate) fn timeline_windows(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         self.new_timeline_window(ctx);
-        self.timeline_settings_window(ctx);
+        self.timeline_settings_window(sheet_id, ctx);
         self.rename_timeline_window(ctx);
         self.delete_timeline_window(ctx);
     }
@@ -535,7 +544,7 @@ impl Workspace {
         }
     }
 
-    fn timeline_settings_window(&mut self, ctx: &egui::Context) {
+    fn timeline_settings_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let Some(mut e) = self.pool.timelines.settings.take() else {
             return;
         };
@@ -553,7 +562,7 @@ impl Workspace {
                 .changed()
             {
                 let project = TimelineSettings::of(&p.settings);
-                e.format = Format::of_timeline(p, project, None).with_start_of(&e.format);
+                e.format = Format::of_timeline(p, sheet_id, project, None).with_start_of(&e.format);
             }
             ui.add_enabled_ui(!e.use_project, |ui| {
                 e.format
@@ -710,7 +719,7 @@ mod tests {
                 { "method": "subtitles.add", "params": { "text": "Hidden", "at": "168f", "end": "240f" } },
             ]),
         );
-        p.subtitles_mut().unwrap()[0].shown = false;
+        p.subtitles_mut(&p.open_sheet()).unwrap()[0].shown = false;
         let t2 = p.new_timeline("Timeline 2".into(), String::new());
         let id2 = t2.id.clone();
         p.add_timeline(t2);

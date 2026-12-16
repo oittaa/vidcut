@@ -120,7 +120,7 @@ fn reverting_a_step_undoes_it_alone() {
     f.ok(json!({ "method": "markers.add", "params": { "at": 5 } }));
     f.ok(json!({ "method": "history.revert", "params": { "step": 4 } }));
     assert_eq!(
-        (f.v1(), f.editor.project().markers().len()),
+        (f.v1(), f.editor.project().markers(&f.sheet()).len()),
         (
             vec![
                 row(ClipId::new(1), 0, 50, 0),

@@ -12,6 +12,7 @@ use vidcut_project::effect_keys::Keyed;
 use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::generators::Axis;
 use vidcut_project::keyframes::PictureValue;
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     Clip, ClipId, ClipRetime, Ease, Effect, EffectValue, Picture, PictureTool, Project, Retime,
     Speed, TrackKind, cleared,
@@ -30,24 +31,31 @@ use super::fields::{
 use vidcut_project::lookup;
 use vidcut_project::lookup::picture::has_picture;
 
-pub(super) fn paced_clip(p: &Project, id: ClipId) -> Option<&Clip> {
-    p.clip(id)
+pub(super) fn paced_clip<'a>(p: &'a Project, sheet_id: &SheetId, id: ClipId) -> Option<&'a Clip> {
+    p.clip(sheet_id, id)
         .filter(|c| crate::keyframe_editor::takes_speed(Some(p), c))
 }
 
 impl Workspace {
-    pub(super) fn inspector_clip_ids(&self) -> Picked<ClipId> {
+    pub(super) fn inspector_clip_ids(&self, sheet_id: &SheetId) -> Picked<ClipId> {
         if let Some(id) = self.inspector.pinned
-            && self.project().is_some_and(|p| p.clip(id).is_some())
+            && self
+                .project()
+                .is_some_and(|p| p.clip(sheet_id, id).is_some())
         {
             return vec![id].into();
         }
         self.snap.selection.clips.clone()
     }
 
-    pub(super) fn inspector_selection(&self) -> (Picked<ClipId>, Picked<String>) {
+    pub(super) fn inspector_selection(
+        &self,
+        sheet_id: &SheetId,
+    ) -> (Picked<ClipId>, Picked<String>) {
         if let Some(id) = self.inspector.pinned
-            && self.project().is_some_and(|p| p.clip(id).is_some())
+            && self
+                .project()
+                .is_some_and(|p| p.clip(sheet_id, id).is_some())
         {
             return (vec![id].into(), Picked::default());
         }
@@ -57,24 +65,24 @@ impl Workspace {
         )
     }
 
-    pub(super) fn chosen(&self) -> Vec<Chosen> {
-        self.chosen_of(&self.inspector_clip_ids())
+    pub(super) fn chosen(&self, sheet_id: &SheetId) -> Vec<Chosen> {
+        self.chosen_of(sheet_id, &self.inspector_clip_ids(sheet_id))
     }
 
-    pub(super) fn chosen_of(&self, ids: &[ClipId]) -> Vec<Chosen> {
-        self.first_chosen(ids, usize::MAX)
+    pub(super) fn chosen_of(&self, sheet_id: &SheetId, ids: &[ClipId]) -> Vec<Chosen> {
+        self.first_chosen(sheet_id, ids, usize::MAX)
     }
 
-    fn first_chosen(&self, ids: &[ClipId], most: usize) -> Vec<Chosen> {
+    fn first_chosen(&self, sheet_id: &SheetId, ids: &[ClipId], most: usize) -> Vec<Chosen> {
         let Some(p) = self.project_shared() else {
             return Vec::new();
         };
-        let wanted = self.picture_wanted();
+        let wanted = self.picture_wanted(sheet_id);
         ids.iter()
             .filter_map(|&id| {
-                let (ti, ci) = p.find_clip(id)?;
-                let c = p.tracks().at(ti).clips.at(ci);
-                (p.tracks().at(ti).kind == TrackKind::Video && has_picture(c)).then(|| {
+                let (ti, ci) = p.find_clip(sheet_id, id)?;
+                let c = p.tracks(sheet_id).at(ti).clips.at(ci);
+                (p.tracks(sheet_id).at(ti).kind == TrackKind::Video && has_picture(c)).then(|| {
                     let stored = c.picture.as_deref().cloned().unwrap_or_default();
                     let shown = wanted
                         .iter()
@@ -94,27 +102,30 @@ impl Workspace {
             .collect()
     }
 
-    pub(super) fn inspector_landed(&self) -> Vec<(ClipId, Picture)> {
+    pub(super) fn inspector_landed(&self, sheet_id: &SheetId) -> Vec<(ClipId, Picture)> {
         let (Some(l), Some(p)) = (&self.inspector.landing, self.project()) else {
             return Vec::new();
         };
         l.pictures
             .iter()
             .filter_map(|(id, from, to)| {
-                let stored = p.clip(*id)?.picture.clone().unwrap_or_default();
+                let stored = p.clip(sheet_id, *id)?.picture.clone().unwrap_or_default();
                 landing(to, l.since.elapsed(), from, &stored).map(|t| (*id, t.clone()))
             })
             .collect()
     }
 
-    pub(super) fn sounds(&self) -> Vec<Sound> {
+    pub(super) fn sounds(&self, sheet_id: &SheetId) -> Vec<Sound> {
         let Some(p) = self.project() else {
             return Vec::new();
         };
-        self.sounds_among(&lookup::linked::sounds(p, &self.inspector_clip_ids()))
+        self.sounds_among(
+            sheet_id,
+            &lookup::linked::sounds(p, sheet_id, &self.inspector_clip_ids(sheet_id)),
+        )
     }
 
-    fn sounds_among(&self, ids: &[ClipId]) -> Vec<Sound> {
+    fn sounds_among(&self, sheet_id: &SheetId, ids: &[ClipId]) -> Vec<Sound> {
         let Some(p) = self.project() else {
             return Vec::new();
         };
@@ -122,7 +133,7 @@ impl Workspace {
         let at = self.snap.timeline.position as f64;
         ids.iter()
             .filter_map(|&id| {
-                let c = p.clip(id)?;
+                let c = p.clip(sheet_id, id)?;
                 let a = c.audio.as_ref()?;
                 let stored = c.gain_at(at)?;
                 let gain = gained
@@ -145,11 +156,11 @@ impl Workspace {
             .collect()
     }
 
-    pub(super) fn paced(&self) -> Vec<Paced> {
-        self.paced_of(&self.inspector_clip_ids())
+    pub(super) fn paced(&self, sheet_id: &SheetId) -> Vec<Paced> {
+        self.paced_of(sheet_id, &self.inspector_clip_ids(sheet_id))
     }
 
-    pub(super) fn paced_of(&self, ids: &[ClipId]) -> Vec<Paced> {
+    pub(super) fn paced_of(&self, sheet_id: &SheetId, ids: &[ClipId]) -> Vec<Paced> {
         let Some(p) = self.project() else {
             return Vec::new();
         };
@@ -157,7 +168,7 @@ impl Workspace {
         let position = self.snap.timeline.position;
         ids.iter()
             .filter_map(|&id| {
-                let c = paced_clip(p, id)?;
+                let c = paced_clip(p, sheet_id, id)?;
                 let at = position.clamp(c.start, c.end() - 1);
                 let stored = (c.speed_at(at), c.duration);
                 let shown = retimed
@@ -196,6 +207,7 @@ impl Workspace {
 
     pub(super) fn send_speeds(
         &mut self,
+        sheet_id: &SheetId,
         (paced, whole): (&[Paced], bool),
         length: Option<i64>,
         change: impl Fn(&mut SpeedDialog, &Paced),
@@ -243,14 +255,14 @@ impl Workspace {
             0 => return,
             1 => {
                 let (method, params) = commands.remove(0);
-                self.send_asking(method, params);
+                self.send_asking(sheet_id, method, params);
             }
             _ => {
                 let commands: Vec<Value> = commands
                     .into_iter()
                     .map(|(m, p)| json!({ "method": m, "params": p }))
                     .collect();
-                self.send_asking("apply", json!({ "commands": commands }));
+                self.send_asking(sheet_id, "apply", json!({ "commands": commands }));
             }
         }
         self.inspector.retimed = Some(Retimed {
@@ -295,9 +307,14 @@ impl Workspace {
         );
     }
 
-    pub(crate) fn transform_tools(&mut self, ui: &mut egui::Ui, clip: Option<ClipId>) {
+    pub(crate) fn transform_tools(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        clip: Option<ClipId>,
+    ) {
         let ids: Vec<ClipId> = clip.into_iter().collect();
-        let chosen = self.chosen_of(&ids);
+        let chosen = self.chosen_of(sheet_id, &ids);
         let first = chosen.first();
         let found = first.is_some();
         if !found {
@@ -334,6 +351,7 @@ impl Workspace {
                     let shown = f.read(pic, sh, frame);
                     let range = f.range(sh);
                     drag(
+                        sheet_id,
                         ui,
                         Key::Picture(f),
                         &self.inspector,
@@ -359,24 +377,29 @@ impl Workspace {
         });
         if found {
             for act in acts {
-                self.end_picture_wheel();
-                self.inspect_from(act, (&chosen, &[], &[]), true);
+                self.end_picture_wheel(sheet_id);
+                self.inspect_from(sheet_id, act, (&chosen, &[], &[]), true);
             }
         }
     }
 
-    pub(crate) fn speed_tools(&mut self, ui: &mut egui::Ui, clip: Option<ClipId>) {
+    pub(crate) fn speed_tools(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        clip: Option<ClipId>,
+    ) {
         let Some(p) = self.project_shared() else {
             return;
         };
         let ids: Vec<ClipId> = clip.into_iter().collect();
-        let paced = self.paced_of(&ids);
+        let paced = self.paced_of(sheet_id, &ids);
         let at = self.snap.timeline.position;
         let first = paced.first();
         let found = first.is_some();
         let (speed, length) = first.map_or((1.0, 0), |c| c.shown);
         let ramped = first.is_some_and(|c| c.ramped);
-        let c = first.and_then(|c| p.clip(c.id));
+        let c = first.and_then(|c| p.clip(sheet_id, c.id));
         let mut acts = Vec::new();
         let why = c.map_or(Some(""), |c| {
             crate::keyframe_editor::add_speed_key_why(&[c], at)
@@ -429,7 +452,7 @@ impl Workspace {
             }
         });
         if (r.drag_stopped() || (r.changed() && !r.dragged())) && factor != speed {
-            self.send_factor(&paced, factor);
+            self.send_factor(sheet_id, &paced, factor);
         }
         ui.label("Duration");
         let span = length as f64 * speed.abs();
@@ -452,7 +475,7 @@ impl Workspace {
                 .range(lengths)
                 .speed(Key::Length.speed())
                 .custom_formatter(|n, _| p.length_timecode(n.round() as i64))
-                .custom_parser(|t| frames(&p, t, &now, dropped))
+                .custom_parser(|t| frames(&p, sheet_id, t, &now, dropped))
                 .min_size(vec2(FIELD_WIDTH, ui.spacing().interact_size.y)),
         );
         let r = match why {
@@ -477,14 +500,14 @@ impl Workspace {
             acts.push(Act::FullSpeed);
         }
         if let Some(to) = length_to {
-            self.put(Key::Length, to, (&[], &[], &paced));
+            self.put(sheet_id, Key::Length, to, (&[], &[], &paced));
         }
         for act in acts {
-            self.inspect(act, (&[], &[], &paced));
+            self.inspect(sheet_id, act, (&[], &[], &paced));
         }
     }
 
-    pub(super) fn send_factor(&mut self, paced: &[Paced], factor: f64) {
+    pub(super) fn send_factor(&mut self, sheet_id: &SheetId, paced: &[Paced], factor: f64) {
         if Speed::freezes(factor.abs()) {
             if !paced.iter().any(|c| c.ramped) {
                 self.send_freeze(paced, 0.0);
@@ -495,7 +518,7 @@ impl Workspace {
             true => Direction::Reverse,
             false => Direction::Forward,
         };
-        self.send_speeds((paced, false), None, |d, c| {
+        self.send_speeds(sheet_id, (paced, false), None, |d, c| {
             if !c.ramped {
                 to.turn(d);
             }
@@ -505,18 +528,19 @@ impl Workspace {
 
     pub(super) fn send_percent(
         &mut self,
+        sheet_id: &SheetId,
         paced: &[Paced],
         length: Option<i64>,
         percent: impl Fn(&Paced) -> f64,
     ) {
-        self.send_speeds((paced, false), length, |d, c| {
+        self.send_speeds(sheet_id, (paced, false), length, |d, c| {
             if !d.freeze {
                 d.set_percent(percent(c));
             }
         });
     }
 
-    pub(crate) fn inspector_wanted(&self) -> Vec<(ClipId, Picture)> {
+    pub(crate) fn inspector_wanted(&self, sheet_id: &SheetId) -> Vec<(ClipId, Picture)> {
         match self.inspector.held.as_ref().filter(|h| h.dragging) {
             Some(Held {
                 field: Key::Picture(f),
@@ -537,7 +561,7 @@ impl Workspace {
                 .and_then(|c| Some((c.id, knob_picture(c, (*n, *v, *axis), *value)?)))
                 .into_iter()
                 .collect(),
-            _ => self.inspector_landed(),
+            _ => self.inspector_landed(sheet_id),
         }
     }
 
@@ -567,7 +591,7 @@ impl Workspace {
         });
     }
 
-    pub(crate) fn watch_inspector(&mut self) {
+    pub(crate) fn watch_inspector(&mut self, sheet_id: &SheetId) {
         profiling::function_scope!();
         let Some(p) = self.project_shared() else {
             return;
@@ -580,13 +604,13 @@ impl Workspace {
             return;
         }
         self.inspector.watched = Some((std::sync::Arc::downgrade(&p), clips.clone()));
-        let clips = self.inspector_clip_ids();
-        let chosen = self.first_chosen(&clips, 2);
+        let clips = self.inspector_clip_ids(sheet_id);
+        let chosen = self.first_chosen(sheet_id, &clips, 2);
         let sound = (clips
             .iter()
-            .flat_map(|&id| lookup::linked::sounds_of(&p, id)))
-        .find(|&id| p.clip(id).is_some_and(|c| c.audio.is_some()));
-        let sounds = self.sounds_among(sound.as_slice());
+            .flat_map(|&id| lookup::linked::sounds_of(&p, sheet_id, id)))
+        .find(|&id| p.clip(sheet_id, id).is_some_and(|c| c.audio.is_some()));
+        let sounds = self.sounds_among(sheet_id, sound.as_slice());
         self.inspector.settle_tabs(&chosen, &sounds);
     }
 
@@ -608,12 +632,18 @@ impl Workspace {
         self.send(method, params);
     }
 
-    pub(super) fn step_effect(&mut self, n: usize, dir: i64, chosen: &[Chosen]) {
+    pub(super) fn step_effect(
+        &mut self,
+        sheet_id: &SheetId,
+        n: usize,
+        dir: i64,
+        chosen: &[Chosen],
+    ) {
         let at = self.snap.timeline.position;
         let Some(p) = self.project_shared() else {
             return;
         };
-        let Some(c) = chosen.first().and_then(|c| p.clip(c.id)) else {
+        let Some(c) = chosen.first().and_then(|c| p.clip(sheet_id, c.id)) else {
             return;
         };
         if let Some(t) = next_key(effect_key_times(c, n).into_iter(), at, dir) {
@@ -621,12 +651,18 @@ impl Workspace {
         }
     }
 
-    pub(super) fn step_group(&mut self, tool: PictureTool, dir: i64, chosen: &[Chosen]) {
+    pub(super) fn step_group(
+        &mut self,
+        sheet_id: &SheetId,
+        tool: PictureTool,
+        dir: i64,
+        chosen: &[Chosen],
+    ) {
         let at = self.snap.timeline.position;
         let Some(p) = self.project_shared() else {
             return;
         };
-        let Some(c) = chosen.first().and_then(|c| p.clip(c.id)) else {
+        let Some(c) = chosen.first().and_then(|c| p.clip(sheet_id, c.id)) else {
             return;
         };
         let times = group_values(tool).iter().flat_map(|v| value_times(c, *v));
@@ -635,12 +671,18 @@ impl Workspace {
         }
     }
 
-    pub(super) fn key_group(&mut self, tool: PictureTool, ease: Option<Ease>, chosen: &[Chosen]) {
+    pub(super) fn key_group(
+        &mut self,
+        sheet_id: &SheetId,
+        tool: PictureTool,
+        ease: Option<Ease>,
+        chosen: &[Chosen],
+    ) {
         let at = self.snap.timeline.position;
         let Some(p) = self.project_shared() else {
             return;
         };
-        let Some(c) = chosen.first().and_then(|c| p.clip(c.id)) else {
+        let Some(c) = chosen.first().and_then(|c| p.clip(sheet_id, c.id)) else {
             return;
         };
         let values = group_values(tool);
@@ -671,12 +713,12 @@ impl Workspace {
         }
     }
 
-    pub(super) fn step_audio_group(&mut self, dir: i64, sounds: &[Sound]) {
+    pub(super) fn step_audio_group(&mut self, sheet_id: &SheetId, dir: i64, sounds: &[Sound]) {
         let at = self.snap.timeline.position;
         let Some(p) = self.project_shared() else {
             return;
         };
-        let Some(c) = sounds.first().and_then(|s| p.clip(s.id)) else {
+        let Some(c) = sounds.first().and_then(|s| p.clip(sheet_id, s.id)) else {
             return;
         };
         let times = key_times(c, Key::Volume)
@@ -687,12 +729,17 @@ impl Workspace {
         }
     }
 
-    pub(super) fn key_audio_group(&mut self, ease: Option<Ease>, sounds: &[Sound]) {
+    pub(super) fn key_audio_group(
+        &mut self,
+        sheet_id: &SheetId,
+        ease: Option<Ease>,
+        sounds: &[Sound],
+    ) {
         let at = self.snap.timeline.position;
         let Some(p) = self.project_shared() else {
             return;
         };
-        let Some(c) = sounds.first().and_then(|s| p.clip(s.id)) else {
+        let Some(c) = sounds.first().and_then(|s| p.clip(sheet_id, s.id)) else {
             return;
         };
         let keys = [Key::Volume, Key::Pan];
@@ -786,26 +833,27 @@ impl Workspace {
         self.send_effect("effects.key", chosen, n, params);
     }
 
-    pub(crate) fn settle_inspector(&mut self) {
-        if self.inspector.landing.is_some() && self.inspector_landed().is_empty() {
+    pub(crate) fn settle_inspector(&mut self, sheet_id: &SheetId) {
+        if self.inspector.landing.is_some() && self.inspector_landed(sheet_id).is_empty() {
             self.inspector.landing = None;
         }
     }
 
-    pub(crate) fn leave_inspector(&mut self) {
+    pub(crate) fn leave_inspector(&mut self, sheet_id: &SheetId) {
         self.inspector.held.take_if(|h| !h.from_tools);
         self.inspector.seen = None;
-        self.close_forms();
+        self.close_forms(sheet_id);
     }
 
-    pub(crate) fn close_forms(&mut self) {
-        self.close_title_form();
-        self.close_cue_form();
+    pub(crate) fn close_forms(&mut self, sheet_id: &SheetId) {
+        self.close_title_form(sheet_id);
+        self.close_cue_form(sheet_id);
         self.close_track_form();
     }
 
     pub(super) fn send_pictures(
         &mut self,
+        sheet_id: &SheetId,
         chosen: &[Chosen],
         to: impl Fn(&Chosen) -> Option<Picture>,
     ) {
@@ -835,7 +883,7 @@ impl Workspace {
         if params.is_empty() {
             return;
         }
-        self.end_picture_wheel();
+        self.end_picture_wheel(sheet_id);
         match merged(&params) {
             Some(one) => self.send("picture.set", one),
             None => {
@@ -852,13 +900,18 @@ impl Workspace {
         });
     }
 
-    pub(super) fn clear_pictures(&mut self, chosen: &[Chosen], tool: PictureTool) {
+    pub(super) fn clear_pictures(
+        &mut self,
+        sheet_id: &SheetId,
+        chosen: &[Chosen],
+        tool: PictureTool,
+    ) {
         let used: Vec<&Chosen> = chosen.iter().filter(|c| uses(&c.shown, tool)).collect();
         if used.is_empty() {
             return;
         }
         let ids: Vec<ClipId> = used.iter().map(|c| c.id).collect();
-        self.end_picture_wheel();
+        self.end_picture_wheel(sheet_id);
         self.viewer.cancel_landing();
         self.send("picture.clear", json!({ "clips": ids, "tool": tool }));
         self.inspector.landing = Some(Landing {
@@ -903,12 +956,15 @@ impl Workspace {
         }
     }
 
-    pub(super) fn step_key(&mut self, key: Key, dir: i64, lists: Lists<'_>) {
+    pub(super) fn step_key(&mut self, sheet_id: &SheetId, key: Key, dir: i64, lists: Lists<'_>) {
         let at = self.snap.timeline.position;
         let Some(p) = self.project_shared() else {
             return;
         };
-        let Some(c) = key_clips(key, lists).first().and_then(|&id| p.clip(id)) else {
+        let Some(c) = key_clips(key, lists)
+            .first()
+            .and_then(|&id| p.clip(sheet_id, id))
+        else {
             return;
         };
         let times = key_times(c, key)
@@ -919,7 +975,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn toggle_key(&mut self, key: Key, lists: Lists<'_>) {
+    pub(super) fn toggle_key(&mut self, sheet_id: &SheetId, key: Key, lists: Lists<'_>) {
         let Some(param) = param_name(key) else {
             return;
         };
@@ -930,7 +986,7 @@ impl Workspace {
         let ids = key_clips(key, lists);
         let times: Vec<(ClipId, Vec<i64>)> = ids
             .iter()
-            .filter_map(|&id| Some((id, key_times(p.clip(id)?, key))))
+            .filter_map(|&id| Some((id, key_times(p.clip(sheet_id, id)?, key))))
             .collect();
         if times.iter().any(|(_, t)| t.contains(&at)) {
             let keyed: Vec<ClipId> = times
@@ -950,7 +1006,14 @@ impl Workspace {
         }
     }
 
-    pub(super) fn ease_key(&mut self, key: Key, ease: Ease, chosen: &[Chosen], sounds: &[Sound]) {
+    pub(super) fn ease_key(
+        &mut self,
+        sheet_id: &SheetId,
+        key: Key,
+        ease: Ease,
+        chosen: &[Chosen],
+        sounds: &[Sound],
+    ) {
         let Some(param) = param_name(key) else {
             return;
         };
@@ -966,7 +1029,10 @@ impl Workspace {
         };
         let ids: Vec<ClipId> = ids
             .into_iter()
-            .filter(|&id| p.clip(id).is_some_and(|c| key_times(c, key).contains(&at)))
+            .filter(|&id| {
+                p.clip(sheet_id, id)
+                    .is_some_and(|c| key_times(c, key).contains(&at))
+            })
             .collect();
         if !ids.is_empty() {
             self.send(
@@ -1029,10 +1095,16 @@ impl Workspace {
         }
     }
 
-    pub(super) fn put(&mut self, key: Key, value: f64, (chosen, sounds, paced): Lists<'_>) {
+    pub(super) fn put(
+        &mut self,
+        sheet_id: &SheetId,
+        key: Key,
+        value: f64,
+        (chosen, sounds, paced): Lists<'_>,
+    ) {
         match key {
             Key::Picture(f) => {
-                self.send_pictures(chosen, |c| {
+                self.send_pictures(sheet_id, chosen, |c| {
                     Some(f.put_at(&c.shown, &c.shape, value, Some(c.frame)))
                 });
             }
@@ -1044,11 +1116,11 @@ impl Workspace {
             Key::Speed if Speed::freezes(value / 100.0) && !paced.iter().any(|c| c.ramped) => {
                 self.send_freeze(paced, value / 100.0);
             }
-            Key::Speed => self.send_percent(paced, None, |_| value),
-            Key::Rate => self.send_percent(paced, None, |c| value / c.rate * 100.0),
+            Key::Speed => self.send_percent(sheet_id, paced, None, |_| value),
+            Key::Rate => self.send_percent(sheet_id, paced, None, |c| value / c.rate * 100.0),
             Key::Length => {
                 let frames = value.round().max(1.0);
-                self.send_percent(paced, Some(frames as i64), |c| {
+                self.send_percent(sheet_id, paced, Some(frames as i64), |c| {
                     c.shown.1 as f64 * c.shown.0.abs() / frames * 100.0
                 });
             }
@@ -1065,16 +1137,17 @@ impl Workspace {
         self.send("generators.set", params);
     }
 
-    pub(super) fn reset_center(&mut self, axis: Axis, chosen: &[Chosen]) {
+    pub(super) fn reset_center(&mut self, sheet_id: &SheetId, axis: Axis, chosen: &[Chosen]) {
         let key = Key::Center(axis);
         let (Some(c), Some(param)) = (chosen.first(), param_name(key)) else {
             return;
         };
         let mut plain = json!({ "clip": c.id });
         plain[param] = json!(key.usual());
-        let keyed = self
-            .project_shared()
-            .and_then(|p| p.clip(c.id).map(|clip| !key_times(clip, key).is_empty()));
+        let keyed = self.project_shared().and_then(|p| {
+            p.clip(sheet_id, c.id)
+                .map(|clip| !key_times(clip, key).is_empty())
+        });
         if keyed == Some(true) {
             let commands = json!([
                 { "method": "keyframes.remove", "params": { "clips": [c.id], "param": param } },
@@ -1086,13 +1159,13 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn valid_pinned_clip(&self) -> Option<ClipId> {
+    pub(crate) fn valid_pinned_clip(&self, sheet_id: &SheetId) -> Option<ClipId> {
         let id = self.inspector.pinned?;
-        self.project()?.clip(id).map(|_| id)
+        self.project()?.clip(sheet_id, id).map(|_| id)
     }
 
-    pub(crate) fn prune_pinned(&mut self) {
-        if self.inspector.pinned.is_some() && self.valid_pinned_clip().is_none() {
+    pub(crate) fn prune_pinned(&mut self, sheet_id: &SheetId) {
+        if self.inspector.pinned.is_some() && self.valid_pinned_clip(sheet_id).is_none() {
             self.inspector.pinned = None;
             self.inspector.seen = None;
         }
@@ -1100,13 +1173,15 @@ impl Workspace {
 }
 
 impl Workspace {
-    pub(crate) fn pin_inspector(&mut self, clip: Option<ClipId>) {
-        self.inspector.pinned =
-            clip.filter(|&id| self.project().is_some_and(|p| p.clip(id).is_some()));
+    pub(crate) fn pin_inspector(&mut self, sheet_id: &SheetId, clip: Option<ClipId>) {
+        self.inspector.pinned = clip.filter(|&id| {
+            self.project()
+                .is_some_and(|p| p.clip(sheet_id, id).is_some())
+        });
         self.inspector.seen = None;
         if let Some(pinned) = self.inspector.pinned {
             self.inspector.audio_track = None;
-            self.close_cue_form();
+            self.close_cue_form(sheet_id);
             self.close_track_form();
             if self
                 .inspector
@@ -1114,7 +1189,7 @@ impl Workspace {
                 .as_ref()
                 .is_some_and(|d| d.clip() != pinned)
             {
-                self.close_title_form();
+                self.close_title_form(sheet_id);
             }
         }
     }

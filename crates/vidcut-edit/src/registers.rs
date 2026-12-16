@@ -1,6 +1,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use vidcut_commands::RegisterSummary;
+use vidcut_project::model::SheetId;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -145,6 +146,7 @@ pub fn save_global(config_dir: &Path, slot: u8, reg: Option<&Register>) -> Resul
 #[allow(clippy::too_many_arguments)]
 pub fn capture(
     p: &Project,
+    sheet_id: &SheetId,
     clip_id: ClipId,
     name: Option<String>,
     attributes: Option<Vec<ClipAttribute>>,
@@ -154,7 +156,7 @@ pub fn capture(
     saved_at: Option<i64>,
 ) -> Result<Register> {
     let (ti, ci) = p
-        .find_clip(clip_id)
+        .find_clip(sheet_id, clip_id)
         .ok_or_else(|| Error::not_found(format!("no clip {clip_id}")))?;
     let mut clips = Vec::new();
     let push_one =
@@ -167,15 +169,15 @@ pub fn capture(
         };
     push_one(
         &mut clips,
-        p.tracks().at(ti).id.clone(),
-        p.tracks().at(ti).clips[ci].clone(),
+        p.tracks(sheet_id).at(ti).id.clone(),
+        p.tracks(sheet_id).at(ti).clips[ci].clone(),
     );
-    for tied in p.tied(clip_id) {
-        if let Some((tti, tci)) = p.find_clip(tied) {
+    for tied in p.tied(sheet_id, clip_id) {
+        if let Some((tti, tci)) = p.find_clip(sheet_id, tied) {
             push_one(
                 &mut clips,
-                p.tracks().at(tti).id.clone(),
-                p.tracks().at(tti).clips[tci].clone(),
+                p.tracks(sheet_id).at(tti).id.clone(),
+                p.tracks(sheet_id).at(tti).clips[tci].clone(),
             );
         }
     }

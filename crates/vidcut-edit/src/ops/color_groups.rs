@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
+use vidcut_project::model::SheetId;
 
 use serde_json::{Value, json};
 
@@ -12,16 +13,26 @@ use vidcut_project::lookup;
 use vidcut_project::lookup::color_groups::{of_clip, proposed_name};
 use vidcut_project::lookup::grade::GradeOf;
 
-pub fn grade_of(p: &Project, clip: ClipId, side: GroupGrade) -> Result<GradeOf> {
-    of_clip(p, clip)?;
+pub fn grade_of(
+    p: &Project,
+    sheet_id: &SheetId,
+    clip: ClipId,
+    side: GroupGrade,
+) -> Result<GradeOf> {
+    of_clip(p, sheet_id, clip)?;
     Ok(GradeOf::Group(clip, side))
 }
 
-pub fn grades_of(p: &Project, clips: &[ClipId], side: GroupGrade) -> Result<Vec<GradeOf>> {
+pub fn grades_of(
+    p: &Project,
+    sheet_id: &SheetId,
+    clips: &[ClipId],
+    side: GroupGrade,
+) -> Result<Vec<GradeOf>> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for &id in clips {
-        if seen.insert(of_clip(p, id)?.id.clone()) {
+        if seen.insert(of_clip(p, sheet_id, id)?.id.clone()) {
             out.push(GradeOf::Group(id, side));
         }
     }
@@ -40,22 +51,27 @@ fn found<'a>(p: &'a Project, id: &str) -> Result<&'a ColorGroup> {
         .ok_or_else(|| Error::not_found(format!("no color group {id}")))
 }
 
-fn joined(p: &mut Project, clips: &[ClipId], group: &str) -> Result<()> {
+fn joined(p: &mut Project, sheet_id: &SheetId, clips: &[ClipId], group: &str) -> Result<()> {
     if clips.is_empty() {
         return Err(Error::usage("give the clips"));
     }
     for &id in clips {
-        lookup::grade::whole(p, id)?;
+        lookup::grade::whole(p, sheet_id, id)?;
     }
     let clips: HashSet<ClipId> = clips.iter().copied().collect();
-    p.tracks_mut().each_clip(
+    p.tracks_mut(sheet_id).each_clip(
         |c| clips.contains(&c.id),
         |c| c.color_group = Some(group.to_string()),
     );
     Ok(())
 }
 
-pub fn add(p: &mut Project, clips: &[ClipId], name: Option<&str>) -> Result<String> {
+pub fn add(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    clips: &[ClipId],
+    name: Option<&str>,
+) -> Result<String> {
     if clips.is_empty() {
         return Err(Error::usage("give the clips"));
     }
@@ -64,7 +80,7 @@ pub fn add(p: &mut Project, clips: &[ClipId], name: Option<&str>) -> Result<Stri
         None => proposed_name(p),
     };
     for &id in clips {
-        lookup::grade::whole(p, id)?;
+        lookup::grade::whole(p, sheet_id, id)?;
     }
     let id = p.alloc_color_group_id();
     p.color_groups.push(ColorGroup {
@@ -72,24 +88,24 @@ pub fn add(p: &mut Project, clips: &[ClipId], name: Option<&str>) -> Result<Stri
         name,
         ..ColorGroup::default()
     });
-    joined(p, clips, &id)?;
+    joined(p, sheet_id, clips, &id)?;
     Ok(id)
 }
 
-pub fn assign(p: &mut Project, group: &str, clips: &[ClipId]) -> Result<()> {
+pub fn assign(p: &mut Project, sheet_id: &SheetId, group: &str, clips: &[ClipId]) -> Result<()> {
     found(p, group)?;
-    joined(p, clips, group)
+    joined(p, sheet_id, clips, group)
 }
 
-pub fn unassign(p: &mut Project, clips: &[ClipId]) -> Result<()> {
+pub fn unassign(p: &mut Project, sheet_id: &SheetId, clips: &[ClipId]) -> Result<()> {
     if clips.is_empty() {
         return Err(Error::usage("give the clips"));
     }
     for &id in clips {
-        of_clip(p, id)?;
+        of_clip(p, sheet_id, id)?;
     }
     let clips: HashSet<ClipId> = clips.iter().copied().collect();
-    p.tracks_mut()
+    p.tracks_mut(sheet_id)
         .each_clip(|c| clips.contains(&c.id), |c| c.color_group = None);
     Ok(())
 }
@@ -130,7 +146,7 @@ pub fn remove(p: &mut Project, group: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn collapse(p: &mut Project, clips: &[ClipId]) -> Result<()> {
+pub fn collapse(p: &mut Project, sheet_id: &SheetId, clips: &[ClipId]) -> Result<()> {
     if clips.is_empty() {
         return Err(Error::usage("give the clips"));
     }
@@ -144,8 +160,8 @@ pub fn collapse(p: &mut Project, clips: &[ClipId]) -> Result<()> {
     let usual = Grade::usual(frame);
     let mut flats = Vec::new();
     for &id in &clips {
-        let g = of_clip(p, id)?;
-        let own = lookup::grade::stored(p, &GradeOf::Clip(id, 1))?;
+        let g = of_clip(p, sheet_id, id)?;
+        let own = lookup::grade::stored(p, sheet_id, &GradeOf::Clip(id, 1))?;
         let side = |side| {
             vidcut_project::grade::side_shown(p, g, side, p.fps()).unwrap_or(Cow::Borrowed(&usual))
         };
@@ -156,15 +172,15 @@ pub fn collapse(p: &mut Project, clips: &[ClipId]) -> Result<()> {
         flats.push(flat);
     }
     for (&id, flat) in clips.iter().zip(&flats) {
-        grade::store(p, &GradeOf::Clip(id, 1), flat)?;
+        grade::store(p, sheet_id, &GradeOf::Clip(id, 1), flat)?;
     }
-    p.tracks_mut()
+    p.tracks_mut(sheet_id)
         .each_clip(|c| seen.contains(&c.id), |c| c.color_group = None);
     Ok(())
 }
 
-pub fn get(p: &Project) -> Value {
-    let mut clips: Vec<&Clip> = (p.tracks().every_clip())
+pub fn get(p: &Project, sheet_id: &SheetId) -> Value {
+    let mut clips: Vec<&Clip> = (p.tracks(sheet_id).every_clip())
         .filter(|c| c.color_group.is_some())
         .collect();
     clips.sort_by_key(|c| c.start);

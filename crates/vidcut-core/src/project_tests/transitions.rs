@@ -10,13 +10,18 @@ fn a_dissolve_needing_media_past_a_fast_clips_end_is_dropped() {
     f.ok(json!({"method": "edit.change_speed", "params": {"clips": "c1", "speed": 2.0}}));
     f.append("m2", 10, 60);
     let mut p = f.editor.project().clone();
-    p.track_mut("V1").unwrap().transitions.push(Transition {
-        id: "t1".into(),
-        from: Some(ClipId::new(1)),
-        to: Some(ClipId::new(2)),
-        before: 0,
-        after: 12,
-        otio: json!({"OTIO_SCHEMA": "Transition.1", "transition_type": "SMPTE_Dissolve"}).into(),
-    });
-    assert_eq!(prune(&mut p), 1);
+    p.track_mut(&p.open_sheet(), "V1")
+        .unwrap()
+        .transitions
+        .push(Transition {
+            id: "t1".into(),
+            from: Some(ClipId::new(1)),
+            to: Some(ClipId::new(2)),
+            before: 0,
+            after: 12,
+            otio: json!({"OTIO_SCHEMA": "Transition.1", "transition_type": "SMPTE_Dissolve"})
+                .into(),
+        });
+    let p_sheet = &p.open_sheet();
+    assert_eq!(prune(&mut p, p_sheet), 1);
 }

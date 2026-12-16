@@ -1,3 +1,4 @@
+use crate::model::SheetId;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -889,9 +890,14 @@ pub fn black_parts(span: &Span, stats: &PictureStats, share: f64, min: i64) -> V
     out
 }
 
-pub fn boring(p: &Project, boring: i64, jump: i64) -> (Vec<&Clip>, Vec<&Clip>) {
+pub fn boring<'a>(
+    p: &'a Project,
+    sheet_id: &SheetId,
+    boring: i64,
+    jump: i64,
+) -> (Vec<&'a Clip>, Vec<&'a Clip>) {
     let clips = p
-        .tracks()
+        .tracks(sheet_id)
         .iter()
         .filter(|t| t.kind == TrackKind::Video)
         .flat_map(TrackView::every_clip);

@@ -2,6 +2,7 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, CursorIcon, FontId, Painter, Rect, Sense, Stroke,
     StrokeKind, pos2, vec2,
 };
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{Clip, ClipId, Project};
 
 use crate::bridge;
@@ -98,8 +99,8 @@ pub(crate) type Ends<'a> = (Option<&'a Clip>, Option<&'a Clip>);
 
 pub(super) type Held = Option<(Side, i64, bool)>;
 
-pub(crate) fn ends(p: &Project, e: EditSel) -> Ends<'_> {
-    p.track(&e.track.id()).map_or((None, None), |t| {
+pub(crate) fn ends<'a>(p: &'a Project, sheet_id: &SheetId, e: EditSel) -> Ends<'a> {
+    p.track(sheet_id, &e.track.id()).map_or((None, None), |t| {
         (t.clips.ending(e.at), t.clips.starting(e.at))
     })
 }
@@ -112,16 +113,24 @@ pub(crate) fn shift_of(held: Held, side: Side) -> i64 {
 }
 
 impl Workspace {
-    fn reach(&self, p: &Project, side: Side, (out, inc): Ends) -> Option<(i64, i64)> {
+    fn reach(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        side: Side,
+        (out, inc): Ends,
+    ) -> Option<(i64, i64)> {
         let alone = !self.linked_selection();
         let trim = |c: &Clip, edge| {
-            let ripple = self.trim_ripple().rippling(p, c.id);
-            filmstrip::trim_reach(p, &[c.id], edge, alone, ripple)
+            let ripple = self.trim_ripple().rippling(p, sheet_id, c.id);
+            filmstrip::trim_reach(p, sheet_id, &[c.id], edge, alone, ripple)
         };
         match (side, out, inc) {
             (Side::Out, Some(o), _) => Some(trim(o, Edge::Tail)),
             (Side::In, _, Some(i)) => Some(trim(i, Edge::Head)),
-            (Side::Both, Some(o), Some(_)) => Some(bridge::ask().roll_reach(p, o.id, alone)),
+            (Side::Both, Some(o), Some(_)) => {
+                Some(bridge::ask().roll_reach(p, sheet_id, o.id, alone))
+            }
             _ => None,
         }
     }
@@ -145,13 +154,14 @@ impl Workspace {
         &mut self,
         ui: &egui::Ui,
         p: &Project,
+        sheet_id: &SheetId,
         e: EditSel,
         handles: &[(Side, Option<egui::Response>)],
     ) -> Held {
         let ppf = self.timeline.options.ppf.max(0.01) as f32;
         let held = handles.iter().find_map(|(side, r)| {
             let r = r.as_ref().filter(|r| r.dragged() || r.drag_stopped())?;
-            let (lo, hi) = self.reach(p, *side, ends(p, e))?;
+            let (lo, hi) = self.reach(p, sheet_id, *side, ends(p, sheet_id, e))?;
             let by = match r.total_drag_delta() {
                 Some(d) => {
                     let by = ((d.x / ppf).round() as i64).clamp(lo, hi);
@@ -169,7 +179,7 @@ impl Workspace {
         held
     }
 
-    pub(crate) fn trim_dropped(&mut self, e: EditSel, held: Held) {
+    pub(crate) fn trim_dropped(&mut self, sheet_id: &SheetId, e: EditSel, held: Held) {
         if let Some((side, by, true)) = held
             && by != 0
         {
@@ -178,14 +188,21 @@ impl Workspace {
                 side,
                 track: e.track,
             });
-            self.nudge_edit(side, by);
+            self.nudge_edit(sheet_id, side, by);
         }
     }
 
-    pub(crate) fn trim_strips(&mut self, ui: &mut egui::Ui, band: Rect, p: &Project, e: EditSel) {
+    pub(crate) fn trim_strips(
+        &mut self,
+        ui: &mut egui::Ui,
+        band: Rect,
+        p: &Project,
+        sheet_id: &SheetId,
+        e: EditSel,
+    ) {
         ui.allocate_rect(band, Sense::hover());
-        let (out, inc) = ends(p, e);
-        if p.track(&e.track.id()).is_none() {
+        let (out, inc) = ends(p, sheet_id, e);
+        if p.track(sheet_id, &e.track.id()).is_none() {
             return;
         }
         let (out_moved, in_moved) = self.anchored(e.track, (out, inc));
@@ -194,7 +211,7 @@ impl Workspace {
         let aspect = p.width() as f32 / p.height().max(1) as f32;
         let w = (h * aspect).max(8.0);
         let cut = band.center().x.round();
-        let fade = self.trim_transition(p, e);
+        let fade = self.trim_transition(p, sheet_id, e);
         let step = fade
             .as_ref()
             .map_or(1, |x| fade_step(x.before + x.after, band.width() / w));
@@ -221,8 +238,8 @@ impl Workspace {
                 out.and(inc).map(|_| grab(gap, ROLL_GRAB, "Roll the edit")),
             ),
         ];
-        let active = self.trim_held(ui, p, e, &handles);
-        let reach = |side: Side| self.reach(p, side, (out, inc));
+        let active = self.trim_held(ui, p, sheet_id, e, &handles);
+        let reach = |side: Side| self.reach(p, sheet_id, side, (out, inc));
         let shift = |side: Side| shift_of(active, side);
         let painter = ui.painter_at(band);
         let ppp = ui.ctx().pixels_per_point();
@@ -261,9 +278,9 @@ impl Workspace {
             mark(bottom, 3.0, if shift(Side::In) <= lo { stop } else { ok });
         }
         if let Some(x) = &fade {
-            let sound = bridge::ask().sound_paired(p, x.from, x.to);
+            let sound = bridge::ask().sound_paired(p, sheet_id, x.from, x.to);
             let room = bridge::ask()
-                .dissolve_room(p, &e.track.id(), e.at)
+                .dissolve_room(p, sheet_id, &e.track.id(), e.at)
                 .unwrap_or((x.before, x.after));
             let bar = FadeBar {
                 x,
@@ -277,7 +294,7 @@ impl Workspace {
         if out.is_some() && inc.is_some() {
             mark(gap.shrink2(vec2(0.0, 4.0)), 3.0, Color32::WHITE);
         }
-        self.trim_dropped(e, active);
+        self.trim_dropped(sheet_id, e, active);
     }
 
     fn fade_bar(

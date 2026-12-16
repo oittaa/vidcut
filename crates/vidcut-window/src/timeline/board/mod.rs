@@ -7,6 +7,7 @@ mod waves;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
+use vidcut_project::model::SheetId;
 use vidcut_project::themes::Theme;
 
 use bytemuck::{Pod, Zeroable};
@@ -589,6 +590,7 @@ impl Board {
 
     pub(super) fn stage(
         &mut self,
+        sheet_id: &SheetId,
         ctx: &egui::Context,
         key: usize,
         shown: &Shown<'_>,
@@ -617,7 +619,7 @@ impl Board {
             scene.used = used;
             scene.prune();
         }
-        scene.show(&shared.gpu, &shared.waves, shown);
+        scene.show(sheet_id, &shared.gpu, &shared.waves, shown);
         scene.reads(shared.texts.edition);
         Some(Stage {
             shared,

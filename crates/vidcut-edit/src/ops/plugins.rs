@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use vidcut_project::model::SheetId;
 
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{AudioPlugin, ClipId, PluginFormat, Project};
@@ -77,6 +78,7 @@ pub(crate) fn patch(p: &mut AudioPlugin, change: &AudioPluginSet) -> Result<()> 
 
 pub fn add(
     p: &mut Project,
+    sheet_id: &SheetId,
     ids: &[ClipId],
     plugin: &AudioPlugin,
     at: Option<usize>,
@@ -86,8 +88,8 @@ pub fn add(
     }
     let mut out = Vec::new();
     for &id in ids {
-        let (ti, ci) = locate(p, id)?;
-        let Some(audio) = p.tracks_mut().content_mut(ti, ci).audio.as_mut() else {
+        let (ti, ci) = locate(p, sheet_id, id)?;
+        let Some(audio) = p.tracks_mut(sheet_id).content_mut(ti, ci).audio.as_mut() else {
             return Err(Error::invalid(format!("{id} has no sound")));
         };
         if audio.plugins.len() >= CLIP_PLUGINS_MOST {
@@ -111,9 +113,14 @@ pub fn add(
     Ok(json!(out))
 }
 
-fn plugins_of(p: &mut Project, id: ClipId, n: usize) -> Result<&mut Vec<AudioPlugin>> {
-    let (ti, ci) = locate(p, id)?;
-    let Some(audio) = p.tracks_mut().content_mut(ti, ci).audio.as_mut() else {
+fn plugins_of<'a>(
+    p: &'a mut Project,
+    sheet_id: &SheetId,
+    id: ClipId,
+    n: usize,
+) -> Result<&'a mut Vec<AudioPlugin>> {
+    let (ti, ci) = locate(p, sheet_id, id)?;
+    let Some(audio) = p.tracks_mut(sheet_id).content_mut(ti, ci).audio.as_mut() else {
         return Err(Error::invalid(format!("{id} has no sound")));
     };
     if n >= audio.plugins.len() {
@@ -124,26 +131,32 @@ fn plugins_of(p: &mut Project, id: ClipId, n: usize) -> Result<&mut Vec<AudioPlu
     Ok(&mut audio.plugins)
 }
 
-pub fn set(p: &mut Project, id: ClipId, n: usize, change: &AudioPluginSet) -> Result<()> {
-    let plugins = plugins_of(p, id, n)?;
+pub fn set(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    id: ClipId,
+    n: usize,
+    change: &AudioPluginSet,
+) -> Result<()> {
+    let plugins = plugins_of(p, sheet_id, id, n)?;
     patch(&mut plugins[n], change)
 }
 
-pub fn reset(p: &mut Project, id: ClipId, n: usize) -> Result<()> {
-    let plugins = plugins_of(p, id, n)?;
+pub fn reset(p: &mut Project, sheet_id: &SheetId, id: ClipId, n: usize) -> Result<()> {
+    let plugins = plugins_of(p, sheet_id, id, n)?;
     plugins[n].params.clear();
     plugins[n].state = None;
     Ok(())
 }
 
-pub fn remove(p: &mut Project, id: ClipId, n: usize) -> Result<()> {
-    let plugins = plugins_of(p, id, n)?;
+pub fn remove(p: &mut Project, sheet_id: &SheetId, id: ClipId, n: usize) -> Result<()> {
+    let plugins = plugins_of(p, sheet_id, id, n)?;
     plugins.remove(n);
     Ok(())
 }
 
-pub fn shift(p: &mut Project, id: ClipId, n: usize, to: usize) -> Result<()> {
-    let plugins = plugins_of(p, id, n)?;
+pub fn shift(p: &mut Project, sheet_id: &SheetId, id: ClipId, n: usize, to: usize) -> Result<()> {
+    let plugins = plugins_of(p, sheet_id, id, n)?;
     if to >= plugins.len() {
         return Err(Error::invalid(format!(
             "{id} has {} audio plugin(s); place counts from 0",

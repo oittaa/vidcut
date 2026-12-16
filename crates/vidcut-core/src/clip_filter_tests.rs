@@ -20,7 +20,7 @@ fn req(f: &mut Fixture, method: &str, params: Value) -> Value {
 
 fn ids(f: &Fixture, filter: &ClipFilter) -> Vec<ClipId> {
     let p = f.editor.project();
-    lookup::clip_filter::strip(p, Some(filter))
+    lookup::clip_filter::strip(p, &p.open_sheet(), Some(filter))
         .into_iter()
         .map(|(_, c)| c.id)
         .collect()
@@ -28,7 +28,7 @@ fn ids(f: &Fixture, filter: &ClipFilter) -> Vec<ClipId> {
 
 fn ids_at(f: &Fixture, filter: &ClipFilter, now_ms: u64) -> Vec<ClipId> {
     let p = f.editor.project();
-    lookup::clip_filter::strip_at(p, Some(filter), now_ms)
+    lookup::clip_filter::strip_at(p, &p.open_sheet(), Some(filter), now_ms)
         .into_iter()
         .map(|(_, c)| c.id)
         .collect()
@@ -52,7 +52,7 @@ fn selected_clips_filter_snapshots_chosen_ids_and_remaps_on_duplicate() {
     req(&mut f, "timeline.open", json!({ "timeline": copy }));
     let p = f.editor.project();
     let copy_filter = p.timeline().unwrap().clip_filter.clone();
-    let shown: Vec<ClipId> = lookup::clip_filter::strip(p, Some(&copy_filter))
+    let shown: Vec<ClipId> = lookup::clip_filter::strip(p, &p.open_sheet(), Some(&copy_filter))
         .into_iter()
         .map(|(_, c)| c.id)
         .collect();
@@ -98,7 +98,7 @@ fn common_source_filter_matches_compound_clips_sharing_definition() {
     let cid = f
         .editor
         .project()
-        .clip(k1)
+        .clip(&f.sheet(), k1)
         .unwrap()
         .compound()
         .unwrap()
@@ -128,8 +128,8 @@ fn tracked_filter_counts_stabilization_and_window_track_not_composition_tracker(
     let mut p = f.editor.project().clone();
     let frame = p.frame_size();
     let set_pic = |p: &mut vidcut_project::Project, id: ClipId, pic: Picture| {
-        let (ti, ci) = p.find_clip(id).unwrap();
-        p.tracks_mut().clip_mut(ti, ci).picture = Some(pic.into());
+        let (ti, ci) = p.find_clip(&p.open_sheet(), id).unwrap();
+        p.tracks_mut(&p.open_sheet()).clip_mut(ti, ci).picture = Some(pic.into());
     };
     set_pic(
         &mut p,
@@ -189,10 +189,11 @@ fn tracked_filter_counts_stabilization_and_window_track_not_composition_tracker(
             ..Picture::default()
         },
     );
-    let shown: Vec<ClipId> = lookup::clip_filter::strip(&p, Some(&ClipFilter::Tracked))
-        .into_iter()
-        .map(|(_, c)| c.id)
-        .collect();
+    let shown: Vec<ClipId> =
+        lookup::clip_filter::strip(&p, &p.open_sheet(), Some(&ClipFilter::Tracked))
+            .into_iter()
+            .map(|(_, c)| c.id)
+            .collect();
     assert_eq!(shown, vec![c1, c2]);
 }
 
@@ -319,7 +320,13 @@ fn store_reload_after_render_ended_keeps_rendered_without_external_step() {
     store.transact(|ed| ed.apply(ended, &f.env, None)).unwrap();
     let loaded = store.load().unwrap();
     assert_eq!(loaded.history_counts().0, before);
-    assert!(loaded.project().clip(c1).unwrap().rendered);
+    assert!(
+        loaded
+            .project()
+            .clip(&loaded.project().open_sheet(), c1)
+            .unwrap()
+            .rendered
+    );
 }
 
 #[test]
@@ -344,9 +351,19 @@ fn modified_clips_filter_respects_hour_window_and_ignores_trim_and_zoom() {
         json!({ "clips": [c3], "zoom": [1.5, 1.5] }),
     );
     let p = f.editor.project();
-    let t = p.clip(c1).unwrap().grade_modified.unwrap();
-    assert!(p.clip(c2).unwrap().grade_modified.is_none());
-    assert!(p.clip(c3).unwrap().grade_modified.is_none());
+    let t = p.clip(&p.open_sheet(), c1).unwrap().grade_modified.unwrap();
+    assert!(
+        p.clip(&p.open_sheet(), c2)
+            .unwrap()
+            .grade_modified
+            .is_none()
+    );
+    assert!(
+        p.clip(&p.open_sheet(), c3)
+            .unwrap()
+            .grade_modified
+            .is_none()
+    );
     assert_eq!(
         ids_at(&f, &ClipFilter::Modified { hours: 1 }, t + 3_599_000),
         vec![c1]
@@ -447,11 +464,11 @@ fn creating_ungraded_color_group_keeps_rendered_and_does_not_mark_modified() {
         .as_str()
         .unwrap()
         .to_string();
-    assert!(f.editor.project().clip(c1).unwrap().rendered);
+    assert!(f.editor.project().clip(&f.sheet(), c1).unwrap().rendered);
     assert!(
         f.editor
             .project()
-            .clip(c1)
+            .clip(&f.sheet(), c1)
             .unwrap()
             .grade_modified
             .is_none()
@@ -461,11 +478,11 @@ fn creating_ungraded_color_group_keeps_rendered_and_does_not_mark_modified() {
         "grade.set",
         json!({ "clips": c1, "group": "pre", "lift": [0.1, 0.0, 0.0, 0.0] }),
     );
-    assert!(!f.editor.project().clip(c1).unwrap().rendered);
+    assert!(!f.editor.project().clip(&f.sheet(), c1).unwrap().rendered);
     assert!(
         f.editor
             .project()
-            .clip(c1)
+            .clip(&f.sheet(), c1)
             .unwrap()
             .grade_modified
             .is_some()
@@ -490,18 +507,19 @@ fn magic_mask_filter_matches_clips_with_magic_mask_in_grade() {
         }],
         ..MagicMask::default()
     });
-    let (ti, ci) = p.find_clip(c1).unwrap();
-    p.tracks_mut().clip_mut(ti, ci).picture = Some(
+    let (ti, ci) = p.find_clip(&p.open_sheet(), c1).unwrap();
+    p.tracks_mut(&p.open_sheet()).clip_mut(ti, ci).picture = Some(
         Picture {
             grade: Some(g),
             ..Picture::default()
         }
         .into(),
     );
-    let shown: Vec<ClipId> = lookup::clip_filter::strip(&p, Some(&ClipFilter::MagicMask))
-        .into_iter()
-        .map(|(_, c)| c.id)
-        .collect();
+    let shown: Vec<ClipId> =
+        lookup::clip_filter::strip(&p, &p.open_sheet(), Some(&ClipFilter::MagicMask))
+            .into_iter()
+            .map(|(_, c)| c.id)
+            .collect();
     assert_eq!(shown, vec![c1]);
 }
 
@@ -562,18 +580,19 @@ fn matte_nodes_filter_matches_clips_with_matte_node_in_grade() {
         Vec::new(),
         [0.0, 1.0],
     ));
-    let (ti, ci) = p.find_clip(c1).unwrap();
-    p.tracks_mut().clip_mut(ti, ci).picture = Some(
+    let (ti, ci) = p.find_clip(&p.open_sheet(), c1).unwrap();
+    p.tracks_mut(&p.open_sheet()).clip_mut(ti, ci).picture = Some(
         Picture {
             grade: Some(g),
             ..Picture::default()
         }
         .into(),
     );
-    let shown: Vec<ClipId> = lookup::clip_filter::strip(&p, Some(&ClipFilter::MatteNodes))
-        .into_iter()
-        .map(|(_, c)| c.id)
-        .collect();
+    let shown: Vec<ClipId> =
+        lookup::clip_filter::strip(&p, &p.open_sheet(), Some(&ClipFilter::MatteNodes))
+            .into_iter()
+            .map(|(_, c)| c.id)
+            .collect();
     assert_eq!(shown, vec![c1]);
 }
 
@@ -587,10 +606,11 @@ fn mattes_available_filter_matches_only_clips_with_attached_clip_matte() {
         of: Some("m1".into()),
     });
     p.media.iter_mut().find(|m| m.id == "m4").unwrap().matte = Some(Matte { of: None });
-    let shown: Vec<ClipId> = lookup::clip_filter::strip(&p, Some(&ClipFilter::MattesAvailable))
-        .into_iter()
-        .map(|(_, c)| c.id)
-        .collect();
+    let shown: Vec<ClipId> =
+        lookup::clip_filter::strip(&p, &p.open_sheet(), Some(&ClipFilter::MattesAvailable))
+            .into_iter()
+            .map(|(_, c)| c.id)
+            .collect();
     assert_eq!(shown, vec![c1]);
 }
 
@@ -613,14 +633,20 @@ fn pre_clip_grade_edit_clears_rendered_and_updates_grade_modified() {
     let mut f = Fixture::new(&[(10.0, false)]);
     let c1 = f.append("m1", 0, 25);
     let mut before = f.editor.project().clone();
-    let (ti, ci) = before.find_clip(c1).unwrap();
-    before.tracks_mut().clip_mut(ti, ci).rendered = true;
+    let (ti, ci) = before.find_clip(&before.open_sheet(), c1).unwrap();
+    before
+        .tracks_mut(&before.open_sheet())
+        .clip_mut(ti, ci)
+        .rendered = true;
     let mut after = before.clone();
     let mut g = Grade::usual(after.frame_size());
     if let GradeTool::Corrector(c) = &mut g.nodes[0].tool {
         c.lift = [0.1, 0.0, 0.0, 0.0];
     }
-    after.tracks_mut().clip_mut(ti, ci).picture = Some(
+    after
+        .tracks_mut(&after.open_sheet())
+        .clip_mut(ti, ci)
+        .picture = Some(
         Picture {
             pre_clip_grade: Some(g),
             ..Picture::default()
@@ -628,7 +654,7 @@ fn pre_clip_grade_edit_clears_rendered_and_updates_grade_modified() {
         .into(),
     );
     clip_filter::after_edit(&before, &mut after, 9_000_000);
-    let c = after.clip(c1).unwrap();
+    let c = after.clip(&after.open_sheet(), c1).unwrap();
     assert!(!c.rendered);
     assert_eq!(c.grade_modified, Some(9_000_000));
 }
@@ -642,8 +668,8 @@ fn pre_clip_grade_counts_for_tracked_magic_mask_and_matte_nodes() {
     let mut p = f.editor.project().clone();
     let frame = p.frame_size();
     let mut set_pre = |id: ClipId, g: Grade| {
-        let (ti, ci) = p.find_clip(id).unwrap();
-        p.tracks_mut().clip_mut(ti, ci).picture = Some(
+        let (ti, ci) = p.find_clip(&p.open_sheet(), id).unwrap();
+        p.tracks_mut(&p.open_sheet()).clip_mut(ti, ci).picture = Some(
             Picture {
                 pre_clip_grade: Some(g),
                 ..Picture::default()
@@ -677,7 +703,7 @@ fn pre_clip_grade_counts_for_tracked_magic_mask_and_matte_nodes() {
     ));
     set_pre(c3, matted);
     let pick = |flt| -> Vec<ClipId> {
-        lookup::clip_filter::strip(&p, Some(&flt))
+        lookup::clip_filter::strip(&p, &p.open_sheet(), Some(&flt))
             .into_iter()
             .map(|(_, c)| c.id)
             .collect()

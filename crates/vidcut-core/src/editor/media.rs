@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
+use vidcut_project::model::SheetId;
 
 use serde_json::{Value, json};
 
@@ -68,6 +69,7 @@ impl PoolFiles {
 
 pub(super) fn add_media(
     p: &mut Project,
+    sheet_id: &SheetId,
     files: &mut PoolFiles,
     (probed, matte): (ProbedMedia, Option<&vidcut_project::model::Matte>),
     still: f64,
@@ -79,7 +81,7 @@ pub(super) fn add_media(
         .collect();
     let mut subclips = Vec::new();
     for (id, subclip) in removed {
-        if bring_back(p, &id, &probed) && subclip {
+        if bring_back(p, sheet_id, &id, &probed) && subclip {
             subclips.push(id);
         }
     }
@@ -128,7 +130,12 @@ pub(super) fn add_media(
     (id, subclips)
 }
 
-pub(super) fn bring_back(p: &mut Project, id: &str, probed: &ProbedMedia) -> bool {
+pub(super) fn bring_back(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    id: &str,
+    probed: &ProbedMedia,
+) -> bool {
     let mut back = p.clone();
     let Some(m) = back.media.get_mut(id) else {
         return false;
@@ -140,17 +147,17 @@ pub(super) fn bring_back(p: &mut Project, id: &str, probed: &ProbedMedia) -> boo
     m.fingerprint = probed.fingerprint.clone();
     m.subtitles = probed.subtitles.clone();
     m.font = probed.font.clone();
-    if !validate::violations(&back).is_empty() {
+    if !validate::violations(&back, sheet_id).is_empty() {
         return false;
     }
     *p = back;
     true
 }
 
-pub(super) fn still_secs(p: &Project, env: &dyn Env) -> Result<f64> {
+pub(super) fn still_secs(p: &Project, sheet_id: &SheetId, env: &dyn Env) -> Result<f64> {
     let c = TimeContext {
         start_tc: 0,
-        ..p.time_context(None)
+        ..p.time_context(sheet_id, None)
     };
     let secs = p
         .settings
@@ -181,6 +188,7 @@ impl FolderImport {
 
 pub(super) fn add_folder(
     p: &mut Project,
+    sheet_id: &SheetId,
     env: &dyn Env,
     files: &mut PoolFiles,
     folder: &Folder,
@@ -233,8 +241,8 @@ pub(super) fn add_folder(
                 continue;
             }
         };
-        let still = still_secs(p, env)?;
-        let (id, subclips) = add_media(p, files, (probed, None), still);
+        let still = still_secs(p, sheet_id, env)?;
+        let (id, subclips) = add_media(p, sheet_id, files, (probed, None), still);
         let added: Vec<String> = std::iter::once(id).chain(subclips).collect();
         ops::move_media(p, &added, bin)?;
         for id in added {
@@ -250,7 +258,7 @@ pub(super) fn add_folder(
             continue;
         }
         let inner = format!("{bin}/{}", name.trim());
-        add_folder(p, env, files, sub, &inner, out)?;
+        add_folder(p, sheet_id, env, files, sub, &inner, out)?;
     }
     Ok(())
 }
@@ -278,6 +286,7 @@ pub(super) fn no_media(path: &Path, skipped: &[Value]) -> String {
 
 pub(super) fn relink(
     p: &mut Project,
+    sheet_id: &SheetId,
     env: &dyn Env,
     media: Option<&OneOrMany<String>>,
     path: Option<&Path>,
@@ -313,7 +322,7 @@ pub(super) fn relink(
             relinked.push(json!({
                 "media": m.id, "path": probed.path, "same": why.is_none(), "why": why,
             }));
-            replace_file(p, env, &m.id, probed, why.is_none(), dry_run)?;
+            replace_file(p, sheet_id, env, &m.id, probed, why.is_none(), dry_run)?;
         }
         (None, false) => {
             let name = |m: &Media| m.path.file_name().map(OsStr::to_os_string);
@@ -324,7 +333,7 @@ pub(super) fn relink(
                 match named.and_then(|paths| best_match(env, m, paths)) {
                     Some((probed, None)) => {
                         relinked.push(json!({ "media": m.id, "path": probed.path, "same": true }));
-                        replace_file(p, env, &m.id, probed, true, dry_run)?;
+                        replace_file(p, sheet_id, env, &m.id, probed, true, dry_run)?;
                     }
                     Some((probed, Some(why))) => {
                         different.push(json!({ "media": m.id, "path": probed.path, "why": why }));
@@ -444,6 +453,7 @@ pub(super) fn common_tail(a: &Path, b: &Path) -> usize {
 
 pub(super) fn replace_file(
     p: &mut Project,
+    sheet_id: &SheetId,
     env: &dyn Env,
     id: &str,
     probed: ProbedMedia,
@@ -465,7 +475,7 @@ pub(super) fn replace_file(
     m.subtitles = probed.subtitles;
     m.font = probed.font;
     let file = m.path.display().to_string();
-    if let Some(why) = validate::lacking(p, id) {
+    if let Some(why) = validate::lacking(p, sheet_id, id) {
         return Err(Error::invalid(format!(
             "{file} {why}: choose another file, or remove the clip first"
         )));
@@ -489,8 +499,13 @@ pub(super) fn adopt_size(p: &mut Project, v: &VideoInfo) {
     p.settings.set_size(width, height);
 }
 
-pub(super) fn ready_retimes(env: &dyn Env, p: &Project, ids: &[ClipId]) -> Result<()> {
-    for r in ops::ai_retimes(p, ids) {
+pub(super) fn ready_retimes(
+    env: &dyn Env,
+    p: &Project,
+    sheet_id: &SheetId,
+    ids: &[ClipId],
+) -> Result<()> {
+    for r in ops::ai_retimes(p, sheet_id, ids) {
         env.interpolator(r, true)?;
     }
     Ok(())
@@ -716,35 +731,38 @@ pub(super) fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> R
 
 pub(super) fn raw_target(
     p: &Project,
+    sheet_id: &SheetId,
     clip: Option<&ClipRef>,
     playhead: Option<i64>,
 ) -> Result<ClipId> {
     match clip {
-        Some(r) => resolve_clip(p, r, playhead),
+        Some(r) => resolve_clip(p, sheet_id, r, playhead),
         None => {
             let t = playhead.ok_or_else(|| Error::usage("give `clip`: there is no playhead"))?;
-            ops::gallery::graded_clip(p, t)
+            ops::gallery::graded_clip(p, sheet_id, t)
         }
     }
 }
 
 pub(super) fn raw_targets(
     p: &Project,
+    sheet_id: &SheetId,
     clips: Option<&OneOrMany<ClipRef>>,
     playhead: Option<i64>,
 ) -> Result<Vec<ClipId>> {
     match clips {
-        Some(refs) => resolve_clips(p, &refs.to_vec(), playhead),
-        None => Ok(vec![raw_target(p, None, playhead)?]),
+        Some(refs) => resolve_clips(p, sheet_id, &refs.to_vec(), playhead),
+        None => Ok(vec![raw_target(p, sheet_id, None, playhead)?]),
     }
 }
 
-pub(super) fn clip_raw_media(
-    p: &Project,
+pub(super) fn clip_raw_media<'a>(
+    p: &'a Project,
+    sheet_id: &SheetId,
     id: ClipId,
-) -> Result<(&Clip, &Media, &vidcut_project::camera_raw::RawInfo)> {
+) -> Result<(&'a Clip, &'a Media, &'a vidcut_project::camera_raw::RawInfo)> {
     let clip = p
-        .clip(id)
+        .clip(sheet_id, id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
     if !clip.video || clip.media().is_none() {
         return Err(Error::invalid(format!(
@@ -763,8 +781,8 @@ pub(super) fn clip_raw_media(
     Ok((clip, media, info))
 }
 
-pub(super) fn raw_get_clip(p: &Project, id: ClipId) -> Result<Value> {
-    let (clip, media, info) = clip_raw_media(p, id)?;
+pub(super) fn raw_get_clip(p: &Project, sheet_id: &SheetId, id: ClipId) -> Result<Value> {
+    let (clip, media, info) = clip_raw_media(p, sheet_id, id)?;
     let resolved = vidcut_project::camera_raw::ResolvedCameraRaw::resolve(
         &p.settings.camera_raw,
         clip.camera_raw.as_ref(),
@@ -787,37 +805,39 @@ pub(super) fn raw_get_clip(p: &Project, id: ClipId) -> Result<Value> {
 
 pub(super) fn raw_set_clip(
     p: &mut Project,
+    sheet_id: &SheetId,
     id: ClipId,
     edits: &vidcut_project::camera_raw::ClipRawChange,
 ) -> Result<()> {
-    let (clip, _, info) = clip_raw_media(p, id)?;
+    let (clip, _, info) = clip_raw_media(p, sheet_id, id)?;
     let mut raw = clip.camera_raw.clone().unwrap_or_default();
     raw.change(edits, &p.settings.camera_raw, info)?;
     let (ti, ci) = p
-        .find_clip(id)
+        .find_clip(sheet_id, id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-    p.tracks_mut().clip_mut(ti, ci).camera_raw = (!raw.is_default()).then_some(raw);
+    p.tracks_mut(sheet_id).clip_mut(ti, ci).camera_raw = (!raw.is_default()).then_some(raw);
     Ok(())
 }
 
-pub(super) fn raw_reset_clip(p: &mut Project, id: ClipId) -> Result<()> {
-    let _ = clip_raw_media(p, id)?;
+pub(super) fn raw_reset_clip(p: &mut Project, sheet_id: &SheetId, id: ClipId) -> Result<()> {
+    let _ = clip_raw_media(p, sheet_id, id)?;
     let (ti, ci) = p
-        .find_clip(id)
+        .find_clip(sheet_id, id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-    p.tracks_mut().clip_mut(ti, ci).camera_raw = None;
+    p.tracks_mut(sheet_id).clip_mut(ti, ci).camera_raw = None;
     Ok(())
 }
 
 pub(super) fn raw_sidecar(
     p: &mut Project,
+    sheet_id: &SheetId,
     id: ClipId,
     action: vidcut_commands::SidecarAction,
     env: &dyn Env,
     dry_run: bool,
 ) -> Result<Value> {
     let (media_id, media_path, resolved_braw, base_braw) = {
-        let (clip, media, info) = clip_raw_media(p, id)?;
+        let (clip, media, info) = clip_raw_media(p, sheet_id, id)?;
         if info.format != vidcut_project::camera_raw::RawFormat::BlackmagicRaw {
             return Err(Error::invalid(
                 "sidecar files apply only to Blackmagic RAW clips",

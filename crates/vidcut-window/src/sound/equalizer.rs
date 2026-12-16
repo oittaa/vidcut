@@ -1,5 +1,6 @@
 use std::ops::RangeInclusive;
 use std::time::Instant;
+use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Align, Align2, FontId, Layout, Rect, Sense, Shape, Stroke, pos2, vec2};
 use serde_json::{Value, json};
@@ -279,9 +280,15 @@ fn change(from: &Equalizer, to: &Equalizer) -> Option<Value> {
 }
 
 impl Workspace {
-    pub(crate) fn equalizer_section(&mut self, ui: &mut egui::Ui, p: &Project, clips: &[ClipId]) {
+    pub(crate) fn equalizer_section(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
+        clips: &[ClipId],
+    ) {
         let stored_of = |&id: &ClipId| {
-            p.clip(id)
+            p.clip(sheet_id, id)
                 .and_then(|c| c.audio.as_ref())
                 .and_then(|a| a.equalizer.clone())
                 .unwrap_or_else(equalizer::usual)

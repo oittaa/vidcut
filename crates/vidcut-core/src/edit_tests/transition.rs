@@ -48,7 +48,12 @@ fn a_wipe_from_the_left_reads_back_as_that_wipe() {
         json!({"at": 50, "transition": wipe}),
     );
     let p = f.editor.project();
-    let t = p.track("V1").unwrap().head.transitions.first();
+    let t = p
+        .track(&p.open_sheet(), "V1")
+        .unwrap()
+        .head
+        .transitions
+        .first();
     assert_eq!(
         t.and_then(vidcut_project::transitions::kind_of),
         Some(vidcut_project::model::PictureTransition::Wipe {
@@ -72,7 +77,12 @@ fn a_red_dip_reads_back_as_that_dip() {
         json!({"at": 50, "transition": dip}),
     );
     let p = f.editor.project();
-    let t = p.track("V1").unwrap().head.transitions.first();
+    let t = p
+        .track(&p.open_sheet(), "V1")
+        .unwrap()
+        .head
+        .transitions
+        .first();
     assert_eq!(
         t.and_then(vidcut_project::transitions::kind_of),
         Some(vidcut_project::model::PictureTransition::DipToColor { color: [255, 0, 0] })
@@ -86,7 +96,7 @@ fn kinds_after_a_dissolve() -> Vec<Option<vidcut_project::model::PictureTransiti
     req(&mut f, "edit.dissolve", json!({"at": 50}));
     let p = f.editor.project();
     let mut all = Vec::new();
-    for t in p.tracks() {
+    for t in p.tracks(&p.open_sheet()) {
         all.extend(
             t.transitions
                 .iter()
@@ -115,7 +125,7 @@ fn a_centered_picture_transition_at_the_timeline_start_goes_after_it() {
     f.append("m1", 0, 50);
     let shape = lookup::transition::Shape::Length(20, model::Align::Center);
     assert_eq!(
-        vidcut_edit::ops::dissolve_sides(f.editor.project(), "V1", 0, shape),
+        vidcut_edit::ops::dissolve_sides(f.editor.project(), &f.sheet(), "V1", 0, shape),
         Some((0, 20))
     );
 }
@@ -128,7 +138,12 @@ fn one_clip_on_v2(f: &mut Fixture) {
 }
 
 fn transitions(f: &Fixture, track: &str) -> usize {
-    f.editor.project().track(track).unwrap().transitions.len()
+    f.editor
+        .project()
+        .track(&f.sheet(), track)
+        .unwrap()
+        .transitions
+        .len()
 }
 
 fn cuts(r: &Value) -> Vec<(bool, i64)> {
@@ -322,7 +337,7 @@ fn c2_compound() -> vidcut_project::model::Project {
     f.append("m1", 0, 50);
     f.append("m2", 10, 60);
     let mut p = f.editor.project().clone();
-    let inner = p.tracks().at(0).to_track();
+    let inner = p.tracks(&p.open_sheet()).at(0).to_track();
     let cid = p.alloc_compound_id();
     let (fps, drop_frame) = (p.fps(), p.counts_drop_frame());
     p.compounds.push(vidcut_project::model::Compound {
@@ -337,18 +352,21 @@ fn c2_compound() -> vidcut_project::model::Project {
         multicam: false,
         multicam_audio: Default::default(),
     });
-    p.tracks_mut().clip_mut(0, 1).source = vidcut_project::model::ClipSource::Timeline {
-        id: cid,
-        angle: None,
-    };
+    p.tracks_mut(&p.open_sheet()).clip_mut(0, 1).source =
+        vidcut_project::model::ClipSource::Timeline {
+            id: cid,
+            angle: None,
+        };
     p
 }
 
 #[test]
 fn a_compound_clips_edge_dissolves_with_its_hidden_frames() {
     let mut p = c2_compound();
+    let p_sheet = &p.open_sheet();
     let made = vidcut_edit::ops::dissolve(
         &mut p,
+        p_sheet,
         "V1",
         50,
         lookup::transition::Shape::Length(25, model::Align::Center),
@@ -407,7 +425,13 @@ fn a_dissolve_request_can_make_a_left_wipe() {
         json!({"at": 50, "transition": {"type": "wipe", "angle": 90}}),
     );
     let p = f.editor.project();
-    let t = p.track("V1").unwrap().head.transitions.first().unwrap();
+    let t = p
+        .track(&p.open_sheet(), "V1")
+        .unwrap()
+        .head
+        .transitions
+        .first()
+        .unwrap();
     assert_eq!(
         vidcut_project::transitions::wipe_of(t).map(|w| w.angle),
         Some(90)
@@ -422,7 +446,7 @@ fn a_transition_request_turns_a_dissolve_into_a_left_wipe() {
     req(&mut f, "edit.dissolve", json!({"at": 50, "sound": false}));
     let (before, after) = {
         let p = f.editor.project();
-        let t = &p.track("V1").unwrap().transitions[0];
+        let t = &p.track(&p.open_sheet(), "V1").unwrap().transitions[0];
         (t.before, t.after)
     };
     req(
@@ -431,7 +455,7 @@ fn a_transition_request_turns_a_dissolve_into_a_left_wipe() {
         json!({"at": 50, "transition": {"type": "wipe", "angle": 90}}),
     );
     let p = f.editor.project();
-    let t = &p.track("V1").unwrap().transitions[0];
+    let t = &p.track(&p.open_sheet(), "V1").unwrap().transitions[0];
     assert_eq!(
         (
             t.before,
@@ -454,7 +478,7 @@ fn a_transition_request_turns_a_wipe_into_a_dissolve() {
     );
     let (before, after) = {
         let p = f.editor.project();
-        let t = &p.track("V1").unwrap().transitions[0];
+        let t = &p.track(&p.open_sheet(), "V1").unwrap().transitions[0];
         (t.before, t.after)
     };
     req(
@@ -463,7 +487,7 @@ fn a_transition_request_turns_a_wipe_into_a_dissolve() {
         json!({"at": 50, "transition": {"type": "dissolve"}}),
     );
     let p = f.editor.project();
-    let t = &p.track("V1").unwrap().transitions[0];
+    let t = &p.track(&p.open_sheet(), "V1").unwrap().transitions[0];
     assert_eq!(
         (
             t.before,
@@ -484,7 +508,12 @@ fn a_sound_dissolve_at_an_l_cut_has_the_frames_of_the_moved_sound() {
     f.ok(serde_json::json!({"method": "edit.audio_roll", "params": roll}));
     let at = serde_json::json!({"at": "60f", "picture": false});
     f.ok(serde_json::json!({"method": "edit.dissolve", "params": at}));
-    let t = &f.editor.project().track("A1").unwrap().transitions;
+    let t = &f
+        .editor
+        .project()
+        .track(&f.sheet(), "A1")
+        .unwrap()
+        .transitions;
     assert_eq!((t.len(), t[0].before, t[0].after), (1, 10, 0));
 }
 
@@ -506,8 +535,13 @@ fn an_audio_dissolve_puts_the_chosen_cross_fade_on_an_audio_track() {
     );
     assert_eq!(made(&r), [(true, 50, 10, 12)]);
     let p = f.editor.project();
-    assert!(p.track("V1").unwrap().transitions.is_empty());
-    let t = &p.track("A1").unwrap().transitions[0];
+    assert!(
+        p.track(&p.open_sheet(), "V1")
+            .unwrap()
+            .transitions
+            .is_empty()
+    );
+    let t = &p.track(&p.open_sheet(), "A1").unwrap().transitions[0];
     assert_eq!(
         vidcut_project::transitions::audio_kind_of(t),
         Some(vidcut_project::model::AudioTransition::cross_fade(
@@ -527,7 +561,12 @@ fn edit_transition_changes_an_audio_cross_fade_and_keeps_its_length() {
         json!({"at": 50, "track": "A1", "picture": false, "sound": true}),
     );
     let (before, after) = {
-        let t = &f.editor.project().track("A1").unwrap().transitions[0];
+        let t = &f
+            .editor
+            .project()
+            .track(&f.sheet(), "A1")
+            .unwrap()
+            .transitions[0];
         (t.before, t.after)
     };
     req(
@@ -543,7 +582,12 @@ fn edit_transition_changes_an_audio_cross_fade_and_keeps_its_length() {
             }
         }),
     );
-    let t = &f.editor.project().track("A1").unwrap().transitions[0];
+    let t = &f
+        .editor
+        .project()
+        .track(&f.sheet(), "A1")
+        .unwrap()
+        .transitions[0];
     assert_eq!((t.before, t.after), (before, after));
     assert_eq!(
         vidcut_project::transitions::cross_fade_curves(t),
@@ -610,7 +654,12 @@ fn resizing_or_realigning_paired_video_transition_preserves_custom_audio_cross_f
             "transition": {"type": "dissolve"}
         }),
     );
-    let a1 = &f.editor.project().track("A1").unwrap().transitions[0];
+    let a1 = &f
+        .editor
+        .project()
+        .track(&f.sheet(), "A1")
+        .unwrap()
+        .transitions[0];
     assert_eq!((a1.before, a1.after), (8, 8));
     assert_eq!(
         vidcut_project::transitions::cross_fade_curves(a1),
@@ -631,7 +680,12 @@ fn resizing_or_realigning_paired_video_transition_preserves_custom_audio_cross_f
             "transition": {"type": "dissolve"}
         }),
     );
-    let a1 = &f.editor.project().track("A1").unwrap().transitions[0];
+    let a1 = &f
+        .editor
+        .project()
+        .track(&f.sheet(), "A1")
+        .unwrap()
+        .transitions[0];
     assert_eq!((a1.before, a1.after), (0, 10));
     assert_eq!(
         vidcut_project::transitions::cross_fade_curves(a1),
@@ -670,8 +724,18 @@ fn locked_tracks_refuse_transition_edits_and_paired_dissolve_skips_locked_audio(
         "edit.dissolve",
         json!({"at": 50, "track": "V1", "length": "8f", "sound": true}),
     );
-    let v1 = &f.editor.project().track("V1").unwrap().transitions[0];
-    let a1 = &f.editor.project().track("A1").unwrap().transitions[0];
+    let v1 = &f
+        .editor
+        .project()
+        .track(&f.sheet(), "V1")
+        .unwrap()
+        .transitions[0];
+    let a1 = &f
+        .editor
+        .project()
+        .track(&f.sheet(), "A1")
+        .unwrap()
+        .transitions[0];
     assert_eq!((v1.before, v1.after), (4, 4));
     assert_eq!((a1.before, a1.after), (6, 6));
 }

@@ -1,3 +1,4 @@
+use crate::model::SheetId;
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
@@ -98,16 +99,16 @@ impl Duck {
     }
 }
 
-pub fn other_tracks(p: &Project, target: &str) -> Vec<String> {
-    p.tracks()
+pub fn other_tracks(p: &Project, sheet_id: &SheetId, target: &str) -> Vec<String> {
+    p.tracks(sheet_id)
         .iter()
         .filter(|t| t.id != target && t.has_sound())
         .map(|t| t.id.clone())
         .collect()
 }
 
-fn default_sources(p: &Project, target: &str) -> Vec<String> {
-    match other_tracks(p, target) {
+fn default_sources(p: &Project, sheet_id: &SheetId, target: &str) -> Vec<String> {
+    match other_tracks(p, sheet_id, target) {
         one if one.len() == 1 => one,
         _ => Vec::new(),
     }
@@ -125,9 +126,9 @@ pub fn limited(name: &str, v: f64, range: RangeInclusive<f64>) -> Result<f64> {
     }
 }
 
-pub fn patched(p: &Project, target: &str, set: &DuckSet) -> Result<Duck> {
+pub fn patched(p: &Project, sheet_id: &SheetId, target: &str, set: &DuckSet) -> Result<Duck> {
     let t = p
-        .track(target)
+        .track(sheet_id, target)
         .ok_or_else(|| Error::not_found(format!("no track {target}")))?;
     if set.all_other_tracks && set.sources.is_some() {
         return Err(Error::invalid(
@@ -137,13 +138,13 @@ pub fn patched(p: &Project, target: &str, set: &DuckSet) -> Result<Duck> {
     let mut d = match &t.duck {
         Some(d) => d.clone(),
         None if set.sources.is_some() || set.all_other_tracks => Duck::new(Vec::new()),
-        None => Duck::new(default_sources(p, target)),
+        None => Duck::new(default_sources(p, sheet_id, target)),
     };
     if let Some(on) = set.on {
         d.on = on;
     }
     if set.all_other_tracks {
-        d.sources = other_tracks(p, target);
+        d.sources = other_tracks(p, sheet_id, target);
     }
     if let Some(sources) = &set.sources {
         d.sources = Vec::new();
@@ -174,16 +175,16 @@ pub fn patched(p: &Project, target: &str, set: &DuckSet) -> Result<Duck> {
     if let Some(v) = set.threshold_db {
         d.threshold_db = unless_usual(limited("threshold_db", v, THRESHOLD)?, THRESHOLD_DB);
     }
-    checked(p, target, &d)?;
+    checked(p, sheet_id, target, &d)?;
     Ok(d)
 }
 
-pub fn checked(p: &Project, target: &str, d: &Duck) -> Result<()> {
+pub fn checked(p: &Project, sheet_id: &SheetId, target: &str, d: &Duck) -> Result<()> {
     for (i, s) in d.sources.iter().enumerate() {
         if s == target {
             return Err(Error::invalid(format!("{target} can't duck under itself")));
         }
-        match p.track(s) {
+        match p.track(sheet_id, s) {
             None => {
                 return Err(Error::not_found(format!(
                     "no track {s} to duck {target} under"
@@ -222,8 +223,8 @@ pub fn checked(p: &Project, target: &str, d: &Duck) -> Result<()> {
     Ok(())
 }
 
-pub fn renamed(p: &mut Project, names: &HashMap<String, String>) {
-    for t in p.tracks_mut().heads_mut() {
+pub fn renamed(p: &mut Project, sheet_id: &SheetId, names: &HashMap<String, String>) {
+    for t in p.tracks_mut(sheet_id).heads_mut() {
         if let Some(d) = t.duck.as_mut() {
             d.sources = d
                 .sources
@@ -234,9 +235,9 @@ pub fn renamed(p: &mut Project, names: &HashMap<String, String>) {
     }
 }
 
-pub fn tidy(p: &mut Project) {
-    let ids: Vec<String> = p.tracks().iter().map(|t| t.id.clone()).collect();
-    for t in p.tracks_mut().heads_mut() {
+pub fn tidy(p: &mut Project, sheet_id: &SheetId) {
+    let ids: Vec<String> = p.tracks(sheet_id).iter().map(|t| t.id.clone()).collect();
+    for t in p.tracks_mut(sheet_id).heads_mut() {
         let id = t.id.clone();
         if let Some(d) = t.duck.as_mut() {
             let mut kept: Vec<String> = Vec::new();
@@ -248,15 +249,15 @@ pub fn tidy(p: &mut Project) {
             d.sources = kept;
         }
     }
-    for i in 0..p.tracks().len() {
+    for i in 0..p.tracks(sheet_id).len() {
         let bad = p
-            .tracks()
+            .tracks(sheet_id)
             .at(i)
             .duck
             .as_ref()
-            .is_some_and(|d| checked(p, &p.tracks().at(i).id, d).is_err());
+            .is_some_and(|d| checked(p, sheet_id, &p.tracks(sheet_id).at(i).id, d).is_err());
         if bad {
-            p.tracks_mut().head_mut(i).duck = None;
+            p.tracks_mut(sheet_id).head_mut(i).duck = None;
         }
     }
 }

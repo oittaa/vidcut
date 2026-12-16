@@ -6,6 +6,7 @@ use vidcut_commands::{
     SMART_SWITCH_DELAY_RANGE, SMART_SWITCH_MIN_DURATION_RANGE, SmartSwitchFrequency,
     SmartSwitchQuality, SmartSwitchSettings, SmartSwitchTracks, ViewerMode,
 };
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     AngleStep, AngleTracks, Clip, ClipId, FindModel, MulticamGrid, Project, Subject, TrackKind,
 };
@@ -120,23 +121,25 @@ impl Workspace {
         self.snap.player(PlayerId::Timeline).position
     }
 
-    fn angles_here(&self) -> u32 {
+    fn angles_here(&self, sheet_id: &SheetId) -> u32 {
         self.project()
-            .and_then(|p| multicam_at(p, self.timeline_at()).and_then(|c| angle_count(p, c)))
+            .and_then(|p| {
+                multicam_at(p, sheet_id, self.timeline_at()).and_then(|c| angle_count(p, c))
+            })
             .unwrap_or(0)
     }
 
-    fn switch_angles(&self) -> u32 {
+    fn switch_angles(&self, sheet_id: &SheetId) -> u32 {
         let selected = self.project().and_then(|p| {
             (self.snap.selection.clips.iter())
-                .filter_map(|&id| p.clip(id).and_then(|c| angle_count(p, c)))
+                .filter_map(|&id| p.clip(sheet_id, id).and_then(|c| angle_count(p, c)))
                 .min()
         });
-        selected.unwrap_or_else(|| self.angles_here())
+        selected.unwrap_or_else(|| self.angles_here(sheet_id))
     }
 
-    fn cut_to_angle(&self, angle: u32) {
-        if angle > self.angles_here() {
+    fn cut_to_angle(&self, sheet_id: &SheetId, angle: u32) {
+        if angle > self.angles_here(sheet_id) {
             return;
         }
         let params = json!({
@@ -147,12 +150,15 @@ impl Workspace {
         self.send("multicam.cut", params);
     }
 
-    fn switch_angle(&self, angle: Value, selected: bool) {
+    fn switch_angle(&self, sheet_id: &SheetId, angle: Value, selected: bool) {
         let clips: Vec<ClipId> = match selected {
             true => self.project().map_or_else(Vec::new, |p| {
                 (self.snap.selection.clips.iter())
                     .copied()
-                    .filter(|&id| p.clip(id).is_some_and(|c| angle_count(p, c).is_some()))
+                    .filter(|&id| {
+                        p.clip(sheet_id, id)
+                            .is_some_and(|c| angle_count(p, c).is_some())
+                    })
                     .collect()
             }),
             false => Vec::new(),
@@ -160,7 +166,7 @@ impl Workspace {
         let mut params = json!({ "angle": angle, "tracks": self.snap.angle_tracks });
         if !clips.is_empty() {
             params["clips"] = json!(clips);
-        } else if self.angles_here() > 0 {
+        } else if self.angles_here(sheet_id) > 0 {
             params["at"] = json!(format!("{}f", self.timeline_at()));
         } else {
             return;
@@ -176,16 +182,16 @@ impl Workspace {
         self.snap.multicam && self.snap.viewer == ViewerMode::Timeline && self.two_viewers()
     }
 
-    pub(crate) fn multicam_view(&mut self, ui: &mut egui::Ui, area: Rect) {
-        self.angle_grid(ui, area, false);
+    pub(crate) fn multicam_view(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, area: Rect) {
+        self.angle_grid(sheet_id, ui, area, false);
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            let can = self.angles_here() >= 2;
+            let can = self.angles_here(sheet_id) >= 2;
             if ui
                 .add_enabled(can, egui::Button::new("SmartSwitch"))
                 .clicked()
             {
-                self.open_smart_switch(Vec::new());
+                self.open_smart_switch(sheet_id, Vec::new());
             }
             dialog::switch(ui, |ui| {
                 for (tracks, label) in ANGLE_TRACKS {
@@ -196,14 +202,14 @@ impl Workspace {
                 }
             });
         });
-        self.transport(ui, PlayerId::Timeline, None);
+        self.transport(sheet_id, ui, PlayerId::Timeline, None);
     }
 
-    pub(crate) fn multicam_source(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn multicam_source(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         self.viewer.want_one();
         let at = self.timeline_at();
         let header = self.project().and_then(|p| {
-            let c = multicam_at(p, at)?;
+            let c = multicam_at(p, sheet_id, at)?;
             let k = p.clip_played(c)?;
             let angle = (c
                 .angle()
@@ -234,17 +240,17 @@ impl Workspace {
                 });
             });
         });
-        let pages = self.snap.multicam_grid.pages(self.angles_here()) > 1;
+        let pages = self.snap.multicam_grid.pages(self.angles_here(sheet_id)) > 1;
         let below = if pages { 64.0 } else { 34.0 };
         let avail = ui.available_rect_before_wrap();
         let bottom = (avail.max.y - below).max(avail.min.y);
         let area = Rect::from_min_max(avail.min, egui::pos2(avail.max.x, bottom));
-        self.angle_grid(ui, area, true);
+        self.angle_grid(sheet_id, ui, area, true);
         ui.add_space(4.0);
-        self.angle_controls(ui);
+        self.angle_controls(sheet_id, ui);
     }
 
-    fn angle_grid(&mut self, ui: &mut egui::Ui, area: Rect, paged: bool) {
+    fn angle_grid(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, area: Rect, paged: bool) {
         let Some(p) = self.shown_project() else {
             return;
         };
@@ -255,7 +261,7 @@ impl Workspace {
         let player = self.snap.player(PlayerId::Timeline).clone();
         let speed = if player.playing { player.speed } else { 0.0 };
         let grid = self.snap.multicam_grid;
-        let all = multicam_at(&p, player.position)
+        let all = multicam_at(&p, sheet_id, player.position)
             .map(|c| angle_cells(&p, c, player.position))
             .unwrap_or_default();
         let angles = all.len() as u32;
@@ -283,8 +289,8 @@ impl Workspace {
         {
             let angle = n as u32;
             match ui.input(|x| x.modifiers.alt) {
-                true => self.switch_angle(json!(angle), false),
-                false => self.cut_to_angle(angle),
+                true => self.switch_angle(sheet_id, json!(angle), false),
+                false => self.cut_to_angle(sheet_id, angle),
             }
         }
     }
@@ -293,8 +299,8 @@ impl Workspace {
         (self.snap.multicam_page).clamp(1, self.snap.multicam_grid.pages(angles))
     }
 
-    fn angle_controls(&mut self, ui: &mut egui::Ui) {
-        let angles = self.angles_here();
+    fn angle_controls(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let angles = self.angles_here(sheet_id);
         let pages = self.snap.multicam_grid.pages(angles);
         let page = self.page_shown(angles);
         if pages > 1 {
@@ -332,7 +338,7 @@ impl Workspace {
                 .add_enabled(angles >= 2, egui::Button::new("SmartSwitch"))
                 .clicked()
             {
-                self.open_smart_switch(Vec::new());
+                self.open_smart_switch(sheet_id, Vec::new());
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let grid = self.snap.multicam_grid;
@@ -360,9 +366,9 @@ impl Workspace {
         });
     }
 
-    pub(crate) fn multicam_clip_menu(&mut self, ui: &mut egui::Ui) {
-        let count = self.angles_here();
-        let switch_count = self.switch_angles();
+    pub(crate) fn multicam_clip_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
+        let count = self.angles_here(sheet_id);
+        let switch_count = self.switch_angles(sheet_id);
         let bindings = self.snap.bindings.clone();
         ui.menu_button("Multicam Cut", |ui| {
             for (n, action) in (1..=MENU_ANGLES).zip(CUTS) {
@@ -370,7 +376,7 @@ impl Workspace {
                 let item = egui::Button::new(label)
                     .shortcut_text(bindings.first(action).unwrap_or_default());
                 if ui.add_enabled(n <= count, item).clicked() {
-                    self.cut_to_angle(n);
+                    self.cut_to_angle(sheet_id, n);
                     ui.close();
                 }
             }
@@ -381,16 +387,16 @@ impl Workspace {
                 let item = egui::Button::new(label)
                     .shortcut_text(bindings.first(action).unwrap_or_default());
                 if ui.add_enabled(n <= switch_count, item).clicked() {
-                    self.switch_angle(json!(n), true);
+                    self.switch_angle(sheet_id, json!(n), true);
                     ui.close();
                 }
             }
         });
     }
 
-    pub(crate) fn edit_multicam_menu(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn edit_multicam_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         let bindings = self.snap.bindings.clone();
-        let here = self.angles_here() > 0;
+        let here = self.angles_here(sheet_id) > 0;
         ui.menu_button("Multicam", |ui| {
             for (label, action, step) in [
                 ("Previous Angle", Action::PreviousAngle, AngleStep::Previous),
@@ -399,12 +405,12 @@ impl Workspace {
                 let item = egui::Button::new(label)
                     .shortcut_text(bindings.first(action).unwrap_or_default());
                 if ui.add_enabled(here, item).clicked() {
-                    self.switch_angle(json!(step), false);
+                    self.switch_angle(sheet_id, json!(step), false);
                     ui.close();
                 }
             }
             ui.separator();
-            let angles = self.angles_here();
+            let angles = self.angles_here(sheet_id);
             let pages = self.snap.multicam_grid.pages(angles);
             let page = self.page_shown(angles);
             let paged = self.multicam_in_source();
@@ -444,7 +450,7 @@ impl Workspace {
                 }
             }
             ui.separator();
-            let switch_angles = self.switch_angles();
+            let switch_angles = self.switch_angles(sheet_id);
             if ui
                 .add_enabled(switch_angles >= 2, egui::Button::new("SmartSwitch\u{2026}"))
                 .clicked()
@@ -455,16 +461,19 @@ impl Workspace {
                         .clips
                         .iter()
                         .copied()
-                        .filter(|&id| p.clip(id).is_some_and(|c| angle_count(p, c).is_some()))
+                        .filter(|&id| {
+                            p.clip(sheet_id, id)
+                                .is_some_and(|c| angle_count(p, c).is_some())
+                        })
                         .collect()
                 });
-                self.open_smart_switch(selected);
+                self.open_smart_switch(sheet_id, selected);
                 ui.close();
             }
         });
     }
 
-    pub(super) fn clip_angle_menu(&mut self, ui: &mut egui::Ui, c: &Clip) {
+    pub(super) fn clip_angle_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, c: &Clip) {
         let Some(p) = self.project_shared() else {
             return;
         };
@@ -487,20 +496,20 @@ impl Workspace {
             }
         });
         if names.len() >= 2 && ui.button("Multicam SmartSwitch\u{2026}").clicked() {
-            self.open_smart_switch(vec![c.id]);
+            self.open_smart_switch(sheet_id, vec![c.id]);
             ui.close();
         }
     }
 
-    pub(super) fn open_smart_switch(&mut self, clips: Vec<ClipId>) {
+    pub(super) fn open_smart_switch(&mut self, sheet_id: &SheetId, clips: Vec<ClipId>) {
         let at = self.timeline_at();
         let angles = self
             .project()
             .and_then(|p| {
                 let c = clips
                     .first()
-                    .and_then(|&id| p.clip(id))
-                    .or_else(|| multicam_at(p, at))?;
+                    .and_then(|&id| p.clip(sheet_id, id))
+                    .or_else(|| multicam_at(p, sheet_id, at))?;
                 Some(angle_names(p, c))
             })
             .unwrap_or_default();
@@ -664,16 +673,16 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn multicam_keys(&mut self, fired: &Fired) {
+    pub(crate) fn multicam_keys(&mut self, sheet_id: &SheetId, fired: &Fired) {
         if self.snap.project.is_none() {
             return;
         }
         for (n, (cut, switch)) in (1..=MENU_ANGLES).zip(CUTS.into_iter().zip(SWITCHES)) {
             if fired.pressed(cut) && self.snap.multicam {
-                self.cut_to_angle(n);
+                self.cut_to_angle(sheet_id, n);
             }
-            if fired.pressed(switch) && n <= self.switch_angles() {
-                self.switch_angle(json!(n), true);
+            if fired.pressed(switch) && n <= self.switch_angles(sheet_id) {
+                self.switch_angle(sheet_id, json!(n), true);
             }
         }
         for (action, step) in [
@@ -681,7 +690,7 @@ impl Workspace {
             (Action::NextAngle, AngleStep::Next),
         ] {
             if fired.pressed(action) {
-                self.switch_angle(json!(step), false);
+                self.switch_angle(sheet_id, json!(step), false);
             }
         }
         for ((tracks, _), action) in ANGLE_TRACKS.into_iter().zip([

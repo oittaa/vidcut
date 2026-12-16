@@ -1,3 +1,4 @@
+use crate::model::SheetId;
 use crate::model::{Clip, ClipId, Project, Tracker};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,9 +21,9 @@ pub fn trackers(c: &Clip) -> impl Iterator<Item = (&str, &Tracker)> {
     nodes.filter_map(|n| Some((n.name.as_str(), n.tool.tracker()?)))
 }
 
-pub fn available_paths(p: &Project) -> Vec<PathOption> {
+pub fn available_paths(p: &Project, sheet_id: &SheetId) -> Vec<PathOption> {
     let mut out = Vec::new();
-    for track in p.tracks() {
+    for track in p.tracks(sheet_id) {
         for c in &track.clips {
             for (node, t) in trackers(c) {
                 for (i, pat) in t.patterns.iter().enumerate() {

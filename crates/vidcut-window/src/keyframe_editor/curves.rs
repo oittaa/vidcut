@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use vidcut_commands::{KeyframeFilter, LoopType, StepType};
 use vidcut_project::keyframes::{is_repeated, value_mapped, value_paired};
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{Ease, Handle, KeyParam, KeyStep, Keyframe, Project, Speed};
 
 use super::lanes::{
@@ -115,6 +116,7 @@ pub(super) fn reset_ui_item(ui: &mut egui::Ui, editor: &mut Editor) {
 }
 
 pub(super) fn tray_display_menu(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     editor: &mut Editor,
     p: &Arc<Project>,
@@ -124,7 +126,7 @@ pub(super) fn tray_display_menu(
         ui,
         &mut editor.tray_filter,
         &mut editor.picked_params,
-        tray.menu(p),
+        tray.menu(sheet_id, p),
     );
     ui.separator();
     if ui.button("Expand All Parameters").clicked() {
@@ -132,7 +134,7 @@ pub(super) fn tray_display_menu(
         ui.close();
     }
     if ui.button("Collapse All Parameters").clicked() {
-        editor.closed = tray.groups(p);
+        editor.closed = tray.groups(sheet_id, p);
         ui.close();
     }
     ui.separator();

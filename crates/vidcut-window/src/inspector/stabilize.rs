@@ -1,5 +1,6 @@
 use eframe::egui::{self, Align, Layout};
 use serde_json::{Map, Value, json};
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{ClipId, Project, Stabilization, StabilizeMode, Stabilizing};
 
 use crate::dialog;
@@ -17,18 +18,18 @@ pub(super) struct Drag {
     value: f64,
 }
 
-fn of(p: &Project, id: ClipId) -> Stabilization {
-    let c = p.clip(id);
+fn of(p: &Project, sheet_id: &SheetId, id: ClipId) -> Stabilization {
+    let c = p.clip(sheet_id, id);
     let picture = c.and_then(|c| c.picture.as_ref());
     picture
         .and_then(|x| x.stabilization.clone())
         .unwrap_or_default()
 }
 
-fn takes(p: &Project, id: ClipId) -> bool {
-    p.find_clip(id).is_some_and(|(ti, ci)| {
-        let c = p.tracks().at(ti).clips.at(ci);
-        lookup::picture::steadies(p, ti, c).is_ok()
+fn takes(p: &Project, sheet_id: &SheetId, id: ClipId) -> bool {
+    p.find_clip(sheet_id, id).is_some_and(|(ti, ci)| {
+        let c = p.tracks(sheet_id).at(ti).clips.at(ci);
+        lookup::picture::steadies(p, sheet_id, ti, c).is_ok()
     })
 }
 
@@ -131,14 +132,24 @@ fn rows(
 }
 
 impl Workspace {
-    pub(super) fn stabilization_section(&mut self, ui: &mut egui::Ui, p: &Project, ids: &[ClipId]) {
-        let clips: Vec<ClipId> = ids.iter().copied().filter(|&id| takes(p, id)).collect();
-        let Some(first) = clips.first().map(|&id| of(p, id)) else {
+    pub(super) fn stabilization_section(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
+        ids: &[ClipId],
+    ) {
+        let clips: Vec<ClipId> = ids
+            .iter()
+            .copied()
+            .filter(|&id| takes(p, sheet_id, id))
+            .collect();
+        let Some(first) = clips.first().map(|&id| of(p, sheet_id, id)) else {
             return;
         };
         let running = (self.snap.jobs.iter()).any(|j| j.unfinished() && j.kind == "stabilize");
-        let ready = clips.iter().all(|&id| of(p, id).ready());
-        let set = clips.iter().any(|&id| !of(p, id).is_usual());
+        let ready = clips.iter().all(|&id| of(p, sheet_id, id).ready());
+        let set = clips.iter().any(|&id| !of(p, sheet_id, id).is_usual());
         let drag = &mut self.inspector.steady;
         let mut put = Map::new();
         let mut go = false;
@@ -171,7 +182,7 @@ impl Workspace {
             );
         }
         if go {
-            for id in clips.iter().filter(|&&id| !of(p, id).ready()) {
+            for id in clips.iter().filter(|&&id| !of(p, sheet_id, id).ready()) {
                 self.send("picture.stabilize", json!({ "clip": id }));
             }
         }

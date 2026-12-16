@@ -37,6 +37,7 @@ use vidcut_commands::{
     Client, ClientKind, Envelope, ExportCommand, Request, Response, TimecodeDisplay, ViewerFrame,
     ViewerMode,
 };
+use vidcut_project::model::SheetId;
 use vidcut_project::sources::Sources;
 use vidcut_project::threads::Work;
 pub use window::for_window;
@@ -232,6 +233,10 @@ const SOURCE: PlayerId = PlayerId::Source;
 const TIMELINE: PlayerId = PlayerId::Timeline;
 
 impl Live {
+    fn sheet(&self) -> SheetId {
+        (self.project.as_ref()).map_or(SheetId::Draft, |o| o.project().open_sheet())
+    }
+
     pub(super) fn run(&mut self, shared: &Mutex<Arc<Snapshot>>) {
         loop {
             let wake = self.tick(Instant::now());
@@ -1233,6 +1238,7 @@ impl Live {
         expected: Option<PathBuf>,
         reply: Option<Reply>,
     ) {
+        let sheet_id = &self.sheet();
         let mut envelope = envelope.normalized();
         if envelope.client.is_none() {
             let kind = match origin {
@@ -1254,7 +1260,7 @@ impl Live {
         let said = envelope
             .request
             .is_mutation()
-            .then(|| vidcut_core::describe::describe(&method, &params, before));
+            .then(|| vidcut_core::describe::describe(sheet_id, &method, &params, before));
         let job = Job {
             started: std::time::Instant::now(),
             method,

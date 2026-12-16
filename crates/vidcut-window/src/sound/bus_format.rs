@@ -1,5 +1,6 @@
 use eframe::egui::{self, CornerRadius, RichText, Sense, vec2};
 use serde_json::{Value, json};
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     BUS_CHANNELS_MOST, BUSES_MOST, Bus, FIRST_BUS, Project, TrackFormat, TrackView,
 };
@@ -104,12 +105,12 @@ fn select_bus_row(
     *anchor = Some(clicked.to_string());
 }
 
-fn bus_in_use(p: &Project, id: &str) -> bool {
+fn bus_in_use(p: &Project, sheet_id: &SheetId, id: &str) -> bool {
     if p.timeline().and_then(|t| t.monitor.as_deref()) == Some(id) {
         return true;
     }
     if p.compound_path.is_empty()
-        && p.tracks()
+        && p.tracks(sheet_id)
             .iter()
             .filter(|t| t.kind == vidcut_project::model::TrackKind::Audio)
             .any(|t| {
@@ -211,11 +212,12 @@ impl Workspace {
         &self,
         ui: &mut egui::Ui,
         p: &vidcut_project::model::Project,
+        sheet_id: &SheetId,
     ) -> egui::Response {
         let buses = p.buses();
-        let mon_track = p.monitor_track();
+        let mon_track = p.monitor_track(sheet_id);
         let tracks: Vec<TrackView<'_>> = if p.compound_path.is_empty() {
-            p.tracks()
+            p.tracks(sheet_id)
                 .iter()
                 .filter(|t| t.kind == vidcut_project::model::TrackKind::Audio && t.monitor)
                 .collect()
@@ -226,7 +228,7 @@ impl Workspace {
         let current_id = mon_track
             .map(str::to_string)
             .unwrap_or_else(|| buses.get(now_bus).map(Bus::id).unwrap_or_default());
-        let label = match mon_track.and_then(|id| p.track(id)) {
+        let label = match mon_track.and_then(|id| p.track(sheet_id, id)) {
             Some(t) => match &t.name {
                 Some(n) if !n.is_empty() => format!("{} {n}", t.id),
                 _ => t.id.clone(),
@@ -277,7 +279,7 @@ impl Workspace {
         r.response
     }
 
-    pub(crate) fn audio_menu(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn audio_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         let can = self.project().is_some_and(|p| p.compound_path.is_empty());
         if ui
             .add_enabled(can, egui::Button::new("Bus Format…"))
@@ -300,7 +302,7 @@ impl Workspace {
             let _ = self.open_vca_assign();
             ui.close();
         }
-        ui.menu_button("Automation", |ui| self.automation_edit_menu(ui));
+        ui.menu_button("Automation", |ui| self.automation_edit_menu(sheet_id, ui));
     }
 
     pub(crate) fn open_bus_format(&mut self) {
@@ -309,7 +311,7 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn bus_format_window(&mut self, ctx: &egui::Context) {
+    pub(crate) fn bus_format_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let Some(mut d) = self.sound.mixer.bus_format.take() else {
             return;
         };
@@ -419,7 +421,7 @@ impl Workspace {
                         .collect();
                     let in_use = project
                         .as_deref()
-                        .is_some_and(|p| targets.iter().any(|id| bus_in_use(p, id)));
+                        .is_some_and(|p| targets.iter().any(|id| bus_in_use(p, sheet_id, id)));
                     if in_use {
                         d.confirm_remove = Some(targets);
                     } else if let Some(cmd) = remove_command(&targets) {
@@ -543,11 +545,12 @@ mod tests {
     fn bus_in_use_checks_outputs_sends_sidechain_and_monitor() {
         let mut p = Project::new(vidcut_project::model::Settings::default());
         bridge::given(&mut p, json!([{ "method": "timeline.new", "params": {} }]));
-        if p.track("A1").is_none() {
-            p.tracks_mut().push(vidcut_project::model::Track::new(
-                "A1",
-                vidcut_project::model::TrackKind::Audio,
-            ));
+        if p.track(&p.open_sheet(), "A1").is_none() {
+            p.tracks_mut(&p.open_sheet())
+                .push(vidcut_project::model::Track::new(
+                    "A1",
+                    vidcut_project::model::TrackKind::Audio,
+                ));
         }
         bridge::given(
             &mut p,
@@ -557,9 +560,9 @@ mod tests {
                 { "method": "bus.add", "params": { "name": "Cue" } },
             ]),
         );
-        assert!(!bus_in_use(&p, "B2"));
-        assert!(!bus_in_use(&p, "B3"));
-        assert!(!bus_in_use(&p, "B4"));
+        assert!(!bus_in_use(&p, &p.open_sheet(), "B2"));
+        assert!(!bus_in_use(&p, &p.open_sheet(), "B3"));
+        assert!(!bus_in_use(&p, &p.open_sheet(), "B4"));
 
         bridge::given(
             &mut p,
@@ -567,7 +570,7 @@ mod tests {
                 { "method": "send.add", "params": { "track": "A1", "bus": "B2" } },
             ]),
         );
-        assert!(bus_in_use(&p, "B2"));
+        assert!(bus_in_use(&p, &p.open_sheet(), "B2"));
 
         bridge::given(
             &mut p,
@@ -575,10 +578,10 @@ mod tests {
                 { "method": "bus.set", "params": { "bus": "B2", "outputs": ["B3"] } },
             ]),
         );
-        assert!(bus_in_use(&p, "B3"));
+        assert!(bus_in_use(&p, &p.open_sheet(), "B3"));
 
         p.timeline_mut().unwrap().monitor = Some("B4".into());
-        assert!(bus_in_use(&p, "B4"));
+        assert!(bus_in_use(&p, &p.open_sheet(), "B4"));
     }
 
     #[test]

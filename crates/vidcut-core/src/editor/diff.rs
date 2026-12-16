@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use vidcut_project::model::SheetId;
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -14,7 +15,7 @@ use vidcut_project::shared::{Shared, SharedVec};
 
 use super::*;
 
-pub fn moved_to(request: &Request, result: &Value, p: &Project) -> Option<i64> {
+pub fn moved_to(request: &Request, result: &Value, p: &Project, sheet_id: &SheetId) -> Option<i64> {
     let moves = match request {
         Request::Subtitles(SubtitlesCommand::SubtitlesImport { .. })
         | Request::Edit(
@@ -53,29 +54,29 @@ pub fn moved_to(request: &Request, result: &Value, p: &Project) -> Option<i64> {
     };
     placed
         .into_iter()
-        .filter_map(|id| p.any_clip(id))
+        .filter_map(|id| p.any_clip(sheet_id, id))
         .map(vidcut_project::model::Clip::end)
         .max()
 }
 
-pub(super) fn what(p: &Project, path: &[String]) -> String {
+pub(super) fn what(p: &Project, sheet_id: &SheetId, path: &[String]) -> String {
     for part in path.iter().rev() {
-        if let Some(c) = part.parse().ok().and_then(|id| p.clip(id)) {
+        if let Some(c) = part.parse().ok().and_then(|id| p.clip(sheet_id, id)) {
             return p.clip_name(c).unwrap_or_else(|| part.clone());
         }
         if let Some(m) = p.media(part) {
             return m.name.clone();
         }
-        if p.markers().iter().any(|k| &k.id == part) || p.track(part).is_some() {
+        if p.markers(sheet_id).iter().any(|k| &k.id == part) || p.track(sheet_id, part).is_some() {
             return part.clone();
         }
-        if let Some(c) = p.cue(part) {
+        if let Some(c) = p.cue(sheet_id, part) {
             return format!(
                 "\"{}\"",
                 vidcut_project::cue_text::plain(&c.text).replace('\n', " ")
             );
         }
-        if let Some(t) = p.subtitle_track(part) {
+        if let Some(t) = p.subtitle_track(sheet_id, part) {
             return t.display_name();
         }
     }
@@ -985,15 +986,20 @@ pub(super) fn to_value<T: serde::Serialize + ?Sized>(x: &T) -> Value {
     serde_json::to_value(x).expect("a project is JSON")
 }
 
-pub(super) fn label_of(request: &Request, project: &Project, playhead: Option<i64>) -> String {
+pub(super) fn label_of(
+    request: &Request,
+    project: &Project,
+    sheet_id: &SheetId,
+    playhead: Option<i64>,
+) -> String {
     let json = serde_json::to_value(request).unwrap_or_default();
     let method = json["method"]
         .as_str()
         .map_or_else(|| request.method(), String::from);
-    crate::describe::describe_at(&method, &json["params"], Some(project), playhead)
+    crate::describe::describe_at(sheet_id, &method, &json["params"], Some(project), playhead)
 }
 
-pub(super) fn diff(before: &Project, after: &Project) -> Changes {
+pub(super) fn diff(before: &Project, sheet_id: &SheetId, after: &Project) -> Changes {
     #[derive(PartialEq)]
     enum Named<'a> {
         Media(&'a Media),
@@ -1022,7 +1028,11 @@ pub(super) fn diff(before: &Project, after: &Project) -> Changes {
         markers: bool,
         subs: HashSet<&'a str>,
     }
-    fn index<'a>(p: &'a Project, skip: &DiffSkip<'_>) -> HashMap<&'a str, Named<'a>> {
+    fn index<'a>(
+        p: &'a Project,
+        sheet_id: &SheetId,
+        skip: &DiffSkip<'_>,
+    ) -> HashMap<&'a str, Named<'a>> {
         let mut m: HashMap<&'a str, Named<'a>> = HashMap::new();
         if !skip.media {
             for media in &p.media {
@@ -1066,11 +1076,11 @@ pub(super) fn diff(before: &Project, after: &Project) -> Changes {
             return m;
         }
         if !skip.markers {
-            for k in p.markers() {
+            for k in p.markers(sheet_id) {
                 m.insert(k.id.as_str(), Named::Marker(k));
             }
         }
-        for t in p.subtitles() {
+        for t in p.subtitles(sheet_id) {
             if skip.subs.contains(t.id.as_str()) {
                 continue;
             }
@@ -1082,19 +1092,19 @@ pub(super) fn diff(before: &Project, after: &Project) -> Changes {
     }
     let same = before.sheet_key() == after.sheet_key();
     let edited = match same {
-        true => after.tracks().edited(before.tracks()),
+        true => after.tracks(sheet_id).edited(before.tracks(sheet_id)),
         false => Vec::new(),
     };
     let mut skip_subs = HashSet::new();
     if same {
-        if std::ptr::eq(before.subtitles(), after.subtitles()) {
-            for s in before.subtitles() {
+        if std::ptr::eq(before.subtitles(sheet_id), after.subtitles(sheet_id)) {
+            for s in before.subtitles(sheet_id) {
                 skip_subs.insert(s.id.as_str());
             }
         } else {
-            for bs in before.subtitles() {
+            for bs in before.subtitles(sheet_id) {
                 if after
-                    .subtitles()
+                    .subtitles(sheet_id)
                     .iter()
                     .find(|as_| as_.id == bs.id)
                     .is_some_and(|as_| SharedVec::ptr_eq(&bs.cues, &as_.cues))
@@ -1111,11 +1121,11 @@ pub(super) fn diff(before: &Project, after: &Project) -> Changes {
         stills: before.stills == after.stills && before.albums == after.albums,
         color_groups: before.color_groups == after.color_groups,
         timelines: SharedVec::ptr_eq(&before.timelines, &after.timelines),
-        markers: before.markers() == after.markers(),
+        markers: before.markers(sheet_id) == after.markers(sheet_id),
         subs: skip_subs,
     };
-    let a = index(before, &skip);
-    let b = index(after, &skip);
+    let a = index(before, sheet_id, &skip);
+    let b = index(after, sheet_id, &skip);
     let mut c = Changes::default();
     for e in edited {
         match (e.was, e.now) {

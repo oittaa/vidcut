@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use vidcut_project::model::SheetId;
 
 use serde_json::{Value, json};
 
@@ -26,12 +27,12 @@ enum Clock {
 }
 
 impl Clock {
-    fn of(p: &Project, of: &GradeOf) -> Result<Self> {
+    fn of(p: &Project, sheet_id: &SheetId, of: &GradeOf) -> Result<Self> {
         Ok(match *of {
             GradeOf::Timeline => Self::Timeline,
             GradeOf::Clip(id, _) | GradeOf::Group(id, _) => {
-                let (ti, ci) = locate(p, id)?;
-                Self::Clip(Box::new(p.tracks().at(ti).clips[ci].clone()))
+                let (ti, ci) = locate(p, sheet_id, id)?;
+                Self::Clip(Box::new(p.tracks(sheet_id).at(ti).clips[ci].clone()))
             }
         })
     }
@@ -248,15 +249,16 @@ fn picked(
 
 pub fn add(
     p: &mut Project,
+    sheet_id: &SheetId,
     of: &GradeOf,
     (n, window): (Option<u32>, Option<usize>),
     at: i64,
     kind: GradeKeyKind,
 ) -> Result<Value> {
-    let frame = Clock::of(p, of)?.frame(at);
+    let frame = Clock::of(p, sheet_id, of)?.frame(at);
     let profile = p.settings.dynamics_profile;
     let mut made = Vec::new();
-    edited(p, of, |g| {
+    edited(p, sheet_id, of, |g| {
         for k in targets(g, n, window)? {
             let d = node(g, k)?;
             if window.is_none() {
@@ -287,9 +289,9 @@ pub fn add(
     Ok(json!({ "frame": frame, "nodes": made }))
 }
 
-fn edl_frames(p: &Project) -> Vec<i64> {
-    let end = p.end();
-    let frames: BTreeSet<i64> = (p.tracks().iter())
+fn edl_frames(p: &Project, sheet_id: &SheetId) -> Vec<i64> {
+    let end = p.end(sheet_id);
+    let frames: BTreeSet<i64> = (p.tracks(sheet_id).iter())
         .filter(|t| t.kind == TrackKind::Video)
         .flat_map(|t| t.edit_points())
         .filter(|f| *f > 0 && *f < end)
@@ -297,14 +299,14 @@ fn edl_frames(p: &Project) -> Vec<i64> {
     frames.into_iter().collect()
 }
 
-pub fn add_marks(p: &mut Project, n: Option<u32>) -> Result<Value> {
-    let frames = edl_frames(p);
+pub fn add_marks(p: &mut Project, sheet_id: &SheetId, n: Option<u32>) -> Result<Value> {
+    let frames = edl_frames(p, sheet_id);
     if frames.is_empty() {
         return Err(Error::invalid("the timeline has no edits"));
     }
     let profile = p.settings.dynamics_profile;
     let mut made = Vec::new();
-    edited(p, &GradeOf::Timeline, |g| {
+    edited(p, sheet_id, &GradeOf::Timeline, |g| {
         for k in targets(g, n, None)? {
             let d = node(g, k)?;
             let marks: Vec<GradeKey> = (frames.iter())
@@ -336,8 +338,13 @@ pub fn add_marks(p: &mut Project, n: Option<u32>) -> Result<Value> {
     Ok(json!({ "frames": frames, "nodes": made }))
 }
 
-pub fn remove_marks(p: &mut Project, of: &GradeOf, n: Option<u32>) -> Result<()> {
-    edited(p, of, |g| {
+pub fn remove_marks(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    of: &GradeOf,
+    n: Option<u32>,
+) -> Result<()> {
+    edited(p, sheet_id, of, |g| {
         let mut gone = false;
         for k in targets(g, n, None)? {
             let d = node(g, k)?;
@@ -357,6 +364,7 @@ pub fn remove_marks(p: &mut Project, of: &GradeOf, n: Option<u32>) -> Result<()>
 
 pub fn set(
     p: &mut Project,
+    sheet_id: &SheetId,
     of: &GradeOf,
     (n, window): (Option<u32>, Option<usize>),
     pick: &Pick,
@@ -365,8 +373,8 @@ pub fn set(
     if *change == KindChange::default() {
         return Err(Error::usage("give `kind`, `start` or `end`"));
     }
-    let clock = Clock::of(p, of)?;
-    edited(p, of, |g| {
+    let clock = Clock::of(p, sheet_id, of)?;
+    edited(p, sheet_id, of, |g| {
         for (k, f) in picked(g, (n, window), pick, &clock)? {
             let d = node(g, k)?;
             if window.is_none() {
@@ -405,6 +413,7 @@ pub fn set(
 
 pub fn shift(
     p: &mut Project,
+    sheet_id: &SheetId,
     of: &GradeOf,
     (n, window): (Option<u32>, Option<usize>),
     pick: &Pick,
@@ -413,8 +422,8 @@ pub fn shift(
     if by.is_some() == to.is_some() {
         return Err(Error::usage("give `by` or `to`"));
     }
-    let clock = Clock::of(p, of)?;
-    edited(p, of, |g| {
+    let clock = Clock::of(p, sheet_id, of)?;
+    edited(p, sheet_id, of, |g| {
         let chosen = picked(g, (n, window), pick, &clock)?;
         let frames: BTreeSet<i64> = chosen.iter().map(|(_, f)| *f).collect();
         if to.is_some() && frames.len() != 1 {
@@ -451,12 +460,13 @@ pub fn shift(
 
 pub fn remove(
     p: &mut Project,
+    sheet_id: &SheetId,
     of: &GradeOf,
     (n, window): (Option<u32>, Option<usize>),
     pick: &Pick,
 ) -> Result<()> {
-    let clock = Clock::of(p, of)?;
-    edited(p, of, |g| {
+    let clock = Clock::of(p, sheet_id, of)?;
+    edited(p, sheet_id, of, |g| {
         let chosen = picked(g, (n, window), pick, &clock)?;
         for (k, f) in chosen {
             let d = node(g, k)?;

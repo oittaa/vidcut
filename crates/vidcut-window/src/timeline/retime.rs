@@ -2,6 +2,7 @@ use crate::bridge;
 use eframe::egui::{self, RichText};
 use serde_json::{Value, json};
 use vidcut_project::catalog::{PARAKEET_ULTRA_GGUF, listed};
+use vidcut_project::model::SheetId;
 
 use crate::export::Ask;
 use crate::text::speech::Hear;
@@ -74,7 +75,7 @@ fn errors(e: &Value) -> String {
 }
 
 impl Workspace {
-    fn result(&self, ui: &mut egui::Ui, v: &Value) {
+    fn result(&self, sheet_id: &SheetId, ui: &mut egui::Ui, v: &Value) {
         let c = &v["correction"];
         let sections = c["sections"].as_array().cloned().unwrap_or_default();
         let fps = self.fps().as_f64().max(1.0);
@@ -110,11 +111,11 @@ impl Workspace {
                 }
                 egui::CollapsingHeader::new("Details")
                     .id_salt("retime-details")
-                    .show(ui, |ui| self.details(ui, v));
+                    .show(ui, |ui| self.details(sheet_id, ui, v));
             });
     }
 
-    fn details(&self, ui: &mut egui::Ui, v: &Value) {
+    fn details(&self, sheet_id: &SheetId, ui: &mut egui::Ui, v: &Value) {
         let s = &v["speech"];
         if s.is_object() {
             let mut line = format!("Speech: {}", secs(&s["offset"]));
@@ -180,7 +181,9 @@ impl Workspace {
                     .max_height(160.0)
                     .show(ui, |ui| {
                         for id in unmatched.iter().take(LISTED) {
-                            let Some(c) = p.cue(id) else { continue };
+                            let Some(c) = p.cue(sheet_id, id) else {
+                                continue;
+                            };
                             let text = vidcut_project::subtitles::plain(&c.text).replace('\n', " ");
                             ui.label(format!("{}  {text}", self.tc(c.start)));
                         }
@@ -191,14 +194,14 @@ impl Workspace {
             });
     }
 
-    pub(crate) fn retime_window(&mut self, ctx: &egui::Context) {
+    pub(crate) fn retime_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         let Some(mut d) = self.timeline.retime.take() else {
             return;
         };
         let Some(p) = self.project_shared() else {
             return;
         };
-        let Some(t) = p.subtitle_track(&d.track) else {
+        let Some(t) = p.subtitle_track(sheet_id, &d.track) else {
             return;
         };
         if let Some((key, ask)) = &d.asked
@@ -226,7 +229,7 @@ impl Workspace {
             ui.add_enabled_ui(d.asked.is_none(), |ui| {
                 dialog::form(ui, "retime-form", |ui| {
                     dialog::row(ui, "Track", |ui| ui.label(&name));
-                    d.heard = dialog::row(ui, "Hear", |ui| d.hear.ui(ui, &p));
+                    d.heard = dialog::row(ui, "Hear", |ui| d.hear.ui(ui, &p, sheet_id));
                     dialog::row(ui, "Words", |ui| {
                         ui.checkbox(&mut d.words, "Match Words Too");
                     });
@@ -250,7 +253,7 @@ impl Workspace {
                 }
                 (_, Some(v), false) => {
                     let v = v.clone();
-                    self.result(ui, &v);
+                    self.result(sheet_id, ui, &v);
                 }
                 _ => {}
             }

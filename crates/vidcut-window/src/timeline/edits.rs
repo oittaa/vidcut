@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use vidcut_project::model::SheetId;
 
 use serde_json::{Value, json};
 use vidcut_commands::Request;
@@ -19,9 +20,9 @@ pub(crate) enum Ripple {
 }
 
 impl Ripple {
-    pub(super) fn rippling(self, p: &Project, clip: ClipId) -> bool {
+    pub(super) fn rippling(self, p: &Project, sheet_id: &SheetId, clip: ClipId) -> bool {
         match self {
-            Self::Setting => p.settings.ripple_on && ripples(p, clip),
+            Self::Setting => p.settings.ripple_on && ripples(p, sheet_id, clip),
             Self::Off => false,
             Self::Across => true,
         }
@@ -55,10 +56,10 @@ pub(crate) enum Cut {
 }
 
 impl Cut {
-    pub(super) fn of(p: &Project, e: &EditSel) -> Option<Self> {
-        let t = p.track(&e.track.id())?;
+    pub(super) fn of(p: &Project, sheet_id: &SheetId, e: &EditSel) -> Option<Self> {
+        let t = p.track(sheet_id, &e.track.id())?;
         if e.side == Side::Audio {
-            return audio_edit_at(p, t, e.at).map(|(id, edge)| match edge {
+            return audio_edit_at(p, sheet_id, t, e.at).map(|(id, edge)| match edge {
                 Edge::Tail => Self::Audio(id),
                 Edge::Head => Self::AudioHead(id),
             });
@@ -131,20 +132,20 @@ impl Cut {
         json!({ "method": method, "params": params })
     }
 
-    pub(super) fn at(&self, p: &Project) -> Option<i64> {
-        let c = p.clip(self.clip())?;
+    pub(super) fn at(&self, p: &Project, sheet_id: &SheetId) -> Option<i64> {
+        let c = p.clip(sheet_id, self.clip())?;
         Some(match self {
-            Self::Audio(id) => audio_edge(p, *id, Edge::Tail)?,
-            Self::AudioHead(id) => audio_edge(p, *id, Edge::Head)?,
+            Self::Audio(id) => audio_edge(p, sheet_id, *id, Edge::Tail)?,
+            Self::AudioHead(id) => audio_edge(p, sheet_id, *id, Edge::Head)?,
             Self::Head(_) | Self::GapHead(..) => c.start,
             Self::Roll(_) | Self::Tail(_) | Self::GapTail(..) => c.end(),
         })
     }
 
-    fn ripples(&self, p: &Project, ripple: Ripple) -> bool {
+    fn ripples(&self, p: &Project, sheet_id: &SheetId, ripple: Ripple) -> bool {
         match self.as_trim(ripple) {
-            Some(c) => c.ripples(p, ripple),
-            None => !self.rolls() && ripple.rippling(p, self.clip()),
+            Some(c) => c.ripples(p, sheet_id, ripple),
+            None => !self.rolls() && ripple.rippling(p, sheet_id, self.clip()),
         }
     }
 }
@@ -159,12 +160,14 @@ pub(super) struct Plan {
 impl Plan {
     pub(super) fn new(
         p: &Project,
+        sheet_id: &SheetId,
         edits: &[EditSel],
         lead: EditSel,
         alone: bool,
     ) -> vidcut_project::Result<Self> {
         let resolved = |e: &EditSel| {
-            Cut::of(p, e).ok_or_else(|| vidcut_project::Error::not_found("no clip at the edit"))
+            Cut::of(p, sheet_id, e)
+                .ok_or_else(|| vidcut_project::Error::not_found("no clip at the edit"))
         };
         let first = resolved(&lead)?;
         let mut cuts = Vec::new();
@@ -180,7 +183,7 @@ impl Plan {
                 if tied.contains(&c.clip()) {
                     continue;
                 }
-                tied.extend(p.tied(c.clip()));
+                tied.extend(p.tied(sheet_id, c.clip()));
             }
             let facing = matches!(
                 (&first, &c),
@@ -199,11 +202,17 @@ impl Plan {
             .collect()
     }
 
-    pub(super) fn shared(&self, p: &Project, by: i64, ripple: Ripple) -> Vec<Trim> {
+    pub(super) fn shared(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        by: i64,
+        ripple: Ripple,
+    ) -> Vec<Trim> {
         let rippling: Vec<bool> = self
             .cuts
             .iter()
-            .map(|(_, c, _)| c.ripples(p, ripple))
+            .map(|(_, c, _)| c.ripples(p, sheet_id, ripple))
             .collect();
         let across = ripple == Ripple::Across;
         let moving = || (self.cuts.iter().zip(&rippling)).filter(|(_, r)| **r);
@@ -235,7 +244,7 @@ impl Plan {
             .collect()
     }
 
-    pub(super) fn clips(&self, p: &Project) -> Vec<ClipId> {
+    pub(super) fn clips(&self, p: &Project, sheet_id: &SheetId) -> Vec<ClipId> {
         self.cuts
             .iter()
             .flat_map(|(_, c, _)| match c {
@@ -243,8 +252,8 @@ impl Plan {
                     vec![*id]
                 }
                 Cut::Roll(id) => {
-                    let incoming = p.find_clip(*id).and_then(|(ti, ci)| {
-                        let clips = p.tracks().at(ti).clips;
+                    let incoming = p.find_clip(sheet_id, *id).and_then(|(ti, ci)| {
+                        let clips = p.tracks(sheet_id).at(ti).clips;
                         let next = clips.starting(clips.at(ci).end());
                         next.map(|x| x.id)
                     });
@@ -348,11 +357,11 @@ pub(super) fn request(trims: &[Trim], ripple: Ripple) -> Option<Value> {
     }
 }
 
-pub(crate) fn moved(trims: &[Trim], q: &Project) -> Vec<(EditSel, EditSel)> {
+pub(crate) fn moved(trims: &[Trim], q: &Project, sheet_id: &SheetId) -> Vec<(EditSel, EditSel)> {
     trims
         .iter()
         .map(|(e, c, _)| {
-            let at = c.at(q).unwrap_or(e.at);
+            let at = c.at(q, sheet_id).unwrap_or(e.at);
             (*e, EditSel { at, ..*e })
         })
         .collect()

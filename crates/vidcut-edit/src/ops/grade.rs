@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use vidcut_project::model::SheetId;
 
 use vidcut_commands::{
     EffectChange, GradeAdd, GradeChange, GradeMixer, GradeNodeChange, GradePalette,
@@ -422,24 +423,29 @@ fn checked_depth(g: &Grade, depth: usize) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn key_frame(p: &Project, of: &GradeOf, at: Option<i64>) -> Result<Option<i64>> {
+pub(crate) fn key_frame(
+    p: &Project,
+    sheet_id: &SheetId,
+    of: &GradeOf,
+    at: Option<i64>,
+) -> Result<Option<i64>> {
     match (of, at) {
         (GradeOf::Group(..), _) | (_, None) => Ok(None),
-        (_, Some(t)) => frame_of(p, of, t).map(Some),
+        (_, Some(t)) => frame_of(p, sheet_id, of, t).map(Some),
     }
 }
 
-pub fn frame_of(p: &Project, of: &GradeOf, at: i64) -> Result<i64> {
+pub fn frame_of(p: &Project, sheet_id: &SheetId, of: &GradeOf, at: i64) -> Result<i64> {
     match of.clip() {
         None => Ok(at),
         Some(id) => {
-            let (ti, ci) = locate(p, id)?;
-            Ok(p.tracks().at(ti).clips[ci].content_at(at))
+            let (ti, ci) = locate(p, sheet_id, id)?;
+            Ok(p.tracks(sheet_id).at(ti).clips[ci].content_at(at))
         }
     }
 }
 
-pub fn store(p: &mut Project, of: &GradeOf, grade: &Grade) -> Result<()> {
+pub fn store(p: &mut Project, sheet_id: &SheetId, of: &GradeOf, grade: &Grade) -> Result<()> {
     checked(grade)?;
     let frame = p.frame_size();
     match *of {
@@ -463,8 +469,13 @@ pub fn store(p: &mut Project, of: &GradeOf, grade: &Grade) -> Result<()> {
         }
         GradeOf::Clip(id, layer) => {
             let layer = layer_checked(p, layer)?;
-            let was = whole(p, id)?.unwrap_or_else(|| Grade::usual(frame));
-            put_whole(p, id, was.with_layer(layer, grade.layer(1, frame), frame))?;
+            let was = whole(p, sheet_id, id)?.unwrap_or_else(|| Grade::usual(frame));
+            put_whole(
+                p,
+                sheet_id,
+                id,
+                was.with_layer(layer, grade.layer(1, frame), frame),
+            )?;
         }
         GradeOf::Group(id, side) => {
             if grade.is_masked() {
@@ -473,8 +484,8 @@ pub fn store(p: &mut Project, of: &GradeOf, grade: &Grade) -> Result<()> {
             if grade.is_matted() {
                 return Err(Error::invalid("a group grade has no matte node"));
             }
-            whole(p, id)?;
-            let gid = lookup::color_groups::of_clip(p, id)?.id.clone();
+            whole(p, sheet_id, id)?;
+            let gid = lookup::color_groups::of_clip(p, sheet_id, id)?.id.clone();
             let mut own = grade.layer(1, frame);
             vidcut_project::grade::current(p, &mut own, p.fps());
             if own
@@ -484,7 +495,7 @@ pub fn store(p: &mut Project, of: &GradeOf, grade: &Grade) -> Result<()> {
                 return Err(Error::invalid("a group grade has no keyframes"));
             }
             let own = (!own.is_usual(frame)).then_some(own);
-            if lookup::color_groups::side_of(p, id, side)?.as_deref() != own.as_ref() {
+            if lookup::color_groups::side_of(p, sheet_id, id, side)?.as_deref() != own.as_ref() {
                 let own = own.map(|g| Copied::new(g, p.fps()));
                 let g = p.color_group_mut(&gid).expect("found above");
                 *g.grade_mut(side) = own;
@@ -494,27 +505,27 @@ pub fn store(p: &mut Project, of: &GradeOf, grade: &Grade) -> Result<()> {
     Ok(())
 }
 
-pub fn put_whole(p: &mut Project, id: ClipId, mut grade: Grade) -> Result<()> {
+pub fn put_whole(p: &mut Project, sheet_id: &SheetId, id: ClipId, mut grade: Grade) -> Result<()> {
     checked(&grade)?;
-    let (ti, ci) = locate(p, id)?;
-    super::grade_mattes::fit(p, &p.tracks().at(ti).clips[ci], &mut grade);
+    let (ti, ci) = locate(p, sheet_id, id)?;
+    super::grade_mattes::fit(p, &p.tracks(sheet_id).at(ti).clips[ci], &mut grade);
     let grade = (!grade.is_usual(p.frame_size())).then_some(grade);
-    let mut c = p.tracks_mut().clip_mut(ti, ci);
+    let mut c = p.tracks_mut(sheet_id).clip_mut(ti, ci);
     let mut picture = c.picture.take().unwrap_or_default();
     picture.grade = grade;
     c.picture = picture.into_inner().stored();
     Ok(())
 }
 
-pub fn clear_layers(p: &mut Project, of: &[GradeOf]) -> Result<()> {
+pub fn clear_layers(p: &mut Project, sheet_id: &SheetId, of: &[GradeOf]) -> Result<()> {
     let frame = p.frame_size();
     for o in of {
         let GradeOf::Clip(id, _) = *o else {
             return Err(Error::invalid("only a clip grade has node stack layers"));
         };
-        if let Some(mut g) = whole(p, id)? {
+        if let Some(mut g) = whole(p, sheet_id, id)? {
             g.reset_layers(frame);
-            put_whole(p, id, g)?;
+            put_whole(p, sheet_id, id, g)?;
         }
     }
     Ok(())
@@ -548,10 +559,11 @@ pub fn count_layers(p: &mut Project, count: usize) {
 
 pub(super) fn edited(
     p: &mut Project,
+    sheet_id: &SheetId,
     of: &GradeOf,
     edit: impl FnOnce(&mut Grade) -> Result<()>,
 ) -> Result<()> {
-    let mut g = stored(p, of)?;
+    let mut g = stored(p, sheet_id, of)?;
     let marked = |g: &mut Grade| {
         for d in &mut g.nodes {
             d.animated = d.is_animated();
@@ -562,7 +574,7 @@ pub(super) fn edited(
     edit(&mut g)?;
     marked(&mut g);
     super::shared::took(p, &before, &mut g)?;
-    store(p, of, &g)
+    store(p, sheet_id, of, &g)
 }
 
 pub(super) fn node(g: &mut Grade, n: u32) -> Result<&mut GradeNode> {
@@ -669,6 +681,7 @@ const NEEDS: &str = "grade.set needs a value to change";
 
 pub fn set(
     p: &mut Project,
+    sheet_id: &SheetId,
     of: &[GradeOf],
     n: u32,
     (change, node_change): (&GradeChange, &GradeNodeChange),
@@ -684,11 +697,11 @@ pub fn set(
         || node_change.changes_qualifier()
         || node_change.changes_mix();
     for one in of {
-        let frame = key_frame(p, one, at)?;
+        let frame = key_frame(p, sheet_id, one, at)?;
         let matte = (node_change.matte.as_deref())
-            .map(|m| super::grade_mattes::node_of(p, one, m))
+            .map(|m| super::grade_mattes::node_of(p, sheet_id, one, m))
             .transpose()?;
-        edited(p, one, |g| {
+        edited(p, sheet_id, one, |g| {
             if let Some((m, label)) = matte {
                 let d = node(g, n)?;
                 let GradeTool::Matte(old) = &mut d.tool else {
@@ -814,6 +827,7 @@ fn node_changed(g: &mut Grade, n: u32, change: &GradeNodeChange) -> Result<()> {
 
 pub fn clear(
     p: &mut Project,
+    sheet_id: &SheetId,
     of: &[GradeOf],
     (n, keep_nodes, palette): (Option<u32>, bool, Option<GradePalette>),
     at: Option<i64>,
@@ -824,8 +838,8 @@ pub fn clear(
     let size = p.frame_size();
     let profile = p.settings.dynamics_profile;
     for one in of {
-        let frame = key_frame(p, one, at)?;
-        edited(p, one, |g| match (n, keep_nodes) {
+        let frame = key_frame(p, sheet_id, one, at)?;
+        edited(p, sheet_id, one, |g| match (n, keep_nodes) {
             (Some(n), _) => {
                 auto_keyed(g, n, frame, profile);
                 cleared(g, n, frame, (palette, size, profile))
@@ -977,6 +991,7 @@ fn cleared(
 
 pub fn printer(
     p: &mut Project,
+    sheet_id: &SheetId,
     of: &[GradeOf],
     (n, at): (u32, Option<i64>),
     point: (PrinterColor, f64),
@@ -987,8 +1002,8 @@ pub fn printer(
     }
     let profile = p.settings.dynamics_profile;
     for one in of {
-        let frame = key_frame(p, one, at)?;
-        edited(p, one, |g| {
+        let frame = key_frame(p, sheet_id, one, at)?;
+        edited(p, sheet_id, one, |g| {
             auto_keyed(g, n, frame, profile);
             changed(g, n, frame, |c| Corrector {
                 offset: printed(c.offset, point, lights),
@@ -1001,15 +1016,16 @@ pub fn printer(
 
 pub fn qualifier_pick(
     p: &mut Project,
+    sheet_id: &SheetId,
     of: &GradeOf,
     (n, at): (u32, Option<i64>),
     op: vidcut_project::model::QualifierPickOp,
     points: Vec<[f64; 2]>,
     colors: &[[f64; 3]],
 ) -> Result<()> {
-    let frame = key_frame(p, of, at)?;
+    let frame = key_frame(p, sheet_id, of, at)?;
     let profile = p.settings.dynamics_profile;
-    edited(p, of, |g| {
+    edited(p, sheet_id, of, |g| {
         auto_keyed(g, n, frame, profile);
         let mut hsl = false;
         qualifier_changed(g, n, frame, |q| {
@@ -1031,13 +1047,14 @@ pub fn qualifier_pick(
 
 pub fn auto_color(
     p: &mut Project,
+    sheet_id: &SheetId,
     of: &GradeOf,
     (n, at): (u32, Option<i64>),
     result: AutoResult,
 ) -> Result<()> {
-    let frame = key_frame(p, of, at)?;
+    let frame = key_frame(p, sheet_id, of, at)?;
     let profile = p.settings.dynamics_profile;
-    edited(p, of, |g| {
+    edited(p, sheet_id, of, |g| {
         auto_keyed(g, n, frame, profile);
         changed(g, n, frame, |c| match result {
             AutoResult::Neural(neural) => Corrector {
@@ -1059,6 +1076,7 @@ pub fn auto_color(
 
 pub fn auto_color_removed(
     p: &mut Project,
+    sheet_id: &SheetId,
     of: &[GradeOf],
     (n, palette): (Option<u32>, Option<GradePalette>),
     at: Option<i64>,
@@ -1068,8 +1086,8 @@ pub fn auto_color_removed(
         _ => return Err(Error::usage("`auto_color` needs `node` and no `palette`")),
     };
     for one in of {
-        let frame = key_frame(p, one, at)?;
-        edited(p, one, |g| {
+        let frame = key_frame(p, sheet_id, one, at)?;
+        edited(p, sheet_id, one, |g| {
             let mut had = false;
             changed(g, n, frame, |c| {
                 had = c.auto_color.is_some();
@@ -1091,10 +1109,10 @@ fn no_auto_tool(n: u32) -> Error {
     Error::invalid(format!("node {n} has no Auto Color tool"))
 }
 
-pub fn get(p: &Project, of: &GradeOf, at: Option<i64>) -> Result<Value> {
-    let g = stored(p, of)?;
+pub fn get(p: &Project, sheet_id: &SheetId, of: &GradeOf, at: Option<i64>) -> Result<Value> {
+    let g = stored(p, sheet_id, of)?;
     let g = match at {
-        Some(t) => g.at(frame_of(p, of, t)? as f64).into_owned(),
+        Some(t) => g.at(frame_of(p, sheet_id, of, t)? as f64).into_owned(),
         None => g,
     };
     serde_json::to_value(g).map_err(|e| Error::invalid(e.to_string()))
@@ -1309,6 +1327,7 @@ pub fn added_number(g: &Grade, kind: GradeAdd, n: Option<u32>, frame: [f64; 2]) 
 
 pub fn add(
     p: &mut Project,
+    sheet_id: &SheetId,
     of: &GradeOf,
     kind: GradeAdd,
     at: (Option<u32>, Option<[f64; 2]>),
@@ -1343,7 +1362,7 @@ pub fn add(
     }
     let frame = p.frame_size();
     let mut made = 0;
-    edited(p, of, |g| {
+    edited(p, sheet_id, of, |g| {
         made = grown(g, kind, at, (window, matte, effect), frame)?;
         Ok(())
     })?;
@@ -1512,8 +1531,14 @@ fn grown(
     Ok(walked(g)[made as usize])
 }
 
-pub fn append_node(p: &mut Project, from: &GradeOf, n: u32, to: &[GradeOf]) -> Result<()> {
-    let g = stored(p, from)?;
+pub fn append_node(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    from: &GradeOf,
+    n: u32,
+    to: &[GradeOf],
+) -> Result<()> {
+    let g = stored(p, sheet_id, from)?;
     let d = g.node(n).ok_or_else(|| no_node(n))?;
     values(d, n)?;
     if to.is_empty() {
@@ -1531,17 +1556,18 @@ pub fn append_node(p: &mut Project, from: &GradeOf, n: u32, to: &[GradeOf]) -> R
         kept_layers: Vec::new(),
     };
     for of in to.iter().filter(|o| *o != from) {
-        append_graph(p, of, &one)?;
+        append_graph(p, sheet_id, of, &one)?;
     }
     Ok(())
 }
 
-fn append_graph(p: &mut Project, of: &GradeOf, add: &Grade) -> Result<()> {
-    insert_graph(p, of, add, None, None)
+fn append_graph(p: &mut Project, sheet_id: &SheetId, of: &GradeOf, add: &Grade) -> Result<()> {
+    insert_graph(p, sheet_id, of, add, None, None)
 }
 
 pub(crate) fn insert_graph(
     p: &mut Project,
+    sheet_id: &SheetId,
     of: &GradeOf,
     add: &Grade,
     target: Option<(u32, usize)>,
@@ -1587,7 +1613,7 @@ pub(crate) fn insert_graph(
     }
     to_add.layers.clear();
     to_add.kept_layers.clear();
-    edited(p, of, |g| match target {
+    edited(p, sheet_id, of, |g| match target {
         None => {
             appended(g, &to_add);
             Ok(())
@@ -1725,8 +1751,14 @@ fn renumbered(g: &mut Grade, gone: u32) {
     g.ends_mut().for_each(after);
 }
 
-pub fn remove(p: &mut Project, of: &GradeOf, n: u32, extract: bool) -> Result<()> {
-    edited(p, of, |g| {
+pub fn remove(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    of: &GradeOf,
+    n: u32,
+    extract: bool,
+) -> Result<()> {
+    edited(p, sheet_id, of, |g| {
         if !extract {
             return taken_out(g, n).map(drop);
         }
@@ -1813,26 +1845,32 @@ fn lone_input(g: &Grade, m: u32) -> Option<GradeLink> {
     }
 }
 
-pub fn file_of(p: &Project, id: ClipId) -> Option<Rational> {
-    vidcut_project::conform::file_of(p, p.clip(id)?)
+pub fn file_of(p: &Project, sheet_id: &SheetId, id: ClipId) -> Option<Rational> {
+    vidcut_project::conform::file_of(p, p.clip(sheet_id, id)?)
 }
 
-pub(super) fn shown_file(p: &Project, of: &GradeOf) -> Option<Rational> {
+pub(super) fn shown_file(p: &Project, sheet_id: &SheetId, of: &GradeOf) -> Option<Rational> {
     match *of {
-        GradeOf::Clip(id, _) => file_of(p, id),
+        GradeOf::Clip(id, _) => file_of(p, sheet_id, id),
         GradeOf::Group(..) | GradeOf::Timeline => None,
     }
 }
 
-pub fn paste(p: &mut Project, of: &[GradeOf], n: u32, copied: &Copied<CopiedNode>) -> Result<()> {
+pub fn paste(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    of: &[GradeOf],
+    n: u32,
+    copied: &Copied<CopiedNode>,
+) -> Result<()> {
     let shared = (copied.raw().shared)
         .and_then(|s| p.shared_nodes.iter().find(|x| x.number == s))
         .cloned();
     for one in of {
         let part = (shared.as_ref()).map(|s| vidcut_project::grade::shared_part(s, p.fps()));
-        let mut copied = copied.onto(p, shown_file(p, one)).into_owned();
-        copied.renumber(&Moved(start_of(p, one)?));
-        edited(p, one, |g| {
+        let mut copied = copied.onto(p, shown_file(p, sheet_id, one)).into_owned();
+        copied.renumber(&Moved(start_of(p, sheet_id, one)?));
+        edited(p, sheet_id, one, |g| {
             let d = unlocked(g, n)?;
             values(d, n)?;
             d.tool = GradeTool::Corrector(Box::new(copied.values));
@@ -1855,8 +1893,8 @@ pub fn paste(p: &mut Project, of: &[GradeOf], n: u32, copied: &Copied<CopiedNode
     Ok(())
 }
 
-pub fn copy_whole(p: &Project, id: ClipId) -> Result<Copied<Grade>> {
-    let grade = whole(p, id)?.unwrap_or_else(|| Grade::usual(p.frame_size()));
+pub fn copy_whole(p: &Project, sheet_id: &SheetId, id: ClipId) -> Result<Copied<Grade>> {
+    let grade = whole(p, sheet_id, id)?.unwrap_or_else(|| Grade::usual(p.frame_size()));
     Ok(Copied::new(grade, p.fps()))
 }
 
@@ -1918,6 +1956,7 @@ pub(super) fn preserved(
 
 pub(crate) fn apply_layer(
     p: &mut Project,
+    sheet_id: &SheetId,
     grade: &Grade,
     layer: usize,
     to: &[ClipId],
@@ -1931,22 +1970,27 @@ pub(crate) fn apply_layer(
         let of = GradeOf::Clip(id, layer);
         let kept = match n {
             0 => own.clone(),
-            n => preserved(&own, &stored(p, &of)?, (n, 1), frame)?,
+            n => preserved(&own, &stored(p, sheet_id, &of)?, (n, 1), frame)?,
         };
-        store(p, &of, &kept)?;
+        store(p, sheet_id, &of, &kept)?;
     }
     Ok(())
 }
 
-pub fn apply(p: &mut Project, copied: &Copied<Grade>, to: &[ClipId]) -> Result<()> {
+pub fn apply(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    copied: &Copied<Grade>,
+    to: &[ClipId],
+) -> Result<()> {
     checked(copied.raw())?;
     let frame = p.frame_size();
     let layers = p.settings.node_stack_layers.len();
     let n = usize::from(p.settings.preserve_nodes);
     for &id in to {
-        let mut fitted = copied.onto(p, file_of(p, id)).into_owned();
+        let mut fitted = copied.onto(p, file_of(p, sheet_id, id)).into_owned();
         fitted.counted(layers, frame);
-        let was = whole(p, id)?;
+        let was = whole(p, sheet_id, id)?;
         let g = match n {
             0 => fitted,
             n => {
@@ -1954,7 +1998,7 @@ pub fn apply(p: &mut Project, copied: &Copied<Grade>, to: &[ClipId]) -> Result<(
                 preserved(&fitted, &was, (n, layers), frame)?
             }
         };
-        put_whole(p, id, g)?;
+        put_whole(p, sheet_id, id, g)?;
     }
     Ok(())
 }
@@ -1996,7 +2040,12 @@ fn filled(g: &mut Grade, [from, to]: [[f64; 2]; 2]) {
     }
 }
 
-pub fn cleanup(p: &mut Project, of: &GradeOf, area: Option<[[f64; 2]; 2]>) -> Result<()> {
+pub fn cleanup(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    of: &GradeOf,
+    area: Option<[[f64; 2]; 2]>,
+) -> Result<()> {
     if let Some([from, to]) = area {
         finite(&[from, to].concat(), "area")?;
         if to[0] < from[0] || to[1] < from[1] {
@@ -2005,7 +2054,7 @@ pub fn cleanup(p: &mut Project, of: &GradeOf, area: Option<[[f64; 2]; 2]>) -> Re
             ));
         }
     }
-    edited(p, of, |g| {
+    edited(p, sheet_id, of, |g| {
         let order = vidcut_project::grade::order(g)
             .ok_or_else(|| Error::invalid("the links of the grade make a loop"))?;
         let count = g.nodes.len() + 1;
@@ -2070,8 +2119,8 @@ pub fn cleanup(p: &mut Project, of: &GradeOf, area: Option<[[f64; 2]; 2]>) -> Re
     })
 }
 
-pub fn swap(p: &mut Project, of: &GradeOf, n: u32, with: u32) -> Result<()> {
-    edited(p, of, |g| {
+pub fn swap(p: &mut Project, sheet_id: &SheetId, of: &GradeOf, n: u32, with: u32) -> Result<()> {
+    edited(p, sheet_id, of, |g| {
         let a = unlocked(g, n)?.clone();
         let b = unlocked(g, with)?.clone();
         values(&a, n)?;
@@ -2116,8 +2165,14 @@ fn no_node_effect(n: u32) -> Error {
     Error::not_found(format!("node {n} has no effect"))
 }
 
-pub fn effect_add(p: &mut Project, of: &GradeOf, n: u32, kind: EffectType) -> Result<()> {
-    edited(p, of, |g| {
+pub fn effect_add(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    of: &GradeOf,
+    n: u32,
+    kind: EffectType,
+) -> Result<()> {
+    edited(p, sheet_id, of, |g| {
         let d = unlocked(g, n)?;
         values(d, n)?;
         d.effect = Some(kind.made());
@@ -2127,6 +2182,7 @@ pub fn effect_add(p: &mut Project, of: &GradeOf, n: u32, kind: EffectType) -> Re
 
 pub fn effect_set(
     p: &mut Project,
+    sheet_id: &SheetId,
     of: &GradeOf,
     n: u32,
     change: &EffectChange,
@@ -2141,8 +2197,8 @@ pub fn effect_set(
             "a color node effect uses the node key, not an effect mask",
         ));
     }
-    let frame = key_frame(p, of, at)?;
-    edited(p, of, |g| {
+    let frame = key_frame(p, sheet_id, of, at)?;
+    edited(p, sheet_id, of, |g| {
         let d = unlocked(g, n)?;
         values(d, n)?;
         let e = d.effect.as_mut().ok_or_else(|| no_node_effect(n))?;
@@ -2152,6 +2208,7 @@ pub fn effect_set(
 
 pub fn effect_key(
     p: &mut Project,
+    sheet_id: &SheetId,
     of: &GradeOf,
     n: u32,
     at: i64,
@@ -2160,9 +2217,9 @@ pub fn effect_key(
     if matches!(of, GradeOf::Group(..)) {
         return Err(Error::invalid("a group grade has no keyframes"));
     }
-    let frame = frame_of(p, of, at)?;
+    let frame = frame_of(p, sheet_id, of, at)?;
     let mut keyed = false;
-    edited(p, of, |g| {
+    edited(p, sheet_id, of, |g| {
         let d = unlocked(g, n)?;
         values(d, n)?;
         let e = d.effect.as_mut().ok_or_else(|| no_node_effect(n))?;
@@ -2172,8 +2229,8 @@ pub fn effect_key(
     Ok(json!({ "node": n, "frame": frame, "keyed": keyed }))
 }
 
-pub fn effect_reset(p: &mut Project, of: &GradeOf, n: u32) -> Result<()> {
-    edited(p, of, |g| {
+pub fn effect_reset(p: &mut Project, sheet_id: &SheetId, of: &GradeOf, n: u32) -> Result<()> {
+    edited(p, sheet_id, of, |g| {
         let d = unlocked(g, n)?;
         values(d, n)?;
         let e = d.effect.as_mut().ok_or_else(|| no_node_effect(n))?;
@@ -2187,8 +2244,8 @@ pub fn effect_reset(p: &mut Project, of: &GradeOf, n: u32) -> Result<()> {
     })
 }
 
-pub fn effect_remove(p: &mut Project, of: &GradeOf, n: u32) -> Result<()> {
-    edited(p, of, |g| {
+pub fn effect_remove(p: &mut Project, sheet_id: &SheetId, of: &GradeOf, n: u32) -> Result<()> {
+    edited(p, sheet_id, of, |g| {
         let d = unlocked(g, n)?;
         values(d, n)?;
         if d.effect.take().is_none() {
@@ -2223,8 +2280,8 @@ fn linked(
     }
 }
 
-pub fn remove_input(p: &mut Project, of: &GradeOf, n: u32) -> Result<()> {
-    edited(p, of, |g| {
+pub fn remove_input(p: &mut Project, sheet_id: &SheetId, of: &GradeOf, n: u32) -> Result<()> {
+    edited(p, sheet_id, of, |g| {
         let d = node(g, n)?;
         if matches!(d.tool, GradeTool::Corrector(_)) {
             return Err(Error::invalid(format!(
@@ -2248,13 +2305,13 @@ pub fn remove_input(p: &mut Project, of: &GradeOf, n: u32) -> Result<()> {
     })
 }
 
-pub fn alpha_output(p: &mut Project, of: &GradeOf, on: bool) -> Result<()> {
+pub fn alpha_output(p: &mut Project, sheet_id: &SheetId, of: &GradeOf, on: bool) -> Result<()> {
     if !matches!(of, GradeOf::Clip(..)) {
         return Err(Error::invalid(
             "only the clip grade of a clip has an Alpha Output",
         ));
     }
-    edited(p, of, |g| match (on, g.alpha.is_some()) {
+    edited(p, sheet_id, of, |g| match (on, g.alpha.is_some()) {
         (true, true) => Err(Error::invalid("the grade has an Alpha Output")),
         (false, false) => Err(Error::invalid("the grade has no Alpha Output")),
         (true, false) => {
@@ -2270,6 +2327,7 @@ pub fn alpha_output(p: &mut Project, of: &GradeOf, on: bool) -> Result<()> {
 
 pub fn connect(
     p: &mut Project,
+    sheet_id: &SheetId,
     of: &GradeOf,
     (n, input): (u32, Option<u32>),
     (from, key, output): (Option<u32>, bool, Option<u8>),
@@ -2282,7 +2340,7 @@ pub fn connect(
     }
     let from = from.map(|node| GradeLink::split(node, output.unwrap_or(0)));
     let from = from.map(|l| GradeLink { key, ..l });
-    edited(p, of, |g| {
+    edited(p, sheet_id, of, |g| {
         let before = g.clone();
         if let Some(f) = from.filter(|f| f.node > g.last()) {
             return Err(no_node(f.node));

@@ -1,17 +1,18 @@
 use serde_json::{Value, json};
+use vidcut_project::model::SheetId;
 
 use vidcut_project::error::{Error, Result};
 use vidcut_project::fader::FADER;
 use vidcut_project::model::{Bus, Project, TrackKind, VCAS_MOST, Vca, VcaLevel};
 
-pub fn list(p: &Project) -> Value {
+pub fn list(p: &Project, sheet_id: &SheetId) -> Value {
     let rows: Vec<Value> = (p.vcas().iter())
         .map(|v| {
             let id = v.id();
             let mut row = json!({
                 "id": id, "name": v.name(), "volume_db": v.volume_db,
                 "muted": v.muted, "solo": v.solo, "vca": v.vca,
-                "members": members(p, &id),
+                "members": members(p, sheet_id, &id),
             });
             if v.automation_armed {
                 row["automation_armed"] = json!(true);
@@ -22,9 +23,9 @@ pub fn list(p: &Project) -> Value {
     json!(rows)
 }
 
-pub(crate) fn members(p: &Project, id: &str) -> Vec<String> {
+pub(crate) fn members(p: &Project, sheet_id: &SheetId, id: &str) -> Vec<String> {
     let on = |vca: &Option<String>| vca.as_deref() == Some(id);
-    let mut out: Vec<String> = (p.tracks().iter())
+    let mut out: Vec<String> = (p.tracks(sheet_id).iter())
         .filter(|t| on(&t.vca))
         .map(|t| t.id.clone())
         .collect();
@@ -39,7 +40,7 @@ enum Member {
     Vca(usize),
 }
 
-pub fn assign(p: &mut Project, strip: &str, vca: Option<&str>) -> Result<()> {
+pub fn assign(p: &mut Project, sheet_id: &SheetId, strip: &str, vca: Option<&str>) -> Result<()> {
     let mut vcas = p.vcas_mut()?.clone();
     let mut buses = p.buses().into_owned();
     if let Some(id) = vca
@@ -49,8 +50,8 @@ pub fn assign(p: &mut Project, strip: &str, vca: Option<&str>) -> Result<()> {
             "no VCA {id}: the VCAs are VCA1 to VCA{VCAS_MOST}"
         )));
     }
-    let member = match (p.track_index(strip), Vca::number_of(strip)) {
-        (Some(i), _) if p.tracks().at(i).kind == TrackKind::Video => {
+    let member = match (p.track_index(sheet_id, strip), Vca::number_of(strip)) {
+        (Some(i), _) if p.tracks(sheet_id).at(i).kind == TrackKind::Video => {
             return Err(Error::invalid(format!(
                 "{strip} is a video track: it has no sound"
             )));
@@ -66,7 +67,10 @@ pub fn assign(p: &mut Project, strip: &str, vca: Option<&str>) -> Result<()> {
         ),
     };
     let (old, own) = match member {
-        Member::Track(i) => (p.tracks().at(i).vca.clone(), p.tracks().at(i).volume_db),
+        Member::Track(i) => (
+            p.tracks(sheet_id).at(i).vca.clone(),
+            p.tracks(sheet_id).at(i).volume_db,
+        ),
         Member::Bus(i) => (buses[i].vca.clone(), buses[i].volume_db),
         Member::Vca(n) => {
             let at = made(&mut vcas, n);
@@ -99,7 +103,7 @@ pub fn assign(p: &mut Project, strip: &str, vca: Option<&str>) -> Result<()> {
         return Err(Error::invalid(why));
     }
     if let Member::Track(i) = member {
-        let t = p.tracks_mut().head_mut(i);
+        let t = p.tracks_mut(sheet_id).head_mut(i);
         (t.vca, t.volume_db) = (on, kept);
     }
     if let Member::Bus(_) = member {

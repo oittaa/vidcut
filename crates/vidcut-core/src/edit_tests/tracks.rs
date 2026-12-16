@@ -8,8 +8,10 @@ fn effects_order_trim_polarity_and_bus_inserts_round_trip_otio() {
     let mut f = crate::test_support::Fixture::new(&[(4.0, true)]);
     f.append("m1", 0, 50);
     let mut p = f.editor.project().clone();
+    let p_sheet = &p.open_sheet();
     set_track(
         &mut p,
+        p_sheet,
         "A1",
         &TrackProps {
             effects_order: Some(EffectsOrder::EqDyFx),
@@ -19,9 +21,12 @@ fn effects_order_trim_polarity_and_bus_inserts_round_trip_otio() {
         },
     )
     .unwrap();
-    inserts::add(&mut p, "B1", InsertEffect::Reverb, None).unwrap();
+    let p_sheet = &p.open_sheet();
+    inserts::add(&mut p, p_sheet, "B1", InsertEffect::Reverb, None).unwrap();
+    let p_sheet = &p.open_sheet();
     buses::set(
         &mut p,
+        p_sheet,
         "B1",
         &buses::BusProps {
             effects_order: Some(EffectsOrder::DyFxEq),
@@ -30,7 +35,7 @@ fn effects_order_trim_polarity_and_bus_inserts_round_trip_otio() {
         },
     )
     .unwrap();
-    let doc = otio::export(&p, "test", None, otio::Locations::Absolute).unwrap();
+    let doc = otio::export(&p, &p.open_sheet(), "test", None, otio::Locations::Absolute).unwrap();
     let imported = otio::import(&doc, None).unwrap();
     let a1 = imported.tracks.iter().find(|t| t.id == "A1").unwrap();
     assert_eq!(a1.effects_order, EffectsOrder::EqDyFx);

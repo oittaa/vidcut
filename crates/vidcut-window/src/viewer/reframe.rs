@@ -1,6 +1,7 @@
 use crate::bridge::Model;
 use eframe::egui::{self, CursorIcon, Pos2, Rect, Stroke, Vec2, vec2};
 use serde_json::{Value, json};
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{ClipId, FindModel, Project, Subject};
 use vidcut_project::motion::Reframed;
 use vidcut_project::speech::{ReframeBox, ReframeMode};
@@ -86,8 +87,8 @@ impl Reframing {
     }
 }
 
-fn takes(p: &Project, id: ClipId) -> bool {
-    lookup::picture::reframable(p, id).is_ok()
+fn takes(p: &Project, sheet_id: &SheetId, id: ClipId) -> bool {
+    lookup::picture::reframable(p, sheet_id, id).is_ok()
 }
 
 fn corners(b: &ReframeBox) -> [[f64; 2]; 4] {
@@ -177,8 +178,18 @@ fn rows(ui: &mut egui::Ui, r: &mut Reframing, clips: usize) -> bool {
 }
 
 impl Workspace {
-    pub(crate) fn reframe_section(&mut self, ui: &mut egui::Ui, p: &Project, ids: &[ClipId]) {
-        let clips: Vec<ClipId> = ids.iter().copied().filter(|&id| takes(p, id)).collect();
+    pub(crate) fn reframe_section(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
+        ids: &[ClipId],
+    ) {
+        let clips: Vec<ClipId> = ids
+            .iter()
+            .copied()
+            .filter(|&id| takes(p, sheet_id, id))
+            .collect();
         if clips.is_empty() {
             return;
         }
@@ -201,7 +212,7 @@ impl Workspace {
         );
         self.viewer.reframing = r;
         if aim {
-            self.show_reframe_tool();
+            self.show_reframe_tool(sheet_id);
         }
         if go {
             let at = self.snap.timeline.position;
@@ -215,19 +226,25 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn show_reframe_tool(&mut self) {
+    pub(crate) fn show_reframe_tool(&mut self, sheet_id: &SheetId) {
         self.viewer.picture_grab.show(Overlay::Reframe);
-        self.select_shown();
+        self.select_shown(sheet_id);
     }
 
-    pub(super) fn reframe_tool_button(&mut self, ui: &mut egui::Ui, clip: Option<ClipId>) {
+    pub(super) fn reframe_tool_button(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        clip: Option<ClipId>,
+    ) {
         let lit = self.viewer.reframe_shown();
         let dim = self.viewer.picture_grab.hidden() == Some(Overlay::Reframe);
-        let found = (self.project_shared()).is_some_and(|p| clip.is_some_and(|id| takes(&p, id)));
+        let found =
+            (self.project_shared()).is_some_and(|p| clip.is_some_and(|id| takes(&p, sheet_id, id)));
         if overlay_button(ui, NAME, (lit, dim), found).clicked() {
             match lit {
                 true => self.viewer.picture_grab.reframe = false,
-                false => self.show_reframe_tool(),
+                false => self.show_reframe_tool(sheet_id),
             }
         }
     }

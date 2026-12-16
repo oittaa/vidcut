@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use vidcut_project::model::SheetId;
 
 use serde_json::{Value, json};
 
@@ -21,8 +22,8 @@ use vidcut_project::lookup::gallery::{color_clip, number_in, numbered_in};
 use vidcut_project::lookup::grade::GradeOf;
 use vidcut_project::lookup::locate;
 
-pub fn graded_clip(p: &Project, at: i64) -> Result<ClipId> {
-    color_clip(p, at)
+pub fn graded_clip(p: &Project, sheet_id: &SheetId, at: i64) -> Result<ClipId> {
+    color_clip(p, sheet_id, at)
         .ok_or_else(|| Error::not_found(format!("no clip at frame {at} takes a grade")))
 }
 
@@ -55,9 +56,14 @@ fn origin(p: &Project, c: &Clip) -> f64 {
     frames / fps.as_f64()
 }
 
-fn source_of(p: &Project, clip: ClipId, frame: Option<i64>) -> Result<StillSource> {
-    let (ti, ci) = locate(p, clip)?;
-    let c = &p.tracks().at(ti).clips[ci];
+fn source_of(
+    p: &Project,
+    sheet_id: &SheetId,
+    clip: ClipId,
+    frame: Option<i64>,
+) -> Result<StillSource> {
+    let (ti, ci) = locate(p, sheet_id, clip)?;
+    let c = &p.tracks(sheet_id).at(ti).clips[ci];
     let (a, b) = (c.content_at(c.start), c.content_at(c.end() - 1));
     Ok(StillSource {
         first: a.min(b),
@@ -252,9 +258,9 @@ pub fn memory_slot(slot: char) -> Result<char> {
     }
 }
 
-fn place(p: &Project, clip: ClipId) -> Result<(usize, usize)> {
-    let (ti, ci) = lookup::locate(p, clip)?;
-    let t = &p.tracks().at(ti);
+fn place(p: &Project, sheet_id: &SheetId, clip: ClipId) -> Result<(usize, usize)> {
+    let (ti, ci) = lookup::locate(p, sheet_id, clip)?;
+    let t = &p.tracks(sheet_id).at(ti);
     let c = &t.clips[ci];
     let before = (t.clips.iter())
         .filter(|o| !o.is_generator() && o.start < c.start)
@@ -264,6 +270,7 @@ fn place(p: &Project, clip: ClipId) -> Result<(usize, usize)> {
 
 pub fn grab(
     p: &mut Project,
+    sheet_id: &SheetId,
     pg: &mut PowerGrades,
     (clip, frame, level): (ClipId, i64, GradeLevel),
     (to, picture): (Holder, String),
@@ -271,12 +278,12 @@ pub fn grab(
     let timeline = open_timeline(p)?;
     let (grade, timeline_grade, layers) = match level.group() {
         Some(side) => {
-            lookup::grade::whole(p, clip)?;
-            let g = lookup::color_groups::side_of(p, clip, side)?;
+            lookup::grade::whole(p, sheet_id, clip)?;
+            let g = lookup::color_groups::side_of(p, sheet_id, clip, side)?;
             (g.map(Cow::into_owned), None, 1)
         }
         None => (
-            lookup::grade::whole(p, clip)?,
+            lookup::grade::whole(p, sheet_id, clip)?,
             p.timeline_grade().cloned(),
             p.settings.node_stack_layers.len(),
         ),
@@ -284,7 +291,7 @@ pub fn grab(
     let grab = Grab {
         frame,
         layers,
-        source: source_of(p, clip, Some(frame))?,
+        source: source_of(p, sheet_id, clip, Some(frame))?,
         grade,
         timeline_grade,
         timeline_mode: matches!(level, GradeLevel::Timeline),
@@ -296,7 +303,7 @@ pub fn grab(
                 let (a, is_pg) = album_found(p, pg, &album)?;
                 (a.id.clone(), is_pg)
             };
-            let (track, shot) = place(p, clip)?;
+            let (track, shot) = place(p, sheet_id, clip)?;
             let id = match is_pg {
                 true => pg.alloc_still_id(),
                 false => p.alloc_still_id(),
@@ -385,13 +392,14 @@ pub fn copy_to_memory(
 
 pub fn copy_from_memory(
     p: &mut Project,
+    sheet_id: &SheetId,
     pg: &mut PowerGrades,
     slot: char,
     album: Option<&str>,
 ) -> Result<(Value, Option<String>)> {
     let m = memory_found(p, slot)?.clone();
     let (album, is_pg) = album_of(p, pg, album)?;
-    let (track, shot) = (m.clip.and_then(|c| place(p, c).ok())).unwrap_or((1, 1));
+    let (track, shot) = (m.clip.and_then(|c| place(p, sheet_id, c).ok())).unwrap_or((1, 1));
     let id = match is_pg {
         true => pg.alloc_still_id(),
         false => p.alloc_still_id(),
@@ -424,6 +432,7 @@ pub fn clear_memory(p: &mut Project, slot: char) -> Result<()> {
 
 pub fn load_memory(
     p: &mut Project,
+    sheet_id: &SheetId,
     slot: char,
     (level, layer): (GradeLevel, usize),
     clips: &[ClipId],
@@ -443,7 +452,7 @@ pub fn load_memory(
                 return Err(refused(&name, "timeline grade", "Load Memory"));
             }
             let g = g.onto(p, None);
-            grade::store(p, &GradeOf::Timeline, &g)?;
+            grade::store(p, sheet_id, &GradeOf::Timeline, &g)?;
             Ok(())
         }
         (_, Some(side)) => {
@@ -455,8 +464,8 @@ pub fn load_memory(
                 return Err(refused(&name, "clip grade", "Load Memory"));
             }
             let g = g.onto(p, None);
-            for of in super::color_groups::grades_of(p, clips, side)? {
-                grade::store(p, &of, &g)?;
+            for of in super::color_groups::grades_of(p, sheet_id, clips, side)? {
+                grade::store(p, sheet_id, &of, &g)?;
             }
             Ok(())
         }
@@ -470,8 +479,8 @@ pub fn load_memory(
                 return Err(refused(&name, "clip grade", "Load Memory"));
             }
             for &id in clips {
-                let g = g.onto(p, grade::file_of(p, id));
-                grade::store(p, &GradeOf::Clip(id, layer), &g)?;
+                let g = g.onto(p, grade::file_of(p, sheet_id, id));
+                grade::store(p, sheet_id, &GradeOf::Clip(id, layer), &g)?;
             }
             Ok(())
         }
@@ -480,12 +489,13 @@ pub fn load_memory(
 
 pub fn apply_memory(
     p: &mut Project,
+    sheet_id: &SheetId,
     slot: char,
     (level, clips, layer): (GradeLevel, &[ClipId], Option<usize>),
     (keys, at): (ApplyKeys, Option<i64>),
 ) -> Result<()> {
     let grab = memory_found(p, slot)?.grab.clone();
-    given(p, grab, (level, clips, layer), (keys, at))
+    given(p, sheet_id, grab, (level, clips, layer), (keys, at))
 }
 
 pub fn memories(p: &Project, dir: &Path) -> Value {
@@ -622,34 +632,42 @@ fn stopped(mut g: Grade, at: i64) -> Grade {
     g
 }
 
-fn target(p: &Project, clip: ClipId, keys: ApplyKeys, at: Option<i64>) -> Result<StillSource> {
+fn target(
+    p: &Project,
+    sheet_id: &SheetId,
+    clip: ClipId,
+    keys: ApplyKeys,
+    at: Option<i64>,
+) -> Result<StillSource> {
     if keys != ApplyKeys::CurrentFrame {
-        return source_of(p, clip, None);
+        return source_of(p, sheet_id, clip, None);
     }
     let at = at.ok_or_else(|| Error::usage("give `at`: the frame for the grabbed frame"))?;
-    let (ti, ci) = locate(p, clip)?;
-    let c = &p.tracks().at(ti).clips[ci];
+    let (ti, ci) = locate(p, sheet_id, clip)?;
+    let c = &p.tracks(sheet_id).at(ti).clips[ci];
     if !(c.start <= at && at < c.end()) {
         return Err(Error::invalid(format!(
             "clip {clip} is not at frame {at}: the keyframes align on a frame of the clip"
         )));
     }
-    source_of(p, clip, Some(at))
+    source_of(p, sheet_id, clip, Some(at))
 }
 
 pub fn apply(
     p: &mut Project,
+    sheet_id: &SheetId,
     pg: &PowerGrades,
     id: &str,
     (level, clips, layer): (GradeLevel, &[ClipId], Option<usize>),
     (keys, at): (ApplyKeys, Option<i64>),
 ) -> Result<()> {
     let grab = found(p, pg, id)?.0.grab.clone();
-    given(p, grab, (level, clips, layer), (keys, at))
+    given(p, sheet_id, grab, (level, clips, layer), (keys, at))
 }
 
 fn given(
     p: &mut Project,
+    sheet_id: &SheetId,
     grab: Copied<Grab>,
     (level, clips, layer): (GradeLevel, &[ClipId], Option<usize>),
     (keys, at): (ApplyKeys, Option<i64>),
@@ -660,7 +678,7 @@ fn given(
                 "the timeline grade has no node stack layers: leave out `layer`",
             ));
         }
-        return to_timeline(p, grab, clips, (keys, at));
+        return to_timeline(p, sheet_id, grab, clips, (keys, at));
     }
     if clips.is_empty() {
         return Err(Error::usage("give the clips that get the grade"));
@@ -671,7 +689,7 @@ fn given(
                 "a group grade has no node stack layers: leave out `layer`",
             ));
         }
-        return to_group(p, grab, (side, clips));
+        return to_group(p, sheet_id, grab, (side, clips));
     }
     let size = p.frame_size();
     if let Some(l) = layer {
@@ -686,15 +704,17 @@ fn given(
     });
     let fps = p.fps().as_f64();
     for &clip in clips {
-        let to = target(p, clip, keys, at)?;
-        let (source, g) = picked.onto(p, grade::file_of(p, clip)).into_owned();
+        let to = target(p, sheet_id, clip, keys, at)?;
+        let (source, g) = picked
+            .onto(p, grade::file_of(p, sheet_id, clip))
+            .into_owned();
         let g = match shift(keys, &source, &to, fps) {
             Some(by) => moved(g, by, &to),
             None => g,
         };
         match layer {
-            Some(l) => grade::apply_layer(p, &g, l, &[clip])?,
-            None => grade::apply(p, &Copied::new(g, p.fps()), &[clip])?,
+            Some(l) => grade::apply_layer(p, sheet_id, &g, l, &[clip])?,
+            None => grade::apply(p, sheet_id, &Copied::new(g, p.fps()), &[clip])?,
         }
     }
     Ok(())
@@ -702,6 +722,7 @@ fn given(
 
 fn to_group(
     p: &mut Project,
+    sheet_id: &SheetId,
     grab: Copied<Grab>,
     (side, clips): (GroupGrade, &[ClipId]),
 ) -> Result<()> {
@@ -709,18 +730,19 @@ fn to_group(
     let g = grab.map(|g| frozen(p, g.clip_layer(1, size), g.source.at));
     let g = g.onto(p, None).into_owned();
     let n = usize::from(p.settings.preserve_nodes);
-    for of in super::color_groups::grades_of(p, clips, side)? {
+    for of in super::color_groups::grades_of(p, sheet_id, clips, side)? {
         let kept = match n {
             0 => g.clone(),
-            n => grade::preserved(&g, &lookup::grade::stored(p, &of)?, (n, 1), size)?,
+            n => grade::preserved(&g, &lookup::grade::stored(p, sheet_id, &of)?, (n, 1), size)?,
         };
-        grade::store(p, &of, &kept)?;
+        grade::store(p, sheet_id, &of, &kept)?;
     }
     Ok(())
 }
 
 fn to_timeline(
     p: &mut Project,
+    sheet_id: &SheetId,
     grab: Copied<Grab>,
     clips: &[ClipId],
     (keys, at): (ApplyKeys, Option<i64>),
@@ -743,19 +765,20 @@ fn to_timeline(
             }
             _ => source.at,
         };
-        let last = p.end().saturating_sub(1).max(to_at);
+        let last = p.end(sheet_id).saturating_sub(1).max(to_at);
         let to = StillSource {
             last,
             ..StillSource::frame(to_at)
         };
         g = moved(g, to_at - source.at, &to);
     }
-    grade::store(p, &GradeOf::Timeline, &g)?;
+    grade::store(p, sheet_id, &GradeOf::Timeline, &g)?;
     Ok(())
 }
 
 pub fn append(
     p: &mut Project,
+    sheet_id: &SheetId,
     pg: &PowerGrades,
     id: &str,
     to: &[GradeOf],
@@ -778,8 +801,10 @@ pub fn append(
             GradeOf::Group(..) => frozen(p, g.clip_layer(1, size), g.source.at),
             GradeOf::Timeline => g.timeline_grade.unwrap_or_else(|| Grade::usual(size)),
         });
-        let graph = graph.onto(p, grade::shown_file(p, of)).into_owned();
-        grade::insert_graph(p, of, &graph, target, label.clone())?;
+        let graph = graph
+            .onto(p, grade::shown_file(p, sheet_id, of))
+            .into_owned();
+        grade::insert_graph(p, sheet_id, of, &graph, target, label.clone())?;
     }
     Ok(())
 }

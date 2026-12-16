@@ -11,6 +11,7 @@ use vidcut_project::effect_keys::Keyed;
 use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::generators::CENTER;
 use vidcut_project::keyframes::{ease_of, eases};
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     Clip, Ease, EffectValue, Handle, KeyHolder, KeyOwner, KeyParam, KeyRepeat, KeyStep, Keyframe,
     Media, Picture, Project, Speed, TextStroke, Title, TitleShadow,
@@ -418,6 +419,7 @@ pub(super) fn key_eases(clip: &Holder, lane: &Lane, i: usize) -> (Option<Ease>, 
 pub(super) struct Holder {
     pub(super) id: KeyHolder,
     project: Arc<Project>,
+    sheet: SheetId,
     place: Place,
 }
 
@@ -432,37 +434,41 @@ impl From<Clip> for Holder {
     fn from(clip: Clip) -> Self {
         let id = KeyHolder::Clip(clip.id);
         let mut p = Project::new(Default::default());
-        p.rows_mut(vidcut_project::model::MAIN)
+        let sheet_id = &p.open_sheet();
+        p.rows_mut(sheet_id, vidcut_project::model::MAIN)
             .expect("a new project has V1")
             .clips()
             .push(clip);
-        Self::of(&Arc::new(p), &id).expect("the clip was just put on V1")
+        Self::of(sheet_id, &Arc::new(p), &id).expect("the clip was just put on V1")
     }
 }
 
 impl Holder {
-    pub(super) fn of(p: &Arc<Project>, id: &KeyHolder) -> Option<Self> {
+    pub(super) fn of(sheet_id: &SheetId, p: &Arc<Project>, id: &KeyHolder) -> Option<Self> {
         let place = match id {
             KeyHolder::Clip(clip) => {
-                let (ti, ci) = p.find_clip(*clip)?;
+                let (ti, ci) = p.find_clip(sheet_id, *clip)?;
                 Place::Clip(ti, ci)
             }
             KeyHolder::Cue(cue) => {
-                let (ti, qi) = p.find_cue(cue)?;
+                let (ti, qi) = p.find_cue(sheet_id, cue)?;
                 Place::Cue(ti, qi)
             }
         };
         Some(Self {
             id: id.clone(),
             project: Arc::clone(p),
+            sheet: sheet_id.clone(),
             place,
         })
     }
 
     pub(super) fn owner(&self) -> KeyOwner<'_> {
         match self.place {
-            Place::Clip(ti, ci) => KeyOwner::Clip(self.project.tracks().at(ti).clips.at(ci)),
-            Place::Cue(ti, qi) => KeyOwner::Cue(&self.project.subtitles()[ti].cues[qi]),
+            Place::Clip(ti, ci) => {
+                KeyOwner::Clip(self.project.tracks(&self.sheet).at(ti).clips.at(ci))
+            }
+            Place::Cue(ti, qi) => KeyOwner::Cue(&self.project.subtitles(&self.sheet)[ti].cues[qi]),
         }
     }
 

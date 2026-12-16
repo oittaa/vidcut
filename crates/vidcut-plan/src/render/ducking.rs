@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use vidcut_project::model::SheetId;
 
 use vidcut_project::analysis::{self, AudioLevels, VoiceActivity, linear};
 use vidcut_project::duck::{Dip, DipGrid, THRESHOLD_DB, reach};
@@ -9,15 +10,20 @@ use vidcut_project::sources::Sources;
 use super::audio::{AudioPiece, BusMix, Ducking, SoundMix, Strip, levelled_tracks};
 use super::plan::{LaneTrack, RenderPlan, with_prepared};
 
-pub fn sounds<'a>(p: &'a Project, target: &str, d: &Duck) -> Result<Vec<(&'a Media, u32)>> {
-    with_prepared(p, |prepared| {
-        let sources = sources_of(prepared, target, d);
-        Ok(levelled_tracks(prepared, &sources, (0, prepared.end()))?.files(p))
+pub fn sounds<'a>(
+    p: &'a Project,
+    sheet_id: &SheetId,
+    target: &str,
+    d: &Duck,
+) -> Result<Vec<(&'a Media, u32)>> {
+    with_prepared(p, sheet_id, |prepared| {
+        let sources = sources_of(prepared, sheet_id, target, d);
+        Ok(levelled_tracks(prepared, sheet_id, &sources, (0, prepared.end(sheet_id)))?.files(p))
     })
 }
 
-fn sources_of(p: &Project, target: &str, d: &Duck) -> Vec<String> {
-    (p.tracks().iter())
+fn sources_of(p: &Project, sheet_id: &SheetId, target: &str, d: &Duck) -> Vec<String> {
+    (p.tracks(sheet_id).iter())
         .filter(|t| t.id != target && d.sources.contains(&t.id))
         .map(|t| t.id.clone())
         .collect()
@@ -25,12 +31,13 @@ fn sources_of(p: &Project, target: &str, d: &Duck) -> Vec<String> {
 
 pub fn measure(
     p: &Project,
+    sheet_id: &SheetId,
     target: &str,
     d: &Duck,
     env: &dyn Sources,
     download: bool,
 ) -> Result<()> {
-    for (m, stream) in sounds(p, target, d)?
+    for (m, stream) in sounds(p, sheet_id, target, d)?
         .into_iter()
         .filter(|(m, _)| env.present(m))
     {
@@ -42,10 +49,15 @@ pub fn measure(
     Ok(())
 }
 
-pub(crate) fn planned(p: &Project, lanes: &[LaneTrack], span: (i64, i64)) -> Result<Vec<Ducking>> {
+pub(crate) fn planned(
+    p: &Project,
+    sheet_id: &SheetId,
+    lanes: &[LaneTrack],
+    span: (i64, i64),
+) -> Result<Vec<Ducking>> {
     let mut seen: Vec<&str> = Vec::new();
     let mut out = Vec::new();
-    for t in p.tracks() {
+    for t in p.tracks(sheet_id) {
         let Some(d) = t.duck.as_ref().filter(|d| d.on && d.amount() > 0.0) else {
             continue;
         };
@@ -62,13 +74,14 @@ pub(crate) fn planned(p: &Project, lanes: &[LaneTrack], span: (i64, i64)) -> Res
         if ducked.is_empty() {
             continue;
         }
-        out.push(ducking_of(p, &t.id, d, ducked, span)?);
+        out.push(ducking_of(p, sheet_id, &t.id, d, ducked, span)?);
     }
     Ok(out)
 }
 
 fn ducking_of(
     p: &Project,
+    sheet_id: &SheetId,
     target: &str,
     d: &Duck,
     lanes: Vec<usize>,
@@ -79,12 +92,15 @@ fn ducking_of(
     let rate = f64::from(s.sample_rate);
     let samples = |ms: f64| ms * rate / 1000.0;
     let frames = |ms: f64| (ms * fps / 1000.0).ceil() as i64 + 1;
-    let any_solo = p.any_solo();
+    let any_solo = p.any_solo(sheet_id);
     let (before, after) = reach(d);
     let from = (a - frames(before)).max(0);
-    let mut heard = sources_of(p, target, d);
-    heard.retain(|id| p.track(id).is_some_and(|t| p.audible(t, any_solo)));
-    let mut sources = levelled_tracks(p, &heard, (from, b + frames(after)))?;
+    let mut heard = sources_of(p, sheet_id, target, d);
+    heard.retain(|id| {
+        p.track(sheet_id, id)
+            .is_some_and(|t| p.audible(t, any_solo))
+    });
+    let mut sources = levelled_tracks(p, sheet_id, &heard, (from, b + frames(after)))?;
     sources.lead = s.fps.frame_to_sample(a - from, s.sample_rate);
     Ok(Ducking {
         lanes,
@@ -295,13 +311,16 @@ fn hundredths(v: f64) -> f64 {
 
 pub fn graph(
     p: &Project,
+    sheet_id: &SheetId,
     target: &str,
     d: &Duck,
     (a, b): (i64, i64),
     env: &dyn Sources,
 ) -> Result<Graph> {
     let rate = p.settings.sample_rate;
-    let mut ducking = with_prepared(p, |p| ducking_of(p, target, d, Vec::new(), (a, b)))?;
+    let mut ducking = with_prepared(p, sheet_id, |p| {
+        ducking_of(p, sheet_id, target, d, Vec::new(), (a, b))
+    })?;
     let mut present = measuring(env, false);
     let mut hearing = Hearing {
         p,

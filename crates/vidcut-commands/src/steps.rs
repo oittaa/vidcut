@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use vidcut_project::model::SheetId;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -371,7 +372,7 @@ pub fn groups(line: &[Shared<Step>]) -> Vec<Group> {
     out
 }
 
-pub fn places(before: &Project, after: &Project) -> (Vec<ClipId>, Vec<Span>) {
+pub fn places(before: &Project, sheet_id: &SheetId, after: &Project) -> (Vec<ClipId>, Vec<Span>) {
     if before.sheet_key() != after.sheet_key() {
         return (Vec::new(), Vec::new());
     }
@@ -379,19 +380,19 @@ pub fn places(before: &Project, after: &Project) -> (Vec<ClipId>, Vec<Span>) {
     let mut spans: Vec<Span> = Vec::new();
     let mut shifted = Vec::new();
     let tracks: Vec<&str> = after
-        .tracks()
+        .tracks(sheet_id)
         .iter()
-        .chain(before.tracks())
+        .chain(before.tracks(sheet_id))
         .map(|t| t.head.id.as_str())
         .collect();
     let mut seen = Vec::new();
-    let edited = after.tracks().edited(before.tracks());
+    let edited = after.tracks(sheet_id).edited(before.tracks(sheet_id));
     for id in tracks {
         if seen.contains(&id) {
             continue;
         }
         seen.push(id);
-        let (ta, tb) = (before.track(id), after.track(id));
+        let (ta, tb) = (before.track(sheet_id, id), after.track(sheet_id, id));
         let on = |from: i64, to: i64| Span {
             track: Some(id.to_string()),
             from,
@@ -458,9 +459,9 @@ pub fn places(before: &Project, after: &Project) -> (Vec<ClipId>, Vec<Span>) {
             spans.push(span);
         }
     }
-    if before.markers() != after.markers() {
+    if before.markers(sheet_id) != after.markers(sheet_id) {
         let marked = |p: &Project| -> BTreeMap<String, (i64, i64)> {
-            p.markers()
+            p.markers(sheet_id)
                 .iter()
                 .map(|k| (k.id.clone(), (k.at, k.at + k.duration.max(1))))
                 .collect()
@@ -478,8 +479,11 @@ pub fn places(before: &Project, after: &Project) -> (Vec<ClipId>, Vec<Span>) {
             }
         }
     }
-    if before.subtitles() != after.subtitles() {
-        let (qa, qb) = (cues(before.contents()), cues(after.contents()));
+    if before.subtitles(sheet_id) != after.subtitles(sheet_id) {
+        let (qa, qb) = (
+            cues(before.contents(sheet_id)),
+            cues(after.contents(sheet_id)),
+        );
         let mut hits: Vec<(&str, &Cue)> = Vec::new();
         for (id, (track, c)) in &qa {
             match qb.get(id) {
@@ -764,7 +768,7 @@ fn sheet_in<'a>(list: &[(String, Contents<'a>)], id: &str) -> Option<Contents<'a
 
 fn sheets_of(p: &Project) -> Vec<(String, Contents<'_>)> {
     let mut out: Vec<(String, Contents<'_>)> = match p.timelines.is_empty() {
-        true if p.compound_path.is_empty() => vec![(String::new(), p.contents())],
+        true if p.compound_path.is_empty() => vec![(String::new(), p.contents(&SheetId::Draft))],
         true => Vec::new(),
         false => p
             .timeline_contents()
@@ -774,7 +778,7 @@ fn sheets_of(p: &Project) -> Vec<(String, Contents<'_>)> {
     let depth = p.compound_path.len();
     for (i, oc) in p.compound_path.iter().enumerate() {
         let sheet = if i + 1 == depth {
-            p.contents()
+            p.contents(&SheetId::Compound(oc.compound.clone()))
         } else if let Some(k) = p.played(&oc.compound) {
             k.contents()
         } else {

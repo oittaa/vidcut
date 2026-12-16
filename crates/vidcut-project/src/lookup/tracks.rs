@@ -1,7 +1,8 @@
+use crate::model::SheetId;
 use crate::model::{Project, Track, TrackKind, TrackView};
 
-pub fn last_of_kind(p: &Project, t: TrackView<'_>) -> bool {
-    p.tracks_of(t.kind).len() < 2
+pub fn last_of_kind(p: &Project, sheet_id: &SheetId, t: TrackView<'_>) -> bool {
+    p.tracks_of(sheet_id, t.kind).len() < 2
 }
 
 pub fn denoise_latency_samples(sample_rate: u32) -> u32 {

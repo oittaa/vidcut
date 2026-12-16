@@ -1,15 +1,16 @@
+use crate::model::SheetId;
 use serde_json::{Value, json};
 
 use crate::model::{Bus, BusSend, Project, TrackKind, TrackView};
 
-pub fn list(p: &Project) -> Value {
+pub fn list(p: &Project, sheet_id: &SheetId) -> Value {
     let buses = p.buses();
     let rows: Vec<Value> = (buses.iter())
         .map(|b| {
             let id = b.id();
             let audio = |of: &dyn Fn(TrackView<'_>) -> bool| -> Vec<String> {
                 match p.compound_path.is_empty() {
-                    true => (p.tracks().iter())
+                    true => (p.tracks(sheet_id).iter())
                         .filter(|t| t.kind == TrackKind::Audio && of(*t))
                         .map(|t| t.id.clone())
                         .collect(),

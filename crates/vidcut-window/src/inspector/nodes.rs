@@ -8,6 +8,7 @@ use eframe::egui::{RichText, vec2};
 use serde_json::{Value, json};
 use vidcut_project::composition::Corner;
 use vidcut_project::effect_keys::Keyed;
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     Appearance, Background, BackgroundFill, BitmapMask, Blur, BlurClipping, BlurFilter,
     BorderLevel, BrushImage, CircleShape, ClipExtend, ColorType, Composition, Connect, DaySky,
@@ -181,6 +182,7 @@ pub(super) fn of_element(e: u8, acts: Vec<Act>) -> impl Iterator<Item = Act> {
 }
 
 pub(super) fn node_value(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     (i, trackers): (&Inspector, &[Hooked]),
     (slot, n): (usize, &Node),
@@ -191,7 +193,7 @@ pub(super) fn node_value(
         linked_row(ui, (slot, n, k), text, trackers, acts);
         return;
     }
-    let r = node_value_in(ui, i, (slot, n), (v, text), None, acts);
+    let r = node_value_in(sheet_id, ui, i, (slot, n), (v, text), None, acts);
     let Some(r) = r.filter(|_| n.tool.tracker().is_none() && !v.pair() && !v.switch()) else {
         return;
     };
@@ -284,6 +286,7 @@ pub(super) fn linked_row(
 }
 
 pub(super) fn node_value_in(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     i: &Inspector,
     (slot, n): (usize, &Node),
@@ -298,10 +301,19 @@ pub(super) fn node_value_in(
         units,
         ..Look::default()
     };
-    keyed_row(ui, i, (slot, n, None), (v, text, usual), look, acts)
+    keyed_row(
+        sheet_id,
+        ui,
+        i,
+        (slot, n, None),
+        (v, text, usual),
+        look,
+        acts,
+    )
 }
 
 pub(super) fn element_value(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     i: &Inspector,
     (slot, s): (usize, &ShadingElement),
@@ -315,10 +327,19 @@ pub(super) fn element_value(
         .read_point(v)
         .map_or(point, |(p, _)| p);
     let part = (slot, s, Some(Part::Element(s.element)));
-    keyed_row(ui, i, part, (v, text, usual), Look::default(), acts);
+    keyed_row(
+        sheet_id,
+        ui,
+        i,
+        part,
+        (v, text, usual),
+        Look::default(),
+        acts,
+    );
 }
 
 pub(super) fn keyed_row<K: Keyed>(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     i: &Inspector,
     (slot, n, part): (usize, &K, Option<Part>),
@@ -345,7 +366,7 @@ pub(super) fn keyed_row<K: Keyed>(
     let r = sensed_label(ui, text, set);
     ui.horizontal(|ui| {
         for (f, now) in fields.iter().zip(point) {
-            drag(ui, *f, i, (now, lo..=hi), &look, acts);
+            drag(sheet_id, ui, *f, i, (now, lo..=hi), &look, acts);
         }
         if let Some(keys) = keys {
             key_acts(ui, fields[0], &keys, acts);
@@ -981,6 +1002,7 @@ fn clip_image_rows(
 }
 
 pub(super) fn shading_rows(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     i: &Inspector,
     (slot, n, t, picked): (usize, &Node, &TextPlus, u8),
@@ -1027,7 +1049,7 @@ pub(super) fn shading_rows(
         &mut own,
     );
     let value = |ui: &mut egui::Ui, own: &mut Vec<Act>, v: V, text: &str| {
-        element_value(ui, i, (slot, &s), (v, text), own);
+        element_value(sheet_id, ui, i, (slot, &s), (v, text), own);
     };
     value(ui, &mut own, V::Opacity, "Opacity");
     if s.outlined() {
@@ -1191,6 +1213,7 @@ pub(super) fn shading_rows(
 }
 
 pub(super) fn center_row(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     i: &Inspector,
     (slot, n): (usize, &Node),
@@ -1204,7 +1227,7 @@ pub(super) fn center_row(
             _ => None,
         };
         let center = (EffectValue::Center, "Center");
-        if let Some(r) = node_value_in(ui, i, (slot, n), center, units, acts) {
+        if let Some(r) = node_value_in(sheet_id, ui, i, (slot, n), center, units, acts) {
             r.context_menu(|ui| {
                 if let Some(v) = connect_menu(ui, None, trackers) {
                     acts.push(node_set(slot, "connect", v));
@@ -1547,6 +1570,7 @@ pub(super) fn gradient_rows(
 }
 
 pub(super) fn background_rows(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     (i, trackers): (&Inspector, &[Hooked]),
     (slot, n, b): (usize, &Node, &Background),
@@ -1554,7 +1578,7 @@ pub(super) fn background_rows(
 ) {
     use EffectValue as V;
     let value = |ui: &mut egui::Ui, acts: &mut Vec<Act>, v: V, text: &str| {
-        node_value(ui, (i, trackers), (slot, n), (v, text), acts);
+        node_value(sheet_id, ui, (i, trackers), (slot, n), (v, text), acts);
     };
     let fills = (
         &BackgroundFill::ALL[..],
@@ -1624,6 +1648,7 @@ pub(super) fn sub_pixel_row(ui: &mut egui::Ui, slot: usize, now: SubPixel, acts:
 }
 
 pub(super) fn noise_rows(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     (i, trackers): (&Inspector, &[Hooked]),
     (slot, n, f): (usize, &Node, &FastNoise),
@@ -1631,7 +1656,7 @@ pub(super) fn noise_rows(
 ) {
     use EffectValue as V;
     let value = |ui: &mut egui::Ui, acts: &mut Vec<Act>, v: V, text: &str| {
-        node_value(ui, (i, trackers), (slot, n), (v, text), acts);
+        node_value(sheet_id, ui, (i, trackers), (slot, n), (v, text), acts);
     };
     let discontinuous = (slot, "Discontinuous", f.discontinuous, false);
     check(ui, discontinuous, "discontinuous", acts);
@@ -1695,6 +1720,7 @@ pub(super) fn noise_rows(
 }
 
 pub(super) fn sky_rows(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     (i, trackers): (&Inspector, &[Hooked]),
     (slot, n, s): (usize, &Node, &DaySky),
@@ -1702,7 +1728,7 @@ pub(super) fn sky_rows(
 ) {
     use EffectValue as V;
     let value = |ui: &mut egui::Ui, acts: &mut Vec<Act>, v: V, text: &str| {
-        node_value(ui, (i, trackers), (slot, n), (v, text), acts);
+        node_value(sheet_id, ui, (i, trackers), (slot, n), (v, text), acts);
     };
     value(ui, acts, V::Latitude, "Latitude");
     value(ui, acts, V::Longitude, "Longitude");
@@ -1770,6 +1796,7 @@ pub(super) fn number_choice_row(
 }
 
 pub(super) fn mandelbrot_rows(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     (i, trackers): (&Inspector, &[Hooked]),
     (slot, n, m): (usize, &Node, &Mandelbrot),
@@ -1777,7 +1804,7 @@ pub(super) fn mandelbrot_rows(
 ) {
     use EffectValue as V;
     let value = |ui: &mut egui::Ui, acts: &mut Vec<Act>, v: V, text: &str| {
-        node_value(ui, (i, trackers), (slot, n), (v, text), acts);
+        node_value(sheet_id, ui, (i, trackers), (slot, n), (v, text), acts);
     };
     value(ui, acts, V::XPosition, "X Position");
     value(ui, acts, V::YPosition, "Y Position");
@@ -1812,6 +1839,7 @@ pub(super) fn mandelbrot_rows(
 }
 
 pub(super) fn plasma_rows(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     (i, trackers): (&Inspector, &[Hooked]),
     (slot, n, p): (usize, &Node, &Plasma),
@@ -1819,7 +1847,7 @@ pub(super) fn plasma_rows(
 ) {
     use EffectValue as V;
     let value = |ui: &mut egui::Ui, acts: &mut Vec<Act>, v: V, text: &str| {
-        node_value(ui, (i, trackers), (slot, n), (v, text), acts);
+        node_value(sheet_id, ui, (i, trackers), (slot, n), (v, text), acts);
     };
     value(ui, acts, V::Scale, "Scale");
     let operations = (
@@ -1858,6 +1886,7 @@ pub(super) fn plasma_rows(
 }
 
 pub(super) fn bitmap_rows(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     (i, trackers): (&Inspector, &[Hooked]),
     (slot, n, b): (usize, &Node, &BitmapMask),
@@ -1865,7 +1894,7 @@ pub(super) fn bitmap_rows(
 ) {
     use EffectValue as V;
     let value = |ui: &mut egui::Ui, acts: &mut Vec<Act>, v: V, text: &str| {
-        node_value(ui, (i, trackers), (slot, n), (v, text), acts);
+        node_value(sheet_id, ui, (i, trackers), (slot, n), (v, text), acts);
     };
     let filters = (
         &BlurFilter::ALL[..],

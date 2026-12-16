@@ -1,5 +1,6 @@
 use std::f64::consts::PI;
 use std::time::Duration;
+use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Color32, Painter, Stroke, pos2};
 use vidcut_project::model::{MAIN, Project};
@@ -24,10 +25,10 @@ pub(super) struct Smart {
 }
 
 impl Smart {
-    pub(super) fn still(p: &Project, at: i64) -> Self {
+    pub(super) fn still(p: &Project, sheet_id: &SheetId, at: i64) -> Self {
         Self {
             at,
-            ok: lookup::edit_has_handles(p, at),
+            ok: lookup::edit_has_handles(p, sheet_id, at),
             lift: 0.0,
             flash: 0.0,
         }
@@ -52,6 +53,7 @@ impl Idle {
         &mut self,
         ctx: &egui::Context,
         p: &Project,
+        sheet_id: &SheetId,
         at: i64,
         playhead: i64,
     ) -> Smart {
@@ -62,7 +64,7 @@ impl Idle {
         });
         if !shown {
             self.key = None;
-            return Smart::still(p, at);
+            return Smart::still(p, sheet_id, at);
         }
         let key = Some((at, playhead, p.rev));
         if busy || self.key != key {
@@ -78,7 +80,7 @@ impl Idle {
         Smart {
             lift,
             flash,
-            ..Smart::still(p, at)
+            ..Smart::still(p, sheet_id, at)
         }
     }
 }

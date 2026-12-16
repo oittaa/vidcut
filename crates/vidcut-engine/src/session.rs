@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use vidcut_project::dirs;
+use vidcut_project::model::SheetId;
 use vidcut_project::threads::Work;
 
 use serde_json::{Value, json};
@@ -422,10 +423,16 @@ pub(crate) fn run_with(
             let Some(clip_ref) = clip.as_ref() else {
                 return Err(Error::usage("headless registers.save requires `clip`"));
             };
-            let clip_id = vidcut_core::editor::resolve_clip(editor.project(), clip_ref, None)?;
+            let clip_id = vidcut_core::editor::resolve_clip(
+                editor.project(),
+                &editor.project().open_sheet(),
+                clip_ref,
+                None,
+            )?;
             let (reply, _) = crate::registers::save(
                 Some(&store),
                 editor.project(),
+                &editor.project().open_sheet(),
                 &vidcut_project::dirs::config(),
                 *slot,
                 *scope,
@@ -613,7 +620,12 @@ pub(crate) fn run_with(
             let exports = std::iter::once((editor.project(), params));
             let first = match dry_run {
                 true => None,
-                false => masks_first(editor.project(), &proxies, exports),
+                false => masks_first(
+                    editor.project(),
+                    &editor.project().open_sheet(),
+                    &proxies,
+                    exports,
+                ),
             };
             let tracked = first.is_some();
             let note = tracked_first(&store, first)?;
@@ -621,7 +633,13 @@ pub(crate) fn run_with(
                 true => store.load_project()?,
                 false => editor,
             };
-            let mut r = render(editor.project(), store.path(), &envelope, hooks)?;
+            let mut r = render(
+                editor.project(),
+                &editor.project().open_sheet(),
+                store.path(),
+                &envelope,
+                hooks,
+            )?;
             noted(&mut r, note);
             r
         }
@@ -638,7 +656,13 @@ pub(crate) fn run_with(
             | MediaCommand::AnalyzeDucking { .. },
         ) => {
             let (store, editor) = read()?;
-            render(editor.project(), store.path(), &envelope, hooks)?
+            render(
+                editor.project(),
+                &editor.project().open_sheet(),
+                store.path(),
+                &envelope,
+                hooks,
+            )?
         }
         Request::Project(ProjectCommand::CacheRender {}) => {
             let (store, editor) = read()?;
@@ -763,7 +787,12 @@ fn render_queue(
     }
     plan.refuse(again)?;
     let exports = plan.render.iter().map(|j| (&j.project, &j.params));
-    let first = masks_first(editor.project(), &env.proxy_dir(), exports);
+    let first = masks_first(
+        editor.project(),
+        &editor.project().open_sheet(),
+        &env.proxy_dir(),
+        exports,
+    );
     let tracked = first.is_some();
     let note = tracked_first(&store, first)?;
     if tracked {
@@ -781,6 +810,7 @@ fn render_queue(
         let mut rendered_clips = Vec::new();
         let result = export_media(
             &picked.project,
+            &picked.project.open_sheet(),
             store.path(),
             &picked.params,
             hooks,
@@ -816,22 +846,24 @@ fn render_queue(
 
 pub(crate) fn masks_first<'a>(
     p: &Project,
+    sheet_id: &SheetId,
     proxies: &Path,
     exports: impl Iterator<Item = (&'a Project, &'a vidcut_project::export::ExportParams)>,
 ) -> Option<Request> {
-    if !vidcut_core::editor::masked(p) {
+    if !vidcut_core::editor::masked(p, sheet_id) {
         return None;
     }
     let mut download = None;
     for (q, params) in exports {
         let picture = export::timeline_format(&params.output).is_none()
-            && export::prepare(q, params, None, proxies).is_ok_and(|x| x.settings.video.is_some());
+            && export::prepare(q, &q.open_sheet(), params, None, proxies)
+                .is_ok_and(|x| x.settings.video.is_some());
         if picture {
             download = Some(download.unwrap_or(false) || params.download);
         }
     }
     let download = download?;
-    let (frames, _) = vidcut_core::editor::mask_retrack_looks(p, download);
+    let (frames, _) = vidcut_core::editor::mask_retrack_looks(p, sheet_id, download);
     (frames > 0).then_some(Request::Color(ColorCommand::GradeMaskRetrack { download }))
 }
 
@@ -893,6 +925,7 @@ fn work_first(
 
 pub(crate) fn render(
     project: &Project,
+    sheet_id: &SheetId,
     path: &Path,
     envelope: &Envelope,
     hooks: &mut Hooks<'_>,
@@ -906,26 +939,39 @@ pub(crate) fn render(
             if export::timeline_format(&params.output).is_some() =>
         {
             let name = export::timeline_name(project, path);
-            answer(export::timeline(project, &name, params, None, None)?)
+            answer(export::timeline(
+                project, sheet_id, &name, params, None, None,
+            )?)
         }
         Request::Export(ExportCommand::ExportStart(params))
             if export::timeline_format(&params.output).is_some() =>
         {
-            export_media(project, path, params, hooks, &mut Vec::new(), &mut |_| {
-                Ok(())
-            })?
+            export_media(
+                project,
+                sheet_id,
+                path,
+                params,
+                hooks,
+                &mut Vec::new(),
+                &mut |_| Ok(()),
+            )?
         }
         Request::Export(ExportCommand::ExportPlan(params)) => {
-            let mut prepared =
-                export::prepare(project, params, None, &AvEnv::for_project(path).proxy_dir())?;
+            let mut prepared = export::prepare(
+                project,
+                sheet_id,
+                params,
+                None,
+                &AvEnv::for_project(path).proxy_dir(),
+            )?;
             let gpu = crate::preferences::gpu_acceleration();
             export::as_preferred(&mut prepared, gpu);
             let available = match gpu && prepared.settings.video.is_some() {
                 true => export::availability(false),
                 false => Default::default(),
             };
-            export::choose_colors(&mut prepared, project, &available, None)?;
-            let subtitles = export::subtitles_beside(project, &prepared, params)?;
+            export::choose_colors(&mut prepared, project, sheet_id, &available, None)?;
+            let subtitles = export::subtitles_beside(project, sheet_id, &prepared, params)?;
             let mut plan = export::describe(&prepared, &available);
             plan["auto"] = export::auto_picks(&prepared, project, &available, gpu);
             if !subtitles.is_empty() {
@@ -939,11 +985,15 @@ pub(crate) fn render(
             }
             answer(plan)
         }
-        Request::Export(ExportCommand::ExportStart(params)) => {
-            export_media(project, path, params, hooks, &mut Vec::new(), &mut |_| {
-                Ok(())
-            })?
-        }
+        Request::Export(ExportCommand::ExportStart(params)) => export_media(
+            project,
+            sheet_id,
+            path,
+            params,
+            hooks,
+            &mut Vec::new(),
+            &mut |_| Ok(()),
+        )?,
         Request::Export(ExportCommand::RenderList { all_projects: true }) => {
             answer(crate::queue::list_all(project, path))
         }
@@ -966,8 +1016,10 @@ pub(crate) fn render(
                     "the viewer draws the timeline: leave out generator",
                 ));
             }
-            let p = masks_made(project, path)?;
-            answer(crate::live::draw::render(&p, at, out, *width, None)?)
+            let p = masks_made(project, sheet_id, path)?;
+            answer(crate::live::draw::render(
+                &p, sheet_id, at, out, *width, None,
+            )?)
         }
         Request::Window(WindowCommand::FrameRender {
             at,
@@ -979,9 +1031,10 @@ pub(crate) fn render(
             viewer: false,
         }) => {
             let generator = vidcut_edit::ops::generators::source_of(*generator, settings)?;
-            let p = masks_made(project, path)?;
+            let p = masks_made(project, sheet_id, path)?;
             answer(export::frame(
                 &p,
+                sheet_id,
                 at,
                 out,
                 media.as_deref(),
@@ -997,7 +1050,8 @@ pub(crate) fn render(
             width,
             height,
         }) => answer(crate::live::draw::scope(
-            &masks_made(project, path)?,
+            &masks_made(project, sheet_id, path)?,
+            sheet_id,
             at,
             out,
             *scope,
@@ -1011,6 +1065,7 @@ pub(crate) fn render(
             range,
         }) => answer(crate::storyboard::render(
             project,
+            sheet_id,
             out,
             *columns,
             *width,
@@ -1038,6 +1093,7 @@ pub(crate) fn render(
 
 pub(crate) fn export_media(
     p: &Project,
+    sheet_id: &SheetId,
     path: &Path,
     params: &vidcut_project::export::ExportParams,
     hooks: &mut Hooks<'_>,
@@ -1046,7 +1102,7 @@ pub(crate) fn export_media(
 ) -> Result<Response> {
     if export::timeline_format(&params.output).is_some() {
         let name = export::timeline_name(p, path);
-        let plan = export::timeline(p, &name, params, None, None)?;
+        let plan = export::timeline(p, sheet_id, &name, params, None, None)?;
         let frames = plan["outputs"][0]["frames"].as_i64().unwrap_or(0);
         started(JobPlan {
             outputs: vec![JobOutput {
@@ -1074,6 +1130,7 @@ pub(crate) fn export_media(
         };
         let written = export::timeline(
             p,
+            sheet_id,
             &name,
             params,
             None,
@@ -1101,7 +1158,7 @@ pub(crate) fn export_media(
         }
     }));
     let with = (path, params, decoder.as_ref(), &*control);
-    let mut ready = Ready::of(p, with, hooks.progress, started)?;
+    let mut ready = Ready::of(p, sheet_id, with, hooks.progress, started)?;
     let mut unfinished = None;
     let reports = loop {
         let count = ready.prepared.outputs.len();
@@ -1123,7 +1180,7 @@ pub(crate) fn export_media(
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .take()
         });
-        match latest.map(|p| Ready::of(&p, with, hooks.progress, started)) {
+        match latest.map(|p| Ready::of(&p, &p.open_sheet(), with, hooks.progress, started)) {
             None => {}
             Some(Ok(next)) => ready = next,
             Some(Err(e)) if control.is_cancelled() => return Err(e),
@@ -1169,6 +1226,7 @@ struct Ready {
 impl Ready {
     fn of(
         p: &Project,
+        sheet_id: &SheetId,
         (path, params, decoder, control): (
             &Path,
             &vidcut_project::export::ExportParams,
@@ -1181,14 +1239,19 @@ impl Ready {
         let go_on = || control.wait_if_paused().map_err(export::from_av);
         let env = AvEnv::for_project(path);
         let mut p = p.clone();
-        if let Some(first) = masks_first(&p, &env.proxy_dir(), std::iter::once((&p, params))) {
+        if let Some(first) = masks_first(
+            &p,
+            sheet_id,
+            &env.proxy_dir(),
+            std::iter::once((&p, params)),
+        ) {
             let mut editor = Editor::new(p, Default::default());
             editor.apply(Envelope::new(first), &env, None)?;
             p = editor.project().clone();
         }
-        vidcut_core::editor::masks_refreshed(&mut p);
-        let mut prepared = export::prepare(&p, params, None, &env.proxy_dir())?;
-        let subtitles = export::subtitles_beside(&p, &prepared, params)?;
+        vidcut_core::editor::masks_refreshed(&mut p, sheet_id);
+        let mut prepared = export::prepare(&p, sheet_id, params, None, &env.proxy_dir())?;
+        let subtitles = export::subtitles_beside(&p, sheet_id, &prepared, params)?;
         export::refuse_existing(&subtitles, params.overwrite)?;
         let models = vidcut_project::dirs::models();
         if prepared.settings.audio.is_some()
@@ -1202,7 +1265,7 @@ impl Ready {
         vidcut_ai::interpolate::check(&p, plans(), &models, params.download)
             .map_err(export::from_av)?;
         if prepared.settings.video.is_some() {
-            masks_remade(&p, &env, params.download, &go_on)?;
+            masks_remade(&p, sheet_id, &env, params.download, &go_on)?;
         }
         if prepared.settings.audio.is_some() {
             let mut measure = vidcut_plan::render::ducking::measuring(&env, params.download);
@@ -1254,6 +1317,7 @@ impl Ready {
         export::choose_colors(
             &mut prepared,
             &p,
+            sheet_id,
             &available,
             Some(export::Measuring {
                 decoder,
@@ -1273,11 +1337,12 @@ impl Ready {
 
 fn masks_remade(
     p: &Project,
+    sheet_id: &SheetId,
     env: &AvEnv,
     download: bool,
     go_on: &dyn Fn() -> Result<()>,
 ) -> Result<()> {
-    let (clicks, tracks) = vidcut_core::editor::mask_remakes(p, download);
+    let (clicks, tracks) = vidcut_core::editor::mask_remakes(p, sheet_id, download);
     for need in &clicks {
         go_on()?;
         vidcut_core::editor::mask_made(env, need)?;
@@ -1289,11 +1354,11 @@ fn masks_remade(
     Ok(())
 }
 
-fn masks_made(project: &Project, path: &Path) -> Result<Project> {
+fn masks_made(project: &Project, sheet_id: &SheetId, path: &Path) -> Result<Project> {
     let env = AvEnv::for_project(path);
     let mut p = project.clone();
-    vidcut_core::editor::masks_refreshed(&mut p);
-    masks_remade(&p, &env, false, &|| Ok(()))?;
+    vidcut_core::editor::masks_refreshed(&mut p, sheet_id);
+    masks_remade(&p, sheet_id, &env, false, &|| Ok(()))?;
     Ok(p)
 }
 

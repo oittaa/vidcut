@@ -16,6 +16,7 @@ use std::time::Instant;
 use vidcut_project::generators::Axis;
 use vidcut_project::keyframes::PictureValue;
 use vidcut_project::looks::LookKind;
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     Clip, ClipId, ClipResizeFilter, ClipRetime, ClipScaling, CompositeMode, DynamicZoom, Ease,
     EbuLevel, Effect, EffectMask, EffectValue, Generator, Gradient, Keyframe, PathFollow, Picture,
@@ -42,7 +43,13 @@ pub(super) fn typed(text: &str) -> Option<f64> {
         .ok()
 }
 
-pub(super) fn frames(p: &Project, text: &str, shown: &str, dropped: i64) -> Option<f64> {
+pub(super) fn frames(
+    p: &Project,
+    sheet_id: &SheetId,
+    text: &str,
+    shown: &str,
+    dropped: i64,
+) -> Option<f64> {
     let spec = TimeSpec::parse(&timecode_input(
         text,
         shown,
@@ -50,7 +57,7 @@ pub(super) fn frames(p: &Project, text: &str, shown: &str, dropped: i64) -> Opti
         p.fps().frame_digits(),
     )?)
     .ok()?;
-    let n = p.time_context(None).duration(&spec).ok()?;
+    let n = p.time_context(sheet_id, None).duration(&spec).ok()?;
     Some(n as f64)
 }
 
@@ -538,11 +545,13 @@ pub(crate) fn reset(ui: &mut egui::Ui, shown: bool) -> bool {
     r.clicked()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn number(
     ui: &mut egui::Ui,
     f: Field,
     i: &Inspector,
     p: &Project,
+    sheet_id: &SheetId,
     at: i64,
     chosen: &[Chosen],
     acts: &mut Vec<Act>,
@@ -556,8 +565,9 @@ pub(super) fn number(
     let set = !off && (keyed || chosen.iter().any(|c| !f.is_usual(&c.stored)));
     let shown = f.read(&first.shown, &first.shape, Some(first.frame));
     let range = f.range(&first.shape);
-    let keys = key_mark(f, p, at, chosen);
+    let keys = key_mark(f, p, sheet_id, at, chosen);
     field(
+        sheet_id,
         ui,
         Key::Picture(f),
         i,
@@ -568,19 +578,27 @@ pub(super) fn number(
     );
 }
 
-pub(super) fn key_mark(f: Field, p: &Project, at: i64, chosen: &[Chosen]) -> Option<KeyMark> {
+pub(super) fn key_mark(
+    f: Field,
+    p: &Project,
+    sheet_id: &SheetId,
+    at: i64,
+    chosen: &[Chosen],
+) -> Option<KeyMark> {
     f.channel().filter(|_| chosen.len() == 1).and_then(|v| {
-        let c = p.clip(chosen[0].id)?;
+        let c = p.clip(sheet_id, chosen[0].id)?;
         let picture = c.picture.clone().unwrap_or_default();
         Some(mark(c, &picture.keys_of(v), at))
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn pair_row(
     ui: &mut egui::Ui,
     (name, [a, b], link): (&str, [Field; 2], Option<bool>),
     i: &Inspector,
     p: &Project,
+    sheet_id: &SheetId,
     at: i64,
     chosen: &[Chosen],
     acts: &mut Vec<Act>,
@@ -602,14 +620,22 @@ pub(super) fn pair_row(
         let number_box = |ui: &mut egui::Ui, f: Field, acts: &mut Vec<Act>| {
             let shown = f.read(&first.shown, &first.shape, Some(first.frame));
             let range = f.range(&first.shape);
-            drag(ui, Key::Picture(f), i, (shown, range), &look, acts);
+            drag(
+                sheet_id,
+                ui,
+                Key::Picture(f),
+                i,
+                (shown, range),
+                &look,
+                acts,
+            );
         };
         number_box(ui, a, acts);
         if let Some(lit) = link {
             link_button(ui, lit, acts);
         }
         number_box(ui, b, acts);
-        if let Some(keys) = key_mark(a, p, at, chosen) {
+        if let Some(keys) = key_mark(a, p, sheet_id, at, chosen) {
             key_acts(ui, Key::Picture(a), &keys, acts);
         }
     });
@@ -749,6 +775,7 @@ pub(super) fn speed_mark(c: &Clip, keys: &[Keyframe], at: i64) -> KeyMark {
 }
 
 pub(super) fn drag(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     f: Key,
     i: &Inspector,
@@ -789,7 +816,7 @@ pub(super) fn drag(
                 let now = p.length_timecode(before.round() as i64);
                 drag = drag
                     .custom_formatter(|n, _| p.length_timecode(n.round() as i64))
-                    .custom_parser(move |t| frames(p, t, &now, dropped));
+                    .custom_parser(move |t| frames(p, sheet_id, t, &now, dropped));
             }
             ui.add(drag)
         })
@@ -826,7 +853,9 @@ pub(super) fn key_acts(ui: &mut egui::Ui, f: Key, keys: &KeyMark, acts: &mut Vec
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn field(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     f: Key,
     i: &Inspector,
@@ -836,10 +865,12 @@ pub(super) fn field(
     acts: &mut Vec<Act>,
 ) {
     label(ui, f.label(), set);
-    field_rest(ui, f, i, (set, shown, range), look, keys, acts);
+    field_rest(sheet_id, ui, f, i, (set, shown, range), look, keys, acts);
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn field_rest(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     f: Key,
     i: &Inspector,
@@ -852,7 +883,7 @@ pub(super) fn field_rest(
         if look.off {
             ui.disable();
         }
-        drag(ui, f, i, (shown, range), &look, acts);
+        drag(sheet_id, ui, f, i, (shown, range), &look, acts);
         if let Some(keys) = keys {
             key_acts(ui, f, &keys, acts);
         }
@@ -990,13 +1021,14 @@ pub(super) fn value_times(c: &Clip, v: PictureValue) -> Vec<i64> {
 pub(super) fn group_mark(
     tool: PictureTool,
     p: &Project,
+    sheet_id: &SheetId,
     at: i64,
     chosen: &[Chosen],
 ) -> Option<KeyMark> {
     let [one] = chosen else {
         return None;
     };
-    let c = p.clip(one.id)?;
+    let c = p.clip(sheet_id, one.id)?;
     let keys: Vec<Keyframe> = group_values(tool)
         .iter()
         .flat_map(|v| {
@@ -1006,11 +1038,16 @@ pub(super) fn group_mark(
     Some(mark(c, &keys, at))
 }
 
-pub(super) fn audio_group_mark(p: &Project, at: i64, sounds: &[Sound]) -> Option<KeyMark> {
+pub(super) fn audio_group_mark(
+    p: &Project,
+    sheet_id: &SheetId,
+    at: i64,
+    sounds: &[Sound],
+) -> Option<KeyMark> {
     let [one] = sounds else {
         return None;
     };
-    let c = p.clip(one.id)?;
+    let c = p.clip(sheet_id, one.id)?;
     let a = c.audio.as_ref()?;
     let keys: Vec<Keyframe> = a
         .gain_keys
@@ -1025,6 +1062,7 @@ pub(super) fn transform(
     ui: &mut egui::Ui,
     i: &Inspector,
     p: &Project,
+    sheet_id: &SheetId,
     at: i64,
     chosen: &[Chosen],
     acts: &mut Vec<Act>,
@@ -1033,7 +1071,7 @@ pub(super) fn transform(
     let set = chosen
         .iter()
         .any(|c| uses(&c.shown, PictureTool::Transform));
-    let keys = group_mark(PictureTool::Transform, p, at, chosen);
+    let keys = group_mark(PictureTool::Transform, p, sheet_id, at, chosen);
     section(
         ui,
         ("Transform", PictureTool::Transform),
@@ -1051,13 +1089,13 @@ pub(super) fn transform(
                 ("Position", [Field::X, Field::Y], None),
             ];
             for row in rows {
-                pair_row(ui, row, i, p, at, chosen, acts);
+                pair_row(ui, row, i, p, sheet_id, at, chosen, acts);
             }
-            number(ui, Field::Rotation, i, p, at, chosen, acts);
+            number(ui, Field::Rotation, i, p, sheet_id, at, chosen, acts);
             let anchor = ("Anchor Point", [Field::AnchorX, Field::AnchorY], None);
-            pair_row(ui, anchor, i, p, at, chosen, acts);
-            number(ui, Field::Pitch, i, p, at, chosen, acts);
-            number(ui, Field::Yaw, i, p, at, chosen, acts);
+            pair_row(ui, anchor, i, p, sheet_id, at, chosen, acts);
+            number(ui, Field::Pitch, i, p, sheet_id, at, chosen, acts);
+            number(ui, Field::Yaw, i, p, sheet_id, at, chosen, acts);
             let flipped = chosen
                 .iter()
                 .any(|c| c.shown.flip_horizontal || c.shown.flip_vertical);
@@ -1188,13 +1226,14 @@ pub(super) fn follow_rows(ui: &mut egui::Ui, f: &PathFollow) -> Option<PathFollo
 pub(super) fn follow_section(
     ui: &mut egui::Ui,
     p: &Project,
+    sheet_id: &SheetId,
     chosen: &[Chosen],
     acts: &mut Vec<Act>,
 ) {
     let first = &chosen[0];
     let current = first.shown.follow.as_ref();
     let any = chosen.iter().any(|c| c.shown.follow.is_some());
-    let paths: Vec<PathOption> = available_paths(p)
+    let paths: Vec<PathOption> = available_paths(p, sheet_id)
         .into_iter()
         .filter(|o| !chosen.iter().any(|c| c.id == o.clip))
         .collect();
@@ -1233,13 +1272,14 @@ pub(super) fn crop(
     ui: &mut egui::Ui,
     i: &Inspector,
     p: &Project,
+    sheet_id: &SheetId,
     at: i64,
     chosen: &[Chosen],
     acts: &mut Vec<Act>,
 ) {
     let set = chosen.iter().any(|c| uses(&c.shown, PictureTool::Crop));
     let switch = Some(!chosen[0].shown.crop_off);
-    let keys = group_mark(PictureTool::Crop, p, at, chosen);
+    let keys = group_mark(PictureTool::Crop, p, sheet_id, at, chosen);
     section(
         ui,
         ("Crop", PictureTool::Crop),
@@ -1253,16 +1293,18 @@ pub(super) fn crop(
                 Field::Bottom,
                 Field::Softness,
             ] {
-                number(ui, f, i, p, at, chosen, acts);
+                number(ui, f, i, p, sheet_id, at, chosen, acts);
             }
         },
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn lens_correction(
     ui: &mut egui::Ui,
     i: &Inspector,
     p: &Project,
+    sheet_id: &SheetId,
     at: i64,
     chosen: &[Chosen],
     running: bool,
@@ -1272,10 +1314,10 @@ pub(super) fn lens_correction(
         .iter()
         .any(|c| uses(&c.shown, PictureTool::LensCorrection));
     let switch = Some(!chosen[0].shown.lens_correction_off);
-    let keys = group_mark(PictureTool::LensCorrection, p, at, chosen);
+    let keys = group_mark(PictureTool::LensCorrection, p, sheet_id, at, chosen);
     let analyzable: Vec<ClipId> = chosen
         .iter()
-        .filter(|c| lookup::picture::lens_analyzable(p, c.id).is_ok())
+        .filter(|c| lookup::picture::lens_analyzable(p, sheet_id, c.id).is_ok())
         .map(|c| c.id)
         .collect();
     section(
@@ -1284,7 +1326,7 @@ pub(super) fn lens_correction(
         (set, switch, keys),
         acts,
         |ui, acts| {
-            number(ui, Field::Distortion, i, p, at, chosen, acts);
+            number(ui, Field::Distortion, i, p, sheet_id, at, chosen, acts);
             label(ui, "", false);
             let button = egui::Button::new("Analyze");
             if ui
@@ -1302,6 +1344,7 @@ pub(super) fn composite(
     ui: &mut egui::Ui,
     i: &Inspector,
     p: &Project,
+    sheet_id: &SheetId,
     at: i64,
     chosen: &[Chosen],
     acts: &mut Vec<Act>,
@@ -1310,7 +1353,7 @@ pub(super) fn composite(
         .iter()
         .any(|c| uses(&c.shown, PictureTool::Composite));
     let section_name = ("Composite", PictureTool::Composite);
-    let keys = group_mark(PictureTool::Composite, p, at, chosen);
+    let keys = group_mark(PictureTool::Composite, p, sheet_id, at, chosen);
     section(ui, section_name, (set, None, keys), acts, |ui, acts| {
         let now = chosen[0].shown.mode();
         let mixed = chosen
@@ -1330,7 +1373,7 @@ pub(super) fn composite(
             acts.push(Act::Mode(CompositeMode::Normal));
         }
         ui.end_row();
-        number(ui, Field::Opacity, i, p, at, chosen, acts);
+        number(ui, Field::Opacity, i, p, sheet_id, at, chosen, acts);
     });
 }
 
@@ -1383,10 +1426,12 @@ pub(super) fn scaling(ui: &mut egui::Ui, chosen: &[Chosen], acts: &mut Vec<Act>)
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn dynamic_zoom(
     ui: &mut egui::Ui,
     i: &Inspector,
     p: &Project,
+    sheet_id: &SheetId,
     at: i64,
     chosen: &[Chosen],
     boxes: bool,
@@ -1426,7 +1471,7 @@ pub(super) fn dynamic_zoom(
             Field::EndX,
             Field::EndY,
         ] {
-            number(ui, f, i, p, at, chosen, acts);
+            number(ui, f, i, p, sheet_id, at, chosen, acts);
         }
         let eased = zooms.iter().any(|z| z.ease != Ease::Linear);
         label(ui, "Ease", eased);

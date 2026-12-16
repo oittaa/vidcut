@@ -12,6 +12,7 @@ use egui_phosphor::regular::{
 };
 use serde_json::{Value, json};
 use vidcut_project::effect_keys::Keyed;
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     AdaptiveMode, ApplyMode, Blur, BlurClipping, BlurFilter, Clip, ClipId, Composition, EffectKind,
     EffectValue, FillMethod, FilterMethod, FindModel, JoinStyle, MappingType, Mask, MaskChannel,
@@ -38,6 +39,7 @@ use super::nodes::{
 use vidcut_project::lookup;
 
 pub(super) fn node_folds(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     i: &Inspector,
     (slot, n, stored): (usize, &Node, &Node),
@@ -46,7 +48,7 @@ pub(super) fn node_folds(
 ) {
     use EffectValue as V;
     if let Some(e) = node_effect(n) {
-        effect_folds(ui, i, (slot, &e), acts);
+        effect_folds(sheet_id, ui, i, (slot, &e), acts);
     }
     if let Some(image) = n.tool.image() {
         fold(ui, (slot, "Image"), |ui| {
@@ -55,14 +57,28 @@ pub(super) fn node_folds(
     }
     if let (Tool::TextPlus(t), Tool::TextPlus(stored_t)) = (&n.tool, &stored.tool) {
         fold(ui, (slot, "Modifiers"), |ui| {
-            super::text_modifiers::modifier_section(ui, i, (slot, n, t, stored_t), sight, acts);
+            super::text_modifiers::modifier_section(
+                sheet_id,
+                ui,
+                i,
+                (slot, n, t, stored_t),
+                sight,
+                acts,
+            );
         });
     }
     let Tool::Merge(m) = &n.tool else {
         return;
     };
     let value = |ui: &mut egui::Ui, acts: &mut Vec<Act>, v: V, text: &str| {
-        node_value(ui, (i, &sight.trackers), (slot, n), (v, text), acts);
+        node_value(
+            sheet_id,
+            ui,
+            (i, &sight.trackers),
+            (slot, n),
+            (v, text),
+            acts,
+        );
     };
     fold(ui, (slot, "Reference Size"), |ui| {
         if m.auto_resolution {
@@ -85,6 +101,7 @@ pub(super) fn node_folds(
 }
 
 pub(super) fn node_rows(
+    sheet_id: &SheetId,
     ui: &mut egui::Ui,
     i: &Inspector,
     (slot, n, stored, element, pictured): (usize, &Node, &Node, u8, bool),
@@ -93,7 +110,14 @@ pub(super) fn node_rows(
 ) {
     use EffectValue as V;
     let value = |ui: &mut egui::Ui, acts: &mut Vec<Act>, v: V, text: &str| {
-        node_value(ui, (i, &sight.trackers), (slot, n), (v, text), acts);
+        node_value(
+            sheet_id,
+            ui,
+            (i, &sight.trackers),
+            (slot, n),
+            (v, text),
+            acts,
+        );
     };
     let filters = (
         &BlurFilter::ALL[..],
@@ -122,7 +146,7 @@ pub(super) fn node_rows(
             let Some(e) = node_effect(n) else {
                 return;
             };
-            effect_main(ui, i, (slot, &e), acts);
+            effect_main(sheet_id, ui, i, (slot, &e), acts);
             if matches!(kind, EffectKind::GaussianBlur(_)) {
                 check(
                     ui,
@@ -144,7 +168,14 @@ pub(super) fn node_rows(
                     acts,
                 );
             }
-            knob(ui, i, (slot, EffectValue::Blend, "Blend"), &e, acts);
+            knob(
+                sheet_id,
+                ui,
+                i,
+                (slot, EffectValue::Blend, "Blend"),
+                &e,
+                acts,
+            );
         }
         Tool::TextPlus(t) => {
             let stored_t = match &stored.tool {
@@ -164,7 +195,7 @@ pub(super) fn node_rows(
             value(ui, acts, V::HorizontalJustify, "H Justify");
             tab_rows(ui, (slot, &n.name), t, acts);
             text_layout_rows(ui, (slot, t), acts);
-            center_row(ui, i, (slot, n), sight, acts);
+            center_row(sheet_id, ui, i, (slot, n), sight, acts);
             value(ui, acts, V::CenterZ, "Center Z");
             value(ui, acts, V::LayoutSize, "Layout Size");
             value(ui, acts, V::Perspective, "Perspective");
@@ -238,16 +269,20 @@ pub(super) fn node_rows(
                 value(ui, acts, v, text);
             }
             value(ui, acts, V::Blend, "Blend");
-            shading_rows(ui, i, (slot, n, t, element), acts);
+            shading_rows(sheet_id, ui, i, (slot, n, t, element), acts);
         }
-        Tool::Background(b) => background_rows(ui, (i, &sight.trackers), (slot, n, b), acts),
-        Tool::FastNoise(f) => noise_rows(ui, (i, &sight.trackers), (slot, n, f), acts),
-        Tool::Plasma(p) => plasma_rows(ui, (i, &sight.trackers), (slot, n, p), acts),
-        Tool::Mandelbrot(m) => mandelbrot_rows(ui, (i, &sight.trackers), (slot, n, m), acts),
-        Tool::DaySky(s) => sky_rows(ui, (i, &sight.trackers), (slot, n, s), acts),
-        Tool::Bitmap(b) => bitmap_rows(ui, (i, &sight.trackers), (slot, n, b), acts),
+        Tool::Background(b) => {
+            background_rows(sheet_id, ui, (i, &sight.trackers), (slot, n, b), acts)
+        }
+        Tool::FastNoise(f) => noise_rows(sheet_id, ui, (i, &sight.trackers), (slot, n, f), acts),
+        Tool::Plasma(p) => plasma_rows(sheet_id, ui, (i, &sight.trackers), (slot, n, p), acts),
+        Tool::Mandelbrot(m) => {
+            mandelbrot_rows(sheet_id, ui, (i, &sight.trackers), (slot, n, m), acts)
+        }
+        Tool::DaySky(s) => sky_rows(sheet_id, ui, (i, &sight.trackers), (slot, n, s), acts),
+        Tool::Bitmap(b) => bitmap_rows(sheet_id, ui, (i, &sight.trackers), (slot, n, b), acts),
         Tool::Merge(m) => {
-            center_row(ui, i, (slot, n), sight, acts);
+            center_row(sheet_id, ui, i, (slot, n), sight, acts);
             value(ui, acts, V::Size, "Size");
             value(ui, acts, V::Angle, "Angle");
             let flip = (slot, "Flip Horizontal", m.flip_horizontal, false);
@@ -325,7 +360,7 @@ pub(super) fn node_rows(
             if matches!(t, Tool::Rectangle(_)) {
                 join_row(ui, slot, m.join(), acts);
             }
-            center_row(ui, i, (slot, n), sight, acts);
+            center_row(sheet_id, ui, i, (slot, n), sight, acts);
             value(ui, acts, V::Width, "Width");
             value(ui, acts, V::Height, "Height");
             value(ui, acts, V::CornerRadius, "Corner Radius");
@@ -761,13 +796,15 @@ impl Inspector {
 }
 
 impl Workspace {
-    pub(crate) fn node_inspector(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn node_inspector(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         self.inspector.marks.clear();
         self.inspector.timeline = self.timeline_colors();
         let Some(p) = self.project_shared() else {
             return;
         };
-        let clip = self.effects_clip().and_then(|id| p.clip(id).cloned());
+        let clip = self
+            .effects_clip()
+            .and_then(|id| p.clip(sheet_id, id).cloned());
         let Some(clip) = clip else {
             ui.label(dim("No clip at the playhead"));
             return;
@@ -785,7 +822,7 @@ impl Workspace {
             ui.label(dim("Select a node"));
             return;
         }
-        let at = self.page_at();
+        let at = self.page_at(sheet_id);
         let active_name = self.color.picked().map(str::to_owned);
         let text_selection = active_name
             .as_deref()
@@ -848,7 +885,7 @@ impl Workspace {
             .map(|&k| comp.nodes[k].sampled(source))
             .collect();
         let element = self.color.element();
-        let viewed = self.viewers_now();
+        let viewed = self.viewers_now(sheet_id);
         let keys = crate::color::effects_page::view_keys(&self.snap.bindings);
         let mut all: Vec<Vec<Act>> = Vec::new();
         egui::ScrollArea::vertical()
@@ -862,7 +899,13 @@ impl Workspace {
                     if open && n.tool.tracker().is_some() {
                         let node = &comp.nodes[k];
                         ui.add_enabled_ui(!n.locked, |ui| {
-                            self.tracker_section(ui, (&clip, &comp), node, (slot, &mut acts));
+                            self.tracker_section(
+                                sheet_id,
+                                ui,
+                                (&clip, &comp),
+                                node,
+                                (slot, &mut acts),
+                            );
                         });
                     } else if open {
                         let i = &self.inspector;
@@ -871,9 +914,9 @@ impl Workspace {
                         ui.add_enabled_ui(!n.locked, |ui| {
                             rows(ui, (slot, "node"), |ui| {
                                 let row = (slot, n, stored, element, pictured);
-                                node_rows(ui, i, row, &sight, &mut acts);
+                                node_rows(sheet_id, ui, i, row, &sight, &mut acts);
                             });
-                            node_folds(ui, i, (slot, n, stored), &sight, &mut acts);
+                            node_folds(sheet_id, ui, i, (slot, n, stored), &sight, &mut acts);
                         });
                     }
                     ui.separator();
@@ -881,12 +924,13 @@ impl Workspace {
                 }
             });
         for ((&k, n), acts) in picked.iter().zip(&shown).zip(all) {
-            self.node_acts(acts, &clip, (&comp.nodes[k], n));
+            self.node_acts(sheet_id, acts, &clip, (&comp.nodes[k], n));
         }
     }
 
     pub(super) fn tracker_section(
         &mut self,
+        sheet_id: &SheetId,
         ui: &mut egui::Ui,
         (clip, comp): (&Clip, &Composition),
         node: &Node,
@@ -899,7 +943,7 @@ impl Workspace {
             return;
         };
         let frames = vidcut_project::composition::Frames::of(&p, clip);
-        let at = self.page_at();
+        let at = self.page_at(sheet_id);
         let moving = lookup::motion::takes(clip);
         let running = self.tracks_running();
         let on: Vec<usize> = (0..t.patterns.len())
@@ -1113,7 +1157,15 @@ impl Workspace {
                     ];
                     for (v, name) in searches {
                         let usual = [Pattern::SEARCH, 0.0];
-                        keyed_row(ui, i, part, (v, name, usual), Look::default(), acts);
+                        keyed_row(
+                            sheet_id,
+                            ui,
+                            i,
+                            part,
+                            (v, name, usual),
+                            Look::default(),
+                            acts,
+                        );
                     }
                 }
                 let offsets = [
@@ -1121,7 +1173,15 @@ impl Workspace {
                     (EffectValue::YOffset, "Y Offset"),
                 ];
                 for (v, name) in offsets {
-                    keyed_row(ui, i, part, (v, name, [0.0; 2]), Look::default(), acts);
+                    keyed_row(
+                        sheet_id,
+                        ui,
+                        i,
+                        part,
+                        (v, name, [0.0; 2]),
+                        Look::default(),
+                        acts,
+                    );
                 }
                 if pattern.kind() == PatternKind::Point {
                     label(ui, "Select Time", false);
@@ -1184,6 +1244,7 @@ impl Workspace {
             let moved = operation_rows(ui, (slot, clip.id, &node.name), (t, at), acts);
             go = go.or(moved);
             node_value(
+                sheet_id,
                 ui,
                 (i, &[]),
                 (slot, node),
@@ -1314,6 +1375,7 @@ impl Workspace {
 
     pub(super) fn node_acts(
         &mut self,
+        sheet_id: &SheetId,
         acts: Vec<Act>,
         clip: &Clip,
         (stored, shown): (&Node, &Node),
@@ -1352,7 +1414,7 @@ impl Workspace {
                         .held
                         .take_if(|h| h.field == field && h.owner == owner && h.dragging);
                     if let Some(h) = held.filter(|h| h.value != h.from) {
-                        self.put_node(field, h.value, clip, shown);
+                        self.put_node(sheet_id, field, h.value, clip, shown);
                     }
                 }
                 Act::Put(field, value) => {
@@ -1364,7 +1426,7 @@ impl Workspace {
                     {
                         self.inspector.held = None;
                     }
-                    self.put_node(field, value, clip, shown);
+                    self.put_node(sheet_id, field, value, clip, shown);
                 }
                 Act::Edit(owner, field, value) => {
                     if !held_on(&self.inspector, owner, field) {
@@ -1387,11 +1449,17 @@ impl Workspace {
                 }
                 Act::EffectSet(_, params) => {
                     let params = channels_folded(&shown.tool, params);
-                    self.send_node("comp.set", clip, stored, params);
+                    self.send_node(sheet_id, "comp.set", clip, stored, params);
                 }
                 Act::Tint(_, _, to) => {
                     let color = to.map(|c| f64::from(c) / 255.0);
-                    self.send_node("comp.set", clip, stored, json!({ "color": color }));
+                    self.send_node(
+                        sheet_id,
+                        "comp.set",
+                        clip,
+                        stored,
+                        json!({ "color": color }),
+                    );
                 }
                 Act::Toggle(f) => {
                     if let Some(v) = node_value_of(f) {
@@ -1400,7 +1468,7 @@ impl Workspace {
                             _ => json!({ "value": v }),
                         };
                         let params = part_keyed(f, base);
-                        self.send_node("comp.key", clip, stored, params);
+                        self.send_node(sheet_id, "comp.key", clip, stored, params);
                     }
                 }
                 Act::KeyEase(f, ease) => {
@@ -1411,7 +1479,7 @@ impl Workspace {
                         )
                     {
                         let params = part_keyed(f, json!({ "value": v, "ease": ease }));
-                        self.send_node("comp.key", clip, stored, params);
+                        self.send_node(sheet_id, "comp.key", clip, stored, params);
                     }
                 }
                 Act::Step(f, dir) => {
@@ -1457,12 +1525,12 @@ impl Workspace {
                             .map_or_else(Vec::new, |ks| ks.iter().map(|k| k.frame).collect()),
                         _ => stored.keys_of(v).iter().map(|k| k.frame).collect(),
                     };
-                    if let Some(t) = next_key(times.into_iter(), self.page_at(), dir) {
+                    if let Some(t) = next_key(times.into_iter(), self.page_at(sheet_id), dir) {
                         self.send("gui.page_time", json!({ "at": t }));
                     }
                 }
-                Act::NodeReset => self.send_node("comp.reset", clip, stored, json!({})),
-                Act::ViewOn(side) => self.view_on(&stored.name, side),
+                Act::NodeReset => self.send_node(sheet_id, "comp.reset", clip, stored, json!({})),
+                Act::ViewOn(side) => self.view_on(sheet_id, &stored.name, side),
                 Act::NodeActive => {
                     let mut nodes = self.color.nodes().to_vec();
                     nodes.retain(|x| *x != stored.name);
@@ -1478,16 +1546,30 @@ impl Workspace {
         }
     }
 
-    pub(super) fn send_node(&mut self, method: &str, clip: &Clip, node: &Node, mut params: Value) {
+    pub(super) fn send_node(
+        &mut self,
+        sheet_id: &SheetId,
+        method: &str,
+        clip: &Clip,
+        node: &Node,
+        mut params: Value,
+    ) {
         params["clip"] = json!(clip.id);
         params["node"] = json!(node.name);
         if method != "comp.reset" {
-            params["frame"] = json!(self.page_at());
+            params["frame"] = json!(self.page_at(sheet_id));
         }
         self.send(method, params);
     }
 
-    pub(super) fn put_node(&mut self, field: Key, value: f64, clip: &Clip, shown: &Node) {
+    pub(super) fn put_node(
+        &mut self,
+        sheet_id: &SheetId,
+        field: Key,
+        value: f64,
+        clip: &Clip,
+        shown: &Node,
+    ) {
         let params = match field {
             Key::Node(_, v, axis) => {
                 let Some((mut point, _)) = shown.read_point(v) else {
@@ -1571,7 +1653,7 @@ impl Workspace {
             }
             _ => return,
         };
-        self.send_node("comp.set", clip, shown, params);
+        self.send_node(sheet_id, "comp.set", clip, shown, params);
     }
 }
 

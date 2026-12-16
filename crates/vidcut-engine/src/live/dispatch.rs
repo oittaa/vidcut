@@ -33,6 +33,7 @@ fn set_layout_prefs(locked: Option<bool>, active: Option<String>) -> Result<()> 
 
 impl Live {
     pub(super) fn dispatch(&mut self, envelope: Envelope, job: &Job) -> Step {
+        let sheet_id = &self.sheet();
         let request = envelope.request.clone();
         let loads = matches!(
             request,
@@ -513,7 +514,11 @@ impl Live {
             }
             Request::Project(ProjectCommand::CacheStatus {}) => match &self.project {
                 Some(open) => {
-                    let mut r = answer(self.render.status(open.project(), envelope.dry_run));
+                    let mut r = answer(self.render.status(
+                        open.project(),
+                        sheet_id,
+                        envelope.dry_run,
+                    ));
                     r.dry_run = envelope.dry_run;
                     Step::Now(Ok(r))
                 }
@@ -522,10 +527,10 @@ impl Live {
             Request::Project(ProjectCommand::CacheRender {}) => match &self.project {
                 Some(open) => {
                     let value = match envelope.dry_run {
-                        true => self.render.status(open.project(), true),
+                        true => self.render.status(open.project(), sheet_id, true),
                         false => {
                             let at = self.player.position(TIMELINE);
-                            self.render.render_now(open.project(), at)
+                            self.render.render_now(open.project(), sheet_id, at)
                         }
                     };
                     let mut r = answer(value);
@@ -612,13 +617,13 @@ impl Live {
                         let p = open.project();
                         let track =
                             track.unwrap_or_else(|| vidcut_project::model::MAIN.to_string());
-                        if p.track(&track).is_none() {
+                        if p.track(sheet_id, &track).is_none() {
                             return Step::Now(Err(Error::not_found(format!(
                                 "there is no {track}"
                             ))));
                         }
                         let near = match p
-                            .time_context(Some(self.player.position(TIMELINE)))
+                            .time_context(sheet_id, Some(self.player.position(TIMELINE)))
                             .resolve(&at)
                         {
                             Ok(f) => f,
@@ -1102,7 +1107,7 @@ impl Live {
                 let known = self
                     .project
                     .as_ref()
-                    .is_some_and(|o| o.project().track(&track).is_some());
+                    .is_some_and(|o| o.project().track(sheet_id, &track).is_some());
                 if !known {
                     return Step::Now(Err(Error::not_found(format!("there is no {track}"))));
                 }
@@ -1391,7 +1396,7 @@ impl Live {
                     .renderer
                     .gui_state()
                     .and_then(|s| s.pinned_clip)
-                    .filter(|&id| p.is_some_and(|p| p.clip(id).is_some()));
+                    .filter(|&id| p.is_some_and(|p| p.clip(sheet_id, id).is_some()));
                 let playhead = Some(self.player.position(TIMELINE));
                 let target: Option<ClipId> = match pinned {
                     Some(false) => None,
@@ -1401,8 +1406,9 @@ impl Live {
                         };
                         match clip {
                             Some(cref) => {
-                                let id = match vidcut_core::editor::resolve_clip(p, &cref, playhead)
-                                {
+                                let id = match vidcut_core::editor::resolve_clip(
+                                    p, sheet_id, &cref, playhead,
+                                ) {
                                     Ok(id) => id,
                                     Err(e) => return Step::Now(Err(e)),
                                 };
@@ -1412,7 +1418,7 @@ impl Live {
                                 .selection
                                 .clips
                                 .iter()
-                                .find(|&&id| p.clip(id).is_some_and(|c| c.video))
+                                .find(|&&id| p.clip(sheet_id, id).is_some_and(|c| c.video))
                                 .or(self.selection.clips.first())
                                 .copied()
                             {
@@ -1428,7 +1434,9 @@ impl Live {
                             let Some(p) = p else {
                                 return Step::Now(Err(no_project()));
                             };
-                            let id = match vidcut_core::editor::resolve_clip(p, &cref, playhead) {
+                            let id = match vidcut_core::editor::resolve_clip(
+                                p, sheet_id, &cref, playhead,
+                            ) {
                                 Ok(id) => id,
                                 Err(e) => return Step::Now(Err(e)),
                             };
@@ -1445,7 +1453,7 @@ impl Live {
                                     .selection
                                     .clips
                                     .iter()
-                                    .find(|&&id| p.clip(id).is_some_and(|c| c.video))
+                                    .find(|&&id| p.clip(sheet_id, id).is_some_and(|c| c.video))
                                     .or(self.selection.clips.first())
                                     .copied()
                                 else {
@@ -1486,7 +1494,12 @@ impl Live {
                 let playhead = Some(self.player.position(TIMELINE));
                 let clip_id = match clip {
                     Some(cref) => {
-                        match vidcut_core::editor::resolve_clip(open.project(), &cref, playhead) {
+                        match vidcut_core::editor::resolve_clip(
+                            open.project(),
+                            sheet_id,
+                            &cref,
+                            playhead,
+                        ) {
                             Ok(id) => id,
                             Err(e) => return Step::Now(Err(e)),
                         }
@@ -1495,7 +1508,7 @@ impl Live {
                         .selection
                         .clips
                         .iter()
-                        .find(|&&id| open.project().clip(id).is_some_and(|c| c.video))
+                        .find(|&&id| open.project().clip(sheet_id, id).is_some_and(|c| c.video))
                         .or(self.selection.clips.first())
                         .copied()
                     {
@@ -1508,6 +1521,7 @@ impl Live {
                 let (reply, updated) = match crate::registers::save(
                     Some(open.store_between_saves()),
                     open.project(),
+                    sheet_id,
                     &self.registers_dir,
                     slot,
                     scope,
@@ -1580,7 +1594,7 @@ impl Live {
                 };
                 let p = open.project();
                 let track = track.unwrap_or_else(|| vidcut_project::model::MAIN.to_string());
-                match p.track(&track) {
+                match p.track(sheet_id, &track) {
                     Some(t) if !t.clips.is_empty() => {}
                     Some(_) => {
                         return Step::Now(Err(Error::usage(format!("{track} has no clips"))));
@@ -1589,7 +1603,7 @@ impl Live {
                 }
                 let at = match at {
                     Some(t) => match p
-                        .time_context(Some(self.player.position(TIMELINE)))
+                        .time_context(sheet_id, Some(self.player.position(TIMELINE)))
                         .resolve(&t)
                     {
                         Ok(f) => Some(f),
@@ -1786,7 +1800,7 @@ impl Live {
                 let p = self.project.as_ref().map(|o| o.project());
                 let playhead = Some(self.player.position(TIMELINE));
                 let found = p.and_then(|p| {
-                    vidcut_core::editor::find_subject(p, &envelope.request, playhead)
+                    vidcut_core::editor::find_subject(p, sheet_id, &envelope.request, playhead)
                 });
                 let title = format!("Find {}", found.unwrap_or_default().many());
                 match self.measuring(&envelope) {
@@ -1854,7 +1868,7 @@ impl Live {
                             if let Some(open) = &self.project
                                 && let Ok(f) = open
                                     .project()
-                                    .time_context(Some(playhead))
+                                    .time_context(sheet_id, Some(playhead))
                                     .resolve_from(spec, playhead)
                             {
                                 *spec = TimeSpec::Frames(f);
@@ -1940,7 +1954,7 @@ impl Live {
                     return Step::Now(Err(no_project()));
                 };
                 let (project, path) = (open.project().clone(), open.store.path().to_path_buf());
-                let context = project.time_context(Some(self.player.position(TIMELINE)));
+                let context = project.time_context(sheet_id, Some(self.player.position(TIMELINE)));
                 let envelope = bind_playhead(envelope, &context);
                 let copy = envelope.clone();
                 let hear = move || {
@@ -2005,7 +2019,7 @@ impl Live {
                     return Step::Now(Err(no_project()));
                 };
                 let (project, path) = (open.project().clone(), open.store.path().to_path_buf());
-                let context = project.time_context(Some(self.player.position(TIMELINE)));
+                let context = project.time_context(sheet_id, Some(self.player.position(TIMELINE)));
                 let envelope = bind_playhead(envelope, &context);
                 let copy = envelope.clone();
                 let hear = move || {
@@ -2030,7 +2044,7 @@ impl Live {
                 };
                 let context = open
                     .project()
-                    .time_context(Some(self.player.position(TIMELINE)));
+                    .time_context(sheet_id, Some(self.player.position(TIMELINE)));
                 let envelope = bind_playhead(envelope, &context);
                 match self.measuring(&envelope) {
                     Some(measure) => Step::Encode(
@@ -2048,7 +2062,7 @@ impl Live {
                 };
                 let context = open
                     .project()
-                    .time_context(Some(self.player.position(TIMELINE)));
+                    .time_context(sheet_id, Some(self.player.position(TIMELINE)));
                 let envelope = bind_playhead(envelope, &context);
                 match self.measuring(&envelope) {
                     Some(measure) => Step::Measure(measure, Box::new(envelope), None),
@@ -2125,6 +2139,7 @@ impl Live {
     }
 
     pub(super) fn project_task(&mut self, envelope: Envelope, _job: &Job) -> Step {
+        let sheet_id = &self.sheet();
         let Some(open) = &self.project else {
             return Step::Now(Err(no_project()));
         };
@@ -2132,7 +2147,7 @@ impl Live {
         let path = open.store.path().to_path_buf();
         let context = open
             .project()
-            .time_context(Some(self.player.position(TIMELINE)));
+            .time_context(sheet_id, Some(self.player.position(TIMELINE)));
         let envelope = bind_playhead(envelope, &context);
         let work = match envelope.request {
             Request::Media(
@@ -2170,6 +2185,7 @@ impl Live {
                     };
                 crate::session::render(
                     &project,
+                    &project.open_sheet(),
                     &path,
                     &envelope,
                     &mut crate::session::Hooks {
@@ -2189,9 +2205,10 @@ impl Live {
     }
 
     pub(super) fn color_targets(&self, playhead: i64) -> Result<OneOrMany<ClipRef>> {
+        let sheet_id = &self.sheet();
         let p = self.project.as_ref().ok_or_else(no_project)?.project();
         let mut targets = self.selection.thumbnails.clone();
-        if let Some(at) = lookup::gallery::color_clip(p, playhead)
+        if let Some(at) = lookup::gallery::color_clip(p, sheet_id, playhead)
             && !targets.contains(&at)
         {
             targets.push(at);
@@ -2201,8 +2218,9 @@ impl Live {
     }
 
     fn clip_of(&self, r: &ClipRef) -> Result<ClipId> {
+        let sheet_id = &self.sheet();
         let p = self.project.as_ref().ok_or_else(no_project)?.project();
-        vidcut_core::editor::resolve_clip(p, r, Some(self.player.position(TIMELINE)))
+        vidcut_core::editor::resolve_clip(p, sheet_id, r, Some(self.player.position(TIMELINE)))
     }
 
     fn copied(&mut self, clips: &Copied<Vec<TrackClip>>) -> Option<Arc<CopiedClip>> {
@@ -2219,6 +2237,7 @@ impl Live {
     }
 
     pub(super) fn tracker_bound(&self, mut envelope: Envelope) -> Envelope {
+        let sheet_id = &self.sheet();
         let Request::Color(ColorCommand::GradeWindowTrackRun {
             clip, at, finds, ..
         }) = &mut envelope.request
@@ -2233,12 +2252,12 @@ impl Live {
         };
         let playhead = Some(self.player.position(TIMELINE));
         if let Some(r) = clip
-            && let Ok(id) = vidcut_core::editor::resolve_clip(p, r, playhead)
+            && let Ok(id) = vidcut_core::editor::resolve_clip(p, sheet_id, r, playhead)
         {
             *r = ClipRef::Id(id);
         }
         let frame = match at {
-            Some(spec) => p.time_context(playhead).resolve(spec).ok(),
+            Some(spec) => p.time_context(sheet_id, playhead).resolve(spec).ok(),
             None => playhead,
         };
         if let Some(f) = frame {
@@ -2254,6 +2273,7 @@ impl Live {
         playhead: i64,
         handed: Handed,
     ) -> Result<Response> {
+        let sheet_id = &self.sheet();
         match &mut envelope.request {
             Request::Edit(EditCommand::EditPaste {
                 clips,
@@ -2408,9 +2428,12 @@ impl Live {
                         let resolved = self.project.as_ref().and_then(|p| {
                             let p = p.project();
                             let c = match (&shown_compound, &shown_timeline) {
-                                (Some(id), _) => {
-                                    compound_context(p, p.pooled_compound(id)?, Some(frame))
-                                }
+                                (Some(id), _) => compound_context(
+                                    p,
+                                    sheet_id,
+                                    p.pooled_compound(id)?,
+                                    Some(frame),
+                                ),
                                 (None, Some(id)) => {
                                     vidcut_core::editor::timeline_context(p, id, Some(frame))?
                                 }
@@ -2566,10 +2589,9 @@ impl Live {
                     | ProjectCommand::HistoryGo { .. },
                 ) => r.result["playhead"].as_i64(),
                 _ if origin == (Origin::Gui { drag: true }) => None,
-                _ => self
-                    .project
-                    .as_ref()
-                    .and_then(|o| moved_to(&request, &r.result, o.project())),
+                _ => self.project.as_ref().and_then(|o| {
+                    moved_to(&request, &r.result, o.project(), &o.project().open_sheet())
+                }),
             };
             if !r.dry_run
                 && let Some(at) = to

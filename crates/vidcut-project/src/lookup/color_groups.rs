@@ -1,3 +1,4 @@
+use crate::model::SheetId;
 use std::borrow::Cow;
 
 use crate::error::{Error, Result};
@@ -5,16 +6,16 @@ use crate::grade::GroupGrade;
 use crate::lookup::locate;
 use crate::model::{ClipId, ColorGroup, Grade, Project, TrackView};
 
-pub fn of_clip(p: &Project, clip: ClipId) -> Result<&ColorGroup> {
-    let (ti, ci) = locate(p, clip)?;
-    (p.tracks().at(ti).clips[ci].color_group.as_deref())
+pub fn of_clip<'a>(p: &'a Project, sheet_id: &SheetId, clip: ClipId) -> Result<&'a ColorGroup> {
+    let (ti, ci) = locate(p, sheet_id, clip)?;
+    (p.tracks(sheet_id).at(ti).clips[ci].color_group.as_deref())
         .and_then(|g| p.color_group(g))
         .ok_or_else(|| Error::invalid(format!("{clip} is in no color group")))
 }
 
-pub fn peers(p: &Project, clip: ClipId) -> Result<Vec<ClipId>> {
-    let gid = of_clip(p, clip)?.id.clone();
-    Ok(p.tracks()
+pub fn peers(p: &Project, sheet_id: &SheetId, clip: ClipId) -> Result<Vec<ClipId>> {
+    let gid = of_clip(p, sheet_id, clip)?.id.clone();
+    Ok(p.tracks(sheet_id)
         .iter()
         .filter(|t| t.kind == crate::model::TrackKind::Video)
         .flat_map(TrackView::every_clip)
@@ -27,10 +28,15 @@ pub fn peers(p: &Project, clip: ClipId) -> Result<Vec<ClipId>> {
         .collect())
 }
 
-pub fn side_of(p: &Project, clip: ClipId, side: GroupGrade) -> Result<Option<Cow<'_, Grade>>> {
+pub fn side_of<'a>(
+    p: &'a Project,
+    sheet_id: &SheetId,
+    clip: ClipId,
+    side: GroupGrade,
+) -> Result<Option<Cow<'a, Grade>>> {
     Ok(crate::grade::side_shown(
         p,
-        of_clip(p, clip)?,
+        of_clip(p, sheet_id, clip)?,
         side,
         p.fps(),
     ))

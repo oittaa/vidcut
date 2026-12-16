@@ -3,6 +3,7 @@ use eframe::egui::{
     TextStyle, pos2, vec2,
 };
 use serde_json::json;
+use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     AudioTransition, Course, EdgeWipe, FadeGain, Motion, PictureTransition, PushPreset,
     SlidePreset, SmoothMode, SmoothProcess, TrackKind,
@@ -194,10 +195,10 @@ fn paint(painter: &Painter, rect: Rect, kind: &PictureTransition) {
 }
 
 impl Workspace {
-    fn first_audio_track(&self) -> String {
+    fn first_audio_track(&self, sheet_id: &SheetId) -> String {
         self.project()
             .and_then(|p| {
-                p.tracks()
+                p.tracks(sheet_id)
                     .iter()
                     .find(|t| t.kind == TrackKind::Audio)
                     .map(|t| t.id.clone())
@@ -205,7 +206,7 @@ impl Workspace {
             .unwrap_or_else(|| "A1".to_string())
     }
 
-    pub(crate) fn transitions_panel(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn transitions_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         if self.project_shared().is_none() {
             ui.label(dim("Open a project to add transitions"));
             return;
@@ -220,19 +221,20 @@ impl Workspace {
                 }
             }
         });
-        if !self.transitions_cards_filtered(ui, false, self.library.transitions_favorites)
+        if !self.transitions_cards_filtered(sheet_id, ui, false, self.library.transitions_favorites)
             && self.library.transitions_favorites
         {
             ui.label(dim("No Favorites"));
         }
     }
 
-    pub(super) fn transitions_cards(&mut self, ui: &mut egui::Ui, flat: bool) {
-        self.transitions_cards_filtered(ui, flat, false);
+    pub(super) fn transitions_cards(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, flat: bool) {
+        self.transitions_cards_filtered(sheet_id, ui, flat, false);
     }
 
     pub(super) fn transitions_cards_filtered(
         &mut self,
+        sheet_id: &SheetId,
         ui: &mut egui::Ui,
         flat: bool,
         favorites_only: bool,
@@ -314,22 +316,29 @@ impl Workspace {
         if let Some(kind) = added {
             let at = self.snap.timeline.position;
             self.send_asking(
+                sheet_id,
                 "edit.dissolve",
                 json!({ "at": at, "transition": kind, "sound": false }),
             );
         }
         if let Some(params) = to_selected.and_then(|k| self.selected_transition_params(&k)) {
-            self.send_asking("edit.dissolve", params);
+            self.send_asking(sheet_id, "edit.dissolve", params);
         }
         shown
     }
 
-    pub(super) fn audio_transitions_cards(&mut self, ui: &mut egui::Ui, flat: bool) {
-        self.audio_transitions_cards_filtered(ui, flat, false);
+    pub(super) fn audio_transitions_cards(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        flat: bool,
+    ) {
+        self.audio_transitions_cards_filtered(sheet_id, ui, flat, false);
     }
 
     pub(super) fn audio_transitions_cards_filtered(
         &mut self,
+        sheet_id: &SheetId,
         ui: &mut egui::Ui,
         flat: bool,
         favorites_only: bool,
@@ -402,7 +411,7 @@ impl Workspace {
         }
         if let Some(kind) = added {
             let at = self.snap.timeline.position;
-            let track = self.first_audio_track();
+            let track = self.first_audio_track(sheet_id);
             self.send(
                 "edit.dissolve",
                 json!({

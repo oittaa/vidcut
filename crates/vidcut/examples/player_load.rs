@@ -27,7 +27,7 @@ fn main() {
         .map_or(5, |s| s.parse().expect("SECONDS"));
     let store = vidcut_core::store::Store::open(&path).expect("project");
     let project = store.load().expect("project").project().clone();
-    let (plan, _) = flatten_lanes(&project, 0, 1).expect("a plan");
+    let (plan, _) = flatten_lanes(&project, &project.open_sheet(), 0, 1).expect("a plan");
     println!(
         "{}: {}x{} at {} fps, {seconds} s from frame {PLAY_FROM}, decoding on {}",
         path.display(),
@@ -131,9 +131,18 @@ impl std::fmt::Display for Played {
 }
 
 fn play(project: &Project, gpu: bool, seconds: u64) -> Played {
-    let fps = flatten_lanes(project, 0, 1).expect("a plan").0.fps;
+    let fps = flatten_lanes(project, &project.open_sheet(), 0, 1)
+        .expect("a plan")
+        .0
+        .fps;
     let frames = (seconds as f64 * fps.as_f64()).ceil() as i64 + 60;
-    let (plan, _) = flatten_lanes(project, PLAY_FROM, PLAY_FROM + frames).expect("a plan");
+    let (plan, _) = flatten_lanes(
+        project,
+        &project.open_sheet(),
+        PLAY_FROM,
+        PLAY_FROM + frames,
+    )
+    .expect("a plan");
     let config = Config {
         audio_scrubbing: false,
         hardware: gpu,
@@ -177,7 +186,7 @@ fn filmstrip(project: &Project, n: i64, gpu: bool, stop: &AtomicBool, done: &Ato
     let first = TILES_FROM + n * TILES_EACH;
     let mut at = first;
     while !stop.load(Ordering::SeqCst) {
-        let Ok((plan, _)) = flatten_lanes(project, at, at + 1) else {
+        let Ok((plan, _)) = flatten_lanes(project, &project.open_sheet(), at, at + 1) else {
             at = first;
             continue;
         };
@@ -198,7 +207,13 @@ fn filmstrip(project: &Project, n: i64, gpu: bool, stop: &AtomicBool, done: &Ato
 }
 
 fn job(project: &Project, stop: &AtomicBool, done: &AtomicUsize) {
-    let (plan, _) = flatten_lanes(project, JOB_FROM, JOB_FROM + JOB_FRAMES).expect("a plan");
+    let (plan, _) = flatten_lanes(
+        project,
+        &project.open_sheet(),
+        JOB_FROM,
+        JOB_FROM + JOB_FRAMES,
+    )
+    .expect("a plan");
     while !stop.load(Ordering::SeqCst) {
         let mut reader = VideoFrames::new(
             &plan.video,

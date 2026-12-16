@@ -201,7 +201,14 @@ fn the_project_at_an_undone_step_is_as_it_was() {
     let mut f = trimmed();
     f.ok(req("edit.delete", json!({"clips": "c1"})));
     let before = f.editor.project_at(3).unwrap();
-    assert_eq!(before.track("V1").unwrap().clips.len(), 2);
+    assert_eq!(
+        before
+            .track(&before.open_sheet(), "V1")
+            .unwrap()
+            .clips
+            .len(),
+        2
+    );
 }
 
 #[test]
@@ -292,5 +299,8 @@ fn undoing_a_cue_edit_restores_its_previous_text() {
         json!({"cue": "q1", "text": "Updated"}),
     ));
     f.ok(req("history.undo", json!({})));
-    assert_eq!(f.editor.project().cue("q1").unwrap().text, "Hello");
+    assert_eq!(
+        f.editor.project().cue(&f.sheet(), "q1").unwrap().text,
+        "Hello"
+    );
 }

@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use vidcut_project::model::SheetId;
 use vidcut_project::when::{LocalTime, local_time};
 
 use eframe::egui::{self, Key, RichText};
@@ -203,7 +204,8 @@ impl Workspace {
             dialogs: crate::dialogs::DialogsUi::load(),
         };
         if let Some(preset) = preset {
-            ws.apply_layout(&preset, false);
+            let sheet_id = ws.shown_sheet();
+            ws.apply_layout(&sheet_id, &preset, false);
         }
         ws
     }
@@ -216,7 +218,12 @@ impl Workspace {
             .filter(|d| !d.as_os_str().is_empty())
     }
 
-    pub(crate) fn show_panel(&mut self, panel: vidcut_commands::GuiPanel, ctx: &egui::Context) {
+    pub(crate) fn show_panel(
+        &mut self,
+        sheet_id: &SheetId,
+        panel: vidcut_commands::GuiPanel,
+        ctx: &egui::Context,
+    ) {
         use vidcut_commands::GuiPanel;
         if self.project().is_none()
             && matches!(
@@ -268,25 +275,25 @@ impl Workspace {
             GuiPanel::ClipInfo => self.pool.open_clip_info(None),
             GuiPanel::ManageRenderCache => self.open_cache_manager(ctx),
             GuiPanel::MediaStorage => self.export.open_media_storage(self.export_folder(), None),
-            GuiPanel::Transform => self.show_picture_tool(PictureTool::Transform),
-            GuiPanel::Crop => self.show_picture_tool(PictureTool::Crop),
-            GuiPanel::DynamicZoom => self.show_picture_tool(PictureTool::DynamicZoom),
-            GuiPanel::SpeedTool => self.show_speed_tool(),
-            GuiPanel::ColorTool => self.show_color_tool(),
-            GuiPanel::SmartReframe => self.show_reframe_tool(),
+            GuiPanel::Transform => self.show_picture_tool(sheet_id, PictureTool::Transform),
+            GuiPanel::Crop => self.show_picture_tool(sheet_id, PictureTool::Crop),
+            GuiPanel::DynamicZoom => self.show_picture_tool(sheet_id, PictureTool::DynamicZoom),
+            GuiPanel::SpeedTool => self.show_speed_tool(sheet_id),
+            GuiPanel::ColorTool => self.show_color_tool(sheet_id),
+            GuiPanel::SmartReframe => self.show_reframe_tool(sheet_id),
             GuiPanel::EffectsOverlay => self.viewer.show_effects_overlay(),
             GuiPanel::Tools => self.viewer.show_tools(),
             GuiPanel::TitleText => {
-                if let Err(e) = self.type_title_text() {
+                if let Err(e) = self.type_title_text(sheet_id) {
                     self.say(format!("Title Text: {e}"));
                 }
             }
             GuiPanel::TextPlusText => {
-                if let Err(e) = self.type_text_plus_text() {
+                if let Err(e) = self.type_text_plus_text(sheet_id) {
                     self.say(format!("Text+: {e}"));
                 }
             }
-            GuiPanel::SelectTool => self.open_select_tool(),
+            GuiPanel::SelectTool => self.open_select_tool(sheet_id),
             GuiPanel::EffectsSearch => self.open_effects_search(),
             _ => {}
         }
@@ -294,6 +301,7 @@ impl Workspace {
 
     pub(crate) fn gui_change(
         &mut self,
+        sheet_id: &SheetId,
         changes: Vec<bridge::GuiChange>,
         ctx: &egui::Context,
     ) -> Result<(), String> {
@@ -315,7 +323,7 @@ impl Workspace {
                     add,
                 } => self.select_edit(near, &track, side.into(), add)?,
                 bridge::GuiChange::EditSide(side) => self.set_edit_side(side.into())?,
-                bridge::GuiChange::Timeline(o) => self.set_timeline_options(&o)?,
+                bridge::GuiChange::Timeline(o) => self.set_timeline_options(sheet_id, &o)?,
                 bridge::GuiChange::Show(GuiPanel::QuickExport | GuiPanel::Mixer)
                     if self.project().is_none() =>
                 {
@@ -365,13 +373,15 @@ impl Workspace {
                 }
                 bridge::GuiChange::AudioZoom(seconds) => self.viewer.set_audio_zoom(seconds)?,
                 bridge::GuiChange::Workspace(s) => self.set_screens(s, ctx)?,
-                bridge::GuiChange::Show(GuiPanel::TitleText) => self.type_title_text()?,
-                bridge::GuiChange::Show(GuiPanel::TextPlusText) => self.type_text_plus_text()?,
+                bridge::GuiChange::Show(GuiPanel::TitleText) => self.type_title_text(sheet_id)?,
+                bridge::GuiChange::Show(GuiPanel::TextPlusText) => {
+                    self.type_text_plus_text(sheet_id)?
+                }
                 bridge::GuiChange::Show(GuiPanel::BusAssign) => self.open_bus_assign()?,
                 bridge::GuiChange::Show(GuiPanel::VcaAssign) => self.open_vca_assign()?,
-                bridge::GuiChange::Show(panel) => self.show_panel(panel, ctx),
+                bridge::GuiChange::Show(panel) => self.show_panel(sheet_id, panel, ctx),
                 bridge::GuiChange::InspectTrack(track) => {
-                    self.inspect_audio_track(track.as_deref(), ctx)?
+                    self.inspect_audio_track(sheet_id, track.as_deref(), ctx)?
                 }
                 bridge::GuiChange::Equalizer(track) => self.open_track_equalizer(&track)?,
                 bridge::GuiChange::Dynamics(track) => self.open_track_dynamics(&track)?,
@@ -385,8 +395,8 @@ impl Workspace {
                 bridge::GuiChange::Plugin(clip, index, native) => {
                     self.open_clip_plugin(clip, index, native)?
                 }
-                bridge::GuiChange::Close(panel) => self.close_panel(panel),
-                bridge::GuiChange::ViewerOverlay(on) => self.viewer_overlay(on),
+                bridge::GuiChange::Close(panel) => self.close_panel(sheet_id, panel),
+                bridge::GuiChange::ViewerOverlay(on) => self.viewer_overlay(sheet_id, on),
                 bridge::GuiChange::Automation(tracks, pencil) => {
                     self.set_automation(tracks, pencil)?
                 }
@@ -396,8 +406,8 @@ impl Workspace {
                 ) if self.project().is_none() => {
                     return Err("Open a project first".into());
                 }
-                bridge::GuiChange::Page(page) => self.set_page(page),
-                bridge::GuiChange::Grade(level) => self.set_grading(level),
+                bridge::GuiChange::Page(page) => self.set_page(sheet_id, page),
+                bridge::GuiChange::Grade(level) => self.set_grading(sheet_id, level),
                 bridge::GuiChange::Layer(layer) => self.set_layer(layer)?,
                 bridge::GuiChange::QueueJobs(jobs) => self.select_queue_jobs(jobs)?,
                 bridge::GuiChange::ApproveReview(job) => {
@@ -408,13 +418,13 @@ impl Workspace {
                 bridge::GuiChange::Nodes(nodes, active) => self.pick_nodes(nodes, active)?,
                 bridge::GuiChange::Path(k) => self.pick_path(k)?,
                 bridge::GuiChange::GradeNodes(nodes, current) => {
-                    self.pick_grade_nodes(nodes, current)?
+                    self.pick_grade_nodes(sheet_id, nodes, current)?
                 }
                 bridge::GuiChange::NodeView { zoom, list, wide } => {
                     self.set_node_view(zoom, list, wide)
                 }
                 bridge::GuiChange::Viewers { left, right, shown } => {
-                    self.set_viewers([left, right], shown)?
+                    self.set_viewers(sheet_id, [left, right], shown)?
                 }
                 bridge::GuiChange::Gallery {
                     album,
@@ -424,6 +434,7 @@ impl Workspace {
                     album_sort_order,
                     preview_memory,
                 } => self.set_gallery(
+                    sheet_id,
                     album,
                     albums,
                     memories,
@@ -452,7 +463,7 @@ impl Workspace {
                     self.color.set_split_screen(on, mode, outline);
                 }
                 bridge::GuiChange::ColorGroup(group) => self.set_color_group(group)?,
-                bridge::GuiChange::PageTime(t) => self.page_time(t)?,
+                bridge::GuiChange::PageTime(t) => self.page_time(sheet_id, t)?,
                 bridge::GuiChange::Keyframes {
                     tab_filter,
                     tray_filter,
@@ -468,17 +479,21 @@ impl Workspace {
                     legacy_speed_mode,
                     reset,
                 ),
-                bridge::GuiChange::StackedTimelines(c) => self.apply_stacked_action(c, ctx)?,
+                bridge::GuiChange::StackedTimelines(c) => {
+                    self.apply_stacked_action(sheet_id, c, ctx)?
+                }
                 bridge::GuiChange::OfflineRef {
                     compare,
                     position,
                     invert,
                 } => self.set_offline_ref(compare, position, invert),
-                bridge::GuiChange::LayoutLoad { name, preset } => self.load_layout(name, &preset),
-                bridge::GuiChange::LayoutReset => {
-                    self.reset_layout();
+                bridge::GuiChange::LayoutLoad { name, preset } => {
+                    self.load_layout(sheet_id, name, &preset)
                 }
-                bridge::GuiChange::InspectorPin(clip) => self.pin_inspector(clip),
+                bridge::GuiChange::LayoutReset => {
+                    self.reset_layout(sheet_id);
+                }
+                bridge::GuiChange::InspectorPin(clip) => self.pin_inspector(sheet_id, clip),
                 bridge::GuiChange::Palette(_)
                 | bridge::GuiChange::Primaries(_)
                 | bridge::GuiChange::Curve(_)
@@ -531,10 +546,10 @@ impl Workspace {
             self.color.switch_project();
             self.export.switch_project();
         }
-        self.prune_pinned();
+        self.prune_pinned(&self.shown_sheet());
     }
 
-    pub(super) fn register_and_pin_keys(&mut self, fired: &Fired) {
+    pub(super) fn register_and_pin_keys(&mut self, sheet_id: &SheetId, fired: &Fired) {
         if self.snap.project.is_none() {
             return;
         }
@@ -547,7 +562,7 @@ impl Workspace {
         }
         if fired.pressed(Action::SaveToRegister)
             && not_export
-            && (!self.snap.selection.clips.is_empty() || self.valid_pinned_clip().is_some())
+            && (!self.snap.selection.clips.is_empty() || self.valid_pinned_clip(sheet_id).is_some())
         {
             self.open_registers(crate::color::registers::RegisterMode::Save);
         }
@@ -558,13 +573,13 @@ impl Workspace {
             self.open_registers(crate::color::registers::RegisterMode::Paste);
         }
         if fired.pressed(Action::PinInspector)
-            && (self.valid_pinned_clip().is_some() || !self.snap.selection.clips.is_empty())
+            && (self.valid_pinned_clip(sheet_id).is_some() || !self.snap.selection.clips.is_empty())
         {
             self.send("gui.inspector.pin", json!({}));
         }
     }
 
-    fn close_panel(&mut self, panel: vidcut_commands::GuiPanel) {
+    fn close_panel(&mut self, sheet_id: &SheetId, panel: vidcut_commands::GuiPanel) {
         use vidcut_commands::GuiPanel;
         self.viewer.forget_hidden(panel);
         if self.pages.set_open(self.desk.page, panel, false)
@@ -579,8 +594,8 @@ impl Workspace {
         }
         match panel {
             GuiPanel::CommandPalette => self.pages.close_palette(),
-            GuiPanel::TitleText => self.stop_title_text(),
-            GuiPanel::TextPlusText => self.stop_text_plus_text(),
+            GuiPanel::TitleText => self.stop_title_text(sheet_id),
+            GuiPanel::TextPlusText => self.stop_text_plus_text(sheet_id),
             GuiPanel::SelectTool => self.color.close_select_tool(),
             GuiPanel::EffectsSearch => self.library.close_effects_search(),
             GuiPanel::PathSettings => self.inspector.close_path_settings(),
@@ -633,16 +648,16 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn gui_state(&self) -> bridge::GuiState {
+    pub(crate) fn gui_state(&self, sheet_id: &SheetId) -> bridge::GuiState {
         profiling::function_scope!();
         use vidcut_commands::GuiPanel;
         let page = self.desk.page;
         let (edit, edits) = self.timeline.selected_edit_points();
         let mut s = bridge::GuiState {
             page,
-            grade: self.shown_level(),
+            grade: self.shown_level(sheet_id),
             layer: self.shown_layer(),
-            clip: match (page, self.shown_level()) {
+            clip: match (page, self.shown_level(sheet_id)) {
                 (Page::Effects, _) => self.effects_clip(),
                 (Page::Color, GradeLevel::Timeline)
                 | (Page::Cut | Page::Edit | Page::Export | Page::Audio, _) => None,
@@ -653,8 +668,8 @@ impl Workspace {
             album: self.shown_album(),
             wipe_still: self.active_wipe_still_id(),
             color_group: self.current_color_group(),
-            viewers: self.viewer_state(),
-            time: self.page_clock(),
+            viewers: self.viewer_state(sheet_id),
+            time: self.page_clock(sheet_id),
             edit,
             edits,
             timeline: crate::bridge::TimelineViewState {
@@ -671,13 +686,14 @@ impl Workspace {
             inspected_track: (self.inspector.audio_track())
                 .filter(|_| self.panel_open(GuiPanel::Inspector))
                 .filter(|id| {
-                    (self.project()).is_some_and(|p| p.track(id).is_some_and(|t| t.has_sound()))
+                    (self.project())
+                        .is_some_and(|p| p.track(sheet_id, id).is_some_and(|t| t.has_sound()))
                 }),
             keyframes: self.keys.keyframes_state(),
             stacked_timelines: self.stacked_state(),
             offline_ref: self.viewer.offline_ref_state(),
             layout_modified: self.layout_modified(),
-            pinned_clip: self.valid_pinned_clip(),
+            pinned_clip: self.valid_pinned_clip(sheet_id),
             layout_snapshot: self.capture_layout(),
             ..Default::default()
         };
@@ -715,6 +731,10 @@ impl Workspace {
 
     pub(super) fn project(&self) -> Option<&Project> {
         self.snap.project()
+    }
+
+    pub(crate) fn shown_sheet(&self) -> SheetId {
+        self.project().map_or(SheetId::Draft, Project::open_sheet)
     }
 
     fn audio_level_menu(&mut self, ui: &mut egui::Ui) {
@@ -839,9 +859,13 @@ impl Workspace {
         p.media(media)
     }
 
-    pub(super) fn implied_mark(&self, p: &Project) -> Option<(String, Implied)> {
+    pub(super) fn implied_mark(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+    ) -> Option<(String, Implied)> {
         let m = self.implied_media(p)?;
-        let implied = lookup::implied::implied(p, m, &m.marks)?;
+        let implied = lookup::implied::implied(p, sheet_id, m, &m.marks)?;
         Some((m.id.clone(), implied))
     }
 
@@ -954,7 +978,7 @@ impl Workspace {
             .then_some("This Camera Has No Frames Between the Marks")
     }
 
-    pub(super) fn close_up(&mut self) {
+    pub(super) fn close_up(&mut self, sheet_id: &SheetId) {
         let at = self.snap.timeline.position;
         let ask = ("edit.close_up", json!({ "at": at }));
         let request = Request::Edit(EditCommand::EditCloseUp {
@@ -964,7 +988,7 @@ impl Workspace {
         });
         let faces = self
             .project()
-            .is_some_and(|p| bridge::ask().close_up_finds_face(p, &request, at));
+            .is_some_and(|p| bridge::ask().close_up_finds_face(p, sheet_id, &request, at));
         match faces {
             true => {
                 let wanted = bridge::Model::Finder(Subject::Face, FindModel::Fast);
@@ -974,7 +998,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn edit_function(&mut self, method: &str) {
+    pub(super) fn edit_function(&mut self, sheet_id: &SheetId, method: &str) {
         if self.multi_on()
             && let Some(refusal) = self.multi_refusal(method)
         {
@@ -982,22 +1006,22 @@ impl Workspace {
                 && self.snap.multi_marks.is_empty()
                 && let Some(p) = self.project()
             {
-                let at = lookup::nearest_edit(p, self.snap.timeline.position);
+                let at = lookup::nearest_edit(p, sheet_id, self.snap.timeline.position);
                 self.seek(PlayerId::Timeline, at, false);
             }
             self.say(refusal);
             return;
         }
-        self.edit_from(method, self.edit_sources());
+        self.edit_from(sheet_id, method, self.edit_sources());
     }
 
-    pub(super) fn replace_clip(&mut self) {
+    pub(super) fn replace_clip(&mut self, sheet_id: &SheetId) {
         let Some((media, frame)) = self.snap.source_at().map(|(m, f)| (m.to_string(), f)) else {
             self.say("Open a clip in the Source Viewer first");
             return;
         };
         let source = json!({ "media": media, "source_at": format!("{frame}f") });
-        self.edit_from("edit.replace_clip", vec![source]);
+        self.edit_from(sheet_id, "edit.replace_clip", vec![source]);
     }
 
     pub(super) fn seek(&self, player: PlayerId, frame: i64, fast: bool) {
@@ -1079,7 +1103,7 @@ impl Workspace {
             .request_repaint_after(std::time::Duration::from_secs_f64(wait));
     }
 
-    fn top_bar(&mut self, ui: &mut egui::Ui) {
+    fn top_bar(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         profiling::function_scope!();
         ui.horizontal(|ui| {
             ui.menu_button("File", |ui| {
@@ -1105,7 +1129,7 @@ impl Workspace {
                     .add_enabled(open, egui::Button::new("Project Settings…"))
                     .clicked()
                 {
-                    self.open_project_settings();
+                    self.open_project_settings(sheet_id);
                 }
                 ui.separator();
                 if ui
@@ -1133,7 +1157,7 @@ impl Workspace {
                 let new_timeline =
                     egui::Button::new("New Timeline…").shortcut_text(shortcut.unwrap_or_default());
                 if ui.add_enabled(open, new_timeline).clicked() {
-                    self.open_new_timeline();
+                    self.open_new_timeline(sheet_id);
                 }
                 if ui
                     .add_enabled(open, egui::Button::new("Import Timeline (OTIO)…"))
@@ -1165,12 +1189,14 @@ impl Workspace {
                 {
                     self.export_timeline(ui.ctx(), true);
                 }
-                let subtitles = self.project().is_some_and(|p| !p.subtitles().is_empty());
+                let subtitles = self
+                    .project()
+                    .is_some_and(|p| !p.subtitles(sheet_id).is_empty());
                 if ui
                     .add_enabled(subtitles, egui::Button::new("Export Subtitle…"))
                     .clicked()
                 {
-                    self.export_subtitle(ui.ctx(), None);
+                    self.export_subtitle(sheet_id, ui.ctx(), None);
                 }
                 if open && !subtitles {
                     super::dialog::why(ui, "no subtitle track yet");
@@ -1235,7 +1261,7 @@ impl Workspace {
                     ui.menu_button("History", |ui| self.history_menu(ui));
                 });
                 ui.separator();
-                self.clipboard_menu(ui);
+                self.clipboard_menu(sheet_id, ui);
                 ui.separator();
                 let export = self.desk.page == Page::Export;
                 let clips = self.snap.selection.clips.clone();
@@ -1255,7 +1281,7 @@ impl Workspace {
                 );
                 if ui
                     .add_enabled(
-                        (!clips.is_empty() || self.valid_pinned_clip().is_some())
+                        (!clips.is_empty() || self.valid_pinned_clip(sheet_id).is_some())
                             && !export
                             && self.snap.project.is_some(),
                         save_reg,
@@ -1292,7 +1318,7 @@ impl Workspace {
                 {
                     self.send("edit.delete_gaps", json!({}));
                 }
-                self.edit_multicam_menu(ui);
+                self.edit_multicam_menu(sheet_id, ui);
                 ui.menu_button("Edit Options", |ui| {
                     let mut on = self.snap.decompose_on_edit;
                     if ui
@@ -1342,7 +1368,7 @@ impl Workspace {
                 }
                 if matches!(self.desk.page, Page::Edit | Page::Audio) {
                     let layers = (self.project())
-                        .is_some_and(|p| p.tracks().iter().any(|t| !t.layers.is_empty()));
+                        .is_some_and(|p| p.tracks(sheet_id).iter().any(|t| !t.layers.is_empty()));
                     self.timeline
                         .option_item(ui, "Layered Audio Editing", |o| &mut o.layered);
                     let flatten = egui::Button::new("Flatten Audio Track Layers");
@@ -1358,10 +1384,10 @@ impl Workspace {
                     Some(p) => {
                         ui.menu_button("AI Tools", |ui| self.speech_item(ui));
                         ui.menu_button("Select Clips By Flag Color", |ui| {
-                            self.select_by_flag_menu(ui, &p);
+                            self.select_by_flag_menu(ui, &p, sheet_id);
                         });
                         ui.separator();
-                        self.timeline_actions_menu(ui, &p, false);
+                        self.timeline_actions_menu(ui, &p, sheet_id, false);
                     }
                     None => super::dialog::why(ui, "open a project for the rest"),
                 }
@@ -1374,9 +1400,9 @@ impl Workspace {
             ui.menu_button("Clip", |ui| {
                 self.audio_level_menu(ui);
                 ui.separator();
-                self.multicam_clip_menu(ui);
+                self.multicam_clip_menu(sheet_id, ui);
                 ui.separator();
-                self.take_clip_menu(ui);
+                self.take_clip_menu(sheet_id, ui);
                 if self.desk.page == Page::Edit {
                     ui.separator();
                     let open = self.snap.project.is_some();
@@ -1388,9 +1414,9 @@ impl Workspace {
                 }
             });
             ui.menu_button("Mark", |ui| {
-                let shared = self.key_menu_why();
+                let shared = self.key_menu_why(sheet_id);
                 for cmd in super::keyframe_editor::KeyCmd::ALL {
-                    let why = self.key_cmd_why(cmd);
+                    let why = self.key_cmd_why(sheet_id, cmd);
                     let mut button = egui::Button::new(cmd.label());
                     if let Some(key) = cmd.action().and_then(|a| self.snap.bindings.first(a)) {
                         button = button.shortcut_text(key);
@@ -1401,11 +1427,11 @@ impl Workspace {
                         None => r,
                     };
                     if r.clicked() {
-                        self.key_cmd(cmd);
+                        self.key_cmd(sheet_id, cmd);
                         ui.close();
                     }
                 }
-                self.static_key_item(ui);
+                self.static_key_item(sheet_id, ui);
                 self.audio_key_item(ui);
                 if let Some(why) = shared {
                     super::dialog::why(ui, why);
@@ -1417,7 +1443,7 @@ impl Workspace {
                         .add_enabled(on, egui::Button::new(step.label()))
                         .clicked()
                     {
-                        self.nudge_keys(step);
+                        self.nudge_keys(sheet_id, step);
                         ui.close();
                     }
                 }
@@ -1432,12 +1458,12 @@ impl Workspace {
                     && self.desk.page != Page::Export
                     && !self.active_tab_empty();
                 if ui.add_enabled(has_project, mark_clip).clicked() {
-                    self.mark_clip();
+                    self.mark_clip(sheet_id);
                     ui.close();
                 }
                 self.create_subclip_button(ui);
                 ui.separator();
-                ui.menu_button("Add Flag", |ui| self.add_flag_menu(ui));
+                ui.menu_button("Add Flag", |ui| self.add_flag_menu(sheet_id, ui));
             });
             ui.menu_button("View", |ui| {
                 if self.desk.page == Page::Edit {
@@ -1445,7 +1471,9 @@ impl Workspace {
                         self.timeline.zoom_waveform_menu(ui)
                     });
                 }
-                ui.menu_button("Viewer Overlay", |ui| self.viewer_overlay_menu(ui));
+                ui.menu_button("Viewer Overlay", |ui| {
+                    self.viewer_overlay_menu(sheet_id, ui)
+                });
                 ui.menu_button("Safe Area", |ui| self.safe_area_menu(ui));
                 ui.menu_button("Scopes", |ui| self.scopes_menu(ui));
                 ui.menu_button("Show Flags", |ui| self.timeline.show_flags_menu(ui));
@@ -1464,9 +1492,9 @@ impl Workspace {
                         .option_item(ui, "Show Audio Track Layers", |o| &mut o.layers);
                 }
             });
-            ui.menu_button("Playback", |ui| self.playback_menu(ui));
-            ui.menu_button("Color", |ui| self.color_menu(ui));
-            ui.menu_button("Audio", |ui| self.audio_menu(ui));
+            ui.menu_button("Playback", |ui| self.playback_menu(sheet_id, ui));
+            ui.menu_button("Color", |ui| self.color_menu(sheet_id, ui));
+            ui.menu_button("Audio", |ui| self.audio_menu(sheet_id, ui));
             ui.menu_button("Workspace", |ui| self.workspace_menu(ui));
             ui.separator();
             self.bar_buttons(ui);
@@ -1492,12 +1520,12 @@ impl Workspace {
         }
     }
 
-    fn playback_menu(&mut self, ui: &mut egui::Ui) {
+    fn playback_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         if self.desk.page == Page::Edit {
             for (name, forward) in [("Next", true), ("Previous", false)] {
                 ui.menu_button(name, |ui| {
                     if ui.button("Timeline Page").clicked() {
-                        self.page_step(forward);
+                        self.page_step(sheet_id, forward);
                         ui.close();
                     }
                 });
@@ -1542,7 +1570,7 @@ impl Workspace {
         });
     }
 
-    fn status_bar(&mut self, ui: &mut egui::Ui) {
+    fn status_bar(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         profiling::function_scope!();
         use Status as S;
         let decoding = decoding(&self.snap.active().hwdec);
@@ -1596,7 +1624,7 @@ impl Workspace {
                     })
                     .response
                 }
-                S::Modes => ws.status_modes(ui),
+                S::Modes => ws.status_modes(sheet_id, ui),
                 S::Notices => ui.scope(|ui| ws.notices(ui)).response,
                 S::Format => {
                     let p = ws.project().expect("open");
@@ -1644,7 +1672,7 @@ impl Workspace {
             || self.sound.asking()
     }
 
-    fn keys(&mut self, ctx: &egui::Context) {
+    fn keys(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
         profiling::function_scope!();
         super::dialog::take_forwarded_keys(ctx);
         self.key_focus(ctx);
@@ -1728,10 +1756,10 @@ impl Workspace {
             self.dialogs.show_help(false);
         }
         self.history_keys(ctx);
-        self.sync_numbers(ctx);
+        self.sync_numbers(sheet_id, ctx);
         self.multi_numbers(ctx);
-        self.color_keys(ctx);
-        self.keyframe_keys(ctx);
+        self.color_keys(sheet_id, ctx);
+        self.keyframe_keys(sheet_id, ctx);
         let input = ctx.input(|i| i.clone());
         let fired = Fired::of(&bindings, &input);
         for combo in super::shortcuts::conflicted(&bindings, Panel::App, &input) {
@@ -1742,10 +1770,15 @@ impl Workspace {
                 .collect();
             self.say(format!("{} is on {}", combo.shown(), on.join(" and ")));
         }
-        self.dispatch_fired(ctx, &fired, &input);
+        self.dispatch_fired(sheet_id, ctx, &fired, &input);
     }
 
-    pub(super) fn execute_action(&mut self, ctx: &egui::Context, action: Action) {
+    pub(super) fn execute_action(
+        &mut self,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+        action: Action,
+    ) {
         let input = ctx.input(|i| i.clone());
         match action {
             Action::CommandPalette => {
@@ -1789,15 +1822,15 @@ impl Workspace {
         match action.panel() {
             Panel::Color => {
                 if self.desk.page == Page::Color {
-                    self.grade_keys_struck(&[action]);
+                    self.grade_keys_struck(sheet_id, &[action]);
                 }
             }
-            Panel::Keyframes => self.keyframe_actions(&[action]),
+            Panel::Keyframes => self.keyframe_actions(sheet_id, &[action]),
             Panel::Effects => {
                 if self.desk.page == Page::Effects {
                     let empty = Fired::empty();
                     let one = Fired::single(action);
-                    self.effects_fired(ctx, &empty, &one, &input);
+                    self.effects_fired(sheet_id, ctx, &empty, &one, &input);
                 }
             }
             Panel::Transcription => {
@@ -1807,16 +1840,22 @@ impl Workspace {
                 let single = Fired::single(action);
                 if self.desk.page == Page::Effects {
                     let empty = Fired::empty();
-                    self.effects_fired(ctx, &single, &empty, &input);
+                    self.effects_fired(sheet_id, ctx, &single, &empty, &input);
                     self.undo_keys(&single);
                 } else {
-                    self.dispatch_fired(ctx, &single, &input);
+                    self.dispatch_fired(sheet_id, ctx, &single, &input);
                 }
             }
         }
     }
 
-    fn dispatch_fired(&mut self, ctx: &egui::Context, fired: &Fired, input: &egui::InputState) {
+    fn dispatch_fired(
+        &mut self,
+        sheet_id: &SheetId,
+        ctx: &egui::Context,
+        fired: &Fired,
+        input: &egui::InputState,
+    ) {
         let bindings = self.snap.bindings.clone();
         if fired.pressed(Action::Help) {
             self.dialogs.show_help(!self.dialogs.help_open());
@@ -1828,7 +1867,7 @@ impl Workspace {
             return;
         }
         if self.desk.page == Page::Effects {
-            self.effects_keys(ctx, fired, input);
+            self.effects_keys(sheet_id, ctx, fired, input);
             self.undo_keys(fired);
             return;
         }
@@ -1839,31 +1878,34 @@ impl Workspace {
         let id = PlayerId::of(viewer);
         let player = self.snap.player(id).clone();
         let fps = self.snap.viewer_fps().as_f64().round().max(1.0) as i64;
-        self.timeline_keys(fired);
+        self.timeline_keys(sheet_id, fired);
         if fired.struck(Action::AddKeyframe) {
-            self.key_cmd(super::keyframe_editor::KeyCmd::Add);
+            self.key_cmd(sheet_id, super::keyframe_editor::KeyCmd::Add);
         }
         if fired.struck(Action::DeleteKeyframe) {
-            self.key_cmd(super::keyframe_editor::KeyCmd::Delete);
+            self.key_cmd(sheet_id, super::keyframe_editor::KeyCmd::Delete);
         }
 
         for (action, how) in [(Action::Copy, Clipping::Copy), (Action::Cut, Clipping::Cut)] {
             let cut = how == Clipping::Cut;
-            if !fired.pressed(action) || self.copy_line_keys(cut) || self.copy_automation(cut) {
+            if !fired.pressed(action)
+                || self.copy_line_keys(sheet_id, cut)
+                || self.copy_automation(cut)
+            {
                 continue;
             }
-            self.clip_selection(ctx, how);
+            self.clip_selection(sheet_id, ctx, how);
         }
         if fired.pressed(Action::Paste)
-            && !self.paste_line_keys()
+            && !self.paste_line_keys(sheet_id)
             && self.snap.key_clipboard == 0
-            && !self.paste_automation()
+            && !self.paste_automation(sheet_id)
         {
             self.paste_clips(false);
         }
         if self.desk.page == Page::Edit {
             if fired.pressed(Action::RippleCut) {
-                self.clip_selection(ctx, Clipping::RippleCut);
+                self.clip_selection(sheet_id, ctx, Clipping::RippleCut);
             }
             if fired.pressed(Action::PasteInsert) {
                 self.paste_clips(true);
@@ -1877,13 +1919,13 @@ impl Workspace {
                 self.send("viewer.swap", json!({}));
             }
         }
-        self.multicam_keys(fired);
-        self.register_and_pin_keys(fired);
+        self.multicam_keys(sheet_id, fired);
+        self.register_and_pin_keys(sheet_id, fired);
 
         let dynamic = self.timeline.dynamic().is_some();
-        let trimming = dynamic && self.dynamic_target().is_some();
+        let trimming = dynamic && self.dynamic_target(sheet_id).is_some();
         if dynamic {
-            self.dynamic_keys(fired);
+            self.dynamic_keys(sheet_id, fired);
         }
         if fired.pressed(Action::PlayOrStop) && !dynamic {
             self.send("player.toggle", json!({}));
@@ -1909,7 +1951,7 @@ impl Workspace {
         let pace = (shuttle_speed, shuttle_step);
         for jkl in (self.viewer).jkl((fired, &bindings), input, shuttle_ramp, pace) {
             if trimming {
-                self.dynamic_jkl(jkl, input.time);
+                self.dynamic_jkl(sheet_id, jkl, input.time);
                 continue;
             }
             match jkl {
@@ -1964,9 +2006,9 @@ impl Workspace {
                 None => (id, player.clone()),
             };
             let points = match (markers, dynamic_track) {
-                (true, _) => self.marker_points(id),
-                (false, Some(t)) => self.track_edit_points(&t.id()),
-                (false, None) => self.edit_points(id),
+                (true, _) => self.marker_points(sheet_id, id),
+                (false, Some(t)) => self.track_edit_points(sheet_id, &t.id()),
+                (false, None) => self.edit_points(sheet_id, id),
             };
             let at = match id {
                 PlayerId::Timeline => self.drawn_playhead(),
@@ -1980,7 +2022,7 @@ impl Workspace {
             if let Some(&f) = target {
                 self.seek(id, f, false);
                 if dynamic && !markers {
-                    self.dynamic_commit();
+                    self.dynamic_commit(sheet_id);
                     let (side, track) = self.timeline.lead_edit().map_or(
                         (crate::timeline::Side::Both, crate::timeline::TrackRef::MAIN),
                         |e| (e.side, e.track),
@@ -1988,8 +2030,8 @@ impl Workspace {
                     let at = if side == crate::timeline::Side::Audio {
                         self.project()
                             .and_then(|p| {
-                                let t = p.track(&track.id())?;
-                                Some(crate::timeline::audio_at_cut(p, t, f))
+                                let t = p.track(sheet_id, &track.id())?;
+                                Some(crate::timeline::audio_at_cut(p, sheet_id, t, f))
                             })
                             .unwrap_or(f)
                     } else {
@@ -2003,7 +2045,7 @@ impl Workspace {
                     && self.timeline.lead_edit().is_some()
                     && let Some(e) = self
                         .shown_project()
-                        .and_then(|p| crate::timeline::edit_at_on(&p, f, true))
+                        .and_then(|p| crate::timeline::edit_at_on(&p, sheet_id, f, true))
                 {
                     self.timeline.set_edit(Some(e));
                 }
@@ -2019,7 +2061,7 @@ impl Workspace {
             && let Some(p) = self.shown_project()
         {
             let auto_select = self.desk.page == Page::Edit;
-            let gaps = lookup::gaps_on(&p, auto_select);
+            let gaps = lookup::gaps_on(&p, sheet_id, auto_select);
             let at = self.drawn_playhead();
             let target = if prev {
                 gaps.iter().rev().find(|&&(a, _)| a < at)
@@ -2052,14 +2094,14 @@ impl Workspace {
                 self.mark(is_in);
             }
             if fired.pressed(go) {
-                self.go_to_mark(is_in);
+                self.go_to_mark(sheet_id, is_in);
             }
         }
         if self.timeline.stripe_steps().is_none() && fired.pressed(Action::MarkClip) {
-            self.mark_clip();
+            self.mark_clip(sheet_id);
         }
         if fired.pressed(Action::ClearMarks) {
-            self.clear_marks();
+            self.clear_marks(sheet_id);
         }
         for (part, is_in, action) in [
             (MarkPart::Video, true, Action::MarkVideoIn),
@@ -2082,10 +2124,10 @@ impl Workspace {
 
         let edit_page = self.desk.page == Page::Edit;
         if edit_page && fired.pressed(Action::FitToFill) {
-            self.edit_function("edit.fit_to_fill");
+            self.edit_function(sheet_id, "edit.fit_to_fill");
         }
         if edit_page && fired.pressed(Action::ReplaceClip) {
-            self.replace_clip();
+            self.replace_clip(sheet_id);
         }
         for (action, method) in [
             (
@@ -2101,16 +2143,16 @@ impl Workspace {
             (Action::Append, "edit.append"),
         ] {
             if fired.pressed(action) {
-                self.edit_function(method);
+                self.edit_function(sheet_id, method);
             }
         }
         if fired.pressed(Action::CloseUp) && !self.active_tab_empty() {
-            self.close_up();
+            self.close_up(sheet_id);
         }
         if fired.pressed(Action::Dissolve) && !self.active_tab_empty() {
             self.send("edit.dissolve", self.dissolve_target());
         }
-        self.tool_keys(fired, input);
+        self.tool_keys(sheet_id, fired, input);
         let transform =
             (self.desk.page != Page::Cut).then_some((Action::Transform, PictureTool::Transform));
         for (action, tool) in transform.into_iter().chain([
@@ -2118,17 +2160,17 @@ impl Workspace {
             (Action::DynamicZoom, PictureTool::DynamicZoom),
         ]) {
             if fired.pressed(action) {
-                self.picture_tool(tool);
+                self.picture_tool(sheet_id, tool);
             }
         }
         if fired.pressed(Action::ViewerOverlay) {
-            self.viewer_overlay(None);
+            self.viewer_overlay(sheet_id, None);
         }
         if fired.pressed(Action::Automation) {
             self.toggle_automation();
         }
         if fired.pressed(Action::Split) && !self.active_tab_empty() {
-            self.split_at_playhead();
+            self.split_at_playhead(sheet_id);
         }
         if fired.pressed(Action::CreateSubclip) {
             self.open_new_subclip();
@@ -2137,7 +2179,7 @@ impl Workspace {
             && let [cue] = &self.snap.selection.cues[..]
         {
             let cue = cue.clone();
-            self.open_cue(&cue);
+            self.open_cue(sheet_id, &cue);
         }
         let lift = fired.pressed(Action::Lift);
         let gap = fired.pressed(Action::DeleteSelected);
@@ -2146,8 +2188,10 @@ impl Workspace {
                 let selected = self.snap.selection.media.clone();
                 self.pool.ask_remove(selected);
             } else if self.source_timeline_focused() || self.active_tab_empty() {
-            } else if !self.delete_automation_points(!gap && !lift) && !self.delete_keys() {
-                self.delete_key(lift, gap);
+            } else if !self.delete_automation_points(sheet_id, !gap && !lift)
+                && !self.delete_keys(sheet_id)
+            {
+                self.delete_key(sheet_id, lift, gap);
             }
         }
         self.undo_keys(fired);
@@ -2158,7 +2202,7 @@ impl Workspace {
             self.new_bin();
         }
         if fired.pressed(Action::NewTimeline) {
-            self.open_new_timeline();
+            self.open_new_timeline(sheet_id);
         }
         let delete_marker = fired.pressed(Action::DeleteMarker);
         if (delete_marker || fired.pressed(Action::AddMarker))
@@ -2173,18 +2217,19 @@ impl Workspace {
             match (delete_marker, existing, self.project_shared()) {
                 (true, Some(id), _) => self.send("markers.remove", json!({ "marker": id })),
                 (true, None, _) => {}
-                (false, Some(id), Some(p)) => self.timeline.open_marker(id, &p),
+                (false, Some(id), Some(p)) => self.timeline.open_marker(id, &p, sheet_id),
                 (false, _, _) => self.send("markers.add", add),
             }
         }
-        self.flag_keys(fired);
+        self.flag_keys(sheet_id, fired);
         if fired.pressed(Action::Ducking)
             && let Some(track) = self.project().and_then(|p| {
                 let id = *self.snap.selection.clips.first()?;
-                p.find_clip(id).map(|(t, _)| p.tracks().at(t).id.clone())
+                p.find_clip(sheet_id, id)
+                    .map(|(t, _)| p.tracks(sheet_id).at(t).id.clone())
             })
         {
-            self.toggle_duck(&track);
+            self.toggle_duck(sheet_id, &track);
         }
         if fired.pressed(Action::BusAssign) {
             let _ = self.open_bus_assign();
@@ -2192,7 +2237,7 @@ impl Workspace {
         if fired.pressed(Action::PictureOff) && !self.snap.selection.clips.is_empty() {
             let enabled = self
                 .project()
-                .and_then(|p| p.clip(self.snap.selection.clips[0]))
+                .and_then(|p| p.clip(sheet_id, self.snap.selection.clips[0]))
                 .is_none_or(|c| c.enabled);
             self.send(
                 "clip.set",
@@ -2223,10 +2268,11 @@ impl Workspace {
             let current = self.project().and_then(|p| {
                 clips
                     .iter()
-                    .find_map(|&id| crate::inspector::isolation::heard(p, id))
+                    .find_map(|&id| crate::inspector::isolation::heard(p, sheet_id, id))
             });
             if let Some(current) = current {
                 self.isolate(
+                    sheet_id,
                     crate::inspector::isolation::Isolate::Clips(clips.to_vec()),
                     crate::inspector::isolation::Change::Switch(current.is_none()),
                 );
@@ -2235,8 +2281,8 @@ impl Workspace {
         let all = fired.pressed(Action::SelectAll);
         let nothing = fired.pressed(Action::SelectNothing);
         let taken = (all || nothing)
-            && (self.select_editor_keys(all)
-                || (!self.pool_takes_keys() && self.select_automation(all)));
+            && (self.select_editor_keys(sheet_id, all)
+                || (!self.pool_takes_keys() && self.select_automation(sheet_id, all)));
         let (all, nothing) = match taken {
             true => (false, false),
             false => (all, nothing),
@@ -2253,8 +2299,8 @@ impl Workspace {
         } else if all || nothing {
             let (clips, cues): (Vec<ClipId>, Vec<String>) = match self.project() {
                 Some(p) if all => (
-                    p.tracks().low_clips().map(|c| c.id).collect(),
-                    p.subtitles()
+                    p.tracks(sheet_id).low_clips().map(|c| c.id).collect(),
+                    p.subtitles(sheet_id)
                         .iter()
                         .flat_map(|t| &t.cues)
                         .map(|c| c.id.clone())
@@ -2272,7 +2318,7 @@ impl Workspace {
             let clips: Vec<ClipId> = self
                 .project()
                 .map(|p| {
-                    p.tracks()
+                    p.tracks(sheet_id)
                         .iter()
                         .filter_map(|t| t.clip_at(at).map(|i| t.clips[i].id))
                         .collect()
@@ -2283,7 +2329,7 @@ impl Workspace {
         if fired.pressed(Action::SelectClipAtPlayhead) {
             let at = self.snap.timeline.position;
             let clip = self.project().and_then(|p| {
-                p.tracks()
+                p.tracks(sheet_id)
                     .iter()
                     .find_map(|t| t.clip_at(at).map(|i| t.clips[i].id))
             });
@@ -2306,10 +2352,10 @@ impl Workspace {
             let across = self.desk.page != Page::Cut;
             let clip = self.project().and_then(|p| {
                 let chosen = match linked {
-                    true => lookup::linked::with_ties(p, picked),
+                    true => lookup::linked::with_ties(p, sheet_id, picked),
                     false => picked.to_vec(),
                 };
-                clip_beside(p, &chosen, at, toward, across, linked)
+                clip_beside(p, sheet_id, &chosen, at, toward, across, linked)
             });
             if let Some(clip) = clip {
                 self.send("selection.set", json!({ "clips": [clip], "cues": [] }));
@@ -2328,10 +2374,10 @@ impl Workspace {
         }
     }
 
-    fn track_edit_points(&mut self, track: &str) -> Vec<i64> {
+    fn track_edit_points(&mut self, sheet_id: &SheetId, track: &str) -> Vec<i64> {
         self.shown_project()
             .and_then(|p| {
-                p.track(track).map(|t| {
+                p.track(sheet_id, track).map(|t| {
                     let mut v = t.edit_points();
                     v.push(t.end());
                     v.dedup();
@@ -2341,12 +2387,12 @@ impl Workspace {
             .unwrap_or_default()
     }
 
-    fn edit_points(&mut self, id: PlayerId) -> Vec<i64> {
+    fn edit_points(&mut self, sheet_id: &SheetId, id: PlayerId) -> Vec<i64> {
         let auto_select = self.desk.page == Page::Edit;
         match id {
             PlayerId::Timeline => self
                 .shown_project()
-                .map(|p| crate::timeline::edit_points_on(&p, auto_select))
+                .map(|p| crate::timeline::edit_points_on(&p, sheet_id, auto_select))
                 .unwrap_or_default(),
             PlayerId::Source => match self.snap.viewer {
                 ViewerMode::SourceTape => {
@@ -2391,13 +2437,17 @@ impl Workspace {
             let m = p.media(media)?;
             return Some((&m.markers, at, Some(&m.id)));
         }
-        Some((p.markers(), self.snap.timeline.position, None))
+        Some((
+            p.markers(&p.open_sheet()),
+            self.snap.timeline.position,
+            None,
+        ))
     }
 
-    fn marker_points(&self, player: PlayerId) -> Vec<i64> {
+    fn marker_points(&self, sheet_id: &SheetId, player: PlayerId) -> Vec<i64> {
         let markers = match player {
             PlayerId::Source => self.viewer_markers().map(|v| v.0),
-            PlayerId::Timeline => self.project().map(|p| p.markers().as_slice()),
+            PlayerId::Timeline => self.project().map(|p| p.markers(sheet_id).as_slice()),
         };
         markers.into_iter().flatten().map(|k| k.at).collect()
     }
@@ -2490,11 +2540,11 @@ impl Workspace {
     fn implied_frame(&self, is_in: bool, on_timeline: bool) -> Option<i64> {
         let p = self.project()?;
         let m = self.implied_media(p)?;
-        let i = lookup::implied::reached(p, m, &m.marks)?;
+        let i = lookup::implied::reached(p, &p.open_sheet(), m, &m.marks)?;
         (i.is_in() == is_in && i.on_timeline() == on_timeline).then_some(i.frame())
     }
 
-    fn go_to_mark(&self, is_in: bool) {
+    fn go_to_mark(&self, sheet_id: &SheetId, is_in: bool) {
         if self.snap.viewer == ViewerMode::SourceTape
             && let Some((a, b)) = self.crossing_span()
         {
@@ -2543,7 +2593,7 @@ impl Workspace {
             None => {
                 let marks = self
                     .project()
-                    .map(|p| p.marks().clone())
+                    .map(|p| p.marks(sheet_id).clone())
                     .unwrap_or_default();
                 let mark = if is_in {
                     marks.mark_in.or_else(|| self.implied_frame(true, true))
@@ -2557,8 +2607,8 @@ impl Workspace {
         }
     }
 
-    pub(super) fn delete_key(&mut self, lift: bool, gap: bool) {
-        if self.delete_transition() {
+    pub(super) fn delete_key(&mut self, sheet_id: &SheetId, lift: bool, gap: bool) {
+        if self.delete_transition(sheet_id) {
             return;
         }
         let edit = self.desk.page == Page::Edit;
@@ -2582,13 +2632,13 @@ impl Workspace {
             return;
         }
         let leaves = lift || (gap && edit);
-        if self.delete_edit(lift, edit) || self.delete_gap(lift) {
+        if self.delete_edit(sheet_id, lift, edit) || self.delete_gap(sheet_id, lift) {
             return;
         }
         let lift = leaves;
         let Some(p) = self.project() else { return };
-        if let (Some(a), Some(b)) = (p.marks().mark_in, p.marks().mark_out)
-            && a < p.end()
+        if let (Some(a), Some(b)) = (p.marks(sheet_id).mark_in, p.marks(sheet_id).mark_out)
+            && a < p.end(sheet_id)
         {
             self.send(
                 "edit.delete_range",
@@ -2600,7 +2650,7 @@ impl Workspace {
                 }),
             );
         } else {
-            self.delete_selected(lift, edit);
+            self.delete_selected(sheet_id, lift, edit);
         }
     }
 
@@ -2620,12 +2670,13 @@ impl Workspace {
 
     pub(crate) fn ui(&mut self, ui: &mut egui::Ui) {
         self.sync_snapshot();
+        let sheet_id = &self.shown_sheet();
         self.desk.kept.begin(ui.ctx(), &self.snap);
-        self.draw(ui);
+        self.draw(sheet_id, ui);
         self.desk.kept.end(ui.ctx());
     }
 
-    fn draw(&mut self, ui: &mut egui::Ui) {
+    fn draw(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         profiling::function_scope!();
         let ctx = ui.ctx().clone();
         self.pages.close_unused_second();
@@ -2636,10 +2687,10 @@ impl Workspace {
             t.set_proxies(self.snap.proxy_dir.clone());
         }
         self.dress(&ctx);
-        self.follow_project();
-        self.sync_layout_prefs();
-        self.follow_pass();
-        self.sync_selection_follow();
+        self.follow_project(sheet_id);
+        self.sync_layout_prefs(sheet_id);
+        self.follow_pass(sheet_id);
+        self.sync_selection_follow(sheet_id);
         let title = match &self.snap.project {
             Some(p) => format!(
                 "{} — vidcut",
@@ -2661,48 +2712,48 @@ impl Workspace {
             (self.timeline).begin_tiles((&mut **tiles, &drawer.render), p, thumbs);
         }
         self.desk.asked = self.asking();
-        self.keys(&ctx);
-        self.export_windows(&ctx);
+        self.keys(sheet_id, &ctx);
+        self.export_windows(sheet_id, &ctx);
         self.preferences_window(&ctx);
         self.keys_window(&ctx);
         self.help_window(&ctx);
         self.history_frame(&ctx);
         self.luts_frame();
         self.sound.plugins_frame(&ctx);
-        self.project_windows(&ctx);
-        self.timeline_windows(&ctx);
+        self.project_windows(sheet_id, &ctx);
+        self.timeline_windows(sheet_id, &ctx);
         self.import_window(&ctx);
         self.relink_window(&ctx);
         self.remove_media_window(&ctx);
         self.delete_all_window(&ctx);
         self.stop_tracks_window(&ctx);
-        self.speech_window(&ctx);
+        self.speech_window(sheet_id, &ctx);
         self.isolation_prompt(&ctx);
         self.models_prompt(&ctx);
         self.motion_prompt(&ctx);
-        self.ducking_windows(&ctx);
-        self.track_dynamics_window(&ctx);
-        self.path_settings_window(&ctx);
-        self.bus_assign_window(&ctx);
-        self.vca_assign_window(&ctx);
-        self.bus_sends_window(&ctx);
-        self.track_equalizer_window(&ctx);
-        self.track_pan_window(&ctx);
-        self.track_leveler_window(&ctx);
-        self.transcription_window(&ctx);
+        self.ducking_windows(sheet_id, &ctx);
+        self.track_dynamics_window(sheet_id, &ctx);
+        self.path_settings_window(sheet_id, &ctx);
+        self.bus_assign_window(sheet_id, &ctx);
+        self.vca_assign_window(sheet_id, &ctx);
+        self.bus_sends_window(sheet_id, &ctx);
+        self.track_equalizer_window(sheet_id, &ctx);
+        self.track_pan_window(sheet_id, &ctx);
+        self.track_leveler_window(sheet_id, &ctx);
+        self.transcription_window(sheet_id, &ctx);
         self.voices_window(&ctx);
         self.clip_info_window(&ctx);
         self.cache_manager_window(&ctx);
         self.sync_clips_window(&ctx);
-        self.effects_search_window(&ctx);
-        self.attributes_window(&ctx);
-        self.registers_window(&ctx);
+        self.effects_search_window(sheet_id, &ctx);
+        self.attributes_window(sheet_id, &ctx);
+        self.registers_window(sheet_id, &ctx);
         self.layout_save_window(&ctx);
-        self.palette_window(&ctx);
+        self.palette_window(sheet_id, &ctx);
         let panel = theme::colors().panel;
         egui::Panel::top("top").frame(theme::bar()).show(ui, |ui| {
             theme::decorated(ui, Deco::Bar, |ui| {
-                self.kept(ui, "top-bar", (), Self::top_bar)
+                self.kept(ui, "top-bar", (), |s, ui| s.top_bar(sheet_id, ui))
             })
         });
         egui::Panel::bottom("status")
@@ -2710,42 +2761,44 @@ impl Workspace {
             .show(ui, |ui| {
                 theme::decorated(ui, Deco::Status, |ui| {
                     let dragging = self.timeline.drag().is_some();
-                    self.kept(ui, "status-bar", dragging, Self::status_bar)
+                    self.kept(ui, "status-bar", dragging, |s, ui| {
+                        s.status_bar(sheet_id, ui)
+                    })
                 })
             });
         self.history_own_window(&ctx);
-        self.key_own_window(&ctx);
+        self.key_own_window(sheet_id, &ctx);
         if self.snap.project.is_none() {
             if !self.pages.has_preset() {
-                self.set_page(Page::Cut);
+                self.set_page(sheet_id, Page::Cut);
             }
             egui::CentralPanel::default().show(ui, |ui| self.start_screen(ui));
             return;
         }
         self.sync_pool_once();
         if self.desk.page == Page::Effects {
-            self.effects_page_ui(ui);
+            self.effects_page_ui(sheet_id, ui);
             if let Some(tiles) = &mut self.desk.tiles {
                 tiles.end_frame();
             }
             return;
         }
         if self.desk.page == Page::Export {
-            self.export_page_ui(ui);
+            self.export_page_ui(sheet_id, ui);
             if let Some(tiles) = &mut self.desk.tiles {
                 tiles.end_frame();
             }
             return;
         }
         if self.desk.page == Page::Audio {
-            self.audio_page_ui(ui);
+            self.audio_page_ui(sheet_id, ui);
             if let Some(tiles) = &mut self.desk.tiles {
                 tiles.end_frame();
             }
             return;
         }
         if self.desk.page == Page::Edit {
-            self.edit_page_ui(ui);
+            self.edit_page_ui(sheet_id, ui);
             if let Some(tiles) = &mut self.desk.tiles {
                 tiles.end_frame();
             }
@@ -2756,10 +2809,12 @@ impl Workspace {
         let chrome =
             frame.total_margin().sum().y + spacing.interact_size.y + spacing.item_spacing.y;
         let wanted = self.timeline_wanted().unwrap_or(300.0) + chrome;
-        let least = self.timeline_least(&spacing).map_or(140.0, |h| h + chrome);
+        let least = self
+            .timeline_least(sheet_id, &spacing)
+            .map_or(140.0, |h| h + chrome);
         let color = self.desk.page == Page::Color;
         if color {
-            self.keep_color_group();
+            self.keep_color_group(sheet_id);
             self.color_group_windows(&ctx);
             self.version_name_window(&ctx);
         }
@@ -2780,13 +2835,15 @@ impl Workspace {
                 .frame(theme::card(panel));
             let rect = p
                 .show(ui, |ui| {
-                    theme::decorated(ui, Deco::Card, |ui| self.primaries_panel(ui, inner))
+                    theme::decorated(ui, Deco::Card, |ui| {
+                        self.primaries_panel(sheet_id, ui, inner)
+                    })
                 })
                 .response
                 .rect;
             palette = rect.height();
             self.pages.panel_note(ui, "primaries", true, rect);
-            self.expanded_curves_window(&ctx);
+            self.expanded_curves_window(sheet_id, &ctx);
         }
         let size = match color {
             true => least,
@@ -2805,7 +2862,7 @@ impl Workspace {
             .frame(frame);
         let tl_rect = tl_panel
             .show(ui, |ui| {
-                theme::decorated(ui, Deco::Card, |ui| self.timeline_panel(ui))
+                theme::decorated(ui, Deco::Card, |ui| self.timeline_panel(sheet_id, ui))
             })
             .response
             .rect;
@@ -2816,7 +2873,7 @@ impl Workspace {
                 .exact_size(crate::export::thumbnail_timeline::CLIPS_HEIGHT)
                 .frame(theme::card(panel))
                 .show(ui, |ui| {
-                    theme::decorated(ui, Deco::Card, |ui| self.thumbnail_timeline(ui))
+                    theme::decorated(ui, Deco::Card, |ui| self.thumbnail_timeline(sheet_id, ui))
                 });
         }
         if self
@@ -2830,7 +2887,7 @@ impl Workspace {
                 .frame(theme::card(panel));
             let rect = mixer_panel
                 .show(ui, |ui| {
-                    theme::decorated(ui, Deco::Card, |ui| self.mixer_panel(ui))
+                    theme::decorated(ui, Deco::Card, |ui| self.mixer_panel(sheet_id, ui))
                 })
                 .response
                 .rect;
@@ -2850,7 +2907,7 @@ impl Workspace {
                 .frame(theme::card(panel));
             let rect = nodes_panel
                 .show(ui, |ui| {
-                    theme::decorated(ui, Deco::Card, |ui| self.grade_nodes_panel(ui))
+                    theme::decorated(ui, Deco::Card, |ui| self.grade_nodes_panel(sheet_id, ui))
                 })
                 .response
                 .rect;
@@ -2865,7 +2922,7 @@ impl Workspace {
             let rect = pool_panel
                 .show(ui, |ui| {
                     theme::decorated(ui, Deco::Card, |ui| {
-                        self.left_tick(ui);
+                        self.left_tick(sheet_id, ui);
                         let moves = !matches!(
                             self.desk.left,
                             LeftTab::Pool
@@ -2874,7 +2931,7 @@ impl Workspace {
                                 | LeftTab::Effects
                         );
                         let at = moves.then(|| self.positions());
-                        self.kept(ui, "left-content", at, Self::left_content);
+                        self.kept(ui, "left-content", at, |s, ui| s.left_content(sheet_id, ui));
                     })
                 })
                 .response
@@ -2896,7 +2953,7 @@ impl Workspace {
                 .frame(theme::card(panel));
             let rect = gallery_panel
                 .show(ui, |ui| {
-                    theme::decorated(ui, Deco::Card, |ui| self.gallery_panel(ui))
+                    theme::decorated(ui, Deco::Card, |ui| self.gallery_panel(sheet_id, ui))
                 })
                 .response
                 .rect;
@@ -2908,7 +2965,7 @@ impl Workspace {
                 .frame(theme::card(panel))
                 .show(ui, |ui| {
                     theme::decorated(ui, Deco::Card, |ui| {
-                        self.left_tick(ui);
+                        self.left_tick(sheet_id, ui);
                         self.pool.pool_gone(ui.ctx());
                     })
                 });
@@ -2916,11 +2973,11 @@ impl Workspace {
         let viewer = egui::CentralPanel::default()
             .frame(theme::card(theme::colors().panel_dark))
             .show(ui, |ui| {
-                theme::decorated(ui, Deco::Viewer, |ui| self.viewer_panel(ui))
+                theme::decorated(ui, Deco::Viewer, |ui| self.viewer_panel(sheet_id, ui))
             })
             .response
             .rect;
-        self.settle_picture_wheel(&ctx);
+        self.settle_picture_wheel(sheet_id, &ctx);
         if let Some(tiles) = &mut self.desk.tiles {
             tiles.end_frame();
         }
@@ -2932,7 +2989,7 @@ impl Workspace {
         PlayerId::ALL.map(|id| self.snap.player(id).position)
     }
 
-    fn left_tick(&mut self, ui: &mut egui::Ui) {
+    fn left_tick(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         self.kept(ui, "left-tabs", (), Self::left_tabs);
         if self.desk.left != LeftTab::Pool {
             self.pool.pool_gone(ui.ctx());
@@ -2941,9 +2998,9 @@ impl Workspace {
             self.end_title_hover();
         }
         if self.desk.left != LeftTab::Inspector {
-            self.leave_inspector();
-            self.watch_inspector();
-            self.settle_transition_drafts(None, ui.ctx());
+            self.leave_inspector(sheet_id);
+            self.watch_inspector(sheet_id);
+            self.settle_transition_drafts(sheet_id, None, ui.ctx());
         }
         if self.desk.left != LeftTab::Keyframes && !self.pages.key_tray() {
             self.keys.leave();
