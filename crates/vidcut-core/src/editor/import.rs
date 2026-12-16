@@ -1345,7 +1345,10 @@ pub(super) fn import_timeline(p: &mut Project, import: &Import, env: &dyn Env) -
     let others = t.clips.iter().filter(|c| !ids.contains_key(&media_key(c)));
     let (found, mut media) = find_media(p, others, env, &dirs, search.is_empty())?;
     ids.extend(found);
-    for id in joined.media.values() {
+    let pooled = |id: &&String| p.media.iter().position(|m| m.id == **id);
+    let mut moved: Vec<&String> = joined.media.values().collect();
+    moved.sort_by_key(pooled);
+    for id in moved {
         if !media.contains(id) {
             media.push(id.clone());
         }
