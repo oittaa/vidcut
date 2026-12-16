@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::edited::{self, Held};
 use crate::shared::SharedVec;
-use crate::time::{Rational, TimeContext, TimeSpec, format_timecode, rescale};
+use crate::time::{Rational, TimeContext, TimeSpec, format_timecode, rescale_started, started};
 
 use super::track::CompoundOut;
 use super::*;
@@ -1606,13 +1606,9 @@ impl Project {
         self.compound_frames_at(k, self.fps())
     }
 
-    fn compound_frames_at<'a>(&self, k: impl Into<Played<'a>>, to: Rational) -> i64 {
+    pub(crate) fn compound_frames_at<'a>(&self, k: impl Into<Played<'a>>, to: Rational) -> i64 {
         let k = k.into();
-        let (frames, fps) = (k.frames(self), k.sheet().fps);
-        match fps == to {
-            true => frames,
-            false => rescale(frames, fps, to),
-        }
+        rescale_started(k.frames(self), k.sheet().fps, to)
     }
 
     pub fn sheet_key(&self) -> Option<SheetKey> {
@@ -2283,14 +2279,22 @@ impl Project {
     }
 
     pub fn frames_of(&self, media: &Media, fps: Rational) -> i64 {
+        self.frames_from(media, fps, 0.0)
+    }
+
+    fn frames_from(&self, media: &Media, fps: Rational, phase: f64) -> i64 {
         if fps == media.rate(self.settings.fps) {
             return self.clip_frames(media);
         }
-        frames_at(clip_secs(media), fps)
+        started(clip_secs(media) * fps.as_f64() - phase)
     }
 
     pub fn whole_clip_frames(&self, media: &Media) -> i64 {
-        frames_at(file_secs(media), media.rate(self.settings.fps))
+        let rate = media.rate(self.settings.fps);
+        match media.info.video {
+            Some(_) => frames_at(file_secs(media), rate),
+            None => started(file_secs(media) * rate.as_f64()),
+        }
     }
 
     pub fn on_timeline(&self, media: &Media, range: (i64, i64)) -> ((i64, i64), f64) {
@@ -2390,7 +2394,7 @@ impl Project {
     pub fn media_range_at(&self, media: &Media, c: &Clip, fps: Rational) -> Range<i64> {
         let frames = match media.is_still() {
             true => frames_at(STILL_LIMIT_SECS, fps),
-            false => self.frames_of(media, fps),
+            false => self.frames_from(media, fps, c.phase),
         };
         if !media.is_still() {
             return 0..frames;

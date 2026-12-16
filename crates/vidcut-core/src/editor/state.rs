@@ -831,7 +831,23 @@ impl Editor {
                 .collect()
         };
         let mine = ours(&target.change.json());
+        let rated = |paths: &[Vec<String>]| {
+            paths.iter().any(|x| {
+                matches!(
+                    x.first().map(String::as_str),
+                    Some("settings" | "timelines" | "compounds")
+                ) && x.last().is_some_and(|k| k == "fps")
+            })
+        };
         for (j, e) in later.iter().enumerate() {
+            let theirs = ours(&e.change.json());
+            if rated(&theirs) {
+                return Err(Error::conflict(format!(
+                    "can't revert step {step}: step {} (\u{201c}{}\u{201d}) changed the frame rate since",
+                    step + 1 + j,
+                    e.step.label,
+                )));
+            }
             if target.powergrades.is_some() && e.powergrades.is_some() {
                 return Err(Error::conflict(format!(
                     "can't revert step {step}: step {} (\u{201c}{}\u{201d}) changed PowerGrades since",
@@ -839,7 +855,7 @@ impl Editor {
                     e.step.label,
                 )));
             }
-            if let Some(path) = vidcut_project::change::overlap(&mine, &ours(&e.change.json())) {
+            if let Some(path) = vidcut_project::change::overlap(&mine, &theirs) {
                 return Err(Error::conflict(format!(
                     "can't revert step {step}: step {} (\u{201c}{}\u{201d}) changed {} since",
                     step + 1 + j,

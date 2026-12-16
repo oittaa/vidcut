@@ -110,6 +110,10 @@
     - A clip shorter than one frame at the new rate is removed. The command's answer and a message in the window say how many clips and transitions were removed.
     - In and Out marks stay at least one frame apart. Subtitle word times stay inside their subtitle.
     - A take that is not in use moves back inside its source, as a clip does. A take with no frame left is removed.
+    - A clip that would run past the end of its source moves back first, then gets shorter. Its linked picture and sound move together.
+    - A clip that plays a timeline or compound clip to its end can get one frame shorter, since that timeline's own end was rounded too.
+    - A dissolve that lacks spare media at the new rate gets shorter on that side.
+    - Revert This Step refuses a step made before a frame rate change.
     - A timeline used inside another timeline keeps its place and length there.
     - The start timecode stays the same. The playhead stays at the same time, also in timelines that are not open.
     - Changing only drop-frame changes how timecode is written. No clip moves.
@@ -524,6 +528,7 @@
     - Both are vidcut's own choice. The manual says nothing about the size of the first clip, and Resolve is not measured for it.
   - The size can change at any time.
   - The rate can change at any time too ([X27](../deviations.md#x27-the-frame-rate-can-change-at-any-time)).
+  - A file at another frame rate than the timeline, and a sound file, has each timeline frame that starts inside it. The sound is silent after the file ends.
 - **D38. Stills** (§3; pp. 114, 1194).
   - The manual gives two standard still durations: 5 s (p. 114) and 10 s (p. 1194).
   - vidcut takes 5 s by default. Preferences > Editing > Standard Still Duration sets it, in seconds or frames (p. 114).

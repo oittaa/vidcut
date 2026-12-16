@@ -1001,6 +1001,41 @@ fn shows_media(c: Timed<&Clip>, have: Range<i64>, a: i64, b: i64) -> bool {
         .all(|t| have.contains(&c.source_at(t)))
 }
 
+pub fn shorten(p: &mut Project, sheet_id: &SheetId) {
+    let fps = p.rate(sheet_id);
+    for ti in 0..p.tracks(sheet_id).len() {
+        let track = p.tracks(sheet_id).at(ti);
+        let fits = |t: &Transition, sides| span_at(p, fps, track, (t.from, t.to), sides).is_some();
+        let sides: Vec<Option<(i64, i64)>> = (track.transitions.iter())
+            .map(|t| {
+                if fits(t, (t.before, t.after)) {
+                    return None;
+                }
+                let mut before = t.before;
+                while before > 0 && !fits(t, (before, 0)) {
+                    before -= 1;
+                }
+                let mut after = t.after;
+                while after > 0 && !fits(t, (0, after)) {
+                    after -= 1;
+                }
+                Some((before, after))
+            })
+            .collect();
+        if sides.iter().any(Option::is_some) {
+            let transitions = &mut p.tracks_mut(sheet_id).head_mut(ti).transitions;
+            transitions.change(|list| {
+                for (t, s) in list.iter_mut().zip(&sides) {
+                    if let Some((before, after)) = *s {
+                        (t.before, t.after) = (before, after);
+                    }
+                }
+            });
+            transitions.retain(|t| t.before > 0 || t.after > 0);
+        }
+    }
+}
+
 pub fn prune_touched(p: &mut Project, sheet_id: &SheetId, before: &Project) -> usize {
     let edited = p.tracks(sheet_id).edited(before.tracks(sheet_id));
     if edited.len() > p.tracks(sheet_id).iter().map(|t| t.transitions.len()).sum() {

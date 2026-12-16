@@ -239,15 +239,13 @@ pub fn check_source(p: &Project, c: &Clip) -> Result<()> {
             )
         }));
     }
-    if c.audio.is_some() {
-        let span = c.sound_span();
-        if span.is_some_and(|(s, e)| s < -1e-6 || e > frames as f64 + 1e-6) {
-            let (s, e) = span.map_or((lo, hi), |(s, e)| (s.floor() as i64, e.ceil() as i64));
-            return Err(Error::invalid(format!(
-                "{}'s audio would need source frames {s}..{e}, but {} has 0..{frames}",
-                c.id, m.id
-            )));
-        }
+    if let Some((s, e)) = c.audio.as_ref().and(c.heard_frames())
+        && (s < have.start || e > have.end)
+    {
+        return Err(Error::invalid(format!(
+            "{}'s audio would need source frames {s}..{e}, but {} has 0..{}",
+            c.id, m.id, have.end
+        )));
     }
     Ok(())
 }

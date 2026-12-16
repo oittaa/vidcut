@@ -1,5 +1,5 @@
 use std::borrow::BorrowMut;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::model::{
     Clip, ClipId, Cue, Marker, Marks, Media, Project, RenderJob, Section, Sheet, SheetId,
@@ -100,14 +100,58 @@ pub fn file_of(p: &Project, c: &Clip) -> Option<Rational> {
 }
 
 pub(crate) fn clips(p: &Project, list: &mut [TrackClip], r: Rates) {
-    for c in list {
-        clip(p, &mut c.clip, r);
+    for c in list.iter_mut() {
+        converted(p, &mut c.clip, r);
         c.automation.retimed(|f| r.frame(f));
+    }
+    let moves = moves(p, list.iter().map(|c| &c.clip.clip), r.to);
+    for c in list {
+        fitted(p, &mut c.clip, &moves, r.to);
     }
 }
 
-pub fn track(p: &Project, mut t: TrackMut<'_>, r: Rates) {
-    t.each_clip(|_| true, |c| clip(p, c, r));
+pub fn content(p: &Project, list: &mut Tracks, r: Rates) {
+    list.each_clip(|_| true, |c| converted(p, c, r));
+    let moves = moves(p, list.every_clip().map(|c| c.clip), r.to);
+    list.each_clip(|_| true, |c| fitted(p, c, &moves, r.to));
+    for ti in 0..list.len() {
+        settle(list.track_mut(ti), r);
+    }
+    unlinked(list);
+}
+
+fn moves<'a>(p: &Project, list: impl Iterator<Item = &'a Clip>, to: Rational) -> HashMap<u32, i64> {
+    let mut most: HashMap<u32, (i64, i64)> = HashMap::new();
+    for c in list.filter(|c| c.duration > 0) {
+        let (Some(link), Some(limit)) = (c.link, source_frames(p, c, to)) else {
+            continue;
+        };
+        let (lo, hi) = reach(c);
+        let (over, room) = most.entry(link).or_insert((0, i64::MAX));
+        (*over, *room) = ((*over).max(hi - limit), (*room).min(lo));
+    }
+    let by = |(link, (over, room)): (u32, (i64, i64))| {
+        (over.min(room) > 0).then_some((link, over.min(room)))
+    };
+    most.into_iter().filter_map(by).collect()
+}
+
+fn fitted<C: BorrowMut<Clip>>(
+    p: &Project,
+    t: &mut Timed<C>,
+    moves: &HashMap<u32, i64>,
+    to: Rational,
+) {
+    let c: &mut Clip = t.clip.borrow_mut();
+    if let Some(by) = c.link.and_then(|l| moves.get(&l)) {
+        c.source_in -= by;
+    }
+    if let Some(limit) = source_frames(p, c, to) {
+        fit(c, limit);
+    }
+}
+
+fn settle(mut t: TrackMut<'_>, r: Rates) {
     t.retain_clips(|c| c.duration > 0);
     t.drop_empty_layers();
     let held: HashSet<ClipId> = t.view().clips.iter().map(|c| c.id).collect();
@@ -124,10 +168,7 @@ pub fn track(p: &Project, mut t: TrackMut<'_>, r: Rates) {
 pub fn played(p: &Project, tracks: &mut Tracks, rates: Option<Rates>) {
     tracks.each_clip(|c| c.versions.is_some(), |c| c.versions = None);
     if let Some(r) = rates {
-        for ti in 0..tracks.len() {
-            track(p, tracks.track_mut(ti), r);
-        }
-        unlinked(tracks);
+        content(p, tracks, r);
     }
 }
 
@@ -258,6 +299,11 @@ fn takes(p: &Project, c: &Clip, t: &mut Takes, r: Rates) {
 }
 
 pub fn clip<C: BorrowMut<Clip>>(p: &Project, t: &mut Timed<C>, r: Rates) {
+    converted(p, t, r);
+    fitted(p, t, &HashMap::new(), r.to);
+}
+
+fn converted<C: BorrowMut<Clip>>(p: &Project, t: &mut Timed<C>, r: Rates) {
     let Timed { start: at, clip: c } = t;
     let c: &mut Clip = c.borrow_mut();
     let conv = |f: i64| r.frame(f);
@@ -294,23 +340,19 @@ pub fn clip<C: BorrowMut<Clip>>(p: &Project, t: &mut Timed<C>, r: Rates) {
         on_clip(&mut k.at, &mut k.duration, r);
     }
     c.linked_at = drift.map(|d| start - c.source_in - conv(d));
-    if let Some(limit) = source_frames(p, c, r.to) {
-        fit(c, limit);
-    }
 }
 
 fn source_frames(p: &Project, c: &Clip, to: Rational) -> Option<i64> {
     if let Some(k) = p.clip_played(c) {
-        return Some(rescale(k.frames(p), k.sheet().fps, to));
+        return Some(p.compound_frames_at(k, to));
     }
     let m = p.clip_media(c).filter(|m| !m.is_still())?;
-    Some(p.frames_of(m, to))
+    Some(p.media_range_at(m, c, to).end)
 }
 
 fn reach(c: &Clip) -> (i64, i64) {
     let (lo, hi) = c.shown();
-    let heard = (c.heard().sound_span()).map_or(hi, |(_, e)| (e - 1e-6).ceil() as i64);
-    (lo, hi.max(heard))
+    (lo, hi.max(c.heard_frames().map_or(hi, |(_, e)| e)))
 }
 
 fn fit(c: &mut Clip, limit: i64) {
@@ -377,11 +419,9 @@ impl std::ops::AddAssign for Retimed {
 
 pub fn tracks(p: &Project, list: &mut Tracks, r: Rates) {
     for ti in 0..list.len() {
-        let mut t = list.track_mut(ti);
-        t.automation.retimed(|f| r.frame(f));
-        track(p, t, r);
+        list.track_mut(ti).automation.retimed(|f| r.frame(f));
     }
-    unlinked(list);
+    content(p, list, r);
 }
 
 pub fn sheet(p: &Project, s: &mut Sheet, r: Rates) {
@@ -428,6 +468,7 @@ pub fn project(p: &mut Project, fps: Rational) -> Retimed {
             cue(c, r);
         }
         if p.timelines.is_empty() {
+            crate::transitions::shorten(p, &SheetId::Draft);
             crate::transitions::prune(p, &SheetId::Draft);
         }
         out += had.gone(Retimed::held(&p.draft.tracks));
@@ -464,6 +505,7 @@ fn each(p: &mut Project, to: &[(TimelineId, Rational, bool)], open: Rational) ->
         for j in p.queue.iter_mut().filter(|j| j.timeline == id) {
             job(j, r);
         }
+        crate::transitions::shorten(p, &SheetId::Timeline(id));
         crate::transitions::prune(p, &SheetId::Timeline(id));
         if let Some(t) = p.timelines.iter().find(|t| t.id == id) {
             out += had.gone(Retimed::held(&t.sheet.tracks));
