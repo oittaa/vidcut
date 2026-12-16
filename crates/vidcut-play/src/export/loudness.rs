@@ -36,8 +36,11 @@ pub(crate) fn tracks_loudness(
         .collect();
     mix.add_tracks(&more);
     mix.skip_lead(plan)?;
-    let mut meters: Vec<Meter> = (channels.iter())
-        .map(|&c| Meter::new(rate, loudness_weights(c)))
+    let mut meters: Vec<Meter> = (tracks.iter().zip(&channels))
+        .map(|(t, &c)| {
+            let format = plan.buses.get(t.0).map(|b| b.format);
+            Meter::new(rate, loudness_weights(format, c))
+        })
         .collect();
     let mut done = 0i64;
     while done < total {

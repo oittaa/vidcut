@@ -20,10 +20,10 @@ pub fn sample_format(n: i32) -> Option<ffi::AVSampleFormat> {
     Some(unsafe { std::mem::transmute::<i32, ffi::AVSampleFormat>(n) })
 }
 
-pub fn loudness_weights(channels: u16) -> Vec<f64> {
+pub fn loudness_weights(format: Option<TrackFormat>, channels: u16) -> Vec<f64> {
     use vidcut_project::loudness::SURROUND;
     let count = usize::from(channels.max(1));
-    let mask = channel_layout(channels).bits();
+    let mask = track_mask(format, channels);
     let lfe = ffi::AV_CH_LOW_FREQUENCY | ffi::AV_CH_LOW_FREQUENCY_2;
     let side = ffi::AV_CH_SIDE_LEFT | ffi::AV_CH_SIDE_RIGHT;
     let back = ffi::AV_CH_BACK_LEFT | ffi::AV_CH_BACK_RIGHT;
@@ -57,12 +57,58 @@ pub fn channel_layout(channels: u16) -> ffmpeg::ChannelLayout {
     if mask & (left | right) == left {
         mask ^= left | ffi::AV_CH_TOP_FRONT_CENTER;
     }
+    layout_of(mask)
+}
+
+pub fn layout_of(mask: u64) -> ffmpeg::ChannelLayout {
     // SAFETY: the layout is a plain struct that `av_channel_layout_from_mask` fills.
     unsafe {
         let mut layout: ffi::AVChannelLayout = std::mem::zeroed();
         ffi::av_channel_layout_from_mask(&mut layout, mask);
         layout.into()
     }
+}
+
+/// The speakers of an output track with `channels` from a bus of `format`: the bus's
+/// own when the track takes all its channels, else the count's default (a downmix).
+pub fn track_mask(format: Option<TrackFormat>, channels: u16) -> u64 {
+    match format {
+        Some(f) if f.channels() == usize::from(channels) => mask_of(f),
+        _ => channel_layout(channels).bits(),
+    }
+}
+
+pub fn layout_name(mask: u64) -> String {
+    let layout = layout_of(mask).0;
+    let mut buf = [0 as std::ffi::c_char; 64];
+    // SAFETY: describes the layout into a buffer of its length, which FFmpeg ends with a NUL.
+    unsafe {
+        match ffi::av_channel_layout_describe(&layout, buf.as_mut_ptr(), buf.len()) {
+            n if n > 0 => std::ffi::CStr::from_ptr(buf.as_ptr())
+                .to_string_lossy()
+                .into(),
+            _ => format!("{} channels", mask.count_ones()),
+        }
+    }
+}
+
+pub fn speaker_names(mask: u64) -> String {
+    let layout = layout_of(mask).0;
+    let names: Vec<String> = (0..layout.nb_channels.max(0) as u32)
+        .map(|i| {
+            let mut buf = [0 as std::ffi::c_char; 32];
+            // SAFETY: names one channel of the layout into a buffer of its length, which
+            // FFmpeg ends with a NUL.
+            unsafe {
+                let ch = ffi::av_channel_layout_channel_from_index(&layout, i);
+                ffi::av_channel_name(buf.as_mut_ptr(), buf.len(), ch);
+                std::ffi::CStr::from_ptr(buf.as_ptr())
+                    .to_string_lossy()
+                    .into()
+            }
+        })
+        .collect();
+    names.join("+")
 }
 
 pub const MONO_TO_STEREO: [f64; 2] = [1.0, 1.0];
@@ -270,10 +316,10 @@ pub fn speakers(format: TrackFormat) -> Vec<u64> {
         TrackFormat::Lrcs => vec![l, r, c, bc],
         TrackFormat::Lcrs => vec![l, c, r, bc],
         TrackFormat::Quad => vec![l, r, bl, br],
-        TrackFormat::Five => vec![l, r, c, sl, sr],
-        TrackFormat::FiveFilm => vec![l, c, r, sl, sr],
-        TrackFormat::FiveOne => vec![l, r, c, lfe, sl, sr],
-        TrackFormat::FiveOneFilm => vec![l, c, r, sl, sr, lfe],
+        TrackFormat::Five => vec![l, r, c, bl, br],
+        TrackFormat::FiveFilm => vec![l, c, r, bl, br],
+        TrackFormat::FiveOne => vec![l, r, c, lfe, bl, br],
+        TrackFormat::FiveOneFilm => vec![l, c, r, bl, br, lfe],
         TrackFormat::Seven => vec![l, r, c, sl, sr, bl, br],
         TrackFormat::SevenFilm => vec![l, c, r, sl, sr, bl, br],
         TrackFormat::SevenOne => vec![l, r, c, lfe, sl, sr, bl, br],

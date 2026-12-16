@@ -833,6 +833,33 @@ fn cpu_video(v: &VideoSettings, ten: bool) -> Result<VideoEncoder> {
     })
 }
 
+const VORBIS_LAYOUTS: [u64; 8] = [
+    ffi::AV_CH_LAYOUT_MONO,
+    ffi::AV_CH_LAYOUT_STEREO,
+    ffi::AV_CH_LAYOUT_SURROUND,
+    ffi::AV_CH_LAYOUT_QUAD,
+    ffi::AV_CH_LAYOUT_5POINT0_BACK,
+    ffi::AV_CH_LAYOUT_5POINT1_BACK,
+    ffi::AV_CH_LAYOUT_6POINT1,
+    ffi::AV_CH_LAYOUT_7POINT1,
+];
+
+/// The layout that `encoder` writes a track of the speakers `track` in: the track's own,
+/// or the smallest layout that the encoder takes and that holds all its speakers.
+pub(crate) fn written_layout(encoder: &str, track: u64) -> u64 {
+    let takes: &[u64] = match encoder {
+        "libopus" => &VORBIS_LAYOUTS,
+        _ => return track,
+    };
+    if takes.contains(&track) {
+        return track;
+    }
+    (takes.iter().copied())
+        .filter(|l| l & track == track)
+        .min_by_key(|l| l.count_ones())
+        .unwrap_or(track)
+}
+
 pub fn resolve_audio(a: &AudioSettings, rate: u32, channels: u16) -> Result<AudioEncoder> {
     use format::Sample;
     use format::sample::Type::{Packed, Planar};

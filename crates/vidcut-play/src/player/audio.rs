@@ -10,8 +10,8 @@ use super::{AudioSnap, Mode, Shared};
 use crate::export::audio::{AudioMix, Metered};
 use crate::stretch::Stretch;
 use vidcut_media::error::Result;
-use vidcut_media::sound::DECLICK_MS;
-use vidcut_plan::render::Sound;
+use vidcut_media::sound::{DECLICK_MS, loudness_weights};
+use vidcut_plan::render::{RenderPlan, Sound};
 use vidcut_project::playback::StripMeter;
 use vidcut_project::threads::{self, Work};
 
@@ -123,7 +123,7 @@ pub(crate) fn run(shared: Arc<Shared>) {
         waiting: Waiting::default(),
         measured: VecDeque::new(),
         fresh: false,
-        weights: vidcut_media::sound::loudness_weights(plan.channels),
+        weights: weights(plan),
         sound,
         shared,
     };
@@ -147,6 +147,11 @@ pub(crate) fn run(shared: Arc<Shared>) {
             }
         }
     }
+}
+
+fn weights(plan: &RenderPlan) -> Vec<f64> {
+    let format = plan.buses.get(plan.bus).map(|b| b.format);
+    loudness_weights(format, plan.channels)
 }
 
 impl Producer {
@@ -189,6 +194,7 @@ impl Producer {
         self.trims_gen = None;
         if !planned.same {
             self.mix.replan(&planned.sound.plan, at);
+            self.weights = weights(&planned.sound.plan);
             self.sound = planned.sound;
             if self.run.is_some() {
                 self.restart(at);
