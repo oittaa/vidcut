@@ -76,7 +76,7 @@ pub(super) fn try_edit(
                             .ok_or_else(|| Error::usage("marks.clip needs `at` or a playhead"))?,
                         None => return Err(Error::usage("marks.clip with `timeline` needs `at`")),
                     };
-                    let marks = ops::mark_clip_timeline(p, sheet_id, &id, at, *auto_select)?;
+                    let marks = ops::mark_clip_timeline(p, &id, at, *auto_select)?;
                     return Ok(marks_json(&marks));
                 }
                 let at = match at {

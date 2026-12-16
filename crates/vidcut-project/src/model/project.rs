@@ -1300,6 +1300,10 @@ impl Project {
             }
             SheetId::Draft => None,
         };
+        debug_assert!(
+            found.is_some() || *sheet_id == SheetId::Draft,
+            "the project has no {sheet_id:?}"
+        );
         found.unwrap_or(Place::Draft)
     }
 
@@ -1352,10 +1356,10 @@ impl Project {
     }
 
     pub fn subtitles(&self, sheet_id: &SheetId) -> &[SubtitleTrack] {
-        match self.place(sheet_id) {
-            Place::Compound(_) => &[],
-            Place::Timeline(i) => &self.timelines[i].subtitles,
-            Place::Draft => &self.draft.subtitles,
+        match (sheet_id, self.place(sheet_id)) {
+            (SheetId::Compound(_), _) | (_, Place::Compound(_)) => &[],
+            (_, Place::Timeline(i)) => &self.timelines[i].subtitles,
+            (_, Place::Draft) => &self.draft.subtitles,
         }
     }
 
@@ -1363,12 +1367,12 @@ impl Project {
         &mut self,
         sheet_id: &SheetId,
     ) -> crate::error::Result<&mut SharedVec<SubtitleTrack>> {
-        match self.place(sheet_id) {
-            Place::Compound(_) => Err(crate::error::Error::invalid(
-                "compound clips do not hold subtitles",
-            )),
-            Place::Timeline(i) => Ok(&mut self.timelines[i].subtitles),
-            Place::Draft => Ok(&mut self.draft.subtitles),
+        match (sheet_id, self.place(sheet_id)) {
+            (SheetId::Compound(_), _) | (_, Place::Compound(_)) => Err(
+                crate::error::Error::invalid("compound clips do not hold subtitles"),
+            ),
+            (_, Place::Timeline(i)) => Ok(&mut self.timelines[i].subtitles),
+            (_, Place::Draft) => Ok(&mut self.draft.subtitles),
         }
     }
 
@@ -1508,6 +1512,20 @@ impl Project {
         self.timelines.iter().find(|t| t.id == id)
     }
 
+    pub fn timeline_of(&self, sheet_id: &SheetId) -> Option<&Timeline> {
+        match sheet_id {
+            SheetId::Timeline(id) => self.find_timeline(id),
+            SheetId::Draft | SheetId::Compound(_) => None,
+        }
+    }
+
+    pub fn timeline_of_mut(&mut self, sheet_id: &SheetId) -> Option<&mut Timeline> {
+        match sheet_id {
+            SheetId::Timeline(id) => self.timelines.iter_mut().find(|t| t.id == *id),
+            SheetId::Draft | SheetId::Compound(_) => None,
+        }
+    }
+
     pub fn offline_ref(&self) -> Option<&OfflineRef> {
         self.compound_path
             .is_empty()
@@ -1542,6 +1560,7 @@ impl Project {
             && self.subtitles(sheet_id).is_empty()
     }
 
+    #[must_use]
     pub fn keep_sheet(&mut self) -> SheetId {
         let t = self.new_timeline(self.next_timeline_name(), String::new());
         let kept = SheetId::Timeline(t.id.clone());
@@ -1795,10 +1814,7 @@ impl Project {
     }
 
     pub fn monitor_track(&self, sheet_id: &SheetId) -> Option<&str> {
-        if !self.compound_path.is_empty() {
-            return None;
-        }
-        let id = self.timeline()?.monitor.as_deref()?;
+        let id = self.timeline_of(sheet_id)?.monitor.as_deref()?;
         self.tracks(sheet_id)
             .iter()
             .find(|t| t.kind == TrackKind::Audio && t.monitor && t.id == id)

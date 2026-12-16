@@ -198,7 +198,7 @@ impl Workspace {
     fn effects_search_clips(&self, sheet_id: &SheetId) -> Vec<ClipId> {
         let under = || {
             let p = self.project()?;
-            lookup::gallery::color_clip(p, &p.open_sheet(), self.snap.timeline.position)
+            lookup::gallery::color_clip(p, sheet_id, self.snap.timeline.position)
         };
         match self.desk.page {
             Page::Color => self.color_clip().into_iter().collect(),

@@ -262,7 +262,7 @@ An export does steps 1 and 2 the same way, and then writes the picture to a file
 | 2 | One log | no | done |
 | | **The data model** | | |
 | 3 | Clip ids are numbers | yes | done |
-| 4 | One kind of timeline, and one source for each clip | yes | open |
+| 4 | One kind of timeline, and one source for each clip | yes | done |
 | 5 | The other ids are numbers | yes | open |
 | 6 | A track keeps one id for life | yes | open |
 | 7 | A clip's start is kept once | no | open |
@@ -367,6 +367,7 @@ This step is at least three PRs. First the open timeline stays in its place, the
 Checked by:
 
 - `check.sh` fails if `check_in` or `check_out` exists, or if `Project` has a field `tracks` or `nested`.
+- `check.sh` fails if `Project` hands out tracks, marks, markers or subtitles without a `SheetId`.
 - `check.sh` fails if `Timeline` or `Compound` has its own field `tracks`, `marks`, `markers`, `fps`, `drop_frame` or `start_tc`.
 - `check.sh` fails if `Clip` has a field `media`, `compound`, `title`, `generator` or `adjustment`.
 

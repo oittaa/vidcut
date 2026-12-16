@@ -39,6 +39,7 @@ impl Rows {
 
 pub(super) struct Tray {
     project: Weak<Project>,
+    sheet: SheetId,
     order: Picked<KeyHolder>,
     filter: KeyframeFilter,
     params: Vec<KeyParam>,
@@ -94,6 +95,7 @@ impl Workspace {
         let e = &mut self.keys;
         let kept = e.laid.as_ref().filter(|t| {
             std::ptr::eq(t.project.as_ptr(), Arc::as_ptr(p))
+                && t.sheet == *sheet_id
                 && t.filter == e.tray_filter
                 && t.params == e.picked_params
                 && t.closed == e.closed
@@ -133,6 +135,7 @@ impl Workspace {
         }
         let tray = Rc::new(Tray {
             project: Arc::downgrade(p),
+            sheet: sheet_id.clone(),
             order: order.clone(),
             filter: e.tray_filter,
             params: e.picked_params.clone(),

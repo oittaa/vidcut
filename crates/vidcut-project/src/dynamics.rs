@@ -596,9 +596,7 @@ pub fn renamed(p: &mut Project, sheet_id: &SheetId, names: &HashMap<String, Stri
             }
         }
     }
-    if p.compound_path.is_empty()
-        && let Some(buses) = p.timeline_mut().and_then(|t| t.buses.as_mut())
-    {
+    if let Some(buses) = p.timeline_of_mut(sheet_id).and_then(|t| t.buses.as_mut()) {
         for b in buses.iter_mut() {
             if let Some(c) = b.dynamics.as_mut().map(|d| &mut d.sidechain)
                 && let Some(source) = &c.source
@@ -630,9 +628,7 @@ pub fn tidy(p: &mut Project, sheet_id: &SheetId) {
             dropped(c);
         }
     }
-    if p.compound_path.is_empty()
-        && let Some(buses) = p.timeline_mut().and_then(|t| t.buses.as_mut())
-    {
+    if let Some(buses) = p.timeline_of_mut(sheet_id).and_then(|t| t.buses.as_mut()) {
         let bus_ids: Vec<String> = buses.iter().map(Bus::id).collect();
         for b in buses.iter_mut() {
             let id = b.id();

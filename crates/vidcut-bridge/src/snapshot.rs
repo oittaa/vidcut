@@ -752,7 +752,7 @@ impl Timer1Origin {
 }
 
 fn source_frame_at(
-    project: Option<&Project>,
+    (project, clip): (Option<&Project>, Option<&Clip>),
     viewer: ViewerMode,
     playhead: i64,
     tape: &[TapeEntry],
@@ -768,9 +768,8 @@ fn source_frame_at(
             })
         }
         ViewerMode::Timeline => {
-            let p = project?;
-            let c = p.shown_clip(&p.open_sheet(), playhead)?;
-            Some(FileClock::of(p, c).frame(c.content_at(playhead)))
+            let c = clip?;
+            Some(FileClock::of(project?, c).frame(c.content_at(playhead)))
         }
     }
 }
@@ -838,7 +837,7 @@ pub fn timecode_view<'a>(
         source_drop,
         source_tc,
         timer_zero,
-        source_frame: source_frame_at(project, viewer, playhead, tape),
+        source_frame: source_frame_at((project, clip), viewer, playhead, tape),
         tape_start: entry.map_or(0, |e| e.start),
         tape_frames: entry.map(|e| e.frames),
         tape_per,
@@ -1037,7 +1036,7 @@ mod tests {
 
     #[test]
     fn auto_on_a_source_ignores_the_timeline_start() {
-        let n = source_frame_at(None, ViewerMode::SourceClip, 24, &[]).unwrap();
+        let n = source_frame_at((None, None), ViewerMode::SourceClip, 24, &[]).unwrap();
         let mut view = view(TimecodeDisplay::Auto, ViewerMode::SourceClip);
         view.playhead = 24;
         view.start_tc = 86400;
@@ -1075,7 +1074,7 @@ mod tests {
             start: 900,
             frames: 500,
         }];
-        let n = source_frame_at(None, ViewerMode::SourceTape, 1000, &tape).unwrap();
+        let n = source_frame_at((None, None), ViewerMode::SourceTape, 1000, &tape).unwrap();
         let mut view = view(TimecodeDisplay::SourceFrame, ViewerMode::SourceTape);
         view.playhead = 1000;
         view.source_frame = Some(n);

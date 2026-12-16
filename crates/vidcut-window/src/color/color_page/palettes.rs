@@ -210,14 +210,14 @@ impl Workspace {
             GradeLevel::PreClip | GradeLevel::PostClip => {
                 let id = self.color_clip()?;
                 let side = level.group()?;
-                let g = color_groups::of_clip(p, &p.open_sheet(), id).ok()?;
+                let g = color_groups::of_clip(p, sheet_id, id).ok()?;
                 let stored = vidcut_project::grade::side_shown(p, g, side, p.fps())
                     .map_or_else(|| Grade::usual(p.frame_size()), Cow::into_owned);
                 Some((GradeOf::Group(id, side), g.name.clone(), stored))
             }
             GradeLevel::Clip => {
                 let id = self.color_clip()?;
-                let c = p.clip(&p.open_sheet(), id)?;
+                let c = p.clip(sheet_id, id)?;
                 let layer = self.shown_layer();
                 let frame = p.frame_size();
                 let whole = c.picture.as_ref().and_then(|pic| pic.grade.as_ref());

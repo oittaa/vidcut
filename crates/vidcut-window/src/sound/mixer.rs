@@ -377,7 +377,7 @@ impl Workspace {
         }
         let mut p = p.clone();
         let at = self.snap.timeline.position as f64;
-        for t in p.tracks_mut(&p.open_sheet()).heads_mut() {
+        for t in p.tracks_mut(sheet_id).heads_mut() {
             if let Some(v) = self.sound.mixer.dragging.get(&t.id) {
                 t.volume_db = *v;
             }
@@ -397,7 +397,7 @@ impl Workspace {
         }
         timeline_meters(
             &p,
-            &p.open_sheet(),
+            sheet_id,
             self.snap.timeline.position,
             &self.snap.waveforms,
         )

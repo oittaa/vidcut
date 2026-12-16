@@ -121,7 +121,7 @@ impl Workspace {
             return None;
         }
         let p = self.project()?;
-        let peers = lookup::color_groups::peers(p, &p.open_sheet(), *clip).ok()?;
+        let peers = lookup::color_groups::peers(p, sheet_id, *clip).ok()?;
         (!peers.is_empty()).then(|| {
             json!({
                 "clip": clip, "layer": layer, "node": n,

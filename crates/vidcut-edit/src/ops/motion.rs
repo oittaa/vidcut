@@ -1041,7 +1041,7 @@ pub fn remap_follows(
         |c| set.contains(&c.id),
         |c| each_clip_follow_mut(c, &mut remap),
     );
-    if timeline_grade && let Some(g) = p.timeline_mut().and_then(|t| t.grade.as_mut()) {
+    if timeline_grade && let Some(g) = p.timeline_of_mut(sheet_id).and_then(|t| t.grade.as_mut()) {
         each_grade_follow_mut(g, &mut remap);
     }
 }

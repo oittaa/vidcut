@@ -505,8 +505,7 @@ impl Editor {
         }
         ops::grade_versions::linked(&self.project, &mut working);
         ops::clip_filter::after_edit(&self.project, &mut working, now_ms());
-        need_timeline(&mut working, sheet_id)?;
-        let sheet_id = &working.open_sheet();
+        let sheet_id = &need_timeline(&mut working, sheet_id)?;
         let label = match (&request, parts.as_slice()) {
             (Request::Project(ProjectCommand::Apply { label: None, .. }), [one]) => one.clone(),
             (Request::Project(ProjectCommand::Apply { label: None, .. }), [first, rest @ ..]) => {
@@ -554,7 +553,7 @@ impl Editor {
             &vidcut_project::nesting::lengths(&self.project),
         );
         ops::layers::settle(&mut working, sheet_id);
-        drop_unused_removed(&mut working, sheet_id);
+        drop_unused_removed(&mut working);
         let problems = validate::after_edit(&self.project, sheet_id, &working);
         if !problems.is_empty() {
             return Err(Error::internal(format!(
@@ -866,7 +865,7 @@ impl Editor {
         if dropped > 0 {
             warnings.push(vidcut_project::transitions::dropped(dropped));
         }
-        drop_unused_removed(&mut working, sheet_id);
+        drop_unused_removed(&mut working);
         let problems = validate::violations(&working, sheet_id);
         if !problems.is_empty() {
             return Err(Error::conflict(format!(
@@ -1010,7 +1009,7 @@ impl Editor {
     fn recorded(&mut self, request: &Request, dry_run: bool) -> Result<Response> {
         let mut working = self.project.clone();
         let sheet_id = &working.open_sheet();
-        let result = ops::render::change(&mut working, sheet_id, request)?;
+        let result = ops::render::change(&mut working, request)?;
         let changes = diff(&self.project, sheet_id, &working);
         if !dry_run {
             working.rev = self.project.rev + 1;

@@ -1398,7 +1398,7 @@ impl Workspace {
         let (w, h) = (f64::from(p.width()), f64::from(p.height()));
         let clip = match of.clip() {
             None => None,
-            Some(id) => Some(p.clip(&p.open_sheet(), id)?),
+            Some(id) => Some(p.clip(sheet_id, id)?),
         };
         let windows = bridge::ask().grade_windows(&p, sheet_id, clip, self.snap.timeline.position);
         Some(Framing {
@@ -1414,7 +1414,7 @@ impl Workspace {
     fn picture_shape(&self, sheet_id: &SheetId, picture: Rect) -> Option<Shown> {
         let p = self.project_shared()?;
         let at = self.snap.player(crate::bridge::PlayerId::Timeline).position;
-        let c = target(&p, &p.open_sheet(), &self.snap.selection.clips, at)?;
+        let c = target(&p, sheet_id, &self.snap.selection.clips, at)?;
         self.viewer.picture_grab.tool?;
         let shown = match self
             .picture_wanted(sheet_id)

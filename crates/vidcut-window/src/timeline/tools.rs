@@ -1122,7 +1122,7 @@ impl Workspace {
             DynamicTarget::Clips(ids) => {
                 let end = self.timeline.dynamic_end_edge();
                 let p = self.shown_project()?;
-                first_clip(&p, &p.open_sheet(), &ids).map(|c| if end { c.end() } else { c.start })
+                first_clip(&p, sheet_id, &ids).map(|c| if end { c.end() } else { c.start })
             }
         }
     }

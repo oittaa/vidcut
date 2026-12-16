@@ -82,8 +82,7 @@ pub fn insert_at(p: &mut Project, sheet_id: &SheetId, kind: TrackKind, at: usize
             (id, p.tracks(sheet_id).at(now).id.clone())
         })
         .collect();
-    if p.compound_path.is_empty()
-        && let Some(tl) = p.timeline_mut()
+    if let Some(tl) = p.timeline_of_mut(sheet_id)
         && let Some(mon) = tl.monitor.as_deref()
         && let Some(next) = names.get(mon)
     {
@@ -127,8 +126,7 @@ pub fn retain_tracks(p: &mut Project, sheet_id: &SheetId, keep: impl Fn(TrackVie
     renumber(p, sheet_id);
     let now = p.tracks(sheet_id).iter().map(|t| t.id.clone());
     let names: std::collections::HashMap<String, String> = before.into_iter().zip(now).collect();
-    if p.compound_path.is_empty()
-        && let Some(tl) = p.timeline_mut()
+    if let Some(tl) = p.timeline_of_mut(sheet_id)
         && let Some(mon) = tl.monitor.as_deref()
         && mon.starts_with('A')
     {
@@ -178,8 +176,7 @@ pub fn move_track(p: &mut Project, sheet_id: &SheetId, from: &str, to: &str) -> 
             )
         })
         .collect();
-    if p.compound_path.is_empty()
-        && let Some(tl) = p.timeline_mut()
+    if let Some(tl) = p.timeline_of_mut(sheet_id)
         && let Some(mon) = tl.monitor.as_deref()
         && let Some(next) = names.get(mon)
     {
@@ -413,8 +410,7 @@ pub fn set_track(p: &mut Project, sheet_id: &SheetId, id: &str, props: &TrackPro
         t.adc = a;
     }
     if props.monitor == Some(false)
-        && p.compound_path.is_empty()
-        && let Some(tl) = p.timeline_mut()
+        && let Some(tl) = p.timeline_of_mut(sheet_id)
         && tl.monitor.as_deref() == Some(id)
     {
         tl.monitor = None;

@@ -205,14 +205,15 @@ pub fn violations(p: &Project, sheet_id: &SheetId) -> Vec<String> {
     cycles(p, &mut v);
     sheet(p, sheet_id, Names::besides(&known.ids), &known, &mut v);
     let renamed_to_open = HashSet::new();
-    edited::each_closed(p, sheet_id, |of, q, sheet_id| {
-        let names = Names::besides(match of {
-            Of::Timeline(_) => &known.ids,
-            Of::Compound(_) => &renamed_to_open,
-        });
+    edited::each_closed(p, sheet_id, |q, sheet_id| {
+        let (names, name) = match sheet_id {
+            SheetId::Draft => (&known.ids, "draft"),
+            SheetId::Timeline(id) => (&known.ids, id.as_str()),
+            SheetId::Compound(id) => (&renamed_to_open, id.as_str()),
+        };
         let mut inside = Vec::new();
-        sheet(q, sheet_id, names, &known, &mut inside);
-        v.extend(inside.into_iter().map(|e| format!("{}: {e}", of.id())));
+        sheet(q, sheet_id, Names::besides(names), &known, &mut inside);
+        v.extend(inside.into_iter().map(|e| format!("{name}: {e}")));
     });
     v
 }
@@ -257,7 +258,9 @@ pub fn same_ground(a: &Project, sheet_id: &SheetId, b: &Project) -> bool {
         let own = |t: &Timeline| (t.id.clone(), t.own, t.sheet.fps, t.sheet.drop_frame);
         p.timelines.iter().map(own).collect()
     };
-    a.media.same(&b.media)
+    a.open_sheet() == *sheet_id
+        && b.open_sheet() == *sheet_id
+        && a.media.same(&b.media)
         && a.settings == b.settings
         && a.bins == b.bins
         && a.color_groups == b.color_groups
@@ -496,7 +499,7 @@ pub fn lacking(p: &Project, sheet_id: &SheetId, media: &str) -> Option<String> {
         Some(format!("{what}, and {} on {} uses it", c.id, p.open_name()))
     };
     let mut found = first(p, sheet_id);
-    edited::each_closed(p, sheet_id, |_, q, sheet_id| {
+    edited::each_closed(p, sheet_id, |q, sheet_id| {
         found = found.take().or_else(|| first(q, sheet_id))
     });
     found
@@ -1095,7 +1098,7 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
             }
             vidcut_project::model::CompoundTarget::Clip { clip } => {
                 let tracks: Option<&vidcut_project::model::Tracks> = if i == 0 {
-                    p.timeline().map(|t| &t.sheet.tracks)
+                    Some(p.timeline().map_or(&p.draft.tracks, |t| &t.sheet.tracks))
                 } else {
                     p.played(&p.compound_path[i - 1].compound)
                         .map(|pk| &pk.sheet().tracks)

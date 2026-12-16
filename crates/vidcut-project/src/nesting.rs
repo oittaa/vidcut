@@ -161,7 +161,7 @@ pub fn end_of(whole: &Tracks) -> i64 {
 
 pub fn length<'a>(p: &Project, sheet_id: &SheetId, k: impl Into<Played<'a>>) -> i64 {
     let k = k.into();
-    match p.place_compound() == Some(k.id()) {
+    match sheet_id.compound() == Some(k.id()) {
         true => k.frames(p).max(p.end(sheet_id)),
         false => k.frames(p),
     }

@@ -2719,7 +2719,7 @@ impl Workspace {
         self.luts_frame();
         self.sound.plugins_frame(&ctx);
         self.project_windows(sheet_id, &ctx);
-        self.timeline_windows(sheet_id, &ctx);
+        self.timeline_windows(&ctx);
         self.import_window(&ctx);
         self.relink_window(&ctx);
         self.remove_media_window(&ctx);

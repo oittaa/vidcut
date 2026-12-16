@@ -161,12 +161,13 @@ impl Workspace {
         out
     }
 
-    pub(super) fn open_timeline_settings(&mut self, sheet_id: &SheetId, id: &str) {
+    pub(super) fn open_timeline_settings(&mut self, id: &str) {
         let Some(p) = self.project() else { return };
         let Some(t) = p.timelines.iter().find(|t| t.id == id) else {
             return;
         };
         let own = t.format(&p.settings);
+        let sheet_id = &SheetId::Timeline(id.to_string());
         let format = Format::of_timeline(p, sheet_id, own, Some(t.sheet.start_tc));
         let use_project = t.own.is_none();
         let offline_ref = t.offline_ref.as_ref().map(|r| r.media.clone());
@@ -222,7 +223,7 @@ impl Workspace {
             ui.close();
         }
         if ui.button("Timeline Settings…").clicked() {
-            self.open_timeline_settings(sheet_id, id);
+            self.open_timeline_settings(id);
             ui.close();
         }
         ui.separator();
@@ -481,9 +482,9 @@ impl Workspace {
         .response
     }
 
-    pub(crate) fn timeline_windows(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+    pub(crate) fn timeline_windows(&mut self, ctx: &egui::Context) {
         self.new_timeline_window(ctx);
-        self.timeline_settings_window(sheet_id, ctx);
+        self.timeline_settings_window(ctx);
         self.rename_timeline_window(ctx);
         self.delete_timeline_window(ctx);
     }
@@ -544,7 +545,7 @@ impl Workspace {
         }
     }
 
-    fn timeline_settings_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+    fn timeline_settings_window(&mut self, ctx: &egui::Context) {
         let Some(mut e) = self.pool.timelines.settings.take() else {
             return;
         };
@@ -562,6 +563,7 @@ impl Workspace {
                 .changed()
             {
                 let project = TimelineSettings::of(&p.settings);
+                let sheet_id = &SheetId::Timeline(e.id.clone());
                 e.format = Format::of_timeline(p, sheet_id, project, None).with_start_of(&e.format);
             }
             ui.add_enabled_ui(!e.use_project, |ui| {

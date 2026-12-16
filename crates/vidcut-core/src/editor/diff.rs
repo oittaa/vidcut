@@ -1146,7 +1146,7 @@ pub(super) fn diff(before: &Project, sheet_id: &SheetId, after: &Project) -> Cha
         stills: before.stills == after.stills && before.albums == after.albums,
         color_groups: before.color_groups == after.color_groups,
         timelines: SharedVec::ptr_eq(&before.timelines, &after.timelines),
-        markers: before.markers(sheet_id) == after.markers(sheet_id),
+        markers: same && before.markers(sheet_id) == after.markers(sheet_id),
         subs: skip_subs,
     };
     let a = index(before, sheet_id, &skip);

@@ -154,11 +154,8 @@ impl Project {
         })
     }
 
-    pub fn files_used(&self, sheet_id: &SheetId) -> HashSet<&str> {
-        let compounds = (self.compounds.iter()).map(|k| k.contents().tracks);
-        let sheets =
-            (self.timeline_contents().map(|(_, s)| s.tracks)).chain([self.tracks(sheet_id)]);
-        let clips = sheets.chain(compounds).flat_map(sheet_clips);
+    pub fn files_used(&self) -> HashSet<&str> {
+        let clips = crate::edited::tracks(self).flat_map(|(_, t)| sheet_clips(t));
         (self.files_held(clips).into_iter())
             .chain(
                 (self.timelines.iter())

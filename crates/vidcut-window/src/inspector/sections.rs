@@ -1005,7 +1005,7 @@ impl Workspace {
                 }
                 let p = self.project_shared().ok_or("Open a project first")?;
                 let t = p
-                    .track(&p.open_sheet(), id)
+                    .track(sheet_id, id)
                     .ok_or_else(|| format!("no track {id}"))?;
                 if !t.has_sound() {
                     return Err(format!("{id} has no sound"));

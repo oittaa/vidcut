@@ -735,12 +735,12 @@ fn removing_media_linked_only_as_offline_ref_keeps_it_valid_until_unlinked() {
     assert_eq!(info.result["used_by"], json!([open]));
 
     send_req(&mut f, "media.remove", json!({ "media": "m1" })).unwrap();
-    assert!(f.editor.project().files_used(&f.sheet()).contains("m1"));
+    assert!(f.editor.project().files_used().contains("m1"));
     assert!(f.editor.project().media("m1").unwrap().removed);
     assert!(vidcut_edit::validate::violations(f.editor.project(), &f.sheet()).is_empty());
 
     send_req(&mut f, "timeline.new", json!({ "name": "Timeline 2" })).unwrap();
-    assert!(f.editor.project().files_used(&f.sheet()).contains("m1"));
+    assert!(f.editor.project().files_used().contains("m1"));
     assert!(vidcut_edit::validate::violations(f.editor.project(), &f.sheet()).is_empty());
 
     send_req(

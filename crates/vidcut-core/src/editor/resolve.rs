@@ -352,7 +352,7 @@ pub(super) fn targets_of(
     sheet_id: &SheetId,
     target: &vidcut_commands::GradeTargets,
     playhead: Option<i64>,
-) -> Result<Vec<lookup::grade::GradeOf>> {
+) -> Result<(SheetId, Vec<lookup::grade::GradeOf>)> {
     grades_of(
         p,
         sheet_id,
@@ -436,7 +436,7 @@ pub(super) fn grades_of(
     clips: &Option<OneOrMany<ClipRef>>,
     (timeline, layer, group): GradeTarget,
     playhead: Option<i64>,
-) -> Result<Vec<lookup::grade::GradeOf>> {
+) -> Result<(SheetId, Vec<lookup::grade::GradeOf>)> {
     let group = group_of((timeline, layer, group))?;
     let layer = layer_of(timeline, layer)?;
     match (clips, timeline) {
@@ -445,18 +445,18 @@ pub(super) fn grades_of(
             "give `clips`, or `timeline` for the timeline grade",
         )),
         (None, true) => {
-            need_timeline(p, sheet_id)?;
-            Ok(vec![lookup::grade::GradeOf::Timeline])
+            let sheet_id = need_timeline(p, sheet_id)?;
+            Ok((sheet_id, vec![lookup::grade::GradeOf::Timeline]))
         }
         (Some(refs), false) => {
             let ids = resolve_clips(p, sheet_id, &refs.to_vec(), playhead)?;
-            match group {
-                Some(side) => ops::color_groups::grades_of(p, sheet_id, &ids, side),
-                None => Ok(ids
-                    .into_iter()
+            let of = match group {
+                Some(side) => ops::color_groups::grades_of(p, sheet_id, &ids, side)?,
+                None => (ids.into_iter())
                     .map(|id| lookup::grade::GradeOf::Clip(id, layer))
-                    .collect()),
-            }
+                    .collect(),
+            };
+            Ok((sheet_id.clone(), of))
         }
     }
 }
@@ -1093,7 +1093,7 @@ pub(super) fn subtitle_mutation(request: &Request) -> bool {
     }
 }
 
-pub(super) fn drop_unused_removed(p: &mut Project, sheet_id: &SheetId) {
+pub(super) fn drop_unused_removed(p: &mut Project) {
     while let Some(pos) = p
         .compounds
         .iter()
@@ -1104,11 +1104,7 @@ pub(super) fn drop_unused_removed(p: &mut Project, sheet_id: &SheetId) {
     if !p.media.iter().any(|m| m.removed) {
         return;
     }
-    let used: HashSet<String> = p
-        .files_used(sheet_id)
-        .into_iter()
-        .map(String::from)
-        .collect();
+    let used: HashSet<String> = p.files_used().into_iter().map(String::from).collect();
     loop {
         let unused: HashSet<String> = (p.media.iter())
             .filter(|m| m.removed && !used.contains(&m.id))
@@ -1464,16 +1460,17 @@ pub(super) fn need(at: Option<i64>, what: &str) -> Result<i64> {
     at.ok_or_else(|| Error::usage(format!("{what} is required (no live playhead)")))
 }
 
-pub(super) fn need_timeline(p: &mut Project, sheet_id: &SheetId) -> Result<()> {
+#[must_use = "the draft may have become a timeline: use the returned sheet"]
+pub(super) fn need_timeline(p: &mut Project, sheet_id: &SheetId) -> Result<SheetId> {
     if p.timelines.is_empty() && p.compound_path.is_empty() && !p.is_fresh_sheet(sheet_id) {
         if !p.has_sheet(sheet_id) {
             return Err(Error::invalid(
                 "the project has no timeline: make one with timeline.new",
             ));
         }
-        p.keep_sheet();
+        return Ok(p.keep_sheet());
     }
-    Ok(())
+    Ok(sheet_id.clone())
 }
 
 pub(super) fn uses_powergrades(request: &Request) -> bool {

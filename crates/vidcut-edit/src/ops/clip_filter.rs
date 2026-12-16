@@ -125,22 +125,11 @@ pub fn prior(p: &Project, sheet_id: &SheetId, at: i64, back: u32) -> Result<(Cli
     Ok((clips[from].1.id, current))
 }
 
-pub(crate) fn mark_rendered(p: &mut Project, sheet_id: &SheetId, timeline: &str, clips: &[ClipId]) {
+pub(crate) fn mark_rendered(p: &mut Project, timeline: &str, clips: &[ClipId]) {
     if clips.is_empty() {
         return;
     }
     let set: HashSet<ClipId> = clips.iter().copied().collect();
-    if p.place_timeline() == Some(timeline) {
-        p.tracks_mut(sheet_id).each_clip(
-            |c| set.contains(&c.id),
-            |c| {
-                if set.contains(&c.id) {
-                    c.rendered = true;
-                }
-            },
-        );
-        return;
-    }
     if let Some(t) = p.timelines.iter_mut().find(|t| t.id == timeline) {
         t.sheet.tracks.each_clip(
             |c| set.contains(&c.id),

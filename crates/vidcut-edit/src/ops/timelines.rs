@@ -596,7 +596,6 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
 
 pub fn set_marks(
     p: &mut Project,
-    sheet_id: &SheetId,
     id: &str,
     part: Option<vidcut_project::model::MarkPart>,
     mark_in: Option<Option<i64>>,
@@ -614,16 +613,9 @@ pub fn set_marks(
         )
     };
     let marks = super::merged_marks(&held, part, mark_in, mark_out, frames, &name)?;
-    match p.place_timeline() == Some(id) {
-        true => *p.marks_mut(sheet_id) = marks.clone(),
-        false => {
-            p.timelines
-                .iter_mut()
-                .find(|t| t.id == id)
-                .expect("found above")
-                .sheet
-                .marks = marks.clone();
-        }
-    }
+    (p.timelines.iter_mut().find(|t| t.id == id))
+        .expect("found above")
+        .sheet
+        .marks = marks.clone();
     Ok(marks)
 }

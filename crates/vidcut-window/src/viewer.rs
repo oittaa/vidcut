@@ -1455,7 +1455,7 @@ impl Workspace {
         let mut p = Project::clone(&p);
         let pending = self.timeline.dynamic().map_or(0, |d| d.pending);
         let mode = self.dynamic_way();
-        let shown = p.open_sheet();
+        let shown = sheet_id.clone();
         let Ok(at) = dynamic_preview(&mut p, &shown, &target, mode, pending) else {
             return;
         };
@@ -1465,26 +1465,24 @@ impl Workspace {
                 ui,
                 pictures,
                 &p,
-                &p.open_sheet(),
+                &shown,
                 &e.track.id(),
                 TwoUpMode::DynamicTrim,
                 &[(at - 1, "Out (outgoing)"), (at, "In (incoming)")],
             ),
             (DynamicTarget::Edits(_), None) => {}
             (DynamicTarget::Clips(ids), None) => {
-                let Some((track, start, end)) =
-                    first_clip(&p, &p.open_sheet(), ids).and_then(|c| {
-                        let track = crate::timeline::TrackRef::of_clip(&p, &p.open_sheet(), c.id)?;
-                        Some((track.id(), c.start, c.end()))
-                    })
-                else {
+                let Some((track, start, end)) = first_clip(&p, &shown, ids).and_then(|c| {
+                    let track = crate::timeline::TrackRef::of_clip(&p, &shown, c.id)?;
+                    Some((track.id(), c.start, c.end()))
+                }) else {
                     return;
                 };
                 self.draw_two_up(
                     ui,
                     pictures,
                     &p,
-                    &p.open_sheet(),
+                    &shown,
                     &track,
                     TwoUpMode::DynamicTrim,
                     &[

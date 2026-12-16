@@ -90,7 +90,7 @@ pub(super) fn batch(
             }
             let was = vidcut_project::nesting::lengths(p);
             let r = mutate(p, pg, cmd, env, playhead, pass == Pass::DryRun)
-                .and_then(|v| need_timeline(p, &p.open_sheet()).map(|()| v));
+                .and_then(|v| need_timeline(p, &p.open_sheet()).map(|_| v));
             ops::nested::ends_kept(p, &was);
             r
         } else {
@@ -176,7 +176,7 @@ fn on_layer(
     let swapped = ops::layers::swap_in(p, sheet_id, request)?;
     let out = edited(p, sheet_id, pg, request, env, playhead, dry_run);
     if let Some(s) = swapped {
-        ops::layers::swap_out(p, sheet_id, s);
+        ops::layers::swap_out(p, &p.open_sheet(), s);
     }
     out
 }
@@ -225,7 +225,7 @@ pub(super) fn edited(
         return res;
     }
     Ok(match request {
-        queued if queued.in_queue() => ops::render::change(p, sheet_id, queued)?,
+        queued if queued.in_queue() => ops::render::change(p, queued)?,
         other => {
             return Err(Error::internal(format!(
                 "{} is not a mutation",
