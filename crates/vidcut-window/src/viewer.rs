@@ -877,20 +877,20 @@ impl Workspace {
             && let Some(press) = ui.input(|i| i.pointer.press_origin())
         {
             let (a, b) = host_span(&p, k, marked(&p, sheet_id, k));
-            let (id, name) = (k.id.clone(), k.name.clone());
+            let (id, name) = (k.id, k.name.clone());
             self.timeline
-                .start_compound_drag((&id, false), &name, b - a, press);
+                .start_compound_drag((id, false), &name, b - a, press);
         }
         if mode.is_source()
             && area_resp.drag_started()
             && let Some(p) = self.project_shared()
             && let Some(t) = self.snap.open_source_timeline()
             && let Some(press) = ui.input(|i| i.pointer.press_origin())
-            && let Ok(len) = lookup::nested::placeable(&p, &t.id)
+            && let Ok(len) = lookup::nested::placeable(&p, t.id)
         {
-            let (id, name) = (t.id.clone(), t.name.clone());
+            let (id, name) = (t.id, t.name.clone());
             self.timeline
-                .start_compound_drag((&id, true), &name, len, press);
+                .start_compound_drag((id, true), &name, len, press);
         }
         let video = self.viewer.picture;
         let (played, offline) = self.paint_picture(
@@ -1450,7 +1450,7 @@ impl Workspace {
         let mut p = Project::clone(&p);
         let pending = self.timeline.dynamic().map_or(0, |d| d.pending);
         let mode = self.dynamic_way();
-        let shown = sheet_id.clone();
+        let shown = *sheet_id;
         let Ok(at) = dynamic_preview(&mut p, &shown, &target, mode, pending) else {
             return;
         };

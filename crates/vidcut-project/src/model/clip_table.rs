@@ -7,7 +7,7 @@ use hashbrown::{DefaultHashBuilder, HashTable};
 
 use super::pages::Pages;
 use super::sequence::Sequence;
-use super::{Clip, ClipAudio, ClipId, ClipSource, Marker, Picture};
+use super::{Clip, ClipAudio, ClipId, ClipSource, Marker, Picture, TimelineId};
 use crate::shared::Shared;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,7 +73,7 @@ pub(super) struct ClipTable {
     shared: Shared<BTreeMap<(RowNo, RowNo), u32>>,
     lone: Shared<BTreeSet<u32>>,
     follows: Shared<BTreeSet<(ClipId, u32)>>,
-    ends: Shared<BTreeSet<(String, i64, u32)>>,
+    ends: Shared<BTreeSet<(TimelineId, i64, u32)>>,
     opened: Shared<BTreeSet<u32>>,
     masks: Shared<BTreeSet<u32>>,
 }
@@ -91,7 +91,7 @@ struct Held {
     hash: u64,
     link: Option<(u32, u32)>,
     follows: Vec<ClipId>,
-    ends: Vec<(String, i64)>,
+    ends: Vec<(TimelineId, i64)>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -304,12 +304,12 @@ impl ClipTable {
         }
     }
 
-    pub(crate) fn compound_ends(&self) -> Vec<(&str, i64)> {
+    pub(crate) fn compound_ends(&self) -> Vec<(TimelineId, i64)> {
         let mut out = Vec::new();
         let mut last = self.ends.last();
-        while let Some((id, end, _)) = last {
-            out.push((id.as_str(), *end));
-            last = self.ends.range(..(id.clone(), i64::MIN, 0)).next_back();
+        while let Some(&(id, end, _)) = last {
+            out.push((id, end));
+            last = self.ends.range(..(id, i64::MIN, 0)).next_back();
         }
         out
     }
@@ -317,10 +317,9 @@ impl ClipTable {
     fn hold(&mut self, no: ClipNo) {
         let held = self.held(no);
         let now = held.clip.compound_ends();
-        if (held.ends.iter().map(|(id, end)| (id.as_str(), *end))).eq(now.iter().copied()) {
+        if held.ends == now {
             return;
         }
-        let now: Vec<(String, i64)> = now.into_iter().map(|(id, end)| (id.into(), end)).collect();
         let was = std::mem::replace(&mut self.held_mut(no).ends, now.clone());
         for (id, end) in was {
             self.ends.remove(&(id, end, no.0));

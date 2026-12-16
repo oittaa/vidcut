@@ -9,7 +9,7 @@ use super::*;
 pub enum ClipSource {
     Media(MediaId),
     Offline,
-    Timeline { id: String, angle: Option<u32> },
+    Timeline { id: TimelineId, angle: Option<u32> },
     Title(Box<Title>),
     Generator(Generator),
     Adjustment,
@@ -37,12 +37,13 @@ struct Fields<'a> {
     /// below it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     adjustment: bool,
-    /// The id of a compound clip definition in [`Project::compounds`], or of
-    /// a timeline (`t<N>`) for a nested timeline. It is a block with no
-    /// media. On an audio track it stands for the sound of what it holds:
-    /// `video` is false, and `audio` holds the gain, pan and fades.
-    #[serde(default, skip_serializing_if = "Option::is_none", borrow)]
-    compound: Option<Cow<'a, str>>,
+    /// The id (`t<N>`) of a compound clip definition in
+    /// [`Project::compounds`], or of a timeline for a nested timeline. It is
+    /// a block with no media. On an audio track it stands for the sound of
+    /// what it holds: `video` is false, and `audio` holds the gain, pan and
+    /// fades.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    compound: Option<TimelineId>,
     /// The angle of its multicam clip that it shows, from 1: the video
     /// track `V<angle>` of the multicam clip for a clip on a video track,
     /// else its audio track `A<angle>`. Left out on a clip that is not of a
@@ -65,7 +66,7 @@ impl Serialize for ClipSource {
             Self::Media(id) => f.media = Cow::Owned(id.to_string()),
             Self::Offline => {}
             Self::Timeline { id, angle } => {
-                (f.compound, f.angle) = (Some(Cow::Borrowed(id.as_str())), *angle);
+                (f.compound, f.angle) = (Some(*id), *angle);
             }
             Self::Title(t) => f.title = Some(Cow::Borrowed(&**t)),
             Self::Generator(g) => f.generator = Some(Cow::Borrowed(g)),
@@ -96,10 +97,7 @@ impl<'de> Deserialize<'de> for ClipSource {
                 compound: Some(id),
                 angle,
                 ..
-            } => Self::Timeline {
-                id: id.into_owned(),
-                angle,
-            },
+            } => Self::Timeline { id, angle },
             Fields { title: Some(t), .. } => Self::Title(Box::new(t.into_owned())),
             Fields {
                 generator: Some(g), ..
@@ -139,9 +137,9 @@ impl ClipSource {
         }
     }
 
-    pub fn compound(&self) -> Option<&str> {
+    pub fn compound(&self) -> Option<TimelineId> {
         match self {
-            Self::Timeline { id, .. } => Some(id),
+            Self::Timeline { id, .. } => Some(*id),
             _ => None,
         }
     }
@@ -173,7 +171,7 @@ impl Clip {
         self.source.media()
     }
 
-    pub fn compound(&self) -> Option<&str> {
+    pub fn compound(&self) -> Option<TimelineId> {
         self.source.compound()
     }
 
@@ -200,7 +198,7 @@ impl Clip {
         }
     }
 
-    pub fn compound_mut(&mut self) -> Option<&mut String> {
+    pub fn compound_mut(&mut self) -> Option<&mut TimelineId> {
         match &mut self.source {
             ClipSource::Timeline { id, .. } => Some(id),
             _ => None,

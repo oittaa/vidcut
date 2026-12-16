@@ -233,7 +233,7 @@ impl Mix {
     }
 
     fn second_timeline(&mut self) -> Result<()> {
-        let open = self.editor.project().timelines[0].id.clone();
+        let open = self.editor.project().timelines[0].id;
         self.run("timeline.duplicate", json!({}))?;
         self.run("timeline.open", json!({ "timeline": open }))?;
         Ok(())

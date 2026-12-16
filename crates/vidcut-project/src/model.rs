@@ -43,7 +43,7 @@ pub use gallery::*;
 pub use grade::*;
 pub use ids::{
     AlbumId, ClipId, ColorGroupId, CueId, KeyHolder, MarkerId, MediaId, PoolItemId, RenderJobId,
-    StillId, SyncGroupId, TransitionId, is_not_found,
+    StillId, SyncGroupId, TimelineId, TransitionId, is_not_found,
 };
 pub use key_owner::{KeyOwner, KeyTimes};
 pub use keys::{CopiedKey, EffectParam, KeyParam, KeyValue};

@@ -13,7 +13,7 @@ struct Walk<'a> {
     files: Files,
     found: Vec<MediaId>,
     seen: HashSet<MediaId>,
-    inside: HashSet<&'a str>,
+    inside: HashSet<TimelineId>,
 }
 
 impl<'a> Walk<'a> {
@@ -88,7 +88,7 @@ impl<'a> Walk<'a> {
         }
     }
 
-    fn compound(&mut self, id: &'a str) {
+    fn compound(&mut self, id: TimelineId) {
         if !self.inside.insert(id) {
             return;
         }
@@ -120,7 +120,7 @@ impl Project {
     pub fn compounds_held<'a>(
         &'a self,
         clips: impl IntoIterator<Item = &'a Clip>,
-    ) -> HashSet<&'a str> {
+    ) -> HashSet<TimelineId> {
         Walk::over(self, Files::Held, clips).inside
     }
 
@@ -150,7 +150,7 @@ impl Project {
         let open = self.place_timeline();
         (self.timelines.iter()).filter(move |t| {
             t.offline_ref.as_ref().is_some_and(|r| r.media == media)
-                || Some(t.id.as_str()) != open
+                || Some(t.id) != open
                     && self
                         .files_held(sheet_clips(&t.sheet.tracks))
                         .contains(&media)

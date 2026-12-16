@@ -12,6 +12,7 @@ use vidcut_project::model::AngleSync;
 use vidcut_project::model::MediaId;
 use vidcut_project::model::MulticamAudio;
 use vidcut_project::model::Project;
+use vidcut_project::model::TimelineId;
 use vidcut_project::model::TrackFormat;
 use vidcut_project::model::TrackKind;
 use vidcut_project::model::{AudioInfo, MediaTags, Settings, StartTimecode, StreamTracks};
@@ -92,7 +93,7 @@ fn multicam_subtracks_use_adaptive_k_and_empty_adaptive_2() {
         "multicam.clip",
         json!({ "media": ids, "sync": "timecode" }),
     );
-    let cid = made["compound"].as_str().unwrap();
+    let cid: TimelineId = made["compound"].as_str().unwrap().parse().unwrap();
     let k = ed.project().compound(cid).unwrap();
     let audio: Vec<(TrackFormat, usize)> = k
         .sheet
@@ -148,8 +149,9 @@ fn multicam_source_audio_keeps_homogeneous_and_collapses_mixed_to_mono() {
         let cid = ok(ed, &env, "multicam.clip", json!({ "media": media }))["compound"]
             .as_str()
             .unwrap()
-            .to_string();
-        let k = ed.project().compound(&cid).unwrap();
+            .parse::<TimelineId>()
+            .unwrap();
+        let k = ed.project().compound(cid).unwrap();
         audio_layout(ed.project(), k)
     };
     assert_eq!(
@@ -219,8 +221,9 @@ fn multicam_reference_audio_copies_angle_one() {
     )["compound"]
         .as_str()
         .unwrap()
-        .to_string();
-    let ref_k = ed.project().compound(&ref_id).unwrap();
+        .parse::<TimelineId>()
+        .unwrap();
+    let ref_k = ed.project().compound(ref_id).unwrap();
     let ref_audio_tracks: Vec<(TrackFormat, Option<MediaId>)> = ref_k
         .sheet
         .tracks
@@ -273,9 +276,10 @@ fn multicam_adaptive_and_all_audio_modes() {
     )["compound"]
         .as_str()
         .unwrap()
-        .to_string();
+        .parse::<TimelineId>()
+        .unwrap();
     assert_eq!(
-        audio_layout(ed.project(), ed.project().compound(&adap_id).unwrap()),
+        audio_layout(ed.project(), ed.project().compound(adap_id).unwrap()),
         vec![MulticamTrack {
             format: TrackFormat::Adaptive(2),
             angle: None,
@@ -290,9 +294,10 @@ fn multicam_adaptive_and_all_audio_modes() {
     )["compound"]
         .as_str()
         .unwrap()
-        .to_string();
+        .parse::<TimelineId>()
+        .unwrap();
     assert_eq!(
-        audio_layout(ed.project(), ed.project().compound(&all_id).unwrap()),
+        audio_layout(ed.project(), ed.project().compound(all_id).unwrap()),
         vec![
             MulticamTrack {
                 format: TrackFormat::FiveOne,
@@ -343,7 +348,8 @@ fn multicam_deep_copies_source_markers_to_video_and_audio_subtracks() {
     )["compound"]
         .as_str()
         .unwrap()
-        .to_string();
+        .parse::<TimelineId>()
+        .unwrap();
     ok(&mut ed, &env, "markers.remove", json!({ "marker": k1 }));
     ok(
         &mut ed,
@@ -351,7 +357,7 @@ fn multicam_deep_copies_source_markers_to_video_and_audio_subtracks() {
         "markers.add",
         json!({ "media": &id, "at": "80f", "name": "Later" }),
     );
-    let k = ed.project().compound(&cid).unwrap();
+    let k = ed.project().compound(cid).unwrap();
     assert!(k.sheet.markers.is_empty());
     let v_marks: Vec<(&str, i64)> = k
         .sheet
@@ -417,7 +423,8 @@ fn multicam_otio_stack_names_channels_and_round_trip() {
     )["compound"]
         .as_str()
         .unwrap()
-        .to_string();
+        .parse::<TimelineId>()
+        .unwrap();
     ok(&mut ed, &env, "edit.append", json!({ "compound": &all_id }));
     let doc = export(
         ed.project(),
@@ -526,7 +533,8 @@ fn multicam_adaptive_multistream_plan_routes_streams_to_distinct_slots() {
     )["compound"]
         .as_str()
         .unwrap()
-        .to_string();
+        .parse::<TimelineId>()
+        .unwrap();
     ok(&mut ed, &env, "edit.append", json!({ "compound": &cid }));
     let plan = vidcut_plan::render::flatten(
         ed.project(),
@@ -570,7 +578,8 @@ fn multicam_direct_audio_track_placement_populates_angle_and_channels() {
     )["compound"]
         .as_str()
         .unwrap()
-        .to_string();
+        .parse::<TimelineId>()
+        .unwrap();
     ok(
         &mut ed,
         &env,
@@ -609,7 +618,8 @@ fn multicam_all_mode_cut_and_switch_preserve_per_angle_audio_tracks() {
     )["compound"]
         .as_str()
         .unwrap()
-        .to_string();
+        .parse::<TimelineId>()
+        .unwrap();
     ok(&mut ed, &env, "edit.append", json!({ "compound": &cid }));
     ok(
         &mut ed,
@@ -713,7 +723,8 @@ fn multicam_otio_unpack_restores_clip_markers_and_decompose_preserves_channels()
     )["compound"]
         .as_str()
         .unwrap()
-        .to_string();
+        .parse::<TimelineId>()
+        .unwrap();
     ok(&mut ed, &env, "edit.append", json!({ "compound": &cid }));
     let mut doc = export(
         ed.project(),
@@ -789,8 +800,9 @@ fn multicam_source_mixed_uses_outer_mono_format_and_compound_tape_plays_all_stre
     )["compound"]
         .as_str()
         .unwrap()
-        .to_string();
-    let tape = crate::editor::compound_tape(ed.project(), &cid).unwrap();
+        .parse::<TimelineId>()
+        .unwrap();
+    let tape = crate::editor::compound_tape(ed.project(), cid).unwrap();
     let tape_heard: Vec<(u32, Vec<u32>, Vec<u32>)> = tape
         .audio
         .iter()
@@ -843,7 +855,8 @@ fn multicam_source_tracks_patching_respects_audio_layout_and_lead_sound() {
     )["compound"]
         .as_str()
         .unwrap()
-        .to_string();
+        .parse::<TimelineId>()
+        .unwrap();
     ok(
         &mut ed,
         &env,
@@ -894,16 +907,9 @@ fn multicam_copied_markers_rescale_duration_across_fps_and_conform() {
     let cid = ok(&mut ed, &env, "multicam.clip", json!({ "media": [&id] }))["compound"]
         .as_str()
         .unwrap()
-        .to_string();
-    let mut clip = ed
-        .project()
-        .compound(&cid)
-        .unwrap()
-        .sheet
-        .tracks
-        .at(0)
-        .clips[0]
-        .clone();
+        .parse::<TimelineId>()
+        .unwrap();
+    let mut clip = ed.project().compound(cid).unwrap().sheet.tracks.at(0).clips[0].clone();
     assert_eq!((clip.markers[0].at, clip.markers[0].duration), (2, 2));
     let r = vidcut_project::conform::Rates::new(
         Rational::new(24, 1).unwrap(),
@@ -926,8 +932,9 @@ fn multicam_five_one_film_preserves_order_and_loudest_match_tie_is_deterministic
     let cid = ok(&mut ed, &env, "multicam.clip", json!({ "media": [&id] }))["compound"]
         .as_str()
         .unwrap()
-        .to_string();
-    let k = ed.project().compound(&cid).unwrap();
+        .parse::<TimelineId>()
+        .unwrap();
+    let k = ed.project().compound(cid).unwrap();
     assert_eq!(
         audio_layout(ed.project(), k),
         vec![MulticamTrack {

@@ -112,10 +112,10 @@ impl<'a> From<&'a Compound> for Played<'a> {
 }
 
 impl<'a> Played<'a> {
-    pub fn id(self) -> &'a str {
+    pub fn id(self) -> TimelineId {
         match self {
-            Self::Compound(k) => &k.id,
-            Self::Timeline(t) => &t.id,
+            Self::Compound(k) => k.id,
+            Self::Timeline(t) => t.id,
         }
     }
 

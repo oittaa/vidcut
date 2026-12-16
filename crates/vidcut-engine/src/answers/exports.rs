@@ -4,6 +4,7 @@ use serde_json::Value;
 use vidcut_bridge::Exports;
 use vidcut_project::Project;
 use vidcut_project::export::{ExportParams, ExportSettings, MoreRefused};
+use vidcut_project::model::TimelineId;
 
 use super::Answers;
 
@@ -11,7 +12,7 @@ impl Exports for Answers {
     fn job_target(
         &self,
         params: &ExportParams,
-        (id, name): (&str, Option<&str>),
+        (id, name): (TimelineId, Option<&str>),
         project: Option<&Project>,
         recorded: Option<&[PathBuf]>,
     ) -> (PathBuf, bool) {

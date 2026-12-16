@@ -464,23 +464,23 @@ pub(super) fn nested_timeline_marks(
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Shown {
     Media(MediaId),
-    Compound(String),
-    Timeline(String),
+    Compound(TimelineId),
+    Timeline(TimelineId),
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum SourceContent {
     Clip(MediaId),
     TimelineClip(MediaId),
-    TimelineNestedClip(String),
+    TimelineNestedClip(TimelineId),
     Tape,
     Multi(String),
     Generator,
-    Compound(String),
-    Timeline(String),
+    Compound(TimelineId),
+    Timeline(TimelineId),
 }
 
 pub(super) enum Until {

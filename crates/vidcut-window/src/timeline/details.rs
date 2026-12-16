@@ -1,5 +1,5 @@
 use std::rc::Rc;
-use vidcut_project::model::SheetId;
+use vidcut_project::model::{SheetId, TimelineId};
 
 use eframe::egui::{Align2, Color32, CornerRadius, Painter, Rect, Stroke, StrokeKind, pos2, vec2};
 use vidcut_project::model::{Clip, Media, Project, Speed, Title};
@@ -65,7 +65,7 @@ impl Detail {
             .or_else(|| c.title().map(Title::label))
             .or_else(generator)
             .or_else(|| compound.map(|k| bridge::ask().compound_kind(k)));
-        let nested = |id: &str| vidcut_project::nesting::is_nested(p, id);
+        let nested = |id: TimelineId| vidcut_project::nesting::is_nested(p, id);
         let badges = [
             (c.takes.is_some(), STACK),
             (

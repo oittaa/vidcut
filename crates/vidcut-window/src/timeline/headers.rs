@@ -308,7 +308,7 @@ impl Workspace {
             });
         }
         if let Some(t) = self.snap.open_source_timeline() {
-            let k = p.played(&t.id)?;
+            let k = p.played(t.id)?;
             let sound = k.has_sound().then_some(TrackFormat::Stereo);
             return (!self.snap.decompose_on_edit).then(|| {
                 (

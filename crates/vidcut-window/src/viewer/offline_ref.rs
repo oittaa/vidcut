@@ -5,7 +5,7 @@ use eframe::egui::{
 use serde_json::json;
 use vidcut_commands::{OfflineCompare, Page, ViewerMode};
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{Media, MediaId, Project, WipeParams, WipeStyle};
+use vidcut_project::model::{Media, MediaId, Project, TimelineId, WipeParams, WipeStyle};
 
 use crate::bridge::{CellLook, OfflineFrame, WipeSource};
 use crate::bridge::{OfflineRefState, PlayerId};
@@ -359,8 +359,8 @@ impl Workspace {
         let linked = self.project().and_then(|p| p.offline_ref().cloned());
         ui.horizontal(|ui| {
             ui.menu_button("Link", |ui| {
-                if let Some(id) = self.project().and_then(|p| p.open_id()).map(str::to_string) {
-                    self.link_offline_items(ui, &id);
+                if let Some(id) = self.project().and_then(Project::open_id) {
+                    self.link_offline_items(ui, id);
                 }
             })
             .response
@@ -433,7 +433,7 @@ impl Workspace {
 
     pub(crate) fn offline_ref_menu(&mut self, ui: &mut egui::Ui) {
         let linked = self.project().and_then(|p| p.offline_ref().cloned());
-        let open_id = self.project().and_then(|p| p.open_id()).map(str::to_string);
+        let open_id = self.project().and_then(Project::open_id);
         let mut mode = self.viewer.offline_ref.compare;
         for m in OfflineCompare::ALL {
             if ui.radio_value(&mut mode, m, m.label()).clicked() {
@@ -469,18 +469,18 @@ impl Workspace {
         if let Some(id) = open_id {
             ui.separator();
             ui.menu_button("Link Offline Reference", |ui| {
-                self.link_offline_items(ui, &id);
+                self.link_offline_items(ui, id);
             });
         }
     }
 
-    pub(crate) fn link_offline_menu_for(&mut self, ui: &mut egui::Ui, timeline_id: &str) {
+    pub(crate) fn link_offline_menu_for(&mut self, ui: &mut egui::Ui, timeline_id: TimelineId) {
         ui.menu_button("Link Offline Reference", |ui| {
             self.link_offline_items(ui, timeline_id);
         });
     }
 
-    fn link_offline_items(&mut self, ui: &mut egui::Ui, timeline_id: &str) {
+    fn link_offline_items(&mut self, ui: &mut egui::Ui, timeline_id: TimelineId) {
         let Some(p) = self.project() else { return };
         let current = p
             .find_timeline(timeline_id)

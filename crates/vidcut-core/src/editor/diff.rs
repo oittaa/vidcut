@@ -9,8 +9,8 @@ use vidcut_project::change::{Change, ItemList};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
     AlbumId, Clip, ClipId, Clips, ColorGroupId, Compound, CueId, Edited, Marker, MarkerId, Media,
-    MediaPool, Project, RowMut, Spot, StillId, SubtitleTrack, SyncGroupId, Timeline, TrackMut,
-    TrackView, Tracks,
+    MediaPool, Project, RowMut, Spot, StillId, SubtitleTrack, SyncGroupId, Timeline, TimelineId,
+    TrackMut, TrackView, Tracks,
 };
 use vidcut_project::shared::{Shared, SharedVec};
 
@@ -1027,7 +1027,7 @@ pub(super) fn diff(before: &Project, sheet_id: &SheetId, after: &Project) -> Cha
         ),
     }
     #[derive(PartialEq, Eq, Hash)]
-    enum Key<'a> {
+    enum Key {
         Media(MediaId),
         Marker(MarkerId),
         Cue(CueId),
@@ -1035,13 +1035,13 @@ pub(super) fn diff(before: &Project, sheet_id: &SheetId, after: &Project) -> Cha
         Still(StillId),
         Album(AlbumId),
         ColorGroup(ColorGroupId),
-        Timeline(&'a str),
+        Timeline(TimelineId),
     }
-    impl std::fmt::Display for Key<'_> {
+    impl std::fmt::Display for Key {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             match self {
                 Key::Media(id) => id.fmt(f),
-                Key::Timeline(id) => f.write_str(id),
+                Key::Timeline(id) => id.fmt(f),
                 Key::Marker(id) => id.fmt(f),
                 Key::Cue(id) => id.fmt(f),
                 Key::Still(id) => id.fmt(f),
@@ -1065,8 +1065,8 @@ pub(super) fn diff(before: &Project, sheet_id: &SheetId, after: &Project) -> Cha
         p: &'a Project,
         sheet_id: &SheetId,
         skip: &DiffSkip<'_>,
-    ) -> HashMap<Key<'a>, Named<'a>> {
-        let mut m: HashMap<Key<'a>, Named<'a>> = HashMap::new();
+    ) -> HashMap<Key, Named<'a>> {
+        let mut m: HashMap<Key, Named<'a>> = HashMap::new();
         if !skip.media {
             for media in &p.media {
                 m.insert(Key::Media(media.id), Named::Media(media));
@@ -1093,7 +1093,7 @@ pub(super) fn diff(before: &Project, sheet_id: &SheetId, after: &Project) -> Cha
         if !skip.timelines {
             for t in &p.timelines {
                 m.insert(
-                    Key::Timeline(&t.id),
+                    Key::Timeline(t.id),
                     Named::Timeline(
                         &t.name,
                         &t.bin,

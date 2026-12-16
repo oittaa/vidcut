@@ -45,7 +45,7 @@ fn project_change_diffs_marker_and_still_and_round_trips() {
         id: vidcut_project::model::StillId::Project(1),
         album: vidcut_project::model::AlbumId::Project(1),
         clip: Some(ClipId::new(1)),
-        timeline: "t1".into(),
+        timeline: Some(vidcut_project::model::TimelineId::new(1)),
         track: 1,
         shot: 1,
         grab: Copied::new(Grab::default(), fps),
@@ -188,14 +188,14 @@ fn edit_copy_with_timeline_reads_inactive_timeline_without_switching() {
     use vidcut_commands::Envelope;
 
     let mut f = Fixture::new(&[(10.0, true)]);
-    let t1 = f.editor.project().open_id().unwrap().to_string();
+    let t1 = f.editor.project().open_id().unwrap();
     let make = Envelope::from_json(json!({
         "method": "timeline.new",
         "params": { "name": "Source" }
     }))
     .unwrap();
     let _ = f.editor.apply(make, &f.env, None).unwrap();
-    let t2 = f.editor.project().open_id().unwrap().to_string();
+    let t2 = f.editor.project().open_id().unwrap();
     let c = f.append("m1", 0, 30);
     let back = Envelope::from_json(json!({
         "method": "timeline.open",
@@ -211,7 +211,7 @@ fn edit_copy_with_timeline_reads_inactive_timeline_without_switching() {
     .unwrap();
     let copied = f.editor.apply(copy, &f.env, None).unwrap();
     assert_eq!(copied.result["clips"].as_array().unwrap().len(), 2);
-    assert_eq!(f.editor.project().open_id(), Some(t1.as_str()));
+    assert_eq!(f.editor.project().open_id(), Some(t1));
 }
 
 #[test]
@@ -221,14 +221,14 @@ fn media_marks_on_timeline_undo_and_sync_nested() {
     use vidcut_commands::Envelope;
 
     let mut f = Fixture::new(&[(10.0, true)]);
-    let t1 = f.editor.project().open_id().unwrap().to_string();
+    let t1 = f.editor.project().open_id().unwrap();
     let make = Envelope::from_json(json!({
         "method": "timeline.new",
         "params": { "name": "Source" }
     }))
     .unwrap();
     let _ = f.editor.apply(make, &f.env, None).unwrap();
-    let t2 = f.editor.project().open_id().unwrap().to_string();
+    let t2 = f.editor.project().open_id().unwrap();
     let _ = f.append("m1", 0, 60);
     let back = Envelope::from_json(json!({
         "method": "timeline.open",
@@ -244,19 +244,19 @@ fn media_marks_on_timeline_undo_and_sync_nested() {
     .unwrap();
     let _ = f.editor.apply(set, &f.env, None).unwrap();
     let p = f.editor.project();
-    let k = p.played(&t2).unwrap();
+    let k = p.played(t2).unwrap();
     assert_eq!(lookup::nested::span(k), (10, 40));
 
     let undo = Envelope::from_json(json!({ "method": "history.undo", "params": {} })).unwrap();
     let _ = f.editor.apply(undo, &f.env, None).unwrap();
     let p = f.editor.project();
-    let k = p.played(&t2).unwrap();
+    let k = p.played(t2).unwrap();
     assert_eq!(lookup::nested::span(k), (0, 60));
 
     let redo = Envelope::from_json(json!({ "method": "history.redo", "params": {} })).unwrap();
     let _ = f.editor.apply(redo, &f.env, None).unwrap();
     let p = f.editor.project();
-    let k = p.played(&t2).unwrap();
+    let k = p.played(t2).unwrap();
     assert_eq!(lookup::nested::span(k), (10, 40));
 
     let clear = Envelope::from_json(json!({
@@ -266,7 +266,7 @@ fn media_marks_on_timeline_undo_and_sync_nested() {
     .unwrap();
     let _ = f.editor.apply(clear, &f.env, None).unwrap();
     let p = f.editor.project();
-    let k = p.played(&t2).unwrap();
+    let k = p.played(t2).unwrap();
     assert_eq!(lookup::nested::span(k), (0, 60));
 }
 
@@ -730,7 +730,7 @@ fn removing_media_linked_only_as_offline_ref_keeps_it_valid_until_unlinked() {
     use serde_json::json;
 
     let mut f = Fixture::new(&[(10.0, true)]);
-    let open = f.editor.project().open_id().unwrap().to_string();
+    let open = f.editor.project().open_id().unwrap();
     send_req(&mut f, "timeline.set", json!({ "offline_ref": "m1" })).unwrap();
     let info = send_req(&mut f, "media.get", json!({ "media": "m1" })).unwrap();
     assert_eq!(info.result["used_by"], json!([open]));

@@ -10,7 +10,9 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 use vidcut_commands::{Page, Request};
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{ClipCache, ClipId, ElasticWave, MediaId, PictureTool, Project};
+use vidcut_project::model::{
+    ClipCache, ClipId, ElasticWave, MediaId, PictureTool, Project, TimelineId,
+};
 use vidcut_project::shortcuts::Action;
 
 use super::edit_points::{EditSel, Side, gap_at};
@@ -944,7 +946,7 @@ impl crate::timeline::TimelineView {
 
     pub(crate) fn start_compound_drag(
         &mut self,
-        (compound, nested): (&str, bool),
+        (compound, nested): (TimelineId, bool),
         name: &str,
         len: i64,
         press: Pos2,
@@ -953,7 +955,7 @@ impl crate::timeline::TimelineView {
         self.drag = Some(ActiveDrag::new(
             Drag::new(
                 Gesture::Compound {
-                    compound: compound.to_string(),
+                    compound,
                     name: name.to_string(),
                     len,
                     nested,

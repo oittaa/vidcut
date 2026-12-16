@@ -1,6 +1,6 @@
 use std::ops::Range;
 use vidcut_project::lookup::multicam::{SourceGrid, camera_order};
-use vidcut_project::model::{MediaId, SheetId, SyncGroupId};
+use vidcut_project::model::{MediaId, SheetId, SyncGroupId, TimelineId};
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -739,7 +739,7 @@ pub fn new_clip(
     env: &dyn Sources,
     ids: &[MediaId],
     new: NewClip<'_>,
-) -> Result<Created<String>> {
+) -> Result<Created<TimelineId>> {
     if !has_bin(p, new.bin) {
         return Err(Error::not_found(format!(
             "no bin {:?}; add it with bins.add",
@@ -792,7 +792,7 @@ pub fn new_clip(
         "tracks": pictures,
     }));
     p.compounds.push(Compound {
-        id: id.clone(),
+        id,
         name,
         bin: new.bin.to_string(),
         removed: false,

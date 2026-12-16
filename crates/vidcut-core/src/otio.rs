@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use vidcut_project::model::{ColorGroupId, MediaId, SheetId, TransitionId};
+use vidcut_project::model::{ColorGroupId, MediaId, SheetId, TimelineId, TransitionId};
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -365,7 +365,7 @@ fn collect_clip_fonts<'a>(
     c: &'a Clip,
     files: Files,
     out: &mut HashSet<String>,
-    seen: &mut HashSet<&'a str>,
+    seen: &mut HashSet<TimelineId>,
 ) {
     if let Some(t) = c.title() {
         collect_title_fonts(t, out);
@@ -432,7 +432,7 @@ fn files_of<'a>(
         .map(|m| m.id);
     let nested = p.compounds_held(clips.iter().copied());
     let offline = (p.timelines.iter())
-        .filter(|t| nested.contains(t.id.as_str()))
+        .filter(|t| nested.contains(&t.id))
         .filter_map(|t| t.offline_ref.as_ref())
         .chain(p.offline_ref())
         .filter(|_| files == Files::Held)
@@ -798,7 +798,7 @@ fn export_with(
     span: Option<(i64, i64)>,
     locations: Locations,
     drawn: &dyn Fn(&Title) -> titles::Drawn,
-    stacks: &mut HashMap<String, Value>,
+    stacks: &mut HashMap<TimelineId, Value>,
 ) -> Result<Value> {
     let (a, b) = span.unwrap_or((0, p.end(sheet_id)));
     if b <= a {
@@ -857,11 +857,11 @@ fn part(
     let compounds = p.compounds_held(clips.iter().copied());
     let pool = pool_of(p, sheet_id, &clips, Some((a, b)));
     let inner = (compounds.iter())
-        .filter_map(|id| p.played(id))
+        .filter_map(|&id| p.played(id))
         .flat_map(|k| k.contents().tracks.iter().flat_map(TrackView::every_clip));
     let open = p.timeline().filter(|_| p.compound_path.is_empty());
     let nested: Vec<&Timeline> = (p.timelines.iter())
-        .filter(|t| compounds.contains(t.id.as_str()))
+        .filter(|t| compounds.contains(&t.id))
         .collect();
     let filters = (nested.iter().copied().chain(open)).filter_map(|t| match &t.clip_filter {
         ClipFilter::Grouped { group } => Some(*group),
@@ -880,16 +880,16 @@ fn part(
     let id = open.map_or_else(
         || {
             next_id.timeline += 1;
-            format!("t{}", next_id.timeline - 1)
+            TimelineId::new(next_id.timeline - 1)
         },
-        |t| t.id.clone(),
+        |t| t.id,
     );
     let mut grade = p.timeline_grade().cloned();
     grade.iter_mut().for_each(|g| g.renumber(&Moved(-a)));
     let f = p.format();
     let own = (f != TimelineSettings::of(&p.settings)).then_some(f.canvas());
     let timeline = Timeline {
-        id: id.clone(),
+        id,
         name: name.to_string(),
         bin: open.map(|t| t.bin.clone()).unwrap_or_default(),
         own,
@@ -922,12 +922,12 @@ fn part(
         media: MediaPool::of(media).map_err(Error::internal)?,
         draft: Draft::default(),
         compounds: (p.compounds.iter())
-            .filter(|k| compounds.contains(k.id.as_str()))
+            .filter(|k| compounds.contains(&k.id))
             .map(|k| written_compound(p, k, locations))
             .collect(),
         compound_path: Vec::new(),
         tape_marks: Default::default(),
-        recent: timelines.iter().map(|t| t.id.clone()).collect(),
+        recent: timelines.iter().map(|t| t.id).collect(),
         timelines: timelines.into(),
         next_id,
         bins: p.bins.clone(),
@@ -953,7 +953,7 @@ fn tracks_of(
     span: Option<(i64, i64)>,
     locations: Locations,
     drawn: &dyn Fn(&Title) -> titles::Drawn,
-    stacks: &mut HashMap<String, Value>,
+    stacks: &mut HashMap<TimelineId, Value>,
 ) -> Result<Value> {
     let heard = vidcut_project::layers::heard(p, sheet_id);
     let (whole, p) = (p, heard.as_ref().unwrap_or(p));
@@ -1171,7 +1171,7 @@ fn stack_for(
     p: &Project,
     k: &Compound,
     drawn: &dyn Fn(&Title) -> titles::Drawn,
-    stacks: &mut HashMap<String, Value>,
+    stacks: &mut HashMap<TimelineId, Value>,
 ) -> Result<Value> {
     let tracks = k.contents().tracks;
     if tracks.is_empty()
@@ -1224,7 +1224,7 @@ fn stack_for(
         .unwrap_or_default();
     meta.remove(VIDCUT);
     stack["metadata"] = Value::Object(meta);
-    let kind = compound_kind(p.played(&k.id).unwrap_or(Played::Compound(k)));
+    let kind = compound_kind(p.played(k.id).unwrap_or(Played::Compound(k)));
     stack["metadata"][EDITOR]["Sequence Type"] = json!(kind);
     stack["metadata"][EDITOR]["Sequence Fps"] = json!(k.sheet.fps.as_f64());
     if let Some(o) = stack.as_object_mut() {
@@ -1240,13 +1240,13 @@ fn stacked(
     p: &Project,
     k: &Compound,
     drawn: &dyn Fn(&Title) -> titles::Drawn,
-    stacks: &mut HashMap<String, Value>,
+    stacks: &mut HashMap<TimelineId, Value>,
 ) -> Result<Value> {
     if let Some(made) = stacks.get(&k.id) {
         return Ok(made.clone());
     }
     let made = stack_for(p, k, drawn, stacks)?;
-    stacks.insert(k.id.clone(), made.clone());
+    stacks.insert(k.id, made.clone());
     Ok(made)
 }
 

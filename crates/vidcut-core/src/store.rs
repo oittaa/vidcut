@@ -19,8 +19,8 @@ use vidcut_project::model::{
     Album, Canvas, Clip, ClipFilter, ClipId, ColorGroup, Compound, Cue, CueId, Draft, Grade, Kept,
     Marker, Marks, Media, MediaId, MediaPool, Memory, NextIds, OpenCompound, PathSample, Project,
     RenderJob, RenderRange, Settings, SharedNode, Sheet, Speakers, Still, SubtitleStyle,
-    SubtitleTrack, SyncGroup, TapeMarks, Timeline, Tool, Track, TrackKind, TrackView, Tracks,
-    Transition, VoiceIsolation,
+    SubtitleTrack, SyncGroup, TapeMarks, Timeline, TimelineId, Tool, Track, TrackKind, TrackView,
+    Tracks, Transition, VoiceIsolation,
 };
 use vidcut_project::shared::SharedVec;
 
@@ -56,14 +56,14 @@ CREATE TABLE media (
     data TEXT NOT NULL
 );
 CREATE TABLE timelines (
-    id TEXT PRIMARY KEY,
+    id INTEGER PRIMARY KEY,
     ord INTEGER NOT NULL,
     name TEXT NOT NULL,
     bin TEXT NOT NULL,
     data TEXT NOT NULL
 );
 CREATE TABLE tracks (
-    owner TEXT NOT NULL,
+    owner INTEGER NOT NULL,
     id TEXT NOT NULL,
     ord INTEGER NOT NULL,
     kind TEXT NOT NULL,
@@ -71,7 +71,7 @@ CREATE TABLE tracks (
     PRIMARY KEY (owner, id)
 );
 CREATE TABLE clips (
-    owner TEXT NOT NULL,
+    owner INTEGER NOT NULL,
     id INTEGER NOT NULL,
     track_id TEXT NOT NULL,
     start INTEGER NOT NULL,
@@ -81,14 +81,14 @@ CREATE TABLE clips (
     PRIMARY KEY (owner, id)
 );
 CREATE TABLE subtitles (
-    tl_id TEXT NOT NULL,
+    tl_id INTEGER NOT NULL,
     id TEXT NOT NULL,
     ord INTEGER NOT NULL,
     data TEXT NOT NULL,
     PRIMARY KEY (tl_id, id)
 );
 CREATE TABLE cues (
-    tl_id TEXT NOT NULL,
+    tl_id INTEGER NOT NULL,
     sub_id TEXT NOT NULL,
     id INTEGER NOT NULL,
     ord INTEGER NOT NULL,
@@ -98,7 +98,7 @@ CREATE TABLE cues (
     PRIMARY KEY (tl_id, sub_id, id)
 );
 CREATE TABLE compounds (
-    id TEXT PRIMARY KEY,
+    id INTEGER PRIMARY KEY,
     ord INTEGER NOT NULL,
     name TEXT NOT NULL,
     data TEXT NOT NULL
@@ -211,7 +211,7 @@ impl Clone for Store {
 #[derive(Serialize, Deserialize, PartialEq)]
 struct MetaRow<'a> {
     settings: Cow<'a, Settings>,
-    recent: Cow<'a, [String]>,
+    recent: Cow<'a, [TimelineId]>,
     compound_path: Cow<'a, [OpenCompound]>,
     tape_marks: Cow<'a, TapeMarks>,
     next_id: Cow<'a, NextIds>,
@@ -271,7 +271,7 @@ impl<'a> MetaRow<'a> {
 
 #[derive(Serialize, Deserialize, PartialEq)]
 struct TimelineRow<'a> {
-    id: Cow<'a, str>,
+    id: TimelineId,
     name: Cow<'a, str>,
     bin: Cow<'a, str>,
     fps: vidcut_project::time::Rational,
@@ -319,7 +319,7 @@ impl<'a> TimelineRow<'a> {
             subtitles: _,
         } = t;
         Self {
-            id: Cow::Borrowed(id.as_str()),
+            id: *id,
             name: Cow::Borrowed(name.as_str()),
             bin: Cow::Borrowed(bin.as_str()),
             fps: *fps,
@@ -343,7 +343,7 @@ impl<'a> TimelineRow<'a> {
 
 #[derive(Serialize, Deserialize, PartialEq)]
 struct CompoundRow<'a> {
-    id: Cow<'a, str>,
+    id: TimelineId,
     name: Cow<'a, str>,
     bin: Cow<'a, str>,
     removed: bool,
@@ -387,7 +387,7 @@ impl<'a> CompoundRow<'a> {
             multicam_audio,
         } = k;
         Self {
-            id: Cow::Borrowed(id.as_str()),
+            id: *id,
             name: Cow::Borrowed(name.as_str()),
             bin: Cow::Borrowed(bin.as_str()),
             removed: *removed,
@@ -1059,14 +1059,14 @@ fn load_project_from_conn(
 
     let mut frame_cache: HashMap<String, Arc<Vec<[f32; 8]>>> = HashMap::new();
     let mut sample_cache: HashMap<String, Arc<Vec<PathSample>>> = HashMap::new();
-    let mut clips_by: HashMap<(String, String), Vec<Clip>> = HashMap::new();
+    let mut clips_by: HashMap<(TimelineId, String), Vec<Clip>> = HashMap::new();
     {
         let mut stmt = conn
             .prepare_cached("SELECT owner, id, track_id, data, start FROM clips ORDER BY start ASC")
             .map_err(|e| sqlite_err(path, e))?;
         let mut rows = stmt.query([]).map_err(|e| sqlite_err(path, e))?;
         while let Some(r) = rows.next().map_err(|e| sqlite_err(path, e))? {
-            let owner: String = r.get(0).map_err(|e| sqlite_err(path, e))?;
+            let owner = TimelineId::new(r.get(0).map_err(|e| sqlite_err(path, e))?);
             let id: u64 = r.get(1).map_err(|e| sqlite_err(path, e))?;
             let track_id: String = r.get(2).map_err(|e| sqlite_err(path, e))?;
             let raw: String = r.get(3).map_err(|e| sqlite_err(path, e))?;
@@ -1083,24 +1083,24 @@ fn load_project_from_conn(
         }
     }
 
-    let mut tracks_by: HashMap<String, Vec<Track>> = HashMap::new();
+    let mut tracks_by: HashMap<TimelineId, Vec<Track>> = HashMap::new();
     {
         let mut stmt = conn
             .prepare_cached("SELECT owner, data FROM tracks ORDER BY ord ASC")
             .map_err(|e| sqlite_err(path, e))?;
         let mut rows = stmt.query([]).map_err(|e| sqlite_err(path, e))?;
         while let Some(r) = rows.next().map_err(|e| sqlite_err(path, e))? {
-            let owner: String = r.get(0).map_err(|e| sqlite_err(path, e))?;
+            let owner = TimelineId::new(r.get(0).map_err(|e| sqlite_err(path, e))?);
             let raw: String = r.get(1).map_err(|e| sqlite_err(path, e))?;
             let tr: TrackRow = serde_json::from_str(&raw).map_err(|e| {
                 Error::invalid(format!("{} is not a vidcut project: {e}", path.display()))
             })?;
             let clips = clips_by
-                .remove(&(owner.clone(), tr.id.to_string()))
+                .remove(&(owner, tr.id.to_string()))
                 .unwrap_or_default();
             let mut layers = Vec::new();
             let row = |layers: &Vec<_>| row_id(&tr.id, layers.len() + 1).into_owned();
-            while let Some(l) = clips_by.remove(&(owner.clone(), row(&layers))) {
+            while let Some(l) = clips_by.remove(&(owner, row(&layers))) {
                 layers.push(l.into());
             }
             tracks_by.entry(owner).or_default().push(Track {
@@ -1145,14 +1145,14 @@ fn load_project_from_conn(
         }
     }
 
-    let mut cues_by: HashMap<(String, String), Vec<Cue>> = HashMap::new();
+    let mut cues_by: HashMap<(TimelineId, String), Vec<Cue>> = HashMap::new();
     {
         let mut stmt = conn
             .prepare_cached("SELECT tl_id, sub_id, data FROM cues ORDER BY ord ASC")
             .map_err(|e| sqlite_err(path, e))?;
         let mut rows = stmt.query([]).map_err(|e| sqlite_err(path, e))?;
         while let Some(r) = rows.next().map_err(|e| sqlite_err(path, e))? {
-            let tl_id: String = r.get(0).map_err(|e| sqlite_err(path, e))?;
+            let tl_id = TimelineId::new(r.get(0).map_err(|e| sqlite_err(path, e))?);
             let sub_id: String = r.get(1).map_err(|e| sqlite_err(path, e))?;
             let raw: String = r.get(2).map_err(|e| sqlite_err(path, e))?;
             let cue: Cue = serde_json::from_str(&raw).map_err(|e| {
@@ -1162,20 +1162,20 @@ fn load_project_from_conn(
         }
     }
 
-    let mut subs_by: HashMap<String, Vec<SubtitleTrack>> = HashMap::new();
+    let mut subs_by: HashMap<TimelineId, Vec<SubtitleTrack>> = HashMap::new();
     {
         let mut stmt = conn
             .prepare_cached("SELECT tl_id, data FROM subtitles ORDER BY ord ASC")
             .map_err(|e| sqlite_err(path, e))?;
         let mut rows = stmt.query([]).map_err(|e| sqlite_err(path, e))?;
         while let Some(r) = rows.next().map_err(|e| sqlite_err(path, e))? {
-            let tl_id: String = r.get(0).map_err(|e| sqlite_err(path, e))?;
+            let tl_id = TimelineId::new(r.get(0).map_err(|e| sqlite_err(path, e))?);
             let raw: String = r.get(1).map_err(|e| sqlite_err(path, e))?;
             let sr: SubtitleTrackRow = serde_json::from_str(&raw).map_err(|e| {
                 Error::invalid(format!("{} is not a vidcut project: {e}", path.display()))
             })?;
             let cues = cues_by
-                .remove(&(tl_id.clone(), sr.id.to_string()))
+                .remove(&(tl_id, sr.id.to_string()))
                 .unwrap_or_default();
             subs_by.entry(tl_id).or_default().push(SubtitleTrack {
                 id: sr.id.into_owned(),
@@ -1203,11 +1203,10 @@ fn load_project_from_conn(
             let tr: TimelineRow = serde_json::from_str(&raw).map_err(|e| {
                 Error::invalid(format!("{} is not a vidcut project: {e}", path.display()))
             })?;
-            let owner = format!("t:{}", tr.id);
-            let tracks = tracks_by.remove(&owner).unwrap_or_default();
-            let subtitles = subs_by.remove(tr.id.as_ref()).unwrap_or_default();
+            let tracks = tracks_by.remove(&tr.id).unwrap_or_default();
+            let subtitles = subs_by.remove(&tr.id).unwrap_or_default();
             out.push(Timeline {
-                id: tr.id.into_owned(),
+                id: tr.id,
                 name: tr.name.into_owned(),
                 bin: tr.bin.into_owned(),
                 own: tr.own,
@@ -1247,10 +1246,9 @@ fn load_project_from_conn(
             let kr: CompoundRow = serde_json::from_str(&raw).map_err(|e| {
                 Error::invalid(format!("{} is not a vidcut project: {e}", path.display()))
             })?;
-            let owner = format!("c:{}", kr.id);
-            let tracks = tracks_by.remove(&owner).unwrap_or_default();
+            let tracks = tracks_by.remove(&kr.id).unwrap_or_default();
             out.push(Compound {
-                id: kr.id.into_owned(),
+                id: kr.id,
                 name: kr.name.into_owned(),
                 bin: kr.bin.into_owned(),
                 removed: kr.removed,
@@ -1331,6 +1329,19 @@ fn sync_project(
     }
 
     sync_media(tx, dir, old.map(|p| &p.media), &new.media)?;
+    if old.is_none() {
+        for table in [
+            "cues",
+            "subtitles",
+            "clips",
+            "tracks",
+            "timelines",
+            "compounds",
+        ] {
+            tx.execute(&format!("DELETE FROM {table}"), [])
+                .map_err(|e| Error::internal(e.to_string()))?;
+        }
+    }
     sync_timelines(tx, old, new, blob_hashes)?;
     sync_compounds(tx, old, new, blob_hashes)?;
     Ok(())
@@ -1412,48 +1423,37 @@ fn sync_timelines(
     blob_hashes: Option<&BlobHashCache>,
 ) -> Result<()> {
     if let Some(old) = old {
-        let keep: HashSet<&str> = new.timelines.iter().map(|t| t.id.as_str()).collect();
+        let keep: HashSet<TimelineId> = new.timelines.iter().map(|t| t.id).collect();
         for t in &old.timelines {
-            if !keep.contains(t.id.as_str()) {
-                let owner = format!("t:{}", t.id);
-                tx.execute("DELETE FROM cues WHERE tl_id = ?1", params![t.id])
+            if !keep.contains(&t.id) {
+                let id = t.id.number();
+                tx.execute("DELETE FROM cues WHERE tl_id = ?1", params![id])
                     .map_err(|e| Error::internal(e.to_string()))?;
-                tx.execute("DELETE FROM subtitles WHERE tl_id = ?1", params![t.id])
+                tx.execute("DELETE FROM subtitles WHERE tl_id = ?1", params![id])
                     .map_err(|e| Error::internal(e.to_string()))?;
-                tx.execute("DELETE FROM clips WHERE owner = ?1", params![owner])
+                tx.execute("DELETE FROM clips WHERE owner = ?1", params![id])
                     .map_err(|e| Error::internal(e.to_string()))?;
-                tx.execute("DELETE FROM tracks WHERE owner = ?1", params![owner])
+                tx.execute("DELETE FROM tracks WHERE owner = ?1", params![id])
                     .map_err(|e| Error::internal(e.to_string()))?;
-                tx.execute("DELETE FROM timelines WHERE id = ?1", params![t.id])
+                tx.execute("DELETE FROM timelines WHERE id = ?1", params![id])
                     .map_err(|e| Error::internal(e.to_string()))?;
             }
         }
-    } else {
-        tx.execute("DELETE FROM cues", [])
-            .map_err(|e| Error::internal(e.to_string()))?;
-        tx.execute("DELETE FROM subtitles", [])
-            .map_err(|e| Error::internal(e.to_string()))?;
-        tx.execute("DELETE FROM clips WHERE owner LIKE 't:%'", [])
-            .map_err(|e| Error::internal(e.to_string()))?;
-        tx.execute("DELETE FROM tracks WHERE owner LIKE 't:%'", [])
-            .map_err(|e| Error::internal(e.to_string()))?;
-        tx.execute("DELETE FROM timelines", [])
-            .map_err(|e| Error::internal(e.to_string()))?;
     }
 
-    let old_map: HashMap<&str, (usize, &Timeline)> = old
+    let old_map: HashMap<TimelineId, (usize, &Timeline)> = old
         .map(|p| {
             p.timelines
                 .iter()
                 .enumerate()
-                .map(|(i, t)| (t.id.as_str(), (i, t)))
+                .map(|(i, t)| (t.id, (i, t)))
                 .collect()
         })
         .unwrap_or_default();
 
     for (ord, new_t) in new.timelines.iter().enumerate() {
         let row = TimelineRow::of(new_t);
-        let old_entry = (old_map.get(new_t.id.as_str()).copied())
+        let old_entry = (old_map.get(&new_t.id).copied())
             .map(|(old_ord, old_t)| (old_ord, TimelineRow::of(old_t), old_t));
         if old_entry
             .as_ref()
@@ -1463,20 +1463,19 @@ fn sync_timelines(
             tx.execute(
                 "INSERT OR REPLACE INTO timelines (id, ord, name, bin, data) \
                  VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![new_t.id, ord as i64, new_t.name, new_t.bin, data],
+                params![new_t.id.number(), ord as i64, new_t.name, new_t.bin, data],
             )
             .map_err(|e| Error::internal(e.to_string()))?;
         }
         let old_t = old_entry.map(|(_, _, t)| t);
-        let owner = format!("t:{}", new_t.id);
         sync_tracks(
             tx,
-            &owner,
+            new_t.id,
             old_t.map(|t| &t.sheet.tracks),
             &new_t.sheet.tracks,
             blob_hashes,
         )?;
-        sync_subtitles(tx, &new_t.id, old_t.map(|t| &t.subtitles), &new_t.subtitles)?;
+        sync_subtitles(tx, new_t.id, old_t.map(|t| &t.subtitles), &new_t.subtitles)?;
     }
     Ok(())
 }
@@ -1488,40 +1487,33 @@ fn sync_compounds(
     blob_hashes: Option<&BlobHashCache>,
 ) -> Result<()> {
     if let Some(old) = old {
-        let keep: HashSet<&str> = new.compounds.iter().map(|k| k.id.as_str()).collect();
+        let keep: HashSet<TimelineId> = new.compounds.iter().map(|k| k.id).collect();
         for k in &old.compounds {
-            if !keep.contains(k.id.as_str()) {
-                let owner = format!("c:{}", k.id);
-                tx.execute("DELETE FROM clips WHERE owner = ?1", params![owner])
+            if !keep.contains(&k.id) {
+                let id = k.id.number();
+                tx.execute("DELETE FROM clips WHERE owner = ?1", params![id])
                     .map_err(|e| Error::internal(e.to_string()))?;
-                tx.execute("DELETE FROM tracks WHERE owner = ?1", params![owner])
+                tx.execute("DELETE FROM tracks WHERE owner = ?1", params![id])
                     .map_err(|e| Error::internal(e.to_string()))?;
-                tx.execute("DELETE FROM compounds WHERE id = ?1", params![k.id])
+                tx.execute("DELETE FROM compounds WHERE id = ?1", params![id])
                     .map_err(|e| Error::internal(e.to_string()))?;
             }
         }
-    } else {
-        tx.execute("DELETE FROM clips WHERE owner LIKE 'c:%'", [])
-            .map_err(|e| Error::internal(e.to_string()))?;
-        tx.execute("DELETE FROM tracks WHERE owner LIKE 'c:%'", [])
-            .map_err(|e| Error::internal(e.to_string()))?;
-        tx.execute("DELETE FROM compounds", [])
-            .map_err(|e| Error::internal(e.to_string()))?;
     }
 
-    let old_map: HashMap<&str, (usize, &Compound)> = old
+    let old_map: HashMap<TimelineId, (usize, &Compound)> = old
         .map(|p| {
             p.compounds
                 .iter()
                 .enumerate()
-                .map(|(i, k)| (k.id.as_str(), (i, k)))
+                .map(|(i, k)| (k.id, (i, k)))
                 .collect()
         })
         .unwrap_or_default();
 
     for (ord, new_k) in new.compounds.iter().enumerate() {
         let row = CompoundRow::of(new_k);
-        let old_entry = (old_map.get(new_k.id.as_str()).copied())
+        let old_entry = (old_map.get(&new_k.id).copied())
             .map(|(old_ord, old_k)| (old_ord, CompoundRow::of(old_k), &old_k.sheet.tracks));
         if old_entry
             .as_ref()
@@ -1530,14 +1522,13 @@ fn sync_compounds(
             let data = serde_json::to_string(&row).map_err(json_err)?;
             tx.execute(
                 "INSERT OR REPLACE INTO compounds (id, ord, name, data) VALUES (?1, ?2, ?3, ?4)",
-                params![new_k.id, ord as i64, new_k.name, data],
+                params![new_k.id.number(), ord as i64, new_k.name, data],
             )
             .map_err(|e| Error::internal(e.to_string()))?;
         }
-        let owner = format!("c:{}", new_k.id);
         sync_tracks(
             tx,
-            &owner,
+            new_k.id,
             old_entry.map(|(_, _, t)| t),
             &new_k.sheet.tracks,
             blob_hashes,
@@ -1546,7 +1537,7 @@ fn sync_compounds(
     Ok(())
 }
 
-fn upsert_track(tx: &Connection, owner: &str, ord: usize, tr: TrackView<'_>) -> Result<()> {
+fn upsert_track(tx: &Connection, owner: TimelineId, ord: usize, tr: TrackView<'_>) -> Result<()> {
     let row = TrackRow::of(tr);
     let kind = match tr.kind {
         TrackKind::Video => "video",
@@ -1557,7 +1548,7 @@ fn upsert_track(tx: &Connection, owner: &str, ord: usize, tr: TrackView<'_>) -> 
         "INSERT OR REPLACE INTO tracks (owner, id, ord, kind, data) VALUES (?1, ?2, ?3, ?4, ?5)",
     )
     .map_err(|e| Error::internal(e.to_string()))?
-    .execute(params![owner, tr.id, ord as i64, kind, data])
+    .execute(params![owner.number(), tr.id, ord as i64, kind, data])
     .map_err(|e| Error::internal(e.to_string()))?;
     Ok(())
 }
@@ -1571,7 +1562,7 @@ fn row_id(track: &str, layer: usize) -> Cow<'_, str> {
 
 fn sync_tracks(
     tx: &Connection,
-    owner: &str,
+    owner: TimelineId,
     old: Option<&Tracks>,
     new: &Tracks,
     blob_hashes: Option<&BlobHashCache>,
@@ -1594,7 +1585,7 @@ fn sync_tracks(
     for t in old.iter().filter(|t| !keep.contains(t.id.as_str())) {
         tx.execute(
             "DELETE FROM tracks WHERE owner = ?1 AND id = ?2",
-            params![owner, t.id],
+            params![owner.number(), t.id],
         )
         .map_err(|e| Error::internal(e.to_string()))?;
     }
@@ -1621,7 +1612,7 @@ fn sync_tracks(
                 .execute(params![
                     row_id(now.track, now.layer),
                     now.clip.start,
-                    owner,
+                    owner.number(),
                     now.clip.id.number()
                 ])
                 .map_err(|e| Error::internal(e.to_string()))?;
@@ -1638,7 +1629,7 @@ fn sync_tracks(
             (Some(was), None) => {
                 tx.prepare_cached("DELETE FROM clips WHERE owner = ?1 AND id = ?2")
                     .map_err(|e| Error::internal(e.to_string()))?
-                    .execute(params![owner, was.clip.id.number()])
+                    .execute(params![owner.number(), was.clip.id.number()])
                     .map_err(|e| Error::internal(e.to_string()))?;
             }
             (None, None) => {}
@@ -1649,7 +1640,7 @@ fn sync_tracks(
 
 fn put_clip(
     tx: &Connection,
-    owner: &str,
+    owner: TimelineId,
     row: &str,
     clip: &Clip,
     blob_hashes: Option<&BlobHashCache>,
@@ -1661,7 +1652,7 @@ fn put_clip(
     )
     .map_err(|e| Error::internal(e.to_string()))?
     .execute(params![
-        owner,
+        owner.number(),
         clip.id.number(),
         row,
         clip.start,
@@ -1675,7 +1666,7 @@ fn put_clip(
 
 fn upsert_subtitle_track(
     tx: &Connection,
-    tl_id: &str,
+    tl_id: TimelineId,
     ord: usize,
     sr: &SubtitleTrack,
 ) -> Result<()> {
@@ -1685,14 +1676,14 @@ fn upsert_subtitle_track(
         "INSERT OR REPLACE INTO subtitles (tl_id, id, ord, data) VALUES (?1, ?2, ?3, ?4)",
     )
     .map_err(|e| Error::internal(e.to_string()))?
-    .execute(params![tl_id, sr.id, ord as i64, data])
+    .execute(params![tl_id.number(), sr.id, ord as i64, data])
     .map_err(|e| Error::internal(e.to_string()))?;
     Ok(())
 }
 
 fn sync_subtitles(
     tx: &Connection,
-    tl_id: &str,
+    tl_id: TimelineId,
     old: Option<&SharedVec<SubtitleTrack>>,
     new: &SharedVec<SubtitleTrack>,
 ) -> Result<()> {
@@ -1705,12 +1696,12 @@ fn sync_subtitles(
             if !keep.contains(s.id.as_str()) {
                 tx.execute(
                     "DELETE FROM cues WHERE tl_id = ?1 AND sub_id = ?2",
-                    params![tl_id, s.id],
+                    params![tl_id.number(), s.id],
                 )
                 .map_err(|e| Error::internal(e.to_string()))?;
                 tx.execute(
                     "DELETE FROM subtitles WHERE tl_id = ?1 AND id = ?2",
-                    params![tl_id, s.id],
+                    params![tl_id.number(), s.id],
                 )
                 .map_err(|e| Error::internal(e.to_string()))?;
             }
@@ -1746,7 +1737,7 @@ fn sync_subtitles(
 
 fn sync_cues(
     tx: &Connection,
-    tl_id: &str,
+    tl_id: TimelineId,
     sub_id: &str,
     old: Option<&SharedVec<Cue>>,
     new: &SharedVec<Cue>,
@@ -1762,7 +1753,7 @@ fn sync_cues(
                 .map_err(|e| Error::internal(e.to_string()))?;
             for c in old {
                 if !keep.contains(&c.id) {
-                    del.execute(params![tl_id, sub_id, c.id.number()])
+                    del.execute(params![tl_id.number(), sub_id, c.id.number()])
                         .map_err(|e| Error::internal(e.to_string()))?;
                 }
             }
@@ -1780,7 +1771,12 @@ fn sync_cues(
                         "UPDATE cues SET ord = ?1 WHERE tl_id = ?2 AND sub_id = ?3 AND id = ?4",
                     )
                     .map_err(|e| Error::internal(e.to_string()))?
-                    .execute(params![ord as i64, tl_id, sub_id, new_c.id.number()])
+                    .execute(params![
+                        ord as i64,
+                        tl_id.number(),
+                        sub_id,
+                        new_c.id.number()
+                    ])
                     .map_err(|e| Error::internal(e.to_string()))?;
                 }
                 _ => {
@@ -1792,7 +1788,7 @@ fn sync_cues(
                     )
                     .map_err(|e| Error::internal(e.to_string()))?
                     .execute(params![
-                        tl_id,
+                        tl_id.number(),
                         sub_id,
                         new_c.id.number(),
                         ord as i64,
@@ -1815,7 +1811,7 @@ fn sync_cues(
     for (ord, new_c) in new.iter().enumerate() {
         let data = serde_json::to_string(new_c).map_err(json_err)?;
         ins.execute(params![
-            tl_id,
+            tl_id.number(),
             sub_id,
             new_c.id.number(),
             ord as i64,

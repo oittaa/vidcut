@@ -82,7 +82,7 @@ impl Workspace {
             return;
         }
         if let Some(crate::pool::PoolHover::Timeline(id, f)) = &self.pool.hover {
-            let frames = self.timeline_frames(id);
+            let frames = self.timeline_frames(*id);
             if frames > 0 {
                 let key = if is_in { "in" } else { "out" };
                 let value = if is_in { *f } else { f + 1 };

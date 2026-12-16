@@ -153,10 +153,8 @@ pub(super) fn try_edit(
             Request::Edit(EditCommand::CompoundOpen { clip, compound }) => match (clip, compound) {
                 (Some(clip), None) => {
                     let id = resolve_any_clip(p, sheet_id, clip, playhead)?;
-                    if let Some(cid) = p
-                        .any_clip(sheet_id, id)
-                        .and_then(|c| c.compound().map(String::from))
-                        && p.compound(&cid)
+                    if let Some(cid) = p.any_clip(sheet_id, id).and_then(|c| c.compound())
+                        && p.compound(cid)
                             .is_some_and(|k| k.sheet.tracks.is_empty() && k.kept_otio.is_some())
                     {
                         let at = Lookup::default();
@@ -164,7 +162,7 @@ pub(super) fn try_edit(
                         let _ = unpack_compound(
                             p,
                             sheet_id,
-                            &cid,
+                            cid,
                             env,
                             at,
                             8,
@@ -366,7 +364,7 @@ pub(super) fn try_edit(
                 duration,
             }) => {
                 let target = mark_target(p, *media, compound.as_deref(), timeline.as_deref())?;
-                let (c, held) = match &target {
+                let (c, held) = match target {
                     MarkTarget::Compound(id) => {
                         let k = p.pooled_compound(id).expect("found above");
                         (
@@ -378,7 +376,7 @@ pub(super) fn try_edit(
                         let c = timeline_context(p, id, None).expect("found above");
                         let held = p
                             .timeline_contents()
-                            .find(|(t, _)| t.id == *id)
+                            .find(|(t, _)| t.id == id)
                             .expect("found above")
                             .1
                             .marks
@@ -386,7 +384,7 @@ pub(super) fn try_edit(
                         (c, held)
                     }
                     MarkTarget::Media(id) => {
-                        let m = pool_item(p, *id)?;
+                        let m = pool_item(p, id)?;
                         (media_context(p, m, None), m.marks.clone())
                     }
                 };
@@ -400,7 +398,7 @@ pub(super) fn try_edit(
                         "media.marks.set needs `in`, `out` or `duration`",
                     ));
                 }
-                let marks = match &target {
+                let marks = match target {
                     MarkTarget::Compound(id) => {
                         ops::compound::set_marks(p, sheet_id, id, *part, i.map(Some), o.map(Some))?
                     }
@@ -408,8 +406,8 @@ pub(super) fn try_edit(
                         ops::timelines::set_marks(p, id, *part, i.map(Some), o.map(Some))?
                     }
                     MarkTarget::Media(id) => {
-                        ops::set_media_marks(p, *id, *part, i.map(Some), o.map(Some))?;
-                        p.media(*id).expect("exists").marks.clone()
+                        ops::set_media_marks(p, id, *part, i.map(Some), o.map(Some))?;
+                        p.media(id).expect("exists").marks.clone()
                     }
                 };
                 marks_json(&marks)
@@ -422,10 +420,10 @@ pub(super) fn try_edit(
             }) => {
                 match mark_target(p, *media, compound.as_deref(), timeline.as_deref())? {
                     MarkTarget::Compound(id) => {
-                        ops::compound::set_marks(p, sheet_id, &id, *part, Some(None), Some(None))?;
+                        ops::compound::set_marks(p, sheet_id, id, *part, Some(None), Some(None))?;
                     }
                     MarkTarget::Timeline(id) => {
-                        ops::timelines::set_marks(p, &id, *part, Some(None), Some(None))?;
+                        ops::timelines::set_marks(p, id, *part, Some(None), Some(None))?;
                     }
                     MarkTarget::Media(id) => {
                         ops::set_media_marks(p, id, *part, Some(None), Some(None))?

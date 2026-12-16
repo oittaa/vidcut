@@ -23,6 +23,7 @@ use vidcut_project::model::MediaId;
 use vidcut_project::model::PictureTransition;
 use vidcut_project::model::Project;
 use vidcut_project::model::SheetId;
+use vidcut_project::model::TimelineId;
 use vidcut_project::shortcuts::Action;
 use vidcut_project::shortcuts::Bindings;
 
@@ -63,14 +64,18 @@ impl Workspace {
         let Some(p) = self.project() else {
             return;
         };
-        let text = |key: &str| source.get(key).and_then(Value::as_str);
+        let id = |key: &str| {
+            source
+                .get(key)
+                .and_then(|v| TimelineId::deserialize(v).ok())
+        };
         let shape = if let Some(m) = source
             .get("media")
             .and_then(|m| MediaId::deserialize(m).ok())
         {
             p.media(m)
                 .map(|m| (m.info.video.is_some(), m.info.sound_tracks().len()))
-        } else if let Some(k) = text("compound") {
+        } else if let Some(k) = id("compound") {
             p.pooled_compound(k)
                 .filter(|_| !self.snap.decompose_on_edit)
                 .map(|k| {
@@ -79,7 +84,7 @@ impl Workspace {
                         usize::from(k.has_sound()),
                     )
                 })
-        } else if let Some(t) = text("timeline") {
+        } else if let Some(t) = id("timeline") {
             p.played(t)
                 .filter(|_| !self.snap.decompose_on_edit)
                 .map(|k| {
@@ -231,7 +236,7 @@ impl Workspace {
         }
         let at = self.snap.timeline.position;
         let Some(key) = self.project().map(|p| crate::timeline::FollowKey {
-            timeline: p.place_timeline().map(str::to_owned),
+            timeline: p.place_timeline(),
             compound_depth: p.compound_path.len(),
             at,
             clip: lookup::beside::clip_at_playhead(p, sheet_id, at),

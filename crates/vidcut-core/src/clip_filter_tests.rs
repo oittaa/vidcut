@@ -102,8 +102,7 @@ fn common_source_filter_matches_compound_clips_sharing_definition() {
         .clip(&f.sheet(), k1)
         .unwrap()
         .compound()
-        .unwrap()
-        .to_string();
+        .unwrap();
     let k2 = ClipId::deserialize(
         &req(
             &mut f,

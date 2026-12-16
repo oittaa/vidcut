@@ -434,15 +434,20 @@ fn call(h: &Handle, method: &str, params: Value) -> Value {
 
 fn start_nested_live(
     dir: &tempfile::TempDir,
-) -> (Handle, std::thread::JoinHandle<()>, String, String) {
+) -> (
+    Handle,
+    std::thread::JoinHandle<()>,
+    vidcut_project::model::TimelineId,
+    vidcut_project::model::TimelineId,
+) {
     let path = dir.path().join("nested.vidcut");
     let mut p = preview_test_project();
     let mut t1_tl = p.new_timeline("Main".into(), String::new());
     t1_tl.sheet.tracks = std::mem::take(p.tracks_mut(&p.open_sheet()));
-    let t1 = t1_tl.id.clone();
+    let t1 = t1_tl.id;
     p.add_timeline(t1_tl);
     let t2_tl = p.new_timeline("Selects".into(), String::new());
-    let t2 = t2_tl.id.clone();
+    let t2 = t2_tl.id;
     p.add_timeline(t2_tl);
     let c_sel: vidcut_project::model::Clip = serde_json::from_value(json!({
         "id": "c21", "media": "m1", "start": 0, "duration": 80,
@@ -450,7 +455,7 @@ fn start_nested_live(
     }))
     .unwrap();
     p.tracks_mut(&p.open_sheet()).clips_mut(0).push(c_sel);
-    p.open_timeline(&t1).unwrap();
+    p.open_timeline(t1).unwrap();
     let c_nest: vidcut_project::model::Clip = serde_json::from_value(json!({
         "id": "c20", "media": "", "compound": t2, "start": 180, "duration": 40,
         "source_in": 10, "video": true, "enabled": true,
@@ -493,10 +498,7 @@ fn viewer_swap_exchanges_source_and_open_timeline_with_playheads_and_marks() {
     );
 
     let swapped = call(&handle, "viewer.swap", json!({}));
-    assert_eq!(
-        handle.snapshot().project().unwrap().open_id(),
-        Some(t2.as_str())
-    );
+    assert_eq!(handle.snapshot().project().unwrap().open_id(), Some(t2));
     assert_eq!(swapped["timeline"]["position"], json!(15));
     assert_eq!(swapped["source"]["timeline"], json!(t1));
     assert_eq!(swapped["source"]["position"], json!(25));
@@ -511,10 +513,7 @@ fn viewer_swap_exchanges_source_and_open_timeline_with_playheads_and_marks() {
     );
 
     call(&handle, "viewer.swap", json!({}));
-    assert_eq!(
-        handle.snapshot().project().unwrap().open_id(),
-        Some(t1.as_str())
-    );
+    assert_eq!(handle.snapshot().project().unwrap().open_id(), Some(t1));
     handle.shutdown();
     thread.join().unwrap();
 }

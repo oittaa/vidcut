@@ -189,8 +189,8 @@ pub struct Track<C = SharedVec<Clip>> {
 /// while offline, and its start timecode is left out at 0.
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 pub struct Compound {
-    /// `k<N>`, never reused.
-    pub id: String,
+    /// `t<N>`, never reused.
+    pub id: TimelineId,
     pub name: String,
     /// The bin it is in (a path from [`Project::bins`]); empty: the top level.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -220,7 +220,7 @@ pub struct Compound {
 
 #[derive(Serialize)]
 pub(super) struct CompoundOut<'a> {
-    id: &'a str,
+    id: TimelineId,
     name: &'a str,
     #[serde(skip_serializing_if = "str::is_empty")]
     bin: &'a str,
@@ -250,7 +250,7 @@ pub(super) struct CompoundOut<'a> {
 impl<'a> CompoundOut<'a> {
     pub(super) fn of(k: &'a Compound, s: Contents<'a>) -> Self {
         Self {
-            id: &k.id,
+            id: k.id,
             name: &k.name,
             bin: &k.bin,
             removed: k.removed,
@@ -299,27 +299,18 @@ impl Compound {
 }
 
 /// Where an open compound clip writes its edits back when closed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CompoundTarget {
     Clip { clip: ClipId },
-    Pooled { compound: String },
-}
-
-impl CompoundTarget {
-    pub fn key(&self) -> String {
-        match self {
-            Self::Clip { clip } => format!("clip:{clip}"),
-            Self::Pooled { compound } => format!("pooled:{compound}"),
-        }
-    }
+    Pooled { compound: TimelineId },
 }
 
 /// One open compound clip, outermost first.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct OpenCompound {
     /// The compound definition in [`Project::compounds`].
-    pub compound: String,
+    pub compound: TimelineId,
     pub target: CompoundTarget,
 }
 

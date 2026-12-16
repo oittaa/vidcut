@@ -109,7 +109,7 @@ fn heard(p: &Project, sound: &Clip, picture: &Clip) -> Clip {
 
 fn fits(p: &Project, c: &Clip, s: &TakeSource) -> Result<bool> {
     let t = tried(p, c, s);
-    let (picture, sound) = match (&s.compound, s.adjustment) {
+    let (picture, sound) = match (s.compound, s.adjustment) {
         (_, true) => (true, false),
         (Some(cid), false) => {
             let k = p
@@ -130,8 +130,10 @@ fn fits(p: &Project, c: &Clip, s: &TakeSource) -> Result<bool> {
             (m.info.video.is_some(), sound)
         }
     };
-    let name = || match &s.compound {
-        Some(cid) => p.played(cid).map_or(cid.clone(), |k| k.name().to_string()),
+    let name = || match s.compound {
+        Some(cid) => p
+            .played(cid)
+            .map_or_else(|| cid.to_string(), |k| k.name().to_string()),
         None => match s.media.and_then(|id| p.media(id)) {
             Some(m) => m.name.clone(),
             None => s.media.map(|m| m.to_string()).unwrap_or_default(),
@@ -176,7 +178,7 @@ pub fn add(p: &mut Project, sheet_id: &SheetId, id: ClipId, src: &Source) -> Res
             "a take is media, a compound clip or a timeline of the Media Pool",
         ));
     }
-    if let Some(cid) = src.compound.as_deref() {
+    if let Some(cid) = src.compound {
         let open = lookup::compound::open_ids(p);
         let seq = lookup::compound::open_sequence_ids(p);
         if p.open_id() == Some(cid) || lookup::compound::holds_compound(p, cid, &open, &seq) {
@@ -190,12 +192,12 @@ pub fn add(p: &mut Project, sheet_id: &SheetId, id: ClipId, src: &Source) -> Res
     }
     let (ti, ci, mut takes) = selector(p, sheet_id, id)?;
     let (a, b) = src.range;
-    let multicam = (src.compound.as_deref())
+    let multicam = (src.compound)
         .and_then(|cid| p.played(cid))
         .is_some_and(|k| k.multicam());
     let new = TakeSource {
         media: src.media,
-        compound: src.compound.clone(),
+        compound: src.compound,
         source_in: a,
         phase: src.phase,
         duration: b - a,

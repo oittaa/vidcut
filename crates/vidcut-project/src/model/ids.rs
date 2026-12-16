@@ -8,7 +8,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::error::Error;
 
-const MISSING: [&str; 10] = [
+const MISSING: [&str; 11] = [
     "no clip ",
     "no render job ",
     "no color group ",
@@ -19,6 +19,7 @@ const MISSING: [&str; 10] = [
     "no transition ",
     "no cue ",
     "no media ",
+    "no timeline ",
 ];
 
 pub fn is_not_found(message: &str) -> bool {
@@ -205,6 +206,13 @@ numbered!(
 );
 
 numbered!(
+    /// A timeline, compound clip or multicam clip id. Text is `t<N>`. Never reused.
+    TimelineId,
+    "t",
+    "no timeline "
+);
+
+numbered!(
     /// A clip id. Text is `c<N>`. Never reused.
     ClipId,
     "c",
@@ -312,17 +320,17 @@ impl<'de> Deserialize<'de> for KeyHolder {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PoolItemId {
     Media(MediaId),
-    Timeline(String),
+    Timeline(TimelineId),
 }
 
 impl fmt::Display for PoolItemId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Media(id) => id.fmt(f),
-            Self::Timeline(id) => f.write_str(id),
+            Self::Timeline(id) => id.fmt(f),
         }
     }
 }
@@ -331,10 +339,9 @@ impl FromStr for PoolItemId {
     type Err = Error;
 
     fn from_str(text: &str) -> Result<Self, Error> {
-        Ok(match text.parse() {
-            Ok(id) => Self::Media(id),
-            Err(_) => Self::Timeline(text.to_string()),
-        })
+        (number(text, "m").map(|n| Self::Media(MediaId(n))))
+            .or_else(|| number(text, "t").map(|n| Self::Timeline(TimelineId(n))))
+            .ok_or_else(|| Error::not_found(format!("no media or timeline {text}")))
     }
 }
 
@@ -358,10 +365,10 @@ impl JsonSchema for PoolItemId {
     }
 
     fn schema_name() -> Cow<'static, str> {
-        String::schema_name()
+        "PoolItemId".into()
     }
 
-    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
-        String::json_schema(generator)
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({ "type": "string", "pattern": "^(m|t)[0-9]+$" })
     }
 }

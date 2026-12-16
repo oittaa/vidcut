@@ -9,11 +9,11 @@ use serde::{Deserialize, Serialize};
 use vidcut_project::duck::Dip;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::fades::Curve;
-use vidcut_project::model::MediaId;
 use vidcut_project::model::{
     BusSend, Clip, ClipAudio, ClipId, Clips, CompoundTarget, DuckDetect, Keyframe, Media,
     MediaFile, OpenCompound, Project, TrackFormat, TrackKind, TrackView,
 };
+use vidcut_project::model::{MediaId, TimelineId};
 use vidcut_project::time::Rational;
 use vidcut_project::transitions;
 
@@ -750,10 +750,8 @@ fn project_inside(p: &Project, t: TrackView<'_>, c: &Clip) -> Result<Option<Proj
             }
         }
         inner.compound_path = vec![OpenCompound {
-            compound: k.id().to_string(),
-            target: CompoundTarget::Pooled {
-                compound: k.id().to_string(),
-            },
+            compound: k.id(),
+            target: CompoundTarget::Pooled { compound: k.id() },
         }];
         *inner.tracks_mut(&inner.open_sheet()) = tracks;
         return Ok(Some(inner));
@@ -762,7 +760,7 @@ fn project_inside(p: &Project, t: TrackView<'_>, c: &Clip) -> Result<Option<Proj
         return Ok(None);
     }
     inner.compound_path.clear();
-    let timelines: HashSet<String> = inner.timelines.iter().map(|t| t.id.clone()).collect();
+    let timelines: HashSet<TimelineId> = inner.timelines.iter().map(|t| t.id).collect();
     inner.compounds.retain(|k| !timelines.contains(&k.id));
     inner.open_timeline(k.id())?;
     if let Some(t) = inner.timeline_mut() {

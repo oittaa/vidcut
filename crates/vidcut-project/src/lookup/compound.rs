@@ -2,7 +2,7 @@ use crate::model::SheetId;
 use std::collections::HashSet;
 
 use crate::lookup::linked;
-use crate::model::{ClipId, Compound, Played, Project, TrackClip};
+use crate::model::{ClipId, Compound, Played, Project, TimelineId, TrackClip};
 use crate::nesting::length;
 use crate::time::rescale;
 
@@ -35,29 +35,29 @@ pub fn host_span<'a>(p: &Project, k: impl Into<Played<'a>>, (a, b): (i64, i64)) 
     )
 }
 
-pub fn path_ids(p: &Project) -> impl Iterator<Item = String> + '_ {
-    p.compound_path.iter().map(|c| c.compound.clone())
+pub fn path_ids(p: &Project) -> impl Iterator<Item = TimelineId> + '_ {
+    p.compound_path.iter().map(|c| c.compound)
 }
 
-pub fn open_ids(p: &Project) -> HashSet<String> {
-    path_ids(p).chain(p.open_id().map(str::to_string)).collect()
+pub fn open_ids(p: &Project) -> HashSet<TimelineId> {
+    path_ids(p).chain(p.open_id()).collect()
 }
 
 pub fn open_sequence_ids(p: &Project) -> HashSet<String> {
     path_ids(p)
-        .filter_map(|id| p.compound(&id).map(|k| k.sequence_id.clone()))
+        .filter_map(|id| p.compound(id).map(|k| k.sequence_id.clone()))
         .collect()
 }
 
 fn holds_compound_inner(
     p: &Project,
-    cid: &str,
-    open_ids: &HashSet<String>,
+    cid: TimelineId,
+    open_ids: &HashSet<TimelineId>,
     open_seq: &HashSet<String>,
-    seen: &mut HashSet<String>,
+    seen: &mut HashSet<TimelineId>,
 ) -> bool {
-    if open_ids.contains(cid) || !seen.insert(cid.to_string()) {
-        return open_ids.contains(cid);
+    if open_ids.contains(&cid) || !seen.insert(cid) {
+        return open_ids.contains(&cid);
     }
     let Some(k) = p.played(cid) else {
         return false;
@@ -77,17 +77,17 @@ fn holds_compound_inner(
 
 pub fn holds_compound(
     p: &Project,
-    cid: &str,
-    open_ids: &HashSet<String>,
+    cid: TimelineId,
+    open_ids: &HashSet<TimelineId>,
     open_seq: &HashSet<String>,
 ) -> bool {
     any_holds(p, [cid], open_ids, open_seq)
 }
 
-pub fn any_holds<'a>(
+pub fn any_holds(
     p: &Project,
-    ids: impl IntoIterator<Item = &'a str>,
-    open_ids: &HashSet<String>,
+    ids: impl IntoIterator<Item = TimelineId>,
+    open_ids: &HashSet<TimelineId>,
     open_seq: &HashSet<String>,
 ) -> bool {
     let mut seen = HashSet::new();
@@ -97,17 +97,17 @@ pub fn any_holds<'a>(
 pub fn copied_compounds(p: &Project, clips: &[TrackClip]) -> Vec<Compound> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
-    let mut pending: Vec<String> = (clips.iter())
-        .flat_map(|tc| tc.clip.compound_refs().map(str::to_string))
+    let mut pending: Vec<TimelineId> = (clips.iter())
+        .flat_map(|tc| tc.clip.compound_refs())
         .collect();
     while let Some(cid) = pending.pop() {
-        if !seen.insert(cid.clone()) {
+        if !seen.insert(cid) {
             continue;
         }
-        let Some(k) = p.played(&cid) else {
+        let Some(k) = p.played(cid) else {
             continue;
         };
-        pending.extend(k.sheet().tracks.compounds_held().map(str::to_string));
+        pending.extend(k.sheet().tracks.compounds_held());
         out.push(k.owned(p));
     }
     out

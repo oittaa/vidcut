@@ -7,7 +7,7 @@ use vidcut_commands::{ColorCommand, PictureCommand, Request};
 use vidcut_edit::ops::{self};
 use vidcut_plan::render::RenderPlan;
 use vidcut_project::error::{Error, Result};
-use vidcut_project::model::{ClipId, Played, Project};
+use vidcut_project::model::{ClipId, Played, Project, TimelineId};
 
 use super::looks::{solo_plan, track_start};
 use super::resolve::{resolve, resolve_clip, target_of, time_or_playhead};
@@ -290,8 +290,8 @@ pub fn masks_refreshed(p: &mut Project, sheet_id: &SheetId) -> bool {
         let mut renamed = sheet_refreshed(p, sheet_id);
         for id in played_compounds(p, sheet_id) {
             let mut inside = p.clone();
-            let compound = &SheetId::Compound(id.clone());
-            if ops::compound::open_alone(&mut inside, &id).is_err()
+            let compound = &SheetId::Compound(id);
+            if ops::compound::open_alone(&mut inside, id).is_err()
                 || !sheet_refreshed(&mut inside, compound)
             {
                 continue;
@@ -300,7 +300,7 @@ pub fn masks_refreshed(p: &mut Project, sheet_id: &SheetId) -> bool {
                 (inside.tracks(compound).every_clip())
                     .map(|f| (f.id, f))
                     .collect();
-            if let Some(k) = p.compound_mut(&id) {
+            if let Some(k) = p.compound_mut(id) {
                 k.sheet.tracks.each_clip(
                     |c| fresh.contains_key(&c.id),
                     |c| {
@@ -1002,14 +1002,14 @@ pub fn mask_made(env: &dyn Env, need: &MaskNeed) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn played_compounds(p: &Project, sheet_id: &SheetId) -> Vec<String> {
-    let mut found: Vec<String> = Vec::new();
+pub(super) fn played_compounds(p: &Project, sheet_id: &SheetId) -> Vec<TimelineId> {
+    let mut found: Vec<TimelineId> = Vec::new();
     let mut sheets: Vec<&vidcut_project::model::Tracks> = vec![p.tracks(sheet_id)];
     while let Some(tracks) = sheets.pop() {
         let clips = tracks.every_clip().filter(|c| c.enabled);
         for k in clips.filter_map(|c| p.clip_played(c)) {
-            if !found.iter().any(|f| f == k.id()) {
-                found.push(k.id().to_string());
+            if !found.contains(&k.id()) {
+                found.push(k.id());
                 sheets.push(k.contents().tracks);
             }
         }
@@ -1025,8 +1025,8 @@ pub fn mask_remakes(
     let mut needs = sheet_remakes(p, sheet_id, download);
     for id in played_compounds(p, sheet_id) {
         let mut inside = p.clone();
-        if ops::compound::open_alone(&mut inside, &id).is_ok() {
-            let (clicks, tracks) = sheet_remakes(&inside, &SheetId::Compound(id.clone()), download);
+        if ops::compound::open_alone(&mut inside, id).is_ok() {
+            let (clicks, tracks) = sheet_remakes(&inside, &SheetId::Compound(id), download);
             needs.0.extend(clicks);
             needs.1.extend(tracks);
         }

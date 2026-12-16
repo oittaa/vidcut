@@ -4,7 +4,8 @@ use vidcut_project::model::SheetId;
 use vidcut_project::conform::{self, Rates};
 use vidcut_project::layers;
 use vidcut_project::model::{
-    Clip, ClipAt, ClipId, Clips, Compound, Grade, Project, Track, TrackKind, TrackView, Tracks,
+    Clip, ClipAt, ClipId, Clips, Compound, Grade, Project, TimelineId, Track, TrackKind, TrackView,
+    Tracks,
 };
 use vidcut_project::nesting::{self, NESTED};
 use vidcut_project::time::Rational;
@@ -53,7 +54,7 @@ struct Kept {
 
 struct Near<'a> {
     p: &'a Project,
-    sheets: HashMap<Option<&'a str>, Kept>,
+    sheets: HashMap<Option<TimelineId>, Kept>,
 }
 
 pub(super) fn near(p: &Project, sheet_id: &SheetId, frames: Frames) -> Project {
@@ -77,7 +78,7 @@ pub(super) fn near(p: &Project, sheet_id: &SheetId, frames: Frames) -> Project {
 
 impl<'a> Near<'a> {
     fn kept(&mut self, sheet: Sheet<'a>) -> &mut Kept {
-        let key = sheet.compound.map(|k| k.id.as_str());
+        let key = sheet.compound.map(|k| k.id);
         self.sheets.entry(key).or_default()
     }
 
@@ -95,14 +96,14 @@ impl<'a> Near<'a> {
         let Some(k) = sheet.compound else {
             return;
         };
-        if self.sheets.contains_key(&Some(k.id.as_str())) {
+        if self.sheets.contains_key(&Some(k.id)) {
             return;
         }
         self.kept(sheet);
         if let Some(at) = first_picture(&k.sheet.tracks) {
             self.keep(sheet, at);
         }
-        if let Some((grade, _)) = nesting::active_grade(self.p, &k.id) {
+        if let Some((grade, _)) = nesting::active_grade(self.p, k.id) {
             self.graded(sheet, Some(&grade));
         }
     }
@@ -235,10 +236,10 @@ impl<'a> Near<'a> {
         let mut out = self.p.clone();
         let open = sheet_id.compound();
         let compounds = (self.p.compounds.iter()).filter_map(|k| {
-            if Some(k.id.as_str()) == open {
+            if Some(k.id) == open {
                 return Some(k.clone());
             }
-            let kept = self.sheets.get(&Some(k.id.as_str()))?;
+            let kept = self.sheets.get(&Some(k.id))?;
             let mut k = k.clone();
             k.sheet.tracks = cropped(&k.sheet.tracks, kept);
             Some(k)

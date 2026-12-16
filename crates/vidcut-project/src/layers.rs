@@ -237,7 +237,7 @@ pub fn flattened(p: &Project, sheet_id: &SheetId) -> Option<Project> {
         flatten_track(&mut out, sheet_id, ti, true);
     }
     for k in 0..out.compounds.len() {
-        let compound = SheetId::Compound(out.compounds[k].id.clone());
+        let compound = SheetId::Compound(out.compounds[k].id);
         if compound == *sheet_id || !any(&out.compounds[k].sheet.tracks) {
             continue;
         }

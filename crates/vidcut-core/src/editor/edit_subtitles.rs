@@ -606,7 +606,7 @@ pub(super) fn try_edit(
                 json!({ "compound": id, "warnings": warnings })
             }
             Request::Media(MediaCommand::MediaCompoundRemove { compound }) => {
-                ops::compound::remove_pooled(p, compound)?;
+                ops::compound::remove_pooled(p, *compound)?;
                 json!({ "removed": compound })
             }
             Request::Edit(EditCommand::EditDecompose { clips }) => {

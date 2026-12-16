@@ -135,7 +135,7 @@ impl Workspace {
         }
         let tray = Rc::new(Tray {
             project: Arc::downgrade(p),
-            sheet: sheet_id.clone(),
+            sheet: *sheet_id,
             order: order.clone(),
             filter: e.tray_filter,
             params: e.picked_params.clone(),

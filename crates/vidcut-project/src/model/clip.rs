@@ -160,7 +160,7 @@ pub struct TakeSource {
     pub media: Option<MediaId>,
     /// The id of a compound clip. Left out for media.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub compound: Option<String>,
+    pub compound: Option<TimelineId>,
     /// Source position of its first frame, as `source_in` of a clip.
     pub source_in: i64,
     /// As `phase` of a clip. Left out at 0.
@@ -181,7 +181,7 @@ impl TakeSource {
     pub fn of(c: &Clip, duration: i64) -> Self {
         Self {
             media: c.media(),
-            compound: c.compound().map(String::from),
+            compound: c.compound(),
             source_in: c.source_in,
             phase: c.phase,
             duration,
@@ -197,7 +197,7 @@ impl TakeSource {
                 angle,
                 ..
             } => Some(ClipSource::Timeline {
-                id: id.clone(),
+                id: *id,
                 angle: *angle,
             }),
             Self {
@@ -1272,12 +1272,11 @@ impl Clip {
             .filter_map(|t| t.source.as_ref())
     }
 
-    pub fn compound_refs(&self) -> impl Iterator<Item = &str> {
-        (self.compound().into_iter())
-            .chain(self.take_sources().filter_map(|s| s.compound.as_deref()))
+    pub fn compound_refs(&self) -> impl Iterator<Item = TimelineId> {
+        (self.compound().into_iter()).chain(self.take_sources().filter_map(|s| s.compound))
     }
 
-    pub fn compound_refs_mut(&mut self) -> impl Iterator<Item = &mut String> {
+    pub fn compound_refs_mut(&mut self) -> impl Iterator<Item = &mut TimelineId> {
         let own = match &mut self.source {
             ClipSource::Timeline { id, .. } => Some(id),
             _ => None,
@@ -1293,10 +1292,10 @@ impl Clip {
         !self.is_generator() || self.is_offline()
     }
 
-    pub(crate) fn compound_ends(&self) -> Vec<(&str, i64)> {
+    pub(crate) fn compound_ends(&self) -> Vec<(TimelineId, i64)> {
         let own = self.compound().into_iter().map(|id| (id, self.shown().1));
         let takes = self.take_sources().filter_map(|s| {
-            let id = s.compound.as_deref()?;
+            let id = s.compound?;
             Some((id, s.source_in + s.duration))
         });
         own.chain(takes).collect()

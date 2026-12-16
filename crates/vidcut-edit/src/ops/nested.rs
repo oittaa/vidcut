@@ -6,21 +6,21 @@ use vidcut_project::error::Result;
 use vidcut_project::lookup;
 use vidcut_project::lookup::nested::shown_subtitles_in;
 use vidcut_project::model::{
-    Clip, ClipSource, Compound, Cue, Generator, Project, SubtitleStyle, TimelineSettings,
-    TrackKind, Tracks,
+    Clip, ClipSource, Compound, Cue, Generator, Project, SubtitleStyle, TimelineId,
+    TimelineSettings, TrackKind, Tracks,
 };
 use vidcut_project::nesting::{end_of, reached};
 
-pub fn id_of(p: &Project, query: &str) -> Result<String> {
+pub fn id_of(p: &Project, query: &str) -> Result<TimelineId> {
     lookup::timelines::find(p, query)
 }
 
-pub fn ends_kept(p: &mut Project, was: &HashMap<String, i64>) {
+pub fn ends_kept(p: &mut Project, was: &HashMap<TimelineId, i64>) {
     let reach = reached(p);
     let ends: Vec<Option<i64>> = (p.timelines.iter())
         .map(|t| {
             let end = end_of(&t.sheet.tracks);
-            let before = was.get(t.id.as_str()).copied().max(t.nested_end)?;
+            let before = was.get(&t.id).copied().max(t.nested_end)?;
             (reach.contains_key(&t.id) && before > end).then_some(before)
         })
         .collect();
@@ -31,13 +31,13 @@ pub fn ends_kept(p: &mut Project, was: &HashMap<String, i64>) {
     }
 }
 
-pub(crate) fn offline(p: &mut Project, ids: &[String]) {
-    let names: HashMap<String, String> = (p.timelines.iter())
+pub(crate) fn offline(p: &mut Project, ids: &[TimelineId]) {
+    let names: HashMap<TimelineId, String> = (p.timelines.iter())
         .filter(|t| ids.contains(&t.id))
-        .map(|t| (t.id.clone(), t.name.clone()))
+        .map(|t| (t.id, t.name.clone()))
         .collect();
-    let gone = |c: &Clip| c.compound_refs().any(|id| names.contains_key(id));
-    let held = |tracks: &Tracks| tracks.compounds_held().any(|id| names.contains_key(id));
+    let gone = |c: &Clip| c.compound_refs().any(|id| names.contains_key(&id));
+    let held = |tracks: &Tracks| tracks.compounds_held().any(|id| names.contains_key(&id));
     if !vidcut_project::edited::tracks(p).any(|(_, t)| held(t)) {
         return;
     }
@@ -53,8 +53,8 @@ pub(crate) fn offline(p: &mut Project, ids: &[String]) {
                     let drop = take
                         .source
                         .as_ref()
-                        .and_then(|s| s.compound.as_deref())
-                        .is_some_and(|id| names.contains_key(id));
+                        .and_then(|s| s.compound)
+                        .is_some_and(|id| names.contains_key(&id));
                     if drop {
                         if i + 1 < takes.current {
                             cur -= 1;
@@ -66,7 +66,7 @@ pub(crate) fn offline(p: &mut Project, ids: &[String]) {
                 takes.list = kept;
                 takes.current = cur.clamp(1, takes.list.len().max(1));
             }
-            let Some(name) = c.compound().and_then(|id| names.get(id)) else {
+            let Some(name) = c.compound().and_then(|id| names.get(&id)) else {
                 return;
             };
             let mut reference = vidcut_project::otio_json::no_media();
@@ -99,7 +99,7 @@ fn free_name(p: &Project, name: &str) -> String {
         .expect("a free name")
 }
 
-pub fn adopted(p: &mut Project, bin: &str) -> BTreeMap<String, String> {
+pub fn adopted(p: &mut Project, bin: &str) -> BTreeMap<TimelineId, TimelineId> {
     let found: Vec<Compound> = (p.compounds.iter())
         .filter(|k| !k.sheet.tracks.is_empty())
         .filter(|k| !p.compound_path.iter().any(|oc| oc.compound == k.id))
@@ -108,7 +108,7 @@ pub fn adopted(p: &mut Project, bin: &str) -> BTreeMap<String, String> {
         })
         .cloned()
         .collect();
-    let mut ids: BTreeMap<String, String> = BTreeMap::new();
+    let mut ids: BTreeMap<TimelineId, TimelineId> = BTreeMap::new();
     if found.is_empty() {
         return ids;
     }
@@ -128,8 +128,8 @@ pub fn adopted(p: &mut Project, bin: &str) -> BTreeMap<String, String> {
         }
         (t.sheet.start_tc, t.sheet.marks, t.sheet.markers) =
             (k.sheet.start_tc, k.sheet.marks, k.sheet.markers);
-        ids.insert(k.id, t.id.clone());
-        p.recent.push(t.id.clone());
+        ids.insert(k.id, t.id);
+        p.recent.push(t.id);
         p.timelines.push(t);
     }
     p.compounds.retain(|k| !ids.contains_key(&k.id));
@@ -138,11 +138,11 @@ pub fn adopted(p: &mut Project, bin: &str) -> BTreeMap<String, String> {
             let mut track = tracks.track_mut(track);
             for layer in 0..=track.layers.len() {
                 track.row(layer).each(
-                    |c| c.compound_refs().any(|id| ids.contains_key(id)),
+                    |c| c.compound_refs().any(|id| ids.contains_key(&id)),
                     |c| {
                         for id in c.compound_refs_mut() {
-                            if let Some(new) = ids.get(id.as_str()) {
-                                id.clone_from(new);
+                            if let Some(&new) = ids.get(id) {
+                                *id = new;
                             }
                         }
                     },
@@ -160,7 +160,7 @@ pub fn adopted(p: &mut Project, bin: &str) -> BTreeMap<String, String> {
     ids
 }
 
-pub fn shown_subtitles_of(p: &Project, id: &str) -> Option<(SubtitleStyle, Vec<Cue>)> {
+pub fn shown_subtitles_of(p: &Project, id: TimelineId) -> Option<(SubtitleStyle, Vec<Cue>)> {
     let tl = p.whole_timeline(id)?;
     shown_subtitles_in(p, &tl.sheet.tracks, &tl.subtitles, tl.sheet.fps)
 }

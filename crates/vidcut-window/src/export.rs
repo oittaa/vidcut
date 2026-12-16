@@ -218,7 +218,10 @@ pub(crate) struct ExportUi {
     leave_edit: Option<crate::export::export_page::LeaveEdit>,
     duplicate_paths: bool,
     filter_prompt: Option<crate::export::export_page::FilterPrompt>,
-    filter_asked: Option<(String, vidcut_project::model::ClipFilter)>,
+    filter_asked: Option<(
+        vidcut_project::model::TimelineId,
+        vidcut_project::model::ClipFilter,
+    )>,
     focus_name: bool,
     job_details: bool,
     show_all_projects: bool,
@@ -814,7 +817,7 @@ fn foreign_job_target(
         params.output = dir.join(&params.output);
     }
     let tl = other.timelines.get(&j.timeline).map(String::as_str);
-    bridge::ask().job_target(&params, (&j.timeline, tl), None, None)
+    bridge::ask().job_target(&params, (j.timeline, tl), None, None)
 }
 
 fn show_location(path: &Path, is_dir: bool) {
@@ -1373,7 +1376,7 @@ impl Workspace {
         }
         bridge::ask().job_target(
             &params,
-            (&j.timeline, None),
+            (j.timeline, None),
             self.project(),
             recorded.as_deref(),
         )

@@ -57,7 +57,7 @@ pub mod vcas;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
-use vidcut_project::model::{PoolItemId, SheetId};
+use vidcut_project::model::{PoolItemId, SheetId, TimelineId};
 
 pub use close_up::close_up;
 pub use source_overwrite::{Placed, SourceLining, source_overwrite};
@@ -100,7 +100,7 @@ pub struct Source {
     pub audio_only: bool,
     pub track: Option<String>,
     pub generator: Option<Generator>,
-    pub compound: Option<String>,
+    pub compound: Option<TimelineId>,
     pub decompose: bool,
     pub inner_tracks: BTreeMap<String, Option<String>>,
     pub adjustment: bool,
@@ -313,7 +313,7 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
             ClipSource::Generator(generator.clone()),
         ));
     }
-    if let Some(cid) = &src.compound {
+    if let Some(cid) = src.compound {
         return compound_clip(p, src, cid);
     }
     let media = media_of(p, src.media)?;
@@ -377,7 +377,7 @@ fn lead_sound(m: &Media, k: usize) -> ClipAudio {
         .map_or_else(|| ClipAudio::of(0), ClipAudio::of_track)
 }
 
-fn compound_clip(p: &mut Project, src: &Source, cid: &str) -> Result<Clip> {
+fn compound_clip(p: &mut Project, src: &Source, cid: TimelineId) -> Result<Clip> {
     let k = p
         .source_compound(cid)
         .ok_or_else(|| Error::not_found(format!("no compound clip {cid}")))?;
@@ -403,10 +403,7 @@ fn compound_clip(p: &mut Project, src: &Source, cid: &str) -> Result<Clip> {
         )));
     }
     let angle = multicam.then(|| lead.and_then(|t| t.angle).unwrap_or(1));
-    let played = ClipSource::Timeline {
-        id: cid.to_string(),
-        angle,
-    };
+    let played = ClipSource::Timeline { id: cid, angle };
     let mut c = block_clip(p.alloc_clip_id(), (0, b - a), played);
     c.source_in = a;
     c.video = video;
@@ -1860,7 +1857,7 @@ pub fn mark_clip(
 
 pub fn mark_clip_timeline(
     p: &mut Project,
-    id: &str,
+    id: TimelineId,
     at: i64,
     auto_select: bool,
 ) -> Result<vidcut_project::model::Marks> {
@@ -4767,16 +4764,16 @@ pub fn remove_bin(p: &mut Project, path: &str) -> Result<()> {
         return Err(Error::not_found(format!("no bin {path:?}")));
     }
     if p.compound_path.first().is_some_and(|c| {
-        matches!(&c.target, vidcut_project::model::CompoundTarget::Pooled { compound }
-            if p.compounds.iter().any(|k| &k.id == compound && within(&k.bin, path)))
+        matches!(c.target, vidcut_project::model::CompoundTarget::Pooled { compound }
+            if p.compounds.iter().any(|k| k.id == compound && within(&k.bin, path)))
     }) {
         compound::close_all(p)?;
     }
-    let timelines: Vec<String> = (p.timelines.iter())
+    let timelines: Vec<TimelineId> = (p.timelines.iter())
         .filter(|t| within(&t.bin, path))
-        .map(|t| t.id.clone())
+        .map(|t| t.id)
         .collect();
-    timelines::delete(p, &timelines)?;
+    timelines::delete_ids(p, &timelines)?;
     p.bins.retain(|b| !within(b, path));
     p.groups.retain(|g| !within(&g.bin, path));
     for k in &mut p.compounds {
@@ -4867,8 +4864,8 @@ pub fn move_media(p: &mut Project, ids: &[PoolItemId], bin: &str) -> Result<()> 
                 }
                 None => m.bin = bin.to_string(),
             }
-        } else if let PoolItemId::Timeline(name) = id
-            && let Some(t) = p.timelines.iter_mut().find(|t| &t.id == name)
+        } else if let PoolItemId::Timeline(tid) = *id
+            && let Some(t) = p.timelines.iter_mut().find(|t| t.id == tid)
         {
             t.bin = bin.to_string();
         } else {

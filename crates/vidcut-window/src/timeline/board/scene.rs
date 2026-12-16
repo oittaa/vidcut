@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
-use vidcut_project::model::SheetId;
+use vidcut_project::model::{SheetId, TimelineId};
 
 use bytemuck::{Pod, Zeroable};
 use vidcut_project::keyframes::is_repeated;
@@ -173,7 +173,7 @@ struct Seen {
     missing: Arc<HashSet<MediaId>>,
     transcribed: Arc<HashSet<MediaId>>,
     compounds: SharedVec<Compound>,
-    nested: Vec<(String, String)>,
+    nested: Vec<(TimelineId, String)>,
     waveforms: Arc<HashMap<MediaId, Arc<Waveform>>>,
     fps: Rational,
 }
@@ -399,8 +399,8 @@ impl Scene {
         let told = (self.seen.as_ref()).is_none_or(|s| {
             !Arc::ptr_eq(&s.transcribed, shown.transcribed)
                 || !SharedVec::ptr_eq(&s.compounds, &p.compounds)
-                || !(s.nested.iter().map(|(id, name)| (id, name)))
-                    .eq(p.timelines.iter().map(|t| (&t.id, &t.name)))
+                || !(s.nested.iter().map(|(id, name)| (*id, name)))
+                    .eq(p.timelines.iter().map(|t| (t.id, &t.name)))
         });
         if told || fresh {
             self.details.clear();
@@ -416,7 +416,7 @@ impl Scene {
                 transcribed: shown.transcribed.clone(),
                 compounds: p.compounds.clone(),
                 nested: (p.timelines.iter())
-                    .map(|t| (t.id.clone(), t.name.clone()))
+                    .map(|t| (t.id, t.name.clone()))
                     .collect(),
                 waveforms: shown.waveforms.clone(),
                 fps: p.fps(),

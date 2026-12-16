@@ -6,7 +6,7 @@ use egui_phosphor::regular::PENCIL_SIMPLE;
 use serde_json::json;
 use vidcut_commands::ViewerMode;
 use vidcut_project::model::{
-    ClipFilter, RenderJob, RenderJobId, RenderRange, RenderStatus, TrackKind,
+    ClipFilter, RenderJob, RenderJobId, RenderRange, RenderStatus, TimelineId, TrackKind,
 };
 use vidcut_project::time::{RangeEnd, TimeSpec};
 
@@ -656,7 +656,7 @@ impl Workspace {
         if self.queue_rendering() {
             return Err(RENDERING.into());
         }
-        let opened = p.open_id() == Some(job.timeline.as_str());
+        let opened = p.open_id() == Some(job.timeline);
         let source = lookup::render::source(p, &job).map_err(|e| e.message)?;
         let name = (job.export.preset.as_deref())
             .unwrap_or(vidcut_project::export::usual_preset(&job.export))
@@ -766,8 +766,8 @@ impl Workspace {
     }
 
     fn filter_prompts(&mut self, ctx: &egui::Context, d: &mut export::Render) {
-        let key = (self.project().and_then(|p| p.timeline()))
-            .map(|t| (t.id.clone(), t.clip_filter.clone()));
+        let key =
+            (self.project().and_then(|p| p.timeline())).map(|t| (t.id, t.clip_filter.clone()));
         if self.export.filter_prompt.is_none()
             && !d.per_clip
             && d.filter.is_some()
@@ -853,9 +853,7 @@ impl Workspace {
             )
             && j.for_project(self.snap.project.as_ref().map(|p| p.path.as_path()))
             && self.project().is_some_and(|p| {
-                p.compound_path.is_empty()
-                    && j.timeline.is_some()
-                    && j.timeline.as_deref() == p.open_id()
+                p.compound_path.is_empty() && j.timeline.is_some() && j.timeline == p.open_id()
             })
     }
 
@@ -1140,9 +1138,9 @@ impl Workspace {
 
     fn queue_rows(&mut self, ui: &mut egui::Ui, queue: &[RenderJob]) {
         let project = self.project_stem();
-        let names: Vec<(String, String)> = self.project().map_or_else(Vec::new, |p| {
+        let names: Vec<(TimelineId, String)> = self.project().map_or_else(Vec::new, |p| {
             (p.timelines.iter())
-                .map(|t| (t.id.clone(), t.name.clone()))
+                .map(|t| (t.id, t.name.clone()))
                 .collect()
         });
         let colors = theme::colors();
@@ -1237,8 +1235,8 @@ impl Workspace {
                                 );
                             });
                             let timeline = (names.iter())
-                                .find(|(id, _)| id == &j.timeline)
-                                .map_or(j.timeline.as_str(), |(_, n)| n.as_str());
+                                .find(|(id, _)| *id == j.timeline)
+                                .map_or_else(|| j.timeline.to_string(), |(_, n)| n.clone());
                             ui.add(
                                 egui::Label::new(dim(format!("{project} | {timeline}"))).truncate(),
                             );
@@ -1336,7 +1334,7 @@ impl Workspace {
                                     let tl = other
                                         .timelines
                                         .get(&j.timeline)
-                                        .map_or(j.timeline.as_str(), String::as_str);
+                                        .map_or_else(|| j.timeline.to_string(), String::clone);
                                     ui.add(
                                         egui::Label::new(dim(format!("{} | {tl}", other.name)))
                                             .truncate(),

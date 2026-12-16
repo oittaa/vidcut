@@ -1,8 +1,8 @@
 use crate::bridge::{GuiChange, GuiState};
 use std::sync::Arc;
 use std::time::Instant;
-use vidcut_project::model::SheetId;
 use vidcut_project::model::WindowFind;
+use vidcut_project::model::{SheetId, SheetKey};
 
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, PointerButton, Pos2, Rect, RichText, Sense,
@@ -190,8 +190,8 @@ pub(crate) struct EffectsPage {
     pub(super) tracker: super::window_tracker::TrackerPalette,
     pub(super) grade_nodes: Vec<u32>,
     pub(super) grade_loose: bool,
-    pub(super) grade_seen: Option<(String, GradeOf, Option<ClipId>)>,
-    pub(super) grade_left: Lru<(String, GradeOf), u32, GRADES_LEFT_KEPT>,
+    pub(super) grade_seen: Option<(Option<SheetKey>, GradeOf, Option<ClipId>)>,
+    pub(super) grade_left: Lru<(Option<SheetKey>, GradeOf), u32, GRADES_LEFT_KEPT>,
     pub(super) grade_coming: Option<(u32, Instant)>,
     pub(super) ripple_base: Option<((GradeOf, u32), Copied<CopiedNode>)>,
     pub(super) grade_view: NodeView<Port>,

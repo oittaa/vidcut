@@ -317,8 +317,8 @@ fi
 no_field "clip ids that are not numbers" crates/vidcut-project/src/model/clip.rs Clip id '(std::string::)?String'
 
 step "other ids are numbers"
-# Media, render jobs, color groups, sync groups, albums, stills, markers,
-# transitions and subtitle cues keep their ids as numbers.
+# Media, timelines, compound clips, render jobs, color groups, sync groups,
+# albums, stills, markers, transitions and subtitle cues keep their ids as numbers.
 text='(std::string::)?String'
 no_field "render job ids that are not numbers" crates/vidcut-project/src/model/project.rs RenderJob id "$text"
 no_field "color group ids that are not numbers" crates/vidcut-project/src/model/gallery.rs ColorGroup id "$text"
@@ -337,6 +337,33 @@ no_field "media ids that are not numbers" crates/vidcut-project/src/model/projec
 no_field "media ids that are not numbers" crates/vidcut-project/src/model/project.rs Assigned media "$text"
 no_field "media ids that are not numbers" crates/vidcut-project/src/model/track.rs TapeMarks order "Vec<$text>"
 no_field "media ids that are not numbers" crates/vidcut-project/src/model/grade.rs MatteNode media "Option<$text>"
+no_field "timeline ids that are not numbers" crates/vidcut-project/src/model/project.rs Timeline id "$text"
+no_field "timeline ids that are not numbers" crates/vidcut-project/src/model/track.rs Compound id "$text"
+no_field "timeline ids that are not numbers" crates/vidcut-project/src/model/track.rs OpenCompound compound "$text"
+no_field "timeline ids that are not numbers" crates/vidcut-project/src/model/project.rs Project recent "Vec<$text>"
+no_field "timeline ids that are not numbers" crates/vidcut-project/src/model/project.rs ProjectFile recent "Vec<$text>"
+timeline_id_err=$(
+  awk '
+    /^pub enum SheetId \{/ { e = 1; seen_sheet = 1; next }
+    e && /^\}/ { e = 0 }
+    e && /\((std::string::)?String\)/ { printf "%s:%d: SheetId holds a String\n", FILENAME, FNR }
+    END { if (!seen_sheet) printf "%s: no enum SheetId\n", FILENAME }
+  ' crates/vidcut-project/src/model/project.rs
+  awk '
+    /^CREATE TABLE (timelines|compounds) \(/ { t = $3; seen[t] = 1; next }
+    t != "" && /^\);/ { t = "" }
+    t != "" && /^ *id / && !/^ *id INTEGER / { printf "%s:%d: the id column of %s is not INTEGER\n", FILENAME, FNR, t }
+    END {
+      if (!("timelines" in seen)) printf "%s: no timelines table\n", FILENAME
+      if (!("compounds" in seen)) printf "%s: no compounds table\n", FILENAME
+    }
+  ' crates/vidcut-core/src/store.rs
+)
+if [[ -n "$timeline_id_err" ]]; then
+  echo "timeline ids that are not numbers:" >&2
+  printf '%s\n' "$timeline_id_err" | sed 's/^/  /' >&2
+  exit 1
+fi
 
 step "the open timeline stays in its place"
 # Tracks are not moved out of a timeline or a compound clip when it opens.

@@ -94,9 +94,6 @@ pub(crate) fn track(t: TrackView<'_>) -> Vec<String> {
 
 pub fn compound(k: &Compound) -> Vec<String> {
     let mut v = Vec::new();
-    if k.id.is_empty() {
-        v.push("a compound has no id".into());
-    }
     if k.sequence_id.trim().is_empty() {
         v.push(format!("compound {}: its sequence_id is empty", k.id));
     }

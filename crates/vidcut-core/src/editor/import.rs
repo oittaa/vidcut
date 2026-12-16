@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use vidcut_project::model::{ColorGroupId, MarkerId, MediaId, SheetId, TransitionId};
+use vidcut_project::model::{ColorGroupId, MarkerId, MediaId, SheetId, TimelineId, TransitionId};
 
 use serde_json::{Value, json};
 
@@ -298,15 +298,15 @@ pub(super) fn register_imported_compound(
     hi: i64,
     keep_ids: bool,
     joined: &mut Joined,
-) -> String {
+) -> TimelineId {
     let need = fit_frames(hi, p.fps(), ic.fps);
     let frames = ic.frames.max(need);
     let known = (ic.own.as_ref())
-        .map(|k| k.id.clone())
-        .filter(|id| keep_ids && p.played(id).is_some())
-        .or_else(|| joined.compounds.get(&ic.sequence_id).cloned());
+        .map(|k| k.id)
+        .filter(|&id| keep_ids && p.played(id).is_some())
+        .or_else(|| joined.compounds.get(&ic.sequence_id).copied());
     if let Some(id) = known {
-        if let Some(k) = p.compound_mut(&id) {
+        if let Some(k) = p.compound_mut(id) {
             k.frames = k.frames.max(frames);
         }
         return id;
@@ -315,7 +315,7 @@ pub(super) fn register_imported_compound(
     let markers = with_new_marker_ids(p, ic.own.as_ref().map_or(&[], |own| &own.sheet.markers));
     let made = match &ic.own {
         Some(own) => Compound {
-            id: id.clone(),
+            id,
             bin: match own.removed {
                 true => String::new(),
                 false => joined.bin_for(p, &own.bin),
@@ -330,7 +330,7 @@ pub(super) fn register_imported_compound(
             ..own.clone()
         },
         None => Compound {
-            id: id.clone(),
+            id,
             name: ic.name(c).to_string(),
             bin: String::new(),
             removed: true,
@@ -346,9 +346,9 @@ pub(super) fn register_imported_compound(
     if let (Some(own), Some(from)) = (&ic.own, joined.from)
         && let Some(t) = from.timelines.iter().find(|t| t.id == own.id)
     {
-        joined.nested.insert(id.clone(), t);
+        joined.nested.insert(id, t);
     }
-    joined.compounds.insert(ic.sequence_id.clone(), id.clone());
+    joined.compounds.insert(ic.sequence_id.clone(), id);
     id
 }
 
@@ -358,8 +358,8 @@ pub(super) struct Joined<'a> {
     bin: String,
     media: HashMap<MediaId, MediaId>,
     groups: HashMap<ColorGroupId, ColorGroupId>,
-    compounds: HashMap<String, String>,
-    nested: HashMap<String, &'a Timeline>,
+    compounds: HashMap<String, TimelineId>,
+    nested: HashMap<TimelineId, &'a Timeline>,
     clips: HashMap<ClipId, ClipId>,
     unshared: bool,
     lost: BTreeSet<&'static str>,
@@ -464,9 +464,7 @@ impl<'a> Joined<'a> {
     pub(super) fn kept(p: &Project) -> Self {
         let removed = p.compounds.iter().filter(|k| k.removed);
         Self {
-            compounds: removed
-                .map(|k| (k.sequence_id.clone(), k.id.clone()))
-                .collect(),
+            compounds: removed.map(|k| (k.sequence_id.clone(), k.id)).collect(),
             ..Self::default()
         }
     }
@@ -586,7 +584,7 @@ impl<'a> Joined<'a> {
     fn dress(
         &mut self,
         p: &mut Project,
-        id: &str,
+        id: TimelineId,
         source: &Timeline,
         (from, to): (Rational, Rational),
     ) {
@@ -637,14 +635,14 @@ impl<'a> Joined<'a> {
         replace: bool,
         warnings: &mut Vec<String>,
     ) {
-        let (Some(source), Some(id)) = (self.from, p.recent.first().cloned()) else {
+        let (Some(source), Some(id)) = (self.from, p.recent.first().copied()) else {
             return;
         };
         let Some(open) = source.timeline() else {
             return;
         };
         let to = p.fps();
-        self.dress(p, &id, open, (from, to));
+        self.dress(p, id, open, (from, to));
         let shown = &source.open_sheet();
         *p.marks_mut(sheet_id) = source.marks(shown).clone();
         if !source.subtitles(shown).is_empty() {
@@ -678,19 +676,19 @@ impl<'a> Joined<'a> {
         }
     }
 
-    fn nested(&mut self, p: &mut Project, adopted: &BTreeMap<String, String>) {
+    fn nested(&mut self, p: &mut Project, adopted: &BTreeMap<TimelineId, TimelineId>) {
         let Some(from) = self.from else {
             return;
         };
-        for (cid, id) in adopted {
-            let Some(source) = self.nested.get(cid).copied() else {
+        for (&cid, &id) in adopted {
+            let Some(source) = self.nested.get(&cid).copied() else {
                 continue;
             };
             let usual = TimelineSettings::of(&p.settings);
             let own = source.format(&from.settings);
             self.dress(p, id, source, (own.fps, own.fps));
             let subtitles = with_new_ids(p, &source.subtitles);
-            if let Some(t) = p.timelines.iter_mut().find(|t| t.id == *id) {
+            if let Some(t) = p.timelines.iter_mut().find(|t| t.id == id) {
                 t.set_own((own != usual).then_some(own), &p.settings);
                 t.subtitles = subtitles;
                 self.filter(t);
@@ -865,7 +863,7 @@ pub(super) fn place_imported(
         if let Some(ic) = c.compound.as_ref() {
             let hi = clip.shown().1;
             let id = register_imported_compound(p, c, ic, hi, keep_ids, joined);
-            let usual = p.played(&id).map(|k| k.name());
+            let usual = p.played(id).map(|k| k.name());
             if !c.named {
                 clip.name.take_if(|n| Some(n.as_str()) == usual);
             }
@@ -1016,7 +1014,7 @@ pub(super) fn stack_imported(
 pub(super) fn unpack_compound(
     p: &mut Project,
     sheet_id: &SheetId,
-    cid: &str,
+    cid: TimelineId,
     env: &dyn Env,
     at: Lookup,
     depth: usize,
@@ -1046,7 +1044,7 @@ pub(super) fn unpack_compound(
     inner.compounds = std::mem::take(&mut p.compounds);
     inner.next_id = p.next_id.clone();
     at_project_rate(&inner, &mut t, &ids);
-    let nested = joined.nested.get(cid).copied();
+    let nested = joined.nested.get(&cid).copied();
     if nested.is_none() {
         for s in &mut t.tracks {
             s.automation = Default::default();
@@ -1072,10 +1070,10 @@ pub(super) fn unpack_compound(
     p.color_groups = std::mem::take(&mut inner.color_groups);
     p.next_id = std::mem::take(&mut inner.next_id);
     ready?;
-    let children: Vec<String> = inner
+    let children: Vec<TimelineId> = inner
         .tracks(&inner.open_sheet())
         .every_clip()
-        .filter_map(|c| c.compound().map(String::from))
+        .filter_map(Clip::compound)
         .collect();
     let tracks = std::mem::take(inner.tracks_mut(&inner.open_sheet()));
     let inner_end = vidcut_project::nesting::end_of(&tracks);
@@ -1098,15 +1096,15 @@ pub(super) fn unpack_compound(
     if depth > 0 {
         let mut seen = HashSet::new();
         for child_id in children {
-            if seen.insert(child_id.clone())
+            if seen.insert(child_id)
                 && let Err(e) =
-                    unpack_compound(p, sheet_id, &child_id, env, at, depth - 1, joined, warnings)
+                    unpack_compound(p, sheet_id, child_id, env, at, depth - 1, joined, warnings)
             {
                 let label = p
-                    .played(&child_id)
+                    .played(child_id)
                     .map(|ck| ck.name().to_string())
                     .filter(|s| !s.is_empty())
-                    .unwrap_or(child_id);
+                    .unwrap_or_else(|| child_id.to_string());
                 warnings.push(format!(
                     "{label}: its clips weren't found, so it plays as a gap: {}",
                     e.message
@@ -1128,24 +1126,19 @@ pub(super) fn fill_contents(
 ) {
     let ids: HashSet<ClipId> = ids.iter().copied().collect();
     let mut seen = HashSet::new();
-    let pending: Vec<(String, String)> = p
+    let pending: Vec<(TimelineId, String)> = p
         .tracks(sheet_id)
         .every_clip()
         .filter(|c| ids.contains(&c.id))
         .filter_map(|c| {
             let cid = c.compound()?;
             let k = p.compound(cid)?;
-            (k.sheet.tracks.is_empty() && k.kept_otio.is_some() && seen.insert(cid.to_string()))
-                .then(|| {
-                    (
-                        cid.to_string(),
-                        p.clip_name(c).unwrap_or_else(|| c.id.to_string()),
-                    )
-                })
+            (k.sheet.tracks.is_empty() && k.kept_otio.is_some() && seen.insert(cid))
+                .then(|| (cid, p.clip_name(c).unwrap_or_else(|| c.id.to_string())))
         })
         .collect();
     for (cid, label) in pending {
-        if let Err(e) = unpack_compound(p, sheet_id, &cid, env, at, 8, joined, warnings) {
+        if let Err(e) = unpack_compound(p, sheet_id, cid, env, at, 8, joined, warnings) {
             warnings.push(format!(
                 "{label}: its clips weren't found, so it plays as a gap: {}",
                 e.message
@@ -1213,7 +1206,6 @@ pub(super) fn decompose(
     }
     let cid = p.tracks(sheet_id).at(ti).clips[ci]
         .compound()
-        .map(String::from)
         .ok_or_else(|| Error::invalid(format!("{id} isn't a compound clip")))?;
     if !import {
         for pid in ops::compound::block_of(p, sheet_id, id) {
@@ -1227,10 +1219,10 @@ pub(super) fn decompose(
             }
         }
     }
-    if p.compound(&cid)
+    if p.compound(cid)
         .is_some_and(|k| k.sheet.tracks.is_empty() && k.kept_otio.is_some())
     {
-        unpack_compound(p, sheet_id, &cid, env, at, 8, joined, warnings)?;
+        unpack_compound(p, sheet_id, cid, env, at, 8, joined, warnings)?;
     }
     let (block, made) =
         ops::compound::unnest(p, sheet_id, id, ops::compound::Lay::InPlace, warnings)?;
@@ -1401,7 +1393,7 @@ pub(super) fn import_timeline(
     let kept = p.timelines.is_empty() && p.compound_path.is_empty() && mode != ImportMode::New;
     let sheet_id = &match kept {
         true => p.keep_sheet(),
-        false => sheet_id.clone(),
+        false => *sheet_id,
     };
     if mode == ImportMode::Replace {
         for track in 0..p.tracks(sheet_id).len() {
@@ -1417,11 +1409,11 @@ pub(super) fn import_timeline(
         true => {
             ops::compound::close_all(p)?;
             let new = p.new_timeline(new_name, timeline_bin.to_string());
-            let id = SheetId::Timeline(new.id.clone());
+            let id = SheetId::Timeline(new.id);
             p.add_timeline(new);
             id
         }
-        false => sheet_id.clone(),
+        false => *sheet_id,
     };
     let empty = !p.tracks(sheet_id).has_clips();
     if empty {
@@ -1553,7 +1545,7 @@ fn wanted_media(from: &Project, t: &otio::Imported, all: bool) -> HashSet<MediaI
     let mut clips: Vec<Clip> = Vec::new();
     for c in t.clips.iter().filter(|c| c.own) {
         let mut clip = c.clip.clone();
-        let own = (c.compound.as_ref()).and_then(|k| Some(k.own.as_ref()?.id.clone()));
+        let own = (c.compound.as_ref()).and_then(|k| k.own.as_ref().map(|o| o.id));
         match own {
             Some(id) => {
                 clip.source = ClipSource::Timeline {
@@ -1811,7 +1803,7 @@ pub fn project_from_otio(
 }
 
 fn check_imported_no_cycle(p: &Project, clips: &[otio::ImportedClip]) -> Result<()> {
-    let open_ids: HashSet<String> = lookup::compound::path_ids(p).collect();
+    let open_ids: HashSet<TimelineId> = lookup::compound::path_ids(p).collect();
     let open_seq = lookup::compound::open_sequence_ids(p);
     if open_ids.is_empty() && open_seq.is_empty() {
         return Ok(());

@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
-use vidcut_project::model::{CueId, MarkerId, SheetId};
+use vidcut_project::model::{CueId, MarkerId, SheetId, TimelineId};
 
 use eframe::egui::{Modifiers, Pos2, Rect};
 use serde::Deserialize;
@@ -47,7 +47,7 @@ const TRANSITION_CENTER_PX: f32 = 6.0;
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Gesture {
     Compound {
-        compound: String,
+        compound: TimelineId,
         name: String,
         len: i64,
         nested: bool,
@@ -632,7 +632,7 @@ impl Drag {
                 sheet_id,
                 ctx,
                 (pos, self.keys),
-                (compound, *nested),
+                (*compound, *nested),
                 *len,
                 &under,
                 &hovered,
@@ -1738,7 +1738,7 @@ fn compound_preview(
     sheet_id: &SheetId,
     ctx: &Ctx,
     (pos, keys): (Pos2, Modifiers),
-    (compound, nested): (&str, bool),
+    (compound, nested): (TimelineId, bool),
     len: i64,
     under: &Option<ClipId>,
     hovered: &dyn Fn(ClipId) -> Duration,
@@ -1778,7 +1778,9 @@ fn picture_and_sound(p: &Project, source: &Value) -> bool {
     if source["video_only"] == true || source["audio_only"] == true {
         return false;
     }
-    let compound = source["compound"].as_str().or(source["timeline"].as_str());
+    let compound = (TimelineId::deserialize(&source["compound"]))
+        .or_else(|_| TimelineId::deserialize(&source["timeline"]))
+        .ok();
     match (MediaId::deserialize(&source["media"]).ok(), compound) {
         (Some(m), _) => p
             .media(m)
@@ -1875,7 +1877,7 @@ pub(crate) fn split_whole(p: &Project, media: MediaId, range: (i64, i64)) -> Opt
     })
 }
 
-pub(crate) fn compound_source(compound: &str, nested: bool) -> Value {
+pub(crate) fn compound_source(compound: TimelineId, nested: bool) -> Value {
     match nested {
         true => json!({ "timeline": compound }),
         false => json!({ "compound": compound }),
@@ -3588,9 +3590,9 @@ mod tests {
             height: 720,
             ..vidcut_project::model::TimelineSettings::of(&p.settings)
         });
-        let tl_id = tl.id.clone();
+        let tl_id = tl.id;
         p.add_timeline(tl);
-        p.open_timeline(&tl_id).unwrap();
+        p.open_timeline(tl_id).unwrap();
         let custom = media_mismatch_note(&p, &m, None, false, false).unwrap();
         assert!(custom.contains("23.976 vs 24 fps"));
         assert!(custom.contains("3840x2160 vs 1280x720"));

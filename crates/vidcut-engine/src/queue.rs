@@ -6,7 +6,7 @@ use vidcut_bridge::ProjectQueue;
 use vidcut_commands::{ExportCommand, Request};
 use vidcut_edit::ops::render;
 use vidcut_project::export::ExportParams;
-use vidcut_project::model::{Project, RenderJobId, RenderStatus};
+use vidcut_project::model::{Project, RenderJobId, RenderStatus, TimelineId};
 use vidcut_project::{Error, Result, lookup};
 
 pub(crate) struct Picked {
@@ -168,11 +168,8 @@ fn project_label(path: &Path) -> String {
         .map_or_else(|| "project".into(), |s| s.to_string_lossy().into_owned())
 }
 
-fn timeline_names(p: &Project) -> std::collections::HashMap<String, String> {
-    p.timelines
-        .iter()
-        .map(|t| (t.id.clone(), t.name.clone()))
-        .collect()
+fn timeline_names(p: &Project) -> std::collections::HashMap<TimelineId, String> {
+    p.timelines.iter().map(|t| (t.id, t.name.clone())).collect()
 }
 
 fn canonical(path: &Path) -> PathBuf {
@@ -266,7 +263,7 @@ mod tests {
         RenderJob {
             id: id.parse().unwrap(),
             name: None,
-            timeline: "t1".into(),
+            timeline: vidcut_project::model::TimelineId::new(1),
             export: serde_json::from_value(json!({ "output": out })).unwrap(),
             status: None,
         }
