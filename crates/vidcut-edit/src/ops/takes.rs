@@ -1,4 +1,4 @@
-use super::{Source, lead_sound, take_out, trim_across, trim_one};
+use super::{Source, lead_sound, take_out, trim_across_from, trim_one_from};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup;
 use vidcut_project::lookup::takes::able;
@@ -267,16 +267,34 @@ fn offsets(p: &Project, sheet_id: &SheetId, id: ClipId) -> Vec<(ClipId, i64)> {
 }
 
 fn resize(p: &mut Project, sheet_id: &SheetId, id: ClipId, len: i64, ripple: bool) -> Result<()> {
+    resize_from(p, sheet_id, id, len, ripple, &[])
+}
+
+fn resize_from(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    id: ClipId,
+    len: i64,
+    ripple: bool,
+    known: &[(ClipId, Clip)],
+) -> Result<()> {
     let prev: Vec<(ClipId, Clip)> = std::iter::once(id)
         .chain(sounds(p, sheet_id, id))
-        .filter_map(|x| p.clip(sheet_id, x).map(|c| (x, c.clip.clone())))
+        .filter_map(|x| {
+            known
+                .iter()
+                .find(|(kid, _)| *kid == x)
+                .cloned()
+                .or_else(|| p.clip(sheet_id, x).map(|c| (x, c.clip.clone())))
+        })
         .collect();
     let by = len - p.clip(sheet_id, id).map_or(len, |c| c.duration);
     if by != 0 && ripple {
-        trim_across(p, sheet_id, &[(id, Edge::Tail)], by)?;
+        trim_across_from(p, sheet_id, &[(id, Edge::Tail)], by, &prev)?;
     } else if by != 0 {
         for x in std::iter::once(id).chain(sounds(p, sheet_id, id)) {
-            trim_one(p, sheet_id, x, Edge::Tail, by, Some(false), &[])?;
+            let orig = prev.iter().find(|(pid, _)| *pid == x).map(|(_, c)| c);
+            trim_one_from(p, sheet_id, x, (Edge::Tail, by), Some(false), &[], orig)?;
         }
     }
     for (x, was) in prev {
@@ -315,9 +333,10 @@ pub fn select(p: &mut Project, sheet_id: &SheetId, id: ClipId, n: usize) -> Resu
     takes.list[takes.current - 1].source = Some(TakeSource::of(&c, takes.frames(&c)));
     takes.current = n;
     takes.out = new.source_in + new.duration;
+    let take_len = new.duration;
     let len = match takes.ripple {
-        true => new.duration,
-        false => new.duration.min(takes.length),
+        true => take_len,
+        false => take_len.min(takes.length),
     };
     let ripple = takes.ripple;
     let by = new.source_in - c.source_in;
@@ -339,7 +358,14 @@ pub fn select(p: &mut Project, sheet_id: &SheetId, id: ClipId, n: usize) -> Resu
         let (ti, ci) = locate(p, sheet_id, s)?;
         p.tracks_mut(sheet_id).clip_mut(ti, ci).renumber(&Moved(by));
     }
-    resize(p, sheet_id, id, len, ripple)
+    let mut known = Vec::new();
+    for x in std::iter::once(id).chain(offsets.iter().map(|&(s, _)| s)) {
+        if let Some(mut c) = p.clip(sheet_id, x).map(|c| c.clip.clone()) {
+            c.duration = take_len;
+            known.push((x, c));
+        }
+    }
+    resize_from(p, sheet_id, id, len, ripple, &known)
 }
 
 pub fn remove(p: &mut Project, sheet_id: &SheetId, id: ClipId, n: usize) -> Result<()> {

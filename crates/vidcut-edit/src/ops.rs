@@ -131,7 +131,8 @@ fn right_link(p: &Project, sheet_id: &SheetId, ti: usize, link: u32, t: i64) -> 
         let continues = (x.end() == t && y.start == t)
             && y.link.is_some_and(|l| l != link)
             && (&x.media(), &x.compound()) == (&y.media(), &y.compound())
-            && (y.source_pos() - x.sound_at(t as f64)).abs() <= vidcut_project::pace::TIME_EPS;
+            && (y.source_pos() - x.heard().sound_at(t as f64)).abs()
+                <= vidcut_project::pace::TIME_EPS;
         Some((at.track, y.link.filter(|_| continues)?))
     };
     (p.tracks(sheet_id).linked_at(link))
@@ -1087,7 +1088,8 @@ pub(crate) fn joined(t: TrackView<'_>, a: Timed<&Clip>, b: Timed<&Clip>) -> Opti
         r.fade_in = y.fade_in;
         r.fade_out = y.fade_out;
     }
-    if (rest.phase - b.phase).abs() <= vidcut_project::pace::TIME_EPS {
+    if (rest.source_pos() - b.source_pos()).abs() <= vidcut_project::pace::TIME_EPS {
+        rest.source_in = b.source_in;
         rest.phase = b.phase;
     }
     if rest.view() != b {
@@ -2382,34 +2384,35 @@ pub fn trim(
     ripple: Option<bool>,
 ) -> Result<()> {
     let lead = lookup::linked::leads(p, sheet_id, &[id]).remove(0);
-    trim_group(p, sheet_id, lead, (edge, delta), ripple, Vec::new())
+    trim_group_from(p, sheet_id, lead, (edge, delta), ripple, Vec::new(), None)
 }
 
-fn trim_group(
+pub(super) fn trim_group_from(
     p: &mut Project,
     sheet_id: &SheetId,
     lead: ClipId,
     (edge, delta): (Edge, i64),
     ripple: Option<bool>,
     own: Vec<Timed>,
+    was_orig: Option<&Clip>,
 ) -> Result<()> {
     let tied = linked::tied_to(p, sheet_id, lead);
     if tied.is_empty() {
-        return trim_one(p, sheet_id, lead, edge, delta, ripple, &[]);
+        return trim_one_from(p, sheet_id, lead, (edge, delta), ripple, &[], was_orig);
     }
     let (ti, ci) = locate(p, sheet_id, lead)?;
     let was = p.tracks(sheet_id).at(ti).clips.at(ci).start;
     let ripples = ripples(p, sheet_id, ti, was, ripple);
     let taken = linked::take(p, sheet_id, &tied)?;
     let rest = (taken.iter()).map(|part| (part.track, part.clip.start, part.clip.end()));
-    trim_one(
+    trim_one_from(
         p,
         sheet_id,
         lead,
-        edge,
-        delta,
+        (edge, delta),
         ripple,
         &rest.collect::<Vec<_>>(),
+        was_orig,
     )?;
     let moved = p.clip(sheet_id, lead).map_or(0, |c| c.start - was);
     let mut fitted = Vec::new();
@@ -2436,14 +2439,14 @@ fn trim_group(
     Ok(())
 }
 
-fn trim_one(
+pub(super) fn trim_one_from(
     p: &mut Project,
     sheet_id: &SheetId,
     id: ClipId,
-    edge: Edge,
-    delta: i64,
+    (edge, delta): (Edge, i64),
     ripple: Option<bool>,
     rest: &[(TrackId, i64, i64)],
+    was_orig: Option<&Clip>,
 ) -> Result<()> {
     let (ti, ci) = locate(p, sheet_id, id)?;
     let main = ti == main_index(p, sheet_id);
@@ -2460,7 +2463,7 @@ fn trim_one(
             }
         }
     }
-    check_trimmed(p, &c, &new)?;
+    check_trimmed(p, was_orig.unwrap_or(&c.clip), &new)?;
     if new.start < 0 {
         return Err(Error::invalid(format!("{id} would start before 0")));
     }
@@ -2508,7 +2511,17 @@ pub fn trim_across(
     edges: &[(ClipId, Edge)],
     by: i64,
 ) -> Result<()> {
-    ripple_across(p, sheet_id, edges, by, &[])
+    ripple_across(p, sheet_id, edges, by, &[], &[])
+}
+
+pub(super) fn trim_across_from(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    edges: &[(ClipId, Edge)],
+    by: i64,
+    known: &[(ClipId, Clip)],
+) -> Result<()> {
+    ripple_across(p, sheet_id, edges, by, &[], known)
 }
 
 fn edit_near(
@@ -2542,6 +2555,7 @@ fn ripple_across(
     edges: &[(ClipId, Edge)],
     by: i64,
     cut: &[TrackId],
+    known: &[(ClipId, Clip)],
 ) -> Result<()> {
     if by == 0 {
         return Ok(());
@@ -2619,7 +2633,10 @@ fn ripple_across(
         x => Some(x),
     });
     for (track, mut x, edge) in taken {
-        let was = x.clone();
+        let was = known
+            .iter()
+            .find(|(id, _)| *id == x.id)
+            .map_or_else(|| x.clip.clone(), |(_, c)| c.clone());
         let start = x.start;
         match edge {
             Edge::Tail => x.duration += by,
@@ -2931,7 +2948,7 @@ pub fn trim_to_across(
         }
         let edges: Vec<(ClipId, Edge)> = group.into_iter().map(|(.., id, _)| (id, edge)).collect();
         let by = if edge == Edge::Head { -delta } else { delta };
-        ripple_across(p, sheet_id, &edges, by, &cut)?;
+        ripple_across(p, sheet_id, &edges, by, &cut, &[])?;
         Ok((edge == Edge::Head).then_some(frame))
     })
 }
@@ -3178,7 +3195,9 @@ pub(super) fn plain_speed_edit(
         ..Speed::constant(speed)
     });
     if fit != Refit::Keep && speed != 0.0 && span != 0.0 {
-        n.duration = ((span / speed.abs()) + 1e-6).floor().max(1.0) as i64;
+        n.duration = ((span / speed.abs()) + vidcut_project::pace::TIME_EPS)
+            .floor()
+            .max(1.0) as i64;
     }
     Ok((n, format!("at {}%", Speed::percent(speed))))
 }
@@ -3211,10 +3230,9 @@ fn stretch_picture_keys(old: Timed<&Clip>, new: &mut Timed, speed: f64) {
     };
     let to = new.source_pos();
     let was = |k: i64| new.key_time(k) - (new.start - old.start) as f64;
-    let source = |t: f64| old.sound_at(t).min(old.sound_at(t + 1.0));
-    let shift = if speed < 0.0 { 1.0 } else { 0.0 };
     let conv = |k: i64| {
-        new.key_at(new.start as f64 + (source(was(k)) - to) / speed - shift)
+        let mid = old.sound_at(was(k) + 0.5);
+        new.key_at(new.start as f64 + (mid - to) / speed - 0.5)
             .round() as i64
     };
     let ratio = |k: i64| old.speed_at(was(k).round() as i64) / speed;
@@ -4137,34 +4155,6 @@ pub fn is_date(text: &str) -> bool {
     (1..=last).contains(&day)
 }
 
-fn exact_clip_span(c: &Clip) -> (f64, f64) {
-    let play = c.play();
-    if play.pace.map.len() == 1 {
-        let a = play.exact_pos(0.0);
-        let b = play.exact_pos(c.duration as f64);
-        return (a.min(b), a.max(b));
-    }
-    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-    for k in 0..=c.duration {
-        let x = play.exact_pos(k as f64);
-        lo = lo.min(x);
-        hi = hi.max(x);
-    }
-    (lo, hi)
-}
-
-fn clip_outside(tracks: &Tracks, media: MediaId, part: (f64, f64)) -> Option<ClipId> {
-    for c in tracks.every_clip() {
-        if c.media() == Some(media) {
-            let (lo, hi) = exact_clip_span(&c);
-            if lo < part.0 || hi > part.1 {
-                return Some(c.id);
-            }
-        }
-    }
-    None
-}
-
 fn shift_source(c: &mut Clip, (per, file_by): (vidcut_project::time::Rational, i64)) {
     let old_in = c.source_in;
     let delta = vidcut_project::pace::at_rate(file_by as f64, per);
@@ -4215,21 +4205,62 @@ pub fn set_subclip_limits(
     let (by, len, more) = (first - a, b - a, b - end);
     let rate = m.rate(p.settings.fps);
     let project = p.settings.fps;
-    let part = |fps: vidcut_project::time::Rational| {
-        let per = fps.over(rate);
-        let slack = vidcut_project::pace::TIME_EPS;
-        let exact = by as f64 * per.as_f64();
-        (-exact - slack, (len - by) as f64 * per.as_f64() + slack)
+    let clip_outside = |tracks: &Tracks, fps: vidcut_project::time::Rational| -> Option<ClipId> {
+        if m.is_still() {
+            return None;
+        }
+        let old_limit = if m.is_sound() {
+            vidcut_project::pace::at_rate((end - first) as f64, fps.over(rate))
+        } else {
+            (end - first) as f64
+        };
+        let new_limit = if m.is_sound() {
+            vidcut_project::pace::at_rate((b - a) as f64, fps.over(rate))
+        } else {
+            (b - a) as f64
+        };
+        let per = if m.is_sound() {
+            vidcut_project::time::Rational::ONE
+        } else {
+            rate.over(fps)
+        };
+        let delta = vidcut_project::pace::at_rate(by as f64, fps.over(rate));
+        let shifted = |c: &Clip| {
+            let (new_in, new_phase) =
+                vidcut_project::pace::split_source_pos(c.source_pos() + delta);
+            let old_play = vidcut_project::pace::ClipPlay::new(c.source_in, c.phase, c.pace(), per);
+            let new_play = vidcut_project::pace::ClipPlay::new(new_in, new_phase, c.pace(), per);
+            if old_play.pace.map.len() == 1 {
+                [0, c.duration - 1].into_iter().any(|k| {
+                    old_play.frame_overlaps(k, old_limit) && !new_play.frame_overlaps(k, new_limit)
+                })
+            } else {
+                (0..c.duration).any(|k| {
+                    old_play.frame_overlaps(k, old_limit) && !new_play.frame_overlaps(k, new_limit)
+                })
+            }
+        };
+        for c in tracks.every_clip() {
+            if c.media() != Some(media) {
+                continue;
+            }
+            let h = c.heard();
+            let mut audio_c = c.clip.clone();
+            audio_c.video = false;
+            if shifted(&h)
+                || (c.video && c.audio.is_some() && c.unretimed() && shifted(&audio_c.heard()))
+            {
+                return Some(c.id);
+            }
+        }
+        None
     };
-    let outside = clip_outside(p.tracks(sheet_id), media, part(p.fps()))
-        .or_else(|| {
-            (p.timelines.iter())
-                .find_map(|t| clip_outside(&t.sheet.tracks, media, part(t.sheet.fps)))
-        })
+    let outside = clip_outside(p.tracks(sheet_id), p.fps())
+        .or_else(|| (p.timelines.iter()).find_map(|t| clip_outside(&t.sheet.tracks, t.sheet.fps)))
         .or_else(|| {
             p.compounds
                 .iter()
-                .find_map(|k| clip_outside(&k.sheet.tracks, media, part(k.sheet.fps)))
+                .find_map(|k| clip_outside(&k.sheet.tracks, k.sheet.fps))
         });
     if !m.is_still()
         && let Some(c) = outside

@@ -112,7 +112,7 @@
     - A clip shorter than one frame at the new rate is removed. The command's answer and a message in the window say how many clips and transitions were removed.
     - In and Out marks stay at least one frame apart. Subtitle word times stay inside their subtitle.
     - A take that is not in use keeps its source time. A take with no frame left is removed.
-    - An end that moves past a file's or nested timeline's frames by rounding repeats its edge frame. Sound outside a file's range plays silence.
+    - An end that moves past a file's or nested timeline's frames by rounding repeats its edge frame, up to one local frame. Sound outside a file's range plays silence.
     - A dissolve that lacks spare media at the new rate gets shorter on that side.
     - Revert This Step refuses a step made before a frame rate change. It also refuses a frame rate change that later steps came after.
     - A timeline used inside another timeline keeps its place and length there.

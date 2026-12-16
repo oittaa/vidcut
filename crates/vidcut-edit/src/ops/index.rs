@@ -174,12 +174,13 @@ fn clip_row(p: &Project, sheet_id: &SheetId, t: TrackView<'_>, c: Timed<&Clip>) 
         )
     } else if let Some(m) = m {
         let h = c.heard();
-        let play = vidcut_project::pace::ClipPlay::of(p, &h);
+        let rate = m.rate(p.settings.fps);
+        let play =
+            vidcut_project::pace::ClipPlay::new(h.source_in, h.phase, h.pace(), rate.over(p.fps()));
         let limit = (!m.is_still()).then(|| p.clip_frames(m));
         let (lo, hi) = play.shown_range(h.duration, limit);
         let video = m.info.video.as_ref();
         let length = p.clip_frames(m);
-        let rate = m.rate(p.settings.fps);
         let codec = video.map(|v| v.codec_display()).unwrap_or_default();
         let resolution = (t.kind == TrackKind::Video)
             .then(|| video.map(|v| format!("{}x{}", v.width, v.height)))
@@ -198,8 +199,9 @@ fn clip_row(p: &Project, sheet_id: &SheetId, t: TrackView<'_>, c: Timed<&Clip>) 
             resolution,
         )
     } else if let Some(k) = p.clip_played(&c) {
-        let play = vidcut_project::pace::ClipPlay::of(p, &c);
-        let (lo, hi) = play.shown_range(c.duration, Some(k.frames(p).max(1)));
+        let h = c.heard();
+        let play = vidcut_project::pace::ClipPlay::of(p, &h);
+        let (lo, hi) = play.shown_range(h.duration, Some(k.frames(p).max(1)));
         let inner_fps = k.sheet().fps;
         let drop = k.sheet().counts_drop_frame();
         (

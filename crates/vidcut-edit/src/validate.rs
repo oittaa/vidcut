@@ -461,7 +461,10 @@ fn clip(
                 Some(k) => {
                     let frames = k.frames(p);
                     let play = vidcut_project::pace::ClipPlay::of(p, &c);
-                    if !play.fits_clamped(c.duration, frames as f64, p.fps()) {
+                    let audio_ok = !(c.video && c.audio.is_some() && c.unretimed())
+                        || vidcut_project::pace::ClipPlay::heard_of(p, &c)
+                            .fits_clamped(c.duration, frames as f64);
+                    if !play.fits_clamped(c.duration, frames as f64) || !audio_ok {
                         let (lo, hi) = play.shown_range(c.duration, None);
                         v.push(format!(
                             "{}: compound {cid} has frames 0..{frames}, not {lo}..{hi}",
@@ -513,7 +516,7 @@ fn lacks(p: &Project, m: &Media, c: Timed<&Clip>) -> Option<String> {
                 return Some("has no frames".into());
             }
             let play = vidcut_project::pace::ClipPlay::of(p, &c);
-            if !play.fits_clamped(c.duration, limit, fps) {
+            if !play.fits_clamped(c.duration, limit) {
                 let (lo, hi) = play.shown_range(c.duration, None);
                 let end = limit.ceil() as i64;
                 return Some(format!("has frames 0..{end}, not {lo}..{hi}"));
@@ -546,7 +549,7 @@ fn lacks(p: &Project, m: &Media, c: Timed<&Clip>) -> Option<String> {
         return Some("has no frames".into());
     }
     let play = vidcut_project::pace::ClipPlay::heard_of(p, &c);
-    (!play.fits_clamped(c.duration, limit, fps)).then(|| {
+    (!play.fits_clamped(c.duration, limit)).then(|| {
         let (s, e) = play.shown_range(c.duration, None);
         let end = limit.ceil() as i64;
         format!("has frames 0..{end}, not {s}..{e}")

@@ -109,14 +109,21 @@ fn angle_cells(p: &Project, c: Timed<&Clip>, at: i64) -> Vec<GridCell> {
             let frame = under.map(|x| {
                 let h = x.heard();
                 let play = p.clip_play_at(&h, inner_fps);
-                let f = match p.clip_media(&h).filter(|m| !m.is_still()) {
-                    Some(m) => play.media_frame(inner - h.start, p.clip_frames(m).max(1)),
+                match p.clip_media(&h).filter(|m| !m.is_still()) {
+                    Some(m) => {
+                        let f = play.media_frame(inner - h.start, p.clip_frames(m).max(1));
+                        vidcut_project::pace::at_rate(
+                            f as f64,
+                            p.fps().over(m.rate(p.settings.fps)),
+                        )
+                    }
                     None => match p.clip_played(&h) {
-                        Some(child) => play.media_frame(inner - h.start, child.frames(p).max(1)),
-                        None => play.raw_media_frame(inner - h.start).max(0),
+                        Some(child) => {
+                            play.media_frame(inner - h.start, child.frames(p).max(1)) as f64
+                        }
+                        None => play.raw_media_frame(inner - h.start).max(0) as f64,
                     },
-                };
-                f as f64
+                }
             });
             GridCell {
                 number: Some(n),

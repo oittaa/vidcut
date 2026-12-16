@@ -1015,6 +1015,9 @@ fn span_at(
 }
 
 fn shows_media(p: &Project, fps: Rational, c: Timed<&Clip>, a: i64, b: i64) -> bool {
+    if a >= b {
+        return true;
+    }
     let h = c.heard();
     let Some((_, limit)) = p.source_limit_at(&h, fps) else {
         return false;
@@ -1023,9 +1026,12 @@ fn shows_media(p: &Project, fps: Rational, c: Timed<&Clip>, a: i64, b: i64) -> b
         return (b - a) as f64 <= limit;
     }
     let play = p.clip_play_at(&h, fps);
-    [a, b - 1]
-        .into_iter()
-        .all(|t| play.frame_overlaps(t - h.start, limit))
+    if play.pace.map.len() == 1 {
+        return [a, b - 1]
+            .into_iter()
+            .all(|t| play.frame_overlaps(t - h.start, limit));
+    }
+    (a..b).all(|t| play.frame_overlaps(t - h.start, limit))
 }
 
 pub fn shorten(p: &mut Project, sheet_id: &SheetId) {

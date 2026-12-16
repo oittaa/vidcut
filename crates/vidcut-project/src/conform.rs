@@ -208,6 +208,7 @@ pub(crate) fn speed(s: &mut Speed, was_start: i64, start: i64, r: Rates) {
         }
     }
     if let Some(first) = mapped.first_mut() {
+        first.from = 0.0;
         first.ease = None;
     }
     for i in 1..mapped.len() {
@@ -216,6 +217,7 @@ pub(crate) fn speed(s: &mut Speed, was_start: i64, start: i64, r: Rates) {
         right[0].from = prev.from + (right[0].at - prev.at) as f64 * prev.speed;
     }
     s.sections = mapped.into();
+    s.effect = None;
 }
 
 pub(crate) fn fades<'a>(list: impl IntoIterator<Item = &'a mut Option<SoundFade>>, r: Rates) {
@@ -295,6 +297,9 @@ fn converted<C: BorrowMut<Clip>>(p: &Project, t: &mut Timed<C>, r: Rates) {
     }
     if let Some(s) = c.speed.as_mut() {
         speed(s, was_start, start, r);
+        if s.sections.len() == 1 && (s.sections[0].speed - 1.0).abs() <= TIME_EPS {
+            c.speed = None;
+        }
     }
     (*at, c.duration) = (start, end - start);
     if let Some(mut takes_val) = c.takes.take() {

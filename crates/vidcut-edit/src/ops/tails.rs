@@ -5,7 +5,7 @@ use super::linked::Taken;
 use super::repace::in_media;
 use super::{
     clear_range, edit_near, follow, gap_after, layers, linked, place, ripples, split_at, subtitles,
-    trim_group,
+    trim_group_from,
 };
 use vidcut_project::error::Result;
 use vidcut_project::lookup;
@@ -17,6 +17,7 @@ pub(super) struct Tail {
     pub by: i64,
     pub gap: i64,
     pub own: Vec<Timed>,
+    pub was: Option<Clip>,
 }
 
 impl Tail {
@@ -30,7 +31,13 @@ impl Tail {
                 own.extend((form.duration < c.duration + by).then_some(form));
             }
         }
-        Self { id, by, gap, own }
+        Self {
+            id,
+            by,
+            gap,
+            own,
+            was: None,
+        }
     }
 }
 
@@ -39,11 +46,17 @@ struct Grown {
     by: i64,
 }
 
-fn longer(p: &Project, sheet_id: &SheetId, (ti, ci): (usize, usize), by: i64) -> Result<i64> {
+fn longer(
+    p: &Project,
+    sheet_id: &SheetId,
+    (ti, ci): (usize, usize),
+    by: i64,
+    was_orig: Option<&Clip>,
+) -> Result<i64> {
     let was = p.tracks(sheet_id).at(ti).clips.at(ci);
     let mut c = was.cloned();
     c.duration += by;
-    check_trimmed(p, was.clip, &c)?;
+    check_trimmed(p, was_orig.unwrap_or(was.clip), &c)?;
     Ok(c.duration)
 }
 
@@ -176,9 +189,16 @@ pub(super) fn trim_tails(
         trim_main(p, sheet_id, main_index(p, sheet_id), below)?;
     }
     for id in held {
-        for Tail { id, by, gap, own } in sized(p, vec![id])? {
+        for Tail {
+            id,
+            by,
+            gap,
+            own,
+            was,
+        } in sized(p, vec![id])?
+        {
             if by != 0 || !own.is_empty() {
-                trim_group(p, sheet_id, id, (Edge::Tail, by), ripple, own)?;
+                trim_group_from(p, sheet_id, id, (Edge::Tail, by), ripple, own, was.as_ref())?;
             }
             if gap > 0 {
                 gap_after(p, sheet_id, id, gap, ripple)?;
@@ -193,14 +213,17 @@ fn trim_main(p: &mut Project, sheet_id: &SheetId, main: usize, mut tails: Vec<Ta
     let mut moves = Vec::new();
     let mut grown = Vec::new();
     let own = take_own(p, sheet_id, &mut tails)?;
-    for Tail { id, by, gap, .. } in tails {
+    for Tail {
+        id, by, gap, was, ..
+    } in tails
+    {
         let (ti, ci) = locate(p, sheet_id, id)?;
         let end = p.tracks(sheet_id).at(ti).clips.at(ci).end();
         moves.push((end, if end < last { by + gap } else { by }));
-        let duration = longer(p, sheet_id, (ti, ci), by)?;
+        let duration = longer(p, sheet_id, (ti, ci), by, was.as_ref())?;
         for (other, _) in linked::tied_to(p, sheet_id, id) {
             let (oti, oci) = locate(p, sheet_id, other)?;
-            let duration = longer(p, sheet_id, (oti, oci), by)?;
+            let duration = longer(p, sheet_id, (oti, oci), by, None)?;
             match by > 0 {
                 true => grown.push(Grown { id: other, by }),
                 false => p.tracks_mut(sheet_id).clip_mut(oti, oci).duration = duration,
@@ -232,17 +255,20 @@ fn trim_free(p: &mut Project, sheet_id: &SheetId, mut tails: Vec<Tail>) -> Resul
         }
     }
     let own = take_own(p, sheet_id, &mut tails)?;
-    for Tail { id, by, gap, .. } in tails {
+    for Tail {
+        id, by, gap, was, ..
+    } in tails
+    {
         let (ti, ci) = locate(p, sheet_id, id)?;
         let end = p.tracks(sheet_id).at(ti).clips.at(ci).end();
         trims.entry(ti).or_default().push((end, by));
         gaps.entry(ti).or_default().push((end, gap));
         moves.entry(ti).or_default().push((end, by + gap));
-        let duration = longer(p, sheet_id, (ti, ci), by)?;
+        let duration = longer(p, sheet_id, (ti, ci), by, was.as_ref())?;
         for (other, _) in linked::tied_to(p, sheet_id, id) {
             let (oti, oci) = locate(p, sheet_id, other)?;
             let end = p.tracks(sheet_id).at(oti).clips.at(oci).end();
-            let duration = longer(p, sheet_id, (oti, oci), by)?;
+            let duration = longer(p, sheet_id, (oti, oci), by, None)?;
             trims.entry(oti).or_default().push((end, by));
             moves.entry(oti).or_default().push((end, by));
             p.tracks_mut(sheet_id).clip_mut(oti, oci).duration = duration;
@@ -394,8 +420,12 @@ pub(super) fn tails_across(
     let mut away = Vec::new();
     for mut part in linked::take(p, sheet_id, &ids)? {
         let end = part.clip.end();
-        let was = part.clip.clip.clone();
         let tail = active.iter().find(|t| t.id == part.lead).expect("taken");
+        let was = if part.clip.id == tail.id {
+            tail.was.clone().unwrap_or_else(|| part.clip.clip.clone())
+        } else {
+            part.clip.clip.clone()
+        };
         match tail.own.iter().find(|form| form.id == part.clip.id) {
             Some(form) => part.clip.clone_from(form),
             None => part.clip.duration += tail.by,

@@ -44,7 +44,8 @@ pub(super) fn repace(
         };
         let mut form = own.remove(at);
         let (ti, ci) = locate(p, sheet_id, id)?;
-        let was = p.tracks(sheet_id).at(ti).clips.at(ci).duration;
+        let orig = p.tracks(sheet_id).at(ti).clips.at(ci).clip.clone();
+        let was = orig.duration;
         let by = std::mem::replace(&mut form.duration, was) - was;
         p.tracks_mut(sheet_id).clip_mut(ti, ci).set(form);
         Ok(Some(Tail {
@@ -52,6 +53,7 @@ pub(super) fn repace(
             by,
             gap: 0,
             own,
+            was: Some(orig),
         }))
     };
     let ripples = matches!(fit, Refit::Ripple | Refit::RippleAcross);

@@ -2287,7 +2287,7 @@ impl Project {
     pub fn frames_of(&self, media: &Media, fps: Rational) -> i64 {
         let secs = clip_secs(media);
         if media.is_sound() {
-            return crate::pace::started_frames(secs * fps.as_f64()).max(frames_at(secs, fps));
+            return crate::pace::started_frames(secs * fps.as_f64());
         }
         let rate = media.rate(self.settings.fps);
         if fps == rate {
@@ -2295,7 +2295,6 @@ impl Project {
         }
         let count = self.clip_frames(media) as f64;
         crate::pace::started_frames(crate::pace::at_rate(count, fps.over(rate)))
-            .max(frames_at(secs, fps))
     }
 
     pub fn whole_clip_frames(&self, media: &Media) -> i64 {
@@ -2429,25 +2428,24 @@ impl Project {
         let per_frame = rate
             .filter(|f| f.num() > 0 && *f != fps)
             .map_or(Rational::ONE, |f| f.over(fps));
-        crate::pace::ClipPlay::new(c.source_in, c.phase, c.pace(), per_frame)
+        let pace = if !c.video && c.audio.is_some() && c.unretimed() {
+            crate::pace::Pace::default()
+        } else {
+            c.pace()
+        };
+        crate::pace::ClipPlay::new(c.source_in, c.phase, pace, per_frame)
     }
 
     pub fn clip_room(&self, c: &Clip, tail: bool, fps: Rational) -> Option<i64> {
-        let (rate, limit) = self.source_limit_at(c, fps)?;
+        let (_, limit) = self.source_limit_at(c, fps)?;
         if self.clip_media(c).is_some_and(Media::is_still) {
             let (lo, hi) = c.shown();
             return Some((frames_at(STILL_LIMIT_SECS, fps) - (hi - lo)).max(0));
         }
-        let mut play = self.clip_play_at(c, fps);
-        if !c.video && c.audio.is_some() && c.unretimed() {
-            play = crate::pace::ClipPlay::new(
-                c.source_in,
-                c.phase,
-                crate::pace::Pace::default(),
-                rate.over(fps),
-            );
-        }
-        Some(play.room(c.duration, tail, limit, i64::MAX / 4))
+        Some(
+            self.clip_play_at(c, fps)
+                .room(c.duration, tail, limit, i64::MAX / 4),
+        )
     }
 
     pub fn media_range(&self, media: &Media, c: &Clip) -> Range<i64> {
@@ -2460,7 +2458,6 @@ impl Project {
             frames_at(STILL_LIMIT_SECS, fps)
         } else {
             crate::pace::started_frames(crate::pace::at_rate(limit, fps.over(rate)) - c.phase)
-                .max(frames_at(clip_secs(media), fps))
         };
         if !media.is_still() {
             return 0..frames;

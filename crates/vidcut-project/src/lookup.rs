@@ -281,7 +281,7 @@ pub fn check_pasted(p: &Project, c: &Clip) -> Result<()> {
             return Err(Error::invalid(format!("{} has no frames", k.name())));
         }
         let play = crate::pace::ClipPlay::of(p, c);
-        if !play.fits_clamped(c.duration, frames as f64, p.fps()) {
+        if !play.fits_clamped(c.duration, frames as f64) {
             let (lo, hi) = play.shown_range(c.duration, None);
             return Err(Error::invalid(format!(
                 "{} would need frames {lo}..{hi} of its compound, which has 0..{frames}",
@@ -311,7 +311,7 @@ pub fn check_pasted(p: &Project, c: &Clip) -> Result<()> {
     }
     let have_end = limit.ceil() as i64;
     let play = crate::pace::ClipPlay::of(p, c);
-    if !play.fits_clamped(c.duration, limit, fps) {
+    if !play.fits_clamped(c.duration, limit) {
         let (lo, hi) = play.shown_range(c.duration, None);
         return Err(Error::invalid(format!(
             "{} would need source frames {lo}..{hi}, but {} has 0..{have_end}",
@@ -320,7 +320,7 @@ pub fn check_pasted(p: &Project, c: &Clip) -> Result<()> {
     }
     if c.audio.is_some() {
         let audio_play = crate::pace::ClipPlay::heard_of(p, c);
-        if !audio_play.fits_clamped(c.duration, limit, fps) {
+        if !audio_play.fits_clamped(c.duration, limit) {
             let (s, e) = audio_play.shown_range(c.duration, None);
             return Err(Error::invalid(format!(
                 "{}'s audio would need source frames {s}..{e}, but {} has 0..{have_end}",

@@ -132,7 +132,7 @@ pub(crate) fn window(
     let rate = fps.as_f64();
     let (mut probe, mut start) = (pos, pos);
     for i in 0..64 {
-        if probe <= 0 {
+        if probe < 0 {
             break;
         }
         let Some(key) = frames.keyframe_time(&at(piece, probe, 1))? else {

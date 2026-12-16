@@ -473,7 +473,7 @@ Checked by:
 ### Design
 
 - **One source position (`ClipPlay` in `vidcut-project`):** Every clip starts at exact `source_in + phase` at timeline offset `0`. Backward clips anchor at their right edge (`source_in = N`, not `N - 1`). Sub-zero rounded starts use `source_in = -1` with `phase` in `0..1`.
-- **One continuous walk (`Pace::walk`):** Speed sections measure change from `0` at `u = 0`. A single tolerance `TIME_EPS = 1e-7` replaces `FRAME_SLACK`, `grid_slack` and `1e-6`.
+- **One continuous walk (`Pace::walk`):** Speed sections measure change from `0` at `u = 0`. A single tolerance `TIME_EPS = 1e-7` replaces `FRAME_SLACK`, `grid_slack` and the old `1e-6` frame tolerances.
 - **Picture frames and edge clamping:** Frame `k` sweeps `walk(k)` to `walk(k + 1)` and samples the lower edge. Media indices clamp to `0..count`, preventing 1–2 frame black gaps.
 - **Sound samples:** `ClipPlay::sample_at` uses the exact same anchor and `Pace::walk` as picture. Sound outside `0..file_samples` emits `AudioPiece::Silence` with offset fades and keyframes.
 - **Rate changes (`conform.rs`):** Every clip keeps `S_new(T) = S_old(T)` using exact source position, linked or not. Multi-section ramps convert section `at` and `skip` together and recompute continuous `from`.

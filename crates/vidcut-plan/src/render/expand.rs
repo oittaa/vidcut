@@ -649,11 +649,19 @@ pub(super) fn expanded(p: &Project, sheet_id: &SheetId) -> Option<(Project, With
                 placed.push(chains);
             }
         }
-        for (track, inner) in tracks.iter_mut().zip(&placed) {
-            unique_track_clip_ids(track, inner, || out.alloc_clip_id());
+        let mut next_tracks = Vec::with_capacity(tracks.len());
+        let mut next_placed = Vec::with_capacity(placed.len());
+        for (mut track, mut inner) in tracks.into_iter().zip(placed) {
+            let extra = split_duplicate_track_clips(&mut track, &mut inner, || out.alloc_clip_id());
+            next_tracks.push(track);
+            next_placed.push(inner);
+            if let Some((extra_track, extra_inner)) = extra {
+                next_tracks.push(extra_track);
+                next_placed.push(extra_inner);
+            }
         }
-        *out.tracks_mut(sheet_id) = tracks.into();
-        within = placed;
+        *out.tracks_mut(sheet_id) = next_tracks.into();
+        within = next_placed;
     }
     Some((out, within))
 }
@@ -664,14 +672,17 @@ struct Layout {
     held: bool,
 }
 
-fn unique_track_clip_ids(track: &mut Track, inner: &Inner, mut fresh: impl FnMut() -> ClipId) {
+fn split_duplicate_track_clips(
+    track: &mut Track,
+    inner: &mut Inner,
+    mut fresh: impl FnMut() -> ClipId,
+) -> Option<(Track, Inner)> {
     let mut seen = HashSet::new();
     if track.clips.iter().all(|c| seen.insert(c.id)) {
-        return;
+        return None;
     }
-    let mut clips = track.clips.to_vec();
     let mut keep = HashMap::<ClipId, usize>::new();
-    for (i, c) in clips.iter().enumerate() {
+    for (i, c) in track.clips.iter().enumerate() {
         let held = inner.nests[i].run.is_some_and(|r| r.held);
         keep.entry(c.id)
             .and_modify(|prev| {
@@ -681,12 +692,32 @@ fn unique_track_clip_ids(track: &mut Track, inner: &Inner, mut fresh: impl FnMut
             })
             .or_insert(i);
     }
-    for (i, c) in clips.iter_mut().enumerate() {
-        if keep.get(&c.id).copied() != Some(i) {
+    let (mut kept_clips, mut kept_nests) = (Vec::new(), Vec::new());
+    let (mut extra_clips, mut extra_nests) = (Vec::new(), Vec::new());
+    let clips = track.clips.to_vec();
+    let nests = std::mem::take(&mut inner.nests);
+    for (i, (mut c, nest)) in clips.into_iter().zip(nests).enumerate() {
+        if keep.get(&c.id).copied() == Some(i) {
+            kept_clips.push(c);
+            kept_nests.push(nest);
+        } else {
             c.id = fresh();
+            extra_clips.push(c);
+            extra_nests.push(nest);
         }
     }
-    track.clips = clips.into();
+    let mut sibling = track.clone();
+    sibling.clips = extra_clips.into();
+    sibling.layers = Default::default();
+    sibling.transitions = Transitions::default();
+    track.clips = kept_clips.into();
+    inner.nests = kept_nests;
+    let sibling_inner = Inner {
+        nests: extra_nests,
+        shown: inner.shown,
+        laid: inner.laid,
+    };
+    Some((sibling, sibling_inner))
 }
 
 fn inner_layout(
@@ -992,57 +1023,4 @@ pub(super) fn placed_of(
         .chain(crossed.iter().cloned())
         .chain(outer)
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use vidcut_project::model::{ClipSource, MediaId, Settings};
-    use vidcut_project::nesting::Run;
-
-    #[test]
-    fn unique_track_clip_ids_keeps_live_id_and_renames_held_duplicate() {
-        let mut inner = Track::new(vidcut_project::model::TrackId::new(1), TrackKind::Video);
-        let mut hold = Clip::new(ClipId::new(10), ClipSource::Media(MediaId::new(1)));
-        hold.duration = 2;
-        let mut live = Clip::new(ClipId::new(10), ClipSource::Media(MediaId::new(1)));
-        live.duration = 10;
-        inner.clips = vec![
-            Timed {
-                start: 0,
-                clip: hold,
-            },
-            Timed {
-                start: 2,
-                clip: live,
-            },
-        ]
-        .into();
-        let w = Inner {
-            nests: vec![
-                Nest {
-                    run: Some(Run {
-                        at: 0,
-                        of: 10,
-                        held: true,
-                    }),
-                    ..Nest::default()
-                },
-                Nest {
-                    run: Some(Run {
-                        at: 0,
-                        of: 10,
-                        held: false,
-                    }),
-                    ..Nest::default()
-                },
-            ],
-            shown: EVERY_FRAME,
-            laid: Laid::default(),
-        };
-        let mut p = Project::new(Settings::default());
-        unique_track_clip_ids(&mut inner, &w, || p.alloc_clip_id());
-        assert_ne!(inner.clips[0].id, ClipId::new(10));
-        assert_eq!(inner.clips[1].id, ClipId::new(10));
-    }
 }

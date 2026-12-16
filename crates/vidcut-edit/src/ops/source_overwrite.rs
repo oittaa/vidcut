@@ -97,7 +97,7 @@ fn lag(l: Lining<'_>, c: model::Timed<&Clip>) -> f64 {
     c.start as f64 - exact_start(l, c).unwrap_or(0.0)
 }
 
-const SLACK: f64 = 1e-6;
+const SLACK: f64 = vidcut_project::pace::TIME_EPS;
 
 fn place(l: Lining<'_>, m: &Media) -> Option<f64> {
     match l.group {

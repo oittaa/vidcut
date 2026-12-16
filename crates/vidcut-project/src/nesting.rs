@@ -276,14 +276,10 @@ pub fn seen_at(
                 effect: None,
             };
             y.speed = Some(freeze_speed);
-            if hold.is_some() {
-                let mut tmp = c.cloned();
-                tmp.speed = Some(crate::model::Speed::constant(0.0));
-                tmp.duration = c.duration;
-                paced_keys(&mut y, &tmp, k0, first_key);
-            } else {
-                paced_keys(&mut y, &c, k0, first_key);
-            }
+            let mut tmp = c.cloned();
+            tmp.speed = Some(crate::model::Speed::constant(0.0));
+            tmp.duration = c.duration;
+            paced_keys(&mut y, &tmp, k0, first_key);
             let run = Run {
                 at: walked,
                 of: x_dur_host,
@@ -327,9 +323,14 @@ pub fn seen_at(
                     held: true,
                 }
             } else {
+                let walked_run = if speed < 0.0 {
+                    at_rate((play.raw_media_frame(k0) - x.start) as f64, to_host).round() as i64
+                } else {
+                    walked
+                };
                 let of = (x_dur_host as f64 / speed).round() as i64;
                 Run {
-                    at: (walked as f64 / speed).round() as i64 - y.start,
+                    at: (walked_run as f64 / speed).round() as i64 - y.start,
                     of: if of == 0 { speed.signum() as i64 } else { of },
                     held: false,
                 }
@@ -355,7 +356,11 @@ impl Run {
     }
 
     pub fn top(&self, k: i64, picture: f64, (lift, travel): (f64, f64)) -> f64 {
-        let t = ((self.at + k) as f64 + 1.0) / self.of.max(1) as f64;
+        let (at, of) = match self.of < 0 {
+            true => (-(self.at + k), -self.of),
+            false => (self.at + k, self.of.max(1)),
+        };
+        let t = (at as f64 + 1.0) / of as f64;
         picture + lift - t * travel
     }
 

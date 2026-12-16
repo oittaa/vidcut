@@ -38,7 +38,6 @@ impl Default for Pace {
 }
 
 pub const TIME_EPS: f64 = 1e-7;
-pub const OVERHANG_SECS: f64 = 0.15;
 
 pub fn split_source_pos(exact: f64) -> (i64, f64) {
     if !exact.is_finite() {
@@ -268,16 +267,7 @@ impl ClipPlay {
     }
 
     pub fn of(p: &Project, c: &Clip) -> Self {
-        let fps = p.fps();
-        let source_fps = p
-            .clip_media(c)
-            .filter(|m| !m.is_still() && !m.is_sound())
-            .map(|m| m.rate(p.settings.fps))
-            .or_else(|| p.clip_played(c).map(|k| k.sheet().fps))
-            .or_else(|| c.picture.as_ref().and_then(|pic| pic.rate))
-            .filter(|f| f.num() > 0 && *f != fps);
-        let per_frame = source_fps.map_or(Rational::ONE, |f| f.over(fps));
-        Self::new(c.source_in, c.phase, c.pace(), per_frame)
+        p.clip_play_at(c, p.fps())
     }
 
     pub fn heard_of(p: &Project, c: &Clip) -> Self {
@@ -349,32 +339,44 @@ impl ClipPlay {
         (0..duration).all(|k| self.frame_overlaps(k, limit))
     }
 
-    pub fn fits_clamped(&self, duration: i64, limit: f64, fps: Rational) -> bool {
+    pub fn fits_clamped(&self, duration: i64, limit: f64) -> bool {
         if duration <= 0 {
             return true;
         }
         if limit <= TIME_EPS {
             return false;
         }
-        let max_speed = (self.pace.map.iter())
-            .map(|s| s.speed.abs())
-            .fold(1.0_f64, f64::max);
-        let per = self.per_frame.as_f64().abs().max(TIME_EPS);
-        let step = max_speed * per;
-        let media_fps = (self.per_frame.as_f64() * fps.as_f64()).abs();
-        let margin = (OVERHANG_SECS * media_fps * max_speed)
-            .max(2.0 * step)
-            .max(2.0);
-        let ok = |k: i64| {
-            let a = self.exact_media_pos(k as f64);
-            let b = self.exact_media_pos((k + 1) as f64);
+        let per = self.per_frame.as_f64().abs();
+        let (mut span_lo, mut span_hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        let mut check = |k: i64| {
+            let p0 = self.exact_pos(k as f64);
+            let p1 = self.exact_pos((k + 1) as f64);
+            let speed_k = (p1 - p0).abs();
+            let a = at_rate(p0, self.per_frame);
+            let b = at_rate(p1, self.per_frame);
             let (lo, hi) = (a.min(b), a.max(b));
-            lo >= -margin - TIME_EPS && hi <= limit + margin + TIME_EPS
+            span_lo = span_lo.min(lo);
+            span_hi = span_hi.max(hi);
+            if (hi - lo).abs() <= TIME_EPS {
+                lo > -per.min(1.0) + TIME_EPS && lo <= limit + TIME_EPS
+            } else {
+                let margin = (hi - lo).max(speed_k);
+                hi > -margin + TIME_EPS && lo < limit + margin - TIME_EPS
+            }
         };
-        if self.pace.map.len() == 1 {
-            return ok(0) && ok(duration - 1);
+        let bounded = if self.pace.map.len() == 1 {
+            check(0) && check(duration - 1)
+        } else {
+            (0..duration).all(&mut check)
+        };
+        if !bounded {
+            return false;
         }
-        (0..duration).all(ok)
+        if (span_hi - span_lo).abs() <= TIME_EPS {
+            span_lo > -per.min(1.0) + TIME_EPS && span_lo < limit - TIME_EPS
+        } else {
+            span_hi > TIME_EPS && span_lo < limit - TIME_EPS
+        }
     }
 
     pub fn room(&self, duration: i64, tail: bool, limit: f64, max_step: i64) -> i64 {
@@ -413,12 +415,11 @@ impl ClipPlay {
             return count;
         }
         let eff = edge * self.per_frame.as_f64();
+        if !self.frame_overlaps(step_at(count), limit) {
+            return count;
+        }
         if eff == 0.0 {
-            return if self.frame_overlaps(step_at(count), limit) {
-                max_step
-            } else {
-                count
-            };
+            return max_step;
         }
         let anchor = if tail { duration + count } else { -count };
         let pos0 = self.exact_media_pos(anchor as f64);

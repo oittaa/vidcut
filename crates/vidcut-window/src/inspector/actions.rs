@@ -231,7 +231,7 @@ impl Workspace {
             }
             let (from, frames) = c.shown;
             let length = length.unwrap_or(if ripple && to != 0.0 && from != 0.0 && !c.ramped {
-                ((frames as f64 * from.abs() / to.abs()) + 1e-6)
+                ((frames as f64 * from.abs() / to.abs()) + vidcut_project::pace::TIME_EPS)
                     .floor()
                     .max(1.0) as i64
             } else {

@@ -98,7 +98,8 @@ fn file_source(p: &Project, c: Timed<&Clip>, m: &Media, fps: Rational, at: i64) 
 
 fn compound_source(p: &Project, c: Timed<&Clip>, k: Played<'_>, at: i64) -> Source {
     let end = k.frames(p).max(1);
-    let play = ClipPlay::new(c.source_in, c.phase, c.pace(), k.sheet().fps.over(p.fps()));
+    let h = c.heard();
+    let play = ClipPlay::new(h.source_in, h.phase, h.pace(), k.sheet().fps.over(p.fps()));
     let (lo, hi) = play.shown_range(c.duration, Some(end));
     let mark_in = lo.clamp(0, end - 1);
     let mark_out = hi.clamp(mark_in + 1, end);
@@ -127,7 +128,8 @@ fn source_in(p: &Project, c: Timed<&Clip>, fps: Rational, at: i64, depth: usize)
     if depth > p.compounds.len() + p.timelines.len() {
         return Err(Error::invalid(format!("{} plays no file", c.id)));
     }
-    let play = ClipPlay::new(c.source_in, c.phase, c.pace(), k.sheet().fps.over(fps));
+    let h = c.heard();
+    let play = ClipPlay::new(h.source_in, h.phase, h.pace(), k.sheet().fps.over(fps));
     let inner = play.media_frame(at - c.start, k.frames(p).max(1));
     let tracks =
         (k.contents().tracks.iter()).filter(|t| vidcut_project::nesting::plays_track(k, &c, *t));

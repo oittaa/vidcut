@@ -164,11 +164,11 @@ pub(super) fn on_grid(exact: f64, den: i64) -> (i64, f64) {
 }
 
 pub(super) fn exact_parts(exact: f64, den: i64) -> (i64, f64) {
-    const FINE: i64 = 1_000_000;
     let (whole, rest) = on_grid(exact, den);
-    match (whole as f64 + rest - exact).abs() * (FINE as f64) < 1.0 {
-        true => (whole, rest),
-        false => on_grid(exact, FINE),
+    if (whole as f64 + rest - exact).abs() <= vidcut_project::pace::TIME_EPS {
+        (whole, rest)
+    } else {
+        vidcut_project::pace::split_source_pos(exact)
     }
 }
 
@@ -781,9 +781,15 @@ fn fit_media(
         }
         let whole = clip.duration;
         let play = vidcut_project::pace::ClipPlay::heard_of(p, clip);
-        let d = reach(whole, |d| d < 1 || play.frame_overlaps(d - 1, limit));
+        let d = if play.pace.map.len() == 1 {
+            reach(whole, |d| d < 1 || play.frame_overlaps(d - 1, limit))
+        } else {
+            (0..whole)
+                .find(|&k| !play.frame_overlaps(k, limit))
+                .unwrap_or(whole)
+        };
         if d < whole {
-            let side = match play.frame_pos(whole - 1) < 0.0 {
+            let side = match play.frame_pos(d) < 0.0 {
                 true => "before the start",
                 false => "past the end",
             };

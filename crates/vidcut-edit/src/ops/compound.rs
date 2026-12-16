@@ -550,7 +550,7 @@ fn pieces(block: Timed<&Clip>) -> Vec<Timed> {
     }
 }
 
-fn shown(row: Clips<'_>, parts: &[Timed], inner_frames: i64) -> Vec<Timed> {
+fn shown(row: Clips<'_>, parts: &[Timed], inner_frames: i64) -> Vec<(Timed, bool)> {
     let inside = row.iter().flat_map(|x| {
         let on = parts.iter().map(move |part| {
             vidcut_project::nesting::inside_at(
@@ -561,7 +561,7 @@ fn shown(row: Clips<'_>, parts: &[Timed], inner_frames: i64) -> Vec<Timed> {
                 inner_frames,
             )
         });
-        on.flatten().map(|(y, _)| y)
+        on.flatten().map(|(y, run)| (y, run.held))
     });
     inside.collect()
 }
@@ -600,27 +600,39 @@ fn put_back(
     all_renamed: &mut HashMap<ClipId, ClipId>,
 ) {
     let mut renamed = HashMap::new();
+    let mut renamed_held = HashMap::new();
     let fresh = (parts.first().and_then(|c| c.compound()))
         .is_some_and(|id| vidcut_project::nesting::is_nested(p, id));
-    let rows: Vec<Vec<Timed>> = inner
+    let rows: Vec<Vec<(Timed, bool)>> = inner
         .rows()
         .map(|row| shown(row, parts, inner_frames))
         .collect();
     if lay == Lay::OnEdit {
-        for y in rows.iter().flatten() {
+        for (y, _) in rows.iter().flatten() {
             clear_range(p, sheet_id, ti, y.start, y.end());
         }
     }
     let mut at = 0;
     for (layer, clips) in rows.into_iter().enumerate() {
         if layer > 0 && !clips.is_empty() {
-            at = row_over(p, sheet_id, ti, at, &clips);
+            at = row_over(
+                p,
+                sheet_id,
+                ti,
+                at,
+                &clips.iter().map(|(y, _)| y.clone()).collect::<Vec<_>>(),
+            );
         }
-        for mut y in clips {
+        for (mut y, held) in clips {
             if fresh || p.any_clip(sheet_id, y.id).is_some() {
+                let orig = y.id;
                 let id = p.alloc_clip_id();
-                renamed.insert(y.id, id);
-                all_renamed.insert(y.id, id);
+                if !renamed.contains_key(&orig) || (renamed_held.get(&orig) == Some(&true) && !held)
+                {
+                    renamed.insert(orig, id);
+                    renamed_held.insert(orig, held);
+                    all_renamed.insert(orig, id);
+                }
                 y.id = id;
             }
             for k in &mut y.markers {
@@ -754,11 +766,11 @@ fn spread(
     inner_tracks: &BTreeMap<String, Option<String>>,
 ) -> Result<Vec<ClipId>> {
     let cid = block.compound().expect("a compound clip");
-    let inner_frames = p.compound_frames(p.played(cid).expect("compound exists"));
     let mut k = p.played(cid).expect("compound exists").owned(p);
     if let Some(r) = vidcut_project::conform::Rates::new(k.sheet.fps, p.fps()) {
         vidcut_project::conform::content(p, &mut k.sheet.tracks, r);
     }
+    let inner_frames = k.sheet.tracks.iter().map(|t| t.end()).max().unwrap_or(0);
     let mut links = linked::Relink::new(p, sheet_id);
     let mut made = Vec::new();
     let mut all_renamed = HashMap::new();
@@ -1127,13 +1139,22 @@ pub fn restore_copied(
                         c.id
                     )));
                 }
+                let h = c.heard();
                 let play = vidcut_project::pace::ClipPlay::new(
-                    c.source_in,
-                    c.phase,
-                    c.pace(),
+                    h.source_in,
+                    h.phase,
+                    h.pace(),
                     child.sheet().fps.over(fps),
                 );
-                if !play.fits_clamped(c.duration, frames as f64, fps) {
+                let audio_ok = !(c.video && c.audio.is_some() && c.unretimed())
+                    || vidcut_project::pace::ClipPlay::new(
+                        c.source_in,
+                        c.phase,
+                        vidcut_project::pace::Pace::default(),
+                        child.sheet().fps.over(fps),
+                    )
+                    .fits_clamped(c.duration, frames as f64);
+                if !play.fits_clamped(c.duration, frames as f64) || !audio_ok {
                     let (lo, hi) = play.shown_range(c.duration, None);
                     return Err(Error::invalid(format!(
                         "{}: compound {cid} has frames 0..{frames}, not {lo}..{hi}",
@@ -1152,7 +1173,7 @@ pub fn restore_copied(
                     let have_end = limit.ceil() as i64;
                     let h = c.heard();
                     let play = p.clip_play_at(&h, fps);
-                    if !play.fits_clamped(h.duration, limit, fps) {
+                    if !play.fits_clamped(h.duration, limit) {
                         let (lo, hi) = play.shown_range(h.duration, None);
                         return Err(Error::invalid(format!(
                             "{}: {} has frames 0..{have_end}, not {lo}..{hi}",
