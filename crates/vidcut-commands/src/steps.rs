@@ -373,7 +373,7 @@ pub fn groups(line: &[Shared<Step>]) -> Vec<Group> {
 }
 
 pub fn places(before: &Project, sheet_id: &SheetId, after: &Project) -> (Vec<ClipId>, Vec<Span>) {
-    if before.sheet_key() != after.sheet_key() {
+    if before.sheet_key() != after.sheet_key() || before.open_sheet() != *sheet_id {
         return (Vec::new(), Vec::new());
     }
     let mut clips = Vec::new();

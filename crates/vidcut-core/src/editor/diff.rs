@@ -1115,7 +1115,7 @@ pub(super) fn diff(before: &Project, sheet_id: &SheetId, after: &Project) -> Cha
         }
         m
     }
-    let same = before.sheet_key() == after.sheet_key();
+    let same = before.sheet_key() == after.sheet_key() && before.open_sheet() == *sheet_id;
     let edited = match same {
         true => after.tracks(sheet_id).edited(before.tracks(sheet_id)),
         false => Vec::new(),
