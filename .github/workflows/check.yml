@@ -99,10 +99,10 @@ jobs:
       - name: Install FFmpeg
         run: |
           set -euo pipefail
-          base=https://github.com/BtbN/FFmpeg-Builds/releases/download/latest
+          base=https://github.com/BtbN/FFmpeg-Builds/releases/latest/download
           curl -fsSL -o checksums.sha256 "$base/checksums.sha256"
-          # Such as ffmpeg-n9.0-latest-win64-gpl-shared-9.0.zip.
-          zip=$(grep -oE 'ffmpeg-n[0-9]+\.[0-9]+-latest-win64-gpl-shared-[0-9.]+\.zip' checksums.sha256 | sort -V | tail -1)
+          # Such as ffmpeg-n9.1-53-gc00b149001-win64-gpl-shared-9.1.zip.
+          zip=$(grep -oE 'ffmpeg-n[0-9][^ ]*-win64-gpl-shared-[0-9.]+\.zip' checksums.sha256 | sort -V | tail -1)
           curl -fsSL -o "$zip" "$base/$zip"
           grep "  ${zip}\$" checksums.sha256 | sha256sum -c -
           "/c/Windows/System32/tar.exe" -xf "$zip" -C "$(cygpath -w "$RUNNER_TEMP")"
