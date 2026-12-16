@@ -1616,7 +1616,7 @@ fn sync_tracks(
     }
     for e in new.edited(old) {
         match (e.was, e.now) {
-            (Some(was), Some(now)) if was.clip.clip == now.clip.clip => {
+            (Some(was), Some(now)) if was.clip.same_clip(now.clip) => {
                 tx.prepare_cached(
                     "UPDATE clips SET track_id = ?1, layer = ?2, start = ?3 \
                      WHERE owner = ?4 AND id = ?5",

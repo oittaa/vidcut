@@ -182,6 +182,10 @@ impl Timed {
 }
 
 impl<'a> Timed<&'a Clip> {
+    pub fn same_clip(self, other: Self) -> bool {
+        std::ptr::eq(self.clip, other.clip) || self.clip == other.clip
+    }
+
     pub fn cloned(self) -> Timed {
         Timed {
             start: self.start,

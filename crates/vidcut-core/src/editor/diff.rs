@@ -1032,7 +1032,7 @@ pub(super) fn split_fields<'a>(
 }
 
 pub(super) fn clip_change(a: Timed<&Clip>, b: Timed<&Clip>) -> Option<Change> {
-    if a.clip == b.clip {
+    if a.same_clip(b) {
         return (a.start != b.start).then(|| shifted("start", a.start, b.start));
     }
     let (a, b) = (&mut a.cloned(), &mut b.cloned());

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use hashbrown::{DefaultHashBuilder, HashTable};
 
 use super::pages::Pages;
-use super::sequence::Sequence;
+use super::sequence::{Lands, Sequence};
 use super::{Clip, ClipAudio, ClipId, ClipSource, Marker, Picture, Timed, TimelineId};
 use crate::shared::Shared;
 
@@ -93,6 +93,7 @@ enum Slot {
 struct Held {
     clip: Arc<Clip>,
     row: RowNo,
+    chunk: u32,
     hash: u64,
     link: Option<(u32, u32)>,
     follows: Vec<ClipId>,
@@ -106,6 +107,12 @@ struct Group {
 }
 
 const HELD: &str = "a track holds only clips of its table";
+
+impl Lands<Placed> for ClipTable {
+    fn landed(&mut self, item: &Placed, chunk: u32) {
+        self.held_mut(item.no).chunk = chunk;
+    }
+}
 
 impl ClipTable {
     fn held(&self, no: ClipNo) -> &Held {
@@ -186,6 +193,13 @@ impl ClipTable {
         self.held(no).row
     }
 
+    pub(crate) fn chunk_of(&self, no: ClipNo) -> Option<u32> {
+        match self.clips.get(no.0)? {
+            Slot::Held(held) => Some(held.chunk),
+            Slot::Free(_) => None,
+        }
+    }
+
     pub(crate) fn linked(&self, link: u32) -> &[ClipNo] {
         self.links.get(link).map_or(&[], |g| &g.clips)
     }
@@ -210,6 +224,7 @@ impl ClipTable {
         let held = Held {
             clip: Arc::new(clip.clip),
             row,
+            chunk: 0,
             hash,
             link: None,
             follows: Vec::new(),

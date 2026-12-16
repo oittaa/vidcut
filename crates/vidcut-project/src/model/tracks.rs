@@ -26,7 +26,8 @@ pub struct Order {
 impl Order {
     fn filled(table: &mut ClipTable, clips: impl IntoIterator<Item = Timed>) -> Self {
         let row = table.new_row();
-        let clips = clips.into_iter().map(|c| table.put(c, row)).collect();
+        let placed: Vec<Placed> = clips.into_iter().map(|c| table.put(c, row)).collect();
+        let clips = Sequence::filled(placed, table);
         Self { row, clips }
     }
 
@@ -292,8 +293,16 @@ impl<'a> Clips<'a> {
         })
     }
 
+    fn start_of(&self, no: ClipNo) -> Option<i64> {
+        self.placed_at(self.place_of(no)?).map(|c| c.start)
+    }
+
     fn place_of(&self, no: ClipNo) -> Option<usize> {
-        self.placed().position(|c| c.no == no)
+        let at = self
+            .order
+            .clips
+            .find(self.table.chunk_of(no)?, |c| c.no == no)?;
+        (self.from..self.to).contains(&at).then(|| at - self.from)
     }
 }
 
@@ -725,34 +734,24 @@ impl Tracks {
             let Some(old) = old_rows.get(row).filter(|old| !old.clips.same(&now.clips)) else {
                 continue;
             };
-            let starts: HashMap<ClipNo, i64> = old.all().map(|c| (c.no, c.start)).collect();
-            let moved = now
-                .all()
-                .filter(|c| starts.get(&c.no).is_some_and(|&s| s != c.start));
+            let before = Clips::of(&was.table, old);
+            let moved = (now.clips.fresh(&old.clips))
+                .filter(|c| before.start_of(c.no).is_some_and(|s| s != c.start));
             nos.extend(moved.map(|c| c.no));
         }
         nos.sort_unstable_by_key(|no| no.index());
         nos.dedup();
-        let (mut starts, mut old_starts) = (HashMap::new(), HashMap::new());
         let out = nos.into_iter().map(|no| Changed {
             no,
-            was: was.on_row(no, &old_rows, &mut old_starts),
-            now: self.on_row(no, &rows, &mut starts),
+            was: was.on_row(no, &old_rows),
+            now: self.on_row(no, &rows),
         });
         out.collect()
     }
 
-    fn on_row<'a>(
-        &'a self,
-        no: ClipNo,
-        rows: &HashMap<RowNo, &Order>,
-        starts: &mut HashMap<RowNo, HashMap<ClipNo, i64>>,
-    ) -> Option<OnRow<'a>> {
+    fn on_row<'a>(&'a self, no: ClipNo, rows: &HashMap<RowNo, &Order>) -> Option<OnRow<'a>> {
         let (clip, row) = self.table.held_by(no)?;
-        let order = rows.get(&row)?;
-        let starts =
-            (starts.entry(row)).or_insert_with(|| order.all().map(|c| (c.no, c.start)).collect());
-        let start = *starts.get(&no)?;
+        let start = Clips::of(&self.table, rows.get(&row)?).start_of(no)?;
         Some(OnRow {
             clip: Timed { start, clip },
             row,
@@ -1303,7 +1302,7 @@ impl RowMut<'_> {
 
     pub fn insert(&mut self, at: usize, clip: Timed) {
         let placed = self.table.put(clip, self.order.row);
-        self.order.clips.insert(at, placed);
+        self.order.clips.insert(at, placed, self.table);
     }
 
     pub fn push(&mut self, clip: Timed) {
@@ -1317,12 +1316,12 @@ impl RowMut<'_> {
     }
 
     pub fn remove(&mut self, at: usize) -> Timed {
-        let placed = self.order.clips.remove(at);
+        let placed = self.order.clips.remove(at, self.table);
         timed(placed.start, self.table.take(placed.no))
     }
 
     pub fn drain(&mut self, range: Range<usize>) -> Vec<Timed> {
-        let gone = self.order.clips.drain(range).into_iter();
+        let gone = self.order.clips.drain(range, self.table).into_iter();
         let clips = gone.map(|c| (c.start, self.table.take(c.no)));
         clips.map(|(start, clip)| timed(start, clip)).collect()
     }
@@ -1334,8 +1333,8 @@ impl RowMut<'_> {
     pub fn replace(&mut self, clips: impl IntoIterator<Item = Timed>) -> Vec<Timed> {
         let was = self.take();
         let row = self.order.row;
-        let clips = clips.into_iter().map(|c| self.table.put(c, row));
-        self.order.clips = clips.collect();
+        let placed: Vec<Placed> = clips.into_iter().map(|c| self.table.put(c, row)).collect();
+        self.order.clips = Sequence::filled(placed, self.table);
         was
     }
 
@@ -1350,7 +1349,7 @@ impl RowMut<'_> {
 
     pub fn arrange(&mut self, from: &[usize]) {
         let was: Vec<Placed> = self.order.all().collect();
-        self.order.clips = from.iter().map(|&i| was[i]).collect();
+        self.order.clips = Sequence::filled(from.iter().map(|&i| was[i]), self.table);
     }
 
     fn split(&mut self, mut keep: impl FnMut(Timed<&Clip>) -> bool) -> Vec<Placed> {
@@ -1361,7 +1360,7 @@ impl RowMut<'_> {
         let (stay, gone): (Vec<Placed>, Vec<Placed>) =
             self.order.all().partition(|c| keep(clip(c)));
         if !gone.is_empty() {
-            self.order.clips = stay.into_iter().collect();
+            self.order.clips = Sequence::filled(stay, self.table);
         }
         gone
     }
@@ -1379,7 +1378,7 @@ impl RowMut<'_> {
             .collect();
         at.sort_unstable();
         at.dedup();
-        let gone = self.order.clips.take(&at).into_iter();
+        let gone = self.order.clips.take(&at, self.table).into_iter();
         let clips = gone.map(|c| (c.start, self.table.take(c.no)));
         clips.map(|(start, clip)| timed(start, clip)).collect()
     }
@@ -1394,7 +1393,7 @@ impl RowMut<'_> {
         if !self.order.all().is_sorted_by_key(|c| c.start) {
             let mut clips: Vec<Placed> = self.order.all().collect();
             clips.sort_by_key(|c| c.start);
-            self.order.clips = clips.into_iter().collect();
+            self.order.clips = Sequence::filled(clips, self.table);
         }
     }
 }
