@@ -403,12 +403,12 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
 ## X27. The frame rate can change at any time
 
 - **Resolve:**
-  - A timeline in the project locks the frame rate and drop-frame of the project. With no timeline, they change again.
-  - The manual says that media lock the frame rate (pp. 141, 364).
-  - A timeline with its own settings changes its frame rate and drop-frame only while it has no clips.
+  - Once the project has a timeline, the project's frame rate and drop-frame setting are locked. When the project has no timeline, they can be changed again.
+  - The manual says that media in the project also lock the frame rate (pp. 141, 364). They do not.
+  - A timeline with its own settings can change its frame rate and drop-frame setting only while it has no clips.
 - **vidcut:**
-  - The frame rate and drop-frame of the project and of each timeline change at any time.
-  - A new rate converts the timeline: each part keeps its time, to the nearest frame of the new rate. A clip shorter than one frame goes.
-  - Drop-frame alone changes only how timecode is written.
+  - The frame rate and drop-frame setting of the project and of each timeline can be changed at any time.
+  - A new frame rate converts the timeline: everything on it keeps its time, rounded to the nearest frame. A clip shorter than one frame is removed.
+  - Changing only drop-frame changes how timecode is written. No clip moves.
 - **Why:**
-  - A project often starts at the wrong rate. Converting it is faster than building it again.
+  - A project is often started at the wrong frame rate. Converting it is faster than building it again.

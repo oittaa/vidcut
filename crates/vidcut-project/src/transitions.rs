@@ -12,6 +12,7 @@ use crate::model::{
     SmoothMode, SmoothProcess, Timed, TrackKind, Transition, WHITE,
 };
 use crate::otio_json::{EDITOR, VIDCUT, gap, rt, schema};
+use crate::time::Rational;
 
 pub fn name(t: &Transition) -> String {
     otio_name(&t.otio)
@@ -932,19 +933,33 @@ pub fn heard_at(fades: &[Playing], c: Timed<&Clip>, at: i64) -> Option<f64> {
     })
 }
 
-fn source_range(p: &Project, c: &Clip) -> Option<Range<i64>> {
+fn source_range(p: &Project, c: &Clip, fps: Rational) -> Option<Range<i64>> {
     if c.is_block() {
-        return p.source_range(c);
+        return p.source_range_at(c, fps);
     }
-    p.clip_media(c).map(|m| p.media_range(m, c))
+    p.clip_media(c).map(|m| p.media_range_at(m, c, fps))
 }
 
 pub fn place(p: &Project, track: TrackView<'_>, t: &Transition) -> Option<i64> {
-    place_span(p, track, (t.from, t.to), (t.before, t.after))
+    place_at(p, p.fps(), track, t)
+}
+
+fn place_at(p: &Project, fps: Rational, track: TrackView<'_>, t: &Transition) -> Option<i64> {
+    span_at(p, fps, track, (t.from, t.to), (t.before, t.after))
 }
 
 pub fn place_span(
     p: &Project,
+    track: TrackView<'_>,
+    span: (Option<ClipId>, Option<ClipId>),
+    sides: (i64, i64),
+) -> Option<i64> {
+    span_at(p, p.fps(), track, span, sides)
+}
+
+fn span_at(
+    p: &Project,
+    fps: Rational,
     track: TrackView<'_>,
     (from, to): (Option<ClipId>, Option<ClipId>),
     (before, after): (i64, i64),
@@ -967,13 +982,13 @@ pub fn place_span(
     }
     if let Some(g) = to.filter(|g| !g.is_generator())
         && before > 0
-        && !shows_media(g, source_range(p, &g)?, cut - before, cut)
+        && !shows_media(g, source_range(p, &g, fps)?, cut - before, cut)
     {
         return None;
     }
     if let Some(f) = from.filter(|f| !f.is_generator())
         && after > 0
-        && !shows_media(f, source_range(p, &f)?, cut, cut + after)
+        && !shows_media(f, source_range(p, &f, fps)?, cut, cut + after)
     {
         return None;
     }
@@ -1013,10 +1028,10 @@ pub fn prune_touched(p: &mut Project, sheet_id: &SheetId, before: &Project) -> u
             touched[ti].extend(on.flat_map(|c| t.head.transitions.places(c.id)));
         }
     }
-    let mut dropped = 0;
+    let (mut dropped, fps) = (0, p.rate(sheet_id));
     for (ti, touched) in touched.into_iter().enumerate() {
         let t = p.tracks(sheet_id).at(ti);
-        let gone = |&k: &usize| place(p, t, &t.head.transitions[k]).is_none();
+        let gone = |&k: &usize| place_at(p, fps, t, &t.head.transitions[k]).is_none();
         let gone: BTreeSet<usize> = touched.into_iter().filter(gone).collect();
         if !gone.is_empty() {
             dropped += gone.len();
@@ -1029,11 +1044,11 @@ pub fn prune_touched(p: &mut Project, sheet_id: &SheetId, before: &Project) -> u
 }
 
 pub fn prune(p: &mut Project, sheet_id: &SheetId) -> usize {
-    let mut dropped = 0;
+    let (mut dropped, fps) = (0, p.rate(sheet_id));
     for ti in 0..p.tracks(sheet_id).len() {
         let track = p.tracks(sheet_id).at(ti);
         let fits: Vec<bool> = (track.transitions.iter())
-            .map(|t| place(p, track, t).is_some())
+            .map(|t| place_at(p, fps, track, t).is_some())
             .collect();
         let mut keep = fits.into_iter();
         let before = p.tracks(sheet_id).at(ti).transitions.len();

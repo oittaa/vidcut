@@ -545,9 +545,6 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<Op
             if offset.is_some() && next.offset_locked && locked != Some(false) {
                 return Err(Error::invalid("the offline reference offset is locked"));
             }
-            if let Some(off) = offset {
-                next.offset = off;
-            }
             if let Some(lock) = locked {
                 next.offset_locked = lock;
             }
@@ -586,9 +583,12 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<Op
         t.render = RenderRange::InOut;
     }
     let out = vidcut_project::conform::retime(p, &[(id, after.fps, after.drop_frame)]);
+    let t = p.timelines.iter_mut().find(|t| t.id == id).expect("found");
     if let Some(start) = start {
-        let t = p.timelines.iter_mut().find(|t| t.id == id).expect("found");
         t.sheet.start_tc = start;
+    }
+    if let (Some(off), Some(o)) = (s.offline_offset, t.offline_ref.as_mut()) {
+        o.offset = off;
     }
     kept_open(p)?;
     Ok((after.fps != before.fps).then_some(out))

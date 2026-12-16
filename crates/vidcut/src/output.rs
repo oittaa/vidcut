@@ -111,6 +111,9 @@ pub fn print(method: &str, r: &Response, json: bool) {
         if let Some(track) = r.result.get("track").and_then(Value::as_str) {
             println!("  on       {track}");
         }
+        if method == "project.set" {
+            removed_at_new_rate(&r.result);
+        }
         if method == "motion.add" {
             println!(
                 "  pattern  {} of {}",
@@ -308,15 +311,7 @@ pub fn print(method: &str, r: &Response, json: bool) {
         }
         "timeline.open" | "timeline.rename" | "timeline.set" => {
             println!("ok {method} (rev {})", r.rev);
-            for (key, one) in [
-                ("dropped_clips", "clip"),
-                ("dropped_transitions", "transition"),
-            ] {
-                if let Some(n) = r.result[key].as_u64().filter(|&n| n > 0) {
-                    let s = if n == 1 { "" } else { "s" };
-                    println!("  removed {n} {one}{s} at the new frame rate");
-                }
-            }
+            removed_at_new_rate(&r.result);
         }
         "compound.open" | "compound.close" => {
             let names: Vec<&str> = r.result["path"]
@@ -1525,6 +1520,18 @@ pub fn print(method: &str, r: &Response, json: bool) {
             "{}",
             serde_json::to_string_pretty(&r.result).unwrap_or_default()
         ),
+    }
+}
+
+fn removed_at_new_rate(result: &Value) {
+    for (key, one) in [
+        ("dropped_clips", "clip"),
+        ("dropped_transitions", "transition"),
+    ] {
+        if let Some(n) = result[key].as_u64().filter(|&n| n > 0) {
+            let s = if n == 1 { "" } else { "s" };
+            println!("  removed {n} {one}{s} at the new frame rate");
+        }
     }
 }
 

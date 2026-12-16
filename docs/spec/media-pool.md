@@ -100,18 +100,20 @@
     - Delete Timeline asks first. When the open timeline goes, the timeline made before it opens, else the one after it. A project can have no timeline.
   - An edit into a project with no timeline makes a timeline (p. 678). vidcut gives it the New Timeline defaults: the next free name, and 1 video track and 1 audio track.
     - Each command of a batch (`apply`) follows this rule as it does alone.
-  - The frame rate and drop-frame of the project and of each timeline change at any time, also while a compound clip is open ([X27](../deviations.md#x27-the-frame-rate-can-change-at-any-time)).
+  - The frame rate and drop-frame setting of the project and of each timeline can change at any time, also with a compound clip open ([X27](../deviations.md#x27-the-frame-rate-can-change-at-any-time)).
     - Media in the pool never change them. The first video of a project with a timeline sets only the picture size (D37).
-    - A new project rate converts each timeline that uses the project settings. A timeline with its own settings, a compound clip and a multicam clip keep their rate. Use Project Settings converts a timeline when the rates differ.
-    - A converted timeline keeps the time of each part, to the nearest frame of the new rate. Clips that touch stay touching.
-      - This covers clips and their sources, transitions, keyframes, markers, In/Out marks, subtitle cues and words, track automation, the timeline grade and the offline reference.
-      - Sync groups, the source tape In/Out marks and the ranges of render jobs keep their time too.
+    - A new project frame rate converts each timeline that uses the project settings. A timeline with its own settings, a compound clip and a multicam clip keep their frame rate. Turning Use Project Settings on or off converts a timeline when the two frame rates differ.
+    - In a converted timeline, everything keeps its time, rounded to the nearest frame of the new rate. Clips that touch still touch.
+      - This covers clips and their sources, transitions, keyframes, markers, In/Out marks, subtitles, track automation, the timeline grade and the offline reference.
+      - Sync groups, the In/Out marks of the source tape and the ranges of render jobs keep their time too.
       - So do the marks, markers and left-out parts of stills and sound files.
-    - A clip shorter than one frame at the new rate goes. The answer of the command and a notice in the window give the count.
-    - A timeline nested in another keeps its place and length there.
-    - The start timecode keeps its label. The playhead keeps its time, also in timelines that are not open.
-    - Drop-frame alone changes only how timecode is written. No clip moves.
-    - One undo brings back every frame.
+    - A clip shorter than one frame at the new rate is removed. The command's answer and a message in the window say how many clips and transitions were removed.
+    - In and Out marks stay at least one frame apart. Subtitle word times stay inside their subtitle.
+    - A take that is not in use moves back inside its source, as a clip does. A take with no frame left is removed.
+    - A timeline used inside another timeline keeps its place and length there.
+    - The start timecode stays the same. The playhead stays at the same time, also in timelines that are not open.
+    - Changing only drop-frame changes how timecode is written. No clip moves.
+    - One undo brings back the timeline exactly as it was.
   - A compound clip made in a timeline at another rate is converted by time where it goes. Pasted clips are too.
   - File > Import > Timeline makes a new timeline, named after the file, in the open bin, and opens it. A name that a timeline has is refused.
     - The Import window has the timeline's name. vidcut also offers Append, Replace, As a Compound Clip and Media Only.

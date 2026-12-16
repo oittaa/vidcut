@@ -1438,6 +1438,14 @@ impl Project {
         found.unwrap_or(Place::Draft)
     }
 
+    pub fn rate(&self, sheet_id: &SheetId) -> Rational {
+        match self.place(sheet_id) {
+            Place::Compound(i) => self.compounds[i].sheet.fps,
+            Place::Timeline(i) => self.timelines[i].sheet.fps,
+            Place::Draft => TimelineSettings::of(&self.settings).fps,
+        }
+    }
+
     pub fn tracks(&self, sheet_id: &SheetId) -> &Tracks {
         match self.place(sheet_id) {
             Place::Compound(i) => &self.compounds[i].sheet.tracks,
@@ -1595,11 +1603,15 @@ impl Project {
     }
 
     pub fn compound_frames<'a>(&self, k: impl Into<Played<'a>>) -> i64 {
+        self.compound_frames_at(k, self.fps())
+    }
+
+    fn compound_frames_at<'a>(&self, k: impl Into<Played<'a>>, to: Rational) -> i64 {
         let k = k.into();
         let (frames, fps) = (k.frames(self), k.sheet().fps);
-        match fps == self.fps() {
+        match fps == to {
             true => frames,
-            false => rescale(frames, fps, self.fps()),
+            false => rescale(frames, fps, to),
         }
     }
 
@@ -2372,7 +2384,14 @@ impl Project {
     }
 
     pub fn media_range(&self, media: &Media, c: &Clip) -> Range<i64> {
-        let frames = self.media_limit(media);
+        self.media_range_at(media, c, self.fps())
+    }
+
+    pub fn media_range_at(&self, media: &Media, c: &Clip, fps: Rational) -> Range<i64> {
+        let frames = match media.is_still() {
+            true => frames_at(STILL_LIMIT_SECS, fps),
+            false => self.frames_of(media, fps),
+        };
         if !media.is_still() {
             return 0..frames;
         }
@@ -2382,13 +2401,17 @@ impl Project {
     }
 
     pub fn source_range(&self, c: &Clip) -> Option<Range<i64>> {
+        self.source_range_at(c, self.fps())
+    }
+
+    pub fn source_range_at(&self, c: &Clip, fps: Rational) -> Option<Range<i64>> {
         if let Some(cid) = c.compound() {
-            return self.played(cid).map(|k| 0..self.compound_frames(k));
+            return self.played(cid).map(|k| 0..self.compound_frames_at(k, fps));
         }
         if c.is_generator() {
             return None;
         }
-        self.clip_media(c).map(|m| self.media_range(m, c))
+        self.clip_media(c).map(|m| self.media_range_at(m, c, fps))
     }
 
     pub fn handles(&self, c: &Clip) -> (i64, i64) {
