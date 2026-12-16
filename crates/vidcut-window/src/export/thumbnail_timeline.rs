@@ -184,7 +184,7 @@ fn thumbs(p: &Project, sheet_id: &SheetId, filtered: bool, now: u64) -> (Vec<Thu
             };
             Thumb {
                 number: i + 1,
-                track: t.id.clone(),
+                track: t.place(),
                 clip: c.id,
                 start: c.start,
                 end: c.end(),

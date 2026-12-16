@@ -130,13 +130,16 @@ fn toggle_track_command(
         AssignMode::Out => {
             let has = t.outputs.iter().any(|o| o == bus);
             let outputs = toggled_outputs(&t.outputs, bus, !has);
-            Some(("track.set", json!({ "track": t.id, "outputs": outputs })))
+            Some((
+                "track.set",
+                json!({ "track": t.place(), "outputs": outputs }),
+            ))
         }
         AssignMode::Send => {
             let has = t.sends.iter().any(|s| s.targets(bus));
             match has {
-                true => Some(("send.remove", remove_send_params(&t.id, &t.sends, bus))),
-                false => Some(("send.add", json!({ "track": t.id, "bus": bus }))),
+                true => Some(("send.remove", remove_send_params(&t.place(), &t.sends, bus))),
+                false => Some(("send.add", json!({ "track": t.place(), "bus": bus }))),
             }
         }
     }
@@ -187,13 +190,13 @@ pub(super) fn assign_all_commands(
                     let outputs = toggled_outputs(&t.outputs, bus, true);
                     commands.push(json!({
                         "method": "track.set",
-                        "params": { "track": t.id, "outputs": outputs },
+                        "params": { "track": t.place(), "outputs": outputs },
                     }));
                 } else if !assign && has {
                     let outputs = toggled_outputs(&t.outputs, bus, false);
                     commands.push(json!({
                         "method": "track.set",
-                        "params": { "track": t.id, "outputs": outputs },
+                        "params": { "track": t.place(), "outputs": outputs },
                     }));
                 }
             }
@@ -202,12 +205,12 @@ pub(super) fn assign_all_commands(
                 if assign && !has && can_assign_track(t, bus, mode) {
                     commands.push(json!({
                         "method": "send.add",
-                        "params": { "track": t.id, "bus": bus },
+                        "params": { "track": t.place(), "bus": bus },
                     }));
                 } else if !assign && has {
                     commands.push(json!({
                         "method": "send.remove",
-                        "params": remove_send_params(&t.id, &t.sends, bus),
+                        "params": remove_send_params(&t.place(), &t.sends, bus),
                     }));
                 }
             }
@@ -405,8 +408,8 @@ impl Workspace {
                                     };
                                     let can = can_assign_track(*t, &d.bus, d.mode);
                                     let name = match &t.name {
-                                        Some(n) => format!("{} {n}", t.id),
-                                        None => t.id.clone(),
+                                        Some(n) => format!("{} {n}", t.place()),
+                                        None => t.place(),
                                     };
                                     let btn = egui::Button::selectable(on, name);
                                     if ui.add_enabled(can, btn).clicked() {
@@ -453,7 +456,8 @@ impl Workspace {
                                     AssignMode::Send => t.sends.iter().any(|s| s.targets(&d.bus)),
                                 };
                                 let can = can_assign_track(*t, &d.bus, d.mode);
-                                let name = t.name.as_deref().unwrap_or(&t.id);
+                                let place = t.place();
+                                let name = t.name.as_deref().unwrap_or(&place);
                                 let badge = icon_badges(&t.outputs, &t.sends);
                                 let text = format!("{name}\n{badge}");
                                 let btn = egui::Button::selectable(on, text)
@@ -582,7 +586,10 @@ impl Workspace {
             ui.close();
         }
         if let Some(outputs) = chosen {
-            self.send("track.set", json!({ "track": t.id, "outputs": outputs }));
+            self.send(
+                "track.set",
+                json!({ "track": t.place(), "outputs": outputs }),
+            );
         }
     }
 }
@@ -601,17 +608,17 @@ impl crate::sound::SoundUi {
 mod tests {
     use super::*;
     use crate::bridge;
-    use vidcut_project::model::{Settings, Track, TrackKind};
+    use vidcut_project::model::{Settings, TrackKind};
 
     fn project_with_buses() -> Project {
         let mut p = Project::new(Settings::default());
         bridge::given(&mut p, json!([{ "method": "timeline.new", "params": {} }]));
         if p.track(&p.open_sheet(), "A1").is_none() {
-            p.tracks_mut(&p.open_sheet())
-                .push(Track::new("A1", TrackKind::Audio));
+            let tracks = p.tracks_mut(&p.open_sheet());
+            tracks.add(tracks.len(), TrackKind::Audio);
         }
-        p.tracks_mut(&p.open_sheet())
-            .push(Track::new("A2", TrackKind::Audio));
+        let tracks = p.tracks_mut(&p.open_sheet());
+        tracks.add(tracks.len(), TrackKind::Audio);
         bridge::given(
             &mut p,
             json!([

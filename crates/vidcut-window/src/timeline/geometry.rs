@@ -105,7 +105,7 @@ impl Bands {
         for i in p.tracks_of(sheet_id, TrackKind::Video) {
             let t = p.tracks(sheet_id).at(i);
             if let Some(a) = over(p, sheet_id, t).filter(|a| alone.iter().all(|(_, b)| b != a)) {
-                alone.push((t.id.clone(), a));
+                alone.push((t.place(), a));
             }
         }
         Self {
@@ -119,12 +119,7 @@ impl Bands {
         found.map(|(_, a)| a.as_str())
     }
 
-    pub(super) fn row<'a>(
-        &'a self,
-        p: &'a Project,
-        sheet_id: &SheetId,
-        id: ClipId,
-    ) -> Option<&'a str> {
+    pub(super) fn row(&self, p: &Project, sheet_id: &SheetId, id: ClipId) -> Option<String> {
         let at = p
             .tracks(sheet_id)
             .find(id)
@@ -136,11 +131,11 @@ impl Bands {
         let c = on.clips.at(at.clip);
         match kin(p, sheet_id, c, TrackKind::Video).min_by_key(|(at, _)| at.track) {
             Some((at, _)) => {
-                is_top(p, sheet_id, c).then(|| p.tracks(sheet_id).at(at.track).head.id.as_str())
+                is_top(p, sheet_id, c).then(|| p.tracks(sheet_id).at(at.track).place())
             }
             None => {
-                let found = self.alone.iter().find(|(_, a)| *a == on.id);
-                found.map(|(v, _)| v.as_str())
+                let found = self.alone.iter().find(|(_, a)| *a == on.place());
+                found.map(|(v, _)| v.clone())
             }
         }
     }
@@ -182,7 +177,7 @@ pub(super) fn in_band(
 ) -> bool {
     let mut pictures = kin(p, sheet_id, sound, TrackKind::Video).peekable();
     match pictures.peek() {
-        None => under == Some(on.id.as_str()),
+        None => under == Some(on.place().as_str()),
         Some(_) => {
             is_top(p, sheet_id, sound)
                 && pictures.any(|(at, _)| p.tracks(sheet_id).at(at.track).id == t.id)
@@ -248,13 +243,13 @@ pub(super) fn over(p: &Project, sheet_id: &SheetId, t: TrackView<'_>) -> Option<
         .min_by_key(|a| a.number());
     let first = || {
         audio_tracks(p, sheet_id)
-            .filter(|_| t.id == MAIN)
+            .filter(|_| t.place() == MAIN)
             .min_by_key(|a| a.number())
     };
-    lowest.or_else(first).map(|a| a.id.clone())
+    lowest.or_else(first).map(|a| a.place())
 }
 
-fn own_rows<'a>(p: &'a Project, sheet_id: &SheetId) -> HashSet<&'a str> {
+fn own_rows(p: &Project, sheet_id: &SheetId) -> HashSet<String> {
     let label = p
         .track(sheet_id, MAIN)
         .and_then(|v| over(p, sheet_id, v))
@@ -269,7 +264,7 @@ fn own_rows<'a>(p: &'a Project, sheet_id: &SheetId) -> HashSet<&'a str> {
     };
     audio_tracks(p, sheet_id)
         .filter(|t| t.number() > label && !t.clips.is_empty() && !pictured(t))
-        .map(|t| t.head.id.as_str())
+        .map(|t| t.place())
         .collect()
 }
 
@@ -341,19 +336,19 @@ impl Rows {
         linked: bool,
     ) -> Self {
         profiling::function_scope!();
-        let mut order: Vec<(&str, f32, f32)> = match heights.subtitle {
+        let mut order: Vec<(String, f32, f32)> = match heights.subtitle {
             Some(h) => p
                 .subtitles(sheet_id)
                 .iter()
                 .rev()
-                .map(|t| (t.id.as_str(), h, 0.0))
+                .map(|t| (t.id.clone(), h, 0.0))
                 .collect(),
             None => Vec::new(),
         };
         let share = |t: TrackView<'_>| match t.kind {
             TrackKind::Audio => 1.0,
             TrackKind::Video if !linked => 0.0,
-            TrackKind::Video if t.id == MAIN => 0.32,
+            TrackKind::Video if t.place() == MAIN => 0.32,
             TrackKind::Video => 0.3,
         };
         let (bands, rowed) = if linked {
@@ -367,8 +362,8 @@ impl Rows {
                 .rev()
                 .chain(p.tracks_of(sheet_id, TrackKind::Audio))
                 .map(|i| p.tracks(sheet_id).at(i))
-                .filter(|t| !linked || t.kind != TrackKind::Audio || rowed.contains(t.id.as_str()))
-                .map(|t| (t.head.id.as_str(), (heights.of)(t), share(t))),
+                .filter(|t| !linked || t.kind != TrackKind::Audio || rowed.contains(&t.place()))
+                .map(|t| (t.place(), (heights.of)(t), share(t))),
         );
         let mut rows = Self::stack(&order, area, min, strip, enlarged, heights.fit);
         let over = (rows.used() - (area.height() - strip).max(1.0)).max(0.0);
@@ -384,10 +379,10 @@ impl Rows {
         strip: f32,
         lift: f32,
     ) -> Self {
-        let order: Vec<(&str, f32, f32)> = p
+        let order: Vec<(String, f32, f32)> = p
             .tracks_of(sheet_id, TrackKind::Audio)
             .into_iter()
-            .map(|i| (p.tracks(sheet_id).at(i).head.id.as_str(), height, 1.0))
+            .map(|i| (p.tracks(sheet_id).at(i).place(), height, 1.0))
             .collect();
         let mut rows = Self::stack(&order, area, height, strip, None, true);
         let over = (rows.used() - (area.height() - strip).max(1.0)).max(0.0);
@@ -418,14 +413,14 @@ impl Rows {
     }
 
     fn stack(
-        order: &[(&str, f32, f32)],
+        order: &[(String, f32, f32)],
         area: Rect,
         min: f32,
         strip: f32,
         enlarged: Option<&str>,
         fit: bool,
     ) -> Self {
-        let big = order.iter().position(|t| Some(t.0) == enlarged);
+        let big = order.iter().position(|t| Some(t.0.as_str()) == enlarged);
         let want: Vec<f32> = order
             .iter()
             .enumerate()
@@ -460,13 +455,13 @@ impl Rows {
         let rows = order
             .iter()
             .zip(heights)
-            .map(|(&(id, _, share), h)| {
+            .map(|((id, _, share), h)| {
                 let rect =
                     Rect::from_min_max(pos2(area.left(), y), pos2(area.right(), y + h - 1.0));
                 y += h;
                 Row {
-                    track: id.to_string(),
-                    rect: TrackRect::new(rect, share),
+                    track: id.clone(),
+                    rect: TrackRect::new(rect, *share),
                 }
             })
             .collect();
@@ -1376,7 +1371,7 @@ impl Snap {
 #[cfg(test)]
 mod tests {
     use eframe::egui::{pos2, vec2};
-    use vidcut_project::model::{Track, TrackKind, Tracks};
+    use vidcut_project::model::{Track, TrackId, TrackKind, Tracks};
 
     use super::*;
 
@@ -1416,7 +1411,7 @@ mod tests {
     fn track() -> Track {
         Track {
             clips: vec![clip(1, 0, 100), clip(2, 100, 50), clip(3, 200, 100)].into(),
-            ..Track::new("V1", TrackKind::Video)
+            ..Track::new(TrackId::new(1), TrackKind::Video)
         }
     }
 
@@ -1476,7 +1471,11 @@ mod tests {
     #[test]
     fn rows_stack_keeps_readable_heights_and_overflows_when_fit_is_false() {
         let rows = Rows::stack(
-            &[("V2", 80.0, 0.0), ("V1", 130.0, 0.25), ("A1", 60.0, 0.0)],
+            &[
+                ("V2".into(), 80.0, 0.0),
+                ("V1".into(), 130.0, 0.25),
+                ("A1".into(), 60.0, 0.0),
+            ],
             Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 180.0)),
             22.0,
             6.0,

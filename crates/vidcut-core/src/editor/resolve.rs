@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
-use vidcut_project::model::{MediaId, SheetId};
+use vidcut_project::model::{MediaId, SheetId, TrackId};
 
 use serde_json::{Value, json};
 
@@ -401,7 +401,7 @@ pub(super) fn hear_speech(
     sheet_id: &SheetId,
     env: &dyn Env,
     span: (i64, i64),
-    heard: &[String],
+    heard: &[TrackId],
     asked: &transcript::Asked,
     hear: Option<HearFrom>,
 ) -> Result<(Arc<Speech>, Value, HearFrom)> {
@@ -1356,7 +1356,7 @@ pub(super) fn inner_tracks(
     asked: &BTreeMap<String, Option<String>>,
 ) -> Result<BTreeMap<String, Option<String>>> {
     for (inner, to) in asked {
-        let Some(t) = k.contents().tracks.iter().find(|t| &t.id == inner) else {
+        let Some(t) = k.contents().tracks.iter().find(|t| t.place() == *inner) else {
             return Err(Error::not_found(format!(
                 "{} has no track {inner}",
                 k.name()

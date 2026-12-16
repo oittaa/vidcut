@@ -392,7 +392,7 @@ pub(super) fn add_block(
     clear_range(p, sheet_id, ti, start, start + duration);
     let id = p.alloc_clip_id();
     place(p, sheet_id, ti, block_clip(id, (start, duration), source));
-    Ok((id, p.tracks(sheet_id).at(ti).id.clone()))
+    Ok((id, p.tracks(sheet_id).at(ti).place()))
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

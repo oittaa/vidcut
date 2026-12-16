@@ -3,9 +3,9 @@ use vidcut_project::model::SheetId;
 
 use vidcut_project::analysis::{self, AudioLevels, VoiceActivity, linear};
 use vidcut_project::duck::{Dip, DipGrid, THRESHOLD_DB, reach};
-use vidcut_project::error::Result;
+use vidcut_project::error::{Error, Result};
 use vidcut_project::model::MediaId;
-use vidcut_project::model::{Duck, DuckDetect, Media, Project};
+use vidcut_project::model::{Duck, DuckDetect, Media, Project, TrackId};
 use vidcut_project::sources::Sources;
 
 use super::audio::{AudioPiece, BusMix, Ducking, SoundMix, Strip, levelled_tracks};
@@ -17,16 +17,22 @@ pub fn sounds<'a>(
     target: &str,
     d: &Duck,
 ) -> Result<Vec<(&'a Media, u32)>> {
+    let target = target_of(p, sheet_id, target)?;
     with_prepared(p, sheet_id, |prepared| {
         let sources = sources_of(prepared, sheet_id, target, d);
         Ok(levelled_tracks(prepared, sheet_id, &sources, (0, prepared.end(sheet_id)))?.files(p))
     })
 }
 
-fn sources_of(p: &Project, sheet_id: &SheetId, target: &str, d: &Duck) -> Vec<String> {
+fn target_of(p: &Project, sheet_id: &SheetId, target: &str) -> Result<TrackId> {
+    (p.tracks(sheet_id).id_at_place(target))
+        .ok_or_else(|| Error::not_found(format!("no track {target}")))
+}
+
+fn sources_of(p: &Project, sheet_id: &SheetId, target: TrackId, d: &Duck) -> Vec<TrackId> {
     (p.tracks(sheet_id).iter())
         .filter(|t| t.id != target && d.sources.contains(&t.id))
-        .map(|t| t.id.clone())
+        .map(|t| t.id)
         .collect()
 }
 
@@ -56,26 +62,27 @@ pub(crate) fn planned(
     lanes: &[LaneTrack],
     span: (i64, i64),
 ) -> Result<Vec<Ducking>> {
-    let mut seen: Vec<&str> = Vec::new();
+    let mut seen: Vec<TrackId> = Vec::new();
     let mut out = Vec::new();
     for t in p.tracks(sheet_id) {
         let Some(d) = t.duck.as_ref().filter(|d| d.on && d.amount() > 0.0) else {
             continue;
         };
-        if seen.contains(&t.id.as_str()) {
+        if seen.contains(&t.id) {
             continue;
         }
-        seen.push(&t.head.id);
+        seen.push(t.id);
+        let place = t.place();
         let ducked: Vec<usize> = lanes
             .iter()
             .enumerate()
-            .filter(|(_, l)| l.track == t.id)
+            .filter(|(_, l)| l.track == place)
             .map(|(i, _)| i)
             .collect();
         if ducked.is_empty() {
             continue;
         }
-        out.push(ducking_of(p, sheet_id, &t.id, d, ducked, span)?);
+        out.push(ducking_of(p, sheet_id, t.id, d, ducked, span)?);
     }
     Ok(out)
 }
@@ -83,7 +90,7 @@ pub(crate) fn planned(
 fn ducking_of(
     p: &Project,
     sheet_id: &SheetId,
-    target: &str,
+    target: TrackId,
     d: &Duck,
     lanes: Vec<usize>,
     (a, b): (i64, i64),
@@ -97,10 +104,7 @@ fn ducking_of(
     let (before, after) = reach(d);
     let from = (a - frames(before)).max(0);
     let mut heard = sources_of(p, sheet_id, target, d);
-    heard.retain(|id| {
-        p.track(sheet_id, id)
-            .is_some_and(|t| p.audible(t, any_solo))
-    });
+    heard.retain(|&id| (p.tracks(sheet_id).by_id(id)).is_some_and(|t| p.audible(t, any_solo)));
     let mut sources = levelled_tracks(p, sheet_id, &heard, (from, b + frames(after)))?;
     sources.lead = s.fps.frame_to_sample(a - from, s.sample_rate);
     Ok(Ducking {
@@ -319,6 +323,7 @@ pub fn graph(
     env: &dyn Sources,
 ) -> Result<Graph> {
     let rate = p.settings.sample_rate;
+    let target = target_of(p, sheet_id, target)?;
     let mut ducking = with_prepared(p, sheet_id, |p| {
         ducking_of(p, sheet_id, target, d, Vec::new(), (a, b))
     })?;

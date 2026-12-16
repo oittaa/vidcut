@@ -222,7 +222,7 @@ fn shown_clip(p: &Project, sheet_id: &SheetId, frame: i64) -> Option<(ClipId, St
             t.clips
                 .iter()
                 .find(|c| c.video && c.enabled && c.start <= frame && frame < c.end())
-                .map(|c| (c.id, t.id.clone()))
+                .map(|c| (c.id, t.place()))
         })
 }
 

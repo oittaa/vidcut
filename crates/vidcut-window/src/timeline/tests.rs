@@ -17,7 +17,7 @@ mod suite {
 
     use super::super::tools;
 
-    use vidcut_project::model::{Clip, ClipAudio, ClipId, TrackKind};
+    use vidcut_project::model::{Clip, ClipAudio, ClipId, TrackId, TrackKind};
 
     #[test]
     fn another_project_clears_what_the_timeline_held() {
@@ -96,7 +96,7 @@ mod suite {
                 clip(3, 120, 60, false),
             ]
             .into(),
-            ..Track::new("A1", TrackKind::Audio)
+            ..Track::new(TrackId::new(1), TrackKind::Audio)
         };
         let tracks = vidcut_project::model::Tracks::from(vec![t]);
         assert_eq!(nearest_edit(tracks.at(0), 110, Side::Audio), Some(68));
@@ -106,7 +106,7 @@ mod suite {
         let mut p = Project::new(vidcut_project::model::Settings::default());
         *p.tracks_mut(&p.open_sheet()) = vec![Track {
             clips: vec![clip(1, 0, 100, true)].into(),
-            ..Track::new("A1", TrackKind::Audio)
+            ..Track::new(TrackId::new(1), TrackKind::Audio)
         }]
         .into();
         Arc::new(p)
@@ -197,10 +197,10 @@ mod suite {
     #[test]
     fn auto_select_filters_nearest_edit_and_edit_points() {
         let mut p = Project::new(vidcut_project::model::Settings::default());
-        let mut v1 = Track::new("V1", TrackKind::Video);
+        let mut v1 = Track::new(TrackId::new(1), TrackKind::Video);
         v1.auto_select = false;
         v1.clips = vec![clip(1, 0, 100, false)].into();
-        let mut v2 = Track::new("V2", TrackKind::Video);
+        let mut v2 = Track::new(TrackId::new(2), TrackKind::Video);
         v2.clips = vec![clip(2, 30, 50, false)].into();
         *p.tracks_mut(&p.open_sheet()) = vec![v1, v2].into();
         assert_eq!(edit_points_on(&p, &p.open_sheet(), true), vec![0, 30, 80]);
@@ -224,10 +224,10 @@ mod suite {
     fn track_toggle_plan_handles_single_and_all_video_and_audio_tracks() {
         let mut p = Project::new(vidcut_project::model::Settings::default());
         *p.tracks_mut(&p.open_sheet()) = vec![
-            Track::new("V1", TrackKind::Video),
-            Track::new("V2", TrackKind::Video),
-            Track::new("A1", TrackKind::Audio),
-            Track::new("A2", TrackKind::Audio),
+            Track::new(TrackId::new(1), TrackKind::Video),
+            Track::new(TrackId::new(2), TrackKind::Video),
+            Track::new(TrackId::new(3), TrackKind::Audio),
+            Track::new(TrackId::new(4), TrackKind::Audio),
         ]
         .into();
         let (c, label) = track_toggle_plan(&p, &p.open_sheet(), TrackKind::Video, Some(1), true);

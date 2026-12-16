@@ -1210,13 +1210,13 @@ pub(super) fn track_toggle_plan(
         };
         let on = !current(t);
         let label = if auto_select {
-            format!("Auto Select {}", t.id)
+            format!("Auto Select {}", t.place())
         } else if on {
-            format!("Lock {}", t.id)
+            format!("Lock {}", t.place())
         } else {
-            format!("Unlock {}", t.id)
+            format!("Unlock {}", t.place())
         };
-        return (vec![(t.id.clone(), on)], label);
+        return (vec![(t.place(), on)], label);
     }
     let matching: Vec<TrackView<'_>> = p
         .tracks(sheet_id)
@@ -1230,7 +1230,7 @@ pub(super) fn track_toggle_plan(
     let change: Vec<(String, bool)> = matching
         .into_iter()
         .filter(|t| current(*t) != on)
-        .map(|t| (t.id.clone(), on))
+        .map(|t| (t.place(), on))
         .collect();
     let label = if auto_select {
         let what = if on { "On" } else { "Off" };

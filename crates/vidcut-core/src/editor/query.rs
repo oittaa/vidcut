@@ -47,7 +47,7 @@ fn own_pictures(
     for t in p
         .tracks(sheet_id)
         .iter()
-        .filter(|t| track.is_none_or(|id| *id == t.id))
+        .filter(|t| track.is_none_or(|id| *id == t.place()))
     {
         for c in t.every_clip().filter(|c| c.start < b && c.end() > a) {
             let Some((name, value)) = shown(c) else {
@@ -55,7 +55,7 @@ fn own_pictures(
             };
             rows.push(json!({
                 "clip": c.id,
-                "track": t.id,
+                "track": t.place(),
                 "start": c.start,
                 "end": c.end(),
                 "start_tc": p.timecode(c.start),
@@ -102,7 +102,7 @@ pub(crate) fn query(
             "settings": p.settings,
             "media": p.pool_media().count(),
             "clips": p.tracks(sheet_id).every_clip().count(),
-            "tracks": p.tracks(sheet_id).iter().map(|t| &t.head.id).collect::<Vec<_>>(),
+            "tracks": p.tracks(sheet_id).iter().map(|t| t.place()).collect::<Vec<_>>(),
             "duration": p.end(sheet_id),
             "duration_tc": tc(p.end(sheet_id)),
             "marks": p.marks(sheet_id),
@@ -205,7 +205,7 @@ pub(crate) fn query(
                 .flat_map(|t| t.rows().map(move |row| (t, row)))
                 .filter_map(|(t, row)| Some((t, row.under(at)?)))
                 .map(|(t, c)| {
-                    let mut v = clip_json(p, sheet_id, c, p.clip_media(c), &t.id);
+                    let mut v = clip_json(p, sheet_id, c, p.clip_media(c), &t.place());
                     v["source_frame"] = json!(c.source_at(at));
                     if lookup::motion::takes(c) {
                         let clock = vidcut_project::pace::FileClock::of(p, c);
@@ -259,7 +259,7 @@ pub(crate) fn query(
                 .iter()
                 .map(|t| {
                     let mut v = json!({
-                        "id": t.id, "kind": t.kind, "clips": t.clip_count(),
+                        "id": t.place(), "kind": t.kind, "clips": t.clip_count(),
                         "locked": t.locked, "muted": t.muted, "solo": t.solo,
                         "volume_db": t.volume_db, "sync_lock": t.sync_lock,
                         "auto_select": t.auto_select,
@@ -301,7 +301,7 @@ pub(crate) fn query(
                         v["name"] = json!(n);
                     }
                     if let Some(d) = &t.duck {
-                        v["duck"] = d.shown();
+                        v["duck"] = d.shown(p.tracks(sheet_id));
                     }
                     v
                 })
@@ -1054,7 +1054,7 @@ pub(crate) fn query(
             json!({
                 "track": track, "from": a, "to": b, "from_tc": tc(a), "to_tc": tc(b),
                 "per_second": vidcut_plan::render::ducking::GRAPH_POINTS_PER_SECOND,
-                "duck": d.shown(), "source_db": g.source_db, "duck_db": g.duck_db,
+                "duck": d.shown(p.tracks(sheet_id)), "source_db": g.source_db, "duck_db": g.duck_db,
             })
         }
         Request::Project(ProjectCommand::Schema { .. } | ProjectCommand::Doctor {})
@@ -1666,17 +1666,17 @@ pub(super) fn timeline_json(p: &Project, sheet_id: &SheetId, a: i64, b: i64) -> 
                         "start_tc": p.timecode(gs), "end_tc": p.timecode(ge) }));
                 }
                 if c.end() > a && c.start < b {
-                    items.push(clip_json(p, sheet_id, c, p.clip_media(c), &t.id));
+                    items.push(clip_json(p, sheet_id, c, p.clip_media(c), &t.place()));
                 }
                 at = c.end();
             }
-            let mut v = json!({ "id": t.id, "kind": t.kind, "locked": t.locked, "muted": t.muted });
+            let mut v = json!({ "id": t.place(), "kind": t.kind, "locked": t.locked, "muted": t.muted });
             v["items"] = Value::Array(items);
             if !t.layers.is_empty() {
                 let shown = |c: &&Clip| c.end() > a && c.start < b;
                 let layer = |row: Clips<'_>| -> Vec<Value> {
                     (row.iter().filter(shown))
-                        .map(|c| clip_json(p, sheet_id, c, p.clip_media(c), &t.id))
+                        .map(|c| clip_json(p, sheet_id, c, p.clip_media(c), &t.place()))
                         .collect()
                 };
                 v["layers"] = json!(t.over().map(layer).collect::<Vec<_>>());

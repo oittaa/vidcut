@@ -41,8 +41,8 @@ fn effects_order_trim_polarity_and_bus_inserts_round_trip_otio() {
     assert_eq!(a1.effects_order, EffectsOrder::EqDyFx);
     assert_eq!(a1.trim_db, -6.0);
     assert!(a1.polarity);
-    let project = imported.project.unwrap();
-    let b1 = &project.buses()[0];
+    let buses = imported.strips.0.unwrap();
+    let b1 = &buses[0];
     assert_eq!(b1.effects_order, EffectsOrder::DyFxEq);
     assert!(!b1.effects_in);
     assert_eq!(b1.inserts.len(), 1);

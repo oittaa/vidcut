@@ -460,7 +460,7 @@ pub(super) fn track(
         return;
     }
     if tr.audio_top > rect.top() && bands.paired {
-        let under = bands.alone_under(&t.id);
+        let under = bands.alone_under(&t.place());
         stage.sounds(spread, t, t, Kind::Sounds);
         let sounds = heard(stage.sounds_in(t, Kind::Sounds, (a, b)), least);
         drawn.sounds(sheet_id, stage, &sounds);
@@ -571,7 +571,7 @@ fn sound_cuts(sheet_id: &SheetId, drawn: &Drawn<'_>, under: Option<&str>, stage:
     if tracks.is_empty() {
         return;
     }
-    tracks.sort_by(|x, y| x.id.cmp(&y.id));
+    tracks.sort_by_key(|on| on.id);
     let same = |was: &SoundCutsFrom| {
         was.edition == edition
             && was.under.as_deref() == under

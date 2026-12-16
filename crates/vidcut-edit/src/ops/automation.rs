@@ -9,7 +9,8 @@ use vidcut_project::lookup::automation::{
     Lift, Strip, keep_point, moving, nudged, shift_range, span, trimmed, with_drawn,
 };
 use vidcut_project::model::{
-    Clip, ClipId, Copied, Head, Project, TimelineId, TrackClip, TrackKind, TrackView, Tracks, Vca,
+    Clip, ClipId, Copied, Project, TimelineId, TrackClip, TrackId, TrackKind, TrackMut, TrackView,
+    Tracks, Vca,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,14 +20,14 @@ pub enum Clear {
 }
 
 enum TargetMut<'a> {
-    Track(&'a mut Head),
+    Track(TrackMut<'a>),
     Vca(&'a mut Vca),
 }
 
 impl TargetMut<'_> {
     fn as_ref(&self) -> Strip<'_> {
         match self {
-            Self::Track(t) => Strip::Track(t),
+            Self::Track(t) => Strip::Track(t.view()),
             Self::Vca(v) => Strip::Vca(v),
         }
     }
@@ -108,12 +109,11 @@ pub fn button(p: &mut Project, sheet_id: &SheetId, on: bool, at: i64) -> Result<
         for v in &mut open.vcas {
             TargetMut::Vca(v).keep(Clear::Hold(at));
         }
-        for t in p
-            .tracks_mut(sheet_id)
-            .heads_mut()
-            .filter(|t| t.kind == TrackKind::Audio)
-        {
-            TargetMut::Track(t).keep(Clear::Hold(at));
+        let tracks = p.tracks_mut(sheet_id);
+        for i in 0..tracks.len() {
+            if tracks.at(i).kind == TrackKind::Audio {
+                TargetMut::Track(tracks.track_mut(i)).keep(Clear::Hold(at));
+            }
         }
     }
     Ok(())
@@ -485,7 +485,7 @@ pub fn draw(
     Ok(())
 }
 
-fn line(t: &Head, param: Param, frame: i64) -> Point {
+fn line(t: TrackView<'_>, param: Param, frame: i64) -> Point {
     Point {
         frame,
         value: Strip::Track(t).value_at(param, frame as f64),
@@ -523,9 +523,9 @@ fn following(p: &Project) -> bool {
 #[derive(Clone, Copy)]
 struct Piece<'a> {
     clip: &'a Clip,
-    track: &'a str,
+    track: TrackId,
     origin: ClipId,
-    from: &'a str,
+    from: TrackId,
     was: (i64, i64),
 }
 
@@ -536,8 +536,8 @@ impl Piece<'_> {
 }
 
 struct Run {
-    from: String,
-    to: String,
+    from: TrackId,
+    to: TrackId,
     was: (i64, i64),
     now: (i64, i64),
     closes: Option<i64>,
@@ -557,47 +557,12 @@ impl Run {
     }
 }
 
-type Span<'a> = (&'a str, (i64, i64));
+type Span = (TrackId, (i64, i64));
 
 fn sound(tracks: &Tracks) -> Vec<TrackView<'_>> {
     (tracks.iter())
         .filter(|t| t.kind == TrackKind::Audio)
         .collect()
-}
-
-fn renamed(old: &[TrackView<'_>], new: &[TrackView<'_>]) -> Vec<Option<usize>> {
-    if old.len() == new.len() {
-        return (0..old.len()).map(Some).collect();
-    }
-    let score = |i: usize, j: usize| {
-        2 * u32::from(old[i].automation == new[j].automation)
-            + u32::from(old[i].clips == new[j].clips)
-    };
-    let (n, m) = (old.len(), new.len());
-    let mut best = vec![vec![0; m + 1]; n + 1];
-    for i in (0..n).rev() {
-        for j in (0..m).rev() {
-            let pair = match score(i, j) {
-                0 => 0,
-                s => s + best[i + 1][j + 1],
-            };
-            best[i][j] = pair.max(best[i + 1][j]).max(best[i][j + 1]);
-        }
-    }
-    let mut out = vec![None; n];
-    let (mut i, mut j) = (0, 0);
-    while i < n && j < m {
-        let s = score(i, j);
-        if s > 0 && best[i][j] == s + best[i + 1][j + 1] {
-            out[i] = Some(j);
-            (i, j) = (i + 1, j + 1);
-        } else if best[i][j] == best[i + 1][j] {
-            i += 1;
-        } else {
-            j += 1;
-        }
-    }
-    out
 }
 
 fn content(c: &Clip) -> (i64, i64) {
@@ -622,10 +587,11 @@ fn part(o: &Clip, n: &Clip) -> Option<i64> {
     (same && k >= 0 && k + n.duration <= o.duration).then_some(k)
 }
 
-fn pieces<'a>(old: &[(&'a str, &'a Clip)], new: &[(&'a str, &'a Clip)]) -> Vec<Piece<'a>> {
-    let was: HashMap<ClipId, (&str, &Clip)> = (old.iter()).map(|(t, c)| (c.id, (*t, *c))).collect();
+fn pieces<'a>(old: &[(TrackId, &'a Clip)], new: &[(TrackId, &'a Clip)]) -> Vec<Piece<'a>> {
+    let was: HashMap<ClipId, (TrackId, &Clip)> =
+        (old.iter()).map(|(t, c)| (c.id, (*t, *c))).collect();
     let now: HashMap<ClipId, &Clip> = (new.iter()).map(|(_, c)| (c.id, *c)).collect();
-    let piece = |track: &'a str, n: &'a Clip, (from, o): (&'a str, &'a Clip)| {
+    let piece = |track: TrackId, n: &'a Clip, (from, o): (TrackId, &'a Clip)| {
         part(o, n).map(|k| Piece {
             clip: n,
             track,
@@ -661,11 +627,7 @@ fn pieces<'a>(old: &[(&'a str, &'a Clip)], new: &[(&'a str, &'a Clip)]) -> Vec<P
     out
 }
 
-fn removed<'a>(
-    old: &[(&'a str, &'a Clip)],
-    new: &[(&str, &Clip)],
-    pieces: &[Piece<'a>],
-) -> Vec<Span<'a>> {
+fn removed(old: &[(TrackId, &Clip)], new: &[(TrackId, &Clip)], pieces: &[Piece]) -> Vec<Span> {
     let kept: HashSet<ClipId> = (new.iter()).map(|(_, c)| c.id).collect();
     let mut out: Vec<Span> = (old.iter())
         .filter(|(_, c)| !kept.contains(&c.id))
@@ -686,7 +648,7 @@ fn removed<'a>(
     out
 }
 
-fn runs(pieces: &[Piece], old: &[(&str, &Clip)], removed: &[Span]) -> Vec<Run> {
+fn runs(pieces: &[Piece], old: &[(TrackId, &Clip)], removed: &[Span]) -> Vec<Run> {
     let mut moved: Vec<&Piece> = pieces.iter().filter(|q| q.moved()).collect();
     moved.sort_by_key(|q| (q.from, q.track, q.clip.start - q.was.0, q.was.0));
     let mut out: Vec<Run> = Vec::new();
@@ -702,8 +664,8 @@ fn runs(pieces: &[Piece], old: &[(&str, &Clip)], removed: &[Span]) -> Vec<Run> {
             continue;
         }
         out.push(Run {
-            from: q.from.to_string(),
-            to: q.track.to_string(),
+            from: q.from,
+            to: q.track,
             was: q.was,
             now: span(q.clip),
             closes: None,
@@ -739,8 +701,8 @@ fn carried(t: TrackView<'_>, (a, b): (i64, i64), to: i64, edges: bool) -> Automa
         let kept = out.points_mut(param);
         kept.extend(points.iter().filter(|k| inside((a, b), k.frame)));
         if edges {
-            keep_point(kept, line(t.head, param, a));
-            keep_point(kept, line(t.head, param, b - 1));
+            keep_point(kept, line(t, param, a));
+            keep_point(kept, line(t, param, b - 1));
         }
     }
     out.moved(to - a)
@@ -752,7 +714,7 @@ fn left(
     (x, y): (i64, i64),
     (start, end): (bool, bool),
 ) -> Vec<Point> {
-    let at = |f: i64| line(t.head, param, f);
+    let at = |f: i64| line(t, param, f);
     let flat = |value: f64, frames: [i64; 2]| frames.map(|frame| Point { frame, value });
     let mut out = match (start, end) {
         (_, true) => flat(at(y).value, [x, y]).to_vec(),
@@ -776,22 +738,20 @@ pub fn follow(before: &Before, p: &mut Project, sheet_id: &SheetId) {
     }
     let olds = sound(&before.tracks);
     let news = sound(p.tracks(sheet_id));
-    let mut base: HashMap<&str, TrackView<'_>> =
-        (news.iter()).map(|t| (t.id.as_str(), *t)).collect();
-    let mut old: Vec<(&str, &Clip)> = Vec::new();
-    for (t, j) in olds.iter().zip(renamed(&olds, &news)) {
-        let Some(j) = j else {
+    let mut base: HashMap<TrackId, TrackView<'_>> = (news.iter()).map(|t| (t.id, *t)).collect();
+    let mut old: Vec<(TrackId, &Clip)> = Vec::new();
+    for t in &olds {
+        if !base.contains_key(&t.id) {
             continue;
-        };
-        let id = news[j].id.as_str();
-        base.insert(id, *t);
-        old.extend(t.clips.iter().map(|c| (id, c)));
+        }
+        base.insert(t.id, *t);
+        old.extend(t.clips.iter().map(|c| (t.id, c)));
     }
     let was: HashSet<ClipId> = old.iter().map(|(_, c)| c.id).collect();
-    let new: Vec<(&str, &Clip)> = (news.iter())
+    let new: Vec<(TrackId, &Clip)> = (news.iter())
         .flat_map(|t| t.every_clip().map(move |c| (t, c)))
         .filter(|(t, c)| was.contains(&c.id) || t.clip(c.id).is_some())
-        .map(|(t, c)| (t.id.as_str(), c))
+        .map(|(t, c)| (t.id, c))
         .collect();
     let pieces = pieces(&old, &new);
     let gone = removed(&old, &new, &pieces);
@@ -803,33 +763,30 @@ pub fn follow(before: &Before, p: &mut Project, sheet_id: &SheetId) {
         .filter(|q| q.moved())
         .map(|q| q.clip.id)
         .collect();
-    let held: Vec<(String, (i64, i64))> = (new.iter())
+    let held: Vec<(TrackId, (i64, i64))> = (new.iter())
         .filter(|(_, c)| !moved.contains(&c.id))
-        .map(|(t, c)| (t.to_string(), span(c)))
+        .map(|(t, c)| (*t, span(c)))
         .collect();
-    let lost: Vec<(String, (i64, i64))> = (gone.iter()).map(|(t, s)| (t.to_string(), *s)).collect();
-    let busy = |track: &str, f: i64, own: Option<usize>| {
+    let lost = &gone;
+    let busy = |track: TrackId, f: i64, own: Option<usize>| {
         (runs.iter().enumerate()).any(|(i, r)| {
             (r.to == track && inside(r.now, f))
                 || (Some(i) != own && r.from == track && inside(r.was, f))
         })
     };
-    let free = |track: &str, f: i64| {
+    let free = |track: TrackId, f: i64| {
         f < 0 || !(new.iter()).any(|(t, c)| *t == track && inside(span(c), f))
     };
-    let mut put: Vec<(String, Automation)> = Vec::new();
-    let mut kept: Vec<(String, Param, Point)> = Vec::new();
-    let mut holds: Vec<(String, Param, Point)> = Vec::new();
+    let mut put: Vec<(TrackId, Automation)> = Vec::new();
+    let mut kept: Vec<(TrackId, Param, Point)> = Vec::new();
+    let mut holds: Vec<(TrackId, Param, Point)> = Vec::new();
     for (i, r) in runs.iter().enumerate() {
-        let (Some(from), Some(to)) = (base.get(r.from.as_str()), base.get(r.to.as_str())) else {
+        let (Some(from), Some(to)) = (base.get(&r.from), base.get(&r.to)) else {
             continue;
         };
-        put.push((
-            r.to.clone(),
-            carried(*from, r.was, r.now.0, r.closes.is_none()),
-        ));
+        put.push((r.to, carried(*from, r.was, r.now.0, r.closes.is_none())));
         let (x, y) = r.vacated();
-        let sides = (free(&r.from, x - 1), r.from != r.to || free(&r.from, y));
+        let sides = (free(r.from, x - 1), r.from != r.to || free(r.from, y));
         for param in Param::ALL {
             if from.automation.points(param).is_empty() {
                 continue;
@@ -837,28 +794,28 @@ pub fn follow(before: &Before, p: &mut Project, sheet_id: &SheetId) {
             if let Some(b) = r.closes {
                 let k = Point {
                     frame: b + r.by(),
-                    value: line(from.head, param, b).value,
+                    value: line(*from, param, b).value,
                 };
-                holds.push((r.to.clone(), param, k));
+                holds.push((r.to, param, k));
                 continue;
             }
             for f in [r.now.0 - 1, r.now.1] {
-                if f >= 0 && !busy(&r.to, f, None) {
-                    kept.push((r.to.clone(), param, line(to.head, param, f)));
+                if f >= 0 && !busy(r.to, f, None) {
+                    kept.push((r.to, param, line(*to, param, f)));
                 }
             }
             for k in left(*from, param, (x, y), sides) {
-                if !busy(&r.from, k.frame, Some(i)) {
-                    kept.push((r.from.clone(), param, k));
+                if !busy(r.from, k.frame, Some(i)) {
+                    kept.push((r.from, param, k));
                 }
             }
         }
     }
-    let cleared = |track: &str, f: i64| {
+    let cleared = |track: TrackId, f: i64| {
         let moving = (runs.iter())
             .any(|r| (r.from == track && inside(r.was, f)) || (r.to == track && inside(r.now, f)));
-        let dropped = (lost.iter()).any(|(t, s)| {
-            t == track && inside(*s, f) && !held.iter().any(|(h, x)| h == track && inside(*x, f))
+        let dropped = (lost.iter()).any(|&(t, s)| {
+            t == track && inside(s, f) && !held.iter().any(|&(h, x)| h == track && inside(x, f))
         });
         moving || dropped
     };
@@ -870,7 +827,7 @@ pub fn follow(before: &Before, p: &mut Project, sheet_id: &SheetId) {
         for param in Param::ALL {
             t.automation
                 .points_mut(param)
-                .retain(|k| !cleared(&t.id, k.frame));
+                .retain(|k| !cleared(t.id, k.frame));
         }
         for (_, a) in put.iter().filter(|(to, _)| *to == t.id) {
             t.automation.put(a);
@@ -971,7 +928,7 @@ fn target_mut<'a>(p: &'a mut Project, sheet_id: &SheetId, id: &str) -> Result<Ta
         return Ok(TargetMut::Vca(&mut vcas[i]));
     }
     audio(p, sheet_id, id)?;
-    Ok(TargetMut::Track(p.track_mut(sheet_id, id).expect("found")))
+    Ok(TargetMut::Track(p.rows_mut(sheet_id, id).expect("found")))
 }
 
 fn shown_target<'a>(p: &'a Project, sheet_id: &SheetId, id: &str) -> Result<Strip<'a>> {
@@ -1015,7 +972,7 @@ pub(super) fn points_mut_shown<'a>(
     let t = shown_target_mut(p, sheet_id, id)?;
     t.as_ref().check_param(param)?;
     Ok(match t {
-        TargetMut::Track(t) => t.automation.points_mut(param),
+        TargetMut::Track(t) => t.into_head().automation.points_mut(param),
         TargetMut::Vca(v) => v.automation.points_mut(param),
     })
 }

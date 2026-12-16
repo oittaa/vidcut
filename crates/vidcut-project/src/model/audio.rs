@@ -154,8 +154,9 @@ impl TrackFormat {
 
 /// A bus of a timeline: it mixes the tracks and the buses that output to
 /// it.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct Bus {
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "Bus")]
+pub struct Bus<S = BusOrTrack> {
     /// Its number, from 1. The id of bus 3 is `B3`. A bus keeps its number
     /// when another bus is removed.
     pub number: usize,
@@ -204,7 +205,7 @@ pub struct Bus {
     /// limiter, and make up gain. Expander/Gate is inactive on buses. Left
     /// out when the bus has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dynamics: Option<TrackDynamics>,
+    pub dynamics: Option<TrackDynamics<S>>,
     /// The color of the bus: one of the track colors, such as `teal`. Left
     /// out for the usual bus color (`orange`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -225,14 +226,18 @@ impl Bus {
             number,
             name: format!("Bus {number}"),
             format,
+            volume_db: 0.0,
+            muted: false,
+            outputs: Vec::new(),
+            sends: Vec::new(),
+            pan: 0.0,
+            vca: None,
+            inserts: Vec::new(),
             effects_in: true,
             effects_order: EffectsOrder::FxDyEq,
-            ..Self::default()
+            dynamics: None,
+            color: None,
         }
-    }
-
-    pub fn id(&self) -> String {
-        Self::id_of(self.number)
     }
 
     fn id_of(number: usize) -> String {
@@ -250,7 +255,54 @@ impl Bus {
     }
 }
 
+impl<S> Bus<S> {
+    pub fn id(&self) -> String {
+        Bus::id_of(self.number)
+    }
+
+    pub fn with_dynamics<T>(self, dynamics: Option<TrackDynamics<T>>) -> Bus<T> {
+        Bus {
+            number: self.number,
+            name: self.name,
+            format: self.format,
+            volume_db: self.volume_db,
+            muted: self.muted,
+            outputs: self.outputs,
+            sends: self.sends,
+            pan: self.pan,
+            vca: self.vca,
+            inserts: self.inserts,
+            effects_in: self.effects_in,
+            effects_order: self.effects_order,
+            dynamics,
+            color: self.color,
+        }
+    }
+}
+
 pub const FIRST_BUS: &str = "B1";
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum BusOrTrack {
+    Bus(String),
+    Track(TrackId),
+}
+
+impl BusOrTrack {
+    pub fn bus(&self) -> Option<&str> {
+        match self {
+            Self::Bus(id) => Some(id),
+            Self::Track(_) => None,
+        }
+    }
+
+    pub fn track(&self) -> Option<TrackId> {
+        match self {
+            Self::Track(id) => Some(*id),
+            Self::Bus(_) => None,
+        }
+    }
+}
 
 /// A VCA of a timeline: one fader, mute and solo for its members, the
 /// audio tracks, buses and VCAs that are on it. A member keeps a fader of
@@ -764,8 +816,9 @@ impl Insert {
 /// A track's ducking (decision D76): its sound dips by the Duck Amount
 /// where any of its sources is active, with the same gain on every
 /// channel. A value left out has its usual value.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct Duck {
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "Duck")]
+pub struct Duck<R = TrackId> {
     /// It dips the track. Off keeps the settings.
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub on: bool,
@@ -773,7 +826,7 @@ pub struct Duck {
     /// counts only where it is heard: not muted, and soloed or Solo Safe
     /// while any track is soloed.
     #[serde(default)]
-    pub sources: Vec<String>,
+    pub sources: Vec<R>,
     /// The Duck Amount: how far it dips, in dB, from 0 to 18. 2.7 unless
     /// set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -802,6 +855,38 @@ pub struct Duck {
     /// -40.5 unless set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub threshold_db: Option<f64>,
+}
+
+impl<R> Default for Duck<R> {
+    fn default() -> Self {
+        Self {
+            on: false,
+            sources: Vec::new(),
+            amount_db: None,
+            lookahead_ms: None,
+            rise_ms: None,
+            hold_ms: None,
+            recovery_ms: None,
+            detect: None,
+            threshold_db: None,
+        }
+    }
+}
+
+impl<R> Duck<R> {
+    pub fn with_sources<T>(self, sources: Vec<T>) -> Duck<T> {
+        Duck {
+            on: self.on,
+            sources,
+            amount_db: self.amount_db,
+            lookahead_ms: self.lookahead_ms,
+            rise_ms: self.rise_ms,
+            hold_ms: self.hold_ms,
+            recovery_ms: self.recovery_ms,
+            detect: self.detect,
+            threshold_db: self.threshold_db,
+        }
+    }
 }
 
 /// What makes a ducking source active.
@@ -1063,7 +1148,8 @@ pub struct ClipCompressor {
 /// The Dynamics of a track: an expander or gate, a compressor and a
 /// limiter, one after the other, then the make up gain.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct TrackDynamics {
+#[schemars(rename = "TrackDynamics")]
+pub struct TrackDynamics<S = BusOrTrack> {
     /// The switch. Off keeps the settings.
     pub on: bool,
     pub expander: Expander,
@@ -1074,14 +1160,15 @@ pub struct TrackDynamics {
     /// The Sidechain of the Compressor. Left out when it is off with no
     /// source.
     #[serde(default, skip_serializing_if = "Sidechain::is_off")]
-    pub sidechain: Sidechain,
+    pub sidechain: Sidechain<S>,
 }
 
 /// The Sidechain of a track's Compressor: the Compressor reads the sound of
 /// another audio track instead of its own. The Expander or Gate and the
 /// Limiter still read their own track.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct Sidechain {
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "Sidechain")]
+pub struct Sidechain<S = BusOrTrack> {
     /// On: the Compressor reads `source`. It needs a source. Left out when
     /// off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1090,16 +1177,45 @@ pub struct Sidechain {
     /// reads the clips of that track after their volume, and before the
     /// track's mute, fader and pan. Left out when none is set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source: Option<String>,
+    pub source: Option<S>,
 }
 
-impl Sidechain {
+impl<S> Default for Sidechain<S> {
+    fn default() -> Self {
+        Self {
+            on: false,
+            source: None,
+        }
+    }
+}
+
+impl<S> Sidechain<S> {
     pub(crate) fn is_off(&self) -> bool {
-        *self == Self::default()
+        !self.on && self.source.is_none()
     }
 
-    pub fn source(&self) -> Option<&str> {
-        self.source.as_deref().filter(|_| self.on)
+    pub fn source(&self) -> Option<&S> {
+        self.source.as_ref().filter(|_| self.on)
+    }
+
+    pub fn with_source<T>(self, source: Option<T>) -> Sidechain<T> {
+        Sidechain {
+            on: self.on,
+            source,
+        }
+    }
+}
+
+impl<S> TrackDynamics<S> {
+    pub fn with_source<T>(self, source: Option<T>) -> TrackDynamics<T> {
+        TrackDynamics {
+            on: self.on,
+            expander: self.expander,
+            compressor: self.compressor,
+            limiter: self.limiter,
+            makeup_db: self.makeup_db,
+            sidechain: self.sidechain.with_source(source),
+        }
     }
 }
 

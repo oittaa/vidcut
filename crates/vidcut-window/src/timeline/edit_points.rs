@@ -57,7 +57,7 @@ pub(crate) fn edit_at_on(
                 Some(EditSel {
                     at,
                     side,
-                    track: TrackRef::of(&t.id)?,
+                    track: TrackRef::of(&t.place())?,
                 })
             })
         })
@@ -126,7 +126,7 @@ pub(super) fn gap_grab(
         (false, false) => return None,
     };
     Some(Gesture::GapTrim {
-        track: t.id.clone(),
+        track: t.place(),
         gap: (a, b),
         edge,
     })
@@ -135,7 +135,7 @@ pub(super) fn gap_grab(
 pub(super) fn ripples(p: &Project, sheet_id: &SheetId, clip: ClipId) -> bool {
     p.find_clip(sheet_id, clip).is_some_and(|(ti, ci)| {
         let start = p.tracks(sheet_id).at(ti).clips[ci].start;
-        p.tracks(sheet_id).at(ti).id == MAIN
+        p.tracks(sheet_id).at(ti).place() == MAIN
             || p.track(sheet_id, MAIN)
                 .and_then(|v1| v1.clips.last())
                 .is_none_or(|x| x.end() <= start)

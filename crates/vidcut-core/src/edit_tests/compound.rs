@@ -249,7 +249,12 @@ fn a_range_goes_on_the_lowest_track_with_clips_in_it() {
     let p = f.editor.project();
     let v2 = p.track(&p.open_sheet(), "V2").unwrap();
     assert_eq!(
-        p.clip_compound(&v2.clips[1]).unwrap().sheet.tracks.at(0).id,
+        p.clip_compound(&v2.clips[1])
+            .unwrap()
+            .sheet
+            .tracks
+            .at(0)
+            .place(),
         "V1"
     );
     assert_eq!(f.track("V1").len(), 1);
@@ -285,10 +290,8 @@ fn a_track_between_selected_tracks_stays_inside_as_an_empty_track() {
     let p = f.editor.project();
     let host = p.clip(&p.open_sheet(), hosts[0]).unwrap();
     let tracks = &p.clip_compound(host).unwrap().sheet.tracks;
-    let shape: Vec<(&str, usize)> = tracks
-        .iter()
-        .map(|t| (&*t.head.id, t.clips.len()))
-        .collect();
+    let shape: Vec<(String, usize)> = tracks.iter().map(|t| (t.place(), t.clips.len())).collect();
+    let shape: Vec<(&str, usize)> = shape.iter().map(|(t, n)| (t.as_str(), *n)).collect();
     assert_eq!(
         shape,
         [
@@ -910,7 +913,7 @@ fn project_file_roundtrip_preserves_open_compound() {
     f.ok(req("picture.set", json!({"clips": [a], "zoom": 1.5})));
     let saved = serde_json::to_string(f.editor.project()).unwrap();
     let pf: vidcut_project::model::ProjectFile = serde_json::from_str(&saved).unwrap();
-    let loaded = vidcut_project::model::Project::from(pf);
+    let loaded = vidcut_project::model::Project::try_from(pf).unwrap();
     assert_eq!(loaded.compound_path.len(), 1);
     assert_eq!(
         loaded.tracks(&loaded.open_sheet()).at(0).clips[0]

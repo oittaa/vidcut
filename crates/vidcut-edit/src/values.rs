@@ -61,7 +61,7 @@ pub(crate) fn clip(c: &Clip, was: Option<&Clip>) -> Vec<String> {
 }
 
 pub(crate) fn track(t: TrackView<'_>) -> Vec<String> {
-    let id = &t.id;
+    let id = &t.place();
     let mut v = Vec::new();
     if !FADER.contains(&t.volume_db) {
         v.push(format!(

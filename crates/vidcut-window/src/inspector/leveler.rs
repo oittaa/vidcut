@@ -181,7 +181,8 @@ mod tests {
     #[test]
     fn reset_targets_selects_only_clips_with_stored_dialogue_leveler() {
         let mut p = Project::new(Settings::default());
-        let mut a1 = Track::new("A1", TrackKind::Audio);
+        let id = p.tracks_mut(&p.open_sheet()).new_id();
+        let mut a1 = Track::new(id, TrackKind::Audio);
         let make = |id: &str, l: Option<DialogueLeveler>| {
             let mut c: Clip = serde_json::from_value(json!({
                 "id": id, "media": "m1", "start": 0, "duration": 30,

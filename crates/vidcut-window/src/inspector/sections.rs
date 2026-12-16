@@ -1136,7 +1136,7 @@ impl Workspace {
             p.tracks(sheet_id)
                 .at(ti)
                 .has_sound()
-                .then(|| p.tracks(sheet_id).at(ti).id.clone())
+                .then(|| p.tracks(sheet_id).at(ti).place())
         });
         let audio_tracks: Vec<(String, String)> = shared
             .as_ref()
@@ -1144,7 +1144,7 @@ impl Workspace {
                 p.tracks(sheet_id)
                     .iter()
                     .filter(|t| t.has_sound())
-                    .map(|t| (t.id.clone(), t.name.clone().unwrap_or_else(|| t.id.clone())))
+                    .map(|t| (t.place(), t.name.clone().unwrap_or_else(|| t.place())))
                     .collect()
             })
             .unwrap_or_default();
@@ -1162,7 +1162,7 @@ impl Workspace {
                     }
                     let _ = ui.add(egui::Button::selectable(true, "Track"));
                 });
-                let shown_name = track.name.clone().unwrap_or_else(|| track.id.clone());
+                let shown_name = track.name.clone().unwrap_or_else(|| track.place());
                 egui::ComboBox::from_id_salt("inspector-audio-track-pick")
                     .selected_text(format!("{shown_name} · {}", track.format.title()))
                     .show_ui(ui, |ui| {

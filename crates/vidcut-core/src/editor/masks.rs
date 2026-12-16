@@ -233,7 +233,8 @@ pub(super) fn compounds_seen(p: &Project, c: &vidcut_project::model::Clip) -> Va
     }
     let tracks: Vec<Value> = (found.iter())
         .map(|k| {
-            let mut tracks = k.contents().tracks.to_vec();
+            let all = &k.contents().tracks;
+            let mut tracks: Vec<_> = (0..all.len()).map(|i| all.write_track(i)).collect();
             for c in tracks.iter_mut().flat_map(|t| &mut t.clips) {
                 c.versions = None;
             }

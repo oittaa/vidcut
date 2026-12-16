@@ -6,8 +6,8 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup;
 use vidcut_project::lookup::timelines::find;
 use vidcut_project::model::{
-    ClipId, Marks, Played, Project, RenderRange, Settings, TimelineId, TimelineSettings, Track,
-    TrackKind,
+    BusOrTrack, ClipId, Marks, Played, Project, RenderRange, Settings, TimelineId,
+    TimelineSettings, Track, TrackKind,
 };
 
 fn chosen(p: &Project, timeline: Option<&str>) -> Result<TimelineId> {
@@ -57,7 +57,11 @@ pub fn list(p: &Project) -> Value {
             if !t.render.is_entire() {
                 v["render"] = json!(t.render);
             }
-            if let Some(m) = &t.monitor {
+            if let Some(m) = t
+                .monitor
+                .as_ref()
+                .and_then(|m| t.sheet.tracks.write_strip(m))
+            {
                 v["monitor"] = json!(m);
             }
             if t.automation {
@@ -481,18 +485,23 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
         }
         None => None,
     };
-    if let Some(m) = &s.monitor {
-        let buses = t
-            .buses
-            .clone()
-            .unwrap_or_else(|| vec![vidcut_project::model::Bus::first()]);
-        let is_track = t.sheet.tracks.iter().any(|tr| {
-            tr.kind == vidcut_project::model::TrackKind::Audio && tr.monitor && tr.id == *m
-        });
-        if vidcut_project::model::Bus::position(&buses, m).is_none() && !is_track {
-            return Err(Error::not_found(format!("no bus or monitored track {m}")));
+    let monitor = match &s.monitor {
+        Some(m) => {
+            let buses = t
+                .buses
+                .clone()
+                .unwrap_or_else(|| vec![vidcut_project::model::Bus::first()]);
+            let track = t.sheet.tracks.iter().find(|tr| {
+                tr.kind == vidcut_project::model::TrackKind::Audio && tr.monitor && tr.place() == *m
+            });
+            let strip = match vidcut_project::model::Bus::position(&buses, m) {
+                Some(_) => Some(BusOrTrack::Bus(m.clone())),
+                None => track.map(|tr| BusOrTrack::Track(tr.id)),
+            };
+            Some(strip.ok_or_else(|| Error::not_found(format!("no bus or monitored track {m}")))?)
         }
-    }
+        None => None,
+    };
     let span = match s.render {
         Some(RenderRange::Filtered) => {
             let filter = resolved.as_ref().unwrap_or(&t.clip_filter);
@@ -577,8 +586,8 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
     if let Some(f) = resolved {
         t.clip_filter = f;
     }
-    if let Some(m) = &s.monitor {
-        t.monitor = (m != vidcut_project::model::FIRST_BUS).then(|| m.clone());
+    if let Some(m) = monitor {
+        t.monitor = (m.bus() != Some(vidcut_project::model::FIRST_BUS)).then_some(m);
     }
     if let Some(or) = offline_ref {
         t.offline_ref = or;

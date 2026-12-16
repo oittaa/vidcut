@@ -275,9 +275,9 @@ fn timeline_meters(p: &Project, sheet_id: &SheetId, at: i64, waveforms: &Waves) 
             let raw = track_channels(p, t, at, waveforms);
             if p.audible_at(t, any_solo, at as f64) {
                 audible.push(raw.clone());
-                (t.id.clone(), raw)
+                (t.place(), raw)
             } else {
-                (t.id.clone(), vec![0.0; n])
+                (t.place(), vec![0.0; n])
             }
         })
         .collect();
@@ -295,9 +295,9 @@ fn heard_meters(
         .tracks(sheet_id)
         .iter()
         .map(|t| {
-            let heard = levels.tracks.get(&t.id);
+            let heard = levels.tracks.get(&t.place());
             let level = heard.map_or_else(|| vec![0.0; n], |peaks| map_channels(peaks, n));
-            (t.id.clone(), level)
+            (t.place(), level)
         })
         .collect();
     TimelineMeters {
@@ -327,13 +327,13 @@ impl Workspace {
         if keys.command && keys.shift {
             self.send(
                 "track.set",
-                json!({ "track": t.id, "solo_safe": !t.solo_safe }),
+                json!({ "track": t.place(), "solo_safe": !t.solo_safe }),
             );
         } else {
             let exclusive = self.timeline.options().exclusive_solo;
             self.send(
                 "track.set",
-                json!({ "track": t.id, "solo": !t.solo, "exclusive": exclusive }),
+                json!({ "track": t.place(), "solo": !t.solo, "exclusive": exclusive }),
             );
         }
     }
@@ -377,9 +377,10 @@ impl Workspace {
         }
         let mut p = p.clone();
         let at = self.snap.timeline.position as f64;
-        for t in p.tracks_mut(sheet_id).heads_mut() {
-            if let Some(v) = self.sound.mixer.dragging.get(&t.id) {
-                t.volume_db = *v;
+        let tracks = p.tracks_mut(sheet_id);
+        for i in 0..tracks.len() {
+            if let Some(v) = self.sound.mixer.dragging.get(&tracks.at(i).place()) {
+                tracks.head_mut(i).volume_db = *v;
             }
         }
         let vca_ids: Vec<String> = p.vcas().iter().map(Vca::id).collect();
@@ -499,7 +500,7 @@ impl Workspace {
             .sound
             .mixer
             .dragging
-            .get(&t.id)
+            .get(&t.place())
             .copied()
             .unwrap_or(shown);
         let r = ui.put(
@@ -516,26 +517,26 @@ impl Workspace {
         );
         let value = (value * 10.0).round() / 10.0;
         if r.changed() && r.dragged() {
-            if self.sound.mixer.dragging.get(&t.id) != Some(&value) {
+            if self.sound.mixer.dragging.get(&t.place()) != Some(&value) {
                 self.send(
                     "mixer.preview",
-                    json!({ "strip": t.id, "volume_db": value }),
+                    json!({ "strip": t.place(), "volume_db": value }),
                 );
             }
-            self.sound.mixer.dragging.insert(t.id.clone(), value);
+            self.sound.mixer.dragging.insert(t.place(), value);
         } else if r.changed() {
-            self.sound.mixer.dragging.remove(&t.id);
+            self.sound.mixer.dragging.remove(&t.place());
             if value != shown {
                 let own = own_fader(value, above);
-                self.send("track.set", json!({ "track": t.id, "volume_db": own }));
+                self.send("track.set", json!({ "track": t.place(), "volume_db": own }));
             }
         }
         if r.drag_stopped()
-            && let Some(v) = self.sound.mixer.dragging.remove(&t.id)
+            && let Some(v) = self.sound.mixer.dragging.remove(&t.place())
             && v != shown
         {
             let own = own_fader(v, above);
-            self.send("track.set", json!({ "track": t.id, "volume_db": own }));
+            self.send("track.set", json!({ "track": t.place(), "volume_db": own }));
         }
         r
     }
@@ -597,7 +598,7 @@ impl Workspace {
         egui::ScrollArea::horizontal().show(ui, |ui| {
             ui.horizontal_top(|ui| {
                 for t in p.tracks(sheet_id).iter().filter(|t| t.has_sound()) {
-                    self.labeled_meter(ui, &t.id, &t.id, &meters.of(&t.id), height);
+                    self.labeled_meter(ui, &t.place(), &t.place(), &meters.of(&t.place()), height);
                 }
                 ui.separator();
                 self.labeled_meter(ui, "mix", "Mix", &meters.mix, height);
@@ -666,7 +667,7 @@ impl Workspace {
             .tracks(sheet_id)
             .iter()
             .filter(|t| t.has_sound())
-            .map(|t| t.id.clone())
+            .map(|t| t.place())
             .collect();
         if p.compound_path.is_empty() {
             order.extend(p.buses().iter().map(Bus::id));
@@ -696,7 +697,7 @@ impl Workspace {
                     let level = meters
                         .tracks
                         .iter()
-                        .find(|(id, _)| id == &t.id)
+                        .find(|(id, _)| id == &t.place())
                         .map(|l| l.1.clone())
                         .unwrap_or_else(|| vec![0.0; project_channels(&p)]);
                     rows = rows.max(self.strip(ui, &p, sheet_id, t, &level, line, &order));
@@ -764,8 +765,8 @@ impl Workspace {
         };
         ui.vertical(|ui| {
             ui.set_width(meter_column_width(n) + STRIP_SPARE_W);
-            let name = t.name.clone().unwrap_or_else(|| t.id.clone());
-            let selected = self.sound.mixer.selected.contains(&t.id);
+            let name = t.name.clone().unwrap_or_else(|| t.place());
+            let selected = self.sound.mixer.selected.contains(&t.place());
             let header =
                 egui::Button::selectable(selected, RichText::new(&name).strong()).truncate();
             ui.horizontal(|ui| {
@@ -776,12 +777,12 @@ impl Workspace {
                         &mut self.sound.mixer.selected,
                         &mut self.sound.mixer.last_selected,
                         order,
-                        &t.id,
+                        &t.place(),
                         mods.command,
                         mods.shift,
                     );
-                    if self.sound.mixer.selected.contains(&t.id) {
-                        self.sound.mixer.picked_track = Some(t.id.clone());
+                    if self.sound.mixer.selected.contains(&t.place()) {
+                        self.sound.mixer.picked_track = Some(t.place());
                         ui.ctx().request_repaint();
                     }
                 }
@@ -792,12 +793,12 @@ impl Workspace {
                         let armed = !t.automation_armed;
                         self.send(
                             "track.set",
-                            json!({ "track": t.id, "automation_armed": armed }),
+                            json!({ "track": t.place(), "automation_armed": armed }),
                         );
                     }
                 }
             });
-            let held = self.hold_channels(&t.id, level);
+            let held = self.hold_channels(&t.place(), level);
             let (number, _) = ui.allocate_exact_size(
                 vec2(
                     ui.available_width(),
@@ -808,7 +809,7 @@ impl Workspace {
             let bars = (line - ui.cursor().top()).max(BARS_LEAST);
             let row = ui.horizontal_top(|ui| {
                 self.channel_bars(ui, level, &held, bars, "track meter");
-                let f = Fader::Track(&t.id);
+                let f = Fader::Track(&t.place());
                 let shown = rec_fader.as_ref().and_then(|r| r.value).or(fader_auto);
                 let held = shown.is_some() || (pass.is_some() && rec_fader.is_some());
                 let own = shown.unwrap_or(t.volume_db);
@@ -820,7 +821,7 @@ impl Workspace {
                 let src = egui::Id::unique(("mixer-fader", &t.id));
                 self.sound
                     .recording
-                    .hold(src, &t.id, Param::Fader, now, own);
+                    .hold(src, &t.place(), Param::Fader, now, own);
             }
             let look = (rec_fader.as_ref())
                 .and_then(super::recording::Recorded::color)
@@ -841,7 +842,7 @@ impl Workspace {
                             .clicked()
                         {
                             let to = if on { 0.0 } else { 1.0 };
-                            self.sound.recording.click(&t.id, Param::Mute, now, to);
+                            self.sound.recording.click(&t.place(), Param::Mute, now, to);
                         }
                     }
                     (None, Some(v)) => {
@@ -853,14 +854,17 @@ impl Workspace {
                     }
                     (None, None) => {
                         if ui.selectable_label(t.muted || vca.muted, "M").clicked() {
-                            self.send("track.set", json!({ "track": t.id, "muted": !t.muted }));
+                            self.send(
+                                "track.set",
+                                json!({ "track": t.place(), "muted": !t.muted }),
+                            );
                         }
                     }
                 }
                 let solo = ui.add(solo_look(t, vca, RichText::new("S")));
                 self.solo_clicked(&solo, t);
             });
-            let on = crate::inspector::isolation::Isolate::Track(t.id.clone());
+            let on = crate::inspector::isolation::Isolate::Track(t.place());
             let amount = t.voice_isolation.filter(|v| v.on).map(|v| v.amount);
             self.isolation_controls(sheet_id, ui, on, amount, "Voice Isolation");
             self.leveler_controls(ui, t);
@@ -871,9 +875,9 @@ impl Workspace {
                 .on_hover_text("Path Settings")
                 .clicked()
             {
-                let _ = self.open_path_settings(&t.id);
+                let _ = self.open_path_settings(&t.place());
             }
-            self.effects_order_row(ui, Fader::Track(&t.id), t.effects_order);
+            self.effects_order_row(ui, Fader::Track(&t.place()), t.effects_order);
             for stage in t.effects_order.stages() {
                 match stage {
                     StripStage::Fx => self.inserts_row(ui, t),
@@ -890,13 +894,13 @@ impl Workspace {
                 let src = egui::Id::unique(("mixer-pan", &t.id));
                 self.sound
                     .recording
-                    .hold(src, &t.id, Param::Pan, now, dragged);
+                    .hold(src, &t.place(), Param::Pan, now, dragged);
             }
-            self.outputs_row(ui, p, Fader::Track(&t.id), &t.outputs);
+            self.outputs_row(ui, p, Fader::Track(&t.place()), &t.outputs);
             if self.sound.mixer.options.vca {
-                self.vca_row(ui, p, sheet_id, &t.id, t.vca.as_deref());
+                self.vca_row(ui, p, sheet_id, &t.place(), t.vca.as_deref());
             }
-            self.strip_sends_row(ui, p, sheet_id, &t.id);
+            self.strip_sends_row(ui, p, sheet_id, &t.place());
             ui.min_rect().bottom() - row.response.rect.bottom()
         })
         .inner
@@ -1618,7 +1622,7 @@ pub(super) fn vca_assign_targets(
             .tracks(sheet_id)
             .iter()
             .filter(|t| t.has_sound())
-            .map(|t| t.id.clone())
+            .map(|t| t.place())
             .collect();
         all.extend(p.buses().iter().map(Bus::id));
         if Vca::number_of(clicked).is_some() && !all.iter().any(|id| id == clicked) {
@@ -1950,7 +1954,6 @@ impl crate::sound::SoundUi {
 mod tests {
     use super::*;
     use crate::bridge;
-    use vidcut_project::model::Track;
 
     #[test]
     fn channels_map_onto_the_project() {
@@ -2030,11 +2033,11 @@ mod tests {
         let mut p = Project::new(vidcut_project::model::Settings::default());
         bridge::given(&mut p, json!([{ "method": "timeline.new", "params": {} }]));
         if p.track(&p.open_sheet(), "A1").is_none() {
-            p.tracks_mut(&p.open_sheet())
-                .push(Track::new("A1", vidcut_project::model::TrackKind::Audio));
+            let tracks = p.tracks_mut(&p.open_sheet());
+            tracks.add(tracks.len(), vidcut_project::model::TrackKind::Audio);
         }
-        p.tracks_mut(&p.open_sheet())
-            .push(Track::new("A2", vidcut_project::model::TrackKind::Audio));
+        let tracks = p.tracks_mut(&p.open_sheet());
+        tracks.add(tracks.len(), vidcut_project::model::TrackKind::Audio);
         bridge::given(
             &mut p,
             json!([

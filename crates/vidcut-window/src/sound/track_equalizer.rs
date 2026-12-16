@@ -159,14 +159,14 @@ impl Workspace {
             {
                 self.send(
                     "track.set",
-                    json!({ "track": t.id, "equalizer": full_track(&target) }),
+                    json!({ "track": t.place(), "equalizer": full_track(&target) }),
                 );
             } else if r.double_clicked() {
-                let _ = self.open_track_equalizer(&t.id);
+                let _ = self.open_track_equalizer(&t.place());
             } else if r.clicked() {
                 self.send(
                     "track.set",
-                    json!({ "track": t.id, "equalizer": { "on": !eq.on } }),
+                    json!({ "track": t.place(), "equalizer": { "on": !eq.on } }),
                 );
             }
         });
@@ -192,7 +192,7 @@ impl Workspace {
             .as_ref()
             .map_or_else(|| stored.clone(), |d| d.to.clone());
         let mut eq = shown.clone();
-        let name = t.name.clone().unwrap_or_else(|| t.id.clone());
+        let name = t.name.clone().unwrap_or_else(|| t.place());
         let rate = p.settings.sample_rate;
         let mut open = true;
         let (mut held, mut reset, mut close, mut copy, mut paste) =

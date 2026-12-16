@@ -8,9 +8,14 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::shared::SharedVec;
 
+use crate::error::{Error, Result};
+
 use super::clip_table::{Changed, ClipNo, ClipTable, OnRow, RowNo};
 use super::sequence::{self, Sequence};
-use super::{Clip, ClipId, ClipMut, Inside, Marker, MarkerId, Placed, TimelineId, Track};
+use super::{
+    Bus, BusOrTrack, Clip, ClipId, ClipMut, Duck, Inside, Marker, MarkerId, Placed, TimelineId,
+    Track, TrackDynamics, TrackId, TrackKind,
+};
 
 #[derive(Debug, Clone)]
 pub struct Order {
@@ -55,6 +60,10 @@ impl Order {
 
 pub type Head = Track<Order>;
 
+pub type NamedTrack = Track<SharedVec<Clip>, String, String>;
+
+type RowName = (TrackId, (TrackKind, usize), usize);
+
 fn orders(head: &Head) -> impl Iterator<Item = &Order> {
     std::iter::once(&head.clips).chain(&head.layers)
 }
@@ -63,6 +72,7 @@ fn orders(head: &Head) -> impl Iterator<Item = &Order> {
 pub struct Tracks {
     heads: SharedVec<Head>,
     table: ClipTable,
+    last: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -80,7 +90,8 @@ pub struct RowAt {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Spot<'a> {
-    pub track: &'a str,
+    pub track: TrackId,
+    pub place: (TrackKind, usize),
     pub layer: usize,
     pub clip: &'a Clip,
 }
@@ -89,6 +100,14 @@ pub struct Spot<'a> {
 pub struct Edited<'a> {
     pub was: Option<Spot<'a>>,
     pub now: Option<Spot<'a>>,
+}
+
+impl Edited<'_> {
+    pub fn renumbered(&self) -> bool {
+        let same =
+            |a: Spot<'_>, b: Spot<'_>| (a.place, a.layer, a.clip) == (b.place, b.layer, b.clip);
+        matches!((self.was, self.now), (Some(a), Some(b)) if same(a, b))
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -110,6 +129,7 @@ pub struct TrackView<'a> {
     pub head: &'a Head,
     table: &'a ClipTable,
     pub clips: Clips<'a>,
+    number: usize,
 }
 
 impl<'a> Clips<'a> {
@@ -318,6 +338,18 @@ impl Deref for TrackView<'_> {
 }
 
 impl<'a> TrackView<'a> {
+    pub fn number(&self) -> usize {
+        self.number
+    }
+
+    pub fn place(&self) -> String {
+        format!("{}{}", self.kind.letter(), self.number)
+    }
+
+    pub fn spot(&self) -> (TrackKind, usize) {
+        (self.kind, self.number)
+    }
+
     pub fn row(&self, layer: usize) -> Option<Clips<'a>> {
         let order = match layer {
             0 => &self.head.clips,
@@ -443,26 +475,186 @@ impl Tracks {
         self.heads.is_empty()
     }
 
-    fn view<'a>(&'a self, head: &'a Head) -> TrackView<'a> {
+    fn number(&self, track: usize) -> usize {
+        let kind = self.heads[track].kind;
+        1 + self.heads[..track]
+            .iter()
+            .filter(|h| h.kind == kind)
+            .count()
+    }
+
+    fn view(&self, track: usize) -> TrackView<'_> {
+        let head = &self.heads[track];
         TrackView {
             head,
             table: &self.table,
             clips: Clips::of(&self.table, &head.clips),
+            number: self.number(track),
         }
     }
 
     pub fn get(&self, track: usize) -> Option<TrackView<'_>> {
-        self.heads.get(track).map(|h| self.view(h))
+        (track < self.heads.len()).then(|| self.view(track))
     }
 
     pub fn at(&self, track: usize) -> TrackView<'_> {
-        self.view(&self.heads[track])
+        self.view(track)
     }
 
     pub fn iter(
         &self,
     ) -> impl DoubleEndedIterator<Item = TrackView<'_>> + ExactSizeIterator + Clone {
-        self.heads.iter().map(|h| self.view(h))
+        (0..self.heads.len()).map(|track| self.view(track))
+    }
+
+    pub fn new_id(&mut self) -> TrackId {
+        self.last += 1;
+        TrackId::new(self.last)
+    }
+
+    pub fn add(&mut self, at: usize, kind: TrackKind) -> TrackId {
+        let id = self.new_id();
+        self.insert(at, Track::new(id, kind));
+        id
+    }
+
+    pub fn index_of(&self, id: TrackId) -> Option<usize> {
+        self.heads.iter().position(|h| h.id == id)
+    }
+
+    pub fn by_id(&self, id: TrackId) -> Option<TrackView<'_>> {
+        self.index_of(id).map(|track| self.view(track))
+    }
+
+    pub fn place_of(&self, id: TrackId) -> Option<String> {
+        self.by_id(id).map(|t| t.place())
+    }
+
+    pub fn index_at_place(&self, place: &str) -> Option<usize> {
+        let (kind, number) = parse_place(place)?;
+        let mut of_kind = (self.heads.iter().enumerate()).filter(|(_, h)| h.kind == kind);
+        of_kind.nth(number - 1).map(|(track, _)| track)
+    }
+
+    pub fn id_at_place(&self, place: &str) -> Option<TrackId> {
+        self.index_at_place(place).map(|track| self.heads[track].id)
+    }
+
+    pub fn write_strip(&self, strip: &BusOrTrack) -> Option<String> {
+        match strip {
+            BusOrTrack::Bus(id) => Some(id.clone()),
+            BusOrTrack::Track(id) => self.place_of(*id),
+        }
+    }
+
+    pub fn read_strip(&self, name: &str) -> Option<BusOrTrack> {
+        match Bus::number_of(name) {
+            Some(_) => Some(BusOrTrack::Bus(name.to_string())),
+            None => self.id_at_place(name).map(BusOrTrack::Track),
+        }
+    }
+
+    pub fn write_duck(&self, duck: &Duck) -> Duck<String> {
+        let sources = duck.sources.iter().filter_map(|&s| self.place_of(s));
+        duck.clone().with_sources(sources.collect())
+    }
+
+    pub fn read_duck(&self, duck: Duck<String>) -> Result<Duck> {
+        let sources = (duck.sources.iter())
+            .map(|s| (self.id_at_place(s)).ok_or_else(|| Error::not_found(format!("no track {s}"))))
+            .collect::<Result<_>>()?;
+        Ok(duck.with_sources(sources))
+    }
+
+    pub fn write_dynamics(&self, dynamics: &TrackDynamics) -> TrackDynamics<String> {
+        let source = dynamics.sidechain.source.as_ref();
+        let written = source.and_then(|s| self.write_strip(s));
+        let lost = source.is_some() && written.is_none();
+        let mut out = dynamics.clone().with_source(written);
+        out.sidechain.on &= !lost;
+        out
+    }
+
+    pub fn read_dynamics(&self, dynamics: TrackDynamics<String>) -> Result<TrackDynamics> {
+        let source = (dynamics.sidechain.source.as_deref())
+            .map(|s| {
+                (self.read_strip(s)).ok_or_else(|| Error::not_found(format!("no track or bus {s}")))
+            })
+            .transpose()?;
+        Ok(dynamics.with_source(source))
+    }
+
+    pub fn kept_duck(&self, duck: Duck<String>) -> Duck {
+        let sources = duck.sources.iter().filter_map(|s| self.id_at_place(s));
+        let sources = sources.collect();
+        duck.with_sources(sources)
+    }
+
+    pub fn kept_dynamics(&self, dynamics: TrackDynamics<String>) -> TrackDynamics {
+        let source = dynamics.sidechain.source.as_deref();
+        let kept = source.and_then(|s| self.read_strip(s));
+        let lost = source.is_some() && kept.is_none();
+        let mut out = dynamics.with_source(kept);
+        out.sidechain.on &= !lost;
+        out
+    }
+
+    pub fn kept_bus(&self, mut bus: Bus<String>) -> Bus {
+        let dynamics = bus.dynamics.take().map(|d| self.kept_dynamics(d));
+        bus.with_dynamics(dynamics)
+    }
+
+    pub fn write_bus(&self, bus: &Bus) -> Bus<String> {
+        let dynamics = bus.dynamics.as_ref().map(|d| self.write_dynamics(d));
+        bus.clone().with_dynamics(dynamics)
+    }
+
+    pub fn read_bus(&self, mut bus: Bus<String>) -> Result<Bus> {
+        let dynamics = bus.dynamics.take();
+        let dynamics = dynamics.map(|d| self.read_dynamics(d)).transpose()?;
+        Ok(bus.with_dynamics(dynamics))
+    }
+
+    pub fn write_track(&self, track: usize) -> NamedTrack {
+        self.write_head(track, self.at(track).to_track())
+    }
+
+    pub fn write_head(&self, track: usize, mut head: Track) -> NamedTrack {
+        let duck = head.duck.take().map(|d| self.write_duck(&d));
+        let dynamics = head.dynamics.take().map(|d| self.write_dynamics(&d));
+        head.with_refs(self.at(track).place(), duck, dynamics)
+    }
+
+    pub fn read(named: Vec<NamedTrack>) -> Result<Self> {
+        let mut out = Self::default();
+        let mut refs = Vec::with_capacity(named.len());
+        for mut t in named {
+            let refs_of = (t.id.clone(), t.duck.take(), t.dynamics.take());
+            let id = out.new_id();
+            out.push(t.with_refs(id, None, None));
+            refs.push(refs_of);
+        }
+        for (track, (name, duck, dynamics)) in refs.into_iter().enumerate() {
+            let want = out.at(track).place();
+            if name != want {
+                return Err(Error::invalid(format!("track {name} should be {want}")));
+            }
+            out.read_refs(track, duck, dynamics)?;
+        }
+        Ok(out)
+    }
+
+    pub fn read_refs(
+        &mut self,
+        track: usize,
+        duck: Option<Duck<String>>,
+        dynamics: Option<TrackDynamics<String>>,
+    ) -> Result<()> {
+        let duck = duck.map(|d| self.read_duck(d)).transpose()?;
+        let dynamics = dynamics.map(|d| self.read_dynamics(d)).transpose()?;
+        let head = self.head_mut(track);
+        (head.duck, head.dynamics) = (duck, dynamics);
+        Ok(())
     }
 
     pub fn every_clip(&self) -> impl Iterator<Item = &Clip> {
@@ -494,9 +686,13 @@ impl Tracks {
         self.table.changed(&was.table)
     }
 
-    fn named_rows(&self) -> HashMap<RowNo, (&str, usize)> {
-        let rows = self.heads.iter().flat_map(|h| {
-            let named = move |(layer, o): (usize, &Order)| (o.row, (h.id.as_str(), layer));
+    fn named_rows(&self) -> HashMap<RowNo, RowName> {
+        let rows = (0..self.heads.len()).flat_map(|track| {
+            let (h, place) = (
+                &self.heads[track],
+                (self.heads[track].kind, self.number(track)),
+            );
+            let named = move |(layer, o): (usize, &Order)| (o.row, (h.id, place, layer));
             orders(h).enumerate().map(named)
         });
         rows.collect()
@@ -512,13 +708,24 @@ impl Tracks {
         self.table.may_be_masked()
     }
 
+    pub fn edited_by_place<'a>(&'a self, was: &'a Self) -> Vec<Edited<'a>> {
+        let mut out = self.edited(was);
+        out.retain(|e| !e.renumbered());
+        out
+    }
+
     pub fn edited<'a>(&'a self, was: &'a Self) -> Vec<Edited<'a>> {
         let (rows, old_rows) = (self.named_rows(), was.named_rows());
-        let spot = |rows: &HashMap<RowNo, (&'a str, usize)>, x: Option<OnRow<'a>>| {
+        let spot = |rows: &HashMap<RowNo, RowName>, x: Option<OnRow<'a>>| {
             let x = x?;
-            let &(track, layer) = rows.get(&x.row)?;
+            let &(track, place, layer) = rows.get(&x.row)?;
             let clip = x.clip;
-            Some(Spot { track, layer, clip })
+            Some(Spot {
+                track,
+                place,
+                layer,
+                clip,
+            })
         };
         let mut out = Vec::new();
         let (mut gone, mut come) = (HashMap::new(), Vec::new());
@@ -551,7 +758,14 @@ impl Tracks {
                 .all()
                 .filter_map(|c| self.table.kept(&was.table, c.no));
             out.extend(kept.map(|clip| {
-                let at = |(track, layer)| Some(Spot { track, layer, clip });
+                let at = |(track, place, layer)| {
+                    Some(Spot {
+                        track,
+                        place,
+                        layer,
+                        clip,
+                    })
+                };
                 Edited {
                     was: at(named),
                     now: at(now),
@@ -675,11 +889,33 @@ impl Tracks {
     }
 
     pub fn last(&self) -> Option<TrackView<'_>> {
-        self.heads.last().map(|h| self.view(h))
+        self.heads
+            .len()
+            .checked_sub(1)
+            .map(|track| self.view(track))
     }
 
     pub fn append(&mut self, other: Self) {
-        for t in other.into_vec() {
+        let ids: HashMap<TrackId, TrackId> = (other.heads.iter())
+            .map(|h| (h.id, self.new_id()))
+            .collect();
+        for mut t in other.into_vec() {
+            t.id = ids[&t.id];
+            if let Some(d) = t.duck.as_mut() {
+                d.sources = d
+                    .sources
+                    .iter()
+                    .filter_map(|s| ids.get(s).copied())
+                    .collect();
+            }
+            if let Some(c) = t.dynamics.as_mut().map(|d| &mut d.sidechain)
+                && let Some(BusOrTrack::Track(source)) = c.source.as_mut()
+            {
+                match ids.get(source) {
+                    Some(&now) => *source = now,
+                    None => (c.source, c.on) = (None, false),
+                }
+            }
             self.push(t);
         }
     }
@@ -715,6 +951,7 @@ impl Tracks {
     }
 
     pub fn insert(&mut self, at: usize, mut track: Track) {
+        self.last = self.last.max(track.id.number());
         let clips = Order::filled(&mut self.table, std::mem::take(&mut track.clips));
         let layers = std::mem::take(&mut track.layers);
         let layers = (layers.into_iter())
@@ -741,9 +978,11 @@ impl Tracks {
     }
 
     pub fn track_mut(&mut self, track: usize) -> TrackMut<'_> {
+        let number = self.number(track);
         TrackMut {
             head: &mut self.heads[track],
             table: &mut self.table,
+            number,
         }
     }
 
@@ -804,6 +1043,7 @@ impl Tracks {
 pub struct TrackMut<'a> {
     head: &'a mut Head,
     table: &'a mut ClipTable,
+    number: usize,
 }
 
 impl Deref for TrackMut<'_> {
@@ -820,12 +1060,17 @@ impl DerefMut for TrackMut<'_> {
     }
 }
 
-impl TrackMut<'_> {
+impl<'a> TrackMut<'a> {
+    pub fn into_head(self) -> &'a mut Head {
+        self.head
+    }
+
     pub fn view(&self) -> TrackView<'_> {
         TrackView {
             head: self.head,
             table: self.table,
             clips: Clips::of(self.table, &self.head.clips),
+            number: self.number,
         }
     }
 
@@ -1086,31 +1331,44 @@ impl PartialEq for Tracks {
 }
 
 impl Serialize for Tracks {
-    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.collect_seq(self.iter().map(TrackView::to_track))
+    fn serialize<S: Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        s.collect_seq((0..self.len()).map(|track| self.write_track(track)))
     }
 }
 
 impl<'de> Deserialize<'de> for Tracks {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        Vec::<Track>::deserialize(d).map(Self::from)
+    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let named = Vec::<NamedTrack>::deserialize(d)?;
+        Self::read(named).map_err(|e| serde::de::Error::custom(e.message))
     }
 }
 
 impl JsonSchema for Tracks {
     fn inline_schema() -> bool {
-        Vec::<Track>::inline_schema()
+        Vec::<NamedTrack>::inline_schema()
     }
 
     fn schema_name() -> Cow<'static, str> {
-        Vec::<Track>::schema_name()
+        Vec::<NamedTrack>::schema_name()
     }
 
     fn schema_id() -> Cow<'static, str> {
-        Vec::<Track>::schema_id()
+        Vec::<NamedTrack>::schema_id()
     }
 
     fn json_schema(generator: &mut SchemaGenerator) -> Schema {
-        Vec::<Track>::json_schema(generator)
+        Vec::<NamedTrack>::json_schema(generator)
     }
+}
+
+fn parse_place(name: &str) -> Option<(TrackKind, usize)> {
+    let kind = match name.as_bytes().first()? {
+        b'V' => TrackKind::Video,
+        b'A' => TrackKind::Audio,
+        _ => return None,
+    };
+    let number = &name[1..];
+    let digits = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+    let number = (digits && !number.starts_with('0')).then(|| number.parse().ok())??;
+    Some((kind, number))
 }

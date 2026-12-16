@@ -1,6 +1,6 @@
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{Clip, Project};
+use vidcut_project::model::{Clip, Project, TrackId};
 
 pub fn check(before: &Project, sheet_id: &SheetId, after: &Project) -> Result<()> {
     if before.open_id() != after.open_id()
@@ -15,20 +15,26 @@ pub fn check(before: &Project, sheet_id: &SheetId, after: &Project) -> Result<()
         .iter()
         .filter(|t| all || t.position_lock)
     {
+        let place = old.place();
         if old
             .every_clip()
-            .any(|o| moved(o, &old.id, before, sheet_id, after))
+            .any(|o| moved(o, (old.id, &place), before, sheet_id, after))
         {
             return Err(Error::invalid(format!(
-                "Position Lock is on for {}: the edit would move its clips",
-                old.id
+                "Position Lock is on for {place}: the edit would move its clips"
             )));
         }
     }
     Ok(())
 }
 
-fn moved(o: &Clip, track: &str, before: &Project, sheet_id: &SheetId, after: &Project) -> bool {
+fn moved(
+    o: &Clip,
+    (track, place): (TrackId, &str),
+    before: &Project,
+    sheet_id: &SheetId,
+    after: &Project,
+) -> bool {
     let Some((at, n)) = after
         .tracks(sheet_id)
         .find(o.id)
@@ -36,8 +42,8 @@ fn moved(o: &Clip, track: &str, before: &Project, sheet_id: &SheetId, after: &Pr
     else {
         return false;
     };
-    if after.tracks(sheet_id).at(at.track).id != track || (n.start != o.start && n.end() != o.end())
-    {
+    let now = after.tracks(sheet_id).at(at.track);
+    if now.id != track || now.place() != place || (n.start != o.start && n.end() != o.end()) {
         return true;
     }
     if n.start != o.start || n.end() >= o.end() {

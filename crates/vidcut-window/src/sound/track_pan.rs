@@ -34,8 +34,8 @@ pub(super) struct PanOf {
 impl PanOf {
     pub(super) fn track(t: TrackView<'_>) -> Self {
         Self {
-            id: t.id.clone(),
-            name: t.name.clone().unwrap_or_else(|| t.id.clone()),
+            id: t.place(),
+            name: t.name.clone().unwrap_or_else(|| t.place()),
             pan: t.pan,
             on: Some(t.pan_on),
             ..Self::default()

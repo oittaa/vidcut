@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use vidcut_project::model::{MediaId, SheetId};
+use vidcut_project::model::{MediaId, SheetId, TrackId};
 
 use serde_json::{Value, json};
 
@@ -47,14 +47,14 @@ pub(super) fn heard_tracks(
     p: &Project,
     sheet_id: &SheetId,
     tracks: Option<&[String]>,
-) -> Result<Vec<String>> {
+) -> Result<Vec<TrackId>> {
     let Some(list) = tracks else {
         let solo = p.any_solo(sheet_id);
         return Ok(p
             .tracks(sheet_id)
             .iter()
             .filter(|t| p.audible(*t, solo))
-            .map(|t| t.id.clone())
+            .map(|t| t.id)
             .collect());
     };
     if list.is_empty() {
@@ -65,16 +65,16 @@ pub(super) fn heard_tracks(
     }
     Ok(p.tracks(sheet_id)
         .iter()
-        .filter(|t| list.contains(&t.id))
-        .map(|t| t.id.clone())
+        .filter(|t| list.contains(&t.place()))
+        .map(|t| t.id)
         .collect())
 }
 
-pub(super) fn sounding(p: &Project, sheet_id: &SheetId, heard: &[String]) -> Vec<String> {
+pub(super) fn sounding(p: &Project, sheet_id: &SheetId, heard: &[TrackId]) -> Vec<String> {
     p.tracks(sheet_id)
         .iter()
         .filter(|t| heard.contains(&t.id) && t.every_clip().any(|c| c.audio.is_some()))
-        .map(|t| t.id.clone())
+        .map(|t| t.place())
         .collect()
 }
 
@@ -83,7 +83,7 @@ pub(crate) fn sound_plan(
     sheet_id: &SheetId,
     a: i64,
     b: i64,
-    heard: &[String],
+    heard: &[TrackId],
 ) -> Result<RenderPlan> {
     let mut q = p.clone();
     q.settings.sample_rate = transcript::RATE;
@@ -192,7 +192,7 @@ pub(super) fn clip_speech(
     sheet_id: &SheetId,
     env: &dyn Env,
     (a, b): (i64, i64),
-    heard: &[String],
+    heard: &[TrackId],
     asked: &transcript::Asked,
     use_kept: Reuse,
     mut speakers_out: Option<&mut vidcut_project::model::Speakers>,
@@ -494,9 +494,9 @@ pub(super) fn quiet_edges(
     let fps = p.fps();
     let reach = ((fps.as_f64() * QUIET_REACH).round() as i64).max(1);
     let solo = p.any_solo(sheet_id);
-    let heard: Vec<String> = (p.tracks(sheet_id).iter())
+    let heard: Vec<TrackId> = (p.tracks(sheet_id).iter())
         .filter(|t| p.audible(*t, solo))
-        .map(|t| t.id.clone())
+        .map(|t| t.id)
         .collect();
     let from = spans.iter().map(|s| s.0 - reach).min().unwrap_or(0).max(0);
     let to = spans.iter().map(|s| s.1 + reach).max().unwrap_or(0);
@@ -729,7 +729,7 @@ impl Target<'_> {
             Target::Clip(c) => {
                 extra["clip"] = json!(c.id);
                 let track = p.tracks(sheet_id).iter().find(|t| t.clip(c.id).is_some());
-                extra["track"] = json!(track.map(|t| t.id.clone()));
+                extra["track"] = json!(track.map(|t| t.place()));
             }
         }
         extra
@@ -977,7 +977,7 @@ pub(super) fn heard_speech(
     p: &Project,
     sheet_id: &SheetId,
     env: &dyn Env,
-    heard: &[String],
+    heard: &[TrackId],
     download: bool,
 ) -> Result<Vec<(f64, f64)>> {
     let mix = with_prepared(p, sheet_id, |p| {

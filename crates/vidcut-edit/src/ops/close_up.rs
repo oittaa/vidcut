@@ -117,7 +117,7 @@ pub fn close_up(
         tracks::add_track(p, sheet_id, TrackKind::Audio);
     }
     unlocked(p, sheet_id, to)?;
-    let (id, track) = (clip.id, p.tracks(sheet_id).at(to).id.clone());
+    let (id, track) = (clip.id, p.tracks(sheet_id).at(to).place());
     place(p, sheet_id, to, clip);
     *p.marks_mut(sheet_id) = Default::default();
     Ok(Placed {

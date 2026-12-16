@@ -182,7 +182,7 @@ impl Workspace {
             .map(|t| match t.kind {
                 _ if edit_rows => self.row_height(t),
                 TrackKind::Audio => LOWER_ROWS[2],
-                _ if t.id == MAIN => LOWER_ROWS[0],
+                _ if t.place() == MAIN => LOWER_ROWS[0],
                 _ => LOWER_ROWS[1],
             })
             .sum::<f32>()
@@ -354,7 +354,7 @@ impl Workspace {
                     upper_rect.max,
                 ),
                 Heights {
-                    of: &|t| match t.id == MAIN {
+                    of: &|t| match t.place() == MAIN {
                         true => UPPER_TRACK,
                         false => UPPER_OTHER,
                     },
@@ -372,7 +372,7 @@ impl Workspace {
         let edit_rows = self.desk.page == Page::Edit;
         let cut_rows = |t: TrackView<'_>| match t.kind {
             TrackKind::Audio => LOWER_ROWS[2],
-            _ if t.id == MAIN => LOWER_ROWS[0],
+            _ if t.place() == MAIN => LOWER_ROWS[0],
             _ => LOWER_ROWS[1],
         };
         let edit_height = |t: TrackView<'_>| self.row_height(t);

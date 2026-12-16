@@ -8,7 +8,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::error::Error;
 
-const MISSING: [&str; 11] = [
+const MISSING: [&str; 12] = [
     "no clip ",
     "no render job ",
     "no color group ",
@@ -20,6 +20,7 @@ const MISSING: [&str; 11] = [
     "no cue ",
     "no media ",
     "no timeline ",
+    "no track ",
 ];
 
 pub fn is_not_found(message: &str) -> bool {
@@ -217,6 +218,13 @@ numbered!(
     ClipId,
     "c",
     "no clip "
+);
+
+numbered!(
+    /// A video or audio track id. It never changes while the track exists.
+    TrackId,
+    "tr",
+    "no track "
 );
 
 numbered!(

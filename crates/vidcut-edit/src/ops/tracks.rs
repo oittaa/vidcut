@@ -1,30 +1,18 @@
 use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::tracks::last_of_kind;
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{Project, Track, TrackKind, TrackView};
-
-pub(super) fn prefix(kind: TrackKind) -> char {
-    match kind {
-        TrackKind::Video => 'V',
-        TrackKind::Audio => 'A',
-    }
-}
+use vidcut_project::model::{BusOrTrack, Project, TrackKind, TrackView};
 
 pub fn add_track(p: &mut Project, sheet_id: &SheetId, kind: TrackKind) -> String {
-    let n = p.tracks_of(sheet_id, kind).len() + 1;
-    let id = format!("{}{n}", prefix(kind));
-    let track = Track::new(id.clone(), kind);
-    match kind {
-        TrackKind::Video => {
-            let at = p
-                .tracks_of(sheet_id, TrackKind::Video)
-                .last()
-                .map_or(0, |i| i + 1);
-            p.tracks_mut(sheet_id).insert(at, track);
-        }
-        TrackKind::Audio => p.tracks_mut(sheet_id).push(track),
-    }
-    id
+    let at = match kind {
+        TrackKind::Video => p
+            .tracks_of(sheet_id, TrackKind::Video)
+            .last()
+            .map_or(0, |i| i + 1),
+        TrackKind::Audio => p.tracks(sheet_id).len(),
+    };
+    p.tracks_mut(sheet_id).add(at, kind);
+    p.tracks(sheet_id).at(at).place()
 }
 
 pub(crate) fn nth(p: &mut Project, sheet_id: &SheetId, kind: TrackKind, n: usize) -> usize {
@@ -56,41 +44,14 @@ pub(crate) fn resolve(p: &mut Project, sheet_id: &SheetId, id: &str) -> Result<u
             TrackKind::Video => "video",
             TrackKind::Audio => "audio",
         },
-        prefix(kind),
+        kind.letter(),
         p.tracks_of(sheet_id, kind).len() + 1
     )))
 }
 
-fn renumber(p: &mut Project, sheet_id: &SheetId) {
-    for kind in [TrackKind::Video, TrackKind::Audio] {
-        for (k, i) in p.tracks_of(sheet_id, kind).into_iter().enumerate() {
-            p.tracks_mut(sheet_id).head_mut(i).id = format!("{}{}", prefix(kind), k + 1);
-        }
-    }
-}
-
 pub fn insert_at(p: &mut Project, sheet_id: &SheetId, kind: TrackKind, at: usize) -> String {
-    let before: Vec<String> = p.tracks(sheet_id).iter().map(|t| t.id.clone()).collect();
-    p.tracks_mut(sheet_id)
-        .insert(at, Track::new(String::new(), kind));
-    renumber(p, sheet_id);
-    let names: std::collections::HashMap<String, String> = before
-        .into_iter()
-        .enumerate()
-        .map(|(i, id)| {
-            let now = if i >= at { i + 1 } else { i };
-            (id, p.tracks(sheet_id).at(now).id.clone())
-        })
-        .collect();
-    if let Some(tl) = p.timeline_of_mut(sheet_id)
-        && let Some(mon) = tl.monitor.as_deref()
-        && let Some(next) = names.get(mon)
-    {
-        tl.monitor = Some(next.clone());
-    }
-    vidcut_project::duck::renamed(p, sheet_id, &names);
-    vidcut_project::dynamics::renamed(p, sheet_id, &names);
-    p.tracks(sheet_id).at(at).id.clone()
+    p.tracks_mut(sheet_id).add(at, kind);
+    p.tracks(sheet_id).at(at).place()
 }
 
 pub fn remove_track(p: &mut Project, sheet_id: &SheetId, id: &str, force: bool) -> Result<()> {
@@ -116,24 +77,22 @@ pub fn remove_track(p: &mut Project, sheet_id: &SheetId, id: &str, force: bool) 
             "{id} has {held} clip(s); pass force to delete them too"
         )));
     }
-    retain_tracks(p, sheet_id, |t| t.id != id);
+    let gone = t.id;
+    retain_tracks(p, sheet_id, |t| t.id != gone);
     Ok(())
 }
 
 pub fn retain_tracks(p: &mut Project, sheet_id: &SheetId, keep: impl Fn(TrackView<'_>) -> bool) {
     p.tracks_mut(sheet_id).retain(keep);
-    let before: Vec<String> = p.tracks(sheet_id).iter().map(|t| t.id.clone()).collect();
-    renumber(p, sheet_id);
-    let now = p.tracks(sheet_id).iter().map(|t| t.id.clone());
-    let names: std::collections::HashMap<String, String> = before.into_iter().zip(now).collect();
-    if let Some(tl) = p.timeline_of_mut(sheet_id)
-        && let Some(mon) = tl.monitor.as_deref()
-        && mon.starts_with('A')
-    {
-        tl.monitor = names.get(mon).cloned();
+    let tracks = p.tracks(sheet_id);
+    let gone = (p.timeline_of(sheet_id))
+        .and_then(|tl| tl.monitor.as_ref()?.track())
+        .is_some_and(|id| tracks.index_of(id).is_none());
+    if gone && let Some(tl) = p.timeline_of_mut(sheet_id) {
+        tl.monitor = None;
     }
-    vidcut_project::duck::renamed(p, sheet_id, &names);
-    vidcut_project::dynamics::renamed(p, sheet_id, &names);
+    vidcut_project::duck::tidy(p, sheet_id);
+    vidcut_project::dynamics::tidy(p, sheet_id);
 }
 
 pub fn move_track(p: &mut Project, sheet_id: &SheetId, from: &str, to: &str) -> Result<()> {
@@ -159,31 +118,8 @@ pub fn move_track(p: &mut Project, sheet_id: &SheetId, from: &str, to: &str) -> 
     if fi == ti {
         return Ok(());
     }
-    let before: Vec<String> = p.tracks(sheet_id).iter().map(|t| t.id.clone()).collect();
-    let mut order: Vec<usize> = (0..before.len()).collect();
-    let moved_idx = order.remove(fi);
-    order.insert(ti, moved_idx);
     let track = p.tracks_mut(sheet_id).remove(fi);
     p.tracks_mut(sheet_id).insert(ti, track);
-    renumber(p, sheet_id);
-    let names: std::collections::HashMap<String, String> = order
-        .into_iter()
-        .enumerate()
-        .map(|(new_i, old_i)| {
-            (
-                before[old_i].clone(),
-                p.tracks(sheet_id).at(new_i).id.clone(),
-            )
-        })
-        .collect();
-    if let Some(tl) = p.timeline_of_mut(sheet_id)
-        && let Some(mon) = tl.monitor.as_deref()
-        && let Some(next) = names.get(mon)
-    {
-        tl.monitor = Some(next.clone());
-    }
-    vidcut_project::duck::renamed(p, sheet_id, &names);
-    vidcut_project::dynamics::renamed(p, sheet_id, &names);
     Ok(())
 }
 
@@ -239,20 +175,20 @@ pub fn set_track(p: &mut Project, sheet_id: &SheetId, id: &str, props: &TrackPro
     if let Some(Some(c)) = &props.color {
         super::check_track_color(c)?;
     }
+    let me = p.tracks(sheet_id).id_at_place(id);
     if let Some(Some(d)) = &props.duck {
-        vidcut_project::duck::checked(p, sheet_id, id, d)?;
+        let me = me.ok_or_else(|| Error::not_found(format!("no track {id}")))?;
+        vidcut_project::duck::checked(p.tracks(sheet_id), me, d)?;
     }
+    let mut source = None;
     if let Some(Some(set)) = &props.dynamics {
-        vidcut_project::dynamics::check(
-            p.track(sheet_id, id).and_then(|t| t.head.dynamics.as_ref()),
-            set,
-        )?;
-        let source = set
-            .sidechain
-            .as_ref()
-            .and_then(|c| c.source.as_ref())
-            .and_then(Option::as_deref);
-        vidcut_project::dynamics::checked_source(p, sheet_id, id, source)?;
+        let old = (p.track(sheet_id, id).and_then(|t| t.head.dynamics.as_ref()))
+            .map(|d| p.tracks(sheet_id).write_dynamics(d));
+        vidcut_project::dynamics::check(old.as_ref(), set)?;
+        let named = set.sidechain.as_ref().and_then(|c| c.source.as_ref());
+        source = named
+            .map(|s| vidcut_project::dynamics::checked_source(p, sheet_id, id, s.as_deref()))
+            .transpose()?;
     }
     if let Some(Some(set)) = &props.equalizer {
         vidcut_project::equalizer::track::check(set)?;
@@ -346,7 +282,7 @@ pub fn set_track(p: &mut Project, sheet_id: &SheetId, id: &str, props: &TrackPro
     if let Some(change) = &props.dynamics {
         t.dynamics = change
             .as_ref()
-            .map(|set| vidcut_project::dynamics::patched(t.dynamics.as_ref(), set))
+            .map(|set| vidcut_project::dynamics::patched(t.dynamics.as_ref(), set, source.clone()))
             .transpose()?;
     }
     if let Some(change) = &props.equalizer {
@@ -411,7 +347,7 @@ pub fn set_track(p: &mut Project, sheet_id: &SheetId, id: &str, props: &TrackPro
     }
     if props.monitor == Some(false)
         && let Some(tl) = p.timeline_of_mut(sheet_id)
-        && tl.monitor.as_deref() == Some(id)
+        && tl.monitor.as_ref().and_then(BusOrTrack::track) == me
     {
         tl.monitor = None;
     }
@@ -419,7 +355,7 @@ pub fn set_track(p: &mut Project, sheet_id: &SheetId, id: &str, props: &TrackPro
         for other in p
             .tracks_mut(sheet_id)
             .heads_mut()
-            .filter(|o| o.id != id && !o.solo_safe)
+            .filter(|o| Some(o.id) != me && !o.solo_safe)
         {
             other.solo = false;
         }
@@ -437,11 +373,8 @@ mod tests {
         let mut p = Project::new(Settings::default());
         crate::ops::timelines::new(&mut p, &Default::default()).unwrap();
         if p.track(&p.open_sheet(), "A1").is_none() {
-            p.tracks_mut(&p.open_sheet())
-                .push(vidcut_project::model::Track::new(
-                    "A1",
-                    vidcut_project::model::TrackKind::Audio,
-                ));
+            let tracks = p.tracks_mut(&p.open_sheet());
+            tracks.add(tracks.len(), vidcut_project::model::TrackKind::Audio);
         }
         p
     }

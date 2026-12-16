@@ -1763,14 +1763,18 @@ impl Words<'_> {
             Some("tail") => clip.end(),
             _ => clip.start,
         };
-        format!(" at {} on {}", p.timecode(at), p.tracks(sheet_id).at(t).id)
+        format!(
+            " at {} on {}",
+            p.timecode(at),
+            p.tracks(sheet_id).at(t).place()
+        )
     }
 
     fn track_of(&self, sheet_id: &SheetId, key: &str) -> Option<String> {
         let p = self.project?;
         let ids = self.ids(sheet_id, key);
         let (t, _) = p.find_clip(sheet_id, clip_of(ids.first()?)?)?;
-        Some(format!(" on {}", p.tracks(sheet_id).at(t).id))
+        Some(format!(" on {}", p.tracks(sheet_id).at(t).place()))
     }
 
     fn track_or_v1(&self) -> String {
@@ -1841,7 +1845,7 @@ impl Words<'_> {
             };
         };
         let mut groups = std::collections::HashSet::new();
-        let cut: Vec<(HolderRef, &str)> = p
+        let cut: Vec<(HolderRef, String)> = p
             .tracks(sheet_id)
             .iter()
             .filter(|t| !only.is_empty() || !t.locked)
@@ -1852,7 +1856,7 @@ impl Words<'_> {
             })
             .filter(|(c, _)| frames.iter().any(|&f| c.start < f && f < c.end()))
             .filter(|(c, _)| c.link.is_none_or(|l| groups.insert(l)))
-            .map(|(c, t)| (HolderRef::Clip(ClipRef::Id(c.id)), t.head.id.as_str()))
+            .map(|(c, t)| (HolderRef::Clip(ClipRef::Id(c.id)), t.place()))
             .collect();
         match cut.as_slice() {
             [] => format!("Split at {at}"),

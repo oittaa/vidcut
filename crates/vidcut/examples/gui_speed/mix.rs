@@ -59,7 +59,7 @@ impl Mix {
             .filter(|(_, c)| c.compound().is_none())
             .map(|(t, c)| Seen {
                 id: c.id,
-                track: t.id.clone(),
+                track: t.place(),
                 media: c.media(),
                 start: c.start,
                 duration: c.duration,

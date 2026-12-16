@@ -19,13 +19,18 @@ use vidcut_project::model::{
     Album, Canvas, Clip, ClipFilter, ClipId, ColorGroup, Compound, Cue, CueId, Draft, Grade, Kept,
     Marker, Marks, Media, MediaId, MediaPool, Memory, NextIds, OpenCompound, PathSample, Project,
     RenderJob, RenderRange, Settings, SharedNode, Sheet, Speakers, Still, SubtitleStyle,
-    SubtitleTrack, SyncGroup, TapeMarks, Timeline, TimelineId, Tool, Track, TrackKind, TrackView,
-    Tracks, Transition, VoiceIsolation,
+    SubtitleTrack, SyncGroup, TapeMarks, Timeline, TimelineId, Tool, Track, TrackDynamics, TrackId,
+    TrackKind, Tracks, Transition, VoiceIsolation,
 };
 use vidcut_project::shared::SharedVec;
 
 const APP_ID: i32 = 0x5643_5554;
 const SCHEMA_VERSION: i32 = 1;
+
+type TrackRefs = (
+    Option<vidcut_project::model::Duck<String>>,
+    Option<TrackDynamics<String>>,
+);
 const BLOB_MIN_SAMPLES: usize = 16;
 const BLOB_HASHES_KEPT: usize = 512;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -64,7 +69,7 @@ CREATE TABLE timelines (
 );
 CREATE TABLE tracks (
     owner INTEGER NOT NULL,
-    id TEXT NOT NULL,
+    id INTEGER NOT NULL,
     ord INTEGER NOT NULL,
     kind TEXT NOT NULL,
     data TEXT NOT NULL,
@@ -73,7 +78,8 @@ CREATE TABLE tracks (
 CREATE TABLE clips (
     owner INTEGER NOT NULL,
     id INTEGER NOT NULL,
-    track_id TEXT NOT NULL,
+    track_id INTEGER NOT NULL,
+    layer INTEGER NOT NULL,
     start INTEGER NOT NULL,
     duration INTEGER NOT NULL,
     media_id INTEGER,
@@ -281,8 +287,8 @@ struct TimelineRow<'a> {
     grade: Cow<'a, Option<Grade>>,
     render: RenderRange,
     clip_filter: Cow<'a, ClipFilter>,
-    buses: Cow<'a, Option<Vec<vidcut_project::model::Bus>>>,
-    monitor: Cow<'a, Option<String>>,
+    buses: Option<Vec<vidcut_project::model::Bus<String>>>,
+    monitor: Option<String>,
     vcas: Cow<'a, [vidcut_project::model::Vca]>,
     automation: bool,
     nested_end: Option<i64>,
@@ -312,7 +318,7 @@ impl<'a> TimelineRow<'a> {
                     fps,
                     drop_frame,
                     start_tc,
-                    tracks: _,
+                    tracks,
                     marks,
                     markers,
                 },
@@ -329,8 +335,8 @@ impl<'a> TimelineRow<'a> {
             grade: Cow::Borrowed(grade),
             render: *render,
             clip_filter: Cow::Borrowed(clip_filter),
-            buses: Cow::Borrowed(buses),
-            monitor: Cow::Borrowed(monitor),
+            buses: (buses.as_ref()).map(|b| b.iter().map(|b| tracks.write_bus(b)).collect()),
+            monitor: monitor.as_ref().and_then(|m| tracks.write_strip(m)),
             vcas: Cow::Borrowed(vcas.as_slice()),
             automation: *automation,
             nested_end: *nested_end,
@@ -407,7 +413,6 @@ impl<'a> CompoundRow<'a> {
 
 #[derive(Serialize, Deserialize, PartialEq)]
 struct TrackRow<'a> {
-    id: Cow<'a, str>,
     kind: TrackKind,
     locked: bool,
     muted: bool,
@@ -416,14 +421,14 @@ struct TrackRow<'a> {
     volume_db: f64,
     voice_isolation: Option<VoiceIsolation>,
     dialogue_leveler: Option<vidcut_project::model::DialogueLeveler>,
-    duck: Cow<'a, Option<vidcut_project::model::Duck>>,
+    duck: Option<vidcut_project::model::Duck<String>>,
     inserts: Cow<'a, [vidcut_project::model::Insert]>,
     effects_in: bool,
     effects_order: vidcut_project::model::EffectsOrder,
     trim_db: f64,
     polarity: bool,
     equalizer: Cow<'a, Option<vidcut_project::model::TrackEqualizer>>,
-    dynamics: Cow<'a, Option<vidcut_project::model::TrackDynamics>>,
+    dynamics: Option<vidcut_project::model::TrackDynamics<String>>,
     pan: f64,
     pan_on: bool,
     video_enabled: bool,
@@ -445,9 +450,9 @@ struct TrackRow<'a> {
 }
 
 impl<'a> TrackRow<'a> {
-    fn of(t: TrackView<'a>) -> Self {
+    fn of(tracks: &'a Tracks, track: usize) -> Self {
         let Track {
-            id,
+            id: _,
             kind,
             clips: _,
             layers: _,
@@ -484,9 +489,8 @@ impl<'a> TrackRow<'a> {
             render_cache,
             monitor,
             adc,
-        } = t.head;
+        } = tracks.at(track).head;
         Self {
-            id: Cow::Borrowed(id.as_str()),
             kind: *kind,
             locked: *locked,
             muted: *muted,
@@ -495,14 +499,14 @@ impl<'a> TrackRow<'a> {
             volume_db: *volume_db,
             voice_isolation: *voice_isolation,
             dialogue_leveler: *dialogue_leveler,
-            duck: Cow::Borrowed(duck),
+            duck: duck.as_ref().map(|d| tracks.write_duck(d)),
             inserts: Cow::Borrowed(inserts.as_slice()),
             effects_in: *effects_in,
             effects_order: *effects_order,
             trim_db: *trim_db,
             polarity: *polarity,
             equalizer: Cow::Borrowed(equalizer),
-            dynamics: Cow::Borrowed(dynamics),
+            dynamics: dynamics.as_ref().map(|d| tracks.write_dynamics(d)),
             pan: *pan,
             pan_on: *pan_on,
             video_enabled: *video_enabled,
@@ -646,6 +650,14 @@ fn open_err(path: &Path, e: rusqlite::Error) -> Error {
 
 pub(crate) fn sqlite_err(path: &Path, e: rusqlite::Error) -> Error {
     Error::internal(format!("{}: {e}", path.display()))
+}
+
+fn not_a_project(path: &Path, e: &Error) -> Error {
+    Error::invalid(format!(
+        "{} is not a vidcut project: {}",
+        path.display(),
+        e.message
+    ))
 }
 
 fn json_err(e: serde_json::Error) -> Error {
@@ -1059,17 +1071,20 @@ fn load_project_from_conn(
 
     let mut frame_cache: HashMap<String, Arc<Vec<[f32; 8]>>> = HashMap::new();
     let mut sample_cache: HashMap<String, Arc<Vec<PathSample>>> = HashMap::new();
-    let mut clips_by: HashMap<(TimelineId, String), Vec<Clip>> = HashMap::new();
+    let mut clips_by: HashMap<(TimelineId, TrackId, usize), Vec<Clip>> = HashMap::new();
     {
         let mut stmt = conn
-            .prepare_cached("SELECT owner, id, track_id, data, start FROM clips ORDER BY start ASC")
+            .prepare_cached(
+                "SELECT owner, id, track_id, layer, data, start FROM clips ORDER BY start ASC",
+            )
             .map_err(|e| sqlite_err(path, e))?;
         let mut rows = stmt.query([]).map_err(|e| sqlite_err(path, e))?;
         while let Some(r) = rows.next().map_err(|e| sqlite_err(path, e))? {
             let owner = TimelineId::new(r.get(0).map_err(|e| sqlite_err(path, e))?);
             let id: u64 = r.get(1).map_err(|e| sqlite_err(path, e))?;
-            let track_id: String = r.get(2).map_err(|e| sqlite_err(path, e))?;
-            let raw: String = r.get(3).map_err(|e| sqlite_err(path, e))?;
+            let track_id = TrackId::new(r.get(2).map_err(|e| sqlite_err(path, e))?);
+            let layer: usize = r.get(3).map_err(|e| sqlite_err(path, e))?;
+            let raw: String = r.get(4).map_err(|e| sqlite_err(path, e))?;
             let mut clip = decode_clip(
                 conn,
                 path,
@@ -1078,33 +1093,39 @@ fn load_project_from_conn(
                 &mut sample_cache,
                 blob_hashes,
             )?;
-            clip.start = r.get(4).map_err(|e| sqlite_err(path, e))?;
-            clips_by.entry((owner, track_id)).or_default().push(clip);
+            clip.start = r.get(5).map_err(|e| sqlite_err(path, e))?;
+            clips_by
+                .entry((owner, track_id, layer))
+                .or_default()
+                .push(clip);
         }
     }
 
-    let mut tracks_by: HashMap<TimelineId, Vec<Track>> = HashMap::new();
+    let mut tracks_by: HashMap<TimelineId, Tracks> = HashMap::new();
+    let mut refs_by: HashMap<TimelineId, Vec<TrackRefs>> = HashMap::new();
     {
         let mut stmt = conn
-            .prepare_cached("SELECT owner, data FROM tracks ORDER BY ord ASC")
+            .prepare_cached("SELECT owner, id, data FROM tracks ORDER BY ord ASC")
             .map_err(|e| sqlite_err(path, e))?;
         let mut rows = stmt.query([]).map_err(|e| sqlite_err(path, e))?;
         while let Some(r) = rows.next().map_err(|e| sqlite_err(path, e))? {
             let owner = TimelineId::new(r.get(0).map_err(|e| sqlite_err(path, e))?);
-            let raw: String = r.get(1).map_err(|e| sqlite_err(path, e))?;
+            let id = TrackId::new(r.get(1).map_err(|e| sqlite_err(path, e))?);
+            let raw: String = r.get(2).map_err(|e| sqlite_err(path, e))?;
             let tr: TrackRow = serde_json::from_str(&raw).map_err(|e| {
                 Error::invalid(format!("{} is not a vidcut project: {e}", path.display()))
             })?;
-            let clips = clips_by
-                .remove(&(owner, tr.id.to_string()))
-                .unwrap_or_default();
+            let clips = clips_by.remove(&(owner, id, 0)).unwrap_or_default();
             let mut layers = Vec::new();
-            let row = |layers: &Vec<_>| row_id(&tr.id, layers.len() + 1).into_owned();
-            while let Some(l) = clips_by.remove(&(owner, row(&layers))) {
+            while let Some(l) = clips_by.remove(&(owner, id, layers.len() + 1)) {
                 layers.push(l.into());
             }
+            refs_by
+                .entry(owner)
+                .or_default()
+                .push((tr.duck, tr.dynamics));
             tracks_by.entry(owner).or_default().push(Track {
-                id: tr.id.into_owned(),
+                id,
                 kind: tr.kind,
                 clips: clips.into(),
                 layers,
@@ -1115,14 +1136,14 @@ fn load_project_from_conn(
                 volume_db: tr.volume_db,
                 voice_isolation: tr.voice_isolation,
                 dialogue_leveler: tr.dialogue_leveler,
-                duck: tr.duck.into_owned(),
+                duck: None,
                 inserts: tr.inserts.into_owned(),
                 effects_in: tr.effects_in,
                 effects_order: tr.effects_order,
                 trim_db: tr.trim_db,
                 polarity: tr.polarity,
                 equalizer: tr.equalizer.into_owned(),
-                dynamics: tr.dynamics.into_owned(),
+                dynamics: None,
                 pan: tr.pan,
                 pan_on: tr.pan_on,
                 video_enabled: tr.video_enabled,
@@ -1142,6 +1163,12 @@ fn load_project_from_conn(
                 monitor: tr.monitor,
                 adc: tr.adc,
             });
+        }
+    }
+    for (owner, refs) in refs_by {
+        let tracks = tracks_by.get_mut(&owner).expect("refs come with tracks");
+        for (track, (duck, dynamics)) in refs.into_iter().enumerate() {
+            (tracks.read_refs(track, duck, dynamics)).map_err(|e| not_a_project(path, &e))?;
         }
     }
 
@@ -1205,7 +1232,7 @@ fn load_project_from_conn(
             })?;
             let tracks = tracks_by.remove(&tr.id).unwrap_or_default();
             let subtitles = subs_by.remove(&tr.id).unwrap_or_default();
-            out.push(Timeline {
+            let named = Timeline {
                 id: tr.id,
                 name: tr.name.into_owned(),
                 bin: tr.bin.into_owned(),
@@ -1213,8 +1240,8 @@ fn load_project_from_conn(
                 grade: tr.grade.into_owned(),
                 render: tr.render,
                 clip_filter: tr.clip_filter.into_owned(),
-                buses: tr.buses.into_owned(),
-                monitor: tr.monitor.into_owned(),
+                buses: tr.buses,
+                monitor: tr.monitor,
                 vcas: tr.vcas.into_owned(),
                 automation: tr.automation,
                 nested_end: tr.nested_end,
@@ -1223,12 +1250,13 @@ fn load_project_from_conn(
                     fps: tr.fps,
                     drop_frame: tr.drop_frame,
                     start_tc: tr.start_tc,
-                    tracks: tracks.into(),
+                    tracks,
                     marks: tr.marks.into_owned(),
                     markers: tr.markers.into_owned().into(),
                 },
                 subtitles: subtitles.into(),
-            });
+            };
+            out.push(named.read().map_err(|e| not_a_project(path, &e))?);
         }
         out
     };
@@ -1258,7 +1286,7 @@ fn load_project_from_conn(
                     fps: kr.fps,
                     drop_frame: kr.drop_frame,
                     start_tc: kr.start_tc,
-                    tracks: tracks.into(),
+                    tracks,
                     marks: kr.marks.into_owned(),
                     markers: kr.markers.into_owned().into(),
                 },
@@ -1530,8 +1558,9 @@ fn sync_compounds(
     Ok(())
 }
 
-fn upsert_track(tx: &Connection, owner: TimelineId, ord: usize, tr: TrackView<'_>) -> Result<()> {
-    let row = TrackRow::of(tr);
+fn upsert_track(tx: &Connection, owner: TimelineId, tracks: &Tracks, ord: usize) -> Result<()> {
+    let row = TrackRow::of(tracks, ord);
+    let tr = tracks.at(ord);
     let kind = match tr.kind {
         TrackKind::Video => "video",
         TrackKind::Audio => "audio",
@@ -1541,16 +1570,15 @@ fn upsert_track(tx: &Connection, owner: TimelineId, ord: usize, tr: TrackView<'_
         "INSERT OR REPLACE INTO tracks (owner, id, ord, kind, data) VALUES (?1, ?2, ?3, ?4, ?5)",
     )
     .map_err(|e| Error::internal(e.to_string()))?
-    .execute(params![owner.number(), tr.id, ord as i64, kind, data])
+    .execute(params![
+        owner.number(),
+        tr.id.number(),
+        ord as i64,
+        kind,
+        data
+    ])
     .map_err(|e| Error::internal(e.to_string()))?;
     Ok(())
-}
-
-fn row_id(track: &str, layer: usize) -> Cow<'_, str> {
-    match layer {
-        0 => track.into(),
-        _ => format!("{track}/{layer}").into(),
-    }
 }
 
 fn sync_tracks(
@@ -1562,10 +1590,10 @@ fn sync_tracks(
 ) -> Result<()> {
     let Some(old) = old else {
         for (ord, t) in new.iter().enumerate() {
-            upsert_track(tx, owner, ord, t)?;
+            upsert_track(tx, owner, new, ord)?;
             for (layer, row) in (0..).map_while(|k| Some((k, t.row(k)?))) {
                 for c in row {
-                    put_clip(tx, owner, &row_id(&t.id, layer), c, blob_hashes)?;
+                    put_clip(tx, owner, (t.id, layer), c, blob_hashes)?;
                 }
             }
         }
@@ -1574,36 +1602,32 @@ fn sync_tracks(
     if old.same(new) {
         return Ok(());
     }
-    let keep: HashSet<&str> = new.iter().map(|t| t.head.id.as_str()).collect();
-    for t in old.iter().filter(|t| !keep.contains(t.id.as_str())) {
+    for t in old.iter().filter(|t| new.index_of(t.id).is_none()) {
         tx.execute(
             "DELETE FROM tracks WHERE owner = ?1 AND id = ?2",
-            params![owner.number(), t.id],
+            params![owner.number(), t.id.number()],
         )
         .map_err(|e| Error::internal(e.to_string()))?;
     }
-    let old_map: HashMap<&str, (usize, TrackView<'_>)> = old
-        .iter()
-        .enumerate()
-        .map(|(i, t)| (t.head.id.as_str(), (i, t)))
-        .collect();
     for (ord, t) in new.iter().enumerate() {
-        let was = old_map.get(t.id.as_str());
-        if was.is_none_or(|&(old_ord, old_t)| {
-            old_ord != ord || TrackRow::of(old_t) != TrackRow::of(t)
+        let was = old.index_of(t.id);
+        if was.is_none_or(|old_ord| {
+            old_ord != ord || TrackRow::of(old, old_ord) != TrackRow::of(new, ord)
         }) {
-            upsert_track(tx, owner, ord, t)?;
+            upsert_track(tx, owner, new, ord)?;
         }
     }
     for e in new.edited(old) {
         match (e.was, e.now) {
             (Some(was), Some(now)) if was.clip.same_but_start(now.clip) => {
                 tx.prepare_cached(
-                    "UPDATE clips SET track_id = ?1, start = ?2 WHERE owner = ?3 AND id = ?4",
+                    "UPDATE clips SET track_id = ?1, layer = ?2, start = ?3 \
+                     WHERE owner = ?4 AND id = ?5",
                 )
                 .map_err(|e| Error::internal(e.to_string()))?
                 .execute(params![
-                    row_id(now.track, now.layer),
+                    now.track.number(),
+                    now.layer,
                     now.clip.start,
                     owner.number(),
                     now.clip.id.number()
@@ -1611,13 +1635,7 @@ fn sync_tracks(
                 .map_err(|e| Error::internal(e.to_string()))?;
             }
             (_, Some(now)) => {
-                put_clip(
-                    tx,
-                    owner,
-                    &row_id(now.track, now.layer),
-                    now.clip,
-                    blob_hashes,
-                )?;
+                put_clip(tx, owner, (now.track, now.layer), now.clip, blob_hashes)?;
             }
             (Some(was), None) => {
                 tx.prepare_cached("DELETE FROM clips WHERE owner = ?1 AND id = ?2")
@@ -1634,20 +1652,22 @@ fn sync_tracks(
 fn put_clip(
     tx: &Connection,
     owner: TimelineId,
-    row: &str,
+    (track, layer): (TrackId, usize),
     clip: &Clip,
     blob_hashes: Option<&BlobHashCache>,
 ) -> Result<()> {
     let data = encode_clip(tx, clip, blob_hashes)?;
     tx.prepare_cached(
-        "INSERT OR REPLACE INTO clips (owner, id, track_id, start, duration, media_id, data) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT OR REPLACE INTO clips \
+         (owner, id, track_id, layer, start, duration, media_id, data) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
     )
     .map_err(|e| Error::internal(e.to_string()))?
     .execute(params![
         owner.number(),
         clip.id.number(),
-        row,
+        track.number(),
+        layer,
         clip.start,
         clip.duration,
         clip.media().map(MediaId::number),

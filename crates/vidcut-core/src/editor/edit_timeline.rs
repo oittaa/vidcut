@@ -468,7 +468,7 @@ pub(super) fn try_edit(
                             p.tracks(sheet_id)
                                 .iter()
                                 .find(|t| t.kind == vidcut_project::model::TrackKind::Audio)
-                                .map_or_else(|| "A1".to_string(), |t| t.id.clone())
+                                .map_or_else(|| "A1".to_string(), |t| t.place())
                         });
                         ops::set_audio_transition(p, sheet_id, &track, at, *audio)?
                     }

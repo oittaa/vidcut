@@ -49,7 +49,7 @@ pub fn unlocked(p: &Project, sheet_id: &SheetId, ti: usize) -> Result<()> {
     if p.tracks(sheet_id).at(ti).locked {
         return Err(Error::invalid(format!(
             "track {} is locked",
-            p.tracks(sheet_id).at(ti).id
+            p.tracks(sheet_id).at(ti).place()
         )));
     }
     Ok(())
@@ -493,7 +493,7 @@ pub fn copy_clips(p: &Project, sheet_id: &SheetId, ids: &[ClipId]) -> Result<Vec
         .map(|id| {
             p.find_clip(sheet_id, id)
                 .map(|(ti, ci)| TrackClip {
-                    track: p.tracks(sheet_id).at(ti).id.clone(),
+                    track: p.tracks(sheet_id).at(ti).place(),
                     clip: p.tracks(sheet_id).at(ti).clips[ci].clone(),
                     automation: automation::of_clip(
                         p.tracks(sheet_id).at(ti),

@@ -776,7 +776,7 @@ pub fn rate_stretch(
         let (ti, ci) = locate(p, sheet_id, id)?;
         let t = p.tracks(sheet_id).at(ti);
         if t.locked && (id == stretch.anchor || paced(p, t.clips.at(ci))) {
-            return Err(Error::invalid(format!("{} is locked", t.id)));
+            return Err(Error::invalid(format!("{} is locked", t.place())));
         }
     }
     let length = stretch.length(to);

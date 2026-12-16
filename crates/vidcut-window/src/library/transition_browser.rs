@@ -201,7 +201,7 @@ impl Workspace {
                 p.tracks(sheet_id)
                     .iter()
                     .find(|t| t.kind == TrackKind::Audio)
-                    .map(|t| t.id.clone())
+                    .map(|t| t.place())
             })
             .unwrap_or_else(|| "A1".to_string())
     }

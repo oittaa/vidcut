@@ -142,8 +142,8 @@ pub fn kept(whole: &Tracks, kind: TrackKind) -> Tracks {
 
 pub fn played_tracks<'a>(k: impl Into<Played<'a>>, c: &Clip, kind: TrackKind) -> Tracks {
     let k = k.into();
-    let mut out = kept(&k.sheet().tracks, kind);
-    out.retain(|t| plays_track(k, c, t));
+    let mut out = k.sheet().tracks.clone();
+    out.retain(|t| t.kind == kind && t.has_clips() && plays_track(k, c, t));
     out
 }
 

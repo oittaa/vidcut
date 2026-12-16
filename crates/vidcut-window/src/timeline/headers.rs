@@ -398,7 +398,7 @@ impl Workspace {
         let text = text.trim().to_string();
         self.timeline.track_naming = None;
         if !ui.input(|i| i.key_pressed(egui::Key::Escape)) && text != track_title(t) {
-            self.send("track.set", json!({ "track": t.id, "name": text }));
+            self.send("track.set", json!({ "track": t.place(), "name": text }));
         }
     }
 
@@ -1012,17 +1012,17 @@ impl Workspace {
         keys: egui::Modifiers,
     ) {
         let kind = |x: &TrackView<'_>| x.kind == t.kind;
-        let (change, label): (Vec<(&str, bool)>, String) = if keys.alt {
+        let (change, label): (Vec<(String, bool)>, String) = if keys.alt {
             let all = p.tracks(sheet_id).iter().filter(kind);
-            let change = all.map(|x| (x.head.id.as_str(), x.id == t.id)).collect();
-            (change, format!("Auto Select Only {}", t.id))
+            let change = all.map(|x| (x.place(), x.id == t.id)).collect();
+            (change, format!("Auto Select Only {}", t.place()))
         } else if keys.shift {
             let on = !t.auto_select;
             let change = p
                 .tracks(sheet_id)
                 .iter()
                 .filter(kind)
-                .map(|x| (x.head.id.as_str(), on))
+                .map(|x| (x.place(), on))
                 .collect();
             let what = if on { "On" } else { "Off" };
             (
@@ -1030,12 +1030,12 @@ impl Workspace {
                 format!("Auto Select {what} for {}", kind_title(t.kind)),
             )
         } else {
-            let change = vec![(t.id.as_str(), !t.auto_select)];
-            (change, format!("Auto Select {}", t.id))
+            let change = vec![(t.place(), !t.auto_select)];
+            (change, format!("Auto Select {}", t.place()))
         };
-        let change: Vec<(&str, bool)> = change
-            .into_iter()
+        let change: Vec<(&str, bool)> = (change.iter())
             .filter(|(id, on)| p.track(sheet_id, id).is_some_and(|x| x.auto_select != *on))
+            .map(|(id, on)| (id.as_str(), *on))
             .collect();
         self.set_tracks(&change, "auto_select", label);
     }
@@ -1097,7 +1097,7 @@ impl Workspace {
                 ui.painter().rect_filled(bar, 0.0, color);
             }
             let (source_at, rect) = geometry::source_strip(rect);
-            if let Some((id, _)) = source.1.iter().find(|(_, r)| *r == t.id) {
+            if let Some((id, _)) = source.1.iter().find(|(_, r)| *r == t.place()) {
                 self.source_control(&mut child, source_at, id, &source.1);
             } else if edit {
                 self.timeline
@@ -1110,8 +1110,8 @@ impl Workspace {
                 egui::Id::unique(("track-header", &t.id)),
                 Sense::click(),
             );
-            let naming =
-                edit && (self.timeline.track_naming.as_ref()).is_some_and(|(id, _)| *id == t.id);
+            let naming = edit
+                && (self.timeline.track_naming.as_ref()).is_some_and(|(id, _)| *id == t.place());
             let shown = match edit {
                 true => Some(track_title(t)),
                 false => t.name.clone(),
@@ -1148,16 +1148,16 @@ impl Workspace {
                 match edit {
                     true => {
                         let field = egui::Id::unique(("track-name", &t.id));
-                        self.timeline.track_naming = Some((t.id.clone(), track_title(t)));
+                        self.timeline.track_naming = Some((t.place(), track_title(t)));
                         child.memory_mut(|m| m.request_focus(field));
                     }
-                    false => self.timeline.target = (t.id != MAIN).then(|| t.id.clone()),
+                    false => self.timeline.target = (t.place() != MAIN).then(|| t.place()),
                 }
             }
             if t.has_sound() {
                 format_label(&child, parts.name, t);
             }
-            let pick = self.track_label(&mut child, parts.label, &t.id, p, sheet_id, false);
+            let pick = self.track_label(&mut child, parts.label, &t.place(), p, sheet_id, false);
             let cut = self.desk.page == Page::Cut;
             let sound_row = cut && t.kind == TrackKind::Audio;
             area.union(pick).context_menu(|ui| {
@@ -1194,15 +1194,15 @@ impl Workspace {
                     let commands: Vec<Value> = pair
                         .iter()
                         .map(|x| {
-                            let params = json!({ "track": x.id, "force": true });
+                            let params = json!({ "track": x.place(), "force": true });
                             json!({ "method": "track.remove", "params": params })
                         })
                         .collect();
-                    let label = format!("Delete Track {}", t.id);
+                    let label = format!("Delete Track {}", t.place());
                     self.send("apply", json!({ "commands": commands, "label": label }));
                     if pair.iter().all(|x| !x.locked) {
                         for x in &pair {
-                            self.timeline.renumber_after(&x.id);
+                            self.timeline.renumber_after(&x.place());
                         }
                     }
                     ui.close();
@@ -1213,7 +1213,7 @@ impl Workspace {
                 if edit {
                     ui.menu_button("Change Track Color", |ui| {
                         if let Some(color) = track_color_menu(ui, t.color.as_deref()) {
-                            self.send("track.set", json!({ "track": t.id, "color": color }));
+                            self.send("track.set", json!({ "track": t.place(), "color": color }));
                             ui.close();
                         }
                     });
@@ -1227,7 +1227,7 @@ impl Workspace {
                     {
                         self.send(
                             "track.set",
-                            json!({ "track": t.id, "render_cache": !excluded }),
+                            json!({ "track": t.place(), "render_cache": !excluded }),
                         );
                         ui.close();
                     }
@@ -1238,18 +1238,18 @@ impl Workspace {
                 false => (parts.icons[1], parts.icons[0]),
             };
             if !edit {
-                let enlarged = self.timeline.enlarged.as_deref() == Some(t.id.as_str());
+                let enlarged = self.timeline.enlarged == Some(t.place());
                 let glyph = if enlarged {
                     icon::SHRINK
                 } else {
                     icon::ENLARGE
                 };
-                let name = format!("Enlarge {}", t.id);
+                let name = format!("Enlarge {}", t.place());
                 if header_button(&mut child, second, glyph, &name, enlarged)
                     .on_hover_text("Enlarge Track")
                     .clicked()
                 {
-                    self.timeline.enlarged = (!enlarged).then(|| t.id.clone());
+                    self.timeline.enlarged = (!enlarged).then(|| t.place());
                 }
             }
             let shift = edit && child.input(|i| i.modifiers.shift);
@@ -1261,13 +1261,15 @@ impl Workspace {
             let command = edit && child.input(|i| i.modifiers.command);
             let held = edit && (p.settings.position_lock || t.position_lock);
             let locks = match (shift, t.locked) {
-                _ if command => json!({ "track": t.id, "position_lock": true }),
-                _ if edit && t.position_lock => json!({ "track": t.id, "position_lock": false }),
+                _ if command => json!({ "track": t.place(), "position_lock": true }),
+                _ if edit && t.position_lock => {
+                    json!({ "track": t.place(), "position_lock": false })
+                }
                 (true, false) => every_track(p, sheet_id, None, "locked", true, "Lock All Tracks"),
                 (true, true) => {
                     every_track(p, sheet_id, None, "locked", false, "Unlock All Tracks")
                 }
-                (false, _) => json!({ "track": t.id, "locked": !t.locked }),
+                (false, _) => json!({ "track": t.place(), "locked": !t.locked }),
             };
             let tip = if held { "Position Lock" } else { "Lock Track" };
             let mut buttons = vec![("Lock", tip, t.locked, lock, locks, lock_at)];
@@ -1277,7 +1279,7 @@ impl Workspace {
                         let label = format!("Sync Lock {}", kind_title(t.kind));
                         every_track(p, sheet_id, Some(t.kind), "sync_lock", !t.sync_lock, &label)
                     }
-                    false => json!({ "track": t.id, "sync_lock": !t.sync_lock }),
+                    false => json!({ "track": t.place(), "sync_lock": !t.sync_lock }),
                 };
                 let tip = "Sync Lock";
                 buttons.push((
@@ -1291,14 +1293,11 @@ impl Workspace {
             }
             if t.has_sound() || self.paired_rows() {
                 let (shown, heard) = if t.has_sound() {
-                    (Some(t.id.clone()), vec![t.id.clone()])
+                    (Some(t.place()), vec![t.place()])
                 } else {
                     (
                         geometry::over(p, sheet_id, t),
-                        (geometry::heard_on(p, sheet_id, t)
-                            .iter()
-                            .map(|a| a.id.clone()))
-                        .collect(),
+                        (geometry::heard_on(p, sheet_id, t).iter().map(|a| a.place())).collect(),
                     )
                 };
                 let muted = shown
@@ -1337,7 +1336,7 @@ impl Workspace {
                 } else {
                     icon::VIDEO_OFF
                 };
-                let change = json!({ "track": t.id, "video_enabled": !t.video_enabled });
+                let change = json!({ "track": t.place(), "video_enabled": !t.video_enabled });
                 buttons.push((
                     "Video",
                     "Disable Track",
@@ -1348,7 +1347,7 @@ impl Workspace {
                 ));
             }
             for (what, tip, lit, glyph, change, at) in buttons {
-                let name = format!("{what} {}", t.id);
+                let name = format!("{what} {}", t.place());
                 let red = held && what == "Lock";
                 if colored_header_button(&mut child, at, glyph, &name, (lit, red))
                     .on_hover_text(tip)
@@ -1396,7 +1395,7 @@ impl Workspace {
             at,
             crate::sound::mixer::solo_look(t, vca, RichText::new("S").size(13.0)),
         );
-        let name = format!("Solo {}", t.id);
+        let name = format!("Solo {}", t.place());
         solo.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, t.solo, &name));
         let solo = solo.on_hover_text(tip);
         self.solo_clicked(&solo, t);
@@ -1439,10 +1438,10 @@ impl Workspace {
                 Sense::click(),
             );
             if area.clicked() {
-                self.timeline.target = (t.id != MAIN).then(|| t.id.clone());
+                self.timeline.target = (t.place() != MAIN).then(|| t.place());
                 self.timeline.automation.focus = None;
             }
-            let pick = self.track_label(&mut child, parts.label, &t.id, p, sheet_id, false);
+            let pick = self.track_label(&mut child, parts.label, &t.place(), p, sheet_id, false);
             area.union(pick)
                 .context_menu(|ui| self.audio_header_menu(ui, p, sheet_id, t));
             if let Some(at) = parts.name {
@@ -1494,7 +1493,7 @@ impl Workspace {
                 ),
             ];
             for (what, tip, glyph, lit, own, key, at) in buttons {
-                let name = format!("{what} {}", t.id);
+                let name = format!("{what} {}", t.place());
                 if key == "muted" && auto(Param::Mute).is_some() {
                     held_header_button(&mut child, at, glyph, &name, lit);
                     continue;
@@ -1503,7 +1502,7 @@ impl Workspace {
                     .on_hover_text(tip)
                     .clicked()
                 {
-                    self.send("track.set", json!({ "track": t.id, key: !own }));
+                    self.send("track.set", json!({ "track": t.place(), key: !own }));
                 }
             }
             self.solo_button(&mut child, solo_at, t, p, "Solo");
@@ -1520,7 +1519,12 @@ impl Workspace {
                 let mut at = child.new_child(egui::UiBuilder::new().max_rect(line));
                 (self.timeline.automation).row_menu(&mut at, t.into(), line.width());
             }
-            self.track_meter(child.painter(), parts.meter, &t.id, &meters.of(&t.id));
+            self.track_meter(
+                child.painter(),
+                parts.meter,
+                &t.place(),
+                &meters.of(&t.place()),
+            );
         }
         self.keep_meters_live(ui.ctx(), &meters.mix);
     }
@@ -1576,7 +1580,7 @@ impl Workspace {
             });
         });
         if let Some(f) = chosen.filter(|&f| f != t.format) {
-            self.send("track.set", json!({ "track": t.id, "format": f }));
+            self.send("track.set", json!({ "track": t.place(), "format": f }));
         }
     }
 
@@ -1627,8 +1631,8 @@ impl Workspace {
         if ui.button(text).clicked() {
             match (lookup::tracks::last_of_kind(p, sheet_id, t), t.has_clips()) {
                 (true, _) => {}
-                (false, true) => self.timeline.delete_track = Some(t.id.clone()),
-                (false, false) => self.remove_track(sheet_id, &t.id),
+                (false, true) => self.timeline.delete_track = Some(t.place()),
+                (false, false) => self.remove_track(sheet_id, &t.place()),
             }
             ui.close();
         }
@@ -1681,11 +1685,11 @@ impl crate::timeline::TimelineView {
             return;
         }
         let r = ui.interact(at, egui::Id::unique(("source-slot", &t.id)), Sense::click());
-        let name = format!("Source Slot {}", t.id);
+        let name = format!("Source Slot {}", t.place());
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
         r.context_menu(|ui| {
             if ui.button(want).clicked() {
-                self.target = (t.id != MAIN).then(|| t.id.clone());
+                self.target = (t.place() != MAIN).then(|| t.place());
                 ui.close();
             }
         });

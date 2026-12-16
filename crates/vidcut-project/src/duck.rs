@@ -1,5 +1,4 @@
 use crate::model::SheetId;
-use std::collections::HashMap;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
@@ -7,7 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
-use crate::model::{Duck, DuckDetect, Project};
+use crate::model::{Duck, DuckDetect, Project, TrackId, Tracks};
 use crate::sound_sets::DuckSet;
 
 pub const AMOUNT_DB: f64 = 2.7;
@@ -33,7 +32,7 @@ const HOLD_ROUNDING: f64 = 0.75;
 const SETTLED: f64 = 1e-7;
 
 impl Duck {
-    pub fn new(sources: Vec<String>) -> Self {
+    pub fn new(sources: Vec<TrackId>) -> Self {
         Self {
             on: true,
             sources,
@@ -84,10 +83,10 @@ impl Duck {
         }
     }
 
-    pub fn shown(&self) -> serde_json::Value {
+    pub fn shown(&self, tracks: &Tracks) -> serde_json::Value {
         serde_json::json!({
             "on": self.on,
-            "sources": self.sources,
+            "sources": tracks.write_duck(self).sources,
             "amount_db": self.amount(),
             "lookahead_ms": self.lookahead(),
             "rise_ms": self.rise(),
@@ -99,15 +98,15 @@ impl Duck {
     }
 }
 
-pub fn other_tracks(p: &Project, sheet_id: &SheetId, target: &str) -> Vec<String> {
+pub fn other_tracks(p: &Project, sheet_id: &SheetId, target: TrackId) -> Vec<TrackId> {
     p.tracks(sheet_id)
         .iter()
         .filter(|t| t.id != target && t.has_sound())
-        .map(|t| t.id.clone())
+        .map(|t| t.id)
         .collect()
 }
 
-fn default_sources(p: &Project, sheet_id: &SheetId, target: &str) -> Vec<String> {
+fn default_sources(p: &Project, sheet_id: &SheetId, target: TrackId) -> Vec<TrackId> {
     match other_tracks(p, sheet_id, target) {
         one if one.len() == 1 => one,
         _ => Vec::new(),
@@ -126,10 +125,39 @@ pub fn limited(name: &str, v: f64, range: RangeInclusive<f64>) -> Result<f64> {
     }
 }
 
+fn source_ids(
+    p: &Project,
+    sheet_id: &SheetId,
+    target: &str,
+    names: &[String],
+) -> Result<Vec<TrackId>> {
+    let mut ids = Vec::with_capacity(names.len());
+    for s in names {
+        if s == target {
+            return Err(Error::invalid(format!("{target} can't duck under itself")));
+        }
+        match p.track(sheet_id, s) {
+            None => {
+                return Err(Error::not_found(format!(
+                    "no track {s} to duck {target} under"
+                )));
+            }
+            Some(t) if !t.has_sound() => {
+                return Err(Error::invalid(format!(
+                    "{s} is not an audio track: {target} can't duck under it"
+                )));
+            }
+            Some(t) => ids.push(t.id),
+        }
+    }
+    Ok(ids)
+}
+
 pub fn patched(p: &Project, sheet_id: &SheetId, target: &str, set: &DuckSet) -> Result<Duck> {
     let t = p
         .track(sheet_id, target)
         .ok_or_else(|| Error::not_found(format!("no track {target}")))?;
+    let target_id = t.id;
     if set.all_other_tracks && set.sources.is_some() {
         return Err(Error::invalid(
             "duck takes sources or all_other_tracks, not both",
@@ -138,21 +166,23 @@ pub fn patched(p: &Project, sheet_id: &SheetId, target: &str, set: &DuckSet) -> 
     let mut d = match &t.duck {
         Some(d) => d.clone(),
         None if set.sources.is_some() || set.all_other_tracks => Duck::new(Vec::new()),
-        None => Duck::new(default_sources(p, sheet_id, target)),
+        None => Duck::new(default_sources(p, sheet_id, target_id)),
     };
     if let Some(on) = set.on {
         d.on = on;
     }
     if set.all_other_tracks {
-        d.sources = other_tracks(p, sheet_id, target);
+        d.sources = other_tracks(p, sheet_id, target_id);
     }
+    let mut named = None;
     if let Some(sources) = &set.sources {
-        d.sources = Vec::new();
+        let mut kept: Vec<String> = Vec::new();
         for s in sources {
-            if !d.sources.contains(s) {
-                d.sources.push(s.clone());
+            if !kept.contains(s) {
+                kept.push(s.clone());
             }
         }
+        named = Some(kept);
     }
     if let Some(v) = set.amount_db {
         d.amount_db = unless_usual(limited("amount_db", v, AMOUNT)?, AMOUNT_DB);
@@ -175,30 +205,38 @@ pub fn patched(p: &Project, sheet_id: &SheetId, target: &str, set: &DuckSet) -> 
     if let Some(v) = set.threshold_db {
         d.threshold_db = unless_usual(limited("threshold_db", v, THRESHOLD)?, THRESHOLD_DB);
     }
-    checked(p, sheet_id, target, &d)?;
+    if let Some(names) = named {
+        d.sources = source_ids(p, sheet_id, target, &names)?;
+    }
+    checked(p.tracks(sheet_id), target_id, &d)?;
     Ok(d)
 }
 
-pub fn checked(p: &Project, sheet_id: &SheetId, target: &str, d: &Duck) -> Result<()> {
-    for (i, s) in d.sources.iter().enumerate() {
+pub fn checked(tracks: &Tracks, target: TrackId, d: &Duck) -> Result<()> {
+    let name = tracks.place_of(target).unwrap_or_default();
+    for (i, &s) in d.sources.iter().enumerate() {
         if s == target {
-            return Err(Error::invalid(format!("{target} can't duck under itself")));
+            return Err(Error::invalid(format!("{name} can't duck under itself")));
         }
-        match p.track(sheet_id, s) {
+        match tracks.by_id(s) {
             None => {
                 return Err(Error::not_found(format!(
-                    "no track {s} to duck {target} under"
+                    "{name} ducks under a track that is gone"
                 )));
             }
             Some(t) if !t.has_sound() => {
                 return Err(Error::invalid(format!(
-                    "{s} is not an audio track: {target} can't duck under it"
+                    "{} is not an audio track: {name} can't duck under it",
+                    t.place()
+                )));
+            }
+            Some(t) if d.sources[..i].contains(&s) => {
+                return Err(Error::invalid(format!(
+                    "{} is a source of {name} twice",
+                    t.place()
                 )));
             }
             Some(_) => {}
-        }
-        if d.sources[..i].contains(s) {
-            return Err(Error::invalid(format!("{s} is a source of {target} twice")));
         }
     }
     let values = [
@@ -223,39 +261,24 @@ pub fn checked(p: &Project, sheet_id: &SheetId, target: &str, d: &Duck) -> Resul
     Ok(())
 }
 
-pub fn renamed(p: &mut Project, sheet_id: &SheetId, names: &HashMap<String, String>) {
-    for t in p.tracks_mut(sheet_id).heads_mut() {
-        if let Some(d) = t.duck.as_mut() {
-            d.sources = d
-                .sources
-                .iter()
-                .filter_map(|s| names.get(s).cloned())
-                .collect();
-        }
-    }
-}
-
 pub fn tidy(p: &mut Project, sheet_id: &SheetId) {
-    let ids: Vec<String> = p.tracks(sheet_id).iter().map(|t| t.id.clone()).collect();
+    let ids: Vec<TrackId> = p.tracks(sheet_id).iter().map(|t| t.id).collect();
     for t in p.tracks_mut(sheet_id).heads_mut() {
-        let id = t.id.clone();
+        let id = t.id;
         if let Some(d) = t.duck.as_mut() {
-            let mut kept: Vec<String> = Vec::new();
-            for s in &d.sources {
-                if *s != id && ids.contains(s) && !kept.contains(s) {
-                    kept.push(s.clone());
+            let mut kept: Vec<TrackId> = Vec::new();
+            for &s in &d.sources {
+                if s != id && ids.contains(&s) && !kept.contains(&s) {
+                    kept.push(s);
                 }
             }
             d.sources = kept;
         }
     }
     for i in 0..p.tracks(sheet_id).len() {
-        let bad = p
-            .tracks(sheet_id)
-            .at(i)
-            .duck
-            .as_ref()
-            .is_some_and(|d| checked(p, sheet_id, &p.tracks(sheet_id).at(i).id, d).is_err());
+        let tracks = p.tracks(sheet_id);
+        let t = tracks.at(i);
+        let bad = (t.duck.as_ref()).is_some_and(|d| checked(tracks, t.id, d).is_err());
         if bad {
             p.tracks_mut(sheet_id).head_mut(i).duck = None;
         }

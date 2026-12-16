@@ -84,7 +84,10 @@ fn fit_beside(p: &mut Project, sheet_id: &SheetId, mut own: Vec<Taken>) {
 pub(super) fn fit_in(p: &mut Project, sheet_id: &SheetId, parts: Vec<Taken>) {
     let mut over = Vec::new();
     for part in parts {
-        let ti = p.track_index(sheet_id, &part.track).expect("tracks stay");
+        let ti = p
+            .tracks(sheet_id)
+            .index_of(part.track)
+            .expect("tracks stay");
         match between(&part.clip, room(p, sheet_id, ti, &part, &Later::default())) {
             Some(clip) => place(p, sheet_id, ti, clip),
             None => over.extend(part.clip.from_zero().map(|clip| (ti, clip))),
@@ -426,7 +429,10 @@ pub(super) fn tails_across(
     }
     later.cues(p, sheet_id, first, sync_by);
     for Away { part, end, .. } in away {
-        let ti = p.track_index(sheet_id, &part.track).expect("tracks stay");
+        let ti = p
+            .tracks(sheet_id)
+            .index_of(part.track)
+            .expect("tracks stay");
         check_source(p, &part.clip)?;
         let here = between(&part.clip, room(p, sheet_id, ti, &part, later));
         match here.filter(|c| c.start < end && edits.get(&ti) == Some(&end)) {

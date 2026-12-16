@@ -423,7 +423,7 @@ pub fn source_overwrite(
     }
     Ok(Placed {
         clip: ids.swap_remove(0),
-        track: p.tracks(sheet_id).at(ti).id.clone(),
+        track: p.tracks(sheet_id).at(ti).place(),
         reference,
         playhead: if stops_at_end && lining != SourceLining::Grid {
             end.min(timeline_end)

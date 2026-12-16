@@ -27,7 +27,7 @@ pub(crate) fn members(p: &Project, sheet_id: &SheetId, id: &str) -> Vec<String> 
     let on = |vca: &Option<String>| vca.as_deref() == Some(id);
     let mut out: Vec<String> = (p.tracks(sheet_id).iter())
         .filter(|t| on(&t.vca))
-        .map(|t| t.id.clone())
+        .map(|t| t.place())
         .collect();
     out.extend(p.buses().iter().filter(|b| on(&b.vca)).map(Bus::id));
     out.extend(p.vcas().iter().filter(|v| on(&v.vca)).map(Vca::id));

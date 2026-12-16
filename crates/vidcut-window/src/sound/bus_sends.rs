@@ -57,8 +57,8 @@ impl SendOwner {
             return Err(format!("{id} has no sound"));
         }
         Ok(Self {
-            id: t.id.clone(),
-            name: t.name.clone().unwrap_or_else(|| t.id.clone()),
+            id: t.place(),
+            name: t.name.clone().unwrap_or_else(|| t.place()),
             format: t.format,
             outputs: t.outputs.clone(),
             sends: t.sends.clone(),

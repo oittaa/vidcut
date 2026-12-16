@@ -550,8 +550,13 @@ impl Hear {
         p.tracks(sheet_id)
             .iter()
             .filter(|t| t.every_clip().any(|c| c.audio.is_some()))
-            .filter(|t| self.0.get(&t.id).copied().unwrap_or(p.audible(*t, solo)))
-            .map(|t| t.id.clone())
+            .filter(|t| {
+                self.0
+                    .get(&t.place())
+                    .copied()
+                    .unwrap_or(p.audible(*t, solo))
+            })
+            .map(|t| t.place())
             .collect()
     }
 
@@ -568,10 +573,14 @@ impl Hear {
                 ui.label(dim("No track has sound"));
             }
             for t in sounding {
-                let mut on = self.0.get(&t.id).copied().unwrap_or(p.audible(t, solo));
+                let mut on = self
+                    .0
+                    .get(&t.place())
+                    .copied()
+                    .unwrap_or(p.audible(t, solo));
                 let label = match &t.name {
-                    Some(name) => format!("{} {name}", t.id),
-                    None => t.id.clone(),
+                    Some(name) => format!("{} {name}", t.place()),
+                    None => t.place(),
                 };
                 let r = ui.checkbox(&mut on, label);
                 let r = match t.muted {
@@ -579,10 +588,10 @@ impl Hear {
                     false => r,
                 };
                 if r.changed() {
-                    self.0.insert(t.id.clone(), on);
+                    self.0.insert(t.place(), on);
                 }
                 if on {
-                    heard.push(t.id.clone());
+                    heard.push(t.place());
                 }
             }
         });
@@ -636,7 +645,11 @@ fn heard_files(
     skip: &HashSet<MediaId>,
 ) -> Vec<MediaId> {
     let mut out: Vec<MediaId> = Vec::new();
-    for t in p.tracks(sheet_id).iter().filter(|t| heard.contains(&t.id)) {
+    for t in p
+        .tracks(sheet_id)
+        .iter()
+        .filter(|t| heard.contains(&t.place()))
+    {
         for (layer, at, from, to) in vidcut_project::layers::showing(t) {
             let c = t.row(layer).expect("a layer of the track").at(at);
             let Some(sound) = &c.audio else {

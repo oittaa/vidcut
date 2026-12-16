@@ -810,8 +810,8 @@ impl Words<'_> {
                     "dialogue_leveler": t.dialogue_leveler,
                     "video_enabled": t.video_enabled,
                     "name": t.name,
-                    "duck": t.duck,
-                    "dynamics": t.dynamics,
+                    "duck": t.duck.as_ref().map(|d| pr.tracks(sheet_id).write_duck(d)),
+                    "dynamics": t.dynamics.as_ref().map(|d| pr.tracks(sheet_id).write_dynamics(d)),
                     "equalizer": t.equalizer,
                     "pan": t.pan,
                     "pan_on": t.pan_on,
@@ -928,7 +928,7 @@ impl Words<'_> {
                 "effects_in": b.effects_in,
                 "effects_order": b.effects_order,
                 "inserts": b.inserts,
-                "dynamics": b.dynamics,
+                "dynamics": b.dynamics.as_ref().map(|d| pr.tracks(&pr.open_sheet()).write_dynamics(d)),
             }))
         });
         let mut s = Set::new(Fields::new(id, "Bus"), old.iter().collect(), self.params);
