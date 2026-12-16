@@ -252,7 +252,7 @@ impl AudioCodec {
         }
     }
 
-    /// The sample rates its encoder takes, in Hz. None: any.
+    /// The sample rates an export with this codec takes, in Hz. None: any.
     pub const fn rates(self) -> Option<&'static [u32]> {
         match self {
             Self::Aac | Self::Mp3 => Some(&[44_100, 48_000]),
@@ -1047,6 +1047,17 @@ pub struct AudioSettings {
     /// or below -1 dBTP.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loudness: Option<f64>,
+}
+
+/// "must be 48000", or "is not one of 44100, 48000".
+pub fn rate_list(ok: &[u32]) -> String {
+    match ok {
+        [only] => format!("must be {only}"),
+        _ => {
+            let ok: Vec<String> = ok.iter().map(u32::to_string).collect();
+            format!("is not one of {}", ok.join(", "))
+        }
+    }
 }
 
 impl AudioSettings {
@@ -1919,11 +1930,10 @@ pub fn validate(s: &ExportSettings) -> Result<()> {
         && let Some(ok) = a.codec.rates()
         && let Some(r) = a.sample_rate.filter(|r| !ok.contains(r))
     {
-        let ok: Vec<String> = ok.iter().map(u32::to_string).collect();
         return Err(Error::usage(format!(
-            "audio.sample_rate {r} for {} is not one of {}",
+            "audio.sample_rate {r} for {} {}",
             a.codec.name(),
-            ok.join(", ")
+            rate_list(ok)
         )));
     }
     if s.video.is_none() && s.audio.is_none() {

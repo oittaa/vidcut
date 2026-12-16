@@ -4514,7 +4514,9 @@ fn audio_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, audio: (u32, &[Bus]
             });
         }
         super::dialog::row(ui, "Sample Rate", |ui| {
-            if let Some(&[only]) = a.codec.rates() {
+            if let Some(&[only]) = a.codec.rates()
+                && a.sample_rate.is_none_or(|r| r == only)
+            {
                 ui.add_enabled_ui(false, |ui| {
                     egui::ComboBox::from_id_salt("export-rate")
                         .selected_text(format!("{only} Hz"))
