@@ -316,7 +316,7 @@ fn tracks_change(a: &Tracks, b: &Tracks, skip_empty: bool) -> Option<Change> {
     }
     let ids = |t: &Tracks| t.iter().map(|t| t.place()).collect::<Vec<_>>();
     let (ia, ib) = (ids(a), ids(b));
-    let edited = b.edited(a);
+    let edited = b.edited_by_place(a);
     let mut on: HashMap<(TrackKind, usize), Vec<Edited<'_>>> = HashMap::new();
     for e in edited {
         let (was, now) = (e.was.map(|x| x.place), e.now.map(|x| x.place));
@@ -1157,7 +1157,9 @@ pub(super) fn diff(before: &Project, sheet_id: &SheetId, after: &Project) -> Cha
     }
     let same = before.sheet_key() == after.sheet_key() && before.open_sheet() == *sheet_id;
     let edited = match same {
-        true => after.tracks(sheet_id).edited(before.tracks(sheet_id)),
+        true => after
+            .tracks(sheet_id)
+            .edited_by_place(before.tracks(sheet_id)),
         false => Vec::new(),
     };
     let mut skip_subs = HashSet::new();

@@ -708,13 +708,13 @@ impl Tracks {
         self.table.may_be_masked()
     }
 
-    pub fn edited<'a>(&'a self, was: &'a Self) -> Vec<Edited<'a>> {
-        let mut out = self.edited_rows(was);
+    pub fn edited_by_place<'a>(&'a self, was: &'a Self) -> Vec<Edited<'a>> {
+        let mut out = self.edited(was);
         out.retain(|e| !e.renumbered());
         out
     }
 
-    pub fn edited_rows<'a>(&'a self, was: &'a Self) -> Vec<Edited<'a>> {
+    pub fn edited<'a>(&'a self, was: &'a Self) -> Vec<Edited<'a>> {
         let (rows, old_rows) = (self.named_rows(), was.named_rows());
         let spot = |rows: &HashMap<RowNo, RowName>, x: Option<OnRow<'a>>| {
             let x = x?;

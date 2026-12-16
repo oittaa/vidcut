@@ -572,7 +572,7 @@ impl<'a> Joined<'a> {
             ("timeline grade", t.grade.is_some()),
             (
                 "mixer settings",
-                t.buses.is_some() || t.monitor.is_some() || !t.vcas.is_empty(),
+                self.strips.0.is_some() || self.strips.1.is_some() || !t.vcas.is_empty(),
             ),
             ("offline reference", t.offline_ref.is_some()),
         ];

@@ -387,7 +387,9 @@ pub fn places(before: &Project, sheet_id: &SheetId, after: &Project) -> (Vec<Cli
         .map(|t| (t.place(), t.spot()))
         .collect();
     let mut seen = Vec::new();
-    let edited = after.tracks(sheet_id).edited(before.tracks(sheet_id));
+    let edited = after
+        .tracks(sheet_id)
+        .edited_by_place(before.tracks(sheet_id));
     for (id, place) in tracks {
         if seen.contains(&place) {
             continue;
@@ -797,7 +799,7 @@ fn sheets_of(p: &Project) -> Vec<(SheetAt, Contents<'_>)> {
 
 fn sheet_since(before: Contents<'_>, after: Contents<'_>) -> Since {
     let mut c = Counts::default();
-    for e in after.tracks.edited(before.tracks) {
+    for e in after.tracks.edited_by_place(before.tracks) {
         match (e.was.map(|x| x.clip), e.now.map(|x| x.clip)) {
             (None, None) => {}
             (None, Some(_)) => c.added += 1,
