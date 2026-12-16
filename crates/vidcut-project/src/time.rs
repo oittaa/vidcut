@@ -233,7 +233,7 @@ impl schemars::JsonSchema for Rational {
 }
 
 pub fn started(frames: f64) -> i64 {
-    (frames - 0.05).ceil().max(0.0) as i64
+    (frames - crate::pace::FRAME_SLACK).ceil().max(0.0) as i64
 }
 
 pub fn rescale_started(f: i64, from: Rational, to: Rational) -> i64 {

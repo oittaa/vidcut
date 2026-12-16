@@ -1459,7 +1459,7 @@ impl Clip {
             return Some((x.min(y), x.max(y)));
         }
         let pace = self.pace();
-        let base = self.source_in as f64;
+        let base = self.source_in as f64 + self.phase;
         let mut span: Option<(f64, f64)> = None;
         for (k, y) in self.runs_from(0, b) {
             if pace.speed_at(k) == 0.0 {

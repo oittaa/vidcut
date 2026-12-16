@@ -358,7 +358,8 @@ fn source_frames(p: &Project, c: &Clip, to: Rational) -> Option<i64> {
 
 fn reach(c: &Clip) -> (i64, i64) {
     let (lo, hi) = c.shown();
-    (lo, hi.max(c.heard_frames().map_or(hi, |(_, e)| e)))
+    c.heard_frames()
+        .map_or((lo, hi), |(s, e)| (lo.min(s), hi.max(e)))
 }
 
 fn fit(c: &mut Clip, limit: i64) {
