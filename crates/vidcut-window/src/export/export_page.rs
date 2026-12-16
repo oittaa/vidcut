@@ -1496,7 +1496,7 @@ impl Workspace {
                     .collect::<Vec<_>>()
                     .join(" + "),
                 export::name(&a.codec),
-                a.sample_rate.unwrap_or(p.settings.sample_rate)
+                a.rate(p.settings.sample_rate)
             ),
             None => "Audio 0".to_string(),
         };

@@ -14,10 +14,9 @@ use vidcut_commands::{Envelope, ImportMode, Response};
 use vidcut_project::Error;
 use vidcut_project::export::notes::SpeechNote;
 use vidcut_project::export::{
-    AAC_BITRATE, AAC_BITRATES, AAC_RATES, AudioCodec, AudioSettings, Container, DataBurnIn,
-    EncoderChoice, ExportParams, ExportSettings, HdrMetadata, HdrMode, LevelsFrom, MoreOutput,
-    MoreRefused, OutputTrack, SubtitlesAs, UniqueAs, VideoCodec, VideoSettings, apply_overrides,
-    validate,
+    AAC_BITRATE, AAC_BITRATES, AudioCodec, AudioSettings, Container, DataBurnIn, EncoderChoice,
+    ExportParams, ExportSettings, HdrMetadata, HdrMode, LevelsFrom, MoreOutput, MoreRefused,
+    OutputTrack, SubtitlesAs, UniqueAs, VideoCodec, VideoSettings, apply_overrides, validate,
 };
 use vidcut_project::model::{Bus, RenderJobId, SubtitleTrack, TrackView};
 use vidcut_project::speech::{FindSpeech, SubtitleFormat};
@@ -723,8 +722,14 @@ fn fit_codecs(s: &mut ExportSettings) {
             let (low, high) = bit_rates(a.codec).into_inner();
             let rate = a.bitrate.unwrap_or(usual_bitrate(a.codec));
             a.bitrate = lossy(a.codec).then_some(rate.clamp(low, high));
+            fit_rate(a);
         }
     }
+}
+
+fn fit_rate(a: &mut AudioSettings) {
+    let codec = a.codec;
+    a.sample_rate = (a.sample_rate).filter(|r| codec.rates().is_none_or(|ok| ok.contains(r)));
 }
 
 fn fit_quality(v: &mut VideoSettings) {
@@ -4487,6 +4492,7 @@ fn audio_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, audio: (u32, &[Bus]
                         let why = why_audio(can, *c);
                         if choice(ui, &mut a.codec, *c, name(c), why).changed() {
                             a.bitrate = lossy(a.codec).then_some(usual_bitrate(a.codec));
+                            fit_rate(a);
                         }
                     }
                 });
@@ -4508,6 +4514,20 @@ fn audio_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, audio: (u32, &[Bus]
             });
         }
         super::dialog::row(ui, "Sample Rate", |ui| {
+            if let Some(&[only]) = a.codec.rates() {
+                ui.add_enabled_ui(false, |ui| {
+                    egui::ComboBox::from_id_salt("export-rate")
+                        .selected_text(format!("{only} Hz"))
+                        .show_ui(ui, |_| {});
+                });
+                let mut codec = name(&a.codec);
+                if let Some(first) = codec.get_mut(..1) {
+                    first.make_ascii_uppercase();
+                }
+                let khz = f64::from(only) / 1000.0;
+                super::dialog::why(ui, format!("{codec} exports at {khz} kHz"));
+                return;
+            }
             egui::ComboBox::from_id_salt("export-rate")
                 .selected_text(
                     a.sample_rate
@@ -4519,10 +4539,7 @@ fn audio_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, audio: (u32, &[Bus]
                         None,
                         format!("project ({} Hz)", audio.0),
                     );
-                    let rates: &[u32] = match a.codec {
-                        AudioCodec::Aac => &AAC_RATES,
-                        _ => &[44_100, 48_000, 96_000],
-                    };
+                    let rates = a.codec.rates().unwrap_or(&[44_100, 48_000, 96_000]);
                     for &r in rates {
                         ui.selectable_value(&mut a.sample_rate, Some(r), format!("{r} Hz"));
                     }

@@ -45,6 +45,8 @@
   - AAC takes 96 to 320 kb/s, and 320 by default.
   - The sample rate of AAC is the project's by default. The other choices are 44100 Hz and 48000 Hz.
   - These are the values of the Deliver page. An export refuses another bitrate or another chosen sample rate.
+  - MP3 also offers 44100 Hz and 48000 Hz, and refuses another chosen sample rate.
+  - Opus always exports at 48000 Hz. Its sample rate is fixed in the window, with the note "Opus exports at 48 kHz". An export refuses another chosen rate.
   - In Resolve, the YouTube and Tencent presets set AAC to 320 kb/s.
   - In Resolve, TikTok, H.264 Master, H.265 Master, Vimeo, Dropbox, Replay and Presentations have no AAC rate. They keep the rate that was set before them.
   - In Resolve, the rate of the preset is the rate of the file. An imported preset with 384 to 512 kb/s loads as 320 kb/s.
