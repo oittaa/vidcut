@@ -255,7 +255,7 @@ pub(super) fn crossing(d: &transitions::Playing, inside: bool) -> Option<Placed>
         || transitions::dip_of(d.transition).is_some()
         || (d.before.is_some() && d.after.is_some());
     joins.then(|| Placed {
-        transition: Some(d.transition.id.clone()),
+        transition: Some(d.transition.id),
         ready: true,
         crossing: true,
         moving,

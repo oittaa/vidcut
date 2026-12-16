@@ -147,7 +147,11 @@ pub fn marks(m: &mut Marks, r: Rates) {
 }
 
 pub fn marker(k: &mut Marker, r: Rates) {
-    (k.at, k.duration) = (r.frame(k.at), r.frame(k.duration).max(1));
+    marked(&mut k.at, &mut k.duration, r);
+}
+
+pub fn marked(at: &mut i64, duration: &mut i64, r: Rates) {
+    (*at, *duration) = (r.frame(*at), r.frame(*duration).max(1));
 }
 
 fn transition(x: &mut Transition, r: Rates) {

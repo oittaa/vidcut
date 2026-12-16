@@ -8,13 +8,16 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::error::Error;
 
-const MISSING: [&str; 6] = [
+const MISSING: [&str; 9] = [
     "no clip ",
     "no render job ",
     "no color group ",
     "no synced group ",
     "no album ",
     "no still ",
+    "no marker ",
+    "no transition ",
+    "no cue ",
 ];
 
 pub fn is_not_found(message: &str) -> bool {
@@ -221,6 +224,27 @@ numbered!(
     "no synced group "
 );
 
+numbered!(
+    /// A marker id. Text is `k<N>`. Never reused.
+    MarkerId,
+    "k",
+    "no marker "
+);
+
+numbered!(
+    /// A transition id. Text is `t<N>`. Never reused.
+    TransitionId,
+    "t",
+    "no transition "
+);
+
+numbered!(
+    /// A subtitle cue id. Text is `q<N>`. Never reused.
+    CueId,
+    "q",
+    "no cue "
+);
+
 numbered_two!(
     /// A Gallery album id: `a<N>` for a still album of the project, `p<N>`
     /// for a PowerGrade album. Never reused.
@@ -240,17 +264,17 @@ numbered_two!(
 );
 
 /// What holds keyframes: a clip (`c12`) or a subtitle cue (`q3`).
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum KeyHolder {
     Clip(ClipId),
-    Cue(String),
+    Cue(CueId),
 }
 
 impl fmt::Display for KeyHolder {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Clip(id) => id.fmt(f),
-            Self::Cue(id) => f.write_str(id),
+            Self::Cue(id) => id.fmt(f),
         }
     }
 }
@@ -260,7 +284,7 @@ impl FromStr for KeyHolder {
 
     fn from_str(text: &str) -> Result<Self, Error> {
         match text.starts_with('q') {
-            true => Ok(Self::Cue(text.to_string())),
+            true => text.parse().map(Self::Cue),
             false => text.parse().map(Self::Clip),
         }
     }

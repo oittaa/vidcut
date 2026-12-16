@@ -1,6 +1,6 @@
 use crate::test_support::Fixture;
 use serde_json::json;
-use vidcut_project::model::{ClipId, Transition};
+use vidcut_project::model::{ClipId, Transition, TransitionId};
 use vidcut_project::transitions::prune;
 
 #[test]
@@ -14,7 +14,7 @@ fn a_dissolve_needing_media_past_a_fast_clips_end_is_dropped() {
         .unwrap()
         .transitions
         .push(Transition {
-            id: "t1".into(),
+            id: TransitionId::new(1),
             from: Some(ClipId::new(1)),
             to: Some(ClipId::new(2)),
             before: 0,

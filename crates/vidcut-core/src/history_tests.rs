@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use crate::test_support::Fixture;
-use vidcut_project::model::{ClipId, Project};
+use vidcut_project::model::{ClipId, CueId, Project};
 
 fn req(method: &str, params: Value) -> Value {
     json!({ "method": method, "params": params })
@@ -300,7 +300,11 @@ fn undoing_a_cue_edit_restores_its_previous_text() {
     ));
     f.ok(req("history.undo", json!({})));
     assert_eq!(
-        f.editor.project().cue(&f.sheet(), "q1").unwrap().text,
+        f.editor
+            .project()
+            .cue(&f.sheet(), CueId::new(1))
+            .unwrap()
+            .text,
         "Hello"
     );
 }

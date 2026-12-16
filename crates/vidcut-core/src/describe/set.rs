@@ -7,7 +7,7 @@ use super::{Words, db};
 use vidcut_project::duck::{AMOUNT_DB, HOLD_MS, LOOKAHEAD_MS, RECOVERY_MS, RISE_MS, THRESHOLD_DB};
 use vidcut_project::lookup;
 use vidcut_project::model::{
-    Clip, DynamicZoom, Marks, Media, Picture, Project, SubtitleStyle, Title, TitleKind,
+    Clip, DynamicZoom, MarkerId, Marks, Media, Picture, Project, SubtitleStyle, Title, TitleKind,
 };
 use vidcut_project::time::{Rational, TimeSpec};
 
@@ -605,9 +605,9 @@ impl Words<'_> {
     pub(super) fn cue_set(&self, sheet_id: &SheetId) -> String {
         let p = self.params;
         let cue = self.project.and_then(|pr| {
-            let id =
-                crate::editor::resolve_cue(pr, sheet_id, p["cue"].as_str()?, self.playhead).ok()?;
-            pr.cue(sheet_id, &id)
+            let r = p["cue"].as_str()?.parse().ok()?;
+            let id = crate::editor::resolve_cue(pr, sheet_id, &r, self.playhead).ok()?;
+            pr.cue(sheet_id, id)
         });
         let fields = Fields::new(
             format!("Subtitle {}", self.cues(sheet_id, "cue")),
@@ -1098,18 +1098,18 @@ impl Words<'_> {
     }
 
     pub(super) fn marker_set(&self, sheet_id: &SheetId) -> String {
-        let id = self.text("marker");
-        let found = self
-            .project
-            .and_then(|pr| pr.marker(sheet_id, &id).map(|m| (pr, m)));
-        let media = self.marker_media(&id);
+        let given = self.text("marker");
+        let id = given.parse::<MarkerId>().ok();
+        let found =
+            (self.project.zip(id)).and_then(|(pr, id)| pr.marker(sheet_id, id).map(|m| (pr, m)));
+        let media = self.marker_media(&given);
         let clip_at = self.project.and_then(|pr| {
             pr.tracks(sheet_id)
                 .iter()
                 .flat_map(|t| t.every_clip())
                 .find_map(|c| {
                     lookup::clip_markers::placed(pr, c)
-                        .find(|(k, _)| k.id == id)
+                        .find(|(k, _)| Some(k.id) == id)
                         .map(|(_, on)| on.start)
                 })
         });
@@ -1119,7 +1119,7 @@ impl Words<'_> {
             (None, None) => pr.timecode(n),
         };
         let thing = found.map_or_else(
-            || format!("Marker {id}"),
+            || format!("Marker {given}"),
             |(pr, m)| format!("Marker at {}", at(pr, m.at)),
         );
         let markers = found.map(|(_, m)| m).into_iter().collect();

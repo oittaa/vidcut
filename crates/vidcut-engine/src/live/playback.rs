@@ -190,7 +190,9 @@ impl Live {
             .thumbnails
             .retain(|&c| p.clip(sheet_id, c).is_some());
         self.selection.stills.retain(|s| p.still(*s).is_some());
-        self.selection.cues.retain(|c| p.cue(sheet_id, c).is_some());
+        self.selection
+            .cues
+            .retain(|&c| p.cue(sheet_id, c).is_some());
         self.selection.keep_order();
         if let Some(t) = self.source_timeline.as_mut()
             && let Some(c) = p.clip(sheet_id, t.clip)

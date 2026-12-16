@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 use vidcut_commands::{EditTool, Page, ViewerMode};
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{ClipId, ClipRetime, Project, TrackKind, TrackView};
+use vidcut_project::model::{ClipId, ClipRetime, MarkerId, Project, TrackKind, TrackView};
 use vidcut_project::shortcuts::Action;
 
 use super::edit_points::{
@@ -1244,8 +1244,8 @@ pub(super) fn track_toggle_plan(
 }
 
 impl crate::timeline::TimelineView {
-    pub(crate) fn open_marker(&mut self, id: String, p: &Project, sheet_id: &SheetId) {
-        if let Some(k) = p.marker(sheet_id, &id) {
+    pub(crate) fn open_marker(&mut self, id: MarkerId, p: &Project, sheet_id: &SheetId) {
+        if let Some(k) = p.marker(sheet_id, id) {
             self.marker_dialog = Some(MarkerDialog {
                 id,
                 name: k.name.clone(),

@@ -2,7 +2,7 @@ use crate::model::SheetId;
 use serde::Serialize;
 
 use crate::lookup::clip_markers;
-use crate::model::{Clip, ClipId, Marker, Project, TrackKind};
+use crate::model::{Clip, ClipId, Marker, MarkerId, Project, TrackKind, TransitionId};
 use crate::preferences::IndexColumn;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -11,7 +11,7 @@ pub struct IndexRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clip: Option<ClipId>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub transition: Option<String>,
+    pub transition: Option<TransitionId>,
     pub start: i64,
     pub end: i64,
     pub track: String,
@@ -61,10 +61,10 @@ impl IndexRow {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MarkerRow {
     pub number: usize,
-    pub id: String,
+    pub id: MarkerId,
     pub name: String,
     pub color: String,
     pub note: String,
@@ -109,7 +109,8 @@ pub fn marker_rows(
             0,
             0,
             MarkerRow {
-                id: k.id.clone(),
+                number: 0,
+                id: k.id,
                 name: k.name.clone(),
                 color: k.color.clone(),
                 note: k.note.clone(),
@@ -122,7 +123,8 @@ pub fn marker_rows(
                 duration_tc: p.length_timecode(dur),
                 media: media_at.as_ref().map(|(m, _)| m.clone()),
                 source_frame: media_at.as_ref().map(|(_, f)| *f),
-                ..MarkerRow::default()
+                track: None,
+                clip: None,
             },
         ));
     }
@@ -143,7 +145,7 @@ pub fn marker_rows(
                         tnum,
                         MarkerRow {
                             number: 0,
-                            id: k.id.clone(),
+                            id: k.id,
                             name: k.name.clone(),
                             color: k.color.clone(),
                             note: k.note.clone(),

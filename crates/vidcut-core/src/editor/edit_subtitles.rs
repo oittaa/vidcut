@@ -10,7 +10,7 @@ use vidcut_commands::{
 };
 use vidcut_edit::ops::{self};
 use vidcut_project::error::{Error, Result};
-use vidcut_project::model::Project;
+use vidcut_project::model::{CueId, Project};
 use vidcut_project::speech::HearFrom;
 use vidcut_project::transcript::{self};
 
@@ -56,7 +56,7 @@ pub(super) fn try_edit(
                 let how = ops::subtitles::set_cue(
                     p,
                     sheet_id,
-                    &id,
+                    id,
                     text.as_deref(),
                     start,
                     end,
@@ -64,22 +64,22 @@ pub(super) fn try_edit(
                     words.clone(),
                 )?;
                 if how == ops::subtitles::Words::Spread {
-                    time_from_kept(p, sheet_id, env, &id)?;
+                    time_from_kept(p, sheet_id, env, id)?;
                 }
-                ops::subtitles::set_who(p, sheet_id, &id, speaker.as_deref(), color.as_deref())?;
+                ops::subtitles::set_who(p, sheet_id, id, speaker.as_deref(), color.as_deref())?;
                 if let Some(style) = style {
-                    ops::subtitles::set_style(p, sheet_id, &id, style.clone())?;
+                    ops::subtitles::set_style(p, sheet_id, id, style.clone())?;
                 }
                 Value::Null
             }
             Request::Subtitles(SubtitlesCommand::SubtitlesSetWord { cue, word, style }) => {
                 let id = resolve_cue(p, sheet_id, cue, playhead)?;
-                ops::subtitles::set_word_style(p, sheet_id, &id, *word, style.clone())?;
+                ops::subtitles::set_word_style(p, sheet_id, id, *word, style.clone())?;
                 Value::Null
             }
             Request::Subtitles(SubtitlesCommand::SubtitlesMatchSpeaker { cue }) => {
                 let id = resolve_cue(p, sheet_id, cue, playhead)?;
-                json!({ "cues": ops::subtitles::match_speaker(p, sheet_id, &id)? })
+                json!({ "cues": ops::subtitles::match_speaker(p, sheet_id, id)? })
             }
             Request::Subtitles(SubtitlesCommand::SubtitlesMove {
                 cues,
@@ -107,7 +107,7 @@ pub(super) fn try_edit(
                     Some(t) => resolve(p, sheet_id, t, playhead)?,
                     None => need(playhead, "at")?,
                 };
-                json!({ "cue": ops::subtitles::split_cue(p, sheet_id, &id, at)? })
+                json!({ "cue": ops::subtitles::split_cue(p, sheet_id, id, at)? })
             }
             Request::Subtitles(SubtitlesCommand::SubtitlesJoin { cues }) => {
                 let ids = resolve_cues(p, sheet_id, &cues.to_vec(), playhead)?;
@@ -347,7 +347,7 @@ pub(super) fn try_edit(
                             m.words.clone(),
                         )?;
                         let who = m.speaker.and_then(|n| people.get(n as usize - 1));
-                        ops::subtitles::set_who(p, sheet_id, &id, who.map(String::as_str), None)?;
+                        ops::subtitles::set_who(p, sheet_id, id, who.map(String::as_str), None)?;
                         ids.push(id);
                     }
                     on = Some(p.subtitles(sheet_id)[ti].id.clone());
@@ -401,7 +401,7 @@ pub(super) fn try_edit(
                             .subtitle_index(sheet_id, id)
                             .ok_or_else(|| Error::not_found(format!("no subtitle track {id}")))?;
                         let at = lookup::subtitles::places(p, sheet_id, ids);
-                        let on = |id: &&String| at.get(id.as_str()).is_some_and(|x| x.0 == ti);
+                        let on = |id: &&CueId| at.get(id).is_some_and(|x| x.0 == ti);
                         if let Some(other) = ids.iter().find(|id| !on(id)) {
                             return Err(Error::invalid(format!("{other} is not on {id}")));
                         }
@@ -412,7 +412,7 @@ pub(super) fn try_edit(
                         .ok_or_else(|| Error::not_found(format!("no subtitle track {id}")))?,
                     (None, Some(ids)) => {
                         let at = lookup::subtitles::places(p, sheet_id, ids);
-                        let on = |id: &String| at.get(id.as_str()).map(|x| x.0);
+                        let on = |id: &CueId| at.get(id).map(|x| x.0);
                         let first = on(&ids[0])
                             .ok_or_else(|| Error::not_found(format!("no cue {}", ids[0])))?;
                         if ids.iter().any(|id| on(id) != Some(first)) {

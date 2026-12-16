@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use vidcut_project::model::{ColorGroupId, SheetId};
+use vidcut_project::model::{ColorGroupId, MarkerId, SheetId, TransitionId};
 
 use serde_json::{Value, json};
 
@@ -210,7 +210,7 @@ pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep:
         let plays = c.compound.is_some() || m.is_some_and(|m| !m.is_still());
         let scale = if keep && plays { ratio } else { 1.0 };
         let marked = |frame: i64| ((frame as f64 - tc) * scale).round() as i64;
-        for k in &mut clip.markers {
+        for k in &mut c.markers {
             let end = marked(k.at + k.duration);
             k.at = marked(k.at).max(0);
             k.duration = (end - k.at).max(1);
@@ -247,7 +247,7 @@ pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep:
         }
         t.markers
             .iter_mut()
-            .for_each(|k| vidcut_project::conform::marker(k, r));
+            .for_each(|k| vidcut_project::conform::marked(&mut k.at, &mut k.duration, r));
         for track in &mut t.tracks {
             track.automation.retimed(|f| r.frame(f));
         }
@@ -274,6 +274,13 @@ pub(super) fn fit_frames(hi: i64, host_fps: Rational, own_fps: Rational) -> i64 
         f += 1;
     }
     f
+}
+
+fn kept_or_new(k: ops::NewMarker, keep: bool) -> ops::NewMarker {
+    ops::NewMarker {
+        kept: k.kept.filter(|_| keep),
+        ..k
+    }
 }
 
 fn with_new_marker_ids(p: &mut Project, markers: &[Marker]) -> Vec<Marker> {
@@ -795,13 +802,13 @@ pub(super) fn place_imported(
     keep_ids: bool,
     joined: &mut Joined,
     warnings: &mut Vec<String>,
-) -> Result<(Vec<ClipId>, Vec<String>)> {
-    let mut taken: HashSet<String> = HashSet::new();
+) -> Result<(Vec<ClipId>, Vec<MarkerId>)> {
+    let mut taken: HashSet<TransitionId> = HashSet::new();
     let mut taken_clips: HashSet<ClipId> = HashSet::new();
     if keep_ids {
         for t in p.tracks(sheet_id) {
             taken_clips.extend(t.every_clip().map(|c| c.id));
-            taken.extend(t.transitions.iter().map(|x| x.id.clone()));
+            taken.extend(t.transitions.iter().map(|x| x.id));
         }
     }
     let mut placed: HashSet<&str> = HashSet::new();
@@ -837,8 +844,9 @@ pub(super) fn place_imported(
         if c.color.as_deref() != shown {
             clip.color.clone_from(&c.color);
         }
-        let markers = std::mem::take(&mut clip.markers).into_iter();
-        let markers = markers.map(|k| ops::NewMarker::copy(k, keep_ids)).collect();
+        let markers = (c.markers.iter().cloned())
+            .map(|k| kept_or_new(k, keep_ids))
+            .collect();
         clip.markers = ops::build_markers(p, sheet_id, markers)?;
         let read = (c.title_from.as_ref()).and_then(|r| otio::titles::from_editor(r, p.height()));
         if let (Some(read), Some(title)) = (read, clip.title_mut()) {
@@ -906,11 +914,7 @@ pub(super) fn place_imported(
             (Some(f), None) => f.1,
             (None, None) => continue,
         };
-        let id = match x
-            .id
-            .clone()
-            .filter(|id| keep_ids && taken.insert(id.clone()))
-        {
+        let id = match x.id.filter(|id| keep_ids && taken.insert(*id)) {
             Some(id) => id,
             None => p.alloc_transition_id(),
         };
@@ -933,7 +937,7 @@ pub(super) fn place_imported(
     let markers = (t.markers.iter().cloned())
         .map(|mut k| {
             k.at += offset;
-            ops::NewMarker::copy(k, keep_ids)
+            kept_or_new(k, keep_ids)
         })
         .collect();
     let markers = ops::add_markers(p, sheet_id, markers)?;

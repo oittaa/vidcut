@@ -5,7 +5,7 @@ use super::state::over;
 
 use vidcut_commands::WindowCommand;
 use vidcut_project::lookup;
-use vidcut_project::model::{ClipId, Marker};
+use vidcut_project::model::{ClipId, Marker, MarkerId};
 
 #[test]
 fn past_the_limit_all_but_90_percent_of_it_go() {
@@ -15,7 +15,7 @@ fn past_the_limit_all_but_90_percent_of_it_go() {
 #[test]
 fn a_marker_that_only_moved_changes_only_its_time() {
     let marker = |at| Marker {
-        id: "k1".into(),
+        id: MarkerId::new(1),
         at,
         duration: 1,
         name: "a".into(),
@@ -69,7 +69,7 @@ fn project_change_diffs_marker_and_still_and_round_trips() {
 
     let mut edited = base.clone();
     edited.markers_mut(&edited.open_sheet()).push(Marker {
-        id: "k1".into(),
+        id: MarkerId::new(1),
         at: 12,
         duration: 1,
         name: "m".into(),

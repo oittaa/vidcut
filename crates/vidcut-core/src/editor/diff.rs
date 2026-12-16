@@ -8,9 +8,9 @@ use vidcut_commands::{Changes, EditCommand, Request, SubtitlesCommand};
 use vidcut_project::change::{Change, ItemList};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
-    AlbumId, Clip, ClipId, Clips, ColorGroupId, Compound, Edited, Marker, Media, MediaPool,
-    Project, RowMut, Spot, StillId, SubtitleTrack, SyncGroupId, Timeline, TrackMut, TrackView,
-    Tracks,
+    AlbumId, Clip, ClipId, Clips, ColorGroupId, Compound, CueId, Edited, Marker, MarkerId, Media,
+    MediaPool, Project, RowMut, Spot, StillId, SubtitleTrack, SyncGroupId, Timeline, TrackMut,
+    TrackView, Tracks,
 };
 use vidcut_project::shared::{Shared, SharedVec};
 
@@ -68,10 +68,13 @@ pub(super) fn what(p: &Project, sheet_id: &SheetId, path: &[String]) -> String {
         if let Some(m) = p.media(part) {
             return m.name.clone();
         }
-        if p.markers(sheet_id).iter().any(|k| &k.id == part) || p.track(sheet_id, part).is_some() {
+        let marker = part.parse().ok();
+        if p.markers(sheet_id).iter().any(|k| Some(k.id) == marker)
+            || p.track(sheet_id, part).is_some()
+        {
             return part.clone();
         }
-        if let Some(c) = p.cue(sheet_id, part) {
+        if let Some(c) = part.parse().ok().and_then(|id| p.cue(sheet_id, id)) {
             return format!(
                 "\"{}\"",
                 vidcut_project::cue_text::plain(&c.text).replace('\n', " ")
@@ -1022,8 +1025,8 @@ pub(super) fn diff(before: &Project, sheet_id: &SheetId, after: &Project) -> Cha
     #[derive(PartialEq, Eq, Hash)]
     enum Key<'a> {
         Media(&'a str),
-        Marker(&'a str),
-        Cue(&'a str),
+        Marker(MarkerId),
+        Cue(CueId),
         Group(SyncGroupId),
         Still(StillId),
         Album(AlbumId),
@@ -1033,9 +1036,9 @@ pub(super) fn diff(before: &Project, sheet_id: &SheetId, after: &Project) -> Cha
     impl std::fmt::Display for Key<'_> {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             match self {
-                Key::Media(id) | Key::Marker(id) | Key::Cue(id) | Key::Timeline(id) => {
-                    f.write_str(id)
-                }
+                Key::Media(id) | Key::Timeline(id) => f.write_str(id),
+                Key::Marker(id) => id.fmt(f),
+                Key::Cue(id) => id.fmt(f),
                 Key::Still(id) => id.fmt(f),
                 Key::Album(id) => id.fmt(f),
                 Key::Group(id) => id.fmt(f),
@@ -1102,7 +1105,7 @@ pub(super) fn diff(before: &Project, sheet_id: &SheetId, after: &Project) -> Cha
         }
         if !skip.markers {
             for k in p.markers(sheet_id) {
-                m.insert(Key::Marker(&k.id), Named::Marker(k));
+                m.insert(Key::Marker(k.id), Named::Marker(k));
             }
         }
         for t in p.subtitles(sheet_id) {
@@ -1110,7 +1113,7 @@ pub(super) fn diff(before: &Project, sheet_id: &SheetId, after: &Project) -> Cha
                 continue;
             }
             for c in &t.cues {
-                m.insert(Key::Cue(&c.id), Named::Cue(&t.id, c));
+                m.insert(Key::Cue(c.id), Named::Cue(&t.id, c));
             }
         }
         m

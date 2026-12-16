@@ -130,7 +130,7 @@ impl Workspace {
                     at.tracks += n;
                 }
             }
-            clips.push(id.clone());
+            clips.push(*id);
             before.push(at);
         }
         let tray = Rc::new(Tray {
@@ -196,7 +196,7 @@ impl Workspace {
                     };
                     let rows = Rangef::new(area.top() + top(i), area.top() + top(i + 1));
                     let place = egui::UiBuilder::new()
-                        .id_salt(&c.id)
+                        .id_salt(c.id)
                         .max_rect(Rect::from_x_y_ranges(area.x_range(), rows))
                         .layout(Layout::top_down(Align::Min));
                     let ui = &mut ui.new_child(place);

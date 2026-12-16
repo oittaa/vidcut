@@ -483,7 +483,7 @@ impl Workspace {
         if self.keys.selected.is_empty() {
             return;
         }
-        let Some(id) = self.keys.clip.clone() else {
+        let Some(id) = self.keys.clip else {
             return;
         };
         let marks = &self.keys.selected;
@@ -598,7 +598,7 @@ impl Workspace {
         if !self.keys_in_view() || self.keys.selected.is_empty() {
             return false;
         }
-        let Some(id) = self.keys.clip.clone() else {
+        let Some(id) = self.keys.clip else {
             return false;
         };
         let marks = std::mem::take(&mut self.keys.selected);
@@ -862,7 +862,7 @@ impl Workspace {
             self.speed_cmd(cmd);
             return;
         }
-        let id = t.clip.id.clone();
+        let id = t.clip.id;
         if cmd != KeyCmd::Add && !t.marks.is_empty() {
             self.keys.selected.clear();
             self.remove_marks(&id, &t.marks);
@@ -1255,7 +1255,7 @@ impl Workspace {
         }
         send_parts(self, parts);
         self.keys.pending = Some(Pending {
-            clip: clip.id.clone(),
+            clip: clip.id,
             rev,
             since: Instant::now(),
             shift: shift.clone(),
@@ -1336,7 +1336,7 @@ impl crate::keyframe_editor::Editor {
         if self.clip.as_ref() == Some(id) {
             return;
         }
-        self.clip = Some(id.clone());
+        self.clip = Some(*id);
         self.selected.clear();
         self.anchor = None;
         self.strength = None;
@@ -1389,7 +1389,7 @@ impl crate::keyframe_editor::Editor {
         self.switch_clip(&clip.id);
         let origin = ui.input(|i| i.pointer.press_origin().unwrap_or(pos));
         self.boxing = Some(Boxing {
-            clip: clip.id.clone(),
+            clip: clip.id,
             origin,
             tray: self.tray,
         });

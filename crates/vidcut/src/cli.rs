@@ -1849,7 +1849,8 @@ fn read_batch(file: &str) -> Result<Vec<Request>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vidcut_commands::{SoundCommand, SubtitlesCommand, TimelineCommand, WindowCommand};
+    use vidcut_commands::{CueRef, SoundCommand, SubtitlesCommand, TimelineCommand, WindowCommand};
+    use vidcut_project::model::CueId;
 
     #[test]
     fn every_command_group_says_what_it_is_for() {
@@ -1919,7 +1920,7 @@ mod tests {
         assert_eq!(
             env.request,
             Request::Subtitles(SubtitlesCommand::SubtitlesSetWord {
-                cue: "q1".into(),
+                cue: CueRef::Id(CueId::new(1)),
                 word: 1,
                 style: SubtitleStyle {
                     color: Some("#ff0000".into()),
@@ -1948,7 +1949,7 @@ mod tests {
         assert_eq!(
             env.request,
             Request::Subtitles(SubtitlesCommand::SubtitlesSet {
-                cue: "q1".into(),
+                cue: CueRef::Id(CueId::new(1)),
                 text: None,
                 start: None,
                 end: None,

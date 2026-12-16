@@ -13,8 +13,8 @@ use vidcut_project::lookup::compound::{
 use vidcut_project::lookup::{locate, unlocked};
 use vidcut_project::model::{
     Clip, ClipAudio, ClipId, ClipSource, Clips, Compound, CompoundTarget, ElasticWave, MarkPart,
-    Marker, Marks, OpenCompound, Played, Project, Settings, Sheet, Track, TrackClip, TrackKind,
-    TrackView, Tracks, block_clip,
+    Marker, MarkerId, Marks, OpenCompound, Played, Project, Settings, Sheet, Track, TrackClip,
+    TrackKind, TrackView, Tracks, TransitionId, block_clip,
 };
 use vidcut_project::nesting::{end_of, kept, length, plays_track};
 use vidcut_project::shared::SharedVec;
@@ -607,7 +607,7 @@ fn put_back(
                 y.id = id;
             }
             for k in &mut y.markers {
-                if fresh || p.marker(sheet_id, &k.id).is_some() {
+                if fresh || p.marker(sheet_id, k.id).is_some() {
                     k.id = p.alloc_marker_id();
                 }
             }
@@ -1178,8 +1178,8 @@ fn collect_ids(
     p: &Project,
     skip_compound: Option<&str>,
     clips: &mut HashSet<ClipId>,
-    transitions: &mut HashSet<String>,
-    markers: &mut HashSet<String>,
+    transitions: &mut HashSet<TransitionId>,
+    markers: &mut HashSet<MarkerId>,
 ) {
     for (_, of, s) in edited::contents(p) {
         if skip_compound.is_some_and(|id| of == Some(Of::Compound(id))) {
@@ -1187,19 +1187,12 @@ fn collect_ids(
         }
         for t in s.tracks {
             clips.extend(t.every_clip().map(|c| c.id));
-            transitions.extend(t.transitions.iter().map(|x| x.id.clone()));
-            markers.extend(
-                t.every_clip()
-                    .flat_map(|c| c.markers.iter().map(|m| m.id.clone())),
-            );
+            transitions.extend(t.transitions.iter().map(|x| x.id));
+            markers.extend(t.every_clip().flat_map(|c| c.markers.iter().map(|m| m.id)));
         }
-        markers.extend(s.markers.iter().map(|k| k.id.clone()));
+        markers.extend(s.markers.iter().map(|k| k.id));
     }
-    markers.extend(
-        p.media
-            .iter()
-            .flat_map(|m| m.markers.iter().map(|k| k.id.clone())),
-    );
+    markers.extend(p.media.iter().flat_map(|m| m.markers.iter().map(|k| k.id)));
 }
 
 fn renumber_list(video: &mut [Track], audio: &mut [Track]) {
@@ -1245,9 +1238,9 @@ fn prepare_open_tracks(
                 renamed_clips.insert(std::mem::replace(&mut c.id, id), id);
             }
             for k in &mut c.markers {
-                if !used_markers.insert(k.id.clone()) {
+                if !used_markers.insert(k.id) {
                     k.id = p.alloc_marker_id();
-                    used_markers.insert(k.id.clone());
+                    used_markers.insert(k.id);
                 }
             }
         }
@@ -1261,18 +1254,18 @@ fn prepare_open_tracks(
                         *side = new;
                     }
                 }
-                if !used_transitions.insert(x.id.clone()) {
+                if !used_transitions.insert(x.id) {
                     x.id = p.alloc_transition_id();
-                    used_transitions.insert(x.id.clone());
+                    used_transitions.insert(x.id);
                 }
             }
         });
     }
     let mut markers = raw_markers;
     for k in &mut markers {
-        if !used_markers.insert(k.id.clone()) {
+        if !used_markers.insert(k.id) {
             k.id = p.alloc_marker_id();
-            used_markers.insert(k.id.clone());
+            used_markers.insert(k.id);
         }
     }
     (out, markers)

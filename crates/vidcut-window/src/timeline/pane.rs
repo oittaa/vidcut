@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use vidcut_commands::{ClipView, EditTool, Page};
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{ClipId, MAIN, Project, TrackKind, TrackView};
+use vidcut_project::model::{ClipId, CueId, MAIN, Project, TrackKind, TrackView};
 use vidcut_project::render_cache::Part;
 
 use super::board::Shown;
@@ -506,7 +506,7 @@ impl Workspace {
         };
         let linked = self.linked_selection();
         let mut stage = board.stage(drawn_sheet, ui.ctx(), 0, &shown, linked, look.wave.style);
-        let typing: Vec<(&str, &str)> = self.text.typed_cues().collect();
+        let typing: Vec<(CueId, &str)> = self.text.typed_cues().collect();
         if !one {
             profiling::scope!("overview");
             let painter = ui.painter_at(upper_rect);

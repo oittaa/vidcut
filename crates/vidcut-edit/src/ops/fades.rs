@@ -6,7 +6,9 @@ use serde::Serialize;
 use super::transition;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::{linked, locate};
-use vidcut_project::model::{Clip, ClipId, Project, SoundFade, USUAL_X_LEVEL, USUAL_X_POINT};
+use vidcut_project::model::{
+    Clip, ClipId, Project, SoundFade, TransitionId, USUAL_X_LEVEL, USUAL_X_POINT,
+};
 use vidcut_project::sound_sets::{BatchCrossFade, BatchFade, CrossFadeKind, FadeEnd};
 
 pub fn to_playhead(
@@ -53,7 +55,7 @@ pub fn to_playhead(
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Batched {
     pub faded: Vec<ClipId>,
-    pub cross_faded: Vec<String>,
+    pub cross_faded: Vec<TransitionId>,
     pub skipped: Vec<Skipped>,
 }
 

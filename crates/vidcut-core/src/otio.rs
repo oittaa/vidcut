@@ -1,11 +1,12 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use vidcut_project::model::{ColorGroupId, SheetId};
+use vidcut_project::model::{ColorGroupId, SheetId, TransitionId};
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use vidcut_edit::ops::NewMarker;
 use vidcut_edit::values;
 use vidcut_project::dirs::{absolute_elsewhere, is_drive, windows_absolute};
 use vidcut_project::error::{Error, Result};
@@ -1313,7 +1314,7 @@ pub fn compound_kind(k: Played<'_>) -> String {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImportedTransition {
-    pub id: Option<String>,
+    pub id: Option<TransitionId>,
     pub sound: bool,
     pub from: Option<usize>,
     pub to: Option<usize>,
@@ -1376,7 +1377,7 @@ pub struct Imported {
     pub clips: Vec<ImportedClip>,
     pub transitions: Vec<ImportedTransition>,
     pub tracks: Vec<Track>,
-    pub markers: Vec<Marker>,
+    pub markers: Vec<NewMarker>,
     pub own: bool,
     pub(crate) has_audio_tracks: bool,
     pub project: Option<Project>,
@@ -1419,7 +1420,7 @@ fn within_sums(frames: f64) -> f64 {
     frames.clamp(-past, past)
 }
 
-fn check_near(clips: &[ImportedClip], markers: &[Marker], start_tc: i64) -> Result<()> {
+fn check_near(clips: &[ImportedClip], markers: &[NewMarker], start_tc: i64) -> Result<()> {
     let far = |what: String| {
         Error::invalid(format!(
             "{what} is past the limit of {MOST_FRAMES} frames in this OTIO file"
@@ -1794,7 +1795,7 @@ fn transitions_of(
             }
         }
         out.push(ImportedTransition {
-            id: our_str(b.item, "transition"),
+            id: our_str(b.item, "transition").and_then(|id| id.parse().ok()),
             sound,
             from,
             to,
@@ -2069,7 +2070,7 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
 
     let listed =
         std::iter::once(&tl["tracks"]["markers"]).chain(tracks.iter().map(|t| &t["markers"]));
-    let mut read: Vec<Marker> = (listed.flat_map(|list| list.as_array().into_iter().flatten()))
+    let mut read: Vec<NewMarker> = (listed.flat_map(|list| list.as_array().into_iter().flatten()))
         .filter_map(|k| {
             let (v, r) = time(&k["marked_range"]["start_time"])?;
             Some(clip::marker(k, frames(v, r, fps), fps))
@@ -2077,7 +2078,7 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
         .filter(|k| k.at >= 0)
         .collect();
     read.sort_by_key(|k| k.at);
-    let mut markers: Vec<Marker> = Vec::new();
+    let mut markers: Vec<NewMarker> = Vec::new();
     for k in read {
         let beside = markers.iter().rev().take_while(|x| x.at == k.at);
         if !beside.into_iter().any(|x| *x == k) {

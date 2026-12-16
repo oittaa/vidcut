@@ -184,7 +184,7 @@ impl Drag {
         marks: Vec<Mark>,
     ) -> Self {
         Self {
-            clip: clip.id.clone(),
+            clip: clip.id,
             kind,
             origin,
             ppf: map.ppf(),
@@ -451,12 +451,12 @@ impl Holder {
                 Place::Clip(ti, ci)
             }
             KeyHolder::Cue(cue) => {
-                let (ti, qi) = p.find_cue(sheet_id, cue)?;
+                let (ti, qi) = p.find_cue(sheet_id, *cue)?;
                 Place::Cue(ti, qi)
             }
         };
         Some(Self {
-            id: id.clone(),
+            id: *id,
             project: Arc::clone(p),
             sheet: sheet_id.clone(),
             place,

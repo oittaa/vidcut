@@ -8,7 +8,7 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::transition::Shape;
 use vidcut_project::model::{
     Align, AudioTransition, Clip, ClipId, FadeGain, Handle, Keyframe, MAX_ANGLE, MAX_BORDER,
-    MotionEase, PictureTransition, Project, TrackKind, Transition,
+    MotionEase, PictureTransition, Project, TrackKind, Transition, TransitionId,
 };
 use vidcut_project::transitions::{self, place};
 
@@ -272,7 +272,7 @@ pub fn room_at(p: &Project, sheet_id: &SheetId, track: &str, at: i64) -> Option<
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Made {
-    pub id: String,
+    pub id: TransitionId,
     pub track: String,
     pub sound: bool,
     pub cut: i64,
@@ -339,22 +339,22 @@ fn put(
         (true, None, Some(x)) => transitions::audio_kind_of(x),
         (_, explicit, _) => explicit,
     };
-    let mut t = Transition {
-        id: String::new(),
-        from,
-        to,
-        before,
-        after,
-        otio: otio(sound, before + after, &kind, audio).into(),
-    };
-    if place(p, p.tracks(sheet_id).at(ti), &t) != Some(e) {
+    let span = (from, to);
+    if transitions::place_span(p, p.tracks(sheet_id).at(ti), span, (before, after)) != Some(e) {
         return None;
     }
     if !gone.is_empty() {
         replaced.0.entry(ti).or_default().extend(gone);
     }
     let id = p.alloc_transition_id();
-    t.id = id.clone();
+    let t = Transition {
+        id,
+        from,
+        to,
+        before,
+        after,
+        otio: otio(sound, before + after, &kind, audio).into(),
+    };
     p.tracks_mut(sheet_id).head_mut(ti).transitions.push(t);
     Some(Made {
         id,
@@ -669,7 +669,7 @@ pub fn set_transition(
             let t = &mut list[slot];
             *t.otio.make_mut() = otio(false, t.before + t.after, kind, None);
             Made {
-                id: t.id.clone(),
+                id: t.id,
                 track: track.to_string(),
                 sound: false,
                 cut: e,
@@ -713,7 +713,7 @@ pub fn set_audio_transition(
             let t = &mut list[slot];
             *t.otio.make_mut() = transitions::cross_fade_otio(kind);
             Made {
-                id: t.id.clone(),
+                id: t.id,
                 track: track.to_string(),
                 sound: true,
                 cut: e,
@@ -731,7 +731,7 @@ pub fn to_cut(
     picture: bool,
     sound: bool,
     all: bool,
-) -> Result<Vec<String>> {
+) -> Result<Vec<TransitionId>> {
     let ti = p
         .track_index(sheet_id, track)
         .ok_or_else(|| Error::not_found(format!("no track {track}")))?;
@@ -780,7 +780,7 @@ pub fn to_cut(
                 .iter()
                 .zip(&gone)
                 .filter(|(_, g)| **g)
-                .map(|(t, _)| t.id.clone()),
+                .map(|(t, _)| t.id),
         );
         let mut gone = gone.into_iter();
         p.tracks_mut(sheet_id)

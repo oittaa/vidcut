@@ -1060,8 +1060,8 @@ impl Workspace {
         });
         if let Some(id) = title {
             self.inspect_title(sheet_id, id, false);
-        } else if !pinned && let Some(id) = now.1.first().cloned() {
-            self.inspect_cue(sheet_id, &id, false);
+        } else if !pinned && let Some(&id) = now.1.first() {
+            self.inspect_cue(sheet_id, id, false);
         } else {
             self.close_forms(sheet_id);
         }

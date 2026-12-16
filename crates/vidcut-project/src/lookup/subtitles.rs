@@ -3,32 +3,28 @@ use std::collections::{HashMap, HashSet};
 
 use crate::error::{Error, Result};
 use crate::model::{
-    Copied, CueWord, Project, SubtitleBackground, SubtitleOutline, SubtitleStyle, SubtitleWords,
-    TextStroke, Title, TrackCue, size_fits,
+    Copied, CueId, CueWord, Project, SubtitleBackground, SubtitleOutline, SubtitleStyle,
+    SubtitleWords, TextStroke, Title, TrackCue, size_fits,
 };
 use crate::subtitles;
 
 const DEFAULT_SECS: f64 = 3.0;
 
-pub fn places<'a>(
-    p: &Project,
-    sheet_id: &SheetId,
-    ids: &'a [String],
-) -> HashMap<&'a str, (usize, usize)> {
-    let wanted: HashSet<&'a str> = ids.iter().map(String::as_str).collect();
+pub fn places(p: &Project, sheet_id: &SheetId, ids: &[CueId]) -> HashMap<CueId, (usize, usize)> {
+    let wanted: HashSet<CueId> = ids.iter().copied().collect();
     let mut at = HashMap::new();
     for (ti, t) in p.subtitles(sheet_id).iter().enumerate() {
         for (ci, c) in t.cues.iter().enumerate() {
-            if let Some(&id) = wanted.get(c.id.as_str()) {
-                at.entry(id).or_insert((ti, ci));
+            if wanted.contains(&c.id) {
+                at.entry(c.id).or_insert((ti, ci));
             }
         }
     }
     at
 }
 
-pub fn find_in(places: &HashMap<&str, (usize, usize)>, id: &str) -> Result<(usize, usize)> {
-    let at = places.get(id).copied();
+pub fn find_in(places: &HashMap<CueId, (usize, usize)>, id: CueId) -> Result<(usize, usize)> {
+    let at = places.get(&id).copied();
     at.ok_or_else(|| Error::not_found(format!("no cue {id}")))
 }
 
@@ -245,14 +241,14 @@ pub fn clamped(words: &[i64], shift: i64, duration: i64) -> Vec<i64> {
         .collect()
 }
 
-pub fn copy_cues(p: &Project, sheet_id: &SheetId, ids: &[String]) -> Result<Copied<Vec<TrackCue>>> {
+pub fn copy_cues(p: &Project, sheet_id: &SheetId, ids: &[CueId]) -> Result<Copied<Vec<TrackCue>>> {
     if ids.is_empty() {
         return Err(Error::usage("no cues to copy"));
     }
     let at = places(p, sheet_id, ids);
     let cues = (ids.iter())
         .map(|id| {
-            let (ti, ci) = find_in(&at, id)?;
+            let (ti, ci) = find_in(&at, *id)?;
             let t = &p.subtitles(sheet_id)[ti];
             Ok(TrackCue {
                 track: t.id.clone(),

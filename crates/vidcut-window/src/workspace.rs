@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use vidcut_project::model::SheetId;
+use vidcut_project::model::{CueId, SheetId};
 use vidcut_project::when::{LocalTime, local_time};
 
 use eframe::egui::{self, Key, RichText};
@@ -2174,10 +2174,9 @@ impl Workspace {
             self.open_new_subclip();
         }
         if fired.pressed(Action::EditSubtitle)
-            && let [cue] = &self.snap.selection.cues[..]
+            && let [cue] = self.snap.selection.cues[..]
         {
-            let cue = cue.clone();
-            self.open_cue(sheet_id, &cue);
+            self.open_cue(sheet_id, cue);
         }
         let lift = fired.pressed(Action::Lift);
         let gap = fired.pressed(Action::DeleteSelected);
@@ -2207,7 +2206,7 @@ impl Workspace {
             && let Some((markers, at, media)) = self.viewer_markers()
             && (media.is_some() || !self.active_tab_empty())
         {
-            let existing = markers.iter().find(|k| k.at == at).map(|k| k.id.clone());
+            let existing = markers.iter().find(|k| k.at == at).map(|k| k.id);
             let mut add = json!({ "at": at });
             if let Some(media) = media {
                 add["media"] = json!(media);
@@ -2295,13 +2294,13 @@ impl Workspace {
             };
             self.send("selection.set", json!({ "media": media }));
         } else if all || nothing {
-            let (clips, cues): (Vec<ClipId>, Vec<String>) = match self.project() {
+            let (clips, cues): (Vec<ClipId>, Vec<CueId>) = match self.project() {
                 Some(p) if all => (
                     p.tracks(sheet_id).low_clips().map(|c| c.id).collect(),
                     p.subtitles(sheet_id)
                         .iter()
                         .flat_map(|t| &t.cues)
-                        .map(|c| c.id.clone())
+                        .map(|c| c.id)
                         .collect(),
                 ),
                 _ => (Vec::new(), Vec::new()),

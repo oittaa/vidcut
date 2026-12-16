@@ -273,7 +273,10 @@ pub(crate) struct TimelineView {
     edit: Option<EditSel>,
     edits: Vec<EditSel>,
     gap: Option<(TrackRef, i64, i64)>,
-    chosen: (crate::bridge::Picked<ClipId>, crate::bridge::Picked<String>),
+    chosen: (
+        crate::bridge::Picked<ClipId>,
+        crate::bridge::Picked<vidcut_project::model::CueId>,
+    ),
     trim_open: bool,
     transition: Option<(TrackRef, i64)>,
     transition_menu: Option<bool>,
@@ -580,7 +583,7 @@ struct SectionSpeed {
 
 #[derive(Debug, Clone)]
 struct MarkerDialog {
-    id: String,
+    id: vidcut_project::model::MarkerId,
     name: String,
     note: String,
     keywords: String,

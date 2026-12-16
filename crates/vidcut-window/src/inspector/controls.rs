@@ -16,12 +16,12 @@ use std::time::Instant;
 use vidcut_project::generators::Axis;
 use vidcut_project::keyframes::PictureValue;
 use vidcut_project::looks::LookKind;
-use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     Clip, ClipId, ClipResizeFilter, ClipRetime, ClipScaling, CompositeMode, DynamicZoom, Ease,
     EbuLevel, Effect, EffectMask, EffectValue, Generator, Gradient, Keyframe, PathFollow, Picture,
     PictureTool, Project, Retime, Speed, cleared,
 };
+use vidcut_project::model::{CueId, SheetId};
 use vidcut_project::place::{crop_unit, mapped};
 use vidcut_project::time::TimeSpec;
 
@@ -229,7 +229,7 @@ pub(crate) struct Inspector {
     pub(super) gained: Option<Gained>,
     pub(super) retimed: Option<Retimed>,
     pub(super) ripple: Option<bool>,
-    pub(super) seen: Option<(Picked<ClipId>, Picked<String>)>,
+    pub(super) seen: Option<(Picked<ClipId>, Picked<CueId>)>,
     pub(super) focus: Option<egui::Id>,
     pub(super) moved: bool,
     pub(super) commit: bool,

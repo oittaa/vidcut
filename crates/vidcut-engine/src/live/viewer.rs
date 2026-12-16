@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use vidcut_commands::{
-    ClipRef, EditCommand, Envelope, GeneratorSettings, MediaCommand, OneOrMany, ProjectCommand,
-    Request, Response, TimecodeDisplay, TimelineCommand, TrimEdge, ViewerMode,
+    ClipRef, CueRef, EditCommand, Envelope, GeneratorSettings, MediaCommand, OneOrMany,
+    ProjectCommand, Request, Response, TimecodeDisplay, TimelineCommand, TrimEdge, ViewerMode,
 };
 use vidcut_core::editor::{
     compound_context, media_context, resolve_any_clip, resolve_clip, resolve_cue, source_context,
@@ -1422,7 +1422,7 @@ impl Live {
     pub(super) fn set_selection(
         &mut self,
         clips: Option<OneOrMany<ClipRef>>,
-        cues: Option<OneOrMany<String>>,
+        cues: Option<OneOrMany<CueRef>>,
         media: Option<OneOrMany<String>>,
         (thumbnails, stills): (Option<OneOrMany<ClipRef>>, Option<OneOrMany<StillId>>),
         ranges: Option<Vec<vidcut_project::time::RangeSpec>>,

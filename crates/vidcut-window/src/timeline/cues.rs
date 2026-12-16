@@ -4,7 +4,7 @@ use eframe::egui::{
 use serde_json::{Value, json};
 use vidcut_project::looks::{LookKind, Styled};
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{ClipId, Cue, Place, Project, SubtitleTrack};
+use vidcut_project::model::{ClipId, Cue, CueId, Place, Project, SubtitleTrack};
 use vidcut_project::shared::SharedVec;
 use vidcut_project::speakers::Speakers;
 
@@ -28,14 +28,14 @@ const FILL: Color32 = Color32::from_rgb(52, 98, 108);
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum CueHit {
-    Body(String),
-    Edge(String, Edge),
+    Body(CueId),
+    Edge(CueId, Edge),
 }
 
 impl CueHit {
-    pub(super) fn cue(&self) -> &str {
+    pub(super) fn cue(&self) -> CueId {
         match self {
-            Self::Body(id) | Self::Edge(id, _) => id,
+            Self::Body(id) | Self::Edge(id, _) => *id,
         }
     }
 }
@@ -44,7 +44,7 @@ impl CueHit {
 pub(super) struct CueMenu {
     pub(super) upper: bool,
     pub(super) track: String,
-    pub(super) cue: Option<String>,
+    pub(super) cue: Option<CueId>,
 }
 
 fn lanes(cues: &[Cue]) -> Vec<(usize, usize)> {
@@ -108,7 +108,7 @@ fn in_lane(scale: &Scale, row: Rect, c: &Cue, (lane, count): (usize, usize)) -> 
 struct CuesFrom {
     cues: SharedVec<Cue>,
     shown: bool,
-    picked: Picked<String>,
+    picked: Picked<CueId>,
     speakers: Speakers,
     lanes: Vec<(usize, usize)>,
     longest: i64,
@@ -151,13 +151,13 @@ pub(super) fn hit(t: &SubtitleTrack, scale: &Scale, row: Rect, pos: Pos2) -> Opt
         }
         let edge = EDGE.min(r.width() / 3.0);
         if pos.x - r.left() <= edge {
-            return Some(CueHit::Edge(c.id.clone(), Edge::Head));
+            return Some(CueHit::Edge(c.id, Edge::Head));
         }
         if r.right() - pos.x <= edge {
-            return Some(CueHit::Edge(c.id.clone(), Edge::Tail));
+            return Some(CueHit::Edge(c.id, Edge::Tail));
         }
         if r.x_range().contains(pos.x) {
-            return Some(CueHit::Body(c.id.clone()));
+            return Some(CueHit::Body(c.id));
         }
     }
     None
@@ -167,13 +167,13 @@ fn command(method: &str, params: Value) -> Value {
     json!({ "method": method, "params": params })
 }
 
-fn unlocked(p: &Project, sheet_id: &SheetId, cues: &[String]) -> Vec<String> {
+fn unlocked(p: &Project, sheet_id: &SheetId, cues: &[CueId]) -> Vec<CueId> {
     cues.iter()
-        .filter(|q| {
+        .copied()
+        .filter(|&q| {
             p.find_cue(sheet_id, q)
                 .is_some_and(|(t, _)| !p.subtitles(sheet_id)[t].locked)
         })
-        .cloned()
         .collect()
 }
 
@@ -221,9 +221,9 @@ pub(super) fn paint_track(
     scale: &Scale,
     t: &SubtitleTrack,
     speakers: &Speakers,
-    selected: &Picked<String>,
+    selected: &Picked<CueId>,
     compact: bool,
-    typing: &[(&str, &str)],
+    typing: &[(CueId, &str)],
     stage: &mut Stage<'_>,
 ) {
     let rect = tr.rect;
@@ -316,7 +316,7 @@ impl Workspace {
         let under = hit(t, scale, row.rect.rect, press).filter(|_| !t.locked);
         Some(match under {
             Some(CueHit::Edge(cue, edge)) => {
-                let c = p.cue(sheet_id, &cue)?;
+                let c = p.cue(sheet_id, cue)?;
                 Gesture::CueTrim {
                     from: if edge == Edge::Head { c.start } else { c.end() },
                     cue,
@@ -330,15 +330,15 @@ impl Workspace {
                     self.send("selection.set", json!({ "cues": [id], "clips": [] }));
                     vec![id]
                 };
-                cues.retain(|c| p.cue(sheet_id, c).is_some());
+                cues.retain(|&c| p.cue(sheet_id, c).is_some());
                 let start = cues
                     .iter()
-                    .filter_map(|c| p.cue(sheet_id, c))
+                    .filter_map(|&c| p.cue(sheet_id, c))
                     .map(|c| c.start)
                     .min()?;
                 let end = cues
                     .iter()
-                    .filter_map(|c| p.cue(sheet_id, c))
+                    .filter_map(|&c| p.cue(sheet_id, c))
                     .map(Cue::end)
                     .max()?;
                 Gesture::CueMove {
@@ -375,7 +375,7 @@ impl Workspace {
         let Some(CueHit::Edge(id, edge)) = hit(t, scale, row.rect.rect, pos) else {
             return;
         };
-        let Some(c) = p.cue(sheet_id, &id) else {
+        let Some(c) = p.cue(sheet_id, id) else {
             return;
         };
         let (x, side, kind) = match edge {
@@ -414,7 +414,7 @@ impl Workspace {
         let cue = p
             .subtitle_track(sheet_id, &row.track)
             .and_then(|t| hit(t, scale, row.rect.rect, pos))
-            .map(|h| h.cue().to_string());
+            .map(|h| h.cue());
         if let Some(id) = &cue {
             self.timeline.transition = None;
             self.timeline.set_edit(None);
@@ -467,10 +467,10 @@ impl Workspace {
         let under = p
             .subtitle_track(sheet_id, &row.track)
             .and_then(|t| hit(t, scale, row.rect.rect, pos))
-            .map(|h| h.cue().to_string());
+            .map(|h| h.cue());
         if resp.double_clicked() || resp.triple_clicked() {
             if let Some(id) = under {
-                self.open_cue(sheet_id, &id);
+                self.open_cue(sheet_id, id);
             }
             return true;
         }
@@ -481,7 +481,7 @@ impl Workspace {
         self.timeline.transition = None;
         self.timeline.set_edit(None);
         match under {
-            Some(id) => self.click_cue(&id, mods, p, sheet_id),
+            Some(id) => self.click_cue(id, mods, p, sheet_id),
             None => {
                 if !mods.command {
                     self.send("selection.set", json!({ "clips": [], "cues": [] }));
@@ -498,43 +498,43 @@ impl Workspace {
         true
     }
 
-    fn click_cue(&mut self, id: &str, mods: egui::Modifiers, p: &Project, sheet_id: &SheetId) {
+    fn click_cue(&mut self, id: CueId, mods: egui::Modifiers, p: &Project, sheet_id: &SheetId) {
         let mut sel = self.snap.selection.cues.to_vec();
         if mods.command {
-            match sel.iter().position(|c| c == id) {
+            match sel.iter().position(|&c| c == id) {
                 Some(i) => {
                     sel.remove(i);
                 }
-                None => sel.push(id.to_string()),
+                None => sel.push(id),
             }
             self.send("selection.set", json!({ "cues": sel }));
             return;
         }
         if mods.shift
-            && let Some(last) = sel.last()
+            && let Some(&last) = sel.last()
             && let (Some((ta, a)), Some((tb, b))) =
                 (p.find_cue(sheet_id, last), p.find_cue(sheet_id, id))
             && ta == tb
         {
             sel = p.subtitles(sheet_id)[ta].cues[a.min(b)..=a.max(b)]
                 .iter()
-                .map(|c| c.id.clone())
+                .map(|c| c.id)
                 .collect();
         } else {
-            sel = vec![id.to_string()];
+            sel = vec![id];
         }
         self.send("selection.set", json!({ "cues": sel, "clips": [] }));
     }
 
     fn cue_menu(&mut self, ui: &mut egui::Ui, p: &Project, sheet_id: &SheetId, m: &CueMenu) {
         let at = self.snap.timeline.position;
-        if let Some(id) = &m.cue
+        if let Some(id) = m.cue
             && let Some(c) = p.cue(sheet_id, id)
         {
-            let cues = if self.snap.selection.cues.contains(id) {
+            let cues = if self.snap.selection.cues.contains(&id) {
                 self.snap.selection.cues.to_vec()
             } else {
-                vec![id.clone()]
+                vec![id]
             };
             if ui.button("Edit Subtitle…").clicked() {
                 self.open_cue(sheet_id, id);
@@ -584,7 +584,7 @@ impl Workspace {
             let joinable = cues.len() > 1
                 && cues
                     .iter()
-                    .all(|q| p.find_cue(sheet_id, q).map(|(t, _)| t) == track);
+                    .all(|&q| p.find_cue(sheet_id, q).map(|(t, _)| t) == track);
             let join = ui.add_enabled(joinable, egui::Button::new("Join Subtitles"));
             if !joinable {
                 super::super::dialog::why(ui, "select two or more on one track");
@@ -721,9 +721,9 @@ impl Workspace {
         };
         let at = self.snap.timeline.position;
         let selection = &self.snap.selection;
-        let under = |cues: &[String]| -> Vec<Value> {
+        let under = |cues: &[CueId]| -> Vec<Value> {
             cues.iter()
-                .filter(|q| {
+                .filter(|&&q| {
                     p.cue(sheet_id, q)
                         .is_some_and(|c| c.start < at && at < c.end())
                 })

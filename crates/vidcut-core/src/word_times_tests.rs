@@ -32,6 +32,7 @@ fn spoken(text: &str, start: f64) -> Spoken {
 }
 
 fn words_of(f: &Fixture, cue: &str) -> Vec<i64> {
+    let cue = cue.parse().unwrap();
     let (ti, ci) = f.editor.project().find_cue(&f.sheet(), cue).unwrap();
     f.editor.project().subtitles(&f.sheet())[ti].cues[ci].times()
 }

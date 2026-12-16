@@ -258,7 +258,7 @@ pub(super) fn mark_grab(
     let near = |f: i64| (scale.xf(f) - pos.x).abs() <= 5.0;
     if let Some(k) = p.markers(sheet_id).iter().find(|k| near(k.at)) {
         return Some(Gesture::Marker {
-            id: k.id.clone(),
+            id: k.id,
             from: k.at,
         });
     }

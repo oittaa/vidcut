@@ -67,6 +67,7 @@ pub struct ImportedClip {
     pub link: Option<i64>,
     pub(crate) title_from: Option<Value>,
     pub compound: Option<ImportedCompound>,
+    pub markers: Vec<NewMarker>,
 }
 
 impl ImportedClip {
@@ -364,6 +365,7 @@ impl Reader<'_> {
             link,
             title_from: None,
             compound,
+            markers: Vec::new(),
             media: pace.media.clone(),
             counted,
             clip,
@@ -375,7 +377,7 @@ impl Reader<'_> {
         if let Some(id) = out.clip.compound_mut() {
             id.clear();
         }
-        out.clip.markers = clip_markers(item, source, self.fps);
+        out.markers = clip_markers(item, source, self.fps);
         Ok(Some(out))
     }
 
@@ -607,7 +609,7 @@ fn given_name(item: &Value, compound: Option<&ImportedCompound>) -> Option<Strin
     (!usual.contains(&Some(name.as_str()))).then_some(name)
 }
 
-pub(super) fn marker(k: &Value, at: i64, fps: Rational) -> Marker {
+pub(super) fn marker(k: &Value, at: i64, fps: Rational) -> NewMarker {
     let own = read_json::<Marker>(&k["metadata"][VIDCUT]["marker"]);
     let written = k["color"].as_str().unwrap_or("");
     let color = (own.as_ref())
@@ -619,21 +621,19 @@ pub(super) fn marker(k: &Value, at: i64, fps: Rational) -> Marker {
         .or(k["metadata"][EDITOR]["Note"].as_str())
         .unwrap_or("");
     let duration = time(&k["marked_range"]["duration"]).map_or(1, |(v, r)| frames(v, r, fps));
-    Marker {
+    let (kept, keywords) = own.map_or((None, Vec::new()), |x| (Some(x.id), x.keywords));
+    NewMarker {
+        kept,
         at,
         duration: duration.max(1),
         name: k["name"].as_str().unwrap_or("").to_string(),
-        color,
+        color: Some(color),
         note: note.to_string(),
-        ..own.unwrap_or_else(|| Marker {
-            at,
-            duration,
-            ..Marker::default()
-        })
+        keywords,
     }
 }
 
-fn clip_markers(item: &Value, source: f64, fps: Rational) -> Vec<Marker> {
+fn clip_markers(item: &Value, source: f64, fps: Rational) -> Vec<NewMarker> {
     let start = time(&item["source_range"]["start_time"]);
     (item["markers"].as_array().into_iter().flatten())
         .filter_map(|k| {

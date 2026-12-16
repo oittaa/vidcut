@@ -9,6 +9,7 @@ use vidcut_plan::render;
 use vidcut_plan::render::ducking::Unmeasured;
 use vidcut_project::Project;
 use vidcut_project::lru::Uncapped;
+use vidcut_project::model::TransitionId;
 use vidcut_project::time::TimeContext;
 
 use super::helpers::*;
@@ -282,7 +283,7 @@ fn preview_test_project() -> Project {
         .head_mut(0)
         .transitions
         .push(vidcut_project::model::Transition {
-            id: "x1".into(),
+            id: TransitionId::new(1),
             from: Some(ClipId::new(1)),
             to: Some(ClipId::new(2)),
             before: 5,
