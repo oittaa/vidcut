@@ -4,8 +4,8 @@ use eframe::egui::{
 };
 use serde_json::json;
 use vidcut_commands::ViewerMode;
-use vidcut_project::model::Project;
 use vidcut_project::model::SheetId;
+use vidcut_project::model::{MediaId, Project};
 use vidcut_project::time::{Rational, rescale};
 
 use crate::bridge::PlayerId;
@@ -34,8 +34,8 @@ pub(crate) const NUMBER_KEYS: [Key; 9] = [
     Key::Num9,
 ];
 
-pub(super) struct Film<'a> {
-    pub(super) media: &'a str,
+pub(super) struct Film {
+    pub(super) media: MediaId,
     pub(super) frames: i64,
     pub(super) head: i64,
     pub(super) fps: Rational,
@@ -47,7 +47,7 @@ pub(super) struct Film<'a> {
 pub(super) struct SyncBin {
     past: Option<i64>,
     reached_end: bool,
-    outlined: Option<String>,
+    outlined: Option<Option<MediaId>>,
     grab: Option<(i64, f32)>,
     edit: Option<Ask>,
 }
@@ -118,7 +118,7 @@ impl Workspace {
 
     fn pick_camera(&mut self, row: &SyncRow) {
         if row.frame.is_none() {
-            self.pool.sync_bin.outlined = Some(row.media.clone());
+            self.pool.sync_bin.outlined = Some(row.media);
             return;
         }
         self.pool.sync_bin.outlined = None;
@@ -201,15 +201,14 @@ impl Workspace {
                     .map(|row| GridCell {
                         number: Some(row.number),
                         label: Some(format!("Camera {}", row.camera)),
-                        media: row.media.clone(),
+                        media: row.media,
                         frame: row.source,
                         active: row.active,
-                        outlined: self.pool.sync_bin.outlined.as_deref()
-                            == Some(row.media.as_str()),
+                        outlined: self.pool.sync_bin.outlined == Some(row.media),
                     })
                     .collect();
                 let picked = self.camera_grid(ui, area, &p, &cells, speed, None);
-                let picked = picked.map(|i| cells[i].media.clone());
+                let picked = picked.map(|i| cells[i].media);
                 if let Some(row) = picked.and_then(|m| rows.iter().find(|r| r.media == m)) {
                     self.pick_camera(row);
                 }
@@ -323,7 +322,7 @@ impl Workspace {
                     continue;
                 };
                 let film = Film {
-                    media: &clip.media,
+                    media: clip.media,
                     frames: clip.frames,
                     head: clip.head,
                     fps: p.fps(),
@@ -421,7 +420,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn sync_film(&self, ui: &egui::Ui, strip: Rect, p: &Project, film: &Film<'_>) {
+    pub(super) fn sync_film(&self, ui: &egui::Ui, strip: Rect, p: &Project, film: &Film) {
         let Some(m) = p.media(film.media) else {
             return;
         };

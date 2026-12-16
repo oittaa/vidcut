@@ -925,7 +925,7 @@ impl Blurred {
             let depth = super::held::Depth::of(frame);
             gpu.held
                 .unpack(&gpu.device, encoder, &buffer, &t.texture, depth);
-            t.media = m.media.clone();
+            t.media = Some(m.media);
             t.timing = m.timing;
             t.alpha = m.alpha;
             kept.push(t);

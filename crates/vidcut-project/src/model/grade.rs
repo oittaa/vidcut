@@ -1519,9 +1519,10 @@ impl MatteTransform {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct MatteNode {
     /// The pool item of the file: the clip's own item, a clip matte of it,
-    /// or a timeline matte. While the item is out of the pool, each output
-    /// gives 0.
-    pub media: String,
+    /// or a timeline matte. While the item is out of the pool, or with no
+    /// item, each output gives 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<MediaId>,
     /// The alpha output gives the Rec. 709 luma of the colors. Off, it
     /// gives the alpha of the file, or 1 for a file with no alpha.
     pub lum: bool,
@@ -1545,9 +1546,9 @@ impl MatteNode {
         true
     }
 
-    pub fn new(media: String, lum: bool) -> Self {
+    pub fn new(media: MediaId, lum: bool) -> Self {
         Self {
-            media,
+            media: Some(media),
             lum,
             lock: true,
             timing: MatteTiming::default(),

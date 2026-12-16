@@ -7,10 +7,11 @@ use eframe::egui::{
     self, Color32, FontId, Galley, Key, Pos2, Rect, RichText, Sense, Shape, Stroke, Vec2, pos2,
     text::{CCursor, LayoutJob, TextFormat},
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 use vidcut_commands::{Page, ViewerMode};
 use vidcut_project::lru::Lru;
-use vidcut_project::model::{ClipId, Project};
+use vidcut_project::model::{ClipId, MediaId, Project};
 use vidcut_project::shortcuts::{Action, Bindings, Panel};
 
 use super::fillers::{FillerEditor, Lists, Scope};
@@ -32,7 +33,7 @@ const WINDOW: Separate = Separate {
 
 #[derive(Debug, Clone, PartialEq)]
 enum Shown {
-    Media(String),
+    Media(MediaId),
     Timeline,
 }
 
@@ -48,7 +49,7 @@ struct Asked {
 
 #[derive(Debug, Clone, PartialEq)]
 struct Heard {
-    media: String,
+    media: MediaId,
     stream: u32,
     file: (f64, f64),
 }
@@ -90,7 +91,7 @@ struct Pick {
 
 #[derive(Debug, Clone, PartialEq)]
 struct Difference {
-    media: String,
+    media: MediaId,
     stream: u32,
     first: usize,
     last: usize,
@@ -103,14 +104,14 @@ struct Difference {
 struct Read {
     items: Vec<Item>,
     differences: Vec<Difference>,
-    media: Option<String>,
+    media: Option<MediaId>,
     stream: u32,
     transcripts: Vec<Transcript>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 struct Typing {
-    media: String,
+    media: MediaId,
     stream: u32,
     start: f64,
     end: f64,
@@ -189,7 +190,7 @@ enum Act {
     Subclip,
     RemoveSilences,
     Fillers,
-    Transcribe(Vec<String>),
+    Transcribe(Vec<MediaId>),
     Name(String, String),
     Link(Heard, u32, String),
     Assign(Heard, f64, String),
@@ -361,14 +362,16 @@ fn word(entry: &Value, w: &Value) -> Option<Item> {
         joined: w["joined"].as_bool().unwrap_or(false),
         silence: false,
         filler: w["filler"].as_bool().unwrap_or(false),
-        heard: Some(Heard {
-            media: entry["media"].as_str().unwrap_or_default().to_string(),
-            stream: entry["stream"].as_u64().unwrap_or(0) as u32,
-            file: (
-                w["file_time"][0].as_f64().unwrap_or(0.0),
-                w["file_time"][1].as_f64().unwrap_or(0.0),
-            ),
-        }),
+        heard: MediaId::deserialize(&entry["media"])
+            .ok()
+            .map(|media| Heard {
+                media,
+                stream: entry["stream"].as_u64().unwrap_or(0) as u32,
+                file: (
+                    w["file_time"][0].as_f64().unwrap_or(0.0),
+                    w["file_time"][1].as_f64().unwrap_or(0.0),
+                ),
+            }),
         who: w["person"].as_str().map(|person| Who {
             person: person.to_string(),
             name: w["name"].as_str().unwrap_or(person).to_string(),
@@ -425,7 +428,7 @@ fn differences(entry: &Value, at: impl Fn(u64) -> Option<usize>) -> Vec<Differen
             let first = at(d["words"][0].as_u64()?)?;
             let last = at(d["words"][1].as_u64()?)?;
             Some(Difference {
-                media: entry["media"].as_str().unwrap_or_default().to_string(),
+                media: MediaId::deserialize(&entry["media"]).ok()?,
                 stream: entry["stream"].as_u64().unwrap_or(0) as u32,
                 first: first.min(last),
                 last: first.max(last),
@@ -516,7 +519,7 @@ fn parse(answer: &Value, pause: i64, bounds: Option<(i64, i64)>, holes: &[(i64, 
     Read {
         items,
         differences: found,
-        media: one.and_then(|e| e["media"].as_str()).map(String::from),
+        media: one.and_then(|e| MediaId::deserialize(&e["media"]).ok()),
         stream: first.and_then(|e| e["stream"].as_u64()).unwrap_or(0) as u32,
         transcripts: first
             .and_then(|e| e["transcripts"].as_array())
@@ -754,7 +757,7 @@ fn speaker_name(
             });
         }
         if ui.button("Separate").clicked() {
-            let voice = vidcut_project::speakers::voice(&heard.media, heard.stream, w.speaker);
+            let voice = vidcut_project::speakers::voice(heard.media, heard.stream, w.speaker);
             acts.push(Act::Link(heard.clone(), w.speaker, voice));
             ui.close();
         }
@@ -784,25 +787,21 @@ impl Workspace {
         &self,
         p: &Project,
         sheet_id: &SheetId,
-    ) -> (Option<Shown>, Vec<ClipId>, Vec<String>) {
+    ) -> (Option<Shown>, Vec<ClipId>, Vec<MediaId>) {
         if self.snap.viewer == ViewerMode::Timeline {
             let mut clips: Vec<(i64, ClipId)> = Vec::new();
-            let mut missing: Vec<String> = Vec::new();
+            let mut missing: Vec<MediaId> = Vec::new();
             for c in p.tracks(sheet_id).low_clips() {
-                if c.audio.is_none()
-                    || c.is_block()
-                    || p.pooled(c.media().unwrap_or_default()).is_none()
-                {
+                let Some(media) = c.media() else {
+                    continue;
+                };
+                if c.audio.is_none() || c.is_block() || p.pooled(media).is_none() {
                     continue;
                 }
-                if self
-                    .snap
-                    .transcribed
-                    .contains(c.media().unwrap_or_default())
-                {
+                if self.snap.transcribed.contains(&media) {
                     clips.push((c.start, c.id));
-                } else if !missing.iter().any(|m| m == c.media().unwrap_or_default()) {
-                    missing.push(c.media().unwrap_or_default().to_string());
+                } else if !missing.contains(&media) {
+                    missing.push(media);
                 }
             }
             clips.sort();
@@ -811,11 +810,11 @@ impl Workspace {
         }
         match self.snap.source_at() {
             Some((media, _)) => {
-                let missing = match self.snap.transcribed.contains(media) {
+                let missing = match self.snap.transcribed.contains(&media) {
                     true => Vec::new(),
-                    false => vec![media.to_string()],
+                    false => vec![media],
                 };
-                (Some(Shown::Media(media.to_string())), Vec::new(), missing)
+                (Some(Shown::Media(media)), Vec::new(), missing)
             }
             None => (None, Vec::new(), Vec::new()),
         }
@@ -877,7 +876,7 @@ impl Workspace {
             && let Some(answer) = ask.take()
         {
             let (bounds, gaps) = match &asked.shown {
-                Shown::Media(m) => (p.media(m).map(|m| (0, p.clip_frames(m))), Vec::new()),
+                Shown::Media(m) => (p.media(*m).map(|m| (0, p.clip_frames(m))), Vec::new()),
                 Shown::Timeline => (None, holes(&p, sheet_id)),
             };
             if let Ok(r) = &answer {
@@ -910,7 +909,7 @@ impl Workspace {
             t.asking = None;
         }
         let media = match &shown {
-            Some(Shown::Media(m)) => p.media(m).cloned(),
+            Some(Shown::Media(m)) => p.media(*m).cloned(),
             _ => None,
         };
         let left_out = media
@@ -941,7 +940,7 @@ impl Workspace {
         };
         let tc = |ws: &Workspace, f: i64| match &shown {
             Some(Shown::Timeline) => ws.tc(f),
-            Some(Shown::Media(id)) => match ws.project().and_then(|p| Some((p, p.media(id)?))) {
+            Some(Shown::Media(id)) => match ws.project().and_then(|p| Some((p, p.media(*id)?))) {
                 Some((p, m)) => p.clip_timecode(m, f),
                 None => ws.src_tc(f),
             },
@@ -1186,7 +1185,10 @@ impl Workspace {
                                 super::speech::listed(
                                     &missing
                                         .iter()
-                                        .map(|m| p.media(m).map_or(m.clone(), |x| x.name.clone()))
+                                        .map(|&m| {
+                                            p.media(m)
+                                                .map_or_else(|| m.to_string(), |x| x.name.clone())
+                                        })
                                         .collect::<Vec<_>>()
                                 )
                             ),
@@ -1404,7 +1406,7 @@ impl Workspace {
                     });
                 if typing {
                     t.typing = Some(Typing {
-                        media: d.media.clone(),
+                        media: d.media,
                         stream: d.stream,
                         start: d.start,
                         end: d.end,
@@ -1497,7 +1499,7 @@ impl Workspace {
                     let first = heard.next()?;
                     let mut end = first.file.1;
                     for h in heard {
-                        if (&h.media, h.stream) != (&first.media, first.stream) {
+                        if (h.media, h.stream) != (first.media, first.stream) {
                             return None;
                         }
                         end = end.max(h.file.1);
@@ -1508,7 +1510,7 @@ impl Workspace {
                 if let Some((first, end, text, spoken)) = one_file {
                     if ui.button("Edit").clicked() {
                         t.typing = Some(Typing {
-                            media: first.media.clone(),
+                            media: first.media,
                             stream: first.stream,
                             start: first.file.0,
                             end,
@@ -1586,7 +1588,7 @@ impl Workspace {
         t.over = over;
         if let Some(read) = &read {
             for act in acts {
-                let m = media.as_ref().map(|m| m.id.as_str());
+                let m = media.as_ref().map(|m| m.id);
                 self.transcription_act(sheet_id, ctx, act, t, read, m, &left_out);
             }
         } else {
@@ -1648,7 +1650,7 @@ impl Workspace {
         act: Act,
         t: &mut TranscriptionUi,
         read: &Read,
-        media: Option<&str>,
+        media: Option<MediaId>,
         left_out: &[(i64, i64)],
     ) {
         let items = read.items.as_slice();

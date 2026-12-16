@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use vidcut_project::model::MediaId;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -81,7 +82,7 @@ fn common_source_filter_resolves_playhead_media_and_stays_fixed() {
     assert_eq!(
         active,
         ClipFilter::CommonSource {
-            media: Some("m1".into()),
+            media: Some(MediaId::new(1)),
             compound: None,
         }
     );
@@ -578,7 +579,7 @@ fn matte_nodes_filter_matches_clips_with_matte_node_in_grade() {
     let mut p = f.editor.project().clone();
     let mut g = Grade::usual(p.frame_size());
     g.nodes.push(GradeNode::mixer(
-        GradeTool::Matte(MatteNode::new("m1".into(), true)),
+        GradeTool::Matte(MatteNode::new(MediaId::new(1), true)),
         Vec::new(),
         [0.0, 1.0],
     ));
@@ -604,10 +605,18 @@ fn mattes_available_filter_matches_only_clips_with_attached_clip_matte() {
     let c1 = f.append("m1", 0, 25);
     let _c2 = f.append("m2", 0, 25);
     let mut p = f.editor.project().clone();
-    p.media.iter_mut().find(|m| m.id == "m3").unwrap().matte = Some(Matte {
-        of: Some("m1".into()),
+    p.media
+        .iter_mut()
+        .find(|m| m.id == MediaId::new(3))
+        .unwrap()
+        .matte = Some(Matte {
+        of: Some(MediaId::new(1)),
     });
-    p.media.iter_mut().find(|m| m.id == "m4").unwrap().matte = Some(Matte { of: None });
+    p.media
+        .iter_mut()
+        .find(|m| m.id == MediaId::new(4))
+        .unwrap()
+        .matte = Some(Matte { of: None });
     let shown: Vec<ClipId> =
         lookup::clip_filter::strip(&p, &p.open_sheet(), Some(&ClipFilter::MattesAvailable))
             .into_iter()
@@ -699,7 +708,7 @@ fn pre_clip_grade_counts_for_tracked_magic_mask_and_matte_nodes() {
     set_pre(c2, masked);
     let mut matted = Grade::usual(frame);
     matted.nodes.push(GradeNode::mixer(
-        GradeTool::Matte(MatteNode::new("m1".into(), true)),
+        GradeTool::Matte(MatteNode::new(MediaId::new(1), true)),
         Vec::new(),
         [0.0, 1.0],
     ));

@@ -1,7 +1,9 @@
 use eframe::egui;
 use serde_json::{Value, json};
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{MediaUpscaler, ProjectUpscaler, Retime, Sharpness, Upscale, Upscaler};
+use vidcut_project::model::{
+    MediaId, MediaUpscaler, ProjectUpscaler, Retime, Sharpness, Upscale, Upscaler,
+};
 
 use crate::bridge::{self, Model};
 use crate::workspace::Workspace;
@@ -149,7 +151,7 @@ impl Workspace {
             return Default::default();
         };
         if method == "media.set" {
-            let media: Vec<String> = field(params, "media").unwrap_or_default();
+            let media: Vec<MediaId> = field(params, "media").unwrap_or_default();
             let set = lookup::UpscaleSet {
                 on: field(params, "upscale"),
                 sharpness: None,
@@ -189,7 +191,7 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn set_upscale(&mut self, sheet_id: &SheetId, media: &[String], mut params: Value) {
+    pub(crate) fn set_upscale(&mut self, sheet_id: &SheetId, media: &[MediaId], mut params: Value) {
         params["media"] = json!(media);
         self.send_asking(sheet_id, "media.set", params);
     }

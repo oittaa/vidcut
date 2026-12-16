@@ -1,4 +1,5 @@
 use std::path::Path;
+use vidcut_project::model::MediaId;
 use vidcut_project::model::SheetId;
 
 use vidcut_commands::IndexFilter;
@@ -29,10 +30,10 @@ pub fn rows(
     tracks: &[String],
     present: &dyn Fn(&Media) -> bool,
 ) -> Vec<IndexRow> {
-    let gone: Vec<&str> = match f {
+    let gone: Vec<MediaId> = match f {
         IndexFilter::Offline => (p.media.iter())
             .filter(|m| m.removed || !present(m))
-            .map(|m| m.id.as_str())
+            .map(|m| m.id)
             .collect(),
         _ => Vec::new(),
     };
@@ -84,7 +85,7 @@ fn keeps_transitions(t: TrackView<'_>, f: &IndexFilter) -> bool {
     }
 }
 
-fn admits(p: &Project, t: TrackView<'_>, c: &Clip, f: &IndexFilter, gone: &[&str]) -> bool {
+fn admits(p: &Project, t: TrackView<'_>, c: &Clip, f: &IndexFilter, gone: &[MediaId]) -> bool {
     let picture = c.picture.as_ref();
     let media = p.clip_media(c);
     let filtered = |x: ClipFilter| super::clip_filter::admits(p, c, &x);

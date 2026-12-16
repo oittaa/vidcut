@@ -8,6 +8,7 @@ use sha2::{Digest, Sha256};
 use crate::render::{CacheFrames, Image, MatteFile, Placed, RenderPlan, Shape, VideoPiece};
 use vidcut_project::disk_cache::{KEYS, MADE, MARKS};
 use vidcut_project::lru::ByBytes;
+use vidcut_project::model::MediaId;
 use vidcut_project::model::{
     AlphaMode, ClipCache, CompositeMode, Effect, Grade, Media, MediaFile, Project, RenderCache,
     Upscale, Upscaler,
@@ -51,7 +52,7 @@ pub struct Setup<'a> {
     pub mode: RenderCache,
     pub prefs: &'a RenderCachePrefs,
     pub project: &'a Project,
-    pub slow: &'a dyn Fn(&str) -> bool,
+    pub slow: &'a dyn Fn(MediaId) -> bool,
     pub upscaled: &'a Upscaled,
     pub look: &'a Look,
 }
@@ -111,7 +112,9 @@ impl Setup<'_> {
         let VideoPiece::Source { media, .. } = layer else {
             return false;
         };
-        self.project.media(media).is_some_and(Media::opaque)
+        media
+            .and_then(|id| self.project.media(id))
+            .is_some_and(Media::opaque)
     }
 
     fn keeps_alpha(&self, layer: &VideoPiece) -> bool {
@@ -139,7 +142,7 @@ impl Setup<'_> {
         else {
             return None;
         };
-        let v = self.project.media(media)?.info.video.as_ref()?;
+        let v = self.project.media((*media)?)?.info.video.as_ref()?;
         let (w, h) = v.display_size();
         let out = (self.look.width, self.look.height);
         if placing(layer) {
@@ -174,7 +177,7 @@ impl Setup<'_> {
         if !placing(layer) || placed.is_empty() {
             return None;
         }
-        let v = self.project.media(media)?.info.video.as_ref()?;
+        let v = self.project.media((*media)?)?.info.video.as_ref()?;
         Some(Shape {
             size: (v.width, v.height),
             sar: (v.sar[0], v.sar[1]),
@@ -182,9 +185,9 @@ impl Setup<'_> {
         })
     }
 
-    fn name(&self, media: &str, path: &Path) -> String {
-        self.project
-            .media(media)
+    fn name(&self, media: Option<MediaId>, path: &Path) -> String {
+        media
+            .and_then(|id| self.project.media(id))
             .and_then(|m| m.fingerprint.clone())
             .unwrap_or_else(|| path.to_string_lossy().into_owned())
     }
@@ -221,7 +224,7 @@ impl Setup<'_> {
     }
 
     fn piece_name(&self, piece: &VideoPiece, plan: &RenderPlan) -> Key {
-        let whole = plained(piece.clone(), &|m: &str, p: &Path| self.name(m, p), false);
+        let whole = plained(piece.clone(), &|m, p: &Path| self.name(m, p), false);
         digest(&[self.stem(plan).as_bytes(), &whole])
     }
 
@@ -330,7 +333,7 @@ fn checked_on_own(placed: &[Placed]) -> bool {
     checked(placed.get(..1).unwrap_or_default())
 }
 
-fn reasons(piece: &VideoPiece, slow: &dyn Fn(&str) -> bool, user: bool) -> Vec<Reason> {
+fn reasons(piece: &VideoPiece, slow: &dyn Fn(MediaId) -> bool, user: bool) -> Vec<Reason> {
     let mut out: Vec<Reason> = layered(piece, slow, user).into_iter().flatten().collect();
     out.sort_unstable();
     out.dedup();
@@ -349,7 +352,7 @@ fn composited(placed: &[Placed]) -> bool {
         .any(|p| p.picture.mode() != CompositeMode::Normal)
 }
 
-fn layered(piece: &VideoPiece, slow: &dyn Fn(&str) -> bool, user: bool) -> Vec<Vec<Reason>> {
+fn layered(piece: &VideoPiece, slow: &dyn Fn(MediaId) -> bool, user: bool) -> Vec<Vec<Reason>> {
     let mut out = Vec::new();
     let layers = piece.layers();
     let smooths = piece.smooths();
@@ -396,7 +399,10 @@ fn layered(piece: &VideoPiece, slow: &dyn Fn(&str) -> bool, user: bool) -> Vec<V
         let found = [
             (*cache == ClipCache::On, Reason::On),
             (checked_on_own(placed), Reason::Effect),
-            (own && image.is_none() && slow(media), Reason::Media),
+            (
+                own && image.is_none() && media.is_some_and(slow),
+                Reason::Media,
+            ),
             (mixed && !still && !pace.is_normal(), Reason::Speed),
             (
                 mixed && !still && !retime.is_nearest() && !retime.ai(),
@@ -424,17 +430,23 @@ pub(crate) fn shown(piece: &VideoPiece, from: i64, frames: i64) -> Vec<u8> {
     plained(part, &|_, path| path.to_string_lossy().into_owned(), false)
 }
 
-fn plained(mut piece: VideoPiece, name: &dyn Fn(&str, &Path) -> String, one: bool) -> Vec<u8> {
+fn plained(
+    mut piece: VideoPiece,
+    name: &dyn Fn(Option<MediaId>, &Path) -> String,
+    one: bool,
+) -> Vec<u8> {
     let mut how = Plain {
         name,
+        file_names: Vec::new(),
         comp_names: Vec::new(),
     };
     plain(&mut piece, &mut how, one);
-    serde_json::to_vec(&(piece, how.comp_names)).unwrap_or_default()
+    serde_json::to_vec(&(piece, how.file_names, how.comp_names)).unwrap_or_default()
 }
 
 struct Plain<'a> {
-    name: &'a dyn Fn(&str, &Path) -> String,
+    name: &'a dyn Fn(Option<MediaId>, &Path) -> String,
+    file_names: Vec<String>,
     comp_names: Vec<String>,
 }
 
@@ -450,7 +462,8 @@ fn plain(piece: &mut VideoPiece, how: &mut Plain, one: bool) {
             input_lut,
             ..
         } => {
-            *media = (how.name)(media, path);
+            how.file_names.push((how.name)(*media, path));
+            *media = None;
             *path = MediaFile::default();
             *cache = ClipCache::Auto;
             *excluded = false;
@@ -632,7 +645,7 @@ impl Cache {
         plan: &RenderPlan,
     ) -> Arc<[Key]> {
         let stem = setup.stem(plan);
-        let name = |m: &str, p: &Path| setup.name(m, p);
+        let name = |m: Option<MediaId>, p: &Path| setup.name(m, p);
         let memo = setup.piece_name(piece, plan);
         if let Some(keys) = self.keys.get(&memo) {
             return keys;
@@ -655,7 +668,7 @@ impl Cache {
     ) -> Option<Arc<[Key]>> {
         let size = setup.sized(layer)?;
         let stem = setup.clip_stem(plan, size);
-        let name = |m: &str, p: &Path| setup.name(m, p);
+        let name = |m: Option<MediaId>, p: &Path| setup.name(m, p);
         let alone = alone(layer);
         let whole = plained(alone.clone(), &name, false);
         let memo = digest(&[stem.as_bytes(), &whole]);
@@ -723,13 +736,18 @@ impl Cache {
         piece: &VideoPiece,
         setup: &Setup,
         plan: &RenderPlan,
-        media: Option<&[String]>,
+        media: Option<&[MediaId]>,
     ) -> Vec<Arc<[Key]>> {
         let mut out = vec![self.keys(piece, setup, plan)];
         for (layer, _) in piece.layers() {
             let mine = match (layer, media) {
                 (_, None) => true,
-                (VideoPiece::Source { media, .. }, Some(m)) => m.contains(media),
+                (
+                    VideoPiece::Source {
+                        media: Some(id), ..
+                    },
+                    Some(m),
+                ) => m.contains(id),
                 _ => false,
             };
             if mine
@@ -965,7 +983,7 @@ pub struct Job {
 fn cached(file: &Path, at: u32, frames: i64) -> VideoPiece {
     vidcut_project::disk_cache::used(file);
     VideoPiece::Source {
-        media: String::new(),
+        media: None,
         path: file.into(),
         origin: 0.0,
         source_frame: i64::from(at),
@@ -1010,7 +1028,7 @@ fn from_file(layer: &mut VideoPiece, file: &Path, at: u32, shape: Option<Shape>)
         ..
     } = layer
     {
-        media.clear();
+        *media = None;
         *path = file.into();
         *origin = 0.0;
         *source_frame = i64::from(at);
@@ -1351,7 +1369,7 @@ fn is_lower_hex(text: &str, len: usize) -> bool {
 mod tests {
     use super::{Cache, Index, Look, Setup, is_cache_file, is_cache_video, reasons};
     use crate::render::{Placed, RenderPlan, Shape, VideoPiece};
-    use vidcut_project::model::{Project, RenderCache, Settings, Upscale};
+    use vidcut_project::model::{MediaId, Project, RenderCache, Settings, Upscale};
     use vidcut_project::preferences::{CacheCodec, ProxyCodec, RenderCachePrefs};
     use vidcut_project::render_cache::Reason;
     use vidcut_project::time::Rational;
@@ -1399,7 +1417,7 @@ mod tests {
         let project = Project::new(Settings::default());
         let prefs = RenderCachePrefs::default();
         let look = Look::of(&project, (1920, ProxyCodec::Auto), CacheCodec::Auto);
-        let slow = |_: &str| false;
+        let slow = |_: MediaId| false;
         let up = |_: Shape, _: (u32, u32), _: &[Placed], _: Upscale| None;
         let setup = Setup {
             mode: RenderCache::Smart,
@@ -1454,7 +1472,7 @@ mod tests {
         let project = Project::new(Settings::default());
         let prefs = RenderCachePrefs::default();
         let look = Look::of(&project, (1920, ProxyCodec::Auto), CacheCodec::Auto);
-        let slow = |_: &str| false;
+        let slow = |_: MediaId| false;
         let up = |_: Shape, _: (u32, u32), _: &[Placed], _: Upscale| None;
         let setup = Setup {
             mode: RenderCache::Smart,

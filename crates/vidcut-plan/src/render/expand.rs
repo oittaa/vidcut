@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use vidcut_project::model::MediaId;
 use vidcut_project::model::SheetId;
 
 use vidcut_project::conform::{self, Rates};
@@ -354,9 +355,9 @@ pub(super) fn reached(c: &Clip, sides: impl Iterator<Item = ((i64, i64), bool)>)
 }
 
 pub(super) fn offline(p: &Project, sheet_id: &SheetId) -> Option<Project> {
-    let gone: HashSet<&str> = (p.media.iter())
+    let gone: HashSet<MediaId> = (p.media.iter())
         .filter(|m| m.removed)
-        .map(|m| m.id.as_str())
+        .map(|m| m.id)
         .collect();
     if gone.is_empty() {
         return None;
@@ -410,9 +411,9 @@ pub(super) fn joined(p: &Project, tracks: &mut Tracks, fps: Rational) {
     );
 }
 
-pub(super) fn slated(tracks: &mut Tracks, gone: &HashSet<&str>) {
+pub(super) fn slated(tracks: &mut Tracks, gone: &HashSet<MediaId>) {
     tracks.each_clip(
-        |c| c.media().is_some_and(|m| gone.contains(m)),
+        |c| c.media().is_some_and(|m| gone.contains(&m)),
         |c| {
             c.audio = None;
             c.picture = (c.picture.take())

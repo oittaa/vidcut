@@ -14,7 +14,7 @@ use super::expand::{
 };
 use super::follow::{Mates, attach_beside};
 use super::video::{
-    Generated, Over, Placed, Ramp, ShownTitle, Smooth, VideoPiece, found, image_of, mattes_of,
+    Generated, Over, Placed, Ramp, ShownTitle, Smooth, VideoPiece, clip_file, image_of, mattes_of,
     origin_of, push_video, raw_for,
 };
 use vidcut_project::pace::{Pace, per_frame, retime_of};
@@ -344,7 +344,7 @@ impl VideoPlan<'_> {
                 excluded: false,
             });
         }
-        let m = found(self.p.clip_media(c), c.media().unwrap_or_default())?;
+        let m = clip_file(self.p, c)?;
         if m.removed {
             return Ok(VideoPiece::Generated {
                 frames: y - x,
@@ -362,7 +362,7 @@ impl VideoPlan<'_> {
         }
         self.finish_placed(sheet_id, (c, laid), &mut placed, (x, y));
         Ok(VideoPiece::Source {
-            media: m.id.clone(),
+            media: Some(m.id),
             path,
             origin,
             source_frame: c.source_at(x),

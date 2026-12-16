@@ -603,7 +603,7 @@ pub(crate) fn describe_at(
             d.media("media"),
             d.on_media(
                 sheet_id,
-                project.and_then(|p| p.media(&d.text("media"))),
+                project.and_then(|p| media_named(p, &d.text("media"))),
                 "at"
             ),
             d.named()
@@ -1633,7 +1633,7 @@ impl Words<'_> {
     fn source_range(&self) -> Option<String> {
         let s = self.params["range"].as_str()?;
         let p = self.project?;
-        let media = p.media(self.list("media").first()?)?;
+        let media = media_named(p, self.list("media").first()?)?;
         let (a, b) = crate::editor::media_context(p, media, None)
             .range(&RangeSpec::parse(s).ok()?)
             .ok()?;
@@ -1651,7 +1651,7 @@ impl Words<'_> {
         }
         let name = |id: &String| {
             let p = self.project;
-            (p.and_then(|p| p.media(id)).map(|m| m.name.clone()))
+            (p.and_then(|p| media_named(p, id)).map(|m| m.name.clone()))
                 .or_else(|| p.and_then(|p| p.find_timeline(id)).map(|t| t.name.clone()))
                 .unwrap_or_else(|| id.clone())
         };
@@ -2173,6 +2173,10 @@ fn param_title(params: &Value) -> &'static str {
         Some("mute") => "Mute",
         _ => "Fader",
     }
+}
+
+fn media_named<'a>(p: &'a Project, id: &str) -> Option<&'a Media> {
+    p.media(id.parse().ok()?)
 }
 
 #[cfg(test)]

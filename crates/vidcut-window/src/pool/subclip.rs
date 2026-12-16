@@ -1,7 +1,7 @@
 use eframe::egui::{self, Key};
 use serde_json::json;
 use vidcut_commands::ViewerMode;
-use vidcut_project::model::Marks;
+use vidcut_project::model::{Marks, MediaId};
 use vidcut_project::shortcuts::Action;
 use vidcut_project::time::{Rational, format_timecode, parse_counter};
 
@@ -13,7 +13,7 @@ const FIELD: f32 = 96.0;
 
 #[derive(Debug)]
 pub(crate) struct NewSubclip {
-    media: String,
+    media: MediaId,
     range: (i64, i64),
     name: String,
     full: bool,
@@ -21,9 +21,9 @@ pub(crate) struct NewSubclip {
 }
 
 impl NewSubclip {
-    pub(crate) fn new(media: &str, range: (i64, i64)) -> Self {
+    pub(crate) fn new(media: MediaId, range: (i64, i64)) -> Self {
         Self {
-            media: media.to_string(),
+            media,
             range,
             name: String::new(),
             full: false,
@@ -34,7 +34,7 @@ impl NewSubclip {
 
 #[derive(Debug)]
 pub(super) struct EditSubclip {
-    media: String,
+    media: MediaId,
     title: String,
     fps: Rational,
     drop: bool,
@@ -54,16 +54,16 @@ fn timecode_field(ui: &mut egui::Ui, text: &mut String, enabled: bool) {
 }
 
 impl Workspace {
-    fn source_clip(&self) -> Option<&str> {
+    fn source_clip(&self) -> Option<MediaId> {
         if self.snap.viewer != ViewerMode::SourceClip {
             return None;
         }
         self.snap.source_at().map(|(media, _)| media)
     }
 
-    fn source_marks(&self, media: &str) -> Marks {
+    fn source_marks(&self, media: MediaId) -> Marks {
         match self.snap.open_timeline_clip() {
-            Some(t) if t.media == media => t.marks.clone(),
+            Some(t) if t.media == Some(media) => t.marks.clone(),
             _ => self
                 .project()
                 .and_then(|p| p.media(media).map(|m| m.marks.clone()))
@@ -71,12 +71,12 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn backtimed(&self, media: &str) -> bool {
+    pub(crate) fn backtimed(&self, media: MediaId) -> bool {
         let marks = self.source_marks(media);
         marks.mark_in.is_none() && marks.mark_out.is_some()
     }
 
-    pub(crate) fn marked_range(&self, media: &str) -> (i64, i64) {
+    pub(crate) fn marked_range(&self, media: MediaId) -> (i64, i64) {
         let marks = self.source_marks(media);
         (
             marks.mark_in.unwrap_or(0),
@@ -85,8 +85,8 @@ impl Workspace {
     }
 
     pub(crate) fn open_new_subclip(&mut self) {
-        if let Some(media) = self.source_clip().map(str::to_string) {
-            self.pool.new_subclip = Some(NewSubclip::new(&media, self.marked_range(&media)));
+        if let Some(media) = self.source_clip() {
+            self.pool.new_subclip = Some(NewSubclip::new(media, self.marked_range(media)));
         }
     }
 
@@ -164,7 +164,7 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn open_edit_subclip(&mut self, media: &str) {
+    pub(crate) fn open_edit_subclip(&mut self, media: MediaId) {
         let Some(p) = self.project() else {
             return;
         };
@@ -175,7 +175,7 @@ impl Workspace {
         let origin = m.info.timecode.map_or(0.0, |tc| tc.frames_at(fps)).round() as i64;
         let label = |f: i64| format_timecode(f, fps, origin, drop);
         let edit = EditSubclip {
-            media: media.to_string(),
+            media,
             title: format!("Edit {}", m.name),
             fps,
             drop,

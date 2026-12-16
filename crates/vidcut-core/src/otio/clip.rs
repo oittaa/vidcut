@@ -107,7 +107,7 @@ impl Items<'_> {
         if m.is_none() && !c.is_block() {
             return Err(Error::internal(format!(
                 "no media {}",
-                c.media().unwrap_or_default()
+                c.media().map(|m| m.to_string()).unwrap_or_default()
             )));
         }
         let k = p.clip_played(c).map(|k| k.as_compound(p));
@@ -517,7 +517,7 @@ fn bare(item: &Value, place: &Place, id: ClipId) -> Clip {
         retime: ClipRetime::Project,
         color: clip_color(item),
         render_cache: ClipCache::Auto,
-        ..Clip::new(id, ClipSource::Media(String::new()))
+        ..Clip::new(id, ClipSource::Offline)
     }
 }
 

@@ -27,7 +27,7 @@ pub struct SyncGroup {
     /// in the group, and the Sync Clips icon does not count them as new files.
     /// Left out when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub dropped: Vec<String>,
+    pub dropped: Vec<MediaId>,
 }
 
 impl SyncGroup {
@@ -35,7 +35,7 @@ impl SyncGroup {
         self.rows.iter().flat_map(|r| &r.clips)
     }
 
-    pub fn at_of(&self, media: &str) -> Option<i64> {
+    pub fn at_of(&self, media: MediaId) -> Option<i64> {
         self.clips()
             .find(|c| c.media == media)
             .map(GroupClip::start)
@@ -60,7 +60,7 @@ pub struct GroupRow {
 /// The visible part of a file on a row of a synced group.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct GroupClip {
-    pub media: String,
+    pub media: MediaId,
     /// The frame of the group at which the first visible frame lies.
     pub at: i64,
     /// The frames of far gaps that the group closes before this part. `at`
@@ -124,10 +124,10 @@ impl<P: Into<PathBuf>> From<P> for MediaFile {
 }
 
 /// A media file.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Media {
     /// `m<N>`, never reused.
-    pub id: String,
+    pub id: MediaId,
     /// Absolute. The project file stores it relative to the project's
     /// folder when the file is in or under it.
     pub path: PathBuf,
@@ -306,7 +306,7 @@ pub struct Matte {
     /// that item. Left out for a timeline matte, which the pool shows as an
     /// item of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub of: Option<String>,
+    pub of: Option<MediaId>,
 }
 
 /// The part of a file that a subclip is, in frames from the file's first
@@ -1165,6 +1165,45 @@ impl Proxy {
 }
 
 impl Media {
+    pub fn new(id: MediaId, path: PathBuf) -> Self {
+        Self {
+            id,
+            path,
+            name: Default::default(),
+            size: Default::default(),
+            mtime_ns: Default::default(),
+            info: Default::default(),
+            marks: Default::default(),
+            bin: Default::default(),
+            sequence: Default::default(),
+            still_secs: Default::default(),
+            proxy: Default::default(),
+            color: Default::default(),
+            flags: Default::default(),
+            camera: Default::default(),
+            reel: Default::default(),
+            created: Default::default(),
+            scene: Default::default(),
+            shot: Default::default(),
+            take: Default::default(),
+            comment: Default::default(),
+            fingerprint: Default::default(),
+            color_space: Default::default(),
+            input_lut: Default::default(),
+            alpha_mode: Default::default(),
+            upscale: Default::default(),
+            left_out: Default::default(),
+            words: Default::default(),
+            subtitles: Default::default(),
+            font: Default::default(),
+            subclip: Default::default(),
+            markers: Default::default(),
+            removed: Default::default(),
+            matte: Default::default(),
+            remote_versions: Default::default(),
+        }
+    }
+
     pub fn aspect(&self) -> Option<f32> {
         let v = self.info.video.as_ref()?;
         let sar = if v.sar[0] > 0 && v.sar[1] > 0 {

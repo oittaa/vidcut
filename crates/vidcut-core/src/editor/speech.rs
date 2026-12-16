@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use vidcut_project::model::SheetId;
+use vidcut_project::model::{MediaId, SheetId};
 
 use serde_json::{Value, json};
 
@@ -234,9 +234,7 @@ pub(super) fn clip_speech(
                 ));
                 continue;
             }
-            let m = p.clip_media(c).ok_or_else(|| {
-                Error::not_found(format!("no media {}", c.media().unwrap_or_default()))
-            })?;
+            let m = vidcut_project::lookup::media_of(p, c.media())?;
             clips.push((track, c, m, sound.stream, (from, to)));
         }
     }
@@ -298,8 +296,8 @@ pub(super) fn clip_speech(
     if asked.speakers
         && let Some(sp) = speakers_out.as_deref_mut()
     {
-        let targets: std::collections::BTreeSet<String> =
-            files.iter().map(|(m, _)| m.id.clone()).collect();
+        let targets: std::collections::BTreeSet<MediaId> =
+            files.iter().map(|(m, _)| m.id).collect();
         let opts = MatchOptions {
             target: Some(&targets),
             threshold: vidcut_project::voices::MATCH_THRESHOLD,
@@ -362,7 +360,7 @@ pub(super) fn clip_speech(
             continue;
         };
         let timed = transcript::spoken(said).map_err(Error::invalid)?;
-        let (_, origin) = vidcut_plan::render::media_origin(p, c.media().unwrap_or_default())?;
+        let (_, origin) = vidcut_plan::render::media_origin(p, m.id)?;
         let spans = Span::of_clip(c, origin, fps);
         let words = spans
             .iter()
@@ -371,7 +369,7 @@ pub(super) fn clip_speech(
             let middle = (start + end) / 2;
             if (a..b).contains(&middle) {
                 let w = &timed[i];
-                let person = resolved_speakers.word(&m.id, stream, said.speakers.as_deref(), w);
+                let person = resolved_speakers.word(m.id, stream, said.speakers.as_deref(), w);
                 placed.push(Placed {
                     track,
                     clip: c.id,
@@ -513,7 +511,7 @@ pub(super) fn quiet_edges(
         if !near {
             continue;
         }
-        let (id, stream) = (&sound.file.media, sound.file.stream);
+        let (id, stream) = (sound.file.media, sound.file.stream);
         let m = p
             .media(id)
             .ok_or_else(|| Error::not_found(format!("no media {id}")))?;
@@ -598,12 +596,11 @@ pub(super) fn transcript_json(stream: u32, s: &Speech) -> Value {
     v
 }
 
-pub(super) fn pool_item<'a>(p: &'a Project, media: &str) -> Result<&'a Media> {
-    p.pooled(media)
-        .ok_or_else(|| Error::not_found(format!("no media {media}")))
+pub(super) fn pool_item(p: &Project, media: MediaId) -> Result<&Media> {
+    vidcut_project::lookup::pooled_of(p, Some(media))
 }
 
-pub(super) fn pool_item_mut<'a>(p: &'a mut Project, media: &str) -> Result<&'a mut Media> {
+pub(super) fn pool_item_mut(p: &mut Project, media: MediaId) -> Result<&mut Media> {
     p.media
         .iter_mut()
         .find(|m| m.id == media && !m.removed)
@@ -612,7 +609,7 @@ pub(super) fn pool_item_mut<'a>(p: &'a mut Project, media: &str) -> Result<&'a m
 
 pub(super) fn known_transcript<'a>(
     kept: &'a [transcripts::Kept],
-    media: &str,
+    media: MediaId,
     key: &str,
 ) -> Result<&'a transcripts::Kept> {
     kept.iter().find(|k| k.key == key).ok_or_else(|| {
@@ -673,18 +670,17 @@ pub(super) enum Target<'a> {
 impl Target<'_> {
     pub(super) fn media<'p>(&self, p: &'p Project) -> Result<&'p Media> {
         let id = match self {
-            Target::Media(m) => m.id.as_str(),
-            Target::Clip(c) => c.media().unwrap_or_default(),
+            Target::Media(m) => Some(m.id),
+            Target::Clip(c) => c.media(),
         };
-        p.media(id)
-            .ok_or_else(|| Error::not_found(format!("no media {id}")))
+        vidcut_project::lookup::media_of(p, id)
     }
 
     pub(super) fn spans(&self, p: &Project) -> Result<Vec<Span>> {
         let fps = p.fps();
         Ok(match self {
             Target::Media(m) => {
-                let (_, origin) = vidcut_plan::render::media_origin(p, &m.id)?;
+                let (_, origin) = vidcut_plan::render::media_origin(p, m.id)?;
                 vec![Span {
                     pace: Default::default(),
                     start: 0,
@@ -695,8 +691,7 @@ impl Target<'_> {
                 }]
             }
             Target::Clip(c) => {
-                let (_, origin) =
-                    vidcut_plan::render::media_origin(p, c.media().unwrap_or_default())?;
+                let (_, origin) = vidcut_plan::render::media_origin(p, self.media(p)?.id)?;
                 Span::of_clip(c, origin, fps)
             }
         })
@@ -751,7 +746,7 @@ pub(super) enum Needs {
 pub(super) fn targets<'a>(
     p: &'a Project,
     sheet_id: &SheetId,
-    media: &Option<String>,
+    media: Option<MediaId>,
     clips: &Option<OneOrMany<ClipRef>>,
     playhead: Option<i64>,
     needs: Needs,
@@ -954,7 +949,7 @@ pub(super) fn silent_parts(
     };
     let mut heard = Vec::new();
     for sound in mix.parts().sounds(rate) {
-        let (id, stream) = (&sound.file.media, sound.file.stream);
+        let (id, stream) = (sound.file.media, sound.file.stream);
         let m = p
             .media(id)
             .ok_or_else(|| Error::not_found(format!("no media {id}")))?;
@@ -1337,7 +1332,7 @@ pub(super) fn scene_cuts(
 }
 
 pub(super) struct MediaTranscribeParams<'a> {
-    pub(super) media: &'a vidcut_commands::OneOrMany<String>,
+    pub(super) media: &'a vidcut_commands::OneOrMany<MediaId>,
     pub(super) stream: u32,
     pub(super) again: bool,
     pub(super) asked: transcript::Asked,
@@ -1366,7 +1361,7 @@ pub(super) fn run_media_transcribe(
     let mut notes: Vec<String> = Vec::new();
     for id in params.media.to_vec() {
         let m = p
-            .pooled(&id)
+            .pooled(id)
             .ok_or_else(|| Error::not_found(format!("no media {id}")))?;
         match m.info.audio.len() {
             0 => return Err(Error::invalid(format!("{id} has no sound"))),
@@ -1438,8 +1433,7 @@ pub(super) fn run_media_transcribe(
     if asked.speakers
         && let Some(sp) = speakers_out
     {
-        let targets: std::collections::BTreeSet<String> =
-            files.iter().map(|m| m.id.clone()).collect();
+        let targets: std::collections::BTreeSet<MediaId> = files.iter().map(|m| m.id).collect();
         let opts = MatchOptions {
             target: Some(&targets),
             threshold: vidcut_project::voices::MATCH_THRESHOLD,
@@ -1467,7 +1461,7 @@ pub(super) fn run_media_transcribe(
 }
 
 pub(super) struct MatchOptions<'a> {
-    pub(super) target: Option<&'a std::collections::BTreeSet<String>>,
+    pub(super) target: Option<&'a std::collections::BTreeSet<MediaId>>,
     pub(super) threshold: f32,
     pub(super) known: bool,
     pub(super) clips: bool,
@@ -1527,7 +1521,7 @@ pub(super) fn match_project_voices(
             };
             for (speaker, signature) in sigs {
                 clips.push(vidcut_project::voices::ClipVoice {
-                    media: m.id.clone(),
+                    media: m.id,
                     stream: a.index,
                     speaker,
                     run: run.clone(),

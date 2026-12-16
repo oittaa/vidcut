@@ -3903,7 +3903,7 @@ impl VideoFrames {
             for (pieces, alpha) in sides.chain(m.alpha.as_ref().map(|a| (a, true))) {
                 let frame = self.matte_picture((pieces, alpha), m.rate, f)?;
                 out.push(Matted {
-                    media: m.media.clone(),
+                    media: m.media,
                     timing: m.timing,
                     alpha,
                     picture: Arc::new(Picture::new(frame, 0, None, None)),

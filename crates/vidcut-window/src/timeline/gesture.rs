@@ -3,13 +3,14 @@ use std::time::{Duration, Instant};
 use vidcut_project::model::{CueId, MarkerId, SheetId};
 
 use eframe::egui::{Modifiers, Pos2, Rect};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use vidcut_commands::{ClipRef, EditCommand, GeneratorSettings, OneOrMany, Request};
 use vidcut_project::fader::GAIN;
 use vidcut_project::fades::{X_LEVEL, X_POINT};
 use vidcut_project::model::{
     AudioTransition, Clip, ClipId, EffectType, GeneratorKind, Handle, Keyframe, MAIN, MarkPart,
-    Marks, Media, PictureTransition, Project, SoundFade, Speed, TrackKind, TrackView,
+    Marks, Media, MediaId, PictureTransition, Project, SoundFade, Speed, TrackKind, TrackView,
 };
 use vidcut_project::time::TimeSpec;
 
@@ -129,23 +130,23 @@ pub(crate) enum Gesture {
         part: Option<MarkPart>,
     },
     PreviewMark {
-        media: String,
+        media: MediaId,
         implied: Implied,
     },
     Media {
-        media: String,
+        media: MediaId,
         range: (i64, i64),
         video_only: bool,
         audio_only: bool,
         audio_stream: Option<u32>,
-        rest: Vec<(String, (i64, i64))>,
+        rest: Vec<(MediaId, (i64, i64))>,
         grab: usize,
     },
     Bin {
         path: String,
     },
     Subtitles {
-        media: String,
+        media: MediaId,
         cues: Vec<(i64, i64)>,
     },
     Title {
@@ -254,7 +255,7 @@ pub(crate) struct Preview {
     pub(super) row: Option<String>,
     pub(super) cues: Vec<(i64, i64)>,
     pub(super) marks: Option<Marks>,
-    pub(super) source_marks: Option<(String, Marks)>,
+    pub(super) source_marks: Option<(MediaId, Marks)>,
     pub(super) marker: Option<(MarkerId, i64)>,
     pub(super) gains: Option<Gains>,
     pub(crate) trims: Vec<Trim>,
@@ -373,7 +374,7 @@ impl Preview {
             *moved.marks_mut(sheet_id) = m.clone();
         }
         if let Some((id, marks)) = &self.source_marks
-            && let Some(m) = moved.media.get_mut(id)
+            && let Some(m) = moved.media.get_mut(*id)
         {
             m.marks = marks.clone();
         }
@@ -608,8 +609,8 @@ impl Drag {
                 rest,
                 ..
             } => {
-                let all: Vec<(&str, (i64, i64))> = std::iter::once((media.as_str(), *range))
-                    .chain(rest.iter().map(|(m, r)| (m.as_str(), *r)))
+                let all: Vec<(MediaId, (i64, i64))> = std::iter::once((*media, *range))
+                    .chain(rest.iter().copied())
                     .collect();
                 media_preview(
                     sheet_id,
@@ -646,7 +647,7 @@ impl Drag {
             | Gesture::Elastic { .. } => Preview::default(),
 
             Gesture::Subtitles { media, cues } => {
-                subtitles_preview(sheet_id, ctx, pos, media, cues)
+                subtitles_preview(sheet_id, ctx, pos, *media, cues)
             }
             Gesture::Title { template, len } => {
                 block_preview(sheet_id, ctx, pos, *len, "titles.add", template.params())
@@ -807,7 +808,7 @@ impl Drag {
             }
             Gesture::PreviewMark { media, implied } => {
                 let (f, snapped) = ctx.snapped(sheet_id, ctx.scale.boundary(pos.x).max(0));
-                let Some(m) = ctx.project.media(media) else {
+                let Some(m) = ctx.project.media(*media) else {
                     return Preview::default();
                 };
                 let Some(set) = retimed(ctx.project, sheet_id, m, &m.marks, implied.at(f)) else {
@@ -828,7 +829,7 @@ impl Drag {
                         })
                         .flatten(),
                     snapped,
-                    source_marks: Some((media.clone(), marks)),
+                    source_marks: Some((*media, marks)),
                     ..Preview::default()
                 }
             }
@@ -1332,7 +1333,7 @@ fn subtitles_preview(
     sheet_id: &SheetId,
     ctx: &Ctx,
     pos: Pos2,
-    media: &str,
+    media: MediaId,
     cues: &[(i64, i64)],
 ) -> Preview {
     let Some(dest) = ctx
@@ -1672,7 +1673,7 @@ fn media_preview(
     sheet_id: &SheetId,
     ctx: &Ctx,
     (pos, keys): (Pos2, Modifiers),
-    all: &[(&str, (i64, i64))],
+    all: &[(MediaId, (i64, i64))],
     only: (bool, bool),
     audio_stream: Option<u32>,
     under: &Option<ClipId>,
@@ -1683,7 +1684,7 @@ fn media_preview(
         video_only = false;
         audio_only = true;
     }
-    let has_part = |&&(media, _): &&(&str, (i64, i64))| {
+    let has_part = |&&(media, _): &&(MediaId, (i64, i64))| {
         ctx.project.media(media).is_some_and(|m| {
             (!video_only || m.info.video.is_some()) && (!audio_only || !m.info.audio.is_empty())
         })
@@ -1724,11 +1725,11 @@ fn media_preview(
         .collect();
     let has_video = !audio_only
         && (all.iter())
-            .any(|(media, _)| (ctx.project.media(media)).is_some_and(|m| m.info.video.is_some()));
+            .any(|&(media, _)| (ctx.project.media(media)).is_some_and(|m| m.info.video.is_some()));
     let mut pv = source_preview(sheet_id, ctx, (pos, keys), items, has_video, under, hovered);
     pv.note = all
         .first()
-        .and_then(|(id, _)| ctx.project.media(id))
+        .and_then(|&(id, _)| ctx.project.media(id))
         .and_then(|m| media_mismatch_note(ctx.project, m, audio_stream, video_only, audio_only));
     pv
 }
@@ -1778,7 +1779,7 @@ fn picture_and_sound(p: &Project, source: &Value) -> bool {
         return false;
     }
     let compound = source["compound"].as_str().or(source["timeline"].as_str());
-    match (source["media"].as_str(), compound) {
+    match (MediaId::deserialize(&source["media"]).ok(), compound) {
         (Some(m), _) => p
             .media(m)
             .is_some_and(|m| m.info.video.is_some() && !m.info.audio.is_empty()),
@@ -1812,7 +1813,7 @@ fn page_drop(
     };
     let lead = (items.first())
         .filter(|(s, _)| s.get("range").is_none())
-        .and_then(|(s, _)| Some((s, p.media(s["media"].as_str()?)?)))
+        .and_then(|(s, _)| Some((s, p.media(MediaId::deserialize(&s["media"]).ok()?)?)))
         .map_or(0, |(s, m)| {
             let (vo, ao) = (s["video_only"] == true, s["audio_only"] == true);
             lookup::parts::lead(p, m, part, vo, ao)
@@ -1863,7 +1864,7 @@ fn page_drop(
     }
 }
 
-pub(crate) fn split_whole<'a>(p: &'a Project, media: &str, range: (i64, i64)) -> Option<&'a Media> {
+pub(crate) fn split_whole(p: &Project, media: MediaId, range: (i64, i64)) -> Option<&Media> {
     p.media(media).filter(|m| {
         let v = m.marks.video();
         let whole = (
@@ -2803,11 +2804,12 @@ mod tests {
 
     use super::*;
 
-    fn media(id: &str, frames: i64) -> Media {
+    fn media(id: u64, frames: i64) -> Media {
+        let id = MediaId::new(id);
         Media {
-            id: id.into(),
+            id,
             path: format!("/{id}.mp4").into(),
-            name: id.into(),
+            name: id.to_string(),
             size: 0,
             mtime_ns: 0,
             info: MediaInfo {
@@ -2882,7 +2884,7 @@ mod tests {
     fn clip(id: u64, start: i64, duration: i64, source_in: i64) -> Clip {
         Clip {
             id: ClipId::new(id),
-            source: vidcut_project::model::ClipSource::Media("m1".into()),
+            source: vidcut_project::model::ClipSource::Media(MediaId::new(1)),
             start,
             duration,
             source_in,
@@ -2916,8 +2918,8 @@ mod tests {
             auto_format: false,
             ..Settings::default()
         });
-        p.media.push(media("m1", 500));
-        p.media.push(media("m2", 300));
+        p.media.push(media(1, 500));
+        p.media.push(media(2, 300));
         p.tracks_mut(&p.open_sheet()).remove(0);
         p.tracks_mut(&p.open_sheet()).insert(
             0,
@@ -3245,7 +3247,7 @@ mod tests {
     fn media_drops_follow_the_cut_page_rules() {
         let w = World::new();
         let g = || Gesture::Media {
-            media: "m2".into(),
+            media: MediaId::new(2),
             range: (0, 40),
             video_only: false,
             audio_only: false,
@@ -3306,11 +3308,11 @@ mod tests {
     #[test]
     fn sound_alone_goes_on_an_audio_track() {
         let mut w = World::new();
-        let mut music = media("m3", 500);
+        let mut music = media(3, 500);
         music.info.video = None;
         w.p.media.push(music);
         let g = Gesture::Media {
-            media: "m3".into(),
+            media: MediaId::new(3),
             range: (0, 100),
             video_only: false,
             audio_only: false,
@@ -3554,7 +3556,7 @@ mod tests {
     #[test]
     fn media_mismatch_note_flags_rate_size_and_sample_rate() {
         let mut p = Project::new(vidcut_project::model::Settings::default());
-        let mut m = media("m9", 100);
+        let mut m = media(9, 100);
         if let Some(v) = &mut m.info.video {
             v.fps = vidcut_project::time::Rational::new(24_000, 1001).unwrap();
             v.width = 3840;
@@ -3570,7 +3572,7 @@ mod tests {
         let a_only = media_mismatch_note(&p, &m, Some(0), false, true).unwrap();
         assert!(!a_only.contains("fps"));
         assert!(a_only.contains("44.1 vs 48 kHz"));
-        let mut still = media("m_still", 100);
+        let mut still = media(10, 100);
         if let Some(v) = &mut still.info.video {
             v.fps = vidcut_project::time::Rational::new(1, 1).unwrap();
             v.width = 1920;

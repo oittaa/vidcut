@@ -11,8 +11,8 @@ use vidcut_project::automation::Param;
 pub(crate) use vidcut_project::fader::{FADER_TRAVEL, fader_db, fader_px};
 use vidcut_project::lru::Lru;
 use vidcut_project::model::{
-    Bus, BusSend, EffectsOrder, Project, SENDS_MOST, StripStage, TrackFormat, TrackView, VCAS_MOST,
-    Vca, VcaLevel,
+    Bus, BusSend, EffectsOrder, MediaId, Project, SENDS_MOST, StripStage, TrackFormat, TrackView,
+    VCAS_MOST, Vca, VcaLevel,
 };
 
 use super::bus_sends::{SendOwner, can_add_send_target, send_add_commands, send_menu_bus_rows};
@@ -191,7 +191,7 @@ fn map_channels(src: &[f32], n: usize) -> Vec<f32> {
     out
 }
 
-type Waves = HashMap<String, std::sync::Arc<vidcut_project::waveform::Waveform>>;
+type Waves = HashMap<MediaId, std::sync::Arc<vidcut_project::waveform::Waveform>>;
 
 fn source_peaks(w: &vidcut_project::waveform::Waveform, a: f64, b: f64) -> Vec<f32> {
     (0..w.channels())
@@ -214,7 +214,7 @@ fn track_channels(p: &Project, t: TrackView<'_>, at: i64, waveforms: &Waves) -> 
         let Some(share) = vidcut_project::transitions::heard_at(&fades, c, at) else {
             continue;
         };
-        let Some(w) = waveforms.get(c.media().unwrap_or_default()) else {
+        let Some(w) = c.media().and_then(|m| waveforms.get(&m)) else {
             continue;
         };
         let (Some(m), Some(src)) = (p.clip_media(c), w.sources.get(audio.stream as usize)) else {
@@ -425,7 +425,7 @@ impl Workspace {
         let Some((media, frame)) = self.snap.source_at() else {
             return vec![0.0; n];
         };
-        let Some(w) = self.snap.waveforms.get(media) else {
+        let Some(w) = self.snap.waveforms.get(&media) else {
             return vec![0.0; n];
         };
         let m = p.media(media);

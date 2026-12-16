@@ -1,8 +1,8 @@
-use crate::model::Cue;
 pub use crate::model::{Assigned, Speakers};
+use crate::model::{Cue, MediaId};
 use crate::transcript::Word;
 
-pub fn voice(media: &str, stream: u32, speaker: u32) -> String {
+pub fn voice(media: MediaId, stream: u32, speaker: u32) -> String {
     format!("{media}/{stream}/{speaker}")
 }
 
@@ -34,7 +34,7 @@ impl Speakers {
         })
     }
 
-    pub fn assigned_to(&self, media: &str, stream: u32, at: f64) -> Option<String> {
+    pub fn assigned_to(&self, media: MediaId, stream: u32, at: f64) -> Option<String> {
         self.assigned
             .iter()
             .rev()
@@ -42,7 +42,7 @@ impl Speakers {
             .map(|a| a.person.clone())
     }
 
-    pub fn share(&mut self, media: &str, with: &str) {
+    pub fn share(&mut self, media: MediaId, with: MediaId) {
         let start = format!("{media}/");
         let links: Vec<(String, String)> = (self.links.iter())
             .filter_map(|(voice, person)| {
@@ -54,14 +54,14 @@ impl Speakers {
         let assigned: Vec<Assigned> = (self.assigned.iter())
             .filter(|a| a.media == media)
             .map(|a| Assigned {
-                media: with.to_string(),
+                media: with,
                 ..a.clone()
             })
             .collect();
         self.assigned.extend(assigned);
     }
 
-    pub fn word(&self, media: &str, stream: u32, run: Option<&str>, w: &Word) -> Option<String> {
+    pub fn word(&self, media: MediaId, stream: u32, run: Option<&str>, w: &Word) -> Option<String> {
         let at = (w.start + w.end) / 2.0;
         match (w.speaker, run) {
             (Some(n), Some(run)) => Some(self.person(media, stream, run, n, at)),
@@ -69,7 +69,7 @@ impl Speakers {
         }
     }
 
-    pub fn person(&self, media: &str, stream: u32, run: &str, speaker: u32, at: f64) -> String {
+    pub fn person(&self, media: MediaId, stream: u32, run: &str, speaker: u32, at: f64) -> String {
         if let Some(a) = self.assigned_to(media, stream, at) {
             return a;
         }

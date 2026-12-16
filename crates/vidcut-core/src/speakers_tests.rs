@@ -1,3 +1,4 @@
+use vidcut_project::model::MediaId;
 use vidcut_project::speakers::{Assigned, Speakers};
 use vidcut_project::time::Rational;
 use vidcut_project::transcript::{Layout, Said, Turn, Word, cues, give_speakers};
@@ -72,48 +73,51 @@ fn a_cue_ends_where_the_speaker_changes() {
 #[test]
 fn a_speaker_is_the_runs_person_until_linked() {
     let s = Speakers::default();
-    assert_eq!(s.person("m1", 0, "r7", 2, 1.0), "r7/2");
+    assert_eq!(s.person(MediaId::new(1), 0, "r7", 2, 1.0), "r7/2");
 }
 
 #[test]
 fn a_linked_speaker_is_the_person_it_was_linked_to() {
     let mut s = Speakers::default();
     s.links.insert("m2/0/1".into(), "r7/2".into());
-    assert_eq!(s.person("m2", 0, "r9", 1, 1.0), "r7/2");
+    assert_eq!(s.person(MediaId::new(2), 0, "r9", 1, 1.0), "r7/2");
 }
 
 #[test]
 fn an_assigned_word_is_its_new_persons() {
     let mut s = Speakers::default();
     s.assign(Assigned {
-        media: "m1".into(),
+        media: MediaId::new(1),
         stream: 0,
         start: 4.0,
         end: 6.0,
         person: "r7/1".into(),
     });
-    assert_eq!(s.person("m1", 0, "r7", 2, 5.0), "r7/1");
+    assert_eq!(s.person(MediaId::new(1), 0, "r7", 2, 5.0), "r7/1");
 }
 
 #[test]
 fn an_assigned_word_without_a_speaker_is_its_new_persons() {
     let mut s = Speakers::default();
     s.assign(Assigned {
-        media: "m1".into(),
+        media: MediaId::new(1),
         stream: 0,
         start: 4.0,
         end: 6.0,
         person: "will".into(),
     });
     let w = word("road", 5.0, 5.4, None);
-    assert_eq!(s.word("m1", 0, Some("r7"), &w).as_deref(), Some("will"));
+    assert_eq!(
+        s.word(MediaId::new(1), 0, Some("r7"), &w).as_deref(),
+        Some("will")
+    );
 }
 
 #[test]
 fn assigning_no_one_gives_the_words_back_to_their_speaker() {
     let mut s = Speakers::default();
     let a = |person: &str| Assigned {
-        media: "m1".into(),
+        media: MediaId::new(1),
         stream: 0,
         start: 4.0,
         end: 6.0,
@@ -128,7 +132,7 @@ fn assigning_no_one_gives_the_words_back_to_their_speaker() {
 fn assigning_inside_a_stretch_keeps_the_words_around_it() {
     let mut s = Speakers::default();
     let a = |start: f64, end: f64, person: &str| Assigned {
-        media: "m1".into(),
+        media: MediaId::new(1),
         stream: 0,
         start,
         end,
@@ -136,7 +140,10 @@ fn assigning_inside_a_stretch_keeps_the_words_around_it() {
     };
     s.assign(a(0.0, 10.0, "will"));
     s.assign(a(4.0, 6.0, "nikki"));
-    assert_eq!(s.assigned_to("m1", 0, 8.0).as_deref(), Some("will"));
+    assert_eq!(
+        s.assigned_to(MediaId::new(1), 0, 8.0).as_deref(),
+        Some("will")
+    );
 }
 
 #[test]

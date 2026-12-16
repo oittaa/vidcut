@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
-use vidcut_project::model::SheetId;
+use vidcut_project::model::{MediaId, SheetId};
 
 use serde::Serialize;
 
@@ -675,7 +675,7 @@ fn sample_angles(
     let host_fps = p.fps();
     let k_fps = k.sheet.fps.as_f64().max(1.0);
     let step = k_fps / host_fps.as_f64().max(1.0);
-    let mut envelopes: HashMap<(String, u32), Arc<SoundEnvelope>> = HashMap::new();
+    let mut envelopes: HashMap<(MediaId, u32), Arc<SoundEnvelope>> = HashMap::new();
     let mut activities = vec![vec![0.0f32; span_frames]; count];
     for (idx, series) in activities.iter_mut().enumerate() {
         let Some(track) = angle_audio_track(tracks, idx + 1) else {
@@ -695,7 +695,7 @@ fn sample_angles(
                 continue;
             }
             let stream = ac.audio.as_ref().map_or(0, |a| a.stream);
-            let key = (media.id.clone(), stream);
+            let key = (media.id, stream);
             if let std::collections::hash_map::Entry::Vacant(e) = envelopes.entry(key) {
                 e.insert(env.smart_switch_envelope(media, stream, better)?);
             }
@@ -716,7 +716,7 @@ fn sample_angles(
                 continue;
             };
             let stream = ac.audio.as_ref().map_or(0, |a| a.stream);
-            let Some(e) = envelopes.get(&(media.id.clone(), stream)) else {
+            let Some(e) = envelopes.get(&(media.id, stream)) else {
                 continue;
             };
             let origin = media.origin();
@@ -763,7 +763,7 @@ fn sample_faces(
     if inner_lo >= inner_hi {
         return Ok(results);
     }
-    let mut cache: HashMap<(String, u64, u64), Arc<Detections>> = HashMap::new();
+    let mut cache: HashMap<(MediaId, u64, u64), Arc<Detections>> = HashMap::new();
     for (idx, af) in results.iter_mut().enumerate() {
         let Some(track) = angle_video_track(tracks, idx + 1) else {
             continue;
@@ -782,7 +782,7 @@ fn sample_faces(
             let Some(look) = face_look_for(media, vc, inner_lo, inner_hi, k_fps, every) else {
                 continue;
             };
-            let key = (media.id.clone(), look.from.to_bits(), look.to.to_bits());
+            let key = (media.id, look.from.to_bits(), look.to.to_bits());
             let det = match cache.get(&key) {
                 Some(d) => d.clone(),
                 None => {
@@ -1122,8 +1122,8 @@ pub fn looks(
     let better = settings.better_audio();
     let every = face_step(settings);
     let host_fps = p.fps();
-    let mut seen_env: HashSet<(String, u32)> = HashSet::new();
-    let mut seen_face: HashSet<(String, u64, u64)> = HashSet::new();
+    let mut seen_env: HashSet<(MediaId, u32)> = HashSet::new();
+    let mut seen_face: HashSet<(MediaId, u64, u64)> = HashSet::new();
     for g in groups {
         let Some(k) = p.played(&g.compound_id).filter(|k| k.multicam()) else {
             continue;
@@ -1160,7 +1160,7 @@ pub fn looks(
                     continue;
                 }
                 let stream = ac.audio.as_ref().map_or(0, |a| a.stream);
-                if seen_env.insert((media.id.clone(), stream)) {
+                if seen_env.insert((media.id, stream)) {
                     out.envelopes.push((media.clone(), stream, better));
                 }
             }
@@ -1210,7 +1210,7 @@ pub fn looks(
                 let Some(look) = face_look_for(media, vc, inner_lo, inner_hi, k_fps, every) else {
                     continue;
                 };
-                let key = (media.id.clone(), look.from.to_bits(), look.to.to_bits());
+                let key = (media.id, look.from.to_bits(), look.to.to_bits());
                 if seen_face.insert(key) {
                     out.faces.push((media.clone(), look, settings.download));
                 }

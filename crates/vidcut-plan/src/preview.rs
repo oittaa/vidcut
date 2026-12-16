@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use crate::render::{RenderPlan, VideoPiece};
-use vidcut_project::model::{ColorSpace, Media, Project, Upscale};
+use vidcut_project::model::{ColorSpace, Media, MediaId, Project, Upscale};
 
 pub fn apply_proxies(
     plan: &mut RenderPlan,
@@ -22,7 +22,7 @@ pub fn use_proxies(
     proxies: &Path,
     exists: impl Fn(&Path) -> bool,
     unfit: impl Fn(&Media, Upscale) -> bool,
-) -> Vec<String> {
+) -> Vec<MediaId> {
     let mut used = Vec::new();
     for piece in plan.video.iter_mut().flat_map(VideoPiece::flat_layers_mut) {
         let VideoPiece::Source {
@@ -37,7 +37,10 @@ pub fn use_proxies(
         else {
             continue;
         };
-        let Some(m) = project.media(media).filter(|m| !unfit(m, *upscale)) else {
+        let Some(m) = media
+            .and_then(|id| project.media(id))
+            .filter(|m| !unfit(m, *upscale))
+        else {
             continue;
         };
         let Some(proxy) = m.fresh_proxy() else {
@@ -50,8 +53,8 @@ pub fn use_proxies(
             *image = None;
             *color_space = ColorSpace::Tagged;
             *camera_raw = None;
-            if !used.contains(media) {
-                used.push(media.clone());
+            if !used.contains(&m.id) {
+                used.push(m.id);
             }
         }
     }

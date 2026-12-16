@@ -9,6 +9,7 @@ use vidcut_edit::multicam::*;
 use vidcut_project::analysis::Listen;
 use vidcut_project::analysis::SoundMatch;
 use vidcut_project::model::AngleSync;
+use vidcut_project::model::MediaId;
 use vidcut_project::model::MulticamAudio;
 use vidcut_project::model::Project;
 use vidcut_project::model::TrackFormat;
@@ -21,11 +22,12 @@ fn ok(ed: &mut Editor, env: &FakeEnv, method: &str, params: Value) -> Value {
     ed.apply(req, env, None).unwrap().result
 }
 
-fn add_file(ed: &mut Editor, env: &FakeEnv, path: &str) -> String {
+fn add_file(ed: &mut Editor, env: &FakeEnv, path: &str) -> MediaId {
     ok(ed, env, "media.add", json!({ "paths": [path] }))["media"][0]
         .as_str()
         .unwrap()
-        .to_string()
+        .parse()
+        .unwrap()
 }
 
 fn audio_stream(index: usize, channels: u16, tracks: StreamTracks) -> AudioInfo {
@@ -219,19 +221,19 @@ fn multicam_reference_audio_copies_angle_one() {
         .unwrap()
         .to_string();
     let ref_k = ed.project().compound(&ref_id).unwrap();
-    let ref_audio_tracks: Vec<(TrackFormat, String)> = ref_k
+    let ref_audio_tracks: Vec<(TrackFormat, Option<MediaId>)> = ref_k
         .sheet
         .tracks
         .iter()
         .filter(|t| t.kind == TrackKind::Audio)
-        .map(|t| (t.format, t.clips[0].media().unwrap_or_default().to_string()))
+        .map(|t| (t.format, t.clips[0].media()))
         .collect();
     assert_eq!(
         ref_audio_tracks,
         vec![
-            (TrackFormat::Adaptive(6), s51.clone()),
-            (TrackFormat::Adaptive(6), s51.clone()),
-            (TrackFormat::Adaptive(6), s51),
+            (TrackFormat::Adaptive(6), Some(s51)),
+            (TrackFormat::Adaptive(6), Some(s51)),
+            (TrackFormat::Adaptive(6), Some(s51)),
         ]
     );
     assert_eq!(
@@ -489,7 +491,7 @@ fn media_add_populates_tags_and_groups_multicam_by_camera() {
     let mut ed = Editor::new(Project::new(Settings::default()), Default::default());
     let id1 = add_file(&mut ed, &env, "c1.mov");
     let id2 = add_file(&mut ed, &env, "c2.mov");
-    let m1 = ed.project().media(&id1).unwrap();
+    let m1 = ed.project().media(id1).unwrap();
     assert_eq!(m1.camera.as_deref(), Some("B"));
     assert_eq!(m1.scene.as_deref(), Some("4A"));
     assert_eq!(m1.take.as_deref(), Some("2"));

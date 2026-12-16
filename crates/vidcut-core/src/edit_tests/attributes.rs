@@ -4,6 +4,7 @@ use vidcut_commands::{ClipAttribute, PasteKeyTiming};
 use vidcut_edit::ops::attributes::*;
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::model::ElasticWave;
+use vidcut_project::model::MediaId;
 
 #[test]
 fn flags_attribute_picked_pasted_and_removed() {
@@ -26,7 +27,7 @@ fn flags_attribute_picked_pasted_and_removed() {
         "params": { "clips": [c2], "from": c1, "attributes": ["flags"] }
     }));
     assert_eq!(
-        f.editor.project().media("m2").unwrap().flags,
+        f.editor.project().media(MediaId::new(2)).unwrap().flags,
         vec!["blue", "red"]
     );
 
@@ -34,7 +35,14 @@ fn flags_attribute_picked_pasted_and_removed() {
         "method": "clip.remove_attributes",
         "params": { "clips": [c2], "attributes": ["flags"] }
     }));
-    assert!(f.editor.project().media("m2").unwrap().flags.is_empty());
+    assert!(
+        f.editor
+            .project()
+            .media(MediaId::new(2))
+            .unwrap()
+            .flags
+            .is_empty()
+    );
 }
 
 #[test]
@@ -451,7 +459,7 @@ fn global_register_fits_layers_and_clears_matte_and_shared_in_smaller_project() 
     assert!(grade.layers.is_empty());
     assert!(!grade.kept_layers.is_empty());
     assert!(grade.nodes[0].shared.is_none());
-    assert!(grade.nodes[1].tool.matte().unwrap().media.is_empty());
+    assert!(grade.nodes[1].tool.matte().unwrap().media.is_none());
 }
 
 #[test]
@@ -493,7 +501,7 @@ fn empty_register_flags_clear_target_without_fallback_and_reject_invalid_flag() 
     )
     .unwrap_err();
     assert_eq!(err.code, vidcut_project::error::ErrorCode::InvalidEdit);
-    assert_eq!(p.media("m1").unwrap().flags, vec!["blue"]);
+    assert_eq!(p.media(MediaId::new(1)).unwrap().flags, vec!["blue"]);
 
     let p_sheet = &p.open_sheet();
     paste_with_flags(
@@ -507,7 +515,7 @@ fn empty_register_flags_clear_target_without_fallback_and_reject_invalid_flag() 
         Some(&reg.flags),
     )
     .unwrap();
-    assert!(p.media("m1").unwrap().flags.is_empty());
+    assert!(p.media(MediaId::new(1)).unwrap().flags.is_empty());
 }
 
 #[test]

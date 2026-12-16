@@ -3,10 +3,10 @@ use vidcut_bridge::{Place, Places};
 use vidcut_plan::place::{Mixes, Placing};
 use vidcut_plan::render::{self, Placed, VideoPiece};
 use vidcut_project::keyframes::PictureValue;
-use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     Clip, ClipScaling, DynamicZoom, Grade, GradeWindow, Picture, Project, ZoomBox,
 };
+use vidcut_project::model::{MediaId, SheetId};
 use vidcut_project::motion::FollowedPath;
 use vidcut_project::nesting::Run;
 use vidcut_project::place::{
@@ -28,7 +28,7 @@ impl<'a> Spot<'a> {
     fn new(p: &Project, sheet_id: &SheetId, c: &'a Clip, shown: &Picture, at: i64) -> Self {
         let size = (f64::from(p.width()), f64::from(p.height()));
         let fit = mapped_content(p, c, shown.scaling, size);
-        let pixels = pixels_of(p, c.media().unwrap_or_default(), size);
+        let pixels = pixels_of(p, c.media(), size);
         Self {
             c,
             at,
@@ -72,8 +72,8 @@ impl<'a> Spot<'a> {
     }
 }
 
-fn content(p: &Project, media: &str, (w, h): (f64, f64)) -> [f64; 4] {
-    p.media(media)
+fn content(p: &Project, media: Option<MediaId>, (w, h): (f64, f64)) -> [f64; 4] {
+    (media.and_then(|id| p.media(id)))
         .and_then(|m| m.info.video.as_ref())
         .filter(|v| v.width > 0 && v.height > 0)
         .map_or([0.0, 0.0, w, h], |v| {
@@ -93,11 +93,11 @@ fn mapped_content(p: &Project, c: &Clip, scaling: ClipScaling, frame: (f64, f64)
         .clip_media(c)
         .and_then(|m| m.info.video.as_ref())
         .and_then(|v| map_of(v, to, (p.width(), p.height())));
-    mapped_rect(content(p, c.media().unwrap_or_default(), frame), map, frame)
+    mapped_rect(content(p, c.media(), frame), map, frame)
 }
 
-fn pixels_of(p: &Project, media: &str, frame: (f64, f64)) -> (f64, f64) {
-    p.media(media)
+fn pixels_of(p: &Project, media: Option<MediaId>, frame: (f64, f64)) -> (f64, f64) {
+    (media.and_then(|id| p.media(id)))
         .and_then(|m| m.info.video.as_ref())
         .filter(|v| v.width > 0 && v.height > 0)
         .map_or(frame, |v| upright_pixels((v.width, v.height), v.rotation))
@@ -111,7 +111,7 @@ fn mixed_extent(
     frame: (f64, f64),
 ) -> Option<Extent> {
     p.clip_played(c)?;
-    let own = |media: &str| Extent {
+    let own = |media: Option<MediaId>| Extent {
         rect: content(p, media, frame),
         grid: pixels_of(p, media, frame),
     };
@@ -121,8 +121,8 @@ fn mixed_extent(
         .layers()
         .into_iter()
         .map(|(l, _)| match l {
-            VideoPiece::Source { media, .. } => (l.placed(), own(media)),
-            _ => (l.placed(), own("")),
+            VideoPiece::Source { media, .. } => (l.placed(), own(*media)),
+            _ => (l.placed(), own(None)),
         })
         .collect();
     let mixes = Mixes::of(&chains, frame);

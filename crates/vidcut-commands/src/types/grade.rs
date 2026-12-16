@@ -475,7 +475,7 @@ vidcut_project::patch_struct! {
         /// own item, a clip matte of it, or a timeline matte. The label becomes
         /// the name of the item. `lum` turns on for a file with no alpha, and
         /// off for a file with alpha. The Key palette settings stay.
-        matte: String,
+        matte: vidcut_project::model::MediaId,
         /// The alpha output of a matte node gives the Rec. 709 luma of the
         /// colors (Use Lum for Alpha Output). Off, it gives the alpha of the
         /// file.

@@ -2,7 +2,7 @@ use crate::bridge;
 use eframe::egui::{self, RichText};
 use serde_json::json;
 use vidcut_project::model::{
-    ColorSpace, Hdr, Media, MediaDetails, StartTimecode, StreamDetails, VideoInfo,
+    ColorSpace, Hdr, Media, MediaDetails, MediaId, StartTimecode, StreamDetails, VideoInfo,
 };
 use vidcut_project::time::format_timecode;
 
@@ -12,10 +12,10 @@ use crate::workspace::{Workspace, dim};
 #[derive(Default)]
 pub(super) struct ClipInfo {
     pub(super) open: bool,
-    media: Option<String>,
-    asked: Option<(String, Ask)>,
-    read: Option<(String, Result<MediaDetails, String>)>,
-    typing: Option<(String, &'static str, String)>,
+    media: Option<MediaId>,
+    asked: Option<(MediaId, Ask)>,
+    read: Option<(MediaId, Result<MediaDetails, String>)>,
+    typing: Option<(MediaId, &'static str, String)>,
 }
 
 type Section = (String, Vec<(String, String)>);
@@ -437,7 +437,7 @@ impl Workspace {
             self.send("media.set", json!({ "media": m.id, key: text }));
         }
         if field.has_focus() {
-            self.pool.clip_info.typing = Some((m.id.clone(), key, text));
+            self.pool.clip_info.typing = Some((m.id, key, text));
         } else if self
             .pool
             .clip_info
@@ -456,13 +456,8 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let id = self
-            .pool
-            .clip_info
-            .media
-            .clone()
-            .or_else(|| self.chosen_media());
-        let m = id.as_deref().and_then(|id| p.media(id)).cloned();
+        let id = self.pool.clip_info.media.or_else(|| self.chosen_media());
+        let m = id.and_then(|id| p.media(id)).cloned();
         if let Some(m) = &m {
             let fresh = self
                 .pool
@@ -478,7 +473,7 @@ impl Workspace {
                 .is_some_and(|(a, _)| *a == m.id);
             if !fresh && !asking && m.subtitles.is_none() && !m.is_font() {
                 let ask = Ask::send(&self.live, ctx, "media.details", json!({ "media": m.id }));
-                self.pool.clip_info.asked = Some((m.id.clone(), ask));
+                self.pool.clip_info.asked = Some((m.id, ask));
             }
         }
         if let Some((id, ask)) = &self.pool.clip_info.asked
@@ -487,7 +482,7 @@ impl Workspace {
             let read = answer
                 .map_err(|e| e.message)
                 .and_then(|r| serde_json::from_value(r.result).map_err(|e| e.to_string()));
-            self.pool.clip_info.read = Some((id.clone(), read));
+            self.pool.clip_info.read = Some((*id, read));
             self.pool.clip_info.asked = None;
         }
         let mut open = true;
@@ -550,7 +545,7 @@ impl Workspace {
 }
 
 impl crate::pool::PoolUi {
-    pub(crate) fn open_clip_info(&mut self, media: Option<String>) {
+    pub(crate) fn open_clip_info(&mut self, media: Option<MediaId>) {
         self.clip_info.media = media;
         self.clip_info.open = true;
     }

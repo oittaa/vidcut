@@ -1,4 +1,5 @@
 use serde::Deserialize;
+use vidcut_project::model::MediaId;
 
 use super::diff::{moved_only, project_change, to_json, undo_step};
 use super::state::over;
@@ -521,7 +522,7 @@ fn offline_ref_link_offset_lock_undo_and_unlink() {
     assert_eq!(
         f.editor.project().offline_ref(),
         Some(&OfflineRef {
-            media: "m1".into(),
+            media: MediaId::new(1),
             offset: 0,
             offset_locked: false,
         })
@@ -565,24 +566,24 @@ fn offline_ref_frame_aligns_timecode_and_offset() {
     let f = Fixture::new(&[(20.0, true)]);
     let mut p = f.editor.project().clone();
     p.timeline_mut().unwrap().offline_ref = Some(OfflineRef {
-        media: "m1".into(),
+        media: MediaId::new(1),
         offset: 12,
         offset_locked: false,
     });
     assert_eq!(
-        p.offline_ref_frame(50).map(|(m, at)| (m.id.as_str(), at)),
-        Some(("m1", 62))
+        p.offline_ref_frame(50).map(|(m, at)| (m.id, at)),
+        Some((MediaId::new(1), 62))
     );
 
     let hour = p.start_tc();
-    p.media.get_mut("m1").unwrap().info.timecode = Some(StartTimecode {
+    p.media.get_mut(MediaId::new(1)).unwrap().info.timecode = Some(StartTimecode {
         count: hour,
         rate: p.fps(),
         drop_frame: false,
     });
     assert_eq!(p.offline_ref_frame(50).map(|(_, at)| at), Some(62));
 
-    p.media.get_mut("m1").unwrap().info.timecode = Some(StartTimecode {
+    p.media.get_mut(MediaId::new(1)).unwrap().info.timecode = Some(StartTimecode {
         count: hour - 300,
         rate: p.fps(),
         drop_frame: false,
@@ -612,7 +613,7 @@ fn offline_ref_round_trips_through_otio_and_sqlite_store() {
     f.editor.apply(link, &f.env, None).unwrap();
 
     let used = otio::used_media(f.editor.project(), &f.sheet(), None);
-    assert_eq!(used, vec!["m1".to_string(), "m2".to_string()]);
+    assert_eq!(used, vec![MediaId::new(1), MediaId::new(2)]);
 
     let exported = otio::export(
         f.editor.project(),
@@ -638,7 +639,7 @@ fn offline_ref_round_trips_through_otio_and_sqlite_store() {
     assert_eq!(
         loaded.project().offline_ref(),
         Some(&OfflineRef {
-            media: "m2".into(),
+            media: MediaId::new(2),
             offset: -12,
             offset_locked: true,
         })
@@ -735,12 +736,12 @@ fn removing_media_linked_only_as_offline_ref_keeps_it_valid_until_unlinked() {
     assert_eq!(info.result["used_by"], json!([open]));
 
     send_req(&mut f, "media.remove", json!({ "media": "m1" })).unwrap();
-    assert!(f.editor.project().files_used().contains("m1"));
-    assert!(f.editor.project().media("m1").unwrap().removed);
+    assert!(f.editor.project().files_used().contains(&MediaId::new(1)));
+    assert!(f.editor.project().media(MediaId::new(1)).unwrap().removed);
     assert!(vidcut_edit::validate::violations(f.editor.project(), &f.sheet()).is_empty());
 
     send_req(&mut f, "timeline.new", json!({ "name": "Timeline 2" })).unwrap();
-    assert!(f.editor.project().files_used().contains("m1"));
+    assert!(f.editor.project().files_used().contains(&MediaId::new(1)));
     assert!(vidcut_edit::validate::violations(f.editor.project(), &f.sheet()).is_empty());
 
     send_req(
@@ -749,7 +750,7 @@ fn removing_media_linked_only_as_offline_ref_keeps_it_valid_until_unlinked() {
         json!({ "timeline": open, "offline_ref": "" }),
     )
     .unwrap();
-    assert!(f.editor.project().media("m1").is_none());
+    assert!(f.editor.project().media(MediaId::new(1)).is_none());
     assert!(vidcut_edit::validate::violations(f.editor.project(), &f.sheet()).is_empty());
 }
 
@@ -775,8 +776,8 @@ fn otio_import_offline_ref_skips_matte_pool_items() {
 
     let mut dest = Fixture::new(&[(10.0, true), (10.0, true)]);
     let mut p = dest.editor.project().clone();
-    let mut matte = p.media("m2").unwrap().clone();
-    matte.id = "m0".into();
+    let mut matte = p.media(MediaId::new(2)).unwrap().clone();
+    matte.id = MediaId::new(0);
     matte.matte = Some(Matte { of: None });
     p.media.push(matte);
     dest.editor = Editor::new(p, History::default());
@@ -790,7 +791,7 @@ fn otio_import_offline_ref_skips_matte_pool_items() {
     assert_eq!(
         dest.editor.project().offline_ref(),
         Some(&OfflineRef {
-            media: "m2".into(),
+            media: MediaId::new(2),
             offset: 0,
             offset_locked: false,
         })

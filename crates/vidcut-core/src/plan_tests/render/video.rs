@@ -1,4 +1,5 @@
 use serde_json::json;
+use vidcut_project::model::MediaId;
 
 use crate::editor::timeline_tape;
 use crate::test_support::Fixture;
@@ -43,7 +44,7 @@ fn sections_of_an_inner_clip_end_with_the_run_of_the_compound_clip() {
 fn auto_for_hdr_slow_motion() -> Retime {
     let f = fixture();
     let p = f.editor.project();
-    let mut m = p.media("m1").unwrap().clone();
+    let mut m = p.media(MediaId::new(1)).unwrap().clone();
     m.info.video.as_mut().unwrap().hdr = Some(vidcut_project::model::Hdr::Pq);
     retime_at(ClipRetime::Project, 0.5, &m, &p.flat_settings())
 }
@@ -225,7 +226,13 @@ fn video_pieces_follow_clips_gaps_and_disabled_clips() {
                 source_frame,
                 frames,
                 ..
-            } => (format!("{media}@{source_frame}"), *frames),
+            } => (
+                format!(
+                    "{}@{source_frame}",
+                    media.map(|m| m.to_string()).unwrap_or_default()
+                ),
+                *frames,
+            ),
             VideoPiece::Black { frames, .. } => ("black".into(), *frames),
             VideoPiece::Generated { frames, .. } => ("generated".into(), *frames),
             VideoPiece::Adjustment { frames, .. } => ("adjustment".into(), *frames),
@@ -318,13 +325,13 @@ fn edge_dissolve_on_compound_clip_applies_ramps_to_both_sides() {
     let mut pieces: Vec<&VideoPiece> = vec![under.as_ref()];
     pieces.extend(over.iter().map(|o| &o.piece));
     assert!(pieces.iter().any(|p| {
-        matches!(p, VideoPiece::Source { media, .. } if media == "m1")
+        matches!(p, VideoPiece::Source { media, .. } if *media == Some(MediaId::new(1)))
             && p.placed()
                 .iter()
                 .any(|x| x.ramp.is_some_and(|r| r.falling && (r.at, r.of) == (0, 10)))
     }));
     assert!(over.iter().any(|o| {
-        matches!(&o.piece, VideoPiece::Source { media, .. } if media == "m2")
+        matches!(&o.piece, VideoPiece::Source { media, .. } if *media == Some(MediaId::new(2)))
             && o.ramp
                 .is_some_and(|r| !r.falling && (r.at, r.of) == (0, 10))
     }));
@@ -497,7 +504,7 @@ fn auto_colors_returns_pq_for_majority_pq_media() {
     f.append("m2", 0, 40);
     let mut p = f.editor.project().clone();
     p.media
-        .get_mut("m2")
+        .get_mut(MediaId::new(2))
         .unwrap()
         .info
         .video
@@ -514,14 +521,14 @@ fn auto_colors_uses_bt709_override_over_pq_stream() {
     f.append("m2", 0, 40);
     let mut p = f.editor.project().clone();
     p.media
-        .get_mut("m2")
+        .get_mut(MediaId::new(2))
         .unwrap()
         .info
         .video
         .as_mut()
         .unwrap()
         .hdr = Some(vidcut_project::model::Hdr::Pq);
-    p.media.get_mut("m2").unwrap().color_space = ColorSpace::Bt709;
+    p.media.get_mut(MediaId::new(2)).unwrap().color_space = ColorSpace::Bt709;
     assert_eq!(auto_colors(&p, &p.open_sheet()), TimelineSpace::Sdr);
 }
 
@@ -532,14 +539,14 @@ fn auto_colors_uses_hlg_override_over_pq_stream() {
     f.append("m2", 0, 40);
     let mut p = f.editor.project().clone();
     p.media
-        .get_mut("m2")
+        .get_mut(MediaId::new(2))
         .unwrap()
         .info
         .video
         .as_mut()
         .unwrap()
         .hdr = Some(vidcut_project::model::Hdr::Pq);
-    p.media.get_mut("m2").unwrap().color_space = ColorSpace::Hlg;
+    p.media.get_mut(MediaId::new(2)).unwrap().color_space = ColorSpace::Hlg;
     assert_eq!(auto_colors(&p, &p.open_sheet()), TimelineSpace::Hlg);
 }
 
@@ -582,7 +589,14 @@ fn flatten_clip_with_source_resolution_uses_media_size_and_keeps_edit_sizing() {
         json!({"clips": [c], "zoom": [0.5, 0.5]}),
     );
     let mut p = f.editor.project().clone();
-    let v = p.media.get_mut("m1").unwrap().info.video.as_mut().unwrap();
+    let v = p
+        .media
+        .get_mut(MediaId::new(1))
+        .unwrap()
+        .info
+        .video
+        .as_mut()
+        .unwrap();
     v.width = 320;
     v.height = 180;
     let timeline_plan = flatten_clip_with(
@@ -858,7 +872,7 @@ fn video_piece_source_tags_text_plus_comp_name_and_fps() {
     let mut f = Fixture::new(&[(10.0, false)]);
     let id = f.append("m1", 0, 24);
     let mut p = f.editor.project().clone();
-    p.media.get_mut("m1").unwrap().name = "Hero Shot".into();
+    p.media.get_mut(MediaId::new(1)).unwrap().name = "Hero Shot".into();
     let mut comp = Composition::plain();
     comp.nodes.push(Node::new(
         "Text1",

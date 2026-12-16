@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
-use vidcut_project::model::SheetId;
+use vidcut_project::model::{MediaId, SheetId};
 
 use vidcut_core::editor::GeneratedProxy;
 use vidcut_core::transcripts::Kept;
@@ -399,7 +399,7 @@ fn kept_transcripts(origin: &Origin, stream: u32) -> Vec<Kept> {
     kept.into_iter().map(|(_, k)| k).collect()
 }
 
-pub(crate) fn transcribed<'a>(media: impl Iterator<Item = &'a Media>) -> HashSet<String> {
+pub(crate) fn transcribed<'a>(media: impl Iterator<Item = &'a Media>) -> HashSet<MediaId> {
     let Ok(dir) = std::fs::read_dir(Kind::Analysis.dir()) else {
         return HashSet::new();
     };
@@ -414,7 +414,7 @@ pub(crate) fn transcribed<'a>(media: impl Iterator<Item = &'a Media>) -> HashSet
         .collect();
     media
         .filter(|m| names.contains(&*fingerprint::media_origin(m).name))
-        .map(|m| m.id.clone())
+        .map(|m| m.id)
         .collect()
 }
 

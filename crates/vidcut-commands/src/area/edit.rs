@@ -1,6 +1,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use vidcut_project::model::MediaId;
 use vidcut_project::model::{AudioTransition, Ease, PictureTransition, TrackClip};
 use vidcut_project::patch::given;
 use vidcut_project::sound_sets::{
@@ -619,8 +620,8 @@ pub enum EditCommand {
     TakeAdd {
         clip: ClipRef,
         /// Media id (`m1`). Not with `compound` or `timeline`.
-        #[serde(default, skip_serializing_if = "String::is_empty")]
-        media: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        media: Option<MediaId>,
         /// A compound clip of the Media Pool, by id or name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         compound: Option<String>,

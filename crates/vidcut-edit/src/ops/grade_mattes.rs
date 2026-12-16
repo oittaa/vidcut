@@ -1,4 +1,5 @@
 use vidcut_project::error::{Error, Result};
+use vidcut_project::model::MediaId;
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{Clip, Grade, GradeTool, MatteNode, Media, Project, has_alpha};
 
@@ -10,8 +11,8 @@ pub(crate) fn no_matte(n: u32) -> Error {
 }
 
 fn belongs(c: &Clip, m: &Media) -> bool {
-    let of = m.matte.as_ref().map(|x| x.of.as_deref());
-    c.media() == Some(m.id.as_str()) || of.is_some_and(|o| o.is_none_or(|o| Some(o) == c.media()))
+    let of = m.matte.as_ref().map(|x| x.of);
+    c.media() == Some(m.id) || of.is_some_and(|o| o.is_none_or(|o| Some(o) == c.media()))
 }
 
 pub(crate) fn takes(c: &Clip, m: &Media) -> bool {
@@ -20,8 +21,8 @@ pub(crate) fn takes(c: &Clip, m: &Media) -> bool {
 
 fn moved<'a>(p: &'a Project, c: &'a Clip, from: &Media) -> Option<&'a Media> {
     let pictured = |m: &&Media| m.info.video.is_some();
-    let clip: Vec<&Media> = p
-        .clip_mattes(c.media().unwrap_or_default())
+    let clip: Vec<&Media> = (c.media().into_iter())
+        .flat_map(|id| p.clip_mattes(id))
         .filter(pictured)
         .collect();
     let timeline = (p.pool_media().filter(pictured))
@@ -37,9 +38,12 @@ pub(crate) fn fit(p: &Project, c: &Clip, g: &mut Grade) {
         let GradeTool::Matte(m) = &mut d.tool else {
             return;
         };
-        let from = p.media(&m.media).filter(|f| !belongs(c, f));
+        let from = m
+            .media
+            .and_then(|id| p.media(id))
+            .filter(|f| !belongs(c, f));
         if let Some(to) = from.and_then(|f| moved(p, c, f)) {
-            m.media = to.id.clone();
+            m.media = Some(to.id);
             d.label = to.name.clone();
         }
     });
@@ -49,7 +53,7 @@ pub fn node_of(
     p: &Project,
     sheet_id: &SheetId,
     of: &GradeOf,
-    media: &str,
+    media: MediaId,
 ) -> Result<(MatteNode, String)> {
     let GradeOf::Clip(id, _) = *of else {
         return Err(Error::invalid("only a clip grade has a matte node"));
@@ -68,6 +72,6 @@ pub fn node_of(
     if m.info.video.is_none() {
         return Err(Error::invalid(format!("{media} has no pictures")));
     }
-    let node = MatteNode::new(m.id.clone(), !has_alpha(m));
+    let node = MatteNode::new(m.id, !has_alpha(m));
     Ok((node, m.name.clone()))
 }

@@ -150,7 +150,7 @@ impl SoundMix {
         for s in self.parts().sounds(p.settings.sample_rate) {
             let stream = s.file.stream;
             let media =
-                (p.media(&s.file.media)).filter(|m| m.info.audio.iter().any(|x| x.index == stream));
+                (p.media(s.file.media)).filter(|m| m.info.audio.iter().any(|x| x.index == stream));
             if let Some(m) =
                 media.filter(|m| !out.iter().any(|x| (&x.0.id, x.1) == (&m.id, stream)))
             {

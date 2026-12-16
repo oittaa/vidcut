@@ -9,8 +9,8 @@ use bytemuck::{Pod, Zeroable};
 use vidcut_project::keyframes::is_repeated;
 use vidcut_project::lru::Lru;
 use vidcut_project::model::{
-    Changed, Clip, ClipAudio, ClipId, ClipNo, Compound, Media, MediaPool, OnRow, Order, Project,
-    RowNo, TrackKind, TrackView, Tracks,
+    Changed, Clip, ClipAudio, ClipId, ClipNo, Compound, Media, MediaId, MediaPool, OnRow, Order,
+    Project, RowNo, TrackKind, TrackView, Tracks,
 };
 use vidcut_project::shared::SharedVec;
 use vidcut_project::time::Rational;
@@ -119,7 +119,7 @@ struct On {
 
 #[derive(Debug, PartialEq, Eq, Hash, Clone)]
 struct Voice {
-    media: String,
+    media: MediaId,
     stream: u32,
     channels: Vec<u32>,
 }
@@ -170,11 +170,11 @@ impl Row {
 struct Seen {
     tracks: Tracks,
     media: MediaPool,
-    missing: Arc<HashSet<String>>,
-    transcribed: Arc<HashSet<String>>,
+    missing: Arc<HashSet<MediaId>>,
+    transcribed: Arc<HashSet<MediaId>>,
     compounds: SharedVec<Compound>,
     nested: Vec<(String, String)>,
-    waveforms: Arc<HashMap<String, Arc<Waveform>>>,
+    waveforms: Arc<HashMap<MediaId, Arc<Waveform>>>,
     fps: Rational,
 }
 
@@ -211,9 +211,9 @@ pub(in crate::timeline) struct Scene {
 
 pub(in crate::timeline) struct Shown<'a> {
     pub(in crate::timeline) project: &'a Project,
-    pub(in crate::timeline) missing: &'a Arc<HashSet<String>>,
-    pub(in crate::timeline) transcribed: &'a Arc<HashSet<String>>,
-    pub(in crate::timeline) waveforms: &'a Arc<HashMap<String, Arc<Waveform>>>,
+    pub(in crate::timeline) missing: &'a Arc<HashSet<MediaId>>,
+    pub(in crate::timeline) transcribed: &'a Arc<HashSet<MediaId>>,
+    pub(in crate::timeline) waveforms: &'a Arc<HashMap<MediaId, Arc<Waveform>>>,
     pub(in crate::timeline) picked: &'a Picked<ClipId>,
     pub(in crate::timeline) trims: Option<&'a HashSet<ClipId>>,
     pub(in crate::timeline) paired: bool,
@@ -317,7 +317,7 @@ impl Voices {
         words[2] = NONE;
         words[4..4 + heard.of.channels.len()].fill(NONE);
         if let Some(wave) = wave {
-            let origin = seen.media.get(&heard.of.media).map_or(0.0, Media::origin);
+            let origin = seen.media.get(heard.of.media).map_or(0.0, Media::origin);
             let source = &wave.sources[heard.of.stream as usize];
             let shift = (origin - source.start()) * f64::from(WAVEFORM_RATE);
             words[..2].copy_from_slice(&fixed(shift));
@@ -637,9 +637,9 @@ impl Scene {
 
     fn look(&mut self, p: &Project, c: &Clip) -> Look {
         let seen = self.seen.as_ref().expect("set before its clips are read");
-        let no = p.media.no(c.media().unwrap_or_default());
+        let no = c.media().and_then(|m| p.media.no(m));
         let media = no.map(|no| &p.media[no]);
-        let offline = seen.missing.contains(c.media().unwrap_or_default())
+        let offline = c.media().is_some_and(|m| seen.missing.contains(&m))
             || media.is_some_and(|m| m.removed)
             || c.is_offline();
         let flags = [
@@ -685,7 +685,7 @@ impl Scene {
             return look;
         }
         let voice = Voice {
-            media: c.media().unwrap_or_default().to_string(),
+            media: media.id,
             stream: a.stream,
             channels,
         };
@@ -755,7 +755,7 @@ impl Scene {
         self.marked.as_ref().is_some_and(|m| !m.picked.is_empty())
     }
 
-    pub(in crate::timeline) fn media_no(&self, id: &str) -> u32 {
+    pub(in crate::timeline) fn media_no(&self, id: MediaId) -> u32 {
         let seen = self.seen.as_ref();
         (seen.and_then(|s| s.media.no(id))).map_or(NONE, |no| no.index() as u32)
     }

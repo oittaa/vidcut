@@ -59,8 +59,8 @@ pub(super) fn proxies_title(project: &Project, request: &Request) -> String {
     {
         [] => "proxies for all media".into(),
         [id] => project
-            .media(id)
-            .map_or_else(|| id.clone(), |m| m.name.clone()),
+            .media(*id)
+            .map_or_else(|| id.to_string(), |m| m.name.clone()),
         ids => format!("proxies for {} media", ids.len()),
     }
 }

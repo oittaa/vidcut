@@ -714,8 +714,8 @@ pub fn since(before: &Project, after: &Project) -> Since {
         ))
     });
     out.media = Counts::of(
-        before.media.iter().map(|m| (m.id.as_str(), m)),
-        after.media.iter().map(|m| (m.id.as_str(), m)),
+        before.media.iter().map(|m| (m.id, m)),
+        after.media.iter().map(|m| (m.id, m)),
     )
     .plus(Counts::of(
         before.groups.iter().map(|g| (g.id, g)),

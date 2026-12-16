@@ -7,7 +7,8 @@ use super::*;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ClipSource {
-    Media(String),
+    Media(MediaId),
+    Offline,
     Timeline { id: String, angle: Option<u32> },
     Title(Box<Title>),
     Generator(Generator),
@@ -61,7 +62,8 @@ impl Serialize for ClipSource {
             angle: None,
         };
         match self {
-            Self::Media(id) => f.media = Cow::Borrowed(id.as_str()),
+            Self::Media(id) => f.media = Cow::Owned(id.to_string()),
+            Self::Offline => {}
             Self::Timeline { id, angle } => {
                 (f.compound, f.angle) = (Some(Cow::Borrowed(id.as_str())), *angle);
             }
@@ -105,7 +107,12 @@ impl<'de> Deserialize<'de> for ClipSource {
             Fields {
                 adjustment: true, ..
             } => Self::Adjustment,
-            Fields { media, .. } => Self::Media(media.into_owned()),
+            Fields { media, .. } if media.is_empty() => Self::Offline,
+            Fields { media, .. } => Self::Media(
+                media
+                    .parse()
+                    .map_err(|e: crate::error::Error| serde::de::Error::custom(e.message))?,
+            ),
         })
     }
 }
@@ -125,9 +132,9 @@ impl JsonSchema for ClipSource {
 }
 
 impl ClipSource {
-    pub fn media(&self) -> Option<&str> {
+    pub fn media(&self) -> Option<MediaId> {
         match self {
-            Self::Media(id) if !id.is_empty() => Some(id),
+            Self::Media(id) => Some(*id),
             _ => None,
         }
     }
@@ -162,7 +169,7 @@ impl ClipSource {
 }
 
 impl Clip {
-    pub fn media(&self) -> Option<&str> {
+    pub fn media(&self) -> Option<MediaId> {
         self.source.media()
     }
 
@@ -186,7 +193,7 @@ impl Clip {
         self.source == ClipSource::Adjustment
     }
 
-    pub fn media_mut(&mut self) -> Option<&mut String> {
+    pub fn media_mut(&mut self) -> Option<&mut MediaId> {
         match &mut self.source {
             ClipSource::Media(id) => Some(id),
             _ => None,

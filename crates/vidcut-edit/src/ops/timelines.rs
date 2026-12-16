@@ -196,7 +196,7 @@ fn placed_whole(p: &Project, k: Played<'_>, span: (i64, i64), id: String) -> Res
         )));
     }
     Ok(super::Source {
-        media: String::new(),
+        media: None,
         range,
         phase: 0.0,
         video_only: false,
@@ -222,7 +222,7 @@ fn source_for_new(
     use_marks: bool,
 ) -> Result<super::Source> {
     let given = [
-        !item.media.is_empty(),
+        item.media.is_some(),
         item.compound.is_some(),
         item.timeline.is_some(),
     ]
@@ -269,9 +269,10 @@ fn source_for_new(
         };
         return placed_whole(p, k, span, cid);
     }
-    let m = p
-        .pooled(&item.media)
-        .ok_or_else(|| Error::not_found(format!("no media {}", item.media)))?;
+    let m = (item.media.and_then(|id| p.pooled(id))).ok_or_else(|| {
+        let id = item.media.map(|m| m.to_string()).unwrap_or_default();
+        Error::not_found(format!("no media {id}"))
+    })?;
     if m.subtitles.is_some() || m.font.is_some() || m.matte.is_some() {
         return Err(Error::invalid(format!(
             "{} cannot go on a video or audio track",
@@ -311,7 +312,7 @@ fn source_for_new(
         audio: on(a),
     });
     Ok(super::Source {
-        media: m.id.clone(),
+        media: Some(m.id),
         range,
         phase,
         video_only: false,
@@ -488,20 +489,16 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
         }
         _ => None,
     };
-    let offline_ref = match (
-        s.offline_ref.as_deref(),
-        s.offline_offset,
-        s.offline_offset_locked,
-    ) {
+    let offline_ref = match (s.offline_ref, s.offline_offset, s.offline_offset_locked) {
         (None, None, None) => None,
-        (Some(""), Some(_), _) | (Some(""), _, Some(_)) => {
+        (Some(None), Some(_), _) | (Some(None), _, Some(_)) => {
             return Err(Error::usage(
                 "cannot set offline offset while unlinking offline_ref",
             ));
         }
-        (Some(""), None, None) => Some(None),
+        (Some(None), None, None) => Some(None),
         (media, offset, locked) => {
-            let mut next = match media {
+            let mut next = match media.flatten() {
                 Some(id) => {
                     let m = p
                         .media(id)
@@ -517,7 +514,7 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
                     match t.offline_ref.as_ref().filter(|r| r.media == m.id) {
                         Some(same) => same.clone(),
                         None => vidcut_project::model::OfflineRef {
-                            media: m.id.clone(),
+                            media: m.id,
                             offset: 0,
                             offset_locked: false,
                         },

@@ -17,7 +17,7 @@ use vidcut_play::export::video::Sizes;
 use vidcut_project::fingerprint::Origin;
 use vidcut_project::image::Image;
 use vidcut_project::lru::Lru;
-use vidcut_project::model::{ClipId, Media, Project};
+use vidcut_project::model::{ClipId, Media, MediaId, Project};
 use vidcut_project::preferences::Thumbnails;
 use vidcut_project::time::Rational;
 
@@ -162,13 +162,13 @@ struct Queue {
 type Tiles = BTreeMap<(u32, i64), Kept>;
 
 pub struct Strips {
-    kept: HashMap<String, Tiles>,
+    kept: HashMap<MediaId, Tiles>,
     graded_tiles: HashMap<Tiled, Tiles>,
-    strips: RefCell<Lru<String, Arc<ColorStrip>, STRIPS_KEPT>>,
+    strips: RefCell<Lru<MediaId, Arc<ColorStrip>, STRIPS_KEPT>>,
     pages: Pages,
-    versions: HashMap<String, Seen>,
-    epochs: HashMap<String, u64>,
-    thumbs_ready: HashSet<String>,
+    versions: HashMap<MediaId, Seen>,
+    epochs: HashMap<MediaId, u64>,
+    thumbs_ready: HashSet<MediaId>,
     clock: u64,
     bytes: usize,
     disk: bool,
@@ -214,7 +214,7 @@ impl Strips {
         }
     }
 
-    fn prune_thumbs_ready(&mut self, thumbs: &HashSet<String>) {
+    fn prune_thumbs_ready(&mut self, thumbs: &HashSet<MediaId>) {
         self.thumbs_ready.retain(|id| thumbs.contains(id));
     }
 
@@ -331,17 +331,17 @@ impl Strips {
         }
     }
 
-    fn forget(&mut self, media: &str) {
-        *self.epochs.entry(media.to_string()).or_default() += 1;
-        self.thumbs_ready.remove(media);
-        self.strips.borrow_mut().remove(media);
-        let held = self.kept.remove(media).into_iter().flatten();
+    fn forget(&mut self, media: MediaId) {
+        *self.epochs.entry(media).or_default() += 1;
+        self.thumbs_ready.remove(&media);
+        self.strips.borrow_mut().remove(&media);
+        let held = self.kept.remove(&media).into_iter().flatten();
         self.bytes -= held.map(|(_, tile)| tile.bytes).sum::<usize>();
         let mut w = self.queue.waiting.lock().unwrap_or_else(|e| e.into_inner());
         let gone: Vec<TileKey> = w
             .failed
             .iter()
-            .filter(|(k, _)| matches!(&k.of, Tiled::Media(m) if m == media))
+            .filter(|(k, _)| matches!(&k.of, Tiled::Media(m) if *m == media))
             .map(|(k, _)| k.clone())
             .collect();
         for k in &gone {
@@ -381,35 +381,35 @@ impl vidcut_bridge::Strips for Strips {
             {
                 continue;
             }
-            self.versions.insert(m.id.clone(), Seen::of(m, Some(lut)));
-            self.forget(&m.id);
+            self.versions.insert(m.id, Seen::of(m, Some(lut)));
+            self.forget(m.id);
         }
     }
 
     fn begin_frame(
         &mut self,
         p: Option<&Project>,
-        thumbs: &HashSet<String>,
+        thumbs: &HashSet<MediaId>,
         sheets: &mut dyn Sheets,
     ) {
         profiling::function_scope!();
         self.prune_thumbs_ready(thumbs);
-        let newly_ready: Vec<String> = thumbs
+        let newly_ready: Vec<MediaId> = thumbs
             .iter()
             .filter(|id| !self.thumbs_ready.contains(*id))
-            .cloned()
+            .copied()
             .collect();
         if !newly_ready.is_empty() {
             let mut w = self.queue.waiting.lock().unwrap_or_else(|e| e.into_inner());
             let mut strips = self.strips.borrow_mut();
-            for id in &newly_ready {
+            for &id in &newly_ready {
                 w.failed.remove(&TileKey {
-                    of: Tiled::Media(id.clone()),
+                    of: Tiled::Media(id),
                     frame: STAND_INS_JOB,
                     height: STAND_INS,
                 });
-                strips.remove(id);
-                self.thumbs_ready.insert(id.clone());
+                strips.remove(&id);
+                self.thumbs_ready.insert(id);
             }
         }
         if let Some(p) = p {
@@ -420,9 +420,9 @@ impl vidcut_bridge::Strips for Strips {
                     continue;
                 }
                 let changed = seen.is_some();
-                self.versions.insert(m.id.clone(), Seen::of(m, lut));
+                self.versions.insert(m.id, Seen::of(m, lut));
                 if changed {
-                    self.forget(&m.id);
+                    self.forget(m.id);
                 }
             }
         }
@@ -505,7 +505,7 @@ impl vidcut_bridge::Strips for Strips {
                 return None;
             }
             let strip = Arc::new(strip_from_samples(samples));
-            self.strips.borrow_mut().insert(m.id.clone(), strip.clone());
+            self.strips.borrow_mut().insert(m.id, strip.clone());
             return Some(strip);
         }
         let total = p.media_frames(m).max(1);
@@ -521,7 +521,7 @@ impl vidcut_bridge::Strips for Strips {
             }
             prev = frame;
             let key = TileKey {
-                of: Tiled::Media(m.id.clone()),
+                of: Tiled::Media(m.id),
                 frame,
                 height: h,
             };
@@ -534,13 +534,13 @@ impl vidcut_bridge::Strips for Strips {
         }
         let strip = Arc::new(strip_from_samples(samples));
         if all_present {
-            self.strips.borrow_mut().insert(m.id.clone(), strip.clone());
+            self.strips.borrow_mut().insert(m.id, strip.clone());
         }
         Some(strip)
     }
 
-    fn held(&self, media: &str, height: u32, frame: i64) -> Option<Picture> {
-        let kept = self.kept.get(media)?.get(&(height, frame))?;
+    fn held(&self, media: MediaId, height: u32, frame: i64) -> Option<Picture> {
+        let kept = self.kept.get(&media)?.get(&(height, frame))?;
         Some(self.show(kept.spot))
     }
 
@@ -585,8 +585,8 @@ impl vidcut_bridge::Strips for Strips {
         self.asked.borrow_mut().push(job);
     }
 
-    fn nearest(&self, media: &str, height: u32, frame: i64, within: i64) -> Option<Picture> {
-        let m = self.kept.get(media)?;
+    fn nearest(&self, media: MediaId, height: u32, frame: i64, within: i64) -> Option<Picture> {
+        let m = self.kept.get(&media)?;
         let before = m
             .range((height, frame - within)..=(height, frame))
             .next_back();
@@ -604,8 +604,8 @@ impl vidcut_bridge::Strips for Strips {
         Some(self.show(best.1.spot))
     }
 
-    fn nearest_any_height(&self, media: &str, frame: i64) -> Option<Picture> {
-        let m = self.kept.get(media)?;
+    fn nearest_any_height(&self, media: MediaId, frame: i64) -> Option<Picture> {
+        let m = self.kept.get(&media)?;
         let heights = std::iter::successors(m.keys().next().map(|k| k.0), |h| {
             m.range((h + 1, i64::MIN)..).next().map(|(k, _)| k.0)
         });
@@ -633,7 +633,7 @@ impl vidcut_bridge::Strips for Strips {
         let (origin, look) = self.look_of(p, m);
         self.asked.borrow_mut().push(Job {
             key: TileKey {
-                of: Tiled::Media(m.id.clone()),
+                of: Tiled::Media(m.id),
                 frame: STAND_INS_JOB,
                 height: STAND_INS,
             },
@@ -975,7 +975,7 @@ mod tests {
         }))
         .unwrap();
         let key = TileKey {
-            of: Tiled::Media("m1".into()),
+            of: Tiled::Media(MediaId::new(1)),
             frame: 0,
             height: 36,
         };
@@ -988,7 +988,7 @@ mod tests {
             .pages
             .add(&key, &image, 0, (None, &mut NoSheets))
             .unwrap();
-        tiles.kept.entry("m1".into()).or_default().insert(
+        tiles.kept.entry(MediaId::new(1)).or_default().insert(
             (36, 0),
             Kept {
                 spot,
@@ -998,7 +998,7 @@ mod tests {
         );
         let strip = tiles.color_strip(&p, &m).unwrap();
         assert_eq!(strip.sample_color(50), Some([10, 20, 30]));
-        assert!(tiles.strips.borrow().peek("m1").is_none());
+        assert!(tiles.strips.borrow().peek(&MediaId::new(1)).is_none());
         let requested: Vec<i64> = tiles.asked.borrow().iter().map(|j| j.key.frame).collect();
         assert_eq!(requested, vec![59, 119, 179, 239, 299]);
         tiles.end_frame();
@@ -1010,11 +1010,11 @@ mod tests {
     #[test]
     fn forget_and_prune_clear_thumbs_ready() {
         let mut tiles = Strips::new(&Thumbnails::default());
-        tiles.thumbs_ready.insert("m1".into());
-        tiles.thumbs_ready.insert("m2".into());
-        tiles.forget("m1");
-        assert!(!tiles.thumbs_ready.contains("m1"));
-        assert!(tiles.thumbs_ready.contains("m2"));
+        tiles.thumbs_ready.insert(MediaId::new(1));
+        tiles.thumbs_ready.insert(MediaId::new(2));
+        tiles.forget(MediaId::new(1));
+        assert!(!tiles.thumbs_ready.contains(&MediaId::new(1)));
+        assert!(tiles.thumbs_ready.contains(&MediaId::new(2)));
         tiles.prune_thumbs_ready(&HashSet::new());
         assert!(tiles.thumbs_ready.is_empty());
     }

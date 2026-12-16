@@ -36,7 +36,7 @@ pub enum WipeSource {
 #[derive(Clone)]
 pub struct OfflineFrame {
     pub project: Arc<Project>,
-    pub media: String,
+    pub media: vidcut_project::model::MediaId,
     pub frame: i64,
     pub size: (u32, u32),
     pub colors: TimelineSpace,
@@ -204,7 +204,7 @@ pub trait SyncSound: Send {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Tiled {
-    Media(String),
+    Media(vidcut_project::model::MediaId),
     Graded(ClipId, String),
 }
 
@@ -273,12 +273,17 @@ pub trait Strips {
     fn begin_frame(
         &mut self,
         p: Option<&Project>,
-        thumbs: &HashSet<String>,
+        thumbs: &HashSet<vidcut_project::model::MediaId>,
         sheets: &mut dyn Sheets,
     );
     fn end_frame(&mut self);
     fn color_strip(&self, p: &Project, m: &Media) -> Option<Arc<ColorStrip>>;
-    fn held(&self, media: &str, height: u32, frame: i64) -> Option<Picture>;
+    fn held(
+        &self,
+        media: vidcut_project::model::MediaId,
+        height: u32,
+        frame: i64,
+    ) -> Option<Picture>;
     fn want(&self, p: &Project, m: &Media, key: &TileKey, width: u32) -> Option<Picture>;
     fn want_graded(
         &self,
@@ -290,8 +295,18 @@ pub trait Strips {
         width: u32,
     ) -> Option<Picture>;
     fn prefetch(&self, p: &Project, m: &Media, key: &TileKey, width: u32);
-    fn nearest(&self, media: &str, height: u32, frame: i64, within: i64) -> Option<Picture>;
-    fn nearest_any_height(&self, media: &str, frame: i64) -> Option<Picture>;
+    fn nearest(
+        &self,
+        media: vidcut_project::model::MediaId,
+        height: u32,
+        frame: i64,
+        within: i64,
+    ) -> Option<Picture>;
+    fn nearest_any_height(
+        &self,
+        media: vidcut_project::model::MediaId,
+        frame: i64,
+    ) -> Option<Picture>;
     fn thumbs(&self, p: &Project, m: &Media, shows: bool);
     fn wanted(&self) -> (usize, usize);
     fn shown_after(&self, first: usize) -> Vec<Spot>;

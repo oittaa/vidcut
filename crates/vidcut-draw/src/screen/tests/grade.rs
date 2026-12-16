@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use vidcut_project::model::MediaId;
 
 use super::{offscreen_test_lock, placed_with_grade, read_rgba};
 use crate::screen::drawing;
@@ -66,7 +67,7 @@ fn render_matte(
     let mattes: Vec<crate::screen::Matted> = matte_frame
         .into_iter()
         .map(|frame| crate::screen::Matted {
-            media: "m1".into(),
+            media: MediaId::new(1),
             timing,
             alpha,
             picture: Arc::new(crate::screen::Picture::new(frame, 0, None, None)),
@@ -121,7 +122,7 @@ fn matte_key_lock_on_follows_edit_and_off_ignores_edit_transform() {
             [v, v, v, 1.0]
         })
     };
-    let mut locked = MatteNode::new("m1".into(), true);
+    let mut locked = MatteNode::new(MediaId::new(1), true);
     locked.lock = true;
     locked.transform = MatteTransform {
         pan: 1024.0,
@@ -134,7 +135,7 @@ fn matte_key_lock_on_follows_edit_and_off_ignores_edit_transform() {
     assert_eq!(read_rgba(&out_locked, 45, 18)[3], 1.0);
     assert_eq!(read_rgba(&out_locked, 46, 18)[3], 0.0);
 
-    let mut unlocked = MatteNode::new("m1".into(), true);
+    let mut unlocked = MatteNode::new(MediaId::new(1), true);
     unlocked.lock = false;
     let out_free = render_matte(&on, (w, h), unlocked, Some(box_frame()), 10.0, false);
     assert_eq!(read_rgba(&out_free, 19, 18)[3], 0.0);
@@ -163,7 +164,7 @@ fn matte_key_unlocked_pan_tilt_zoom_and_clockwise_rotate() {
             [v, v, v, 1.0]
         })
     };
-    let mut shifted = MatteNode::new("m1".into(), true);
+    let mut shifted = MatteNode::new(MediaId::new(1), true);
     shifted.lock = false;
     shifted.transform = MatteTransform {
         pan: 1024.0,
@@ -180,7 +181,7 @@ fn matte_key_unlocked_pan_tilt_zoom_and_clockwise_rotate() {
     assert_eq!(read_rgba(&out_shift, 44, 14)[3], 1.0);
     assert_eq!(read_rgba(&out_shift, 44, 15)[3], 0.0);
 
-    let mut zoomed = MatteNode::new("m1".into(), true);
+    let mut zoomed = MatteNode::new(MediaId::new(1), true);
     zoomed.lock = false;
     zoomed.transform = MatteTransform {
         zoom: 2.0,
@@ -195,7 +196,7 @@ fn matte_key_unlocked_pan_tilt_zoom_and_clockwise_rotate() {
         let v = (x as f32 + 0.5) / 36.0;
         [v, v, v, 1.0]
     });
-    let mut rotated = MatteNode::new("m1".into(), true);
+    let mut rotated = MatteNode::new(MediaId::new(1), true);
     rotated.lock = false;
     rotated.transform = MatteTransform {
         rotate: 90.0,
@@ -224,7 +225,7 @@ fn matte_key_fractional_pan_resamples_with_ringing() {
         };
         [v, v, v, 1.0]
     });
-    let mut frac = MatteNode::new("m1".into(), true);
+    let mut frac = MatteNode::new(MediaId::new(1), true);
     frac.lock = false;
     frac.transform = MatteTransform {
         pan: 32.0,
@@ -298,12 +299,12 @@ fn matte_key_tapped_renders_grayscale_alpha_and_black_when_missing() {
     let (w, h) = (64, 36);
     let mut g = Grade::usual([f64::from(w), f64::from(h)]);
     for (id, lum, col) in [
-        ("lum_red", true, 0.0),
-        ("alpha_only", false, 1.0),
-        ("missing", true, 2.0),
+        (MediaId::new(2), true, 0.0),
+        (MediaId::new(3), false, 1.0),
+        (MediaId::new(4), true, 2.0),
     ] {
         g.nodes.push(GradeNode::mixer(
-            GradeTool::Matte(MatteNode::new(id.into(), lum)),
+            GradeTool::Matte(MatteNode::new(id, lum)),
             Vec::new(),
             [col, 1.0],
         ));
@@ -329,13 +330,13 @@ fn matte_key_tapped_renders_grayscale_alpha_and_black_when_missing() {
     };
     let mattes = [
         crate::screen::Matted {
-            media: "lum_red".into(),
+            media: MediaId::new(2),
             timing,
             alpha: false,
             picture: mk([1.0, 0.0, 0.0, 1.0]),
         },
         crate::screen::Matted {
-            media: "alpha_only".into(),
+            media: MediaId::new(3),
             timing,
             alpha: true,
             picture: mk([1.0, 0.0, 0.0, 0.6]),
@@ -399,7 +400,7 @@ fn matte_key_unlinked_matte_thumbnail_renders_via_screen_draw() {
     let (w, h) = (64, 36);
     let mut g = Grade::usual([f64::from(w), f64::from(h)]);
     g.nodes.push(GradeNode::mixer(
-        GradeTool::Matte(MatteNode::new("m1".into(), true)),
+        GradeTool::Matte(MatteNode::new(MediaId::new(1), true)),
         Vec::new(),
         [0.0, 1.0],
     ));
@@ -407,7 +408,7 @@ fn matte_key_unlinked_matte_thumbnail_renders_via_screen_draw() {
     item.clip = Some(ClipId::new(1));
     let placed = [vec![item]];
     let mattes = vec![crate::screen::Matted {
-        media: "m1".into(),
+        media: MediaId::new(1),
         timing: MatteTiming::default(),
         alpha: false,
         picture: Arc::new(crate::screen::Picture::new(

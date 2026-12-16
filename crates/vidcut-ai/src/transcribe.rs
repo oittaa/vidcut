@@ -641,7 +641,7 @@ pub fn voice_activity(
     let total = (secs * f64::from(RATE)).ceil() as i64;
     let lane = vec![AudioPiece::Source {
         from: SoundSource::File(Box::new(SoundFile {
-            media: media.id.clone(),
+            media: media.id,
             path: media.file(),
             stream,
             heard: None,

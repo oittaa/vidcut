@@ -1,6 +1,7 @@
 use crate::test_support::Fixture;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use vidcut_project::model::MediaId;
 use vidcut_project::model::{Clip, ClipId};
 
 fn req(method: &str, params: Value) -> Value {
@@ -528,8 +529,8 @@ fn a_new_subclip_start_moves_the_clips_of_compound_clips() {
     let mut f = Fixture::new(&[(4.0, true)]);
     let sub = json!({"media": "m1", "range": "10f..60f", "name": "s"});
     f.ok(req("media.subclip", sub));
-    let sub = f.editor.project().media.last().unwrap().id.clone();
-    let a = f.append(&sub, 0, 20);
+    let sub = f.editor.project().media.last().unwrap().id;
+    let a = f.append(&sub.to_string(), 0, 20);
     let hosts = nest(&mut f, &[a]);
     f.ok(req(
         "media.subclip_set",
@@ -548,8 +549,8 @@ fn a_subclip_cannot_lose_frames_only_a_pooled_compound_clip_uses() {
     let mut f = Fixture::new(&[(4.0, true)]);
     let sub = json!({"media": "m1", "range": "10f..60f", "name": "s"});
     f.ok(req("media.subclip", sub));
-    let sub = f.editor.project().media.last().unwrap().id.clone();
-    let a = f.append(&sub, 0, 40);
+    let sub = f.editor.project().media.last().unwrap().id;
+    let a = f.append(&sub.to_string(), 0, 40);
     let hosts = nest(&mut f, &[a]);
     f.ok(req("edit.delete", json!({"clips": hosts})));
     f.err(req(
@@ -1239,7 +1240,10 @@ fn compound_sound_honors_inner_track_solo() {
     let plan = vidcut_plan::render::flatten(f.editor.project(), &f.sheet(), 0, 10).unwrap();
     let inner = plan.audio[0][0].mix().expect("an inner mix");
     assert_eq!(inner.audio.len(), 1);
-    assert_eq!(inner.audio[0][0].file().map(|f| &*f.media), Some("m1"));
+    assert_eq!(
+        inner.audio[0][0].file().map(|f| f.media),
+        Some(MediaId::new(1))
+    );
 }
 
 #[test]
@@ -1703,7 +1707,10 @@ fn cross_rate_compound_conforms_on_playback_and_decompose() {
     f.ok(req("edit.decompose", json!({"clips": [host]})));
     let p = f.editor.project();
     assert_eq!(p.tracks(&p.open_sheet()).at(0).clips.len(), 1);
-    assert_eq!(p.tracks(&p.open_sheet()).at(0).clips[0].media(), Some("m1"));
+    assert_eq!(
+        p.tracks(&p.open_sheet()).at(0).clips[0].media(),
+        Some(MediaId::new(1))
+    );
     assert_eq!(p.tracks(&p.open_sheet()).at(0).clips[0].duration, 50);
     assert_eq!(
         vidcut_edit::validate::violations(p, &p.open_sheet()),
@@ -2459,12 +2466,8 @@ fn create_timeline_using_selected_clips_mixes_timelines_compounds_and_media() {
         (Some(kid.as_str()), 30, 20)
     );
     assert_eq!(
-        (
-            v1[2].media().unwrap_or_default(),
-            v1[2].start,
-            v1[2].duration
-        ),
-        ("m1", 50, 15)
+        (v1[2].media(), v1[2].start, v1[2].duration),
+        (Some(MediaId::new(1)), 50, 15)
     );
     assert_eq!(
         vidcut_edit::validate::violations(f.editor.project(), &f.sheet()),
@@ -2521,7 +2524,10 @@ fn mark_clip_and_match_frame_on_nested_timelines() {
         false,
     )
     .unwrap();
-    assert_eq!(outer.timeline.as_deref(), Some(t2.as_str()));
+    assert_eq!(
+        outer.opens,
+        vidcut_edit::ops::match_frame::Opens::Timeline(t2.clone())
+    );
     assert_eq!(outer.frame, 12);
     assert_eq!(
         (outer.marks.mark_in, outer.marks.mark_out),
@@ -2536,9 +2542,10 @@ fn mark_clip_and_match_frame_on_nested_timelines() {
         true,
     )
     .unwrap();
-    assert_eq!(leaf.media, "m1");
-    assert_eq!(leaf.compound, None);
-    assert_eq!(leaf.timeline, None);
+    assert_eq!(
+        leaf.opens,
+        vidcut_edit::ops::match_frame::Opens::Media(vidcut_project::model::MediaId::new(1))
+    );
     assert_eq!(leaf.frame, 22);
 
     let k2 = f.editor.project().played(&t2).unwrap();

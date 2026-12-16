@@ -1,6 +1,6 @@
 use eframe::egui::{self, Key, RichText};
 use serde_json::json;
-use vidcut_project::model::{AngleSync, ClipId, MulticamAudio, Settings};
+use vidcut_project::model::{AngleSync, ClipId, MediaId, MulticamAudio, Settings};
 use vidcut_project::time::{Rational, TimeSpec, format_timecode};
 
 use crate::export::Ask;
@@ -87,7 +87,7 @@ impl CompoundStartTc {
 
 #[derive(Debug)]
 pub(super) struct NewMulticam {
-    media: Vec<String>,
+    media: Vec<MediaId>,
     name: String,
     sync: AngleSync,
     audio: MulticamAudio,
@@ -96,7 +96,7 @@ pub(super) struct NewMulticam {
 }
 
 impl NewMulticam {
-    pub(super) fn new(media: Vec<String>) -> Self {
+    pub(super) fn new(media: Vec<MediaId>) -> Self {
         Self {
             media,
             name: String::new(),

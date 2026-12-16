@@ -20,7 +20,7 @@ mod viewer;
 mod window;
 mod workers;
 use handle::{
-    DUCK_KEPT, JOBS_KEPT, MASK_FAILS_KEPT, MASKS_FIRST, NOTICE_CAP, POSITIONS_KEPT, Preview,
+    DUCK_KEPT, JOBS_KEPT, MASK_FAILS_KEPT, MASKS_FIRST, NOTICE_CAP, POSITIONS_KEPT, Preview, Shown,
     SourceContent, Until, WAIT_LIMIT, Wait, chosen_name, chosen_theme, make_thumbs, media_version,
     nested_timeline_marks, start_previews, timeline_marks,
 };
@@ -37,7 +37,7 @@ use vidcut_commands::{
     Client, ClientKind, Envelope, ExportCommand, Request, Response, TimecodeDisplay, ViewerFrame,
     ViewerMode,
 };
-use vidcut_project::model::SheetId;
+use vidcut_project::model::{MediaId, SheetId};
 use vidcut_project::sources::Sources;
 use vidcut_project::threads::Work;
 pub use window::for_window;
@@ -84,7 +84,7 @@ struct Live {
     viewer: ViewerMode,
     viewer_frame: ViewerFrame,
     last_source: ViewerMode,
-    source_media: Option<String>,
+    source_media: Option<MediaId>,
     source_generator: Option<vidcut_bridge::SourceGenerator>,
     source_compound: Option<String>,
     source_loaded_timeline: Option<String>,
@@ -101,12 +101,12 @@ struct Live {
     multicam_held: Option<String>,
     multi_bin: Option<String>,
     multi_position: i64,
-    multi_media: Option<String>,
+    multi_media: Option<MediaId>,
     source_content: Option<SourceContent>,
-    source_positions: Lru<String, i64, POSITIONS_KEPT>,
+    source_positions: Lru<Shown, i64, POSITIONS_KEPT>,
     tape_position: i64,
     tape: Arc<Vec<TapeEntry>>,
-    tape_media: Option<String>,
+    tape_media: Option<MediaId>,
     player: Player,
     skipping: Option<Vec<ClipSpans>>,
     free_title: Option<FreeTitle>,
@@ -118,21 +118,21 @@ struct Live {
     copies: u64,
     notices: Arc<VecDeque<Notice>>,
     notice_seq: u64,
-    thumbs: Arc<HashSet<String>>,
-    missing: Arc<HashSet<String>>,
-    transcribed: Arc<HashSet<String>>,
+    thumbs: Arc<HashSet<MediaId>>,
+    missing: Arc<HashSet<MediaId>>,
+    transcribed: Arc<HashSet<MediaId>>,
     fillers: Arc<std::collections::BTreeMap<String, Vec<String>>>,
-    lost_proxies: Arc<HashMap<String, PathBuf>>,
+    lost_proxies: Arc<HashMap<MediaId, PathBuf>>,
     proxy_dir: Arc<Path>,
     still_dir: Arc<Path>,
     powergrades: Arc<vidcut_project::model::PowerGrades>,
     powergrades_dir: Arc<Path>,
     powergrades_stamp: Option<PgStamp>,
     missing_watch: missing::MissingWatch,
-    thumbs_wanted: HashMap<String, String>,
+    thumbs_wanted: HashMap<MediaId, String>,
     thumbs_on: bool,
-    waveforms: Arc<HashMap<String, Arc<vidcut_project::waveform::Waveform>>>,
-    waveforms_wanted: HashMap<String, String>,
+    waveforms: Arc<HashMap<MediaId, Arc<vidcut_project::waveform::Waveform>>>,
+    waveforms_wanted: HashMap<MediaId, String>,
     workers: Workers,
     jobs: Arc<Vec<JobInfo>>,
     job_controls: HashMap<String, jobs::JobControl>,
@@ -699,10 +699,10 @@ impl Live {
                         m.is_font() && self.missing.contains(&m.id) != media.contains(&m.id)
                     })
                 });
-                let lost: Vec<String> = proxies
+                let lost: Vec<MediaId> = proxies
                     .iter()
                     .filter(|(id, path)| self.lost_proxies.get(*id) != Some(*path))
-                    .map(|(id, _)| id.clone())
+                    .map(|(id, _)| *id)
                     .collect();
                 let changed = *self.lost_proxies != proxies;
                 self.missing = Arc::new(media);
@@ -961,7 +961,7 @@ impl Live {
             last_source: self.last_source,
             source: self.player.snap(SOURCE),
             timeline: self.player.snap(TIMELINE),
-            source_media: self.source_media.clone(),
+            source_media: self.source_media,
             source_generator: self.source_generator.clone(),
             source_compound: self.source_compound.clone(),
             source_loaded_timeline: self.source_loaded_timeline.clone(),

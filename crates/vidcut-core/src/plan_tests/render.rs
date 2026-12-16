@@ -78,7 +78,7 @@ pub(super) fn heard(plan: &RenderPlan) -> Vec<Vec<String>> {
                         fade,
                         ..
                     } => {
-                        let name = p.file().map_or("mix", |f| &f.media);
+                        let name = p.file().map_or("mix".to_string(), |f| f.media.to_string());
                         match fade {
                             None => format!("{name}@{source_sample}+{samples}"),
                             Some(f) => format!(
@@ -112,7 +112,10 @@ pub(super) fn shown(plan: &RenderPlan) -> Vec<String> {
                 source_frame,
                 frames,
                 ..
-            } => format!("{media}@{source_frame}+{frames}"),
+            } => format!(
+                "{}@{source_frame}+{frames}",
+                media.map(|m| m.to_string()).unwrap_or_default()
+            ),
             VideoPiece::Black { frames, .. } => format!("black+{frames}"),
             VideoPiece::Generated { frames, .. } => format!("generated+{frames}"),
             VideoPiece::Adjustment { frames, .. } => format!("adjustment+{frames}"),

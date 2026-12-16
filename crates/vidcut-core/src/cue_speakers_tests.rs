@@ -1,4 +1,5 @@
 use std::path::Path;
+use vidcut_project::model::MediaId;
 
 use serde_json::{Value, json};
 
@@ -289,5 +290,5 @@ fn a_joined_person_without_a_color_takes_the_others() {
 fn joining_links_the_files_speakers_that_were_them() {
     let mut s = Speakers::default();
     s.join("r1/5", "r1/2", vec!["m1/0/5".into()]);
-    assert_eq!(s.person("m1", 0, "r1", 5, 1.0), "r1/2");
+    assert_eq!(s.person(MediaId::new(1), 0, "r1", 5, 1.0), "r1/2");
 }

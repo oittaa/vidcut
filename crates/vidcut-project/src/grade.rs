@@ -854,7 +854,7 @@ pub enum Pass {
     },
     Matte {
         to: usize,
-        media: String,
+        media: Option<crate::model::MediaId>,
         timing: MatteTiming,
         alpha: bool,
         transform: Option<MatteTransform>,
@@ -1432,7 +1432,7 @@ fn matted(
         .filter(|&j| uses.counts[slot(j)] > 0 && (j > 0 || m.lum))
         .collect();
     let total = uses.all[k] + derived.len();
-    let media = || m.media.clone();
+    let media = || m.media;
     let timing = m.timing;
     let transform = m.active_transform();
     if total > 0 {
@@ -1961,6 +1961,7 @@ pub fn graded(p: &Project, c: &Clip, fps: Rational) -> Option<(Option<Grade>, Op
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::MediaId;
     use crate::model::{Qualifier, QualifierMode, QualifierPickOp};
 
     #[test]
@@ -2023,10 +2024,10 @@ mod tests {
         use crate::model::{MatteNode, MatteTiming, MatteTransform};
 
         let mut g = Grade::usual([1920.0, 1080.0]);
-        let mut m1 = MatteNode::new("m1".into(), true);
+        let mut m1 = MatteNode::new(MediaId::new(1), true);
         m1.lock = false;
         m1.transform.pan = 100.0;
-        let mut m2 = MatteNode::new("m2".into(), false);
+        let mut m2 = MatteNode::new(MediaId::new(2), false);
         m2.timing = MatteTiming {
             offset: 3,
             loop_matte: false,
@@ -2053,7 +2054,7 @@ mod tests {
                 alpha: false,
                 transform: Some(MatteTransform { pan, .. }),
                 ..
-            } if media == "m1" && *pan == 100.0
+            } if *media == Some(MediaId::new(1)) && *pan == 100.0
         )));
         assert!(tapped.passes.iter().any(|p| matches!(
             p,
@@ -2063,7 +2064,7 @@ mod tests {
                 transform: None,
                 timing: MatteTiming { offset: 3, loop_matte: false, freeze: true },
                 ..
-            } if media == "m2"
+            } if *media == Some(MediaId::new(2))
         )));
         let opaque_grays = tapped
             .passes

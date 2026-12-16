@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 use vidcut_commands::{Page, Request};
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{ClipCache, ClipId, ElasticWave, PictureTool, Project};
+use vidcut_project::model::{ClipCache, ClipId, ElasticWave, MediaId, PictureTool, Project};
 use vidcut_project::shortcuts::Action;
 
 use super::edit_points::{EditSel, Side, gap_at};
@@ -270,9 +270,12 @@ impl Workspace {
         let subclip = self
             .project()
             .and_then(|p| p.clip_media(c))
-            .is_some_and(|m| m.subclip.is_some());
-        if subclip && ui.button("Edit Subclip…").clicked() {
-            self.open_edit_subclip(c.media().unwrap_or_default());
+            .filter(|m| m.subclip.is_some())
+            .map(|m| m.id);
+        if let Some(media) = subclip
+            && ui.button("Edit Subclip…").clicked()
+        {
+            self.open_edit_subclip(media);
             ui.close();
         }
         let bindings = self.snap.bindings.clone();
@@ -541,11 +544,11 @@ impl Workspace {
             self.send("edit.detect_scene_cuts", json!({ "clips": clips }));
             ui.close();
         }
-        let media: Vec<String> = self.project().map_or(Vec::new(), |p| {
+        let media: Vec<MediaId> = self.project().map_or(Vec::new(), |p| {
             clips
                 .iter()
                 .filter_map(|&id| p.clip(sheet_id, id))
-                .map(|c| c.media().unwrap_or_default().to_string())
+                .filter_map(|c| c.media())
                 .collect()
         });
         self.alpha_mode_menu(ui, &media);
@@ -729,7 +732,7 @@ impl Workspace {
         painter.galley(at, galley, Color32::WHITE);
     }
 
-    pub(crate) fn start_subtitle_drag(&mut self, media: &str, press: Pos2) {
+    pub(crate) fn start_subtitle_drag(&mut self, media: MediaId, press: Pos2) {
         let Some(p) = self.project_shared() else {
             return;
         };
@@ -761,13 +764,7 @@ impl Workspace {
         }
         self.timeline.snap_flipped = false;
         self.timeline.drag = Some(ActiveDrag::new(
-            Drag::new(
-                Gesture::Subtitles {
-                    media: media.to_string(),
-                    cues,
-                },
-                press,
-            ),
+            Drag::new(Gesture::Subtitles { media, cues }, press),
             false,
         ));
     }
@@ -794,14 +791,14 @@ impl Workspace {
         let (name, range) = match &d.drag.gesture {
             Gesture::Media { media, range, .. } => (
                 self.project()
-                    .and_then(|p| p.media(media))
-                    .map_or(media.clone(), |m| m.name.clone()),
+                    .and_then(|p| p.media(*media))
+                    .map_or_else(|| media.to_string(), |m| m.name.clone()),
                 Some(*range),
             ),
             Gesture::Subtitles { media, cues } => (
                 self.project()
-                    .and_then(|p| p.media(media))
-                    .map_or(media.clone(), |m| m.name.clone()),
+                    .and_then(|p| p.media(*media))
+                    .map_or_else(|| media.to_string(), |m| m.name.clone()),
                 Some((0, cues.iter().map(|c| c.1).max().unwrap_or(0))),
             ),
             Gesture::Compound { name, len, .. } => (name.clone(), Some((0, *len))),
@@ -843,7 +840,7 @@ impl Workspace {
         let length = |n: i64| match &d.drag.gesture {
             Gesture::Media { media, .. } => self
                 .project()
-                .and_then(|p| Some(p.clip_timecode(p.media(media)?, n)))
+                .and_then(|p| Some(p.clip_timecode(p.media(*media)?, n)))
                 .unwrap_or_else(|| self.src_tc(n)),
             _ => self.src_tc(n),
         };
@@ -908,8 +905,8 @@ impl crate::timeline::TimelineView {
 
     pub(crate) fn start_media_drag(
         &mut self,
-        (media, range): (&str, (i64, i64)),
-        rest: Vec<(String, (i64, i64))>,
+        (media, range): (MediaId, (i64, i64)),
+        rest: Vec<(MediaId, (i64, i64))>,
         grab: usize,
         press: Pos2,
     ) {
@@ -918,8 +915,8 @@ impl crate::timeline::TimelineView {
 
     pub(crate) fn start_media_stream_drag(
         &mut self,
-        (media, range): (&str, (i64, i64)),
-        rest: Vec<(String, (i64, i64))>,
+        (media, range): (MediaId, (i64, i64)),
+        rest: Vec<(MediaId, (i64, i64))>,
         grab: usize,
         audio_stream: Option<u32>,
         press: Pos2,
@@ -931,7 +928,7 @@ impl crate::timeline::TimelineView {
         self.drag = Some(ActiveDrag::new(
             Drag::new(
                 Gesture::Media {
-                    media: media.to_string(),
+                    media,
                     range,
                     video_only: audio_stream.is_none() && self.video_only,
                     audio_only: audio_stream.is_some() || self.audio_only,

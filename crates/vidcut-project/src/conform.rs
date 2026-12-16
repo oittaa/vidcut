@@ -198,7 +198,10 @@ pub(crate) fn fades<'a>(list: impl IntoIterator<Item = &'a mut Option<SoundFade>
 
 pub(crate) fn takes(p: &Project, t: &mut Takes, r: Rates) {
     for s in t.list.iter_mut().filter_map(|x| x.source.as_mut()) {
-        let file = p.media(&s.media).map(|m| m.rate(p.settings.fps));
+        let file = s
+            .media
+            .and_then(|id| p.media(id))
+            .map(|m| m.rate(p.settings.fps));
         (s.source_in, s.phase) = source(file, (s.source_in, s.phase), r);
         s.duration = r.frame(s.duration).max(1);
     }

@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::Hash;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use vidcut_project::model::SheetId;
+use vidcut_project::model::{MediaId, SheetId};
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -160,7 +160,7 @@ fn named_order(a: Option<&str>, b: Option<&str>) -> Ordering {
 }
 
 impl PoolView {
-    pub fn media(&self, p: &Project) -> Vec<String> {
+    pub fn media(&self, p: &Project) -> Vec<MediaId> {
         let inside = |b: &str| {
             self.bin.is_empty() || b == self.bin || b.starts_with(&format!("{}/", self.bin))
         };
@@ -210,7 +210,7 @@ impl PoolView {
         if self.descending {
             media.reverse();
         }
-        media.into_iter().map(|m| m.id.clone()).collect()
+        media.into_iter().map(|m| m.id).collect()
     }
 }
 
@@ -323,7 +323,7 @@ impl<T: Serialize> Serialize for Picked<T> {
 pub struct Selection {
     pub clips: Picked<ClipId>,
     pub cues: Picked<CueId>,
-    pub media: Vec<String>,
+    pub media: Vec<MediaId>,
     pub thumbnails: Vec<ClipId>,
     pub stills: Vec<StillId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -358,7 +358,8 @@ pub struct Notice {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TimelineSource {
     pub clip: ClipId,
-    pub media: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media: Option<MediaId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timeline: Option<String>,
     pub name: String,
@@ -415,7 +416,7 @@ pub struct Snapshot {
     pub last_source: ViewerMode,
     pub source: PlayerSnap,
     pub timeline: PlayerSnap,
-    pub source_media: Option<String>,
+    pub source_media: Option<MediaId>,
     pub source_generator: Option<SourceGenerator>,
     pub source_compound: Option<String>,
     pub source_loaded_timeline: Option<String>,
@@ -444,17 +445,17 @@ pub struct Snapshot {
     pub grade_clipboard: bool,
     pub window_clipboard: Option<vidcut_project::model::WindowKind>,
     pub notices: Arc<VecDeque<Notice>>,
-    pub thumbs: Arc<HashSet<String>>,
-    pub missing: Arc<HashSet<String>>,
-    pub transcribed: Arc<HashSet<String>>,
+    pub thumbs: Arc<HashSet<MediaId>>,
+    pub missing: Arc<HashSet<MediaId>>,
+    pub transcribed: Arc<HashSet<MediaId>>,
     pub fillers: Arc<std::collections::BTreeMap<String, Vec<String>>>,
-    pub lost_proxies: Arc<HashMap<String, PathBuf>>,
+    pub lost_proxies: Arc<HashMap<MediaId, PathBuf>>,
     pub render_cache: Arc<Vec<vidcut_project::render_cache::Part>>,
     pub proxy_dir: Arc<Path>,
     pub still_dir: Arc<Path>,
     pub powergrades: Arc<vidcut_project::model::PowerGrades>,
     pub powergrades_dir: Arc<Path>,
-    pub waveforms: Arc<HashMap<String, Arc<vidcut_project::waveform::Waveform>>>,
+    pub waveforms: Arc<HashMap<MediaId, Arc<vidcut_project::waveform::Waveform>>>,
     pub jobs: Arc<Vec<crate::JobInfo>>,
     pub audio_scrubbing: bool,
     pub playback_post_roll: bool,
@@ -610,7 +611,7 @@ impl Snapshot {
                             && self.source_generator.is_none()
                             && self.source_loaded_timeline.as_deref() == Some(id.as_str())
                     }
-                    None => self.source_media.as_deref() == Some(t.media.as_str()),
+                    None => self.source_media.is_some_and(|m| t.media == Some(m)),
                 }
         })
     }
@@ -635,20 +636,17 @@ impl Snapshot {
         }
     }
 
-    pub fn source_at(&self) -> Option<(&str, i64)> {
+    pub fn source_at(&self) -> Option<(MediaId, i64)> {
         match self.viewer {
-            ViewerMode::SourceClip => self
-                .source_media
-                .as_deref()
-                .map(|m| (m, self.source.position)),
+            ViewerMode::SourceClip => self.source_media.map(|m| (m, self.source.position)),
             ViewerMode::SourceTape | ViewerMode::MultiSource => {
                 let e = source_entry(self.viewer, &self.tape, self.source.position)?;
                 let k = self.source.position - e.start;
-                let frame = match self.project().and_then(|p| Some((p, p.media(&e.media)?))) {
+                let frame = match self.project().and_then(|p| Some((p, p.media(e.media)?))) {
                     Some((p, m)) => p.clip_frame_at(m, k as f64),
                     None => k,
                 };
-                Some((e.media.as_str(), frame))
+                Some((e.media, frame))
             }
             ViewerMode::Timeline => None,
         }
@@ -660,7 +658,7 @@ impl Snapshot {
                 let Some(e) = source_entry(self.viewer, &self.tape, self.source.position) else {
                     return frame;
                 };
-                let k = match self.project().and_then(|p| Some((p, p.media(&e.media)?))) {
+                let k = match self.project().and_then(|p| Some((p, p.media(e.media)?))) {
                     Some((p, m)) => p.tape_frame(m, frame),
                     None => frame,
                 };
@@ -680,7 +678,7 @@ impl Snapshot {
         if let Some(t) = tl {
             return t.sheet.fps;
         }
-        match (self.viewer, p, self.source_media.as_deref()) {
+        match (self.viewer, p, self.source_media) {
             (ViewerMode::SourceClip, Some(p), Some(m)) => p.media(m).map_or(fps, |m| m.rate(fps)),
             _ => fps,
         }
@@ -696,7 +694,7 @@ impl Snapshot {
             &self.tape,
             self.timecode_display,
             self.timer1_origin.zero(PlayerId::of(self.viewer)),
-            self.source_media.as_deref(),
+            self.source_media,
         );
         let tl = self.open_source_timeline().or_else(|| {
             let id = self.open_timeline_clip()?.timeline.as_deref()?;
@@ -762,7 +760,7 @@ fn source_frame_at(
         ViewerMode::SourceTape | ViewerMode::MultiSource => {
             let e = source_entry(viewer, tape, playhead)?;
             let k = playhead - e.start;
-            Some(match project.and_then(|p| Some((p, p.media(&e.media)?))) {
+            Some(match project.and_then(|p| Some((p, p.media(e.media)?))) {
                 Some((p, m)) => p.clip_frame_at(m, k as f64),
                 None => k,
             })
@@ -802,7 +800,7 @@ pub fn timecode_view<'a>(
     tape: &'a [TapeEntry],
     display: TimecodeDisplay,
     timer_zero: i64,
-    source_media: Option<&str>,
+    source_media: Option<MediaId>,
 ) -> TimecodeView<'a> {
     let entry = source_entry(viewer, tape, playhead);
     let (fps, drop, start_tc) = match project {
@@ -815,7 +813,7 @@ pub fn timecode_view<'a>(
     };
     let media = match viewer {
         ViewerMode::SourceClip => source_media,
-        ViewerMode::SourceTape | ViewerMode::MultiSource => entry.map(|e| e.media.as_str()),
+        ViewerMode::SourceTape | ViewerMode::MultiSource => entry.map(|e| e.media),
         ViewerMode::Timeline => clip.and_then(|c| c.media()),
     };
     let shown = project.zip(media).and_then(|(p, m)| Some((p, p.media(m)?)));
@@ -999,7 +997,7 @@ mod tests {
     fn placed(start: i64, source_in: i64) -> Clip {
         Clip {
             id: ClipId::new(1),
-            source: vidcut_project::model::ClipSource::Media("m".into()),
+            source: vidcut_project::model::ClipSource::Media(MediaId::new(1)),
             start,
             duration: 20,
             source_in,
@@ -1070,7 +1068,7 @@ mod tests {
     #[test]
     fn a_tape_source_frame_is_inside_the_clip() {
         let tape = [TapeEntry {
-            media: "m".into(),
+            media: MediaId::new(1),
             start: 900,
             frames: 500,
         }];

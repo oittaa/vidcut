@@ -2,7 +2,7 @@ use crate::model::SheetId;
 use serde::Serialize;
 
 use crate::lookup::clip_markers;
-use crate::model::{Clip, ClipId, Marker, MarkerId, Project, TrackKind, TransitionId};
+use crate::model::{Clip, ClipId, Marker, MarkerId, MediaId, Project, TrackKind, TransitionId};
 use crate::preferences::IndexColumn;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -80,7 +80,7 @@ pub struct MarkerRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clip: Option<ClipId>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub media: Option<String>,
+    pub media: Option<MediaId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_frame: Option<i64>,
 }
@@ -98,12 +98,9 @@ pub fn marker_rows(
         }
         let dur = k.duration.max(1);
         let end = k.at + dur;
-        let media_at = p.shown_clip(sheet_id, k.at).and_then(|c| {
-            Some((
-                c.media()?.to_string(),
-                clip_markers::media_frame(p, c, k.at)?,
-            ))
-        });
+        let media_at = p
+            .shown_clip(sheet_id, k.at)
+            .and_then(|c| Some((c.media()?, clip_markers::media_frame(p, c, k.at)?)));
         out.push((
             k.at,
             0,
@@ -121,7 +118,7 @@ pub fn marker_rows(
                 start_tc: p.timecode(k.at),
                 end_tc: p.timecode(end),
                 duration_tc: p.length_timecode(dur),
-                media: media_at.as_ref().map(|(m, _)| m.clone()),
+                media: media_at.as_ref().map(|(m, _)| *m),
                 source_frame: media_at.as_ref().map(|(_, f)| *f),
                 track: None,
                 clip: None,
@@ -158,7 +155,7 @@ pub fn marker_rows(
                             duration_tc: p.length_timecode(duration),
                             track: Some(t.id.clone()),
                             clip: Some(c.id),
-                            media: media_frame.and(c.media()).map(String::from),
+                            media: media_frame.and(c.media()),
                             source_frame: media_frame,
                         },
                     ));

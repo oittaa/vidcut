@@ -7,7 +7,7 @@ use vidcut_project::catalog::{
     self, File, MOSS_GGUF, Need, PARAKEET_ULTRA_GGUF, WESPEAKER_ONNX, file_of,
 };
 use vidcut_project::looks::{Look, LookKind, Styled};
-use vidcut_project::model::{CueId, Project};
+use vidcut_project::model::{CueId, MediaId, Project};
 use vidcut_project::speech::{FindSpeech, GoogleOptions, SpeakerModel, SpeechModel, XaiOptions};
 
 use crate::bridge;
@@ -537,8 +537,8 @@ struct Dialog {
     paid: bool,
     again: bool,
     hear: Hear,
-    media: Vec<String>,
-    described: Option<(Vec<String>, String)>,
+    media: Vec<MediaId>,
+    described: Option<(Vec<MediaId>, String)>,
 }
 
 #[derive(Debug, Default)]
@@ -633,25 +633,26 @@ fn heard_files(
     sheet_id: &SheetId,
     heard: &[String],
     (a, b): (i64, i64),
-    skip: &HashSet<String>,
-) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
+    skip: &HashSet<MediaId>,
+) -> Vec<MediaId> {
+    let mut out: Vec<MediaId> = Vec::new();
     for t in p.tracks(sheet_id).iter().filter(|t| heard.contains(&t.id)) {
         for (layer, at, from, to) in vidcut_project::layers::showing(t) {
             let c = t.row(layer).expect("a layer of the track").at(at);
             let Some(sound) = &c.audio else {
                 continue;
             };
-            if c.enabled
+            if let Some(media) = c.media()
+                && c.enabled
                 && !sound.muted
                 && !c.is_block()
-                && p.pooled(c.media().unwrap_or_default()).is_some()
+                && p.pooled(media).is_some()
                 && to > a
                 && from < b
-                && !skip.contains(c.media().unwrap_or_default())
-                && !out.iter().any(|m| m == c.media().unwrap_or_default())
+                && !skip.contains(&media)
+                && !out.contains(&media)
             {
-                out.push(c.media().unwrap_or_default().to_string());
+                out.push(media);
             }
         }
     }
@@ -680,17 +681,17 @@ fn asked_of(s: &Settings) -> vidcut_project::transcript::Asked {
     }
 }
 
-fn kept_for(p: &Project, s: &Settings, media: &[String]) -> Vec<String> {
+fn kept_for(p: &Project, s: &Settings, media: &[MediaId]) -> Vec<MediaId> {
     let asked = asked_of(s);
     media
         .iter()
-        .filter(|id| {
+        .filter(|&&id| {
             p.media(id).is_some_and(|m| {
                 let mut audio = m.info.audio.iter();
                 audio.any(|a| bridge::ask().transcribed(m, a.index, &asked))
             })
         })
-        .cloned()
+        .copied()
         .collect()
 }
 
@@ -700,7 +701,7 @@ fn to_transcribe(
     s: &Settings,
     heard: &[String],
     span: (i64, i64),
-) -> Vec<String> {
+) -> Vec<MediaId> {
     let mut media = heard_files(p, sheet_id, heard, span, &HashSet::new());
     let kept = kept_for(p, s, &media);
     match kept.len() == media.len() {
@@ -711,11 +712,11 @@ fn to_transcribe(
     media
 }
 
-fn described(p: &Project, media: &[String]) -> String {
+fn described(p: &Project, media: &[MediaId]) -> String {
     let mut models: Vec<String> = Vec::new();
     let mut spoken: Vec<String> = Vec::new();
     let mut speakers = true;
-    for m in media.iter().filter_map(|id| p.media(id)) {
+    for m in media.iter().filter_map(|&id| p.media(id)) {
         for a in &m.info.audio {
             let Some(t) = bridge::ask().transcript(m, a.index) else {
                 continue;
@@ -741,10 +742,10 @@ fn described(p: &Project, media: &[String]) -> String {
     out
 }
 
-fn duration(p: &Project, media: &[String]) -> f64 {
+fn duration(p: &Project, media: &[MediaId]) -> f64 {
     media
         .iter()
-        .filter_map(|id| p.media(id))
+        .filter_map(|&id| p.media(id))
         .map(|m| m.info.duration)
         .sum()
 }
@@ -939,13 +940,13 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn open_transcribe(&mut self, media: Vec<String>) {
+    pub(crate) fn open_transcribe(&mut self, media: Vec<MediaId>) {
         if !media.is_empty() {
             self.open_hearing(media);
         }
     }
 
-    fn open_hearing(&mut self, media: Vec<String>) {
+    fn open_hearing(&mut self, media: Vec<MediaId>) {
         if self.project().is_none() {
             return;
         }
@@ -985,7 +986,7 @@ impl Workspace {
         });
     }
 
-    fn transcribe_media(&mut self, s: &Settings, media: &[String], again: bool, go: Go) {
+    fn transcribe_media(&mut self, s: &Settings, media: &[MediaId], again: bool, go: Go) {
         let mut params = json!({ "media": media, "model": s.model });
         if let Some(l) = &s.language {
             params["language"] = json!(l);
@@ -1102,7 +1103,10 @@ impl Workspace {
         let names: Vec<String> = d
             .media
             .iter()
-            .map(|id| p.media(id).map_or_else(|| id.clone(), |m| m.name.clone()))
+            .map(|&id| {
+                p.media(id)
+                    .map_or_else(|| id.to_string(), |m| m.name.clone())
+            })
             .collect();
         let kept = d
             .media
@@ -1241,7 +1245,7 @@ impl Workspace {
                     });
                 });
                 let wide = match transcribing {
-                    true => d.media.iter().filter_map(|id| p.media(id)).find_map(|m| {
+                    true => d.media.iter().filter_map(|&id| p.media(id)).find_map(|m| {
                         vidcut_project::transcript::channels_of(s.model, Some(&s.xai), m, 0).err()
                     }),
                     false => None,
@@ -1266,7 +1270,9 @@ impl Workspace {
                 } else if from_transcript {
                     if !untold.is_empty() {
                         let what = match untold.as_slice() {
-                            [one] => p.media(one).map_or_else(|| one.clone(), |m| m.name.clone()),
+                            [one] => p
+                                .media(*one)
+                                .map_or_else(|| one.to_string(), |m| m.name.clone()),
                             many => files(many.len()),
                         };
                         dialog::note(
@@ -1357,7 +1363,7 @@ impl Workspace {
                 true => d
                     .media
                     .iter()
-                    .filter_map(|id| p.media(id))
+                    .filter_map(|&id| p.media(id))
                     .map(|m| {
                         let sent =
                             vidcut_project::transcript::channels_of(s.model, Some(&s.xai), m, 0);

@@ -29,9 +29,12 @@ fn label(p: &Project, s: &TakeSource) -> String {
         Some(k) => p
             .played(k)
             .map_or_else(|| k.clone(), |k| k.name().to_string()),
-        None => p
-            .media(&s.media)
-            .map_or_else(|| s.media.clone(), |m| m.name.clone()),
+        None => match s.media {
+            Some(id) => p
+                .media(id)
+                .map_or_else(|| id.to_string(), |m| m.name.clone()),
+            None => String::new(),
+        },
     }
 }
 

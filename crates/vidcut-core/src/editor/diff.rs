@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use vidcut_project::model::SheetId;
+use vidcut_project::model::{MediaId, SheetId};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -65,7 +65,7 @@ pub(super) fn what(p: &Project, sheet_id: &SheetId, path: &[String]) -> String {
         if let Some(c) = part.parse().ok().and_then(|id| p.clip(sheet_id, id)) {
             return p.clip_name(c).unwrap_or_else(|| part.clone());
         }
-        if let Some(m) = p.media(part) {
+        if let Some(m) = part.parse().ok().and_then(|id| p.media(id)) {
             return m.name.clone();
         }
         let marker = part.parse().ok();
@@ -409,18 +409,22 @@ fn media_change(a: &MediaPool, b: &MediaPool) -> Option<Change> {
         return None;
     }
     let (a, b): (Vec<&Media>, Vec<&Media>) = (a.iter().collect(), b.iter().collect());
-    changed_items(&a, &b, |m| &m.id, leaf)
+    changed_items(&a, &b, |m| m.id.to_string(), leaf)
 }
 
 fn changed_items<T: serde::Serialize + Clone + PartialEq>(
     a: &[&T],
     b: &[&T],
-    id: impl Fn(&T) -> &str,
+    id: impl Fn(&T) -> String,
     each: impl Fn(&mut T, &mut T) -> Option<Change>,
 ) -> Option<Change> {
+    let (ia, ib): (Vec<String>, Vec<String>) = (
+        a.iter().map(|x| id(x)).collect(),
+        b.iter().map(|x| id(x)).collect(),
+    );
     Change::of_lists(
-        &a.iter().map(|x| id(x)).collect::<Vec<_>>(),
-        &b.iter().map(|x| id(x)).collect::<Vec<_>>(),
+        &ia.iter().map(String::as_str).collect::<Vec<_>>(),
+        &ib.iter().map(String::as_str).collect::<Vec<_>>(),
         |i| to_value(a[i]),
         |i| to_value(b[i]),
         |i, j| {
@@ -759,10 +763,10 @@ impl ItemList for TrackList<'_> {
 struct MediaList<'a>(&'a mut MediaPool);
 
 impl ItemList for MediaList<'_> {
-    type Id = String;
+    type Id = MediaId;
 
-    fn ids(&self) -> Vec<String> {
-        self.0.iter().map(|m| m.id.clone()).collect()
+    fn ids(&self) -> Vec<MediaId> {
+        self.0.iter().map(|m| m.id).collect()
     }
 
     fn set(&mut self, all: Value) -> std::result::Result<(), String> {
@@ -783,7 +787,7 @@ impl ItemList for MediaList<'_> {
         vidcut_project::change::shift_json(self.0.at_mut(at), field, by)
     }
 
-    fn keep(&mut self, keep: impl Fn(&String) -> bool) {
+    fn keep(&mut self, keep: impl Fn(&MediaId) -> bool) {
         self.0.retain(|m| keep(&m.id));
     }
 
@@ -1024,7 +1028,7 @@ pub(super) fn diff(before: &Project, sheet_id: &SheetId, after: &Project) -> Cha
     }
     #[derive(PartialEq, Eq, Hash)]
     enum Key<'a> {
-        Media(&'a str),
+        Media(MediaId),
         Marker(MarkerId),
         Cue(CueId),
         Group(SyncGroupId),
@@ -1036,7 +1040,8 @@ pub(super) fn diff(before: &Project, sheet_id: &SheetId, after: &Project) -> Cha
     impl std::fmt::Display for Key<'_> {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             match self {
-                Key::Media(id) | Key::Timeline(id) => f.write_str(id),
+                Key::Media(id) => id.fmt(f),
+                Key::Timeline(id) => f.write_str(id),
                 Key::Marker(id) => id.fmt(f),
                 Key::Cue(id) => id.fmt(f),
                 Key::Still(id) => id.fmt(f),
@@ -1064,7 +1069,7 @@ pub(super) fn diff(before: &Project, sheet_id: &SheetId, after: &Project) -> Cha
         let mut m: HashMap<Key<'a>, Named<'a>> = HashMap::new();
         if !skip.media {
             for media in &p.media {
-                m.insert(Key::Media(&media.id), Named::Media(media));
+                m.insert(Key::Media(media.id), Named::Media(media));
             }
         }
         if !skip.groups {

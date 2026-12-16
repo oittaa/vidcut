@@ -55,11 +55,7 @@ pub fn trim(
         };
         let source = sources
             .iter()
-            .filter(|s| {
-                s.compound.is_none()
-                    && s.generator.is_none()
-                    && s.media == c.media().unwrap_or_default()
-            })
+            .filter(|s| s.compound.is_none() && s.generator.is_none() && s.media == c.media())
             .find_map(|s| s.parts)
             .map(|x| match part {
                 MarkPart::Video => x.video,

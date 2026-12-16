@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use vidcut_commands::{Envelope, Response, TimecodeDisplay, ViewerFrame, ViewerMode};
 use vidcut_core::editor::Env;
 use vidcut_project::lru::Lru;
-use vidcut_project::model::{Format, Marks};
+use vidcut_project::model::{Format, Marks, MediaId};
 use vidcut_project::sources::Sources;
 use vidcut_project::threads::Work;
 use vidcut_project::{Error, Project, Result, fingerprint};
@@ -464,10 +464,17 @@ pub(super) fn nested_timeline_marks(
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(super) enum Shown {
+    Media(MediaId),
+    Compound(String),
+    Timeline(String),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum SourceContent {
-    Clip(String),
-    TimelineClip(String),
+    Clip(MediaId),
+    TimelineClip(MediaId),
     TimelineNestedClip(String),
     Tape,
     Multi(String),

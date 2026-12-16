@@ -1,5 +1,6 @@
 use serde::Deserialize;
 use serde_json::json;
+use vidcut_project::model::MediaId;
 
 use crate::test_support::{Fixture, row};
 use vidcut_project::error::ErrorCode;
@@ -606,9 +607,9 @@ fn tape_marks_on_one_clip_mirror_source_marks() {
     let p = f.editor.project();
     assert_eq!(p.tape_marks.mark_in, Some(50));
     assert_eq!(p.tape_marks.mark_out, Some(100));
-    let m1 = p.media("m1").unwrap().marks.clone();
+    let m1 = p.media(MediaId::new(1)).unwrap().marks.clone();
     assert_eq!((m1.mark_in, m1.mark_out), (Some(50), Some(100)));
-    assert!(p.media("m2").unwrap().marks.is_empty());
+    assert!(p.media(MediaId::new(2)).unwrap().marks.is_empty());
 }
 
 #[test]
@@ -621,7 +622,7 @@ fn tape_marks_clear() {
     f.ok(req("tape.marks.clear", json!({"media": "m1"})));
     let p = f.editor.project();
     assert!(p.tape_marks.is_empty());
-    assert!(p.media("m1").unwrap().marks.is_empty());
+    assert!(p.media(MediaId::new(1)).unwrap().marks.is_empty());
 
     f.ok(req(
         "tape.marks.set",
@@ -700,8 +701,8 @@ fn a_tape_span_fills_the_timeline_marks() {
         let c = p.clip(&p.open_sheet(), id).unwrap();
         (c.media(), c.start, c.duration, c.source_in)
     };
-    assert_eq!(placed(ClipId::new(7)), ("m1".into(), 10, 50, 200));
-    assert_eq!(placed(ClipId::new(8)), ("m2".into(), 60, 20, 0));
+    assert_eq!(placed(ClipId::new(7)), (Some(MediaId::new(1)), 10, 50, 200));
+    assert_eq!(placed(ClipId::new(8)), (Some(MediaId::new(2)), 60, 20, 0));
 }
 
 #[test]

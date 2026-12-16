@@ -158,7 +158,7 @@ pub trait Edits {
         &self,
         p: &'a Project,
         bin: &str,
-        selected: &[String],
+        selected: &[vidcut_project::model::MediaId],
     ) -> Result<SyncOpen<'a>>;
     fn copied_range(
         &self,

@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use vidcut_project::model::MediaId;
 use vidcut_project::model::{ClipId, MarkPart, MarkerId, StillId, SubtitleStyle, SyncGroupId};
 use vidcut_project::patch::given;
 use vidcut_project::preferences::IndexColumn;
@@ -42,7 +43,7 @@ pub enum TimelineCommand {
     /// named twice counts once.
     #[serde(rename = "multicam.layout")]
     MulticamLayout {
-        media: OneOrMany<String>,
+        media: OneOrMany<MediaId>,
         /// `timecode`, `in`, `out`, `sound` or `marker`. By In, Out and marker,
         /// one file lines up each row, and the other files of the row keep
         /// their distance by timecode. By In, it is the earliest file, and its
@@ -83,7 +84,7 @@ pub enum TimelineCommand {
     /// other file. Such a file stays in the group, at the group's start.
     #[serde(rename = "multicam.create")]
     MulticamCreate {
-        media: OneOrMany<String>,
+        media: OneOrMany<MediaId>,
         /// `timecode`, `in`, `out`, `sound` or `marker`, as in
         /// `multicam.layout`.
         #[serde(default)]
@@ -112,7 +113,7 @@ pub enum TimelineCommand {
     /// match no other file, if any. Such a file stays at the clip's start.
     #[serde(rename = "multicam.clip")]
     MulticamClip {
-        media: OneOrMany<String>,
+        media: OneOrMany<MediaId>,
         /// `timecode`, `in`, `out`, `sound` or `marker`, as in
         /// `multicam.layout`.
         #[serde(default)]
@@ -245,7 +246,7 @@ pub enum TimelineCommand {
     #[serde(rename = "multicam.place")]
     MulticamPlace {
         group: SyncGroupId,
-        media: String,
+        media: MediaId,
         /// The new place of its first visible frame, in real time: `at` plus
         /// `hidden` as `multicam.list` gives them. A place before the group's
         /// start is the group's start.
@@ -292,7 +293,7 @@ pub enum TimelineCommand {
     /// refuses a file with no frame at `at`.
     #[serde(rename = "multicam.pick")]
     MulticamPick {
-        media: String,
+        media: MediaId,
         /// Default: the playhead. It can pass the timeline's end.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<TimeSpec>,
@@ -308,14 +309,14 @@ pub enum TimelineCommand {
         #[serde(default)]
         out: Option<TimeSpec>,
         /// Media ids in the current tape order.
-        order: Vec<String>,
+        order: Vec<MediaId>,
     },
     /// Clear Source Tape marks (Alt+X in Source Tape). With `media`, also
     /// clear that clip's source marks when the span does not cross clips.
     #[serde(rename = "tape.marks.clear")]
     TapeMarksClear {
         #[serde(default)]
-        media: Option<String>,
+        media: Option<MediaId>,
     },
     /// Tracks with their clips and gaps (frames plus timecodes). A clip of a
     /// link group gives its `link` number, and a clip of a multicam clip its
@@ -670,7 +671,7 @@ pub enum TimelineCommand {
     MarksGet {
         /// Media id (`m1`).
         #[serde(default)]
-        media: Option<String>,
+        media: Option<MediaId>,
     },
     /// Set timeline marks; `out` is exclusive (the first frame after the range).
     /// Without `part`, the mark is for the video and the audio.
@@ -768,7 +769,7 @@ pub enum TimelineCommand {
     MarkersList {
         /// A pool item: its markers, at its source frames.
         #[serde(default)]
-        media: Option<String>,
+        media: Option<MediaId>,
         /// A timeline clip: its clip and source markers in its shown range.
         #[serde(default)]
         clip: Option<ClipId>,
@@ -799,7 +800,7 @@ pub enum TimelineCommand {
         /// A pool item: the marker goes on this source clip, and `at` is
         /// its source frame. Default: the timeline.
         #[serde(default)]
-        media: Option<String>,
+        media: Option<MediaId>,
         /// A timeline clip: the marker goes on this clip, and `at` is its
         /// frame on the timeline (within the clip's range).
         #[serde(default)]
@@ -861,7 +862,7 @@ pub enum TimelineCommand {
         #[serde(default)]
         cues: Option<OneOrMany<CueRef>>,
         #[serde(default)]
-        media: Option<OneOrMany<String>>,
+        media: Option<OneOrMany<MediaId>>,
         /// The clips selected in the Thumbnail timeline of the Color and
         /// Deliver pages, in the order of the strip. The clip at the
         /// playhead is selected too, also when this list leaves it out.

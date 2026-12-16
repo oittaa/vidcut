@@ -57,7 +57,7 @@ pub mod vcas;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
-use vidcut_project::model::SheetId;
+use vidcut_project::model::{PoolItemId, SheetId};
 
 pub use close_up::close_up;
 pub use source_overwrite::{Placed, SourceLining, source_overwrite};
@@ -81,19 +81,19 @@ use vidcut_project::lookup;
 use vidcut_project::lookup::{
     AUDIO_TRACKS, CLIP_COLORS, ClipSpans, ISOLATION, MARKER_COLORS, UpscaleSet, VIDEO_TRACKS,
     audio_edit, audio_moved, audio_roll_room, check_source, clean_keywords, edit_pair, first_start,
-    gap_at, least_move, locate, main_index, mark_clip_span, mark_clip_span_on, merged,
+    gap_at, least_move, locate, main_index, mark_clip_span, mark_clip_span_on, media_of, merged,
     nearest_edit, sound_clips, track_colors, unlocked,
 };
 use vidcut_project::model::{
     AlphaMode, Clip, ClipAudio, ClipId, ClipSource, ColorSpace, Edge, Generator, MAIN, MarkPart,
-    Marker, MarkerId, Media, Project, Speed, Subclip, TrackClip, TrackFormat, TrackKind, TrackMut,
-    TrackView, Tracks, block_clip,
+    Marker, MarkerId, Media, MediaId, Project, Speed, Subclip, TrackClip, TrackFormat, TrackKind,
+    TrackMut, TrackView, Tracks, block_clip,
 };
 use vidcut_project::renumber::{Moved, Stretched};
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Source {
-    pub media: String,
+    pub media: Option<MediaId>,
     pub range: (i64, i64),
     pub phase: f64,
     pub video_only: bool,
@@ -316,9 +316,7 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
     if let Some(cid) = &src.compound {
         return compound_clip(p, src, cid);
     }
-    let media = p
-        .media(&src.media)
-        .ok_or_else(|| Error::not_found(format!("no media {}", src.media)))?;
+    let media = media_of(p, src.media)?;
     if media.subtitles.is_some() {
         return Err(Error::invalid(format!(
             "{} is a subtitle file: put its cues on a subtitle track (subtitles.import with media)",
@@ -355,6 +353,7 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
         )));
     }
     let sound = (audio && !video).then(|| lead_sound(media, src.lead_sound));
+    let file = media.id;
     let id = p.alloc_clip_id();
     let mut c = Clip {
         duration: b - a,
@@ -365,7 +364,7 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
         enabled: true,
         retime: vidcut_project::model::ClipRetime::Project,
         render_cache: vidcut_project::model::ClipCache::Auto,
-        ..Clip::new(id, ClipSource::Media(src.media.clone()))
+        ..Clip::new(id, ClipSource::Media(file))
     };
     grade_versions::for_new_clip(p, &mut c);
     Ok(c)
@@ -451,7 +450,7 @@ fn home(p: &mut Project, sheet_id: &SheetId, clips: &mut [Clip], src: &Source) -
                 ),
                 Some(k) => (k.name().to_string(), k.has_sound()),
                 None => (
-                    clip.media().unwrap_or_default().to_string(),
+                    clip.media().map(|m| m.to_string()).unwrap_or_default(),
                     !src.video_only && p.clip_media(clip).is_some_and(|m| !m.info.audio.is_empty()),
                 ),
             };
@@ -896,7 +895,7 @@ pub fn replace_clip(
     if last <= first {
         return Err(Error::invalid("the media has no frames for the range"));
     }
-    let left_out = (p.media(&src.media))
+    let left_out = (src.media.and_then(|id| p.media(id)))
         .map(|m| p.left_out_frames(m, src.phase))
         .unwrap_or_default();
     let kept: Vec<Source> = vidcut_project::model::uncovered(first, last, &left_out)
@@ -3275,7 +3274,7 @@ fn set_channel(p: &mut Project, sheet_id: &SheetId, ids: &[ClipId], n: u32) -> R
         let (stream, ch) = info.of_embedded(n).ok_or_else(|| {
             Error::invalid(format!(
                 "{} has no channel {n} (1..{})",
-                c.media().unwrap_or_default(),
+                c.media().map(|m| m.to_string()).unwrap_or_default(),
                 info.embedded_count()
             ))
         })?;
@@ -3547,10 +3546,8 @@ pub fn extend_to_media_end(
             .clip(sheet_id, id)
             .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
         if !c.is_generator() && !c.is_frozen() && p.source_range(c).is_none() {
-            return Err(Error::not_found(format!(
-                "no media {}",
-                c.media().unwrap_or_default()
-            )));
+            let id = c.media().map(|m| m.to_string()).unwrap_or_default();
+            return Err(Error::not_found(format!("no media {id}")));
         }
     }
     let room = |p: &Project, id: ClipId| -> Result<Option<Tail>> {
@@ -3558,7 +3555,10 @@ pub fn extend_to_media_end(
             return Ok(None);
         };
         let have = p.source_range(c).ok_or_else(|| {
-            Error::not_found(format!("no media {}", c.media().unwrap_or_default()))
+            Error::not_found(format!(
+                "no media {}",
+                c.media().map(|m| m.to_string()).unwrap_or_default()
+            ))
         })?;
         Ok(Some(Tail::new(p, sheet_id, id, c.room(true, have), 0)))
     };
@@ -3624,7 +3624,7 @@ pub(crate) fn check_clip_color(color: &str) -> Result<()> {
 
 pub fn leave_out(
     p: &mut Project,
-    media: &str,
+    media: MediaId,
     spans: &[(i64, i64)],
     back: bool,
 ) -> Result<Vec<(i64, i64)>> {
@@ -3660,7 +3660,7 @@ pub fn leave_out(
     Ok(merged)
 }
 
-pub fn set_media_color_space(p: &mut Project, ids: &[String], space: ColorSpace) -> Result<()> {
+pub fn set_media_color_space(p: &mut Project, ids: &[MediaId], space: ColorSpace) -> Result<()> {
     for id in ids {
         let m = p
             .media
@@ -3675,7 +3675,7 @@ pub fn set_media_color_space(p: &mut Project, ids: &[String], space: ColorSpace)
     Ok(())
 }
 
-pub fn set_media_input_lut(p: &mut Project, ids: &[String], lut: Option<PathBuf>) -> Result<()> {
+pub fn set_media_input_lut(p: &mut Project, ids: &[MediaId], lut: Option<PathBuf>) -> Result<()> {
     for id in ids {
         let m = p
             .media
@@ -3690,7 +3690,7 @@ pub fn set_media_input_lut(p: &mut Project, ids: &[String], lut: Option<PathBuf>
     Ok(())
 }
 
-pub fn set_media_alpha_mode(p: &mut Project, ids: &[String], mode: AlphaMode) -> Result<()> {
+pub fn set_media_alpha_mode(p: &mut Project, ids: &[MediaId], mode: AlphaMode) -> Result<()> {
     for id in ids {
         let m = p
             .media
@@ -3744,7 +3744,7 @@ pub fn smooth_retimes(p: &Project, sheet_id: &SheetId) -> Vec<vidcut_project::mo
     out
 }
 
-pub fn set_media_upscale(p: &mut Project, ids: &[String], set: UpscaleSet) -> Result<()> {
+pub fn set_media_upscale(p: &mut Project, ids: &[MediaId], set: UpscaleSet) -> Result<()> {
     for id in ids {
         let m = p
             .media
@@ -3762,7 +3762,7 @@ pub fn set_media_upscale(p: &mut Project, ids: &[String], set: UpscaleSet) -> Re
     Ok(())
 }
 
-pub fn set_media_color(p: &mut Project, ids: &[String], color: Option<String>) -> Result<()> {
+pub fn set_media_color(p: &mut Project, ids: &[MediaId], color: Option<String>) -> Result<()> {
     if let Some(c) = &color {
         check_clip_color(c)?;
     }
@@ -3802,16 +3802,16 @@ pub(super) fn check_flag(color: &str) -> Result<()> {
     }
 }
 
-fn flagged<'a>(p: &'a mut Project, id: &str) -> Result<&'a mut Media> {
+fn flagged(p: &mut Project, id: MediaId) -> Result<&mut Media> {
     (p.media.get_mut(id))
         .filter(|m| !m.removed)
         .ok_or_else(|| Error::not_found(format!("no media {id}")))
 }
 
-pub fn add_flag(p: &mut Project, ids: &[String], color: &str) -> Result<()> {
+pub fn add_flag(p: &mut Project, ids: &[MediaId], color: &str) -> Result<()> {
     check_flag(color)?;
     for id in ids {
-        let m = flagged(p, id)?;
+        let m = flagged(p, *id)?;
         if !m.flags.iter().any(|f| f == color) {
             m.flags.push(color.to_string());
             m.flags
@@ -3821,12 +3821,12 @@ pub fn add_flag(p: &mut Project, ids: &[String], color: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn clear_flags(p: &mut Project, ids: &[String], color: Option<&str>) -> Result<()> {
+pub fn clear_flags(p: &mut Project, ids: &[MediaId], color: Option<&str>) -> Result<()> {
     if let Some(c) = color {
         check_flag(c)?;
     }
     for id in ids {
-        flagged(p, id)?
+        flagged(p, *id)?
             .flags
             .retain(|f| color.is_some_and(|c| c != f));
     }
@@ -3936,7 +3936,7 @@ pub fn add_markers(
     Ok(ids)
 }
 
-pub fn add_source_marker(p: &mut Project, media: &str, k: NewMarker) -> Result<MarkerId> {
+pub fn add_source_marker(p: &mut Project, media: MediaId, k: NewMarker) -> Result<MarkerId> {
     let m = p
         .pooled(media)
         .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
@@ -4059,11 +4059,11 @@ pub fn remove_marker(p: &mut Project, sheet_id: &SheetId, id: MarkerId) -> Resul
 
 pub fn create_subclip(
     p: &mut Project,
-    media: &str,
+    media: MediaId,
     (a, b): (i64, i64),
     name: &str,
     bin: Option<&str>,
-) -> Result<String> {
+) -> Result<MediaId> {
     let m = p
         .pooled(media)
         .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
@@ -4085,24 +4085,24 @@ pub fn create_subclip(
         )));
     }
     let start = p.subclip_span(m).map_or(0, |s| s.0) + a;
-    let mut sub = Media {
-        id: String::new(),
+    let base = m.clone();
+    let id = p.alloc_media_id();
+    let sub = Media {
+        id,
         name: name.to_string(),
-        bin: bin.map_or_else(|| m.bin.clone(), str::to_string),
+        bin: bin.map_or_else(|| base.bin.clone(), str::to_string),
         marks: Default::default(),
         left_out: Vec::new(),
         markers: Vec::new(),
         subclip: Some(Subclip {
             start,
             end: start + b - a,
-            rate: m.rate(p.settings.fps),
+            rate: base.rate(p.settings.fps),
         }),
-        ..m.clone()
+        ..base
     };
-    sub.id = p.alloc_media_id();
-    let id = sub.id.clone();
     p.media.push(sub);
-    p.speakers.share(media, &id);
+    p.speakers.share(media, id);
     Ok(id)
 }
 
@@ -4128,7 +4128,7 @@ pub fn is_date(text: &str) -> bool {
     (1..=last).contains(&day)
 }
 
-fn clip_outside(tracks: &Tracks, media: &str, part: (f64, f64)) -> Option<ClipId> {
+fn clip_outside(tracks: &Tracks, media: MediaId, part: (f64, f64)) -> Option<ClipId> {
     for c in tracks.every_clip() {
         if c.media() == Some(media) {
             let (lo, hi) = c.shown();
@@ -4161,7 +4161,7 @@ fn shift_source(c: &mut Clip, (per, file_by): (vidcut_project::time::Rational, i
     }
 }
 
-fn shift_clips(tracks: &mut Tracks, media: &str, by: (vidcut_project::time::Rational, i64)) {
+fn shift_clips(tracks: &mut Tracks, media: MediaId, by: (vidcut_project::time::Rational, i64)) {
     tracks.each_clip(
         |c| c.media() == Some(media),
         |c| {
@@ -4175,7 +4175,7 @@ fn shift_clips(tracks: &mut Tracks, media: &str, by: (vidcut_project::time::Rati
 pub fn set_subclip_limits(
     p: &mut Project,
     sheet_id: &SheetId,
-    media: &str,
+    media: MediaId,
     (a, b): (i64, i64),
 ) -> Result<()> {
     let m = p
@@ -4279,7 +4279,7 @@ pub fn set_subclip_limits(
     Ok(())
 }
 
-pub fn use_full_extents(p: &mut Project, sheet_id: &SheetId, media: &str) -> Result<()> {
+pub fn use_full_extents(p: &mut Project, sheet_id: &SheetId, media: MediaId) -> Result<()> {
     let m = p
         .pooled(media)
         .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
@@ -4289,7 +4289,7 @@ pub fn use_full_extents(p: &mut Project, sheet_id: &SheetId, media: &str) -> Res
 
 pub fn set_media_marks(
     p: &mut Project,
-    media: &str,
+    media: MediaId,
     part: Option<MarkPart>,
     mark_in: Option<Option<i64>>,
     mark_out: Option<Option<i64>>,
@@ -4297,7 +4297,8 @@ pub fn set_media_marks(
     let m = p
         .pooled(media)
         .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
-    let marks = merged_marks(&m.marks, part, mark_in, mark_out, p.clip_limit(m), media)?;
+    let what = media.to_string();
+    let marks = merged_marks(&m.marks, part, mark_in, mark_out, p.clip_limit(m), &what)?;
     let m = p.media.get_mut(media).expect("found");
     m.marks = marks;
     Ok(())
@@ -4344,7 +4345,7 @@ fn mirrored_piece(
 }
 
 fn clip_span(p: &Project, piece: &vidcut_project::tape::SpanPiece) -> (i64, i64) {
-    match p.media(&piece.media) {
+    match p.media(piece.media) {
         Some(m) => p.clip_span(m, piece.range),
         None => piece.range,
     }
@@ -4359,7 +4360,7 @@ fn clear_owned_mirror(
         return;
     };
     let (a, b) = clip_span(p, &piece);
-    let Some(m) = p.media.get_mut(&piece.media) else {
+    let Some(m) = p.media.get_mut(piece.media) else {
         return;
     };
     if marks.mark_in.is_some() && m.marks.mark_in == Some(a) {
@@ -4381,7 +4382,7 @@ fn write_mirror(
     let (a, b) = clip_span(p, &piece);
     set_media_marks(
         p,
-        &piece.media,
+        piece.media,
         None,
         marks.mark_in.map(|_| Some(a)),
         marks.mark_out.map(|_| Some(b)),
@@ -4392,7 +4393,7 @@ pub fn set_tape_marks(
     p: &mut Project,
     new_in: Option<i64>,
     new_out: Option<i64>,
-    order: &[String],
+    order: &[MediaId],
     entries: &[vidcut_project::tape::TapeEntry],
 ) -> Result<()> {
     let tape_end = entries.last().map(|e| e.start + e.frames).unwrap_or(0);
@@ -4438,7 +4439,7 @@ pub fn set_tape_marks(
     Ok(())
 }
 
-pub fn clear_tape_marks(p: &mut Project, media: Option<&str>) -> Result<()> {
+pub fn clear_tape_marks(p: &mut Project, media: Option<MediaId>) -> Result<()> {
     let previous = std::mem::take(&mut p.tape_marks);
     let crossed = if previous.order.is_empty() {
         false
@@ -4843,17 +4844,22 @@ pub fn rename_bin(p: &mut Project, path: &str, to: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn move_media(p: &mut Project, ids: &[String], bin: &str) -> Result<()> {
+pub fn move_media(p: &mut Project, ids: &[PoolItemId], bin: &str) -> Result<()> {
     if !has_bin(p, bin) {
         return Err(Error::not_found(format!(
             "no bin {bin:?}; add it with bins.add"
         )));
     }
-    let moving: HashSet<&String> = ids.iter().collect();
+    let media = |id: &PoolItemId| match id {
+        PoolItemId::Media(m) => Some(*m),
+        PoolItemId::Timeline(_) => None,
+    };
+    let moving: HashSet<MediaId> = ids.iter().filter_map(media).collect();
     for id in ids {
-        if let Some(m) = p.media.get_mut(id).filter(|m| !m.removed) {
-            match m.matte.as_ref().and_then(|x| x.of.as_ref()) {
-                Some(of) if moving.contains(of) => {}
+        let file = media(id).and_then(|m| p.media.get_mut(m));
+        if let Some(m) = file.filter(|m| !m.removed) {
+            match m.matte.as_ref().and_then(|x| x.of) {
+                Some(of) if moving.contains(&of) => {}
                 Some(of) => {
                     return Err(Error::invalid(format!(
                         "{id} is a clip matte of {of}: it moves with {of}"
@@ -4861,7 +4867,9 @@ pub fn move_media(p: &mut Project, ids: &[String], bin: &str) -> Result<()> {
                 }
                 None => m.bin = bin.to_string(),
             }
-        } else if let Some(t) = p.timelines.iter_mut().find(|t| &t.id == id) {
+        } else if let PoolItemId::Timeline(name) = id
+            && let Some(t) = p.timelines.iter_mut().find(|t| &t.id == name)
+        {
             t.bin = bin.to_string();
         } else {
             return Err(Error::not_found(format!("no media or timeline {id}")));

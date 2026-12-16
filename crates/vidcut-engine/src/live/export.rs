@@ -12,7 +12,7 @@ use vidcut_commands::{
 };
 use vidcut_core::editor::{Env, resolve_clip};
 use vidcut_project::export::ExportParams;
-use vidcut_project::model::{ClipId, RenderJobId, RenderStatus};
+use vidcut_project::model::{ClipId, MediaId, RenderJobId, RenderStatus};
 use vidcut_project::sources::Sources;
 use vidcut_project::speech::Detect;
 use vidcut_project::threads::Work;
@@ -53,7 +53,7 @@ impl Live {
 
     pub(super) fn ai_missing(
         &self,
-        media: &[String],
+        media: &[MediaId],
         on: Option<bool>,
         upscaler: Option<vidcut_project::model::MediaUpscaler>,
     ) -> Vec<vidcut_project::model::Upscaler> {
@@ -1518,15 +1518,17 @@ impl Live {
         let Ok(response) = result else {
             return;
         };
-        let added = match job.method.as_str() {
+        let added: Option<Vec<MediaId>> = match job.method.as_str() {
             _ if job.dry_run => return,
-            "media.add" | "media.add_folder" | "timeline.import" | "apply" => {
-                Some(&response.changes.created)
-            }
+            "media.add" | "media.add_folder" | "timeline.import" | "apply" => Some(
+                (response.changes.created.iter())
+                    .filter_map(|id| id.parse().ok())
+                    .collect(),
+            ),
             "project.set" if job.params["use_proxies"] == json!(true) => None,
             _ => return,
         };
-        self.make_proxies(added.map(Vec::as_slice));
+        self.make_proxies(added.as_deref());
     }
 
     pub(super) fn proxy_folder(&self) -> PathBuf {
@@ -1536,7 +1538,7 @@ impl Live {
             .unwrap_or_default()
     }
 
-    pub(super) fn make_proxies(&self, only: Option<&[String]>) {
+    pub(super) fn make_proxies(&self, only: Option<&[MediaId]>) {
         let Some(open) = &self.project else {
             return;
         };
@@ -1549,14 +1551,14 @@ impl Live {
             _ => return,
         };
         let busy = self.proxies_encoding(p);
-        let ids: Vec<&str> = p
+        let ids: Vec<MediaId> = p
             .pool_media()
             .filter(|m| only.is_none_or(|a| a.contains(&m.id)))
             .filter(|m| {
                 let made = m.fresh_proxy().is_some() && !self.lost_proxies.contains_key(&m.id);
                 rules.wants(m) && !made && !busy.contains(&m.id)
             })
-            .map(|m| m.id.as_str())
+            .map(|m| m.id)
             .collect();
         if ids.is_empty() {
             return;
@@ -1573,7 +1575,7 @@ impl Live {
         }
     }
 
-    pub(super) fn proxies_encoding(&self, p: &Project) -> HashSet<String> {
+    pub(super) fn proxies_encoding(&self, p: &Project) -> HashSet<MediaId> {
         let mut ids = HashSet::new();
         for j in self
             .jobs
@@ -1582,12 +1584,15 @@ impl Live {
         {
             match &j.params["media"] {
                 Value::String(id) => {
-                    ids.insert(id.clone());
+                    ids.extend(id.parse::<MediaId>());
                 }
                 Value::Array(list) => {
-                    ids.extend(list.iter().filter_map(|v| v.as_str().map(String::from)));
+                    ids.extend(
+                        list.iter()
+                            .filter_map(|v| v.as_str()?.parse::<MediaId>().ok()),
+                    );
                 }
-                _ => ids.extend(p.media.iter().map(|m| m.id.clone())),
+                _ => ids.extend(p.media.iter().map(|m| m.id)),
             }
         }
         ids

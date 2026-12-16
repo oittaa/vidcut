@@ -9,8 +9,8 @@ use eframe::egui::{
 };
 use vidcut_commands::ClipView;
 use vidcut_project::model::{
-    Clip, ClipId, ClipNo, Clips, Marker, Media, MediaPool, Order, Project, RowNo, TrackKind,
-    TrackView, Transition, Transitions,
+    Clip, ClipId, ClipNo, Clips, Marker, Media, MediaId, MediaPool, Order, Project, RowNo,
+    TrackKind, TrackView, Transition, Transitions,
 };
 use vidcut_project::render_cache::Part;
 use vidcut_project::shared::SharedVec;
@@ -70,8 +70,8 @@ impl Default for Wave {
 
 pub(super) struct Assets<'a> {
     pub(super) tiles: Option<&'a dyn Strips>,
-    pub(super) missing: &'a HashSet<String>,
-    pub(super) transcribed: &'a HashSet<String>,
+    pub(super) missing: &'a HashSet<MediaId>,
+    pub(super) transcribed: &'a HashSet<MediaId>,
     pub(super) pool: &'a MediaPool,
     pub(super) titles: &'a Thumbs,
     pub(super) sheet: &'a str,
@@ -81,7 +81,7 @@ pub(super) struct Assets<'a> {
     pub(super) pointer: Option<Pos2>,
     pub(super) fading: Option<ClipId>,
     pub(super) elastic_view: Option<ClipId>,
-    pub(super) hovered_media: Option<&'a str>,
+    pub(super) hovered_media: Option<MediaId>,
 }
 
 impl Assets<'_> {
@@ -833,7 +833,7 @@ impl<'a> Drawn<'a> {
             }
             _ => filmstrip(pen, own, inner, scale, p, c, assets),
         }
-        let media = assets.pool.get(c.media().unwrap_or_default());
+        let media = c.media().and_then(|m| assets.pool.get(m));
         if let Some(tint) = c.shown_color(media).and_then(theme::clip_color) {
             let round = f32::from(theme::clip_corners().nw);
             pen.fill(own, parted(x.video), round, tint.gamma_multiply(0.35));
@@ -922,7 +922,7 @@ struct Strip<'a> {
 
 impl<'a> Strip<'a> {
     fn of(ppp: f32, rect: Rect, c: &Clip, assets: &Assets<'a>) -> Option<Self> {
-        let media = assets.pool.get(c.media().unwrap_or_default())?;
+        let media = c.media().and_then(|m| assets.pool.get(m))?;
         let aspect = media.aspect().unwrap_or(16.0 / 9.0);
         let height = tiles::tile_height(rect.height() * ppp);
         Some(Self {
@@ -933,28 +933,20 @@ impl<'a> Strip<'a> {
         })
     }
 
-    fn picture(
-        &self,
-        p: &Project,
-        c: &Clip,
-        assets: &Assets,
-        frame: i64,
-        span: i64,
-    ) -> Option<Picture> {
+    fn picture(&self, p: &Project, assets: &Assets, frame: i64, span: i64) -> Option<Picture> {
         let (tiles, height) = (assets.tiles?, self.height);
-        tiles
-            .held(c.media().unwrap_or_default(), height, frame)
-            .or_else(|| {
-                let key = TileKey {
-                    of: Tiled::Media(c.media().unwrap_or_default().to_string()),
-                    frame,
-                    height,
-                };
-                tiles
-                    .want(p, self.media, &key, self.width)
-                    .or_else(|| tiles.nearest(c.media().unwrap_or_default(), height, frame, span))
-                    .or_else(|| tiles.nearest_any_height(c.media().unwrap_or_default(), frame))
-            })
+        let media = self.media.id;
+        tiles.held(media, height, frame).or_else(|| {
+            let key = TileKey {
+                of: Tiled::Media(media),
+                frame,
+                height,
+            };
+            tiles
+                .want(p, self.media, &key, self.width)
+                .or_else(|| tiles.nearest(media, height, frame, span))
+                .or_else(|| tiles.nearest_any_height(media, frame))
+        })
     }
 }
 
@@ -970,7 +962,7 @@ fn thumbnails(pen: &mut Pen<'_>, own: Rect, rect: Rect, p: &Project, c: &Clip, a
             continue;
         }
         let frame = tiles::tile_frame(c.source_in, &pace, edge, c.duration);
-        if let Some(picture) = s.picture(p, c, assets, frame, 1) {
+        if let Some(picture) = s.picture(p, assets, frame, 1) {
             let tile = Rect::from_min_size(pos2(x, rect.top()), vec2(s.tile_w, rect.height()));
             pen.picture(own, tile, &picture, Color32::from_white_alpha(225));
         }
@@ -987,7 +979,7 @@ fn color_strip(
     assets: &Assets,
 ) {
     if let Some(tiles) = assets.tiles
-        && let Some(media) = assets.pool.get(c.media().unwrap_or_default())
+        && let Some(media) = c.media().and_then(|m| assets.pool.get(m))
         && let Some(strip) = tiles.color_strip(p, media)
     {
         let clip_rect = own.intersect(rect);
@@ -1064,7 +1056,7 @@ fn filmstrip(
             scale.frame(x) - c.start as f64
         };
         let frame = tiles::tile_frame(c.source_in, &pace, edge, c.duration);
-        if let Some(picture) = s.picture(p, c, assets, frame, span) {
+        if let Some(picture) = s.picture(p, assets, frame, span) {
             let tile = Rect::from_min_size(pos2(x, rect.top()), vec2(tile_w, rect.height()));
             pen.picture(own, tile, &picture, Color32::from_white_alpha(225));
         }

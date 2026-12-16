@@ -57,7 +57,9 @@ mod suite {
     fn clip(id: u64, start: i64, duration: i64, sound: bool) -> Clip {
         Clip {
             id: ClipId::new(id),
-            source: vidcut_project::model::ClipSource::Media("m1".into()),
+            source: vidcut_project::model::ClipSource::Media(vidcut_project::model::MediaId::new(
+                1,
+            )),
             start,
             duration,
             source_in: 0,

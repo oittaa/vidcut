@@ -128,7 +128,7 @@ pub(super) fn try_edit(
                 at,
                 source_at,
             }) => {
-                if src.media.is_empty()
+                if src.media.is_none()
                     || src.tape
                     || src.compound.is_some()
                     || src.generator.is_some()
@@ -147,7 +147,7 @@ pub(super) fn try_edit(
                 let fixed = !env.create_tracks_on_edit();
                 let mut s = source_rows(p, sheet_id, src, fixed, source(p, sheet_id, src)?)?;
                 s.parts = None;
-                let media = p.pooled(&src.media).expect("source finds it");
+                let media = (src.media.and_then(|id| p.pooled(id))).expect("source finds it");
                 let whole = (0, p.clip_frames(media));
                 let frame = media_context(p, media, None).resolve(source_at)?;
                 if !(whole.0..whole.1).contains(&frame) {
@@ -270,7 +270,7 @@ pub(super) fn try_edit(
                         .map(|s| (s, None))
                         .collect()
                 } else {
-                    let own = match p.pooled(&src.media) {
+                    let own = match src.media.and_then(|id| p.pooled(id)) {
                         Some(m) if src.generator.is_none() && !src.adjustment => {
                             Some(marked(p, m, src)?)
                         }
@@ -283,7 +283,7 @@ pub(super) fn try_edit(
                 for (s, own) in &sources {
                     let marks = match s.compound.as_deref().and_then(|id| p.source_compound(id)) {
                         Some(k) => Some(k.contents().marks),
-                        None => p.media(&s.media).map(|m| &m.marks),
+                        None => s.media.and_then(|id| p.media(id)).map(|m| &m.marks),
                     };
                     let marked =
                         src.tape || src.range.is_some() || marks.is_some_and(|m| !m.is_empty());

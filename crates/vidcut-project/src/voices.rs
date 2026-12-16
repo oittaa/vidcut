@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
-use crate::model::Speakers;
+use crate::model::{MediaId, Speakers};
 use crate::speakers;
 use crate::transcript::Said;
 
@@ -482,7 +482,7 @@ fn subtract_spans(span: (f64, f64), cut: &[(f64, f64)]) -> Vec<(f64, f64)> {
 
 #[derive(Debug, Clone)]
 pub struct ClipVoice {
-    pub media: String,
+    pub media: MediaId,
     pub stream: u32,
     pub speaker: u32,
     pub run: String,
@@ -491,7 +491,7 @@ pub struct ClipVoice {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VoiceMatch {
-    pub media: String,
+    pub media: MediaId,
     pub stream: u32,
     pub speaker: u32,
     pub old_person: String,
@@ -531,30 +531,27 @@ impl Default for MatchConfig {
 pub fn match_speakers(
     project_speakers: &mut Speakers,
     clips: &[ClipVoice],
-    target_media: Option<&BTreeSet<String>>,
+    target_media: Option<&BTreeSet<MediaId>>,
     library: &Library,
     config: MatchConfig,
 ) -> MatchReport {
-    let mut by_clip: BTreeMap<(String, u32), Vec<&ClipVoice>> = BTreeMap::new();
+    let mut by_clip: BTreeMap<(MediaId, u32), Vec<&ClipVoice>> = BTreeMap::new();
     for cv in clips {
-        by_clip
-            .entry((cv.media.clone(), cv.stream))
-            .or_default()
-            .push(cv);
+        by_clip.entry((cv.media, cv.stream)).or_default().push(cv);
     }
     for list in by_clip.values_mut() {
         list.sort_by_key(|v| v.speaker);
     }
-    let is_target = |media: &str| target_media.is_none_or(|t| t.contains(media));
+    let is_target = |media: MediaId| target_media.is_none_or(|t| t.contains(&media));
     let mut people_sigs: BTreeMap<String, Vec<(f64, Vec<f32>)>> = BTreeMap::new();
     let mut report = MatchReport::default();
 
     for ((media, stream), list) in &by_clip {
-        if is_target(media) {
+        if is_target(*media) {
             continue;
         }
         for cv in list {
-            let key = speakers::voice(media, *stream, cv.speaker);
+            let key = speakers::voice(*media, *stream, cv.speaker);
             let person = project_speakers
                 .links
                 .get(&key)
@@ -574,12 +571,12 @@ pub fn match_speakers(
         .collect();
 
     for ((media, stream), list) in &by_clip {
-        if !is_target(media) {
+        if !is_target(*media) {
             continue;
         }
         let mut prev_person: BTreeMap<String, String> = BTreeMap::new();
         for cv in list {
-            let key = speakers::voice(media, *stream, cv.speaker);
+            let key = speakers::voice(*media, *stream, cv.speaker);
             let prior = project_speakers
                 .links
                 .get(&key)
@@ -589,14 +586,14 @@ pub fn match_speakers(
         }
         if config.replace {
             for cv in list {
-                let key = speakers::voice(media, *stream, cv.speaker);
+                let key = speakers::voice(*media, *stream, cv.speaker);
                 project_speakers.links.remove(&key);
             }
         }
         let mut taken: BTreeSet<String> = BTreeSet::new();
         let mut pending: Vec<&ClipVoice> = Vec::new();
         for cv in list {
-            let key = speakers::voice(media, *stream, cv.speaker);
+            let key = speakers::voice(*media, *stream, cv.speaker);
             if let Some(existing) = project_speakers.links.get(&key) {
                 taken.insert(existing.clone());
             } else {
@@ -631,7 +628,7 @@ pub fn match_speakers(
                 for (r, c, score) in matched {
                     let cv = pending[r];
                     let (kv, _, ref person) = candidates[c];
-                    let voice_key = speakers::voice(media, *stream, cv.speaker);
+                    let voice_key = speakers::voice(*media, *stream, cv.speaker);
                     let old_person = prev_person
                         .get(&voice_key)
                         .cloned()
@@ -655,7 +652,7 @@ pub fn match_speakers(
                         report.relinked.push((old_person.clone(), person.clone()));
                     }
                     report.known.push(VoiceMatch {
-                        media: media.clone(),
+                        media: *media,
                         stream: *stream,
                         speaker: cv.speaker,
                         old_person,
@@ -697,7 +694,7 @@ pub fn match_speakers(
                 for (r, c, score) in matched {
                     let cv = pending[r];
                     let (ref person, _) = candidates[c];
-                    let voice_key = speakers::voice(media, *stream, cv.speaker);
+                    let voice_key = speakers::voice(*media, *stream, cv.speaker);
                     let old_person = prev_person
                         .get(&voice_key)
                         .cloned()
@@ -716,7 +713,7 @@ pub fn match_speakers(
                         report.relinked.push((old_person.clone(), person.clone()));
                     }
                     report.matched.push(VoiceMatch {
-                        media: media.clone(),
+                        media: *media,
                         stream: *stream,
                         speaker: cv.speaker,
                         old_person,
@@ -730,7 +727,7 @@ pub fn match_speakers(
         }
 
         for cv in list {
-            let key = speakers::voice(media, *stream, cv.speaker);
+            let key = speakers::voice(*media, *stream, cv.speaker);
             let person = project_speakers
                 .links
                 .get(&key)
@@ -823,28 +820,28 @@ mod tests {
 
         let clips = vec![
             ClipVoice {
-                media: "m1".into(),
+                media: MediaId::new(1),
                 stream: 0,
                 speaker: 1,
                 run: "r1".into(),
                 signature: sig([0.99, 0.10, 0.0, 0.0], 4.0),
             },
             ClipVoice {
-                media: "m1".into(),
+                media: MediaId::new(1),
                 stream: 0,
                 speaker: 2,
                 run: "r1".into(),
                 signature: sig([0.0, 1.0, 0.0, 0.0], 4.0),
             },
             ClipVoice {
-                media: "m2".into(),
+                media: MediaId::new(2),
                 stream: 0,
                 speaker: 1,
                 run: "r2".into(),
                 signature: sig([0.05, 0.99, 0.0, 0.0], 4.0),
             },
             ClipVoice {
-                media: "m2".into(),
+                media: MediaId::new(2),
                 stream: 0,
                 speaker: 2,
                 run: "r2".into(),
@@ -922,21 +919,21 @@ mod tests {
         .unwrap();
         let clips = vec![
             ClipVoice {
-                media: "m1".into(),
+                media: MediaId::new(1),
                 stream: 0,
                 speaker: 1,
                 run: "shared".into(),
                 signature: sig([1.0, 0.0, 0.0, 0.0], 4.0),
             },
             ClipVoice {
-                media: "m1".into(),
+                media: MediaId::new(1),
                 stream: 0,
                 speaker: 2,
                 run: "shared".into(),
                 signature: sig([0.0, 1.0, 0.0, 0.0], 4.0),
             },
             ClipVoice {
-                media: "m2".into(),
+                media: MediaId::new(2),
                 stream: 0,
                 speaker: 2,
                 run: "shared".into(),

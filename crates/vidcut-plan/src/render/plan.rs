@@ -7,6 +7,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use vidcut_project::error::{Error, Result};
+use vidcut_project::model::MediaId;
 use vidcut_project::model::{
     ClipId, Grade, Hdr, MediaFile, Project, ProjectFont, ResizeFilter, TimelineColors,
     TimelineSpace, TrackFormat,
@@ -20,7 +21,7 @@ use super::audio::{
 use super::expand::{Within, expanded, grouped, offline};
 use super::follow::resolve_grade_follows;
 use super::sounds::MixParts;
-use super::video::{VideoPiece, found, origin_of};
+use super::video::{VideoPiece, file, origin_of};
 use super::video_plan::planned_video;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -154,7 +155,8 @@ pub(super) fn colors_in(p: &Project, video: &[VideoPiece]) -> TimelineSpace {
                 ..
             } if color_space.is_tagged() => {
                 camera_raw.as_ref().and_then(|r| r.hdr()).or_else(|| {
-                    p.media(media)
+                    media
+                        .and_then(|id| p.media(id))
                         .and_then(|m| m.info.video.as_ref())
                         .and_then(|v| v.hdr)
                 })
@@ -543,6 +545,6 @@ pub fn flatten_sound(p: &Project, sheet_id: &SheetId, a: i64, b: i64) -> Result<
     })
 }
 
-pub fn media_origin(p: &Project, media: &str) -> Result<(MediaFile, f64)> {
-    Ok(origin_of(found(p.media(media), media)?))
+pub fn media_origin(p: &Project, media: MediaId) -> Result<(MediaFile, f64)> {
+    Ok(origin_of(file(p, media)?))
 }

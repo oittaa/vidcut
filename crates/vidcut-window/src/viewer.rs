@@ -23,7 +23,7 @@ use serde_json::json;
 use vidcut_commands::{
     Page, TimecodeDisplay, ViewerFrame, ViewerFrameKey, ViewerMode, viewer_frame_after,
 };
-use vidcut_project::model::{ApplyKeys, MarkPart, Marks, Media, Project, TrackKind};
+use vidcut_project::model::{ApplyKeys, MarkPart, Marks, Media, MediaId, Project, TrackKind};
 use vidcut_project::shortcuts::{Action, Bindings};
 use vidcut_project::time::{Rational, parse_frame_number};
 
@@ -58,7 +58,7 @@ enum PasteWatch {
 enum Drag {
     Scrub(PlayerId),
     SourceMark {
-        media: String,
+        media: MediaId,
         is_in: bool,
         frame: i64,
         part: Option<MarkPart>,
@@ -68,7 +68,7 @@ enum Drag {
         frame: i64,
     },
     PreviewMark {
-        media: String,
+        media: MediaId,
         implied: Implied,
         frame: i64,
     },
@@ -194,7 +194,7 @@ fn paint_viewer_background(
 pub(super) struct GridCell {
     pub(crate) number: Option<usize>,
     pub(crate) label: Option<String>,
-    pub(crate) media: String,
+    pub(crate) media: Option<MediaId>,
     pub(crate) frame: Option<f64>,
     pub(crate) active: bool,
     pub(crate) outlined: bool,
@@ -255,7 +255,7 @@ pub(crate) struct TwoUpCell {
 
 enum MarkHandles {
     Clip {
-        media: String,
+        media: MediaId,
         base: i64,
         len: i64,
         per: Rational,
@@ -350,10 +350,10 @@ impl MarkHandles {
 fn offline_name(
     p: &Project,
     sheet_id: &SheetId,
-    missing: &HashSet<String>,
+    missing: &HashSet<MediaId>,
     mode: ViewerMode,
     position: i64,
-    source: Option<&str>,
+    source: Option<MediaId>,
 ) -> Option<(String, bool)> {
     let media = match mode {
         ViewerMode::Timeline => {
@@ -370,12 +370,12 @@ fn offline_name(
             if c.is_offline() {
                 return Some((c.name.clone().unwrap_or_default(), false));
             }
-            c.media().unwrap_or_default()
+            c.media()?
         }
         ViewerMode::SourceClip | ViewerMode::SourceTape | ViewerMode::MultiSource => source?,
     };
     p.media(media)
-        .filter(|m| m.removed || missing.contains(media))
+        .filter(|m| m.removed || missing.contains(&media))
         .map(|m| (m.name.clone(), m.removed && mode == ViewerMode::Timeline))
 }
 
@@ -558,7 +558,7 @@ impl Workspace {
                 | Header::Duration => 2,
             },
         };
-        let media = self.snap.source_at().map(|(media, _)| media.to_string());
+        let media = self.snap.source_at().map(|(media, _)| media);
         let own = (mode as u8, lit, media);
         let name = match idle {
             true => "idle-viewer-header",
@@ -853,10 +853,9 @@ impl Workspace {
             && let Some((media, _)) = self.snap.source_at()
             && let Some(press) = ui.input(|i| i.pointer.press_origin())
         {
-            let media = media.to_string();
-            let range = self.marked_range(&media);
+            let range = self.marked_range(media);
             self.timeline
-                .start_media_drag((&media, range), Vec::new(), 0, press);
+                .start_media_drag((media, range), Vec::new(), 0, press);
             if mode == ViewerMode::SourceClip {
                 self.timeline.drag_is_source_clip();
             }
@@ -1166,17 +1165,13 @@ impl Workspace {
             source.position,
             if source.playing { source.speed } else { 0.0 },
         );
-        let active = self
-            .snap
-            .source_media
-            .as_deref()
-            .and_then(|m| grid.camera_of(m));
+        let active = self.snap.source_media.and_then(|m| grid.camera_of(m));
         let cells: Vec<GridCell> = grid
             .shown(position)
             .map(|(i, camera, file)| GridCell {
                 number: Some(i + 1),
                 label: Some(camera.label.clone()),
-                media: file.media.clone(),
+                media: Some(file.media),
                 frame: Some((position - file.at) as f64),
                 active: active.is_some_and(|a| std::ptr::eq(a, camera)),
                 outlined: false,
@@ -1217,7 +1212,7 @@ impl Workspace {
         let file = number
             .and_then(|n| self.snap.source_grid.cameras.get(n))
             .and_then(|c| c.file_at(at))
-            .map(|f| f.media.clone());
+            .map(|f| f.media);
         if let Some(media) = file {
             self.send("viewer.set", json!({ "angle": media, "alone": true }));
         }
@@ -1258,7 +1253,7 @@ impl Workspace {
         for (i, (shown, picture)) in cells.iter().zip(pictures.iter().copied()).enumerate() {
             let painter = ui.painter_at(picture);
             painter.rect_filled(picture, CornerRadius::ZERO, Color32::BLACK);
-            let m = p.media(&shown.media);
+            let m = shown.media.and_then(|id| p.media(id));
             let offline = m.filter(|m| self.snap.missing.contains(&m.id));
             if offline.is_some() {
                 painter.rect_filled(picture, CornerRadius::ZERO, theme::colors().offline);
@@ -1640,10 +1635,10 @@ impl Workspace {
     }
 
     fn viewer_title(&self) -> String {
-        let name = |m: &str| {
+        let name = |m: MediaId| {
             self.project()
                 .and_then(|p| p.media(m))
-                .map_or(m.to_string(), |x| x.name.clone())
+                .map_or_else(|| m.to_string(), |x| x.name.clone())
         };
         match self.snap.viewer {
             ViewerMode::Timeline if self.sync_grid_on() => "Sync Bin".into(),
@@ -1739,8 +1734,8 @@ impl Workspace {
                 );
                 let name = self
                     .project()
-                    .and_then(|p| p.media(&e.media))
-                    .map_or(e.media.clone(), |m| m.name.clone());
+                    .and_then(|p| p.media(e.media))
+                    .map_or_else(|| e.media.to_string(), |m| m.name.clone());
                 let room = x(e.start + e.frames) - x0;
                 if room > 40.0 {
                     painter.text(
@@ -1757,7 +1752,7 @@ impl Workspace {
             ViewerMode::SourceTape => self.crossing_span(),
             _ => self.viewer_span(),
         };
-        let shown = self.snap.source_at().map(|(m, _)| m.to_string());
+        let shown = self.snap.source_at().map(|(m, _)| m);
         let mut handles = None;
         let mut preview = None;
         let mut opened = None;
@@ -1787,7 +1782,7 @@ impl Workspace {
                 xa: x(a),
                 xb: x(b),
             });
-        } else if let Some(media) = &shown
+        } else if let Some(media) = shown
             && let Some(p) = self.project_shared()
             && let Some(m) = p.media(media)
         {
@@ -1796,7 +1791,7 @@ impl Workspace {
                 self.snap
                     .tape
                     .iter()
-                    .find(|e| &e.media == media)
+                    .find(|e| e.media == media)
                     .map_or(0, |e| e.start)
             } else {
                 0
@@ -1816,7 +1811,7 @@ impl Workspace {
                     frame,
                     part: dp,
                 }) = &self.viewer.drag
-                    && dm == media
+                    && *dm == media
                     && dp.is_none_or(|d| d == part)
                 {
                     if *is_in {
@@ -1857,12 +1852,12 @@ impl Workspace {
                 self.mark_handles(&painter, rect, x(at(a)), x(at(b)));
             }
             preview = (self.preview_mark(&p, sheet_id))
-                .filter(|(pm, i)| pm == media && !i.on_timeline())
+                .filter(|(pm, i)| *pm == media && !i.on_timeline())
                 .map(|(_, i)| (i, x(at(i.frame()))));
             let drawn_at = match &self.viewer.drag {
                 Some(Drag::PreviewMark {
                     media: dm, frame, ..
-                }) if dm == media => Some(*frame),
+                }) if *dm == media => Some(*frame),
                 _ => preview.map(|(i, _)| i.frame()),
             };
             if let Some(f) = drawn_at {
@@ -1901,7 +1896,7 @@ impl Workspace {
                 }
             }
             handles = Some(MarkHandles::Clip {
-                media: media.clone(),
+                media,
                 base,
                 len,
                 per,
@@ -1935,7 +1930,7 @@ impl Workspace {
             self.viewer.drag = match (&handles, split, near_preview) {
                 (Some(MarkHandles::Clip { media, .. }), Some((part, is_in, frame)), _) => {
                     Some(Drag::SourceMark {
-                        media: media.clone(),
+                        media: *media,
                         is_in,
                         frame,
                         part: Some(part),
@@ -1943,7 +1938,7 @@ impl Workspace {
                 }
                 (Some(MarkHandles::Clip { media, .. }), None, Some(implied)) => {
                     Some(Drag::PreviewMark {
-                        media: media.clone(),
+                        media: *media,
                         implied,
                         frame: implied.frame(),
                     })
@@ -1957,7 +1952,7 @@ impl Workspace {
                             out_frame,
                             ..
                         } => Some(Drag::SourceMark {
-                            media: media.clone(),
+                            media: *media,
                             is_in,
                             frame: if is_in { *in_frame } else { *out_frame },
                             part: None,
@@ -2040,7 +2035,7 @@ impl Workspace {
                     frame,
                 }) => {
                     let set = self.project_shared().and_then(|p| {
-                        let m = p.media(&media)?;
+                        let m = p.media(media)?;
                         retimed(&p, sheet_id, m, &m.marks, implied.at(frame))
                     });
                     if let Some(set) = set.filter(|_| frame != implied.frame()) {
@@ -2069,7 +2064,7 @@ impl Workspace {
             self.seek(PlayerId::Source, frame_at(pos.x), false);
         }
         if self.snap.viewer == ViewerMode::SourceClip {
-            let source = self.snap.source_at().map(|(m, f)| (m.to_string(), f));
+            let source = self.snap.source_at();
             resp.context_menu(|ui| {
                 self.create_subclip_button(ui);
                 if let Some((media, frame)) = source {
@@ -2186,13 +2181,13 @@ impl Workspace {
             self.set_viewer_marks(json!({ key: value }));
             return;
         }
-        let Some(media) = self.snap.source_at().map(|(m, _)| m.to_string()) else {
+        let Some(media) = self.snap.source_at().map(|(m, _)| m) else {
             return;
         };
-        let len = self.clip_frames(&media);
+        let len = self.clip_frames(media);
         let marks = self
             .project()
-            .and_then(|p| p.media(&media).map(|m| m.marks.clone()))
+            .and_then(|p| p.media(media).map(|m| m.marks.clone()))
             .unwrap_or_default();
         let (inn, out) = jogged_mark(
             is_in,
@@ -2761,14 +2756,12 @@ impl Workspace {
             (None, Some((media, _))) => (
                 p.media(media).map(|m| m.marks.clone()).unwrap_or_default(),
                 self.clip_frames(media),
-                Some(media.to_string()),
+                Some(media),
             ),
             (None, None) => (p.marks(sheet_id).clone(), p.end(sheet_id), None),
         };
         let length = marks.mark_out.unwrap_or(end) - marks.mark_in.unwrap_or(0);
-        let file = media
-            .as_deref()
-            .or(self.snap.open_timeline_clip().map(|t| t.media.as_str()));
+        let file = media.or_else(|| self.snap.open_timeline_clip().and_then(|t| t.media));
         let current = match file.and_then(|m| p.media(m)) {
             Some(m) => p.clip_timecode(m, length),
             None => self.src_tc(length),

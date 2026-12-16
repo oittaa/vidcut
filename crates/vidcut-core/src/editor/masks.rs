@@ -164,8 +164,10 @@ pub(super) fn mask_input(
         fields.remove("id");
     }
     let media = p.clip_media(c).map(|m| {
-        let mut m = media_seen(m);
-        m.id = String::new();
+        let mut m = serde_json::to_value(media_seen(m)).unwrap_or_default();
+        if let Some(fields) = m.as_object_mut() {
+            fields.remove("id");
+        }
         m
     });
     let s = &p.settings;

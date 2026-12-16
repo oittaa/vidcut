@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use eframe::egui;
 use serde_json::{Value, json};
 use vidcut_project::folder::{FONT_TYPES, IMAGE_TYPES, MEDIA_TYPES, SUBTITLE_TYPES, is_image};
-use vidcut_project::model::{ImageSequence, Matte};
+use vidcut_project::model::{ImageSequence, Matte, MediaId};
 use vidcut_project::time::Rational;
 
 use crate::workspace::{Workspace, dim, escape_cancels};
@@ -241,7 +241,7 @@ impl Workspace {
         );
     }
 
-    pub(super) fn import_matte(&self, of: Option<String>) {
+    pub(super) fn import_matte(&self, of: Option<MediaId>) {
         if self.project().is_none() {
             return;
         }

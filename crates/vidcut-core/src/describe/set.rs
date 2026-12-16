@@ -1052,7 +1052,7 @@ impl Words<'_> {
             Some(pr) => self
                 .list("media")
                 .iter()
-                .filter_map(|id| pr.media(id))
+                .filter_map(|id| super::media_named(pr, id))
                 .collect(),
             None => Vec::new(),
         };
@@ -1392,5 +1392,5 @@ pub(super) fn source_media<'a>(
     let [id] = media else {
         return None;
     };
-    project?.media(id)
+    super::media_named(project?, id)
 }

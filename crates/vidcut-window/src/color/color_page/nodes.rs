@@ -665,16 +665,15 @@ impl Workspace {
                 grade_mattes::choices(p, &p.open_sheet(), *id)?
                     .all()
                     .nth(i)?
-                    .id
-                    .clone(),
+                    .id,
             )
         };
         let matte = match act {
             NodeAct::AddMatte(i) | NodeAct::SelectMatte(i) => match matte(i) {
-                Some(m) => m,
+                Some(m) => Some(m),
                 None => return,
             },
-            _ => String::new(),
+            _ => None,
         };
         match act {
             NodeAct::Add(add) => {

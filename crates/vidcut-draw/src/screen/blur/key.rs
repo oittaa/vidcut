@@ -3,8 +3,8 @@ use vidcut_project::grade::{
     Qualifying, key_blur_spread,
 };
 use vidcut_project::model::{
-    KeyOutput, MaskFinesse, MaskStroke, MatteTiming, MatteTransform, MorphMode, MorphShape,
-    QUALIFIER_CHROMA, QUALIFIER_LUM_MIDDLE, QUALIFIER_LUM_SCALE, QUALIFIER_LUMA,
+    KeyOutput, MaskFinesse, MaskStroke, MatteTiming, MatteTransform, MediaId, MorphMode,
+    MorphShape, QUALIFIER_CHROMA, QUALIFIER_LUM_MIDDLE, QUALIFIER_LUM_SCALE, QUALIFIER_LUMA,
     QUALIFIER_SAT_SCALE, Qualifier, QualifierMode,
 };
 use vidcut_project::window_key::{
@@ -40,7 +40,7 @@ const WINDOW_STARTS: u32 = 4;
 const WINDOW_ENDS: u32 = 8;
 
 pub(in super::super) struct MatteTexture {
-    pub(super) media: String,
+    pub(super) media: Option<MediaId>,
     pub(super) timing: MatteTiming,
     pub(super) alpha: bool,
     pub(super) size: (u32, u32),
@@ -69,7 +69,7 @@ impl MatteTexture {
         });
         let view = texture.create_view(&Default::default());
         Self {
-            media: String::new(),
+            media: None,
             timing: MatteTiming::default(),
             alpha: false,
             size,
@@ -916,13 +916,18 @@ fn spread_within_into(
 pub(super) fn matte_into(
     gpu: &Gpu,
     to: &Texture,
-    (media, timing, alpha, transform): (&str, MatteTiming, bool, Option<&MatteTransform>),
+    (media, timing, alpha, transform): (
+        Option<MediaId>,
+        MatteTiming,
+        bool,
+        Option<&MatteTransform>,
+    ),
     (mattes, spot): (&[MatteTexture], &Spot),
     encoder: &mut wgpu::CommandEncoder,
 ) {
     let found = mattes
         .iter()
-        .find(|t| t.media == media && t.timing == timing && t.alpha == alpha);
+        .find(|t| media.is_some() && t.media == media && t.timing == timing && t.alpha == alpha);
     let Some(m) = found else {
         drop(begin(encoder, &to.view, Some(wgpu::Color::TRANSPARENT)));
         return;

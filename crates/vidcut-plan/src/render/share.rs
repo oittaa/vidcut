@@ -54,10 +54,11 @@ pub fn shown_metas(
 mod tests {
     use super::*;
 
-    fn piece(media: &str, frames: i64) -> VideoPiece {
+    fn piece(media: u64, frames: i64) -> VideoPiece {
+        let media = vidcut_project::model::MediaId::new(media);
         VideoPiece::Source {
             pace: Default::default(),
-            media: media.into(),
+            media: Some(media),
             path: format!("/{media}.mov").into(),
             origin: 0.0,
             source_frame: 0,
@@ -81,20 +82,24 @@ mod tests {
     #[test]
     fn black_is_not_counted() {
         let video = [
-            piece("pq", 30),
+            piece(1, 30),
             VideoPiece::black(100),
-            piece("sdr", 20),
-            piece("deep", 10),
+            piece(2, 20),
+            piece(3, 10),
         ];
         let s = picture_share(&video, |p| match p {
-            VideoPiece::Source { media, .. } if media == "pq" => PictureKind {
-                hdr: Some(Hdr::Pq),
-                depth: 10,
-            },
-            VideoPiece::Source { media, .. } if media == "deep" => PictureKind {
-                hdr: None,
-                depth: 10,
-            },
+            VideoPiece::Source { media, .. } if media.is_some_and(|m| m.number() == 1) => {
+                PictureKind {
+                    hdr: Some(Hdr::Pq),
+                    depth: 10,
+                }
+            }
+            VideoPiece::Source { media, .. } if media.is_some_and(|m| m.number() == 3) => {
+                PictureKind {
+                    hdr: None,
+                    depth: 10,
+                }
+            }
             _ => PictureKind {
                 hdr: None,
                 depth: 8,
@@ -113,7 +118,7 @@ mod tests {
 
     #[test]
     fn black_frames_are_counted_beside_the_pieces() {
-        let video = [VideoPiece::black(10), piece("m0", 30), VideoPiece::black(5)];
+        let video = [VideoPiece::black(10), piece(1, 30), VideoPiece::black(5)];
         let shown = shown_metas(&video, |_| PieceMeta::default());
         assert_eq!(shown.parts, vec![(30, PieceMeta::default())]);
         assert_eq!(shown.black, 15);

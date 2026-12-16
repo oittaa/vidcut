@@ -1,6 +1,6 @@
 use std::ops::Range;
 use vidcut_project::lookup::multicam::{SourceGrid, camera_order};
-use vidcut_project::model::{SheetId, SyncGroupId};
+use vidcut_project::model::{MediaId, SheetId, SyncGroupId};
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -25,8 +25,8 @@ use vidcut_project::time::{format_timecode, rescale};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SoundPair {
-    pub a: String,
-    pub b: String,
+    pub a: MediaId,
+    pub b: MediaId,
     pub shift: f64,
     pub score: f32,
     pub matched: bool,
@@ -39,9 +39,9 @@ pub struct Layout {
     pub frames: i64,
     pub rows: Vec<GroupRow>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub dropped: Vec<String>,
+    pub dropped: Vec<MediaId>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub unmatched: Vec<String>,
+    pub unmatched: Vec<MediaId>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pairs: Vec<SoundPair>,
 }
@@ -127,7 +127,7 @@ fn start_timecode(p: &Project, start: i64) -> String {
 
 fn kept_clip(p: &Project, (m, _, part): &Placed<'_>, place: i64, start: i64) -> GroupClip {
     GroupClip {
-        media: m.id.clone(),
+        media: m.id,
         at: start,
         hidden: 0,
         head: part.start + start - place,
@@ -140,7 +140,7 @@ fn camera_row(
     placed: &[Placed<'_>],
     mut members: Vec<usize>,
     sync: AngleSync,
-    dropped: &mut Vec<String>,
+    dropped: &mut Vec<MediaId>,
 ) -> GroupRow {
     let time = |i: usize| match sync {
         AngleSync::Sound => placed[i].1,
@@ -164,7 +164,7 @@ fn camera_row(
         let end = place + placed[i].2.end - placed[i].2.start;
         let start = place.max(reach);
         if start >= end {
-            dropped.push(placed[i].0.id.clone());
+            dropped.push(placed[i].0.id);
             continue;
         }
         reach = end;
@@ -218,7 +218,11 @@ fn rows_with_no_name(
     rows
 }
 
-fn ruled_rows(p: &Project, placed: &[Placed<'_>], sync: AngleSync) -> (Vec<GroupRow>, Vec<String>) {
+fn ruled_rows(
+    p: &Project,
+    placed: &[Placed<'_>],
+    sync: AngleSync,
+) -> (Vec<GroupRow>, Vec<MediaId>) {
     let mut named: Vec<(&str, Vec<usize>)> = Vec::new();
     let mut unnamed = Vec::new();
     for (i, (m, ..)) in placed.iter().enumerate() {
@@ -251,7 +255,7 @@ fn whole_files<'a>(p: &Project, files: &[&'a Media]) -> Vec<Placed<'a>> {
 pub fn layout(
     p: &Project,
     env: &dyn Sources,
-    ids: &[String],
+    ids: &[MediaId],
     sync: AngleSync,
     full_extents: bool,
     listen: Listen,
@@ -260,7 +264,7 @@ pub fn layout(
         return Err(Error::usage("name the media of the angles"));
     }
     let mut placed: Vec<Placed<'_>> = Vec::with_capacity(ids.len());
-    for id in ids {
+    for &id in ids {
         let m = p
             .pooled(id)
             .ok_or_else(|| Error::not_found(format!("no media {id}")))?;
@@ -308,7 +312,7 @@ fn by_sound(
     env: &dyn Sources,
     placed: &mut [Placed<'_>],
     listen: Listen,
-) -> Result<(Vec<String>, Vec<SoundPair>)> {
+) -> Result<(Vec<MediaId>, Vec<SoundPair>)> {
     let n = placed.len();
     let mut found = Vec::new();
     for i in 0..n {
@@ -341,7 +345,7 @@ fn by_sound(
     for k in 0..n {
         if party[k] == k && party.iter().filter(|o| **o == k).count() == 1 {
             placed[k].1 = placed[k].2.start;
-            unmatched.push(placed[k].0.id.clone());
+            unmatched.push(placed[k].0.id);
         }
         if !party[..k].contains(&party[k]) && party.iter().filter(|o| **o == party[k]).count() > 1 {
             let who = party[k];
@@ -361,8 +365,8 @@ fn by_sound(
     let pairs = found
         .iter()
         .map(|(i, j, s)| SoundPair {
-            a: placed[*i].0.id.clone(),
-            b: placed[*j].0.id.clone(),
+            a: placed[*i].0.id,
+            b: placed[*j].0.id,
             shift: s.shift,
             score: s.score,
             matched: s.score >= SOUND_MATCH_SCORE,
@@ -371,7 +375,7 @@ fn by_sound(
     Ok((unmatched, pairs))
 }
 
-fn checked_clip(p: &Project, ids: &[String], c: &GroupClip) -> Result<()> {
+fn checked_clip(p: &Project, ids: &[MediaId], c: &GroupClip) -> Result<()> {
     if !ids.contains(&c.media) {
         return Err(Error::invalid(format!(
             "{} is not one of the files",
@@ -396,23 +400,23 @@ fn checked_clip(p: &Project, ids: &[String], c: &GroupClip) -> Result<()> {
     Ok(())
 }
 
-fn by_hand(p: &Project, ids: &[String], rows: &[GroupRow]) -> Result<Vec<GroupRow>> {
-    let mut seen: Vec<&str> = Vec::new();
+fn by_hand(p: &Project, ids: &[MediaId], rows: &[GroupRow]) -> Result<Vec<GroupRow>> {
+    let mut seen: Vec<MediaId> = Vec::new();
     for row in rows {
         if row.clips.is_empty() {
             return Err(Error::invalid("a row of a synced group needs a file"));
         }
         for c in &row.clips {
             checked_clip(p, ids, c)?;
-            if seen.contains(&c.media.as_str()) {
+            if seen.contains(&c.media) {
                 return Err(Error::invalid(format!("{} is named twice", c.media)));
             }
-            seen.push(&c.media);
+            seen.push(c.media);
         }
-        let mut spans: Vec<(i64, i64, &str)> = row
+        let mut spans: Vec<(i64, i64, MediaId)> = row
             .clips
             .iter()
-            .map(|c| (c.at + c.hidden, visible(p, c), c.media.as_str()))
+            .map(|c| (c.at + c.hidden, visible(p, c), c.media))
             .collect();
         spans.sort_unstable();
         if let Some(pair) = spans.windows(2).find(|s| s[0].0 + s[0].1 > s[1].0) {
@@ -439,13 +443,13 @@ pub struct NewGroup<'a> {
 
 pub struct Created<Id> {
     pub id: Id,
-    pub unmatched: Vec<String>,
+    pub unmatched: Vec<MediaId>,
 }
 
 pub fn create(
     p: &mut Project,
     env: &dyn Sources,
-    ids: &[String],
+    ids: &[MediaId],
     new: NewGroup<'_>,
 ) -> Result<Created<SyncGroupId>> {
     let NewGroup {
@@ -471,7 +475,11 @@ pub fn create(
             (lined_up.start, rows, lined_up.unmatched)
         }
     };
-    let dropped = ids.iter().filter(|id| !holds(&rows, id)).cloned().collect();
+    let dropped = ids
+        .iter()
+        .copied()
+        .filter(|&id| !holds(&rows, id))
+        .collect();
     let id = p.new_group_id();
     p.groups.push(SyncGroup {
         id,
@@ -558,7 +566,7 @@ fn angle_tracks(p: &mut Project, n: usize, row: &GroupRow, link: &mut u32) -> [T
     sound.name = Some(angle_name(n));
     let mut max_channels = 0u32;
     for c in &row.clips {
-        let Some(m) = p.media(&c.media).cloned() else {
+        let Some(m) = p.media(c.media).cloned() else {
             continue;
         };
         let embedded = m.info.embedded_count();
@@ -576,7 +584,7 @@ fn angle_tracks(p: &mut Project, n: usize, row: &GroupRow, link: &mut u32) -> [T
             let mut clip = vidcut_project::model::block_clip(
                 p.alloc_clip_id(),
                 span,
-                ClipSource::Media(c.media.clone()),
+                ClipSource::Media(c.media),
             );
             clip.source_in = c.head;
             clip.link = shared;
@@ -587,7 +595,7 @@ fn angle_tracks(p: &mut Project, n: usize, row: &GroupRow, link: &mut u32) -> [T
             let mut clip = vidcut_project::model::block_clip(
                 p.alloc_clip_id(),
                 span,
-                ClipSource::Media(c.media.clone()),
+                ClipSource::Media(c.media),
             );
             clip.source_in = c.head;
             clip.video = false;
@@ -729,7 +737,7 @@ pub fn audio_layout<'a>(p: &Project, k: impl Into<Played<'a>>) -> Vec<MulticamTr
 pub fn new_clip(
     p: &mut Project,
     env: &dyn Sources,
-    ids: &[String],
+    ids: &[MediaId],
     new: NewClip<'_>,
 ) -> Result<Created<String>> {
     if !has_bin(p, new.bin) {
@@ -917,15 +925,15 @@ pub fn switch(
     Ok(to.into_iter().map(|(id, _)| id).collect())
 }
 
-fn holds(rows: &[GroupRow], media: &str) -> bool {
+fn holds(rows: &[GroupRow], media: MediaId) -> bool {
     rows.iter().flat_map(|r| &r.clips).any(|c| c.media == media)
 }
 
 fn store_rows(g: &mut SyncGroup, rows: Vec<GroupRow>) {
-    let gone: Vec<String> = g
+    let gone: Vec<MediaId> = g
         .clips()
-        .filter(|c| !holds(&rows, &c.media))
-        .map(|c| c.media.clone())
+        .filter(|c| !holds(&rows, c.media))
+        .map(|c| c.media)
         .collect();
     g.dropped.extend(gone);
     g.rows = rows;
@@ -933,13 +941,13 @@ fn store_rows(g: &mut SyncGroup, rows: Vec<GroupRow>) {
 
 pub fn set_rows(p: &mut Project, id: SyncGroupId, rows: &[GroupRow]) -> Result<()> {
     let g = group_mut(p, id)?;
-    let ids: Vec<String> = g.clips().map(|c| c.media.clone()).collect();
+    let ids: Vec<MediaId> = g.clips().map(|c| c.media).collect();
     let placed = by_hand(p, &ids, rows)?;
     store_rows(group_mut(p, id)?, placed);
     Ok(())
 }
 
-pub fn place(p: &mut Project, id: SyncGroupId, media: &str, at: i64) -> Result<()> {
+pub fn place(p: &mut Project, id: SyncGroupId, media: MediaId, at: i64) -> Result<()> {
     let mut rows = group_mut(p, id)?.rows.clone();
     let row = rows
         .iter()
@@ -1003,7 +1011,7 @@ fn name_key(name: &str) -> (Vec<(char, usize, String)>, String) {
 
 fn groups_of<'a>(p: &'a Project, files: &[&Media]) -> Vec<&'a SyncGroup> {
     let mut groups: Vec<&SyncGroup> = Vec::new();
-    for g in files.iter().filter_map(|m| p.group_of(&m.id)) {
+    for g in files.iter().filter_map(|m| p.group_of(m.id)) {
         if !groups.iter().any(|seen| seen.id == g.id) {
             groups.push(g);
         }
@@ -1014,7 +1022,7 @@ fn groups_of<'a>(p: &'a Project, files: &[&Media]) -> Vec<&'a SyncGroup> {
 pub fn sync_clips_files<'a>(
     p: &'a Project,
     bin: &str,
-    selected: &[String],
+    selected: &[MediaId],
 ) -> Result<SyncOpen<'a>> {
     let shown = || {
         p.pool_media()
@@ -1034,7 +1042,7 @@ pub fn sync_clips_files<'a>(
     if let [g] = groups_of(p, &files)[..]
         && files
             .iter()
-            .all(|m| p.group_of(&m.id).is_some() || g.dropped.contains(&m.id))
+            .all(|m| p.group_of(m.id).is_some() || g.dropped.contains(&m.id))
     {
         return Ok(SyncOpen::Group(g));
     }
@@ -1051,14 +1059,14 @@ fn sync_row(
     rows: &[GroupRow],
     i: usize,
     at: i64,
-    shown: Option<&str>,
+    shown: Option<MediaId>,
     group: Option<&SyncGroup>,
 ) -> SyncRow {
     let row = &rows[i];
     let mut clips = Vec::with_capacity(row.clips.len());
     let mut under = None;
     for c in &row.clips {
-        let Some(m) = p.media(&c.media) else {
+        let Some(m) = p.media(c.media) else {
             continue;
         };
         let start = ops::file_start_at(p, sheet_id, m, at, group);
@@ -1070,28 +1078,24 @@ fn sync_row(
                 ops::synced_at(p, sheet_id, m, at, group).filter(|s| shown.contains(&s.offset))
         {
             let per = m.rate(p.settings.fps).over(p.fps()).as_f64();
-            under = Some((c.media.clone(), s.frame, s.frame as f64 / per));
+            under = Some((c.media, s.frame, s.frame as f64 / per));
         }
         clips.push(SyncClip {
-            media: c.media.clone(),
+            media: c.media,
             frames,
             head,
             start: start.map(|s| s.floor() as i64 + head),
         });
     }
     let (media, frame, source) = match under {
-        Some((media, frame, x)) => (media, Some(frame), Some(x)),
-        None => (
-            clips.first().map(|c| c.media.clone()).unwrap_or_default(),
-            None,
-            None,
-        ),
+        Some((media, frame, x)) => (Some(media), Some(frame), Some(x)),
+        None => (clips.first().map(|c| c.media), None, None),
     };
     SyncRow {
         number: i + 1,
         camera: row_camera(rows, i),
         media,
-        active: clips.iter().any(|c| shown == Some(c.media.as_str())),
+        active: clips.iter().any(|c| shown == Some(c.media)),
         clips,
         frame,
         source,
@@ -1148,7 +1152,7 @@ pub fn sync_rows(p: &Project, sheet_id: &SheetId, bin: &str, at: i64) -> Result<
         .collect())
 }
 
-pub fn pick(p: &mut Project, sheet_id: &SheetId, media: &str, at: i64) -> Result<Marks> {
+pub fn pick(p: &mut Project, sheet_id: &SheetId, media: MediaId, at: i64) -> Result<Marks> {
     let m = p
         .pooled(media)
         .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
@@ -1183,10 +1187,10 @@ pub fn pick(p: &mut Project, sheet_id: &SheetId, media: &str, at: i64) -> Result
     })
 }
 
-pub fn source_grid(p: &Project, media: &[String]) -> SourceGrid {
+pub fn source_grid(p: &Project, media: &[MediaId]) -> SourceGrid {
     let files: Vec<(&Media, i64, i64)> = media
         .iter()
-        .filter_map(|id| p.media(id))
+        .filter_map(|&id| p.media(id))
         .filter(|m| m.info.video.is_some())
         .map(|m| (m, m.timecode_at(p.fps()).floor() as i64, p.media_frames(m)))
         .filter(|(.., frames)| *frames > 0)
@@ -1218,7 +1222,7 @@ pub fn source_grid(p: &Project, media: &[String]) -> SourceGrid {
     let mut unnamed: Vec<GridFile> = Vec::new();
     for (m, start, n) in &files {
         let file = GridFile {
-            media: m.id.clone(),
+            media: m.id,
             at: place(*start),
             frames: *n,
         };

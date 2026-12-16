@@ -1,7 +1,9 @@
 use std::path::PathBuf;
 
 use eframe::egui;
+use serde::Deserialize;
 use serde_json::{Value, json};
+use vidcut_project::model::MediaId;
 
 use super::import;
 use crate::export::{Ask, Picked};
@@ -17,13 +19,13 @@ enum State {
     Folder(Picked),
     Searching(Ask, PathBuf),
     Report(Report),
-    File(Picked, String),
+    File(Picked, MediaId),
 }
 
 struct Report {
     folder: PathBuf,
     relinked: usize,
-    different: Vec<(String, String, PathBuf, String)>,
+    different: Vec<(MediaId, String, PathBuf, String)>,
     not_found: Vec<String>,
     error: Option<String>,
 }
@@ -36,11 +38,11 @@ impl Workspace {
         })));
     }
 
-    pub(super) fn relink_one(&mut self, ctx: &egui::Context, media: &str) {
+    pub(super) fn relink_one(&mut self, ctx: &egui::Context, media: MediaId) {
         let (dialogs, folder) = (self.desk.pickers.clone(), self.media_folder());
         let types = import::media_types();
         let picked = Picked::ask(ctx, move || dialogs.pick_file("Relink", &folder, &types));
-        self.pool.relink.state = Some(State::File(picked, media.to_string()));
+        self.pool.relink.state = Some(State::File(picked, media));
     }
 
     fn media_folder(&self) -> PathBuf {
@@ -92,14 +94,15 @@ impl Workspace {
 
     fn relinked_one(&self, result: &Value) -> String {
         let r = &result["relinked"][0];
-        let name = self.media_name(r["media"].as_str().unwrap_or(""));
+        let name = MediaId::deserialize(&r["media"])
+            .map_or_else(|_| String::new(), |id| self.media_name(id));
         match r["why"].as_str() {
             Some(why) => format!("Relinked {name} to a different file: {why}"),
             None => format!("Relinked {name}"),
         }
     }
 
-    pub(super) fn media_name(&self, id: &str) -> String {
+    pub(super) fn media_name(&self, id: MediaId) -> String {
         self.project()
             .and_then(|p| p.media(id))
             .map_or_else(|| id.to_string(), |m| m.name.clone())
@@ -122,10 +125,12 @@ impl Workspace {
                 let list = |key: &str| r.result[key].as_array().cloned().unwrap_or_default();
                 report.relinked = list("relinked").len();
                 for d in list("different") {
-                    let id = d["media"].as_str().unwrap_or("").to_string();
+                    let Ok(id) = MediaId::deserialize(&d["media"]) else {
+                        continue;
+                    };
                     report.different.push((
-                        id.clone(),
-                        self.media_name(&id),
+                        id,
+                        self.media_name(id),
                         PathBuf::from(d["path"].as_str().unwrap_or("")),
                         d["why"].as_str().unwrap_or("").to_string(),
                     ));

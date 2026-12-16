@@ -3,11 +3,12 @@ use vidcut_project::model::SheetId;
 
 use crate::bridge::{self, FontNames, Fonts};
 use eframe::egui::{self, Key, RichText};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use vidcut_project::looks::{LookKind, Styled, SubtitleLook};
 use vidcut_project::model::{
-    Cue, CueId, LetterCase, Place, Project, Settings, SpeakerPaint, Speakers, SubtitleAlign,
-    SubtitleStyle, SubtitleTrack, SubtitleWords, Title, TitleAnchor, WordsShow,
+    Cue, CueId, LetterCase, MediaId, Place, Project, Settings, SpeakerPaint, Speakers,
+    SubtitleAlign, SubtitleStyle, SubtitleTrack, SubtitleWords, Title, TitleAnchor, WordsShow,
 };
 use vidcut_project::time::{Rational, TimeSpec};
 
@@ -724,7 +725,7 @@ pub(crate) fn format_name(f: vidcut_project::model::SubtitleFileFormat) -> &'sta
 pub(super) enum Files {
     PickImport(Picked),
     Importing(Ask, PathBuf),
-    Added(String, String),
+    Added(MediaId, String),
     PickExport(Picked, String),
     Exporting(Ask),
 }
@@ -2089,11 +2090,9 @@ impl Workspace {
                     let name = path
                         .file_name()
                         .map_or(String::new(), |n| n.to_string_lossy().into_owned());
-                    let id = r.result["media"][0]
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_string();
-                    Some(Files::Added(id, name))
+                    MediaId::deserialize(&r.result["media"][0])
+                        .ok()
+                        .map(|id| Files::Added(id, name))
                 }
                 Some(Err(e)) => {
                     self.say(format!("Import Subtitle: {}", e.message));
@@ -2103,7 +2102,7 @@ impl Workspace {
             Files::Added(id, name) => {
                 let Some(s) = self
                     .project()
-                    .and_then(|p| p.media(&id))
+                    .and_then(|p| p.media(id))
                     .and_then(|m| m.subtitles.clone())
                 else {
                     self.text.files = Some(Files::Added(id, name));

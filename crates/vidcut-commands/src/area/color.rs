@@ -192,7 +192,7 @@ pub enum ColorCommand {
         window: Option<WindowKind>,
         /// The pool item of the file of the new node, for `matte`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        matte: Option<String>,
+        matte: Option<vidcut_project::model::MediaId>,
         /// An effect placed in the new corrector at its usual values.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         effect: Option<EffectType>,

@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::path::Path;
-use vidcut_project::model::SheetId;
+use vidcut_project::model::{MediaId, SheetId};
 
 use serde_json::{Value, json};
 
@@ -123,7 +123,7 @@ pub(crate) fn query(
         }
         Request::Media(MediaCommand::MediaDetails { media }) => {
             let m = p
-                .pooled(media)
+                .pooled(*media)
                 .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
             let mut v = serde_json::to_value(env.media_details(m)?).unwrap_or_default();
             v["media"] = json!(m.id);
@@ -170,16 +170,14 @@ pub(crate) fn query(
             )?)
         }
         Request::Media(MediaCommand::MediaGet { media }) => {
-            let m = p
-                .pooled(media)
-                .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
+            let m = pool_item(p, *media)?;
             let mut v = media_json(p, m, env, &env.proxy_dir());
             v["info"] = serde_json::to_value(&m.info).unwrap_or_default();
             let pooled = p
                 .pool_compounds()
-                .filter(|k| p.compound_files(*k).contains(&media.as_str()));
-            let users = p.clips_using(sheet_id, media).map(|c| json!(c.id));
-            let timelines = p.timelines_using(media).map(|t| json!(t.id));
+                .filter(|k| p.compound_files(*k).contains(media));
+            let users = p.clips_using(sheet_id, *media).map(|c| json!(c.id));
+            let timelines = p.timelines_using(*media).map(|t| json!(t.id));
             v["used_by"] = json!(
                 users
                     .chain(pooled.map(|k| json!(k.id)))
@@ -513,7 +511,7 @@ pub(crate) fn query(
                     ));
                 }
                 let mut out = Vec::new();
-                for target in targets(p, sheet_id, media, clips, playhead, Needs::Words)? {
+                for target in targets(p, sheet_id, *media, clips, playhead, Needs::Words)? {
                     let m = target.media(p)?;
                     let stream = match &target {
                         Target::Media(m) => match stream {
@@ -550,7 +548,7 @@ pub(crate) fn query(
                             let mut v = word_json(w, a, b, &fillers);
                             v["file_time"] = json!([w.start, w.end]);
                             let run = speech_out.speakers.as_deref();
-                            if let Some(person) = p.speakers.word(&m.id, stream, run, w) {
+                            if let Some(person) = p.speakers.word(m.id, stream, run, w) {
                                 if let Some(n) = w.speaker {
                                     v["speaker"] = json!(n);
                                 }
@@ -801,9 +799,7 @@ pub(crate) fn query(
             if let Some(c) = color {
                 ops::check_marker_color(c)?;
             }
-            let m = p
-                .pooled(media)
-                .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
+            let m = pool_item(p, *media)?;
             json!(
                 m.markers
                     .iter()
@@ -862,9 +858,7 @@ pub(crate) fn query(
             };
             let mut out = pairs(p.marks(sheet_id), &mark);
             if let Some(media) = media {
-                let m = p
-                    .pooled(media)
-                    .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
+                let m = pool_item(p, *media)?;
                 let clip =
                     |f: Option<i64>| f.map(|f| json!({ "frame": f, "tc": p.clip_timecode(m, f) }));
                 out["source"] = pairs(&m.marks, &clip);
@@ -989,7 +983,7 @@ pub(crate) fn query(
             };
             let speech = speech_settings(p, sheet_id, *detect, *speech_threshold, min_speech)?;
             let mut out = Vec::new();
-            for target in targets(p, sheet_id, media, clips, playhead, Needs::Sound)? {
+            for target in targets(p, sheet_id, *media, clips, playhead, Needs::Sound)? {
                 let ranges = silent_parts(
                     p,
                     sheet_id,
@@ -1009,7 +1003,7 @@ pub(crate) fn query(
             threshold,
         }) => {
             let mut out = Vec::new();
-            for target in targets(p, sheet_id, media, clips, playhead, Needs::Picture)? {
+            for target in targets(p, sheet_id, *media, clips, playhead, Needs::Picture)? {
                 let cuts: Vec<Value> = scene_cuts(p, env, &target, *threshold)?
                     .into_iter()
                     .map(|(f, score)| json!({ "frame": f, "tc": target.tc(p, f), "score": score }))
@@ -1026,7 +1020,7 @@ pub(crate) fn query(
         }) => {
             let min = length(p, sheet_id, min)?.max(1);
             let mut out = Vec::new();
-            for target in targets(p, sheet_id, media, clips, playhead, Needs::Picture)? {
+            for target in targets(p, sheet_id, *media, clips, playhead, Needs::Picture)? {
                 let m = target.media(p)?;
                 let stats = env.picture_stats(m)?;
                 let ranges = analysis::joined(&target.spans(p)?, |span| {
@@ -1184,7 +1178,7 @@ pub(crate) fn query(
                             };
                             let mut matching = Vec::new();
                             for n in 1..=transcript::speaker_count(&speech.said) {
-                                let v = vidcut_project::speakers::voice(&m.id, a.index, n);
+                                let v = vidcut_project::speakers::voice(m.id, a.index, n);
                                 let resolved =
                                     p.speakers.links.get(&v).cloned().unwrap_or_else(|| {
                                         vidcut_project::speakers::heard_person(run, n)
@@ -1228,7 +1222,7 @@ pub(crate) fn query(
                     )
                 }
                 (None, Some(id)) => {
-                    let m = pool_item(p, id)?;
+                    let m = pool_item(p, *id)?;
                     if *stream as usize >= m.info.audio.len() {
                         return Err(Error::invalid(format!(
                             "{id} has {} sound stream(s), counted from 0",
@@ -1308,7 +1302,7 @@ pub(crate) fn query(
         }
         Request::Sound(SoundCommand::SpeakersList {}) => {
             let mut people: Vec<(String, Vec<Value>, usize, usize, bool, f64)> = Vec::new();
-            let mut counted_sigs: HashSet<(String, String, u32, u32)> = HashSet::new();
+            let mut counted_sigs: HashSet<(String, MediaId, u32, u32)> = HashSet::new();
             for m in &p.media {
                 for a in &m.info.audio {
                     let Some(chosen) = transcripts::read(env, m, a.index)? else {
@@ -1321,10 +1315,10 @@ pub(crate) fn query(
                     for w in speech.said.iter().flat_map(|s| s.words.iter()) {
                         let Some(n) = w.speaker else { continue };
                         let at = (w.start + w.end) / 2.0;
-                        let person = p.speakers.person(&m.id, a.index, run, n, at);
+                        let person = p.speakers.person(m.id, a.index, run, n, at);
                         let voice = json!({ "media": m.id, "stream": a.index, "speaker": n });
                         let sig = speech.signatures.get(&n);
-                        let sig_key = (person.clone(), m.id.clone(), a.index, n);
+                        let sig_key = (person.clone(), m.id, a.index, n);
                         let add_secs = if sig.is_some() && counted_sigs.insert(sig_key) {
                             sig.map_or(0.0, |s| s.secs)
                         } else {
@@ -1373,7 +1367,7 @@ pub(crate) fn query(
             })
         }
         Request::Media(MediaCommand::MediaTranscriptsList { media, stream }) => {
-            let m = pool_item(p, media)?;
+            let m = pool_item(p, *media)?;
             let streams: Vec<u32> = match stream {
                 Some(s) => vec![*s],
                 None => (0..m.info.audio.len() as u32).collect(),
@@ -1393,10 +1387,10 @@ pub(crate) fn query(
             stream,
             transcripts: keys,
         }) => {
-            let m = pool_item(p, media)?;
+            let m = pool_item(p, *media)?;
             let kept = env.transcripts(m, *stream)?;
             for key in keys {
-                known_transcript(&kept, media, key)?;
+                known_transcript(&kept, *media, key)?;
             }
             if !dry_run {
                 for key in keys {
@@ -1496,7 +1490,7 @@ pub(super) fn media_json(p: &Project, m: &Media, env: &dyn Env, proxies: &Path) 
             v[key] = json!(value);
         }
     }
-    if let Some(g) = p.group_of(&m.id) {
+    if let Some(g) = p.group_of(m.id) {
         v["group"] = json!(g.id);
     }
     if !m.color_space.is_tagged() {
@@ -1580,7 +1574,7 @@ pub(crate) fn clip_json(
         "type": "clip",
         "id": c.id,
         "track": track,
-        "media": c.media().unwrap_or_default(),
+        "media": c.media().map(|m| m.to_string()).unwrap_or_default(),
         "name": p.clip_name(c),
         "start": c.start,
         "end": c.end(),

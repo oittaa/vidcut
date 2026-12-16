@@ -231,7 +231,7 @@ pub fn capture(
                 if scope == RegisterScope::Global {
                     g.visit_nodes_mut(&mut |d| {
                         if let vidcut_project::model::GradeTool::Matte(m) = &mut d.tool {
-                            m.media.clear();
+                            m.media = None;
                             d.label.clear();
                         }
                     });
@@ -239,8 +239,8 @@ pub fn capture(
             }
             pic.rate = rates.map(|[_, file]| file);
         }
-        if let Some(m) = tc.clip.media_mut() {
-            m.clear();
+        if tc.clip.media().is_some() {
+            tc.clip.source = vidcut_project::model::ClipSource::Offline;
         }
     }
     Ok(Register {

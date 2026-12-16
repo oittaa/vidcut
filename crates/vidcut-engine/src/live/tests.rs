@@ -32,12 +32,12 @@ fn a_measured_edit_stops_when_another_project_opened() {
 #[test]
 fn a_failed_duck_source_does_not_fail_the_others() {
     let good = Unmeasured {
-        media: "good".into(),
+        media: vidcut_project::model::MediaId::new(1),
         stream: 0,
         detect: vidcut_project::model::DuckDetect::Level,
     };
     let bad = Unmeasured {
-        media: "bad".into(),
+        media: vidcut_project::model::MediaId::new(2),
         stream: 0,
         detect: vidcut_project::model::DuckDetect::Level,
     };
