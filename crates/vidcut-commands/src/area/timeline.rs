@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use vidcut_project::model::{ClipId, MarkPart, StillId, SubtitleStyle, SyncGroupId};
+use vidcut_project::model::{ClipId, MarkPart, MarkerId, StillId, SubtitleStyle, SyncGroupId};
 use vidcut_project::patch::given;
 use vidcut_project::preferences::IndexColumn;
 use vidcut_project::sound_sets::{
@@ -17,7 +17,7 @@ use crate::defaults::{
     boring_length, jump_length, one, smart_switch_delay, smart_switch_min_duration, yes,
 };
 use crate::types::{
-    ClipRef, ImportMode, IndexFilter, NewTrack, SmartSwitchFrequency, SmartSwitchQuality,
+    ClipRef, CueRef, ImportMode, IndexFilter, NewTrack, SmartSwitchFrequency, SmartSwitchQuality,
     SmartSwitchTracks, TimelineNew, TimelineSet, TrimSide,
 };
 
@@ -820,11 +820,11 @@ pub enum TimelineCommand {
         duration: Option<TimeSpec>,
     },
     #[serde(rename = "markers.move")]
-    MarkersMove { marker: String, to: TimeSpec },
+    MarkersMove { marker: MarkerId, to: TimeSpec },
     /// Change a marker's name, color, note, keywords or length (M on a marker).
     #[serde(rename = "markers.set")]
     MarkersSet {
-        marker: String,
+        marker: MarkerId,
         #[serde(default)]
         name: Option<String>,
         #[serde(default)]
@@ -838,7 +838,7 @@ pub enum TimelineCommand {
         duration: Option<TimeSpec>,
     },
     #[serde(rename = "markers.remove")]
-    MarkersRemove { marker: String },
+    MarkersRemove { marker: MarkerId },
     /// The timeline clips, subtitle cues, pool media and edit points selected,
     /// `thumbnails`, the clips selected in the Thumbnail timeline, and
     /// `stills`, the stills selected in the Gallery.
@@ -859,7 +859,7 @@ pub enum TimelineCommand {
         /// Subtitle cues (`q3`, or `S1@15s`). Delete removes them, Ctrl+B
         /// splits those under the playhead.
         #[serde(default)]
-        cues: Option<OneOrMany<String>>,
+        cues: Option<OneOrMany<CueRef>>,
         #[serde(default)]
         media: Option<OneOrMany<String>>,
         /// The clips selected in the Thumbnail timeline of the Color and

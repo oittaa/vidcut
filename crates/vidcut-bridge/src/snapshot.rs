@@ -11,7 +11,7 @@ use vidcut_commands::steps::{Span, Steps};
 use vidcut_commands::{GeneratorSettings, TimecodeDisplay, ViewerFrame, ViewerMode};
 use vidcut_project::lookup::multicam::camera_order;
 use vidcut_project::model::{
-    Clip, ClipId, Compound, Generator, GeneratorKind, KeyHolder, Marks, StillId,
+    Clip, ClipId, Compound, CueId, Generator, GeneratorKind, KeyHolder, Marks, StillId,
 };
 use vidcut_project::pace::FileClock;
 use vidcut_project::tape::TapeEntry;
@@ -322,7 +322,7 @@ impl<T: Serialize> Serialize for Picked<T> {
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Selection {
     pub clips: Picked<ClipId>,
-    pub cues: Picked<String>,
+    pub cues: Picked<CueId>,
     pub media: Vec<String>,
     pub thumbnails: Vec<ClipId>,
     pub stills: Vec<StillId>,
@@ -342,7 +342,7 @@ impl Selection {
         };
         let stay = self.order.iter().filter(picked).cloned();
         let clips = clips.iter().map(|&id| KeyHolder::Clip(id));
-        let cues = cues.iter().cloned().map(KeyHolder::Cue);
+        let cues = cues.iter().map(|&id| KeyHolder::Cue(id));
         self.order = stay.chain(clips).chain(cues).collect();
         self.first = self.order.first().cloned();
     }

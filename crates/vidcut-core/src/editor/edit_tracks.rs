@@ -198,7 +198,7 @@ pub(super) fn try_edit(
                     }
                     (None, None) => resolve(p, sheet_id, to, playhead)?,
                 };
-                ops::move_marker(p, sheet_id, marker, to)?;
+                ops::move_marker(p, sheet_id, *marker, to)?;
                 Value::Null
             }
             Request::Timeline(TimelineCommand::MarkersSet {
@@ -221,7 +221,7 @@ pub(super) fn try_edit(
                 ops::set_marker(
                     p,
                     sheet_id,
-                    marker,
+                    *marker,
                     name.clone(),
                     color.clone(),
                     note.clone(),
@@ -771,7 +771,7 @@ pub(super) fn try_edit(
                 Value::Null
             }
             Request::Timeline(TimelineCommand::MarkersRemove { marker }) => {
-                ops::remove_marker(p, sheet_id, marker)?;
+                ops::remove_marker(p, sheet_id, *marker)?;
                 Value::Null
             }
             Request::Subtitles(SubtitlesCommand::SubtitlesAdd {
@@ -818,7 +818,7 @@ pub(super) fn try_edit(
                     *place,
                     words.clone().unwrap_or_default(),
                 )?;
-                ops::subtitles::set_who(p, sheet_id, &id, speaker.as_deref(), color.as_deref())?;
+                ops::subtitles::set_who(p, sheet_id, id, speaker.as_deref(), color.as_deref())?;
                 json!({ "cue": id, "track": p.subtitles(sheet_id)[ti].id })
             }
             Request::Picture(PictureCommand::TitlesAdd {

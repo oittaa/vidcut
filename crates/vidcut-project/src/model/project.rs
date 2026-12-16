@@ -2205,7 +2205,7 @@ impl Project {
         crate::pace::shown_frame(per, source)
     }
 
-    pub fn marker(&self, sheet_id: &SheetId, id: &str) -> Option<&Marker> {
+    pub fn marker(&self, sheet_id: &SheetId, id: MarkerId) -> Option<&Marker> {
         self.markers(sheet_id)
             .iter()
             .chain(self.media.iter().flat_map(|m| &m.markers))
@@ -2300,20 +2300,20 @@ impl Project {
         id
     }
 
-    pub fn alloc_marker_id(&mut self) -> String {
-        let id = format!("k{}", self.next_id.marker);
+    pub fn alloc_marker_id(&mut self) -> MarkerId {
+        let id = MarkerId::new(self.next_id.marker);
         self.next_id.marker += 1;
         id
     }
 
-    pub fn alloc_transition_id(&mut self) -> String {
-        let id = format!("t{}", self.next_id.transition);
+    pub fn alloc_transition_id(&mut self) -> TransitionId {
+        let id = TransitionId::new(self.next_id.transition);
         self.next_id.transition += 1;
         id
     }
 
-    pub fn alloc_cue_id(&mut self) -> String {
-        let id = format!("q{}", self.next_id.cue);
+    pub fn alloc_cue_id(&mut self) -> CueId {
+        let id = CueId::new(self.next_id.cue);
         self.next_id.cue += 1;
         id
     }
@@ -2364,14 +2364,14 @@ impl Project {
         self.subtitles(sheet_id).iter().find(|t| t.id == id)
     }
 
-    pub fn find_cue(&self, sheet_id: &SheetId, id: &str) -> Option<(usize, usize)> {
+    pub fn find_cue(&self, sheet_id: &SheetId, id: CueId) -> Option<(usize, usize)> {
         self.subtitles(sheet_id)
             .iter()
             .enumerate()
             .find_map(|(ti, t)| t.cues.iter().position(|c| c.id == id).map(|ci| (ti, ci)))
     }
 
-    pub fn cue(&self, sheet_id: &SheetId, id: &str) -> Option<&Cue> {
+    pub fn cue(&self, sheet_id: &SheetId, id: CueId) -> Option<&Cue> {
         self.find_cue(sheet_id, id)
             .map(|(t, c)| &self.subtitles(sheet_id)[t].cues[c])
     }
@@ -2379,7 +2379,7 @@ impl Project {
     pub fn key_holder(&self, sheet_id: &SheetId, holder: &KeyHolder) -> Option<KeyOwner<'_>> {
         match holder {
             KeyHolder::Clip(id) => self.clip(sheet_id, *id).map(KeyOwner::Clip),
-            KeyHolder::Cue(id) => self.cue(sheet_id, id).map(KeyOwner::Cue),
+            KeyHolder::Cue(id) => self.cue(sheet_id, *id).map(KeyOwner::Cue),
         }
     }
 }

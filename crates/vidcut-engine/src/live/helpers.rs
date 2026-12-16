@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
 use vidcut_commands::{
-    ColorCommand, EditCommand, Envelope, MediaCommand, PictureCommand, ProjectCommand, Request,
-    Response, SoundCommand, SubtitlesCommand, TimelineCommand, WindowCommand,
+    ColorCommand, CueRef, EditCommand, Envelope, MediaCommand, PictureCommand, ProjectCommand,
+    Request, Response, SoundCommand, SubtitlesCommand, TimelineCommand, WindowCommand,
 };
 use vidcut_plan::render;
 use vidcut_plan::render::RenderPlan;
@@ -384,21 +384,18 @@ pub(super) fn bind_playhead(mut envelope: Envelope, context: &TimeContext) -> En
     envelope
 }
 
-pub(super) fn bind_cue(cue: &mut String, context: &TimeContext) {
-    let Some((track, at)) = cue.split_once('@') else {
-        return;
-    };
-    let Ok(spec) = TimeSpec::parse(at) else {
+pub(super) fn bind_cue(cue: &mut CueRef, context: &TimeContext) {
+    let CueRef::At(on) = cue else {
         return;
     };
     if let Some(playhead) = context.playhead
         && matches!(
-            spec,
+            on.at,
             TimeSpec::Keyword(Keyword::Playhead) | TimeSpec::Relative(..)
         )
-        && let Ok(f) = context.resolve_from(&spec, playhead)
+        && let Ok(f) = context.resolve_from(&on.at, playhead)
     {
-        *cue = format!("{track}@{f}f");
+        on.at = TimeSpec::Frames(f);
     }
 }
 

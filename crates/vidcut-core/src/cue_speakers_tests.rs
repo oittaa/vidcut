@@ -3,7 +3,9 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::test_support::Fixture;
-use vidcut_project::model::{Cue, Place, SpeakerPaint, SubtitleStyle, SubtitleWords, WordsShow};
+use vidcut_project::model::{
+    Cue, CueId, Place, SpeakerPaint, SubtitleStyle, SubtitleWords, WordsShow,
+};
 use vidcut_project::speakers::Speakers;
 use vidcut_project::speech::SubtitleFormat;
 use vidcut_project::subtitles::{Read, Timed, Writing, parse, shown, write};
@@ -17,7 +19,7 @@ fn req(method: &str, params: Value) -> Value {
 fn cue(speaker: Option<&str>, color: Option<&str>) -> Cue {
     Cue {
         picture: None,
-        id: "q1".into(),
+        id: CueId::new(1),
         start: 0,
         duration: 25,
         text: "hi".into(),
@@ -196,7 +198,11 @@ fn matching_a_speaker_leaves_other_peoples_cues() {
         json!({"text": "hi", "at": "50f", "duration": "25f", "speaker": "Will"}),
     ));
     f.ok(req("subtitles.match_speaker", json!({"cue": "q1"})));
-    let (ti, ci) = f.editor.project().find_cue(&f.sheet(), "q2").unwrap();
+    let (ti, ci) = f
+        .editor
+        .project()
+        .find_cue(&f.sheet(), CueId::new(2))
+        .unwrap();
     assert_eq!(
         f.editor.project().subtitles(&f.sheet())[ti].cues[ci].place,
         Place::Bottom
@@ -230,7 +236,11 @@ fn applying_to_all_takes_away_the_speakers_own_cue_colors() {
         json!({"text": "hi", "at": "50f", "duration": "25f", "speaker": "Nikki", "color": "red"}),
     ));
     f.ok(req("subtitles.match_speaker", json!({"cue": "q1"})));
-    let (ti, ci) = f.editor.project().find_cue(&f.sheet(), "q2").unwrap();
+    let (ti, ci) = f
+        .editor
+        .project()
+        .find_cue(&f.sheet(), CueId::new(2))
+        .unwrap();
     assert_eq!(
         f.editor.project().subtitles(&f.sheet())[ti].cues[ci].color,
         None

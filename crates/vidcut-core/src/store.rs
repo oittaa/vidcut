@@ -16,8 +16,8 @@ use vidcut_project::dirs::windows_absolute;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::lru::Lru;
 use vidcut_project::model::{
-    Album, Canvas, Clip, ClipFilter, ClipId, ColorGroup, Compound, Cue, Draft, Grade, Kept, Marker,
-    Marks, Media, MediaPool, Memory, NextIds, OpenCompound, PathSample, Project, RenderJob,
+    Album, Canvas, Clip, ClipFilter, ClipId, ColorGroup, Compound, Cue, CueId, Draft, Grade, Kept,
+    Marker, Marks, Media, MediaPool, Memory, NextIds, OpenCompound, PathSample, Project, RenderJob,
     RenderRange, Settings, SharedNode, Sheet, Speakers, Still, SubtitleStyle, SubtitleTrack,
     SyncGroup, TapeMarks, Timeline, Tool, Track, TrackKind, TrackView, Tracks, Transition,
     VoiceIsolation,
@@ -90,7 +90,7 @@ CREATE TABLE subtitles (
 CREATE TABLE cues (
     tl_id TEXT NOT NULL,
     sub_id TEXT NOT NULL,
-    id TEXT NOT NULL,
+    id INTEGER NOT NULL,
     ord INTEGER NOT NULL,
     start INTEGER NOT NULL,
     duration INTEGER NOT NULL,
@@ -1755,32 +1755,32 @@ fn sync_cues(
         if SharedVec::ptr_eq(old, new) {
             return Ok(());
         }
-        let keep: HashSet<&str> = new.iter().map(|c| c.id.as_str()).collect();
+        let keep: HashSet<CueId> = new.iter().map(|c| c.id).collect();
         {
             let mut del = tx
                 .prepare_cached("DELETE FROM cues WHERE tl_id = ?1 AND sub_id = ?2 AND id = ?3")
                 .map_err(|e| Error::internal(e.to_string()))?;
             for c in old {
-                if !keep.contains(c.id.as_str()) {
-                    del.execute(params![tl_id, sub_id, c.id])
+                if !keep.contains(&c.id) {
+                    del.execute(params![tl_id, sub_id, c.id.number()])
                         .map_err(|e| Error::internal(e.to_string()))?;
                 }
             }
         }
-        let old_map: HashMap<&str, (usize, &Cue)> = old
+        let old_map: HashMap<CueId, (usize, &Cue)> = old
             .iter()
             .enumerate()
-            .map(|(i, c)| (c.id.as_str(), (i, c)))
+            .map(|(i, c)| (c.id, (i, c)))
             .collect();
         for (ord, new_c) in new.iter().enumerate() {
-            match old_map.get(new_c.id.as_str()).copied() {
+            match old_map.get(&new_c.id).copied() {
                 Some((old_ord, old_c)) if old_ord == ord && old_c == new_c => {}
                 Some((_, old_c)) if old_c == new_c => {
                     tx.prepare_cached(
                         "UPDATE cues SET ord = ?1 WHERE tl_id = ?2 AND sub_id = ?3 AND id = ?4",
                     )
                     .map_err(|e| Error::internal(e.to_string()))?
-                    .execute(params![ord as i64, tl_id, sub_id, new_c.id])
+                    .execute(params![ord as i64, tl_id, sub_id, new_c.id.number()])
                     .map_err(|e| Error::internal(e.to_string()))?;
                 }
                 _ => {
@@ -1794,7 +1794,7 @@ fn sync_cues(
                     .execute(params![
                         tl_id,
                         sub_id,
-                        new_c.id,
+                        new_c.id.number(),
                         ord as i64,
                         new_c.start,
                         new_c.duration,
@@ -1817,7 +1817,7 @@ fn sync_cues(
         ins.execute(params![
             tl_id,
             sub_id,
-            new_c.id,
+            new_c.id.number(),
             ord as i64,
             new_c.start,
             new_c.duration,

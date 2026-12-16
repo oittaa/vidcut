@@ -3,7 +3,7 @@ use vidcut_project::model::SheetId;
 
 use vidcut_commands::{ClipRef, HolderRef};
 use vidcut_project::lookup;
-use vidcut_project::model::{ClipId, Compound, GeneratorKind, Media, Project};
+use vidcut_project::model::{ClipId, Compound, GeneratorKind, MarkerId, Media, Project};
 use vidcut_project::time::{DurationSpec, Keyword, RangeSpec, TimeSpec};
 
 mod set;
@@ -1710,7 +1710,7 @@ impl Words<'_> {
             return id.to_string();
         };
         let cue = match id {
-            HolderRef::Cue(q) => p.cue(sheet_id, q),
+            HolderRef::Cue(q) => p.cue(sheet_id, *q),
             HolderRef::Clip(_) => None,
         };
         match clip_of(id).and_then(|c| p.any_clip(sheet_id, c)) {
@@ -1795,6 +1795,7 @@ impl Words<'_> {
     }
 
     fn marker_media(&self, id: &str) -> Option<&Media> {
+        let id: MarkerId = id.parse().ok()?;
         self.project?
             .media
             .iter()
@@ -2089,8 +2090,9 @@ impl Words<'_> {
             .iter()
             .map(|r| {
                 let cue = self.project.and_then(|p| {
-                    let id = crate::editor::resolve_cue(p, sheet_id, r, self.playhead).ok()?;
-                    p.cue(sheet_id, &id)
+                    let r = r.parse().ok()?;
+                    let id = crate::editor::resolve_cue(p, sheet_id, &r, self.playhead).ok()?;
+                    p.cue(sheet_id, id)
                 });
                 match cue {
                     Some(c) => quoted(&c.text),

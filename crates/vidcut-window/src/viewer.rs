@@ -1897,7 +1897,7 @@ impl Workspace {
                         .interact_pointer_pos()
                         .is_some_and(|p| (p.x - at).abs() <= 5.0)
                 {
-                    opened = Some(k.id.clone());
+                    opened = Some(k.id);
                 }
             }
             handles = Some(MarkHandles::Clip {

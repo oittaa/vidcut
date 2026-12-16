@@ -420,7 +420,7 @@ fn a_bold_cue_stores_a_word_that_is_not_bold() {
     set_style(
         &mut p,
         p_sheet,
-        &id,
+        id,
         SubtitleStyle {
             bold: Some(true),
             ..SubtitleStyle::default()
@@ -431,7 +431,7 @@ fn a_bold_cue_stores_a_word_that_is_not_bold() {
     set_word_style(
         &mut p,
         p_sheet,
-        &id,
+        id,
         0,
         SubtitleStyle {
             bold: Some(false),
@@ -506,7 +506,7 @@ fn a_bold_track_stores_a_cue_that_is_not_bold() {
     set_style(
         &mut p,
         p_sheet,
-        &id,
+        id,
         SubtitleStyle {
             bold: Some(false),
             ..SubtitleStyle::default()

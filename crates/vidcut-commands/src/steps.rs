@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 
 use crate::{Client, ClientKind};
 use vidcut_project::model::{
-    Canvas, Clip, ClipId, Contents, Cue, Marks, Project, Spot, SubtitleTrack, Track, TrackView,
-    Tracks, Transition, Transitions,
+    Canvas, Clip, ClipId, Contents, Cue, CueId, MarkerId, Marks, Project, Spot, SubtitleTrack,
+    Track, TrackView, Tracks, Transition, TransitionId, Transitions,
 };
 use vidcut_project::shared::{Shared, SharedVec};
 use vidcut_project::time::Rational;
@@ -436,17 +436,17 @@ pub fn places(before: &Project, sheet_id: &SheetId, after: &Project) -> (Vec<Cli
         let around = |t: Option<TrackView<'_>>, x: &Transition| {
             cut(t?, x).map(|at| on(at - x.before, at + x.after))
         };
-        let old: HashMap<&str, &Transition> = xa.iter().map(|x| (x.id.as_str(), x)).collect();
+        let old: HashMap<TransitionId, &Transition> = xa.iter().map(|x| (x.id, x)).collect();
         for x in xb {
-            if old.get(x.id.as_str()) != Some(&x) {
+            if old.get(&x.id) != Some(&x) {
                 spans.extend(around(tb, x));
-                if let Some(o) = old.get(x.id.as_str()) {
+                if let Some(o) = old.get(&x.id) {
                     spans.extend(around(ta, o));
                 }
             }
         }
-        let left: HashSet<&str> = xb.iter().map(|x| x.id.as_str()).collect();
-        for x in xa.iter().filter(|x| !left.contains(x.id.as_str())) {
+        let left: HashSet<TransitionId> = xb.iter().map(|x| x.id).collect();
+        for x in xa.iter().filter(|x| !left.contains(&x.id)) {
             spans.extend(around(ta, x));
         }
     }
@@ -460,10 +460,10 @@ pub fn places(before: &Project, sheet_id: &SheetId, after: &Project) -> (Vec<Cli
         }
     }
     if before.markers(sheet_id) != after.markers(sheet_id) {
-        let marked = |p: &Project| -> BTreeMap<String, (i64, i64)> {
+        let marked = |p: &Project| -> BTreeMap<MarkerId, (i64, i64)> {
             p.markers(sheet_id)
                 .iter()
-                .map(|k| (k.id.clone(), (k.at, k.at + k.duration.max(1))))
+                .map(|k| (k.id, (k.at, k.at + k.duration.max(1))))
                 .collect()
         };
         let (ka, kb) = (marked(before), marked(after));
@@ -514,10 +514,10 @@ pub fn places(before: &Project, sheet_id: &SheetId, after: &Project) -> (Vec<Cli
     (clips, merged(spans))
 }
 
-fn cues<'a>(p: Contents<'a>) -> HashMap<&'a str, (&'a str, &'a Cue)> {
+fn cues<'a>(p: Contents<'a>) -> HashMap<CueId, (&'a str, &'a Cue)> {
     p.subtitles
         .iter()
-        .flat_map(|t| t.cues.iter().map(|c| (c.id.as_str(), (t.id.as_str(), c))))
+        .flat_map(|t| t.cues.iter().map(|c| (c.id, (t.id.as_str(), c))))
         .collect()
 }
 
@@ -828,21 +828,21 @@ fn sheet_since(before: Contents<'_>, after: Contents<'_>) -> Since {
         dissolves: Counts::of(transitions(before, false), transitions(after, false)),
         fades: Counts::of(transitions(before, true), transitions(after, true)),
         markers: Counts::of(
-            before.markers.iter().map(|k| (k.id.as_str(), k)).chain(
+            before.markers.iter().map(|k| (k.id, k)).chain(
                 before
                     .tracks
                     .iter()
                     .flat_map(|t| t.every_clip())
                     .flat_map(|c| c.markers.iter())
-                    .map(|k| (k.id.as_str(), k)),
+                    .map(|k| (k.id, k)),
             ),
-            after.markers.iter().map(|k| (k.id.as_str(), k)).chain(
+            after.markers.iter().map(|k| (k.id, k)).chain(
                 after
                     .tracks
                     .iter()
                     .flat_map(|t| t.every_clip())
                     .flat_map(|c| c.markers.iter())
-                    .map(|k| (k.id.as_str(), k)),
+                    .map(|k| (k.id, k)),
             ),
         ),
         tracks: Counts::of(
@@ -893,12 +893,15 @@ fn bare_subtitles(p: Contents<'_>) -> Vec<SubtitleTrack> {
         .collect()
 }
 
-fn transitions(p: Contents<'_>, sound: bool) -> impl Iterator<Item = (&'_ str, &'_ Transition)> {
+fn transitions(
+    p: Contents<'_>,
+    sound: bool,
+) -> impl Iterator<Item = (TransitionId, &'_ Transition)> {
     p.tracks
         .iter()
         .filter(move |t| (t.kind == vidcut_project::model::TrackKind::Audio) == sound)
         .flat_map(|t| t.head.transitions.iter())
-        .map(|x| (x.id.as_str(), x))
+        .map(|x| (x.id, x))
 }
 
 pub fn listing(steps: &Steps, from: Option<usize>, limit: Option<usize>, p: &Project) -> Value {

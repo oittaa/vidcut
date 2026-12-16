@@ -16,8 +16,8 @@ use crate::defaults::{
     insert_mode, min_speech, scene_threshold, silence_threshold, speech_threshold, yes,
 };
 use crate::types::{
-    ClipAttribute, ClipPart, ClipRef, KeyTiming, MoveMode, PasteKeyTiming, Resync, SourceParams,
-    TrimEdge,
+    ClipAttribute, ClipPart, ClipRef, CueRef, KeyTiming, MoveMode, PasteKeyTiming, Resync,
+    SourceParams, TrimEdge,
 };
 use vidcut_project::model::{Align, Edge, NormalizeMode};
 
@@ -1105,7 +1105,7 @@ pub enum EditCommand {
         #[serde(default)]
         range: Option<RangeSpec>,
         #[serde(default)]
-        cues: Option<OneOrMany<String>>,
+        cues: Option<OneOrMany<CueRef>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         timeline: Option<String>,
         /// With `range`: take only unlocked tracks whose Auto Select is on.
@@ -1139,7 +1139,7 @@ pub enum EditCommand {
         #[serde(default)]
         ranges: Option<Vec<RangeSpec>>,
         #[serde(default)]
-        cues: Option<OneOrMany<String>>,
+        cues: Option<OneOrMany<CueRef>>,
         /// With `clips`: leave a gap, with no ripple (Ctrl+X on the Edit
         /// page).
         #[serde(default)]

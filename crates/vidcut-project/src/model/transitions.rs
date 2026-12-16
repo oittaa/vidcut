@@ -8,8 +8,7 @@ use super::*;
 /// places and writes them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Transition {
-    /// `t<N>`, never reused.
-    pub id: String,
+    pub id: TransitionId,
     /// The clip before the cut; none for a gap.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<ClipId>,

@@ -1037,7 +1037,7 @@ impl Workspace {
                     .iter()
                     .find(|k| (scale.xf(k.at) - pos.x).abs() <= 5.0)
                 {
-                    self.timeline.open_marker(k.id.clone(), p, sheet_id);
+                    self.timeline.open_marker(k.id, p, sheet_id);
                 }
             } else if let Some((track, at)) = faded {
                 self.select_transition(track, at);

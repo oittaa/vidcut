@@ -1,6 +1,6 @@
 use std::cmp::Reverse;
 use std::collections::HashSet;
-use vidcut_project::model::SheetId;
+use vidcut_project::model::{CueId, SheetId};
 
 use eframe::egui::{Pos2, Rect, pos2, vec2};
 use vidcut_project::fader::GAIN;
@@ -1298,7 +1298,7 @@ fn closest(points: impl IntoIterator<Item = i64>, scale: &Scale, x: f32, px: f32
 pub(super) struct Snap {
     pub(super) playhead: Option<i64>,
     clips: HashSet<ClipId>,
-    cues: HashSet<String>,
+    cues: HashSet<CueId>,
 }
 
 pub(crate) const SNAP_PX: f32 = 8.0;
@@ -1312,8 +1312,8 @@ impl Snap {
         }
     }
 
-    pub(super) fn besides_cues(cues: &[String]) -> Self {
-        let cues = cues.iter().cloned().collect();
+    pub(super) fn besides_cues(cues: &[CueId]) -> Self {
+        let cues = cues.iter().copied().collect();
         Self {
             cues,
             ..Self::default()

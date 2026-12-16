@@ -9,7 +9,7 @@ use vidcut_project::generators::{Axis, Pattern};
 use vidcut_project::model::{
     AlphaMode, Chart, Clip, ClipCache, ClipId, ClipScaling, ColorSpace, CompositeMode, Generator,
     Grade, Gradient, Keyframe, MatteTiming, Media, MediaFile, Picture, PictureTransition, Project,
-    PushPreset, Retime, SlidePreset, SmoothMode, Title, Upscale,
+    PushPreset, Retime, SlidePreset, SmoothMode, Title, TransitionId, Upscale,
 };
 use vidcut_project::motion::FollowedPath;
 use vidcut_project::nesting::Run;
@@ -378,7 +378,7 @@ pub struct Placed {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clip: Option<ClipId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub transition: Option<String>,
+    pub transition: Option<TransitionId>,
     pub picture: Picture,
     /// How much larger the scaling of its clip makes its picture than the
     /// fit into the frame, `[x, y]` across and down, about the middle of
@@ -688,7 +688,7 @@ impl Placed {
     pub fn after(&self, k: i64) -> Self {
         Self {
             clip: self.clip,
-            transition: self.transition.clone(),
+            transition: self.transition,
             picture: self.picture.clone(),
             mapped: self.mapped,
             run: self.run.map(|r| r.after(k)),
@@ -719,7 +719,7 @@ impl Placed {
         }
         std::borrow::Cow::Owned(Self {
             clip: self.clip,
-            transition: self.transition.clone(),
+            transition: self.transition,
             picture: Picture {
                 effects: self.picture.effects.clone(),
                 grade: self.picture.grade.clone(),

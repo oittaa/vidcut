@@ -16,7 +16,7 @@ pub(crate) struct TextUi {
     adding: Option<crate::export::Ask>,
     cue_dialog: Option<crate::text::subtitles::CueDialog>,
     cue_landings: Vec<crate::text::subtitles::Landing>,
-    cue_listed: Option<String>,
+    cue_listed: Option<vidcut_project::model::CueId>,
     track_dialog: Option<crate::text::subtitles::TrackDialog>,
     files: Option<crate::text::subtitles::Files>,
     subtitles_sent: Option<crate::text::subtitles::SubtitlesKey>,
@@ -88,9 +88,9 @@ impl TextUi {
 }
 
 impl TextUi {
-    pub(crate) fn typed_cues(&self) -> impl Iterator<Item = (&str, &str)> {
+    pub(crate) fn typed_cues(&self) -> impl Iterator<Item = (vidcut_project::model::CueId, &str)> {
         let typing = self.cue_dialog.as_ref();
         (self.cue_landings.iter().map(subtitles::Landing::cue_text))
-            .chain(typing.map(|d| (d.cue.as_str(), d.text.as_str())))
+            .chain(typing.map(|d| (d.cue, d.text.as_str())))
     }
 }

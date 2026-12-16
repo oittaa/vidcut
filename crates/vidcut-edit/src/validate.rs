@@ -8,8 +8,9 @@ use vidcut_project::edited::{self, Held, Of};
 use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::lookup;
 use vidcut_project::model::{
-    Canvas, Clip, ClipAudio, ClipId, Clips, ColorGroupId, Contents, Copied, Draft, Edited, Grab,
-    Grade, Media, Project, SharedNode, Timeline, TrackKind, TrackView,
+    Canvas, Clip, ClipAudio, ClipId, Clips, ColorGroupId, Contents, Copied, CueId, Draft, Edited,
+    Grab, Grade, MarkerId, Media, Project, SharedNode, Timeline, TrackKind, TrackView,
+    TransitionId,
 };
 use vidcut_project::nesting;
 use vidcut_project::shared::SharedVec;
@@ -163,38 +164,54 @@ fn compound_cycle<'a>(
     state.insert(cid, 2);
 }
 
-struct Known<'a> {
-    ids: HashSet<&'a str>,
+struct Known {
+    markers: HashSet<MarkerId>,
     groups: HashSet<ColorGroupId>,
 }
 
-struct Names<'a, 'k> {
-    known: &'k HashSet<&'k str>,
-    own: HashSet<&'a str>,
+struct Names<'k> {
+    known: &'k HashSet<MarkerId>,
+    markers: HashSet<MarkerId>,
+    transitions: HashSet<TransitionId>,
+    cues: HashSet<CueId>,
     clips: HashSet<ClipId>,
 }
 
-impl<'a, 'k> Names<'a, 'k> {
-    fn besides(known: &'k HashSet<&'k str>) -> Self {
+impl<'k> Names<'k> {
+    fn besides(known: &'k HashSet<MarkerId>) -> Self {
         Self {
             known,
-            own: HashSet::new(),
+            markers: HashSet::new(),
+            transitions: HashSet::new(),
+            cues: HashSet::new(),
             clips: HashSet::new(),
         }
     }
 
-    fn add(&mut self, id: &'a str, v: &mut Vec<String>) {
-        if self.known.contains(id) || !self.own.insert(id) {
+    fn marker(&mut self, id: MarkerId, v: &mut Vec<String>) {
+        if self.known.contains(&id) || !self.markers.insert(id) {
             v.push(format!("duplicate id {id}"));
         }
     }
 
-    fn clip(&mut self, c: &'a Clip, v: &mut Vec<String>) {
+    fn transition(&mut self, id: TransitionId, v: &mut Vec<String>) {
+        if !self.transitions.insert(id) {
+            v.push(format!("duplicate id {id}"));
+        }
+    }
+
+    fn cue(&mut self, id: CueId, v: &mut Vec<String>) {
+        if !self.cues.insert(id) {
+            v.push(format!("duplicate id {id}"));
+        }
+    }
+
+    fn clip(&mut self, c: &Clip, v: &mut Vec<String>) {
         if !self.clips.insert(c.id) {
             v.push(format!("duplicate id {}", c.id));
         }
         for k in &c.markers {
-            self.add(&k.id, v);
+            self.marker(k.id, v);
         }
     }
 }
@@ -203,12 +220,12 @@ pub fn violations(p: &Project, sheet_id: &SheetId) -> Vec<String> {
     let mut v = Vec::new();
     let known = whole(p, &mut v);
     cycles(p, &mut v);
-    sheet(p, sheet_id, Names::besides(&known.ids), &known, &mut v);
+    sheet(p, sheet_id, Names::besides(&known.markers), &known, &mut v);
     let renamed_to_open = HashSet::new();
     edited::each_closed(p, sheet_id, |q, sheet_id| {
         let (names, name) = match sheet_id {
-            SheetId::Draft => (&known.ids, "draft"),
-            SheetId::Timeline(id) => (&known.ids, id.as_str()),
+            SheetId::Draft => (&known.markers, "draft"),
+            SheetId::Timeline(id) => (&known.markers, id.as_str()),
             SheetId::Compound(id) => (&renamed_to_open, id.as_str()),
         };
         let mut inside = Vec::new();
@@ -218,11 +235,11 @@ pub fn violations(p: &Project, sheet_id: &SheetId) -> Vec<String> {
     v
 }
 
-fn sheet<'a>(
-    p: &'a Project,
+fn sheet(
+    p: &Project,
     sheet_id: &SheetId,
-    mut names: Names<'a, '_>,
-    known: &Known<'_>,
+    mut names: Names<'_>,
+    known: &Known,
     v: &mut Vec<String>,
 ) {
     heads(p, sheet_id, v);
@@ -319,14 +336,14 @@ fn edits_fit(before: &Project, sheet_id: &SheetId, p: &Project) -> bool {
         .map(|(i, t)| (t.head.id.as_str(), i))
         .collect();
     let edited = p.tracks(sheet_id).edited(was.tracks);
-    let names_of = |c: &'_ Clip, id: &str| c.markers.iter().any(|k| k.id == id);
-    let mut names = Names::besides(&known.ids);
+    let names_of = |c: &'_ Clip, id: MarkerId| c.markers.iter().any(|k| k.id == id);
+    let mut names = Names::besides(&known.markers);
     let named = |e: &Edited<'_>| {
         let Some(now) = e.now.map(|x| x.clip) else {
             return false;
         };
         let was = e.was.map(|x| x.clip);
-        let marked = |was: &Clip| now.markers.iter().any(|k| !names_of(was, &k.id));
+        let marked = |was: &Clip| now.markers.iter().any(|k| !names_of(was, k.id));
         was.is_none_or(|was| was.id != now.id || marked(was))
     };
     if !same_lists(before, sheet_id, p) || edited.iter().any(named) {
@@ -353,7 +370,7 @@ fn edits_fit(before: &Project, sheet_id: &SheetId, p: &Project) -> bool {
         names.clip(c, &mut v);
         let old = e.was.map_or(&[][..], |was| &was.clip.markers);
         let new = (c.markers.iter()).filter(|k| !old.iter().any(|o| o.id == k.id));
-        new_markers.extend(new.map(|k| k.id.as_str()));
+        new_markers.extend(new.map(|k| k.id));
         clip(
             p,
             sheet_id,
@@ -371,9 +388,7 @@ fn edits_fit(before: &Project, sheet_id: &SheetId, p: &Project) -> bool {
     }
     let held = |c: &Clip| {
         let markers = c.markers.iter();
-        markers
-            .filter(|k| new_markers.contains(k.id.as_str()))
-            .count()
+        markers.filter(|k| new_markers.contains(&k.id)).count()
     };
     new_markers.is_empty()
         || p.tracks(sheet_id).every_clip().map(held).sum::<usize>() == new_markers.len()
@@ -390,7 +405,7 @@ fn clip(
     sheet_id: &SheetId,
     (i, c): (usize, &Clip),
     was: Option<&Clip>,
-    known: &Known<'_>,
+    known: &Known,
     v: &mut Vec<String>,
 ) {
     let t = p.tracks(sheet_id).at(i);
@@ -505,8 +520,8 @@ pub fn lacking(p: &Project, sheet_id: &SheetId, media: &str) -> Option<String> {
     found
 }
 
-fn whole<'a>(p: &'a Project, v: &mut Vec<String>) -> Known<'a> {
-    let mut ids = HashSet::new();
+fn whole(p: &Project, v: &mut Vec<String>) -> Known {
+    let mut media = HashSet::new();
     let layers = &p.settings.node_stack_layers;
     let most = lookup::grade::NODE_STACK_LAYERS;
     if layers.is_empty() || layers.len() > most || layers.iter().any(|n| n.trim().is_empty()) {
@@ -529,7 +544,7 @@ fn whole<'a>(p: &'a Project, v: &mut Vec<String>) -> Known<'a> {
         v.push("a version name is empty or has spaces at its ends".into());
     }
     for m in &p.media {
-        if !ids.insert(m.id.as_str()) {
+        if !media.insert(m.id.as_str()) {
             v.push(format!("duplicate id {}", m.id));
         }
         if let Some(why) = crate::ops::grade_versions::store_problem(&m.remote_versions) {
@@ -589,8 +604,9 @@ fn whole<'a>(p: &'a Project, v: &mut Vec<String>) -> Known<'a> {
             v.push(format!("{} is an empty subclip", m.id));
         }
     }
+    let mut markers = HashSet::new();
     for k in p.media.iter().flat_map(|m| &m.markers) {
-        if !ids.insert(k.id.as_str()) {
+        if !markers.insert(k.id) {
             v.push(format!("duplicate id {}", k.id));
         }
     }
@@ -610,7 +626,7 @@ fn whole<'a>(p: &'a Project, v: &mut Vec<String>) -> Known<'a> {
     color_groups(p, v);
     shared(p, v);
     let groups = p.color_groups.iter().map(|g| g.id).collect();
-    Known { ids, groups }
+    Known { markers, groups }
 }
 
 fn heads(p: &Project, sheet_id: &SheetId, v: &mut Vec<String>) {
@@ -708,12 +724,12 @@ fn heads(p: &Project, sheet_id: &SheetId, v: &mut Vec<String>) {
     }
 }
 
-fn lists<'a>(p: &'a Project, sheet_id: &SheetId, names: &mut Names<'a, '_>, v: &mut Vec<String>) {
+fn lists(p: &Project, sheet_id: &SheetId, names: &mut Names<'_>, v: &mut Vec<String>) {
     for x in p.tracks(sheet_id).iter().flat_map(|t| &t.head.transitions) {
-        names.add(&x.id, v);
+        names.transition(x.id, v);
     }
     for k in p.markers(sheet_id) {
-        names.add(&k.id, v);
+        names.marker(k.id, v);
     }
     for (i, t) in p.subtitles(sheet_id).iter().enumerate() {
         if t.id != format!("S{}", i + 1) {
@@ -727,7 +743,7 @@ fn lists<'a>(p: &'a Project, sheet_id: &SheetId, names: &mut Names<'a, '_>, v: &
         }
         let mut prev = None;
         for c in &t.cues {
-            names.add(&c.id, v);
+            names.cue(c.id, v);
             v.extend(values::cue(c));
             if c.start < 0 {
                 v.push(format!("{}: starts before 0 ({})", c.id, c.start));

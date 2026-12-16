@@ -12,6 +12,7 @@ use vidcut_project::time::{RangeSpec, TimeSpec};
 
 use crate::OneOrMany;
 use crate::area::Area;
+use crate::types::CueRef;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "method", content = "params")]
@@ -68,7 +69,7 @@ pub enum SubtitlesCommand {
     /// their characters.
     #[serde(rename = "subtitles.set")]
     SubtitlesSet {
-        cue: String,
+        cue: CueRef,
         #[serde(default)]
         text: Option<String>,
         #[serde(default)]
@@ -103,7 +104,7 @@ pub enum SubtitlesCommand {
     /// as they are.
     #[serde(rename = "subtitles.set_word")]
     SubtitlesSetWord {
-        cue: String,
+        cue: CueRef,
         /// The word, counted from 0.
         word: usize,
         /// Its own style. A field left out keeps the cue's. `{}` drops it.
@@ -113,12 +114,12 @@ pub enum SubtitlesCommand {
     /// of that speaker on its track takes its place and drops a color of
     /// its own. Returns the cues changed.
     #[serde(rename = "subtitles.match_speaker")]
-    SubtitlesMatchSpeaker { cue: String },
+    SubtitlesMatchSpeaker { cue: CueRef },
     /// Move cues by `by` (`+12f`, `-1s`) or so the first starts at `to`; with
     /// `track`, onto that subtitle track.
     #[serde(rename = "subtitles.move")]
     SubtitlesMove {
-        cues: OneOrMany<String>,
+        cues: OneOrMany<CueRef>,
         #[serde(default)]
         by: Option<TimeSpec>,
         #[serde(default)]
@@ -128,11 +129,11 @@ pub enum SubtitlesCommand {
     },
     /// Remove cues (`q3`, or `S1@15s`).
     #[serde(rename = "subtitles.remove")]
-    SubtitlesRemove { cues: OneOrMany<String> },
+    SubtitlesRemove { cues: OneOrMany<CueRef> },
     /// Split a cue at `at` (default: the playhead). Both parts keep its text.
     #[serde(rename = "subtitles.split")]
     SubtitlesSplit {
-        cue: String,
+        cue: CueRef,
         #[serde(default)]
         at: Option<TimeSpec>,
     },
@@ -140,7 +141,7 @@ pub enum SubtitlesCommand {
     /// one's end. Each cue must start where the one before it ends. The
     /// result keeps only the first cue's text, words and keyframes.
     #[serde(rename = "subtitles.join")]
-    SubtitlesJoin { cues: OneOrMany<String> },
+    SubtitlesJoin { cues: OneOrMany<CueRef> },
     /// Put a subtitle file's cues on a subtitle track: SRT, SRTX, WebVTT, or TTML
     /// (`.ttml`, `.dfxp`, `.xml`, IMSC1 too), in UTF-8, UTF-16 or
     /// Windows-1252, a file (`path`) or a subtitle item in the pool (`media`),
@@ -321,7 +322,7 @@ pub enum SubtitlesCommand {
         /// These cues only (`q3`, or `S1@15s`), outside In–Out marks too unless
         /// `range` is also given. Default: the track's cues in `range`.
         #[serde(default)]
-        cues: Option<OneOrMany<String>>,
+        cues: Option<OneOrMany<CueRef>>,
         /// Limit to cues in this range. When `cues` is omitted, default:
         /// In–Out when both are set, else everything.
         #[serde(default)]

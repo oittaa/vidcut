@@ -12,11 +12,11 @@ use vidcut_project::effect_keys::Keyed;
 use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::generators::Axis;
 use vidcut_project::keyframes::PictureValue;
-use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     Clip, ClipId, ClipRetime, Ease, Effect, EffectValue, Picture, PictureTool, Project, Retime,
     Speed, TrackKind, cleared,
 };
+use vidcut_project::model::{CueId, SheetId};
 
 use super::controls::{
     Act, Chosen, Gained, Held, Landing, Lists, Look, Paced, Retimed, Sound, Tab, drag,
@@ -51,7 +51,7 @@ impl Workspace {
     pub(super) fn inspector_selection(
         &self,
         sheet_id: &SheetId,
-    ) -> (Picked<ClipId>, Picked<String>) {
+    ) -> (Picked<ClipId>, Picked<CueId>) {
         if let Some(id) = self.inspector.pinned
             && self
                 .project()

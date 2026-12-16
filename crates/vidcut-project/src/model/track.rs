@@ -544,10 +544,9 @@ impl TapeMarks {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Marker {
-    /// `k<N>`, never reused.
-    pub id: String,
+    pub id: MarkerId,
     pub at: i64,
     /// Length in frames: one, unless set or imported (spec D40). The
     /// timeline shows a marker as a point either way.

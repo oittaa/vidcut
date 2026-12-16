@@ -17,9 +17,9 @@ use vidcut_project::lookup;
 use vidcut_project::lookup::keyframes::{skew_handle, skew_point, takes_shape};
 use vidcut_project::lookup::locate;
 use vidcut_project::model::{
-    Clip, ClipAudio, ClipId, ClipSource, Copied, CopiedKey, Ease, Effect, EffectParam, EffectValue,
-    Generator, Gradient, Handle, Inside, KeyHolder, KeyOwner, KeyParam, KeyRepeat, KeySkew,
-    KeyStep, KeyValue, Keyframe, LowerThirdLine, Picture, Project, Title, TitleKind,
+    Clip, ClipAudio, ClipId, ClipSource, Copied, CopiedKey, CueId, Ease, Effect, EffectParam,
+    EffectValue, Generator, Gradient, Handle, Inside, KeyHolder, KeyOwner, KeyParam, KeyRepeat,
+    KeySkew, KeyStep, KeyValue, Keyframe, LowerThirdLine, Picture, Project, Title, TitleKind,
 };
 
 const ANCHOR_LINEAR: &str = "the anchor point's keyframes are linear: they take no ease or handles";
@@ -417,7 +417,7 @@ fn add_number(
             if let Some(e) = ease {
                 ease_mark(keys, frame, e);
             }
-            added.push((id.clone(), frame));
+            added.push((*id, frame));
             continue;
         }
         let v = point[0];
@@ -443,7 +443,7 @@ fn add_number(
                 eased(&mut marked[i], e);
             }
         });
-        added.push((id.clone(), frame));
+        added.push((*id, frame));
     }
     Ok(added)
 }
@@ -842,7 +842,7 @@ pub fn list(p: &Project, sheet_id: &SheetId, ids: Option<&[KeyHolder]>) -> Resul
     }
     for t in p.subtitles(sheet_id) {
         for q in &t.cues {
-            let id = KeyHolder::Cue(q.id.clone());
+            let id = KeyHolder::Cue(q.id);
             if wants(&id)
                 && let Some(picture) = &q.picture
             {
@@ -951,9 +951,9 @@ fn clip_id(id: &KeyHolder) -> Option<ClipId> {
     }
 }
 
-fn cue_id(id: &KeyHolder) -> Option<&str> {
+fn cue_id(id: &KeyHolder) -> Option<CueId> {
     match id {
-        KeyHolder::Cue(id) => Some(id),
+        KeyHolder::Cue(id) => Some(*id),
         KeyHolder::Clip(_) => None,
     }
 }
@@ -1846,7 +1846,7 @@ fn add_picture(
         if let Some(e) = ease.filter(|_| path) {
             ease_path(p, sheet_id, id, [frame], e);
         }
-        added.push((id.clone(), frame));
+        added.push((*id, frame));
     }
     Ok(added)
 }

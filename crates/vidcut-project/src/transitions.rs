@@ -939,11 +939,20 @@ fn source_range(p: &Project, c: &Clip) -> Option<Range<i64>> {
 }
 
 pub fn place(p: &Project, track: TrackView<'_>, t: &Transition) -> Option<i64> {
+    place_span(p, track, (t.from, t.to), (t.before, t.after))
+}
+
+pub fn place_span(
+    p: &Project,
+    track: TrackView<'_>,
+    (from, to): (Option<ClipId>, Option<ClipId>),
+    (before, after): (i64, i64),
+) -> Option<i64> {
     let clip = |id: Option<ClipId>| match id {
         None => Some(None),
         Some(id) => track.clip(id).map(Some),
     };
-    let (from, to) = (clip(t.from)?, clip(t.to)?);
+    let (from, to) = (clip(from)?, clip(to)?);
     let cut = match (from, to) {
         (Some(f), Some(g)) => (g.start == f.end()).then_some(f.end())?,
         (Some(f), None) => f.end(),
@@ -956,14 +965,14 @@ pub fn place(p: &Project, track: TrackView<'_>, t: &Transition) -> Option<i64> {
         return None;
     }
     if let Some(g) = to.filter(|g| !g.is_generator())
-        && t.before > 0
-        && !shows_media(g, source_range(p, g)?, cut - t.before, cut)
+        && before > 0
+        && !shows_media(g, source_range(p, g)?, cut - before, cut)
     {
         return None;
     }
     if let Some(f) = from.filter(|f| !f.is_generator())
-        && t.after > 0
-        && !shows_media(f, source_range(p, f)?, cut, cut + t.after)
+        && after > 0
+        && !shows_media(f, source_range(p, f)?, cut, cut + after)
     {
         return None;
     }
@@ -1052,7 +1061,7 @@ fn written(t: &Transition, rate: f64) -> Value {
     let mut v = (**otio).clone();
     v["in_offset"] = rt(*before as f64, rate);
     v["out_offset"] = rt(*after as f64, rate);
-    v["metadata"][VIDCUT]["transition"] = Value::String(id.clone());
+    v["metadata"][VIDCUT]["transition"] = Value::String(id.to_string());
     v
 }
 
@@ -1128,7 +1137,7 @@ pub fn close(items: &mut Vec<Value>, rate: f64) {
 #[cfg(test)]
 mod tests {
 
-    use crate::model::{ClipId, Transition};
+    use crate::model::{ClipId, Transition, TransitionId};
 
     #[test]
     fn cross_fade_otio_round_trips_presets_and_independent_curves() {
@@ -1137,7 +1146,7 @@ mod tests {
         use crate::model::{AudioTransition, FadeGain};
 
         let make = |k: AudioTransition| Transition {
-            id: "t1".into(),
+            id: TransitionId::new(1),
             from: Some(ClipId::new(1)),
             to: Some(ClipId::new(2)),
             before: 12,

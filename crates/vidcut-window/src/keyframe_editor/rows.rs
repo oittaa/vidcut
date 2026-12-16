@@ -105,7 +105,7 @@ impl Workspace {
         for (at, marks) in &spots {
             self.keys
                 .seen
-                .extend(marks.iter().map(|m| (*at, clip.id.clone(), *m)));
+                .extend(marks.iter().map(|m| (*at, clip.id, *m)));
         }
         self.poke_group(ui, &resp, clip, map, &spots);
     }
@@ -383,7 +383,7 @@ impl Workspace {
         self.keys.seen.extend(spots.iter().map(|(at, frame)| {
             (
                 *at,
-                clip.id.clone(),
+                clip.id,
                 Mark {
                     param: lane.param,
                     frame: *frame,
@@ -537,14 +537,14 @@ impl Workspace {
         }
         send_parts(self, vec![("keyframes.scale", body)]);
         self.keys.shape_box = Some(ShapeBox {
-            clip: clip.id.clone(),
+            clip: clip.id,
             param: s.param,
             t: s.t,
             v: s.v,
             keys: s.placed.iter().map(|(_, k)| (k.frame, k.value)).collect(),
         });
         self.keys.pending = Some(Pending {
-            clip: clip.id.clone(),
+            clip: clip.id,
             rev,
             since: Instant::now(),
             shift: shift.clone(),
@@ -725,7 +725,7 @@ impl Workspace {
         self.keys.seen.extend(flat.iter().map(|(at, frame)| {
             (
                 *at,
-                clip.id.clone(),
+                clip.id,
                 Mark {
                     param: lane.param,
                     frame: *frame,
@@ -894,7 +894,7 @@ impl crate::keyframe_editor::Editor {
             .collect();
         let (bottom, top) = (at.values.value(r.bottom()), at.values.value(r.top()));
         self.shape_box = (!frames.is_empty()).then(|| ShapeBox {
-            clip: clip.id.clone(),
+            clip: clip.id,
             param: lane.param,
             t: (at.map.time(r.left()), at.map.time(r.right())),
             v: (bottom.min(top), bottom.max(top)),

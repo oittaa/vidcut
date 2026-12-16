@@ -483,7 +483,7 @@ mod suite {
         let all = lanes_of(None, &c, false);
         assert!(live_marks(&all, None).contains(&mark));
         let drag = Drag {
-            clip: c.id.clone(),
+            clip: c.id,
             kind: Kind::Keys,
             origin: pos2(0.0, 50.0),
             ppf: 10.0,
@@ -548,7 +548,7 @@ mod suite {
         .into();
         let all = lanes_of(None, &c, false);
         let drag = Drag {
-            clip: c.id.clone(),
+            clip: c.id,
             kind: Kind::Shape,
             origin: pos2(300.0, 0.0),
             ppf: 10.0,

@@ -7,7 +7,9 @@ use eframe::egui::{self, Align2, Color32, CursorIcon, Rect, Sense, Stroke, pos2,
 use serde_json::{Value, json};
 use vidcut_commands::IndexFilter;
 use vidcut_project::lru::Lru;
-use vidcut_project::model::{Clip, ClipId, Project, TrackFormat, TrackKind, TrackView};
+use vidcut_project::model::{
+    Clip, ClipId, MarkerId, Project, TrackFormat, TrackKind, TrackView, TransitionId,
+};
 use vidcut_project::preferences::{IndexColumn, IndexColumnLayout};
 
 use crate::bridge;
@@ -42,10 +44,10 @@ const NARROWEST: f32 = 20.0;
 const WIDEST: f32 = 2000.0;
 const CELL_PAD: f32 = 4.0;
 
-type MarkerKey = (Option<ClipId>, String);
+type MarkerKey = (Option<ClipId>, MarkerId);
 
 fn marker_key(k: &MarkerRow) -> MarkerKey {
-    (k.clip, k.id.clone())
+    (k.clip, k.id)
 }
 
 fn track_drop_target(src_slot: usize, target_slot: usize, above_center: bool) -> Option<usize> {
@@ -458,7 +460,7 @@ pub(super) struct IndexView {
     saving_pdf: Option<Picked>,
     creating_layout: Option<(String, bool)>,
     applied_layout: Option<(Option<String>, Option<IndexColumnLayout>)>,
-    followed: Option<(Option<ClipId>, Option<String>)>,
+    followed: Option<(Option<ClipId>, Option<TransitionId>)>,
 }
 
 impl Default for IndexView {
@@ -819,8 +821,8 @@ impl Workspace {
         };
         let current = shown.or_else(|| kept.under(at));
         let rows = &kept.rows;
-        let now = (current.map(|i| (rows[i].clip, rows[i].transition.clone())))
-            .filter(|n| *n != (None, None));
+        let now =
+            (current.map(|i| (rows[i].clip, rows[i].transition))).filter(|n| *n != (None, None));
         let scroll_to = current.filter(|_| self.timeline.index.followed != now);
         self.timeline.index.followed = now;
         let titles: Vec<&str> = IndexColumn::ALL.iter().map(|c| c.title()).collect();

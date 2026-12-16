@@ -28,7 +28,7 @@ pub(super) fn dissolve(
         .unwrap()
         .transitions
         .push(vidcut_project::model::Transition {
-            id: "t1".into(),
+            id: TransitionId::new(1),
             from,
             to,
             before,
@@ -51,7 +51,7 @@ pub(super) fn cross_fade(
         .unwrap()
         .transitions
         .push(vidcut_project::model::Transition {
-            id: "t1".into(),
+            id: TransitionId::new(1),
             from,
             to,
             before,

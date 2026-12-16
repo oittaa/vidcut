@@ -831,6 +831,7 @@ fn motion_rows(
 
 #[cfg(test)]
 mod tests {
+    use vidcut_project::model::TransitionId;
     use vidcut_project::time::Rational;
 
     #[test]
@@ -841,7 +842,7 @@ mod tests {
             ..EdgeWipe::PLAIN
         };
         let x = Transition {
-            id: "t1".into(),
+            id: TransitionId::new(1),
             from: Some(ClipId::new(1)),
             to: Some(ClipId::new(2)),
             before: 10,
@@ -896,7 +897,7 @@ mod tests {
             fade_out: Some(FadeGain::Minus3Db),
         };
         let x = Transition {
-            id: "t1".into(),
+            id: TransitionId::new(1),
             from: Some(ClipId::new(1)),
             to: Some(ClipId::new(2)),
             before: 12,

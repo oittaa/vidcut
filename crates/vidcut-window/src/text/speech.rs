@@ -7,7 +7,7 @@ use vidcut_project::catalog::{
     self, File, MOSS_GGUF, Need, PARAKEET_ULTRA_GGUF, WESPEAKER_ONNX, file_of,
 };
 use vidcut_project::looks::{Look, LookKind, Styled};
-use vidcut_project::model::Project;
+use vidcut_project::model::{CueId, Project};
 use vidcut_project::speech::{FindSpeech, GoogleOptions, SpeakerModel, SpeechModel, XaiOptions};
 
 use crate::bridge;
@@ -593,7 +593,7 @@ impl Hear {
 #[derive(Debug, Clone)]
 struct WordTimes {
     track: String,
-    cue: Option<String>,
+    cue: Option<CueId>,
 }
 
 impl WordTimes {
@@ -900,10 +900,10 @@ impl Workspace {
         });
     }
 
-    pub(super) fn update_word_timings(&mut self, track: &str, cue: &str) {
+    pub(super) fn update_word_timings(&mut self, track: &str, cue: CueId) {
         self.request_word_times(WordTimes {
             track: track.to_string(),
-            cue: Some(cue.to_string()),
+            cue: Some(cue),
         });
     }
 

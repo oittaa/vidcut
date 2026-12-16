@@ -54,7 +54,7 @@ pub fn rows(
             rank(t),
             x.is_none(),
             c.map(|c| c.id),
-            x.map(|x| x.id.as_str()).unwrap_or_default(),
+            x.map(|x| x.id),
         )
     });
     let mut out: Vec<IndexRow> = Vec::new();
@@ -250,7 +250,7 @@ fn transition_row(p: &Project, t: TrackView<'_>, x: &Transition) -> IndexRow {
     let record_in = p.timecode(a);
     let record_out = p.timecode(b);
     IndexRow {
-        transition: Some(x.id.clone()),
+        transition: Some(x.id),
         start: a,
         end: b,
         track: t.id.clone(),

@@ -14,7 +14,7 @@ use vidcut_plan::render::{
 };
 use vidcut_project::analysis::{self, SilenceSettings, Span, SpeechSettings};
 use vidcut_project::error::{Error, Result};
-use vidcut_project::model::{Clip, ClipId, Media, Project};
+use vidcut_project::model::{Clip, ClipId, CueId, Media, Project};
 use vidcut_project::retime;
 use vidcut_project::speech::{Detect, FindSpeech, HearFrom};
 use vidcut_project::time::TimeSpec;
@@ -1058,7 +1058,7 @@ pub(super) fn time_words(
     which: &[usize],
     said: &[transcript::Said],
     a: i64,
-) -> (usize, usize, Vec<String>) {
+) -> (usize, usize, Vec<CueId>) {
     let fps = p.fps().as_f64();
     let texts: Vec<Vec<String>> = which
         .iter()
@@ -1072,7 +1072,7 @@ pub(super) fn time_words(
         total += words.len();
         matched += hits;
         if hits == 0 && !words.is_empty() {
-            unmatched.push(c.id.clone());
+            unmatched.push(c.id);
         }
         let span = ((c.start - a) as f64 / fps, (c.end() - a) as f64 / fps);
         let weights: Vec<f64> = words
@@ -1092,7 +1092,7 @@ pub(super) fn time_from_kept(
     p: &mut Project,
     sheet_id: &SheetId,
     env: &dyn Env,
-    id: &str,
+    id: CueId,
 ) -> Result<()> {
     let Some((ti, ci)) = p.find_cue(sheet_id, id) else {
         return Ok(());
@@ -1217,7 +1217,7 @@ pub(super) fn retime_subtitles(
             "matched": anchors.len(),
             "unmatched": p.subtitles(sheet_id)[ti].cues.iter().enumerate()
                 .filter(|(i, _)| !matched.contains(i))
-                .map(|(_, c)| c.id.clone())
+                .map(|(_, c)| c.id)
                 .collect::<Vec<_>>(),
             "speech_errors": errors_json(checked),
             "levels": levels.iter().map(|l| {
@@ -1253,10 +1253,10 @@ pub(super) fn retime_subtitles(
             None => return Err(unclear(&id, &lined, None)),
         }
     };
-    let old: Vec<(String, i64, i64, Vec<i64>)> = p.subtitles(sheet_id)[ti]
+    let old: Vec<(CueId, i64, i64, Vec<i64>)> = p.subtitles(sheet_id)[ti]
         .cues
         .iter()
-        .map(|c| (c.id.clone(), c.start, c.end(), c.times()))
+        .map(|c| (c.id, c.start, c.end(), c.times()))
         .collect();
     let (mut moved, mut cut, mut removed) = (0, 0, Vec::new());
     for (i, (cue, s0, e0, words)) in old.into_iter().enumerate() {
@@ -1273,7 +1273,7 @@ pub(super) fn retime_subtitles(
         let e = e.max(s + 1);
         if (s, e) != (s0, e0) {
             let words = ops::subtitles::scaled_words(&words, e0 - s0, e - s);
-            ops::subtitles::set_cue(p, sheet_id, &cue, None, Some(s), Some(e), None, Some(words))?;
+            ops::subtitles::set_cue(p, sheet_id, cue, None, Some(s), Some(e), None, Some(words))?;
             moved += 1;
         }
     }

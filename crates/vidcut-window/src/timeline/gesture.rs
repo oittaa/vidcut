@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
-use vidcut_project::model::SheetId;
+use vidcut_project::model::{CueId, MarkerId, SheetId};
 
 use eframe::egui::{Modifiers, Pos2, Rect};
 use serde_json::{Value, json};
@@ -120,7 +120,7 @@ pub(crate) enum Gesture {
         edits: bool,
     },
     Marker {
-        id: String,
+        id: MarkerId,
         from: i64,
     },
     Mark {
@@ -182,14 +182,14 @@ pub(crate) enum Gesture {
         name: String,
     },
     CueMove {
-        cues: Vec<String>,
+        cues: Vec<CueId>,
         from: String,
         grab: f64,
         start: i64,
         len: i64,
     },
     CueTrim {
-        cue: String,
+        cue: CueId,
         edge: Edge,
         from: i64,
     },
@@ -255,7 +255,7 @@ pub(crate) struct Preview {
     pub(super) cues: Vec<(i64, i64)>,
     pub(super) marks: Option<Marks>,
     pub(super) source_marks: Option<(String, Marks)>,
-    pub(super) marker: Option<(String, i64)>,
+    pub(super) marker: Option<(MarkerId, i64)>,
     pub(super) gains: Option<Gains>,
     pub(crate) trims: Vec<Trim>,
     pub(super) edits: Option<Vec<EditSel>>,
@@ -378,7 +378,7 @@ impl Preview {
             m.marks = marks.clone();
         }
         if let Some((id, to)) = &self.marker
-            && let Some(k) = moved.markers_mut(sheet_id).iter_mut().find(|k| &k.id == id)
+            && let Some(k) = moved.markers_mut(sheet_id).iter_mut().find(|k| k.id == *id)
         {
             k.at = *to;
         }
@@ -416,7 +416,7 @@ pub(super) struct Ctx<'a> {
     pub(super) alone: bool,
     pub(super) edit_page: bool,
     pub(super) ripple: Ripple,
-    pub(super) selected: (&'a [ClipId], &'a [String]),
+    pub(super) selected: (&'a [ClipId], &'a [CueId]),
 }
 
 impl Ctx<'_> {
@@ -790,7 +790,7 @@ impl Drag {
                 sheet_id,
                 ctx,
                 *from + moved(ctx, self.press, pos),
-                cue,
+                *cue,
                 *edge,
             ),
             Gesture::Marker { id, from } => {
@@ -801,7 +801,7 @@ impl Drag {
                         .flatten(),
                     snapped,
                     delta: Some((to - from, None)),
-                    marker: Some((id.clone(), to)),
+                    marker: Some((*id, to)),
                     ..Preview::default()
                 }
             }
@@ -2648,13 +2648,13 @@ fn cue_move_preview(
     sheet_id: &SheetId,
     ctx: &Ctx,
     pos: Pos2,
-    cues: &[String],
+    cues: &[CueId],
     from: &str,
     grab: f64,
     (start, len): (i64, i64),
 ) -> Preview {
     let p = ctx.project;
-    let one_track = cues.iter().all(|c| {
+    let one_track = cues.iter().all(|&c| {
         p.find_cue(sheet_id, c)
             .is_some_and(|(t, _)| p.subtitles(sheet_id)[t].id == from)
     });
@@ -2687,7 +2687,7 @@ fn cue_move_preview(
     }
 }
 
-fn cue_trim_preview(sheet_id: &SheetId, ctx: &Ctx, target: i64, cue: &str, edge: Edge) -> Preview {
+fn cue_trim_preview(sheet_id: &SheetId, ctx: &Ctx, target: i64, cue: CueId, edge: Edge) -> Preview {
     let Some((ti, ci)) = ctx.project.find_cue(sheet_id, cue) else {
         return Preview::default();
     };
@@ -2722,7 +2722,7 @@ fn marquee_preview(
 ) -> Preview {
     let rect = Rect::from_two_pos(press, pos);
     let (a, b) = ctx.scale.visible(rect.left(), rect.right());
-    let (mut clips, mut cues): (Vec<ClipId>, Vec<String>) = if additive {
+    let (mut clips, mut cues): (Vec<ClipId>, Vec<CueId>) = if additive {
         (ctx.selected.0.to_vec(), ctx.selected.1.to_vec())
     } else {
         (Vec::new(), Vec::new())
@@ -2732,7 +2732,7 @@ fn marquee_preview(
         if let Some(t) = ctx.project.subtitle_track(sheet_id, &row.track) {
             for (c, r) in super::cues::placed(t, &ctx.scale, row.rect.rect) {
                 if r.intersects(rect) && !cues.contains(&c.id) {
-                    cues.push(c.id.clone());
+                    cues.push(c.id);
                 }
             }
             continue;

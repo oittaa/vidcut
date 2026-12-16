@@ -10,7 +10,7 @@ use crate::shared::SharedVec;
 
 use super::clip_table::{Changed, ClipNo, ClipTable, OnRow, RowNo};
 use super::sequence::{self, Sequence};
-use super::{Clip, ClipId, ClipMut, Inside, Marker, Placed, Track};
+use super::{Clip, ClipId, ClipMut, Inside, Marker, MarkerId, Placed, Track};
 
 #[derive(Debug, Clone)]
 pub struct Order {
@@ -693,7 +693,7 @@ impl Tracks {
         self.table.edit(&mut order.clips, at.clip)
     }
 
-    pub fn markers_with(&mut self, marker: &str) -> Option<&mut Vec<Marker>> {
+    pub fn markers_with(&mut self, marker: MarkerId) -> Option<&mut Vec<Marker>> {
         let no = self.heads.iter().find_map(|h| {
             let mut clips = std::iter::once(&h.clips)
                 .chain(&h.layers)

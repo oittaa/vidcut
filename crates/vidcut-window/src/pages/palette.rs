@@ -956,7 +956,7 @@ impl Workspace {
                             format!("{} ({tc})", m.name)
                         };
                         PaletteEntry {
-                            key: self.own_key(picker, &m.id),
+                            key: self.own_key(picker, &m.id.to_string()),
                             label: name,
                             category: "Marker",
                             filter: PaletteFilter::Navigate,

@@ -513,10 +513,9 @@ pub struct TrackCue {
 }
 
 /// One subtitle: its text over a span of the timeline.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Cue {
-    /// `q<N>`, never reused.
-    pub id: String,
+    pub id: CueId,
     pub start: i64,
     /// Frames, at least one.
     pub duration: i64,

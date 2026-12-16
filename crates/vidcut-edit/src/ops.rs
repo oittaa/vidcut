@@ -86,8 +86,8 @@ use vidcut_project::lookup::{
 };
 use vidcut_project::model::{
     AlphaMode, Clip, ClipAudio, ClipId, ClipSource, ColorSpace, Edge, Generator, MAIN, MarkPart,
-    Marker, Media, Project, Speed, Subclip, TrackClip, TrackFormat, TrackKind, TrackMut, TrackView,
-    Tracks, block_clip,
+    Marker, MarkerId, Media, Project, Speed, Subclip, TrackClip, TrackFormat, TrackKind, TrackMut,
+    TrackView, Tracks, block_clip,
 };
 use vidcut_project::renumber::{Moved, Stretched};
 
@@ -163,7 +163,7 @@ fn split_one(p: &mut Project, sheet_id: &SheetId, (ti, ci): (usize, usize), t: i
     let (r_lo, r_hi) = right.shown();
     left.markers.retain(|k| k.at >= l_lo && k.at < l_hi);
     right.markers.retain(|k| k.at >= r_lo && k.at < r_hi);
-    let left_marker_ids: HashSet<String> = left.markers.iter().map(|k| k.id.clone()).collect();
+    let left_marker_ids: HashSet<MarkerId> = left.markers.iter().map(|k| k.id).collect();
     let dup_indices: Vec<usize> = right
         .markers
         .iter()
@@ -183,7 +183,7 @@ fn split_one(p: &mut Project, sheet_id: &SheetId, (ti, ci): (usize, usize), t: i
     let transitions = &mut p.tracks_mut(sheet_id).head_mut(ti).transitions;
     transitions.hand_over(left_id, new_id, false);
     if !dup_indices.is_empty() {
-        let fresh: Vec<String> = (0..dup_indices.len())
+        let fresh: Vec<MarkerId> = (0..dup_indices.len())
             .map(|_| p.alloc_marker_id())
             .collect();
         let mut right = p.tracks_mut(sheet_id).clip_mut(ti, ci + 1);
@@ -3850,7 +3850,7 @@ pub fn add_marker(
     color: Option<String>,
     note: String,
     keywords: Vec<String>,
-) -> Result<String> {
+) -> Result<MarkerId> {
     let k = NewMarker {
         kept: None,
         at,
@@ -3863,8 +3863,9 @@ pub fn add_marker(
     Ok(add_markers(p, sheet_id, vec![k])?.remove(0))
 }
 
+#[derive(Debug, Clone, PartialEq)]
 pub struct NewMarker {
-    pub kept: Option<String>,
+    pub kept: Option<MarkerId>,
     pub at: i64,
     pub duration: i64,
     pub name: String,
@@ -3873,30 +3874,7 @@ pub struct NewMarker {
     pub keywords: Vec<String>,
 }
 
-impl NewMarker {
-    pub fn copy(k: Marker, keep: bool) -> Self {
-        let Marker {
-            id,
-            at,
-            duration,
-            name,
-            color,
-            note,
-            keywords,
-        } = k;
-        Self {
-            kept: Some(id).filter(|id| keep && !id.is_empty()),
-            at,
-            duration,
-            name,
-            color: Some(color),
-            note,
-            keywords,
-        }
-    }
-}
-
-fn new_marker(p: &mut Project, k: NewMarker, taken: &HashSet<String>) -> Result<Marker> {
+fn new_marker(p: &mut Project, k: NewMarker, taken: &HashSet<MarkerId>) -> Result<Marker> {
     if k.at < 0 {
         return Err(Error::invalid("marker before 0"));
     }
@@ -3919,12 +3897,12 @@ fn new_marker(p: &mut Project, k: NewMarker, taken: &HashSet<String>) -> Result<
     })
 }
 
-fn marker_ids(p: &Project, sheet_id: &SheetId) -> HashSet<String> {
+fn marker_ids(p: &Project, sheet_id: &SheetId) -> HashSet<MarkerId> {
     let on_clips = p.tracks(sheet_id).iter().flat_map(|t| t.every_clip());
     let markers = (p.markers(sheet_id).iter())
         .chain(p.media.iter().flat_map(|m| &m.markers))
         .chain(on_clips.flat_map(|c| &c.markers));
-    markers.map(|m| m.id.clone()).collect()
+    markers.map(|m| m.id).collect()
 }
 
 pub fn build_markers(
@@ -3939,7 +3917,7 @@ pub fn build_markers(
     let mut out = Vec::with_capacity(markers.len());
     for k in markers {
         let marker = new_marker(p, k, &taken)?;
-        taken.insert(marker.id.clone());
+        taken.insert(marker.id);
         out.push(marker);
     }
     out.sort_by_key(|k| k.at);
@@ -3950,15 +3928,15 @@ pub fn add_markers(
     p: &mut Project,
     sheet_id: &SheetId,
     markers: Vec<NewMarker>,
-) -> Result<Vec<String>> {
+) -> Result<Vec<MarkerId>> {
     let built = build_markers(p, sheet_id, markers)?;
-    let ids: Vec<String> = built.iter().map(|m| m.id.clone()).collect();
+    let ids: Vec<MarkerId> = built.iter().map(|m| m.id).collect();
     p.markers_mut(sheet_id).extend(built);
     p.markers_mut(sheet_id).sort_by_key(|k| k.at);
     Ok(ids)
 }
 
-pub fn add_source_marker(p: &mut Project, media: &str, k: NewMarker) -> Result<String> {
+pub fn add_source_marker(p: &mut Project, media: &str, k: NewMarker) -> Result<MarkerId> {
     let m = p
         .pooled(media)
         .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
@@ -3970,7 +3948,7 @@ pub fn add_source_marker(p: &mut Project, media: &str, k: NewMarker) -> Result<S
         )));
     }
     let marker = new_marker(p, k, &HashSet::new())?;
-    let id = marker.id.clone();
+    let id = marker.id;
     let m = p
         .media
         .get_mut(media)
@@ -3985,7 +3963,7 @@ pub fn add_clip_marker(
     sheet_id: &SheetId,
     clip_id: ClipId,
     mut k: NewMarker,
-) -> Result<String> {
+) -> Result<MarkerId> {
     let found = p.tracks(sheet_id).find(clip_id);
     let at = found.ok_or_else(|| Error::not_found(format!("no clip {clip_id}")))?;
     let c = p.tracks(sheet_id).clip(clip_id).expect("found above");
@@ -3999,7 +3977,7 @@ pub fn add_clip_marker(
     }
     k.at = c.source_at(k.at);
     let marker = new_marker(p, k, &HashSet::new())?;
-    let id = marker.id.clone();
+    let id = marker.id;
     let mut c = p.tracks_mut(sheet_id).edit(at);
     c.markers.push(marker);
     c.markers.sort_by_key(|k| k.at);
@@ -4009,7 +3987,7 @@ pub fn add_clip_marker(
 fn markers_with<'a>(
     p: &'a mut Project,
     sheet_id: &SheetId,
-    id: &str,
+    id: MarkerId,
 ) -> Result<&'a mut Vec<Marker>> {
     if p.markers(sheet_id).iter().any(|k| k.id == id) {
         return Ok(p.markers_mut(sheet_id));
@@ -4023,7 +4001,7 @@ fn markers_with<'a>(
     found.ok_or_else(|| Error::not_found(format!("no marker {id}")))
 }
 
-pub fn move_marker(p: &mut Project, sheet_id: &SheetId, id: &str, to: i64) -> Result<()> {
+pub fn move_marker(p: &mut Project, sheet_id: &SheetId, id: MarkerId, to: i64) -> Result<()> {
     if to < 0 {
         return Err(Error::invalid("marker before 0"));
     }
@@ -4039,7 +4017,7 @@ pub fn move_marker(p: &mut Project, sheet_id: &SheetId, id: &str, to: i64) -> Re
 pub fn set_marker(
     p: &mut Project,
     sheet_id: &SheetId,
-    id: &str,
+    id: MarkerId,
     name: Option<String>,
     color: Option<String>,
     note: Option<String>,
@@ -4074,7 +4052,7 @@ pub fn set_marker(
     Ok(())
 }
 
-pub fn remove_marker(p: &mut Project, sheet_id: &SheetId, id: &str) -> Result<()> {
+pub fn remove_marker(p: &mut Project, sheet_id: &SheetId, id: MarkerId) -> Result<()> {
     markers_with(p, sheet_id, id)?.retain(|k| k.id != id);
     Ok(())
 }

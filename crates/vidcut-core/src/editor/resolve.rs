@@ -5,13 +5,13 @@ use vidcut_project::model::SheetId;
 use serde_json::{Value, json};
 
 use vidcut_commands::{
-    ClipRef, ColorCommand, EditCommand, HolderRef, NewTrack, OneOrMany, ProjectCommand, Request,
-    SourceParams, SubtitlesCommand, TimelineCommand, TrackAt,
+    ClipRef, ColorCommand, CueRef, EditCommand, HolderRef, NewTrack, OneOrMany, ProjectCommand,
+    Request, SourceParams, SubtitlesCommand, TimelineCommand, TrackAt,
 };
 use vidcut_edit::ops::{self, Source};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
-    ClipId, Compound, Copied, Generator, KeyHolder, Marks, Media, Played, Project, TrackKind,
+    ClipId, Compound, Copied, CueId, Generator, KeyHolder, Marks, Media, Played, Project, TrackKind,
 };
 use vidcut_project::speech::{FindSpeech, HearFrom, SpeechModel};
 use vidcut_project::time::{DurationSpec, Rational, TimeContext, TimeSpec};
@@ -543,7 +543,7 @@ pub(super) fn resolve_holder(
     playhead: Option<i64>,
 ) -> Result<KeyHolder> {
     match r {
-        HolderRef::Cue(id) => resolve_cue(p, sheet_id, id, playhead).map(KeyHolder::Cue),
+        HolderRef::Cue(id) => cue_of(p, sheet_id, *id).map(KeyHolder::Cue),
         HolderRef::Clip(ClipRef::At(on)) if p.subtitle_track(sheet_id, &on.track).is_some() => {
             cue_at(p, sheet_id, on, playhead).map(KeyHolder::Cue)
         }
@@ -570,7 +570,7 @@ pub(super) fn key_holders(
                 cue => vec![cue],
             };
             let heard = ids.into_iter().flat_map(sounds);
-            heard.filter(|h| seen.insert(h.clone())).collect()
+            heard.filter(|h| seen.insert(*h)).collect()
         }
         _ => ids,
     })
@@ -635,19 +635,22 @@ pub(super) fn key_pick(
 pub fn resolve_cue(
     p: &Project,
     sheet_id: &SheetId,
-    r: &str,
+    r: &CueRef,
     playhead: Option<i64>,
-) -> Result<String> {
-    if let Some((track, at)) = r.split_once('@') {
-        let (track, at) = (track.to_string(), TimeSpec::parse(at)?);
-        return cue_at(p, sheet_id, &TrackAt { track, at }, playhead);
+) -> Result<CueId> {
+    match r {
+        CueRef::Id(id) => cue_of(p, sheet_id, *id),
+        CueRef::At(on) => cue_at(p, sheet_id, on, playhead),
     }
-    p.cue(sheet_id, r)
-        .map(|c| c.id.clone())
-        .ok_or_else(|| Error::not_found(format!("no cue {r}")))
 }
 
-fn cue_at(p: &Project, sheet_id: &SheetId, on: &TrackAt, playhead: Option<i64>) -> Result<String> {
+fn cue_of(p: &Project, sheet_id: &SheetId, id: CueId) -> Result<CueId> {
+    p.cue(sheet_id, id)
+        .map(|c| c.id)
+        .ok_or_else(|| Error::not_found(format!("no cue {id}")))
+}
+
+fn cue_at(p: &Project, sheet_id: &SheetId, on: &TrackAt, playhead: Option<i64>) -> Result<CueId> {
     let track = &on.track;
     let t = p
         .subtitle_track(sheet_id, track)
@@ -655,19 +658,25 @@ fn cue_at(p: &Project, sheet_id: &SheetId, on: &TrackAt, playhead: Option<i64>) 
     let frame = resolve(p, sheet_id, &on.at, playhead)?;
     let ci = ops::subtitles::cue_at(t, frame)
         .ok_or_else(|| Error::not_found(format!("no cue on {track} at frame {frame}")))?;
-    Ok(t.cues[ci].id.clone())
+    Ok(t.cues[ci].id)
 }
 
 pub(super) fn resolve_cues(
     p: &Project,
     sheet_id: &SheetId,
-    refs: &[String],
+    refs: &[CueRef],
     playhead: Option<i64>,
-) -> Result<Vec<String>> {
-    let places = lookup::subtitles::places(p, sheet_id, refs);
-    let one = |r: &String| match places.contains_key(r.as_str()) {
-        true => Ok(r.clone()),
-        false => resolve_cue(p, sheet_id, r, playhead),
+) -> Result<Vec<CueId>> {
+    let ids: Vec<CueId> = (refs.iter())
+        .filter_map(|r| match r {
+            CueRef::Id(id) => Some(*id),
+            CueRef::At(_) => None,
+        })
+        .collect();
+    let places = lookup::subtitles::places(p, sheet_id, &ids);
+    let one = |r: &CueRef| match r {
+        CueRef::Id(id) if places.contains_key(id) => Ok(*id),
+        _ => resolve_cue(p, sheet_id, r, playhead),
     };
     refs.iter().map(one).collect()
 }

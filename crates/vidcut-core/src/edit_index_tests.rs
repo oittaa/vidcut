@@ -6,7 +6,9 @@ use vidcut_commands::IndexFilter;
 use vidcut_edit::ops::markers_pdf::{ThumbRgb, render};
 use vidcut_project::lookup::index::MarkerRow;
 use vidcut_project::lookup::tracks::{denoise_latency_samples, track_latency_samples};
-use vidcut_project::model::{AudioInfo, ClipId, Insert, MediaInfo, NoiseReduction, TrackKind};
+use vidcut_project::model::{
+    AudioInfo, ClipId, Insert, MarkerId, MediaInfo, NoiseReduction, TrackKind,
+};
 use vidcut_project::preferences::{IndexColumn, IndexColumnLayout, Preferences};
 use vidcut_project::time::Rational;
 
@@ -492,7 +494,7 @@ fn markers_pdf_embeds_compressed_rgb_thumbnail_and_paginates_many_rows() {
     let rows: Vec<MarkerRow> = (1..=14)
         .map(|n| MarkerRow {
             number: n,
-            id: format!("k{n}"),
+            id: MarkerId::new(n as u64),
             name: format!("Marker {n}"),
             color: "blue".into(),
             note: String::new(),
