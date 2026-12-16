@@ -442,7 +442,7 @@ Checked by:
 
 ## Step 7c: One way to work out frames
 
-Today several places work out which frame a clip shows, and each rounds in its own way. A frame rate change then has to repair what no longer fits.
+Today several places work out which frame a clip shows, and each rounds in its own way. A frame rate change then has to repair what no longer fits. This step changes what vidcut does.
 
 - [ ] One calculation says which frame and sound a clip plays at any moment. Playback, edits, export and frame rate changes all use it.
 - [ ] Picture and sound use the same exact time, so they can't slip apart.
@@ -456,13 +456,14 @@ Step 7b still gets these wrong:
 - Whole files at another frame rate than the project can get a black gap of one frame between them, or two frames in slow motion.
 - A clip that plays a timeline or compound clip to its end can get one frame shorter. This can leave the same gap.
 - A file played backward in full can end a few frames early. At the end of a nested timeline, this can show as a black frame.
+- Sound recorded apart can move against its picture by less than a frame, when the two are not linked and start on different frames.
 
 These must stay right:
 
 - Linked picture and sound stay in sync in J and L cuts, also in compound and multicam clips.
-- Sound recorded apart stays lined up with its picture.
-- Backward clips, freeze frames and speed ramps keep playing what they played.
-- Nested timelines at another frame rate show the right frames.
+- Sound recorded apart stays lined up with its picture when the two are linked or start on the same frame.
+- Backward clips, freeze frames and clips with speed ramps are not removed.
+- Nested timelines at another frame rate show the right frames, apart from the cases above.
 
 Checked by:
 
