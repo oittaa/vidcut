@@ -432,7 +432,7 @@ This step changes what vidcut does, so it is a PR of its own. It is called 7b so
 - [x] A change is one undo step, and undo brings back every frame as it was.
 - [x] Adding a file to a project with a timeline still never changes the rate.
 - [x] Paste, import, compound clips and this step use the same conversion.
-- [x] The texts in the window that say when the rate is locked go. The spec tells the new behavior, and `docs/deviations.md` gets an entry.
+- [x] The texts in the window that say when the rate is locked go. The spec tells the new behavior, and `docs/gotchas.md` tells Resolve's lock.
 
 Checked by:
 

@@ -100,7 +100,7 @@
     - Delete Timeline asks first. When the open timeline goes, the timeline made before it opens, else the one after it. A project can have no timeline.
   - An edit into a project with no timeline makes a timeline (p. 678). vidcut gives it the New Timeline defaults: the next free name, and 1 video track and 1 audio track.
     - Each command of a batch (`apply`) follows this rule as it does alone.
-  - The frame rate and drop-frame setting of the project and of each timeline can change at any time, also with a compound clip open ([X27](../deviations.md#x27-the-frame-rate-can-change-at-any-time)).
+  - The frame rate and drop-frame setting of the project and of each timeline can change at any time, also with a compound clip open. Resolve locks them ([gotchas](../gotchas.md#resolves-edits)).
     - Media in the pool never change them. The first video of a project with a timeline sets only the picture size (D37).
     - A new project frame rate converts each timeline that uses the project settings. A timeline with its own settings, a compound clip and a multicam clip keep their frame rate. Turning Use Project Settings on or off converts a timeline when the two frame rates differ.
     - In a converted timeline, everything keeps its time, rounded to the nearest frame of the new rate. Clips that touch still touch.
@@ -528,7 +528,7 @@
     - vidcut: a video with a side over 32768 gives a size of its own shape, with a long side of 32768.
     - Both are vidcut's own choice. The manual says nothing about the size of the first clip, and Resolve is not measured for it.
   - The size can change at any time.
-  - The rate can change at any time too ([X27](../deviations.md#x27-the-frame-rate-can-change-at-any-time)).
+  - The rate can change at any time too.
   - A file at another frame rate than the timeline, and a sound file, has each timeline frame that starts inside it. The sound is silent after the file ends.
 - **D38. Stills** (§3; pp. 114, 1194).
   - The manual gives two standard still durations: 5 s (p. 114) and 10 s (p. 1194).
