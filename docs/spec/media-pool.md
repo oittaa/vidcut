@@ -107,6 +107,7 @@
       - This covers clips and their sources, transitions, keyframes, markers, In/Out marks, subtitles, track automation, the timeline grade and the offline reference.
       - Sync groups, the In/Out marks of the source tape and the ranges of render jobs keep their time too.
       - So do the marks, markers and left-out parts of stills and sound files.
+      - A clip of a sound file keeps the exact start of its sound, also inside a frame. So sound recorded apart stays lined up with the picture.
     - A clip shorter than one frame at the new rate is removed. The command's answer and a message in the window say how many clips and transitions were removed.
     - In and Out marks stay at least one frame apart. Subtitle word times stay inside their subtitle.
     - A take that is not in use moves back inside its source, as a clip does. A take with no frame left is removed.
