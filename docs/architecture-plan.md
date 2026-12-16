@@ -373,11 +373,11 @@ Checked by:
 
 ## Step 5: The other ids are numbers
 
-- [ ] The ids of media, timelines, markers, transitions, subtitle cues, sync groups, stills, albums, color groups and render jobs are numbers inside the app.
-- [ ] Timelines, compound clips and multicam clips share one kind of id, and two of them never have the same number.
-- [ ] Each other kind of id has its own type, so two kinds cannot be mixed up.
-- [ ] The project check compares ids only within one kind.
-- [ ] The list of what an edit changed uses the numbers.
+- [x] The ids of media, timelines, markers, transitions, subtitle cues, sync groups, stills, albums, color groups and render jobs are numbers inside the app.
+- [x] Timelines, compound clips and multicam clips share one kind of id, and two of them never have the same number.
+- [x] Each other kind of id has its own type, so two kinds cannot be mixed up.
+- [x] The project check compares ids only within one kind.
+- [x] The list of what an edit changed uses the numbers.
 
 Checked by:
 
