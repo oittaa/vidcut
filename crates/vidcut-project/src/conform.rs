@@ -271,7 +271,7 @@ pub(crate) fn fades<'a>(list: impl IntoIterator<Item = &'a mut Option<SoundFade>
 }
 
 fn takes(p: &Project, c: &Clip, t: &mut Takes, r: Rates) {
-    let mut n = 0;
+    let (mut n, was) = (0, t.current);
     t.list.retain_mut(|x| {
         n += 1;
         let Some(s) = x.source.as_mut() else {
@@ -292,7 +292,7 @@ fn takes(p: &Project, c: &Clip, t: &mut Takes, r: Rates) {
         }
         (s.source_in, s.duration) = (tried.source_in, tried.duration);
         let kept = s.duration > 0;
-        if !kept && n < t.current {
+        if !kept && n < was {
             t.current -= 1;
         }
         kept

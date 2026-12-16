@@ -222,20 +222,20 @@ pub fn check_source(p: &Project, c: &Clip) -> Result<()> {
         return Ok(());
     }
     let m = media_of(p, c.media())?;
-    let frames = p.media_limit(m);
     let have = p.media_range(m, c);
     if lo < have.start || hi > have.end {
         return Err(Error::invalid(if m.is_still() {
             format!(
-                "{} would show {} frames of {}, but a still lasts at most {frames}",
+                "{} would show {} frames of {}, but a still lasts at most {}",
                 c.id,
                 hi - lo,
-                m.id
+                m.id,
+                p.media_limit(m)
             )
         } else {
             format!(
-                "{} would need source frames {lo}..{hi}, but {} has 0..{frames}",
-                c.id, m.id
+                "{} would need source frames {lo}..{hi}, but {} has 0..{}",
+                c.id, m.id, have.end
             )
         }));
     }

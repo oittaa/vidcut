@@ -839,6 +839,15 @@ impl Editor {
                 ) && x.last().is_some_and(|k| k == "fps")
             })
         };
+        if rated(&mine)
+            && let Some(e) = later.first()
+        {
+            return Err(Error::conflict(format!(
+                "can't revert step {step}: it changed the frame rate, and step {} (\u{201c}{}\u{201d}) came after it",
+                step + 1,
+                e.step.label,
+            )));
+        }
         for (j, e) in later.iter().enumerate() {
             let theirs = ours(&e.change.json());
             if rated(&theirs) {

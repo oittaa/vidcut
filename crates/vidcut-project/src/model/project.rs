@@ -2286,7 +2286,8 @@ impl Project {
         if !media.is_sound() && fps == media.rate(self.settings.fps) {
             return self.clip_frames(media);
         }
-        started(clip_secs(media) * fps.as_f64() - phase)
+        let secs = clip_secs(media);
+        started(secs * fps.as_f64() - phase).max(frames_at(secs, fps))
     }
 
     pub fn whole_clip_frames(&self, media: &Media) -> i64 {
