@@ -224,7 +224,7 @@ fn multicam_reference_audio_copies_angle_one() {
         .tracks
         .iter()
         .filter(|t| t.kind == TrackKind::Audio)
-        .map(|t| (t.format, t.clips[0].media.clone()))
+        .map(|t| (t.format, t.clips[0].media().unwrap_or_default().to_string()))
         .collect();
     assert_eq!(
         ref_audio_tracks,
@@ -557,7 +557,7 @@ fn multicam_direct_audio_track_placement_populates_angle_and_channels() {
     );
     let c = &ed.project().track("A1").unwrap().clips[0];
     assert!(!c.video);
-    assert_eq!(c.angle, Some(2));
+    assert_eq!(c.angle(), Some(2));
     assert_eq!(c.sound_channels, vec![0, 1]);
 }
 
@@ -597,7 +597,7 @@ fn multicam_all_mode_cut_and_switch_preserve_per_angle_audio_tracks() {
         .unwrap()
         .clips
         .iter()
-        .map(|c| c.angle)
+        .map(|c| c.angle())
         .collect();
     let a1: Vec<Option<u32>> = ed
         .project()
@@ -605,7 +605,7 @@ fn multicam_all_mode_cut_and_switch_preserve_per_angle_audio_tracks() {
         .unwrap()
         .clips
         .iter()
-        .map(|c| c.angle)
+        .map(|c| c.angle())
         .collect();
     let a2: Vec<Option<u32>> = ed
         .project()
@@ -613,7 +613,7 @@ fn multicam_all_mode_cut_and_switch_preserve_per_angle_audio_tracks() {
         .unwrap()
         .clips
         .iter()
-        .map(|c| c.angle)
+        .map(|c| c.angle())
         .collect();
     assert_eq!(v1, vec![Some(1), Some(2)]);
     assert_eq!(a1, vec![Some(1)]);
@@ -625,9 +625,9 @@ fn multicam_all_mode_cut_and_switch_preserve_per_angle_audio_tracks() {
         "multicam.switch",
         json!({ "angle": 2, "clips": [first_v1] }),
     );
-    assert_eq!(ed.project().track("V1").unwrap().clips[0].angle, Some(2));
-    assert_eq!(ed.project().track("A1").unwrap().clips[0].angle, Some(1));
-    assert_eq!(ed.project().track("A2").unwrap().clips[0].angle, Some(2));
+    assert_eq!(ed.project().track("V1").unwrap().clips[0].angle(), Some(2));
+    assert_eq!(ed.project().track("A1").unwrap().clips[0].angle(), Some(1));
+    assert_eq!(ed.project().track("A2").unwrap().clips[0].angle(), Some(2));
 }
 
 #[test]
@@ -780,7 +780,7 @@ fn multicam_source_tracks_patching_respects_audio_layout_and_lead_sound() {
     assert!(ed.project().track("V1").unwrap().clips.is_empty());
     let a1 = &ed.project().track("A1").unwrap().clips[0];
     assert!(!a1.video);
-    assert_eq!(a1.angle, Some(2));
+    assert_eq!(a1.angle(), Some(2));
     assert_eq!(a1.sound_channels, vec![0]);
 }
 

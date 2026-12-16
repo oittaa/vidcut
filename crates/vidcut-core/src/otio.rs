@@ -365,7 +365,7 @@ fn collect_clip_fonts<'a>(
     out: &mut HashSet<String>,
     seen: &mut HashSet<&'a str>,
 ) {
-    if let Some(t) = &c.title {
+    if let Some(t) = c.title() {
         collect_title_fonts(t, out);
     }
     if let Some(pic) = &c.picture {
@@ -932,7 +932,7 @@ fn tracks_of(
         Locations::Bundle(names) => {
             let clips = (whole.tracks().iter())
                 .flat_map(TrackView::every_clip)
-                .filter(|c| c.compound.is_some() && exported(c, a, b));
+                .filter(|c| c.compound().is_some() && exported(c, a, b));
             (p.files_held(clips).into_iter())
                 .filter(|id| names.contains_key(*id))
                 .filter_map(|id| p.media(id))
@@ -1975,7 +1975,7 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
     });
     note_kept(&mut warnings, &carried.collect::<Vec<_>>());
     let (mut made, mut no_media): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
-    for c in (clips.iter()).filter(|c| c.clip.generator.is_some() && !c.has_picture()) {
+    for c in (clips.iter()).filter(|c| c.clip.generator().is_some() && !c.has_picture()) {
         let list = match c.clip.is_offline() {
             true => &mut no_media,
             false => &mut made,

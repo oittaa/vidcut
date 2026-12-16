@@ -2,7 +2,7 @@ use vidcut_commands::GeneratorSettings;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::generators::{Axis, checked_center, name};
 use vidcut_project::keyframes::put_value;
-use vidcut_project::model::{ClipId, Generator, GeneratorKind, Gradient, Project};
+use vidcut_project::model::{ClipId, ClipSource, Generator, GeneratorKind, Gradient, Project};
 
 use super::titles::add_block;
 use vidcut_project::lookup::subtitles::checked_color;
@@ -122,9 +122,7 @@ pub fn add(
         "a generator",
         track,
         (start, duration, gap),
-        None,
-        Some(generator),
-        false,
+        ClipSource::Generator(generator),
     )
 }
 
@@ -133,28 +131,28 @@ pub fn set(p: &mut Project, id: ClipId, s: &GeneratorSettings, at: Option<i64>) 
     unlocked(p, ti)?;
     let mut c = p.tracks_mut().clip_mut(ti, ci);
     let frame = at.map(|t| c.content_at(t));
-    match &mut c.generator {
-        Some(Generator::SolidColor { color }) => {
+    match &mut c.source {
+        ClipSource::Generator(Generator::SolidColor { color }) => {
             refuse(s, Generator::SOLID_COLOR, &["color"])?;
             put_color(color, s.color.as_deref())
         }
-        Some(Generator::FourColorGradient(g)) => {
+        ClipSource::Generator(Generator::FourColorGradient(g)) => {
             let mut next = g.clone();
             put_gradient(&mut next, s, frame)?;
             *g = next;
             Ok(())
         }
-        Some(Generator::EbuColorBar { level }) => {
+        ClipSource::Generator(Generator::EbuColorBar { level }) => {
             refuse(s, Generator::EBU_COLOR_BAR, &["level"])?;
             if let Some(given) = s.level {
                 *level = given;
             }
             Ok(())
         }
-        Some(Generator::Carried { .. }) => Err(Error::invalid(format!(
+        ClipSource::Generator(Generator::Carried { .. }) => Err(Error::invalid(format!(
             "{id} is a block from another editor's file, which plays as a gap"
         ))),
-        Some(other) => refuse(s, name(other), &[]),
-        None => Err(Error::invalid(format!("{id} is not a generator"))),
+        ClipSource::Generator(other) => refuse(s, name(other), &[]),
+        _ => Err(Error::invalid(format!("{id} is not a generator"))),
     }
 }

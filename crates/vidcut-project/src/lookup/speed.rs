@@ -3,7 +3,7 @@ use crate::lookup::{linked, main_index};
 use crate::model::{Clip, ClipId, Ease, Edge, Media, Project};
 
 pub fn paced(p: &Project, c: &Clip) -> bool {
-    c.takes_speed() && !p.media(&c.media).is_some_and(Media::is_still)
+    c.takes_speed() && !p.clip_media(c).is_some_and(Media::is_still)
 }
 
 pub fn key_ease(c: &Clip, frame: i64) -> Option<Ease> {
@@ -25,7 +25,7 @@ pub fn changeable(p: &Project, id: ClipId) -> Result<Clip> {
             "{id} has no source media: it has no speed keyframes"
         )));
     }
-    if p.media(&c.media).is_some_and(Media::is_still) {
+    if p.clip_media(c).is_some_and(Media::is_still) {
         return Err(Error::invalid(format!(
             "{id} is a still: it has no speed keyframes"
         )));

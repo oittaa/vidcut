@@ -993,7 +993,7 @@ impl Workspace {
                 self.select_transition(track, at);
                 self.open_inspector();
             } else if let Hit::Clip(id) | Hit::Slip(id) = what
-                && p.clip(id).is_some_and(|c| c.title.is_some())
+                && p.clip(id).is_some_and(|c| c.title().is_some())
             {
                 self.open_title(id);
             } else if let Hit::Roll { outgoing, .. } | Hit::Edge(outgoing, Edge::Tail) = what
@@ -1015,19 +1015,19 @@ impl Workspace {
                 && self.desk.page == Page::Edit
                 && ui.input(|i| i.modifiers.alt)
                 && p.clip(id)
-                    .is_some_and(|c| c.compound.is_some() || !c.is_generator())
+                    .is_some_and(|c| c.compound().is_some() || !c.is_generator())
             {
                 self.send("viewer.match_frame", json!({ "clip": id }));
             } else if let Hit::Clip(id) | Hit::Slip(id) = what
                 && self.desk.page == Page::Edit
                 && p.clip(id).is_some_and(|c| {
                     !c.is_generator()
-                        && c.title.is_none()
+                        && c.title().is_none()
                         && (c
-                            .compound
-                            .as_deref()
+                            .compound()
                             .is_some_and(|cid| vidcut_project::nesting::is_nested(p, cid))
-                            || (c.compound.is_none() && p.pooled(&c.media).is_some()))
+                            || (c.compound().is_none()
+                                && p.pooled(c.media().unwrap_or_default()).is_some()))
                 })
             {
                 self.send("viewer.load", json!({ "clip": id }));

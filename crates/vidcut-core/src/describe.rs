@@ -1539,7 +1539,7 @@ impl Words<'_> {
             HolderRef::Clip(_) => None,
         };
         match clip_of(id).and_then(|c| p.any_clip(c)) {
-            Some(c) => match (&c.name, &c.title) {
+            Some(c) => match (&c.name, &c.title()) {
                 (Some(n), _) if !n.is_empty() => n.clone(),
                 (_, Some(t)) => quoted(&t.label()),
                 _ => p.clip_name(c).unwrap_or_else(|| id.to_string()),

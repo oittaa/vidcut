@@ -224,7 +224,7 @@ impl VideoPlan<'_> {
 
     fn fills(&self, c: &Clip) -> bool {
         let s = &self.p.flat_settings();
-        let media = self.p.media(&c.media);
+        let media = self.p.clip_media(c);
         c.picture.as_deref().is_none_or(Picture::is_usual)
             && media.is_none_or(|m| self.mapped(c, m).is_none())
             && (c.draws()
@@ -274,7 +274,7 @@ impl VideoPlan<'_> {
                 grade_pace,
             });
         }
-        if c.adjustment {
+        if c.is_adjustment() {
             let mut placed = placed_of(c, nest, false, crossed, x);
             self.finish_placed((c, laid), &mut placed, (x, y));
             return Ok(VideoPiece::Adjustment {
@@ -285,7 +285,7 @@ impl VideoPlan<'_> {
         }
         let s = &self.p.flat_settings();
         let fills = self.fills(c);
-        if let Some(title) = &c.title {
+        if let Some(title) = c.title() {
             let keyed = title.is_keyed() || title.moves();
             let run = nest.and_then(|n| n.run).filter(|r| r.held).unwrap_or(Run {
                 at: x - c.start,
@@ -312,7 +312,7 @@ impl VideoPlan<'_> {
                 excluded: false,
             });
         }
-        let drawn = c.generator.as_ref();
+        let drawn = c.generator();
         if let Some(picture) = drawn.and_then(|g| Generated::of(g, c.content_at(x))) {
             let mut placed = placed_of(c, nest, fills, crossed, x);
             self.finish_placed((c, laid), &mut placed, (x, y));
@@ -323,7 +323,7 @@ impl VideoPlan<'_> {
                 excluded: false,
             });
         }
-        let m = found(self.p.media(&c.media), &c.media)?;
+        let m = found(self.p.clip_media(c), c.media().unwrap_or_default())?;
         if m.removed {
             return Ok(VideoPiece::Generated {
                 frames: y - x,
@@ -341,7 +341,7 @@ impl VideoPlan<'_> {
         }
         self.finish_placed((c, laid), &mut placed, (x, y));
         Ok(VideoPiece::Source {
-            media: c.media.clone(),
+            media: m.id.clone(),
             path,
             origin,
             source_frame: c.source_at(x),

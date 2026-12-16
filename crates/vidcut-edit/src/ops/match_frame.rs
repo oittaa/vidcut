@@ -15,9 +15,9 @@ pub struct Source {
 }
 
 fn matchable(p: &Project, c: &Clip) -> bool {
-    match &c.compound {
+    match c.compound() {
         Some(_) => p.clip_played(c).is_some(),
-        None => !c.is_generator() && p.media(&c.media).is_some(),
+        None => !c.is_generator() && p.clip_media(c).is_some(),
     }
 }
 
@@ -106,7 +106,7 @@ fn compound_source(p: &Project, c: &Clip, k: Played<'_>, at: i64) -> Source {
 
 fn source_in(p: &Project, c: &Clip, fps: Rational, at: i64, depth: usize) -> Result<Source> {
     let Some(k) = p.clip_played(c) else {
-        let m = (p.media(&c.media))
+        let m = (p.clip_media(c))
             .filter(|_| !c.is_generator())
             .ok_or_else(|| Error::invalid(format!("{} plays no file", c.id)))?;
         return Ok(file_source(p, c, m, fps, at));
@@ -162,7 +162,7 @@ fn showing(p: &Project, tracks: &Tracks, fps: Rational, s: &Source) -> Vec<i64> 
         let host = rescale(s.frame, k.sheet().fps, fps);
         return (ranked(tracks).into_iter())
             .flat_map(TrackView::every_clip)
-            .filter(|c| c.compound.as_deref() == Some(cid))
+            .filter(|c| c.compound() == Some(cid))
             .filter_map(|c| first_at(c, |x| x == host))
             .collect();
     }
@@ -171,7 +171,9 @@ fn showing(p: &Project, tracks: &Tracks, fps: Rational, s: &Source) -> Vec<i64> 
     };
     (ranked(tracks).into_iter())
         .flat_map(TrackView::every_clip)
-        .filter(|c| c.media == s.media && c.compound.is_none() && !c.is_generator())
+        .filter(|c| {
+            c.media() == Some(s.media.as_str()) && c.compound().is_none() && !c.is_generator()
+        })
         .filter_map(|c| first_at(c, |x| media_frame(p, m, fps, x) == s.frame))
         .collect()
 }
@@ -202,7 +204,7 @@ pub fn compound_on_timeline<'a>(
     let host = rescale(at, k.sheet().fps, p.fps());
     let nested: Vec<i64> = (ranked(p.tracks()).into_iter())
         .flat_map(TrackView::every_clip)
-        .filter(|c| c.compound.as_deref() == Some(k.id()))
+        .filter(|c| c.compound() == Some(k.id()))
         .filter_map(|c| first_at(c, |x| x == host))
         .collect();
     if let Some(t) = next(nested, after) {

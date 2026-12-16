@@ -6,8 +6,8 @@ use vidcut_project::error::Result;
 use vidcut_project::lookup;
 use vidcut_project::lookup::nested::shown_subtitles_in;
 use vidcut_project::model::{
-    Clip, Compound, Cue, Generator, Project, SubtitleStyle, Timeline, TimelineSettings, TrackKind,
-    Tracks,
+    Clip, ClipSource, Compound, Cue, Generator, Project, SubtitleStyle, Timeline, TimelineSettings,
+    TrackKind, Tracks,
 };
 use vidcut_project::nesting::{end_of, reached};
 
@@ -73,16 +73,15 @@ pub(crate) fn offline(p: &mut Project, ids: &[String]) {
                 takes.list = kept;
                 takes.current = cur.clamp(1, takes.list.len().max(1));
             }
-            let Some(name) = c.compound.as_ref().and_then(|id| names.get(id)) else {
+            let Some(name) = c.compound().and_then(|id| names.get(id)) else {
                 return;
             };
             let mut reference = vidcut_project::otio_json::no_media();
             reference["name"] = json!(name);
             c.name.get_or_insert_with(|| name.clone());
-            c.compound = None;
             c.audio = None;
             c.takes = None;
-            c.generator = Some(Generator::Carried {
+            c.source = ClipSource::Generator(Generator::Carried {
                 reference: reference.into(),
             });
         });

@@ -360,7 +360,7 @@ fn each_list(
     if let Some(p) = y.picture.as_mut() {
         picture(p);
     }
-    if let Some(t) = y.title.as_mut().filter(|t| t.is_keyed()) {
+    if let Some(t) = y.title_mut().filter(|t| t.is_keyed()) {
         t.each_line(|line| {
             let mut lines = line.as_picture();
             picture(&mut lines);
@@ -390,7 +390,9 @@ pub(crate) fn paced_keys(y: &mut Clip, c: &Clip, k0: i64, first_key: i64) {
     if moving.is_empty() {
         let held = first_key as f64;
         y.picture = y.picture.take().map(|p| p.sampled(held).into());
-        y.title = y.title.take().map(|t| t.sampled(held));
+        if let Some(t) = y.title_mut() {
+            *t = t.sampled(held);
+        }
         return;
     }
     let by = Paced {
@@ -572,7 +574,7 @@ impl FileClock {
     pub fn of(p: &Project, c: &Clip) -> Self {
         let fps = p.fps();
         let file = p
-            .media(&c.media)
+            .clip_media(c)
             .map(|m| m.rate(p.settings.fps))
             .or_else(|| c.picture.as_ref()?.rate)
             .filter(|f| f.num() > 0 && *f != fps);

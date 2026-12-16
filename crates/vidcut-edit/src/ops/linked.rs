@@ -62,7 +62,7 @@ pub fn link_blocks(p: &mut Project, ids: &[ClipId]) {
             .filter_map(|&id| p.find_clip(id))
             .filter(|&(ti, ci)| {
                 let c = &p.tracks().at(ti).clips[ci];
-                c.link.is_none() && c.compound.is_some() && c.video == picture
+                c.link.is_none() && c.compound().is_some() && c.video == picture
             })
             .collect()
     };
@@ -79,7 +79,7 @@ pub fn link_blocks(p: &mut Project, ids: &[ClipId]) {
         };
         let found = near.iter().position(|&(si, sj)| {
             let s = p.tracks().at(si).clips.at(sj);
-            s.pace() == c.pace() && s.compound == c.compound
+            s.pace() == c.pace() && s.compound() == c.compound()
         });
         let Some((si, sj)) = found.map(|k| near.remove(k)) else {
             continue;
@@ -267,7 +267,7 @@ fn sound_parts(p: &Project, c: &Clip, src: &Source) -> (usize, Vec<Part>) {
     if src.video_only {
         return (0, Vec::new());
     }
-    if c.compound.is_some() {
+    if c.compound().is_some() {
         let Some(k) = p.clip_played(c) else {
             return (0, Vec::new());
         };
@@ -284,7 +284,9 @@ fn sound_parts(p: &Project, c: &Clip, src: &Source) -> (usize, Vec<Part>) {
                 .filter(|&(row, _)| c.video || row != lead)
                 .map(|(row, mt)| {
                     let mut clip = sound_of(c, ClipAudio::of(0));
-                    clip.angle = mt.angle.or(c.angle);
+                    if let Some(a) = clip.angle_mut() {
+                        *a = mt.angle.or(c.angle());
+                    }
                     clip.sound_channels = mt.channels;
                     Part {
                         row,
@@ -303,7 +305,7 @@ fn sound_parts(p: &Project, c: &Clip, src: &Source) -> (usize, Vec<Part>) {
         });
         return (0, parts.into_iter().collect());
     }
-    let Some(m) = p.media(&c.media) else {
+    let Some(m) = p.clip_media(c) else {
         return (0, Vec::new());
     };
     let own = c.audio.as_ref().map(|a| (a.stream, &a.channels));
@@ -573,7 +575,7 @@ fn source_timecode(p: &Project, c: &Clip) -> Result<i64> {
     let fps = p.fps();
     let first = match p.clip_played(c) {
         Some(k) => Some(k.timecode_at(fps)),
-        None => (p.media(&c.media))
+        None => (p.clip_media(c))
             .filter(|m| m.info.timecode.is_some())
             .map(|m| m.timecode_at(fps)),
     };

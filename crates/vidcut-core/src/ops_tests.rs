@@ -688,7 +688,7 @@ fn a_tape_span_fills_the_timeline_marks() {
     let p = f.editor.project();
     let placed = |id: ClipId| {
         let c = p.clip(id).unwrap();
-        (c.media.clone(), c.start, c.duration, c.source_in)
+        (c.media(), c.start, c.duration, c.source_in)
     };
     assert_eq!(placed(ClipId::new(7)), ("m1".into(), 10, 50, 200));
     assert_eq!(placed(ClipId::new(8)), ("m2".into(), 60, 20, 0));

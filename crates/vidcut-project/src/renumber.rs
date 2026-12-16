@@ -4,9 +4,9 @@ use std::sync::Arc;
 use crate::keyframes::scale_channel;
 use crate::masks::MOST_STROKES;
 use crate::model::{
-    Clip, ClipAudio, Cue, Effect, EffectKeys, EffectMask, Effects, Generator, Grade, GradeNode,
-    GradeTool, GradeWindow, Gradient, InputSizing, Keyframe, MagicMask, MaskMap, MaskStroke,
-    PathFollow, Picture, PositionHandles, Title, TitleLine, WindowTrack,
+    Clip, ClipAudio, ClipSource, Cue, Effect, EffectKeys, EffectMask, Effects, Generator, Grade,
+    GradeNode, GradeTool, GradeWindow, Gradient, InputSizing, Keyframe, MagicMask, MaskMap,
+    MaskStroke, PathFollow, Picture, PositionHandles, Title, TitleLine, WindowTrack,
 };
 use crate::model::{CopiedKey, CopiedNode};
 use crate::pace::source_frame;
@@ -122,7 +122,7 @@ impl Clip {
         let shared = self.shares_grade();
         let Clip {
             id: _,
-            media: _,
+            source,
             start: _,
             duration: _,
             source_in: _,
@@ -132,11 +132,7 @@ impl Clip {
             enabled: _,
             name: _,
             effects,
-            generator,
-            title,
-            adjustment: _,
             picture,
-            compound: _,
             speed: _,
             retime: _,
             color: _,
@@ -144,7 +140,6 @@ impl Clip {
             link: _,
             linked_at: _,
             color_group: _,
-            angle: _,
             versions,
             takes: _,
             camera_raw: _,
@@ -159,11 +154,10 @@ impl Clip {
         if let Some(e) = effects {
             e.renumber(by);
         }
-        if let Some(g) = generator {
-            g.renumber(by);
-        }
-        if let Some(t) = title {
-            t.renumber(by);
+        match source {
+            ClipSource::Generator(g) => g.renumber(by),
+            ClipSource::Title(t) => t.renumber(by),
+            ClipSource::Media(_) | ClipSource::Timeline { .. } | ClipSource::Adjustment => {}
         }
         if let Some(picture) = picture {
             picture.keeping_grade(shared, |p| p.renumber(by));

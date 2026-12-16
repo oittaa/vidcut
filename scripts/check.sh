@@ -333,6 +333,10 @@ sheet_fields='tracks|marks|markers|fps|drop_frame|start_tc'
 no_field "fields that belong in Sheet" crates/vidcut-project/src/model/project.rs Timeline "$sheet_fields"
 no_field "fields that belong in Sheet" crates/vidcut-project/src/model/track.rs Compound "$sheet_fields"
 
+step "a clip plays one source"
+# Media, a timeline, a title, a generator or an adjustment is one ClipSource.
+no_field "fields that belong in ClipSource" crates/vidcut-project/src/model/clip.rs Clip 'media|compound|title|generator|adjustment|angle'
+
 step "thread spawn and vidcut- naming"
 thread_err=$(
   LC_ALL=C xargs awk '

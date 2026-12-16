@@ -349,7 +349,7 @@ impl Thumbs {
         sheet: &str,
         clip: &Clip,
     ) -> Option<TextureId> {
-        let title = clip.title.as_ref()?;
+        let title = clip.title()?;
         let shape = f64::from(p.width()) / f64::from(p.height().max(1));
         let width = (f64::from(THUMB_HEIGHT) * shape).round() as u32;
         let size = (width.max(1), THUMB_HEIGHT);

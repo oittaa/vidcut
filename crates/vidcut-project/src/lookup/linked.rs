@@ -87,8 +87,8 @@ pub fn touching(p: &Project, id: ClipId) -> Vec<ClipId> {
 }
 
 fn same_source(a: &Clip, b: &Clip) -> bool {
-    let heard = |c: &Clip| !c.media.is_empty() || c.compound.is_some();
-    heard(a) && a.media == b.media && a.compound == b.compound
+    let heard = |c: &Clip| c.media().is_some() || c.compound().is_some();
+    heard(a) && a.media() == b.media() && a.compound() == b.compound()
 }
 
 fn lag(c: &Clip, of: &Clip) -> Option<i64> {

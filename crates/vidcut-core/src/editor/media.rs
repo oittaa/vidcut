@@ -746,14 +746,14 @@ pub(super) fn clip_raw_media(
     let clip = p
         .clip(id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-    if !clip.video || clip.media.is_empty() {
+    if !clip.video || clip.media().is_none() {
         return Err(Error::invalid(format!(
             "clip {id} is not a Camera Raw clip"
         )));
     }
-    let media = p
-        .media(&clip.media)
-        .ok_or_else(|| Error::not_found(format!("no media {}", clip.media)))?;
+    let media = p.clip_media(clip).ok_or_else(|| {
+        Error::not_found(format!("no media {}", clip.media().unwrap_or_default()))
+    })?;
     let info = media
         .info
         .video

@@ -84,7 +84,7 @@ fn keeps_transitions(t: TrackView<'_>, f: &IndexFilter) -> bool {
 
 fn admits(p: &Project, t: TrackView<'_>, c: &Clip, f: &IndexFilter, gone: &[&str]) -> bool {
     let picture = c.picture.as_ref();
-    let media = p.media(&c.media);
+    let media = p.clip_media(c);
     let filtered = |x: ClipFilter| super::clip_filter::admits(p, c, &x);
     match f {
         IndexFilter::All => true,
@@ -115,7 +115,7 @@ fn admits(p: &Project, t: TrackView<'_>, c: &Clip, f: &IndexFilter, gone: &[&str
             .is_some_and(|x| vidcut_project::model::cleared(x, PictureTool::Transform) != **x),
         IndexFilter::Filters => filtered(ClipFilter::Effects),
         IndexFilter::Stills => c.is_frozen() || media.is_some_and(|m| m.is_still()),
-        IndexFilter::Compounds => c.compound.is_some(),
+        IndexFilter::Compounds => c.compound().is_some(),
     }
 }
 
@@ -138,11 +138,11 @@ fn transition_span(t: TrackView<'_>, x: &Transition) -> Option<(i64, i64)> {
 }
 
 fn clip_row(p: &Project, t: TrackView<'_>, c: &Clip) -> IndexRow {
-    let m = p.media(&c.media);
+    let m = p.clip_media(c);
     let record_in = p.timecode(c.start);
     let record_out = p.timecode(c.end());
     let record_duration = p.length_timecode(c.duration);
-    let synthetic = c.generator.is_some() || c.title.is_some() || c.adjustment;
+    let synthetic = c.generator().is_some() || c.title().is_some() || c.is_adjustment();
     let (
         source_in,
         source_out,
@@ -183,7 +183,7 @@ fn clip_row(p: &Project, t: TrackView<'_>, c: &Clip) -> IndexRow {
             fps,
             resolution,
         )
-    } else if c.compound.is_some() {
+    } else if c.compound().is_some() {
         let (lo, hi) = c.shown();
         (
             source_timecode(p, c, lo),
@@ -233,7 +233,7 @@ fn clip_row(p: &Project, t: TrackView<'_>, c: &Clip) -> IndexRow {
 }
 
 fn colors(p: &Project, c: &Clip) -> String {
-    let flags = (p.media(&c.media).into_iter()).flat_map(|m| m.flags.iter());
+    let flags = (p.clip_media(c).into_iter()).flat_map(|m| m.flags.iter());
     let mut out: Vec<&str> = Vec::new();
     for color in flags.chain(clip_markers::shown(p, c).map(|k| &k.color)) {
         if !out.contains(&color.as_str()) {

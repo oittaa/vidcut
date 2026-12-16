@@ -13,8 +13,9 @@ use super::*;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Clip {
     pub id: ClipId,
-    /// Media id.
-    pub media: String,
+    /// What the clip plays.
+    #[serde(flatten)]
+    pub source: ClipSource,
     /// First timeline frame.
     pub start: i64,
     /// Length in frames.
@@ -44,31 +45,10 @@ pub struct Clip {
     /// Effects on its picture, carried from another editor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effects: Option<Effects>,
-    /// A generator: a picture made with no file. It has no
-    /// media (`media` is empty) and no audio, and any length.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub generator: Option<Generator>,
-    /// A title (decision D65): its text drawn on a clear picture of the
-    /// timeline's size, on a video track. Its `picture` places that picture
-    /// over the tracks below it. It has no media (`media` is empty) and no
-    /// audio, and any length.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<Title>,
-    /// An adjustment clip: it has no media and no sound, and applies its
-    /// own picture settings, effects, composition and grade to the tracks
-    /// below it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub adjustment: bool,
     /// Where its picture goes over the frame: moved, zoomed, turned,
     /// flipped and cropped. Left out, it fills the frame as it always has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<Shared<Picture>>,
-    /// The id of a compound clip definition in [`Project::compounds`], or of
-    /// a timeline (`t<N>`) for a nested timeline. It is a block with no
-    /// media. On an audio track it stands for the sound of what it holds:
-    /// `video` is false, and `audio` holds the gain, pan and fades.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub compound: Option<String>,
     /// Its speed, when not 100% forward: one speed, or sections between
     /// speed keyframes (decision D48). The clip plays and edits at it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -101,12 +81,6 @@ pub struct Clip {
     /// The id of its color group (`cg1`). Left out when it is in none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color_group: Option<String>,
-    /// The angle of its multicam clip that it shows, from 1: the video
-    /// track `V<angle>` of the multicam clip for a clip on a video track,
-    /// else its audio track `A<angle>`. Left out on a clip that is not of a
-    /// multicam clip.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub angle: Option<u32>,
     /// The versions of its grade. Left out while it has one version with no
     /// name and no flag.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -206,23 +180,42 @@ pub struct TakeSource {
 impl TakeSource {
     pub fn of(c: &Clip, duration: i64) -> Self {
         Self {
-            media: c.media.clone(),
-            compound: c.compound.clone(),
+            media: c.media().unwrap_or_default().to_string(),
+            compound: c.compound().map(String::from),
             source_in: c.source_in,
             phase: c.phase,
             duration,
-            adjustment: c.adjustment,
-            angle: c.angle,
+            adjustment: c.is_adjustment(),
+            angle: c.angle(),
+        }
+    }
+
+    pub fn played(&self) -> Option<ClipSource> {
+        match self {
+            Self {
+                compound: Some(id),
+                angle,
+                ..
+            } => Some(ClipSource::Timeline {
+                id: id.clone(),
+                angle: *angle,
+            }),
+            Self {
+                adjustment: true, ..
+            } => Some(ClipSource::Adjustment),
+            Self { media, .. } if !media.is_empty() => Some(ClipSource::Media(media.clone())),
+            _ => None,
         }
     }
 
     pub fn put(self, c: &mut Clip) {
-        c.media = self.media;
-        c.compound = self.compound;
+        match self.played() {
+            Some(s) => c.source = s,
+            None if matches!(c.source, ClipSource::Title(_) | ClipSource::Generator(_)) => {}
+            None => c.source = ClipSource::Media(String::new()),
+        }
         c.source_in = self.source_in;
         c.phase = self.phase;
-        c.adjustment = self.adjustment;
-        c.angle = self.angle;
     }
 }
 
@@ -1142,10 +1135,10 @@ impl Speed {
 }
 
 impl Clip {
-    pub fn new(id: ClipId) -> Self {
+    pub fn new(id: ClipId, source: ClipSource) -> Self {
         Self {
             id,
-            media: String::new(),
+            source,
             start: 0,
             duration: 0,
             source_in: 0,
@@ -1155,11 +1148,7 @@ impl Clip {
             enabled: false,
             name: None,
             effects: None,
-            generator: None,
-            title: None,
-            adjustment: false,
             picture: None,
-            compound: None,
             speed: None,
             retime: ClipRetime::default(),
             color: None,
@@ -1167,7 +1156,6 @@ impl Clip {
             link: None,
             linked_at: None,
             color_group: None,
-            angle: None,
             versions: None,
             takes: None,
             camera_raw: None,
@@ -1179,14 +1167,14 @@ impl Clip {
     }
 
     pub fn heard_audio(&self) -> Option<&ClipAudio> {
-        (self.audio.as_ref()).filter(|a| !a.muted && (self.enabled || self.compound.is_none()))
+        (self.audio.as_ref()).filter(|a| !a.muted && (self.enabled || self.compound().is_none()))
     }
 
     pub fn same_but_start(&self, other: &Self) -> bool {
         let Self {
             start: _,
             id,
-            media,
+            source,
             duration,
             source_in,
             phase,
@@ -1195,11 +1183,7 @@ impl Clip {
             enabled,
             name,
             effects,
-            generator,
-            title,
-            adjustment,
             picture,
-            compound,
             speed,
             retime,
             color,
@@ -1207,7 +1191,6 @@ impl Clip {
             link,
             linked_at,
             color_group,
-            angle,
             versions,
             takes,
             camera_raw,
@@ -1217,7 +1200,7 @@ impl Clip {
             markers,
         } = self;
         *id == other.id
-            && *media == other.media
+            && *source == other.source
             && *duration == other.duration
             && *source_in == other.source_in
             && *phase == other.phase
@@ -1226,11 +1209,7 @@ impl Clip {
             && *enabled == other.enabled
             && *name == other.name
             && *effects == other.effects
-            && *generator == other.generator
-            && *title == other.title
-            && *adjustment == other.adjustment
             && *picture == other.picture
-            && *compound == other.compound
             && *speed == other.speed
             && *retime == other.retime
             && *color == other.color
@@ -1238,7 +1217,6 @@ impl Clip {
             && *link == other.link
             && *linked_at == other.linked_at
             && *color_group == other.color_group
-            && *angle == other.angle
             && *versions == other.versions
             && *takes == other.takes
             && *camera_raw == other.camera_raw
@@ -1280,7 +1258,10 @@ impl Clip {
     }
 
     pub fn is_generator(&self) -> bool {
-        self.generator.is_some() || self.title.is_some() || self.adjustment
+        matches!(
+            self.source,
+            ClipSource::Generator(_) | ClipSource::Title(_) | ClipSource::Adjustment
+        )
     }
 
     pub(crate) fn take_sources(&self) -> impl Iterator<Item = &TakeSource> {
@@ -1290,16 +1271,20 @@ impl Clip {
     }
 
     pub fn compound_refs(&self) -> impl Iterator<Item = &str> {
-        (self.compound.as_deref().into_iter())
+        (self.compound().into_iter())
             .chain(self.take_sources().filter_map(|s| s.compound.as_deref()))
     }
 
     pub fn compound_refs_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        let own = match &mut self.source {
+            ClipSource::Timeline { id, .. } => Some(id),
+            _ => None,
+        };
         let takes = (self.takes.iter_mut())
             .flat_map(|t| &mut t.list)
             .filter_map(|t| t.source.as_mut())
             .filter_map(|s| s.compound.as_mut());
-        self.compound.as_mut().into_iter().chain(takes)
+        own.into_iter().chain(takes)
     }
 
     pub fn takes_speed(&self) -> bool {
@@ -1307,7 +1292,7 @@ impl Clip {
     }
 
     pub(crate) fn compound_ends(&self) -> Vec<(&str, i64)> {
-        let own = self.compound.iter().map(|id| (id.as_str(), self.shown().1));
+        let own = self.compound().into_iter().map(|id| (id, self.shown().1));
         let takes = self.take_sources().filter_map(|s| {
             let id = s.compound.as_deref()?;
             Some((id, s.source_in + s.duration))
@@ -1334,11 +1319,11 @@ impl Clip {
     }
 
     pub fn generates(&self) -> bool {
-        self.draws() || self.title.is_some()
+        self.draws() || self.title().is_some()
     }
 
     pub fn is_block(&self) -> bool {
-        self.is_generator() || self.compound.is_some()
+        self.is_generator() || self.compound().is_some()
     }
 
     pub fn is_sound_block(&self) -> bool {
@@ -1346,11 +1331,11 @@ impl Clip {
     }
 
     pub fn draws(&self) -> bool {
-        self.generator.as_ref().is_some_and(Generator::draws)
+        self.generator().is_some_and(Generator::draws)
     }
 
     pub fn is_offline(&self) -> bool {
-        self.generator.as_ref().is_some_and(Generator::is_offline)
+        self.generator().is_some_and(Generator::is_offline)
     }
 
     pub fn end(&self) -> i64 {
@@ -1553,24 +1538,14 @@ impl Clip {
 
 pub const MAIN: &str = "V1";
 
-pub fn block_clip(
-    id: ClipId,
-    (start, duration): (i64, i64),
-    title: Option<Title>,
-    generator: Option<Generator>,
-    adjustment: bool,
-) -> Clip {
+pub fn block_clip(id: ClipId, (start, duration): (i64, i64), source: ClipSource) -> Clip {
     Clip {
-        id,
         start,
         duration,
         video: true,
         enabled: true,
-        generator,
-        title,
-        adjustment,
         retime: crate::model::ClipRetime::Project,
         render_cache: crate::model::ClipCache::Auto,
-        ..Clip::new(id)
+        ..Clip::new(id, source)
     }
 }

@@ -172,7 +172,7 @@ impl Workspace {
                     shown,
                     rate: rate(p, c),
                     retime: c.retime,
-                    project: p.media(&c.media).map_or(Retime::Nearest, |m| {
+                    project: p.clip_media(c).map_or(Retime::Nearest, |m| {
                         vidcut_project::pace::retime_at(
                             ClipRetime::Project,
                             c.speed_at(at),

@@ -622,7 +622,7 @@ impl Workspace {
         clips
             .iter()
             .copied()
-            .filter(|&id| p.clip(id).is_some_and(|c| c.video && !c.media.is_empty()))
+            .filter(|&id| p.clip(id).is_some_and(|c| c.video && c.media().is_some()))
             .collect()
     }
 
@@ -655,7 +655,7 @@ impl Workspace {
                 if !pictured.is_empty() {
                     let project = self.project().and_then(|p| {
                         let c = p.clip(pictured[0])?;
-                        let m = p.media(&c.media)?;
+                        let m = p.clip_media(c)?;
                         let chosen = ClipRetime::Project;
                         Some(vidcut_project::pace::retime_at(
                             chosen,

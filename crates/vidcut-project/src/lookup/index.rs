@@ -92,9 +92,12 @@ pub fn marker_rows(p: &Project, color: Option<&str>, include_clips: bool) -> Vec
         }
         let dur = k.duration.max(1);
         let end = k.at + dur;
-        let media_at = p
-            .shown_clip(k.at)
-            .and_then(|c| clip_markers::media_frame(p, c, k.at).map(|f| (c.media.clone(), f)));
+        let media_at = p.shown_clip(k.at).and_then(|c| {
+            Some((
+                c.media()?.to_string(),
+                clip_markers::media_frame(p, c, k.at)?,
+            ))
+        });
         out.push((
             k.at,
             0,
@@ -147,7 +150,7 @@ pub fn marker_rows(p: &Project, color: Option<&str>, include_clips: bool) -> Vec
                             duration_tc: p.length_timecode(duration),
                             track: Some(t.id.clone()),
                             clip: Some(c.id),
-                            media: media_frame.map(|_| c.media.clone()),
+                            media: media_frame.and(c.media()).map(String::from),
                             source_frame: media_frame,
                         },
                     ));
@@ -166,7 +169,7 @@ pub fn marker_rows(p: &Project, color: Option<&str>, include_clips: bool) -> Vec
 }
 
 pub fn source_timecode(p: &Project, c: &Clip, frame: i64) -> String {
-    let Some(m) = p.media(&c.media) else {
+    let Some(m) = p.clip_media(c) else {
         return crate::time::format_timecode(frame, p.fps(), 0, false);
     };
     let source_rate = p.settings.fps;

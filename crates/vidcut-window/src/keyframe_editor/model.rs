@@ -344,10 +344,7 @@ pub(super) struct Deleting {
 }
 
 pub(crate) fn takes_speed(p: Option<&Project>, c: &Clip) -> bool {
-    c.takes_speed()
-        && !p
-            .and_then(|p| p.media(&c.media))
-            .is_some_and(Media::is_still)
+    c.takes_speed() && !p.and_then(|p| p.clip_media(c)).is_some_and(Media::is_still)
 }
 
 pub(super) fn is_cue(c: &Holder) -> bool {

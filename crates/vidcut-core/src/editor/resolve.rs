@@ -208,7 +208,7 @@ pub(super) fn flag_targets(
     let refs = clips.map(OneOrMany::to_vec).unwrap_or_default();
     for id in resolve_clips(p, &refs, playhead)? {
         let c = p.clip(id).expect("resolved");
-        let m = (p.pooled(&c.media))
+        let m = (p.pooled(c.media().unwrap_or_default()))
             .ok_or_else(|| Error::invalid(format!("{id} has no media to flag")))?;
         ids.push(m.id.clone());
     }

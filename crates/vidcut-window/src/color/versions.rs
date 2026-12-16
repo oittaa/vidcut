@@ -46,7 +46,7 @@ struct Listed<'a> {
 
 fn listed<'a>(p: &'a Project, c: &Clip) -> Listed<'a> {
     let remote = remote(p, c).collect();
-    let pooled = p.media(&c.media).is_some();
+    let pooled = p.clip_media(c).is_some();
     match &c.versions {
         Some(v) => Listed {
             local: v.local.clone(),

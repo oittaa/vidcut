@@ -521,7 +521,7 @@ pub fn start(
 ) -> Result<Start> {
     let (ti, ci) = locate(p, id)?;
     let c = &p.tracks().at(ti).clips[ci];
-    let media = p.media(&c.media).filter(|m| takes(c) && !m.is_still());
+    let media = p.clip_media(c).filter(|m| takes(c) && !m.is_still());
     if media.is_none() {
         return Err(Error::invalid(format!(
             "{id} has no moving source picture: a track follows a thing in footage or an image \

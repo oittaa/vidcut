@@ -240,16 +240,16 @@ impl Workspace {
             let first = p.clip(*sounding.first()?)?;
             first.audio.as_ref().map(|a| a.muted)
         });
-        if c.title.is_some() && ui.button("Edit Title…").clicked() {
+        if c.title().is_some() && ui.button("Edit Title…").clicked() {
             self.open_title(c.id);
             ui.close();
         }
         let subclip = self
             .project()
-            .and_then(|p| p.media(&c.media))
+            .and_then(|p| p.clip_media(c))
             .is_some_and(|m| m.subclip.is_some());
         if subclip && ui.button("Edit Subclip…").clicked() {
-            self.open_edit_subclip(&c.media);
+            self.open_edit_subclip(c.media().unwrap_or_default());
             ui.close();
         }
         let bindings = self.snap.bindings.clone();
@@ -355,7 +355,7 @@ impl Workspace {
                 }
             }
         }
-        if c.compound.is_some() {
+        if c.compound().is_some() {
             ui.separator();
             let cut_page = self.desk.page == Page::Cut;
             if !cut_page {
@@ -450,7 +450,7 @@ impl Workspace {
             ui.close();
         }
         let change_speed = bindings.named("Change Speed…", Action::ChangeSpeed);
-        if c.generator.is_some() && !c.takes_speed() {
+        if c.generator().is_some() && !c.takes_speed() {
             ui.add_enabled(false, egui::Button::new(change_speed));
             ui.add_enabled(false, egui::Button::new("Add Speed Point"));
         } else if c.takes_speed() && ui.button(change_speed).clicked() {
@@ -522,7 +522,7 @@ impl Workspace {
             clips
                 .iter()
                 .filter_map(|&id| p.clip(id))
-                .map(|c| c.media.clone())
+                .map(|c| c.media().unwrap_or_default().to_string())
                 .collect()
         });
         self.alpha_mode_menu(ui, &media);
@@ -609,7 +609,7 @@ impl Workspace {
         let pictured: Vec<&vidcut_project::model::Clip> = clips
             .iter()
             .filter_map(|&id| p.clip(id))
-            .filter(|c| c.video && !c.media.is_empty())
+            .filter(|c| c.video && c.media().is_some())
             .collect();
         let Some(first) = pictured.first() else {
             return;

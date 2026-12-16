@@ -154,7 +154,7 @@ pub(super) fn mask_input(p: &Project, of: &lookup::grade::GradeOf, n: u32) -> Re
     if let Some(fields) = clip.as_object_mut() {
         fields.remove("id");
     }
-    let media = p.media(&c.media).map(|m| {
+    let media = p.clip_media(c).map(|m| {
         let mut m = media_seen(m);
         m.id = String::new();
         m
@@ -208,7 +208,7 @@ pub(super) fn compounds_seen(p: &Project, c: &vidcut_project::model::Clip) -> Va
         for x in k.contents().tracks.every_clip() {
             next.extend(p.clip_played(x));
             if let Some(m) = p
-                .media(&x.media)
+                .clip_media(x)
                 .filter(|m| !media.iter().any(|v| v.id == m.id))
             {
                 media.push(media_seen(m));
@@ -761,7 +761,7 @@ pub(super) fn mask_track(
         true => t.saturating_add(reach).min(c.end() - 1) + 1,
         false => t + 1,
     };
-    let source = (p.media(&c.media).map(|m| m.path.clone())).unwrap_or_default();
+    let source = (p.clip_media(c).map(|m| m.path.clone())).unwrap_or_default();
     let plan = mask_track_plan(p, &of, n, (t0, t1))?;
     let input = mask_input(p, &of, n)?;
     let mut seen = std::collections::BTreeSet::from([frame]);
@@ -1028,7 +1028,7 @@ pub(super) fn track_remake(
             }
         }
     }
-    let source = (p.media(&c.media).map(|m| m.path.clone())).unwrap_or_default();
+    let source = (p.clip_media(c).map(|m| m.path.clone())).unwrap_or_default();
     Some(TrackNeed {
         plan,
         size: vidcut_project::masks::Size::of(mask.quality),

@@ -242,8 +242,14 @@ fn track_move_reorders_video_tracks_while_keeping_fixed_ids() {
         json!({ "media": "m2", "range": "0f..25f", "at": "0f", "track": "V2" }),
     ));
     f.ok(req("track.move", json!({ "track": "V1", "to": "V2" })));
-    assert_eq!(f.editor.project().track("V1").unwrap().clips[0].media, "m2");
-    assert_eq!(f.editor.project().track("V2").unwrap().clips[0].media, "m1");
+    assert_eq!(
+        f.editor.project().track("V1").unwrap().clips[0].media(),
+        Some("m2")
+    );
+    assert_eq!(
+        f.editor.project().track("V2").unwrap().clips[0].media(),
+        Some("m1")
+    );
 }
 
 #[test]
@@ -265,8 +271,14 @@ fn track_move_reorders_audio_tracks_and_remaps_duck_and_monitor() {
     ));
     f.ok(req("timeline.set", json!({ "monitor": "A1" })));
     f.ok(req("track.move", json!({ "track": "A1", "to": "A2" })));
-    assert_eq!(f.editor.project().track("A1").unwrap().clips[0].media, "m2");
-    assert_eq!(f.editor.project().track("A2").unwrap().clips[0].media, "m1");
+    assert_eq!(
+        f.editor.project().track("A1").unwrap().clips[0].media(),
+        Some("m2")
+    );
+    assert_eq!(
+        f.editor.project().track("A2").unwrap().clips[0].media(),
+        Some("m1")
+    );
     assert_eq!(
         f.editor
             .project()

@@ -541,7 +541,7 @@ fn resolve_wide_angle(p: &Project, c: &Clip, name: &str) -> Result<Option<usize>
                 .iter()
                 .filter(|t| t.number() == n)
                 .flat_map(TrackView::every_clip)
-                .filter_map(|ac| p.media(&ac.media))
+                .filter_map(|ac| p.clip_media(ac))
                 .any(|m| {
                     let stem = Path::new(&m.name)
                         .file_stem()
@@ -687,7 +687,7 @@ fn sample_angles(
             if !ac.enabled || ac.audio.as_ref().is_some_and(|a| a.muted) {
                 continue;
             }
-            let Some(media) = p.media(&ac.media) else {
+            let Some(media) = p.clip_media(ac) else {
                 continue;
             };
             if media.info.audio.is_empty() {
@@ -711,7 +711,7 @@ fn sample_angles(
             if !ac.enabled || ac.audio.as_ref().is_some_and(|a| a.muted) {
                 continue;
             }
-            let Some(media) = p.media(&ac.media) else {
+            let Some(media) = p.clip_media(ac) else {
                 continue;
             };
             let stream = ac.audio.as_ref().map_or(0, |a| a.stream);
@@ -775,7 +775,7 @@ fn sample_faces(
             if !vc.enabled {
                 continue;
             }
-            let Some(media) = p.media(&vc.media) else {
+            let Some(media) = p.clip_media(vc) else {
                 continue;
             };
             let Some(look) = face_look_for(media, vc, inner_lo, inner_hi, k_fps, every) else {
@@ -805,7 +805,7 @@ fn sample_faces(
                 continue;
             };
             let vc = &track.clips[ci];
-            let Some(media) = p.media(&vc.media) else {
+            let Some(media) = p.clip_media(vc) else {
                 continue;
             };
             af.frames_checked += 1;
@@ -844,11 +844,13 @@ fn switches_part(p: &Project, c: &Clip, kind: TrackKind, switch: SmartSwitchTrac
 }
 
 fn joined_multicam(t: TrackView<'_>, a: &Clip, b: &Clip) -> Option<Clip> {
-    if a.compound.is_none() || a.compound != b.compound {
+    if a.compound().is_none() || a.compound() != b.compound() {
         return None;
     }
     let mut b_norm = b.clone();
-    b_norm.angle = a.angle;
+    if let Some(x) = b_norm.angle_mut() {
+        *x = a.angle();
+    }
     ops::joined(t, a, &b_norm)
 }
 
@@ -956,7 +958,7 @@ pub fn target_groups(
         if !visited.insert(seed) {
             continue;
         }
-        let Some(compound_id) = p.clip(seed).and_then(|c| c.compound.clone()) else {
+        let Some(compound_id) = p.clip(seed).and_then(|c| c.compound().map(String::from)) else {
             continue;
         };
         let mut queue = std::collections::VecDeque::from([seed]);
@@ -966,7 +968,7 @@ pub fn target_groups(
             for tied in p.tied(cur) {
                 if eligible_set.contains(&tied)
                     && p.clip(tied)
-                        .is_some_and(|c| c.compound.as_deref() == Some(compound_id.as_str()))
+                        .is_some_and(|c| c.compound() == Some(compound_id.as_str()))
                     && visited.insert(tied)
                 {
                     queue.push_back(tied);
@@ -1081,8 +1083,10 @@ fn set_piece_angles(
         }
         let start = p.tracks().at(ti).clips[ci].start;
         let seg = segments.partition_point(|s| s.end <= start);
-        if let Some(seg) = segments.get(seg).filter(|s| s.start <= start) {
-            p.tracks_mut().clip_mut(ti, ci).angle = Some(seg.angle);
+        if let Some(seg) = segments.get(seg).filter(|s| s.start <= start)
+            && let Some(a) = p.tracks_mut().clip_mut(ti, ci).angle_mut()
+        {
+            *a = Some(seg.angle);
         }
     }
 }
@@ -1134,7 +1138,7 @@ pub fn looks(
                 if !ac.enabled || ac.audio.as_ref().is_some_and(|a| a.muted) {
                     continue;
                 }
-                let Some(media) = p.media(&ac.media) else {
+                let Some(media) = p.clip_media(ac) else {
                     continue;
                 };
                 if media.info.audio.is_empty() {
@@ -1185,7 +1189,7 @@ pub fn looks(
                 if !vc.enabled {
                     continue;
                 }
-                let Some(media) = p.media(&vc.media) else {
+                let Some(media) = p.clip_media(vc) else {
                     continue;
                 };
                 let Some(look) = face_look_for(media, vc, inner_lo, inner_hi, k_fps, every) else {

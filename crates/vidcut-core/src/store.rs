@@ -1666,7 +1666,7 @@ fn put_clip(
         row,
         clip.start,
         clip.duration,
-        clip.media,
+        clip.media().unwrap_or_default(),
         data,
     ])
     .map_err(|e| Error::internal(e.to_string()))?;
@@ -2520,7 +2520,7 @@ mod tests {
     fn motion_clip(id: ClipId, start: i64, samples: Vec<PathSample>) -> Clip {
         Clip {
             id,
-            media: "m1".into(),
+            source: vidcut_project::model::ClipSource::Media("m1".into()),
             start,
             duration: 20,
             source_in: 0,
@@ -2530,9 +2530,6 @@ mod tests {
             enabled: true,
             name: None,
             effects: None,
-            generator: None,
-            title: None,
-            adjustment: false,
             picture: Some(
                 Picture {
                     composition: Some(Composition {
@@ -2617,7 +2614,6 @@ mod tests {
                 }
                 .into(),
             ),
-            compound: None,
             speed: None,
             retime: ClipRetime::Project,
             color: None,
@@ -2625,7 +2621,6 @@ mod tests {
             link: None,
             linked_at: None,
             color_group: None,
-            angle: None,
             versions: None,
             takes: None,
             camera_raw: None,

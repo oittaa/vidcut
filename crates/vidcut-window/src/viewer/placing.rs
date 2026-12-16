@@ -2220,7 +2220,7 @@ mod tests {
         let p = Project::new(Settings::default());
         let c = Clip {
             id: ClipId::new(1),
-            media: "m1".into(),
+            source: vidcut_project::model::ClipSource::Media("m1".into()),
             start: 0,
             duration: 100,
             source_in: 0,
@@ -2230,11 +2230,7 @@ mod tests {
             enabled: true,
             name: None,
             effects: None,
-            generator: None,
-            title: None,
-            adjustment: false,
             picture: None,
-            compound: None,
             speed: None,
             retime: ClipRetime::Project,
             color: None,
@@ -2242,7 +2238,6 @@ mod tests {
             link: None,
             linked_at: None,
             color_group: None,
-            angle: None,
             versions: None,
             takes: None,
             camera_raw: None,

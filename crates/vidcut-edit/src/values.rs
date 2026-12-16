@@ -22,24 +22,12 @@ pub(crate) fn clip(c: &Clip, was: Option<&Clip>) -> Vec<String> {
     if c.speed.is_some() && !c.takes_speed() {
         v.push("a clip with no source media has a speed".into());
     }
-    if let Some(Generator::FourColorGradient(g)) = &c.generator {
+    if let Some(Generator::FourColorGradient(g)) = &c.generator() {
         v.extend(g.problem());
     }
     if c.is_block() {
-        let kinds = [
-            c.generator.is_some(),
-            c.title.is_some(),
-            c.compound.is_some(),
-            c.adjustment,
-        ];
-        let sound = c.compound.is_some() && !c.video;
+        let sound = c.compound().is_some() && !c.video;
         let mixed = (c.audio.as_ref()).map(|a| a.stream == 0 && a.channels.is_empty());
-        if kinds.into_iter().filter(|&b| b).count() != 1 {
-            v.push("two of title, generator, compound clip and adjustment clip in one".into());
-        }
-        if !c.media.is_empty() {
-            v.push("a title, generator, compound or adjustment clip with source media".into());
-        }
         if sound && mixed != Some(true) {
             v.push("the sound of a compound clip needs `audio` with stream 0, no channels".into());
         }
@@ -55,7 +43,7 @@ pub(crate) fn clip(c: &Clip, was: Option<&Clip>) -> Vec<String> {
             .as_ref()
             .filter(|x| checked.is_none_or(|was| !Shared::ptr_eq(was, x)))
             .and_then(|x| ops::picture::checked(x).err()),
-        c.title.as_ref().and_then(|t| ops::titles::checked(t).err()),
+        c.title().and_then(|t| ops::titles::checked(t).err()),
         c.color
             .as_ref()
             .and_then(|x| ops::check_clip_color(x).err()),

@@ -8,7 +8,7 @@ use vidcut_project::clip_effects;
 use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::lookup;
 use vidcut_project::model::{
-    ClipAudio, ClipCache, ClipId, ClipRetime, Effects, ElasticWave, Generator, Marker,
+    ClipAudio, ClipCache, ClipId, ClipRetime, ClipSource, Effects, ElasticWave, Generator, Marker,
 };
 use vidcut_project::otio_json::is_compound_stack;
 
@@ -102,9 +102,12 @@ impl Items<'_> {
     ) -> Result<Value> {
         let (p, rate) = (self.project, self.rate);
         let fps = p.fps();
-        let m = p.media(&c.media);
+        let m = p.clip_media(c);
         if m.is_none() && !c.is_block() {
-            return Err(Error::internal(format!("no media {}", c.media)));
+            return Err(Error::internal(format!(
+                "no media {}",
+                c.media().unwrap_or_default()
+            )));
         }
         let k = p.clip_played(c).map(|k| k.as_compound(p));
         let k = k.as_deref();
@@ -178,11 +181,11 @@ impl Items<'_> {
 
     fn reference(&self, c: &Clip, m: Option<&Media>, source: i64) -> Value {
         let p = self.project;
-        match (m, &c.title, &c.generator) {
+        match (m, c.title(), c.generator()) {
             (Some(m), ..) => media_reference(p, m, self.locations, self.rate),
             (None, Some(t), _) => titles::reference(t, p.height(), &(self.drawn)(t), source),
             (None, None, Some(g)) => generators::reference(g, source),
-            (None, None, None) if c.adjustment => generators::adjustment_reference(),
+            (None, None, None) if c.is_adjustment() => generators::adjustment_reference(),
             (None, None, None) => Value::Null,
         }
     }
@@ -190,17 +193,15 @@ impl Items<'_> {
     fn label(&self, c: &Clip, m: Option<&Media>) -> String {
         (c.name.clone())
             .filter(|n| !n.is_empty())
-            .or_else(|| c.adjustment.then(|| Clip::ADJUSTMENT_CLIP.to_string()))
+            .or_else(|| c.is_adjustment().then(|| Clip::ADJUSTMENT_CLIP.to_string()))
             .or_else(|| {
-                (c.compound.is_some())
+                (c.compound().is_some())
                     .then(|| self.project.clip_name(c))
                     .flatten()
             })
             .or_else(|| m.map(|m| m.name.clone()))
-            .or_else(|| c.title.as_ref().map(|t| titles::name(t).to_string()))
-            .or_else(|| {
-                (c.generator.as_ref()).map(|g| vidcut_project::generators::name(g).to_string())
-            })
+            .or_else(|| c.title().map(|t| titles::name(t).to_string()))
+            .or_else(|| (c.generator()).map(|g| vidcut_project::generators::name(g).to_string()))
             .unwrap_or_default()
     }
 
@@ -220,7 +221,7 @@ impl Items<'_> {
 
     fn editor_fields(&self, metadata: &mut Value, c: &Clip, m: Option<&Media>, s: i64) {
         let channels = match &c.audio {
-            Some(au) if c.compound.is_none() => {
+            Some(au) if c.compound().is_none() => {
                 let held = m.map_or_else(|| vec![0, 1], |m| m.info.heard(au));
                 let sources = held.iter().map(|&ch| {
                     let (track, ch) = m
@@ -235,9 +236,7 @@ impl Items<'_> {
                     .map(|ch| json!({ "Source Channel ID": ch, "Source Track ID": 0 }))
                     .collect()
             }),
-            None if !c.video => (c.generator.as_ref())
-                .and_then(generators::kept_channels)
-                .cloned(),
+            None if !c.video => (c.generator()).and_then(generators::kept_channels).cloned(),
             None => None,
         };
         let channels: Option<Vec<Value>> = channels;
@@ -321,7 +320,7 @@ impl Reader<'_> {
             }
         };
         let own = self.own(item).filter(|own| {
-            own.video == place.video && own.compound.is_some() == stack && own.is_block() == block
+            own.video == place.video && own.compound().is_some() == stack && own.is_block() == block
         });
         let is_own = own.is_some();
         let compound = stack.then(|| compound_of(item, self.fps));
@@ -372,7 +371,10 @@ impl Reader<'_> {
         if !is_own {
             self.content(&mut out, item, effects, plain.filter(|_| !adjustment));
         }
-        (out.clip.link, out.clip.compound) = (None, None);
+        out.clip.link = None;
+        if let Some(id) = out.clip.compound_mut() {
+            id.clear();
+        }
         out.clip.markers = clip_markers(item, source, self.fps);
         Ok(Some(out))
     }
@@ -420,10 +422,10 @@ impl Reader<'_> {
             c.name.take_if(|n| n == usual);
         };
         if generators::is_adjustment(item, reference) && c.video {
-            c.adjustment = true;
+            c.source = ClipSource::Adjustment;
             unnamed(c, Clip::ADJUSTMENT_CLIP);
         } else if let Some(reference) = plain {
-            c.generator = Some(Generator::Carried {
+            c.source = ClipSource::Generator(Generator::Carried {
                 reference: reference.into(),
             });
         } else if block && !stack {
@@ -434,12 +436,12 @@ impl Reader<'_> {
                 unnamed(c, shown);
                 unnamed(c, &t.label());
                 out.title_from = Some(reference.clone());
-                c.title = Some(t);
+                c.source = ClipSource::Title(Box::new(t));
             } else if let Some(g) = generators::read(reference, origin) {
                 unnamed(c, shown);
-                c.generator = Some(g);
+                c.source = ClipSource::Generator(g);
             } else {
-                c.generator = Some(Generator::Carried {
+                c.source = ClipSource::Generator(Generator::Carried {
                     reference: reference.clone().into(),
                 });
             }
@@ -513,7 +515,7 @@ fn bare(item: &Value, place: &Place, id: ClipId) -> Clip {
         retime: ClipRetime::Project,
         color: clip_color(item),
         render_cache: ClipCache::Auto,
-        ..Clip::new(id)
+        ..Clip::new(id, ClipSource::Media(String::new()))
     }
 }
 
@@ -582,8 +584,9 @@ fn turned(c: &mut Clip, on: bool) {
     if on == (c.enabled && !muted) {
         return;
     }
+    let plain = c.compound().is_none();
     match c.audio.as_mut() {
-        Some(a) if on || c.compound.is_none() => {
+        Some(a) if on || plain => {
             a.muted = !on;
             c.enabled |= on;
         }

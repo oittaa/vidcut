@@ -814,8 +814,7 @@ impl Live {
         let timeline_name = p.timeline().map_or("", |t| t.name.as_str());
         let name = format!("{} - {timeline_name}", p.clip_name(c).unwrap_or_default());
         if let Some(tid) = c
-            .compound
-            .as_deref()
+            .compound()
             .filter(|cid| vidcut_project::nesting::is_nested(p, cid))
         {
             let k = p
@@ -866,8 +865,8 @@ impl Live {
             return Ok(motion);
         }
         let m = p
-            .pooled(&c.media)
-            .filter(|_| c.compound.is_none() && !c.is_generator() && c.title.is_none())
+            .pooled(c.media().unwrap_or_default())
+            .filter(|_| c.compound().is_none() && !c.is_generator() && c.title().is_none())
             .ok_or_else(|| Error::invalid(format!("{id} plays no file")))?;
         let marks = timeline_marks(p, c, m);
         let mark_in = marks.mark_in.unwrap_or(0);
@@ -884,7 +883,7 @@ impl Live {
             None if lined < 0 || lined >= p.clip_frames(m) => mark_in,
             None => lined,
         };
-        let media = c.media.clone();
+        let media = c.media().unwrap_or_default().to_string();
         self.stash_source_position();
         self.source_timeline = Some(vidcut_bridge::TimelineSource {
             clip: id,
@@ -1608,7 +1607,7 @@ impl Live {
         self.project.as_ref().and_then(|o| {
             let p = o.project();
             lookup::multicam::multicam_at(p, self.player.position(TIMELINE))
-                .and_then(|c| c.compound.clone())
+                .and_then(|c| c.compound().map(String::from))
         })
     }
 

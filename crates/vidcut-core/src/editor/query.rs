@@ -202,7 +202,7 @@ pub(crate) fn query(
                 .flat_map(|t| t.rows().map(move |row| (t, row)))
                 .filter_map(|(t, row)| Some((t, row.under(at)?)))
                 .map(|(t, c)| {
-                    let mut v = clip_json(p, c, p.media(&c.media), &t.id);
+                    let mut v = clip_json(p, c, p.clip_media(c), &t.id);
                     v["source_frame"] = json!(c.source_at(at));
                     if lookup::motion::takes(c) {
                         let clock = vidcut_project::pace::FileClock::of(p, c);
@@ -412,12 +412,12 @@ pub(crate) fn query(
             ops::motion::list(p, ids.as_deref(), at, *samples)?
         }
         Request::Picture(PictureCommand::TitlesList { track, range }) => {
-            let title = |c: &Clip| Some(("title", json!(c.title.as_ref()?)));
+            let title = |c: &Clip| Some(("title", json!(c.title()?)));
             own_pictures(p, track.as_deref(), range.as_ref(), playhead, title)?
         }
         Request::Picture(PictureCommand::GeneratorsList { track, range }) => {
             let made = |c: &Clip| {
-                let g = c.generator.as_ref()?;
+                let g = c.generator()?;
                 Some(("generator", json!(vidcut_project::generators::shown(g))))
             };
             own_pictures(p, track.as_deref(), range.as_ref(), playhead, made)?
@@ -1520,7 +1520,7 @@ pub(crate) fn clip_json(p: &Project, c: &Clip, media: Option<&Media>, track: &st
         "type": "clip",
         "id": c.id,
         "track": track,
-        "media": c.media,
+        "media": c.media().unwrap_or_default(),
         "name": p.clip_name(c),
         "start": c.start,
         "end": c.end(),
@@ -1541,19 +1541,19 @@ pub(crate) fn clip_json(p: &Project, c: &Clip, media: Option<&Media>, track: &st
     if let Some(color) = c.shown_color(media) {
         v["color"] = json!(color);
     }
-    if let Some(g) = &c.generator {
+    if let Some(g) = c.generator() {
         v["generator"] = vidcut_project::generators::shown(g);
     }
-    if c.adjustment {
+    if c.is_adjustment() {
         v["adjustment"] = json!(true);
     }
-    if let Some(t) = &c.title {
+    if let Some(t) = c.title() {
         v["title"] = json!(t);
     }
     if let Some(k) = p.clip_played(c) {
         v["compound"] = json!(otio::compound_kind(k));
     }
-    if let Some(n) = c.angle {
+    if let Some(n) = c.angle() {
         v["angle"] = json!(n);
     }
     if let Some(speed) = &c.speed {
@@ -1583,7 +1583,7 @@ pub(crate) fn clip_json(p: &Project, c: &Clip, media: Option<&Media>, track: &st
     if let Some(picture) = &c.picture {
         keyed.extend(picture.keyed_names());
     }
-    if let Some(t) = &c.title {
+    if let Some(t) = c.title() {
         keyed.extend(t.as_picture().keyed_names());
         for name in t.upper_view().as_picture().keyed_names() {
             if !keyed.contains(&name) {
@@ -1612,7 +1612,7 @@ pub(super) fn timeline_json(p: &Project, a: i64, b: i64) -> Value {
                         "start_tc": p.timecode(gs), "end_tc": p.timecode(ge) }));
                 }
                 if c.end() > a && c.start < b {
-                    items.push(clip_json(p, c, p.media(&c.media), &t.id));
+                    items.push(clip_json(p, c, p.clip_media(c), &t.id));
                 }
                 at = c.end();
             }
@@ -1622,7 +1622,7 @@ pub(super) fn timeline_json(p: &Project, a: i64, b: i64) -> Value {
                 let shown = |c: &&Clip| c.end() > a && c.start < b;
                 let layer = |row: Clips<'_>| -> Vec<Value> {
                     (row.iter().filter(shown))
-                        .map(|c| clip_json(p, c, p.media(&c.media), &t.id))
+                        .map(|c| clip_json(p, c, p.clip_media(c), &t.id))
                         .collect()
                 };
                 v["layers"] = json!(t.over().map(layer).collect::<Vec<_>>());

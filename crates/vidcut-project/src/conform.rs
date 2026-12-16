@@ -93,7 +93,7 @@ impl Renumber for OnFile {
 }
 
 pub fn file_of(p: &Project, c: &Clip) -> Option<Rational> {
-    p.media(&c.media).map(|m| m.rate(p.settings.fps))
+    p.clip_media(c).map(|m| m.rate(p.settings.fps))
 }
 
 pub(crate) fn clips(p: &Project, list: &mut [TrackClip], r: Rates) {

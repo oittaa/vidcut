@@ -122,7 +122,7 @@ fn collect_subtitles(
         .filter(|t| t.kind == TrackKind::Video && t.video_enabled)
     {
         for c in t.clips.iter().filter(|c| c.enabled && c.video) {
-            let Some(cid) = c.compound.as_deref() else {
+            let Some(cid) = c.compound() else {
                 continue;
             };
             let Some(k) = p.played(cid) else {

@@ -155,8 +155,7 @@ pub(super) type Nesting<'a> = (Option<&'a Nest>, &'a [Placed]);
 
 pub(super) fn graded_nested(p: &Project, c: &Clip) -> bool {
     c.video
-        && c.compound
-            .as_deref()
+        && c.compound()
             .is_some_and(|id| vidcut_project::nesting::active_grade(p, id).is_some())
         && p.clip_played(c)
             .is_some_and(|k| !k.sheet().tracks.is_empty() && k.has_picture())
@@ -166,7 +165,7 @@ pub(super) fn visible(p: &Project, t: TrackView<'_>, c: &Clip) -> bool {
     t.video_enabled
         && c.enabled
         && c.video
-        && (!c.is_block() || c.generates() || c.adjustment || graded_nested(p, c))
+        && (!c.is_block() || c.generates() || c.is_adjustment() || graded_nested(p, c))
 }
 
 pub(super) fn pictures_at<'a>(p: &'a Project, c: &Clip, t: i64, depth: usize) -> Vec<&'a Clip> {
@@ -331,11 +330,11 @@ pub(super) fn whole<'a>(nest: Option<&'a Nest>, c: &'a Clip) -> &'a Clip {
 
 pub(super) fn hollow(p: &Project, c: &Clip, hollows: &HashMap<String, String>) -> Clip {
     let mut hollow = c.clone();
-    hollow.compound = c
-        .compound
-        .as_deref()
-        .and_then(|id| hollows.get(id))
-        .cloned();
+    if let Some(id) = hollow.compound_mut()
+        && let Some(h) = hollows.get(id.as_str())
+    {
+        id.clone_from(h);
+    }
     let mode = mode_at(p, c, c.end() - 1);
     if mode != CompositeMode::Normal {
         hollow.picture.get_or_insert_default().composite_mode = Some(mode);
@@ -412,7 +411,7 @@ pub(super) fn joined(p: &Project, tracks: &mut Tracks, fps: Rational) {
 
 pub(super) fn slated(tracks: &mut Tracks, gone: &HashSet<&str>) {
     tracks.each_clip(
-        |c| gone.contains(c.media.as_str()),
+        |c| c.media().is_some_and(|m| gone.contains(m)),
         |c| {
             c.audio = None;
             c.picture = (c.picture.take())
@@ -770,7 +769,7 @@ pub(super) fn nested_flat_pieces(
     whole: &Clip,
     frames: (i64, i64),
 ) -> Result<(Arc<[VideoPiece]>, vidcut_project::model::Grade, i64, Pace)> {
-    let cid = whole.compound.as_deref().expect("nested timeline clip");
+    let cid = whole.compound().expect("nested timeline clip");
     let (mut grade, inner_fps) =
         vidcut_project::nesting::active_grade(p, cid).expect("active timeline grade");
     let mut clip = widened(whole, frames);

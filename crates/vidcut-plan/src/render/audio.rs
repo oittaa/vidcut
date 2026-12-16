@@ -935,7 +935,7 @@ fn mapped_streams(p: &Project, c: &Clip) -> Option<Vec<vidcut_project::model::St
     if c.sound_channels.is_empty() {
         return None;
     }
-    let m = p.media(&c.media)?;
+    let m = p.clip_media(c)?;
     Some(vidcut_project::model::streams_of(
         &m.info,
         &c.sound_channels,
@@ -978,9 +978,9 @@ fn clip_sound<'a>(
         return Ok(None);
     };
     let clip = c.heard();
-    let file = match c.compound.is_some() {
+    let file = match c.compound().is_some() {
         true => None,
-        false => Some(found(p.media(&c.media), &c.media)?),
+        false => Some(found(p.clip_media(c), c.media().unwrap_or_default())?),
     };
     let end = match (&clip, file) {
         (Cow::Borrowed(_), _) => i64::MAX,

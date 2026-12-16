@@ -16,9 +16,9 @@ use vidcut_project::lookup;
 use vidcut_project::lookup::keyframes::{skew_handle, skew_point, takes_shape};
 use vidcut_project::lookup::locate;
 use vidcut_project::model::{
-    Clip, ClipAudio, ClipId, Copied, CopiedKey, Ease, Effect, EffectParam, EffectValue, Generator,
-    Gradient, Handle, Inside, KeyHolder, KeyOwner, KeyParam, KeyRepeat, KeySkew, KeyStep, KeyValue,
-    Keyframe, LowerThirdLine, Picture, Project, Title, TitleKind,
+    Clip, ClipAudio, ClipId, ClipSource, Copied, CopiedKey, Ease, Effect, EffectParam, EffectValue,
+    Generator, Gradient, Handle, Inside, KeyHolder, KeyOwner, KeyParam, KeyRepeat, KeySkew,
+    KeyStep, KeyValue, Keyframe, LowerThirdLine, Picture, Project, Title, TitleKind,
 };
 
 const ANCHOR_LINEAR: &str = "the anchor point's keyframes are linear: they take no ease or handles";
@@ -175,8 +175,10 @@ impl Number {
         match self {
             Self::Volume => c.audio.as_mut().map(|a| (&mut a.gain_keys, None)),
             Self::Pan => c.audio.as_mut().map(|a| (&mut a.pan_keys, None)),
-            Self::Center(axis) => match c.generator {
-                Some(Generator::FourColorGradient(g)) => Some((g.keys_mut(axis), None)),
+            Self::Center(axis) => match c.source {
+                ClipSource::Generator(Generator::FourColorGradient(g)) => {
+                    Some((g.keys_mut(axis), None))
+                }
                 _ => None,
             },
             Self::Effect(q) => c
@@ -185,7 +187,10 @@ impl Number {
                 .effects
                 .get_mut(q.effect)?
                 .channel_mut(q.value),
-            Self::Title(v) => c.title.as_mut()?.channel_mut(v),
+            Self::Title(v) => match c.source {
+                ClipSource::Title(t) => t.channel_mut(v),
+                _ => None,
+            },
         }
     }
 
@@ -268,7 +273,7 @@ fn settled(p: &mut Project, ids: &[KeyHolder], number: Number) -> Result<()> {
     if let Number::Title(_) = number {
         for id in ids {
             let (ti, ci) = located(p, id)?;
-            if let Some(t) = p.tracks_mut().clip_mut(ti, ci).title.as_mut() {
+            if let Some(t) = p.tracks_mut().clip_mut(ti, ci).title_mut() {
                 *t = super::titles::checked(t)?;
             }
         }
@@ -780,7 +785,7 @@ pub fn list(p: &Project, ids: Option<&[KeyHolder]>) -> Result<Value> {
                     json!({ "clip": c.id, "track": t.id, "param": "speed", "keyframes": keys }),
                 );
             }
-            if let Some(title) = &c.title {
+            if let Some(title) = c.title() {
                 let lower = title.upper.is_some().then_some(LowerThirdLine::Lower);
                 let text = (&PictureValue::ALL[..], text_names(lower));
                 let rows = listed_values(p, &id, c.into(), &t.id, &title.as_picture(), text);
@@ -863,10 +868,10 @@ impl OnLine<'_> {
 fn of_line(whole: KeyOwner<'_>, line: Option<LowerThirdLine>) -> OnLine<'_> {
     let swapped = whole
         .clip()
-        .filter(|c| line == Some(LowerThirdLine::Upper) && c.title.is_some())
+        .filter(|c| line == Some(LowerThirdLine::Upper) && c.title().is_some())
         .map(|c| {
             let mut c = c.clone();
-            if let Some(t) = c.title.as_mut() {
+            if let Some(t) = c.title_mut() {
                 t.swap_lines();
             }
             c
@@ -1604,7 +1609,7 @@ fn named((v, text): Held) -> String {
 fn holds(p: &Project, id: &KeyHolder, text: bool) -> bool {
     let clip = clip_id(id).and_then(|id| p.clip(id));
     match text {
-        true => clip.is_some_and(|c| c.title.is_some()),
+        true => clip.is_some_and(|c| c.title().is_some()),
         false => {
             cue_id(id).is_some_and(|q| p.cue(q).is_some())
                 || clip.is_some_and(lookup::picture::has_picture)
@@ -1641,7 +1646,7 @@ fn owned_picture<'a>(
         return Err(Error::not_found(format!("no clip {id}")));
     };
     if text {
-        let Some(t) = c.title.as_ref() else {
+        let Some(t) = c.title() else {
             return Err(Error::invalid(format!("{id} is not a title")));
         };
         if !t.takes_keys(v) {
@@ -1664,7 +1669,10 @@ fn owned_picture<'a>(
 
 fn title_mut<'a>(p: &'a mut Project, id: &KeyHolder) -> Option<&'a mut Title> {
     let (ti, ci) = p.find_clip(clip_id(id)?)?;
-    p.tracks_mut().content_mut(ti, ci).title.as_mut()
+    match p.tracks_mut().content_mut(ti, ci).source {
+        ClipSource::Title(t) => Some(&mut **t),
+        _ => None,
+    }
 }
 
 fn bends(c: KeyOwner<'_>, (v, text): Held) -> bool {
@@ -1690,12 +1698,12 @@ fn save(p: &mut Project, id: &KeyHolder, text: bool, picture: &Picture) -> Resul
     }
     let (ti, ci) = at?;
     let mut c = p.tracks_mut().clip_mut(ti, ci);
-    let Some(mut t) = c.title.clone().filter(|_| text) else {
+    let Some(mut t) = c.title().cloned().filter(|_| text) else {
         c.picture = super::picture::checked(picture)?;
         return Ok(());
     };
     t.take_picture(picture);
-    c.title = Some(super::titles::checked(&t)?);
+    c.source = ClipSource::Title(Box::new(super::titles::checked(&t)?));
     Ok(())
 }
 

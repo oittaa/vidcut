@@ -96,7 +96,7 @@ fn joined(t: TrackView<'_>, c: &Clip) -> bool {
 }
 
 fn plain(c: &Clip) -> bool {
-    c.enabled && c.compound.is_none() && c.speed.is_none()
+    c.enabled && c.compound().is_none() && c.speed.is_none()
 }
 
 pub fn pick(t: TrackView<'_>) -> Option<(ClipId, i64, i64)> {
@@ -113,7 +113,7 @@ pub fn pick(t: TrackView<'_>) -> Option<(ClipId, i64, i64)> {
 pub fn many(p: &Project, middle: i64) -> Vec<(&'static str, Value)> {
     let t = p.tracks().at(0);
     let free =
-        |c: &&Clip| !joined(t, c) && c.enabled && c.compound.is_none() && c.duration > STEP * 2;
+        |c: &&Clip| !joined(t, c) && c.enabled && c.compound().is_none() && c.duration > STEP * 2;
     let near = t.clips.iter().filter(|c| c.start >= middle - STEP * 100);
     let edits = near
         .filter(free)
@@ -212,7 +212,7 @@ fn edits(p: &Project) -> Result<Vec<(String, String, Value)>> {
         .map(Clip::end)
         .context("no dissolve in the middle of V1")?;
     let source = |c: &Clip| {
-        plain(c) && !c.media.is_empty() && c.title.is_none() && c.source_in >= 4 && !joined(v1, c)
+        plain(c) && c.media().is_some() && c.title().is_none() && c.source_in >= 4 && !joined(v1, c)
     };
     let pairs = || v1.clips.pairs().skip(v1.clips.len() / 2);
     let roll = pairs()
@@ -246,7 +246,7 @@ fn edits(p: &Project) -> Result<Vec<(String, String, Value)>> {
         .iter()
         .flat_map(|s| s.cues.iter().map(|c| c.end()))
         .max();
-    let media = &v1.clip(one).context("no clip")?.media;
+    let media = &v1.clip(one).context("no clip")?.media();
     let all: Vec<ClipId> = (p.tracks().iter())
         .flat_map(|t| t.clips)
         .map(|c| c.id)

@@ -149,8 +149,8 @@ fn a_title_look_keeps_the_titles_text() {
         .project()
         .clip(clip)
         .unwrap()
-        .title
-        .clone()
+        .title()
+        .cloned()
         .unwrap();
     assert_eq!((t.text.as_str(), t.kind), ("Hello", TitleKind::LowerThird));
 }
@@ -167,8 +167,8 @@ fn fields_given_go_on_top_of_a_title_look() {
         .project()
         .clip(clip)
         .unwrap()
-        .title
-        .clone()
+        .title()
+        .cloned()
         .unwrap();
     assert_eq!(t.style.color.as_deref(), Some("#ff0000"));
 }

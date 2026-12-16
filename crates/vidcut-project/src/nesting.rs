@@ -135,7 +135,7 @@ fn length_of(t: &Timeline, reach: Option<&Vec<(Rational, i64)>>) -> i64 {
 
 pub fn plays_track<'a>(k: impl Into<Played<'a>>, c: &Clip, t: TrackView<'_>) -> bool {
     let k = k.into();
-    let Some(n) = c.angle.filter(|_| k.multicam()) else {
+    let Some(n) = c.angle().filter(|_| k.multicam()) else {
         return true;
     };
     let kind = match c.video {

@@ -19,7 +19,7 @@ fn grow(open: &Open, edits: usize) -> Result<()> {
     let snap = open.live.snapshot();
     let clips = snap.project().context("no project")?.tracks().at(0).clips;
     let mut clips: Vec<(ClipId, bool)> = (clips.iter())
-        .filter(|c| c.compound.is_none())
+        .filter(|c| c.compound().is_none())
         .map(|c| (c.id, c.enabled))
         .collect();
     drop(snap);

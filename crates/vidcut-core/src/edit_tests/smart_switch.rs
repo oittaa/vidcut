@@ -95,8 +95,8 @@ fn multicam_smart_switch_visual_mode_detects_wide_and_creates_undoable_edits() {
     );
     assert_eq!(a1.clips.len(), 4);
     assert_eq!(
-        v1.clips.iter().map(|c| c.angle).collect::<Vec<_>>(),
-        a1.clips.iter().map(|c| c.angle).collect::<Vec<_>>()
+        v1.clips.iter().map(|c| c.angle()).collect::<Vec<_>>(),
+        a1.clips.iter().map(|c| c.angle()).collect::<Vec<_>>()
     );
     f.ok(json!({ "method": "history.undo" }));
     assert_eq!(f.editor.project().tracks(), before.tracks());
@@ -211,7 +211,7 @@ fn multicam_smart_switch_respects_inner_track_solo() {
     }));
     assert_eq!(res.result["cuts"], json!(0));
     assert_eq!(
-        f.editor.project().track("V1").unwrap().clips[0].angle,
+        f.editor.project().track("V1").unwrap().clips[0].angle(),
         Some(1)
     );
 }
@@ -281,7 +281,7 @@ fn heal_group_rewrites_outgoing_transition_across_angle_cut() {
         let v1 = p.track("V1").unwrap();
         (v1.clips[0].id, v1.clips[1].id)
     };
-    p.tracks_mut().clip_mut(0, 1).angle = Some(2);
+    *p.tracks_mut().clip_mut(0, 1).angle_mut().unwrap() = Some(2);
     let v1 = p.track_mut("V1").unwrap();
     v1.transitions.push(vidcut_project::model::Transition {
         id: "tr1".into(),
@@ -342,13 +342,13 @@ fn multicam_smart_switch_preserves_all_mode_audio_tracks() {
         .unwrap()
         .clips
         .iter()
-        .map(|c| c.angle)
+        .map(|c| c.angle())
         .collect();
     assert_eq!(v1_angles, vec![Some(1), Some(2)]);
     for (track_id, expected_angle) in [("A1", 1), ("A2", 2), ("A3", 3)] {
         let tr = f.editor.project().track(track_id).unwrap();
         assert_eq!(tr.clips.len(), 1);
-        assert_eq!(tr.clips[0].angle, Some(expected_angle));
+        assert_eq!(tr.clips[0].angle(), Some(expected_angle));
     }
     let explicit: Vec<ClipId> = ["V1", "A1", "A2", "A3"]
         .into_iter()
@@ -376,6 +376,6 @@ fn multicam_smart_switch_preserves_all_mode_audio_tracks() {
     for (track_id, expected_angle) in [("A1", 1), ("A2", 2), ("A3", 3)] {
         let tr = f.editor.project().track(track_id).unwrap();
         assert_eq!(tr.clips.len(), 1);
-        assert_eq!(tr.clips[0].angle, Some(expected_angle));
+        assert_eq!(tr.clips[0].angle(), Some(expected_angle));
     }
 }

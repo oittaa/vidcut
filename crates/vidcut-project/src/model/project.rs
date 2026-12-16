@@ -1378,20 +1378,24 @@ impl Project {
     }
 
     pub fn clip_compound(&self, c: &Clip) -> Option<&Compound> {
-        c.compound.as_deref().and_then(|id| self.compound(id))
+        c.compound().and_then(|id| self.compound(id))
+    }
+
+    pub fn clip_media(&self, c: &Clip) -> Option<&Media> {
+        c.media().and_then(|id| self.media(id))
     }
 
     pub fn clip_played(&self, c: &Clip) -> Option<Played<'_>> {
-        c.compound.as_deref().and_then(|id| self.played(id))
+        c.compound().and_then(|id| self.played(id))
     }
 
     pub fn clip_name(&self, c: &Clip) -> Option<String> {
         c.name
             .clone()
             .filter(|n| !n.is_empty())
-            .or_else(|| c.adjustment.then(|| Clip::ADJUSTMENT_CLIP.to_string()))
+            .or_else(|| c.is_adjustment().then(|| Clip::ADJUSTMENT_CLIP.to_string()))
             .or_else(|| self.clip_played(c).map(|k| self.compound_clip_name(k, c)))
-            .or_else(|| self.media(&c.media).map(|m| m.name.clone()))
+            .or_else(|| self.clip_media(c).map(|m| m.name.clone()))
     }
 
     fn compound_clip_name(&self, k: Played<'_>, c: &Clip) -> String {
@@ -1408,7 +1412,7 @@ impl Project {
             .contents()
             .tracks
             .iter()
-            .find(|t| crate::nesting::plays_track(k, c, *t) && c.angle.is_some())
+            .find(|t| crate::nesting::plays_track(k, c, *t) && c.angle().is_some())
             .map(|t| t.name.clone().unwrap_or_else(|| t.id.clone()));
         match angle.filter(|_| k.multicam()) {
             Some(angle) => format!("{} - {angle}", k.name()),
@@ -2036,7 +2040,7 @@ impl Project {
     }
 
     pub fn clip_color<'a>(&'a self, c: &'a Clip) -> Option<&'a str> {
-        c.shown_color(self.media(&c.media))
+        c.shown_color(self.clip_media(c))
     }
 
     pub fn end(&self) -> i64 {
@@ -2174,13 +2178,13 @@ impl Project {
     }
 
     pub fn source_range(&self, c: &Clip) -> Option<Range<i64>> {
-        if let Some(cid) = &c.compound {
+        if let Some(cid) = c.compound() {
             return self.played(cid).map(|k| 0..self.compound_frames(k));
         }
         if c.is_generator() {
             return None;
         }
-        self.media(&c.media).map(|m| self.media_range(m, c))
+        self.clip_media(c).map(|m| self.media_range(m, c))
     }
 
     pub fn handles(&self, c: &Clip) -> (i64, i64) {

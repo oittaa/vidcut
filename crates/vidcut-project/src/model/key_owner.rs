@@ -28,7 +28,7 @@ impl<'a> KeyOwner<'a> {
     }
 
     pub fn title(self) -> Option<&'a Title> {
-        self.clip()?.title.as_ref()
+        self.clip()?.title()
     }
 
     pub fn audio(self) -> Option<&'a ClipAudio> {
@@ -36,7 +36,7 @@ impl<'a> KeyOwner<'a> {
     }
 
     pub fn generator(self) -> Option<&'a Generator> {
-        self.clip()?.generator.as_ref()
+        self.clip()?.generator()
     }
 
     pub fn start(self) -> i64 {

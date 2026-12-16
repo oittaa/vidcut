@@ -10,9 +10,9 @@ use vidcut_project::lookup::compound::{
 };
 use vidcut_project::lookup::{locate, unlocked};
 use vidcut_project::model::{
-    Clip, ClipAudio, ClipId, Clips, Compound, CompoundTarget, ElasticWave, MarkPart, Marker, Marks,
-    OpenCompound, Played, Project, Settings, Sheet, Track, TrackClip, TrackKind, TrackView, Tracks,
-    block_clip,
+    Clip, ClipAudio, ClipId, ClipSource, Clips, Compound, CompoundTarget, ElasticWave, MarkPart,
+    Marker, Marks, OpenCompound, Played, Project, Settings, Sheet, Track, TrackClip, TrackKind,
+    TrackView, Tracks, block_clip,
 };
 use vidcut_project::nesting::{end_of, kept, length, plays_track};
 use vidcut_project::shared::SharedVec;
@@ -128,7 +128,7 @@ fn given_name(p: &Project, name: Option<&str>) -> String {
             let made = p
                 .tracks()
                 .every_clip()
-                .filter(|c| c.video && c.compound.is_some())
+                .filter(|c| c.video && c.compound().is_some())
                 .count();
             format!("Compound Clip {}", made.max(p.compounds.len()) + 1)
         }
@@ -386,10 +386,13 @@ fn build(
     let mut clips = Vec::new();
     let link = (!picture.is_empty() && !sound.is_empty()).then(|| p.free_link());
     let mut put = |p: &mut Project, track: String, video: bool| {
-        let mut host = block_clip(p.alloc_clip_id(), (span.0, frames), None, None, false);
+        let played = ClipSource::Timeline {
+            id: cid.clone(),
+            angle: None,
+        };
+        let mut host = block_clip(p.alloc_clip_id(), (span.0, frames), played);
         host.video = video;
         host.audio = (!video).then(|| ClipAudio::of(0));
-        host.compound = Some(cid.clone());
         host.link = link;
         clips.push(host.id);
         let mut t = p.rows_mut(&track).expect("a track of the project");
@@ -441,12 +444,12 @@ pub fn leads(p: &Project, ids: &[ClipId]) -> Vec<ClipId> {
 
 pub fn block_of(p: &Project, id: ClipId) -> Vec<ClipId> {
     let mut block = vec![id];
-    let Some(c) = p.clip(id).filter(|c| c.compound.is_some()) else {
+    let Some(c) = p.clip(id).filter(|c| c.compound().is_some()) else {
         return block;
     };
     let mut kin: Vec<(usize, &Clip)> = (p.tied(id).iter().chain(&block))
         .filter_map(|&x| Some((p.find_clip(x)?.0, p.clip(x)?)))
-        .filter(|(_, x)| x.compound == c.compound)
+        .filter(|(_, x)| x.compound() == c.compound())
         .collect();
     kin.sort_by_key(|(ti, x)| (*ti, x.start));
     let pictured = kin.iter().any(|(_, x)| x.video);
@@ -552,7 +555,7 @@ fn put_back(
     all_renamed: &mut HashMap<ClipId, ClipId>,
 ) {
     let mut renamed = HashMap::new();
-    let fresh = (parts.first().and_then(|c| c.compound.as_deref()))
+    let fresh = (parts.first().and_then(|c| c.compound()))
         .is_some_and(|id| vidcut_project::nesting::is_nested(p, id));
     let rows: Vec<Vec<Clip>> = inner.rows().map(|row| shown(row, parts)).collect();
     if lay == Lay::OnEdit {
@@ -660,7 +663,7 @@ fn remap_multicam_audio(p: &Project, inner: TrackView<'_>, sound_channels: &[u32
             } else {
                 &y.sound_channels
             };
-            let Some(m) = p.media(&y.media).filter(|_| !chs.is_empty()) else {
+            let Some(m) = p.clip_media(y).filter(|_| !chs.is_empty()) else {
                 put(0, inner.format.channels(), row, y.clone());
                 continue;
             };
@@ -699,7 +702,7 @@ fn spread(
     lay: Lay,
     inner_tracks: &BTreeMap<String, Option<String>>,
 ) -> Result<Vec<ClipId>> {
-    let cid = block.compound.as_deref().expect("a compound clip");
+    let cid = block.compound().expect("a compound clip");
     let mut k = p.played(cid).expect("compound exists").owned(p);
     if let Some(r) = vidcut_project::conform::Rates::new(k.sheet.fps, p.fps()) {
         for ti in 0..k.sheet.tracks.len() {
@@ -1027,7 +1030,7 @@ pub fn restore_copied(
     for id in &added {
         let k = p.played(id).expect("added above");
         for c in k.sheet().tracks.every_clip() {
-            if let Some(cid) = &c.compound {
+            if let Some(cid) = c.compound() {
                 let child = p
                     .played(cid)
                     .ok_or_else(|| Error::invalid(format!("{}: unknown compound {cid}", c.id)))?;
@@ -1043,10 +1046,10 @@ pub fn restore_copied(
                         c.id
                     )));
                 }
-            } else if !c.is_block() && p.media(&c.media).is_none() {
+            } else if !c.is_block() && p.clip_media(c).is_none() {
                 return Err(Error::not_found(format!(
                     "no media {} in this project",
-                    c.media
+                    c.media().unwrap_or_default()
                 )));
             }
         }
@@ -1254,7 +1257,7 @@ pub fn open_clip(p: &mut Project, id: ClipId) -> Result<Value> {
     let clip = p
         .any_clip(id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-    let Some(held) = clip.compound.clone() else {
+    let Some(held) = clip.compound().map(String::from) else {
         return Err(Error::invalid(format!("{id} isn't a compound clip")));
     };
     if vidcut_project::nesting::is_nested(p, &held) {
@@ -1399,8 +1402,8 @@ pub fn set(
         SetTarget::Clip(query_id) => {
             let (ti, ci) = locate(p, query_id)?;
             p.tracks().at(ti).clips[ci]
-                .compound
-                .clone()
+                .compound()
+                .map(String::from)
                 .ok_or_else(|| Error::invalid(format!("{query_id} isn't a compound clip")))?
         }
     };

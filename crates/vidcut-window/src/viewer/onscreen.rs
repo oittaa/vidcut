@@ -135,7 +135,7 @@ fn showing(p: &Project, at: i64) -> Vec<(&Clip, Title)> {
         .filter(|t| t.kind == TrackKind::Video && t.video_enabled)
         .filter_map(|t| {
             let c = t.clips.under(at).filter(|c| c.enabled)?;
-            Some((c, c.title.as_ref()?.sampled(c.content_at(at) as f64)))
+            Some((c, c.title()?.sampled(c.content_at(at) as f64)))
         })
         .collect()
 }
@@ -294,7 +294,7 @@ impl Grab {
 
 impl Workspace {
     pub(crate) fn stored_title(&self, clip: ClipId) -> Option<Title> {
-        self.project()?.clip(clip)?.title.clone()
+        self.project()?.clip(clip)?.title().cloned()
     }
 
     fn title_wanted(&self) -> Option<(ClipId, Title)> {

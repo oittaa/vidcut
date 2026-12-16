@@ -260,9 +260,9 @@ fn tint(c: &Clip, media: Option<&Media>) -> u32 {
     let color = named.and_then(|name| CLIP_COLORS.iter().position(|(n, _)| *n == name));
     match color {
         Some(at) => (KINDS + at) as u32,
-        None if c.adjustment => 1,
+        None if c.is_adjustment() => 1,
         None if c.is_generator() => 2,
-        None if c.compound.is_some() => 3,
+        None if c.compound().is_some() => 3,
         None => 0,
     }
 }
@@ -619,10 +619,11 @@ impl Scene {
 
     fn look(&mut self, p: &Project, c: &Clip) -> Look {
         let seen = self.seen.as_ref().expect("set before its clips are read");
-        let no = p.media.no(&c.media);
+        let no = p.media.no(c.media().unwrap_or_default());
         let media = no.map(|no| &p.media[no]);
-        let offline =
-            seen.missing.contains(&c.media) || media.is_some_and(|m| m.removed) || c.is_offline();
+        let offline = seen.missing.contains(c.media().unwrap_or_default())
+            || media.is_some_and(|m| m.removed)
+            || c.is_offline();
         let flags = [
             (c.video, VIDEO),
             (c.audio.is_some(), AUDIO),
@@ -666,7 +667,7 @@ impl Scene {
             return look;
         }
         let voice = Voice {
-            media: c.media.clone(),
+            media: c.media().unwrap_or_default().to_string(),
             stream: a.stream,
             channels,
         };

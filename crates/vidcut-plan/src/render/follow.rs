@@ -183,7 +183,7 @@ fn clip_geometry(p: &Project, c: &Clip) -> ([f64; 4], (f64, f64), Option<[f64; 2
     let (pw, ph) = (p.width().max(1), p.height().max(1));
     let (fw, fh) = (f64::from(pw), f64::from(ph));
     match p
-        .media(&c.media)
+        .clip_media(c)
         .and_then(|m| m.info.video.as_ref())
         .filter(|v| v.width > 0 && v.height > 0)
     {

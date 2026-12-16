@@ -10,7 +10,7 @@ pub(crate) fn no_matte(n: u32) -> Error {
 
 fn belongs(c: &Clip, m: &Media) -> bool {
     let of = m.matte.as_ref().map(|x| x.of.as_deref());
-    m.id == c.media || of.is_some_and(|o| o.is_none_or(|o| o == c.media))
+    c.media() == Some(m.id.as_str()) || of.is_some_and(|o| o.is_none_or(|o| Some(o) == c.media()))
 }
 
 pub(crate) fn takes(c: &Clip, m: &Media) -> bool {
@@ -19,7 +19,10 @@ pub(crate) fn takes(c: &Clip, m: &Media) -> bool {
 
 fn moved<'a>(p: &'a Project, c: &'a Clip, from: &Media) -> Option<&'a Media> {
     let pictured = |m: &&Media| m.info.video.is_some();
-    let clip: Vec<&Media> = p.clip_mattes(&c.media).filter(pictured).collect();
+    let clip: Vec<&Media> = p
+        .clip_mattes(c.media().unwrap_or_default())
+        .filter(pictured)
+        .collect();
     let timeline = (p.pool_media().filter(pictured))
         .find(|m| m.matte.as_ref().is_some_and(|x| x.of.is_none()));
     (clip.iter().find(|m| m.path == from.path))
@@ -47,7 +50,7 @@ pub fn node_of(p: &Project, of: &GradeOf, media: &str) -> Result<(MatteNode, Str
     };
     let (ti, ci) = locate(p, id)?;
     let c = &p.tracks().at(ti).clips[ci];
-    if c.compound.is_some() || c.generator.is_some() {
+    if c.compound().is_some() || c.generator().is_some() {
         return Err(Error::invalid("only a clip of a file has a matte node"));
     }
     let m = (p.media(media)).ok_or_else(|| Error::not_found(format!("no pool item {media}")))?;

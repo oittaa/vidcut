@@ -392,17 +392,17 @@ fn clip(
         if c.video != video {
             v.push(format!("{}: a block with no place on {}", c.id, t.id));
         }
-        if c.title.is_some() && t.kind != TrackKind::Video {
+        if c.title().is_some() && t.kind != TrackKind::Video {
             v.push(format!("{}: a title on audio track {}", c.id, t.id));
         }
-        if c.adjustment && t.kind != TrackKind::Video {
+        if c.is_adjustment() && t.kind != TrackKind::Video {
             v.push(format!(
                 "{}: an adjustment clip on audio track {}",
                 c.id, t.id
             ));
         }
         let (lo, hi) = c.shown();
-        if let Some(cid) = &c.compound {
+        if let Some(cid) = c.compound() {
             match p.played(cid) {
                 None => v.push(format!("{}: unknown compound {cid}", c.id)),
                 Some(k) => {
@@ -418,8 +418,12 @@ fn clip(
         }
         return;
     }
-    match p.media(&c.media) {
-        None => v.push(format!("{}: unknown media {}", c.id, c.media)),
+    match p.clip_media(c) {
+        None => v.push(format!(
+            "{}: unknown media {}",
+            c.id,
+            c.media().unwrap_or_default()
+        )),
         Some(m) => {
             let lacks = lacks(p, m, c);
             v.extend(lacks.map(|what| format!("{}: {} {what}", c.id, m.id)));
@@ -469,7 +473,7 @@ fn lacks(p: &Project, m: &Media, c: &Clip) -> Option<String> {
 pub fn lacking(p: &Project, media: &str) -> Option<String> {
     let first = |p: &Project| {
         let m = p.media(media)?;
-        let mut users = p.tracks().every_clip().filter(|c| c.media == media);
+        let mut users = p.tracks().every_clip().filter(|c| c.media() == Some(media));
         let (c, what) = users.find_map(|c| Some((c, lacks(p, m, c)?)))?;
         Some(format!("{what}, and {} on {} uses it", c.id, p.open_name()))
     };
@@ -1060,7 +1064,7 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
                     p.played(&p.compound_path[i - 1].compound)
                         .map(|pk| &pk.sheet().tracks)
                 };
-                let opens = |x: &Clip| x.compound.as_deref() == Some(oc.compound.as_str());
+                let opens = |x: &Clip| x.compound() == Some(oc.compound.as_str());
                 let ok = tracks.and_then(|ts| ts.clip(*clip)).is_some_and(opens);
                 if !ok {
                     v.push(format!("open compound targets missing clip {clip}"));

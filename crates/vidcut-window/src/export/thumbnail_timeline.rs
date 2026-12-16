@@ -68,7 +68,7 @@ fn number_outline(graded: bool, versions: usize) -> NumberOutline {
 fn active_version_count(p: &Project, c: &Clip) -> usize {
     match &c.versions {
         Some(v) if v.remote => p
-            .media(&c.media)
+            .clip_media(c)
             .map_or(1, |m| m.remote_versions.len().max(1)),
         Some(v) => v.local.len().max(1),
         None => 1,
@@ -175,9 +175,9 @@ fn thumbs(p: &Project, filtered: bool, now: u64) -> (Vec<Thumb>, Option<u64>) {
     let settings = serde_json::to_vec(&p.settings).unwrap_or_default();
     let list = (clips.into_iter().enumerate())
         .map(|(i, (t, c))| {
-            let media = p.media(&c.media);
+            let media = p.clip_media(c);
             let timecode = source_timecode(p, c, c.source_in);
-            let codec = match &c.compound {
+            let codec = match c.compound() {
                 Some(_) => Some(COMPOUND.to_string()),
                 None => (media.and_then(|m| m.info.video.as_ref())).map(|v| v.codec_display()),
             };
@@ -187,7 +187,7 @@ fn thumbs(p: &Project, filtered: bool, now: u64) -> (Vec<Thumb>, Option<u64>) {
                 clip: c.id,
                 start: c.start,
                 end: c.end(),
-                media: c.media.clone(),
+                media: c.media().unwrap_or_default().to_string(),
                 look: look(p, &settings, c, media),
                 timecode,
                 name: p.clip_name(c).unwrap_or_default(),

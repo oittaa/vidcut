@@ -112,7 +112,7 @@ pub fn picked_at_open(p: &Project, from: &[Clip]) -> Vec<ClipAttribute> {
             A::ClipColor => true,
             A::Flags => from
                 .iter()
-                .any(|x| p.media(&x.media).is_some_and(|m| !m.flags.is_empty())),
+                .any(|x| p.clip_media(x).is_some_and(|m| !m.flags.is_empty())),
             A::CompositeMode => picture.composite_mode.is_some(),
             A::FlipVertical => picture.flip_vertical,
             A::FlipHorizontal => picture.flip_horizontal,
@@ -224,7 +224,7 @@ fn put(
     moved.renumber(&Pasted::between(from.0, to, timing));
     let shows = takes(p, ti, to).is_ok();
     let made = shows && !to.generates();
-    let rate = (to.media.is_empty())
+    let rate = (to.media().is_none())
         .then(|| FileClock::of(p, from.0).rates.map(|[_, file]| file))
         .flatten();
     let both_zooms = attributes.contains(&A::ZoomX) && attributes.contains(&A::ZoomY);
@@ -264,14 +264,14 @@ fn put(
                 }
             }
             (A::ClipColor, _) => {
-                to.color = if from.0.media.is_empty() {
+                to.color = if from.0.media().is_none() {
                     from.0.color.clone()
                 } else {
                     p.clip_color(from.0).map(str::to_owned)
                 };
             }
             (A::RetimeProcess, _) => {
-                if to.video && !to.media.is_empty() {
+                if to.video && to.media().is_some() {
                     to.retime = from.0.retime;
                 }
             }
@@ -388,8 +388,7 @@ fn save(p: &mut Project, ti: usize, ci: usize, mut c: Clip) -> Result<()> {
 fn set_flags(p: &mut Project, ids: &[ClipId], flags: &[String]) {
     let media_ids: HashSet<String> = ids
         .iter()
-        .filter_map(|&id| p.clip(id).map(|c| c.media.clone()))
-        .filter(|m| !m.is_empty())
+        .filter_map(|&id| p.clip(id)?.media().map(String::from))
         .collect();
     p.media.each(
         |m| !m.removed && media_ids.contains(&m.id),
@@ -431,7 +430,7 @@ pub fn paste_with_flags(
         .then(|| {
             flags_override.map(ToOwned::to_owned).or_else(|| {
                 from.iter()
-                    .find_map(|c| p.media(&c.media).map(|m| m.flags.clone()))
+                    .find_map(|c| p.clip_media(c).map(|m| m.flags.clone()))
             })
         })
         .flatten();

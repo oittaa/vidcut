@@ -368,7 +368,7 @@ fn offline_name(
             if c.is_offline() {
                 return Some((c.name.clone().unwrap_or_default(), false));
             }
-            c.media.as_str()
+            c.media().unwrap_or_default()
         }
         ViewerMode::SourceClip | ViewerMode::SourceTape | ViewerMode::MultiSource => source?,
     };

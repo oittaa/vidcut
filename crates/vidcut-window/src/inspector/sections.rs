@@ -137,8 +137,8 @@ impl Workspace {
         let mut media: Vec<String> = chosen
             .iter()
             .filter_map(|c| p.clip(c.id))
-            .filter(|c| c.video && !c.media.is_empty())
-            .map(|c| c.media.clone())
+            .filter(|c| c.video)
+            .filter_map(|c| c.media().map(String::from))
             .collect();
         media.sort_unstable();
         media.dedup();
@@ -267,7 +267,7 @@ impl Workspace {
         let mut media: Vec<String> = chosen
             .iter()
             .filter_map(|c| p.clip(c.id))
-            .map(|c| c.media.clone())
+            .map(|c| c.media().unwrap_or_default().to_string())
             .collect();
         media.sort_unstable();
         media.dedup();
@@ -999,7 +999,7 @@ impl Workspace {
             self.inspector.audio_track = None;
         }
         let title = self.project_shared().and_then(|p| {
-            let is_title = |&id: &ClipId| p.clip(id).is_some_and(|c| c.title.is_some());
+            let is_title = |&id: &ClipId| p.clip(id).is_some_and(|c| c.title().is_some());
             let several = now.0.len() > 1 && now.1.is_empty() && now.0.iter().all(is_title);
             now.0
                 .iter()
@@ -1284,7 +1284,7 @@ impl Workspace {
             return;
         };
         let Some(info) = p
-            .media(&clip.media)
+            .clip_media(clip)
             .and_then(|m| m.info.video.as_ref())
             .and_then(|v| v.raw.as_ref())
         else {

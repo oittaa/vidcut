@@ -14,8 +14,8 @@ use vidcut_project::lookup::multicam::{
 };
 use vidcut_project::model::{
     ADAPTIVE_MOST, AngleChoice, AngleStep, AngleSync, AngleTracks, Clip, ClipAudio, ClipId,
-    Compound, GroupClip, GroupRow, Marker, Marks, Media, MulticamAudio, Played, Project, Sheet,
-    SyncGroup, Track, TrackFormat, TrackKind, TrackView,
+    ClipSource, Compound, GroupClip, GroupRow, Marker, Marks, Media, MulticamAudio, Played,
+    Project, Sheet, SyncGroup, Track, TrackFormat, TrackKind, TrackView,
 };
 use vidcut_project::pace::per_frame;
 use vidcut_project::sources::Sources;
@@ -572,18 +572,22 @@ fn angle_tracks(p: &mut Project, n: usize, row: &GroupRow, link: &mut u32) -> [T
         });
         let span = (c.at, visible(p, c));
         if seen {
-            let mut clip =
-                vidcut_project::model::block_clip(p.alloc_clip_id(), span, None, None, false);
-            clip.media = c.media.clone();
+            let mut clip = vidcut_project::model::block_clip(
+                p.alloc_clip_id(),
+                span,
+                ClipSource::Media(c.media.clone()),
+            );
             clip.source_in = c.head;
             clip.link = shared;
             clip.markers = copied_markers(p, &m);
             picture.clips.push(clip);
         }
         if let Some(t) = heard {
-            let mut clip =
-                vidcut_project::model::block_clip(p.alloc_clip_id(), span, None, None, false);
-            clip.media = c.media.clone();
+            let mut clip = vidcut_project::model::block_clip(
+                p.alloc_clip_id(),
+                span,
+                ClipSource::Media(c.media.clone()),
+            );
             clip.source_in = c.head;
             clip.video = false;
             let mut audio = ClipAudio::of_track(&t);
@@ -620,7 +624,7 @@ fn angle_tracks(p: &mut Project, n: usize, row: &GroupRow, link: &mut u32) -> [T
 fn angle_source_tracks(p: &Project, track: TrackView<'_>) -> Vec<(TrackFormat, Vec<u32>)> {
     let mut layouts: Vec<Vec<(TrackFormat, Vec<u32>)>> = Vec::new();
     for c in &track.clips {
-        let one = match p.media(&c.media) {
+        let one = match p.clip_media(c) {
             Some(m) => embedded_tracks(m),
             None => vec![(track.format, (0..track.format.channels() as u32).collect())],
         };
@@ -838,8 +842,10 @@ fn checked(p: &Project, id: ClipId, angle: u32) -> Result<()> {
 }
 
 fn set_angle(p: &mut Project, id: ClipId, angle: u32) {
-    if let Some((ti, ci)) = p.find_clip(id) {
-        p.tracks_mut().clip_mut(ti, ci).angle = Some(angle);
+    if let Some((ti, ci)) = p.find_clip(id)
+        && let Some(a) = p.tracks_mut().clip_mut(ti, ci).angle_mut()
+    {
+        *a = Some(angle);
     }
 }
 
@@ -877,7 +883,7 @@ pub fn switch(
         let Some(c) = p.clip(id) else {
             continue;
         };
-        let (Some(count), Some(now)) = (angle_count(p, c), c.angle) else {
+        let (Some(count), Some(now)) = (angle_count(p, c), c.angle()) else {
             continue;
         };
         if !open(p, c, id) {
@@ -1080,7 +1086,7 @@ fn sync_row(
 }
 
 fn group_at_playhead(p: &Project, at: i64) -> Option<&SyncGroup> {
-    p.shown_clip(at).and_then(|c| p.group_of(&c.media))
+    p.shown_clip(at).and_then(|c| p.group_of(c.media()?))
 }
 
 fn group_of_bin<'a>(p: &'a Project, files: &[&Media], at: i64) -> Option<&'a SyncGroup> {
@@ -1095,7 +1101,7 @@ pub fn sync_rows(p: &Project, bin: &str, at: i64) -> Result<Vec<SyncRow>> {
     if !bin.is_empty() && !has_bin(p, bin) {
         return Err(Error::not_found(format!("no bin {bin:?}")));
     }
-    let shown = p.shown_clip(at).map(|c| c.media.as_str());
+    let shown = p.shown_clip(at).and_then(|c| c.media());
     let files: Vec<&Media> = p
         .pool_media()
         .filter(|m| !m.is_still() && (bin.is_empty() || ops::within(&m.bin, bin)))

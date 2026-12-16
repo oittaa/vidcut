@@ -194,7 +194,7 @@ pub fn check_source(p: &Project, c: &Clip) -> Result<()> {
         return Ok(());
     }
     let (lo, hi) = c.shown();
-    if let Some(cid) = &c.compound {
+    if let Some(cid) = c.compound() {
         let k = p
             .played(cid)
             .ok_or_else(|| Error::not_found(format!("no compound clip {cid}")))?;
@@ -208,8 +208,8 @@ pub fn check_source(p: &Project, c: &Clip) -> Result<()> {
         return Ok(());
     }
     let m = p
-        .media(&c.media)
-        .ok_or_else(|| Error::not_found(format!("no media {}", c.media)))?;
+        .clip_media(c)
+        .ok_or_else(|| Error::not_found(format!("no media {}", c.media().unwrap_or_default())))?;
     let frames = p.media_limit(m);
     let have = p.media_range(m, c);
     if lo < have.start || hi > have.end {

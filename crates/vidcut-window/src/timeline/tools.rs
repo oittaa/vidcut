@@ -555,7 +555,7 @@ fn slip_heard(
         q.tracks_mut().clips_mut(ti).retain(|x| x.id == c.id);
         q.tracks_mut().head_mut(ti).transitions.clear();
     }
-    let media = q.media(&c.media).map_or(0, |m| q.media_frames(m));
+    let media = q.clip_media(c).map_or(0, |m| q.media_frames(m));
     let room = slip_room(media, c.speed_at(edge_frame), c.duration);
     if let Some((ti, ci)) = q.find_clip(c.id) {
         q.tracks_mut().clip_mut(ti, ci).start += room;
@@ -634,7 +634,7 @@ pub(crate) fn dynamic_preview(
 
 fn silence_reads(p: &Project, clips: &[ClipId]) -> Value {
     let read = clips.iter().filter_map(|&id| p.clip(id)).map(|c| {
-        let media = p.media(&c.media).map(|m| (&m.path, &m.info));
+        let media = p.clip_media(c).map(|m| (&m.path, &m.info));
         json!([c.start, c.duration, c.source_in, c.speed, c.audio, media])
     });
     json!([p.fps(), read.collect::<Vec<_>>()])
