@@ -11,7 +11,7 @@ use vidcut_edit::{ops, validate};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
     Bus, Clip, ClipFilter, ClipId, ClipSource, Compound, Format, Grade, GradeTool, Marker, Media,
-    MediaInfo, Project, Sheet, SubtitleTrack, Timeline, TimelineSettings, Transition, Vca,
+    MediaInfo, Project, Sheet, Strips, SubtitleTrack, Timeline, TimelineSettings, Transition, Vca,
 };
 use vidcut_project::renumber::Moved;
 use vidcut_project::shared::SharedVec;
@@ -363,6 +363,7 @@ pub(super) struct Joined<'a> {
     groups: HashMap<ColorGroupId, ColorGroupId>,
     compounds: HashMap<String, TimelineId>,
     nested: HashMap<TimelineId, &'a Timeline>,
+    strips: Strips<String>,
     clips: HashMap<ClipId, ClipId>,
     unshared: bool,
     lost: BTreeSet<&'static str>,
@@ -587,7 +588,7 @@ impl<'a> Joined<'a> {
     fn dress(
         &mut self,
         p: &mut Project,
-        id: TimelineId,
+        (id, named): (TimelineId, Strips<String>),
         source: &Timeline,
         (from, to): (Rational, Rational),
     ) {
@@ -599,8 +600,8 @@ impl<'a> Joined<'a> {
             mut grade,
             render,
             mut clip_filter,
-            buses,
-            monitor,
+            buses: _,
+            monitor: _,
             vcas,
             automation,
             nested_end: _,
@@ -625,7 +626,8 @@ impl<'a> Joined<'a> {
         });
         if let Some(t) = p.timelines.iter_mut().find(|t| t.id == id) {
             (t.grade, t.render, t.clip_filter) = (grade, render, clip_filter);
-            (t.buses, t.monitor, t.vcas) = (buses, monitor, vcas);
+            t.vcas = vcas;
+            t.keep_strips(named);
             (t.automation, t.offline_ref) = (automation, offline_ref);
         }
     }
@@ -645,7 +647,7 @@ impl<'a> Joined<'a> {
             return;
         };
         let to = p.fps();
-        self.dress(p, id, open, (from, to));
+        self.dress(p, (id, self.strips.clone()), open, (from, to));
         let shown = &source.open_sheet();
         *p.marks_mut(sheet_id) = source.marks(shown).clone();
         if !source.subtitles(shown).is_empty() {
@@ -689,7 +691,8 @@ impl<'a> Joined<'a> {
             };
             let usual = TimelineSettings::of(&p.settings);
             let own = source.format(&from.settings);
-            self.dress(p, id, source, (own.fps, own.fps));
+            let named = source.write_strips(&source.sheet.tracks);
+            self.dress(p, (id, named), source, (own.fps, own.fps));
             let subtitles = with_new_ids(p, &source.subtitles);
             if let Some(t) = p.timelines.iter_mut().find(|t| t.id == id) {
                 t.set_own((own != usual).then_some(own), &p.settings);
@@ -1309,6 +1312,7 @@ pub(super) fn import_timeline(
         ops::timelines::free_name(p, &new_name, None)?;
     }
     let source = t.project.take();
+    let strips = std::mem::take(&mut t.strips);
     let wanted = (source.as_ref()).map(|s| wanted_media(s, &t, mode == ImportMode::Media));
     if mode == ImportMode::Compound {
         let warnings = std::mem::take(&mut t.warnings);
@@ -1365,6 +1369,7 @@ pub(super) fn import_timeline(
         (Some(s), Some(wanted)) => Joined::pool(p, sheet_id, s, wanted, bin, (env, &dirs))?,
         _ => Joined::default(),
     };
+    joined.strips = strips;
     let mut ids = MediaIds::new();
     for c in t.clips.iter().filter(|c| !c.is_block()) {
         if let Some(id) = joined.file(c) {
@@ -1472,6 +1477,7 @@ pub(super) fn import_timeline(
     let offset = if empty { 0 } else { p.end(sheet_id) };
     let fresh = empty && p.compound_path.is_empty() && mode != ImportMode::Compound;
     if fresh {
+        ensure_tracks(p, sheet_id, &t)?;
         joined.timeline(
             p,
             sheet_id,
@@ -1655,15 +1661,20 @@ impl Routes {
     }
 }
 
+fn ensure_tracks(p: &mut Project, sheet_id: &SheetId, t: &otio::Imported) -> Result<()> {
+    for s in &t.tracks {
+        ops::ensure_track(p, sheet_id, &s.id)?;
+    }
+    Ok(())
+}
+
 pub(super) fn add_tracks(
     p: &mut Project,
     sheet_id: &SheetId,
     t: &otio::Imported,
     routes: Option<Routes>,
 ) -> Result<()> {
-    for s in &t.tracks {
-        ops::ensure_track(p, sheet_id, &s.id)?;
-    }
+    ensure_tracks(p, sheet_id, t)?;
     if let Some(Routes { buses, vcas }) = routes {
         for s in &t.tracks {
             let tracks = p.tracks(sheet_id);
@@ -1725,6 +1736,10 @@ pub(crate) fn open_otio(
         warnings.push(kept_frames_note(t.fps, p.fps()));
     }
     frames_kept(&p, &mut t, &ids);
+    ensure_tracks(&mut p, sheet_id, &t)?;
+    if let Some(open) = p.timeline_mut() {
+        open.keep_strips(std::mem::take(&mut t.strips));
+    }
     let routes = Routes::open(&p);
     add_tracks(&mut p, sheet_id, &t, Some(routes))?;
     let mut joined = Joined::kept(&p);

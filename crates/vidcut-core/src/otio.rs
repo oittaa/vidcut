@@ -12,7 +12,7 @@ use vidcut_project::dirs::{absolute_elsewhere, is_drive, windows_absolute};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
     Clip, ClipFilter, ClipId, Compound, Draft, Files, ImageSequence, Kept, Keyframe, Marker, Media,
-    MediaPool, NamedTrack, Played, Project, Section, Settings, Sheet, Speed, Timeline,
+    MediaPool, NamedTrack, Played, Project, Section, Settings, Sheet, Speed, Strips, Timeline,
     TimelineSettings, Title, TrackId, TrackKind, TrackView, Tracks, Vca,
 };
 use vidcut_project::otio_json::{
@@ -809,6 +809,10 @@ fn export_with(
         _ => part(p, sheet_id, name, (a, b), locations)?,
     };
     let tracks = tracks_of(p, sheet_id, (a, b), span, locations, drawn, stacks)?;
+    let mut project = serde_json::to_value(&project).map_err(|e| Error::internal(e.to_string()))?;
+    if let Some(open) = p.timeline().filter(|_| p.compound_path.is_empty()) {
+        named_strips(&mut project, open.write_strips(&open.sheet.tracks));
+    }
     let ours = json!({ "fps": p.fps(), "project": project });
     Ok(with(
         json!({
@@ -827,6 +831,38 @@ fn export_with(
             ),
         ],
     ))
+}
+
+fn open_timeline(project: &mut Value) -> Option<&mut Value> {
+    let open = project["recent"][0].clone();
+    let list = project["timelines"].as_array_mut()?;
+    list.iter_mut().find(|t| t["id"] == open)
+}
+
+fn named_strips(project: &mut Value, (buses, monitor): Strips<String>) {
+    let Some(t) = open_timeline(project).and_then(Value::as_object_mut) else {
+        return;
+    };
+    for (key, value) in [("buses", json!(buses)), ("monitor", json!(monitor))] {
+        match value.is_null() {
+            true => t.remove(key),
+            false => t.insert(key.into(), value),
+        };
+    }
+}
+
+fn taken_strips(project: &mut Value) -> serde_json::Result<Strips<String>> {
+    let Some(t) = open_timeline(project).and_then(Value::as_object_mut) else {
+        return Ok((None, None));
+    };
+    Ok((taken(t, "buses")?, taken(t, "monitor")?))
+}
+
+fn taken<T: DeserializeOwned>(
+    t: &mut serde_json::Map<String, Value>,
+    key: &str,
+) -> serde_json::Result<Option<T>> {
+    t.remove(key).map(serde_json::from_value).transpose()
 }
 
 fn whole(p: &Project, sheet_id: &SheetId, locations: Locations) -> Project {
@@ -1381,6 +1417,7 @@ pub struct Imported {
     pub own: bool,
     pub(crate) has_audio_tracks: bool,
     pub project: Option<Project>,
+    pub strips: Strips<String>,
     pub warnings: Vec<String>,
 }
 
@@ -2085,25 +2122,29 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
             markers.push(k);
         }
     }
-    let project = tl["metadata"][VIDCUT]
-        .get("project")
-        .and_then(|v| match Project::deserialize(v) {
-            Ok(p) => Some(p),
-            Err(e) => {
-                warnings.push(format!(
-                    "the vidcut project in the file couldn't be read ({e}): only its timeline was"
-                ));
-                None
+    let read = |mut v: Value| -> serde_json::Result<(Project, Strips<String>)> {
+        let strips = taken_strips(&mut v)?;
+        Ok((Project::deserialize(v)?, strips))
+    };
+    let source = tl["metadata"][VIDCUT].get("project").cloned();
+    let (project, strips) = match source.map(read).transpose() {
+        Ok(read) => read.unzip(),
+        Err(e) => {
+            warnings.push(format!(
+                "the vidcut project in the file couldn't be read ({e}): only its timeline was"
+            ));
+            (None, None)
+        }
+    };
+    let strips = strips.unwrap_or_default();
+    let project = project.map(|mut p| {
+        if let Some(base) = base {
+            for m in p.media.iter_mut().filter(|m| m.path.is_relative()) {
+                m.path = base.join(native(&m.path.to_string_lossy()));
             }
-        })
-        .map(|mut p| {
-            if let Some(base) = base {
-                for m in p.media.iter_mut().filter(|m| m.path.is_relative()) {
-                    m.path = base.join(native(&m.path.to_string_lossy()));
-                }
-            }
-            p
-        });
+        }
+        p
+    });
     check_near(&clips, &markers, start_tc)?;
     Ok(Imported {
         name: tl["name"].as_str().unwrap_or("").to_string(),
@@ -2116,6 +2157,7 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
         tracks: heads,
         markers,
         project,
+        strips,
         warnings,
     })
 }

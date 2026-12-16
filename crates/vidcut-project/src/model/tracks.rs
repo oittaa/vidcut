@@ -102,6 +102,14 @@ pub struct Edited<'a> {
     pub now: Option<Spot<'a>>,
 }
 
+impl Edited<'_> {
+    pub fn renumbered(&self) -> bool {
+        let same =
+            |a: Spot<'_>, b: Spot<'_>| (a.place, a.layer, a.clip) == (b.place, b.layer, b.clip);
+        matches!((self.was, self.now), (Some(a), Some(b)) if same(a, b))
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Clips<'a> {
     table: &'a ClipTable,
@@ -560,8 +568,11 @@ impl Tracks {
 
     pub fn write_dynamics(&self, dynamics: &TrackDynamics) -> TrackDynamics<String> {
         let source = dynamics.sidechain.source.as_ref();
-        let source = source.and_then(|s| self.write_strip(s));
-        dynamics.clone().with_source(source)
+        let written = source.and_then(|s| self.write_strip(s));
+        let lost = source.is_some() && written.is_none();
+        let mut out = dynamics.clone().with_source(written);
+        out.sidechain.on &= !lost;
+        out
     }
 
     pub fn read_dynamics(&self, dynamics: TrackDynamics<String>) -> Result<TrackDynamics> {
@@ -586,6 +597,11 @@ impl Tracks {
         let mut out = dynamics.with_source(kept);
         out.sidechain.on &= !lost;
         out
+    }
+
+    pub fn kept_bus(&self, mut bus: Bus<String>) -> Bus {
+        let dynamics = bus.dynamics.take().map(|d| self.kept_dynamics(d));
+        bus.with_dynamics(dynamics)
     }
 
     pub fn write_bus(&self, bus: &Bus) -> Bus<String> {
@@ -693,6 +709,12 @@ impl Tracks {
     }
 
     pub fn edited<'a>(&'a self, was: &'a Self) -> Vec<Edited<'a>> {
+        let mut out = self.edited_rows(was);
+        out.retain(|e| !e.renumbered());
+        out
+    }
+
+    pub fn edited_rows<'a>(&'a self, was: &'a Self) -> Vec<Edited<'a>> {
         let (rows, old_rows) = (self.named_rows(), was.named_rows());
         let spot = |rows: &HashMap<RowNo, RowName>, x: Option<OnRow<'a>>| {
             let x = x?;

@@ -1617,7 +1617,7 @@ fn sync_tracks(
             upsert_track(tx, owner, new, ord)?;
         }
     }
-    for e in new.edited(old) {
+    for e in new.edited_rows(old) {
         match (e.was, e.now) {
             (Some(was), Some(now)) if was.clip.same_but_start(now.clip) => {
                 tx.prepare_cached(

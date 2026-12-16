@@ -299,6 +299,8 @@ impl TryFrom<ProjectFile> for Project {
     }
 }
 
+pub type Strips<S> = (Option<Vec<Bus<S>>>, Option<S>);
+
 /// A timeline of the project: a pool item that the Media tab shows, and
 /// that opens on the timeline.
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
@@ -757,10 +759,16 @@ impl<S> Timeline<S> {
 }
 
 impl Timeline {
-    pub fn write_strips(&self, tracks: &Tracks) -> (Option<Vec<Bus<String>>>, Option<String>) {
+    pub fn write_strips(&self, tracks: &Tracks) -> Strips<String> {
         let buses = (self.buses.as_ref()).map(|b| b.iter().map(|b| tracks.write_bus(b)).collect());
         let monitor = self.monitor.as_ref().and_then(|m| tracks.write_strip(m));
         (buses, monitor)
+    }
+
+    pub fn keep_strips(&mut self, (buses, monitor): Strips<String>) {
+        let tracks = &self.sheet.tracks;
+        self.buses = buses.map(|b| b.into_iter().map(|b| tracks.kept_bus(b)).collect());
+        self.monitor = monitor.and_then(|m| tracks.read_strip(&m));
     }
 
     pub fn named_by(self, tracks: &Tracks) -> Timeline<String> {
