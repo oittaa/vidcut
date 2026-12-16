@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use vidcut_project::model::{MediaId, SheetId};
+use vidcut_project::model::{ChangedId, MediaId, SheetId};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -8,9 +8,8 @@ use vidcut_commands::{Changes, EditCommand, Request, SubtitlesCommand};
 use vidcut_project::change::{Change, ItemList};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
-    AlbumId, Clip, ClipId, Clips, ColorGroupId, Compound, CueId, Edited, Marker, MarkerId, Media,
-    MediaPool, Project, RowMut, Spot, StillId, SubtitleTrack, SyncGroupId, Timeline, TimelineId,
-    TrackMut, TrackView, Tracks,
+    Clip, ClipId, Clips, Compound, Edited, Marker, Media, MediaPool, Project, RowMut, Spot,
+    SubtitleTrack, Timeline, TrackMut, TrackView, Tracks,
 };
 use vidcut_project::shared::{Shared, SharedVec};
 
@@ -1026,31 +1025,6 @@ pub(super) fn diff(before: &Project, sheet_id: &SheetId, after: &Project) -> Cha
             Option<&'a vidcut_project::model::OfflineRef>,
         ),
     }
-    #[derive(PartialEq, Eq, Hash)]
-    enum Key {
-        Media(MediaId),
-        Marker(MarkerId),
-        Cue(CueId),
-        Group(SyncGroupId),
-        Still(StillId),
-        Album(AlbumId),
-        ColorGroup(ColorGroupId),
-        Timeline(TimelineId),
-    }
-    impl std::fmt::Display for Key {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            match self {
-                Key::Media(id) => id.fmt(f),
-                Key::Timeline(id) => id.fmt(f),
-                Key::Marker(id) => id.fmt(f),
-                Key::Cue(id) => id.fmt(f),
-                Key::Still(id) => id.fmt(f),
-                Key::Album(id) => id.fmt(f),
-                Key::Group(id) => id.fmt(f),
-                Key::ColorGroup(id) => id.fmt(f),
-            }
-        }
-    }
     struct DiffSkip<'a> {
         sheet: bool,
         media: bool,
@@ -1065,35 +1039,35 @@ pub(super) fn diff(before: &Project, sheet_id: &SheetId, after: &Project) -> Cha
         p: &'a Project,
         sheet_id: &SheetId,
         skip: &DiffSkip<'_>,
-    ) -> HashMap<Key, Named<'a>> {
-        let mut m: HashMap<Key, Named<'a>> = HashMap::new();
+    ) -> HashMap<ChangedId, Named<'a>> {
+        let mut m: HashMap<ChangedId, Named<'a>> = HashMap::new();
         if !skip.media {
             for media in &p.media {
-                m.insert(Key::Media(media.id), Named::Media(media));
+                m.insert(ChangedId::Media(media.id), Named::Media(media));
             }
         }
         if !skip.groups {
             for g in &p.groups {
-                m.insert(Key::Group(g.id), Named::Group(g));
+                m.insert(ChangedId::SyncGroup(g.id), Named::Group(g));
             }
         }
         if !skip.stills {
             for s in &p.stills {
-                m.insert(Key::Still(s.id), Named::Still(s));
+                m.insert(ChangedId::Still(s.id), Named::Still(s));
             }
             for a in &p.albums {
-                m.insert(Key::Album(a.id), Named::Album(a));
+                m.insert(ChangedId::Album(a.id), Named::Album(a));
             }
         }
         if !skip.color_groups {
             for g in &p.color_groups {
-                m.insert(Key::ColorGroup(g.id), Named::ColorGroup(g));
+                m.insert(ChangedId::ColorGroup(g.id), Named::ColorGroup(g));
             }
         }
         if !skip.timelines {
             for t in &p.timelines {
                 m.insert(
-                    Key::Timeline(t.id),
+                    ChangedId::Timeline(t.id),
                     Named::Timeline(
                         &t.name,
                         &t.bin,
@@ -1110,7 +1084,7 @@ pub(super) fn diff(before: &Project, sheet_id: &SheetId, after: &Project) -> Cha
         }
         if !skip.markers {
             for k in p.markers(sheet_id) {
-                m.insert(Key::Marker(k.id), Named::Marker(k));
+                m.insert(ChangedId::Marker(k.id), Named::Marker(k));
             }
         }
         for t in p.subtitles(sheet_id) {
@@ -1118,7 +1092,7 @@ pub(super) fn diff(before: &Project, sheet_id: &SheetId, after: &Project) -> Cha
                 continue;
             }
             for c in &t.cues {
-                m.insert(Key::Cue(c.id), Named::Cue(&t.id, c));
+                m.insert(ChangedId::Cue(c.id), Named::Cue(&t.id, c));
             }
         }
         m
@@ -1162,26 +1136,25 @@ pub(super) fn diff(before: &Project, sheet_id: &SheetId, after: &Project) -> Cha
     let mut c = Changes::default();
     for e in edited {
         match (e.was, e.now) {
-            (None, Some(now)) => c.created.push(now.clip.id.to_string()),
-            (Some(was), None) => c.deleted.push(was.clip.id.to_string()),
-            (_, now) => c.modified.extend(now.map(|x| x.clip.id.to_string())),
+            (None, Some(now)) => c.created.push(ChangedId::Clip(now.clip.id)),
+            (Some(was), None) => c.deleted.push(ChangedId::Clip(was.clip.id)),
+            (_, now) => c.modified.extend(now.map(|x| ChangedId::Clip(x.clip.id))),
         }
     }
     for (id, v) in &b {
         match a.get(id) {
-            None => c.created.push(id.to_string()),
-            Some(old) if old != v => c.modified.push(id.to_string()),
+            None => c.created.push(*id),
+            Some(old) if old != v => c.modified.push(*id),
             _ => {}
         }
     }
     for id in a.keys() {
         if !b.contains_key(id) {
-            c.deleted.push(id.to_string());
+            c.deleted.push(*id);
         }
     }
-    let key = |s: &String| (s.chars().next(), s[1..].parse::<u64>().unwrap_or(0));
-    c.created.sort_by_cached_key(key);
-    c.modified.sort_by_cached_key(key);
-    c.deleted.sort_by_cached_key(key);
+    c.created.sort_unstable();
+    c.modified.sort_unstable();
+    c.deleted.sort_unstable();
     c
 }

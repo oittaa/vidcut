@@ -85,6 +85,7 @@ pub fn print(method: &str, r: &Response, json: bool) {
             ("deleted", &r.changes.deleted),
         ] {
             if !ids.is_empty() {
+                let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
                 println!("  {label:<9}{}", ids.join(" "));
             }
         }

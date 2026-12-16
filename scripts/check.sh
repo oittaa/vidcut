@@ -318,7 +318,8 @@ no_field "clip ids that are not numbers" crates/vidcut-project/src/model/clip.rs
 
 step "other ids are numbers"
 # Media, timelines, compound clips, render jobs, color groups, sync groups,
-# albums, stills, markers, transitions and subtitle cues keep their ids as numbers.
+# albums, stills, markers, transitions and subtitle cues keep their ids as
+# numbers, and so does the list of what an edit changed.
 text='(std::string::)?String'
 no_field "render job ids that are not numbers" crates/vidcut-project/src/model/project.rs RenderJob id "$text"
 no_field "color group ids that are not numbers" crates/vidcut-project/src/model/gallery.rs ColorGroup id "$text"
@@ -342,6 +343,7 @@ no_field "timeline ids that are not numbers" crates/vidcut-project/src/model/tra
 no_field "timeline ids that are not numbers" crates/vidcut-project/src/model/track.rs OpenCompound compound "$text"
 no_field "timeline ids that are not numbers" crates/vidcut-project/src/model/project.rs Project recent "Vec<$text>"
 no_field "timeline ids that are not numbers" crates/vidcut-project/src/model/project.rs ProjectFile recent "Vec<$text>"
+no_field "change lists that are not numbers" crates/vidcut-commands/src/protocol.rs Changes 'created|modified|deleted' "Vec<$text>"
 timeline_id_err=$(
   awk '
     /^pub enum SheetId \{/ { e = 1; seen_sheet = 1; next }

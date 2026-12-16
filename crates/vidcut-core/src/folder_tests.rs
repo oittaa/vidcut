@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use vidcut_project::model::MediaId;
+use vidcut_project::model::{ChangedId, MediaId};
 
 use serde_json::{Value, json};
 
@@ -115,7 +115,7 @@ fn importing_a_folder_again_adds_only_its_new_files() {
     f.env = std::mem::take(&mut f.env).with("/shoot/b.mp4", media_info(2.0, fps(25), true));
     let r = f.ok(req("media.add_folder", json!({"path": "/shoot"})));
     assert_eq!(r.result["media"], json!(["m1", "m2"]));
-    assert_eq!(r.changes.created, ["m2"]);
+    assert_eq!(r.changes.created, [ChangedId::Media(MediaId::new(2))]);
 }
 
 #[test]
