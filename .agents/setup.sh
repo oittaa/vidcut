@@ -93,7 +93,7 @@ if ! pkg-config --atleast-version=62 libavcodec 2>/dev/null; then
     tag=$(curl -fsSLI --retry 3 -o /dev/null -w '%{url_effective}' https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/latest)
     base="https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/${tag##*/}"
     curl -fsSL --retry 3 -o "$tmp/checksums.sha256" "$base/checksums.sha256"
-    tarball=$(grep -oE "ffmpeg-n(8|9)\\.[0-9][^ ]*-${arch}-gpl-shared-[0-9.]+\\.tar\\.xz" "$tmp/checksums.sha256" | sort -V | tail -1)
+    tarball=$(grep -oE "ffmpeg-n[0-9][^ ]*-${arch}-gpl-shared-[0-9.]+\\.tar\\.xz" "$tmp/checksums.sha256" | sort -V | tail -1)
     test -n "$tarball"
     curl -fsSL --retry 3 -o "$tmp/$tarball" "$base/$tarball"
     (cd "$tmp" && grep "  ${tarball}\$" checksums.sha256 | sha256sum -c -)
