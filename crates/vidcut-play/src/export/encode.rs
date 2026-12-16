@@ -844,8 +844,6 @@ const VORBIS_LAYOUTS: [u64; 8] = [
     ffi::AV_CH_LAYOUT_7POINT1,
 ];
 
-/// The layout that `encoder` writes a track of the speakers `track` in: the track's own,
-/// or the smallest layout that the encoder takes and that holds all its speakers.
 pub(crate) fn written_layout(encoder: &str, track: u64) -> u64 {
     let takes: &[u64] = match encoder {
         "libopus" => &VORBIS_LAYOUTS,

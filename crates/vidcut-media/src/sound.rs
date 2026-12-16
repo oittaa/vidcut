@@ -69,8 +69,6 @@ pub fn layout_of(mask: u64) -> ffmpeg::ChannelLayout {
     }
 }
 
-/// The speakers of an output track with `channels` from a bus of `format`: the bus's
-/// own when the track takes all its channels, else the count's default (a downmix).
 pub fn track_mask(format: Option<TrackFormat>, channels: u16) -> u64 {
     match format {
         Some(f) if f.channels() == usize::from(channels) => mask_of(f),
@@ -97,8 +95,7 @@ pub fn speaker_names(mask: u64) -> String {
     let names: Vec<String> = (0..layout.nb_channels.max(0) as u32)
         .map(|i| {
             let mut buf = [0 as std::ffi::c_char; 32];
-            // SAFETY: names one channel of the layout into a buffer of its length, which
-            // FFmpeg ends with a NUL.
+            // SAFETY: names one channel of the layout into a buffer of its length, NUL-ended.
             unsafe {
                 let ch = ffi::av_channel_layout_channel_from_index(&layout, i);
                 ffi::av_channel_name(buf.as_mut_ptr(), buf.len(), ch);
