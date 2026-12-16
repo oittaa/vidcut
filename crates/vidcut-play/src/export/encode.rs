@@ -874,14 +874,10 @@ pub fn resolve_audio(a: &AudioSettings, rate: u32, channels: u16) -> Result<Audi
             name,
         ));
     }
-    let mut rate = a.sample_rate.unwrap_or(rate);
-    if a.codec == AudioCodec::Opus {
-        rate = 48_000;
-    }
     Ok(AudioEncoder {
         name: name.into(),
         sample,
-        rate,
+        rate: a.rate(rate),
         channels,
         bitrate: a.bitrate.or(default_kbps.map(|k| k * 1000)),
     })
