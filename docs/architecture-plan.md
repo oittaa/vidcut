@@ -267,7 +267,7 @@ An export does steps 1 and 2 the same way, and then writes the picture to a file
 | 6 | A track keeps one id for life | yes | done |
 | 7 | A clip's start is kept once | no | done |
 | 7b | The frame rate can change at any time | no | done |
-| 7c | One way to work out frames | not known yet | open |
+| 7c | One way to work out frames | yes | open |
 | 8 | Settings, helpers and system leave the data model | no | open |
 | | **Commands and editing** | | |
 | 9 | The engine reads and keeps commands without JSON | yes | open |
@@ -469,6 +469,16 @@ Checked by:
 
 - `check.sh` fails if the old calculations or the repair code from step 7b come back. The design names them.
 - No program checks that clips still touch and stay in sync. The PR says how each case above was checked.
+
+### Design
+
+- **One source position (`ClipPlay` in `vidcut-project`):** Every clip starts at exact `source_in + phase` at timeline offset `0`. Backward clips anchor at their right edge (`source_in = N`, not `N - 1`). Sub-zero rounded starts use `source_in = -1` with `phase` in `0..1`.
+- **One continuous walk (`Pace::walk`):** Speed sections measure change from `0` at `u = 0`. A single tolerance `TIME_EPS = 1e-7` replaces `FRAME_SLACK`, `grid_slack`, `0.05` and `1e-6`.
+- **Picture frames and edge clamping:** Frame `k` sweeps `walk(k)` to `walk(k + 1)` and samples the lower edge. Media indices clamp to `0..count`, preventing 1–2 frame black gaps.
+- **Sound samples:** `ClipPlay::sample_at` uses the exact same anchor and `Pace::walk` as picture. Sound outside `0..file_samples` emits `AudioPiece::Silence` with offset fades and keyframes.
+- **Rate changes (`conform.rs`):** Every clip keeps `S_new(T) = S_old(T)` using exact source position, linked or not. Multi-section ramps convert section `at` and `skip` together and recompute continuous `from`.
+- **Nested timelines (`nesting.rs`, `render/expand.rs`):** Compound lengths stay exact without `at_least` inflation. Cross-rate expansion maps directly without `conform::played`, holding edge frames on overhangs.
+- **Removed and banned symbols:** `FRAME_SLACK`, `grid_slack`, `shown_frame`, `source_frame`, `heard_frames`, `frames_from`, `rescale_started`, `nesting::at_least`, `conform::pictures`, `conform::{fitted,joined,grown,fit,cuts,reach}` and `conform::Limits`.
 
 ## Step 8: Settings, helpers and system leave the data model
 
