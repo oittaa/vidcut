@@ -1243,6 +1243,10 @@ impl Media {
         self.info.video.as_ref().is_some_and(|v| v.still)
     }
 
+    pub fn is_sound(&self) -> bool {
+        self.info.video.is_none() && !self.info.audio.is_empty()
+    }
+
     pub fn is_font(&self) -> bool {
         self.font.is_some()
     }

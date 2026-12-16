@@ -2283,7 +2283,7 @@ impl Project {
     }
 
     fn frames_from(&self, media: &Media, fps: Rational, phase: f64) -> i64 {
-        if fps == media.rate(self.settings.fps) {
+        if !media.is_sound() && fps == media.rate(self.settings.fps) {
             return self.clip_frames(media);
         }
         started(clip_secs(media) * fps.as_f64() - phase)

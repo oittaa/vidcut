@@ -229,8 +229,12 @@ fn transition(x: &mut Transition, r: Rates) {
     crate::transitions::scale_curve(x.otio.make_mut(), |f| r.frame(f), r.scale());
 }
 
-fn source(file: Option<Rational>, (at, phase): (i64, f64), r: Rates) -> (i64, f64) {
+fn source(file: Option<Rational>, sound: bool, (at, phase): (i64, f64), r: Rates) -> (i64, f64) {
     let exact = (at as f64 + phase) * r.scale();
+    if sound {
+        let first = (exact + 1e-6).floor();
+        return (first as i64, (exact - first).max(0.0));
+    }
     match file
         .map(|rate| r.to.over(rate))
         .filter(|per| per.den() != 1)
@@ -273,11 +277,12 @@ fn takes(p: &Project, c: &Clip, t: &mut Takes, r: Rates) {
         let Some(s) = x.source.as_mut() else {
             return true;
         };
-        let file = s
-            .media
-            .and_then(|id| p.media(id))
-            .map(|m| m.rate(p.settings.fps));
-        (s.source_in, s.phase) = source(file, (s.source_in, s.phase), r);
+        let m = s.media.and_then(|id| p.media(id));
+        let (file, sound) = (
+            m.map(|m| m.rate(p.settings.fps)),
+            m.is_some_and(Media::is_sound),
+        );
+        (s.source_in, s.phase) = source(file, sound, (s.source_in, s.phase), r);
         s.duration = r.frame(s.duration).max(1);
         let mut tried = c.clone();
         s.clone().put(&mut tried);
@@ -323,7 +328,8 @@ fn converted<C: BorrowMut<Clip>>(p: &Project, t: &mut Timed<C>, r: Rates) {
     if let Some(a) = c.audio.as_mut() {
         fades([&mut a.fade_in, &mut a.fade_out], r);
     }
-    (c.source_in, c.phase) = source(file, (c.source_in, c.phase), r);
+    let sound = p.clip_media(c).is_some_and(Media::is_sound);
+    (c.source_in, c.phase) = source(file, sound, (c.source_in, c.phase), r);
     if let Some(s) = c.speed.as_mut() {
         speed(s, r);
     }
