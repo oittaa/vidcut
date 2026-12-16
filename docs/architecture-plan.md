@@ -293,6 +293,7 @@ An export does steps 1 and 2 the same way, and then writes the picture to a file
 | 26 | No panel uses another panel | no | open |
 | 27 | The last JSON inside the app goes | no | open |
 | 28 | One JSON edge, and checks that keep the architecture | no | open |
+| 29 | Cleanup | no | open |
 
 Steps 16 and 17 are merged right after each other, because both set how the project file stores its values.
 
@@ -797,12 +798,25 @@ Checked by:
 - [ ] The link to a running vidcut is in the app and uses the JSON edge. The engine knows no JSON.
 - [ ] The code that reads and writes Blackmagic RAW side files moves from the data model to the media crate, beside the BRAW decoder.
 - [ ] What a part shows but no other part uses is made private.
-- [ ] The sections from "Goal" to "Rules of the architecture" become `docs/architecture.md`, and `AGENTS.md` points to it. The list of steps goes.
+- [ ] The sections from "Goal" to "Rules of the architecture" become `docs/architecture.md`, and `AGENTS.md` points to it.
 
 Checked by:
 
 - `check.sh` fails if `serde_json` is used outside the JSON edge and the interop edge. The only exceptions are the three formats in rule 10 of the architecture.
 - `check.sh` allows each crate only the parts that the table in `docs/architecture.md` lists for it.
+
+## Step 29: Cleanup
+
+Once each part has one job, code that is unused or exists twice is easier to find.
+
+- [ ] Code that nothing uses goes.
+- [ ] Code that does the same job in two places becomes one.
+- [ ] Every part is looked through. The window comes first, because it is the largest.
+- [ ] vidcut works the same as before.
+- [ ] Fewer lines are welcome, but they are not a goal.
+- [ ] The list of steps goes from the document.
+
+No program can check this. Each PR says what it removed and how that was checked.
 
 ## Speed work after this plan
 
