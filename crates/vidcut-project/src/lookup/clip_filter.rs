@@ -11,19 +11,12 @@ const HOUR_MS: u64 = 3_600_000;
 
 pub fn source_of(c: Option<&Clip>) -> Option<ClipFilter> {
     let c = c?;
-    if let Some(cid) = &c.compound {
-        Some(ClipFilter::CommonSource {
-            media: None,
-            compound: Some(cid.clone()),
-        })
-    } else if !c.media.is_empty() {
-        Some(ClipFilter::CommonSource {
-            media: Some(c.media.clone()),
-            compound: None,
-        })
-    } else {
-        None
-    }
+    let (media, compound) = match (c.compound(), c.media()) {
+        (Some(cid), _) => (None, Some(cid.to_string())),
+        (None, Some(m)) => (Some(m.to_string()), None),
+        (None, None) => return None,
+    };
+    Some(ClipFilter::CommonSource { media, compound })
 }
 
 pub fn strip<'a>(p: &'a Project, f: Option<&ClipFilter>) -> Vec<(TrackView<'a>, &'a Clip)> {
@@ -72,7 +65,7 @@ pub fn is_graded(c: &Clip) -> bool {
 
 pub fn admits_at(p: &Project, c: &Clip, f: &ClipFilter, now_ms: u64) -> bool {
     let picture = c.picture.as_deref();
-    let media = p.media(&c.media);
+    let media = p.clip_media(c);
     let graded = || is_graded(c);
     let flagged = |color: Option<&str>| {
         media.is_some_and(|m| match color {
@@ -147,16 +140,14 @@ pub fn admits_at(p: &Project, c: &Clip, f: &ClipFilter, now_ms: u64) -> bool {
             media: want_m,
             compound: want_k,
         } => match (want_m.as_deref(), want_k.as_deref()) {
-            (Some(m), None) => !c.media.is_empty() && c.media == m,
-            (None, Some(k)) => c.compound.as_deref() == Some(k),
+            (Some(m), None) => c.media() == Some(m),
+            (None, Some(k)) => c.compound() == Some(k),
             _ => false,
         },
         ClipFilter::Bin { bin } => clip_bin(p, c) == Some(bin.as_str()),
         ClipFilter::MatteNodes => clip_grades(picture)
             .any(|g| active_nodes(g).any(|d| matches!(d.tool, GradeTool::Matte(_)))),
-        ClipFilter::MattesAvailable => {
-            !c.media.is_empty() && p.clip_mattes(&c.media).next().is_some()
-        }
+        ClipFilter::MattesAvailable => c.media().is_some_and(|m| p.clip_mattes(m).next().is_some()),
     }
 }
 
@@ -184,10 +175,10 @@ fn active_nodes(g: &Grade) -> impl Iterator<Item = &GradeNode> {
 }
 
 fn clip_bin<'a>(p: &'a Project, c: &'a Clip) -> Option<&'a str> {
-    if let Some(cid) = &c.compound {
+    if let Some(cid) = c.compound() {
         p.played(cid).map(|k| k.bin())
     } else {
-        p.media(&c.media).map(|m| m.bin.as_str())
+        p.clip_media(c).map(|m| m.bin.as_str())
     }
 }
 

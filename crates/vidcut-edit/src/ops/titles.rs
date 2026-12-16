@@ -3,7 +3,7 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::keyframes::{PictureValue, plain_channel, title_keys_problem};
 use vidcut_project::looks::TitleLook;
 use vidcut_project::model::{
-    ClipId, EffectKeys, Generator, KeyHolder, Keyframe, LowerThirdLine, Picture, PositionHandles,
+    ClipId, ClipSource, EffectKeys, KeyHolder, Keyframe, LowerThirdLine, Picture, PositionHandles,
     Project, SubtitleBackground, Title, TitleAlign, TitleAnchor, TitleCase, TitleKind, TitleShadow,
     TitleShape, TitleStyle, TrackKind, TrackView, block_clip,
 };
@@ -322,9 +322,7 @@ pub fn add(
         "a title",
         track,
         (start, duration, gap),
-        Some(title),
-        None,
-        false,
+        ClipSource::Title(Box::new(title)),
     )?;
     let (ti, ci) = locate(p, id)?;
     p.tracks_mut().clip_mut(ti, ci).picture = picture;
@@ -343,9 +341,7 @@ pub fn add_adjustment(
         "an adjustment clip",
         track,
         (start, duration, gap),
-        None,
-        None,
-        true,
+        ClipSource::Adjustment,
     )
 }
 
@@ -354,9 +350,7 @@ pub(super) fn add_block(
     what: &str,
     track: Option<&str>,
     (start, duration, gap): (i64, i64, bool),
-    title: Option<Title>,
-    generator: Option<Generator>,
-    adjustment: bool,
+    source: ClipSource,
 ) -> Result<(ClipId, String)> {
     if start < 0 {
         return Err(Error::invalid(format!("{what} can't start before 0")));
@@ -390,11 +384,7 @@ pub(super) fn add_block(
     };
     clear_range(p, ti, start, start + duration);
     let id = p.alloc_clip_id();
-    place(
-        p,
-        ti,
-        block_clip(id, (start, duration), title, generator, adjustment),
-    );
+    place(p, ti, block_clip(id, (start, duration), source));
     Ok((id, p.tracks().at(ti).id.clone()))
 }
 
@@ -504,12 +494,10 @@ fn line_of<'a>(p: &'a mut Project, id: &KeyHolder) -> Result<&'a mut Title> {
         return Err(not_one());
     };
     let (ti, ci) = p.find_clip(*id).ok_or_else(not_one)?;
-    p.tracks_mut()
-        .content_mut(ti, ci)
-        .title
-        .as_mut()
-        .filter(|t| t.kind == TitleKind::LowerThird)
-        .ok_or_else(not_one)
+    match p.tracks_mut().content_mut(ti, ci).source {
+        ClipSource::Title(t) if t.kind == TitleKind::LowerThird => Ok(&mut **t),
+        _ => Err(not_one()),
+    }
 }
 
 pub(crate) fn on_line<T>(
@@ -549,7 +537,7 @@ pub fn set(p: &mut Project, id: ClipId, change: &TitleChange, at: Option<i64>) -
 fn set_values(p: &mut Project, id: ClipId, change: &TitleChange, at: Option<i64>) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
     let c = &p.tracks().at(ti).clips[ci];
-    let Some(old) = c.title.as_ref() else {
+    let Some(old) = c.title() else {
         return Err(Error::invalid(format!("{id} is not a title")));
     };
     let frame = at.map(|t| c.content_at(t));
@@ -581,7 +569,7 @@ fn set_values(p: &mut Project, id: ClipId, change: &TitleChange, at: Option<i64>
         };
         c.picture = super::picture::checked(&picture)?;
     }
-    c.title = Some(t);
+    c.source = ClipSource::Title(Box::new(t));
     Ok(())
 }
 

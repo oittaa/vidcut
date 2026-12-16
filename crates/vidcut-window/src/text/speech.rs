@@ -643,13 +643,13 @@ fn heard_files(
             if c.enabled
                 && !sound.muted
                 && !c.is_block()
-                && p.pooled(&c.media).is_some()
+                && p.pooled(c.media().unwrap_or_default()).is_some()
                 && to > a
                 && from < b
-                && !skip.contains(&c.media)
-                && !out.contains(&c.media)
+                && !skip.contains(c.media().unwrap_or_default())
+                && !out.iter().any(|m| m == c.media().unwrap_or_default())
             {
-                out.push(c.media.clone());
+                out.push(c.media().unwrap_or_default().to_string());
             }
         }
     }

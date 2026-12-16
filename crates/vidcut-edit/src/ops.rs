@@ -84,9 +84,9 @@ use vidcut_project::lookup::{
     nearest_edit, sound_clips, track_colors, unlocked,
 };
 use vidcut_project::model::{
-    AlphaMode, Clip, ClipAudio, ClipId, ColorSpace, Edge, Generator, MAIN, MarkPart, Marker, Media,
-    Project, Speed, Subclip, TrackClip, TrackFormat, TrackKind, TrackMut, TrackView, Tracks,
-    block_clip,
+    AlphaMode, Clip, ClipAudio, ClipId, ClipSource, ColorSpace, Edge, Generator, MAIN, MarkPart,
+    Marker, Media, Project, Speed, Subclip, TrackClip, TrackFormat, TrackKind, TrackMut, TrackView,
+    Tracks, block_clip,
 };
 use vidcut_project::renumber::{Moved, Stretched};
 
@@ -128,7 +128,7 @@ fn right_link(p: &Project, ti: usize, link: u32, t: i64) -> u32 {
         let (x, y) = (clips.at(at.clip), clips.get(at.clip + 1)?);
         let continues = (x.end() == t && y.start == t)
             && y.link.is_some_and(|l| l != link)
-            && (&x.media, &x.compound) == (&y.media, &y.compound)
+            && (&x.media(), &x.compound()) == (&y.media(), &y.compound())
             && y.source_in == x.source_at(t);
         Some((at.track, y.link.filter(|_| continues)?))
     };
@@ -234,7 +234,7 @@ fn piece_link(p: &Project, ti: usize, piece: &Clip) -> u32 {
         .filter_map(|(_, t)| t.clips.starting(piece.start))
         .find(|y| {
             y.link.is_some()
-                && (&y.media, &y.compound) == (&piece.media, &piece.compound)
+                && (&y.media(), &y.compound()) == (&piece.media(), &piece.compound())
                 && y.source_in == piece.source_in
         })
         .and_then(|y| y.link)
@@ -287,7 +287,7 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
             )));
         }
         let id = p.alloc_clip_id();
-        return Ok(block_clip(id, (0, b - a), None, None, true));
+        return Ok(block_clip(id, (0, b - a), ClipSource::Adjustment));
     }
     if let Some(generator) = &src.generator {
         if src.audio_only {
@@ -303,9 +303,7 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
         return Ok(block_clip(
             id,
             (0, b - a),
-            None,
-            Some(generator.clone()),
-            false,
+            ClipSource::Generator(generator.clone()),
         ));
     }
     if let Some(cid) = &src.compound {
@@ -352,8 +350,6 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
     let sound = (audio && !video).then(|| lead_sound(media, src.lead_sound));
     let id = p.alloc_clip_id();
     let mut c = Clip {
-        id,
-        media: src.media.clone(),
         duration: b - a,
         source_in: a,
         phase: src.phase,
@@ -362,7 +358,7 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
         enabled: true,
         retime: vidcut_project::model::ClipRetime::Project,
         render_cache: vidcut_project::model::ClipCache::Auto,
-        ..Clip::new(id)
+        ..Clip::new(id, ClipSource::Media(src.media.clone()))
     };
     grade_versions::for_new_clip(p, &mut c);
     Ok(c)
@@ -400,12 +396,15 @@ fn compound_clip(p: &mut Project, src: &Source, cid: &str) -> Result<Clip> {
             k.name()
         )));
     }
-    let mut c = block_clip(p.alloc_clip_id(), (0, b - a), None, None, false);
+    let angle = multicam.then(|| lead.and_then(|t| t.angle).unwrap_or(1));
+    let played = ClipSource::Timeline {
+        id: cid.to_string(),
+        angle,
+    };
+    let mut c = block_clip(p.alloc_clip_id(), (0, b - a), played);
     c.source_in = a;
     c.video = video;
     c.audio = (!video).then(|| ClipAudio::of(0));
-    c.compound = Some(cid.to_string());
-    c.angle = multicam.then(|| lead.and_then(|t| t.angle).unwrap_or(1));
     if let Some(t) = lead {
         c.sound_channels = t.channels.clone();
     }
@@ -426,13 +425,13 @@ fn home(p: &mut Project, clips: &mut [Clip], src: &Source) -> Result<usize> {
     };
     if p.tracks().at(ti).kind == TrackKind::Audio {
         for clip in clips.iter_mut().filter(|c| c.video) {
-            if clip.adjustment {
+            if clip.is_adjustment() {
                 return Err(Error::invalid(format!(
                     "an adjustment clip goes on a video track, not {}",
                     p.tracks().at(ti).id
                 )));
             }
-            if clip.generator.is_some() {
+            if clip.generator().is_some() {
                 return Err(Error::invalid(format!(
                     "a generator goes on a video track, not {}",
                     p.tracks().at(ti).id
@@ -445,10 +444,8 @@ fn home(p: &mut Project, clips: &mut [Clip], src: &Source) -> Result<usize> {
                 ),
                 Some(k) => (k.name().to_string(), k.has_sound()),
                 None => (
-                    clip.media.clone(),
-                    !src.video_only
-                        && p.media(&clip.media)
-                            .is_some_and(|m| !m.info.audio.is_empty()),
+                    clip.media().unwrap_or_default().to_string(),
+                    !src.video_only && p.clip_media(clip).is_some_and(|m| !m.info.audio.is_empty()),
                 ),
             };
             if !sound {
@@ -463,12 +460,14 @@ fn home(p: &mut Project, clips: &mut [Clip], src: &Source) -> Result<usize> {
                 if k.multicam {
                     let layout = crate::multicam::audio_layout(p, &k);
                     if let Some(first) = layout.get(src.lead_sound).or_else(|| layout.first()) {
-                        clip.angle = first.angle.or(Some(1));
+                        if let Some(a) = clip.angle_mut() {
+                            *a = first.angle.or(Some(1));
+                        }
                         clip.sound_channels = first.channels.clone();
                     }
                 }
             } else {
-                clip.audio = p.media(&clip.media).map(|m| lead_sound(m, src.lead_sound));
+                clip.audio = p.clip_media(clip).map(|m| lead_sound(m, src.lead_sound));
             }
         }
         if let Some(c) = clips.first() {
@@ -571,12 +570,12 @@ pub(crate) fn sound_format(p: &Project, c: &Clip) -> TrackFormat {
             .find(|t| {
                 !c.sound_channels.is_empty()
                     && t.channels == c.sound_channels
-                    && (t.angle.is_none() || t.angle == c.angle)
+                    && (t.angle.is_none() || t.angle == c.angle())
             })
             .or_else(|| layout.first())
             .map_or(TrackFormat::Stereo, |t| t.format);
     }
-    match (c.audio.as_ref(), p.media(&c.media)) {
+    match (c.audio.as_ref(), p.clip_media(c)) {
         (Some(a), Some(m)) => TrackFormat::of_stream(m.info.heard(a).len() as u16),
         _ => TrackFormat::Stereo,
     }
@@ -1544,7 +1543,7 @@ pub fn slide_room(p: &Project, ids: &[ClipId], alone: bool) -> Option<(i64, i64)
     }
     let blocks = slide_blocks(p, ids).ok()?;
     let have = |x: &Clip| {
-        p.media(&x.media)
+        p.clip_media(x)
             .map_or(0..i64::MAX / 4, |m| p.media_range(m, x))
     };
     let (mut least, mut most) = (SlideRun::of(p, &blocks).least(p), i64::MAX);
@@ -2947,7 +2946,7 @@ pub struct ClipProps {
 }
 
 fn one_channel(p: &Project, c: &Clip) -> bool {
-    match (c.audio.as_ref(), p.media(&c.media)) {
+    match (c.audio.as_ref(), p.clip_media(c)) {
         (Some(a), Some(m)) => m.info.heard(a).len() == 1,
         _ => false,
     }
@@ -2964,11 +2963,11 @@ fn set_channel(p: &mut Project, ids: &[ClipId], n: u32) -> Result<()> {
                 "{id} is not a sound clip of one channel"
             )));
         }
-        let info = &p.media(&c.media).expect("one channel has media").info;
+        let info = &p.clip_media(c).expect("one channel has media").info;
         let (stream, ch) = info.of_embedded(n).ok_or_else(|| {
             Error::invalid(format!(
                 "{} has no channel {n} (1..{})",
-                c.media,
+                c.media().unwrap_or_default(),
                 info.embedded_count()
             ))
         })?;
@@ -2979,7 +2978,7 @@ fn set_channel(p: &mut Project, ids: &[ClipId], n: u32) -> Result<()> {
         targets.push((id, stream, channels.clone()));
         for o in p.tied(id) {
             if let Some(oc) = p.clip(o)
-                && oc.media == c.media
+                && oc.media() == c.media()
                 && one_channel(p, oc)
             {
                 targets.push((o, stream, channels.clone()));
@@ -3093,13 +3092,13 @@ pub fn set_clips(p: &mut Project, ids: &[ClipId], props: &ClipProps) -> Result<(
             c.color = color.clone();
         }
         if let Some(r) = props.retime {
-            if !c.video || c.media.is_empty() {
+            if !c.video || c.media().is_none() {
                 return Err(Error::invalid(format!("{id} has no picture of its media")));
             }
             c.retime = r;
         }
         if let Some(r) = props.render_cache {
-            if !c.video || c.media.is_empty() {
+            if !c.video || c.media().is_none() {
                 return Err(Error::invalid(format!("{id} has no picture of its media")));
             }
             c.render_cache = r;
@@ -3234,16 +3233,19 @@ pub fn extend_to_media_end(
             .clip(id)
             .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
         if !c.is_generator() && !c.is_frozen() && p.source_range(c).is_none() {
-            return Err(Error::not_found(format!("no media {}", c.media)));
+            return Err(Error::not_found(format!(
+                "no media {}",
+                c.media().unwrap_or_default()
+            )));
         }
     }
     let room = |p: &Project, id: ClipId| -> Result<Option<Tail>> {
         let Some(c) = (p.clip(id)).filter(|c| !c.is_generator() && !c.is_frozen()) else {
             return Ok(None);
         };
-        let have = p
-            .source_range(c)
-            .ok_or_else(|| Error::not_found(format!("no media {}", c.media)))?;
+        let have = p.source_range(c).ok_or_else(|| {
+            Error::not_found(format!("no media {}", c.media().unwrap_or_default()))
+        })?;
         Ok(Some(Tail::new(p, id, c.room(true, have), 0)))
     };
     let groups = by_end(p, &lookup::linked::leads(p, ids))?;
@@ -3392,7 +3394,7 @@ pub fn set_media_alpha_mode(p: &mut Project, ids: &[String], mode: AlphaMode) ->
 pub fn ai_retimes(p: &Project, ids: &[ClipId]) -> Vec<vidcut_project::model::Retime> {
     let mut out = Vec::new();
     for c in ids.iter().filter_map(|&id| p.clip(id)).filter(|c| c.video) {
-        let Some(m) = p.media(&c.media) else {
+        let Some(m) = p.clip_media(c) else {
             continue;
         };
         for (a, _) in c.runs(c.start, c.end()) {
@@ -3807,7 +3809,7 @@ pub fn is_date(text: &str) -> bool {
 
 fn clip_outside(tracks: &Tracks, media: &str, part: (f64, f64)) -> Option<ClipId> {
     for c in tracks.every_clip() {
-        if c.media == media {
+        if c.media() == Some(media) {
             let (lo, hi) = c.shown();
             let (lo, hi) = (lo as f64 + c.phase, hi as f64 + c.phase);
             if lo < part.0 || hi > part.1 {
@@ -3840,9 +3842,9 @@ fn shift_source(c: &mut Clip, (per, file_by): (vidcut_project::time::Rational, i
 
 fn shift_clips(tracks: &mut Tracks, media: &str, by: (vidcut_project::time::Rational, i64)) {
     tracks.each_clip(
-        |c| c.media == media,
+        |c| c.media() == Some(media),
         |c| {
-            if c.media == media {
+            if c.media() == Some(media) {
                 shift_source(c, by);
             }
         },
@@ -4329,7 +4331,7 @@ pub fn paste(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec<ClipId
         if let Some(why) = takes::problem(p, &c) {
             return Err(Error::invalid(why));
         }
-        let has_video = match p.media(&c.media) {
+        let has_video = match p.clip_media(&c) {
             Some(m) => m.info.video.is_some(),
             None => c.video,
         };

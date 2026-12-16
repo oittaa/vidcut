@@ -387,7 +387,7 @@ impl Workspace {
         let right = ((s.rect.right() - cut) / w).ceil() as i64 + 1;
         let middle = (s.shift as f32 / step as f32).round() as i64;
         let media = p
-            .media(&c.media)
+            .clip_media(c)
             .filter(|m| m.info.video.is_some() && c.video);
         let aspect = media.and_then(Media::aspect).unwrap_or(w / h);
         let height = tiles::tile_height(h * ppp);
@@ -398,7 +398,7 @@ impl Workspace {
             (s.shift, c.duration - 1)
         };
         let tint = c
-            .shown_color(p.media(&c.media))
+            .shown_color(p.clip_media(c))
             .and_then(theme::clip_color)
             .unwrap_or(theme::colors().clip);
         let base = if s.outgoing { 1.0 } else { 0.0 };

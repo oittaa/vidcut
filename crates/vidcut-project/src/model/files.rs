@@ -49,12 +49,14 @@ impl<'a> Walk<'a> {
 
     fn clip(&mut self, c: &'a Clip) {
         let p = self.project;
-        self.add(&c.media);
+        if let Some(m) = c.media() {
+            self.add(m);
+        }
         let group = (c.color_group.as_deref()).and_then(|id| p.color_group(id));
         match self.files {
             Files::Held => {
                 c.take_sources().for_each(|s| self.add(&s.media));
-                let stored = (p.media(&c.media).into_iter()).flat_map(|m| &m.remote_versions);
+                let stored = (p.clip_media(c).into_iter()).flat_map(|m| &m.remote_versions);
                 (c.grades())
                     .chain(
                         group
@@ -76,7 +78,7 @@ impl<'a> Walk<'a> {
                             .map(Copied::raw),
                     )
                     .for_each(|g| self.grade(g));
-                if let Some(id) = &c.compound {
+                if let Some(id) = c.compound() {
                     self.compound(id);
                 }
             }

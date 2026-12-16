@@ -112,9 +112,10 @@ fn bar_frame_at(bar: Rect, total_frames: f64, x: f32) -> f64 {
 }
 
 fn clip_bar_color(c: &Clip, assets: &Assets) -> Color32 {
-    let media = assets.pool.get(c.media.as_str());
-    let offline =
-        assets.missing.contains(&c.media) || media.is_some_and(|m| m.removed) || c.is_offline();
+    let media = assets.pool.get(c.media().unwrap_or_default());
+    let offline = assets.missing.contains(c.media().unwrap_or_default())
+        || media.is_some_and(|m| m.removed)
+        || c.is_offline();
     if offline {
         return theme::colors().offline;
     }
@@ -135,19 +136,19 @@ fn fetch_tile(
     span: i64,
     tile_h: f32,
 ) -> Option<bridge::Picture> {
-    let media = assets.pool.get(c.media.as_str())?;
+    let media = assets.pool.get(c.media().unwrap_or_default())?;
     let aspect = media.aspect().unwrap_or(16.0 / 9.0);
     let height = tiles::tile_height(tile_h * painter.ctx().pixels_per_point());
     let width = (height as f32 * aspect).round().max(1.0) as u32;
     let key = TileKey {
-        of: Tiled::Media(c.media.clone()),
+        of: Tiled::Media(c.media().unwrap_or_default().to_string()),
         frame,
         height,
     };
     assets.tiles.and_then(|t| {
         t.want(p, media, &key, width)
-            .or_else(|| t.nearest(&c.media, height, frame, span))
-            .or_else(|| t.nearest_any_height(&c.media, frame))
+            .or_else(|| t.nearest(c.media().unwrap_or_default(), height, frame, span))
+            .or_else(|| t.nearest_any_height(c.media().unwrap_or_default(), frame))
     })
 }
 
@@ -213,8 +214,11 @@ fn paint_thumbnails(painter: &Painter, bar: Rect, p: &Project, total_frames: f64
             let rect = Rect::from_min_max(pos2(x0, inner.top()), pos2(x1, inner.bottom()));
             let color = clip_bar_color(c, assets);
             painter.rect_filled(rect, CornerRadius::same(1), color);
-            let offline = assets.missing.contains(&c.media)
-                || assets.pool.get(c.media.as_str()).is_some_and(|m| m.removed)
+            let offline = assets.missing.contains(c.media().unwrap_or_default())
+                || assets
+                    .pool
+                    .get(c.media().unwrap_or_default())
+                    .is_some_and(|m| m.removed)
                 || c.is_offline();
             if !offline && c.enabled && rect.width() >= 6.0 {
                 let pace = c.pace();
@@ -222,7 +226,7 @@ fn paint_thumbnails(painter: &Painter, bar: Rect, p: &Project, total_frames: f64
                 if let Some(tex) = fetch_tile(painter, p, c, assets, frame, 1, tile_h) {
                     let aspect = assets
                         .pool
-                        .get(c.media.as_str())
+                        .get(c.media().unwrap_or_default())
                         .and_then(Media::aspect)
                         .unwrap_or(16.0 / 9.0);
                     let w = (tile_h * aspect).min(rect.width());
@@ -271,8 +275,11 @@ fn paint_filmstrip(painter: &Painter, bar: Rect, p: &Project, total_frames: f64,
         if let Some(c) = topmost_video_at(p, frame) {
             let color = clip_bar_color(c, assets);
             painter.rect_filled(cell, CornerRadius::ZERO, color);
-            let offline = assets.missing.contains(&c.media)
-                || assets.pool.get(c.media.as_str()).is_some_and(|m| m.removed)
+            let offline = assets.missing.contains(c.media().unwrap_or_default())
+                || assets
+                    .pool
+                    .get(c.media().unwrap_or_default())
+                    .is_some_and(|m| m.removed)
                 || c.is_offline();
             if !offline {
                 let pace = c.pace();

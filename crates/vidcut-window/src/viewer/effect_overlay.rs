@@ -343,7 +343,7 @@ mod tests {
     #[test]
     fn an_adjustment_clip_puts_the_handle_where_its_transform_does_not_reach() {
         let mut c = clip();
-        (c.adjustment, c.media) = (true, String::new());
+        c.source = vidcut_project::model::ClipSource::Adjustment;
         let mut e = EffectType::MosaicBlur.made();
         e.kind = EffectKind::MosaicBlur(MosaicBlur::default());
         e.write_point(EffectValue::Position, [0.75, 0.5]);

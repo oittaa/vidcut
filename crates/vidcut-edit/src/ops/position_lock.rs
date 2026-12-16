@@ -33,7 +33,7 @@ fn moved(o: &Clip, track: &str, before: &Project, after: &Project) -> bool {
     rest.move_head(n.duration);
     after.tracks().every_clip().any(|c| {
         before.any_clip(c.id).is_none()
-            && c.media == o.media
+            && c.media() == o.media()
             && c.source_in == rest.source_in
             && c.start != n.end()
     })

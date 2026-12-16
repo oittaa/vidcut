@@ -16,7 +16,7 @@ pub fn steadies(p: &Project, ti: usize, c: &Clip) -> Result<Vec<crate::model::Me
             Some(all)
         }
         _ => p
-            .media(&c.media)
+            .clip_media(c)
             .filter(|m| !c.is_block() && m.info.video.is_some())
             .map(|m| vec![m.clone()]),
     };
@@ -36,7 +36,7 @@ fn inside(p: &Project, c: &Clip, all: &mut Vec<crate::model::Media>) {
             }
         }
         None => {
-            if let Some(m) = p.media(&c.media)
+            if let Some(m) = p.clip_media(c)
                 && !all.iter().any(|a| a.id == m.id)
             {
                 all.push(m.clone());
@@ -50,7 +50,7 @@ pub fn reframable(p: &Project, id: ClipId) -> Result<crate::model::Media> {
     let c = &p.tracks().at(ti).clips[ci];
     takes(p, ti, c)?;
     let media = p
-        .media(&c.media)
+        .clip_media(c)
         .filter(|m| !c.is_block() && m.info.video.is_some() && !m.is_still());
     media.cloned().ok_or_else(|| {
         Error::invalid(format!(
@@ -61,7 +61,7 @@ pub fn reframable(p: &Project, id: ClipId) -> Result<crate::model::Media> {
 }
 
 pub fn has_picture(c: &Clip) -> bool {
-    c.video && (c.generator.is_none() || c.draws())
+    c.video && (c.generator().is_none() || c.draws())
 }
 
 pub fn takes_effects(c: &Clip) -> bool {
@@ -69,7 +69,7 @@ pub fn takes_effects(c: &Clip) -> bool {
 }
 
 pub fn takes(p: &Project, ti: usize, c: &Clip) -> Result<()> {
-    if c.generator.is_some() && !c.draws() {
+    if c.generator().is_some() && !c.draws() {
         return Err(Error::invalid(format!(
             "{} is a block from another editor's file, which plays as a gap",
             c.id

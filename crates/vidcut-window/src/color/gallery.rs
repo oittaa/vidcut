@@ -1537,7 +1537,7 @@ impl Workspace {
         let clip_label = |c: &vidcut_project::model::Clip| -> String {
             c.name
                 .clone()
-                .or_else(|| p.media(&c.media).map(|m| m.name.clone()))
+                .or_else(|| p.clip_media(c).map(|m| m.name.clone()))
                 .unwrap_or_else(|| c.id.to_string())
         };
         match mode {

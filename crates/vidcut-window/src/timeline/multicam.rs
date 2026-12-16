@@ -104,9 +104,11 @@ fn angle_cells(p: &Project, c: &Clip, at: i64) -> Vec<GridCell> {
             GridCell {
                 number: Some(n),
                 label: Some(name),
-                media: under.map(|x| x.media.clone()).unwrap_or_default(),
+                media: under
+                    .map(|x| x.media().unwrap_or_default().to_string())
+                    .unwrap_or_default(),
                 frame: under.map(|x| x.source_at(inner) as f64),
-                active: c.angle.is_some_and(|a| a as usize == n),
+                active: c.angle().is_some_and(|a| a as usize == n),
                 outlined: false,
             }
         })
@@ -204,7 +206,7 @@ impl Workspace {
             let c = multicam_at(p, at)?;
             let k = p.clip_played(c)?;
             let angle = (c
-                .angle
+                .angle()
                 .and_then(|a| angle_names(p, c).get(a as usize - 1).cloned()))
             .unwrap_or_default();
             let inner = c.source_at(at);
@@ -467,13 +469,13 @@ impl Workspace {
             return;
         };
         let names = angle_names(&p, c);
-        if names.is_empty() || c.angle.is_none() {
+        if names.is_empty() || c.angle().is_none() {
             return;
         }
         ui.menu_button("Switch Multicam Clip Angle", |ui| {
             for (i, name) in names.iter().enumerate() {
                 let n = i as u32 + 1;
-                if ui.radio(c.angle == Some(n), name).clicked() {
+                if ui.radio(c.angle() == Some(n), name).clicked() {
                     let params = json!({
                         "angle": n,
                         "clips": [c.id],

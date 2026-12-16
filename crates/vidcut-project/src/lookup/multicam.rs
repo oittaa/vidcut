@@ -177,7 +177,7 @@ pub fn multicam_at(p: &Project, at: i64) -> Option<&Clip> {
 pub fn angle_count(p: &Project, c: &Clip) -> Option<u32> {
     let k = p
         .clip_played(c)
-        .filter(|k| k.multicam() && c.angle.is_some())?;
+        .filter(|k| k.multicam() && c.angle().is_some())?;
     let tracks = k.contents().tracks;
     let count = |kind| tracks.iter().filter(|t| t.kind == kind).count();
     let most = count(TrackKind::Video).max(count(TrackKind::Audio));

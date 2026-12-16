@@ -77,7 +77,7 @@ fn a_clip_color_comes_back_from_the_file() {
     ));
     let p = f.editor.project();
     let c = &p.tracks().at(0).clips[0];
-    assert_eq!(c.shown_color(p.media(&c.media)), Some("teal"));
+    assert_eq!(c.shown_color(p.clip_media(c)), Some("teal"));
 }
 
 #[test]
@@ -1044,7 +1044,11 @@ fn a_timeline_imports_as_one_compound_clip() {
     ));
     let clips = &other.editor.project().tracks().at(0).clips;
     assert_eq!(
-        (clips.len(), clips[0].duration, clips[0].compound.is_some()),
+        (
+            clips.len(),
+            clips[0].duration,
+            clips[0].compound().is_some()
+        ),
         (1, 80, true)
     );
 }
@@ -1168,7 +1172,7 @@ fn a_compound_clip_opened_from_a_bundle_plays_the_bundles_media() {
         .tracks
         .iter()
         .flat_map(|t| t.clips)
-        .map(|c| c.media.as_str())
+        .map(|c| c.media().unwrap_or_default())
         .collect();
     assert_eq!((p.media.len(), played), (1, vec!["m1", "m1"]));
 }
@@ -1195,7 +1199,10 @@ fn a_compound_clip_opened_from_a_bundle_decomposes_into_the_pools_media() {
     f.ok(req("edit.decompose", json!({"clips": [id]})));
     let p = f.editor.project();
     assert_eq!(
-        (p.media.len(), p.tracks().at(0).clips[0].media.as_str()),
+        (
+            p.media.len(),
+            p.tracks().at(0).clips[0].media().unwrap_or_default()
+        ),
         (1, "m1")
     );
 }
@@ -1242,7 +1249,10 @@ fn a_clip_relinked_in_the_file_takes_the_files_media() {
     other.ok(req("timeline.import", json!({"otio": doc})));
     let p = other.editor.project();
     assert_eq!(
-        (p.media.len(), p.tracks().at(0).clips[0].media.as_str()),
+        (
+            p.media.len(),
+            p.tracks().at(0).clips[0].media().unwrap_or_default()
+        ),
         (2, "m2")
     );
 }
@@ -1552,7 +1562,10 @@ fn adjustment_clip_round_trips_through_otio() {
         json!({"otio": doc, "mode": "replace"}),
     ));
     let imported = &f2.editor.project().tracks().at(1).clips[0];
-    assert_eq!((imported.adjustment, &imported.picture), (true, &picture));
+    assert_eq!(
+        (imported.is_adjustment(), &imported.picture),
+        (true, &picture)
+    );
 }
 
 #[test]

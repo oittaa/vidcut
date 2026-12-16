@@ -183,7 +183,7 @@ pub fn capture(
     clips[0].clip.color = color;
     let flags = clips
         .iter()
-        .find_map(|tc| p.media(&tc.clip.media).map(|m| m.flags.clone()))
+        .find_map(|tc| p.clip_media(&tc.clip).map(|m| m.flags.clone()))
         .unwrap_or_default();
     let label = name
         .map(|s| s.trim().to_string())
@@ -237,7 +237,9 @@ pub fn capture(
             }
             pic.rate = rates.map(|[_, file]| file);
         }
-        tc.clip.media.clear();
+        if let Some(m) = tc.clip.media_mut() {
+            m.clear();
+        }
     }
     Ok(Register {
         name: label,

@@ -808,7 +808,7 @@ impl<'a> Drawn<'a> {
             }
             _ => filmstrip(pen, own, inner, scale, p, c, assets),
         }
-        let media = assets.pool.get(c.media.as_str());
+        let media = assets.pool.get(c.media().unwrap_or_default());
         if let Some(tint) = c.shown_color(media).and_then(theme::clip_color) {
             let round = f32::from(theme::clip_corners().nw);
             pen.fill(own, parted(x.video), round, tint.gamma_multiply(0.35));
@@ -897,7 +897,7 @@ struct Strip<'a> {
 
 impl<'a> Strip<'a> {
     fn of(ppp: f32, rect: Rect, c: &Clip, assets: &Assets<'a>) -> Option<Self> {
-        let media = assets.pool.get(c.media.as_str())?;
+        let media = assets.pool.get(c.media().unwrap_or_default())?;
         let aspect = media.aspect().unwrap_or(16.0 / 9.0);
         let height = tiles::tile_height(rect.height() * ppp);
         Some(Self {
@@ -917,17 +917,19 @@ impl<'a> Strip<'a> {
         span: i64,
     ) -> Option<Picture> {
         let (tiles, height) = (assets.tiles?, self.height);
-        tiles.held(&c.media, height, frame).or_else(|| {
-            let key = TileKey {
-                of: Tiled::Media(c.media.clone()),
-                frame,
-                height,
-            };
-            tiles
-                .want(p, self.media, &key, self.width)
-                .or_else(|| tiles.nearest(&c.media, height, frame, span))
-                .or_else(|| tiles.nearest_any_height(&c.media, frame))
-        })
+        tiles
+            .held(c.media().unwrap_or_default(), height, frame)
+            .or_else(|| {
+                let key = TileKey {
+                    of: Tiled::Media(c.media().unwrap_or_default().to_string()),
+                    frame,
+                    height,
+                };
+                tiles
+                    .want(p, self.media, &key, self.width)
+                    .or_else(|| tiles.nearest(c.media().unwrap_or_default(), height, frame, span))
+                    .or_else(|| tiles.nearest_any_height(c.media().unwrap_or_default(), frame))
+            })
     }
 }
 
@@ -960,7 +962,7 @@ fn color_strip(
     assets: &Assets,
 ) {
     if let Some(tiles) = assets.tiles
-        && let Some(media) = assets.pool.get(c.media.as_str())
+        && let Some(media) = assets.pool.get(c.media().unwrap_or_default())
         && let Some(strip) = tiles.color_strip(p, media)
     {
         let clip_rect = own.intersect(rect);

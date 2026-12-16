@@ -48,26 +48,26 @@ pub(super) struct Placed<'a> {
 impl Detail {
     pub(super) fn of(p: &Project, c: &Clip, assets: &Assets<'_>, texts: &mut Texts) -> Self {
         use egui_phosphor::regular::{CHAT_TEXT, FILM_STRIP, SQUARES_FOUR, STACK};
-        let media = assets.pool.get(c.media.as_str());
+        let media = assets.pool.get(c.media().unwrap_or_default());
         let compound = p.clip_played(c);
         let generator = || {
-            let generator = c.generator.as_ref();
+            let generator = c.generator();
             generator.map(|g| vidcut_project::generators::name(g).to_string())
         };
         let name = (p.clip_name(c))
-            .or_else(|| c.title.as_ref().map(Title::label))
+            .or_else(|| c.title().map(Title::label))
             .or_else(generator)
             .or_else(|| compound.map(|k| bridge::ask().compound_kind(k)));
         let nested = |id: &str| vidcut_project::nesting::is_nested(p, id);
         let badges = [
             (c.takes.is_some(), STACK),
             (
-                c.audio.is_some() && assets.transcribed.contains(&c.media),
+                c.audio.is_some() && assets.transcribed.contains(c.media().unwrap_or_default()),
                 CHAT_TEXT,
             ),
-            (c.compound.as_deref().is_some_and(nested), FILM_STRIP),
+            (c.compound().is_some_and(nested), FILM_STRIP),
             (
-                c.angle.is_some() && compound.is_some_and(|k| k.multicam()),
+                c.angle().is_some() && compound.is_some_and(|k| k.multicam()),
                 SQUARES_FOUR,
             ),
         ];
@@ -90,7 +90,7 @@ impl Detail {
             speed: c.speed.as_ref().map(|s| texts.of(BADGE, &s.label())),
             flags: flags_of(media),
             keyed: is_keyed(c),
-            offline: assets.missing.contains(&c.media)
+            offline: assets.missing.contains(c.media().unwrap_or_default())
                 || media.is_some_and(|m| m.removed)
                 || c.is_offline(),
         }
@@ -262,7 +262,7 @@ pub(super) fn is_keyed(c: &Clip) -> bool {
     let sound = c.audio.as_ref();
     sound.is_some_and(|a| a.is_keyed() || a.is_pan_keyed())
         || c.picture.as_ref().is_some_and(|p| p.is_keyed())
-        || c.title.as_ref().is_some_and(|t| t.is_keyed())
+        || c.title().is_some_and(|t| t.is_keyed())
 }
 
 fn flags_of(media: Option<&Media>) -> u16 {

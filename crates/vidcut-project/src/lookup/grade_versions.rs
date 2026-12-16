@@ -13,6 +13,6 @@ pub fn fresh_name<'a>(list: impl Iterator<Item = &'a GradeVersion>) -> String {
 }
 
 pub fn remote<'a>(p: &'a Project, c: &Clip) -> impl Iterator<Item = &'a GradeVersion> {
-    let list = p.media(&c.media).map(|m| m.remote_versions.iter());
+    let list = p.clip_media(c).map(|m| m.remote_versions.iter());
     list.into_iter().flatten().map(Copied::raw)
 }

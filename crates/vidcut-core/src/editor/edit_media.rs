@@ -149,7 +149,7 @@ pub(super) fn try_edit(
             Request::Edit(EditCommand::CompoundOpen { clip, compound }) => match (clip, compound) {
                 (Some(clip), None) => {
                     let id = resolve_any_clip(p, clip, playhead)?;
-                    if let Some(cid) = p.any_clip(id).and_then(|c| c.compound.clone())
+                    if let Some(cid) = p.any_clip(id).and_then(|c| c.compound().map(String::from))
                         && p.compound(&cid)
                             .is_some_and(|k| k.sheet.tracks.is_empty() && k.kept_otio.is_some())
                     {

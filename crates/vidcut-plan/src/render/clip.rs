@@ -83,7 +83,7 @@ fn alone(
         .clone();
     let frames = vidcut_project::composition::Frames::of(p, &c);
     let clock = &frames.clock;
-    let mut alone = match c.adjustment {
+    let mut alone = match c.is_adjustment() {
         true => near(p, (c.start, c.end())),
         false => with_only(p, [clip]),
     };
@@ -94,12 +94,12 @@ fn alone(
     }
     (alone.settings.width, alone.settings.height) = composition_size(p, &c);
     let rates = clock.rates.and_then(|[from, to]| Rates::new(from, to));
-    if let Some(r) = rates.filter(|_| !c.adjustment) {
+    if let Some(r) = rates.filter(|_| !c.is_adjustment()) {
         alone.settings.fps = r.to;
     }
     let length = frames.last - frames.first + 1;
     let owner = c
-        .adjustment
+        .is_adjustment()
         .then(|| alone.tracks().iter().position(|t| t.clip(c.id).is_some()))
         .flatten();
     for ti in 0..alone.tracks().len() {
@@ -114,7 +114,7 @@ fn alone(
             |_| true,
             |x| {
                 x.enabled = true;
-                if !c.adjustment {
+                if !c.is_adjustment() {
                     x.start = 0;
                     x.duration = length;
                     x.source_in = frames.zero + frames.first;
@@ -132,14 +132,14 @@ fn alone(
                         }
                         Shared::new(Picture {
                             composition: Some(composition),
-                            rate: rate.filter(|_| c.adjustment),
+                            rate: rate.filter(|_| c.is_adjustment()),
                             ..Picture::default()
                         })
                     });
             },
         );
     }
-    if let Some(r) = rates.filter(|_| c.adjustment) {
+    if let Some(r) = rates.filter(|_| c.is_adjustment()) {
         at_rate(p, &mut alone, r);
     }
     let (from, to) = alone.clip(c.id).map_or((0, length), |x| (x.start, x.end()));
@@ -183,11 +183,11 @@ pub fn flatten_clip_with(p: &Project, clip: ClipId, opts: ClipExport) -> Result<
     let upper = upper.flat_map(|track| p.tracks().at(track).rows());
     let upper = upper
         .flat_map(|row| row.within(c.start, c.end()))
-        .filter(|x| x.adjustment || x.title.is_some() || x.generates());
+        .filter(|x| x.is_adjustment() || x.title().is_some() || x.generates());
     let kept = parts.iter().copied().chain(upper.map(|x| x.id));
     let mut alone = with_only(p, kept);
     if opts.source_resolution
-        && let Some(v) = p.media(&c.media).and_then(|m| m.info.video.as_ref())
+        && let Some(v) = p.clip_media(&c).and_then(|m| m.info.video.as_ref())
     {
         alone.set_open_size(v.display_size());
     }
@@ -224,13 +224,13 @@ pub fn flatten_clip_with(p: &Project, clip: ClipId, opts: ClipExport) -> Result<
     plan.name = c
         .name
         .clone()
-        .or_else(|| p.media(&c.media).map(|m| stem(&m.name)))
+        .or_else(|| p.clip_media(&c).map(|m| stem(&m.name)))
         .unwrap_or_else(|| c.id.to_string());
     Ok(plan)
 }
 
 fn own_rates(p: &Project, c: &Clip) -> Option<(Option<Rates>, bool)> {
-    let m = p.media(&c.media).filter(|m| !m.is_still())?;
+    let m = p.clip_media(c).filter(|m| !m.is_still())?;
     let fields = m.info.video.as_ref()?.fields.is_some();
     let rate = m.rate(p.settings.fps);
     let rate = match fields {
@@ -274,9 +274,7 @@ pub fn generator_tape(p: &Project, generator: &Generator, a: i64, b: i64) -> Res
     let clip = vidcut_project::model::block_clip(
         alone.alloc_clip_id(),
         (0, b),
-        None,
-        Some(generator.clone()),
-        false,
+        vidcut_project::model::ClipSource::Generator(generator.clone()),
     );
     alone
         .rows_mut(vidcut_project::model::MAIN)

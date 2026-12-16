@@ -213,10 +213,10 @@ fn track_channels(p: &Project, t: TrackView<'_>, at: i64, waveforms: &Waves) -> 
         let Some(share) = vidcut_project::transitions::heard_at(&fades, c, at) else {
             continue;
         };
-        let Some(w) = waveforms.get(&c.media) else {
+        let Some(w) = waveforms.get(c.media().unwrap_or_default()) else {
             continue;
         };
-        let (Some(m), Some(src)) = (p.media(&c.media), w.sources.get(audio.stream as usize)) else {
+        let (Some(m), Some(src)) = (p.clip_media(c), w.sources.get(audio.stream as usize)) else {
             continue;
         };
         let s = (c.source_at(at) as f64 + c.phase) / fps + m.origin();

@@ -22,7 +22,7 @@ pub fn target(p: &Project, playhead: i64) -> Result<Option<Clip>> {
     let found = (p.tracks_of(TrackKind::Video).into_iter().rev()).find_map(|i| {
         let ci = p.tracks().at(i).clip_at(at)?;
         let c = &p.tracks().at(i).clips[ci];
-        let made = c.generator.is_some() || c.title.is_some() || c.adjustment;
+        let made = c.generator().is_some() || c.title().is_some() || c.is_adjustment();
         (c.enabled && c.video && !made).then_some((i, ci))
     });
     let Some((ti, ci)) = found else {

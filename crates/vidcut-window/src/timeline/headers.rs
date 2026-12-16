@@ -1537,7 +1537,7 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let (Some(a), Some(m)) = (c.audio.as_ref(), p.media(&c.media)) else {
+        let (Some(a), Some(m)) = (c.audio.as_ref(), p.clip_media(c)) else {
             return;
         };
         let [ch] = m.info.heard(a)[..] else {

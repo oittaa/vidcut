@@ -1683,7 +1683,7 @@ pub(crate) fn prepare(
             let clip = p
                 .any_clip(id)
                 .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-            let media = p.media(&clip.media);
+            let media = p.clip_media(clip);
             let per = media.map(|m| render::per_frame(m, p.settings.fps, p.fps()));
             let tc = media.map_or(0, |m| m.timecode_at(m.rate(p.settings.fps)).round() as i64);
             let source = |x: f64| per.map_or(0, |per| tc + render::shown_frame(per, x));
@@ -1762,11 +1762,11 @@ pub(crate) fn prepare(
                     index: i + 1,
                     name: &plan.name,
                     clip: id,
-                    media: &clip.media,
+                    media: clip.media().unwrap_or_default(),
                     source: source_path,
                     place: place.clone(),
                     reel: (params.commercial && params.reel_folders).then(|| {
-                        p.media(&clip.media)
+                        p.clip_media(clip)
                             .and_then(|m| m.reel.as_deref())
                             .map(sanitize_reel)
                             .unwrap_or_else(|| DEFAULT_REEL.to_string())
@@ -1995,7 +1995,7 @@ fn primary_shots(p: &Project, range: (i64, i64)) -> Vec<(i64, i64)> {
             continue;
         }
         for c in &t.clips {
-            if !c.enabled || c.adjustment || c.title.is_some() {
+            if !c.enabled || c.is_adjustment() || c.title().is_some() {
                 continue;
             }
             if c.end() <= start || c.start >= end {
@@ -3973,7 +3973,9 @@ mod tests {
             duration: 30,
             ..base
         };
-        title.title = Some(vidcut_project::model::Title::new("Hi"));
+        title.source = vidcut_project::model::ClipSource::Title(Box::new(
+            vidcut_project::model::Title::new("Hi"),
+        ));
         let mut v2 =
             vidcut_project::model::Track::new("V2", vidcut_project::model::TrackKind::Video);
         v2.clips.push(title);

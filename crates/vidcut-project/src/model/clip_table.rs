@@ -7,7 +7,7 @@ use hashbrown::{DefaultHashBuilder, HashTable};
 
 use super::pages::Pages;
 use super::sequence::Sequence;
-use super::{Clip, ClipAudio, ClipId, Generator, Marker, Picture, Title};
+use super::{Clip, ClipAudio, ClipId, ClipSource, Marker, Picture};
 use crate::shared::Shared;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -345,10 +345,9 @@ impl ClipTable {
         let clip = Arc::make_mut(&mut self.held_mut(no).clip);
         Inside {
             audio: &mut clip.audio,
-            generator: &mut clip.generator,
+            source: &mut clip.source,
             markers: &mut clip.markers,
             picture: &mut clip.picture,
-            title: &mut clip.title,
         }
     }
 
@@ -482,10 +481,9 @@ fn pair(a: RowNo, b: RowNo) -> (RowNo, RowNo) {
 #[derive(Debug)]
 pub struct Inside<'a> {
     pub audio: &'a mut Option<ClipAudio>,
-    pub generator: &'a mut Option<Generator>,
+    pub source: &'a mut ClipSource,
     pub markers: &'a mut Vec<Marker>,
     pub picture: &'a mut Option<Shared<Picture>>,
-    pub title: &'a mut Option<Title>,
 }
 
 #[derive(Debug)]

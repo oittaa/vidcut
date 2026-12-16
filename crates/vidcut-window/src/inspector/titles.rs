@@ -494,7 +494,7 @@ fn commands(d: &TitleDialog, sends: Vec<Value>) -> Vec<Value> {
 impl Workspace {
     fn title_changes(&self, d: &TitleDialog) -> Option<(ClipId, Vec<Value>, Title)> {
         let c = self.project()?.clip(d.clip)?;
-        let stored = sampled_at(c, c.title.as_ref()?, d.at);
+        let stored = sampled_at(c, c.title()?, d.at);
         let t = title_of(d, &stored).ok()?;
         let sends = commands(d, changes(d.clip, &t, &stored, d.at));
         (!sends.is_empty()).then_some((d.clip, sends, t))
@@ -678,7 +678,7 @@ impl Workspace {
         let stored = self
             .project()
             .and_then(|p| p.clip(d.clip))
-            .and_then(|c| Some(sampled_at(c, c.title.as_ref()?, d.at)));
+            .and_then(|c| Some(sampled_at(c, c.title()?, d.at)));
         if let Some(s) = stored {
             d.shown = title_of(&d, &s).ok().filter(|t| *t != s);
         }
@@ -729,7 +729,7 @@ impl Workspace {
         let stored = self
             .project()
             .and_then(|p| p.clip(d.clip))
-            .and_then(|c| Some(sampled_at(c, c.title.as_ref()?, d.at)));
+            .and_then(|c| Some(sampled_at(c, c.title()?, d.at)));
         if d.dirty
             && let Some(mut s) = stored
             && let Ok(t) = title_of(&d, &s)
@@ -794,7 +794,7 @@ impl Workspace {
         };
         let found = p.find_clip(d.clip).and_then(|(t, c)| {
             let clip = p.tracks().at(t).clips.at(c);
-            Some((p.tracks().at(t), clip, clip.title.as_ref()?))
+            Some((p.tracks().at(t), clip, clip.title()?))
         });
         let position = self.snap.timeline.position;
         if !d.dirty {

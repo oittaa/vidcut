@@ -563,7 +563,7 @@ impl Placed {
             picture,
             source: clip.content_at(clip.start),
             start: clip.start,
-            adjustment: clip.adjustment,
+            adjustment: clip.is_adjustment(),
             ..Self::default()
         }
     }
@@ -579,7 +579,7 @@ impl Placed {
             frame: time - clip.start,
             start: clip.start,
             ready: true,
-            adjustment: clip.adjustment,
+            adjustment: clip.is_adjustment(),
             ..Self::default()
         }
     }

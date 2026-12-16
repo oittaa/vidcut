@@ -55,7 +55,7 @@ pub(super) fn frames(p: &Project, text: &str, shown: &str, dropped: i64) -> Opti
 }
 
 pub(super) fn rate(p: &Project, c: &Clip) -> f64 {
-    p.media(&c.media)
+    p.clip_media(c)
         .and_then(|m| m.info.video.as_ref())
         .filter(|v| !v.still)
         .map_or(p.fps(), |v| v.fps)
@@ -75,7 +75,7 @@ pub(crate) fn shape(p: &Project, c: &Clip) -> Shape {
     let (w, h) = (p.width().max(1), p.height().max(1));
     let frame = [f64::from(w), f64::from(h)];
     let (mapped, crop) = p
-        .media(&c.media)
+        .clip_media(c)
         .and_then(|m| m.info.video.as_ref())
         .filter(|v| v.width > 0 && v.height > 0)
         .map_or((frame, frame), |v| {
@@ -97,7 +97,7 @@ pub(crate) fn shape(p: &Project, c: &Clip) -> Shape {
 }
 
 pub(super) fn name(p: &Project, c: &Clip) -> String {
-    match (&c.name, &c.generator) {
+    match (&c.name, &c.generator()) {
         (Some(n), _) if !n.is_empty() => n.clone(),
         (_, Some(g)) => vidcut_project::generators::name(g).to_string(),
         _ => p.clip_name(c).unwrap_or_else(|| c.id.to_string()),
@@ -385,7 +385,7 @@ pub(super) fn color_rows(c: &Clip) -> Vec<ColorRow> {
         usual,
     };
     let u = Gradient::default();
-    match &c.generator {
+    match c.generator() {
         Some(Generator::SolidColor { color }) => vec![row("Color", "color", *color, [0, 0, 0])],
         Some(Generator::FourColorGradient(g)) => vec![
             row("Upper Left Color", "upper_left", g.upper_left, u.upper_left),
@@ -487,14 +487,14 @@ pub(super) fn key_clips(key: Key, (chosen, sounds, paced): Lists<'_>) -> Vec<Cli
 }
 
 pub(super) fn gradient_of(c: &Clip) -> Option<&Gradient> {
-    match &c.generator {
+    match c.generator() {
         Some(Generator::FourColorGradient(g)) => Some(g),
         _ => None,
     }
 }
 
 pub(super) fn ebu_level_of(c: &Clip) -> Option<EbuLevel> {
-    match &c.generator {
+    match c.generator() {
         Some(Generator::EbuColorBar { level }) => Some(*level),
         _ => None,
     }

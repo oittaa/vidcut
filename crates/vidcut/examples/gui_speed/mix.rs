@@ -52,11 +52,11 @@ impl Mix {
         let clips: Vec<Seen> = tracks
             .filter(|t| t.kind == kind)
             .flat_map(|t| t.clips.iter().map(move |c| (t, c)))
-            .filter(|(_, c)| c.compound.is_none())
+            .filter(|(_, c)| c.compound().is_none())
             .map(|(t, c)| Seen {
                 id: c.id,
                 track: t.id.clone(),
-                media: c.media.clone(),
+                media: c.media().unwrap_or_default().to_string(),
                 start: c.start,
                 duration: c.duration,
             })
@@ -326,9 +326,9 @@ pub fn parts(p: &Project) -> String {
         count(&|c| c.picture.is_some()),
         count(&|c| c.picture.as_ref().is_some_and(|x| !x.effects.is_empty())),
         count(&|c| c.color_group.is_some()),
-        count(&|c| c.title.is_some()),
+        count(&|c| c.title().is_some()),
         count(&|c| c.video && c.speed.is_some()),
-        count(&|c| c.video && c.compound.is_some()),
+        count(&|c| c.video && c.compound().is_some()),
         sound(&|a| a.fade_in.is_some() || a.fade_out.is_some()),
         sound(&|a| !a.gain_keys.is_empty()),
         sound(&|a| a.equalizer.is_some()),

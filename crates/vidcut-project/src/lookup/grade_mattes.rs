@@ -64,17 +64,17 @@ fn items<'a>(mattes: impl Iterator<Item = &'a Media>) -> Vec<Item> {
 pub fn choices(p: &Project, clip: ClipId) -> Option<Choices> {
     let (ti, ci) = locate(p, clip).ok()?;
     let c = &p.tracks().at(ti).clips[ci];
-    if c.compound.is_some() || c.generator.is_some() {
+    if c.compound().is_some() || c.generator().is_some() {
         return None;
     }
-    let own = p.pooled(&c.media).filter(|m| m.info.video.is_some())?;
+    let own = p.pooled(c.media()?).filter(|m| m.info.video.is_some())?;
     let timeline = (p.pool_media()).filter(|m| m.matte.as_ref().is_some_and(|x| x.of.is_none()));
     Some(Choices {
         own: Item {
             id: own.id.clone(),
             name: own.name.clone(),
         },
-        clip: items(p.clip_mattes(&c.media)),
+        clip: items(p.clip_mattes(&own.id)),
         timeline: items(timeline),
     })
 }

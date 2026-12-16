@@ -9,8 +9,8 @@ use vidcut_commands::{ImportMode, OneOrMany};
 use vidcut_edit::{ops, validate};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
-    Bus, Clip, ClipFilter, ClipId, Compound, Format, Grade, GradeTool, Marker, Media, MediaInfo,
-    Project, Sheet, SubtitleTrack, Timeline, TimelineSettings, Transition, Vca,
+    Bus, Clip, ClipFilter, ClipId, ClipSource, Compound, Format, Grade, GradeTool, Marker, Media,
+    MediaInfo, Project, Sheet, SubtitleTrack, Timeline, TimelineSettings, Transition, Vca,
 };
 use vidcut_project::renumber::Moved;
 use vidcut_project::shared::SharedVec;
@@ -44,7 +44,7 @@ pub(super) fn media_key(c: &otio::ImportedClip) -> (String, bool, Option<String>
     (
         c.media.url.clone(),
         c.media.sequence.is_some(),
-        (!c.clip.media.is_empty()).then(|| c.clip.media.clone()),
+        c.clip.media().map(String::from),
     )
 }
 
@@ -201,7 +201,7 @@ pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep:
         c.counted = otio::Counted::InItem;
         let clip = &mut c.clip;
         if let Some(m) = m {
-            clip.media.clone_from(&m.id);
+            clip.source = ClipSource::Media(m.id.clone());
         }
         let origin = clip.content_at(clip.start);
         let den = m.map_or(1, |m| to.over(m.rate(to)).den());
@@ -529,7 +529,8 @@ impl<'a> Joined<'a> {
         }
         if let Some(v) = c.versions.take() {
             let live = c.picture.as_ref().and_then(|x| x.grade.as_ref());
-            c.versions = Some(ops::grade_versions::imported(p, &c.media, v, live));
+            let media = c.media().unwrap_or_default();
+            c.versions = Some(ops::grade_versions::imported(p, media, v, live));
         }
     }
 
@@ -723,7 +724,7 @@ fn fit_media(
     clip: &mut Clip,
     warnings: &mut Vec<String>,
 ) -> bool {
-    let m = p.media(&clip.media).expect("in the pool");
+    let m = p.clip_media(clip).expect("in the pool");
     let frames = p.media_limit(m);
     let label = clip.name.clone().unwrap_or_else(|| m.name.clone());
     if clip.video && m.info.video.is_none() {
@@ -823,7 +824,7 @@ pub(super) fn place_imported(
         }
         clip.link = c.link.map(|l| links.of(l));
         clip.linked_at = clip.link.and(clip.linked_at);
-        let shown = clip.shown_color(p.media(&clip.media));
+        let shown = clip.shown_color(p.clip_media(&clip));
         if c.color.as_deref() != shown {
             clip.color.clone_from(&c.color);
         }
@@ -831,7 +832,7 @@ pub(super) fn place_imported(
         let markers = markers.map(|k| ops::NewMarker::copy(k, keep_ids)).collect();
         clip.markers = ops::build_markers(p, markers)?;
         let read = (c.title_from.as_ref()).and_then(|r| otio::titles::from_editor(r, p.height()));
-        if let (Some(read), Some(title)) = (read, clip.title.as_mut()) {
+        if let (Some(read), Some(title)) = (read, clip.title_mut()) {
             *title = otio::titles::with_keys_of(read, title);
         }
         if !keep_ids {
@@ -850,7 +851,8 @@ pub(super) fn place_imported(
             if !c.named {
                 clip.name.take_if(|n| Some(n.as_str()) == usual);
             }
-            clip.compound = Some(id);
+            let angle = clip.angle();
+            clip.source = ClipSource::Timeline { id, angle };
         }
         clips.push(clip.id);
         made.insert(c.key, (clip.id, &c.track));
@@ -1054,7 +1056,7 @@ pub(super) fn unpack_compound(
     let children: Vec<String> = inner
         .tracks()
         .every_clip()
-        .filter_map(|c| c.compound.clone())
+        .filter_map(|c| c.compound().map(String::from))
         .collect();
     let tracks = std::mem::take(inner.tracks_mut());
     let inner_end = vidcut_project::nesting::end_of(&tracks);
@@ -1105,22 +1107,22 @@ pub(super) fn fill_contents(
 ) {
     let ids: HashSet<ClipId> = ids.iter().copied().collect();
     let mut seen = HashSet::new();
-    let pending: Vec<(String, String)> =
-        p.tracks()
-            .every_clip()
-            .filter(|c| ids.contains(&c.id))
-            .filter_map(|c| {
-                let cid = c.compound.as_ref()?;
-                let k = p.compound(cid)?;
-                (k.sheet.tracks.is_empty() && k.kept_otio.is_some() && seen.insert(cid.clone()))
-                    .then(|| {
-                        (
-                            cid.clone(),
-                            p.clip_name(c).unwrap_or_else(|| c.id.to_string()),
-                        )
-                    })
-            })
-            .collect();
+    let pending: Vec<(String, String)> = p
+        .tracks()
+        .every_clip()
+        .filter(|c| ids.contains(&c.id))
+        .filter_map(|c| {
+            let cid = c.compound()?;
+            let k = p.compound(cid)?;
+            (k.sheet.tracks.is_empty() && k.kept_otio.is_some() && seen.insert(cid.to_string()))
+                .then(|| {
+                    (
+                        cid.to_string(),
+                        p.clip_name(c).unwrap_or_else(|| c.id.to_string()),
+                    )
+                })
+        })
+        .collect();
     for (cid, label) in pending {
         if let Err(e) = unpack_compound(p, &cid, env, at, 8, joined, warnings) {
             warnings.push(format!(
@@ -1184,8 +1186,8 @@ pub(super) fn decompose(
         )));
     }
     let cid = p.tracks().at(ti).clips[ci]
-        .compound
-        .clone()
+        .compound()
+        .map(String::from)
         .ok_or_else(|| Error::invalid(format!("{id} isn't a compound clip")))?;
     if !import {
         for pid in ops::compound::block_of(p, id) {
@@ -1482,7 +1484,7 @@ pub(super) fn compounds_among(p: &Project, ids: &[ClipId]) -> Vec<ClipId> {
     let all: HashSet<ClipId> = p
         .tracks()
         .every_clip()
-        .filter(|c| c.compound.is_some())
+        .filter(|c| c.compound().is_some())
         .map(|c| c.id)
         .collect();
     ids.iter().filter(|id| all.contains(id)).copied().collect()
@@ -1493,7 +1495,7 @@ pub(super) fn same_file(r: &otio::MediaRef, m: &Media) -> bool {
 }
 
 fn own_file<'a>(from: &'a Project, c: &otio::ImportedClip) -> Option<&'a Media> {
-    (from.media(&c.clip.media)).filter(|m| c.own && same_file(&c.media, m))
+    (from.clip_media(&c.clip)).filter(|m| c.own && same_file(&c.media, m))
 }
 
 fn wanted_media<'a>(from: &'a Project, t: &otio::Imported, all: bool) -> HashSet<&'a str> {
@@ -1501,10 +1503,22 @@ fn wanted_media<'a>(from: &'a Project, t: &otio::Imported, all: bool) -> HashSet
     let mut clips: Vec<Clip> = Vec::new();
     for c in t.clips.iter().filter(|c| c.own) {
         let mut clip = c.clip.clone();
-        clip.compound = (c.compound.as_ref()).and_then(|k| Some(k.own.as_ref()?.id.clone()));
+        let own = (c.compound.as_ref()).and_then(|k| Some(k.own.as_ref()?.id.clone()));
+        match own {
+            Some(id) => {
+                clip.source = ClipSource::Timeline {
+                    id,
+                    angle: clip.angle(),
+                }
+            }
+            None if clip.compound().is_some() => clip.source = ClipSource::Media(String::new()),
+            None => {}
+        }
         if !c.is_block() && own_file(from, c).is_none() {
-            moved.insert(&c.clip.media);
-            clip.media.clear();
+            moved.insert(c.clip.media().unwrap_or_default());
+            if let Some(m) = clip.media_mut() {
+                m.clear();
+            }
         }
         clips.push(clip);
     }

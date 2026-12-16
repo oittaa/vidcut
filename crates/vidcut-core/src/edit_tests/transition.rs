@@ -337,7 +337,10 @@ fn c2_compound() -> vidcut_project::model::Project {
         multicam: false,
         multicam_audio: Default::default(),
     });
-    p.tracks_mut().clip_mut(0, 1).compound = Some(cid);
+    p.tracks_mut().clip_mut(0, 1).source = vidcut_project::model::ClipSource::Timeline {
+        id: cid,
+        angle: None,
+    };
     p
 }
 

@@ -68,8 +68,7 @@ fn put(p: &mut Project, id: ClipId, v: GradeVersions) -> Result<()> {
 
 fn source(p: &Project, id: ClipId) -> Result<MediaNo> {
     let (ti, ci) = locate(p, id)?;
-    let media = &p.tracks().at(ti).clips[ci].media;
-    match p.media.no(media) {
+    match (p.media).no(p.tracks().at(ti).clips[ci].media().unwrap_or_default()) {
         Some(i) => Ok(i),
         None => Err(Error::invalid(format!(
             "{id} has no media in the pool, which holds remote versions"
@@ -324,7 +323,7 @@ pub fn in_use<'a>(p: &'a Project, c: &'a Clip) -> Option<&'a GradeVersion> {
     let i = v.current.wrapping_sub(1);
     match v.remote {
         false => v.local.get(i),
-        true => (p.media(&c.media)?.remote_versions.get(i)).map(Copied::raw),
+        true => (p.clip_media(c)?.remote_versions.get(i)).map(Copied::raw),
     }
 }
 
@@ -500,7 +499,10 @@ impl Shared {
         for (tracks, _) in p.sets() {
             for c in tracks.every_clip() {
                 if let Some(v) = c.versions.as_ref().filter(|v| v.remote) {
-                    let on = out.users.entry(c.media.clone()).or_default();
+                    let on = out
+                        .users
+                        .entry(c.media().unwrap_or_default().to_string())
+                        .or_default();
                     on.push((c.id, v.current));
                 }
             }
@@ -518,7 +520,7 @@ impl Shared {
         }
         let to = |c: &Clip| {
             let v = c.versions.as_ref().filter(|v| v.remote)?;
-            let to = *self.moved.get(&c.media)?.get(v.current.checked_sub(1)?)?;
+            let to = *self.moved.get(c.media()?)?.get(v.current.checked_sub(1)?)?;
             (to != v.current).then_some(to)
         };
         p.change_clips(
@@ -651,7 +653,7 @@ fn graded(p: &Project, remote: bool) -> Vec<ClipId> {
     let mut out: Vec<(i64, usize, ClipId)> = Vec::new();
     for (ti, t) in p.tracks().iter().enumerate() {
         for c in &t.clips {
-            let fits = whole(p, c.id).is_ok() && (!remote || p.media(&c.media).is_some());
+            let fits = whole(p, c.id).is_ok() && (!remote || p.clip_media(c).is_some());
             if fits {
                 out.push((c.start, ti, c.id));
             }
@@ -742,7 +744,7 @@ pub fn copy_all(p: &mut Project, to: VersionKind) -> Result<()> {
 }
 
 pub(crate) fn for_new_clip(p: &Project, c: &mut Clip) {
-    c.versions = new_versions(p, &c.media, c.video);
+    c.versions = new_versions(p, c.media().unwrap_or_default(), c.video);
 }
 
 fn new_versions(p: &Project, media: &str, video: bool) -> Option<GradeVersions> {
@@ -777,7 +779,9 @@ pub fn imported(
 }
 
 pub(super) fn kept(p: &Project, c: &mut Clip) {
-    c.versions = (c.versions.take()).map(|v| imported(p, &c.media, v, live(c)));
+    let media = c.media().unwrap_or_default().to_string();
+    let versions = c.versions.take();
+    c.versions = versions.map(|v| imported(p, &media, v, live(c)));
 }
 
 pub fn stores_filled(p: &mut Project) {
@@ -817,7 +821,7 @@ fn live(c: &Clip) -> Option<&Grade> {
 
 fn key(c: &Clip) -> Option<(&str, usize)> {
     let v = c.versions.as_ref().filter(|v| v.remote)?;
-    Some((c.media.as_str(), v.current))
+    Some((c.media().unwrap_or_default(), v.current))
 }
 
 pub fn linked(before: &Project, p: &mut Project) {
@@ -894,7 +898,7 @@ pub(crate) fn problem(
     v: &GradeVersions,
 ) -> Option<String> {
     if v.remote {
-        let Some(m) = p.media(&c.media) else {
+        let Some(m) = p.clip_media(c) else {
             return Some("it uses a remote version but has no media".into());
         };
         let Some(r) = m.remote_versions.get(v.current.wrapping_sub(1)) else {

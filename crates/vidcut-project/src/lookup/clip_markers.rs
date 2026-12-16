@@ -24,7 +24,7 @@ impl<'a> Sheet<'a> {
     }
 
     fn of_media(p: &'a Project, clip: &'a Clip) -> Option<Self> {
-        let m = p.media(&clip.media)?;
+        let m = p.clip_media(clip)?;
         Some(Self {
             markers: &m.markers,
             per: per_frame(m, p.settings.fps, p.fps()),

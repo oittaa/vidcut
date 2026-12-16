@@ -54,19 +54,19 @@ pub fn create(p: &mut Project, id: ClipId) -> Result<()> {
 }
 
 fn sound_of(p: &Project, x: &Clip, kept: Option<ClipAudio>) -> Option<ClipAudio> {
-    match (&x.compound, kept) {
+    match (&x.compound(), kept) {
         (Some(_), kept) => Some(ClipAudio {
             stream: 0,
             channels: Vec::new(),
             ..kept.unwrap_or_else(|| ClipAudio::of(0))
         }),
         (None, Some(a)) => Some(a),
-        (None, None) => p.media(&x.media).map(|m| lead_sound(m, 0)),
+        (None, None) => p.clip_media(x).map(|m| lead_sound(m, 0)),
     }
 }
 
 pub(super) fn streamed(p: &Project, x: &Clip) -> Result<()> {
-    let (Some(a), Some(m)) = (&x.audio, p.media(&x.media)) else {
+    let (Some(a), Some(m)) = (&x.audio, p.clip_media(x)) else {
         return Ok(());
     };
     if a.stream as usize >= m.info.audio.len() {
@@ -98,9 +98,7 @@ fn tried(p: &Project, c: &Clip, s: &TakeSource) -> Clip {
 
 fn heard(p: &Project, sound: &Clip, picture: &Clip) -> Clip {
     let mut x = sound.clone();
-    x.media.clone_from(&picture.media);
-    x.compound.clone_from(&picture.compound);
-    x.angle = picture.angle;
+    x.source.clone_from(&picture.source);
     x.phase = picture.phase;
     x.source_in = picture.source_in;
     x.duration = picture.duration;

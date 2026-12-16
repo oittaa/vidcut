@@ -50,7 +50,7 @@ fn origin(p: &Project, c: &Clip) -> f64 {
     let fps = p.fps();
     let frames = match p.clip_played(c) {
         Some(k) => k.timecode_at(fps),
-        None => p.media(&c.media).map_or(0.0, |m| m.timecode_at(fps)),
+        None => p.clip_media(c).map_or(0.0, |m| m.timecode_at(fps)),
     };
     frames / fps.as_f64()
 }

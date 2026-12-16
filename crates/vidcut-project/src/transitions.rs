@@ -934,7 +934,7 @@ fn source_range(p: &Project, c: &Clip) -> Option<Range<i64>> {
     if c.is_block() {
         return p.source_range(c);
     }
-    p.media(&c.media).map(|m| p.media_range(m, c))
+    p.clip_media(c).map(|m| p.media_range(m, c))
 }
 
 pub fn place(p: &Project, track: TrackView<'_>, t: &Transition) -> Option<i64> {

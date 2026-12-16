@@ -1311,7 +1311,7 @@ mod tests {
     fn clip(id: u64, start: i64, duration: i64) -> Clip {
         Clip {
             id: ClipId::new(id),
-            media: "m1".into(),
+            source: vidcut_project::model::ClipSource::Media("m1".into()),
             start,
             duration,
             source_in: 0,
@@ -1321,11 +1321,7 @@ mod tests {
             enabled: true,
             name: None,
             effects: None,
-            generator: None,
-            title: None,
-            adjustment: false,
             picture: None,
-            compound: None,
             speed: None,
             retime: vidcut_project::model::ClipRetime::Project,
             color: None,
@@ -1333,7 +1329,6 @@ mod tests {
             link: None,
             linked_at: None,
             color_group: None,
-            angle: None,
             versions: None,
             takes: None,
             camera_raw: None,

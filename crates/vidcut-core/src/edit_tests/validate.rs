@@ -29,9 +29,12 @@ fn a_compound_clip_of_unknown_media_makes_a_project_inconsistent() {
     let a = f.append("m1", 0, 50);
     f.ok(json!({"method": "edit.compound", "params": {"clips": [a]}}));
     let mut p = f.editor.project().clone();
-    let cid = p.tracks().at(0).clips[0].compound.clone().unwrap();
+    let cid = p.tracks().at(0).clips[0]
+        .compound()
+        .map(String::from)
+        .unwrap();
     let mut inner = p.compound_mut(&cid).unwrap().sheet.tracks.clip_mut(0, 0);
-    inner.media = "gone".into();
+    inner.source = vidcut_project::model::ClipSource::Media("gone".into());
     let want = format!("{cid}: {}: unknown media gone", inner.id);
     drop(inner);
     assert_eq!(violations(&p), vec![want]);
@@ -80,9 +83,11 @@ fn unknown_compound_id_on_clip_is_reported() {
     let mut f = Fixture::new(&[(4.0, true)]);
     f.append("m1", 0, 50);
     let mut p = f.editor.project().clone();
-    p.tracks_mut().clip_mut(0, 0).media.clear();
     p.tracks_mut().clip_mut(0, 0).audio = None;
-    p.tracks_mut().clip_mut(0, 0).compound = Some("k99".into());
+    p.tracks_mut().clip_mut(0, 0).source = vidcut_project::model::ClipSource::Timeline {
+        id: "k99".into(),
+        angle: None,
+    };
     assert!(
         violations(&p)
             .iter()
@@ -100,9 +105,11 @@ fn cyclic_compounds_are_reported() {
     let mut p = f.editor.project().clone();
     let outer_kid = p.compounds[1].id.clone();
     let mut c = p.compounds[0].sheet.tracks.clip_mut(0, 0);
-    c.media.clear();
     c.audio = None;
-    c.compound = Some(outer_kid);
+    c.source = vidcut_project::model::ClipSource::Timeline {
+        id: outer_kid,
+        angle: None,
+    };
     drop(c);
     assert!(violations(&p).iter().any(|e| e.contains("holds itself")));
 }

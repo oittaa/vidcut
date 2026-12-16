@@ -1597,7 +1597,7 @@ fn cross_rate_compound_conforms_on_playback_and_decompose() {
     f.ok(req("edit.decompose", json!({"clips": [host]})));
     let p = f.editor.project();
     assert_eq!(p.tracks().at(0).clips.len(), 1);
-    assert_eq!(p.tracks().at(0).clips[0].media, "m1");
+    assert_eq!(p.tracks().at(0).clips[0].media(), Some("m1"));
     assert_eq!(p.tracks().at(0).clips[0].duration, 50);
     assert_eq!(vidcut_edit::validate::violations(p), Vec::<String>::new());
 }
@@ -1626,7 +1626,7 @@ fn cut_and_paste_of_removed_compound_restores_definition() {
     assert!(p.compounds[0].removed && p.compounds[0].bin.is_empty());
     assert_ne!(p.compounds[0].id, kid);
     assert_eq!(
-        p.clip(pasted_id).unwrap().compound.as_deref(),
+        p.clip(pasted_id).unwrap().compound(),
         Some(p.compounds[0].id.as_str())
     );
     assert_eq!(p.pool_compounds().count(), 0);
@@ -1813,7 +1813,7 @@ fn nested_cross_rate_decompose_clamps_inner_compound_rounding_overshoot() {
     let out_b = ClipId::deserialize(&dec.result["clips"][0]).unwrap();
     let p = f.editor.project();
     let c = p.clip(out_b).unwrap();
-    assert_eq!(c.compound.as_deref(), Some(kid_b.as_str()));
+    assert_eq!(c.compound(), Some(kid_b.as_str()));
     assert_eq!((c.duration, c.shown()), (12, (0, 12)));
     assert_eq!(vidcut_edit::validate::violations(p), Vec::<String>::new());
 }
@@ -1915,7 +1915,7 @@ fn cross_project_paste_with_same_compound_id_keeps_both_definitions() {
         ("From B", 50, false)
     );
     let pasted_clip = p.clip(pasted_id).unwrap();
-    let pasted_kid = pasted_clip.compound.as_deref().unwrap();
+    let pasted_kid = pasted_clip.compound().unwrap();
     assert_ne!(pasted_kid, kid_b);
     let a_def = p.compound(pasted_kid).unwrap();
     assert_eq!(
@@ -1956,7 +1956,10 @@ fn repeated_paste_of_removed_compound_shares_restored_definition() {
     let c2 = ClipId::deserialize(&p2.result["clips"][0]).unwrap();
     let p = f.editor.project();
     assert_eq!(p.compounds.len(), 1);
-    assert_eq!(p.clip(c1).unwrap().compound, p.clip(c2).unwrap().compound);
+    assert_eq!(
+        p.clip(c1).unwrap().compound(),
+        p.clip(c2).unwrap().compound()
+    );
     assert_eq!(vidcut_edit::validate::violations(p), Vec::<String>::new());
 }
 
@@ -2044,7 +2047,7 @@ fn pasting_copied_audio_only_foreign_compound_into_itself_while_open_is_refused(
         .tracks()
         .iter()
         .flat_map(|t| t.clips)
-        .find(|c| c.compound.is_some())
+        .find(|c| c.compound().is_some())
         .unwrap()
         .id;
     let copied = f2.ok(req("edit.copy", json!({"clips": [imported]})));
@@ -2219,10 +2222,10 @@ fn timeline_as_take_selector_and_refuses_self_nesting() {
     f.ok(req("timeline.open", json!({"timeline": t1})));
     f.ok(req("take.add", json!({"clip": c1, "timeline": t2})));
     let p = f.editor.project();
-    assert_eq!(p.clip(c1).unwrap().compound.as_deref(), Some(t2.as_str()));
+    assert_eq!(p.clip(c1).unwrap().compound(), Some(t2.as_str()));
     assert_eq!(p.clip(c1).unwrap().takes.as_ref().unwrap().list.len(), 2);
     let a1 = &p.track("A1").unwrap().clips[0];
-    assert_eq!(a1.compound.as_deref(), Some(t2.as_str()));
+    assert_eq!(a1.compound(), Some(t2.as_str()));
     let err = f.err(req("take.add", json!({"clip": c1, "timeline": t1})));
     assert!(err.message.contains("itself"));
     f.ok(req("take.select", json!({"clip": c1, "take": 1})));
@@ -2274,15 +2277,19 @@ fn create_timeline_using_selected_clips_mixes_timelines_compounds_and_media() {
     let v1 = &f.editor.project().track("V1").unwrap().clips;
     assert_eq!(v1.len(), 3);
     assert_eq!(
-        (v1[0].compound.as_deref(), v1[0].start, v1[0].duration),
+        (v1[0].compound(), v1[0].start, v1[0].duration),
         (Some(t1.as_str()), 0, 30)
     );
     assert_eq!(
-        (v1[1].compound.as_deref(), v1[1].start, v1[1].duration),
+        (v1[1].compound(), v1[1].start, v1[1].duration),
         (Some(kid.as_str()), 30, 20)
     );
     assert_eq!(
-        (v1[2].media.as_str(), v1[2].start, v1[2].duration),
+        (
+            v1[2].media().unwrap_or_default(),
+            v1[2].start,
+            v1[2].duration
+        ),
         ("m1", 50, 15)
     );
     assert_eq!(

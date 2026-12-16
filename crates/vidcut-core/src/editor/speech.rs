@@ -220,9 +220,9 @@ pub(super) fn clip_speech(
                 ));
                 continue;
             }
-            let m = p
-                .media(&c.media)
-                .ok_or_else(|| Error::not_found(format!("no media {}", c.media)))?;
+            let m = p.clip_media(c).ok_or_else(|| {
+                Error::not_found(format!("no media {}", c.media().unwrap_or_default()))
+            })?;
             clips.push((track, c, m, sound.stream, (from, to)));
         }
     }
@@ -348,7 +348,7 @@ pub(super) fn clip_speech(
             continue;
         };
         let timed = transcript::spoken(said).map_err(Error::invalid)?;
-        let (_, origin) = vidcut_plan::render::media_origin(p, &c.media)?;
+        let (_, origin) = vidcut_plan::render::media_origin(p, c.media().unwrap_or_default())?;
         let spans = Span::of_clip(c, origin, fps);
         let words = spans
             .iter()
@@ -656,8 +656,8 @@ pub(super) enum Target<'a> {
 impl Target<'_> {
     pub(super) fn media<'p>(&self, p: &'p Project) -> Result<&'p Media> {
         let id = match self {
-            Target::Media(m) => &m.id,
-            Target::Clip(c) => &c.media,
+            Target::Media(m) => m.id.as_str(),
+            Target::Clip(c) => c.media().unwrap_or_default(),
         };
         p.media(id)
             .ok_or_else(|| Error::not_found(format!("no media {id}")))
@@ -678,7 +678,8 @@ impl Target<'_> {
                 }]
             }
             Target::Clip(c) => {
-                let (_, origin) = vidcut_plan::render::media_origin(p, &c.media)?;
+                let (_, origin) =
+                    vidcut_plan::render::media_origin(p, c.media().unwrap_or_default())?;
                 Span::of_clip(c, origin, fps)
             }
         })

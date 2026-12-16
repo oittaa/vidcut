@@ -27,7 +27,7 @@ impl<'a> Spot<'a> {
     fn new(p: &Project, c: &'a Clip, shown: &Picture, at: i64) -> Self {
         let size = (f64::from(p.width()), f64::from(p.height()));
         let fit = mapped_content(p, c, shown.scaling, size);
-        let pixels = pixels_of(p, &c.media, size);
+        let pixels = pixels_of(p, c.media().unwrap_or_default(), size);
         Self {
             c,
             at,
@@ -89,10 +89,10 @@ fn content(p: &Project, media: &str, (w, h): (f64, f64)) -> [f64; 4] {
 fn mapped_content(p: &Project, c: &Clip, scaling: ClipScaling, frame: (f64, f64)) -> [f64; 4] {
     let to = scaling.or(p.scaling());
     let map = p
-        .media(&c.media)
+        .clip_media(c)
         .and_then(|m| m.info.video.as_ref())
         .and_then(|v| map_of(v, to, (p.width(), p.height())));
-    mapped_rect(content(p, &c.media, frame), map, frame)
+    mapped_rect(content(p, c.media().unwrap_or_default(), frame), map, frame)
 }
 
 fn pixels_of(p: &Project, media: &str, frame: (f64, f64)) -> (f64, f64) {

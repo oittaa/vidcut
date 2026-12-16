@@ -100,9 +100,9 @@ fn common_source_filter_matches_compound_clips_sharing_definition() {
         .project()
         .clip(k1)
         .unwrap()
-        .compound
-        .clone()
-        .unwrap();
+        .compound()
+        .unwrap()
+        .to_string();
     let k2 = ClipId::deserialize(
         &req(
             &mut f,

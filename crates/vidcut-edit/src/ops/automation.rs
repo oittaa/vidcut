@@ -566,10 +566,10 @@ fn overlaps((a, b): (i64, i64), (c, d): (i64, i64)) -> bool {
 
 fn part(o: &Clip, n: &Clip) -> Option<i64> {
     let k = n.content_at(n.start) - o.content_at(o.start);
-    let same = o.media == n.media
-        && o.generator == n.generator
-        && o.compound == n.compound
-        && o.adjustment == n.adjustment
+    let same = o.media() == n.media()
+        && o.generator() == n.generator()
+        && o.compound() == n.compound()
+        && o.is_adjustment() == n.is_adjustment()
         && o.in_step(n);
     (same && k >= 0 && k + n.duration <= o.duration).then_some(k)
 }

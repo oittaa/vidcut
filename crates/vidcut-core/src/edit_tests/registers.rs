@@ -37,7 +37,7 @@ fn capture_bakes_media_color_and_flags_and_roundtrips_global() {
     .unwrap();
     assert_eq!(reg.name, "Grade Look");
     assert_eq!(reg.clips[0].clip.color.as_deref(), Some("teal"));
-    assert!(reg.clips[0].clip.media.is_empty());
+    assert!(reg.clips[0].clip.media().is_none());
     assert_eq!(reg.flags, vec!["blue"]);
     assert_eq!(reg.keyframes, PasteKeyTiming::None);
 

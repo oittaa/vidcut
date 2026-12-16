@@ -85,7 +85,7 @@ pub(super) fn close_up_at(
 }
 
 pub(super) fn close_up_look(p: &Project, clip: &Clip) -> Option<(Media, Look, [f64; 4])> {
-    let media = p.media(&clip.media)?.clone();
+    let media = p.clip_media(clip)?.clone();
     let v = media.info.video.as_ref()?;
     let sar = (v.sar[0], v.sar[1]);
     let frame = (p.width(), p.height());
@@ -146,7 +146,7 @@ pub(super) fn track_start(
         Error::usage("motion.track needs `frame` (--frame): there is no playhead")
     })?;
     let start = ops::motion::start(p, id, (tracker, k), (frame, length))?;
-    let media = p.clip(id).and_then(|c| p.media(&c.media)).cloned();
+    let media = p.clip(id).and_then(|c| p.clip_media(c)).cloned();
     let media = media.ok_or_else(|| Error::not_found(format!("{id} has no media")))?;
     let plan = vidcut_plan::render::node_input(p, id, tracker)?;
     let (lo, hi) = start.reach.unwrap_or(start.frames);
@@ -431,7 +431,7 @@ pub(super) fn find_plan(p: &Project, request: &Request, playhead: Option<i64>) -
     finder_checked(model, subject, values.size)?;
     ops::motion::findable(p, id, node, subject, *replace)?;
     let c = p.clip(id);
-    let media = c.and_then(|c| Some((p.media(&c.media).cloned()?, c)));
+    let media = c.and_then(|c| Some((p.clip_media(c).cloned()?, c)));
     let (media, c) = media.ok_or_else(|| Error::not_found(format!("{id} has no media")))?;
     let (frames, rate) = ops::motion::file_frames(p, c);
     let look = Look {
@@ -732,7 +732,7 @@ pub(super) fn window_run(
         )));
     }
     let plan = ungraded_plan(p, *id, (t0, t1))?;
-    let media = p.media(&c.media).cloned().into_iter().collect();
+    let media = p.clip_media(c).cloned().into_iter().collect();
     let look = vidcut_project::analysis::WindowLook {
         at: t - t0,
         frames: (0, t1 - t0),

@@ -784,13 +784,20 @@ impl Workspace {
             let mut clips: Vec<(i64, ClipId)> = Vec::new();
             let mut missing: Vec<String> = Vec::new();
             for c in p.tracks().low_clips() {
-                if c.audio.is_none() || c.is_block() || p.pooled(&c.media).is_none() {
+                if c.audio.is_none()
+                    || c.is_block()
+                    || p.pooled(c.media().unwrap_or_default()).is_none()
+                {
                     continue;
                 }
-                if self.snap.transcribed.contains(&c.media) {
+                if self
+                    .snap
+                    .transcribed
+                    .contains(c.media().unwrap_or_default())
+                {
                     clips.push((c.start, c.id));
-                } else if !missing.contains(&c.media) {
-                    missing.push(c.media.clone());
+                } else if !missing.iter().any(|m| m == c.media().unwrap_or_default()) {
+                    missing.push(c.media().unwrap_or_default().to_string());
                 }
             }
             clips.sort();

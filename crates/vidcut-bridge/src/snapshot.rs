@@ -811,7 +811,7 @@ pub fn timecode_view<'a>(
     let media = match viewer {
         ViewerMode::SourceClip => source_media,
         ViewerMode::SourceTape | ViewerMode::MultiSource => entry.map(|e| e.media.as_str()),
-        ViewerMode::Timeline => clip.map(|c| c.media.as_str()),
+        ViewerMode::Timeline => clip.and_then(|c| c.media()),
     };
     let shown = project.zip(media).and_then(|(p, m)| Some((p, p.media(m)?)));
     let (source_fps, source_drop) = shown.map_or((fps, drop), |(p, m)| p.clip_rate(m));
@@ -994,7 +994,7 @@ mod tests {
     fn placed(start: i64, source_in: i64) -> Clip {
         Clip {
             id: ClipId::new(1),
-            media: "m".into(),
+            source: vidcut_project::model::ClipSource::Media("m".into()),
             start,
             duration: 20,
             source_in,
@@ -1004,11 +1004,7 @@ mod tests {
             enabled: true,
             name: None,
             effects: None,
-            generator: None,
-            title: None,
-            adjustment: false,
             picture: None,
-            compound: None,
             speed: None,
             retime: vidcut_project::model::ClipRetime::Project,
             color: None,
@@ -1016,7 +1012,6 @@ mod tests {
             link: None,
             linked_at: None,
             color_group: None,
-            angle: None,
             versions: None,
             takes: None,
             camera_raw: None,

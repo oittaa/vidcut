@@ -453,7 +453,7 @@ fn empty_register_flags_clear_target_without_fallback_and_reject_invalid_flag() 
     )
     .unwrap();
     assert!(reg.flags.is_empty());
-    assert!(reg.clips[0].clip.media.is_empty());
+    assert!(reg.clips[0].clip.media().is_none());
 
     f.ok(json!({
         "method": "media.flags.add",

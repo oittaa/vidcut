@@ -417,7 +417,7 @@ impl Live {
                 let mix = vidcut_plan::render::sound_of_clip(p, c.id).ok()?;
                 let files = mix.files(p).into_iter();
                 needed.extend(files.map(|(m, stream)| (m.clone(), Some(stream))));
-            } else if let Some(m) = p.media(&c.media).filter(|m| m.info.video.is_some()) {
+            } else if let Some(m) = p.clip_media(c).filter(|m| m.info.video.is_some()) {
                 needed.push((m.clone(), None));
             }
         }

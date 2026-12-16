@@ -3585,7 +3585,7 @@ pub enum NodeInput {
 }
 
 pub fn composition_size(p: &Project, c: &Clip) -> (u32, u32) {
-    let own = p.media(&c.media).and_then(|m| m.info.video.as_ref());
+    let own = p.clip_media(c).and_then(|m| m.info.video.as_ref());
     own.map_or_else(
         || {
             let f = p.format();

@@ -558,7 +558,7 @@ impl Words<'_> {
         let unnamed = clips
             .iter()
             .all(|c| c.name.as_deref().is_none_or(str::is_empty));
-        let titles = clips.iter().filter_map(|c| c.title.as_ref()).collect();
+        let titles = clips.iter().filter_map(|c| c.title()).collect();
         let fields = Fields::new(format!("Title {}", self.clips("clip")), "Title");
         let mut s = Set::new(fields, titles, self.params);
         if s.put("text", "Text", &text, |t| json!(t.text)) && unnamed {
@@ -1024,7 +1024,7 @@ impl Words<'_> {
         });
         let project = self.project;
         s.put("channel", "Audio Channel", &number, |c| {
-            let m = project.and_then(|p| p.media(&c.media));
+            let m = project.and_then(|p| p.clip_media(c));
             match (m, &c.audio) {
                 (Some(m), Some(a)) => match m.info.heard(a).as_slice() {
                     [ch] => json!(m.info.embedded(a.stream, *ch)),

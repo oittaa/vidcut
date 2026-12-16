@@ -765,9 +765,10 @@ impl Live {
         }
         if let Some((id, title)) = &self.title_preview
             && let Some((t, c)) = p.find_clip(*id)
-            && p.tracks().at(t).clips[c].title.is_some()
+            && p.tracks().at(t).clips[c].title().is_some()
         {
-            p.tracks_mut().clip_mut(t, c).title = Some(title.clone());
+            p.tracks_mut().clip_mut(t, c).source =
+                vidcut_project::model::ClipSource::Title(Box::new(title.clone()));
         }
         let mut scrolled = None;
         if let Some(FreeTitle {
@@ -781,7 +782,7 @@ impl Live {
             let added = vidcut_edit::ops::titles::add(&mut p, None, *at, len, title, None, *gap);
             if let Ok((id, _)) = added
                 && let Some(c) = p.clip(id)
-                && let Some(shown) = c.title.as_ref().filter(|t| t.moves())
+                && let Some(shown) = c.title().filter(|t| t.moves())
             {
                 scrolled = Some(timeline::Scrolled {
                     title: shown.clone(),

@@ -147,15 +147,17 @@ fn media_usage(p: &Project) -> std::collections::HashMap<String, usize> {
     let mut seen_links: std::collections::HashSet<(u32, String)> = std::collections::HashSet::new();
     for track in p.tracks() {
         for clip in track.every_clip() {
-            if clip.media.is_empty() {
+            if clip.media().is_none() {
                 continue;
             }
             if let Some(link) = clip.link
-                && !seen_links.insert((link, clip.media.clone()))
+                && !seen_links.insert((link, clip.media().unwrap_or_default().to_string()))
             {
                 continue;
             }
-            *counts.entry(clip.media.clone()).or_insert(0) += 1;
+            *counts
+                .entry(clip.media().unwrap_or_default().to_string())
+                .or_insert(0) += 1;
         }
     }
     counts

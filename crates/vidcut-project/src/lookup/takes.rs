@@ -6,7 +6,7 @@ fn pictured(p: &Project, c: &Clip) -> bool {
 }
 
 pub fn able(p: &Project, c: &Clip) -> Result<()> {
-    if c.generator.is_some() || c.title.is_some() {
+    if c.generator().is_some() || c.title().is_some() {
         return Err(Error::invalid(format!(
             "{} is a title or a generator: it takes no takes",
             c.id

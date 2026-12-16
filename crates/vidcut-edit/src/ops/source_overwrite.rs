@@ -43,7 +43,7 @@ impl Lining<'_> {
     fn timed(&self, c: &Clip) -> Option<Timed<'_>> {
         match self.p.clip_played(c) {
             Some(k) => self.group.is_none().then_some(Timed::Compound(k)),
-            None => (self.p.media(&c.media))
+            None => (self.p.clip_media(c))
                 .filter(|m| !m.is_still())
                 .map(Timed::Media),
         }
