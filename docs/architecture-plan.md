@@ -422,7 +422,7 @@ This step changes what vidcut does, so it is a PR of its own. It is called 7b so
 
 - [x] The frame rate and drop-frame of a project or a timeline can change at any time, also while a compound clip is open.
 - [x] Everything on the timeline keeps its time, to the nearest frame of the new rate. This includes transitions, keyframes, markers, In/Out marks, subtitles, track automation, the timeline grade and the offline reference.
-- [x] Clips that touch each other still touch. The playhead stays at the same time, also in timelines that are not open.
+- [x] Clips that touch each other still touch, apart from the cases that step 7c lists. The playhead stays at the same time, also in timelines that are not open.
 - [x] The start timecode keeps its label. A timeline that starts at 01:00:00:00 still does.
 - [x] A new project rate converts every timeline that uses the project's settings. Timelines with their own settings, compound clips and multicam clips keep their rate.
 - [x] A timeline that plays inside another one keeps its place and length there. How far its clip can be trimmed out is converted too.
@@ -448,7 +448,26 @@ Today several places work out which frame a clip shows, and each rounds in its o
 - [ ] Picture and sound use the same exact time, so they can't slip apart.
 - [ ] Clips that touch still touch after a frame rate change, with no black frames.
 - [ ] The repair code from step 7b is removed.
-- [ ] A short design comes before any code, and it must handle every case that failed in 7b.
+- [ ] The spec no longer lists exceptions for clips that touch.
+- [ ] A short design comes before any code, and it must handle every case below.
+
+Step 7b still gets these wrong:
+
+- Whole files at another frame rate than the project can get a black gap of one frame between them, or two frames in slow motion.
+- A clip that plays a timeline or compound clip to its end can get one frame shorter. This can leave the same gap.
+- A file played backward in full can end a few frames early. At the end of a nested timeline, this can show as a black frame.
+
+These must stay right:
+
+- Linked picture and sound stay in sync in J and L cuts, also in compound and multicam clips.
+- Sound recorded apart stays lined up with its picture.
+- Backward clips, freeze frames and speed ramps keep playing what they played.
+- Nested timelines at another frame rate show the right frames.
+
+Checked by:
+
+- `check.sh` fails if the old calculations or the repair code from step 7b come back. The design names them.
+- No program checks that clips still touch and stay in sync. The PR says how each case above was checked.
 
 ## Step 8: Settings, helpers and system leave the data model
 
