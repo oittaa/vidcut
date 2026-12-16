@@ -1682,7 +1682,7 @@ pub(crate) fn prepare(
             .filter(|(_, _, c)| only.as_ref().is_none_or(|ids| ids.contains(&c.id)))
             .map(|(t, k, c)| {
                 let at = padded_frame(k as u64 + 1, 4);
-                let place = format!("{}-{at}", t.id);
+                let place = format!("{}-{at}", t.place());
                 let folder = format!("Event__{}_{at}", padded_frame(t.number() as u64, 4));
                 (c.start, c.id, place, folder)
             })
@@ -4045,8 +4045,8 @@ mod tests {
         title.source = vidcut_project::model::ClipSource::Title(Box::new(
             vidcut_project::model::Title::new("Hi"),
         ));
-        let mut v2 =
-            vidcut_project::model::Track::new("V2", vidcut_project::model::TrackKind::Video);
+        let id = p.tracks_mut(&p.open_sheet()).new_id();
+        let mut v2 = vidcut_project::model::Track::new(id, vidcut_project::model::TrackKind::Video);
         v2.clips.push(title);
         p.tracks_mut(&p.open_sheet()).push(v2);
 

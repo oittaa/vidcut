@@ -83,7 +83,7 @@ impl TrackRef {
 
     pub(crate) fn of_clip(p: &Project, sheet_id: &SheetId, id: ClipId) -> Option<Self> {
         let (t, _) = p.find_clip(sheet_id, id)?;
-        Self::of(&p.tracks(sheet_id).at(t).id)
+        Self::of(&p.tracks(sheet_id).at(t).place())
     }
 
     pub(crate) fn id(self) -> String {

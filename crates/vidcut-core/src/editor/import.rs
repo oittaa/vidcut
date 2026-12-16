@@ -1062,7 +1062,9 @@ pub(super) fn unpack_compound(
         .and_then(|()| place_imported(&mut inner, &into, &t, 0, false, joined, warnings));
     if !k.multicam {
         let written = |id: &str| t.own && t.tracks.iter().any(|x| x.id == id);
-        ops::retain_tracks(&mut inner, &into, |tr| tr.has_clips() || written(&tr.id));
+        ops::retain_tracks(&mut inner, &into, |tr| {
+            tr.has_clips() || written(&tr.place())
+        });
     }
     p.media = std::mem::take(&mut inner.media);
     p.compounds = std::mem::take(&mut inner.compounds);
@@ -1201,7 +1203,7 @@ pub(super) fn decompose(
     if p.tracks(sheet_id).at(ti).locked && !import {
         return Err(Error::invalid(format!(
             "track {} is locked",
-            p.tracks(sheet_id).at(ti).id
+            p.tracks(sheet_id).at(ti).place()
         )));
     }
     let cid = p.tracks(sheet_id).at(ti).clips[ci]
@@ -1214,7 +1216,7 @@ pub(super) fn decompose(
             {
                 return Err(Error::invalid(format!(
                     "track {} is locked",
-                    p.tracks(sheet_id).at(pi).id
+                    p.tracks(sheet_id).at(pi).place()
                 )));
             }
         }
@@ -1661,10 +1663,15 @@ pub(super) fn add_tracks(
     }
     if let Some(Routes { buses, vcas }) = routes {
         for s in &t.tracks {
-            let Some(mut track) = p.rows_mut(sheet_id, &s.id) else {
+            let tracks = p.tracks(sheet_id);
+            let Some(at) = tracks.index_at_place(&s.id) else {
                 continue;
             };
             let mut head = s.clone();
+            let duck = head.duck.take().map(|d| tracks.kept_duck(d));
+            let dynamics = head.dynamics.take().map(|d| tracks.kept_dynamics(d));
+            let mut head = head.with_refs(tracks.at(at).id, duck, dynamics);
+            let mut track = p.tracks_mut(sheet_id).track_mut(at);
             head.vca = head.vca.filter(|v| Vca::position(&vcas, v).is_some());
             head.outputs.retain(|o| Bus::position(&buses, o).is_some());
             let sends = std::mem::take(&mut head.sends);

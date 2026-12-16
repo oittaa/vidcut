@@ -16,7 +16,7 @@ step() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
 no_field() { # WHAT FILE STRUCT NAMES [TYPE]
   local found
   found=$(awk -v s="$3" -v names="$4" -v ty="${5:-}" '
-    $0 ~ ("^pub struct " s " \\{") { t = 1; seen = 1; next }
+    $0 ~ ("^pub struct " s "(<.*>)? \\{") { t = 1; seen = 1; next }
     t && /^\}/ { t = 0 }
     t && match($0, "^ *(pub(\\([a-z]+\\))? )?(" names "): *") {
       field = substr($0, 1, RLENGTH)
@@ -366,6 +366,22 @@ if [[ -n "$timeline_id_err" ]]; then
   printf '%s\n' "$timeline_id_err" | sed 's/^/  /' >&2
   exit 1
 fi
+
+step "a track keeps one id for life"
+# Ducking, dynamics and the monitor point to a video or audio track by its
+# number, so nothing renames them after a track moves. The edit code never
+# renumbers these tracks.
+track_id_err=$(
+  LC_ALL=C grep -nE '^ *(pub(\([a-z]+\))? )?fn renamed\b' crates/vidcut-project/src/duck.rs crates/vidcut-project/src/dynamics.rs || true
+  LC_ALL=C grep -nE '\bfn renumber' crates/vidcut-edit/src/ops/tracks.rs crates/vidcut-edit/src/ops/compound.rs || true
+  LC_ALL=C grep -rnE '\.id = format!\("(\{|V|A)' crates/vidcut-edit/src || true
+)
+if [[ -n "$track_id_err" ]]; then
+  echo "code that renames or renumbers video and audio tracks:" >&2
+  printf '%s\n' "$track_id_err" | sed 's/^/  /' >&2
+  exit 1
+fi
+no_field "track ids that are not numbers" crates/vidcut-project/src/model/track.rs Track id "$text"
 
 step "the open timeline stays in its place"
 # Tracks are not moved out of a timeline or a compound clip when it opens.

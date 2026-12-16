@@ -8,7 +8,7 @@ use vidcut_edit::ops::plugins::*;
 use vidcut_plan::render::{self, AudioPiece};
 use vidcut_project::model::PluginFormat;
 use vidcut_project::model::{ClipId, Project};
-use vidcut_project::model::{Insert, InsertEffect, Track, TrackKind};
+use vidcut_project::model::{Insert, InsertEffect, TrackKind};
 use vidcut_project::plugins::{PluginCatalog, PluginInfo};
 use vidcut_project::sound_sets::AudioPluginSet;
 
@@ -226,8 +226,8 @@ fn insert_plugin_copies_between_tracks_and_replaces_with_reverb() {
         &cat,
     )
     .unwrap();
-    p.tracks_mut(&p.open_sheet())
-        .push(Track::new("A2", TrackKind::Audio));
+    let tracks = p.tracks_mut(&p.open_sheet());
+    tracks.add(tracks.len(), TrackKind::Audio);
     let p_sheet = &p.open_sheet();
     inserts::moved(&mut p, p_sheet, "A1", 1, (Some("A2"), None), true).unwrap();
     assert!(matches!(

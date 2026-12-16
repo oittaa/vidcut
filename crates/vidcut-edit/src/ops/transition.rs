@@ -358,7 +358,7 @@ fn put(
     p.tracks_mut(sheet_id).head_mut(ti).transitions.push(t);
     Some(Made {
         id,
-        track: p.tracks(sheet_id).at(ti).id.clone(),
+        track: p.tracks(sheet_id).at(ti).place(),
         sound,
         cut: e,
         before,
@@ -525,7 +525,7 @@ pub fn dissolve_clips(
         for c in &t.clips {
             if clips.contains(&c.id) && !beside_picture(c) {
                 if t.locked {
-                    locked.push(t.id.clone());
+                    locked.push(t.place());
                 } else {
                     points.push((ti, c.start));
                     points.push((ti, c.end()));

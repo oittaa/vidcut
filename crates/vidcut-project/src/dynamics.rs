@@ -1,13 +1,12 @@
 use crate::model::SheetId;
-use std::collections::HashMap;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use crate::compressor;
 use crate::error::{Error, Result};
 use crate::model::{
-    Bus, ClipCompressor, Compressor, DynamicsPreset, DynamicsUserPreset, Expander, Limiter,
-    Project, Sidechain, TrackDynamics,
+    Bus, BusOrTrack, ClipCompressor, Compressor, DynamicsPreset, DynamicsUserPreset, Expander,
+    Limiter, Project, Sidechain, TrackDynamics, TrackId, Tracks,
 };
 use crate::sound_sets::{ExpanderSet, LimiterSet, SidechainSet, TrackDynamicsSet};
 
@@ -46,7 +45,7 @@ pub fn presets_dir() -> PathBuf {
     crate::dirs::config().join("dynamics_presets")
 }
 
-pub fn first() -> TrackDynamics {
+pub fn first<S>() -> TrackDynamics<S> {
     TrackDynamics {
         on: true,
         expander: Expander {
@@ -99,7 +98,7 @@ fn expander_of(on: bool, [threshold_db, range_db, ratio, hold_ms]: [f64; 4]) -> 
         range_db,
         ratio,
         hold_ms,
-        ..first().expander
+        ..first::<String>().expander
     }
 }
 
@@ -118,8 +117,8 @@ fn compressor_of(
     }
 }
 
-pub(crate) fn preset(p: DynamicsPreset, sidechain: Sidechain) -> TrackDynamics {
-    let base = first();
+pub(crate) fn preset<S>(p: DynamicsPreset, sidechain: Sidechain<S>) -> TrackDynamics<S> {
+    let base = first::<S>();
     let leveler = compressor_of([-29.0, 2.7, 64.0, 24.0, 0.0, 50.0]);
     let (expander, compressor, limiter, makeup_db) = match p {
         DynamicsPreset::DialogBasic => (
@@ -171,7 +170,7 @@ pub(crate) fn preset(p: DynamicsPreset, sidechain: Sidechain) -> TrackDynamics {
     }
 }
 
-pub fn preset_for(p: DynamicsPreset, sidechain: Sidechain, bus: bool) -> TrackDynamics {
+pub fn preset_for<S>(p: DynamicsPreset, sidechain: Sidechain<S>, bus: bool) -> TrackDynamics<S> {
     let mut d = preset(p, sidechain);
     if bus {
         d.expander.on = false;
@@ -179,13 +178,16 @@ pub fn preset_for(p: DynamicsPreset, sidechain: Sidechain, bus: bool) -> TrackDy
     d
 }
 
-pub fn preset_of_kind(d: &TrackDynamics, bus: bool) -> Option<DynamicsPreset> {
+pub fn preset_of_kind<S: Clone + PartialEq>(
+    d: &TrackDynamics<S>,
+    bus: bool,
+) -> Option<DynamicsPreset> {
     PRESETS
         .into_iter()
         .find(|&p| preset_for(p, d.sidechain.clone(), bus) == *d)
 }
 
-fn preset_to_user(name: String, d: &TrackDynamics) -> DynamicsUserPreset {
+fn preset_to_user<S>(name: String, d: &TrackDynamics<S>) -> DynamicsUserPreset {
     DynamicsUserPreset {
         name,
         on: d.on,
@@ -196,7 +198,11 @@ fn preset_to_user(name: String, d: &TrackDynamics) -> DynamicsUserPreset {
     }
 }
 
-pub fn user_to_dynamics(p: &DynamicsUserPreset, sidechain: Sidechain, bus: bool) -> TrackDynamics {
+pub fn user_to_dynamics<S>(
+    p: &DynamicsUserPreset,
+    sidechain: Sidechain<S>,
+    bus: bool,
+) -> TrackDynamics<S> {
     let mut expander = p.expander;
     if bus {
         expander.on = false;
@@ -227,7 +233,11 @@ fn read_user_preset_file(path: &Path) -> Result<DynamicsUserPreset> {
         .map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
     let p: DynamicsUserPreset =
         toml::from_str(&text).map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
-    checked(&user_to_dynamics(&p, Sidechain::default(), false))?;
+    checked(&user_to_dynamics::<BusOrTrack>(
+        &p,
+        Sidechain::default(),
+        false,
+    ))?;
     Ok(p)
 }
 
@@ -258,7 +268,7 @@ pub fn list_all_presets(dir: &Path) -> Vec<DynamicsPresetInfo> {
         .into_iter()
         .map(|p| {
             let name = preset_name(p).to_string();
-            let d = preset(p, Sidechain::default());
+            let d = preset::<BusOrTrack>(p, Sidechain::default());
             DynamicsPresetInfo {
                 name: name.clone(),
                 built_in: true,
@@ -307,9 +317,9 @@ fn load_user_preset(dir: &Path, name: &str) -> Result<DynamicsUserPreset> {
         .ok_or_else(|| Error::not_found(format!("no dynamics preset {trimmed:?}")))
 }
 
-pub fn user_preset_of<'a>(
+pub fn user_preset_of<'a, S: Clone + PartialEq>(
     users: &'a [DynamicsUserPreset],
-    d: &TrackDynamics,
+    d: &TrackDynamics<S>,
     bus: bool,
 ) -> Option<&'a str> {
     users
@@ -326,10 +336,10 @@ pub fn user_preset_exists(dir: &Path, name: &str) -> bool {
         && (find_user_file(dir, &clean).is_some() || preset_file(dir, &clean).exists())
 }
 
-pub fn save_user_preset(
+pub fn save_user_preset<S>(
     dir: &Path,
     name: &str,
-    d: &TrackDynamics,
+    d: &TrackDynamics<S>,
     overwrite: bool,
     dry_run: bool,
 ) -> Result<(DynamicsUserPreset, PathBuf)> {
@@ -388,7 +398,7 @@ pub(crate) fn in_range(of: &str, name: &str, v: f64, range: &RangeInclusive<f64>
     )))
 }
 
-fn checked(d: &TrackDynamics) -> Result<()> {
+fn checked<S>(d: &TrackDynamics<S>) -> Result<()> {
     let e = &d.expander;
     in_range(
         "expander",
@@ -419,9 +429,13 @@ fn checked(d: &TrackDynamics) -> Result<()> {
     Ok(())
 }
 
-fn sidechained(mut c: Sidechain, set: &SidechainSet) -> Sidechain {
-    if let Some(source) = &set.source {
-        c.source = source.clone();
+fn sidechained<S>(
+    mut c: Sidechain<S>,
+    set: &SidechainSet,
+    source: Option<Option<S>>,
+) -> Sidechain<S> {
+    if let Some(source) = source {
+        c.source = source;
         c.on &= c.source.is_some();
     }
     c.on = set.on.unwrap_or(c.on);
@@ -449,12 +463,13 @@ fn limited(mut l: Limiter, set: &LimiterSet) -> Limiter {
     l
 }
 
-fn apply(
-    mut d: TrackDynamics,
+fn apply<S>(
+    mut d: TrackDynamics<S>,
     set: &TrackDynamicsSet,
+    source: Option<Option<S>>,
     bus: bool,
     dir: &Path,
-) -> Result<TrackDynamics> {
+) -> Result<TrackDynamics<S>> {
     if set.preset.is_some() && set.user_preset.is_some() {
         return Err(Error::usage("give only one of preset and user_preset"));
     }
@@ -478,7 +493,7 @@ fn apply(
     }
     d.on = set.on.unwrap_or(d.on);
     if let Some(c) = &set.sidechain {
-        d.sidechain = sidechained(d.sidechain, c);
+        d.sidechain = sidechained(d.sidechain, c, source);
     }
     if let Some(e) = &set.expander {
         d.expander = expanded(d.expander, e);
@@ -496,29 +511,46 @@ fn apply(
     Ok(d)
 }
 
-pub fn check(old: Option<&TrackDynamics>, set: &TrackDynamicsSet) -> Result<()> {
-    patched(old, set).map(|_| ())
+fn named_source(set: &TrackDynamicsSet) -> Option<Option<String>> {
+    set.sidechain.as_ref().and_then(|c| c.source.clone())
 }
 
-pub fn check_bus(old: Option<&TrackDynamics>, set: &TrackDynamicsSet) -> Result<()> {
-    patched_bus(old, set).map(|_| ())
+pub fn check(old: Option<&TrackDynamics<String>>, set: &TrackDynamicsSet) -> Result<()> {
+    patched_with(old, set, named_source(set), false, &presets_dir()).map(|_| ())
 }
 
-pub fn patched(old: Option<&TrackDynamics>, set: &TrackDynamicsSet) -> Result<TrackDynamics> {
-    patched_with(old, set, false, &presets_dir())
+pub fn check_bus(old: Option<&TrackDynamics<String>>, set: &TrackDynamicsSet) -> Result<()> {
+    patched_with(old, set, named_source(set), true, &presets_dir()).map(|_| ())
 }
 
-pub fn patched_bus(old: Option<&TrackDynamics>, set: &TrackDynamicsSet) -> Result<TrackDynamics> {
-    patched_with(old, set, true, &presets_dir())
+pub fn patched_named(set: &TrackDynamicsSet) -> Result<TrackDynamics<String>> {
+    patched_with(None, set, named_source(set), false, &presets_dir())
 }
 
-fn patched_with(
+pub fn patched(
     old: Option<&TrackDynamics>,
     set: &TrackDynamicsSet,
+    source: Option<Option<BusOrTrack>>,
+) -> Result<TrackDynamics> {
+    patched_with(old, set, source, false, &presets_dir())
+}
+
+pub fn patched_bus(
+    old: Option<&TrackDynamics>,
+    set: &TrackDynamicsSet,
+    source: Option<Option<BusOrTrack>>,
+) -> Result<TrackDynamics> {
+    patched_with(old, set, source, true, &presets_dir())
+}
+
+fn patched_with<S: Clone>(
+    old: Option<&TrackDynamics<S>>,
+    set: &TrackDynamicsSet,
+    source: Option<Option<S>>,
     bus: bool,
     dir: &Path,
-) -> Result<TrackDynamics> {
-    let d = apply(old.cloned().unwrap_or_else(first), set, bus, dir)?;
+) -> Result<TrackDynamics<S>> {
+    let d = apply(old.cloned().unwrap_or_else(first), set, source, bus, dir)?;
     checked(&d)?;
     if bus && d.expander.on {
         return Err(Error::invalid("a bus has no Expander/Gate"));
@@ -531,9 +563,9 @@ pub fn checked_source(
     sheet_id: &SheetId,
     target: &str,
     source: Option<&str>,
-) -> Result<()> {
+) -> Result<Option<BusOrTrack>> {
     let Some(source) = source else {
-        return Ok(());
+        return Ok(None);
     };
     if source == target {
         return Err(Error::invalid(format!(
@@ -547,7 +579,7 @@ pub fn checked_source(
         Some(t) if !t.has_sound() => Err(Error::invalid(format!(
             "{source} is not an audio track: it can't be the sidechain source of {target}"
         ))),
-        Some(_) => Ok(()),
+        Some(t) => Ok(Some(BusOrTrack::Track(t.id))),
     }
 }
 
@@ -557,9 +589,9 @@ pub fn checked_bus_source(
     buses: &[Bus],
     target: &str,
     source: Option<&str>,
-) -> Result<()> {
+) -> Result<Option<BusOrTrack>> {
     let Some(source) = source else {
-        return Ok(());
+        return Ok(None);
     };
     if source == target {
         return Err(Error::invalid(format!(
@@ -567,10 +599,10 @@ pub fn checked_bus_source(
         )));
     }
     if Bus::position(buses, source).is_some() {
-        return Ok(());
+        return Ok(Some(BusOrTrack::Bus(source.to_string())));
     }
     match p.track(sheet_id, source) {
-        Some(t) if t.has_sound() => Ok(()),
+        Some(t) if t.has_sound() => Ok(Some(BusOrTrack::Track(t.id))),
         Some(_) => Err(Error::invalid(format!(
             "{source} is not an audio track: it can't be the sidechain source of {target}"
         ))),
@@ -580,50 +612,74 @@ pub fn checked_bus_source(
     }
 }
 
+fn track_source_problem(tracks: &Tracks, target: &str, source: TrackId) -> Result<()> {
+    match tracks.by_id(source) {
+        None => Err(Error::not_found(format!(
+            "the sidechain of {target} reads a track that is gone"
+        ))),
+        Some(t) if !t.has_sound() => Err(Error::invalid(format!(
+            "{} is not an audio track: it can't be the sidechain source of {target}",
+            t.place()
+        ))),
+        Some(_) => Ok(()),
+    }
+}
+
+pub fn checked_track_source(
+    tracks: &Tracks,
+    target: TrackId,
+    source: Option<&BusOrTrack>,
+) -> Result<()> {
+    let name = tracks.place_of(target).unwrap_or_default();
+    match source {
+        None => Ok(()),
+        Some(BusOrTrack::Track(s)) if *s == target => Err(Error::invalid(format!(
+            "{name} can't be the sidechain source of itself"
+        ))),
+        Some(BusOrTrack::Track(s)) => track_source_problem(tracks, &name, *s),
+        Some(BusOrTrack::Bus(b)) => Err(Error::not_found(format!(
+            "no track {b} for the sidechain of {name}"
+        ))),
+    }
+}
+
+pub fn checked_bus_strip(
+    tracks: &Tracks,
+    buses: &[Bus],
+    target: &str,
+    source: Option<&BusOrTrack>,
+) -> Result<()> {
+    match source {
+        None => Ok(()),
+        Some(BusOrTrack::Bus(b)) if b == target => Err(Error::invalid(format!(
+            "{target} can't be the sidechain source of itself"
+        ))),
+        Some(BusOrTrack::Bus(b)) if Bus::position(buses, b).is_some() => Ok(()),
+        Some(BusOrTrack::Bus(b)) => Err(Error::not_found(format!(
+            "no track or bus {b} for the sidechain of {target}"
+        ))),
+        Some(BusOrTrack::Track(s)) => track_source_problem(tracks, target, *s),
+    }
+}
+
 fn dropped(c: &mut Sidechain) {
     c.source = None;
     c.on = false;
 }
 
-pub fn renamed(p: &mut Project, sheet_id: &SheetId, names: &HashMap<String, String>) {
-    for t in p.tracks_mut(sheet_id).heads_mut() {
-        if let Some(c) = t.dynamics.as_mut().map(|d| &mut d.sidechain)
-            && let Some(source) = &c.source
-        {
-            match names.get(source) {
-                Some(now) => c.source = Some(now.clone()),
-                None => dropped(c),
-            }
-        }
-    }
-    if let Some(buses) = p.timeline_of_mut(sheet_id).and_then(|t| t.buses.as_mut()) {
-        for b in buses.iter_mut() {
-            if let Some(c) = b.dynamics.as_mut().map(|d| &mut d.sidechain)
-                && let Some(source) = &c.source
-                && Bus::number_of(source).is_none()
-            {
-                match names.get(source) {
-                    Some(now) => c.source = Some(now.clone()),
-                    None => dropped(c),
-                }
-            }
-        }
-    }
-}
-
 pub fn tidy(p: &mut Project, sheet_id: &SheetId) {
-    let sounds: Vec<String> = p
+    let sounds: Vec<TrackId> = p
         .tracks(sheet_id)
         .iter()
         .filter(|t| t.has_sound())
-        .map(|t| t.id.clone())
+        .map(|t| t.id)
         .collect();
     for t in p.tracks_mut(sheet_id).heads_mut() {
-        let id = t.id.clone();
+        let id = BusOrTrack::Track(t.id);
         if let Some(c) = t.dynamics.as_mut().map(|d| &mut d.sidechain)
             && c.source
                 .as_ref()
-                .is_some_and(|s| *s == id || !sounds.contains(s))
+                .is_some_and(|s| *s == id || !s.track().is_some_and(|s| sounds.contains(&s)))
         {
             dropped(c);
         }
@@ -632,10 +688,12 @@ pub fn tidy(p: &mut Project, sheet_id: &SheetId) {
         let bus_ids: Vec<String> = buses.iter().map(Bus::id).collect();
         for b in buses.iter_mut() {
             let id = b.id();
+            let kept = |s: &BusOrTrack| match s {
+                BusOrTrack::Bus(s) => *s != id && bus_ids.contains(s),
+                BusOrTrack::Track(s) => sounds.contains(s),
+            };
             if let Some(c) = b.dynamics.as_mut().map(|d| &mut d.sidechain)
-                && c.source
-                    .as_ref()
-                    .is_some_and(|s| *s == id || (!sounds.contains(s) && !bus_ids.contains(s)))
+                && c.source.as_ref().is_some_and(|s| !kept(s))
             {
                 dropped(c);
             }
@@ -643,18 +701,18 @@ pub fn tidy(p: &mut Project, sheet_id: &SheetId) {
     }
 }
 
-pub fn problem(d: &TrackDynamics) -> Option<String> {
+pub fn problem<S>(d: &TrackDynamics<S>) -> Option<String> {
     checked(d).err().map(|e| e.message)
 }
 
-pub fn bus_problem(d: &TrackDynamics) -> Option<String> {
+pub fn bus_problem<S>(d: &TrackDynamics<S>) -> Option<String> {
     if d.expander.on {
         return Some("a bus has no Expander/Gate".into());
     }
     problem(d)
 }
 
-impl TrackDynamics {
+impl<S> TrackDynamics<S> {
     pub fn heard(&self) -> bool {
         self.on
             && (self.expander.on || self.compressor.on || self.limiter.on || self.makeup_db != 0.0)
@@ -688,7 +746,7 @@ fn expanded_db(e: &Expander, level_db: f64) -> f64 {
     (expansion(e) * (level_db - e.threshold_db)).clamp(-e.range_db, 0.0)
 }
 
-pub fn steady_db_kind(d: &TrackDynamics, level_db: f64, bus: bool) -> f64 {
+pub fn steady_db_kind<S>(d: &TrackDynamics<S>, level_db: f64, bus: bool) -> f64 {
     let mut level = level_db;
     if !bus && d.expander.on {
         level += expanded_db(&d.expander, level);
@@ -912,15 +970,15 @@ pub struct Dynamics {
 }
 
 impl Dynamics {
-    pub fn track(d: &TrackDynamics, rate: u32, channels: u16) -> Self {
+    pub fn track<S>(d: &TrackDynamics<S>, rate: u32, channels: u16) -> Self {
         Self::built(d, rate, channels, false)
     }
 
-    pub fn bus(d: &TrackDynamics, rate: u32, channels: u16) -> Self {
+    pub fn bus<S>(d: &TrackDynamics<S>, rate: u32, channels: u16) -> Self {
         Self::built(d, rate, channels, true)
     }
 
-    fn built(d: &TrackDynamics, rate: u32, channels: u16, bus: bool) -> Self {
+    fn built<S>(d: &TrackDynamics<S>, rate: u32, channels: u16, bus: bool) -> Self {
         let rate = f64::from(rate);
         let stages = [
             (!bus && d.expander.on).then(|| Stage::expander(&d.expander, rate)),
@@ -1012,7 +1070,7 @@ mod tests {
     #[test]
     fn user_preset_saves_lists_loads_and_deletes_without_changing_sidechain() {
         let dir = tempfile::tempdir().unwrap();
-        let mut src = first();
+        let mut src = first::<String>();
         src.compressor.on = true;
         src.compressor.threshold_db = -24.0;
         src.compressor.ratio = 4.0;
@@ -1026,7 +1084,7 @@ mod tests {
         assert_eq!(saved.name, "Voice Punch");
         assert!(path.exists());
         assert_eq!(list_user_presets(dir.path()).len(), 1);
-        let existing = TrackDynamics {
+        let existing: TrackDynamics<String> = TrackDynamics {
             sidechain: Sidechain {
                 on: true,
                 source: Some("A3".into()),
@@ -1039,6 +1097,7 @@ mod tests {
                 user_preset: Some("Voice Punch".into()),
                 ..Default::default()
             },
+            None,
             false,
             dir.path(),
         )
@@ -1053,14 +1112,15 @@ mod tests {
     #[test]
     fn builtin_preset_cannot_be_overwritten_or_deleted() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(save_user_preset(dir.path(), "Dialog - Basic", &first(), true, false).is_err());
+        let d = first::<String>();
+        assert!(save_user_preset(dir.path(), "Dialog - Basic", &d, true, false).is_err());
         assert!(delete_user_preset(dir.path(), "Dialog - Basic", false).is_err());
     }
 
     #[test]
     fn loading_preset_on_bus_forces_expander_off_and_keeps_sidechain() {
         let dir = tempfile::tempdir().unwrap();
-        let existing = TrackDynamics {
+        let existing: TrackDynamics<String> = TrackDynamics {
             sidechain: Sidechain {
                 on: true,
                 source: Some("A1".into()),
@@ -1073,6 +1133,7 @@ mod tests {
                 preset: Some(DynamicsPreset::DialogLevelerExpander),
                 ..Default::default()
             },
+            None,
             true,
             dir.path(),
         )
@@ -1096,7 +1157,7 @@ mod tests {
 
     #[test]
     fn stereo_bus_sidechain_keys_off_left_channel_only() {
-        let mut d = first();
+        let mut d: TrackDynamics = first();
         d.compressor.on = true;
         d.compressor.threshold_db = -30.0;
         d.compressor.ratio = 4.0;
@@ -1125,7 +1186,7 @@ mod tests {
     fn user_preset_exists_matches_saved_case_insensitively_and_excludes_builtins() {
         let dir = tempfile::tempdir().unwrap();
         assert!(!user_preset_exists(dir.path(), "Voice Punch"));
-        save_user_preset(dir.path(), "Voice Punch", &first(), false, false).unwrap();
+        save_user_preset(dir.path(), "Voice Punch", &first::<String>(), false, false).unwrap();
         assert!(user_preset_exists(dir.path(), "voice punch"));
         assert!(!user_preset_exists(dir.path(), "Dialog - Basic"));
     }
@@ -1143,6 +1204,7 @@ mod tests {
                 }),
                 ..Default::default()
             },
+            None,
         )
         .unwrap();
         let mut proc = Dynamics::track(&d, 48_000, 2);

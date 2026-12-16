@@ -2226,7 +2226,7 @@ impl Workspace {
             && let Some(track) = self.project().and_then(|p| {
                 let id = *self.snap.selection.clips.first()?;
                 p.find_clip(sheet_id, id)
-                    .map(|(t, _)| p.tracks(sheet_id).at(t).id.clone())
+                    .map(|(t, _)| p.tracks(sheet_id).at(t).place())
             })
         {
             self.toggle_duck(sheet_id, &track);

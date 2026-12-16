@@ -2,19 +2,19 @@ use crate::automation::{Automation, Param, Point};
 use crate::error::{Error, Result};
 use crate::fader::{FADER_TRAVEL, fader_db, fader_px};
 use crate::model::SheetId;
-use crate::model::{Clip, Head, Project, TrackView, Vca};
+use crate::model::{Clip, Project, TrackView, Vca};
 
 const VCA_PARAMS: [Param; 2] = [Param::Fader, Param::Mute];
 
 #[derive(Debug, Clone, Copy)]
 pub enum Strip<'a> {
-    Track(&'a Head),
+    Track(TrackView<'a>),
     Vca(&'a Vca),
 }
 
 impl<'a> From<TrackView<'a>> for Strip<'a> {
     fn from(t: TrackView<'a>) -> Self {
-        Self::Track(t.head)
+        Self::Track(t)
     }
 }
 
@@ -31,14 +31,14 @@ impl<'a> Strip<'a> {
 
     pub fn id(self) -> String {
         match self {
-            Self::Track(t) => t.id.clone(),
+            Self::Track(t) => t.place(),
             Self::Vca(v) => v.id(),
         }
     }
 
     pub fn automation(self) -> &'a Automation {
         match self {
-            Self::Track(t) => &t.automation,
+            Self::Track(t) => &t.head.automation,
             Self::Vca(v) => &v.automation,
         }
     }

@@ -1334,7 +1334,8 @@ mod tests {
         let mut p = Project::new(Settings::default());
         let tl = p.new_timeline("T1".into(), String::new());
         p.add_timeline(tl);
-        let mut a1 = Track::new("A1", TrackKind::Audio);
+        let id = p.tracks_mut(&p.open_sheet()).new_id();
+        let mut a1 = Track::new(id, TrackKind::Audio);
         a1.automation.points_mut(Param::Fader).push(Point {
             frame: 10,
             value: -3.0,

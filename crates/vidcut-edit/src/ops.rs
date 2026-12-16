@@ -86,8 +86,8 @@ use vidcut_project::lookup::{
 };
 use vidcut_project::model::{
     AlphaMode, Clip, ClipAudio, ClipId, ClipSource, ColorSpace, Edge, Generator, MAIN, MarkPart,
-    Marker, MarkerId, Media, MediaId, Project, Speed, Subclip, TrackClip, TrackFormat, TrackKind,
-    TrackMut, TrackView, Tracks, block_clip,
+    Marker, MarkerId, Media, MediaId, Project, Speed, Subclip, TrackClip, TrackFormat, TrackId,
+    TrackKind, TrackMut, TrackView, Tracks, block_clip,
 };
 use vidcut_project::renumber::{Moved, Stretched};
 
@@ -431,13 +431,13 @@ fn home(p: &mut Project, sheet_id: &SheetId, clips: &mut [Clip], src: &Source) -
             if clip.is_adjustment() {
                 return Err(Error::invalid(format!(
                     "an adjustment clip goes on a video track, not {}",
-                    p.tracks(sheet_id).at(ti).id
+                    p.tracks(sheet_id).at(ti).place()
                 )));
             }
             if clip.generator().is_some() {
                 return Err(Error::invalid(format!(
                     "a generator goes on a video track, not {}",
-                    p.tracks(sheet_id).at(ti).id
+                    p.tracks(sheet_id).at(ti).place()
                 )));
             }
             let (what, sound) = match p.clip_played(clip) {
@@ -454,7 +454,7 @@ fn home(p: &mut Project, sheet_id: &SheetId, clips: &mut [Clip], src: &Source) -
             if !sound {
                 return Err(Error::invalid(format!(
                     "{what} has no audio for audio track {}",
-                    p.tracks(sheet_id).at(ti).id
+                    p.tracks(sheet_id).at(ti).place()
                 )));
             }
             clip.video = false;
@@ -523,7 +523,7 @@ fn put(
 ) -> Result<Vec<ClipId>> {
     if src.decompose {
         let mut at = start;
-        let id = p.tracks(sheet_id).at(ti).id.clone();
+        let id = p.tracks(sheet_id).at(ti).place();
         let blocks = clips
             .into_iter()
             .map(|mut clip| {
@@ -614,7 +614,7 @@ pub fn ensure_track(p: &mut Project, sheet_id: &SheetId, id: &str) -> Result<usi
 }
 
 fn is_main(p: &Project, sheet_id: &SheetId, ti: usize) -> bool {
-    p.tracks(sheet_id).at(ti).id == MAIN
+    p.tracks(sheet_id).at(ti).place() == MAIN
 }
 
 fn above_main_row(p: &mut Project, sheet_id: &SheetId) -> usize {
@@ -711,10 +711,10 @@ pub fn insert_across(
     let mut clips = make_clips(p, srcs)?;
     let ti = home(p, sheet_id, &mut clips, &srcs[0])?;
     let mut probe = p.clone();
-    let takes: Vec<String> = put(&mut probe, sheet_id, ti, clips.clone(), at, &srcs[0])?
+    let takes: Vec<TrackId> = put(&mut probe, sheet_id, ti, clips.clone(), at, &srcs[0])?
         .iter()
         .filter_map(|&id| probe.find_clip(sheet_id, id))
-        .map(|(t, _)| probe.tracks(sheet_id).at(t).id.clone())
+        .map(|(t, _)| probe.tracks(sheet_id).at(t).id)
         .collect();
     open_all(p, sheet_id, at, block_len(&clips), |t| {
         takes.contains(&t.id) || t.sync_lock || t.auto_select
@@ -849,7 +849,7 @@ fn fill_range(t: TrackView<'_>, at: i64) -> Result<(i64, i64)> {
     a.zip(b).ok_or_else(|| {
         Error::invalid(format!(
             "no clip or gap on {} under the playhead to fill",
-            t.id
+            t.place()
         ))
     })
 }
@@ -934,7 +934,10 @@ pub fn ripple_overwrite_block(
         _ => {
             let t = &p.tracks(sheet_id).at(ti);
             let ci = t.clip_at(at).ok_or_else(|| {
-                Error::invalid(format!("no clip on {} under the playhead to replace", t.id))
+                Error::invalid(format!(
+                    "no clip on {} under the playhead to replace",
+                    t.place()
+                ))
             })?;
             (t.clips[ci].start, t.clips[ci].end())
         }
@@ -1001,7 +1004,7 @@ pub fn place_on_top_block(
         new_sound_track(p, sheet_id, &clips[0])
     };
     unlocked(p, sheet_id, ti)?;
-    let track = p.tracks(sheet_id).at(ti).id.clone();
+    let track = p.tracks(sheet_id).at(ti).place();
     Ok((put_over(p, sheet_id, ti, clips, start, &srcs[0])?, track))
 }
 
@@ -1260,8 +1263,8 @@ pub fn delete(
     }
     let spans = merged(spans);
     let homes: BTreeSet<usize> = on.iter().map(|&(ti, _)| ti).collect();
-    let homes: Vec<String> = (homes.into_iter())
-        .map(|ti| p.tracks(sheet_id).at(ti).id.clone())
+    let homes: Vec<TrackId> = (homes.into_iter())
+        .map(|ti| p.tracks(sheet_id).at(ti).id)
         .collect();
     take_out(p, sheet_id, &spans, true, |t| {
         homes.contains(&t.id) || t.sync_lock || t.auto_select
@@ -1585,7 +1588,7 @@ pub fn slide(
                 check_source(p, &c)?;
             }
         }
-        next.push((ti, t.id.clone(), c));
+        next.push((ti, t.id, c));
     }
     take_clips(p, sheet_id, next.iter().map(|(ti, _, c)| (*ti, c.id)));
     if attached && !went.is_empty() {
@@ -1596,14 +1599,14 @@ pub fn slide(
         });
     }
     for (_, track, c) in next {
-        linked::put(p, sheet_id, &track, c);
+        linked::put(p, sheet_id, track, c);
     }
     for mut part in taken {
         for how in &slid[&part.lead] {
             how.by(&mut part.clip, by);
         }
         check_source(p, &part.clip)?;
-        linked::put(p, sheet_id, &part.track, part.clip);
+        linked::put(p, sheet_id, part.track, part.clip);
     }
     Ok(())
 }
@@ -1761,19 +1764,20 @@ fn delete_spans(
     if let Some((a, b)) = spans.iter().find(|(a, b)| a >= b) {
         return Err(Error::usage(format!("empty range {a}..{b}")));
     }
-    if let Some(id) = track {
-        let ti = p
-            .tracks(sheet_id)
-            .iter()
-            .position(|t| t.id == id)
-            .ok_or_else(|| Error::not_found(format!("there is no {id}")))?;
+    let named = track
+        .map(|id| {
+            (p.tracks(sheet_id).id_at_place(id))
+                .ok_or_else(|| Error::not_found(format!("there is no {id}")))
+        })
+        .transpose()?;
+    if let Some(ti) = named.and_then(|id| p.tracks(sheet_id).index_of(id)) {
         unlocked(p, sheet_id, ti)?;
     }
     if p.tracks(sheet_id).iter().all(|t| t.locked) {
         unlocked(p, sheet_id, main_index(p, sheet_id))?;
     }
     take_out(p, sheet_id, spans, ripple, |t| {
-        let home = track == Some(t.id.as_str());
+        let home = named == Some(t.id);
         if auto_select {
             home || t.auto_select || (ripple && t.sync_lock)
         } else if across && ripple {
@@ -1926,13 +1930,13 @@ fn fits_track(p: &Project, sheet_id: &SheetId, ti: usize, c: &Clip) -> Result<()
     if t.kind == TrackKind::Audio && c.video {
         return Err(Error::invalid(format!(
             "{} is an audio track: only audio clips go there",
-            t.id
+            t.place()
         )));
     }
     if t.kind == TrackKind::Video && c.is_sound_block() {
         return Err(Error::invalid(format!(
             "{} is a video track: the sound of a block goes on audio tracks",
-            t.id
+            t.place()
         )));
     }
     Ok(())
@@ -1962,12 +1966,12 @@ fn shifted(
     sheet_id: &SheetId,
     id: ClipId,
     shift: Option<isize>,
-) -> Option<String> {
+) -> Option<TrackId> {
     let (ti, _) = p.find_clip(sheet_id, id)?;
     let kind = p.tracks(sheet_id).at(ti).kind;
     let at = p.tracks_of(sheet_id, kind).iter().position(|&t| t == ti)? as isize;
     let to = tracks::nth(p, sheet_id, kind, usize::try_from(at + shift?).unwrap_or(0));
-    Some(p.tracks(sheet_id).at(to).id.clone())
+    Some(p.tracks(sheet_id).at(to).id)
 }
 
 fn onto_main(p: &Project, sheet_id: &SheetId, track: Option<&str>, leads: &[ClipId]) -> bool {
@@ -2009,6 +2013,7 @@ pub fn move_clips(
         Some(&l) => shifted(p, sheet_id, l, shift),
         None => None,
     };
+    let lead_track = lead_track.and_then(|id| p.tracks(sheet_id).place_of(id));
     if mode == MoveMode::Insert && onto_main(p, sheet_id, lead_track.as_deref(), &parts.leads) {
         linked::split_main(p, sheet_id, to, &parts.leads);
     }
@@ -2021,10 +2026,7 @@ pub fn move_clips(
             continue;
         }
         let target = shifted(p, sheet_id, id, shift);
-        if locked(
-            p,
-            target.as_deref().and_then(|t| p.track_index(sheet_id, t)),
-        ) {
+        if locked(p, target.and_then(|t| p.tracks(sheet_id).index_of(t))) {
             continue;
         }
         rest.push((id, lead));
@@ -2082,7 +2084,7 @@ pub fn move_clips(
         if let (Some(l), Some(was)) = (p.clip(sheet_id, part.lead), from.get(&part.lead)) {
             c.start += l.start - was;
         }
-        linked::put(p, sheet_id, target.as_deref().unwrap_or(&part.track), c);
+        linked::put(p, sheet_id, target.unwrap_or(part.track), c);
     }
     Ok(())
 }
@@ -2363,7 +2365,7 @@ pub fn move_replace(p: &mut Project, sheet_id: &SheetId, id: ClipId, onto: ClipI
     for part in taken.into_iter().filter(|part| part.lead == id) {
         let mut c = part.clip;
         c.start += by;
-        linked::put(p, sheet_id, &part.track, c);
+        linked::put(p, sheet_id, part.track, c);
     }
     Ok(())
 }
@@ -2396,7 +2398,7 @@ fn trim_group(
     let was = p.tracks(sheet_id).at(ti).clips[ci].start;
     let ripples = ripples(p, sheet_id, ti, was, ripple);
     let taken = linked::take(p, sheet_id, &tied)?;
-    let rest = (taken.iter()).map(|part| (part.track.clone(), part.clip.start, part.clip.end()));
+    let rest = (taken.iter()).map(|part| (part.track, part.clip.start, part.clip.end()));
     trim_one(
         p,
         sheet_id,
@@ -2425,7 +2427,7 @@ fn trim_group(
             }
         }
         check_source(p, &c)?;
-        linked::put(p, sheet_id, &part.track, c);
+        linked::put(p, sheet_id, part.track, c);
     }
     fit_in(p, sheet_id, fitted);
     Ok(())
@@ -2438,7 +2440,7 @@ fn trim_one(
     edge: Edge,
     delta: i64,
     ripple: Option<bool>,
-    rest: &[(String, i64, i64)],
+    rest: &[(TrackId, i64, i64)],
 ) -> Result<()> {
     let (ti, ci) = locate(p, sheet_id, id)?;
     let main = ti == main_index(p, sheet_id);
@@ -2485,7 +2487,7 @@ fn trim_one(
     if ripple && !main {
         let mut edits: BTreeMap<_, Vec<_>> = BTreeMap::new();
         let rest = (rest.iter())
-            .filter_map(|(track, a, b)| Some((p.track_index(sheet_id, track)?, *a, *b)));
+            .filter_map(|&(track, a, b)| Some((p.tracks(sheet_id).index_of(track)?, a, b)));
         for (ti, start, end) in rest.chain([(ti, c.start, old_end)]).collect::<Vec<_>>() {
             let at = if edge == Edge::Head { start } else { end };
             layers::spanning(p, sheet_id, ti, at, end, by)?;
@@ -2536,12 +2538,12 @@ fn ripple_across(
     sheet_id: &SheetId,
     edges: &[(ClipId, Edge)],
     by: i64,
-    cut: &[String],
+    cut: &[TrackId],
 ) -> Result<()> {
     if by == 0 {
         return Ok(());
     }
-    let mut taken: Vec<(String, Clip, Edge)> = Vec::new();
+    let mut taken: Vec<(TrackId, Clip, Edge)> = Vec::new();
     let mut seen = HashSet::new();
     for &(id, edge) in edges {
         if !seen.insert(id) {
@@ -2552,7 +2554,7 @@ fn ripple_across(
         let (ti, ci) = locate(p, sheet_id, lead)?;
         let c = p.tracks_mut(sheet_id).clips_mut(ti).remove(ci);
         seen.insert(lead);
-        taken.push((p.tracks(sheet_id).at(ti).id.clone(), c, edge));
+        taken.push((p.tracks(sheet_id).at(ti).id, c, edge));
         for t in linked::take(p, sheet_id, &parts.rest)? {
             seen.insert(t.clip.id);
             taken.push((t.track, t.clip, edge));
@@ -2621,7 +2623,7 @@ fn ripple_across(
         }
         x.start = start;
         check_source(p, &x)?;
-        linked::put(p, sheet_id, &track, x);
+        linked::put(p, sheet_id, track, x);
     }
     Ok(())
 }
@@ -2694,7 +2696,7 @@ fn roll_next_to_gap(
     for mut part in linked::take(p, sheet_id, &parts)? {
         moved(&mut part.clip);
         check_source(p, &part.clip)?;
-        linked::put(p, sheet_id, &part.track, part.clip);
+        linked::put(p, sheet_id, part.track, part.clip);
     }
     Ok(())
 }
@@ -2735,7 +2737,7 @@ fn roll_with(
             part.clip.move_head(delta);
         }
         check_source(p, &part.clip)?;
-        linked::put(p, sheet_id, &part.track, part.clip);
+        linked::put(p, sheet_id, part.track, part.clip);
     }
     Ok(())
 }
@@ -2912,7 +2914,7 @@ pub fn trim_to_across(
         let (group, rest): (Vec<_>, Vec<_>) = moves.into_iter().partition(|m| m.1 == frame);
         let mut cut = Vec::with_capacity(rest.len());
         for (.., id, delta) in rest {
-            cut.push(p.tracks(sheet_id).at(locate(p, sheet_id, id)?.0).id.clone());
+            cut.push(p.tracks(sheet_id).at(locate(p, sheet_id, id)?.0).id);
             if delta != 0 {
                 trim(p, sheet_id, id, edge, delta, Some(false))?;
             }
@@ -2954,11 +2956,11 @@ pub fn ripple_gap(
     edge: Edge,
     by: i64,
 ) -> Result<()> {
-    let ti = (p.tracks(sheet_id).iter())
-        .position(|t| t.id == track)
+    let ti = (p.tracks(sheet_id).index_at_place(track))
         .ok_or_else(|| Error::not_found(format!("there is no {track}")))?;
     unlocked(p, sheet_id, ti)?;
     let t = &p.tracks(sheet_id).at(ti);
+    let home = t.id;
     let inside = t.clip_at(at).is_some();
     let (a, next) = gap_around(*t, at);
     let (Some(b), false) = (next, inside) else {
@@ -2971,7 +2973,7 @@ pub fn ripple_gap(
     if b - a + grow < 0 {
         return Err(Error::invalid(format!("the gap is {} frames long", b - a)));
     }
-    let joins = |t: TrackView<'_>| t.id == track || t.sync_lock;
+    let joins = |t: TrackView<'_>| t.id == home || t.sync_lock;
     match (grow < 0, edge) {
         _ if grow == 0 => {}
         (true, Edge::Head) => {
@@ -4483,7 +4485,7 @@ pub fn copy_range_on(
                 .iter()
                 .filter(|c| a <= c.start && c.end() <= b)
                 .map(|c| TrackClip {
-                    track: t.id.clone(),
+                    track: t.place(),
                     clip: c.clone(),
                     automation: lookup::automation::of_clip(*t, c),
                 }),
@@ -4528,7 +4530,7 @@ pub fn copy_ranges_on(
                         .any(|r| r.start <= c.start && c.end() <= r.end)
                 })
                 .map(|c| TrackClip {
-                    track: t.id.clone(),
+                    track: t.place(),
                     clip: c.clone(),
                     automation: lookup::automation::of_clip(*t, c),
                 }),
@@ -4595,7 +4597,7 @@ pub fn auto_select_tracks(p: &Project, sheet_id: &SheetId, clips: &mut [TrackCli
         if all.iter().all(|&ti| p.tracks(sheet_id).at(ti).auto_select) {
             continue;
         }
-        let mark = tracks::prefix(kind);
+        let mark = kind.letter();
         let number = |id: &str| id.strip_prefix(mark).and_then(|n| n.parse::<usize>().ok());
         let Some(low) = clips.iter().filter_map(|c| number(&c.track)).min() else {
             continue;
@@ -4630,7 +4632,7 @@ pub fn paste_across(
     }
     let takes: Vec<&str> = clips.iter().map(|c| c.track.as_str()).collect();
     open_all(p, sheet_id, at, end - first, |t| {
-        takes.contains(&t.id.as_str()) || t.sync_lock || t.auto_select
+        takes.contains(&t.place().as_str()) || t.sync_lock || t.auto_select
     });
     paste(p, sheet_id, clips, at)
 }
@@ -4716,7 +4718,7 @@ pub fn paste(
         if (!clip.video && clip.audio.is_none() && !sound_block) || (sound_block && on_video) {
             return Err(Error::invalid(format!(
                 "pasted clip has nothing for track {}",
-                p.tracks(sheet_id).at(ti).id
+                p.tracks(sheet_id).at(ti).place()
             )));
         }
         clear_range(p, sheet_id, ti, start, start + clip.duration);

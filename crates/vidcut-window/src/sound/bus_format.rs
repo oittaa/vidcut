@@ -106,7 +106,7 @@ fn select_bus_row(
 }
 
 fn bus_in_use(p: &Project, sheet_id: &SheetId, id: &str) -> bool {
-    if p.timeline().and_then(|t| t.monitor.as_deref()) == Some(id) {
+    if p.timeline().and_then(|t| t.monitor.as_ref()?.bus()) == Some(id) {
         return true;
     }
     if p.compound_path.is_empty()
@@ -118,7 +118,7 @@ fn bus_in_use(p: &Project, sheet_id: &SheetId, id: &str) -> bool {
                     || t.sends.iter().any(|s| s.targets(id))
                     || t.dynamics
                         .as_ref()
-                        .and_then(|d| d.sidechain.source.as_deref())
+                        .and_then(|d| d.sidechain.source.as_ref()?.bus())
                         == Some(id)
             })
     {
@@ -130,7 +130,7 @@ fn bus_in_use(p: &Project, sheet_id: &SheetId, id: &str) -> bool {
                 || b.sends.iter().any(|s| s.targets(id))
                 || b.dynamics
                     .as_ref()
-                    .and_then(|d| d.sidechain.source.as_deref())
+                    .and_then(|d| d.sidechain.source.as_ref()?.bus())
                     == Some(id))
     })
 }
@@ -225,13 +225,14 @@ impl Workspace {
             Vec::new()
         };
         let now_bus = p.monitor();
+        let mon_track = mon_track.and_then(|id| p.tracks(sheet_id).by_id(id));
         let current_id = mon_track
-            .map(str::to_string)
+            .map(|t| t.place())
             .unwrap_or_else(|| buses.get(now_bus).map(Bus::id).unwrap_or_default());
-        let label = match mon_track.and_then(|id| p.track(sheet_id, id)) {
+        let label = match mon_track {
             Some(t) => match &t.name {
-                Some(n) if !n.is_empty() => format!("{} {n}", t.id),
-                _ => t.id.clone(),
+                Some(n) if !n.is_empty() => format!("{} {n}", t.place()),
+                _ => t.place(),
             },
             None => buses
                 .get(now_bus)
@@ -257,17 +258,17 @@ impl Workspace {
             if !tracks.is_empty() {
                 ui.separator();
                 for t in &tracks {
-                    let tick = if current_id == t.id {
+                    let tick = if current_id == t.place() {
                         egui_phosphor::regular::CHECK
                     } else {
                         "   "
                     };
                     let title = match &t.name {
-                        Some(n) if !n.is_empty() => format!("{} {n}", t.id),
-                        _ => t.id.clone(),
+                        Some(n) if !n.is_empty() => format!("{} {n}", t.place()),
+                        _ => t.place(),
                     };
                     if ui.button(format!("{tick}  {title}")).clicked() {
-                        to = Some(t.id.clone());
+                        to = Some(t.place());
                         ui.close();
                     }
                 }
@@ -546,11 +547,8 @@ mod tests {
         let mut p = Project::new(vidcut_project::model::Settings::default());
         bridge::given(&mut p, json!([{ "method": "timeline.new", "params": {} }]));
         if p.track(&p.open_sheet(), "A1").is_none() {
-            p.tracks_mut(&p.open_sheet())
-                .push(vidcut_project::model::Track::new(
-                    "A1",
-                    vidcut_project::model::TrackKind::Audio,
-                ));
+            let tracks = p.tracks_mut(&p.open_sheet());
+            tracks.add(tracks.len(), vidcut_project::model::TrackKind::Audio);
         }
         bridge::given(
             &mut p,
@@ -580,7 +578,8 @@ mod tests {
         );
         assert!(bus_in_use(&p, &p.open_sheet(), "B3"));
 
-        p.timeline_mut().unwrap().monitor = Some("B4".into());
+        p.timeline_mut().unwrap().monitor =
+            Some(vidcut_project::model::BusOrTrack::Bus("B4".into()));
         assert!(bus_in_use(&p, &p.open_sheet(), "B4"));
     }
 

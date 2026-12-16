@@ -12,8 +12,8 @@ use vidcut_project::dirs::{absolute_elsewhere, is_drive, windows_absolute};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
     Clip, ClipFilter, ClipId, Compound, Draft, Files, ImageSequence, Kept, Keyframe, Marker, Media,
-    MediaPool, Played, Project, Section, Settings, Sheet, Speed, Timeline, TimelineSettings, Title,
-    Track, TrackKind, TrackView, Tracks, Vca,
+    MediaPool, NamedTrack, Played, Project, Section, Settings, Sheet, Speed, Timeline,
+    TimelineSettings, Title, TrackId, TrackKind, TrackView, Tracks, Vca,
 };
 use vidcut_project::otio_json::{
     EDITOR, MULTICAM, TIMELINE_CLIP, VIDCUT, angle_of, clean_stack, gap, is_multicam, range, rt,
@@ -980,9 +980,9 @@ fn tracks_of(
         links: ties(p, sheet_id, a, b),
     };
     let (mut video_tracks, mut audio_tracks) = (Vec::new(), Vec::new());
-    let mut layered: HashMap<&str, Vec<Value>> = HashMap::new();
-    let over: Vec<(&str, Tracks)> = (whole.tracks(sheet_id).iter())
-        .map(|t| (t.head.id.as_str(), vidcut_project::layers::rows(t)))
+    let mut layered: HashMap<TrackId, Vec<Value>> = HashMap::new();
+    let over: Vec<(TrackId, Tracks)> = (whole.tracks(sheet_id).iter())
+        .map(|t| (t.id, vidcut_project::layers::rows(t)))
         .collect();
     let mut row = |t: TrackView<'_>| -> Result<Vec<Value>> {
         let edits = vidcut_project::transitions::Edits::of(t);
@@ -1009,17 +1009,18 @@ fn tracks_of(
     for (id, rows) in &over {
         for t in rows.iter() {
             let made = otio_track("", TrackKind::Audio, row(t)?, true, json!({}));
-            layered.entry(id).or_default().push(made);
+            layered.entry(*id).or_default().push(made);
         }
     }
-    for t in p.tracks(sheet_id) {
+    for (i, t) in p.tracks(sheet_id).iter().enumerate() {
         let mut own = t.bare();
         own.transitions.clear();
         if span.is_some() {
             own.automation = own.automation.cut((a, b));
         }
+        let own = p.tracks(sheet_id).write_head(i, own);
         let mut meta = with(json!({}), [("track", json!(own))]);
-        if let Some(rows) = layered.remove(t.head.id.as_str()) {
+        if let Some(rows) = layered.remove(&t.id) {
             meta["layers"] = Value::Array(rows);
         }
         let (into, kind, on) = match t.kind {
@@ -1322,12 +1323,12 @@ pub struct ImportedTransition {
     pub otio: Value,
 }
 
-fn track_head(otio: &Value, id: &str, kind: TrackKind, warnings: &mut Vec<String>) -> Track {
+fn track_head(otio: &Value, id: &str, kind: TrackKind, warnings: &mut Vec<String>) -> NamedTrack {
     let editor = &otio["metadata"][EDITOR];
     let enabled = otio["enabled"].as_bool().unwrap_or(true);
     let shown = otio["name"].as_str().filter(|n| !default_track_name(n));
     let own = otio["metadata"][VIDCUT].get("track").and_then(|v| {
-        let read = Track::deserialize(v);
+        let read = NamedTrack::deserialize(v);
         if let Err(e) = &read {
             warn(
                 warnings,
@@ -1337,7 +1338,7 @@ fn track_head(otio: &Value, id: &str, kind: TrackKind, warnings: &mut Vec<String
         read.ok().filter(|t| t.kind == kind)
     });
     let mut t = own.unwrap_or_else(|| {
-        let mut t = Track::new(id, kind);
+        let mut t = NamedTrack::new(id.to_string(), kind);
         t.locked = editor["Locked"].as_bool().unwrap_or(false);
         t.name = shown.map(str::to_string);
         if kind == TrackKind::Audio {
@@ -1375,7 +1376,7 @@ pub struct Imported {
     pub start_tc: i64,
     pub clips: Vec<ImportedClip>,
     pub transitions: Vec<ImportedTransition>,
-    pub tracks: Vec<Track>,
+    pub tracks: Vec<NamedTrack>,
     pub markers: Vec<NewMarker>,
     pub own: bool,
     pub(crate) has_audio_tracks: bool,
@@ -1915,7 +1916,7 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
 
     let mut clips: Vec<ImportedClip> = Vec::new();
     let mut found = Vec::new();
-    let mut heads: Vec<Track> = Vec::new();
+    let mut heads: Vec<NamedTrack> = Vec::new();
     for (kind, named, short) in [
         (TrackKind::Video, "Video", "V"),
         (TrackKind::Audio, "Audio", "A"),
@@ -2137,14 +2138,14 @@ pub fn unheard(
     use vidcut_project::model::{AudioPlugin, ClipAudio, FIRST_BUS, Insert};
     let (a, b) = span.unwrap_or((0, p.end(sheet_id)));
     let mut notes = Vec::new();
-    let mut isolated: Vec<&dyn std::fmt::Display> = Vec::new();
+    let mut isolated: Vec<String> = Vec::new();
     for t in p.tracks(sheet_id) {
         let track_heard = t.voice_isolation.and_then(|v| v.heard()).is_some()
             && t.clips
                 .iter()
                 .any(|c| c.audio.is_some() && exported(c, a, b));
         if track_heard {
-            isolated.push(&t.head.id);
+            isolated.push(t.place());
         } else {
             isolated.extend(
                 t.clips
@@ -2154,7 +2155,7 @@ pub fn unheard(
                             au.voice_isolation.is_some_and(|v| v.heard().is_some())
                         }) && exported(c, a, b)
                     })
-                    .map(|c| &c.id as &dyn std::fmt::Display),
+                    .map(|c| c.id.to_string()),
             );
         }
     }
@@ -2198,7 +2199,7 @@ pub fn unheard(
     }
     let push_tracks = |notes: &mut Vec<(&'static str, String)>, checks: &[TrackCheck]| {
         for &(code, what, heard) in checks {
-            let named: Vec<&str> = p
+            let named: Vec<String> = p
                 .tracks(sheet_id)
                 .iter()
                 .filter(|t| heard(p, sheet_id, *t))
@@ -2207,7 +2208,7 @@ pub fn unheard(
                         .iter()
                         .any(|c| c.audio.is_some() && exported(c, a, b))
                 })
-                .map(|t| t.head.id.as_str())
+                .map(|t| t.place())
                 .collect();
             if let Some(message) = metadata_note(what, &named) {
                 notes.push((code, message));
@@ -2234,7 +2235,7 @@ pub fn unheard(
                 .iter()
                 .any(|c| c.audio.is_some() && exported(c, a, b))
         })
-        .map(|t| t.id.clone())
+        .map(|t| t.place())
         .collect();
     if has_audio {
         for bus in p.buses().iter() {
@@ -2261,7 +2262,7 @@ pub fn unheard(
                 .iter()
                 .any(|c| c.audio.is_some() && exported(c, a, b))
         })
-        .map(|t| t.id.clone())
+        .map(|t| t.place())
         .collect();
     if has_audio {
         for bus in p.buses().iter() {
@@ -2307,7 +2308,7 @@ pub fn unheard(
                 .iter()
                 .any(|c| c.audio.is_some() && exported(c, a, b))
         })
-        .map(|t| t.id.clone())
+        .map(|t| t.place())
         .collect();
     if has_audio {
         for v in p.vcas() {
@@ -2320,11 +2321,11 @@ pub fn unheard(
     if let Some(message) = metadata_note("The track automation", &auto_refs) {
         notes.push(("track_automation_kept", message));
     }
-    let layered: Vec<&str> = p
+    let layered: Vec<String> = p
         .tracks(sheet_id)
         .iter()
         .filter(|t| t.over().flatten().any(|c| exported(c, a, b)))
-        .map(|t| t.head.id.as_str())
+        .map(|t| t.place())
         .collect();
     if !layered.is_empty() {
         notes.push((
@@ -2355,7 +2356,7 @@ pub fn unheard(
                 .iter()
                 .any(|c| c.audio.is_some() && exported(c, a, b))
         })
-        .map(|t| t.id.clone())
+        .map(|t| t.place())
         .collect();
     if has_audio {
         for bus in p.buses().iter() {

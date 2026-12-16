@@ -9,7 +9,7 @@ use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::lookup;
 use vidcut_project::model::{
     Canvas, Clip, ClipAudio, ClipId, Clips, ColorGroupId, Contents, Copied, CueId, Draft, Edited,
-    Grab, Grade, MarkerId, Media, Project, SharedNode, Timeline, TrackKind, TrackView,
+    Grab, Grade, MarkerId, Media, Project, SharedNode, Timeline, TrackId, TrackKind, TrackView,
     TransitionId,
 };
 use vidcut_project::nesting;
@@ -43,7 +43,7 @@ fn sound_on_video(t: TrackView<'_>, v: &mut Vec<String>) {
         || t.monitor
         || !t.adc;
     if set {
-        v.push(format!("video track {} has a sound setting", t.id));
+        v.push(format!("video track {} has a sound setting", t.place()));
     }
 }
 
@@ -51,7 +51,8 @@ fn sound_of_video(t: TrackView<'_>, c: &Clip, v: &mut Vec<String>) {
     if t.kind == TrackKind::Video && (c.audio.is_some() || !c.video) {
         v.push(format!(
             "{}: a clip on video track {} has sound or no picture",
-            c.id, t.id
+            c.id,
+            t.place()
         ));
     }
 }
@@ -257,13 +258,17 @@ fn sheet(
     for (i, t) in p.tracks(sheet_id).iter().enumerate() {
         for (layer, row) in t.rows().enumerate() {
             if layer > 0 && row.is_empty() {
-                v.push(format!("an empty layer on {}", t.id));
+                v.push(format!("an empty layer on {}", t.place()));
             }
             let mut end: Option<i64> = None;
             for c in &row {
                 names.clip(c, v);
                 if end.is_some_and(|e| c.start < e) {
-                    v.push(format!("{} overlaps the previous clip on {}", c.id, t.id));
+                    v.push(format!(
+                        "{} overlaps the previous clip on {}",
+                        c.id,
+                        t.place()
+                    ));
                 }
                 end = Some(c.end());
                 clip(p, sheet_id, (i, c), None, known, v);
@@ -341,8 +346,8 @@ fn edits_fit(before: &Project, sheet_id: &SheetId, p: &Project) -> bool {
     let Some((_, _, was)) = edited::contents(before).find(|s| s.1 == of) else {
         return false;
     };
-    let places: HashMap<&str, usize> = (p.tracks(sheet_id).iter().enumerate())
-        .map(|(i, t)| (t.head.id.as_str(), i))
+    let places: HashMap<TrackId, usize> = (p.tracks(sheet_id).iter().enumerate())
+        .map(|(i, t)| (t.id, i))
         .collect();
     let edited = p.tracks(sheet_id).edited(was.tracks);
     let names_of = |c: &'_ Clip, id: MarkerId| c.markers.iter().any(|k| k.id == id);
@@ -367,7 +372,7 @@ fn edits_fit(before: &Project, sheet_id: &SheetId, p: &Project) -> bool {
             continue;
         };
         let c = now.clip;
-        let Some((i, row, at)) = places.get(now.track).and_then(|&i| {
+        let Some((i, row, at)) = places.get(&now.track).and_then(|&i| {
             let row = p.tracks(sheet_id).at(i).row(now.layer)?;
             Some((i, row, row.position_of(c)?))
         }) else {
@@ -435,15 +440,16 @@ fn clip(
     if c.is_block() {
         let video = (c.is_generator() && !c.is_offline()) || t.kind == TrackKind::Video;
         if c.video != video {
-            v.push(format!("{}: a block with no place on {}", c.id, t.id));
+            v.push(format!("{}: a block with no place on {}", c.id, t.place()));
         }
         if c.title().is_some() && t.kind != TrackKind::Video {
-            v.push(format!("{}: a title on audio track {}", c.id, t.id));
+            v.push(format!("{}: a title on audio track {}", c.id, t.place()));
         }
         if c.is_adjustment() && t.kind != TrackKind::Video {
             v.push(format!(
                 "{}: an adjustment clip on audio track {}",
-                c.id, t.id
+                c.id,
+                t.place()
             ));
         }
         let (lo, hi) = c.shown();
@@ -478,7 +484,7 @@ fn clip(
         }
     }
     if t.kind == TrackKind::Audio && c.video {
-        v.push(format!("{}: video clip on audio track {}", c.id, t.id));
+        v.push(format!("{}: video clip on audio track {}", c.id, t.place()));
     }
 }
 
@@ -641,86 +647,64 @@ fn whole(p: &Project, v: &mut Vec<String>) -> Known {
 fn heads(p: &Project, sheet_id: &SheetId, v: &mut Vec<String>) {
     let mut seen_tracks = HashSet::new();
     let buses = p.buses();
+    let tracks = p.tracks(sheet_id);
     for b in buses.iter() {
         if let Some(d) = &b.dynamics
-            && let Err(e) = vidcut_project::dynamics::checked_bus_source(
-                p,
-                sheet_id,
+            && let Err(e) = vidcut_project::dynamics::checked_bus_strip(
+                tracks,
                 &buses,
                 &b.id(),
-                d.sidechain.source.as_deref(),
+                d.sidechain.source.as_ref(),
             )
         {
             v.push(format!("bus {}: {}", b.id(), e.message));
         }
     }
-    for (i, t) in p.tracks(sheet_id).iter().enumerate() {
-        if !seen_tracks.insert(t.head.id.as_str()) {
-            v.push(format!("duplicate track {}", t.id));
+    for (i, t) in tracks.iter().enumerate() {
+        let id = t.place();
+        if !seen_tracks.insert(t.id) {
+            v.push(format!("duplicate track {id}"));
         }
-        let expected_prefix = match t.kind {
-            TrackKind::Video => 'V',
-            TrackKind::Audio => 'A',
-        };
-        if !t.id.starts_with(expected_prefix) {
-            v.push(format!("track {} has kind {:?}", t.id, t.kind));
-        }
-        if i > 0
-            && t.kind == TrackKind::Video
-            && p.tracks(sheet_id).at(i - 1).kind == TrackKind::Audio
-        {
-            v.push(format!("video track {} after audio tracks", t.id));
+        if i > 0 && t.kind == TrackKind::Video && tracks.at(i - 1).kind == TrackKind::Audio {
+            v.push(format!("video track {id} after audio tracks"));
         }
         sound_on_video(t, v);
         if t.kind == TrackKind::Audio
             && p.compound_path.is_empty()
             && let Some(why) = crate::ops::buses::outputs_problem(&buses, &t.outputs, None)
         {
-            v.push(format!("track {}: {why}", t.id));
+            v.push(format!("track {id}: {why}"));
         }
         if t.kind == TrackKind::Audio
             && p.compound_path.is_empty()
             && let Some(why) = crate::ops::buses::sends_problem(&buses, t.head)
         {
-            v.push(format!("track {}: {why}", t.id));
+            v.push(format!("track {id}: {why}"));
         }
         if let Some(vca) = &t.vca
             && vidcut_project::model::Vca::position(p.vcas(), vca).is_none()
         {
             v.push(format!(
-                "track {} is on {vca}, which the timeline does not have",
-                t.id
+                "track {id} is on {vca}, which the timeline does not have"
             ));
         }
         v.extend(values::track(t));
         if let Some(d) = &t.duck
-            && let Err(e) = vidcut_project::duck::checked(p, sheet_id, &t.id, d)
+            && let Err(e) = vidcut_project::duck::checked(tracks, t.id, d)
         {
-            v.push(format!("track {}: {}", t.id, e.message));
+            v.push(format!("track {id}: {}", e.message));
         }
         if let Some(d) = &t.dynamics
-            && let Err(e) = vidcut_project::dynamics::checked_source(
-                p,
-                sheet_id,
-                &t.id,
-                d.sidechain.source.as_deref(),
+            && let Err(e) = vidcut_project::dynamics::checked_track_source(
+                tracks,
+                t.id,
+                d.sidechain.source.as_ref(),
             )
         {
-            v.push(format!("track {}: {}", t.id, e.message));
+            v.push(format!("track {id}: {}", e.message));
         }
         if !t.layers.is_empty() && t.kind != TrackKind::Audio {
-            v.push(format!("video track {} has layers", t.id));
-        }
-    }
-    for (kind, prefix) in [(TrackKind::Video, 'V'), (TrackKind::Audio, 'A')] {
-        for (n, i) in p.tracks_of(sheet_id, kind).into_iter().enumerate() {
-            let want = format!("{prefix}{}", n + 1);
-            if p.tracks(sheet_id).at(i).id != want {
-                v.push(format!(
-                    "track {} should be {want}",
-                    p.tracks(sheet_id).at(i).id
-                ));
-            }
+            v.push(format!("video track {id} has layers"));
         }
     }
     if p.compound_path.is_empty() && p.track(sheet_id, "V1").is_none() {
@@ -776,7 +760,7 @@ fn same_lists(a: &Project, sheet_id: &SheetId, b: &Project) -> bool {
         && std::ptr::eq(a.subtitles(sheet_id), b.subtitles(sheet_id))
         && transitions(a) == transitions(b)
         && b.tracks(sheet_id).iter().all(|t| {
-            let was = a.track(sheet_id, &t.id);
+            let was = a.tracks(sheet_id).by_id(t.id);
             was.is_some_and(|w| t.transitions.unlike(&w.head.transitions).is_empty())
         })
 }
@@ -1043,7 +1027,7 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
             v.push(format!("timeline {}: {why}", t.id));
         }
         if let Some(why) =
-            crate::ops::buses::monitor_problem(&buses, &t.sheet.tracks, t.monitor.as_deref())
+            crate::ops::buses::monitor_problem(&buses, &t.sheet.tracks, t.monitor.as_ref())
         {
             v.push(format!("timeline {}: {why}", t.id));
         }

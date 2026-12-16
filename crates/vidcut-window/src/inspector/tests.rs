@@ -210,7 +210,8 @@ mod suite {
         use vidcut_project::model::{Clip, Project, Settings, Track, TrackKind};
 
         let mut p = Project::new(Settings::default());
-        let mut track = Track::new("A1", TrackKind::Audio);
+        let id = p.tracks_mut(&p.open_sheet()).new_id();
+        let mut track = Track::new(id, TrackKind::Audio);
         let c: Clip = serde_json::from_value(json!({
             "id": "c1",
             "media": "m1",
@@ -485,7 +486,8 @@ mod suite {
             .unwrap();
             p.media.push(m);
         }
-        let mut t = Track::new("V1", TrackKind::Video);
+        let id = p.tracks_mut(&p.open_sheet()).new_id();
+        let mut t = Track::new(id, TrackKind::Video);
         for (id, media) in [("c1", "m1"), ("c2", "m2")] {
             let c: Clip = serde_json::from_value(json!({
                 "id": id,

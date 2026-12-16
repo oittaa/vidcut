@@ -992,7 +992,7 @@ pub fn prune_touched(p: &mut Project, sheet_id: &SheetId, before: &Project) -> u
     }
     let mut touched = vec![BTreeSet::new(); p.tracks(sheet_id).len()];
     for (t, touched) in p.tracks(sheet_id).iter().zip(&mut touched) {
-        match before.track(sheet_id, &t.id) {
+        match before.tracks(sheet_id).by_id(t.id) {
             Some(was) => touched.extend(t.transitions.unlike(&was.head.transitions)),
             None => touched.extend(0..t.transitions.len()),
         }

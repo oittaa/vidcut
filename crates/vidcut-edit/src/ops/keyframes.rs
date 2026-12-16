@@ -794,7 +794,7 @@ pub fn list(p: &Project, sheet_id: &SheetId, ids: Option<&[KeyHolder]>) -> Resul
                     })
                     .collect();
                 clips.push(
-                    json!({ "clip": c.id, "track": t.id, "param": param, "keyframes": keys }),
+                    json!({ "clip": c.id, "track": t.place(), "param": param, "keyframes": keys }),
                 );
             }
             if let Some(speed) = c.speed.as_ref().filter(|s| s.sections.len() > 1) {
@@ -817,13 +817,13 @@ pub fn list(p: &Project, sheet_id: &SheetId, ids: Option<&[KeyHolder]>) -> Resul
                     })
                     .collect();
                 clips.push(
-                    json!({ "clip": c.id, "track": t.id, "param": "speed", "keyframes": keys }),
+                    json!({ "clip": c.id, "track": t.place(), "param": "speed", "keyframes": keys }),
                 );
             }
             if let Some(title) = c.title() {
                 let lower = title.upper.is_some().then_some(LowerThirdLine::Lower);
                 let text = (&PictureValue::ALL[..], text_names(lower));
-                let rows = listed_values(p, &id, c.into(), &t.id, &title.as_picture(), text);
+                let rows = listed_values(p, &id, c.into(), &t.place(), &title.as_picture(), text);
                 clips.extend(rows);
                 if title.upper.is_some() {
                     let picture = title.upper_view().as_picture();
@@ -831,12 +831,12 @@ pub fn list(p: &Project, sheet_id: &SheetId, ids: Option<&[KeyHolder]>) -> Resul
                         &PictureValue::ALL[..],
                         text_names(Some(LowerThirdLine::Upper)),
                     );
-                    clips.extend(listed_values(p, &id, c.into(), &t.id, &picture, upper));
+                    clips.extend(listed_values(p, &id, c.into(), &t.place(), &picture, upper));
                 }
             }
             if let Some(picture) = &c.picture {
                 let names = (&PictureValue::TRACKS[..], clip_names);
-                clips.extend(listed_values(p, &id, c.into(), &t.id, picture, names));
+                clips.extend(listed_values(p, &id, c.into(), &t.place(), picture, names));
             }
         }
     }

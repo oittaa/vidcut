@@ -297,19 +297,12 @@ struct StripesFrom {
     bands: Bands,
 }
 
-fn stripe_row<'a>(
-    p: &'a Project,
-    sheet_id: &SheetId,
-    rows: &'a Rows,
-    s: &Stripe,
-) -> Option<&'a str> {
+fn stripe_row(p: &Project, sheet_id: &SheetId, rows: &Rows, s: &Stripe) -> Option<String> {
     let on = || {
         Some(
             p.tracks(sheet_id)
                 .at(p.tracks(sheet_id).find(s.clip)?.track)
-                .head
-                .id
-                .as_str(),
+                .place(),
         )
     };
     rows.bands.row(p, sheet_id, s.clip).or_else(on)
@@ -340,7 +333,8 @@ pub(super) fn stripe_at(
         return None;
     }
     let row = rows.at(pos.y)?;
-    let on_row = |s: &Stripe| stripe_row(p, sheet_id, rows, s) == Some(row.track.as_str());
+    let on_row =
+        |s: &Stripe| stripe_row(p, sheet_id, rows, s).as_deref() == Some(row.track.as_str());
     let spans = d
         .stripes
         .iter()
@@ -1497,10 +1491,10 @@ impl crate::timeline::TimelineView {
         let cut = Color32::from_rgba_unmultiplied(225, 50, 45, 110);
         let kept = Color32::from_rgba_unmultiplied(150, 150, 155, 70);
         let lines = Color32::from_rgba_unmultiplied(205, 205, 210, 120);
-        let mut found: Option<HashMap<&str, Vec<Item>>> = None;
+        let mut found: Option<HashMap<String, Vec<Item>>> = None;
         let mut on_row = |row: &str| {
             let found = found.get_or_insert_with(|| {
-                let mut all: HashMap<&str, Vec<Item>> = HashMap::new();
+                let mut all: HashMap<String, Vec<Item>> = HashMap::new();
                 for s in d.stripes.iter() {
                     let Some(track) = stripe_row(p, sheet_id, rows, s) else {
                         continue;
@@ -1539,7 +1533,7 @@ impl crate::timeline::TimelineView {
         }
         if let Some((held, edge)) = d.held
             && let Some(s) = d.stripes.get(held)
-            && let Some(row) = stripe_row(p, sheet_id, rows, s).and_then(|t| rows.get(t))
+            && let Some(row) = stripe_row(p, sheet_id, rows, s).and_then(|t| rows.get(&t))
         {
             let x = match edge {
                 Edge::Head => scale.xf(s.start),

@@ -311,7 +311,7 @@ fn edit_paste_exact_tracks_ignores_auto_select_off() {
     let pasted = f.editor.apply(paste, &f.env, None).unwrap();
     let id = ClipId::deserialize(&pasted.result["clips"][0]).unwrap();
     let (ti, _) = f.editor.project().find_clip(&f.sheet(), id).unwrap();
-    assert_eq!(f.editor.project().tracks(&f.sheet()).at(ti).id, "V2");
+    assert_eq!(f.editor.project().tracks(&f.sheet()).at(ti).place(), "V2");
 }
 
 #[test]

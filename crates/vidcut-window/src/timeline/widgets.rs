@@ -137,7 +137,7 @@ pub(super) fn every_track(
     let commands: Vec<Value> = (p.tracks(sheet_id).iter())
         .filter(|x| kind.is_none_or(|k| x.kind == k))
         .map(|x| {
-            let mut params = json!({ "track": x.id });
+            let mut params = json!({ "track": x.place() });
             params[field] = json!(on);
             json!({ "method": "track.set", "params": params })
         })

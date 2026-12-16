@@ -16,7 +16,7 @@ use vidcut_project::lookup::multicam::{
 use vidcut_project::model::{
     ADAPTIVE_MOST, AngleChoice, AngleStep, AngleSync, AngleTracks, Clip, ClipAudio, ClipId,
     ClipSource, Compound, GroupClip, GroupRow, Marker, Marks, Media, MulticamAudio, Played,
-    Project, Sheet, SyncGroup, Track, TrackFormat, TrackKind, TrackView,
+    Project, Sheet, SyncGroup, Track, TrackFormat, TrackKind, TrackView, Tracks,
 };
 use vidcut_project::pace::per_frame;
 use vidcut_project::sources::Sources;
@@ -559,9 +559,15 @@ fn embedded_tracks(m: &Media) -> Vec<(TrackFormat, Vec<u32>)> {
         .collect()
 }
 
-fn angle_tracks(p: &mut Project, n: usize, row: &GroupRow, link: &mut u32) -> [Track; 2] {
-    let mut picture = Track::new(format!("V{n}"), TrackKind::Video);
-    let mut sound = Track::new(format!("A{n}"), TrackKind::Audio);
+fn angle_tracks(
+    p: &mut Project,
+    n: usize,
+    made: &mut Tracks,
+    row: &GroupRow,
+    link: &mut u32,
+) -> [Track; 2] {
+    let mut picture = Track::new(made.new_id(), TrackKind::Video);
+    let mut sound = Track::new(made.new_id(), TrackKind::Audio);
     picture.name = Some(angle_name(n));
     sound.name = Some(angle_name(n));
     let mut max_channels = 0u32;
@@ -760,8 +766,9 @@ pub fn new_clip(
     let name = clip_name(p, new.name);
     let mut link = 0;
     let (mut pictures, mut sounds) = (Vec::new(), Vec::new());
+    let mut made = Tracks::default();
     for (i, row) in lined_up.rows.iter().enumerate() {
-        let [picture, sound] = angle_tracks(p, i + 1, row, &mut link);
+        let [picture, sound] = angle_tracks(p, i + 1, &mut made, row, &mut link);
         pictures.push(picture);
         sounds.push(sound);
     }
@@ -784,12 +791,15 @@ pub fn new_clip(
         }
     }
     pictures.extend(sounds);
+    for t in pictures {
+        made.push(t);
+    }
     let id = p.alloc_compound_id();
     let sequence_id = vidcut_project::otio_json::stack_id(&json!({
         "id": id,
         "name": name,
         "frames": lined_up.frames,
-        "tracks": pictures,
+        "tracks": made,
     }));
     p.compounds.push(Compound {
         id,
@@ -798,12 +808,7 @@ pub fn new_clip(
         removed: false,
         sequence_id,
         frames: lined_up.frames,
-        sheet: Sheet::new(
-            p.settings.fps,
-            p.settings.drop_frame,
-            lined_up.start,
-            pictures.into(),
-        ),
+        sheet: Sheet::new(p.settings.fps, p.settings.drop_frame, lined_up.start, made),
         kept_otio: None,
         multicam: true,
         multicam_audio: new.audio,

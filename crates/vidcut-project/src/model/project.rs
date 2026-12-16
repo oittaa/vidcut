@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -15,8 +15,29 @@ use super::*;
 
 pub const STILL_LIMIT_SECS: f64 = 63_600.0;
 
+fn numbered_in_order(tracks: &mut Tracks) -> HashMap<TrackId, TrackId> {
+    let numbers: HashMap<TrackId, TrackId> = (tracks.iter().zip(1..))
+        .map(|(t, n)| (t.id, TrackId::new(n)))
+        .collect();
+    let new = |id: TrackId| numbers.get(&id).copied().unwrap_or(id);
+    for head in tracks.heads_mut() {
+        head.id = new(head.id);
+        for source in head.duck.iter_mut().flat_map(|d| &mut d.sources) {
+            *source = new(*source);
+        }
+        let sidechain = head
+            .dynamics
+            .as_mut()
+            .and_then(|d| d.sidechain.source.as_mut());
+        if let Some(BusOrTrack::Track(source)) = sidechain {
+            *source = new(*source);
+        }
+    }
+    numbers
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(from = "ProjectFile")]
+#[serde(try_from = "ProjectFile")]
 pub struct Project {
     pub rev: u64,
     pub edited: Option<u64>,
@@ -125,7 +146,7 @@ pub struct ProjectFile {
     /// The timelines, in the order they were made. Left out when there are
     /// none.
     #[serde(default)]
-    pub timelines: Vec<Timeline>,
+    pub timelines: Vec<Timeline<String>>,
     /// The ids of the timelines, the open one first, then the others from
     /// the one open most recently. Left out when there are no timelines.
     #[serde(default)]
@@ -225,7 +246,7 @@ impl Serialize for Project {
             settings: &self.settings,
             media: &self.media,
             timelines: (self.timelines.iter())
-                .map(|t| TimelineOut::of(t, t.contents()))
+                .map(|t| TimelineOut::of(t, t.contents(), t.write_strips(&t.sheet.tracks)))
                 .collect(),
             recent: &self.recent,
             compounds: (self.compounds.iter())
@@ -248,9 +269,12 @@ impl Serialize for Project {
     }
 }
 
-impl From<ProjectFile> for Project {
-    fn from(f: ProjectFile) -> Self {
-        Self {
+impl TryFrom<ProjectFile> for Project {
+    type Error = crate::error::Error;
+
+    fn try_from(f: ProjectFile) -> crate::error::Result<Self> {
+        let timelines = f.timelines.into_iter().map(Timeline::read);
+        Ok(Self {
             rev: f.rev,
             edited: f.edited,
             settings: f.settings,
@@ -259,7 +283,7 @@ impl From<ProjectFile> for Project {
             compounds: f.compounds.into(),
             compound_path: f.compound_path,
             tape_marks: f.tape_marks,
-            timelines: f.timelines.into(),
+            timelines: timelines.collect::<crate::error::Result<SharedVec<_>>>()?,
             recent: f.recent,
             next_id: f.next_id,
             bins: f.bins,
@@ -271,14 +295,15 @@ impl From<ProjectFile> for Project {
             albums: f.albums.into(),
             color_groups: f.color_groups.into(),
             memories: f.memories.into(),
-        }
+        })
     }
 }
 
 /// A timeline of the project: a pool item that the Media tab shows, and
 /// that opens on the timeline.
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
-pub struct Timeline {
+#[schemars(rename = "Timeline")]
+pub struct Timeline<S = BusOrTrack> {
     /// `t<N>`, never reused.
     pub id: TimelineId,
     pub name: String,
@@ -302,10 +327,10 @@ pub struct Timeline {
     pub clip_filter: ClipFilter,
     /// Its own buses, `B1` first. Left out, it has one: Bus 1, in Stereo.
     #[serde(default)]
-    pub buses: Option<Vec<Bus>>,
+    pub buses: Option<Vec<Bus<S>>>,
     /// The bus that playback plays, as its id. Left out when it is `B1`.
     #[serde(default)]
-    pub monitor: Option<String>,
+    pub monitor: Option<S>,
     /// Its VCAs in the order of their numbers. A VCA is made when it gets
     /// its first member, and it stays when its members go. Left out when
     /// there are none.
@@ -590,9 +615,9 @@ struct TimelineOut<'a> {
     #[serde(skip_serializing_if = "ClipFilter::is_all")]
     clip_filter: &'a ClipFilter,
     #[serde(skip_serializing_if = "Option::is_none")]
-    buses: Option<&'a [Bus]>,
+    buses: Option<Vec<Bus<String>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    monitor: Option<&'a str>,
+    monitor: Option<String>,
     #[serde(skip_serializing_if = "<[Vca]>::is_empty")]
     vcas: &'a [Vca],
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -611,7 +636,11 @@ struct TimelineOut<'a> {
 }
 
 impl<'a> TimelineOut<'a> {
-    fn of(t: &'a Timeline, s: Contents<'a>) -> Self {
+    fn of<S>(
+        t: &'a Timeline<S>,
+        s: Contents<'a>,
+        (buses, monitor): (Option<Vec<Bus<String>>>, Option<String>),
+    ) -> Self {
         Self {
             id: t.id,
             name: &t.name,
@@ -623,8 +652,8 @@ impl<'a> TimelineOut<'a> {
             grade: t.grade.as_ref(),
             render: t.render,
             clip_filter: &t.clip_filter,
-            buses: t.buses.as_deref(),
-            monitor: t.monitor.as_deref(),
+            buses,
+            monitor,
             vcas: &t.vcas,
             automation: t.automation,
             nested_end: t.nested_end,
@@ -639,7 +668,30 @@ impl<'a> TimelineOut<'a> {
 
 impl Serialize for Timeline {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        TimelineOut::of(self, self.contents()).serialize(s)
+        let strips = self.write_strips(&self.sheet.tracks);
+        TimelineOut::of(self, self.contents(), strips).serialize(s)
+    }
+}
+
+impl Serialize for Timeline<String> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let contents = Contents {
+            tracks: &self.sheet.tracks,
+            marks: &self.sheet.marks,
+            markers: &self.sheet.markers,
+            subtitles: &self.subtitles,
+        };
+        let strips = (self.buses.clone(), self.monitor.clone());
+        TimelineOut::of(self, contents, strips).serialize(s)
+    }
+}
+
+impl<'de> Deserialize<'de> for Timeline {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let named = Timeline::<String>::deserialize(d)?;
+        named
+            .read()
+            .map_err(|e| serde::de::Error::custom(e.message))
     }
 }
 
@@ -666,7 +718,56 @@ pub(crate) fn subtitles_end(subtitles: &[SubtitleTrack]) -> i64 {
         .unwrap_or(0)
 }
 
+impl Timeline<String> {
+    pub fn read(mut self) -> crate::error::Result<Timeline> {
+        let tracks = &self.sheet.tracks;
+        let buses = (self.buses.take())
+            .map(|b| b.into_iter().map(|b| tracks.read_bus(b)).collect())
+            .transpose()?;
+        let monitor = (self.monitor.as_deref())
+            .map(|m| {
+                (tracks.read_strip(m))
+                    .ok_or_else(|| crate::error::Error::not_found(format!("no track or bus {m}")))
+            })
+            .transpose()?;
+        Ok(self.with_strips(buses, monitor))
+    }
+}
+
+impl<S> Timeline<S> {
+    pub fn with_strips<T>(self, buses: Option<Vec<Bus<T>>>, monitor: Option<T>) -> Timeline<T> {
+        Timeline {
+            id: self.id,
+            name: self.name,
+            bin: self.bin,
+            own: self.own,
+            grade: self.grade,
+            render: self.render,
+            clip_filter: self.clip_filter,
+            buses,
+            monitor,
+            vcas: self.vcas,
+            automation: self.automation,
+            nested_end: self.nested_end,
+            offline_ref: self.offline_ref,
+            sheet: self.sheet,
+            subtitles: self.subtitles,
+        }
+    }
+}
+
 impl Timeline {
+    pub fn write_strips(&self, tracks: &Tracks) -> (Option<Vec<Bus<String>>>, Option<String>) {
+        let buses = (self.buses.as_ref()).map(|b| b.iter().map(|b| tracks.write_bus(b)).collect());
+        let monitor = self.monitor.as_ref().and_then(|m| tracks.write_strip(m));
+        (buses, monitor)
+    }
+
+    pub fn named_by(self, tracks: &Tracks) -> Timeline<String> {
+        let (buses, monitor) = self.write_strips(tracks);
+        self.with_strips(buses, monitor)
+    }
+
     pub(crate) fn contents(&self) -> Contents<'_> {
         Contents {
             tracks: &self.sheet.tracks,
@@ -1281,7 +1382,9 @@ impl Project {
     }
 
     fn fresh_tracks() -> Tracks {
-        vec![Track::new("V1", TrackKind::Video)].into()
+        let mut tracks = Tracks::default();
+        tracks.add(0, TrackKind::Video);
+        tracks
     }
 
     pub fn contents(&self, sheet_id: &SheetId) -> Contents<'_> {
@@ -1474,7 +1577,7 @@ impl Project {
             .tracks
             .iter()
             .find(|t| crate::nesting::plays_track(k, c, *t) && c.angle().is_some())
-            .map(|t| t.name.clone().unwrap_or_else(|| t.id.clone()));
+            .map(|t| t.name.clone().unwrap_or_else(|| t.place()));
         match angle.filter(|_| k.multicam()) {
             Some(angle) => format!("{} - {angle}", k.name()),
             None => k.name().to_string(),
@@ -1587,8 +1690,8 @@ impl Project {
             ..t
         });
         if self.tracks_of(sheet_id, TrackKind::Audio).is_empty() {
-            self.tracks_mut(sheet_id)
-                .push(Track::new("A1".to_string(), TrackKind::Audio));
+            let tracks = self.tracks_mut(sheet_id);
+            tracks.add(tracks.len(), TrackKind::Audio);
         }
         kept
     }
@@ -1814,19 +1917,36 @@ impl Project {
 
     pub fn monitor(&self) -> usize {
         let id = match self.compound_path.is_empty() {
-            true => self.timeline().and_then(|t| t.monitor.as_deref()),
+            true => self.timeline().and_then(|t| t.monitor.as_ref()?.bus()),
             false => None,
         };
         id.and_then(|id| Bus::position(&self.buses(), id))
             .unwrap_or(0)
     }
 
-    pub fn monitor_track(&self, sheet_id: &SheetId) -> Option<&str> {
-        let id = self.timeline_of(sheet_id)?.monitor.as_deref()?;
-        self.tracks(sheet_id)
-            .iter()
-            .find(|t| t.kind == TrackKind::Audio && t.monitor && t.id == id)
-            .map(|t| t.head.id.as_str())
+    pub fn monitor_track(&self, sheet_id: &SheetId) -> Option<TrackId> {
+        let id = self.timeline_of(sheet_id)?.monitor.as_ref()?.track()?;
+        let t = self.tracks(sheet_id).by_id(id)?;
+        (t.kind == TrackKind::Audio && t.monitor).then_some(id)
+    }
+
+    pub fn numbered_in_order(&self) -> Project {
+        let mut p = self.clone();
+        numbered_in_order(&mut p.draft.tracks);
+        for c in p.compounds.iter_mut() {
+            numbered_in_order(&mut c.sheet.tracks);
+        }
+        for t in p.timelines.iter_mut() {
+            let numbers = numbered_in_order(&mut t.sheet.tracks);
+            let sources = (t.buses.iter_mut().flatten())
+                .filter_map(|b| b.dynamics.as_mut()?.sidechain.source.as_mut());
+            for strip in sources.chain(t.monitor.as_mut()) {
+                if let BusOrTrack::Track(id) = strip {
+                    *id = numbers.get(id).copied().unwrap_or(*id);
+                }
+            }
+        }
+        p
     }
 
     pub fn buses_mut(&mut self) -> crate::error::Result<&mut Vec<Bus>> {
@@ -1898,8 +2018,8 @@ impl Project {
         None
     }
 
-    pub fn track_index(&self, sheet_id: &SheetId, id: &str) -> Option<usize> {
-        self.tracks(sheet_id).iter().position(|t| t.id == id)
+    pub fn track_index(&self, sheet_id: &SheetId, place: &str) -> Option<usize> {
+        self.tracks(sheet_id).index_at_place(place)
     }
 
     pub fn tracks_of(&self, sheet_id: &SheetId, kind: TrackKind) -> Vec<usize> {
@@ -2021,16 +2141,18 @@ impl Project {
         has_fader || !crate::fader::fader_silent(b.volume_db + vca.volume_db)
     }
 
-    pub fn track(&self, sheet_id: &SheetId, id: &str) -> Option<TrackView<'_>> {
-        self.tracks(sheet_id).iter().find(|t| t.id == id)
+    pub fn track(&self, sheet_id: &SheetId, place: &str) -> Option<TrackView<'_>> {
+        let tracks = self.tracks(sheet_id);
+        tracks.index_at_place(place).map(|at| tracks.at(at))
     }
 
-    pub fn track_mut(&mut self, sheet_id: &SheetId, id: &str) -> Option<&mut Head> {
-        self.tracks_mut(sheet_id).heads_mut().find(|t| t.id == id)
+    pub fn track_mut(&mut self, sheet_id: &SheetId, place: &str) -> Option<&mut Head> {
+        let at = self.tracks(sheet_id).index_at_place(place)?;
+        Some(self.tracks_mut(sheet_id).head_mut(at))
     }
 
-    pub fn rows_mut(&mut self, sheet_id: &SheetId, id: &str) -> Option<TrackMut<'_>> {
-        let at = self.tracks(sheet_id).iter().position(|t| t.id == id)?;
+    pub fn rows_mut(&mut self, sheet_id: &SheetId, place: &str) -> Option<TrackMut<'_>> {
+        let at = self.tracks(sheet_id).index_at_place(place)?;
         Some(self.tracks_mut(sheet_id).track_mut(at))
     }
 

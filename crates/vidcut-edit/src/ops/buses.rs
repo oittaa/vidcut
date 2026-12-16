@@ -2,8 +2,8 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::buses::{order, send_count};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
-    BUS_CHANNELS_MOST, BUSES_MOST, Bus, BusSend, FIRST_BUS, Head, OUTPUTS_MOST, Project,
-    SENDS_MOST, TrackFormat, TrackKind, Tracks,
+    BUS_CHANNELS_MOST, BUSES_MOST, Bus, BusOrTrack, BusSend, FIRST_BUS, Head, OUTPUTS_MOST,
+    Project, SENDS_MOST, TrackFormat, TrackKind, Tracks,
 };
 
 pub fn add(
@@ -69,14 +69,16 @@ pub fn set(p: &mut Project, sheet_id: &SheetId, id: &str, props: &BusProps) -> R
     }
     let mut buses = p.buses().into_owned();
     let i = index_in(&buses, id)?;
+    let mut source = None;
     if let Some(Some(set)) = &props.dynamics {
-        vidcut_project::dynamics::check_bus(buses[i].dynamics.as_ref(), set)?;
-        let source = set
-            .sidechain
-            .as_ref()
-            .and_then(|c| c.source.as_ref())
-            .and_then(Option::as_deref);
-        vidcut_project::dynamics::checked_bus_source(p, sheet_id, &buses, id, source)?;
+        let old = (buses[i].dynamics.as_ref()).map(|d| p.tracks(sheet_id).write_dynamics(d));
+        vidcut_project::dynamics::check_bus(old.as_ref(), set)?;
+        let named = set.sidechain.as_ref().and_then(|c| c.source.as_ref());
+        source = named
+            .map(|s| {
+                vidcut_project::dynamics::checked_bus_source(p, sheet_id, &buses, id, s.as_deref())
+            })
+            .transpose()?;
     }
     if let Some(list) = &props.inserts {
         super::inserts::checked_strip(id, props.format.unwrap_or(buses[i].format), list)?;
@@ -120,7 +122,9 @@ pub fn set(p: &mut Project, sheet_id: &SheetId, id: &str, props: &BusProps) -> R
     if let Some(change) = &props.dynamics {
         b.dynamics = change
             .as_ref()
-            .map(|set| vidcut_project::dynamics::patched_bus(b.dynamics.as_ref(), set))
+            .map(|set| {
+                vidcut_project::dynamics::patched_bus(b.dynamics.as_ref(), set, source.clone())
+            })
             .transpose()?;
     }
     if let Some(c) = &props.color {
@@ -144,14 +148,14 @@ pub fn remove(p: &mut Project, sheet_id: &SheetId, id: &str) -> Result<()> {
         b.outputs.retain(|o| *o != id);
         drop_send_target(&mut b.sends, &id);
         if let Some(d) = b.dynamics.as_mut()
-            && d.sidechain.source.as_deref() == Some(id.as_str())
+            && d.sidechain.source.as_ref().and_then(BusOrTrack::bus) == Some(id.as_str())
         {
             d.sidechain.source = None;
             d.sidechain.on = false;
         }
     }
     if let Some(t) = p.timeline_mut()
-        && t.monitor.as_deref() == Some(id.as_str())
+        && t.monitor.as_ref().and_then(BusOrTrack::bus) == Some(id.as_str())
     {
         t.monitor = None;
     }
@@ -477,19 +481,21 @@ pub(crate) fn outputs_problem(
 pub(crate) fn monitor_problem(
     buses: &[Bus],
     tracks: &Tracks,
-    monitor: Option<&str>,
+    monitor: Option<&BusOrTrack>,
 ) -> Option<String> {
-    match monitor {
-        Some(FIRST_BUS) => Some(format!("the monitor {FIRST_BUS} is left out")),
-        Some(id)
-            if Bus::position(buses, id).is_none()
-                && !tracks
-                    .iter()
-                    .any(|t| t.kind == TrackKind::Audio && t.monitor && t.id == id) =>
-        {
+    match monitor? {
+        BusOrTrack::Bus(id) if id == FIRST_BUS => {
+            Some(format!("the monitor {FIRST_BUS} is left out"))
+        }
+        BusOrTrack::Bus(id) if Bus::position(buses, id).is_none() => {
             Some(format!("no monitor source {id}"))
         }
-        _ => None,
+        BusOrTrack::Bus(_) => None,
+        BusOrTrack::Track(id) => match tracks.by_id(*id) {
+            Some(t) if t.kind == TrackKind::Audio && t.monitor => None,
+            Some(t) => Some(format!("no monitor source {}", t.place())),
+            None => Some("the monitor is a track that is gone".into()),
+        },
     }
 }
 
@@ -553,11 +559,7 @@ pub fn problem(buses: &[Bus]) -> Option<String> {
         {
             return Some(format!("bus {id}: {}", e.message));
         }
-        if let Some(src) = b
-            .dynamics
-            .as_ref()
-            .and_then(|d| d.sidechain.source.as_deref())
-        {
+        if let Some(src) = (b.dynamics.as_ref()).and_then(|d| d.sidechain.source.as_ref()?.bus()) {
             if src == id {
                 return Some(format!("{id} can't be the sidechain source of itself"));
             }
@@ -595,11 +597,8 @@ mod tests {
         let mut p = Project::new(Settings::default());
         crate::ops::timelines::new(&mut p, &Default::default()).unwrap();
         if p.track(&p.open_sheet(), "A1").is_none() {
-            p.tracks_mut(&p.open_sheet())
-                .push(vidcut_project::model::Track::new(
-                    "A1",
-                    vidcut_project::model::TrackKind::Audio,
-                ));
+            let tracks = p.tracks_mut(&p.open_sheet());
+            tracks.add(tracks.len(), vidcut_project::model::TrackKind::Audio);
         }
         p
     }

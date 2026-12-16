@@ -821,7 +821,7 @@ impl Workspace {
         match found {
             Some((track, clip, _)) => ui.label(dim(format!(
                 "{}   {} – {}   ({})",
-                track.id,
+                track.place(),
                 self.tc(clip.start),
                 self.tc(clip.end()),
                 self.src_tc(clip.duration)

@@ -520,7 +520,7 @@ impl crate::timeline::TimelineView {
         }
         let heights = key.and_then(|k| self.heights.get(&k));
         heights
-            .and_then(|h| h.tracks.get(&t.id).copied())
+            .and_then(|h| h.tracks.get(&t.place()).copied())
             .unwrap_or_else(|| {
                 heights
                     .map(|h| h.of(t.kind))

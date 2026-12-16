@@ -7,7 +7,7 @@ use crate::time::Rational;
 use super::audio::{first_bus, is_first_bus};
 use super::*;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum TrackKind {
     /// Picture clips (`V1`, `V2`, …).
@@ -16,16 +16,25 @@ pub enum TrackKind {
     Audio,
 }
 
+impl TrackKind {
+    pub fn letter(self) -> char {
+        match self {
+            Self::Video => 'V',
+            Self::Audio => 'A',
+        }
+    }
+}
+
 fn is_bare(transitions: &Transitions) -> bool {
     transitions.is_empty()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[schemars(rename = "Track")]
-pub struct Track<C = SharedVec<Clip>> {
+pub struct Track<C = SharedVec<Clip>, R = TrackId, S = BusOrTrack> {
     /// `V<N>` or `A<N>`, by position: video tracks count up from V1, audio
     /// tracks from A1.
-    pub id: String,
+    pub id: R,
     pub kind: TrackKind,
     /// Sorted by `start`, never overlapping. On an audio track with
     /// `layers`, the bottom layer.
@@ -65,7 +74,7 @@ pub struct Track<C = SharedVec<Clip>> {
     /// Ducking: an audio track dips where its sources are active (decision
     /// D76). Left out when the track has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub duck: Option<Duck>,
+    pub duck: Option<Duck<R>>,
     /// The effects on the inserts of the Mixer strip of an audio track, in
     /// the order that they run: at most 6. They run on the mix of its
     /// clips, after its Dialogue Leveler and before its Dynamics. Left out
@@ -99,7 +108,7 @@ pub struct Track<C = SharedVec<Clip>> {
     /// equalizer. Left out when the track has none, as a new track: then
     /// they are on, with each module off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dynamics: Option<TrackDynamics>,
+    pub dynamics: Option<TrackDynamics<S>>,
     /// The pan of an audio track, after its equalizer and before its
     /// fader, from -100 (all the way left) to 100 (all the way right). The
     /// pan of each clip adds to it. Left out at 0, the middle.
@@ -559,13 +568,9 @@ fn is_one_frame(frames: &i64) -> bool {
     *frames == 1
 }
 
-impl<C> Track<C> {
+impl<C, R, S> Track<C, R, S> {
     pub fn heard_pan(&self) -> f64 {
         if self.pan_on { self.pan } else { 0.0 }
-    }
-
-    pub fn number(&self) -> usize {
-        self.id[1..].parse().unwrap_or(1)
     }
 
     pub fn has_sound(&self) -> bool {
@@ -576,7 +581,7 @@ impl<C> Track<C> {
         !(muted || vca.muted) && (self.solo || vca.solo || self.solo_safe || !any_solo)
     }
 
-    pub(super) fn with_rows<D>(self, clips: D, layers: Vec<D>) -> (Track<D>, C, Vec<C>) {
+    pub(super) fn with_rows<D>(self, clips: D, layers: Vec<D>) -> (Track<D, R, S>, C, Vec<C>) {
         let head = Track {
             clips,
             layers,
@@ -618,12 +623,59 @@ impl<C> Track<C> {
         };
         (head, self.clips, self.layers)
     }
+
+    pub fn with_refs<T, U>(
+        self,
+        id: T,
+        duck: Option<Duck<T>>,
+        dynamics: Option<TrackDynamics<U>>,
+    ) -> Track<C, T, U> {
+        Track {
+            id,
+            kind: self.kind,
+            clips: self.clips,
+            layers: self.layers,
+            locked: self.locked,
+            muted: self.muted,
+            solo: self.solo,
+            solo_safe: self.solo_safe,
+            volume_db: self.volume_db,
+            voice_isolation: self.voice_isolation,
+            dialogue_leveler: self.dialogue_leveler,
+            duck,
+            inserts: self.inserts,
+            effects_in: self.effects_in,
+            effects_order: self.effects_order,
+            trim_db: self.trim_db,
+            polarity: self.polarity,
+            equalizer: self.equalizer,
+            dynamics,
+            pan: self.pan,
+            pan_on: self.pan_on,
+            video_enabled: self.video_enabled,
+            format: self.format,
+            outputs: self.outputs,
+            sends: self.sends,
+            vca: self.vca,
+            automation: self.automation,
+            automation_armed: self.automation_armed,
+            name: self.name,
+            sync_lock: self.sync_lock,
+            auto_select: self.auto_select,
+            color: self.color,
+            position_lock: self.position_lock,
+            transitions: self.transitions,
+            render_cache: self.render_cache,
+            monitor: self.monitor,
+            adc: self.adc,
+        }
+    }
 }
 
-impl Track {
-    pub fn new(id: impl Into<String>, kind: TrackKind) -> Self {
+impl<R, S> Track<SharedVec<Clip>, R, S> {
+    pub fn new(id: R, kind: TrackKind) -> Self {
         Self {
-            id: id.into(),
+            id,
             kind,
             clips: SharedVec::new(),
             layers: Vec::new(),
@@ -662,7 +714,9 @@ impl Track {
             adc: true,
         }
     }
+}
 
+impl Track {
     pub fn sort(&mut self) {
         for row in std::iter::once(&mut self.clips).chain(&mut self.layers) {
             row.sort_by_key(|c| c.start);

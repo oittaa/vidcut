@@ -201,7 +201,7 @@ fn edits(p: &Project) -> Result<Vec<(String, String, Value)>> {
     let a1 = p
         .tracks(&p.open_sheet())
         .iter()
-        .find(|t| t.id == "A1")
+        .find(|t| t.place() == "A1")
         .context("no track A1")?;
     let sound = (a1.clips.iter().skip(a1.clips.len() / 2))
         .find(|c| plain(c) && c.audio.as_ref().is_some_and(|a| a.gain_keys.is_empty()))

@@ -153,7 +153,7 @@ pub fn marker_rows(
                             start_tc: p.timecode(on.start),
                             end_tc: p.timecode(on.end),
                             duration_tc: p.length_timecode(duration),
-                            track: Some(t.id.clone()),
+                            track: Some(t.place()),
                             clip: Some(c.id),
                             media: media_frame.and(c.media()),
                             source_frame: media_frame,

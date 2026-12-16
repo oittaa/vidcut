@@ -7,13 +7,14 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::linked::{beside, fixes, offset, others};
 use vidcut_project::lookup::{locate, main_index, unlocked};
 use vidcut_project::model::{
-    Clip, ClipAudio, ClipCache, ClipId, ClipRetime, Project, TrackFormat, TrackKind, TrackView,
+    Clip, ClipAudio, ClipCache, ClipId, ClipRetime, Project, TrackFormat, TrackId, TrackKind,
+    TrackView,
 };
 
 const MOST_LINK: u32 = 1 << 20;
 
 pub(super) struct Taken {
-    pub track: String,
+    pub track: TrackId,
     pub clip: Clip,
     pub lead: ClipId,
     pub beside: [Option<ClipId>; 2],
@@ -222,7 +223,7 @@ pub(super) fn take(
         let beside = [ci.checked_sub(1), Some(ci + 1)];
         let beside = beside.map(|ci| Some(clips.get(ci?)?.id));
         taken.push(Taken {
-            track: p.tracks(sheet_id).at(ti).id.clone(),
+            track: p.tracks(sheet_id).at(ti).id,
             clip: p.tracks_mut(sheet_id).clips_mut(ti).remove(ci),
             lead,
             beside,
@@ -253,11 +254,11 @@ pub(super) fn split_main(p: &mut Project, sheet_id: &SheetId, t: i64, moving: &[
     split_at(p, sheet_id, main, t);
 }
 
-pub(super) fn put(p: &mut Project, sheet_id: &SheetId, track: &str, c: Clip) {
+pub(super) fn put(p: &mut Project, sheet_id: &SheetId, track: TrackId, c: Clip) {
     let Some(c) = c.from_zero() else {
         return;
     };
-    let ti = p.track_index(sheet_id, track).expect("tracks stay");
+    let ti = p.tracks(sheet_id).index_of(track).expect("tracks stay");
     clear_range(p, sheet_id, ti, c.start, c.end());
     place(p, sheet_id, ti, c);
 }
@@ -397,7 +398,7 @@ fn fit_around(t: TrackView<'_>, s: &mut Clip) -> Result<()> {
     if to <= from || (from == at && to < end) {
         return Err(Error::invalid(format!(
             "{} has no room for the sound from frame {at} to {end}",
-            t.id
+            t.place()
         )));
     }
     s.move_head(from - at);
@@ -451,7 +452,7 @@ fn place_sounds(
             true => n as i64,
             false => p.tracks(sheet_id).at(ti).number() as i64 - lead as i64,
         };
-        let own = (!c.video).then(|| p.tracks(sheet_id).at(ti).id.clone());
+        let own = (!c.video).then(|| p.tracks(sheet_id).at(ti).place());
         let parts = rows(p, sheet_id, src, base, own.as_deref(), parts)?;
         if parts.is_empty() {
             continue;
@@ -544,7 +545,7 @@ pub(crate) fn alone<T>(
     for (ti, ci) in partners.into_iter().rev() {
         let mut t = p.tracks_mut(sheet_id).track_mut(ti);
         let c = t.clips().remove(ci);
-        aside.push((t.id.clone(), t.kind, c));
+        aside.push((t.id, t.kind, c));
     }
     let out = edit(p);
     let mut edited = Vec::new();
@@ -553,21 +554,20 @@ pub(crate) fn alone<T>(
             .find_clip(sheet_id, id)
             .filter(|&(ti, _)| ti != main_index(p, sheet_id))
         {
-            let track = p.tracks(sheet_id).at(ti).id.clone();
+            let track = p.tracks(sheet_id).at(ti).id;
             edited.push((track, p.tracks_mut(sheet_id).clips_mut(ti).remove(ci)));
         }
     }
     let mut back = HashSet::new();
     for (track, kind, c) in aside.into_iter().rev() {
-        let ti = p
-            .track_index(sheet_id, &track)
+        let ti = (p.tracks(sheet_id).index_of(track))
             .unwrap_or_else(|| tracks::nth(p, sheet_id, kind, 0));
         back.insert(c.id);
         place(p, sheet_id, ti, c);
     }
     super::follow::settle(p, sheet_id, &back);
     for (track, c) in edited {
-        put(p, sheet_id, &track, c);
+        put(p, sheet_id, track, c);
     }
     for &(id, l) in &kept {
         if let Some((ti, ci)) = p.find_clip(sheet_id, id) {

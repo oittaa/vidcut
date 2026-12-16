@@ -533,7 +533,7 @@ fn track_rows(p: &Project, sheet_id: &SheetId, kinds: [bool; 3]) -> Vec<TrackRow
             let bar_color =
                 theme::clip_color(lookup::track_color(t)).unwrap_or_else(|| theme::colors().accent);
             out.push(TrackRow {
-                id: t.id.clone(),
+                id: t.place(),
                 kind,
                 color: t.color.clone(),
                 bar_color,

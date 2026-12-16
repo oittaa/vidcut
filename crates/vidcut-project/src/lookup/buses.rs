@@ -12,7 +12,7 @@ pub fn list(p: &Project, sheet_id: &SheetId) -> Value {
                 match p.compound_path.is_empty() {
                     true => (p.tracks(sheet_id).iter())
                         .filter(|t| t.kind == TrackKind::Audio && of(*t))
-                        .map(|t| t.id.clone())
+                        .map(|t| t.place())
                         .collect(),
                     false => Vec::new(),
                 }
@@ -31,7 +31,7 @@ pub fn list(p: &Project, sheet_id: &SheetId) -> Value {
                 "muted": b.muted, "outputs": b.outputs, "pan": b.pan, "tracks": tracks,
                 "sends": sends, "bus_sends": b.sends, "vca": b.vca, "inserts": b.inserts,
                 "effects_in": b.effects_in, "effects_order": b.effects_order,
-                "dynamics": b.dynamics,
+                "dynamics": b.dynamics.as_ref().map(|d| p.tracks(sheet_id).write_dynamics(d)),
             });
             if let Some(c) = &b.color {
                 v["color"] = json!(c);
@@ -64,7 +64,7 @@ pub fn order(buses: &[Bus]) -> Option<Vec<usize>> {
         if let Some(src) = b
             .dynamics
             .as_ref()
-            .and_then(|d| d.sidechain.source.as_deref())
+            .and_then(|d| d.sidechain.source.as_ref()?.bus())
             .and_then(|s| Bus::position(buses, s))
             && src != k
             && !targets[src].contains(&k)

@@ -428,7 +428,7 @@ pub fn list(
                     v
                 })
                 .collect();
-            clips.push(json!({ "clip": c.id, "track": track.id, "trackers": nodes }));
+            clips.push(json!({ "clip": c.id, "track": track.place(), "trackers": nodes }));
         }
     }
     Ok(json!({ "clips": clips }))

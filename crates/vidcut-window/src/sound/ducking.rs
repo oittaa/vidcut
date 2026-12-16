@@ -157,8 +157,8 @@ struct Advanced {
 impl Advanced {
     fn of(t: TrackView<'_>, d: &Duck) -> Self {
         Self {
-            track: t.id.clone(),
-            name: t.name.clone().unwrap_or_else(|| t.id.clone()),
+            track: t.place(),
+            name: t.name.clone().unwrap_or_else(|| t.place()),
             detect: d.detect(),
             threshold_db: d.threshold(),
             lookahead_ms: d.lookahead(),
@@ -199,7 +199,11 @@ fn named(p: &Project, sheet_id: &SheetId, id: &str) -> String {
 }
 
 fn sources_label(p: &Project, sheet_id: &SheetId, d: &Duck) -> String {
-    let names: Vec<String> = d.sources.iter().map(|s| named(p, sheet_id, s)).collect();
+    let tracks = p.tracks(sheet_id);
+    let names: Vec<String> = (d.sources.iter())
+        .filter_map(|&s| tracks.place_of(s))
+        .map(|s| named(p, sheet_id, &s))
+        .collect();
     match names.len() {
         0 => "No Sources".into(),
         1 | 2 => format!("Under {}", names.join(", ")),
@@ -266,18 +270,18 @@ impl Workspace {
                 None => json!({}),
                 Some(_) => json!({ "on": on }),
             };
-            self.duck(sheet_id, &t.id, set);
+            self.duck(sheet_id, &t.place(), set);
         }
         let Some(d) = t.duck.as_ref().filter(|d| d.on) else {
             return;
         };
         ui.menu_button(sources_label(p, sheet_id, d), |ui| {
-            let all = duck::other_tracks(p, sheet_id, &t.id);
+            let all = duck::other_tracks(p, sheet_id, t.id);
             if ui
                 .add_enabled(all != d.sources, egui::Button::new("All Other Tracks"))
                 .clicked()
             {
-                self.duck(sheet_id, &t.id, json!({ "all_other_tracks": true }));
+                self.duck(sheet_id, &t.place(), json!({ "all_other_tracks": true }));
             }
             ui.separator();
             for x in p
@@ -286,23 +290,26 @@ impl Workspace {
                 .filter(|x| x.id != t.id && x.has_sound())
             {
                 let mut under = d.sources.contains(&x.id);
-                if ui.checkbox(&mut under, named(p, sheet_id, &x.id)).clicked() {
-                    let sources: Vec<&str> = p
+                if ui
+                    .checkbox(&mut under, named(p, sheet_id, &x.place()))
+                    .clicked()
+                {
+                    let sources: Vec<String> = p
                         .tracks(sheet_id)
                         .iter()
-                        .map(|y| y.head.id.as_str())
-                        .filter(|id| match *id == x.id {
+                        .filter(|y| match y.id == x.id {
                             true => under,
-                            false => d.sources.iter().any(|s| s == id),
+                            false => d.sources.contains(&y.id),
                         })
+                        .map(|y| y.place())
                         .collect();
-                    self.duck(sheet_id, &t.id, json!({ "sources": sources }));
+                    self.duck(sheet_id, &t.place(), json!({ "sources": sources }));
                 }
             }
         });
         let stored = d.amount();
         let mut value = match &self.sound.ducking.amount {
-            Some((id, v)) if *id == t.id => *v,
+            Some((id, v)) if *id == t.place() => *v,
             _ => stored,
         };
         let r = ui.add(
@@ -315,7 +322,7 @@ impl Workspace {
                 .suffix(" dB"),
         );
         if r.changed() {
-            self.sound.ducking.amount = Some((t.id.clone(), value));
+            self.sound.ducking.amount = Some((t.place(), value));
         }
         if (r.drag_stopped() || r.lost_focus() || (r.changed() && !r.dragged()))
             && let Some((id, v)) = self.sound.ducking.amount.take()
@@ -324,7 +331,7 @@ impl Workspace {
             self.duck(sheet_id, &id, json!({ "amount_db": tenths(v) }));
         }
         if by_speech(d) && !speech_needs().is_empty() && ui.button("Download Speech").clicked() {
-            self.sound.ducking.asking = Some((t.id.clone(), json!({ "on": true })));
+            self.sound.ducking.asking = Some((t.place(), json!({ "on": true })));
         }
         if ui.button("Advanced").clicked() {
             self.sound.ducking.advanced = Some(Advanced::of(t, d));

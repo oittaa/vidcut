@@ -205,7 +205,7 @@ pub(super) fn replace_to(p: &mut Project, sheet_id: &SheetId, old_end: i64, by: 
     for (ti, t) in p.tracks(sheet_id).iter().enumerate() {
         let later = t.clips.partition_point(|c| c.start < old_end);
         if by < 0
-            && t.id != MAIN
+            && t.place() != MAIN
             && !t.locked
             && let Some(first) = t.clips.get(later)
         {
@@ -250,7 +250,7 @@ pub(crate) fn settle(p: &mut Project, sheet_id: &SheetId, moved: &HashSet<ClipId
         let mut k = 0;
         while k < p.tracks_of(sheet_id, kind).len() {
             let ti = p.tracks_of(sheet_id, kind)[k];
-            if p.tracks(sheet_id).at(ti).id == MAIN {
+            if p.tracks(sheet_id).at(ti).place() == MAIN {
                 k += 1;
                 continue;
             }

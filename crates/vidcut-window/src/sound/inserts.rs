@@ -5,7 +5,7 @@ use vidcut_project::equalizer::track as equalizer;
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     AudioPlugin, Bus, ClipId, EffectsOrder, Insert, InsertEffect, NoiseReduction, Project, Reverb,
-    Sidechain, TrackDynamics, TrackEqualizer, TrackView,
+    Sidechain, TrackDynamics, TrackEqualizer, TrackView, Tracks,
 };
 
 use super::track_leveler::ON;
@@ -75,7 +75,7 @@ pub(super) struct CopiedTrack {
     volume_db: f64,
     pan: f64,
     pan_on: bool,
-    dynamics: Option<TrackDynamics>,
+    dynamics: Option<TrackDynamics<String>>,
     equalizer: Option<TrackEqualizer>,
 }
 
@@ -85,7 +85,7 @@ pub(super) struct CopiedBus {
     effects_order: EffectsOrder,
     volume_db: f64,
     pan: f64,
-    dynamics: Option<TrackDynamics>,
+    dynamics: Option<TrackDynamics<String>>,
 }
 
 fn dynamics_request(
@@ -93,7 +93,7 @@ fn dynamics_request(
     p: Option<&Project>,
     target: &str,
     bus: bool,
-    copied: Option<&TrackDynamics>,
+    copied: Option<&TrackDynamics<String>>,
     had: bool,
 ) -> Option<Value> {
     let Some(copied) = copied else {
@@ -114,19 +114,20 @@ fn dynamics_request(
             .is_ok(),
             true => {
                 let mut buses = p.buses().into_owned();
-                let ok = vidcut_project::dynamics::checked_bus_source(
+                let source = vidcut_project::dynamics::checked_bus_source(
                     p,
                     sheet_id,
                     &buses,
                     target,
                     to.sidechain.source.as_deref(),
-                )
-                .is_ok();
-                if ok && let Some(i) = Bus::position(&buses, target) {
-                    buses[i].dynamics = Some(to.clone());
-                    lookup::buses::order(&buses).is_some()
-                } else {
-                    ok
+                );
+                match (source, Bus::position(&buses, target)) {
+                    (Ok(source), Some(i)) => {
+                        buses[i].dynamics = Some(to.clone().with_source(source));
+                        lookup::buses::order(&buses).is_some()
+                    }
+                    (ok, None) => ok.is_ok(),
+                    (Err(_), Some(_)) => false,
                 }
             }
         };
@@ -151,7 +152,7 @@ fn dynamics_request(
 }
 
 impl Copied {
-    fn of_track(t: TrackView<'_>) -> Self {
+    fn of_track(tracks: &Tracks, t: TrackView<'_>) -> Self {
         Self::Track(Box::new(CopiedTrack {
             inserts: t.inserts.clone(),
             effects_order: t.effects_order,
@@ -160,18 +161,18 @@ impl Copied {
             volume_db: t.volume_db,
             pan: t.pan,
             pan_on: t.pan_on,
-            dynamics: t.dynamics.clone(),
+            dynamics: t.dynamics.as_ref().map(|d| tracks.write_dynamics(d)),
             equalizer: t.equalizer.clone(),
         }))
     }
 
-    fn of_bus(b: &Bus) -> Self {
+    fn of_bus(tracks: &Tracks, b: &Bus) -> Self {
         Self::Bus(Box::new(CopiedBus {
             inserts: b.inserts.clone(),
             effects_order: b.effects_order,
             volume_db: b.volume_db,
             pan: b.pan,
-            dynamics: b.dynamics.clone(),
+            dynamics: b.dynamics.as_ref().map(|d| tracks.write_dynamics(d)),
         }))
     }
 
@@ -185,7 +186,7 @@ impl Copied {
             return None;
         };
         let mut v = json!({
-            "track": t.id,
+            "track": t.place(),
             "inserts": c.inserts,
             "effects_order": c.effects_order,
             "trim_db": c.trim_db,
@@ -197,7 +198,7 @@ impl Copied {
         if let Some(d) = dynamics_request(
             sheet_id,
             p,
-            &t.id,
+            &t.place(),
             false,
             c.dynamics.as_ref(),
             t.dynamics.is_some(),
@@ -254,7 +255,7 @@ impl Copied {
         match self {
             Self::Track(_) => {
                 for t in p.tracks(sheet_id).iter().filter(|t| t.has_sound()) {
-                    if selected.iter().any(|id| id == &t.id)
+                    if selected.iter().any(|id| id == &t.place())
                         && let Some(params) = self.track_request(sheet_id, Some(p), t)
                     {
                         commands.push(("track.set", params));
@@ -301,7 +302,7 @@ struct StripInserts<'a> {
 impl<'a> StripInserts<'a> {
     fn track(t: TrackView<'a>) -> Self {
         Self {
-            id: t.id.clone(),
+            id: t.place(),
             bus: false,
             channels: t.format.channels(),
             effects_in: t.effects_in,
@@ -602,12 +603,14 @@ impl Workspace {
 
     pub(super) fn strip_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, t: TrackView<'_>) {
         if ui.button("Inspect Track").clicked() {
-            let _ = self.inspect_audio_track(sheet_id, Some(&t.id), ui.ctx());
+            let _ = self.inspect_audio_track(sheet_id, Some(&t.place()), ui.ctx());
             ui.close();
         }
         ui.separator();
-        if ui.button("Copy").clicked() {
-            self.sound.mixer.copied = Some(Copied::of_track(t));
+        if ui.button("Copy").clicked()
+            && let Some(p) = self.project_shared()
+        {
+            self.sound.mixer.copied = Some(Copied::of_track(p.tracks(sheet_id), t));
             ui.close();
         }
         let project = self.project_shared();
@@ -657,8 +660,10 @@ impl Workspace {
     }
 
     pub(super) fn bus_strip_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, b: &Bus) {
-        if ui.button("Copy").clicked() {
-            self.sound.mixer.copied = Some(Copied::of_bus(b));
+        if ui.button("Copy").clicked()
+            && let Some(p) = self.project_shared()
+        {
+            self.sound.mixer.copied = Some(Copied::of_bus(p.tracks(sheet_id), b));
             ui.close();
         }
         let project = self.project_shared();
@@ -694,28 +699,29 @@ mod tests {
     use crate::bridge;
     use serde_json::json;
     use vidcut_project::model::{
-        Bus, Project, Settings, Sidechain, Track, TrackDynamics, TrackFormat, TrackKind, Tracks,
+        Bus, BusOrTrack, Project, Settings, Sidechain, Track, TrackDynamics, TrackFormat, TrackId,
+        TrackKind, Tracks,
     };
 
     #[test]
     fn pasting_track_without_sidechain_explicitly_clears_target_sidechain() {
         let mut p = Project::new(Settings::default());
-        p.tracks_mut(&p.open_sheet())
-            .push(Track::new("A1", TrackKind::Audio));
-        p.tracks_mut(&p.open_sheet())
-            .push(Track::new("A2", TrackKind::Audio));
-        let mut src = Track::new("A1", TrackKind::Audio);
+        let tracks = p.tracks_mut(&p.open_sheet());
+        let a1 = tracks.add(tracks.len(), TrackKind::Audio);
+        let a2 = tracks.add(tracks.len(), TrackKind::Audio);
+        let mut src = Track::new(TrackId::new(1), TrackKind::Audio);
         src.dynamics = Some(vidcut_project::dynamics::first());
-        let mut dst = Track::new("A2", TrackKind::Audio);
-        dst.dynamics = Some(TrackDynamics {
+        let at = tracks.index_of(a2).unwrap();
+        tracks.head_mut(at).dynamics = Some(TrackDynamics {
             sidechain: Sidechain {
                 on: true,
-                source: Some("A1".into()),
+                source: Some(BusOrTrack::Track(a1)),
             },
             ..vidcut_project::dynamics::first()
         });
-        let req = Copied::of_track(Tracks::from(vec![src]).at(0))
-            .track_request(&p.open_sheet(), Some(&p), Tracks::from(vec![dst]).at(0))
+        let sheet = p.open_sheet();
+        let req = Copied::of_track(p.tracks(&sheet), Tracks::from(vec![src]).at(0))
+            .track_request(&sheet, Some(&p), p.tracks(&sheet).at(at))
             .unwrap();
         assert_eq!(
             req["dynamics"]["sidechain"],
@@ -726,21 +732,21 @@ mod tests {
     #[test]
     fn pasting_track_clears_self_sidechain_instead_of_failing() {
         let mut p = Project::new(Settings::default());
-        p.tracks_mut(&p.open_sheet())
-            .push(Track::new("A1", TrackKind::Audio));
-        p.tracks_mut(&p.open_sheet())
-            .push(Track::new("A2", TrackKind::Audio));
-        let mut src = Track::new("A1", TrackKind::Audio);
+        let tracks = p.tracks_mut(&p.open_sheet());
+        tracks.add(tracks.len(), TrackKind::Audio);
+        let a2 = tracks.add(tracks.len(), TrackKind::Audio);
+        let mut src = Track::new(TrackId::new(1), TrackKind::Audio);
         src.dynamics = Some(TrackDynamics {
             sidechain: Sidechain {
                 on: true,
-                source: Some("A2".into()),
+                source: Some(BusOrTrack::Track(a2)),
             },
             ..vidcut_project::dynamics::first()
         });
-        let dst = Track::new("A2", TrackKind::Audio);
-        let req = Copied::of_track(Tracks::from(vec![src]).at(0))
-            .track_request(&p.open_sheet(), Some(&p), Tracks::from(vec![dst]).at(0))
+        let sheet = p.open_sheet();
+        let dst = p.tracks(&sheet).by_id(a2).unwrap();
+        let req = Copied::of_track(p.tracks(&sheet), Tracks::from(vec![src]).at(0))
+            .track_request(&sheet, Some(&p), dst)
             .unwrap();
         assert_eq!(
             req["dynamics"]["sidechain"],
@@ -758,14 +764,14 @@ mod tests {
         b3.dynamics = Some(TrackDynamics {
             sidechain: Sidechain {
                 on: true,
-                source: Some("B1".into()),
+                source: Some(BusOrTrack::Bus("B1".into())),
             },
             ..vidcut_project::dynamics::first()
         });
         let mut tl = p.new_timeline("Timeline 1".into(), String::new());
         tl.buses = Some(vec![b1, b2.clone(), b3.clone()]);
         p.add_timeline(tl);
-        let req = Copied::of_bus(&b3)
+        let req = Copied::of_bus(p.tracks(&p.open_sheet()), &b3)
             .bus_request(&p.open_sheet(), Some(&p), &b2)
             .unwrap();
         assert_eq!(
@@ -780,16 +786,16 @@ mod tests {
         let mut p = Project::new(Settings::default());
         bridge::given(&mut p, json!([{ "method": "timeline.new", "params": {} }]));
         if p.track(&p.open_sheet(), "A1").is_none() {
-            p.tracks_mut(&p.open_sheet())
-                .push(Track::new("A1", TrackKind::Audio));
+            let tracks = p.tracks_mut(&p.open_sheet());
+            tracks.add(tracks.len(), TrackKind::Audio);
         }
-        p.tracks_mut(&p.open_sheet())
-            .push(Track::new("A2", TrackKind::Audio));
-        p.tracks_mut(&p.open_sheet())
-            .push(Track::new("A3", TrackKind::Audio));
-        let mut src = Track::new("A1", TrackKind::Audio);
+        let tracks = p.tracks_mut(&p.open_sheet());
+        tracks.add(tracks.len(), TrackKind::Audio);
+        let tracks = p.tracks_mut(&p.open_sheet());
+        tracks.add(tracks.len(), TrackKind::Audio);
+        let mut src = Track::new(TrackId::new(1), TrackKind::Audio);
         src.volume_db = -6.0;
-        let copied = Copied::of_track(Tracks::from(vec![src]).at(0));
+        let copied = Copied::of_track(p.tracks(&p.open_sheet()), Tracks::from(vec![src]).at(0));
         let one = copied
             .paste_selected_request(&p, &p.open_sheet(), &["A2".into(), "B1".into()])
             .unwrap();
@@ -826,7 +832,7 @@ mod tests {
         let b2 = Bus::new(2, TrackFormat::Stereo);
         let b3 = Bus::new(3, TrackFormat::Mono);
         *p.buses_mut().unwrap() = vec![b1.clone(), b2, b3];
-        let copied = Copied::of_bus(&b1);
+        let copied = Copied::of_bus(p.tracks(&p.open_sheet()), &b1);
         let many = copied
             .paste_selected_request(
                 &p,

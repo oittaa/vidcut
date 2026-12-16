@@ -43,7 +43,7 @@ pub use gallery::*;
 pub use grade::*;
 pub use ids::{
     AlbumId, ChangedId, ClipId, ColorGroupId, CueId, KeyHolder, MarkerId, MediaId, PoolItemId,
-    RenderJobId, StillId, SyncGroupId, TimelineId, TransitionId, is_not_found,
+    RenderJobId, StillId, SyncGroupId, TimelineId, TrackId, TransitionId, is_not_found,
 };
 pub use key_owner::{KeyOwner, KeyTimes};
 pub use keys::{CopiedKey, EffectParam, KeyParam, KeyValue};
@@ -60,7 +60,8 @@ pub use titles::*;
 pub use track::*;
 pub use track_transitions::Transitions;
 pub use tracks::{
-    ClipAt, Clips, Edited, Head, Order, RowAt, RowMut, Spot, TrackMut, TrackView, Tracks,
+    ClipAt, Clips, Edited, Head, NamedTrack, Order, RowAt, RowMut, Spot, TrackMut, TrackView,
+    Tracks,
 };
 pub use transitions::*;
 

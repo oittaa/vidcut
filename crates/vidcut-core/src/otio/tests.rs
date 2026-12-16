@@ -1308,7 +1308,7 @@ fn each_audio_track_of_a_file_is_its_own_track() {
         "media_reference": {"OTIO_SCHEMA": "ExternalReference.1", "target_url": "file:///media/music.wav"}});
     let a1 = |children: Value| {
         json!({"OTIO_SCHEMA": "Track.1", "kind": "Audio",
-        "metadata": {"vidcut": {"track": Track::new("A1", TrackKind::Audio)}}, "children": children})
+        "metadata": {"vidcut": {"track": NamedTrack::new("A1".into(), TrackKind::Audio)}}, "children": children})
     };
     let doc = json!({
         "OTIO_SCHEMA": "Timeline.1",

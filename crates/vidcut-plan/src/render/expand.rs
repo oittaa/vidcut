@@ -558,7 +558,7 @@ pub(super) fn expanded(p: &Project, sheet_id: &SheetId) -> Option<(Project, With
                     .flat_map(|part| derived.iter().map(move |n| (part, n)));
                 for ((at, part), n) in playing {
                     let mut v = n.without_clips();
-                    v.id = t.id.clone();
+                    v.id = t.id;
                     v.video_enabled &= t.video_enabled;
                     v.render_cache &= t.render_cache;
                     let layout = inner_layout(&out, n, part);
@@ -771,10 +771,12 @@ pub(super) fn nested_flat_pieces(
     let mut clip = widened(whole, frames);
     clip.audio = None;
     clip.picture = None;
-    let mut track = Track::new(vidcut_project::model::MAIN, TrackKind::Video);
+    let mut tracks = vidcut_project::model::Tracks::default();
+    let mut track = Track::new(tracks.new_id(), TrackKind::Video);
     track.clips = vec![clip.clone()].into();
+    tracks.push(track);
     let mut alone = p.clone();
-    *alone.tracks_mut(sheet_id) = vec![track].into();
+    *alone.tracks_mut(sheet_id) = tracks;
     if let Some(t) = alone.timelines.iter_mut().find(|t| t.id == cid) {
         t.grade = None;
     }

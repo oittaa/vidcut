@@ -68,10 +68,9 @@ fn lift(
         return Tracks::default();
     };
     let mut lifted = Tracks::default();
-    for (n, &i) in order[lowest..=highest].iter().enumerate() {
+    for &i in &order[lowest..=highest] {
         let mut track = p.tracks_mut(sheet_id).track_mut(i);
-        let id = format!("{}{}", tracks::prefix(kind), n + 1);
-        let mut inner = Track::new(id, kind);
+        let mut inner = Track::new(lifted.new_id(), kind);
         inner.format = track.format;
         for layer in 0..=track.layers.len() {
             let mut moved = track.row(layer).take_if(|c| ids.contains(&c.id));
@@ -105,7 +104,7 @@ pub fn sound_tracks(whole: &Tracks) -> Tracks {
 
 fn picture_target(p: &mut Project, sheet_id: &SheetId, lowest: usize, span: (i64, i64)) -> String {
     if free(p.tracks(sheet_id).at(lowest), span) {
-        return p.tracks(sheet_id).at(lowest).id.clone();
+        return p.tracks(sheet_id).at(lowest).place();
     }
     tracks::insert_at(p, sheet_id, TrackKind::Video, lowest + 1)
 }
@@ -121,19 +120,19 @@ fn sound_target(
         .and_then(|id| {
             order
                 .iter()
-                .position(|&i| p.tracks(sheet_id).at(i).id == id)
+                .position(|&i| p.tracks(sheet_id).at(i).place() == id)
         })
         .unwrap_or(0);
     if let Some(&i) = order.get(from)
         && free_below(p.tracks(sheet_id).at(i), span)
     {
-        return p.tracks(sheet_id).at(i).id.clone();
+        return p.tracks(sheet_id).at(i).place();
     }
     match order[from..]
         .iter()
         .find(|&&i| free(p.tracks(sheet_id).at(i), span))
     {
-        Some(&i) => p.tracks(sheet_id).at(i).id.clone(),
+        Some(&i) => p.tracks(sheet_id).at(i).place(),
         None => tracks::add_track(p, sheet_id, TrackKind::Audio),
     }
 }
@@ -227,7 +226,7 @@ pub(crate) fn landed(
     for &id in &ids {
         let (ti, ci) = locate(p, sheet_id, id)?;
         blocks.push((
-            p.tracks(sheet_id).at(ti).id.clone(),
+            p.tracks(sheet_id).at(ti).place(),
             p.tracks_mut(sheet_id).clips_mut(ti).remove(ci),
         ));
     }
@@ -398,7 +397,7 @@ fn build(
         .tracks_of(sheet_id, TrackKind::Audio)
         .into_iter()
         .find(|&i| holds(p.tracks(sheet_id).at(i), ids))
-        .map(|i| p.tracks(sheet_id).at(i).id.clone());
+        .map(|i| p.tracks(sheet_id).at(i).place());
     let mut whole = lift(p, sheet_id, ids, TrackKind::Video, span.0);
     whole.append(lift(p, sheet_id, ids, TrackKind::Audio, span.0));
     let (picture, sound) = (picture_tracks(&whole), sound_tracks(&whole));
@@ -650,7 +649,7 @@ pub fn unnest(
     for &x in &parts {
         let (ti, ci) = locate(p, sheet_id, x)?;
         hosts.push((
-            p.tracks(sheet_id).at(ti).id.clone(),
+            p.tracks(sheet_id).at(ti).place(),
             p.tracks_mut(sheet_id).clips_mut(ti).remove(ci),
         ));
     }
@@ -825,9 +824,6 @@ fn spread(
                 TrackKind::Video => plays_track(&k, block, t),
                 TrackKind::Audio => plays_track(&k, heard, t),
             });
-            for t in source.heads_mut() {
-                t.id = format!("{}1", &t.id[..1]);
-            }
         }
         let (shown, played) = (pieces(block), pieces(&heard.heard()));
         for inner in &source {
@@ -838,7 +834,7 @@ fn spread(
             if !shows(inner, parts) {
                 continue;
             }
-            let n = match (inner_tracks.get(&inner.id), base) {
+            let n = match (inner_tracks.get(&inner.place()), base) {
                 (Some(None), _) | (None, None) => continue,
                 (Some(Some(to)), _) => slot(to),
                 (None, Some(base)) => slot(base) + inner.number() - 1,
@@ -847,7 +843,7 @@ fn spread(
                 return Err(Error::invalid(format!(
                     "two tracks inside {} go to {}{}",
                     k.name,
-                    &inner.id[..1],
+                    inner.kind.letter(),
                     n + 1
                 )));
             }
@@ -1192,19 +1188,10 @@ fn collect_ids(
     markers.extend(p.media.iter().flat_map(|m| m.markers.iter().map(|k| k.id)));
 }
 
-fn renumber_list(video: &mut [Track], audio: &mut [Track]) {
-    for (n, t) in video.iter_mut().enumerate() {
-        t.id = format!("V{}", n + 1);
-    }
-    for (n, t) in audio.iter_mut().enumerate() {
-        t.id = format!("A{}", n + 1);
-    }
-}
-
 fn prepare_open_tracks(
     p: &mut Project,
     skip_compound: TimelineId,
-    raw_tracks: Vec<Track>,
+    mut raw_tracks: Tracks,
     raw_markers: SharedVec<Marker>,
 ) -> (Vec<Track>, SharedVec<Marker>) {
     let (mut used_clips, mut used_transitions, mut used_markers) =
@@ -1217,13 +1204,13 @@ fn prepare_open_tracks(
         &mut used_markers,
     );
 
-    let (mut video, mut audio): (Vec<Track>, Vec<Track>) = raw_tracks
+    let has_video = raw_tracks.iter().any(|t| t.kind == TrackKind::Video);
+    let fresh = (!has_video).then(|| raw_tracks.new_id());
+    let (mut video, audio): (Vec<Track>, Vec<Track>) = raw_tracks
+        .into_vec()
         .into_iter()
         .partition(|t| t.kind == TrackKind::Video);
-    if video.is_empty() {
-        video.push(Track::new("V1", TrackKind::Video));
-    }
-    renumber_list(&mut video, &mut audio);
+    video.extend(fresh.map(|id| Track::new(id, TrackKind::Video)));
     let mut out: Vec<Track> = video.into_iter().chain(audio).collect();
 
     let mut renamed_clips = HashMap::new();
@@ -1287,7 +1274,7 @@ fn push_open(
     if k.sheet.tracks.is_empty() && k.kept_otio.as_ref().is_some_and(|s| otio_has_items(s)) {
         return Err(Error::invalid(format!("{missing}'s clips weren't found")));
     }
-    let (tracks, markers) = prepare_open_tracks(p, cid, k.sheet.tracks.into_vec(), k.sheet.markers);
+    let (tracks, markers) = prepare_open_tracks(p, cid, k.sheet.tracks, k.sheet.markers);
     if let Some(k) = p.compound_mut(cid) {
         k.sheet.tracks = tracks.into();
         k.sheet.markers = markers;
@@ -1373,19 +1360,20 @@ pub fn close_all(p: &mut Project) -> Result<()> {
     Ok(())
 }
 
-fn normalize_tracks(tracks: Vec<Track>) -> Vec<Track> {
-    let (mut video, mut audio): (Vec<Track>, Vec<Track>) =
-        tracks.into_iter().partition(|t| t.kind == TrackKind::Video);
-    for list in [&mut video, &mut audio] {
-        if let [one] = &list[..]
-            && !one.has_clips()
-            && one.transitions.is_empty()
-        {
-            list.clear();
+fn normalize_tracks(mut tracks: Tracks) -> Tracks {
+    let lone_empty = |kind: TrackKind| {
+        let mut of_kind = tracks.iter().filter(|t| t.kind == kind);
+        match (of_kind.next(), of_kind.next()) {
+            (Some(one), None) => !one.has_clips() && one.transitions.is_empty(),
+            _ => false,
         }
-    }
-    renumber_list(&mut video, &mut audio);
-    video.into_iter().chain(audio).collect()
+    };
+    let gone = [TrackKind::Video, TrackKind::Audio].map(|kind| (kind, lone_empty(kind)));
+    tracks.retain(|t| !gone.contains(&(t.kind, true)));
+    let mut order: Vec<usize> = (0..tracks.len()).collect();
+    order.sort_by_key(|&i| tracks.at(i).kind != TrackKind::Video);
+    tracks.arrange(&order);
+    tracks
 }
 
 fn close_one(p: &mut Project) -> Result<()> {
@@ -1393,9 +1381,9 @@ fn close_one(p: &mut Project) -> Result<()> {
         .place_compound()
         .ok_or_else(|| Error::invalid("no compound clip is open"))?;
     let sheet_id = &SheetId::Compound(cid);
-    let whole = normalize_tracks(std::mem::take(p.tracks_mut(sheet_id)).into_vec());
+    let whole = normalize_tracks(std::mem::take(p.tracks_mut(sheet_id)));
     let empty = whole.is_empty();
-    *p.tracks_mut(sheet_id) = whole.into();
+    *p.tracks_mut(sheet_id) = whole;
     let inner_frames = end_of(p.tracks(sheet_id));
     if let Some(k) = p.compound_mut(cid) {
         k.frames = k.frames.max(inner_frames);

@@ -11,7 +11,7 @@ fn hear_and_any_cover_bus_sidechain_ducking() {
     let mut f = Fixture::new(&[(2.0, true), (2.0, true)]);
     f.append("m1", 0, 48);
     f.append_on("m2", "A2", 0, 48);
-    let base = vidcut_project::dynamics::first();
+    let base = vidcut_project::dynamics::first::<String>();
     f.ok(json!({
         "method": "bus.set",
         "params": {"bus": "B1", "dynamics": TrackDynamics {
@@ -22,8 +22,9 @@ fn hear_and_any_cover_bus_sidechain_ducking() {
         }}
     }));
     let mut p = f.editor.project().clone();
+    let a2 = p.tracks(&p.open_sheet()).id_at_place("A2").unwrap();
     let a1 = p.track_mut(&p.open_sheet(), "A1").unwrap();
-    a1.duck = Some(Duck::new(vec!["A2".into()]));
+    a1.duck = Some(Duck::new(vec![a2]));
     a1.muted = true;
     let mut plan = flatten(&p, &p.open_sheet(), 0, 48).unwrap();
     assert!(plan.ducking.is_empty());

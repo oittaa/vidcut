@@ -2,7 +2,7 @@ use serde_json::json;
 
 use crate::test_support::Fixture;
 use vidcut_plan::render::{Dip, DipGrid};
-use vidcut_project::model::Duck;
+use vidcut_project::model::{Duck, TrackId};
 
 fn dip(lookahead_ms: f64, rise_ms: f64, grid: Option<DipGrid>) -> Dip {
     let ms = |v: f64| v * 48.0;
@@ -136,7 +136,7 @@ fn an_imported_ducking_takes_its_values_to_their_limits() {
         amount_db: Some(25.0),
         recovery_ms: Some(1500.0),
         hold_ms: Some(-5.0),
-        ..Duck::new(vec!["A1".into()])
+        ..Duck::new(vec![TrackId::new(1)])
     }
     .clamped();
     assert_eq!(d.amount_db, Some(18.0));
@@ -162,14 +162,10 @@ fn sources_of_new(audio_tracks: usize, duck: serde_json::Value) -> Vec<String> {
         f.ok(json!({"method": "track.add", "params": {"kind": "audio"}}));
     }
     f.ok(json!({"method": "track.set", "params": {"track": "A2", "duck": duck}}));
-    f.editor
-        .project()
-        .track(&f.sheet(), "A2")
-        .unwrap()
-        .duck
-        .clone()
-        .unwrap()
-        .sources
+    let p = f.editor.project();
+    let tracks = p.tracks(&f.sheet());
+    let duck = p.track(&f.sheet(), "A2").unwrap().duck.clone().unwrap();
+    tracks.write_duck(&duck).sources
 }
 
 #[test]

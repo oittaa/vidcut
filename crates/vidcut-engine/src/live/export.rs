@@ -632,7 +632,7 @@ impl Live {
                 } else {
                     p.fader_db(t) + moved
                 };
-                (t.id.clone(), db)
+                (t.place(), db)
             })
             .collect();
         let buses: Vec<(String, f64)> = (p.buses().iter())

@@ -92,7 +92,7 @@ pub(super) fn unassign_all_vca_commands(p: &Project, sheet_id: &SheetId, vca: &s
         if t.vca.as_deref() == Some(vca) {
             commands.push(json!({
                 "method": "vca.assign",
-                "params": { "strip": t.id, "vca": Value::Null },
+                "params": { "strip": t.place(), "vca": Value::Null },
             }));
         }
     }
@@ -134,7 +134,7 @@ fn available_strips(p: &Project, sheet_id: &SheetId) -> Vec<StripRow> {
     let mut rows = Vec::new();
     for t in p.tracks(sheet_id).iter().filter(|t| t.has_sound()) {
         rows.push(StripRow {
-            id: t.id.clone(),
+            id: t.place(),
             name: track_label(t),
             kind: "Track",
             vca: t.vca.clone(),
@@ -165,8 +165,8 @@ fn available_strips(p: &Project, sheet_id: &SheetId) -> Vec<StripRow> {
 
 fn track_label(t: TrackView<'_>) -> String {
     match t.name.as_deref().filter(|n| !n.is_empty()) {
-        Some(name) => format!("{} {name}", t.id),
-        None => t.id.clone(),
+        Some(name) => format!("{} {name}", t.place()),
+        None => t.place(),
     }
 }
 
@@ -346,14 +346,14 @@ impl crate::sound::SoundUi {
 mod tests {
     use super::*;
     use crate::bridge;
-    use vidcut_project::model::{Settings, Track, TrackKind};
+    use vidcut_project::model::{Settings, TrackKind};
 
     fn project() -> Project {
         let mut p = Project::new(Settings::default());
         bridge::given(&mut p, json!([{ "method": "timeline.new", "params": {} }]));
         if p.track(&p.open_sheet(), "A1").is_none() {
-            p.tracks_mut(&p.open_sheet())
-                .push(Track::new("A1", TrackKind::Audio));
+            let tracks = p.tracks_mut(&p.open_sheet());
+            tracks.add(tracks.len(), TrackKind::Audio);
         }
         bridge::given(
             &mut p,

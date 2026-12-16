@@ -44,7 +44,7 @@ impl Workspace {
             self.inspector.path_settings = PathSettingsUi::default();
             return;
         };
-        let name = t.name.clone().unwrap_or_else(|| t.id.clone());
+        let name = t.name.clone().unwrap_or_else(|| t.place());
         let draft = self.inspector.path_settings.trim.take().filter(|d| {
             d.owners == [id.clone()]
                 && d.since

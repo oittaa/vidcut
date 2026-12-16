@@ -37,7 +37,7 @@ impl Before {
 pub fn lift(p: &mut Project, sheet_id: &SheetId, before: Before, ids: &[ClipId]) {
     let new: HashSet<ClipId> = ids.iter().copied().collect();
     for was in before.sound() {
-        let Some(ti) = p.track_index(sheet_id, &was.id) else {
+        let Some(ti) = p.tracks(sheet_id).index_of(was.id) else {
             continue;
         };
         let came: Vec<Clip> = (p.tracks(sheet_id).at(ti).every_clip())
@@ -61,7 +61,7 @@ pub fn lift(p: &mut Project, sheet_id: &SheetId, before: Before, ids: &[ClipId])
 pub fn trimmed(p: &mut Project, sheet_id: &SheetId, before: Before) {
     for was in before.sound() {
         let clips = was.clips;
-        let Some(ti) = p.track_index(sheet_id, &was.id) else {
+        let Some(ti) = p.tracks(sheet_id).index_of(was.id) else {
             continue;
         };
         let old: HashMap<ClipId, &Clip> = clips.iter().map(|c| (c.id, c)).collect();
@@ -262,7 +262,7 @@ pub fn raise(
     }
     if !keep_row {
         put(p, sheet_id, ti, c);
-        return Ok(p.tracks(sheet_id).at(ti).id.clone());
+        return Ok(p.tracks(sheet_id).at(ti).place());
     }
     let mut t = p.tracks_mut(sheet_id).track_mut(ti);
     let met = t.row(k).take_if(|x| overlaps(x, c.start, c.end()));
@@ -275,7 +275,7 @@ pub fn raise(
     for m in met {
         put(p, sheet_id, ti, m);
     }
-    Ok(p.tracks(sheet_id).at(ti).id.clone())
+    Ok(p.tracks(sheet_id).at(ti).place())
 }
 
 pub(crate) fn each_row(
@@ -313,7 +313,7 @@ pub fn flatten(p: &mut Project, sheet_id: &SheetId) -> Result<Vec<String>> {
     }
     Ok(tis
         .into_iter()
-        .map(|ti| p.tracks(sheet_id).at(ti).id.clone())
+        .map(|ti| p.tracks(sheet_id).at(ti).place())
         .collect())
 }
 

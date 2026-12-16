@@ -13,7 +13,7 @@ use vidcut_core::Store;
 use vidcut_edit::layouts;
 use vidcut_engine::live;
 use vidcut_engine::system;
-use vidcut_project::model::{Clip, ClipAudio, MediaId, Project, Track, TrackKind};
+use vidcut_project::model::{Clip, ClipAudio, MediaId, Project, Track, TrackId, TrackKind};
 
 #[path = "gui_speed/edits.rs"]
 mod edits;
@@ -222,15 +222,10 @@ fn make(project: &Path) -> Result<String> {
         .iter()
         .map(|m| (m.id, (m.info.duration * fps) as i64))
         .collect();
-    *p.tracks_mut(&p.open_sheet()) = LANES
-        .iter()
-        .map(|l| Track::new(l.video, TrackKind::Video))
-        .chain(
-            LANES
-                .iter()
-                .filter_map(|l| l.audio)
-                .map(|a| Track::new(a, TrackKind::Audio)),
-        )
+    let video = LANES.iter().map(|_| TrackKind::Video);
+    let audio = (LANES.iter().filter_map(|l| l.audio)).map(|_| TrackKind::Audio);
+    *p.tracks_mut(&p.open_sheet()) = (video.chain(audio).zip(1..))
+        .map(|(kind, n)| Track::new(TrackId::new(n), kind))
         .collect::<Vec<_>>()
         .into();
     fill(&mut p, &sources)?;
@@ -287,8 +282,11 @@ fn fill(p: &mut Project, sources: &[(MediaId, i64)]) -> Result<()> {
             p.next_id.clip += 1;
             made += 1;
             let clip: Clip = serde_json::from_value(clip)?;
-            let at = (p.tracks(&p.open_sheet()).iter().position(|t| t.id == track))
-                .context("no track")?;
+            let at = (p
+                .tracks(&p.open_sheet())
+                .iter()
+                .position(|t| t.place() == track))
+            .context("no track")?;
             p.tracks_mut(&p.open_sheet()).clips_mut(at).push(clip);
         }
         ends[k] += length;

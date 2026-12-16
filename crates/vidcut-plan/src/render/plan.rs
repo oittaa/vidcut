@@ -10,7 +10,7 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::model::MediaId;
 use vidcut_project::model::{
     ClipId, Grade, Hdr, MediaFile, Project, ProjectFont, ResizeFilter, TimelineColors,
-    TimelineSpace, TrackFormat,
+    TimelineSpace,
 };
 use vidcut_project::time::Rational;
 
@@ -499,13 +499,11 @@ fn heard(p: &Project, sheet_id: &SheetId, plan: &mut RenderPlan) -> Result<Vec<L
     plan.audio = audio;
     plan.strips = strips;
     plan.buses = planned_buses(p, sheet_id, span)?;
-    if let Some(id) = p.monitor_track(sheet_id) {
+    if let Some(t) = (p.monitor_track(sheet_id)).and_then(|id| p.tracks(sheet_id).by_id(id)) {
         plan.bus = plan.buses.len();
         plan.buses.push(BusMix {
-            id: id.to_string(),
-            format: p
-                .track(sheet_id, id)
-                .map_or(TrackFormat::Stereo, |t| t.format),
+            id: t.place(),
+            format: t.format,
             ..BusMix::default()
         });
     }

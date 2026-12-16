@@ -878,7 +878,7 @@ impl Drag {
         };
         let how = effective_ripple(ctx.project, how, self.ripple_flipped);
         let ripple = how.rippling(ctx.project, sheet_id, id);
-        let row = Some(t.id.clone());
+        let row = Some(t.place());
         let (target, snapped) = ctx.snapped(sheet_id, from + moved(ctx, self.press, pos));
         let (lo, hi) = filmstrip::trim_reach(ctx.project, sheet_id, &[id], edge, ctx.alone, ripple);
         let mut delta = (target - from).clamp(lo, hi);
@@ -1027,7 +1027,7 @@ impl Drag {
             snapped,
             blocked,
             delta: Some((target - from, Some(duration))),
-            row: Some(t.id.clone()),
+            row: Some(t.place()),
             note: Some(format!("{pct:.0}%")),
             ..Preview::default()
         }
@@ -1153,7 +1153,7 @@ fn move_preview(
     }
     let one_track = clips
         .iter()
-        .all(|&c| ctx.track_of(sheet_id, c).is_some_and(|t| t.id == from));
+        .all(|&c| ctx.track_of(sheet_id, c).is_some_and(|t| t.place() == from));
     let dest = if one_track { dest } else { from.to_string() };
     if dest.starts_with('A')
         && clips
@@ -1202,7 +1202,7 @@ fn move_preview(
         }
         let on_main = under
             .filter(|u| !clips.contains(u))
-            .filter(|&u| ctx.track_of(sheet_id, u).is_some_and(|t| t.id == MAIN));
+            .filter(|&u| ctx.track_of(sheet_id, u).is_some_and(|t| t.place() == MAIN));
         if let Some(id) = on_main {
             if from == MAIN && clips.len() == 1 && hovered(id) < HOVER {
                 let target = ctx
@@ -1903,7 +1903,7 @@ fn source_preview(
     if !has_video && dest.starts_with('V') {
         let audio = ctx.project.tracks_of(sheet_id, TrackKind::Audio);
         dest = audio.first().map_or("A1".to_string(), |&i| {
-            ctx.project.tracks(sheet_id).at(i).id.clone()
+            ctx.project.tracks(sheet_id).at(i).place()
         });
     }
     if ctx.edit_page {
@@ -1965,9 +1965,10 @@ fn source_preview(
         };
     }
     if let Some(id) = *under
-        && let Some(c) = ctx
-            .clip(sheet_id, id)
-            .filter(|_| ctx.track_of(sheet_id, id).is_some_and(|t| t.id == MAIN))
+        && let Some(c) = ctx.clip(sheet_id, id).filter(|_| {
+            ctx.track_of(sheet_id, id)
+                .is_some_and(|t| t.place() == MAIN)
+        })
     {
         if !ctx.edit_page && hovered(id) < HOVER {
             return Preview {
@@ -2023,7 +2024,7 @@ fn kept(gain_db: f64) -> f64 {
 
 fn band_of(sheet_id: &SheetId, ctx: &Ctx, clip: ClipId) -> Option<Rect> {
     let c = ctx.clip(sheet_id, clip)?;
-    let r = ctx.rows.get(&ctx.track_of(sheet_id, clip)?.id)?;
+    let r = ctx.rows.get(&ctx.track_of(sheet_id, clip)?.place())?;
     sound_band(&r.rect, &ctx.scale, c)
 }
 
@@ -2483,7 +2484,7 @@ fn roll_preview(
         snapped,
         delta: Some((delta, None)),
         ghost: Some((a.start, a.end() + delta)),
-        row: Some(t.id.clone()),
+        row: Some(t.place()),
         ..Preview::default()
     }
 }
@@ -2584,7 +2585,7 @@ fn slide_preview(
             .flatten(),
         ghost: Some((c.start + by, c.end() + by)),
         delta: Some((by, None)),
-        row: Some(t.id.clone()),
+        row: Some(t.place()),
         ..Preview::default()
     }
 }
@@ -2923,6 +2924,7 @@ mod tests {
         p.media.push(media(1, 500));
         p.media.push(media(2, 300));
         p.tracks_mut(&p.open_sheet()).remove(0);
+        let id = p.tracks_mut(&p.open_sheet()).new_id();
         p.tracks_mut(&p.open_sheet()).insert(
             0,
             Track {
@@ -2932,7 +2934,7 @@ mod tests {
                     clip(3, 150, 100, 300),
                 ]
                 .into(),
-                ..Track::new("V1", TrackKind::Video)
+                ..Track::new(id, TrackKind::Video)
             },
         );
         p
@@ -2990,11 +2992,12 @@ mod tests {
 
         fn with_v2(clips: Vec<Clip>) -> Self {
             let mut p = project();
+            let id = p.tracks_mut(&p.open_sheet()).new_id();
             p.tracks_mut(&p.open_sheet()).insert(
                 1,
                 Track {
                     clips: clips.into(),
-                    ..Track::new("V2", TrackKind::Video)
+                    ..Track::new(id, TrackKind::Video)
                 },
             );
             Self {
@@ -3378,9 +3381,10 @@ mod tests {
         a1.audio = Some(vidcut_project::model::ClipAudio::of(0));
         a2.video = false;
         a2.audio = Some(vidcut_project::model::ClipAudio::of(0));
+        let id = w.p.tracks_mut(&w.p.open_sheet()).new_id();
         w.p.tracks_mut(&w.p.open_sheet()).push(Track {
             clips: vec![a1, a2].into(),
-            ..Track::new("A1", TrackKind::Audio)
+            ..Track::new(id, TrackKind::Audio)
         });
         w.rows.rows.push(super::super::geometry::Row {
             track: "A1".into(),

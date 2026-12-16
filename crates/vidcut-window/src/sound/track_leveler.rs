@@ -185,7 +185,7 @@ fn audio_track_controls(
     recording: &mut super::recording::Recorder,
     exclusive_solo: bool,
 ) -> (Map<String, Value>, TrackButtons) {
-    let id = &t.id;
+    let id = &t.place();
     let vol_shown = auto.rec_fader.as_ref().and_then(|r| r.value).or(auto.fader);
     let vol_rec = auto.pass.zip(auto.rec_fader.as_ref());
     let vol_held = vol_shown.is_some() || vol_rec.is_some();
@@ -512,10 +512,10 @@ impl Workspace {
                     .small()
                     .color(if on { ON } else { theme::colors().text_dim });
             if slot.small_button(dot).on_hover_text(tip).clicked() {
-                self.put_leveler(&t.id, json!({ "on": !on }));
+                self.put_leveler(&t.place(), json!({ "on": !on }));
             }
             if slot.small_button("Controls").clicked() {
-                let _ = self.open_track_leveler(&t.id);
+                let _ = self.open_track_leveler(&t.place());
             }
         });
     }
@@ -530,7 +530,7 @@ impl Workspace {
         if t.locked {
             ui.label(dim("Track is locked"));
         }
-        let id = t.id.clone();
+        let id = t.place();
         let now = self.snap.player(crate::bridge::PlayerId::Timeline).position as f64;
         let auto_at = |param: Param| {
             (!p.followed(t).points(param).is_empty())
@@ -617,7 +617,7 @@ impl Workspace {
                     Some(true),
                     track_leveler_header(changed),
                     |ui| {
-                        put = track_leveler_rows(ui, &t.id, l, drag);
+                        put = track_leveler_rows(ui, &t.place(), l, drag);
                     },
                 );
                 if let Some(on) = flipped {
@@ -632,9 +632,9 @@ impl Workspace {
         };
         if cleared {
             self.sound.track_leveler.gain = None;
-            self.put_leveler(&t.id, Value::Null);
+            self.put_leveler(&t.place(), Value::Null);
         } else if let Some(change) = put {
-            self.put_leveler(&t.id, change);
+            self.put_leveler(&t.place(), change);
         }
     }
 
@@ -654,7 +654,7 @@ impl Workspace {
         };
         let l = shown(t);
         let changed = t.dialogue_leveler.is_some();
-        let name = t.name.clone().unwrap_or_else(|| t.id.clone());
+        let name = t.name.clone().unwrap_or_else(|| t.place());
         let mut gain = match &self.sound.track_leveler.gain {
             Some((owner, v)) if *owner == id => *v,
             _ => l.output_gain_db,
@@ -761,11 +761,11 @@ impl crate::sound::SoundUi {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vidcut_project::model::{Track, TrackFormat, TrackKind, Tracks};
+    use vidcut_project::model::{Track, TrackFormat, TrackId, TrackKind, Tracks};
 
     #[test]
     fn track_leveler_shown_defaults_to_off_with_switched_on_values() {
-        let mut t = Track::new("A1", TrackKind::Audio);
+        let mut t = Track::new(TrackId::new(1), TrackKind::Audio);
         assert!(fits(t.format));
         let s = shown(Tracks::from(vec![t.clone()]).at(0));
         assert!(!s.on);
@@ -827,7 +827,7 @@ mod tests {
     #[test]
     fn audio_track_controls_preserves_volume_and_pan_edits_on_same_frame_clicks() {
         let ctx = egui::Context::default();
-        let mut t = Track::new("A1", TrackKind::Audio);
+        let mut t = Track::new(TrackId::new(1), TrackKind::Audio);
         t.pan = 10.0;
         let tracks = Tracks::from(vec![t]);
         let t = tracks.at(0);
@@ -875,7 +875,7 @@ mod tests {
     #[test]
     fn audio_track_controls_follow_automation_and_record_passes() {
         let ctx = egui::Context::default();
-        let tracks = Tracks::from(vec![Track::new("A1", TrackKind::Audio)]);
+        let tracks = Tracks::from(vec![Track::new(TrackId::new(1), TrackKind::Audio)]);
         let t = tracks.at(0);
         let mut state = TrackLevelerUi::default();
         let mut rec = super::super::recording::Recorder::default();

@@ -1,6 +1,6 @@
 use crate::test_support::Fixture;
 use vidcut_project::lookup::beside::{Toward, clip_at_playhead, clip_beside};
-use vidcut_project::model::{Clip, ClipId, Track, TrackKind};
+use vidcut_project::model::{Clip, ClipId, Track, TrackId, TrackKind};
 use vidcut_project::shared::SharedVec;
 
 #[test]
@@ -17,8 +17,8 @@ fn at_the_end_of_its_track_the_next_clip_is_the_one_that_starts_next() {
             .clone()
     };
     let (v, a) = (of(TrackKind::Video), of(TrackKind::Audio));
-    let make = |name: &str, first: u64, kind: TrackKind, from: &Clip, spans: &[(i64, i64)]| {
-        let mut t = Track::new(name, kind);
+    let make = |first: u64, kind: TrackKind, from: &Clip, spans: &[(i64, i64)]| {
+        let mut t = Track::new(TrackId::new(first), kind);
         let clips = spans.iter().map(|&(s, e)| Clip {
             id: ClipId::new(first + s as u64),
             start: s,
@@ -30,9 +30,9 @@ fn at_the_end_of_its_track_the_next_clip_is_the_one_that_starts_next() {
     };
     let v1 = [(0, 40), (140, 190), (190, 240)];
     *p.tracks_mut(&p.open_sheet()) = vidcut_project::model::Tracks::from(vec![
-        make("V1", 1000, TrackKind::Video, &v, &v1),
-        make("V2", 2000, TrackKind::Video, &v, &[(30, 70), (196, 240)]),
-        make("A1", 3000, TrackKind::Audio, &a, &v1),
+        make(1000, TrackKind::Video, &v, &v1),
+        make(2000, TrackKind::Video, &v, &[(30, 70), (196, 240)]),
+        make(3000, TrackKind::Audio, &a, &v1),
     ]);
     let next = |id: u64| {
         clip_beside(
@@ -65,8 +65,8 @@ fn clip_at_playhead_picks_highest_unlocked_auto_select_track() {
             .clone()
     };
     let (v, a) = (of(TrackKind::Video), of(TrackKind::Audio));
-    let make = |name: &str, first: u64, kind: TrackKind, from: &Clip, spans: &[(i64, i64)]| {
-        let mut t = Track::new(name, kind);
+    let make = |first: u64, kind: TrackKind, from: &Clip, spans: &[(i64, i64)]| {
+        let mut t = Track::new(TrackId::new(first), kind);
         let clips = spans.iter().map(|&(s, e)| Clip {
             id: ClipId::new(first + s as u64),
             start: s,
@@ -77,9 +77,9 @@ fn clip_at_playhead_picks_highest_unlocked_auto_select_track() {
         t
     };
     *p.tracks_mut(&p.open_sheet()) = vidcut_project::model::Tracks::from(vec![
-        make("V1", 1000, TrackKind::Video, &v, &[(0, 40)]),
-        make("V2", 2000, TrackKind::Video, &v, &[(10, 30)]),
-        make("A1", 3000, TrackKind::Audio, &a, &[(0, 40)]),
+        make(1000, TrackKind::Video, &v, &[(0, 40)]),
+        make(2000, TrackKind::Video, &v, &[(10, 30)]),
+        make(3000, TrackKind::Audio, &a, &[(0, 40)]),
     ]);
     assert_eq!(
         clip_at_playhead(&p, &p.open_sheet(), 15),

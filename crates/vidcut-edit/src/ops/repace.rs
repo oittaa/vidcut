@@ -119,9 +119,9 @@ pub(super) fn forms(
 
 pub(super) fn over(p: &mut Project, sheet_id: &SheetId, form: Clip) -> Result<()> {
     let (ti, ci) = locate(p, sheet_id, form.id)?;
-    let track = p.tracks(sheet_id).at(ti).id.clone();
+    let track = p.tracks(sheet_id).at(ti).id;
     p.tracks_mut(sheet_id).clips_mut(ti).remove(ci);
-    linked::put(p, sheet_id, &track, form);
+    linked::put(p, sheet_id, track, form);
     Ok(())
 }
 

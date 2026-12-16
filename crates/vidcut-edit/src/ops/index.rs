@@ -60,7 +60,7 @@ pub fn rows(
     });
     let mut out: Vec<IndexRow> = Vec::new();
     for (i, &(t, c, x, _)) in events.iter().enumerate() {
-        if !(tracks.is_empty() || tracks.contains(&t.id)) {
+        if !(tracks.is_empty() || tracks.contains(&t.place())) {
             continue;
         }
         let row = match (c, x) {
@@ -214,7 +214,7 @@ fn clip_row(p: &Project, sheet_id: &SheetId, t: TrackView<'_>, c: &Clip) -> Inde
         clip: Some(c.id),
         start: c.start,
         end: c.end(),
-        track: t.id.clone(),
+        track: t.place(),
         kind: "C",
         source_in,
         source_out,
@@ -254,7 +254,7 @@ fn transition_row(p: &Project, t: TrackView<'_>, x: &Transition) -> IndexRow {
         transition: Some(x.id),
         start: a,
         end: b,
-        track: t.id.clone(),
+        track: t.place(),
         kind: "D",
         frames: Some(b - a),
         source_in: record_in.clone(),

@@ -1751,10 +1751,7 @@ impl Workspace {
                 pos2(content.left() - 2.0, row.rect.rect.bottom()),
             );
             rows_painter.rect_filled(band, 2.0, c.panel);
-            let label = view
-                .track(sheet_id, &row.track)
-                .map(|t| t.head.id.as_str())
-                .unwrap_or(&row.track);
+            let label = row.track.as_str();
             rows_painter.text(
                 pos2(band.left() + 8.0, band.center().y),
                 Align2::LEFT_CENTER,

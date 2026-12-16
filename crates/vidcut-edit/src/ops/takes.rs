@@ -4,7 +4,9 @@ use vidcut_project::lookup;
 use vidcut_project::lookup::takes::able;
 use vidcut_project::lookup::{check_source, locate};
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{Clip, ClipAudio, ClipId, Edge, Project, Take, TakeSource, Takes};
+use vidcut_project::model::{
+    Clip, ClipAudio, ClipId, Edge, Project, Take, TakeSource, Takes, TrackId,
+};
 use vidcut_project::renumber::Moved;
 
 fn selector(p: &Project, sheet_id: &SheetId, id: ClipId) -> Result<(usize, usize, Takes)> {
@@ -403,10 +405,10 @@ fn closed(p: &mut Project, sheet_id: &SheetId, id: ClipId, gap: i64) -> Result<i
         return Ok(0);
     }
     let end = p.clip(sheet_id, id).map_or(0, Clip::end);
-    let homes: Vec<String> = (std::iter::once(id).chain(sounds(p, sheet_id, id)))
+    let homes: Vec<TrackId> = (std::iter::once(id).chain(sounds(p, sheet_id, id)))
         .filter_map(|x| {
             p.find_clip(sheet_id, x)
-                .map(|(ti, _)| p.tracks(sheet_id).at(ti).id.clone())
+                .map(|(ti, _)| p.tracks(sheet_id).at(ti).id)
         })
         .collect();
     let room = (p.tracks(sheet_id).iter())

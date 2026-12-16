@@ -346,7 +346,7 @@ pub(crate) fn run_with(
                     "dynamics.presets.save needs `track` or `dynamics`",
                 ));
             };
-            let d = vidcut_project::dynamics::patched(None, set)?;
+            let d = vidcut_project::dynamics::patched_named(set)?;
             let dir = vidcut_project::dynamics::presets_dir();
             let (preset, path) = vidcut_project::dynamics::save_user_preset(
                 &dir,

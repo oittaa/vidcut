@@ -224,7 +224,7 @@ impl Workspace {
             };
             let (fader, above) = match strip {
                 Strip::Track(t) => {
-                    let t = p.track(sheet_id, &t.id).expect("found");
+                    let t = p.track(sheet_id, &t.place()).expect("found");
                     let fader = p.followed(t).at(Param::Fader, at).unwrap_or(t.volume_db);
                     (fader, p.fader_db(t) - fader)
                 }
