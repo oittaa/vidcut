@@ -102,16 +102,18 @@
     - Each command of a batch (`apply`) follows this rule as it does alone.
   - The frame rate and drop-frame setting of the project and of each timeline can change at any time, also with a compound clip open. Resolve locks them ([gotchas](../gotchas.md#resolves-edits)).
     - Media in the pool never change them. The first video of a project with a timeline sets only the picture size (D37).
+    - A clip of a file at another frame rate shows each timeline frame that starts inside its source. So a clip of a whole file ends with the file's last frame.
     - A new project frame rate converts each timeline that uses the project settings. A timeline with its own settings, a compound clip and a multicam clip keep their frame rate. Turning Use Project Settings on or off converts a timeline when the two frame rates differ.
     - In a converted timeline, everything keeps its time, rounded to the nearest frame of the new rate. Clips that touch still touch.
       - This covers clips and their sources, transitions, keyframes, markers, In/Out marks, subtitles, track automation, the timeline grade and the offline reference.
       - Sync groups, the In/Out marks of the source tape and the ranges of render jobs keep their time too.
       - So do the marks, markers and left-out parts of stills and sound files.
+      - Picture and sound keep their time, and only the cuts round. So linked picture and sound stay lined up, also in J and L cuts.
       - A clip of a sound file keeps the exact start of its sound, also inside a frame. So sound recorded apart stays lined up with the picture.
     - A clip shorter than one frame at the new rate is removed. The command's answer and a message in the window say how many clips and transitions were removed.
     - In and Out marks stay at least one frame apart. Subtitle word times stay inside their subtitle.
-    - A take that is not in use moves back inside its source, as a clip does. A take with no frame left is removed.
-    - A clip that would run past the end of its source moves back first, then gets shorter. Its linked picture and sound move together.
+    - A take that is not in use moves back inside its source. A take with no frame left is removed.
+    - A clip gets shorter at an end where its source has no frame at the new rate. The cut moves with it: the clip on the other side gets longer when its source has frames there.
     - A clip that plays a timeline or compound clip to its end can get one frame shorter, since that timeline's own end was rounded too.
     - A dissolve that lacks spare media at the new rate gets shorter on that side.
     - Revert This Step refuses a step made before a frame rate change. It also refuses a frame rate change that later steps came after.

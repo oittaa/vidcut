@@ -2310,11 +2310,14 @@ impl Project {
     }
 
     fn on_rate(&self, media: &Media, (a, b): (i64, i64), fps: Rational) -> ((i64, i64), f64) {
-        let per = fps.over(media.rate(self.settings.fps));
+        let rate = media.rate(self.settings.fps);
+        let per = fps.over(rate);
         let (num, den) = (per.num(), per.den());
         let start = a * num;
         let first = start.div_euclid(den);
-        let frames = ((b - a) * num).div_euclid(den);
+        let file = rate.over(fps);
+        let shown = ((b - a) as f64 - crate::pace::grid_slack(file)) / file.as_f64();
+        let frames = shown.ceil().max(0.0) as i64;
         (
             (first, first + frames),
             start.rem_euclid(den) as f64 / den as f64,

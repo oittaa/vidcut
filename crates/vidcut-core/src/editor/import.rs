@@ -212,7 +212,10 @@ pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep:
             clip.speed = (speed.scalar() != Some(1.0)).then_some(speed);
         } else {
             let exact = clip.source_in as f64 + clip.phase - tc;
-            (clip.source_in, clip.phase) = on_grid(exact, den);
+            (clip.source_in, clip.phase) = match m.is_some_and(Media::is_sound) {
+                true => exact_parts(exact, den),
+                false => on_grid(exact, den),
+            };
         }
         let by = clip.content_at(clip.start) - origin;
         if by != 0 {
