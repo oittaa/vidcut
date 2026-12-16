@@ -308,12 +308,13 @@ pub fn print(method: &str, r: &Response, json: bool) {
         }
         "timeline.open" | "timeline.rename" | "timeline.set" => {
             println!("ok {method} (rev {})", r.rev);
-            for (key, what) in [
-                ("dropped_clips", "clips"),
-                ("dropped_transitions", "transitions"),
+            for (key, one) in [
+                ("dropped_clips", "clip"),
+                ("dropped_transitions", "transition"),
             ] {
                 if let Some(n) = r.result[key].as_u64().filter(|&n| n > 0) {
-                    println!("  {n} {what} went at the new frame rate");
+                    let s = if n == 1 { "" } else { "s" };
+                    println!("  removed {n} {one}{s} at the new frame rate");
                 }
             }
         }
