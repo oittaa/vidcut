@@ -813,20 +813,18 @@ fn spread(
             }
         }
     } else {
-        let source = match (picture, sound) {
-            (Some(_), Some(_)) => k.sheet.tracks.clone(),
-            (Some(_), None) => picture_tracks(&k.sheet.tracks),
-            _ => sound_tracks(&k.sheet.tracks),
+        let wanted = |t: TrackView<'_>| match (picture, sound) {
+            (Some(_), Some(_)) => true,
+            (Some(_), None) => t.kind == TrackKind::Video && t.has_clips(),
+            _ => t.kind == TrackKind::Audio && t.has_clips(),
         };
-        let mut source = source;
-        if k.multicam {
-            source.retain(|t| match t.kind {
-                TrackKind::Video => plays_track(&k, block, t),
-                TrackKind::Audio => plays_track(&k, heard, t),
-            });
-        }
+        let plays = |t: TrackView<'_>| match t.kind {
+            TrackKind::Video => plays_track(&k, block, t),
+            TrackKind::Audio => plays_track(&k, heard, t),
+        };
         let (shown, played) = (pieces(block), pieces(&heard.heard()));
-        for inner in &source {
+        let source = k.sheet.tracks.iter();
+        for inner in source.filter(|&t| wanted(t) && (!k.multicam || plays(t))) {
             let (base, host, parts) = match inner.kind {
                 TrackKind::Video => (picture, block, &shown),
                 TrackKind::Audio => (sound, heard, &played),
