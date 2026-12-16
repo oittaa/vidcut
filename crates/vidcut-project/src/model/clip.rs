@@ -1060,7 +1060,7 @@ pub struct Section {
     /// The source position there, in source frames from the section list's
     /// source 0.
     pub from: f64,
-    /// ClipSource frames for each frame: 2.0 twice as fast, 0.5 half, -1.0
+    /// Source frames for each frame: 2.0 twice as fast, 0.5 half, -1.0
     /// backward, 0 a freeze frame.
     pub speed: f64,
     /// The ease of the speed keyframe at `at`: the frames before and after
