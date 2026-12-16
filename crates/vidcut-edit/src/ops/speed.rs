@@ -311,6 +311,31 @@ fn freeze_edit(c: Timed<&Clip>, t: i64, hold: i64, fit: Refit) -> Timed {
     let (mut map, skip) = sections(&c);
     let mut u = skip + t - c.start;
     if map[index(&map, u)].speed < 0.0 {
+        if t == c.start {
+            let next = split(&mut map, skip + 1);
+            let from = map[next].from;
+            for x in &mut map[..next] {
+                x.at -= 1;
+            }
+            for x in &mut map[next..] {
+                x.at += hold;
+            }
+            map[next].ease = None;
+            map.insert(
+                next,
+                Section {
+                    at: skip,
+                    from,
+                    speed: 0.0,
+                    ease: None,
+                },
+            );
+            let mut n = with(c, map, skip);
+            if fit != Refit::Keep {
+                n.duration += hold;
+            }
+            return n;
+        }
         u += 1;
     }
     let i = split(&mut map, u);
@@ -349,11 +374,30 @@ pub fn freeze(
 ) -> Result<()> {
     let fit = Refit::of(p, ripple, across);
     let hold = (2.0 * p.fps().as_f64()).round() as i64;
-    let edit = |p: &Project, c: Timed<&Clip>| {
-        let n = freeze_edit(under(p, sheet_id, c.id, t)?.view(), t, hold, fit);
-        Ok((n, "with a freeze frame".into()))
-    };
-    repace(p, sheet_id, ids, fit, edit, |_, _| {})
+    let mut rest = Vec::new();
+    let mut tail_back = Vec::new();
+    for id in speed_leads(p, sheet_id, ids) {
+        let is_tail_back = fit == Refit::Keep
+            && p.clip(sheet_id, id)
+                .is_some_and(|c| t > c.start && t == c.end() - 1 && c.speed_at(t) < 0.0);
+        if is_tail_back {
+            tail_back.push(id);
+        } else {
+            rest.push(id);
+        }
+    }
+    if !rest.is_empty() || tail_back.is_empty() {
+        let edit = |p: &Project, c: Timed<&Clip>| {
+            let n = freeze_edit(under(p, sheet_id, c.id, t)?.view(), t, hold, fit);
+            Ok((n, "with a freeze frame".into()))
+        };
+        repace(p, sheet_id, &rest, fit, edit, |_, _| {})?;
+    }
+    for id in tail_back {
+        let c = under(p, sheet_id, id, t)?;
+        freeze_from(p, sheet_id, c.view(), t)?;
+    }
+    Ok(())
 }
 
 fn turned(p: &Project, c: Timed<&Clip>, t: i64) -> Result<(Timed, String)> {
