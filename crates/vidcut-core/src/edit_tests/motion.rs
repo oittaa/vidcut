@@ -449,7 +449,8 @@ fn tracker_rename_updates_color_group_window_follow() {
         "method": "color_group.add",
         "params": {"name": "Main", "clips": c1}
     }));
-    let gid = g.result["group"].as_str().unwrap().to_string();
+    let gid: vidcut_project::model::ColorGroupId =
+        g.result["group"].as_str().unwrap().parse().unwrap();
     f.ok(serde_json::json!({
         "method": "grade.window.set",
         "params": {

@@ -80,7 +80,7 @@ pub struct Clip {
     pub linked_at: Option<i64>,
     /// The id of its color group (`cg1`). Left out when it is in none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub color_group: Option<String>,
+    pub color_group: Option<ColorGroupId>,
     /// The versions of its grade. Left out while it has one version with no
     /// name and no flag.
     #[serde(default, skip_serializing_if = "Option::is_none")]

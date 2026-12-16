@@ -9,9 +9,9 @@ use vidcut_project::effect_keys::Keyed as _;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::grade::{GradeLevel, GroupGrade};
 use vidcut_project::model::{
-    Album, AlbumKind, ApplyKeys, Clip, ClipId, Copied, Grab, Grade, GradeKey, GradeKeyKind,
-    GradeNode, GradeTool, Memory, PowerGrades, Project, Still, StillFormat, StillSidecar,
-    StillSource,
+    Album, AlbumId, AlbumKind, ApplyKeys, Clip, ClipId, Copied, Grab, Grade, GradeKey,
+    GradeKeyKind, GradeNode, GradeTool, Memory, PowerGrades, Project, Still, StillFormat, StillId,
+    StillSidecar, StillSource,
 };
 use vidcut_project::renumber::Moved;
 use vidcut_project::sources::Sources;
@@ -31,7 +31,7 @@ pub(crate) fn keyed(g: &Grade) -> bool {
     g.is_keyed() || g.kept_layers.iter().any(Grade::is_keyed)
 }
 
-fn found<'a>(p: &'a Project, pg: &'a PowerGrades, id: &str) -> Result<(&'a Still, bool)> {
+fn found<'a>(p: &'a Project, pg: &'a PowerGrades, id: StillId) -> Result<(&'a Still, bool)> {
     if let Some(s) = p.still(id) {
         return Ok((s, false));
     }
@@ -73,7 +73,7 @@ fn source_of(
     })
 }
 
-fn album_found<'a>(p: &'a Project, pg: &'a PowerGrades, id: &str) -> Result<(&'a Album, bool)> {
+fn album_found<'a>(p: &'a Project, pg: &'a PowerGrades, id: AlbumId) -> Result<(&'a Album, bool)> {
     if let Some(a) = p.album(id) {
         return Ok((a, false));
     }
@@ -83,14 +83,14 @@ fn album_found<'a>(p: &'a Project, pg: &'a PowerGrades, id: &str) -> Result<(&'a
     Err(Error::not_found(format!("no album {id}")))
 }
 
-pub fn album_of(p: &Project, pg: &PowerGrades, album: Option<&str>) -> Result<(String, bool)> {
+pub fn album_of(p: &Project, pg: &PowerGrades, album: Option<AlbumId>) -> Result<(AlbumId, bool)> {
     match album {
         Some(id) => {
             let (a, is_pg) = album_found(p, pg, id)?;
-            Ok((a.id.clone(), is_pg))
+            Ok((a.id, is_pg))
         }
         None => (p.albums.first())
-            .map(|a| (a.id.clone(), false))
+            .map(|a| (a.id, false))
             .ok_or_else(|| Error::internal("the Gallery has no album")),
     }
 }
@@ -107,7 +107,7 @@ pub fn add_album(
     pg: &mut PowerGrades,
     kind: AlbumKind,
     name: Option<&str>,
-) -> Result<String> {
+) -> Result<AlbumId> {
     match kind {
         AlbumKind::Still => {
             let number = p.next_id.album;
@@ -116,10 +116,7 @@ pub fn add_album(
                 None => format!("Stills {number}"),
             };
             let id = p.alloc_album_id();
-            p.albums.push(Album {
-                id: id.clone(),
-                name,
-            });
+            p.albums.push(Album { id, name });
             Ok(id)
         }
         AlbumKind::Powergrade => {
@@ -129,16 +126,13 @@ pub fn add_album(
                 None => format!("PowerGrade {number}"),
             };
             let id = pg.alloc_album_id();
-            pg.albums.push(Album {
-                id: id.clone(),
-                name,
-            });
+            pg.albums.push(Album { id, name });
             Ok(id)
         }
     }
 }
 
-pub fn rename_album(p: &mut Project, pg: &mut PowerGrades, id: &str, name: &str) -> Result<()> {
+pub fn rename_album(p: &mut Project, pg: &mut PowerGrades, id: AlbumId, name: &str) -> Result<()> {
     let name = named(name)?;
     let (_, is_pg) = album_found(p, pg, id)?;
     let list = match is_pg {
@@ -151,7 +145,7 @@ pub fn rename_album(p: &mut Project, pg: &mut PowerGrades, id: &str, name: &str)
     Ok(())
 }
 
-pub fn remove_album(p: &mut Project, pg: &mut PowerGrades, id: &str) -> Result<()> {
+pub fn remove_album(p: &mut Project, pg: &mut PowerGrades, id: AlbumId) -> Result<()> {
     let (_, is_pg) = album_found(p, pg, id)?;
     match is_pg {
         true => {
@@ -176,35 +170,35 @@ pub fn remove_album(p: &mut Project, pg: &mut PowerGrades, id: &str) -> Result<(
 
 type MovedStills = (
     Vec<(bool, String)>,
-    std::collections::BTreeMap<String, String>,
+    std::collections::BTreeMap<StillId, StillId>,
 );
 
 pub fn move_stills(
     p: &mut Project,
     pg: &mut PowerGrades,
-    ids: &[String],
-    album: &str,
+    ids: &[StillId],
+    album: AlbumId,
 ) -> Result<MovedStills> {
     if ids.is_empty() {
         return Err(Error::usage("give the stills to move"));
     }
     let (_, to_pg) = album_found(p, pg, album)?;
     for id in ids {
-        found(p, pg, id)?;
+        found(p, pg, *id)?;
     }
     let mut copied = Vec::new();
     let mut moved = std::collections::BTreeMap::new();
     for id in ids {
-        let (_, from_pg) = found(p, pg, id)?;
+        let (_, from_pg) = found(p, pg, *id)?;
         match (from_pg, to_pg) {
             (false, false) => {
                 if let Some(s) = p.stills.iter_mut().find(|s| s.id == *id) {
-                    s.album = album.to_string();
+                    s.album = album;
                 }
             }
             (true, true) => {
                 if let Some(s) = pg.stills.iter_mut().find(|s| s.id == *id) {
-                    s.album = album.to_string();
+                    s.album = album;
                 }
             }
             (false, true) => {
@@ -212,8 +206,8 @@ pub fn move_stills(
                 let mut s = p.stills.remove(pos);
                 copied.push((true, s.picture.clone()));
                 s.id = pg.alloc_still_id();
-                moved.insert(id.clone(), s.id.clone());
-                s.album = album.to_string();
+                moved.insert(*id, s.id);
+                s.album = album;
                 pg.stills.push(s);
             }
             (true, false) => {
@@ -221,8 +215,8 @@ pub fn move_stills(
                 let mut s = pg.stills.remove(pos);
                 copied.push((false, s.picture.clone()));
                 s.id = p.alloc_still_id();
-                moved.insert(id.clone(), s.id.clone());
-                s.album = album.to_string();
+                moved.insert(*id, s.id);
+                s.album = album;
                 p.stills.push(s);
             }
         }
@@ -245,7 +239,7 @@ pub fn albums(p: &Project, pg: &PowerGrades) -> Value {
 }
 
 pub enum Holder {
-    Album(String),
+    Album(AlbumId),
     Memory(char),
 }
 
@@ -300,8 +294,8 @@ pub fn grab(
     match to {
         Holder::Album(album) => {
             let (album, is_pg) = {
-                let (a, is_pg) = album_found(p, pg, &album)?;
-                (a.id.clone(), is_pg)
+                let (a, is_pg) = album_found(p, pg, album)?;
+                (a.id, is_pg)
             };
             let (track, shot) = place(p, sheet_id, clip)?;
             let id = match is_pg {
@@ -309,7 +303,7 @@ pub fn grab(
                 false => p.alloc_still_id(),
             };
             let still = Still {
-                id: id.clone(),
+                id,
                 album,
                 clip: Some(clip),
                 timeline,
@@ -349,7 +343,7 @@ fn remember(p: &mut Project, m: Memory) {
     p.memories.sort_by_key(|o| o.slot);
 }
 
-pub fn label(p: &mut Project, pg: &mut PowerGrades, id: &str, text: &str) -> Result<()> {
+pub fn label(p: &mut Project, pg: &mut PowerGrades, id: StillId, text: &str) -> Result<()> {
     let (_, is_pg) = found(p, pg, id)?;
     let list = match is_pg {
         true => &mut pg.stills,
@@ -370,7 +364,7 @@ fn memory_found(p: &Project, slot: char) -> Result<&Memory> {
 pub fn copy_to_memory(
     p: &mut Project,
     pg: &PowerGrades,
-    id: &str,
+    id: StillId,
     slot: char,
 ) -> Result<Option<String>> {
     let slot = memory_slot(slot)?;
@@ -395,7 +389,7 @@ pub fn copy_from_memory(
     sheet_id: &SheetId,
     pg: &mut PowerGrades,
     slot: char,
-    album: Option<&str>,
+    album: Option<AlbumId>,
 ) -> Result<(Value, Option<String>)> {
     let m = memory_found(p, slot)?.clone();
     let (album, is_pg) = album_of(p, pg, album)?;
@@ -406,7 +400,7 @@ pub fn copy_from_memory(
     };
     let copy_pic = is_pg.then(|| m.picture.clone());
     let still = Still {
-        id: id.clone(),
+        id,
         album,
         clip: m.clip,
         timeline: m.timeline,
@@ -516,12 +510,12 @@ pub fn memories(p: &Project, dir: &Path) -> Value {
     json!(memories)
 }
 
-pub fn remove(p: &mut Project, pg: &mut PowerGrades, ids: &[String]) -> Result<()> {
+pub fn remove(p: &mut Project, pg: &mut PowerGrades, ids: &[StillId]) -> Result<()> {
     if ids.is_empty() {
         return Err(Error::usage("give the stills to delete"));
     }
     for id in ids {
-        found(p, pg, id)?;
+        found(p, pg, *id)?;
     }
     p.stills.retain(|s| !ids.contains(&s.id));
     pg.stills.retain(|s| !ids.contains(&s.id));
@@ -657,7 +651,7 @@ pub fn apply(
     p: &mut Project,
     sheet_id: &SheetId,
     pg: &PowerGrades,
-    id: &str,
+    id: StillId,
     (level, clips, layer): (GradeLevel, &[ClipId], Option<usize>),
     (keys, at): (ApplyKeys, Option<i64>),
 ) -> Result<()> {
@@ -780,7 +774,7 @@ pub fn append(
     p: &mut Project,
     sheet_id: &SheetId,
     pg: &PowerGrades,
-    id: &str,
+    id: StillId,
     to: &[GradeOf],
     target: Option<(u32, usize)>,
     compound: bool,
@@ -871,8 +865,8 @@ fn clean_stem(raw: &str) -> String {
 }
 
 pub struct StillExportParams<'a> {
-    pub stills: &'a [String],
-    pub album: Option<&'a str>,
+    pub stills: &'a [StillId],
+    pub album: Option<AlbumId>,
     pub path: &'a Path,
     pub format: Option<StillFormat>,
     pub prefix: Option<&'a str>,
@@ -890,7 +884,7 @@ pub fn export_stills(
     let targets: Vec<(&Still, bool, String)> = if !params.stills.is_empty() {
         let mut out = Vec::with_capacity(params.stills.len());
         for id in params.stills {
-            let (s, is_pg) = found(p, pg, id)?;
+            let (s, is_pg) = found(p, pg, *id)?;
             let num = match is_pg {
                 true => number_in(&pg.stills, s),
                 false => number_in(&p.stills, s),
@@ -904,7 +898,7 @@ pub fn export_stills(
             true => &pg.stills,
             false => &p.stills,
         };
-        numbered_in(list, &album_id)
+        numbered_in(list, album_id)
             .into_iter()
             .map(|(s, num)| (s, is_pg, num))
             .collect()
@@ -1063,7 +1057,7 @@ fn validate_sidecar(sc: &mut StillSidecar, path: &Path) -> Result<()> {
 
 pub struct StillImportParams<'a> {
     pub paths: &'a [PathBuf],
-    pub album: Option<&'a str>,
+    pub album: Option<AlbumId>,
     pub with_output_lut: bool,
     pub output_lut: Option<&'a Path>,
 }
@@ -1180,8 +1174,8 @@ pub fn import_stills(
             None => (stem, Copied::new(Grab::default(), p.fps())),
         };
         let still = Still {
-            id: id.clone(),
-            album: album_id.clone(),
+            id,
+            album: album_id,
             clip: None,
             timeline: timeline.clone(),
             track: 1,
@@ -1208,22 +1202,22 @@ mod tests {
     fn album_sort_orders_by_date_created_and_name() {
         let list = vec![
             Album {
-                id: "a1".into(),
+                id: vidcut_project::model::AlbumId::Project(1),
                 name: "Stills 1".into(),
             },
             Album {
-                id: "a2".into(),
+                id: vidcut_project::model::AlbumId::Project(2),
                 name: "beta".into(),
             },
             Album {
-                id: "a3".into(),
+                id: vidcut_project::model::AlbumId::Project(3),
                 name: "Alpha".into(),
             },
         ];
-        let ids = |s, o| -> Vec<&str> {
+        let ids = |s, o| -> Vec<String> {
             sorted_albums(&list, s, o)
                 .into_iter()
-                .map(|a| a.id.as_str())
+                .map(|a| a.id.to_string())
                 .collect()
         };
         assert_eq!(

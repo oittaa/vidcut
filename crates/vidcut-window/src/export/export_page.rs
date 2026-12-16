@@ -5,7 +5,9 @@ use eframe::egui::{self, RichText};
 use egui_phosphor::regular::PENCIL_SIMPLE;
 use serde_json::json;
 use vidcut_commands::ViewerMode;
-use vidcut_project::model::{ClipFilter, RenderJob, RenderRange, RenderStatus, TrackKind};
+use vidcut_project::model::{
+    ClipFilter, RenderJob, RenderJobId, RenderRange, RenderStatus, TrackKind,
+};
 use vidcut_project::time::{RangeEnd, TimeSpec};
 
 use crate::bridge::JobInfo;
@@ -36,7 +38,7 @@ impl Workspace {
         if self.export.render.is_none() {
             self.want_render_settings(&ctx);
         } else if let Some(id) = self.export.edit_wanted.take() {
-            self.try_edit(&id);
+            self.try_edit(id);
         }
         let panel = theme::colors().panel;
         let rs_panel = self
@@ -391,7 +393,7 @@ impl Workspace {
         ui.separator();
         let ready = self.plan_ready(&d);
         let busy = self.export.busy();
-        let editing = self.export.editing.clone();
+        let editing = self.export.editing;
         let estimated = self.estimated_file_size(&d, (span_a, span_b));
         let faststart = matches!(d.settings.container.muxer(), "mp4" | "mov" | "ipod");
         let disk_check = self
@@ -644,7 +646,7 @@ impl Workspace {
         total
     }
 
-    pub(super) fn edit_job(&mut self, id: &str) -> Result<(), String> {
+    pub(super) fn edit_job(&mut self, id: RenderJobId) -> Result<(), String> {
         let Some(p) = self.project() else {
             return Err("Open a project first".into());
         };
@@ -713,16 +715,16 @@ impl Workspace {
         if !commands.is_empty() {
             self.send("apply", json!({ "commands": commands }));
         }
-        self.export.editing = Some(job.id.clone());
+        self.export.editing = Some(job.id);
         self.export.selected = vec![job.id];
         Ok(())
     }
 
-    fn job_renders(&self, id: &str) -> bool {
-        (self.snap.jobs.iter()).any(|k| k.render.as_deref() == Some(id) && k.unfinished())
+    fn job_renders(&self, id: RenderJobId) -> bool {
+        (self.snap.jobs.iter()).any(|k| k.render == Some(id) && k.unfinished())
     }
 
-    fn try_edit(&mut self, id: &str) {
+    fn try_edit(&mut self, id: RenderJobId) {
         if let Err(e) = self.edit_job(id)
             && let Some(d) = &mut self.export.render
         {
@@ -730,18 +732,17 @@ impl Workspace {
         }
     }
 
-    fn pencil(&mut self, job: &str) {
-        match self.export.editing.as_deref() {
+    fn pencil(&mut self, job: RenderJobId) {
+        match self.export.editing {
             None => self.try_edit(job),
             Some(now) if now == job => self.export.focus_name = true,
             Some(_) => {
-                let next = job.to_string();
-                self.export.leave_edit = Some(LeaveEdit { next });
+                self.export.leave_edit = Some(LeaveEdit { next: job });
             }
         }
     }
 
-    pub(crate) fn set_edit_job(&mut self, job: Option<String>) -> Result<(), String> {
+    pub(crate) fn set_edit_job(&mut self, job: Option<RenderJobId>) -> Result<(), String> {
         self.export.leave_edit = None;
         self.export.edit_wanted = None;
         let Some(id) = job else {
@@ -749,7 +750,7 @@ impl Workspace {
             return Ok(());
         };
         if self.export.render.is_some() {
-            return self.edit_job(&id);
+            return self.edit_job(id);
         }
         let Some(p) = self.project() else {
             return Err("Open a project first".into());
@@ -801,7 +802,7 @@ impl Workspace {
         let Some(leave) = self.export.leave_edit.take() else {
             return;
         };
-        let Some(job) = self.export.editing.clone() else {
+        let Some(job) = self.export.editing else {
             return;
         };
         let queue = self
@@ -810,13 +811,13 @@ impl Workspace {
             .unwrap_or_default();
         let name = (queue.iter().enumerate())
             .find(|(_, j)| j.id == job)
-            .map_or_else(|| job.clone(), |(i, j)| job_name(i, j));
+            .map_or_else(|| job.to_string(), |(i, j)| job_name(i, j));
         match ask_update_job(ctx, &name) {
             None => self.export.leave_edit = Some(leave),
             Some(SaveJob::Cancel) => {}
             Some(SaveJob::Discard) => {
                 self.export.editing = None;
-                self.try_edit(&leave.next);
+                self.try_edit(leave.next);
             }
             Some(SaveJob::Update) => {
                 if let Some(mut d) = self.export.render.take() {
@@ -831,9 +832,9 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn select_queue_jobs(&mut self, jobs: Vec<String>) -> Result<(), String> {
+    pub(crate) fn select_queue_jobs(&mut self, jobs: Vec<RenderJobId>) -> Result<(), String> {
         let queue = self.project().map(|p| p.queue.clone()).unwrap_or_default();
-        if let Some(j) = jobs.iter().find(|j| !queue.iter().any(|q| &q.id == *j)) {
+        if let Some(j) = jobs.iter().find(|j| !queue.iter().any(|q| q.id == **j)) {
             return Err(format!("no render job {j}"));
         }
         self.export.selected = jobs;
@@ -870,9 +871,9 @@ impl Workspace {
         let queue = self.project().map(|p| p.queue.clone()).unwrap_or_default();
         self.export
             .selected
-            .retain(|id| queue.iter().any(|j| &j.id == id));
-        let gone = |id: &String| !queue.iter().any(|j| &j.id == id) || self.job_renders(id);
-        if self.export.editing.as_ref().is_some_and(gone) {
+            .retain(|id| queue.iter().any(|j| j.id == *id));
+        let gone = |id: RenderJobId| !queue.iter().any(|j| j.id == id) || self.job_renders(id);
+        if self.export.editing.is_some_and(gone) {
             self.export.editing = None;
             self.export.leave_edit = None;
         }
@@ -1145,12 +1146,12 @@ impl Workspace {
                 .collect()
         });
         let colors = theme::colors();
-        let editing = self.export.editing.clone();
+        let editing = self.export.editing;
         let rendering = self.queue_rendering();
         let mut picked: Option<(usize, egui::Modifiers)> = None;
-        let mut moved: Option<(String, usize)> = None;
-        let mut menu: Option<(String, QueueAction)> = None;
-        let mut renamed: Option<(String, String)> = None;
+        let mut moved: Option<(RenderJobId, usize)> = None;
+        let mut menu: Option<(RenderJobId, QueueAction)> = None;
+        let mut renamed: Option<(RenderJobId, String)> = None;
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -1163,9 +1164,7 @@ impl Workspace {
                     let live = (self.snap.jobs.iter())
                         .rev()
                         .find(|k| {
-                            self.own_render_job(k)
-                                && k.render.as_deref() == Some(j.id.as_str())
-                                && k.unfinished()
+                            self.own_render_job(k) && k.render == Some(j.id) && k.unfinished()
                         })
                         .cloned();
                     let place = egui::UiBuilder::new()
@@ -1180,7 +1179,7 @@ impl Workspace {
                                         .sense(egui::Sense::drag())
                                         .selectable(false),
                                 );
-                                handle.dnd_set_drag_payload(j.id.clone());
+                                handle.dnd_set_drag_payload(j.id);
                                 let name = job_name(i, j);
                                 match &mut self.export.renaming {
                                     Some(edit) if edit.job == j.id => {
@@ -1197,7 +1196,7 @@ impl Workspace {
                                                 !ui.input(|x| x.key_pressed(egui::Key::Escape));
                                             let text = edit.text.trim().to_string();
                                             if keep && !text.is_empty() && text != name {
-                                                renamed = Some((j.id.clone(), text));
+                                                renamed = Some((j.id, text));
                                             }
                                             self.export.renaming = None;
                                         }
@@ -1210,7 +1209,7 @@ impl Workspace {
                                         );
                                         if label.double_clicked() {
                                             self.export.renaming = Some(Renaming {
-                                                job: j.id.clone(),
+                                                job: j.id,
                                                 text: name.clone(),
                                                 fresh: true,
                                             });
@@ -1226,13 +1225,13 @@ impl Workspace {
                                             .add_enabled(live.is_none(), egui::Button::new("✕"))
                                             .clicked()
                                         {
-                                            menu = Some((j.id.clone(), QueueAction::Remove));
+                                            menu = Some((j.id, QueueAction::Remove));
                                         }
-                                        let edited = editing.as_deref() == Some(j.id.as_str());
+                                        let edited = editing == Some(j.id);
                                         let pencil =
                                             egui::Button::selectable(edited, PENCIL_SIMPLE);
                                         if ui.add_enabled(!rendering, pencil).clicked() {
-                                            menu = Some((j.id.clone(), QueueAction::Edit));
+                                            menu = Some((j.id, QueueAction::Edit));
                                         }
                                     },
                                 );
@@ -1291,21 +1290,21 @@ impl Workspace {
                     if r.clicked() {
                         picked = Some((i, ui.input(|x| x.modifiers)));
                     }
-                    if let Some(from) = r.dnd_release_payload::<String>() {
-                        moved = Some(((*from).clone(), i + 1));
+                    if let Some(from) = r.dnd_release_payload::<RenderJobId>() {
+                        moved = Some((*from, i + 1));
                     }
                     r.context_menu(|ui| {
                         if ui.button("Reveal in Media Storage").clicked() {
-                            menu = Some((j.id.clone(), QueueAction::Reveal));
+                            menu = Some((j.id, QueueAction::Reveal));
                             ui.close();
                         }
                         if ui.button("Open File Location").clicked() {
-                            menu = Some((j.id.clone(), QueueAction::Show));
+                            menu = Some((j.id, QueueAction::Show));
                             ui.close();
                         }
                         ui.separator();
                         if ui.button("Clear Render Status").clicked() {
-                            menu = Some((j.id.clone(), QueueAction::ClearStatus));
+                            menu = Some((j.id, QueueAction::ClearStatus));
                             ui.close();
                         }
                     });
@@ -1419,7 +1418,7 @@ impl Workspace {
             Some((job, QueueAction::Remove)) => {
                 self.send("render.remove", json!({ "jobs": [job] }))
             }
-            Some((job, QueueAction::Edit)) => self.pencil(&job),
+            Some((job, QueueAction::Edit)) => self.pencil(job),
             Some((job, QueueAction::Reveal)) => {
                 if let Some(j) = queue.iter().find(|j| j.id == job) {
                     let (path, is_dir) = self.queue_job_target(j);
@@ -1515,7 +1514,7 @@ impl Workspace {
     fn check_queue(
         &self,
         ctx: &egui::Context,
-        jobs: Option<Vec<String>>,
+        jobs: Option<Vec<RenderJobId>>,
         again: Option<bool>,
     ) -> QueueStep {
         let params = json!({ "jobs": jobs, "again": again });
@@ -1526,7 +1525,7 @@ impl Workspace {
     fn start_queue(
         &self,
         ctx: &egui::Context,
-        jobs: Option<Vec<String>>,
+        jobs: Option<Vec<RenderJobId>>,
         again: Option<bool>,
         replace: bool,
     ) -> QueueStep {
@@ -1602,22 +1601,22 @@ impl Workspace {
 }
 
 pub(super) struct Renaming {
-    job: String,
+    job: RenderJobId,
     text: String,
     fresh: bool,
 }
 
 pub(super) enum QueueStep {
     ReRender {
-        jobs: Option<Vec<String>>,
+        jobs: Option<Vec<RenderJobId>>,
     },
     Checking {
-        jobs: Option<Vec<String>>,
+        jobs: Option<Vec<RenderJobId>>,
         again: Option<bool>,
         ask: Ask,
     },
     Replace {
-        jobs: Option<Vec<String>>,
+        jobs: Option<Vec<RenderJobId>>,
         again: Option<bool>,
         existing: Vec<String>,
     },
@@ -1649,7 +1648,7 @@ pub(super) enum FilterPrompt {
 }
 
 pub(super) struct LeaveEdit {
-    next: String,
+    next: RenderJobId,
 }
 
 enum SaveJob {
@@ -1924,10 +1923,10 @@ fn plan_estimated_bytes(
 
 impl crate::export::ExportUi {
     fn pick_queue_job(&mut self, queue: &[RenderJob], i: usize, keys: egui::Modifiers) {
-        let id = queue[i].id.clone();
+        let id = queue[i].id;
         let sel = &mut self.selected;
         if keys.command {
-            match sel.iter().position(|s| s == &id) {
+            match sel.iter().position(|s| *s == id) {
                 Some(at) => {
                     sel.remove(at);
                 }
@@ -1935,12 +1934,12 @@ impl crate::export::ExportUi {
             }
         } else if keys.shift
             && let Some(last) = sel.last()
-            && let Some(from) = queue.iter().position(|j| &j.id == last)
+            && let Some(from) = queue.iter().position(|j| j.id == *last)
         {
             let (a, b) = (from.min(i), from.max(i));
             for j in &queue[a..=b] {
                 if !sel.contains(&j.id) {
-                    sel.push(j.id.clone());
+                    sel.push(j.id);
                 }
             }
         } else {

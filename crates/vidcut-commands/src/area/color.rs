@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::model::{
-    CopiedNode, Ease, EffectType, Grade, GradeKeyKind, GradeWindow, TrackWay, VersionKind,
-    WindowFind, WindowKind, WindowTrack,
+    AlbumId, ColorGroupId, CopiedNode, Ease, EffectType, Grade, GradeKeyKind, GradeWindow, StillId,
+    TrackWay, VersionKind, WindowFind, WindowKind, WindowTrack,
 };
 use vidcut_project::time::{Rational, TimeSpec};
 
@@ -1020,7 +1020,7 @@ pub enum ColorCommand {
         /// The album that gets the still (`a1`). Left out: in a running
         /// GUI, the album that the Gallery shows; else the first album.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        album: Option<String>,
+        album: Option<AlbumId>,
         /// The mode of the node editor. With `pre_clip` or `post_clip`, the
         /// still keeps only that grade of the color group of the clip, and
         /// no timeline grade. Left out: `clip`.
@@ -1036,15 +1036,15 @@ pub enum ColorCommand {
     #[serde(rename = "gallery.remove")]
     GalleryRemove {
         /// The ids of the stills (`s1`).
-        stills: OneOrMany<String>,
+        stills: OneOrMany<StillId>,
     },
     /// Move stills to another album of the Gallery.
     #[serde(rename = "gallery.move")]
     GalleryMove {
         /// The ids of the stills (`s1`).
-        stills: OneOrMany<String>,
+        stills: OneOrMany<StillId>,
         /// The id of the album (`a1`).
-        album: String,
+        album: AlbumId,
     },
     /// Export Gallery stills to disk: an image file in `format` and a matching
     /// `.drx` grade sidecar (or `.drx` only when `format` is `drx`). `path` is
@@ -1056,10 +1056,10 @@ pub enum ColorCommand {
         /// Still ids (`s1`, `pg1`). Left out, exports every still of `album`
         /// (or of the open/first album).
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        stills: Option<OneOrMany<String>>,
+        stills: Option<OneOrMany<StillId>>,
         /// Album to export when `stills` is empty.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        album: Option<String>,
+        album: Option<AlbumId>,
         /// Destination file path (for one still) or folder.
         path: PathBuf,
         /// Output format: `dpx`, `cin`, `tiff`, `jpeg`, `png`, `ppm`, `bmp`,
@@ -1091,7 +1091,7 @@ pub enum ColorCommand {
         paths: OneOrMany<PathBuf>,
         /// Target still or PowerGrade album id (`a1`, `p1`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        album: Option<String>,
+        album: Option<AlbumId>,
         /// Apply a matching LUT file in the same folder (or `output_lut`) when
         /// decoding imported images.
         #[serde(default)]
@@ -1120,7 +1120,7 @@ pub enum ColorCommand {
     #[serde(rename = "gallery.album.rename")]
     GalleryAlbumRename {
         /// The id of the album (`a1`).
-        album: String,
+        album: AlbumId,
         name: String,
     },
     /// Remove Current Album: delete an album and each still in it. The
@@ -1129,7 +1129,7 @@ pub enum ColorCommand {
     #[serde(rename = "gallery.album.remove")]
     GalleryAlbumRemove {
         /// The id of the album (`a1`).
-        album: String,
+        album: AlbumId,
     },
     /// Apply Grade: give clips the grade of a still. With the `clip` grade,
     /// the clip grade of the still, with each node stack layer, replaces
@@ -1144,7 +1144,7 @@ pub enum ColorCommand {
     #[serde(rename = "gallery.apply")]
     GalleryApply {
         /// The id of the still (`s1`).
-        still: String,
+        still: StillId,
         /// The clips that get the clip grade. Left out: in a running GUI,
         /// the clips selected in the Thumbnail timeline and the clip at the
         /// playhead; else the topmost clip at the playhead that takes a
@@ -1181,7 +1181,7 @@ pub enum ColorCommand {
     #[serde(rename = "gallery.append")]
     GalleryAppend {
         /// The id of the still (`s1`).
-        still: String,
+        still: StillId,
         /// The clips that get the nodes. Left out: the topmost clip at the
         /// playhead that takes a grade. Not with the `timeline` grade.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1228,7 +1228,7 @@ pub enum ColorCommand {
     #[serde(rename = "color_group.assign")]
     ColorGroupAssign {
         /// The id of the group (`cg1`).
-        group: String,
+        group: ColorGroupId,
         clips: OneOrMany<ClipRef>,
     },
     /// Remove from Group: take clips out of their color groups. Each clip
@@ -1239,7 +1239,7 @@ pub enum ColorCommand {
     #[serde(rename = "color_group.rename")]
     ColorGroupRename {
         /// The id of the group (`cg1`).
-        group: String,
+        group: ColorGroupId,
         name: String,
     },
     /// Delete a color group. Its clips, on each timeline, leave it and keep
@@ -1247,7 +1247,7 @@ pub enum ColorCommand {
     #[serde(rename = "color_group.remove")]
     ColorGroupRemove {
         /// The id of the group (`cg1`).
-        group: String,
+        group: ColorGroupId,
     },
     /// Collapse Group Grades: layer 1 of the clip grade of each clip gets
     /// the nodes of the Pre-Clip grade before its nodes, and the nodes of
@@ -1260,7 +1260,7 @@ pub enum ColorCommand {
     #[serde(rename = "color_group.version.add")]
     ColorGroupVersionAdd {
         /// The id of the group (`cg1`).
-        group: String,
+        group: ColorGroupId,
         /// Left out: `Version` and the lowest number that gives a name that
         /// no version of the group has.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1272,7 +1272,7 @@ pub enum ColorCommand {
     #[serde(rename = "color_group.version.load")]
     ColorGroupVersionLoad {
         /// The id of the group (`cg1`).
-        group: String,
+        group: ColorGroupId,
         /// The number of the version, from 1.
         version: usize,
     },
@@ -1280,7 +1280,7 @@ pub enum ColorCommand {
     #[serde(rename = "color_group.version.rename")]
     ColorGroupVersionRename {
         /// The id of the group (`cg1`).
-        group: String,
+        group: ColorGroupId,
         /// The number of the version, from 1.
         version: usize,
         name: String,
@@ -1290,7 +1290,7 @@ pub enum ColorCommand {
     #[serde(rename = "color_group.version.remove")]
     ColorGroupVersionRemove {
         /// The id of the group (`cg1`).
-        group: String,
+        group: ColorGroupId,
         /// The number of the version, from 1: not the version in use. Left
         /// out: each version but the version in use, which then becomes
         /// version 1.
@@ -1302,7 +1302,7 @@ pub enum ColorCommand {
     #[serde(rename = "color_group.version.next")]
     ColorGroupVersionNext {
         /// The id of the group (`cg1`).
-        group: String,
+        group: ColorGroupId,
     },
     /// Previous Version of a color group: the group loads the version
     /// before the version in use. On its first version, it loads its last
@@ -1310,7 +1310,7 @@ pub enum ColorCommand {
     #[serde(rename = "color_group.version.previous")]
     ColorGroupVersionPrevious {
         /// The id of the group (`cg1`).
-        group: String,
+        group: ColorGroupId,
     },
     /// Add a version of the grade of each clip: a copy of the version in
     /// use, with its keyframes and its tracks. Each clip then uses the new
@@ -1439,7 +1439,7 @@ pub enum ColorCommand {
     #[serde(rename = "gallery.label")]
     GalleryLabel {
         /// The id of the still (`s1`).
-        still: String,
+        still: StillId,
         label: String,
     },
     /// The memories of the Gallery, in the order of their slots. Each has
@@ -1506,7 +1506,7 @@ pub enum ColorCommand {
     #[serde(rename = "gallery.memory.copy")]
     GalleryMemoryCopy {
         /// The id of the still (`s1` or `pg1`).
-        still: String,
+        still: StillId,
         /// The slot of the memory, from A to Z.
         memory: char,
     },
@@ -1519,7 +1519,7 @@ pub enum ColorCommand {
         /// The target album (`a1` or `p1`). Left out: in a running GUI, the
         /// open album; else the first still album.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        album: Option<String>,
+        album: Option<AlbumId>,
     },
     /// Clear: empty a memory. Its picture stays in the `stills` folder.
     #[serde(rename = "gallery.memory.clear")]

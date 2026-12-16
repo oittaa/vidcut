@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use vidcut_project::model::SheetId;
+use vidcut_project::model::{ColorGroupId, SheetId};
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -864,12 +864,12 @@ fn part(
         .filter(|t| compounds.contains(t.id.as_str()))
         .collect();
     let filters = (nested.iter().copied().chain(open)).filter_map(|t| match &t.clip_filter {
-        ClipFilter::Grouped { group } => Some(group.as_str()),
+        ClipFilter::Grouped { group } => Some(*group),
         _ => None,
     });
-    let groups: HashSet<&str> = (clips.iter().copied())
+    let groups: HashSet<ColorGroupId> = (clips.iter().copied())
         .chain(inner)
-        .filter_map(|c| c.color_group.as_deref())
+        .filter_map(|c| c.color_group)
         .chain(filters)
         .collect();
     let media = (p.media.iter())
@@ -938,7 +938,7 @@ fn part(
         shared_nodes: p.shared_nodes.clone(),
         albums: Project::new(p.settings.clone()).albums,
         color_groups: (p.color_groups.iter())
-            .filter(|g| groups.contains(g.id.as_str()))
+            .filter(|g| groups.contains(&g.id))
             .cloned()
             .collect(),
         memories: Default::default(),

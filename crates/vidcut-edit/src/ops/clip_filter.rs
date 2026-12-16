@@ -6,7 +6,7 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::clip_filter::{
     MODIFIED_HOURS, admits_at, source_of, strip, strip_at, top_at,
 };
-use vidcut_project::model::{Clip, ClipFilter, ClipId, Grade, Project};
+use vidcut_project::model::{Clip, ClipFilter, ClipId, ColorGroupId, Grade, Project};
 use vidcut_project::shared::Shared;
 
 pub(crate) fn check(p: &Project, f: &ClipFilter) -> Result<()> {
@@ -17,7 +17,7 @@ pub(crate) fn check(p: &Project, f: &ClipFilter) -> Result<()> {
         ClipFilter::Modified { hours } if !MODIFIED_HOURS.contains(hours) => Err(Error::invalid(
             format!("modified hours {hours}: use 1, 2, 3, 6 or 24"),
         )),
-        ClipFilter::Grouped { group } if p.color_group(group).is_none() => {
+        ClipFilter::Grouped { group } if p.color_group(*group).is_none() => {
             Err(Error::not_found(format!("no color group {group}")))
         }
         ClipFilter::CommonSource {
@@ -175,30 +175,30 @@ fn own_grades(c: &Clip) -> (Option<&Grade>, Option<&Grade>) {
 }
 
 pub fn after_edit(before: &Project, after: &mut Project, now_ms: u64) {
-    let mut changed_groups: HashSet<String> = HashSet::new();
-    let mut after_graded_groups: HashSet<String> = HashSet::new();
+    let mut changed_groups: HashSet<ColorGroupId> = HashSet::new();
+    let mut after_graded_groups: HashSet<ColorGroupId> = HashSet::new();
     for g in &after.color_groups {
         if g.pre.is_some() || g.post.is_some() {
-            after_graded_groups.insert(g.id.clone());
+            after_graded_groups.insert(g.id);
         }
         let same = before
-            .color_group(&g.id)
+            .color_group(g.id)
             .map_or(g.pre.is_none() && g.post.is_none(), |old| {
                 old.pre == g.pre && old.post == g.post
             });
         if !same {
-            changed_groups.insert(g.id.clone());
+            changed_groups.insert(g.id);
         }
     }
-    let before_graded = |id: Option<&str>| {
+    let before_graded = |id: Option<ColorGroupId>| {
         id.and_then(|gid| before.color_group(gid))
             .is_some_and(|g| g.pre.is_some() || g.post.is_some())
     };
     let regraded = |was: &Clip, now: &Clip| {
-        let (old_group, new_group) = (was.color_group.as_deref(), now.color_group.as_deref());
+        let (old_group, new_group) = (was.color_group, now.color_group);
         let switched = new_group != old_group
             && (before_graded(old_group)
-                || new_group.is_some_and(|gid| after_graded_groups.contains(gid)));
+                || new_group.is_some_and(|gid| after_graded_groups.contains(&gid)));
         let kept = (was.picture.as_ref().zip(now.picture.as_ref()))
             .is_some_and(|(was, now)| Shared::ptr_eq(was, now));
         switched || !kept && own_grades(was) != own_grades(now)

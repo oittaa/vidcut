@@ -146,7 +146,7 @@ pub(super) enum Pick {
 }
 
 pub(super) struct StillDrop<K> {
-    pub(super) still: String,
+    pub(super) still: vidcut_project::model::StillId,
     pub(super) target: Option<(K, usize)>,
     pub(super) compound: bool,
 }
@@ -1199,7 +1199,7 @@ pub(super) fn show<K: Clone + PartialEq + Hash + Debug>(
             .map(|k| (wires[k].to.clone(), wires[k].slot));
         let compound = ui.input(|i| i.modifiers.command);
         done.still_drop = Some(StillDrop {
-            still: id.clone(),
+            still: *id,
             target,
             compound,
         });

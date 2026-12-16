@@ -8,8 +8,9 @@ use vidcut_commands::{Changes, EditCommand, Request, SubtitlesCommand};
 use vidcut_project::change::{Change, ItemList};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
-    Clip, ClipId, Clips, Compound, Edited, Marker, Media, MediaPool, Project, RowMut, Spot,
-    SubtitleTrack, Timeline, TrackMut, TrackView, Tracks,
+    AlbumId, Clip, ClipId, Clips, ColorGroupId, Compound, Edited, Marker, Media, MediaPool,
+    Project, RowMut, Spot, StillId, SubtitleTrack, SyncGroupId, Timeline, TrackMut, TrackView,
+    Tracks,
 };
 use vidcut_project::shared::{Shared, SharedVec};
 
@@ -1018,6 +1019,30 @@ pub(super) fn diff(before: &Project, sheet_id: &SheetId, after: &Project) -> Cha
             Option<&'a vidcut_project::model::OfflineRef>,
         ),
     }
+    #[derive(PartialEq, Eq, Hash)]
+    enum Key<'a> {
+        Media(&'a str),
+        Marker(&'a str),
+        Cue(&'a str),
+        Group(SyncGroupId),
+        Still(StillId),
+        Album(AlbumId),
+        ColorGroup(ColorGroupId),
+        Timeline(&'a str),
+    }
+    impl std::fmt::Display for Key<'_> {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            match self {
+                Key::Media(id) | Key::Marker(id) | Key::Cue(id) | Key::Timeline(id) => {
+                    f.write_str(id)
+                }
+                Key::Still(id) => id.fmt(f),
+                Key::Album(id) => id.fmt(f),
+                Key::Group(id) => id.fmt(f),
+                Key::ColorGroup(id) => id.fmt(f),
+            }
+        }
+    }
     struct DiffSkip<'a> {
         sheet: bool,
         media: bool,
@@ -1032,35 +1057,35 @@ pub(super) fn diff(before: &Project, sheet_id: &SheetId, after: &Project) -> Cha
         p: &'a Project,
         sheet_id: &SheetId,
         skip: &DiffSkip<'_>,
-    ) -> HashMap<&'a str, Named<'a>> {
-        let mut m: HashMap<&'a str, Named<'a>> = HashMap::new();
+    ) -> HashMap<Key<'a>, Named<'a>> {
+        let mut m: HashMap<Key<'a>, Named<'a>> = HashMap::new();
         if !skip.media {
             for media in &p.media {
-                m.insert(media.id.as_str(), Named::Media(media));
+                m.insert(Key::Media(&media.id), Named::Media(media));
             }
         }
         if !skip.groups {
             for g in &p.groups {
-                m.insert(g.id.as_str(), Named::Group(g));
+                m.insert(Key::Group(g.id), Named::Group(g));
             }
         }
         if !skip.stills {
             for s in &p.stills {
-                m.insert(s.id.as_str(), Named::Still(s));
+                m.insert(Key::Still(s.id), Named::Still(s));
             }
             for a in &p.albums {
-                m.insert(a.id.as_str(), Named::Album(a));
+                m.insert(Key::Album(a.id), Named::Album(a));
             }
         }
         if !skip.color_groups {
             for g in &p.color_groups {
-                m.insert(g.id.as_str(), Named::ColorGroup(g));
+                m.insert(Key::ColorGroup(g.id), Named::ColorGroup(g));
             }
         }
         if !skip.timelines {
             for t in &p.timelines {
                 m.insert(
-                    t.id.as_str(),
+                    Key::Timeline(&t.id),
                     Named::Timeline(
                         &t.name,
                         &t.bin,
@@ -1077,7 +1102,7 @@ pub(super) fn diff(before: &Project, sheet_id: &SheetId, after: &Project) -> Cha
         }
         if !skip.markers {
             for k in p.markers(sheet_id) {
-                m.insert(k.id.as_str(), Named::Marker(k));
+                m.insert(Key::Marker(&k.id), Named::Marker(k));
             }
         }
         for t in p.subtitles(sheet_id) {
@@ -1085,7 +1110,7 @@ pub(super) fn diff(before: &Project, sheet_id: &SheetId, after: &Project) -> Cha
                 continue;
             }
             for c in &t.cues {
-                m.insert(c.id.as_str(), Named::Cue(&t.id, c));
+                m.insert(Key::Cue(&c.id), Named::Cue(&t.id, c));
             }
         }
         m

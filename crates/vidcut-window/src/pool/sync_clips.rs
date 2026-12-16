@@ -3,7 +3,7 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Key, Rect, RichText, Sense, Stroke, pos2, vec2,
 };
 use serde_json::{Value, json};
-use vidcut_project::model::{AngleSync, GroupClip, GroupRow, Project};
+use vidcut_project::model::{AngleSync, GroupClip, GroupRow, Project, SyncGroupId};
 use vidcut_project::shortcuts::{Action, Bindings, Panel};
 use vidcut_project::tape::visible;
 use vidcut_project::time::format_timecode;
@@ -60,7 +60,7 @@ struct Lane {
 pub(super) struct SyncClips {
     pub(super) open: bool,
     window: crate::window::Tool,
-    group: Option<String>,
+    group: Option<SyncGroupId>,
     bin: String,
     files: Vec<String>,
     rows: Vec<GroupRow>,
@@ -217,8 +217,8 @@ impl Workspace {
         {
             Ok(SyncOpen::Files(files)) => files.iter().map(|m| m.id.clone()).collect(),
             Ok(SyncOpen::Group(g)) => {
-                let id = g.id.clone();
-                self.open_sync_group(&id);
+                let id = g.id;
+                self.open_sync_group(id);
                 return;
             }
             Err(e) => {
@@ -238,7 +238,7 @@ impl Workspace {
         });
     }
 
-    pub(super) fn open_sync_group(&mut self, id: &str) {
+    pub(super) fn open_sync_group(&mut self, id: SyncGroupId) {
         let Some(p) = self.project_shared() else {
             return;
         };
@@ -255,7 +255,7 @@ impl Workspace {
         settle(&p, &mut rows);
         let ruler = ruler_start(&p, &files);
         self.show_sync_clips(SyncClips {
-            group: Some(g.id.clone()),
+            group: Some(g.id),
             bin: g.bin.clone(),
             files,
             rows,

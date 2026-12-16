@@ -4246,7 +4246,7 @@ pub fn set_subclip_limits(
         (more as f64 * per.as_f64()).round() as i64,
     );
     for g in &mut p.groups {
-        let id = g.id.clone();
+        let id = g.id;
         for c in g.rows.iter_mut().flat_map(|r| &mut r.clips) {
             if c.media == media {
                 c.head += head;
@@ -4727,7 +4727,7 @@ pub fn paste(
         clip.start = start;
         clip.rendered = false;
         links.clip(&mut clip);
-        if (clip.color_group.as_deref()).is_some_and(|g| p.color_group(g).is_none()) {
+        if clip.color_group.is_some_and(|g| p.color_group(g).is_none()) {
             clip.color_group = None;
         }
         let on_video = p.tracks(sheet_id).at(ti).kind == TrackKind::Video;

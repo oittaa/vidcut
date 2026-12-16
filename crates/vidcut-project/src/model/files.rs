@@ -52,7 +52,7 @@ impl<'a> Walk<'a> {
         if let Some(m) = c.media() {
             self.add(m);
         }
-        let group = (c.color_group.as_deref()).and_then(|id| p.color_group(id));
+        let group = c.color_group.and_then(|id| p.color_group(id));
         match self.files {
             Files::Held => {
                 c.take_sources().for_each(|s| self.add(&s.media));

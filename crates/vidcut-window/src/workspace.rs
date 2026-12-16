@@ -410,10 +410,8 @@ impl Workspace {
                 bridge::GuiChange::Grade(level) => self.set_grading(sheet_id, level),
                 bridge::GuiChange::Layer(layer) => self.set_layer(layer)?,
                 bridge::GuiChange::QueueJobs(jobs) => self.select_queue_jobs(jobs)?,
-                bridge::GuiChange::ApproveReview(job) => {
-                    self.export.approve_review(job.as_deref())?
-                }
-                bridge::GuiChange::RevealJob(job) => self.reveal_queue_job(&job)?,
+                bridge::GuiChange::ApproveReview(job) => self.export.approve_review(job)?,
+                bridge::GuiChange::RevealJob(job) => self.reveal_queue_job(job)?,
                 bridge::GuiChange::EditJob(job) => self.set_edit_job(job)?,
                 bridge::GuiChange::Nodes(nodes, active) => self.pick_nodes(nodes, active)?,
                 bridge::GuiChange::Path(k) => self.pick_path(k)?,

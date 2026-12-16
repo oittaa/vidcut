@@ -4,7 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use vidcut_project::export::ExportParams;
-use vidcut_project::model::ClipId;
+use vidcut_project::model::{ClipId, RenderJobId};
 use vidcut_project::time::TimeSpec;
 
 use crate::OneOrMany;
@@ -38,7 +38,7 @@ pub enum ExportCommand {
     #[serde(rename = "render.update")]
     RenderUpdate {
         /// The job, like `r1`.
-        job: String,
+        job: RenderJobId,
         #[serde(flatten)]
         export: ExportParams,
     },
@@ -62,7 +62,7 @@ pub enum ExportCommand {
     RenderStart {
         /// Ids like `r1`. Left out: all jobs.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        jobs: Option<OneOrMany<String>>,
+        jobs: Option<OneOrMany<RenderJobId>>,
         /// True renders a completed job again. False skips it. Left out, a
         /// completed job is an error.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -74,14 +74,14 @@ pub enum ExportCommand {
     },
     /// Remove jobs from the render queue. A job that renders is refused.
     #[serde(rename = "render.remove")]
-    RenderRemove { jobs: OneOrMany<String> },
+    RenderRemove { jobs: OneOrMany<RenderJobId> },
     /// Move a job of the render queue to a place, from 1 at the top.
     #[serde(rename = "render.move")]
-    RenderMove { job: String, to: usize },
+    RenderMove { job: RenderJobId, to: usize },
     /// Give a job of the render queue a name. The name stays with the job
     /// when it moves. A job with no name is named by its place.
     #[serde(rename = "render.rename")]
-    RenderRename { job: String, name: String },
+    RenderRename { job: RenderJobId, name: String },
     /// Remove the completed jobs from the render queue. With `all`, remove
     /// every job.
     #[serde(rename = "render.clear")]
@@ -93,13 +93,13 @@ pub enum ExportCommand {
     #[serde(rename = "render.clear_status")]
     RenderClearStatus {
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        jobs: Option<OneOrMany<String>>,
+        jobs: Option<OneOrMany<RenderJobId>>,
     },
     /// Record the result of a render of a job of the render queue.
     /// `render.start` sends it when each render ends.
     #[serde(rename = "render.ended")]
     RenderEnded {
-        job: String,
+        job: RenderJobId,
         status: vidcut_project::model::RenderStatus,
         /// Clips rendered by an Individual Clips job, by id. Marked
         /// rendered on the job's timeline. Left out when none.

@@ -44,7 +44,7 @@ struct Thumb {
     timecode: String,
     name: String,
     codec: Option<String>,
-    group: Option<String>,
+    group: Option<vidcut_project::model::ColorGroupId>,
     version: String,
     remote: Option<usize>,
     graded: bool,
@@ -156,7 +156,7 @@ fn draw_clip_number(ui: &mut egui::Ui, number: usize, outline: NumberOutline) {
 
 fn look(p: &Project, settings: &[u8], c: &Clip, m: Option<&Media>) -> String {
     let mut bytes = settings.to_vec();
-    let group = c.color_group.as_deref().and_then(|g| p.color_group(g));
+    let group = c.color_group.and_then(|g| p.color_group(g));
     bytes.extend(serde_json::to_vec(&(c, m, group)).unwrap_or_default());
     if let Some(m) = m {
         let lut = m.input_lut_in(&p.settings);
@@ -193,7 +193,7 @@ fn thumbs(p: &Project, sheet_id: &SheetId, filtered: bool, now: u64) -> (Vec<Thu
                 timecode,
                 name: p.clip_name(c).unwrap_or_default(),
                 codec,
-                group: c.color_group.clone(),
+                group: c.color_group,
                 version: version_label(p, c),
                 remote: remote_in_use(c),
                 graded: clip_filter::is_graded(c),
@@ -354,7 +354,7 @@ impl Workspace {
                             }
                             if grading && current == Some(i) {
                                 let mut act = None;
-                                group_items(ui, p, sheet_id, (t.clip, group.as_deref()), &mut act);
+                                group_items(ui, p, sheet_id, (t.clip, group), &mut act);
                                 grouping = act.map(|a| (a, t.clip));
                                 ui.separator();
                             } else if grading {

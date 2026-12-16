@@ -235,7 +235,7 @@ pub(super) fn try_edit(
                     bin: bin.as_deref().unwrap_or_default(),
                 };
                 let made = vidcut_edit::multicam::create(p, env, &media.to_vec(), new)?;
-                let g = p.group(&made.id).expect("just made");
+                let g = p.group(made.id).expect("just made");
                 let mut v = vidcut_edit::multicam::group_json(p, g);
                 if !made.unmatched.is_empty() {
                     v["unmatched"] = json!(made.unmatched);
@@ -295,25 +295,25 @@ pub(super) fn try_edit(
                 )?)
             }
             Request::Timeline(TimelineCommand::MulticamSet { group, rows }) => {
-                vidcut_edit::multicam::set_rows(p, group, rows)?;
-                let g = p.group(group).expect("just set");
+                vidcut_edit::multicam::set_rows(p, *group, rows)?;
+                let g = p.group(*group).expect("just set");
                 vidcut_edit::multicam::group_json(p, g)
             }
             Request::Timeline(TimelineCommand::MulticamPlace { group, media, at }) => {
-                vidcut_edit::multicam::place(p, group, media, *at)?;
-                let g = p.group(group).expect("just placed");
+                vidcut_edit::multicam::place(p, *group, media, *at)?;
+                let g = p.group(*group).expect("just placed");
                 vidcut_edit::multicam::group_json(p, g)
             }
             Request::Timeline(TimelineCommand::MulticamRemove { group }) => {
-                vidcut_edit::multicam::remove(p, group)?;
+                vidcut_edit::multicam::remove(p, *group)?;
                 Value::Null
             }
             Request::Timeline(TimelineCommand::MulticamRename { group, name }) => {
-                vidcut_edit::multicam::group_mut(p, group)?.name = name.clone();
+                vidcut_edit::multicam::group_mut(p, *group)?.name = name.clone();
                 Value::Null
             }
             Request::Timeline(TimelineCommand::MulticamMove { group, bin }) => {
-                vidcut_edit::multicam::move_to_bin(p, group, bin)?;
+                vidcut_edit::multicam::move_to_bin(p, *group, bin)?;
                 Value::Null
             }
             Request::Timeline(TimelineCommand::MulticamPick { media, at }) => {

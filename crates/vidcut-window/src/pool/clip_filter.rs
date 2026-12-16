@@ -73,15 +73,7 @@ pub(crate) fn menu(ui: &mut egui::Ui, now: &ClipFilter, ctx: &Context<'_>) -> Op
     }
     ui.menu_button("Grouped", |ui| {
         for g in &ctx.project.color_groups {
-            item(
-                ui,
-                now,
-                ClipFilter::Grouped {
-                    group: g.id.clone(),
-                },
-                &g.name,
-                p,
-            );
+            item(ui, now, ClipFilter::Grouped { group: g.id }, &g.name, p);
         }
     });
     item(ui, now, ClipFilter::Tracked, "Tracked", p);

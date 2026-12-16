@@ -28,7 +28,7 @@ pub(super) fn try_edit(
                 env,
                 ops::gallery::StillImportParams {
                     paths: &paths,
-                    album: album.as_deref(),
+                    album: *album,
                     with_output_lut: *with_output_lut,
                     output_lut: output_lut.as_deref(),
                 },

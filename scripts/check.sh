@@ -316,6 +316,16 @@ if [[ -n "$clip_id_err" ]]; then
 fi
 no_field "clip ids that are not numbers" crates/vidcut-project/src/model/clip.rs Clip id '(std::string::)?String'
 
+step "other ids are numbers"
+# Render jobs, color groups, sync groups, albums and stills keep their ids as numbers.
+text='(std::string::)?String'
+no_field "render job ids that are not numbers" crates/vidcut-project/src/model/project.rs RenderJob id "$text"
+no_field "color group ids that are not numbers" crates/vidcut-project/src/model/gallery.rs ColorGroup id "$text"
+no_field "color group ids that are not numbers" crates/vidcut-project/src/model/clip.rs Clip color_group "Option<$text>"
+no_field "sync group ids that are not numbers" crates/vidcut-project/src/model/media.rs SyncGroup id "$text"
+no_field "album ids that are not numbers" crates/vidcut-project/src/model/gallery.rs Album id "$text"
+no_field "still ids that are not numbers" crates/vidcut-project/src/model/gallery.rs Still 'id|album' "$text"
+
 step "the open timeline stays in its place"
 # Tracks are not moved out of a timeline or a compound clip when it opens.
 # A clip that plays a timeline reads it there, not from a copy.

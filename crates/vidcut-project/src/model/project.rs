@@ -408,7 +408,7 @@ pub enum ClipFilter {
         color: Option<String>,
     },
     /// The clips in this color group (`cg<N>`).
-    Grouped { group: String },
+    Grouped { group: ColorGroupId },
     /// The clips with a tracked window or stabilization, excluding
     /// composition Tracker nodes.
     Tracked,
@@ -455,7 +455,7 @@ impl ClipFilter {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct RenderJob {
     /// `r<N>`.
-    pub id: String,
+    pub id: RenderJobId,
     /// The name that `render.rename` gave it. Left out, the Export page
     /// names it by its place: Job 1 is at the top.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1257,7 +1257,7 @@ impl Project {
                 color_group: 1,
             },
             albums: vec![Album {
-                id: "a1".into(),
+                id: AlbumId::Project(1),
                 name: "Stills 1".into(),
             }]
             .into(),
@@ -1846,7 +1846,7 @@ impl Project {
         format_timecode(frames, f.fps, 0, f.counts_drop_frame())
     }
 
-    pub fn group(&self, id: &str) -> Option<&SyncGroup> {
+    pub fn group(&self, id: SyncGroupId) -> Option<&SyncGroup> {
         self.groups.iter().find(|g| g.id == id)
     }
 
@@ -2278,8 +2278,8 @@ impl Project {
         id
     }
 
-    pub fn new_group_id(&mut self) -> String {
-        let id = format!("g{}", self.next_id.group);
+    pub fn new_group_id(&mut self) -> SyncGroupId {
+        let id = SyncGroupId::new(self.next_id.group);
         self.next_id.group += 1;
         id
     }
@@ -2302,37 +2302,37 @@ impl Project {
         id
     }
 
-    pub fn alloc_still_id(&mut self) -> String {
-        let id = format!("s{}", self.next_id.still);
+    pub fn alloc_still_id(&mut self) -> StillId {
+        let id = StillId::Project(self.next_id.still);
         self.next_id.still += 1;
         id
     }
 
-    pub fn still(&self, id: &str) -> Option<&Still> {
+    pub fn still(&self, id: StillId) -> Option<&Still> {
         self.stills.iter().find(|s| s.id == id)
     }
 
-    pub fn alloc_album_id(&mut self) -> String {
-        let id = format!("a{}", self.next_id.album);
+    pub fn alloc_album_id(&mut self) -> AlbumId {
+        let id = AlbumId::Project(self.next_id.album);
         self.next_id.album += 1;
         id
     }
 
-    pub fn album(&self, id: &str) -> Option<&Album> {
+    pub fn album(&self, id: AlbumId) -> Option<&Album> {
         self.albums.iter().find(|a| a.id == id)
     }
 
-    pub fn alloc_color_group_id(&mut self) -> String {
-        let id = format!("cg{}", self.next_id.color_group);
+    pub fn alloc_color_group_id(&mut self) -> ColorGroupId {
+        let id = ColorGroupId::new(self.next_id.color_group);
         self.next_id.color_group += 1;
         id
     }
 
-    pub fn color_group(&self, id: &str) -> Option<&ColorGroup> {
+    pub fn color_group(&self, id: ColorGroupId) -> Option<&ColorGroup> {
         self.color_groups.iter().find(|g| g.id == id)
     }
 
-    pub fn color_group_mut(&mut self, id: &str) -> Option<&mut ColorGroup> {
+    pub fn color_group_mut(&mut self, id: ColorGroupId) -> Option<&mut ColorGroup> {
         self.color_groups.iter_mut().find(|g| g.id == id)
     }
 

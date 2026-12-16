@@ -350,7 +350,7 @@ pub(super) fn try_edit(
                     }
                     (_, Some(m)) => (Holder::Memory(ops::gallery::memory_slot(*m)?), false),
                     (a, None) => {
-                        let (id, is_pg) = ops::gallery::album_of(p, pg, a.as_deref())?;
+                        let (id, is_pg) = ops::gallery::album_of(p, pg, *a)?;
                         (Holder::Album(id), is_pg)
                     }
                 };
@@ -366,11 +366,11 @@ pub(super) fn try_edit(
                 ops::gallery::grab(p, sheet_id, pg, (clip, t, *grade), (to, picture))?
             }
             Request::Color(ColorCommand::GalleryLabel { still, label }) => {
-                ops::gallery::label(p, pg, still, label)?;
+                ops::gallery::label(p, pg, *still, label)?;
                 Value::Null
             }
             Request::Color(ColorCommand::GalleryMemoryCopy { still, memory }) => {
-                if let Some(pic) = ops::gallery::copy_to_memory(p, pg, still, *memory)?
+                if let Some(pic) = ops::gallery::copy_to_memory(p, pg, *still, *memory)?
                     && !dry_run
                 {
                     env.copy_still(&env.powergrades_dir(), &env.stills_dir(), &pic)?;
@@ -379,7 +379,7 @@ pub(super) fn try_edit(
             }
             Request::Color(ColorCommand::GalleryMemoryToStill { memory, album }) => {
                 let (out, copy_pic) =
-                    ops::gallery::copy_from_memory(p, sheet_id, pg, *memory, album.as_deref())?;
+                    ops::gallery::copy_from_memory(p, sheet_id, pg, *memory, *album)?;
                 if let Some(pic) = copy_pic
                     && !dry_run
                 {
@@ -427,7 +427,7 @@ pub(super) fn try_edit(
                 Value::Null
             }
             Request::Color(ColorCommand::GalleryMove { stills, album }) => {
-                let (copied, moved) = ops::gallery::move_stills(p, pg, &stills.to_vec(), album)?;
+                let (copied, moved) = ops::gallery::move_stills(p, pg, &stills.to_vec(), *album)?;
                 if !dry_run {
                     let (sd, pd) = (env.stills_dir(), env.powergrades_dir());
                     for (to_pg, pic) in copied {
@@ -443,7 +443,7 @@ pub(super) fn try_edit(
                 json!({ "album": ops::gallery::add_album(p, pg, *kind, name.as_deref())? })
             }
             Request::Color(ColorCommand::GalleryAlbumRename { album, name }) => {
-                ops::gallery::rename_album(p, pg, album, name)?;
+                ops::gallery::rename_album(p, pg, *album, name)?;
                 Value::Null
             }
             Request::Color(ColorCommand::ColorGroupAdd { clips, name }) => {
@@ -452,7 +452,7 @@ pub(super) fn try_edit(
             }
             Request::Color(ColorCommand::ColorGroupAssign { group, clips }) => {
                 let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
-                ops::color_groups::assign(p, sheet_id, group, &ids)?;
+                ops::color_groups::assign(p, sheet_id, *group, &ids)?;
                 Value::Null
             }
             Request::Color(ColorCommand::ColorGroupUnassign { clips }) => {
@@ -461,11 +461,11 @@ pub(super) fn try_edit(
                 Value::Null
             }
             Request::Color(ColorCommand::ColorGroupRename { group, name }) => {
-                ops::color_groups::rename(p, group, name)?;
+                ops::color_groups::rename(p, *group, name)?;
                 Value::Null
             }
             Request::Color(ColorCommand::ColorGroupRemove { group }) => {
-                ops::color_groups::remove(p, group)?;
+                ops::color_groups::remove(p, *group)?;
                 Value::Null
             }
             Request::Color(ColorCommand::ColorGroupCollapse { clips }) => {
@@ -474,11 +474,11 @@ pub(super) fn try_edit(
                 Value::Null
             }
             Request::Color(ColorCommand::ColorGroupVersionAdd { group, name }) => {
-                ops::group_versions::add(p, group, name.as_deref())?;
+                ops::group_versions::add(p, *group, name.as_deref())?;
                 Value::Null
             }
             Request::Color(ColorCommand::ColorGroupVersionLoad { group, version }) => {
-                ops::group_versions::load(p, group, *version)?;
+                ops::group_versions::load(p, *group, *version)?;
                 Value::Null
             }
             Request::Color(ColorCommand::ColorGroupVersionRename {
@@ -486,19 +486,19 @@ pub(super) fn try_edit(
                 version,
                 name,
             }) => {
-                ops::group_versions::rename(p, group, *version, name)?;
+                ops::group_versions::rename(p, *group, *version, name)?;
                 Value::Null
             }
             Request::Color(ColorCommand::ColorGroupVersionRemove { group, version }) => {
-                ops::group_versions::remove(p, group, *version)?;
+                ops::group_versions::remove(p, *group, *version)?;
                 Value::Null
             }
             Request::Color(ColorCommand::ColorGroupVersionNext { group }) => {
-                ops::group_versions::step(p, group, true)?;
+                ops::group_versions::step(p, *group, true)?;
                 Value::Null
             }
             Request::Color(ColorCommand::ColorGroupVersionPrevious { group }) => {
-                ops::group_versions::step(p, group, false)?;
+                ops::group_versions::step(p, *group, false)?;
                 Value::Null
             }
             Request::Color(ColorCommand::GradeVersionAdd {
@@ -587,7 +587,7 @@ pub(super) fn try_edit(
                 Value::Null
             }
             Request::Color(ColorCommand::GalleryAlbumRemove { album }) => {
-                ops::gallery::remove_album(p, pg, album)?;
+                ops::gallery::remove_album(p, pg, *album)?;
                 Value::Null
             }
             Request::Color(ColorCommand::GalleryApply {
@@ -600,7 +600,7 @@ pub(super) fn try_edit(
             }) => {
                 let (keys, at) = gallery_keys(p, sheet_id, *keyframes, at.as_ref(), playhead)?;
                 let ids = gallery_targets(p, sheet_id, clips.as_ref(), *grade, (at, playhead))?;
-                ops::gallery::apply(p, sheet_id, pg, still, (*grade, &ids, *layer), (keys, at))?;
+                ops::gallery::apply(p, sheet_id, pg, *still, (*grade, &ids, *layer), (keys, at))?;
                 Value::Null
             }
             Request::Color(ColorCommand::GalleryAppend {
@@ -643,7 +643,7 @@ pub(super) fn try_edit(
                     None => ids.into_iter().map(|id| GradeOf::Clip(id, layer)).collect(),
                 };
                 let target = to_node.map(|n| (n, to_input.unwrap_or(0)));
-                ops::gallery::append(p, sheet_id, pg, still, &to, target, *compound)?;
+                ops::gallery::append(p, sheet_id, pg, *still, &to, target, *compound)?;
                 Value::Null
             }
             Request::Color(ColorCommand::GradeRemove {

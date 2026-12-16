@@ -5,7 +5,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use vidcut_project::grade::GradeLevel;
-use vidcut_project::model::{GeneratorKind, KeyParam, WindowFind};
+use vidcut_project::model::{
+    AlbumId, ColorGroupId, GeneratorKind, KeyParam, RenderJobId, StillId, WindowFind,
+};
 use vidcut_project::time::{DurationSpec, TimeSpec};
 
 use crate::area::Area;
@@ -539,7 +541,7 @@ pub enum WindowCommand {
         /// The selected jobs of the render queue (`r1`). Render then renders
         /// them, and with none, all jobs. Left out, it stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        jobs: Option<Vec<String>>,
+        jobs: Option<Vec<RenderJobId>>,
         /// Two more lines on each job of the render queue: the size, codec
         /// and frame rate, and the audio and the length. Left out, it stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -557,8 +559,13 @@ pub enum WindowCommand {
         /// its range. Update Job then changes the job. `""` stops, and the
         /// job keeps its settings. A job is refused while jobs render. Left
         /// out, it stays.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        edit_job: Option<String>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            with = "crate::or_blank"
+        )]
+        #[schemars(with = "Option<String>")]
+        edit_job: Option<Option<RenderJobId>>,
         /// Show render queue jobs from all known projects on the `export`
         /// page. Left out, it stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -569,20 +576,25 @@ pub enum WindowCommand {
         review_before_upload: Option<bool>,
         /// Approve a pending Review Before Upload job by id (`r1`), or `""` to
         /// approve and close all pending reviews. Left out, nothing changes.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        approve_review: Option<String>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            with = "crate::or_blank"
+        )]
+        #[schemars(with = "Option<String>")]
+        approve_review: Option<Option<RenderJobId>>,
         /// Reload the render queue and other projects' queues from disk.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         refresh_queue: Option<bool>,
         /// Open Media Storage at this render queue job's output (`r1`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        reveal_job: Option<String>,
+        reveal_job: Option<RenderJobId>,
         /// The current color group of the `color` page (`cg1`). Add into
         /// Current Group puts clips in it. A move of the playhead onto a
         /// clip of another group makes that group current. Left out, it
         /// stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        group: Option<String>,
+        group: Option<ColorGroupId>,
     },
     /// Select nodes in the node editor of the effects page, by name. The
     /// last one is the active node. An empty list selects none. Answers
@@ -633,7 +645,7 @@ pub enum WindowCommand {
     #[serde(rename = "gui.gallery")]
     GuiGallery {
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        album: Option<String>,
+        album: Option<AlbumId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         albums: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -652,8 +664,13 @@ pub enum WindowCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         on: Option<bool>,
         /// The still id (`s1` or `pg1`). Empty string clears it.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        still: Option<String>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            with = "crate::or_blank"
+        )]
+        #[schemars(with = "Option<String>")]
+        still: Option<Option<StillId>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         style: Option<vidcut_project::model::WipeStyle>,
         #[serde(default, skip_serializing_if = "Option::is_none")]

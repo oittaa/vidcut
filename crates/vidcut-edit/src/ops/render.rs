@@ -5,7 +5,7 @@ use vidcut_commands::{ExportCommand, Request};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::export::ExportParams;
 use vidcut_project::lookup::render::top;
-use vidcut_project::model::{ClipId, Project, RenderJob, RenderStatus};
+use vidcut_project::model::{ClipId, Project, RenderJob, RenderJobId, RenderStatus};
 use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
 
 fn fixed(p: &Project, mut export: ExportParams) -> Result<(String, ExportParams)> {
@@ -40,16 +40,12 @@ fn fixed(p: &Project, mut export: ExportParams) -> Result<(String, ExportParams)
     Ok((timeline, export))
 }
 
-pub fn add(p: &mut Project, export: ExportParams) -> Result<String> {
+pub fn add(p: &mut Project, export: ExportParams) -> Result<RenderJobId> {
     let (timeline, export) = fixed(p, export)?;
-    let n = (p.queue.iter())
-        .filter_map(|j| j.id.strip_prefix('r')?.parse::<u64>().ok())
-        .max()
-        .unwrap_or(0)
-        + 1;
-    let id = format!("r{n}");
+    let n = (p.queue.iter()).map(|j| j.id.number()).max().unwrap_or(0) + 1;
+    let id = RenderJobId::new(n);
     p.queue.push(RenderJob {
-        id: id.clone(),
+        id,
         name: None,
         timeline,
         export,
@@ -58,7 +54,7 @@ pub fn add(p: &mut Project, export: ExportParams) -> Result<String> {
     Ok(id)
 }
 
-pub fn update(p: &mut Project, job: &str, export: ExportParams) -> Result<()> {
+pub fn update(p: &mut Project, job: RenderJobId, export: ExportParams) -> Result<()> {
     let i = find(p, job)?;
     let (timeline, export) = fixed(p, export)?;
     let j = &mut p.queue[i];
@@ -67,33 +63,33 @@ pub fn update(p: &mut Project, job: &str, export: ExportParams) -> Result<()> {
     Ok(())
 }
 
-pub fn find(p: &Project, job: &str) -> Result<usize> {
+pub fn find(p: &Project, job: RenderJobId) -> Result<usize> {
     (p.queue.iter().position(|j| j.id == job))
-        .ok_or_else(|| Error::not_found(format!("no render job {job:?}")))
+        .ok_or_else(|| Error::not_found(format!("no render job {job}")))
 }
 
-pub fn chosen(p: &Project, jobs: Option<&[String]>) -> Result<Vec<String>> {
+pub fn chosen(p: &Project, jobs: Option<&[RenderJobId]>) -> Result<Vec<RenderJobId>> {
     match jobs {
-        None => Ok(p.queue.iter().map(|j| j.id.clone()).collect()),
+        None => Ok(p.queue.iter().map(|j| j.id).collect()),
         Some(ids) => {
             for id in ids {
-                find(p, id)?;
+                find(p, *id)?;
             }
             Ok((p.queue.iter())
                 .filter(|j| ids.contains(&j.id))
-                .map(|j| j.id.clone())
+                .map(|j| j.id)
                 .collect())
         }
     }
 }
 
-pub fn remove(p: &mut Project, jobs: &[String]) -> Result<Vec<String>> {
+pub fn remove(p: &mut Project, jobs: &[RenderJobId]) -> Result<Vec<RenderJobId>> {
     let gone = chosen(p, Some(jobs))?;
     p.queue.retain(|j| !gone.contains(&j.id));
     Ok(gone)
 }
 
-fn move_to(p: &mut Project, job: &str, to: usize) -> Result<()> {
+fn move_to(p: &mut Project, job: RenderJobId, to: usize) -> Result<()> {
     let from = find(p, job)?;
     if to == 0 || to > p.queue.len() {
         return Err(Error::invalid(format!(
@@ -106,7 +102,7 @@ fn move_to(p: &mut Project, job: &str, to: usize) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn rename(p: &mut Project, job: &str, name: &str) -> Result<()> {
+pub(crate) fn rename(p: &mut Project, job: RenderJobId, name: &str) -> Result<()> {
     let name = name.trim();
     if name.is_empty() {
         return Err(Error::usage("name: the new name of the job"));
@@ -116,16 +112,16 @@ pub(crate) fn rename(p: &mut Project, job: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn clear(p: &mut Project, all: bool) -> Vec<String> {
-    let gone: Vec<String> = (p.queue.iter())
+pub(crate) fn clear(p: &mut Project, all: bool) -> Vec<RenderJobId> {
+    let gone: Vec<RenderJobId> = (p.queue.iter())
         .filter(|j| all || matches!(j.status, Some(RenderStatus::Completed { .. })))
-        .map(|j| j.id.clone())
+        .map(|j| j.id)
         .collect();
     p.queue.retain(|j| !gone.contains(&j.id));
     gone
 }
 
-fn clear_status(p: &mut Project, jobs: Option<&[String]>) -> Result<()> {
+fn clear_status(p: &mut Project, jobs: Option<&[RenderJobId]>) -> Result<()> {
     let ids = chosen(p, jobs)?;
     for j in p.queue.iter_mut().filter(|j| ids.contains(&j.id)) {
         j.status = None;
@@ -136,7 +132,7 @@ fn clear_status(p: &mut Project, jobs: Option<&[String]>) -> Result<()> {
 pub(crate) fn ended(
     p: &mut Project,
     sheet_id: &SheetId,
-    job: &str,
+    job: RenderJobId,
     status: RenderStatus,
     rendered_clips: &[ClipId],
 ) -> Result<()> {
@@ -153,18 +149,18 @@ pub fn change(p: &mut Project, sheet_id: &SheetId, request: &Request) -> Result<
             json!({ "id": add(p, export.clone())? })
         }
         Request::Export(ExportCommand::RenderUpdate { job, export }) => {
-            update(p, job, export.clone())?;
+            update(p, *job, export.clone())?;
             Value::Null
         }
         Request::Export(ExportCommand::RenderRemove { jobs }) => {
             json!({ "removed": remove(p, &jobs.to_vec())? })
         }
         Request::Export(ExportCommand::RenderMove { job, to }) => {
-            move_to(p, job, *to)?;
+            move_to(p, *job, *to)?;
             Value::Null
         }
         Request::Export(ExportCommand::RenderRename { job, name }) => {
-            rename(p, job, name)?;
+            rename(p, *job, name)?;
             Value::Null
         }
         Request::Export(ExportCommand::RenderClear { all }) => json!({ "removed": clear(p, *all) }),
@@ -177,7 +173,7 @@ pub fn change(p: &mut Project, sheet_id: &SheetId, request: &Request) -> Result<
             status,
             rendered_clips,
         }) => {
-            ended(p, sheet_id, job, status.clone(), rendered_clips)?;
+            ended(p, sheet_id, *job, status.clone(), rendered_clips)?;
             Value::Null
         }
         other => {

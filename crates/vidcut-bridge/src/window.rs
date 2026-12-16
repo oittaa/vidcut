@@ -11,7 +11,9 @@ use vidcut_commands::{
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::image::Image;
 use vidcut_project::lookup::ClipSpans;
-use vidcut_project::model::{ClipId, Grade, Picture, RenderJob, Title};
+use vidcut_project::model::{
+    AlbumId, ClipId, ColorGroupId, Grade, Picture, RenderJob, RenderJobId, StillId, Title,
+};
 use vidcut_project::playback::SubtitleView;
 use vidcut_project::shared::SharedVec;
 use vidcut_project::{Error, Project, Result};
@@ -107,16 +109,16 @@ pub enum GuiChange {
     MaskSettings(bool),
     MaskOverlay(bool),
     ShowStrokes(bool),
-    QueueJobs(Vec<String>),
+    QueueJobs(Vec<RenderJobId>),
     JobDetails(bool),
     Clips(bool),
     ClipLabel(vidcut_commands::ClipLabel),
-    EditJob(Option<String>),
+    EditJob(Option<RenderJobId>),
     ShowAllProjects(bool),
     ReviewBeforeUpload(bool),
-    ApproveReview(Option<String>),
+    ApproveReview(Option<RenderJobId>),
     RefreshQueue,
-    RevealJob(String),
+    RevealJob(RenderJobId),
     Nodes(Vec<String>, bool),
     Element(u8),
     Path(u32),
@@ -134,7 +136,7 @@ pub enum GuiChange {
         shown: Option<vidcut_commands::Viewers>,
     },
     Gallery {
-        album: Option<String>,
+        album: Option<AlbumId>,
         albums: Option<bool>,
         memories: Option<bool>,
         album_sort: Option<vidcut_project::model::AlbumSort>,
@@ -143,7 +145,7 @@ pub enum GuiChange {
     },
     Wipe {
         on: Option<bool>,
-        still: Option<String>,
+        still: Option<Option<StillId>>,
         style: Option<vidcut_project::model::WipeStyle>,
         invert: Option<bool>,
         position: Option<f64>,
@@ -155,7 +157,7 @@ pub enum GuiChange {
         mode: Option<vidcut_project::model::SplitScreenMode>,
         outline: Option<bool>,
     },
-    ColorGroup(String),
+    ColorGroup(ColorGroupId),
     PageTime(PageTime),
     Keyframes {
         tab_filter: Option<vidcut_commands::KeyframeFilter>,
@@ -204,7 +206,7 @@ impl Default for OfflineRefState {
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct PendingReview {
-    pub job: String,
+    pub job: RenderJobId,
     pub title: String,
     pub outputs: Vec<PathBuf>,
 }
@@ -371,18 +373,18 @@ pub struct GuiState {
     pub node_zoom: f64,
     pub node_list: bool,
     pub node_wide: bool,
-    pub album: Option<String>,
+    pub album: Option<AlbumId>,
     pub albums: bool,
     pub album_sort: vidcut_project::model::AlbumSort,
     pub album_sort_order: vidcut_project::model::SortOrder,
     pub preview_memory: bool,
     pub wipe_on: bool,
-    pub wipe_still: Option<String>,
+    pub wipe_still: Option<StillId>,
     pub wipe: vidcut_project::model::WipeParams,
     pub split_screen_on: bool,
     pub split_screen_mode: vidcut_project::model::SplitScreenMode,
     pub split_screen_outline: bool,
-    pub color_group: Option<String>,
+    pub color_group: Option<ColorGroupId>,
     pub memories: bool,
     pub viewers: ViewerState,
     pub time: Option<PageClock>,
@@ -396,7 +398,7 @@ pub struct GuiState {
     pub primary_display: Option<String>,
     pub windows: Vec<GuiPanel>,
     pub hidden_overlay: Option<GuiPanel>,
-    pub jobs: Vec<String>,
+    pub jobs: Vec<RenderJobId>,
     pub job_details: bool,
     pub show_all_projects: bool,
     pub review_before_upload: bool,
@@ -404,7 +406,7 @@ pub struct GuiState {
     pub media_storage: Option<PathBuf>,
     pub clips: bool,
     pub clip_label: vidcut_commands::ClipLabel,
-    pub edit_job: Option<String>,
+    pub edit_job: Option<RenderJobId>,
     pub automation_rows: std::collections::BTreeMap<String, vidcut_project::automation::Param>,
     pub automation_pencil: bool,
     pub mixer_vca: bool,

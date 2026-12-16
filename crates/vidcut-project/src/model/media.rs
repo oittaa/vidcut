@@ -13,7 +13,7 @@ use super::*;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct SyncGroup {
     /// `g<N>`, never reused.
-    pub id: String,
+    pub id: SyncGroupId,
     pub name: String,
     /// The bin it is in (a path from [`Project::bins`]); empty: the top level.
     #[serde(default, skip_serializing_if = "String::is_empty")]

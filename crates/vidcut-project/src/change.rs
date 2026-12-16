@@ -108,10 +108,10 @@ impl Change {
         })
     }
 
-    pub fn of_items<T: Serialize + PartialEq>(
+    pub fn of_items<T: Serialize + PartialEq, K: std::fmt::Display + ?Sized>(
         a: &mut [T],
         b: &mut [T],
-        id: impl Fn(&T) -> &str,
+        id: impl Fn(&T) -> &K,
         mut each: impl FnMut(&mut T, &mut T) -> Option<Self>,
     ) -> Option<Self> {
         if a == b {

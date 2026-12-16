@@ -12,7 +12,7 @@ use vidcut_commands::{
 };
 use vidcut_core::editor::{Env, resolve_clip};
 use vidcut_project::export::ExportParams;
-use vidcut_project::model::{ClipId, RenderStatus};
+use vidcut_project::model::{ClipId, RenderJobId, RenderStatus};
 use vidcut_project::sources::Sources;
 use vidcut_project::speech::Detect;
 use vidcut_project::threads::Work;
@@ -659,22 +659,22 @@ impl Live {
         Some(true)
     }
 
-    pub(super) fn rendering(&self, request: &Request) -> Option<String> {
+    pub(super) fn rendering(&self, request: &Request) -> Option<RenderJobId> {
         let gone = match request {
             Request::Export(ExportCommand::RenderRemove { jobs }) => jobs.to_vec(),
-            Request::Export(ExportCommand::RenderUpdate { job, .. }) => vec![job.clone()],
+            Request::Export(ExportCommand::RenderUpdate { job, .. }) => vec![*job],
             Request::Export(ExportCommand::RenderClear { all }) => {
                 let p = self.project.as_ref()?.project();
                 (p.queue.iter())
                     .filter(|j| *all || matches!(j.status, Some(RenderStatus::Completed { .. })))
-                    .map(|j| j.id.clone())
+                    .map(|j| j.id)
                     .collect()
             }
             _ => return None,
         };
         (self.jobs.iter())
             .filter(|j| j.unfinished())
-            .filter_map(|j| j.render.clone())
+            .filter_map(|j| j.render)
             .find(|r| gone.contains(r))
     }
 
@@ -690,9 +690,9 @@ impl Live {
         else {
             unreachable!("checked by the caller");
         };
-        let busy: Vec<String> = (self.jobs.iter())
+        let busy: Vec<RenderJobId> = (self.jobs.iter())
             .filter(|j| j.unfinished())
-            .filter_map(|j| j.render.clone())
+            .filter_map(|j| j.render)
             .collect();
         let proxies = AvEnv::for_project(open.store.path()).proxy_dir();
         let jobs = jobs.as_ref().map(|j| j.to_vec());
@@ -719,7 +719,7 @@ impl Live {
             let params = serde_json::to_value(&picked.params).unwrap_or_default();
             let mut info = JobInfo::new(id.clone(), job.origin.name(), params);
             let timeline = picked.project.open_id().map(str::to_string);
-            info.render = Some(picked.job.clone());
+            info.render = Some(picked.job);
             info.timeline = timeline.clone();
             info.project_path = Some(project_path.clone());
             let title = info.title.clone();
@@ -1143,8 +1143,8 @@ impl Live {
             self.missing_watch.look_again();
         }
         let output = j.params["output"].as_str().map(PathBuf::from);
-        let rendered = j.render.clone();
-        let queued = (j.render.clone()).map(|job| {
+        let rendered = j.render;
+        let queued = j.render.map(|job| {
             Request::Export(ExportCommand::RenderEnded {
                 job,
                 status: crate::queue::status(result, j.elapsed),
@@ -1158,13 +1158,13 @@ impl Live {
             && let Request::Export(ExportCommand::RenderEnded { job, .. }) = &ended
             && self.project.as_ref().is_some_and(|o| {
                 (o.project().queue.iter())
-                    .any(|q| &q.id == job && Some(&q.export.output) == output.as_ref())
+                    .any(|q| q.id == *job && Some(&q.export.output) == output.as_ref())
             })
         {
             let _ = self.edit(Envelope::new(ended), Origin::Session);
         }
         if result.is_ok()
-            && let Some(at) = rendered.and_then(|job| self.rendered_from(&job))
+            && let Some(at) = rendered.and_then(|job| self.rendered_from(job))
         {
             self.seek(TIMELINE, at, false);
         }
@@ -1189,7 +1189,7 @@ impl Live {
         }
     }
 
-    pub(super) fn rendered_from(&self, job: &str) -> Option<i64> {
+    pub(super) fn rendered_from(&self, job: RenderJobId) -> Option<i64> {
         let p = self.project.as_ref()?.project();
         let q = p.queue.iter().find(|q| q.id == job)?;
         if p.open_id() != Some(q.timeline.as_str()) {

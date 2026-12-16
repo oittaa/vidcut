@@ -16,7 +16,7 @@ use vidcut_core::store::Store;
 use vidcut_media::control::RenderControl;
 use vidcut_play::export::Ran;
 use vidcut_project::export::notes::{Note, Progress};
-use vidcut_project::model::{ClipId, Format};
+use vidcut_project::model::{ClipId, Format, RenderJobId};
 use vidcut_project::sources::Sources;
 use vidcut_project::{Error, ErrorCode, Project, Result, looks};
 
@@ -774,7 +774,7 @@ pub(crate) fn run_with(
 
 fn render_queue(
     (store, mut editor): (Store, Editor),
-    jobs: Option<&[String]>,
+    jobs: Option<&[RenderJobId]>,
     again: Option<bool>,
     replace: bool,
     dry_run: bool,
@@ -819,7 +819,7 @@ fn render_queue(
         );
         let status = crate::queue::status(&result, clock.elapsed().as_secs_f64());
         let ended = Envelope::new(Request::Export(ExportCommand::RenderEnded {
-            job: picked.job.clone(),
+            job: picked.job,
             status: status.clone(),
             rendered_clips,
         }));

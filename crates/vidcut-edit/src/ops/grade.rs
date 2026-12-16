@@ -485,7 +485,7 @@ pub fn store(p: &mut Project, sheet_id: &SheetId, of: &GradeOf, grade: &Grade) -
                 return Err(Error::invalid("a group grade has no matte node"));
             }
             whole(p, sheet_id, id)?;
-            let gid = lookup::color_groups::of_clip(p, sheet_id, id)?.id.clone();
+            let gid = lookup::color_groups::of_clip(p, sheet_id, id)?.id;
             let mut own = grade.layer(1, frame);
             vidcut_project::grade::current(p, &mut own, p.fps());
             if own
@@ -497,7 +497,7 @@ pub fn store(p: &mut Project, sheet_id: &SheetId, of: &GradeOf, grade: &Grade) -
             let own = (!own.is_usual(frame)).then_some(own);
             if lookup::color_groups::side_of(p, sheet_id, id, side)?.as_deref() != own.as_ref() {
                 let own = own.map(|g| Copied::new(g, p.fps()));
-                let g = p.color_group_mut(&gid).expect("found above");
+                let g = p.color_group_mut(gid).expect("found above");
                 *g.grade_mut(side) = own;
             }
         }

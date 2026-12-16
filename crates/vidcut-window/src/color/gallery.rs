@@ -16,8 +16,9 @@ use vidcut_project::grade::GradeLevel;
 use vidcut_project::image::Image;
 use vidcut_project::lru::Lru;
 use vidcut_project::model::{
-    Album, AlbumKind, AlbumSort, ApplyKeys, ClipId, Copied, Grade, GradeLink, PowerGrades, Project,
-    Settings, SortOrder, SplitScreenMode, Still, StillFormat, WipeParams, WipeStyle, sorted_albums,
+    Album, AlbumId, AlbumKind, AlbumSort, ApplyKeys, ClipId, Copied, Grade, GradeLink, PowerGrades,
+    Project, Settings, SortOrder, SplitScreenMode, Still, StillFormat, StillId, WipeParams,
+    WipeStyle, sorted_albums,
 };
 
 use crate::bridge;
@@ -42,26 +43,26 @@ type Loaded = ((PathBuf, u32), Option<Image>);
 type Texture = (egui::TextureId, egui::Vec2);
 
 #[derive(Clone)]
-pub(crate) struct Dragged(pub(crate) Vec<String>);
+pub(crate) struct Dragged(pub(crate) Vec<StillId>);
 
 #[derive(Clone, Copy)]
 struct DraggedMemory(char);
 
 struct Renaming {
-    album: String,
+    album: AlbumId,
     text: String,
     fresh: bool,
 }
 
 struct Labeling {
-    still: String,
+    still: StillId,
     text: String,
     fresh: bool,
 }
 
 struct ExportStills {
-    stills: Vec<String>,
-    album: Option<String>,
+    stills: Vec<StillId>,
+    album: Option<AlbumId>,
     folder: String,
     prefix: String,
     format: StillFormat,
@@ -91,9 +92,9 @@ struct SplitKey {
     frame: i64,
     active_clip: Option<ClipId>,
     active_node: u32,
-    open_album: Option<String>,
+    open_album: Option<AlbumId>,
     selected_clips: crate::bridge::Picked<ClipId>,
-    selected_stills: Vec<String>,
+    selected_stills: Vec<StillId>,
 }
 
 struct SplitEntry {
@@ -108,14 +109,14 @@ pub(super) struct Gallery {
     loading: Option<(PathBuf, u32)>,
     sender: Sender<Loaded>,
     results: Receiver<Loaded>,
-    album: Option<String>,
+    album: Option<AlbumId>,
     pub(super) albums: bool,
     pub(super) memories: bool,
     pub(super) album_sort: AlbumSort,
     pub(super) album_sort_order: SortOrder,
     pub(super) preview_memory: Option<PreviewSnapshot>,
     pub(super) wipe_on: bool,
-    pub(super) wipe_still: Option<String>,
+    pub(super) wipe_still: Option<StillId>,
     pub(super) wipe: WipeParams,
     box_grab: Option<BoxGrab>,
     pub(super) split_screen_on: bool,
@@ -123,7 +124,7 @@ pub(super) struct Gallery {
     pub(super) split_screen_outline: bool,
     renaming: Option<Renaming>,
     labeling: Option<Labeling>,
-    removing: Option<String>,
+    removing: Option<AlbumId>,
     exporting: Option<ExportStills>,
     pending_album: Option<crate::bridge::Answer>,
     pending_move: Option<crate::bridge::Answer>,
@@ -206,42 +207,42 @@ impl Gallery {
 }
 
 enum Act {
-    Pick(String, bool),
-    Apply(String),
-    ApplyLayer(String),
-    ApplyClip(String),
-    Append(String),
-    WipeStill(String),
-    Delete(Vec<String>),
-    Move(Vec<String>, String),
+    Pick(StillId, bool),
+    Apply(StillId),
+    ApplyLayer(StillId),
+    ApplyClip(StillId),
+    Append(StillId),
+    WipeStill(StillId),
+    Delete(Vec<StillId>),
+    Move(Vec<StillId>, AlbumId),
     Albums(bool),
-    Open(String),
+    Open(AlbumId),
     AddAlbum(AlbumKind),
-    StartRename(String, String),
-    Rename(String, String),
+    StartRename(AlbumId, String),
+    Rename(AlbumId, String),
     StopRename,
-    Remove(String),
+    Remove(AlbumId),
     Sort(AlbumSort),
     SortOrder(SortOrder),
     Memories(bool),
     PreviewMemory,
-    ToMemory(String, char),
-    MemoryToStill(char, String),
+    ToMemory(StillId, char),
+    MemoryToStill(char, AlbumId),
     ApplyMemory(char),
     ApplyMemoryLayer(char),
     ClearMemory(char),
-    StartLabel(String, String),
-    Label(String, String),
+    StartLabel(StillId, String),
+    Label(StillId, String),
     StopLabel,
     Import(bool),
-    Export(Vec<String>, Option<String>, bool),
+    Export(Vec<StillId>, Option<AlbumId>, bool),
     UseLabels(bool),
 }
 
 #[derive(Default)]
 pub(crate) struct WipeSet {
     pub(crate) on: Option<bool>,
-    pub(crate) still: Option<String>,
+    pub(crate) still: Option<Option<StillId>>,
     pub(crate) style: Option<WipeStyle>,
     pub(crate) invert: Option<bool>,
     pub(crate) position: Option<f64>,
@@ -250,19 +251,18 @@ pub(crate) struct WipeSet {
 }
 
 impl Workspace {
-    pub(crate) fn shown_album(&self) -> Option<String> {
+    pub(crate) fn shown_album(&self) -> Option<AlbumId> {
         let p = self.project()?;
         let pg = &self.snap.powergrades;
         let kept = self
             .color
             .gallery
             .album
-            .as_deref()
-            .and_then(|id| p.album(id).or_else(|| pg.album(id)).map(|a| a.id.clone()));
-        kept.or_else(|| p.albums.first().map(|a| a.id.clone()))
+            .and_then(|id| p.album(id).or_else(|| pg.album(id)).map(|a| a.id));
+        kept.or_else(|| p.albums.first().map(|a| a.id))
     }
 
-    pub(super) fn find_still(&self, id: &str) -> Option<(Still, PathBuf)> {
+    pub(super) fn find_still(&self, id: StillId) -> Option<(Still, PathBuf)> {
         if let Some(p) = self.project()
             && let Some(s) = p.still(id)
         {
@@ -278,7 +278,7 @@ impl Workspace {
         let Some(album) = self.shown_album() else {
             return Vec::new();
         };
-        if is_powergrade_album(&album) {
+        if is_powergrade_album(album) {
             self.snap
                 .powergrades
                 .stills
@@ -299,22 +299,18 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn active_wipe_still_id(&self) -> Option<String> {
-        if let Some(id) = self.color.gallery.wipe_still.as_deref()
+    pub(crate) fn active_wipe_still_id(&self) -> Option<StillId> {
+        if let Some(id) = self.color.gallery.wipe_still
             && self.find_still(id).is_some()
         {
-            return Some(id.to_string());
+            return Some(id);
         }
-        if let Some(id) = self
-            .snap
-            .selection
-            .stills
-            .first()
-            .filter(|id| self.find_still(id).is_some())
+        if let Some(&id) =
+            (self.snap.selection.stills.first()).filter(|id| self.find_still(**id).is_some())
         {
-            return Some(id.clone());
+            return Some(id);
         }
-        self.open_album_stills().first().map(|(s, _)| s.id.clone())
+        self.open_album_stills().first().map(|(s, _)| s.id)
     }
 
     pub(crate) fn wipe_target(&self) -> Option<(PathBuf, WipeParams)> {
@@ -325,7 +321,7 @@ impl Workspace {
             return None;
         }
         let id = self.active_wipe_still_id()?;
-        let (_, path) = self.find_still(&id)?;
+        let (_, path) = self.find_still(id)?;
         Some((path, self.color.gallery.wipe))
     }
 
@@ -333,7 +329,7 @@ impl Workspace {
     pub(crate) fn set_gallery(
         &mut self,
         sheet_id: &SheetId,
-        album: Option<String>,
+        album: Option<AlbumId>,
         albums: Option<bool>,
         memories: Option<bool>,
         album_sort: Option<AlbumSort>,
@@ -341,8 +337,8 @@ impl Workspace {
         preview_memory: Option<bool>,
     ) -> Result<(), String> {
         if let Some(id) = album {
-            let known = self.project().is_some_and(|p| p.album(&id).is_some())
-                || self.snap.powergrades.album(&id).is_some();
+            let known = self.project().is_some_and(|p| p.album(id).is_some())
+                || self.snap.powergrades.album(id).is_some();
             if !known {
                 return Err(format!("No album {id}"));
             }
@@ -360,14 +356,13 @@ impl Workspace {
     }
 
     pub(crate) fn set_wipe(&mut self, set: WipeSet) -> Result<(), String> {
-        if let Some(id) = set.still {
-            if id.is_empty() {
-                self.color.gallery.wipe_still = None;
-            } else if self.find_still(&id).is_some() {
-                self.color.gallery.wipe_still = Some(id);
-            } else {
-                return Err(format!("No still {id}"));
+        match set.still {
+            None => {}
+            Some(None) => self.color.gallery.wipe_still = None,
+            Some(Some(id)) if self.find_still(id).is_some() => {
+                self.color.gallery.wipe_still = Some(id)
             }
+            Some(Some(id)) => return Err(format!("No still {id}")),
         }
         if let Some(style) = set.style {
             self.color.gallery.wipe.style = style;
@@ -413,7 +408,7 @@ impl Workspace {
             .unwrap_or(0);
         let len = list.len() as isize;
         let next = (cur as isize + delta).rem_euclid(len) as usize;
-        self.color.gallery.wipe_still = Some(list[next].0.id.clone());
+        self.color.gallery.wipe_still = Some(list[next].0.id);
         self.color.gallery.wipe_on = true;
         self.color.gallery.split_screen_on = false;
     }
@@ -489,9 +484,9 @@ impl Workspace {
         {
             self.color.gallery.pending_album = None;
             if let Ok(r) = done
-                && let Some(id) = r.result["album"].as_str()
+                && let Some(id) = r.result["album"].as_str().and_then(|id| id.parse().ok())
             {
-                self.color.gallery.album = Some(id.to_string());
+                self.color.gallery.album = Some(id);
             }
         }
         if let Some(done) = self
@@ -505,23 +500,23 @@ impl Workspace {
             if let Ok(r) = done
                 && let Some(map) = r.result["moved"].as_object()
             {
-                if let Some(cur) = self.color.gallery.wipe_still.as_deref()
-                    && let Some(next) = map.get(cur).and_then(Value::as_str)
+                let moved = |id: StillId| {
+                    let next = map.get(&id.to_string()).and_then(Value::as_str)?;
+                    next.parse::<StillId>().ok()
+                };
+                if let Some(cur) = self.color.gallery.wipe_still
+                    && let Some(next) = moved(cur)
                 {
-                    self.color.gallery.wipe_still = Some(next.to_string());
+                    self.color.gallery.wipe_still = Some(next);
                 }
                 let mut changed = false;
-                let next_sel: Vec<String> = self
-                    .snap
-                    .selection
-                    .stills
-                    .iter()
-                    .map(|id| match map.get(id).and_then(Value::as_str) {
+                let next_sel: Vec<StillId> = (self.snap.selection.stills.iter())
+                    .map(|&id| match moved(id) {
                         Some(new_id) => {
                             changed = true;
-                            new_id.to_string()
+                            new_id
                         }
-                        None => id.clone(),
+                        None => id,
                     })
                     .collect();
                 if changed {
@@ -575,7 +570,7 @@ impl Workspace {
         let back = ui.interact(area, ui.make_persistent_id("gallery-area"), Sense::click());
         let mut set = None;
         back.context_menu(|ui| {
-            set = gallery_menu(ui, &p.settings, shown.as_deref(), &mut act);
+            set = gallery_menu(ui, &p.settings, shown, &mut act);
         });
         if let Some(params) = set {
             self.send("project.set", params);
@@ -583,7 +578,7 @@ impl Workspace {
         self.color.gallery.take_loaded(ui.ctx());
         ui.horizontal_top(|ui| {
             if self.color.gallery.albums {
-                self.album_list(ui, &p, shown.as_deref(), &mut act);
+                self.album_list(ui, &p, shown, &mut act);
                 ui.separator();
             }
             ui.vertical(|ui| {
@@ -591,7 +586,7 @@ impl Workspace {
                     self.memory_bank(ui, &p, sheet_id, &mut act);
                     ui.separator();
                 }
-                self.still_grid(ui, &p, sheet_id, shown.as_deref(), &mut act);
+                self.still_grid(ui, &p, sheet_id, shown, &mut act);
             });
         });
         self.remove_album_window(ui.ctx(), &p);
@@ -603,7 +598,7 @@ impl Workspace {
         &mut self,
         ui: &mut egui::Ui,
         p: &Project,
-        shown: Option<&str>,
+        shown: Option<AlbumId>,
         act: &mut Option<Act>,
     ) {
         let sort = self.color.gallery.album_sort;
@@ -681,7 +676,7 @@ impl Workspace {
                 if let Some(dropped) = r.dnd_release_payload::<Dragged>()
                     && let Some(first) = dropped.0.first()
                 {
-                    *act = Some(Act::ToMemory(first.clone(), slot));
+                    *act = Some(Act::ToMemory(*first, slot));
                 }
                 if memory.is_none() {
                     continue;
@@ -702,10 +697,10 @@ impl Workspace {
                         *act = Some(Act::ApplyMemoryLayer(slot));
                         ui.close();
                     }
-                    if let Some(album) = open_album.as_deref()
+                    if let Some(album) = open_album
                         && ui.button("Copy to Gallery").clicked()
                     {
-                        *act = Some(Act::MemoryToStill(slot, album.to_string()));
+                        *act = Some(Act::MemoryToStill(slot, album));
                         ui.close();
                     }
                     if ui.button("Clear").clicked() {
@@ -722,7 +717,7 @@ impl Workspace {
         ui: &mut egui::Ui,
         p: &Project,
         sheet_id: &SheetId,
-        shown: Option<&str>,
+        shown: Option<AlbumId>,
         act: &mut Option<Act>,
     ) {
         let is_pg = shown.is_some_and(is_powergrade_album);
@@ -756,15 +751,15 @@ impl Workspace {
         if let Some(mem) = drop_zone.dnd_release_payload::<DraggedMemory>()
             && let Some(album) = shown
         {
-            *act = Some(Act::MemoryToStill(mem.0, album.to_string()));
+            *act = Some(Act::MemoryToStill(mem.0, album));
         }
         if stills.is_empty() {
             ui.label(dim("No Stills"));
             return;
         }
-        let selected: Vec<String> = (self.snap.selection.stills.iter())
+        let selected: Vec<StillId> = (self.snap.selection.stills.iter())
             .filter(|id| stills.iter().any(|(s, _)| s.id == **id))
-            .cloned()
+            .copied()
             .collect();
         let wipe_id = self
             .color
@@ -780,7 +775,7 @@ impl Workspace {
                     ui.spacing_mut().item_spacing = vec2(CELL_GAP, CELL_GAP);
                     for (s, number) in &stills {
                         let chosen = selected.contains(&s.id);
-                        let wiping = wipe_id.as_deref() == Some(s.id.as_str());
+                        let wiping = wipe_id == Some(s.id);
                         let cell = ui.vertical(|ui| {
                             ui.set_width(PICTURE.x);
                             let sense = Sense::click_and_drag();
@@ -827,42 +822,42 @@ impl Workspace {
                         let (picture, under_dbl) = cell.inner;
                         let mine = match chosen {
                             true => selected.clone(),
-                            false => vec![s.id.clone()],
+                            false => vec![s.id],
                         };
                         picture.dnd_set_drag_payload(Dragged(mine.clone()));
                         if picture.double_clicked() || under_dbl {
-                            *act = Some(Act::WipeStill(s.id.clone()));
+                            *act = Some(Act::WipeStill(s.id));
                         } else if picture.clicked() {
                             let toggle = ui.input(|i| i.modifiers.command);
-                            *act = Some(Act::Pick(s.id.clone(), toggle));
+                            *act = Some(Act::Pick(s.id, toggle));
                         }
                         if picture.middle_clicked() {
-                            *act = Some(Act::Apply(s.id.clone()));
+                            *act = Some(Act::Apply(s.id));
                         }
                         if picture.secondary_clicked() && !chosen {
-                            *act = Some(Act::Pick(s.id.clone(), false));
+                            *act = Some(Act::Pick(s.id, false));
                         }
                         let level = self.shown_level(sheet_id);
                         let clip_mode = level == GradeLevel::Clip;
                         let timeline_mode = level == GradeLevel::Timeline;
                         picture.context_menu(|ui| {
                             if ui.button("Apply Grade").clicked() {
-                                *act = Some(Act::Apply(s.id.clone()));
+                                *act = Some(Act::Apply(s.id));
                                 ui.close();
                             }
                             if ui
                                 .add_enabled(clip_mode, egui::Button::new("Apply Active Layer"))
                                 .clicked()
                             {
-                                *act = Some(Act::ApplyLayer(s.id.clone()));
+                                *act = Some(Act::ApplyLayer(s.id));
                                 ui.close();
                             }
                             if timeline_mode && ui.button("Add Correction (Clip)").clicked() {
-                                *act = Some(Act::ApplyClip(s.id.clone()));
+                                *act = Some(Act::ApplyClip(s.id));
                                 ui.close();
                             }
                             if ui.button("Append Node Graph").clicked() {
-                                *act = Some(Act::Append(s.id.clone()));
+                                *act = Some(Act::Append(s.id));
                                 ui.close();
                             }
                             let wipe_label = match wiping {
@@ -870,7 +865,7 @@ impl Workspace {
                                 false => "Display Wipe",
                             };
                             if ui.button(wipe_label).clicked() {
-                                *act = Some(Act::WipeStill(s.id.clone()));
+                                *act = Some(Act::WipeStill(s.id));
                                 ui.close();
                             }
                             if ui.button("Delete Selected").clicked() {
@@ -878,7 +873,7 @@ impl Workspace {
                                 ui.close();
                             }
                             if ui.button("Change Label").clicked() {
-                                *act = Some(Act::StartLabel(s.id.clone(), s.label.clone()));
+                                *act = Some(Act::StartLabel(s.id, s.label.clone()));
                                 ui.close();
                             }
                             ui.separator();
@@ -916,7 +911,7 @@ impl Workspace {
         let Some(id) = self.color.gallery.removing.take() else {
             return;
         };
-        let album = p.album(&id).or_else(|| self.snap.powergrades.album(&id));
+        let album = p.album(id).or_else(|| self.snap.powergrades.album(id));
         let Some(album) = album else {
             return;
         };
@@ -1027,7 +1022,7 @@ impl Workspace {
             Some(Act::Pick(id, false)) => {
                 self.send("selection.set", json!({ "stills": [id] }));
             }
-            Some(Act::Apply(id)) => self.apply_still(sheet_id, &id),
+            Some(Act::Apply(id)) => self.apply_still(sheet_id, id),
             Some(Act::ApplyLayer(id)) if self.shown_level(sheet_id) == GradeLevel::Clip => {
                 self.send(
                     "gallery.apply",
@@ -1045,13 +1040,12 @@ impl Workspace {
                     json!({ "still": id, "grade": GradeLevel::Clip }),
                 );
             }
-            Some(Act::Append(id)) => self.append_still(sheet_id, &id),
+            Some(Act::Append(id)) => self.append_still(sheet_id, id),
             Some(Act::WipeStill(id)) => {
-                let same = self.color.gallery.wipe_on
-                    && self.active_wipe_still_id().as_deref() == Some(id.as_str());
+                let same = self.color.gallery.wipe_on && self.active_wipe_still_id() == Some(id);
                 let _ = self.set_wipe(WipeSet {
                     on: Some(!same),
-                    still: Some(id),
+                    still: Some(Some(id)),
                     ..Default::default()
                 });
             }
@@ -1194,12 +1188,12 @@ impl Workspace {
         self.send("gallery.grab", params);
     }
 
-    pub(crate) fn apply_still(&self, sheet_id: &SheetId, id: &str) {
+    pub(crate) fn apply_still(&self, sheet_id: &SheetId, id: StillId) {
         let grade = self.shown_level(sheet_id);
         self.send("gallery.apply", json!({ "still": id, "grade": grade }));
     }
 
-    pub(crate) fn apply_still_keys(&self, sheet_id: &SheetId, id: &str, keys: ApplyKeys) {
+    pub(crate) fn apply_still_keys(&self, sheet_id: &SheetId, id: StillId, keys: ApplyKeys) {
         let grade = self.shown_level(sheet_id);
         let mut params = json!({ "still": id, "grade": grade, "keyframes": keys });
         if keys == ApplyKeys::CurrentFrame {
@@ -1220,14 +1214,14 @@ impl Workspace {
         self.send("gallery.memory.load", params);
     }
 
-    fn append_still(&self, sheet_id: &SheetId, id: &str) {
+    fn append_still(&self, sheet_id: &SheetId, id: StillId) {
         self.append_still_at(sheet_id, id, None, false);
     }
 
     pub(super) fn append_still_at(
         &self,
         sheet_id: &SheetId,
-        id: &str,
+        id: StillId,
         target: Option<(u32, usize)>,
         compound: bool,
     ) {
@@ -1643,8 +1637,7 @@ impl Workspace {
                 let Some(cur) = active_clip else {
                     return Vec::new();
                 };
-                let Some(group) = p.clip(sheet_id, cur).and_then(|c| c.color_group.as_deref())
-                else {
+                let Some(group) = p.clip(sheet_id, cur).and_then(|c| c.color_group) else {
                     return Vec::new();
                 };
                 p.tracks(sheet_id)
@@ -1653,7 +1646,7 @@ impl Workspace {
                         t.kind == vidcut_project::model::TrackKind::Video && t.video_enabled
                     })
                     .flat_map(vidcut_project::model::TrackView::every_clip)
-                    .filter(|c| c.enabled && c.color_group.as_deref() == Some(group))
+                    .filter(|c| c.enabled && c.color_group == Some(group))
                     .take(16)
                     .map(|c| {
                         let at = if c.id == cur {
@@ -1703,7 +1696,7 @@ impl Workspace {
                         .selection
                         .stills
                         .iter()
-                        .filter_map(|id| self.find_still(id))
+                        .filter_map(|id| self.find_still(*id))
                         .take(15)
                         .collect()
                 } else {
@@ -1711,7 +1704,7 @@ impl Workspace {
                 };
                 for (s, path) in picked {
                     let name = match s.label.is_empty() {
-                        true => s.id.clone(),
+                        true => s.id.to_string(),
                         false => s.label.clone(),
                     };
                     out.push(SplitCell {
@@ -1735,7 +1728,7 @@ impl Workspace {
                             .selection
                             .stills
                             .iter()
-                            .filter_map(|id| self.find_still(id).map(|(s, _)| s))
+                            .filter_map(|id| self.find_still(*id).map(|(s, _)| s))
                             .take(16)
                             .collect()
                     }
@@ -1751,7 +1744,7 @@ impl Workspace {
                     let mut q = (**p).clone();
                     q.stills = [s.clone()].into();
                     let apply = Request::Color(ColorCommand::GalleryApply {
-                        still: s.id.clone(),
+                        still: s.id,
                         clips: Some(OneOrMany::One(ClipRef::Id(cur))),
                         grade: GradeLevel::Clip,
                         layer: None,
@@ -1760,7 +1753,7 @@ impl Workspace {
                     });
                     let _ = bridge::ask().preview(&mut q, &[apply]);
                     let name = match s.label.is_empty() {
-                        true => s.id.clone(),
+                        true => s.id.to_string(),
                         false => s.label.clone(),
                     };
                     out.push(SplitCell {
@@ -1958,7 +1951,7 @@ enum SplitAction {
     None,
     Seek(i64),
     LoadVersion(ClipId, usize),
-    ApplyStill(String),
+    ApplyStill(StillId),
 }
 
 struct SplitCell {
@@ -1970,7 +1963,7 @@ struct SplitCell {
 
 fn album_context_menu(
     ui: &mut egui::Ui,
-    album: Option<&str>,
+    album: Option<AlbumId>,
     (sort, order): (AlbumSort, SortOrder),
     act: &mut Option<Act>,
 ) {
@@ -1985,7 +1978,7 @@ fn album_context_menu(
     if let Some(id) = album
         && ui.button("Remove Current Album").clicked()
     {
-        *act = Some(Act::Remove(id.to_string()));
+        *act = Some(Act::Remove(id));
         ui.close();
     }
     ui.separator();
@@ -2022,7 +2015,7 @@ fn album_context_menu(
 fn label_field(ui: &mut egui::Ui, l: &mut Labeling, act: &mut Option<Act>) {
     if let Some(commit) = crate::dialog::focused_line(ui, &mut l.text, &mut l.fresh, PICTURE.x) {
         *act = Some(match commit {
-            true => Act::Label(l.still.clone(), l.text.clone()),
+            true => Act::Label(l.still, l.text.clone()),
             false => Act::StopLabel,
         });
     }
@@ -2031,7 +2024,7 @@ fn label_field(ui: &mut egui::Ui, l: &mut Labeling, act: &mut Option<Act>) {
 fn gallery_menu(
     ui: &mut egui::Ui,
     s: &Settings,
-    shown: Option<&str>,
+    shown: Option<AlbumId>,
     act: &mut Option<Act>,
 ) -> Option<Value> {
     let mut set = None;
@@ -2044,11 +2037,11 @@ fn gallery_menu(
         ui.close();
     }
     if ui.button("Export...").clicked() {
-        *act = Some(Act::Export(Vec::new(), shown.map(str::to_string), false));
+        *act = Some(Act::Export(Vec::new(), shown, false));
         ui.close();
     }
     if ui.button("Export With Display LUT...").clicked() {
-        *act = Some(Act::Export(Vec::new(), shown.map(str::to_string), true));
+        *act = Some(Act::Export(Vec::new(), shown, true));
         ui.close();
     }
     let mut use_labels = s.use_labels_on_still_export;
@@ -2180,7 +2173,7 @@ impl crate::color::effects_page::EffectsPage {
         &mut self,
         ui: &mut egui::Ui,
         a: &Album,
-        shown: Option<&str>,
+        shown: Option<AlbumId>,
         act: &mut Option<Act>,
     ) {
         let colors = theme::colors();
@@ -2189,13 +2182,13 @@ impl crate::color::effects_page::EffectsPage {
                 crate::dialog::focused_line(ui, &mut r.text, &mut r.fresh, ALBUMS_WIDTH)
             {
                 *act = Some(match commit {
-                    true => Act::Rename(a.id.clone(), r.text.clone()),
+                    true => Act::Rename(a.id, r.text.clone()),
                     false => Act::StopRename,
                 });
             }
             return;
         }
-        let on = shown == Some(a.id.as_str());
+        let on = shown == Some(a.id);
         let item = egui::Button::selectable(on, a.name.as_str()).truncate();
         let r = ui.add_sized([ALBUMS_WIDTH, ui.spacing().interact_size.y], item);
         let hovering = r.dnd_hover_payload::<Dragged>().is_some()
@@ -2206,18 +2199,18 @@ impl crate::color::effects_page::EffectsPage {
                 .rect_stroke(r.rect, 2.0, stroke, egui::StrokeKind::Inside);
         }
         if let Some(moved) = r.dnd_release_payload::<Dragged>() {
-            *act = Some(Act::Move(moved.0.clone(), a.id.clone()));
+            *act = Some(Act::Move(moved.0.clone(), a.id));
         } else if let Some(mem) = r.dnd_release_payload::<DraggedMemory>() {
-            *act = Some(Act::MemoryToStill(mem.0, a.id.clone()));
+            *act = Some(Act::MemoryToStill(mem.0, a.id));
         } else if r.double_clicked() {
-            *act = Some(Act::StartRename(a.id.clone(), a.name.clone()));
+            *act = Some(Act::StartRename(a.id, a.name.clone()));
         } else if (r.clicked() || r.secondary_clicked()) && !on {
-            *act = Some(Act::Open(a.id.clone()));
+            *act = Some(Act::Open(a.id));
         }
         let sort = self.gallery.album_sort;
         let order = self.gallery.album_sort_order;
         r.context_menu(|ui| {
-            album_context_menu(ui, Some(&a.id), (sort, order), act);
+            album_context_menu(ui, Some(a.id), (sort, order), act);
         });
     }
 
@@ -2311,7 +2304,7 @@ mod tests {
             .push(GradeNode::corrector(None, [0.5, 0.5], p.frame_size()));
         let pic = c.picture.get_or_insert_with(Default::default);
         pic.grade = Some(g.clone());
-        c.color_group = Some("cg1".into());
+        c.color_group = Some(vidcut_project::model::ColorGroupId::new(1));
         c.versions = Some(GradeVersions {
             current: 2,
             remote: false,

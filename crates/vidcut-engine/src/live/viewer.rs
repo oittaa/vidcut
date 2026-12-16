@@ -12,7 +12,7 @@ use vidcut_core::editor::{
 use vidcut_edit::ops::match_frame;
 use vidcut_plan::render;
 use vidcut_project::image::Image;
-use vidcut_project::model::{ClipId, Generator, GeneratorKind, Marks, Played};
+use vidcut_project::model::{ClipId, Generator, GeneratorKind, Marks, Played, StillId};
 use vidcut_project::threads::Work;
 use vidcut_project::time::{DurationSpec, Rational, TimeContext, TimeSpec, format_timecode};
 use vidcut_project::{Error, Result};
@@ -1424,7 +1424,7 @@ impl Live {
         clips: Option<OneOrMany<ClipRef>>,
         cues: Option<OneOrMany<String>>,
         media: Option<OneOrMany<String>>,
-        (thumbnails, stills): (Option<OneOrMany<ClipRef>>, Option<OneOrMany<String>>),
+        (thumbnails, stills): (Option<OneOrMany<ClipRef>>, Option<OneOrMany<StillId>>),
         ranges: Option<Vec<vidcut_project::time::RangeSpec>>,
     ) -> Result<()> {
         let sheet_id = &self.sheet();
@@ -1463,7 +1463,7 @@ impl Live {
         }
         if let Some(s) = &stills {
             for id in s.to_vec() {
-                p.still(&id)
+                p.still(id)
                     .ok_or_else(|| Error::not_found(format!("no still {id}")))?;
             }
         }
@@ -1496,7 +1496,7 @@ impl Live {
         if let Some(s) = stills {
             let mut seen = HashSet::new();
             self.selection.stills = (s.to_vec().into_iter())
-                .filter(|id| seen.insert(id.clone()))
+                .filter(|id| seen.insert(*id))
                 .collect();
         }
         if let Some(ranges) = ranges {

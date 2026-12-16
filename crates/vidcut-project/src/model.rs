@@ -2,13 +2,13 @@ use crate::time::Rational;
 
 mod audio;
 mod clip;
-mod clip_id;
 mod clip_table;
 mod comp;
 mod copied;
 mod edits;
 mod effects;
 mod files;
+mod ids;
 mod keys;
 pub use edits::*;
 pub use files::Files;
@@ -34,7 +34,6 @@ mod transitions;
 
 pub use audio::*;
 pub use clip::*;
-pub use clip_id::{ClipId, KeyHolder};
 pub(crate) use clip_table::ClipMut;
 pub use clip_table::{Changed, ClipNo, Inside, OnRow, Placed, RowNo};
 pub use comp::*;
@@ -42,6 +41,9 @@ pub use copied::{Copied, CopiedNode};
 pub use effects::*;
 pub use gallery::*;
 pub use grade::*;
+pub use ids::{
+    AlbumId, ClipId, ColorGroupId, KeyHolder, RenderJobId, StillId, SyncGroupId, is_not_found,
+};
 pub use key_owner::{KeyOwner, KeyTimes};
 pub use keys::{CopiedKey, EffectParam, KeyParam, KeyValue};
 pub use media::*;

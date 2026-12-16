@@ -9,7 +9,7 @@ use crate::model::Copied;
 pub struct Album {
     /// `a<N>` for a project still album or `p<N>` for a PowerGrade album,
     /// never reused.
-    pub id: String,
+    pub id: AlbumId,
     pub name: String,
 }
 
@@ -63,7 +63,7 @@ impl Default for PowerGrades {
     fn default() -> Self {
         Self {
             albums: vec![Album {
-                id: "p1".into(),
+                id: AlbumId::PowerGrade(1),
                 name: "PowerGrade 1".into(),
             }],
             stills: Vec::new(),
@@ -74,22 +74,22 @@ impl Default for PowerGrades {
 }
 
 impl PowerGrades {
-    pub fn album(&self, id: &str) -> Option<&Album> {
+    pub fn album(&self, id: AlbumId) -> Option<&Album> {
         self.albums.iter().find(|a| a.id == id)
     }
 
-    pub fn still(&self, id: &str) -> Option<&Still> {
+    pub fn still(&self, id: StillId) -> Option<&Still> {
         self.stills.iter().find(|s| s.id == id)
     }
 
-    pub fn alloc_album_id(&mut self) -> String {
-        let id = format!("p{}", self.next_album);
+    pub fn alloc_album_id(&mut self) -> AlbumId {
+        let id = AlbumId::PowerGrade(self.next_album);
         self.next_album += 1;
         id
     }
 
-    pub fn alloc_still_id(&mut self) -> String {
-        let id = format!("pg{}", self.next_still);
+    pub fn alloc_still_id(&mut self) -> StillId {
+        let id = StillId::PowerGrade(self.next_still);
         self.next_still += 1;
         id
     }
@@ -98,35 +98,35 @@ impl PowerGrades {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct PowerGradesDelta {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub albums: Vec<(String, Option<Album>, Option<Album>)>,
+    pub albums: Vec<(AlbumId, Option<Album>, Option<Album>)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub stills: Vec<(String, Option<Still>, Option<Still>)>,
+    pub stills: Vec<(StillId, Option<Still>, Option<Still>)>,
 }
 
 impl PowerGradesDelta {
     pub fn between(before: &PowerGrades, after: &PowerGrades) -> Option<Self> {
         let mut albums = Vec::new();
         for a in &before.albums {
-            match after.album(&a.id) {
+            match after.album(a.id) {
                 Some(b) if b == a => {}
-                other => albums.push((a.id.clone(), Some(a.clone()), other.cloned())),
+                other => albums.push((a.id, Some(a.clone()), other.cloned())),
             }
         }
         for b in &after.albums {
-            if before.album(&b.id).is_none() {
-                albums.push((b.id.clone(), None, Some(b.clone())));
+            if before.album(b.id).is_none() {
+                albums.push((b.id, None, Some(b.clone())));
             }
         }
         let mut stills = Vec::new();
         for s in &before.stills {
-            match after.still(&s.id) {
+            match after.still(s.id) {
                 Some(t) if t == s => {}
-                other => stills.push((s.id.clone(), Some(s.clone()), other.cloned())),
+                other => stills.push((s.id, Some(s.clone()), other.cloned())),
             }
         }
         for t in &after.stills {
-            if before.still(&t.id).is_none() {
-                stills.push((t.id.clone(), None, Some(t.clone())));
+            if before.still(t.id).is_none() {
+                stills.push((t.id, None, Some(t.clone())));
             }
         }
         if albums.is_empty() && stills.is_empty() {
@@ -137,11 +137,11 @@ impl PowerGradesDelta {
     }
 
     pub fn inverted(&self) -> Self {
-        fn turned<T: Clone>(
-            list: &[(String, Option<T>, Option<T>)],
-        ) -> Vec<(String, Option<T>, Option<T>)> {
+        fn turned<Id: Copy, T: Clone>(
+            list: &[(Id, Option<T>, Option<T>)],
+        ) -> Vec<(Id, Option<T>, Option<T>)> {
             (list.iter())
-                .map(|(id, before, after)| (id.clone(), after.clone(), before.clone()))
+                .map(|(id, before, after)| (*id, after.clone(), before.clone()))
                 .collect()
         }
         Self {
@@ -151,8 +151,8 @@ impl PowerGradesDelta {
     }
 
     pub fn apply(&self, pg: &mut PowerGrades, forward: bool) {
-        let advance = |next: &mut u64, id: &str, prefix: &str| {
-            if let Some(n) = id.strip_prefix(prefix).and_then(|s| s.parse::<u64>().ok()) {
+        let advance = |next: &mut u64, n: Option<u64>| {
+            if let Some(n) = n {
                 *next = (*next).max(n + 1);
             }
         };
@@ -160,7 +160,7 @@ impl PowerGradesDelta {
             .map(|(id, before, after)| (id, if forward { after } else { before }.as_ref()));
         for (id, target) in albums.clone() {
             if let Some(a) = target {
-                advance(&mut pg.next_album, &a.id, "p");
+                advance(&mut pg.next_album, a.id.powergrade());
                 if let Some(cur) = pg.albums.iter_mut().find(|x| x.id == *id) {
                     *cur = a.clone();
                 } else {
@@ -172,7 +172,7 @@ impl PowerGradesDelta {
             let target = if forward { after } else { before };
             match target {
                 Some(s) => {
-                    advance(&mut pg.next_still, &s.id, "pg");
+                    advance(&mut pg.next_still, s.id.powergrade());
                     if let Some(cur) = pg.stills.iter_mut().find(|x| x.id == *id) {
                         *cur = s.clone();
                     } else {
@@ -188,12 +188,12 @@ impl PowerGradesDelta {
                 pg.albums.retain(|x| x.id != *id);
             }
         }
-        let first = pg.albums.first().map(|a| a.id.clone());
+        let first = pg.albums.first().map(|a| a.id);
         for s in &mut pg.stills {
-            if let Some(first) = &first
+            if let Some(first) = first
                 && !pg.albums.iter().any(|a| a.id == s.album)
             {
-                s.album.clone_from(first);
+                s.album = first;
             }
         }
     }
@@ -366,10 +366,10 @@ impl SplitScreenMode {
 /// Post-Clip grade. The picture of each clip in the group goes through the
 /// Pre-Clip grade, then each node stack layer of its clip grade, then the
 /// Post-Clip grade.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ColorGroup {
     /// `cg<N>`, never reused.
-    pub id: String,
+    pub id: ColorGroupId,
     pub name: String,
     /// The Pre-Clip grade. It has no keyframes. Left out at its usual
     /// value.
@@ -477,9 +477,9 @@ pub struct Grab {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Still {
     /// `s<N>`, never reused.
-    pub id: String,
+    pub id: StillId,
     /// The album that holds the still.
-    pub album: String,
+    pub album: AlbumId,
     /// The clip: the topmost clip on the frame that takes a grade. An
     /// imported still has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
