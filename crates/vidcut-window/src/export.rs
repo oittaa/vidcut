@@ -3198,6 +3198,9 @@ fn detail_rows(j: &JobInfo, rate: Option<f64>) -> Vec<(&'static str, String)> {
             text += &format!(" · {} kb/s", b / 1000);
         }
         rows.push(("Audio", text));
+        if let Some(w) = &a.widened {
+            rows.push(("", w.clone()));
+        }
         if let Some(l) = &a.loudness {
             let mut text = format!("gain {:+.1} dB", l.gain_db);
             if let Some(m) = l.measured {

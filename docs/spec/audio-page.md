@@ -271,9 +271,13 @@ The Audio page follows the Fairlight page of the manual.
   - Left out, the `channels` of a track are the channels of its bus.
   - The channels of an Output Track are in the order of the name of its bus.
     - In a QuickTime file, LCR has the layout FL+FC+FR, and LCRS has FL+FC+FR+BC. LRC, LRCS and Quad have no layout.
-  - vidcut: an Output Track takes the usual layout of its channel count ([todo](../todo/audio-page.md)).
-    - An LCR or LRC bus gives 2.1, and its C goes at −3 dB to L and R.
-    - A Quad bus gives 4.0, and its Ls and Rs go at −3 dB to one back channel.
+  - vidcut: an Output Track with all the channels of its bus takes the layout of the bus's speakers. The channels are in FFmpeg's order ([todo](../todo/audio-page.md)).
+    - LRC and LCR give 3.0, LRCS and LCRS 4.0, and Quad quad.
+    - 5.0 and 5.1 (and Film) give 5.0 and 5.1, with the surrounds as back left and back right. 7.0 and 7.0 Film give 7.0, and 7.1 and 7.1 Film give 7.1.
+    - libopus takes only mono, stereo, 3.0, quad, 5.0, 5.1, 6.1 and 7.1. It writes another layout as the smallest of these that holds all its speakers, with the others silent: 4.0 as 6.1, and 7.0 as 7.1.
+      - The export report and the job details tell this, such as "libopus takes no 7.0: writes 7.1 with LFE silent" (`widened`).
+    - Loudness weighs the surrounds of the written layout by 1.41: the sides when the layout has them, otherwise the backs.
+  - vidcut: an Output Track with other channels than its bus takes the usual layout of its channel count.
   - vidcut: other channels give the downmix of FFmpeg. A Mono bus goes to both channels of a stereo stream at 0 dB.
   - Audio Normalization has a box for each Output Track. It applies to the tracks with the box on (p. 4125).
   - Each Output Track with its box on gets its own gain. The loudest channel of the track goes to the target.

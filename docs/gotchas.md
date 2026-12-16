@@ -126,6 +126,13 @@ This file lists the FFmpeg, driver, OS, library and Resolve behavior that vidcut
 - **FFmpeg's resampler refuses a layout with top front left and no top front right.**
   - The first 13 channels of the 22.2 layout have this form. The export then fails with `cannot convert audio`.
   - Thus `channel_layout` uses top front center in place of top front left at 13 channels.
+- **FFmpeg's default layout of a channel count is not the layout of the bus formats** (9.0, `av_channel_layout_default`).
+  - 3 channels give 2.1, 4 give 4.0, and 7 give 6.1. LRC, Quad and 7.0 have other speakers.
+  - Thus an Output Track with all the channels of its bus takes the bus's speakers (`track_mask`).
+- **libopus refuses a layout outside the Vorbis order** (9.0, mapping family 1).
+  - It takes mono, stereo, 3.0, quad, 5.0, 5.1, 6.1 and 7.1. It refuses 2.1, 4.0, 5.0(side), 5.1(side) and 7.0.
+  - Thus `speakers` puts the surrounds of 5.0 and 5.1 at back left and back right.
+  - Thus `written_layout` gives libopus the smallest of its layouts that holds the track's speakers, and `AudioOut` leaves the other channels silent.
 - **FFmpeg's resampler puts a mono input on each side of a stereo output at −3 dB** (9.0.1, `swr_build_matrix2`).
   - The coefficient is a fixed 0.7071. The center mix level does not change it.
   - Thus `Resampler::new` sets a matrix of 1 for each side (`swr_set_matrix`).

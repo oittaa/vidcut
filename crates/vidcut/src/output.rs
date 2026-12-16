@@ -469,6 +469,9 @@ pub fn print(method: &str, r: &Response, json: bool) {
                     println!("  the frames went to the encoder through memory: {why}");
                 }
                 print_rounded(o);
+                for w in o["widened"].as_array().into_iter().flatten() {
+                    println!("  {}", w.as_str().unwrap_or_default());
+                }
                 print_copies(&o["copies"]);
                 print_color(&o["color"]);
                 print_metadata(&o["metadata"]);

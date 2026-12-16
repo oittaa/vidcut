@@ -25,7 +25,7 @@ use vidcut_media::error::{Error, Result};
 use vidcut_media::ffmpeg::{self, codec, ffi, format, frame, media};
 use vidcut_media::sound::{
     DECLICK_MS, MONO_TO_STEREO, Reads, Resampler, channel_layout, discard_others, downmix, mask_of,
-    speakers,
+    speakers, track_mask,
 };
 
 const PLUGIN_MAX_BLOCK: usize = 4096;
@@ -2485,7 +2485,8 @@ impl AudioMix {
             .unwrap_or_else(|| (0..self.buses.len()).collect());
         self.out = if out < self.buses.len() { out } else { 0 };
         self.from_mix = (self.buses.get(self.out)).and_then(|b| conversion(mix, b.mask));
-        self.to_mix = (self.buses.get(self.out)).and_then(|b| conversion(b.mask, mix));
+        self.to_mix = (self.buses.get(self.out))
+            .and_then(|b| conversion(b.mask, track_mask(Some(b.format), self.channels)));
         self.convert_extras();
     }
 
@@ -2503,8 +2504,8 @@ impl AudioMix {
 
     fn convert_extras(&mut self) {
         for e in &mut self.extras {
-            let to = channel_layout(e.channels).bits();
-            e.to = (self.buses.get(e.bus)).and_then(|b| conversion(b.mask, to));
+            e.to = (self.buses.get(e.bus))
+                .and_then(|b| conversion(b.mask, track_mask(Some(b.format), e.channels)));
         }
     }
 
