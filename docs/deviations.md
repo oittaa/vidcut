@@ -399,3 +399,16 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - Sound / Playback preferences lets the user disable Shuttle Hold Ramp to match Resolve.
 - **Why:**
   - Modern editors let editors scrub rapidly across long interviews and b-roll with one held key without repeated taps.
+
+## X27. The frame rate can change at any time
+
+- **Resolve:**
+  - A timeline in the project locks the frame rate and drop-frame of the project. With no timeline, they change again.
+  - The manual says that media lock the frame rate (pp. 141, 364).
+  - A timeline with its own settings changes its frame rate and drop-frame only while it has no clips.
+- **vidcut:**
+  - The frame rate and drop-frame of the project and of each timeline change at any time.
+  - A new rate converts the timeline: each part keeps its time, to the nearest frame of the new rate. A clip shorter than one frame goes.
+  - Drop-frame alone changes only how timecode is written.
+- **Why:**
+  - A project often starts at the wrong rate. Converting it is faster than building it again.

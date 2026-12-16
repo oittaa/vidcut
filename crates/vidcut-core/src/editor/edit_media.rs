@@ -6,9 +6,10 @@ use serde_json::{Value, json};
 use crate::transcripts;
 use vidcut_commands::{EditCommand, MediaCommand, ProjectCommand, Request, TimelineCommand};
 use vidcut_edit::ops::{self};
+use vidcut_project::conform::Retimed;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{ClipId, Media, Project, TrackView, WordsChange};
-use vidcut_project::time::TimeContext;
+use vidcut_project::time::{Rational, TimeContext};
 use vidcut_project::transcript::{self};
 
 use super::import::*;
@@ -31,7 +32,8 @@ pub(super) fn try_edit(
     let out = (|| -> Result<Value> {
         Ok(match request {
             Request::Project(ProjectCommand::ProjectSet(set)) => {
-                project_set(p, set, env)?;
+                let open = (p.open_sheet(), p.fps());
+                let retimed = project_set(p, set, env)?;
                 if set.download && !dry_run {
                     let ids: Vec<ClipId> = p.tracks(sheet_id).every_clip().map(|c| c.id).collect();
                     ready_retimes(env, p, sheet_id, &ids)?;
@@ -43,7 +45,7 @@ pub(super) fn try_edit(
                         env.ai_upscaler(upscaler, true)?;
                     }
                 }
-                Value::Null
+                rate_answer(p, open, retimed, playhead)
             }
             Request::Media(MediaCommand::MediaAdd {
                 paths,
@@ -148,8 +150,9 @@ pub(super) fn try_edit(
                 json!({ "deleted": gone, "open": p.open_id() })
             }
             Request::Timeline(TimelineCommand::TimelineSet(set)) => {
-                ops::timelines::set(p, set, playhead)?;
-                Value::Null
+                let open = (p.open_sheet(), p.fps());
+                let retimed = ops::timelines::set(p, set, playhead)?;
+                rate_answer(p, open, retimed, playhead)
             }
             Request::Edit(EditCommand::CompoundOpen { clip, compound }) => match (clip, compound) {
                 (Some(clip), None) => {
@@ -735,4 +738,23 @@ pub(super) fn try_edit(
         })
     })();
     matched.then_some(out)
+}
+
+fn rate_answer(
+    p: &Project,
+    (sheet_id, fps): (SheetId, Rational),
+    retimed: Option<Retimed>,
+    playhead: Option<i64>,
+) -> Value {
+    let Some(out) = retimed else {
+        return Value::Null;
+    };
+    let mut answer = json!({
+        "dropped_clips": out.clips,
+        "dropped_transitions": out.transitions,
+    });
+    if let Some(at) = playhead.filter(|_| p.open_sheet() == sheet_id && p.fps() != fps) {
+        answer["playhead"] = json!(vidcut_project::time::rescale(at, fps, p.fps()));
+    }
+    answer
 }

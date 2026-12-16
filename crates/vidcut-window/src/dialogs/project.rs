@@ -600,8 +600,7 @@ impl Format {
             });
     }
 
-    pub(crate) fn edit(&mut self, ui: &mut egui::Ui, rate_locked: Option<&str>) {
-        let rate_enabled = rate_locked.is_none();
+    pub(crate) fn edit(&mut self, ui: &mut egui::Ui) {
         egui::Grid::new(ui.scope_id().with("format"))
             .num_columns(2)
             .spacing([12.0, 8.0])
@@ -643,50 +642,39 @@ impl Format {
                 ui.end_row();
                 let label = ui.label("Frame Rate");
                 ui.horizontal(|ui| {
-                    ui.add_enabled_ui(rate_enabled, |ui| {
-                        let current = self.fps();
-                        egui::ComboBox::from_id_salt("frame rate")
-                            .selected_text(match current {
-                                Some(f) if is_standard(f) => format!("{} fps", f.decimal()),
-                                _ => "Other".into(),
-                            })
-                            .width(110.0)
-                            .show_ui(ui, |ui| {
-                                for (n, d) in STANDARD_RATES {
-                                    let f = Rational::new(n, d).expect("standard rate");
-                                    let text = format!("{} fps", f.decimal());
-                                    if ui.selectable_label(current == Some(f), text).clicked() {
-                                        self.rate = f.decimal();
-                                    }
+                    let current = self.fps();
+                    egui::ComboBox::from_id_salt("frame rate")
+                        .selected_text(match current {
+                            Some(f) if is_standard(f) => format!("{} fps", f.decimal()),
+                            _ => "Other".into(),
+                        })
+                        .width(110.0)
+                        .show_ui(ui, |ui| {
+                            for (n, d) in STANDARD_RATES {
+                                let f = Rational::new(n, d).expect("standard rate");
+                                let text = format!("{} fps", f.decimal());
+                                if ui.selectable_label(current == Some(f), text).clicked() {
+                                    self.rate = f.decimal();
                                 }
-                            })
-                            .response
-                            .labelled_by(label.id);
-                        let r =
-                            ui.add(egui::TextEdit::singleline(&mut self.rate).desired_width(90.0));
-                        r.widget_info(|| {
-                            egui::WidgetInfo::labeled(
-                                egui::Role::TextInput,
-                                true,
-                                "Frame rate value",
-                            )
-                        });
-                        if current.is_none() {
-                            ui.label(
-                                RichText::new("a rate above 0, like 25 or 30000/1001")
-                                    .color(theme::colors().error),
-                            );
-                        }
+                            }
+                        })
+                        .response
+                        .labelled_by(label.id);
+                    let r = ui.add(egui::TextEdit::singleline(&mut self.rate).desired_width(90.0));
+                    r.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Frame rate value")
                     });
-                    if let Some(why) = rate_locked {
-                        crate::dialog::why(ui, why);
+                    if current.is_none() {
+                        ui.label(
+                            RichText::new("a rate above 0, like 25 or 30000/1001")
+                                .color(theme::colors().error),
+                        );
                     }
                 });
                 ui.end_row();
                 if self.fps().is_some_and(Rational::has_drop_frame) {
                     ui.label("Timecode");
-                    let drop = egui::Checkbox::new(&mut self.drop_frame, "Drop-frame");
-                    ui.add_enabled(rate_enabled, drop);
+                    ui.checkbox(&mut self.drop_frame, "Drop-frame");
                     ui.end_row();
                 }
             });
@@ -930,13 +918,8 @@ impl Workspace {
                 ui.radio_value(&mut new.choose, false, auto);
                 ui.radio_value(&mut new.choose, true, "Choose it now:");
                 ui.add_enabled_ui(new.choose, |ui| {
-                    ui.indent("format", |ui| new.format.edit(ui, None));
+                    ui.indent("format", |ui| new.format.edit(ui));
                 });
-                ui.label(
-                    RichText::new("The frame rate can change until a timeline exists.")
-                        .small()
-                        .color(theme::colors().text_dim),
-                );
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     let ok = !new.choose || new.format.fps().is_some();
@@ -981,10 +964,9 @@ impl Workspace {
         let Some((mut format, was)) = self.dialogs.project.settings.take() else {
             return;
         };
-        let Some(p) = self.project() else {
+        if self.project().is_none() {
             return;
-        };
-        let empty = p.timelines.is_empty();
+        }
         let mut open = true;
         let mut cancel = false;
         let mut apply = None;
@@ -1004,7 +986,7 @@ impl Workspace {
                 egui::ScrollArea::vertical()
                     .max_height(560.0)
                     .show(ui, |ui| {
-                        format.edit(ui, (!empty).then_some("only with no timelines"));
+                        format.edit(ui);
                         format.edit_scaling(ui);
                         lut_action = format.colors_grid(ui, Some(luts));
                         egui::CollapsingHeader::new("Camera Raw").show(ui, |ui| {

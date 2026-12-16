@@ -308,6 +308,14 @@ pub fn print(method: &str, r: &Response, json: bool) {
         }
         "timeline.open" | "timeline.rename" | "timeline.set" => {
             println!("ok {method} (rev {})", r.rev);
+            for (key, what) in [
+                ("dropped_clips", "clips"),
+                ("dropped_transitions", "transitions"),
+            ] {
+                if let Some(n) = r.result[key].as_u64().filter(|&n| n > 0) {
+                    println!("  {n} {what} went at the new frame rate");
+                }
+            }
         }
         "compound.open" | "compound.close" => {
             let names: Vec<&str> = r.result["path"]

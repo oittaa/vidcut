@@ -1266,11 +1266,11 @@ impl Settings {
     }
 
     pub fn relabel(&self, start_tc: i64, was: &Settings) -> i64 {
-        let label = format_timecode(0, was.fps, start_tc, was.counts_drop_frame());
-        TimeSpec::parse(&label.replace(';', ":"))
-            .ok()
-            .and_then(|t| self.start_context().resolve(&t).ok())
-            .unwrap_or_else(|| self.fps.secs_to_frames(was.fps.frames_to_secs(start_tc)))
+        crate::time::relabel(
+            start_tc,
+            (was.fps, was.counts_drop_frame()),
+            (self.fps, self.counts_drop_frame()),
+        )
     }
 
     pub fn counts_drop_frame(&self) -> bool {

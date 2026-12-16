@@ -113,19 +113,6 @@ pub(super) fn find_media<'a>(
     Ok((ids, media))
 }
 
-pub(super) fn groups_to_rate(p: &mut Project, from: Rational) {
-    let to = p.settings.fps;
-    for g in &mut p.groups {
-        g.start = rescale(g.start, from, to);
-        for c in g.rows.iter_mut().flat_map(|r| &mut r.clips) {
-            c.at = rescale(c.at, from, to);
-            c.hidden = rescale(c.hidden, from, to);
-            c.head = rescale(c.head, from, to);
-            c.tail = rescale(c.tail, from, to);
-        }
-    }
-}
-
 pub(super) fn at_project_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds) {
     to_rate(p, t, ids, false);
 }
@@ -1446,22 +1433,20 @@ pub(super) fn import_timeline(
             });
             let alone = p.timelines.len() <= usize::from(made) + usize::from(kept);
             let drop = drop && t.fps.has_drop_frame();
-            match p.timeline().map(|tl| tl.own.is_some()) {
-                Some(true) => {
-                    if adopt_rate && let Some(tl) = p.timeline_mut() {
-                        tl.sheet.fps = t.fps;
-                        tl.sheet.drop_frame &= t.fps.has_drop_frame();
-                        tl.sheet.drop_frame |= drop;
+            match p
+                .timeline()
+                .map(|tl| (tl.id, tl.own.is_some(), tl.sheet.drop_frame))
+            {
+                Some((id, true, was_drop)) => {
+                    if adopt_rate {
+                        let drop_frame = (was_drop && t.fps.has_drop_frame()) || drop;
+                        vidcut_project::conform::retime(p, &[(id, t.fps, drop_frame)]);
                     }
                 }
                 _ if adopt_rate && alone => {
-                    let rate = p.settings.fps;
-                    p.settings.set_fps(t.fps);
-                    p.settings.drop_frame |= drop;
-                    groups_to_rate(p, rate);
-                    let now = (p.settings.fps, p.settings.drop_frame);
-                    if let Some(tl) = p.timeline_mut() {
-                        (tl.sheet.fps, tl.sheet.drop_frame) = now;
+                    vidcut_project::conform::project(p, t.fps);
+                    if drop {
+                        set_drop_frame(p, true)?;
                     }
                 }
                 _ => {}

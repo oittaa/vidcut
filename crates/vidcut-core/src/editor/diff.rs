@@ -4,7 +4,9 @@ use vidcut_project::model::{ChangedId, MediaId, SheetId, Timed};
 use serde::Deserialize;
 use serde_json::Value;
 
-use vidcut_commands::{Changes, EditCommand, Request, SubtitlesCommand};
+use vidcut_commands::{
+    Changes, EditCommand, ProjectCommand, Request, SubtitlesCommand, TimelineCommand,
+};
 use vidcut_project::change::{Change, ItemList};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
@@ -19,6 +21,8 @@ use super::*;
 pub fn moved_to(request: &Request, result: &Value, p: &Project, sheet_id: &SheetId) -> Option<i64> {
     let moves = match request {
         Request::Subtitles(SubtitlesCommand::SubtitlesImport { .. })
+        | Request::Project(ProjectCommand::ProjectSet(_))
+        | Request::Timeline(TimelineCommand::TimelineSet(_))
         | Request::Edit(
             EditCommand::EditDelete { .. }
             | EditCommand::EditDeleteRange { .. }
