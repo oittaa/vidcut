@@ -832,10 +832,14 @@ fn spread(
             if !shows(inner, parts) {
                 continue;
             }
-            let n = match (inner_tracks.get(&inner.place()), base) {
+            let (number, place) = match k.multicam {
+                true => (1, format!("{}1", inner.kind.letter())),
+                false => (inner.number(), inner.place()),
+            };
+            let n = match (inner_tracks.get(&place), base) {
                 (Some(None), _) | (None, None) => continue,
                 (Some(Some(to)), _) => slot(to),
-                (None, Some(base)) => slot(base) + inner.number() - 1,
+                (None, Some(base)) => slot(base) + number - 1,
             };
             if !taken.insert((inner.kind == TrackKind::Video, n)) {
                 return Err(Error::invalid(format!(
