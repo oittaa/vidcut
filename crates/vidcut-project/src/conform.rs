@@ -150,6 +150,12 @@ pub fn marker(k: &mut Marker, r: Rates) {
     marked(&mut k.at, &mut k.duration, r);
 }
 
+pub fn on_clip(at: &mut i64, duration: &mut i64, r: Rates) {
+    let end = r.frame(*at + (*duration).max(1));
+    *at = r.frame(*at);
+    *duration = (end - *at).max(1);
+}
+
 pub fn marked(at: &mut i64, duration: &mut i64, r: Rates) {
     (*at, *duration) = (r.frame(*at), r.frame(*duration).max(1));
 }
@@ -239,9 +245,7 @@ pub fn clip(p: &Project, c: &mut Clip, r: Rates) {
         }
     }
     for k in &mut c.markers {
-        let marker_end = conv(k.at + k.duration.max(1));
-        k.at = conv(k.at);
-        k.duration = (marker_end - k.at).max(1);
+        on_clip(&mut k.at, &mut k.duration, r);
     }
     c.linked_at = drift.map(|d| c.start - c.source_in - conv(d));
     if let Some(k) = p.clip_played(c) {
