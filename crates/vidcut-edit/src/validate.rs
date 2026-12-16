@@ -10,6 +10,7 @@ use vidcut_project::model::{
     Canvas, Clip, ClipAudio, ClipId, Clips, Contents, Copied, Draft, Edited, Grab, Grade, Media,
     Project, SharedNode, Timeline, TrackKind, TrackView,
 };
+use vidcut_project::nesting;
 use vidcut_project::shared::SharedVec;
 use vidcut_project::time::Rational;
 
@@ -132,8 +133,9 @@ fn compounds(p: &Project, v: &mut Vec<String>) {
 
 fn cycles(p: &Project, v: &mut Vec<String>) {
     let mut state: HashMap<&str, u8> = HashMap::new();
-    for k in p.compounds.iter().chain(p.nested.iter()) {
-        compound_cycle(p, &k.id, &mut state, v);
+    let ids = (p.compounds.iter().map(|k| &k.id)).chain(p.timelines.iter().map(|t| &t.id));
+    for id in ids {
+        compound_cycle(p, id, &mut state, v);
     }
 }
 
@@ -152,8 +154,8 @@ fn compound_cycle<'a>(
         None => {}
     }
     state.insert(cid, 1);
-    if let Some(k) = p.compound(cid) {
-        for inner in p.compound_tracks(k).compounds_held() {
+    if let Some(k) = p.played(cid) {
+        for inner in k.contents().tracks.compounds_held() {
             compound_cycle(p, inner, state, v);
         }
     }
@@ -262,9 +264,12 @@ fn lengths(p: &Project) -> Vec<(&str, Rational, i64, bool)> {
     let held: HashSet<&str> = edited::tracks(p)
         .flat_map(|(_, t)| t.compounds_held())
         .collect();
-    (p.compounds.iter().chain(p.nested.iter()))
-        .filter(|k| held.contains(k.id.as_str()))
-        .map(|k| (k.id.as_str(), k.sheet.fps, k.frames, k.multicam))
+    let compounds =
+        (p.compounds.iter()).map(|k| (k.id.as_str(), k.sheet.fps, k.frames, k.multicam));
+    let ends = nesting::lengths(p);
+    let timelines = (p.timelines.iter()).map(|t| (t.id.as_str(), t.sheet.fps, ends[&t.id], false));
+    (compounds.chain(timelines))
+        .filter(|(id, ..)| held.contains(id))
         .collect()
 }
 
@@ -398,7 +403,7 @@ fn clip(
         }
         let (lo, hi) = c.shown();
         if let Some(cid) = &c.compound {
-            match p.compound(cid) {
+            match p.played(cid) {
                 None => v.push(format!("{}: unknown compound {cid}", c.id)),
                 Some(k) => {
                     let frames = p.compound_frames(k);
@@ -1035,11 +1040,11 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
         if !open_seen.insert(oc.compound.as_str()) {
             v.push(format!("open compound {} is in path twice", oc.compound));
         }
-        let Some(k) = p.compound(&oc.compound) else {
+        let Some(k) = p.played(&oc.compound) else {
             v.push(format!("open compound {i} has unknown id {}", oc.compound));
             continue;
         };
-        if k.name.trim().is_empty() {
+        if k.name().trim().is_empty() {
             v.push(format!("open compound {i} has no name"));
         }
         match &oc.target {
@@ -1052,8 +1057,8 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
                 let tracks: Option<&vidcut_project::model::Tracks> = if i == 0 {
                     p.timeline().map(|t| &t.sheet.tracks)
                 } else {
-                    p.compound(&p.compound_path[i - 1].compound)
-                        .map(|pk| &pk.sheet.tracks)
+                    p.played(&p.compound_path[i - 1].compound)
+                        .map(|pk| &pk.sheet().tracks)
                 };
                 let opens = |x: &Clip| x.compound.as_deref() == Some(oc.compound.as_str());
                 let ok = tracks.and_then(|ts| ts.clip(*clip)).is_some_and(opens);

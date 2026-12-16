@@ -21,9 +21,9 @@ use vidcut_project::lookup::multicam::{SyncOpen, SyncRow};
 use vidcut_project::lookup::transition::Shape;
 use vidcut_project::masks::Size;
 use vidcut_project::model::{
-    AudioPlugin, Clip, ClipId, Compound, Ease, Effect, FindModel, GeneratorKind, Grade,
-    GradeWindow, Media, Picture, Project, ProjectFont, Retime, Subject, SubtitleStyle, TextPlus,
-    TimelineSpace, Title, TrackClip, Upscaler,
+    AudioPlugin, Clip, ClipId, Ease, Effect, FindModel, GeneratorKind, Grade, GradeWindow, Media,
+    Picture, Played, Project, ProjectFont, Retime, Subject, SubtitleStyle, TextPlus, TimelineSpace,
+    Title, TrackClip, Upscaler,
 };
 use vidcut_project::place::{Level, OnFrame};
 use vidcut_project::playback::OutputDevice;
@@ -130,7 +130,7 @@ pub trait Edits {
     fn transcript(&self, m: &Media, stream: u32) -> Option<Arc<Speech>>;
     fn transcribed(&self, m: &Media, stream: u32, asked: &Asked) -> bool;
     fn otio_file(&self, path: &Path) -> Result<OtioFile>;
-    fn compound_kind(&self, p: &Project, k: &Compound) -> String;
+    fn compound_kind(&self, k: Played<'_>) -> String;
     fn saved_layouts(&self) -> Vec<String>;
     fn layout(&self, name: &str) -> Result<LayoutPreset>;
     fn looks(&self, kind: LookKind) -> Vec<Look>;

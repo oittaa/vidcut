@@ -455,7 +455,6 @@ fn start_nested_live(
     }))
     .unwrap();
     p.tracks_mut().clips_mut(0).push(c_nest);
-    vidcut_project::nesting::synced(&mut p);
     vidcut_core::Store::create(&path, &p).unwrap();
     let (handle, thread) = start(Config {
         project: Some(path),

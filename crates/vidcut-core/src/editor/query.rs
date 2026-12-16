@@ -172,7 +172,7 @@ pub(crate) fn query(
             v["info"] = serde_json::to_value(&m.info).unwrap_or_default();
             let pooled = p
                 .pool_compounds()
-                .filter(|k| p.compound_files(k).contains(&media.as_str()));
+                .filter(|k| p.compound_files(*k).contains(&media.as_str()));
             let users = p.clips_using(media).map(|c| json!(c.id));
             let timelines = p.timelines_using(media).map(|t| json!(t.id));
             v["used_by"] = json!(
@@ -1550,8 +1550,8 @@ pub(crate) fn clip_json(p: &Project, c: &Clip, media: Option<&Media>, track: &st
     if let Some(t) = &c.title {
         v["title"] = json!(t);
     }
-    if let Some(k) = p.clip_compound(c) {
-        v["compound"] = json!(otio::compound_kind(p, k));
+    if let Some(k) = p.clip_played(c) {
+        v["compound"] = json!(otio::compound_kind(k));
     }
     if let Some(n) = c.angle {
         v["angle"] = json!(n);

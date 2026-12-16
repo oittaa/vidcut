@@ -9,7 +9,7 @@ use vidcut_project::model::{
     Clip, Compound, Cue, Generator, Project, SubtitleStyle, Timeline, TimelineSettings, TrackKind,
     Tracks,
 };
-use vidcut_project::nesting::{end_of, reached, synced};
+use vidcut_project::nesting::{end_of, reached};
 
 pub fn id_of(p: &Project, query: &str) -> Result<String> {
     lookup::timelines::find(p, query)
@@ -22,11 +22,8 @@ fn sheet_tracks<'a>(p: &'a Project, t: &'a Timeline) -> &'a Tracks {
     }
 }
 
-pub fn ends_kept(p: &mut Project) {
+pub fn ends_kept(p: &mut Project, was: &HashMap<String, i64>) {
     let reach = reached(p);
-    let was: HashMap<&str, i64> = (p.nested.iter())
-        .map(|k| (k.id.as_str(), k.frames))
-        .collect();
     let ends: Vec<Option<i64>> = (p.timelines.iter())
         .map(|t| {
             let end = end_of(sheet_tracks(p, t));
@@ -168,7 +165,6 @@ pub fn adopted(p: &mut Project, bin: &str) -> BTreeMap<String, String> {
         renamed(&mut k.sheet.tracks);
     }
     renamed(&mut p.draft.tracks);
-    synced(p);
     ids
 }
 

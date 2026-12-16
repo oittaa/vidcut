@@ -10,8 +10,8 @@ use vidcut_project::dirs::{absolute_elsewhere, is_drive, windows_absolute};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
     Clip, ClipFilter, ClipId, Compound, Draft, Files, ImageSequence, Kept, Keyframe, Marker, Media,
-    MediaPool, Project, Section, Settings, Sheet, Speed, Timeline, TimelineSettings, Title, Track,
-    TrackKind, TrackView, Tracks, Vca,
+    MediaPool, Played, Project, Section, Settings, Sheet, Speed, Timeline, TimelineSettings, Title,
+    Track, TrackKind, TrackView, Tracks, Vca,
 };
 use vidcut_project::otio_json::{
     EDITOR, MULTICAM, TIMELINE_CLIP, VIDCUT, angle_of, clean_stack, gap, is_multicam, range, rt,
@@ -371,10 +371,10 @@ fn collect_clip_fonts<'a>(
     if let Some(pic) = &c.picture {
         collect_picture_fonts(pic, out);
     }
-    if let Some(k) = p.clip_compound(c)
-        && seen.insert(k.id.as_str())
+    if let Some(k) = p.clip_played(c)
+        && seen.insert(k.id())
     {
-        for child in clips_for(files, p.compound_tracks(k)) {
+        for child in clips_for(files, k.contents().tracks) {
             collect_clip_fonts(p, child, files, out, seen);
         }
     }
@@ -828,8 +828,8 @@ fn part(p: &Project, name: &str, (a, b): (i64, i64), locations: Locations) -> Re
     let compounds = p.compounds_held(clips.iter().copied());
     let pool = pool_of(p, &clips, Some((a, b)));
     let inner = (compounds.iter())
-        .filter_map(|id| p.compound(id))
-        .flat_map(|k| p.compound_tracks(k).iter().flat_map(TrackView::every_clip));
+        .filter_map(|id| p.played(id))
+        .flat_map(|k| k.contents().tracks.iter().flat_map(TrackView::every_clip));
     let open = p.timeline().filter(|_| p.compound_path.is_empty());
     let nested: Vec<&Timeline> = (p.timelines.iter())
         .filter(|t| compounds.contains(t.id.as_str()))
@@ -896,7 +896,6 @@ fn part(p: &Project, name: &str, (a, b): (i64, i64), locations: Locations) -> Re
             .filter(|k| compounds.contains(k.id.as_str()))
             .map(|k| written_compound(p, k, locations))
             .collect(),
-        nested: Default::default(),
         compound_path: Vec::new(),
         tape_marks: Default::default(),
         recent: timelines.iter().map(|t| t.id.clone()).collect(),
@@ -1144,7 +1143,7 @@ fn stack_for(
     drawn: &dyn Fn(&Title) -> titles::Drawn,
     stacks: &mut HashMap<String, Value>,
 ) -> Result<Value> {
-    let tracks = p.compound_tracks(k);
+    let tracks = k.contents().tracks;
     if tracks.is_empty()
         && k.sheet.marks.is_empty()
         && let Some(kept) = &k.kept_otio
@@ -1166,7 +1165,7 @@ fn stack_for(
         .filter(|other| other.id != k.id)
         .cloned()
         .collect();
-    inner.nested = p.nested.clone();
+    inner.timelines = p.timelines.clone();
     let mut stack = if !tracks.is_empty() && frames > 0 {
         tracks_of(
             &inner,
@@ -1194,7 +1193,8 @@ fn stack_for(
         .unwrap_or_default();
     meta.remove(VIDCUT);
     stack["metadata"] = Value::Object(meta);
-    stack["metadata"][EDITOR]["Sequence Type"] = json!(compound_kind(p, k));
+    let kind = compound_kind(p.played(&k.id).unwrap_or(Played::Compound(k)));
+    stack["metadata"][EDITOR]["Sequence Type"] = json!(kind);
     stack["metadata"][EDITOR]["Sequence Fps"] = json!(k.sheet.fps.as_f64());
     if let Some(o) = stack.as_object_mut() {
         for key in ["source_range", "effects", "markers"] {
@@ -1265,10 +1265,12 @@ fn ties(p: &Project, a: i64, b: i64) -> HashMap<ClipId, i64> {
         .collect()
 }
 
-pub fn compound_kind(p: &Project, k: &Compound) -> String {
+pub fn compound_kind(k: Played<'_>) -> String {
+    let Played::Compound(k) = k else {
+        return TIMELINE_CLIP.to_string();
+    };
     match &k.kept_otio {
         _ if k.multicam => MULTICAM,
-        _ if p.nested.iter().any(|n| n.id == k.id) => TIMELINE_CLIP,
         Some(kept) => kept["metadata"][EDITOR]["Sequence Type"]
             .as_str()
             .filter(|n| !n.is_empty())

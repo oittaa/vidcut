@@ -6,7 +6,7 @@ use vidcut_commands::{ColorCommand, PictureCommand, Request};
 use vidcut_edit::ops::{self};
 use vidcut_plan::render::RenderPlan;
 use vidcut_project::error::{Error, Result};
-use vidcut_project::model::{ClipId, Project};
+use vidcut_project::model::{ClipId, Played, Project};
 
 use super::looks::{solo_plan, track_start};
 use super::resolve::{resolve, resolve_clip, target_of, time_or_playhead};
@@ -196,17 +196,17 @@ pub(super) fn media_seen(m: &vidcut_project::model::Media) -> vidcut_project::mo
 }
 
 pub(super) fn compounds_seen(p: &Project, c: &vidcut_project::model::Clip) -> Value {
-    let mut found: Vec<&vidcut_project::model::Compound> = Vec::new();
+    let mut found: Vec<Played<'_>> = Vec::new();
     let mut media: Vec<vidcut_project::model::Media> = Vec::new();
     let mut groups: Vec<&vidcut_project::model::ColorGroup> = Vec::new();
-    let mut next: Vec<&vidcut_project::model::Compound> = p.clip_compound(c).into_iter().collect();
+    let mut next: Vec<Played<'_>> = p.clip_played(c).into_iter().collect();
     while let Some(k) = next.pop() {
-        if found.iter().any(|f| f.id == k.id) {
+        if found.iter().any(|f| f.id() == k.id()) {
             continue;
         }
         found.push(k);
-        for x in p.compound_tracks(k).every_clip() {
-            next.extend(p.clip_compound(x));
+        for x in k.contents().tracks.every_clip() {
+            next.extend(p.clip_played(x));
             if let Some(m) = p
                 .media(&x.media)
                 .filter(|m| !media.iter().any(|v| v.id == m.id))
@@ -222,11 +222,11 @@ pub(super) fn compounds_seen(p: &Project, c: &vidcut_project::model::Clip) -> Va
     }
     let tracks: Vec<Value> = (found.iter())
         .map(|k| {
-            let mut tracks = p.compound_tracks(k).to_vec();
+            let mut tracks = k.contents().tracks.to_vec();
             for c in tracks.iter_mut().flat_map(|t| &mut t.clips) {
                 c.versions = None;
             }
-            json!([k.sheet.fps, tracks])
+            json!([k.sheet().fps, tracks])
         })
         .collect();
     let groups: Vec<Value> = (groups.iter())
@@ -963,10 +963,10 @@ pub(super) fn played_compounds(p: &Project) -> Vec<String> {
     let mut sheets: Vec<&vidcut_project::model::Tracks> = vec![p.tracks()];
     while let Some(tracks) = sheets.pop() {
         let clips = tracks.every_clip().filter(|c| c.enabled);
-        for k in clips.filter_map(|c| p.clip_compound(c)) {
-            if !found.contains(&k.id) {
-                found.push(k.id.clone());
-                sheets.push(p.compound_tracks(k));
+        for k in clips.filter_map(|c| p.clip_played(c)) {
+            if !found.iter().any(|f| f == k.id()) {
+                found.push(k.id().to_string());
+                sheets.push(k.contents().tracks);
             }
         }
     }

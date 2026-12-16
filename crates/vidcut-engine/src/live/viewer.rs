@@ -12,7 +12,7 @@ use vidcut_core::editor::{
 use vidcut_edit::ops::match_frame;
 use vidcut_plan::render;
 use vidcut_project::image::Image;
-use vidcut_project::model::{ClipId, Generator, GeneratorKind, Marks};
+use vidcut_project::model::{ClipId, Generator, GeneratorKind, Marks, Played};
 use vidcut_project::threads::Work;
 use vidcut_project::time::{DurationSpec, Rational, TimeContext, TimeSpec, format_timecode};
 use vidcut_project::{Error, Result};
@@ -402,9 +402,9 @@ impl Live {
         let (lo, hi) = c.shown();
         let (head, tail) = if let Some(tid) = t.timeline.as_deref() {
             let k = p
-                .compound(tid)
+                .played(tid)
                 .ok_or_else(|| Error::not_found(format!("no timeline {tid}")))?;
-            let to = |x: i64| vidcut_project::time::rescale(x, p.fps(), k.sheet.fps);
+            let to = |x: i64| vidcut_project::time::rescale(x, p.fps(), k.sheet().fps);
             let whole = Marks {
                 mark_in: Some(to(lo)),
                 mark_out: Some(to(hi)),
@@ -417,7 +417,7 @@ impl Live {
                 )));
             }
             let first_at = |f: i64| {
-                let b = vidcut_project::time::rescale(f, k.sheet.fps, p.fps());
+                let b = vidcut_project::time::rescale(f, k.sheet().fps, p.fps());
                 (b - 2..=b + 2).find(|&x| to(x) >= f).unwrap_or(b)
             };
             (
@@ -819,11 +819,12 @@ impl Live {
             .filter(|cid| vidcut_project::nesting::is_nested(p, cid))
         {
             let k = p
-                .compound(tid)
+                .played(tid)
                 .ok_or_else(|| Error::invalid(format!("{id} plays no file")))?;
             let marks = nested_timeline_marks(p, c, k);
             let mark_in = marks.mark_in.unwrap_or(0);
-            let lined = vidcut_project::time::rescale(c.source_at(playhead), p.fps(), k.sheet.fps);
+            let lined =
+                vidcut_project::time::rescale(c.source_at(playhead), p.fps(), k.sheet().fps);
             let position = match at {
                 Some(t) => {
                     let base = vidcut_core::editor::timeline_context(p, tid, Some(lined))
@@ -835,7 +836,7 @@ impl Live {
                     };
                     context.resolve_from(t, lined)?
                 }
-                None if lined < 0 || lined >= k.frames.max(1) => mark_in,
+                None if lined < 0 || lined >= k.frames(p).max(1) => mark_in,
                 None => lined,
             };
             let tid = tid.to_string();
@@ -1036,10 +1037,11 @@ impl Live {
                 self.source_compound
                     .as_deref()
                     .and_then(|k| p.pooled_compound(k))
+                    .map(Played::Compound)
                     .or_else(|| {
                         self.source_loaded_timeline
                             .as_deref()
-                            .and_then(|t| p.compound(t))
+                            .and_then(|t| p.played(t))
                     })
             })
             .flatten();
@@ -1050,19 +1052,17 @@ impl Live {
         self.show_match(source)
     }
 
-    fn open_source_compound<'a>(
-        &self,
-        p: &'a Project,
-    ) -> Option<&'a vidcut_project::model::Compound> {
+    fn open_source_compound<'a>(&self, p: &'a Project) -> Option<Played<'a>> {
         self.open_compound()
             .and_then(|k| p.pooled_compound(k))
+            .map(Played::Compound)
             .or_else(|| {
                 self.open_source_timeline()
                     .or_else(|| {
                         self.open_timeline_clip()
                             .and_then(|t| t.timeline.as_deref())
                     })
-                    .and_then(|t| p.compound(t))
+                    .and_then(|t| p.played(t))
             })
     }
 
@@ -1080,7 +1080,7 @@ impl Live {
         let open = self.project.as_ref().ok_or_else(no_project)?;
         let p = open.project();
         let held = match (&source.compound, &source.timeline) {
-            (Some(k), _) => p.pooled_compound(k).map(|k| p.compound_contents(k).marks),
+            (Some(k), _) => p.pooled_compound(k).map(|k| k.contents().marks),
             (None, Some(t)) => p
                 .timeline_contents()
                 .find(|(tl, _)| tl.id == *t)
@@ -1735,8 +1735,8 @@ impl Live {
             }
             Some(SourceContent::Compound(k)) => {
                 source["compound"] = json!(k);
-                if let (Some(c), Some(p)) = (shown_compound, p) {
-                    source["marks"] = json!(p.compound_contents(c).marks);
+                if let Some(c) = shown_compound {
+                    source["marks"] = json!(c.contents().marks);
                 }
                 source["source_frame"] = json!(position);
                 None

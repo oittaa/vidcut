@@ -1637,7 +1637,7 @@ fn compound_preview(
     let has_video = !audio_only
         && ctx
             .project
-            .compound(compound)
+            .played(compound)
             .is_some_and(|k| k.has_picture() || !k.has_sound());
     let mut source = compound_source(compound, nested);
     if video_only {
@@ -1673,7 +1673,7 @@ fn picture_and_sound(p: &Project, source: &Value) -> bool {
             .media(m)
             .is_some_and(|m| m.info.video.is_some() && !m.info.audio.is_empty()),
         (None, Some(k)) => p
-            .compound(k)
+            .played(k)
             .is_some_and(|k| k.has_picture() && k.has_sound()),
         _ => false,
     }

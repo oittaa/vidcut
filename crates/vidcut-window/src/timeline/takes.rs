@@ -25,7 +25,9 @@ pub(super) struct TakePanel {
 
 fn label(p: &Project, s: &TakeSource) -> String {
     match &s.compound {
-        Some(k) => p.compound(k).map_or_else(|| k.clone(), |k| k.name.clone()),
+        Some(k) => p
+            .played(k)
+            .map_or_else(|| k.clone(), |k| k.name().to_string()),
         None => p
             .media(&s.media)
             .map_or_else(|| s.media.clone(), |m| m.name.clone()),

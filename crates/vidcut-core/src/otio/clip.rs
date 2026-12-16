@@ -106,7 +106,8 @@ impl Items<'_> {
         if m.is_none() && !c.is_block() {
             return Err(Error::internal(format!("no media {}", c.media)));
         }
-        let k = p.clip_compound(c);
+        let k = p.clip_played(c).map(|k| k.as_compound(p));
+        let k = k.as_deref();
         let skipped = m.map_or(0.0, |m| m.skipped_at(fps));
         let timecode = match m {
             Some(m) if !m.is_still() && m.sequence.is_none() => start_tc(m, fps),

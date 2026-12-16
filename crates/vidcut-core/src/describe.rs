@@ -46,7 +46,7 @@ pub(crate) fn describe_at(
             let k = d.pooled_compound();
             d.marks_set(
                 format!("Source marks of {}", d.source_name()),
-                k.zip(project).map(|(k, p)| p.compound_contents(k).marks),
+                k.map(|k| k.contents().marks),
                 None,
             )
         }

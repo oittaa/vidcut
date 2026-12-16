@@ -2348,7 +2348,7 @@ fn mark_clip_and_match_frame_on_nested_timelines() {
     assert_eq!(leaf.timeline, None);
     assert_eq!(leaf.frame, 22);
 
-    let k2 = f.editor.project().compound(&t2).unwrap();
+    let k2 = f.editor.project().played(&t2).unwrap();
     assert_eq!(
         vidcut_edit::ops::match_frame::compound_on_timeline(f.editor.project(), k2, 12, 0).unwrap(),
         7

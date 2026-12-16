@@ -732,13 +732,13 @@ impl AudioPiece {
 }
 
 fn project_inside(p: &Project, t: TrackView<'_>, c: &Clip) -> Result<Option<Project>> {
-    let Some(k) = p.clip_compound(c) else {
+    let Some(k) = p.clip_played(c) else {
         return Ok(None);
     };
     let mut inner = p.clone();
-    if !vidcut_project::nesting::is_nested(p, &k.id) {
+    if !vidcut_project::nesting::is_nested(p, k.id()) {
         let mut tracks = vidcut_project::nesting::played_tracks(k, c, TrackKind::Audio);
-        for ti in (0..tracks.len()).filter(|_| k.multicam) {
+        for ti in (0..tracks.len()).filter(|_| k.multicam()) {
             tracks.head_mut(ti).format = t.format;
             if !c.sound_channels.is_empty() {
                 tracks
@@ -748,25 +748,24 @@ fn project_inside(p: &Project, t: TrackView<'_>, c: &Clip) -> Result<Option<Proj
             }
         }
         inner.compound_path = vec![OpenCompound {
-            compound: k.id.clone(),
+            compound: k.id().to_string(),
             target: CompoundTarget::Pooled {
-                compound: k.id.clone(),
+                compound: k.id().to_string(),
             },
         }];
         *inner.tracks_mut() = tracks;
         return Ok(Some(inner));
     }
     inner.compound_path.clear();
-    if inner.place_timeline() == Some(k.id.as_str()) {
+    if inner.place_timeline() == Some(k.id()) {
         return Ok(None);
     }
     let timelines: HashSet<String> = inner.timelines.iter().map(|t| t.id.clone()).collect();
     inner.compounds.retain(|k| !timelines.contains(&k.id));
-    inner.open_timeline(&k.id)?;
+    inner.open_timeline(k.id())?;
     if let Some(t) = inner.timeline_mut() {
         t.monitor = None;
     }
-    vidcut_project::nesting::synced(&mut inner);
     Ok(Some(inner))
 }
 
@@ -987,7 +986,7 @@ fn clip_sound<'a>(
         (Cow::Borrowed(_), _) => i64::MAX,
         (Cow::Owned(h), Some(m)) => h.start + p.media_limit(m) - h.source_in,
         (Cow::Owned(h), None) => {
-            let frames = p.clip_compound(c).map_or(0, |k| p.compound_frames(k));
+            let frames = p.clip_played(c).map_or(0, |k| p.compound_frames(k));
             h.start + frames - h.source_in
         }
     };

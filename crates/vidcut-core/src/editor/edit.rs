@@ -87,10 +87,10 @@ pub(super) fn batch(
             if cmd.method().starts_with("grade.version.") {
                 ops::grade_versions::stores_filled(p);
             }
+            let was = vidcut_project::nesting::lengths(p);
             let r = mutate(p, pg, cmd, env, playhead, pass == Pass::DryRun)
                 .and_then(|v| need_timeline(p).map(|()| v));
-            ops::nested::ends_kept(p);
-            vidcut_project::nesting::synced(p);
+            ops::nested::ends_kept(p, &was);
             r
         } else {
             let dry_run = pass != Pass::Edit;

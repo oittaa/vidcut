@@ -11,6 +11,30 @@ shift || true
 
 step() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
 
+# Fails with WHAT when STRUCT in FILE has a field whose name matches NAMES
+# and, if TYPE is given, whose type starts with TYPE.
+no_field() { # WHAT FILE STRUCT NAMES [TYPE]
+  local found
+  found=$(awk -v s="$3" -v names="$4" -v ty="${5:-}" '
+    $0 ~ ("^pub struct " s " \\{") { t = 1; seen = 1; next }
+    t && /^\}/ { t = 0 }
+    t && match($0, "^ *(pub(\\([a-z]+\\))? )?(" names "): *") {
+      field = substr($0, 1, RLENGTH)
+      sub(/^ *(pub(\([a-z]+\))? )?/, "", field)
+      sub(/: *$/, "", field)
+      if (ty == "" || substr($0, RLENGTH + 1) ~ ("^" ty)) {
+        printf "%s:%d: %s has a field %s\n", FILENAME, FNR, s, field
+      }
+    }
+    END { if (!seen) printf "%s: no struct %s\n", FILENAME, s }
+  ' "$2")
+  if [[ -n "$found" ]]; then
+    echo "$1:" >&2
+    printf '%s\n' "$found" | sed 's/^/  /' >&2
+    exit 1
+  fi
+}
+
 # --quiet hides "Compiling …" until the command exits. Locally that keeps the
 # pre-commit hook short. GitHub Actions sets CI=true; there the log is the
 # only progress, so print Cargo's normal status lines.
@@ -284,60 +308,30 @@ clip_id_err=$(
     t && /^ *id / && !/^ *id INTEGER / { printf "%s:%d: the id column of clips is not INTEGER\n", FILENAME, FNR }
     END { if (!seen) printf "%s: no clips table\n", FILENAME }
   ' crates/vidcut-core/src/store.rs
-  awk '
-    /^pub struct Clip \{/ { t = 1; seen = 1; next }
-    t && /^\}/ { t = 0 }
-    t && /^ *pub id: *(std::string::)?String/ { printf "%s:%d: the id of Clip is a String\n", FILENAME, FNR }
-    END { if (!seen) printf "%s: no struct Clip\n", FILENAME }
-  ' crates/vidcut-project/src/model/clip.rs
 )
 if [[ -n "$clip_id_err" ]]; then
   echo "clip ids that are not numbers:" >&2
   printf '%s\n' "$clip_id_err" | sed 's/^/  /' >&2
   exit 1
 fi
+no_field "clip ids that are not numbers" crates/vidcut-project/src/model/clip.rs Clip id '(std::string::)?String'
 
 step "the open timeline stays in its place"
 # Tracks are not moved out of a timeline or a compound clip when it opens.
-place_err=$(
-  LC_ALL=C xargs grep -nE '(fn |\.)check_(in|out)\(' < "$tmp_check/rs_files" || true
-  awk '
-    /^pub struct Project \{/ { t = 1; seen = 1; next }
-    t && /^\}/ { t = 0 }
-    t && /^ *(pub(\([a-z]+\))? )?tracks:/ { printf "%s:%d: Project has a field tracks\n", FILENAME, FNR }
-    END { if (!seen) printf "%s: no struct Project\n", FILENAME }
-  ' crates/vidcut-project/src/model/project.rs
-)
+# A clip that plays a timeline reads it there, not from a copy.
+place_err=$(LC_ALL=C xargs grep -nE '(fn |\.)check_(in|out)\(' < "$tmp_check/rs_files" || true)
 if [[ -n "$place_err" ]]; then
   echo "tracks that move when a timeline opens:" >&2
   printf '%s\n' "$place_err" | sed 's/^/  /' >&2
   exit 1
 fi
+no_field "tracks kept outside their timeline" crates/vidcut-project/src/model/project.rs Project 'tracks|nested'
 
 step "timelines and compound clips share one sheet"
 # Their tracks, marks, markers, frame rate and start timecode are in Sheet.
-sheet_err=$(
-  awk '
-    FNR == 1 { t = 0 }
-    /^pub struct (Timeline|Compound) \{/ { t = 1; name = $3; seen[name] = 1; next }
-    t && /^\}/ { t = 0 }
-    t && /^ *(pub(\([a-z]+\))? )?(tracks|marks|markers|fps|drop_frame|start_tc):/ {
-      field = $0
-      sub(/^ *(pub(\([a-z]+\))? )?/, "", field)
-      sub(/:.*/, "", field)
-      printf "%s:%d: %s has a field %s\n", FILENAME, FNR, name, field
-    }
-    END {
-      if (!seen["Timeline"]) print "no struct Timeline"
-      if (!seen["Compound"]) print "no struct Compound"
-    }
-  ' crates/vidcut-project/src/model/project.rs crates/vidcut-project/src/model/track.rs
-)
-if [[ -n "$sheet_err" ]]; then
-  echo "fields that belong in Sheet:" >&2
-  printf '%s\n' "$sheet_err" | sed 's/^/  /' >&2
-  exit 1
-fi
+sheet_fields='tracks|marks|markers|fps|drop_frame|start_tc'
+no_field "fields that belong in Sheet" crates/vidcut-project/src/model/project.rs Timeline "$sheet_fields"
+no_field "fields that belong in Sheet" crates/vidcut-project/src/model/track.rs Compound "$sheet_fields"
 
 step "thread spawn and vidcut- naming"
 thread_err=$(

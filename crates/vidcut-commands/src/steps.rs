@@ -775,8 +775,8 @@ fn sheets_of(p: &Project) -> Vec<(String, Contents<'_>)> {
     for (i, oc) in p.compound_path.iter().enumerate() {
         let sheet = if i + 1 == depth {
             p.contents()
-        } else if let Some(k) = p.compound(&oc.compound) {
-            p.compound_contents(k)
+        } else if let Some(k) = p.played(&oc.compound) {
+            k.contents()
         } else {
             continue;
         };

@@ -114,7 +114,7 @@ fn fits(p: &Project, c: &Clip, s: &TakeSource) -> Result<bool> {
         (_, true) => (true, false),
         (Some(cid), false) => {
             let k = p
-                .compound(cid)
+                .played(cid)
                 .ok_or_else(|| Error::not_found(format!("no compound clip or timeline {cid}")))?;
             (
                 k.has_picture(),
@@ -134,7 +134,7 @@ fn fits(p: &Project, c: &Clip, s: &TakeSource) -> Result<bool> {
         }
     };
     let name = || match &s.compound {
-        Some(cid) => p.compound(cid).map_or(cid.clone(), |k| k.name.clone()),
+        Some(cid) => p.played(cid).map_or(cid.clone(), |k| k.name().to_string()),
         None => p
             .media(&s.media)
             .map_or(s.media.clone(), |m| m.name.clone()),
@@ -193,8 +193,8 @@ pub fn add(p: &mut Project, id: ClipId, src: &Source) -> Result<usize> {
     let (ti, ci, mut takes) = selector(p, id)?;
     let (a, b) = src.range;
     let multicam = (src.compound.as_deref())
-        .and_then(|cid| p.compound(cid))
-        .is_some_and(|k| k.multicam);
+        .and_then(|cid| p.played(cid))
+        .is_some_and(|k| k.multicam());
     let new = TakeSource {
         media: src.media.clone(),
         compound: src.compound.clone(),

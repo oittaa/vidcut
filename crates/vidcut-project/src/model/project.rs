@@ -24,7 +24,6 @@ pub struct Project {
     pub media: MediaPool,
     pub draft: Draft,
     pub compounds: SharedVec<Compound>,
-    pub nested: SharedVec<Compound>,
     pub compound_path: Vec<OpenCompound>,
     pub tape_marks: TapeMarks,
     pub timelines: SharedVec<Timeline>,
@@ -209,14 +208,13 @@ impl Serialize for Project {
 
 impl From<ProjectFile> for Project {
     fn from(f: ProjectFile) -> Self {
-        let mut p = Self {
+        Self {
             rev: f.rev,
             edited: f.edited,
             settings: f.settings,
             media: f.media,
             draft: Draft::default(),
             compounds: f.compounds.into(),
-            nested: SharedVec::new(),
             compound_path: f.compound_path,
             tape_marks: f.tape_marks,
             timelines: f.timelines.into(),
@@ -231,9 +229,7 @@ impl From<ProjectFile> for Project {
             albums: f.albums.into(),
             color_groups: f.color_groups.into(),
             memories: f.memories.into(),
-        };
-        crate::nesting::synced(&mut p);
-        p
+        }
     }
 }
 
@@ -1204,7 +1200,6 @@ impl Project {
         self.media.bytes_apart(&was.media)
             + self.draft.tracks.bytes_apart(&was.draft.tracks)
             + self.compounds.bytes_apart_in(&was.compounds, compound)
-            + self.nested.bytes_apart_in(&was.nested, compound)
             + self.draft.markers.bytes_apart(&was.draft.markers)
             + (self.draft.subtitles).bytes_apart_in(&was.draft.subtitles, subtitles)
             + self.timelines.bytes_apart_in(&was.timelines, timeline)
@@ -1357,9 +1352,12 @@ impl Project {
     }
 
     pub fn compound(&self, id: &str) -> Option<&Compound> {
-        (self.compounds.iter())
-            .chain(self.nested.iter())
-            .find(|k| k.id == id)
+        self.compounds.iter().find(|k| k.id == id)
+    }
+
+    pub fn played(&self, id: &str) -> Option<Played<'_>> {
+        let timeline = || self.find_timeline(id).map(Played::Timeline);
+        self.compound(id).map(Played::Compound).or_else(timeline)
     }
 
     pub fn compound_mut(&mut self, id: &str) -> Option<&mut Compound> {
@@ -1374,12 +1372,17 @@ impl Project {
         self.pool_compounds().find(|k| k.id == id)
     }
 
-    pub fn source_compound(&self, id: &str) -> Option<&Compound> {
-        self.compound(id).filter(|k| !k.removed)
+    pub fn source_compound(&self, id: &str) -> Option<Played<'_>> {
+        self.played(id)
+            .filter(|k| k.compound().is_none_or(|k| !k.removed))
     }
 
     pub fn clip_compound(&self, c: &Clip) -> Option<&Compound> {
         c.compound.as_deref().and_then(|id| self.compound(id))
+    }
+
+    pub fn clip_played(&self, c: &Clip) -> Option<Played<'_>> {
+        c.compound.as_deref().and_then(|id| self.played(id))
     }
 
     pub fn clip_name(&self, c: &Clip) -> Option<String> {
@@ -1387,54 +1390,39 @@ impl Project {
             .clone()
             .filter(|n| !n.is_empty())
             .or_else(|| c.adjustment.then(|| Clip::ADJUSTMENT_CLIP.to_string()))
-            .or_else(|| self.clip_compound(c).map(|k| self.compound_clip_name(k, c)))
+            .or_else(|| self.clip_played(c).map(|k| self.compound_clip_name(k, c)))
             .or_else(|| self.media(&c.media).map(|m| m.name.clone()))
     }
 
-    fn compound_clip_name(&self, k: &Compound, c: &Clip) -> String {
-        if k.multicam
+    fn compound_clip_name(&self, k: Played<'_>, c: &Clip) -> String {
+        if k.multicam()
             && !c.video
             && matches!(
-                k.multicam_audio,
+                k.multicam_audio(),
                 MulticamAudio::Adaptive | MulticamAudio::All
             )
         {
-            return k.name.clone();
+            return k.name().to_string();
         }
-        let angle = self
-            .compound_tracks(k)
+        let angle = k
+            .contents()
+            .tracks
             .iter()
             .find(|t| crate::nesting::plays_track(k, c, *t) && c.angle.is_some())
             .map(|t| t.name.clone().unwrap_or_else(|| t.id.clone()));
-        match angle.filter(|_| k.multicam) {
-            Some(angle) => format!("{} - {angle}", k.name),
-            None => k.name.clone(),
+        match angle.filter(|_| k.multicam()) {
+            Some(angle) => format!("{} - {angle}", k.name()),
+            None => k.name().to_string(),
         }
     }
 
-    pub fn compound_frames(&self, k: &Compound) -> i64 {
-        if k.sheet.fps == self.fps() {
-            k.frames
-        } else {
-            rescale(k.frames, k.sheet.fps, self.fps())
+    pub fn compound_frames<'a>(&self, k: impl Into<Played<'a>>) -> i64 {
+        let k = k.into();
+        let (frames, fps) = (k.frames(self), k.sheet().fps);
+        match fps == self.fps() {
+            true => frames,
+            false => rescale(frames, fps, self.fps()),
         }
-    }
-
-    pub fn compound_contents<'a>(&'a self, k: &'a Compound) -> Contents<'a> {
-        let id = Some(k.id.as_str());
-        match (self.place_compound() == id, self.place_timeline() == id) {
-            (true, _) => self.contents(),
-            (false, true) => Contents {
-                marks: &k.sheet.marks,
-                subtitles: &[],
-                ..self.contents()
-            },
-            (false, false) => k.contents(),
-        }
-    }
-
-    pub fn compound_tracks<'a>(&'a self, k: &'a Compound) -> &'a Tracks {
-        self.compound_contents(k).tracks
     }
 
     pub fn sheet_key(&self) -> Option<String> {
@@ -2187,7 +2175,7 @@ impl Project {
 
     pub fn source_range(&self, c: &Clip) -> Option<Range<i64>> {
         if let Some(cid) = &c.compound {
-            return self.compound(cid).map(|k| 0..self.compound_frames(k));
+            return self.played(cid).map(|k| 0..self.compound_frames(k));
         }
         if c.is_generator() {
             return None;

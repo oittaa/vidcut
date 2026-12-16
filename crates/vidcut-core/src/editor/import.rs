@@ -294,7 +294,7 @@ pub(super) fn register_imported_compound(
     let frames = ic.frames.max(need);
     let known = (ic.own.as_ref())
         .map(|k| k.id.clone())
-        .filter(|id| keep_ids && p.compound(id).is_some())
+        .filter(|id| keep_ids && p.played(id).is_some())
         .or_else(|| joined.compounds.get(&ic.sequence_id).cloned());
     if let Some(id) = known {
         if let Some(k) = p.compound_mut(&id) {
@@ -679,7 +679,6 @@ impl<'a> Joined<'a> {
                 self.filter(t);
             }
         }
-        vidcut_project::nesting::synced(p);
     }
 }
 
@@ -847,7 +846,7 @@ pub(super) fn place_imported(
         if let Some(ic) = c.compound.as_ref() {
             let hi = clip.shown().1;
             let id = register_imported_compound(p, c, ic, hi, keep_ids, joined);
-            let usual = p.compound(&id).map(|k| k.name.as_str());
+            let usual = p.played(&id).map(|k| k.name());
             if !c.named {
                 clip.name.take_if(|n| Some(n.as_str()) == usual);
             }
@@ -1082,8 +1081,8 @@ pub(super) fn unpack_compound(
                 && let Err(e) = unpack_compound(p, &child_id, env, at, depth - 1, joined, warnings)
             {
                 let label = p
-                    .compound(&child_id)
-                    .map(|ck| ck.name.clone())
+                    .played(&child_id)
+                    .map(|ck| ck.name().to_string())
                     .filter(|s| !s.is_empty())
                     .unwrap_or(child_id);
                 warnings.push(format!(
@@ -1635,7 +1634,6 @@ pub(crate) fn open_otio(
         };
         let timeline = p.new_timeline(name, String::new());
         p.add_timeline(timeline);
-        vidcut_project::nesting::synced(&mut p);
     }
     p.set_start_tc(t.start_tc);
     let mut warnings = t.warnings.clone();
@@ -1664,7 +1662,6 @@ pub(crate) fn open_otio(
     fill_contents(&mut p, &clips, env, at, &mut joined, &mut warnings);
     warnings.extend(joined.notes());
     ops::nested::adopted(&mut p, "");
-    vidcut_project::nesting::synced(&mut p);
     ops::takes::kept(&mut p, &mut warnings);
     let problems = validate::violations(&p);
     if !problems.is_empty() {
@@ -1720,7 +1717,6 @@ pub fn project_from_otio(
     if dropped > 0 {
         warnings.push(vidcut_project::transitions::dropped(dropped));
     }
-    vidcut_project::nesting::synced(&mut p);
     let problems = validate::violations(&p);
     if !problems.is_empty() {
         return Err(Error::internal(format!(

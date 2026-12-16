@@ -21,7 +21,7 @@ use vidcut_project::lookup::multicam::{SyncOpen, SyncRow};
 use vidcut_project::lookup::transition::Shape;
 use vidcut_project::masks::Size;
 use vidcut_project::model::{
-    Clip, ClipId, Compound, Ease, Effect, GeneratorKind, Grade, Media, Project, Title, TrackClip,
+    Clip, ClipId, Ease, Effect, GeneratorKind, Grade, Media, Played, Project, Title, TrackClip,
 };
 use vidcut_project::transcript::{Asked, Speech};
 use vidcut_project::{Error, Result};
@@ -94,8 +94,8 @@ impl Edits for Answers {
         })
     }
 
-    fn compound_kind(&self, p: &Project, k: &Compound) -> String {
-        vidcut_core::otio::compound_kind(p, k)
+    fn compound_kind(&self, k: Played<'_>) -> String {
+        vidcut_core::otio::compound_kind(k)
     }
 
     fn saved_layouts(&self) -> Vec<String> {

@@ -49,7 +49,7 @@ impl Detail {
     pub(super) fn of(p: &Project, c: &Clip, assets: &Assets<'_>, texts: &mut Texts) -> Self {
         use egui_phosphor::regular::{CHAT_TEXT, FILM_STRIP, SQUARES_FOUR, STACK};
         let media = assets.pool.get(c.media.as_str());
-        let compound = p.clip_compound(c);
+        let compound = p.clip_played(c);
         let generator = || {
             let generator = c.generator.as_ref();
             generator.map(|g| vidcut_project::generators::name(g).to_string())
@@ -57,7 +57,7 @@ impl Detail {
         let name = (p.clip_name(c))
             .or_else(|| c.title.as_ref().map(Title::label))
             .or_else(generator)
-            .or_else(|| compound.map(|k| bridge::ask().compound_kind(p, k)));
+            .or_else(|| compound.map(|k| bridge::ask().compound_kind(k)));
         let nested = |id: &str| vidcut_project::nesting::is_nested(p, id);
         let badges = [
             (c.takes.is_some(), STACK),
@@ -67,7 +67,7 @@ impl Detail {
             ),
             (c.compound.as_deref().is_some_and(nested), FILM_STRIP),
             (
-                c.angle.is_some() && compound.is_some_and(|k| k.multicam),
+                c.angle.is_some() && compound.is_some_and(|k| k.multicam()),
                 SQUARES_FOUR,
             ),
         ];

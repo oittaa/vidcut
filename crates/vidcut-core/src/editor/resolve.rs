@@ -10,7 +10,7 @@ use vidcut_commands::{
 use vidcut_edit::ops::{self, Source};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
-    ClipId, Compound, Copied, Generator, KeyHolder, Marks, Media, Project, TrackKind,
+    ClipId, Compound, Copied, Generator, KeyHolder, Marks, Media, Played, Project, TrackKind,
 };
 use vidcut_project::speech::{FindSpeech, HearFrom, SpeechModel};
 use vidcut_project::time::{DurationSpec, Rational, TimeContext, TimeSpec};
@@ -641,14 +641,19 @@ pub fn media_context(p: &Project, media: &Media, playhead: Option<i64>) -> TimeC
     }
 }
 
-pub fn compound_context(p: &Project, k: &Compound, playhead: Option<i64>) -> TimeContext {
+pub fn compound_context<'a>(
+    p: &Project,
+    k: impl Into<Played<'a>>,
+    playhead: Option<i64>,
+) -> TimeContext {
+    let k = k.into();
     TimeContext {
-        fps: k.sheet.fps,
-        drop_frame: k.sheet.counts_drop_frame(),
+        fps: k.sheet().fps,
+        drop_frame: k.sheet().counts_drop_frame(),
         ..source_context(
             p,
             vidcut_project::nesting::length(p, k),
-            p.compound_contents(k).marks,
+            k.contents().marks,
             playhead,
         )
     }
@@ -730,8 +735,8 @@ pub(super) fn source_parts(p: &Project, s: &Source) -> (bool, usize) {
     if s.generator.is_some() || s.adjustment {
         return (true, 0);
     }
-    if let Some(k) = s.compound.as_deref().and_then(|id| p.compound(id)) {
-        let audio = match k.multicam {
+    if let Some(k) = s.compound.as_deref().and_then(|id| p.played(id)) {
+        let audio = match k.multicam() {
             true => vidcut_edit::multicam::audio_layout(p, k).len(),
             false => usize::from(k.has_sound()),
         };
@@ -1193,20 +1198,20 @@ pub(super) fn compound_source(p: &Project, params: &SourceParams, query: &str) -
     let id = ops::compound::pooled_id(p, query)?;
     ops::compound::placeable(p, &id)?;
     let k = p.pooled_compound(&id).expect("placeable finds it");
-    block_source(p, params, k, lookup::compound::marked(p, k))
+    block_source(p, params, k.into(), lookup::compound::marked(p, k))
 }
 
 pub(super) fn nested_source(p: &Project, params: &SourceParams, query: &str) -> Result<Source> {
     let id = ops::nested::id_of(p, query)?;
     lookup::nested::placeable(p, &id)?;
-    let k = p.compound(&id).expect("placeable finds it");
-    block_source(p, params, k, lookup::nested::span(p, k))
+    let k = p.played(&id).expect("placeable finds it");
+    block_source(p, params, k, lookup::nested::span(k))
 }
 
 pub(super) fn block_source(
     p: &Project,
     params: &SourceParams,
-    k: &Compound,
+    k: Played<'_>,
     marked: (i64, i64),
 ) -> Result<Source> {
     let given = [
@@ -1221,13 +1226,13 @@ pub(super) fn block_source(
             "give one of media, generator, compound, timeline or adjustment",
         ));
     }
-    let id = k.id.clone();
+    let id = k.id().to_string();
     let (a, b) = match &params.range {
         None => match marked {
             (a, b) if a >= b => {
                 return Err(Error::invalid(format!(
                     "the In of {} is past its end",
-                    k.name
+                    k.name()
                 )));
             }
             ab => ab,
@@ -1253,12 +1258,15 @@ pub(super) fn block_source(
 
 pub(super) fn inner_tracks(
     p: &Project,
-    k: &Compound,
+    k: Played<'_>,
     asked: &BTreeMap<String, Option<String>>,
 ) -> Result<BTreeMap<String, Option<String>>> {
     for (inner, to) in asked {
-        let Some(t) = p.compound_tracks(k).iter().find(|t| &t.id == inner) else {
-            return Err(Error::not_found(format!("{} has no track {inner}", k.name)));
+        let Some(t) = k.contents().tracks.iter().find(|t| &t.id == inner) else {
+            return Err(Error::not_found(format!(
+                "{} has no track {inner}",
+                k.name()
+            )));
         };
         let Some(to) = to else {
             continue;

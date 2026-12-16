@@ -383,12 +383,12 @@ fn compound_clip(p: &mut Project, src: &Source, cid: &str) -> Result<Clip> {
     if !video && (src.video_only || !k.has_sound()) {
         return Err(Error::invalid(format!(
             "{} has no {}",
-            k.name,
+            k.name(),
             if src.audio_only { "audio" } else { "video" }
         )));
     }
     let frames = p.compound_frames(k);
-    let multicam = k.multicam;
+    let multicam = k.multicam();
     let layout = (multicam && !video).then(|| crate::multicam::audio_layout(p, k));
     let lead = layout
         .as_ref()
@@ -397,7 +397,7 @@ fn compound_clip(p: &mut Project, src: &Source, cid: &str) -> Result<Clip> {
     if a < 0 || b > frames || a >= b {
         return Err(Error::invalid(format!(
             "source range {a}..{b} is outside {} (0..{frames} frames)",
-            k.name
+            k.name()
         )));
     }
     let mut c = block_clip(p.alloc_clip_id(), (0, b - a), None, None, false);
@@ -438,12 +438,12 @@ fn home(p: &mut Project, clips: &mut [Clip], src: &Source) -> Result<usize> {
                     p.tracks().at(ti).id
                 )));
             }
-            let (what, sound) = match p.clip_compound(clip) {
-                Some(k) if k.multicam => (
-                    k.name.clone(),
+            let (what, sound) = match p.clip_played(clip) {
+                Some(k) if k.multicam() => (
+                    k.name().to_string(),
                     !crate::multicam::audio_layout(p, k).is_empty(),
                 ),
-                Some(k) => (k.name.clone(), k.has_sound()),
+                Some(k) => (k.name().to_string(), k.has_sound()),
                 None => (
                     clip.media.clone(),
                     !src.video_only
@@ -458,7 +458,7 @@ fn home(p: &mut Project, clips: &mut [Clip], src: &Source) -> Result<usize> {
                 )));
             }
             clip.video = false;
-            if let Some(k) = p.clip_compound(clip).cloned() {
+            if let Some(k) = p.clip_played(clip).map(|k| k.owned(p)) {
                 clip.audio = Some(ClipAudio::of(0));
                 if k.multicam {
                     let layout = crate::multicam::audio_layout(p, &k);
@@ -564,7 +564,7 @@ fn new_sound_track(p: &mut Project, c: &Clip) -> usize {
 }
 
 pub(crate) fn sound_format(p: &Project, c: &Clip) -> TrackFormat {
-    if let Some(k) = p.clip_compound(c).filter(|k| k.multicam) {
+    if let Some(k) = p.clip_played(c).filter(|k| k.multicam()) {
         let layout = crate::multicam::audio_layout(p, k);
         return layout
             .iter()

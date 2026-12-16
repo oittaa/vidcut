@@ -11,7 +11,7 @@ use vidcut_project::lookup::compound::{
 use vidcut_project::lookup::{locate, unlocked};
 use vidcut_project::model::{
     Clip, ClipAudio, ClipId, Clips, Compound, CompoundTarget, ElasticWave, MarkPart, Marker, Marks,
-    OpenCompound, Project, Settings, Sheet, Track, TrackClip, TrackKind, TrackView, Tracks,
+    OpenCompound, Played, Project, Settings, Sheet, Track, TrackClip, TrackKind, TrackView, Tracks,
     block_clip,
 };
 use vidcut_project::nesting::{end_of, kept, length, plays_track};
@@ -269,7 +269,7 @@ pub fn set_marks(
         .ok_or_else(|| Error::not_found(format!("no compound clip {id}")))?;
     let open = p.place_compound() == Some(id);
     let frames = length(p, k);
-    let held = p.compound_contents(k).marks;
+    let held = k.contents().marks;
     let marks = super::merged_marks(held, part, mark_in, mark_out, frames, &k.name)?;
     match open {
         true => *p.marks_mut() = marks.clone(),
@@ -700,7 +700,7 @@ fn spread(
     inner_tracks: &BTreeMap<String, Option<String>>,
 ) -> Result<Vec<ClipId>> {
     let cid = block.compound.as_deref().expect("a compound clip");
-    let mut k = p.compound(cid).expect("compound exists").clone();
+    let mut k = p.played(cid).expect("compound exists").owned(p);
     if let Some(r) = vidcut_project::conform::Rates::new(k.sheet.fps, p.fps()) {
         for ti in 0..k.sheet.tracks.len() {
             vidcut_project::conform::track(p, k.sheet.tracks.track_mut(ti), r);
@@ -954,8 +954,8 @@ fn check_cycle_from<'a>(
         None => {}
     }
     state.insert(cid, 1);
-    if let Some(k) = p.compound(cid) {
-        for inner in p.compound_tracks(k).compounds_held() {
+    if let Some(k) = p.played(cid) {
+        for inner in k.contents().tracks.compounds_held() {
             check_cycle_from(p, inner, state)?;
         }
     }
@@ -977,12 +977,19 @@ pub fn restore_copied(
         if remap.contains_key(&k.id) {
             continue;
         }
-        let existing = p
-            .compound(&k.id)
-            .filter(|e| e.sequence_id == k.sequence_id)
-            .or_else(|| p.compounds.iter().find(|e| e.sequence_id == k.sequence_id));
+        let same = |e: Played<'_>| match e {
+            Played::Compound(e) => e.sequence_id == k.sequence_id,
+            Played::Timeline(t) => vidcut_project::nesting::sequence_id(t) == k.sequence_id,
+        };
+        let existing = (p
+            .played(&k.id)
+            .filter(|&e| same(e))
+            .map(|e| e.id().to_string()))
+        .or_else(|| {
+            (p.compounds.iter().find(|e| e.sequence_id == k.sequence_id)).map(|e| e.id.clone())
+        });
         if let Some(e) = existing {
-            remap.insert(k.id.clone(), e.id.clone());
+            remap.insert(k.id.clone(), e);
             continue;
         }
         let new_id = p.alloc_compound_id();
@@ -1018,15 +1025,18 @@ pub fn restore_copied(
         return Ok(());
     }
     for id in &added {
-        let k = p.compound(id).expect("added above");
-        for c in k.sheet.tracks.every_clip() {
+        let k = p.played(id).expect("added above");
+        for c in k.sheet().tracks.every_clip() {
             if let Some(cid) = &c.compound {
                 let child = p
-                    .compound(cid)
+                    .played(cid)
                     .ok_or_else(|| Error::invalid(format!("{}: unknown compound {cid}", c.id)))?;
                 let (lo, hi) = c.shown();
-                let frames =
-                    vidcut_project::time::rescale(child.frames, child.sheet.fps, k.sheet.fps);
+                let frames = vidcut_project::time::rescale(
+                    child.frames(p),
+                    child.sheet().fps,
+                    k.sheet().fps,
+                );
                 if lo < 0 || hi > frames {
                     return Err(Error::invalid(format!(
                         "{}: source {lo}..{hi} outside its compound (0..{frames})",
@@ -1054,7 +1064,7 @@ pub fn breadcrumbs(p: &Project) -> Vec<Value> {
         out.push(json!({ "kind": "timeline", "id": t.id, "name": t.name }));
     }
     for (i, oc) in p.compound_path.iter().enumerate() {
-        let name = p.compound(&oc.compound).map_or("", |k| k.name.as_str());
+        let name = p.played(&oc.compound).map_or("", |k| k.name());
         let mut entry = json!({ "kind": "compound", "depth": i, "name": name });
         match &oc.target {
             CompoundTarget::Clip { clip } => entry["clip"] = json!(clip),
@@ -1272,7 +1282,7 @@ pub fn open_pooled(p: &mut Project, query: &str) -> Result<Value> {
     let id = pooled_id(p, query)?;
     let found = (
         id.clone(),
-        p.compound(&id).map(|k| k.name.clone()).unwrap_or(id),
+        p.played(&id).map(|k| k.name().to_string()).unwrap_or(id),
     );
     if p.compound_path.len() == 1
         && matches!(&p.compound_path[0].target, CompoundTarget::Pooled { compound } if compound == &found.0)
