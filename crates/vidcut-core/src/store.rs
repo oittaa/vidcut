@@ -19,8 +19,8 @@ use vidcut_project::model::{
     Album, Canvas, Clip, ClipFilter, ClipId, ColorGroup, Compound, Cue, CueId, Draft, Grade, Kept,
     Marker, Marks, Media, MediaId, MediaPool, Memory, NextIds, OpenCompound, PathSample, Project,
     RenderJob, RenderRange, Settings, SharedNode, Sheet, Speakers, Still, SubtitleStyle,
-    SubtitleTrack, SyncGroup, TapeMarks, Timeline, TimelineId, Tool, Track, TrackDynamics, TrackId,
-    TrackKind, Tracks, Transition, VoiceIsolation,
+    SubtitleTrack, SubtitleTrackId, Subtitles, SyncGroup, TapeMarks, Timeline, TimelineId, Tool,
+    Track, TrackDynamics, TrackId, TrackKind, Tracks, Transition, VoiceIsolation,
 };
 use vidcut_project::shared::SharedVec;
 
@@ -88,14 +88,14 @@ CREATE TABLE clips (
 );
 CREATE TABLE subtitles (
     tl_id INTEGER NOT NULL,
-    id TEXT NOT NULL,
+    id INTEGER NOT NULL,
     ord INTEGER NOT NULL,
     data TEXT NOT NULL,
     PRIMARY KEY (tl_id, id)
 );
 CREATE TABLE cues (
     tl_id INTEGER NOT NULL,
-    sub_id TEXT NOT NULL,
+    sub_id INTEGER NOT NULL,
     id INTEGER NOT NULL,
     ord INTEGER NOT NULL,
     start INTEGER NOT NULL,
@@ -531,7 +531,6 @@ impl<'a> TrackRow<'a> {
 
 #[derive(Serialize, Deserialize, PartialEq)]
 struct SubtitleTrackRow<'a> {
-    id: Cow<'a, str>,
     name: Cow<'a, Option<String>>,
     language: Cow<'a, Option<String>>,
     shown: bool,
@@ -543,7 +542,7 @@ struct SubtitleTrackRow<'a> {
 impl<'a> SubtitleTrackRow<'a> {
     fn of(s: &'a SubtitleTrack) -> Self {
         let SubtitleTrack {
-            id,
+            id: _,
             name,
             language,
             shown,
@@ -553,7 +552,6 @@ impl<'a> SubtitleTrackRow<'a> {
             cues: _,
         } = s;
         Self {
-            id: Cow::Borrowed(id.as_str()),
             name: Cow::Borrowed(name),
             language: Cow::Borrowed(language),
             shown: *shown,
@@ -1172,7 +1170,7 @@ fn load_project_from_conn(
         }
     }
 
-    let mut cues_by: HashMap<(TimelineId, String), Vec<Cue>> = HashMap::new();
+    let mut cues_by: HashMap<(TimelineId, SubtitleTrackId), Vec<Cue>> = HashMap::new();
     {
         let mut stmt = conn
             .prepare_cached("SELECT tl_id, sub_id, data FROM cues ORDER BY ord ASC")
@@ -1180,7 +1178,7 @@ fn load_project_from_conn(
         let mut rows = stmt.query([]).map_err(|e| sqlite_err(path, e))?;
         while let Some(r) = rows.next().map_err(|e| sqlite_err(path, e))? {
             let tl_id = TimelineId::new(r.get(0).map_err(|e| sqlite_err(path, e))?);
-            let sub_id: String = r.get(1).map_err(|e| sqlite_err(path, e))?;
+            let sub_id = SubtitleTrackId::new(r.get(1).map_err(|e| sqlite_err(path, e))?);
             let raw: String = r.get(2).map_err(|e| sqlite_err(path, e))?;
             let cue: Cue = serde_json::from_str(&raw).map_err(|e| {
                 Error::invalid(format!("{} is not a vidcut project: {e}", path.display()))
@@ -1189,23 +1187,22 @@ fn load_project_from_conn(
         }
     }
 
-    let mut subs_by: HashMap<TimelineId, Vec<SubtitleTrack>> = HashMap::new();
+    let mut subs_by: HashMap<TimelineId, Subtitles> = HashMap::new();
     {
         let mut stmt = conn
-            .prepare_cached("SELECT tl_id, data FROM subtitles ORDER BY ord ASC")
+            .prepare_cached("SELECT tl_id, id, data FROM subtitles ORDER BY ord ASC")
             .map_err(|e| sqlite_err(path, e))?;
         let mut rows = stmt.query([]).map_err(|e| sqlite_err(path, e))?;
         while let Some(r) = rows.next().map_err(|e| sqlite_err(path, e))? {
             let tl_id = TimelineId::new(r.get(0).map_err(|e| sqlite_err(path, e))?);
-            let raw: String = r.get(1).map_err(|e| sqlite_err(path, e))?;
+            let id = SubtitleTrackId::new(r.get(1).map_err(|e| sqlite_err(path, e))?);
+            let raw: String = r.get(2).map_err(|e| sqlite_err(path, e))?;
             let sr: SubtitleTrackRow = serde_json::from_str(&raw).map_err(|e| {
                 Error::invalid(format!("{} is not a vidcut project: {e}", path.display()))
             })?;
-            let cues = cues_by
-                .remove(&(tl_id, sr.id.to_string()))
-                .unwrap_or_default();
+            let cues = cues_by.remove(&(tl_id, id)).unwrap_or_default();
             subs_by.entry(tl_id).or_default().push(SubtitleTrack {
-                id: sr.id.into_owned(),
+                id,
                 name: sr.name.into_owned(),
                 language: sr.language.into_owned(),
                 shown: sr.shown,
@@ -1254,7 +1251,7 @@ fn load_project_from_conn(
                     marks: tr.marks.into_owned(),
                     markers: tr.markers.into_owned().into(),
                 },
-                subtitles: subtitles.into(),
+                subtitles,
             };
             out.push(named.read().map_err(|e| not_a_project(path, &e))?);
         }
@@ -1689,7 +1686,7 @@ fn upsert_subtitle_track(
         "INSERT OR REPLACE INTO subtitles (tl_id, id, ord, data) VALUES (?1, ?2, ?3, ?4)",
     )
     .map_err(|e| Error::internal(e.to_string()))?
-    .execute(params![tl_id.number(), sr.id, ord as i64, data])
+    .execute(params![tl_id.number(), sr.id.number(), ord as i64, data])
     .map_err(|e| Error::internal(e.to_string()))?;
     Ok(())
 }
@@ -1697,35 +1694,27 @@ fn upsert_subtitle_track(
 fn sync_subtitles(
     tx: &Connection,
     tl_id: TimelineId,
-    old: Option<&SharedVec<SubtitleTrack>>,
-    new: &SharedVec<SubtitleTrack>,
+    old: Option<&Subtitles>,
+    new: &Subtitles,
 ) -> Result<()> {
     if let Some(old) = old {
-        if SharedVec::ptr_eq(old, new) {
+        if old.same(new) {
             return Ok(());
         }
-        let keep: HashSet<&str> = new.iter().map(|s| s.id.as_str()).collect();
-        for s in old {
-            if !keep.contains(s.id.as_str()) {
-                tx.execute(
-                    "DELETE FROM cues WHERE tl_id = ?1 AND sub_id = ?2",
-                    params![tl_id.number(), s.id],
-                )
-                .map_err(|e| Error::internal(e.to_string()))?;
-                tx.execute(
-                    "DELETE FROM subtitles WHERE tl_id = ?1 AND id = ?2",
-                    params![tl_id.number(), s.id],
-                )
-                .map_err(|e| Error::internal(e.to_string()))?;
-            }
+        for s in old.iter().filter(|s| new.index_of(s.id).is_none()) {
+            tx.execute(
+                "DELETE FROM cues WHERE tl_id = ?1 AND sub_id = ?2",
+                params![tl_id.number(), s.id.number()],
+            )
+            .map_err(|e| Error::internal(e.to_string()))?;
+            tx.execute(
+                "DELETE FROM subtitles WHERE tl_id = ?1 AND id = ?2",
+                params![tl_id.number(), s.id.number()],
+            )
+            .map_err(|e| Error::internal(e.to_string()))?;
         }
-        let old_map: HashMap<&str, (usize, &SubtitleTrack)> = old
-            .iter()
-            .enumerate()
-            .map(|(i, s)| (s.id.as_str(), (i, s)))
-            .collect();
         for (ord, new_s) in new.iter().enumerate() {
-            let old_entry = old_map.get(new_s.id.as_str()).copied();
+            let old_entry = old.index_of(new_s.id).map(|i| (i, &old[i]));
             if old_entry.is_none_or(|(old_ord, old_s)| {
                 old_ord != ord || SubtitleTrackRow::of(old_s) != SubtitleTrackRow::of(new_s)
             }) {
@@ -1734,7 +1723,7 @@ fn sync_subtitles(
             sync_cues(
                 tx,
                 tl_id,
-                &new_s.id,
+                new_s.id,
                 old_entry.map(|(_, s)| &s.cues),
                 &new_s.cues,
             )?;
@@ -1743,7 +1732,7 @@ fn sync_subtitles(
     }
     for (ord, new_s) in new.iter().enumerate() {
         upsert_subtitle_track(tx, tl_id, ord, new_s)?;
-        sync_cues(tx, tl_id, &new_s.id, None, &new_s.cues)?;
+        sync_cues(tx, tl_id, new_s.id, None, &new_s.cues)?;
     }
     Ok(())
 }
@@ -1751,7 +1740,7 @@ fn sync_subtitles(
 fn sync_cues(
     tx: &Connection,
     tl_id: TimelineId,
-    sub_id: &str,
+    sub_id: SubtitleTrackId,
     old: Option<&SharedVec<Cue>>,
     new: &SharedVec<Cue>,
 ) -> Result<()> {
@@ -1766,7 +1755,7 @@ fn sync_cues(
                 .map_err(|e| Error::internal(e.to_string()))?;
             for c in old {
                 if !keep.contains(&c.id) {
-                    del.execute(params![tl_id.number(), sub_id, c.id.number()])
+                    del.execute(params![tl_id.number(), sub_id.number(), c.id.number()])
                         .map_err(|e| Error::internal(e.to_string()))?;
                 }
             }
@@ -1787,7 +1776,7 @@ fn sync_cues(
                     .execute(params![
                         ord as i64,
                         tl_id.number(),
-                        sub_id,
+                        sub_id.number(),
                         new_c.id.number()
                     ])
                     .map_err(|e| Error::internal(e.to_string()))?;
@@ -1802,7 +1791,7 @@ fn sync_cues(
                     .map_err(|e| Error::internal(e.to_string()))?
                     .execute(params![
                         tl_id.number(),
-                        sub_id,
+                        sub_id.number(),
                         new_c.id.number(),
                         ord as i64,
                         new_c.start,
@@ -1825,7 +1814,7 @@ fn sync_cues(
         let data = serde_json::to_string(new_c).map_err(json_err)?;
         ins.execute(params![
             tl_id.number(),
-            sub_id,
+            sub_id.number(),
             new_c.id.number(),
             ord as i64,
             new_c.start,

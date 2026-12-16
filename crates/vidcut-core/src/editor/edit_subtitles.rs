@@ -10,7 +10,7 @@ use vidcut_commands::{
 };
 use vidcut_edit::ops::{self};
 use vidcut_project::error::{Error, Result};
-use vidcut_project::model::{CueId, Project};
+use vidcut_project::model::{CueId, Project, SubtitleTrack};
 use vidcut_project::speech::HearFrom;
 use vidcut_project::transcript::{self};
 
@@ -348,7 +348,7 @@ pub(super) fn try_edit(
                         ops::subtitles::set_who(p, sheet_id, id, who.map(String::as_str), None)?;
                         ids.push(id);
                     }
-                    on = Some(p.subtitles(sheet_id)[ti].id.clone());
+                    on = Some(SubtitleTrack::place(ti));
                 }
                 let mut v = json!({
                     "track": on,
@@ -437,7 +437,7 @@ pub(super) fn try_edit(
                 if which.is_empty() {
                     return Err(Error::invalid(format!(
                         "{} has no cues there to time",
-                        p.subtitles(sheet_id)[ti].id
+                        SubtitleTrack::place(ti)
                     )));
                 }
                 let (a, b) = which.iter().fold((i64::MAX, i64::MIN), |(lo, hi), &i| {
@@ -451,7 +451,7 @@ pub(super) fn try_edit(
                 let (words, matched, unmatched) =
                     time_words(p, sheet_id, ti, &which, &speech.said, a);
                 json!({
-                    "track": p.subtitles(sheet_id)[ti].id,
+                    "track": SubtitleTrack::place(ti),
                     "cues": which.len(),
                     "words": words,
                     "matched": matched,

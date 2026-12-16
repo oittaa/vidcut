@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use crate::error::{Error, Result};
 use crate::model::{
     Copied, CueId, CueWord, Project, SubtitleBackground, SubtitleOutline, SubtitleStyle,
-    SubtitleWords, TextStroke, Title, TrackCue, size_fits,
+    SubtitleTrack, SubtitleWords, TextStroke, Title, TrackCue, size_fits,
 };
 use crate::subtitles;
 
@@ -249,10 +249,9 @@ pub fn copy_cues(p: &Project, sheet_id: &SheetId, ids: &[CueId]) -> Result<Copie
     let cues = (ids.iter())
         .map(|id| {
             let (ti, ci) = find_in(&at, *id)?;
-            let t = &p.subtitles(sheet_id)[ti];
             Ok(TrackCue {
-                track: t.id.clone(),
-                cue: t.cues[ci].clone(),
+                track: SubtitleTrack::place(ti),
+                cue: p.subtitles(sheet_id)[ti].cues[ci].clone(),
             })
         })
         .collect::<Result<Vec<_>>>()?;

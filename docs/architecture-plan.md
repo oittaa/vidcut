@@ -264,7 +264,7 @@ An export does steps 1 and 2 the same way, and then writes the picture to a file
 | 3 | Clip ids are numbers | yes | done |
 | 4 | One kind of timeline, and one source for each clip | yes | done |
 | 5 | The other ids are numbers | yes | done |
-| 6 | A track keeps one id for life | yes | open |
+| 6 | A track keeps one id for life | yes | done |
 | 7 | A clip's start is kept once | no | open |
 | 7b | The frame rate can change at any time | no | open |
 | 8 | Settings, helpers and system leave the data model | no | open |
@@ -387,11 +387,11 @@ Checked by:
 
 Today a track's id is its place: `V2` becomes `V3` when a track is added below it. Ducking, dynamics and the monitor, when it plays an audio track, are then corrected by hand.
 
-- [ ] A track has a number that never changes.
-- [ ] `V1` and `A1` are worked out from the order of the tracks, for the window, messages, commands and answers.
-- [ ] Ducking, dynamics and the monitor point to the number. The code that corrects their names after a move goes.
-- [ ] A command that names `V2` means the track that is V2 when the command runs, as today.
-- [ ] Subtitle tracks work the same way. `S1` is also a place today.
+- [x] A track has a number that never changes.
+- [x] `V1` and `A1` are worked out from the order of the tracks, for the window, messages, commands and answers.
+- [x] Ducking, dynamics and the monitor point to the number. The code that corrects their names after a move goes.
+- [x] A command that names `V2` means the track that is V2 when the command runs, as today.
+- [x] Subtitle tracks work the same way. `S1` is also a place today.
 
 Checked by:
 

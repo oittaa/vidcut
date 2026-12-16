@@ -7,7 +7,7 @@ use vidcut_project::catalog::{
     self, File, MOSS_GGUF, Need, PARAKEET_ULTRA_GGUF, WESPEAKER_ONNX, file_of,
 };
 use vidcut_project::looks::{Look, LookKind, Styled};
-use vidcut_project::model::{CueId, MediaId, Project};
+use vidcut_project::model::{CueId, MediaId, Project, SubtitleTrack};
 use vidcut_project::speech::{FindSpeech, GoogleOptions, SpeakerModel, SpeechModel, XaiOptions};
 
 use crate::bridge;
@@ -352,26 +352,28 @@ fn speakers_row(ui: &mut egui::Ui, s: &mut Settings) {
 }
 
 fn track_choice(ui: &mut egui::Ui, s: &mut Settings, p: &Project, sheet_id: &SheetId) {
-    let highest = p.subtitles(sheet_id).last();
+    let tracks = p.subtitles(sheet_id);
+    let highest = tracks.len().checked_sub(1);
     let shown = match (&s.onto, highest) {
-        (Onto::Highest, Some(t)) => t.display_name(),
+        (Onto::Highest, Some(at)) => tracks[at].display_name(at),
         (Onto::Track(id), _) => p
-            .subtitle_track(sheet_id, id)
-            .map_or_else(|| id.clone(), |t| t.display_name()),
+            .subtitle_index(sheet_id, id)
+            .map_or_else(|| id.clone(), |at| tracks[at].display_name(at)),
         (Onto::New, _) | (Onto::Highest, None) => "New Track".into(),
     };
     egui::ComboBox::from_id_salt("speech-track")
         .selected_text(shown)
         .width(190.0)
         .show_ui(ui, |ui| {
-            for t in p.subtitles(sheet_id).iter().rev() {
+            for (at, t) in tracks.iter().enumerate().rev() {
+                let place = SubtitleTrack::place(at);
                 let on = match &s.onto {
-                    Onto::Highest => highest.is_some_and(|h| h.id == t.id),
-                    Onto::Track(id) => *id == t.id,
+                    Onto::Highest => highest == Some(at),
+                    Onto::Track(id) => *id == place,
                     Onto::New => false,
                 };
-                if ui.selectable_label(on, t.display_name()).clicked() {
-                    s.onto = Onto::Track(t.id.clone());
+                if ui.selectable_label(on, t.display_name(at)).clicked() {
+                    s.onto = Onto::Track(place);
                 }
             }
             let new = s.onto == Onto::New || (s.onto == Onto::Highest && highest.is_none());

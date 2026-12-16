@@ -8,29 +8,19 @@ use vidcut_project::lookup::subtitles::{
     checked_style, clamped, find_in, paint, places, store_times,
 };
 use vidcut_project::model::{
-    Copied, Cue, CueId, CueWord, Place, Project, SubtitleStyle, SubtitleTrack, TrackCue,
+    Copied, Cue, CueId, CueWord, Place, Project, SubtitleStyle, SubtitleTrack, Subtitles, TrackCue,
 };
 use vidcut_project::shared::SharedVec;
 use vidcut_project::speech::SubtitleTimeBase;
 use vidcut_project::subtitles::{self, Read, Timed};
 
-fn renumber(p: &mut Project, sheet_id: &SheetId) {
-    let Ok(tracks) = p.subtitles_mut(sheet_id) else {
-        return;
-    };
-    for (i, t) in tracks.iter_mut().enumerate() {
-        t.id = format!("S{}", i + 1);
-    }
-}
-
 pub fn add_track(p: &mut Project, sheet_id: &SheetId, name: Option<String>) -> Result<String> {
     let tracks = p.subtitles_mut(sheet_id)?;
-    let id = format!("S{}", tracks.len() + 1);
-    let mut t = SubtitleTrack::new(id.clone());
+    let mut t = SubtitleTrack::new(tracks.new_id());
     t.name = name;
     t.shown = tracks.is_empty();
     tracks.push(t);
-    Ok(id)
+    Ok(SubtitleTrack::place(tracks.len() - 1))
 }
 
 pub fn add_shown_track(p: &mut Project, sheet_id: &SheetId, name: Option<String>) -> Result<usize> {
@@ -55,9 +45,9 @@ fn index(p: &Project, sheet_id: &SheetId, id: &str) -> Result<usize> {
 }
 
 pub fn unlocked(p: &Project, sheet_id: &SheetId, ti: usize) -> Result<()> {
-    let t = &p.subtitles(sheet_id)[ti];
-    if t.locked {
-        return Err(Error::invalid(format!("subtitle track {} is locked", t.id)));
+    if p.subtitles(sheet_id)[ti].locked {
+        let place = SubtitleTrack::place(ti);
+        return Err(Error::invalid(format!("subtitle track {place} is locked")));
     }
     Ok(())
 }
@@ -76,7 +66,6 @@ pub(crate) fn insert_track_at(
     let tracks = p.subtitles_mut(sheet_id)?;
     let at = at.min(tracks.len());
     tracks.insert(at, track);
-    renumber(p, sheet_id);
     Ok(at)
 }
 
@@ -166,7 +155,6 @@ pub fn remove_track(p: &mut Project, sheet_id: &SheetId, id: &str, force: bool) 
         )));
     }
     p.subtitles_mut(sheet_id)?.remove(ti);
-    renumber(p, sheet_id);
     Ok(())
 }
 
@@ -179,7 +167,6 @@ pub fn move_track(p: &mut Project, sheet_id: &SheetId, from: &str, to: &str) -> 
     let tracks = p.subtitles_mut(sheet_id)?;
     let track = tracks.remove(fi);
     tracks.insert(ti, track);
-    renumber(p, sheet_id);
     Ok(())
 }
 
@@ -239,12 +226,12 @@ pub fn target(p: &mut Project, sheet_id: &SheetId, track: Option<&str>) -> Resul
         if let Some(i) = p.subtitle_index(sheet_id, id) {
             return Ok(i);
         }
-        if id == format!("S{}", p.subtitles(sheet_id).len() + 1) {
+        let next = SubtitleTrack::place(p.subtitles(sheet_id).len());
+        if id == next {
             return add_shown_track(p, sheet_id, None);
         }
         return Err(Error::not_found(format!(
-            "no subtitle track {id} (the next new one is S{})",
-            p.subtitles(sheet_id).len() + 1
+            "no subtitle track {id} (the next new one is {next})"
         )));
     }
     if let Some(i) = lookup::subtitles::usual_track(p, sheet_id) {
@@ -948,7 +935,7 @@ pub fn import(
         });
     }
     place_cues(&mut p.subtitles_mut(sheet_id)?[ti], cues);
-    imported.track = Some(p.subtitles(sheet_id)[ti].id.clone());
+    imported.track = Some(SubtitleTrack::place(ti));
     Ok(imported)
 }
 
@@ -1091,7 +1078,7 @@ impl Open {
     }
 }
 
-pub fn within(tracks: &[SubtitleTrack], (a, b): (i64, i64)) -> SharedVec<SubtitleTrack> {
+pub fn within(tracks: &[SubtitleTrack], (a, b): (i64, i64)) -> Subtitles {
     let part = |c: &Cue| {
         let before = match c.end() > b {
             true => sliced(c, (b, c.end())).0?,

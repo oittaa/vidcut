@@ -6,7 +6,8 @@ use egui_phosphor::regular::PENCIL_SIMPLE;
 use serde_json::json;
 use vidcut_commands::ViewerMode;
 use vidcut_project::model::{
-    ClipFilter, RenderJob, RenderJobId, RenderRange, RenderStatus, TimelineId, TrackKind,
+    ClipFilter, RenderJob, RenderJobId, RenderRange, RenderStatus, SubtitleTrack, TimelineId,
+    TrackKind,
 };
 use vidcut_project::time::{RangeEnd, TimeSpec};
 
@@ -459,9 +460,8 @@ impl Workspace {
             .project()
             .is_some_and(|p| !lookup::nested::nested_subtitles(p, sheet_id).is_empty());
         let tracks: Vec<(String, String, bool)> = self.project().map_or_else(Vec::new, |p| {
-            p.subtitles(sheet_id)
-                .iter()
-                .map(|t| (t.id.clone(), t.display_name(), t.shown))
+            (p.subtitles(sheet_id).iter().enumerate())
+                .map(|(at, t)| (SubtitleTrack::place(at), t.display_name(at), t.shown))
                 .collect()
         });
         let can = self.export.encodable.clone();
@@ -665,8 +665,8 @@ impl Workspace {
             return Err(format!("no preset {name}"));
         };
         let shown = (source.subtitles(&source.open_sheet()).iter())
-            .find(|t| t.shown)
-            .map(|t| t.id.clone());
+            .position(|t| t.shown)
+            .map(SubtitleTrack::place);
         let Some(d) = self.export.render.as_mut() else {
             return Err("The render settings are not ready yet".into());
         };

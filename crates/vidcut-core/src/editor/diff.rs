@@ -8,8 +8,9 @@ use vidcut_commands::{Changes, EditCommand, Request, SubtitlesCommand};
 use vidcut_project::change::{Change, ItemList};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
-    Clip, ClipId, Clips, Compound, Duck, Edited, Marker, Media, MediaPool, NamedTrack, Project,
-    RowMut, Spot, SubtitleTrack, Timeline, TrackDynamics, TrackId, TrackKind, Tracks,
+    Clip, ClipId, Clips, Compound, Duck, Edited, Marker, Media, MediaPool, NamedSubtitleTrack,
+    NamedTrack, Project, RowMut, Spot, SubtitleTrack, SubtitleTrackId, Subtitles, Timeline,
+    TrackDynamics, TrackId, TrackKind, Tracks,
 };
 use vidcut_project::shared::{Shared, SharedVec};
 
@@ -79,8 +80,8 @@ pub(super) fn what(p: &Project, sheet_id: &SheetId, path: &[String]) -> String {
                 vidcut_project::cue_text::plain(&c.text).replace('\n', " ")
             );
         }
-        if let Some(t) = p.subtitle_track(sheet_id, part) {
-            return t.display_name();
+        if let Some(at) = p.subtitle_index(sheet_id, part) {
+            return p.subtitles(sheet_id)[at].display_name(at);
         }
     }
     path.last().cloned().unwrap_or_default()
@@ -232,7 +233,7 @@ pub(super) fn listed_vec<T: serde::Serialize + PartialEq>(
 pub(super) fn tracks_markers_change(
     tracks: (&mut Tracks, &mut Tracks),
     markers: (&mut SharedVec<Marker>, &mut SharedVec<Marker>),
-    subtitles: Option<(&mut SharedVec<SubtitleTrack>, &mut SharedVec<SubtitleTrack>)>,
+    subtitles: Option<(&Subtitles, &Subtitles)>,
     rest: Option<Change>,
     skip_empty_tracks: bool,
 ) -> Option<Change> {
@@ -245,8 +246,8 @@ pub(super) fn tracks_markers_change(
             |a, b| moved_only(a, b, |k| &mut k.at, "at"),
         )
     });
-    let subtitles_change = subtitles.and_then(|(a, b)| {
-        listed(a, b, |a, b| {
+    let subtitles_change = subtitles.filter(|(a, b)| a != b).and_then(|(a, b)| {
+        listed_vec(&mut a.write(), &mut b.write(), |a, b| {
             Change::of_items(a, b, |s| &s.id, subtitle_track_change)
         })
     });
@@ -263,7 +264,7 @@ pub(super) fn timeline_change(a: &mut Timeline, b: &mut Timeline) -> Option<Chan
     if a == b {
         return None;
     }
-    let (mut tracks, mut markers, mut subtitles) = (
+    let (mut tracks, mut markers, subtitles) = (
         (take(&mut a.sheet.tracks), take(&mut b.sheet.tracks)),
         (take(&mut a.sheet.markers), take(&mut b.sheet.markers)),
         (take(&mut a.subtitles), take(&mut b.subtitles)),
@@ -273,7 +274,7 @@ pub(super) fn timeline_change(a: &mut Timeline, b: &mut Timeline) -> Option<Chan
     let out = tracks_markers_change(
         (&mut tracks.0, &mut tracks.1),
         (&mut markers.0, &mut markers.1),
-        Some((&mut subtitles.0, &mut subtitles.1)),
+        Some((&subtitles.0, &subtitles.1)),
         rest,
         false,
     );
@@ -443,8 +444,8 @@ fn changed_items<T: serde::Serialize + Clone + PartialEq>(
 }
 
 pub(super) fn subtitle_track_change(
-    a: &mut SubtitleTrack,
-    b: &mut SubtitleTrack,
+    a: &mut NamedSubtitleTrack,
+    b: &mut NamedSubtitleTrack,
 ) -> Option<Change> {
     use std::mem::take;
     if a == b {
@@ -591,7 +592,7 @@ pub(super) fn undo_step(
 pub(super) fn tracks_markers_step(
     tracks: &mut Tracks,
     markers: &mut SharedVec<Marker>,
-    mut subtitles: Option<&mut SharedVec<SubtitleTrack>>,
+    mut subtitles: Option<&mut Subtitles>,
     lists: &[(&str, &Change)],
     forward: bool,
 ) -> std::result::Result<(), String> {
@@ -608,7 +609,7 @@ pub(super) fn tracks_markers_step(
             }
             "subtitles" => {
                 if let Some(subs) = subtitles.as_deref_mut() {
-                    c.apply_to_items(subs, forward, |s| &s.id, subtitle_track_step, shift_json)?;
+                    c.apply_to_list(&mut SubtitleList(subs), forward)?;
                 }
             }
             _ => c.apply_to_items(
@@ -691,7 +692,7 @@ pub(super) fn compound_step(
 }
 
 pub(super) fn subtitle_track_step(
-    s: &mut SubtitleTrack,
+    s: &mut NamedSubtitleTrack,
     change: &Change,
     forward: bool,
 ) -> std::result::Result<(), String> {
@@ -803,6 +804,63 @@ impl ItemList for TrackList<'_> {
             let id = self.tracks.new_id();
             self.tracks.insert(at, named.with_refs(id, None, None));
             self.refs.push((id, refs));
+        }
+        Ok(())
+    }
+}
+
+struct SubtitleList<'a>(&'a mut Subtitles);
+
+impl ItemList for SubtitleList<'_> {
+    type Id = String;
+
+    fn ids(&self) -> Vec<String> {
+        (0..self.0.len()).map(SubtitleTrack::place).collect()
+    }
+
+    fn set(&mut self, all: Value) -> std::result::Result<(), String> {
+        *self.0 = read(all)?;
+        Ok(())
+    }
+
+    fn change(
+        &mut self,
+        at: usize,
+        change: &Change,
+        forward: bool,
+    ) -> std::result::Result<(), String> {
+        let t = &mut self.0[at];
+        let (id, mut named) = (t.id, t.named(at));
+        subtitle_track_step(&mut named, change, forward)?;
+        *t = named.with_id(id);
+        Ok(())
+    }
+
+    fn shift(&mut self, at: usize, field: &str, by: i64) -> std::result::Result<(), String> {
+        let t = &mut self.0[at];
+        let (id, mut named) = (t.id, t.named(at));
+        vidcut_project::change::shift_json(&mut named, field, by)?;
+        *t = named.with_id(id);
+        Ok(())
+    }
+
+    fn keep(&mut self, keep: impl Fn(&String) -> bool) {
+        let gone: Vec<SubtitleTrackId> = (self.0.iter().enumerate())
+            .filter(|&(at, _)| !keep(&SubtitleTrack::place(at)))
+            .map(|(_, t)| t.id)
+            .collect();
+        self.0.retain(|t| !gone.contains(&t.id));
+    }
+
+    fn arrange(&mut self, from: &[usize]) {
+        self.0.arrange(from);
+    }
+
+    fn insert(&mut self, items: Vec<(usize, Value)>) -> std::result::Result<(), String> {
+        for (at, item) in items {
+            let named: NamedSubtitleTrack = read(item)?;
+            let id = self.0.new_id();
+            self.0.insert(at, named.with_id(id));
         }
         Ok(())
     }
@@ -1069,7 +1127,7 @@ pub(super) fn diff(before: &Project, sheet_id: &SheetId, after: &Project) -> Cha
     enum Named<'a> {
         Media(&'a Media),
         Marker(&'a vidcut_project::model::Marker),
-        Cue(&'a str, &'a vidcut_project::model::Cue),
+        Cue(usize, &'a vidcut_project::model::Cue),
         Group(&'a vidcut_project::model::SyncGroup),
         Still(&'a vidcut_project::model::Still),
         Album(&'a vidcut_project::model::Album),
@@ -1083,7 +1141,7 @@ pub(super) fn diff(before: &Project, sheet_id: &SheetId, after: &Project) -> Cha
             Option<&'a vidcut_project::model::OfflineRef>,
         ),
     }
-    struct DiffSkip<'a> {
+    struct DiffSkip {
         sheet: bool,
         media: bool,
         groups: bool,
@@ -1091,12 +1149,12 @@ pub(super) fn diff(before: &Project, sheet_id: &SheetId, after: &Project) -> Cha
         color_groups: bool,
         timelines: bool,
         markers: bool,
-        subs: HashSet<&'a str>,
+        subs: HashSet<usize>,
     }
     fn index<'a>(
         p: &'a Project,
         sheet_id: &SheetId,
-        skip: &DiffSkip<'_>,
+        skip: &DiffSkip,
     ) -> HashMap<ChangedId, Named<'a>> {
         let mut m: HashMap<ChangedId, Named<'a>> = HashMap::new();
         if !skip.media {
@@ -1145,12 +1203,12 @@ pub(super) fn diff(before: &Project, sheet_id: &SheetId, after: &Project) -> Cha
                 m.insert(ChangedId::Marker(k.id), Named::Marker(k));
             }
         }
-        for t in p.subtitles(sheet_id) {
-            if skip.subs.contains(t.id.as_str()) {
+        for (at, t) in p.subtitles(sheet_id).iter().enumerate() {
+            if skip.subs.contains(&at) {
                 continue;
             }
             for c in &t.cues {
-                m.insert(ChangedId::Cue(c.id), Named::Cue(&t.id, c));
+                m.insert(ChangedId::Cue(c.id), Named::Cue(at, c));
             }
         }
         m
@@ -1165,18 +1223,15 @@ pub(super) fn diff(before: &Project, sheet_id: &SheetId, after: &Project) -> Cha
     let mut skip_subs = HashSet::new();
     if same {
         if std::ptr::eq(before.subtitles(sheet_id), after.subtitles(sheet_id)) {
-            for s in before.subtitles(sheet_id) {
-                skip_subs.insert(s.id.as_str());
-            }
+            skip_subs.extend(0..before.subtitles(sheet_id).len());
         } else {
-            for bs in before.subtitles(sheet_id) {
+            for (at, bs) in before.subtitles(sheet_id).iter().enumerate() {
                 if after
                     .subtitles(sheet_id)
-                    .iter()
-                    .find(|as_| as_.id == bs.id)
+                    .get(at)
                     .is_some_and(|as_| SharedVec::ptr_eq(&bs.cues, &as_.cues))
                 {
-                    skip_subs.insert(bs.id.as_str());
+                    skip_subs.insert(at);
                 }
             }
         }

@@ -11,7 +11,7 @@ use vidcut_commands::{EditTool, Page};
 use vidcut_project::automation::Param;
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
-    ADAPTIVE_MOST, Clip, MAIN, Project, TrackFormat, TrackKind, TrackView,
+    ADAPTIVE_MOST, Clip, MAIN, Project, SubtitleTrack, TrackFormat, TrackKind, TrackView,
 };
 use vidcut_project::shortcuts::Action;
 
@@ -827,8 +827,7 @@ impl Workspace {
         }
         let shown = lookup::subtitles::shown(p, sheet_id)
             .ok()
-            .map(|i| &p.subtitles(sheet_id)[i])
-            .filter(|t| !t.cues.is_empty());
+            .filter(|&i| !p.subtitles(sheet_id)[i].cues.is_empty());
         if ui
             .add_enabled(
                 shown.is_some(),
@@ -837,7 +836,7 @@ impl Workspace {
             .clicked()
             && let Some(t) = shown
         {
-            self.timeline.open_retime(&t.id);
+            self.timeline.open_retime(&SubtitleTrack::place(t));
             ui.close();
         }
         if shown.is_none() {
@@ -939,18 +938,19 @@ impl Workspace {
             egui::Id::unique(("track-label", track, upper)),
             Sense::click(),
         );
-        let subtitle = p.subtitle_track(sheet_id, track);
+        let subtitle =
+            (p.subtitle_index(sheet_id, track)).map(|ti| (ti, &p.subtitles(sheet_id)[ti]));
         let auto = p
             .track(sheet_id, track)
             .filter(|_| self.desk.page == Page::Edit && !upper);
         let (on, text) = match (subtitle, auto) {
-            (Some(s), _) => (false, format!("ST{}", s.id.trim_start_matches('S'))),
+            (Some(_), _) => (false, format!("ST{}", track.trim_start_matches('S'))),
             (None, Some(t)) => (t.auto_select, track.to_string()),
             (None, None) => (self.timeline.is_target(track), track.to_string()),
         };
         r.widget_info(|| match (subtitle, auto) {
-            (Some(s), _) => {
-                egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Inspector {}", s.id))
+            (Some(_), _) => {
+                egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Inspector {track}"))
             }
             (None, Some(_)) => egui::WidgetInfo::selected(
                 egui::Role::Button,
@@ -993,7 +993,7 @@ impl Workspace {
         }
         if r.clicked() {
             match (subtitle, auto) {
-                (Some(s), _) => self.open_track_dialog(sheet_id, s),
+                (Some((ti, s)), _) => self.open_track_dialog(sheet_id, ti, s),
                 (None, Some(t)) => {
                     let keys = ui.input(|i| i.modifiers);
                     self.auto_select_click(p, sheet_id, t, keys);
@@ -1078,8 +1078,8 @@ impl Workspace {
                 pos2(lower_rect.left() + 2.0, r.top()),
                 pos2(lower_rect.left() + HEADER - 4.0, r.bottom()),
             );
-            if let Some(s) = p.subtitle_track(sheet_id, &row.track) {
-                self.subtitle_header(ui, rect, s, p, sheet_id);
+            if let Some(ti) = p.subtitle_index(sheet_id, &row.track) {
+                self.subtitle_header(ui, rect, ti, p, sheet_id);
                 continue;
             }
             let Some(t) = p.track(sheet_id, &row.track) else {

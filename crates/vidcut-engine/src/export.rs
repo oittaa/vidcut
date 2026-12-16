@@ -30,7 +30,7 @@ use vidcut_project::export::{
 };
 use vidcut_project::fingerprint::short_digest;
 use vidcut_project::looks::checked_name;
-use vidcut_project::model::{Clip, ClipId, Cue, Generator, TrackView, padded_frame};
+use vidcut_project::model::{Clip, ClipId, Cue, Generator, SubtitleTrack, TrackView, padded_frame};
 use vidcut_project::time::{TimeContext, TimeSpec};
 use vidcut_project::{Error, ErrorCode, Project, Result};
 
@@ -688,8 +688,8 @@ fn subtitle_track(
 ) -> engine::subtitles::Track {
     let t = &p.subtitles(sheet_id)[ti];
     engine::subtitles::Track {
-        id: t.id.clone(),
-        name: t.display_name(),
+        id: SubtitleTrack::place(ti),
+        name: t.display_name(ti),
         language: t.language.clone(),
         shown: t.shown,
         style: t.style.clone(),
@@ -711,8 +711,8 @@ fn burn_track(
             let t = &p.subtitles(sheet_id)[ti];
             let (style, cues) = lookup::nested::merge_subtitles(p, &t.style, &t.cues, nested);
             Some(engine::subtitles::Track {
-                id: t.id.clone(),
-                name: t.display_name(),
+                id: SubtitleTrack::place(ti),
+                name: t.display_name(ti),
                 language: t.language.clone(),
                 shown: t.shown,
                 style,

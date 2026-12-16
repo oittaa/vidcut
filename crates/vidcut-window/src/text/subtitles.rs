@@ -1134,7 +1134,7 @@ impl Workspace {
         self.text.cue_dialog = Some(d);
     }
 
-    pub(crate) fn open_track_dialog(&mut self, sheet_id: &SheetId, t: &SubtitleTrack) {
+    pub(crate) fn open_track_dialog(&mut self, sheet_id: &SheetId, at: usize, t: &SubtitleTrack) {
         if self.inspector.is_pinned() {
             return;
         }
@@ -1152,10 +1152,10 @@ impl Workspace {
             &styled,
         );
         let mut d = TrackDialog {
-            track: t.id.clone(),
+            track: SubtitleTrack::place(at),
             name: t.name.clone().unwrap_or_default(),
             language: t.language.clone().unwrap_or_default(),
-            hint: t.display_name(),
+            hint: t.display_name(at),
             fields: TextFields::default(),
             margin: String::new(),
             bold: false,
@@ -1185,7 +1185,9 @@ impl Workspace {
         let Some(p) = self.project() else {
             return;
         };
-        let track = p.subtitles(sheet_id).iter().find(|t| t.shown);
+        let shown = p.subtitles(sheet_id).iter().position(|t| t.shown);
+        let track = shown.map(|at| &p.subtitles(sheet_id)[at]);
+        let place = shown.map(SubtitleTrack::place);
         let typing: Vec<Typing> = self
             .text
             .cue_landings
@@ -1197,14 +1199,9 @@ impl Workspace {
             .text
             .track_dialog
             .as_ref()
-            .filter(|d| track.is_some_and(|t| t.id == d.track))
+            .filter(|d| place.as_ref() == Some(&d.track))
             .and_then(|d| d.preview.clone());
-        let key = (
-            p.rev,
-            track.map(|t| t.id.clone()),
-            typing.clone(),
-            styling.clone(),
-        );
+        let key = (p.rev, place, typing.clone(), styling.clone());
         if self.text.subtitles_sent.as_ref() == Some(&key) {
             return;
         }
@@ -1361,8 +1358,8 @@ impl Workspace {
                 d.pending.sent.extend(sent);
                 d.dirty = false;
                 before = d.state();
-                if let Some((track, _)) = found {
-                    self.update_word_timings(&track.id, d.cue);
+                if let Some((t, _)) = at {
+                    self.update_word_timings(&SubtitleTrack::place(t), d.cue);
                 }
             }
         }
@@ -1611,7 +1608,7 @@ impl Workspace {
                 let track = &p.subtitles(sheet_id)[at.0];
                 let free = self.text.adding.is_none();
                 if ui.add_enabled(free, egui::Button::new("Add New")).clicked() {
-                    self.add_subtitle(sheet_id, ui.ctx(), Some(&track.id));
+                    self.add_subtitle(sheet_id, ui.ctx(), Some(&SubtitleTrack::place(at.0)));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     for (label, by) in [("Next", 1), ("Prev", -1)] {
@@ -1623,7 +1620,7 @@ impl Workspace {
                             step = to;
                         }
                     }
-                    ui.label(dim(track.display_name()));
+                    ui.label(dim(track.display_name(at.0)));
                 });
             });
             let follow = self.text.cue_listed != Some(d.cue);
@@ -2039,18 +2036,19 @@ impl Workspace {
             Some(t) => p.subtitle_index(sheet_id, t),
             None => lookup::subtitles::shown(p, sheet_id).ok(),
         };
-        let Some(t) = ti.map(|i| &p.subtitles(sheet_id)[i]) else {
+        let Some(ti) = ti else {
             self.say("Show a subtitle track first, or export from its header's menu");
             return;
         };
+        let t = &p.subtitles(sheet_id)[ti];
         let stem = self
             .snap
             .project
             .as_ref()
             .and_then(|s| s.path.file_stem())
             .map_or("subtitles".into(), |s| s.to_string_lossy().into_owned());
-        let file = format!("{stem}_{}.srt", t.display_name());
-        let id = t.id.clone();
+        let file = format!("{stem}_{}.srt", t.display_name(ti));
+        let id = SubtitleTrack::place(ti);
         let dialogs = self.desk.pickers.clone();
         let folder = self
             .desk

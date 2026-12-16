@@ -1816,7 +1816,7 @@ impl Workspace {
                     &rows_painter,
                     &row.rect,
                     &scale,
-                    s,
+                    (&row.track, s),
                     &view.speakers,
                     &empty_cues,
                     false,
