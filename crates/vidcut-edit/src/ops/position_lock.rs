@@ -5,6 +5,7 @@ use vidcut_project::model::{Clip, Project};
 pub fn check(before: &Project, sheet_id: &SheetId, after: &Project) -> Result<()> {
     if before.open_id() != after.open_id()
         || before.compound_path.len() != after.compound_path.len()
+        || before.open_sheet() != *sheet_id
     {
         return Ok(());
     }
