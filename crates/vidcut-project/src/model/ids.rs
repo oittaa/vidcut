@@ -320,6 +320,80 @@ impl<'de> Deserialize<'de> for KeyHolder {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ChangedId {
+    Album(AlbumId),
+    ColorGroup(ColorGroupId),
+    Clip(ClipId),
+    SyncGroup(SyncGroupId),
+    Marker(MarkerId),
+    Media(MediaId),
+    Cue(CueId),
+    Still(StillId),
+    Timeline(TimelineId),
+}
+
+impl fmt::Display for ChangedId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Album(id) => id.fmt(f),
+            Self::ColorGroup(id) => id.fmt(f),
+            Self::Clip(id) => id.fmt(f),
+            Self::SyncGroup(id) => id.fmt(f),
+            Self::Marker(id) => id.fmt(f),
+            Self::Media(id) => id.fmt(f),
+            Self::Cue(id) => id.fmt(f),
+            Self::Still(id) => id.fmt(f),
+            Self::Timeline(id) => id.fmt(f),
+        }
+    }
+}
+
+impl FromStr for ChangedId {
+    type Err = Error;
+
+    fn from_str(text: &str) -> Result<Self, Error> {
+        (text.parse().map(Self::Album).ok())
+            .or_else(|| text.parse().map(Self::ColorGroup).ok())
+            .or_else(|| text.parse().map(Self::Clip).ok())
+            .or_else(|| text.parse().map(Self::SyncGroup).ok())
+            .or_else(|| text.parse().map(Self::Marker).ok())
+            .or_else(|| text.parse().map(Self::Media).ok())
+            .or_else(|| text.parse().map(Self::Cue).ok())
+            .or_else(|| text.parse().map(Self::Still).ok())
+            .or_else(|| text.parse().map(Self::Timeline).ok())
+            .ok_or_else(|| Error::usage(format!("{text} is not the id of a changed item")))
+    }
+}
+
+impl Serialize for ChangedId {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for ChangedId {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = Cow::<str>::deserialize(deserializer)?;
+        text.parse()
+            .map_err(|e: Error| de::Error::custom(e.message))
+    }
+}
+
+impl JsonSchema for ChangedId {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        "ChangedId".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({ "type": "string", "pattern": "^(a|p|cg|c|g|k|m|q|s|pg|t)[0-9]+$" })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PoolItemId {
     Media(MediaId),

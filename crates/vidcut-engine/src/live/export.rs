@@ -12,7 +12,7 @@ use vidcut_commands::{
 };
 use vidcut_core::editor::{Env, resolve_clip};
 use vidcut_project::export::ExportParams;
-use vidcut_project::model::{ClipId, MediaId, RenderJobId, RenderStatus};
+use vidcut_project::model::{ChangedId, ClipId, MediaId, RenderJobId, RenderStatus};
 use vidcut_project::sources::Sources;
 use vidcut_project::speech::Detect;
 use vidcut_project::threads::Work;
@@ -1522,7 +1522,10 @@ impl Live {
             _ if job.dry_run => return,
             "media.add" | "media.add_folder" | "timeline.import" | "apply" => Some(
                 (response.changes.created.iter())
-                    .filter_map(|id| id.parse().ok())
+                    .filter_map(|id| match id {
+                        ChangedId::Media(id) => Some(*id),
+                        _ => None,
+                    })
                     .collect(),
             ),
             "project.set" if job.params["use_proxies"] == json!(true) => None,

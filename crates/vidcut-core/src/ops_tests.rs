@@ -1,6 +1,6 @@
 use serde::Deserialize;
 use serde_json::json;
-use vidcut_project::model::MediaId;
+use vidcut_project::model::{ChangedId, MediaId};
 
 use crate::test_support::{Fixture, row};
 use vidcut_project::error::ErrorCode;
@@ -223,7 +223,10 @@ fn a_clip_moved_to_another_track_is_modified() {
         "edit.move",
         json!({"clips": "c5", "to": "150f", "track": "V2"}),
     ));
-    assert_eq!(r.changes.modified, vec!["c5", "c6"]);
+    assert_eq!(
+        r.changes.modified,
+        [5, 6].map(|n| ChangedId::Clip(ClipId::new(n)))
+    );
 }
 
 #[test]
@@ -279,8 +282,14 @@ fn dry_run_reports_without_committing() {
     let before = f.editor.project().clone();
     let r = f.ok(json!({"method": "edit.delete", "params": {"clips": "c3", "dry_run": true}}));
     assert!(r.dry_run);
-    assert_eq!(r.changes.deleted, vec!["c3", "c4"]);
-    assert_eq!(r.changes.modified, vec!["c5", "c6"]);
+    assert_eq!(
+        r.changes.deleted,
+        [3, 4].map(|n| ChangedId::Clip(ClipId::new(n)))
+    );
+    assert_eq!(
+        r.changes.modified,
+        [5, 6].map(|n| ChangedId::Clip(ClipId::new(n)))
+    );
     assert_eq!(f.editor.project(), &before);
 }
 

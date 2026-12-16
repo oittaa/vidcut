@@ -6,6 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::area::{ExportCommand, ProjectCommand, Request};
+use vidcut_project::model::ChangedId;
 use vidcut_project::{Error, ErrorCode};
 
 /// One value or a list (`"c1"` or `["c1", "c2"]`).
@@ -443,11 +444,11 @@ impl Envelope {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Changes {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub created: Vec<String>,
+    pub created: Vec<ChangedId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub modified: Vec<String>,
+    pub modified: Vec<ChangedId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub deleted: Vec<String>,
+    pub deleted: Vec<ChangedId>,
 }
 
 impl Changes {
