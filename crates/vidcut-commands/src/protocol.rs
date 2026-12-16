@@ -71,7 +71,9 @@ pub mod or_blank {
     pub fn deserialize<'de, T: FromStr<Err = Error>, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Option<Option<T>>, D::Error> {
-        let text = Cow::<str>::deserialize(deserializer)?;
+        let Some(text) = Option::<Cow<str>>::deserialize(deserializer)? else {
+            return Ok(None);
+        };
         match text.is_empty() {
             true => Ok(Some(None)),
             false => (text.parse().map(|id| Some(Some(id))))
