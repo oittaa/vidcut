@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
-use vidcut_project::model::SheetId;
+use vidcut_project::model::{MediaId, SheetId};
 use vidcut_project::threads::Work;
 
 use serde_json::{Value, json};
@@ -66,7 +66,7 @@ impl Kept {
 
     fn with<T>(&self, (project, mode): (&Project, Mode), f: impl FnOnce(&Setup) -> T) -> T {
         let look = self.look(project);
-        let slow = |id: &str| slow_media(project, &self.proxies, &self.decodes, id);
+        let slow = |id: MediaId| slow_media(project, &self.proxies, &self.decodes, id);
         let setup = Setup {
             mode,
             prefs: &self.prefs,
@@ -153,7 +153,7 @@ fn slow_media(
     project: &Project,
     proxies: &Proxies,
     decodes: &HashMap<PathBuf, bool>,
-    id: &str,
+    id: MediaId,
 ) -> bool {
     project.media(id).is_some_and(|m| {
         decodes.get(&m.path).copied().unwrap_or(false)
@@ -659,7 +659,7 @@ impl Background {
     }
 }
 
-pub(super) type Span = (i64, i64, Option<Vec<String>>);
+pub(super) type Span = (i64, i64, Option<Vec<MediaId>>);
 
 pub(crate) fn render_all(
     (project, file): (&Project, &Path),
@@ -799,7 +799,7 @@ impl Render {
         )
         .concat();
         let project = &*self.project;
-        let slow = |id: &str| slow_media(project, &self.proxies, &decodes, id);
+        let slow = |id: MediaId| slow_media(project, &self.proxies, &decodes, id);
         let setup = Setup {
             mode: project.settings.render_cache,
             prefs: &self.prefs,

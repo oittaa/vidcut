@@ -5,7 +5,7 @@ use eframe::egui::{
 use serde_json::json;
 use vidcut_commands::{OfflineCompare, Page, ViewerMode};
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{Media, Project, WipeParams, WipeStyle};
+use vidcut_project::model::{Media, MediaId, Project, WipeParams, WipeStyle};
 
 use crate::bridge::{CellLook, OfflineFrame, WipeSource};
 use crate::bridge::{OfflineRefState, PlayerId};
@@ -157,7 +157,7 @@ impl Workspace {
         let size = offline_wipe_size((p.width(), p.height()), want);
         let reference = OfflineFrame {
             project: self.project_shared()?,
-            media: m.id.clone(),
+            media: m.id,
             frame,
             size,
             colors: self.timeline_colors(),
@@ -485,10 +485,10 @@ impl Workspace {
         let current = p
             .find_timeline(timeline_id)
             .and_then(|t| t.offline_ref.as_ref())
-            .map(|r| r.media.clone());
-        let choices: Vec<(String, String)> = eligible_offline_media(p)
+            .map(|r| r.media);
+        let choices: Vec<(MediaId, String)> = eligible_offline_media(p)
             .into_iter()
-            .map(|m| (m.id.clone(), m.name.clone()))
+            .map(|m| (m.id, m.name.clone()))
             .collect();
         if ui.selectable_label(current.is_none(), "None").clicked() {
             if current.is_some() {
@@ -505,7 +505,7 @@ impl Workspace {
         }
         ui.separator();
         for (id, name) in choices {
-            let on = current.as_deref() == Some(id.as_str());
+            let on = current == Some(id);
             if ui.selectable_label(on, name).clicked() {
                 self.send(
                     "timeline.set",

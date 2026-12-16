@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use vidcut_project::model::{CueId, SheetId};
+use vidcut_project::model::{CueId, MediaId, SheetId};
 use vidcut_project::when::{LocalTime, local_time};
 
 use eframe::egui::{self, Key, RichText};
@@ -797,14 +797,14 @@ impl Workspace {
         }
     }
 
-    pub(super) fn clip_frames(&self, media: &str) -> i64 {
+    pub(super) fn clip_frames(&self, media: MediaId) -> i64 {
         self.project()
             .and_then(|p| p.media(media).map(|m| p.clip_frames(m)))
             .unwrap_or(0)
     }
 
-    pub(super) fn tape_order(&self) -> Vec<String> {
-        self.snap.tape.iter().map(|e| e.media.clone()).collect()
+    pub(super) fn tape_order(&self) -> Vec<MediaId> {
+        self.snap.tape.iter().map(|e| e.media).collect()
     }
 
     pub(super) fn crossing_span(&self) -> Option<(i64, i64)> {
@@ -849,8 +849,11 @@ impl Workspace {
             true => s.viewer,
             false => s.last_source,
         };
-        let media = s.source_media.as_deref()?;
-        let opened = s.source_timeline.as_ref().is_some_and(|t| t.media == media);
+        let media = s.source_media?;
+        let opened = s
+            .source_timeline
+            .as_ref()
+            .is_some_and(|t| t.media == Some(media));
         if self.desk.page != Page::Edit || mode != ViewerMode::SourceClip || opened {
             return None;
         }
@@ -861,16 +864,16 @@ impl Workspace {
         &self,
         p: &Project,
         sheet_id: &SheetId,
-    ) -> Option<(String, Implied)> {
+    ) -> Option<(MediaId, Implied)> {
         let m = self.implied_media(p)?;
         let implied = lookup::implied::implied(p, sheet_id, m, &m.marks)?;
-        Some((m.id.clone(), implied))
+        Some((m.id, implied))
     }
 
     fn multi_part(&self) -> Option<lookup::multicam::GridPart> {
         self.snap
             .source_grid
-            .part(self.snap.source_media.as_deref()?, &self.snap.multi_marks)
+            .part(self.snap.source_media?, &self.snap.multi_marks)
     }
 
     pub(super) fn edit_sources(&self) -> Vec<Value> {
@@ -893,12 +896,12 @@ impl Workspace {
             return Vec::new();
         };
         let edit = self.desk.page == Page::Edit;
-        let range = |media: &str| -> Option<Value> {
+        let range = |media: MediaId| -> Option<Value> {
             let m = p.media(media)?;
             let own = self
                 .snap
                 .open_timeline_clip()
-                .is_none_or(|t| t.media != media);
+                .is_none_or(|t| t.media != Some(media));
             if own && m.marks.audio.is_some() {
                 return Some(json!({ "media": media }));
             }
@@ -913,7 +916,7 @@ impl Workspace {
             return self
                 .multi_part()
                 .map(|part| {
-                    let (a, b) = match p.media(&part.media) {
+                    let (a, b) = match p.media(part.media) {
                         Some(m) => p.clip_span(m, part.range),
                         None => part.range,
                     };
@@ -933,7 +936,7 @@ impl Workspace {
                 .selection
                 .media
                 .iter()
-                .filter_map(|m| range(m))
+                .filter_map(|&m| range(m))
                 .collect(),
         }
     }
@@ -2285,10 +2288,10 @@ impl Workspace {
             false => (all, nothing),
         };
         if (all || nothing) && self.pool_takes_keys() {
-            let media: Vec<String> = match self.project() {
+            let media: Vec<MediaId> = match self.project() {
                 Some(p) if all => super::pool::shown_media(p, &self.snap.pool, self.pool.search())
                     .iter()
-                    .map(|m| m.id.clone())
+                    .map(|m| m.id)
                     .collect(),
                 _ => Vec::new(),
             };
@@ -2426,13 +2429,13 @@ impl Workspace {
         }
     }
 
-    fn viewer_markers(&self) -> Option<(&[Marker], i64, Option<&str>)> {
+    fn viewer_markers(&self) -> Option<(&[Marker], i64, Option<MediaId>)> {
         let p = self.project()?;
         if self.snap.viewer == ViewerMode::SourceClip
             && let Some((media, at)) = self.snap.source_at()
         {
             let m = p.media(media)?;
-            return Some((&m.markers, at, Some(&m.id)));
+            return Some((&m.markers, at, Some(m.id)));
         }
         Some((
             p.markers(&p.open_sheet()),
@@ -2471,7 +2474,7 @@ impl Workspace {
         self.mark_split_at(part, is_in, media, frame);
     }
 
-    pub(super) fn mark_split_menu(&self, ui: &mut egui::Ui, media: Option<String>, frame: i64) {
+    pub(super) fn mark_split_menu(&self, ui: &mut egui::Ui, media: Option<MediaId>, frame: i64) {
         if !self.splits_marks() {
             return;
         }
@@ -2497,14 +2500,14 @@ impl Workspace {
                     .add(egui::Button::new(label).shortcut_text(key))
                     .clicked()
                 {
-                    self.mark_split_at(part, is_in, media.clone(), frame);
+                    self.mark_split_at(part, is_in, media, frame);
                     ui.close();
                 }
             }
         });
     }
 
-    fn mark_split_at(&self, part: MarkPart, is_in: bool, media: Option<String>, frame: i64) {
+    fn mark_split_at(&self, part: MarkPart, is_in: bool, media: Option<MediaId>, frame: i64) {
         if !self.splits_marks() {
             return;
         }
@@ -2512,7 +2515,7 @@ impl Workspace {
         let value = if is_in { frame } else { frame + 1 };
         match media {
             Some(m) => {
-                let frames = self.clip_frames(&m);
+                let frames = self.clip_frames(m);
                 self.send(
                     "media.marks.set",
                     json!({ "media": m, "part": part, key: value.clamp(0, frames) }),

@@ -137,7 +137,7 @@ impl Edits for Answers {
         &self,
         p: &'a Project,
         bin: &str,
-        selected: &[String],
+        selected: &[vidcut_project::model::MediaId],
     ) -> Result<SyncOpen<'a>> {
         multicam::sync_clips_files(p, bin, selected)
     }

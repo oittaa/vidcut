@@ -13,7 +13,7 @@ use vidcut_core::Store;
 use vidcut_edit::layouts;
 use vidcut_engine::live;
 use vidcut_engine::system;
-use vidcut_project::model::{Clip, ClipAudio, Project, Track, TrackKind};
+use vidcut_project::model::{Clip, ClipAudio, MediaId, Project, Track, TrackKind};
 
 #[path = "gui_speed/edits.rs"]
 mod edits;
@@ -217,10 +217,10 @@ fn make(project: &Path) -> Result<String> {
         p.add_timeline(timeline);
     }
     let fps = p.settings.fps.as_f64();
-    let sources: Vec<(String, i64)> = p
+    let sources: Vec<(MediaId, i64)> = p
         .media
         .iter()
-        .map(|m| (m.id.clone(), (m.info.duration * fps) as i64))
+        .map(|m| (m.id, (m.info.duration * fps) as i64))
         .collect();
     *p.tracks_mut(&p.open_sheet()) = LANES
         .iter()
@@ -249,7 +249,7 @@ fn make(project: &Path) -> Result<String> {
     mix::checksum(&p)
 }
 
-fn fill(p: &mut Project, sources: &[(String, i64)]) -> Result<()> {
+fn fill(p: &mut Project, sources: &[(MediaId, i64)]) -> Result<()> {
     let fps = p.settings.fps.as_f64();
     let sound = serde_json::to_value(ClipAudio::of(0))?;
     let mut dice = Dice(30_000);

@@ -16,7 +16,7 @@ use eframe::egui::{self, Color32, Painter, Rect, Shape, TextureId};
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, RenderState};
 use eframe::wgpu;
 use vidcut_commands::WaveformStyle;
-use vidcut_project::model::{Clips, Order, RowNo, TrackKind, TrackView};
+use vidcut_project::model::{Clips, MediaId, Order, RowNo, TrackKind, TrackView};
 
 use super::details::Detail;
 use super::geometry::{Scale, TrackRect};
@@ -638,7 +638,7 @@ pub(super) struct Spread<'a> {
     pub(super) scale: &'a Scale,
     pub(super) look: &'a Look,
     pub(super) trims: bool,
-    pub(super) hovered: Option<&'a str>,
+    pub(super) hovered: Option<MediaId>,
 }
 
 #[derive(Clone, Copy)]

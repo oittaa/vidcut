@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use vidcut_project::model::MediaId;
 use vidcut_project::model::{
     EbuLevel, GeneratorKind, LowerThirdLine, TitleAlign, TitleAnchor, TitleKind, TitleStyle,
 };
@@ -439,8 +440,8 @@ impl GeneratorSettings {
 pub struct SourceParams {
     /// Media id (`m1`). Omitted when `tape`, `generator`, `compound`,
     /// `timeline` or `adjustment` is set.
-    #[serde(default)]
-    pub media: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<MediaId>,
     /// A compound clip of the Media tab (by id or name) as the source. It goes
     /// in as a picture and a sound clip, linked. Its marks (`media.marks.set`
     /// with `compound`) pick the part, as for a media item.
@@ -634,8 +635,8 @@ impl SourceControls {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct TimelineSource {
     /// Media id (`m1`).
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub media: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<MediaId>,
     /// A compound clip of the Media Pool, by id or name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compound: Option<String>,
@@ -694,14 +695,23 @@ vidcut_project::patch_struct! {
         /// the toolbar. Each timeline keeps its own. An export plays its Output
         /// Tracks instead.
         monitor: String,
+        ;
         /// The media id (`m<N>`) linked as the timeline's offline reference
         /// clip. An empty string unlinks it.
-        offline_ref: String,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            with = "crate::or_blank"
+        )]
+        #[schemars(with = "Option<String>")]
+        offline_ref: Option<Option<MediaId>>,
         /// Signed frame offset added to the timecode-aligned offline reference
         /// frame. Refused while `offline_offset_locked` is on.
-        offline_offset: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        offline_offset: Option<i64>,
         /// Lock or unlock the offline reference clip's frame offset.
-        offline_offset_locked: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        offline_offset_locked: Option<bool>,
     }
 
     /// Settings of a timeline. The frame rate and drop-frame change only while

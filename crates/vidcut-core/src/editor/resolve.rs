@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
-use vidcut_project::model::SheetId;
+use vidcut_project::model::{MediaId, SheetId};
 
 use serde_json::{Value, json};
 
@@ -226,26 +226,26 @@ pub(super) fn resolve_clips(
 pub(super) fn flag_targets(
     p: &Project,
     sheet_id: &SheetId,
-    media: Option<&OneOrMany<String>>,
+    media: Option<&OneOrMany<MediaId>>,
     clips: Option<&OneOrMany<ClipRef>>,
     playhead: Option<i64>,
-) -> Result<Vec<String>> {
+) -> Result<Vec<MediaId>> {
     let mut ids = Vec::new();
     for id in media.map(OneOrMany::to_vec).unwrap_or_default() {
-        ids.push(pool_item(p, &id)?.id.clone());
+        ids.push(pool_item(p, id)?.id);
     }
     let refs = clips.map(OneOrMany::to_vec).unwrap_or_default();
     for id in resolve_clips(p, sheet_id, &refs, playhead)? {
         let c = p.clip(sheet_id, id).expect("resolved");
-        let m = (p.pooled(c.media().unwrap_or_default()))
+        let m = (c.media().and_then(|m| p.pooled(m)))
             .ok_or_else(|| Error::invalid(format!("{id} has no media to flag")))?;
-        ids.push(m.id.clone());
+        ids.push(m.id);
     }
     if ids.is_empty() {
         return Err(Error::usage("give media or clips"));
     }
     let mut seen = HashSet::new();
-    ids.retain(|id| seen.insert(id.clone()));
+    ids.retain(|&id| seen.insert(id));
     Ok(ids)
 }
 
@@ -748,7 +748,7 @@ pub(super) fn resolve_sources(
     env: &dyn Env,
 ) -> Result<Vec<Source>> {
     let sources = if params.tape {
-        if !params.media.is_empty()
+        if params.media.is_some()
             || params.range.is_some()
             || params.compound.is_some()
             || params.timeline.is_some()
@@ -761,7 +761,7 @@ pub(super) fn resolve_sources(
         }
         tape_sources(p, params)?
     } else {
-        if params.media.is_empty()
+        if params.media.is_none()
             && params.generator.is_none()
             && params.compound.is_none()
             && params.timeline.is_none()
@@ -777,8 +777,7 @@ pub(super) fn resolve_sources(
     let kept: Vec<Source> = sources
         .into_iter()
         .flat_map(|s| {
-            let left_out = p
-                .media(&s.media)
+            let left_out = (s.media.and_then(|id| p.media(id)))
                 .map(|m| p.left_out_frames(m, s.phase))
                 .unwrap_or_default();
             vidcut_project::model::uncovered(s.range.0, s.range.1, &left_out)
@@ -810,7 +809,7 @@ pub(super) fn source_parts(p: &Project, s: &Source) -> (bool, usize) {
         };
         return (k.has_picture() || audio == 0, audio);
     }
-    p.media(&s.media).map_or((false, 0), |m| {
+    s.media.and_then(|id| p.media(id)).map_or((false, 0), |m| {
         (m.info.video.is_some(), m.info.sound_tracks().len())
     })
 }
@@ -841,13 +840,14 @@ pub(super) fn source_rows(
                 "audio_stream cannot be combined with video_only",
             ));
         }
-        let Some(m) = p.media(&s.media) else {
-            return Err(Error::not_found(format!("there is no media {}", s.media)));
+        let Some(m) = s.media.and_then(|id| p.media(id)) else {
+            let id = s.media.map(|m| m.to_string()).unwrap_or_default();
+            return Err(Error::not_found(format!("there is no media {id}")));
         };
         if m.info.audio.get(stream as usize).is_none() {
             return Err(Error::not_found(format!(
                 "{} has no audio stream {stream}",
-                s.media
+                m.id
             )));
         }
         s.audio_only = true;
@@ -1001,7 +1001,7 @@ pub(super) fn tape_sources(p: &Project, params: &SourceParams) -> Result<Vec<Sou
     Ok(pieces
         .into_iter()
         .map(|piece| Source {
-            media: piece.media,
+            media: Some(piece.media),
             range: piece.range,
             video_only: params.video_only,
             audio_only: params.audio_only,
@@ -1024,7 +1024,7 @@ pub(super) fn matte_target(
     matte: Option<&vidcut_project::model::Matte>,
     bin: bool,
 ) -> Result<()> {
-    let Some(of) = matte.and_then(|m| m.of.as_deref()) else {
+    let Some(of) = matte.and_then(|m| m.of) else {
         return Ok(());
     };
     if bin {
@@ -1041,20 +1041,20 @@ pub(super) fn matte_target(
     Ok(())
 }
 
-pub(super) fn remove_media(p: &mut Project, media: &[String]) {
-    let mut gone: HashSet<String> = media.iter().cloned().collect();
+pub(super) fn remove_media(p: &mut Project, media: &[MediaId]) {
+    let mut gone: HashSet<MediaId> = media.iter().copied().collect();
     loop {
-        let of = |m: &Media| m.matte.as_ref().and_then(|x| x.of.clone());
-        let mattes: Vec<String> = (p.pool_media())
+        let of = |m: &Media| m.matte.as_ref().and_then(|x| x.of);
+        let mattes: Vec<MediaId> = (p.pool_media())
             .filter(|m| !gone.contains(&m.id) && of(m).is_some_and(|of| gone.contains(&of)))
-            .map(|m| m.id.clone())
+            .map(|m| m.id)
             .collect();
         if mattes.is_empty() {
             break;
         }
         gone.extend(mattes);
     }
-    for id in &gone {
+    for &id in &gone {
         if let Some(m) = p.media.get_mut(id) {
             m.removed = true;
             m.bin.clear();
@@ -1113,12 +1113,12 @@ pub(super) fn drop_unused_removed(p: &mut Project) {
     if !p.media.iter().any(|m| m.removed) {
         return;
     }
-    let used: HashSet<String> = p.files_used().into_iter().map(String::from).collect();
+    let used: HashSet<MediaId> = p.files_used();
     loop {
-        let unused: HashSet<String> = (p.media.iter())
+        let unused: HashSet<MediaId> = (p.media.iter())
             .filter(|m| m.removed && !used.contains(&m.id))
-            .filter(|m| p.clip_mattes_kept(&m.id).is_none())
-            .map(|m| m.id.clone())
+            .filter(|m| p.clip_mattes_kept(m.id).is_none())
+            .map(|m| m.id)
             .collect();
         if unused.is_empty() {
             return;
@@ -1139,8 +1139,8 @@ pub(super) fn copied_json(
     out
 }
 
-pub(super) fn forget_tape_marks(p: &mut Project, media: &str) {
-    if p.tape_marks.order.iter().any(|m| m == media) {
+pub(super) fn forget_tape_marks(p: &mut Project, media: MediaId) {
+    if p.tape_marks.order.contains(&media) {
         p.tape_marks = Default::default();
     }
 }
@@ -1181,7 +1181,7 @@ pub(super) fn generator_source(
     params: &SourceParams,
     generator: Generator,
 ) -> Result<Source> {
-    if !params.media.is_empty() || params.adjustment {
+    if params.media.is_some() || params.adjustment {
         return Err(Error::usage(
             "give one of media, generator, compound or adjustment",
         ));
@@ -1198,7 +1198,7 @@ pub(super) fn generator_source(
 }
 
 pub(super) fn adjustment_source(p: &Project, params: &SourceParams) -> Result<Source> {
-    if !params.media.is_empty()
+    if params.media.is_some()
         || params.compound.is_some()
         || ops::generators::source_of(params.generator, &params.settings)?.is_some()
     {
@@ -1238,18 +1238,18 @@ pub(super) fn marked_parts(
 }
 
 pub(super) enum MarkTarget {
-    Media,
+    Media(MediaId),
     Compound(String),
     Timeline(String),
 }
 
 pub(super) fn mark_target(
     p: &Project,
-    media: &str,
+    media: Option<MediaId>,
     compound: Option<&str>,
     timeline: Option<&str>,
 ) -> Result<MarkTarget> {
-    let count = usize::from(!media.is_empty())
+    let count = usize::from(media.is_some())
         + usize::from(compound.is_some())
         + usize::from(timeline.is_some());
     if count > 1 {
@@ -1263,7 +1263,9 @@ pub(super) fn mark_target(
     if let Some(q) = timeline {
         return lookup::timelines::find(p, q).map(MarkTarget::Timeline);
     }
-    Ok(MarkTarget::Media)
+    Ok(MarkTarget::Media(
+        vidcut_project::lookup::pooled_of(p, media)?.id,
+    ))
 }
 
 pub(super) fn compound_source(
@@ -1304,7 +1306,7 @@ pub(super) fn block_source(
     marked: (i64, i64),
 ) -> Result<Source> {
     let given = [
-        !params.media.is_empty(),
+        params.media.is_some(),
         params.generator.is_some(),
         params.compound.is_some(),
         params.timeline.is_some(),
@@ -1385,9 +1387,7 @@ pub(super) fn source(p: &Project, sheet_id: &SheetId, params: &SourceParams) -> 
     if let Some(generator) = ops::generators::source_of(params.generator, &params.settings)? {
         return generator_source(p, params, generator);
     }
-    let media = p
-        .pooled(&params.media)
-        .ok_or_else(|| Error::not_found(format!("no media {}", params.media)))?;
+    let media = vidcut_project::lookup::pooled_of(p, params.media)?;
     let (marked, split) = marked_parts(p, media, params)?;
     let ((first, end), phase) = p.on_timeline(media, marked);
     if marked.1 > marked.0 && end <= first {
@@ -1406,7 +1406,7 @@ pub(super) fn source(p: &Project, sheet_id: &SheetId, params: &SourceParams) -> 
         audio: on(a),
     });
     Ok(Source {
-        media: params.media.clone(),
+        media: params.media,
         range,
         phase,
         video_only: params.video_only,
@@ -1542,7 +1542,7 @@ mod tests {
         }))
         .unwrap();
         let src = Source {
-            media: "m1".into(),
+            media: Some(MediaId::new(1)),
             range: (0, 24),
             track: Some("A2".into()),
             ..Source::default()

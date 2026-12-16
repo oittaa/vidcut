@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use vidcut_project::duck::Dip;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::fades::Curve;
+use vidcut_project::model::MediaId;
 use vidcut_project::model::{
     BusSend, Clip, ClipAudio, ClipId, Clips, CompoundTarget, DuckDetect, Keyframe, Media,
     MediaFile, OpenCompound, Project, TrackFormat, TrackKind, TrackView,
@@ -18,7 +19,7 @@ use vidcut_project::transitions;
 
 use super::plan::LaneTrack;
 use super::sounds::MixParts;
-use super::video::{found, origin_of, zero_i64};
+use super::video::{clip_file, origin_of, zero_i64};
 
 /// The mix of a track: its lanes. The mix goes through the track's Dialogue
 /// Leveler, its inserts, its Dynamics, its equalizer, its pan and its fader,
@@ -354,7 +355,7 @@ impl PartialEq for SoundSource {
 /// An audio stream of a media file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct SoundFile {
-    pub media: String,
+    pub media: MediaId,
     #[serde(flatten)]
     pub path: MediaFile,
     /// Which of the media's audio streams.
@@ -982,7 +983,7 @@ fn clip_sound<'a>(
     let clip = c.heard();
     let file = match c.compound().is_some() {
         true => None,
-        false => Some(found(p.clip_media(c), c.media().unwrap_or_default())?),
+        false => Some(clip_file(p, c)?),
     };
     let end = match (&clip, file) {
         (Cow::Borrowed(_), _) => i64::MAX,
@@ -1557,7 +1558,7 @@ fn played(m: &Media, c: &Clip, audio: &ClipAudio, format: TrackFormat) -> Option
 fn file_of(m: &Media, c: &Clip, audio: &ClipAudio, format: TrackFormat) -> SoundSource {
     let (path, origin) = origin_of(m);
     SoundSource::File(Box::new(SoundFile {
-        media: m.id.clone(),
+        media: m.id,
         path,
         stream: audio.stream,
         heard: played(m, c, audio, format),

@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use vidcut_project::model::{ColorGroupId, SheetId, TransitionId};
+use vidcut_project::model::{ColorGroupId, MediaId, SheetId, TransitionId};
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -136,7 +136,7 @@ fn clip_color(item: &Value) -> Option<String> {
 #[derive(Debug, Clone, Copy)]
 pub enum Locations<'a> {
     Absolute,
-    Bundle(&'a HashMap<String, String>),
+    Bundle(&'a HashMap<MediaId, String>),
 }
 
 fn start_tc(m: &Media, fps: Rational) -> f64 {
@@ -219,7 +219,7 @@ fn written_compound(p: &Project, k: &Compound, locations: Locations) -> Compound
     let mut out = k.clone();
     if let Some(kept) = out.kept_otio.as_mut() {
         let bundled: Vec<&Media> = (p.compound_files(k).into_iter())
-            .filter(|id| names.contains_key(*id))
+            .filter(|id| names.contains_key(id))
             .filter_map(|id| p.media(id))
             .collect();
         bundle_nested(kept.make_mut(), &bundled, names, k.sheet.fps);
@@ -389,11 +389,11 @@ fn clips_for(files: Files, tracks: &Tracks) -> Vec<&Clip> {
     }
 }
 
-pub fn used_media(p: &Project, sheet_id: &SheetId, span: Option<(i64, i64)>) -> Vec<String> {
+pub fn used_media(p: &Project, sheet_id: &SheetId, span: Option<(i64, i64)>) -> Vec<MediaId> {
     media_for(p, sheet_id, Files::Held, span)
 }
 
-pub fn played_media(p: &Project, sheet_id: &SheetId, span: Option<(i64, i64)>) -> Vec<String> {
+pub fn played_media(p: &Project, sheet_id: &SheetId, span: Option<(i64, i64)>) -> Vec<MediaId> {
     media_for(p, sheet_id, Files::Played, span)
 }
 
@@ -402,7 +402,7 @@ fn media_for(
     sheet_id: &SheetId,
     files: Files,
     span: Option<(i64, i64)>,
-) -> Vec<String> {
+) -> Vec<MediaId> {
     let (a, b) = span.unwrap_or((0, p.end(sheet_id)));
     let mut clips = clips_for(files, p.tracks(sheet_id));
     clips.retain(|c| exported(c, a, b));
@@ -415,7 +415,7 @@ fn files_of<'a>(
     files: Files,
     clips: &[&'a Clip],
     span: Option<(i64, i64)>,
-) -> Vec<String> {
+) -> Vec<MediaId> {
     let mut families = HashSet::new();
     let mut seen = HashSet::new();
     for c in clips {
@@ -429,20 +429,19 @@ fn files_of<'a>(
     };
     let fonts = (p.media.iter().filter(|m| !m.removed))
         .filter(named)
-        .map(|m| m.id.as_str());
+        .map(|m| m.id);
     let nested = p.compounds_held(clips.iter().copied());
     let offline = (p.timelines.iter())
         .filter(|t| nested.contains(t.id.as_str()))
         .filter_map(|t| t.offline_ref.as_ref())
         .chain(p.offline_ref())
         .filter(|_| files == Files::Held)
-        .map(|r| r.media.as_str());
+        .map(|r| r.media);
     let mut listed = HashSet::new();
     (p.files_for(files, clips.iter().copied()).into_iter())
         .chain(fonts)
         .chain(offline)
         .filter(|id| listed.insert(*id))
-        .map(str::to_string)
         .collect()
 }
 
@@ -451,12 +450,12 @@ pub(crate) fn pool_of<'a>(
     sheet_id: &SheetId,
     clips: &[&'a Clip],
     span: Option<(i64, i64)>,
-) -> HashSet<String> {
-    let mut pool: HashSet<String> = files_of(p, sheet_id, Files::Held, clips, span)
+) -> HashSet<MediaId> {
+    let mut pool: HashSet<MediaId> = files_of(p, sheet_id, Files::Held, clips, span)
         .into_iter()
         .collect();
-    let owners: Vec<String> = (p.media.iter().filter(|m| pool.contains(&m.id)))
-        .filter_map(|m| m.matte.as_ref()?.of.clone())
+    let owners: Vec<MediaId> = (p.media.iter().filter(|m| pool.contains(&m.id)))
+        .filter_map(|m| m.matte.as_ref()?.of)
         .collect();
     pool.extend(owners);
     pool
@@ -482,7 +481,7 @@ pub(crate) fn same_media<'a>(r: &MediaRef, among: &[&'a Media]) -> Option<&'a Me
 fn bundle_nested(
     v: &mut Value,
     bundled: &[&Media],
-    names: &HashMap<String, String>,
+    names: &HashMap<MediaId, String>,
     fps: Rational,
 ) {
     let s = schema(v);
@@ -965,7 +964,7 @@ fn tracks_of(
                 .flat_map(TrackView::every_clip)
                 .filter(|c| c.compound().is_some() && exported(c, a, b));
             (p.files_held(clips).into_iter())
-                .filter(|id| names.contains_key(*id))
+                .filter(|id| names.contains_key(id))
                 .filter_map(|id| p.media(id))
                 .collect()
         }

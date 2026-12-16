@@ -535,7 +535,7 @@ pub struct TapeMarks {
     pub mark_out: Option<i64>,
     /// Media ids in the tape order these frames refer to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub order: Vec<String>,
+    pub order: Vec<MediaId>,
 }
 
 impl TapeMarks {

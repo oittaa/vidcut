@@ -698,7 +698,7 @@ pub fn set(
         || node_change.changes_mix();
     for one in of {
         let frame = key_frame(p, sheet_id, one, at)?;
-        let matte = (node_change.matte.as_deref())
+        let matte = (node_change.matte)
             .map(|m| super::grade_mattes::node_of(p, sheet_id, one, m))
             .transpose()?;
         edited(p, sheet_id, one, |g| {

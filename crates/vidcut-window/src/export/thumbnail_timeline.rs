@@ -5,7 +5,7 @@ use vidcut_project::model::SheetId;
 use eframe::egui::{self, Rect, RichText, Sense, pos2, vec2};
 use serde_json::json;
 use vidcut_commands::{ClipLabel, Page};
-use vidcut_project::model::{Clip, ClipId, Media, Project, RenderRange};
+use vidcut_project::model::{Clip, ClipId, Media, MediaId, Project, RenderRange};
 
 use crate::bridge::PlayerId;
 use crate::color::color_groups::group_items;
@@ -39,7 +39,7 @@ struct Thumb {
     clip: ClipId,
     start: i64,
     end: i64,
-    media: String,
+    media: Option<MediaId>,
     look: String,
     timecode: String,
     name: String,
@@ -188,7 +188,7 @@ fn thumbs(p: &Project, sheet_id: &SheetId, filtered: bool, now: u64) -> (Vec<Thu
                 clip: c.id,
                 start: c.start,
                 end: c.end(),
-                media: c.media().unwrap_or_default().to_string(),
+                media: c.media(),
                 look: look(p, &settings, c, media),
                 timecode,
                 name: p.clip_name(c).unwrap_or_default(),
@@ -246,8 +246,8 @@ impl Workspace {
         let clip_mode = self.shown_level(sheet_id).group().is_none();
         let mut grouping = None;
         let mut versioning = None;
-        let tied = (current.map(|i| &list[i])).and_then(|t| Some((t.media.as_str(), t.remote?)));
-        let sharing = |t: &Thumb| tied == Some((t.media.as_str(), t.remote.unwrap_or(0)));
+        let tied = (current.map(|i| &list[i])).and_then(|t| Some((t.media, t.remote?)));
+        let sharing = |t: &Thumb| tied == Some((t.media, t.remote.unwrap_or(0)));
         let shared = list.iter().filter(|t| sharing(t)).count() > 1;
         let shown = egui::ScrollArea::horizontal()
             .auto_shrink([false, false])
@@ -273,7 +273,7 @@ impl Workspace {
                             let painter = ui.painter_at(rect);
                             painter.rect_filled(rect, 2.0, colors.panel_dark);
                             if ui.is_rect_visible(rect)
-                                && let Some(m) = p.media(&t.media)
+                                && let Some(m) = t.media.and_then(|id| p.media(id))
                                 && let Some(texture) =
                                     self.clip_picture(ui.ctx(), p, sheet_id, m, t)
                             {

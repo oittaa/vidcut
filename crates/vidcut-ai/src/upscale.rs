@@ -409,7 +409,7 @@ fn enlarging<'a>(p: &'a Project, plans: &[&RenderPlan]) -> Vec<Enlarging<'a>> {
             if !upscale.ai() {
                 continue;
             }
-            let Some(m) = p.media(media) else {
+            let Some(m) = media.and_then(|id| p.media(id)) else {
                 continue;
             };
             let shape = if **path == *m.path {

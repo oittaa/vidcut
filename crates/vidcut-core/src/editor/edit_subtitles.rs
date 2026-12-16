@@ -124,9 +124,7 @@ pub(super) fn try_edit(
                 let path = match (path, media) {
                     (Some(path), None) => path.clone(),
                     (None, Some(id)) => {
-                        let m = p
-                            .pooled(id)
-                            .ok_or_else(|| Error::not_found(format!("no media {id}")))?;
+                        let m = pool_item(p, *id)?;
                         if m.subtitles.is_none() {
                             return Err(Error::invalid(format!("{id} isn't a subtitle file")));
                         }
@@ -618,7 +616,7 @@ pub(super) fn try_edit(
                 let mut joined = Joined::kept(p);
                 for &id in &ids {
                     if let Some(k) = p.clip(sheet_id, id).and_then(|c| p.clip_played(c)) {
-                        played.extend(p.compound_files(k).into_iter().map(String::from));
+                        played.extend(p.compound_files(k));
                     }
                     made.extend(decompose(
                         p,
@@ -691,7 +689,7 @@ pub(super) fn try_edit(
                             continue;
                         };
                         for n in 1..=transcript::speaker_count(&speech.said) {
-                            let voice = vidcut_project::speakers::voice(&m.id, a.index, n);
+                            let voice = vidcut_project::speakers::voice(m.id, a.index, n);
                             let is = p.speakers.links.get(&voice).cloned();
                             if is.unwrap_or_else(|| vidcut_project::speakers::heard_person(run, n))
                                 == from
@@ -726,10 +724,8 @@ pub(super) fn try_edit(
                 speaker,
                 person,
             }) => {
-                if p.pooled(media).is_none() {
-                    return Err(Error::not_found(format!("no media {media}")));
-                }
-                let voice = vidcut_project::speakers::voice(media, *stream, *speaker);
+                pool_item(p, *media)?;
+                let voice = vidcut_project::speakers::voice(*media, *stream, *speaker);
                 match person.as_deref().map(str::trim) {
                     Some("") => return Err(Error::usage("person: a name from speakers.list")),
                     Some(k) => p.speakers.links.insert(voice.clone(), k.to_string()),
@@ -744,15 +740,13 @@ pub(super) fn try_edit(
                 end,
                 person,
             }) => {
-                if p.pooled(media).is_none() {
-                    return Err(Error::not_found(format!("no media {media}")));
-                }
+                pool_item(p, *media)?;
                 if !(start.is_finite() && end.is_finite() && end > start) {
                     return Err(Error::usage("start and end: seconds, end after start"));
                 }
                 let person = person.as_deref().map(str::trim).unwrap_or_default();
                 p.speakers.assign(vidcut_project::speakers::Assigned {
-                    media: media.clone(),
+                    media: *media,
                     stream: *stream,
                     start: *start,
                     end: *end,
@@ -776,7 +770,7 @@ pub(super) fn try_edit(
                     Some(list) => {
                         let mut set = std::collections::BTreeSet::new();
                         for id in list.to_vec() {
-                            pool_item(p, &id)?;
+                            pool_item(p, id)?;
                             set.insert(id);
                         }
                         Some(set)

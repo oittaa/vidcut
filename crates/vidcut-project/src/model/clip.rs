@@ -156,8 +156,8 @@ pub struct Take {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct TakeSource {
     /// Media id. Left out for a compound clip.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub media: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<MediaId>,
     /// The id of a compound clip. Left out for media.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compound: Option<String>,
@@ -180,7 +180,7 @@ pub struct TakeSource {
 impl TakeSource {
     pub fn of(c: &Clip, duration: i64) -> Self {
         Self {
-            media: c.media().unwrap_or_default().to_string(),
+            media: c.media(),
             compound: c.compound().map(String::from),
             source_in: c.source_in,
             phase: c.phase,
@@ -203,7 +203,9 @@ impl TakeSource {
             Self {
                 adjustment: true, ..
             } => Some(ClipSource::Adjustment),
-            Self { media, .. } if !media.is_empty() => Some(ClipSource::Media(media.clone())),
+            Self {
+                media: Some(id), ..
+            } => Some(ClipSource::Media(*id)),
             _ => None,
         }
     }
@@ -212,7 +214,7 @@ impl TakeSource {
         match self.played() {
             Some(s) => c.source = s,
             None if matches!(c.source, ClipSource::Title(_) | ClipSource::Generator(_)) => {}
-            None => c.source = ClipSource::Media(String::new()),
+            None => c.source = ClipSource::Offline,
         }
         c.source_in = self.source_in;
         c.phase = self.phase;

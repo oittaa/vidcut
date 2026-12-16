@@ -5,7 +5,7 @@ use vidcut_project::dirs;
 use vidcut_project::export::names::{
     DEFAULT_REEL, kept_levels, sanitize, sanitize_reel, sanitize_suffix,
 };
-use vidcut_project::model::SheetId;
+use vidcut_project::model::{MediaId, SheetId};
 
 use serde_json::{Value, json};
 use vidcut_core::editor::{media_context, source_context};
@@ -14,6 +14,7 @@ use vidcut_draw::burn::FontSet;
 use vidcut_draw::light::{Lights, Span};
 use vidcut_edit::ops::grade_versions;
 use vidcut_plan::render::{self, RenderPlan};
+use vidcut_play::export::audio::Unheard;
 use vidcut_play::export::encode::Availability;
 use vidcut_play::export::renderer::Finish;
 use vidcut_play::export::video::Sizes;
@@ -397,9 +398,9 @@ pub(crate) fn timeline(
         TimelineFormat::Otio => (Vec::new(), Vec::new()),
         TimelineFormat::Bundle(_) => bundle::plan(p, &ids, &otio::played_media(p, sheet_id, span))?,
     };
-    let names: HashMap<String, String> = items
+    let names: HashMap<MediaId, String> = items
         .iter()
-        .map(|i| (i.media.clone(), i.location.clone()))
+        .map(|i| (i.media, i.location.clone()))
         .collect();
     let locations = match format {
         TimelineFormat::Otio => Locations::Absolute,
@@ -950,7 +951,7 @@ struct ClipName<'a> {
     index: usize,
     name: &'a str,
     clip: ClipId,
-    media: &'a str,
+    media: Option<MediaId>,
     source: &'a Path,
     place: String,
     reel: Option<String>,
@@ -964,6 +965,7 @@ fn file_name(template: &str, c: &ClipName, source: &str, tags: &NameTags<'_>) ->
     let rate = tags.fps.decimal();
     let index = c.index.to_string();
     let clip = c.clip.to_string();
+    let media = c.media.map(|m| m.to_string()).unwrap_or_default();
     let tag_index = tags.index.map(|n| n.to_string()).unwrap_or_default();
     let table: [(&str, &str); 9] = [
         ("%Timeline Index", &tag_index),
@@ -998,7 +1000,7 @@ fn file_name(template: &str, c: &ClipName, source: &str, tags: &NameTags<'_>) ->
             ("{source}", source),
             ("{name}", c.name),
             ("{clip}", &clip),
-            ("{media}", c.media),
+            ("{media}", &media),
             ("{index}", &index),
         ]
         .into_iter()
@@ -1781,7 +1783,7 @@ pub(crate) fn prepare(
                     index: i + 1,
                     name: &plan.name,
                     clip: id,
-                    media: clip.media().unwrap_or_default(),
+                    media: clip.media(),
                     source: source_path,
                     place: place.clone(),
                     reel: (params.commercial && params.reel_folders).then(|| {
@@ -1881,7 +1883,9 @@ pub(crate) fn prepare(
                 Path::is_file,
                 |_, _| false,
             ) {
-                let name = p.media(&id).map_or(id, |m| m.name.clone());
+                let name = p
+                    .media(id)
+                    .map_or_else(|| id.to_string(), |m| m.name.clone());
                 if !proxies_used.contains(&name) {
                     proxies_used.push(name);
                 }
@@ -1898,9 +1902,14 @@ pub(crate) fn prepare(
         o.named()?;
         if settings.audio.is_some() {
             for id in vidcut_play::export::audio::unheard_reverbs(&o.plan) {
-                let name = p.media(id).map_or(id, |m| m.name.as_str());
-                if !unheard_reverb.iter().any(|n| n == name) {
-                    unheard_reverb.push(name.to_string());
+                let name = match id {
+                    Unheard::File(m) => {
+                        p.media(m).map_or_else(|| m.to_string(), |m| m.name.clone())
+                    }
+                    Unheard::Bus(b) => b.to_string(),
+                };
+                if !unheard_reverb.contains(&name) {
+                    unheard_reverb.push(name);
                 }
             }
         }
@@ -1928,7 +1937,7 @@ fn picture_kind(p: &Project, piece: &render::VideoPiece) -> PictureKind {
     let render::VideoPiece::Source { media, .. } = piece else {
         return PictureKind::default();
     };
-    p.media(media)
+    (media.and_then(|id| p.media(id)))
         .and_then(|m| m.video_as_read())
         .map_or(PictureKind::default(), |v| PictureKind {
             hdr: v.hdr,
@@ -1940,7 +1949,7 @@ fn piece_meta(p: &Project, piece: &render::VideoPiece) -> PieceMeta {
     let render::VideoPiece::Source { media, .. } = piece else {
         return PieceMeta::default();
     };
-    p.media(media)
+    (media.and_then(|id| p.media(id)))
         .and_then(|m| m.video_as_read())
         .map_or(PieceMeta::default(), |v| PieceMeta {
             hdr: v.hdr,
@@ -1952,9 +1961,9 @@ fn piece_meta(p: &Project, piece: &render::VideoPiece) -> PieceMeta {
         })
 }
 
-fn fill_hdr_metadata(p: &mut Project, ids: &[String]) {
+fn fill_hdr_metadata(p: &mut Project, ids: &[MediaId]) {
     let mut decoder = None;
-    for id in ids {
+    for &id in ids {
         let Some(m) = p.media.get_mut(id) else {
             continue;
         };
@@ -2149,18 +2158,18 @@ fn measure_outputs(
 }
 
 fn filled_project(prepared: &Prepared, p: &Project) -> Project {
-    let ids: Vec<String> = prepared
+    let ids: Vec<MediaId> = prepared
         .outputs
         .iter()
         .flat_map(|o| &o.plan.video)
         .flat_map(render::VideoPiece::with_flat_pieces)
         .flat_map(render::VideoPiece::layers)
         .filter_map(|(piece, _)| match piece {
-            render::VideoPiece::Source { media, path, .. }
-                if p.media(media).is_some_and(|m| m.path == **path) =>
-            {
-                Some(media.clone())
-            }
+            render::VideoPiece::Source {
+                media: Some(media),
+                path,
+                ..
+            } if p.media(*media).is_some_and(|m| m.path == **path) => Some(*media),
             _ => None,
         })
         .collect();
@@ -2181,7 +2190,9 @@ fn choose_piece_kind(
     piece: &render::VideoPiece,
 ) -> PictureKind {
     if let render::VideoPiece::Source { media, path, .. } = piece
-        && p.media(media).is_some_and(|m| m.path != **path)
+        && media
+            .and_then(|id| p.media(id))
+            .is_some_and(|m| m.path != **path)
     {
         return probed(piece);
     }
@@ -2195,7 +2206,9 @@ fn choose_piece_meta(
     piece: &render::VideoPiece,
 ) -> PieceMeta {
     if let render::VideoPiece::Source { media, path, .. } = piece
-        && p.media(media).is_some_and(|m| m.path != **path)
+        && media
+            .and_then(|id| p.media(id))
+            .is_some_and(|m| m.path != **path)
     {
         return probed(piece);
     }
@@ -2967,7 +2980,7 @@ pub(crate) fn frame(
     sheet_id: &SheetId,
     at: &TimeSpec,
     out: &Path,
-    media: Option<&str>,
+    media: Option<MediaId>,
     generator: Option<&Generator>,
     width: Option<u32>,
     playhead: Option<i64>,

@@ -11,7 +11,7 @@ use vidcut_project::dynamics::{Dynamics, DynamicsMeter};
 use vidcut_project::equalizer::Filter;
 use vidcut_project::leveler::Leveler;
 use vidcut_project::model::{
-    AudioPlugin, ClipCompressor, EffectsOrder, ElasticWave, Equalizer, Insert, MediaFile,
+    AudioPlugin, ClipCompressor, EffectsOrder, ElasticWave, Equalizer, Insert, MediaFile, MediaId,
     StripStage, TrackDynamics, TrackEqualizer, TrackFormat,
 };
 
@@ -37,13 +37,18 @@ fn strip_mask(strip: &Strip, routed: bool, mix: u64) -> u64 {
     }
 }
 
-pub fn unheard_reverbs(plan: &RenderPlan) -> Vec<&str> {
+pub enum Unheard<'a> {
+    File(MediaId),
+    Bus(&'a str),
+}
+
+pub fn unheard_reverbs(plan: &RenderPlan) -> Vec<Unheard<'_>> {
     let mix = channel_layout(plan.channels).bits();
     let heard = plan.mixes().into_iter();
     heard.flat_map(|parts| reverbs_lost(parts, mix)).collect()
 }
 
-fn reverbs_lost(parts: MixParts<'_>, mix: u64) -> Vec<&str> {
+fn reverbs_lost(parts: MixParts<'_>, mix: u64) -> Vec<Unheard<'_>> {
     let mut wide = vec![false; parts.audio.len()];
     let mut inserted = vec![false; parts.audio.len()];
     for s in parts.strips {
@@ -60,11 +65,11 @@ fn reverbs_lost(parts: MixParts<'_>, mix: u64) -> Vec<&str> {
         }
     }
     let lanes = parts.audio.iter().zip(wide).zip(inserted);
-    let mut out: Vec<&str> = lanes
+    let mut out: Vec<Unheard<'_>> = lanes
         .flat_map(|((lane, w), r)| lane.iter().map(move |piece| (piece, w, r)))
         .flat_map(|(piece, wide, inserted)| match piece {
             AudioPiece::Source { reverb, .. } if inserted || (wide && reverb.is_some()) => {
-                files_of(piece)
+                files_of(piece).into_iter().map(Unheard::File).collect()
             }
             _ => Vec::new(),
         })
@@ -73,18 +78,18 @@ fn reverbs_lost(parts: MixParts<'_>, mix: u64) -> Vec<&str> {
         if b.format.channels() > vidcut_project::reverb::MOST_CHANNELS
             && b.inserts.iter().any(|i| matches!(i, Insert::Reverb(_)))
         {
-            out.push(b.id.as_str());
+            out.push(Unheard::Bus(b.id.as_str()));
         }
     }
     out
 }
 
-fn files_of(piece: &AudioPiece) -> Vec<&str> {
-    let own = piece.file().map(|f| f.media.as_str());
+fn files_of(piece: &AudioPiece) -> Vec<MediaId> {
+    let own = piece.file().map(|f| f.media);
     let inner = piece.mix().map(|m| m.parts().with_inner());
     let pieces = (inner.into_iter().flatten()).flat_map(|m| m.audio.iter().flatten());
     own.into_iter()
-        .chain(pieces.filter_map(|p| Some(p.file()?.media.as_str())))
+        .chain(pieces.filter_map(|p| Some(p.file()?.media)))
         .collect()
 }
 
@@ -3116,7 +3121,7 @@ mod tests {
     fn piece(path: &Path) -> AudioPiece {
         serde_json::from_value(serde_json::json!({
             "kind": "source",
-            "from": { "kind": "file", "media": "m", "path": path, "stream": 0, "origin": 0.0 },
+            "from": { "kind": "file", "media": "m1", "path": path, "stream": 0, "origin": 0.0 },
             "source_sample": 0,
             "samples": RATE,
             "gain_db": 0.0,
@@ -3449,7 +3454,7 @@ mod tests {
                 );
                 let clip_piece: AudioPiece = serde_json::from_value(serde_json::json!({
                 "kind": "source",
-                "from": { "kind": "file", "media": "m", "path": src, "stream": 0, "origin": 0.0 },
+                "from": { "kind": "file", "media": "m1", "path": src, "stream": 0, "origin": 0.0 },
                 "source_sample": 0,
                 "samples": 512,
                 "gain_db": 0.0,
@@ -3946,7 +3951,7 @@ mod tests {
     fn source_slice(path: &Path, samples: i64, plugins: Vec<AudioPlugin>) -> AudioPiece {
         serde_json::from_value(serde_json::json!({
             "kind": "source",
-            "from": { "kind": "file", "media": "m", "path": path, "stream": 0, "origin": 0.0 },
+            "from": { "kind": "file", "media": "m1", "path": path, "stream": 0, "origin": 0.0 },
             "source_sample": 0,
             "samples": samples,
             "gain_db": 0.0,

@@ -4,6 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use vidcut_project::model::MarkPart;
+use vidcut_project::model::MediaId;
 use vidcut_project::sound_sets::DuckSet;
 use vidcut_project::speech::{Detect, SpeechParams, SpokenWord};
 use vidcut_project::time::{DurationSpec, RangeSpec, Rational, TimeSpec};
@@ -65,7 +66,7 @@ pub enum MediaCommand {
     #[serde(rename = "media.list")]
     MediaList {},
     #[serde(rename = "media.get")]
-    MediaGet { media: String },
+    MediaGet { media: MediaId },
     /// What a pool item's file says about itself, read from it again: the
     /// container's format, bit rate and tags (creation time, camera make and
     /// model, encoder), and each stream's codec and profile, bit rate, pixel
@@ -73,12 +74,12 @@ pub enum MediaCommand {
     /// layout, language and tags. An image sequence answers for its first
     /// picture.
     #[serde(rename = "media.details")]
-    MediaDetails { media: String },
+    MediaDetails { media: MediaId },
     /// Remove from the pool and from its synced groups. A group with no file
     /// left goes too. The clips and the compound clips that use it stay, and
     /// its clips are offline. Adding its file again brings them back.
     #[serde(rename = "media.remove")]
-    MediaRemove { media: OneOrMany<String> },
+    MediaRemove { media: OneOrMany<MediaId> },
     /// Point pool items at their files again (re-probed): one at `path`, or
     /// each found by name in the `search` folders and their subfolders.
     /// A file found is relinked only if it is the item's file (the same
@@ -88,7 +89,7 @@ pub enum MediaCommand {
     MediaRelink {
         /// Media ids. Absent: every item whose file is missing.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        media: Option<OneOrMany<String>>,
+        media: Option<OneOrMany<MediaId>>,
         /// The file, for one item.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         path: Option<PathBuf>,
@@ -97,14 +98,14 @@ pub enum MediaCommand {
         search: Vec<PathBuf>,
     },
     #[serde(rename = "media.rename")]
-    MediaRename { media: String, name: String },
+    MediaRename { media: MediaId, name: String },
     /// Create Subclip: a new pool item that is one part of `media`, with
     /// its own name, marks and markers. Its source frames count from the
     /// start of that part, and edits cannot reach past its ends. Returns
     /// its id.
     #[serde(rename = "media.subclip")]
     MediaSubclip {
-        media: String,
+        media: MediaId,
         /// The source frames of `media` that it holds. Default: between its
         /// marks, or the whole item.
         #[serde(default)]
@@ -125,7 +126,7 @@ pub enum MediaCommand {
     /// outside it is kept, not shown, and is back when the part holds it.
     #[serde(rename = "media.subclip_set")]
     MediaSubclipSet {
-        media: String,
+        media: MediaId,
         /// The new part, in frames from the first frame of the file.
         #[serde(default)]
         range: Option<RangeSpec>,
@@ -145,7 +146,7 @@ pub enum MediaCommand {
     /// measurements of the file, so a changed file has none.
     #[serde(rename = "media.transcribe")]
     MediaTranscribe {
-        media: OneOrMany<String>,
+        media: OneOrMany<MediaId>,
         #[serde(default)]
         stream: u32,
         #[serde(flatten)]
@@ -168,7 +169,7 @@ pub enum MediaCommand {
         /// Pool item id, when enrolling directly from one file instead of
         /// `person`.
         #[serde(default)]
-        media: Option<String>,
+        media: Option<MediaId>,
         #[serde(default)]
         stream: u32,
         /// Speaker number in `media`'s transcript.
@@ -212,7 +213,7 @@ pub enum MediaCommand {
     /// brings them back (Undelete).
     #[serde(rename = "media.leave_out")]
     MediaLeaveOut {
-        media: String,
+        media: MediaId,
         words: Vec<SpokenWord>,
         #[serde(default)]
         back: bool,
@@ -223,7 +224,7 @@ pub enum MediaCommand {
     /// `stream`, those of every sound stream.
     #[serde(rename = "media.transcripts.list")]
     MediaTranscriptsList {
-        media: String,
+        media: MediaId,
         #[serde(default)]
         stream: Option<u32>,
     },
@@ -232,7 +233,7 @@ pub enum MediaCommand {
     /// Words changed with `media.words.set` stay.
     #[serde(rename = "media.transcripts.main")]
     MediaTranscriptsMain {
-        media: String,
+        media: MediaId,
         #[serde(default)]
         stream: u32,
         #[serde(default)]
@@ -244,7 +245,7 @@ pub enum MediaCommand {
     /// them with `media.words.set` stay in the project.
     #[serde(rename = "media.transcripts.remove")]
     MediaTranscriptsRemove {
-        media: String,
+        media: MediaId,
         #[serde(default)]
         stream: u32,
         transcripts: Vec<String>,
@@ -258,7 +259,7 @@ pub enum MediaCommand {
     /// that touches that time, so the main transcript's words come back.
     #[serde(rename = "media.words.set")]
     MediaWordsSet {
-        media: String,
+        media: MediaId,
         #[serde(default)]
         stream: u32,
         start: f64,
@@ -276,7 +277,7 @@ pub enum MediaCommand {
     /// unless they have their own.
     #[serde(rename = "media.set")]
     MediaSet {
-        media: OneOrMany<String>,
+        media: OneOrMany<MediaId>,
         /// A color as `clip.set` takes it. Empty string clears it.
         #[serde(default)]
         color: Option<String>,
@@ -355,8 +356,8 @@ pub enum MediaCommand {
     #[serde(rename = "media.marks.set")]
     MediaMarksSet {
         /// Media id (`m1`). Omitted when `compound` or `timeline` is set.
-        #[serde(default)]
-        media: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        media: Option<MediaId>,
         /// A compound clip of the Media tab, by id or name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         compound: Option<String>,
@@ -383,7 +384,7 @@ pub enum MediaCommand {
     MediaFlagsAdd {
         /// Media ids (`m1`).
         #[serde(default)]
-        media: Option<OneOrMany<String>>,
+        media: Option<OneOrMany<MediaId>>,
         /// Timeline clips: the media of each gets the flag.
         #[serde(default)]
         clips: Option<OneOrMany<ClipRef>>,
@@ -396,7 +397,7 @@ pub enum MediaCommand {
     MediaFlagsClear {
         /// Media ids (`m1`).
         #[serde(default)]
-        media: Option<OneOrMany<String>>,
+        media: Option<OneOrMany<MediaId>>,
         /// Timeline clips: the media of each loses the flags.
         #[serde(default)]
         clips: Option<OneOrMany<ClipRef>>,
@@ -409,8 +410,8 @@ pub enum MediaCommand {
     #[serde(rename = "media.marks.clear")]
     MediaMarksClear {
         /// Media id (`m1`). Omitted when `compound` or `timeline` is set.
-        #[serde(default)]
-        media: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        media: Option<MediaId>,
         /// A compound clip of the Media tab, by id or name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         compound: Option<String>,
@@ -426,7 +427,7 @@ pub enum MediaCommand {
     /// nothing, and named alone, it is an error.
     #[serde(rename = "media.move")]
     MediaMove {
-        media: OneOrMany<String>,
+        media: OneOrMany<vidcut_project::model::PoolItemId>,
         bin: String,
     },
     /// Write playback proxies for video and image sequences. With no `media`,
@@ -436,7 +437,7 @@ pub enum MediaCommand {
     ProxyGenerate {
         /// Media ids. Absent: every video and image sequence.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        media: Option<OneOrMany<String>>,
+        media: Option<OneOrMany<MediaId>>,
         /// Longest side in pixels, even, from 16 to 7680. Default: the
         /// preferences' proxy size (960 unless changed). Pictures already
         /// smaller stay their size.
@@ -454,7 +455,7 @@ pub enum MediaCommand {
     #[serde(rename = "proxy.remove")]
     ProxyRemove {
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        media: Option<OneOrMany<String>>,
+        media: Option<OneOrMany<MediaId>>,
     },
     /// The bins of the Media tab.
     #[serde(rename = "bins.list")]
@@ -478,7 +479,7 @@ pub enum MediaCommand {
     #[serde(rename = "analyze.silence")]
     AnalyzeSilence {
         #[serde(default)]
-        media: Option<String>,
+        media: Option<MediaId>,
         #[serde(default)]
         clips: Option<OneOrMany<ClipRef>>,
         /// What counts as silence.
@@ -511,7 +512,7 @@ pub enum MediaCommand {
     #[serde(rename = "analyze.scenes")]
     AnalyzeScenes {
         #[serde(default)]
-        media: Option<String>,
+        media: Option<MediaId>,
         #[serde(default)]
         clips: Option<OneOrMany<ClipRef>>,
         /// Scene score (0..100) from which a frame starts a new shot.
@@ -522,7 +523,7 @@ pub enum MediaCommand {
     #[serde(rename = "analyze.black")]
     AnalyzeBlack {
         #[serde(default)]
-        media: Option<String>,
+        media: Option<MediaId>,
         #[serde(default)]
         clips: Option<OneOrMany<ClipRef>>,
         /// Share of a frame's pixels that must be black (0..1).
@@ -572,7 +573,7 @@ pub enum MediaCommand {
     AnalyzeWords {
         /// A pool item: its words in source frames, from its transcript.
         #[serde(default)]
-        media: Option<String>,
+        media: Option<MediaId>,
         /// With `media`: the sound stream whose transcript is read, counted
         /// from 0. Default: the first one transcribed.
         #[serde(default)]

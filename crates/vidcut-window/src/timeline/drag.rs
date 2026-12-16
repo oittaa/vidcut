@@ -531,7 +531,7 @@ impl Workspace {
             let ids = if self.snap.selection.media.contains(media) {
                 self.snap.selection.media.clone()
             } else {
-                vec![media.clone()]
+                vec![*media]
             };
             self.send("media.move", json!({ "media": ids, "bin": bin }));
             self.timeline.snap_flipped = false;
@@ -542,7 +542,7 @@ impl Workspace {
             && self.pool.over_bins(pos)
             && let Gesture::Media { media, range, .. } = &d.drag.gesture
         {
-            self.pool.ask_subclip(NewSubclip::new(media, *range));
+            self.pool.ask_subclip(NewSubclip::new(*media, *range));
             self.timeline.snap_flipped = false;
             return true;
         }
@@ -1077,7 +1077,7 @@ impl Workspace {
                             .compound()
                             .is_some_and(|cid| vidcut_project::nesting::is_nested(p, cid))
                             || (c.compound().is_none()
-                                && p.pooled(c.media().unwrap_or_default()).is_some()))
+                                && c.media().is_some_and(|m| p.pooled(m).is_some())))
                 })
             {
                 self.send("viewer.load", json!({ "clip": id }));

@@ -55,8 +55,8 @@ pub(crate) struct Job {
 
 pub(crate) enum Msg {
     Missing {
-        media: HashSet<String>,
-        proxies: HashMap<String, PathBuf>,
+        media: HashSet<vidcut_project::model::MediaId>,
+        proxies: HashMap<vidcut_project::model::MediaId, PathBuf>,
     },
     Request {
         envelope: Envelope,
@@ -119,12 +119,12 @@ pub(crate) enum Msg {
         result: Result<Arc<Project>>,
     },
     Thumbs {
-        media: String,
+        media: vidcut_project::model::MediaId,
         wanted: String,
         result: std::result::Result<bool, String>,
     },
     Waveform {
-        media: String,
+        media: vidcut_project::model::MediaId,
         wanted: String,
         result: std::result::Result<vidcut_project::waveform::Waveform, String>,
     },

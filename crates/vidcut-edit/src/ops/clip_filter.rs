@@ -31,7 +31,7 @@ pub(crate) fn check(p: &Project, f: &ClipFilter) -> Result<()> {
         ClipFilter::CommonSource {
             media: Some(id),
             compound: None,
-        } if p.media(id).is_none() => Err(Error::not_found(format!("no media {id}"))),
+        } if p.media(*id).is_none() => Err(Error::not_found(format!("no media {id}"))),
         ClipFilter::CommonSource {
             media: None,
             compound: Some(id),

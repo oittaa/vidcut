@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use vidcut_project::error::{Error, Result};
 use vidcut_project::generators::{Axis, Pattern};
+use vidcut_project::model::MediaId;
 use vidcut_project::model::{
     AlphaMode, Chart, Clip, ClipCache, ClipId, ClipScaling, ColorSpace, CompositeMode, Generator,
     Grade, Gradient, Keyframe, MatteTiming, Media, MediaFile, Picture, PictureTransition, Project,
@@ -23,7 +24,8 @@ use vidcut_project::pace::{FileClock, Pace, grid_slack, shown_frame};
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum VideoPiece {
     Source {
-        media: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        media: Option<MediaId>,
         #[serde(flatten)]
         path: MediaFile,
         /// Raw timestamp (s) of the media's first video frame (`o`).
@@ -447,7 +449,7 @@ pub struct Placed {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct MatteFile {
     /// The pool item, as the matte nodes name it.
-    pub media: String,
+    pub media: MediaId,
     /// Frame timing (`offset`, `loop`, `freeze`) shared by the matte nodes
     /// reading this entry. Left out at its usual value.
     #[serde(default, skip_serializing_if = "MatteTiming::is_usual")]
@@ -482,7 +484,7 @@ impl MatteFile {
         let (path, origin) = origin_of(m);
         let piece = |alpha_mode| -> Arc<[VideoPiece]> {
             Arc::from(vec![VideoPiece::Source {
-                media: m.id.clone(),
+                media: Some(m.id),
                 path: path.clone(),
                 origin,
                 source_frame: 0,
@@ -508,7 +510,7 @@ impl MatteFile {
             false => AlphaMode::None,
         };
         Some(Self {
-            media: m.id.clone(),
+            media: m.id,
             timing,
             pieces: piece(AlphaMode::None),
             alpha: alpha.then(|| piece(mode)),
@@ -526,9 +528,9 @@ pub fn mattes_of(p: &Project, g: Option<&Grade>) -> Vec<MatteFile> {
     let Some(g) = g else {
         return Vec::new();
     };
-    let mut ids: Vec<(&str, MatteTiming, bool)> = (g.every_node())
+    let mut ids: Vec<(MediaId, MatteTiming, bool)> = (g.every_node())
         .filter_map(|d| d.tool.matte())
-        .map(|m| (m.media.as_str(), m.timing, !m.lum))
+        .filter_map(|m| Some((m.media?, m.timing, !m.lum)))
         .collect();
     ids.sort_unstable();
     ids.dedup_by(|b, a| match a.0 == b.0 && a.1 == b.1 {
@@ -1260,7 +1262,7 @@ impl VideoPiece {
             } => {
                 let still = matches!(image, Some(Image::Still));
                 Self::Source {
-                    media: media.clone(),
+                    media: *media,
                     path: path.clone(),
                     origin: *origin,
                     source_frame: source_frame + if still { 0 } else { pace.offset(k) },
@@ -1548,8 +1550,13 @@ pub(super) fn push_video(out: &mut Vec<VideoPiece>, piece: VideoPiece) {
     }
 }
 
-pub(super) fn found<'a>(m: Option<&'a Media>, id: &str) -> Result<&'a Media> {
-    m.ok_or_else(|| Error::not_found(format!("no media {id}")))
+pub(super) fn file(p: &Project, id: MediaId) -> Result<&Media> {
+    p.media(id)
+        .ok_or_else(|| Error::not_found(format!("no media {id}")))
+}
+
+pub(super) fn clip_file<'a>(p: &'a Project, c: &Clip) -> Result<&'a Media> {
+    vidcut_project::lookup::media_of(p, c.media())
 }
 
 pub(super) fn origin_of(m: &Media) -> (MediaFile, f64) {

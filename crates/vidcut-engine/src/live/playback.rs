@@ -10,7 +10,7 @@ use vidcut_plan::render::RenderPlan;
 use vidcut_plan::render::ducking::Unmeasured;
 use vidcut_project::disk_cache::Kind;
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{Media, TimelineSpace};
+use vidcut_project::model::{Media, MediaId, TimelineSpace};
 use vidcut_project::sources::Sources;
 use vidcut_project::threads::Work;
 use vidcut_project::{Error, Project, Result, dirs, disk_cache, fingerprint};
@@ -140,11 +140,9 @@ impl Live {
         let proxy_dir_changed = *self.proxy_dir != *folder;
         let same_media = same_media.is_some();
         if !same_media || proxy_dir_changed {
-            let proxy = |m: &Media| Some((m.id.clone(), m.proxy.as_ref()?.path_in(&folder)));
+            let proxy = |m: &Media| Some((m.id, m.proxy.as_ref()?.path_in(&folder)));
             self.missing_watch.watch(
-                p.pool_media()
-                    .map(|m| (m.id.clone(), m.path.clone()))
-                    .collect(),
+                p.pool_media().map(|m| (m.id, m.path.clone())).collect(),
                 p.pool_media().filter_map(proxy).collect(),
             );
         }
@@ -181,7 +179,7 @@ impl Live {
             fonts,
         });
         let p = &*project;
-        let in_pool = |m: &String| p.media(m).is_some_and(|m| !m.removed);
+        let in_pool = |m: &MediaId| p.media(*m).is_some_and(|m| !m.removed);
         self.selection.media.retain(in_pool);
         self.selection
             .clips
@@ -202,7 +200,7 @@ impl Live {
             {
                 t.marks = nested_timeline_marks(p, c, k);
                 self.sync_loop();
-            } else if let Some(m) = p.media(&t.media) {
+            } else if let Some(m) = t.media.and_then(|id| p.media(id)) {
                 t.marks = timeline_marks(p, c, m);
                 self.sync_loop();
             }
@@ -359,8 +357,8 @@ impl Live {
     }
 
     pub(super) fn forget_removed(&mut self, media: &[vidcut_project::model::Media]) {
-        let ids: HashSet<&str> = media.iter().map(|m| m.id.as_str()).collect();
-        let stays = |id: &String| ids.contains(id.as_str());
+        let ids: HashSet<MediaId> = media.iter().map(|m| m.id).collect();
+        let stays = |id: &MediaId| ids.contains(id);
         if !self.thumbs.iter().all(stays) {
             Arc::make_mut(&mut self.thumbs).retain(stays);
         }
@@ -400,11 +398,11 @@ impl Live {
                 && m.info.video.is_some()
                 && self.thumbs_wanted.get(&m.id) != Some(&pictures)
             {
-                self.thumbs_wanted.insert(m.id.clone(), pictures.clone());
+                self.thumbs_wanted.insert(m.id, pictures.clone());
                 if self.thumbs.contains(&m.id) {
                     Arc::make_mut(&mut self.thumbs).remove(&m.id);
                 }
-                let (tx, id, media) = (self.tx.clone(), m.id.clone(), m.clone());
+                let (tx, id, media) = (self.tx.clone(), m.id, m.clone());
                 let wanted = pictures;
                 self.workers.run(move || {
                     let _ = tx.send(Msg::Thumbs {
@@ -416,13 +414,13 @@ impl Live {
             }
             let sound = format!("{version}|{channels}ch");
             if !m.info.audio.is_empty() && self.waveforms_wanted.get(&m.id) != Some(&sound) {
-                self.waveforms_wanted.insert(m.id.clone(), sound.clone());
+                self.waveforms_wanted.insert(m.id, sound.clone());
                 if self.waveforms.contains_key(&m.id) {
                     let mut map = (*self.waveforms).clone();
                     map.remove(&m.id);
                     self.waveforms = Arc::new(map);
                 }
-                let (tx, id, path) = (self.tx.clone(), m.id.clone(), m.path.clone());
+                let (tx, id, path) = (self.tx.clone(), m.id, m.path.clone());
                 let streams = m.info.audio.len();
                 let wanted = sound;
                 let origin = fingerprint::media_origin(&m);
@@ -522,7 +520,7 @@ impl Live {
             ViewerMode::SourceClip => self
                 .source_media
                 .as_ref()
-                .and_then(|id| p.media(id).map(|m| p.media_frames(m)))
+                .and_then(|&id| p.media(id).map(|m| p.media_frames(m)))
                 .or(self.source_generator.as_ref().map(|g| g.frames))
                 .or(self
                     .source_compound
@@ -647,7 +645,7 @@ impl Live {
             .collect();
         let wanted: Vec<_> = missing
             .iter()
-            .filter_map(|u| Some((u.clone(), p.media(&u.media)?.clone())))
+            .filter_map(|u| Some((u.clone(), p.media(u.media)?.clone())))
             .collect();
         if wanted.is_empty() {
             return;
@@ -702,8 +700,7 @@ impl Live {
                 for r in refs.to_vec() {
                     let id = vidcut_core::editor::resolve_clip(p, sheet_id, &r, playhead)?;
                     if let Some(c) = p.clip(sheet_id, id) {
-                        let media = p.files_played([c]).into_iter().map(String::from);
-                        ranges.push((c.start, c.end(), Some(media.collect())));
+                        ranges.push((c.start, c.end(), Some(p.files_played([c]))));
                     }
                 }
                 self.render.delete_frames(p, sheet_id, &ranges, dry_run)

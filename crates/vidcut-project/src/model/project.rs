@@ -320,7 +320,7 @@ pub struct Timeline {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct OfflineRef {
     /// The pool media id (`m<N>`) linked as the offline reference clip.
-    pub media: String,
+    pub media: MediaId,
     /// Signed frame offset added to the timecode-aligned offline frame.
     /// Left out when zero.
     #[serde(default, skip_serializing_if = "is_zero_i64")]
@@ -428,7 +428,7 @@ pub enum ClipFilter {
     /// clip at the playhead.
     CommonSource {
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        media: Option<String>,
+        media: Option<MediaId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         compound: Option<String>,
     },
@@ -709,7 +709,7 @@ pub struct Speakers {
 /// `end`, in seconds of the file's sound.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Assigned {
-    pub media: String,
+    pub media: MediaId,
     pub stream: u32,
     pub start: f64,
     pub end: f64,
@@ -1535,7 +1535,7 @@ impl Project {
 
     pub fn offline_ref_frame(&self, timeline_frame: i64) -> Option<(&Media, i64)> {
         let r = self.offline_ref()?;
-        let m = self.media(&r.media)?;
+        let m = self.media(r.media)?;
         let fps = self.fps();
         let base = m
             .info
@@ -1866,7 +1866,7 @@ impl Project {
         self.groups.iter().find(|g| g.id == id)
     }
 
-    pub fn group_of(&self, media: &str) -> Option<&SyncGroup> {
+    pub fn group_of(&self, media: MediaId) -> Option<&SyncGroup> {
         self.groups
             .iter()
             .rev()
@@ -2026,7 +2026,7 @@ impl Project {
         Some(self.tracks_mut(sheet_id).track_mut(at))
     }
 
-    pub fn media(&self, id: &str) -> Option<&Media> {
+    pub fn media(&self, id: MediaId) -> Option<&Media> {
         self.media.get(id)
     }
 
@@ -2049,17 +2049,17 @@ impl Project {
         fonts
     }
 
-    pub fn pooled(&self, id: &str) -> Option<&Media> {
+    pub fn pooled(&self, id: MediaId) -> Option<&Media> {
         self.media(id).filter(|m| !m.removed)
     }
 
-    pub fn clip_mattes_kept(&self, of: &str) -> Option<&Media> {
-        (self.media.iter()).find(|m| m.matte.as_ref().and_then(|x| x.of.as_deref()) == Some(of))
+    pub fn clip_mattes_kept(&self, of: MediaId) -> Option<&Media> {
+        (self.media.iter()).find(|m| m.matte.as_ref().and_then(|x| x.of) == Some(of))
     }
 
-    pub fn clip_mattes<'a>(&'a self, of: &'a str) -> impl Iterator<Item = &'a Media> {
+    pub fn clip_mattes(&self, of: MediaId) -> impl Iterator<Item = &Media> {
         self.pool_media()
-            .filter(move |m| m.matte.as_ref().and_then(|x| x.of.as_deref()) == Some(of))
+            .filter(move |m| m.matte.as_ref().and_then(|x| x.of) == Some(of))
     }
 
     pub fn is_compound_used(&self, compound_id: &str) -> bool {
@@ -2288,8 +2288,8 @@ impl Project {
         id
     }
 
-    pub fn alloc_media_id(&mut self) -> String {
-        let id = format!("m{}", self.next_id.media);
+    pub fn alloc_media_id(&mut self) -> MediaId {
+        let id = MediaId::new(self.next_id.media);
         self.next_id.media += 1;
         id
     }

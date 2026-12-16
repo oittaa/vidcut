@@ -1,4 +1,5 @@
 use std::f32::consts::PI;
+use vidcut_project::model::MediaId;
 
 use serde_json::{Value, json};
 
@@ -157,7 +158,10 @@ fn a_compound_clip_on_the_source_track_keys_the_compressor() {
     let key = plan.strips[0].key.clone().unwrap();
     let inner = key.audio[0][0].mix().expect("the mix of the compound clip");
     assert_eq!((key.audio.len(), key.strips.len()), (1, 1));
-    assert_eq!(inner.audio[0][0].file().map(|f| &*f.media), Some("m2"));
+    assert_eq!(
+        inner.audio[0][0].file().map(|f| f.media),
+        Some(MediaId::new(2))
+    );
 }
 
 #[test]

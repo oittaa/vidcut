@@ -7,7 +7,7 @@ use hashbrown::{DefaultHashBuilder, HashTable};
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use super::Media;
+use super::{Media, MediaId};
 use crate::change::placed;
 use crate::shared::{Shared, SharedVec};
 
@@ -48,13 +48,13 @@ impl MediaPool {
         SharedVec::ptr_eq(&self.list, &other.list)
     }
 
-    pub fn no(&self, id: &str) -> Option<MediaNo> {
+    pub fn no(&self, id: MediaId) -> Option<MediaNo> {
         let hash = self.hasher.hash_one(id);
         let at = self.ids.find(hash, |&at| self.list[at].id == id)?;
         Some(MediaNo(*at))
     }
 
-    pub fn get(&self, id: &str) -> Option<&Media> {
+    pub fn get(&self, id: MediaId) -> Option<&Media> {
         self.no(id).map(|no| &self[no])
     }
 
@@ -69,7 +69,7 @@ impl MediaPool {
         })
     }
 
-    pub fn get_mut(&mut self, id: &str) -> Option<&mut Media> {
+    pub fn get_mut(&mut self, id: MediaId) -> Option<&mut Media> {
         let no = self.no(id)?;
         Some(&mut self[no])
     }
@@ -107,7 +107,7 @@ impl MediaPool {
     }
 
     pub fn put(&mut self, media: Media) -> Result<MediaNo, String> {
-        if self.no(&media.id).is_some() {
+        if self.no(media.id).is_some() {
             return Err(format!("duplicate id {}", media.id));
         }
         self.list.push(Arc::new(media));
@@ -145,7 +145,7 @@ impl MediaPool {
 
     fn name(&mut self, at: usize) -> Result<(), String> {
         let (list, hasher) = (&self.list, &self.hasher);
-        let id = |at: usize| list[at].id.as_str();
+        let id = |at: usize| list[at].id;
         let hash = |&at: &usize| hasher.hash_one(id(at));
         if self.ids.find(hash(&at), |&x| id(x) == id(at)).is_some() {
             return Err(format!("duplicate id {}", id(at)));

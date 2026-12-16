@@ -18,7 +18,7 @@ use vidcut_project::generators::{Axis, CENTER};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     Clip, ClipId, ClipResizeFilter, ClipScaling, CompositeMode, DynamicZoom, Ease, EbuLevel,
-    EffectKind, Picture, PictureTool, Project, Upscaler,
+    EffectKind, MediaId, Picture, PictureTool, Project, Upscaler,
 };
 
 use super::controls::{
@@ -156,21 +156,21 @@ impl Workspace {
         sheet_id: &SheetId,
         chosen: &[Chosen],
     ) {
-        let mut media: Vec<String> = chosen
+        let mut media: Vec<MediaId> = chosen
             .iter()
             .filter_map(|c| p.clip(sheet_id, c.id))
             .filter(|c| c.video)
-            .filter_map(|c| c.media().map(String::from))
+            .filter_map(|c| c.media())
             .collect();
         media.sort_unstable();
         media.dedup();
-        let Some(first) = media.first().and_then(|id| p.media(id)) else {
+        let Some(first) = media.first().and_then(|&id| p.media(id)) else {
             return;
         };
         let now = first.input_lut.as_deref();
         let any = media
             .iter()
-            .any(|id| p.media(id).is_some_and(|m| m.input_lut.is_some()));
+            .any(|&id| p.media(id).is_some_and(|m| m.input_lut.is_some()));
         let mut pick = None;
         let header = |ui: &mut egui::Ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -292,14 +292,17 @@ impl Workspace {
         chosen: &[Chosen],
     ) {
         use crate::inspector::upscale::{SHARPNESS, UPSCALERS, label_of, unfit, upscaler_text};
-        let mut media: Vec<String> = chosen
+        let Some(mut media) = chosen
             .iter()
             .filter_map(|c| p.clip(sheet_id, c.id))
-            .map(|c| c.media().unwrap_or_default().to_string())
-            .collect();
+            .map(|c| c.media())
+            .collect::<Option<Vec<MediaId>>>()
+        else {
+            return;
+        };
         media.sort_unstable();
         media.dedup();
-        let Some(now) = media.first().and_then(|id| p.media(id)).map(|m| m.upscale) else {
+        let Some(now) = media.first().and_then(|&id| p.media(id)).map(|m| m.upscale) else {
             return;
         };
         let mut put = None;
@@ -349,7 +352,7 @@ impl Workspace {
                 ui.add_enabled_ui(enabled, |ui| dialog::switch(ui, |ui| pick(ui)));
                 ui.end_row();
             };
-            let files = media.iter().filter_map(|id| p.media(id));
+            let files = media.iter().filter_map(|&id| p.media(id));
             if let Some(text) = unfit(shown, files, self.timeline_colors()) {
                 ui.label("");
                 dialog::warn(ui, text);

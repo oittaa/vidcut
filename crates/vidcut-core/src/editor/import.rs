@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use vidcut_project::model::{ColorGroupId, MarkerId, SheetId, TransitionId};
+use vidcut_project::model::{ColorGroupId, MarkerId, MediaId, SheetId, TransitionId};
 
 use serde_json::{Value, json};
 
@@ -39,13 +39,13 @@ pub(super) struct Import<'a> {
     pub(super) adopt_rate: bool,
 }
 
-pub(super) type MediaIds = HashMap<(String, bool, Option<String>), String>;
+pub(super) type MediaIds = HashMap<(String, bool, Option<MediaId>), MediaId>;
 
-pub(super) fn media_key(c: &otio::ImportedClip) -> (String, bool, Option<String>) {
+pub(super) fn media_key(c: &otio::ImportedClip) -> (String, bool, Option<MediaId>) {
     (
         c.media.url.clone(),
         c.media.sequence.is_some(),
-        c.clip.media().map(String::from),
+        c.clip.media(),
     )
 }
 
@@ -56,10 +56,10 @@ pub(super) fn find_media<'a>(
     env: &dyn Env,
     dirs: &[PathBuf],
     hint: bool,
-) -> Result<(MediaIds, Vec<String>)> {
+) -> Result<(MediaIds, Vec<MediaId>)> {
     let mut ids = MediaIds::new();
     let mut media = Vec::new();
-    let mut found: HashSet<String> = HashSet::new();
+    let mut found: HashSet<MediaId> = HashSet::new();
     let mut files = PoolFiles::of(p);
     let mut missing: Vec<&str> = Vec::new();
     for c in clips.into_iter().filter(|c| !c.is_block()) {
@@ -88,8 +88,8 @@ pub(super) fn find_media<'a>(
             Some(probed) => {
                 let still = still_secs(p, sheet_id, env)?;
                 let (id, _) = add_media(p, sheet_id, &mut files, (probed, None), still);
-                if found.insert(id.clone()) {
-                    media.push(id.clone());
+                if found.insert(id) {
+                    media.push(id);
                 }
                 ids.insert(media_key(c), id);
             }
@@ -184,7 +184,7 @@ pub(super) fn exact_parts(exact: f64, den: i64) -> (i64, f64) {
 }
 
 pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep: bool) {
-    let pool: HashMap<&str, &Media> = p.media.iter().map(|m| (m.id.as_str(), m)).collect();
+    let pool: HashMap<MediaId, &Media> = p.media.iter().map(|m| (m.id, m)).collect();
     let (from, to) = (t.fps, p.fps());
     let scaled = vidcut_project::conform::Rates::new(from, to).filter(|_| !keep);
     let keep = keep && from != to;
@@ -192,7 +192,7 @@ pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep:
     for c in &mut t.clips {
         let m = match c.is_block() {
             true => None,
-            false => pool.get(ids[&media_key(c)].as_str()).copied(),
+            false => pool.get(&ids[&media_key(c)]).copied(),
         };
         let tc = match (m, c.counted) {
             (Some(m), otio::Counted::ByTimecode) if m.sequence.is_none() => m.timecode_at(from),
@@ -203,7 +203,7 @@ pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep:
         c.counted = otio::Counted::InItem;
         let clip = &mut c.clip;
         if let Some(m) = m {
-            clip.source = ClipSource::Media(m.id.clone());
+            clip.source = ClipSource::Media(m.id);
         }
         let origin = clip.content_at(clip.start);
         let den = m.map_or(1, |m| to.over(m.rate(to)).den());
@@ -359,7 +359,7 @@ pub(super) fn register_imported_compound(
 pub(super) struct Joined<'a> {
     from: Option<&'a Project>,
     bin: String,
-    media: HashMap<String, String>,
+    media: HashMap<MediaId, MediaId>,
     groups: HashMap<ColorGroupId, ColorGroupId>,
     compounds: HashMap<String, String>,
     nested: HashMap<String, &'a Timeline>,
@@ -374,7 +374,7 @@ impl<'a> Joined<'a> {
         p: &mut Project,
         sheet_id: &SheetId,
         from: &'a Project,
-        wanted: &HashSet<&str>,
+        wanted: &HashSet<MediaId>,
         bin: String,
         (env, dirs): (&dyn Env, &[PathBuf]),
     ) -> Result<Self> {
@@ -386,16 +386,16 @@ impl<'a> Joined<'a> {
         let mut files = PoolFiles::of(p);
         let name = |m: &Media| m.path.file_name().map(OsStr::to_os_string);
         let names: HashSet<OsString> = (from.media.iter())
-            .filter(|m| wanted.contains(m.id.as_str()) && !env.present(m))
+            .filter(|m| wanted.contains(&m.id) && !env.present(m))
             .filter_map(name)
             .collect();
         let named = match names.is_empty() {
             true => HashMap::new(),
             false => env.find_files(dirs, &names),
         };
-        for m in from.media.iter().filter(|m| wanted.contains(m.id.as_str())) {
+        for m in from.media.iter().filter(|m| wanted.contains(&m.id)) {
             let matte = (m.matte.as_ref()).map(|x| vidcut_project::model::Matte {
-                of: x.of.as_ref().and_then(|of| joined.media.get(of).cloned()),
+                of: x.of.and_then(|of| joined.media.get(&of).copied()),
             });
             let near = (!env.present(m))
                 .then(|| best_match(env, m, named.get(&name(m)?)?))
@@ -408,12 +408,12 @@ impl<'a> Joined<'a> {
                     .find(|x| x.path == path && x.subclip.is_some_and(|own| own.same_part(s))),
                 None => files.find(p, (&path, &m.sequence), matte.as_ref()),
             };
-            let same = same.map(|x| (x.id.clone(), x.removed));
+            let same = same.map(|x| (x.id, x.removed));
             let id = match same {
                 Some((id, removed)) => {
                     if removed && !m.removed {
                         let bin = joined.bin_for(p, &m.bin);
-                        let x = p.media.get_mut(&id).expect("found");
+                        let x = p.media.get_mut(id).expect("found");
                         (x.removed, x.bin) = (false, bin);
                     }
                     id
@@ -429,7 +429,7 @@ impl<'a> Joined<'a> {
                         })
                         .collect();
                     let no = p.media.push(Media {
-                        id: id.clone(),
+                        id,
                         path,
                         markers,
                         bin,
@@ -439,16 +439,16 @@ impl<'a> Joined<'a> {
                         ..m.clone()
                     });
                     if let Some((found, other)) = near {
-                        replace_file(p, sheet_id, env, &id, found, other.is_none(), false)?;
+                        replace_file(p, sheet_id, env, id, found, other.is_none(), false)?;
                         joined.others.extend(other.map(|why| (m.name.clone(), why)));
                     }
                     files.note(p, no);
                     id
                 }
             };
-            joined.media.insert(m.id.clone(), id);
+            joined.media.insert(m.id, id);
         }
-        for m in from.media.iter().filter(|m| wanted.contains(m.id.as_str())) {
+        for m in from.media.iter().filter(|m| wanted.contains(&m.id)) {
             let mut versions = m.remote_versions.clone();
             for g in versions
                 .iter_mut()
@@ -456,7 +456,7 @@ impl<'a> Joined<'a> {
             {
                 joined.grade(g);
             }
-            let x = p.media.get_mut(&joined.media[&m.id]).expect("joined");
+            let x = p.media.get_mut(joined.media[&m.id]).expect("joined");
             if x.remote_versions.is_empty() {
                 x.remote_versions = versions;
             }
@@ -474,7 +474,7 @@ impl<'a> Joined<'a> {
         }
     }
 
-    fn file(&self, c: &otio::ImportedClip) -> Option<&String> {
+    fn file(&self, c: &otio::ImportedClip) -> Option<&MediaId> {
         self.media.get(&own_file(self.from?, c)?.id)
     }
 
@@ -494,12 +494,14 @@ impl<'a> Joined<'a> {
         g.visit_nodes_mut(&mut |d| {
             self.unshared |= d.shared.take().is_some();
             if let GradeTool::Matte(m) = &mut d.tool {
-                let held = self.from.is_none_or(|p| p.media(&m.media).is_some());
-                let file = self.media.get(&m.media).cloned();
-                if held && file.is_none() && !m.media.is_empty() {
+                let held = self
+                    .from
+                    .is_none_or(|p| m.media.and_then(|id| p.media(id)).is_some());
+                let file = m.media.and_then(|id| self.media.get(&id).copied());
+                if held && file.is_none() && m.media.is_some() {
                     self.lost.insert("mattes of grades");
                 }
-                m.media = file.unwrap_or_default();
+                m.media = file;
             }
         });
     }
@@ -531,8 +533,8 @@ impl<'a> Joined<'a> {
             .flat_map(|t| &mut t.list)
             .filter_map(|t| t.source.as_mut())
         {
-            match self.media.get(&s.media) {
-                Some(id) => s.media.clone_from(id),
+            match s.media.and_then(|id| self.media.get(&id)) {
+                Some(&id) => s.media = Some(id),
                 None => known = false,
             }
         }
@@ -542,8 +544,7 @@ impl<'a> Joined<'a> {
         }
         if let Some(v) = c.versions.take() {
             let live = c.picture.as_ref().and_then(|x| x.grade.as_ref());
-            let media = c.media().unwrap_or_default();
-            c.versions = Some(ops::grade_versions::imported(p, media, v, live));
+            c.versions = Some(ops::grade_versions::imported(p, c.media(), v, live));
         }
     }
 
@@ -605,7 +606,7 @@ impl<'a> Joined<'a> {
             vcas,
             automation,
             nested_end: _,
-            mut offline_ref,
+            offline_ref,
             sheet: _,
             subtitles: _,
         } = source.clone();
@@ -619,11 +620,11 @@ impl<'a> Joined<'a> {
                 None => ClipFilter::All,
             };
         }
-        if let Some(r) = offline_ref.as_mut() {
-            r.media = self.media.get(&r.media).cloned().unwrap_or_default();
+        let offline_ref = offline_ref.and_then(|mut r| {
+            r.media = *self.media.get(&r.media)?;
             r.offset = rescale(r.offset, from, to);
-        }
-        let offline_ref = offline_ref.filter(|r| !r.media.is_empty());
+            Some(r)
+        });
         if let Some(t) = p.timelines.iter_mut().find(|t| t.id == id) {
             (t.grade, t.render, t.clip_filter) = (grade, render, clip_filter);
             (t.buses, t.monitor, t.vcas) = (buses, monitor, vcas);
@@ -951,7 +952,7 @@ pub(super) fn place_imported(
 pub(super) struct Lookup<'a> {
     pub(super) base: Option<&'a Path>,
     pub(super) dirs: &'a [PathBuf],
-    pub(super) played: &'a [String],
+    pub(super) played: &'a [MediaId],
 }
 
 pub(super) fn nested_media(
@@ -962,13 +963,13 @@ pub(super) fn nested_media(
     at: Lookup,
     joined: &Joined,
 ) -> Result<MediaIds> {
-    let among: Vec<&Media> = (at.played.iter()).filter_map(|id| p.media(id)).collect();
+    let among: Vec<&Media> = (at.played.iter()).filter_map(|&id| p.media(id)).collect();
     let mut ids: MediaIds = clips
         .iter()
         .filter(|c| !c.is_block())
         .filter_map(|c| {
             let known = joined.file(c).cloned();
-            let id = known.or_else(|| Some(otio::same_media(&c.media, &among)?.id.clone()))?;
+            let id = known.or_else(|| Some(otio::same_media(&c.media, &among)?.id))?;
             Some((media_key(c), id))
         })
         .collect();
@@ -1373,18 +1374,18 @@ pub(super) fn import_timeline(
     let mut ids = MediaIds::new();
     for c in t.clips.iter().filter(|c| !c.is_block()) {
         if let Some(id) = joined.file(c) {
-            ids.insert(media_key(c), id.clone());
+            ids.insert(media_key(c), *id);
         }
     }
     let others = t.clips.iter().filter(|c| !ids.contains_key(&media_key(c)));
     let (found, mut media) = find_media(p, sheet_id, others, env, &dirs, search.is_empty())?;
     ids.extend(found);
-    let pooled = |id: &&String| p.media.iter().position(|m| m.id == **id);
-    let mut moved: Vec<&String> = joined.media.values().collect();
+    let pooled = |id: &MediaId| p.media.iter().position(|m| m.id == *id);
+    let mut moved: Vec<MediaId> = joined.media.values().copied().collect();
     moved.sort_by_key(pooled);
     for id in moved {
-        if !media.contains(id) {
-            media.push(id.clone());
+        if !media.contains(&id) {
+            media.push(id);
         }
     }
     warnings.extend(not_found(p, &media, env));
@@ -1432,13 +1433,13 @@ pub(super) fn import_timeline(
                 .clips
                 .iter()
                 .filter(|c| !c.is_block())
-                .find_map(|c| p.media(&ids[&media_key(c)])?.info.video.clone())
+                .find_map(|c| p.media(ids[&media_key(c)])?.info.video.clone())
         {
             adopt_size(p, &v);
         }
         if p.compound_path.is_empty() {
             let drop = t.clips.iter().filter(|c| !c.is_block()).any(|c| {
-                p.media(&ids[&media_key(c)])
+                p.media(ids[&media_key(c)])
                     .and_then(|m| m.info.timecode)
                     .is_some_and(|tc| tc.drop_frame)
             });
@@ -1550,8 +1551,8 @@ fn own_file<'a>(from: &'a Project, c: &otio::ImportedClip) -> Option<&'a Media> 
     (from.clip_media(&c.clip)).filter(|m| c.own && same_file(&c.media, m))
 }
 
-fn wanted_media<'a>(from: &'a Project, t: &otio::Imported, all: bool) -> HashSet<&'a str> {
-    let mut moved: HashSet<&str> = HashSet::new();
+fn wanted_media(from: &Project, t: &otio::Imported, all: bool) -> HashSet<MediaId> {
+    let mut moved: HashSet<MediaId> = HashSet::new();
     let mut clips: Vec<Clip> = Vec::new();
     for c in t.clips.iter().filter(|c| c.own) {
         let mut clip = c.clip.clone();
@@ -1563,27 +1564,27 @@ fn wanted_media<'a>(from: &'a Project, t: &otio::Imported, all: bool) -> HashSet
                     angle: clip.angle(),
                 }
             }
-            None if clip.compound().is_some() => clip.source = ClipSource::Media(String::new()),
+            None if clip.compound().is_some() => clip.source = ClipSource::Offline,
             None => {}
         }
         if !c.is_block() && own_file(from, c).is_none() {
-            moved.insert(c.clip.media().unwrap_or_default());
-            if let Some(m) = clip.media_mut() {
-                m.clear();
+            moved.extend(c.clip.media());
+            if clip.media().is_some() {
+                clip.source = ClipSource::Offline;
             }
         }
         clips.push(clip);
     }
     let clips: Vec<&Clip> = clips.iter().collect();
     let held = otio::pool_of(from, &from.open_sheet(), &clips, None);
-    (from.media.iter().map(|m| m.id.as_str()))
-        .filter(|id| held.contains(*id) || all && !moved.contains(id))
+    (from.media.iter().map(|m| m.id))
+        .filter(|id| held.contains(id) || all && !moved.contains(id))
         .collect()
 }
 
-fn not_found(p: &Project, media: &[String], env: &dyn Env) -> Option<String> {
+fn not_found(p: &Project, media: &[MediaId], env: &dyn Env) -> Option<String> {
     let gone: Vec<&str> = (media.iter())
-        .filter_map(|id| p.media(id))
+        .filter_map(|&id| p.media(id))
         .filter(|m| !m.removed && !env.present(m))
         .map(|m| m.name.as_str())
         .collect();
@@ -1602,7 +1603,7 @@ pub(super) fn compound_media(
     t: &otio::Imported,
     env: &dyn Env,
     at: Lookup,
-    media: &mut Vec<String>,
+    media: &mut Vec<MediaId>,
 ) -> Result<()> {
     for c in &t.clips {
         let Some(k) = &c.compound else { continue };
@@ -1714,7 +1715,7 @@ pub(crate) fn open_otio(
     let mut ids = MediaIds::new();
     for c in t.clips.iter().filter(|c| !c.is_block()) {
         if let Some(m) = own_file(&p, c) {
-            ids.insert(media_key(c), m.id.clone());
+            ids.insert(media_key(c), m.id);
         }
     }
     let others = t.clips.iter().filter(|c| !ids.contains_key(&media_key(c)));
@@ -1864,7 +1865,7 @@ mod tests {
         let ids: MediaIds = kept
             .clips
             .iter()
-            .map(|c| (media_key(c), "m1".into()))
+            .map(|c| (media_key(c), MediaId::new(1)))
             .collect();
         frames_kept(&p, &mut kept, &ids);
         let a1_kept = kept.tracks.iter().find(|t| t.id == "A1").unwrap();

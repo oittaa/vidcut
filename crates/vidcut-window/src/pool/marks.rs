@@ -3,7 +3,7 @@ use serde_json::json;
 use vidcut_commands::Page;
 use vidcut_commands::ViewerMode;
 use vidcut_project::lookup;
-use vidcut_project::model::SheetId;
+use vidcut_project::model::{MediaId, SheetId};
 
 impl Workspace {
     pub(crate) fn mark_clip(&self, sheet_id: &SheetId) {
@@ -45,7 +45,7 @@ impl Workspace {
         let (media, frame) = self.mark_target();
         match media {
             Some(m) => {
-                let frames = self.clip_frames(&m);
+                let frames = self.clip_frames(m);
                 if frames > 0 {
                     self.send(
                         "media.marks.set",
@@ -119,7 +119,7 @@ impl Workspace {
         let value = if is_in { frame } else { frame + 1 };
         match media {
             Some(m) => {
-                let frames = self.clip_frames(&m);
+                let frames = self.clip_frames(m);
                 self.send(
                     "media.marks.set",
                     json!({ "media": m, key: value.clamp(0, frames) }),
@@ -133,11 +133,11 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn mark_target(&self) -> (Option<String>, i64) {
+    pub(crate) fn mark_target(&self) -> (Option<MediaId>, i64) {
         match (&self.pool.hover, self.snap.source_at()) {
-            (Some(crate::pool::PoolHover::Media(m, f)), _) => (Some(m.clone()), *f),
+            (Some(crate::pool::PoolHover::Media(m, f)), _) => (Some(*m), *f),
             (Some(crate::pool::PoolHover::Timeline(_, f)), _) => (None, *f),
-            (None, Some((m, f))) => (Some(m.to_string()), f),
+            (None, Some((m, f))) => (Some(m), f),
             (None, None) => (None, self.snap.timeline.position),
         }
     }
@@ -159,7 +159,7 @@ impl Workspace {
             None => {}
         }
         if self.snap.viewer == ViewerMode::SourceTape {
-            let media = self.snap.source_at().map(|(m, _)| m.to_string());
+            let media = self.snap.source_at().map(|(m, _)| m);
             self.send("tape.marks.clear", json!({ "media": media }));
             return;
         }

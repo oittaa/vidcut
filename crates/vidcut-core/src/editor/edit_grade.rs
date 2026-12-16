@@ -290,7 +290,7 @@ pub(super) fn try_edit(
                 effect,
             }) => {
                 let of = target_of(p, sheet_id, target, playhead)?;
-                let matte = (matte.as_deref())
+                let matte = (*matte)
                     .map(|m| ops::grade_mattes::node_of(p, sheet_id, &of, m))
                     .transpose()?;
                 ops::grade::add(

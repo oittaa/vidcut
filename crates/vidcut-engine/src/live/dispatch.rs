@@ -265,7 +265,7 @@ impl Live {
             {
                 let compound = self.open_compound().map(str::to_string);
                 let clear = Request::Media(MediaCommand::MediaMarksClear {
-                    media: String::new(),
+                    media: None,
                     compound,
                     timeline: None,
                     part: None,
@@ -277,7 +277,7 @@ impl Live {
             {
                 let timeline = self.open_source_timeline().map(str::to_string);
                 let clear = Request::Media(MediaCommand::MediaMarksClear {
-                    media: String::new(),
+                    media: None,
                     compound: None,
                     timeline,
                     part: None,
@@ -299,7 +299,7 @@ impl Live {
                 settings,
                 at,
             }) => match self.viewer_load(
-                &media,
+                media,
                 clip.as_ref(),
                 compound.as_deref(),
                 timeline.as_deref(),
@@ -2414,7 +2414,7 @@ impl Live {
                         Some(self.player.position(SOURCE))
                     }
                     (Some(_), None, _, _) | (_, _, Some(_), None) => None,
-                    (None, _, None, _) => self.source_frame_of(media),
+                    (None, _, None, _) => media.and_then(|m| self.source_frame_of(m)),
                 };
                 for spec in [mark_in, out].into_iter().flatten() {
                     if let Some(frame) = base
@@ -2435,7 +2435,7 @@ impl Live {
                                 (None, Some(id)) => {
                                     vidcut_core::editor::timeline_context(p, id, Some(frame))?
                                 }
-                                (None, None) => media_context(p, p.media(media)?, Some(frame)),
+                                (None, None) => media_context(p, p.media((*media)?)?, Some(frame)),
                             };
                             c.resolve_from(spec, frame).ok()
                         });

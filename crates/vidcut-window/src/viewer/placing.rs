@@ -2265,7 +2265,9 @@ mod tests {
         let p = Project::new(Settings::default());
         let c = Clip {
             id: ClipId::new(1),
-            source: vidcut_project::model::ClipSource::Media("m1".into()),
+            source: vidcut_project::model::ClipSource::Media(vidcut_project::model::MediaId::new(
+                1,
+            )),
             start: 0,
             duration: 100,
             source_in: 0,

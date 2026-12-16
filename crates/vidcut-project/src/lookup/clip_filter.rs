@@ -14,7 +14,7 @@ pub fn source_of(c: Option<&Clip>) -> Option<ClipFilter> {
     let c = c?;
     let (media, compound) = match (c.compound(), c.media()) {
         (Some(cid), _) => (None, Some(cid.to_string())),
-        (None, Some(m)) => (Some(m.to_string()), None),
+        (None, Some(m)) => (Some(m), None),
         (None, None) => return None,
     };
     Some(ClipFilter::CommonSource { media, compound })
@@ -145,7 +145,7 @@ pub fn admits_at(p: &Project, c: &Clip, f: &ClipFilter, now_ms: u64) -> bool {
         ClipFilter::CommonSource {
             media: want_m,
             compound: want_k,
-        } => match (want_m.as_deref(), want_k.as_deref()) {
+        } => match (*want_m, want_k.as_deref()) {
             (Some(m), None) => c.media() == Some(m),
             (None, Some(k)) => c.compound() == Some(k),
             _ => false,

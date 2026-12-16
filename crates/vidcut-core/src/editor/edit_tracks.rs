@@ -102,9 +102,7 @@ pub(super) fn try_edit(
                 keywords,
                 duration,
             }) => {
-                let m = p
-                    .pooled(media)
-                    .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
+                let m = super::speech::pool_item(p, *media)?;
                 let c = media_context(p, m, None);
                 let at = c.resolve(at)?;
                 let duration = duration.as_ref().map(|d| c.duration(d)).transpose()?;
@@ -117,7 +115,7 @@ pub(super) fn try_edit(
                     note: note.clone(),
                     keywords: keywords.clone(),
                 };
-                json!({ "marker": ops::add_source_marker(p, media, k)? })
+                json!({ "marker": ops::add_source_marker(p, *media, k)? })
             }
             Request::Timeline(TimelineCommand::MarkersAdd {
                 media: None,

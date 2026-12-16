@@ -157,7 +157,10 @@ impl Clip {
         match source {
             ClipSource::Generator(g) => g.renumber(by),
             ClipSource::Title(t) => t.renumber(by),
-            ClipSource::Media(_) | ClipSource::Timeline { .. } | ClipSource::Adjustment => {}
+            ClipSource::Media(_)
+            | ClipSource::Offline
+            | ClipSource::Timeline { .. }
+            | ClipSource::Adjustment => {}
         }
         if let Some(picture) = picture {
             picture.keeping_grade(shared, |p| p.renumber(by));

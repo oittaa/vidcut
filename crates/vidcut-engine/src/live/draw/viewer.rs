@@ -22,7 +22,7 @@ use vidcut_plan::render::{Placed, VideoPiece};
 use vidcut_play::export::renderer::Finish;
 use vidcut_play::player::Player;
 use vidcut_project::lru::{ByBytes, Lru};
-use vidcut_project::model::{GroupRow, Project, TimelineSpace};
+use vidcut_project::model::{GroupRow, MediaId, Project, TimelineSpace};
 use vidcut_project::preferences::Scope;
 use vidcut_project::{Error, ErrorCode, playback};
 
@@ -35,7 +35,7 @@ enum Task {
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct OfflineKey {
-    media: String,
+    media: MediaId,
     mtime_ns: i64,
     frame: i64,
     size: (u32, u32),
@@ -301,7 +301,7 @@ type LoadedWipe = (WipeKey, Option<(u32, u32, Vec<f32>)>);
 struct WipeStills {
     kept: ByBytes<WipeKey, Arc<WipeStill>>,
     loading: Option<WipeKey>,
-    last_frame: Option<(String, Arc<WipeStill>)>,
+    last_frame: Option<(MediaId, Arc<WipeStill>)>,
     black: Option<Arc<WipeStill>>,
     sender: Sender<LoadedWipe>,
     results: Receiver<LoadedWipe>,
@@ -331,7 +331,7 @@ impl WipeStills {
                 let still = wipe_still_from_floats(gpu, w, h, &rgba);
                 let bytes = still.bytes();
                 if let WipeKey::Frame(ref fk) = key {
-                    self.last_frame = Some((fk.media.clone(), Arc::clone(&still)));
+                    self.last_frame = Some((fk.media, Arc::clone(&still)));
                 }
                 self.kept.insert(key, still, bytes);
                 self.kept.fit(WIPE_STILLS_BYTES);
@@ -375,15 +375,15 @@ impl WipeStills {
                 None
             }
             WipeSource::Frame(f) => {
-                let m = f.project.media(&f.media)?;
+                let m = f.project.media(f.media)?;
                 let (piece, in_range) = super::offline_ref_piece(&f.project, m, f.frame);
                 if matches!(piece, VideoPiece::Black { .. }) {
                     let black = self.black_still(gpu);
-                    self.last_frame = Some((f.media.clone(), Arc::clone(&black)));
+                    self.last_frame = Some((f.media, Arc::clone(&black)));
                     return Some(black);
                 }
                 let key = WipeKey::Frame(OfflineKey {
-                    media: f.media.clone(),
+                    media: f.media,
                     mtime_ns: m.mtime_ns,
                     frame: if in_range { f.frame } else { -1 },
                     size: f.size,
@@ -391,7 +391,7 @@ impl WipeStills {
                 });
                 if let Some(found) = self.kept.get(&key) {
                     let still = Arc::clone(found);
-                    self.last_frame = Some((f.media.clone(), Arc::clone(&still)));
+                    self.last_frame = Some((f.media, Arc::clone(&still)));
                     return Some(still);
                 }
                 if self.loading.is_none() {
@@ -429,7 +429,7 @@ impl WipeStills {
                 }
                 self.last_frame
                     .as_ref()
-                    .filter(|(m, _)| m == &f.media)
+                    .filter(|(m, _)| *m == f.media)
                     .map(|(_, s)| Arc::clone(s))
             }
         }

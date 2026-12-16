@@ -2,8 +2,9 @@ use crate::bridge::{SyncSound, ask};
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Key, Rect, RichText, Sense, Stroke, pos2, vec2,
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
-use vidcut_project::model::{AngleSync, GroupClip, GroupRow, Project, SyncGroupId};
+use vidcut_project::model::{AngleSync, GroupClip, GroupRow, MediaId, Project, SyncGroupId};
 use vidcut_project::shortcuts::{Action, Bindings, Panel};
 use vidcut_project::tape::visible;
 use vidcut_project::time::format_timecode;
@@ -41,7 +42,7 @@ enum Waiting {
 }
 
 struct Grab {
-    media: String,
+    media: MediaId,
     rows: Vec<GroupRow>,
     real: i64,
     press: f32,
@@ -62,10 +63,10 @@ pub(super) struct SyncClips {
     window: crate::window::Tool,
     group: Option<SyncGroupId>,
     bin: String,
-    files: Vec<String>,
+    files: Vec<MediaId>,
     rows: Vec<GroupRow>,
     selected: usize,
-    clip: Option<String>,
+    clip: Option<MediaId>,
     viewed: usize,
     number: usize,
     sync: AngleSync,
@@ -88,7 +89,7 @@ fn cell_of(p: &Project, rows: &[GroupRow], i: usize, at: i64) -> GridCell {
     GridCell {
         number: Some(i + 1),
         label: Some(format!("Camera {}", row_camera(rows, i))),
-        media: shown.map(|c| c.media.clone()).unwrap_or_default(),
+        media: shown.map(|c| c.media),
         frame: under.map(|(_, frame)| frame as f64 * p.fps().over(p.settings.fps).as_f64()),
         active: false,
         outlined: false,
@@ -109,7 +110,7 @@ impl SyncClips {
     }
 
     fn nudge(&mut self, p: &Project, by: i64) {
-        let Some(media) = self.clip.clone() else {
+        let Some(media) = self.clip else {
             return;
         };
         let found = self
@@ -120,20 +121,19 @@ impl SyncClips {
             return;
         };
         let real = clip.at + clip.hidden;
-        shift_clip(p, &mut self.rows, &media, real + by);
-        drop_clip(p, &mut self.rows, &media);
+        shift_clip(p, &mut self.rows, media, real + by);
+        drop_clip(p, &mut self.rows, media);
         self.at = self.at.min(self.frames(p));
     }
 
     fn take_layout(&mut self, p: &Project, layout: &Value, lock: bool) -> Result<(), String> {
         self.rows = serde_json::from_value(layout["rows"].clone()).map_err(|e| e.to_string())?;
         if lock {
-            let unmatched: Vec<String> = layout["unmatched"]
+            let unmatched: Vec<MediaId> = layout["unmatched"]
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
+                .filter_map(|m| MediaId::deserialize(m).ok())
                 .collect();
             lock_lined_up(&mut self.rows, &unmatched);
         }
@@ -213,9 +213,9 @@ impl Workspace {
             return;
         };
         let bin = self.snap.pool.bin.clone();
-        let media: Vec<String> = match ask().sync_clips_files(&p, &bin, &self.snap.selection.media)
+        let media: Vec<MediaId> = match ask().sync_clips_files(&p, &bin, &self.snap.selection.media)
         {
-            Ok(SyncOpen::Files(files)) => files.iter().map(|m| m.id.clone()).collect(),
+            Ok(SyncOpen::Files(files)) => files.iter().map(|m| m.id).collect(),
             Ok(SyncOpen::Group(g)) => {
                 let id = g.id;
                 self.open_sync_group(id);
@@ -245,11 +245,11 @@ impl Workspace {
         let Some(g) = p.group(id) else {
             return;
         };
-        let files: Vec<String> = p
+        let files: Vec<MediaId> = p
             .media
             .iter()
-            .filter(|m| g.at_of(&m.id).is_some())
-            .map(|m| m.id.clone())
+            .filter(|m| g.at_of(m.id).is_some())
+            .map(|m| m.id)
             .collect();
         let mut rows = g.rows.clone();
         settle(&p, &mut rows);
@@ -412,7 +412,7 @@ impl Workspace {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(Value::as_str)
+                .filter_map(|m| MediaId::deserialize(m).ok())
                 .map(|m| self.media_name(m))
                 .collect();
         }
@@ -513,7 +513,10 @@ impl Workspace {
             painter.text(
                 pos2((middle + rect.right()) / 2.0, title),
                 Align2::CENTER_TOP,
-                elide(&self.media_name(&big.media), 60),
+                elide(
+                    &big.media.map_or_else(String::new, |m| self.media_name(m)),
+                    60,
+                ),
                 FontId::proportional(12.0),
                 theme::colors().text_dim,
             );
@@ -522,7 +525,7 @@ impl Workspace {
         }
         let speed = if s.playing { 1.0 } else { 0.0 };
         let picked = self.camera_cells(ui, &pictures, p, &cells, speed);
-        let picked = picked.map(|i| cells[i].media.clone());
+        let picked = picked.and_then(|i| cells[i].media);
         let s = &mut self.pool.sync_clips;
         if let Some(i) = picked.and_then(|m| {
             s.rows
@@ -690,7 +693,7 @@ impl Workspace {
     fn sync_clips_clip(&mut self, ui: &egui::Ui, lane: &Lane, p: &Project, clip: &GroupClip) {
         let frames = visible(p, clip);
         let film = Film {
-            media: &clip.media,
+            media: clip.media,
             frames,
             head: clip.head,
             fps: p.settings.fps,
@@ -703,7 +706,7 @@ impl Workspace {
             pos2(film.x + frames as f32 * lane.per_frame, lane.strip.bottom()),
         )
         .intersect(lane.strip);
-        let chosen = self.pool.sync_clips.clip.as_deref() == Some(clip.media.as_str());
+        let chosen = self.pool.sync_clips.clip == Some(clip.media);
         let edge = if chosen {
             Stroke::new(1.5, ACTIVE_ANGLE)
         } else {
@@ -717,20 +720,20 @@ impl Workspace {
         );
         let drag = ui.interact(
             span,
-            ui.scope_id().with(("sync-clips-clip", clip.media.as_str())),
+            ui.scope_id().with(("sync-clips-clip", clip.media)),
             Sense::click_and_drag(),
         );
         let s = &mut self.pool.sync_clips;
         if drag.clicked() || drag.drag_started() {
             s.selected = lane.row;
-            s.clip = Some(clip.media.clone());
+            s.clip = Some(clip.media);
         }
         if drag.drag_started()
             && !lane.locked
             && let Some(pos) = drag.interact_pointer_pos()
         {
             s.grab = Some(Grab {
-                media: clip.media.clone(),
+                media: clip.media,
                 rows: s.rows.clone(),
                 real: clip.at + clip.hidden,
                 press: pos.x,
@@ -743,14 +746,14 @@ impl Workspace {
         {
             let moved = ((pos.x - grab.press) / grab.per_frame).round() as i64;
             let mut rows = grab.rows.clone();
-            shift_clip(p, &mut rows, &grab.media, grab.real + moved);
+            shift_clip(p, &mut rows, grab.media, grab.real + moved);
             s.rows = rows;
             s.at = s.at.min(s.frames(p));
         }
         if drag.drag_stopped()
             && let Some(grab) = s.grab.take()
         {
-            drop_clip(p, &mut s.rows, &grab.media);
+            drop_clip(p, &mut s.rows, grab.media);
             s.at = s.at.min(s.frames(p));
         }
     }

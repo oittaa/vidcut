@@ -105,9 +105,7 @@ fn angle_cells(p: &Project, c: &Clip, at: i64) -> Vec<GridCell> {
             GridCell {
                 number: Some(n),
                 label: Some(name),
-                media: under
-                    .map(|x| x.media().unwrap_or_default().to_string())
-                    .unwrap_or_default(),
+                media: under.and_then(|x| x.media()),
                 frame: under.map(|x| x.source_at(inner) as f64),
                 active: c.angle().is_some_and(|a| a as usize == n),
                 outlined: false,

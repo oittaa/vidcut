@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use vidcut_project::model::SheetId;
+use vidcut_project::model::{MediaId, SheetId};
 
 use serde_json::{Value, json};
 
@@ -67,28 +67,35 @@ impl PoolFiles {
     }
 }
 
+pub(super) fn pool_items(media: &[MediaId]) -> Vec<vidcut_project::model::PoolItemId> {
+    media
+        .iter()
+        .map(|&id| vidcut_project::model::PoolItemId::Media(id))
+        .collect()
+}
+
 pub(super) fn add_media(
     p: &mut Project,
     sheet_id: &SheetId,
     files: &mut PoolFiles,
     (probed, matte): (ProbedMedia, Option<&vidcut_project::model::Matte>),
     still: f64,
-) -> (String, Vec<String>) {
-    let removed: Vec<(String, bool)> = (p.media.iter())
+) -> (MediaId, Vec<MediaId>) {
+    let removed: Vec<(MediaId, bool)> = (p.media.iter())
         .filter(|m| m.removed && m.path == probed.path && m.sequence == probed.sequence)
         .filter(|m| m.matte.as_ref() == matte)
-        .map(|m| (m.id.clone(), m.subclip.is_some()))
+        .map(|m| (m.id, m.subclip.is_some()))
         .collect();
     let mut subclips = Vec::new();
     for (id, subclip) in removed {
-        if bring_back(p, sheet_id, &id, &probed) && subclip {
+        if bring_back(p, sheet_id, id, &probed) && subclip {
             subclips.push(id);
         }
     }
     if let Some(existing) = files.find(p, (&probed.path, &probed.sequence), matte)
         && !existing.removed
     {
-        return (existing.id.clone(), subclips);
+        return (existing.id, subclips);
     }
     first_video_sets_format(p, &probed.info);
     let still_secs = probed
@@ -104,11 +111,9 @@ pub(super) fn add_media(
             .path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| id.clone()),
+            .unwrap_or_else(|| id.to_string()),
     };
     let no = p.media.push(Media {
-        id: id.clone(),
-        path: probed.path,
         name,
         size: probed.size,
         mtime_ns: probed.mtime_ns,
@@ -124,7 +129,7 @@ pub(super) fn add_media(
         subtitles: probed.subtitles,
         font: probed.font,
         matte: matte.cloned(),
-        ..Media::default()
+        ..Media::new(id, probed.path)
     });
     files.note(p, no);
     (id, subclips)
@@ -133,7 +138,7 @@ pub(super) fn add_media(
 pub(super) fn bring_back(
     p: &mut Project,
     sheet_id: &SheetId,
-    id: &str,
+    id: MediaId,
     probed: &ProbedMedia,
 ) -> bool {
     let mut back = p.clone();
@@ -175,8 +180,8 @@ pub(super) fn still_secs(p: &Project, sheet_id: &SheetId, env: &dyn Env) -> Resu
 pub(super) struct FolderImport {
     pub(super) sequence: bool,
     pub(super) fps: Option<Rational>,
-    pub(super) media: Vec<String>,
-    pub(super) named: HashSet<String>,
+    pub(super) media: Vec<MediaId>,
+    pub(super) named: HashSet<MediaId>,
     pub(super) skipped: Vec<Value>,
 }
 
@@ -243,10 +248,10 @@ pub(super) fn add_folder(
         };
         let still = still_secs(p, sheet_id, env)?;
         let (id, subclips) = add_media(p, sheet_id, files, (probed, None), still);
-        let added: Vec<String> = std::iter::once(id).chain(subclips).collect();
-        ops::move_media(p, &added, bin)?;
+        let added: Vec<MediaId> = std::iter::once(id).chain(subclips).collect();
+        ops::move_media(p, &pool_items(&added), bin)?;
         for id in added {
-            if out.named.insert(id.clone()) {
+            if out.named.insert(id) {
                 out.media.push(id);
             }
         }
@@ -288,7 +293,7 @@ pub(super) fn relink(
     p: &mut Project,
     sheet_id: &SheetId,
     env: &dyn Env,
-    media: Option<&OneOrMany<String>>,
+    media: Option<&OneOrMany<MediaId>>,
     path: Option<&Path>,
     search: &[PathBuf],
     dry_run: bool,
@@ -298,12 +303,12 @@ pub(super) fn relink(
         None => p
             .pool_media()
             .filter(|m| !env.present(m))
-            .map(|m| m.id.clone())
+            .map(|m| m.id)
             .collect(),
     };
     let targets: Vec<Media> = ids
         .iter()
-        .map(|id| {
+        .map(|&id| {
             p.pooled(id)
                 .cloned()
                 .ok_or_else(|| Error::not_found(format!("no media {id}")))
@@ -322,7 +327,7 @@ pub(super) fn relink(
             relinked.push(json!({
                 "media": m.id, "path": probed.path, "same": why.is_none(), "why": why,
             }));
-            replace_file(p, sheet_id, env, &m.id, probed, why.is_none(), dry_run)?;
+            replace_file(p, sheet_id, env, m.id, probed, why.is_none(), dry_run)?;
         }
         (None, false) => {
             let name = |m: &Media| m.path.file_name().map(OsStr::to_os_string);
@@ -333,7 +338,7 @@ pub(super) fn relink(
                 match named.and_then(|paths| best_match(env, m, paths)) {
                     Some((probed, None)) => {
                         relinked.push(json!({ "media": m.id, "path": probed.path, "same": true }));
-                        replace_file(p, sheet_id, env, &m.id, probed, true, dry_run)?;
+                        replace_file(p, sheet_id, env, m.id, probed, true, dry_run)?;
                     }
                     Some((probed, Some(why))) => {
                         different.push(json!({ "media": m.id, "path": probed.path, "why": why }));
@@ -455,7 +460,7 @@ pub(super) fn replace_file(
     p: &mut Project,
     sheet_id: &SheetId,
     env: &dyn Env,
-    id: &str,
+    id: MediaId,
     probed: ProbedMedia,
     same: bool,
     dry_run: bool,
@@ -770,7 +775,8 @@ pub(super) fn clip_raw_media<'a>(
         )));
     }
     let media = p.clip_media(clip).ok_or_else(|| {
-        Error::not_found(format!("no media {}", clip.media().unwrap_or_default()))
+        let id = clip.media().map(|m| m.to_string()).unwrap_or_default();
+        Error::not_found(format!("no media {id}"))
     })?;
     let info = media
         .info
@@ -855,12 +861,7 @@ pub(super) fn raw_sidecar(
                 "sidecar files apply only to Blackmagic RAW clips",
             ));
         };
-        (
-            media.id.clone(),
-            media.path.clone(),
-            braw,
-            info.default_braw(),
-        )
+        (media.id, media.path.clone(), braw, info.default_braw())
     };
     let path = vidcut_project::camera_raw::sidecar_path(&media_path);
     match action {
@@ -869,7 +870,7 @@ pub(super) fn raw_sidecar(
             if !dry_run {
                 env.write_file(&path, &bytes)?;
             }
-            if let Some(m) = p.media.get_mut(&media_id)
+            if let Some(m) = p.media.get_mut(media_id)
                 && let Some(raw) = m.info.video.as_mut().and_then(|v| v.raw.as_mut())
             {
                 raw.sidecar = true;
@@ -886,7 +887,7 @@ pub(super) fn raw_sidecar(
         vidcut_commands::SidecarAction::Reload => {
             let bytes = env.read_file(&path)?;
             let parsed = vidcut_project::camera_raw::parse_braw_sidecar(&bytes, &base_braw)?;
-            if let Some(m) = p.media.get_mut(&media_id)
+            if let Some(m) = p.media.get_mut(media_id)
                 && let Some(raw) = m.info.video.as_mut().and_then(|v| v.raw.as_mut())
             {
                 raw.sidecar = true;
@@ -913,12 +914,15 @@ pub(super) fn proxy_longest(width: Option<u32>, default: u32) -> Result<u32> {
     }
 }
 
-pub(super) fn proxy_targets(p: &Project, media: Option<&OneOrMany<String>>) -> Result<Vec<String>> {
+pub(super) fn proxy_targets(
+    p: &Project,
+    media: Option<&OneOrMany<MediaId>>,
+) -> Result<Vec<MediaId>> {
     let mut ids = match media {
         None => p
             .pool_media()
             .filter(|m| m.info.video.is_some() && !m.is_still())
-            .map(|m| m.id.clone())
+            .map(|m| m.id)
             .collect(),
         Some(listed) => {
             let ids = listed.to_vec();
@@ -927,7 +931,7 @@ pub(super) fn proxy_targets(p: &Project, media: Option<&OneOrMany<String>>) -> R
                     "name the media to proxy, or omit them to proxy every video",
                 ));
             }
-            for id in &ids {
+            for &id in &ids {
                 let m = p
                     .pooled(id)
                     .ok_or_else(|| Error::not_found(format!("no media {id}")))?;
@@ -950,7 +954,7 @@ pub(super) fn proxy_targets(p: &Project, media: Option<&OneOrMany<String>>) -> R
         if seen.contains(id) {
             false
         } else {
-            seen.push(id.clone());
+            seen.push(*id);
             true
         }
     });
@@ -960,7 +964,7 @@ pub(super) fn proxy_targets(p: &Project, media: Option<&OneOrMany<String>>) -> R
 pub(super) fn proxy_generate(
     p: &mut Project,
     env: &dyn Env,
-    media: Option<&OneOrMany<String>>,
+    media: Option<&OneOrMany<MediaId>>,
     width: Option<u32>,
     auto: bool,
     dry_run: bool,
@@ -975,14 +979,14 @@ pub(super) fn proxy_generate(
             .cloned()
     };
     if auto {
-        ids.retain(|id| {
+        ids.retain(|&id| {
             p.media(id)
                 .is_some_and(|m| rules.wants(m) && (m.fresh_proxy().is_none() || lost(m).is_some()))
         });
     }
     let mut proxies = Vec::new();
     for id in ids {
-        let item = p.media(&id).expect("checked").clone();
+        let item = p.media(id).expect("checked").clone();
         let like = auto.then(|| lost(&item)).flatten();
         let (size, codec) = match &like {
             Some(x) => (x.width.max(x.height), Some(x.codec.as_str())),
@@ -1003,7 +1007,7 @@ pub(super) fn proxy_generate(
             codec: made.codec,
             color_space: item.color_space,
         };
-        let m = p.media.get_mut(&id).expect("checked");
+        let m = p.media.get_mut(id).expect("checked");
         if let Some(old) = m.proxy.take()
             && old.file != entry.file
             && !dry_run
@@ -1031,7 +1035,7 @@ pub(super) fn proxy_generate(
 pub(super) fn proxy_remove(
     p: &mut Project,
     env: &dyn Env,
-    media: Option<&OneOrMany<String>>,
+    media: Option<&OneOrMany<MediaId>>,
     dry_run: bool,
 ) -> Result<Value> {
     let ids = match media {
@@ -1039,7 +1043,7 @@ pub(super) fn proxy_remove(
             .media
             .iter()
             .filter(|m| m.proxy.is_some())
-            .map(|m| m.id.clone())
+            .map(|m| m.id)
             .collect(),
         Some(listed) => {
             let ids = listed.to_vec();
@@ -1048,7 +1052,7 @@ pub(super) fn proxy_remove(
                     "name the media whose proxies to remove, or omit them to remove every proxy",
                 ));
             }
-            for id in &ids {
+            for &id in &ids {
                 p.pooled(id)
                     .ok_or_else(|| Error::not_found(format!("no media {id}")))?;
             }
@@ -1058,7 +1062,7 @@ pub(super) fn proxy_remove(
     let mut cleared = Vec::new();
     let dir = env.proxy_dir();
     for id in ids {
-        let m = p.media.get_mut(&id).expect("checked");
+        let m = p.media.get_mut(id).expect("checked");
         let Some(old) = m.proxy.take() else {
             continue;
         };

@@ -3164,7 +3164,7 @@ mod tests {
             channels: 2,
             frames: 24,
             video: vec![VideoPiece::Source {
-                media: "m1".into(),
+                media: Some(vidcut_project::model::MediaId::new(1)),
                 path: "/media/hdr.mp4".into(),
                 origin: 0.0,
                 source_frame: 0,

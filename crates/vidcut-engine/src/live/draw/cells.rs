@@ -367,7 +367,7 @@ fn plan(p: &Project, colors: TimelineSpace, piece: &VideoPiece) -> Option<(Rende
             source_frame,
             ..
         } => (
-            vidcut_plan::render::tape(p, std::slice::from_ref(media))
+            vidcut_plan::render::tape(p, std::slice::from_ref(media.as_ref()?))
                 .ok()?
                 .0,
             *source_frame,

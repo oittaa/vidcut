@@ -73,7 +73,7 @@ fn marker_thumb(
     px: f32,
 ) -> Option<bridge::Picture> {
     let tiles = tiles?;
-    let mid = row.media.as_deref()?;
+    let mid = row.media?;
     let frame = row.source_frame?;
     let m = p.media(mid)?;
     crate::pool::tile_picture(tiles, ctx, p, m, frame, px, 24)

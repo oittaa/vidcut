@@ -218,7 +218,7 @@ fn pass_into(
             matte_into(
                 gpu,
                 at[*to],
-                (media, *timing, *alpha, transform.as_ref()),
+                (*media, *timing, *alpha, transform.as_ref()),
                 (mattes, spot),
                 encoder,
             );

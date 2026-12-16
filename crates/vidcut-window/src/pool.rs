@@ -21,9 +21,10 @@ use eframe::egui::{
     self, Color32, CornerRadius, Pos2, Rangef, Rect, RichText, Sense, Stroke, UiBuilder, Vec2,
     pos2, vec2,
 };
+use serde::Deserialize;
 use serde_json::json;
 use vidcut_commands::{Page, PoolMode, PoolSort, ViewerMode};
-use vidcut_project::model::{Compound, CompoundTarget, Media, Project};
+use vidcut_project::model::{Compound, CompoundTarget, Media, MediaId, Project};
 use vidcut_project::shortcuts::Action;
 
 use super::workspace::{Workspace, dim, fit};
@@ -35,7 +36,7 @@ use vidcut_project::lookup;
 
 #[derive(Clone)]
 pub(crate) enum PoolHover {
-    Media(String, i64),
+    Media(MediaId, i64),
     Timeline(String, i64),
 }
 
@@ -53,12 +54,12 @@ pub(crate) struct PoolUi {
     compound_rename: Option<crate::pool::compound::CompoundRename>,
     edit_subclip: Option<crate::pool::subclip::EditSubclip>,
     hover: Option<PoolHover>,
-    hovered_media: Option<String>,
-    clicked: Option<String>,
+    hovered_media: Option<MediaId>,
+    clicked: Option<MediaId>,
     buttons: f32,
     least: f32,
     focus: bool,
-    removing: Option<Vec<String>>,
+    removing: Option<Vec<MediaId>>,
     timelines: crate::pool::timelines::TimelinesUi,
     import: crate::pool::import::ImportUi,
     relink: crate::pool::relink::RelinkUi,
@@ -112,7 +113,7 @@ const NO_VALUE: &str = "---";
 type UsageCache = (
     Arc<Project>,
     String,
-    Arc<std::collections::HashMap<String, usize>>,
+    Arc<std::collections::HashMap<MediaId, usize>>,
 );
 
 #[derive(Default)]
@@ -121,8 +122,8 @@ pub(super) struct BinsUi {
     pub(super) area: Option<Rect>,
     pub(super) selected_timelines: Vec<String>,
     pub(super) selected_compounds: Vec<String>,
-    order: Vec<String>,
-    open: Vec<String>,
+    order: Vec<MediaId>,
+    open: Vec<MediaId>,
     rename: Option<Rename>,
     list: Option<ListLayout>,
     places: Vec<Rect>,
@@ -139,26 +140,25 @@ pub(crate) fn format_khz(rate: u32) -> String {
     }
 }
 
-fn can_expand(p: &Project, id: &str) -> bool {
+fn can_expand(p: &Project, id: MediaId) -> bool {
     p.clip_mattes(id).next().is_some() || p.media(id).is_some_and(|m| m.info.audio.len() > 1)
 }
 
-fn media_usage(p: &Project, sheet_id: &SheetId) -> std::collections::HashMap<String, usize> {
+fn media_usage(p: &Project, sheet_id: &SheetId) -> std::collections::HashMap<MediaId, usize> {
     let mut counts = std::collections::HashMap::new();
-    let mut seen_links: std::collections::HashSet<(u32, String)> = std::collections::HashSet::new();
+    let mut seen_links: std::collections::HashSet<(u32, MediaId)> =
+        std::collections::HashSet::new();
     for track in p.tracks(sheet_id) {
         for clip in track.every_clip() {
-            if clip.media().is_none() {
+            let Some(media) = clip.media() else {
                 continue;
-            }
+            };
             if let Some(link) = clip.link
-                && !seen_links.insert((link, clip.media().unwrap_or_default().to_string()))
+                && !seen_links.insert((link, media))
             {
                 continue;
             }
-            *counts
-                .entry(clip.media().unwrap_or_default().to_string())
-                .or_insert(0) += 1;
+            *counts.entry(media).or_insert(0) += 1;
         }
     }
     counts
@@ -169,7 +169,7 @@ impl BinsUi {
         &mut self,
         sheet_id: &SheetId,
         project: &Arc<Project>,
-    ) -> Arc<std::collections::HashMap<String, usize>> {
+    ) -> Arc<std::collections::HashMap<MediaId, usize>> {
         let tl_id = project.timeline().map_or("", |t| t.id.as_str());
         if let Some((cached_p, cached_tl, counts)) = &self.usage
             && Arc::ptr_eq(cached_p, project)
@@ -207,12 +207,12 @@ impl<'a> ListRow<'a> {
         }
     }
 
-    fn id(self) -> (&'static str, &'a str, usize) {
+    fn id(self) -> (&'static str, &'a str, Option<MediaId>, usize) {
         match self {
-            Self::Header => ("header", "", 0),
-            Self::Bin(b) => ("bin", b, 0),
-            Self::Media(m) => ("media", &m.id, 0),
-            Self::AudioStream(m, s) => ("stream", &m.id, s),
+            Self::Header => ("header", "", None, 0),
+            Self::Bin(b) => ("bin", b, None, 0),
+            Self::Media(m) => ("media", "", Some(m.id), 0),
+            Self::AudioStream(m, s) => ("stream", "", Some(m.id), s),
         }
     }
 }
@@ -238,7 +238,7 @@ struct ListLayout {
     bin: String,
     search: String,
     sort: (PoolSort, bool),
-    open: Vec<String>,
+    open: Vec<MediaId>,
     scale: f32,
     sizes: ListSizes,
 }
@@ -409,7 +409,7 @@ pub(crate) fn shown_media<'a>(p: &'a Project, view: &PoolView, search: &str) -> 
     let needle = search.to_lowercase();
     view.media(p)
         .iter()
-        .filter_map(|id| p.media(id))
+        .filter_map(|&id| p.media(id))
         .filter(|m| {
             if needle.is_empty() {
                 m.bin == view.bin
@@ -428,19 +428,18 @@ fn marked(p: &Project, m: &Media) -> (i64, i64) {
     )
 }
 
-fn chosen(clicked: Option<&str>, selected: &[String]) -> Option<String> {
+fn chosen(clicked: Option<MediaId>, selected: &[MediaId]) -> Option<MediaId> {
     clicked
-        .filter(|id| selected.iter().any(|s| s == id))
-        .map(String::from)
-        .or_else(|| selected.last().cloned())
+        .filter(|id| selected.contains(id))
+        .or_else(|| selected.last().copied())
 }
 
-fn boxed(selected: &[String], inside: Vec<String>, toggle: bool) -> Vec<String> {
+fn boxed(selected: &[MediaId], inside: Vec<MediaId>, toggle: bool) -> Vec<MediaId> {
     if !toggle {
         return inside;
     }
-    let kept = selected.iter().filter(|id| !inside.contains(id)).cloned();
-    let mut out: Vec<String> = kept.collect();
+    let kept = selected.iter().filter(|id| !inside.contains(id)).copied();
+    let mut out: Vec<MediaId> = kept.collect();
     out.extend(inside.into_iter().filter(|id| !selected.contains(id)));
     out
 }
@@ -496,7 +495,7 @@ fn tile_key(ctx: &egui::Context, m: &Media, frame: i64, px: f32) -> Option<(brid
     let height = super::tiles::tile_height(px * ctx.pixels_per_point());
     let width = (height as f32 * aspect).round().max(1.0) as u32;
     let key = bridge::TileKey {
-        of: bridge::Tiled::Media(m.id.clone()),
+        of: bridge::Tiled::Media(m.id),
         frame,
         height,
     };
@@ -514,8 +513,8 @@ pub(crate) fn tile_picture(
 ) -> Option<bridge::Picture> {
     let (key, width) = tile_key(ctx, m, frame, px)?;
     t.want(p, m, &key, width)
-        .or_else(|| t.nearest(&m.id, key.height, frame, within))
-        .or_else(|| t.nearest_any_height(&m.id, frame))
+        .or_else(|| t.nearest(m.id, key.height, frame, within))
+        .or_else(|| t.nearest_any_height(m.id, frame))
 }
 
 fn poster_frame(frames: i64) -> i64 {
@@ -847,19 +846,19 @@ impl Workspace {
             None => Default::default(),
         };
         if let Some(p) = project {
-            (self.pool.bins.open).retain(|id| can_expand(p, id));
+            (self.pool.bins.open).retain(|&id| can_expand(p, id));
         }
         let open = &self.pool.bins.open;
         let media: Vec<&Media> = match (project, snap.pool.view) {
             (Some(p), PoolMode::List) => (media.into_iter())
                 .flat_map(|m| {
                     let shown = open.contains(&m.id);
-                    std::iter::once(m).chain(p.clip_mattes(&m.id).filter(move |_| shown))
+                    std::iter::once(m).chain(p.clip_mattes(m.id).filter(move |_| shown))
                 })
                 .collect(),
             _ => media,
         };
-        self.pool.bins.order = media.iter().map(|m| m.id.clone()).collect();
+        self.pool.bins.order = media.iter().map(|m| m.id).collect();
         let above = ui.cursor().min.y - ui.max_rect().min.y;
         self.pool.least = above + LIST_LEAST + self.pool.buttons;
         let height = (ui.available_height() - self.pool.buttons).max(0.0);
@@ -1066,7 +1065,8 @@ impl Workspace {
                         ui.close();
                     }
                     if ui.button("Create Timeline Using Selected Clips…").clicked() {
-                        let clips = self.selected_timeline_sources(Some(("compound", &k.id)));
+                        let clips = self
+                            .selected_timeline_sources(Some(timelines::Clicked::Compound(&k.id)));
                         self.open_new_timeline_with(sheet_id, clips);
                         ui.close();
                     }
@@ -1175,19 +1175,19 @@ impl Workspace {
                 .iter()
                 .zip(&self.pool.bins.places)
                 .filter(|(_, place)| place.intersects(rect))
-                .map(|(m, _)| m.id.clone())
+                .map(|(m, _)| m.id)
                 .collect();
             let selection = boxed(&self.snap.selection.media, inside, toggle);
             self.send("selection.set", json!({ "media": selection }));
         }
     }
 
-    fn chosen_media(&self) -> Option<String> {
-        chosen(self.pool.clicked.as_deref(), &self.snap.selection.media)
+    fn chosen_media(&self) -> Option<MediaId> {
+        chosen(self.pool.clicked, &self.snap.selection.media)
     }
 
     fn metadata_strip(&mut self, ui: &mut egui::Ui, p: &Project) {
-        let m = self.chosen_media().and_then(|id| p.media(&id).cloned());
+        let m = self.chosen_media().and_then(|id| p.media(id).cloned());
         egui::Frame::new()
             .fill(theme::colors().panel_dark)
             .inner_margin(egui::Margin::symmetric(6, 4))
@@ -1200,7 +1200,7 @@ impl Workspace {
                 };
                 ui.horizontal(|ui| {
                     if ui.small_button(egui_phosphor::regular::INFO).clicked() {
-                        self.pool.open_clip_info(Some(m.id.clone()));
+                        self.pool.open_clip_info(Some(m.id));
                     }
                     ui.label(RichText::new(elide(&m.name, 48)).strong());
                 });
@@ -1571,10 +1571,7 @@ impl Workspace {
     ) {
         painter.rect_filled(picture, CornerRadius::same(3), theme::colors().track);
         if let Some(f) = hovered_frame {
-            self.pool.hover = Some(super::pool::PoolHover::Media(
-                m.id.clone(),
-                self.clip_frame(m, f),
-            ));
+            self.pool.hover = Some(super::pool::PoolHover::Media(m.id, self.clip_frame(m, f)));
         }
         match m.aspect() {
             _ if m.subtitles.is_some() => subtitle_card(painter, picture, m),
@@ -1798,7 +1795,7 @@ impl Workspace {
                 .put(at, egui::Button::new(egui_phosphor::regular::INFO).small())
                 .clicked()
             {
-                self.pool.open_clip_info(Some(m.id.clone()));
+                self.pool.open_clip_info(Some(m.id));
             }
         }
     }
@@ -1816,10 +1813,7 @@ impl Workspace {
         let frames = self.project().map_or(0, |p| p.media_frames(m));
         let hovered_frame = resp.hover_pos().map(|pos| frame_at(film, pos.x, frames));
         if let Some(f) = hovered_frame {
-            self.pool.hover = Some(super::pool::PoolHover::Media(
-                m.id.clone(),
-                self.clip_frame(m, f),
-            ));
+            self.pool.hover = Some(super::pool::PoolHover::Media(m.id, self.clip_frame(m, f)));
         }
         if let Some(color) = m.color.as_deref().and_then(theme::clip_color) {
             painter.rect_filled(header, CornerRadius::same(2), color.gamma_multiply(0.6));
@@ -1967,7 +1961,7 @@ impl Workspace {
 
     fn outline(&self, painter: &egui::Painter, rect: Rect, m: &Media) {
         let selected = self.snap.selection.media.contains(&m.id);
-        let open = self.snap.source_at().map(|(id, _)| id) == Some(m.id.as_str());
+        let open = self.snap.source_at().map(|(id, _)| id) == Some(m.id);
         let border = if selected {
             Stroke::new(2.0, theme::colors().accent)
         } else if open {
@@ -2008,7 +2002,7 @@ impl Workspace {
         if let Some(px) = &proxy {
             badge(px.badge, px.color, true);
         }
-        if self.project().is_some_and(|p| p.group_of(&m.id).is_some()) {
+        if self.project().is_some_and(|p| p.group_of(m.id).is_some()) {
             let top = if proxy.is_some() { 20.0 } else { 3.0 };
             let at = Pos2::new(rect.right() - 20.0, rect.top() + top);
             painter.text(
@@ -2020,7 +2014,7 @@ impl Workspace {
             );
         }
         let matte = m.matte.is_some()
-            || (self.project()).is_some_and(|p| p.clip_mattes(&m.id).next().is_some());
+            || (self.project()).is_some_and(|p| p.clip_mattes(m.id).next().is_some());
         if matte {
             let galley = painter.layout_no_wrap(
                 egui_phosphor::regular::SELECTION_BACKGROUND.to_string(),
@@ -2170,7 +2164,7 @@ impl Workspace {
         sheet_id: &SheetId,
         row: ListRow,
         c: usize,
-        usage: &std::collections::HashMap<String, usize>,
+        usage: &std::collections::HashMap<MediaId, usize>,
     ) {
         match row {
             ListRow::Header => {
@@ -2246,7 +2240,7 @@ impl Workspace {
                     && let Some(press) = resp.ctx.input(|i| i.pointer.press_origin())
                 {
                     self.timeline.start_media_stream_drag(
-                        (&m.id, marked(p, m)),
+                        (m.id, marked(p, m)),
                         Vec::new(),
                         0,
                         Some(stream as u32),
@@ -2275,14 +2269,14 @@ impl Workspace {
         ui: &mut egui::Ui,
         m: &Media,
         c: usize,
-        usage: &std::collections::HashMap<String, usize>,
+        usage: &std::collections::HashMap<MediaId, usize>,
     ) {
         let video = m.info.video.as_ref();
         match c {
             0 => {
                 let selected = self.snap.selection.media.contains(&m.id);
                 let expandable =
-                    m.matte.is_none() && (self.project()).is_some_and(|p| can_expand(p, &m.id));
+                    m.matte.is_none() && (self.project()).is_some_and(|p| can_expand(p, m.id));
                 let icon = egui_phosphor::regular::SELECTION_BACKGROUND;
                 let mut name = RichText::new(match m.matte.as_ref().map(|x| x.of.is_some()) {
                     Some(true) => format!("      {icon} {}", elide(&m.name, 36)),
@@ -2305,7 +2299,7 @@ impl Workspace {
                         if ui.add(egui::Button::new(caret).frame(false)).clicked() {
                             match open {
                                 true => self.pool.bins.open.retain(|id| *id != m.id),
-                                false => self.pool.bins.open.push(m.id.clone()),
+                                false => self.pool.bins.open.push(m.id),
                             }
                         }
                     }
@@ -2412,7 +2406,7 @@ impl Workspace {
 
     fn media_interaction(&mut self, sheet_id: &SheetId, resp: &egui::Response, m: &Media) {
         if resp.hovered() {
-            self.pool.hovered_media = Some(m.id.clone());
+            self.pool.hovered_media = Some(m.id);
         }
         if resp.drag_started()
             && let Some(template) = font_template(m)
@@ -2426,7 +2420,7 @@ impl Workspace {
             && m.subtitles.is_some()
             && let Some(press) = resp.ctx.input(|i| i.pointer.press_origin())
         {
-            self.start_subtitle_drag(&m.id, press);
+            self.start_subtitle_drag(m.id, press);
             return;
         }
         if resp.drag_started()
@@ -2436,14 +2430,14 @@ impl Workspace {
                 return;
             };
             let picked = &self.snap.selection.media;
-            let mut all: Vec<(String, (i64, i64))> =
+            let mut all: Vec<(MediaId, (i64, i64))> =
                 match self.desk.page == Page::Edit && picked.contains(&m.id) {
                     true => shown_media(p, &self.snap.pool, &self.pool.search)
                         .into_iter()
                         .filter(|x| x.subtitles.is_none() && !x.is_font() && picked.contains(&x.id))
-                        .map(|x| (x.id.clone(), marked(p, x)))
+                        .map(|x| (x.id, marked(p, x)))
                         .collect(),
-                    false => vec![(m.id.clone(), marked(p, m))],
+                    false => vec![(m.id, marked(p, m))],
                 };
             if all.is_empty() {
                 return;
@@ -2451,7 +2445,7 @@ impl Workspace {
             let grab = all.iter().position(|(id, _)| *id == m.id).unwrap_or(0);
             let (first, range) = all.remove(0);
             self.timeline
-                .start_media_drag((&first, range), all, grab, press);
+                .start_media_drag((first, range), all, grab, press);
             return;
         }
         if resp.double_clicked() {
@@ -2461,31 +2455,28 @@ impl Workspace {
             return;
         }
         if resp.clicked() {
-            self.pool.clicked = Some(m.id.clone());
+            self.pool.clicked = Some(m.id);
             let mods = resp.ctx.input(|i| i.modifiers);
             let mut selection = self.snap.selection.media.clone();
             if mods.command {
                 if let Some(i) = selection.iter().position(|x| x == &m.id) {
                     selection.remove(i);
                 } else {
-                    selection.push(m.id.clone());
+                    selection.push(m.id);
                 }
             } else if mods.shift
                 && let Some(last) = selection.last()
             {
-                let ids: Vec<&str> = self.pool.bins.order.iter().map(String::as_str).collect();
+                let ids = &self.pool.bins.order;
                 let (a, b) = (
                     ids.iter().position(|x| x == last).unwrap_or(0),
                     ids.iter().position(|x| *x == m.id).unwrap_or(0),
                 );
-                selection = ids[a.min(b)..=a.max(b)]
-                    .iter()
-                    .map(|s| s.to_string())
-                    .collect();
+                selection = ids[a.min(b)..=a.max(b)].to_vec();
             } else {
                 self.pool.bins.selected_timelines.clear();
                 self.pool.bins.selected_compounds.clear();
-                selection = vec![m.id.clone()];
+                selection = vec![m.id];
             }
             self.send("selection.set", json!({ "media": selection }));
             if !mods.command && !mods.shift && m.subtitles.is_none() && !m.is_font() {
@@ -2510,7 +2501,7 @@ impl Workspace {
                     ui.close();
                 }
                 if ui.button("Relink…").clicked() {
-                    self.relink_one(ui.ctx(), &m.id);
+                    self.relink_one(ui.ctx(), m.id);
                     ui.close();
                 }
                 ui.separator();
@@ -2522,11 +2513,11 @@ impl Workspace {
                     .button("Insert Selected Subtitles to Timeline Using Timecode")
                     .clicked()
                 {
-                    self.insert_subtitles(&m.id);
+                    self.insert_subtitles(m.id);
                     ui.close();
                 }
                 if ui.button("Relink…").clicked() {
-                    self.relink_one(ui.ctx(), &m.id);
+                    self.relink_one(ui.ctx(), m.id);
                     ui.close();
                 }
                 ui.separator();
@@ -2541,7 +2532,7 @@ impl Workspace {
                 self.send("viewer.load", json!({ "media": m.id }));
                 ui.close();
             }
-            let group = self.project().and_then(|p| p.group_of(&m.id)).map(|g| g.id);
+            let group = self.project().and_then(|p| p.group_of(m.id)).map(|g| g.id);
             if let Some(group) = group
                 && ui.button("Open Sync Group…").clicked()
             {
@@ -2552,7 +2543,7 @@ impl Workspace {
                 && (m.info.video.is_some() || !m.info.audio.is_empty())
                 && ui.button("Create Timeline Using Selected Clips…").clicked()
             {
-                let clips = self.selected_timeline_sources(Some(("media", &m.id)));
+                let clips = self.selected_timeline_sources(Some(timelines::Clicked::Media(m.id)));
                 self.open_new_timeline_with(sheet_id, clips);
                 ui.close();
             }
@@ -2564,14 +2555,14 @@ impl Workspace {
             {
                 let ids = match self.snap.selection.media.contains(&m.id) {
                     true => (self.snap.selection.media.iter())
-                        .filter(|id| {
+                        .filter(|&&id| {
                             self.project()
                                 .and_then(|p| p.media(id))
                                 .is_some_and(|x| x.matte.is_none() && !x.is_font())
                         })
-                        .cloned()
+                        .copied()
                         .collect(),
-                    false => vec![m.id.clone()],
+                    false => vec![m.id],
                 };
                 self.pool.new_multicam = Some(crate::pool::compound::NewMulticam::new(ids));
                 ui.close();
@@ -2599,7 +2590,11 @@ impl Workspace {
                     false => "Link as Offline Reference",
                 };
                 if ui.button(label).clicked() {
-                    let value = if linked { "" } else { m.id.as_str() };
+                    let value = if linked {
+                        String::new()
+                    } else {
+                        m.id.to_string()
+                    };
                     self.send("timeline.set", json!({ "offline_ref": value }));
                     ui.close();
                 }
@@ -2626,25 +2621,25 @@ impl Workspace {
                         .selection
                         .media
                         .iter()
-                        .filter(|id| {
+                        .filter(|&&id| {
                             self.project()
                                 .and_then(|p| p.media(id))
                                 .is_some_and(|x| !x.info.audio.is_empty())
                         })
-                        .cloned()
+                        .copied()
                         .collect(),
-                    false => vec![m.id.clone()],
+                    false => vec![m.id],
                 };
                 self.open_transcribe(ids);
                 ui.close();
             }
             if ui.button("Relink…").clicked() {
-                self.relink_one(ui.ctx(), &m.id);
+                self.relink_one(ui.ctx(), m.id);
                 ui.close();
             }
             if m.matte.is_none() && m.info.video.is_some() && ui.button("Add Clip Matte…").clicked()
             {
-                self.import_matte(Some(m.id.clone()));
+                self.import_matte(Some(m.id));
                 ui.close();
             }
             ui.separator();
@@ -2652,13 +2647,13 @@ impl Workspace {
         });
     }
 
-    pub(crate) fn alpha_mode_menu(&mut self, ui: &mut egui::Ui, media: &[String]) {
+    pub(crate) fn alpha_mode_menu(&mut self, ui: &mut egui::Ui, media: &[MediaId]) {
         let Some(p) = self.project_shared() else {
             return;
         };
         let alpha: Vec<&Media> = media
             .iter()
-            .filter_map(|id| p.media(id))
+            .filter_map(|&id| p.media(id))
             .filter(|m| m.info.video.as_ref().is_some_and(|v| v.alpha))
             .collect();
         let Some(first) = alpha.first() else {
@@ -2668,7 +2663,7 @@ impl Workspace {
             .iter()
             .all(|m| m.alpha_mode == first.alpha_mode)
             .then_some(first.alpha_mode);
-        let ids: Vec<&str> = alpha.iter().map(|m| m.id.as_str()).collect();
+        let ids: Vec<MediaId> = alpha.iter().map(|m| m.id).collect();
         ui.menu_button("Alpha Mode", |ui| {
             for mode in vidcut_project::model::AlphaMode::ALL {
                 if ui.radio(current == Some(mode), mode.title()).clicked() {
@@ -2681,7 +2676,7 @@ impl Workspace {
 
     fn clip_matte_menu(&mut self, ui: &mut egui::Ui, m: &Media) {
         if ui.button("Clip Info…").clicked() {
-            self.pool.open_clip_info(Some(m.id.clone()));
+            self.pool.open_clip_info(Some(m.id));
             ui.close();
         }
         ui.menu_button("Clip Color", |ui| {
@@ -2700,7 +2695,7 @@ impl Workspace {
             self.send("media.set", json!({ "media": [&m.id], "input_lut": path }));
         }
         if ui.button("Relink…").clicked() {
-            self.relink_one(ui.ctx(), &m.id);
+            self.relink_one(ui.ctx(), m.id);
             ui.close();
         }
         ui.separator();
@@ -2714,20 +2709,20 @@ impl Workspace {
         let ids = if self.snap.selection.media.contains(&m.id) {
             self.snap.selection.media.clone()
         } else {
-            vec![m.id.clone()]
+            vec![m.id]
         };
         let current = self.project().and_then(|p| {
             let colors = ids
                 .iter()
-                .map(|id| p.media(id).and_then(|m| m.color.as_deref()));
+                .map(|&id| p.media(id).and_then(|m| m.color.as_deref()));
             theme::same_color(colors).map(str::to_string)
         });
         if ui.button("Clip Info…").clicked() {
-            self.pool.open_clip_info(Some(m.id.clone()));
+            self.pool.open_clip_info(Some(m.id));
             ui.close();
         }
         if m.subclip.is_some() && ui.button("Edit Subclip…").clicked() {
-            self.open_edit_subclip(&m.id);
+            self.open_edit_subclip(m.id);
             ui.close();
         }
         ui.menu_button("Clip Color", |ui| {
@@ -2850,21 +2845,21 @@ impl Workspace {
         }
     }
 
-    fn insert_subtitles(&mut self, id: &str) {
-        let ids: Vec<String> = match self.snap.selection.media.iter().any(|x| x == id) {
+    fn insert_subtitles(&mut self, id: MediaId) {
+        let ids: Vec<MediaId> = match self.snap.selection.media.contains(&id) {
             true => self
                 .snap
                 .selection
                 .media
                 .iter()
-                .filter(|x| {
+                .filter(|&&x| {
                     self.project()
                         .and_then(|p| p.media(x))
                         .is_some_and(|m| m.subtitles.is_some())
                 })
-                .cloned()
+                .copied()
                 .collect(),
-            false => vec![id.to_string()],
+            false => vec![id],
         };
         match ids.as_slice() {
             [one] => self.send("subtitles.import", json!({ "media": one })),
@@ -2914,7 +2909,7 @@ impl Workspace {
         }
     }
 
-    fn remove_media(&mut self, ids: &[String]) {
+    fn remove_media(&mut self, ids: &[MediaId]) {
         if !ids.is_empty() {
             self.send("media.remove", json!({ "media": ids }));
         }
@@ -3017,11 +3012,14 @@ impl Workspace {
                 }
                 None => {
                     let s = &sources[0];
-                    let media = s["media"].as_str().unwrap_or_default();
-                    let name = self
-                        .project()
-                        .and_then(|p| p.media(media))
-                        .map_or(media.to_string(), |m| m.name.clone());
+                    let name = MediaId::deserialize(&s["media"]).map_or_else(
+                        |_| String::new(),
+                        |id| {
+                            self.project()
+                                .and_then(|p| p.media(id))
+                                .map_or_else(|| id.to_string(), |m| m.name.clone())
+                        },
+                    );
                     format!("Source: {} ({})", elide(&name, 30), range_text(self, s))
                 }
             },
@@ -3084,8 +3082,8 @@ fn range_text(app: &Workspace, source: &serde_json::Value) -> String {
         .split("..")
         .map(|x| x.trim_end_matches('f').parse::<i64>().unwrap_or(0));
     let (a, b) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
-    let media = source["media"].as_str().unwrap_or_default();
-    let length = match app.project().and_then(|p| Some((p, p.media(media)?))) {
+    let media = MediaId::deserialize(&source["media"]).ok();
+    let length = match app.project().and_then(|p| Some((p, p.media(media?)?))) {
         Some((p, m)) => p.clip_timecode(m, b - a),
         None => app.src_tc(b - a),
     };
@@ -3141,7 +3139,7 @@ impl PoolUi {
         self.focus = false;
     }
 
-    pub(crate) fn hovered(&self) -> (Option<&PoolHover>, Option<&String>) {
+    pub(crate) fn hovered(&self) -> (Option<&PoolHover>, Option<&MediaId>) {
         (self.hover.as_ref(), self.hovered_media.as_ref())
     }
 
@@ -3149,7 +3147,7 @@ impl PoolUi {
         (self.hover, self.hovered_media) = (None, None);
     }
 
-    pub(crate) fn ask_remove(&mut self, media: Vec<String>) {
+    pub(crate) fn ask_remove(&mut self, media: Vec<MediaId>) {
         self.removing = (!media.is_empty()).then_some(media);
     }
 
@@ -3244,7 +3242,8 @@ mod tests {
     use super::*;
     use vidcut_project::model::Settings;
 
-    fn media(id: &str, name: &str, bin: &str) -> Media {
+    fn media(id: u64, name: &str, bin: &str) -> Media {
+        let id = MediaId::new(id);
         serde_json::from_value(json!({
             "id": id,
             "path": format!("/{id}.mp4"),
@@ -3260,9 +3259,9 @@ mod tests {
     fn pool() -> Project {
         let mut p = Project::new(Settings::default());
         p.bins = vec!["Day 1".into(), "Day 1/Noon".into()];
-        p.media.push(media("m1", "Beach", ""));
-        p.media.push(media("m2", "Beach walk", "Day 1/Noon"));
-        p.media.push(media("m3", "Forest", "Day 1"));
+        p.media.push(media(1, "Beach", ""));
+        p.media.push(media(2, "Beach walk", "Day 1/Noon"));
+        p.media.push(media(3, "Forest", "Day 1"));
         p
     }
 
@@ -3275,28 +3274,28 @@ mod tests {
 
     #[test]
     fn the_strip_shows_the_clip_clicked_last_while_it_is_selected() {
-        let selected = ["m1".to_string(), "m2".into(), "m3".into()];
-        assert_eq!(super::chosen(Some("m1"), &selected).as_deref(), Some("m1"));
+        let selected = [MediaId::new(1), MediaId::new(2), MediaId::new(3)];
+        assert_eq!(
+            super::chosen(Some(MediaId::new(1)), &selected),
+            Some(MediaId::new(1))
+        );
     }
 
     #[test]
     fn select_all_takes_what_a_search_finds_in_the_bin_and_the_bins_inside_it() {
         let p = pool();
-        let ids: Vec<&str> = shown_media(&p, &day_1(), "beach")
+        let ids: Vec<MediaId> = shown_media(&p, &day_1(), "beach")
             .iter()
-            .map(|m| m.id.as_str())
+            .map(|m| m.id)
             .collect();
-        assert_eq!(ids, ["m2"]);
+        assert_eq!(ids, [MediaId::new(2)]);
     }
 
     #[test]
     fn select_all_without_a_search_takes_the_open_bins_own_media() {
         let p = pool();
-        let ids: Vec<&str> = shown_media(&p, &day_1(), "")
-            .iter()
-            .map(|m| m.id.as_str())
-            .collect();
-        assert_eq!(ids, ["m3"]);
+        let ids: Vec<MediaId> = shown_media(&p, &day_1(), "").iter().map(|m| m.id).collect();
+        assert_eq!(ids, [MediaId::new(3)]);
     }
 
     #[test]
@@ -3404,7 +3403,7 @@ mod tests {
             .unwrap(),
         );
         let usage = media_usage(&p, &p.open_sheet());
-        assert_eq!(usage.get("m1"), Some(&2));
-        assert_eq!(usage.get("m2"), None);
+        assert_eq!(usage.get(&MediaId::new(1)), Some(&2));
+        assert_eq!(usage.get(&MediaId::new(2)), None);
     }
 }

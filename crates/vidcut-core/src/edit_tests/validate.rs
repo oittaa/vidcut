@@ -3,6 +3,7 @@ use serde::Deserialize;
 use serde_json::json;
 use vidcut_edit::validate::violations;
 use vidcut_project::model::ClipId;
+use vidcut_project::model::MediaId;
 
 #[test]
 fn gains_out_of_range_make_a_project_inconsistent() {
@@ -34,8 +35,8 @@ fn a_compound_clip_of_unknown_media_makes_a_project_inconsistent() {
         .map(String::from)
         .unwrap();
     let mut inner = p.compound_mut(&cid).unwrap().sheet.tracks.clip_mut(0, 0);
-    inner.source = vidcut_project::model::ClipSource::Media("gone".into());
-    let want = format!("{cid}: {}: unknown media gone", inner.id);
+    inner.source = vidcut_project::model::ClipSource::Media(MediaId::new(999));
+    let want = format!("{cid}: {}: unknown media m999", inner.id);
     drop(inner);
     assert_eq!(violations(&p, &p.open_sheet()), vec![want]);
 }

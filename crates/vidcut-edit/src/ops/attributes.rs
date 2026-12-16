@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use vidcut_project::model::MediaId;
 use vidcut_project::model::SheetId;
 
 use vidcut_commands::{ClipAttribute, KeyTiming, PasteKeyTiming};
@@ -401,9 +402,9 @@ fn save(p: &mut Project, sheet_id: &SheetId, ti: usize, ci: usize, mut c: Clip) 
 }
 
 fn set_flags(p: &mut Project, sheet_id: &SheetId, ids: &[ClipId], flags: &[String]) {
-    let media_ids: HashSet<String> = ids
+    let media_ids: HashSet<MediaId> = ids
         .iter()
-        .filter_map(|&id| p.clip(sheet_id, id)?.media().map(String::from))
+        .filter_map(|&id| p.clip(sheet_id, id)?.media())
         .collect();
     p.media.each(
         |m| !m.removed && media_ids.contains(&m.id),

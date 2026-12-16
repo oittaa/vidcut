@@ -1,6 +1,6 @@
 use vidcut_plan::render::{Placed, RenderPlan, Shape};
 use vidcut_plan::render_cache::{Look, Setup};
-use vidcut_project::model::{RenderCache, Upscale};
+use vidcut_project::model::{MediaId, RenderCache, Upscale};
 use vidcut_project::preferences::{CacheCodec, ProxyCodec, RenderCachePrefs};
 use vidcut_project::time::Rational;
 
@@ -15,7 +15,7 @@ fn setup_stem_invalidates_when_project_fonts_change() {
         (1920, ProxyCodec::Auto),
         CacheCodec::Auto,
     );
-    let slow = |_: &str| false;
+    let slow = |_: MediaId| false;
     let up = |_: Shape, _: (u32, u32), _: &[Placed], _: Upscale| None;
     let plan = RenderPlan {
         fps: Rational::new(24, 1).unwrap(),

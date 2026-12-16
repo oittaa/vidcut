@@ -13,6 +13,7 @@ use vidcut_project::time::{RangeSpec, TimeSpec};
 use crate::OneOrMany;
 use crate::area::Area;
 use crate::types::CueRef;
+use vidcut_project::model::MediaId;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "method", content = "params")]
@@ -156,7 +157,7 @@ pub enum SubtitlesCommand {
         path: Option<PathBuf>,
         /// A subtitle item in the pool, instead of `path`.
         #[serde(default)]
-        media: Option<String>,
+        media: Option<MediaId>,
         /// The subtitle track to add them to, or the next new one. They
         /// overwrite the cues there. Default: the shown track, else a new one.
         /// A new track takes the file's language when it names one, and is

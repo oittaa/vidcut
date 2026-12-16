@@ -8,7 +8,7 @@ use super::Msg;
 
 const EVERY: Duration = Duration::from_secs(3);
 
-type Files = Vec<(String, PathBuf)>;
+type Files = Vec<(vidcut_project::model::MediaId, PathBuf)>;
 
 pub(super) struct MissingWatch {
     files: Arc<Mutex<(Files, Files)>>,
@@ -36,11 +36,11 @@ impl MissingWatch {
                             .into_iter()
                             .filter(|(_, path)| gone(path))
                             .map(|(id, _)| id)
-                            .collect::<HashSet<String>>(),
+                            .collect::<HashSet<vidcut_project::model::MediaId>>(),
                         proxies
                             .into_iter()
                             .filter(|(_, path)| gone(path))
-                            .collect::<HashMap<String, PathBuf>>(),
+                            .collect::<HashMap<vidcut_project::model::MediaId, PathBuf>>(),
                     );
                     if now != last {
                         let (media, proxies) = now.clone();

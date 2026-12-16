@@ -64,7 +64,7 @@ impl Workspace {
         let p = self.project()?;
         let m = p.media(media)?;
         Some(Sound {
-            wave: self.snap.waveforms.get(media)?.clone(),
+            wave: self.snap.waveforms.get(&media)?.clone(),
             origin: m.origin(),
             rate: m.rate(p.settings.fps).as_f64().max(1.0),
             frames: p.clip_frames(m).max(1),

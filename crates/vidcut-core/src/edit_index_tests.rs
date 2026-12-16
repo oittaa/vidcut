@@ -1,5 +1,6 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
+use vidcut_project::model::MediaId;
 
 use crate::test_support::Fixture;
 use vidcut_commands::IndexFilter;
@@ -277,11 +278,11 @@ fn track_move_reorders_video_tracks_while_keeping_fixed_ids() {
     f.ok(req("track.move", json!({ "track": "V1", "to": "V2" })));
     assert_eq!(
         f.editor.project().track(&f.sheet(), "V1").unwrap().clips[0].media(),
-        Some("m2")
+        Some(MediaId::new(2))
     );
     assert_eq!(
         f.editor.project().track(&f.sheet(), "V2").unwrap().clips[0].media(),
-        Some("m1")
+        Some(MediaId::new(1))
     );
 }
 
@@ -306,11 +307,11 @@ fn track_move_reorders_audio_tracks_and_remaps_duck_and_monitor() {
     f.ok(req("track.move", json!({ "track": "A1", "to": "A2" })));
     assert_eq!(
         f.editor.project().track(&f.sheet(), "A1").unwrap().clips[0].media(),
-        Some("m2")
+        Some(MediaId::new(2))
     );
     assert_eq!(
         f.editor.project().track(&f.sheet(), "A2").unwrap().clips[0].media(),
-        Some("m1")
+        Some(MediaId::new(1))
     );
     assert_eq!(
         f.editor

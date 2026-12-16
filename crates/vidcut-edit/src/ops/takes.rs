@@ -121,9 +121,7 @@ fn fits(p: &Project, c: &Clip, s: &TakeSource) -> Result<bool> {
             )
         }
         (None, false) => {
-            let m = p
-                .media(&s.media)
-                .ok_or_else(|| Error::not_found(format!("no media {}", s.media)))?;
+            let m = vidcut_project::lookup::media_of(p, s.media)?;
             let stream = c.audio.as_ref().map_or(0, |a| a.stream as usize);
             let sound = match c.video {
                 true => !m.info.audio.is_empty(),
@@ -134,9 +132,10 @@ fn fits(p: &Project, c: &Clip, s: &TakeSource) -> Result<bool> {
     };
     let name = || match &s.compound {
         Some(cid) => p.played(cid).map_or(cid.clone(), |k| k.name().to_string()),
-        None => p
-            .media(&s.media)
-            .map_or(s.media.clone(), |m| m.name.clone()),
+        None => match s.media.and_then(|id| p.media(id)) {
+            Some(m) => m.name.clone(),
+            None => s.media.map(|m| m.to_string()).unwrap_or_default(),
+        },
     };
     if c.video && !picture {
         return Err(Error::invalid(format!("{} has no picture", name())));
@@ -195,7 +194,7 @@ pub fn add(p: &mut Project, sheet_id: &SheetId, id: ClipId, src: &Source) -> Res
         .and_then(|cid| p.played(cid))
         .is_some_and(|k| k.multicam());
     let new = TakeSource {
-        media: src.media.clone(),
+        media: src.media,
         compound: src.compound.clone(),
         source_in: a,
         phase: src.phase,

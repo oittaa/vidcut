@@ -4,6 +4,7 @@ use vidcut_project::model::SheetId;
 use vidcut_project::analysis::{self, AudioLevels, VoiceActivity, linear};
 use vidcut_project::duck::{Dip, DipGrid, THRESHOLD_DB, reach};
 use vidcut_project::error::Result;
+use vidcut_project::model::MediaId;
 use vidcut_project::model::{Duck, DuckDetect, Media, Project};
 use vidcut_project::sources::Sources;
 
@@ -131,7 +132,7 @@ pub enum Measured {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Unmeasured {
-    pub media: String,
+    pub media: MediaId,
     pub stream: u32,
     pub detect: DuckDetect,
 }
@@ -220,12 +221,12 @@ impl Hearing<'_, '_> {
     ) -> Result<Vec<(i64, i64)>> {
         let mut active = Vec::new();
         for s in mix.parts().sounds(self.rate) {
-            let Some(m) = sounding(self.p, &s.file.media, s.file.stream) else {
+            let Some(m) = sounding(self.p, s.file.media, s.file.stream) else {
                 continue;
             };
             let Some(measured) = (self.measured)(m, s.file.stream, detect)? else {
                 let u = Unmeasured {
-                    media: s.file.media.clone(),
+                    media: s.file.media,
                     stream: s.file.stream,
                     detect,
                 };
@@ -253,7 +254,7 @@ impl Hearing<'_, '_> {
     }
 }
 
-fn sounding<'a>(p: &'a Project, media: &str, stream: u32) -> Option<&'a Media> {
+fn sounding(p: &Project, media: MediaId, stream: u32) -> Option<&Media> {
     p.media(media)
         .filter(|m| m.info.audio.iter().any(|x| x.index == stream))
 }
@@ -335,7 +336,7 @@ pub fn graph(
     ducking.dip.heard(active);
     let mut heard = Vec::new();
     for s in ducking.sources.parts().sounds(rate) {
-        if let Some(m) = sounding(p, &s.file.media, s.file.stream).filter(|m| env.present(m)) {
+        if let Some(m) = sounding(p, s.file.media, s.file.stream).filter(|m| env.present(m)) {
             heard.push((env.audio_levels(m, s.file.stream)?, s));
         }
     }

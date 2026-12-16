@@ -37,8 +37,8 @@ pub mod transition;
 use crate::error::{Error, Result};
 use crate::model::SheetId;
 use crate::model::{
-    Clip, ClipId, Edge, MAIN, MediaUpscaler, Project, Sharpness, TrackClip, TrackKind, TrackView,
-    Tracks, Upscaler,
+    Clip, ClipId, Edge, MAIN, Media, MediaId, MediaUpscaler, Project, Sharpness, TrackClip,
+    TrackKind, TrackView, Tracks, Upscaler,
 };
 
 pub fn main_index(p: &Project, sheet_id: &SheetId) -> usize {
@@ -221,9 +221,7 @@ pub fn check_source(p: &Project, c: &Clip) -> Result<()> {
         }
         return Ok(());
     }
-    let m = p
-        .clip_media(c)
-        .ok_or_else(|| Error::not_found(format!("no media {}", c.media().unwrap_or_default())))?;
+    let m = media_of(p, c.media())?;
     let frames = p.media_limit(m);
     let have = p.media_range(m, c);
     if lo < have.start || hi > have.end {
@@ -440,9 +438,23 @@ impl UpscaleSet {
     }
 }
 
-pub fn ai_upscalers(p: &Project, ids: &[impl AsRef<str>], set: &UpscaleSet) -> Vec<Upscaler> {
+pub fn media_of(p: &Project, id: Option<MediaId>) -> Result<&Media> {
+    id.and_then(|id| p.media(id)).ok_or_else(|| {
+        let id = id.map(|id| id.to_string()).unwrap_or_default();
+        Error::not_found(format!("no media {id}"))
+    })
+}
+
+pub fn pooled_of(p: &Project, id: Option<MediaId>) -> Result<&Media> {
+    id.and_then(|id| p.pooled(id)).ok_or_else(|| {
+        let id = id.map(|id| id.to_string()).unwrap_or_default();
+        Error::not_found(format!("no media {id}"))
+    })
+}
+
+pub fn ai_upscalers(p: &Project, ids: &[MediaId], set: &UpscaleSet) -> Vec<Upscaler> {
     let mut out = Vec::new();
-    for m in ids.iter().filter_map(|id| p.media(id.as_ref())) {
+    for m in ids.iter().filter_map(|&id| p.media(id)) {
         let mut s = m.upscale;
         s.on = set.on.unwrap_or(s.on);
         s.upscaler = set.upscaler.unwrap_or(s.upscaler);

@@ -5,6 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use vidcut_project::grade::GradeLevel;
+use vidcut_project::model::MediaId;
 use vidcut_project::model::{
     AlbumId, ColorGroupId, GeneratorKind, KeyParam, RenderJobId, StillId, WindowFind,
 };
@@ -30,7 +31,7 @@ pub enum WindowCommand {
         at: TimeSpec,
         out: PathBuf,
         #[serde(default)]
-        media: Option<String>,
+        media: Option<MediaId>,
         /// The generator to draw instead of the timeline. The settings below
         /// go with it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -85,7 +86,7 @@ pub enum WindowCommand {
         /// In `multi_source`, the file whose camera plays and that edits use.
         /// Omitted, the camera stays, or else the first camera.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        angle: Option<String>,
+        angle: Option<MediaId>,
         /// In `multi_source`, `true` opens the camera alone and `false` shows
         /// the grid. Opening a camera gives its file the viewer's marks.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -184,8 +185,8 @@ pub enum WindowCommand {
     #[serde(rename = "viewer.load")]
     ViewerLoad {
         /// Media id (`m1`). Omitted when `generator`, `compound`, `timeline` or `clip` is set.
-        #[serde(default)]
-        media: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        media: Option<MediaId>,
         /// A timeline clip: an id (`c3`), or the clip under a frame of a track
         /// (`V1@1m`). Its file opens with the source range of the clip as In
         /// and Out. These marks are the viewer's: the file's own

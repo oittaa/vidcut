@@ -10,6 +10,7 @@ use crate::workspace::Workspace;
 use crate::workspace::follow_selection;
 use eframe::egui;
 use eframe::egui::RichText;
+use serde::Deserialize;
 use serde_json::Value;
 use serde_json::json;
 use std::collections::HashSet;
@@ -18,6 +19,7 @@ use vidcut_commands::Page;
 use vidcut_project::lookup;
 use vidcut_project::lookup::implied::Implied;
 use vidcut_project::model::AudioTransition;
+use vidcut_project::model::MediaId;
 use vidcut_project::model::PictureTransition;
 use vidcut_project::model::Project;
 use vidcut_project::model::SheetId;
@@ -52,7 +54,7 @@ impl Workspace {
         &self,
         p: &Project,
         sheet_id: &SheetId,
-    ) -> Option<(String, Implied)> {
+    ) -> Option<(MediaId, Implied)> {
         self.implied_mark(p, sheet_id)
             .filter(|_| self.timeline.options.preview_marks)
     }
@@ -62,7 +64,10 @@ impl Workspace {
             return;
         };
         let text = |key: &str| source.get(key).and_then(Value::as_str);
-        let shape = if let Some(m) = text("media").filter(|m| !m.is_empty()) {
+        let shape = if let Some(m) = source
+            .get("media")
+            .and_then(|m| MediaId::deserialize(m).ok())
+        {
             p.media(m)
                 .map(|m| (m.info.video.is_some(), m.info.sound_tracks().len()))
         } else if let Some(k) = text("compound") {
@@ -391,7 +396,7 @@ impl TimelineView {
         &mut self,
         (strips, render): (&mut dyn Strips, &eframe::egui_wgpu::RenderState),
         p: Option<&Project>,
-        thumbs: &HashSet<String>,
+        thumbs: &HashSet<MediaId>,
     ) {
         crate::tiles::begin_frame(strips, (render, &mut self.board), p, thumbs);
     }

@@ -320,7 +320,7 @@ impl Workspace {
         if self.snap.viewer != vidcut_commands::ViewerMode::SourceClip {
             return None;
         }
-        let m = p.media(self.snap.source_media.as_deref()?)?;
+        let m = p.media(self.snap.source_media?)?;
         let formats = m.info.sound_tracks().iter().map(|t| t.format).collect();
         Some((m.info.video.is_some(), formats))
     }

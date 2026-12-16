@@ -94,7 +94,7 @@ pub struct Picture {
 
 #[derive(Clone)]
 pub struct Matted {
-    pub media: String,
+    pub media: vidcut_project::model::MediaId,
     pub timing: vidcut_project::model::MatteTiming,
     pub alpha: bool,
     pub picture: Arc<Picture>,

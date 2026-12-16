@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use eframe::egui::{Color32, Painter, Rect, TextureId, pos2, vec2};
 use eframe::egui_wgpu::RenderState;
 use eframe::wgpu;
-use vidcut_project::model::Project;
+use vidcut_project::model::{MediaId, Project};
 use vidcut_project::pace::Pace;
 
 use super::timeline::Board;
@@ -38,7 +38,7 @@ pub(crate) fn begin_frame(
     strips: &mut dyn Strips,
     (render, board): (&RenderState, &mut Board),
     p: Option<&Project>,
-    thumbs: &HashSet<String>,
+    thumbs: &HashSet<MediaId>,
 ) {
     strips.begin_frame(p, thumbs, &mut Registered { render, board });
 }

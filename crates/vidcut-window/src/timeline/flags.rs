@@ -28,7 +28,7 @@ impl Workspace {
         let pooled = move |&id: &ClipId| {
             p.is_some_and(|p| {
                 p.clip(sheet_id, id)
-                    .is_some_and(|c| p.pooled(c.media().unwrap_or_default()).is_some())
+                    .is_some_and(|c| c.media().is_some_and(|m| p.pooled(m).is_some()))
             })
         };
         self.snap.selection.clips.iter().copied().filter(pooled)
@@ -127,7 +127,7 @@ impl Workspace {
             if ui.button(theme::color_title(c)).clicked() {
                 let clips: Vec<ClipId> = (p.tracks(sheet_id).low_clips())
                     .filter(|k| {
-                        (p.pooled(k.media().unwrap_or_default()))
+                        (k.media().and_then(|m| p.pooled(m)))
                             .is_some_and(|m| m.flags.iter().any(|f| f == c))
                     })
                     .map(|k| k.id)

@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use vidcut_project::model::MediaId;
 
 use serde_json::{Value, json};
 
@@ -78,7 +79,7 @@ fn the_folder_bin_goes_into_the_bin_given() {
     ));
     assert_eq!(r.result["bin"], "Projects/shoot");
     assert_eq!(
-        f.editor.project().media("m1").unwrap().bin,
+        f.editor.project().media(MediaId::new(1)).unwrap().bin,
         "Projects/shoot"
     );
 }
@@ -152,7 +153,7 @@ fn numbered_images_come_in_as_one_clip_with_sequence() {
         json!({"path": "/shoot", "sequence": true, "fps": "24"}),
     ));
     assert_eq!(r.result["media"], json!(["m1", "m2"]));
-    let m = f.editor.project().media("m2").unwrap();
+    let m = f.editor.project().media(MediaId::new(2)).unwrap();
     assert_eq!(m.name, "img_[0001-0012].png");
     assert_eq!(m.info.video.as_ref().unwrap().fps, fps(24));
 }

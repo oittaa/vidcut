@@ -1,9 +1,9 @@
 use crate::lookup::locate;
 use crate::model::SheetId;
-use crate::model::{ClipId, Media, Project};
+use crate::model::{ClipId, Media, MediaId, Project};
 
 pub struct Item {
-    pub id: String,
+    pub id: MediaId,
     pub name: String,
 }
 
@@ -56,7 +56,7 @@ fn items<'a>(mattes: impl Iterator<Item = &'a Media>) -> Vec<Item> {
     out.sort_by_cached_key(|m| name_key(&m.name));
     (out.into_iter())
         .map(|m| Item {
-            id: m.id.clone(),
+            id: m.id,
             name: m.name.clone(),
         })
         .collect()
@@ -72,10 +72,10 @@ pub fn choices(p: &Project, sheet_id: &SheetId, clip: ClipId) -> Option<Choices>
     let timeline = (p.pool_media()).filter(|m| m.matte.as_ref().is_some_and(|x| x.of.is_none()));
     Some(Choices {
         own: Item {
-            id: own.id.clone(),
+            id: own.id,
             name: own.name.clone(),
         },
-        clip: items(p.clip_mattes(&own.id)),
+        clip: items(p.clip_mattes(own.id)),
         timeline: items(timeline),
     })
 }

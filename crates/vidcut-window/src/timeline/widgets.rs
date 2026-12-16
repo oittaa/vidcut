@@ -5,7 +5,7 @@ use eframe::egui;
 use eframe::egui::{Align2, Pos2, Rect, RichText, Sense, pos2, vec2};
 use serde_json::{Value, json};
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{Clip, MarkPart, Project, TrackKind, TrackView};
+use vidcut_project::model::{Clip, MarkPart, MediaId, Project, TrackKind, TrackView};
 
 use super::{
     BADGE, BOX_CONTROL, LOWER_ROWS, LOWER_RULER, RING, SWATCH, SWATCH_GAP, UPPER_OTHER,
@@ -244,7 +244,7 @@ pub(super) fn mark_grab(
     ruler: Rect,
     scale: &Scale,
     pos: Pos2,
-    preview: Option<&(String, Implied)>,
+    preview: Option<&(MediaId, Implied)>,
 ) -> Option<Gesture> {
     let split = p.marks(sheet_id).audio.is_some();
     let top = match split {
@@ -273,7 +273,7 @@ pub(super) fn mark_grab(
         _ => {
             let (media, implied) = preview.filter(|(_, i)| i.on_timeline() && near(i.frame()))?;
             return Some(Gesture::PreviewMark {
-                media: media.clone(),
+                media: *media,
                 implied: *implied,
             });
         }

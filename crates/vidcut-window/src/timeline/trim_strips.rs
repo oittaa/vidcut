@@ -430,13 +430,13 @@ impl Workspace {
             painter.rect_filled(cell.shrink(0.5), CornerRadius::ZERO, Color32::from_gray(18));
             let texture = media.zip(f.source).and_then(|(m, frame)| {
                 let key = TileKey {
-                    of: Tiled::Media(m.id.clone()),
+                    of: Tiled::Media(m.id),
                     frame,
                     height,
                 };
                 let t = self.desk.tiles.as_ref()?;
                 t.want(p, m, &key, width)
-                    .or_else(|| t.nearest(&m.id, height, frame, 2))
+                    .or_else(|| t.nearest(m.id, height, frame, 2))
             });
             if let Some(texture) = texture {
                 let rect = fit(cell.shrink(1.0), aspect);

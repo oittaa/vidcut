@@ -6,7 +6,9 @@ use crate::theme;
 use egui::{Stroke, Ui};
 use serde_json::{Value, json};
 use vidcut_commands::{GradeAdd, GradeMixer, NodeZoom};
-use vidcut_project::model::{BlendMode, Grade, GradeLink, GradeNode, GradeTool, SharedNode};
+use vidcut_project::model::{
+    BlendMode, Grade, GradeLink, GradeNode, GradeTool, MediaId, SharedNode,
+};
 use vidcut_project::shortcuts::{Action, Bindings};
 
 use super::model::{
@@ -421,7 +423,7 @@ pub(super) fn node_menu(
             let lum = egui::Button::selectable(m.lum, "Use Lum for Alpha Output");
             pick(ui, true, lum, NodeAct::Lum);
             if let Some(list) = mattes {
-                let now = Some(m.media.as_str());
+                let now = m.media;
                 matte_menu(
                     ui,
                     ("Select Matte", now),
@@ -527,13 +529,13 @@ pub(super) fn add_menu(
 
 pub(super) fn matte_menu(
     ui: &mut Ui,
-    (title, now): (&str, Option<&str>),
+    (title, now): (&str, Option<MediaId>),
     list: &Choices,
     pick: &mut impl FnMut(&mut Ui, bool, egui::Button, NodeAct),
     act: fn(usize) -> NodeAct,
 ) {
     let mut item = |ui: &mut Ui, (i, m): (usize, &grade_mattes::Item)| {
-        let button = egui::Button::selectable(now == Some(m.id.as_str()), m.name.as_str());
+        let button = egui::Button::selectable(now == Some(m.id), m.name.as_str());
         pick(ui, true, button, act(i));
     };
     ui.menu_button(title, |ui| {
@@ -544,7 +546,7 @@ pub(super) fn matte_menu(
             all.by_ref().take(list.clip.len()).for_each(|i| item(ui, i));
             ui.separator();
         }
-        let on = list.timeline.iter().any(|m| now == Some(m.id.as_str()));
+        let on = list.timeline.iter().any(|m| now == Some(m.id));
         ui.add_enabled_ui(!list.timeline.is_empty(), |ui| {
             let arrow = egui::containers::menu::SubMenuButton::arrow_atom(None);
             let button = egui::Button::selectable(on, "Timeline Mattes").right_text(arrow);

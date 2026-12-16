@@ -1120,7 +1120,7 @@ pub fn restore_copied(
             } else if !c.is_block() && p.clip_media(c).is_none() {
                 return Err(Error::not_found(format!(
                     "no media {} in this project",
-                    c.media().unwrap_or_default()
+                    c.media().map(|m| m.to_string()).unwrap_or_default()
                 )));
             }
         }

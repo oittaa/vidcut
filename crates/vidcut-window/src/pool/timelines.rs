@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use vidcut_commands::PoolMode;
 use vidcut_project::Project;
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{TimelineSettings, TrackKind};
+use vidcut_project::model::{MediaId, TimelineSettings, TrackKind};
 use vidcut_project::time::format_timecode;
 
 use crate::dialogs::project::Format;
@@ -18,6 +18,23 @@ use vidcut_project::lookup::{AUDIO_TRACKS, VIDEO_TRACKS};
 
 const STRIP_HEADER: f32 = 20.0;
 const STRIP_BODY: f32 = 54.0;
+
+#[derive(Clone, Copy)]
+pub(crate) enum Clicked<'a> {
+    Timeline(&'a str),
+    Compound(&'a str),
+    Media(MediaId),
+}
+
+impl Clicked<'_> {
+    fn source(self) -> Value {
+        match self {
+            Clicked::Timeline(id) => json!({ "timeline": id }),
+            Clicked::Compound(id) => json!({ "compound": id }),
+            Clicked::Media(id) => json!({ "media": id }),
+        }
+    }
+}
 
 struct NewTimeline {
     name: String,
@@ -34,8 +51,8 @@ struct EditTimeline {
     id: String,
     use_project: bool,
     format: Format,
-    offline_ref: Option<String>,
-    was: (bool, Format, Option<String>),
+    offline_ref: Option<MediaId>,
+    was: (bool, Format, Option<MediaId>),
 }
 
 #[derive(Default)]
@@ -104,18 +121,22 @@ impl Workspace {
         });
     }
 
-    pub(super) fn selected_timeline_sources(&self, clicked: Option<(&str, &str)>) -> Vec<Value> {
+    pub(super) fn selected_timeline_sources(&self, clicked: Option<Clicked<'_>>) -> Vec<Value> {
         let Some(p) = self.project() else {
             return Vec::new();
         };
         let in_selection = match clicked {
-            Some(("timeline", id)) => self.pool.bins.selected_timelines.iter().any(|x| x == id),
-            Some(("compound", id)) => self.pool.bins.selected_compounds.iter().any(|x| x == id),
-            Some(("media", id)) => self.snap.selection.media.iter().any(|x| x == id),
-            _ => true,
+            Some(Clicked::Timeline(id)) => {
+                self.pool.bins.selected_timelines.iter().any(|x| x == id)
+            }
+            Some(Clicked::Compound(id)) => {
+                self.pool.bins.selected_compounds.iter().any(|x| x == id)
+            }
+            Some(Clicked::Media(id)) => self.snap.selection.media.contains(&id),
+            None => true,
         };
-        if !in_selection && let Some((kind, id)) = clicked {
-            return vec![json!({ kind: id })];
+        if !in_selection && let Some(c) = clicked {
+            return vec![c.source()];
         }
         let needle = self.pool.search.to_lowercase();
         let bin = self.snap.pool.bin.as_str();
@@ -137,7 +158,7 @@ impl Workspace {
             }
         }
         for id in self.snap.pool.media(p) {
-            let Some(m) = p.media(&id) else {
+            let Some(m) = p.media(id) else {
                 continue;
             };
             let shown = match needle.is_empty() {
@@ -148,15 +169,15 @@ impl Workspace {
                 && m.subtitles.is_none()
                 && !m.is_font()
                 && m.matte.is_none()
-                && self.snap.selection.media.iter().any(|x| x == &m.id)
+                && self.snap.selection.media.contains(&m.id)
             {
                 out.push(json!({ "media": m.id }));
             }
         }
         if out.is_empty()
-            && let Some((kind, id)) = clicked
+            && let Some(c) = clicked
         {
-            out.push(json!({ kind: id }));
+            out.push(c.source());
         }
         out
     }
@@ -170,12 +191,12 @@ impl Workspace {
         let sheet_id = &SheetId::Timeline(id.to_string());
         let format = Format::of_timeline(p, sheet_id, own, Some(t.sheet.start_tc));
         let use_project = t.own.is_none();
-        let offline_ref = t.offline_ref.as_ref().map(|r| r.media.clone());
+        let offline_ref = t.offline_ref.as_ref().map(|r| r.media);
         self.pool.timelines.settings = Some(EditTimeline {
             id: id.to_string(),
             use_project,
             format: format.clone(),
-            offline_ref: offline_ref.clone(),
+            offline_ref,
             was: (use_project, format, offline_ref),
         });
     }
@@ -197,7 +218,7 @@ impl Workspace {
             ui.close();
         }
         if ui.button("Create Timeline Using Selected Clips…").clicked() {
-            let clips = self.selected_timeline_sources(Some(("timeline", id)));
+            let clips = self.selected_timeline_sources(Some(Clicked::Timeline(id)));
             self.open_new_timeline_with(sheet_id, clips);
             ui.close();
         }
@@ -572,15 +593,14 @@ impl Workspace {
                 e.format.edit_scaling(ui);
                 e.format.edit_colors(ui);
             });
-            let choices: Vec<(String, String)> =
+            let choices: Vec<(MediaId, String)> =
                 crate::viewer::offline_ref::eligible_offline_media(p)
                     .into_iter()
-                    .map(|m| (m.id.clone(), m.name.clone()))
+                    .map(|m| (m.id, m.name.clone()))
                     .collect();
             let selected = e
                 .offline_ref
-                .as_deref()
-                .and_then(|id| choices.iter().find(|(cid, _)| cid == id))
+                .and_then(|id| choices.iter().find(|(cid, _)| *cid == id))
                 .map_or("None", |(_, n)| n.as_str());
             dialog::form(ui, "timeline-offline-ref", |ui| {
                 dialog::row(ui, "Offline Reference", |ui| {
@@ -589,7 +609,7 @@ impl Workspace {
                         .show_ui(ui, |ui| {
                             ui.selectable_value(&mut e.offline_ref, None, "None");
                             for (id, label) in &choices {
-                                ui.selectable_value(&mut e.offline_ref, Some(id.clone()), label);
+                                ui.selectable_value(&mut e.offline_ref, Some(*id), label);
                             }
                         });
                 });
@@ -677,7 +697,7 @@ fn changes(e: &EditTimeline) -> Value {
     if e.offline_ref != *was_offline {
         set.insert(
             "offline_ref".into(),
-            json!(e.offline_ref.as_deref().unwrap_or("")),
+            json!(e.offline_ref.map_or_else(String::new, |id| id.to_string())),
         );
     }
     Value::Object(set)

@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use vidcut_project::model::SheetId;
+use vidcut_project::model::{MediaId, SheetId};
 
 use serde_json::{Value, json};
 
@@ -74,13 +74,13 @@ pub(super) fn try_edit(
                     let (id, subclips) =
                         add_media(p, sheet_id, &mut files, (probed, matte.as_ref()), still);
                     for id in std::iter::once(id).chain(subclips) {
-                        if named.insert(id.clone()) {
+                        if named.insert(id) {
                             ids.push(id);
                         }
                     }
                 }
                 if let Some(bin) = bin {
-                    ops::move_media(p, &ids, bin)?;
+                    ops::move_media(p, &pool_items(&ids), bin)?;
                 }
                 json!({ "media": ids })
             }
@@ -210,7 +210,7 @@ pub(super) fn try_edit(
                     return Err(Error::not_found(format!("no bin {path:?}")));
                 }
                 let inside = p.pool_media().filter(|m| ops::within(&m.bin, path));
-                let media: Vec<String> = inside.map(|m| m.id.clone()).collect();
+                let media: Vec<MediaId> = inside.map(|m| m.id).collect();
                 remove_media(p, &media);
                 ops::remove_bin(p, path)?;
                 Value::Null
@@ -300,7 +300,7 @@ pub(super) fn try_edit(
                 vidcut_edit::multicam::group_json(p, g)
             }
             Request::Timeline(TimelineCommand::MulticamPlace { group, media, at }) => {
-                vidcut_edit::multicam::place(p, *group, media, *at)?;
+                vidcut_edit::multicam::place(p, *group, *media, *at)?;
                 let g = p.group(*group).expect("just placed");
                 vidcut_edit::multicam::group_json(p, g)
             }
@@ -324,13 +324,13 @@ pub(super) fn try_edit(
                 json!(vidcut_edit::multicam::pick(
                     p,
                     sheet_id,
-                    media,
+                    *media,
                     need(at, "at")?
                 )?)
             }
             Request::Media(MediaCommand::MediaRemove { media }) => {
                 let media = media.to_vec();
-                for m in &media {
+                for &m in &media {
                     p.pooled(m)
                         .ok_or_else(|| Error::not_found(format!("no media {m}")))?;
                 }
@@ -365,7 +365,7 @@ pub(super) fn try_edit(
                 out,
                 duration,
             }) => {
-                let target = mark_target(p, media, compound.as_deref(), timeline.as_deref())?;
+                let target = mark_target(p, *media, compound.as_deref(), timeline.as_deref())?;
                 let (c, held) = match &target {
                     MarkTarget::Compound(id) => {
                         let k = p.pooled_compound(id).expect("found above");
@@ -385,10 +385,8 @@ pub(super) fn try_edit(
                             .clone();
                         (c, held)
                     }
-                    MarkTarget::Media => {
-                        let m = p
-                            .pooled(media)
-                            .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
+                    MarkTarget::Media(id) => {
+                        let m = pool_item(p, *id)?;
                         (media_context(p, m, None), m.marks.clone())
                     }
                 };
@@ -409,9 +407,9 @@ pub(super) fn try_edit(
                     MarkTarget::Timeline(id) => {
                         ops::timelines::set_marks(p, id, *part, i.map(Some), o.map(Some))?
                     }
-                    MarkTarget::Media => {
-                        ops::set_media_marks(p, media, *part, i.map(Some), o.map(Some))?;
-                        p.media(media).expect("exists").marks.clone()
+                    MarkTarget::Media(id) => {
+                        ops::set_media_marks(p, *id, *part, i.map(Some), o.map(Some))?;
+                        p.media(*id).expect("exists").marks.clone()
                     }
                 };
                 marks_json(&marks)
@@ -422,15 +420,15 @@ pub(super) fn try_edit(
                 timeline,
                 part,
             }) => {
-                match mark_target(p, media, compound.as_deref(), timeline.as_deref())? {
+                match mark_target(p, *media, compound.as_deref(), timeline.as_deref())? {
                     MarkTarget::Compound(id) => {
                         ops::compound::set_marks(p, sheet_id, &id, *part, Some(None), Some(None))?;
                     }
                     MarkTarget::Timeline(id) => {
                         ops::timelines::set_marks(p, &id, *part, Some(None), Some(None))?;
                     }
-                    MarkTarget::Media => {
-                        ops::set_media_marks(p, media, *part, Some(None), Some(None))?
+                    MarkTarget::Media(id) => {
+                        ops::set_media_marks(p, id, *part, Some(None), Some(None))?
                     }
                 }
                 Value::Null
@@ -488,13 +486,13 @@ pub(super) fn try_edit(
                 tape_marks_json(p, &entries)
             }
             Request::Timeline(TimelineCommand::TapeMarksClear { media }) => {
-                ops::clear_tape_marks(p, media.as_deref())?;
+                ops::clear_tape_marks(p, *media)?;
                 Value::Null
             }
             Request::Media(MediaCommand::MediaRename { media, name }) => {
                 let m = p
                     .media
-                    .get_mut(media)
+                    .get_mut(*media)
                     .filter(|m| !m.removed)
                     .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
                 m.name = name.clone();
@@ -510,9 +508,7 @@ pub(super) fn try_edit(
                 if range.is_some() && *full_extents {
                     return Err(Error::usage("give range or full_extents, not both"));
                 }
-                let m = p
-                    .pooled(media)
-                    .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
+                let m = pool_item(p, *media)?;
                 let c = media_context(p, m, None);
                 let span = match (range, *full_extents) {
                     (Some(r), _) => c.range(r)?,
@@ -522,9 +518,9 @@ pub(super) fn try_edit(
                         m.marks.mark_out.unwrap_or(c.end),
                     ),
                 };
-                let id = ops::create_subclip(p, media, span, name, bin.as_deref())?;
+                let id = ops::create_subclip(p, *media, span, name, bin.as_deref())?;
                 if *full_extents {
-                    ops::use_full_extents(p, sheet_id, &id)?;
+                    ops::use_full_extents(p, sheet_id, id)?;
                 }
                 json!({ "media": id })
             }
@@ -538,11 +534,9 @@ pub(super) fn try_edit(
                         return Err(Error::usage("give range or full_extents, not both"));
                     }
                     (None, false) => return Err(Error::usage("give range or full_extents")),
-                    (None, true) => ops::use_full_extents(p, sheet_id, media)?,
+                    (None, true) => ops::use_full_extents(p, sheet_id, *media)?,
                     (Some(r), false) => {
-                        let m = p
-                            .pooled(media)
-                            .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
+                        let m = pool_item(p, *media)?;
                         let whole = TimeContext {
                             end: p.whole_clip_frames(m),
                             mark_in: None,
@@ -550,10 +544,10 @@ pub(super) fn try_edit(
                             ..media_context(p, m, None)
                         };
                         let span = whole.range(r)?;
-                        ops::set_subclip_limits(p, sheet_id, media, span)?;
+                        ops::set_subclip_limits(p, sheet_id, *media, span)?;
                     }
                 }
-                forget_tape_marks(p, media);
+                forget_tape_marks(p, *media);
                 Value::Null
             }
             Request::Media(MediaCommand::MediaSet {
@@ -580,7 +574,7 @@ pub(super) fn try_edit(
                     upscaler: *upscaler,
                 };
                 for id in media.to_vec() {
-                    pool_item(p, &id)?;
+                    pool_item(p, id)?;
                 }
                 let notes = [camera, reel, created, scene, shot, take, comment];
                 if color.is_none()
@@ -624,7 +618,7 @@ pub(super) fn try_edit(
                     if let Some(note) = note {
                         let note = (!note.is_empty()).then(|| note.clone());
                         for id in media.to_vec() {
-                            field(pool_item_mut(p, &id)?).clone_from(&note);
+                            field(pool_item_mut(p, id)?).clone_from(&note);
                         }
                     }
                 }
@@ -648,15 +642,13 @@ pub(super) fn try_edit(
                 if words.is_empty() {
                     return Err(Error::usage("name the words to leave out"));
                 }
-                let m = p
-                    .pooled(media)
-                    .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
+                let m = pool_item(p, *media)?;
                 let c = media_context(p, m, None);
                 let mut spans = Vec::with_capacity(words.len());
                 for w in words {
                     spans.push((c.resolve(&w.start)?, c.resolve(&w.end)?));
                 }
-                let left_out = ops::leave_out(p, media, &spans, *back)?;
+                let left_out = ops::leave_out(p, *media, &spans, *back)?;
                 json!({ "left_out": left_out })
             }
             Request::Media(MediaCommand::MediaTranscriptsMain {
@@ -664,11 +656,11 @@ pub(super) fn try_edit(
                 stream,
                 transcript,
             }) => {
-                let kept = env.transcripts(pool_item(p, media)?, *stream)?;
+                let kept = env.transcripts(pool_item(p, *media)?, *stream)?;
                 if let Some(key) = transcript {
-                    known_transcript(&kept, media, key)?;
+                    known_transcript(&kept, *media, key)?;
                 }
-                let m = pool_item_mut(p, media)?;
+                let m = pool_item_mut(p, *media)?;
                 transcripts::choice_mut(m, *stream).main = transcript.clone();
                 transcripts::forget_empty(m);
                 let main = transcripts::main(&kept, transcripts::choice(m, *stream));
@@ -689,7 +681,7 @@ pub(super) fn try_edit(
                     ));
                 }
                 let (start, end) = (*start, *end);
-                let m = pool_item(p, media)?;
+                let m = pool_item(p, *media)?;
                 let kept = env.transcripts(m, *stream)?;
                 let chosen = transcripts::chosen(&kept, transcripts::choice(m, *stream))
                     .ok_or_else(|| Error::invalid(format!("{media} has no transcript")))?;
@@ -697,7 +689,7 @@ pub(super) fn try_edit(
                     (None, None, true) => None,
                     (Some(key), None, false) if *key == chosen.key => None,
                     (Some(key), None, false) => {
-                        let k = known_transcript(&kept, media, key)?;
+                        let k = known_transcript(&kept, *media, key)?;
                         let theirs = transcript::spoken(&k.speech).map_err(Error::invalid)?;
                         let words = transcript::spoken(&chosen.speech).map_err(Error::invalid)?;
                         Some(WordsChange {
@@ -730,7 +722,7 @@ pub(super) fn try_edit(
                     }
                     _ => return Err(Error::usage("give one of from, text or back")),
                 };
-                let m = pool_item_mut(p, media)?;
+                let m = pool_item_mut(p, *media)?;
                 let choice = transcripts::choice_mut(m, *stream);
                 transcripts::put(choice, start, end, new);
                 let changes = choice.changes.len();

@@ -1,4 +1,5 @@
 use vidcut_project::error::{Error, Result};
+use vidcut_project::model::MediaId;
 use vidcut_project::model::SheetId;
 use vidcut_project::model::TrackView;
 use vidcut_project::model::Tracks;
@@ -7,10 +8,15 @@ use vidcut_project::pace::{per_frame, shown_frame};
 use vidcut_project::time::{Rational, rescale};
 
 #[derive(Debug, Clone, PartialEq)]
+pub enum Opens {
+    Media(MediaId),
+    Compound(String),
+    Timeline(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct Source {
-    pub media: String,
-    pub compound: Option<String>,
-    pub timeline: Option<String>,
+    pub opens: Opens,
     pub frame: i64,
     pub marks: Marks,
 }
@@ -72,9 +78,7 @@ fn file_source(p: &Project, c: &Clip, m: &Media, fps: Rational, at: i64) -> Sour
     let mark_in = media_frame(p, m, fps, lo).clamp(0, end - 1);
     let mark_out = (media_frame(p, m, fps, hi - 1) + 1).clamp(mark_in + 1, end);
     Source {
-        media: m.id.clone(),
-        compound: None,
-        timeline: None,
+        opens: Opens::Media(m.id),
         frame: media_frame(p, m, fps, c.source_at(at)).clamp(0, end - 1),
         marks: Marks {
             mark_in: Some(mark_in),
@@ -90,14 +94,12 @@ fn compound_source(p: &Project, c: &Clip, k: Played<'_>, at: i64) -> Source {
     let (lo, hi) = c.shown();
     let mark_in = to(lo).clamp(0, end - 1);
     let mark_out = to(hi).clamp(mark_in + 1, end);
-    let (compound, timeline) = match vidcut_project::nesting::is_nested(p, k.id()) {
-        true => (None, Some(k.id().to_string())),
-        false => (Some(k.id().to_string()), None),
+    let opens = match vidcut_project::nesting::is_nested(p, k.id()) {
+        true => Opens::Timeline(k.id().to_string()),
+        false => Opens::Compound(k.id().to_string()),
     };
     Source {
-        media: String::new(),
-        compound,
-        timeline,
+        opens,
         frame: to(c.source_at(at)).clamp(0, end - 1),
         marks: Marks {
             mark_in: Some(mark_in),
@@ -164,25 +166,26 @@ fn first_at(c: &Clip, hit: impl Fn(i64) -> bool) -> Option<i64> {
 }
 
 fn showing(p: &Project, tracks: &Tracks, fps: Rational, s: &Source) -> Vec<i64> {
-    if let Some(cid) = s.compound.as_deref().or(s.timeline.as_deref()) {
-        let Some(k) = p.played(cid) else {
-            return Vec::new();
-        };
-        let host = rescale(s.frame, k.sheet().fps, fps);
-        return (ranked(tracks).into_iter())
-            .flat_map(TrackView::every_clip)
-            .filter(|c| c.compound() == Some(cid))
-            .filter_map(|c| first_at(c, |x| x == host))
-            .collect();
-    }
-    let Some(m) = p.media(&s.media) else {
+    let media = match &s.opens {
+        Opens::Media(id) => *id,
+        Opens::Compound(cid) | Opens::Timeline(cid) => {
+            let Some(k) = p.played(cid) else {
+                return Vec::new();
+            };
+            let host = rescale(s.frame, k.sheet().fps, fps);
+            return (ranked(tracks).into_iter())
+                .flat_map(TrackView::every_clip)
+                .filter(|c| c.compound() == Some(cid.as_str()))
+                .filter_map(|c| first_at(c, |x| x == host))
+                .collect();
+        }
+    };
+    let Some(m) = p.media(media) else {
         return Vec::new();
     };
     (ranked(tracks).into_iter())
         .flat_map(TrackView::every_clip)
-        .filter(|c| {
-            c.media() == Some(s.media.as_str()) && c.compound().is_none() && !c.is_generator()
-        })
+        .filter(|c| c.media() == Some(m.id) && c.compound().is_none() && !c.is_generator())
         .filter_map(|c| first_at(c, |x| media_frame(p, m, fps, x) == s.frame))
         .collect()
 }

@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use vidcut_commands::Page;
 use vidcut_commands::ViewerMode;
-use vidcut_project::model::SheetId;
+use vidcut_project::model::{MediaId, SheetId};
 
 const OVERLAY_WIDTH: f32 = 150.0;
 const OVERLAY_ROW: f32 = 34.0;
@@ -31,7 +31,7 @@ const OVERLAY: [(&str, Option<&str>); 7] = [
 const OVERWRITE: usize = 1;
 const VIEWER_GAP: f32 = 6.0;
 
-fn dragged(g: &Gesture) -> Option<(&str, (i64, i64))> {
+fn dragged(g: &Gesture) -> Option<(MediaId, (i64, i64))> {
     let Gesture::Media {
         media,
         range,
@@ -42,8 +42,8 @@ fn dragged(g: &Gesture) -> Option<(&str, (i64, i64))> {
     else {
         return None;
     };
-    std::iter::once((media.as_str(), *range))
-        .chain(rest.iter().map(|(m, r)| (m.as_str(), *r)))
+    std::iter::once((*media, *range))
+        .chain(rest.iter().copied())
         .nth(*grab)
 }
 

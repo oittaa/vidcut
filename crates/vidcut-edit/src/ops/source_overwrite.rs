@@ -35,7 +35,7 @@ impl Lining<'_> {
     fn origin(&self, m: &Media) -> Option<f64> {
         match self.group {
             Some(g) => g
-                .at_of(&m.id)
+                .at_of(m.id)
                 .map(|at| at as f64 * self.p.fps().over(self.p.settings.fps).as_f64()),
             None => Some(origin(self.p, m)),
         }
@@ -95,7 +95,7 @@ const SLACK: f64 = 1e-6;
 
 fn place(l: Lining<'_>, m: &Media) -> Option<f64> {
     match l.group {
-        Some(g) => g.at_of(&m.id).map(|at| at as f64),
+        Some(g) => g.at_of(m.id).map(|at| at as f64),
         None => Some(m.timecode_at(l.p.settings.fps)),
     }
 }
@@ -293,10 +293,7 @@ pub fn source_overwrite(
         None => None,
     };
     let m = match (&src.generator, k) {
-        (None, None) => Some(
-            p.media(&src.media)
-                .ok_or_else(|| Error::not_found(format!("no media {}", src.media)))?,
-        ),
+        (None, None) => Some(vidcut_project::lookup::media_of(p, src.media)?),
         _ => None,
     };
     if !p.tracks(sheet_id).has_clips() {
@@ -305,7 +302,7 @@ pub fn source_overwrite(
     let group = match (by_group, m, k) {
         (false, _, _) => None,
         (true, Some(m), _) => Some(
-            p.group_of(&m.id)
+            p.group_of(m.id)
                 .ok_or_else(|| Error::invalid(format!("{} is in no synced group", m.name)))?,
         ),
         (true, None, Some(_)) => {

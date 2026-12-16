@@ -17,10 +17,10 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::lru::Lru;
 use vidcut_project::model::{
     Album, Canvas, Clip, ClipFilter, ClipId, ColorGroup, Compound, Cue, CueId, Draft, Grade, Kept,
-    Marker, Marks, Media, MediaPool, Memory, NextIds, OpenCompound, PathSample, Project, RenderJob,
-    RenderRange, Settings, SharedNode, Sheet, Speakers, Still, SubtitleStyle, SubtitleTrack,
-    SyncGroup, TapeMarks, Timeline, Tool, Track, TrackKind, TrackView, Tracks, Transition,
-    VoiceIsolation,
+    Marker, Marks, Media, MediaId, MediaPool, Memory, NextIds, OpenCompound, PathSample, Project,
+    RenderJob, RenderRange, Settings, SharedNode, Sheet, Speakers, Still, SubtitleStyle,
+    SubtitleTrack, SyncGroup, TapeMarks, Timeline, Tool, Track, TrackKind, TrackView, Tracks,
+    Transition, VoiceIsolation,
 };
 use vidcut_project::shared::SharedVec;
 
@@ -48,7 +48,7 @@ CREATE TABLE meta (
     data TEXT NOT NULL
 );
 CREATE TABLE media (
-    id TEXT PRIMARY KEY,
+    id INTEGER PRIMARY KEY,
     ord INTEGER NOT NULL,
     path TEXT NOT NULL,
     name TEXT NOT NULL,
@@ -76,7 +76,7 @@ CREATE TABLE clips (
     track_id TEXT NOT NULL,
     start INTEGER NOT NULL,
     duration INTEGER NOT NULL,
-    media_id TEXT NOT NULL,
+    media_id INTEGER,
     data TEXT NOT NULL,
     PRIMARY KEY (owner, id)
 );
@@ -1341,20 +1341,20 @@ fn sync_media(tx: &Connection, dir: &Path, old: Option<&MediaPool>, new: &MediaP
         if old == new {
             return Ok(());
         }
-        let keep: HashSet<&str> = new.iter().map(|m| m.id.as_str()).collect();
+        let keep: HashSet<MediaId> = new.iter().map(|m| m.id).collect();
         let mut del = tx
             .prepare_cached("DELETE FROM media WHERE id = ?1")
             .map_err(|e| Error::internal(e.to_string()))?;
         for m in old {
-            if !keep.contains(m.id.as_str()) {
-                del.execute(params![m.id])
+            if !keep.contains(&m.id) {
+                del.execute(params![m.id.number()])
                     .map_err(|e| Error::internal(e.to_string()))?;
             }
         }
-        let old_map: HashMap<&str, (usize, &Media)> = old
+        let old_map: HashMap<MediaId, (usize, &Media)> = old
             .iter()
             .enumerate()
-            .map(|(i, m)| (m.id.as_str(), (i, m)))
+            .map(|(i, m)| (m.id, (i, m)))
             .collect();
         let mut ins = tx
             .prepare_cached(
@@ -1363,14 +1363,14 @@ fn sync_media(tx: &Connection, dir: &Path, old: Option<&MediaPool>, new: &MediaP
             )
             .map_err(|e| Error::internal(e.to_string()))?;
         for (ord, m) in new.iter().enumerate() {
-            if old_map.get(m.id.as_str()) == Some(&(ord, m)) {
+            if old_map.get(&m.id) == Some(&(ord, m)) {
                 continue;
             }
             let mut rel = m.clone();
             relativize_media(&mut rel, dir);
             let data = serde_json::to_string(&rel).map_err(json_err)?;
             ins.execute(params![
-                rel.id,
+                rel.id.number(),
                 ord as i64,
                 rel.path.to_string_lossy().as_ref(),
                 rel.name,
@@ -1393,7 +1393,7 @@ fn sync_media(tx: &Connection, dir: &Path, old: Option<&MediaPool>, new: &MediaP
         relativize_media(&mut rel, dir);
         let data = serde_json::to_string(&rel).map_err(json_err)?;
         ins.execute(params![
-            rel.id,
+            rel.id.number(),
             ord as i64,
             rel.path.to_string_lossy().as_ref(),
             rel.name,
@@ -1666,7 +1666,7 @@ fn put_clip(
         row,
         clip.start,
         clip.duration,
-        clip.media().unwrap_or_default(),
+        clip.media().map(MediaId::number),
         data,
     ])
     .map_err(|e| Error::internal(e.to_string()))?;
@@ -2520,7 +2520,7 @@ mod tests {
     fn motion_clip(id: ClipId, start: i64, samples: Vec<PathSample>) -> Clip {
         Clip {
             id,
-            source: vidcut_project::model::ClipSource::Media("m1".into()),
+            source: vidcut_project::model::ClipSource::Media(MediaId::new(1)),
             start,
             duration: 20,
             source_in: 0,
@@ -2648,13 +2648,13 @@ mod tests {
         let dir = vidcut_project::dirs::canonical(tmp.path()).unwrap();
         let fixture = crate::test_support::Fixture::new(&[(4.0, true)]);
         let mut project = fixture.editor.project().clone();
-        project.media.get_mut("m1").unwrap().path = dir.join("1.mp4");
+        project.media.get_mut(MediaId::new(1)).unwrap().path = dir.join("1.mp4");
         let path = dir.join("p.vidcut");
         let store = Store::create(&path, &project).unwrap();
         let mut editor = store.load().unwrap();
         store.save(&mut editor, &project).unwrap();
         assert_eq!(
-            editor.project().media("m1").unwrap().path,
+            editor.project().media(MediaId::new(1)).unwrap().path,
             dir.join("1.mp4")
         );
     }
@@ -2801,7 +2801,7 @@ mod tests {
         std::fs::create_dir_all(&b).unwrap();
         let fixture = crate::test_support::Fixture::new(&[(4.0, true)]);
         let mut proj = fixture.editor.project().clone();
-        proj.media.get_mut("m1").unwrap().path = a.join("clip.mp4");
+        proj.media.get_mut(MediaId::new(1)).unwrap().path = a.join("clip.mp4");
         let path_a = a.join("p.vidcut");
         let store = Store::create(&path_a, &proj).unwrap();
         add_bin(&store, "scenes");
@@ -2812,7 +2812,7 @@ mod tests {
         let moved = Store::open(&path_b).unwrap().load().unwrap();
         assert_eq!(
             (
-                moved.project().media("m1").unwrap().path.clone(),
+                moved.project().media(MediaId::new(1)).unwrap().path.clone(),
                 moved.project().bins.clone(),
                 moved.history_counts()
             ),
@@ -2955,7 +2955,7 @@ mod tests {
         std::fs::create_dir_all(&a).unwrap();
         let fixture = crate::test_support::Fixture::new(&[(4.0, true)]);
         let mut proj = fixture.editor.project().clone();
-        proj.media.get_mut("m1").unwrap().path = a.join("clip.mp4");
+        proj.media.get_mut(MediaId::new(1)).unwrap().path = a.join("clip.mp4");
         let path_a = a.join("p.vidcut");
         let store = Store::create(&path_a, &proj).unwrap();
         store.close();
@@ -2970,7 +2970,7 @@ mod tests {
         assert_eq!(
             (
                 moved.project().settings.ripple_on,
-                moved.project().media("m1").unwrap().path.clone()
+                moved.project().media(MediaId::new(1)).unwrap().path.clone()
             ),
             (true, b.join("clip.mp4"))
         );
@@ -2985,7 +2985,7 @@ mod tests {
         std::fs::create_dir_all(&a).unwrap();
         let fixture = crate::test_support::Fixture::new(&[(4.0, true)]);
         let mut proj = fixture.editor.project().clone();
-        proj.media.get_mut("m1").unwrap().path = a.join("clip.mp4");
+        proj.media.get_mut(MediaId::new(1)).unwrap().path = a.join("clip.mp4");
         let path_a = a.join("p.vidcut");
         let store = Store::create(&path_a, &proj).unwrap();
         let mut env = FakeEnv::default();
@@ -3014,7 +3014,7 @@ mod tests {
             Envelope::from_json(json!({"method": "history.undo", "params": {"steps": 1}})).unwrap();
         moved.apply(undo, &FakeEnv::default(), None).unwrap();
         assert_eq!(
-            moved.project().media("m1").unwrap().path,
+            moved.project().media(MediaId::new(1)).unwrap().path,
             b.join("clip.mp4")
         );
     }

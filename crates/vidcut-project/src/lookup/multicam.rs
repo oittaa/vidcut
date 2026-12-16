@@ -3,7 +3,9 @@ use std::cmp::Ordering;
 
 use serde::Serialize;
 
-use crate::model::{Clip, GroupClip, GroupRow, Marks, Media, Project, SyncGroup, TrackKind};
+use crate::model::{
+    Clip, GroupClip, GroupRow, Marks, Media, MediaId, Project, SyncGroup, TrackKind,
+};
 use crate::tape::{GridCamera, GridFile, visible};
 use crate::time::{Rational, timecode_frames};
 
@@ -11,7 +13,7 @@ const LONGEST_GAP_SECONDS: f64 = 600.0;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SyncClip {
-    pub media: String,
+    pub media: MediaId,
     pub frames: i64,
     pub head: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -22,7 +24,8 @@ pub struct SyncClip {
 pub struct SyncRow {
     pub number: usize,
     pub camera: String,
-    pub media: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media: Option<MediaId>,
     pub clips: Vec<SyncClip>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub frame: Option<i64>,
@@ -63,10 +66,10 @@ pub fn one_hour(p: &Project) -> i64 {
     timecode_frames(1, 0, 0, 0, fps, drop).unwrap_or(0)
 }
 
-pub fn ruler_start(p: &Project, ids: &[String]) -> i64 {
+pub fn ruler_start(p: &Project, ids: &[MediaId]) -> i64 {
     let starts = || {
         ids.iter()
-            .filter_map(move |id| p.media(id))
+            .filter_map(move |&id| p.media(id))
             .map(move |m| origin(p, m))
     };
     if starts().all(|start| start == 0) {
@@ -111,7 +114,7 @@ pub fn settle(p: &Project, rows: &mut [GroupRow]) {
     }
 }
 
-pub fn shift_clip(p: &Project, rows: &mut [GroupRow], media: &str, real: i64) {
+pub fn shift_clip(p: &Project, rows: &mut [GroupRow], media: MediaId, real: i64) {
     if let Some(c) = rows
         .iter_mut()
         .flat_map(|r| &mut r.clips)
@@ -123,7 +126,7 @@ pub fn shift_clip(p: &Project, rows: &mut [GroupRow], media: &str, real: i64) {
     settle(p, rows);
 }
 
-pub fn drop_clip(p: &Project, rows: &mut [GroupRow], media: &str) {
+pub fn drop_clip(p: &Project, rows: &mut [GroupRow], media: MediaId) {
     let found = rows
         .iter_mut()
         .find_map(|r| Some((r.clips.iter().find(|c| c.media == media)?.clone(), r)));
@@ -153,7 +156,7 @@ pub fn drop_clip(p: &Project, rows: &mut [GroupRow], media: &str) {
     settle(p, rows);
 }
 
-pub fn lock_lined_up(rows: &mut [GroupRow], unmatched: &[String]) {
+pub fn lock_lined_up(rows: &mut [GroupRow], unmatched: &[MediaId]) {
     for row in rows {
         row.locked = row.clips.iter().any(|c| !unmatched.contains(&c.media));
     }
@@ -216,7 +219,7 @@ pub struct SourceGrid {
 }
 
 impl SourceGrid {
-    pub fn camera_of(&self, media: &str) -> Option<&GridCamera> {
+    pub fn camera_of(&self, media: MediaId) -> Option<&GridCamera> {
         self.cameras
             .iter()
             .find(|c| c.files.iter().any(|f| f.media == media))
@@ -229,7 +232,7 @@ impl SourceGrid {
             .filter_map(move |(i, c)| Some((i, c, c.file_at(at)?)))
     }
 
-    pub fn part(&self, media: &str, marks: &Marks) -> Option<GridPart> {
+    pub fn part(&self, media: MediaId, marks: &Marks) -> Option<GridPart> {
         let file = self
             .cameras
             .iter()
@@ -237,7 +240,7 @@ impl SourceGrid {
             .find(|f| f.media == media)?;
         if marks.is_empty() {
             return Some(GridPart {
-                media: media.to_string(),
+                media,
                 range: (0, file.frames),
                 lead: 0,
             });
@@ -246,13 +249,13 @@ impl SourceGrid {
         let b = marks.mark_out.map_or(file.frames, |o| o - file.at);
         let range = (a.max(0), b.min(file.frames));
         (range.0 < range.1).then(|| GridPart {
-            media: media.to_string(),
+            media,
             range,
             lead: (-a).max(0),
         })
     }
 
-    pub fn file_marks(&self, media: &str, marks: &Marks) -> Marks {
+    pub fn file_marks(&self, media: MediaId, marks: &Marks) -> Marks {
         let Some(file) = self
             .cameras
             .iter()
@@ -287,7 +290,7 @@ pub fn camera_order(a: &str, b: &str) -> Ordering {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GridPart {
-    pub media: String,
+    pub media: MediaId,
     pub range: (i64, i64),
     pub lead: i64,
 }

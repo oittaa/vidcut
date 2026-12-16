@@ -6,7 +6,7 @@ use std::sync::{Mutex, PoisonError};
 
 use vidcut_core::editor::{TimelineFile, Unpacked};
 use vidcut_project::lru::Lru;
-use vidcut_project::model::ImageSequence;
+use vidcut_project::model::{ImageSequence, MediaId};
 use vidcut_project::{Error, ErrorCode, Project, Result};
 use zip::write::SimpleFileOptions;
 
@@ -41,9 +41,9 @@ impl Kind {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Item {
-    pub media: String,
+    pub media: MediaId,
     pub location: String,
     pub files: Vec<(PathBuf, String)>,
     pub bytes: u64,
@@ -99,8 +99,8 @@ fn unique(taken: &mut Vec<String>, name: &str) -> String {
 
 pub(crate) fn plan(
     p: &Project,
-    ids: &[String],
-    played: &[String],
+    ids: &[MediaId],
+    played: &[MediaId],
 ) -> Result<(Vec<Item>, Vec<PathBuf>)> {
     let mut taken = Vec::new();
     let mut items = Vec::new();
@@ -111,13 +111,15 @@ pub(crate) fn plan(
             .filter(|m| m.is_file())
             .map(|m| m.len())
     };
-    for id in ids {
+    for &id in ids {
         let m = p
             .media(id)
             .ok_or_else(|| Error::internal(format!("no media {id}")))?;
         let mut item = Item {
-            media: id.clone(),
-            ..Item::default()
+            media: id,
+            location: String::new(),
+            files: Vec::new(),
+            bytes: 0,
         };
         let mut absent = None;
         match &m.sequence {
@@ -162,7 +164,7 @@ pub(crate) fn plan(
         }
         match absent {
             None => items.push(item),
-            Some(path) if played.contains(id) => missing.push(path),
+            Some(path) if played.contains(&id) => missing.push(path),
             Some(path) => left_out.push(path),
         }
     }
@@ -563,7 +565,7 @@ mod tests {
     use std::path::Path;
     use std::sync::atomic::AtomicBool;
 
-    use vidcut_project::model::{ImageSequence, Media, Settings};
+    use vidcut_project::model::{ImageSequence, Media, MediaId, Settings};
     use vidcut_project::{ErrorCode, Project};
     use zip::CompressionMethod;
     use zip::write::SimpleFileOptions;
@@ -671,8 +673,8 @@ mod tests {
         std::fs::write(sequence.file(&pics, 0), b"p").unwrap();
         let (items, _) = plan(
             &project(media(&pics.join("first.png"), Some(sequence))),
-            &["m1".into()],
-            &["m1".into()],
+            &[MediaId::new(1)],
+            &[MediaId::new(1)],
         )
         .unwrap();
         assert_eq!(items[0].files[0].1, "media/pics/_._evil_1.png");
@@ -691,8 +693,8 @@ mod tests {
         std::fs::write(sequence.file(&pics, 0), b"p").unwrap();
         let (items, _) = plan(
             &project(media(&pics.join("first.png"), Some(sequence))),
-            &["m1".into()],
-            &["m1".into()],
+            &[MediaId::new(1)],
+            &[MediaId::new(1)],
         )
         .unwrap();
         assert_eq!(items[0].files[0].1, "media/pics/frame_0001.png");
@@ -703,7 +705,12 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let src = root.path().join("clip.mov");
         std::fs::write(&src, MEDIA_BYTES).unwrap();
-        let (items, _) = plan(&project(media(&src, None)), &["m1".into()], &["m1".into()]).unwrap();
+        let (items, _) = plan(
+            &project(media(&src, None)),
+            &[MediaId::new(1)],
+            &[MediaId::new(1)],
+        )
+        .unwrap();
         let out = root.path().join("cut.otioz");
         let cancel = AtomicBool::new(false);
         write(
@@ -827,7 +834,12 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let src = root.path().join("clip.mov");
         std::fs::write(&src, MEDIA_BYTES).unwrap();
-        let (items, _) = plan(&project(media(&src, None)), &["m1".into()], &["m1".into()]).unwrap();
+        let (items, _) = plan(
+            &project(media(&src, None)),
+            &[MediaId::new(1)],
+            &[MediaId::new(1)],
+        )
+        .unwrap();
         let out = root.path().join("cut.otioz");
         let cancel = AtomicBool::new(false);
         write(

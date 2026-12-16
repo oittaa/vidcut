@@ -55,7 +55,7 @@ impl Detail {
         texts: &mut Texts,
     ) -> Self {
         use egui_phosphor::regular::{CHAT_TEXT, FILM_STRIP, SQUARES_FOUR, STACK};
-        let media = assets.pool.get(c.media().unwrap_or_default());
+        let media = c.media().and_then(|m| assets.pool.get(m));
         let compound = p.clip_played(c);
         let generator = || {
             let generator = c.generator();
@@ -69,7 +69,7 @@ impl Detail {
         let badges = [
             (c.takes.is_some(), STACK),
             (
-                c.audio.is_some() && assets.transcribed.contains(c.media().unwrap_or_default()),
+                c.audio.is_some() && c.media().is_some_and(|m| assets.transcribed.contains(&m)),
                 CHAT_TEXT,
             ),
             (c.compound().is_some_and(nested), FILM_STRIP),
@@ -97,7 +97,7 @@ impl Detail {
             speed: c.speed.as_ref().map(|s| texts.of(BADGE, &s.label())),
             flags: flags_of(media),
             keyed: is_keyed(c),
-            offline: assets.missing.contains(c.media().unwrap_or_default())
+            offline: c.media().is_some_and(|m| assets.missing.contains(&m))
                 || media.is_some_and(|m| m.removed)
                 || c.is_offline(),
         }

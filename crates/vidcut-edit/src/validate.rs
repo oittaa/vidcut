@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::Path;
-use vidcut_project::model::SheetId;
+use vidcut_project::model::{MediaId, SheetId};
 
 use crate::values;
 use vidcut_project::edited::{self, Held, Of};
@@ -458,7 +458,7 @@ fn clip(
         None => v.push(format!(
             "{}: unknown media {}",
             c.id,
-            c.media().unwrap_or_default()
+            c.media().map(|m| m.to_string()).unwrap_or_default()
         )),
         Some(m) => {
             let lacks = lacks(p, m, c);
@@ -506,7 +506,7 @@ fn lacks(p: &Project, m: &Media, c: &Clip) -> Option<String> {
     outside(span, 0..p.media_limit(m))
 }
 
-pub fn lacking(p: &Project, sheet_id: &SheetId, media: &str) -> Option<String> {
+pub fn lacking(p: &Project, sheet_id: &SheetId, media: MediaId) -> Option<String> {
     let first = |p: &Project, sheet_id: &SheetId| {
         let m = p.media(media)?;
         let mut users = (p.tracks(sheet_id).every_clip()).filter(|c| c.media() == Some(media));
@@ -544,7 +544,7 @@ fn whole(p: &Project, v: &mut Vec<String>) -> Known {
         v.push("a version name is empty or has spaces at its ends".into());
     }
     for m in &p.media {
-        if !media.insert(m.id.as_str()) {
+        if !media.insert(m.id) {
             v.push(format!("duplicate id {}", m.id));
         }
         if let Some(why) = crate::ops::grade_versions::store_problem(&m.remote_versions) {
@@ -561,10 +561,10 @@ fn whole(p: &Project, v: &mut Vec<String>) -> Known {
         }
         let mut held = HashSet::new();
         for c in g.clips() {
-            if p.media(&c.media).is_none() {
+            if p.media(c.media).is_none() {
                 v.push(format!("group {} uses unknown media {}", g.id, c.media));
             }
-            if !held.insert(c.media.as_str()) {
+            if !held.insert(c.media) {
                 v.push(format!("group {} holds {} twice", g.id, c.media));
             }
             if c.head < 0 || c.tail < 0 {
@@ -574,11 +574,11 @@ fn whole(p: &Project, v: &mut Vec<String>) -> Known {
                 ));
             }
         }
-        for media in &g.dropped {
+        for &media in &g.dropped {
             if p.media(media).is_none() {
                 v.push(format!("group {} drops unknown media {media}", g.id));
             }
-            if held.contains(media.as_str()) {
+            if held.contains(&media) {
                 v.push(format!("group {} holds and drops {media}", g.id));
             }
         }
@@ -589,7 +589,7 @@ fn whole(p: &Project, v: &mut Vec<String>) -> Known {
         }
     }
     for m in &p.media {
-        let of = m.matte.as_ref().and_then(|x| x.of.as_deref());
+        let of = m.matte.as_ref().and_then(|x| x.of);
         if let Some(of) = of
             && p.media(of).is_none_or(|x| x.matte.is_some())
         {
@@ -1076,7 +1076,7 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
             v.push(format!("timeline {} is {}x{}", t.id, o.width, o.height));
         }
         if let Some(r) = &t.offline_ref
-            && p.media(&r.media).is_none()
+            && p.media(r.media).is_none()
         {
             v.push(format!(
                 "timeline {} offline reference uses unknown media {}",

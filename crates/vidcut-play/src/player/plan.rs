@@ -656,7 +656,7 @@ mod tests {
 
     fn piece(upscale: Upscale, retime: Retime, zoom: f64, start: i64) -> VideoPiece {
         VideoPiece::Source {
-            media: "m".into(),
+            media: Some(vidcut_project::model::MediaId::new(1)),
             path: "clip.mp4".into(),
             origin: 0.0,
             source_frame: 0,

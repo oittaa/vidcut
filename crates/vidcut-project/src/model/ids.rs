@@ -8,7 +8,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::error::Error;
 
-const MISSING: [&str; 9] = [
+const MISSING: [&str; 10] = [
     "no clip ",
     "no render job ",
     "no color group ",
@@ -18,6 +18,7 @@ const MISSING: [&str; 9] = [
     "no marker ",
     "no transition ",
     "no cue ",
+    "no media ",
 ];
 
 pub fn is_not_found(message: &str) -> bool {
@@ -197,6 +198,13 @@ macro_rules! numbered_two {
 }
 
 numbered!(
+    /// A media id. Text is `m<N>`. Never reused.
+    MediaId,
+    "m",
+    "no media "
+);
+
+numbered!(
     /// A clip id. Text is `c<N>`. Never reused.
     ClipId,
     "c",
@@ -301,5 +309,59 @@ impl<'de> Deserialize<'de> for KeyHolder {
         let text = Cow::<str>::deserialize(deserializer)?;
         text.parse()
             .map_err(|e: Error| de::Error::custom(e.message))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum PoolItemId {
+    Media(MediaId),
+    Timeline(String),
+}
+
+impl fmt::Display for PoolItemId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Media(id) => id.fmt(f),
+            Self::Timeline(id) => f.write_str(id),
+        }
+    }
+}
+
+impl FromStr for PoolItemId {
+    type Err = Error;
+
+    fn from_str(text: &str) -> Result<Self, Error> {
+        Ok(match text.parse() {
+            Ok(id) => Self::Media(id),
+            Err(_) => Self::Timeline(text.to_string()),
+        })
+    }
+}
+
+impl Serialize for PoolItemId {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for PoolItemId {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = Cow::<str>::deserialize(deserializer)?;
+        text.parse()
+            .map_err(|e: Error| de::Error::custom(e.message))
+    }
+}
+
+impl JsonSchema for PoolItemId {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        String::schema_name()
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        String::json_schema(generator)
     }
 }

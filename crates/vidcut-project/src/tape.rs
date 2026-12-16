@@ -2,13 +2,13 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
-use crate::model::{GroupClip, Project};
+use crate::model::{GroupClip, MediaId, Project};
 use crate::time::Rational;
 
 /// A media item's place on a source tape.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct TapeEntry {
-    pub media: String,
+    pub media: MediaId,
     /// First tape frame.
     pub start: i64,
     pub frames: i64,
@@ -16,7 +16,7 @@ pub struct TapeEntry {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpanPiece {
-    pub media: String,
+    pub media: MediaId,
     pub range: (i64, i64),
 }
 
@@ -28,7 +28,7 @@ pub fn span_pieces(entries: &[TapeEntry], mark_in: i64, mark_out: i64) -> Vec<Sp
         let b = mark_out.min(end);
         if b > a {
             out.push(SpanPiece {
-                media: e.media.clone(),
+                media: e.media,
                 range: (a - e.start, b - e.start),
             });
         }
@@ -73,7 +73,7 @@ pub fn crossing_span(
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct GridFile {
-    pub media: String,
+    pub media: MediaId,
     pub at: i64,
     pub frames: i64,
 }
@@ -93,16 +93,16 @@ impl GridCamera {
 }
 
 pub fn visible(p: &Project, c: &GroupClip) -> i64 {
-    p.media(&c.media)
+    p.media(c.media)
         .map_or(0, |m| p.frames_of(m, p.settings.fps))
         - c.head
         - c.tail
 }
 
-pub fn entries(p: &Project, media: &[String], fps: Rational) -> Result<Vec<TapeEntry>> {
+pub fn entries(p: &Project, media: &[MediaId], fps: Rational) -> Result<Vec<TapeEntry>> {
     let mut out = Vec::new();
     let mut start = 0;
-    for id in media {
+    for &id in media {
         let m = p
             .media(id)
             .ok_or_else(|| Error::not_found(format!("no media {id}")))?;
@@ -111,7 +111,7 @@ pub fn entries(p: &Project, media: &[String], fps: Rational) -> Result<Vec<TapeE
             continue;
         }
         out.push(TapeEntry {
-            media: id.clone(),
+            media: id,
             start,
             frames,
         });

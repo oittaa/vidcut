@@ -1,4 +1,5 @@
 use vidcut_project::lookup::grade;
+use vidcut_project::model::MediaId;
 
 fn matte_key_fixture() -> (
     crate::test_support::Fixture,
@@ -82,8 +83,8 @@ fn select_matte_keeps_key_palette_timing_and_transform() {
         .unwrap()
         .clone();
     assert_eq!(
-        (m.media.as_str(), m.lock, m.timing, m.transform),
-        ("m2", false, want_timing, want_tr)
+        (m.media, m.lock, m.timing, m.transform),
+        (Some(MediaId::new(2)), false, want_timing, want_tr)
     );
 }
 
@@ -103,13 +104,8 @@ fn grade_apply_copies_matte_key_palette_timing_and_transform() {
         .unwrap()
         .clone();
     assert_eq!(
-        (
-            copied.media.as_str(),
-            copied.lock,
-            copied.timing,
-            copied.transform
-        ),
-        ("m1", false, want_timing, want_tr)
+        (copied.media, copied.lock, copied.timing, copied.transform),
+        (Some(MediaId::new(1)), false, want_timing, want_tr)
     );
 }
 
@@ -131,14 +127,14 @@ fn grade_clear_key_palette_resets_matte_timing_and_transform() {
         .clone();
     assert_eq!(
         (
-            reset.media.as_str(),
+            reset.media,
             reset.lum,
             reset.lock,
             reset.timing,
             reset.transform
         ),
         (
-            "m1",
+            Some(MediaId::new(1)),
             true,
             true,
             MatteTiming::default(),
@@ -196,16 +192,16 @@ fn mattes_of_dedups_by_media_and_timing() {
     f.ok(json!({ "method": "grade.set", "params": { "clips": a, "node": n3, "matte_offset": 4, "matte_freeze": true } }));
     let g = grade::whole(f.editor.project(), &f.sheet(), a).unwrap();
     let files = vidcut_plan::render::mattes_of(f.editor.project(), g.as_ref());
-    let summary: Vec<(&str, MatteTiming, bool)> = files
+    let summary: Vec<(MediaId, MatteTiming, bool)> = files
         .iter()
-        .map(|m| (m.media.as_str(), m.timing, m.alpha.is_some()))
+        .map(|m| (m.media, m.timing, m.alpha.is_some()))
         .collect();
     assert_eq!(
         summary,
         vec![
-            ("m1", MatteTiming::default(), true),
+            (MediaId::new(1), MatteTiming::default(), true),
             (
-                "m1",
+                MediaId::new(1),
                 MatteTiming {
                     offset: 4,
                     loop_matte: true,

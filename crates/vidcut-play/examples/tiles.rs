@@ -52,7 +52,7 @@ fn main() {
             let piece = VideoPiece::Source {
                 input_lut: None,
                 pace: Default::default(),
-                media: "m".into(),
+                media: Some(vidcut_project::model::MediaId::new(1)),
                 path: path.clone().into(),
                 origin,
                 source_frame: at,

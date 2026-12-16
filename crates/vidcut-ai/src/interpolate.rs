@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use vidcut_plan::render::{RenderPlan, VideoPiece};
 use vidcut_project::catalog;
-use vidcut_project::model::{Project, Retime};
+use vidcut_project::model::{MediaId, Project, Retime};
 
 use crate::models::{self, Fetch, Need};
 use crate::upscale::Picture;
@@ -116,7 +116,7 @@ pub fn check<'a>(
     dir: &Path,
     download: bool,
 ) -> Result<()> {
-    let mut used: Vec<(Retime, String)> = Vec::new();
+    let mut used: Vec<(Retime, Option<MediaId>)> = Vec::new();
     let mut smooth: Vec<Retime> = Vec::new();
     for plan in plans {
         for piece in plan.video.iter().flat_map(VideoPiece::with_flat_pieces) {
@@ -125,7 +125,7 @@ pub fn check<'a>(
                     && !retime.is_nearest()
                     && !used.iter().any(|(r, m)| r == retime && m == media)
                 {
-                    used.push((*retime, media.clone()));
+                    used.push((*retime, *media));
                 }
             }
             for s in piece.smooths().into_iter().flatten() {
@@ -145,7 +145,7 @@ pub fn check<'a>(
     let mut off: Vec<String> = used
         .iter()
         .filter(|(r, _)| off_here(*r))
-        .filter_map(|(_, id)| p.media(id).map(|m| m.name.clone()))
+        .filter_map(|(_, id)| p.media((*id)?).map(|m| m.name.clone()))
         .collect();
     off.sort();
     off.dedup();

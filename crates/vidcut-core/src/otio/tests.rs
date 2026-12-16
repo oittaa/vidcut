@@ -1,6 +1,7 @@
 use super::*;
 use crate::test_support::{FakeEnv, Fixture, media_info, still_info};
 use vidcut_project::effect_keys::Keyed;
+use vidcut_project::model::MediaId;
 use vidcut_project::model::{AudioInfo, EffectValue, Effects, Handle, MediaInfo};
 
 fn req(method: &str, params: Value) -> Value {
@@ -1002,7 +1003,7 @@ fn a_vidcut_files_media_come_into_a_bin_named_after_it() {
     f.append("m1", 0, 50);
     let mut other = Fixture::new(&[]);
     other.ok(req("timeline.import", json!({"otio": written(&f)})));
-    let m = other.editor.project().media("m1").unwrap();
+    let m = other.editor.project().media(MediaId::new(1)).unwrap();
     assert_eq!(
         (m.bin.as_str(), m.color.as_deref()),
         ("t/Interviews", Some("teal"))
@@ -1042,7 +1043,10 @@ fn a_file_the_pool_has_keeps_its_pool_item() {
     other.ok(req("timeline.import", json!({"otio": written(&f)})));
     let p = other.editor.project();
     assert_eq!(
-        (p.media.len(), p.media("m1").unwrap().color.as_deref()),
+        (
+            p.media.len(),
+            p.media(MediaId::new(1)).unwrap().color.as_deref()
+        ),
         (1, None)
     );
 }
@@ -1097,10 +1101,10 @@ fn compound_alone() -> Fixture {
 }
 
 fn bundled(p: &Project) -> Value {
-    let names: HashMap<String, String> = used_media(p, &p.open_sheet(), None)
+    let names: HashMap<MediaId, String> = used_media(p, &p.open_sheet(), None)
         .into_iter()
         .map(|id| {
-            let file = p.media(&id).unwrap().path.file_name().unwrap();
+            let file = p.media(id).unwrap().path.file_name().unwrap();
             let to = format!("media/{}", file.to_string_lossy());
             (id, to)
         })
@@ -1133,7 +1137,7 @@ fn media_only_inside_a_compound_clip_are_used() {
             &compound_alone().editor.project().open_sheet(),
             None
         ),
-        ["m1"]
+        [MediaId::new(1)]
     );
 }
 
@@ -1204,14 +1208,14 @@ fn a_compound_clip_opened_from_a_bundle_plays_the_bundles_media() {
     let k = p
         .clip_compound(&p.tracks(&p.open_sheet()).at(0).clips[0])
         .unwrap();
-    let played: Vec<&str> = k
+    let played: Vec<Option<MediaId>> = k
         .sheet
         .tracks
         .iter()
         .flat_map(|t| t.clips)
-        .map(|c| c.media().unwrap_or_default())
+        .map(|c| c.media())
         .collect();
-    assert_eq!((p.media.len(), played), (1, vec!["m1", "m1"]));
+    assert_eq!((p.media.len(), played), (1, vec![Some(MediaId::new(1)); 2]));
 }
 
 fn opened_bundle(f: &Fixture) -> Fixture {
@@ -1238,11 +1242,9 @@ fn a_compound_clip_opened_from_a_bundle_decomposes_into_the_pools_media() {
     assert_eq!(
         (
             p.media.len(),
-            p.tracks(&p.open_sheet()).at(0).clips[0]
-                .media()
-                .unwrap_or_default()
+            p.tracks(&p.open_sheet()).at(0).clips[0].media()
         ),
-        (1, "m1")
+        (1, Some(MediaId::new(1)))
     );
 }
 
@@ -1264,7 +1266,7 @@ fn a_compound_clip_decomposed_out_of_one_from_a_bundle_still_plays() {
     let k = p
         .clip_compound(&p.tracks(&p.open_sheet()).at(0).clips[0])
         .unwrap();
-    assert_eq!(p.compound_files(k), ["m1"]);
+    assert_eq!(p.compound_files(k), [MediaId::new(1)]);
 }
 
 fn relink(v: &mut Value, from: &str, to: &str) {
@@ -1292,11 +1294,9 @@ fn a_clip_relinked_in_the_file_takes_the_files_media() {
     assert_eq!(
         (
             p.media.len(),
-            p.tracks(&p.open_sheet()).at(0).clips[0]
-                .media()
-                .unwrap_or_default()
+            p.tracks(&p.open_sheet()).at(0).clips[0].media()
         ),
-        (2, "m2")
+        (2, Some(MediaId::new(2)))
     );
 }
 
@@ -1685,8 +1685,7 @@ fn used_media_and_otio_bundle_include_referenced_project_fonts() {
         .iter()
         .find(|m| m.is_font())
         .unwrap()
-        .id
-        .clone();
+        .id;
     let secondary = vidcut_project::model::FontFile {
         family: "Multi Family".into(),
         families: vec!["Multi Alt".into()],
@@ -1703,8 +1702,7 @@ fn used_media_and_otio_bundle_include_referenced_project_fonts() {
         .iter()
         .find(|m| m.name == "Multi.ttc")
         .unwrap()
-        .id
-        .clone();
+        .id;
     f.ok(req(
         "titles.add",
         json!({"text": "Hi", "at": "0f", "duration": "25f", "style": {"font": "Brand Sans"}}),
@@ -1780,7 +1778,6 @@ fn used_media_and_otio_roundtrip_include_text_plus_cls_fonts() {
             .find(|m| m.name == name)
             .unwrap()
             .id
-            .clone()
     };
     let (cls_id, key_id) = (id_of("cls.ttf"), id_of("umlaut.ttf"));
     let v = f.append("m1", 0, 25);

@@ -317,8 +317,8 @@ fi
 no_field "clip ids that are not numbers" crates/vidcut-project/src/model/clip.rs Clip id '(std::string::)?String'
 
 step "other ids are numbers"
-# Render jobs, color groups, sync groups, albums, stills, markers, transitions
-# and subtitle cues keep their ids as numbers.
+# Media, render jobs, color groups, sync groups, albums, stills, markers,
+# transitions and subtitle cues keep their ids as numbers.
 text='(std::string::)?String'
 no_field "render job ids that are not numbers" crates/vidcut-project/src/model/project.rs RenderJob id "$text"
 no_field "color group ids that are not numbers" crates/vidcut-project/src/model/gallery.rs ColorGroup id "$text"
@@ -329,6 +329,14 @@ no_field "still ids that are not numbers" crates/vidcut-project/src/model/galler
 no_field "marker ids that are not numbers" crates/vidcut-project/src/model/track.rs Marker id "$text"
 no_field "transition ids that are not numbers" crates/vidcut-project/src/model/transitions.rs Transition id "$text"
 no_field "cue ids that are not numbers" crates/vidcut-project/src/model/subtitles.rs Cue id "$text"
+no_field "media ids that are not numbers" crates/vidcut-project/src/model/media.rs Media id "$text"
+no_field "media ids that are not numbers" crates/vidcut-project/src/model/media.rs Matte of "Option<$text>"
+no_field "media ids that are not numbers" crates/vidcut-project/src/model/media.rs GroupClip media "$text"
+no_field "media ids that are not numbers" crates/vidcut-project/src/model/clip.rs TakeSource media "Option<$text>"
+no_field "media ids that are not numbers" crates/vidcut-project/src/model/project.rs OfflineRef media "$text"
+no_field "media ids that are not numbers" crates/vidcut-project/src/model/project.rs Assigned media "$text"
+no_field "media ids that are not numbers" crates/vidcut-project/src/model/track.rs TapeMarks order "Vec<$text>"
+no_field "media ids that are not numbers" crates/vidcut-project/src/model/grade.rs MatteNode media "Option<$text>"
 
 step "the open timeline stays in its place"
 # Tracks are not moved out of a timeline or a compound clip when it opens.

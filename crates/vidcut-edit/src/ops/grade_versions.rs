@@ -6,7 +6,8 @@ use vidcut_project::edited::{self, EditedClip};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::export::FlatPass;
 use vidcut_project::model::{
-    Clip, ClipId, Copied, Grade, GradeVersion, GradeVersions, Media, MediaNo, Project, VersionKind,
+    Clip, ClipId, Copied, Grade, GradeVersion, GradeVersions, Media, MediaId, MediaNo, Project,
+    VersionKind,
 };
 use vidcut_project::time::Rational;
 
@@ -69,10 +70,7 @@ fn put(p: &mut Project, sheet_id: &SheetId, id: ClipId, v: GradeVersions) -> Res
 
 fn source(p: &Project, sheet_id: &SheetId, id: ClipId) -> Result<MediaNo> {
     let (ti, ci) = locate(p, sheet_id, id)?;
-    match (p.media).no(p.tracks(sheet_id).at(ti).clips[ci]
-        .media()
-        .unwrap_or_default())
-    {
+    match (p.tracks(sheet_id).at(ti).clips[ci].media()).and_then(|m| p.media.no(m)) {
         Some(i) => Ok(i),
         None => Err(Error::invalid(format!(
             "{id} has no media in the pool, which holds remote versions"
@@ -530,8 +528,8 @@ fn local_kept(v: &mut GradeVersions) {
 
 #[derive(Default)]
 struct Shared {
-    users: HashMap<String, Vec<(ClipId, usize)>>,
-    moved: HashMap<String, Vec<usize>>,
+    users: HashMap<Option<MediaId>, Vec<(ClipId, usize)>>,
+    moved: HashMap<MediaId, Vec<usize>>,
 }
 
 impl Shared {
@@ -540,10 +538,7 @@ impl Shared {
         for (tracks, _) in p.sets() {
             for c in tracks.every_clip() {
                 if let Some(v) = c.versions.as_ref().filter(|v| v.remote) {
-                    let on = out
-                        .users
-                        .entry(c.media().unwrap_or_default().to_string())
-                        .or_default();
+                    let on = out.users.entry(c.media()).or_default();
                     on.push((c.id, v.current));
                 }
             }
@@ -551,8 +546,8 @@ impl Shared {
         out
     }
 
-    fn users(&self, media: &str) -> &[(ClipId, usize)] {
-        self.users.get(media).map_or(&[], Vec::as_slice)
+    fn users(&self, media: MediaId) -> &[(ClipId, usize)] {
+        self.users.get(&Some(media)).map_or(&[], Vec::as_slice)
     }
 
     fn renumber(self, p: &mut Project) {
@@ -561,7 +556,10 @@ impl Shared {
         }
         let to = |c: &Clip| {
             let v = c.versions.as_ref().filter(|v| v.remote)?;
-            let to = *self.moved.get(c.media()?)?.get(v.current.checked_sub(1)?)?;
+            let to = *self
+                .moved
+                .get(&c.media()?)?
+                .get(v.current.checked_sub(1)?)?;
             (to != v.current).then_some(to)
         };
         p.change_clips(
@@ -587,7 +585,7 @@ fn remote_kept(
         .filter(|v| v.remote)
         .map(|v| v.current - 1);
     let mut gone = vec![true; p.media[m].remote_versions.len()];
-    let used = shared.users(&p.media[m].id).iter().map(|(_, n)| n - 1);
+    let used = shared.users(p.media[m].id).iter().map(|(_, n)| n - 1);
     for i in own.into_iter().chain(used) {
         if let Some(gone) = gone.get_mut(i) {
             *gone = false;
@@ -605,10 +603,10 @@ fn dropped(p: &mut Project, m: MediaNo, gone: &[bool], shared: &mut Shared) -> R
     if !gone.contains(&true) {
         return Ok(());
     }
-    let media = p.media[m].id.clone();
+    let media = p.media[m].id;
     fix_names((p.media[m].remote_versions.iter_mut()).map(Copied::raw_mut));
     let lost = |n: usize| gone.get(n - 1).is_some_and(|&gone| gone);
-    if let Some((c, n)) = shared.users(&media).iter().find(|(_, n)| lost(*n)) {
+    if let Some((c, n)) = shared.users(media).iter().find(|(_, n)| lost(*n)) {
         return Err(Error::invalid(format!(
             "remote version {n} of {media} is in use by {c}: load another version on it first"
         )));
@@ -631,7 +629,7 @@ fn moved_first(p: &mut Project, m: MediaNo, at: usize, shared: &mut Shared) {
     if at == 0 {
         return;
     }
-    let media = p.media[m].id.clone();
+    let media = p.media[m].id;
     let list = &mut p.media[m].remote_versions;
     fix_names(list.iter_mut().map(Copied::raw_mut));
     let v = list.remove(at);
@@ -807,11 +805,11 @@ pub fn copy_all(p: &mut Project, sheet_id: &SheetId, to: VersionKind) -> Result<
 }
 
 pub(crate) fn for_new_clip(p: &Project, c: &mut Clip) {
-    c.versions = new_versions(p, c.media().unwrap_or_default(), c.video);
+    c.versions = new_versions(p, c.media(), c.video);
 }
 
-fn new_versions(p: &Project, media: &str, video: bool) -> Option<GradeVersions> {
-    let on = p.settings.remote_versions && video && p.media(media).is_some();
+fn new_versions(p: &Project, media: Option<MediaId>, video: bool) -> Option<GradeVersions> {
+    let on = p.settings.remote_versions && video && media.and_then(|m| p.media(m)).is_some();
     on.then(|| GradeVersions {
         remote: true,
         ..lone()
@@ -820,11 +818,11 @@ fn new_versions(p: &Project, media: &str, video: bool) -> Option<GradeVersions> 
 
 pub fn imported(
     p: &Project,
-    media: &str,
+    media: Option<MediaId>,
     mut v: GradeVersions,
     own: Option<&Grade>,
 ) -> GradeVersions {
-    let shared = p.media(media).and_then(|m| {
+    let shared = media.and_then(|m| p.media(m)).and_then(|m| {
         let r = m.remote_versions.get(v.current.wrapping_sub(1))?;
         Some(shown(p, m, r, p.fps()))
     });
@@ -842,23 +840,18 @@ pub fn imported(
 }
 
 pub(super) fn kept(p: &Project, c: &mut Clip) {
-    let media = c.media().unwrap_or_default().to_string();
+    let media = c.media();
     let versions = c.versions.take();
-    c.versions = versions.map(|v| imported(p, &media, v, live(c)));
+    c.versions = versions.map(|v| imported(p, media, v, live(c)));
 }
 
 pub fn stores_filled(p: &mut Project) {
-    let mut used: Vec<String> = Vec::new();
+    let mut used: Vec<Option<MediaId>> = Vec::new();
     for (tracks, _) in p.sets() {
-        used.extend(
-            tracks
-                .every_clip()
-                .filter_map(key)
-                .map(|(m, _)| m.to_string()),
-        );
+        used.extend(tracks.every_clip().filter_map(key).map(|(m, _)| m));
     }
     for m in used {
-        if let Some(i) = p.media.no(&m)
+        if let Some(i) = m.and_then(|m| p.media.no(m))
             && p.media[i].remote_versions.is_empty()
         {
             let first = Copied::new(GradeVersion::default(), p.fps());
@@ -882,9 +875,13 @@ fn live(c: &Clip) -> Option<&Grade> {
     c.picture.as_ref().and_then(|x| x.grade.as_ref())
 }
 
-fn key(c: &Clip) -> Option<(&str, usize)> {
+type VersionKey = (Option<MediaId>, usize);
+
+type Stored = Vec<(usize, Rational, Option<Grade>)>;
+
+fn key(c: &Clip) -> Option<VersionKey> {
     let v = c.versions.as_ref().filter(|v| v.remote)?;
-    Some((c.media().unwrap_or_default(), v.current))
+    Some((c.media(), v.current))
 }
 
 pub fn linked(before: &Project, p: &mut Project) {
@@ -892,7 +889,7 @@ pub fn linked(before: &Project, p: &mut Project) {
     if p.media.same(&before.media) && !edited::clips(before, p).iter().any(remote) {
         return;
     }
-    let mut old: HashMap<ClipId, ((&str, usize), &Clip, Rational)> = HashMap::new();
+    let mut old: HashMap<ClipId, (VersionKey, &Clip, Rational)> = HashMap::new();
     for (tracks, fps) in before.sets() {
         for c in tracks.every_clip() {
             if let Some(k) = key(c) {
@@ -900,7 +897,7 @@ pub fn linked(before: &Project, p: &mut Project) {
             }
         }
     }
-    let mut edits: Vec<(String, usize, Copied<Option<Grade>>)> = Vec::new();
+    let mut edits: Vec<(Option<MediaId>, usize, Copied<Option<Grade>>)> = Vec::new();
     for (tracks, fps) in p.sets() {
         for c in tracks.every_clip() {
             let Some((m, n)) = key(c) else {
@@ -910,13 +907,13 @@ pub fn linked(before: &Project, p: &mut Project) {
                 && *k == (m, n)
                 && !same(p, (was, *rate), (c, fps))
             {
-                edits.push((m.to_string(), n, Copied::new(live(c).cloned(), fps)));
+                edits.push((m, n, Copied::new(live(c).cloned(), fps)));
             }
         }
     }
     stores_filled(p);
     for (m, n, g) in edits {
-        if let Some(i) = p.media.no(&m)
+        if let Some(i) = m.and_then(|m| p.media.no(m))
             && let Some(v) = p.media[i].remote_versions.get(n - 1)
         {
             let fps = g.fps();
@@ -925,22 +922,22 @@ pub fn linked(before: &Project, p: &mut Project) {
             }
         }
     }
-    let mut store: HashMap<String, Vec<(usize, Rational, Option<Grade>)>> = HashMap::new();
+    let mut store: HashMap<Option<MediaId>, Stored> = HashMap::new();
     for (tracks, fps) in p.sets() {
         for (m, n) in tracks.every_clip().filter_map(key) {
             let made = |list: &Vec<_>| list.iter().any(|(k, r, _)| (*k, *r) == (n, fps));
-            if !store.get(m).is_some_and(made)
-                && let Some(media) = p.media(m)
+            if !store.get(&m).is_some_and(made)
+                && let Some(media) = m.and_then(|m| p.media(m))
                 && let Some(v) = media.remote_versions.get(n - 1)
             {
                 let grade = shown(p, media, v, fps).into_owned();
-                (store.entry(m.to_string()).or_default()).push((n, fps, grade));
+                (store.entry(m).or_default()).push((n, fps, grade));
             }
         }
     }
     let want = |c: &Clip, fps: Rational| -> Option<&Option<Grade>> {
         let (m, n) = key(c)?;
-        let (_, _, g) = (store.get(m)?.iter()).find(|(k, r, _)| (*k, *r) == (n, fps))?;
+        let (_, _, g) = (store.get(&m)?.iter()).find(|(k, r, _)| (*k, *r) == (n, fps))?;
         (live(c) != g.as_ref()).then_some(g)
     };
     p.change_clips(

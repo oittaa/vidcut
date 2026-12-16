@@ -9,6 +9,7 @@ use crate::OneOrMany;
 use crate::area::Area;
 use crate::defaults::yes;
 use crate::types::AutomationClear;
+use vidcut_project::model::MediaId;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "method", content = "params")]
@@ -41,7 +42,7 @@ pub enum SoundCommand {
     /// transcript gives.
     #[serde(rename = "speakers.link")]
     SpeakersLink {
-        media: String,
+        media: MediaId,
         #[serde(default)]
         stream: u32,
         /// The speaker's number in the file's transcript.
@@ -55,7 +56,7 @@ pub enum SoundCommand {
     /// speaker's.
     #[serde(rename = "speakers.assign")]
     SpeakersAssign {
-        media: String,
+        media: MediaId,
         #[serde(default)]
         stream: u32,
         start: f64,
@@ -71,7 +72,7 @@ pub enum SoundCommand {
         /// Match only these pool items' speakers; without it, every
         /// transcribed item with speakers.
         #[serde(default)]
-        media: Option<OneOrMany<String>>,
+        media: Option<OneOrMany<MediaId>>,
         /// Minimum cosine similarity (0 to 1) required to match two voices.
         #[serde(default)]
         threshold: Option<f32>,

@@ -1037,7 +1037,7 @@ pub(crate) fn render(
                 sheet_id,
                 at,
                 out,
-                media.as_deref(),
+                *media,
                 generator.as_ref(),
                 *width,
                 None,

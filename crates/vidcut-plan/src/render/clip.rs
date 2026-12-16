@@ -5,6 +5,7 @@ use vidcut_project::model::SheetId;
 use vidcut_project::composition::composition_size;
 use vidcut_project::conform::{self, Rates};
 use vidcut_project::error::{Error, Result};
+use vidcut_project::model::MediaId;
 use vidcut_project::model::{
     Canvas, Clip, ClipId, Generator, Media, Node, Picture, Project, Retime, TimelineSpace, Tool,
     TrackKind, upscale_of,
@@ -16,7 +17,7 @@ use vidcut_project::time::Rational;
 use super::audio::{AudioPiece, SoundFile, SoundMix, SoundSource, push_audio};
 use super::near::near;
 use super::plan::{RenderPlan, flatten, flatten_video, output_colors, timeline_colors};
-use super::video::{VideoPiece, found, image_of, origin_of, push_video, raw_for};
+use super::video::{VideoPiece, file, image_of, origin_of, push_video, raw_for};
 use vidcut_project::pace::{per_frame, shown_frame};
 
 pub fn composition_alone(p: &Project, sheet_id: &SheetId, clip: ClipId) -> Result<RenderPlan> {
@@ -443,7 +444,7 @@ pub fn media_frame(p: &Project, m: &Media, at: i64) -> VideoPiece {
     match &m.info.video {
         Some(_) => VideoPiece::Source {
             pace: Default::default(),
-            media: m.id.clone(),
+            media: Some(m.id),
             path: m.file(),
             origin: m.origin(),
             source_frame: at,
@@ -484,12 +485,12 @@ pub fn media_clip_frame(p: &Project, m: &Media, at: i64) -> VideoPiece {
     piece
 }
 
-pub fn tape(p: &Project, media: &[String]) -> Result<(RenderPlan, Vec<TapeEntry>)> {
+pub fn tape(p: &Project, media: &[MediaId]) -> Result<(RenderPlan, Vec<TapeEntry>)> {
     laid_out(p, media, p.fps())
 }
 
-pub fn clip_tape(p: &Project, media: &str) -> Result<(RenderPlan, Vec<TapeEntry>)> {
-    let m = found(p.media(media), media)?;
+pub fn clip_tape(p: &Project, media: MediaId) -> Result<(RenderPlan, Vec<TapeEntry>)> {
+    let m = file(p, media)?;
     laid_out(p, std::slice::from_ref(&m.id), m.rate(p.settings.fps))
 }
 
@@ -504,7 +505,7 @@ pub fn camera_tape(
         .files
         .iter()
         .map(|f| TapeEntry {
-            media: f.media.clone(),
+            media: f.media,
             start: f.at,
             frames: f.frames,
         })
@@ -528,14 +529,14 @@ pub fn camera_tape(
             push_audio(&mut lane, AudioPiece::Silence { samples });
             continue;
         };
-        let m = found(p.media(&e.media), &e.media)?;
+        let m = file(p, e.media)?;
         let from = a - e.start;
         let (path, origin) = origin_of(m);
         push_video(
             &mut video,
             VideoPiece::Source {
                 pace: Default::default(),
-                media: e.media.clone(),
+                media: Some(e.media),
                 path,
                 origin,
                 source_frame: from,
@@ -608,7 +609,7 @@ pub fn places_sound(p: &Project, rows: &[vidcut_project::model::GroupRow]) -> Re
         let mut lane = Vec::new();
         let mut t = 0;
         for (i, c) in row.clips.iter().enumerate() {
-            let m = found(p.media(&c.media), &c.media)?;
+            let m = file(p, c.media)?;
             push_audio(
                 &mut lane,
                 AudioPiece::Silence {
@@ -665,7 +666,7 @@ fn sound_of(p: &Project, m: &Media, head: i64, fps: Rational, samples: i64) -> A
         elastic_wave: vidcut_project::model::ElasticWave::Off,
         opens: true,
         from: SoundSource::File(Box::new(SoundFile {
-            media: m.id.clone(),
+            media: m.id,
             path,
             stream: 0,
             heard: None,
@@ -696,21 +697,21 @@ pub fn sound_of_media(p: &Project, m: &Media) -> SoundMix {
     SoundMix::of_lanes(vec![vec![sound_of(p, m, 0, fps, samples)]])
 }
 
-fn laid_out(p: &Project, media: &[String], fps: Rational) -> Result<(RenderPlan, Vec<TapeEntry>)> {
+fn laid_out(p: &Project, media: &[MediaId], fps: Rational) -> Result<(RenderPlan, Vec<TapeEntry>)> {
     let s = &p.settings;
     let sample = |t: i64| fps.frame_to_sample(t, s.sample_rate);
     let (mut video, mut lane) = (Vec::new(), Vec::new());
     let entries = vidcut_project::tape::entries(p, media, fps)?;
     for e in &entries {
-        let (id, t, frames) = (&e.media, e.start, e.frames);
-        let m = found(p.media(id), id)?;
+        let (id, t, frames) = (e.media, e.start, e.frames);
+        let m = file(p, id)?;
         let (path, origin) = origin_of(m);
         if m.info.video.is_some() {
             push_video(
                 &mut video,
                 VideoPiece::Source {
                     pace: Default::default(),
-                    media: id.to_string(),
+                    media: Some(id),
                     path,
                     origin,
                     source_frame: 0,

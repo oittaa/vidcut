@@ -6,7 +6,7 @@ use vidcut_commands::Envelope;
 use vidcut_core::{Editor, History};
 use vidcut_engine::env::AvEnv;
 use vidcut_project::fingerprint;
-use vidcut_project::model::{ClipId, Project, TrackKind};
+use vidcut_project::model::{ClipId, MediaId, Project, TrackKind};
 
 use super::{CLIPS, Dice};
 
@@ -19,7 +19,7 @@ const CLOCK: [&str; 2] = ["edited", "grade_modified"];
 struct Seen {
     id: ClipId,
     track: String,
-    media: String,
+    media: Option<MediaId>,
     start: i64,
     duration: i64,
 }
@@ -60,7 +60,7 @@ impl Mix {
             .map(|(t, c)| Seen {
                 id: c.id,
                 track: t.id.clone(),
-                media: c.media().unwrap_or_default().to_string(),
+                media: c.media(),
                 start: c.start,
                 duration: c.duration,
             })
