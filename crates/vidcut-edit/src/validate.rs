@@ -308,7 +308,7 @@ fn lengths(p: &Project) -> Vec<(TimelineId, Rational, i64, bool)> {
         .collect();
     let compounds = (p.compounds.iter()).map(|k| (k.id, k.sheet.fps, k.frames, k.multicam));
     let ends = nesting::lengths(p);
-    let timelines = (p.timelines.iter()).map(|t| (t.id, t.sheet.fps, ends[&t.id], false));
+    let timelines = (p.timelines.iter()).map(|t| (t.id, t.sheet.fps, ends[&t.id].0, false));
     (compounds.chain(timelines))
         .filter(|(id, ..)| held.contains(id))
         .collect()
@@ -516,9 +516,7 @@ fn lacks(p: &Project, m: &Media, c: Timed<&Clip>) -> Option<String> {
             a.stream + 1
         ));
     }
-    let (s, e) = c.heard().sound_span().unwrap_or((0.0, 1.0));
-    let span = ((s + 1e-6).floor() as i64, (e - 1e-6).ceil() as i64);
-    outside(span, 0..p.media_limit(m))
+    outside(c.heard_frames().unwrap_or((0, 1)), p.media_range(m, &c))
 }
 
 pub fn lacking(p: &Project, sheet_id: &SheetId, media: MediaId) -> Option<String> {

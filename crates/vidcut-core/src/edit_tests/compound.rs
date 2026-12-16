@@ -610,7 +610,12 @@ fn a_pooled_compound_clip_keeps_the_frame_rate() {
     let a = f.append("m1", 0, 50);
     let hosts = nest(&mut f, &[a]);
     f.ok(req("edit.delete", json!({"clips": hosts})));
-    f.err(req("project.set", json!({"fps": "30"})));
+    f.ok(req("project.set", json!({"fps": "30"})));
+    let k = f.editor.project().compounds.iter().next().unwrap();
+    assert_eq!(
+        k.sheet.fps,
+        vidcut_project::time::Rational::new(25, 1).unwrap()
+    );
 }
 
 #[test]
@@ -1282,18 +1287,15 @@ fn steps_since_sees_edits_inside_open_compound_before_close() {
 }
 
 #[test]
-fn compound_open_and_project_set_give_specific_error_messages() {
+fn compound_open_gives_a_specific_error_and_project_set_keeps_it_open() {
     let mut f = Fixture::new(&[(4.0, true)]);
     let a = f.append("m1", 0, 30);
     let hosts = nest(&mut f, &[a]);
     let e1 = f.err(req("compound.open", json!({})));
     assert_eq!(e1.message, "give `clip` or `compound`");
     f.ok(req("compound.open", json!({"clip": hosts[0]})));
-    let e2 = f.err(req("project.set", json!({"fps": "30"})));
-    assert_eq!(
-        e2.message,
-        "close the open compound clip before changing the project frame rate"
-    );
+    f.ok(req("project.set", json!({"fps": "30"})));
+    assert_eq!(f.editor.project().compound_path.len(), 1);
 }
 
 #[test]

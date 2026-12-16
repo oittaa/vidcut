@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use vidcut_commands::{ClipRef, OneOrMany, ProjectSet};
 use vidcut_edit::ops::{self};
 use vidcut_edit::validate;
+use vidcut_project::conform::Retimed;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::folder::Folder;
 use vidcut_project::model::{
@@ -15,7 +16,6 @@ use vidcut_project::model::{
 };
 use vidcut_project::time::{Rational, TimeContext};
 
-use super::import::groups_to_rate;
 use super::resolve::{forget_tape_marks, resolve_clip, resolve_clips};
 use super::*;
 use vidcut_project::lookup;
@@ -25,7 +25,7 @@ pub(super) fn first_video_sets_format(p: &mut Project, info: &MediaInfo) {
         && let Some(v) = info.video.as_ref().filter(|v| !v.still)
     {
         if p.timelines.is_empty() && p.compound_path.is_empty() {
-            p.settings.set_fps(v.fps);
+            vidcut_project::conform::project(p, v.fps);
             let drop = v.fps.has_drop_frame() && info.timecode.is_some_and(|t| t.drop_frame);
             p.settings
                 .set_drop_frame(drop)
@@ -559,40 +559,29 @@ pub(super) fn monitor_lut(
 }
 
 pub(super) fn set_drop_frame(p: &mut Project, on: bool) -> Result<()> {
-    let was = p.settings.clone();
     p.settings.set_drop_frame(on)?;
-    for t in p.timelines.iter_mut().filter(|t| t.own.is_none()) {
-        t.sheet.start_tc = p.settings.relabel(t.sheet.start_tc, &was);
-        t.sheet.drop_frame = p.settings.drop_frame;
-    }
+    let fps = p.settings.fps;
+    let to: Vec<_> = (p.timelines.iter())
+        .filter(|t| t.own.is_none())
+        .map(|t| (t.id, fps, on))
+        .collect();
+    vidcut_project::conform::retime(p, &to);
     Ok(())
 }
 
-pub(super) fn require_no_timelines(p: &Project, what: &str) -> Result<()> {
-    if !p.compound_path.is_empty() {
-        return Err(Error::invalid(format!(
-            "close the open compound clip before changing the project {what}"
-        )));
-    }
-    if !p.timelines.is_empty() {
-        return Err(Error::invalid(format!(
-            "the project {what} can only change while the project has no timelines"
-        )));
-    }
-    Ok(())
-}
-
-pub(super) fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> Result<()> {
+pub(super) fn project_set(
+    p: &mut Project,
+    set: &ProjectSet,
+    env: &dyn Env,
+) -> Result<Option<Retimed>> {
     macro_rules! set_opt {
         ($($field:ident),+ $(,)?) => {
             $(if let Some(v) = set.$field { p.settings.$field = v; })+
         };
     }
+    let mut retimed = None;
     if let Some(fps) = set.fps.filter(|&f| f != p.settings.fps) {
-        require_no_timelines(p, "frame rate")?;
-        let rate = p.settings.fps;
-        p.settings.set_fps(fps);
-        groups_to_rate(p, rate);
+        retimed = Some(ops::timelines::project_rate(p, fps)?);
         p.settings.auto_format = false;
     }
     if set.width.is_some() || set.height.is_some() {
@@ -638,7 +627,6 @@ pub(super) fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> R
             .collect();
     }
     if let Some(d) = set.drop_frame.filter(|&d| d != p.settings.drop_frame) {
-        require_no_timelines(p, "drop-frame")?;
         set_drop_frame(p, d)?;
     }
     for (src, dst) in [
@@ -731,7 +719,7 @@ pub(super) fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> R
     if let Some(raw) = &set.camera_raw {
         p.settings.camera_raw.change(raw)?;
     }
-    Ok(())
+    Ok(retimed)
 }
 
 pub(super) fn raw_target(

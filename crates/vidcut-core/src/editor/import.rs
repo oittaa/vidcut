@@ -113,19 +113,6 @@ pub(super) fn find_media<'a>(
     Ok((ids, media))
 }
 
-pub(super) fn groups_to_rate(p: &mut Project, from: Rational) {
-    let to = p.settings.fps;
-    for g in &mut p.groups {
-        g.start = rescale(g.start, from, to);
-        for c in g.rows.iter_mut().flat_map(|r| &mut r.clips) {
-            c.at = rescale(c.at, from, to);
-            c.hidden = rescale(c.hidden, from, to);
-            c.head = rescale(c.head, from, to);
-            c.tail = rescale(c.tail, from, to);
-        }
-    }
-}
-
 pub(super) fn at_project_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds) {
     to_rate(p, t, ids, false);
 }
@@ -191,6 +178,9 @@ pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep:
     let scaled = vidcut_project::conform::Rates::new(from, to).filter(|_| !keep);
     let keep = keep && from != to;
     let ratio = to.as_f64() / from.as_f64();
+    let pictures = scaled.map_or_else(HashMap::new, |r| {
+        vidcut_project::conform::pictures(t.clips.iter().map(|c| c.clip.view()), r)
+    });
     for c in &mut t.clips {
         let m = match c.is_block() {
             true => None,
@@ -225,14 +215,17 @@ pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep:
             clip.speed = (speed.scalar() != Some(1.0)).then_some(speed);
         } else {
             let exact = clip.source_in as f64 + clip.phase - tc;
-            (clip.source_in, clip.phase) = on_grid(exact, den);
+            (clip.source_in, clip.phase) = match m.is_some_and(Media::is_sound) {
+                true => exact_parts(exact, den),
+                false => on_grid(exact, den),
+            };
         }
         let by = clip.content_at(clip.start) - origin;
         if by != 0 {
             clip.renumber(&Moved(by));
         }
         if let Some(r) = scaled {
-            vidcut_project::conform::clip(p, clip, r);
+            vidcut_project::conform::clip(p, clip, r, &pictures);
             for k in &mut c.markers {
                 vidcut_project::conform::on_clip(&mut k.at, &mut k.duration, r);
             }
@@ -1446,22 +1439,20 @@ pub(super) fn import_timeline(
             });
             let alone = p.timelines.len() <= usize::from(made) + usize::from(kept);
             let drop = drop && t.fps.has_drop_frame();
-            match p.timeline().map(|tl| tl.own.is_some()) {
-                Some(true) => {
-                    if adopt_rate && let Some(tl) = p.timeline_mut() {
-                        tl.sheet.fps = t.fps;
-                        tl.sheet.drop_frame &= t.fps.has_drop_frame();
-                        tl.sheet.drop_frame |= drop;
+            match p
+                .timeline()
+                .map(|tl| (tl.id, tl.own.is_some(), tl.sheet.drop_frame))
+            {
+                Some((id, true, was_drop)) => {
+                    if adopt_rate {
+                        let drop_frame = (was_drop && t.fps.has_drop_frame()) || drop;
+                        vidcut_project::conform::retime(p, &[(id, t.fps, drop_frame)]);
                     }
                 }
                 _ if adopt_rate && alone => {
-                    let rate = p.settings.fps;
-                    p.settings.set_fps(t.fps);
-                    p.settings.drop_frame |= drop;
-                    groups_to_rate(p, rate);
-                    let now = (p.settings.fps, p.settings.drop_frame);
-                    if let Some(tl) = p.timeline_mut() {
-                        (tl.sheet.fps, tl.sheet.drop_frame) = now;
+                    vidcut_project::conform::project(p, t.fps);
+                    if drop {
+                        set_drop_frame(p, true)?;
                     }
                 }
                 _ => {}

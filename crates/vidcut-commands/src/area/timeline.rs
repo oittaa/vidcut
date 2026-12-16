@@ -416,11 +416,15 @@ pub enum TimelineCommand {
     },
     /// Delete timelines. When the open one goes, the timeline made before
     /// it opens, else the one after it. After the last one, no timeline is
-    /// open, and the frame rate of the project can change again. Each
-    /// nested clip of a deleted timeline stays, offline, with its name.
+    /// open. Each nested clip of a deleted timeline stays, offline, with its
+    /// name.
     #[serde(rename = "timeline.delete")]
     TimelineDelete { timeline: OneOrMany<String> },
-    /// Change a timeline's settings. Default: the open timeline.
+    /// Change a timeline's settings. Default: the open timeline. A new frame
+    /// rate converts the timeline: each part keeps its time, to the nearest
+    /// frame. Then it returns `dropped_clips` and `dropped_transitions`, the
+    /// counts that went. When the open timeline changes its rate, it also
+    /// returns `playhead`, the playhead at the new rate.
     #[serde(rename = "timeline.set")]
     TimelineSet(TimelineSet),
     /// The tracks, with their header and mixer settings and how many clips

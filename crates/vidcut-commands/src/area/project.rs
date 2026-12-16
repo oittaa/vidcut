@@ -23,8 +23,11 @@ pub enum ProjectCommand {
     /// Settings, counts, duration and marks.
     #[serde(rename = "project.summary")]
     ProjectSummary {},
-    /// Change settings. `fps` changes only while the project has no
-    /// timelines.
+    /// Change settings. A new `fps` converts every timeline that uses the
+    /// project's settings: each part keeps its time, to the nearest frame.
+    /// Then it returns `dropped_clips` and `dropped_transitions`, the counts
+    /// that went. When the open timeline changes its rate, it also returns
+    /// `playhead`, the playhead at the new rate.
     #[serde(rename = "project.set")]
     ProjectSet(ProjectSet),
     /// Create a project file. Without `fps` and a size, the first video

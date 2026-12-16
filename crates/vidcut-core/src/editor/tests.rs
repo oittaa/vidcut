@@ -156,7 +156,7 @@ fn grade_link_made_only_edit_produces_change_and_round_trips() {
 }
 
 #[test]
-fn project_set_rejects_fps_change_when_timelines_exist() {
+fn project_set_changes_fps_of_a_timeline_that_uses_the_project_settings() {
     use super::media::project_set;
     use crate::test_support::FakeEnv;
     use vidcut_commands::ProjectSet;
@@ -166,7 +166,7 @@ fn project_set_rejects_fps_change_when_timelines_exist() {
     let mut p = Project::new(Settings::default());
     let tl = p.new_timeline("T1".into(), String::new());
     p.add_timeline(tl);
-    let err = project_set(
+    project_set(
         &mut p,
         &ProjectSet {
             fps: Some(Rational::new(24, 1).unwrap()),
@@ -174,10 +174,10 @@ fn project_set_rejects_fps_change_when_timelines_exist() {
         },
         &FakeEnv::default(),
     )
-    .unwrap_err();
+    .unwrap();
     assert_eq!(
-        err.message,
-        "the project frame rate can only change while the project has no timelines"
+        p.timelines.iter().next().unwrap().sheet.fps,
+        Rational::new(24, 1).unwrap()
     );
 }
 

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::edited::{self, Held};
 use crate::shared::SharedVec;
-use crate::time::{Rational, TimeContext, TimeSpec, format_timecode, rescale};
+use crate::time::{Rational, TimeContext, TimeSpec, format_timecode, rescale_started, started};
 
 use super::track::CompoundOut;
 use super::*;
@@ -1266,11 +1266,11 @@ impl Settings {
     }
 
     pub fn relabel(&self, start_tc: i64, was: &Settings) -> i64 {
-        let label = format_timecode(0, was.fps, start_tc, was.counts_drop_frame());
-        TimeSpec::parse(&label.replace(';', ":"))
-            .ok()
-            .and_then(|t| self.start_context().resolve(&t).ok())
-            .unwrap_or_else(|| self.fps.secs_to_frames(was.fps.frames_to_secs(start_tc)))
+        crate::time::relabel(
+            start_tc,
+            (was.fps, was.counts_drop_frame()),
+            (self.fps, self.counts_drop_frame()),
+        )
     }
 
     pub fn counts_drop_frame(&self) -> bool {
@@ -1438,6 +1438,14 @@ impl Project {
         found.unwrap_or(Place::Draft)
     }
 
+    pub fn rate(&self, sheet_id: &SheetId) -> Rational {
+        match self.place(sheet_id) {
+            Place::Compound(i) => self.compounds[i].sheet.fps,
+            Place::Timeline(i) => self.timelines[i].sheet.fps,
+            Place::Draft => TimelineSettings::of(&self.settings).fps,
+        }
+    }
+
     pub fn tracks(&self, sheet_id: &SheetId) -> &Tracks {
         match self.place(sheet_id) {
             Place::Compound(i) => &self.compounds[i].sheet.tracks,
@@ -1595,12 +1603,12 @@ impl Project {
     }
 
     pub fn compound_frames<'a>(&self, k: impl Into<Played<'a>>) -> i64 {
+        self.compound_frames_at(k, self.fps())
+    }
+
+    pub(crate) fn compound_frames_at<'a>(&self, k: impl Into<Played<'a>>, to: Rational) -> i64 {
         let k = k.into();
-        let (frames, fps) = (k.frames(self), k.sheet().fps);
-        match fps == self.fps() {
-            true => frames,
-            false => rescale(frames, fps, self.fps()),
-        }
+        rescale_started(k.frames(self), k.sheet().fps, to)
     }
 
     pub fn sheet_key(&self) -> Option<SheetKey> {
@@ -2271,14 +2279,30 @@ impl Project {
     }
 
     pub fn frames_of(&self, media: &Media, fps: Rational) -> i64 {
-        if fps == media.rate(self.settings.fps) {
+        self.frames_from(media, fps, 0.0)
+    }
+
+    fn frames_from(&self, media: &Media, fps: Rational, phase: f64) -> i64 {
+        let secs = clip_secs(media);
+        let rate = media.rate(self.settings.fps);
+        if media.is_sound() {
+            return started(secs * fps.as_f64() - phase).max(frames_at(secs, fps));
+        }
+        if fps == rate {
             return self.clip_frames(media);
         }
-        frames_at(clip_secs(media), fps)
+        let per = rate.over(fps);
+        let count = self.clip_frames(media) as f64;
+        let shown = (count - crate::pace::grid_slack(per)) / per.as_f64() - phase;
+        (shown.ceil().max(0.0) as i64).max(frames_at(secs, fps))
     }
 
     pub fn whole_clip_frames(&self, media: &Media) -> i64 {
-        frames_at(file_secs(media), media.rate(self.settings.fps))
+        let rate = media.rate(self.settings.fps);
+        match media.info.video {
+            Some(_) => frames_at(file_secs(media), rate),
+            None => started(file_secs(media) * rate.as_f64()),
+        }
     }
 
     pub fn on_timeline(&self, media: &Media, range: (i64, i64)) -> ((i64, i64), f64) {
@@ -2286,11 +2310,14 @@ impl Project {
     }
 
     fn on_rate(&self, media: &Media, (a, b): (i64, i64), fps: Rational) -> ((i64, i64), f64) {
-        let per = fps.over(media.rate(self.settings.fps));
+        let rate = media.rate(self.settings.fps);
+        let per = fps.over(rate);
         let (num, den) = (per.num(), per.den());
         let start = a * num;
         let first = start.div_euclid(den);
-        let frames = ((b - a) * num).div_euclid(den);
+        let file = rate.over(fps);
+        let shown = ((b - a) as f64 - crate::pace::grid_slack(file)) / file.as_f64();
+        let frames = shown.ceil().max(0.0) as i64;
         (
             (first, first + frames),
             start.rem_euclid(den) as f64 / den as f64,
@@ -2372,7 +2399,14 @@ impl Project {
     }
 
     pub fn media_range(&self, media: &Media, c: &Clip) -> Range<i64> {
-        let frames = self.media_limit(media);
+        self.media_range_at(media, c, self.fps())
+    }
+
+    pub fn media_range_at(&self, media: &Media, c: &Clip, fps: Rational) -> Range<i64> {
+        let frames = match media.is_still() {
+            true => frames_at(STILL_LIMIT_SECS, fps),
+            false => self.frames_from(media, fps, c.phase),
+        };
         if !media.is_still() {
             return 0..frames;
         }
@@ -2382,13 +2416,17 @@ impl Project {
     }
 
     pub fn source_range(&self, c: &Clip) -> Option<Range<i64>> {
+        self.source_range_at(c, self.fps())
+    }
+
+    pub fn source_range_at(&self, c: &Clip, fps: Rational) -> Option<Range<i64>> {
         if let Some(cid) = c.compound() {
-            return self.played(cid).map(|k| 0..self.compound_frames(k));
+            return self.played(cid).map(|k| 0..self.compound_frames_at(k, fps));
         }
         if c.is_generator() {
             return None;
         }
-        self.clip_media(c).map(|m| self.media_range(m, c))
+        self.clip_media(c).map(|m| self.media_range_at(m, c, fps))
     }
 
     pub fn handles(&self, c: &Clip) -> (i64, i64) {

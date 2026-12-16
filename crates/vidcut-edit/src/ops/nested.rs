@@ -10,17 +10,20 @@ use vidcut_project::model::{
     TimelineSettings, TrackKind, Tracks,
 };
 use vidcut_project::nesting::{end_of, reached};
+use vidcut_project::time::{Rational, rescale};
 
 pub fn id_of(p: &Project, query: &str) -> Result<TimelineId> {
     lookup::timelines::find(p, query)
 }
 
-pub fn ends_kept(p: &mut Project, was: &HashMap<TimelineId, i64>) {
+pub fn ends_kept(p: &mut Project, was: &HashMap<TimelineId, (i64, Rational)>) {
     let reach = reached(p);
     let ends: Vec<Option<i64>> = (p.timelines.iter())
         .map(|t| {
             let end = end_of(&t.sheet.tracks);
-            let before = was.get(&t.id).copied().max(t.nested_end)?;
+            let before = (was.get(&t.id))
+                .map(|&(n, fps)| rescale(n, fps, t.sheet.fps))
+                .max(t.nested_end)?;
             (reach.contains_key(&t.id) && before > end).then_some(before)
         })
         .collect();

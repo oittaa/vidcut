@@ -751,6 +751,11 @@ These facts come from measurements in Resolve Studio 21.1.1 and 21.1.2, through 
 
 These facts come from measurements in Resolve Studio 21.2, by hand and through its scripting API.
 
+- **A timeline locks the frame rate of the project.**
+  - Once the project has a timeline, its frame rate and drop-frame setting are locked. With no timeline, they can change again.
+  - A timeline with its own settings can change them only while it has no clips.
+  - The manual says that media in the pool lock the frame rate too (pp. 141, 364). They do not.
+  - vidcut does not copy this limit. The frame rate can change at any time, and the timeline is converted (`conform`).
 - **A take switch clears the clip color.**
   - At a switch of a take selector, the transform, the effects and the volume of the clip stay.
   - The clip color of the clip and of its linked sound clip goes. A switch back does not bring it back.

@@ -1498,6 +1498,24 @@ impl Live {
                 format!("Smart Reframe: {keys} keyframes")
             }
             "media.add_folder" => folder_notice(&r.result),
+            "project.set" | "timeline.set" => {
+                let removed = |key: &str, one: &str| match r.result[key].as_u64().unwrap_or(0) {
+                    0 => None,
+                    1 => Some(format!("1 {one}")),
+                    n => Some(format!("{n} {one}s")),
+                };
+                let gone: Vec<String> = [
+                    removed("dropped_clips", "clip"),
+                    removed("dropped_transitions", "transition"),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+                if gone.is_empty() {
+                    return;
+                }
+                format!("Frame Rate: removed {}", gone.join(" and "))
+            }
             "edit.ripple_delete_silence" => match count("removed") {
                 0 => "Ripple Delete Silence: no silences in the selected clips".to_string(),
                 n => {

@@ -2,13 +2,15 @@ use serde_json::{Value, json};
 use vidcut_project::model::SheetId;
 
 use vidcut_commands::{TimelineFormat, TimelineNew, TimelineSet};
+use vidcut_project::conform::Retimed;
 use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup;
 use vidcut_project::lookup::timelines::find;
 use vidcut_project::model::{
-    BusOrTrack, ClipId, Marks, Played, Project, RenderRange, Settings, TimelineId,
+    BusOrTrack, ClipId, CompoundTarget, Marks, Played, Project, RenderRange, Settings, TimelineId,
     TimelineSettings, Track, TrackKind,
 };
+use vidcut_project::time::Rational;
 
 fn chosen(p: &Project, timeline: Option<&str>) -> Result<TimelineId> {
     match timeline {
@@ -455,7 +457,7 @@ pub(crate) fn delete_ids(p: &mut Project, ids: &[TimelineId]) -> Result<()> {
     Ok(())
 }
 
-pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()> {
+pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<Option<Retimed>> {
     let id = chosen(p, s.timeline.as_deref())?;
     let t = p.whole_timeline(id).expect("found");
     let before = t.format(&p.settings);
@@ -468,13 +470,6 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
         own = Some(own_of(own.unwrap_or(before), f)?);
     }
     let after = own.unwrap_or_else(|| TimelineSettings::of(&p.settings));
-    let rate_changes =
-        after.fps != before.fps || after.counts_drop_frame() != before.counts_drop_frame();
-    if rate_changes && t.has_clips() {
-        return Err(Error::invalid(
-            "the frame rate and drop-frame of a timeline change only while it has no clips",
-        ));
-    }
     let resolved = match &s.clip_filter {
         Some(f) => {
             let mut q = lookup::render::top(p);
@@ -550,9 +545,6 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
             if offset.is_some() && next.offset_locked && locked != Some(false) {
                 return Err(Error::invalid("the offline reference offset is locked"));
             }
-            if let Some(off) = offset {
-                next.offset = off;
-            }
             if let Some(lock) = locked {
                 next.offset_locked = lock;
             }
@@ -560,16 +552,11 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
         }
     };
     let start = match &s.start_tc {
-        Some(tc) => settings_with(p, after).start_frames(tc)?,
-        None if rate_changes => {
-            settings_with(p, after).relabel(t.sheet.start_tc, &settings_with(p, before))
-        }
-        None => t.sheet.start_tc,
+        Some(tc) => Some(settings_with(p, after).start_frames(tc)?),
+        None => None,
     };
     let t = p.timelines.iter_mut().find(|t| t.id == id).expect("found");
     t.own = own.map(|f| f.canvas());
-    (t.sheet.fps, t.sheet.drop_frame) = (after.fps, after.drop_frame);
-    t.sheet.start_tc = start;
     if let Some(r) = s.render {
         t.render = r;
         if r.is_entire() {
@@ -595,22 +582,34 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
     if t.clip_filter.is_all() && t.render == RenderRange::Filtered {
         t.render = RenderRange::InOut;
     }
-    if let Some(r) = vidcut_project::conform::Rates::new(before.fps, after.fps) {
-        t.sheet
-            .markers
-            .iter_mut()
-            .for_each(|k| vidcut_project::conform::marker(k, r));
-        let cues = t.subtitles.iter_mut().flat_map(|s| &mut s.cues);
-        cues.for_each(|c| vidcut_project::conform::cue(c, r));
-        vidcut_project::conform::marks(&mut t.sheet.marks, r);
-        if let Some(g) = t.grade.as_mut() {
-            g.renumber(&r);
-        }
-        if let Some(or) = t.offline_ref.as_mut() {
-            or.offset = vidcut_project::time::rescale(or.offset, before.fps, after.fps);
-        }
+    let out = vidcut_project::conform::retime(p, &[(id, after.fps, after.drop_frame)]);
+    let t = p.timelines.iter_mut().find(|t| t.id == id).expect("found");
+    if let Some(start) = start {
+        t.sheet.start_tc = start;
     }
-    Ok(())
+    if let (Some(off), Some(o)) = (s.offline_offset, t.offline_ref.as_mut()) {
+        o.offset = off;
+    }
+    kept_open(p)?;
+    Ok((after.fps != before.fps).then_some(out))
+}
+
+pub fn project_rate(p: &mut Project, fps: Rational) -> Result<Retimed> {
+    let out = vidcut_project::conform::project(p, fps);
+    kept_open(p)?;
+    Ok(out)
+}
+
+fn kept_open(p: &mut Project) -> Result<()> {
+    let host = p.open_id().map(SheetId::Timeline);
+    let lost = match (host, p.compound_path.first().map(|c| c.target)) {
+        (Some(host), Some(CompoundTarget::Clip { clip })) => p.tracks(&host).clip(clip).is_none(),
+        _ => false,
+    };
+    match lost {
+        true => super::compound::close_all(p),
+        false => Ok(()),
+    }
 }
 
 pub fn set_marks(

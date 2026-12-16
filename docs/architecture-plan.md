@@ -266,7 +266,7 @@ An export does steps 1 and 2 the same way, and then writes the picture to a file
 | 5 | The other ids are numbers | yes | done |
 | 6 | A track keeps one id for life | yes | done |
 | 7 | A clip's start is kept once | no | done |
-| 7b | The frame rate can change at any time | no | open |
+| 7b | The frame rate can change at any time | no | done |
 | 8 | Settings, helpers and system leave the data model | no | open |
 | | **Commands and editing** | | |
 | 9 | The engine reads and keeps commands without JSON | yes | open |
@@ -419,20 +419,20 @@ vidcut can already convert clips to another rate. It does so when clips are past
 
 This step changes what vidcut does, so it is a PR of its own. It is called 7b so that the other steps keep their numbers.
 
-- [ ] The frame rate and drop-frame of a project or a timeline can change at any time, also while a compound clip is open.
-- [ ] Everything on the timeline keeps its time, to the nearest frame of the new rate. This includes transitions, keyframes, markers, In/Out marks, subtitles, track automation, the timeline grade and the offline reference.
-- [ ] Clips that touch each other still touch. The playhead stays at the same time, also in timelines that are not open.
-- [ ] The start timecode keeps its label. A timeline that starts at 01:00:00:00 still does.
-- [ ] A new project rate converts every timeline that uses the project's settings. Timelines with their own settings, compound clips and multicam clips keep their rate.
-- [ ] A timeline that plays inside another one keeps its place and length there. How far its clip can be trimmed out is converted too.
-- [ ] Turning Use Project Settings on or off converts the timeline when the two rates differ.
-- [ ] Sync groups, the In/Out marks of the source tape and the ranges of jobs in the render queue are converted too. So are the marks, markers and left-out parts of stills and sound files.
-- [ ] Drop-frame changes only how the timecode is written. No clip moves.
-- [ ] A clip that is too short for one frame at the new rate goes. The answer and a notice in the window say how many went.
-- [ ] A change is one undo step, and undo brings back every frame as it was.
-- [ ] Adding a file to a project with a timeline still never changes the rate.
-- [ ] Paste, import, compound clips and this step use the same conversion.
-- [ ] The texts in the window that say when the rate is locked go. The spec tells the new behavior, and `docs/deviations.md` gets an entry.
+- [x] The frame rate and drop-frame of a project or a timeline can change at any time, also while a compound clip is open.
+- [x] Everything on the timeline keeps its time, to the nearest frame of the new rate. This includes transitions, keyframes, markers, In/Out marks, subtitles, track automation, the timeline grade and the offline reference.
+- [x] Clips that touch each other still touch. The playhead stays at the same time, also in timelines that are not open.
+- [x] The start timecode keeps its label. A timeline that starts at 01:00:00:00 still does.
+- [x] A new project rate converts every timeline that uses the project's settings. Timelines with their own settings, compound clips and multicam clips keep their rate.
+- [x] A timeline that plays inside another one keeps its place and length there. How far its clip can be trimmed out is converted too.
+- [x] Turning Use Project Settings on or off converts the timeline when the two rates differ.
+- [x] Sync groups, the In/Out marks of the source tape and the ranges of jobs in the render queue are converted too. So are the marks, markers and left-out parts of stills and sound files.
+- [x] Drop-frame changes only how the timecode is written. No clip moves.
+- [x] A clip that is too short for one frame at the new rate goes. The answer and a notice in the window say how many went.
+- [x] A change is one undo step, and undo brings back every frame as it was.
+- [x] Adding a file to a project with a timeline still never changes the rate.
+- [x] Paste, import, compound clips and this step use the same conversion.
+- [x] The texts in the window that say when the rate is locked go. The spec tells the new behavior, and `docs/gotchas.md` tells Resolve's lock.
 
 Checked by:
 

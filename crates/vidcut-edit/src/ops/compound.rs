@@ -745,9 +745,7 @@ fn spread(
     let cid = block.compound().expect("a compound clip");
     let mut k = p.played(cid).expect("compound exists").owned(p);
     if let Some(r) = vidcut_project::conform::Rates::new(k.sheet.fps, p.fps()) {
-        for ti in 0..k.sheet.tracks.len() {
-            vidcut_project::conform::track(p, k.sheet.tracks.track_mut(ti), r);
-        }
+        vidcut_project::conform::content(p, &mut k.sheet.tracks, r);
     }
     let mut links = linked::Relink::new(p, sheet_id);
     let mut made = Vec::new();

@@ -434,6 +434,15 @@ step "a clip's start is kept once"
 # Only the track's list of placed clips keeps a clip's start.
 no_field "clip starts kept twice" crates/vidcut-project/src/model/clip.rs Clip start
 
+step "the frame rate can change at any time"
+# A timeline or a clip does not lock the frame rate of the project or of a timeline.
+rate_lock_err=$(LC_ALL=C xargs grep -nE 'require_no_timelines|change only while it has no clips' < "$tmp_check/rs_files" || true)
+if [[ -n "$rate_lock_err" ]]; then
+  echo "code that locks the frame rate:" >&2
+  printf '%s\n' "$rate_lock_err" | sed 's/^/  /' >&2
+  exit 1
+fi
+
 step "thread spawn and vidcut- naming"
 thread_err=$(
   LC_ALL=C xargs awk '

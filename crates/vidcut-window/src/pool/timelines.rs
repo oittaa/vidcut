@@ -69,11 +69,6 @@ impl TimelinesUi {
     }
 }
 
-fn has_clips(p: &Project, id: TimelineId) -> bool {
-    p.timeline_contents()
-        .any(|(t, s)| t.id == id && s.tracks.has_clips())
-}
-
 fn length_frames(p: &Project, id: TimelineId) -> i64 {
     p.timeline_contents()
         .find(|(t, _)| t.id == id)
@@ -519,7 +514,7 @@ impl Workspace {
             }
             ui.checkbox(&mut n.use_project, "Use Project Settings");
             ui.add_enabled_ui(!n.use_project, |ui| {
-                n.format.edit(ui, None);
+                n.format.edit(ui);
                 n.format.edit_scaling(ui);
                 n.format.edit_colors(ui);
             });
@@ -560,7 +555,6 @@ impl Workspace {
         let Some(name) = name_of(p, e.id) else {
             return;
         };
-        let locked = has_clips(p, e.id);
         let (mut open, mut apply, mut cancel) = (true, None, false);
         dialog::window(ctx, "Timeline Settings", &mut open, |ui| {
             ui.label(RichText::new(&name).strong());
@@ -574,8 +568,7 @@ impl Workspace {
                 e.format = Format::of_timeline(p, sheet_id, project, None).with_start_of(&e.format);
             }
             ui.add_enabled_ui(!e.use_project, |ui| {
-                e.format
-                    .edit(ui, locked.then_some("only while the timeline is empty"));
+                e.format.edit(ui);
                 e.format.edit_scaling(ui);
                 e.format.edit_colors(ui);
             });

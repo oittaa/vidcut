@@ -714,9 +714,7 @@ vidcut_project::patch_struct! {
         offline_offset_locked: Option<bool>,
     }
 
-    /// Settings of a timeline. The frame rate and drop-frame change only while
-    /// the timeline has no clips. The size and the color space change at any
-    /// time.
+    /// Settings of a timeline. Each changes at any time.
     #[derive(Copy)]
     pub struct TimelineFormat {
         fps: Rational,
@@ -776,7 +774,7 @@ vidcut_project::patch_struct! {
         /// recording writes. An empty list writes none.
         automation_enables: Vec<vidcut_project::automation::Param>,
         /// Count record timecode drop-frame: at 29.97, 59.94 and 119.88 (decision D47).
-        /// It changes only while the project has no timelines.
+        /// It changes only how timecode is written: no clip moves.
         drop_frame: bool,
         /// Play fresh proxies in the preview. Export still reads the originals.
         use_proxies: bool,

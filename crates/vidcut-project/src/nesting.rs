@@ -106,10 +106,10 @@ pub fn frames(p: &Project, t: &Timeline) -> i64 {
     length_of(t, reached(p).get(&t.id))
 }
 
-pub fn lengths(p: &Project) -> HashMap<TimelineId, i64> {
+pub fn lengths(p: &Project) -> HashMap<TimelineId, (i64, Rational)> {
     let reach = reached(p);
     (p.timelines.iter())
-        .map(|t| (t.id, length_of(t, reach.get(&t.id))))
+        .map(|t| (t.id, (length_of(t, reach.get(&t.id)), t.sheet.fps)))
         .collect()
 }
 

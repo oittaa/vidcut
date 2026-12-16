@@ -13,6 +13,7 @@ use vidcut_project::model::{Media, MediaId, TimelineSpace};
 use vidcut_project::model::{SheetId, SheetKey};
 use vidcut_project::sources::Sources;
 use vidcut_project::threads::Work;
+use vidcut_project::time::rescale;
 use vidcut_project::{Error, Project, Result, dirs, disk_cache, fingerprint};
 
 use super::helpers::*;
@@ -168,6 +169,7 @@ impl Live {
         let prev_project = self.project_snap.as_ref().map(|s| s.project.clone());
         let was = self.project_snap.as_ref().filter(|s| s.path == path);
         let prev_colors = was.map(|s| s.colors);
+        let before = was.map(|s| s.project.clone());
         let colors = self.colors_of(sheet_id, &project, prev_colors);
         self.history_preview = None;
         self.preview_wanted = None;
@@ -226,7 +228,11 @@ impl Live {
         if !same_media || !same_settings {
             self.check_media();
         }
+        let at = self.player.position(TIMELINE);
         self.schedule_timeline();
+        if let Some(before) = before {
+            self.retimed_playheads(&before, p, at);
+        }
         self.switch_playhead();
         if fonts_changed
             || source_needs_refresh(
@@ -295,6 +301,29 @@ impl Live {
             snap.colors = colors;
             self.schedule_preview();
             self.refresh_source();
+        }
+    }
+
+    fn retimed_playheads(&mut self, was: &Project, now: &Project, at: i64) {
+        let rate = |p: &Project, key: &SheetKey| {
+            let id = key.timeline.filter(|_| key.path.is_empty())?;
+            Some(p.find_timeline(id)?.sheet.fps)
+        };
+        let held: Vec<(SheetKey, i64)> = (self.playheads.iter())
+            .map(|(key, &at)| (key.clone(), at))
+            .collect();
+        let moved = |key: &SheetKey| match (rate(was, key), rate(now, key)) {
+            (Some(a), Some(b)) => (a != b).then_some((a, b)),
+            _ => None,
+        };
+        if held.iter().any(|(key, _)| moved(key).is_some()) {
+            for (key, at) in held {
+                let at = moved(&key).map_or(at, |(a, b)| rescale(at, a, b));
+                self.playheads.insert(key, at);
+            }
+        }
+        if was.sheet_key() == now.sheet_key() && was.fps() != now.fps() {
+            self.seek(TIMELINE, rescale(at, was.fps(), now.fps()), false);
         }
     }
 

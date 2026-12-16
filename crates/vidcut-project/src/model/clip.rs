@@ -1442,6 +1442,12 @@ impl Clip {
         std::borrow::Cow::Owned(n)
     }
 
+    pub fn heard_frames(&self) -> Option<(i64, i64)> {
+        let (s, e) = self.heard().sound_span()?;
+        let (s, e) = (s - self.phase, e - self.phase);
+        Some(((s + 1e-6).floor() as i64, (e - 1e-6).ceil() as i64))
+    }
+
     pub fn sound_span(&self) -> Option<(f64, f64)> {
         self.audio.as_ref()?;
         let b = self.duration;
@@ -1453,7 +1459,7 @@ impl Clip {
             return Some((x.min(y), x.max(y)));
         }
         let pace = self.pace();
-        let base = self.source_in as f64;
+        let base = self.source_in as f64 + self.phase;
         let mut span: Option<(f64, f64)> = None;
         for (k, y) in self.runs_from(0, b) {
             if pace.speed_at(k) == 0.0 {

@@ -100,12 +100,29 @@
     - Delete Timeline asks first. When the open timeline goes, the timeline made before it opens, else the one after it. A project can have no timeline.
   - An edit into a project with no timeline makes a timeline (p. 678). vidcut gives it the New Timeline defaults: the next free name, and 1 video track and 1 audio track.
     - Each command of a batch (`apply`) follows this rule as it does alone.
-  - A timeline in the project locks the frame rate and drop-frame of the project. Media in the pool do not lock them.
-    - The first video of a project with a timeline sets only the picture size (D37).
-    - The manual says that media lock the frame rate (pp. 141, 364). They do not.
-    - With no timeline, they change again.
-  - A timeline with its own settings changes its frame rate and drop-frame only while it has no clips. Its start timecode keeps its label.
-    - Its markers, subtitles, In/Out marks and the keyframes of its timeline grade keep their time.
+  - The frame rate and drop-frame setting of the project and of each timeline can change at any time, also with a compound clip open. Resolve locks them ([gotchas](../gotchas.md#resolves-edits)).
+    - Media in the pool never change them. The first video of a project with a timeline sets only the picture size (D37).
+    - A clip of a file at another frame rate shows each timeline frame that starts inside its source. So at a higher frame rate, a clip of a whole file ends with the file's last frame.
+    - A new project frame rate converts each timeline that uses the project settings. A timeline with its own settings, a compound clip and a multicam clip keep their frame rate. Turning Use Project Settings on or off converts a timeline when the two frame rates differ.
+    - In a converted timeline, everything keeps its time, rounded to the nearest frame of the new rate. Clips that touch still touch, with the exceptions below.
+      - This covers clips and their sources, transitions, keyframes, markers, In/Out marks, subtitles, track automation, the timeline grade and the offline reference.
+      - Sync groups, the In/Out marks of the source tape and the ranges of render jobs keep their time too.
+      - So do the marks, markers and left-out parts of stills and sound files.
+      - What a clip shows moves with its rounded start, by less than half a frame. So its first frame stays the frame of its In. Sound linked to a picture moves with that picture instead. So linked picture and sound stay lined up, also in J and L cuts.
+      - A clip of a sound file keeps the exact start of its sound, also inside a frame. So sound recorded apart stays lined up with its picture when the two are linked or start on the same frame.
+    - A clip shorter than one frame at the new rate is removed. The command's answer and a message in the window say how many clips and transitions were removed.
+    - In and Out marks stay at least one frame apart. Subtitle word times stay inside their subtitle.
+    - A take that is not in use moves back inside its source. A take with no frame left is removed.
+    - A clip gets shorter at an end where its source has no frame at the new rate. The cut moves with it: the clip on the other side gets longer when its source has frames there.
+    - When no shorter clip fits its source, as with a freeze frame, its source moves back inside its media instead.
+    - A change can leave a one-frame gap between two clips with no spare frames at their cut, since each keeps its In frame. Whole files at another frame rate than the project often have none.
+    - A clip that plays a timeline or compound clip to its end can get one frame shorter, since that timeline's own end was rounded too. The clip after it gets longer to meet it when it has a spare frame. Otherwise a one-frame gap stays.
+    - A dissolve that lacks spare media at the new rate gets shorter on that side.
+    - Revert This Step refuses a step made before a frame rate change. It also refuses a frame rate change that later steps came after.
+    - A timeline used inside another timeline keeps its place and length there.
+    - The start timecode stays the same. The playhead stays at the same time, also in timelines that are not open.
+    - Changing only drop-frame changes how timecode is written. No clip moves.
+    - One undo brings back the timeline exactly as it was.
   - A compound clip made in a timeline at another rate is converted by time where it goes. Pasted clips are too.
   - File > Import > Timeline makes a new timeline, named after the file, in the open bin, and opens it. A name that a timeline has is refused.
     - The Import window has the timeline's name. vidcut also offers Append, Replace, As a Compound Clip and Media Only.
@@ -515,7 +532,8 @@
     - vidcut: a video with a side over 32768 gives a size of its own shape, with a long side of 32768.
     - Both are vidcut's own choice. The manual says nothing about the size of the first clip, and Resolve is not measured for it.
   - The size can change at any time.
-  - The rate can change only with no clips on the timeline and no compound clips in the pool.
+  - The rate can change at any time too.
+  - A file at another frame rate than the timeline, and a sound file, has each timeline frame that starts inside it. The sound is silent after the file ends.
 - **D38. Stills** (§3; pp. 114, 1194).
   - The manual gives two standard still durations: 5 s (p. 114) and 10 s (p. 1194).
   - vidcut takes 5 s by default. Preferences > Editing > Standard Still Duration sets it, in seconds or frames (p. 114).
