@@ -615,7 +615,7 @@ pub(super) fn try_edit(
                 let (mut made, mut warnings, mut played) = (Vec::new(), Vec::new(), Vec::new());
                 let mut joined = Joined::kept(p);
                 for &id in &ids {
-                    if let Some(k) = p.clip(sheet_id, id).and_then(|c| p.clip_played(c)) {
+                    if let Some(k) = p.clip(sheet_id, id).and_then(|c| p.clip_played(c.clip)) {
                         played.extend(p.compound_files(k));
                     }
                     made.extend(decompose(

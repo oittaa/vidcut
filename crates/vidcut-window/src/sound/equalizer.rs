@@ -289,7 +289,7 @@ impl Workspace {
     ) {
         let stored_of = |&id: &ClipId| {
             p.clip(sheet_id, id)
-                .and_then(|c| c.audio.as_ref())
+                .and_then(|c| c.clip.audio.as_ref())
                 .and_then(|a| a.equalizer.clone())
                 .unwrap_or_else(equalizer::usual)
         };

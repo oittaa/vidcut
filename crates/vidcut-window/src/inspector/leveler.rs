@@ -50,7 +50,7 @@ fn reset_targets(p: &Project, sheet_id: &SheetId, clips: &[ClipId]) -> Vec<ClipI
         .copied()
         .filter(|&id| {
             p.clip(sheet_id, id)
-                .and_then(|c| c.audio.as_ref())
+                .and_then(|c| c.clip.audio.as_ref())
                 .is_some_and(|a| a.dialogue_leveler.is_some())
         })
         .collect()
@@ -136,7 +136,7 @@ impl Workspace {
         let shown = clips
             .first()
             .and_then(|&id| p.clip(sheet_id, id))
-            .and_then(|c| c.audio.as_ref())
+            .and_then(|c| c.clip.audio.as_ref())
             .and_then(|a| a.dialogue_leveler)
             .filter(|l| l.on);
         let reset_ids = reset_targets(p, sheet_id, clips);
@@ -176,7 +176,7 @@ impl Workspace {
 mod tests {
     use super::*;
     use vidcut_project::leveler::switched_on;
-    use vidcut_project::model::{Clip, ClipAudio, Settings, Track, TrackKind};
+    use vidcut_project::model::{ClipAudio, Settings, Track, TrackKind};
 
     #[test]
     fn reset_targets_selects_only_clips_with_stored_dialogue_leveler() {
@@ -184,7 +184,7 @@ mod tests {
         let id = p.tracks_mut(&p.open_sheet()).new_id();
         let mut a1 = Track::new(id, TrackKind::Audio);
         let make = |id: &str, l: Option<DialogueLeveler>| {
-            let mut c: Clip = serde_json::from_value(json!({
+            let mut c: vidcut_project::model::Timed = serde_json::from_value(json!({
                 "id": id, "media": "m1", "start": 0, "duration": 30,
                 "source_in": 0, "video": false, "enabled": true
             }))

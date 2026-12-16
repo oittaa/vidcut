@@ -12,14 +12,14 @@ fn flags_attribute_picked_pasted_and_removed() {
     let c1 = f.append("m1", 0, 60);
     let c2 = f.append("m2", 0, 60);
     let p = f.editor.project();
-    let before = picked_at_open(p, &[p.clip(&p.open_sheet(), c1).unwrap().clone()]);
+    let before = picked_at_open(p, &[p.clip(&p.open_sheet(), c1).unwrap().cloned()]);
     assert!(!before.contains(&ClipAttribute::Flags));
 
     f.ok(json!({ "method": "media.flags.add", "params": { "media": ["m1"], "color": "blue" } }));
     f.ok(json!({ "method": "media.flags.add", "params": { "media": ["m1"], "color": "red" } }));
     f.ok(json!({ "method": "media.flags.add", "params": { "media": ["m2"], "color": "green" } }));
     let p = f.editor.project();
-    let after = picked_at_open(p, &[p.clip(&p.open_sheet(), c1).unwrap().clone()]);
+    let after = picked_at_open(p, &[p.clip(&p.open_sheet(), c1).unwrap().cloned()]);
     assert!(after.contains(&ClipAttribute::Flags));
 
     f.ok(json!({
@@ -319,6 +319,7 @@ fn paste_with_key_timing_none_bakes_static_values_without_keyframes() {
         .unwrap()
         .clips
         .at(1)
+        .clip
         .audio
         .as_ref()
         .unwrap();
@@ -384,6 +385,7 @@ fn paste_none_bakes_split_clip_comp_at_source_in_and_unshares_grade() {
     let gb = p
         .clip(&p.open_sheet(), b)
         .unwrap()
+        .clip
         .picture
         .as_ref()
         .unwrap();
@@ -450,6 +452,7 @@ fn global_register_fits_layers_and_clears_matte_and_shared_in_smaller_project() 
     let grade = p2
         .clip(&p2.open_sheet(), c2)
         .unwrap()
+        .clip
         .picture
         .as_ref()
         .unwrap()
@@ -566,6 +569,7 @@ fn capture_and_paste_retimed_clip_composition_preserves_opening_and_keyframes() 
     let comp = p_keep
         .clip(&p_keep.open_sheet(), b)
         .unwrap()
+        .clip
         .picture
         .as_ref()
         .unwrap()
@@ -592,6 +596,7 @@ fn capture_and_paste_retimed_clip_composition_preserves_opening_and_keyframes() 
     let nn = p_none
         .clip(&p_none.open_sheet(), b)
         .unwrap()
+        .clip
         .picture
         .as_ref()
         .unwrap()

@@ -17,8 +17,8 @@ use vidcut_project::model::{
     AdaptiveMode, ApplyMode, Blur, BlurClipping, BlurFilter, Clip, ClipId, Composition, EffectKind,
     EffectValue, FillMethod, FilterMethod, FindModel, JoinStyle, MappingType, Mask, MaskChannel,
     Merge, MergeEdges, MergeOperator, Node, PaintMode, PathCenter, Pattern, PatternChannel,
-    PatternKind, PivotType, ReferenceTime, ShadingElement, Subject, TextLayout, TextModifier, Tool,
-    Tracker, TrackerMerge, TrackerOperation, WindowMethod,
+    PatternKind, PivotType, ReferenceTime, ShadingElement, Subject, TextLayout, TextModifier,
+    Timed, Tool, Tracker, TrackerMerge, TrackerOperation, WindowMethod,
 };
 
 use super::controls::{
@@ -804,7 +804,7 @@ impl Workspace {
         };
         let clip = self
             .effects_clip()
-            .and_then(|id| p.clip(sheet_id, id).cloned());
+            .and_then(|id| p.clip(sheet_id, id).map(Timed::cloned));
         let Some(clip) = clip else {
             ui.label(dim("No clip at the playhead"));
             return;
@@ -902,7 +902,7 @@ impl Workspace {
                             self.tracker_section(
                                 sheet_id,
                                 ui,
-                                (&clip, &comp),
+                                (clip.view(), &comp),
                                 node,
                                 (slot, &mut acts),
                             );
@@ -932,7 +932,7 @@ impl Workspace {
         &mut self,
         sheet_id: &SheetId,
         ui: &mut egui::Ui,
-        (clip, comp): (&Clip, &Composition),
+        (clip, comp): (Timed<&Clip>, &Composition),
         node: &Node,
         (slot, acts): (usize, &mut Vec<Act>),
     ) {
@@ -944,7 +944,7 @@ impl Workspace {
         };
         let frames = vidcut_project::composition::Frames::of(&p, clip);
         let at = self.page_at(sheet_id);
-        let moving = lookup::motion::takes(clip);
+        let moving = lookup::motion::takes(&clip);
         let running = self.tracks_running();
         let on: Vec<usize> = (0..t.patterns.len())
             .filter(|&k| t.patterns[k].enabled)
@@ -1274,9 +1274,9 @@ impl Workspace {
                     find.subject = Some(to).filter(|s| *s != Subject::default());
                 }
                 if ui.button("Find").clicked() {
-                    asked = Some(find_request(clip, node, subject));
+                    asked = Some(find_request(&clip, node, subject));
                 }
-                let blur = page_blur(clip, comp, node);
+                let blur = page_blur(&clip, comp, node);
                 let button = egui::Button::new("Blur");
                 if ui.add_enabled(blur.is_some(), button).clicked() {
                     sends.extend(blur);

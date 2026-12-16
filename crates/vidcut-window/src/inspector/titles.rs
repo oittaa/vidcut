@@ -7,7 +7,7 @@ use vidcut_project::keyframes::{PictureValue, ease_of, eases};
 use vidcut_project::looks::{LookKind, Styled, TitleLook};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
-    Clip, ClipId, Ease, EffectValue, KeyParam, Keyframe, LowerThirdLine, Title, TitleAlign,
+    Clip, ClipId, Ease, EffectValue, KeyParam, Keyframe, LowerThirdLine, Timed, Title, TitleAlign,
     TitleAnchor, TitleCase, TitleKind, TitleLine, TitlePart,
 };
 
@@ -270,22 +270,22 @@ fn unstyled(text: &str, (a, b): (usize, usize)) -> String {
     format!("{}{middle}{}", &text[..a], &text[b..])
 }
 
-fn sampled_at(c: &Clip, t: &Title, at: i64) -> Title {
+fn sampled_at(c: Timed<&Clip>, t: &Title, at: i64) -> Title {
     t.sampled(c.content_at(at) as f64)
 }
 
-fn key_times(c: &Clip, keys: &[Keyframe]) -> Vec<i64> {
+fn key_times(c: Timed<&Clip>, keys: &[Keyframe]) -> Vec<i64> {
     keys.iter()
         .map(|k| c.key_time(k.frame).round() as i64)
         .collect()
 }
 
-fn key_at(c: &Clip, keys: &[Keyframe], at: i64) -> Option<usize> {
+fn key_at(c: Timed<&Clip>, keys: &[Keyframe], at: i64) -> Option<usize> {
     keys.iter()
         .position(|k| c.key_time(k.frame).round() as i64 == at)
 }
 
-fn key_eases(c: &Clip, t: &Title, v: PictureValue, at: i64) -> (Vec<Ease>, Option<Ease>) {
+fn key_eases(c: Timed<&Clip>, t: &Title, v: PictureValue, at: i64) -> (Vec<Ease>, Option<Ease>) {
     let keys = t.keys_of(v);
     let path = v == PictureValue::Position;
     match key_at(c, keys, at).filter(|_| !(path && t.moves())) {
@@ -295,7 +295,7 @@ fn key_eases(c: &Clip, t: &Title, v: PictureValue, at: i64) -> (Vec<Ease>, Optio
     }
 }
 
-fn style_eases(c: &Clip, keys: &[Keyframe], at: i64) -> (Vec<Ease>, Option<Ease>) {
+fn style_eases(c: Timed<&Clip>, keys: &[Keyframe], at: i64) -> (Vec<Ease>, Option<Ease>) {
     key_at(c, keys, at).map_or((Vec::new(), None), |i| (eases(keys, i), ease_of(keys, i)))
 }
 
@@ -507,7 +507,7 @@ impl Workspace {
 
     fn title_key(
         &mut self,
-        c: &Clip,
+        c: Timed<&Clip>,
         t: &Title,
         (v, line): (PictureValue, Option<LowerThirdLine>),
         click: KeyClick,
@@ -531,7 +531,14 @@ impl Workspace {
         self.key_click(times, body, click, at);
     }
 
-    fn title_style_key(&mut self, c: &Clip, t: &Title, v: EffectValue, click: KeyClick, at: i64) {
+    fn title_style_key(
+        &mut self,
+        c: Timed<&Clip>,
+        t: &Title,
+        v: EffectValue,
+        click: KeyClick,
+        at: i64,
+    ) {
         let Some(param) = KeyParam::of_style(v) else {
             return;
         };
@@ -544,7 +551,7 @@ impl Workspace {
 
     fn title_group_key(
         &mut self,
-        c: &Clip,
+        c: Timed<&Clip>,
         t: &Title,
         (vs, line): (&[PictureValue], Option<LowerThirdLine>),
         click: KeyClick,
@@ -564,12 +571,12 @@ impl Workspace {
                 Some((param, key_times(c, view.keys_of(*v))))
             })
             .collect();
-        self.group_click(c, items, click, at);
+        self.group_click(&c, items, click, at);
     }
 
     fn title_style_group(
         &mut self,
-        c: &Clip,
+        c: Timed<&Clip>,
         t: &Title,
         vs: &[EffectValue],
         click: KeyClick,
@@ -579,7 +586,7 @@ impl Workspace {
             .iter()
             .filter_map(|v| Some((KeyParam::of_style(*v)?, key_times(c, Keyed::keys_of(t, *v)))))
             .collect();
-        self.group_click(c, items, click, at);
+        self.group_click(&c, items, click, at);
     }
 
     fn group_click(
@@ -799,7 +806,7 @@ impl Workspace {
         };
         let found = p.find_clip(sheet_id, d.clip).and_then(|(t, c)| {
             let clip = p.tracks(sheet_id).at(t).clips.at(c);
-            Some((p.tracks(sheet_id).at(t), clip, clip.title()?))
+            Some((p.tracks(sheet_id).at(t), clip, clip.clip.title()?))
         });
         let position = self.snap.timeline.position;
         if !d.dirty {

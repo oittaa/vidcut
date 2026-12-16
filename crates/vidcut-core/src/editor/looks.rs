@@ -8,7 +8,7 @@ use vidcut_edit::ops::{self};
 use vidcut_plan::render::RenderPlan;
 use vidcut_project::analysis::Look;
 use vidcut_project::error::{Error, Result};
-use vidcut_project::model::{Clip, ClipId, Media, Project, Subject};
+use vidcut_project::model::{Clip, ClipId, Media, Project, Subject, Timed};
 use vidcut_project::time::TimeSpec;
 
 use super::edit::{Pass, powergrades_for, run};
@@ -27,7 +27,7 @@ pub type Models = (
 
 pub fn models_used(p: &Project, sheet_id: &SheetId) -> Models {
     let clips: Vec<ClipId> = p.tracks(sheet_id).every_clip().map(|c| c.id).collect();
-    let media = p.files_played(p.tracks(sheet_id).every_clip());
+    let media = p.files_played(p.tracks(sheet_id).every_clip().map(|c| c.clip));
     let mut retimes = ops::ai_retimes(p, sheet_id, &clips);
     for r in ops::smooth_retimes(p, sheet_id) {
         if !retimes.contains(&r) {
@@ -87,14 +87,14 @@ pub(super) fn close_up_at(
     }
 }
 
-pub(super) fn close_up_look(p: &Project, clip: &Clip) -> Option<(Media, Look, [f64; 4])> {
-    let media = p.clip_media(clip)?.clone();
+pub(super) fn close_up_look(p: &Project, clip: Timed<&Clip>) -> Option<(Media, Look, [f64; 4])> {
+    let media = p.clip_media(&clip)?.clone();
     let v = media.info.video.as_ref()?;
     let sar = (v.sar[0], v.sar[1]);
     let frame = (p.width(), p.height());
     let fit =
         vidcut_project::place::mapped(p.scaling(), (v.width, v.height), sar, v.rotation, frame);
-    let clock = vidcut_project::pace::FileClock::of(p, clip);
+    let clock = vidcut_project::pace::FileClock::of(p, &clip);
     let first = clock.file(clip.source_at(clip.start));
     let look = subject_look(&media, clock.rate(p.fps().as_f64()), (first, first + 1));
     Some((media, look, fit))
@@ -103,7 +103,7 @@ pub(super) fn close_up_look(p: &Project, clip: &Clip) -> Option<(Media, Look, [f
 pub(super) fn close_up_framing(
     env: &dyn Env,
     p: &Project,
-    clip: &Clip,
+    clip: Timed<&Clip>,
     zoom: f64,
     download: bool,
 ) -> Result<ops::close_up::Framing> {
@@ -127,7 +127,7 @@ pub fn close_up_looks(
     };
     let at = close_up_at(p, sheet_id, at.as_ref(), playhead).ok();
     let clip = at.and_then(|at| ops::close_up::target(p, sheet_id, at).ok().flatten());
-    let look = clip.and_then(|c| close_up_look(p, &c));
+    let look = clip.and_then(|c| close_up_look(p, c.view()));
     look.map(|(media, look, _)| (media, Subject::Face, look, *download))
         .into_iter()
         .collect()
@@ -155,7 +155,10 @@ pub(super) fn track_start(
         Error::usage("motion.track needs `frame` (--frame): there is no playhead")
     })?;
     let start = ops::motion::start(p, sheet_id, id, (tracker, k), (frame, length))?;
-    let media = p.clip(sheet_id, id).and_then(|c| p.clip_media(c)).cloned();
+    let media = p
+        .clip(sheet_id, id)
+        .and_then(|c| p.clip_media(c.clip))
+        .cloned();
     let media = media.ok_or_else(|| Error::not_found(format!("{id} has no media")))?;
     let plan = vidcut_plan::render::node_input(p, sheet_id, id, tracker)?;
     let (lo, hi) = start.reach.unwrap_or(start.frames);
@@ -470,9 +473,9 @@ pub(super) fn find_plan(
     finder_checked(model, subject, values.size)?;
     ops::motion::findable(p, sheet_id, id, node, subject, *replace)?;
     let c = p.clip(sheet_id, id);
-    let media = c.and_then(|c| Some((p.clip_media(c).cloned()?, c)));
+    let media = c.and_then(|c| Some((p.clip_media(&c).cloned()?, c)));
     let (media, c) = media.ok_or_else(|| Error::not_found(format!("{id} has no media")))?;
-    let (frames, rate) = ops::motion::file_frames(p, c);
+    let (frames, rate) = ops::motion::file_frames(p, &c);
     let look = Look {
         side: values.size,
         model,
@@ -793,7 +796,7 @@ pub(super) fn window_run(
         )));
     }
     let plan = ungraded_plan(p, sheet_id, *id, (t0, t1))?;
-    let media = p.clip_media(c).cloned().into_iter().collect();
+    let media = p.clip_media(&c).cloned().into_iter().collect();
     let look = vidcut_project::analysis::WindowLook {
         at: t - t0,
         frames: (0, t1 - t0),
@@ -952,7 +955,7 @@ pub(super) fn reframe_rules(request: &Request) -> Result<vidcut_plan::reframe::R
 
 pub(super) fn reframe_frames(
     p: &Project,
-    c: &Clip,
+    c: Timed<&Clip>,
 ) -> (Vec<i64>, Vec<vidcut_plan::reframe::Frame>) {
     let f = vidcut_project::composition::Frames::of(p, c);
     let (fps, pace) = (p.fps().as_f64(), c.pace());
@@ -1011,7 +1014,7 @@ pub(super) fn reframe_shape(p: &Project, c: &Clip, media: &Media) -> vidcut_plan
 pub(super) fn reframe_reference(
     p: &Project,
     sheet_id: &SheetId,
-    c: &Clip,
+    c: Timed<&Clip>,
     (shape, frames): (&vidcut_plan::reframe::Shape, &[vidcut_plan::reframe::Frame]),
     area: &vidcut_project::speech::ReframeBox,
     at: i64,
@@ -1109,7 +1112,7 @@ pub(super) fn reframe_plans(
             .clip(sheet_id, id)
             .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
         let (files, frames) = reframe_frames(p, c);
-        let shape = reframe_shape(p, c, &media);
+        let shape = reframe_shape(p, &c, &media);
         let follows = match reference {
             Some(area) => {
                 let at = match at {
@@ -1119,7 +1122,7 @@ pub(super) fn reframe_plans(
                 reframe_reference(p, sheet_id, c, (&shape, &frames), area, at)?
             }
             None => {
-                let (span, rate) = ops::motion::file_frames(p, c);
+                let (span, rate) = ops::motion::file_frames(p, &c);
                 let look = Look {
                     side: *size,
                     model: *model,

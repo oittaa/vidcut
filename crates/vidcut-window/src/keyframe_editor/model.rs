@@ -14,7 +14,7 @@ use vidcut_project::keyframes::{ease_of, eases};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     Clip, Ease, EffectValue, Handle, KeyHolder, KeyOwner, KeyParam, KeyRepeat, KeyStep, Keyframe,
-    Media, Picture, Project, Speed, TextStroke, Title, TitleShadow,
+    Media, Picture, Project, Speed, TextStroke, Timed, Title, TitleShadow,
 };
 
 use super::tray::Tray;
@@ -356,26 +356,26 @@ pub(super) fn speed_keys(c: &Clip) -> Vec<Keyframe> {
     c.speed.as_ref().map(Speed::keyframes).unwrap_or_default()
 }
 
-pub(super) fn speed_key_upto(c: &Clip, play: i64) -> Option<i64> {
+pub(super) fn speed_key_upto(c: Timed<&Clip>, play: i64) -> Option<i64> {
     let u = c.content_at(play);
-    speed_keys(c)
+    speed_keys(&c)
         .into_iter()
         .map(|k| k.frame)
         .filter(|&f| f <= u)
         .max()
 }
 
-pub(super) fn speed_key_at(c: &Clip, play: i64) -> bool {
+pub(super) fn speed_key_at(c: Timed<&Clip>, play: i64) -> bool {
     let u = c.content_at(play);
-    speed_keys(c).iter().any(|k| k.frame == u)
+    speed_keys(&c).iter().any(|k| k.frame == u)
 }
 
 pub(super) fn speed_key_count(c: &Clip) -> usize {
     speed_keys(c).len()
 }
 
-pub(crate) fn add_speed_key_why(clips: &[&Clip], play: i64) -> Option<&'static str> {
-    let under: Vec<&&Clip> = clips
+pub(crate) fn add_speed_key_why(clips: &[Timed<&Clip>], play: i64) -> Option<&'static str> {
+    let under: Vec<&Timed<&Clip>> = clips
         .iter()
         .filter(|c| (c.start..c.end()).contains(&play))
         .collect();
@@ -387,15 +387,15 @@ pub(crate) fn add_speed_key_why(clips: &[&Clip], play: i64) -> Option<&'static s
     }
     if under
         .iter()
-        .all(|c| c.start == play || speed_key_at(c, play))
+        .all(|c| c.start == play || speed_key_at(**c, play))
     {
         return Some("Already a speed keyframe here. Move the playhead.");
     }
     None
 }
 
-pub(super) fn adds_speed_key(p: Option<&Project>, c: &Clip, play: i64) -> bool {
-    takes_speed(p, c) && c.start < play && play < c.end() && !speed_key_at(c, play)
+pub(super) fn adds_speed_key(p: Option<&Project>, c: Timed<&Clip>, play: i64) -> bool {
+    takes_speed(p, &c) && c.start < play && play < c.end() && !speed_key_at(c, play)
 }
 
 pub(super) fn fixed(param: KeyParam) -> bool {
@@ -430,8 +430,8 @@ enum Place {
 }
 
 #[cfg(test)]
-impl From<Clip> for Holder {
-    fn from(clip: Clip) -> Self {
+impl From<Timed> for Holder {
+    fn from(clip: Timed) -> Self {
         let id = KeyHolder::Clip(clip.id);
         let mut p = Project::new(Default::default());
         let sheet_id = &p.open_sheet();
@@ -545,7 +545,7 @@ impl Holder {
 
     pub(super) fn name(&self, p: &Project) -> String {
         match self.owner() {
-            KeyOwner::Clip(c) => p.clip_name(c).unwrap_or_default(),
+            KeyOwner::Clip(c) => p.clip_name(&c).unwrap_or_default(),
             KeyOwner::Cue(q) => vidcut_project::cue_text::plain(&q.text).replace('\n', " "),
         }
     }

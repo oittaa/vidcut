@@ -3,7 +3,7 @@ use eframe::egui::{
     StrokeKind, pos2, vec2,
 };
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{Clip, ClipId, Project};
+use vidcut_project::model::{Clip, ClipId, Project, Timed};
 
 use crate::bridge;
 use crate::bridge::{TileKey, Tiled};
@@ -34,8 +34,8 @@ pub(super) struct TrimAnchor {
 }
 
 impl TrimAnchor {
-    fn of(track: TrackRef, out: Option<&Clip>, inc: Option<&Clip>) -> Self {
-        let held = |c: Option<&Clip>| c.map(|c| (c.id, c.duration));
+    fn of(track: TrackRef, out: Option<Timed<&Clip>>, inc: Option<Timed<&Clip>>) -> Self {
+        let held = |c: Option<Timed<&Clip>>| c.map(|c| (c.id, c.duration));
         Self {
             track,
             out: held(out),
@@ -43,15 +43,15 @@ impl TrimAnchor {
         }
     }
 
-    fn holds(&self, track: TrackRef, out: Option<&Clip>, inc: Option<&Clip>) -> bool {
+    fn holds(&self, track: TrackRef, out: Option<Timed<&Clip>>, inc: Option<Timed<&Clip>>) -> bool {
         let id = |h: Option<(ClipId, i64)>| h.map(|(id, _)| id);
         self.track == track
             && id(self.out) == out.map(|c| c.id)
             && id(self.inc) == inc.map(|c| c.id)
     }
 
-    fn moved(&self, out: Option<&Clip>, inc: Option<&Clip>) -> (i64, i64) {
-        let since = |h: &Option<(ClipId, i64)>, c: Option<&Clip>| {
+    fn moved(&self, out: Option<Timed<&Clip>>, inc: Option<Timed<&Clip>>) -> (i64, i64) {
+        let since = |h: &Option<(ClipId, i64)>, c: Option<Timed<&Clip>>| {
             h.as_ref().zip(c).map_or(0, |((_, d), c)| c.duration - d)
         };
         (since(&self.out, out), -since(&self.inc, inc))
@@ -68,7 +68,7 @@ struct FadeBar<'a> {
 
 struct Strip<'a> {
     rect: Rect,
-    clip: &'a Clip,
+    clip: Timed<&'a Clip>,
     outgoing: bool,
     shift: i64,
     moved: i64,
@@ -95,7 +95,7 @@ fn beside_roll(cut: f32, at: f32, toward: f32) -> f32 {
     cut + toward * (toward * (at - cut)).max(clear)
 }
 
-pub(crate) type Ends<'a> = (Option<&'a Clip>, Option<&'a Clip>);
+pub(crate) type Ends<'a> = (Option<Timed<&'a Clip>>, Option<Timed<&'a Clip>>);
 
 pub(super) type Held = Option<(Side, i64, bool)>;
 
@@ -126,8 +126,8 @@ impl Workspace {
             filmstrip::trim_reach(p, sheet_id, &[c.id], edge, alone, ripple)
         };
         match (side, out, inc) {
-            (Side::Out, Some(o), _) => Some(trim(o, Edge::Tail)),
-            (Side::In, _, Some(i)) => Some(trim(i, Edge::Head)),
+            (Side::Out, Some(o), _) => Some(trim(&o, Edge::Tail)),
+            (Side::In, _, Some(i)) => Some(trim(&i, Edge::Head)),
             (Side::Both, Some(o), Some(_)) => {
                 Some(bridge::ask().roll_reach(p, sheet_id, o.id, alone))
             }
@@ -404,7 +404,7 @@ impl Workspace {
         let right = ((s.rect.right() - cut) / w).ceil() as i64 + 1;
         let middle = (s.shift as f32 / step as f32).round() as i64;
         let media = p
-            .clip_media(c)
+            .clip_media(&c)
             .filter(|m| m.info.video.is_some() && c.video);
         let aspect = media.and_then(Media::aspect).unwrap_or(w / h);
         let height = tiles::tile_height(h * ppp);
@@ -415,7 +415,7 @@ impl Workspace {
             (s.shift, c.duration - 1)
         };
         let tint = c
-            .shown_color(p.clip_media(c))
+            .shown_color(p.clip_media(&c))
             .and_then(theme::clip_color)
             .unwrap_or(theme::colors().clip);
         let base = if s.outgoing { 1.0 } else { 0.0 };
@@ -471,7 +471,7 @@ impl Workspace {
 mod tests {
     use super::*;
 
-    fn clip(id: &str, duration: i64) -> Clip {
+    fn clip(id: &str, duration: i64) -> Timed {
         serde_json::from_value(serde_json::json!({
             "id": id, "media": "m1", "start": 0, "duration": duration,
             "source_in": 0, "video": true, "enabled": true
@@ -501,8 +501,12 @@ mod tests {
 
     #[test]
     fn numbers_count_from_where_the_edit_was_when_the_editor_opened() {
-        let anchor = TrimAnchor::of(TrackRef::MAIN, Some(&clip("c1", 50)), Some(&clip("c2", 40)));
-        let moved = anchor.moved(Some(&clip("c1", 21)), Some(&clip("c2", 40)));
+        let anchor = TrimAnchor::of(
+            TrackRef::MAIN,
+            Some(clip("c1", 50).view()),
+            Some(clip("c2", 40).view()),
+        );
+        let moved = anchor.moved(Some(clip("c1", 21).view()), Some(clip("c2", 40).view()));
         assert_eq!(moved, (-29, 0));
     }
 }

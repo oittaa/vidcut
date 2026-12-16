@@ -407,7 +407,7 @@ pub fn flat_passed(p: &mut Project, how: FlatPass) {
         for c in tracks.every_clip() {
             let graded =
                 c.color_group.is_some() || (c.picture.as_ref()).is_some_and(|x| x.grade.is_some());
-            if graded && is_flat(p, c, how) {
+            if graded && is_flat(p, &c, how) {
                 flat.insert(c.id);
             }
         }
@@ -709,7 +709,7 @@ fn graded(p: &Project, sheet_id: &SheetId, remote: bool) -> Vec<ClipId> {
     let mut out: Vec<(i64, usize, ClipId)> = Vec::new();
     for (ti, t) in p.tracks(sheet_id).iter().enumerate() {
         for c in &t.clips {
-            let fits = whole(p, sheet_id, c.id).is_ok() && (!remote || p.clip_media(c).is_some());
+            let fits = whole(p, sheet_id, c.id).is_ok() && (!remote || p.clip_media(&c).is_some());
             if fits {
                 out.push((c.start, ti, c.id));
             }
@@ -848,7 +848,7 @@ pub(super) fn kept(p: &Project, c: &mut Clip) {
 pub fn stores_filled(p: &mut Project) {
     let mut used: Vec<Option<MediaId>> = Vec::new();
     for (tracks, _) in p.sets() {
-        used.extend(tracks.every_clip().filter_map(key).map(|(m, _)| m));
+        used.extend(tracks.every_clip().filter_map(|c| key(&c)).map(|(m, _)| m));
     }
     for m in used {
         if let Some(i) = m.and_then(|m| p.media.no(m))
@@ -892,22 +892,22 @@ pub fn linked(before: &Project, p: &mut Project) {
     let mut old: HashMap<ClipId, (VersionKey, &Clip, Rational)> = HashMap::new();
     for (tracks, fps) in before.sets() {
         for c in tracks.every_clip() {
-            if let Some(k) = key(c) {
-                old.insert(c.id, (k, c, fps));
+            if let Some(k) = key(&c) {
+                old.insert(c.id, (k, c.clip, fps));
             }
         }
     }
     let mut edits: Vec<(Option<MediaId>, usize, Copied<Option<Grade>>)> = Vec::new();
     for (tracks, fps) in p.sets() {
         for c in tracks.every_clip() {
-            let Some((m, n)) = key(c) else {
+            let Some((m, n)) = key(&c) else {
                 continue;
             };
             if let Some((k, was, rate)) = old.get(&c.id)
                 && *k == (m, n)
-                && !same(p, (was, *rate), (c, fps))
+                && !same(p, (was, *rate), (c.clip, fps))
             {
-                edits.push((m, n, Copied::new(live(c).cloned(), fps)));
+                edits.push((m, n, Copied::new(live(c.clip).cloned(), fps)));
             }
         }
     }
@@ -924,7 +924,7 @@ pub fn linked(before: &Project, p: &mut Project) {
     }
     let mut store: HashMap<Option<MediaId>, Stored> = HashMap::new();
     for (tracks, fps) in p.sets() {
-        for (m, n) in tracks.every_clip().filter_map(key) {
+        for (m, n) in tracks.every_clip().filter_map(|c| key(&c)) {
             let made = |list: &Vec<_>| list.iter().any(|(k, r, _)| (*k, *r) == (n, fps));
             if !store.get(&m).is_some_and(made)
                 && let Some(media) = m.and_then(|m| p.media(m))

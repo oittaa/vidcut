@@ -18,7 +18,7 @@ use vidcut_project::generators::{Axis, CENTER};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     Clip, ClipId, ClipResizeFilter, ClipScaling, CompositeMode, DynamicZoom, Ease, EbuLevel,
-    EffectKind, MediaId, Picture, PictureTool, Project, Upscaler,
+    EffectKind, MediaId, Picture, PictureTool, Project, Timed, Upscaler,
 };
 
 use super::controls::{
@@ -57,12 +57,12 @@ impl Workspace {
         &mut self,
         sheet_id: &SheetId,
         ui: &mut egui::Ui,
-        c: &Clip,
+        c: Timed<&Clip>,
         acts: &mut Vec<Act>,
     ) {
-        let rows = color_rows(c);
-        let gradient = gradient_of(c);
-        let level = ebu_level_of(c);
+        let rows = color_rows(&c);
+        let gradient = gradient_of(&c);
+        let level = ebu_level_of(&c);
         if rows.is_empty() && gradient.is_none() && level.is_none() {
             return;
         }
@@ -476,7 +476,7 @@ impl Workspace {
             ui.end_row();
             let compressor = |id: ClipId| {
                 p.clip(sheet_id, id)
-                    .and_then(|c| c.audio.as_ref())
+                    .and_then(|c| c.clip.audio.as_ref())
                     .and_then(|a| a.compressor)
             };
             let compressed = sounds
@@ -493,7 +493,7 @@ impl Workspace {
             ui.end_row();
             let denoise = |id: ClipId| {
                 p.clip(sheet_id, id)
-                    .and_then(|c| c.audio.as_ref())
+                    .and_then(|c| c.clip.audio.as_ref())
                     .and_then(|a| a.noise_reduction)
             };
             let denoised = sounds
@@ -510,7 +510,7 @@ impl Workspace {
             ui.end_row();
             let reverb = |id: ClipId| {
                 p.clip(sheet_id, id)
-                    .and_then(|c| c.audio.as_ref())
+                    .and_then(|c| c.clip.audio.as_ref())
                     .and_then(|a| a.reverb)
             };
             let reverbed = sounds
@@ -553,7 +553,7 @@ impl Workspace {
         let first_id = sounds[0].id;
         let clip_plugins: Vec<vidcut_project::model::AudioPlugin> = p
             .clip(sheet_id, first_id)
-            .and_then(|c| c.audio.as_ref())
+            .and_then(|c| c.clip.audio.as_ref())
             .map(|a| a.plugins.clone())
             .unwrap_or_default();
         let plugin_groups = self.sound.plugins_by_category();
@@ -1227,7 +1227,7 @@ impl Workspace {
                         ui.label(dim(format!("{} clips selected", chosen.len())));
                     }
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        let text = RichText::new(name(p, first)).strong();
+                        let text = RichText::new(name(p, &first)).strong();
                         ui.add(egui::Label::new(text).truncate());
                     });
                 });
@@ -1308,7 +1308,7 @@ impl Workspace {
                     let state = (&self.inspector, &**p, dropped);
                     let at = self.snap.timeline.position;
                     speed_section(sheet_id, ui, state, (&paced, at), ripple, &mut acts);
-                } else if tab == Tab::Video && !crate::keyframe_editor::takes_speed(Some(p), first)
+                } else if tab == Tab::Video && !crate::keyframe_editor::takes_speed(Some(p), &first)
                 {
                     shut_group(ui, "Speed");
                 }
@@ -1357,7 +1357,7 @@ impl Workspace {
             return;
         };
         let Some(info) = p
-            .clip_media(clip)
+            .clip_media(&clip)
             .and_then(|m| m.info.video.as_ref())
             .and_then(|v| v.raw.as_ref())
         else {

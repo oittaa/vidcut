@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 use crate::{Client, ClientKind};
 use vidcut_project::model::{
     Canvas, Clip, ClipId, CompoundTarget, Contents, Cue, CueId, MarkerId, Marks,
-    NamedSubtitleTrack, NamedTrack, Project, Spot, SubtitleTrack, TimelineId, Track, TrackKind,
-    TrackView, Tracks, Transition, TransitionId, Transitions,
+    NamedSubtitleTrack, NamedTrack, Project, Spot, SubtitleTrack, Timed, TimelineId, Track,
+    TrackKind, TrackView, Tracks, Transition, TransitionId, Transitions,
 };
 use vidcut_project::shared::{Shared, SharedVec};
 use vidcut_project::time::Rational;
@@ -401,7 +401,7 @@ pub fn places(before: &Project, sheet_id: &SheetId, after: &Project) -> (Vec<Cli
             from,
             to,
         };
-        let mut here: Vec<(Option<&Clip>, Option<&Clip>)> = (edited.iter())
+        let mut here: Vec<_> = (edited.iter())
             .map(|e| {
                 (
                     e.was.and_then(|x| clip_on(x, place)),
@@ -417,7 +417,7 @@ pub fn places(before: &Project, sheet_id: &SheetId, after: &Project) -> (Vec<Cli
         for (was, now) in here {
             match (was, now) {
                 (Some(c), None) => spans.push(on(c.start, c.end())),
-                (Some(c), Some(n)) if c.same_but_start(n) => {
+                (Some(c), Some(n)) if c.clip == n.clip => {
                     shifted.push((n.id, on(c.start, c.end())));
                     shifted.push((n.id, on(n.start, n.end())));
                 }
@@ -803,7 +803,7 @@ fn sheet_since(before: Contents<'_>, after: Contents<'_>) -> Since {
             (None, None) => {}
             (None, Some(_)) => c.added += 1,
             (Some(_), None) => c.deleted += 1,
-            (Some(x), Some(y)) if x.same_but_start(y) => c.moved += 1,
+            (Some(x), Some(y)) if x.clip == y.clip => c.moved += 1,
             (Some(x), Some(y)) if (x.duration, x.source_in) != (y.duration, y.source_in) => {
                 c.trimmed += 1;
             }
@@ -840,7 +840,7 @@ fn sheet_since(before: Contents<'_>, after: Contents<'_>) -> Since {
                     .tracks
                     .iter()
                     .flat_map(|t| t.every_clip())
-                    .flat_map(|c| c.markers.iter())
+                    .flat_map(|c| c.clip.markers.iter())
                     .map(|k| (k.id, k)),
             ),
             after.markers.iter().map(|k| (k.id, k)).chain(
@@ -848,7 +848,7 @@ fn sheet_since(before: Contents<'_>, after: Contents<'_>) -> Since {
                     .tracks
                     .iter()
                     .flat_map(|t| t.every_clip())
-                    .flat_map(|c| c.markers.iter())
+                    .flat_map(|c| c.clip.markers.iter())
                     .map(|k| (k.id, k)),
             ),
         ),
@@ -978,7 +978,7 @@ fn branch_json(b: &Branch<Shared<Step>>) -> Value {
     })
 }
 
-fn clip_on<'a>(x: Spot<'a>, place: (TrackKind, usize)) -> Option<&'a Clip> {
+fn clip_on<'a>(x: Spot<'a>, place: (TrackKind, usize)) -> Option<Timed<&'a Clip>> {
     (x.place == place).then_some(x.clip)
 }
 

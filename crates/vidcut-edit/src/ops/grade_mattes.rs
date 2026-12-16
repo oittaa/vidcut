@@ -59,12 +59,12 @@ pub fn node_of(
         return Err(Error::invalid("only a clip grade has a matte node"));
     };
     let (ti, ci) = locate(p, sheet_id, id)?;
-    let c = &p.tracks(sheet_id).at(ti).clips[ci];
+    let c = p.tracks(sheet_id).at(ti).clips.at(ci);
     if c.compound().is_some() || c.generator().is_some() {
         return Err(Error::invalid("only a clip of a file has a matte node"));
     }
     let m = (p.media(media)).ok_or_else(|| Error::not_found(format!("no pool item {media}")))?;
-    if !takes(c, m) {
+    if !takes(&c, m) {
         return Err(Error::invalid(format!(
             "{media} is not the clip's own item, a clip matte of it or a timeline matte"
         )));

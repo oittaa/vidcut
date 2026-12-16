@@ -9,7 +9,7 @@ use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::lookup;
 use vidcut_project::model::{
     ClipAudio, ClipCache, ClipId, ClipRetime, ClipSource, Effects, ElasticWave, Generator, Marker,
-    TimelineId,
+    Timed, TimelineId,
 };
 use vidcut_project::otio_json::is_compound_stack;
 
@@ -58,7 +58,7 @@ pub struct ImportedClip {
     pub key: usize,
     pub track: String,
     pub layer: usize,
-    pub clip: Clip,
+    pub clip: Timed,
     pub own: bool,
     pub named: bool,
     pub color: Option<String>,
@@ -98,20 +98,20 @@ pub(super) struct Items<'a> {
 impl Items<'_> {
     pub(super) fn item(
         &self,
-        c: &Clip,
+        c: Timed<&Clip>,
         (s, e): (i64, i64),
         stacks: &mut HashMap<TimelineId, Value>,
     ) -> Result<Value> {
         let (p, rate) = (self.project, self.rate);
         let fps = p.fps();
-        let m = p.clip_media(c);
+        let m = p.clip_media(&c);
         if m.is_none() && !c.is_block() {
             return Err(Error::internal(format!(
                 "no media {}",
                 c.media().map(|m| m.to_string()).unwrap_or_default()
             )));
         }
-        let k = p.clip_played(c).map(|k| k.as_compound(p));
+        let k = p.clip_played(&c).map(|k| k.as_compound(p));
         let k = k.as_deref();
         let skipped = m.map_or(0.0, |m| m.skipped_at(fps));
         let timecode = match m {
@@ -140,7 +140,10 @@ impl Items<'_> {
                     "media_references",
                     with(
                         json!({}),
-                        [("DEFAULT_MEDIA", self.reference(c, m, source.round() as i64))],
+                        [(
+                            "DEFAULT_MEDIA",
+                            self.reference(&c, m, source.round() as i64),
+                        )],
                     ),
                 )],
             ),
@@ -165,7 +168,7 @@ impl Items<'_> {
                 otio_marker(x, at, x.duration.max(1), rate)
             })
             .collect();
-        it["name"] = json!(self.label(c, m));
+        it["name"] = json!(self.label(&c, m));
         it["source_range"] = range(timecode + at, (e - s) as f64, rate);
         it["effects"] = Value::Array(self.effects(c, m, (s, e)));
         it["markers"] = Value::Array(markers);
@@ -207,21 +210,21 @@ impl Items<'_> {
             .unwrap_or_default()
     }
 
-    fn effects(&self, c: &Clip, m: Option<&Media>, (s, e): (i64, i64)) -> Vec<Value> {
+    fn effects(&self, c: Timed<&Clip>, m: Option<&Media>, (s, e): (i64, i64)) -> Vec<Value> {
         let p = self.project;
         let (cut, origin) = ((s > c.start, e < c.end()), c.content_at(s));
         let kept = match &c.audio {
             Some(au) => clip_effects::sound(au, cut, origin),
             None => (c.effects.as_ref()).map_or_else(Vec::new, |x| x.written(origin, cut.0, cut.1)),
         };
-        let all = with_speed(c, m.map(|m| p.media_limit(m)), self.rate, kept);
+        let all = with_speed(&c, m.map(|m| p.media_limit(m)), self.rate, kept);
         match c.video {
-            true => with_picture(c, all, p.start_tc() + self.from, origin),
+            true => with_picture(&c, all, p.start_tc() + self.from, origin),
             false => all,
         }
     }
 
-    fn editor_fields(&self, metadata: &mut Value, c: &Clip, m: Option<&Media>, s: i64) {
+    fn editor_fields(&self, metadata: &mut Value, c: Timed<&Clip>, m: Option<&Media>, s: i64) {
         let channels = match &c.audio {
             Some(au) if c.compound().is_none() => {
                 let held = m.map_or_else(|| vec![0, 1], |m| m.info.heard(au));
@@ -379,10 +382,10 @@ impl Reader<'_> {
         Ok(Some(out))
     }
 
-    fn own(&mut self, item: &Value) -> Option<Clip> {
+    fn own(&mut self, item: &Value) -> Option<Timed> {
         let written = item["metadata"][VIDCUT].get("clip")?;
-        let read = (Clip::deserialize(written).map_err(|e| e.to_string()))
-            .and_then(|c| values::alone(&c).map_or(Ok(c), Err));
+        let read = (Timed::<Clip>::deserialize(written).map_err(|e| e.to_string()))
+            .and_then(|c| values::alone(c.view()).map_or(Ok(c), Err));
         match read {
             Ok(c) => Some(c),
             Err(why) => {
@@ -411,7 +414,7 @@ impl Reader<'_> {
         let c = &mut out.clip;
         let origin = c.content_at(c.start);
         if !c.video && plain.is_none() {
-            c.audio = Some(self.sound(c, item, effects));
+            c.audio = Some(self.sound(c.view(), item, effects));
             if !stack {
                 let on = std::mem::replace(&mut c.enabled, true);
                 c.audio.iter_mut().for_each(|a| a.muted = !on);
@@ -454,7 +457,7 @@ impl Reader<'_> {
         c.effects = carried(effects, origin);
     }
 
-    fn sound(&mut self, c: &Clip, item: &Value, mut effects: Vec<Value>) -> ClipAudio {
+    fn sound(&mut self, c: Timed<&Clip>, item: &Value, mut effects: Vec<Value>) -> ClipAudio {
         let origin = c.content_at(c.start);
         let absolute = |keys: Vec<Keyframe>| {
             let at = |k: Keyframe| Keyframe {
@@ -504,18 +507,20 @@ fn carried(list: Vec<Value>, from: i64) -> Option<Effects> {
     })
 }
 
-fn bare(item: &Value, place: &Place, id: ClipId) -> Clip {
+fn bare(item: &Value, place: &Place, id: ClipId) -> Timed {
     let name = item["name"].as_str().filter(|n| !n.is_empty());
-    Clip {
+    Timed {
         start: place.start,
-        duration: place.len,
-        video: place.video,
-        enabled: item["enabled"].as_bool().unwrap_or(true),
-        name: name.map(str::to_string),
-        retime: ClipRetime::Project,
-        color: clip_color(item),
-        render_cache: ClipCache::Auto,
-        ..Clip::new(id, ClipSource::Offline)
+        clip: Clip {
+            duration: place.len,
+            video: place.video,
+            enabled: item["enabled"].as_bool().unwrap_or(true),
+            name: name.map(str::to_string),
+            retime: ClipRetime::Project,
+            color: clip_color(item),
+            render_cache: ClipCache::Auto,
+            ..Clip::new(id, ClipSource::Offline)
+        },
     }
 }
 
@@ -535,7 +540,7 @@ fn paced(c: &mut Clip, pace: &Pace, block: bool) {
     }
 }
 
-fn repaced(c: &mut Clip, (was, now): (f64, f64), len: i64, effect: Option<&Value>, pace: &Pace) {
+fn repaced(c: &mut Timed, (was, now): (f64, f64), len: i64, effect: Option<&Value>, pace: &Pace) {
     let speed = match (&c.speed, effect) {
         (None, None) => Some(1.0),
         (Some(own), Some(e)) => match (own.scalar(), e["time_scalar"].as_f64()) {
@@ -566,15 +571,17 @@ fn repaced(c: &mut Clip, (was, now): (f64, f64), len: i64, effect: Option<&Value
         }
         None => {
             let skip = |s: &Option<Speed>| s.as_ref().map_or(0, |s| s.skip);
-            c.walk(skip(&pace.speed) - skip(&c.speed));
+            let by = skip(&pace.speed) - skip(&c.speed);
+            c.walk(by);
         }
     }
 }
 
-fn changed_speed(c: &mut Clip, pace: &Pace, len: i64) {
+fn changed_speed(c: &mut Timed, pace: &Pace, len: i64) {
     let origin = c.content_at(c.start);
     c.duration = len;
-    paced(c, pace, c.is_block());
+    let block = c.is_block();
+    paced(c, pace, block);
     let by = c.content_at(c.start) - origin;
     c.renumber(&Moved(by));
 }

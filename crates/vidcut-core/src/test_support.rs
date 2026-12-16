@@ -606,7 +606,7 @@ impl Fixture {
             .filter(|&(ti, _)| {
                 p.tracks(&p.open_sheet()).at(ti).kind == vidcut_project::model::TrackKind::Audio
             })
-            .map(|(ti, ci)| p.tracks(&p.open_sheet()).at(ti).clips[ci].clone())
+            .map(|(ti, ci)| p.tracks(&p.open_sheet()).at(ti).clips.at(ci))
             .map(|c| (c.start, c.end()))
             .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
     }

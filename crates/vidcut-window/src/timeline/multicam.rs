@@ -8,7 +8,8 @@ use vidcut_commands::{
 };
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
-    AngleStep, AngleTracks, Clip, ClipId, FindModel, MulticamGrid, Project, Subject, TrackKind,
+    AngleStep, AngleTracks, Clip, ClipId, FindModel, MulticamGrid, Project, Subject, Timed,
+    TrackKind,
 };
 use vidcut_project::shortcuts::Action;
 use vidcut_project::time::format_timecode;
@@ -84,15 +85,15 @@ const SWITCHES: [Action; 9] = [
     Action::SwitchToAngle9,
 ];
 
-fn angle_cells(p: &Project, c: &Clip, at: i64) -> Vec<GridCell> {
-    let Some(k) = p.clip_played(c) else {
+fn angle_cells(p: &Project, c: Timed<&Clip>, at: i64) -> Vec<GridCell> {
+    let Some(k) = p.clip_played(&c) else {
         return Vec::new();
     };
     let inner = c.source_at(at);
     let tracks = k.contents().tracks;
     let track =
         |n: usize, kind: TrackKind| tracks.iter().find(|t| t.kind == kind && t.number() == n);
-    angle_names(p, c)
+    angle_names(p, &c)
         .into_iter()
         .enumerate()
         .map(|(i, name)| {
@@ -122,7 +123,7 @@ impl Workspace {
     fn angles_here(&self, sheet_id: &SheetId) -> u32 {
         self.project()
             .and_then(|p| {
-                multicam_at(p, sheet_id, self.timeline_at()).and_then(|c| angle_count(p, c))
+                multicam_at(p, sheet_id, self.timeline_at()).and_then(|c| angle_count(p, &c))
             })
             .unwrap_or(0)
     }
@@ -130,7 +131,7 @@ impl Workspace {
     fn switch_angles(&self, sheet_id: &SheetId) -> u32 {
         let selected = self.project().and_then(|p| {
             (self.snap.selection.clips.iter())
-                .filter_map(|&id| p.clip(sheet_id, id).and_then(|c| angle_count(p, c)))
+                .filter_map(|&id| p.clip(sheet_id, id).and_then(|c| angle_count(p, &c)))
                 .min()
         });
         selected.unwrap_or_else(|| self.angles_here(sheet_id))
@@ -155,7 +156,7 @@ impl Workspace {
                     .copied()
                     .filter(|&id| {
                         p.clip(sheet_id, id)
-                            .is_some_and(|c| angle_count(p, c).is_some())
+                            .is_some_and(|c| angle_count(p, &c).is_some())
                     })
                     .collect()
             }),
@@ -208,10 +209,10 @@ impl Workspace {
         let at = self.timeline_at();
         let header = self.project().and_then(|p| {
             let c = multicam_at(p, sheet_id, at)?;
-            let k = p.clip_played(c)?;
+            let k = p.clip_played(&c)?;
             let angle = (c
                 .angle()
-                .and_then(|a| angle_names(p, c).get(a as usize - 1).cloned()))
+                .and_then(|a| angle_names(p, &c).get(a as usize - 1).cloned()))
             .unwrap_or_default();
             let inner = c.source_at(at);
             Some((
@@ -461,7 +462,7 @@ impl Workspace {
                         .copied()
                         .filter(|&id| {
                             p.clip(sheet_id, id)
-                                .is_some_and(|c| angle_count(p, c).is_some())
+                                .is_some_and(|c| angle_count(p, &c).is_some())
                         })
                         .collect()
                 });
@@ -508,7 +509,7 @@ impl Workspace {
                     .first()
                     .and_then(|&id| p.clip(sheet_id, id))
                     .or_else(|| multicam_at(p, sheet_id, at))?;
-                Some(angle_names(p, c))
+                Some(angle_names(p, &c))
             })
             .unwrap_or_default();
         if angles.len() < 2 {

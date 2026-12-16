@@ -19,7 +19,7 @@ use vidcut_project::looks::LookKind;
 use vidcut_project::model::{
     Clip, ClipId, ClipResizeFilter, ClipRetime, ClipScaling, CompositeMode, DynamicZoom, Ease,
     EbuLevel, Effect, EffectMask, EffectValue, Generator, Gradient, Keyframe, PathFollow, Picture,
-    PictureTool, Project, Retime, Speed, cleared,
+    PictureTool, Project, Retime, Speed, Timed, cleared,
 };
 use vidcut_project::model::{CueId, SheetId};
 use vidcut_project::place::{crop_unit, mapped};
@@ -514,14 +514,14 @@ pub(super) fn ebu_level_label(level: EbuLevel) -> &'static str {
     }
 }
 
-pub(super) fn key_times(c: &Clip, key: Key) -> Vec<i64> {
+pub(super) fn key_times(c: Timed<&Clip>, key: Key) -> Vec<i64> {
     let keys = match key {
         Key::Volume => c.audio.as_ref().map(|a| a.gain_keys.clone()),
         Key::Pan => c.audio.as_ref().map(|a| a.pan_keys.clone()),
         Key::Picture(f) => f
             .channel()
             .and_then(|v| c.picture.as_ref().map(|pic| pic.keys_of(v).to_vec())),
-        Key::Center(axis) => gradient_of(c).map(|g| g.keys(axis).to_vec()),
+        Key::Center(axis) => gradient_of(&c).map(|g| g.keys(axis).to_vec()),
         Key::Speed => c.speed.as_ref().map(Speed::keyframes),
         _ => None,
     };
@@ -742,7 +742,7 @@ pub(super) fn frame_mark(keys: &[Keyframe], at: i64) -> KeyMark {
     }
 }
 
-pub(super) fn mark(c: &Clip, keys: &[Keyframe], at: i64) -> KeyMark {
+pub(super) fn mark(c: Timed<&Clip>, keys: &[Keyframe], at: i64) -> KeyMark {
     let time = |k: &Keyframe| c.key_time(k.frame).round() as i64;
     KeyMark {
         on: keys.iter().any(|k| time(k) == at),
@@ -751,7 +751,7 @@ pub(super) fn mark(c: &Clip, keys: &[Keyframe], at: i64) -> KeyMark {
     }
 }
 
-pub(super) fn effect_marks(c: &Clip, at: i64) -> Vec<KeyMark> {
+pub(super) fn effect_marks(c: Timed<&Clip>, at: i64) -> Vec<KeyMark> {
     let effects = c.picture.as_ref().map_or(&[][..], |p| &p.effects);
     effects
         .iter()
@@ -762,7 +762,7 @@ pub(super) fn effect_marks(c: &Clip, at: i64) -> Vec<KeyMark> {
         .collect()
 }
 
-pub(super) fn speed_mark(c: &Clip, keys: &[Keyframe], at: i64) -> KeyMark {
+pub(super) fn speed_mark(c: Timed<&Clip>, keys: &[Keyframe], at: i64) -> KeyMark {
     let inside: Vec<Keyframe> = keys
         .iter()
         .copied()
@@ -1011,7 +1011,7 @@ pub(super) fn group_values(tool: PictureTool) -> &'static [PictureValue] {
     }
 }
 
-pub(super) fn value_times(c: &Clip, v: PictureValue) -> Vec<i64> {
+pub(super) fn value_times(c: Timed<&Clip>, v: PictureValue) -> Vec<i64> {
     let keys = (c.picture.as_ref()).map_or_else(Vec::new, |pic| pic.keys_of(v).into_owned());
     keys.iter()
         .map(|k| c.key_time(k.frame).round() as i64)

@@ -386,7 +386,7 @@ impl PluginDialog {
         match &self.target {
             PluginTarget::Clip { clip, index } => p
                 .clip(sheet_id, *clip)
-                .and_then(|c| c.audio.as_ref())
+                .and_then(|c| c.clip.audio.as_ref())
                 .and_then(|a| a.plugins.get(*index)),
             PluginTarget::Insert { track, n } => p
                 .track(sheet_id, track)

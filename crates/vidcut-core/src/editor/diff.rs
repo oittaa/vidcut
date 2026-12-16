@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use vidcut_project::model::{ChangedId, MediaId, SheetId};
+use vidcut_project::model::{ChangedId, MediaId, SheetId, Timed};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -56,14 +56,14 @@ pub fn moved_to(request: &Request, result: &Value, p: &Project, sheet_id: &Sheet
     placed
         .into_iter()
         .filter_map(|id| p.any_clip(sheet_id, id))
-        .map(vidcut_project::model::Clip::end)
+        .map(|c| c.end())
         .max()
 }
 
 pub(super) fn what(p: &Project, sheet_id: &SheetId, path: &[String]) -> String {
     for part in path.iter().rev() {
         if let Some(c) = part.parse().ok().and_then(|id| p.clip(sheet_id, id)) {
-            return p.clip_name(c).unwrap_or_else(|| part.clone());
+            return p.clip_name(&c).unwrap_or_else(|| part.clone());
         }
         if let Some(m) = part.parse().ok().and_then(|id| p.media(id)) {
             return m.name.clone();
@@ -377,7 +377,7 @@ fn clips_change(
     edited: &[Edited<'_>],
 ) -> Option<Change> {
     let here = |x: &Spot<'_>| x.layer == 0 && x.place == place;
-    let at = |row: Clips<'_>, c: &Clip| row.position_of(c).expect("a clip of the row");
+    let at = |row: Clips<'_>, c: Timed<&Clip>| row.position_of(c).expect("a clip of the row");
     let (mut removed, mut added, mut kept) = (Vec::new(), Vec::new(), Vec::new());
     for e in edited {
         match (e.was.filter(here), e.now.filter(here)) {
@@ -390,10 +390,11 @@ fn clips_change(
     removed.sort_unstable_by_key(|x| x.0);
     added.sort_unstable_by_key(|x| x.0);
     kept.sort_unstable_by_key(|x| x.1);
-    let rank = |at: usize, other: &[(usize, &Clip)]| at - other.partition_point(|x| x.0 < at);
+    let rank =
+        |at: usize, other: &[(usize, Timed<&Clip>)]| at - other.partition_point(|x| x.0 < at);
     let swapped = (kept.iter()).any(|&(i, j, ..)| rank(i, &removed) != rank(j, &added));
     let order = swapped.then(|| {
-        let left = |row: Clips<'_>, gone: &[(usize, &Clip)]| {
+        let left = |row: Clips<'_>, gone: &[(usize, Timed<&Clip>)]| {
             let mut gone = gone.iter().map(|x| x.0).peekable();
             let clips = row.iter().enumerate();
             let clips = clips.filter(|(i, _)| gone.next_if_eq(i).is_none());
@@ -407,8 +408,8 @@ fn clips_change(
             Some((rank(j, &added), y.id, change))
         })
         .collect();
-    let json = |list: Vec<(usize, &Clip)>| -> Vec<(usize, Value)> {
-        list.into_iter().map(|(at, c)| (at, to_value(c))).collect()
+    let json = |list: Vec<(usize, Timed<&Clip>)>| -> Vec<(usize, Value)> {
+        list.into_iter().map(|(at, c)| (at, to_value(&c))).collect()
     };
     Change::of_edits(json(removed), json(added), order, changed)
 }
@@ -918,7 +919,7 @@ impl ItemList for ClipList<'_> {
     }
 
     fn set(&mut self, all: Value) -> std::result::Result<(), String> {
-        self.0.replace(read::<Vec<Clip>>(all)?);
+        self.0.replace(read::<Vec<Timed>>(all)?);
         Ok(())
     }
 
@@ -928,7 +929,14 @@ impl ItemList for ClipList<'_> {
         change: &Change,
         forward: bool,
     ) -> std::result::Result<(), String> {
-        clip_step(&mut self.0.edit(at), change, forward)
+        let mut c = self.0.edit(at);
+        let mut t = c.view().cloned();
+        clip_step(&mut t, change, forward)?;
+        c.start = t.start;
+        if *c != t.clip {
+            *c = t.clip;
+        }
+        Ok(())
     }
 
     fn shift(&mut self, at: usize, field: &str, by: i64) -> std::result::Result<(), String> {
@@ -1023,11 +1031,11 @@ pub(super) fn split_fields<'a>(
     (named, rest)
 }
 
-pub(super) fn clip_change(a: &Clip, b: &Clip) -> Option<Change> {
-    if a.same_but_start(b) {
+pub(super) fn clip_change(a: Timed<&Clip>, b: Timed<&Clip>) -> Option<Change> {
+    if a.same_clip(b) {
         return (a.start != b.start).then(|| shifted("start", a.start, b.start));
     }
-    let (a, b) = (&mut a.clone(), &mut b.clone());
+    let (a, b) = (&mut a.cloned(), &mut b.cloned());
     let same_pic = match (&a.picture, &b.picture) {
         (None, None) => true,
         (Some(pa), Some(pb)) => Shared::ptr_eq(pa, pb) || pa == pb,
@@ -1048,7 +1056,7 @@ fn shifted(field: &str, was: i64, is: i64) -> Change {
 }
 
 pub(super) fn clip_step(
-    c: &mut Clip,
+    c: &mut Timed,
     change: &Change,
     forward: bool,
 ) -> std::result::Result<(), String> {

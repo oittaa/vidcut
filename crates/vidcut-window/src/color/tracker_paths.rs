@@ -137,7 +137,7 @@ impl Workspace {
         let node = (self.color.picked())
             .ok_or("Select a tracker first")?
             .to_string();
-        let comp = super::effects_page::stored_composition(clip);
+        let comp = super::effects_page::stored_composition(&clip);
         let t = (comp.node(&node).and_then(|n| n.tool.tracker()))
             .ok_or_else(|| format!("{node} is not a tracker"))?;
         let pattern = (k as usize).checked_sub(1).and_then(|i| t.patterns.get(i));
@@ -388,11 +388,11 @@ impl Workspace {
         let Some(clip) = p.clip(sheet_id, pick.clip) else {
             return false;
         };
-        let comp = super::effects_page::stored_composition(clip);
+        let comp = super::effects_page::stored_composition(&clip);
         if comp.node(&pick.node).is_some_and(|n| n.locked) {
             return true;
         }
-        let paths = self.color.shown_paths(clip, &comp);
+        let paths = self.color.shown_paths(&clip, &comp);
         let Some((_, path)) = paths.into_iter().find(|(k, _)| *k == pick) else {
             return false;
         };

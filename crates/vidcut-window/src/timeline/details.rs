@@ -1,5 +1,5 @@
 use std::rc::Rc;
-use vidcut_project::model::{SheetId, TimelineId};
+use vidcut_project::model::{SheetId, Timed, TimelineId};
 
 use eframe::egui::{Align2, Color32, CornerRadius, Painter, Rect, Stroke, StrokeKind, pos2, vec2};
 use vidcut_project::model::{Clip, Media, Project, Speed, Title};
@@ -50,18 +50,18 @@ impl Detail {
     pub(super) fn of(
         p: &Project,
         sheet_id: &SheetId,
-        c: &Clip,
+        c: Timed<&Clip>,
         assets: &Assets<'_>,
         texts: &mut Texts,
     ) -> Self {
         use egui_phosphor::regular::{CHAT_TEXT, FILM_STRIP, SQUARES_FOUR, STACK};
         let media = c.media().and_then(|m| assets.pool.get(m));
-        let compound = p.clip_played(c);
+        let compound = p.clip_played(&c);
         let generator = || {
             let generator = c.generator();
             generator.map(|g| vidcut_project::generators::name(g).to_string())
         };
-        let name = (p.clip_name(c))
+        let name = (p.clip_name(&c))
             .or_else(|| c.title().map(Title::label))
             .or_else(generator)
             .or_else(|| compound.map(|k| bridge::ask().compound_kind(k)));
@@ -88,15 +88,15 @@ impl Detail {
             (!names.is_empty()).then(|| texts.of(SMALL, &listed))
         };
         Self {
-            effects: effects(picture_effects(c)),
-            sounds: effects(sound_effects(c)),
+            effects: effects(picture_effects(&c)),
+            sounds: effects(sound_effects(&c)),
             badges: badges.count() as f32,
             name: texts.led(NAME, lead, name.unwrap_or_default()),
             length: texts.of(LENGTH, &length),
             late: late.map(|d| texts.of(BADGE, &d)),
             speed: c.speed.as_ref().map(|s| texts.of(BADGE, &s.label())),
             flags: flags_of(media),
-            keyed: is_keyed(c),
+            keyed: is_keyed(&c),
             offline: c.media().is_some_and(|m| assets.missing.contains(&m))
                 || media.is_some_and(|m| m.removed)
                 || c.is_offline(),
@@ -106,7 +106,7 @@ impl Detail {
     pub(super) fn written(
         &self,
         at: &Placed<'_>,
-        c: &Clip,
+        c: Timed<&Clip>,
         video: Rect,
         own: Rect,
         pen: &mut Pen<'_>,
@@ -215,7 +215,7 @@ impl Detail {
         }
     }
 
-    pub(super) fn heard(&self, at: &Placed<'_>, c: &Clip, pen: &mut Pen<'_>) {
+    pub(super) fn heard(&self, at: &Placed<'_>, c: Timed<&Clip>, pen: &mut Pen<'_>) {
         let Placed {
             tr,
             scale,
@@ -320,7 +320,7 @@ fn late_text(d: i64, fps: Rational) -> String {
     )
 }
 
-fn fade_handles(painter: &Painter, band: Rect, scale: &Scale, c: &Clip) {
+fn fade_handles(painter: &Painter, band: Rect, scale: &Scale, c: Timed<&Clip>) {
     if band.width() < 4.0 * FADE_HANDLE {
         return;
     }
@@ -398,7 +398,7 @@ fn speed_marks(
     own: Rect,
     tr: &TrackRect,
     scale: &Scale,
-    c: &Clip,
+    c: Timed<&Clip>,
     strip: Rect,
     bottom: f32,
 ) {

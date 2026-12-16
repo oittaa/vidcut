@@ -20,7 +20,7 @@ pub(super) struct Drag {
 
 fn of(p: &Project, sheet_id: &SheetId, id: ClipId) -> Stabilization {
     let c = p.clip(sheet_id, id);
-    let picture = c.and_then(|c| c.picture.as_ref());
+    let picture = c.and_then(|c| c.clip.picture.as_ref());
     picture
         .and_then(|x| x.stabilization.clone())
         .unwrap_or_default()
@@ -29,7 +29,7 @@ fn of(p: &Project, sheet_id: &SheetId, id: ClipId) -> Stabilization {
 fn takes(p: &Project, sheet_id: &SheetId, id: ClipId) -> bool {
     p.find_clip(sheet_id, id).is_some_and(|(ti, ci)| {
         let c = p.tracks(sheet_id).at(ti).clips.at(ci);
-        lookup::picture::steadies(p, sheet_id, ti, c).is_ok()
+        lookup::picture::steadies(p, sheet_id, ti, &c).is_ok()
     })
 }
 

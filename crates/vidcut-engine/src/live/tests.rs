@@ -266,7 +266,7 @@ fn preview_test_project() -> Project {
         p.media.push(m);
     }
     for (id, media, start) in [("c1", "m1", 0), ("c2", "m2", 60), ("c3", "m1", 120)] {
-        let c: vidcut_project::model::Clip = serde_json::from_value(json!({
+        let c: vidcut_project::model::Timed = serde_json::from_value(json!({
             "id": id,
             "media": media,
             "start": start,
@@ -449,14 +449,14 @@ fn start_nested_live(
     let t2_tl = p.new_timeline("Selects".into(), String::new());
     let t2 = t2_tl.id;
     p.add_timeline(t2_tl);
-    let c_sel: vidcut_project::model::Clip = serde_json::from_value(json!({
+    let c_sel: vidcut_project::model::Timed = serde_json::from_value(json!({
         "id": "c21", "media": "m1", "start": 0, "duration": 80,
         "source_in": 10, "video": true, "enabled": true,
     }))
     .unwrap();
     p.tracks_mut(&p.open_sheet()).clips_mut(0).push(c_sel);
     p.open_timeline(t1).unwrap();
-    let c_nest: vidcut_project::model::Clip = serde_json::from_value(json!({
+    let c_nest: vidcut_project::model::Timed = serde_json::from_value(json!({
         "id": "c20", "media": "", "compound": t2, "start": 180, "duration": 40,
         "source_in": 10, "video": true, "enabled": true,
     }))
@@ -535,7 +535,7 @@ fn viewer_loads_nested_timeline_clip_for_trimming_and_matches_frame() {
             ClipId::new(20),
         )
         .unwrap()
-        .clone();
+        .cloned();
     assert_eq!((trimmed.source_in, trimmed.duration), (16, 34));
 
     call(&handle, "viewer.set", json!({ "mode": "timeline" }));
@@ -727,6 +727,7 @@ fn registers_roundtrip_paste_with_undo_and_inspector_pin_dry_run() {
     let pasted = p1
         .clip(&p1.open_sheet(), c2)
         .unwrap()
+        .clip
         .picture
         .as_ref()
         .unwrap();

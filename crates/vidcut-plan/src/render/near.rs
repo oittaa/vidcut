@@ -4,8 +4,8 @@ use vidcut_project::model::SheetId;
 use vidcut_project::conform::{self, Rates};
 use vidcut_project::layers;
 use vidcut_project::model::{
-    Clip, ClipAt, ClipId, Clips, Compound, Grade, Project, TimelineId, Track, TrackKind, TrackView,
-    Tracks,
+    Clip, ClipAt, ClipId, Clips, Compound, Grade, Project, Timed, TimelineId, Track, TrackKind,
+    TrackView, Tracks,
 };
 use vidcut_project::nesting::{self, NESTED};
 use vidcut_project::time::Rational;
@@ -86,7 +86,7 @@ impl<'a> Near<'a> {
         let row = (self.kept(sheet).rows.entry((at.track, at.layer))).or_default();
         let new = row.insert(at.clip);
         let c = layers::row(sheet.tracks.at(at.track), at.layer).at(at.clip);
-        if let Some(k) = self.p.clip_compound(c).filter(|_| new) {
+        if let Some(k) = self.p.clip_compound(&c).filter(|_| new) {
             self.opened(sheet.within(k));
         }
         new
@@ -130,7 +130,7 @@ impl<'a> Near<'a> {
             let near = t.clips.within(a - list.reach() - 1, b + list.reach() + 1);
             for &at in near.iter().flat_map(|c| list.places(c.id)) {
                 let sides = [list[at].from, list[at].to].map(|id| t.clip(id?));
-                let cut = sides[0].map(Clip::end).or(sides[1].map(|c| c.start));
+                let cut = sides[0].map(|c| c.end()).or(sides[1].map(|c| c.start));
                 let Some(cut) = cut.filter(|_| !done.contains(&at)) else {
                     continue;
                 };
@@ -173,15 +173,15 @@ impl<'a> Near<'a> {
         self.keep(sheet, at);
         self.covers(sheet, at, c);
         self.followed(sheet, &c.followed());
-        if let Some(g) = vidcut_project::grade::acting(self.p, c) {
+        if let Some(g) = vidcut_project::grade::acting(self.p, &c) {
             self.graded(sheet, g.pre.iter().chain(&g.post).map(|g| g.raw()));
         }
-        if let Some(k) = self.p.clip_compound(c).filter(|_| sheet.depth > 0) {
+        if let Some(k) = self.p.clip_compound(&c).filter(|_| sheet.depth > 0) {
             self.inside(sheet, c, k, frames);
         }
     }
 
-    fn covers(&mut self, sheet: Sheet<'a>, ClipAt { track, layer, .. }: ClipAt, c: &Clip) {
+    fn covers(&mut self, sheet: Sheet<'a>, ClipAt { track, layer, .. }: ClipAt, c: Timed<&Clip>) {
         let t = sheet.tracks.at(track);
         for layer in layer + 1..=t.layers.len() {
             for clip in layers::row(t, layer).range(c.start, c.end()) {
@@ -209,13 +209,13 @@ impl<'a> Near<'a> {
         self.followed(sheet, &ids);
     }
 
-    fn inside(&mut self, sheet: Sheet<'a>, c: &Clip, k: &'a Compound, (a, b): Frames) {
+    fn inside(&mut self, sheet: Sheet<'a>, c: Timed<&Clip>, k: &'a Compound, (a, b): Frames) {
         let mut own;
         let mut c = c;
         if let Some(rates) = Rates::new(sheet.fps, sheet.host) {
-            own = c.clone();
+            own = c.cloned();
             conform::clip(self.p, &mut own, rates);
-            c = &own;
+            c = own.view();
         }
         let ends = [(c.start, c.start + 1), (c.end() - 1, c.end())];
         let parts = match c.constant_speed() {

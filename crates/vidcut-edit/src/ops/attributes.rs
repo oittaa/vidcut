@@ -5,7 +5,7 @@ use vidcut_project::model::SheetId;
 use vidcut_commands::{ClipAttribute, KeyTiming, PasteKeyTiming};
 use vidcut_project::error::{Error, Result};
 use vidcut_project::keyframes::{PictureValue, plain_channel};
-use vidcut_project::model::{Clip, ClipId, ClipRetime, Picture, Project, TrackClip};
+use vidcut_project::model::{Clip, ClipId, ClipRetime, Picture, Project, Timed, TrackClip};
 use vidcut_project::pace::FileClock;
 use vidcut_project::renumber::{self, Moved, Renumber, Stretched};
 
@@ -43,7 +43,7 @@ fn made_only(a: A) -> bool {
     matches!(a, A::VideoEffects | A::Grade | A::Composition)
 }
 
-pub fn source(clips: &[TrackClip]) -> Vec<Clip> {
+pub fn source(clips: &[TrackClip]) -> Vec<Timed> {
     let Some(first) = clips.first() else {
         return Vec::new();
     };
@@ -53,7 +53,7 @@ pub fn source(clips: &[TrackClip]) -> Vec<Clip> {
     clips.iter().filter(one).map(|c| c.clip.clone()).collect()
 }
 
-fn heard(from: &[Clip]) -> Option<&Clip> {
+fn heard(from: &[Timed]) -> Option<&Timed> {
     from.iter().find(|c| c.audio.is_some())
 }
 
@@ -66,7 +66,7 @@ fn with_sounds(p: &Project, sheet_id: &SheetId, ids: &[ClipId]) -> Vec<ClipId> {
     all
 }
 
-pub fn picked_at_open(p: &Project, from: &[Clip]) -> Vec<ClipAttribute> {
+pub fn picked_at_open(p: &Project, from: &[Timed]) -> Vec<ClipAttribute> {
     let Some(c) = from.first() else {
         return Vec::new();
     };
@@ -135,8 +135,8 @@ pub fn picked_at_open(p: &Project, from: &[Clip]) -> Vec<ClipAttribute> {
         .collect()
 }
 
-pub(super) fn opening(p: &Project, c: &Clip) -> i64 {
-    FileClock::of(p, c).frame(c.content_at(c.start))
+pub(super) fn opening(p: &Project, c: Timed<&Clip>) -> i64 {
+    FileClock::of(p, &c).frame(c.content_at(c.start))
 }
 
 struct Pasted {
@@ -145,7 +145,7 @@ struct Pasted {
 }
 
 impl Pasted {
-    fn between(from: &Clip, to: &Clip, timing: PasteKeyTiming) -> Self {
+    fn between(from: Timed<&Clip>, to: Timed<&Clip>, timing: PasteKeyTiming) -> Self {
         let [a, b] = [from, to].map(|c| c.content_at(c.start));
         Self {
             keys: Stretched {
@@ -183,7 +183,7 @@ impl Renumber for Pasted {
     }
 }
 
-fn baked_picture(p: &Project, from: &Clip) -> Picture {
+fn baked_picture(p: &Project, from: Timed<&Clip>) -> Picture {
     let mut pic: Picture = from
         .picture
         .as_deref()
@@ -211,24 +211,24 @@ fn put(
     p: &Project,
     sheet_id: &SheetId,
     ti: usize,
-    from: &[Clip],
-    to: &mut Clip,
+    from: &[Timed],
+    to: &mut Timed,
     attributes: &[A],
     timing: PasteKeyTiming,
 ) {
     let Some(first) = from.first() else {
         return;
     };
-    let from = (first, heard(from));
+    let from = (first.view(), heard(from).map(Timed::view));
     let mut moved = match timing {
         PasteKeyTiming::None => baked_picture(p, from.0),
         _ => from.0.picture.as_deref().cloned().unwrap_or_default(),
     };
-    moved.renumber(&Pasted::between(from.0, to, timing));
+    moved.renumber(&Pasted::between(from.0, to.view(), timing));
     let shows = takes(p, sheet_id, ti, to).is_ok();
     let made = shows && !to.generates();
     let rate = (to.media().is_none())
-        .then(|| FileClock::of(p, from.0).rates.map(|[_, file]| file))
+        .then(|| FileClock::of(p, &from.0).rates.map(|[_, file]| file))
         .flatten();
     let both_zooms = attributes.contains(&A::ZoomX) && attributes.contains(&A::ZoomY);
     for &attribute in attributes {
@@ -261,7 +261,7 @@ fn put(
                     picture.rate = rate;
                 }
                 picture.composition.clone_from(&moved.composition);
-                let by = opening(p, to) - opening(p, from.0);
+                let by = opening(p, to.view()) - opening(p, from.0);
                 if let Some(c) = to.picture.as_mut().and_then(|x| x.composition.as_mut()) {
                     c.start += by;
                 }
@@ -270,7 +270,7 @@ fn put(
                 to.color = if from.0.media().is_none() {
                     from.0.color.clone()
                 } else {
-                    p.clip_color(from.0).map(str::to_owned)
+                    p.clip_color(&from.0).map(str::to_owned)
                 };
             }
             (A::RetimeProcess, _) => {
@@ -282,7 +282,7 @@ fn put(
                 let Some(source) = from.1 else {
                     continue;
                 };
-                let by = Pasted::between(source, to, timing);
+                let by = Pasted::between(source, to.view(), timing);
                 let (Some(had), Some(sound)) = (&source.audio, to.audio.as_mut()) else {
                     continue;
                 };
@@ -371,7 +371,7 @@ fn speeds(
     ripple: bool,
 ) -> Result<()> {
     let takers: Vec<ClipId> = (ids.iter().copied())
-        .filter(|&id| p.clip(sheet_id, id).is_some_and(Clip::takes_speed))
+        .filter(|&id| p.clip(sheet_id, id).is_some_and(|c| c.takes_speed()))
         .collect();
     match takers.is_empty() {
         true => Ok(()),
@@ -392,12 +392,12 @@ fn speeds(
     }
 }
 
-fn save(p: &mut Project, sheet_id: &SheetId, ti: usize, ci: usize, mut c: Clip) -> Result<()> {
+fn save(p: &mut Project, sheet_id: &SheetId, ti: usize, ci: usize, mut c: Timed) -> Result<()> {
     c.picture = match &c.picture {
         Some(x) => super::picture::checked(x)?,
         None => None,
     };
-    *p.tracks_mut(sheet_id).clip_mut(ti, ci) = c;
+    p.tracks_mut(sheet_id).clip_mut(ti, ci).set(c);
     Ok(())
 }
 
@@ -428,7 +428,7 @@ fn normalize_flags(raw: &[String]) -> Result<Vec<String>> {
 pub fn paste_with_flags(
     p: &mut Project,
     sheet_id: &SheetId,
-    from: &[Clip],
+    from: &[Timed],
     ids: &[ClipId],
     attributes: &[ClipAttribute],
     timing: PasteKeyTiming,
@@ -454,12 +454,12 @@ pub fn paste_with_flags(
         .flatten();
     let norm_flags = src_flags.as_deref().map(normalize_flags).transpose()?;
     if attributes.contains(&A::Speed) && first.takes_speed() {
-        super::speed::paste(p, sheet_id, first, ids, timing, ripple)?;
+        super::speed::paste(p, sheet_id, first.view(), ids, timing, ripple)?;
     }
     let targets = with_sounds(p, sheet_id, ids);
     for &id in &targets {
         let (ti, ci) = locate(p, sheet_id, id)?;
-        let mut c = p.tracks(sheet_id).at(ti).clips[ci].clone();
+        let mut c = p.tracks(sheet_id).at(ti).clips.at(ci).cloned();
         put(p, sheet_id, ti, from, &mut c, attributes, timing);
         save(p, sheet_id, ti, ci, c)?;
     }
@@ -482,7 +482,7 @@ pub fn remove(
     let targets = with_sounds(p, sheet_id, ids);
     for &id in &targets {
         let (ti, ci) = locate(p, sheet_id, id)?;
-        let mut c = p.tracks(sheet_id).at(ti).clips[ci].clone();
+        let mut c = p.tracks(sheet_id).at(ti).clips.at(ci).cloned();
         cleared(p, sheet_id, ti, &mut c, attributes);
         save(p, sheet_id, ti, ci, c)?;
     }

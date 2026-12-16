@@ -9,8 +9,8 @@ use vidcut_project::lookup::automation::{
     Lift, Strip, keep_point, moving, nudged, shift_range, span, trimmed, with_drawn,
 };
 use vidcut_project::model::{
-    Clip, ClipId, Copied, Project, TimelineId, TrackClip, TrackId, TrackKind, TrackMut, TrackView,
-    Tracks, Vca,
+    Clip, ClipId, Copied, Project, Timed, TimelineId, TrackClip, TrackId, TrackKind, TrackMut,
+    TrackView, Tracks, Vca,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -522,7 +522,7 @@ fn following(p: &Project) -> bool {
 
 #[derive(Clone, Copy)]
 struct Piece<'a> {
-    clip: &'a Clip,
+    clip: Timed<&'a Clip>,
     track: TrackId,
     origin: ClipId,
     from: TrackId,
@@ -565,7 +565,7 @@ fn sound(tracks: &Tracks) -> Vec<TrackView<'_>> {
         .collect()
 }
 
-fn content(c: &Clip) -> (i64, i64) {
+fn content(c: Timed<&Clip>) -> (i64, i64) {
     (c.content_at(c.start), c.content_at(c.end()))
 }
 
@@ -577,21 +577,24 @@ fn overlaps((a, b): (i64, i64), (c, d): (i64, i64)) -> bool {
     a < d && c < b
 }
 
-fn part(o: &Clip, n: &Clip) -> Option<i64> {
+fn part(o: Timed<&Clip>, n: Timed<&Clip>) -> Option<i64> {
     let k = n.content_at(n.start) - o.content_at(o.start);
     let same = o.media() == n.media()
         && o.generator() == n.generator()
         && o.compound() == n.compound()
         && o.is_adjustment() == n.is_adjustment()
-        && o.in_step(n);
+        && o.in_step(&n);
     (same && k >= 0 && k + n.duration <= o.duration).then_some(k)
 }
 
-fn pieces<'a>(old: &[(TrackId, &'a Clip)], new: &[(TrackId, &'a Clip)]) -> Vec<Piece<'a>> {
-    let was: HashMap<ClipId, (TrackId, &Clip)> =
+fn pieces<'a>(
+    old: &[(TrackId, Timed<&'a Clip>)],
+    new: &[(TrackId, Timed<&'a Clip>)],
+) -> Vec<Piece<'a>> {
+    let was: HashMap<ClipId, (TrackId, Timed<&Clip>)> =
         (old.iter()).map(|(t, c)| (c.id, (*t, *c))).collect();
-    let now: HashMap<ClipId, &Clip> = (new.iter()).map(|(_, c)| (c.id, *c)).collect();
-    let piece = |track: TrackId, n: &'a Clip, (from, o): (TrackId, &'a Clip)| {
+    let now: HashMap<ClipId, Timed<&Clip>> = (new.iter()).map(|(_, c)| (c.id, *c)).collect();
+    let piece = |track: TrackId, n: Timed<&'a Clip>, (from, o): (TrackId, Timed<&'a Clip>)| {
         part(o, n).map(|k| Piece {
             clip: n,
             track,
@@ -600,9 +603,9 @@ fn pieces<'a>(old: &[(TrackId, &'a Clip)], new: &[(TrackId, &'a Clip)]) -> Vec<P
             was: (o.start + k, o.start + k + n.duration),
         })
     };
-    let split_from = |o: &Clip, n: &Clip| {
+    let split_from = |o: Timed<&Clip>, n: Timed<&Clip>| {
         now.get(&o.id)
-            .is_some_and(|kept| part(o, kept).is_some() && !overlaps(content(kept), content(n)))
+            .is_some_and(|&kept| part(o, kept).is_some() && !overlaps(content(kept), content(n)))
     };
     let mut out = Vec::new();
     let mut split = Vec::new();
@@ -611,14 +614,14 @@ fn pieces<'a>(old: &[(TrackId, &'a Clip)], new: &[(TrackId, &'a Clip)]) -> Vec<P
             Some(&o) => out.extend(piece(track, n, o)),
             None => split.extend(
                 (old.iter())
-                    .filter(|(_, o)| split_from(o, n))
+                    .filter(|(_, o)| split_from(*o, n))
                     .find_map(|&o| piece(track, n, o)),
             ),
         }
     }
     let alone = |q: &Piece| {
         !(split.iter()).any(|x| {
-            !std::ptr::eq(x.clip, q.clip)
+            !std::ptr::eq(x.clip.clip, q.clip.clip)
                 && x.origin == q.origin
                 && overlaps(content(x.clip), content(q.clip))
         })
@@ -627,11 +630,15 @@ fn pieces<'a>(old: &[(TrackId, &'a Clip)], new: &[(TrackId, &'a Clip)]) -> Vec<P
     out
 }
 
-fn removed(old: &[(TrackId, &Clip)], new: &[(TrackId, &Clip)], pieces: &[Piece]) -> Vec<Span> {
+fn removed(
+    old: &[(TrackId, Timed<&Clip>)],
+    new: &[(TrackId, Timed<&Clip>)],
+    pieces: &[Piece],
+) -> Vec<Span> {
     let kept: HashSet<ClipId> = (new.iter()).map(|(_, c)| c.id).collect();
     let mut out: Vec<Span> = (old.iter())
         .filter(|(_, c)| !kept.contains(&c.id))
-        .map(|(t, c)| (*t, span(c)))
+        .map(|(t, c)| (*t, span(*c)))
         .collect();
     let mut parts: BTreeMap<ClipId, Vec<&Piece>> = BTreeMap::new();
     for q in pieces {
@@ -648,7 +655,7 @@ fn removed(old: &[(TrackId, &Clip)], new: &[(TrackId, &Clip)], pieces: &[Piece])
     out
 }
 
-fn runs(pieces: &[Piece], old: &[(TrackId, &Clip)], removed: &[Span]) -> Vec<Run> {
+fn runs(pieces: &[Piece], old: &[(TrackId, Timed<&Clip>)], removed: &[Span]) -> Vec<Run> {
     let mut moved: Vec<&Piece> = pieces.iter().filter(|q| q.moved()).collect();
     moved.sort_by_key(|q| (q.from, q.track, q.clip.start - q.was.0, q.was.0));
     let mut out: Vec<Run> = Vec::new();
@@ -657,7 +664,7 @@ fn runs(pieces: &[Piece], old: &[(TrackId, &Clip)], removed: &[Span]) -> Vec<Run
             && r.from == q.from
             && r.to == q.track
             && r.by() == q.clip.start - q.was.0
-            && !(old.iter()).any(|(t, c)| *t == q.from && overlaps(span(c), (r.was.1, q.was.0)))
+            && !(old.iter()).any(|(t, c)| *t == q.from && overlaps(span(*c), (r.was.1, q.was.0)))
         {
             r.was.1 = q.was.1;
             r.now.1 = q.clip.end();
@@ -739,7 +746,7 @@ pub fn follow(before: &Before, p: &mut Project, sheet_id: &SheetId) {
     let olds = sound(&before.tracks);
     let news = sound(p.tracks(sheet_id));
     let mut base: HashMap<TrackId, TrackView<'_>> = (news.iter()).map(|t| (t.id, *t)).collect();
-    let mut old: Vec<(TrackId, &Clip)> = Vec::new();
+    let mut old: Vec<(TrackId, Timed<&Clip>)> = Vec::new();
     for t in &olds {
         if !base.contains_key(&t.id) {
             continue;
@@ -748,7 +755,7 @@ pub fn follow(before: &Before, p: &mut Project, sheet_id: &SheetId) {
         old.extend(t.clips.iter().map(|c| (t.id, c)));
     }
     let was: HashSet<ClipId> = old.iter().map(|(_, c)| c.id).collect();
-    let new: Vec<(TrackId, &Clip)> = (news.iter())
+    let new: Vec<(TrackId, Timed<&Clip>)> = (news.iter())
         .flat_map(|t| t.every_clip().map(move |c| (t, c)))
         .filter(|(t, c)| was.contains(&c.id) || t.clip(c.id).is_some())
         .map(|(t, c)| (t.id, c))
@@ -765,7 +772,7 @@ pub fn follow(before: &Before, p: &mut Project, sheet_id: &SheetId) {
         .collect();
     let held: Vec<(TrackId, (i64, i64))> = (new.iter())
         .filter(|(_, c)| !moved.contains(&c.id))
-        .map(|(t, c)| (*t, span(c)))
+        .map(|(t, c)| (*t, span(*c)))
         .collect();
     let lost = &gone;
     let busy = |track: TrackId, f: i64, own: Option<usize>| {
@@ -775,7 +782,7 @@ pub fn follow(before: &Before, p: &mut Project, sheet_id: &SheetId) {
         })
     };
     let free = |track: TrackId, f: i64| {
-        f < 0 || !(new.iter()).any(|(t, c)| *t == track && inside(span(c), f))
+        f < 0 || !(new.iter()).any(|(t, c)| *t == track && inside(span(*c), f))
     };
     let mut put: Vec<(TrackId, Automation)> = Vec::new();
     let mut kept: Vec<(TrackId, Param, Point)> = Vec::new();
@@ -868,7 +875,7 @@ pub fn pasted(p: &mut Project, sheet_id: &SheetId, clips: &[TrackClip], ids: &[C
         let Some((ti, ci)) = p.find_clip(sheet_id, id) else {
             continue;
         };
-        let at = span(&p.tracks(sheet_id).at(ti).clips[ci]);
+        let at = span(p.tracks(sheet_id).at(ti).clips.at(ci));
         let t = p.tracks_mut(sheet_id).head_mut(ti);
         if t.kind != TrackKind::Audio {
             continue;

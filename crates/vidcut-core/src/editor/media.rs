@@ -774,7 +774,7 @@ pub(super) fn clip_raw_media<'a>(
             "clip {id} is not a Camera Raw clip"
         )));
     }
-    let media = p.clip_media(clip).ok_or_else(|| {
+    let media = p.clip_media(clip.clip).ok_or_else(|| {
         let id = clip.media().map(|m| m.to_string()).unwrap_or_default();
         Error::not_found(format!("no media {id}"))
     })?;
@@ -784,7 +784,7 @@ pub(super) fn clip_raw_media<'a>(
         .as_ref()
         .and_then(|v| v.raw.as_ref())
         .ok_or_else(|| Error::invalid(format!("clip {id} is not a Camera Raw clip")))?;
-    Ok((clip, media, info))
+    Ok((clip.clip, media, info))
 }
 
 pub(super) fn raw_get_clip(p: &Project, sheet_id: &SheetId, id: ClipId) -> Result<Value> {

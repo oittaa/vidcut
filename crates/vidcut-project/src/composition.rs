@@ -15,7 +15,7 @@ use crate::model::{
     PathCenter, Pattern, PatternChannel, PatternKind, PivotType, Plasma, PlasmaCircle,
     PlasmaOperation, PointOutput, ProcessMode, Project, ReferenceTime, RotationOrder,
     ShadingElement, ShadingMapping, SortBy, SubPixel, TabAlignment, TextLayout, TextPlus,
-    TextTransform, Tool, ToolType, Tracker, TrackerMerge, TrackerOperation, WindowMethod,
+    TextTransform, Timed, Tool, ToolType, Tracker, TrackerMerge, TrackerOperation, WindowMethod,
 };
 use crate::motion::Area;
 use crate::pace::FileClock;
@@ -3076,8 +3076,8 @@ pub struct Frames {
 }
 
 impl Frames {
-    pub fn of(p: &Project, c: &Clip) -> Self {
-        let clock = FileClock::of(p, c);
+    pub fn of(p: &Project, c: Timed<&Clip>) -> Self {
+        let clock = FileClock::of(p, &c);
         let content = c.content_at(c.start);
         let opening = clock.frame(content);
         let closing = clock.frame(c.content_at(c.end() - 1));
@@ -3086,7 +3086,7 @@ impl Frames {
             .as_ref()
             .and_then(|x| x.composition.as_ref())
             .map_or(opening, |x| x.start);
-        let (first, last) = match p.source_range(c) {
+        let (first, last) = match p.source_range(&c) {
             Some(have) if have.end > have.start => {
                 (clock.file(have.start), clock.file_end(have.end) - 1)
             }

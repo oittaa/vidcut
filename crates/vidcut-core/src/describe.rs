@@ -1722,7 +1722,7 @@ impl Words<'_> {
             Some(c) => match (&c.name, &c.title()) {
                 (Some(n), _) if !n.is_empty() => n.clone(),
                 (_, Some(t)) => quoted(&t.label()),
-                _ => p.clip_name(c).unwrap_or_else(|| id.to_string()),
+                _ => p.clip_name(&c).unwrap_or_else(|| id.to_string()),
             },
             None => cue.map_or_else(
                 || id.to_string(),
@@ -1758,7 +1758,7 @@ impl Words<'_> {
         let Some((t, c)) = clip_of(id).and_then(|id| p.find_clip(sheet_id, id)) else {
             return String::new();
         };
-        let clip = &p.tracks(sheet_id).at(t).clips[c];
+        let clip = p.tracks(sheet_id).at(t).clips.at(c);
         let at = match edge {
             Some("tail") => clip.end(),
             _ => clip.start,

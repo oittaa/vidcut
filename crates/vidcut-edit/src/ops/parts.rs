@@ -1,6 +1,6 @@
 use super::Source;
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{Clip, ClipId, MarkPair, MarkPart, Marks, Project};
+use vidcut_project::model::{Clip, ClipId, MarkPair, MarkPart, Marks, Project, Timed};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Parts {
@@ -48,7 +48,7 @@ pub fn trim(
         let Some((ti, ci)) = p.find_clip(sheet_id, id) else {
             continue;
         };
-        let c = &p.tracks(sheet_id).at(ti).clips[ci];
+        let c = p.tracks(sheet_id).at(ti).clips.at(ci);
         let part = match c.video {
             true => MarkPart::Video,
             false => MarkPart::Audio,
@@ -80,7 +80,7 @@ pub fn trim(
     kept
 }
 
-fn bounds(c: &Clip, source: Option<(i64, i64)>, time: Option<MarkPair>) -> (i64, i64) {
+fn bounds(c: Timed<&Clip>, source: Option<(i64, i64)>, time: Option<MarkPair>) -> (i64, i64) {
     let (mut lo, mut hi) = (c.start, c.end());
     if let Some((a, b)) = source
         && let Some(speed) = c.constant_speed().filter(|s| *s > 0.0)

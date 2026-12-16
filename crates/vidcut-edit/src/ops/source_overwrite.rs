@@ -1,4 +1,5 @@
 use std::ops::Range;
+use vidcut_project::model;
 use vidcut_project::model::SheetId;
 
 use vidcut_project::error::{Error, Result};
@@ -71,23 +72,23 @@ enum Timed<'a> {
     Compound(Played<'a>),
 }
 
-fn shown(l: Lining<'_>, c: &Clip) -> Option<Range<i64>> {
-    let o = l.start(c)?.floor() as i64;
+fn shown(l: Lining<'_>, c: model::Timed<&Clip>) -> Option<Range<i64>> {
+    let o = l.start(&c)?.floor() as i64;
     let (a, b) = (c.source_at(c.start), c.source_at(c.end() - 1));
     Some(o + a.min(b)..o + a.max(b) + 1)
 }
 
-fn exact_start(l: Lining<'_>, c: &Clip) -> Option<f64> {
-    let o = l.start(c)?;
+fn exact_start(l: Lining<'_>, c: model::Timed<&Clip>) -> Option<f64> {
+    let o = l.start(&c)?;
     let a = c.source_at(c.start).min(c.source_at(c.end() - 1));
     Some(o + a as f64 + c.phase)
 }
 
-fn meets(l: Lining<'_>, c: &Clip, file: &Range<i64>) -> bool {
+fn meets(l: Lining<'_>, c: model::Timed<&Clip>, file: &Range<i64>) -> bool {
     shown(l, c).is_some_and(|s| s.start < file.end && file.start < s.end)
 }
 
-fn lag(l: Lining<'_>, c: &Clip) -> f64 {
+fn lag(l: Lining<'_>, c: model::Timed<&Clip>) -> f64 {
     c.start as f64 - exact_start(l, c).unwrap_or(0.0)
 }
 
@@ -107,12 +108,12 @@ struct Grid {
 }
 
 impl Grid {
-    fn of(l: Lining<'_>, reference: &Clip) -> Self {
+    fn of(l: Lining<'_>, reference: model::Timed<&Clip>) -> Self {
         let step = l.p.settings.fps.over(l.p.fps()).as_f64();
         let first = (reference.source_at(reference.start))
             .min(reference.source_at(reference.end() - 1)) as f64
             + reference.phase;
-        let start = l.placed(reference).map_or(0.0, |x| x + first * step);
+        let start = l.placed(&reference).map_or(0.0, |x| x + first * step);
         Self {
             zero: start - reference.start as f64 * step,
             step,
@@ -180,11 +181,11 @@ fn first_where<'a>(
     sheet_id: &SheetId,
     l: Lining<'a>,
     file: &Range<i64>,
-    test: impl Fn(&Clip) -> bool,
-) -> Option<&'a Clip> {
+    test: impl Fn(model::Timed<&Clip>) -> bool,
+) -> Option<model::Timed<&'a Clip>> {
     l.p.tracks(sheet_id)
         .every_clip()
-        .find(|c| meets(l, c, file) && test(c))
+        .find(|&c| meets(l, c, file) && test(c))
 }
 
 fn by_marks<'a>(
@@ -193,7 +194,7 @@ fn by_marks<'a>(
     file: &Range<i64>,
     a: Option<i64>,
     b: Option<i64>,
-) -> Option<&'a Clip> {
+) -> Option<model::Timed<&'a Clip>> {
     a.and_then(|a| first_where(sheet_id, l, file, |c| c.start <= a && a < c.end()))
         .or_else(|| {
             b.and_then(|b| {
@@ -210,18 +211,19 @@ fn by_playhead<'a>(
     l: Lining<'a>,
     file: &Range<i64>,
     at: i64,
-) -> Option<&'a Clip> {
-    let on = |kind: TrackKind| -> Option<&'a Clip> {
+) -> Option<model::Timed<&'a Clip>> {
+    let on = |kind: TrackKind| -> Option<model::Timed<&'a Clip>> {
         let mut clips =
             l.p.tracks(sheet_id)
                 .iter()
                 .filter(|t| t.kind == kind)
                 .flat_map(|t| t.every_clip().map(move |c| (t, c)));
-        let (track, c) = clips.find(|(_, c)| meets(l, c, file) && c.start <= at && at < c.end())?;
+        let (track, c) =
+            clips.find(|&(_, c)| meets(l, c, file) && c.start <= at && at < c.end())?;
         let time = shown(l, c).map_or(0, |s| s.start) + at - c.start;
         track
             .every_clip()
-            .find(|x| meets(l, x, file) && shown(l, x).is_some_and(|s| s.start <= time))
+            .find(|&x| meets(l, x, file) && shown(l, x).is_some_and(|s| s.start <= time))
     };
     on(TrackKind::Video)
         .or_else(|| on(TrackKind::Audio))
@@ -247,7 +249,7 @@ fn at_playhead<'a>(
     l: Lining<'a>,
     file: &Range<i64>,
     at: i64,
-) -> Option<&'a Clip> {
+) -> Option<model::Timed<&'a Clip>> {
     let here = |kind: TrackKind| {
         l.p.tracks(sheet_id)
             .iter()
@@ -255,13 +257,13 @@ fn at_playhead<'a>(
             .flat_map(TrackView::every_clip)
             .filter(move |c| c.start <= at && at < c.end())
     };
-    let met = |kind: TrackKind| here(kind).find(|c| meets(l, c, file));
+    let met = |kind: TrackKind| here(kind).find(|&c| meets(l, c, file));
     met(TrackKind::Video)
         .or_else(|| met(TrackKind::Audio))
         .or_else(|| {
             here(TrackKind::Video)
                 .chain(here(TrackKind::Audio))
-                .find(|c| shown(l, c).is_some())
+                .find(|&c| shown(l, c).is_some())
         })
         .or_else(|| first_where(sheet_id, l, file, |_| true))
 }

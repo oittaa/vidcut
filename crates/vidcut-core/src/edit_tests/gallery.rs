@@ -783,6 +783,7 @@ fn gallery_apply_freezes_and_shifts_keyed_node_effect() {
         .project()
         .clip(&f.sheet(), c2)
         .unwrap()
+        .clip
         .picture
         .as_ref()
         .unwrap()
@@ -813,6 +814,7 @@ fn gallery_apply_freezes_and_shifts_keyed_node_effect() {
         .project()
         .clip(&f.sheet(), c2)
         .unwrap()
+        .clip
         .picture
         .as_ref()
         .unwrap()

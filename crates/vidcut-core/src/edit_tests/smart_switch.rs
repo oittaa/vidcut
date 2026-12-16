@@ -83,7 +83,7 @@ fn multicam_smart_switch_visual_mode_detects_wide_and_creates_undoable_edits() {
     let p = f.editor.project();
     let v1 = p.track(&p.open_sheet(), "V1").unwrap();
     let a1 = p.track(&p.open_sheet(), "A1").unwrap();
-    let v_names: Vec<String> = v1.clips.iter().map(|c| p.clip_name(c).unwrap()).collect();
+    let v_names: Vec<String> = v1.clips.iter().map(|c| p.clip_name(&c).unwrap()).collect();
     assert_eq!(
         v_names,
         vec![

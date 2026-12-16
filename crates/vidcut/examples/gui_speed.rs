@@ -281,7 +281,7 @@ fn fill(p: &mut Project, sources: &[(MediaId, i64)]) -> Result<()> {
             }
             p.next_id.clip += 1;
             made += 1;
-            let clip: Clip = serde_json::from_value(clip)?;
+            let clip: vidcut_project::model::Timed = serde_json::from_value(clip)?;
             let at = (p
                 .tracks(&p.open_sheet())
                 .iter()

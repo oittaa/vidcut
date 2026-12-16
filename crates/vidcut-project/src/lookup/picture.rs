@@ -38,7 +38,7 @@ fn inside(p: &Project, c: &Clip, all: &mut Vec<crate::model::Media>) {
     match p.clip_played(c) {
         Some(k) => {
             for inner in k.contents().tracks.every_clip() {
-                inside(p, inner, all);
+                inside(p, &inner, all);
             }
         }
         None => {

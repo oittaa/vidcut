@@ -1,7 +1,7 @@
 use eframe::egui::{self, CursorIcon, Key, Rect, RichText, Sense, pos2, vec2};
 use vidcut_commands::{Page, Request};
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{Clip, ClipId, Project};
+use vidcut_project::model::{Clip, ClipId, Project, Timed};
 
 use crate::bridge;
 use crate::bridge::PlayerId;
@@ -31,7 +31,7 @@ fn two(at: i64) -> Vec<(i64, &'static str)> {
     vec![(at - 1, OUT), (at, IN)]
 }
 
-fn four(c: &Clip) -> Vec<(i64, &'static str)> {
+fn four(c: Timed<&Clip>) -> Vec<(i64, &'static str)> {
     vec![
         (c.start, "First frame"),
         (c.end() - 1, "Last frame"),

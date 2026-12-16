@@ -134,7 +134,7 @@ pub(super) fn gap_grab(
 
 pub(super) fn ripples(p: &Project, sheet_id: &SheetId, clip: ClipId) -> bool {
     p.find_clip(sheet_id, clip).is_some_and(|(ti, ci)| {
-        let start = p.tracks(sheet_id).at(ti).clips[ci].start;
+        let start = p.tracks(sheet_id).at(ti).clips.at(ci).start;
         p.tracks(sheet_id).at(ti).place() == MAIN
             || p.track(sheet_id, MAIN)
                 .and_then(|v1| v1.clips.last())
@@ -208,10 +208,10 @@ pub(crate) fn repaint_in(ctx: &egui::Context, wait: Duration) {
 
 pub(super) fn audio_edge(p: &Project, sheet_id: &SheetId, id: ClipId, edge: Edge) -> Option<i64> {
     let c = p.clip(sheet_id, id)?;
-    let s = if geometry::sounds(c) {
+    let s = if geometry::sounds(&c) {
         c
     } else {
-        geometry::sound_of(p, sheet_id, c)?.1
+        geometry::sound_of(p, sheet_id, &c)?.1
     };
     Some(if edge == Edge::Tail { s.end() } else { s.start })
 }
@@ -225,12 +225,12 @@ pub(super) fn audio_edit_at(
     let edges: Vec<(&Clip, i64, i64)> = if t.kind == TrackKind::Video {
         geometry::band(p, sheet_id, t, (at - 1, at + 1))
             .into_iter()
-            .map(|b| (b.picture, b.sound.start, b.sound.end()))
+            .map(|b| (b.picture.clip, b.sound.start, b.sound.end()))
             .collect()
     } else {
         (t.clips.within(at - 1, at + 1).iter())
             .filter(|c| geometry::sounds(c))
-            .map(|c| (c, c.start, c.end()))
+            .map(|c| (c.clip, c.start, c.end()))
             .collect()
     };
     [Edge::Tail, Edge::Head].into_iter().find_map(|edge| {

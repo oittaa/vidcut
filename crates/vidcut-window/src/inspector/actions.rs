@@ -14,7 +14,7 @@ use vidcut_project::generators::Axis;
 use vidcut_project::keyframes::PictureValue;
 use vidcut_project::model::{
     Clip, ClipId, ClipRetime, Ease, Effect, EffectValue, Picture, PictureTool, Project, Retime,
-    Speed, TrackKind, cleared,
+    Speed, Timed, TrackKind, cleared,
 };
 use vidcut_project::model::{CueId, SheetId};
 
@@ -31,7 +31,11 @@ use super::fields::{
 use vidcut_project::lookup;
 use vidcut_project::lookup::picture::has_picture;
 
-pub(super) fn paced_clip<'a>(p: &'a Project, sheet_id: &SheetId, id: ClipId) -> Option<&'a Clip> {
+pub(super) fn paced_clip<'a>(
+    p: &'a Project,
+    sheet_id: &SheetId,
+    id: ClipId,
+) -> Option<Timed<&'a Clip>> {
     p.clip(sheet_id, id)
         .filter(|c| crate::keyframe_editor::takes_speed(Some(p), c))
 }
@@ -82,7 +86,7 @@ impl Workspace {
             .filter_map(|&id| {
                 let (ti, ci) = p.find_clip(sheet_id, id)?;
                 let c = p.tracks(sheet_id).at(ti).clips.at(ci);
-                (p.tracks(sheet_id).at(ti).kind == TrackKind::Video && has_picture(c)).then(|| {
+                (p.tracks(sheet_id).at(ti).kind == TrackKind::Video && has_picture(&c)).then(|| {
                     let stored = c.picture.as_deref().cloned().unwrap_or_default();
                     let shown = wanted
                         .iter()
@@ -92,7 +96,7 @@ impl Workspace {
                         id: c.id,
                         stored,
                         shown,
-                        shape: shape(&p, c),
+                        shape: shape(&p, &c),
                         frame: c.content_at(self.snap.timeline.position),
                         effect_keys: effect_marks(c, self.snap.timeline.position),
                     }
@@ -181,9 +185,9 @@ impl Workspace {
                     id: c.id,
                     stored,
                     shown,
-                    rate: rate(p, c),
+                    rate: rate(p, &c),
                     retime: c.retime,
-                    project: p.clip_media(c).map_or(Retime::Nearest, |m| {
+                    project: p.clip_media(&c).map_or(Retime::Nearest, |m| {
                         vidcut_project::pace::retime_at(
                             ClipRetime::Project,
                             c.speed_at(at),

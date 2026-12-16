@@ -688,6 +688,7 @@ fn reverse_speed_clip_marker_maps_duration_and_splits_onto_matching_halves() {
         .at(0)
         .clips
         .at(0)
+        .clip
         .markers
         .iter()
         .map(|k| k.name.as_str())
@@ -699,6 +700,7 @@ fn reverse_speed_clip_marker_maps_duration_and_splits_onto_matching_halves() {
         .at(0)
         .clips
         .at(1)
+        .clip
         .markers
         .iter()
         .map(|k| k.name.as_str())
@@ -795,7 +797,7 @@ fn layered_clip_markers_add_list_and_validate_duplicate_ids() {
         json!({ "media": "m1", "range": "0f..40f" }),
     ));
     let mut p = f.editor.project().clone();
-    let mut layered = p.tracks(&p.open_sheet()).at(1).clips[0].clone();
+    let mut layered = p.tracks(&p.open_sheet()).at(1).clips.at(0).cloned();
     layered.id = ClipId::new(99);
     p.tracks_mut(&p.open_sheet())
         .track_mut(1)

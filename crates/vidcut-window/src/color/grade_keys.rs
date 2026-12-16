@@ -5,7 +5,7 @@ use vidcut_commands::Page;
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::grade_keys::{Dissolve, LAST_PROFILE};
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{Clip, Grade, GradeKeyKind, GradeNode, InputSizing, Project};
+use vidcut_project::model::{Grade, GradeKeyKind, GradeNode, InputSizing, Project, Timed};
 use vidcut_project::shortcuts::Action;
 
 use crate::bridge::PlayerId;
@@ -138,7 +138,7 @@ impl GradeKeys {
 struct Span {
     lo: f64,
     hi: f64,
-    clip: Option<Clip>,
+    clip: Option<Timed>,
     sizing: Option<InputSizing>,
 }
 
@@ -153,7 +153,7 @@ impl Span {
                 Some(Self {
                     lo: c.start as f64,
                     hi: c.end() as f64,
-                    clip: Some(c.clone()),
+                    clip: Some(c.cloned()),
                     sizing,
                 })
             }

@@ -217,7 +217,7 @@ fn track_channels(p: &Project, t: TrackView<'_>, at: i64, waveforms: &Waves) -> 
         let Some(w) = c.media().and_then(|m| waveforms.get(&m)) else {
             continue;
         };
-        let (Some(m), Some(src)) = (p.clip_media(c), w.sources.get(audio.stream as usize)) else {
+        let (Some(m), Some(src)) = (p.clip_media(&c), w.sources.get(audio.stream as usize)) else {
             continue;
         };
         let s = (c.source_at(at) as f64 + c.phase) / fps + m.origin();

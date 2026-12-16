@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
-use vidcut_project::model::{SheetId, SheetKey};
+use vidcut_project::model::{SheetId, SheetKey, Timed};
 
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, pos2,
@@ -585,7 +585,7 @@ fn sound_cuts(sheet_id: &SheetId, drawn: &Drawn<'_>, under: Option<&str>, stage:
         let cuts = tracks.iter().flat_map(|&on| {
             let heard = move |id: Option<ClipId>| {
                 let sound = id.and_then(|id| on.clip(id));
-                sound.is_some_and(|c| in_band(p, sheet_id, t, under, on, c))
+                sound.is_some_and(|c| in_band(p, sheet_id, t, under, on, &c))
             };
             let all = placed_in(p, on, ALL).into_iter();
             all.filter(move |(_, x)| heard(x.from) || heard(x.to))
@@ -601,7 +601,7 @@ fn sound_cuts(sheet_id: &SheetId, drawn: &Drawn<'_>, under: Option<&str>, stage:
 }
 
 struct Laid<'a> {
-    c: &'a Clip,
+    c: Timed<&'a Clip>,
     detail: Rc<Detail>,
     tr: TrackRect,
     video: Rect,
@@ -629,7 +629,13 @@ impl<'a> Drawn<'a> {
             .collect()
     }
 
-    fn detail(&self, sheet_id: &SheetId, stage: &mut Stage<'_>, no: usize, c: &Clip) -> Rc<Detail> {
+    fn detail(
+        &self,
+        sheet_id: &SheetId,
+        stage: &mut Stage<'_>,
+        no: usize,
+        c: Timed<&Clip>,
+    ) -> Rc<Detail> {
         stage.detail(no, |texts| {
             Detail::of(self.p, sheet_id, c, self.assets, texts)
         })
@@ -697,7 +703,7 @@ impl<'a> Drawn<'a> {
             .collect();
         stage.written(self.painter, |pen| {
             for (detail, silent, c) in &sounds {
-                detail.heard(&self.placed(self.tr, None, *silent), c, pen);
+                detail.heard(&self.placed(self.tr, None, *silent), *c, pen);
             }
         });
     }
@@ -718,11 +724,7 @@ impl<'a> Drawn<'a> {
     }
 
     fn keys(&self, sheet_id: &SheetId, stage: &mut Stage<'_>, row: Clips<'_>) {
-        let spans = || {
-            (row.placed())
-                .map(|c| (c.no(), (c.start, c.end())))
-                .collect()
-        };
+        let spans = || (row.placed()).map(|c| (c, (c.start, c.end()))).collect();
         self.keys_of(
             sheet_id,
             stage,
@@ -736,10 +738,7 @@ impl<'a> Drawn<'a> {
         let rows: Vec<&Order> = self.t.rows().map(|r| r.order()).collect();
         let spans = || {
             let parts = vidcut_project::layers::raised(self.t, i64::MIN, i64::MAX);
-            parts
-                .into_iter()
-                .map(|(c, a, b)| (c.no(), (a, b)))
-                .collect()
+            parts.into_iter().map(|(c, a, b)| (c, (a, b))).collect()
         };
         let of = Of::PartKeys(self.t.clips.order().row());
         self.keys_of(sheet_id, stage, of, rows, spans);
@@ -751,7 +750,7 @@ impl<'a> Drawn<'a> {
         stage: &mut Stage<'_>,
         of: Of,
         rows: Vec<&Order>,
-        spans: impl FnOnce() -> Vec<(ClipNo, (i64, i64))>,
+        spans: impl FnOnce() -> Vec<(vidcut_project::model::Placed, (i64, i64))>,
     ) {
         let edition = rows.iter().map(|o| stage.edition(o)).max().unwrap_or(0);
         let rows: Vec<RowNo> = rows.iter().map(|o| o.row()).collect();
@@ -760,7 +759,9 @@ impl<'a> Drawn<'a> {
         stage.items(self.spot(), of, same, || {
             let clips = spans().into_iter();
             let items = clips
-                .flat_map(|(no, span)| key_items(self.p.tracks(sheet_id).by_no(no), no, span, bent))
+                .flat_map(|(c, span)| {
+                    key_items(self.p.tracks(sheet_id).at_place(c), c.no(), span, bent)
+                })
                 .collect();
             let from = KeysFrom {
                 rows: rows.clone(),
@@ -778,11 +779,11 @@ impl<'a> Drawn<'a> {
         }
         let least = (LEAST_NARROW / scale.ppf).ceil() as i32;
         for x in places.into_iter().filter(|x| x.end - x.start >= least) {
-            let keyed = |c: &&Clip| c.audio.as_ref().is_some_and(|a| a.is_keyed());
+            let keyed = |c: &Timed<&Clip>| c.audio.as_ref().is_some_and(|a| a.is_keyed());
             let Some(c) = self.p.tracks(sheet_id).numbered(x.clip()).filter(keyed) else {
                 continue;
             };
-            let Some(band) = sound_band(&self.room(sheet_id, c), scale, c) else {
+            let Some(band) = sound_band(&self.room(sheet_id, &c), scale, c) else {
                 continue;
             };
             let [left, right] = [x.start, x.end].map(|at| scale.xf(i64::from(at)));
@@ -804,8 +805,14 @@ impl<'a> Drawn<'a> {
         TrackRect { rect, audio_top }
     }
 
-    fn laid(&self, sheet_id: &SheetId, stage: &mut Stage<'_>, no: usize, c: &'a Clip) -> Laid<'a> {
-        let (tr, scale) = (self.room(sheet_id, c), self.scale);
+    fn laid(
+        &self,
+        sheet_id: &SheetId,
+        stage: &mut Stage<'_>,
+        no: usize,
+        c: Timed<&'a Clip>,
+    ) -> Laid<'a> {
+        let (tr, scale) = (self.room(sheet_id, &c), self.scale);
         let TrackRect { rect, audio_top } = tr;
         let x0 = scale.xf(c.start);
         let x1 = scale.xf(c.end()).max(x0 + 1.0);
@@ -826,7 +833,7 @@ impl<'a> Drawn<'a> {
         let (c, own) = (x.c, x.own);
         let inner = x.video.shrink2(vec2(1.0, 1.0));
         match self.look.clip_view {
-            ClipView::Thumbnail => thumbnails(pen, own, inner, p, c, assets),
+            ClipView::Thumbnail => thumbnails(pen, own, inner, p, &c, assets),
             ClipView::ColorStrip => {
                 color_strip(pen, own, inner, scale, p, c, assets);
                 marker_pips(pen, own, inner, scale, p, c, markers);
@@ -842,7 +849,7 @@ impl<'a> Drawn<'a> {
 
     fn title(&self, x: &Laid<'_>) {
         let (ctx, sheet) = (self.painter.ctx(), self.assets.sheet);
-        let Some(texture) = self.assets.titles.of(ctx, self.p, sheet, x.c) else {
+        let Some(texture) = self.assets.titles.of(ctx, self.p, sheet, &x.c) else {
             return;
         };
         let inner = x.video.shrink2(vec2(1.0, 1.0));
@@ -866,7 +873,7 @@ fn parted(r: Rect) -> Rect {
 }
 
 fn key_items<'a>(
-    c: &'a Clip,
+    c: Timed<&'a Clip>,
     no: ClipNo,
     span: (i64, i64),
     bent: Option<ClipId>,
@@ -874,22 +881,28 @@ fn key_items<'a>(
     let how = Keyed {
         pictured: c.video,
         retimed: c.speed.as_ref().is_some_and(|s| s.sections.len() > 1),
-        bent: bent == Some(c.id) && elastic(c),
+        bent: bent == Some(c.id) && elastic(&c),
     };
-    let clip = is_keyed(c).then(|| Item::keyed(span, no, how, theme::KEY_ON));
-    let keys = c.audio.iter().flat_map(|a| a.gain_keys.iter());
+    let clip = is_keyed(&c).then(|| Item::keyed(span, no, how, theme::KEY_ON));
+    let keys = c.clip.audio.iter().flat_map(|a| a.gain_keys.iter());
     let keys =
         keys.map(move |k| Item::volume_key(span, no, c.key_time(k.frame), volume_level(k.value)));
     clip.into_iter().chain(keys)
 }
 
-fn chosen_keys(painter: &Painter, band: Rect, scale: &Scale, c: &Clip, chosen: &[(ClipId, i64)]) {
+fn chosen_keys(
+    painter: &Painter,
+    band: Rect,
+    scale: &Scale,
+    c: Timed<&Clip>,
+    chosen: &[(ClipId, i64)],
+) {
     let Some(a) = c.audio.as_ref().filter(|a| a.is_keyed()) else {
         return;
     };
     let accent = theme::colors().accent;
     for (i, k) in a.gain_keys.iter().enumerate() {
-        let Some(at) = key_point(band, scale, c, k).filter(|_| chosen_on(chosen, c, k.frame))
+        let Some(at) = key_point(band, scale, c, k).filter(|_| chosen_on(chosen, &c, k.frame))
         else {
             continue;
         };
@@ -975,7 +988,7 @@ fn color_strip(
     rect: Rect,
     scale: &Scale,
     p: &Project,
-    c: &Clip,
+    c: Timed<&Clip>,
     assets: &Assets,
 ) {
     if let Some(tiles) = assets.tiles
@@ -1007,7 +1020,7 @@ fn marker_pips(
     rect: Rect,
     scale: &Scale,
     p: &Project,
-    c: &Clip,
+    c: Timed<&Clip>,
     markers: &[&Marker],
 ) {
     let marker_h = (rect.height() * 0.25).clamp(2.0, 4.0);
@@ -1034,10 +1047,10 @@ fn filmstrip(
     rect: Rect,
     scale: &Scale,
     p: &Project,
-    c: &Clip,
+    c: Timed<&Clip>,
     assets: &Assets,
 ) {
-    let Some(s) = Strip::of(pen.ppp, rect, c, assets) else {
+    let Some(s) = Strip::of(pen.ppp, rect, &c, assets) else {
         return;
     };
     let tile_w = s.tile_w;

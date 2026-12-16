@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 use vidcut_commands::{Envelope, GradePalette, Page};
 use vidcut_project::model::{
     Clip, ClipId, Grade, MagicMask, MaskClick, MaskFinesse, MaskQuality, MorphMode, MorphShape,
-    Project,
+    Project, Timed,
 };
 
 use crate::bridge;
@@ -238,7 +238,7 @@ fn dot(painter: &egui::Painter, at: Pos2, c: &MaskClick, picked: bool) {
     painter.circle_filled(at, radius, color_of(c));
 }
 
-pub(super) fn clip_frames(c: &Clip) -> (i64, i64) {
+pub(super) fn clip_frames(c: Timed<&Clip>) -> (i64, i64) {
     (c.content_at(c.start), c.content_at(c.end() - 1))
 }
 
@@ -886,7 +886,7 @@ impl Workspace {
         let shown = (self.color.mask.finessing.as_ref()).map_or(mask.finesse, |h| h.finesse);
         let rows = Rows {
             p: &p,
-            clip: c,
+            clip: &c,
             hidden: hide,
             of,
             n,

@@ -1938,7 +1938,7 @@ impl Workspace {
                     let end = clips
                         .iter()
                         .filter_map(|&x| view.clip(sheet_id, x))
-                        .map(vidcut_project::model::Clip::end)
+                        .map(|c| c.end())
                         .max()
                         .unwrap_or(c.end());
                     out.started_drag = Some(CrossDrag {
@@ -2285,7 +2285,7 @@ impl crate::timeline::TimelineView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vidcut_project::model::{Clip, Settings};
+    use vidcut_project::model::Settings;
 
     fn two_timeline_project() -> (Project, TimelineId, TimelineId) {
         let mut p = Project::new(Settings::default());
@@ -2432,7 +2432,7 @@ mod tests {
 
     #[test]
     fn shift_track_clips_remaps_same_kind_only() {
-        let clip: Clip = serde_json::from_value(json!({
+        let clip: vidcut_project::model::Timed = serde_json::from_value(json!({
             "id": "c1",
             "media": "m1",
             "start": 0,

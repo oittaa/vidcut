@@ -89,9 +89,12 @@ impl Workspace {
         (id, mut picture): (ClipId, Picture),
     ) -> (ClipId, Picture) {
         let p = self.project();
-        if let Some((p, g)) =
-            p.and_then(|p| Some((p, vidcut_project::grade::acting(p, p.clip(sheet_id, id)?)?)))
-        {
+        if let Some((p, g)) = p.and_then(|p| {
+            Some((
+                p,
+                vidcut_project::grade::acting(p, p.clip(sheet_id, id)?.clip)?,
+            ))
+        }) {
             let own = picture.grade.take();
             let side = |side| vidcut_project::grade::side_shown(p, g, side, p.fps());
             let post = side(GroupGrade::Post);
@@ -151,7 +154,7 @@ impl Workspace {
         };
         let frame = p.frame_size();
         let own = c.picture.as_ref().and_then(|pic| pic.grade.as_ref());
-        let group = vidcut_project::grade::acting(p, c);
+        let group = vidcut_project::grade::acting(p, &c);
         let side = |side| vidcut_project::grade::side_shown(p, group?, side, p.fps());
         let (pre, post) = (side(GroupGrade::Pre), side(GroupGrade::Post));
         let (pre, post) = (pre.as_deref(), post.as_deref());
@@ -222,7 +225,7 @@ impl Workspace {
                 let frame = p.frame_size();
                 let whole = c.picture.as_ref().and_then(|pic| pic.grade.as_ref());
                 let stored = whole.map_or_else(|| Grade::usual(frame), |g| g.layer(layer, frame));
-                let name = p.clip_name(c).unwrap_or_else(|| id.to_string());
+                let name = p.clip_name(&c).unwrap_or_else(|| id.to_string());
                 Some((GradeOf::Clip(id, layer), name, stored))
             }
             GradeLevel::Timeline => {
@@ -375,7 +378,7 @@ impl Workspace {
         let shown = (self.project()).zip(id).and_then(|(p, id)| {
             let c = p.clip(sheet_id, id)?;
             let info = p
-                .clip_media(c)
+                .clip_media(&c)
                 .and_then(|m| m.info.video.as_ref())
                 .and_then(|v| v.raw.as_ref())?
                 .clone();

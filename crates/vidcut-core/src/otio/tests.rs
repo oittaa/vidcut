@@ -496,6 +496,7 @@ fn keyed_pan_round_trips_without_vidcut_metadata() {
         .unwrap()
         .clips
         .at(0)
+        .clip
         .audio
         .as_ref()
         .expect("audio");
@@ -537,6 +538,7 @@ fn disabled_keyed_pan_round_trips_without_vidcut_metadata() {
         .unwrap()
         .clips
         .at(0)
+        .clip
         .audio
         .as_ref()
         .expect("audio");
@@ -570,6 +572,7 @@ fn keyed_centered_pan_round_trips_with_vidcut_metadata() {
         .unwrap()
         .clips
         .at(0)
+        .clip
         .audio
         .as_ref()
         .expect("audio");
@@ -821,6 +824,7 @@ fn an_equalizer_effect_of_a_file_sets_the_equalizer() {
         .at(1)
         .clips
         .at(0)
+        .clip
         .audio
         .as_ref()
         .unwrap();
@@ -866,6 +870,7 @@ fn a_disabled_equalizer_of_a_file_imports_off() {
         .at(1)
         .clips
         .at(0)
+        .clip
         .audio
         .as_ref()
         .unwrap();
@@ -913,6 +918,7 @@ fn a_keyed_equalizer_of_a_file_stays_carried() {
         .at(1)
         .clips
         .at(0)
+        .clip
         .audio
         .as_ref()
         .unwrap();
@@ -1407,7 +1413,7 @@ fn imported_otio_compound_opens_edits_closes_and_keeps_sequence_id() {
     let seq_id = {
         let p = f.editor.project();
         let k = p
-            .clip_compound(p.clip(&p.open_sheet(), id).unwrap())
+            .clip_compound(&p.clip(&p.open_sheet(), id).unwrap())
             .unwrap();
         assert!(k.kept_otio.is_some());
         k.sequence_id.clone()
@@ -1417,7 +1423,7 @@ fn imported_otio_compound_opens_edits_closes_and_keeps_sequence_id() {
     f.ok(req("compound.close", json!({})));
     let p = f.editor.project();
     let k = p
-        .clip_compound(p.clip(&p.open_sheet(), id).unwrap())
+        .clip_compound(&p.clip(&p.open_sheet(), id).unwrap())
         .unwrap();
     assert_eq!(k.sequence_id, seq_id);
     assert_eq!(
@@ -1458,7 +1464,7 @@ fn compound_markers_roundtrip_through_otio_without_becoming_outer_markers() {
     let imported_id = f2.editor.project().tracks(&f2.sheet()).at(0).clips[0].id;
     let p2 = f2.editor.project();
     let k = p2
-        .clip_compound(p2.clip(&p2.open_sheet(), imported_id).unwrap())
+        .clip_compound(&p2.clip(&p2.open_sheet(), imported_id).unwrap())
         .unwrap();
     assert_eq!(k.sheet.markers.len(), 1);
     assert_eq!(
@@ -1500,7 +1506,7 @@ fn compound_start_tc_round_trips_in_otio_with_zero_based_source_range() {
     assert_eq!(
         f2.editor
             .project()
-            .clip_compound(f2.editor.project().clip(&f2.sheet(), imported_id).unwrap())
+            .clip_compound(&f2.editor.project().clip(&f2.sheet(), imported_id).unwrap())
             .unwrap()
             .sheet
             .start_tc,

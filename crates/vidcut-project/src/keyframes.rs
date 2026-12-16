@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::collections::HashSet;
 
 use crate::clip_effects::rounded;
@@ -5,7 +6,7 @@ use crate::effect_keys::Keyed;
 use crate::fader::{GAIN, PAN};
 use crate::model::{
     Clip, ClipAudio, Composition, Crop, Ease, Effect, Grade, Handle, KeyRepeat, KeyStep, Keyframe,
-    Node, Picture, PositionHandles, Title, TitleKind,
+    Node, Picture, PositionHandles, Timed, Title, TitleKind,
 };
 use crate::shared::Shared;
 use crate::time::Rational;
@@ -564,7 +565,7 @@ impl ClipAudio {
     }
 }
 
-impl Clip {
+impl<C: Borrow<Clip>> Timed<C> {
     pub fn key_at(&self, t: f64) -> f64 {
         self.content_at(self.start) as f64 + t - self.start as f64
     }

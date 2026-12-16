@@ -1,6 +1,6 @@
 use crate::lookup::linked;
 use crate::model::SheetId;
-use crate::model::{Clip, ClipId, Edge, Project, TrackView};
+use crate::model::{Clip, ClipId, Edge, Project, Timed, TrackView};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StripFrame {
@@ -11,11 +11,11 @@ pub struct StripFrame {
 
 pub fn strip(
     p: &Project,
-    c: &Clip,
+    c: Timed<&Clip>,
     outgoing: bool,
     numbers: impl IntoIterator<Item = i64>,
 ) -> Vec<StripFrame> {
-    let have = p.source_range(c);
+    let have = p.source_range(&c);
     let zero = if outgoing { c.end() - 1 } else { c.start };
     numbers
         .into_iter()
@@ -44,17 +44,17 @@ pub fn extends(p: &Project, t: TrackView<'_>, at: i64) -> (bool, bool) {
         t.clips
             .iter()
             .find(|c| if tail { c.end() == at } else { c.start == at })
-            .is_some_and(|c| room(p, c, tail) > 0)
+            .is_some_and(|c| room(p, &c, tail) > 0)
     };
     (side(true), side(false))
 }
 
-pub fn side_reach(p: &Project, c: &Clip, edge: Edge, ripple: bool) -> (i64, i64) {
+pub fn side_reach(p: &Project, c: Timed<&Clip>, edge: Edge, ripple: bool) -> (i64, i64) {
     match edge {
-        Edge::Tail => (1 - c.duration, room(p, c, true)),
+        Edge::Tail => (1 - c.duration, room(p, &c, true)),
         Edge::Head => {
             let before = if ripple { i64::MAX } else { c.start };
-            (-room(p, c, false).min(before), c.duration - 1)
+            (-room(p, &c, false).min(before), c.duration - 1)
         }
     }
 }
@@ -70,7 +70,7 @@ fn least_of(
     sheet_id: &SheetId,
     ids: &[ClipId],
     alone: bool,
-    reach: impl Fn(&Clip) -> (i64, i64),
+    reach: impl Fn(Timed<&Clip>) -> (i64, i64),
 ) -> (i64, i64) {
     let ids = match alone {
         true => ids.to_vec(),
@@ -96,6 +96,6 @@ pub fn trim_reach(
 
 pub fn slip_reach(p: &Project, sheet_id: &SheetId, ids: &[ClipId], alone: bool) -> (i64, i64) {
     least_of(p, sheet_id, ids, alone, |c| {
-        (-room(p, c, false), room(p, c, true))
+        (-room(p, &c, false), room(p, &c, true))
     })
 }

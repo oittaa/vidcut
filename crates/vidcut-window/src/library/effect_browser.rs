@@ -266,7 +266,7 @@ impl Workspace {
             .copied()
             .filter(|&id| {
                 p.find_clip(sheet_id, id).is_some_and(|(ti, ci)| {
-                    lookup::picture::takes_effects(p.tracks(sheet_id).at(ti).clips.at(ci))
+                    lookup::picture::takes_effects(&p.tracks(sheet_id).at(ti).clips.at(ci))
                 })
             })
             .collect()

@@ -1,6 +1,6 @@
 use std::ops::Range;
 use vidcut_project::lookup::multicam::{SourceGrid, camera_order};
-use vidcut_project::model::{MediaId, SheetId, SyncGroupId, TimelineId};
+use vidcut_project::model::{MediaId, SheetId, SyncGroupId, Timed, TimelineId};
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -639,7 +639,7 @@ fn angle_tracks(
 fn angle_source_tracks(p: &Project, track: TrackView<'_>) -> Vec<(TrackFormat, Vec<u32>)> {
     let mut layouts: Vec<Vec<(TrackFormat, Vec<u32>)>> = Vec::new();
     for c in &track.clips {
-        let one = match p.clip_media(c) {
+        let one = match p.clip_media(&c) {
             Some(m) => embedded_tracks(m),
             None => vec![(track.format, (0..track.format.channels() as u32).collect())],
         };
@@ -776,7 +776,7 @@ pub fn new_clip(
         && let Some((first, rest)) = sounds.split_first_mut()
     {
         let ref_format = first.format;
-        let ref_clips: Vec<Clip> = first.clips.iter().cloned().collect();
+        let ref_clips: Vec<Timed> = first.clips.iter().cloned().collect();
         for other in rest {
             other.format = ref_format;
             other.clips = ref_clips
@@ -848,7 +848,7 @@ pub fn parts_at(p: &Project, sheet_id: &SheetId, at: i64, tracks: AngleTracks) -
 fn checked(p: &Project, sheet_id: &SheetId, id: ClipId, angle: u32) -> Result<()> {
     let count = p
         .clip(sheet_id, id)
-        .and_then(|c| angle_count(p, c))
+        .and_then(|c| angle_count(p, &c))
         .unwrap_or(0);
     match (1..=count).contains(&angle) {
         true => Ok(()),
@@ -907,10 +907,10 @@ pub fn switch(
         let Some(c) = p.clip(sheet_id, id) else {
             continue;
         };
-        let (Some(count), Some(now)) = (angle_count(p, c), c.angle()) else {
+        let (Some(count), Some(now)) = (angle_count(p, &c), c.angle()) else {
             continue;
         };
-        if !open(p, c, id) {
+        if !open(p, &c, id) {
             continue;
         }
         let angle = match choice {

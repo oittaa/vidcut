@@ -440,7 +440,7 @@ pub fn frame_of(p: &Project, sheet_id: &SheetId, of: &GradeOf, at: i64) -> Resul
         None => Ok(at),
         Some(id) => {
             let (ti, ci) = locate(p, sheet_id, id)?;
-            Ok(p.tracks(sheet_id).at(ti).clips[ci].content_at(at))
+            Ok(p.tracks(sheet_id).at(ti).clips.at(ci).content_at(at))
         }
     }
 }
@@ -508,7 +508,7 @@ pub fn store(p: &mut Project, sheet_id: &SheetId, of: &GradeOf, grade: &Grade) -
 pub fn put_whole(p: &mut Project, sheet_id: &SheetId, id: ClipId, mut grade: Grade) -> Result<()> {
     checked(&grade)?;
     let (ti, ci) = locate(p, sheet_id, id)?;
-    super::grade_mattes::fit(p, &p.tracks(sheet_id).at(ti).clips[ci], &mut grade);
+    super::grade_mattes::fit(p, &p.tracks(sheet_id).at(ti).clips.at(ci), &mut grade);
     let grade = (!grade.is_usual(p.frame_size())).then_some(grade);
     let mut c = p.tracks_mut(sheet_id).clip_mut(ti, ci);
     let mut picture = c.picture.take().unwrap_or_default();
@@ -1846,7 +1846,7 @@ fn lone_input(g: &Grade, m: u32) -> Option<GradeLink> {
 }
 
 pub fn file_of(p: &Project, sheet_id: &SheetId, id: ClipId) -> Option<Rational> {
-    vidcut_project::conform::file_of(p, p.clip(sheet_id, id)?)
+    vidcut_project::conform::file_of(p, p.clip(sheet_id, id)?.clip)
 }
 
 pub(super) fn shown_file(p: &Project, sheet_id: &SheetId, of: &GradeOf) -> Option<Rational> {

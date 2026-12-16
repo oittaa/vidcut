@@ -10,13 +10,13 @@ use super::{
 use vidcut_project::error::Result;
 use vidcut_project::lookup;
 use vidcut_project::lookup::{check_source, locate, main_index};
-use vidcut_project::model::{Clip, ClipId, Edge, Project};
+use vidcut_project::model::{Clip, ClipId, Edge, Project, Timed};
 
 pub(super) struct Tail {
     pub id: ClipId,
     pub by: i64,
     pub gap: i64,
-    pub own: Vec<Clip>,
+    pub own: Vec<Timed>,
 }
 
 impl Tail {
@@ -24,9 +24,9 @@ impl Tail {
         let mut own = Vec::new();
         for id in p.tied(sheet_id, id) {
             if let Some(c) = p.clip(sheet_id, id).filter(|_| by > 0) {
-                let mut form = c.clone();
+                let mut form = c.cloned();
                 form.duration += by;
-                form = in_media(p, form, "at this length").unwrap_or_else(|_| c.clone());
+                form = in_media(p, form, "at this length").unwrap_or_else(|_| c.cloned());
                 own.extend((form.duration < c.duration + by).then_some(form));
             }
         }
@@ -40,7 +40,7 @@ struct Grown {
 }
 
 fn longer(p: &Project, sheet_id: &SheetId, (ti, ci): (usize, usize), by: i64) -> Result<i64> {
-    let mut c = p.tracks(sheet_id).at(ti).clips[ci].clone();
+    let mut c = p.tracks(sheet_id).at(ti).clips.at(ci).cloned();
     c.duration += by;
     check_source(p, &c)?;
     Ok(c.duration)
@@ -88,7 +88,10 @@ pub(super) fn fit_in(p: &mut Project, sheet_id: &SheetId, parts: Vec<Taken>) {
             .tracks(sheet_id)
             .index_of(part.track)
             .expect("tracks stay");
-        match between(&part.clip, room(p, sheet_id, ti, &part, &Later::default())) {
+        match between(
+            part.clip.view(),
+            room(p, sheet_id, ti, &part, &Later::default()),
+        ) {
             Some(clip) => place(p, sheet_id, ti, clip),
             None => over.extend(part.clip.from_zero().map(|clip| (ti, clip))),
         }
@@ -100,10 +103,10 @@ pub(super) fn fit_in(p: &mut Project, sheet_id: &SheetId, parts: Vec<Taken>) {
     follow::settle(p, sheet_id, &ids);
 }
 
-fn between(c: &Clip, (from, until): (i64, i64)) -> Option<Clip> {
+fn between(c: Timed<&Clip>, (from, until): (i64, i64)) -> Option<Timed> {
     let (a, b) = (c.start.max(from), c.end().min(until));
     (a < b).then(|| {
-        let mut c = c.clone();
+        let mut c = c.cloned();
         c.move_head(a - c.start);
         c.duration = b - a;
         c
@@ -118,7 +121,7 @@ fn room(p: &Project, sheet_id: &SheetId, ti: usize, part: &Taken, later: &Later)
         Some(_) => 0,
         None => row.clips.len(),
     });
-    let moved = |c: &Clip, t: i64| t + later.shift(ti, c.start);
+    let moved = |c: Timed<&Clip>, t: i64| t + later.shift(ti, c.start);
     let before = next.checked_sub(1).map(|k| row.clips.at(k));
     let from = before.map_or(0, |c| moved(c, c.end()));
     let until = (row.clips.get(next)).map_or(i64::MAX, |c| moved(c, c.start));
@@ -434,7 +437,7 @@ pub(super) fn tails_across(
             .index_of(part.track)
             .expect("tracks stay");
         check_source(p, &part.clip)?;
-        let here = between(&part.clip, room(p, sheet_id, ti, &part, later));
+        let here = between(part.clip.view(), room(p, sheet_id, ti, &part, later));
         match here.filter(|c| c.start < end && edits.get(&ti) == Some(&end)) {
             Some(clip) => place(p, sheet_id, ti, clip),
             None => {
@@ -470,7 +473,7 @@ pub(super) fn gaps_across(
         let lead = parts.leads.first().copied().unwrap_or(id);
         for id in std::iter::once(lead).chain(parts.rest.iter().map(|&(id, _)| id)) {
             let (ti, ci) = locate(p, sheet_id, id)?;
-            let end = p.tracks(sheet_id).at(ti).clips[ci].end();
+            let end = p.tracks(sheet_id).at(ti).clips.at(ci).end();
             first.get_or_insert(end);
             homes.entry(ti).or_insert((end, frames));
         }

@@ -19,6 +19,7 @@ fn comp_set_toggles_softness_on_fill_on_shading_element() {
         let comp = p
             .clip(&p.open_sheet(), clip)
             .unwrap()
+            .clip
             .picture
             .as_ref()
             .unwrap()
@@ -58,6 +59,7 @@ fn comp_cst_node_supports_pre_divide_post_multiply_and_auto_ootf() {
             .project()
             .clip(&f.sheet(), clip)
             .unwrap()
+            .clip
             .picture
             .as_ref()
             .unwrap()
@@ -136,6 +138,7 @@ fn comp_bitmap_mask_supports_reverse_range_keys_and_map_inputs() {
         .project()
         .clip(&f.sheet(), clip)
         .unwrap()
+        .clip
         .picture
         .as_ref()
         .unwrap()
@@ -203,6 +206,7 @@ fn comp_background_gradient_stop_keyframes_pad_mismatched_counts() {
         .project()
         .clip(&f.sheet(), clip)
         .unwrap()
+        .clip
         .picture
         .as_ref()
         .unwrap()
@@ -255,6 +259,7 @@ fn comp_generator_image_tab_sets_and_validates_fields() {
         .project()
         .clip(&f.sheet(), clip)
         .unwrap()
+        .clip
         .picture
         .as_ref()
         .unwrap()
@@ -287,6 +292,7 @@ fn comp_generator_image_tab_sets_and_validates_fields() {
         .project()
         .clip(&f.sheet(), clip)
         .unwrap()
+        .clip
         .picture
         .as_ref()
         .unwrap()
@@ -336,6 +342,7 @@ fn comp_gradient_reset_clears_stop_keys_and_stops_for_background_and_fast_noise(
         .project()
         .clip(&f.sheet(), clip)
         .unwrap()
+        .clip
         .picture
         .as_ref()
         .unwrap()
@@ -384,6 +391,7 @@ fn comp_set_stores_validates_and_roundtrips_text_plus_tab_stops() {
         let comp = p
             .clip(&p.open_sheet(), clip)
             .unwrap()
+            .clip
             .picture
             .as_ref()
             .unwrap()
@@ -447,6 +455,7 @@ fn comp_set_stores_and_normalizes_clip_and_brush_image_sources() {
             .project()
             .clip(&f.sheet(), clip)
             .unwrap()
+            .clip
             .picture
             .as_ref()
             .unwrap()
@@ -651,6 +660,7 @@ fn comp_set_and_key_updates_text_modifiers() {
         .project()
         .clip(&f.sheet(), clip)
         .unwrap()
+        .clip
         .picture
         .as_ref()
         .unwrap()
@@ -705,6 +715,7 @@ fn text_modifiers_roundtrip_through_otio() {
         .project()
         .clip(&f.sheet(), clip)
         .unwrap()
+        .clip
         .picture
         .as_ref()
         .unwrap()

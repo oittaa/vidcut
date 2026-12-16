@@ -13,7 +13,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use vidcut_commands::{EditTool, Page};
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{ClipId, Ease, MAIN, Project, TrackKind, USUAL_X_LEVEL, USUAL_X_POINT};
+use vidcut_project::model::{
+    ClipId, Ease, MAIN, Project, Timed, TrackKind, USUAL_X_LEVEL, USUAL_X_POINT,
+};
 use vidcut_project::shortcuts::Action;
 
 use super::edit_points::{
@@ -379,7 +381,7 @@ impl Workspace {
             let c = p
                 .clip(&p.open_sheet(), id)
                 .ok_or_else(|| format!("there is no clip {id}"))?;
-            if !geometry::elastic(c) {
+            if !geometry::elastic(&c) {
                 return Err(format!("{id} has Elastic Wave off"));
             }
         }
@@ -947,8 +949,8 @@ impl Workspace {
         {
             let shown = p
                 .clip(sheet_id, id)
-                .cloned()
-                .and_then(|c| resp.context_menu(|ui| self.clip_menu(sheet_id, ui, &c)));
+                .map(Timed::cloned)
+                .and_then(|c| resp.context_menu(|ui| self.clip_menu(sheet_id, ui, c.view())));
             if shown.is_none() {
                 self.timeline.clip_menu = None;
             }
@@ -1019,7 +1021,7 @@ impl Workspace {
                 let key = if falling { "fade_out" } else { "fade_in" };
                 let faded = p
                     .clip(sheet_id, clip)
-                    .and_then(|c| c.audio.as_ref())
+                    .and_then(|c| c.clip.audio.as_ref())
                     .is_some_and(|a| {
                         if falling {
                             a.fade_out.is_some()
@@ -1056,9 +1058,9 @@ impl Workspace {
                     .clip(sheet_id, id)
                     .filter(|c| c.takes.is_some() && c.speed.is_none())
                 && let Some(row) = rows.at(pos.y)
-                && on_badge(c, &row.rect, pos, scale.xf(c.start))
+                && on_badge(&c, &row.rect, pos, scale.xf(c.start))
             {
-                let c = c.clone();
+                let c = c.clip.clone();
                 self.open_takes(&c);
             } else if let Hit::Clip(id) | Hit::Slip(id) = what
                 && self.desk.page == Page::Edit
@@ -1222,7 +1224,7 @@ impl Workspace {
         for &(id, f) in self.timeline.keys.iter().filter(|_| self.volume_shown()) {
             let there = p
                 .clip(sheet_id, id)
-                .and_then(|c| c.audio.as_ref())
+                .and_then(|c| c.clip.audio.as_ref())
                 .is_some_and(|a| a.gain_keys.iter().any(|k| k.frame == f));
             if !there {
                 continue;
@@ -1290,7 +1292,7 @@ impl Workspace {
     ) {
         let Some(keys) = p
             .clip(sheet_id, clip)
-            .and_then(|c| c.audio.as_ref())
+            .and_then(|c| c.clip.audio.as_ref())
             .map(|a| a.gain_keys.clone())
         else {
             return;
@@ -1415,7 +1417,7 @@ impl crate::timeline::TimelineView {
             let (lo, hi) = (from.1.min(frame), from.1.max(frame));
             let frames: Vec<i64> = p
                 .clip(sheet_id, key.0)
-                .and_then(|c| c.audio.as_ref())
+                .and_then(|c| c.clip.audio.as_ref())
                 .map(|a| a.gain_keys.iter().map(|k| k.frame).collect())
                 .unwrap_or_default();
             for f in frames.into_iter().filter(|f| (lo..=hi).contains(f)) {

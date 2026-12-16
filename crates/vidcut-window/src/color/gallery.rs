@@ -1586,7 +1586,7 @@ impl Workspace {
                             c.start + (c.duration / 2).max(0)
                         };
                         Some(SplitCell {
-                            label: clip_label(c),
+                            label: clip_label(&c),
                             active: active_clip == Some(id),
                             source: SplitSource::Frame(Arc::clone(p), at, None),
                             action: SplitAction::Seek(at),
@@ -1598,7 +1598,7 @@ impl Workspace {
                 let Some(cur) = active_clip else {
                     return Vec::new();
                 };
-                let all: Vec<&vidcut_project::model::Clip> = p
+                let all: Vec<vidcut_project::model::Timed<&vidcut_project::model::Clip>> = p
                     .tracks(sheet_id)
                     .iter()
                     .filter(|t| {
@@ -1625,7 +1625,7 @@ impl Workspace {
                             c.start + (c.duration / 2).max(0)
                         };
                         SplitCell {
-                            label: clip_label(c),
+                            label: clip_label(&c),
                             active: idx == pos,
                             source: SplitSource::Frame(Arc::clone(p), at, None),
                             action: SplitAction::Seek(at),
@@ -1655,7 +1655,7 @@ impl Workspace {
                             c.start + (c.duration / 2).max(0)
                         };
                         SplitCell {
-                            label: clip_label(c),
+                            label: clip_label(&c),
                             active: c.id == cur,
                             source: SplitSource::Frame(Arc::clone(p), at, None),
                             action: SplitAction::Seek(at),
@@ -1906,22 +1906,22 @@ fn version_split_projects(
         ));
     }
     let clip_ref = p.clip(sheet_id, cur);
-    let (active_ver, names): (usize, Vec<String>) = match clip_ref.and_then(|c| c.versions.as_ref())
-    {
-        Some(v) => {
-            let remote = clip_ref.into_iter().filter(|_| v.remote);
-            let remote = remote.flat_map(|c| lookup::grade_versions::remote(p, c));
-            let local = v.local.iter().filter(|_| !v.remote);
-            let mut names: Vec<String> = (remote.chain(local).enumerate())
-                .map(|(i, x)| x.shown(i + 1))
-                .collect();
-            if names.is_empty() {
-                names.push("Version 1".into());
+    let (active_ver, names): (usize, Vec<String>) =
+        match clip_ref.and_then(|c| c.clip.versions.as_ref()) {
+            Some(v) => {
+                let remote = clip_ref.into_iter().filter(|_| v.remote);
+                let remote = remote.flat_map(|c| lookup::grade_versions::remote(p, c.clip));
+                let local = v.local.iter().filter(|_| !v.remote);
+                let mut names: Vec<String> = (remote.chain(local).enumerate())
+                    .map(|(i, x)| x.shown(i + 1))
+                    .collect();
+                if names.is_empty() {
+                    names.push("Version 1".into());
+                }
+                (v.current, names)
             }
-            (v.current, names)
-        }
-        None => (1, vec!["Version 1".into()]),
-    };
+            None => (1, vec!["Version 1".into()]),
+        };
     let cap = if mode == SplitScreenMode::VersionsAndOriginal {
         15
     } else {
@@ -2243,7 +2243,7 @@ mod tests {
     use super::*;
     use vidcut_project::lookup;
     use vidcut_project::model::{
-        Clip, GradeNode, GradeVersion, GradeVersions, Media, MediaInfo, VideoInfo,
+        GradeNode, GradeVersion, GradeVersions, Media, MediaInfo, VideoInfo,
     };
 
     fn test_project_with_clip() -> (Project, ClipId) {
@@ -2289,7 +2289,7 @@ mod tests {
         .unwrap();
         p.media.push(m);
         let clip_id = p.alloc_clip_id();
-        let mut c: Clip = serde_json::from_value(json!({
+        let mut c: vidcut_project::model::Timed = serde_json::from_value(json!({
             "id": clip_id,
             "media": "m1",
             "start": 0,

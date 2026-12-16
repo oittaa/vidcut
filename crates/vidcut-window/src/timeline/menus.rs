@@ -241,7 +241,7 @@ impl Workspace {
         &mut self,
         sheet_id: &SheetId,
         ui: &mut egui::Ui,
-        c: &vidcut_project::model::Clip,
+        c: vidcut_project::model::Timed<&vidcut_project::model::Clip>,
     ) {
         if !self.snap.selection.ranges.is_empty() {
             self.range_menu(sheet_id, ui);
@@ -271,7 +271,7 @@ impl Workspace {
         }
         let subclip = self
             .project()
-            .and_then(|p| p.clip_media(c))
+            .and_then(|p| p.clip_media(&c))
             .filter(|m| m.subclip.is_some())
             .map(|m| m.id);
         if let Some(media) = subclip
@@ -307,7 +307,7 @@ impl Workspace {
         let current = self.project().and_then(|p| {
             let shown = clips
                 .iter()
-                .map(|&id| p.clip(sheet_id, id).and_then(|c| p.clip_color(c)));
+                .map(|&id| p.clip(sheet_id, id).and_then(|c| p.clip_color(c.clip)));
             theme::same_color(shown).map(str::to_string)
         });
         ui.menu_button("Clip Color", |ui| {
@@ -399,13 +399,13 @@ impl Workspace {
                 self.send("edit.decompose", json!({ "clips": [c.id] }));
                 ui.close();
             }
-            self.clip_angle_menu(sheet_id, ui, c);
+            self.clip_angle_menu(sheet_id, ui, &c);
         }
-        let able = (self.project()).is_some_and(|p| lookup::takes::able(p, sheet_id, c).is_ok());
+        let able = (self.project()).is_some_and(|p| lookup::takes::able(p, sheet_id, &c).is_ok());
         if self.desk.page == Page::Edit && able {
             ui.separator();
             if ui.button("Take Selector").clicked() {
-                self.open_takes(c);
+                self.open_takes(&c);
                 ui.close();
             }
             let more = c.takes.as_ref().is_some_and(|t| t.list.len() > 1);
@@ -432,7 +432,7 @@ impl Workspace {
                 .ask_compound(NewCompound::new(clips.clone(), fps, drop));
             ui.close();
         }
-        if lookup::picture::has_picture(c) {
+        if lookup::picture::has_picture(&c) {
             ui.separator();
             let at = self.snap.player(crate::bridge::PlayerId::Timeline).position;
             for (label, action, tool) in [
@@ -485,7 +485,7 @@ impl Workspace {
             self.open_speed_dialog(sheet_id);
             ui.close();
         }
-        if crate::keyframe_editor::takes_speed(self.project(), c) {
+        if crate::keyframe_editor::takes_speed(self.project(), &c) {
             let play = self.snap.timeline.position;
             let why = crate::keyframe_editor::add_speed_key_why(&[c], play);
             let r = ui.add_enabled(why.is_none(), egui::Button::new("Add Speed Point"));
@@ -555,8 +555,8 @@ impl Workspace {
         });
         self.alpha_mode_menu(ui, &media);
         self.render_cache_menu(sheet_id, ui, &clips);
-        self.cached_effects_menu(ui, c);
-        self.audio_channel_menu(ui, c);
+        self.cached_effects_menu(ui, &c);
+        self.audio_channel_menu(ui, &c);
     }
 
     pub(super) fn elastic_menu(
@@ -644,7 +644,7 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let pictured: Vec<&vidcut_project::model::Clip> = clips
+        let pictured: Vec<vidcut_project::model::Timed<&vidcut_project::model::Clip>> = clips
             .iter()
             .filter_map(|&id| p.clip(sheet_id, id))
             .filter(|c| c.video && c.media().is_some())

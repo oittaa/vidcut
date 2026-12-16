@@ -6,7 +6,7 @@ use crate::masks::MOST_STROKES;
 use crate::model::{
     Clip, ClipAudio, ClipSource, Cue, Effect, EffectKeys, EffectMask, Effects, Generator, Grade,
     GradeNode, GradeTool, GradeWindow, Gradient, InputSizing, Keyframe, MagicMask, MaskMap,
-    MaskStroke, PathFollow, Picture, PositionHandles, Title, TitleLine, WindowTrack,
+    MaskStroke, PathFollow, Picture, PositionHandles, Timed, Title, TitleLine, WindowTrack,
 };
 use crate::model::{CopiedKey, CopiedNode};
 use crate::pace::source_frame;
@@ -46,7 +46,7 @@ pub trait Renumber {
 pub struct Moved(pub i64);
 
 impl Moved {
-    pub fn between(old: &Clip, new: &Clip) -> Self {
+    pub fn between(old: Timed<&Clip>, new: Timed<&Clip>) -> Self {
         Self(new.key_at(old.key_time(0)).round() as i64)
     }
 }
@@ -123,7 +123,6 @@ impl Clip {
         let Clip {
             id: _,
             source,
-            start: _,
             duration: _,
             source_in: _,
             phase: _,

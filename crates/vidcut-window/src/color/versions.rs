@@ -164,7 +164,7 @@ pub(crate) fn version_items(
     let Some(c) = p.clip(sheet_id, clip) else {
         return;
     };
-    let l = listed(p, c);
+    let l = listed(p, &c);
     if clip_mode {
         kind_items(ui, &l, VersionKind::Local, act);
         if l.pooled {
@@ -201,7 +201,7 @@ impl Workspace {
         let Some(c) = p.clip(sheet_id, clip) else {
             return;
         };
-        let l = listed(&p, c);
+        let l = listed(&p, &c);
         let naming = |kind: VersionKind, version: Option<usize>, text: String| Naming {
             group: None,
             clips: clips.clone(),

@@ -9,7 +9,6 @@ mod suite {
     use crate::inspector::Shape as Frame;
     use vidcut_commands::KeyframeFilter;
     use vidcut_commands::TimeRulerUnit;
-    use vidcut_project::model::Clip;
     use vidcut_project::model::ClipId;
     use vidcut_project::model::Ease;
     use vidcut_project::model::EffectParam;
@@ -19,6 +18,7 @@ mod suite {
     use vidcut_project::model::KeyParam;
     use vidcut_project::model::Keyframe;
     use vidcut_project::model::Project;
+    use vidcut_project::model::Timed;
 
     use super::super::curves::{
         curve_runs, dim_at, eval_curve, hue, line_distance, lined_up, live_marks, shift_of,
@@ -55,7 +55,7 @@ mod suite {
     }
 
     fn clip() -> Holder {
-        serde_json::from_value::<Clip>(json!({
+        serde_json::from_value::<Timed>(json!({
             "id": "c1", "media": "m1", "start": 0, "duration": 100,
             "source_in": 0, "video": true, "enabled": true
         }))
@@ -312,7 +312,7 @@ mod suite {
 
     #[test]
     fn filter_lanes_separates_keyed_video_and_selected() {
-        let c: Holder = serde_json::from_value::<Clip>(json!({
+        let c: Holder = serde_json::from_value::<Timed>(json!({
             "id": "c1", "media": "m1", "start": 0, "duration": 100,
             "source_in": 0, "video": true, "enabled": true,
             "audio": { "stream": 0, "gain_db": 0.0, "muted": false },
@@ -349,7 +349,7 @@ mod suite {
 
     #[test]
     fn param_menu_groups_video_audio_and_effects() {
-        let c: Holder = serde_json::from_value::<Clip>(json!({
+        let c: Holder = serde_json::from_value::<Timed>(json!({
             "id": "c1", "media": "m1", "start": 0, "duration": 100,
             "source_in": 0, "video": true, "enabled": true,
             "audio": { "stream": 0, "gain_db": 0.0, "muted": false },
@@ -386,7 +386,7 @@ mod suite {
 
     #[test]
     fn zoom_link_body_matches_zoom_y_only_when_relinking_unequal_axes() {
-        let unequal: Holder = serde_json::from_value::<Clip>(json!({
+        let unequal: Holder = serde_json::from_value::<Timed>(json!({
             "id": "c1", "media": "m1", "start": 0, "duration": 100,
             "source_in": 0, "video": true, "enabled": true,
             "picture": { "zoom": [1.5, 2.0], "zoom_link": false }
@@ -401,7 +401,7 @@ mod suite {
             zoom_link_body(&unequal, 10, false),
             json!({"clips":["c1"],"zoom_link":false,"at":10})
         );
-        let equal: Holder = serde_json::from_value::<Clip>(json!({
+        let equal: Holder = serde_json::from_value::<Timed>(json!({
             "id": "c1", "media": "m1", "start": 0, "duration": 100,
             "source_in": 0, "video": true, "enabled": true,
             "picture": { "zoom": [1.5, 1.5], "zoom_link": false }
@@ -460,7 +460,7 @@ mod suite {
 
     #[test]
     fn unfiltered_lanes_preserve_selection_and_drag_delta_across_view_filters() {
-        let c: Holder = serde_json::from_value::<Clip>(json!({
+        let c: Holder = serde_json::from_value::<Timed>(json!({
             "id": "c1", "media": "m1", "start": 0, "duration": 100,
             "source_in": 0, "video": true, "enabled": true,
             "audio": {
@@ -533,7 +533,7 @@ mod suite {
 
     #[test]
     fn shape_box_alt_corner_drag_skews_only_dragged_corner() {
-        let c: Holder = serde_json::from_value::<Clip>(json!({
+        let c: Holder = serde_json::from_value::<Timed>(json!({
             "id": "c1", "media": "m1", "start": 0, "duration": 100,
             "source_in": 0, "video": true, "enabled": true,
             "picture": {
@@ -629,7 +629,7 @@ mod suite {
             .unwrap();
             p.media.push(m);
         }
-        let vid: Holder = serde_json::from_value::<Clip>(json!({
+        let vid: Holder = serde_json::from_value::<Timed>(json!({
             "id": "c1", "media": "m1", "start": 0, "duration": 60,
             "source_in": 10, "video": true, "enabled": true,
             "speed": {
@@ -641,7 +641,7 @@ mod suite {
         }))
         .unwrap()
         .into();
-        let still: Holder = serde_json::from_value::<Clip>(json!({
+        let still: Holder = serde_json::from_value::<Timed>(json!({
             "id": "c2", "media": "m2", "start": 0, "duration": 60,
             "source_in": 0, "video": true, "enabled": true
         }))
@@ -705,7 +705,7 @@ mod suite {
             dedup_speed_params([KeyParam::RetimeFrame, KeyParam::Speed, KeyParam::ZoomX]),
             vec![KeyParam::Speed, KeyParam::ZoomX]
         );
-        let rev: Clip = serde_json::from_value(json!({
+        let rev: vidcut_project::model::Timed = serde_json::from_value(json!({
             "id": "c1", "media": "m1", "start": 10, "duration": 20,
             "source_in": 100, "video": true, "enabled": true,
             "speed": { "sections": [{ "at": 0, "from": 0.0, "speed": -2.0 }] }

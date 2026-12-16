@@ -1622,7 +1622,7 @@ impl Workspace {
                     exact,
                 });
             }
-            let name = p.clip_name(c).unwrap_or_default();
+            let name = p.clip_name(&c).unwrap_or_default();
             painter.text(
                 picture.left_top() + vec2(6.0, 6.0),
                 Align2::LEFT_TOP,

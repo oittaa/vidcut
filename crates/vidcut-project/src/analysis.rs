@@ -2,7 +2,7 @@ use crate::model::SheetId;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Clip, Project, TrackKind, TrackView};
+use crate::model::{Clip, Project, Timed, TrackKind, TrackView};
 use crate::pace::Pace;
 use crate::time::Rational;
 
@@ -529,7 +529,7 @@ pub struct Span {
 }
 
 impl Span {
-    pub fn of_clip(c: &Clip, origin: f64, fps: Rational) -> Vec<Self> {
+    pub fn of_clip(c: Timed<&Clip>, origin: f64, fps: Rational) -> Vec<Self> {
         c.runs(c.start, c.end())
             .into_iter()
             .map(|(a, b)| Self {
@@ -895,7 +895,7 @@ pub fn boring<'a>(
     sheet_id: &SheetId,
     boring: i64,
     jump: i64,
-) -> (Vec<&'a Clip>, Vec<&'a Clip>) {
+) -> (Vec<Timed<&'a Clip>>, Vec<Timed<&'a Clip>>) {
     let clips = p
         .tracks(sheet_id)
         .iter()
@@ -903,7 +903,7 @@ pub fn boring<'a>(
         .flat_map(TrackView::every_clip);
     let (mut long, mut short) = (Vec::new(), Vec::new());
     for c in clips {
-        match shot(c, boring, jump) {
+        match shot(&c, boring, jump) {
             Some(Shot::Long) => long.push(c),
             Some(Shot::Short) => short.push(c),
             None => {}

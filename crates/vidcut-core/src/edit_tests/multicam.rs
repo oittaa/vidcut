@@ -365,6 +365,7 @@ fn multicam_deep_copies_source_markers_to_video_and_audio_subtracks() {
         .at(0)
         .clips
         .at(0)
+        .clip
         .markers
         .iter()
         .map(|m| (m.name.as_str(), m.at))
@@ -375,6 +376,7 @@ fn multicam_deep_copies_source_markers_to_video_and_audio_subtracks() {
         .at(1)
         .clips
         .at(0)
+        .clip
         .markers
         .iter()
         .map(|m| (m.name.as_str(), m.at))
@@ -909,7 +911,16 @@ fn multicam_copied_markers_rescale_duration_across_fps_and_conform() {
         .unwrap()
         .parse::<TimelineId>()
         .unwrap();
-    let mut clip = ed.project().compound(cid).unwrap().sheet.tracks.at(0).clips[0].clone();
+    let mut clip = ed
+        .project()
+        .compound(cid)
+        .unwrap()
+        .sheet
+        .tracks
+        .at(0)
+        .clips
+        .at(0)
+        .cloned();
     assert_eq!((clip.markers[0].at, clip.markers[0].duration), (2, 2));
     let r = vidcut_project::conform::Rates::new(
         Rational::new(24, 1).unwrap(),

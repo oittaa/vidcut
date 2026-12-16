@@ -2,7 +2,7 @@ use crate::bridge::{GuiChange, GuiState};
 use std::sync::Arc;
 use std::time::Instant;
 use vidcut_project::model::WindowFind;
-use vidcut_project::model::{SheetId, SheetKey};
+use vidcut_project::model::{SheetId, SheetKey, Timed};
 
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, PointerButton, Pos2, Rect, RichText, Sense,
@@ -1278,7 +1278,7 @@ impl Workspace {
             .effects_clip()
             .and_then(|id| p.clip(&p.open_sheet(), id))
             .ok_or("There is no clip at the playhead")?;
-        let c = stored_composition(clip);
+        let c = stored_composition(&clip);
         if let Some(missing) = nodes.iter().find(|n| c.node(n).is_none()) {
             return Err(format!("{} has no node {missing}", clip.id));
         }
@@ -1495,7 +1495,7 @@ impl Workspace {
 
     pub(crate) fn page_clip(&self, sheet_id: &SheetId) -> Option<(Clip, Composition)> {
         let p = self.project()?;
-        let c = p.clip(sheet_id, self.effects_clip()?)?.clone();
+        let c = p.clip(sheet_id, self.effects_clip()?)?.clip.clone();
         let comp = stored_composition(&c);
         Some((c, comp))
     }
@@ -1893,11 +1893,13 @@ impl Workspace {
 
     fn effects_viewer(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         let p = self.project_shared();
-        let clip = self
-            .effects_clip()
-            .and_then(|id| p.as_ref().and_then(|p| p.clip(sheet_id, id)).cloned());
+        let clip = self.effects_clip().and_then(|id| {
+            p.as_ref()
+                .and_then(|p| p.clip(sheet_id, id))
+                .map(Timed::cloned)
+        });
         if let (Some(p), Some(c)) = (&p, &clip) {
-            self.page_tick(ui.ctx(), p, c);
+            self.page_tick(ui.ctx(), p, c.view());
         }
         let avail = ui.available_rect_before_wrap();
         let below = RULER + BAR + TRANSPORT + TOOLS + 12.0;
@@ -1922,7 +1924,7 @@ impl Workspace {
             let at = all.min + vec2(k as f32 * (width + VIEWER_GAP), 0.0);
             let r = Rect::from_min_size(at, vec2(width, all.height()));
             rects[side] = Some(r);
-            let shown = (p.as_deref(), clip.as_ref());
+            let shown = (p.as_deref(), clip.as_ref().map(Timed::view));
             self.one_viewer(sheet_id, ui, (side, r), shown, viewed[side].as_deref());
         }
         self.color.viewer_rects = rects;
@@ -1938,8 +1940,8 @@ impl Workspace {
             self.color.active_viewer = self.color.viewer_at(press);
         }
         ui.add_space(4.0);
-        self.time_ruler(sheet_id, ui, p.as_deref(), clip.as_ref());
-        self.page_transport(sheet_id, ui, p.as_deref(), clip.as_ref());
+        self.time_ruler(sheet_id, ui, p.as_deref(), clip.as_ref().map(Timed::view));
+        self.page_transport(sheet_id, ui, p.as_deref(), clip.as_ref().map(Timed::view));
         self.tool_row(ui);
     }
 
@@ -1948,7 +1950,7 @@ impl Workspace {
         sheet_id: &SheetId,
         ui: &mut egui::Ui,
         (side, r): (usize, Rect),
-        (p, clip): (Option<&Project>, Option<&Clip>),
+        (p, clip): (Option<&Project>, Option<Timed<&Clip>>),
         node: Option<&str>,
     ) {
         let colors = theme::colors();
@@ -1965,7 +1967,7 @@ impl Workspace {
             Vec2::splat(TITLE - 4.0),
         );
         if let (Some(name), Some(p), Some(c)) = (node, p, clip) {
-            let clip_name = p.clip_name(c).unwrap_or_else(|| c.id.to_string());
+            let clip_name = p.clip_name(&c).unwrap_or_else(|| c.id.to_string());
             let font = FontId::proportional(13.0);
             let strong = painter.layout_no_wrap(format!("{name}  "), font.clone(), colors.text);
             let faint = painter.layout_no_wrap(clip_name, font, colors.text_dim);
@@ -2072,11 +2074,11 @@ impl Workspace {
         ui: &mut egui::Ui,
         (side, area_resp): (usize, &egui::Response),
         area: Rect,
-        (p, c): (&Project, &Clip),
+        (p, c): (&Project, Timed<&Clip>),
         node: &str,
     ) {
-        let comp = self.page_composition(sheet_id, c);
-        let (Some(shown), Some(drawer)) = (self.alone(c, &comp, side), &self.desk.drawer) else {
+        let comp = self.page_composition(sheet_id, &c);
+        let (Some(shown), Some(drawer)) = (self.alone(&c, &comp, side), &self.desk.drawer) else {
             return;
         };
         let cells = drawer.cells(&mut self.color.cells, ui.ctx());
@@ -2117,7 +2119,7 @@ impl Workspace {
         );
         self.pattern_handles(sheet_id, ui, area_resp, picture, (c, &comp));
         self.node_handles(sheet_id, ui, area_resp, picture, c, &comp, size);
-        self.tracker_paths(ui, area_resp, picture, (c, &comp));
+        self.tracker_paths(ui, area_resp, picture, (&c, &comp));
         self.text_plus_typing(sheet_id, ui, area_resp, picture, (c, &comp), size);
     }
 
@@ -2127,7 +2129,7 @@ impl Workspace {
         ui: &mut egui::Ui,
         resp: &egui::Response,
         picture: Rect,
-        (clip, comp): (&Clip, &Composition),
+        (clip, comp): (Timed<&Clip>, &Composition),
     ) {
         let rev = self.project().map_or(0, |p| p.rev);
         if let Some((at, since)) = self.color.boxed.as_ref().and_then(|b| b.sent)
@@ -2408,7 +2410,7 @@ impl Workspace {
         ui: &mut egui::Ui,
         resp: &egui::Response,
         picture: Rect,
-        clip: &Clip,
+        clip: Timed<&Clip>,
         comp: &Composition,
         (w, h): (u32, u32),
     ) {
@@ -2721,9 +2723,9 @@ impl Workspace {
         a + ((b - a) as f64 * part).floor() as i64
     }
 
-    fn page_frames(&self, sheet_id: &SheetId) -> Option<(Arc<Project>, Clip, Frames)> {
+    fn page_frames(&self, sheet_id: &SheetId) -> Option<(Arc<Project>, Timed, Frames)> {
         let (p, c) = self.page_source(sheet_id)?;
-        let f = Frames::of(&p, &c);
+        let f = Frames::of(&p, c.view());
         Some((p, c, f))
     }
 
@@ -2739,9 +2741,9 @@ impl Workspace {
         if p.playing { p.speed } else { 0.0 }
     }
 
-    fn page_source(&self, sheet_id: &SheetId) -> Option<(Arc<Project>, Clip)> {
+    fn page_source(&self, sheet_id: &SheetId) -> Option<(Arc<Project>, Timed)> {
         let p = self.project_shared()?;
-        let c = p.clip(sheet_id, self.effects_clip()?)?.clone();
+        let c = p.clip(sheet_id, self.effects_clip()?)?.cloned();
         Some((p, c))
     }
 
@@ -2896,7 +2898,7 @@ impl Workspace {
         );
     }
 
-    fn page_tick(&mut self, ctx: &egui::Context, p: &Project, c: &Clip) {
+    fn page_tick(&mut self, ctx: &egui::Context, p: &Project, c: Timed<&Clip>) {
         let f = Frames::of(p, c);
         let rate = self.page_rate(&f);
         let player = self.snap.player(PlayerId::Timeline).clone();
@@ -2937,10 +2939,10 @@ impl Workspace {
                 a.at = t;
                 return;
             }
-            let comp = stored_composition(c);
+            let comp = stored_composition(&c);
             if !comp.loop_play {
                 let edge = if r.speed > 0.0 { f.mark_out } else { f.mark_in };
-                self.page_go(c, &f, edge, false);
+                self.page_go(&c, &f, edge, false);
                 return;
             }
             let speed = if comp.ping_pong { -r.speed } else { r.speed };
@@ -2963,7 +2965,7 @@ impl Workspace {
             return;
         }
         let edge = if r.speed > 0.0 { f.mark_in } else { f.mark_out };
-        self.hand_off(c, &f, edge, r.speed);
+        self.hand_off(&c, &f, edge, r.speed);
     }
 
     fn sync_bounds(&mut self, sheet_id: &SheetId) {
@@ -2995,7 +2997,7 @@ impl Workspace {
         sheet_id: &SheetId,
         ui: &mut egui::Ui,
         p: Option<&Project>,
-        clip: Option<&Clip>,
+        clip: Option<Timed<&Clip>>,
     ) {
         let (rect, resp) =
             ui.allocate_exact_size(vec2(ui.available_width(), RULER), Sense::click_and_drag());
@@ -3065,7 +3067,7 @@ impl Workspace {
         if let Some(n) = self
             .color
             .picked()
-            .and_then(|name| stored_composition(clip).node(name).cloned())
+            .and_then(|name| stored_composition(&clip).node(name).cloned())
         {
             for k in n.keys.iter().flat_map(|k| k.keys.iter()) {
                 let x = x_of(k.frame as f64);
@@ -3106,7 +3108,7 @@ impl Workspace {
         sheet_id: &SheetId,
         ui: &mut egui::Ui,
         p: Option<&Project>,
-        clip: Option<&Clip>,
+        clip: Option<Timed<&Clip>>,
     ) {
         ui.allocate_ui(vec2(ui.available_width(), TRANSPORT), |ui| {
             ui.horizontal_centered(|ui| {
@@ -3116,7 +3118,7 @@ impl Workspace {
                 let f = Frames::of(p, c);
                 let (first, last) = (f.first, f.last);
                 let speed = self.page_speed();
-                let comp = stored_composition(c);
+                let comp = stored_composition(&c);
                 let big = |s: &str| RichText::new(s).size(16.0);
                 let mut ask = None;
                 if ui.button(big("⏮")).clicked() {
@@ -3166,7 +3168,7 @@ impl Workspace {
                     {
                         self.color.move_offsets = !on;
                     }
-                    self.path_tools(sheet_id, ui, c);
+                    self.path_tools(sheet_id, ui, &c);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let mut n = self.page_at(sheet_id);
@@ -3206,9 +3208,11 @@ impl Workspace {
             ui.disable();
         }
         let p = self.project_shared();
-        let clip = self
-            .effects_clip()
-            .and_then(|id| p.as_ref().and_then(|p| p.clip(sheet_id, id)).cloned());
+        let clip = self.effects_clip().and_then(|id| {
+            p.as_ref()
+                .and_then(|p| p.clip(sheet_id, id))
+                .map(|c| c.clip.clone())
+        });
         let Some(clip) = clip else {
             node_editor::empty(ui, "No clip at the playhead");
             return;

@@ -6,7 +6,9 @@ use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::clip_filter::{
     MODIFIED_HOURS, admits_at, source_of, strip, strip_at, top_at,
 };
-use vidcut_project::model::{Clip, ClipFilter, ClipId, ColorGroupId, Grade, Project, TimelineId};
+use vidcut_project::model::{
+    Clip, ClipFilter, ClipId, ColorGroupId, Grade, Project, Timed, TimelineId,
+};
 use vidcut_project::shared::Shared;
 
 pub(crate) fn check(p: &Project, f: &ClipFilter) -> Result<()> {
@@ -58,7 +60,7 @@ pub fn resolve(
             Some(at),
         ) => {
             let clips = strip(p, sheet_id, None);
-            let current = top_at(&clips, at).map(|i| clips[i].1);
+            let current = top_at(&clips, at).map(|i| clips[i].1.clip);
             source_of(current).unwrap_or_else(|| f.clone())
         }
         _ => f.clone(),
@@ -108,7 +110,7 @@ fn span_at(p: &Project, sheet_id: &SheetId, f: &ClipFilter, now_ms: u64) -> Resu
         .ok_or_else(|| Error::invalid("no clip meets the clip filter"))
 }
 
-pub fn admits(p: &Project, c: &Clip, f: &ClipFilter) -> bool {
+pub fn admits(p: &Project, c: Timed<&Clip>, f: &ClipFilter) -> bool {
     admits_at(p, c, f, vidcut_project::time::now_ms())
 }
 

@@ -160,7 +160,7 @@ pub fn capture(
         .ok_or_else(|| Error::not_found(format!("no clip {clip_id}")))?;
     let mut clips = Vec::new();
     let push_one =
-        |clips: &mut Vec<TrackClip>, track: String, clip: vidcut_project::model::Clip| {
+        |clips: &mut Vec<TrackClip>, track: String, clip: vidcut_project::model::Timed| {
             clips.push(TrackClip {
                 track,
                 clip,
@@ -170,14 +170,14 @@ pub fn capture(
     push_one(
         &mut clips,
         p.tracks(sheet_id).at(ti).place(),
-        p.tracks(sheet_id).at(ti).clips[ci].clone(),
+        p.tracks(sheet_id).at(ti).clips.at(ci).cloned(),
     );
     for tied in p.tied(sheet_id, clip_id) {
         if let Some((tti, tci)) = p.find_clip(sheet_id, tied) {
             push_one(
                 &mut clips,
                 p.tracks(sheet_id).at(tti).place(),
-                p.tracks(sheet_id).at(tti).clips[tci].clone(),
+                p.tracks(sheet_id).at(tti).clips.at(tci).cloned(),
             );
         }
     }
@@ -194,7 +194,7 @@ pub fn capture(
             p.clip_name(&clips[0].clip)
                 .unwrap_or_else(|| clip_id.to_string())
         });
-    let raw_clips: Vec<vidcut_project::model::Clip> =
+    let raw_clips: Vec<vidcut_project::model::Timed> =
         clips.iter().map(|tc| tc.clip.clone()).collect();
     let chosen = match attributes {
         Some(list) => list,

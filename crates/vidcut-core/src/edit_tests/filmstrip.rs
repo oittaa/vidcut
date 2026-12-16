@@ -2,7 +2,7 @@ use crate::test_support::Fixture;
 use vidcut_edit::ops::filmstrip::*;
 use vidcut_project::lookup::filmstrip::extends;
 use vidcut_project::lookup::filmstrip::strip;
-use vidcut_project::model::{Clip, ClipId};
+use vidcut_project::model::{Clip, ClipId, Timed};
 
 fn two_clips() -> Fixture {
     let mut f = Fixture::new(&[(10.0, true), (4.0, true)]);
@@ -11,7 +11,7 @@ fn two_clips() -> Fixture {
     f
 }
 
-fn clip(f: &Fixture, id: ClipId) -> &Clip {
+fn clip(f: &Fixture, id: ClipId) -> Timed<&Clip> {
     f.editor.project().clip(&f.sheet(), id).unwrap()
 }
 

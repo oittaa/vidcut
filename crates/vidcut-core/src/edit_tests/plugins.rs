@@ -69,6 +69,7 @@ fn add_clip_plugin_resolves_name_and_id_into_sequential_slots() {
     let list = &p
         .clip(&p.open_sheet(), cid)
         .unwrap()
+        .clip
         .audio
         .as_ref()
         .unwrap()
@@ -106,6 +107,7 @@ fn set_and_shift_clip_plugin_updates_params_state_and_order() {
     let list = &p
         .clip(&p.open_sheet(), cid)
         .unwrap()
+        .clip
         .audio
         .as_ref()
         .unwrap()
@@ -184,6 +186,7 @@ fn reset_and_remove_clip_plugin_clears_state_and_removes_slot() {
     let after_reset = &p
         .clip(&p.open_sheet(), cid)
         .unwrap()
+        .clip
         .audio
         .as_ref()
         .unwrap()

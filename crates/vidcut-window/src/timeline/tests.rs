@@ -54,36 +54,38 @@ mod suite {
         assert_eq!(delays[2], Duration::from_millis(16), "{delays:?}");
     }
 
-    fn clip(id: u64, start: i64, duration: i64, sound: bool) -> Clip {
-        Clip {
-            id: ClipId::new(id),
-            source: vidcut_project::model::ClipSource::Media(vidcut_project::model::MediaId::new(
-                1,
-            )),
+    fn clip(id: u64, start: i64, duration: i64, sound: bool) -> vidcut_project::model::Timed {
+        vidcut_project::model::Timed {
             start,
-            duration,
-            source_in: 0,
-            phase: 0.0,
-            video: false,
-            audio: sound.then(|| ClipAudio::of(0)),
-            enabled: true,
-            name: None,
-            effects: None,
-            picture: None,
-            speed: None,
-            retime: vidcut_project::model::ClipRetime::Project,
-            color: None,
-            render_cache: vidcut_project::model::ClipCache::Auto,
-            link: None,
-            linked_at: None,
-            color_group: None,
-            versions: None,
-            takes: None,
-            camera_raw: None,
-            rendered: false,
-            grade_modified: None,
-            sound_channels: Vec::new(),
-            markers: Vec::new(),
+            clip: Clip {
+                id: ClipId::new(id),
+                source: vidcut_project::model::ClipSource::Media(
+                    vidcut_project::model::MediaId::new(1),
+                ),
+                duration,
+                source_in: 0,
+                phase: 0.0,
+                video: false,
+                audio: sound.then(|| ClipAudio::of(0)),
+                enabled: true,
+                name: None,
+                effects: None,
+                picture: None,
+                speed: None,
+                retime: vidcut_project::model::ClipRetime::Project,
+                color: None,
+                render_cache: vidcut_project::model::ClipCache::Auto,
+                link: None,
+                linked_at: None,
+                color_group: None,
+                versions: None,
+                takes: None,
+                camera_raw: None,
+                rendered: false,
+                grade_modified: None,
+                sound_channels: Vec::new(),
+                markers: Vec::new(),
+            },
         }
     }
 

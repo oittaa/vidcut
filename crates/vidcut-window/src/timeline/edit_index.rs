@@ -8,7 +8,8 @@ use serde_json::{Value, json};
 use vidcut_commands::IndexFilter;
 use vidcut_project::lru::Lru;
 use vidcut_project::model::{
-    Clip, ClipId, MarkerId, Project, SubtitleTrack, TrackFormat, TrackKind, TrackView, TransitionId,
+    Clip, ClipId, MarkerId, Project, SubtitleTrack, Timed, TrackFormat, TrackKind, TrackView,
+    TransitionId,
 };
 use vidcut_project::preferences::{IndexColumn, IndexColumnLayout};
 
@@ -387,7 +388,7 @@ impl EditRows {
         }
     }
 
-    fn of_clip(&self, c: &Clip) -> Option<usize> {
+    fn of_clip(&self, c: Timed<&Clip>) -> Option<usize> {
         let from = self.rows.partition_point(|r| r.start < c.start);
         let mut same = self.rows[from..].iter().take_while(|r| r.start == c.start);
         let at = same.position(|r| r.clip == Some(c.id))?;

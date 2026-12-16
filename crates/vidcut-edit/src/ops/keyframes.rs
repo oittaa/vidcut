@@ -19,8 +19,8 @@ use vidcut_project::lookup::locate;
 use vidcut_project::model::{
     Clip, ClipAudio, ClipId, ClipSource, Copied, CopiedKey, CueId, Ease, Effect, EffectParam,
     EffectValue, Generator, Gradient, Handle, Inside, KeyHolder, KeyOwner, KeyParam, KeyRepeat,
-    KeySkew, KeyStep, KeyValue, Keyframe, LowerThirdLine, Picture, Project, SubtitleTrack, Title,
-    TitleKind,
+    KeySkew, KeyStep, KeyValue, Keyframe, LowerThirdLine, Picture, Project, SubtitleTrack, Timed,
+    Title, TitleKind,
 };
 
 const ANCHOR_LINEAR: &str = "the anchor point's keyframes are linear: they take no ease or handles";
@@ -55,7 +55,7 @@ fn check_keyed_audio(
     name: &str,
     has: impl Fn(&ClipAudio) -> bool,
 ) -> Result<()> {
-    let clips: Vec<&Clip> = ids.iter().filter_map(|&id| p.clip(sheet_id, id)).collect();
+    let clips: Vec<Timed<&Clip>> = ids.iter().filter_map(|&id| p.clip(sheet_id, id)).collect();
     let all_keyed = clips.iter().all(|c| c.audio.as_ref().is_some_and(&has));
     if clips.is_empty() || !all_keyed {
         return Ok(());
@@ -317,9 +317,9 @@ fn number_mut<'a>(
     sheet_id: &SheetId,
     id: &KeyHolder,
     number: Number,
-) -> Result<(Channel<'a>, Clip)> {
+) -> Result<(Channel<'a>, Timed)> {
     let (ti, ci) = located(p, sheet_id, id)?;
-    let shape = p.tracks(sheet_id).at(ti).clips[ci].clone();
+    let shape = p.tracks(sheet_id).at(ti).clips.at(ci).cloned();
     let channel = number
         .channel_mut(p.tracks_mut(sheet_id).content_mut(ti, ci))
         .ok_or_else(|| Error::invalid(format!("{id} {}", number.missing())))?;
@@ -366,7 +366,7 @@ fn add_number(
     ease: Option<Ease>,
 ) -> Result<Vec<(KeyHolder, i64)>> {
     let value = value.map(|v| number.checked_point(v)).transpose()?;
-    let takes = |c: &Clip| number.takes(c.into());
+    let takes = |c: Timed<&Clip>| number.takes(c.into());
     let targets: Vec<KeyHolder> = ids
         .iter()
         .filter(|id| {
@@ -412,7 +412,8 @@ fn add_number(
     for id in &targets {
         let ((keys, y), c) = number_mut(p, sheet_id, id, number)?;
         let frame = c.content_at(at);
-        let point = value.unwrap_or_else(|| number.point_at(KeyOwner::Clip(&c), frame as f64));
+        let point =
+            value.unwrap_or_else(|| number.point_at(KeyOwner::Clip(c.view()), frame as f64));
         if let Some(y) = y {
             put_pair(keys, y, frame, point);
             if let Some(e) = ease {
@@ -491,7 +492,7 @@ fn keyed_number<'a>(
     sheet_id: &SheetId,
     id: &KeyHolder,
     number: Number,
-) -> Result<(Channel<'a>, Clip)> {
+) -> Result<(Channel<'a>, Timed)> {
     let (channel, c) = number_mut(p, sheet_id, id, number)?;
     if channel.0.is_empty() {
         return Err(Error::invalid(format!(
@@ -561,7 +562,7 @@ pub fn set(
         .transpose()?;
     for id in ids {
         let ((keys, y), c) = keyed_number(p, sheet_id, id, number)?;
-        let chosen = picked_as(id, KeyOwner::Clip(&c), keys, pick, &number.name())?;
+        let chosen = picked_as(id, KeyOwner::Clip(c.view()), keys, pick, &number.name())?;
         let tilted = change.tilt && y.is_none() && change.ease.is_some_and(|e| !e.is_linear());
         if let Some(y) = y {
             for (_, n) in keys
@@ -573,7 +574,7 @@ pub fn set(
                     *n = v[1];
                 }
                 if let Some(by) = by {
-                    *n = number.limited(KeyOwner::Clip(&c), *n + by[1]);
+                    *n = number.limited(KeyOwner::Clip(c.view()), *n + by[1]);
                 }
             }
         }
@@ -583,7 +584,7 @@ pub fn set(
                     entry.0.value = v[0];
                 }
                 if let Some(by) = by {
-                    entry.0.value = number.limited(KeyOwner::Clip(&c), entry.0.value + by[0]);
+                    entry.0.value = number.limited(KeyOwner::Clip(c.view()), entry.0.value + by[0]);
                 }
                 if let Some(e) = change.ease {
                     eased(entry, e);
@@ -642,7 +643,7 @@ fn shift_number(
     }
     for id in ids {
         let ((keys, y), c) = keyed_number(p, sheet_id, id, number)?;
-        let chosen = picked_as(id, KeyOwner::Clip(&c), keys, pick, &number.name())?;
+        let chosen = picked_as(id, KeyOwner::Clip(c.view()), keys, pick, &number.name())?;
         if to.is_some() && chosen.len() != 1 {
             return Err(Error::usage(format!(
                 "`to` moves one keyframe; {id} has {} chosen",
@@ -721,7 +722,7 @@ fn remove_number(
 ) -> Result<()> {
     for id in ids {
         let ((keys, y), c) = keyed_number(p, sheet_id, id, number)?;
-        let chosen = picked_as(id, KeyOwner::Clip(&c), keys, pick, &number.name())?;
+        let chosen = picked_as(id, KeyOwner::Clip(c.view()), keys, pick, &number.name())?;
         let follow: Option<Vec<(i64, f64)>> = y.as_deref().map(|y| {
             keys.iter()
                 .map(|k| k.frame)
@@ -893,12 +894,12 @@ pub fn on_line<T>(
 
 struct OnLine<'a> {
     whole: KeyOwner<'a>,
-    swapped: Option<Clip>,
+    swapped: Option<Timed>,
 }
 
 impl OnLine<'_> {
     fn owner(&self) -> KeyOwner<'_> {
-        self.swapped.as_ref().map_or(self.whole, KeyOwner::Clip)
+        (self.swapped.as_ref()).map_or(self.whole, |c| KeyOwner::Clip(c.view()))
     }
 }
 
@@ -907,7 +908,10 @@ fn of_line(whole: KeyOwner<'_>, line: Option<LowerThirdLine>) -> OnLine<'_> {
         .clip()
         .filter(|c| line == Some(LowerThirdLine::Upper) && c.title().is_some())
         .map(|c| {
-            let mut c = c.clone();
+            let mut c = Timed {
+                start: whole.start(),
+                clip: c.clone(),
+            };
             if let Some(t) = c.title_mut() {
                 t.swap_lines();
             }
@@ -1691,7 +1695,7 @@ fn holds(p: &Project, sheet_id: &SheetId, id: &KeyHolder, text: bool) -> bool {
         true => clip.is_some_and(|c| c.title().is_some()),
         false => {
             cue_id(id).is_some_and(|q| p.cue(sheet_id, q).is_some())
-                || clip.is_some_and(lookup::picture::has_picture)
+                || clip.is_some_and(|c| lookup::picture::has_picture(&c))
         }
     }
 }
@@ -1738,7 +1742,7 @@ fn owned_picture<'a>(
         }
         return Ok((t.as_picture(), KeyOwner::Clip(c)));
     }
-    if !lookup::picture::has_picture(c) {
+    if !lookup::picture::has_picture(&c) {
         return Err(Error::invalid(format!("{id} has no picture")));
     }
     Ok((

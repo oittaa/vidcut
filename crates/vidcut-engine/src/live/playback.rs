@@ -198,10 +198,10 @@ impl Live {
             if let Some(id) = t.timeline
                 && let Some(k) = p.played(id)
             {
-                t.marks = nested_timeline_marks(p, c, k);
+                t.marks = nested_timeline_marks(p, &c, k);
                 self.sync_loop();
             } else if let Some(m) = t.media.and_then(|id| p.media(id)) {
-                t.marks = timeline_marks(p, c, m);
+                t.marks = timeline_marks(p, &c, m);
                 self.sync_loop();
             }
         }
@@ -511,7 +511,8 @@ impl Live {
                     })
                     .find_map(|t| {
                         t.clip_at(at)
-                            .map(|i| (t.clips[i].end() - t.clips[i].start).max(0))
+                            .map(|i| t.clips.at(i))
+                            .map(|c| (c.end() - c.start).max(0))
                     })
                     .unwrap_or(0)
             }
@@ -696,7 +697,7 @@ impl Live {
                 for r in refs.to_vec() {
                     let id = vidcut_core::editor::resolve_clip(p, sheet_id, &r, playhead)?;
                     if let Some(c) = p.clip(sheet_id, id) {
-                        ranges.push((c.start, c.end(), Some(p.files_played([c]))));
+                        ranges.push((c.start, c.end(), Some(p.files_played([c.clip]))));
                     }
                 }
                 self.render.delete_frames(p, sheet_id, &ranges, dry_run)

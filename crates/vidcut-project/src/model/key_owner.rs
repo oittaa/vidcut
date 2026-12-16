@@ -1,13 +1,13 @@
-use super::{Clip, ClipAudio, Cue, Generator, Picture, Title};
+use super::{Clip, ClipAudio, Cue, Generator, Picture, Timed, Title};
 
 #[derive(Debug, Clone, Copy)]
 pub enum KeyOwner<'a> {
-    Clip(&'a Clip),
+    Clip(Timed<&'a Clip>),
     Cue(&'a Cue),
 }
 
-impl<'a> From<&'a Clip> for KeyOwner<'a> {
-    fn from(clip: &'a Clip) -> Self {
+impl<'a> From<Timed<&'a Clip>> for KeyOwner<'a> {
+    fn from(clip: Timed<&'a Clip>) -> Self {
         Self::Clip(clip)
     }
 }
@@ -15,14 +15,14 @@ impl<'a> From<&'a Clip> for KeyOwner<'a> {
 impl<'a> KeyOwner<'a> {
     pub fn clip(self) -> Option<&'a Clip> {
         match self {
-            Self::Clip(c) => Some(c),
+            Self::Clip(c) => Some(c.clip),
             Self::Cue(_) => None,
         }
     }
 
     pub fn picture(self) -> Option<&'a Picture> {
         match self {
-            Self::Clip(c) => c.picture.as_deref(),
+            Self::Clip(c) => c.clip.picture.as_deref(),
             Self::Cue(q) => q.picture.as_deref(),
         }
     }
