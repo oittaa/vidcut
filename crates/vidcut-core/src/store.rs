@@ -1342,8 +1342,35 @@ fn sync_project(
                 .map_err(|e| Error::internal(e.to_string()))?;
         }
     }
+    if let Some(old) = old {
+        delete_gone_sheets(tx, old, new)?;
+    }
     sync_timelines(tx, old, new, blob_hashes)?;
     sync_compounds(tx, old, new, blob_hashes)?;
+    Ok(())
+}
+
+fn delete_gone_sheets(tx: &Connection, old: &Project, new: &Project) -> Result<()> {
+    let run = |sql: &str, id: u64| {
+        tx.execute(sql, params![id])
+            .map_err(|e| Error::internal(e.to_string()))
+    };
+    let kept: HashSet<TimelineId> = new.timelines.iter().map(|t| t.id).collect();
+    for t in old.timelines.iter().filter(|t| !kept.contains(&t.id)) {
+        let id = t.id.number();
+        run("DELETE FROM cues WHERE tl_id = ?1", id)?;
+        run("DELETE FROM subtitles WHERE tl_id = ?1", id)?;
+        run("DELETE FROM clips WHERE owner = ?1", id)?;
+        run("DELETE FROM tracks WHERE owner = ?1", id)?;
+        run("DELETE FROM timelines WHERE id = ?1", id)?;
+    }
+    let kept: HashSet<TimelineId> = new.compounds.iter().map(|k| k.id).collect();
+    for k in old.compounds.iter().filter(|k| !kept.contains(&k.id)) {
+        let id = k.id.number();
+        run("DELETE FROM clips WHERE owner = ?1", id)?;
+        run("DELETE FROM tracks WHERE owner = ?1", id)?;
+        run("DELETE FROM compounds WHERE id = ?1", id)?;
+    }
     Ok(())
 }
 
@@ -1422,25 +1449,6 @@ fn sync_timelines(
     new: &Project,
     blob_hashes: Option<&BlobHashCache>,
 ) -> Result<()> {
-    if let Some(old) = old {
-        let keep: HashSet<TimelineId> = new.timelines.iter().map(|t| t.id).collect();
-        for t in &old.timelines {
-            if !keep.contains(&t.id) {
-                let id = t.id.number();
-                tx.execute("DELETE FROM cues WHERE tl_id = ?1", params![id])
-                    .map_err(|e| Error::internal(e.to_string()))?;
-                tx.execute("DELETE FROM subtitles WHERE tl_id = ?1", params![id])
-                    .map_err(|e| Error::internal(e.to_string()))?;
-                tx.execute("DELETE FROM clips WHERE owner = ?1", params![id])
-                    .map_err(|e| Error::internal(e.to_string()))?;
-                tx.execute("DELETE FROM tracks WHERE owner = ?1", params![id])
-                    .map_err(|e| Error::internal(e.to_string()))?;
-                tx.execute("DELETE FROM timelines WHERE id = ?1", params![id])
-                    .map_err(|e| Error::internal(e.to_string()))?;
-            }
-        }
-    }
-
     let old_map: HashMap<TimelineId, (usize, &Timeline)> = old
         .map(|p| {
             p.timelines
@@ -1486,21 +1494,6 @@ fn sync_compounds(
     new: &Project,
     blob_hashes: Option<&BlobHashCache>,
 ) -> Result<()> {
-    if let Some(old) = old {
-        let keep: HashSet<TimelineId> = new.compounds.iter().map(|k| k.id).collect();
-        for k in &old.compounds {
-            if !keep.contains(&k.id) {
-                let id = k.id.number();
-                tx.execute("DELETE FROM clips WHERE owner = ?1", params![id])
-                    .map_err(|e| Error::internal(e.to_string()))?;
-                tx.execute("DELETE FROM tracks WHERE owner = ?1", params![id])
-                    .map_err(|e| Error::internal(e.to_string()))?;
-                tx.execute("DELETE FROM compounds WHERE id = ?1", params![id])
-                    .map_err(|e| Error::internal(e.to_string()))?;
-            }
-        }
-    }
-
     let old_map: HashMap<TimelineId, (usize, &Compound)> = old
         .map(|p| {
             p.compounds
